@@ -36143,7 +36143,8 @@ unsafe @ eng_print_types → v {
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) F )
     ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
     ( __eng_answer_ret_sites )
-    ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
+    ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) F )
+    ( __eng_answer_view ( nurl_sym_get g_pending_impl `ownviews` ) T )
 }
 
 // `@.__nurl_jmv.<n>`: did a `:` binding of a join take the owners it selects
@@ -36159,7 +36160,9 @@ unsafe @ eng_print_types → v {
 // call's result view argument `index` - lend it, or hold it or a view of it
 // (a `sink` slice handed back, a struct keeping a view) -, so the temporary
 // given there must outlive the result? `eans#vw#<n>`.
-@ __eng_answer_view s list → v {
+// (`own`: may the result the callee makes itself hold it, `@.__nurl_ownview` - then
+// `eans#vw#own<n>` says it does not.)
+@ __eng_answer_view s list b own → v {
     // (a cursor over the list, as __eng_answer_list: the walk that copied
     // the rest of the list for each word read moved the whole list once
     // per word, the engine's largest cost on a library-heavy program)
@@ -36179,7 +36182,7 @@ unsafe @ eng_print_types → v {
             : i k + ( nurl_str_to_int index ) ( ef_ncap f )
             : ~ b v F
             : ~ i e 0
-            ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) k { = v T } {} = e + e 1 }
+            ? ! own { ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) k { = v T } {} = e + e 1 } } {}
             = e 0
             // (…a view, a handle or a reference of it held: not what it
             // holds - a share of the handles it holds, LK_HELD, kept by the
@@ -36191,7 +36194,7 @@ unsafe @ eng_print_types → v {
                 ? & == ( tp_at t 4 1 ) k | | == kd LK_VIEW == kd LK_HANDLE == kd LK_REF { = v T } {}
                 = e + e 1
             }
-            ? v { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#` number ) `1` ) } {}
+            ? != v own { ( nurl_sym_def g_pending_impl ( nurl_str_cat ? own `eans#vw#own` `eans#vw#` number ) `1` ) } {}
         } {}
     }
 }
@@ -40995,6 +40998,20 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 
 // `@.__nurl_view.N` for argument `index` of `callee` (__view_flag_value,
 // resolved at module end); `clo`: its result may hold a closure.
+// `@.__nurl_ownview.<n>`: on the runs the callee's result is its own, may it hold a view of
+// argument `index`, or the argument itself? The engine's answer (__eng_answer_view); of a
+// body it does not read, that it may.
+@ mem_ownview_flag s callee s generic i index → s {
+    : s key ( nurl_str_cat4 `ownview##` callee `##` ( nurl_str_int index ) )
+    : s known ( nurl_sym_get g_pending_impl key )
+    ? != 0 ( nurl_str_len known ) { ^ ( nurl_str_cat `@.__nurl_ownview.` known ) } {}
+    : s number ( nurl_str_int ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ownview_count` ) ) )
+    ( nurl_sym_def g_pending_impl `ownview_count` ( nurl_str_int + ( nurl_str_to_int number ) 1 ) )
+    ( nurl_sym_def g_pending_impl key number )
+    ( __park_append g_pending_impl `ownviews` ( nurl_str_cat4 ( nurl_str_cat4 number ` ` callee ` ` ) generic ` ` ( nurl_str_cat ( nurl_str_int index ) ` 0` ) ) )
+    ^ ( nurl_str_cat `@.__nurl_ownview.` number )
+}
+
 @ mem_view_flag s callee s generic i index b clo → s {
     : s key ( nurl_str_cat4 `viewflag##` callee `##` ( nurl_str_int index ) )
     ? clo { ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `viewclo##` callee `##` ( nurl_str_int index ) ) `1` ) } {}
@@ -42926,6 +42943,13 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : b __vw ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) )
         ( nurl_print ? & != 0 g_eng_ans ! __vw ( nurl_str_cat3 `#EA#V` number `#01#` ) ? __vw `true` `false` )
         ( nurl_print `\n` )
+    }
+    : i ownviews_n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ownview_count` ) )
+    : ~ i ownview 0
+    ~ < ownview ownviews_n {
+        ( nurl_print ( nurl_str_cat3 `@.__nurl_ownview.` ( nurl_str_int ownview ) ` = private constant i1 ` ) )
+        ( nurl_print ? != 0 g_eng_ans ( nurl_str_cat3 `#EA#V` ( nurl_str_cat3 `own` ( nurl_str_int ownview ) `#10#` ) `\n` ) `true\n` )
+        = ownview + ownview 1
     }
     : s hdrops ( nurl_sym_get g_pending_impl `hdrops` )
     : i hdrops_n ( nurl_str_len hdrops )
@@ -67188,6 +67212,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // was copied from it — mem_own_lendback). Shared by positional and named
 // calls, so neither drops an argument the other would not. `wrap_named`: the
 // argument is an option or a result literal over a binding (g_agg_wrap_named).
+// The words that drop a temporary a call may hand back whole, on the runs its own answer
+// says it did not: `f|reg|bit` has reg from the call's answer (mem_drop_arg_temps).
+@ __temp_kept_back_words i cg s bit s at s av → s {
+    : s r ( nurl_cg_reg cg )
+    ^ ( nurl_str_cat4 ( nurl_str_cat4 `f|` r `|` bit ) ` ` ( nurl_str_cat4 `h|` r ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
+}
+
 @ mem_arg_temps i lex i syms i cg s call_name s fname i arg_idx i arg_tt s at s av b shadowed b wrap_named → v {
     : ~ s owned ``
     ( nurl_sym_def syms `__argtmp_one__` `` )
@@ -67576,12 +67607,21 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // `( pick ( mk ) T )` leaked it, agora #891.)
             : b __tf_sl && __tsl ( __owned_slice_ty ( nurl_llty __crt ) )
             : b __tf_hv ? __tf_sl ( __ty_holds_view_p ( nurl_llty ( __owned_slice_elem ( nurl_llty __crt ) ) ) ) ( __ty_holds_view_p __crt )
-            ? & & != 0 ( nurl_str_len __tlb_one ) | | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) __tf_sl ! __tf_hv {
-                : s __tfr ( nurl_cg_reg cg )
+            // (…and where the result may hold a view: whether what the callee makes itself
+            // views this temporary is the callee's summary, `@.__nurl_ownview` - which one
+            // handed back whole is no part of. It goes after the call where it does not,
+            // and with the call further out that uses the result where it does.
+            // AGORA-1695.)
+            ? & != 0 ( nurl_str_len __tlb_one ) | | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) __tf_sl {
                 ? __tfopt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
                 ( __dropifv_request at )
-                : s __tfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __tfr `|` __tlb_one ) ` ` ( nurl_str_cat4 `h|` __tfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
-                = owned ? == 0 ( nurl_str_len owned ) __tfw ( nurl_str_cat3 owned ` ` __tfw )
+                ? ! __tf_hv { = owned ( __words_join owned ( __temp_kept_back_words cg __tlb_one at av ) ) } {
+                    ? ! shadowed {
+                        : s __tfv ( nurl_cg_reg cg )
+                        ( emit_sink_flag_load ( mem_ownview_flag call_name fname arg_idx ) __tfv )
+                        = owned ( __words_join owned ( __temp_kept_back_words cg ( __and_not cg __tlb_one __tfv ) at av ) )
+                    } {}
+                }
             } {}
             // The part the result was copied from goes now.
             ? != 0 ( nurl_str_len __tlp ) {
