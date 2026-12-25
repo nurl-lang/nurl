@@ -3048,6 +3048,45 @@ EOF3
 if [ "$swrc" != 0 ] && grep -q "^refused: the verified checker" "$NC/sw.out"; then
     ok "a view of a field read after an assumed function changed the struct: refused (AGORA-1676)"
 else bad "a view read after an assumed function changed its owner (AGORA-1676, rc $swrc)"; head -2 "$NC/sw.out"; fi
+# (AGORA-1830) A function that hands its parameter to a thread in a closure
+# takes it over: nurlc's core IR says so (`sink=0`), the assumed function's stub
+# with it, and a caller that reads it afterwards is refused. The same program
+# without the reads is accepted; an IR of a nurlc that did not say it is of an
+# older format, and refused as such.
+cat > "$NC/took.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/thread.nu`
+
+@ serve ( Vec i ) names → v {
+    : ( @ v ) job \ → v { ( nurl_println_int ( vec_at [i] names 0 ) ) }
+    ?? ( thread_spawn job ) { T th → { : i _r ( thread_join th ) } F _ → {} }
+}
+
+@ main → i {
+    : ~ ( Vec i ) t ( vec_new [i] )
+    ( vec_push [i] t 7 )
+    ( serve t )
+    // later
+    ^ 0
+}
+EOF3
+sed 's|    // later|    ( nurl_println_int ( vec_len [i] t ) )|' "$NC/took.nu" > "$NC/tookx.nu"
+"$C" certify "$NC/took.nu" "${CA[@]}" > "$NC/took.out" 2>&1; tkrc=$?
+"$C" certify "$NC/tookx.nu" "${CA[@]}" > "$NC/tookx.out" 2>&1; tkx=$?
+sed 's/^version	5$/version	4/' "$NC/took.cert/Program.core" > "$NC/took4.core"
+"$C" translate "$NC/took4.core" > "$NC/took4.out" 2>&1; tk4=$?
+if [ "$tkrc" = 0 ] && [ "$tkx" != 0 ] && grep -q "^refused: the verified checker" "$NC/tookx.out" \
+    && grep -q "^sum	serve	1	sink=0" "$NC/took.cert/Program.core" && [ "$tk4" = 1 ] && grep -q "format older than 5" "$NC/took4.out"; then
+    ok "a parameter handed to a thread in a closure is taken over: a read of it after the call refused (AGORA-1830)"
+else bad "a parameter handed to a thread in a closure (AGORA-1830, rc $tkrc, $tkx, $tk4)"; head -2 "$NC/took.out" "$NC/tookx.out" "$NC/took4.out"; fi
+# (AGORA-1830) A closure handed back over the payload of an option its function
+# was lent: the core IR names the parameter its result views (`rlend`), which no
+# stub's signature says, so the function is not assumed
+cp "$ROOT/tools/fuzz/holes/closure_over_an_option_parameters_payload_run_after_the_option_is_given_away.nu" "$NC/rlend.nu"
+"$C" certify "$NC/rlend.nu" "${CA[@]}" > "$NC/rlend.out" 2>&1; rlrc=$?
+if [ "$rlrc" != 0 ] && grep -q "a result that views a parameter, which its signature does not say" "$NC/rlend.out"; then
+    ok "a closure over a parameter's payload, handed back by a function not translated: not assumed (AGORA-1830)"
+else bad "a closure over a parameter's payload handed back (AGORA-1830, rc $rlrc)"; head -2 "$NC/rlend.out"; fi
 # (AGORA-1676) Two windows of one Vec, one written through while the other is
 # read, in a function whose struct also changes a number: a certificate, the
 # library's windows assumed; a window written through after its Vec grew: refused
@@ -5195,13 +5234,14 @@ if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
 else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
 
 # ... and translate, as certify and verify, refuses a core IR of a format
-# older than 2: without its init records a start-up initialiser would be
-# left out of the term unsaid
+# older than 5: without its init records a start-up initialiser would be
+# left out of the term unsaid, and its summaries leave out what a function
+# takes over
 grep -v "^version${T}" "$RB/peek.cert/Program.core" > "$RB/peek_v1.core"
 "$C" translate "$RB/peek_v1.core" > "$RB/peek_v1.out" 2>&1; pvrc1=$?
-if [ "$pvrc1" = 1 ] && grep -q "format older than 2" "$RB/peek_v1.out"; then
-    ok "translate refuses a core IR of a format older than 2"
-else bad "translate refuses a pre-format-2 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
+if [ "$pvrc1" = 1 ] && grep -q "format older than 5" "$RB/peek_v1.out"; then
+    ok "translate refuses a core IR of a format older than 5"
+else bad "translate refuses a pre-format-5 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
 
 # ... and the premise cannot be taken off the claim
 cp -r "$RB/peek.cert" "$RB/peek_t.cert"
@@ -5384,7 +5424,7 @@ exec "$REAL_NURLC" "$@"
 EOF3
 chmod +x "$RB/oldernurlc.sh"
 v1out="$(REAL_NURLC="$NURLC" "$C" certify "$RB/init.nu" --nurlc "$RB/oldernurlc.sh" --formal "$ROOT/formal" --out "$RB/init_old.cert" 2>&1)"; v1rc=$?
-if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 2"; then
+if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 5"; then
     ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
 else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
 
