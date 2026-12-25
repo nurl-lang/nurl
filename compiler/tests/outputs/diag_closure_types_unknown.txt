@@ -9,7 +9,7 @@ compiler/tests/diag_closure_types_unknown.nu:6:32: error: unknown type 'Foo' in 
 compiler/tests/diag_closure_types_unknown.nu:8:32: error: unknown type 'Foo' in the return type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ option → i { : g \ i x → ?Foo { ^ @ ?Foo { F } } ^ 0 }
                            ^
-compiler/tests/diag_closure_types_unknown.nu:10:25: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a parameter type. A function that takes nothing has no parameters: '@ f → i'.
+compiler/tests/diag_closure_types_unknown.nu:10:25: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
 @ nothing → i { : g \ v x → i { ^ 1 } ^ 0 }
                       ^
 error: aborting due to 4 previous errors

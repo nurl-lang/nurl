@@ -223,6 +223,11 @@ max_body_bytes = 0                           # 0 = no limit
 max_ranges = 64                              # 0 turns range requests off
 http2 = true                                 # h2 by ALPN on TLS, h2c on plain addresses
 http3 = true                                 # HTTP/3 (UDP, same port) beside TLS addresses
+metrics = "127.0.0.1:9113"                   # /metrics for Prometheus, on an address of its own
+
+[telemetry]                                  # traces and metrics to an OpenTelemetry backend
+service = "edge"                             # this proxy's name there
+trust_callers = false                        # true: a client's trace goes on here
 
 [[upstream]]
 name = "app"
@@ -260,6 +265,7 @@ location = [
   { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
   { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
   { exact = "/health", return = 200, body = "ok\n" },
+  { exact = "/metrics", metrics = true },     # the same text as [global] metrics
   { path = "/old/", return = 301, location = "https://example.com/" },
 ]
 
@@ -320,17 +326,46 @@ end the string or add a key. A literal string (`'…'`) has no escapes,
 so a value holding a quote is refused there. Comments are not looked
 at. The filling is `stdlib/ext/toml_env.nu`'s, for any TOML document.
 
+### Traces and metrics
+
+`[global] metrics` opens an address that answers `/metrics` in Prometheus'
+text format or, for who asks, OpenMetrics:
+
+- `http_server_request_duration_seconds`: how many requests and how long
+  they took, by server name, location, method, status and protocol.
+- `http_client_request_duration_seconds`: the same for each attempt at an
+  upstream server, by its host and port, with the kind of error where there
+  was no answer.
+- `nproxy_connections`: connections with clients that are open.
+
+Whoever reaches that address reads them: keep it off the open net.
+
+`[telemetry]` sends these numbers, and a trace of every request, to an
+OpenTelemetry backend (`packages/otel`). The standard `OTEL_*` variables say
+where to and how: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_TRACES_SAMPLER` and the
+others. A request has a server span named after its location (`GET /api/`) and
+a client span for each attempt at an upstream, and the upstream gets the
+request with that span in its `traceparent`. By default a client is a
+stranger: its trace is linked to, its `tracestate` and `baggage` stop here,
+and it does not decide what is sampled. With `trust_callers = true` its trace
+goes on.
+
+A query, a body and the fields of a request but `User-Agent` are in neither.
+A backend that is slow or gone holds no request up. Without `[telemetry]` the
+trace fields of a request pass through as they came.
+
 ### As a unikernel
 
 nproxy has no C dependency, so it also boots as a unikernel: a
 bootable x86-64 PVH image (QEMU microvm, Firecracker, cloud-hypervisor,
-Unikraft Cloud), about 1.9 MB, with the configuration, certificates and
+Unikraft Cloud), about 3.6 MB, with the configuration, certificates and
 files baked in — or the files served from a mounted volume (below).
 
 ```sh
-unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root -o nproxy.elf
+cd packages/nproxy && nurlpkg install         # its dependencies, into ./deps
+../../unikernel/build_unikernel.sh src/main.nu --fs ./root -o nproxy.elf
 NURL_APPEND='NPROXY_CONFIG=/nproxy.toml UPSTREAM=10.0.2.2:8081' \
-  unikernel/run_qemu.sh nproxy.elf -t 0 -- -m 256 \
+  ../../unikernel/run_qemu.sh nproxy.elf -t 0 -- -m 256 \
   -netdev user,id=n0,hostfwd=tcp::8080-:8080,hostfwd=tcp::8443-:8443,hostfwd=udp::8443-:8443 \
   -device virtio-net-device,netdev=n0
 ```
@@ -341,7 +376,8 @@ certificate files and any static root. The kernel command line's
 the file's `${NAME}` references come from there. The guest gets its
 address by DHCP, and the access log (`"-"`) goes to the console. All
 of HTTP/1.1, HTTP/2, HTTP/3, TLS and proxying work there, over the
-unikernel's own TCP/UDP stack. A guest has no signals, so it stops when
+unikernel's own TCP/UDP stack. `/metrics` and `[telemetry]` work too, the `OTEL_*` variables
+on the command line. A guest has no signals, so it stops when
 the hypervisor stops it, without the graceful drain. It has one vCPU
 (`unikernel/README.md` states the limits).
 
@@ -362,7 +398,7 @@ deployment, and point a `root` or `alias` under its mount point
 www ./site` fills it):
 
 ```sh
-unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root --disk -o nproxy.elf
+../../unikernel/build_unikernel.sh src/main.nu --fs ./root --disk -o nproxy.elf
 UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 \
   --env NPROXY_CONFIG=/nproxy.toml --env UPSTREAM=app.internal:8081 \
   --volume www:/www
@@ -476,12 +512,18 @@ nproxy used the equivalent `nproxy.toml` (`access_log = "off"`,
 
 ## Tests
 
+`tests/deps.sh` links the packages nproxy needs, from beside it, where
+`nurlpkg install` would put them, and `tests/build.sh` builds a program with
+them; the scripts do so themselves. They build with this checkout's compiler,
+or with an installed toolchain's `nurl` that `$NURL` names.
+
 ```sh
 ./nurl.sh packages/nproxy/tests/head_test.nu /tmp/t && /tmp/t     # parser, chunked scanner
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
 packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
 packages/nproxy/tests/cache_conformance.sh                        # the cache against RFC 9111 (tests/CONFORMANCE.md)
+packages/nproxy/tests/telemetry_test.py                           # traces and metrics (needs tests/requirements.txt)
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)
 packages/nproxy/tests/unikraft_cloud_test.sh                      # …on Unikraft Cloud (needs UKC_TOKEN; opt-in)
 ```
@@ -514,5 +556,6 @@ and kept across a restart.
 | `src/proxy_cache.nu` | the cache in the proxy's exchange: lookup, revalidation, keeping a body |
 | `src/static.nu` | static files |
 | `src/log.nu` | the access log |
+| `src/telemetry.nu` | what is told of a request: its spans and how long it took |
 | `src/serve.nu` | listeners, the request loop, the stop |
 | `src/main.nu` | the command |

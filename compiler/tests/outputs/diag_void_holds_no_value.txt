@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_void_holds_no_value.nu:11:9: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
+@ takes v x → i { ^ 0 }
+        ^
+compiler/tests/diag_void_holds_no_value.nu:13:31: error: 'v' cannot be a binding type: 'v' has no value, so nothing holds one. Run the call as a statement of its own, '( f )'.
+@ binds ( @ v i ) g → v { : v r ( g 1 ) }
+                            ^
+compiler/tests/diag_void_holds_no_value.nu:15:11: error: '?v' cannot be the return type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+@ opt → ?v { ^ @ ?v { F } }
+        ^
+compiler/tests/diag_void_holds_no_value.nu:17:16: error: '[v' cannot be a binding type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+@ sl → v { : [v z [v |] }
+             ^
+compiler/tests/diag_void_holds_no_value.nu:18:18: error: '( Bx v )' cannot be a binding type: its field 'x' would be a 'v', which has no value, so nothing holds one. Give that type parameter a type with values.
+@ inst → v { : ( Bx v ) b @ ( Bx v ) {} }
+               ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

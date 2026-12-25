@@ -740,3 +740,15 @@ inline @ __hd_reg_byte i c → b { ^ ( __hd_in c 3170393202611978240 51881467644
     }
     ^ F
 }
+
+// Does the request ask for OpenMetrics (its Accept field names the type)?
+@ hd_accepts_openmetrics ( Slice u ) b ( Vec i ) hs i n → b {
+    : ~ i k 0
+    ~ < k n {
+        ? ( hd_ci_eq b ( hd_name_off hs k ) ( hd_name_len hs k ) `accept` ) {
+            ? ( string_contains ( string_from_slice b ( hd_value_off hs k ) ( hd_value_len hs k ) ) `application/openmetrics-text` ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}

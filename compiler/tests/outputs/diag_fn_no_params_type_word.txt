@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_fn_no_params_type_word.nu:4:8: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a parameter type. A function that takes nothing has no parameters: '@ f → i'.
+compiler/tests/diag_fn_no_params_type_word.nu:4:8: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
 @ main v → v {
        ^
 error: aborting due to 1 previous error

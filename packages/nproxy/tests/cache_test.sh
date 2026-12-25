@@ -40,7 +40,7 @@ contains() { # what haystack needle
 }
 
 for t in nproxy:src/main.nu cache_upstream:tests/support/cache_upstream.nu; do
-    "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
+    "$PKG/tests/build.sh" "$W" "${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
 done
 ok "built"
 

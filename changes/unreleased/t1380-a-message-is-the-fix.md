@@ -28,8 +28,9 @@
 - **Every field has a name** (AGORA-1380). `: P { i x i }` took the second
   `i` for a field that nothing could read. Migration: name it.
 - **`v` is no type of a value** (AGORA-1380): not of a binding, a field, a
-  parameter, a payload, an element or a type argument. LLVM refused the
-  module. A function that returns nothing is `→ v` as before.
+  parameter, a payload or an element. LLVM refused the module. A function
+  that returns nothing is `→ v` as before, and a generic one may be asked for
+  it, `( fail [v] … )`, where the type is of its result only.
 - **A `_` arm binds nothing** (AGORA-1380): `_ x → …` read `x` out of a
   variant nobody had named. Migration: `_ → …`, or name the variant.
 - **A name at file scope is one thing** (AGORA-1380): a function, a global or

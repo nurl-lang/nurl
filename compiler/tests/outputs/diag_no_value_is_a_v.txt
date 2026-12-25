@@ -1,34 +1,28 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_no_value_is_a_v.nu:7:7: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a struct field type. Leave it out, or write the type of what is held.
+compiler/tests/diag_no_value_is_a_v.nu:7:7: error: 'v' cannot be a struct field type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 : P { v x i y }
       ^
-compiler/tests/diag_no_value_is_a_v.nu:9:11: error: 'v' says that a function returns nothing. No value has that type, so it cannot be an enum variant's payload type. Leave it out, or write the type of what is held.
+compiler/tests/diag_no_value_is_a_v.nu:9:11: error: 'v' cannot be an enum variant's payload type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 : | E { A v B }
           ^
-compiler/tests/diag_no_value_is_a_v.nu:11:5: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a global declaration's type. Leave it out, or write the type of what is held.
+compiler/tests/diag_no_value_is_a_v.nu:11:5: error: 'v' cannot be a global declaration's type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 : v g 0
     ^
-compiler/tests/diag_no_value_is_a_v.nu:13:19: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a binding type. Run the call as a statement of its own, '( f )'.
+compiler/tests/diag_no_value_is_a_v.nu:13:19: error: 'v' cannot be a binding type: 'v' has no value, so nothing holds one. Run the call as a statement of its own, '( f )'.
 @ local → i { : v x 1 ^ 0 }
                 ^
-compiler/tests/diag_no_value_is_a_v.nu:15:13: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a parameter type. A function that takes nothing has no parameters: '@ f → i'.
+compiler/tests/diag_no_value_is_a_v.nu:15:13: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
 @ parameter v x → i { ^ 0 }
             ^
-compiler/tests/diag_no_value_is_a_v.nu:17:11: error: '[v' would hold a 'v', and no value has that type: it says that a function returns nothing. Write the type of what is held; a value that only is there or is not is a 'b'.
+compiler/tests/diag_no_value_is_a_v.nu:17:11: error: '[v' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 @ element [v x → i { ^ 0 }
           ^
-compiler/tests/diag_no_value_is_a_v.nu:19:10: error: '?v' would hold a 'v', and no value has that type: it says that a function returns nothing. Write the type of what is held; a value that only is there or is not is a 'b'.
+compiler/tests/diag_no_value_is_a_v.nu:19:10: error: '?v' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 @ option ? v x → i { ^ 0 }
          ^
-compiler/tests/diag_no_value_is_a_v.nu:21:19: error: '( Vec v )' would hold a 'v', and no value has that type: it says that a function returns nothing. Write the type of what is held; a value that only is there or is not is a 'b'.
-@ a_vec → i { : ( Vec v ) x ( vec_new [v] ) ^ 0 }
-                ^
-compiler/tests/diag_no_value_is_a_v.nu:23:39: error: '( vec_new [v] … )': no value has the type 'v'; it says that a function returns nothing. Write the type of the values the call is for.
-@ type_argument → i { ( vec_new [v] ) ^ 0 }
-                                    ^
-compiler/tests/diag_no_value_is_a_v.nu:25:17: error: '( @ i v )' would hold a 'v', and no value has that type: it says that a function returns nothing. Write the type of what is held; a value that only is there or is not is a 'b'.
+compiler/tests/diag_no_value_is_a_v.nu:21:17: error: '( @ i v )' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
 @ closure_takes ( @ i v ) f → i { ^ 0 }
                 ^
-error: aborting due to 10 previous errors
+error: aborting due to 8 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

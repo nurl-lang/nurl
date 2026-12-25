@@ -18,10 +18,6 @@ $ `stdlib/core/vec.nu`
 
 @ option ? v x → i { ^ 0 }
 
-@ a_vec → i { : ( Vec v ) x ( vec_new [v] ) ^ 0 }
-
-@ type_argument → i { ( vec_new [v] ) ^ 0 }
-
 @ closure_takes ( @ i v ) f → i { ^ 0 }
 
 @ main → i { ^ 0 }
