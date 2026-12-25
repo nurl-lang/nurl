@@ -22784,7 +22784,8 @@ unsafe @ eng_byte s w i k → i {
 // was bound: codegen moves the drop flag. What a join chose was not.
 @ __eng_whole_kept i own i al i vid → b {
     ? == ( fv_kind vid ) VK_PARAM { ^ != ( fp_mode ( fv_pidx vid ) ) PM_SINK } {}
-    ^ || == own OW_O > ( sq_len al ) 1
+    // (…and nothing moves it out of a payload an arm borrows.)
+    ^ || || == own OW_O > ( sq_len al ) 1 ( fx_has vid FX_ENUM_LENT )
 }
 
 // A closure made here gives capture `op` (read as `av`) away when it runs, and
@@ -113331,7 +113332,7 @@ unsafe @ __l2n_list s lst → s {
 // releases it: the body is not told that it may give it away, and the engine
 // refuses a body that does, as `( eat v )` outside a closure is refused.
 @ __cap_lent_payload i syms s v → b {
-    ? ( seq ( nurl_sym_get2 syms v `__enum_pl` ) `1` ) { ^ T } {}
+    ? || ( seq ( nurl_sym_get2 syms v `__enum_pl` ) `1` ) != 0 ( nurl_str_to_int ( nurl_sym_get2 syms ( mem_udrop_ptr_of syms v ) `__slel` ) ) { ^ T } {}
     ^ && != 0 g_lview_n != 0 ( nurl_str_len ( __lent_view_root syms v F ) )
 }
 

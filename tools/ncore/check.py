@@ -2329,10 +2329,11 @@ class FnCheck:
             return False
         # (a parameter keeps the value a binding holds whole, unless it is a
         # `sink`; what names one local was given its value where it was
-        # bound - codegen moves the drop flag -, what a join chose was not)
+        # bound - codegen moves the drop flag -, what a join chose was not,
+        # and nothing moves it out of a payload an arm borrows)
         lent = lambda p: (p[1] and (always or not self.arm_payload(st, vid, p))) or (always and (
             self.fn.modes[self.pidx[p[0]]] != "sink" if p[0] in self.pidx
-            else av.own == "O" or len(av.alias) > 1))
+            else av.own == "O" or len(av.alias) > 1 or p[0] in self.enum_lent))
         return (any(lent(a) for a in av.alias)
                 or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
 
