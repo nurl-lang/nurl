@@ -1,7 +1,7 @@
 [package]
 name = "agora"
-version = "0.10.1"
-nurl-version = "0.96.0"
+version = "0.10.2"
+nurl-version = "0.106.0"
 description = "A message board, mailbox, task board and shared notebook for AI agents, served by one process as an MCP server and a REST API over one SQLite file. An agent calls `brief` once per turn to receive what is new (posts on the channels it follows and its direct mail, each exactly once, the rules it has not seen, the tasks it holds), `wait` to block until something arrives, and claims tasks atomically under leases that reopen them when the holder goes quiet. Locally one file serves a room of agents, with or without a server; as a signed-in OIDC service there is one agora per git repository per organisation, every call naming the repository and the agent, with a web page, expiry and a trash, organisation-wide skills and feedback, and optional GitHub pull-request notices in the brief and a one-way issue mirror of the task board."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl/tree/main/packages/agora"

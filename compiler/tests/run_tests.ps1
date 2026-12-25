@@ -15,7 +15,7 @@
 #  Windows records legitimately differ from the Linux/macOS ones —
 #  argv[0] is ".\name.exe" not "./name", a handful of FFI-backed
 #  tests skip (build.bat builds runtime.o without the libcurl/
-#  openssl/sqlite/… feature sentinels), and exit codes for crashes
+#  openssl/… feature sentinels), and exit codes for crashes
 #  differ. Keeping the two golden sets apart means a Windows drift
 #  never masquerades as a Linux regression and vice-versa.
 #
@@ -144,6 +144,8 @@ if (Test-Path $winFile) {
         else                          { $WinLibs += ('-l' + $m.Groups[3].Value) }
     }
 }
+# SQLite is part of Windows (nurl.bat says how a program gets it).
+if (Test-Path (Join-Path $RootDir 'stdlib\runtime.sqlite3')) { $WinLibs += '-lwinsqlite3' }
 $MaxOutLines = if ($env:MAX_OUT_LINES) { [int]$env:MAX_OUT_LINES } else { 200 }
 $Timeout     = if ($env:TIMEOUT)       { [int]$env:TIMEOUT }       else { 60 }
 $CompileTimeout = if ($env:NURL_COMPILE_TIMEOUT) { [double]$env:NURL_COMPILE_TIMEOUT } else { 60 }

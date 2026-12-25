@@ -1748,7 +1748,7 @@ footer { color: var(--dim); font-size: 12px; margin-top: 28px; }
     : ?i q ( string_index_of data `'` )
     ?? q { T _ → { ( __rk_tag ) ( nurl_eprintln `the data directory may not contain a single quote` ) ^ 1 } F _ → {} }
     : ~ String bin ( string_new )
-    ?? ( fs_readlink `/proc/self/exe` ) {
+    ?? ( env_exe_path ) {
         T p → { = bin p }
         F _e → { = bin ( string_from ( nurl_argv 0 ) ) }
     }
