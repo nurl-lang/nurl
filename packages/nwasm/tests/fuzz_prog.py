@@ -7,12 +7,13 @@ tests/fuzz_diff.sh feeds random bytes to `wasm-tools smith`: any instruction,
 little structure. This one writes the code compilers write, and more of it
 than there are registers: functions that call each other with values waiting
 on the operand stack, nested counted loops over many live locals, loop
-counters compared against spilled bounds, selects, br_table, bulk memory,
-indirect calls, 128-bit vectors of every instruction. Every module exports
-`run`, which folds each function's results, the globals and the memory into
-one i64; that number must be the same on tier 8, tier 8 without AVX-512 and
-without BMI2, tier 7, tier 7 with bounds checks, the interpreter and wasmtime
-(a trap must be the same trap everywhere).
+counters compared against spilled bounds, selects, br_table, branches that
+carry values, bulk memory, indirect calls, byte orders put together by hand,
+128-bit vectors of every instruction. Every module exports `run`, which folds
+each function's results, the globals and the memory into one i64; that number
+must be the same on tier 8, tier 8 without AVX-512 and without BMI2, tier 7,
+tier 7 with bounds checks, the interpreter and wasmtime (a trap must be the
+same trap everywhere).
 
 Needs wasm-tools and wasmtime on PATH.
 """
@@ -120,6 +121,8 @@ class Gen:
         self.calls = self.r.random() < 0.85
         self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
         self.wides = self.r.random() < 0.3        # 128-bit products
+        self.copies = self.r.random() < 0.25      # loops that copy a byte a turn
+        self.bytes = self.r.random() < 0.3        # byte orders put together by hand
         self.budget = 400_000
 
     # ── expressions ─────────────────────────────────────────────
@@ -240,12 +243,18 @@ class Gen:
             return self.expr(t, d - 1) + self.expr(t, d - 1) + self.cond(d - 1) + ["select"]
         if k < 0.28:
             return self.cond(d - 1) + [f"if (result {t})"] + self.expr(t, d - 1) + ["else"] + self.expr(t, d - 1) + ["end"]
+        if r.random() < 0.06:
+            return self.carried(t, d)
         if t == "v128":
             return self.vexpr(d)
         if self.vec and k > 0.28 and r.random() < 0.18:
             return self.scalar_of(t, d)
         if t in FLOATS:
             return self.fexpr(t, d, k)
+        if self.bytes and r.random() < 0.12:
+            c = self.byteorder(t, d)
+            if c:
+                return c
         b = BITS[t]
         if k < 0.40:
             ld = r.choice(["load", "load8_u", "load8_s", "load16_u", "load16_s"] + (["load32_u", "load32_s"] if b == 64 else []))
@@ -276,6 +285,89 @@ class Gen:
         x = self.expr(t, d - 1)
         y = self.const(t) if r.random() < 0.4 else self.expr(t, d - 1)
         return x + y + [f"{t}.{op}"]
+
+    def carried(self, t, d):
+        """A block's value that a branch takes out of it, past what else is
+        on the stack: the moves of a br, a br_if or a br_table."""
+        r = self.r
+        lab = f"$b{self.nlab}"
+        self.nlab += 1
+        under = [self.expr(r.choice(self.types), r.randint(0, 1)) for _ in range(r.randint(0, 3))]
+        out = [f"block {lab} (result {t})"] + [x for u in under for x in u] + self.expr(t, d - 1)
+        k = r.random()
+        self.charge(6)
+        if k < 0.4:
+            return out + [f"br {lab}", "end"]
+        if k < 0.55:
+            return out + self.expr("i32", d - 1) + [f"br_table {lab} {lab}", "end"]
+        return out + self.cond(d - 1) + [f"br_if {lab}"] + ["drop"] * (len(under) + 1) + self.expr(t, d - 1) + ["end"]
+
+    def byteorder(self, t, d):
+        """The bytes of one value, or nearly, put together in another order:
+        reversed most of the time, by any tree of shifts, rotates and masks."""
+        r = self.r
+        st = r.choice(INTS)                       # the source's type
+        ks = [k for k, x in enumerate(self.f.locals) if x == st and k not in self.busy]
+        ts = [k for k, x in enumerate(self.f.locals) if x == t and k not in self.busy]
+        if not ks:
+            return None
+        k = r.choice(ks)
+        w, sw = BITS[t] // 8, BITS[st] // 8
+        top = r.choice((min(w, sw) - 1,) * 4 + (sw - 1, 1, r.randrange(1, sw)))
+        order = [top - i if i <= top else None for i in range(w)]
+        j = r.random()
+        if j < 0.15:
+            order[r.randrange(w)] = r.choice([None] + list(range(sw)))
+        elif j < 0.2:
+            order = [r.choice([None] + list(range(sw))) for _ in range(w)]
+        pieces = {}                               # by how far a byte moves
+        for i, b in enumerate(order):
+            if b is not None:
+                pieces.setdefault((b - i, r.randrange(3) if r.random() < 0.3 else 0), []).append(i)
+        if not pieces:
+            return None
+        ct = "i64" if "i64" in (t, st) else "i32"  # what it is computed in
+        cw = BITS[ct] // 8
+        x = [f"local.get {k}"]
+        if ct != st:
+            x += [r.choice(("i64.extend_i32_u", "i64.extend_i32_s"))]
+        pre = self.expr(st, d - 1) + [f"local.set {k}"] if r.random() < 0.5 else []
+        if r.random() < 0.15 and len(ks) > 1:     # the source moves while it is read
+            k2 = r.choice(ks)
+            pre += [f"local.get {k}", f"local.set {k2}"]
+            x[0] = f"local.get {k2}"
+        out = []
+        for (by, _), to in r.sample(sorted(pieces.items()), len(pieces)):
+            mask = sum(255 << 8 * i for i in to)
+            sh, n = ("shr_u" if by > 0 else "shl"), abs(by) * 8
+            src = sum(255 << 8 * (i + by) for i in to)
+            if r.random() < 0.15:
+                sh, n = r.choice((("rotr", by * 8 % (8 * cw)), ("rotl", -by * 8 % (8 * cw))))
+            signed = lambda m: m - (1 << 8 * cw) if m >> (8 * cw - 1) else m
+            move = [f"{ct}.const {n}", f"{ct}.{sh}"] if n or r.random() < 0.1 else []
+            lost = (1 << 8 * cw) - 1 & (((1 << 8 * cw) - 1) << n if sh == "shl" else ((1 << 8 * cw) - 1) >> n)
+            c = list(x)
+            if mask == lost and sh in ("shl", "shr_u"):
+                c += move                         # what the shift drops needs no mask
+            elif r.random() < 0.5:
+                c += [f"{ct}.const {signed(src)}", f"{ct}.and"] + move
+            else:
+                c += move + [f"{ct}.const {signed(mask)}", f"{ct}.and"]
+            out.append(c)
+        while len(out) > 1:                       # any tree
+            a = out.pop(r.randrange(len(out)))
+            q = r.randrange(len(out))
+            c = a + out[q] + [f"{ct}.{r.choice(('or', 'or', 'or', 'xor', 'add'))}"]
+            if ts and ct == t and r.random() < 0.15:
+                c.append(f"local.tee {r.choice(ts)}")
+            if r.random() < 0.03:                 # another value from here on
+                c += [f"local.get {k}", f"{st}.const 1", f"{st}.add", f"local.set {k}"]
+            out[q] = c
+        self.charge(8 * w)
+        c = pre + out[0]
+        if ct != t:
+            c.append("i32.wrap_i64")
+        return c
 
     def fexpr(self, t, d, k):
         r = self.r
@@ -457,6 +549,55 @@ class Gen:
         self.busy -= held
         return head + [f"block {ex}", f"loop {lab}"] + body + tail + ["end", "end"]
 
+    def copyloop(self):
+        """A byte a turn from one place to another, as a compiler writes a copy
+        nobody called memcpy: close together, on top of each other or apart,
+        with offsets, and now and then over the end of the memory. Some are
+        almost such a loop and must stay what they are."""
+        r = self.r
+        cs = [k for k, x in enumerate(self.f.locals) if x == "i32" and k not in self.busy]
+        if len(cs) < 4 or self.mult > 300:
+            return self.assign(2)
+        i, d, s, n = r.sample(cs, 4)
+        near = r.random() < 0.6
+        out = self.expr("i32", 1) + ["i32.const 16383", "i32.and", f"local.set {s}"]
+        if near:
+            out += [f"local.get {s}", f"i32.const {r.randint(0, 48)}", "i32.add", f"i32.const {r.randint(0, 24)}", "i32.sub", f"local.set {d}"]
+        else:
+            out += self.expr("i32", 1) + ["i32.const 16383", "i32.and", f"local.set {d}"]
+        if self.risky and r.random() < 0.15:      # over the end: what came before it is written
+            out += [f"i32.const {PAGE - r.randint(1, 60)}", f"local.set {r.choice((d, s))}"]
+        first = r.choice([0, 0, 0, 1, 5])
+        size = r.choice([r.randint(1, 20), r.randint(16, 90)])
+        self.charge(12 * size)
+        cmp = r.choice(["lt_u", "lt_u", "ne", "lt_s"])
+        k = first + size if cmp == "ne" or r.random() < 0.9 else 0
+        out += [f"i32.const {first}", f"local.set {i}", f"i32.const {k}", f"local.set {n}"]
+        bound = [f"local.get {n}"] if r.random() < 0.7 else [f"i32.const {k}"]
+        od, os = (r.choice([0, 0, 0, 1, 4, 15]) for _ in range(2))
+
+        def at(b):
+            x = [f"local.get {b}", f"local.get {i}"]
+            return (x if r.random() < 0.7 else x[::-1]) + ["i32.add"]
+
+        step = 1
+        load, store, extra = "i32.load8_u", "i32.store8", []
+        odd = r.random()
+        if odd < 0.08:
+            step = 2
+        elif odd < 0.14:
+            load = "i32.load8_s"
+        elif odd < 0.20:
+            extra = [f"i32.const {r.randint(1, 255)}", "i32.xor"]
+        elif odd < 0.24:
+            load, store = "i64.load8_u", "i64.store8"
+        if step == 2 and cmp == "ne":
+            cmp = "lt_u"
+        lab = f"$l{self.nlab}"
+        self.nlab += 1
+        return (out + [f"loop {lab}"] + at(d) + at(s) + [f"{load} offset={os}"] + extra + [f"{store} offset={od}",
+                f"local.get {i}", f"i32.const {step}", "i32.add", f"local.tee {i}"] + bound + [f"i32.{cmp}", f"br_if {lab}", "end"])
+
     def wide(self):
         """128-bit products as a compiler writes them: results through a stack
         slot, halves loaded back and added with their carries."""
@@ -509,12 +650,39 @@ class Gen:
                 out += [f"local.set {x}"]
         return out
 
+    def slot(self):
+        """The table's last slots, which hold LEAVES: one or more are written,
+        or one is called and its result counted."""
+        r = self.r
+        self.charge(8)
+        base, k = self.slots, r.random()
+        at = lambda n=1: ([f"i32.const {base + r.randrange(SLOTS + 1 - n)}"] if n > 1 or r.random() < 0.6 else
+                          self.expr("i32", 1) + [f"i32.const {SLOTS - 1}", "i32.and", f"i32.const {base}", "i32.add"])
+        f = "ref.null func" if r.random() < 0.02 else "ref.func $leaf" + (r.choice("0123") if r.random() < 0.97 else "4")
+        if k < 0.62:
+            return (["global.get $chk"] + self.leaf("i64") + self.leaf("i32") + at()
+                    + ["call_indirect (type $leaf)", "i64.add", "global.set $chk"])
+        if k < 0.80:
+            return at() + [f, "table.set 0"]
+        n = r.randint(1, 4)
+        if k < 0.86:
+            return at(n) + at(n) + [f"i32.const {n}", "table.copy"]
+        if k < 0.92:
+            return at(n) + [f, f"i32.const {n}", "table.fill 0"]
+        if k < 0.97:
+            return at(n) + [f"i32.const {r.randrange(5 - n)}", f"i32.const {n}", "table.init 0 $leaves"]
+        return [f, "i32.const 1", "table.grow 0", "drop"]
+
     def stmt(self, depth):
         r = self.r
         k = r.random()
         self.charge(2)
         if self.wides and r.random() < 0.3:
             return self.wide()
+        if self.slots and r.random() < 0.12:
+            return self.slot()
+        if self.copies and r.random() < 0.15:
+            return self.copyloop()
         if k < 0.42:
             return self.assign(r.randint(1, 4))
         if k < 0.50:
@@ -633,6 +801,7 @@ class Gen:
     def module(self):
         r = self.r
         nf = r.randint(2, 7)
+        self.slots = nf + 1 if r.random() < 0.4 else 0
         for k in range(nf):
             self.func(k)
         main = ['(func (export "run") (result i64)']
@@ -651,8 +820,10 @@ class Gen:
         main[0] += " (local $p i32)"
         r2 = random.Random(r.random())
         data = "".join(f"\\{r2.randrange(256):02x}" for _ in range(256))
-        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1} funcref)",
+        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1 + SLOTS} funcref)",
                 "(elem (i32.const 0) " + " ".join(f"$f{k}" for k in range(nf)) + ")"]
+        if self.slots:
+            head += LEAVES + [f"(elem (i32.const {nf + 1}) " + " ".join(f"$leaf{k % 4}" for k in range(SLOTS)) + ")"]
         head += [f"(global (mut {t}) ({t}.const {'i32x4 5 -6 7 ' if t == 'v128' else ''}{k + 3}))" for k, t in enumerate(self.gty)]
         head += ["(global $chk (mut i64) (i64.const 14695981039346656))"]
         for t in FLOATS:
@@ -666,7 +837,22 @@ class Gen:
         return "\n".join(head + self.out + main + [")"])
 
 
+# what the table's last slots hold, and the types of a call through them
+SLOTS = 8
+LEAVES = [
+    "(type $leaf (func (param i64 i32) (result i64)))",
+    "(func $leaf0 (type $leaf) (i64.add (local.get 0) (i64.extend_i32_s (local.get 1))))",
+    "(func $leaf1 (type $leaf) (i64.xor (i64.mul (local.get 0) (i64.const 3)) (i64.extend_i32_u (local.get 1))))",
+    "(func $leaf2 (type $leaf) (i64.load (i32.and (local.get 1) (i32.const 1023))))",
+    "(func $leaf3 (type $leaf) (loop (local.set 0 (i64.rotl (local.get 0) (i64.const 7))) "
+    "(br_if 0 (local.tee 1 (i32.and (i32.sub (local.get 1) (i32.const 1)) (i32.const 7))))) (local.get 0))",
+    "(func $leaf4 (param i64) (result i64) (local.get 0))",
+    "(elem $leaves func $leaf0 $leaf1 $leaf2 $leaf3 $leaf4)",
+]
+
+os.environ["NURL_NWASM_TIER"] = "0"  # code from the first call on, except where an engine says otherwise
 ENGINES = (("rjit", {}), ("rjit-v3", {"NURL_CPU_V4": "0"}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}),
+           ("mixed", {"NURL_NWASM_TIER": "2"}),
            ("tmpl", {"NURL_NWASM_RJIT": "0"}),
            ("tmpl-checks", {"NURL_NWASM_GUARD": "0"}), ("interp", {"NURL_NWASM_JIT": "0"}))
 

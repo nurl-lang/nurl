@@ -21,7 +21,7 @@ modules (`A2/`).
 
 | Phase | Library | What it holds |
 |---|---|---|
-| A1 | `A1.lean`, `A1/` | The core calculus: owned `Vec` trees (a `String` is a `Vec` of bytes), moves and drop flags, borrows and views, reallocation, `inout`, `sink`, calls checked against function summaries. Single-threaded, no panics. Soundness by progress and preservation. |
+| A1 | `A1.lean`, `A1/` | The core calculus: owned `Vec` trees (a `String` is a `Vec` of bytes), moves and drop flags, borrows and views, reallocation, `inout`, `sink`, calls checked against function summaries. Single-threaded; a panic ends the run without unwinding. Soundness by progress and preservation. |
 | A2 | `A2.lean`, `A2/` | A1's modules, copied and extended: structs and enums, closures and trait objects (packages), panics with unwinding and `recover`, the drop journal, destructors, early exits; leak freedom. A2 does not import A1. |
 | A3 | `A3.lean`, `A3/` | Threads on A2's step: spawn, `Arc`, `Locked` / `Mutex`, `RwLocked`, `Atomic`, channels, library handles, closures across threads, module globals; data-race freedom. |
 | B | `B.lean`, `B/` | Models of the standard library's raw code (`unsafe` blocks and allocator calls), with their memory-safety theorems, and the table of library calls a certificate reads (`B.summaryTable`). |
@@ -188,7 +188,7 @@ The theorems the claim rests on, with their hypotheses, are listed by name
 and file in [`CLAIM.md`](CLAIM.md). The tables below say which module
 holds what, to find a proof or a definition. Modules named `*Witness`
 hold witness programs: a program written in the calculus, typed, with the
-crown theorems applied to it.
+main theorems applied to it.
 
 ### A1
 
@@ -332,7 +332,7 @@ run of the proof in CI has it in its summary.
 | `D/Path.lean` | the drop-path graph (`D.FnCFG`) and its checker, one pass over blocks and edges (`D.checkCFG`, `D.checkCFGs`), sound for every path to a return and every finite run (`D.checkCFGs_sound`, `D.checkCFGs_prefix_sound`); refusals the kernel confirms (`D.refutesPre_no_witness`, `D.refutesRet_no_witness`, `D.refutesKeep_sound`) |
 | `D/Tie.lean`, `D/TieReg.lean`, `D/Sim.lean` | the graph's operations related to A2's frame, scope-end and panic semantics one operation at a time (`D.Tie.tie_dropSlot`, `D.Tie.tie_exit_scopes`, `D.Tie.tie_panic_accepted`, `D.Tie.tie_frame_end_no_leak`), through the extractor's register slots, and through the sweep after each A2 step |
 | `D/Straight.lean`, `D/Control.lean`, `D/CallStep.lean`, `D/CallSim.lean`, `D/CallWhole.lean`, `D/CallFrame.lean`, `D/CallRes.lean`, `D/Own*.lean`, `D/RunCov.lean`, `D/RunCover.lean`, `D/RecoverFrame.lean`, `D/HandOver.lean`, `D/ForceFlag.lean`, `D/ExitFree.lean`, `D/Rename.lean`, `D/Shadow.lean`, `D/ShadowEmb.lean`, `D/ResHand.lean` | the simulation of a function body against its lowering: straight-line bodies, branches and loops, calls on the caller's frame, the emitted order of operations against the ideal one |
-| `D/Embed.lean`, `D/EmbDefs.lean`, `D/EmbCheck.lean`, `D/EmbCert.lean`, `D/EmbRun.lean`, `D/EmbAt.lean`, `D/EmbCall.lean`, `D/EmbSim.lean` | a certificate's embedding record (`drops_embedded`) of a body in its extracted graph, its check, and its run (`D.Tie.FnEmb.Holds.sim`) |
+| `D/Embed.lean`, `D/EmbDefs.lean`, `D/EmbCheck.lean`, `D/EmbCert.lean`, `D/EmbRun.lean`, `D/EmbAt.lean`, `D/EmbCall.lean`, `D/EmbBack.lean`, `D/EmbSim.lean` | a certificate's embedding record (`drops_embedded`) of a body in its extracted graph, its check, and its run (`D.Tie.FnEmb.Holds.sim`) |
 | `D/RangeVersion.lean` | the guard of a loop versioned by its range checks (`D.RangeVersion.index_below_length`) |
 
 ### F

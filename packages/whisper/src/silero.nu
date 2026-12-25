@@ -31,6 +31,7 @@ $ `stdlib/std/float.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/ext/env.nu`
 $ `stdlib/std/path.nu`
 $ `deps/safetensor/src/safetensor.nu`
 
@@ -218,7 +219,7 @@ $ `deps/safetensor/src/safetensor.nu`
 //   <exe-dir>/vad/…, <exe-dir>/../share/whisper/vad/…, ./vad/… (package dir).
 // "" = not found.
 @ silero_default_path → String {
-    : !String IoErr exe ( fs_readlink `/proc/self/exe` )
+    : !String IoErr exe ( env_exe_path )
     ?? exe {
         T ep → {
             : String bindir ( path_dirname ( string_data ep ) )

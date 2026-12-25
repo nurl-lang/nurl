@@ -4,6 +4,7 @@ $ `wire.nu`
 $ `stdlib/std/encode.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/protobuf.nu`
+$ `stdlib/ext/rpc_watch.nu`
 $ `stdlib/core/slice.nu`
 
 @ grpc_metadata_new → ( Vec Header ) { ^ ( vec_new [Header] ) }
@@ -410,4 +411,20 @@ $ `stdlib/core/slice.nu`
         F e → { ^ @ !( Vec Header ) GrpcError { F e } }
         T _ → ^ @ !( Vec Header ) GrpcError { T out }
     }
+}
+
+// ── who hears of a call ────────────────────────────────────────────
+
+// `/package.Service/Method` without its first slash.
+@ grpc_method_name s path → ( Slice u ) {
+    : ( Slice u ) all ( slice_of_str path )
+    ^ ? && > . all len 0 == 47 ( slice_byte all 0 ) ( slice_window [u] all 1 - . all len 1 ) all
+}
+
+// The call ended with `code`, by the peer or by who gave up on it. Of a
+// server's codes only some are its own errors; to a client each is one but OK.
+@ grpc_call_over RpcCall c i code b server → v {
+    : b error ? ! server != code GRPC_OK || || || || || == code GRPC_UNKNOWN == code GRPC_DEADLINE_EXCEEDED == code GRPC_UNIMPLEMENTED
+    == code GRPC_INTERNAL == code GRPC_UNAVAILABLE == code GRPC_DATA_LOSS
+    ( rpc_ended c ( grpc_code_name code ) | ? error RPC_ERROR 0 ? && server == code GRPC_UNIMPLEMENTED RPC_NO_METHOD 0 )
 }

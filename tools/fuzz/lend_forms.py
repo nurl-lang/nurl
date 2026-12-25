@@ -64,13 +64,22 @@ KINDS = {
             "? == ( vec_len [String] x ) 0 { ^ 0 } { ^ ( numof ( vec_at [String] x 0 ) ) }"),
     "opt": ("?String", "@ ?String { T ( txt ) }", "@ ?String { F }",
             "?? x { T t → { ^ ( numof t ) } F → { ^ 0 } }"),
+    # …a type with a destructor of the program's own, which has no copy: what is
+    # lent on some runs only can be read or handed back, and nothing else
+    "noc": ("Nc", "@ Nc { 1 ( txt ) }", "@ Nc { 0 ( string_new ) }", "^ ( numof . x s )"),
 }
+# (Helpers of the prelude that put a parameter into an option, which a type with
+# no copy cannot do: they are left out for it, and the sources that call them.)
+COPIES = re.compile(r"(?:^@|\() (?:wrap|wrapr|mix|either) ", re.M)
 
 PRELUDE = """$ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 
 : | Tr { Leaf i Node String Row ( Vec Tr ) }
 : R { i n String s }
+: Nc { i n String s }
+: ~ i g_ends 0
+% Drop Nc { @ drop Nc x → v { = g_ends + g_ends + . x n ( string_len . x s ) } }
 : ~ i g_made 0
 : ~ i g_last 0
 : ~ i g_sum 0
@@ -109,6 +118,7 @@ $ `stdlib/core/string.nu`
 @ wrapr V x i k → !V i { ? > k 5 { ^ @ !V i { F k } } {} ^ @ !V i { T x } }
 @ mix V x i k → !V i { ? > k 0 { ^ @ !V i { T ( mk ) } } {} ^ @ !V i { T x } }
 @ either V a V b i k → ?V { ? > k 0 { ^ @ ?V { T a } } {} ^ @ ?V { T b } }
+@ some ( Vec V ) v i k → ?V { ? > k 0 { ^ @ ?V { T ( mk ) } } {} ^ ( vec_get [V] v 0 ) }
 @ inner EV e → V { ?? e { None → {} One a → { ^ a } Two a b → { ^ b } } ^ ( nw ) }
 """
 
@@ -148,6 +158,14 @@ SOURCES = {
     "mixn": ": ( Vec V ) v ( mkv ) ?? ( mix ( vec_at [V] v 0 ) - 0 k ) { T s → { @@ s } F x → {} }",
     "mixb": ": ( Vec V ) v ( mkv ) : !V i e ( mix ( vec_at [V] v 0 ) k ) ?? e { T s → { @@ s } F x → {} }",
     "mixbn": ": ( Vec V ) v ( mkv ) : !V i e ( mix ( vec_at [V] v 0 ) - 0 k ) ?? e { T s → { @@ s } F x → {} }",
+    # …an option of an element: on the spot, bound, under a `: ~` name, joined
+    "some": ": ( Vec V ) v ( mkv ) ?? ( some v k ) { T s → { @@ s } F → {} }",
+    "somen": ": ( Vec V ) v ( mkv ) ?? ( some v - 0 k ) { T s → { @@ s } F → {} }",
+    "someb": ": ( Vec V ) v ( mkv ) : ?V e ( some v k ) ?? e { T s → { @@ s } F → {} }",
+    "somebn": ": ( Vec V ) v ( mkv ) : ?V e ( some v - 0 k ) ?? e { T s → { @@ s } F → {} }",
+    "somem": ": ( Vec V ) v ( mkv ) : ~ ?V e ( some v - 0 k ) ?? e { T s → { @@ s } F → {} }",
+    "somej": ": ( Vec V ) v ( mkv ) : V q ?? ( some v - 0 k ) { T s → s F → ( nw ) } @@ q",
+    "somebj": ": ( Vec V ) v ( mkv ) : ?V e ( some v - 0 k ) : V q ?? e { T s → s F → ( nw ) } @@ q",
     "nest": ": ( Vec V ) v ( mkv ) ?? ( wrap ( vec_at [V] v 0 ) ) { T s → { @@ s } F → {} }",
     "nestn": ": ( Vec PV ) v ( mkvp ) ?? ( mix . ( vec_at [PV] v 0 ) f - 0 k ) { T s → { @@ s } F x → {} }",
     "nestj": ": ( Vec V ) v ( mkv ) : V q ?? ( wrap ( vec_at [V] v 0 ) ) { T s → s F → ( nw ) } @@ q",
@@ -314,6 +332,8 @@ READ = {
 
 def of_kind(text, kind):
     v, mk, nw, ln = KINDS[kind]
+    if kind == "noc":
+        text = "".join(l for l in text.splitlines(True) if not (l.startswith("@ ") and COPIES.match(l)))
     text = text.replace("MK", mk).replace("NW", nw).replace("LEN", ln)
     return re.sub(r"\bV\b", lambda _: v, text)
 
@@ -497,7 +517,7 @@ def main():
     for k in KINDS:
         for s in SOURCES:
             for t in TARGETS:
-                if (s, t) not in SKIP and re.search(a.only, "%s.%s.%s" % (k, s, t)):
+                if (s, t) not in SKIP and not (k == "noc" and COPIES.search(SOURCES[s])) and re.search(a.only, "%s.%s.%s" % (k, s, t)):
                     groups[k, s].append(t)
     # `source.target kind…`, one line for the kinds a form is refused in; a
     # line `open source.target kind… : AGORA-N fault…` is a form known to fail

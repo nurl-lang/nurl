@@ -15,7 +15,8 @@
 #      (fuzz_prog.py), random instructions (fuzz_diff.sh), division by
 #      constants (divconst_diff.sh)
 #   4. the NURL compiler as a guest: nurlc.wasm compiles programs of its own
-#      test corpus on every engine; the IR must be the native compiler's
+#      test corpus on every engine, and itself once with the JIT as shipped;
+#      the IR must be the native compiler's
 #   5. the socket imports (net_test.sh)
 #
 # Needs the NURL toolchain (./build.sh). 2 to 4 need wasm-tools, wasmtime
@@ -40,8 +41,11 @@ build() { # source output
         cat "$OUT/build.log"; echo "FAIL $1 does not build"; exit 1
     fi
 }
-# name=environment
-ENGINES="tier8=NURL_NWASM_JIT=1 tier8-nobmi2=NURL_NWASM_BMI2=0 tier7=NURL_NWASM_RJIT=0 tier7-checks=NURL_NWASM_GUARD=0 interp=NURL_NWASM_JIT=0"
+# name=environment. Every engine compiles a function at its first call, so
+# that a test which calls one once tests its code; `mixed` interprets those
+# without a loop first and goes over to their code at the third call.
+export NURL_NWASM_TIER=0
+ENGINES="tier8=NURL_NWASM_JIT=1 tier8-nobmi2=NURL_NWASM_BMI2=0 mixed=NURL_NWASM_TIER=3 tier7=NURL_NWASM_RJIT=0 tier7-checks=NURL_NWASM_GUARD=0 interp=NURL_NWASM_JIT=0"
 
 build src/main.nu "$OUT/nwasm"
 NW="$OUT/nwasm"
@@ -110,6 +114,10 @@ if [ "${1:-}" != quick ]; then
                     || fail "nurlc.wasm $p ${e%%=*}: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
             done
         done
+        (cd "$ROOT" && "$NURLC" compiler/nurlc.nu) > "$OUT/want.ll" 2> "$OUT/want.err"
+        (cd "$ROOT" && env -u NURL_NWASM_TIER "$NW" run --dir . "$OUT/nurlc.wasm" compiler/nurlc.nu) > "$OUT/got.ll" 2> "$OUT/got.err"
+        [ -s "$OUT/want.ll" ] && cmp -s "$OUT/got.ll" "$OUT/want.ll" && pass "nurlc.wasm compiles itself" \
+            || fail "nurlc.wasm compiling itself: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
     fi
     WASMBUILDER="$OUT/wasmbuilder" tests/net_test.sh > "$OUT/net.out" 2>&1 && pass "sockets" || { fail "sockets"; tail -20 "$OUT/net.out"; }
 fi

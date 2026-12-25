@@ -26,6 +26,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/ext/env.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/random.nu`
@@ -331,7 +332,7 @@ $ `orgfiles.nu`
 @ analyze_exe → String {
     : String set ( locked_get [String] g_ana_exe )
     ? > ( string_len set ) 0 { ^ set } {}
-    ?? ( fs_readlink `/proc/self/exe` ) {
+    ?? ( env_exe_path ) {
         T p → { ^ p }
         F _ → {}
     }

@@ -36,9 +36,9 @@
 // that is no longer the root (it split meanwhile) lets go and starts
 // again.
 //
-// Entries are never deleted while a transaction may see them; the vacuum
-// removes those of row versions nobody can see (bt_delete), leaving a
-// node with less in it: nodes are not merged.
+// An entry is never deleted while a transaction may see the version it
+// names; db.nu's db_prune takes out those of versions nobody can see
+// (bt_delete), leaving a node with less in it: nodes are not merged.
 //
 // Every change is logged first: an insert as R_BT_INSERT, a delete as
 // R_BT_DELETE (redone by bt_redo), a split or a compaction as the images
@@ -562,8 +562,8 @@ $ `keys.nu`
 
 // ── delete ─────────────────────────────────────────────────────────────
 
-// Take the entry `key` out of the index (the vacuum: no snapshot can see
-// the row version it points at). F when it was not there.
+// Take the entry `key` out of the index (no snapshot can see the row
+// version it points at). F when it was not there.
 @ bt_delete Store st Index ix ( Slice u ) key → b {
     : IndexImpl x ( arc_get [IndexImpl] . ix a )
     ~ T {

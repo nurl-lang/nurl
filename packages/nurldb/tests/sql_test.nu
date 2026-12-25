@@ -60,6 +60,45 @@ $ `src/exec.nu`
 
 @ tag inout Session s s sql → String { : Result r ( q s sql ) ^ ( string_clone . r tag ) }
 
+@ table_name i k → String { : String t ( string_from `many_` ) ( string_push_int t k ) ^ t }
+
+@ many_tables inout Session s → v {
+    : ~ i made 0
+    : ~ i k 0
+    ~ < k 60 {
+        : String sql ( string_from `CREATE TABLE ` )
+        ( string_push_str sql ( string_data ( table_name k ) ) )
+        ( string_push_str sql ` (id INT PRIMARY KEY, first TEXT, second INT, third TEXT)` )
+        : String row ( string_from `INSERT INTO ` )
+        ( string_push_str row ( string_data ( table_name k ) ) )
+        ( string_push_str row ` VALUES (` )
+        ( string_push_int row k )
+        ( string_push_str row `, 'a', 5, 'c')` )
+        ? & ( is ( tag s ( string_data sql ) ) `CREATE TABLE` ) ( is ( tag s ( string_data row ) ) `INSERT 0 1` ) { = made + made 1 } {}
+        = k + k 1
+    }
+    ( check `sixty tables` == made 60 )
+    ( check `each is found` == ( tables_right s ) 60 )
+}
+
+// How many of them answer with their row, its columns in order.
+@ tables_right inout Session s → i {
+    : ~ i right 0
+    : ~ i k 0
+    ~ < k 60 {
+        : String sql ( string_from `SELECT * FROM ` )
+        ( string_push_str sql ( string_data ( table_name k ) ) )
+        ( string_push_str sql ` WHERE id = ` )
+        ( string_push_int sql k )
+        : String want ( string_new )
+        ( string_push_int want k )
+        ( string_push_str want `,a,5,c` )
+        ? ( is ( rows s ( string_data sql ) ) ( string_data want ) ) { = right + right 1 } {}
+        = k + k 1
+    }
+    ^ right
+}
+
 @ main → i {
     : s dir `/tmp/nurldb_sql_test`
     ?? ( file_delete ( nurl_str_cat dir `/data` ) ) { T _ → {} F _ → {} }
@@ -111,8 +150,20 @@ $ `src/exec.nu`
     ( check `(nothing of it stays)` ( is ( rows s `SELECT COUNT(*) FROM emp WHERE id = 11` ) `0` ) )
     ( check `a syntax error says where` ( is ( tag s `SELECT FROM WHERE` ) `ERROR: nurldb: syntax error: expected an expression near 'from'` ) )
     ( check `an unknown column is named` ( is ( tag s `SELECT nope FROM emp` ) `ERROR: nurldb: no such column: nope` ) )
+    ( many_tables s )
     ( session_close s )
     ( db_close d )
+    // The same from the files: each table with its columns and its index.
+    ?? ( db_open dir ( db_default_opts ) ) {
+        T again → {
+            : ~ Session s2 ( session_new again )
+            ( check `opened again, every table is found` == ( tables_right s2 ) 60 )
+            ( check `and the first ones too` ( is ( rows s2 `SELECT id FROM emp WHERE name = 'Bob'` ) `2` ) )
+            ( session_close s2 )
+            ( db_close again )
+        }
+        F e → ( check ( string_data e ) F )
+    }
     ( nurl_print `sql_test: ` ) ( nurl_print_int g_pass ) ( nurl_print ` passed, ` ) ( nurl_print_int g_fail ) ( nurl_println ` failed` )
     ^ ? == g_fail 0 0 1
 }

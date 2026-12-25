@@ -138,7 +138,7 @@ $ `stdlib/core/rcbox.nu`
     i local_port
     i remote_ip
     i remote_port
-    // send sequence space (RFC 793 §3.2). sndbuf[0] corresponds to snd_una.
+    // send sequence space (RFC 793 §3.2). sndbuf[snd_acked] corresponds to snd_una.
     i snd_una
     i snd_nxt
     i snd_wnd  // peer's advertised window, already scaled
@@ -154,6 +154,7 @@ $ `stdlib/core/rcbox.nu`
     i snd_wscale  // what WE send (fixed 0 in v1)
     i rcv_wscale  // the peer's shift, honoured
     ( Vec u ) sndbuf
+    i snd_acked  // so many bytes at its start are acknowledged and wait to be dropped
     ( Vec u ) rcvbuf
     // timers — absolute ms deadlines; 0 means disarmed
     i rtx_deadline
@@ -206,6 +207,7 @@ $ `stdlib/core/rcbox.nu`
     = . c snd_wscale 0
     = . c rcv_wscale 0
     = . c sndbuf ( vec_new [u] )
+    = . c snd_acked 0
     = . c rcvbuf ( vec_new [u] )
     = . c rtx_deadline 0
     = . c probe_deadline 0
@@ -234,13 +236,21 @@ $ `stdlib/core/rcbox.nu`
 // Bytes queued but not yet sent.
 @ __unsent * TcbImpl c → i {
     : i inflight ( seq_diff . c snd_nxt . c snd_una )
-    : i total ( vec_len [u] . c sndbuf )
+    : i total ( __queued c )
     ^ ? > - total inflight 0 - total inflight 0
 }
 
 @ tcb_send_queue_len Tcb c__h → i {
     : *TcbImpl c ( __Tcb_ptr c__h )
-    ^ ( vec_len [u] . c sndbuf )
+    ^ ( __queued c )
+}
+
+// The bytes accepted for sending and not yet acknowledged.
+@ __queued * TcbImpl c → i { ^ - ( vec_len [u] . c sndbuf ) . c snd_acked }
+
+@ __drop_acked * TcbImpl c → v {
+    ( bytes_drop_front . c sndbuf . c snd_acked )
+    = . c snd_acked 0
 }
 
 @ tcb_recv_queue_len Tcb c__h → i {
@@ -486,14 +496,12 @@ $ `stdlib/core/rcbox.nu`
     : *TcbImpl c ( __Tcb_ptr c__h )
     ? . c finish_requested { ^ 0 } {}
     ? || . c reset ! || == . c state ( tcp_established ) == . c state ( tcp_close_wait ) { ^ 0 } {}
-    : i have ( vec_len [u] . c sndbuf )
+    : i have ( __queued c )
     : i room ? > - max_queue have 0 - max_queue have 0
     : i take ? < len room len room
-    : ~ i k 0
-    ~ < k take {
-        ( vec_push [u] . c sndbuf ?? ( vec_get [u] data + off k ) { T x → x F → # u 0 } )
-        = k + k 1
-    }
+    // (the acknowledged bytes make room before the buffer grows)
+    ? > + ( vec_len [u] . c sndbuf ) take ( vec_cap [u] . c sndbuf ) { ( __drop_acked c ) } {}
+    ( inet_push_range . c sndbuf data off take )
     ^ take
 }
 
@@ -508,6 +516,7 @@ $ `stdlib/core/rcbox.nu`
     // Shift the remainder down in place. A ring buffer would avoid the
     // memmove; for v1 the simple form is worth more.
     ( bytes_drop_front . c rcvbuf take )
+    ( __give_back . c rcvbuf . c fin_rcvd )
     ^ take
 }
 
@@ -557,7 +566,7 @@ $ `stdlib/core/rcbox.nu`
             ? > chunk . c mss { = chunk . c mss } {}
             ? <= chunk 0 { = more F } {
                 : i off inflight
-                ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_nxt . c rcv_nxt . c sndbuf off chunk )
+                ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_nxt . c rcv_nxt . c sndbuf + . c snd_acked off chunk )
                 // Start an RTT sample if none is in flight (Karn).
                 ? < . c rtt_seq 0 {
                     = . c rtt_seq . c snd_nxt
@@ -670,7 +679,7 @@ $ `stdlib/core/rcbox.nu`
     // is what breaks the deadlock when a window update is lost.
     ? && && == . c snd_wnd 0 > ( __unsent c ) 0 && != . c probe_deadline 0 >= now . c probe_deadline {
         : i off ( seq_diff . c snd_nxt . c snd_una )
-        ( __emit c out ( tcp_ack ) . c snd_nxt . c rcv_nxt . c sndbuf off 1 )
+        ( __emit c out ( tcp_ack ) . c snd_nxt . c rcv_nxt . c sndbuf + . c snd_acked off 1 )
         // Back off the probe interval, but never stop probing.
         = . c rto_ms ? >= * . c rto_ms 2 ( tcp_rto_max_ms ) ( tcp_rto_max_ms ) * . c rto_ms 2
         = . c probe_deadline + now . c rto_ms
@@ -696,12 +705,12 @@ $ `stdlib/core/rcbox.nu`
                 ( __emit_empty c out | ( tcp_syn ) ( tcp_ack ) . c iss . c rcv_nxt )
             } {
                 : i inflight ( seq_diff . c snd_nxt . c snd_una )
-                : i have ( vec_len [u] . c sndbuf )
+                : i have ( __queued c )
                 : i n ? < inflight have inflight have
                 ? > n 0 {
                     : i chunk ? > n . c mss . c mss n
                     // Go-back-N: resume from snd_una.
-                    ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_una . c rcv_nxt . c sndbuf 0 chunk )
+                    ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_una . c rcv_nxt . c sndbuf . c snd_acked chunk )
                     = . c snd_nxt ( seq_add . c snd_una chunk )
                 } {
                     ? . c fin_sent {
@@ -722,17 +731,21 @@ $ `stdlib/core/rcbox.nu`
     : i room ( __rcv_available c )
     : i n ? < . s payload_len room . s payload_len room
     ? <= n 0 { ^ 0 } {}
-    : ~ i k 0
-    ~ < k n {
-        ( vec_push [u] . c rcvbuf ?? ( vec_get [u] buf + . s payload_off k ) { T x → x F → # u 0 } )
-        = k + k 1
-    }
+    ( inet_push_range . c rcvbuf buf . s payload_off n )
     = . c rcv_nxt ( seq_add . c rcv_nxt n )
     ^ n
 }
 
 // Process an ACK: advance snd_una, release acknowledged bytes, update
 // RTT/RTO, and count duplicates for fast retransmit.
+// An empty buffer that was large once is given back, so that a connection with
+// nothing under way holds little: after a large answer it may be idle for
+// hours, or wait out its 2MSL. `last` (nothing will be put there any more):
+// one of any size.
+@ __give_back ( Vec u ) buf b last → v {
+    ? && == ( vec_len [u] buf ) 0 || last > ( vec_cap [u] buf ) 4096 { ( vec_shrink_to_fit [u] buf ) } {}
+}
+
 @ __process_ack * TcbImpl c TcpSeg s i now → v {
     : i ack . s ack
     ? ( seq_gt ack . c snd_nxt ) { ^ } {}
@@ -749,11 +762,14 @@ $ `stdlib/core/rcbox.nu`
     = . c dupacks 0
     // Release acknowledged bytes from the send buffer. A FIN occupies
     // one sequence number but no buffer byte, so cap by what is there.
-    : i have ( vec_len [u] . c sndbuf )
+    : i have ( __queued c )
     : i drop ? > acked have have acked
-    ( bytes_drop_front . c sndbuf drop )
+    = . c snd_acked + . c snd_acked drop
+    // What stays is moved, so they go when they are a quarter of that.
+    ? >= * 4 . c snd_acked ( __queued c ) { ( __drop_acked c ) } {}
     = . c snd_una ack
     ? && . c fin_sent ( seq_geq ack . c snd_nxt ) { = . c fin_acked T } {}
+    ( __give_back . c sndbuf . c fin_acked )
     // RTT sample (Karn: only when this ACK covers the timed segment
     // and that segment was never retransmitted).
     ? && >= . c rtt_seq 0 ( seq_gt ack . c rtt_seq ) {
@@ -963,6 +979,7 @@ $ `stdlib/core/rcbox.nu`
     // must not cost the peer a retransmission timeout.
     ? && has_fin == ( seq_add . s seq . s payload_len ) . c rcv_nxt {
         = . c fin_rcvd T
+        ( __give_back . c rcvbuf T )
         = . c rcv_nxt ( seq_add . c rcv_nxt 1 )
         = need_ack T
         ? == . c state ( tcp_established ) { = . c state ( tcp_close_wait ) } {}
@@ -987,10 +1004,10 @@ $ `stdlib/core/rcbox.nu`
     // been staring at for three segments. Do not wait for the RTO.
     ? >= . c dupacks 3 {
         = . c dupacks 0
-        : i have ( vec_len [u] . c sndbuf )
+        : i have ( __queued c )
         ? > have 0 {
             : i chunk ? > have . c mss . c mss have
-            ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_una . c rcv_nxt . c sndbuf 0 chunk )
+            ( __emit c out | ( tcp_ack ) ( tcp_psh ) . c snd_una . c rcv_nxt . c sndbuf . c snd_acked chunk )
             ( __arm_rtx c now )
         } {}
     } {}

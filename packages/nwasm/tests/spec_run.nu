@@ -71,6 +71,7 @@ $ `src/validate.nu`
 
 @ main → i {
     ? ! ( env_off `NURL_NWASM_JIT` ) { ( interp_enable_jit ) } {}
+    ( interp_tier ?? ( env_get `NURL_NWASM_TIER` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → 0 } )
     ? ( env_off `NURL_NWASM_RJIT` ) { ( interp_disable_rjit ) } {}
     ? ( env_off `NURL_NWASM_PIN` ) { ( interp_disable_pin ) } {}
     ? ( env_off `NURL_NWASM_BMI2` ) { ( interp_disable_bmi2 ) } {}

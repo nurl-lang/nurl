@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+text 1
+text 1
+text 3!
+text 1
+1
+1
+0
+text 4
+table gone, flushes 2

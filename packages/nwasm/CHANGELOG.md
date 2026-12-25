@@ -1,5 +1,263 @@
 # Changelog
 
+## [3.15.1] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- **nwasm installs and runs on Windows** (AGORA-1788). It called `mprotect`,
+  which Windows does not have, so the link failed. The pages of generated code
+  are opened again through the runtime now (`nurl_code_open`), which answers
+  on every platform; on Windows a module is interpreted.
+- `tests/run.ps1` builds nwasm on Windows and runs the unit suites there.
+
+## [3.15.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A loop that copies a byte a turn copies sixteen** (AGORA-1790). A copy its
+  compiler did not call `memcpy` arrives as such a loop: zig's `realloc` for
+  wasm is one, and it was 43 % of what `csv_table_pipeline` in C executed.
+  Tier 8 knows it by its records and puts sixteen bytes a step in front of the
+  loop, which stays and does the rest: the last bytes, a destination that
+  starts less than sixteen bytes behind its source, and whatever reaches the
+  memory's end, where the bytes in front of it are written before the trap.
+
+  Instructions of generated code: `csv_table_pipeline` 0.62 in C and 0.98 in
+  NURL, `json_parse` 0.93 and 0.99; the time of the first 0.81. No other row
+  has such a loop.
+- `tests/fuzz_prog.py` writes such loops, and some that only look like one.
+
+## [3.14.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **What a call costs around the call** (AGORA-1739), in tier 8:
+  - an `i32` argument travels zero-extended, which the move into its register
+    does; the caller extended its sign and the callee took that away again;
+  - the globals stand in front of the linear memory's base, which a register
+    holds, so reading or writing one is one instruction. Writing the stack
+    pointer took six, twice in every function with a frame in the guest's
+    memory;
+  - every slot of the table keeps its function's signature id and entry, filled
+    in by the first call through it and emptied by a write to the table. The
+    entry's address is one load behind the index; it was four, one after the
+    other, and that is what a call to a function nobody can predict waits for;
+  - `memory.copy` and `memory.fill` of 1 to 64 bytes leave their bounds to the
+    guard pages; the last bytes are stored first, so a trap still comes before
+    anything is written.
+- **What LLVM does for x86 and cannot say in wasm:**
+  - a load only the operation behind it reads is that operation's memory
+    operand, whatever the address looks like;
+  - a constant in the base of an address goes into the address;
+  - a `br_table` of three cases at most is compares, which are known sooner
+    than a jump whose target is loaded;
+  - where a select in front of a loop's end is a branch, each side has a test
+    and a way back of its own, so that the predictor can tell them apart;
+  - a product with 3, 5 or 9, with each other or with a power of two, is `lea`
+    and `shl`, two cycles instead of three;
+  - loop heads stand on 32 bytes. On 16, the same loop ran 10 % faster or
+    slower with its place in the code.
+
+  Instructions of generated code in the 25 benchmark rows against 3.13.0,
+  where they changed by more than 1.5 %. `fib` has the padding in front of its
+  loop, which it enters at every call, and takes 0.92 of the time:
+
+  | | C | NURL | Rust |
+  | :-- | --: | --: | --: |
+  | binary_search | 0.90 | 0.90 | 0.91 |
+  | blake2b | 0.98 | 1.00 | 0.98 |
+  | bloom_filter | 0.92 | 1.00 | 1.00 |
+  | captured_closure_queue | 0.85 | 0.87 | 0.87 |
+  | chacha20 | 0.97 | 1.00 | 0.98 |
+  | csv_table_pipeline | 1.00 | 0.98 | 0.97 |
+  | dynamic_method_mix | 0.81 | 0.85 | 0.84 |
+  | fib | 1.04 | 1.04 | 1.05 |
+  | hash_join | 0.92 | 1.00 | 0.95 |
+  | histogram_bins | 0.93 | 1.00 | 1.00 |
+  | json_parse | 0.98 | 0.95 | 0.90 |
+  | matmul | 0.94 | 0.93 | 0.94 |
+  | payload_state_machine | 0.98 | 0.97 | 0.94 |
+  | ring_write | 0.96 | 1.00 | 1.00 |
+  | sha512 | 0.96 | 0.97 | 0.98 |
+  | x25519 | 0.98 | 1.00 | 0.97 |
+
+- **A function is compiled when it has earned it**, not at its first call.
+  Compiling a record costs a hundred times what interpreting it does, and most
+  functions of a large program run a few times. The interpreter counts calls
+  and looks at what is running every 512 records; a function whose records it
+  has run 256 times over is compiled, and a loop that gets there goes on in
+  the code, from its head, with the interpreter's values. nurlc.wasm compiling
+  `bench/json_parse.nu` takes 0.64 of the instructions, start included, and
+  0.68 of the time; `json_parse`, a program of 15 ms, takes 0.58 (C), 0.80
+  (NURL) and 0.78 (Rust) of the time it took with 3.13.0.
+  `NURL_NWASM_TIER=<passes>` sets the number, 0 compiles at the first call.
+- An out-of-bounds `memory.copy`, `memory.fill` or `memory.init` traps with
+  `memory access out of bounds` on every engine.
+- `tests/fuzz_prog.py` writes to the table between calls through it, and every
+  test compiles at the first call, except those of a new engine setting,
+  `mixed`, that goes over from interpreter to code in the middle of a run.
+
+## [3.13.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Short `memory.copy` and `memory.fill` in tier 8** (AGORA-1728) are loads and
+  stores of one width from both ends, up to 64 bytes; `rep movsb` and
+  `rep stosb` take some thirty cycles to start and serve what is longer. All
+  loads come before the first store, so a short copy may overlap itself
+  without the bridge. NURL copies short strings: json_parse takes 0.93 of the
+  time (its wasm module, ten times the work, least of 41 runs). The other rows
+  do not change.
+
+## [3.12.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A `select` whose condition comes late is a branch** (AGORA-1722,
+  `src/predict.nu`). A cmov waits for its condition. In a binary search the
+  condition is the load at the address the last select chose, so every turn
+  waited for a load; a branch is predicted, and the next load starts at once.
+  Wasm gives a compiler no choice but `select`, so tier 8 decides: it times
+  two turns of an innermost loop with every select waiting and with every one
+  predicted, and branches where that shortens the path and the condition comes
+  a quarter of a misprediction behind the values. It is the rule LLVM has for
+  x86. Selects behind it on the same condition share the branch.
+
+  User time against 3.11.0 at ten times the work, least of eleven runs:
+  binary_search 0.91 (NURL), 0.99 (C), 0.80 (Rust). No other benchmark row
+  runs such a loop.
+- `NURL_NWASM_MID=8` keeps every select a cmov, for comparison.
+
+## [3.11.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A constant address takes no register** (AGORA-1722). A load or store at an
+  address known when the function is compiled set a register to it, or to
+  zero, to index the memory with; now it is part of the instruction.
+- **A test of one bit above the low 32** is a `bt`, and a test against a mask
+  no 32-bit immediate holds reads the mask from the constant pool; both loaded
+  it into a register and made the `and` first.
+
+  Instructions of generated code in the 25 benchmark rows against 3.10.0,
+  the rows that changed by more than 0.4 %:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | safe_record_array | 0.96 | 0.96 | 0.96 |
+  | nbody | 1.00 | 0.96 | 1.00 |
+  | payload_state_machine | 1.00 | 0.98 | 0.98 |
+  | json_parse | 0.99 | 1.00 | 0.98 |
+
+## [3.10.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A byte swap written out by hand is one instruction** (AGORA-1721). Wasm
+  has none, so a program that reads big-endian data shifts, masks and ors the
+  bytes into place, some thirty instructions for eight of them. Tier 8 follows
+  every byte of a value to the one it comes from, whatever the tree of shifts,
+  rotates and masks, and makes a `bswap` where they turn out reversed. sha512
+  spent 9 % of its time there: instructions of its generated code against
+  3.9.0 are 0.91, 0.93 and 0.93 for NURL, C and Rust. No other benchmark row changes.
+- `tests/fuzz_prog.py` writes such trees, near misses and moving sources among
+  them.
+
+## [3.9.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A program starts faster** (AGORA-1719): tier 8 keeps its tables between
+  functions. It used to allocate some 120 vectors for each function it
+  compiled and grow them from nothing. Instructions outside generated code, 25
+  benchmark rows against 3.8.0: 0.80 for NURL's modules, 0.88 for Rust's, 0.95
+  for C's (geometric means); json_parse's 52 million are 43 million. The
+  generated code is the same.
+
+## [3.8.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Tier 8's register allocator guesses how often each path is taken**
+  (AGORA-1718). It knew how deep in loops a record sits, so a call on a rare
+  path through a loop cost the common one its registers:
+  `payload_state_machine` kept its loop counter in memory for a call made in
+  1.4 % of the iterations. Now the shape of the code says how often a block
+  runs (loops, ways out of them, calls, cold paths), stores and loads are
+  weighed by it, and where paths meet, the block starts with the registers
+  that cost the other ways in least to match. A value a loop reads again
+  behind a call takes the register of one that only waits for the loop to end.
+
+  Instructions of generated code in the 25 benchmark rows against 3.7.0; every
+  row not named is within 1.5 %, none is above 1:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | payload_state_machine | 0.98 | 0.93 | 0.90 |
+  | captured_closure_queue | 0.97 | 1.00 | 0.96 |
+  | csv_table_pipeline | 1.00 | 0.99 | 0.97 |
+  | hash_join | 0.96 | 0.98 | 0.99 |
+  | dynamic_method_mix | 0.98 | 1.00 | 1.00 |
+  | geometric mean, all rows | 0.996 | 0.996 | 0.992 |
+
+## [3.7.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Fewer register copies in tier 8** (AGORA-1717). They were 13 % of the
+  generated instructions, and a good part served nothing:
+  - a rotate by a constant is `rorx` on an x86-64-v3 CPU, which does not
+    overwrite its operand;
+  - an `i32` is sign-extended where a global takes it, not where it is made,
+    so the stack pointer of a function with a frame in linear memory indexes
+    memory as it stands;
+  - the base of a scaled address stays out of rbp and r13, which cost an
+    instruction there;
+  - a call's result is used where it is, in rax, by an instruction right
+    behind the call, and a return value or a second argument is made there;
+    an argument is extended as it moves into its register;
+  - `br_table` needs two instructions less.
+
+  Instructions of generated code in the 25 benchmark rows against 3.6.0; every
+  row not named is within 1.5 %, none is above 1:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | sha512 | 0.87 | 0.89 | 0.89 |
+  | x25519 | 0.93 | 0.94 | 0.94 |
+  | binary_search | 0.93 | 1.00 | 1.00 |
+  | fib | 0.93 | 0.93 | 0.93 |
+  | dynamic_method_mix | 0.94 | 0.93 | 0.93 |
+  | payload_state_machine | 0.95 | 0.97 | 0.97 |
+  | csv_table_pipeline | 1.00 | 0.97 | 0.92 |
+  | poly1305 | 1.00 | 1.00 | 0.95 |
+  | nbody | 1.00 | 1.00 | 0.96 |
+  | captured_closure_queue | 0.98 | 0.98 | 0.96 |
+  | json_parse | 0.98 | 0.98 | 0.97 |
+  | blake2b | 0.98 | 0.98 | 0.98 |
+  | chacha20 | 1.00 | 0.98 | 0.97 |
+  | geometric mean, all rows | 0.978 | 0.982 | 0.975 |
+
 ## [3.6.0] — 2026-12-24
 
 Requires NURL 0.106.0.

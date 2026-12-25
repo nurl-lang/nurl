@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+sealed, or not here: yes
+the code runs: yes
+opened, or not here: yes
+sealed again: yes
+the changed code runs: yes

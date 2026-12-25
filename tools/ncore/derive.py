@@ -59,12 +59,27 @@ def derive(prog, fn, ws):
     consumes |= {k for k, m in enumerate(fn.modes) if m == "sink"}
 
     reallocs, mutates = set(_idx(ws, "reallocs", n)), set(_idx(ws, "mutates", n))
-    effects = {(k, (), "realloc") for k in reallocs}
+    # (The walk says an effect of the parameter as a whole, whichever of its
+    # buffers it is. A parameter that is a buffer's owner is that one. A
+    # struct, an option or an enum has none of its own: it is each one it
+    # holds that the function names - a raw function that grows `. r name`
+    # says it grows `r`; AGORA-1559.)
+    named = [w.split(".") for w in ws.get("pfields", "").split()]
+
+    def names(k, p):
+        mine = [w[1:] for w in named if w[0] == str(k)]
+        return not mine or any(all(a == b for a, b in zip(w, p)) for w in mine)
+
+    shared = getattr(prog, "shared", ())
+    held = {k: [p for p in T.buffers(pty[k]) if names(k, p)] for k in range(n)}
+    is_shared = lambda k, p: T.at(pty[k], p)[1:2] and T.at(pty[k], p)[0] == "named" and T.at(pty[k], p)[1] in shared
+    owners = lambda k: {()} | {p for p in held[k] if p and not is_shared(k, p)}
+    effects = {(k, p, "realloc") for k in reallocs for p in owners(k)}
     # (its contents changed: what was lent out of an element ends - also
     # where its buffer may move too, which ends only the views of the
     # buffer, not the elements a lend handed out: an `lru_put` that evicts)
-    effects |= {(k, ("*",), "replace") for k in mutates}
-    effects |= {(k, ("*",), "realloc") for k in _idx(ws, "ireallocs", n)}
+    effects |= {(k, p + ("*",), "replace") for k in mutates for p in owners(k)}
+    effects |= {(k, p + ("*",), "realloc") for k in _idx(ws, "ireallocs", n) for p in owners(k)}
     for w in ws.get("drops", "").split():
         k, _, rel = w.partition(".")
         if k.isdigit() and int(k) < n:
@@ -175,6 +190,13 @@ def derive(prog, fn, ws):
     # payload is frozen: none of it.
     regions = set()
     arcs = getattr(prog, "arcs", ())
+    # (…and the payload of a shared handle a parameter holds is every
+    # share's: an effect there is one on any payload of the type)
+    syncd = set(_idx(ws, "syncd", n))
+    for ks, eff in ((reallocs, "realloc"), (mutates, "replace"), (_idx(ws, "ireallocs", n), "realloc")):
+        for k in ks:
+            if k not in syncd:
+                regions |= {(T.at(pty[k], p)[1], (), eff) for p in held[k] if p and is_shared(k, p)}
     for k in _idx(ws, "syncd", n):
         effects = {e for e in effects if e[0] != k}
         for ty in T.shared_in(pty[k]):

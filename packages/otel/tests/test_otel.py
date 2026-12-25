@@ -27,6 +27,7 @@ import time
 import unittest
 
 import toolchain
+from opentelemetry.proto.collector.metrics.v1 import metrics_service_pb2 as metrics
 from opentelemetry.proto.collector.trace.v1 import trace_service_pb2 as traces
 from opentelemetry.proto.trace.v1 import trace_pb2 as trace
 
@@ -41,6 +42,13 @@ CLEAN = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
 # no leak. (Memory that was freed is given back, not kept to find late uses:
 # test_memory_is_bounded weighs it.)
 STILL_BUSY = {"LSAN_OPTIONS": "use_stacks=1", "ASAN_OPTIONS": "detect_leaks=1:quarantine_size_mb=1"}
+
+
+class Server(ThreadingHTTPServer):
+    """Python's own queue has room for five connections. One that finds it full
+    is dropped, and its client's system tries again after 1, 2, 4… seconds."""
+    request_queue_size = 1024
+    daemon_threads = True
 
 
 class Backend:
@@ -71,8 +79,7 @@ class Backend:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.server.handle_error = lambda *_: None
         self.scheme = "http"
         if tls:
@@ -93,9 +100,15 @@ class Backend:
         self.server.shutdown()
         self.server.server_close()
 
+    def metrics(self):
+        return [metrics.ExportMetricsServiceRequest.FromString(body) for _, path, _, body in self.requests
+                if path == "/v1/metrics"]
+
     def messages(self):
         out = []
-        for _, _, headers, body in self.requests:
+        for _, path, headers, body in self.requests:
+            if path in ("/v1/metrics", "/v1/logs"):
+                continue
             if headers.get("Content-Encoding") == "gzip":
                 body = gzip.decompress(body)
             m = traces.ExportTraceServiceRequest()
@@ -179,7 +192,7 @@ def attrs(kvs):
 
 
 class OtelTest(unittest.TestCase):
-    deps = ("otel", "http-client")
+    deps = ("otel", "grpc", "http-client")
 
     @classmethod
     def setUpClass(cls):
@@ -204,6 +217,58 @@ class OtelTest(unittest.TestCase):
                            text=True, capture_output=True, timeout=timeout * SLOW)
         self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
         return p
+
+    @contextmanager
+    def collector(self, sink):
+        """An unmodified Collector that sends what it gets to `sink`: its
+        addresses for HTTP and for HTTPS."""
+        with socket.socket() as s, socket.socket() as s2, socket.socket() as s3:
+            s.bind(("127.0.0.1", 0))
+            s2.bind(("127.0.0.1", 0))
+            s3.bind(("127.0.0.1", 0))
+            self.grpc_port = s3.getsockname()[1]
+            port, secure = s.getsockname()[1], s2.getsockname()[1]
+        tls = certificate(self.dir / "tls")
+        (tls / "server.key").chmod(0o644)
+        tls.chmod(0o755)
+        config = self.dir / "collector.yaml"
+        config.write_text(json.dumps({
+            "receivers": {"otlp": {"protocols": {"http": {"endpoint": f"127.0.0.1:{port}"},
+                                                 "grpc": {"endpoint": f"127.0.0.1:{self.grpc_port}"}}},
+                          "otlp/tls": {"protocols": {"http": {"endpoint": f"127.0.0.1:{secure}", "tls": {
+                              "cert_file": "/tls/server.pem", "key_file": "/tls/server.key"}}}}},
+            "exporters": {"otlp_http": {"endpoint": sink.url, "compression": "none",
+                                        "sending_queue": {"enabled": False}}},
+            "service": {"telemetry": {"metrics": {"level": "none"}},
+                        "pipelines": {signal: {"receivers": ["otlp", "otlp/tls"], "exporters": ["otlp_http"]}
+                                      for signal in ("traces", "metrics", "logs")}}}))
+        config.chmod(0o644)
+        if shutil.which(COLLECTOR):
+            config.write_text(config.read_text().replace('"/tls/', f'"{tls}/'))
+            cmd = [COLLECTOR, f"--config={config}"]
+        else:
+            cmd = ["docker", "run", "--rm", "--name", f"nurl-otel-{os.getpid()}", "--network", "host",
+                   "-v", f"{config}:/config.yaml:ro", "-v", f"{tls}:/tls:ro", COLLECTOR, "--config=/config.yaml"]
+        log = open(self.dir / "collector.log", "w+")
+        p = subprocess.Popen(cmd, stdout=log, stderr=log)
+        try:
+            for _ in range(600):
+                if p.poll() is not None:
+                    break
+                with socket.socket() as s:
+                    if s.connect_ex(("127.0.0.1", secure)) == 0:
+                        break
+                time.sleep(0.1)
+            else:
+                self.fail("the Collector did not start")
+            self.assertIsNone(p.poll(), (self.dir / "collector.log").read_text())
+            yield f"http://127.0.0.1:{port}", f"https://127.0.0.1:{secure}"
+        finally:
+            if cmd[0] == "docker":
+                subprocess.run(["docker", "stop", "-t", "2", f"nurl-otel-{os.getpid()}"], capture_output=True)
+            else:
+                p.terminate()
+            p.wait(30)
 
 
 class Recorded(OtelTest):
@@ -532,9 +597,9 @@ class BadBackends(OtelTest):
             self.assertEqual(len(b.requests), 1)
 
     def test_an_export_that_panics(self):
-        """Its records are lost and counted; what comes after it is exported."""
+        """It is over; the ones after it go on."""
         p = self.run_program("export_panics", url="http://127.0.0.1:1")
-        self.assertEqual(p.stdout, "both exports came to an end\n3\n1\n")
+        self.assertEqual(p.stdout, "both exports came to an end\n2\n")
         self.assertIn("an export stopped: no such day", p.stderr)
 
     def test_the_queue(self):
@@ -636,52 +701,6 @@ class Encrypted(OtelTest):
 class Collector(OtelTest):
     """An unmodified Collector takes it, and hands on what was recorded."""
 
-    @contextmanager
-    def collector(self):
-        with socket.socket() as s, socket.socket() as s2:
-            s.bind(("127.0.0.1", 0))
-            s2.bind(("127.0.0.1", 0))
-            port, secure = s.getsockname()[1], s2.getsockname()[1]
-        tls = certificate(self.dir / "tls")
-        (tls / "server.key").chmod(0o644)
-        tls.chmod(0o755)
-        config = self.dir / "collector.yaml"
-        config.write_text(json.dumps({
-            "receivers": {"otlp": {"protocols": {"http": {"endpoint": f"127.0.0.1:{port}"}}},
-                          "otlp/tls": {"protocols": {"http": {"endpoint": f"127.0.0.1:{secure}", "tls": {
-                              "cert_file": "/tls/server.pem", "key_file": "/tls/server.key"}}}}},
-            "exporters": {"otlp_http": {"endpoint": self.sink.url, "compression": "none",
-                                        "sending_queue": {"enabled": False}}},
-            "service": {"telemetry": {"metrics": {"level": "none"}},
-                        "pipelines": {"traces": {"receivers": ["otlp", "otlp/tls"], "exporters": ["otlp_http"]}}}}))
-        config.chmod(0o644)
-        if shutil.which(COLLECTOR):
-            config.write_text(config.read_text().replace('"/tls/', f'"{tls}/'))
-            cmd = [COLLECTOR, f"--config={config}"]
-        else:
-            cmd = ["docker", "run", "--rm", "--name", f"nurl-otel-{os.getpid()}", "--network", "host",
-                   "-v", f"{config}:/config.yaml:ro", "-v", f"{tls}:/tls:ro", COLLECTOR, "--config=/config.yaml"]
-        log = open(self.dir / "collector.log", "w+")
-        p = subprocess.Popen(cmd, stdout=log, stderr=log)
-        try:
-            for _ in range(600):
-                if p.poll() is not None:
-                    break
-                with socket.socket() as s:
-                    if s.connect_ex(("127.0.0.1", secure)) == 0:
-                        break
-                time.sleep(0.1)
-            else:
-                self.fail("the Collector did not start")
-            self.assertIsNone(p.poll(), (self.dir / "collector.log").read_text())
-            yield f"http://127.0.0.1:{port}", f"https://127.0.0.1:{secure}"
-        finally:
-            if cmd[0] == "docker":
-                subprocess.run(["docker", "stop", "-t", "2", f"nurl-otel-{os.getpid()}"], capture_output=True)
-            else:
-                p.terminate()
-            p.wait(30)
-
     def test_through_a_collector(self):
         def plain(spans):
             """Everything but ids and times, which differ between two runs."""
@@ -695,7 +714,7 @@ class Collector(OtelTest):
         with Backend() as direct:
             self.run_program("spans", url=direct.url)
             recorded = plain(direct.spans())
-        with Backend() as self.sink, self.collector() as urls:
+        with Backend() as self.sink, self.collector(self.sink) as urls:
             for url in urls:
                 for compression in ("none", "gzip"):
                     self.sink.requests.clear()

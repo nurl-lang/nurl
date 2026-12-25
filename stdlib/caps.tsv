@@ -138,6 +138,9 @@ nurl_atomic_i64_inc_if_live	thread	starts, joins, schedules or synchronises thre
 nurl_atomic_i64_load	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_store	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_store_release	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_add	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_max	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_min	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_thread_ordinal	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_swap	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_available_parallelism	sys.info	reads facts about the host, the user or other processes
@@ -188,6 +191,7 @@ nurl_eprintln	stdio.err	writes to the process's standard error
 nurl_eprintln_int	stdio.err	writes to the process's standard error
 nurl_errno_get	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_errno_set	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_exe_path	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_exit	exit	ends the process
 nurl_f32_from_bits	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_f32_to_bits	compute	computes on its arguments and memory the program owns; no effect outside the process
@@ -581,6 +585,8 @@ nurl_mac_*	compute	a multiply-accumulate
 nurl_umulhi	compute	the high half of a product
 nurl_smulhi	compute	the high half of a signed product
 nurl_ctz	compute	counts trailing zero bits
+nurl_popcnt	compute	counts the bits that are set
+nurl_clz	compute	counts leading zero bits
 nurl_p256_*	compute	P-256 field arithmetic
 nurl_x25519_*	compute	X25519 field arithmetic
 rand	compute	the C library's pseudo-random sequence (its own state, no OS randomness)

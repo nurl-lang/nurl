@@ -97,7 +97,12 @@ Five language questions came with the design:
 - `--walk-decides` compiles with the walk alone, for comparison.
 - The core IR with its summaries is the input of the program
   certificates (`formal/`, `packages/nurl-cert`).
-- Open: S3 and S4; D1 (AGORA-943); raw functions' summaries still come
+- Whose a function's result is comes from the engine: one answer for each
+  `^` (`g_ret_site`, `eng_ret_site`), which the return carries out
+  (`mem_ret_settle`), and one for the function, put together from them, which
+  every caller reads (`@.__nurl_retown`, `@.__nurl_retdyn`; AGORA-1577).
+- Open: the rest of S3 (what a store, a literal, a `sink` and a capture do
+  with the value they take) and S4; D1 (AGORA-943); raw functions' summaries still come
   from the walk's tables (`eng_derive`) until D2 (AGORA-944) or the
   engine reading raw bodies itself (`--engine-rawwalk`) replaces them.
   [`ROADMAP.md`](../../ROADMAP.md) tracks them.

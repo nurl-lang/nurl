@@ -18,8 +18,8 @@
 // never change after: a new version of the row writes a chain of its own.
 // Each page is logged whole (R_PAGE_IMAGE), so redo rebuilds it like any
 // other page, and a chain whose tuple never made it into the log — a crash
-// in between, or a transaction that aborted — is left unread, as a dead
-// row version is. (There is no VACUUM yet: neither is reclaimed.)
+// in between, or a transaction that aborted — is left unread. So is the
+// chain of a row version that was taken out: its pages are not used again.
 //
 // A chain is written with no other latch held, one page at a time, and
 // read under the read latch of the heap page whose tuple names it: a

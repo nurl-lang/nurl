@@ -308,8 +308,8 @@ enum_variant = IDENT type* ;
 
    A global SET AT START takes `( f )`, a function of no arguments run
    once before `main`; its type synchronises itself (`Locked`, `Arc`,
-   `Channel`, `FiberLocal`, `Mutex`, `Cond`, `Semaphore`) and nothing assigns it
-   afterwards (docs/spec.md §3.4). `( pkg_version )` in that position is
+   `Channel`, `FiberLocal`, `Mutex`, `Cond`, `Semaphore`, `Metric`) and nothing
+   assigns it afterwards (docs/spec.md §3.4). `( pkg_version )` in that position is
    the package's version string (docs/spec.md §6.5).
    Example:  : ( Locked Registry ) g_registry ( make_registry ) *)
 const_decl  = ':' '~'? type IDENT const_value ;
@@ -792,7 +792,7 @@ cast_expr = '#' type expr [ INT ] ;
                  F   → 0                               — BOOL pattern on ?T *)
 match_expr    = '??' expr '{' match_arm* '}' ;
 match_arm     = pattern match_payload* guard? '→' expr ;
-pattern       = ( IDENT | BOOL | '_' )
+pattern       = ( IDENT | BOOL | INT | '_' )   (* INT: an integer scrutinee *)
               | IDENT ( '|' IDENT )+ ;   (* or-pattern: tag-only variants,
                                             no payload / literal / guard *)
 match_payload = IDENT | INT ;

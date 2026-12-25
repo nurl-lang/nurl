@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a row past the end: refused
+an offset before the view: refused
+rows going back: refused
+a stride that would wrap: refused
+an offset that would wrap: refused
+every lane agrees

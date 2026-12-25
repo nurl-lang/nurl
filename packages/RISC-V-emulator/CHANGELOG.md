@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- A whole machine: `riscv-emulator -M virt -kernel FILE`, with QEMU's options.
+  Machine, supervisor and user mode, traps, interrupts, Sv39, Sstc and
+  Svadu; CLINT, PLIC, serial port, power register, virtio entropy and
+  network, a device tree, and SBI 2.0 answered in the place of firmware.
+  docs/MACHINE.md describes it.
+- `system_new`, `system_attach`, `system_run`, `virt_new` and `virt_boot` in
+  the library, and `Device`, which a new device implements.
+- Generated code under address translation: a memory access is one host
+  instruction there, too.
+- Tests: riscv-tests' physical and virtual environments, the official
+  architecture tests, random privileged programs in lockstep and against
+  QEMU's machine, and hostile drivers for the devices. What the translator
+  knows of an address is checked along random programs' branches, loops and
+  calls, too.
+
+### Changed
+
+- Generated code takes fewer host instructions, 1.84 for one of the guest's
+  in the mean of the benchmark programs after 1.97. Calls in loops leave the
+  registers they hand on where they are, a carry is the host's carry, loops
+  without a use for rcx have an eleventh register, and what a loop keeps at
+  home is used there. A region leaves out what has never run, its entry is no
+  way into the loop it lies in, and a block that nobody has reached yet has
+  its registers where the loop around it has them. The programs take 1.41
+  times as long as native ones after 1.47, in one race, `fib` 1.93 times after
+  2.76.
+
 ## [0.3.0] — 2026-12-24
 
 Requires NURL 0.106.0.
