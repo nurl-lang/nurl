@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_enum_without_a_copy_lent_back.nu:26:5: error: the result of 'id' borrows part of its argument 1, a temporary: a 'G' cannot be copied out of it, so the temporary would have to outlive this call, and no binding owns it. Bind the argument to a name first (': T x ( … )') — it then lives to the end of that scope, and the result borrows from it.
+    : i n ( eat ( id ? > ( nurl_argc ) 0 a ( mk 2 ) ) )
+    ^
+error: compilation aborted — 1 borrow-checker violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

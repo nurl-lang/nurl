@@ -471,7 +471,7 @@ class Reader:
                 v.aggpcopy = bool(flags & 2048)  # …and the parameters it names whole
                 v.aggdyn = bool(flags & 8192)    # a returned literal over a parameter named whole and other lends, copied where the function takes that one over
             v.unlinked = bool(flags & 4096)  # a binding of a call's result codegen linked to no owner: no store hands it an old value (AGORA-1005)
-            v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475)
+            v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475); a raw string binding whose string codegen owns on every run (AGORA-1757)
             v.cpcopy = bool(flags & 512)   # a value codegen copied into a by-pointer capture where its call lent (agora #872, #884); a raw string binding codegen gave a copy of its own (AGORA-953)
             v.slot = bool(flags & 256)     # a call's option temporary whose payload codegen takes out of the slot it read (vec_get)
             v.owned_slice = isinstance(ty, str) and ty.startswith("{") and v.ty is not None and v.ty[0] == "slice"  # `[T`, not a `( Slice T )` view (AGORA-877)
