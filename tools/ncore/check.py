@@ -627,6 +627,7 @@ class FnCheck:
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
+        self.turned = set()      # the `: ~` bindings an `=` gave a borrow since they were bound
         self.call_given = set()  # the variables given, under any name, the result of a call that may lend it
         self.var_fresh = set()   # the variables given a value of their own that is no `None`
         self.join_ty = {}        # a join's untyped temporary -> the type of a `% Drop` value an arm gave it
@@ -2175,6 +2176,21 @@ class FnCheck:
             # the rest: on those it is owned by nothing either)
             self.err(line, f"the string handed to {where} may be a fresh one, owned by nothing")
 
+    def own_views_leave(self, st, av):
+        """The value just moved, `av`, is handed back: its views of its own
+        parts leave with it.  They are no views of this frame's values, and
+        the caller's result holds them: `selfholds`."""
+        own = self.moved_from[1]
+        for hp, l in av.held:
+            if l in own and l in PSELF:
+                # (a `sink` parameter's value whole there, untouched: `rmoves`)
+                if l not in st.dead:
+                    self.ret_pself.add((tuple(self.loans[l][0][1]), self.pidx_of_pself(l)))
+            elif l in own:
+                self.s_selfholds.add((hp[:3], self.loans[l][0][1][:PATH_MAX], self.loans[l][1]))
+        self.moved_from = None
+        return AV(av.own, av.loans, av.alias, {(hp, l) for hp, l in av.held if l not in own}, av.call)
+
     def reroot(self, st, av, dest, base=()):
         """The value just moved into `dest` (at path `base`) holds views of
         its own parts: they are views of `dest`'s parts now."""
@@ -2562,6 +2578,11 @@ class FnCheck:
                 or xv.ty is None or xv.ty != ev.ty or xv.ty[0] in VIEW_TYPES or xv.ty[0] == "closure"
                 or not self.T.owns_handle(xv.ty)):
             return None
+        # (…but a field is given a copy of what a call lent, `= m ( id a )
+        # = . y f m`: `a` keeps its value, and a copy that views its own part
+        # views a's still)
+        if path and self.gives_copy(e, av, (x, ())):
+            return None
         # (…and one with no copy moves whatever outlives what)
         outlives = xv.depth > self.fn.vars[vid].depth or not self.T.copyable(xv.ty)
         if block:
@@ -2933,20 +2954,16 @@ class FnCheck:
                 went = self.arms_go(st, src, line, what) if is_ret and self.fn.vars[vid].kind == "temp" else set()
                 av = self.without(self.move_out(st, vid, line), went)
                 if is_ret and self.moved_from:
-                    # (its views of its own parts leave with it: they are no
-                    # views of this frame's values)
-                    own = self.moved_from[1]
-                    for hp, l in av.held:
-                        if l in own and l in PSELF:
-                            # (a `sink` parameter's value whole there,
-                            # untouched: `rmoves`)
-                            if l not in st.dead:
-                                self.ret_pself.add((tuple(self.loans[l][0][1]), self.pidx_of_pself(l)))
-                        elif l in own:
-                            # (…and the caller's result holds them: `selfholds`)
-                            self.s_selfholds.add((hp[:3], self.loans[l][0][1][:PATH_MAX], self.loans[l][1]))
-                    av = AV(av.own, av.loans, av.alias, {(hp, l) for hp, l in av.held if l not in own}, av.call)
-                    self.moved_from = None
+                    av = self.own_views_leave(st, av)
+        if (op[0] == "v" and not op[2] and av.own == "L" and op[1] in self.call_mixed
+                and self.fn.vars[op[1]].kind == "temp"):
+            # a call's result that is the caller's own on some calls: what it
+            # views of its own parts on those is its new holder's
+            mine = {l for hp, l in av.held if l in self.loans and self.loans[l][0][0] == op[1]}
+            if mine:
+                self.moved_from = (op[1], mine)
+                if is_ret:
+                    av = self.own_views_leave(st, av)
         if (is_ret and av.own == "L" and av.call and dest_ty == ("s",) and op[0] == "v" and not op[2]
                 and self.fn.vars[op[1]].kind == "temp" and av.loans
                 and self.text_of_local(st, av)):
@@ -4484,12 +4501,15 @@ class FnCheck:
                     if (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                             and op[0] == "v" and not op[2] and self.fn.vars[op[1]].mut
                             and self.fn.vars[op[1]].kind == "local" and src.alias
-                            and all(self.gives_whole(st, a) for a in src.alias)
+                            and all(self.gives_whole(st, a)
+                                    and not self.gives_copy(op[1], src, a) for a in src.alias)
                             and self.lent_given(st, src.alias, line) and self.take_payload(st, src, line)):
                         # a `: ~` cursor of a binding hands on the value it
                         # copies the handle of: the binding is moved through
                         # it (MEMORY.md §7.6), and the cursor reads the
-                        # value where it went
+                        # value where it went. (Not what a call lent,
+                        # `= z ( id a )`: that is copied, and `a` keeps its
+                        # value)
                         # (its views of itself move with it: held_of_own)
                         own = self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath))
                         add = hroot(own, dpath)
@@ -4535,7 +4555,13 @@ class FnCheck:
                         add = hroot(self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
                     elif ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and self.T.copyable(ty):
                         # a lend stored as an owner is copied, with the views it holds
-                        add = hroot(src.held, dpath)
+                        # (…or goes over as it is, on the calls that made a
+                        # value of its own: those of its own parts are the
+                        # stored value's, held_of_own)
+                        own = (src if op[0] != "v" or op[2] or op[1] not in self.call_mixed
+                               else AV("L", src.loans, {(op[1], ())}, src.held))
+                        add = hroot(self.held_of_own(st, own, *self.store_target(st, ops[j][1], ops[j][2] + dpath))
+                                    if own is not src else src.held, dpath)
                     elif (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias and all(not a[1] for a in src.alias)
                           and self.take_payload(st, src, line)):
@@ -4672,12 +4698,13 @@ class FnCheck:
                     kall = True
                 if kp is not None:
                     self.call_mo_at.append((k, kp, kall))
+        if dest_vid is not None:
+            # what the result holds of its own parts (a field viewing a
+            # sibling field): views of the result's holder. (…the value a
+            # callee made on the runs it hands none of the caller's back, too)
+            for (dpath, path, kind) in sm.get("selfholds", ()):
+                held.add((tuple(dpath), self.loan(st, (site, "self", tuple(dpath)), (dest_vid, tuple(path)), kind)))
         if sm["res"] == "own":
-            if dest_vid is not None:
-                # what the result holds of its own parts (a field viewing a
-                # sibling field): views of the result's holder
-                for (dpath, path, kind) in sm.get("selfholds", ()):
-                    held.add((tuple(dpath), self.loan(st, (site, "self", tuple(dpath)), (dest_vid, tuple(path)), kind)))
             if vcopy is not None:
                 # (a view of an owned raw string's own buffer is that
                 # binding's view, not "what a call lent")
@@ -5790,6 +5817,19 @@ class FnCheck:
             nav = self.rehome_av(av, src, went, sub)
             if nav is not None:
                 st.vals[vid] = nav
+
+    def gives_copy(self, vid, av, place):
+        """Is what takes over the value of `vid`, a `: ~` binding that holds
+        `av`, handed a copy, so that the binding `place` it is a second name
+        of keeps its own?  One a call lent (`= m ( id a )`), and one an `=`
+        gave another name's (`= m b`, b a name of a): nurlc's flag of `vid`
+        says it owns nothing there.  What a parameter lent goes with the
+        parameter."""
+        if not self.T.copyable(self.fn.vars[vid].ty):
+            return False
+        if vid in self.turned and self.fn.vars[place[0]].kind == "local":
+            return True
+        return self.call_lent_of(av, place[0]) and not self.named_directly(av, place)
 
     def named_directly(self, av, place):
         """Is `place` one the value names itself (`? c a b`: the binding
@@ -7318,7 +7358,9 @@ class FnCheck:
                 if (cur is not None and cur.own == "L" and not cur.call and self.fn.vars[op[1]].mut
                         and self.fn.vars[op[1]].kind == "local" and cur.alias and dest_vid is not None
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
-                        and any(self.gives_whole(st, a) for a in cur.alias)
+                        # (…not what a call lent, which is copied)
+                        and any(self.gives_whole(st, a)
+                                and not self.gives_copy(op[1], cur, a) for a in cur.alias)
                         and all(self.gives_whole(st, a) or self.gives_payload(st, a) for a in cur.alias)
                         and self.read(st, op, line, (site, i), f"field {i + 1}") is not None
                         and self.lent_given(st, cur.alias, line) and self.take_payload(st, cur, line)):
@@ -8080,6 +8122,7 @@ class FnCheck:
                 if jalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, jalias, new.held, new.call)
                 self.join_given(vid, rv)
+                self.turned.discard(vid)
                 jmixed = bool(jalias) and new.own == "O"
                 if v.kind == "local" and v.ty == ("s",) and getattr(v, "cpcopy", False):
                     # a raw string binding nurlc gave a copy of its own: the
@@ -8357,6 +8400,8 @@ class FnCheck:
                     self.asg_part.add(vid)
                 new = self.part_lent(st, vid, rv, new)
                 self.join_given(vid, rv)
+                if new.own == "L" and v.kind == "local":
+                    self.turned.add(vid)
                 if ijalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, ijalias, new.held, new.call)
                 if (cur is not None and cur.own == "P" and vid in self.pidx and self.pidx[vid] < self.ncap
@@ -8443,8 +8488,10 @@ class FnCheck:
                     self.effect(st, (vid, ()), "replace", ln)
                 elif cur is not None and cur.own == "X":
                     # (moved on some paths only: on the others the old value
-                    # is released here, and its `% Drop` runs)
+                    # is released here, and its `% Drop` runs: what was lent out
+                    # of it there ends)
                     self.run_dtor(st, (vid, ()), v.ty, ln)
+                    self.effect(st, (vid, ()), "replace", ln)
                 new = self.part_move_reroot(st, self.reroot(st, new, vid), rv, vid)
                 if cur is not None and cur.own == "P" and v.ty is not None and v.ty[0] == "closure":
                     # a closure binding reached through a pointer (an
@@ -8599,6 +8646,10 @@ class FnCheck:
                 # (…and the copy is the field's own: what the local is stored
                 # in after holds nothing of the caller's argument, AGORA-1490)
                 new = AV("O", (), (), new.held)
+            if (new.own == "L" and v.kind == "local" and fcopy and self.T.owning(fty) and new.alias and src is not None
+                    and self.fn.vars[src].mut and self.gives_copy(src, new, min(new.alias))):
+                # (…and so is the copy of what a second name of a local holds)
+                new = AV("O", (), (), new.held)
             if was == "O" and st.vals[src].own == "M" and self.fn.vars[src].kind != "temp":
                 self.rehome_views(st, src, (vid, tuple(path)[:PATH_MAX]))
             if new.own == "L" and fty is not None and fty[0] == "closure":
@@ -8715,6 +8766,10 @@ class FnCheck:
                 # (a join arm's temporary the statement releases: no scope
                 # ends it, so the binding is gone here)
                 st.vals[vid] = AV("D")
+            elif av and av.own == "L" and vid in self.call_mixed and av.held:
+                # (a call's result that is the caller's own on some calls: on
+                # those it ends here, and with it what views its parts)
+                st.dead = st.dead | {l for hp, l in av.held if l in self.loans and self.loans[l][0][0] == vid}
             return st
         if k == "scope":
             _, body, ln = s

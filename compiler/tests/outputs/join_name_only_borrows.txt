@@ -1,0 +1,37 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+28
+literal: a text that is on the heap 1
+28
+literal: a text that is on the heap 2
+28
+in a call: a text that is on the heap 1
+28
+in a call: a text that is on the heap 1
+28
+28
+second name: a text that is on the heap 1
+28
+stores: a text that is on the heap 1
+out: a text that is on the heap 1
+28
+stores: a text that is on the heap 1
+out: a text that is on the heap 2
+28
+28
+drop 1
+field
+drop 2
+28
+drop 2
+field
+drop 1
+28
+no copy: a text that is on the heap 1
+drop 3
+28
+28
+28
+28
