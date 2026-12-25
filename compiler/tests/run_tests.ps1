@@ -102,7 +102,9 @@ Set-Location $RootDir
 $Nurlc   = Join-Path $RootDir 'build\nurlc.exe'
 $Runtime = Join-Path $RootDir 'stdlib\runtime.o'
 $OutDir  = Join-Path $ScriptDir 'outputs-windows'
-$WorkDir = Join-Path (Join-Path $RootDir 'build\tests') ('run.' + [guid]::NewGuid().ToString('N'))
+# Short: a test runs as run\<name>\<name>.exe below it, and a program whose
+# path is longer than 260 characters does not start.
+$WorkDir = Join-Path (Join-Path $RootDir 'build\tests') ('run.' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 
 if (-not (Test-Path $Nurlc)) {
     Write-Error "nurlc not found at $Nurlc — run build.bat"; exit 2
