@@ -1295,8 +1295,8 @@ jobs:
 
       - name: Altered programs (one slip each, and LLVM or a message answers)
         # tools/fuzz/alter.py: programs of the tree with one word changed.
-        # The same 4 000 each time, under a minute; fuzz.yml takes 60 000
-        # others every week.
+        # The same 4 000 each time, whatever tests come or go beside them;
+        # fuzz.yml takes 60 000 others every week.
         run: python3 tools/fuzz/alter.py --n 4000
 
       - name: trait declaration-order and method ABI gate
