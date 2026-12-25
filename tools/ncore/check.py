@@ -5195,11 +5195,14 @@ class FnCheck:
                 # (…nor what the body hands on where the env does not take the
                 # capture: such a part, or an option or a result with no copy,
                 # which the binding releases too; nor a value another binding
-                # owns, where this frame's flag for it is out of the body's reach)
+                # owns, where this frame's flag for it is out of the body's reach,
+                # or says of one of two owners: the name did not take it over, above)
                 cty = self.ty_of_place((op[1], op[2]))
                 if (cty is not None and cty[0] not in VIEW_TYPES and self.T.owning(cty) and not self.T.copyable(cty)
                         and (part or cty[0] in ("opt", "res")
-                             or av.own == "L" and av.alias and not getattr(body.vars[body.params[i]], "flagcap", False))):
+                             or av.own == "L" and av.alias and (
+                                 not getattr(body.vars[body.params[i]], "flagcap", False)
+                                 or any(self.fn.vars[a[0]].kind == "local" for a in av.alias)))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env
             # where the closure is made, whatever the closure's use, and a

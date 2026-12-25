@@ -23912,6 +23912,14 @@ unsafe @ eng_byte s w i k → i {
     } {}
 }
 
+// Is `av` a second name of a value that a local owns?
+@ __av_of_local i av → b {
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) { ? == ( fv_kind ( pl_var ( sq_at al k ) ) ) VK_LOCAL { ^ T } {} = k + k 1 }
+    ^ F
+}
+
 // Is `av` a second name of a part of something - a field, an element, a payload?
 @ av_part_alias i av → b {
     : i al ( av_alias av )
@@ -29003,12 +29011,13 @@ unsafe @ eng_byte s w i k → i {
             // (…nor what the body hands on where the env does not take the
             // capture: a part a holder keeps, or an option or a result with no
             // copy, which the binding releases too; nor a value another binding
-            // owns, where this frame's flag for it is out of the body's reach)
+            // owns, where this frame's flag for it is out of the body's reach, or
+            // says of one of two owners: the name did not take it over, above)
             ? & & & & ! taken have walked ( op_is_place op ) ( sm_has f SM_CONSUMES i ) {
                 : i cty ( eng_ty_of op )
                 ? & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owning cty ) ! ( et_copyable cty ) {
                     : i ck ( et_kind cty )
-                    ? | | == ck EK_OPT == ck EK_RES & == ( av_own av ) OW_L | ( av_part_alias av ) & == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP != ( av_alias av ) 0 {
+                    ? | | == ck EK_OPT == ck EK_RES & == ( av_own av ) OW_L | ( av_part_alias av ) & | == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( __av_of_local av ) != ( av_alias av ) 0 {
                         ( eng_clo_nocopy_err line op av )
                     } {}
                 } {}
