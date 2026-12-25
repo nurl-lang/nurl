@@ -1104,6 +1104,7 @@ letid.cap noc
 letid.deat str enu stc vec opt noc
 letid.dret noc
 letid.eat noc
+letid.eatflat noc
 letid.elit noc
 letid.fset noc
 letid.inout noc
@@ -1115,6 +1116,7 @@ letid.lpush noc
 letid.lret noc
 letid.mcap noc
 letid.meat noc
+letid.mfle noc
 letid.mflp noc
 letid.mflr noc
 letid.mfs noc
