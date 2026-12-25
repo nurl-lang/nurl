@@ -40,6 +40,3 @@
 - **More programs with a second name of a value with no copy compile**
   (AGORA-1844): a parameter handed back whole under a name of its own,
   `: ~ H v a  = v a  ^ @ ?H { T v }`.
-- **A `% Drop` value that holds nothing to tell it by**, `: N { i n }`, is refused
-  where a name that holds one of two owners' is handed on (AGORA-1844): one of
-  the two destructors never ran. Hand the owner on by its own name in each arm.

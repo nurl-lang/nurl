@@ -73559,7 +73559,6 @@ unsafe @ __src_has_raw_ptr s text → b {
                 : s __jcp ( mem_udrop_ptr_of syms __jcw )
                 ? && && != 0 ( nurl_str_len __jcp ) ! ( seq __jcp ptr ) != 0 ( nurl_sym_len2 syms __jcp `__live` ) { ( __borrower_add syms ptr __jcp ) } {}
             }
-            ( __nc_join_names syms ptr ty )
             ^ v } {
             // (No arm handed it a value of its own — a join at a value
             // block's tail, whose arms move nothing into it: it is a cursor
@@ -73574,9 +73573,7 @@ unsafe @ __src_has_raw_ptr s text → b {
             : s __jarg ( __arm_lend_roots ( __recd_txt syms ( nurl_sym_get syms `__last_join_arm_lends__` ) ) )
             ~ != 0 ( nurl_str_len __jids ) {
                 : s __jw ( str_first_word __jids ) = __jids ( str_skip_word __jids )
-                // (A parameter of a type with no copy, too, given to a `: ~` name:
-                // whoever takes over what the name holds takes that one.)
-                ? || ! ( __is_param syms __jw ) && ( __nc_held_ty ty ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) {
+                ? ! ( __is_param syms __jw ) {
                     : s __jup ( mem_udrop_ptr_of syms __jw )
                     // (…or a local an arm's call lends, as a call's result
                     // over what it hands back is (above): the join is a
@@ -73589,17 +73586,14 @@ unsafe @ __src_has_raw_ptr s text → b {
                     // arm's lending call and has the join's own type — a
                     // field lent out of it, `( getr lb )`, is no cursor
                     // over lb; and an arm that is a bare name moves.)
-                    : s __jot ( nurl_sym_get syms ? ( __is_param syms __jw ) __jw ( nurl_sym_get2 syms __jup `__bname` ) )
+                    : s __jot ( nurl_sym_get syms ( nurl_sym_get2 syms __jup `__bname` ) )
                     : b __jco != 0 ( nurl_str_len ( __call_owned_by syms __jup ) )
                     // (An argument of an arm's lending call.)
                     : b __jarm & ( nurl_sym_has_word syms `__last_phi_idents__` __jw ) ( str_contains_word __jarg __jw )
                     : b __jwh & != 0 ( nurl_str_len __jot ) ( seq ( nurl_llty ( __udty_val __jot ) ) ( nurl_llty ( __udty_val ty ) ) )
                     // (Whole, and told apart by its key — a handle, an
                     // option of one, a struct by its first owned field.)
-                    // (…and a name an arm is, whole, of a type with no copy: a
-                    // `: ~` name is lent it, whatever made it.)
-                    : b __jnm && && ! __jarm __jwh && ( __nc_held_ty ty ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` )
-                    : b __jcl | | __jco __jnm & & __jarm __jwh | ( __is_handle_ty ty ) ( __ud_keyable ty )
+                    : b __jcl | __jco & & __jarm __jwh | ( __is_handle_ty ty ) ( __ud_keyable ty )
                     // (…and a local such a call lends part of, `( ex a )` a
                     // field of a, or the whole of with no key to tell it by:
                     // no cursor over it, but handed on by name to a binding
@@ -73750,23 +73744,6 @@ unsafe @ __src_has_raw_ptr s text → b {
     // Fresh: owned — also after an earlier move cleared the flag
     // (`( vec_free v ) = v ( vec_new )`).
     { ( __bind_owns syms cg ptr ) }
-}
-
-// The `: ~` name `ptr` is given a join of a type with no copy, an arm of which
-// moved its value in: on the other runs it is lent the binding an arm is, and
-// whoever takes over what the name holds takes that binding's.
-@ __nc_join_names i syms s ptr s ty → v {
-    ? || ! ( __nc_held_ty ty ) == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ^ } {}
-    : s args ( __arm_lend_roots ( __recd_txt syms ( nurl_sym_get syms `__last_join_arm_lends__` ) ) )
-    : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    ~ != 0 ( nurl_str_len ids ) {
-        : s w ( str_first_word ids ) = ids ( str_skip_word ids )
-        : s up ( mem_udrop_ptr_of syms w )
-        ? && && != 0 ( nurl_str_len up ) ! ( seq up ptr ) && ! ( str_contains_word args w ) && ( nurl_sym_has_word syms `__user_drops__` up ) ( seq ( nurl_llty ( __udty_val ( nurl_sym_get syms w ) ) ) ( nurl_llty ( __udty_val ty ) ) ) {
-            ( mem_udrop_link_alias syms ptr up )
-            ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jalias` ) `1` )
-        } {}
-    }
 }
 
 // Does the value block just compiled end in a value something else may own: a
@@ -141922,7 +141899,7 @@ unsafe @ __jpb_begin i syms b mutable i tt → v {
 // such a binding: what __jpb_attach_cur says of it is said past the scope the
 // `=` is in. (A value that has a copy goes over only from a `sink` parameter.)
 @ __jpb_prepare i syms s ptr s vt → v {
-    ? && ! ( __nc_drop_ty vt ) == 0 ( nurl_sym_len g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) { ^ v } {}
+    ? && ! ( __nc_held_ty vt ) == 0 ( nurl_sym_len g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) { ^ v } {}
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) `` )
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpbby` ) `` )
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpbcur` ) `` )
@@ -143098,7 +143075,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // (…nor an owner of any kind, where the join's value goes to a `: ~`
         // binding: that one borrows, and the owner stays what it is, but for one
         // the arm bound itself. AGORA-1783.)
-        ? && && != 0 g_arm_cur != 0 ( nurl_str_len up ) && != + ( __reg_num up ) 1 g_arm_cur && | ( __param_owned_slot syms up ) & ( __nc_drop_ty ty ) ( nurl_sym_has_word syms `__user_drops__` up ) <= ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) ? > hjd 0 hjd ( nurl_sym_depth syms ) {
+        ? && && != 0 g_arm_cur != 0 ( nurl_str_len up ) && != + ( __reg_num up ) 1 g_arm_cur && | ( __param_owned_slot syms up ) & ( __nc_held_ty ty ) ( nurl_sym_has_word syms `__user_drops__` up ) <= ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) ? > hjd 0 hjd ( nurl_sym_depth syms ) {
             ( __jpb_lend syms cg up )
             // (No arm's constant: whose the value is, its flag says, once
             // something takes it.)
