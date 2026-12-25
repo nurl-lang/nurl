@@ -6,6 +6,9 @@
 // `ext/http3_conn.nu` / `ext/http3_client.nu`) talks to streams.
 //
 //   ( quic_conn_new_server scid odcid peer creds alpn_prefs tp now ) → QuicConn
+//   ( quic_conn_new_server_retried scid dcid odcid peer creds alpn_prefs tp now ) → QuicConn
+//                                                                   after a Retry whose token was good: `dcid` is
+//                                                                   the Retry's SCID, `odcid` the DCID before it
 //   ( quic_conn_new_client peer server_name alpn tp verify now )     → QuicConn   the ClientHello is queued;
 //                                                                                  `alpn` = "h3" (preference list);
 //                                                                                  verify = 1 checks the certificate chain
@@ -40,8 +43,8 @@
 //   ( quic_conn_stream_done c id )                       → v        the application is finished with the stream
 //
 // Deliberately absent (documented in temp.md / NETWORKING.md): 0-RTT,
-// Retry emission and address-validation tokens on the server (the
-// client honours a Retry and sends NEW_TOKEN tokens back),
+// NEW_TOKEN frames from the server (it validates addresses by Retry,
+// std/quic_server.nu; the client sends NEW_TOKEN tokens back),
 // preferred_address, stateless reset emission, ECN marking, path
 // migration beyond following a validated peer address, and 1-RTT
 // packets that arrive before the peer's Finished (dropped; the peer's
@@ -512,17 +515,33 @@ $ `stdlib/std/thread.nu`
 // The transport parameters this server sends: `tp` is the caller's
 // template (limits); the connection IDs are filled in here.
 @ quic_conn_new_server ( Vec u ) scid ( Vec u ) odcid ( Vec u ) peer QuicCreds creds__h ( Vec u ) alpn_prefs QuicTp tp i now → QuicConn {
+    ^ ( __qc_new_server scid odcid odcid F peer creds__h alpn_prefs tp now )
+}
+
+// A server connection whose client came back with a Retry's token: its address
+// is proved (§8.1.2), and the transport parameters name both IDs (§7.3).
+@ quic_conn_new_server_retried ( Vec u ) scid ( Vec u ) dcid ( Vec u ) odcid ( Vec u ) peer QuicCreds creds__h ( Vec u ) alpn_prefs QuicTp tp i now → QuicConn {
+    ^ ( __qc_new_server scid dcid odcid T peer creds__h alpn_prefs tp now )
+}
+
+// `dcid` keys the Initial packets, `first` is the DCID of the client's first
+// one: the same unless a Retry came between.
+@ __qc_new_server ( Vec u ) scid ( Vec u ) dcid ( Vec u ) first b retried ( Vec u ) peer QuicCreds creds__h ( Vec u ) alpn_prefs QuicTp tp i now → QuicConn {
     : QuicConn h ( __qc_new_common scid peer tp now )
     : *QuicConnImpl c ( __QuicConn_ptr h )
-    ( bytes_extend_bytes . c odcid odcid )
+    ( bytes_extend_bytes . c odcid dcid )
     : QuicTp mine . c local_tp
-    ( quic_tp_set_original_dcid mine odcid )
+    ( quic_tp_set_original_dcid mine first )
+    ? retried {
+        ( quic_tp_set_retry_scid mine dcid )
+        = . c validated 1
+    } {}
     : ( Vec u ) tok ( __qc_rand 16 )
     ( quic_tp_set_stateless_reset_token mine tok )
     : ( Vec u ) tpb ( quic_tp_encode mine T )
     = . c tls ( quic_tls_srv_new_sites ( quic_creds_get_sites creds__h ) alpn_prefs tpb )
-    = . c k_rx0 ( quic_initial_keys odcid T )
-    = . c k_tx0 ( quic_initial_keys odcid F )
+    = . c k_rx0 ( quic_initial_keys dcid T )
+    = . c k_tx0 ( quic_initial_keys dcid F )
     ^ h
 }
 
@@ -581,6 +600,12 @@ $ `stdlib/std/thread.nu`
     : *QuicConnImpl c ( __QuicConn_ptr c__h )
     ? != . c is_client 0 { ^ ( quic_tls_cli_is_pq . c tlsc ) } {}
     ^ ( quic_tls_srv_is_pq . c tls )
+}
+
+// Has the peer shown that it receives at its address (§8.1)?
+@ quic_conn_validated QuicConn c__h → b {
+    : *QuicConnImpl c ( __QuicConn_ptr c__h )
+    ^ != . c validated 0
 }
 
 // Handshake confirmed (§4.1.2): the server on the client's Finished,

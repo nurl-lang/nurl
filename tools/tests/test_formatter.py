@@ -44,6 +44,31 @@ class FormatterTest(unittest.TestCase):
         self.assertNotIn(b'runtime error:', run.stderr)
         return run
 
+    def test_a_percent_opens_a_trait_or_an_impl_after_any_declaration(self):
+        # AGORA-1797: after one that ends in a word it was taken for the sigil of
+        # a `%Trait` type, lost its blank and the empty line above it.
+        source = """& `c` @ getpid → i
+
+% Sub : Pet {
+    @ drop i x → v {}
+}
+
+: i A 1
+
+: i B A
+
+% Drop W { @ drop W w → v {} }
+
+unsafe % Send W {}
+
+@ f %Pet p i n %Pet q → %Pet { ^ p }
+
+@ g → i { ^ % 7 3 }
+""".encode()
+        self.assertEqual(self.run_fmt(data=source).stdout, source)
+        joined = source.replace(b"\n\n%", b"\n%")
+        self.assertEqual(self.run_fmt(data=joined).stdout, source)
+
     def test_stdin_formats_and_checks_without_source_output(self):
         for args in [(), ('--stdin',)]:
             with self.subTest(args=args):

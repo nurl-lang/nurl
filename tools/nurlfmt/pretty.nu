@@ -172,6 +172,8 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
     // where `?` / `*` / `!` / `%` are OPERATORS, not type sigils — gluing
     // them there (`? flag …` → `?flag …`) changes the program's meaning.
     : ~ b in_decl_hdr F
+    // True among a declaration's parameters: from its `@` until its `→`.
+    : ~ b in_params F
     // True when the most recently emitted `→` was a return-type arrow.
     : ~ b arrow_is_type F
 
@@ -197,19 +199,17 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
                 //   * prev `:`  → a binding / field / const type (`: %Pet p`) —
                 //                 modulo can never follow `:`;
                 //   * prev `→`  → a return type (`→ %Pet`);
-                //   * prev IDENT at depth 0 → a parameter type after the fn name
-                //                 or a previous param name (`@ f %Pet p`); a
-                //                 top-level modulo const does not exist
-                //                 (const-folding excludes `%`), so it is exact.
-                //                 A declaration prefix is no such IDENT: after
-                //                 `pub` / `unsafe` the `%` opens a trait or an
-                //                 impl (`unsafe % Send T { }`, `pub % Ord [T]`).
+                //   * prev IDENT among the parameters (`in_params`) → a
+                //                 parameter type after the fn name or a
+                //                 previous param name (`@ f %Pet p`). An IDENT
+                //                 that ends a declaration (`& `c` @ f → i`,
+                //                 `: i A B`) or stands before one (`pub`,
+                //                 `unsafe`) is followed by a trait or an impl.
                 // As a type sigil it glues to the trait name (`%Pet`, like
                 // `*T`/`?T`) and does NOT open a new top-level declaration.
-                : b prev_pfx | ( __pp_text_eq prev_text `pub` ) ( __pp_text_eq prev_text `unsafe` )
                 : b pct_type & ( __pp_text_eq text `%` )
                 | | ( __pp_text_eq prev_text `:` ) & ( __pp_text_eq prev_text `→` ) arrow_is_type
-                & & & == prev_kind TT_FMT_IDENT == bd 0 == pd 0 ! prev_pfx
+                & & & == prev_kind TT_FMT_IDENT == bd 0 == pd 0 in_params
 
                 ? == kind TT_FMT_EOF {
                     // Ensure exactly one trailing newline at end of
@@ -397,7 +397,8 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
                     // the body `{` closes it. An `→` emitted inside the
                     // header is a return-type arrow; any other `→` (match
                     // arm) is NOT type context for the token that follows.
-                    ? ( __pp_text_eq text `@` ) { = in_decl_hdr T } {}
+                    ? ( __pp_text_eq text `@` ) { = in_decl_hdr T = in_params & == bd 0 == pd 0 } {}
+                    ? & ( __pp_text_eq text `→` ) & == bd 0 == pd 0 { = in_params F } {}
                     ? ( __pp_text_eq text `\` ) { = in_decl_hdr T } {}
                     ? ( __pp_text_eq text `{` ) { = in_decl_hdr F } {}
                     ? ( __pp_text_eq text `→` ) { = arrow_is_type in_decl_hdr } {}

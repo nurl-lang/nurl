@@ -1,0 +1,4 @@
+### Changed
+
+- **Playground: a build's log is `build_log`, and what the toolchain printed is `build_stdout`** (AGORA-1399, breaking). Every build answer (`/build`, `/build_wasm`, `/build_windows`, `/build_macos`, `/build_target`, `/build_unikernel` and the MCP tools over them) named them `stderr` and `stdout`, and a client took `stdout: null` for a program that printed nothing. The program's own output is under `run` or `boot_result`, as before. *Migration:* read `build_log` where you read a build answer's top-level `stderr`, and `build_stdout` for its `stdout`.
+- **Playground: `run: true` on a server that runs no programs is an error** (AGORA-1399, breaking): 403 from `POST /build`, `isError` over MCP, and nothing is built. It built the program and answered `status: ok`, the refusal inside. `nurl_build_native` offers `run` only where it works. *Migration:* leave `run` out for a build alone, or set `NURL_ALLOW_RUN=1` on a server of your own.

@@ -468,6 +468,20 @@ if [ $# -eq 0 ] && [ "$SKIP_APPLIANCE" != 1 ] && command -v curl >/dev/null 2>&1
     fi
 fi
 
+# ── what the Kubernetes deployment ships ─────────────────────────
+# k8s/server.nu built and booted, and asked what the deployment asks it
+# (k8s/smoke.sh prints its own lines). The cold start's budget is for a
+# machine that does nothing else; a runner gets ten seconds.
+if [ $# -eq 0 ] && command -v curl >/dev/null 2>&1; then
+    demos=$((demos + 1))
+    if "$ROOT/unikernel/build_unikernel.sh" "$ROOT/unikernel/k8s/server.nu" -o "$ROOT/build/unikernel/k8sd.elf" >/dev/null \
+        && SMOKE_BUDGET_MS="${SMOKE_BUDGET_MS:-10000}" "$ROOT/unikernel/k8s/smoke.sh" "$ROOT/build/unikernel/k8sd.elf"; then
+        echo "PASS k8s server (healthz, info, metrics, two clients at once)"
+    else
+        echo "FAIL k8s server"; fails=$((fails + 1))
+    fi
+fi
+
 # ── the disk ────────────────────────────────────────────────────
 # A block device, a filesystem on it, and the state still there after
 # the machine stopped. disk_gate.sh prints its own detail lines: the

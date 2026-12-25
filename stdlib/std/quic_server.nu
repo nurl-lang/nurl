@@ -60,12 +60,24 @@
 // they are a well-formed, 1200-byte Initial for version 1; an unknown
 // version gets a Version Negotiation packet; everything else is
 // dropped.
+//
+// An Initial's source address may be forged, and a connection costs a
+// handshake and is kept for the idle timeout. While QUIC_RETRY_AT
+// connections wait for their peer to prove its address, an Initial opens
+// none: it is answered by a Retry (RFC 9000 §8.1.2), for which nothing is
+// kept. A real client comes back with the Retry's token, one round trip
+// later, and gets its connection.
+//
+//   ( quic_server_set_retry_at s n )      → v   before quic_server_run: that many (0: always a Retry)
+//   ( quic_server_retried s )             → i   Retry packets sent so far, from anywhere
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/udp.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/hash_keyed.nu`
+$ `stdlib/std/hash_sha256.nu`
+$ `stdlib/std/subtle.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/quic_packet.nu`
 $ `stdlib/std/quic_tp.nu`
@@ -80,13 +92,21 @@ $ `stdlib/std/waker.nu`
 // once it is over. A connection changes in its own turns only, and each ends
 // in __qs_pump, which puts it in its place: so a turn of the loop costs what
 // the connections it touches cost, not what the open ones do.
-: QsSlot { QuicConn c i due }
+// `unproven`: it counts among the server's `unproven` ones.
+: QsSlot { QuicConn c i due b unproven }
 
 : i __QS_NEVER 9223372036854775807
 
 // Open connections one loop has at most: an Initial past that is dropped,
 // and its client tries again.
 : i QUIC_MAX_CONNS 65536
+
+// Connections whose peer has not proved its address that a loop has before it
+// answers an Initial by a Retry.
+: i QUIC_RETRY_AT 1024
+
+// How long a Retry's token is good, in milliseconds.
+: i __QS_TOKEN_MS 15000
 
 // The routing table maps the first 8 bytes of every connection ID a
 // connection answers to onto the connection (one owner per entry).
@@ -101,6 +121,10 @@ $ `stdlib/std/waker.nu`
     Atomic running  // 0 not yet run · 1 the loop runs · 2 stopped
     Atomic accepted
     i rejected
+    i retry_at  // quic_server_set_retry_at's
+    i unproven  // connections whose peer has not proved its address yet
+    Atomic retried
+    HmacSha256 token_key  // of this server's Retry tokens
     // work other fibers hand the loop (quic_server_post): the keys of the
     // connections it is for, under `pm`, and the Waker the loop waits on
     // beside its socket
@@ -267,6 +291,10 @@ $ `stdlib/std/waker.nu`
     = . s running ( atomic_new 0 )
     = . s accepted ( atomic_new 0 )
     = . s rejected 0
+    = . s retry_at QUIC_RETRY_AT
+    = . s unproven 0
+    = . s retried ( atomic_new 0 )
+    = . s token_key ( hmac_sha256_key ( rand_bytes 32 ) )
     = . s w ( waker_new )
     = . s pm ( mutex_new )
     = . s posted ( vec_new [i] )
@@ -401,6 +429,62 @@ $ `stdlib/std/waker.nu`
     ^ ( atomic_load . s accepted )
 }
 
+@ quic_server_set_retry_at QuicServer s__h i n → v {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    = . s retry_at n
+}
+
+@ quic_server_retried QuicServer s__h → i {
+    : *QuicServerImpl s ( __QuicServer_ptr s__h )
+    ^ ( atomic_load . s retried )
+}
+
+// ── Retry tokens (RFC 9000 §8.1.2, §17.2.5) ──────────────────────
+//
+// [32 bytes of HMAC-SHA-256][time, 8][the client's first DCID]. The MAC, under
+// a key only this server has, is over the client's address, the SCID the Retry
+// gave it and the rest of the token: so a token is good for the client it was
+// sent to, for the one connection that uses that SCID, and for a while.
+
+@ __qs_token_mac HmacSha256 key ( Vec u ) addr ( Vec u ) rscid ( Slice u ) said → ( Vec u ) {
+    : ( Vec u ) m ( vec_with_cap [u] 96 )
+    ( bytes_extend_bytes m addr )
+    ( vec_push [u] m # u ( vec_len [u] rscid ) )
+    ( bytes_extend_bytes m rscid )
+    ( bytes_extend_slice m said )
+    ^ ( hmac_sha256_mac key m )
+}
+
+@ _quic_token_make HmacSha256 key ( Vec u ) addr ( Vec u ) rscid ( Vec u ) odcid i now → ( Vec u ) {
+    : ( Vec u ) said ( vec_with_cap [u] 32 )
+    ( bytes_push_u64_be said # u64 now )
+    ( bytes_extend_bytes said odcid )
+    : ( Vec u ) token ( __qs_token_mac key addr rscid ( slice_from_vec [u] said ) )
+    ( bytes_extend_bytes token said )
+    ^ token
+}
+
+// What a token says: the client's first DCID, or F for one this server did not
+// make for `addr` and `rscid`, or made too long ago.
+@ _quic_token_open HmacSha256 key ( Vec u ) addr ( Vec u ) rscid ( Vec u ) token i now → ?( Vec u ) {
+    : i n ( vec_len [u] token )
+    ? | < n 48 > n 60 { ^ @ ?( Vec u ) { F ( vec_new [u] ) } } {}
+    : ( Slice u ) said ( slice_window [u] ( slice_from_vec [u] token ) 32 - n 32 )
+    ? ! ( constant_time_eq_vec ( bytes_slice token 0 32 ) ( __qs_token_mac key addr rscid said ) ) { ^ @ ?( Vec u ) { F ( vec_new [u] ) } } {}
+    : i age - now ?? ( bytes_read_u64_be token 32 ) { T t → # i t F → 0 }
+    ? | < age 0 > age __QS_TOKEN_MS { ^ @ ?( Vec u ) { F ( vec_new [u] ) } } {}
+    ^ @ ?( Vec u ) { T ( bytes_slice token 40 n ) }
+}
+
+// Answer the client's Initial, which came to `dcid`, by a Retry.
+@ __qs_retry inout QuicServerImpl s QuicHdr h ( Vec u ) dgram ( Vec u ) dcid ( Vec u ) from i now → v {
+    : ( Vec u ) rscid ( __qs_new_scid s )
+    : ( Vec u ) token ( _quic_token_make . s token_key from rscid dcid now )
+    : ( Vec u ) packet ( quic_retry_build ( quic_hdr_scid h dgram ) rscid dcid token )
+    : i _n ( atomic_add . s retried 1 )
+    ?? ( udp_send_addr . s sock packet from ) { T _ → {} F _ → {} }
+}
+
 // The first 8 bytes of a connection id as the map key. The client chooses
 // the first id of a connection, so the map hashes it under a key of the
 // process's own (std/hash_keyed.nu).
@@ -522,15 +606,19 @@ $ `stdlib/std/waker.nu`
     : i t ? >= ( quic_conn_state c ) 4 0 ( quic_conn_next_timeout c )
     : i due ? & == t 0 < ( quic_conn_state c ) 4 __QS_NEVER t
     : i k ( _quic_conn_place c )
-    ? == due ( __qs_due s k ) { ^ } {}
-    ( vec_set [QsSlot] . s conns k @ QsSlot { ( QuicConn_share c ) due } )
+    : b was . ( vec_at [QsSlot] . s conns k ) unproven
+    : b waits && was ! ( quic_conn_validated c )
+    ? != was waits { = . s unproven - . s unproven 1 } {}
+    ? && == due ( __qs_due s k ) == was waits { ^ } {}
+    ( vec_set [QsSlot] . s conns k @ QsSlot { ( QuicConn_share c ) due waits } )
     ( __qs_sift s k )
 }
 
 @ __qs_add inout QuicServerImpl s QuicConn c → v {
     : i k ( vec_len [QsSlot] . s conns )
     ( _quic_conn_set_place c k )
-    ( vec_push [QsSlot] . s conns @ QsSlot { ( QuicConn_share c ) __QS_NEVER } )
+    ? ! ( quic_conn_validated c ) { = . s unproven + . s unproven 1 } {}
+    ( vec_push [QsSlot] . s conns @ QsSlot { ( QuicConn_share c ) __QS_NEVER ! ( quic_conn_validated c ) } )
 }
 
 // The connection at the heap's top is over: event 3 to its application,
@@ -544,7 +632,10 @@ $ `stdlib/std/waker.nu`
     ? >= ( vec_len [u] od ) 8 { ( __qs_map_del . s by_cid ( __qs_key od 0 ) ) } {}
     : i last - ( vec_len [QsSlot] . s conns ) 1
     ? > last 0 { ( __qs_swap s 0 last ) } {}
-    : ?QsSlot _gone ( vec_pop [QsSlot] . s conns )
+    ?? ( vec_pop [QsSlot] . s conns ) {
+        T gone → { ? . gone unproven { = . s unproven - . s unproven 1 } {} }
+        F _ → {}
+    }
     ? > last 1 { ( __qs_sift s 0 ) } {}
 }
 
@@ -617,8 +708,17 @@ $ `stdlib/std/waker.nu`
         } {
             // A new connection: a client Initial of at least 1200 bytes (§14.1)
             ? & & & == . h ptype 0 >= n 1200 >= ( vec_len [u] dcid ) 8 < ( vec_len [QsSlot] . s conns ) QUIC_MAX_CONNS {
+                : ?( Vec u ) first ( _quic_token_open . s token_key from dcid ( quic_hdr_token h dgram ) now )
+                : b proved ?? first { T _ → T F _ → F }
+                ? && ! proved >= . s unproven . s retry_at {
+                    ( __qs_retry s h dgram dcid from now )
+                    ^
+                } {}
                 : ( Vec u ) scid ( __qs_new_scid s )
-                = c ( quic_conn_new_server scid dcid from . s creds . s alpn_prefs . s tp now )
+                = c ?? first {
+                    T odcid → ( quic_conn_new_server_retried scid dcid odcid from . s creds . s alpn_prefs . s tp now )
+                    F _ → ( quic_conn_new_server scid dcid from . s creds . s alpn_prefs . s tp now )
+                }
                 ? >= . s idx 0 { ( quic_conn_set_cid_lead c . s idx ) } {}
                 ( __qs_add s c )
                 ( __qs_map_set . s by_cid ( __qs_key dcid 0 ) c )

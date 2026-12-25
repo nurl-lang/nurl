@@ -15,9 +15,9 @@ DRIVER = r'''#!/usr/bin/env python3
 import json, os
 from pathlib import Path
 import sys, time
-assert len(sys.argv) == 4, sys.argv
-option, source, output = sys.argv[1:]
-assert option == ('-O0' if source.startswith('tests/') else '-O2'), sys.argv
+*options, source, output = sys.argv[1:]
+expected = {'tests': ['-O0'], 'benches': ['-O2'], 'src': []}
+assert options == expected[source.split('/')[0]], sys.argv
 source = Path(source)
 output = Path(output)
 fixture = json.loads(source.read_text())
@@ -93,6 +93,16 @@ class PackageRunnersTest(unittest.TestCase):
                 self.assertEqual(output.parent.parent, self.scratch)
                 self.assertFalse(output.parent.exists())
                 self.assertFalse((project / 'PWNED').exists())
+
+    def test_build_uses_the_driver_named_by_nurl_cc(self):
+        project = self.base / 'built package'
+        (project / 'src').mkdir(parents=True)
+        (project / 'nurl.toml').write_text('[package]\nname = "sample"\nversion = "0.1.0"\n')
+        (project / 'src/main.nu').write_text(json.dumps({'stdout': 'built here\n'}))
+        self.env['NURL'] = str(self.base / 'no such nurl')
+        result = self.run_package(project, 'build')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(subprocess.run([project / 'sample'], capture_output=True, text=True).stdout, 'built here\n')
 
     def test_matching_golden_still_requires_zero_exit(self):
         self.env['NURL_CC'] = str(self.plain_driver)

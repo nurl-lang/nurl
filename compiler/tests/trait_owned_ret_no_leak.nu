@@ -16,7 +16,7 @@ $ `stdlib/core/string.nu`
 
 & `libc` @ nurl_free_count → i
 
-%Name [T] { @ label T self → s }
+% Name [T] { @ label T self → s }
 
 : Dog { i id }
 

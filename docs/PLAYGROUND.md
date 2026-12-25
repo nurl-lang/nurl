@@ -188,11 +188,15 @@ a space-separated string of nurlc flags from a fixed allow-list:
 | `--no-strict-arity` | accept the n-ary `&` / `\|` spellings |
 | `--no-cpu-dispatch` | no x86-64-v3 clone for `simd` functions, no hardware crypto tier |
 
-`--lint`'s findings arrive in `stderr` and `nurlc_errors` of an ordinary
+`--lint`'s findings arrive in `build_log` and `nurlc_errors` of an ordinary
 successful build. A flag not on the list is a 400 that names the list.
 
-**Reading a build result.** `stderr` is the build's whole log, every
+**Reading a build result.** `build_log` is the build's whole log, every
 stage in order (nurlc, then the C toolchain and linker), sent once;
+`build_stdout` is what the toolchain printed to its standard output, and
+is mostly `null`. Neither is the program's output: that is under `run`
+(`run.stdout`, `run.stderr`, `run.exit_code`) or, for a unikernel, under
+`boot_result`.
 `nurlc_returncode` / `clang_returncode` say which stage failed.
 `nurlc_errors` is nurlc's part of it parsed — one
 `{file, line, col, severity, message}` per diagnostic, for every class:
@@ -209,8 +213,9 @@ refused with a 400.
 
 **Running what you built.** `nurl_build_native` takes `run=true` to
 execute the program and return its exit code, stdout and stderr in the
-same call. It is **off** on the
-hosted instance and returns an error saying so, because executing a
+same call, under `run`. It is **off** on the hosted instance: its
+`nurl_build_native` has no `run`, and a request that asks for it anyway, over
+MCP or `POST /build`, is an error (403) and builds nothing. Executing a
 freshly compiled binary is unsandboxed: it gets the container's
 filesystem, network and environment. A self-hosted deployment enables it
 with `NURL_ALLOW_RUN=1`.
