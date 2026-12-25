@@ -27,7 +27,7 @@ cd nurl
 ./install.sh
 ```
 
-`install.sh` is idempotent — re-run any time. It bootstraps the compiler,
+`install.sh` may be run again at any time. It bootstraps the compiler,
 builds `nurl-lsp`, symlinks it into `~/.local/bin/`, packages the VS Code
 extension, and installs it via the editor's CLI (`code` / `cursor` /
 `windsurf`, whichever is on `PATH`). Flags: `--no-vscode`, `--no-path`,
@@ -105,8 +105,7 @@ imports resolve to the in-tree package, as they would once installed.
 
 In `docs/` and `README.md` an untagged fence is an error — output and
 diagrams are `text`, shell sessions `sh` — so a NURL example cannot opt
-out by omission. `docs/dev/` (working notes that quote historical,
-since-fixed programs) is not checked.
+out by omission. `docs/dev/` is not checked.
 
 ## Language Server (`nurl-lsp`)
 
@@ -155,26 +154,35 @@ and hybrid path+registry declarations that work both in a repo checkout and
 from a published tarball. Manifests use a TOML subset compatible with the
 `stdlib/ext/toml.nu` parser.
 
-```bash
-mkdir demo-app && cd demo-app
-build/nurlpkg init demo-app                  # write nurl.toml skeleton
-build/nurlpkg add http-router --path ../router --version 0.2.0
-build/nurlpkg install                        # symlink deps/, write nurl.lock
-build/nurlpkg verify                         # CI gate: exit 1 on drift, or on a file it cannot read
+A first package, with a dependency and a test, is in the
+[README](../README.md#first-package). The commands around it:
 
-nurlpkg install nq                           # cargo-install-shaped: fetch a
-                                             # registry package, build it, put
-                                             # the binary on $NURL_HOME/bin
-nurlpkg publish                              # pack + upload (token via
-                                             # `nurlpkg login`)
+```bash
+nurlpkg init demo                     # write a nurl.toml in the current directory
+nurlpkg add chart --version "^0"      # a dependency from the registry
+nurlpkg add mylib --path ../mylib     # one beside this project
+nurlpkg install                       # fill deps/, write nurl.lock
+nurlpkg build                         # compile src/main.nu
+nurlpkg test                          # build and run every tests/*.nu
+nurlpkg verify                        # for CI: exit 1 when deps/ and nurl.lock differ
+
+nurlpkg install nq                    # fetch a program, build it, put it in $NURL_HOME/bin
+nurlpkg publish --dry-run             # run every gate, upload nothing
+nurlpkg publish                       # pack and upload (token: `nurlpkg login`)
 ```
+
+The requirement syntax (`^0`, `~1.2`, `1.x`) is in
+[`packages/README.md`](../packages/README.md#version-requirement-syntax).
+
+A test is a program: exit status 0 passes. When
+`tests/outputs/<name>.txt` exists, what the test prints must match it too.
 
 Subcommands: `init`, `info` (manifest or registry package), `deps`,
 `add`, `remove`, `update` (move dependency requirements to the newest
 versions — confirms each on stdin, `--all` takes everything; registry
 deps follow the newest published version, path deps the local copy's
 `nurl.toml`), `install` (project deps, or a registry program/library),
-`lock`, `verify`, `publish`, `login`, `logout [--revoke]`, `search`,
+`build`, `lock`, `verify`, `publish`, `login`, `logout [--revoke]`, `search`,
 `yank` / `unyank`, `test`, `bench`, `self-update`, `version`, `help`.
 
 ### `nurlpkg test --sim`: the same tests under many schedules
@@ -228,10 +236,8 @@ nurl-version = "0.65.0"
 
 `nurl-version` is an optional, nonempty SemVer version. It is **informational**:
 the manifest parser validates its shape, but neither `nurlpkg install` nor
-`nurlpkg publish` compares it against the toolchain, and no package is ever
-refused because of it. Earlier releases did refuse, and v0.71.0 on Windows
-read its own version wrong and refused every package on a toolchain that met
-every requirement; a gate that can fail that way is worse than none. A package
+`nurlpkg publish` compares it against the toolchain, and no package is
+refused because of it. A package
 that needs a newer toolchain than the one compiling it fails at compile time,
 with the compiler's own error.
 
@@ -273,7 +279,7 @@ Obtain each key from the registry operator through a trusted channel. Downloaded
 manifests and index responses cannot add trusted keys. The public NURL registry
 has a built-in key. An absent default config is allowed; an unreadable explicit
 file, malformed key or conflicting keys for one normalized URL fail the install.
-The legacy `NURL_REGISTRY_PUBKEY` variable is scoped to `NURL_REGISTRY`, or to
+The `NURL_REGISTRY_PUBKEY` variable is scoped to `NURL_REGISTRY`, or to
 the public default when that variable is absent. It cannot authorize another
 explicit dependency registry. A conflicting file/env pin is an error.
 
@@ -292,10 +298,10 @@ candidate's dependencies conflict. It tries non-yanked versions in descending
 SemVer order, choosing the package with the fewest remaining candidates first.
 Package name and normalized registry URL break package ties; descending lexical
 build metadata breaks equal SemVer precedence ties. Input order does not select
-the result. This policy finds a compatible selection when one exists in the
-finite fetched graph; it does not promise to maximize every package's version.
-Cycles are checked against existing assignments, and long chains have no
-arbitrary iteration limit. Indexes and distinct requirements are parsed once
+the result. The search ends with an error after 1,000,000 tries; within that it
+finds a compatible selection when one exists in the fetched graph. It does not
+promise to maximize every package's version. Cycles are checked against
+existing assignments. Indexes and distinct requirements are parsed once
 per resolution. Invalid versions, dependency requirements and duplicate version
 identities make an index invalid, including metadata of unselected versions.
 
@@ -306,13 +312,11 @@ typed transport failures and an atomic transaction across the whole dependency
 tree remain tracked in [`ROADMAP.md`](../ROADMAP.md#release-readiness).
 
 **`publish` runs five gates before it packs anything**, and refuses on
-any of them — a published version can be yanked but never replaced, so
-the tool is deliberately harder to talk into an upload than out of one:
+any of them, since a published version can be yanked but never replaced:
 the manifest parses and carries a name + version; every `deps/…` import
 is declared in `[dependencies]`; path-deps carry a version requirement
-and match the local copies you built against; and — the one that costs
-real time — **every packaged NURL module at the root or under `src/` typechecks against the INSTALLED toolchain**,
-not the checkout you developed in. That last gate compiles with
+and match the local copies you built against; and **every packaged NURL module at the root or under `src/` typechecks against the INSTALLED toolchain**,
+not the checkout you developed in. That gate, which runs before the two about path-deps, compiles with
 `$NURL_STDLIB`'s (or `~/.nurl`'s) compiler and stdlib, front-end only,
 because a package can import stdlib files that have shipped for years
 while calling a function added to one of them last week: every path
@@ -334,13 +338,10 @@ invalid archive identities or signatures and source read failures refuse
 publication in both modes. Each comparison owns a private temporary
 directory, so concurrent checks cannot replace each other's sources.
 
-`self-update` is the odd one out: it upgrades the **toolchain**, not a
-package, and `nurl upgrade` is its canonical spelling (that is what the
-"a newer NURL toolchain is available" notice prints). It runs the installer
-bundled at `$NURL_HOME/libexec/get-nurl.sh`, so the checksum/signature
-gates and the "replace the toolchain's files, keep the rest of the prefix"
-rule have exactly one implementation. Take care not to read it as a synonym
-for `nurlpkg update`, which moves a project's dependency requirements.
+`self-update` upgrades the **toolchain**, not a package; it is the same as
+`nurl upgrade`. It runs the installer bundled at
+`$NURL_HOME/libexec/get-nurl.sh`, with its checksum and signature checks.
+`nurlpkg update` moves a project's dependency requirements.
 
 ## MCP server (`nurl-mcp`)
 

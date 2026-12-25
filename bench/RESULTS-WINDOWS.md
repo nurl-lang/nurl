@@ -3,7 +3,7 @@
 Generated `2026-07-27T09:12:12Z` by `bench/bench.ps1`, the Windows port of
 `bench/bench.sh`. **Do not edit by hand** — the next run overwrites it.
 The machine-readable form of this same run is
-[`results/latest-windows.json`](results/latest-windows.json).
+`results/latest-windows.json`, which stays on the machine that ran it.
 
 These are **not** the numbers the landing page publishes: that table comes
 from the Linux CI run in [`RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/RESULTS.md) /

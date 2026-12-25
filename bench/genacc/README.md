@@ -5,11 +5,10 @@ grammar is regular and locally decodable? This harness measures that for NURL
 against mainstream languages, and reports it alongside the BPE token cost of
 what the model emitted.
 
-It is the affirmative counterpart to the matched-source token study
-([`../TOKEN_EFFICIENCY.md`](../TOKEN_EFFICIENCY.md)). That study retired one
-claim — on today's tokenisers NURL is **not** fewer tokens than Python. This one
-asks the question token count cannot: given the rules, can a model *produce
-working NURL*? Our runs are in [`RESULTS.md`](RESULTS.md).
+The matched-source token study
+([`../TOKEN_EFFICIENCY.md`](../TOKEN_EFFICIENCY.md)) shows that NURL is
+**not** fewer tokens than Python. This one asks whether a model, given the
+rules, produces working NURL. Our runs are in [`RESULTS.md`](RESULTS.md).
 
 Three numbers per program, all **first-pass** (the model's first and only
 attempt — no human edits, no retry loop):
@@ -22,13 +21,10 @@ Plus one optional condition, `repair.py`: **one round of compiler-feedback
 repair** over an existing solutions directory. Programs that compiled
 first-pass are copied through untouched; each failing program goes back to the
 *same* model with its own code and the compiler's stderr — never the expected
-output — for one corrected attempt, identically in every language. This is the
-measured version of the "diagnostic-first compiler in an agent loop" claim;
-score the `…repair` directory and compare it against its source directory.
+output — for one corrected attempt, identically in every language. Score the `…repair` directory and compare it against its source directory.
 
 The NURL **primer**'s own token cost is reported separately: in the primed
-condition it is prepended to every NURL prompt, so it is a real recurring
-expense and we do not hide it.
+condition it is prepended to every NURL prompt.
 
 ## Why NURL gets a primer and Python/Rust don't
 
@@ -73,11 +69,9 @@ bench/_venv/bin/python bench/genacc/score.py \
 `score.py` takes those directory names and writes the report. A directory whose
 name contains `noprimer` is reported as the no-reference condition.
 
-Smaller/cheaper models (e.g. `claude-haiku-4-5-20251001`) discriminate better
-than large ones on the *arithmetic* tasks: a strong model ceilings at ~100% in
-every language there. On the *held-out string* tasks the spread is visible at
-every size — see `RESULTS.md` for a haiku/sonnet/opus/mercury comparison. Some
-models (e.g. `claude-opus-4-8`) reject the `temperature` parameter; `generate.py`
+Small models discriminate better than large ones on the *arithmetic* tasks: a
+strong model reaches ~100% in every language there. Some
+models reject the `temperature` parameter; `generate.py`
 detects that and retries without it, so the model runs at its default sampling.
 
 To drive a **non-Anthropic** model, use `generate_inception.py` (Inception Labs'
@@ -116,13 +110,10 @@ Add tasks to `tasks.json` (`name`, `spec`, `expected`). The `spec` must fully
 determine the output with no external input. **Verify each new `expected` first**
 by writing the program in every language and running `bench/verify.sh` — the
 study is only meaningful because every task has one agreed-upon answer. Good
-additions are non-arithmetic shapes (parsing, state machines, string munging)
-where a grammar's regularity has more room to matter.
+additions are non-arithmetic shapes: parsing, state machines, string munging.
 
 The **primer is a tuned artifact**, not fixed. Its job is to teach the general
 rules a model trips on from cold; when a run surfaces a recurring first-pass
 mistake, the fix belongs in `primers/nurl.md` as a *general* rule (not a
-task-specific hint — that would overfit the eval). It was already revised once
-this way (v1→v2: "`:` bindings and parameters are immutable; use `: ~`"), which
-lifted first-pass NURL compile from 82% to 97% — see `RESULTS.md`. When you
+task-specific hint, which would overfit the eval). When you
 tighten it against in-sample failures, re-measure on held-out tasks too.
