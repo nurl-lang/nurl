@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+thread, udp_recv_from: ok
+thread, udp_recv: ok
+thread, udp_recv_into: ok
+thread, a deadline of its own: ok
+thread, the timeout after that: ok
+thread, a deadline long before the timeout: ok
+thread, a datagram in time: ok
+fiber, udp_recv_from: ok
+fiber, udp_recv: ok
+fiber, udp_recv_into: ok
+fiber, a deadline of its own: ok
+fiber, the timeout after that: ok
+fiber, a deadline long before the timeout: ok
+fiber, a datagram in time: ok

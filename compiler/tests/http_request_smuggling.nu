@@ -27,10 +27,24 @@ $ `stdlib/ext/http.nu`
 // Parse one request head literal; print `label=OK` if accepted (and how
 // many headers survived) or `label=<HttpReqErr>` if rejected.
 @ probe s label s raw → v {
-    ( nurl_print label )
-    ( nurl_print `=` )
     : ( Vec u ) buf ( vec_new [u] )
     ( bytes_extend_str buf raw )
+    ( probe_bytes label buf )
+}
+
+// The same with a byte that a source string cannot hold, between `before`
+// and `after`.
+@ probe_byte s label s before u byte s after → v {
+    : ( Vec u ) buf ( vec_new [u] )
+    ( bytes_extend_str buf before )
+    ( vec_push [u] buf byte )
+    ( bytes_extend_str buf after )
+    ( probe_bytes label buf )
+}
+
+@ probe_bytes s label ( Vec u ) buf → v {
+    ( nurl_print label )
+    ( nurl_print `=` )
     : !ParsedHeadOk HttpReqErr ph ( parse_request_head buf )
     ?? ph {
         T pho → {
@@ -40,7 +54,6 @@ $ `stdlib/ext/http.nu`
         F e → ( nurl_print ( http_req_err_name e ) )
     }
     ( nurl_print `\n` )
-    ( vec_free [u] buf )
 }
 
 // A header count over http_req_header_max_count (100). Built in a loop to
@@ -83,12 +96,13 @@ $ `stdlib/ext/http.nu`
     ( probe `obs_fold` `GET / HTTP/1.1\r\nHost: x\r\nX-A: a\r\n b\r\n\r\n` )
 
     // Control / non-ASCII byte in a field name.
-    ( probe `ctrl_in_name` `GET / HTTP/1.1\r\nHost: x\r\nX-\x01Y: 1\r\n\r\n` )
-    ( probe `nonascii_in_name` `GET / HTTP/1.1\r\nHost: x\r\nX-\xc3\xa4: 1\r\n\r\n` )
+    ( probe_byte `ctrl_in_name` `GET / HTTP/1.1\r\nHost: x\r\nX-` # u 1 `Y: 1\r\n\r\n` )
+    ( probe `nonascii_in_name` `GET / HTTP/1.1\r\nHost: x\r\nX-ä: 1\r\n\r\n` )
+    // …which without that byte is a name like any other.
+    ( probe `name_without_it` `GET / HTTP/1.1\r\nHost: x\r\nX-Y: 1\r\n\r\n` )
 
-    // Bare CR in a field value (§5.5). (A literal NUL cannot be built from
-    // a source string — it truncates — so the NUL branch of
-    // __http_value_has_ctl is exercised by the h2 header path instead.)
+    // Bare CR and NUL in a field value (§5.5).
+    ( probe_byte `nul_in_value` `GET / HTTP/1.1\r\nHost: x\r\nX-A: a` # u 0 `Y: z\r\n\r\n` )
     ( probe `bare_cr_in_value` `GET / HTTP/1.1\r\nHost: x\r\nX-A: a\rY: z\r\n\r\n` )
 
     // Duplicate singletons (§5.3).

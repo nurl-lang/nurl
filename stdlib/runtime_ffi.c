@@ -1609,6 +1609,8 @@ long long nurl_rand_try(unsigned char *buf, long long n) { return nurl_rand_fill
  * of descriptors or memory: the connection waits in the queue, and so does
  * the caller (tcp_accept_async), which never passes this on. */
 #define NURL_NET_ERR_ACCEPT_FULL    13
+/* The connection was reset, not ended: what was read of it may be cut. */
+#define NURL_NET_ERR_RESET          14
 
 
 #define NURL_TCP_KIND_LISTENER  0
@@ -1962,7 +1964,7 @@ static long long nurl__net_map_wsa(int we, long long deflt) {
     case WSAETIMEDOUT:    return NURL_NET_ERR_TIMEOUT;
     case WSAEADDRINUSE:   return NURL_NET_ERR_ADDRINUSE;
     case WSAECONNRESET:
-    case WSAECONNABORTED:
+    case WSAECONNABORTED: return NURL_NET_ERR_RESET;
     case WSAESHUTDOWN:    return NURL_NET_ERR_CLOSED;
     default:              return deflt;
     }
@@ -1976,8 +1978,8 @@ static long long nurl__net_map_errno(int e, long long deflt) {
 #endif
     case ETIMEDOUT:    return NURL_NET_ERR_TIMEOUT;
     case EADDRINUSE:   return NURL_NET_ERR_ADDRINUSE;
+    case ECONNRESET:   return NURL_NET_ERR_RESET;
     case EPIPE:
-    case ECONNRESET:
     case ENOTCONN:     return NURL_NET_ERR_CLOSED;
     default:           return deflt;
     }
