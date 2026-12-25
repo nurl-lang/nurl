@@ -2,6 +2,50 @@
 
 All notable changes to this package are documented here.
 
+## [0.4.0] — 2026-12-25
+
+### Changed
+
+- **The program and the runtime are optimised as one module** (AGORA-1694).
+  nurlc's functions are visible outside their module, so clang kept every one
+  of them and inlined none for having a single caller, and knew no call of
+  the runtime's; a native build has had both from `nurl.sh`'s LTO link. Now
+  both are compiled to bitcode and wasm-ld optimises them together. A loop is
+  unrolled by a part of its count in that link only, not before it as well.
+  Over the 25 programs of `bench/manifest.tsv`, as instructions the module
+  runs on nwasm 3.15:
+
+  | program | 0.3.12 | 0.4.0 | |
+  | :-- | --: | --: | --: |
+  | payload_state_machine | 1099.8 M | 298.1 M | 0.27 |
+  | sort_window | 514.0 M | 298.0 M | 0.58 |
+  | csv_table_pipeline | 938.6 M | 765.9 M | 0.82 |
+  | json_parse | 89.0 M | 79.0 M | 0.89 |
+  | hash_join | 471.9 M | 430.7 M | 0.91 |
+  | captured_closure_queue | 501.2 M | 478.7 M | 0.96 |
+  | safe_record_array | 510.2 M | 490.2 M | 0.96 |
+  | chacha20 | 433.6 M | 436.0 M | 1.005 |
+  | the other 17 | | | 1.00 |
+  | all 25, geometric mean | | | 0.91 |
+
+  The modules are 7 % smaller. A small program builds in 0.24 s instead of
+  0.16 s, one of 20 MB of LLVM IR in 53 s instead of 42 s. One past 32 MiB, as
+  nurlc itself, compiles the two apart as before: it took twice as long and
+  was not faster for it. So does a build with target features of its own
+  (`--threads`, `-m…` in `--cflags`), with `--debug` or `--opt 0`.
+- What nurlc says of an allocator where it declares it (`noalias`,
+  `allockind`) is repeated at its calls. The runtime's definition replaces the
+  declaration in such a link, and with it went what the declaration said.
+- The address of a field, or of a method in its table, that the next line
+  loads or stores through is `inbounds`. A wasm load has a constant offset of
+  its own, and LLVM uses it only for an address known not to wrap; each field
+  had cost an addition.
+
+### Added
+
+- `--no-lto` (library: `WbOpts.no_lto`) compiles the program apart from the
+  runtime.
+
 ## [0.3.12] — 2026-12-23
 
 ### Fixed
