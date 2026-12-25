@@ -50894,6 +50894,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // the flag that says the field left with the read, if it did.)
         : ~ s arg_ofcall ``
         : ~ b arg_tmp_taken F
+        // (…or, for a callee compiled later, taken or copied where that one consumes
+        // it and does not store it: only one it stores is still to be copied.)
+        : ~ b arg_tmp_late F
         : ~ s arg_tfown ``
         : ~ b arg_had_fread F
         : ~ s arg_faddr ``
@@ -52817,6 +52820,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // (Only where the callee takes it: a declared `sink`, or the
             // module-end consume answer; one that changes it in place, a
             // `vec_push`, changes the element's own.)
+            ? && fr_tmp ! ( str_has_index callee_sink arg_idx ) { = arg_tmp_late T } {}
             ? fr_lcopy {
                 // (…and does not store it: one that keeps it is handed its
                 // own copy below, as any borrowed handle a callee keeps is —
@@ -53123,8 +53127,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = __apl ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __apl ) ( nurl_print ` = xor i1 ` ) ( nurl_print ? ( seq arg_tfown `true` ) `1` arg_tfown ) ( nurl_print `, 1\n` )
             } {}
-            : s __apo ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __apo ) ( nurl_print ` = or i1 ` ) ( nurl_print __apk ) ( nurl_print `, ` ) ( nurl_print __aps ) ( nurl_print `\n` )
+            : s __apo ? & == __apm 4 arg_tmp_late ( nurl_str_cat __aps `` ) ( __or_i1 cg __apk __aps )
             : s __apw ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __apw ) ( nurl_print ` = and i1 ` ) ( nurl_print __apo ) ( nurl_print `, ` ) ( nurl_print ? ( seq __apl `1` ) `true` __apl ) ( nurl_print `\n` )
             = av ( mem_emit_cloneif cg at av __apw )
@@ -104608,7 +104611,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 ? != 0 ( nurl_str_len __afn ) { ( nurl_sym_def g_root_syms `__agg_fpfx__` ( nurl_str_cat3 agg_fpfx __afn `.` ) ) = g_agg_fpfx_st 2 = __afw T } {}
             } {}
         } {}
+        // (Only a literal written as the field itself is built as part of this argument:
+        // one in a block or a join of the field's, `{ : R c @ R { ( mk ) } c }`, has an
+        // owner of its own, and the call released what it was made of a second time.)
+        : b __ao_not & & agg_fsub != fld_first_tt TT_AT != 0 ( nurl_str_len __argk )
+        ? __ao_not { ( nurl_sym_def syms `__agg_arg_sink__` `` ) } {}
         : ~ s fval ( gen_expr lex syms cg )
+        ? __ao_not { ( nurl_sym_def syms `__agg_arg_sink__` __argk ) } {}
         ( nurl_sym_def g_impl_name_syms `fldcopy##` `` )
         // (An owned slice binding moved into a literal that leaves — returned,
         // or nested in one — hands its buffer to the field: its slot is left
