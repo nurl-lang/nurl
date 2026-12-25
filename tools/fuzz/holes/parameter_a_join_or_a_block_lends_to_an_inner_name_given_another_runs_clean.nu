@@ -39,6 +39,17 @@ $ `stdlib/core/vec.nu`
     ^ + * 10 r ( see a )
 }
 
+@ in_every_round sink H a b c → i {
+    : ~ i r 0
+    : ~ i k 0
+    ~ < k 2 {
+        = k + k 1
+        : ~ H z ? c a ( mk 2 )
+        = r + + * 10 r ( see z ) ( see a )
+    }
+    ^ r
+}
+
 @ out_of_a_blocks_call G a b c → i {
     : ~ i r 0
     ? > ( nurl_argc ) 0 {
@@ -54,6 +65,8 @@ $ `stdlib/core/vec.nu`
 @ main → i {
     ( check == ( out_of_a_join ( mk 1 ) T ) 171 `a join, the parameter` )
     ( check == ( out_of_a_join ( mk 1 ) F ) 271 `a join, the other` )
+    ( check == ( in_every_round ( mk 1 ) T ) 22 `a loop, the parameter` )
+    ( check == ( in_every_round ( mk 1 ) F ) 33 `a loop, the other` )
     {
         : G p ( mkg 1 )
         ( check == ( out_of_a_blocks_call p T ) 181 `a block's call, the parameter` )
