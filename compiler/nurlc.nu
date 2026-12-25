@@ -720,6 +720,7 @@ $ `stdlib/std/source.nu`
 : i FX_TEMP_COPY 8589934592  // a temporary (of a join, a value block) given a copy of what ends before it, and what takes its value over: made where a `^` hands that back, if codegen did not make it on the way
 : i FX_SINK_NAME 4294967296  // a binding given a `sink` parameter whole (`: T b p`): p has moved, while codegen still drops the value under p's name
 : i FX_FRAME_DROPS 17179869184  // an `in` parameter a closure that stays in the frame may take over (CORE_VF_FLAGCAP): the function owns it, and releases it at its exit where the closure did not run (check.py's frame_drops, AGORA-1575)
+: i FX_CALL_GIVEN 137438953472  // a variable given, under any name, the result of a call that may lend it (check.py's call_given)
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
@@ -28564,8 +28565,10 @@ unsafe @ eng_byte s w i k → i {
                                         // (…or the whole of one, by its second
                                         // name, `: String z p`: it goes as it
                                         // does by its own. AGORA-1497)
-                                        // (Not by a join or a block, which hands on a copy.)
-                                        ? ? == pp 0 ! & & & & whole == ( fv_kind sv ) VK_LOCAL inp >= ( fv_pidx pv ) g_f_ncap ! ( ef_is_closure g_ec_f ) ! & ! ( ep_has_star pp ) | inp & == po OW_O ( ee_is_pay ( ep_last pp ) ) { = all F } {}
+                                        // (Not by a join or a block, which hands on a copy, nor by
+                                        // a name given what a call lent, `= z ( id p )`: that one is
+                                        // copied in by the call's answer.)
+                                        ? ? == pp 0 ! & & & & & whole == ( fv_kind sv ) VK_LOCAL ! ( fx_has sv FX_CALL_GIVEN ) inp >= ( fv_pidx pv ) g_f_ncap ! ( ef_is_closure g_ec_f ) ! & ! ( ep_has_star pp ) | inp & == po OW_O ( ee_is_pay ( ep_last pp ) ) { = all F } {}
                                         = a + a 1
                                     }
                                     ? & all ( take_payload st src line != ( pl_path op ) 0 ) {
@@ -31413,6 +31416,7 @@ unsafe @ eng_byte s w i k → i {
                 ? ( fx_has src FX_TEMP_COPY ) { ( fx_set vid FX_TEMP_COPY ) } {}
                 ? && ( fx_has src FX_SINK_NAME ) == ( fv_kind vid ) VK_LOCAL { ( fx_set vid FX_SINK_NAME ) } {}
             } {}
+            ? ( fx_has src | FX_CALL_TEMP FX_CALL_GIVEN ) { ( fx_set vid FX_CALL_GIVEN ) } {}
             : i pi ( fv_pidx src )
             ? && >= pi 0 && == ( fp_mode pi ) PM_SINK == ( fv_kind vid ) VK_LOCAL { ( fx_set vid FX_SINK_NAME ) } {}
             // (…and so is one given a call's result that is its own on some

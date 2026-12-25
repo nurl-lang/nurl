@@ -625,6 +625,7 @@ class FnCheck:
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
+        self.call_given = set()  # the variables given, under any name, the result of a call that may lend it
         self.var_fresh = set()   # the variables given a value of their own that is no `None`
         self.join_ty = {}        # a join's untyped temporary -> the type of a `% Drop` value an arm gave it
         self.ret_watch = None    # the binding a return handed back, while its `;` blocks run
@@ -4207,6 +4208,9 @@ class FnCheck:
                                         # `: String z p`: it goes as it does by its
                                         # own, AGORA-1497)
                                         and (a[1] or (op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local"
+                                                      # (not one given what a call lent: it is
+                                                      # copied in by the call's answer)
+                                                      and op[1] not in self.call_given
                                                       and self.pidx[a[0]] >= self.ncap
                                                       and not getattr(self.fn, "is_closure", False))))
                                        or (a[1] and st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
@@ -5450,6 +5454,9 @@ class FnCheck:
 
     def note_fresh(self, vid, rv, new):
         """`vid` was given `new`: a value of its own that is no `None`?"""
+        if (rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                and (rv[1][1] in self.call_temps or rv[1][1] in self.call_given)):
+            self.call_given.add(vid)
         if new.own not in ("O", "P"):
             return
         if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
