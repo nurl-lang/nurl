@@ -30,5 +30,3 @@
   were refused for a value with no copy; they compile, and the owner an arm names
   is moved on that path. An element of a slice literal, `[H | ? c a b ]`, takes
   them as well.
-- **An error in what `\` stands for shows the line it is in**, not the text that
-  the compiler makes of it.

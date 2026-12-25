@@ -28,3 +28,7 @@
   that holds a value with no copy, lost it.
 - **`: ~ H v p  = v p` of a parameter that the function takes over** releases
   nothing (AGORA-1503): the assignment ran the destructor of the value it stored.
+- **A field stored through a second name lets the old value go with its owner**
+  (AGORA-1503). `: ~ Job j from  = . j w x`: `j` borrows, `from` may still be read,
+  and what the field held is released where `from` ends. `j` took the value over
+  before, and the store released it at once.

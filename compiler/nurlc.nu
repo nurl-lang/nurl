@@ -1231,11 +1231,6 @@ $ `stdlib/std/source.nu`
     ( __diag_abort )
 }
 
-// The line and column of the `\` whose arms are being compiled (g_try_lex): what
-// a diagnostic in them shows, since no file holds them.
-: ~ s g_try_text ``
-: ~ i g_try_col 0
-
 // `file:line:col: <sev>: msg`, the source line, the caret, then the notes
 // of the instantiation the diagnostic is in (g_diag_notes). Inside one the
 // lexer reads the template's body as re-parsed — every token re-spaced,
@@ -1245,11 +1240,6 @@ $ `stdlib/std/source.nu`
 // counted from the line's start (agora #751: `par.nu:44:101` on an 87-byte
 // line, `( ParOut Rc__i64 )` in the echo).
 @ __diag_pos_emit s sev s file0 i line i col0 s text s msg → v {
-    ? && != 0 ( nurl_str_len g_try_text ) != 0 ( nurl_str_starts text `{ T __tv → ` ) {
-        : s at ( nurl_str_cat g_try_text `` )
-        ( __diag_pos_emit sev file0 line g_try_col at msg )
-        ^ v
-    } {}
     : s file ( __rec_file_back file0 )
     : s orig ( __diag_tmpl_line file line )
     : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line file )
@@ -62389,7 +62379,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     {}
 
     : b try_plain & try ( __is_plain_ty syms ? == ( agg_field_count syms match_type ) 3 ( compound_field_type match_type 2 ) `i1` )
-    ? try { = lex ( __try_arms lex0 syms match_type try_plain tline tcol ) } {}
+    ? try { = lex ( __try_arms lex0 syms match_type try_plain tline ) } {}
     ( expect lex TT_LBRACE )  // expect '{'
 
     // Single merge label all live arms branch to.
@@ -118248,9 +118238,7 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params s closure_p
 // the payload is the value, and the failure goes on to the caller, as an error
 // of the result this function returns or as its `F`. (`plain`: a failure that
 // owns and views nothing is handed on by __try_fail.)
-unsafe @ __try_arms i lex i syms s vt b plain i line i col → i {
-    = g_try_text ( nurl_str_cat ( nurl_lex_line_text_at lex line ) `` )
-    = g_try_col col
+unsafe @ __try_arms i lex i syms s vt b plain i line → i {
     = g_try_rt ( nurl_str_cat ( nurl_sym_get syms `__fn_ret_ty__` ) `` )
     = g_try_lex ( nurl_lex_new_at ? plain `{ T __tv → __tv }` ? == ( agg_field_count syms vt ) 3 `{ T __tv → __tv F __te → ^ @ ^ { F __te } }` `{ T __tv → __tv F → ^ @ ^ { F } }`
     ( nurl_lex_filename lex ) line )
