@@ -2662,9 +2662,7 @@ same.olit noc
 same.push noc
 same.ret noc
 same.retblk noc
-selfid.inout noc
 selfid.mflr noc
-selfid.mio noc
 selfid.mloopr noc
 selfid.mq noc
 selfid.mret noc
