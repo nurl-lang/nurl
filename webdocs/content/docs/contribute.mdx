@@ -4,45 +4,41 @@ description: How to contribute to the NURL project.
 icon: Users
 ---
 
-
-## Contribute to NURL project.
-
-- Follow the main [CONTRIBUTING.md](https://github.com/nurl-lang/nurl/blob/main/CONTRIBUTING.md) ruleset
+[`CONTRIBUTING.md`](https://github.com/nurl-lang/nurl/blob/main/CONTRIBUTING.md) has the rules for bug reports, language proposals, code and pull requests. They hold for this site too.
 
 ## Contribute to web documentation
 
-- Fumadocs powers the web documentation
-- All NURL documentation is under `webdocs/content/docs/`
+The pages of this site are the `.mdx` files in [`webdocs/content/docs/`](https://github.com/nurl-lang/nurl/tree/main/webdocs/content/docs), rendered with Fumadocs. They teach the language; the reference documents in [`docs/`](https://github.com/nurl-lang/nurl/tree/main/docs) define it. When the two disagree, the reference is right and the page is wrong.
 
-You can freely contribute to the web documentation with the following rules:
-
-- Follow the main [CONTRIBUTING.md](https://github.com/nurl-lang/nurl/blob/main/CONTRIBUTING.md) ruleset
-- Web documentation is different from the repository documentation. Developers manage it by hand. The repository documentation changes rapidly because the project is in an early state. Automation may come later.
-- The web documentation is simple to understand and broad in content. The repository documentation is minimal and technical.
-- You **may** use AI for **web documentation** contributions, **with limits.** If you use AI, you take full responsibility for the commit. You must tell us about any automation in the pull request. This includes LLM-based AI tools.
-- If you contribute low-quality or misleading information, the developers may reject all your future contributions.
+- Test what a page says against the compiler. Every `nurl` code block is compiled in CI; [`docs/TOOLING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/TOOLING.md#documentation-examples) describes how a block is checked.
+- State what is true on `main`, in plain short sentences. Link to the reference for detail instead of copying it.
+- You may use AI tools. You are responsible for the result, and the pull request must say that you used them.
+- Developers may refuse further contributions from someone who submits low-quality or misleading text.
 
 ### How To
 
-Below is a simple way to make edits and additions.
-
-1. Fork and clone the NURL repository
-2. Set the upstream repository:
+1. Fork and clone the repository, then add the upstream:
    ```bash
-   git remote add upstream git@github.com:nurl-lang/nurl.git
+   git remote add upstream https://github.com/nurl-lang/nurl.git
    ```
-3. Create a new branch from the main branch:
+2. Create a branch from the current `main`:
    ```bash
-   # Have the latest upstream changes
    git fetch upstream
-
-   # Create and switch to a new branch
-   git switch --create webdocs-update-describechange upstream/main
+   git switch --create webdocs-my-change upstream/main
    ```
-4. Make your changes
-5. Commit with the following message structure: `web docs: changedescribedhere`
-6. Push your commits to your fork:
+3. Edit the page and preview it (Node.js and pnpm):
    ```bash
+   cd webdocs
+   pnpm install
+   pnpm dev                 # http://localhost:3000
+   ```
+4. Check the examples and the links. The first command needs `build/nurlc`, which `./build.sh` makes:
+   ```bash
+   ./tools/check_doc_examples.sh webdocs/content/docs/my-page.mdx
+   python3 tools/check_doc_links.py webdocs/content/docs/my-page.mdx
+   ```
+5. Commit with a message of the form `web docs: what changed`, push to your fork and open a pull request:
+   ```bash
+   git commit -a -m "web docs: what changed"
    git push --set-upstream origin HEAD
    ```
-7. Create a pull request.

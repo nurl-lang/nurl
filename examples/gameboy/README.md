@@ -1,52 +1,38 @@
 # Game Boy (DMG) emulator — in pure NURL
 
 A cycle-aware Sharp LR35902 (Game Boy) emulator written in NURL. The CPU
-core is validated against [Blargg's `cpu_instrs` test ROMs][blargg], the
-canonical correctness oracle for Game Boy CPU emulation.
+core is validated against [Blargg's `cpu_instrs` test ROMs][blargg].
 
-## Status
+## What it does
 
-**CPU core: 11/11 Blargg `cpu_instrs` tests pass.** Every opcode and
+**CPU: passes the 11 Blargg `cpu_instrs` tests.** It has every opcode and
 CB-prefix instruction, exact Z/N/H/C flag semantics, DAA, the EI/DI/IME
-interrupt-enable delay, HALT (and the HALT bug), and the DIV/TIMA timer
-are implemented and externally verified.
+interrupt-enable delay, HALT (and the HALT bug), and the DIV/TIMA timer.
 
-HALT-bug edges (Pan Docs): the PC-replay applies to the next
-*sequential* fetch only — an interrupt dispatch cancels it (it must
-never replay the handler's first instruction). And `EI` immediately
-before `HALT` with an interrupt already pending is *not* the halt bug:
-the interrupt is serviced normally with the HALT's own address as the
-return address. Getting these wrong skewed SP by 2 once per ~3000 idle
-frames in Tobu Tobu Girl (a timer IRQ landing in HALT's own 4-cycle
-window after `EI`) — the deterministic "crashes after ~90 s on the
-title screen" bug.
-
-```
-01-special              Passed      07-jr,jp,call,ret,rst   Passed
-02-interrupts           Passed      08-misc instrs          Passed
-03-op sp,hl             Passed      09-op r,r               Passed
-04-op r,imm             Passed      10-bit ops              Passed
-05-op rp                Passed      11-op a,(hl)            Passed
-06-ld r,r               Passed
-```
+HALT-bug edges (Pan Docs): the PC-replay applies to the next *sequential*
+fetch only, so an interrupt dispatch cancels it and must not replay the
+handler's first instruction. `EI` immediately before `HALT` with an interrupt
+already pending is *not* the halt bug: the interrupt is serviced normally with
+the HALT's own address as the return address.
 
 The test ROMs report their results over the serial port (`0xFF01`/
 `0xFF02`); the emulator captures that stream and looks for `Passed` /
-`Failed`, so the CPU is validated **headlessly** — no PPU required.
+`Failed`.
 
 ## Build & run
 
 ```sh
 ./nurl.sh examples/gameboy/gb.nu examples/gameboy/gb
-./examples/gameboy/gb examples/gameboy/roms/01-special.gb
+./examples/gameboy/gb nurlapi/static/gameboy_roms/cpu_instrs.gb
 # optional 2nd arg = instruction budget (default 300M)
-./examples/gameboy/gb examples/gameboy/roms/10-bit_ops.gb 150000000
+./examples/gameboy/gb nurlapi/static/gameboy_roms/10-bit_ops.gb 150000000
 ```
 
-## Fetching the test ROMs
+## Fetching the single test ROMs
 
-Blargg's tests are freely redistributable but are **not** committed here
-(see `.gitignore`). Fetch them into `roms/`:
+`nurlapi/static/gameboy_roms/` holds the ROMs the browser demo offers, the
+combined `cpu_instrs.gb` among them. The eleven single tests go into `roms/`,
+which git ignores:
 
 ```sh
 mkdir -p examples/gameboy/roms && cd examples/gameboy/roms
@@ -60,33 +46,16 @@ done
 
 ## Design notes
 
-* **Flat MMU.** A single 64 KiB address space; 32 KiB (MBC-less) carts
-  load straight in. Writes below `0x8000` are ignored (ROM). The serial
+* **MMU.** A single 64 KiB address space with MBC1, MBC3 and MBC5 bank
+  switching. Writes below `0x8000` go to the mapper. The serial
   port, DIV-reset, and the timer are intercepted in `wr8`.
 * **State as module globals.** Registers, SP/PC, IME, the memory pointer,
   and the captured serial output live as mutable globals — the natural
   shape for a single-machine emulator.
 * **Exact integer semantics.** Every value is kept masked to its width
   (`& 0xFF` / `& 0xFFFF`) and every flag is computed explicitly
-  (half-carry via the low-nibble add, etc.), which is exactly the
-  discipline Blargg's tests check.
-
-## Language features this exercised
-
-Building the emulator surfaced and fixed several NURL gaps (all upstreamed
-into the compiler):
-
-* **Hex / binary integer literals** (`0xFF`, `0b1010`) — previously
-  unsupported; essential for readable opcode/mask/address code.
-* **Pointer- and aggregate-typed global initialisers** — `: s g 0` /
-  `: String s 0` now emit `null` / `zeroinitializer` instead of an
-  invalid bare-integer initialiser.
-* **Hex literals in `match` patterns** (`?? op { 0xCB → … }`) and enum
-  field-constraints — the literal's parsed value now reaches the IR.
-* **Dangling-operand detection** — a bare literal in a discard position
-  (`& x 255 0x40` parses as `& x 255` and silently drops the `0x40`) is
-  now a compile error instead of dead code. This exact prefix-arity
-  slip cost a long debugging session on the dmg-acid2 LYC handler.
+  (half-carry via the low-nibble add, etc.), which is what Blargg's
+  tests check.
 
 ## PPU (dmg-acid2)
 
@@ -97,12 +66,10 @@ and dump the 160×144 framebuffer as shade digits (0–3), diffable against
 the reference image:
 
 ```sh
-./gb roms/dmg-acid2.gb --ppu 40 > out.txt
+./examples/gameboy/gb nurlapi/static/gameboy_roms/dmg-acid2.gb --ppu 40 > out.txt
 ```
 
-It renders **dmg-acid2 pixel-perfectly — a 100 % match (0/23040 pixels
-differ)**: HELLO WORLD!, the head, both eyes, the nose, the smile, the
-bottom credit line, and every palette.
+It renders dmg-acid2 with no pixel different from the reference.
 
 dmg-acid2 is a *raster* test: the ROM rewrites LCDC / SCX / WX / the
 tile-data region on 13 specific scanlines (8, 16, 48, 56, 63, 88, 104,
@@ -110,24 +77,13 @@ tile-data region on 13 specific scanlines (8, 16, 48, 56, 63, 88, 104,
 (`jp hl`) chains to the next via HL. To reproduce it the PPU is a
 **per-scanline** renderer: each line is drawn at the end of its 456-dot
 period, by which time the line's STAT handler has run (during mode 2) and
-set that line's registers. A line-based renderer is sufficient — no
-T-cycle accuracy is required (per the dmg-acid2 spec). Two bugs had to be
-fixed to get there:
-
-* The STAT-bit-6 (LYC-interrupt-enable) mask was mis-written with a
-  single `&` (`& m 255 0x40`) instead of two (`& & m 255 0x40`), so the
-  trailing `0x40` was silently dropped and the coincidence fired on
-  *every* line. This footgun is now a **compile error** (see below).
-* The window has its own internal line counter (not LY−WY) that resets
-  each frame and advances only on lines where the window is actually
-  drawn (WX ≤ 166). dmg-acid2 leaves the window enabled but off-screen
-  (WX = 240) above the right eye, so without this the eye read the wrong
-  window-map row.
+set that line's registers. The window has its own internal line counter (not
+LY−WY) that resets each frame and advances only on lines where the window is
+drawn (WX ≤ 166).
 
 ## WebAssembly browser demo
 
-The emulator also runs in the browser. The engine lives in `core.nu`; two
-front-ends share it:
+The emulator also runs in the browser. Two front-ends share `core.nu`:
 
 * **`gb.nu`** — the native CLI above.
 * **`gb_wasm.nu`** — a `wasm32-wasi` build that renders to a `<canvas>`
@@ -135,8 +91,7 @@ front-ends share it:
   from the host (`env.host_rom_size` / `host_rom_byte` / `host_joypad`),
   and runs one `run_one_frame` per displayed frame.
 
-It's wired into the playground at **`/gameboydemo`** (link in the
-playground header): pick a bundled test ROM or load your own `.gb`, and
+The playground serves it at **`/gameboydemo`**: pick a bundled test ROM or load your own `.gb`, and
 play with the arrow keys + Z/X/Enter/Shift. MBC1/3/5 cartridges work.
 
 ### Building the wasm
@@ -146,32 +101,16 @@ concatenated into one file (the API's `/build_wasm` compiles a single
 source). Regenerate it after editing either part, then build **at -O2**:
 
 ```sh
-# regenerate the combined source
-python3 - <<'PY'
-core=open("examples/gameboy/core.nu").read()
-wasm=[l for l in open("examples/gameboy/gb_wasm.nu") if l.strip()!="$ `examples/gameboy/core.nu`"]
-open("examples/gameboy/gb_wasm_full.nu","w").write(core+"\n\n"+"".join(wasm))
-PY
+./examples/gameboy/genwasm.sh
 # build via the running API container (startdev.sh), -O2 REQUIRED:
 curl -s localhost:8000/build_wasm -H 'content-type: application/json' \
   -d "{\"source\":$(python3 -c 'import json;print(json.dumps(open("examples/gameboy/gb_wasm_full.nu").read()))'),\"opt\":\"-O2\"}" \
   | python3 -c 'import sys,json,base64;open("nurlapi/static/gameboy_gb.wasm","wb").write(base64.b64decode(json.load(sys.stdin)["wasm_base64"]))'
 ```
 
-**Why -O2 is required:** at `-O0`/`-O1` the wasm build leaks the C
-shadow-stack pointer on the interrupt-dispatch code path (~one slot per
-dispatch), overflowing the 64 KiB stack within a few frames — a NURL→wasm
-codegen bug. `-O2` optimises the offending path away and runs cleanly
-(verified rendering dmg-acid2 + cpu_instrs for hundreds of frames). The
-underlying `-O0`/`-O1` codegen leak is a separate item still to fix.
+## What it does not emulate
 
-## Roadmap
-
-- [x] MMU + full CPU + interrupts + timer → `cpu_instrs` 11/11
-- [x] PPU (background / window / sprites) + LY=LYC raster → **`dmg-acid2` 100 % pixel-perfect**
-- [x] WebAssembly build + `/gameboydemo` browser page (canvas + joypad, MBC1/3/5)
-- [ ] Fix the `-O0`/`-O1` shadow-stack leak in the interrupt path
-- [ ] T-cycle-accurate timing → `instr_timing`, mid-scanline (mode 3) effects
-- [ ] CGB (colour) support → run Tobu Tobu Girl Deluxe etc.
+- timing finer than a scanline (Blargg's `instr_timing`, mid-scanline effects);
+- the Game Boy Color.
 
 [blargg]: https://github.com/retrio/gb-test-roms

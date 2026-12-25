@@ -5,9 +5,8 @@ Twenty-five benchmarks. Fifteen of them in five languages — **NURL**,
 five language-feature rows (`safe_record_array`, `payload_state_machine`,
 `captured_closure_queue`, `dynamic_method_mix`, `csv_table_pipeline`) and
 five cryptographic kernels (`chacha20`, `poly1305`, `blake2b`, `sha512`,
-`x25519`); one algorithm per benchmark, one runner, one report. A row is timed
-only when all of its implementations print the same line, so no cell can
-be fast by computing something else.
+`x25519`). A row is timed only when all of its implementations print the same
+line.
 
 Two runners read the same roster: `bench.sh` compares languages on the
 native target, and [`wasmbench.sh`](#the-wasm-suite--wasmbenchsh) compares
@@ -15,7 +14,7 @@ native against `wasm32-wasi` on two runtimes.
 
 ```sh
 ./build.sh                 # build/nurlc + stdlib/runtime.o must exist first
-./bench/bench.sh           # the whole suite (~10 min; Python is the long pole)
+./bench/bench.sh           # the whole suite
 ./bench/bench.sh --quick   # one run per cell, for a smoke test
 ./bench/bench.sh --bench lcg --bench sieve
 ./bench/bench.sh --stdout  # print the report, write nothing
@@ -38,9 +37,9 @@ It writes two files:
 | [`RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/RESULTS.md) | humans | The same run rendered: run times, compile times, the correctness gate, and the process-start-up floor. |
 
 Both are refreshed by [`.github/workflows/bench.yml`](../.github/workflows/bench.yml)
-on a fixed `ubuntu-latest` runner — weekly, and on demand from the Actions
-tab. Those runs commit the refreshed files, which is how nurl-lang.org's
-numbers stay honest without anyone typing a figure into HTML.
+on a fixed `ubuntu-latest` runner — nightly, and on demand from the Actions
+tab and for every release tag. The runs publish the files to the
+`bench-data` branch, where nurl-lang.org takes its numbers from.
 
 ## On Windows — `bench.ps1`
 
@@ -58,19 +57,16 @@ pwsh bench\bench.ps1 -Scale 100    # x100, NURL/C/Rust (or set BENCH_SCALE)
 pwsh bench\wasmbench.ps1 -Quick    # the wasm suite, see below
 ```
 
-It writes [`results/latest-windows.json`](results/latest-windows.json) and
-`RESULTS-WINDOWS.md`, deliberately **not** the two files above: those are
-the Linux CI numbers the landing page publishes, and a local Windows run
-must not be able to end up in that table by accident.
+It writes `results/latest-windows.json` and `RESULTS-WINDOWS.md`, **not** the
+two files above, which hold the Linux CI numbers the landing page publishes.
 
 [`wasmbench.ps1`](wasmbench.ps1) is the matching port of `wasmbench.sh`
 (below): same ten cells per row, same gate, `-Scale`, `-NwasmAllLangs`,
 writing `results/wasm-latest-windows.json` and `WASMRESULTS-WINDOWS.md`. It
 builds `wasmbuilder` and `nwasm` through `nurl.bat` and additionally needs
-zig, `rustup target add wasm32-wasip1` and `wasmtime`. It has been run
-under pwsh on Linux, not yet on a Windows host — treat its first Windows
-run as the test of the Windows-only branches (the `nurl.bat` package build
-and the `-lwinhttp` native link).
+zig, `rustup target add wasm32-wasip1` and `wasmtime`. No CI job runs it, and
+its Windows-only branches (the `nurl.bat` package build and the `-lwinhttp`
+native link) are untested.
 
 ## The contract
 
@@ -84,8 +80,7 @@ Every implementation of a benchmark:
 3. prints nothing else.
 
 `bench.sh` runs all of a row's implementations, compares their lines,
-and only then times them. A mismatch fails the run rather than producing a table with a
-plausible-looking wrong cell in it.
+and only then times them. A mismatch fails the run.
 
 The `// benchmark-contract:` line at the top of each source file is the
 algorithm's parameters in one line — seed, iteration count, constants —
@@ -125,18 +120,15 @@ and `perfstat.sh` read.
 | `sha512` | 80-round 64-bit serial compression chain plus the message schedule |
 | `x25519` | Montgomery ladder over GF(2^255−19): radix-2^51 128-bit field multiplies |
 
-No two rows measure the same shape. That is a deliberate property, and
-the reason the previous `stream_lcg` kernel is gone: it was `lcg` with
-32-bit constants, so it made the table longer without making it say more.
+No two rows measure the same shape.
 
 ### The language-feature rows
 
 The fifteen five-language rows are kernels over integers and doubles;
 none of them holds a record, matches a sum type, calls through a pointer
 or parses text into a structure. The five rows after `nbody` each measure
-one of those mechanisms, in **safe** NURL — no `unsafe`, no raw pointer,
-where the kernels above use raw blocks — because that is the code a NURL
-program is mostly made of:
+one of those mechanisms, in **safe** NURL (no `unsafe`, no raw pointer),
+where the kernels above use raw blocks:
 
 | Row | Dimension it adds | Nearest existing row |
 |---|---|---|
@@ -149,8 +141,7 @@ program is mostly made of:
 All five draw their input from the MMIX LCG `lcg` uses (`x >> 33` as the
 draw), so every index, callee and branch is data-dependent, and fold
 their state into a 64-bit FNV-style checksum. `BENCH_SCALE` multiplies
-the step count (the pass count for `csv_table_pipeline`). At x1 each
-runs 40–190 ms native, 30–150 times the process floor.
+the step count (the pass count for `csv_table_pipeline`).
 
 C and Rust carry the same algorithm, sizes and semantics; where a
 language has no such construct, the peer spells out what the others
@@ -181,65 +172,6 @@ lower to, and the header says so:
   cell byte by byte, the stdlib 16 bytes at a time (`nurl_scan_byte3`,
   SSE2).
 
-What the rows showed when they landed (WSL2 on an i7-11850H, best of 7):
-
-| ms | NURL | C | Rust |
-|---|---:|---:|---:|
-| `safe_record_array` | 51.7 | 42.6 | 42.9 |
-| `payload_state_machine` | 66.1 | 53.0 | 54.5 |
-| `captured_closure_queue` | 179.0 | 60.4 | 72.9 |
-| `dynamic_method_mix` | 79.9 | 77.4 | 76.1 |
-| `csv_table_pipeline` | 71.7 | 59.7 | 62.0 |
-
-* `captured_closure_queue` no longer copies the closure's environment per
-  call: a closure read out of a container and only called stays lent in
-  its binding (agora #552), and since AGORA-1277 the empty release at the
-  binding's end is an inline NULL test instead of a call into the runtime.
-  In callgrind instructions it runs at 1.41x C (322 M vs 229 M); the
-  table's times above predate both. What is left is the dispatch itself
-  (the slot load, the indirect call) and the churn of environments on
-  refill.
-* `payload_state_machine` makes two runtime allocations per fault (the
-  String and its buffer) where C and Rust make one.
-
-#### `csv_table_pipeline` — throughput, memory and the hot path
-
-Phases are separated by running the same binary with the row scan
-removed and with no passes at all (`perf stat -r 5`, user-mode cycles):
-
-| | NURL | C | Rust |
-|---|---:|---:|---:|
-| whole run, wall | 70.8 ms | 58.2 ms | 63.5 ms |
-| generate the document only | 6.8 ms | 6.2 ms | 5.5 ms |
-| copy + parse, per pass (wall) | 10.5 ms · 408 MB/s | 9.1 ms · 473 MB/s | 10.4 ms · 415 MB/s |
-| copy + parse + scan, per pass (wall) | 16.0 ms · 268 MB/s | 13.0 ms · 330 MB/s | 14.5 ms · 296 MB/s |
-| copy + parse, user cycles (4 passes) | 139.5M | 141.3M | 149.2M |
-| view + aggregate, user cycles (4 passes) | 95.6M | 71.0M | 85.1M |
-| kernel cycles (whole run) | 80.4M | 39.1M | 41.5M |
-| page faults | 25,516 | 11,136 | 11,549 |
-| peak RSS | 26.6 MB | 30.3 MB | 32.3 MB |
-| allocations | 128 (runtime count) | 42 malloc + 120 realloc | 56 malloc + 163 realloc |
-| bytes requested from libc | 331 MB | 177 MB | 181 MB |
-
-The parser itself is not the gap: in user mode NURL parses at C's cost
-and faster than Rust (the SSE2 cell scan pays for itself even on
-six-byte cells), with ten allocations a table as csv.nu documents. The
-gap is in two places. **The kernel**: twice C's page faults and kernel
-time, 56 % of the faults taken inside `realloc`'s copy as the cell index
-grows (22 % in C) — growth moves NURL's buffers to fresh pages where C's
-grow in place — and the cell index's `vec_reserve` is passed
-`len + 512` where the API takes the *additional* count, so it reserves
-twice what it needs and grows to 32 MB where 16 MB holds it (134 MB of
-the extra 154 MB requested; corrected alone, it changes neither the
-faults nor the wall time). **The accessor**: `csv_table_view` re-validates
-(row, column) in both `__csv_cell_off` and `__csv_view_len` and reads
-the table through the handle twice per call, 1.35x C's cycles over the
-same five views a row. The NURL profile: `_nurl_main` 53 % (LTO inlines
-the whole CSVTable path into it; its hottest instructions are the
-separator loop's `cmp $0xa` and the `nurl_scan_byte3` SSE2 compare),
-page-fault entry 8 %, `memmove` 6 % (the copy and realloc growth),
-other kernel memory management ~10 %, `memcmp` 3 % (the city match).
-
 ### The crypto rows
 
 The last five rows test **the standard library**, not a hand-written
@@ -248,16 +180,15 @@ implementation — `chacha20_xor` and `poly1305_mac`
 (stdlib/std/chacha20poly1305.nu), `blake2b512_pure`
 (stdlib/std/hash_blake2b.nu), `sha512_pure` (stdlib/std/hash_sha512.nu)
 and `x25519` (stdlib/std/x25519.nu) — because that code is what a NURL
-program doing TLS, Noise or age actually runs. C and Rust have none of the
+program doing TLS, Noise or age runs. C and Rust have none of the
 five in their standard libraries, so their files carry the algorithm
 written out by hand, line for line the same in both, and in the
 formulation the stdlib uses for Poly1305 — radix 2^64, four 64x64→128
 products a block, as OpenSSL's and BoringSSL's scalar code has it. For
 X25519 they carry the TweetNaCl ladder over the donna-c64 field (radix
-2^51) and the ref10 inversion chain, with native 128-bit products; the
-stdlib has since moved to four 64-bit words (ADX blocks where present)
-and a divstep inverse. ChaCha20
-is the one deliberate difference: the stdlib runs it on `v128` lanes
+2^51) and the ref10 inversion chain, with native 128-bit products, where the
+stdlib uses four 64-bit words (ADX blocks where present) and a divstep
+inverse. ChaCha20 differs too: the stdlib runs it on `v128` lanes
 (`v256` lanes in its x86-64-v3 clone), C and Rust carry the scalar RFC
 rounds (the stdlib's own big-endian fallback), and that gap is what the
 row shows.
@@ -269,12 +200,8 @@ and every source names its RFC/FIPS test vector. `x25519` is RFC 7748
 value. Node and Python are `n/a` on these rows (manifest column 4): a JS
 or Python port of a 64-bit cipher would measure BigInt, not the language.
 
-`nbody` is the one row not defined over integers, and it is here for two
-reasons. It is the only one whose critical path runs through the FPU's
-long-latency, non-pipelined sqrt and divide units rather than the integer
-ALU — nothing else in the roster exercises that hardware, or NURL's `f`
-codegen, at all. And it is the only row where JavaScript competes on even
-terms: see below.
+`nbody` is the one row not defined over integers: its critical path runs
+through the FPU's long-latency, non-pipelined sqrt and divide units.
 
 ### How the languages are held to the same algorithm
 
@@ -292,43 +219,27 @@ integers, which two of the five languages do not have:
 The rule is *each language at its fastest exact representation*, and the
 checksum gate is what keeps "fastest" from drifting into "different".
 
-`nbody` is the counterweight to those two bullets. It is defined over
-IEEE-754 doubles, which is precisely the type JavaScript *does* have —
-its single numeric type is the double, and `Math.sqrt` is the same
-correctly-rounded hardware instruction the compiled backends emit. So
-Node runs the identical arithmetic there with no representation tax, and
-lands around 2× C rather than the 30–50× the BigInt rows cost it. That
-matters for reading the whole table: a suite in which one language loses
-every row by two orders of magnitude invites the suspicion that the
-corpus was chosen to make it lose, and the cheapest way to answer that is
-to include the row where it doesn't.
+`nbody` is defined over IEEE-754 doubles, JavaScript's own numeric type, and
+`Math.sqrt` is the same correctly rounded hardware instruction the compiled
+back ends emit, so Node runs the identical arithmetic there with no
+representation cost.
 
-Bit-exactness across five languages is not free, and `nbody` holds three
-lines to get it:
+For bit-exactness across five languages `nbody` keeps three rules:
 
-* **No `-ffast-math`, and no multiply-add contraction.** Fusing
-  `dx*dx + dy*dy` into an fma is *more* accurate than the unfused form,
-  which is exactly the problem: JS and Python cannot fuse and would
-  disagree in the last bits. This is moot as the suite is built today —
-  the baseline `x86-64` target has no FMA instruction and `bench.sh`
-  sets no `-march` — so if a `-march=` flag is ever added, that row needs
-  an explicit `-ffp-contract=off`. Its header says so.
+* **No `-ffast-math`, and no multiply-add contraction.** JS and Python
+  cannot fuse `dx*dx + dy*dy` into an fma and would disagree in the last
+  bits. The baseline `x86-64` target has no FMA instruction; a build with a
+  `-march=` flag needs `-ffp-contract=off` for this row.
 * **The same operation order in all five files.** IEEE addition is not
   associative, so a reordered sum is a different number.
-* **The same data layout in all five files** — struct-of-arrays. An
-  array-of-structs C port is ~6% faster (274.0M retired instructions
-  against SoA's 290.1M), but mixing the two layouts would have had the
-  row reporting a 6% spread that has nothing to do with floating point.
-  Pinned to one layout, the three compiled backends land within 3.5% of
-  each other on instruction count. SoA is the layout that is natural in
-  all five at once: an AoS Python port would be a list of objects and
-  would measure the interpreter's object model instead of its float path.
+* **The same data layout in all five files**: struct-of-arrays, the layout
+  that is natural in all five. An array-of-structs port in one language would
+  put the layout's cost in the row.
 
 What is left is IEEE-754 exact by specification — `+`, `-`, `*`, `/` and
 `sqrt` are all correctly rounded — so five conforming implementations
 evaluating the same expressions in the same order must agree to the bit.
-The row prints the bit pattern of the final energy, so the gate asserts
-exactly that.
+The row prints the bit pattern of the final energy.
 
 ## What is **not** in the timing suite
 
@@ -343,9 +254,7 @@ exactly that.
   output are pinned in [`genacc/tasks.json`](genacc/tasks.json), and the
   scorer never reads the files here. So a benchmark that appears in both
   places can hold a different workload in each — `matmul` is 256×256 in
-  the timing suite (128×128 was too small to measure) and stays 128×128
-  in the frozen genacc task, whose recorded model scores would otherwise
-  stop describing the task they were measured against.
+  the timing suite and 128×128 in the genacc task.
 * `http_server.{nu,js}` + `rust_http_server/` are the HTTP-server peer
   benchmark, driven by [`run_http.sh`](run_http.sh) with `oha` as the
   load generator; results in [`HTTP_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP_RESULTS.md). It
@@ -378,14 +287,12 @@ exactly that.
 
 ## The wasm suite — `wasmbench.sh`
 
-[`wasmbench.sh`](wasmbench.sh) is the same corpus with one axis rotated.
-`bench.sh` asks how fast NURL is against four other languages;
-`wasmbench.sh` asks what **targeting wasm** costs, and what running that
+[`wasmbench.sh`](wasmbench.sh) uses the same corpus. It asks what **targeting wasm** costs, and what running that
 wasm on **NURL's own runtime** costs:
 
 ```sh
-./bench/wasmbench.sh                 # the whole suite (~15 min)
-./bench/wasmbench.sh --nwasm-all-langs  # + C/Rust on the interpreter (~45 min)
+./bench/wasmbench.sh                 # the whole suite
+./bench/wasmbench.sh --nwasm-all-langs  # + C/Rust on nwasm
 ./bench/wasmbench.sh --quick --bench lcg
 ./bench/wasmbench.sh --scale 100     # every benchmark does 100x the work
 ```
@@ -400,9 +307,7 @@ the program's memory behaviour: `fib` sums N calls of `fib(35)`, `sieve`
 re-sieves the same 10 MB, `matmul` multiplies N differently-seeded pairs.
 The script rewrites that one number in a copy of each source, so a xN
 program is the same program with a bigger constant, and it refuses to run
-if any source has no such line. x1 compiles the sources as they stand —
-the published contract, instruction for instruction what it was before
-the multiplier existed. A large N amortises process start-up and the
+if any source has no such line. A large N amortises process start-up and the
 runtimes' module compilation, which at x1 are a large share of a 40 ms
 cell, and leaves the generated code; a xN run writes `WASMRESULTS-xN.md`
 and `results/wasm-xN.json` beside the x1 report rather than replacing it.
@@ -410,31 +315,23 @@ and `results/wasm-xN.json` beside the x1 report rather than replacing it.
 JavaScript peers have no multiplier, so a scaled `bench.sh` run is NURL /
 C / Rust only.
 
-Everything but the interpreter column costs about what `bench.sh` does;
-the interpreter is ~500× native, so it is the whole budget. Running the C
-and Rust modules on it too — the cross-frontend control — triples that, so
-it is opt-in.
+Running the C and Rust modules on `nwasm` too is opt-in, because the `nwasm`
+cells take most of the time.
 
 Each benchmark's NURL, C and Rust sources are compiled **twice** — native
 and `wasm32-wasi` — and each module is run on **two** runtimes: the
 external reference `wasmtime` (Cranelift JIT) and
 [`packages/nwasm`](../packages/nwasm), a WebAssembly runtime written in
 pure NURL. Ten timed cells per row, all gated on printing the
-same line as the native NURL binary — the interpreter is *inside* the
-gate, because a runtime that gets the wrong answer quickly is not a fast
-runtime. Results: [`WASMRESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/WASMRESULTS.md) and
+same line as the native NURL binary. Results: [`WASMRESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/WASMRESULTS.md) and
 [`results/wasm-latest.json`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/results/wasm-latest.json).
 
-The tenth cell is the NURL module relinked with `--no-gc-sections` —
-`wasmbuilder`'s pre-0.1.4 default, kept measured so the price of its
-escape hatch stays a number (section 5 of the report). See
-[`packages/wasmbuilder`](../packages/wasmbuilder/README.md#--gc-sections-is-the-default-and---no-gc-sections-the-escape-hatch)
-for why the default flipped and what would justify flipping it back.
+The tenth cell is the NURL module linked with `--no-gc-sections`
+([`packages/wasmbuilder`](../packages/wasmbuilder/README.md#--gc-sections-is-the-default-and---no-gc-sections-the-escape-hatch)).
 
-C and Rust are there as the control. Without them a wasm-vs-native ratio
-cannot distinguish "wasm is slower here" from "NURL's wasm pipeline is
-slower here", and modules from two other LLVM frontends are the only
-honest test of a runtime written against NURL's own output.
+C and Rust are the control: without them a wasm-vs-native ratio cannot
+distinguish "wasm is slower here" from "NURL's wasm pipeline is slower
+here".
 
 The pieces are all built from this repo rather than from an installed
 toolchain — `nurlc`, `stdlib/runtime.o`,
@@ -443,23 +340,17 @@ toolchain — `nurlc`, `stdlib/runtime.o`,
 tree. What it additionally needs on the host is `zig` (wasi-libc +
 `wasm-ld`, and the NURL toolchain bundles one), `rustup target add
 wasm32-wasip1`, and the external reference `wasmtime`, which is
-deliberately *not* vendored here: its whole job is to be the outside
-opinion.
+not vendored here.
 
 `$WASMTIME` points at that reference binary; left unset, the script takes
-whatever `wasmtime` resolves to on `PATH`. That lookup used to be a real
-hazard — the pure-NURL runtime installed itself as `$NURL_HOME/bin/wasmtime`
-and would quietly fill the reference-JIT column with the runtime the column
-exists to compare against. It is now installed as `nwasm`, so the two names
-cannot collide. The report's environment table still names both runtimes,
-so check it if a run looks odd.
+whatever `wasmtime` resolves to on `PATH`. The report's environment table
+names both runtimes.
 
 [`.github/workflows/wasm-bench.yml`](../.github/workflows/wasm-bench.yml)
 runs all of the above on a fixed `ubuntu-latest` runner and publishes the
 refreshed report to the `bench-data` branch, the same way `bench.yml` does
 for `RESULTS.md`. It is
-manual-only — trigger it from the Actions tab, as with `http-bench` and
-`pq-bench` — because the interpreter column makes a full run hours long.
+manual-only (Actions tab, as with `http-bench` and `pq-bench`).
 Its `quick` input smoke-tests the harness at one repetition per cell and
 publishes nothing; its `scale` input runs the suite at xN and publishes
 `WASMRESULTS-xN.md` beside the x1 report.
@@ -506,19 +397,14 @@ cycles, so 20M iterations cannot legitimately finish under 120M cycles.
 `./bench/chaincheck.sh` builds the NURL, C and Rust binaries the way
 `bench.sh` does and verifies every chain row against its documented
 floor — with exact PMU cycle counts where `perf` works (a healthy row
-sits within ~10 % of its floor; the current table measures 6.02–6.03
-cyc/iter on `lcg` for all three languages), and as a wall-clock lower
+sits within ~10 % of its floor), and as a wall-clock lower
 bound at 6 GHz on PMU-less CI runners. The bench workflow runs it after
 every suite run: a table with an impossible number in it fails the run
 instead of getting published.
 
-This gate exists because the pre-xorshift `lcg` was exactly such a
-number — LLVM composed k affine steps into one (`x·aᵏ + cₖ`), the NURL
-binary ran 100M "iterations" in 3.7 ms (a 162 GHz clock, had the chain
-been real), and the row was silently measuring the compiler's
-composition factor. The xorshift mix in `lcg`, `ring_write` and
-`histogram_bins` breaks the affinity that transform needs;
-`chaincheck.sh` keeps it broken.
+The xorshift mix in `lcg`, `ring_write` and `histogram_bins` is what keeps the
+chain real: LLVM composes k affine steps into one (`x·aᵏ + cₖ`), and the row
+would then measure that factor.
 
 ## Reading the numbers
 
