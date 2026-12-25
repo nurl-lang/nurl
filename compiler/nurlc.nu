@@ -2746,6 +2746,7 @@ unsafe @ agg_field_count i syms s ot → i {
 // read: scan_type_names, which keeps each name's first declaration here.
 : ~ i g_fn_twins 0
 : ~ i g_fn_kinds 0
+: ~ b g_fn_kinds_lib F  // the file scan_type_names is in is the library's
 // The identity of the instance gen_fn_decl is about to read, where that is no
 // word of the source it is read from (emit_one_instantiation); else ``.
 : ~ s g_decl_ident ``
@@ -41135,7 +41136,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 
 @ mem_raw_view_defer i syms i cg s callee s generic i index i tt b shadowed s owner → s {
     ? ( seq owner `null` ) { ^ ( nurl_str_cat owner `` ) } {}
-    : s cty ( nurl_sym_get syms ( __callee_var callee ) )
+    : s cty ( nurl_sym_get syms ? shadowed ( __callee_var callee ) callee )
     : s crt ( nurl_llty ? shadowed ( extract_fn_ptr_return_type cty ) cty )
     ? | | ( seq crt `i8*` ) == 0 ( nurl_str_len crt ) ( __ret_holds_no_address crt ) { ^ ( nurl_str_cat owner `` ) } {}
     // (Who made it, for whether it was the caller's at all: as
@@ -48651,6 +48652,16 @@ unsafe @ __has_pct_token s ll s name → b {
     F
 }
 
+// The type a parameter's source text names where it is the one letter of a
+// built-in one (`i`, `s`): read without a lexer. `` for any other text.
+@ __builtin_type_word s src → s {
+    // (The text ends where the parameter's name starts: a blank may follow.)
+    : i n ( nurl_str_len src )
+    ? || > n 2 && == n 2 > ( nurl_str_get src 1 ) 32 { ^ ( nurl_str_cat `` `` ) } {}
+    : i c ( nurl_str_get src 0 )
+    ^ ( nurl_str_cat ? == c 105 `i64` ? == c 115 `i8*` ? == c 98 `i1` ? == c 117 `u8` ? == c 102 `double` `` `` )
+}
+
 // The per-argument never-legal-clash battery, shared by gen_call's
 // positional path and gen_call_kwargs (which previously bypassed every
 // one of these). `at` is the argument's type as gen_expr left it,
@@ -51880,10 +51891,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         != 0 ( nurl_sym_len2 syms fname `__ptypes_src` )
         { : s __psrc ( __ptypes_nth ( nurl_sym_get2 syms fname `__ptypes_src` ) arg_idx )
             ? != 0 ( nurl_str_len __psrc )
-            { : i __plx ( nurl_lex_new __psrc `<param>` )
-                : s __pllvm ( parse_type __plx )
-                ( nurl_lex_free __plx )
-                ( __arg_param_checks lex fname arg_idx at __pllvm ) }
+            { : s __pw ( __builtin_type_word __psrc )
+                // (One of the argument's own type, most of them, is no clash.)
+                ? != 0 ( nurl_str_len __pw ) { = g_last_ty 0 ? ! ( seq at __pw ) { ( __arg_param_checks lex fname arg_idx at __pw ) } {} } {
+                    : i __plx ( nurl_lex_new __psrc `<param>` )
+                    : s __pllvm ( parse_type __plx )
+                    ( nurl_lex_free __plx )
+                    ? ! ( seq at __pllvm ) { ( __arg_param_checks lex fname arg_idx at __pllvm ) } {}
+                } }
             {} }
         {}
         // Escape analysis (docs/MEMORY.md §2.3 + §2.7). An argument
@@ -67158,7 +67173,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     = g_argtmp_inert ? & == arg_tt TT_AT != 0 g_lit_inert 1 0
     // A call through a closure value: its type is the closure's, the
     // result's is inside it.
-    : s __cty ( nurl_sym_get syms ( __callee_var call_name ) )
+    : s __cty ( nurl_sym_get syms ? shadowed ( __callee_var call_name ) call_name )
     : s __cfr ( extract_fn_ptr_return_type __cty )
     : s __crt ? shadowed __cfr __cty
     // (An option / result of numbers holds no address either: `( vec_get [i]
@@ -145154,15 +145169,15 @@ unsafe @ priv_resolve i lex i syms s fname → s {
     : ~ s name ( nurl_lex_val lex )
     ( nurl_lex_advance lex )
     ? ( priv_is_private name ) { = name ( priv_mangle_for name ( priv_file_id ) ) } {}
-    : s kind ? ( __at_type_params lex ) `g` `f`
+    // (`G` / `F` in a file of the library's.)
+    : b generic ( __at_type_params lex )
+    ? == 0 ( nurl_sym_len g_fn_kinds name ) { ( nurl_sym_def g_fn_kinds name ? generic ? g_fn_kinds_lib `G` `g` ? g_fn_kinds_lib `F` `f` ) ^ v } {}
     : s first ( nurl_sym_get g_fn_kinds name )
-    ? == 0 ( nurl_str_len first ) { ( nurl_sym_def g_fn_kinds name ( nurl_str_cat kind ( vis_current_src_file ) ) ) ^ v } {}
-    ? != 0 ( nurl_str_starts first kind ) { ^ v } {}
+    : b first_lib || ( seq first `G` ) ( seq first `F` )
+    ? == generic || ( seq first `G` ) ( seq first `g` ) { ^ v } {}
     ? == 0 g_fn_twins { = g_fn_twins ( nurl_sym_new ) } {}
-    : b first_lib ( bck_trusted_file ( nurl_str_slice first 1 - ( nurl_str_len first ) 1 ) )
-    : b here_lib ( bck_trusted_file ( vis_current_src_file ) )
     // (Both of one side: the plain one.)
-    : b generic_goes ? ( seq kind `g` ) && first_lib ! here_lib && here_lib ! first_lib
+    : b generic_goes ? generic && first_lib ! g_fn_kinds_lib && g_fn_kinds_lib ! first_lib
     ( nurl_sym_def g_fn_twins name ? generic_goes `g` `f` )
 }
 
@@ -145255,7 +145270,10 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                 // scan_fn_sigs / gen_import_decl).
                                 : s saved_sf ( vis_current_src_file )
                                 ( vis_set_current_src_file path )
+                                : b lib0 g_fn_kinds_lib
+                                = g_fn_kinds_lib ( bck_trusted_file path )
                                 ( scan_type_names lex2 syms )
+                                = g_fn_kinds_lib lib0
                                 ( nurl_lex_free lex2 )
                                 ( vis_set_current_src_file saved_sf )
                             }
@@ -153150,6 +153168,7 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     // stepped over, not once per pass.
     ( body_ends_reset )
     : i lex_tn ( nurl_lex_new src path )
+    = g_fn_kinds_lib ( bck_trusted_file path )
     ( scan_type_names lex_tn syms )
     ( nurl_lex_free lex_tn )
     // (Which names a plain and a generic function share is known now.)
