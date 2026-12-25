@@ -30,3 +30,8 @@
   were refused for a value with no copy; they compile, and the owner an arm names
   is moved on that path. An element of a slice literal, `[H | ? c a b ]`, takes
   them as well.
+- **`= z ? c a ( mk )` moves `a`, a `sink` parameter of a type with no copy**
+  (AGORA-1518), as `? c { = z a } {}` always did: `a` read after it is refused.
+  It was read after its destructor had run once `z` was given another value.
+- **An error in what `\` stands for shows the line it is in**, not the text that
+  the compiler makes of it.

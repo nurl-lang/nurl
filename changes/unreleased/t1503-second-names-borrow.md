@@ -26,3 +26,5 @@
 - **A payload that a match takes out of a call's option is released when its arm
   panics** (AGORA-1503). `?? ( vec_pop v ) { T a → … }`, `a` an enum or a struct
   that holds a value with no copy, lost it.
+- **`: ~ H v p  = v p` of a parameter that the function takes over** releases
+  nothing (AGORA-1503): the assignment ran the destructor of the value it stored.

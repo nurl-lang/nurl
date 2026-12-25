@@ -8209,8 +8209,12 @@ class FnCheck:
                 # that owns its value takes the value over, as any name
                 # given an owner does: the cursor's slot owns from here on,
                 # and the binding is moved - nurlc's owner-slot flag)
-                cursor_lends = lambda x: not (self.fn.vars[x].kind == "local" and st.vals.get(x) is not None
-                                              and st.vals[x].own == "O" and not st.vals[x].loans)
+                # (…a `sink` parameter that still has its value too, where the
+                # type has no copy)
+                sunk = lambda x: (x in self.pidx and self.fn.modes[self.pidx[x]] == "sink"
+                                  and not self.T.copyable(self.fn.vars[x].ty))
+                cursor_lends = lambda x: not ((self.fn.vars[x].kind == "local" or sunk(x)) and st.vals.get(x) is not None
+                                              and st.vals[x].own == ("P" if sunk(x) else "O") and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
                 self.note_called(vid, rv)
@@ -8269,6 +8273,16 @@ class FnCheck:
                     self.asg_part.add(vid)
                 new = self.part_lent(st, vid, rv, new)
                 self.join_given(vid, rv)
+                if (new.own in ("L", "O") and v.kind != "temp" and psrc in self.join_temps - self.block_temps
+                        and v.ty is not None and self.T.owning(v.ty) and not self.T.copyable(v.ty)):
+                    # (…and the `sink` parameters that the arms name go with
+                    # it, as `= v a` moves one.  What an arm lends of another
+                    # owner is still lent: the binding owns its value on some
+                    # runs, join_lends.)
+                    went = self.sinks_go(st, new, ln)
+                    if went:
+                        left = self.without(new, went)
+                        new = AV("O", left.loans, left.alias, left.held, left.call)
                 if ijalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, ijalias, new.held, new.call)
                 if (cur is not None and cur.own == "P" and vid in self.pidx and self.pidx[vid] < self.ncap

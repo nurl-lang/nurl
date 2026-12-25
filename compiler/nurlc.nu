@@ -1230,6 +1230,11 @@ $ `stdlib/std/source.nu`
     ( __diag_abort )
 }
 
+// The line and column of the `\` whose arms are being compiled (g_try_lex): what
+// a diagnostic in them shows, since no file holds them.
+: ~ s g_try_text ``
+: ~ i g_try_col 0
+
 // `file:line:col: <sev>: msg`, the source line, the caret, then the notes
 // of the instantiation the diagnostic is in (g_diag_notes). Inside one the
 // lexer reads the template's body as re-parsed — every token re-spaced,
@@ -1239,6 +1244,11 @@ $ `stdlib/std/source.nu`
 // counted from the line's start (agora #751: `par.nu:44:101` on an 87-byte
 // line, `( ParOut Rc__i64 )` in the echo).
 @ __diag_pos_emit s sev s file0 i line i col0 s text s msg → v {
+    ? && != 0 ( nurl_str_len g_try_text ) != 0 ( nurl_str_starts text `{ T __tv → ` ) {
+        : s at ( nurl_str_cat g_try_text `` )
+        ( __diag_pos_emit sev file0 line g_try_col at msg )
+        ^ v
+    } {}
     : s file ( __rec_file_back file0 )
     : s orig ( __diag_tmpl_line file line )
     : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line file )
@@ -23771,7 +23781,10 @@ unsafe @ eng_byte s w i k → i {
         // over, as any name given an owner does: the cursor's slot owns
         // from here on - nurlc's owner-slot flag)
         : i oav ( st_av st ovid )
-        = lend_owner ! & & & == ( fv_kind ovid ) VK_LOCAL != oav 0 == ( av_own oav ) OW_O == 0 ( sq_len ( av_loans oav ) )
+        // (…a `sink` parameter that still has its value too, where the type has
+        // no copy.)
+        : b sunk && && == ( fv_kind ovid ) VK_PARAM >= ( fv_pidx ovid ) 0 && == ( fp_mode ( fv_pidx ovid ) ) PM_SINK && != ( fv_ty ovid ) ET_NONE ! ( et_copyable ( fv_ty ovid ) )
+        = lend_owner ! & & & | sunk == ( fv_kind ovid ) VK_LOCAL != oav 0 == ( av_own oav ) ? sunk OW_P OW_O == 0 ( sq_len ( av_loans oav ) )
     } {}
     // (a join's temporary given it - `^ ?? o { T s → @ W { s } … }` -
     // carries it on as it is: what takes the join decides)
@@ -32941,6 +32954,16 @@ unsafe @ eng_byte s w i k → i {
         ? != ( av_alias new ) 0 {
             ? ( av_part_alias new ) { ( fx_set vid FX_ASG_PART ) } {}
             = new ( part_lent st vid vty rv new )
+        } {}
+        // (…and the `sink` parameters that the arms name go with it, as `= v a`
+        // moves one. What an arm lends of another owner is still lent: the
+        // binding owns its value on some runs, eng_join_lends.)
+        ? && && && && != ( fv_kind vid ) VK_TEMP >= psrc 0 && ( fx_has psrc FX_JOIN_TEMP ) ! ( fx_has psrc FX_BLOCK_TEMP ) || == ( av_own new ) OW_L == ( av_own new ) OW_O && && != vty ET_NONE ( et_owning vty ) ! ( et_copyable vty ) {
+            : i went ( eng_sinks_go st new F ln )
+            ? != went 0 {
+                : i left ( eng_without new went )
+                = new ( av_make OW_O ( av_loans left ) ( av_alias left ) ( av_held left ) ( av_call left ) )
+            } {}
         } {}
         ? & & != ijalias 0 == ( av_own new ) OW_O == ( av_alias new ) 0 { = new ( av_make OW_O ( av_loans new ) ijalias ( av_held new ) ( av_call new ) ) } {}
         // a capture given what a call lends of what dies with the closure - a
@@ -62238,7 +62261,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     {}
 
     : b try_plain & try ( __is_plain_ty syms ? == ( agg_field_count syms match_type ) 3 ( compound_field_type match_type 2 ) `i1` )
-    ? try { = lex ( __try_arms lex0 syms match_type try_plain tline ) } {}
+    ? try { = lex ( __try_arms lex0 syms match_type try_plain tline tcol ) } {}
     ( expect lex TT_LBRACE )  // expect '{'
 
     // Single merge label all live arms branch to.
@@ -72643,7 +72666,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     // (Bound so, `: ~ H v a`. Given by `=`, the value moves into the name: what a
     // owns of it, below, and what a only names, __cursor_asn_takes.)
     ? || == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len syms `__assign_name__` ) { ^ F } {}
-    ^ | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src )
+    ^ T
 }
 
 // The owner slot of `nm` where it is such a name: of a value with no copy that
@@ -117923,7 +117946,9 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params s closure_p
 // the payload is the value, and the failure goes on to the caller, as an error
 // of the result this function returns or as its `F`. (`plain`: a failure that
 // owns and views nothing is handed on by __try_fail.)
-unsafe @ __try_arms i lex i syms s vt b plain i line → i {
+unsafe @ __try_arms i lex i syms s vt b plain i line i col → i {
+    = g_try_text ( nurl_str_cat ( nurl_lex_line_text_at lex line ) `` )
+    = g_try_col col
     = g_try_rt ( nurl_str_cat ( nurl_sym_get syms `__fn_ret_ty__` ) `` )
     = g_try_lex ( nurl_lex_new_at ? plain `{ T __tv → __tv }` ? == ( agg_field_count syms vt ) 3 `{ T __tv → __tv F __te → ^ @ ^ { F __te } }` `{ T __tv → __tv F → ^ @ ^ { F } }`
     ( nurl_lex_filename lex ) line )
@@ -138390,6 +138415,9 @@ unsafe @ __sx_names_capture i syms s sx → b {
                 ( nurl_sym_def syms ( nurl_str_cat name `__ncla` ) ( nurl_sym_get2 syms src `__ncla` ) )
                 = g_ncl_n + g_ncl_n 1
             } {}
+            // (…and of one given such a lend by `=`: for what takes it over.)
+            : s sv ( nurl_sym_get2 syms src `__nclv` )
+            ? && != 0 ( nurl_str_len sv ) ! ( seq src name ) { ( nurl_sym_def syms ( nurl_str_cat name `__nclv` ) sv ) } {}
         } {}
         ^ v
     } {}
@@ -138403,7 +138431,8 @@ unsafe @ __sx_names_capture i syms s sx → b {
         // (…and one given such a binding, `= v b`: for what takes it over. An
         // option or a result goes into a literal or a field by its own flag.)
         : s from ? & & ( is_ident_tok tt ) != 0 g_ncl_n ( __nc_held_ty ty ) ( nurl_sym_get syms `__last_ident_name__` ) ``
-        : s fk ? | == 0 ( nurl_str_len from ) ( seq from name ) `` ( nurl_sym_get2 syms from `__nclk` )
+        : s fk0 ? | == 0 ( nurl_str_len from ) ( seq from name ) `` ( nurl_sym_get2 syms from `__nclk` )
+        : s fk ? | != 0 ( nurl_str_len fk0 ) | == 0 ( nurl_str_len from ) ( seq from name ) fk0 ( nurl_sym_get2 syms from `__nclv` )
         ? | != 0 ( nurl_str_len fk ) != 0 ( nurl_sym_len2 syms name `__nclv` ) { ( nurl_sym_set_deep syms ( nurl_str_cat name `__nclv` ) fk ) } {}
         ^ v
     } {}
