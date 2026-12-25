@@ -75,7 +75,7 @@ $ `stdlib/std/async.nu`
 | `spawn_joinable body` | start a fiber whose end `fiber_join` can wait for |
 | `yield` | let other fibers on this worker run |
 
-A fiber that computes without waiting keeps its worker busy until it finishes or calls `yield`. Fibers run natively on x86_64, AArch64 and RISC-V64; on OpenBSD, Windows on ARM64 and WASI they are not available. The design, the platform table and the I/O calls are in [`docs/ASYNC.md`](https://github.com/nurl-lang/nurl/blob/main/docs/ASYNC.md).
+A fiber that computes without waiting keeps its worker busy until it finishes or calls `yield`. On Windows on ARM64 and on WASI without threads there are no fibers: `spawn` returns, but its closure never runs. The design, the platform table and the I/O calls are in [`docs/ASYNC.md`](https://github.com/nurl-lang/nurl/blob/main/docs/ASYNC.md).
 
 ## Channels
 

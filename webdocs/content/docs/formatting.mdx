@@ -17,8 +17,7 @@ cat file.nu | nurlfmt           # standard input to standard output
 
 - 4 spaces per nesting level, no tabs. Only `{` opens a level.
 - One space between tokens; no alignment.
-- One statement per line inside a block, and one match arm per line.
-- `{` stays on the line of its construct. A block that spans lines ends with `}` on a line of its own, aligned with the construct; a short block may stay on one line.
+- Your line breaks stay: the formatter neither splits nor joins statements, arms or blocks. By convention a block that spans lines ends with `}` on a line of its own.
 - Parentheses and braces take one space inside when they hold something (`( f x )`, `@ Point { 1 2 }`) and none when empty (`{}`). Brackets take none: `[i | 1 2]`, `( vec_new [i] )`.
 - One blank line between top-level declarations; runs of blank lines become one.
 - No trailing whitespace; the file ends with one newline.

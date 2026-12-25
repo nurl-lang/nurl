@@ -89,14 +89,10 @@ server logs stay in the scratch directory printed at the end.
 
 ## CPU families
 
-The `ubuntu-latest` pool is not one machine. Runs have landed on AMD EPYC
-7763 (Zen 3: AVX2, ADX, SHA-NI, 256-bit VAES, no AVX-512), AMD EPYC 9V45
-(Zen 5: AVX-512 with IFMA and 512-bit VAES) and Intel Xeon 8370C (Ice
-Lake: likewise), and the ratios move with the machine, not with the code:
-AES-128-GCM sealing ran at 179 % of aws-lc on Zen 3 and 83 % on Zen 5, and
-aws-lc signs RSA-2048 on its IFMA path on the AVX-512 hosts and on its ADX
-path on Zen 3. Both sides pick kernels by CPUID, so a ratio is a property
-of a family.
+The `ubuntu-latest` pool is not one machine: it holds AMD EPYC 7763 (Zen 3:
+AVX2, ADX, SHA-NI, 256-bit VAES, no AVX-512), AMD EPYC 9V45 (Zen 5: AVX-512
+with IFMA and 512-bit VAES) and Intel Xeon 8370C (Ice Lake: likewise). Both
+sides pick kernels by CPUID, so a ratio is a property of a family.
 
 A run's **family** is its CPU vendor and flags — never its model string:
 `<vendor>-<vector ISA>[-vaes][-sha][-adx]`, the vector ISA being
@@ -114,9 +110,8 @@ report is re-rendered from `runs/`, so each family keeps its latest run
 until the pool lands on it again. Each report states its date and commit,
 so a stale family shows as stale.
 
-**On the runner** — when a perf task's DONE WHEN says "on the runner", it
-means on **every family in [`TLS_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/tls_bench/TLS_RESULTS.md)**. The pull request that
-closes the task quotes the rows of each family, and says which families
+**On the runner** means on **every family in [`TLS_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/tls_bench/TLS_RESULTS.md)**. A pull request that changes performance
+quotes the rows of each family, and says which families
 were re-measured after the change; a family whose run predates the change
 is either re-run (`tls-bench` again, until the pool lands on it) or named
 as unmeasured.
@@ -126,5 +121,5 @@ as unmeasured.
 Whatever the **`tls-bench` GitHub Action** (`.github/workflows/tls-bench.yml`,
 manual) last recorded in `full` mode on an `ubuntu-latest` runner of each
 family, on the `bench-data` branch; each report's header names the CPU
-and links the run. Workstation runs are posted in the pull requests that
-change the numbers, not published. When citing a cell, say which family and which run produced it.
+and links the run. When citing a cell, say which family and which run
+produced it.

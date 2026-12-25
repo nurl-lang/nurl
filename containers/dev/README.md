@@ -1,8 +1,8 @@
 # The NURL dev container
 
-A workbench in a box: everything needed to build the compiler, run the
-gates, boot the unikernel, deploy the Workers and drive a coding agent —
-without installing any of it on the host.
+Everything needed to build the compiler, run the gates, boot the unikernel,
+deploy the Workers and drive a coding agent, without installing any of it on
+the host.
 
 ```bash
 ./containers/dev/run.sh            # builds on first use, then drops you in a shell
@@ -15,39 +15,35 @@ both ways and nothing in the container can leave a root-owned file behind.
 
 ## Why this is not `containers/ci`
 
-`containers/ci/Dockerfile` is the CI environment: the union of the three
-Linux jobs' package lists and nothing more, pinned by dated tag in
-`ci.yml`. Every byte in it is there because a workflow step needs it, and
-it should stay that way — a convenience package added for a human must
-never change what CI tests.
+`containers/ci/Dockerfile` is the CI environment: what the Linux jobs'
+steps need and nothing more, pinned by dated tag in `ci.yml`. A convenience
+package added for a human must not change what CI tests.
 
-This image starts from that same set and adds the rest of a working day:
-the ecosystem toolchains, the debuggers, an editor, `git`, `gh`, and
-Claude Code.
+This image holds the same set and adds the ecosystem toolchains, the
+debuggers, an editor, `git`, `gh`, and Claude Code.
 
 ## What is in it
 
 | Area | Tools |
 |---|---|
-| Compiler | `clang` 23.1.5 with `lld`, compiler-rt (ASan/UBSan), `clang-format`, `clang-tidy` and the `llvm-*` tools — LLVM's own release via `tools/install-llvm.sh`, as in CI — plus `gdb`, `valgrind`, `strace`, `ltrace` |
+| Compiler | `clang` 23.1.5 with `lld`, compiler-rt (ASan/UBSan), `clang-format`, `clang-tidy` and the `llvm-*` tools — LLVM's own release via `tools/install-llvm.sh`, as in CI; plus `gdb`, `valgrind`, `strace`, `ltrace` |
 | Cross / freestanding | `zig` 0.17 at `/opt/zig`, `qemu-system-{x86,arm,misc}`, `cloud-hypervisor`, `grub-{pc,efi-amd64}-bin`, `xorriso`, `mtools`, `dosfstools`, `qemu-utils` |
 | FFI dev libs | `libssl`, `libcurl`, `libsqlite3`, `libpq`, `libzstd`, `zlib` |
 | Ecosystem web | Node 24, `pnpm` (corepack), `wrangler` |
 | Scripting / gates | Python 3.12 + `numpy` + `xxhash` + `venv`, `shellcheck`, `jq`, `openssl`, `minisign` |
-| Benchmarks | Rust 1.97 (`rustc`/`cargo`), Node, Python — the comparison half of `bench/` |
+| Benchmarks | Rust 1.97 (`rustc`/`cargo`), Node, Python, for the comparisons in `bench/` |
 | Protocol debugging | `psql`, `redis-cli`, `sqlite3`, `socat`, `nc`, `dig` |
 | Differential oracles | `busybox` (for `packages/nurlbox`), GNU coreutils, `openssl`, `zstd` |
 | Everyday | `git`, `git-lfs`, `gh`, `ripgrep`, `fd`, `tmux`, `vim`, `nano`, `htop`, `tree`, `rsync`, `less`, `xxd`, `column`, `uuidgen` |
 | Agent | Claude Code (`claude`) |
 
-Deliberately **not** in it:
+**Not** in it:
 
 * **A GPU stack.** No CUDA, no ROCm, no `nvidia-container-toolkit`. The
   GPU packages (`packages/gpukit`, `packages/onnx`, …) are developed
   against a real device on the host.
-* **PyTorch / tiktoken / onnxruntime.** Several GB for reference tests
-  that a handful of packages run occasionally. `python3-venv` is
-  installed so they are one command away when you need them:
+* **PyTorch / tiktoken / onnxruntime.** Several GB for the reference tests
+  of a few packages. `python3-venv` is installed, so:
 
   ```bash
   python3 -m venv ~/.cache/venv-ml && ~/.cache/venv-ml/bin/pip install torch numpy
@@ -58,8 +54,7 @@ Deliberately **not** in it:
 
 ## Size, and how to shrink it
 
-The image lands around 4–5 GB. Three blocks are the bulk of the
-discretionary part and each is a build ARG:
+The image is around 4–5 GB. Three blocks can be left out with a build ARG:
 
 ```bash
 docker build --build-context tools=tools \
@@ -78,8 +73,8 @@ docker build --build-context tools=tools \
 ## State, credentials and the agent
 
 Nothing secret is baked into the image. `run.sh` forwards what it finds
-on the host and keeps mutable state in named volumes, so `docker rm` is
-never destructive:
+on the host and keeps mutable state in named volumes, which survive
+`docker rm`:
 
 | Volume | Mounted at | Holds |
 |---|---|---|
@@ -99,38 +94,33 @@ the volume keeps it — or copy the host's credentials in on first run:
 ./containers/dev/run.sh --seed-claude claude
 ```
 
-`/dev/kvm` is passed through when the host exposes it, which is the
-difference between a unikernel boot test taking a second and taking a
-minute. Without it QEMU falls back to TCG and everything still works.
+`/dev/kvm` is passed through when the host exposes it. Without it QEMU falls
+back to TCG, which is much slower.
 
 ## First run inside
 
 ```bash
 ./build.sh                 # bootstrap the compiler + run the corpus
-./check.sh stdlib/std/fs.nu # ~0.2 s per-file syntax/type check
+./check.sh stdlib/std/fs.nu # syntax and type check of one file
 ```
 
-`build.sh` is the gate; `check.sh` is the loop. Note that `build.sh` does
-*not* run `tools/check_stdlib_symbols.sh`, `tools/check_nolibc_symbols.sh`
-or `tools/check_examples.sh` — run those before pushing.
+`build.sh` does *not* run `tools/check_stdlib_symbols.sh`,
+`tools/check_nolibc_symbols.sh` or `tools/check_examples.sh`; run those
+before pushing.
 
-Sanitizer builds work out of the box (`./build.sh --san`), but leave
-`NURL_ZIG` unset for them. The image ships zig at `/opt/zig/zig` and
-deliberately does not export `NURL_ZIG`: `nurl.sh` prefers a bundled zig
-when it sees one, and zig's ASan runtime is a different LLVM generation
-from the system clang's instrumentation — mixing them fails to link with
-`undefined symbol: __asan_unregister_elf_globals`. Point `NURL_ZIG` at it
-per-command when you want the cross-compiler:
+The image has zig at `/opt/zig/zig`, on `PATH`, where the unikernel's cross
+builds find it. It does not set `NURL_ZIG`, so `nurl.sh` builds with the
+system clang; set it for one command to build a program with zig:
 
 ```bash
-NURL_ZIG=/opt/zig/zig ./unikernel/build_bootable_image.sh
+NURL_ZIG=/opt/zig/zig ./nurl.sh examples/fizzbuzz.nu
 ```
 
 ## VS Code / Codespaces
 
-`.devcontainer/devcontainer.json` builds this same Dockerfile and mounts
-the same volumes, so a login done through either path is visible to the
-other. "Reopen in Container" is all it takes.
+`.devcontainer/devcontainer.json` builds the same Dockerfile and mounts the
+same volumes, so a login done through either path is visible to the other.
+Use "Reopen in Container".
 
 ## Rebuilding
 
@@ -139,5 +129,4 @@ other. "Reopen in Container" is all it takes.
 ./containers/dev/run.sh --rebuild   # --no-cache
 ```
 
-Claude Code is the last layer on purpose: bumping it rebuilds one small
-layer instead of the toolchain above it.
+Claude Code is the last layer, so updating it rebuilds one small layer.
