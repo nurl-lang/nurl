@@ -50,6 +50,7 @@ public import A2.TakeBVWitness
 public import A2.EditBVFnWitness
 public import A2.TakeBDWitness
 public import A2.HandOver
+public import A2.HandOverAny
 public import A2.ExitWitness
 public import A2.GiveWitness
 public import A2.Layout
