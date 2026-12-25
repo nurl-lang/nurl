@@ -109528,6 +109528,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 ? != 0 ( nurl_str_len __mown ) { = fld_lent ( __not_i1 cg __mown ) } {}
             } {}
         } {}
+        // (…of a type with no copy, in an option or a result as well: lent on some
+        // runs by v's own flag, it is one of its owners' on every one, `goes`.)
+        ? && && && agg_moves_fields ( is_ident_tok fld_first_tt ) && != 0 ( nurl_str_len fld_lent ) == ( nurl_str_get fld_lent 0 ) 37 ( __nc_over_own syms fld_first_val ) { = fld_lent ( nurl_str_cat `1` `` ) } {}
         // A parameter in a literal this function keeps to itself (`: H2Frame
         // f @ H2Frame { … payload }`) is copied: its caller still owns the
         // value, and frees it after the call. In a literal handed back —
