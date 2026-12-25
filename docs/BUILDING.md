@@ -11,7 +11,8 @@ Optional stdlib features (`sqlite3`, `X11`, `asound`, `opus`, `cuda`, `nvrtc`,
 `sdl2`) pull in their own system libraries at link time only when a program
 imports them; each degrades with a clear diagnostic when absent (TLS, QUIC,
 HTTP/1–3, Postgres, deflate, and Zstandard are pure NURL with no C library
-dependency).
+dependency). On Windows `sqlite3` is the system's own `winsqlite3.dll`: it is
+always there.
 
 ## Prerequisites
 

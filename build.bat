@@ -141,6 +141,12 @@ if defined CUDA_PATH (
     echo [info] no CUDA Toolkit - cu*/nvrtc* link against stubs; packages\gpu uses its CPU backend
 )
 
+REM ── SQLite sentinel (always on) ──────────────────────────────
+REM Windows has SQLite as a system library, System32\winsqlite3.dll, with
+REM the functions under their own names; nurl.bat links a program that
+REM calls them against it. Nothing to install, so nothing to probe for.
+> stdlib\runtime.sqlite3 echo 1
+
 REM ── version header (mirrors build.sh) ────────────────────────
 REM Bake the toolchain version into runtime.o so `nurlc --version` /
 REM `nurlpkg --version` report the real version instead of "unknown".

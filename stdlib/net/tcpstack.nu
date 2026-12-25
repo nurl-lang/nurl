@@ -359,7 +359,7 @@ $ `stdlib/std/hash_keyed.nu`
 // After anything that may have moved a deadline of connection `idx` closer.
 @ __conn_arm * TcpStackImpl ts i idx → v {
     : *TConn c ( __tconn_ptr ts idx )
-    ? ! . c used { ^ } {}
+    ? || ! . c used . c over { ^ } {}
     : i d ( tcb_deadline . c tcb )
     ? || == d 0 && >= . c place 0 <= . c armed d { ^ } {}
     = . c armed d
@@ -439,6 +439,14 @@ $ `stdlib/std/hash_keyed.nu`
     ? || < idx 0 >= idx ( vec_len [( Box TConn )] . ts conns ) { ^ 0 } {}
     : *TConn c ( __tconn_ptr ts idx )
     ^ . c gen
+}
+
+// The listener in whose line connection `idx` waits to be accepted, or -1.
+@ tstack_conn_listener TcpStack ts__h i idx → i {
+    : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
+    ? || < idx 0 >= idx ( vec_len [( Box TConn )] . ts conns ) { ^ -1 } {}
+    : *TConn c ( __tconn_ptr ts idx )
+    ^ . c listener
 }
 
 @ tstack_conn_tcb TcpStack ts__h i idx → Tcb {
@@ -826,23 +834,29 @@ $ `stdlib/std/hash_keyed.nu`
 // ARP cache's own expiry. Returns the number of frames emitted, so a
 // caller that wants to know whether the loop did anything does not have
 // to diff the output buffer.
-@ tstack_tick TcpStack ts__h i now PktBuf out → i {
+@ tstack_tick TcpStack ts__h i now PktBuf out → i { ^ ( tstack_tick_noting ts__h now out ( vec_new [i] ) ) }
+
+// The same, and puts the number of each connection that had something to do
+// into `acted`.
+@ tstack_tick_noting TcpStack ts__h i now PktBuf out ( Vec i ) acted → i {
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
     ( stack_tick . ts net now out )
     ? > ( __timer_first ts ) now { ^ 0 } {}
     : ~ i emitted 0
     : PktBuf o ( pktbuf_new )
     // Each connection acts once a tick, whatever it is due next.
-    : ( Vec i ) acted ( vec_new [i] )
+    : i before ( vec_len [i] acted )
     ~ <= ( __timer_first ts ) now {
         : i k ( vec_at [i] . ts timers 0 )
         ( __timer_leave ts k )
         : *TConn c ( __tconn_ptr ts k )
         : i fired ( tcb_tick . c tcb now o )
         = emitted + emitted ( __flush ts k o now out )
-        ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_over ts k ) } { ( vec_push [i] acted k ) }
+        ( vec_push [i] acted k )
+        ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_over ts k ) } {}
     }
-    ~ k acted { ( __conn_arm ts k ) }
+    : ~ i j before
+    ~ < j ( vec_len [i] acted ) { ( __conn_arm ts ( vec_at [i] acted j ) ) = j + j 1 }
     ^ emitted
 }
 

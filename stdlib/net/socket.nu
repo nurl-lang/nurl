@@ -14,7 +14,9 @@
 //     "not now, come back", which is what a blocking wrapper turns
 //     into a park and a non-blocking one into EAGAIN;
 //   * readiness, so an event loop can ask what to wake without
-//     performing the operation;
+//     performing the operation, and the names of the sockets that
+//     something happened to (`sock_next_stirred`), so it need not ask
+//     all of them;
 //   * bind semantics: ephemeral ports, and a second listener on a
 //     taken port failing with ADDRINUSE rather than quietly stealing
 //     the first one's traffic.
@@ -62,6 +64,8 @@ $ `stdlib/net/tcpstack.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/box.nu`
 $ `stdlib/core/mem.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/heap.nu`
 
 // ── error codes ──────────────────────────────────────────────────
 //
@@ -154,6 +158,7 @@ $ `stdlib/core/mem.nu`
     b connected  // UDP: a default peer is set
     i opts  // UDP: setsockopt bits, recorded and answered
     b reuse_port  // UDP: bound with SO_REUSEPORT — shares its port with others that asked
+    b stirred  // it is in `stirred` of the table
 }
 
 : SockTabImpl {
@@ -163,6 +168,14 @@ $ `stdlib/core/mem.nu`
     i ephemeral  // next ephemeral port for an unbound listener
     i our_ip
     i max_fds  // the ceiling; 0 means "no ceiling"
+    i open  // the slots of `fds` in use
+    ( Heap i ) free  // the others, the lowest first
+    ( HashMap i ( Vec i ) ) ports  // by __port_key, the slots of the sockets bound there
+    ( Vec i ) conn_slot  // by the number of a connection of `ts`, the slot of its socket or -1
+    ( Vec i ) listener_slot  // the same of a listener
+    ( Vec i ) stirred  // slots whose readiness may have changed, each once
+    i stirred_at  // so many of them have been asked for
+    ( Vec i ) acted  // what one tick acted on (sock_tick)
 }
 
 // A SockTab is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -205,6 +218,14 @@ $ `stdlib/core/mem.nu`
     = . st ephemeral 32768
     = . st our_ip our_ip
     = . st max_fds ( sock_default_max_fds )
+    = . st open 0
+    = . st free ( heap_new [i] )
+    = . st ports ( map_new [i ( Vec i )] )
+    = . st conn_slot ( vec_new [i] )
+    = . st listener_slot ( vec_new [i] )
+    = . st stirred ( vec_new [i] )
+    = . st stirred_at 0
+    = . st acted ( vec_new [i] )
     ^ @ SockTab { st__box }
 }
 
@@ -259,6 +280,90 @@ $ `stdlib/core/mem.nu`
     = . s connected F
     = . s opts 0
     = . s reuse_port F
+    = . s stirred F
+}
+
+// ── who is where ─────────────────────────────────────────────────
+
+@ __port_key i kind i port → i { ^ | << kind 16 port }
+
+@ __slots_at * SockTabImpl st i kind i port → ?( Vec i ) {
+    ^ ( map_get [i ( Vec i )] . st ports ( __port_key kind port ) \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
+}
+
+// The socket in `slot` is bound: its kind and port are set.
+@ __port_enter * SockTabImpl st i slot → v {
+    : *Sock s ( __sock_at st slot )
+    ?? ( __slots_at st . s kind . s local_port ) {
+        T there → ( vec_push [i] there slot )
+        F → {
+            : ( Vec i ) there ( vec_new [i] )
+            ( vec_push [i] there slot )
+            : ?( Vec i ) _none ( map_set [i ( Vec i )] . st ports ( __port_key . s kind . s local_port ) there \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
+        }
+    }
+}
+
+@ __port_leave * SockTabImpl st i slot → v {
+    : *Sock s ( __sock_at st slot )
+    ?? ( __slots_at st . s kind . s local_port ) {
+        T there → {
+            : ~ i k 0
+            ~ && < k ( vec_len [i] there ) != ( vec_at [i] there k ) slot { = k + k 1 }
+            : ?i _it ( vec_remove [i] there k )
+            ? == ( vec_len [i] there ) 0 {
+                : ?( Vec i ) _gone ( map_remove [i ( Vec i )] . st ports ( __port_key . s kind . s local_port ) \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
+            } {}
+        }
+        F → {}
+    }
+}
+
+@ __slot_note ( Vec i ) by i idx i slot → v {
+    ~ <= ( vec_len [i] by ) idx { ( vec_push [i] by -1 ) }
+    ( vec_put [i] by idx slot )
+}
+
+// The socket in `slot` goes: nothing leads to it any more.
+@ __sock_leave * SockTabImpl st i slot → v {
+    : *Sock s ( __sock_at st slot )
+    ? || == . s kind ( sock_kind_listener ) == . s kind ( sock_kind_udp ) { ( __port_leave st slot ) } {}
+    ? == . s kind ( sock_kind_listener ) { ( __slot_note . st listener_slot . s idx -1 ) } {}
+    // (its connection may be another's by now, under a new generation)
+    ? && == . s kind ( sock_kind_conn ) == ( __slot_of . st conn_slot . s idx ) slot { ( __slot_note . st conn_slot . s idx -1 ) } {}
+    = . s used F
+    = . s kind ( sock_kind_free )
+    = . st open - . st open 1
+    ( heap_push [i] . st free slot \ i a i b → i { ^ - a b } )
+}
+
+@ __slot_of ( Vec i ) by i idx → i { ^ ?? ( vec_get [i] by idx ) { T slot → slot F _ → -1 } }
+
+// Something happened to the socket in `slot` (or to none, -1) that may have
+// made it ready.
+@ __stir * SockTabImpl st i slot → v {
+    ? < slot 0 { ^ } {}
+    : *Sock s ( __sock_at st slot )
+    ? . s stirred { ^ } {}
+    = . s stirred T
+    ( vec_push [i] . st stirred slot )
+}
+
+// The next fd whose readiness may have changed since it was last named here, or
+// -1. Whoever waits for sockets need ask no others: every frame, timer,
+// shutdown and close that can end a wait names its socket.
+@ sock_next_stirred SockTab st__h → i {
+    : *SockTabImpl st ( __SockTab_ptr st__h )
+    ? >= . st stirred_at ( vec_len [i] . st stirred ) {
+        ( vec_clear [i] . st stirred )
+        = . st stirred_at 0
+        ^ -1
+    } {}
+    : i slot ( vec_at [i] . st stirred . st stirred_at )
+    = . st stirred_at + . st stirred_at 1
+    : *Sock s ( __sock_at st slot )
+    = . s stirred F
+    ^ + slot ( __fd_base )
 }
 
 // The ceiling, and a way to raise or remove it (0 = no ceiling). A
@@ -283,20 +388,22 @@ $ `stdlib/core/mem.nu`
 
 @ __sock_can_open * SockTabImpl st → b {
     ? <= . st max_fds 0 { ^ T } {}
-    ^ < ( __sock_open_count st ) . st max_fds
+    ^ < . st open . st max_fds
 }
 
 @ __alloc_fd_unbounded * SockTabImpl st → i {
-    : i n ( vec_len [( Box Sock )] . st fds )
-    : ~ i k 0
-    ~ < k n {
-        : *Sock s ( __sock_at st k )
-        ? && != # i s 0 ! . s used {
+    = . st open + . st open 1
+    ?? ( heap_pop [i] . st free \ i a i b → i { ^ - a b } ) {
+        T slot → {
+            : *Sock s ( __sock_at st slot )
+            : b stirred . s stirred
             ( __sock_reset s )
-            ^ + k ( __fd_base )
-        } {}
-        = k + k 1
+            = . s stirred stirred
+            ^ + slot ( __fd_base )
+        }
+        F _ → {}
     }
+    : i n ( vec_len [( Box Sock )] . st fds )
     : ( Box Sock ) sb ( box_zero [Sock] )
     ( __sock_reset # *Sock ( box_ptr [Sock] sb ) )
     ( vec_push [( Box Sock )] . st fds sb )
@@ -482,7 +589,18 @@ $ `stdlib/core/mem.nu`
     ? && == . r result ( trx_other ) == . r kind ( rx_udp ) {
         ( __udp_deliver st frame r )
     } {}
+    ( __conn_stir st . r conn )
     ^ . r result
+}
+
+// Connection `idx` of the stack (-1: none) got a segment or a timer: its
+// socket's readiness may have changed, and that of the listener whose line it
+// waits in.
+@ __conn_stir * SockTabImpl st i idx → v {
+    ? < idx 0 { ^ } {}
+    ( __stir st ( __slot_of . st conn_slot idx ) )
+    : i listener ( tstack_conn_listener . st ts idx )
+    ? >= listener 0 { ( __stir st ( __slot_of . st listener_slot listener ) ) } {}
 }
 
 // A received datagram belongs to the socket bound to its destination
@@ -503,24 +621,26 @@ $ `stdlib/core/mem.nu`
 // rest over the unconnected members. A stopped socket (udp_close'd,
 // its handle not yet dropped) takes nothing: its reads answer closed.
 @ __udp_deliver * SockTabImpl st ( Vec u ) frame TRx r → v {
-    : i n ( vec_len [( Box Sock )] . st fds )
+    : ( Vec i ) there ?? ( __slots_at st ( sock_kind_udp ) . r dst_port ) { T v → v F → ( vec_new [i] ) }
+    : i n ( vec_len [i] there )
     : ~ i m 0
     : ~ i first -1
     : ~ i k 0
     ~ < k n {
-        : *Sock s ( __sock_at st k )
+        : i slot ( vec_at [i] there k )
+        : *Sock s ( __sock_at st slot )
         ? ( __udp_matches s r ) {
             // a socket that did not ask for SO_REUSEPORT has the port
             // alone; connected, it hears only its peer (AGORA-1240)
             ? ! . s reuse_port {
                 ? || ! . s connected && == . s peer_ip . r src_ip == . s peer_port . r src_port {
-                    ( __udp_push s frame r )
+                    ( __udp_push st slot frame r )
                 } {}
                 ^
             } {}
             ? . s connected {
                 ? && == . s peer_ip . r src_ip == . s peer_port . r src_port {
-                    ( __udp_push s frame r )
+                    ( __udp_push st slot frame r )
                     ^
                 } {}
             } {
@@ -532,17 +652,18 @@ $ `stdlib/core/mem.nu`
     }
     ? == m 0 { ^ } {}
     ? == m 1 {
-        ( __udp_push ( __sock_at st first ) frame r )
+        ( __udp_push st ( vec_at [i] there first ) frame r )
         ^
     } {}
     : i h + * . r src_ip 2654435761 * . r src_port 40503
     : ~ i pick % & ^^ h >> h 16 2147483647 m
     = k first
     ~ < k n {
-        : *Sock s ( __sock_at st k )
+        : i slot ( vec_at [i] there k )
+        : *Sock s ( __sock_at st slot )
         ? && ( __udp_matches s r ) ! . s connected {
             ? == pick 0 {
-                ( __udp_push s frame r )
+                ( __udp_push st slot frame r )
                 ^
             } {}
             = pick - pick 1
@@ -558,9 +679,28 @@ $ `stdlib/core/mem.nu`
     || == . s local_ip 0 == . s local_ip . r dst_ip
 }
 
-@ __udp_push * Sock s ( Vec u ) frame TRx r → v {
+// What may wait in a UDP socket for its reader, a datagram counted with 256
+// bytes more than it has: Linux's default. The next one is lost.
+@ sock_udp_recv_buf_max → i { ^ 212992 }
+
+@ __udp_push * SockTabImpl st i slot ( Vec u ) frame TRx r → v {
+    : *Sock s ( __sock_at st slot )
+    ( __stir st slot )
     : *UdpBox b ( __udp_mailbox_ptr . s udp )
     ? == # i b 0 { ^ } {}
+    : i waiting - ( pktbuf_count . b q ) . b head
+    : i bytes - ( pktbuf_total . b q ) ( pktbuf_start . b q . b head )
+    ? > + + bytes . r payload_len * + waiting 1 256 ( sock_udp_recv_buf_max ) { ^ } {}
+    // Those read already go once they are at least as much as those that wait.
+    ? && > . b head waiting >= - ( pktbuf_total . b q ) bytes bytes {
+        ( pktbuf_drop_front . b q . b head )
+        : i gone * 2 . b head
+        : i have ( vec_len [i] . b src )
+        : ~ i k gone
+        ~ < k have { ( vec_put [i] . b src - k gone ( vec_at [i] . b src k ) ) = k + k 1 }
+        ( vec_truncate [i] . b src - have gone )
+        = . b head 0
+    } {}
     ( vec_extend_range [u] ( pktbuf_bytes . b q ) frame . r payload_off . r payload_len )
     // …_empty, not _mark: a zero-length datagram is a
     // datagram, and it has to arrive as one.
@@ -571,7 +711,11 @@ $ `stdlib/core/mem.nu`
 
 @ sock_tick SockTab st__h i now → i {
     : *SockTabImpl st ( __SockTab_ptr st__h )
-    ^ ( tstack_tick . st ts now . st out )
+    ( vec_clear [i] . st acted )
+    : i emitted ( tstack_tick_noting . st ts now . st out . st acted )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . st acted ) { ( __conn_stir st ( vec_at [i] . st acted k ) ) = k + k 1 }
+    ^ emitted
 }
 
 @ sock_next_timeout SockTab st__h i now → i {
@@ -643,18 +787,7 @@ $ `stdlib/core/mem.nu`
 // Is `port` already bound — in THIS protocol's port space? TCP and UDP
 // have separate ones, and a check that pooled them would refuse a DNS
 // client on 53 because something was listening on TCP 53.
-@ __port_taken_kind * SockTabImpl st i kind i port → b {
-    : i n ( vec_len [( Box Sock )] . st fds )
-    : ~ i k 0
-    ~ < k n {
-        : *Sock s ( __sock_at st k )
-        ? && != # i s 0 && . s used && == . s kind kind == . s local_port port {
-            ^ T
-        } {}
-        = k + k 1
-    }
-    ^ F
-}
+@ __port_taken_kind * SockTabImpl st i kind i port → b { ^ ?? ( __slots_at st kind port ) { T _ → T F → F } }
 
 @ __next_free_port * SockTabImpl st → i {
     : ~ i tries 0
@@ -700,6 +833,8 @@ $ `stdlib/core/mem.nu`
     = . s idx lidx
     = . s local_ip ip
     = . s local_port p
+    ( __port_enter st - fd ( __fd_base ) )
+    ( __slot_note . st listener_slot lidx - fd ( __fd_base ) )
     ^ fd
 }
 
@@ -748,6 +883,7 @@ $ `stdlib/core/mem.nu`
     = . s local_port . l local_port
     = . s peer_ip ( tstack_conn_peer_ip . st ts cidx )
     = . s peer_port ( tstack_conn_peer_port . st ts cidx )
+    ( __slot_note . st conn_slot cidx - fd ( __fd_base ) )
     = . l err 0
     ^ fd
 }
@@ -760,6 +896,7 @@ $ `stdlib/core/mem.nu`
     : *Sock s ( __sock st fd )
     ? == # i s 0 { ^ } {}
     = . s shut T
+    ( __stir st - fd ( __fd_base ) )
 }
 
 // Say that no more bytes follow — the peer reads the end of the stream once
@@ -770,7 +907,10 @@ $ `stdlib/core/mem.nu`
     : *Sock s ( __sock st fd )
     ? == # i s 0 { ^ F } {}
     ? | . s shut ! ( __live st s ) { ^ F } {}
-    ^ ( tstack_finish . st ts . s idx now . st out )
+    ? ! ( tstack_finish . st ts . s idx now . st out ) { ^ F } {}
+    // (Writing has ended: a writer in line has to find that out.)
+    ( __stir st - fd ( __fd_base ) )
+    ^ T
 }
 
 @ sock_is_shutdown SockTab st__h i fd → b {
@@ -812,22 +952,18 @@ $ `stdlib/core/mem.nu`
     = . s local_port p
     = . s udp @ UdpMailbox { box }
     = . s reuse_port reuse_port
+    ( __port_enter st - fd ( __fd_base ) )
     ^ fd
 }
 
 // Does a UDP socket on `port` keep a new one off it? Any does, unless
 // the newcomer and every holder asked for SO_REUSEPORT.
 @ __udp_port_refuses * SockTabImpl st i port b reuse_port → b {
-    : i n ( vec_len [( Box Sock )] . st fds )
-    : ~ i k 0
-    ~ < k n {
-        : *Sock s ( __sock_at st k )
-        ? && != # i s 0 && . s used && == . s kind ( sock_kind_udp ) == . s local_port port {
-            ? || ! reuse_port ! . s reuse_port { ^ T } {}
-        } {}
-        = k + k 1
+    // (of one port, all asked or it is held by one)
+    ^ ?? ( __slots_at st ( sock_kind_udp ) port ) {
+        T there → || ! reuse_port ! . ( __sock_at st ( vec_at [i] there 0 ) ) reuse_port
+        F → F
     }
-    ^ F
 }
 
 @ __udp_box * SockTabImpl st i fd → *UdpBox {
@@ -1003,6 +1139,7 @@ $ `stdlib/core/mem.nu`
     = . s local_port ( tstack_conn_local_port . st ts cidx )
     = . s peer_ip ip
     = . s peer_port port
+    ( __slot_note . st conn_slot cidx - fd ( __fd_base ) )
     ^ fd
 }
 
@@ -1201,6 +1338,7 @@ $ `stdlib/core/mem.nu`
     // waiters wake, `sock_accept` refuses, and the last reference
     // releases the connection.
     = . s shut T
+    ( __stir st - fd ( __fd_base ) )
     = . s refs - . s refs 1
     ? > . s refs 0 { ^ } {}
     ? == . s kind ( sock_kind_udp ) {
@@ -1214,8 +1352,7 @@ $ `stdlib/core/mem.nu`
             ? ( __live st s ) { ( tstack_close . st ts . s idx now . st out ) } {}
         } {}
     }
-    = . s used F
-    = . s kind ( sock_kind_free )
+    ( __sock_leave st - fd ( __fd_base ) )
 }
 
 // Tear the connection down with a RST rather than a FIN — what a
@@ -1231,22 +1368,13 @@ $ `stdlib/core/mem.nu`
         ( tstack_abort . st ts . s idx now . st out )
     } {}
     = . s refs 0
-    = . s used F
-    = . s kind ( sock_kind_free )
+    ( __stir st - fd ( __fd_base ) )
+    ( __sock_leave st - fd ( __fd_base ) )
 }
 
 // ── statistics ───────────────────────────────────────────────────
 
-@ sock_open_count SockTab st__h → i { ^ ( __sock_open_count ( __SockTab_ptr st__h ) ) }
-
-@ __sock_open_count * SockTabImpl st → i {
-    : i n ( vec_len [( Box Sock )] . st fds )
-    : ~ i live 0
-    : ~ i k 0
-    ~ < k n {
-        : *Sock s ( __sock_at st k )
-        ? && != # i s 0 . s used { = live + live 1 } {}
-        = k + k 1
-    }
-    ^ live
+@ sock_open_count SockTab st__h → i {
+    : *SockTabImpl st ( __SockTab_ptr st__h )
+    ^ . st open
 }

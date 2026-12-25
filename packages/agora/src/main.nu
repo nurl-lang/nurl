@@ -72,7 +72,7 @@ $ `service.nu`
 @ __agm_webroot CliCtx x → String {
     : String v ( ctx_str x `webroot` )
     ? > ( string_len v ) 0 { ^ v } {}
-    ?? ( fs_readlink `/proc/self/exe` ) {
+    ?? ( env_exe_path ) {
         T ep → {
             : String bindir ( path_dirname ( string_data ep ) )
             : String share ( path_join ( string_data bindir ) `../share/agora/static` )

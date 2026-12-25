@@ -22,6 +22,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/fs/fserr.nu`
 $ `stdlib/fs/ext4core.nu`
 $ `stdlib/fs/ext4alloc.nu`
@@ -189,6 +190,10 @@ $ `stdlib/fs/ext4alloc.nu`
     ^ count
 }
 
+// What the volume's char signedness adds to a hash version: s_flags bit 1
+// (0x2) says that it hashes unsigned.
+@ __e4_hash_unsigned * Ext4Vol v → i { ^ ? != 0 & ( _e4_sb32 v 352 ) 2 3 0 }
+
 // The root's facts: hash version (with the unsigned adjustment) and
 // depth; -1 in `hv` when the root is not one this code can follow.
 @ __e4_dx_root * Ext4Vol v i slot ( Vec i ) out → b {
@@ -204,9 +209,7 @@ $ `stdlib/fs/ext4alloc.nu`
     : i maxlv ? != 0 & . v finc ( e4_inc_largedir ) 2 1
     ? > levels maxlv { ^ F } {}
     ? > hv 2 { ^ F } {}
-    // s_flags bit 1 (0x2): this volume hashes unsigned.
-    : i unsig ? != 0 & ( _e4_sb32 v 352 ) 2 3 0
-    ( vec_push [i] out + hv unsig )
+    ( vec_push [i] out + hv ( __e4_hash_unsigned v ) )
     ( vec_push [i] out levels )
     ^ T
 }
@@ -494,6 +497,13 @@ $ `stdlib/fs/ext4alloc.nu`
         ? != r 0 { ^ ? < r 0 r 0 } {}
         = lb + lb 1
     }
+    // (Only under a journal. The names move to other blocks, and a power loss
+    // half way would leave a volume that cannot replay the rest without them.)
+    ? && && == nb 1 . v jrnl != 0 & . v fcompat ( e4_compat_dir_index ) {
+        : i made ( __e4_dx_make v d iseed )
+        ? < made 0 { ^ made } {}
+        ? > made 0 { ^ ( __e4_dx_add v d name noff len ino ft iseed ) } {}
+    } {}
     : i nl ( _e4_dir_grow v d iseed )
     ? < nl 0 { ^ nl } {}
     : i r2 ( __e4_leaf_insert v d nl name noff len ino ft iseed )
@@ -707,17 +717,11 @@ $ `stdlib/fs/ext4alloc.nu`
     ^ first_hash
 }
 
-// Split a full leaf: records sorted by hash, the upper half to a new
-// block, and its (hash, block) entry into the index node above.
-@ __e4_dx_split_leaf * Ext4Vol v Ext4Ino d i leaf i parent b proot i ppos i hv i iseed → i {
-    // Gather the leaf's live records.
-    : ( Vec i ) hs ( vec_new [i] )  // (hash, ino, ft, name offset, name len) per record
-    : ( Vec u ) names ( vec_new [u] )
-    : i slot ( e4_dir_block v d leaf )
-    ? < slot 0 { ^ slot } {}
-    : i limit ( e4_dir_limit v slot iseed T . d ino )
-    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
-    : ~ i off 0
+// Append the live records of the leaf in `slot`, from `from` to `limit`, to
+// `hs` — hash, inode, file type, name offset, name length for each — and
+// their names to `names`.
+@ __e4_leaf_gather * Ext4Vol v i slot i from i limit i hv ( Vec i ) hs ( Vec u ) names → i {
+    : ~ i off from
     ~ < off limit {
         : i rl ( e4_dent_check v slot off limit )
         ? < rl 0 { ^ ( fs_ecorrupt ) } {}
@@ -736,6 +740,20 @@ $ `stdlib/fs/ext4alloc.nu`
         } {}
         = off + off rl
     }
+    ^ 0
+}
+
+// Split a full leaf: records sorted by hash, the upper half to a new
+// block, and its (hash, block) entry into the index node above.
+@ __e4_dx_split_leaf * Ext4Vol v Ext4Ino d i leaf i parent b proot i ppos i hv i iseed → i {
+    : ( Vec i ) hs ( vec_new [i] )
+    : ( Vec u ) names ( vec_new [u] )
+    : i slot ( e4_dir_block v d leaf )
+    ? < slot 0 { ^ slot } {}
+    : i limit ( e4_dir_limit v slot iseed T . d ino )
+    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
+    : i got ( __e4_leaf_gather v slot 0 limit hv hs names )
+    ? < got 0 { ^ got } {}
     : i cnt / ( vec_len [i] hs ) 5
     ? < cnt 2 { ^ ( fs_ecorrupt ) } {}
     // Sort record indices by hash (insertion sort: a block holds at most
@@ -790,6 +808,51 @@ $ `stdlib/fs/ext4alloc.nu`
     }
     ( _e4_leaf_seal v slot iseed )
     ^ 0
+}
+
+// Give a directory of one full block an index, as Linux does when such a
+// directory needs its second block: the names behind `.` and `..` move to
+// block 1, and block 0 becomes the root with that one leaf. Without an
+// index each name added is looked for, and room for it, in every block. 1 =
+// done, 0 = this directory stays as it is (a hash this code does not know,
+// or a first block that is not laid out as every directory's is).
+@ __e4_dx_make * Ext4Vol v Ext4Ino d i iseed → i {
+    ? > . v hashv 2 { ^ 0 } {}
+    : i slot ( e4_dir_block v d 0 )
+    ? < slot 0 { ^ slot } {}
+    : i limit ( e4_dir_limit v slot iseed F . d ino )
+    ? < limit 0 { ^ ( fs_ecorrupt ) } {}
+    : i dot ( e4_dent_check v slot 0 limit )
+    ? || != dot 12 ! ( __e4_dent_is v slot 0 ( bytes_from_str `.` ) 0 1 ) { ^ 0 } {}
+    : i dotdot ( e4_dent_check v slot 12 limit )
+    ? || < dotdot 12 ! ( __e4_dent_is v slot 12 ( bytes_from_str `..` ) 0 2 ) { ^ 0 } {}
+    : ( Vec i ) hs ( vec_new [i] )
+    : ( Vec u ) names ( vec_new [u] )
+    : i got ( __e4_leaf_gather v slot + 12 dotdot limit + . v hashv ( __e4_hash_unsigned v ) hs names )
+    ? < got 0 { ^ got } {}
+    : i cnt / ( vec_len [i] hs ) 5
+    ? == cnt 0 { ^ 0 } {}
+    : i leaf ( _e4_dir_grow v d iseed )
+    ? < leaf 0 { ^ leaf } {}
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ~ < k cnt { ( vec_push [i] ord k ) = k + k 1 }
+    : i filled ( __e4_leaf_fill v d leaf hs names ord 0 cnt iseed )
+    ? < filled 0 { ^ filled } {}
+    // The root: `..` runs to the end of the block, and inside it lie the
+    // hash version, the info's length (8), the depth (0), and the entries.
+    : i root ( e4_dir_block v d 0 )
+    ? < root 0 { ^ root } {}
+    ( e4_cput16 v root 16 - . v bs 12 )
+    ( _e4_zero . v cbuf + ( e4_slot_off v root ) 24 - . v bs 24 )
+    ( e4_cput8 v root 28 . v hashv )
+    ( e4_cput8 v root 29 8 )
+    ( e4_cput16 v root 32 ( __e4_dx_limit v 32 ) )
+    ( e4_cput16 v root 34 1 )
+    ( e4_cput32 v root 36 leaf )
+    ( __e4_dx_seal v root T iseed )
+    ( e4_iput32 d 32 | ( e4_iflags d ) ( e4_fl_index ) )
+    ^ 1
 }
 
 @ __e4_dx_add * Ext4Vol v Ext4Ino d ( Vec u ) name i noff i len i ino i ft i iseed → i {

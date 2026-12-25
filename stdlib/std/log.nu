@@ -68,6 +68,10 @@
 // checked first, and the message is built (fmt1..fmt3, reading the
 // arguments in place) only when it will be emitted.
 //
+// A program that exports its logs (packages/otel) sends each line it writes to
+// its backend as well; stdlib/std/log_record.nu is for records with more in
+// them than a line has.
+//
 // Example:
 //   ( log_set_level ( log_level_warn ) )
 //   ( log_info  `app started` )                 // suppressed (1 < 2)
@@ -119,6 +123,28 @@ $ `stdlib/std/fmt.nu`
 
 @ log_get_json → b {
     ^ __g_log_json
+}
+
+// ── Another reader ──────────────────────────────────────────────────
+//
+// What is written to standard error is told to one more: the exporter of a
+// program that has one (stdlib/std/log_record.nu). An address, 0 for none. The
+// one installed is never freed, for a thread may be calling it.
+
+: LogAlso { ( @ v i s ( Vec s ) ( Vec s ) ) line }
+
+: ~ i __g_log_also 0
+
+@ _log_also ( @ v i s ( Vec s ) ( Vec s ) ) line → v {
+    : *LogAlso a # *LogAlso ( nurl_zalloc Z LogAlso )
+    = . a line line
+    = __g_log_also # i a
+}
+
+@ __log_tell i level s msg ( Vec s ) keys ( Vec s ) vals → v {
+    : *LogAlso a # *LogAlso __g_log_also
+    : ( @ v i s ( Vec s ) ( Vec s ) ) log_also_line . a line
+    ( log_also_line level msg keys vals )
 }
 
 // ── Internal emit ───────────────────────────────────────────────────
@@ -229,6 +255,7 @@ $ `stdlib/std/fmt.nu`
             }
             ( nurl_eprint `\n` )
         }
+        ? != 0 __g_log_also { ( __log_tell level msg keys vals ) } {}
     }
 }
 
