@@ -50,7 +50,7 @@ has   "$WORK/a.ll" 'call i64 @__nurl_fn.total(ptr byval(%Big)'     "its call pas
 has   "$WORK/a.ll" 'define i64 @kept_total(%Big '                  "a --keep function keeps the aggregate"
 has   "$WORK/a.ll" 'call i64 @kept_total(%Big '                    "and so does its call"
 has   "$WORK/a.ll" '@__nurl_clone_Big.bv(ptr byval(%Big)'          "the clone helper is rewritten as NAME.bv"
-has   "$WORK/a.ll" 'define i64 @__closure_1(i8* %__env, %Big %.x)'  "a closure body (its address taken) keeps the aggregate"
+has   "$WORK/a.ll" 'define i64 @__closure_1(i8* %__env, %Big %x)'  "a closure body (its address taken) keeps the aggregate"
 hasre "$WORK/a.ll" 'call i64 %r[0-9]+\(i8\* %r[0-9]+, %Big %r[0-9]+\)' "and so does the call through the closure"
 hasnt "$WORK/a.ll" '@__nurl_clone_Big('                            "the plain clone helper's name is gone"
 

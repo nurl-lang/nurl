@@ -147,9 +147,9 @@ fn "$WORK/notes.ll" sum_cells > "$WORK/scn.ll"
 eq "--slot-names: sum_cells has only its own three notes" "$(cnt "$WORK/scn.ll" '; nurl\.slot ')" 3
 eq "--slot-names: the leaf cell is inlined there too" "$(cnt "$WORK/scn.ll" '@__nurl_fn\.cell\(')" 0
 fn "$WORK/a.ll" sum_named > "$WORK/sn.ll"
-eq "sum_named: a leaf whose parameter is spelled like a type is inlined" "$(cnt "$WORK/sn.ll" '@__nurl_fn\.cell_named\(')" 0
+eq "sum_named: a leaf parameter spelled like a type keeps the leaf a call" "$([ "$(cnt "$WORK/sn.ll" '@__nurl_fn\.cell_named\(')" -gt 0 ] && echo called)" called
 fn "$WORK/a.ll" sum_mixed > "$WORK/sm.ll"
-eq "sum_mixed: the call that cannot be inlined stays" "$([ "$(cnt "$WORK/sm.ll" '@__nurl_fn\.halved(\.ctl)?\(')" -gt 0 ] && echo called)" called
+eq "sum_mixed: the call that cannot be inlined stays" "$([ "$(cnt "$WORK/sm.ll" '@__nurl_fn\.cell_named\(')" -gt 0 ] && echo called)" called
 eq "sum_mixed: the search goes on past it: cell is inlined" "$(cnt "$WORK/sm.ll" '@__nurl_fn\.cell\(')" 0
 fn "$WORK/a.ll" sum_doubled > "$WORK/sd.ll"
 eq "sum_doubled: doubled calls twice, a function of the program's — no leaf, still called" "$(cnt "$WORK/sd.ll" '@__nurl_fn\.doubled(\.ctl)?\(')" 1
@@ -197,7 +197,7 @@ elif build "$WORK/a.ll" "$WORK/prog"; then
     rc=$?
     out="$(tr '\n' ' ' < "$WORK/out.txt")"
     if [ "$rc" -ne 0 ]; then bad "the program exits 0" "exit $rc: $out"
-    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 30780 30 552 552 684 300 "; fi
+    else eq "the program exits 0 and prints what it should" "$out" "1000 45 3 -1 190 20 21 480 4 -1 1017 36 8 -1 6 360 0 105 27 19 630 8 2 43 19 30780 30 552 552 828 300 "; fi
 else
     bad "the program builds" "$(tail -3 "$WORK/build.log")"
 fi

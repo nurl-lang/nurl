@@ -22,7 +22,6 @@
 ### Changed
 
 - **A large program's verdict and `Cert.elab` are several theorems, each about a range of its functions** (AGORA-1632). The kernel keeps what it has reduced until a theorem is done, so one theorem took the memory of all of them. The statements of the claims are the same, and so is every byte of a small program's bundle. dnsd's answering engine: 203 s and 10.3 GB before, 158 s and 4.6 GB now. Its server did not fit in a machine of 16 GB, and takes 228 s and 4.9 GB.
-- **`tv` reads a parameter as nurlc writes it now, `%.x`** (AGORA-1552): `%.x.ctl` is the block of the parameter `x`, `%.ctl` a parameter the program named `ctl`.
 - **`verify` replays an object built with `-mno-incremental-linker-compatible`** (AGORA-1388), which `nurl --certify` passes on Windows: without it clang writes the time of day into the object, and no second compile gives the same bytes.
 - **A library handle two threads may use at once is a lock share in the term** (AGORA-1639): `.lk .int` for a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener` (nurlc's `t` on the `ty` line), where it was a cell, `.cell .int`, which A3 calls not `Sync`. 114 terms of the corpus differ in that type alone, and no verdict changed.
 

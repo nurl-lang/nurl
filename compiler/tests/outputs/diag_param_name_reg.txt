@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_param_name_reg.nu:7:7: error: a parameter cannot be named 'r0': 'r' and a number are the names of the compiler's own values. Name it for what it holds, or 'r_0'.
+@ f i r0 → i { ^ + r0 1 }
+      ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

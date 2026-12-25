@@ -88,7 +88,7 @@ done
 
 # The dispatcher must be reachable under the UNDECORATED name, or every
 # caller in the program silently kept calling something else.
-if grep -qE "^define i64 @__nurl_fn\.__sum[a-z0-9_]*\(i8\* %\.p, i64 %\.n\) \{" "$WORK/on.ll"; then
+if grep -qE "^define i64 @__nurl_fn\.__sum[a-z0-9_]*\(i8\* %p, i64 %n\) \{" "$WORK/on.ll"; then
     ok "dispatcher owns the undecorated symbol" "__sum"
 else
     bad "dispatcher owns the undecorated symbol" "no plain @__sum define"

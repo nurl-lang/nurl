@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_try_error_of_another_type.nu:16:11: error: the try operator hands the error on as it is: this one is 'i', and the function returns '!i Fault', whose error is 'Fault'. Turn it into the function's error: '?? r { T v → … F e → { ^ @ !i Fault { F <Fault> } } }'. 'Fault' is written '@ Fault { Bad <i> }' or '@ Fault { Lost }'.
+    : i x \ r
+          ^
+compiler/tests/diag_try_error_of_another_type.nu:21:11: error: the try operator hands the error on as it is: this one is 'i', and the function returns '!i s', whose error is 's'. Turn it into the function's error: '?? . b r { T v → … F e → { ^ @ !i s { F <s> } } }'. 's' is written `text`.
+    : i x \ . b r
+          ^
+compiler/tests/diag_try_error_of_another_type.nu:27:11: error: the try operator hands the error on as it is: this one is 'i', and the function returns '!i String', whose error is 'String'. Turn it into the function's error: '?? ( g k ) { T v → … F e → { ^ @ !i String { F <String> } } }'. 'String' is made by '( string_from `text` )'.
+    : i x \ ( g k )
+          ^
+compiler/tests/diag_try_error_of_another_type.nu:32:11: error: the try operator hands the error on as it is: this one is 'i', and the function returns '!i b', whose error is 'b'. Turn it into the function's error: '?? ( failed [i] k ) { T v → … F e → { ^ @ !i b { F <b> } } }'.
+    : i x \ ( failed [i] k )
+          ^
+compiler/tests/diag_try_error_of_another_type.nu:37:26: error: the try operator hands the error on as it is: this one is 'i', and the function returns '!i Fault', whose error is 'Fault'. Turn it into the function's error: '?? ( number k ) { T v → … F e → { ^ @ !i Fault { F <Fault> } } }'. 'Fault' is written '@ Fault { Bad <i> }' or '@ Fault { Lost }'.
+    ^ @ !i Fault { T + 1 \ ( number k ) }
+                         ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

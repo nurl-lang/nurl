@@ -1,5 +1,0 @@
-COMPILE FAIL
-ERRORS
-compiler/tests/diag_function_named_like_a_release.nu:4:3: error: 'drop__Pair' is the name nurlc writes the release of a type under, 'drop__' and the type. Rename the function: 'drop_Pair'.
-@ drop__Pair i a → i { ^ a }
-  ^

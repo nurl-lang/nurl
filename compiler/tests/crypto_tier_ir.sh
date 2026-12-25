@@ -387,7 +387,7 @@ if printf '%s\n' "$bbody" | grep -q 'call void @nurl__aes_gate()'; then
 else
     bad "encrypt.base: gated" "no gate"
 fi
-dhdr=$(grep -E "^define .*@__nurl_fn\.encrypt[a-z0-9_]*\(i8\* %\.rk, <4 x i32> %\.pt\) \{" "$WORK/on.ll" | head -1)
+dhdr=$(grep -E "^define .*@__nurl_fn\.encrypt[a-z0-9_]*\(i8\* %rk, <4 x i32> %pt\) \{" "$WORK/on.ll" | head -1)
 dbody=$(awk -v h="$dhdr" '$0==h{p=1;next} p&&/^}/{exit} p' "$WORK/on.ll")
 if printf '%s\n' "$dbody" | grep -q 'call i32 @nurl_cpu_x86_aes()' &&
         printf '%s\n' "$dbody" | grep -q 'call i32 @nurl_cpu_x86_v3()'; then
@@ -716,7 +716,7 @@ NEOF
 if "$NURLC" "$WORK/mix.nu" > "$WORK/mix.ll" 2> "$WORK/mix.err"; then
     mb=$(grep -E '^define .*@__nurl_fn\.mix[a-z0-9_]*\.base\(' "$WORK/mix.ll" | head -1)
     mw=$(grep -E '^define .*@__nurl_fn\.mix[a-z0-9_]*\.x86v3\(' "$WORK/mix.ll" | head -1)
-    md=$(grep -E '^define .*@__nurl_fn\.mix[a-z0-9_]*\(i8\* %\.p\) \{' "$WORK/mix.ll" | head -1)
+    md=$(grep -E '^define .*@__nurl_fn\.mix[a-z0-9_]*\(i8\* %p\) \{' "$WORK/mix.ll" | head -1)
     case "$mb" in *'"target-features"="+aes,+pclmul,+cx16,+popcnt,+sse3,+sse4.1,+sse4.2,+ssse3,+sha"'*)
             ok "AES + SHA simd body: .base has both" "+aes,+pclmul … +sha" ;;
         *) bad "AES + SHA simd body: .base has both" "header: ${mb:0:160}" ;; esac

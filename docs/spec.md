@@ -86,12 +86,10 @@ parameter, a field) or after `@`; `: i 5` reads `i` as the type.
 | `TT_BREAK` | `break` | leave the innermost loop (§5.4.1) |
 | `TT_CONTINUE` | `continue` | next iteration of the innermost loop (§5.4.1) |
 
-A parameter may not be named `inout` (§7.2). A function whose name is that
-of a method nurlc writes (`say__B`, for `% Say B`), of an instance the
-program makes (`same__i64`, for `( same [i] … )`) or begins with `drop__` is
-an error, and one named after a function of the runtime or after a C function
-a `&` line declares takes its place for the whole program, the standard
-library included, so its signature has to be that function's.
+A parameter may not be named `entry` (it collides with the `entry:`
+basic-block label of the generated code) or `inout` (§7.2), or `r`
+followed only by digits (`r0`, `r12`: the names of the compiler's
+temporaries).
 
 #### 2.4.2 Contextual keywords
 

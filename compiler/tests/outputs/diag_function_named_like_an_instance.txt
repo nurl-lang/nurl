@@ -1,7 +1,0 @@
-COMPILE FAIL
-ERRORS
-compiler/tests/diag_function_named_like_an_instance.nu:7:20: error: 'same__i64' is the name nurlc writes the instance of 'same' this call makes under, and the function 'same__i64' at compiler/tests/diag_function_named_like_an_instance.nu:5 would be called for it. Rename the function: 'same_i64'.
-@ main → i { ^ + ( same [i] 1 ) ( same__i64 1 ) }
-                 ^
-error: aborting due to 1 previous error
-note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

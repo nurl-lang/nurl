@@ -118,7 +118,7 @@ $ `fuzz_core.nu`
     ? != out 0 { ( land_branch g out op a ( src g ) ) } {}
 }
 
-@ load_or_store Gen g i base i off → v {
+@ access Gen g i base i off → v {
     ?? ( below g 7 ) {
         0 → { ( emit g ( encode OP_LD ( dest g ) base 0 off ) ) }
         1 → { ( emit g ( encode OP_LW ( dest g ) base 0 off ) ) }
@@ -136,9 +136,9 @@ $ `fuzz_core.nu`
     ( load_const g R_WALK + ( data_at g ) + 2048 ( below g 2048 ) )
     ( emit g ( encode OP_ADDI R_STOP R_WALK 0 * step + 1 ( below g 9 ) ) )
     : i top ( here g )
-    ( load_or_store g R_WALK - ( below g 256 ) 128 )
+    ( access g R_WALK - ( below g 256 ) 128 )
     ( some g 3 )
-    ? == ( below g 2 ) 0 { ( load_or_store g R_WALK - ( below g 256 ) 128 ) } {}
+    ? == ( below g 2 ) 0 { ( access g R_WALK - ( below g 256 ) 128 ) } {}
     ( emit g ( encode OP_ADDI R_WALK R_WALK 0 step ) )
     ( emit g ( encode OP_BNE 0 R_WALK R_STOP - top ( here g ) ) )
 }
@@ -154,7 +154,7 @@ $ `fuzz_core.nu`
     : i top ( here g )
     ( emit g ( encode OP_SLLI R_TMP2 c 0 sh ) )
     ( emit g ( encode ? == ( below g 4 ) 0 OP_SUB OP_ADD R_TMP2 R_WALK R_TMP2 0 ) )
-    ( load_or_store g R_TMP2 - ( below g 64 ) 32 )
+    ( access g R_TMP2 - ( below g 64 ) 32 )
     ( some g 3 )
     ( emit g ( encode ? == ( below g 2 ) 0 OP_ADDI OP_ADDIW c c 0 1 ) )
     ( emit g ( encode OP_ADDI R_TMP 0 0 rounds ) )
@@ -201,14 +201,14 @@ $ `fuzz_core.nu`
     ( load_const g R_WALK + ( data_at g ) + 4096 ( below g 4096 ) )
     : i top ( here g )
     ( some g 3 )
-    ( load_or_store g R_WALK - ( below g 256 ) 128 )
+    ( access g R_WALK - ( below g 256 ) 128 )
     ( some g 2 )
     ( emit g ( encode OP_ADDI R_WALK R_WALK 0 step ) )
     ( jump_to g 0 top )
 }
 
 // an access through whatever a register holds
-@ wild_address Gen g → v { ( load_or_store g ( src g ) - ( below g 4096 ) 2048 ) }
+@ wild_address Gen g → v { ( access g ( src g ) - ( below g 4096 ) 2048 ) }
 
 // Replace an instruction that has run, may run again, or is the very next
 // one.
