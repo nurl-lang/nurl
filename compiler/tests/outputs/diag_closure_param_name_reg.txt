@@ -1,7 +1,0 @@
-COMPILE FAIL
-ERRORS
-compiler/tests/diag_closure_param_name_reg.nu:4:25: error: a parameter cannot be named 'r2': 'r' and a number are the names of the compiler's own values. Name it for what it holds, or 'r_2'.
-    : ( @ i i ) inc \ i r2 → i { ^ + r2 1 }
-                        ^
-error: aborting due to 1 previous error
-note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

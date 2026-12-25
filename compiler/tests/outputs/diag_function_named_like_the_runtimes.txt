@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_function_named_like_the_runtimes.nu:4:3: error: 'free' is a function every program has and the library calls, and it returns 'v'. This one would take its place there, and returns 'i'. Rename yours: 'my_free'.
+@ free i a → i { ^ a }
+  ^
