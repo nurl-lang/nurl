@@ -37,6 +37,7 @@ Exit 1 on any. FUZZ_SUMMARY=path.json writes the counts for report.py.
 import argparse
 import collections
 import concurrent.futures as cf
+import hashlib
 import json
 import os
 import random
@@ -103,6 +104,25 @@ class Altered(Oracle):
         return line, whole
 
 
+def draw(programs, kinds, n, seed):
+    """`n` alterations. Each has a number of its own, made of the seed, the
+    program's name, the kind and a count, and the `n` lowest are taken: a
+    program that comes, goes or changes touches its own alterations and a few
+    at the edge, and leaves the others as they were. Drawn one after another
+    from one generator, a single new test gave every pull request 4 000 other
+    programs, and with them faults it had no part in."""
+    rounds = 1 + 4 * n // (len(programs) * len(kinds))
+    keys = []
+    for program in programs:
+        for kind in kinds:
+            for k in range(rounds):
+                key = f"{seed}/{program[0]}/{kind}/{k}"
+                keys.append((hashlib.sha256(key.encode()).digest(), key, kind, program))
+    keys.sort(key=lambda x: x[0])
+    for _, key, kind, (name, src, words) in keys[:n]:
+        yield kind, name, src, words, random.Random(key)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--nurlc", default=os.path.join(ROOT, "build", "nurlc"))
@@ -124,11 +144,8 @@ def main():
     programs = corpus(a.corpus)
     if not programs:
         ap.error("no program selected: nothing would be checked")
-    rng = random.Random(a.seed)
     todo = []
-    for j in range(a.n):
-        kind = kinds[j % len(kinds)]
-        name, src, words = rng.choice(programs)
+    for kind, name, src, words, rng in draw(programs, kinds, a.n, a.seed):
         text, done = alter(kind, src, words, rng)
         todo.append((f"{kind} {name}: {done}", text, []))
     work = tempfile.mkdtemp(prefix="alter-")
