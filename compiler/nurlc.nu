@@ -118179,7 +118179,6 @@ unsafe @ __try_arms i lex i syms s vt b plain i line i col → i {
     = g_try_line line
     = g_try_col col
     = g_try_rt ( nurl_str_cat ( nurl_sym_get syms `__fn_ret_ty__` ) `` )
-    = g_try_out lex = g_try_line g_stmt_line = g_try_col g_stmt_col
     = g_try_lex ( nurl_lex_new_at ? plain `{ T __tv → __tv }` ? == ( agg_field_count syms vt ) 3 `{ T __tv → __tv F __te → ^ @ ^ { F __te } }` `{ T __tv → __tv F → ^ @ ^ { F } }`
     ( nurl_lex_filename lex ) line )
     ^ g_try_lex
