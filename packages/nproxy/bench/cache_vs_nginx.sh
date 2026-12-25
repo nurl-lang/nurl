@@ -28,7 +28,7 @@ P_NP=18602
 P_NG=18603
 N=${REQUESTS:-200000}
 
-"$ROOT/nurl.sh" "$PKG/src/main.nu" "$W/nproxy" > /dev/null
+"$PKG/tests/build.sh" "$W" src/main.nu "$W/nproxy" > /dev/null
 "$ROOT/nurl.sh" "$PKG/tests/support/cache_upstream.nu" "$W/up" > /dev/null
 
 cat > "$W/np.toml" <<EOF

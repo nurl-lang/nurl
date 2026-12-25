@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+round 1: 0 wrong
+round 2: 0 wrong
+round 3: 0 wrong
+round 4: 0 wrong

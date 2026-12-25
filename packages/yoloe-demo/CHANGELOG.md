@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.12] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- Requires yoloe 0.9.1 and image 0.8.1. A browser's JPEG frame is decoded about
+  eight times as fast as with image 0.7, and the annotated frame coded about
+  seven times as fast. No code changed in this package.
+
 ## [0.3.11] — 2026-12-07
 
 ### Changed

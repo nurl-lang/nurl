@@ -13655,7 +13655,7 @@ typedef struct NurlCcState {
      * one was running (or mid-release): run again when that ends. */
     int urgent;
 } NurlCcState;
-typedef struct NurlCcVec { NurlCcRef *v; size_t len, cap; } NurlCcVec;
+typedef struct NurlCcVec { NurlCcRef *v; size_t len, cap; size_t taken; } NurlCcVec;
 enum { NURL_CC_MARKGRAY, NURL_CC_SCAN, NURL_CC_SCANBLACK, NURL_CC_COLLECT, NURL_CC_RESTORE, NURL_CC_EDGES };
 typedef struct NurlCcVis {
     int mode; NurlCcVec *stack;
@@ -13733,6 +13733,7 @@ static void nurl__cc_scanblack(NurlCcVec *st, NurlCcHdr *h, const NurlCcOps *o) 
     nurl__cc_push(st, h, o);
     while (st->len > base) {
         NurlCcRef r = st->v[--st->len];
+        st->taken++;   /* a handle in what lives on: see nurl__cc_release_end */
         nurl__cc_trace(r.h, r.ops, &vis);
     }
 }
@@ -13900,7 +13901,7 @@ typedef struct NurlCcRelease {
     NurlCcState *s;
     NurlCcRef *g; size_t n;       /* the garbage */
     size_t next;                  /* [next, n): the values still to drop */
-    int whole; size_t alive;
+    int whole; size_t alive, kept;
     int unpinned;                 /* the pins are gone and g is freed */
 } NurlCcRelease;
 static void nurl__cc_run(NurlCcState *s);
@@ -13935,9 +13936,17 @@ NURL_TLS_FN static void nurl__cc_release_end(NurlCcRelease *r) {
         }
         free(g);
         /* The next collection when the buffer has doubled past what
-         * survived this one: the work stays proportional to the garbage
-         * found. */
-        if (r->whole) s->threshold = r->alive * 2 > NURL_CC_MIN_THRESHOLD ? r->alive * 2 : NURL_CC_MIN_THRESHOLD;
+         * survived this one, and not before as many roots are filed as
+         * this run walked handles to values that live on: a few roots can
+         * reach a graph of any size, and a run every so many roots walked
+         * all of it each time (quadratic in a graph that grows). So the
+         * drops that file roots pay for the walks, and what waits in the
+         * buffer is no more than what is alive. The garbage's own handles
+         * do not count: they are gone. */
+        if (r->whole) {
+            size_t t = r->alive * 2 > r->kept ? r->alive * 2 : r->kept;
+            s->threshold = t > NURL_CC_MIN_THRESHOLD ? t : NURL_CC_MIN_THRESHOLD;
+        }
         s->collecting = 0;
         /* Roots the destructors filed meanwhile skipped the threshold (a
          * collection was running): one that filled the buffer is served
@@ -14029,7 +14038,7 @@ static void nurl__cc_run_roots(NurlCcState *s, NurlCcRef *roots, size_t n, int w
         nurl__cc_order(g, gn, off, restore.edge);
         free(off); free(restore.edge);
     }
-    NurlCcRelease rel = { s, garbage.v, garbage.len, 0, whole, alive, 0 };
+    NurlCcRelease rel = { s, garbage.v, garbage.len, 0, whole, alive, aux.taken, 0 };
 #ifndef __wasi__
     /* Inside a recover extent the release is journaled, as a Vec's is
      * (nurl__vec_drain_run): a destructor that panics leaves the record

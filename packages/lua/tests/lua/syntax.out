@@ -1,0 +1,39 @@
+stdin:3: 'end' expected (to close 'function' at line 1) near <eof>
+stdin:2: unfinished long string (starting at line 1) near <eof>
+stdin:2: unfinished string near <eof>
+stdin:1: unfinished string near <eof>
+stdin:1: unfinished long comment (starting at line 1) near <eof>
+stdin:1: 'then' expected near <eof>
+stdin:1: unexpected symbol near <eof>
+stdin:1: unexpected symbol near <eof>
+stdin:1: syntax error near <eof>
+stdin:5: unfinished string near <eof>
+stdin:2: unfinished string near <eof>
+stdin:1: unexpected symbol near <eof>
+stdin:1: 'until' expected near <eof>
+stdin:1: malformed number near '3x'
+stdin:1: decimal escape too large near ''\400''
+stdin:1: UTF-8 value too large near ''\u{110000000'
+stdin:1: hexadecimal digit expected near ''\xg'
+stdin:1: no visible label 'l' for <goto> at line 1
+stdin:1: label 'l' already defined on line 1
+stdin:1: break outside loop at line 1
+stdin:1: attempt to assign to const variable 'x'
+stdin:1: unknown attribute 'foo'
+stdin:1: ',' expected near 'do'
+stdin:1: 'in' expected near 'do'
+stdin:1: unexpected symbol near '}'
+stdin:1: function arguments expected near '='
+stdin:1: syntax error near '='
+stdin:1: '(' expected near '.'
+stdin:1: unexpected symbol near 'return'
+stdin:1: unexpected symbol near '='
+stdin:1: unfinished string near ''a'
+stdin:1: unexpected symbol near <eof>
+stdin:1: multiple to-be-closed variables in local list
+stdin:1: <goto l> at line 1 jumps into the scope of local 'a'
+stdin:1: malformed number near '0x'
+stdin:1: malformed number near '1e'
+
+stdin:1: unexpected symbol near '@'
+stdin:1: unfinished long string (starting at line 1) near <eof>

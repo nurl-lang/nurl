@@ -1,6 +1,7 @@
 module
 
 public import C.A2Exit
+public import C.Parts
 import A2.Soundness
 
 @[expose] public section
@@ -475,12 +476,18 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
         resEndB_sound hre, inoutEndB_sound hie, partEndB_sound hpt⟩
     · cases hchk
 
+/-- The function at index `f` is well typed and keeps its code invariant. -/
+def fnAtB (P : Prog) (f : Nat) : Bool := match fnOf P f with
+  | some fn => fnOK2B P f fn && stmtCodesB P fn.body
+  | none => true
+
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at
     its index: a glue's clause names the function it is (`glueSelfB`). -/
-def progOK2B (P : Prog) : Bool :=
-  (List.range P.length).all fun f => match fnOf P f with
-    | some fn => fnOK2B P f fn && stmtCodesB P fn.body
-    | none => true
+def progOK2B (P : Prog) : Bool := (List.range P.length).all (fnAtB P)
+
+/-- `progOK2B` from its parts (`AllTo.step`). -/
+theorem progOK2B_of {P : Prog} {n : Nat} (h : AllTo (fnAtB P) n) (hn : P.length = n) : progOK2B P = true := by
+  rw [progOK2B, hn]; exact h.all
 
 theorem progOK2B_sound {P : Prog} (h : progOK2B P = true) : ProgOK P ∧ ProgCodes P := by
   have hat : ∀ fn ∈ P, ∃ f, P[f]? = some fn ∧ fnOK2B P f fn = true ∧ stmtCodesB P fn.body = true := by
@@ -488,7 +495,7 @@ theorem progOK2B_sound {P : Prog} (h : progOK2B P = true) : ProgOK P ∧ ProgCod
     obtain ⟨f, hlt, hget⟩ := List.mem_iff_getElem.mp hfn
     have hf : P[f]? = some fn := by rw [List.getElem?_eq_getElem hlt, hget]
     have := List.all_eq_true.mp h f (List.mem_range.mpr hlt)
-    rw [fnOf_eq, hf] at this
+    rw [fnAtB, fnOf_eq, hf] at this
     simp only [Bool.and_eq_true] at this
     exact ⟨f, hf, this.1, this.2⟩
   refine ⟨fun fn hfn => ?_, fun fn hfn => ?_⟩
