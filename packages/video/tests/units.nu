@@ -16,9 +16,11 @@ $ `../src/source.nu`
 $ `../src/sparse.nu`
 $ `../src/demux.nu`
 $ `../src/frame.nu`
+$ `../src/h264_edge.nu`
 $ `../src/convert.nu`
 $ `../src/reader.nu`
 $ `../src/mjpeg.nu`
+$ `../src/h264.nu`
 
 : Tally { i bad }
 
@@ -134,7 +136,7 @@ $ `../src/mjpeg.nu`
     ^ @ VidFrame {
         ( front_reader [u] w )
         @ VidLayout { 3 10 1 1 @ VidPlane { 0 2 12 4 2 } @ VidPlane { 1 0 4 2 1 } @ VidPlane { 2 0 4 2 1 } ( vid_plane_none ) }
-        4 2 0 1 ( vid_timebase 1 25 ) 1 F 1 1 @ VidColour { 1 2 2 T } T F F
+        4 2 0 1 ( vid_timebase 1 25 ) 1 F 1 1 @ VidColour { 1 2 2 T } 0 T F F
     }
 }
 
@@ -312,6 +314,28 @@ $ `../src/mjpeg.nu`
     }
 }
 
+// Which field of a frame is said to be first: of the first four frames of a
+// file, a digit each.
+@ woven inout Tally t s path i want → v {
+    : ~ VidCodecs all ( vid_codecs_new )
+    ( vid_codecs_add all ( vid_h264_codec ) )
+    : ( Vec u ) clip ?? ( read_file_bytes path ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ i got 0
+    ?? ( vid_reader ( vid_source_bytes clip ) all 2 ) {
+        F _ → { = got -1 }
+        T opened → {
+            : ~ VidReader r opened
+            : ~ i k 0
+            ~ < k 4 {
+                ?? ( vid_next r ) { T one → { ?? one { T f → { = got + * 10 got . f fields } F → {} } } F _ → {} }
+                = k + k 1
+            }
+        }
+    }
+    ( nurl_print path ) ( nurl_print `\n` )
+    ( is t `the order of its fields` got want )
+}
+
 @ frames inout Tally t → v {
     ( nurl_print `frames\n` )
     : VidFrame f ( deep )
@@ -337,6 +361,58 @@ $ `../src/mjpeg.nu`
     ( is t `too many samples` ? ( vid_size_ok 16384 16385 ) 1 0 0 )
 }
 
+// The deblocking filter makes its sums of means of bytes. Here they are as
+// the standard has them (8.7.2.3), for every two samples at an edge and many
+// beside those.
+@ edges inout Tally t → v {
+    : ( Vec u ) cb ( vec_zeroed [u] 32 )
+    : ( Vec u ) cr ( vec_zeroed [u] 32 )
+    : ( Slice u ) a ( slice_from_vec [u] cb )
+    : ( Slice u ) b ( slice_from_vec [u] cr )
+    : v128 all ( nurl_v128_bcast8 255 )
+    : ( Vec i ) want ( vec_zeroed [i] 32 )
+    : ~ i state 1
+    : ~ i wrong 0
+    : ~ i k 0
+    ~ < k 65536 {
+        : i p0 >> k 8
+        : i q0 & k 255
+        : i most % k 27
+        : ~ i x 0
+        ~ < x 16 {
+            = state & + * state 1103515245 12345 2147483647
+            // now and then as far apart as can be
+            : i p1 ? == x 0 0 ? == x 1 255 & >> state 8 255
+            : i q1 ? == x 0 255 ? == x 1 0 & >> state 16 255
+            : ( Slice u ) o ? < x 8 a b
+            : i at & x 7
+            ( slice_put [u] o at # u p1 )
+            ( slice_put [u] o + 8 at # u p0 )
+            ( slice_put [u] o + 16 at # u q0 )
+            ( slice_put [u] o + 24 at # u q1 )
+            : i sum >> + + * 4 - q0 p0 - p1 q1 4 3
+            : i step ? < sum - 0 most - 0 most ? > sum most most sum
+            ( vec_put [i] want x + p0 step )
+            ( vec_put [i] want + 16 x - q0 step )
+            = x + x 1
+        }
+        ? > most 0 {
+            ( _h4_edge_chroma a b 16 8 F @ H4Bounds { all all ( nurl_v128_bcast8 - most 1 ) all } F )
+            = x 0
+            ~ < x 16 {
+                : ( Slice u ) o ? < x 8 a b
+                : i at & x 7
+                ? | != # i ( slice_at [u] o + 8 at ) ( byte_of ( vec_at [i] want x ) ) != # i ( slice_at [u] o + 16 at ) ( byte_of ( vec_at [i] want + 16 x ) ) { = wrong + wrong 1 } {}
+                = x + x 1
+            }
+        } {}
+        = k + k 1
+    }
+    ( is t `samples at an edge that are not what the formula says` wrong 0 )
+}
+
+@ byte_of i v → i { ^ ? < v 0 0 ? > v 255 255 v }
+
 @ main → i {
     : ~ Tally t @ Tally { 0 }
     ( times t )
@@ -352,6 +428,10 @@ $ `../src/mjpeg.nu`
         ( worn t `tests/data/mjpeg_pcm.avi` 3 few )
         = few + few 4
     }
+    ( woven t `tests/data/h264_high.mp4` 0 )
+    ( woven t `tests/data/h264_fields.mp4` 1111 )
+    ( woven t `tests/data/h264_pairs.mp4` 2222 )
     ( frames t )
+    ( edges t )
     ^ ? > . t bad 0 1 0
 }

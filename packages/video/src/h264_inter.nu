@@ -22,7 +22,9 @@ $ `stdlib/core/slice.nu`
 
 // One plane of a picture referred to: `w` × `h` samples, rows `stride`
 // apart. `ready` of the rows are finished, and `data` ends behind them.
-: H4Plane { ( Slice u ) data i stride i w i h i ready }
+// Of a field they are every second row of a frame. `half` and `nudge` are as
+// in H4From.
+: H4Plane { ( Slice u ) data i stride i w i h i ready i half i nudge }
 
 inline @ __hm_hold i v i most → i { ^ ? < v 0 0 ? > v most most v }
 

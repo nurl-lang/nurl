@@ -60,7 +60,7 @@ inline @ _h4_chroma_qp ( Slice i ) table i qp i offset → i {
 
 // A macroblock's words, as a window that knows its length: one check for
 // all that is read of them.
-inline @ __hd_words ( Slice i32 ) motion i at → ( Slice i32 ) { ^ ( slice_window [i32] motion at H4_MOTION ) }
+inline @ _h4_words_of ( Slice i32 ) motion i at → ( Slice i32 ) { ^ ( slice_window [i32] motion at H4_MOTION ) }
 
 // The row `y` of blocks. (A word of a reference has its place in the list in
 // the low 5 bits.)
@@ -91,27 +91,32 @@ inline @ __hd_column ( Slice i32 ) mo i x → H4Line {
 
 // Whether two rows, or two columns, of blocks moved differently: number
 // `there` of one macroblock and number `here` of another.
-inline @ __hd_across ( Slice i32 ) p i there ( Slice i32 ) q i here b upright → v128 {
-    ^ ? upright ( __hd_moved ( __hd_column p there ) ( __hd_column q here ) ) ( __hd_moved ( __hd_row p there ) ( __hd_row q here ) )
+inline @ __hd_across ( Slice i32 ) p i there ( Slice i32 ) q i here b upright v128 most → v128 {
+    ^ ? upright ( __hd_moved ( __hd_column p there ) ( __hd_column q here ) most ) ( __hd_moved ( __hd_row p there ) ( __hd_row q here ) most )
 }
 
-// Lanes where two vectors are a whole sample or more apart either way.
-inline @ __hd_apart v128 a v128 b → v128 {
-    : v128 far ( nurl_v128_gt16 ( nurl_v128_sub16 ( nurl_v128_max16 a b ) ( nurl_v128_min16 a b ) ) ( nurl_v128_bcast16 3 ) )
+// How far two vectors may be apart before the edge between them is filtered:
+// less than a sample, x and y in each lane. A field's row is two of the
+// frame's.
+@ _h4_apart b field → v128 { ^ ( nurl_v128_bcast32 ? field 65539 196611 ) }
+
+// Lanes where two vectors are further apart than that either way.
+inline @ __hd_apart v128 a v128 b v128 most → v128 {
+    : v128 far ( nurl_v128_gt16 ( nurl_v128_sub16 ( nurl_v128_max16 a b ) ( nurl_v128_min16 a b ) ) most )
     ^ ( nurl_v128_andnot ( nurl_v128_eq32 far ( nurl_v128_zero ) ) ( nurl_v128_bcast8 255 ) )
 }
 
 // Lanes where the blocks on the two sides were predicted from different
 // places. One pair of pictures may stand in either order, and where it is
 // one picture twice either pairing of the vectors will do.
-inline @ __hd_moved H4Line p H4Line q → v128 {
+inline @ __hd_moved H4Line p H4Line q v128 most → v128 {
     // most move exactly alike
     : v128 differ ( nurl_v128_or ( nurl_v128_or ( nurl_v128_xor . p mv0 . q mv0 ) ( nurl_v128_xor . p mv1 . q mv1 ) ) ( nurl_v128_or ( nurl_v128_xor . p ref0 . q ref0 ) ( nurl_v128_xor . p ref1 . q ref1 ) ) )
     ? == 65535 ( nurl_v128_eqmask8 differ ( nurl_v128_zero ) ) { ^ ( nurl_v128_zero ) } {}
     : v128 same ( nurl_v128_and ( nurl_v128_eq32 . p ref0 . q ref0 ) ( nurl_v128_eq32 . p ref1 . q ref1 ) )
     : v128 cross ( nurl_v128_and ( nurl_v128_eq32 . p ref0 . q ref1 ) ( nurl_v128_eq32 . p ref1 . q ref0 ) )
-    : v128 straight ( nurl_v128_andnot ( nurl_v128_or ( __hd_apart . p mv0 . q mv0 ) ( __hd_apart . p mv1 . q mv1 ) ) same )
-    : v128 turned ( nurl_v128_andnot ( nurl_v128_or ( __hd_apart . p mv0 . q mv1 ) ( __hd_apart . p mv1 . q mv0 ) ) cross )
+    : v128 straight ( nurl_v128_andnot ( nurl_v128_or ( __hd_apart . p mv0 . q mv0 most ) ( __hd_apart . p mv1 . q mv1 most ) ) same )
+    : v128 turned ( nurl_v128_andnot ( nurl_v128_or ( __hd_apart . p mv0 . q mv1 most ) ( __hd_apart . p mv1 . q mv0 most ) ) cross )
     ^ ( nurl_v128_andnot ( nurl_v128_or straight turned ) ( nurl_v128_bcast8 255 ) )
 }
 
@@ -125,7 +130,7 @@ inline @ __hd_same ( Slice i32 ) p ( Slice i32 ) q → b {
 }
 
 // Lanes whose bit of `bits` is set: the first at `from`, `step` apart.
-inline @ __hd_bits i bits i from i step → v128 {
+inline @ _h4_lanes_of i bits i from i step → v128 {
     : v128 one ( nurl_v128_set32 1 << 1 step << 1 * 2 step << 1 * 3 step )
     ^ ( nurl_v128_gt32 ( nurl_v128_and ( nurl_v128_bcast32 & >> bits from 32767 ) one ) ( nurl_v128_zero ) )
 }
@@ -153,7 +158,7 @@ inline @ __hd_bits i bits i from i step → v128 {
 // strength 2, those that only moved of 1.
 : H4Lanes { v128 coded v128 moved }
 
-inline @ __hd_reach v128 coded v128 moved v128 one v128 two → v128 {
+inline @ _h4_reach v128 coded v128 moved v128 one v128 two → v128 {
     ^ ( nurl_v128_or ( nurl_v128_and coded two ) ( nurl_v128_andnot coded ( nurl_v128_and moved one ) ) )
 }
 
@@ -177,6 +182,8 @@ inline @ __hd_steps H4Limits a H4Limits b → H4Steps {
     H4Rows r
     i w
     b grey
+    b field  // the rows are a field's
+    v128 most  // as _h4_apart says
     i step
     i half
     // for the slice and the two quantisers in `pair`:
@@ -190,7 +197,7 @@ inline @ __hd_steps H4Limits a H4Limits b → H4Steps {
 
 // See to it that the thresholds are those between two quantisers. They stay
 // for the next edge, which mostly wants the same.
-@ __hd_between inout H4Look k H4Edges e i slice i qp i other → v {
+@ _h4_between inout H4Look k H4Edges e i slice i qp i other → v {
     : i pair | << slice 16 | << qp 8 other
     ? == pair . k pair { ^ } {}
     = . k pair pair
@@ -207,11 +214,11 @@ inline @ __hd_steps H4Limits a H4Limits b → H4Steps {
 
 // One edge of a macroblock whose first sample is at (at_y, at_c). `kind` 4
 // and 3 are edges of intra macroblocks; 0 is one that goes by its lanes.
-simd @ __hd_edge inout H4Look k b upright i edge i at_y i at_c i kind H4Lanes l → v {
+simd @ _h4_edge inout H4Look k b upright i edge i at_y i at_c i kind H4Lanes l → v {
     : b plain == kind 0
     : v128 on ? plain ( nurl_v128_or . l coded . l moved ) ( nurl_v128_bcast8 255 )
     ? . k luma {
-        : v128 limit ? plain ( __hd_reach . l coded . l moved . . k y one . . k y two ) . . k y three
+        : v128 limit ? plain ( _h4_reach . l coded . l moved . . k y one . . k y two ) . . k y three
         ( _h4_edge_luma . . k r y + at_y * 4 * edge ? upright 1 . k step . k step upright @ H4Bounds { . . k y alpha . . k y beta limit on } == kind 4 )
     } {}
     ? | ! . k chroma != 0 & edge 1 { ^ } {}
@@ -219,7 +226,7 @@ simd @ __hd_edge inout H4Look k b upright i edge i at_y i at_c i kind H4Lanes l 
     : v128 limit ? plain {
         : v128 coded ( nurl_v128_packs32 . l coded . l coded )
         : v128 moved ( nurl_v128_packs32 . l moved . l moved )
-        ( __hd_reach coded moved . . k c one . . k c two )
+        ( _h4_reach coded moved . . k c one . . k c two )
     } . . k c three
     ( _h4_edge_chroma . . k r cb . . k r cr + at_c * 2 * edge ? upright 1 . k half . k half upright @ H4Bounds {
         . . k c alpha . . k c beta limit ( nurl_v128_and . k planes ( nurl_v128_packs32 on on ) )
@@ -230,10 +237,15 @@ inline @ __hd_none H4Lanes l → b { ^ == 65535 ( nurl_v128_eqmask8 ( nurl_v128_
 
 inline @ __hd_no_steps → H4Steps { : v128 z ( nurl_v128_zero ) ^ @ H4Steps { z z z z z } }
 
-// Filter macroblock row `y`.
-@ _h4_deblock_row H4Mbs m ( Vec H4Edges ) slices ( Vec i ) tables ( Vec i ) chroma_qps H4Rows r i y b grey → v {
+@ _h4_look H4Mbs m ( Vec i ) tables ( Vec i ) chroma_qps H4Rows r b grey b field → H4Look {
     : i w . m w
-    : ~ H4Look k @ H4Look { ( slice_from_vec [i] tables ) ( slice_from_vec [i] chroma_qps ) ( _h4_seen m ) r w grey * 16 w * 8 w -1 F ( __hd_no_steps ) F ( nurl_v128_zero ) ( __hd_no_steps ) }
+    ^ @ H4Look { ( slice_from_vec [i] tables ) ( slice_from_vec [i] chroma_qps ) ( _h4_seen m ) r w grey field ( _h4_apart field ) * 16 w * 8 w -1 F ( __hd_no_steps ) F ( nurl_v128_zero ) ( __hd_no_steps ) }
+}
+
+// Filter macroblock row `y`; `field`: of a picture that is one field.
+@ _h4_deblock_row H4Mbs m ( Vec H4Edges ) slices ( Vec i ) tables ( Vec i ) chroma_qps H4Rows r i y b grey b field → v {
+    : i w . m w
+    : ~ H4Look k ( _h4_look m tables chroma_qps r grey field )
     : ~ i x 0
     ~ < x w {
         : i slice # i ( vec_at [i32] . m slice + * y w x )
@@ -246,9 +258,75 @@ inline @ __hd_no_steps → H4Steps { : v128 z ( nurl_v128_zero ) ^ @ H4Steps { z
 }
 
 // Whether the edge towards macroblock `other` is filtered at all.
-@ __hd_open inout H4Look k H4Edges e i addr i other → b {
+@ _h4_open inout H4Look k H4Edges e i addr i other → b {
     : i32 there ( slice_at [i32] . . k m slice other )
     ^ & >= there # i32 0 | != . e off 2 == there ( slice_at [i32] . . k m slice addr )
+}
+
+// The macroblock being filtered.
+: H4Here {
+    i slice
+    i addr
+    ( Slice i32 ) words  // how it moved
+    i at_y  // where its samples begin
+    i at_c
+    i kind
+    i coded
+    i qp
+}
+
+inline @ _h4_here inout H4Look k i slice i addr ( Slice i32 ) words i at_y i at_c → H4Here {
+    ^ @ H4Here { slice addr words at_y at_c # i ( slice_at [i32] . . k m kind addr ) # i ( slice_at [i32] . . k m coded addr ) # i ( slice_at [u] . . k m qp addr ) }
+}
+
+inline @ _h4_no_lanes → H4Lanes { ^ @ H4Lanes { ( nurl_v128_zero ) ( nurl_v128_zero ) } }
+
+// The edge towards macroblock `other`, of the same kind, whose motion is
+// `there`; `strong` is what an intra macroblock makes of it.
+inline @ _h4_edge_beside inout H4Look k H4Edges e H4Here m i other ( Slice i32 ) there b upright i strong → v {
+    : i other_kind # i ( slice_at [i32] . . k m kind other )
+    : i other_qp # i ( slice_at [u] . . k m qp other )
+    : i other_coded # i ( slice_at [i32] . . k m coded other )
+    ? != 0 & | . m kind other_kind H4_INTRA {
+        ( _h4_between k e . m slice . m qp other_qp )
+        ( _h4_edge k upright 0 . m at_y . m at_c strong ( _h4_no_lanes ) )
+        ^
+    } {}
+    : i bits & | . m coded >> other_coded ? upright 3 12 ? upright 4369 15
+    // two of one vector each, the same one
+    : b alike & & != 0 & . m kind H4_WHOLE != 0 & other_kind H4_WHOLE ( __hd_same there . m words )
+    ? & alike == bits 0 { ^ } {}
+    : v128 moved ? alike ( nurl_v128_zero ) ( __hd_across there 3 . m words 0 upright . k most )
+    : H4Lanes l @ H4Lanes { ( _h4_lanes_of bits 0 ? upright 4 1 ) moved }
+    ? ( __hd_none l ) { ^ } {}
+    ( _h4_between k e . m slice . m qp other_qp )
+    ( _h4_edge k upright 0 . m at_y . m at_c 0 l )
+}
+
+// The edges between its columns of blocks, or its rows.
+inline @ _h4_edges_inside inout H4Look k H4Edges e H4Here m b upright → v {
+    : b intra != 0 & . m kind H4_INTRA
+    // Inside, a macroblock of one vector has only its coefficients' edges,
+    : b still != 0 & . m kind H4_WHOLE
+    ? & & still ! intra == 0 & . m coded 65535 { ^ } {}
+    // and one whose quarters move as one nothing else in the middle of them
+    : b quarters != 0 & . m kind | H4_QUARTERS H4_WHOLE
+    : i across ? != 0 & . m kind H4_DCT8 2 1
+    ( _h4_between k e . m slice . m qp . m qp )
+    : ~ i edge across
+    ~ < edge 4 {
+        ? intra { ( _h4_edge k upright edge . m at_y . m at_c 3 ( _h4_no_lanes ) ) } {
+            : i shift ? upright edge * 4 edge
+            : i bits & | >> . m coded shift >> . m coded - shift ? upright 1 4 ? upright 4369 15
+            : b alike | still & quarters != 0 & edge 1
+            ? & alike == bits 0 {} {
+                : v128 moved ? alike ( nurl_v128_zero ) ( __hd_across . m words - edge 1 . m words edge upright . k most )
+                : H4Lanes l @ H4Lanes { ( _h4_lanes_of bits 0 ? upright 4 1 ) moved }
+                ? ! ( __hd_none l ) { ( _h4_edge k upright edge . m at_y . m at_c 0 l ) } {}
+            }
+        }
+        = edge + edge across
+    }
 }
 
 @ __hd_block inout H4Look k H4Edges e i slice i x i y → v {
@@ -256,65 +334,13 @@ inline @ __hd_no_steps → H4Steps { : v128 z ( nurl_v128_zero ) ^ @ H4Steps { z
     : i addr + * y w x
     : i row * - y . . k r first w
     : i words * H4_MOTION + row x
-    : ( Slice i32 ) here ( __hd_words . . k r motion words )
-    : i at_y + * * row 16 16 * x 16
-    : i at_c + * * row 8 8 * x 8
-    : i kind # i ( slice_at [i32] . . k m kind addr )
-    : i coded # i ( slice_at [i32] . . k m coded addr )
-    : i qp # i ( slice_at [u] . . k m qp addr )
-    : b intra != 0 & kind H4_INTRA
-    // Inside, a macroblock of one vector has only its coefficients' edges.
-    : b still != 0 & kind H4_WHOLE
-    : b plain & & still ! intra == 0 & coded 65535
-    : i across ? != 0 & kind H4_DCT8 2 1
-    // and one whose quarters move as one nothing else in the middle of them
-    : b quarters != 0 & kind | H4_QUARTERS H4_WHOLE
-    : H4Lanes no @ H4Lanes { ( nurl_v128_zero ) ( nurl_v128_zero ) }
-    : ~ i way 0
-    ~ < way 2 {
-        : b upright == way 0
-        ? ? upright > x 0 > y 0 {
-            : i other - addr ? upright 1 w
-            ? ( __hd_open k e addr other ) {
-                : i other_kind # i ( slice_at [i32] . . k m kind other )
-                : i other_qp # i ( slice_at [u] . . k m qp other )
-                : i other_coded # i ( slice_at [i32] . . k m coded other )
-                : ( Slice i32 ) there ( __hd_words . . k r motion - words * H4_MOTION ? upright 1 w )
-                ? != 0 & | kind other_kind H4_INTRA {
-                    ( __hd_between k e slice qp other_qp )
-                    ( __hd_edge k upright 0 at_y at_c 4 no )
-                } {
-                    : i bits & | coded >> other_coded ? upright 3 12 ? upright 4369 15
-                    // two of one vector each, the same one
-                    : b alike & & still != 0 & other_kind H4_WHOLE ( __hd_same there here )
-                    ? & alike == bits 0 {} {
-                        : v128 moved ? alike ( nurl_v128_zero ) ( __hd_across there 3 here 0 upright )
-                        : H4Lanes l @ H4Lanes { ( __hd_bits bits 0 ? upright 4 1 ) moved }
-                        ? ! ( __hd_none l ) {
-                            ( __hd_between k e slice qp other_qp )
-                            ( __hd_edge k upright 0 at_y at_c 0 l )
-                        } {}
-                    }
-                }
-            } {}
-        } {}
-        ? ! plain {
-            ( __hd_between k e slice qp qp )
-            : ~ i edge across
-            ~ < edge 4 {
-                ? intra { ( __hd_edge k upright edge at_y at_c 3 no ) } {
-                    : i shift ? upright edge * 4 edge
-                    : i bits & | >> coded shift >> coded - shift ? upright 1 4 ? upright 4369 15
-                    : b alike | still & quarters != 0 & edge 1
-                    ? & alike == bits 0 {} {
-                        : v128 moved ? alike ( nurl_v128_zero ) ( __hd_across here - edge 1 here edge upright )
-                        : H4Lanes l @ H4Lanes { ( __hd_bits bits 0 ? upright 4 1 ) moved }
-                        ? ! ( __hd_none l ) { ( __hd_edge k upright edge at_y at_c 0 l ) } {}
-                    }
-                }
-                = edge + edge across
-            }
-        } {}
-        = way + way 1
-    }
+    : H4Here m ( _h4_here k slice addr ( _h4_words_of . . k r motion words ) + * * row 16 16 * x 16 + * * row 8 8 * x 8 )
+    ? > x 0 {
+        ? ( _h4_open k e addr - addr 1 ) { ( _h4_edge_beside k e m - addr 1 ( _h4_words_of . . k r motion - words H4_MOTION ) T 4 ) } {}
+    } {}
+    ( _h4_edges_inside k e m T )
+    ? > y 0 {
+        ? ( _h4_open k e addr - addr w ) { ( _h4_edge_beside k e m - addr w ( _h4_words_of . . k r motion - words * H4_MOTION w ) F ? . k field 3 4 ) } {}
+    } {}
+    ( _h4_edges_inside k e m F )
 }

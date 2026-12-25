@@ -15,7 +15,8 @@ $ `h264_slice.nu`
 
 @ _h4_poc_start → H4PocState { ^ @ H4PocState { 0 0 0 0 } }
 
-// The counts of a picture's two fields. It is shown at the lower one.
+// The counts of a picture's two fields. It is shown at the lower one. A picture
+// that is one field alone has its count in both.
 : H4Poc { i top i bottom }
 
 @ _h4_poc_of H4Poc p → i { ^ ? < . p bottom . p top . p bottom . p top }
@@ -27,6 +28,7 @@ $ `h264_slice.nu`
     : i lsb . h poc_lsb
     : i msb ? & < lsb . st lsb >= - . st lsb lsb half + . st msb max ? & > lsb . st lsb > - lsb . st lsb half - . st msb max . st msb
     ? != . h ref_idc 0 { = . st msb msb = . st lsb lsb } {}
+    // (of one field alone there is no difference)
     ^ @ H4Poc { + msb lsb + + msb lsb . h delta_bottom }
 }
 
@@ -45,7 +47,12 @@ $ `h264_slice.nu`
         ~ <= k within { = want + want ( vec_at [i] . s delta_ref k ) = k + k 1 }
     } {}
     ? == . h ref_idc 0 { = want + want . s delta_non_ref } {}
+    ? == . h field 2 {
+        : i only + + want . s delta_bottom . h delta0
+        ^ @ H4Poc { only only }
+    } {}
     : i top + want . h delta0
+    ? == . h field 1 { ^ @ H4Poc { top top } } {}
     // offset_for_top_to_bottom_field and the slice's second difference
     ^ @ H4Poc { top + + top . s delta_bottom . h delta1 }
 }

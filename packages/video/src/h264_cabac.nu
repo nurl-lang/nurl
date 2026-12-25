@@ -172,9 +172,9 @@ inline @ _h4_bypass inout H4Cabac c → i {
 // ── A block of coefficients ─────────────────────────────────────────
 
 // Table 9-43: which context the k-th place of an 8 x 8 block has, for "is it
-// zero" and for "is it the last".
-@ _h4_places8 → ( Vec i ) {
-    : ( Vec i ) out ( __hk_numbers `0 1 2 3 4 5 5 4 4 3 3 4 4 4 5 5 4 4 4 4 3 3 6 7 7 7 8 9 10 9 8 7 7 6 11 12 13 11 6 7 8 9 14 10 9 8 6 11 12 13 11 6 9 14 10 9 11 12 13 11 14 10 12 0` )
+// zero" and for "is it the last"; the former is another one in a field.
+@ _h4_places8 b field → ( Vec i ) {
+    : ( Vec i ) out ( __hk_numbers ? field `0 1 1 2 2 3 3 4 5 6 7 7 7 8 4 5 6 9 10 10 8 11 12 11 9 9 10 10 8 11 12 11 9 9 10 10 8 11 12 11 9 9 10 10 8 13 13 9 9 10 10 8 13 13 9 9 10 10 14 14 14 14 14 0` `0 1 2 3 4 5 5 4 4 3 3 4 4 4 5 5 4 4 4 4 3 3 6 7 7 7 8 9 10 9 8 7 7 6 11 12 13 11 6 7 8 9 14 10 9 8 6 11 12 13 11 6 9 14 10 9 11 12 13 11 14 10 12 0` )
     ( vec_extend [i] out ( __hk_numbers `0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 3 3 3 3 3 3 3 3 4 4 4 4 4 4 4 4 5 5 5 5 6 6 6 6 7 7 7 7 8 8 8 0` ) )
     ^ out
 }
@@ -182,10 +182,12 @@ inline @ _h4_bypass inout H4Cabac c → i {
 // The coefficients of one block that has some, of kind `cat` (0 luma DC, 1
 // luma without its DC, 2 luma, 3 chroma DC, 4 chroma without its DC, 5 luma
 // of 8 x 8), at most `most` of them. Where they go and how they are scaled is
-// as in _h4_cavlc. Answers how many there were. `found` is 64 words of room.
-simd @ _h4_cabac_block inout H4Cabac from i cat i most ( Slice i ) scan ( Slice i32 ) scale i shift ( Slice i ) places ( Slice i ) found ( Slice i32 ) out → i {
-    ? == cat 5 { ^ ( __hk_block from 5 402 417 426 4 64 scan scale 6 places found out ) } {}
-    : i sig + 105 ? == cat 0 0 ? == cat 1 15 ? == cat 2 29 ? == cat 3 44 47
+// as in _h4_cavlc. Answers how many there were. `field`: a field's blocks have
+// contexts of their own for where the coefficients are. `found` is 64 words
+// of room.
+simd @ _h4_cabac_block inout H4Cabac from i cat b field i most ( Slice i ) scan ( Slice i32 ) scale i shift ( Slice i ) places ( Slice i ) found ( Slice i32 ) out → i {
+    ? == cat 5 { ^ ( __hk_block from 5 ? field 436 402 ? field 451 417 426 4 64 scan scale 6 places found out ) } {}
+    : i sig + ? field 277 105 ? == cat 0 0 ? == cat 1 15 ? == cat 2 29 ? == cat 3 44 47
     : i abs + 227 ? == cat 0 0 ? == cat 1 10 ? == cat 2 20 ? == cat 3 30 39
     ^ ( __hk_block from cat sig + sig 61 abs ? == cat 3 3 4 most scan scale shift places found out )
 }

@@ -1,6 +1,9 @@
 // packages/video/src/h264.nu — the H.264 decoder (ITU-T H.264 | ISO/IEC
-// 14496-10): Constrained Baseline, Main and High, 8 bits, 4:2:0 and grey,
-// pictures of frames.
+// 14496-10): Constrained Baseline, Main and High, 8 bits, 4:2:0 and grey.
+//
+// An interlaced frame comes as two pictures, a field each, or as one whose
+// macroblocks are taken in pairs. Either way a frame is what comes out, with
+// the word that it holds two fields.
 //
 //   h264_bits, h264_sets, h264_slice     what the headers say
 //   h264_poc, h264_refs                  time, and pictures referred to
@@ -71,6 +74,20 @@ $ `h264_crew.nu`
     H4Poc poc
     i uid
     VidPacket packet  // the one it began in
+    b second  // the second field of the frame in `half`
+}
+
+// The first field of a frame while the second is still to come.
+: H4Half {
+    i field  // 1 the top one, 2 the bottom one
+    i frame_num
+    b used  // others refer to it
+    H4Sps sps
+    H4Poc poc
+    i uid
+    VidPacket packet
+    H4Pic pic
+    b lost
 }
 
 // The parameter sets as they came, to know one that says nothing new.
@@ -93,6 +110,7 @@ $ `h264_crew.nu`
     i last_frame_num  // of the last picture others refer to, -1 for none yet
     ? H4Pic last  // of those others refer to, to make up missing ones from:
     // the others may have been left out
+    ? H4Half half
     ? H4Coming coming
     ( Vec H4Strip ) strips  // its slices
     b torn  // and some were left out
@@ -100,6 +118,7 @@ $ `h264_crew.nu`
     ( Vec u ) data  // its bytes
     H4Unit at  // the last unit of it that was taken
     i before  // pictures before it
+    b joined  // it had the second field of a frame that began in another one
     H4Crew crew
     ( Vec ( Front u ) ) running  // the pictures being decoded, oldest first
     i abreast  // so many of them at once
@@ -126,7 +145,7 @@ $ `h264_crew.nu`
     ~ < ( vec_len [? ( Arc ( Vec i32 ) )] scales ) 256 { ( vec_push [? ( Arc ( Vec i32 ) )] scales @ ?( Arc ( Vec i32 ) ) { F } ) }
     ^ @ VidH264 {
         f ( arc_new [H4Tables] ( _h4_tables ) ) ( _h4_pools 20 ) 0 spss ppss scales F 0 0 F ( vec_new [H4Ref] ) ( _h4_poc_start ) -1
-        @ ?H4Pic { F } @ ?H4Coming { F } ( vec_new [H4Strip] ) F @ VidPacket { 0 0 0 VID_TS_NONE VID_TS_NONE 0 F F F 0 } ( vec_new [u] ) @ H4Unit { 0 -1 F } 0 ( _h4_crew threads ) ( vec_new [( Front u )] ) 1 F 0
+        @ ?H4Pic { F } @ ?H4Half { F } @ ?H4Coming { F } ( vec_new [H4Strip] ) F @ VidPacket { 0 0 0 VID_TS_NONE VID_TS_NONE 0 F F F 0 } ( vec_new [u] ) @ H4Unit { 0 -1 F } 0 F ( _h4_crew threads ) ( vec_new [( Front u )] ) 1 F 0
         H4_NO_LEAD F 0 F ( vec_new [H4Shown] ) ( vec_new [H4Due] ) 0 @ ?VideoErr { F }
     }
 }
@@ -261,7 +280,7 @@ $ `h264_crew.nu`
 @ __h4_another H4Slice a H4Slice b → b {
     ? | | != . a frame_num . b frame_num != . a pps . b pps != == . a ref_idc 0 == . b ref_idc 0 { ^ T } {}
     ? | | != . a poc_lsb . b poc_lsb != . a delta_bottom . b delta_bottom | != . a delta0 . b delta0 != . a delta1 . b delta1 { ^ T } {}
-    ^ | != . a idr . b idr & . a idr != . a idr_id . b idr_id
+    ^ | != . a field . b field | != . a idr . b idr & . a idr != . a idr_id . b idr_id
 }
 
 @ __h4_slice_unit inout VidH264 d ( Slice u ) unit i ref_idc b idr → !v VideoErr {
@@ -321,7 +340,23 @@ $ `h264_crew.nu`
     ^ ? < held . s refs . s refs held
 }
 
+// Whether `h` begins the second field of the frame whose first one was just
+// decoded.
+@ __h4_is_second VidH264 d H4Sps s H4Slice h → b {
+    ^ ?? . d half {
+        F → F
+        T x → & & & & == . h field - 3 . x field == . h frame_num . x frame_num ! . h idr == . x used != . h ref_idc 0
+        & == . . x sps mb_w . s mb_w & == . . x sps mb_h . s mb_h == . . x sps chroma . s chroma
+    }
+}
+
 @ __h4_begin inout VidH264 d H4Sps s H4Slice h → v {
+    ? ( __h4_is_second d s h ) {
+        : i uid ?? . d half { T x → . x uid F → 0 }
+        = . d coming @ ?H4Coming { T @ H4Coming { h s ( _h4_poc s h . d poc ) uid . d packet T } }
+        ^
+    } {}
+    ( __h4_no_second d )
     ? . h idr {
         // what came before is over
         ( __h4_all_out d )
@@ -357,48 +392,88 @@ $ `h264_crew.nu`
         = . d begun T
         ? & | . . d info counted . . d packet key ! . h idr { = . d lead ( __h4_time d . . d packet pts poc ) } {}
     } {}
-    = . d uid + . d uid 1
+    : i uid ( __h4_new_uid d )
     = . d reorder ( __h4_may_wait s )
-    = . d coming @ ?H4Coming { T @ H4Coming { h s poc . d uid . d packet } }
+    = . d coming @ ?H4Coming { T @ H4Coming { h s poc uid . d packet F } }
 }
 
 // A picture that is not there takes a place among the references all the
 // same. Its samples are those of the last one that is.
-@ __h4_stand_in H4Pic p → H4Pic { ^ @ H4Pic { . p samples . p motion . p how T } }
+@ __h4_stand_in H4Pic p → H4Pic { ^ @ H4Pic { . p samples . p motion . p motion2 . p apart . p how T } }
+
+// The next frame's number. A million frames later it comes again, when nobody
+// remembers the first.
+@ __h4_new_uid inout VidH264 d → i {
+    = . d uid & + . d uid 1 1048575
+    ^ . d uid
+}
 
 @ __h4_fill_gap inout VidH264 d H4Sps s i number i max → v {
     ?? . d last {
         F → {}
         T pic → {
             ( _h4_slide . d refs . s refs number max )
-            = . d uid + . d uid 1
-            ( vec_push [H4Ref] . d refs @ H4Ref { . d uid number -1 0 F ( __h4_stand_in pic ) } )
+            : i uid ( __h4_new_uid d )
+            ( vec_push [H4Ref] . d refs @ H4Ref { uid number -1 3 0 0 0 F 0 ( __h4_stand_in pic ) } )
         }
     }
     = . d last_frame_num number
 }
 
-// A reference list as pictures, and what is to be known of each.
-: H4List { ( Vec H4Pic ) pics ( Vec i ) uids ( Vec i ) pocs ( Vec i ) longs }
+// A reference list as pictures, and what is to be known of each: a number no
+// other has, made of the frame's and the fields that are meant (as in
+// h264_refs.nu); its order count, and its fields'; its long-term number, -1
+// for none.
+: H4List { ( Vec H4From ) from ( Vec i ) uids ( Vec i ) pocs ( Vec i ) longs ( Vec i ) tops ( Vec i ) bottoms }
+
+@ __h4_no_list → H4List { ^ @ H4List { ( vec_new [H4From] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } }
+
+@ __h4_listed H4List l H4From from i uid i poc i long i top i bottom → v {
+    ( vec_push [H4From] . l from from )
+    ( vec_push [i] . l uids uid )
+    ( vec_push [i] . l pocs poc )
+    ( vec_push [i] . l longs long )
+    ( vec_push [i] . l tops top )
+    ( vec_push [i] . l bottoms bottom )
+}
+
+// By how much chroma is out of place between the fields `own` and `other`
+// (table 8-10): the rows of the one lie between those of the other.
+@ __h4_nudge i own i other → i { ^ ? | == own 0 == own other 0 ? == own 1 -2 2 }
 
 @ __h4_list inout VidH264 d H4Sps s H4Slice h i poc i l → H4List {
-    : ( Vec i ) places ( _h4_list . d refs h poc << 1 . s frame_num_bits l )
-    : ~ H4List out @ H4List { ( vec_new [H4Pic] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
-    ~ p places {
+    : ( Vec i ) picks ( _h4_list . d refs h poc << 1 . s frame_num_bits l )
+    : H4List out ( __h4_no_list )
+    ~ p picks {
         // Where there is nothing to refer to the newest picture stands in.
-        : i k ? >= p 0 p - ( vec_len [H4Ref] . d refs ) 1
+        : i k ? >= p 0 ( _h4_pick_of p ) - ( vec_len [H4Ref] . d refs ) 1
         ? >= k 0 {
             : H4Ref r ( vec_at [H4Ref] . d refs k )
-            ( vec_push [H4Pic] . out pics ? < p 0 ( __h4_stand_in . r pic ) . r pic )
-            ( vec_push [i] . out uids . r uid )
-            ( vec_push [i] . out pocs . r poc )
-            ( vec_push [i] . out longs . r long )
-        } {
-            ( vec_push [H4Pic] . out pics ( __h4_stand_in ( __h4_grey d s ) ) )
-            ( vec_push [i] . out uids 0 )
-            ( vec_push [i] . out pocs 0 )
-            ( vec_push [i] . out longs -1 )
+            : i fields ? >= p 0 ( _h4_pick_fields p ) ? == . h field 0 3 ? != . r alone 0 . r alone . h field
+            ( __h4_listed out
+            @ H4From { ? < p 0 ( __h4_stand_in . r pic ) . r pic ? | != . r alone 0 == fields 3 0 fields ( __h4_nudge . h field fields ) }
+            + * 4 . r uid fields ( _h4_ref_poc r fields ) ? != 0 & . r longs fields . r long -1 . r top . r bottom )
+        } { ( __h4_listed out @ H4From { ( __h4_stand_in ( __h4_grey d s ) ) . h field 0 } 3 0 -1 0 0 ) }
+    }
+    ^ out
+}
+
+// The list a field's macroblock in a frame of pairs has: of each frame the
+// field of the same parity, `own`, and then the other one (8.4.2.1).
+@ __h4_split H4List l i own → H4List {
+    : H4List out ( __h4_no_list )
+    : ~ i k 0
+    ~ < k ( vec_len [H4From] . l from ) {
+        : H4From from ( vec_at [H4From] . l from k )
+        : ~ i j 0
+        ~ < j 2 {
+            : i field ? == j 0 own - 3 own
+            : i top ( vec_at [i] . l tops k )
+            : i bottom ( vec_at [i] . l bottoms k )
+            ( __h4_listed out @ H4From { . from pic field ( __h4_nudge own field ) } | & ( vec_at [i] . l uids k ) -4 field ? == field 1 top bottom ( vec_at [i] . l longs k ) top bottom )
+            = j + j 1
         }
+        = k + k 1
     }
     ^ out
 }
@@ -431,22 +506,22 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     : ( Vec i ) out ( vec_new [i] )
     ? != . h kind H4_B { ^ out } {}
     : ~ i k 0
-    ~ < k . h refs0 {
+    ~ < k ( vec_len [i] . l0 pocs ) {
         ( vec_push [i] out ( __h4_stretch now ( vec_at [i] . l0 pocs k ) ( vec_at [i] . l1 pocs 0 ) >= ( vec_at [i] . l0 longs k ) 0 ) )
         = k + k 1
     }
     ^ out
 }
 
-@ __h4_distances H4Slice h H4List l0 H4List l1 i now → ( Vec i32 ) {
-    : ( Vec i32 ) out ( vec_zeroed [i32] 256 )
+@ __h4_distances H4List l0 H4List l1 i now → ( Vec i32 ) {
+    : ( Vec i32 ) out ( vec_zeroed [i32] 1024 )
     : ~ i a 0
-    ~ < a . h refs0 {
+    ~ < a ( vec_len [i] . l0 pocs ) {
         : ~ i c 0
-        ~ < c . h refs1 {
+        ~ < c ( vec_len [i] . l1 pocs ) {
             : i far ( __h4_stretch now ( vec_at [i] . l0 pocs a ) ( vec_at [i] . l1 pocs c ) | >= ( vec_at [i] . l0 longs a ) 0 >= ( vec_at [i] . l1 longs c ) 0 )
             : i w >> far 2
-            ( vec_put [i32] out + * a 16 c # i32 ? | == far -10000 | < w -64 > w 128 32 w )
+            ( vec_put [i32] out + * a 32 c # i32 ? | == far -10000 | < w -64 > w 128 32 w )
             = c + c 1
         }
         = a + a 1
@@ -454,24 +529,64 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     ^ out
 }
 
-@ __h4_decode inout VidH264 d H4Sps s H4Pps p H4Slice h sink ( Vec u ) payload i len → v {
-    : ( Arc ( Vec i32 ) ) scales ( __h4_scales_of d p )
-    : i now ?? . d coming { T c → ( _h4_poc_of . c poc ) F → 0 }
-    : H4List l0 ( __h4_list d s h now 0 )
-    : H4List l1 ( __h4_list d s h now 1 )
+// A slice's weights, for the two fields of each frame in its lists.
+@ __h4_split_weights ( Vec i32 ) weights → ( Vec i32 ) {
+    : ( Vec i32 ) out ( vec_zeroed [i32] 384 )
+    : ~ i k 0
+    ~ < k 384 {
+        // 6 for a place, 32 places a list
+        : i place / k 6
+        ( vec_put [i32] out k ( vec_at [i32] weights + * 6 + & place 32 >> & place 31 1 % k 6 ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __h4_far i a i b → i { ^ ? < a b - b a - a b }
+
+// How the first picture of the second list is looked at for motion, from a
+// frame's macroblock (`parity` 0) or a field's (table 8-6).
+@ __h4_way H4Slice h H4List l1 i now i parity → H4Way {
+    ? == ( vec_len [H4From] . l1 from ) 0 { ^ @ H4Way { H4_WAY_SAME parity 0 } } {}
+    : b apart . . ( vec_at [H4From] . l1 from 0 ) pic apart
+    : i nearer ? < ( __h4_far ( vec_at [i] . l1 tops 0 ) now ) ( __h4_far ( vec_at [i] . l1 bottoms 0 ) now ) 0 1
+    ^ @ H4Way {
+        ? == parity 0 ? apart H4_WAY_APART ? . h pairs H4_WAY_PAIRS H4_WAY_SAME ? apart H4_WAY_SAME H4_WAY_PAIRS
+        parity nearer
+    }
+}
+
+// What the macroblocks of a slice go by: a frame's (`parity` 0), or those of
+// the top (1) or the bottom field (2), shown at `now`.
+@ __h4_side H4Sps s H4Pps p H4Slice h H4List l0 H4List l1 i now i parity → H4Side {
     : i weighting ? > ( vec_len [i32] . h weights ) 0 1 ? & == . h kind H4_B == . p bipred 2 2 0
-    : ( Vec i32 ) weights ? == weighting 2 ( __h4_distances h l0 l1 now ) ( vec_clone [i32] . h weights )
+    : ( Vec i32 ) weights ? == weighting 2 ( __h4_distances l0 l1 now ) ? & == weighting 1 & . h pairs != parity 0 ( __h4_split_weights . h weights ) ( vec_clone [i32] . h weights )
     : H4Slicing slicing @ H4Slicing {
-        . h kind . s mb_w == . s chroma 0 . p cabac . p dct8 . p intra_only_from_intra . s direct8
-        . h refs0 . h refs1 . p cb_offset . p cr_offset
+        . h kind == . s chroma 0 . p cabac != parity 0 . p dct8 . p intra_only_from_intra . s direct8
+        ( vec_len [H4From] . l0 from ) ( vec_len [H4From] . l1 from ) . p cb_offset . p cr_offset
         weighting weights . h luma_shift . h chroma_shift
         . h spatial & > ( vec_len [i] . l1 longs ) 0 < ( _h4_first_or . l1 longs 0 ) 0
         ( vec_clone [i] . l0 uids ) ( __h4_stretches h l0 l1 now ) ( vec_clone [i] . l1 uids )
+        ( __h4_way h l1 now parity )
     }
+    ^ @ H4Side { slicing ( vec_clone [H4From] . l0 from ) ( vec_clone [H4From] . l1 from ) }
+}
+
+@ __h4_decode inout VidH264 d H4Sps s H4Pps p H4Slice h sink ( Vec u ) payload i len → v {
+    : ( Arc ( Vec i32 ) ) scales ( __h4_scales_of d p )
+    : H4Poc poc ?? . d coming { T c → . c poc F → @ H4Poc { 0 0 } }
+    : i now ( _h4_poc_of poc )
+    : H4List l0 ( __h4_list d s h now 0 )
+    : H4List l1 ( __h4_list d s h now 1 )
+    : ( Vec H4Side ) sides ( vec_new [H4Side] )
+    ( vec_push [H4Side] sides ( __h4_side s p h l0 l1 now . h field ) )
+    ? . h pairs {
+        ( vec_push [H4Side] sides ( __h4_side s p h ( __h4_split l0 1 ) ( __h4_split l1 1 ) . poc top 1 ) )
+        ( vec_push [H4Side] sides ( __h4_side s p h ( __h4_split l0 2 ) ( __h4_split l1 2 ) . poc bottom 2 ) )
+    } {}
     : H4Strip strip @ H4Strip {
         payload len . h at . h first . h qp ? == . h kind H4_I 0 . h cabac_init
-        slicing @ H4Edges { . h deblock . h alpha . h beta . p cb_offset . p cr_offset }
-        scales ( vec_clone [H4Pic] . l0 pics ) ( vec_clone [H4Pic] . l1 pics )
+        @ H4Edges { . h deblock . h alpha . h beta . p cb_offset . p cr_offset } scales sides
     }
     ( vec_push [H4Strip] . d strips strip )
 }
@@ -489,17 +604,42 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     ?? had {
         F → {}
         T c → {
+            : ?H4Half half ? . c second ( mem_replace [? H4Half] . d half @ ?H4Half { F } ) @ ?H4Half { F }
             : H4Sps s . c sps
+            : i field . . c head field
+            : i w . s mb_w
+            : i h ? == field 0 . s mb_h / . s mb_h 2
             : b grey == . s chroma 0
-            : ( FrontWriter u ) samples ( _h4_samples_in . d pools . s mb_w . s mb_h grey )
-            : ( FrontWriter i32 ) motion ( _h4_motion_in . d pools . s mb_w . s mb_h )
-            : H4Pic pic @ H4Pic { ( front_reader [u] samples ) ( front_reader [i32] motion ) ( atomic_new 0 ) F }
+            : ( FrontWriter u ) samples ( _h4_samples_in . d pools w h grey )
+            : ( FrontWriter i32 ) motion ( _h4_motion_in . d pools w h )
+            : H4Pic pic @ H4Pic { ( front_reader [u] samples ) ( front_reader [i32] motion ) ( front_reader [i32] motion ) != field 0 ( atomic_new 0 ) F }
             : i slices ( vec_len [H4Strip] . d strips )
-            : H4Job job @ H4Job { . d t ( mem_replace [( Vec H4Strip )] . d strips ( vec_new [H4Strip] ) ) samples motion . pic how . s mb_w . s mb_h grey . d last . d unsure . d torn }
+            // the two fields put together, and what to make up missing parts from
+            : ~ ? H4Weave weave @ ?H4Weave { F }
+            : ~ ? H4Pic whole @ ?H4Pic { F }
+            : ~ ? H4From last ?? . d last { T p → @ ?H4From { T @ H4From { p field 0 } } F → @ ?H4From { F } }
+            ?? half {
+                F → {}
+                T x → {
+                    : H4Pic top ? == field 1 pic . x pic
+                    : H4Pic bottom ? == field 1 . x pic pic
+                    : ( FrontWriter u ) both ( _h4_samples_in . d pools w . s mb_h grey )
+                    : H4Pic frame @ H4Pic { ( front_reader [u] both ) . top motion . bottom motion T ( atomic_new 0 ) F }
+                    = weave @ ?H4Weave { T @ H4Weave { both . frame how top bottom } }
+                    = whole @ ?H4Pic { T frame }
+                    = last @ ?H4From { T @ H4From { . x pic 0 0 } }
+                }
+            }
+            : H4Job job @ H4Job { . d t ( mem_replace [( Vec H4Strip )] . d strips ( vec_new [H4Strip] ) ) samples motion . pic how w h grey field . . c head pairs weave last . d unsure . d torn }
             = . d torn F
             ( _h4_crew_do . d crew job )
-            ( vec_push [( Front u )] . d running . pic samples )
-            ( __h4_keep d c pic )
+            ( vec_push [( Front u )] . d running ?? whole { T p → . p samples F → . pic samples } )
+            ? == field 0 { ( __h4_keep d c pic ) } {
+                ?? half {
+                    F → { ( __h4_keep_half d c pic ) }
+                    T x → { ?? whole { T p → { ( __h4_keep_both d c x p ) } F → {} } }
+                }
+            }
             = . d abreast ( __h4_most d s slices )
             ~ > ( vec_len [( Front u )] . d running ) . d abreast { ( __h4_settle d T ) }
         }
@@ -529,48 +669,144 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     }
 }
 
-@ __h4_keep inout VidH264 d H4Coming c H4Pic pic → v {
-    = . d kept + . d kept 1
-    // One shown before the first is expected to lack what it refers to, and
-    // is not shown. They come right after the first picture, before any that
-    // is shown later. Those may name it among what they refer to, and do not
-    // use it: where the stream promises that decoding can begin, they do not
-    // rest on it.
+// Whether a frame that begins with `c` is not to be shown. One shown before
+// the first is expected to lack what it refers to. They come right after the
+// first picture, before any that is shown later. Those may name it among what
+// they refer to, and do not use it: where the stream promises that decoding
+// can begin, they do not rest on it.
+@ __h4_leads inout VidH264 d H4Coming c → b {
     : i when ( __h4_time d . . c packet pts . c poc )
     : b lost < when . d lead
     ? > when . d lead { = . d lead H4_NO_LEAD } {}
+    ^ lost
+}
+
+// The picture `c`, the fields `fields` of frame `c.uid`, is one others refer
+// to. `pic` holds all of the frame, or that field `alone`. Answers its order
+// counts, which begin again when it cleared what was before it.
+@ __h4_refer inout VidH264 d H4Coming c H4Pic pic i fields i alone → H4Poc {
     : H4Slice h . c head
     : H4Sps s . c sps
     : i max << 1 . s frame_num_bits
     : ~ H4Poc poc . c poc
     : ~ i number . h frame_num
     : ~ i long -1
-    ? != . h ref_idc 0 {
-        ? . h idr {
-            ( vec_clear [H4Ref] . d refs )
-            ? . h long { = long 0 } {}
-        } {
-            : H4Marked m ( _h4_mark . d refs h max )
-            = long . m long
-            ? . m cleared {
-                // nothing before this picture counts any more, its own
-                // number and time least of all
-                ( __h4_all_out d )
-                = poc ( _h4_poc_cleared . d poc poc )
-                = . d lead H4_NO_LEAD
-                = number 0
-            } {}
-        }
+    ? . h idr {
+        ( vec_clear [H4Ref] . d refs )
+        ? . h long { = long 0 } {}
+    } {
+        : H4Marked m ( _h4_mark . d refs h max . c uid )
+        = long . m long
+        ? . m cleared {
+            // nothing before this picture counts any more, its own
+            // number and time least of all
+            ( __h4_all_out d )
+            = poc ( _h4_poc_cleared . d poc poc )
+            = . d lead H4_NO_LEAD
+            = number 0
+        } {}
+    }
+    : i shorts ? < long 0 fields 0
+    : i longs ? < long 0 0 fields
+    : i known ( _h4_ref_of . d refs . c uid )
+    ? >= known 0 {
+        // the first field is one as well
+        ( vec_update [H4Ref] . d refs known \ inout H4Ref r → v {
+            = . r shorts | . r shorts shorts
+            = . r longs | . r longs longs
+            ? >= long 0 { = . r long long } {}
+            ? == fields 1 { = . r top . poc top } { = . r bottom . poc bottom }
+        } )
+    } {
         // Kept by its order in time, or whatever a damaged stream comes to:
         // never more than the stream has room for.
         ? | . h sliding >= ( vec_len [H4Ref] . d refs ) ? < . s refs 1 1 . s refs { ( _h4_slide . d refs . s refs number max ) } {}
-        : H4Pic kept ? lost @ H4Pic { . pic samples . pic motion ( atomic_new 0 ) F } pic
-        ( vec_push [H4Ref] . d refs @ H4Ref { . c uid number long ( _h4_poc_of poc ) T ( mem_dup kept ) } )
-        = . d last_frame_num number
+        ( vec_push [H4Ref] . d refs @ H4Ref { . c uid number long shorts longs . poc top . poc bottom T alone ( mem_dup pic ) } )
+    }
+    = . d last_frame_num number
+    ^ poc
+}
+
+// A picture that is not shown may be referred to by some that are, and does
+// not count against them.
+@ __h4_forgiven H4Pic p b lost → H4Pic { ^ ? lost @ H4Pic { . p samples . p motion . p motion2 . p apart ( atomic_new 0 ) F } p }
+
+@ __h4_show inout VidH264 d H4Sps s VidPacket packet H4Poc poc H4Pic pic i fields b lost → v {
+    ( vec_push [H4Shown] . d waiting @ H4Shown { ( _h4_poc_of poc ) ( __h4_frame . d info s packet pic fields ) . pic how lost } )
+    ~ > ( vec_len [H4Shown] . d waiting ) . d reorder { ( __h4_one_out d ) }
+}
+
+@ __h4_keep inout VidH264 d H4Coming c H4Pic pic → v {
+    = . d kept + . d kept 1
+    : b lost ( __h4_leads d c )
+    : ~ H4Poc poc . c poc
+    ? != . . c head ref_idc 0 {
+        : H4Pic kept ( __h4_forgiven pic lost )
+        = poc ( __h4_refer d c kept 3 0 )
         = . d last @ ?H4Pic { T kept }
     } {}
-    ( vec_push [H4Shown] . d waiting @ H4Shown { ( _h4_poc_of poc ) ( __h4_frame . d info c pic ) . pic how lost } )
-    ~ > ( vec_len [H4Shown] . d waiting ) . d reorder { ( __h4_one_out d ) }
+    // One picture's rows are all taken at once, unless it says that some are
+    // later than others or is coded as if they were.
+    : b woven & ! . . c sps frames_only | . . c head pairs != . poc top . poc bottom
+    ( __h4_show d . c sps . c packet poc pic ? woven ( __h4_first_field poc ) 0 lost )
+}
+
+// Which field of a frame comes first in time.
+@ __h4_first_field H4Poc p → i { ^ ? < . p bottom . p top 2 1 }
+
+// The first field of a frame: the second may refer to it, all others wait for
+// both.
+@ __h4_keep_half inout VidH264 d H4Coming c H4Pic pic → v {
+    = . d kept + . d kept 1
+    : b lost ( __h4_leads d c )
+    : i field . . c head field
+    : b used != . . c head ref_idc 0
+    : ~ H4Poc poc . c poc
+    ? used { = poc ( __h4_refer d c ( __h4_forgiven pic lost ) field field ) } {}
+    // a picture that cleared all before it is number 0 from then on
+    : i number ? used . d last_frame_num . . c head frame_num
+    = . d half @ ?H4Half { T @ H4Half { field number used . c sps poc . c uid . c packet pic lost } }
+}
+
+// The second field of the frame that began with `x`; `whole` is both.
+@ __h4_keep_both inout VidH264 d H4Coming c H4Half x H4Pic whole → v {
+    = . d kept + . d kept 1
+    : i field . . c head field
+    : H4Pic kept ( __h4_forgiven whole . x lost )
+    : ~ H4Poc second . c poc
+    : b used != . . c head ref_idc 0
+    ? used { = second ( __h4_refer d c kept field 0 ) } {}
+    ( __h4_complete d . c uid kept )
+    ? | used . x used { = . d last @ ?H4Pic { T kept } } {}
+    : H4Poc poc ? == field 1 @ H4Poc { . second top . . x poc bottom } @ H4Poc { . . x poc top . second bottom }
+    : ~ VidPacket packet . x packet
+    ? != . packet off . . c packet off {
+        = . d joined T
+        = . packet dur + . packet dur . . c packet dur
+    } {}
+    ( __h4_show d . x sps packet poc whole . x field . x lost )
+}
+
+// The frame `uid` among the references is all there.
+@ __h4_complete inout VidH264 d i uid H4Pic whole → v {
+    : i k ( _h4_ref_of . d refs uid )
+    ? >= k 0 { ( vec_update [H4Ref] . d refs k \ inout H4Ref r → v { = . r pic ( mem_dup whole ) = . r alone 0 } ) } {}
+}
+
+// No second field came: the first one is all there is of its frame.
+@ __h4_no_second inout VidH264 d → v {
+    ?? ( mem_replace [? H4Half] . d half @ ?H4Half { F } ) {
+        F → {}
+        T x → {
+            : H4Sps s . x sps
+            : ( Front u ) samples ( _h4_lone . d pools . x pic . s mb_w . s mb_h == . s chroma 0 )
+            : H4Pic whole @ H4Pic { samples . . x pic motion . . x pic motion T . . x pic how F }
+            : H4Pic kept ( __h4_forgiven whole . x lost )
+            ( __h4_complete d . x uid kept )
+            ? . x used { = . d last @ ?H4Pic { T kept } } {}
+            ( __h4_show d s . x packet . x poc whole 0 . x lost )
+        }
+    }
 }
 
 // When a picture is shown: by the container, or in the stream's own count
@@ -612,9 +848,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
 
 @ __h4_all_out inout VidH264 d → v { ~ > ( vec_len [H4Shown] . d waiting ) 0 { ( __h4_one_out d ) } }
 
-@ __h4_frame VidStream f H4Coming c H4Pic pic → VidFrame {
-    : H4Sps s . c sps
-    : VidPacket p . c packet
+@ __h4_frame VidStream f H4Sps s VidPacket p H4Pic pic i fields → VidFrame {
     : b grey == . s chroma 0
     : i stride * 16 . s mb_w
     : i half / stride 2
@@ -632,7 +866,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
         . pic samples @ VidLayout { ? grey 1 3 8 ? grey 0 1 ? grey 0 1 y cb cr ( vid_plane_none ) }
         . s width . s height . p pts . p dur . f tb . f rotation . f mirror
         ? shaped . f sar_num . s sar_num ? shaped . f sar_den . s sar_den
-        ? said . f colour . s colour . p key . p hidden F
+        ? said . f colour . s colour fields . p key . p hidden F
     }
 }
 
@@ -660,12 +894,14 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
         = . self data data
         = . self at ( __h4_unit_first )
         = . self before . self kept
+        = . self joined F
         = . self draining F
         ( __h4_go_on self )
         : ?VideoErr e . self trouble
         = . self trouble @ ?VideoErr { F }
         ?? e { T x → { ^ @ !v VideoErr { F x } } F → { ^ @ !v VideoErr { T 0 } } }
     }
+    @ vid_decode_part VidH264 self → i { ^ ? >= . . self at size 0 0 ? ( opt_is_some [H4Half] . self half ) 1 ? . self joined 2 0 }
     @ vid_decode_next inout VidH264 self → !?VidFrame VideoErr {
         ~ == 0 ( vec_len [H4Due] . self ready ) {
             ?? ( mem_replace [? VideoErr] . self trouble @ ?VideoErr { F } ) {
@@ -701,6 +937,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     }
     @ vid_decode_drain inout VidH264 self → v {
         ~ >= . . self at size 0 { ( __h4_go_on self ) }
+        ( __h4_no_second self )
         ( __h4_all_out self )
         = . self draining T
     }
@@ -708,6 +945,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
         // with what there still is of the packet at hand
         = . . self at size -1
         = . self coming @ ?H4Coming { F }
+        = . self half @ ?H4Half { F }
         ( vec_clear [H4Strip] . self strips )
         = . self torn F
         ( vec_clear [H4Shown] . self waiting )
@@ -724,7 +962,22 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
         // true there; what the container says is.
         : !v VideoErr _said ( __h4_set_up self )
     }
-    @ vid_decode_begins VidH264 self ( Slice u ) data → b { ^ ( __h4_begins . self length_bytes data ) }
+    @ vid_decode_begins VidH264 self ( Slice u ) data ( Slice u ) next → i {
+        ? ! ( __h4_begins . self length_bytes data ) { ^ 0 } {}
+        // A field that clears nothing may be the second one of its frame.
+        // Then the next packet does not go with it.
+        ?? ( __h4_only self data ) {
+            F → { ^ 1 }
+            T a → {
+                ? | . a idr == . a field 0 { ^ 1 } {}
+                ? == ( slice_len [u] next ) 0 { ^ 2 } {}
+                ^ ?? ( __h4_only self next ) {
+                    F → 0
+                    T b → ? & & == . b field - 3 . a field == . b frame_num . a frame_num == == . a ref_idc 0 == . b ref_idc 0 1 0
+                }
+            }
+        }
+    }
     // (Where numbers are left out even a picture nothing refers to may say so,
     // and pushes others out of the references.)
     @ vid_decode_spare VidH264 self ( Slice u ) data → b { ^ & ! . self gaps ( __h4_spare . self length_bytes data ) }
@@ -751,7 +1004,50 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     ^ slices
 }
 
-// Whether a packet needs none before it: its slices refer to no picture.
+// The header of the first slice in a packet, unless another picture follows in
+// it, or it cannot be told what it says.
+@ __h4_only VidH264 d ( Slice u ) data → ?H4Slice {
+    : ~ ? H4Slice out @ ?H4Slice { F }
+    : ~ H4Unit u ( __h4_next_unit . d length_bytes data ( __h4_unit_first ) )
+    ~ >= . u size 0 {
+        : i head ( slice_byte data . u from )
+        : i kind & head 31
+        ? & > . u size 1 | == kind 1 == kind 5 {
+            : ( Vec u ) payload ( vec_new [u] )
+            : i some - . u size 1
+            // (as much as a header can be)
+            : i len ( _h4_unstuff ( slice_window [u] data + . u from 1 ? < some 4096 some 4096 ) payload )
+            : ~ H4Bits b ( _h4_bits ( slice_from_vec [u] payload ) len )
+            : i which ( _h4_slice_pps b )
+            ? | < which 0 > which 255 { ^ @ ?H4Slice { F } } {}
+            ?? ( __h4_head_of d b which & 3 >> head 5 == kind 5 ) {
+                F → { ^ @ ?H4Slice { F } }
+                T h → {
+                    ? ?? out { T a → ( __h4_another a h ) F → F } { ^ @ ?H4Slice { F } } {}
+                    = out @ ?H4Slice { T h }
+                }
+            }
+        } {}
+        = u ( __h4_next_unit . d length_bytes data u )
+    }
+    ^ out
+}
+
+@ __h4_head_of VidH264 d inout H4Bits b i which i ref_idc b idr → ?H4Slice {
+    ?? ( __h4_pps_of d which ) {
+        F _ → {}
+        T pps → {
+            ?? ( __h4_sps_of d . pps sps ) {
+                F _ → {}
+                T s → { ?? ( _h4_slice b ref_idc idr s pps ) { T h → { ^ @ ?H4Slice { T h } } F _ → {} } }
+            }
+        }
+    }
+    ^ @ ?H4Slice { F }
+}
+
+// Whether a packet needs none before it: the slices of its first picture
+// refer to no other. (The second field of a frame may refer to the first.)
 // Files, and x264 among those who write them, also mark a picture as key from
 // which on every part is renewed once in the pictures that follow.
 @ __h4_begins i length_bytes ( Slice u ) data → b {
@@ -759,18 +1055,17 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     : ~ H4Unit u ( __h4_next_unit length_bytes data ( __h4_unit_first ) )
     ~ >= . u size 0 {
         : i kind & ( slice_byte data . u from ) 31
-        ? & > . u size 1 == kind 1 {
+        ? & > . u size 1 | == kind 1 == kind 5 {
             // its first two numbers: where it begins, and its kind
             : ( Vec u ) head ( vec_new [u] )
             : i some - . u size 1
             : i len ( _h4_unstuff ( slice_window [u] data + . u from 1 ? < some 16 some 16 ) head )
             : ~ H4Bits b ( _h4_bits ( slice_from_vec [u] head ) len )
-            : i _first ( _h4_ue b )
+            ? & == ( _h4_ue b ) 0 intra { ^ T } {}
             : i said % ( _h4_ue b ) 5
             ? | == said H4_P == said H4_B { ^ F } {}
             = intra T
         } {}
-        ? & > . u size 0 == kind 5 { = intra T } {}
         = u ( __h4_next_unit length_bytes data u )
     }
     ^ intra

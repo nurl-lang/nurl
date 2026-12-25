@@ -18,12 +18,12 @@ video walk.avi                        # shorthand for `frames`, fps 10
 | --- | --- | --- |
 | AVI, MP4, MOV, Matroska, WebM | yes | |
 | Motion JPEG | yes | |
-| H.264: Constrained Baseline, Main and High, progressive, 8 bits, 4:2:0 or grey | yes | |
+| H.264: Constrained Baseline, Main and High, progressive or interlaced, 8 bits, 4:2:0 or grey | yes | |
 | any other container or codec | | `vid_extract`, `vid_extract_count` and the CLI, when `ffmpeg` is on PATH |
 
 The H.264 decoder gives the samples the standard says, bit for bit, at any
-number of threads. Interlaced video, more than 8 bits a sample, 4:2:2 and
-4:4:4, slice groups and data partitioning are refused by name.
+number of threads. More than 8 bits a sample, 4:2:2 and 4:4:4, slice groups and
+data partitioning are refused by name.
 
 What it reads itself needs nothing installed. For anything else the calls
 that write files run `ffmpeg` and say so; without it the error says what the
@@ -93,6 +93,12 @@ it copies no sample, and the buffer returns to a pool with the last holder.
 | `( vid_frame_view f )`, `( vid_frame_plane v k )` → `( Slice u )` | the samples of plane k as decoded, read-only; stride and size in `. f layout` |
 
 The type holds 8 to 16 bits a sample and any chroma subsampling.
+
+Interlaced video comes as whole frames too, two fields woven together: every
+second row was taken half a frame later than the others. `. f fields` is 0 for
+one picture, 1 when the upper field was first and 2 when it was the lower one.
+Nothing is smoothed over: what moves has combs at its edges, and who does not
+want them takes every second row of a plane.
 
 The last argument of `vid_reader` is how many threads may decode; `vid_open`
 allows one a processor. The frames are the same whatever it is.
@@ -225,9 +231,11 @@ UndefinedBehaviorSanitizer and LeakSanitizer.
 ```
 
 The 206 conformance streams the ITU publishes for H.264.1 are checked with
-`H264_CONFORMANCE=<dir>` (`tests/h264_official.py`): the 105 of them that are
+`H264_CONFORMANCE=<dir>` (`tests/h264_official.py`): the 178 of them that are
 in scope decode to the published samples, the others are refused. Streams that
-x264 codes with random settings are held against ffmpeg's decode.
+x264 codes with random settings are held against ffmpeg's decode, and so are
+interlaced ones that `tests/h264_fields.py` writes bit by bit, with pictures of
+one field, of a frame and of macroblock pairs in any order.
 
 Other fixtures are made on the spot (`tests/make_avi.py`, and ffmpeg where it is
 installed). Packets are compared with ffprobe's, byte for byte, and every way

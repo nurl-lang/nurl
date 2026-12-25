@@ -7,7 +7,9 @@
 # it with settings drawn at random from all that decide what the stream is
 # made of: entropy coder, transforms, partitions, references, B pictures and
 # their pyramid, prediction weights, direct mode, slices, deblocking,
-# quantiser and its matrices, intra refresh, open groups. The checksum of
+# quantiser and its matrices, intra refresh, open groups; and every third
+# time with its macroblocks in pairs, for an interlaced picture (x264 has no
+# other way to code one: pictures of one field are h264_fields.py's). The checksum of
 # all frames has to be the one of ffmpeg's decoder: its plain C code, for its
 # x86 code drops a bit of large scaling factors in a macroblock's DC values
 # (8.5.10) and is off by one here and there. Each stream is decoded by one
@@ -79,6 +81,17 @@ def settings(r):
     return profile, o
 
 
+def interlaced(r, o, h):
+    """Turn the settings into those of an interlaced stream: its height, and
+    what makes such a picture of a progressive one."""
+    o[r.choice(("tff", "bff"))] = 1
+    # x264 then predicts now and then from a macroblock it must not look at,
+    # and ffmpeg calls such a stream damaged
+    o["constrained-intra"] = 0
+    lines = ",interlace=lowpass=0:scan=" + ("tff" if "tff" in o else "bff") if r.random() < 0.7 else ""
+    return max(h // 4 * 4, 16), lines
+
+
 def fade(r, frames):
     """Now and then a fade: what explicit weights are for."""
     if r.random() < 0.3:
@@ -96,8 +109,12 @@ def main():
             w, h = (r.choice((16, 18, 30, 34, 62, 100, 176, 322)) for _ in range(2))
             frames = r.randint(6, 40)
             src = r.choice(SOURCES) % ("%dx%d" % (max(w, 160) + 32, max(h, 160) + 32))
-            view = SHAKE % (r.random(), r.random()) + ",crop=%d:%d" % (w, h) + fade(r, frames) + ",format=yuv420p"
+            shake, dim, lines = SHAKE % (r.random(), r.random()), fade(r, frames), ""
             profile, o = settings(r)
+            pairs = random.Random("%d %d" % (seed, k))
+            if profile != "baseline" and pairs.random() < 0.45:
+                h, lines = interlaced(pairs, o, h)
+            view = shake + lines + ",crop=%d:%d" % (w, h) + dim + ",format=yuv420p"
             path = os.path.join(d, "s.264")
             made = None
             while made is None or made.returncode and any(a.startswith("cqm") for a in o):
@@ -112,7 +129,7 @@ def main():
                 print("NONE %d: %s\n%s" % (k, " ".join(cmd), made.stderr.strip()[-600:]))
                 bad += 1
                 continue
-            raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-cpuflags", "0", "-i", path, "-fps_mode", "passthrough",
+            raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1", "-cpuflags", "0", "-i", path, "-fps_mode", "passthrough",
                                   "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"], capture_output=True).stdout
             want = "%d %s" % (len(raw) // (w * h * 3 // 2), hashlib.md5(raw).hexdigest())
             for threads in (1, r.randint(2, 9)):

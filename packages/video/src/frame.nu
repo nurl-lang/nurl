@@ -57,6 +57,7 @@ $ `demux.nu`
     i sar_num
     i sar_den
     VidColour colour
+    i fields  // 0 one picture; else two taken one after the other, in every second row each: 1 the upper field first, 2 the lower one
     b key
     b hidden  // decoded for others' sake, outside what an edit list shows
     b damaged  // part of it was made up, or rests on a picture that was

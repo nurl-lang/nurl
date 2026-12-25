@@ -10,8 +10,18 @@ $ `stdlib/core/slice.nu`
 $ `h264_state.nu`
 
 // Which macroblocks beside the current one may be looked at: of the same
-// slice, and decoded.
-: H4Beside { b left b top b right b corner }
+// slice, and decoded. In a frame of pairs (h264_pairs.nu) the pair to the
+// left may be of the other kind, two rows beside two fields; then different
+// parts of it lie beside the upper and the lower half of this macroblock.
+: H4Beside {
+    b left
+    b low  // the left one, seen from the lower half
+    b mixed  // the pair to the left is of the other kind
+    b sound  // …and may be predicted from: all samples there are intra
+    b top
+    b right
+    b corner
+}
 
 // The macroblock whose motion is being found: its words begin at `at`, a row
 // of macroblocks is `row` words.
@@ -29,6 +39,14 @@ inline @ __hv_of ( Slice i32 ) mo i at i list i x i y → H4Near {
 
 @ __hv_none → H4Near { ^ @ H4Near { -2 0 } }
 
+// The same beside a pair of the other kind: the macroblock at `at` holds what
+// lies left of each row of blocks, a reference for every row.
+@ __hv_beside ( Slice i32 ) mo i at i list i y → H4Near {
+    : ( Slice i32 ) o ( slice_window [i32] mo at H4_MOTION )
+    : i32 word ( slice_at [i32] o | H4_REFS | * list 4 ^^ y 1 )
+    ^ @ H4Near { ? < word 0 -1 & # i word 31 ( slice_at [i32] o | * list 16 | * y 4 3 ) }
+}
+
 // The block at (x, y), counted in blocks of four samples from the current
 // macroblock's first: -1 is the macroblock to the left or above, 4 the one
 // past the right end of those above. Blocks inside are taken to be decoded.
@@ -36,6 +54,7 @@ inline @ __hv_of ( Slice i32 ) mo i at i list i x i y → H4Near {
     ? >= y 0 {
         ? >= x 0 { ^ ( __hv_of mo . s at list x y ) } {}
         ? ! . . s near left { ^ ( __hv_none ) } {}
+        ? . . s near mixed { ^ ( __hv_beside mo - . s at H4_MOTION list y ) } {}
         ^ ( __hv_of mo - . s at H4_MOTION list + x 4 y )
     } {}
     ? < x 0 {
@@ -63,6 +82,9 @@ inline @ _h4_order i x i y → i { ^ | | | & x 1 << & y 1 1 << & x 2 1 << & y 2 
         : H4Near c ( __hv_near mo s list cx cy )
         ? != . c ref -2 { ^ c } {}
     } {}
+    // What is left and above lies in another row of the pair than what is
+    // left alone.
+    ? & & == x 0 >= cy 0 & . . s near mixed . . s near left { ^ ( __hv_beside mo + . s at H4_MOTION list cy ) } {}
     ^ ( __hv_near mo s list - x 1 cy )
 }
 
@@ -182,6 +204,77 @@ inline @ __hv_differ ( Slice i32 ) o i from → v128 {
     ( Slice i ) uids0  // of the first list
     ( Slice i ) scales  // -10000: take the vector as it is
     ( Slice i ) uids1  // of the second list
+}
+
+// Where a macroblock finds the one in the same place of that picture, when one
+// is a frame's and the other a field's (8.4.1.2.1).
+: H4Way {
+    i kind
+    i parity  // of the current macroblock: 0 a frame's, 1 or 2 a field's
+    i nearer  // which field of the other picture is nearer in time, 0 or 1
+}
+
+: i H4_WAY_SAME 0  // both are alike
+: i H4_WAY_APART 1  // a frame's, and the other picture is two fields
+: i H4_WAY_PAIRS 2  // the other is a frame, maybe one of pairs
+
+// How that picture moved, `w` macroblocks a row.
+: H4Col { ( Slice i32 ) frame i w H4Way way }
+
+// Whether a macroblock in a frame is a field's: its references are to fields,
+// and where it has none the word says so (h264_pairs.nu).
+@ _h4_of_field ( Slice i32 ) mo i at → b {
+    : i word # i ( slice_at [i32] mo + at H4_REFS )
+    ^ ? < word 0 == word -2 != 3 & >> word 5 3
+}
+
+// Take to `out` what moved in the place of macroblock (x, y) there, as if it
+// had been one of the same kind; `y` counts rows of the frame, or of the
+// field. Only the blocks in the corners are filled in, for where there are
+// fields a quarter moves as its corner does. `raw`: the vectors are only to
+// be looked at, not to be used.
+@ _h4_bring ( Slice i32 ) out H4Col c b raw i x i y → v {
+    : i w . c w
+    : i parity . . c way parity
+    : b apart == . . c way kind H4_WAY_APART
+    // the rows of the pair it is in, or of its place in the field
+    : i first ? == parity 0 & y -2 * 2 y
+    : b field | apart ( _h4_of_field . c frame * H4_MOTION + * first w x )
+    : ~ i q 0
+    ~ < q 4 {
+        : i qx & q 1
+        : i qy >> q 1
+        : ~ i row y
+        : ~ i line * 3 qy
+        : ~ i turn 0
+        ? == parity 0 {
+            ? field {
+                = row ? apart >> y 1 + first . . c way nearer
+                = line + * 2 & y 1 qy
+                = turn 2
+            } {}
+        } {
+            ? field { = row + first - parity 1 } {
+                = row + first qy
+                = line * 2 qy
+                = turn 1
+            }
+        }
+        : ( Slice i32 ) o ( slice_window [i32] . c frame * H4_MOTION + * row w x H4_MOTION )
+        : ~ i list 0
+        ~ < list 2 {
+            : ~ i32 mv ( slice_at [i32] o + * 16 list + * 4 line * 3 qx )
+            : ~ i word # i ( slice_at [i32] o + + H4_REFS * 4 list + * 2 >> line 1 qx )
+            ? & ! raw != turn 0 {
+                = mv ( _h4_mv ( _h4_mv_x mv ) ? == turn 1 / ( _h4_mv_y mv ) 2 * 2 ( _h4_mv_y mv ) )
+                ? >= word 0 { = word ? == turn 1 | & word -97 * 32 parity | word 96 } {}
+            } {}
+            ( slice_put [i32] out + * 16 list + * 12 qy * 3 qx mv )
+            ( slice_put [i32] out + + H4_REFS * 4 list q # i32 word )
+            = list + list 1
+        }
+        = q + q 1
+    }
 }
 
 // How the block at (x, y) moved in that picture: its reference and vector
