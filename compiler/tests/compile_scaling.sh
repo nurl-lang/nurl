@@ -12,7 +12,8 @@
 #  and `continue`, structs nested n deep, and the same through a Vec, all
 #  declared first, with a function for each level; a match over n numbers, whose
 #  arms are numbers or calls, a function with n early returns, and one of n
-#  bindings of a `?`.
+#  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
+#  n blocks that each move what they bind.
 #
 #  Four counts, so the gate depends on no clock and no machine. Three are taken
 #  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
@@ -90,7 +91,7 @@ EOF
 gen() {
     local kind=$1 n=$2 k
     case "$kind" in
-        functions|generics|numbers|returns|picks) ;;
+        functions|generics|numbers|narrow|returns|picks|tries) ;;
         *) echo '$ `stdlib/core/string.nu`' ;;
     esac
     case "$kind" in
@@ -107,12 +108,27 @@ gen() {
             printf '@ ev E e → i { ?? e {'; for ((k = 1; k <= n; k++)); do printf ' V%d x → { ^ + x %d }' "$k" "$k"; done; echo ' } }' ;;
     esac
     case "$kind" in
-        numbers|calls)
-            if [ "$kind" = numbers ]; then printf '@ f i x → i { ^ ?? x {'; else printf '@ f i x → String { ^ ?? x {'; fi
+        numbers|narrow|calls)
+            case "$kind" in
+                numbers) printf '@ f i x → i { ^ ?? x {' ;;
+                narrow) printf '@ f i x → i32 { : i32 r ?? x {' ;;
+                calls) printf '@ f i x → String { ^ ?? x {' ;;
+            esac
             for ((k = 1; k <= n; k++)); do
-                if [ "$kind" = numbers ]; then printf ' %d → %d' "$k" $((k + 1)); else printf ' %d → ( string_from `a%d` )' "$k" "$k"; fi
+                if [ "$kind" = calls ]; then printf ' %d → ( string_from `a%d` )' "$k" "$k"; else printf ' %d → %d' "$k" $((k + 1)); fi
             done
-            if [ "$kind" = numbers ]; then echo ' _ → 0 } }'; else echo ' _ → ( string_new ) } }'; fi ;;
+            case "$kind" in
+                numbers) echo ' _ → 0 } }' ;;
+                narrow) echo ' _ → 0 } ^ r }' ;;
+                calls) echo ' _ → ( string_new ) } }' ;;
+            esac ;;
+        tries)
+            echo '@ g i x → !i i { ^ @ !i i { T x } }'
+            echo '@ f i x → !i i { : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    = r \\ ( g $k )"; done; echo '    ^ @ !i i { T r } }' ;;
+        blocks)
+            echo ': H { i n String t } % Drop H { @ drop sink H h → v { } }'
+            echo '@ mk i n → H { ^ @ H { n ( string_from `a` ) } }'
+            echo '@ f → i { : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    { : H a ( mk $k ) : ~ H b a = b a : H z b = r + r . z n }"; done; echo '    ^ r }' ;;
         returns) echo '@ f i x → i {'; for ((k = 1; k <= n; k++)); do echo "    ? == x $k { ^ $((k + 1)) } {}"; done; echo '    ^ 0 }' ;;
         picks) echo '@ f i x → i { : ~ i t 0'; for ((k = 1; k <= n; k++)); do echo "    : i v$k ? == x $k 1 0 = t + t v$k"; done; echo '    ^ t }' ;;
     esac
@@ -165,7 +181,7 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # engine's own count, the state words, comes near.)
 SQUARE=1000
 SQUARE_STATE=1600
-for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers calls returns picks; do
+for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || { LIMIT=$SQUARE; LIMIT_STATE=$SQUARE_STATE; }
     read -r b1 c1 m1 e1 <<< "$(counts "$kind" "$N")"
