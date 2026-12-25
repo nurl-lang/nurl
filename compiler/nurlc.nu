@@ -63270,6 +63270,9 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                         ( mem_udrop_flag_set syms cg vp0 scrut_own )
                         ( nurl_sym_def syms ( nurl_str_cat vp0 `__sborrow` ) `dyn` )
                         ? ( seq scrut_own `true` ) { ( nurl_sym_def syms ( nurl_str_cat vp0 `__owns` ) `1` ) } {}
+                        // (Journaled, as a `% Drop` one is above: a panic in the
+                        // arm lost it.)
+                        ? __pt0_ncauto { ( mem_journal_push_userdrop syms cg vp0 pt0_reg ) } {}
                     } {}
                     // …of an option BINDING that owns it: a cursor over that
                     // binding, so freeing, storing or returning the payload

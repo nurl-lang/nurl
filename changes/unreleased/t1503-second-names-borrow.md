@@ -23,3 +23,6 @@
 - **What a call lends on some runs, assigned to a name, goes to no `sink`**
   (AGORA-1503). `: H b ( pick c a )  = v b  ( eat v )` released what `a` held.
   Refused, as `( eat b )` is.
+- **A payload that a match takes out of a call's option is released when its arm
+  panics** (AGORA-1503). `?? ( vec_pop v ) { T a → … }`, `a` an enum or a struct
+  that holds a value with no copy, lost it.
