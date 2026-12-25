@@ -27115,7 +27115,10 @@ unsafe @ eng_byte s w i k → i {
 // Taken over again, both agree. Only while that loan is alive - a src
 // ended by anything else ended it too - and src's moving is that
 // takeover's, g_f_took.)
-@ takeover_source i st i vid → i {
+// (`clo`: a closure's, which takes a parameter's value as well through a `:` name:
+// given away so, the function takes the parameter over, as where it hands the name
+// on itself. Not what the closure holds by pointer, AGORA-1507.)
+@ takeover_source i st i vid b clo → i {
     : i av ( st_av st vid )
     : i vty ( fv_ty vid )
     ? == av 0 { ^ -1 } {}
@@ -27123,7 +27126,8 @@ unsafe @ eng_byte s w i k → i {
     // most arguments are owners, and most functions make none)
     : i own ( av_own av )
     ? | & != own OW_L != own OW_O & == own OW_O < g_f_took 0 { ^ -1 } {}
-    ? | | | | ( av_call av ) != ( sq_len ( av_alias av ) ) 1 != ( sq_len ( av_loans av ) ) 1 != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) { ^ -1 } {}
+    // (…a `:` name of a `: ~` one too, `: ~ H v a  : H z v`: a closure takes it.)
+    ? | | | | ( av_call av ) != ( sq_len ( av_alias av ) ) 1 == ( av_loans av ) 0 != ( fv_kind vid ) VK_LOCAL ! || ( fv_mut vid ) ( __eng_nc_local vid ) { ^ -1 } {}
     // (…and a plain struct, which has a copy: codegen leaves the drop with the
     // local, so the callee would release what that releases again. AGORA-1772)
     ? | | | | == vty ET_NONE != ( et_kind vty ) EK_NAMED ( et_flag vty ETF_HANDLE ) ! ( et_owning vty ) ( et_copyable vty ) { ^ -1 } {}
@@ -27132,13 +27136,21 @@ unsafe @ eng_byte s w i k → i {
     : i src ( pl_var sp )
     : i cur ( st_av st src )
     : i pi ( fv_pidx src )
-    : b sink & >= pi 0 == ( fp_mode pi ) PM_SINK
+    : b sink & >= pi 0 | == ( fp_mode pi ) PM_SINK && && clo ! ( fv_mut vid ) && == ( fp_mode pi ) PM_IN >= pi g_f_ncap
     ? | == cur 0 != ( av_loans cur ) 0 { ^ -1 } {}
     ? ! | sink & < pi 0 == ( fv_kind src ) VK_LOCAL { ^ -1 } {}
-    : i l ( sq_at ( av_loans av ) 0 )
-    ? | | ! ( el_is_loan l ) != ( el_place l ) sp != ( el_kind l ) LK_HANDLE { ^ -1 } {}
+    // (one loan for each place that gave it the value: `? c { = v a } {}`)
+    : i loans ( av_loans av )
+    : ~ b dead F
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? | | ! ( el_is_loan l ) != ( el_place l ) sp != ( el_kind l ) LK_HANDLE { ^ -1 } {}
+        ? ( sq_has ( st_dead st ) l ) { = dead T } {}
+        = k + k 1
+    }
     ? == own OW_L { ^ ? == ( av_own cur ) ? sink OW_P OW_O src -1 } {}
-    ? | | | != ( av_own cur ) OW_X < g_f_took 0 != ( im_get g_f_took vid 0 ) + src 1 ( sq_has ( st_dead st ) l ) { ^ -1 } {}
+    ? | | | != ( av_own cur ) OW_X < g_f_took 0 != ( im_get g_f_took vid 0 ) + src 1 dead { ^ -1 } {}
     ^ src
 }
 
@@ -27158,7 +27170,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( fv_byref vid ) { ( __eng_param_does st vid ? ends 0 2 ) ^ } {}
     // (…and of a parameter handed on, this function's callers are told: SM_GIVES 3.)
     ? && ! ends && >= ( fv_pidx vid ) 0 == ( fp_mode ( fv_pidx vid ) ) PM_INOUT { = g_s_gives ( sq_add g_s_gives ( tp2 ( fv_pidx vid ) 3 ) ) ^ } {}
-    : i src ( takeover_source st vid )
+    : i src ( takeover_source st vid F )
     ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) ^ } {}
     ? && ! ends ! ( __eng_nc_local vid ) { ^ } {}
     : i av ( st_av st vid )
@@ -29996,11 +30008,11 @@ unsafe @ eng_byte s w i k → i {
                             }
                             = held ( sq_union held ( held_sub ( av_held av ) lpath ) )
                             // (…one that is this function's own on some calls goes on in the
-                            // result, and its views of its own parts with it. AGORA-1842. Not one
-                            // with no copy: who keeps that result has to know it for a lend.)
-                            ? && && have_dest == lpath 0 && ( op_is_place ok ) && && == ( pl_path ok ) 0 == ( fv_kind ( pl_var ok ) ) VK_TEMP && ( fx_has ( pl_var ok ) FX_CALL_MIXED ) || == ( fv_ty ( pl_var ok ) ) ET_NONE ( et_copyable ( fv_ty ( pl_var ok ) ) ) {
+                            // result, and its views of its own parts with it. AGORA-1842)
+                            ? && && have_dest == lpath 0 && ( op_is_place ok ) && && == ( pl_path ok ) 0 == ( fv_kind ( pl_var ok ) ) VK_TEMP ( fx_has ( pl_var ok ) FX_CALL_MIXED ) {
+                                // (One with no copy stays a lend for what takes it.)
                                 = held ( eng_held_of_own st ( av_make OW_L 0 ( sq_add 0 ( pl_make ( pl_var ok ) 0 ) ) held F ) ( pl_make dest 0 ) ( st_dead st ) )
-                                ( fx_set dest FX_CALL_MIXED )
+                                ? ( et_copyable ( fv_ty dest ) ) { ( fx_set dest FX_CALL_MIXED ) } {}
                             } {}
                         }
                     }
@@ -30149,7 +30161,7 @@ unsafe @ eng_byte s w i k → i {
             : i op ( wv_at ops i )
             ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 | ( sm_has f SM_GIVES ( tp2 i 0 ) ) ( sm_has f SM_GIVES ( tp2 i 2 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) {
                 : i vid ( pl_var op )
-                : i src ( takeover_source st vid )
+                : i src ( takeover_source st vid T )
                 ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) } {
                     // (…and one of the payload a match took out of an option or a
                     // result, which goes with it, as where that name is handed on)
@@ -69565,10 +69577,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // owners - the payload of an option a call lent on some runs, `?? q {
         // T a → … @ ?String { T a } }`: only the one whose value it holds
         // gives it up, as where a `sink` takes it, mem_udrop_alias_move_own.)
-        // (…nor, where the route copies what it lends, one it reaches only by
-        // way of a binding that borrows from it: the store holds that
-        // binding's own value or the copy, __lent_via.)
-        ? || || __settled __copied1 ? == 0 ( nurl_str_len __cp ) ( __part_of_src syms ptr src ) ( __part_src syms ptr src ) {} { ? || __pcall __many { ( __src_leaves_by_identity syms cg src ptr __cp ) } { ( mem_alias_src_leaves syms cg src ptr __cp ) } }
+        // (…and one it reaches by way of a binding that borrows from it, where
+        // the route copies what it lends: what was copied stays. __lent_via)
+        ? || || __settled __copied1 ( __part_of_src syms ptr src ) {} { ? || || __pcall __many && != 0 ( nurl_str_len __cp ) ( __lent_via syms ptr src ) { ( __src_leaves_by_identity syms cg src ptr __cp ) } { ( mem_alias_src_leaves syms cg src ptr __cp ) } }
     }
 }
 
@@ -109462,6 +109473,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // A borrowed String / Vec stored into the aggregate: its copy.
         ? ! ( is_ident_tok fld_first_tt ) {
             = g_lc_want 1
+            // (…in a literal handed back, a parameter's value that an arm names is
+            // the caller's, and so is the literal then: a lend, CORE_VF_AGGLEND.)
+            ? agg_returned { ( __join_sel_params_stay syms fty ) } {}
             = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
             // (…and a join whose arms are all a global set at start: none owns
             // anything, so no arm says who does. AGORA-1773)
@@ -142146,6 +142160,21 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ( nurl_print on ) ( nurl_print `:\n` )
         ( nurl_sym_def syms `__cur_lbl__` on )
     }
+}
+
+// Of the names the arms of the join just made give away, a value with no copy,
+// those of parameters the caller keeps are left out, and their second names: they
+// are lent.
+@ __join_sel_params_stay i syms s ty → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` )
+    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ v } {}
+    : ~ s go ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( __borrowed_param_name syms ( __pmove_param syms nm ) ) {} { = go ( nurl_str_cat4 go nm ` ` ( nurl_str_cat sel ` ` ) ) }
+    }
+    ( nurl_sym_def syms `__last_join_vbsel__` go )
 }
 
 // A join bound to `name` lends its value on some path at least: noted for a

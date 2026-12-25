@@ -32,3 +32,6 @@
   (AGORA-1503). `: ~ Job j from  = . j w x`: `j` borrows, `from` may still be read,
   and what the field held is released where `from` ends. `j` took the value over
   before, and the store released it at once.
+- **A closure may give away a name of a name that borrows** (AGORA-1503).
+  `: ~ H v p  : H z v  : ( @ i ) g \ → i { ^ ( eat z ) }`: `z` takes the value from
+  the local or the parameter `p`. With a local it was refused.

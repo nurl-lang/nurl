@@ -3424,17 +3424,22 @@ class FnCheck:
         self.inout_taken(st, takes)
         return out
 
-    def takeover_source(self, st, vid):
+    def takeover_source(self, st, vid, clo=False):
         """The local or `sink` parameter that `vid` - a `: ~` copy of a struct or
         an enum, no handle - copied whole and still borrows, where that
-        binding owns its value outright; None otherwise."""
+        binding owns its value outright; None otherwise.  (`clo`: a closure's,
+        which takes a parameter's value as well through a `:` name: given away
+        so, the function takes the parameter over, as where it hands the name
+        on itself.  Not what the closure holds by pointer, AGORA-1507.)"""
         # (or where a call made the copy the owner on another path, a loop's
         # earlier round or an arm: the copy there and the local moved, and
         # taken over again both agree - AGORA-1228)
         v, av = self.fn.vars[vid], st.vals.get(vid)
         again = av is not None and av.own == "O" and vid in self.io_took
-        if (av is None or not (av.own == "L" or again) or av.call or len(av.alias) != 1 or len(av.loans) != 1
-                or v.kind != "local" or not v.mut or v.ty is None or v.ty[0] != "named"
+        if (av is None or not (av.own == "L" or again) or av.call or len(av.alias) != 1 or not av.loans
+                # (…a `:` name of a `: ~` one too, `: ~ H v a  : H z v`: a
+                # closure takes it)
+                or v.kind != "local" or not (v.mut or self.nc_local(vid)) or v.ty is None or v.ty[0] != "named"
                 or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)
                 # (…nor a plain struct, which has a copy: its drop stays with
                 # the local, AGORA-1772)
@@ -3442,11 +3447,14 @@ class FnCheck:
             return None
         (src, spath), = av.alias
         cur = st.vals.get(src)
-        sink = src in self.pidx and self.fn.modes[self.pidx[src]] == "sink"
+        sink = src in self.pidx and (self.fn.modes[self.pidx[src]] == "sink"
+                                     or clo and not v.mut and self.fn.modes[self.pidx[src]] == "in"
+                                     and self.pidx[src] >= self.ncap)
         if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
                 or again and (self.io_took[vid] != src or not av.loans.isdisjoint(st.dead))
                 or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
-                or self.loans.get(next(iter(av.loans))) != ((src, ()), "handle")):
+                # (one loan for each place that gave it the value: `? c { = v a } {}`)
+                or any(self.loans.get(l) != ((src, ()), "handle") for l in av.loans)):
             return None
         return src
 
@@ -4878,14 +4886,13 @@ class FnCheck:
                     loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k, ix=pix))
                 held |= hsub(av.held, tuple(path))
                 if (dest_vid is not None and not path and ops[k][0] == "v" and not ops[k][2]
-                        and ops[k][1] in self.call_mixed and self.fn.vars[ops[k][1]].kind == "temp"
-                        and (self.fn.vars[ops[k][1]].ty is None or self.T.copyable(self.fn.vars[ops[k][1]].ty))):
+                        and ops[k][1] in self.call_mixed and self.fn.vars[ops[k][1]].kind == "temp"):
                     # (…one that is this function's own on some calls goes on
-                    # in the result, and its views of its own parts with it.
-                    # Not one with no copy: who keeps that result has to know
-                    # it for a lend)
+                    # in the result, and its views of its own parts with it)
                     held = set(self.held_of_own(st, AV("L", (), {(ops[k][1], ())}, held), dest_vid))
-                    self.call_mixed.add(dest_vid)
+                    if self.fn.vars[dest_vid].ty is not None and self.T.copyable(self.fn.vars[dest_vid].ty):
+                        # (one with no copy stays a lend for what takes it)
+                        self.call_mixed.add(dest_vid)
             if whole or part:
                 # (its own on the calls that handed a temporary back, a lend
                 # of the other arguments on the rest: owned per call)
@@ -5580,7 +5587,7 @@ class FnCheck:
                 cv = body.vars[body.params[i]]
                 if (not {(i, 0), (i, 2)}.isdisjoint(map(tuple, sm.get("gives", ()))) if getattr(cv, "byref", False)
                         else getattr(cv, "flagcap", False) and i in sm.get("consumes", ())):
-                    src = self.takeover_source(st, op[1])
+                    src = self.takeover_source(st, op[1], clo=True)
                     if src is not None:
                         takes.append((op[1], src))
                     elif self.names_payload(st, op[1]) and self.take_payload(st, st.vals[op[1]], line):
