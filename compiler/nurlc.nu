@@ -7129,7 +7129,16 @@ unsafe @ nurl_cg_lbl i h s hint → s {
         ? is_param {
             ? ( __is_vec_get cn ) { ? == ai 0 { ( __record_param_idx syms `__fn_retpart__` r ) } {} }
             { ( __retfwd_note self ( nurl_str_cat4 cn `:` ( nurl_str_int ai ) ( nurl_str_cat `:` ( nurl_str_int pi ) ) ) ) }
-        } {}
+        } {
+            // (…or a second name of one, `: String u o  ^ @ ?String { T ( pick
+            // c u ) }`: the parameters it is a cursor over.)
+            : ~ s al ? || == 0 ( nurl_str_len up ) != 0 ( nurl_str_starts cn `vec_get` ) `` ( nurl_sym_get2 syms up `__alias` )
+            ~ != 0 ( nurl_str_len al ) {
+                : s w ( str_first_word al ) = al ( str_skip_word al )
+                : s wp ( nurl_sym_get2 syms w `__pname` )
+                ? && != 0 ( nurl_str_len wp ) ! ( __param_owned_slot syms w ) { ( __retfwd_note self ( nurl_str_cat4 cn `:` ( nurl_str_int ai ) ( nurl_str_cat `:` ( nurl_str_int ( __param_index syms wp ) ) ) ) ) } {}
+            }
+        }
         = ai + ai 1
     }
 }
@@ -21761,6 +21770,22 @@ unsafe @ eng_byte s w i k → i {
     ? ( fx_has src FX_CALL_TWICE ) { ( fx_set vid FX_CALL_TWICE ) } {}
 }
 
+// Is `v` the result of a call that is the caller's own on some runs - by that
+// call's own answer, or by that of a call it hands back whole, `( id ( pick c
+// a ) )`?
+@ eng_call_mixed i v → b {
+    ? ( fx_has v FX_CALL_MIXED ) { ^ T } {}
+    ? != ( fv_kind v ) VK_TEMP { ^ F } {}
+    : i lent ( wv_at g_fx_lent v )
+    : ~ i k 0
+    ~ < k ( sq_len lent ) {
+        : i op ( sq_at lent k )
+        ? && && ( op_is_place op ) == ( pl_path op ) 0 && == ( fv_kind ( pl_var op ) ) VK_TEMP ( eng_call_mixed ( pl_var op ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Is one of `loans` a handle loan?
 @ eng_has_handle_loan i loans → b {
     : ~ i k 0
@@ -29207,16 +29232,7 @@ unsafe @ eng_byte s w i k → i {
             } {}
         } {}
         ? & == loans 0 == alias 0 { ^ ( av_make OW_N 0 0 held F ) } {}
-        // (…and one that hands back whole what a call made for it: that call's
-        // answer is this one's, `( id ( pick c a ) )`.)
-        : ~ b mixd != 0 ( smb sb SM_MIXED )
-        : ~ i ml ? && have_dest ! mixd ( sq_len ( wv_at g_fx_lent dest ) ) 0
-        ~ > ml 0 {
-            = ml - ml 1
-            : i mop ( sq_at ( wv_at g_fx_lent dest ) ml )
-            ? && ( op_is_place mop ) && == ( pl_path mop ) 0 && == ( fv_kind ( pl_var mop ) ) VK_TEMP ( fx_has ( pl_var mop ) FX_CALL_MIXED ) { = mixd T } {}
-        }
-        ? & mixd have_dest { ( fx_set dest FX_CALL_MIXED ) } {}
+        ? & != 0 ( smb sb SM_MIXED ) have_dest { ( fx_set dest FX_CALL_MIXED ) } {}
         ^ ( av_make OW_L loans alias held T )
     } {}
     ( wv_drop avs )
@@ -33109,7 +33125,7 @@ unsafe @ eng_byte s w i k → i {
         // calls too - the answer nurlc hands on, per call; and so is a field
         // read out of the call where it stands, `^ . ( f x ) s`, which leaves
         // the result with the read)
-        ? && && ( op_is_place op ) || whole == ( fv_kind ( pl_var op ) ) VK_TEMP ( fx_has ( pl_var op ) FX_CALL_MIXED ) { = g_fc_ret_fresh 1 } {}
+        ? && && ( op_is_place op ) || whole == ( fv_kind ( pl_var op ) ) VK_TEMP ( eng_call_mixed ( pl_var op ) ) { = g_fc_ret_fresh 1 } {}
         // (…and a `?` / `??` that is an owner of this function's on some
         // path: `^ ? c x l`, `l` a local.)
         ? selected { = g_fc_ret_fresh 1 } {}
@@ -134498,9 +134514,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 }
 
 // A returned literal lends what the call in it does, `^ @ ?String { T ( pick
-// c ? d b u ) }`: of a join that call was handed, each parameter an arm names,
-// by its own name or a second one (`: String u o`), may be what goes back.
+// c p ) }`; and of a join that call was handed, `( pick c ? d b u )`, each
+// parameter an arm names, by its own name or a second one (`: String u o`),
+// may be what goes back.
 @ __ret_call_joins_lend i syms → v {
+    ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_call_lend_key__` ) ? != 0 ( nurl_str_len g_call_proots ) ( nurl_str_cat g_call_proots `` ) ? != 0 ( nurl_str_len g_call_roots ) ( nurl_str_cat g_call_roots `` ) ( nurl_sym_get syms `__last_call_args__` ) )
     : ~ s rest ( nurl_sym_get syms `__last_call_join_phi__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )

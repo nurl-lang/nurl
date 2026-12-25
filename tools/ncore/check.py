@@ -4594,14 +4594,20 @@ class FnCheck:
                     held = {(hp, l) for hp, l in held if hp}
             if not loans and not alias:
                 return AV("N", (), (), held)
-            # (…and one that hands back whole what a call made for it: that
-            # call's answer is this one's, `( id ( pick c a ) )`)
-            if dest_vid is not None and (sm.get("mixed") or any(
-                    op[0] == "v" and not op[2] and op[1] in self.call_mixed and self.fn.vars[op[1]].kind == "temp"
-                    for op in self.call_lent[dest_vid])):
+            if sm.get("mixed") and dest_vid is not None:
                 self.call_mixed.add(dest_vid)
             return AV("L", loans, alias, held, call=True)
         return NONE
+
+    def is_call_mixed(self, vid):
+        """Is `vid` the result of a call that is the caller's own on some runs:
+        by that call's own answer, or by that of a call it hands back whole,
+        `( id ( pick c a ) )`?  (nurlc's eng_call_mixed)"""
+        if vid in self.call_mixed:
+            return True
+        return self.fn.vars[vid].kind == "temp" and any(
+            op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "temp" and self.is_call_mixed(op[1])
+            for op in self.call_lent.get(vid, ()))
 
     def ho_on(self, av, place=None):
         """Does `av` hold the borrow the field hand-over made of the first
@@ -8599,7 +8605,7 @@ class FnCheck:
                     # `None` hands no storage over, nor does a binding that
                     # was only ever given one)
                     self.ret_fresh = True
-                if op[0] == "v" and op[1] in self.call_mixed and (not op[2] or op[1] in self.call_temps):
+                if op[0] == "v" and self.is_call_mixed(op[1]) and (not op[2] or op[1] in self.call_temps):
                     # (…and a call's result that is the caller's own on some
                     # calls, handed back as it is, or a field read out of the
                     # call where it stands: so is this function's)

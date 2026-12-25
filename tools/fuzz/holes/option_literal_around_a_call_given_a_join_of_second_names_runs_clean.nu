@@ -15,6 +15,8 @@ $ `stdlib/core/string.nu`
     ^ @ ?String { T ( pick c ? c b u ) }
 }
 
-@ run b c → i { : ?String r ( f c ( mk 1 ) ( mk 2 ) ) ^ ( len r ) }
+@ g b c String a → ?String { : String b a ^ @ ?String { T ( pick c b ) } }
 
-@ main → i { ^ - + ( run T ) ( run F ) 60 }
+@ run b c → i { : ?String r ( f c ( mk 1 ) ( mk 2 ) ) ^ + ( len r ) ( len ( g c ( mk 3 ) ) ) }
+
+@ main → i { ^ - + ( run T ) ( run F ) 120 }
