@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.12] — 2026-12-24
+## [0.3.13] — 2026-12-25
 
 Requires NURL 0.106.0 (stdlib/ext/http_pure.nu's `hp_conn_reusable` and `hp_stream_unanswered`).
 
@@ -8,6 +8,18 @@ Requires NURL 0.106.0 (stdlib/ext/http_pure.nu's `hp_conn_reusable` and `hp_stre
 
 - **A request no longer fails because the server closed the kept HTTP/1.1 connection while it was idle** (AGORA-1643). The connection is looked at before it is used: one that has ended, or has bytes on it that nobody asked for, is let go and a new one is dialed. When the server closes it under the request, before a byte of an answer, a GET, HEAD, PUT, DELETE, OPTIONS or TRACE goes once more on a new connection. A POST never does. Such a request answered `HcProtocol`.
 - **A body that ends with its connection is an error when a reset cut it** (AGORA-1737). It was handed over as whole.
+
+## [0.3.12] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/http_watch.nu`).
+
+### Security
+
+- **A header whose name or value holds a line break is refused** (AGORA-1761), with `HcOther`, over every protocol. Over HTTP/1.1 what stood after the line break was sent as a header of its own, so a value from outside could add headers to a request.
+
+### Changed
+
+- **A program without telemetry compiles none of it** (AGORA-1761). The client tells of its requests by `stdlib/ext/http_watch.nu`; what makes spans of them is there when `packages/otel` starts, or `( http_telemetry_on )` is called. A request takes the current trace along from then on, not before.
 
 ## [0.3.11] — 2026-12-24
 

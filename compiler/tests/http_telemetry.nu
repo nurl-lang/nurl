@@ -255,6 +255,7 @@ $ `stdlib/std/trace.nu`
 @ main → i {
     ( with_server \ i port → v { ( requests port ) } )
     ( tell `without an SDK` 0 )
+    ? ! ( http_telemetry_on ) { ( nurl_println `nobody else listens` ) } {}
     : i sdk ( install )
     ( with_server \ i port → v { ( requests port ) } )
     ( tell `with one` 13 )

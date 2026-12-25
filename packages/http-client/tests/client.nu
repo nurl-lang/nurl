@@ -8,6 +8,7 @@
 $ `stdlib/std/args.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `../src/http_client.nu`
@@ -69,6 +70,16 @@ $ `../src/http_client.nu`
             ? ( seen_same got want ) { ( ok name ) } { ( bad name ( string_data got ) ) }
         }
         F e → { ( bad name ( http_client_err_name e ) ) }
+    }
+}
+
+// A header that would be two, or none, on the wire goes nowhere.
+@ check_refused_header HttpClient c String url s name s value → v {
+    : ( Vec Header ) hs ( vec_new [Header] )
+    ( vec_push [Header] hs ( header_new name value ) )
+    ?? ( http_client_request c `GET` ( string_data url ) hs ( vec_new [u] ) ) {
+        T r → { ( bad `refused_header` `it was sent` ) }
+        F e → { ?? e { HcOther → { ( ok `refused_header` ) } _ → { ( bad `refused_header` ( http_client_err_name e ) ) } } }
     }
 }
 
@@ -209,6 +220,11 @@ $ `../src/http_client.nu`
     ( check_get c `redirect_chain` `http` http_port `/redir1` 200 `arrived` 0 )
     // relative redirect from a subpath merges against the base directory
     ( check_get c `relative_redirect` `http` http_port `/a/b/deep` 200 `sibling` 0 )
+
+    // ── headers that are none ──
+    ( check_refused_header c ( base `http` http_port `/` ) `X-Name` `a\r\nEvil: 1` )
+    ( check_refused_header c ( base `http` http_port `/` ) `X-Name` `a\nEvil: 1` )
+    ( check_refused_header c ( base `http` http_port `/` ) `X: 1\r\nEvil` `1` )
 
     // ── redirect cap ──
     ( http_client_set_max_redirects c 0 )

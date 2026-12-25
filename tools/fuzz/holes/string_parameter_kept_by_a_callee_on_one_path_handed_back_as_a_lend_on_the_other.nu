@@ -1,7 +1,8 @@
 // string_parameter_kept_by_a_callee_on_one_path_handed_back_as_a_lend_on_the_other: agora #743 — as string_parameter_kept_on_one_path_handed_back_as_a_lend_on_the_other, the keep made by a callee that always keeps it (`^ ( f1 log p c )`)
 // Closed: a return that hands back what a call may lend out of a parameter the function takes over on another path is refused at module end, where whether it takes it over is known (__pfo_lend_note, resolve_pfo_lends; agora #743).
 // main 3b63ee3b: accepted; AddressSanitizer: heap-use-after-free.
-// map: §7.6 | A2 | rejected | - | agora #743: as string_parameter_kept_on_one_path_handed_back_as_a_lend_on_the_other, the keep made by a callee that always keeps it (`^ ( f1 log p c )`)
+// Since AGORA-1577 accepted: what a return lends out of a parameter the function takes over is copied, however it is reached.
+// map: §7.6 | A2 | runs-clean | - | agora #743: as string_parameter_kept_on_one_path_handed_back_as_a_lend_on_the_other, the keep made by a callee that always keeps it (`^ ( f1 log p c )`)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

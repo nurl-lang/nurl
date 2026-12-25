@@ -56,8 +56,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/tls.nu`
 $ `stdlib/std/url.nu`
-$ `stdlib/std/trace.nu`
-$ `stdlib/ext/http_span.nu`
+$ `stdlib/ext/http_watch.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/std/time.nu`
@@ -476,7 +475,7 @@ raw : HttpConnImpl {
     i no_body  // 1 = this response has no body by definition (HEAD, 1xx, 204, 304)
     i body_max  // decoded-body cap in bytes; 0 = unlimited; over → err 7
     i body_total  // decoded body bytes handed out so far (against body_max)
-    TraceAsyncSpan span  // the request's, which ends with this state; none where the caller keeps its own
+    HttpWatched watched  // the request, over with this state; none where the caller tells of its own
 }
 
 // A HttpStreamState is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -978,7 +977,7 @@ i body_len s headers_blob s ua i keepalive → ( Vec u ) {
     ? != . st finished 0 { ^ v } {}
     ( __hp_pump_on st )
     // (The answer had come, and is not whole.)
-    ? != . st err_kind 0 { ( http_client_span_failed . . st span span ( __hp_err_word . st err_kind ) ) } {}
+    ? != . st err_kind 0 { ( http_failed . st watched . st err_kind ) } {}
 }
 
 @ __hp_pump_on * HttpStreamStateImpl st → v {
@@ -1078,7 +1077,7 @@ i body_len s headers_blob s ua i keepalive → ( Vec u ) {
 @ __hp_state_new sink HttpConn c → HttpStreamState {
     ^ @ HttpStreamState { ( shared_new [HttpStreamStateImpl] @ HttpStreamStateImpl {
             c ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [String] ) ( vec_new [String] )
-            0 0 0 0 0 0 0 0 0 0 0 0 0 0 ( trace_async_none )
+            0 0 0 0 0 0 0 0 0 0 0 0 0 0 ( http_unwatched )
         } ) }
 }
 
@@ -1168,44 +1167,6 @@ i body_len s headers_blob s ua i keepalive → ( Vec u ) {
     ^ @ ?HttpConn { F # HttpConn 0 }
 }
 
-// What a transport's error is called in a span.
-@ __hp_err_word i kind → s {
-    ^ ? == kind 1 `connect` ? == kind 2 `timeout` ? == kind 3 `tls` ? == kind 4 `dns` ? == kind 7 `too_large` `_OTHER`
-}
-
-// Do the header lines name a trace?
-@ __hp_names_a_trace s blob → b {
-    : ( Slice u ) all ( slice_of_str blob )
-    : ~ i at 0
-    ~ <= + at 12 . all len {
-        ? && == 116 | 32 ( slice_byte all at ) ( string_starts_with ( string_to_lower ( string_from_slice all at 12 ) ) `traceparent:` ) { ^ T } {}
-        ~ && < at . all len != 10 ( slice_byte all at ) { = at + at 1 }
-        = at + at 1
-    }
-    ^ F
-}
-
-// The header lines with those of trace `c` instead of any that are there.
-@ _hp_headers_traced s blob SpanContext c → String {
-    : ( Slice u ) all ( slice_of_str blob )
-    : String out ( string_with_cap + . all len 80 )
-    : ~ i at 0
-    ~ < at . all len {
-        : ~ i end at
-        ~ && < end . all len != 10 ( slice_byte all end ) { = end + end 1 }
-        : i next ? < end . all len + end 1 end
-        : String line ( string_to_lower ( string_from_slice all at ? < - next at 12 - next at 12 ) )
-        ? || ( string_starts_with line `traceparent:` ) ( string_starts_with line `tracestate:` ) {} {
-            ( string_push_window out all at - next at )
-        }
-        = at next
-    }
-    // (The last line may come without its end.)
-    ? && > ( string_len out ) 0 != 10 ( string_get out - ( string_len out ) 1 ) { ( string_push_str out `\r\n` ) } {}
-    ( trace_context_push_headers out c )
-    ^ out
-}
-
 // Open a stream: parse the URL, connect, send the request, read headers,
 // following redirects up to `maxredir` when `follow` is set. A 303, and a
 // 301/302 answering a POST, turn the next request into a body-less GET
@@ -1239,12 +1200,12 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                 : i is_https ( nurl_str_eq ( string_data . u scheme ) `https` )
                 : i port ( url_port_or_default u )
                 : String tgt ( url_request_target u )
-                // (Each hop is a request of its own, and has a span of its own.)
-                : TraceAsyncSpan span ( http_client_span ( string_data cur_method ) ( string_data . u scheme ) ( string_data . u host ) port ( string_data tgt ) redirects )
+                // (Each hop is a request of its own.)
+                : HttpWatched watched ( http_sends ( string_data cur_method ) ( string_data . u scheme ) ( string_data . u host ) port ( string_data tgt ) redirects )
                 : !HttpConn i co ( hp_conn_open is_https ( string_data . u host ) port ( string_data . u host ) verify )
                 ?? co {
                     F e → {
-                        ( http_client_span_failed . span span ( __hp_err_word e ) )
+                        ( http_failed watched e )
                         = result ( __hp_failed_state e )
                         = looping F
                     }
@@ -1253,14 +1214,13 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                         : HttpStreamState h ( __hp_state_new conn )
                         : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
                         ? ( nurl_str_eq ( string_data cur_method ) `HEAD` ) { = . st no_body 1 } {}
-                        : SpanContext trace ( http_client_context span ( __hp_names_a_trace ( string_data cur_headers ) ) )
-                        : String traced ? ( span_context_valid trace ) ( _hp_headers_traced ( string_data cur_headers ) trace ) ( string_new )
+                        : String along ( http_along watched ( string_data cur_headers ) )
                         : ( Vec u ) head ( __hp_request_head ( string_data cur_method ) ( string_data . u host ) port is_https ( string_data tgt ) cur_len
-                        ? ( span_context_valid trace ) ( string_data traced ) ( string_data cur_headers ) ua 0 )
-                        = . st span span
+                        ? > ( string_len along ) 0 ( string_data along ) ( string_data cur_headers ) ua 0 )
+                        = . st watched watched
                         : i werr ( __hp_write_request . st conn head ( __hp_one_piece cur_body cur_len ) )
                         ? != werr 0 {
-                            ( http_client_span_failed . . st span span ( __hp_err_word werr ) )
+                            ( http_failed . st watched werr )
                             = . st err_kind werr
                             = . st finished 1
                             = result h
@@ -1268,14 +1228,14 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                         } {
                             : i herr ( __hp_read_headers st )
                             ? != herr 0 {
-                                ( http_client_span_failed . . st span span ( __hp_err_word herr ) )
+                                ( http_failed . st watched herr )
                                 = . st err_kind herr
                                 = . st finished 1
                                 = result h
                                 = looping F
                             } {
                                 : i sc . st status
-                                ( http_client_span_done . . st span span sc `1.1` )
+                                ( http_came . st watched sc `1.1` )
                                 : b is_redir & != follow 0 ( __hp_is_redirect sc )
                                 : String loc ( __hp_find_location st )
                                 : b have_loc > ( string_len loc ) 0
