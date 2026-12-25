@@ -19,7 +19,7 @@ unsafe & `c` @ nurl_call_code *u f *u a → i
 @ say s what b ok → v { ( nurl_print what ) ( nurl_println ? ok `: yes` `: NO` ) }
 
 // mov eax, n; ret
-unsafe @ put_code *u p i n → v {
+unsafe @ put_code * u p i n → v {
     = . p 0 # u 184
     = . p 1 # u n
     = . p 2 # u 0
