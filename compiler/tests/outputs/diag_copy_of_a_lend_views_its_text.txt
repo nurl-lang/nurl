@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_copy_of_a_lend_views_its_text.nu:20:5: error: 'y.f.v' holds a view of 'a.t' (one stored into it, or captured by it), and 'a.t' ended at line 19 — 'a' was given a new value. Using 'y.f.v' now would read freed memory. Keep 'a.t' unchanged until 'y.f.v' is done, or have 'y.f.v' hold a copy that owns its data (string_from, slice_to_vec).
+    ( nurl_println . . y f v )
+    ^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

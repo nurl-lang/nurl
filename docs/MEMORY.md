@@ -583,7 +583,8 @@ the same way: an owner moves, a borrow is copied.
 - `: ( Vec i ) b a` moves `a` into `b` when `a` owns its value; `a` is
   then dead.
 - `: ~ ( Vec i ) cur a` is a *cursor*: a mutable working binding that
-  borrows `a` (§7.6).
+  borrows `a` (§7.6). So is a `: ~` name of a value of any type that cannot be
+  copied: `: ~ Conn c a  = c ( open )` releases nothing of `a`.
 - `= b a` moves an owner and copies a borrow, like `:`. The move is made
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
@@ -609,7 +610,14 @@ the same way: an owner moves, a borrow is copied.
   through the cursor, and a binding of a call that hands `y` back whole
   (`: T k ( id y )  = z k`). Where `z` ends no later than `y`, it is one
   more second name of `y` instead, except that a block and a field store
-  move `y` there too.
+  move `y` there too. A value with no copy moves by `= z k` in either case.
+- Of a type with no copy, a name that holds another's value on some paths
+  (`: ~ H a o  ? c { = a ( mk ) } {}`) hands that value on where it holds it,
+  and so does a second name of it (`: H z a`): `( eat z )` moves `o` on those
+  paths, and `o` is not read after. `o` may be a parameter: the function takes
+  it over then, as where it hands `o` on by name. A closure that gives such a
+  name away, or that is handed back with it, is refused: it cannot take the
+  value out of `o`.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so
@@ -619,6 +627,19 @@ the same way: an owner moves, a borrow is copied.
   nothing: it borrows the field on that path and `a` on the other. A
   `sink` that takes the binding takes the field or `a` with it, so both
   are then moved on some paths.
+- What takes a value over - a literal's field, a field store, a push, a
+  `sink` - takes one with no copy out of a `?` / `??` or a value block as it
+  takes the name written there: `( eat ? c a ( make ) )` moves `a` on the
+  paths where its arm runs, and `@ Box { { : T l ( make ) l } 1 }` moves
+  `l`. An arm that only lends (a field, a parameter the function reads, what
+  a call hands back of its argument) is refused there: nothing can be
+  copied, and the owner keeps the value. One with a copy is copied where an
+  arm names it. An element of a slice literal is given so, too. A block that
+  ends in a name is that name: `( eat { a } )` is refused where `( eat a )` is.
+- A `:` binding of a join whose arms name payloads or cursors,
+  `: T z ? c w x`, is lent the one its arm names, and handing `z` on hands
+  that one on: the option it was matched out of is moved, and the other
+  keeps its value.
 - A binding of a join with a fresh arm, `: String e ? c m ( mk )`, in a
   block inside that of `m` is `m` under another name where `c` holds: `m`
   may be read, changed or given another value while `e` lives, and the
@@ -719,10 +740,12 @@ read and drop it again. The check follows every path: a
 binding that borrows on one of them is refused. `: ~ T c ( mem_dup p )` is
 a value of its own, and so is one given a fresh value (`= cur ( vec_new )`)
 before the call, or a match's payload bound out of the match (`: ~ T x ??
-r { T v → v … }`). A copy of a value with a `% Drop` of its own, taken from
-a local that owns it outright (a `let`, a `sink` parameter), holds that
-local's drop: such a call makes it the owner, and the local is moved there
-— reading it afterwards is a use of a moved value. Such a call in
+r { T v → v … }`). A `: ~` name of a value that cannot be copied, taken from
+a local that owns it outright (a `let`, a `sink` parameter), may be passed
+so: such a call makes it the owner, and the local is moved there
+— reading it afterwards is a use of a moved value. So does a call that is
+handed a field of it (`: ~ Job j a  ( mem_replace [T] . j w x )`): what the
+field owned may leave, and another value stays. Such a call in
 a loop, or in an arm met by a path where the copy took over already,
 takes over again: on every path it is then the owner and the local is
 moved. That holds only while no other move of the local has ended the

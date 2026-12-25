@@ -372,10 +372,9 @@ IN_VEC = ('some_at', 'some_at_name', 'some', 'some_name', 'some_join')
 
 
 def in_vec(t):
-    """Is there a `( Vec T )` of it?  (A result has no spelling there, a slice is
-    no type argument, and the library's code is not compiled for an option of an
-    option.)"""
-    return t.ty[0] not in '![' and t.key != 'ooS'
+    """Is there a `( Vec T )` of it?  (A result has no spelling there, and a slice
+    is no type argument.)"""
+    return t.ty[0] not in '!['
 
 
 def extra(t):
