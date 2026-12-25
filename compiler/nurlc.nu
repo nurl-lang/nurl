@@ -50522,10 +50522,10 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 ~ != 0 ( nurl_str_len arest ) {
                     : s asrc ( str_first_word arest ) = arest ( str_skip_word arest )
                     // A cursor over a parameter: that parameter is kept
-                    // exactly when the callee keeps this argument.
+                    // exactly when the callee keeps this argument - not where that is handed a copy, __lent_src.
                     : s apn ( nurl_sym_get2 syms asrc `__pname` )
                     : i api ( __param_index syms apn )
-                    ? & != 0 ( nurl_str_len apn ) >= api 0
+                    ? & & != 0 ( nurl_str_len apn ) >= api 0 ! && positional ( __lent_src syms uptr asrc )
                     // (…but not by one that a `=` gave another value on some
                     // path, `: ~ String z p  ? c { = z ( mk ) } {}`: what it
                     // borrows is copied into the call, by its flag, and the
@@ -105636,7 +105636,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // with none, by identity is by its flag, which fld_lent says.)
             // (…an owner re-pointed at a parameter, `= r a`, included: its
             // own flag says, __call_owned_by - AGORA-1234.)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) { = fld_idown ( __own_by_identity syms cg __iup F -1 ) } {
+            // (…and of a parameter this function owns, `sink`. AGORA-1843)
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_owned_param syms __iup ) {
+                = fld_idown ( __own_by_identity syms cg __iup F -1 )
+                // (…and copied nowhere it takes that value over: a second name's
+                // own flag says only whether the first one's call made it one.)
+                ? && != 0 ( nurl_str_len fld_idown ) && != 0 ( nurl_str_len fld_lent ) ! ( seq fld_lent `1` ) { = fld_lent ( __and_not cg fld_lent fld_idown ) } {}
+            } {
                 // (…and one an `=` gave another binding's value, `= n m`: the
                 // literal takes that value from whichever owns it.)
                 ? & != 0 ( nurl_str_len fld_lent ) != 0 ( nurl_str_len ( __cursor_givers syms __iup ) ) {
@@ -133759,8 +133765,9 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : ~ s own ``
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        // (A parameter's value: handed over with the parameter, or refused.)
-        ? | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ ( nurl_str_cat `` `` ) } {}
+        // (A parameter's value: handed over with the parameter, or refused. Not
+        // one the binding holds only through a call's lend: __lent_via.)
+        ? & | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( __lent_via syms up w ) { ^ ( nurl_str_cat `` `` ) } {}
         ? ( __part_src syms up w ) {} { = own ( __or_i1 cg own ( __owner_gives syms cg w up ) ) }
     }
     ? == 0 ( nurl_str_len own ) { ^ ( nurl_str_cat lent `` ) } {}
@@ -135506,6 +135513,16 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ^ ( __bind_part_of_local syms up )
 }
 
+// Is a parameter this function owns among the sources of the cursor `up`?
+@ __alias_owned_param i syms s up → b {
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? ( __param_owned_slot syms w ) { ^ T } {}
+    }
+    ^ F
+}
+
 // Is the binding with drop slot `up` a cursor over an owner of this frame,
 // whole (`: String s ( ident e )`)? What it shows is released with that owner.
 @ __alias_of_local i syms s up → b {
@@ -135513,7 +135530,10 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        ? & == 0 ( nurl_sym_len2 syms w `__optparam` ) | == 0 ( nurl_sym_len2 syms w `__pname` ) ( __param_owned_slot syms w ) { ^ T } {}
+        // (A second name owns nothing itself, `: String b a`: what it names is a
+        // source here as well. AGORA-1843)
+        : b name && != 0 ( nurl_sym_len2 syms w `__alias` ) && == 0 ( nurl_sym_len2 syms w `__sborrow` ) ! ( __cursor_turned syms w )
+        ? && ! name & == 0 ( nurl_sym_len2 syms w `__optparam` ) | == 0 ( nurl_sym_len2 syms w `__pname` ) ( __param_owned_slot syms w ) { ^ T } {}
     }
     ^ F
 }
@@ -135596,11 +135616,22 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ^ & ( nurl_sym_has_word2 syms ptr `__lentvia` src ) ( __clone_supported ( nurl_sym_get2 syms ptr `__udty` ) syms )
 }
 
+// …or is `ptr` itself such a binding, which holds what a call lent out of `src`,
+// on every run or some? What takes it over by a call's argument is handed a copy where it
+// did, so a parameter `src` is not kept by that call. (AGORA-1843)
+@ __lent_src i syms s ptr s src → b {
+    ? ( __lent_via syms ptr src ) { ^ T } {}
+    : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
+    ^ && || ( seq sb `1` ) && != 0 ( nurl_str_len sb ) == ( nurl_str_get sb 0 ) 64 ( __clone_supported ( nurl_sym_get2 syms ptr `__udty` ) syms )
+}
+
 // …noted where `ptr` is made a cursor over `by`.
 @ __lentvia_note i syms s ptr s by → v {
     : s al ( nurl_sym_get2 syms by `__alias` )
     ? == 0 ( nurl_str_len al ) { ^ v } {}
-    : b lends | ( seq ( nurl_sym_get2 syms by `__sborrow` ) `1` ) ( __lent_by_bit syms by )
+    // (…or that a `=` gave another value, `: ~ String v ( mk )  = v a`: v holds
+    // a's then, and a keeps it, as __cursor_givers has it for two locals.)
+    : b lends | | ( seq ( nurl_sym_get2 syms by `__sborrow` ) `1` ) ( __lent_by_bit syms by ) ( __cursor_turned syms by )
     : s via ( __word_union ( nurl_sym_get2 syms by `__lentvia` ) ? lends al `` )
     ? == 0 ( nurl_str_len via ) { ^ v } {}
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__lentvia` ) ( __word_union ( nurl_sym_get2 syms ptr `__lentvia` ) via ) )
@@ -136257,7 +136288,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
             // (A closure's own parameter is its caller's, by a second name as
             // by its own. AGORA-1497)
             ? ( __is_clo_param syms ( nurl_sym_get2 syms w `__pname` ) ) { ^ ( nurl_str_cat `1` `` ) } {}
-            ? | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ ( nurl_str_cat `` `` ) } {}
+            // (A parameter's value goes with the parameter. Not one the binding
+            // holds only through a call's lend, `: String v ( id a )  : String z
+            // v`: what takes z over is handed a copy, and nobody takes a over,
+            // __lent_src. A returned literal lends it on: AGORA-1843.)
+            ? & | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) | lc_pub ! ( __lent_via syms up w ) { ^ ( nurl_str_cat `` `` ) } {}
             : s wf ? ( __part_src syms up w ) ( nurl_str_cat `false` `` ) ( __owner_gives syms cg w up )
             : s o ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print o ) ( nurl_print ` = or i1 ` ) ( nurl_print acc ) ( nurl_print `, ` ) ( nurl_print wf ) ( nurl_print `\n` )
