@@ -3585,7 +3585,8 @@ class FnCheck:
                                        f"while argument {m + 1} views it")
                         break
             if (avs[k].own == "O" and avs[k].loans and op[0] == "v"
-                    and (avs[k].call or op[1] in self.call_binds or self.join_lends(st, op[1]))
+                    and (avs[k].call or (op[1] in st.vals and st.vals[op[1]].call)
+                         or op[1] in self.call_binds or self.join_lends(st, op[1]))
                     and (self.join_lends(st, op[1]) or (k < len(sm["modes"]) and sm["modes"][k] == "sink")
                          or any(r[1] == k for r in sm.get("rholds", ()))
                          or any(x[2] == k for x in sm.get("stores", ())))):
@@ -7217,7 +7218,16 @@ class FnCheck:
                 tv = st.vals.get(op[1])
                 palias = frozenset(q if self.pay_wrapped(q, pty, op) else (q[0], (q[1] + (tag,))[:PATH_MAX])
                                    for q in (tv.alias if tv is not None else ()))
-                return self.lent_part(AV("O", av.loans, palias, sub, av.call and bool(av.loans)))
+                # (…and one with no copy is what a call lends on some runs, as
+                # its option is: only its owner's to give away there,
+                # agora #1832)
+                some = (pty is not None and pty[0] not in VIEW_TYPES and self.T.owns_handle(pty)
+                        and not self.T.copyable(pty) and any(
+                            l in self.loans and self.loans[l][1] == "handle" and (
+                                av.call or op[1] in self.call_binds
+                                or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"))
+                            for l in av.loans))
+                return self.lent_part(AV("O", av.loans, palias, sub, some or av.call and bool(av.loans)))
             if pty is not None and not self.T.owning(pty) and not self.T.view_capable(pty):
                 # (a payload with no room for a view or a handle - an error
                 # code and an offset - borrows nothing, whatever its option

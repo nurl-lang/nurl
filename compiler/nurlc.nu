@@ -27859,7 +27859,7 @@ unsafe @ eng_byte s w i k → i {
                     // caller's: a copy too, AGORA-1526.)
                     = copied ( sq_add copied ck ) = done T
                 } {}
-                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || ( fx_has ov FX_CALL_BIND ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
+                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || || ( fx_has ov FX_CALL_BIND ) ( av_call ( st_av st ov ) ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
                     // a binding of what a call lends on some runs only, handed
                     // to a callee that takes it: on the runs the call lent, it
                     // is a copy of a handle its owner keeps, and a value with
@@ -31445,7 +31445,10 @@ unsafe @ eng_byte s w i k → i {
                 = palias ( sq_add palias ? ( pay_wrapped q pty op ) q ( pl_make ( pl_var q ) ( ep_take ( ep_child ( pl_path q ) tag ) PATH_MAX ) ) )
                 = pa + pa 1
             }
-            ^ ( lent_part ( av_make OW_O ( av_loans av ) palias sub2 & ( av_call av ) != ( av_loans av ) 0 ) )
+            // (…and one with no copy is what a call lends on some runs, as its
+            // option is: only its owner's to give away there. AGORA-1832)
+            : b some && && && && != pty ET_NONE != ( et_kind pty ) EK_SLICE ( et_owns_handle pty ) ! ( et_copyable pty ) != 0 ( eng_call_runs av ( pl_var op ) )
+            ^ ( lent_part ( av_make OW_O ( av_loans av ) palias sub2 || some & ( av_call av ) != ( av_loans av ) 0 ) )
         } {}
         ? & & != pty ET_NONE ! ( et_owning pty ) ! ( et_view_capable pty ) {
             // (a payload with no room for a view or a handle - an error code
