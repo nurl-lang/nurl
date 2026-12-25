@@ -8084,6 +8084,9 @@ unsafe @ __arg_param_lend_root i syms → s {
     : s up ( str_first_word ( str_skip_word h ) )
     : s hix ( str_first_word ( str_skip_word ( str_skip_word h ) ) )
     ? | | ( seq lo `-` ) == 0 ( nurl_str_len up ) != 0 ( nurl_str_len ( str_skip_word ( str_skip_word ( str_skip_word h ) ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (An element of a local slice that went through two calls, `^ ( id ( id .
+    // xs i ) )`, is part of that local, not the local.)
+    ? ! ( seq ( nurl_llty ( __udty_val ( nurl_sym_get2 syms up `__udty` ) ) ) ( nurl_llty ( nurl_get_last_type ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
     // (Whether the call lent on this run is its own answer: the per-call bit
     // a result that has one carries (mem_capture_hown), else the callee's
     // module-end one — it lends on every run, and answers per call on none.
@@ -29154,7 +29157,16 @@ unsafe @ eng_byte s w i k → i {
             } {}
         } {}
         ? & == loans 0 == alias 0 { ^ ( av_make OW_N 0 0 held F ) } {}
-        ? & != 0 ( smb sb SM_MIXED ) have_dest { ( fx_set dest FX_CALL_MIXED ) } {}
+        // (…and one that hands back whole what a call made for it: that call's
+        // answer is this one's, `( id ( pick c a ) )`.)
+        : ~ b mixd != 0 ( smb sb SM_MIXED )
+        : ~ i ml ? && have_dest ! mixd ( sq_len ( wv_at g_fx_lent dest ) ) 0
+        ~ > ml 0 {
+            = ml - ml 1
+            : i mop ( sq_at ( wv_at g_fx_lent dest ) ml )
+            ? && ( op_is_place mop ) && == ( pl_path mop ) 0 && == ( fv_kind ( pl_var mop ) ) VK_TEMP ( fx_has ( pl_var mop ) FX_CALL_MIXED ) { = mixd T } {}
+        }
+        ? & mixd have_dest { ( fx_set dest FX_CALL_MIXED ) } {}
         ^ ( av_make OW_L loans alias held T )
     } {}
     ( wv_drop avs )
@@ -38354,6 +38366,13 @@ unsafe @ __ws_syncd s f i np → s {
     ^ | | ( str_contains_word ( __core_tab g_fn_drops cal ) aix ) ( str_contains_word ( nurl_sym_get g_fn_sink cal ) aix ) ( str_contains_word ( nurl_sym_get g_fn_inout cal ) aix )
 }
 
+// Does `f` hand back a slice of its own on every return? (A slice's type says
+// `[T` for a view of a parameter too: the certificate asks this.)
+@ __core_ret_slice i syms s f → b {
+    ? || == 0 ( nurl_sym_len2 syms f `__body_done` ) ! ( mem_is_slice_ty ( nurl_sym_get syms f ) ) { ^ F } {}
+    ^ && ! ( mem_fn_lends syms f 0 ) && ! ( __core_ret_dyn syms f ) == 0 ( nurl_str_len ( mem_fn_lent_params syms f ) )
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_tab g_fn_sink f ) )
@@ -38397,7 +38416,7 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
     ( __core_sum_kv `retclomut` ( __core_retclo_mut syms f ) )
-    ( __core_sum_kv `ret_owned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) )
+    ( __core_sum_kv `ret_owned` ? ( __core_ret_slice syms f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) )
     // (…and where the function hands back, as is, what a callee lends:
     // mem_fn_lends, which codegen asks whether a call's result is its
     // caller's. Not one that answers per call, `retdyn`, nor a raw text handed
@@ -135806,6 +135825,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
             = g_arm_sure ( __sure_owner syms up retid )
             ( mem_udrop_alias_move_own syms cg up __own0 keep )
             ( __jpb_srcs_after syms cg __srcs )
+            // (…which needs no flag read: `^ ? c ( mk ) x` hands over a value
+            // of its own on every run, and copies it on none.)
+            ? g_arm_sure { ^ ( nurl_str_cat `true` `` ) } {}
             ^ r
         } {}
         ^ ( nurl_str_cat `false` `` )

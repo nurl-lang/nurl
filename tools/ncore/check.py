@@ -4594,7 +4594,11 @@ class FnCheck:
                     held = {(hp, l) for hp, l in held if hp}
             if not loans and not alias:
                 return AV("N", (), (), held)
-            if sm.get("mixed") and dest_vid is not None:
+            # (…and one that hands back whole what a call made for it: that
+            # call's answer is this one's, `( id ( pick c a ) )`)
+            if dest_vid is not None and (sm.get("mixed") or any(
+                    op[0] == "v" and not op[2] and op[1] in self.call_mixed and self.fn.vars[op[1]].kind == "temp"
+                    for op in self.call_lent[dest_vid])):
                 self.call_mixed.add(dest_vid)
             return AV("L", loans, alias, held, call=True)
         return NONE
