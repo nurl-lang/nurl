@@ -191,6 +191,7 @@ nurl_eprintln	stdio.err	writes to the process's standard error
 nurl_eprintln_int	stdio.err	writes to the process's standard error
 nurl_errno_get	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_errno_set	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_exe_path	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_exit	exit	ends the process
 nurl_f32_from_bits	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_f32_to_bits	compute	computes on its arguments and memory the program owns; no effect outside the process

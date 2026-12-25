@@ -8,8 +8,9 @@
 //   }
 //
 // That line turns telemetry on for the program: every span
-// (stdlib/std/trace.nu) and every number (stdlib/std/metric.nu) of its code
-// and of its libraries goes to the OTLP backend the environment names,
+// (stdlib/std/trace.nu), every number (stdlib/std/metric.nu) and every log
+// record (stdlib/std/log.nu, stdlib/std/log_record.nu) of its code and of its
+// libraries goes to the OTLP backend the environment names,
 // http://localhost:4318 by default. When `_otel` goes, as main returns, or
 // when the program ends another way (exit, a signal, a panic), what has not
 // been sent yet is sent, within five seconds.
@@ -27,17 +28,23 @@
 // program.
 
 $ `stdlib/ext/http_telemetry.nu`
+$ `stdlib/ext/rpc_telemetry.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/at_end.nu`
+$ `stdlib/std/baggage.nu`
 $ `stdlib/std/log.nu`
+$ `stdlib/std/log_record.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/trace.nu`
 $ `config.nu`
+$ `logs.nu`
 $ `metrics.nu`
+$ `pipe.nu`
 $ `spans.nu`
 $ `view.nu`
 $ `worker.nu`
 
-: OtelSignals { ? OtelSpans spans ? OtelMetrics metrics }
+: OtelSignals { ? OtelPipe spans ? OtelMetrics metrics ? OtelPipe logs }
 
 : OtelImpl { OtelSignals on ? AtEnd at_end }
 
@@ -46,11 +53,15 @@ $ `worker.nu`
 @ otel_start s service → Otel { ^ ( otel_start_with ( otel_config service ) ) }
 
 @ otel_start_with OtelConfig c → Otel {
-    : ~ OtelSignals on @ OtelSignals { @ ?OtelSpans { F } @ ?OtelMetrics { F } }
+    : ~ OtelSignals on @ OtelSignals { @ ?OtelPipe { F } @ ?OtelMetrics { F } @ ?OtelPipe { F } }
     ? ! . c disabled {
+        ( trace_propagate . c trace_crosses )
+        ( baggage_propagate . c baggage_crosses )
         ? ! ( http_telemetry_on ) { ( log_warn `otel: another listener has the HTTP servers and clients; their requests are neither traced nor measured` ) } {}
-        ? ?? . c traces { OtelExporterNone → F _ → T } { = . on spans ( __started [OtelSpans] ( otel_spans_start c ) ) } {}
+        ? ! ( rpc_telemetry_on ) { ( log_warn `otel: another listener has the RPC servers and clients; their calls are neither traced nor measured` ) } {}
+        ? ?? . c traces { OtelExporterNone → F _ → T } { = . on spans ( __started [OtelPipe] ( otel_spans_start c ) ) } {}
         ? ?? . c metrics { OtelExporterNone → F _ → T } { = . on metrics ( __started [OtelMetrics] ( otel_metrics_start c ) ) } {}
+        ? ?? . c logs_exporter { OtelExporterNone → F _ → T } { = . on logs ( __started [OtelPipe] ( otel_logs_start c ) ) } {}
     } {}
     : OtelSignals ending ( mem_dup on )
     : i ms . c shutdown_ms
@@ -65,22 +76,25 @@ $ `worker.nu`
 }
 
 // Each signal has the time that is left.
-@ __each OtelSignals on i ms ( @ b OtelSpans i ) spans ( @ b OtelMetrics i ) metrics → b {
+@ __each OtelSignals on i ms ( @ b OtelPipe i ) pipe ( @ b OtelMetrics i ) metrics → b {
     : i until + ( monotonic_ms ) ms
     : ~ b all T
-    ?? . on spans { T s → { ? ! ( spans s - until ( monotonic_ms ) ) { = all F } {} } F → {} }
+    ?? . on spans { T s → { ? ! ( pipe s - until ( monotonic_ms ) ) { = all F } {} } F → {} }
     ?? . on metrics { T m → { ? ! ( metrics m - until ( monotonic_ms ) ) { = all F } {} } F → {} }
+    ?? . on logs { T l → { ? ! ( pipe l - until ( monotonic_ms ) ) { = all F } {} } F → {} }
     ^ all
 }
 
 @ __stop OtelSignals on i ms → b {
-    ^ ( __each on ms \ OtelSpans s i left → b { ^ ( otel_spans_stop s left ) } \ OtelMetrics m i left → b { ^ ( otel_metrics_stop m left ) } )
+    ?? . on spans { T s → { ( trace_uninstall . s sdk ) } F → {} }
+    ?? . on logs { T l → { ( log_uninstall . l sdk ) } F → {} }
+    ^ ( __each on ms \ OtelPipe p i left → b { ^ ( otel_pipe_stop p left ) } \ OtelMetrics m i left → b { ^ ( otel_metrics_stop m left ) } )
 }
 
 // Send what there is now. T: it was sent, or given up on, within `ms`.
 @ otel_flush Otel o i ms → b {
     ^ ( __each . ( arc_get [OtelImpl] . o impl ) on ms
-    \ OtelSpans s i left → b { ^ ( otel_worker_flush . s worker left ) }
+    \ OtelPipe p i left → b { ^ ( otel_pipe_flush p left ) }
     \ OtelMetrics m i left → b { ^ ( otel_worker_flush . m worker left ) } )
 }
 
@@ -91,5 +105,6 @@ $ `worker.nu`
 // did not take them.
 @ otel_dropped Otel o → i {
     : OtelImpl impl ( arc_get [OtelImpl] . o impl )
-    ^ + ?? . . impl on spans { T s → ( otel_spans_lost s ) F → 0 } ?? . . impl on metrics { T m → ( otel_metrics_lost m ) F → 0 }
+    ^ + + ?? . . impl on spans { T s → ( otel_pipe_lost s ) F → 0 } ?? . . impl on metrics { T m → ( otel_metrics_lost m ) F → 0 }
+    ?? . . impl on logs { T l → ( otel_pipe_lost l ) F → 0 }
 }

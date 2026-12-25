@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLAIN = [f"stdlib/ext/{m}.nu" for m in (
     "http", "http_full", "http_middleware", "http_proxy", "http_pure", "http_request", "http_response", "http_router",
     "http_server", "http_watch", "http_watch_server", "http2_client", "http2_conn", "http2_mux", "http3_client",
-    "http3_conn", "websocket")]
+    "http3_conn", "rpc_watch", "websocket")]
 TELEMETRY = re.compile(r"^stdlib/(std/(trace|span_data|otel_|otlp_|semconv|metric|baggage|log_record|log_encode)|"
-                       r"ext/(http_telemetry|http_span|http_trace|http_measure|prometheus))")
+                       r"ext/(http_telemetry|http_span|http_trace|http_measure|prometheus|rpc_telemetry))")
 
 
 def imports(path):

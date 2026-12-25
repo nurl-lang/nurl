@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.14] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/baggage.nu`).
+
+### Added
+
+- **A request takes the current baggage along** (AGORA-1589), W3C's `baggage` header, in a program that lets baggage out (`baggage_propagate`, which `packages/otel` does).
+
 ## [0.3.13] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/ext/http_watch.nu`).

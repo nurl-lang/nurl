@@ -119,6 +119,72 @@ $ `stdlib/std/time.nu`
     i age_ms
 }
 
+// Fibers in line, the oldest first, each known by its ticket. They stand in the
+// order of their tickets, so one that gives up finds its place by halving.
+: PoolLine {
+    ( Vec i ) tickets
+    ( Vec i ) places  // the fiber of each ticket; 0: it gave up
+    i head  // the first place not served yet
+    i next  // the next ticket
+    i n  // how many wait
+}
+
+// Join the line: the ticket.
+@ __pool_line_join inout PoolLine l i fiber → i {
+    : i ticket . l next
+    = . l next + ticket 1
+    ( vec_push [i] . l tickets ticket )
+    ( vec_push [i] . l places fiber )
+    = . l n + . l n 1
+    ^ ticket
+}
+
+// Leave the line, if nobody has taken the place yet.
+@ __pool_line_leave inout PoolLine l i ticket → v {
+    : ~ i lo . l head
+    : ~ i hi ( vec_len [i] . l tickets )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( vec_at [i] . l tickets mid ) ticket { = lo + mid 1 } { = hi mid }
+    }
+    ? || >= lo ( vec_len [i] . l tickets ) != ( vec_at [i] . l tickets lo ) ticket { ^ } {}
+    ? == ( vec_at [i] . l places lo ) 0 { ^ } {}
+    ( vec_set [i] . l places lo 0 )
+    = . l n - . l n 1
+    ( __pool_line_trim l )
+}
+
+// Take the places nobody stands in any more out of the line, once they are
+// more than those somebody stands in. So each is looked at a few times at most,
+// and the line is as long as what waits, not as what ever waited.
+@ __pool_line_trim inout PoolLine l → v {
+    ? <= ( vec_len [i] . l places ) + 8 * 2 . l n { ^ } {}
+    : ( Vec i ) tickets ( vec_with_cap [i] . l n )
+    : ( Vec i ) places ( vec_with_cap [i] . l n )
+    : ~ i k . l head
+    ~ < k ( vec_len [i] . l places ) {
+        : i fiber ( vec_at [i] . l places k )
+        ? != fiber 0 { ( vec_push [i] tickets ( vec_at [i] . l tickets k ) ) ( vec_push [i] places fiber ) } {}
+        = k + k 1
+    }
+    = . l tickets tickets
+    = . l places places
+    = . l head 0
+}
+
+// Take the oldest fiber out of the line, 0 when nobody waits.
+@ __pool_line_next inout PoolLine l → i {
+    : ~ i fiber 0
+    ~ && == fiber 0 < . l head ( vec_len [i] . l places ) {
+        = fiber ( vec_at [i] . l places . l head )
+        = . l head + . l head 1
+    }
+    ? == fiber 0 { ^ 0 } {}
+    = . l n - . l n 1
+    ( __pool_line_trim l )
+    ^ fiber
+}
+
 : PoolImpl [A E] {
     Mutex m
     Cond c  // threads waiting for a resource
@@ -135,7 +201,7 @@ $ `stdlib/std/time.nu`
     PoolCare care
     E timeout_err
     E closed_err
-    ( Vec i ) fibers  // parked fibers waiting, oldest first
+    PoolLine fibers  // parked fibers waiting
     i threads  // threads in cond_wait_ms
     b closed
 }
@@ -229,7 +295,7 @@ $ `stdlib/std/time.nu`
             care
             timeout_err
             closed_err
-            ( vec_new [i] )
+            @ PoolLine { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 }
             0
             F
         } ) }
@@ -239,13 +305,8 @@ $ `stdlib/std/time.nu`
 // new one opened. A fiber whose deadline beat the wake is already on its
 // way back to look for itself, so nothing is lost. Lock held.
 @ __pool_wake_one [A E] * ( PoolImpl A E ) p → v {
-    ? > ( vec_len [i] . p fibers ) 0 {
-        ?? ( vec_remove [i] . p fibers 0 ) {
-            T fh → { : i _w ( nurl_fiber_wake fh ) }
-            F → {}
-        }
-        ^
-    } {}
+    : i fiber ( __pool_line_next . p fibers )
+    ? != fiber 0 { : i _w ( nurl_fiber_wake fiber ) ^ } {}
     ? > . p threads 0 { ( cond_signal . p c ) } {}
 }
 
@@ -286,24 +347,16 @@ $ `stdlib/std/time.nu`
     : i fcur ( nurl_fiber_current )
     : ~ b parked F
     ? != fcur 0 {
-        ( vec_push [i] . p fibers fcur )
+        : i ticket ( __pool_line_join . p fibers fcur )
         : i rc ( nurl_fiber_park_io_with_mutex_ms # i ( mutex_raw . p m ) -1 0 left )
         ? >= rc 0 {
             = parked T
             ( mutex_lock . p m )
-            // Timed out (or woken by close): still queued — leave.
-            : i nf ( vec_len [i] . p fibers )
-            : ~ i k 0
-            ~ < k nf {
-                ? == ( vec_at [i] . p fibers k ) fcur {
-                    : ?i _gone ( vec_remove [i] . p fibers k )
-                    break
-                } {}
-                = k + k 1
-            }
+            // (Timed out: still in line.)
+            ( __pool_line_leave . p fibers ticket )
         } {
             // No fiber backend after all: the mutex is still held.
-            : ?i _back ( vec_pop [i] . p fibers )
+            ( __pool_line_leave . p fibers ticket )
         }
     } {}
     ? ! parked {
@@ -515,7 +568,7 @@ $ `stdlib/std/time.nu`
     }
     ( vec_clear [i] . p since )
     ( vec_clear [i] . p dies )
-    ~ > ( vec_len [i] . p fibers ) 0 { ( __pool_wake_one [A E] p ) }
+    ~ > . . p fibers n 0 { ( __pool_wake_one [A E] p ) }
     ( cond_broadcast . p c )
     ( mutex_unlock . p m )
     ( __pool_bury [A E] p dead )
@@ -566,7 +619,7 @@ $ `stdlib/std/time.nu`
 @ pool_waiting [A E] ( Pool A E ) pool → i {
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] . pool ctl )
     ( mutex_lock . p m )
-    : i n + ( vec_len [i] . p fibers ) . p threads
+    : i n + . . p fibers n . p threads
     ( mutex_unlock . p m )
     ^ n
 }

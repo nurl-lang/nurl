@@ -35,37 +35,16 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/rcbox.nu`
-$ `stdlib/core/box.nu`
-
-@ __id_veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
-}
-
-@ __id_cpy ( Vec u ) v → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] ( vec_len [u] v ) )
-    ( vec_extend [u] o v )
-    ^ o
-}
-
-: IdEntry {
-    ( Vec u ) pubkey
-    i id
-    i live  // 1 = active, 0 = retired (tombstone; id still bound here)
-}
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 : IdRegistryImpl {
-    ( Vec ( Box IdEntry ) ) entries
-    i next_id  // monotonic high-water mark — never decreases
+    ( Vec ( Vec u ) ) pubkeys  // by id: an id is a place here, never given again
+    ( Vec b ) live  // by id; F = retired (tombstone: the id stays bound)
+    ( HashMap ( Vec u ) i ) ids  // the id of each pubkey
 }
 
 // An IdRegistry is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -79,11 +58,7 @@ $ `stdlib/core/box.nu`
 @ __IdRegistry_ptr IdRegistry h → *IdRegistryImpl { ^ ( shared_ptr [IdRegistryImpl] . h ctl ) }
 
 @ identity_new → IdRegistry {
-    : ( Shared IdRegistryImpl ) r__box ( shared_zero [IdRegistryImpl] )
-    : *IdRegistryImpl r ( shared_ptr [IdRegistryImpl] r__box )
-    = . r entries ( vec_new [( Box IdEntry )] )
-    = . r next_id 0
-    ^ @ IdRegistry { r__box }
+    ^ @ IdRegistry { ( shared_new [IdRegistryImpl] @ IdRegistryImpl { ( vec_new [( Vec u )] ) ( vec_new [b] ) ( map_new [( Vec u ) i] ) } ) }
 }
 
 // Let go of `r` now rather than at the end of its owner's scope.
@@ -91,7 +66,7 @@ $ `stdlib/core/box.nu`
 
 @ identity_count IdRegistry r__h → i {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    ^ ( vec_len [( Box IdEntry )] . r entries )
+    ^ ( vec_len [( Vec u )] . r pubkeys )
 }
 
 // A globally STABLE replica id derived purely from the pubkey (FNV-1a/64). No
@@ -114,66 +89,48 @@ $ `stdlib/core/box.nu`
     ^ h
 }
 
-@ __id_find * IdRegistryImpl r ( Vec u ) pubkey → s {
-    : i n ( vec_len [( Box IdEntry )] . r entries )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k n {
-        : s pp # s ( box_ptr [IdEntry] ( vec_at [( Box IdEntry )] . r entries k ) )
-        ? != # i pp 0 {
-            : *IdEntry e # *IdEntry pp
-            ? ( __id_veq . e pubkey pubkey ) { = found pp } {}
-        } {}
-        = k + k 1
+@ __id_hash ( Vec u ) pubkey → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pubkey ) ) }
+
+// The id of `pubkey`, -1 for one never seen.
+@ __id_find * IdRegistryImpl r ( Vec u ) pubkey → i {
+    ^ ?? ( map_get [( Vec u ) i] . r ids pubkey \ ( Vec u ) k → i { ^ ( __id_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+        T id → id
+        F → -1
     }
-    ^ found
 }
 
 // The stable replica id for a pubkey. Allocates the next id on first sight;
 // a known pubkey (even a retired one) returns its existing id and is marked
 // live again (a rejoin resumes its own slot). A new pubkey never reuses a
-// retired id — next_id only grows.
+// retired id.
 @ identity_of IdRegistry r__h ( Vec u ) pubkey → i {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    : s pp ( __id_find r pubkey )
-    ? != # i pp 0 {
-        : *IdEntry e # *IdEntry pp
-        = . e live 1
-        ^ . e id
+    : i known ( __id_find r pubkey )
+    ? >= known 0 {
+        ( vec_set [b] . r live known T )
+        ^ known
     } {}
-    : ( Box IdEntry ) e__b ( box_zero [IdEntry] )
-    : *IdEntry e # *IdEntry ( box_ptr [IdEntry] e__b )
-    = . e pubkey ( __id_cpy pubkey )
-    = . e id . r next_id
-    = . e live 1
-    = . r next_id + . r next_id 1
-    ( vec_push [( Box IdEntry )] . r entries e__b )
-    ^ . e id
+    : i id ( vec_len [( Vec u )] . r pubkeys )
+    ( vec_push [( Vec u )] . r pubkeys ( vec_clone [u] pubkey ) )
+    ( vec_push [b] . r live T )
+    : ?i _none ( map_set [( Vec u ) i] . r ids ( vec_clone [u] pubkey ) id \ ( Vec u ) k → i { ^ ( __id_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
+    ^ id
 }
 
 // Has this pubkey ever been assigned an id (without allocating one)?
 @ identity_known IdRegistry r__h ( Vec u ) pubkey → b {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    ^ != # i ( __id_find r pubkey ) 0
+    ^ >= ( __id_find r pubkey ) 0
 }
 
 // Reverse lookup: the pubkey bound to a replica id (copied), or None. Resolves
 // retired (tombstoned) ids too, so stale gossip remains interpretable.
 @ identity_pubkey IdRegistry r__h i id → ?( Vec u ) {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    : i n ( vec_len [( Box IdEntry )] . r entries )
-    : ~ ? ( Vec u ) out @ ?( Vec u ) { F # ( Vec u ) 0 }
-    : ~ b got F
-    : ~ i k 0
-    ~ & ! got < k n {
-        : s pp # s ( box_ptr [IdEntry] ( vec_at [( Box IdEntry )] . r entries k ) )
-        ? != # i pp 0 {
-            : *IdEntry e # *IdEntry pp
-            ? == . e id id { = out @ ?( Vec u ) { T ( __id_cpy . e pubkey ) } = got T } {}
-        } {}
-        = k + k 1
+    ^ ?? ( vec_get [( Vec u )] . r pubkeys id ) {
+        T pk → @ ?( Vec u ) { T ( vec_clone [u] pk ) }
+        F → @ ?( Vec u ) { F }
     }
-    ^ out
 }
 
 // Retire a pubkey's slot (it left). The binding is kept as a tombstone — the
@@ -181,19 +138,11 @@ $ `stdlib/core/box.nu`
 // it. No-op for an unknown pubkey.
 @ identity_retire IdRegistry r__h ( Vec u ) pubkey → v {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    : s pp ( __id_find r pubkey )
-    ? != # i pp 0 { : *IdEntry e # *IdEntry pp = . e live 0 } {}
+    : b _known ( vec_set [b] . r live ( __id_find r pubkey ) F )
 }
 
 // Is the id currently live (not retired)? Unknown ids report not-live.
 @ identity_is_live IdRegistry r__h i id → b {
     : *IdRegistryImpl r ( __IdRegistry_ptr r__h )
-    : i n ( vec_len [( Box IdEntry )] . r entries )
-    : ~ b live F : ~ i k 0
-    ~ & ! live < k n {
-        : s pp # s ( box_ptr [IdEntry] ( vec_at [( Box IdEntry )] . r entries k ) )
-        ? != # i pp 0 { : *IdEntry e # *IdEntry pp ? & == . e id id == . e live 1 { = live T } {} } {}
-        = k + k 1
-    }
-    ^ live
+    ^ ?? ( vec_get [b] . r live id ) { T live → live F → F }
 }

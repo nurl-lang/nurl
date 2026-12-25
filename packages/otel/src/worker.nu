@@ -37,11 +37,11 @@ $ `bell.nu`
     }
 }
 
-// `enough`: is there so much that it should not wait? `work` exports what
-// there is.
-@ otel_worker_start OtelWorker w ( @ b ) enough ( @ v ) work → b {
+// `enough`: is there so much that it should not wait? `begin` runs once on the
+// new thread, and what it returns exports what there is.
+@ otel_worker_start OtelWorker w ( @ b ) enough ( @ ( @ v ) ) begin → b {
     : ( Locked Thread ) thread ( mem_dup . w thread )
-    ^ ?? ( thread_spawn \ → v { ( __worker_run w enough work ) } ) {
+    ^ ?? ( thread_spawn \ → v { ( __worker_run w enough ( begin ) ) } ) {
         T t → { ( locked_set [Thread] thread t ) T }
         F _ → F
     }

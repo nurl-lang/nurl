@@ -57,11 +57,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ __slice ( Vec u ) v i off i n → ( Vec u ) {
     : ( Vec u ) o ( vec_with_cap [u] n )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [u] v + off k ) { T b → ( vec_push [u] o b ) F → {} }
-        = k + k 1
-    }
+    ( vec_extend_range [u] o v off n )
     ^ o
 }
 

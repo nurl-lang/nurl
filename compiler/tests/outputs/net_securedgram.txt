@@ -12,4 +12,5 @@ small round trip:         YES
 24 kB chunked trip:       YES
 reverse chunked trip:     YES
 oversize refused:         YES
+each of many peers found: YES
 net_securedgram done

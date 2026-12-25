@@ -112,6 +112,7 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
 // itself. That one stays where the request has no span: whoever keeps spans by
 // hand knows which one this request is. None: nothing to add to the headers.
 @ http_client_context TraceAsyncSpan a b given → SpanContext {
+    ? ! ( trace_crosses ) { ^ ( span_context_none ) } {}
     ? ( span_context_valid . a ctx ) { ^ ( mem_dup . a ctx ) } {}
     ^ ? given ( span_context_none ) ( trace_current )
 }

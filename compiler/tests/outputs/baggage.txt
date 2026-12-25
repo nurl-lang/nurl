@@ -1,0 +1,34 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ → []
+a=1 → [a = 1]
+ a = 1 , b	=	2  → [a = 1 | b = 2]
+a=1;p;q=2 ; r , b=2; → [a = 1 ; p;q=2 ; r | b = 2]
+a=1,a=2;m → [a = 2 ; m]
+a=b=c → [a = b=c]
+a= → [a = ]
+a,=b,c d=e,f"=g,h=i → [h = i]
+a=%41%zz%2C%2% → [a = A%zz,%2%]
+a=%C5%BB%ff%00 → [a = Ż��]
+odd=%C5%BC%20%22%20%2C%20%3B%20%5C%20%25%20=&,k=v;p=1;q
+odd=%C5%BC%20%22%20%2C%20%3B%20%5C%20%25%20=&,k=v
+[odd = ż " , ; \ % =& | k = v ; p=1;q]
+v
+not there
+1
+100
+64
+8191: in 1, out 8191
+8192: in 1, out 8192
+8193: in 0, out 0
+a fiber begins with [who = me]
+and may leave it behind []
+after a panic [who = me]
+removed []
+after its scope []
+the first one still [who = me]
+[a = 1 | b = 3]
+2
+1 a=1,b=3
