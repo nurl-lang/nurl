@@ -33,6 +33,8 @@ $ `stdlib/core/string.nu`
 
 @ len ? String x → i { ^ ?? x { T t → ( string_len t ) F → 0 } }
 
+@ failed s what i r → i { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) ^ r }
+
 @ main → i {
     : ~ i n + ( len ( o ( mw ) ) ) + ( len ( q T ( mw ) ) ) ( len ( q F ( mw ) ) )
     ?? ( oo ( mv ) ) { T x → { = n + n ( len x ) } F → {} }
@@ -40,5 +42,6 @@ $ `stdlib/core/string.nu`
     : R y ( s ( mw ) )
     = n + n ( string_len . y a )
     ?? ( e ( mw ) ) { One t k → { = n + n ( string_len t ) } Two → {} }
-    ^ ? == n 186 0 1
+    ? != n 186 { ^ ( failed `the texts handed back` 1 ) } {}
+    ^ 0
 }

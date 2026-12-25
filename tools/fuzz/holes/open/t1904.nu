@@ -4,11 +4,11 @@ $ `stdlib/core/string.nu`
 
 % Drop H { @ drop H h → v { ( nurl_println_int . h n ) } }
 
-: | E { V ?H W i }
+: | E { V ? H W i }
 
 @ mk i n → E { ^ @ E { V @ ?H { T @ H { n ( string_from `a text long enough for the heap` ) } } } }
 
-@ eat sink ?H x → i { ^ ?? x { T h → ( string_len . h t ) F → 0 } }
+@ eat sink ? H x → i { ^ ?? x { T h → ( string_len . h t ) F → 0 } }
 
 @ main → i {
     : ~ i r 0
