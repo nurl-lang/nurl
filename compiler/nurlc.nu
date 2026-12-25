@@ -140055,7 +140055,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     // own answer says so, and nothing can be copied there: AGORA-1487.)
     ? && || == tt TT_QUEST == tt TT_QUESTQUEST ( __nc_held_ty ty ) {
         : s jo ( nurl_sym_get syms `__last_join_own__` )
-        ? || ( seq jo `true` ) ( __park_nc_join syms g_stmt_lex ty `=` 0 `` ) { ^ ( nurl_str_cat `` `` ) } {}
+        // (…where the engine answers for what is taken over, an arm that lends is
+        // refused by it, and what an arm names has gone over just above.)
+        ? || || ( seq jo `true` ) ( __park_nc_join syms g_stmt_lex ty `=` 0 `` ) ( __eng_says_takes ) { ^ ( nurl_str_cat `` `` ) } {}
         ^ ? == 0 ( nurl_str_len jo ) ( nurl_str_cat `1` `` ) ( __not_i1 cg jo )
     } {}
     ? & & | == tt TT_DOT ( is_ident_tok tt ) != 0 ( nurl_str_starts ty `{ i1, ` ) ( __nc_held_ty ty ) {
@@ -142850,7 +142852,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
                 ( nurl_print `  ` ) ( nurl_print o ) ( nurl_print ` = or i1 ` ) ( nurl_print r ) ( nurl_print `, ` ) ( nurl_print wf ) ( nurl_print `\n` )
                 = r o
             }
-            = g_arm_sure ( __sure_owner syms up retid )
+            // (Not one that a later read of it takes its value back from the
+            // name the join was given, __jpb_note: that name only borrows then.)
+            = g_arm_sure && ! && __bind ( __clone_supported ty syms ) ( __sure_owner syms up retid )
             : s whole ? g_arm_sure `` ( __arm_whole syms up retid )
             ? != 0 ( nurl_str_len whole ) {
                 : s slot ( str_first_word whole )
