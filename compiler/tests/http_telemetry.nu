@@ -96,20 +96,17 @@ $ `stdlib/std/trace.nu`
 }
 
 @ install → i {
-    ^ ( trace_install @ TraceSdk {
-        TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE
-        @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F }
-        ( trace_default_limits )
-        @ ?( @ v TraceSpanRef SpanContext ) { F }
-        \ inout TraceSpanData d → v {
-            : ~ String name ( string_new )
-            : String said ( told ( slice_from_vec [u] . . d attrs bytes ) . d name_at name )
-            ( string_push_str said ? == . d status 2 ` ERROR` `` )
-            ( string_push_str said ? > . d events 0 ` event` `` )
-            ( string_push_str said ? > . d links 0 ` link` `` )
-            ( locked_update [( Vec Ended )] g_ended \ inout ( Vec Ended ) all → v { ( vec_push [Ended] all @ Ended { . . d ctx span . d parent name said } ) } )
-        }
+    : ~ TraceSdk sdk ( trace_sdk \ inout TraceSpanData d → v {
+        : ~ String name ( string_new )
+        : String said ( told ( slice_from_vec [u] . . d attrs bytes ) . d name_at name )
+        ( string_push_str said ? == . d status 2 ` ERROR` `` )
+        ( string_push_str said ? > . d events 0 ` event` `` )
+        ( string_push_str said ? > . d links 0 ` link` `` )
+        ( locked_update [( Vec Ended )] g_ended \ inout ( Vec Ended ) all → v { ( vec_push [Ended] all @ Ended { . . d ctx span . d parent name said } ) } )
     } )
+    = . sdk remote_unsampled TRACE_SAMPLE_NONE
+    = . sdk local_unsampled TRACE_SAMPLE_NONE
+    ^ ( trace_install sdk )
 }
 
 // The spans that have ended, in the order of their text, with the names of

@@ -22,7 +22,9 @@
 
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/atomic.nu`
+$ `stdlib/std/brief_lock.nu`
 $ `stdlib/std/otel_attrs.nu`
 $ `stdlib/std/otlp_wire.nu`
 $ `stdlib/std/trace_context.nu`
@@ -106,24 +108,12 @@ inline @ _span_cell_new → *( RcBox TraceSpanCell ) {
 
 inline @ _span_ref_is_none TraceSpanRef r → b { ^ == 0 ( shared_addr [TraceSpanCell] . r ctl ) }
 
-& `c` @ nurl_sleep_blocking_ms i ms → i
-
-@ __span_lock_wait * u word → v {
-    : ~ i tries 0
-    ~ != 0 ( nurl_atomic_i64_swap word 1 ) {
-        // The holder's thread may not be running: let it.
-        = tries + tries 1
-        ? == 0 % tries 100 { : i _s ( nurl_sleep_blocking_ms 0 ) } {}
-    }
-}
-
 // The record, locked. Null when the span has ended (and not locked then).
 @ _span_open TraceSpanRef r → *TraceSpanData {
     : *TraceSpanCell c ( shared_ptr [TraceSpanCell] . r ctl )
-    : *u word # *u c
-    ? != 0 ( nurl_atomic_i64_swap word 1 ) { ( __span_lock_wait word ) } {}
+    ( _brief_lock # *u c )
     ? . . c data ended {
-        ( nurl_atomic_i64_store_release word 0 )
+        ( _brief_unlock # *u c )
         ^ # *TraceSpanData 0
     } {}
     ^ # *TraceSpanData + # i c ( mem_offset_of [TraceSpanCell] data )
@@ -134,7 +124,7 @@ inline @ _span_new_data TraceSpanRef r → *TraceSpanData {
     ^ # *TraceSpanData + # i ( shared_ptr [TraceSpanCell] . r ctl ) ( mem_offset_of [TraceSpanCell] data )
 }
 
-inline @ _span_close TraceSpanRef r → v { ( nurl_atomic_i64_store_release # *u ( shared_ptr [TraceSpanCell] . r ctl ) 0 ) }
+inline @ _span_close TraceSpanRef r → v { ( _brief_unlock # *u ( shared_ptr [TraceSpanCell] . r ctl ) ) }
 
 // ── the contract ───────────────────────────────────────────────────
 
@@ -150,17 +140,30 @@ inline @ _span_close TraceSpanRef r → v { ( nurl_atomic_i64_store_release # *u
 
 : TraceSampleAnswer { b record b sampled TraceState state OtelAttrs attrs }
 
+// Any thread calls these. They stand in Arcs, which take no closure that
+// holds what two threads may not have.
 : TraceSdk {
     // By the parent: none, another service's (sampled or not), or a span of
     // this program (sampled or not).
     i root i remote_sampled i remote_unsampled i local_sampled i local_unsampled
     // Asked instead of the thresholds when there is one.
-    ? ( @ TraceSampleAnswer TraceSampleAsk ) sampler
+    ? ( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) sampler
     TraceLimits limits
     // Told of each recorded span as it starts, with its parent.
-    ? ( @ v TraceSpanRef SpanContext ) started
+    ? ( Arc ( @ v TraceSpanRef SpanContext ) ) started
     // The span is over; `d` is lent for the call.
-    ( @ v inout TraceSpanData ) ended
+    ( Arc ( @ v inout TraceSpanData ) ) ended
+}
+
+// It records every span, within the default limits, and hands it to `ended`.
+@ trace_sdk ( @ v inout TraceSpanData ) ended → TraceSdk {
+    ^ @ TraceSdk {
+        TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL
+        @ ?( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) { F }
+        ( trace_default_limits )
+        @ ?( Arc ( @ v TraceSpanRef SpanContext ) ) { F }
+        ( arc_new [( @ v inout TraceSpanData )] ended )
+    }
 }
 
 // ── one span as an OTLP message ────────────────────────────────────

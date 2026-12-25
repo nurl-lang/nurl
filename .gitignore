@@ -26,6 +26,7 @@ stdlib/runtime.cflags
 stdlib/runtime.curl
 stdlib/runtime.openssl
 stdlib/runtime.sqlite3
+stdlib/runtime.xcb
 stdlib/runtime.pq
 stdlib/runtime.z
 stdlib/runtime.zstd

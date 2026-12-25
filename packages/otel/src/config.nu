@@ -13,15 +13,17 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/http.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/otel_attrs.nu`
 $ `stdlib/std/log.nu`
 $ `stdlib/std/semconv.nu`
 $ `stdlib/std/span_data.nu`
 $ `stdlib/std/url.nu`
+$ `view.nu`
 
 : | OtelSampler {
     OtelAlwaysOn OtelAlwaysOff OtelRatio
-    OtelOwnSampler ( @ TraceSampleAnswer TraceSampleAsk )  // the program's, asked for every span
+    OtelOwnSampler ( Arc ( @ TraceSampleAnswer TraceSampleAsk ) )  // otel_own_sampler's
 }
 
 : | OtelExporter { OtelExporterOtlp OtelExporterNone }
@@ -38,6 +40,10 @@ $ `stdlib/std/url.nu`
 // `delay_ms`: how long a record may wait for others; 0: each is sent at once.
 : OtelBatchConfig { i queue i batch i delay_ms i timeout_ms }
 
+// Sums since the start, or since the last time: OtelDelta for counters and
+// histograms, OtelLowMemory for those of them that no callback is asked for.
+: | OtelTemporality { OtelCumulative OtelDelta OtelLowMemory }
+
 : OtelConfig {
     b disabled
     OtelAttrs resource  // service.name among them
@@ -48,6 +54,15 @@ $ `stdlib/std/url.nu`
     OtelExporter traces
     OtelBatchConfig spans
     OtlpTarget traces_to
+    OtelExporter metrics
+    OtlpTarget metrics_to
+    i metric_interval_ms
+    i metric_timeout_ms
+    i metric_batch  // most data points in one request; 0: as many as fit
+    OtelTemporality temporality
+    b exponential_histograms
+    i series_max  // most series of one instrument
+    ( Vec OtelView ) views
     i shutdown_ms  // the longest an ending program waits for the last export
 }
 
@@ -213,6 +228,21 @@ $ `stdlib/std/url.nu`
     ^ @ OtelExporter { OtelExporterNone }
 }
 
+@ __temporality → OtelTemporality {
+    : String v ( string_to_lower ( __env `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` ) )
+    ? != 0 ( nurl_str_eq ( string_data v ) `delta` ) { ^ @ OtelTemporality { OtelDelta } } {}
+    ? != 0 ( nurl_str_eq ( string_data v ) `lowmemory` ) { ^ @ OtelTemporality { OtelLowMemory } } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `cumulative` ) { ( __env_bad `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` v ) } {}
+    ^ @ OtelTemporality { OtelCumulative }
+}
+
+@ __exponential → b {
+    : String v ( string_to_lower ( __env `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` ) )
+    ? != 0 ( nurl_str_eq ( string_data v ) `base2_exponential_bucket_histogram` ) { ^ T } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `explicit_bucket_histogram` ) { ( __env_bad `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` v ) } {}
+    ^ F
+}
+
 @ __sampler inout OtelConfig c → v {
     : String v ( string_to_lower ( __env `OTEL_TRACES_SAMPLER` ) )
     ? == 0 ( string_len v ) { ^ } {}
@@ -243,6 +273,13 @@ $ `stdlib/std/url.nu`
         ( __exporter `OTEL_TRACES_EXPORTER` )
         ( __batch_config `OTEL_BSP_` 5000 )
         ( otlp_target `TRACES_` `v1/traces` )
+        ( __exporter `OTEL_METRICS_EXPORTER` )
+        ( otlp_target `METRICS_` `v1/metrics` )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_INTERVAL` 1 60000 )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_TIMEOUT` 1 30000 )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` 1 0 )
+        ( __temporality ) ( __exponential )
+        METRIC_SERIES_MAX ( vec_new [OtelView] )
         5000
     }
     ( __sampler c )
