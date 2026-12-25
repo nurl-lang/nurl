@@ -1923,8 +1923,11 @@ unsafe @ nurl_llty s t → s {
     // Asked of nearly every type the compiler touches, and nearly every
     // one is already LLVM-shaped: only an unsigned spelling (it has a
     // `u`) or a vector (`v…`) is rewritten — everything else is a copy.
-    // (A slice's one-word name in the drop lists, __slice_word: its type.)
-    ? && == ( nurl_str_get t 0 ) 37 != 0 ( nurl_str_starts t `%sl.` ) { ^ ( nurl_llty ( __slice_of_word t ) ) } {}
+    // (A slice's one-word name in the drop lists, __slice_word: its type. Told by
+    // its first two bytes, the second read only where the first is no NUL: as a
+    // `nurl_str_starts` it was a tenth of this function's cost.)
+    : *u tp # *u t
+    ? && && == # i . tp 0 37 == # i . tp 1 115 != 0 ( nurl_str_starts t `%sl.` ) { ^ ( nurl_llty ( __slice_of_word t ) ) } {}
     : i __uat ( nurl_str_find t `u` )
     ? & < __uat 0 < ( nurl_str_find t `v` ) 0 { ^ # s ( nurl_strdup t ) } {}
     // (A type that is one of these words whole begins with its letter: most
@@ -132642,9 +132645,10 @@ unsafe @ __ty_name_bytes s ty → s {
 // #848.)
 @ __owned_slice_ty s ft → b {
     ? == 0 g_auto_drop_strings { ^ F } {}
-    ? ( __is_slice_word ft ) { ^ T } {}
-    ? == 0 ( nurl_str_starts ft `{ ` ) { ^ F } {}
-    ^ ( __is_slice_ll ft )
+    // (Asked of nearly every type: by its first byte before anything else.)
+    : i c ( nurl_str_get ft 0 )
+    ? == c 37 { ^ ( __is_slice_word ft ) } {}
+    ^ && == c 123 ( __is_slice_ll ft )
 }
 
 // The element type `T` of an owned slice type `{ T*, i64 }`.
@@ -137471,8 +137475,9 @@ unsafe @ __sk_walk_calc s ty i syms → b {
 // Is `ty` a type the clone graph copies (String, Vec, a struct of them)?
 @ __clone_supported s ty i syms → b {
     ? ( __str_sp ty ) { ^ T } {}
+    : i c0 ( nurl_str_get ty 0 )
     // An option or a result copies its payload (and error) when those do.
-    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+    ? && == c0 123 != 0 ( nurl_str_starts ty `{ i1, ` ) {
         : s pt ( __wrap_part ty 0 )
         : s et ( __wrap_part ty 1 )
         ? == 0 ( nurl_str_len pt ) { ^ F } {}
@@ -137486,7 +137491,7 @@ unsafe @ __sk_walk_calc s ty i syms → b {
         ^ | | ( __is_closure_ty el ) ! ( __type_needs_drop el syms ) ( __clone_supported el syms )
     } {}
     : i n ( nurl_str_len ty )
-    ? | < n 2 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? | < n 2 != c0 37 { ^ F } {}
     // A pointer copies as itself, owning nothing it points at: the clone
     // graph has nothing to copy (`__type_needs_drop`'s rule, agora #355).
     // Asked by its prefix below, `%Vec__i64*` — a `* A` field of a generic
