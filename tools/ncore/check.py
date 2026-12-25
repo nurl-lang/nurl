@@ -8517,7 +8517,8 @@ class FnCheck:
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
             if vid in self.block_temps and not path and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
-                self.block_tail[vid] = rv[1][1]
+                # (…of a block that ends in one, `{ { a } }`, too)
+                self.block_tail[vid] = self.block_tail.get(rv[1][1], rv[1][1])
             src = self.stands_for(st, rv, vid, path)
             if src is not None:
                 st.vals[rv[1][1]] = self.reroot(st, self.give(st, src, ln), rv[1][1])

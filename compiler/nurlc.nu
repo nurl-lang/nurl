@@ -33357,7 +33357,11 @@ unsafe @ eng_byte s w i k → i {
     ? & == path 0 != 0 ( wv_at st ST_COP ) { ( eng_cop_release st vid ln EC_ASSIGN 0 ) } {}
     ? == ( ec rv ) RV_USE {
         : i tail ( rv_use_var rv )
-        ? && && >= tail 0 == path 0 ( fx_has vid FX_BLOCK_TEMP ) { ( wv_put g_fx_tail vid + tail 1 ) } {}
+        ? && && >= tail 0 == path 0 ( fx_has vid FX_BLOCK_TEMP ) {
+            // (…of a block that ends in one, `{ { a } }`, too)
+            : i in ? ( fx_has tail FX_BLOCK_TEMP ) ( wv_at g_fx_tail tail ) 0
+            ( wv_put g_fx_tail vid ? > in 0 in + tail 1 )
+        } {}
         : i owner ? < tail 0 -1 ( eng_stands_for st tail vid path )
         // (…and a field takes the parameter that such a name is on some runs.)
         ? && && >= tail 0 != path 0 == ( st_own st tail ) OW_O { ( eng_params_given st tail ( st_av st tail ) ln ) } {}
