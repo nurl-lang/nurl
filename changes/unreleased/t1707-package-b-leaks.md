@@ -27,3 +27,11 @@
 - **What a call lends through several names of its own is copied out of a temporary**:
   with `@ part S m → String { : S q m : String z . q c ^ z }`, `( part @ S { ( mk ) 1 } )`
   read freed memory.
+- **A temporary that a call's result views is released wherever that result goes**
+  (AGORA-1833): `?? ( f ( mk ) ) { … }`, `( f ( mk ) )` as a statement, at the end of a
+  block or of an arm, or handed on out of one.
+- **A parameter with no copy in a literal argument is released** (AGORA-1831):
+  `( look @ W { p 1 } )`, p with a `% Drop`, where `look` only reads the literal.
+- **The payload of an option that a call lends on some runs is refused by a taker also
+  where the option has no name** (AGORA-1832): `?? ( pick w c ) { T e → ( eat e ) … }`,
+  or a name for a join of it pushed, stored or put in a literal, released `w`'s value twice.

@@ -2820,7 +2820,8 @@ are dropped, moved and copied by the same rules:
   option or a result that a call lends on some runs and makes on others
   (`: ?H o ( pick v c )`) is lent on the runs its option is: it can be read,
   bound (`: H y ?? o { T x → x … }`) and handed back, which answers per call,
-  and an error is what any other taker of it gets. A returned
+  and an error is what any other taker of it gets. So it is where the call's
+  result has no name (`?? ( pick v c ) { T x → ( eat x ) … }`). A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in. An option or a result of one stays in its field as a plain field of
