@@ -2767,6 +2767,12 @@ are dropped, moved and copied by the same rules:
   still holds it. A field returned out of a
   struct this function owns is copied (or moved, into a returned
   literal).
+- **A field given to a copy.** A binding that only borrows its struct
+  (`: ~ R c ( vec_at [R] xs 0 )`) owns what it is given itself: `= . c r
+  ( mk )` is released with `c`, or when the field is given another value,
+  whatever the field's type, in a function's body and in a closure's, and by
+  a panic. What it replaced stays with the struct's owner, unless `c` is
+  written back to where it was read: then the old value is released there.
 - **Call results.** Whether a call returns an owned value or a borrow of
   an argument is taken from the callee's summary. A function that lends
   on some paths and returns a fresh value on others answers per call, at

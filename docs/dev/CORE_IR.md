@@ -172,7 +172,7 @@ The sum `+ . p x d` is a computation of numbers: it is evaluated
 | 0 (1) | the body may use raw memory: `unsafe`, or a function of the standard library whose signature or body holds a raw construct (`__lib_body_raw`); a library function with none is safe code |
 | 1 (2) | it crosses the raw boundary itself: a read or a store through a pointer, a cast that makes an address, a call only `unsafe` code may make (`bck_check_raw_call`'s rules, asked of every call) |
 | 2 (4) | it calls a foreign function |
-| 3 (8) | it may start a panic with no call the IR names: a check codegen writes inline (a division, a remainder or a shift checked at run time, a float-to-integer conversion, a closure capture's taken check; `core_note_panic_point`) |
+| 3 (8) | it may start a panic with no call the IR names: a check codegen writes inline (a division, a remainder or a shift checked at run time, a float-to-integer conversion, a payload read by its number, a closure capture's taken check; `core_note_panic_point`) |
 | 4 (16) | it checks a slice index inline, a read or a store past the end (`core_note_slice_check`, which sets bit 3 as well) |
 
 `<template>` is the generic an instance was made from, empty for a

@@ -1225,7 +1225,11 @@ the other is left zero. A struct payload is held in its slot by value. A
 `void` payload (`!v E`) lowers its slot
 to a one-byte `i1` placeholder that is never read. Direct field access
 is `. r 0` (tag, via `??`), `. r 1` (Ok payload), `. r 2` (Err
-payload). The source-level NURL types of T and E are also preserved
+payload). A payload read by its number is there, or the program panics, as
+an index past a slice's end does: `. r 1` of an Err, `. r 2` of an Ok, `. o 1`
+of a None. Only where zeros are a value of the payload's type (a number, an
+option, a slice, a struct of those) is the read unchecked, and yields them.
+`??` handles both sides. The source-level NURL types of T and E are also preserved
 separately for compile-time `\` try-propagation checking.
 
 ### 4.6 Function / closure types `(@ R P*)`
