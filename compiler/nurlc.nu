@@ -57106,7 +57106,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ( nurl_print `  ` ) ( nurl_print __sjl ) ( nurl_print ` = xor i1 ` ) ( nurl_print arg_join_own ) ( nurl_print `, 1\n` )
                     = av ( mem_emit_cloneif cg at av __sjl )
                     = __arg_cp T
-                } { ? && && ( __nc_held_ty at ) ! && __arg_try == 1 g_core_live ! ( __park_nc_join syms lex at call_name arg_idx fname ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
+                } { ? && && ( __nc_held_ty at ) ! && __arg_try == 1 g_core_live ! && ! ( str_contains_word g_join_nc `^` ) ( __park_nc_join syms lex at call_name arg_idx fname ) { ( __nc_copy_die ( nurl_sym_get syms `__fn_self_name__` ) at ) } {} }
             } {}
             // (…and one whose arms only lend — fields, views — on every path,
             // no ownership published and no binding selected: `( eat ? c . h
@@ -104745,9 +104745,10 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // the new share was never released — agora #475.)
         ? & __ud_unk_lend == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( nurl_str_cat `1` `` ) } {}
         ? && __ud_kgo == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt bck_rhs_val ) } {}
-        // (…a value with no copy whose key does not tell all it owns, an enum's: a
-        // join may name the binding whose value this one took. AGORA-1783.)
-        : b __ud_noky || ! __ud_kgo ( __nc_enum vt )
+        // (…a value with no copy whose key does not tell all it owns - its type has
+        // no `% Drop` of its own, an enum's or a struct's that holds one: a join
+        // may name the binding whose value this one took. AGORA-1783.)
+        : b __ud_noky || ! __ud_kgo ! ( __has_user_drop vt )
         ? && && && __aj __ud_noky != 0 ( nurl_str_len __ud_ptr ) ( __nc_drop_ty vt ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt bck_rhs_val ) } {}
         // (…or the name of such a join, or of the binding itself: where that name
         // owns nothing and holds this very value, it is this one's.)
@@ -138823,7 +138824,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
             ( nurl_str_cat4 ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ` ` ( __stmt_pos_rec ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_cat `\t` ty ) ) )
             continue
         } {}
-        ? ! ( seq w `!` ) {
+        ? ! || ( seq w `!` ) ( seq w `^` ) {
             : i bar ( nurl_str_find w `|` )
             : s pr ? == ( nurl_str_get w 0 ) 64 ( __retown_pair w ) ? < bar 0 w ( nurl_str_slice w 0 bar )
             : s cn ( str_first_word pr )
@@ -142727,9 +142728,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 // An arm's answer for g_join_nc: its bit `hown`, the callee `call` that bit
-// is of (g_arm_call), what else answers for it (g_arm_nc; `-`: nothing can).
+// is of (g_arm_call), what else answers for it (g_arm_nc; `^`, a payload read on: itself).
 @ __arm_nc s hown s call s nc → s {
-    ^ ( nurl_str_cat ? && ( seq hown `true` ) ! ( seq nc `-` ) `!` ? != 0 ( nurl_str_len call ) call ? != 0 ( nurl_str_len nc ) nc `-` `` )
+    ^ ( nurl_str_cat ? && ( seq hown `true` ) ! ( seq nc `^` ) `!` ? != 0 ( nurl_str_len call ) call ? != 0 ( nurl_str_len nc ) nc `-` `` )
 }
 
 // The value a bare block hands up (its last statement's, `tt` `tv`), and whose
@@ -142802,9 +142803,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
                 : s tk ( mem_enum_take syms cg rec )
                 ( bck_note_payload_taken syms ( str_first_word rec ) g_stmt_line )
                 = g_arm_fresh 1
-                // (One bound around the join can be read after it, which the
-                // engine does not see: with no copy, no join of it is owned.)
-                ( __arm_nc_is ? && ! ( __clone_supported ty syms ) <= ( nurl_sym_depth_of syms retid ) jdepth `-` ( nurl_sym_get2 syms ( str_first_word rec ) `__takecn` ) )
+                // (`^`: one bound around the join can be read after it, which the
+                // engine does not see - AGORA-1871. A call it goes to releases it.)
+                ( __arm_nc_is ? && ! ( __clone_supported ty syms ) <= ( nurl_sym_depth_of syms retid ) jdepth `^` ( nurl_sym_get2 syms ( str_first_word rec ) `__takecn` ) )
                 ^ tk
             } {}
         } {}
