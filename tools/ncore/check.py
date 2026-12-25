@@ -5037,7 +5037,9 @@ class FnCheck:
             # ( id other )`, however often it is given back to itself after:
             # `= other` frees the old value under it. Its loan ends there
             # instead - agora #881, #886)
-            if not self.linked(vid, place[0]):
+            # (But where a binding before it takes the old value on every run,
+            # that one keeps it alive, and this one reads it there: AGORA-1879)
+            if not (sure and takers) and not self.linked(vid, place[0]):
                 continue
             # (…nor a copy of a struct whose part was taken, or given a value of
             # its own: it is not the old value any more, and codegen tells by
@@ -8179,10 +8181,19 @@ class FnCheck:
             # CORE_VF_UNLINKED - a later `=` by name still links it; AGORA-1005)
             byname = (not self.fn.vars[vid].unlinked) if s[0] == "let" else (
                 not s[1][1] and s[2] is not None and s[2][0] == "use"
-                and s[2][1][0] == "v" and self.fn.vars[s[2][1][1]].kind != "temp")
+                and s[2][1][0] == "v" and (self.fn.vars[s[2][1][1]].kind != "temp" or s[2][1][1] in self.join_temps - self.block_temps))
             av = st.vals.get(vid)
             if byname and av is not None and self.fn.vars[vid].kind != "temp":
+                # (…a second name of a binding reads what that one was linked
+                # to, and the binding itself: where codegen linked `: H v ( id
+                # a )` to no owner, `: H z v` is linked to none, AGORA-1879.
+                # A part, `( id . w f )`, is told by its value)
+                src = None
+                if s[2] is not None and s[2][0] == "use" and s[2][1][0] == "v" and not s[2][1][2]:
+                    src = s[2][1][1] if self.fn.vars[s[2][1][1]].kind == "local" else None
                 for a in av.alias:
+                    if src is not None and a[0] != src and not a[1] and self.links.get((src, a[0]), at) >= at:
+                        continue
                     if (vid, a[0]) not in self.links:
                         self.links[(vid, a[0])] = at
         return st
