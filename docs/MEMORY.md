@@ -592,9 +592,12 @@ the same way: an owner moves, a borrow is copied.
 - Of a type with no copy, a name that holds another's value on some paths
   (`: ~ H a o  ? c { = a ( mk ) } {}`) hands that value on where it holds it,
   and so does a second name of it (`: H z a`): `( eat z )` moves `o` on those
-  paths, and `o` is not read after. A closure that gives such a name away, or
-  that is handed back with it, is refused: it cannot take the value out of
-  `o`.
+  paths, and `o` is not read after. `o` may be a parameter: the function takes
+  it over then, as where it hands `o` on by name. A closure that gives such a
+  name away, or that is handed back with it, is refused: it cannot take the
+  value out of `o`. A type with nothing to tell its values apart by, a struct
+  of numbers with a `% Drop`, is refused where the name may be one of two
+  owners'.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so

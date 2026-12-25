@@ -2474,6 +2474,31 @@ class FnCheck:
         return (v.kind == "local" and v.ty is not None and v.ty[0] not in VIEW_TYPES
                 and self.T.owning(v.ty) and not self.T.copyable(v.ty))
 
+    def param_names(self, st, vid, av):
+        """The parameters whose value the local `vid`, a name of a type with no
+        copy that owns what it holds, `av`, on other runs, stands for:
+        `: ~ H v ( mk )  ? c { = v p } {}`.  (Of a binding of a join, an
+        `inout` one that an arm names.)"""
+        if av is None or not av.alias or not self.nc_local(vid) or vid in self.join_lent or vid in self.call_binds or av.call:
+            return frozenset()
+        joined = vid in self.join_bound
+        return frozenset(a for a in av.alias
+                         if not a[1] and a[0] in self.fn.vars and self.fn.vars[a[0]].kind == "param"
+                         and self.pidx.get(a[0], -1) >= self.ncap
+                         and a[0] in st.vals and st.vals[a[0]].own == "P"
+                         and (not joined or self.fn.modes[self.pidx[a[0]]] == "inout"))
+
+    def params_given(self, st, vid, av, line):
+        """…which such a name, taken over, takes with it: this function takes
+        the parameter over, and it is moved on some paths."""
+        names = self.param_names(st, vid, av)
+        for a in sorted(names):
+            self.param_given(st, a[0])
+            self.effect(st, a, "replace", line)
+            st.vals[a[0]] = AV("X")
+        if names:
+            st.vals[vid] = self.without(st.vals[vid], names)
+
     def owners_given(self, st, vid, line):
         """Binding `vid`, about to be handed on, is one of a join: on the runs
         it holds what an arm selected of an owner by name, that value goes
@@ -2489,6 +2514,7 @@ class FnCheck:
         bound = vid in self.join_bound or self.nc_local(vid)
         if av is None or av.own != "O" or not bound and vid not in self.join_lent:
             return set()
+        self.params_given(st, vid, av, line)
         gone = set()
         for a in self.selected(av) if bound else ():
             o = st.vals.get(a[0])
@@ -2639,6 +2665,16 @@ class FnCheck:
             st.vals[vid] = AV("O", av.loans, av.alias, av.held)
         if self.join_lends(st, vid, 3 if io else 2):
             return True
+        if io:
+            # (the `inout` parameters that arms name whole give their value
+            # away, on the runs their arm did, as one handed over by name does:
+            # its place in the caller is empty until it is given a value again)
+            for a in sorted(st.vals[vid].alias):
+                if (not a[1] and self.fn.vars[a[0]].kind == "param" and self.pidx.get(a[0], -1) >= self.ncap
+                        and a[0] in st.vals and st.vals[a[0]].own == "P" and self.inout_empties(a[0])):
+                    self.s_effects.add((self.pidx[a[0]], (), "replace"))
+                    self.effect(st, a, "replace", line)
+                    st.gone = st.gone | {a}
         self.owners_given(st, vid, line)
         return False
 
@@ -2737,7 +2773,9 @@ class FnCheck:
         st.vals[vid] = AV("M")
         self.moved_from = (vid, nown) if own else None
         # (a value that is a call's lend on some paths stays one)
-        return AV("O", src.loans, frozenset(), frozenset(nheld) if own else src.held, src.call and bool(src.loans))
+        # (…and one that is a parameter's on some stays that one's, by its
+        # next name: params_given)
+        return AV("O", src.loans, self.param_names(st, vid, src), frozenset(nheld) if own else src.held, src.call and bool(src.loans))
 
     def place_stays(self, place, blk, depth):
         """Is `place` still there once the scope a value leaves has ended,
@@ -5471,7 +5509,8 @@ class FnCheck:
                         and (part or cty[0] in ("opt", "res")
                              or av.own == "L" and av.alias and (
                                  not getattr(body.vars[body.params[i]], "flagcap", False)
-                                 or any(self.fn.vars[a[0]].kind == "local" for a in av.alias))
+                                 or any(self.fn.vars[a[0]].kind == "local" for a in av.alias)
+                                 or len(av.alias) > 1 and op[1] not in self.join_bound)
                              # (…nor one that names another's value on some runs,
                              # a second name of a `: ~` one an `=` gave its own
                              # on the others)
@@ -8142,6 +8181,10 @@ class FnCheck:
             src = self.stands_for(st, rv, vid, path)
             if src is not None:
                 st.vals[rv[1][1]] = self.reroot(st, self.give(st, src, ln), rv[1][1])
+            if (path and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                    and rv[1][1] in st.vals and st.vals[rv[1][1]].own == "O"):
+                # (…and a field takes the parameter that such a name is on some runs)
+                self.params_given(st, rv[1][1], st.vals[rv[1][1]], ln)
             if (not path and vid in self.pidx and self.fn.modes[self.pidx[vid]] == "inout"
                     and getattr(v, "owned_slice", False) and self.T.owning(v.ty[1])
                     and rv[0] == "use" and rv[1][0] == "v"):
