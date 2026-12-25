@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.13] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/http_watch.nu`).
+
+### Added
+
+- **How long each request takes is measured** (AGORA-1589), as `http.client.request.duration`: by method, server, status, protocol and error, while the program keeps numbers.
+
 ## [0.3.12] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/ext/http_watch.nu`).

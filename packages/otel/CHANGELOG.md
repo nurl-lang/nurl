@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/metric.nu`).
+
+### Added
+
+- **Metrics to any OpenTelemetry backend** (AGORA-1589): the numbers of a program and its libraries, collected every minute, over OTLP/HTTP protobuf. Cumulative, delta or low-memory temporality; explicit or exponential histograms; a limit on series.
+- Views (`OtelConfig.views`): an instrument by another name, with fewer attributes, in other buckets, or not at all.
+- `OTEL_METRICS_EXPORTER`, `OTEL_METRIC_EXPORT_*`, `OTEL_EXPORTER_OTLP_METRICS_*`.
+
+### Changed
+
+- **A sampler of the program's own is made by `otel_own_sampler`**: `= . c sampler ( otel_own_sampler \ TraceSampleAsk a → TraceSampleAnswer { … } )`, not `@ OtelSampler { OtelOwnSampler \ … }`. Every thread asks it, so the compiler refuses one that captures what two threads may not have.
+
 ## [0.1.2] — 2026-12-24
 
 Requires NURL 0.106.0 (`http_telemetry_on`).
