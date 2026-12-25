@@ -2866,7 +2866,8 @@ $ `shape.nu`
     ? == 0 ( string_len key ) { ^ -1 } {}
     : String rest ( string_substr key 1 - ( string_len key ) 1 )
     ? ( string_starts_with key `p` ) {
-        : String nm ? ( string_starts_with rest `%` ) ( string_substr rest 1 - ( string_len rest ) 1 ) ( string_clone rest )
+        // (nurlc writes the parameter `x` as `%.x`)
+        : String nm ? ( string_starts_with rest `%.` ) ( string_substr rest 2 - ( string_len rest ) 2 ) ( string_clone rest )
         ^ ( __tv_core_var_of cf 0 ( string_data nm ) -1 )
     } {}
     : i ns ( vec_len [String] . lf slots )

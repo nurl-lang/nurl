@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_ffi_defined_other_count.nu:6:3: error: 'floor' is the C function declared at stdlib/std/float.nu:75 and the library calls, and it takes 1 argument. This one would take its place there, and takes 2. Rename yours: 'my_floor'.
+@ floor f x f step → f { ^ x }
+  ^

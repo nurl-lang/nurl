@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_argument_that_is_no_type.nu:5:22: error: a type stands here, an argument of '( Wrap … )', and this is '3'.
+@ of_a_number ( Wrap 3 ) w → i { ^ 0 }
+                     ^
+compiler/tests/diag_type_argument_that_is_no_type.nu:7:16: error: generic struct 'Wrap' declares 1 type parameter(s) (A) but this type supplies 0 — every parameter is substituted by position, so a different count leaves a parameter unsubstituted in the emitted type (or mangles a reference to a type nothing defines). Write one type argument per declared parameter.
+@ of_nothing ( Wrap ) w → i { ^ 0 }
+               ^
+compiler/tests/diag_type_argument_that_is_no_type.nu:9:22: error: a type stands here, an argument of '( Wrap … )', and this is '→'.
+@ of_an_arrow ( Wrap → ) w → i { ^ 0 }
+                     ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

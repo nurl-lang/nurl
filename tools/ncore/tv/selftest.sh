@@ -194,7 +194,7 @@ cmut release_moved_to_an_earlier_point "$TMP/early.ll" "$TMP/o.core"
 # keep borrows its parameter (no `sink`); the edit gives it a flag and releases it
 awk '/define i64 @__nurl_fn.keep\(/{m=1} m && /^}/{m=0}
   { if (m && /= alloca %Vec__i64$/ && !xa++) { print; print "  %xf = alloca i1"; next }
-    if (m && /store %Vec__i64 %v,/) { print; print "  store i1 true, i1* %xf"; next }
+    if (m && /store %Vec__i64 %.v,/) { print; print "  store i1 true, i1* %xf"; next }
     if (m && /^  ret /) { print "  %xl = load i1, i1* %xf"; print "  call void @__dropif_Vec__i64(i1 %xl, ptr %r0)" }
     print }' "$TMP/a.ll" > "$TMP/lent.ll"
 case "$(tv "$TMP/lent.ll")" in *"mismatch 0") ;; *) echo "FAIL: D0 alone was expected to miss a borrowed parameter's release"; fail=1 ;; esac
@@ -237,7 +237,7 @@ awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
 grep -q "@.__nurl_sink.0 = private constant i1 false" "$TMP/kclone.ll" && grep -q "eat(%Vec__i64 %kc)" "$TMP/kclone.ll" \
   || { echo "FAIL: the cloneifk edit did not apply"; fail=1; }
 cmut a_move_through_a_cloneifk_of_the_value_itself_released_instead "$TMP/kclone.ll" "$TMP/k.core"
-# eat takes a constant beside its `sink` (`eat(%Vec__i64 %v, i64 0)`): the
+# eat takes a constant beside its `sink` (`eat(%Vec__i64 %.v, i64 0)`): the
 # same mistake, at a call whose every argument must be read
 C="$D/binding_moved_into_a_sink_beside_a_constant_argument.nu"
 "$NURLC" "$C" > "$TMP/c.ll" || exit 1
@@ -249,7 +249,7 @@ awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
 cmut a_move_beside_a_constant_argument_released_instead "$TMP/cgiven.ll" "$TMP/c.core"
 # f hands eat a clone of a Vec's element (`__nurl_cloneif(i1 true, …)`), and
 # keep borrows its parameter: the edits hand the clone to eat twice, and
-# keep's parameter, as it came (`%v`), to eat
+# keep's parameter, as it came (`%.v`), to eat
 E="$D/element_clone_handed_to_a_sink_beside_a_borrowing_function.nu"
 "$NURLC" "$E" > "$TMP/e.ll" || exit 1
 "$NURLC" --emit-core "$E" > "$TMP/e.core" || exit 1
@@ -261,11 +261,11 @@ awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0}
 grep -q "%e2 = call i64 @__nurl_fn.eat" "$TMP/clone2.ll" || { echo "FAIL: the second handover edit did not apply"; fail=1; }
 cmut a_known_clone_handed_to_a_sink_twice "$TMP/clone2.ll" "$TMP/e.core"
 awk '/define i64 @__nurl_fn.keep\(/{m=1} m && /^}/{m=0}
-  { if (m && /^  ret /) print "  %kz = call i64 @__nurl_fn.eat(%Vec__i64 %v)"; print }' "$TMP/e.ll" > "$TMP/lentp.ll"
+  { if (m && /^  ret /) print "  %kz = call i64 @__nurl_fn.eat(%Vec__i64 %.v)"; print }' "$TMP/e.ll" > "$TMP/lentp.ll"
 cmut a_borrowed_parameter_register_handed_to_a_sink "$TMP/lentp.ll" "$TMP/e.core"
 # 0b. A loop over a Vec it borrows (AGORA-1165): `total` is written as
 # `total.ctl`, which takes the Vec's control block and rebuilds the handle
-# at entry (`%v.vz`, `%v.vh`, `%v = insertvalue`), and `total`, inlined
+# at entry (`%.v.vz`, `%.v.vh`, `%.v = insertvalue`), and `total`, inlined
 # everywhere, which hands it the block (`%vcN.e/.z/.s`). The validator reads that back to the handle form
 # (llvm_ir.nu, __ll_vctl_line): read whole, each function validates, and
 # as its handle form does (hform writes the module that way, by the same
@@ -284,7 +284,7 @@ hform() {
     as = ""
     for (i = 1; i <= n; i++) {
       l = buf[i]
-      if (l ~ /^  %[A-Za-z0-9_]+ = insertvalue %[^ ]+ undef, i8\* %[A-Za-z0-9_]+\.vh, 0$/) {
+      if (l ~ /^  %[.A-Za-z0-9_]+ = insertvalue %[^ ]+ undef, i8\* %[.A-Za-z0-9_]+\.vh, 0$/) {
         b = l; sub(/^  /, "", b); sub(/ = .*/, "", b)
         ty = l; sub(/^.* = insertvalue /, "", ty); sub(/ undef, .*/, "", ty)
         if (buf[i - 2] == "  " b ".vz = icmp eq i8* " b ".ctl, " Z \
@@ -320,17 +320,17 @@ hform() {
 V="$D/vec_borrowed_in_a_loop_through_its_block.nu"
 "$NURLC" "$V" > "$TMP/vb.ll" || exit 1
 "$NURLC" --emit-core "$V" > "$TMP/vb.core" || exit 1
-grep -q '^define linkonce_odr i64 @__nurl_fn.total(%Vec__i64 %v) alwaysinline {$' "$TMP/vb.ll" \
-  && grep -q '^define i64 @__nurl_fn.total.ctl(i8\* nonnull dereferenceable(24) align 8 %v.ctl) {$' "$TMP/vb.ll" \
-  && grep -q '^define i64 @__nurl_fn.eat(%Vec__i64 %v) {$' "$TMP/vb.ll" \
+grep -q '^define linkonce_odr i64 @__nurl_fn.total(%Vec__i64 %.v) alwaysinline {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.total.ctl(i8\* nonnull dereferenceable(24) align 8 %.v.ctl) {$' "$TMP/vb.ll" \
+  && grep -q '^define i64 @__nurl_fn.eat(%Vec__i64 %.v) {$' "$TMP/vb.ll" \
   || { echo "FAIL: total's body does not take its Vec as its block, or eat's (which takes it over) does"; fail=1; }
-grep -q '^  call void @llvm.assume(i1 true) \[ "dereferenceable"(i8\* %v.ctl, i64 24) \]$' "$TMP/vb.ll" \
+grep -q '^  call void @llvm.assume(i1 true) \[ "dereferenceable"(i8\* %.v.ctl, i64 24) \]$' "$TMP/vb.ll" \
   || { echo "FAIL: total.ctl does not state its block where its loop is entered"; fail=1; }
 for fnv in total total.ctl eat; do
   vok "__nurl_fn.$fnv" "$TMP/vb.ll" --sums "$TMP/vb.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
 done
 hform < "$TMP/vb.ll" > "$TMP/vb.h.ll"
-grep -q '^define i64 @__nurl_fn.total.ctl(%Vec__i64 %v) {$' "$TMP/vb.h.ll" || { echo "FAIL: hform did not write total.ctl as the handle"; fail=1; }
+grep -q '^define i64 @__nurl_fn.total.ctl(%Vec__i64 %.v) {$' "$TMP/vb.h.ll" || { echo "FAIL: hform did not write total.ctl as the handle"; fail=1; }
 "$NURL_CERT" tv "$TMP/vb.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.tv" 2>&1
 "$NURL_CERT" tv "$TMP/vb.h.ll" --sums "$TMP/vb.core" -v > "$TMP/vb.h.tv" 2>&1
 if cmp -s "$TMP/vb.tv" "$TMP/vb.h.tv"; then echo "ok: the module reads function by function as its handle form does"
@@ -345,12 +345,12 @@ unsup a_block_handed_on_without_the_null_map total 'if (m && /call i64 @__nurl_f
 unsup a_null_block_mapped_to_null total 'if (m && /^  %vc0\.s = select /) sub(/i8\* bitcast \(\[3 x i64\]\* @\.nurl\.peek\.zero to i8\*\)/, "i8* null")'
 unsup a_null_test_of_another_block total 'if (m && /^  %vc0\.z = icmp eq /) sub(/%vc0\.e, null$/, "%vc0.e, %vc0.e")'
 unsup the_null_map_left_out total 'if (m && /^  %vc0\.z = icmp eq /) next'
-unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %v.vh = select i1 %v.vz, i8* null, i8* %v.ctl") $0 = "  %v.vh = select i1 %v.vz, i8* %v.ctl, i8* %v.ctl"'
-unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %v.ctl, i64 8"'
-unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %v = insertvalue /) next'
-unsup the_block_named_before_its_rebuild total.ctl 'if (m && /^  %v\.vz = icmp eq /) print "  %kp = getelementptr i8, i8* %v.ctl, i64 8"'
+unsup a_body_that_keeps_the_zero_block total.ctl 'if (m && $0 == "  %.v.vh = select i1 %.v.vz, i8* null, i8* %.v.ctl") $0 = "  %.v.vh = select i1 %.v.vz, i8* %.v.ctl, i8* %.v.ctl"'
+unsup the_block_named_past_the_rebuild total.ctl 'if (m && /^  ret /) print "  %kq = getelementptr i8, i8* %.v.ctl, i64 8"'
+unsup a_block_parameter_never_rebuilt total.ctl 'if (m && /^  %\.v = insertvalue /) next'
+unsup the_block_named_before_its_rebuild total.ctl 'if (m && /^  %\.v\.vz = icmp eq /) print "  %kp = getelementptr i8, i8* %.v.ctl, i64 8"'
 unsup a_block_stated_of_another_size total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/i64 24\)/, "i64 32)")'
-unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %v.ctl, i64 24) ]")'
+unsup a_block_stated_twice total.ctl 'if (m && /^  call void @llvm.assume\(i1 true\) \[ "dereferenceable"/) sub(/ \]$/, ", \"dereferenceable\"(i8* %.v.ctl, i64 24) ]")'
 # a crossing under a name nurlc does not write (`%vcx`, not `%vcN`) is read
 # as it stands, so a release of its block is seen (taken for a crossing,
 # its lines were dropped and the release named a register nothing
@@ -367,28 +367,28 @@ unsup the_body_called_under_its_quoted_name total 'if (m) sub(/@__nurl_fn\.total
 unsup a_block_handed_to_its_body_untraced_under_its_quoted_name total 'if (m) { sub(/@__nurl_fn\.total\.ctl\(/, "@\"__nurl_fn.total.ctl\"("); gsub(/%vc0\./, "%raw.") }'
 unsup the_body_called_with_a_blank_before_its_arguments total 'if (m) sub(/@__nurl_fn\.total\.ctl\(/, "@__nurl_fn.total.ctl (")'
 # a struct of 64 leaves beside the Vec: nurlc passes it through memory
-# (`ptr byval(%Big) align 8 %m.bv`), and the wrapper hands its body that
-# parameter as its own header writes it (a check of `ptr %m.bv` alone left
+# (`ptr byval(%Big) align 8 %.m.bv`), and the wrapper hands its body that
+# parameter as its own header writes it (a check of `ptr %.m.bv` alone left
 # heavy unread); the same memory handed on without its `byval` leaves it
 # unread
 H="$D/vec_block_beside_a_large_struct.nu"
 "$NURLC" "$H" > "$TMP/hv.ll" || exit 1
 "$NURLC" --emit-core "$H" > "$TMP/hv.core" || exit 1
-grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %m\.bv)$' "$TMP/hv.ll" \
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %\.m\.bv)$' "$TMP/hv.ll" \
   || { echo "FAIL: heavy does not hand its body the struct's memory as its header has it"; fail=1; }
 for fnv in heavy heavy.ctl; do
   vok "__nurl_fn.$fnv" "$TMP/hv.ll" --sums "$TMP/hv.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
 done
-awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m && /call i64 @__nurl_fn\.heavy\.ctl\(/) sub(/ptr byval\(%Big\) align 8 %m\.bv\)/, "ptr %m.bv)"); print }' "$TMP/hv.ll" > "$TMP/hv.nobv.ll"
+awk -v F="@__nurl_fn.heavy(" 'index($0, "define ") == 1 && index($0, F) {m=1} m && /^}/{m=0} { if (m && /call i64 @__nurl_fn\.heavy\.ctl\(/) sub(/ptr byval\(%Big\) align 8 %\.m\.bv\)/, "ptr %.m.bv)"); print }' "$TMP/hv.ll" > "$TMP/hv.nobv.ll"
 if cmp -s "$TMP/hv.ll" "$TMP/hv.nobv.ll"; then echo "FAIL: a_struct_handed_on_without_its_byval: the edit did not apply"; fail=1
 elif "$NURL_CERT" tv "$TMP/hv.nobv.ll" --sums "$TMP/hv.core" -v | grep -q '^unsupported: __nurl_fn.heavy: '; then echo "ok: a_struct_handed_on_without_its_byval unsupported"
 else echo "FAIL: a_struct_handed_on_without_its_byval not unsupported"; fail=1; fi
-# the struct parameter named `vc0`: its memory is `%vc0.bv`, a parameter,
+# the struct parameter named `vc0`: its memory is `%.vc0.bv`, a parameter,
 # not a crossing's register (`%vcN.e`, `.z`, `.s`), and validates
 sed 's/Big m /Big vc0 /; s/\. m a3/. vc0 a3/' "$H" > "$TMP/hv0.nu"
 "$NURLC" "$TMP/hv0.nu" > "$TMP/hv0.ll" || exit 1
 "$NURLC" --emit-core "$TMP/hv0.nu" > "$TMP/hv0.core" || exit 1
-grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %vc0\.bv)$' "$TMP/hv0.ll" \
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.heavy\.ctl(i8\* %vc0\.s, ptr byval(%Big) align 8 %\.vc0\.bv)$' "$TMP/hv0.ll" \
   || { echo "FAIL: heavy does not hand its body the struct named vc0 as its header has it"; fail=1; }
 for fnv in heavy heavy.ctl; do
   vok "__nurl_fn.$fnv" "$TMP/hv0.ll" --sums "$TMP/hv0.core" || { echo "FAIL: $fnv with its struct named vc0 does not validate"; fail=1; }
@@ -404,7 +404,7 @@ done
 SK="$D/vec_block_beside_a_sink.nu"
 "$NURLC" "$SK" > "$TMP/sk.ll" || exit 1
 "$NURLC" --emit-core "$SK" > "$TMP/sk.core" || exit 1
-grep -q '^  %ret\.vc = call i64 @__nurl_fn\.tally\.ctl(i8\* %vc0\.s, %String %s)$' "$TMP/sk.ll" \
+grep -q '^  %ret\.vc = call i64 @__nurl_fn\.tally\.ctl(i8\* %vc0\.s, %String %\.s)$' "$TMP/sk.ll" \
   || { echo "FAIL: tally does not hand its body the block and the String"; fail=1; }
 for fnv in tally tally.ctl keep; do
   vok "__nurl_fn.$fnv" "$TMP/sk.ll" --sums "$TMP/sk.core" || { echo "FAIL: $fnv does not validate as nurlc writes it"; fail=1; }
@@ -535,7 +535,7 @@ mmut() {  # mmut <name> <flag slot> <call to delay its first clear past>
 # value registered twice, both enabled
 flags=$(awk '/define void @__nurl_fn.flat\(/{m=1} m && /^}/{m=0} m' "$TMP/m.ll" | sed -n 's/.*push_drop2(ptr %r[0-9]*, ptr \(%r[0-9]*\),.*/\1/p')
 bflag=$(echo "$flags" | sed -n 1p) wflag=$(echo "$flags" | sed -n 2p)
-mmut one_value_journaled_twice_through_a_move "$bflag" "call %Bomb @__nurl_fn.late(i64 %n)"
+mmut one_value_journaled_twice_through_a_move "$bflag" "call %Bomb @__nurl_fn.late(i64 %.n)"
 # w's flag still set at late(0), after eat took its value
 mmut journaled_after_a_sink_took_it "$wflag" "call %Bomb @__nurl_fn.late(i64 0)"
 # third round of github#2242's review: each edit below validated before
@@ -647,7 +647,7 @@ case "$(jv "$TMP/jalias.ll")" in *mismatch*) echo "ok: a_value_cleared_beside_a_
 # w's value, and eat is never reached
 awk -v F="$wflag" '/define void @__nurl_fn.flat\(/{m=1} m && /^}/{m=0}
   { if (m && $0 == "  store i1 0, i1* " F) next
-    if (m && index($0, "call %Bomb @__nurl_fn.late(i64 %n)")) print "  store i1 0, i1* " F
+    if (m && index($0, "call %Bomb @__nurl_fn.late(i64 %.n)")) print "  store i1 0, i1* " F
     print }' "$TMP/m.ll" > "$TMP/panicowed.ll"
 cmp -s "$TMP/m.ll" "$TMP/panicowed.ll" && { echo "FAIL: the panic-edge edit did not apply"; fail=1; }
 # (D.checkCFG already rejects clearing w's flag before w is loaded even without
@@ -659,8 +659,8 @@ case "$(mv_ "$TMP/panicowed.ll" | tail -1)" in *"mismatch 1"*) echo "ok: a_clear
 # flag: keep releases the parameter it borrows. Such a function is checked,
 # not skipped
 awk '/define i64 @__nurl_fn.keep\(/{m=1} m && /^}/{m=0}
-  { if (m && /^  ret /) print "  call void @__dropifv_Vec__i64(i1 true, %Vec__i64 %v)"; print }' "$TMP/e.ll" > "$TMP/lentv.ll"
-grep -q "__dropifv_Vec__i64(i1 true, %Vec__i64 %v)" "$TMP/lentv.ll" || { echo "FAIL: the by-value release edit did not apply"; fail=1; }
+  { if (m && /^  ret /) print "  call void @__dropifv_Vec__i64(i1 true, %Vec__i64 %.v)"; print }' "$TMP/e.ll" > "$TMP/lentv.ll"
+grep -q "__dropifv_Vec__i64(i1 true, %Vec__i64 %.v)" "$TMP/lentv.ll" || { echo "FAIL: the by-value release edit did not apply"; fail=1; }
 cmut a_borrowed_parameter_released_by_value_with_no_drop_flag "$TMP/lentv.ll" "$TMP/e.core"
 # (--journal) b registered in the journal-only temporary in place of the
 # `bomb 1` value, and b's flag cleared before late(1): at that call the
@@ -1057,7 +1057,7 @@ fo a_field_handed_to_a_sink_and_released_with_its_struct d1 'if ($0 ~ /store %St
 # The function shows no ownership operation then, and was certified as a
 # placeholder graph; every function is walked now
 fo a_borrowed_parameter_returned_with_its_clone_left_out cp 'if ($0 ~ /string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String " prev); if ($0 ~ /= load %String, %String\* %r/) { prev = $1 } print'
-fo a_borrowed_parameter_returned_with_no_slot cp 'if ($0 ~ /alloca|store %String %s|load %String|string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String %s"); print'
+fo a_borrowed_parameter_returned_with_no_slot cp 'if ($0 ~ /alloca|store %String %\.s|load %String|string_clone/) next; sub(/ret %String %r[0-9]+$/, "ret %String %.s"); print'
 # 2b. (AGORA-1104) a borrowed parameter handed back where the summary says
 # the result lends it (`lkind`): a view, read by the return, validated, and
 # Drops.lean checked. The same LLVM with a summary that lends nothing, that
@@ -1778,7 +1778,7 @@ fo a_literal_extended_after_it_was_handed_on d6 'print; if ($0 ~ /= call i64 @__
 # register put into a literal handed on while the local releases it too:
 # the element is what the local holds (moved_to), so the release after the
 # hand-on is seen
-fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %String$/) { print; print "  %pf = alloca i1"; next } if ($0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %pf"; slot = $NF; next } if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/) { print "  %lit = insertvalue %Pair zeroinitializer, %String %s, 0"; print "  %tk = call i64 @__nurl_fn.take(%Pair %lit)"; print "  %pl = load i1, i1* %pf"; print "  call void @__dropif_String(i1 %pl, ptr " slot ")"; next } print'
+fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %String$/) { print; print "  %pf = alloca i1"; next } if ($0 ~ /^  store %String %\.s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %pf"; slot = $NF; next } if ($0 ~ /call void @__dropif_String\(i1 true, ptr %r[0-9]+\)/) { print "  %lit = insertvalue %Pair zeroinitializer, %String %.s, 0"; print "  %tk = call i64 @__nurl_fn.take(%Pair %lit)"; print "  %pl = load i1, i1* %pf"; print "  call void @__dropif_String(i1 %pl, ptr " slot ")"; next } print'
 # 7j. a literal one member of which the walk tracks (d9's moved String),
 # handed on, then put into a Nest that is handed on too: its released
 # member is kept, so the second hand-on fails on it
@@ -1789,7 +1789,7 @@ fo a_handed_on_literal_nested_and_handed_on_again d9 'print; if ($0 ~ /= call i6
 # hands on what the frame no longer holds
 awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
   { if (m && $0 ~ /= alloca %String$/) { print; print "  %rf = alloca i1"; next }
-    if (m && $0 ~ /^  store %String %s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %rf"; slot = $NF; next }
+    if (m && $0 ~ /^  store %String %\.s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %rf"; slot = $NF; next }
     if (m && $0 ~ /call void @__dropifv_String\(i1 true, %String %r[0-9]+\)/) next
     if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/) { print "  store i1 0, i1* %rf"; print; next }
     if (m && $0 ~ /^  ret void/) { print "  %rl = load i1, i1* %rf"; print "  call void @__dropif_String(i1 %rl, ptr " slot ")" }
@@ -1797,7 +1797,7 @@ awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
   m && /^}/ { m = 0 }' "$TMP/fo.ll" > "$TMP/fo_put.ll"
 vok __nurl_fn.put "$TMP/fo_put.ll" --sums "$TMP/fo.core" --fn __nurl_fn.put || { echo "FAIL: put given a drop flag does not validate"; fail=1; }
 awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
-  { print; if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/ && !c++) { v = $3; sub(/,$/, "", v); print "  %r7u = getelementptr %Box2, %Box2* %b, i32 0, i32 1"; print "  store %String " v ", %String* %r7u" } }
+  { print; if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/ && !c++) { v = $3; sub(/,$/, "", v); print "  %r7u = getelementptr %Box2, %Box2* %.b, i32 0, i32 1"; print "  store %String " v ", %String* %r7u" } }
   m && /^}/ { m = 0 }' "$TMP/fo_put.ll" > "$TMP/fo_put2.ll"
 cmp -s "$TMP/fo_put.ll" "$TMP/fo_put2.ll" && { echo "FAIL: put's second store was not added"; fail=1; }
 foc a_value_stored_into_a_parameters_fields_twice "$TMP/fo_put2.ll" put
