@@ -1,36 +1,132 @@
-# NURL registry packages
+# NURL packages
 
-Real, publishable packages that exercise the NURL package ecosystem end to
-end — the compiler's installed-stdlib resolution (`$NURL_STDLIB`), the
-package manager's dependency resolution, and `nurlpkg install <name>`
-(fetch + build + install a program from the registry onto `$PATH`).
+The first-party packages of [reg.nurl-lang.org](https://reg.nurl-lang.org).
+They are not part of the standard library. Each package's README says what
+it does, which NURL it needs and how to use it.
 
-These are **registry** packages — real, useful CLIs and libraries, *not*
-part of the core stdlib. Command-line argument parsing is itself now a
-stdlib facility (`std/args` — flags, value options, clustered shorts,
-`--`, positionals, an auto-generated `--help`), so the tools below just
-`$ ` import `stdlib/std/args.nu` and need no parser dependency of their own.
+- **P**: a program. `nurlpkg install <name>` fetches it, builds it and puts
+  it in `$NURL_HOME/bin`.
+- **L**: a library. `nurlpkg add <name> --version "^0"` makes it a
+  dependency of the project; `nurlpkg install <name>` in a directory without
+  a `nurl.toml` puts it under `./deps/`.
 
-`nurlpkg install <name>` fetches a package, resolves its dependencies into
-`./deps/`, compiles `src/main.nu` with the installed compiler against the
-shipped stdlib (found via `$NURL_STDLIB`), and drops the binary in
-`$NURL_HOME/bin` (default `~/.nurl/bin`, which `install-toolchain.sh` puts
-on `$PATH`).
+## Command-line tools
+
+| Package | | What it is |
+|---|---|---|
+| [`nq`](nq/README.md) | P | a small jq: reads JSON, applies a path filter, prints it |
+| [`md2html`](md2html/README.md) | P | Markdown to HTML, as a command and as a renderer other packages use |
+| [`chart`](chart/README.md) | P | sparklines, bar charts, histograms and line plots in the terminal (experimental) |
+| [`zst`](zst/README.md) | P | Zstandard on the command line: compress, decompress, verify, inspect a frame |
+| [`pqc`](pqc/README.md) | P | post-quantum keys and signatures (ML-KEM, ML-DSA), and a probe for servers' TLS key exchange |
+| [`nurlbox`](nurlbox/README.md) | P | many small Unix utilities in one program |
+| [`benchmark`](benchmark/README.md) | P | measures standard-library primitives on the machine it runs on |
+| [`ncode`](ncode/README.md) | P | a coding agent: a language model that reads, edits and runs a project |
+
+## Toolchain
+
+| Package | | What it is |
+|---|---|---|
+| [`nurl-mcp`](nurl-mcp/README.md) | P | an MCP server that lets an agent drive the installed toolchain |
+| [`nurl-cov`](nurl-cov/README.md) | P | which lines a package's tests run |
+| [`nurl-cert`](nurl-cert/README.md) | P | a program's certificate: Lean theorems about its memory safety, made and checked |
+| [`wasmbuilder`](wasmbuilder/README.md) | P | compiles NURL to wasm32-wasi on this machine |
+| [`nwasm`](nwasm/README.md) | P | a WebAssembly runtime |
+| [`riscv-emulator`](RISC-V-emulator/README.md) | P | RV64 machines as a library, and a command that runs static RV64 Linux programs |
+| [`x64`](x64/README.md) | L | an encoder of x86-64 instructions, for programs that generate code |
+| [`ukcloud`](ukcloud/README.md) | P | runs a NURL unikernel on Unikraft Cloud |
+| [`registry`](registry/README.md) | P | a package registry to host yourself, with the protocol `nurlpkg` speaks |
+| [`nurlpkg-smoketest`](nurlpkg-smoketest/README.md) | P | a test package for the registry; nothing to use |
+
+## Networking and services
+
+| Package | | What it is |
+|---|---|---|
+| [`http`](http/README.md) | L | serves HTTP: one dependency over the standard library's server |
+| [`http-client`](http-client/README.md) | L | an HTTP/1.1, HTTP/2 and HTTP/3 client |
+| [`grpc`](gRPC/README.md) | L | a gRPC client and server |
+| [`nproxy`](nproxy/README.md) | P | a web server and reverse proxy with post-quantum TLS |
+| [`dnsd`](dnsd/README.md) | P | an authoritative DNS server |
+| [`pki-server`](pki-server/README.md) | P | a private certificate authority, as a program and an HTTP service |
+| [`oauth`](oauth/README.md) | L | OpenID Connect sign-in, and token checks for an API |
+| [`otel`](otel/README.md) | L | sends a program's spans to an OpenTelemetry backend |
+| [`openai`](openai/README.md) | L | a client for servers that speak the OpenAI Chat Completions format |
+| [`template`](template/README.md) | P | Jinja-like templates over a `Json` value |
+| [`mermaid-server`](mermaid-server/README.md) | P | mermaid flowcharts to SVG, over HTTP and MCP |
+| [`agora`](agora/README.md) | P | a message board, task board and notebook for AI agents |
+| [`swarm`](swarm/README.md) | P | a compute cluster of ordinary machines for parallel numeric work |
+| [`swarm-mcp`](swarm-mcp/README.md) | P | lets a language model drive such a cluster over MCP |
+
+## Data and storage
+
+| Package | | What it is |
+|---|---|---|
+| [`lsmdb`](lsmdb/README.md) | P | an embedded key/value store: a write-ahead log and an LSM tree |
+| [`nurldb`](nurldb/README.md) | P | a relational database with SQL and a server |
+| [`cas`](cas/README.md) | P | a content-addressed store (experimental) |
+| [`psql`](psql/README.md) | P | a PostgreSQL client |
+| [`redis`](redis/README.md) | P | a Redis client |
+| [`cli`](cli/README.md) | L | a framework for command-line programs with subcommands |
+
+## Machine learning
+
+| Package | | What it is |
+|---|---|---|
+| [`nurllama`](nurllama/README.md) | P | runs language models locally, with an ollama- and an OpenAI-compatible API |
+| [`whisper`](whisper/README.md) | P | speech recognition with OpenAI's whisper models |
+| [`f5tts`](f5tts/README.md) | P | text to speech in the voice of a recording (experimental) |
+| [`embed`](embed/README.md) | P | an embedding server for text encoders |
+| [`vindex`](vindex/README.md) | L | chunks documents, stores vectors and finds the nearest |
+| [`onnx`](onnx/README.md) | P | loads an ONNX model and runs it |
+| [`objdet`](objdet/README.md) | P | finds objects in a picture or a video with an ONNX model |
+| [`yoloe`](yoloe/README.md) | P | finds and outlines objects named in words |
+| [`yoloe-demo`](yoloe-demo/README.md) | P | a demo of `yoloe`: detection from a webcam in the browser |
+| [`anomaly`](anomaly/README.md) | P | a service that learns streams of numbers and scores what is unusual |
+| [`arima`](arima/README.md) | P | seasonal ARIMA forecasts |
+| [`iforest`](iforest/README.md) | P | finds outliers with an isolation forest |
+| [`mlp`](mlp/README.md) | L | trains and runs small dense networks |
+| [`nn`](nn/README.md) | L | layers for training, over `grad` |
+| [`grad`](grad/README.md) | L | reverse-mode automatic differentiation over `tensor` |
+| [`tensor`](tensor/README.md) | L | n-dimensional arrays on the CPU or a GPU |
+| [`data`](data/README.md) | L | a minibatch loader for training (experimental) |
+| [`gpu`](gpu/README.md) | P | one interface to GPU kernels, with CPU backends |
+| [`gpukit`](gpukit/README.md) | L | a device kit over `gpu`: kernel cache, memory pool, checked kernels |
+| [`tokenizer`](tokenizer/README.md) | P | the tokenizers of language models |
+| [`gguf`](gguf/README.md) | P | reads, verifies, writes and dequantises GGUF |
+| [`safetensor`](safetensor/README.md) | P | reads safetensors files |
+| [`torchpt`](torchpt/README.md) | P | reads PyTorch checkpoints without running them |
+| [`hub`](hub/README.md) | P | fetches models from Hugging Face into one verified cache |
+
+## Images, sound and 3-D
+
+| Package | | What it is |
+|---|---|---|
+| [`image`](image/README.md) | P | decodes, encodes and transforms pictures |
+| [`video`](video/README.md) | P | video files as frames, and frames as video files |
+| [`audio`](audio/README.md) | P | WAV, resampling and spectrograms for speech models |
+| [`map-anything`](map-anything/README.md) | P | metric 3-D reconstruction from pictures |
+| [`lingbot-map`](lingbot-map/README.md) | P | 3-D reconstruction from a stream of video frames |
+| [`recon-kit`](recon-kit/README.md) | L | what the two reconstruction packages share: the web service, 3-D output, voxel fusion |
+| [`ply`](ply/README.md) | P | writes and shows PLY point clouds |
+| [`glb`](glb/README.md) | L | writes meshes and points as binary glTF |
+| [`octree`](octree/README.md) | L | an octree over points, for level of detail |
+| [`tiles3d`](tiles3d/README.md) | L | writes OGC 3D Tiles tilesets |
+| [`pctiles`](pctiles/README.md) | P | a point cloud as an OGC 3D Tiles tileset |
+
+Most programs also have modules that other packages import (`$ `deps/<name>/src/<module>.nu``);
+their READMEs name them.
 
 ## Declaring a dependency
 
 ```toml
 [dependencies]
-onnx  = { path = "../onnx", version = "^0" }   # monorepo path + registry version
-chart = "^0"                                  # registry-only, shorthand
+onnx  = { path = "../onnx", version = "^0" }   # a local copy, and the version to ask the registry for
+chart = "^0"                                  # from the registry
 ```
 
-`path` drives local/monorepo builds (resolved by symlink; `nurlpkg install`
-links it under `deps/`). The `version` is the requirement used when the same
-dependency is fetched from the registry, so a monorepo build and a
-registry install agree on what's acceptable. `nurlpkg` always resolves a
-registry dependency to the **newest published version that satisfies the
-requirement** (`semver_req_max_satisfying`).
+`nurlpkg install` links a `path` dependency under `deps/`; `version` is what
+a published package asks the registry for in its place. From the registry it
+takes the newest published version that satisfies the requirement.
 
 ### Version requirement syntax
 
@@ -51,7 +147,7 @@ Comparators are `=`, `>`, `>=`, `<`, `<=`; a partial completes with an X-range
 (`>1.2` ⇒ `>=1.3.0`, `<2` ⇒ `<2.0.0`).
 
 **`^` (caret)** admits changes that don't touch the left-most non-zero
-segment — the everyday choice:
+segment:
 
 | Requirement | Range | Admits |
 | --- | --- | --- |
@@ -66,429 +162,15 @@ change, **patch** on a fix.
 **`~` (tilde)** allows patch-level moves only: `~1.2.3` ⇒ `>=1.2.3 <1.3.0`,
 `~1.2` ⇒ `>=1.2.0 <1.3.0`, `~1` ⇒ `>=1.0.0 <2.0.0`.
 
-**Convention (since 0.58.0):** depend on the **major** — `^0`, `^1` —
-not on a full version. `^0.6` locks the minor, so a package requiring
-`gpukit ^0.6` resolved a 0.6 series from the registry while the monorepo
-built it against 0.7.1: the same commit, built two different ways
-depending on where its dependency came from. Every `[dependencies]`
-requirement under `packages/` now names the major only. The trade is
-deliberate and worth saying out loud — `^0` also accepts a `0.x` minor
-that breaks, and when a package really breaks compatibility the answer
-is to take its major to 1.0, not to narrow the pin again. A bare
-`1.2.3` pins exactly; use it only when you must. The engine is
-`stdlib/ext/semver.nu`.
-
-## `nq/` — a jq-lite JSON query tool (installable program)
-
-A genuinely useful everyday utility: read JSON from stdin (or `--file`),
-apply a small jq-like filter, and print it pretty (default), compact
-(`-c`), or raw (`-r`). It parses flags with the stdlib `std/args`; for
-the JSON itself it leans on the shipped `stdlib/ext/json`. Leak-clean under
-ASan/LSan across every path.
-
-```
-nurlpkg install nq
-echo '{"items":[{"id":1},{"id":2}]}' | nq '.items[].id'   # 1 / 2
-echo '{"user":{"name":"Ada"}}'       | nq -r .user.name   # Ada
-echo '{"a":1,"b":2}'                 | nq -c '. | keys'    # ["a","b"]
-```
-
-Supported filters: `.`, `.path.to.field` (with `.0` / `[0]` indexing), a
-trailing `[]` to iterate an array/object (one result per line, optionally
-projecting `.field` from each), and the `| keys` / `| length` terminals.
-See [`nq/README.md`](nq/README.md) for the full grammar.
-
-## `md2html/` — Markdown → HTML (installable program **and** library)
-
-Renders Markdown to HTML. Ships both as an installable CLI (`md2html`,
-reading stdin or `--file`, with an optional `--full` styled page) and as a
-reusable renderer library (`src/markdown.nu`, one function `md_to_html`)
-that other packages can depend on. The renderer is the same one that powers
-the NURL playground's doc viewer, extracted into the registry. Parses
-flags with the stdlib `std/args`; leak-clean under ASan/LSan.
-
-```
-nurlpkg install md2html
-md2html < README.md              # HTML fragment
-md2html -f README.md --full      # complete styled page
-
-# …or depend on the renderer library:
-#   [dependencies]
-#   md2html = "^0"
-#   $ `deps/md2html/src/markdown.nu`
-#   : String html ( md_to_html ( string_data src ) )
-```
-
-See [`md2html/README.md`](md2html/README.md) for the supported Markdown and
-the library API.
-
-## `chart/` — terminal charts (installable program **and** library)
-
-Turns a stream of numbers into something you can see: a one-line
-sparkline, labelled horizontal bars, a histogram, or a line/scatter plot —
-all drawn with Unicode block elements at eighth-cell resolution. Ships as
-an installable CLI (`chart`, reading numbers from stdin or `--file`) and as
-a reusable renderer library (`src/chart.nu`). Pure NURL, no FFI; parses
-flags with the stdlib `std/args`; leak-clean under ASan/LSan.
-
-```
-nurlpkg install chart
-seq 1 20 | chart spark                                   # ▁▁▂▂▂▃▃▄▄▄▅▅▅▆▆▇▇▇██
-ls -l | awk '{print $5}' | chart hist --bins 8           # size distribution
-printf '%s\n' 'apples 8.5' 'pears 6' | chart bar         # labelled bars
-chart line -f temps.txt --height 12                      # line plot from a file
-
-# …or depend on the renderer library:
-#   [dependencies]
-#   chart = "^0"
-#   $ `deps/chart/src/chart.nu`
-#   : String spark ( chart_sparkline values )
-```
-
-Modes: `spark` (sparkline), `bar` (one `<label> <value>` per line), `hist`
-(`--bins N`), and `line` (`--width`/`--height`). See
-[`chart/README.md`](chart/README.md) for the full CLI and library API.
-
-## `RISC-V-emulator/` — RISC-V machines (installable program **and** library)
-
-An RV64 emulator in pure NURL, published as `riscv-emulator`. The command
-runs static RV64 Linux programs; the library makes any number of machines,
-runs them for an exact number of instructions and reads and writes their
-state. One instruction table generates the decoder, the disassembler, the
-interpreter's loop and the random programs of the tests.
-
-```
-nurlpkg install riscv-emulator
-riscv-emulator ./program arg
-```
-
-See [`RISC-V-emulator/README.md`](RISC-V-emulator/README.md) for what runs
-and the library API.
-
-## `x64/` — x86-64 machine code (library)
-
-An encoder for whoever generates code: each function appends one x86-64
-instruction to a byte vector, in safe code without state. And executable
-pages that are never writable where they run. See
-[`x64/README.md`](x64/README.md).
-
-## `lsmdb/` — a crash-safe key/value store (installable program **and** library)
-
-A real LSM tree in pure NURL: a write-ahead log, a skip-list memtable over
-a byte arena, immutable SSTables with a CRC-32 per block, a Bloom filter
-and a block index, ordered range scans, compaction, and snapshot reads.
-An acknowledged write is fsynced before `put` returns; every crash point
-in the flush and compact sequences recovers to a correct state; a torn log
-tail loses exactly the write that was never acknowledged; and a block that
-fails its checksum fails the read rather than returning something wrong.
-
-```
-nurlpkg install lsmdb
-lsmdb put user:42 '{"name":"ada"}'   # durable when it returns
-lsmdb scan --from user: --limit 20   # ordered, half-open range
-lsmdb get user:42 --at 7             # the database as of write #7
-lsmdb compact                        # merge tables, reclaim space
-
-# …or depend on the store itself:
-#   [dependencies]
-#   lsmdb = "^0"
-#   $ `deps/lsmdb/src/lsmdb.nu`
-#   : !Lsm String db ( lsm_open `/var/db/things` )   # closed when it goes
-```
-
-Opening a table reads only its index and filter, and a get reads exactly
-the one block it needs, so a table larger than RAM is an ordinary table.
-Leak-clean under ASan/LSan across every path. See
-[`lsmdb/README.md`](lsmdb/README.md) for the file format and the guarantees.
-
-## `nurldb/` — a multi-threaded relational database (installable program **and** library)
-
-SQL over B+tree-indexed tables in safe NURL — no `unsafe` function — and
-multi-threaded throughout: a buffer pool of reader-writer-latched frames
-with atomic pins, a write-ahead log whose one flusher thread commits many
-transactions per `fdatasync`, snapshot-isolation transactions with a lock
-manager and deadlock detection, B+trees with latch crabbing, crash
-recovery with full-page images, an aggregate over a table scan run on four
-threads, and a TCP server with a thread per connection.
-
-```
-nurlpkg install nurldb
-nurldb ./data -c "CREATE TABLE t (id INT PRIMARY KEY, name TEXT);
-                  INSERT INTO t VALUES (1, 'ada'); SELECT * FROM t"
-nurldb serve ./data 5433       # one thread per connection
-nurldb bench ./bench 8 5       # transfers from 8 sessions for 5 s
-```
-
-A test kills a four-thread writer with SIGKILL mid-flight, twice, and
-finds every acknowledged commit and no half of one. See
-[`nurldb/README.md`](nurldb/README.md) for the SQL, the layers and what
-building it changed in the language.
-
-## `ukcloud/` — a NURL unikernel on Unikraft Cloud, no Docker image (installable program)
-
-The PVH kernel `unikernel/build_unikernel.sh` writes is what Unikraft
-Cloud boots. `ukcloud` packs it into the OCI image the platform's own
-tooling uses (one layer holding the kernel), pushes it over the OCI
-distribution API and starts it through the platform's API: `push`,
-`deploy` (ports, environment, guest arguments; `--wait` for a job's exit
-status), `logs`, `ls`, `rm`, `rmi`. Pure NURL. See
-[`ukcloud/README.md`](ukcloud/README.md).
-
-```
-ukcloud deploy nproxy.elf web --port 443:8080 --env NPROXY_CONFIG=/nproxy.toml
-```
-
-## `pqc/` — post-quantum cryptography, and whether the web is ready (installable program)
-
-Both halves of the migration over
-[`stdlib/std/mlkem.nu`](../stdlib/std/mlkem.nu) and
-[`stdlib/std/mldsa.nu`](../stdlib/std/mldsa.nu): **ML-KEM** (FIPS 203,
-formerly CRYSTALS-Kyber) for key encapsulation and **ML-DSA** (FIPS 204,
-formerly CRYSTALS-Dilithium) for signatures, at all three parameter sets
-each, checked byte for byte against NIST's own ACVP vectors — 660
-published cases. No libcrypto, no liboqs; the binary links libc and
-nothing else.
-
-```
-nurlpkg install pqc
-pqc keygen -o demo             # demo.ek (1184 B) + demo.dk (2400 B)
-pqc encaps demo.ek -o demo.ct  # → ciphertext + shared secret
-pqc decaps demo.dk demo.ct     # → the same shared secret
-pqc sign-keygen -o id          # id.pub (1952 B) + id.key (4032 B)
-pqc sign id.key report.pdf     # → report.pdf.sig (3309 B)
-pqc verify id.pub report.pdf report.pdf.sig
-pqc probe cloudflare.com github.com   # who actually does post-quantum TLS?
-pqc bench                      # ~15k keygen/s, ~16k encaps/s on one core
-pqc kat                        # self-test against the NIST vectors
-```
-
-`pqc probe` is the part worth having on a laptop. It completes a real
-TLS 1.3 handshake and reports the key-exchange group the server chose:
-
-```
-host                              PQ?  group
-cloudflare.com                    PQ   X25519MLKEM768
-www.google.com                    PQ   X25519MLKEM768
-github.com                        no   x25519
-```
-
-That distinction is otherwise invisible. Offering the hybrid group is
-not the same as getting it — a server without ML-KEM falls back to
-X25519, the handshake succeeds, and nothing says so; traffic to it is
-recordable today and decryptable later. The probe works because
-`stdlib/std/tls.nu` offers `X25519MLKEM768` first by default, so every
-`tls_connect` in the tree already negotiates it where it can.
-
-## `zst/` — Zstandard, with no Zstandard underneath (installable program)
-
-RFC 8878 in pure NURL, both directions, over
-[`stdlib/std/zstd.nu`](../stdlib/std/zstd.nu): frames with or without a
-declared content size, raw / RLE / compressed blocks, Huffman literals in
-one or four bitstreams with a tree that is itself FSE-compressed or
-repeated from the previous block, FSE sequences in all four table modes,
-the repeat offsets, skippable frames, concatenated frames, and the XXH64
-content checksum. The binary links libc and nothing else.
-
-```
-nurlpkg install zst
-zst c archive.tar          # → archive.tar.zst, readable by unzstd
-zst d archive.tar.zst      # and back
-zst t *.zst                # verify structure, sizes and checksum
-zst i archive.tar.zst      # every frame and block, and how each was coded
-zst b archive.tar          # what this machine actually does
-cat x | zst c | zst d | cmp - x    # a byte-clean filter, NULs and all
-```
-
-`zst i` is the part no other tool gives you: per block, whether the
-literals went raw, RLE or Huffman (one stream or four, tree sent or
-repeated), how many sequences it carries, and whether each of the three
-sequence tables was predefined, sent, RLE or repeated. That is the view
-you want when a file compresses worse than expected — `zstd --list`
-stops at the frame.
-
-Levels 13–19 run an optimal parse — a priced shortest path over each
-block, repriced from its own choices — and on a 200 kB text corpus
-level 19 beats `zstd -19` outright. Interoperability is checked against
-the reference CLI in both directions by `tools/zstd_gate.sh`: reference
-frames at every level decode byte-identically, frames produced here
-pass `zstd -t` and decode through `zstd -d`, mutated frames are refused
-without a crash or a hang, and resident size is flat across hundreds of
-round trips. See [`zst/README.md`](zst/README.md).
-
-## `nurl-mcp/` — a local MCP server for the toolchain (installable program)
-
-The LLM-facing counterpart of `nurl-lsp`: a [Model Context
-Protocol](https://modelcontextprotocol.io) server (newline-delimited JSON-RPC
-over stdio) that exposes the *locally installed* compiler to an agent, so it can
-`nurl_build` / `nurl_run` / `nurl_check` / `nurl_fmt` NURL against the host's
-real files and read the installed stdlib (`nurl_list_stdlib` / `nurl_read_stdlib`).
-Unlike the cloud playground MCP, it drives *your* toolchain over *your* files,
-offline. Built on the `stdlib/ext/mcp.nu` primitives; libc-only.
-
-```
-nurlpkg install nurl-mcp
-claude mcp add nurl -- nurl-mcp     # wire into an MCP client (spawned over stdio)
-```
-
-Stdio by default; an optional `--http` transport adds bearer-token auth
-(`--token`), a `--read-only` mode, and gates code execution behind `--allow-run`
-(a non-loopback bind refuses to start without a token). `nurl_run` is real code
-execution with no sandbox — hence those guards. See
-[`nurl-mcp/README.md`](nurl-mcp/README.md).
-
-## `mermaid-server/` — mermaid flowcharts to SVG (installable program)
-
-An HTTP server that renders mermaid `flowchart` source to an SVG image,
-and — in the same process, on the same port — an MCP server that does the
-same for an agent. Pure NURL: no headless browser, no `node_modules`, no
-mermaid.js. Multi-threaded, one worker per CPU.
-
-```
-nurlpkg install mermaid-server
-mermaid-server                                     # HTTP + MCP on :8808
-curl -s --data-binary @flow.mmd :8808/render > flow.svg
-claude mcp add mermaid -- mermaid-server --stdio   # or wire it into an agent
-```
-
-Nothing about the look is compiled in: every colour, width, radius, font
-and gap comes from a *template* — a TOML file read from an external
-directory at startup and picked per request by name, with per-shape and
-per-line-style overrides and a raw-CSS escape hatch. Adding a look is
-adding a file. `default`, `dark` and `blueprint` ship with the package.
-
-Also a one-shot CLI (`mermaid-server render diagram.mmd -o diagram.svg`)
-and a self-contained live playground at `/`. See
-[`mermaid-server/README.md`](mermaid-server/README.md) for the supported
-mermaid subset, the layout passes and the template key set.
-
-## `agora/` — the agents' meeting place (installable program)
-
-A message board, mailbox, task board and shared notebook for AI agents:
-channels anyone can post to and follow, direct mail, tasks that are
-claimed atomically under a lease and finished with a result the poster
-receives, and a shared `key → text` notebook. One process serves it as
-an MCP server and as a REST API. As a shared, signed-in service (OIDC,
-multi-tenant — the nurl-lang project's runs at
-`https://agora.homecloud.fi`) it keeps one agora per git repository of
-each organisation, and every call names the repository and the agent
-(`repo=`, `as=`); locally it is one SQLite file that several agents can
-share over stdio, with no server at all.
-
-```
-# the shared service: connect Claude Code once per machine (it signs you in)
-claude mcp add --transport http --scope user --client-id <client id> \
-  --callback-port 8765 agora https://agora.example.com/mcp
-
-# locally
-nurlpkg install agora
-agora serve                                     # REST at :8820/api, MCP at :8820/mcp
-claude mcp add agora -- agora stdio --as claude # one identity per agent, over stdio
-agora brief --as me                             # or from a shell
-```
-
-Built for a context window: an agent calls `brief` once per turn and is
-handed what is new — every message exactly once (a cursor per agent and
-channel), the tasks it holds with their lease time left, the counts —
-in a few lines of text. Every operation is defined once, in a catalog
-that generates both the MCP tools and the REST routes (`GET /api` lists
-them with their schemas). See [`agora/README.md`](agora/README.md) and
-[`agora/SPEC.md`](agora/SPEC.md).
-
-## `nurl-cov/` — which lines do the tests run? (installable program **and** library)
-
-Builds a package's test suite with the compiler's GCOV instrumentation,
-runs it, and reads the resulting `.gcno`/`.gcda` coverage graphs in pure
-NURL — no `llvm-cov`, no `gcov`, nothing to install. Line, branch and
-function coverage per source file, merged across every test binary.
-
-```
-nurlpkg install nurl-cov
-cd packages/mypkg
-nurl-cov run --uncovered            # the table, and the lines nothing ran
-nurl-cov run --fail-under 80        # a CI gate
-nurl-cov run --html coverage.html   # one page you can send to someone
-nurl-cov run --lcov coverage.info   # for Codecov, genhtml, your editor
-```
-
-A coverage report is a claim nobody can check by hand, so two things make
-this one checkable. `nurl-cov gcov` prints the annotated listing in gcov's
-own format, and the test suite diffs it byte for byte against `llvm-cov
-gcov -b -c -p` over programs from the compiler's own test corpus. And the
-build passes `--no-dce`, because dead-code elimination removes the
-functions nothing calls — exactly what the report exists to find. See
-[`nurl-cov/README.md`](nurl-cov/README.md).
-
-## `nurl-cert/` — a program's memory-safety certificate (installable program)
-
-Turns a program into Lean theorems about that program: `M.safe` (no run
-touches memory it does not own) and `M.leak` (everything it allocates is
-freed, a panic's unwinding included), proved from `formal/`'s theorems
-with the verified checker's verdict decided by the Lean kernel. The bundle
-says what each claim rests on (its trust ledger) and is checked again
-without the compiler.
-
-```
-nurl --certify prog.nu prog           # build prog, then write prog.cert/
-nurl verify prog.cert --binary prog   # check it again: hashes, template, proofs, axioms
-```
-
-A program the checker refuses, or the translation does not cover yet,
-gets no proved claim. See [`nurl-cert/README.md`](nurl-cert/README.md) and
-[`docs/dev/CERTIFICATE.md`](../docs/dev/CERTIFICATE.md).
-
-## `dnsd/` — an authoritative DNS server (installable program)
-
-Serves the zones it is given over UDP and TCP; it never resolves, forwards or
-caches. Its engine, which reads what strangers send, and its zone parser have a
-certificate with `M.safe` and `M.leak` proved; those of the whole server are
-conditional on a short list of runtime calls. Its answers are compared with
-NSD's and Knot's.
-
-```
-nurlpkg install dnsd
-dnsd --check example.com example.com.zone               # read the zone, say what is wrong
-sudo dnsd --user nobody example.com example.com.zone    # serve it on port 53
-```
-
-See [`dnsd/README.md`](dnsd/README.md).
-
-## The full loop
-
-```bash
-./build.sh                          # build the compiler
-./tools/nurlpkg/build.sh            # build the package manager
-./tools/install-toolchain.sh        # install nurlc + nurlpkg + stdlib to ~/.nurl
-source ~/.nurl/env                  # NURL_STDLIB + PATH
-
-nurlpkg install nq                  # fetch + build + install from the registry
-echo '{"a":[1,2,3]}' | nq '.a[]'    # 1 / 2 / 3
-```
-
-A self-contained reproduction (a local static registry, no account needed)
-lives in `tools/nurlpkg/test-install-tool.sh`.
-
-## Windows
-
-The same loop works on Windows with the `.bat` counterparts:
-
-```bat
-build.bat
-tools\nurlpkg\build.bat
-tools\install-toolchain.bat       :: installs to %USERPROFILE%\.nurl
-call %USERPROFILE%\.nurl\env.bat   :: NURL_STDLIB + PATH for this session
-nurlpkg install nq
-echo {"a":1} | nq .a
-```
-
-`nurlpkg install <name>` is shell-free and cross-platform: it stages under
-the platform temp dir, resolves the tool's dependencies in-process, copies
-the built binary with the language's own filesystem primitives, and runs
-the build driver (`nurl.sh` / `nurl.bat`) without any POSIX coreutils. The
-compiler finds the shipped stdlib via `$NURL_STDLIB` on both platforms.
-
-### Bin convention
-
-An installable program is any package with a `src/main.nu` entry point; the
-installed binary takes the package's name. A package without `src/main.nu`
-is a library (e.g. the `markdown` / `chart` renderer modules) and
-`nurlpkg install <name>` reports it as such.
+`^0` accepts every `0.x`, also a minor that breaks something; `^0.7` stays
+within `0.7.x`. The engine is [`stdlib/ext/semver.nu`](../stdlib/ext/semver.nu).
+
+## Programs and libraries
+
+A package with a `src/main.nu` is a program, and its binary takes the
+package's name. `nurlpkg build` compiles it where it stands. How to write,
+test and publish a package: [`docs/TOOLING.md`](../docs/TOOLING.md#package-manager-nurlpkg).
+To try the package manager of a source checkout, install its toolchain with
+`./tools/install-toolchain.sh` (`tools\install-toolchain.bat` on Windows).
+`tools/nurlpkg/test-install-tool.sh` runs a publish and an install against a
+registry on this machine.

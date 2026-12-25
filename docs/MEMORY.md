@@ -293,9 +293,9 @@ drops what it overwrites — a `String`, a `Vec`, a struct, and an option or
 a result that owns something alike. What is assigned becomes the
 caller's: a local the callee owns moves over (the callee does not drop
 it), and a parameter the callee only borrows is copied in, since its
-caller still owns it. A field the callee hands to a consumer, or
-takes with `mem_take`, is emptied in the caller's struct, so nothing is
-released twice. Reassigning an `inout` raw string (`s`) is an error, because the
+caller still owns it. A field the callee hands to a consumer is emptied
+in the caller's struct, so nothing is released twice; it needs a value
+again before the callee returns (§2.1). Reassigning an `inout` raw string (`s`) is an error, because the
 callee cannot know whether the caller's old string is owned.
 
 ```nurl
@@ -392,7 +392,7 @@ accepts a few memory-safe programs the walk refuses.
 without the checker is not held to the rules, so nothing guarantees it is
 memory-safe. A correct program the rules reject is a bug worth reporting.
 
-The rules are proven sound in Lean 4. What the proof states, and the
+A calculus that models the rules is proven sound in Lean 4. What the proof states, and the
 forms it does not cover, are in [`formal/CLAIM.md`](../formal/CLAIM.md);
 [`formal/RULES.md`](../formal/RULES.md) gives the formal rule for each
 rule below.
@@ -450,9 +450,12 @@ The analysis follows the program's paths:
   exception: it lives until the defer runs;
 - a binding declared in a loop body, the foreach element included, is a
   fresh binding in every iteration;
-- a closure that releases a capture does so when it runs, so the capture
-  is maybe-moved after the closure's first invocation;
-- a module-level global is not tracked, since any call may reassign it.
+- a closure that releases a capture takes it over where the closure is
+  made, so the capture is moved from there on; one captured by pointer
+  (§2.3) is maybe-moved after the closure's first invocation (§7.5);
+- a view of a module-level global is not tracked, since any call may
+  reassign the global. A move of the global is, within the function that
+  makes it.
 
 Within one call the arguments run in order, and a move one of them makes
 counts for the others. No other argument may hand the callee the moved
@@ -478,7 +481,9 @@ A field moves the same way. `( take . h buf )`, where `take`'s parameter
 is a `sink`, takes the field's value and leaves the field empty where it
 lives. A field that is an option or a result moves so too: whole, or its
 payload where a `??` over the field hands it on. A payload read by position
-(`^ . r 1`) leaves the option it was in. Until the field is given a value
+(`^ . r 1`) leaves the option it was in. A field whose type cannot be
+copied (a `% Drop` value with no clone) is not moved out: the call is
+refused. Until the field is given a value
 again (`= . h buf …`), these are errors:
 
 - reading `. h buf`, or a field under it — handing it back (`^ . h buf`)
@@ -588,9 +593,10 @@ the same way: an owner moves, a borrow is copied.
   paths that select it. The other paths keep their own owners. It does so
   wherever the join stands in what the binding is given: alone, as an arm
   of another join, or at the end of an arm or of a value block.
-  An arm that reads a field (`? flag . t name a`) moves nothing: the
-  field stays in its struct, and the binding borrows it on that path. The
-  other arm still moves the owner it selects.
+  Where an arm reads a field (`? flag . t name a`), the binding moves
+  nothing: it borrows the field on that path and `a` on the other. A
+  `sink` that takes the binding takes the field or `a` with it, so both
+  are then moved on some paths.
 - A binding of a join with a fresh arm, `: String e ? c m ( mk )`, in a
   block inside that of `m` is `m` under another name where `c` holds: `m`
   may be read, changed or given another value while `e` lives, and the
@@ -801,13 +807,6 @@ released or was given a new value in the body is an error — in the same
 round, and in every later one, whose element is a copy of a view that
 ended.
 
-Moving `x` out — `( string_free x )`, handing it to a `sink` parameter —
-takes that element out of `xs`: its slot is left empty, and `xs` does not
-release it again. That is allowed, and it ends the borrows of `xs`'s
-elements taken before, as `vec_remove` does; the loop goes
-on. Storing `x` into another owner (`( vec_push [T] ys x )`, a struct
-literal) copies it and ends nothing.
-
 #### A loop that moves its elements out
 
 Handing the element to a call that takes it (a `sink`, `string_free`,
@@ -848,7 +847,8 @@ Another name of the element, `: String y x`, or a part read out of it,
 takes `y` is handed a copy, and the loop takes nothing over. The same
 holds for another name of an arm's payload that its holder keeps (a
 `vec_get`'s, an enum's, an option field's). A value that cannot be copied
-is refused there.
+is refused there, and so is moving the element itself: take it out with
+`vec_pop` or `vec_remove`.
 
 To keep the container, hand the call a copy of the element, `( mem_dup x
 )`. To empty a container the function does not own, make it the function's
@@ -959,7 +959,9 @@ $ `stdlib/core/string.nu`
                                 //        or free its buffer
 ```
 
-Fetch the view again after the mutation. A view stays a view wherever it
+Fetch the view again after the mutation. A source stored into a field, a
+literal or a container takes its views along: they are views of the value
+at its new place. A view stays a view wherever it
 goes: held in a `Slice` (`slice_from_vec`, `slice_of_str`, a CSV cell
 from `csv_table_view`), a struct, an Option or a container, captured by a
 closure, stored in a global or returned from a function, it is still a
@@ -976,8 +978,8 @@ would. So does a function handed an
 owner beside such an argument that leaves the argument viewing the
 owner's own storage (`= w @ W { ( string_data src ) }`, `src` a
 `String` parameter): the caller's argument then holds a view of what it
-passed there, which must outlive it, and a temporary passed there is
-refused — it is released when the statement ends. The rule applies in `unsafe`
+passed there, which must outlive it. A temporary passed there is released
+when the statement ends, so reading the argument after it is refused. The rule applies in `unsafe`
 code too, because it is decided from the program text, not from the
 capacity at run time. A mutation inside one `?` arm does not end a view
 in the other arm, and a function that mutates the container passed to it
@@ -1076,9 +1078,9 @@ over a `vec_at` binding is (§2.11).
 
 A change made through `x` is made to an element of `xs`: growing,
 clearing or replacing it ends the views of the elements' contents taken
-before it, as the same change through a `vec_at` binding does. The mark is
-one level deep: growing an element of `xs` ends a view of a String inside
-that element, as the `vec_at` spelling does.
+before it, as the same change through a `vec_at` binding does. Growing an
+element that is a `Vec` moves its buffer, not the Strings in it, so a view
+of such a String stays.
 
 ```nurl expect-error="'ws' holds a view of an element of 't'"
 $ `stdlib/core/string.nu`
@@ -1139,11 +1141,14 @@ never borrows what it is given.
 ### 2.11 Closures hold their captures
 
 A closure holds every value it captured for as long as it can run. A
-closure cannot give a capture, or its own `inout` parameter, a value that
-may hold a view (`= w @ V { ( string_data b ) }`, a field store, a push
-that keeps it): a closure's type does not say what running it stores, so
-nothing where it runs would follow the view. A function's `inout`
-parameter does that, and every call follows it (§2.10). Invoking a closure
+closure cannot give its own `inout` parameter a value that may hold a
+view, nor push one into a captured container, nor give a capture a view
+of one of its parameters: a closure's type does not say what running it
+stores, so nothing where it runs would follow the view. A function's
+`inout` parameter does that, and every call follows it (§2.10). A capture
+assigned a view of another capture (`= w @ V { ( string_data b ) }`, a
+field store) holds that view once the closure ran; a closure that does
+this cannot be run out of a struct field. Invoking a closure
 reads all of its captures, so releasing a capture through its original
 name and then invoking the closure is a use after move:
 
@@ -1169,8 +1174,8 @@ Capturing an already-released value is rejected at the closure literal.
 A closure that changes a capture this way is a second route to it, so
 the exclusive-call rule (§2.4) covers it. Handed to a call — or called
 itself — it may not meet another argument that reaches that capture:
-the binding itself, a borrow or a view of it, or another closure that
-captured it. Inside the callee the two would be unrelated names, and the
+the binding itself, a borrow or a view of it, or another closure the
+change would leave reading released memory. Inside the callee the two would be unrelated names, and the
 change through the closure would leave the other dangling. Hand the
 callee what it needs as a parameter instead — the
 WebSocket deflate loop gives its handler the context it reads with
@@ -1179,13 +1184,13 @@ closure it captured does what that one does, and a closure whose
 body changes a capture may not also hold a view or a borrow of it.
 Inside a closure body, running a closure the caller chose — a
 closure parameter, or a closure a parameter holds in a field or an
-element — ends the views of every binding the closure captured by
-reference: its captures are not known here, so it may re-enter this
+element — ends the views of every binding the closure captured: that
+closure's captures are not known here, so it may re-enter this
 closure and grow what it captured. A closure
-stored into a struct, or handed to a function that keeps it, makes that
-owner depend on the captures: releasing a capture while the owner may
-still run the closure is an error. Loading a closure value, and dropping
-the closure's own environment at the end of its scope, is not a use.
+handed to a function that keeps it makes the owner it is kept in depend
+on the captures: releasing a capture while the owner may
+still run the closure is an error. Dropping
+the closure's own environment at the end of its scope is not a use.
 
 A closure holds a copy of the handle of a value it captures by value —
 and so does one a call returns over an argument it captured without
@@ -1262,9 +1267,9 @@ parameter (`@ rc_new [A] A x`) in memory it manages by hand takes the
 argument over when its type owns what it holds: `rc_new`, `rc_set`,
 `rc_replace`, `arc_new`, `shared_new` keep the value in the counted block,
 which releases it when the block goes. The name it was handed under is
-moved there, as by a `sink` (a read after it, or of a view taken from it
-before, is refused; a binding that is, or may be, a lend hands over a
-copy), and the function owns it from the call on, so a panic before the
+moved there, as by a `sink` (a read after it is refused, and a view taken
+from it before is a view of the payload from there on; a binding that is,
+or may be, a lend hands over a copy), and the function owns it from the call on, so a panic before the
 store releases it. A parameter of a concrete
 type that a library function keeps by hand (a relay client, a connection
 in a server's table) stays a view: the caller keeps it and closes it
@@ -1582,7 +1587,8 @@ Memory safety rests on two mechanisms:
 ### 6.2 The guarantee
 
 **Every program the compiler accepts, outside the bodies of `unsafe`
-functions, is memory-safe and leak-free:** no use after free, no double
+functions and its `unsafe` assertions (§6.4), is memory-safe and
+leak-free:** no use after free, no double
 free, no read through a dangling view, no out-of-bounds access, no data
 race, and nothing it allocated is left unreleased, on the panic path as
 much as the normal one (§7.2). Rc cycles are collected (§7.7).
@@ -1763,7 +1769,8 @@ The guarantee rests on a surface that is trusted rather than checked:
   `v256` or a `v512` by value) claims 16, not its own 32 or 64 — an
   aggregate of that kind is read field by field, so no later fold of the
   read can claim its fields' own alignment again — and no aligned vector
-  move meets a block ≡ 16 mod 32 (`formal/B/Layout.lean`). A raw
+  move meets a block ≡ 16 mod 32 (`formal/B/Layout.lean` proves the
+  arithmetic of these offsets and claims). A raw
   routine whose storage is
   aligned less than that says so at compile time:
   `( mem_align_at_most [A] 8 `op` )` refuses an `A` aligned above 8
@@ -1841,7 +1848,7 @@ generic arguments, aggregate members and closure captures. A generic struct is a
 the fields its instance has (`( Wrap i )` of `: Wrap [T] { ( Rc T ) held }`
 reaches an `Rc`), and every type argument is asked as the type that was
 written, an option no less than a named type (`( Vec ?( Rc i ) )`).
-Four cases are built in:
+Five cases are built in:
 
 | | Send | Sync | why |
 |---|---|---|---|
@@ -1879,10 +1886,10 @@ dropped at once. The last drop of an `Arc` no `ArcWeak` was ever made of
 takes no locked instruction: the weak word carries one bit, "a Weak was
 made of this block", and an owner that reads the count as 1 and then the
 weak word as exactly 1 is the only handle there is or can come to be, so
-it drops the value and frees the block. That decision, and every other
-instruction of the operations in any interleaving, is proven: no handle
-of either kind ever names a freed block, the value is dropped once and
-the block freed once (`formal/B/ArcSteps.lean`).
+it drops the value and frees the block. `formal/B/ArcSteps.lean` models
+these operations one atomic instruction at a time and proves of the
+model, for every interleaving: no handle of either kind ever names a
+freed block, the value is dropped once and the block freed once.
 
 **Where a destructor runs.** The thread that drops the last share of an
 `Arc`, a `Locked` or a `Channel` drops what it holds and runs those
@@ -1901,11 +1908,10 @@ whose origin cannot be followed (a `Vec` element, a call through a
 closure value) is rejected where it crosses; build it at the hand-over
 or take it as a parameter. The following reaches a helper that fills its
 caller's container, and a struct or an option holding the closure where
-it is put into a container or has the field assigned later. A closure
-type that is a struct's field or an aggregate's
-member is read by the types its signature names as well:
-`: P { ( @ ( Rc i ) ) mk }` does not cross, though a closure that makes
-its `Rc` on the thread that runs it captured none.
+it is put into a container or has the field assigned later. What a
+closure type's signature names does not count: a `: P { ( @ ( Rc i ) ) mk }`
+whose closure captured no `Rc` crosses, and the closure makes its `Rc` on
+the thread that runs it.
 
 The derivation can be wrong in two directions, and each has a marker:
 `% Send T { }` / `% Sync T { }` assert safety the compiler cannot see
@@ -1967,9 +1973,10 @@ over, can run once, and its environment marks the value taken with a
 plain flag that two threads would read together, so the closure is
 refused where several threads may run it. A thread's own
 closure, which one thread runs once, may give its captures away. Share
-handles used on both sides are the ones asserted
-`% Sync` — `Channel`, `Mutex`, `Arc`, `Locked`, `RwLocked`, `Front`,
-`Atomic`, `PFile`, `Pool`, and the handles servers share (`TcpListener`,
+handles used on both sides are `Arc`, whose payload answers for it, and the ones asserted
+`% Sync` — `Channel`, `Mutex`, `Locked`, `RwLocked`, `Front`,
+`Atomic`, `Cond`, `Semaphore`, `Thread`, `PFile`, `MappedFile`, `Pool`,
+and the handles servers share (`TcpListener`,
 `HttpServer`, `QuicServer`, `H3Server`, a router's `Route`, a cluster's
 `RpcEntry`, an MCP `McpTaskStore` and its `McpTask`s), each with the reason beside its
 marker — and a handle made only of `Arc`s and such handles (nurldb's
@@ -2011,7 +2018,7 @@ to nothing for a T that reaches none, and costs a load and a table entry
 per handle for one that does. The standard
 library's crossings call it: `thread_spawn`, `thread_spawn_owned`,
 `spawn`, `spawn_owned`, `spawn_joinable` (before the thread copies the
-environment), `chan_send`, a pool taking a value back, and a `Locked`:
+environment), `at_end`, `chan_send`, a pool taking a value back, and a `Locked`:
 every value going in (`locked_new`, `locked_set`, `locked_restore`), the
 value again after a closure ran on it under the lock (`locked_with`,
 `locked_update`, `locked_apply`, `locked_await`), checked before the lock
@@ -2093,9 +2100,10 @@ client).
 The guarantee is a property of the rules. The compiler's implementation
 of them is tested continuously:
 
-- **Mechanized soundness proof (Lean 4).** The ownership and concurrency
-  calculus is proven sound, leak-free and race-free in Lean 4; the
-  theorems, their hypotheses and the forms they do not cover are stated
+- **Mechanized soundness proof (Lean 4).** A calculus that models the
+  ownership and concurrency rules is proven sound, leak-free and race-free
+  in Lean 4. That is not a proof that every program nurlc accepts is typed
+  by it: `nurl --certify` checks that one program at a time. The theorems, their hypotheses and the forms they do not cover are stated
   in [`formal/CLAIM.md`](../formal/CLAIM.md), and
   [`formal/RULES.md`](../formal/RULES.md) relates each rule of nurlc to
   the calculus.
@@ -2416,7 +2424,8 @@ A closure run by a thread or fiber moves the bindings it captures into its
 environment (§6.2); a handle whose copies are one state is captured as a
 share of its own, so the crossing check sees an owner left behind (§6.5).
 One that captures a match's payload, or a binding read out of one, moves
-the option's owner with it. The runtime keeps its own copy of the
+the option's owner with it; a payload that is itself a `String` or a `Vec`
+is copied in, and one that cannot be copied is refused. The runtime keeps its own copy of the
 environment — or, for a closure written right in the spawn's argument (a
 literal, a call's result), the environment itself: the caller hands it
 over (`nurl_closure_handover`) instead of dropping it after the call, and
@@ -2434,8 +2443,8 @@ closure literal written as an arm value of a `?` or a
 `??` the function hands back is returned the same way; a capture the
 returned literal also stores is copied in; a capture the body hands to a
 `sink` is handed a copy, since the closure keeps it for its next call; and
-an option the environment cannot copy (a payload with no Clone, an option
-of an option) is refused. Stored
+an option the environment cannot copy (a payload with no Clone) is
+refused. Stored
 into a struct field (a literal's or by `=`, through a pointer too), a
 slice of closures, an option or a container's element, the closure may
 outlive that function, so the stored
@@ -2514,6 +2523,7 @@ fixed:
   itself (`: g \ → i { ^ ( eat z ) }`) moves into the environment where
   the closure is made, whatever the closure is used for: `z` is moved from
   there on, and the environment releases it if the closure never runs. A
+  second run finds it gone and panics. A
   binding that only borrows its value gives the environment a copy. To go
   on using `z`, hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a
   new value (`= z …`): that one is the binding's own, and the closure runs
@@ -2617,7 +2627,9 @@ or out of one bound from a call that answers per call (`: E e ( mk )`,
 caller's own copy; a payload that cannot be copied (a `% Drop` value) is
 refused there. An enum with no `% Drop` of its own that a binding owns
 on every path gives the payload up instead: it moves out, and the enum
-drops the rest.
+drops the rest. A payload that cannot be copied moves out only where the
+match alone holds the enum (`^ ?? ( mk ) { … }`); out of a binding it is
+refused.
 
 A payload of an enum with a `% Drop` of its own is a view of the enum
 wherever it goes, not only by name: a `:` binding of it, a literal or an
@@ -2680,9 +2692,9 @@ are dropped, moved and copied by the same rules:
   of another binding's field, a closure's capture — it gets a copy. A
   cursor over it, or what a call lent back of it, is its
   own value and is stored as is.
-- **Cursors.** `: ~ cur root` borrows `root`. Consuming the cursor
-  consumes `root`'s value; reassigning the cursor releases nothing it
-  borrows. A cursor given a value of its own (`= rest ( nurl_str_slice
+- **Cursors.** `: ~ cur root` borrows `root`. Storing the cursor into an
+  owner moves `root`'s value there; handing it to a `sink` or a release
+  call is refused. Reassigning the cursor releases nothing it borrows. A cursor given a value of its own (`= rest ( nurl_str_slice
   rest … )`) owns that value on the paths that gave it one, and where
   those paths meet the ones on which it still borrows, it may own its
   value: reassigning it then releases that value, so a copy taken from it
@@ -2698,15 +2710,14 @@ are dropped, moved and copied by the same rules:
   it is given a new value. Nothing is handed over later, so the order of
   the lines in a loop body does not matter. A handover out of a borrow
   copies the borrow, and a `: ~` binding of a name is a cursor.
-- **A lend of a whole owner takes its old value.** An immutable `: String
-  k ( id s )` (a String or a Vec, the owner's own type, from a call that
-  hands that argument back whole) is a borrow of `s` until `s` is given a
-  new value. There `k` takes the old value over and owns it from then
-  on, as the generated code hands it the old value by its buffer's
-  identity. That holds when `k` is the only live binding the code links
-  to `s`. With two or more linked, a `: ~ k`, an `= k ( id s )` (which
-  links nothing), or an `inout` parameter (§2.2), the new value ends
-  `k`.
+- **A lend of a whole owner takes its old value.** A `: String k ( id s )`
+  or `: ~ String k ( id s )` (a String or a Vec, the owner's own type, from
+  a call that hands that argument back whole) is a borrow of `s` until `s`
+  is given a new value. There `k` takes the old value over and owns it
+  from then on, as the generated code hands it the old value by its
+  buffer's identity; several such bindings all go on reading it. With an
+  `= k ( id s )` (which links nothing) or an `inout` parameter `s` (§2.2),
+  the new value ends `k`.
 - **Stores move.** A value stored into a literal, a field or a container
   element leaves its binding. A parameter stored that way makes the
   function keep its argument, which the caller hands over like a `sink`.
@@ -2722,9 +2733,8 @@ are dropped, moved and copied by the same rules:
   that holds a borrow already goes on borrowing: read after what it borrows
   ended, it is refused.) A payload of a value nothing but the match holds,
   `?? ( mk ) { One a → { = out a } … }`, is moved out of it instead, and so
-  is a field of a struct that owns it and ends first (one with no empty
-  value to leave there, a result neither of whose arms has an empty state,
-  is refused). Where the owner outlives `out`, `out` borrows
+  is a field of a struct that owns it and ends first (one that cannot be
+  copied is refused). Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns
@@ -2757,10 +2767,10 @@ are dropped, moved and copied by the same rules:
   that hands its argument back is refused where it is written: every copy
   would be a second owner of one value.
 - **Fields.** A field of an owned struct handed to a consumer is emptied
-  in the struct, so the struct's drop skips it — and so is one of a
-  `vec_get` element (in its slot), an option's payload (in its owner), a
-  cursor (in the binding it reads) and an `inout` parameter (in the
-  caller's struct). A binding that only borrows its struct — a `vec_at`
+  in the struct, so the struct's drop skips it — and so is one of an
+  option's payload (in its owner), a cursor (in the binding it reads) and
+  an `inout` parameter (in the caller's struct). Of a field of a `vec_get`
+  element the consumer gets a copy. A binding that only borrows its struct — a `vec_at`
   copy, a binding read out of another's field — would have the field
   emptied only in its own copy, and so would a closure's capture: handing
   such a field to a callee that takes it is rejected, since the owner
@@ -2780,9 +2790,9 @@ are dropped, moved and copied by the same rules:
   straight out of one, borrows the argument and may own its value
   besides: on the calls that handed the value over it is released with
   the binding (or at the end of the `??`), so a view of it may not be
-  handed back or stored where it outlives the binding, and the payload
-  may not be wrapped in a returned literal (`^ @ ?S { T e }`) — hand the
-  call's result back as it is. What a function hands over counts every
+  handed back or stored where it outlives the binding, and a payload that
+  cannot be copied may not be wrapped in a returned literal
+  (`^ @ ?S { T e }`) — hand the call's result back as it is. What a function hands over counts every
   value a `: ~` binding it returns was ever given: a fresh value assigned
   over a lend, one filled in through an `inout` parameter or by a
   closure, or one given in an earlier round of a loop makes the function
@@ -2812,11 +2822,10 @@ are dropped, moved and copied by the same rules:
   and an error is what any other taker of it gets. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
-  in. An option or a result of one does have such a state, a `F` or a
-  side that has one (`!Conn String`: an empty String), and moves out of a
-  field as a String does. A result neither of whose sides has one (`!Conn
-  Fault`, both with a `% Drop` and no copy) stays in its field, as a plain
-  field of such a type does.
+  in. An option or a result of one stays in its field as a plain field of
+  such a type does: handing it to a `sink`, returning it or storing it is
+  refused. To take any of them out, bind the field and give it a new value
+  (`: ?Conn x . h c  = . h c @ ?Conn { F }`): `x` owns the old one.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value
@@ -2860,7 +2869,7 @@ are dropped, moved and copied by the same rules:
   s )`, or `: K k ( wrap s )` and then `^ k`, where the callee hands its
   argument back whole) leaves with the result on the runs the call lent:
   nothing is copied, `s` is not released, and a value that cannot be
-  copied is not refused. This applies where the callee is compiled
+  copied is refused only in the last form, bound first. This applies where the callee is compiled
   already and lends on every return, or answers per call. It does not
   apply under a `;` block, which still reads `s`, or in a closure's
   body, or to an `s` that holds another's value on some path (`: ~ V s (
@@ -2891,7 +2900,8 @@ are dropped, moved and copied by the same rules:
   field of a struct the arm made moves out of it, and anything else that
   is only lent (a call's lend, a cursor) is copied. An arm that yields a
   raw string releases nothing it bound, since the text may be a view of
-  it: what the arm made leaks there. A join
+  it: what the arm made leaks there, a hole known open
+  ([`LIMITATIONS.md`](LIMITATIONS.md)). A join
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.
@@ -3156,8 +3166,9 @@ an unreachable cycle waits for a collection. That is invisible for
 memory, but not for a file or a socket, so:
 
 - A type whose drop is externally observable carries `% Resource`
-  (`stdlib/core/marker.nu`): `File`, `BufReader`, `UdpSocket`, `TlsConn`,
-  `HttpConn`, `QuicClient`, `ProcChild`, `Database`, `Statement`. Anything
+  (`stdlib/core/marker.nu`): `File`, `PFile`, `BufReader`, `FsWatch`,
+  `TcpListener`, `TcpConn`, `UdpSocket`, `TlsConn`, `HttpConn`,
+  `QuicClient`, `ProcChild`, `Database`, `Statement`. Anything
   that owns one is one by structure, and `( mem_resource [T] )` answers it
   as a constant. Releasing memory, a lock or a count is not observable:
   `Mutex` is not a resource. Mark a type of your own when its drop does
