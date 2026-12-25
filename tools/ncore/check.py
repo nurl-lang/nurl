@@ -5753,8 +5753,14 @@ class FnCheck:
                     # outlive it. Not as its own handles (cap_loans): handing
                     # the closure on moves its captures, never an owner one
                     # of them only borrows from)
-                    held |= hfrom(moved.loans, fp)
-                    self.dep_loans |= moved.loans
+                    lent = moved.loans
+                    if not taken and self.T.copyable(self.fn.vars[op[1]].ty):
+                        # (…but where it only borrows a value that can be
+                        # copied the env is given a copy, AGORA-1524: no handle
+                        # of the owner - AGORA-1871)
+                        lent = frozenset(l for l in lent if l not in self.loans or self.loans[l][1] != "handle")
+                    held |= hfrom(lent, fp)
+                    self.dep_loans |= lent
                     moved_in = True
             if (body is not None
                     and any(x[4] == "held" and x[2] == i and x[0] < len(body.params)
