@@ -1,0 +1,6 @@
+// stops: NURL has no null
+@ main → i {
+    : s name null
+    ? != name null { ( nurl_println name ) } {}
+    ^ 0
+}

@@ -114,6 +114,22 @@ the programs.
 Takes programs that compile, blanks one token at a time, and requires the
 compiler to answer each mutant: reject the file, or emit the `main` the source
 still declares. A clean exit whose module has lost `main` means the construct
+3d. **Altered programs** (`alter.py`) — a small program of `compiler/tests`,
+   `examples` or `holes` with one slip at a random word: a word for another
+   of the same program, one put in, left out, written twice, swapped with
+   its neighbour, or the end of the file. Judged as the type matrix is: what
+   nurlc accepts, LLVM accepts; what it refuses has a position, the source
+   line and a caret, in NURL's spelling. It finds what no list of constructs
+   has: a type's name called like a function, two things of one name, a
+   block that returns where a value stands.
+
+   ```bash
+   python3 tools/fuzz/alter.py --n 60000 --seed 7 --backend
+   ```
+
+   About 100 programs a second on 4 cores. The seed makes a run again; a
+   finding's program is in `--out`.
+
 under the deleted token swallowed it; a timeout means the parser spun.
 
 ```bash

@@ -1,0 +1,58 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_number_spellings.nu:5:23: error: '1_000_000': NURL has no digit separator. Write '1000000'.
+@ separator → i { ^ 1_000_000 }
+                    ^
+compiler/tests/diag_number_spellings.nu:7:27: error: '0xAB_CD': NURL has no digit separator. Write '0xABCD'.
+@ hex_separator → i { ^ 0xAB_CD }
+                        ^
+compiler/tests/diag_number_spellings.nu:9:32: error: '10u8': a NURL number has no type suffix, it takes the type of where it goes. Write '10'.
+@ integer_suffix → u { ^ # u 10u8 }
+                             ^
+compiler/tests/diag_number_spellings.nu:11:26: error: '1.5f': a NURL number has no type suffix, it takes the type of where it goes. Write '1.5'.
+@ float_suffix → f { ^ 1.5f }
+                       ^
+compiler/tests/diag_number_spellings.nu:13:32: error: '2f': a NURL number has no type suffix, it takes the type of where it goes. Write '2.0'.
+@ whole_float_suffix → f { ^ 2f }
+                             ^
+compiler/tests/diag_number_spellings.nu:15:22: error: '1e3': a number with an exponent has a point too. Write '1.0e3'.
+@ exponent → f { ^ 1e3 }
+                   ^
+compiler/tests/diag_number_spellings.nu:17:29: error: '-2E-3': a number with an exponent has a point too. Write '-2.0E-3'.
+@ exponent_signed → f { ^ -2E-3 }
+                          ^
+compiler/tests/diag_number_spellings.nu:19:25: error: '1.' has no digit after its point. Write '1.0'.
+@ no_fraction → f { ^ 1. }
+                      ^
+compiler/tests/diag_number_spellings.nu:21:22: error: '.5' has no digit before its point. Write '0.5'.
+@ no_whole → f { ^ .5 }
+                   ^
+compiler/tests/diag_number_spellings.nu:23:24: error: '1.2.3' is no number: a number has one point, with a digit on either side of it.
+@ two_points → f { ^ 1.2.3 }
+                     ^
+compiler/tests/diag_number_spellings.nu:25:24: error: '-0x10': a hexadecimal or binary number takes no sign. Write '-16'.
+@ signed_hex → i { ^ -0x10 }
+                     ^
+compiler/tests/diag_number_spellings.nu:27:19: error: '0o644': NURL has no octal numbers. Write '420'.
+@ octal → i { ^ 0o644 }
+                ^
+compiler/tests/diag_number_spellings.nu:29:24: error: '0644': C reads a number that starts with a 0 as octal, and NURL has no octal numbers. Write '420' for the octal number, or '644' for the decimal one.
+@ octal_as_c → i { ^ 0644 }
+                     ^
+compiler/tests/diag_number_spellings.nu:31:20: error: '0089' starts with a 0 that counts for nothing. Write '89'.
+@ padded → i { ^ 0089 }
+                 ^
+compiler/tests/diag_number_spellings.nu:33:29: error: '2x' is neither a number nor a name. A name starts with a letter or '_'; a number beside a name has a space between them: '2 x'.
+@ glued → i { : i x 5 ^ + 2x 1 }
+                          ^
+compiler/tests/diag_number_spellings.nu:35:24: error: '18446744073709551616' is a number no integer type holds: an 'i' holds -9223372036854775808..9223372036854775807, a 'u64' 0..18446744073709551615. An 'f' holds it rounded, '18446744073709551616.0'; a BigInt (stdlib/std/bigint.nu) holds it exactly.
+@ past_u64 → u64 { ^ 18446744073709551616 }
+                     ^
+compiler/tests/diag_number_spellings.nu:37:22: error: '-9223372036854775809' is a number no integer type holds: an 'i' holds -9223372036854775808..9223372036854775807, a 'u64' 0..18446744073709551615. An 'f' holds it rounded, '-9223372036854775809.0'; a BigInt (stdlib/std/bigint.nu) holds it exactly.
+@ past_i64 → i { ^ -9223372036854775809 }
+                   ^
+compiler/tests/diag_number_spellings.nu:39:22: error: '0x1FFFFFFFFFFFFFFFF' has more than 64 bits, the most an integer has.
+@ long_hex → i { ^ 0x1FFFFFFFFFFFFFFFF }
+                   ^
+error: aborting due to 18 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

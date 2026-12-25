@@ -1,0 +1,14 @@
+enum Shape { Circle(f64), Square(f64), Empty }
+
+@ area Shape s → f {
+    match s {
+        Circle(r) => 3.14 * r * r,
+        Square(a) => a * a,
+        Empty => 0.0,
+    }
+}
+
+@ main → i {
+    ( nurl_println_int # i ( area @ Shape { Square 3.0 } ) )
+    ^ 0
+}

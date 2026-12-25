@@ -1,0 +1,19 @@
+fn find(xs: [i64], want: i64) -> Option<i64> {
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] == want {
+            return Some(i);
+        }
+        i += 1;
+    }
+    return None;
+}
+
+@ main → i {
+    : xs [i | 4 5 6]
+    ?? ( find xs 5 ) {
+        T at → ( nurl_println_int at )
+        F _ → ( nurl_println `none` )
+    }
+    ^ 0
+}

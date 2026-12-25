@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_parameter_named_like_a_register.nu:4:7: error: a parameter cannot be named 'r1': 'r' and a number are the names of the compiler's own values. Name it for what it holds, or 'r_1'.
+@ f i r1 → i { ^ r1 }
+      ^
+compiler/tests/diag_parameter_named_like_a_register.nu:7:23: error: a parameter cannot be named 'r2': 'r' and a number are the names of the compiler's own values. Name it for what it holds, or 'r_2'.
+    : ( @ i i ) h \ i r2 → i { ^ r2 }
+                      ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

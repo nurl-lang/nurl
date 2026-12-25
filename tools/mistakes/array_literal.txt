@@ -1,0 +1,9 @@
+@ main → i {
+    : xs [1, 2, 3]
+    : ~ i t 0
+    for x in xs {
+        t += x
+    }
+    ( nurl_println_int t )
+    ^ 0
+}

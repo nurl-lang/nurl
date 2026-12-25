@@ -231,7 +231,7 @@ $ `core.nu`
 
     : ~ b hdr_ok have_ihdr
     ? & & > width 0 > height 0 & <= width 1000000 <= height 1000000 {} { = hdr_ok F }
-    ? > * width height 268435456 { = hdr_ok F }  // ≤ 256 Mpx
+    ? > * width height 268435456 { = hdr_ok F } {}  // ≤ 256 Mpx
     ? & hdr_ok & ( __png_depth_ok color depth ) <= interlace 1 {} { = hdr_ok F }
     ? hdr_ok {} {
         = __img_err `PNG: unsupported or malformed header`

@@ -248,8 +248,7 @@ param_conv = 'in' | 'inout' | 'sink' ;
 
 
 (* : Name type_params? { field* }
-   Fields are written as  type IDENT?  (the name is optional when only
-   the type matters — rare, but supported).
+   Fields are written as  type IDENT , with nothing between them.
    Disambiguation from const_decl: IDENT after ':' (or ':' '~') then '{'.
 
    Generic form: an optional `[T+]` type-parameter list immediately
@@ -264,7 +263,7 @@ param_conv = 'in' | 'inout' | 'sink' ;
    Example:  : Vec [T] { *T data  i len  i cap }  — generic 1-param
    Example:  : Pair [A B] { A first  B second }   — generic 2-param *)
 struct_decl = ':' IDENT type_params? '{' field* '}' ;
-field       = type IDENT? ;
+field       = type IDENT ;
 
 
 (* : | Name { Variant payload* ... }
@@ -315,6 +314,7 @@ enum_variant = IDENT type* ;
 const_decl  = ':' '~'? type IDENT const_value ;
 const_value = literal | const_int_expr | '(' IDENT ')' ;
 const_int_expr = INT
+              | IDENT          (* an integer constant declared above *)
               | ( '+' | '-' | '*' | '/' | '<<' | '>>' | '&' | '|' | '^^' )
                 const_int_expr const_int_expr ;
 
@@ -451,7 +451,9 @@ defer_stmt = ';' block ;
      1. '~' IDENT IDENT …   →  foreach_stmt           (3-token lookahead)
         '~' IDENT '.' …     →  foreach_stmt           (over a field)
      2. '~' expr '{'         →  loop_stmt (while)
-     3. otherwise            →  complement_expr used as a statement
+     3. otherwise            →  complement_expr, the value of a block it
+        ends (`{ ~ mask }`); anywhere else nothing takes it, and it is
+        refused as a loop without its block
    The grammar reflects this as a single tilde_stmt alternative whose
    concrete shape depends on what follows. *)
 tilde_stmt   = loop_stmt | foreach_stmt | complement_expr ;
@@ -585,9 +587,8 @@ not_expr        = '!' expr ;
 ret_expr        = '^' expr ;
 
 (* ~ expr  — bitwise complement for integers (xor -1); float negation for f.
-   '~' in expression position is always complement (not loop). At statement
-   position, a '~ expr' with no trailing '{' block is silently reinterpreted
-   as a complement expression used for side effects (see tilde_stmt).
+   '~' in expression position is always complement (not loop); at statement
+   position see tilde_stmt.
    Example:  ~ 0  →  -1    ~ 3.0  →  -3.0 *)
 complement_expr = '~' expr ;
 
@@ -669,12 +670,12 @@ block_expr = '{' stmt* '}' ;
 (* ( fn [generic_arg+]? arg* )  — function call; optional [generic_arg+]
    for generic instantiation. A type argument is a `generic_arg` (see
    generic_inst, below): a base IDENT (type keyword or named type), a
-   pointer / option (`* T`, `? T`, `?? T`), a nested generic / closure
-   application (`( Name … )`, `( @ R P* )`), or a trait object (`% Trait`).
+   pointer / option / result (`* T`, `? T`, `?? T`, `! T E`), a nested generic /
+   closure application (`( Name … )`, `( @ R P* )`), or a trait object
+   (`% Trait`).
    The compiler monomorphises by mangling each argument's lowered type into
    the call name. The one shape NOT accepted as a call type-argument is a
-   bare anonymous slice / opt / res literal type (`[ T`); name it via a
-   struct if needed.
+   bare anonymous slice (`[ T`); name it via a struct if needed.
    Example:  ( add 3 4 )              ( nurl_print `hello\n` )
    Example:  ( id [i] 42 )            — monomorphise generic id with T=i
    Example:  ( alloc [Point] 16 )     — Point is a struct name
@@ -761,7 +762,8 @@ member_expr = '.' expr ( IDENT | INT | expr ) ;
 cast_expr = '#' type expr [ INT ] ;
 
 (* ?? expr { match_arm* }
-   Pattern match on enum values, Option (?T), or Result (!T E).
+   Pattern match on enum values, Option (?T), Result (!T E), or an
+   integer, whose arms are numbers; used for its value, it needs a '_' arm.
    Exhaustiveness is checked at compile time: every variant must be
    covered OR a '_' wildcard arm must be present. An option and a result
    each have two tag values, 'T' and 'F', which the arms must cover.
@@ -792,9 +794,11 @@ cast_expr = '#' type expr [ INT ] ;
                  F   → 0                               — BOOL pattern on ?T *)
 match_expr    = '??' expr '{' match_arm* '}' ;
 match_arm     = pattern match_payload* guard? '→' expr ;
-pattern       = ( IDENT | BOOL | INT | '_' )   (* INT: an integer scrutinee *)
-              | IDENT ( '|' IDENT )+ ;   (* or-pattern: tag-only variants,
+pattern       = ( IDENT | BOOL | '_' )
+              | IDENT ( '|' IDENT )+     (* or-pattern: tag-only variants,
                                             no payload / literal / guard *)
+              | int_value ( '|' int_value )* ;   (* over an integer *)
+int_value     = INT | IDENT ;   (* IDENT: an integer constant *)
 match_payload = IDENT | INT ;
 guard         = '?' expr ;   (* evaluated AFTER payload binding; a false
                                 guard falls through to the next arm, so a
@@ -904,7 +908,7 @@ fn_type      = '(' '@' type ( 'inout'? type )* ')' ;
    a generic struct; each following `generic_arg` is a TYPE, monomorphised by
    name mangling. Arguments MAY be compound — a nested generic application
    (`( Vec ( Pair K V ) )`), a pointer (`* T`), an option (`? T` / `?? T`),
-   a closure / fn type (`( @ R P* )`) or a trait object (`% Trait`) — and
+   a result (`! T E`), a closure / fn type (`( @ R P* )`) or a trait object (`% Trait`) — and
    recurse through `type`. A compound arg is mangled into a single
    ident-shaped word so nesting composes deterministically. The one type
    shape the monomorphiser does NOT accept as an argument is a bare
@@ -927,7 +931,7 @@ fn_type      = '(' '@' type ( 'inout'? type )* ')' ;
    type { i64, %V }`), and too many mangles the DEFINITION from the
    declared parameters while every reference carries all of them, so the
    reference names a type nothing defines. *)
-generic_arg  = IDENT | ptr_type | opt_type | generic_inst | fn_type | dyn_type ;
+generic_arg  = IDENT | ptr_type | opt_type | res_type | generic_inst | fn_type | dyn_type ;
 generic_inst = '(' IDENT generic_arg+ ')' ;
 
 

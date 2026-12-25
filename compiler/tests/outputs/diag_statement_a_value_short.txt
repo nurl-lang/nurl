@@ -1,0 +1,34 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_statement_a_value_short.nu:7:5: error: 'z' is given no value. An assignment is '= z <value>'.
+    = z
+    ^
+compiler/tests/diag_statement_a_value_short.nu:11:5: error: 'z' has no value, and a binding has one from the start. Write ': i z 0' for ': i z'.
+    : i z
+    ^
+compiler/tests/diag_statement_a_value_short.nu:17:5: error: 't' has no value, and a binding has one from the start. Write ': ~ s t ``' for ': ~ s t'.
+    : ~ s t
+    ^
+compiler/tests/diag_statement_a_value_short.nu:21:23: error: unexpected '→' where a value is expected. An operator before it lacks an operand, or a call its parentheses. Each operator takes a fixed number of operands, and a call is '( f a b )'.
+@ stray i y → i { ^ → y }
+                    ^
+compiler/tests/diag_statement_a_value_short.nu:25:9: error: operator '#' lacks an operand: '}' (the enclosing block ends here) stands where a value is expected. Write the missing operand, or leave the operator out.
+    = z # i
+        ^
+compiler/tests/diag_statement_a_value_short.nu:32:5: error: '. q x' is given no value. An assignment is '= . q x <value>'.
+    = . q x
+    ^
+compiler/tests/diag_statement_a_value_short.nu:36:5: error: '??' matches a value, and none is named: '?? x { T v → …  F → … }'.
+    ??
+    ^
+compiler/tests/diag_statement_a_value_short.nu:40:5: error: '~' has no condition: a loop is '~ < k n { … }', or '~ x xs { … }' over a slice.
+    ~
+    ^
+compiler/tests/diag_statement_a_value_short.nu:44:5: error: '\' has nothing behind it: a closure is '\ i x → i { … }', and a call whose error goes to the caller '\ ( f )'.
+    \
+    ^
+compiler/tests/diag_statement_a_value_short.nu:49:5: error: this statement is a value short: '}' (the enclosing block ends here) on line 50 was read for it. An operator in it lacks an operand, or a call its parentheses. Each operator takes a fixed number of operands, and a call is '( f a b )'.
+    = z \
+    ^
+error: aborting due to 10 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

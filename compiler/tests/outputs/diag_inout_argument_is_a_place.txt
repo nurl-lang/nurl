@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_inout_argument_is_a_place.nu:10:29: error: 'set' gives this 'inout' argument a new value, so it is a place: a ': ~' binding, or a field of one, '. p x'. Bind the value to a name first, ': ~ T v …', and hand over '. v x'.
+@ of_a_call → v { ( set . ( mk ) x ) }
+                          ^
+compiler/tests/diag_inout_argument_is_a_place.nu:12:50: error: type 'P' has no field 'z'. Did you mean 'x'? Its fields are 'x', 'y'.
+@ no_such_field → v { : ~ P p ( mk ) ( set . p z ) }
+                                               ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

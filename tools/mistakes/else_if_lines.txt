@@ -1,0 +1,13 @@
+@ word i n → s {
+    : ~ s w `many`
+    ? == n 0 { = w `none` }
+    ? == n 1 { = w `one` }
+    ? == n 2 { = w `two` }
+    { = w `more` }
+    ^ w
+}
+
+@ main → i {
+    ( nurl_println ( word 1 ) )
+    ^ 0
+}

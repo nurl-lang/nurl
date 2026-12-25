@@ -1,0 +1,55 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_part_left_over.nu:9:35: error: '^' returns '| | == gt 0 == gt 1 == gt 6', and '== gt 30' behind it never runs. '|' takes two operands. Write '^ | | | == gt 0 == gt 1 == gt 6 == gt 30' for '^ | | == gt 0 == gt 1 == gt 6 == gt 30', or leave '== gt 30' out.
+    ^ | | == gt 0 == gt 1 == gt 6 == gt 30
+                                  ^
+compiler/tests/diag_part_left_over.nu:12:36: error: '^' returns '+ a b', and '7 8' behind it never runs. '+' takes two operands. Write '^ + + + a b 7 8' for '^ + a b 7 8', or leave '7 8' out.
+@ two_more i a i b → i { ^ + a b 7 8 }
+                                 ^
+compiler/tests/diag_part_left_over.nu:14:34: error: '^' returns '== x 1', and '== x 2' behind it never runs. Two tests are joined by an operator in front. Write '^ & == x 1 == x 2' for '^ == x 1 == x 2' where both must hold, '^ | == x 1 == x 2' where one is enough.
+@ two_tests i x → b { ^ == x 1 == x 2 }
+                               ^
+compiler/tests/diag_part_left_over.nu:16:35: error: '^' returns 'a', and 'b' behind it never runs. The operator that takes both stands in front of them, as in '^ + a b' (the exclusive or is '^^'); otherwise leave 'b' out.
+@ no_operator i a i b → i { ^ a b }
+                                ^
+compiler/tests/diag_part_left_over.nu:19:17: error: 'y' is '+ x 1', and '7' behind it is no part of it. '+' takes two operands. Write ': i y + + x 1 7' for ': i y + x 1 7', or leave '7' out.
+    : i y + x 1 7
+                ^
+compiler/tests/diag_part_left_over.nu:24:25: error: 'r' is '& > x 1 < x 9', and '== x 5' behind it is no part of it. '&' takes two operands. Write ': b r & & > x 1 < x 9 == x 5' for ': b r & > x 1 < x 9 == x 5', or leave '== x 5' out.
+    : b r & > x 1 < x 9 == x 5
+                        ^
+compiler/tests/diag_part_left_over.nu:28:34: error: 'y' is 'x', and '7' behind it is no part of it. Leave '7' out, or write in front of the value the operator that takes both.
+@ bound_name i x → i { : i y x 7 ^ y }
+                               ^
+compiler/tests/diag_part_left_over.nu:32:19: error: 'y' is '* + x 1 2', and '7' behind it is no part of it. '*' takes two operands. Write '= y * * + x 1 2 7' for '= y * + x 1 2 7', or leave '7' out.
+    = y * + x 1 2 7
+                  ^
+compiler/tests/diag_part_left_over.nu:37:21: error: the condition is '| > x 1 < x 9', and '== x 5' behind it is no part of it. '|' takes two operands. Write '? | | > x 1 < x 9 == x 5' for '? | > x 1 < x 9 == x 5', or leave '== x 5' out.
+    ? | > x 1 < x 9 == x 5 { ^ 1 } {}
+                    ^
+compiler/tests/diag_part_left_over.nu:43:21: error: the condition is '& < k x < k 9', and '!= k 5' behind it is no part of it. '&' takes two operands. Write '~ & & < k x < k 9 != k 5' for '~ & < k x < k 9 != k 5', or leave '!= k 5' out.
+    ~ & < k x < k 9 != k 5 { = k + k 1 }
+                    ^
+compiler/tests/diag_part_left_over.nu:48:30: error: 'vec_push' takes 2 arguments, '( vec_push [A] ( Vec A ) A )', and this call has 3. '+' takes two operands. Write '( vec_push [i] v + + x 1 7 )' for '( vec_push [i] v + x 1 7 )'.
+    ( vec_push [i] v + x 1 7 )
+                             ^
+compiler/tests/diag_part_left_over.nu:51:43: error: 'bound' takes 1 argument, '( bound i )', and this call has 2. With the last left out: '( bound x )'.
+@ last_argument i x → i { ^ ( bound x 2 ) }
+                                        ^
+compiler/tests/diag_part_left_over.nu:53:32: error: '+ x 1' is a whole value, and '7' behind it is no part of it. '+' takes two operands. Write '+ + x 1 7' for '+ x 1 7', or leave '7' out.
+@ value_of_a_block i x → i { + x 1 7 }
+                             ^
+compiler/tests/diag_part_left_over.nu:56:15: error: '^' returns from the function, and the exclusive or is '^^'. Write ': i x ^^ a b' for ': i x ^ a b'.
+    : i x ^ a b
+              ^
+compiler/tests/diag_part_left_over.nu:60:49: error: '^' returns 'f', and '( r )' behind it never runs. A call has its name inside the parentheses. Write '^ ( f r )' for '^ f ( r )'.
+@ called_name_first ( @ i i ) f i r → i { ^ f ( r ) }
+                                              ^
+compiler/tests/diag_part_left_over.nu:62:45: error: '^' returns '+ x 1', and '( bound x )' behind it never runs. '+' takes two operands. Write '^ + + x 1 ( bound x )' for '^ + x 1 ( bound x )', or leave '( bound x )' out: what is to run stands before the '^'.
+@ to_run_after_a_return i x → i { ^ + x 1 ( bound x ) }
+                                          ^
+compiler/tests/diag_part_left_over.nu:64:52: error: '^' returns '+ y 1', and '2' behind it never runs. '+' takes two operands. Write '^ + + y 1 2' for '^ + y 1 2', or leave '2' out.
+@ in_an_arm ? i o → i { ?? o { T y → { ^ + y 1 2 } F → ^ 0 } }
+                                               ^
+error: aborting due to 17 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

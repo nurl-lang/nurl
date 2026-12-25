@@ -10,7 +10,7 @@ The compiler explains each of these when it meets one; the diagnostic names the 
 
 A function name on its own is a name, not a call:
 
-```nurl expect-error="as a statement has no effect"
+```nurl expect-error="a call has its name inside the parentheses"
 nurl_print `hello`        // rejected
 ```
 
@@ -20,23 +20,23 @@ Write ``( nurl_print `hello` )``.
 
 `: i n 0` binds `n`. With the type left out, the name comes right after the `:` (`: n 0`). `: i 0` has a type and a value but no name, and is rejected:
 
-```nurl expect-error="expected a binding name"
+```nurl expect-error="this binding has a type and no name"
 : i 0      // rejected: no name
 ```
 
 ## `^` is return; `^^` is XOR
 
-`^ a` returns `a`. XOR is `^^`, two carets with no space between them. `^ a b` returns `a` and leaves `b` as a separate statement; the compiler warns:
+`^ a` returns `a`. XOR is `^^`, two carets with no space between them. `^ a b` returns `a`, and `b` would never run; the compiler rejects it:
 
-```nurl expect-warning="did you mean '^^' for XOR"
+```nurl expect-error="behind it never runs"
 @ mix i a i b → i {
-    ^ a b       // returns a; warns
+    ^ a b       // rejected: write ^ ^^ a b
 }
 ```
 
 ## Binary operators take exactly two operands
 
-`& a b c` is not a three-way AND: it is `& a b` followed by a stray `c`. Write `& a & b c`. See [Control flow](./control-flow.mdx#binary-operators-take-two-operands).
+`& a b c` is not a three-way AND: it is `& a b` with `c` left over, which the compiler rejects. Write `& & a b c`. See [Control flow](./control-flow.mdx#binary-operators-take-two-operands).
 
 ## A struct parameter is a copy
 

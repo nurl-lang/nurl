@@ -12,6 +12,10 @@
     ^ f ( r )
 }
 
+@ run_later ( @ i i ) f → i {
+    ^ f
+}
+
 @ main → i {
     : ( @ i i ) cl \ i x → i { ^ * x 2 }
     ( nurl_print_int ( run cl 5 ) )

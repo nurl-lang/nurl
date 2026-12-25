@@ -1,0 +1,13 @@
+$ stdlib/core/string.nu
+
+: P { x: i, y: i }
+
+@ area w: i, h: i → i { ^ * w h }
+
+@ moved p: P, by: i → P { ^ @ P { + . p x by . p y } }
+
+@ main → i {
+    : P p ( moved @ P { 1 2 } 5 )
+    ( nurl_println_int ( area . p x . p y ) )
+    ^ 0
+}

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_parameters_cut.nu:5:1: error: '@ f [ … ]' lists type parameters, each a name or a name and the trait it needs, up to a ']': '@ f [A B: Eq] A a B b → b'. Found end of input.
+
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

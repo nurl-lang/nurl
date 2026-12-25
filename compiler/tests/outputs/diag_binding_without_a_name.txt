@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_binding_without_a_name.nu:5:20: error: 's' is a type, so this binding has a type and no name. Write ': s x `text`' for ': s `text`', with a name that says what it holds.
+@ text → i { : s `text` ^ 0 }
+                 ^
+compiler/tests/diag_binding_without_a_name.nu:7:19: error: 'i' is a type, so this binding has a type and no name. Write ': i x + 1 2' for ': i + 1 2', with a name that says what it holds.
+@ sum → i { : i + 1 2 ^ 0 }
+                ^
+compiler/tests/diag_binding_without_a_name.nu:9:24: error: 'f' is a type, so this binding has a type and no name. Write ': f x 1.5' for ': f 1.5', with a name that says what it holds.
+@ number → i { : ~ f 1.5 ^ 0 }
+                     ^
+compiler/tests/diag_binding_without_a_name.nu:11:23: error: 'f' is a type, so this binding has a type and no name. A binding cannot take a type's name: write ': f1 \ …', or its name behind the type, ': i n 0'.
+@ closure → i { : f \ i x → i { ^ x } ^ ( f 1 ) }
+                    ^
+compiler/tests/diag_binding_without_a_name.nu:13:27: error: a binding's name stands without parentheses. Write ': i x 0' for ': i ( x ) 0'.
+@ parentheses → i { : i ( x ) 0 ^ 0 }
+                        ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

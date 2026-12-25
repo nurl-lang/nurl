@@ -1,0 +1,7 @@
+@ main → i {
+    : i x 5;
+    : ~ i y 6;
+    = y + y x;
+    ( nurl_println_int y );
+    ^ 0;
+}

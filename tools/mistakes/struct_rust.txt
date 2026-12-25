@@ -1,0 +1,13 @@
+struct Point { x: i64, y: i64 }
+
+fn dist(p: Point, q: Point) -> i64 {
+    let dx = p.x - q.x;
+    let dy = p.y - q.y;
+    return dx * dx + dy * dy;
+}
+
+@ main → i {
+    : Point p @ Point { 1 2 }
+    : Point q @ Point { 4 6 }
+    ^ dist(p, q) - 25
+}

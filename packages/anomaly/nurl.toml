@@ -1,6 +1,6 @@
 [package]
 name = "anomaly"
-version = "0.36.12"
+version = "0.36.13"
 nurl-version = "0.91.0"
 description = "Streaming anomaly detection in pure NURL: named models, created on first use, that take one JSON point at a time and retrain themselves on a schedule. Each point is judged by isolation forests over several time windows, a sliding-window forest, a per-feature range guard, a flatline guard for stuck sensors, an optional autoencoder that judges features jointly and names the relationship that broke, and an optional per-feature seasonal-ARIMA forecast; margins are calibrated and fine-tuned to a target alert rate. Ships as a library, a CLI, an HTTP/JSON service with a web dashboard, file import and one-call file analysis, scheduled data sources (WFS, JSON, CSV), OIDC sign-in with organisations, roles and API keys, and an MCP endpoint through which an agent uses the API with the signed-in user's rights."
 license = "MIT OR Apache-2.0"

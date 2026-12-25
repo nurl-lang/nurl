@@ -1,0 +1,22 @@
+@ is_vowel i c → b {
+    ^ | | | == c 97 == c 101 == c 105 == c 111 == c 117
+}
+
+@ total i a i b i c → i {
+    : i sum + a b c
+    ^ sum
+}
+
+@ clamp i x → i {
+    ? & > x 0 < x 10 != x 5 {
+        ^ x
+    } {}
+    ^ 0
+}
+
+@ main → i {
+    ( nurl_println_int ( total 1 2 3 ) )
+    ( nurl_println_int + ( clamp 7 ) ( total 1 1 1 ) 1 )
+    ? ( is_vowel 117 ) { ( nurl_println `vowel` ) } {}
+    ^ 0
+}

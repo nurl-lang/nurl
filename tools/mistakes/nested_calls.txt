@@ -1,0 +1,9 @@
+@ add i a i b → i { ^ + a b }
+
+@ twice i a → i { ^ * a 2 }
+
+@ main → i {
+    : i r add(twice(3), add(1, 2) * 2)
+    nurl_println_int(add(r, -1))
+    ^ (r > 5) ? 0 : 1
+}

@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_closure_types_unknown.nu:4:27: error: unknown type 'Foo' in a parameter type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+@ parameter → i { : g \ Foo x → i { ^ 1 } ^ 0 }
+                        ^
+compiler/tests/diag_closure_types_unknown.nu:6:32: error: unknown type 'Foo' in the return type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+@ result → i { : g \ i x → Foo { ^ 1 } ^ 0 }
+                           ^
+compiler/tests/diag_closure_types_unknown.nu:8:32: error: unknown type 'Foo' in the return type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+@ option → i { : g \ i x → ?Foo { ^ @ ?Foo { F } } ^ 0 }
+                           ^
+compiler/tests/diag_closure_types_unknown.nu:10:25: error: 'v' says that a function returns nothing. No value has that type, so it cannot be a parameter type. A function that takes nothing has no parameters: '@ f → i'.
+@ nothing → i { : g \ v x → i { ^ 1 } ^ 0 }
+                      ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_discarded_closure.nu:8:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    \ → !i ClosureErr { : i x \ ( step ) ^ @ !i ClosureErr { T x } }
+    ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

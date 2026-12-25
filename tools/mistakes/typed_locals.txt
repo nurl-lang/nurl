@@ -1,0 +1,10 @@
+@ main → int {
+    : int x 5
+    : string t "abc"
+    : bool on true
+    : float r 1.5
+    : x2: int = x * 2
+    ? on { ( nurl_println t ) } {}
+    ( nurl_println_int x2 )
+    ^ 0
+}

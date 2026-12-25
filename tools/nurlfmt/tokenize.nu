@@ -29,6 +29,7 @@ $ `stdlib/core/slice.nu`
 : i TT_FMT_OP 5  // any operator / punctuation token (single- or multi-char)
 : i TT_FMT_COMMENT 6  // // ... line comment (text includes the leading //)
 : i TT_FMT_EOF 7  // sentinel; emitted exactly once at end of stream
+: i TT_FMT_CALLED 8  // `t.len` with a '(' right behind it, no NURL call: the two stay together
 
 : FmtTok {
     i kind
@@ -80,6 +81,26 @@ unsafe @ fmt_tok_text FmtToks ts FmtTok t → s {
 }
 
 // Space, tab, CR or LF: where a token ends.
+// Where a word that goes on as no NURL number or name does ends, from `at`:
+// `1_000`, `10u8`, `1e-3`, `p.x`. nurlc refuses each and says how it is
+// written, so the formatter leaves it whole: split, `1 _000` is another
+// mistake. (A `.` belongs to it where a name or a digit follows; the sign of
+// an exponent, where a digit does.)
+@ __fmt_word_end ( Slice u ) sv i at b number → i {
+    : i n ( slice_len [u] sv )
+    : ~ i j at
+    : ~ b on T
+    ~ & on < j n {
+        : i c ( slice_byte sv j )
+        : i nx ( slice_byte sv + j 1 )
+        : i pv ? > j 0 ( slice_byte sv - j 1 ) 0
+        : b power & & number | == c 43 == c 45 & | == pv 101 == pv 69 ( fmt_is_digit nx )
+        : b point & == c 46 | ( fmt_is_ident_cont nx ) & number != nx 46
+        ? | | ( fmt_is_ident_cont c ) point power { = j + j 1 } { = on F }
+    }
+    ^ j
+}
+
 @ __fmt_is_space i c → b {
     ^ | | | == c 32 == c 9 == c 13 == c 10
 }
@@ -245,8 +266,9 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                 } {
 
                     // 4) Numeric literal: digit, or `-` immediately followed by digit
+                    //    (`.5` too, a number without its first digit.)
                     ? | ( fmt_is_digit c )
-                    & == c 45 ( fmt_is_digit c2 )
+                    & | == c 45 == c 46 ( fmt_is_digit c2 )
                     {
                         : ~ i j i
                         ? == c 45 {
@@ -292,6 +314,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                     }
                                 } {}
                             } {}
+                            = j ( __fmt_word_end sv j T )
                             ( __fmt_emit toks buf src i j kind nl_acc )
                             = nl_acc 0
                             = i j
@@ -300,7 +323,9 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
 
                         // 5) Identifier (folds in type keywords and T/F bool).
                         //    IDENT_PLAIN [ '::' IDENT_PLAIN ]*
-                        ? ( fmt_is_ident_start c ) {
+                        //    (`( f ).x` is no NURL part: `.x` is one word there.)
+                        : i pv ? > i 0 ( slice_byte sv - i 1 ) 0
+                        ? | ( fmt_is_ident_start c ) & & == c 46 ( fmt_is_ident_start c2 ) | == pv 41 == pv 93 {
                             : ~ i j + i 1
                             ~ & < j n ( fmt_is_ident_cont ( slice_byte sv j ) ) {
                                 = j + j 1
@@ -314,12 +339,17 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                     = j + j 1
                                 }
                             }
+                            : ~ i word TT_FMT_IDENT
+                            ? & == ( slice_byte sv j ) 46 ( fmt_is_ident_cont ( slice_byte sv + j 1 ) ) {
+                                = j ( __fmt_word_end sv j F )
+                                ? == ( slice_byte sv j ) 40 { = word TT_FMT_CALLED } {}
+                            } {}
                             // A quote right after a word closes a quoted run
                             // (`"hello world"`): it stays on the word.
                             ~ & < j n | == ( slice_byte sv j ) 34 == ( slice_byte sv j ) 39 {
                                 = j + j 1
                             }
-                            ( __fmt_emit toks buf src i j TT_FMT_IDENT nl_acc )
+                            ( __fmt_emit toks buf src i j word nl_acc )
                             = nl_acc 0
                             = i j
                         } {

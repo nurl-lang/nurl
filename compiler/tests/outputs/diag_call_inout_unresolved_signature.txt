@@ -3,8 +3,8 @@ ERRORS
 compiler/tests/diag_call_inout_unresolved_signature.nu:6:12: error: function 'bump' has an unresolved 'inout' parameter signature — check its parameter types and names
     ( bump n )
            ^
-compiler/tests/diag_call_inout_unresolved_signature.nu:10:16: error: expected a parameter name after its type in this declaration's parameter list, found '→'. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'. If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.
+compiler/tests/diag_call_inout_unresolved_signature.nu:10:14: error: a parameter is its type and then its name, and this 'i' has no name. Write 'i a', or a better name, for it. A function that takes none has nothing before its '→': '@ f → i'.
 @ bump inout i → v { ^ }
-               ^
+             ^
 error: aborting due to 2 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
