@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- The source has the plain form in four places that went round faults of the compiler (AGORA-1439, AGORA-1577, AGORA-1781, AGORA-1798).
+- README: making many tables that stay alive takes time in proportion to their number (AGORA-1787), so that limit is gone.
+
 ## [0.1.0] — 2026-12-24
 
 Requires NURL 0.106.0.

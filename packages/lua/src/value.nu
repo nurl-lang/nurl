@@ -524,9 +524,7 @@ $ `natives.nu`
     ^ ( vec_at [Value] . t kv + * 2 - p n 1 )
 }
 
-// (AGORA-1798: without the `sink` a literal in the argument is taken for a
-// view of the caller.)
-@ tab_set_meta ( Rc Table ) t sink ? ( Rc Table ) m → v {
+@ tab_set_meta ( Rc Table ) t ? ( Rc Table ) m → v {
     : ~ Table x ( rc_take [Table] t )
     = . x meta m
     ( rc_restore [Table] t x )

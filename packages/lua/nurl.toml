@@ -1,6 +1,6 @@
 [package]
 name = "lua"
-version = "0.1.0"
+version = "0.1.1"
 nurl-version = "0.106.0"
 description = "A Lua 5.4 interpreter in safe NURL: the `lua` command, and a library that runs Lua inside a NURL program. A register bytecode compiler and a virtual machine with closures, metatables, to-be-closed variables, coroutines that never use the native stack, weak tables, finalizers and the standard library. It passes the official Lua 5.4.7 test suite, without the parts that need the C API."
 license = "MIT OR Apache-2.0"

@@ -655,15 +655,10 @@ $ `vm.nu`
         : ~ OpenFile o ( rc_take [OpenFile] h )
         : !Value IoErr r ( __read_one o fmt )
         ( rc_restore [OpenFile] h o )
-        // (AGORA-1439: a `\` over the binding would release it twice.)
-        ?? r {
-            T v → {
-                : b end ( is_nil v )
-                ( push_ret vm v )
-                ? end { ^ @ !v IoErr { T 0 } } {}
-            }
-            F e → { ^ @ !v IoErr { F e } }
-        }
+        : Value v \ r
+        : b end ( is_nil v )
+        ( push_ret vm v )
+        ? end { ^ @ !v IoErr { T 0 } } {}
     }
     ^ @ !v IoErr { T 0 }
 }

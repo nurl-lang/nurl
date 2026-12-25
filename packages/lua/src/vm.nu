@@ -287,10 +287,7 @@ $ `file.nu`
 }
 
 @ table_mm Vm vm ( Rc Table ) m i ev → Value {
-    // (AGORA-1577: with the `rc_get` written in the call, what the table
-    // lends is handed back as the caller's own, and freed twice.)
-    : Table tb ( rc_get [Table] m )
-    ^ ( tab_get_str tb ( vec_at [( Rc LStr )] . vm names ev ) )
+    ^ ( tab_get_str ( rc_get [Table] m ) ( vec_at [( Rc LStr )] . vm names ev ) )
 }
 
 // ── Errors ──────────────────────────────────────────────────────────
@@ -939,11 +936,8 @@ $ `file.nu`
     ( co_put co CO_FN fslot )
     // The frames of an error stay for a message handler and `debug`: what
     // catches the error drops them.
-    // (AGORA-1439: a `\` over the binding would release the error twice.)
-    ?? r {
-        T _x → { ( co_put co CO_DEPTH - floor 1 ) }
-        F e → { ^ @ !i Value { F e } }
-    }
+    : i _x \ r
+    ( co_put co CO_DEPTH - floor 1 )
     ^ @ !i Value { T at }
 }
 
@@ -1594,8 +1588,7 @@ $ `file.nu`
 // ── One function for each instruction that may leave the loop ───────
 //
 // Each gives GO_ON, or what the loop leaves for; JUMP takes the
-// instruction's jump. (AGORA-1781: with a `break` and a `continue` in
-// every arm of the loop itself the compiler runs out of memory.)
+// instruction's jump.
 
 : i JUMP 4
 

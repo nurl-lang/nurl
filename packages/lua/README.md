@@ -128,8 +128,6 @@ can be used after it. `name` is a chunk's name as `load` takes it: `=name`,
   mode, a pause or a step size changes nothing but what the next call answers.
   `collectgarbage "count"` counts the objects of the program, in the sizes
   they have here.
-- The time to make many tables that all stay alive grows faster than their
-  number: a million small ones take about 20 seconds.
 - `io.popen` for writing hands the command its input when the file is closed.
   An exit code above 128 is reported as a signal.
 - `os.setlocale` knows the locale `C`, and `os.clock` gives the time since the
