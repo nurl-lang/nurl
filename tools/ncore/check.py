@@ -3744,6 +3744,10 @@ class FnCheck:
                             if (a[0] in self.pidx and av_a.own == "P"
                                     and self.fn.modes[self.pidx[a[0]]] == "inout"):
                                 self.s_effects.add((self.pidx[a[0]], (), "replace"))
+                                # (…and its value is gone with the consumer, as
+                                # one handed over by name is)
+                                if self.inout_empties(a[0]):
+                                    st.gone = st.gone | {(a[0], ())}
                             elif (self.fn.vars[a[0]].kind == "local" and av_a.own == "O"
                                   and self.fn.vars[a[0]].depth >= self.fn.vars[op[1]].depth):
                                 self.give(st, a[0], line)
@@ -3936,7 +3940,7 @@ class FnCheck:
                         # there, not its to hand to a `sink`, as a `vec_at`
                         # copy's is not (agora #672)
                         self.err(line, f"{name} takes {self.pname((op[1], op[2]))}, a loop's element read outside its round, which is a borrow")
-                    elif (self.T.copyable(ty) and avs[k].alias
+                    elif (self.T.copyable(ty) and avs[k].alias and not self.cg_takes(name, k)
                           and all(a[1] and a[0] in self.pidx
                                   and (self.fn.modes[self.pidx[a[0]]] == "inout" or "*" in a[1])
                                   for a in avs[k].alias)
@@ -3947,8 +3951,9 @@ class FnCheck:
                         # who goes on holding the whole: handed to a callee
                         # that keeps it (in its result, in another argument),
                         # it is copied - taken out, it would leave the
-                        # caller's value with a hole. (One that releases it
-                        # takes it: a change to the caller's binding.)
+                        # caller's value with a hole. (One that releases it, or
+                        # that codegen hands it over to, `cg_takes`, takes it:
+                        # a change to the caller's binding.)
                         copied.add(k)
                     elif not self.take_payload(st, avs[k], line, direct=bool(op[2])) and not self.T.copyable(ty):
                         self.err(line, f"{name} takes a borrowed value that cannot be copied")
@@ -6533,6 +6538,45 @@ class FnCheck:
                 add = hroot(hsub(av.held, src[1]), tuple(dpath)) if av is not None else frozenset()
             self.store_into(st, places[a], add)
 
+    def sink_viewed(self, st, av, keep):
+        """Does `av`, the returned value, hold a view of a `sink` parameter
+        this function still has where it is left, and so releases: a view into
+        it, or its handle in the environment of a closure that was not handed
+        back where it is made, which holds it as the function does?"""
+        for hp, l in av.held:
+            if l not in self.loans:
+                continue
+            (vid, path), kind = self.loans[l][0], self.loans[l][1]
+            k = self.pidx.get(vid)
+            if (k is None or k < getattr(self.fn, "ncap", 0) or k >= len(self.fn.modes) or self.fn.modes[k] != "sink"
+                    or vid == keep or st.vals.get(vid) is None or st.vals[vid].own not in ("P", "X")):
+                continue
+            # (a slice named whole hands its buffer on)
+            if kind == "view" and (path or self.fn.vars[vid].ty is None or self.fn.vars[vid].ty[0] != "slice"):
+                return True
+            ty = self.ty_of_place((vid, path))
+            if (kind == "handle" and hp and str(hp[-1]).startswith("^") and hp[-1] != "^f" and ty is not None
+                    and ty[0] not in VIEW_TYPES and ty[0] != "closure" and self.T.owning(ty)
+                    and not self.cap_envown(av, hp, vid)):
+                return True
+        return False
+
+    def cap_envown(self, av, hp, vid):
+        """Is the capture at `hp` the environment's own value, by every
+        closure of a join that captured `vid` there?"""
+        owned = False
+        for b, f in self.closures_in(av):
+            fn = self.prog.fns.get(f)
+            i = int(hp[-1][1:])
+            if b != hp[:-1] or fn is None or i >= len(fn.params):
+                continue
+            v = fn.vars[fn.params[i]]
+            if v.name == self.fn.vars[vid].name:
+                if not getattr(v, "envown", False):
+                    return False
+                owned = True
+        return owned
+
     def exit_drops(self, st, line, keep=None):
         """A function's exit releases what its frame still owns, newest
         first: the drop of a value whose destructor may read its views is a
@@ -8619,6 +8663,8 @@ class FnCheck:
                 dk = self.exit_drops(st, ln, keep=rk)
                 if dk and (av.loans | hloans(av.held)) & dk:
                     self.err(ln, "the returned value views what a destructor run at the function's exit changes")
+                if self.sink_viewed(st, av, rk):
+                    self.err(ln, "the returned value: holds a view of a value released before it")
                 self.params_hold_dead(st, ln, dk)
             else:
                 st = self.run_defers(st, ln)
