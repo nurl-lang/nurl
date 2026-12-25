@@ -3745,8 +3745,9 @@ class FnCheck:
                                     and self.fn.modes[self.pidx[a[0]]] == "inout"):
                                 self.s_effects.add((self.pidx[a[0]], (), "replace"))
                                 # (…and its value is gone with the consumer, as
-                                # one handed over by name is)
-                                if self.inout_empties(a[0]):
+                                # one handed over by name is - not where a
+                                # block arm lends it, nurlc's CORE_VF_ARMLENT)
+                                if self.inout_empties(a[0]) and not self.fn.vars[op[1]].aggcopy:
                                     st.gone = st.gone | {(a[0], ())}
                             elif (self.fn.vars[a[0]].kind == "local" and av_a.own == "O"
                                   and self.fn.vars[a[0]].depth >= self.fn.vars[op[1]].depth):

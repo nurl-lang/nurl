@@ -1040,6 +1040,7 @@ $ `stdlib/std/source.nu`
 : i CORE_VF_AGGCOPY 64  // a variable's flag: a literal codegen copied every field into that it was given lent: a returned one with a value of its own beside them, or one that moves nothing out of its names. It lends nothing (AGORA-1577)
 : i CORE_VF_AGGPCOPY 2048  // …and the parameters it names whole: beside a value that only may be the literal's own, they are not taken over (AGORA-1577)
 : i CORE_VF_AGGDYN 8192  // a variable's flag: a returned literal over a parameter named whole and other lends: where this function takes the parameter over, codegen copied the others (AGORA-1577)
+: i CORE_VF_ARMLENT 64  // …of a join's temporary: a block arm, `? c { p } q`, lends the binding it ends in, and what takes the join's value is given a copy there
 : i CORE_VF_UNLINKED 4096  // a variable's flag: a `:` binding of a call's result that codegen linked to no owner - the callee not compiled yet (defined below, a generic instance), so no argument it hands back is known at the call: no store replacing an owner hands it the old value (mem_udrop_hand_over has no such borrower; AGORA-1005)
 : i CORE_VF_CPCOPY 512  // a variable's flag: the value a `=` gave a by-pointer capture, which codegen copied in on the runs the call lent (gen_assign's capture copy-in, agora #872): the capture owns it (agora #884); on a `:` raw string binding, codegen gave it a copy of its own (AGORA-953)
 : ~ i g_core_asn_op 0  // the operand the last core_assign stored (core_cpcopy_mark)
@@ -28133,8 +28134,9 @@ unsafe @ eng_byte s w i k → i {
                                 ? & & & == ( fv_kind jv ) VK_PARAM >= ( fv_pidx jv ) 0 == ( st_own st jv ) OW_P == ( fp_mode ( fv_pidx jv ) ) PM_INOUT {
                                     = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx jv ) 0 EF_REPLACE ) )
                                     // (…and its value is gone with the consumer,
-                                    // as one handed over by name is)
-                                    ? ( __eng_inout_empties jv ) { ( st_gone_add st ( pl_make jv 0 ) ) } {}
+                                    // as one handed over by name is - not where
+                                    // a block arm lends it)
+                                    ? && ( __eng_inout_empties jv ) ! ( __fv_lit_flag ov CORE_VF_ARMLENT ) { ( st_gone_add st ( pl_make jv 0 ) ) } {}
                                 } {
                                     ? & & == ( fv_kind jv ) VK_LOCAL == ( st_own st jv ) OW_O >= ( fv_depth jv ) ( fv_depth ov ) {
                                         : i jm ( eng_give st jv line )
@@ -37647,6 +37649,11 @@ unsafe @ eng_print_types → v {
 }
 
 // The join is closed: its value is its temporary.
+// The arm of the join `j` that begins with `tt`: a block that ends in a name?
+@ core_arm_lent i syms i j i tt → v {
+    ? && && == tt TT_LBRACE == 1 g_core_live ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { ( core_var_or_flag j CORE_VF_ARMLENT ) } {}
+}
+
 @ core_join_end i j → v {
     ( core_w CO_END )
     ( core_push ( core_op_var j ) )
@@ -59772,6 +59779,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at tv ) c_unc } {}
     = g_am_cond - g_am_cond 1
+    ( core_arm_lent syms __cj t_tt0 )
     ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
     = g_vb_arm_pub 0
     // (…what a bare `?` / `??` arm published of what its own arms lent:
@@ -60122,6 +60130,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at ev ) c_unc } {}
     = g_am_cond - g_am_cond 1
+    ( core_arm_lent syms __cj e_tt0 )
     ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
     = g_vb_arm_pub 0
     : s e_vbin ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
@@ -63010,6 +63019,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 // the caller is told by the call whose it is. One the program
                 // writes, `@ !T E { F e }`, copies.)
                 ? & try ( seq pattern_name `F` ) { ( core_var_flag __cmv CORE_VF_HANDON ) } {}
+                ( core_arm_lent syms __cmj arm_tt0 )
                 ( core_arm_end __cmj __cmt F )
             } {}
             = g_vb_arm_pub 0
