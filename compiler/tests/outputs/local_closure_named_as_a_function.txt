@@ -1,0 +1,17 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+2
+4
+26
+a text that is long enough
+5
+2
+106
+207
+a text that is long enough
+308
+409
+510
+11
