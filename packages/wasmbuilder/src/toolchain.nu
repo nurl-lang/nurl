@@ -484,10 +484,26 @@ $ `stdlib/ext/http_cli.nu`
     }
 }
 
+// The flags of a compile whose module the link optimises again with the rest
+// of the program. A loop is unrolled by a part of its count once, there: done
+// here as well, the link meets the two copies of a body, takes the shared
+// work of their addresses apart and gives a loop of three turns four
+// counters to set up (hash_join, 7 % more instructions). A loop of a known
+// few turns is still laid out here, for what that lets the calls around it
+// be seen as.
+@ wb_push_lto_flags ( Vec s ) args → v {
+    ( vec_push [s] args `-flto` )
+    ( vec_push [s] args `-mllvm` )
+    ( vec_push [s] args `-unroll-runtime=false` )
+    ( vec_push [s] args `-mllvm` )
+    ( vec_push [s] args `-unroll-allow-partial=false` )
+}
+
 // `feat` names a feature-flavoured build of the same source (`` = the
-// plain one, `threads` = -matomics -mbulk-memory). It is part of the
-// cache key, because an object built without the atomics feature cannot
-// be linked into a module that has it.
+// plain one, `threads` = -matomics -mbulk-memory, `lto` = bitcode for a
+// link that optimises the whole module). It is part of the cache key,
+// because an object built without the atomics feature cannot be linked
+// into a module that has it.
 @ wb_ensure_wasm_obj_feat WbCompiler cc s src_c s feat → !String String {
     : String sdir ( wb_stdlib_dir )
     : String csrc ( path_join ( string_data sdir ) src_c )
@@ -532,6 +548,7 @@ $ `stdlib/ext/http_cli.nu`
     ? . cc is_zig { ( vec_push [s] args `cc` ) } {}
     ( vec_push [s] args `--target=wasm32-wasi` )
     ( vec_push [s] args `-O2` )
+    ? ( string_contains ( string_from feat ) `lto` ) { ( wb_push_lto_flags args ) } {}
     // Feature tags are `-`-joined, so a build can be both: `net-threads`.
     ? ( string_contains ( string_from feat ) `threads` ) {
         ( vec_push [s] args `-matomics` )
