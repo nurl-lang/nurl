@@ -67,6 +67,10 @@ class Cost(unittest.TestCase):
     def test_recorded(self):
         self.check("recorded", 3800, 0.01)
 
+    def test_logs(self):
+        self.check("log", 2800, 0.05)
+        self.check("log-off", 900, 0)
+
     def test_measuring(self):
         for mode, instructions in (("count", 50), ("count-bound", 60), ("count-with", 1100),
                                    ("time", 150), ("time-bound", 150), ("time-with", 1200)):

@@ -66,6 +66,8 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/deque.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
@@ -83,14 +85,14 @@ $ `stdlib/core/rcbox.nu`
 
 // ── Server: bounded, thread-safe per-name Json queues ────────────────
 //
-// A DQueue lives in an rcbox referenced from the store's entry Vec, so
+// A DQueue lives in an rcbox referenced from the store's Dict, so
 // its scalar `closed` flag is shared by every accessor (a by-value copy
 // would not propagate the mutation), and it goes with the store's last
 // owner. `cap` 0 = unbounded.
 
 : DQueue {
     Mutex m
-    ( Vec Json ) items
+    ( Deque Json ) items
     i cap
     i closed
 }
@@ -101,14 +103,9 @@ $ `stdlib/core/rcbox.nu`
 
 @ DQ_drop sink DQ h → v {}
 
-: DStoreEntry {
-    String name
-    DQ q
-}
-
 : DStoreImpl {
     Mutex m
-    ( Vec DStoreEntry ) entries
+    ( Dict DQ ) queues  // by name
     i default_cap
 }
 
@@ -131,46 +128,24 @@ $ `stdlib/core/rcbox.nu`
 @ __ds DStore h → *DStoreImpl { ^ ( shared_ptr [DStoreImpl] . h ctl ) }
 
 @ dstore_new i default_cap → DStore {
-    ^ @ DStore { ( shared_new [DStoreImpl] @ DStoreImpl { ( mutex_new ) ( vec_new [DStoreEntry] ) default_cap } ) }
+    ^ @ DStore { ( shared_new [DStoreImpl] @ DStoreImpl { ( mutex_new ) ( dict_new [DQ] ) default_cap } ) }
 }
 
 @ __dq_new i cap → DQ {
-    ^ @ DQ { ( shared_new [DQueue] @ DQueue { ( mutex_new ) ( vec_new [Json] ) cap 0 } ) }
+    ^ @ DQ { ( shared_new [DQueue] @ DQueue { ( mutex_new ) ( deque_new [Json] ) cap 0 } ) }
 }
 
-// Find an entry index by name. Caller must hold the store mutex.
-@ __dstore_find DStore s s name → i {
-    : i n ( vec_len [DStoreEntry] . ( __ds s ) entries )
-    : ~ i found - 0 1
-    : ~ b done F
-    : ~ i k 0
-    ~ & ! done < k n {
-        : ?DStoreEntry ek ( vec_get [DStoreEntry] . ( __ds s ) entries k )
-        ?? ek {
-            T e → {
-                ? != 0 ( nurl_str_eq ( string_data . e name ) name ) {
-                    = found k
-                    = done T
-                } {}
-            }
-            F → {}
-        }
-        = k + k 1
-    }
-    ^ found
-}
-
-// Return the (heap) DQueue for `name`, creating it at the store's default
-// capacity if absent. Caller must hold the store mutex.
+// The queue named `name`, made with the store's capacity when there is none.
+// Caller must hold the store mutex.
 @ __dstore_get_or_create DStore s s name → *DQueue {
-    : i idx ( __dstore_find s name )
-    ? >= idx 0 {
-        : ?DStoreEntry ek ( vec_get [DStoreEntry] . ( __ds s ) entries idx )
-        ?? ek { T e → { ^ ( shared_ptr [DQueue] . . e q ctl ) } F → {} }
-    } {}
-    : DQ h ( __dq_new . ( __ds s ) default_cap )
+    : *DStoreImpl d ( __ds s )
+    ?? ( dict_get [DQ] . d queues name ) {
+        T q → { ^ ( shared_ptr [DQueue] . q ctl ) }
+        F → {}
+    }
+    : DQ h ( __dq_new . d default_cap )
     : *DQueue q ( shared_ptr [DQueue] . h ctl )
-    ( vec_push [DStoreEntry] . ( __ds s ) entries @ DStoreEntry { ( string_from name ) h } )
+    : b _new ( dict_set [DQ] . d queues name h )
     ^ q
 }
 
@@ -178,10 +153,7 @@ $ `stdlib/core/rcbox.nu`
 // created lazily at default_cap on first use).
 @ dstore_declare DStore s s name i cap → v {
     ( mutex_lock . ( __ds s ) m )
-    ? < ( __dstore_find s name ) 0 {
-        : DStoreEntry e @ DStoreEntry { ( string_from name ) ( __dq_new cap ) }
-        ( vec_push [DStoreEntry] . ( __ds s ) entries e )
-    } {}
+    ? ( dict_has [DQ] . ( __ds s ) queues name ) {} { : b _new ( dict_set [DQ] . ( __ds s ) queues name ( __dq_new cap ) ) }
     ( mutex_unlock . ( __ds s ) m )
 }
 
@@ -211,13 +183,13 @@ $ `stdlib/core/rcbox.nu`
     : Json res ? != 0 . q closed {
         ( __status_env `closed` )
     } {
-        ? & > . q cap 0 >= ( vec_len [Json] . q items ) . q cap {
+        ? & > . q cap 0 >= ( deque_len [Json] . q items ) . q cap {
             ( __status_env `full` )
         } {
             // Materialize the value in this address space (deep copy out
             // of the borrowed args), then enqueue.
             : Json owned ?? vj { T v → ( json_clone v ) F → ( json_null ) }
-            ( vec_push [Json] . q items owned )
+            ( deque_push_back [Json] . q items owned )
             ( __status_env `ok` )
         }
     }
@@ -234,9 +206,9 @@ $ `stdlib/core/rcbox.nu`
     ( mutex_unlock . ( __ds store ) m )
 
     ( mutex_lock . q m )
-    : Json res ? > ( vec_len [Json] . q items ) 0 {
+    : Json res ? > ( deque_len [Json] . q items ) 0 {
         : Json env ( __status_env `ok` )
-        : ?Json popped ( vec_remove [Json] . q items 0 )  // owned
+        : ?Json popped ( deque_pop_front [Json] . q items )  // owned
         ?? popped {
             T pv → { ( json_obj_set env `v` pv ) }  // move into env
             F → {}
@@ -272,7 +244,7 @@ $ `stdlib/core/rcbox.nu`
     ( mutex_unlock . ( __ds store ) m )
 
     ( mutex_lock . q m )
-    : i n ( vec_len [Json] . q items )
+    : i n ( deque_len [Json] . q items )
     ( mutex_unlock . q m )
     : Json r ( json_obj_new )
     ( json_obj_set r `len` ( json_int n ) )

@@ -1,8 +1,9 @@
 # otel — OpenTelemetry for NURL
 
-One line, and a program's traces and metrics go to any OpenTelemetry backend.
+One line, and a program's traces, metrics and logs go to any OpenTelemetry
+backend.
 
-**Status:** traces and metrics over OTLP/HTTP protobuf; metrics for Prometheus. **Requires:** NURL 0.106.0 or later.
+**Status:** traces, metrics and logs over OTLP/HTTP protobuf; metrics for Prometheus. **Requires:** NURL 0.106.0 or later.
 
 ```toml
 [dependencies]
@@ -24,8 +25,8 @@ $ `deps/otel/src/otel.nu`
 }
 ```
 
-`otel_start` turns telemetry on for the whole program: the spans and the numbers
-of your code, and those of the libraries it uses. They go in batches to
+`otel_start` turns telemetry on for the whole program: the spans, the numbers and
+the log lines of your code, and those of the libraries it uses. They go in batches to
 `http://localhost:4318`, or where the `OTEL_*` variables say. What is left is
 sent when `_otel` goes, or when the program ends another way: `exit`, SIGTERM,
 or a panic nobody caught.
@@ -33,7 +34,7 @@ or a panic nobody caught.
 ## Two halves
 
 **The API is in the standard library** (`stdlib/std/trace.nu`,
-`stdlib/std/metric.nu`), so a library writes spans and measures without knowing
+`stdlib/std/metric.nu`, `stdlib/std/log.nu`), so a library writes spans and measures without knowing
 this package. Where a program does not start it, a span or a measurement is one
 test and nothing else.
 
@@ -111,6 +112,26 @@ $ `stdlib/ext/prometheus.nu`
 ( router_get r `/metrics` \ HttpRequest req Params p → HttpResponse { ^ ( prometheus_handler req ) } )
 ```
 
+## Logs
+
+What `stdlib/std/log.nu` writes goes to the backend too, with the trace and the
+span it was said in, so a backend shows a request's lines beside its spans. On
+standard error every line stays as it is, and `log_set_level` holds for both.
+
+A record with more in it than a line has:
+
+```nurl params="i free"
+$ `stdlib/std/log_record.nu`
+
+: ~ LogRecord r ( log_record LOG_WARN `the disk fills up` )
+( otel_attr_int . r attrs `disk.free` free )
+= . r event ( string_from `disk.low` )
+( log_emit r )
+```
+
+What your program logs is sent as it is: a secret in a line is a secret in the
+backend. `OTEL_LOGS_EXPORTER=none` keeps the lines at home.
+
 ## HTTP
 
 Requests need nothing of you. Every request a NURL server answers has a span,
@@ -158,15 +179,15 @@ The standard variables, read by `otel_start`:
 |---|---|
 | `OTEL_SDK_DISABLED` | `false` |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | the name given to `otel_start` |
-| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp`; or `none` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `…_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT` | `http://localhost:4318` |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `otlp`; or `none` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `…_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_LOGS_ENDPOINT` | `http://localhost:4318` |
 | `OTEL_EXPORTER_OTLP_HEADERS`, `…_TIMEOUT`, `…_COMPRESSION` | none, `10000` ms, `none` (or `gzip`) |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` |
-| `OTEL_BSP_*` | a queue of 2048 spans, batches of 512, every 5 s |
+| `OTEL_BSP_*`, `OTEL_BLRP_*` | a queue of 2048 spans and one of 2048 log records, batches of 512, every 5 s and every 1 s |
 | `OTEL_METRIC_EXPORT_INTERVAL`, `…_TIMEOUT`, `…_MAX_BATCH_SIZE` | every 60 s, `30000` ms, all points in one request |
 | `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `cumulative`; or `delta`, `lowmemory` |
 | `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | `explicit_bucket_histogram`; or `base2_exponential_bucket_histogram` |
-| `OTEL_SPAN_*_LIMIT`, `OTEL_EVENT_*`, `OTEL_LINK_*`, `OTEL_ATTRIBUTE_*` | 128 of each, no limit on length |
+| `OTEL_SPAN_*_LIMIT`, `OTEL_EVENT_*`, `OTEL_LINK_*`, `OTEL_LOGRECORD_*`, `OTEL_ATTRIBUTE_*` | 128 of each, no limit on length |
 
 A value that cannot be read is reported on standard error and left at its
 default. The same in code:
@@ -187,9 +208,9 @@ asks a function of yours about every span, on the thread that begins it.
 
 ## What it costs, and what it never does
 
-Recording never waits for a backend. A span goes into a queue of bounded
-length and size, and one thread sends what is there. When the queue is full,
-the span is dropped and counted (`otel_dropped`). A backend that is down,
+Recording never waits for a backend. A span or a log record goes into a queue of
+bounded length and size, and one thread sends what is there. When the queue is
+full, it is dropped and counted (`otel_dropped`). A backend that is down,
 hangs, answers slowly or answers nonsense costs that thread a batch, never the
 program: retries follow the OTLP rules, with every wait inside the batch's
 time. Numbers are kept in place, series by series, and sent from there: how
@@ -224,6 +245,10 @@ python3 tests/test_metrics.py
 ```
 
 ```bash
+python3 tests/test_logs.py
+```
+
+```bash
 python3 tests/test_cost.py
 ```
 
@@ -234,5 +259,5 @@ trace through a NURL service between services that use the official SDK for
 Python, thousands of requests at once. `test_metrics.py` runs random programs of
 measurements here and in that SDK and compares every data point, and reads what
 Prometheus gets with Prometheus' own client. The last one counts the
-instructions and the allocations of a span and of a measurement. `NURL` names the compiler to
+instructions and the allocations of a span, a measurement and a log record. `NURL` names the compiler to
 test with; without it that is the checkout's, or the one installed.

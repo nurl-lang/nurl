@@ -45,7 +45,8 @@ unsafe simd @ sum_tripled * u p i n → i {
     ^ acc
 }
 
-// Recursion through a marked function re-enters via the dispatcher.
+// A marked function calls another one, or itself, in the clone of its own
+// level: the dispatcher has answered already (simd_dispatch_ir.sh looks).
 // Correctness is the claim here: it must still terminate and total up.
 simd @ tri i n → i {
     ? <= n 0 { ^ 0 } {}
