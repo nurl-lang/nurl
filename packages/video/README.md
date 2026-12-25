@@ -6,7 +6,7 @@ writes them as JPEG files.
 
 ```
 video frames walk.avi --fps 10        # -> walk_frames/000000.jpg ...
-video frames trip.mp4 --out frames/   # H.264 inside: through ffmpeg, see below
+video frames trip.mp4 --out frames/   # a phone's clip, H.264 inside
 video probe  walk.avi                 # what is in the file
 video join   seen/ --out seen.mp4 --fps 10   # images as a video
 video walk.avi                        # shorthand for `frames`, fps 10
@@ -18,7 +18,12 @@ video walk.avi                        # shorthand for `frames`, fps 10
 | --- | --- | --- |
 | AVI, MP4, MOV, Matroska, WebM | yes | |
 | Motion JPEG | yes | |
+| H.264: Constrained Baseline, Main and High, progressive, 8 bits, 4:2:0 or grey | yes | |
 | any other container or codec | | `vid_extract`, `vid_extract_count` and the CLI, when `ffmpeg` is on PATH |
+
+The H.264 decoder gives the samples the standard says, bit for bit, at any
+number of threads. Interlaced video, more than 8 bits a sample, 4:2:2 and
+4:4:4, slice groups and data partitioning are refused by name.
 
 What it reads itself needs nothing installed. For anything else the calls
 that write files run `ffmpeg` and say so; without it the error says what the
@@ -89,6 +94,9 @@ it copies no sample, and the buffer returns to a pool with the last holder.
 
 The type holds 8 to 16 bits a sample and any chroma subsampling.
 
+The last argument of `vid_reader` is how many threads may decode; `vid_open`
+allows one a processor. The frames are the same whatever it is.
+
 ### Codecs
 
 Each codec is a module of its own. `vid_open` knows all the package has; a
@@ -105,6 +113,14 @@ $ `deps/video/src/mjpeg.nu`
     ^ ( vid_reader src c 1 )
 }
 ```
+
+| | |
+| --- | --- |
+| `vid_mjpeg_codec` | `src/mjpeg.nu` |
+| `vid_h264_codec` | `src/h264.nu` |
+
+Patents on H.264 may be in force in some countries. A program that lists its
+codecs without `vid_h264_codec` contains nothing of the decoder.
 
 A new codec implements `VidDecoder` and `VidCodec` (`src/decode.nu`), a new
 container `VidDemuxer` (`src/demux.nu`); neither knows the other.
@@ -208,7 +224,12 @@ UndefinedBehaviorSanitizer and LeakSanitizer.
 ./tests/video_test.sh
 ```
 
-Fixtures are made on the spot (`tests/make_avi.py`, and ffmpeg where it is
+The 206 conformance streams the ITU publishes for H.264.1 are checked with
+`H264_CONFORMANCE=<dir>` (`tests/h264_official.py`): the 105 of them that are
+in scope decode to the published samples, the others are refused. Streams that
+x264 codes with random settings are held against ffmpeg's decode.
+
+Other fixtures are made on the spot (`tests/make_avi.py`, and ffmpeg where it is
 installed). Packets are compared with ffprobe's, byte for byte, and every way
 to pick frames with a full decode. `tests/make_mp4.py` and `tests/make_mkv.py`
 put files together at random and hold the packets against the list each was

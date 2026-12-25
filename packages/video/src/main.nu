@@ -42,8 +42,8 @@ $ `join.nu`
     ( nurl_print `  --quiet, -q  no progress line\n` )
     ( nurl_print `  --version    print the version\n` )
     ( nurl_print `  --help, -h   this\n\n` )
-    ( nurl_print `Motion JPEG in AVI, MP4, MOV and Matroska needs nothing installed; any\n` )
-    ( nurl_print `other video is handed to ffmpeg when it is on PATH.\n` )
+    ( nurl_print `Motion JPEG and H.264 in AVI, MP4, MOV and Matroska need nothing\n` )
+    ( nurl_print `installed; any other video is handed to ffmpeg when it is on PATH.\n` )
     ^ 2
 }
 
