@@ -11,7 +11,7 @@ $ `stdlib/std/fs.nu`
 
 & `c` @ setrlimit i32 res s lim → i32
 
-%Named [T] { @ nm T self → i }
+% Named [T] { @ nm T self → i }
 
 : Holder { File f }
 

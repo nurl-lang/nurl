@@ -8,4 +8,6 @@ the server sent at t: ok
 the client sent from its new address: ok
 a datagram that does not decrypt moves nothing: ok
 an authenticated packet in the same millisecond moves the connection: ok
+the Initial opened, and is answered: ok
+an Initial from another address does not move the connection: ok
 quic_migrate_same_ms: all checks passed

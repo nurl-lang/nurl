@@ -595,7 +595,7 @@ Usage: nurlpkg login   (paste the token from the registry; kept in ~/.nurl/crede
             F _ → { ( string_push_str absout ( string_data binout ) ) }
         }
     }
-    : String nurl ( __env_or `NURL` `nurl` )
+    : String nurl ( __build_driver )
     : ~ String orig ( string_new )
     ?? ( env_cwd ) { T c → { = orig c } F _ → {} }
     : ~ i rc 1
@@ -3245,7 +3245,7 @@ unsafe @ __check_pathdep_drift Manifest m s reg → i {
 }
 
 @ __tool_build_and_install s name s pkgdir s binsrc → i {
-    : String nurl ( __env_or `NURL` `nurl` )
+    : String nurl ( __build_driver )
     : String bindir ( __tool_bindir )
     ? == ( string_len bindir ) 0 {
         ( nurl_eprintln `nurlpkg: cannot determine your home directory (HOME / USERPROFILE unset); set NURL_HOME to choose where tools are installed` )
@@ -3714,17 +3714,22 @@ unsafe @ __check_pathdep_drift Manifest m s reg → i {
     ^ out
 }
 
+// $NURL_CC, or $NURL, or the installed `nurl`: what `build` and `install` run in
+// the package's directory.
+@ __build_driver → String {
+    : String own ( __env_or `NURL_CC` `` )
+    ^ ? > ( string_len own ) 0 own ( __env_or `NURL` `nurl` )
+}
+
 @ __test_driver → String {
-    ?? ( env_get `NURL_CC` ) {
-        T v → { ? > ( string_len v ) 0 { ^ v } {} }
-        F _ → {}
-    }
+    : String own ( __env_or `NURL_CC` `` )
+    ? > ( string_len own ) 0 { ^ own } {}
     // A toolchain checkout builds with its OWN freshly built compiler, not
     // whatever `nurl` happens to be installed — keep that when the wrapper
     // is right here in the working directory.
     : s local ? ( __is_windows ) `nurl.bat` `./nurl.sh`
     ? ( file_exists local ) { ^ ( string_from local ) } {}
-    ^ ( __env_or `NURL` `nurl` )
+    ^ ( __build_driver )
 }
 
 @ __test_report String name s status s detail → v {

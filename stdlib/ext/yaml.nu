@@ -75,7 +75,18 @@ $ `stdlib/std/utf8.nu`
 // Recursive-descent state over the normalized lines. `err` is set
 // (non-zero YamlErr code) when a nested scalar fails (e.g. a malformed
 // flow collection) so the whole parse fails rather than degrading.
-: YamlParser { ( Vec YamlLine ) lines i count i cur i err }
+: YamlParser {
+    ( Vec YamlLine ) lines
+    i count
+    i cur
+    i err
+    i depth  // of the collections open here
+    // A line in which a dash was read already: its number (-1: none), and
+    // where what follows the dash stands, in its text and in columns.
+    i cut
+    i cut_at
+    i cut_indent
+}
 
 // ── Small char / byte helpers ─────────────────────────────────────────
 
@@ -280,6 +291,12 @@ $ `stdlib/std/utf8.nu`
     ^ err
 }
 
+// How deep collections may nest, block and flow together, as in ext/json.nu. The
+// parser goes down once a level, and so does every walk of the value it
+// makes: without a limit a document of dashes or brackets, 100 KB of it,
+// overflows the stack. Deeper is YamlSyntax.
+: i YAML_MAX_DEPTH 256
+
 // ── Quoted-scalar scanners (shared by block + flow) ───────────────────
 
 : __YStr { String str i pos b ok }
@@ -421,7 +438,7 @@ $ `stdlib/std/utf8.nu`
         ^ @ Json { JStr . r str }
     } {}
     ? | == c0 91 == c0 123 {
-        : !Json YamlErr fr ( __yaml_parse_flow text )
+        : !Json YamlErr fr ( __yaml_parse_flow text . p depth )
         ^ ?? fr {
             T j → j
             F _ → { = . p err 1 ^ @ Json { JNull } }
@@ -440,7 +457,15 @@ $ `stdlib/std/utf8.nu`
 
 // ── Flow collections ([..] / {..]}) ───────────────────────────────────
 
-: __YFlow { Json val i pos b ok }
+// Where the flow parser is in its text. `bad`: it is no flow collection, and
+// what is read from there on goes no further.
+: __YFlow {
+    s text
+    i n
+    i pos
+    i depth  // of the collections open here, block ones too
+    b bad
+}
 
 @ __yaml_flow_plain_end s text i n i pos b stop_colon → i {
     : ~ i k pos
@@ -459,21 +484,24 @@ $ `stdlib/std/utf8.nu`
     ^ k
 }
 
-@ __yaml_flow_scalar s text i n i pos b stop_colon → __YFlow {
-    : i c ( nurl_str_at text n pos )
-    ? == c 34 {
-        : __YStr r ( __yaml_scan_dquote text n pos )
-        ^ @ __YFlow { @ Json { JStr . r str } . r pos . r ok }
+@ __yf_fail inout __YFlow f → Json {
+    = . f bad T
+    ^ @ Json { JNull }
+}
+
+// The scalar at `pos`; a mapping's key (`stop_colon`) ends at its colon.
+@ __yaml_flow_scalar inout __YFlow f b stop_colon → Json {
+    : i c ( nurl_str_at . f text . f n . f pos )
+    ? | == c 34 == c 39 {
+        : __YStr r ? == c 34 ( __yaml_scan_dquote . f text . f n . f pos ) ( __yaml_scan_squote . f text . f n . f pos )
+        ? ! . r ok { ^ ( __yf_fail f ) } {}
+        = . f pos . r pos
+        ^ @ Json { JStr . r str }
     } {}
-    ? == c 39 {
-        : __YStr r ( __yaml_scan_squote text n pos )
-        ^ @ __YFlow { @ Json { JStr . r str } . r pos . r ok }
-    } {}
-    : i e ( __yaml_flow_plain_end text n pos stop_colon )
-    : String raw ( __yaml_substr text pos - e pos )
-    : String tr ( __yaml_rtrim raw )
-    : Json j ( __yaml_resolve_plain ( string_data tr ) )
-    ^ @ __YFlow { j e T }
+    : i e ( __yaml_flow_plain_end . f text . f n . f pos stop_colon )
+    : String tr ( __yaml_rtrim ( __yaml_substr . f text . f pos - e . f pos ) )
+    = . f pos e
+    ^ ( __yaml_resolve_plain ( string_data tr ) )
 }
 
 @ __yaml_json_as_key Json j → String {
@@ -486,130 +514,142 @@ $ `stdlib/std/utf8.nu`
     }
 }
 
-// Hard cap on flow-collection nesting depth. `[[[…` / `{a:{a:…` drive native
-// recursion (__yaml_flow_value ↔ __yaml_flow_seq/__yaml_flow_map), so an
-// unbounded document would overflow the C stack — a crafted-input DoS (YAML
-// is commonly fed untrusted config). Exceeding the cap fails the parse
-// (reported as YamlSyntax) instead.
-: i YAML_MAX_DEPTH 256
-
-@ __yaml_flow_value s text i n i pos i depth → __YFlow {
-    ? >= depth YAML_MAX_DEPTH { ^ @ __YFlow { @ Json { JNull } pos F } } {}
-    : i p ( __yaml_skip_sp text pos n )
-    ? >= p n { ^ @ __YFlow { @ Json { JNull } p F } } {}
-    : i c ( nurl_str_at text n p )
-    ? == c 91 { ^ ( __yaml_flow_seq text n p depth ) } {}
-    ? == c 123 { ^ ( __yaml_flow_map text n p depth ) } {}
-    ^ ( __yaml_flow_scalar text n p F )
+// The byte at the next place that is not blank, 0 at the end of the text.
+@ __yf_token inout __YFlow f → i {
+    = . f pos ( __yaml_skip_sp . f text . f pos . f n )
+    ^ ( nurl_str_at . f text . f n . f pos )
 }
 
-// A parsed value goes into its list or map as it is: a field given to a
-// `sink` leaves its struct, where a store of `. ev val` would copy it, once
-// for every value around it.
-@ __yaml_push Json arr sink Json val → v { ( json_arr_push arr val ) }
+@ __yaml_flow_value inout __YFlow f → Json {
+    : i c ( __yf_token f )
+    ? == c 91 { ^ ( __yaml_flow_seq f ) } {}
+    ? == c 123 { ^ ( __yaml_flow_map f ) } {}
+    ? >= . f pos . f n { ^ ( __yf_fail f ) } {}
+    ^ ( __yaml_flow_scalar f F )
+}
 
-@ __yaml_flow_seq s text i n i pos i depth → __YFlow {
+// Past the bracket that opens a collection; F when it is one level too deep.
+@ __yf_open inout __YFlow f → b {
+    ? >= . f depth YAML_MAX_DEPTH { = . f bad T ^ F } {}
+    = . f depth + . f depth 1
+    = . f pos + . f pos 1
+    ^ T
+}
+
+// Does the collection end here, with the bracket `close`? Then past it.
+@ __yf_closes inout __YFlow f i close → b {
+    ? != ( __yf_token f ) close { ^ F } {}
+    = . f depth - . f depth 1
+    = . f pos + . f pos 1
+    ^ T
+}
+
+// After a member: T past a comma, F where the collection ends, and where
+// neither of the two stands.
+@ __yf_goes_on inout __YFlow f i close → b {
+    ? || . f bad ( __yf_closes f close ) { ^ F } {}
+    ? != ( __yf_token f ) 44 { = . f bad T ^ F } {}
+    = . f pos + . f pos 1
+    ^ T
+}
+
+// (A comma after the last member adds nothing.)
+@ __yaml_flow_seq inout __YFlow f → Json {
+    ? ! ( __yf_open f ) { ^ @ Json { JNull } } {}
     : Json arr ( json_arr_new )
-    : ~ i p + pos 1
-    : ~ b done F
-    : ~ b ok T
-    = p ( __yaml_skip_sp text p n )
-    ? & < p n == ( nurl_str_at text n p ) 93 { ^ @ __YFlow { arr + p 1 T } } {}
-    ~ & ! done ok {
-        : __YFlow ev ( __yaml_flow_value text n p + depth 1 )
-        ? ! . ev ok { = ok F = done T } {
-            ( __yaml_push arr . ev val )
-            = p ( __yaml_skip_sp text . ev pos n )
-            ? >= p n { = ok F = done T } {
-                : i c ( nurl_str_at text n p )
-                ? == c 44 {
-                    // (a comma after the last one adds nothing)
-                    = p ( __yaml_skip_sp text + p 1 n )
-                    ? == ( nurl_str_at text n p ) 93 { ^ @ __YFlow { arr + p 1 T } } {}
-                } {
-                    ? == c 93 { = p + p 1 = done T } {
-                        = ok F = done T
-                    }
-                }
-            }
-        }
+    ~ ! ( __yf_closes f 93 ) {
+        ( json_arr_push arr ( __yaml_flow_value f ) )
+        ? ! ( __yf_goes_on f 93 ) { break } {}
     }
-    ^ @ __YFlow { arr p ok }
+    ^ arr
 }
 
-@ __yaml_flow_map s text i n i pos i depth → __YFlow {
+// The key of the next pair, past its colon.
+@ __yf_key inout __YFlow f → String {
+    : i _c ( __yf_token f )
+    : String key ( __yaml_json_as_key ( __yaml_flow_scalar f T ) )
+    ? != ( __yf_token f ) 58 { = . f bad T } { = . f pos + . f pos 1 }
+    ^ key
+}
+
+@ __yaml_flow_map inout __YFlow f → Json {
+    ? ! ( __yf_open f ) { ^ @ Json { JNull } } {}
     : Json obj ( json_obj_new )
-    : ~ i p + pos 1
-    : ~ b done F
-    : ~ b ok T
-    = p ( __yaml_skip_sp text p n )
-    ? & < p n == ( nurl_str_at text n p ) 125 { ^ @ __YFlow { obj + p 1 T } } {}
-    ~ & ! done ok {
-        = p ( __yaml_skip_sp text p n )
-        : __YFlow kv ( __yaml_flow_scalar text n p T )
-        ? ! . kv ok { = ok F = done T } {
-            : String keystr ( __yaml_json_as_key . kv val )
-            = p ( __yaml_skip_sp text . kv pos n )
-            : b nocolon | >= p n != ( nurl_str_at text n p ) 58
-            ? nocolon { = ok F = done T } {
-                = p ( __yaml_skip_sp text + p 1 n )
-                : __YFlow vv ( __yaml_flow_value text n p + depth 1 )
-                ? ! . vv ok { = ok F = done T } {
-                    ? ! ( __yaml_put obj keystr . vv val ) { ^ @ __YFlow { obj p F } } {}
-                    = p ( __yaml_skip_sp text . vv pos n )
-                    ? >= p n { = ok F = done T } {
-                        : i c ( nurl_str_at text n p )
-                        ? == c 44 {
-                            = p ( __yaml_skip_sp text + p 1 n )
-                            ? == ( nurl_str_at text n p ) 125 { ^ @ __YFlow { obj + p 1 T } } {}
-                        } {
-                            ? == c 125 { = p + p 1 = done T } {
-                                = ok F = done T
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    ~ ! ( __yf_closes f 125 ) {
+        : String key ( __yf_key f )
+        ? . f bad { break } {}
+        ? ! ( __yaml_put obj key ( __yaml_flow_value f ) ) { = . f bad T } {}
+        ? ! ( __yf_goes_on f 125 ) { break } {}
     }
-    ^ @ __YFlow { obj p ok }
+    ^ obj
 }
 
 // Parse a flow collection that spans the whole `text` (leading char is
-// '[' or '{'); anything after the close is an error.
-@ __yaml_parse_flow s text → !Json YamlErr {
-    : i n ( nurl_str_len text )
-    : __YFlow r ( __yaml_flow_value text n 0 0 )
-    ? & . r ok >= ( __yaml_skip_sp text . r pos n ) n { ^ @ !Json YamlErr { T . r val } } {}
+// '[' or '{') and stands in `depth` collections; anything after the close is
+// an error.
+@ __yaml_parse_flow s text i depth → !Json YamlErr {
+    : ~ __YFlow f @ __YFlow { text ( nurl_str_len text ) 0 depth F }
+    : Json value ( __yaml_flow_value f )
+    ? && ! . f bad == ( __yf_token f ) 0 { ^ @ !Json YamlErr { T value } } {}
     ^ @ !Json YamlErr { F @ YamlErr { YamlSyntax } }
 }
 
 // ── Block parser (indentation-driven, over normalized lines) ──────────
 
+// The indent of line `idx`, -1 past the last. In `- - x` the second dash is
+// the first of a sequence indented by two, though it has no line of its own.
 @ __yp_indent_at inout YamlParser p i idx → i {
-    ? | < idx 0 >= idx . p count { ^ -1 } {}
-    : ?YamlLine lo ( vec_get [YamlLine] . p lines idx )
-    ^ ?? lo { T l → . l indent F → -1 }
+    ? == idx . p cut { ^ . p cut_indent } {}
+    ^ ?? ( vec_get [YamlLine] . p lines idx ) { T l → . l indent F → -1 }
 }
 
-@ __yp_text_at inout YamlParser p i idx → s {
-    ? | < idx 0 >= idx . p count { ^ `` } {}
-    : ?YamlLine lo ( vec_get [YamlLine] . p lines idx )
-    ^ ?? lo { T l → ( string_data . l text ) F → `` }
+// Where the item of the sequence at `ind` that the current line opens starts
+// in the line's text (its length, when nothing follows the dash), or -1 when
+// the line opens none.
+@ __yp_item_at inout YamlParser p i ind → i {
+    ? != ( __yp_indent_at p . p cur ) ind { ^ -1 } {}
+    ^ ?? ( vec_get [YamlLine] . p lines . p cur ) {
+        T l → {
+            : s text ( string_data . l text )
+            : i n ( string_len . l text )
+            : i at ? == . p cur . p cut . p cut_at 0
+            ? != ( nurl_str_at text n at ) 45 { ^ -1 } {}
+            : i c ( nurl_str_at text n + at 1 )
+            ? && < + at 1 n && != c 32 != c 9 { ^ -1 } {}
+            ( __yaml_skip_sp text + at 1 n )
+        }
+        F → -1
+    }
 }
 
-// Replace line `idx` with (newind, newtext); the old line is dropped.
-@ __yp_rewrite_line inout YamlParser p i idx i newind String newtext → v {
-    : b _s ( vec_set [YamlLine] . p lines idx @ YamlLine { newind newtext } )
+// What is left of the current line, as a text of its own.
+@ __yp_rest inout YamlParser p → String {
+    ^ ?? ( vec_get [YamlLine] . p lines . p cur ) {
+        T l → ? == . p cur . p cut ( __yaml_substr ( string_data . l text ) . p cut_at - ( string_len . l text ) . p cut_at ) ( string_clone . l text )
+        F → ( string_new )
+    }
 }
 
-@ __yaml_is_seq_item s text → b {
-    : i n ( nurl_str_len text )
-    ? == n 0 { ^ F } {}
-    ? != ( nurl_str_at text n 0 ) 45 { ^ F } {}
-    ? == n 1 { ^ T } {}
-    : i c ( nurl_str_at text n 1 )
-    ^ | == c 32 == c 9
+// Go past the dash of the sequence at `ind`, and answer the least indent its
+// item may have; -1 when there is no item left.
+@ __yp_next_item inout YamlParser p i ind → i {
+    : i at ( __yp_item_at p ind )
+    ? < at 0 { ^ -1 } {}
+    : i n ?? ( vec_get [YamlLine] . p lines . p cur ) { T l → ( string_len . l text ) F → 0 }
+    ? >= at n { = . p cur + . p cur 1 ^ + ind 1 } {}
+    = . p cut_indent + ind - at ? == . p cur . p cut . p cut_at 0
+    = . p cut . p cur
+    = . p cut_at at
+    ^ . p cut_indent
+}
+
+// One collection more is open: F, and the parse at its end, when that is too
+// deep.
+@ __yp_enter inout YamlParser p → b {
+    ? < . p depth YAML_MAX_DEPTH { = . p depth + . p depth 1 ^ T } {}
+    = . p err 1
+    = . p cur . p count
+    ^ F
 }
 
 // Index of the key/value `:` (followed by space or end), outside brackets
@@ -626,79 +666,73 @@ $ `stdlib/std/utf8.nu`
 }
 
 @ __yaml_parse_node inout YamlParser p i min_indent → Json {
-    : i idx . p cur
-    ? >= idx . p count { ^ @ Json { JNull } } {}
-    : i ind ( __yp_indent_at p idx )
-    ? < ind min_indent { ^ @ Json { JNull } } {}
-    : s text ( __yp_text_at p idx )
-    ? ( __yaml_is_seq_item text ) { ^ ( __yaml_parse_seq p ind ) } {}
-    ? >= ( __yaml_find_kv_colon text ) 0 { ^ ( __yaml_parse_map p ind ) } {}
+    : i ind ( __yp_indent_at p . p cur )
+    ? | < ind 0 < ind min_indent { ^ @ Json { JNull } } {}
+    ? >= ( __yp_item_at p ind ) 0 { ^ ( __yaml_parse_seq p ind ) } {}
+    ? ( __yp_is_pair p ) { ^ ( __yaml_parse_map p ind ) } {}
+    ^ ( __yp_scalar p )
+}
+
+@ __yp_is_pair inout YamlParser p → b {
+    : String text ( __yp_rest p )
+    ^ >= ( __yaml_find_kv_colon ( string_data text ) ) 0
+}
+
+// A scalar on a line of its own.
+@ __yp_scalar inout YamlParser p → Json {
+    : String text ( __yp_rest p )
     = . p cur + . p cur 1
-    ^ ( __yaml_scalar_to_json p text )
+    ^ ( __yaml_scalar_to_json p ( string_data text ) )
+}
+
+// The next pair of the mapping at `ind`: its key, F when there is none left.
+// A value on the same line goes to `value`; else T in `below` says that it is
+// what the lines below hold.
+: __YPair { ? String key Json value b below }
+
+@ __yp_next_pair inout YamlParser p i ind → __YPair {
+    ? | < ( __yp_indent_at p . p cur ) 0 != ( __yp_indent_at p . p cur ) ind { ^ @ __YPair { @ ?String { F ( string_new ) } @ Json { JNull } F } } {}
+    : String line ( __yp_rest p )
+    : s text ( string_data line )
+    : i col ( __yaml_find_kv_colon text )
+    ? < col 0 { ^ @ __YPair { @ ?String { F ( string_new ) } @ Json { JNull } F } } {}
+    : String keyraw ( __yaml_rtrim ( __yaml_substr text 0 col ) )
+    : String key ( __yaml_json_as_key ( __yaml_scalar_to_json p ( string_data keyraw ) ) )
+    : i n ( string_len line )
+    : i at ( __yaml_skip_sp text + col 1 n )
+    = . p cur + . p cur 1
+    ? >= at n { ^ @ __YPair { @ ?String { T key } @ Json { JNull } T } } {}
+    : String rest ( __yaml_substr text at - n at )
+    ^ @ __YPair { @ ?String { T key } ( __yaml_scalar_to_json p ( string_data rest ) ) F }
 }
 
 @ __yaml_parse_map inout YamlParser p i ind → Json {
+    ? ! ( __yp_enter p ) { ^ @ Json { JNull } } {}
     : Json obj ( json_obj_new )
-    : ~ b more T
-    ~ more {
-        : i idx . p cur
-        ? >= idx . p count { = more F } {
-            : i lind ( __yp_indent_at p idx )
-            ? != lind ind { = more F } {
-                : s text ( __yp_text_at p idx )
-                : i col ( __yaml_find_kv_colon text )
-                ? < col 0 { = more F } {
-                    : i tn ( nurl_str_len text )
-                    : String keyraw ( __yaml_rtrim ( __yaml_substr text 0 col ) )
-                    : Json keyj ( __yaml_scalar_to_json p ( string_data keyraw ) )
-                    : String key ( __yaml_json_as_key keyj )
-                    : i rstart ( __yaml_skip_sp text + col 1 tn )
-                    = . p cur + . p cur 1
-                    : ~ Json val @ Json { JNull }
-                    ? < rstart tn {
-                        : String rests ( __yaml_substr text rstart - tn rstart )
-                        = val ( __yaml_scalar_to_json p ( string_data rests ) )
-                    } {
-                        : i nind ( __yp_indent_at p . p cur )
-                        : s ntext ( __yp_text_at p . p cur )
-                        : b seqsame & == nind ind ( __yaml_is_seq_item ntext )
-                        ? seqsame { = val ( __yaml_parse_seq p ind ) } { = val ( __yaml_parse_node p + ind 1 ) }
-                    }
-                    ? ! ( __yaml_put obj key val ) { = . p err 1 } {}
-                }
+    ~ T {
+        : __YPair pair ( __yp_next_pair p ind )
+        ?? . pair key {
+            T key → {
+                // (a sequence may stand at its key's own indent)
+                : Json val ? . pair below ? >= ( __yp_item_at p ind ) 0 ( __yaml_parse_seq p ind ) ( __yaml_parse_node p + ind 1 ) . pair value
+                ? ! ( __yaml_put obj key val ) { = . p err 1 } {}
             }
+            F _ → { break }
         }
     }
+    = . p depth - . p depth 1
     ^ obj
 }
 
 @ __yaml_parse_seq inout YamlParser p i ind → Json {
+    ? ! ( __yp_enter p ) { ^ @ Json { JNull } } {}
     : Json arr ( json_arr_new )
-    : ~ b more T
-    ~ more {
-        : i idx . p cur
-        ? >= idx . p count { = more F } {
-            : i lind ( __yp_indent_at p idx )
-            ? != lind ind { = more F } {
-                : s text ( __yp_text_at p idx )
-                ? ! ( __yaml_is_seq_item text ) { = more F } {
-                    : i tn ( nurl_str_len text )
-                    : i after ( __yaml_skip_sp text 1 tn )
-                    : ~ Json item @ Json { JNull }
-                    ? >= after tn {
-                        = . p cur + . p cur 1
-                        = item ( __yaml_parse_node p + ind 1 )
-                    } {
-                        : i ccol + ind after
-                        : String rest ( __yaml_substr text after - tn after )
-                        ( __yp_rewrite_line p idx ccol rest )
-                        = item ( __yaml_parse_node p ccol )
-                    }
-                    ( json_arr_push arr item )
-                }
-            }
-        }
+    ~ T {
+        : i least ( __yp_next_item p ind )
+        ? < least 0 { break } {}
+        ( json_arr_push arr ( __yaml_parse_node p least ) )
     }
+    = . p depth - . p depth 1
     ^ arr
 }
 
@@ -714,7 +748,7 @@ $ `stdlib/std/utf8.nu`
     } {}
     // The parser is a local the block parser advances in place (`inout`);
     // the lines move into it and go with it.
-    : ~ YamlParser p @ YamlParser { lines nlines 0 0 }
+    : ~ YamlParser p @ YamlParser { lines nlines 0 0 0 -1 0 0 }
     : Json root ( __yaml_parse_node p 0 )
     : i consumed . p cur
     : i perr . p err
