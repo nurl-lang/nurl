@@ -2362,7 +2362,8 @@ unsafe @ __item_end s list i n i sep i pos → i {
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat mangle_sfx
                     ( nurl_str_cat `__` ( mangle_type ta_lty ) ) ) }
-                { : s ta ( nurl_lex_val lex )
+                { ? ! | ( is_ident_tok ta_tt ) == ta_tt TT_BOOL { ( die lex ( nurl_str_cat ( nurl_str_cat4 `a type stands here, an argument of '( ` sname ` … )', and this is ` ( tok_here lex ) ) `.` ) ) } {}
+                    : s ta ( nurl_lex_val lex )
                     ( lint_note_used ta )
                     ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
                     ( nurl_lex_advance lex )
@@ -42784,7 +42785,8 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     //     error) or silently wrap it.
     : b __l_reg == ( nurl_str_get lv 0 ) 37
     : b __r_reg == ( nurl_str_get rv 0 ) 37
-    : ~ s __arith_ty ( nurl_str_cat lt `` )
+    // (A bare `T` or `F` on the left is 0 or 1 of the number's type.)
+    : ~ s __arith_ty ( nurl_str_cat ? && && l_i1 ! r_i1 && > __rw 0 ! __l_reg rt lt `` )
     ? & & & > __lw 0 > __rw 0 != __lw __rw != __l_reg __r_reg {
         : i __regw ? __l_reg __lw __rw
         : i __cv ( nurl_str_to_int ? __l_reg rv lv )
@@ -62013,6 +62015,10 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     {}
 
     : b try_plain & try ( __is_plain_ty syms ? == ( agg_field_count syms match_type ) 3 ( compound_field_type match_type 2 ) `i1` )
+    : i try_lex0 g_try_lex
+    : i try_out0 g_try_out
+    : i try_line0 g_try_line
+    : i try_col0 g_try_col
     ? try { = lex ( __try_arms lex0 syms match_type try_plain tline tcol ) } {}
     ( expect lex TT_LBRACE )  // expect '{'
 
@@ -63849,7 +63855,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     }
 
     ( expect lex TT_RBRACE )  // expect '}'
-    ? try { ( nurl_lex_free lex ) = lex lex0 } {}
+    ? try { ( nurl_lex_free lex ) = lex lex0 = g_try_lex try_lex0 = g_try_out try_out0 = g_try_line try_line0 = g_try_col try_col0 } {}
     ? try_plain {
         ( __try_fail lex syms cg match_val match_type tline __cm_op )
         ( im_put seen_set ( word_key `F` ) 1 )
@@ -122999,11 +123005,9 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // Type-argument ARITY for a generic struct application `( Name T₁ … )`.
 // The template's declared parameter list is the authority; `supplied` is
 // what the use site wrote. Only fires when the template is known (an
-// unknown name is __die_if_unknown_generic's report) and when at least
-// one argument was written (`( Name )` is a parenthesised plain type, not
-// an instantiation — the same exemption __die_if_unknown_generic makes).
+// unknown name is __die_if_unknown_generic's report; `( Name )` of a plain
+// type is that type).
 @ __die_if_generic_arity i lex s sname i supplied i tline i tcol → v {
-    ? == supplied 0 { ^ } {}
     ? == 0 g_generic_struct_syms { ^ } {}
     : s tparams ( nurl_sym_get2 g_generic_struct_syms sname `__stparams` )
     ? == 0 ( nurl_str_len tparams ) { ^ } {}
@@ -123060,6 +123064,16 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
     ( nurl_lex_set_pos lex end )
 }
 
+// Does the word of a type argument, behind its `?` and `*`, begin like a name?
+@ __ta_names_type s ta → b {
+    : ( Slice u ) w ( slice_of_str ta )
+    : ~ i k 0
+    ~ && < k ( slice_len [u] w ) | == ( slice_byte w k ) 63 == ( slice_byte w k ) 42 { = k + k 1 }
+    ? >= k ( slice_len [u] w ) { ^ F } {}
+    : i c ( slice_byte w k )
+    ^ || == c 95 && >= c 65 && <= c 122 | <= c 90 >= c 97
+}
+
 unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
     : s tparams ( nurl_sym_get2 g_generic_struct_syms sname `__stparams` )
     ? != 0 ( nurl_str_len tparams ) {
@@ -123077,7 +123091,8 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
         ~ & != 0 ( nurl_str_len ta_chk ) ! skip {
             : s ta ( str_first_word ta_chk )
             = ta_chk ( str_skip_word ta_chk )
-            ? ( __ta_abstract syms ta ) { = skip T } {}
+            // (What is no type is refused where it is written, parse_type's.)
+            ? | ! ( __ta_names_type ta ) ( __ta_abstract syms ta ) { = skip T } {}
         }
         // Compute mangled name by walking tparams + ta_list in parallel.
         : ~ s mangled ( nurl_str_cat sname `` )
@@ -148548,10 +148563,12 @@ unsafe @ scan_impl_decl i lex i syms → v {
     { ( nurl_lex_advance lex )
         : i tpt ( nurl_lex_type lex )
         ? | ( is_ident_tok tpt ) == tpt TT_BOOL
-        { = tparam ( nurl_lex_val lex ) }
+        { = tparam ( nurl_str_cat ( nurl_lex_val lex ) `` ) ( nurl_lex_advance lex ) }
         {}
-        ~ & != ( nurl_lex_type lex ) TT_RBRACK != ( nurl_lex_type lex ) TT_EOF { ( nurl_lex_advance lex ) }
-        ( expect lex TT_RBRACK )  // ']'
+        ? | == 0 ( nurl_str_len tparam ) != ( nurl_lex_type lex ) TT_RBRACK {
+            ( die lex ( nurl_str_cat ( nurl_str_cat4 `a trait has one type parameter, a name between '[' and ']': '% ` tname ` [T] { … }'. Found ` ( tok_here lex ) ) `.` ) )
+        } {}
+        ( nurl_lex_advance lex )  // ']'
     }
     {}
     // Optional supertrait clause `% Sub : Super…` — a ':' here (never legal
