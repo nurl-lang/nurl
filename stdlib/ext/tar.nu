@@ -42,6 +42,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/path.nu`
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -326,29 +327,35 @@ $ `stdlib/std/fs.nu`
 
 // ── Path-safe extraction ──────────────────────────────────────────────
 
-// True iff `path` is a relative path with no `..` component and no
-// leading '/'. Member names from __tar_read_cstr never contain NUL.
+// A member's name stays under the directory it is unpacked to: the rule of
+// `path_rel_ok`, one for every platform, and not empty. On Windows it is
+// also a name the file then has.
 @ __tar_path_safe String path → b {
-    : i n ( string_len path )
-    ? == n 0 { ^ F } {}
-    : s d ( string_data path )
-    ? == ( nurl_str_at d n 0 ) 47 { ^ F } {}  // absolute
+    ? | == ( string_len path ) 0 ! ( path_rel_ok ( string_data path ) ) { ^ F } {}
+    ^ | <= ( posix_const `O_BINARY` ) 0 ( __tar_name_kept ( string_data path ) )
+}
+
+// Windows drops a dot or blank that ends a segment and reads `a:b` as the
+// stream b of the file a: such a member would land under another name, in
+// the place of another member. "." and ".." are not names of files.
+@ __tar_name_kept s p → b {
+    : i n ( nurl_str_len p )
+    : ~ i start 0
     : ~ i k 0
-    : ~ i comp_start 0
-    : ~ i bad 0
     ~ <= k n {
-        : i c ? < k n ( nurl_str_at d n k ) 47  // treat end-of-string as '/'
-        ? == c 47 {
-            ? == - k comp_start 2 {
-                ? & == ( nurl_str_at d n comp_start ) 46 == ( nurl_str_at d n + comp_start 1 ) 46 {
-                    = bad 1
-                } {}
+        : i c ? < k n ( nurl_str_at p n k ) 47
+        ? == c 58 { ^ F } {}
+        ? | == c 47 == c 92 {
+            ? > k start {
+                : i last ( nurl_str_at p n - k 1 )
+                : b here & == - k start 1 == last 46
+                ? & ! here | == last 46 == last 32 { ^ F } {}
             } {}
-            = comp_start + k 1
+            = start + k 1
         } {}
         = k + k 1
     }
-    ^ == bad 0
+    ^ T
 }
 
 // Directory portion of `full` (everything before the last '/'), or "."

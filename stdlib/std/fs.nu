@@ -875,11 +875,14 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     }
 }
 
-// unlink a non-directory entry, mapping errno to IoErr.
+// unlink a non-directory entry, mapping errno to IoErr. A Windows link to a
+// directory is removed as a directory; what it leads to is not touched.
 @ __unlink_entry s p → !v IoErr {
     : i32 rc ( unlink p )
     ? == rc 0 { ^ @ !v IoErr { T 0 } } {}
-    ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
+    : i kind ( errno_kind )
+    ? & > ( posix_const `O_BINARY` ) 0 == 3 ( nurl_path_type p ) { ^ ( dir_remove p ) } {}
+    ^ @ !v IoErr { F ( _io_err_of_kind kind ) }
 }
 
 // Recursively remove a directory and everything beneath it. Handed a

@@ -3179,14 +3179,14 @@ unsafe @ __check_pathdep_drift Manifest m s reg → i {
 // leaves a stale file behind. Returns 0 on success (including nothing to
 // do), 1 if any asset path is missing or fails to copy.
 // An asset path is safe to stage only if it stays inside the package: no
-// absolute paths (a leading `/`) and no `..` anywhere (which `path_join`
+// absolute paths (`path_rel_ok`: also `C:\x` and `\x`) and no `..` anywhere (which `path_join`
 // would happily let escape the share dir). Registry manifests are untrusted
 // input, so reject rather than trust.
 @ __asset_path_safe s a → b {
     : ( Slice u ) a_v ( slice_of_str a )
     : i n ( nurl_str_len a )
     ? == n 0 { ^ F } {}
-    ? == ( slice_byte a_v 0 ) 47 { ^ F } {}
+    ? ! ( path_rel_ok a ) { ^ F } {}
     : ~ i k 0
     ~ < k - n 1 {
         ? & == ( slice_byte a_v k ) 46 == ( slice_byte a_v + k 1 ) 46 { ^ F } {}

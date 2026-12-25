@@ -27,7 +27,9 @@
 //     empty the request path is taken as-is (relative to CWD).
 //   * Requires the file, with every symlink resolved, to lie inside
 //     `dir` with every symlink resolved (`path_within`): a link in the
-//     served tree that points at /etc is a 404, not a way out.
+//     served tree that points at /etc is a 404, not a way out. On
+//     Windows the hidden names above are looked for in the resolved
+//     name too, since `GIT~1` is another name of `.git` there.
 //   * Reads the file via `read_file_bytes` — missing / unreadable →
 //     404 Not Found.
 //   * Detects the extension via `path_extension` and sets
@@ -355,9 +357,16 @@ $ `stdlib/ext/http_range.nu`
     // empty `dir` is the working directory.
     : ~ s root dir
     ? == 0 ( nurl_str_len dir ) { = root `.` } {}
-    ? ! ( path_within root ( string_data full ) ) {
-        ^ ( response_text 404 `not found\n` )
-    } {}
+    ?? ( path_name_within root ( string_data full ) ) {
+        F → { ^ ( response_text 404 `not found\n` ) }
+        // A Windows file has other names than the one asked for (`GIT~1` is
+        // `.git`), so what is hidden is decided by its own name.
+        T name → {
+            ? & > ( posix_const `O_BINARY` ) 0 ( __static_hidden ( string_data name ) ) {
+                ^ ( response_text 404 `not found\n` )
+            } {}
+        }
+    }
 
     // Refuse to serve a directory entry directly (e.g. someone requested
     // `/static/css/`). file_exists returns F for directories under POSIX

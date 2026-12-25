@@ -577,26 +577,51 @@ const char* nurl_dirent_name(const void *de) {
     return NULL;
 }
 
-/* realpath via Win32 _fullpath. Returns NULL for non-existent paths
- * (matches POSIX.1-2008 — the playground's mingw doesn't always pull
- * libmingwex's realpath into the link). */
+/* realpath(3) by the name Windows itself gives an open file: absolute,
+ * every symbolic link and junction followed, short (8.3) names written
+ * out, letters as on the disk. Confinement rests on that (path_within, the
+ * compiler's import roots and its trust in the stdlib): a name that is only
+ * made absolute says nothing about where a link in it leads. NULL when the
+ * file does not exist or the system does not say. A caller's own buffer
+ * holds MAX_PATH bytes, as PATH_MAX does elsewhere. */
 char *realpath(const char *path, char *resolved) {
     if (!path) { errno = EINVAL; return NULL; }
-    char *buf = resolved ? resolved : (char*)malloc(MAX_PATH);
-    if (!buf) { errno = ENOMEM; return NULL; }
-    char *r = _fullpath(buf, path, MAX_PATH);
-    if (!r) {
-        if (!resolved) free(buf);
-        errno = ENOENT;
+    HANDLE h = CreateFileA(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = GetLastError() == ERROR_ACCESS_DENIED ? EACCES : ENOENT;
         return NULL;
     }
-    DWORD attrs = GetFileAttributesA(r);
-    if (attrs == INVALID_FILE_ATTRIBUTES) {
-        if (!resolved) free(buf);
-        errno = ENOENT;
+    /* Some file systems cannot normalise a name and still know the one that
+     * was opened, links followed. A name longer than the first buffer says
+     * how much room it needs. */
+    DWORD how = 0 /* FILE_NAME_NORMALIZED | VOLUME_NAME_DOS */, cap = MAX_PATH + 8, got = 0;
+    char *full = (char *)malloc(cap);
+    while (full) {
+        got = GetFinalPathNameByHandleA(h, full, cap, how);
+        if (got == 0 && how == 0) { how = 0x8 /* FILE_NAME_OPENED */; continue; }
+        if (got < cap) break;
+        free(full);
+        cap = got + 1;
+        full = (char *)malloc(cap);
+    }
+    CloseHandle(h);
+    if (!full || got == 0) {
+        errno = full ? ENOENT : ENOMEM;
+        free(full);
         return NULL;
     }
-    return r;
+    /* `\\?\C:\x` is C:\x, `\\?\UNC\server\share` is \\server\share. */
+    size_t skip = 0;
+    if (strncmp(full, "\\\\?\\UNC\\", 8) == 0) { skip = 6; full[6] = '\\'; }
+    else if (strncmp(full, "\\\\?\\", 4) == 0) skip = 4;
+    size_t n = strlen(full + skip) + 1;
+    if (!resolved) { memmove(full, full + skip, n); return full; }
+    if (n > MAX_PATH) { free(full); errno = ENAMETOOLONG; return NULL; }
+    memcpy(resolved, full + skip, n);
+    free(full);
+    return resolved;
 }
 #endif
 
@@ -2932,8 +2957,8 @@ const char* nurl_read_source_stdin(const char *name) {
 /* Classify entry at `path` WITHOUT following a final symlink (lstat).
  * Return: 0 missing / 1 file / 2 dir / 3 symlink / 4 other. lstat (not
  * stat) is required so dir_remove_all unlinks links instead of
- * recursing through them. Windows has no lstat → falls through to stat
- * and never reports 3. */
+ * recursing through them. On Windows a junction is a link like a symbolic
+ * one (nurl__open_link). */
 #ifndef S_ISDIR
 #  define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
 #endif
@@ -2941,10 +2966,32 @@ const char* nurl_read_source_stdin(const char *name) {
 #  define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 #endif
 
+#ifdef _WIN32
+/* The link at `path` itself, opened: a symbolic link, a junction or another
+ * reparse point that stands for a name elsewhere (the tag's surrogate bit,
+ * IsReparseTagNameSurrogate). INVALID_HANDLE_VALUE when `path` is no link;
+ * a file kept in the cloud has a reparse point too and is a file. */
+static HANDLE nurl__open_link(const char *path) {
+    HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return h;
+    FILE_ATTRIBUTE_TAG_INFO t;
+    if (GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) &&
+        (t.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && (t.ReparseTag & 0x20000000UL))
+        return h;
+    CloseHandle(h);
+    return INVALID_HANDLE_VALUE;
+}
+#endif
+
 long long nurl_path_type(const char *path) {
     if (!path) return 0;
     struct stat st;
 #ifdef _WIN32
+    HANDLE link = nurl__open_link(path);
+    if (link != INVALID_HANDLE_VALUE) { CloseHandle(link); return 3; }
     if (stat(path, &st) != 0) return 0;
 #else
     if (lstat(path, &st) != 0) return 0;
@@ -3129,12 +3176,17 @@ long long nurl_stat_into(const char *path, long long *out) {
 #endif
 }
 
-/* The link itself, never what it points at. On Windows there is no
- * lstat(2) and this is stat(2) — the same degradation nurl_path_type
- * already documents. */
+/* The link itself, never what it points at. */
 long long nurl_lstat_into(const char *path, long long *out) {
     if (!path || !out) return -1;
 #ifdef _WIN32
+    HANDLE link = nurl__open_link(path);
+    if (link != INVALID_HANDLE_VALUE) {
+        int r = nurl__stat_handle(link, path, out);
+        CloseHandle(link);
+        if (r == 0) out[0] = 0120777; /* S_IFLNK, and a link's own bits */
+        return r;
+    }
     return nurl__stat_named(path, out);
 #else
     struct stat st;
@@ -3166,6 +3218,9 @@ long long nurl_stat_kind(long long mode) {
     if (S_ISDIR(m))  return 2;
 #ifdef S_ISLNK
     if (S_ISLNK(m))  return 3;
+#elif defined(_WIN32)
+    /* No S_IFLNK in the Windows headers: nurl_lstat_into's mode of a link. */
+    if ((m & 0170000) == 0120000) return 3;
 #endif
 #ifdef S_ISCHR
     if (S_ISCHR(m))  return 4;
@@ -12892,11 +12947,24 @@ void nurl_dir_list_close(long long handle) {
  * importing stdlib/std/fs.nu would fail to link on Windows without
  * this. CreateSymbolicLinkA needs Developer Mode (the 0x2 flag) or
  * SeCreateSymbolicLinkPrivilege; unprivileged failure maps back to a
- * POSIX-shaped -1/errno return. */
+ * POSIX-shaped -1/errno return. A link is made for a file or for a
+ * directory here, and a relative target is relative to the directory the
+ * link lies in, not to the process's own: it is looked at from there. */
 int symlink(const char *target, const char *linkpath) {
     if (!target || !linkpath) { errno = EINVAL; return -1; }
     DWORD flags = 0x2;  /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
-    DWORD attrs = GetFileAttributesA(target);
+    size_t dir = 0;
+    if (target[0] != '/' && target[0] != '\\' && !(target[0] && target[1] == ':'))
+        for (size_t k = 0; linkpath[k]; k++)
+            if (linkpath[k] == '/' || linkpath[k] == '\\' || (k == 1 && linkpath[k] == ':'))
+                dir = k + 1;
+    size_t tlen = strlen(target);
+    char *at = (char *)malloc(dir + tlen + 1);
+    if (!at) { errno = ENOMEM; return -1; }
+    memcpy(at, linkpath, dir);
+    memcpy(at + dir, target, tlen + 1);
+    DWORD attrs = GetFileAttributesA(at);
+    free(at);
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
         flags |= 0x1;
     if (CreateSymbolicLinkA(linkpath, target, flags)) return 0;

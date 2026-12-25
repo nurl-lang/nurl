@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+plain.txt → written
+sub/deep..er/x.txt → written
+../up.txt → TarUnsafePath
+..\up.txt → TarUnsafePath
+sub\..\..\up.txt → TarUnsafePath
+sub/..\../up.txt → TarUnsafePath
+/abs.txt → TarUnsafePath
+\abs.txt → TarUnsafePath
+C:\abs.txt → TarUnsafePath
+C:abs.txt → TarUnsafePath
+nothing got out

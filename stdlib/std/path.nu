@@ -19,6 +19,7 @@
 //                                     joined to: not absolute, no drive, no '..' segment
 //   ( path_within root p )  → b       `p` exists and, after every symlink and '..',
 //                                     lies inside the directory `root` (touches the fs)
+//   ( path_name_within root p ) → ?String  that name from `root` on, None if not inside
 //
 // ── Typed Path ──────────────────────────────────────────────────────
 //
@@ -294,29 +295,39 @@ $ `stdlib/core/vec.nu`
 // a link inside a web root that points at /etc fails here, though
 // `path_rel_ok` passed it.
 @ path_within s root s p → b {
+    ^ ?? ( path_name_within root p ) { T _ → T F → F }
+}
+
+// The canonical name of `p` as seen from `root`'s, without a leading
+// separator ("" for the root itself). None where `path_within` says F.
+@ path_name_within s root s p → ?String {
     : s rr ( realpath root # s 0 )
-    ? == 0 # i rr { ^ F } {}
+    ? == 0 # i rr { ^ @ ?String { F } } {}
     : String rc ( string_adopt rr )
     : s pr ( realpath p # s 0 )
-    ? == 0 # i pr { ^ F } {}
+    ? == 0 # i pr { ^ @ ?String { F } } {}
     : String pc ( string_adopt pr )
     : i rn ( string_len rc )
     : i pn ( string_len pc )
     : s rcs ( string_data rc )
     : s pcs ( string_data pc )
-    // "/" contains everything; any other root R contains R and R + sep + …
-    ? & == rn 1 ( __is_sep ( nurl_str_at rcs rn 0 ) ) { ^ T } {}
-    ? < pn rn { ^ F } {}
+    ? < pn rn { ^ @ ?String { F } } {}
     : ~ i k 0
     ~ < k rn {
-        ? != ( nurl_str_at rcs rn k ) ( nurl_str_at pcs pn k ) { ^ F } {}
+        ? != ( nurl_str_at rcs rn k ) ( nurl_str_at pcs pn k ) { ^ @ ?String { F } } {}
         = k + k 1
     }
-    ? == pn rn { ^ T } {}
+    ? == pn rn { ^ @ ?String { T ( string_new ) } } {}
     // Where realpath's answers begin with `/`, only `/` separates names: the
     // file `www\x` lies beside `www`, not in it.
+    : b posix == ( nurl_str_at rcs rn 0 ) 47
+    // A root that ends in its separator ("/", `C:\`) contains everything
+    // that begins with it; any other root R contains R and R + sep + …
+    : i last ( nurl_str_at rcs rn - rn 1 )
+    ? ? posix == last 47 ( __is_sep last ) { ^ @ ?String { T ( string_substr pc rn - pn rn ) } } {}
     : i next ( nurl_str_at pcs pn rn )
-    ^ ? == ( nurl_str_at rcs rn 0 ) 47 == next 47 ( __is_sep next )
+    ? ! ? posix == next 47 ( __is_sep next ) { ^ @ ?String { F } } {}
+    ^ @ ?String { T ( string_substr pc + rn 1 - - pn rn 1 ) }
 }
 
 @ __collect_segments s p i pos → ( Vec String ) {
@@ -539,13 +550,9 @@ $ `stdlib/core/vec.nu`
 // exist or is not accessible.
 //
 // Pure libc FFI: passing NULL as the second argument tells `realpath`
-// to malloc the result buffer itself (POSIX.1-2008 behaviour, also
-// honoured by mingw-w64's `realpath` since v8.0). Win32 callers route
-// through libmingwex's `realpath` wrapper, which delegates to
-// `_fullpath` plus an `access(2)` existence probe — slightly stricter
-// than the previous bare `_fullpath` path (returns NULL for missing
-// paths, matching POSIX), which matches what `path_canonical` callers
-// want.
+// to malloc the result buffer itself (POSIX.1-2008 behaviour). On
+// Windows it is the runtime's own, which follows junctions too and
+// writes short (8.3) names out in full.
 & `c` @ realpath s path *u resolved → sink s
 
 @ path_canonical Path p → ?Path {
