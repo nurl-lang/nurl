@@ -54,7 +54,7 @@ class Cost(unittest.TestCase):
     def check(self, mode, instructions, allocations):
         spent = self.count("instructions", mode) - self.none
         blocks = self.count("allocations", mode)
-        print(f"a span, {mode}: {spent:.0f} instructions, {blocks:.3f} allocations")
+        print(f"{mode}: {spent:.0f} instructions, {blocks:.3f} allocations")
         self.assertLessEqual(spent, instructions)
         self.assertLessEqual(blocks, allocations)
 
@@ -66,6 +66,17 @@ class Cost(unittest.TestCase):
 
     def test_recorded(self):
         self.check("recorded", 3800, 0.01)
+
+    def test_measuring(self):
+        for mode, instructions in (("count", 50), ("count-bound", 60), ("count-with", 1100),
+                                   ("time", 150), ("time-bound", 150), ("time-with", 1200)):
+            with self.subTest(mode):
+                self.check(mode, instructions, 0)
+
+    def test_measuring_off(self):
+        for mode, instructions in ("count-off", 30), ("count-with-off", 280), ("time-off", 30), ("time-bound-off", 50):
+            with self.subTest(mode):
+                self.check(mode, instructions, 0)
 
 
 if __name__ == "__main__":

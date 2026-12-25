@@ -719,8 +719,8 @@ A global **set at start** holds program-wide state that safe code reads
 from any thread. Its initialiser is a function of no arguments in
 parentheses, run once before `main` (and before any thread exists); its
 type must synchronise itself — the standard library's `( Locked T )`,
-`( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`, `Cond` or `Semaphore` — and nothing
-assigns it afterwards. Every thread reads the one value, so what it holds
+`( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`, `Cond`, `Semaphore` or
+`Metric` — and nothing assigns it afterwards. Every thread reads the one value, so what it holds
 is held to what a thread may share: the value of a `Locked` or a `Channel`
 is Send, the payload of an `Arc` is Sync (`( Locked ( Rc i ) )` is
 refused, with what the type reaches). A read borrows the handle; binding

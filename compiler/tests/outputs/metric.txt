@@ -1,0 +1,48 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+off
+on
+-- nothing yet
+-- both spellings are one series
+shop.orders
+  [] 1
+  [colourredsize] 5
+  [colourredsize] 4
+shop.time
+  [] count 3 sum 101.1 from 1 to 99 1 1 0 1
+-- the other reader, all of it
+shop.orders, since the last time
+  [] 1
+  [colourredsize] 5
+  [colourredsize] 4
+shop.time, since the last time
+  [] count 3 sum 101.1 from 1 to 99 1 1 0 1
+-- what came since
+shop.orders, since the last time
+  [] 1
+shop.time, since the last time
+  [] count 1 sum 2 from 2 to 2 0 1 0 0
+-- nothing came since
+series 4
+count 80000
+120000
+in all 240000
+without attributes 80000
+green 80000
+-- observed
+shop.visits
+  [colourred] 100
+  [colourblue] 7
+shop.warmth
+  [] 21.5
+-- observed, the first time
+shop.visits, since the last time
+  [colourred] 100
+  [colourblue] 7
+-- observed, no change
+shop.visits, since the last time
+  [colourred] 0
+  [colourblue] 0
+the same instrument

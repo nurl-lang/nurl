@@ -40,6 +40,8 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/dist/ring.nu`
 $ `stdlib/net/transport.nu`
 $ `stdlib/core/rcbox.nu`
@@ -162,10 +164,6 @@ $ `stdlib/core/box.nu`
     i kind
     Ring ring  // shared with the caller
 }
-: JobResult {
-    i task_id
-    ( Vec u ) result
-}
 : JobNodeImpl {
     Transport transport  // shared with the caller
     Ring ring  // the main ring, shared with the caller
@@ -173,7 +171,7 @@ $ `stdlib/core/box.nu`
     i replica  // this node's stable replica id → unique task ids
     i next_task
     ( Vec ( Box JobHandler ) ) handlers
-    ( Vec ( Box JobResult ) ) results
+    ( HashMap i ( Vec u ) ) results  // by task id
     ( Vec JobKindRing ) kind_rings  // per-kind routing domains
 }
 
@@ -196,7 +194,7 @@ $ `stdlib/core/box.nu`
     = . n replica replica
     = . n next_task 0
     = . n handlers ( vec_new [( Box JobHandler )] )
-    = . n results ( vec_new [( Box JobResult )] )
+    = . n results ( map_new [i ( Vec u )] )
     = . n kind_rings ( vec_new [JobKindRing] )
     ^ @ JobNode { n__box }
 }
@@ -285,50 +283,23 @@ $ `stdlib/core/box.nu`
 
 // Record a result by task_id, idempotently (a re-delivered RESULT is a no-op).
 @ __job_record * JobNodeImpl n i task_id ( Vec u ) result → v {
-    : i rn ( vec_len [( Box JobResult )] . n results )
-    : ~ b have F : ~ i k 0
-    ~ & ! have < k rn {
-        : s pp # s ( box_ptr [JobResult] ( vec_at [( Box JobResult )] . n results k ) )
-        ? != # i pp 0 { : *JobResult jr # *JobResult pp ? == . jr task_id task_id { = have T } {} } {}
-        = k + k 1
-    }
-    ? have { ^ v } {}
-    : ( Box JobResult ) jr__b ( box_zero [JobResult] )
-    : *JobResult jr # *JobResult ( box_ptr [JobResult] jr__b )
-    = . jr task_id task_id
-    = . jr result ( __job_cpy result )
-    ( vec_push [( Box JobResult )] . n results jr__b )
+    ? ( map_contains [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } ) { ^ } {}
+    : ?( Vec u ) _none ( map_set [i ( Vec u )] . n results task_id ( vec_clone [u] result ) \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } )
 }
 
 // Has a result for this task_id been recorded?
 @ job_has JobNode n__h i task_id → b {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
-    : i rn ( vec_len [( Box JobResult )] . n results )
-    : ~ b have F : ~ i k 0
-    ~ & ! have < k rn {
-        : s pp # s ( box_ptr [JobResult] ( vec_at [( Box JobResult )] . n results k ) )
-        ? != # i pp 0 { : *JobResult jr # *JobResult pp ? == . jr task_id task_id { = have T } {} } {}
-        = k + k 1
-    }
-    ^ have
+    ^ ( map_contains [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } )
 }
 
 // The recorded result for a task_id (copied), or None.
 @ job_await JobNode n__h i task_id → ?( Vec u ) {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
-    : i rn ( vec_len [( Box JobResult )] . n results )
-    : ~ ? ( Vec u ) out @ ?( Vec u ) { F # ( Vec u ) 0 }
-    : ~ b got F
-    : ~ i k 0
-    ~ & ! got < k rn {
-        : s pp # s ( box_ptr [JobResult] ( vec_at [( Box JobResult )] . n results k ) )
-        ? != # i pp 0 {
-            : *JobResult jr # *JobResult pp
-            ? == . jr task_id task_id { = out @ ?( Vec u ) { T ( __job_cpy . jr result ) } = got T } {}
-        } {}
-        = k + k 1
+    ^ ?? ( map_get [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } ) {
+        T result → @ ?( Vec u ) { T ( vec_clone [u] result ) }
+        F → @ ?( Vec u ) { F }
     }
-    ^ out
 }
 
 // The current owner pubkey for a key (from the live ring), copied or None.

@@ -13,6 +13,55 @@ $ `stdlib/net/inet.nu`
     ^ ?? ( bytes_from_hex h ) { T v → v F e → ( vec_new [u] ) }
 }
 
+// The one's complement sum of v[off .. off+len), two bytes at a time, what lies
+// outside of `v` a zero.
+@ plain_sum ( Vec u ) v i off i len → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k len {
+        : i hi ?? ( vec_get [u] v + off k ) { T b → # i b F → 0 }
+        : i lo ? < + k 1 len ?? ( vec_get [u] v + off + k 1 ) { T b → # i b F → 0 } 0
+        = s + s | << hi 8 lo
+        ? > s 65535 { = s - s 65535 } {}
+        = k + k 2
+    }
+    ^ s
+}
+
+@ sums_agree i n → b {
+    : ~ u64 x 5
+    : ( Vec u ) v ( vec_new [u] )
+    : ~ i k 0
+    // (runs of zeros and of ones too: the sum has two names for nothing)
+    ~ < k 4000 {
+        = x + * x 6364136223846793005 1442695040888963407
+        : i r # i >> x 33
+        ( vec_push [u] v ? == % / k 40 4 1 # u 0 ? == % / k 40 4 2 # u 255 # u & r 255 )
+        = k + k 1
+    }
+    : ~ b same T
+    = k 0
+    ~ < k n {
+        = x + * x 6364136223846793005 1442695040888963407
+        : i r # i >> x 20
+        : i off - % r 4020 10
+        : i len % / r 5000 ? == % k 3 0 200 40
+        : i acc ? == % k 2 0 0 % r 131071
+        : i one ( inet_fold ( inet_sum_add acc v off len ) )
+        = same && same == one ( inet_fold + acc ( plain_sum v off len ) )
+        = k + k 1
+    }
+    ^ same
+}
+
+// `n` bytes of 17 34 from `off` on, a zero for each that is not there
+@ range_reads i off i n s want → b {
+    : ( Vec u ) out ( vec_new [u] )
+    ( vec_push [u] out # u 9 )
+    ( inet_push_range out ( hex `1122` ) off n )
+    ^ != 0 ( nurl_str_eq ( string_data ( bytes_to_hex out ) ) want )
+}
+
 @ main → i {
     // ── RFC 1071 checksum, real IPv4 header ──────────────────────
     // 45 00 00 73 00 00 40 00 40 11 c0a80001 c0a800c7, checksum b861.
@@ -83,6 +132,8 @@ $ `stdlib/net/inet.nu`
     ( pb `reject 1.2.3.4x: ` ?? ( ipv4_parse `1.2.3.4x` ) { T a → F F → T } )
     ( pb `reject 0300.1.2.3: ` ?? ( ipv4_parse `0300.1.2.3` ) { T a → F F → T } )
 
+    ( pb `sums as RFC 1071 defines them: ` ( sums_agree 20000 ) )
+
     // ── subnets ──────────────────────────────────────────────────
     ( pb `mask /24: ` == ( ipv4_mask_from_prefix 24 ) 4294967040 )
     ( pb `mask /0: ` == ( ipv4_mask_from_prefix 0 ) 0 )
@@ -109,5 +160,8 @@ $ `stdlib/net/inet.nu`
     ( pb `broadcast mac: ` ( mac_is_broadcast ( mac_broadcast ) ) )
     ( pb `broadcast is multicast: ` ( mac_is_multicast ( mac_broadcast ) ) )
     ( pb `unicast not multicast: ` ! ( mac_is_multicast 2199023255553 ) )
+    ( pb `a range that begins before the bytes: ` && ( range_reads -1 3 `09001122` ) ( range_reads -3 2 `090000` ) )
+    ( pb `a range that ends after them: ` && ( range_reads 1 3 `09220000` ) ( range_reads 5 2 `090000` ) )
+    ( pb `a range of nothing: ` && ( range_reads 0 0 `09` ) ( range_reads -2 0 `09` ) )
     ^ 0
 }

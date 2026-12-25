@@ -24065,11 +24065,27 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
-// …of a type that has no copy to stand in for it on the runs it is lent.
+// …of a type that has no copy to stand in for it on the runs it is lent, and put
+// into a literal.
 @ eng_own_on_some_runs i st i vid → b {
     : i ty ( fv_ty vid )
     ? || || || == ty ET_NONE ( et_is_view ty ) ! ( et_owns_handle ty ) ( et_copyable ty ) { ^ F } {}
-    ^ != 0 ( eng_call_runs ( st_av st vid ) vid )
+    ^ != 0 ( eng_runs_kept ( eng_call_runs ( st_av st vid ) vid ) ty )
+}
+
+// Those of `runs` whose lender keeps the value where a literal takes it. An option
+// or a result (`ty`) that is lent out of a local whole brings the local's value
+// along on those runs, told apart by its buffer.
+@ eng_runs_kept i runs i ty → i {
+    ? && != ( et_kind ty ) EK_OPT != ( et_kind ty ) EK_RES { ^ runs } {}
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len runs ) {
+        : i pl ( el_place ( sq_at runs k ) )
+        ? ! && == ( pl_path pl ) 0 == ( fv_kind ( pl_var pl ) ) VK_LOCAL { = out ( sq_add out ( sq_at runs k ) ) } {}
+        = k + k 1
+    }
+    ^ out
 }
 
 // What the parts `al` (places) of owners are lent on some runs: a part of a
@@ -40158,7 +40174,7 @@ unsafe @ core_flush i syms → v {
         ? | & == c 58 != d 58 & == c 61 != d 61 {
             // (what is bound or assigned is no operand)
             : ~ i p + k 1
-            ? == c 58 { ( __fr_bound t p ) } {
+            ? == c 58 { : s bound ( __fr_bound t p ) } {
                 = p ( __fr_sp t p )
                 = p ? == ( __fr_c t p ) 46 ( __fr_pure t p ) ( __fr_we t p )
             }
@@ -40335,6 +40351,25 @@ unsafe @ core_flush i syms → v {
     : i c ( nurl_str_get ( nurl_lex_src_slice lex at + at 1 ) 0 )
     ? == c 123 { ^ } {}
     ( __die_byte lex at ( nurl_str_cat4 `this '` ? == c 40 `(' has no ')` `[' has no ']` `' before the statement on line ` ( nurl_str_cat ( nurl_str_int ( nurl_lex_line lex ) ) `. Close it where its last argument ends.` ) ) )
+}
+
+// Is what the lexer is at, outside of any declaration, a line as a script has
+// them, and not the rest of a body: does it start its line, and no `}` close
+// more than was opened before the next declaration?
+@ __scripts_line i lex → b {
+    ? != ( nurl_lex_col lex ) 1 { ^ F } {}
+    : i from ( nurl_lex_cur_start lex )
+    : ~ i depth 0
+    : ~ b done F
+    ~ ! done {
+        : i tt ( nurl_lex_type lex )
+        ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK { = depth + depth 1 } {}
+        ? | | == tt TT_RPAREN == tt TT_RBRACE == tt TT_RBRACK { = depth - depth 1 } {}
+        : b decl & == ( nurl_lex_col lex ) 1 | | == tt TT_AT == tt TT_COLON | | == tt TT_AMP == tt TT_DOLLAR == tt TT_PERCENT
+        ? || || < depth 0 == tt TT_EOF decl { = done T } { ( nurl_lex_advance lex ) }
+    }
+    ( nurl_lex_set_pos lex from )
+    ^ >= depth 0
 }
 
 // The `}` before the lexer that closed the last declaration, where code
@@ -52197,7 +52232,11 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                     // drops its own value - handed over too, the original
                     // was released by no one, as #824 found for a literal;
                     // agora #840.)
-                    ? | | __byid & positional ( __src_keeps syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} { ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag ) } } }
+                    // (…but one that `__givers` names gives up what the cursor
+                    // holds of it, though the cursor may be a part of it by what
+                    // the call says: no copy is made where it does,
+                    // mem_lent_cond. Not where that goes by a call's own bit.)
+                    ? | | __byid & positional | ( __lent_by_bit syms uptr ) & ! ( str_contains_word __givers asrc ) ( __part_src syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} { ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag ) } } }
         } {}
     } {}
 }
@@ -58910,7 +58949,8 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // Does this `?` head a statement? Decided before the arms move the
     // statement anchor; the parked-drop verdict at the join reads it.
     // (…nor one a body falls off with: that is its return's value.)
-    : b c_is_stmt & ! g_blk_fall_value ( mem_join_heads_stmt lex )
+    : b c_heads ( mem_join_heads_stmt lex )
+    : b c_is_stmt & ! g_blk_fall_value c_heads
     = g_blk_fall_value F
     // (…or in the place of a statement's else branch)
     : b __in_else g_cond_in_else
@@ -59424,7 +59464,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ( __clo_tmp_set `` )
     : i e_tt0 ( __value_tt lex syms )
     = g_ret_bare_arm ? == e_tt0 TT_CARET 1 0
-    : b __st | c_is_stmt __in_else
+    : b __st | c_heads __in_else
     : i __at_e ( nurl_lex_cur_start lex )
     : i __ln_e ( nurl_lex_line lex )
     : i __chain ? && == t_tt0 TT_LBRACE != e_tt0 TT_LBRACE ( __cond_else_check lex e_tt0 __st == tdr 0 ) 0
@@ -126997,7 +127037,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // and a Channel's value Send, an Arc's payload Sync. Asked here, at
         // the module's end, where every marker and every struct is known.
         ? ( __init_global_ty_std ll ) {} {
-            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
+            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
         } {}
         : s nosync ( __thr_check g_root_syms ll 1 )
         ? != 0 ( nurl_str_len nosync ) {
@@ -127017,7 +127057,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // (emit_global_inits).
 @ __init_global_ty_ok s lt → b {
     ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ T } {}
-    ^ ( str_contains_word `%Mutex %Cond %Semaphore` lt )
+    ^ ( str_contains_word `%Mutex %Cond %Semaphore %Metric` lt )
 }
 
 @ emit_main_wrapper s ret_ty → v {
@@ -127917,7 +127957,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             : s __gi_call ? ( priv_is_private __gi_fn ) ( priv_mangle_for __gi_fn ( priv_file_id ) ) __gi_fn
             : s __gi_ll ( nurl_llty lt )
             ? ( __init_global_ty_ok __gi_ll ) {} {
-                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
+                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
             }
             ( nurl_print `@` ) ( nurl_print cname ) ( nurl_print ` = global ` ) ( nurl_print __gi_ll ) ( nurl_print ` zeroinitializer\n\n` )
             ( nurl_sym_def syms cname lt )
@@ -139769,8 +139809,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // own.)
         ? & & & & != 0 ( nurl_str_len up ) == jdepth 0 == 0 g_bck_closure_depth != 0 ( nurl_sym_len2 syms up `__alias` ) ( __alias_borrowed_params_only syms up ) {
             // (…and one it takes over on another path moves out, where the
-            // cursor holds it: `? z { ( eat p ) … } {} : T b p  ^ ? c b y`.)
-            : s aid ? ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
+            // cursor holds it: `? z { ( eat p ) … } {} : T b p  ^ ? c b y`.
+            // Handed back, that is: bound, `: T r ? c b y`, it is lent, and
+            // what takes `r` over is given a copy.)
+            : s aid ? && == 0 g_jpb_on ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
             : s pr ? != 0 ( nurl_str_len aid ) aid ( mem_udrop_flag_get syms cg up )
             ? != 0 ( nurl_str_len aid ) {
                 : ~ s pal ( nurl_sym_get2 syms up `__alias` )
@@ -139782,6 +139824,12 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( mem_udrop_flag_set syms cg up `0` )
             ^ pr
         } {}
+        // (…and so is a parameter by its own name, `: T r ? c p y`, unless it is
+        // a `sink`: it may be read after `r` is given away. The answer is a
+        // register, as any arm's that depends on the run: by a plain `false`, `r`
+        // would be a borrow for certain, and copied into a literal handed back,
+        // which lends it.)
+        ? && && != 0 g_jpb_on == jdepth 0 && && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) ! ( __param_owned_slot syms up ) { ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) ) } {}
         ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own
@@ -141402,8 +141450,9 @@ unsafe @ __import_allowed s path → b {
         `' — no such file under the directories this compilation may read (--import-root / NURL_IMPORT_ROOTS); imports resolve relative to the importing file and $NURL_STDLIB.` ) )
         ^
     } {}
-    // (A directory exists, and is no file to read: it holds a '.'.)
-    ? == ( nurl_file_exists ( nurl_str_cat path `/.` ) ) 1 {
+    // (A directory exists, and is no file to read: its name may end in a
+    // '/'. Windows may say so of a file as well: asked of no '.nu'.)
+    ? && == 0 ( nurl_str_ends path `.nu` ) == ( nurl_file_exists ( nurl_str_cat path `/` ) ) 1 {
         ( die_pos lex iline icol ( nurl_str_cat3 `'` path `' is a directory, and an import reads one file. Write the file's path, 'stdlib/core/vec.nu'.` ) )
         ^
     } {}
@@ -148669,6 +148718,9 @@ unsafe @ priv_resolve i lex i syms s fname → s {
         // class into a diagnostic at the first leaked token.
         // (What is written another language's way says so first.)
         ? && != tt TT_RBRACE ( __die_foreign lex ( nurl_lex_line lex ) ) { ( __diag_abort ) } {}
+        ? && != tt TT_RBRACE ( __scripts_line lex ) {
+            ( die lex `this statement is in no function, and a file holds declarations only. What a program does starts in its main: '@ main → i { … ^ 0 }'. Put the statement there.` )
+        } {}
         ? != tt TT_RBRACE { ( __die_shut_early lex ( nurl_lex_cur_start lex ) ) } {}
         ? == tt TT_RBRACE { ( die lex `this '}' closes nothing: every block before it is closed. Leave it out, or a '}' before it that closed its block too early.` ) } {}
         ( die lex ( nurl_str_cat3

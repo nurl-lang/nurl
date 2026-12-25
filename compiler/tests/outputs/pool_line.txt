@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the one who waited longest is served: yes
+places kept for one who waits: 10
+it is served: yes
+then nobody waits: yes
