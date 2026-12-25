@@ -8,7 +8,9 @@ name: certify-coverage
 # unsupported) goes to the run's summary and an artifact. Not a per-PR gate:
 # the certify corpus's table runs in certify.yml. A PR that moves coverage
 # regenerates formal/README.md's table with `coverage.sh certify all
-# --readme`.
+# --readme`. The drop validation of every program runs beside it (tv_tree.sh),
+# and the core IR's `sum` lines are held against the ownership engine
+# (sumcmp.py).
 
 on:
   schedule:
@@ -67,6 +69,14 @@ jobs:
         env:
           NURL_STDLIB: ${{ github.workspace }}
         run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: Drop validation over the tree, no mismatch (AGORA-1637)
+        if: ${{ matrix.part == 'rest' }}
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+        run: bash tools/ncore/tv_tree.sh
+      - name: The core IR's summaries say what the ownership engine does (AGORA-1830)
+        if: ${{ matrix.part == 'rest' && !cancelled() }}
+        run: python3 tools/ncore/sumcmp.py
       - name: Coverage
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert

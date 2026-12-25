@@ -1,5 +1,5 @@
 // name_given_a_parameters_value_stored_in_a_literal_runs_clean: `: ~ !String i v ( mk )  = v a  : B y @ B { v 1 }`, a a parameter: the literal took a copy, and the function still told its caller that it keeps a. A temporary given for a was released by nobody.
-// A result and an option, by a literal and by a field store, for a temporary and for a name read afterwards. And an option in a returned option that a call lent on out of another's answer: it was handed over and copied as well, and so was a struct that no single pointer tells from another.
+// A result and an option, by a literal and by a field store, for a temporary and for a name read afterwards. And a struct around an enum in a returned option, which no pointer tells from another: it was copied while its owner gave it up.
 // map: §7.6 | A2 | runs-clean | - | AGORA-1843: a store that copies keeps nothing of the parameter
 $ `stdlib/core/string.nu`
 
@@ -7,7 +7,9 @@ $ `stdlib/core/string.nu`
 
 : BO { ? String f i k }
 
-: Two { String a String b }
+: | Kind { Text String Number i }
+
+: Item { Kind kind i n }
 
 @ ms i n → String { ^ ( string_from ( nurl_str_cat `a text long enough for the heap ` ( nurl_str_int n ) ) ) }
 
@@ -18,15 +20,6 @@ $ `stdlib/core/string.nu`
 @ len_result ! String i x → i { ^ ?? x { T t → ( string_len t ) F e → e } }
 
 @ len_option ? String x → i { ^ ?? x { T t → ( string_len t ) F → 0 } }
-
-@ len_nested ? ? String x → i { ^ ?? x { T t → ( len_option t ) F → 0 } }
-
-@ id ? String x → ?String { ^ x }
-
-@ pick b c ? String x → ?String {
-    ? c { ^ x } {}
-    ^ ( mo 5 )
-}
 
 @ result_in_a_literal ! String i a → i {
     : ~ ! String i v ( mr 9 )
@@ -50,21 +43,24 @@ $ `stdlib/core/string.nu`
     ^ ( len_option . y f )
 }
 
-@ option_in_a_returned_option b c → ?? String {
-    : ?String a ( mo 1 )
-    : ?String u ( pick c a )
-    : ?String v ( id u )
-    ^ @ ?? String { T v }
+@ item → Item { ^ @ Item { @ Kind { Text ( ms 1 ) } 1 } }
+
+@ id Item x → Item { ^ x }
+
+@ struct_in_a_returned_option → ?Item {
+    : Item a ( item )
+    : Item b ( id a )
+    : Item v b
+    ^ @ ?Item { T v }
 }
 
-@ id_two Two x → Two { ^ x }
-
-@ struct_in_a_returned_option → ?Two {
-    : Two a @ Two { ( ms 1 ) ( ms 22 ) }
-    : Two b ( id_two a )
-    : Two v b
-    ^ @ ?Two { T v }
+@ by_the_first_name → ?Item {
+    : Item a ( item )
+    : Item b ( id a )
+    ^ @ ?Item { T b }
 }
+
+@ size Item x → i { ^ ?? . x kind { Text t → ( string_len t ) Number n → n } }
 
 @ main → i {
     ( nurl_println_int + ( result_in_a_literal ( mr 1 ) ) ( option_in_a_literal ( mo 1 ) ) )
@@ -74,7 +70,7 @@ $ `stdlib/core/string.nu`
     ( nurl_println_int + ( result_in_a_literal r ) ( option_in_a_literal o ) )
     ( nurl_println_int ( option_in_a_field o ) )
     ( nurl_println_int + ( len_result r ) ( len_option o ) )
-    ( nurl_println_int + ( len_nested ( option_in_a_returned_option T ) ) ( len_nested ( option_in_a_returned_option F ) ) )
-    ( nurl_println_int ?? ( struct_in_a_returned_option ) { T t → + ( string_len . t a ) ( string_len . t b ) F → 0 } )
+    ( nurl_println_int ?? ( struct_in_a_returned_option ) { T t → ( size t ) F → 0 } )
+    ( nurl_println_int ?? ( by_the_first_name ) { T t → ( size t ) F → 0 } )
     ^ 0
 }
