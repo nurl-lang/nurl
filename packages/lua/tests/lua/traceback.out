@@ -1,0 +1,93 @@
+m
+stack traceback:
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in local 'f'
+	traceback.lua:3: in main chunk
+	[C]: in ?
+m
+stack traceback:
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	...	(skipping 11 levels)
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in upvalue 'f'
+	traceback.lua:2: in local 'f'
+	traceback.lua:4: in main chunk
+	[C]: in ?
+hi
+stack traceback:
+	[C]: in function 'debug.traceback'
+	traceback.lua:5: in main chunk
+	[C]: in ?
+traceback.lua:6: x
+stack traceback:
+	[C]: in function 'error'
+	traceback.lua:6: in function <traceback.lua:6>
+	[C]: in function 'xpcall'
+	traceback.lua:6: in main chunk
+	[C]: in ?
+traceback.lua:7: attempt to perform arithmetic on a nil value
+stack traceback:
+	traceback.lua:7: in function <traceback.lua:7>
+	[C]: in function 'xpcall'
+	traceback.lua:7: in main chunk
+	[C]: in ?
+traceback.lua:8: bad argument #1 to 'rep' (string expected, got no value)
+stack traceback:
+	traceback.lua:8: in function <traceback.lua:8>
+	[C]: in function 'string.rep'
+	traceback.lua:8: in function <traceback.lua:8>
+	[C]: in function 'xpcall'
+	traceback.lua:8: in main chunk
+	[C]: in ?
+traceback.lua:9: in a sort
+stack traceback:
+	traceback.lua:9: in function <traceback.lua:9>
+	[C]: in function 'table.sort'
+	[C]: in function 'pcall'
+	traceback.lua:9: in main chunk
+	[C]: in ?
+stack traceback:
+	[C]: in function 'coroutine.yield'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:11: in function <traceback.lua:11>
+stack traceback:
+	[C]: in function 'coroutine.yield'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:11: in function <traceback.lua:11>
+stack traceback:
+	[C]: in function 'error'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:10: in upvalue 'g'
+	traceback.lua:11: in function <traceback.lua:11>
+x
+stack traceback:
+	traceback.lua:15: in metamethod 'index'
+	traceback.lua:16: in main chunk
+	[C]: in ?
+1
+stack traceback:
+	traceback.lua:15: in metamethod 'index'
+	traceback.lua:16: in main chunk
+	[C]: in ?
+2

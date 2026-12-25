@@ -18,6 +18,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `faults.sh` + `faults.c` | [fault injection](#fault-injection-faultssh) into system calls | weekly; a part in CI |
 | `typematrix.py` | [type matrix](#type-matrix-typematrixpy): every construct with every type | weekly; one shard in CI |
 | `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
+| `own_parts.py` | [own parts](#whose-is-a-part-own_partspy): a part a value was given or is asked for | nightly |
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
@@ -307,6 +308,17 @@ python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
 
 Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 `seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
+
+## Whose is a part (`own_parts.py`)
+
+`python3 tools/fuzz/own_parts.py [--only REGEX] [--sample N --seed S]` compiles
+and runs programs of four families under ASan and LSan: a returned literal with
+a field of its own beside one it was lent, a literal nested in one, a field
+given to a copy that borrows its struct, and a payload read by its number that
+may not be there. A program is right where it is refused for one of the reasons
+in `REFUSED`, or where it runs clean with as many destructors as values made.
+`--show NAME` prints one. There are some 17,000; fuzz.yml draws 4,000 a run,
+other ones each time. `KNOWN` names, by its task, what is known to go wrong.
 
 ## Whose is what a function hands back (`handback.py`)
 
