@@ -153093,10 +153093,31 @@ unsafe @ parse_program i lex i syms i cg → v {
         // every gen_expr / gen_stmt level it unwinds; the next declaration
         // starts where this one did. So with the operator and the binding
         // that were still being read (g_open_op_*, g_open_bind_*): left
-        // standing, a later declaration's error named them as its own.
+        // standing, a later declaration's error named them as its own. And
+        // with the closure, block, loop, condition, call and return being
+        // compiled: a later function's `; { … }` was refused as one in a
+        // closure's body.
         : i nest0 g_nest_depth
+        : i clo0 g_bck_closure_depth
+        : i blk0 g_blk_depth
+        : i blkv0 g_blk_val_depth
+        : i loop0 g_loop_nest
+        : i cond0 g_cond_depth
+        : i scrut0 g_scrut_depth
+        : i call0 g_call_nest
+        : i retq0 g_ret_lq
+        : i defer0 g_defer_body_depth
         : i rv ( __diag_recover \ → v { ( parse_toplevel_decl lex syms cg ) } )
         = g_nest_depth nest0
+        = g_bck_closure_depth clo0
+        = g_blk_depth blk0
+        = g_blk_val_depth blkv0
+        = g_loop_nest loop0
+        = g_cond_depth cond0
+        = g_scrut_depth scrut0
+        = g_call_nest call0
+        = g_ret_lq retq0
+        = g_defer_body_depth defer0
         = g_open_op_tt 0
         = g_open_op_pos -1
         = g_open_op_line 0
