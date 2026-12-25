@@ -36,10 +36,9 @@ pairs in the calculus: `= . o f n`, `= . . o f g n`.
   names is as it was;
 - `part_read_on`: a field of a field, in a struct that holds a view.
 
-`A2/CondOver.lean` does it on some runs only: `? e { = x n }`, and
-`= x ( f … x … )`, where nurlc asks whether the call handed `x`'s own value back
-and hands the old one over only where it did not. In the calculus `e` is that
-question and `n` the call's value, a binding of its own.
+`A2/CondOver.lean` does it on some runs only: `? e { = x n }`. nurlc compiles
+`= x ( f … x … )` to such a condition: it asks whether the call handed `x`'s own
+value back, and hands the old one over only where it did not.
 
 - `condOver_typed`: the condition is typed, `x` and each reader are live after
   it, and a binding that depends on none of the names is as it was. A reader
@@ -114,6 +113,11 @@ value again.
 
 ## What stays out
 
+- **The call of `= o ( f … o … )`**: `condOver_typed` types the hand-over it ends
+  in, with the new value a binding of its own. The call's result is a borrow of
+  `o` on some runs; no rule turns it into that binding on the others.
+- **A hand-over on some runs only of what holds a closure by name**: the join may
+  end it (`joinCtx_live`).
 - **A hand-over on some runs only beside a borrowed parameter** or a
   destructor's binding: `Arms` is then to be shown of the two arms, as
   `arms_of` shows it without.
