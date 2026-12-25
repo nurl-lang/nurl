@@ -67514,6 +67514,24 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ | ! ( __elem_owns __se syms ) ( __clone_supported __se syms )
 }
 
+// The words that drop a temporary a call may hand back whole (`bit`), on the runs its own
+// answer says it did not: `f|reg|bit` has reg from the call's answer (mem_drop_arg_temps).
+// Where the result may hold a view (`hv`), only one that the callee's own result does not
+// view (`@.__nurl_vown`, AGORA-1695).
+@ mem_temp_not_handed_back i syms i cg s bit s at s av s call_name s fname i arg_idx b shadowed b hv → s {
+    ? & hv shadowed { ^ ( nurl_str_cat `` `` ) } {}
+    ? != 0 ( nurl_str_starts at `{ i1, ` ) { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
+    ( __dropifv_request at )
+    : ~ s when ( nurl_str_cat bit `` )
+    ? hv {
+        : s viewed ( nurl_cg_reg cg )
+        ( emit_sink_flag_load ( mem_view_own_flag call_name fname arg_idx ) viewed )
+        = when ( __and_not cg bit viewed )
+    } {}
+    : s r ( nurl_cg_reg cg )
+    ^ ( nurl_str_cat4 ( nurl_str_cat4 `f|` r `|` when ) ` ` ( nurl_str_cat4 `h|` r ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
+}
+
 // The temporaries argument `arg_idx` (`av`, type `at`, spelled from token
 // `arg_tt`) of a call to `call_name` leaves its caller: published as
 // `__argtmp_owned__` (drop words for after the call, mem_drop_arg_temps),
@@ -67610,22 +67628,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // F )` leaked the literal on the run f made a new one, agora
             // #760. The literal owns every field it holds: a binding's
             // value went in with it.)
-            // (A result that may hold a view: where the callee's own one views
-            // nothing of the argument, by its summary; AGORA-1823.)
-            : b __lhv ( __ty_holds_view_p __crt )
-            ? && || || ( __is_handle_ty at ) ( __nc_drop_ty at ) || __lw_whole != 0 ( nurl_str_len ( __wrap_twin at ) ) || ! __lhv ! shadowed {
-                : ~ s __lfb ( nurl_str_cat __llb `` )
-                ? __lhv {
-                    : s __lvc ( mem_view_own_flag call_name fname arg_idx )
-                    : s __lvl ( nurl_cg_reg cg )
-                    ( emit_sink_flag_load __lvc __lvl )
-                    = __lfb ( __and_not cg __llb __lvl )
-                } {}
-                : s __lfr ( nurl_cg_reg cg )
-                ? || __lw_opt != 0 ( nurl_str_len ( __wrap_twin at ) ) { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
-                ( __dropifv_request at )
-                : s __lfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __lfr `|` __lfb ) ` ` ( nurl_str_cat4 `h|` __lfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
-                = owned ? == 0 ( nurl_str_len owned ) __lfw ( nurl_str_cat3 owned ` ` __lfw )
+            // (…or an option or a result, by its twin's drop, whatever it holds.)
+            ? | | | ( __is_handle_ty at ) ( __nc_drop_ty at ) __lw_whole & != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) {
+                = owned ( __words_join owned ( mem_temp_not_handed_back syms cg __llb at av call_name fname arg_idx shadowed ( __ty_holds_view_p __crt ) ) )
             } {}
             ? ( __clone_supported __crt syms ) {
                 : s __llq ( nurl_cg_reg cg )
@@ -67929,12 +67934,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // `( pick ( mk ) T )` leaked it, agora #891.)
             : b __tf_sl && __tsl ( __owned_slice_ty ( nurl_llty __crt ) )
             : b __tf_hv ? __tf_sl ( __ty_holds_view_p ( nurl_llty ( __owned_slice_elem ( nurl_llty __crt ) ) ) ) ( __ty_holds_view_p __crt )
-            ? & & != 0 ( nurl_str_len __tlb_one ) | | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) __tf_sl ! __tf_hv {
-                : s __tfr ( nurl_cg_reg cg )
-                ? __tfopt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
-                ( __dropifv_request at )
-                : s __tfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __tfr `|` __tlb_one ) ` ` ( nurl_str_cat4 `h|` __tfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
-                = owned ? == 0 ( nurl_str_len owned ) __tfw ( nurl_str_cat3 owned ` ` __tfw )
+            ? & != 0 ( nurl_str_len __tlb_one ) | | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) __tf_sl {
+                = owned ( __words_join owned ( mem_temp_not_handed_back syms cg __tlb_one at av call_name fname arg_idx shadowed __tf_hv ) )
             } {}
             // The part the result was copied from goes now.
             ? != 0 ( nurl_str_len __tlp ) {
@@ -67968,21 +67969,6 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                         ( emit_sink_flag_load ( mem_argdrop_const syms call_name fname arg_idx ) __thd )
                         : s __tvh ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print __tvh ) ( nurl_print ` = and i1 ` ) ( nurl_print __tvn ) ( nurl_print `, ` ) ( nurl_print __thd ) ( nurl_print `\n` )
-                        // (…and one the callee may hand back whole, on the runs
-                        // its answer says the result is its own: as for a
-                        // result that holds no view, where the callee's walk
-                        // says that it views nothing of this one. AGORA-1695)
-                        ? && != 0 ( nurl_str_len __tlb_one ) || || ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) {
-                            : s __tfc ( mem_view_own_flag call_name fname arg_idx )
-                            : s __tfl ( nurl_cg_reg cg )
-                            ( emit_sink_flag_load __tfc __tfl )
-                            : s __tfv ( __and_not cg __tlb_one __tfl )
-                            : s __tfr ( nurl_cg_reg cg )
-                            ? __tfopt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
-                            ( __dropifv_request at )
-                            : s __tfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __tfr `|` __tfv ) ` ` ( nurl_str_cat4 `h|` __tfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
-                            = owned ? == 0 ( nurl_str_len owned ) __tfw ( nurl_str_cat3 owned ` ` __tfw )
-                        } {}
                         = __tvn __tvh
                     } {}
                     : s __twi ( mem_gate_drop_words cg __tw __tvn )
