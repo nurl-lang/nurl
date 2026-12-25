@@ -158,11 +158,13 @@ The claim says nothing about a program that uses one of these forms
   changes only inside its elements (`CallThruOK`);
 - a function that changes what its parameter's views point into, called
   with an argument that holds views (`A2/HeldViewThruWitness.lean`);
-- an owner given a new value while a binding still reads its old one:
-  the by-name hand-over of a whole `String` or `Vec` owner is covered only
-  in the shape of the two programs of `A2/HandOver.lean`; a field's reader
-  when the field is replaced, and an owner kept where a call may give it
-  its own value back (`= o ( f … o … )`), are outside;
+- an owner given a new value while a binding still reads its old one, where the
+  value holds views, or the owner may be given its own value back by a call
+  (`= o ( f … o … )`). Of an owner or a struct's field of any other type that
+  owns something (`String`, `Vec`, struct, option, result), with any number of
+  readers, the hand-over is typed in every context that allows it
+  (`A2.HandOver.handOverGive_typed`, `A2.HandOver.fieldOver_typed`), once the
+  program is written with the first reader's owner cell;
 - a hand-over out of an `inout` parameter of a `Vec` of views or of a
   library handle;
 - a run-once closure other than one of one capture read once in its body's

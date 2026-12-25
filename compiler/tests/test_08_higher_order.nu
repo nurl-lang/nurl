@@ -4,6 +4,8 @@
 // ylemmän kertaluvun funktiot (map, filter, fold) ja closurejen syöttäminen niille.
 // ============================================================
 
+$ `stdlib/core/vec.nu`
+
 // 1. FOLD: Kertaa listan alkiot ja tiivistää ne yhteen arvoon.
 // Tyyppiparametrit: [A B]. A = listan alkion tyyppi, B = akkumulaattorin tyyppi.
 // Closure saa akkumulaattorin (B) ja alkion (A), ja palauttaa uuden akkumulaattorin (B).
@@ -84,17 +86,25 @@
 
     : i match_count ( filter_in_place [i] mapped_data filtered_data is_large )
 
-    // HUOMAA TÄMÄ TEMPPU: Koska filtered_data on pre-allokoitu 5 paikkaan,
-    // luomme siitä uuden "aliviipaleen" (slice-näkymän), joka on vain match_count pituinen.
-    // NURL-slicen rakenne on { T*, i64 length }. Haetaan alkuperäinen osoitin (. ptr).
-    : [i final_slice @ [i { . filtered_data ptr match_count }
+    // filtered_data on varattu viidelle alkiolle, ja vain match_count ensimmäistä
+    // on tulosta: kopioidaan ne omaan Vec:iinsä.
+    : ( Vec i ) kept ( vec_new [i] )
+    : ~ i k 0
+    ~ < k match_count {
+        ( vec_push [i] kept . filtered_data k )
+        = k + k 1
+    }
 
-    ( nurl_print `Filtered (x>5):  ` )
-    ( print_slice_i final_slice )
+    ( nurl_print `Filtered (x>5):  [ ` )
+    ~ x kept {
+        ( nurl_print ( nurl_str_int x ) )
+        ( nurl_print ` ` )
+    }
+    ( nurl_print `]\n` )
 
     // --- FOLD: summa ---
     : ( @ i i i ) summer \ i acc i x → i { ^ + acc x }
-    : i total_sum ( fold [i i] final_slice 0 summer )
+    : i total_sum ( fold [i i] filtered_data 0 summer )
 
     ( nurl_print `Folded (sum):    ` )
     ( nurl_print ( nurl_str_int total_sum ) )

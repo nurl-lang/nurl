@@ -75,7 +75,7 @@ $ `deps/wasmbuilder/src/build.nu`
 // `@ kernel i x → f` (x is the integer index, returns a double); the module
 // folds in f64 and prints the partial's f64 BIT PATTERN as a decimal integer —
 // so it rides the same stdout→int wire, and the coordinator reinterprets it
-// (work.nu tids_combine float path).
+// (work.nu results_combine float path).
 //
 // kkind 0 (element): the generated main folds kernel(x) over [lo, hi).
 // kkind 1 (chunk):   the kernel is `@ kernel i lo i hi → i` (or `→ f`) and the
@@ -180,9 +180,10 @@ $ `deps/wasmbuilder/src/build.nu`
     ? == ( string_len msg ) 0 { = msg ( string_from `wasm build failed` ) } {}
     : ?Json ne ( json_obj_get j `nurlc_errors` )
     ?? ne { T v → { ( string_push_str msg ` ` ) ( string_push_str msg ( string_data ( json_stringify v ) ) ) } F → {} }
-    // `stderr` is the build service's whole log (nurlc, then wasi-clang);
-    // older services also sent a per-stage `clang_stderr` copy of its tail.
-    : String cs ( __json_field j `stderr` )
+    // `build_log` is the build service's whole log (nurlc, then wasi-clang);
+    // a service older than NURL 0.106.0 calls it `stderr`.
+    : ~ String cs ( __json_field j `build_log` )
+    ? == ( string_len cs ) 0 { = cs ( __json_field j `stderr` ) } {}
     ? > ( string_len cs ) 0 { ( string_push_str msg ` ` ) ( string_push_str msg ( string_data cs ) ) } {}
     ^ msg
 }

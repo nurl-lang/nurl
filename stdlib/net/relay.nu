@@ -60,7 +60,6 @@ $ `stdlib/std/async.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/atomic.nu`
-$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/hash_keyed.nu`
 $ `stdlib/core/rcbox.nu`
 
@@ -278,7 +277,8 @@ $ `stdlib/core/rcbox.nu`
     Atomic live  // 1 = registered + connected, 0 = gone
     ( Channel RelayOut ) outq  // frames for this conn; its writer fiber is the only reader
     Atomic queued  // bytes in outq
-    ( Vec ( Vec u ) ) groups  // the ids of the groups it is in (under the table lock)
+    ( Vec i ) groups  // the groups it is in, by number (under the table lock)
+    ( Vec i ) places  // …and where in each
 }
 
 // A frame on its way out. One frame may wait in many queues, so they share
@@ -287,12 +287,27 @@ $ `stdlib/core/rcbox.nu`
 
 : RelayBytes { ( Vec u ) bytes }
 
-: GroupEntry { ( HashMap i ( Shared RelayEntry ) ) members }
+// Connections under a name: those registered with one pubkey, first come
+// first, or a group's, in no order. A room has a number for as long as it is
+// open, and the number of one that has shut is given out again. The rooms
+// whose names have the hash of one of the `doors`, a power of two of them,
+// are behind it one after another.
+: RelayRoom {
+    ( Vec u ) name
+    ( Vec ( Shared RelayEntry ) ) members
+}
+
+: RelayRooms {
+    ( Vec RelayRoom ) rooms
+    ( Vec i ) after  // per room: the next one behind its door, or -1; of a shut one, the next shut
+    ( Vec i ) doors  // the first room behind each, or -1
+    ( Vec i ) n  // how many are open, and the first shut one, or -1
+}
 
 : RelayServerImpl {
     TcpListener lst
-    ( HashMap ( Vec u ) ( Vec ( Shared RelayEntry ) ) ) clients  // by pubkey, first come first
-    ( HashMap ( Vec u ) ( Shared GroupEntry ) ) groups
+    RelayRooms clients
+    RelayRooms groups
     i nclients
     i next_id
     Atomic verbose  // 1 = log peer connect/disconnect to stdout
@@ -317,7 +332,7 @@ $ `stdlib/core/rcbox.nu`
     : !TcpListener NetErr lr ( tcp_listen host port )
     ^ ?? lr {
         T l → @ !RelayServer NetErr { T @ RelayServer { ( shared_new [RelayServerImpl] @ RelayServerImpl {
-                    l ( map_new [( Vec u ) ( Vec ( Shared RelayEntry ) )] ) ( map_new [( Vec u ) ( Shared GroupEntry )] ) 0 0 ( atomic_new 0 ) ( mutex_new ) } ) } }
+                    l ( __rooms_new ) ( __rooms_new ) 0 0 ( atomic_new 0 ) ( mutex_new ) } ) } }
         F e → @ !RelayServer NetErr { F e }
     }
 }
@@ -340,7 +355,7 @@ $ `stdlib/core/rcbox.nu`
 @ relay_server_groups RelayServer rs__h → i {
     : *RelayServerImpl rs ( __RelayServer_ptr rs__h )
     ( mutex_lock . rs tlock )
-    : i n ( map_len [( Vec u ) ( Shared GroupEntry )] . rs groups )
+    : i n ( vec_at [i] . . rs groups n 0 )
     ( mutex_unlock . rs tlock )
     ^ n
 }
@@ -360,128 +375,173 @@ $ `stdlib/core/rcbox.nu`
     ( nurl_print ( string_data hex ) ) ( nurl_print `\n` )
 }
 
-// Both tables are keyed by bytes a stranger chose.
-@ __rk_hash ( Vec u ) k → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] k ) ) }
-
-@ __rk_get [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k → ?V {
-    ^ ( map_get [( Vec u ) V] m k \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
+@ __rooms_new → RelayRooms {
+    : ( Vec i ) doors ( vec_new [i] )
+    : ( Vec i ) n ( vec_new [i] )
+    ( vec_push [i] n 0 )
+    ( vec_push [i] n -1 )
+    : RelayRooms r @ RelayRooms { ( vec_new [RelayRoom] ) ( vec_new [i] ) doors n }
+    ( __rooms_doors r 16 )
+    ^ r
 }
 
-@ __rk_set [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k sink V v → v {
-    ( map_set [( Vec u ) V] m k v \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
+// The door of the room `name`. (A name is bytes a stranger chose.)
+@ __rooms_door RelayRooms r ( Vec u ) name → i {
+    ^ & ( hash_untrusted_bytes ( slice_from_vec [u] name ) ) - ( vec_len [i] . r doors ) 1
 }
 
-@ __rk_remove [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k → v {
-    ( map_remove [( Vec u ) V] m k \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
+// `many` doors, and every room behind its own.
+@ __rooms_doors RelayRooms r i many → v {
+    ( vec_clear [i] . r doors )
+    ~ < ( vec_len [i] . r doors ) many { ( vec_push [i] . r doors -1 ) }
+    : ~ i at 0
+    ~ < at ( vec_len [RelayRoom] . r rooms ) {
+        : i door ( __rooms_door r . ( vec_at [RelayRoom] . r rooms at ) name )
+        ( vec_put [i] . r after at ( vec_at [i] . r doors door ) )
+        ( vec_put [i] . r doors door at )
+        = at + at 1
+    }
+}
+
+// The number of the room `name`, or -1.
+@ __rooms_find RelayRooms r ( Vec u ) name → i {
+    : ~ i at ( vec_at [i] . r doors ( __rooms_door r name ) )
+    ~ && >= at 0 ! ( __rveq . ( vec_at [RelayRoom] . r rooms at ) name name ) { = at ( vec_at [i] . r after at ) }
+    ^ at
+}
+
+// The same, opened when there is none.
+@ __rooms_open RelayRooms r ( Vec u ) name → i {
+    : i there ( __rooms_find r name )
+    ? >= there 0 { ^ there } {}
+    ( vec_put [i] . r n 0 + ( vec_at [i] . r n 0 ) 1 )
+    : RelayRoom room @ RelayRoom { ( __rcpy name ) ( vec_new [( Shared RelayEntry )] ) }
+    : ~ i at ( vec_at [i] . r n 1 )
+    ? >= at 0 {
+        ( vec_put [i] . r n 1 ( vec_at [i] . r after at ) )
+        ( vec_put [RelayRoom] . r rooms at room )
+    } {
+        = at ( vec_len [RelayRoom] . r rooms )
+        ( vec_push [RelayRoom] . r rooms room )
+        ( vec_push [i] . r after -1 )
+        // (No room is shut now, so all of them have a door.)
+        ? > at ( vec_len [i] . r doors ) { ( __rooms_doors r * 2 ( vec_len [i] . r doors ) ) ^ at } {}
+    }
+    : i door ( __rooms_door r name )
+    ( vec_put [i] . r after at ( vec_at [i] . r doors door ) )
+    ( vec_put [i] . r doors door at )
+    ^ at
+}
+
+@ __rooms_in RelayRooms r i at → ( Vec ( Shared RelayEntry ) ) { ^ . ( vec_at [RelayRoom] . r rooms at ) members }
+
+// A room with nobody left goes.
+@ __rooms_left RelayRooms r i at → v {
+    ? > ( vec_len [( Shared RelayEntry )] ( __rooms_in r at ) ) 0 { ^ } {}
+    : i door ( __rooms_door r . ( vec_at [RelayRoom] . r rooms at ) name )
+    : ~ i before ( vec_at [i] . r doors door )
+    ? == before at { ( vec_put [i] . r doors door ( vec_at [i] . r after at ) ) } {
+        ~ != at ( vec_at [i] . r after before ) { = before ( vec_at [i] . r after before ) }
+        ( vec_put [i] . r after before ( vec_at [i] . r after at ) )
+    }
+    ( vec_put [RelayRoom] . r rooms at @ RelayRoom { ( vec_new [u] ) ( vec_new [( Shared RelayEntry )] ) } )
+    ( vec_put [i] . r after at ( vec_at [i] . r n 1 ) )
+    ( vec_put [i] . r n 1 at )
+    ( vec_put [i] . r n 0 - ( vec_at [i] . r n 0 ) 1 )
 }
 
 @ __relay_ent ( Shared RelayEntry ) e → *RelayEntry { ^ ( shared_ptr [RelayEntry] e ) }
 
-// Everything from here to __relay_group_of reads or edits the tables:
+// Everything from here to __relay_group_leave reads or edits the tables:
 // callers hold the table lock.
 
-// Register `e` under `pk`. F when the server or the key has no room.
+// Register `e` under `pk`. F when the key has no room.
 @ __relay_bind * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) pk → b {
-    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients pk ) {
-        T same → {
-            ? >= ( vec_len [( Shared RelayEntry )] same ) RELAY_MAX_PER_KEY { ^ F } {}
-            ( vec_push [( Shared RelayEntry )] same ( shared_clone [RelayEntry] e ) )
-        }
-        F → {
-            : ( Vec ( Shared RelayEntry ) ) one ( vec_new [( Shared RelayEntry )] )
-            ( vec_push [( Shared RelayEntry )] one ( shared_clone [RelayEntry] e ) )
-            ( __rk_set [( Vec ( Shared RelayEntry ) )] . rs clients ( __rcpy pk ) one )
-        }
-    }
+    : ( Vec ( Shared RelayEntry ) ) same ( __rooms_in . rs clients ( __rooms_open . rs clients pk ) )
+    ? >= ( vec_len [( Shared RelayEntry )] same ) RELAY_MAX_PER_KEY { ^ F } {}
+    ( vec_push [( Shared RelayEntry )] same ( shared_clone [RelayEntry] e ) )
     = . ( __relay_ent e ) pubkey ( __rcpy pk )
     ^ T
 }
 
 @ __relay_unbind * RelayServerImpl rs ( Shared RelayEntry ) e → v {
     : *RelayEntry me ( __relay_ent e )
-    : ~ b empty F
-    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients . me pubkey ) {
-        T same → {
-            : ~ i k 0
-            ~ < k ( vec_len [( Shared RelayEntry )] same ) {
-                ? == . ( __relay_ent ( vec_at [( Shared RelayEntry )] same k ) ) id . me id {
-                    : ?( Shared RelayEntry ) _gone ( vec_remove [( Shared RelayEntry )] same k )
-                } { = k + k 1 }
-            }
-            = empty == 0 ( vec_len [( Shared RelayEntry )] same )
-        }
-        F → {}
-    }
-    ? empty { ( __rk_remove [( Vec ( Shared RelayEntry ) )] . rs clients . me pubkey ) } {}
-}
-
-// The live connection registered longest under `pk`.
-@ __relay_find * RelayServerImpl rs ( Vec u ) pk → ?( Shared RelayEntry ) {
-    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients pk ) {
-        T same → {
-            ~ e same {
-                ? == 1 ( atomic_load . ( __relay_ent e ) live ) { ^ @ ?( Shared RelayEntry ) { T ( shared_clone [RelayEntry] e ) } } {}
-            }
-        }
-        F → {}
-    }
-    ^ @ ?( Shared RelayEntry ) { F }
-}
-
-// F when it is one group too many for this connection.
-@ __relay_group_join * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → b {
-    : *RelayEntry me ( __relay_ent e )
-    ?? ( __relay_group_of rs gid ) {
-        T g → { ? ( map_contains [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members . me id \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } ) { ^ T } {} }
-        F → {}
-    }
-    ? >= ( vec_len [( Vec u )] . me groups ) RELAY_MAX_GROUPS { ^ F } {}
-    ? ?? ( __relay_group_of rs gid ) { T _ → F F → T } {
-        ( __rk_set [( Shared GroupEntry )] . rs groups ( __rcpy gid ) ( shared_new [GroupEntry] @ GroupEntry { ( map_new [i ( Shared RelayEntry )] ) } ) )
-    } {}
-    ?? ( __relay_group_of rs gid ) {
-        T g → {
-            ( map_set [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members . me id ( shared_clone [RelayEntry] e )
-            \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } )
-            ( vec_push [( Vec u )] . me groups ( __rcpy gid ) )
-        }
-        F → {}
-    }
-    ^ T
-}
-
-// Out of the group's table; a group with nobody left goes.
-@ __relay_group_part * RelayServerImpl rs i id ( Vec u ) gid → v {
-    : ~ b empty F
-    ?? ( __rk_get [( Shared GroupEntry )] . rs groups gid ) {
-        T g → {
-            : *GroupEntry gp ( shared_ptr [GroupEntry] g )
-            ( map_remove [i ( Shared RelayEntry )] . gp members id \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } )
-            = empty ( map_is_empty [i ( Shared RelayEntry )] . gp members )
-        }
-        F → {}
-    }
-    ? empty { ( __rk_remove [( Shared GroupEntry )] . rs groups gid ) } {}
-}
-
-@ __relay_group_leave * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → v {
-    : *RelayEntry me ( __relay_ent e )
+    : i at ( __rooms_find . rs clients . me pubkey )
+    ? < at 0 { ^ } {}
+    : ( Vec ( Shared RelayEntry ) ) same ( __rooms_in . rs clients at )
     : ~ i k 0
-    ~ < k ( vec_len [( Vec u )] . me groups ) {
-        ? ( __rveq ( vec_at [( Vec u )] . me groups k ) gid ) {
-            ( vec_remove [( Vec u )] . me groups k )
-            ( __relay_group_part rs . me id gid )
+    ~ < k ( vec_len [( Shared RelayEntry )] same ) {
+        ? == . ( __relay_ent ( vec_at [( Shared RelayEntry )] same k ) ) id . me id {
+            : ?( Shared RelayEntry ) _gone ( vec_remove [( Shared RelayEntry )] same k )
+            ( __rooms_left . rs clients at )
             ^
         } {}
         = k + k 1
     }
 }
 
-@ __relay_group_of * RelayServerImpl rs ( Vec u ) gid → ?( Shared GroupEntry ) {
-    ^ ?? ( __rk_get [( Shared GroupEntry )] . rs groups gid ) {
-        T g → @ ?( Shared GroupEntry ) { T ( shared_clone [GroupEntry] g ) }
-        F → @ ?( Shared GroupEntry ) { F }
+// The live connection registered longest under `pk`.
+@ __relay_find * RelayServerImpl rs ( Vec u ) pk → ?( Shared RelayEntry ) {
+    : i at ( __rooms_find . rs clients pk )
+    ? >= at 0 {
+        : ( Vec ( Shared RelayEntry ) ) same ( __rooms_in . rs clients at )
+        ~ e same {
+            ? == 1 ( atomic_load . ( __relay_ent e ) live ) { ^ @ ?( Shared RelayEntry ) { T ( shared_clone [RelayEntry] e ) } } {}
+        }
+    } {}
+    ^ @ ?( Shared RelayEntry ) { F }
+}
+
+// Which of its groups the group numbered `at` is for this connection, or -1.
+@ __relay_which * RelayEntry me i at → i {
+    : ~ i k - ( vec_len [i] . me groups ) 1
+    ~ && >= k 0 != at ( vec_at [i] . me groups k ) { = k - k 1 }
+    ^ k
+}
+
+// F when it is one group too many for this connection.
+@ __relay_group_join * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → b {
+    : *RelayEntry me ( __relay_ent e )
+    : i there ( __rooms_find . rs groups gid )
+    ? && >= there 0 >= ( __relay_which me there ) 0 { ^ T } {}
+    ? >= ( vec_len [i] . me groups ) RELAY_MAX_GROUPS { ^ F } {}
+    : i at ( __rooms_open . rs groups gid )
+    : ( Vec ( Shared RelayEntry ) ) members ( __rooms_in . rs groups at )
+    ( vec_push [i] . me groups at )
+    ( vec_push [i] . me places ( vec_len [( Shared RelayEntry )] members ) )
+    ( vec_push [( Shared RelayEntry )] members ( shared_clone [RelayEntry] e ) )
+    ^ T
+}
+
+// Out of its group `k`. The group's last member takes the place, and is told;
+// so does the last of the connection's groups.
+@ __relay_group_part * RelayServerImpl rs * RelayEntry me i k → v {
+    : i at ( vec_at [i] . me groups k )
+    : i place ( vec_at [i] . me places k )
+    : ( Vec ( Shared RelayEntry ) ) members ( __rooms_in . rs groups at )
+    ?? ( vec_pop [( Shared RelayEntry )] members ) {
+        T other → {
+            ? < place ( vec_len [( Shared RelayEntry )] members ) {
+                ( vec_put [i] . ( __relay_ent other ) places ( __relay_which ( __relay_ent other ) at ) place )
+                ( vec_put [( Shared RelayEntry )] members place other )
+            } {}
+        }
+        F → {}
     }
+    : i last - ( vec_len [i] . me groups ) 1
+    ( vec_put [i] . me groups k ( vec_at [i] . me groups last ) )
+    ( vec_put [i] . me places k ( vec_at [i] . me places last ) )
+    : ?i _g ( vec_pop [i] . me groups )
+    : ?i _p ( vec_pop [i] . me places )
+    ( __rooms_left . rs groups at )
+}
+
+@ __relay_group_leave * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → v {
+    : *RelayEntry me ( __relay_ent e )
+    : i at ( __rooms_find . rs groups gid )
+    ? < at 0 { ^ } {}
+    : i k ( __relay_which me at )
+    ? >= k 0 { ( __relay_group_part rs me k ) } {}
 }
 
 // The payload from byte `from` of `body` on, as a DELIVER from `src`. None
@@ -547,7 +607,7 @@ $ `stdlib/core/rcbox.nu`
     ? >= . rs nclients RELAY_MAX_CLIENTS { ( mutex_unlock . rs tlock ) ^ @ ?( Shared RelayEntry ) { F } } {}
     = . rs next_id + . rs next_id 1
     : ( Shared RelayEntry ) e ( shared_new [RelayEntry] @ RelayEntry {
-        . rs next_id ( vec_new [u] ) c ( atomic_new 1 ) ( chan_new [RelayOut] ) ( atomic_new 0 ) ( vec_new [( Vec u )] ) } )
+        . rs next_id ( vec_new [u] ) c ( atomic_new 1 ) ( chan_new [RelayOut] ) ( atomic_new 0 ) ( vec_new [i] ) ( vec_new [i] ) } )
     : b ok ( __relay_bind rs e pk )
     ? ok { = . rs nclients + . rs nclients 1 } {}
     ( mutex_unlock . rs tlock )
@@ -573,8 +633,7 @@ $ `stdlib/core/rcbox.nu`
     ( atomic_store . me live 0 )
     ( mutex_lock . rs tlock )
     ( __relay_unbind rs e )
-    ~ gid . me groups { ( __relay_group_part rs . me id gid ) }
-    ( vec_clear [( Vec u )] . me groups )
+    ~ > ( vec_len [i] . me groups ) 0 { ( __relay_group_part rs me - ( vec_len [i] . me groups ) 1 ) }
     = . rs nclients - . rs nclients 1
     ( mutex_unlock . rs tlock )
     ? == 1 ( atomic_load . rs verbose ) { ( __relay_log `-` . me pubkey ) } {}
@@ -614,14 +673,11 @@ $ `stdlib/core/rcbox.nu`
         ?? ( __relay_deliver . me pubkey . f body + 2 ( vec_len [u] gid ) ) {
             T out → {
                 ( mutex_lock . rs tlock )
-                ?? ( __relay_group_of rs gid ) {
-                    T g → {
-                        ( map_each [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members \ i id ( Shared RelayEntry ) de → v {
-                            ? != id . me id { ( __relay_enqueue ( __relay_ent de ) out ) } {}
-                        } )
-                    }
-                    F → {}
-                }
+                : i at ( __rooms_find . rs groups gid )
+                ? >= at 0 {
+                    : ( Vec ( Shared RelayEntry ) ) members ( __rooms_in . rs groups at )
+                    ~ de members { ? != . ( __relay_ent de ) id . me id { ( __relay_enqueue ( __relay_ent de ) out ) } {} }
+                } {}
                 ( mutex_unlock . rs tlock )
             }
             F → {}

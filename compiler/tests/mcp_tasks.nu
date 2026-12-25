@@ -565,6 +565,22 @@ $ `stdlib/core/vec.nu`
         ( nurl_print `  FAIL sweep-unlimited-count\n` ) = fails + fails 1
     } {}
 
+    // ── TTLs that run out one after another, not in the order of making ──
+    : McpTaskStore laps ( mcp_task_store_new )
+    : McpTask late ( mcp_task_create laps `tools/call` `late` ( json_obj_new ) 500000 0 )
+    : McpTask soon ( mcp_task_create laps `tools/call` `soon` ( json_obj_new ) 100000 0 )
+    : McpTask never ( mcp_task_create laps `tools/call` `never` ( json_obj_new ) -1 0 )
+    : McpTask longest ( mcp_task_create laps `tools/call` `longest` ( json_obj_new ) 0x7FFFFFFFFFFFFFFF 0 )
+    : McpTask middle ( mcp_task_create laps `tools/call` `middle` ( json_obj_new ) 300000 0 )
+    : i t0 ( now_ms )
+    : ~ i gone 0
+    : ats [i | 0 200000 250000 400000 600000 900000]
+    ~ at ats { = gone + * gone 10 ( mcp_task_store_sweep laps + t0 at ) }
+    ? != gone 10110 { ( nurl_print `  FAIL sweep-in-turn\n` ) = fails + fails 1 } {}
+    ?? ( mcp_task_find laps ( mcp_task_id never ) ) { T _f → {} F → { ( nurl_print `  FAIL sweep-kept\n` ) = fails + fails 1 } }
+    ?? ( mcp_task_find laps ( mcp_task_id longest ) ) { T _f → {} F → { ( nurl_print `  FAIL sweep-longest\n` ) = fails + fails 1 } }
+    ?? ( mcp_task_find laps ( mcp_task_id soon ) ) { T _f → { ( nurl_print `  FAIL sweep-gone\n` ) = fails + fails 1 } F → {} }
+
     // ── eviction at the cap ──
     // Every task live, so the oldest goes: `first`. Its handle keeps it.
     : McpTaskStore full ( mcp_task_store_new )

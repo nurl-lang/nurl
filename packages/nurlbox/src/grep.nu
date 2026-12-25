@@ -114,11 +114,33 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// One pattern, compiled or literal.
-: GrepPat {
-    Regex rx
+// What a line has to contain: every pattern in one, compiled, or a single
+// literal. -x and -w are part of the pattern, so that a line is accepted when
+// ANY of its matches has the boundaries, not only the leftmost and longest;
+// `group` is then the one that holds the match without them. Under -w the
+// `core`, the pattern alone, is looked for first: most lines have no match of
+// it, or one with the boundaries, and it can be skipped to by its letters.
+: GrepWant {
+    RegexScan scan
+    RegexScan core
+    b word
+    b begun  // `scan` has seen this line
     String lit
     b fixed
+    i group
+}
+
+// A literal as a pattern.
+@ __grep_quote String out s lit → v {
+    : ( Slice u ) t ( slice_of_str lit )
+    : ~ i k 0
+    ~ < k . t len {
+        : i c ( slice_byte t k )
+        // (A backslash before a letter or a digit would mean something.)
+        ? | ( __grep_is_word c ) >= c 128 {} { ( string_push_char out 92 ) }
+        ( string_push_char out c )
+        = k + k 1
+    }
 }
 
 // Case folding is done by lowering both the pattern and the line — the
@@ -142,66 +164,72 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// Does `line` contain a match of pattern `p`? `start`/`len` receive the
-// leftmost match when there is one.
-@ __grep_find GrepPat p s line i flags inout i mstart inout i mlen → b {
-    = mstart -1
-    = mlen 0
-    ? . p fixed {
-        : i at ( nurl_str_find line ( string_data . p lit ) )
-        ? < at 0 { ^ F } {}
-        = mstart at
-        = mlen ( string_len . p lit )
-        ^ T
+// Does `line` contain a match? The leftmost one is then in `mstart` and
+// `mlen`.
+@ __grep_hit inout GrepWant w ( Slice u ) line inout i mstart inout i mlen → b {
+    ? . w fixed {
+        = mstart ( slice_find_bytes line 0 ( string_bytes . w lit ) )
+        = mlen ( string_len . w lit )
+        ^ >= mstart 0
     } {}
-    ?? ( regex_find . p rx line ) {
-        T m → {
-            = mstart . m start
-            = mlen . m len
-            ^ T
+    = . w begun F
+    ? . w word {
+        ?? ( regex_first . w core line ) {
+            T m → {
+                = mstart . m start
+                = mlen . m len
+                : i end + mstart mlen
+                : b before & > mstart 0 ( __grep_is_word ( slice_byte line - mstart 1 ) )
+                ? ! | before & < end . line len ( __grep_is_word ( slice_byte line end ) ) { ^ T } {}
+            }
+            F _ → { ^ F }
         }
+    } {}
+    = . w begun T
+    ?? ( regex_first . w scan line ) {
+        T m → { ( __grep_span w m mstart mlen ) ^ T }
         F _ → { ^ F }
     }
 }
 
-// -w and -x turn a match into a match WITH BOUNDARIES; a plain find is
-// not enough, because the leftmost match may fail the boundary test
-// while a later one passes.
-@ __grep_line_matches GrepPat p s line i flags inout i mstart inout i mlen → b {
-    : ( Slice u ) line_v ( slice_of_str line )
-    : i n ( nurl_str_len line )
-    : ~ i from 0
-    : ~ b found F
-    ~ & ! found <= from n {
-        : s tail ( nurl_str_slice line from - n from )
-        : ~ i s0 -1
-        : ~ i l0 0
-        ? ( __grep_find p tail flags s0 l0 ) {
-            : i abs_start + from s0
-            : i abs_end + abs_start l0
-            : ~ b ok T
-            ? != 0 & flags GREP_LINE {
-                = ok & == abs_start 0 == abs_end n
-            } {}
-            ? != 0 & flags GREP_WORD {
-                ? > abs_start 0 {
-                    ? ( __grep_is_word ( slice_byte line_v - abs_start 1 ) ) { = ok F } {}
-                } {}
-                ? < abs_end n {
-                    ? ( __grep_is_word ( slice_byte line_v abs_end ) ) { = ok F } {}
-                } {}
-            } {}
-            ? ok {
-                = mstart abs_start
-                = mlen l0
-                = found T
-            } {
-                // Step past this match's first byte and look again.
-                = from + abs_start ? > l0 0 1 1
+// The match without its boundaries.
+@ __grep_span inout GrepWant w Match m inout i mstart inout i mlen → v {
+    = mstart . m start
+    = mlen . m len
+    ? > . w group 0 {
+        : ( Vec i ) slots ( vec_new [i] )
+        ( regex_groups . w scan slots )
+        = mstart ( vec_at [i] slots * 2 . w group )
+        = mlen - ( vec_at [i] slots + * 2 . w group 1 ) mstart
+    } {}
+}
+
+// The match after the one at `mstart`, for -o. F: that was the last.
+@ __grep_again inout GrepWant w ( Slice u ) line inout i mstart inout i mlen → b {
+    ? == . w group 0 {
+        ?? ( regex_next . w scan line ) {
+            T m → { ( __grep_span w m mstart mlen ) ^ T }
+            F _ → { ^ F }
+        }
+    } {}
+    ? ! . w begun { ?? ( regex_first . w scan line ) { T _ → {} F _ → { ^ F } } = . w begun T } {}
+    // Under -w a match takes the byte before it along, which may be the last
+    // one's own, or the one an empty match stood before. What then turns out
+    // to begin before the last one ended is passed over.
+    : i begun mstart
+    : i end + mstart mlen
+    : ~ i from ? & > mlen 0 ! ( __grep_is_word ( slice_byte line - end 1 ) ) - end 1 end
+    ~ T {
+        ?? ( regex_next_from . w scan line from ) {
+            T m → {
+                ( __grep_span w m mstart mlen )
+                ? & >= mstart end | > mlen 0 > mstart begun { ^ T } {}
+                = from + . m start 1
             }
-        } { = from + n 1 }
+            F _ → { ^ F }
+        }
     }
-    ^ found
+    ^ F
 }
 
 @ __grep_emit String out s name s line i lineno i flags b with_name b only i mstart i mlen → v {
@@ -228,7 +256,7 @@ $ `stdlib/core/slice.nu`
 
 // Returns 0 when the file had at least one selected line, 1 when it had
 // none, 2 on an I/O error — grep's own exit-code alphabet.
-@ __grep_file ( Vec GrepPat ) pats s path s label i flags b with_name i maxcount inout i total → i {
+@ __grep_file inout GrepWant want s path s label i flags b with_name i maxcount inout i total → i {
     ?? ( bx_reader path ) {
         F _ → { ^ 2 }
         T br → {
@@ -238,36 +266,33 @@ $ `stdlib/core/slice.nu`
             : ~ i lineno 0
             : ~ i hits 0
             : ~ b more T
-            : i np ( vec_len [GrepPat] pats )
             ~ more {
                 ? ( bufreader_read_line_into br line ) {
                     = lineno + lineno 1
-                    : ~ s probe ( string_data line )
-                    ? != 0 & flags GREP_IGNORE {
+                    : b lowered != 0 & flags GREP_IGNORE
+                    ? lowered {
                         ( string_clear lower )
                         ( _grep_lower_into lower ( string_data line ) )
-                        = probe ( string_data lower )
                     } {}
-                    : ~ b hit F
+                    : ( Slice u ) probe ( string_bytes ? lowered lower line )
                     : ~ i mstart -1
                     : ~ i mlen 0
-                    : ~ i pi 0
-                    ~ & ! hit < pi np {
-                        ?? ( vec_get [GrepPat] pats pi ) {
-                            T p → {
-                                ? ( __grep_line_matches p probe flags mstart mlen ) { = hit T } {}
-                            }
-                            F _ → {}
-                        }
-                        = pi + pi 1
-                    }
+                    : ~ b hit ( __grep_hit want probe mstart mlen )
                     ? != 0 & flags GREP_INVERT { = hit ! hit } {}
                     ? hit {
                         = hits + hits 1
                         = total + total 1
                         ? == 0 & flags | | GREP_COUNT GREP_QUIET | GREP_FILES GREP_NOMATCH_FILES {
-                            ( __grep_emit out label ( string_data line ) lineno flags with_name
-                            & != 0 & flags GREP_ONLY == 0 & flags GREP_INVERT mstart mlen )
+                            ? | == 0 & flags GREP_ONLY != 0 & flags GREP_INVERT {
+                                ( __grep_emit out label ( string_data line ) lineno flags with_name F 0 0 )
+                            } {
+                                // Each match on a line of its own, an empty one on none.
+                                : ~ b another T
+                                ~ another {
+                                    ? > mlen 0 { ( __grep_emit out label ( string_data line ) lineno flags with_name T mstart mlen ) } {}
+                                    = another ( __grep_again want probe mstart mlen )
+                                }
+                            }
                             ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
                         } {}
                         ? & > maxcount 0 >= hits maxcount { = more F } {}
@@ -301,7 +326,7 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __grep_walk ( Vec GrepPat ) pats s path i flags b with_name i maxcount inout i total inout i rc → v {
+@ __grep_walk inout GrepWant want s path i flags b with_name i maxcount inout i total inout i rc → v {
     ?? ( fs_lstat path ) {
         F e → {
             ? == 0 & flags GREP_SILENT { ( bx_err_at path ( bx_ioerr e ) ) } {}
@@ -316,7 +341,7 @@ $ `stdlib/core/slice.nu`
                         : ~ i k 0
                         ~ < k n {
                             : String sub ( path_join path ( bx_at names k ) )
-                            ( __grep_walk pats ( string_data sub ) flags with_name maxcount total rc )
+                            ( __grep_walk want ( string_data sub ) flags with_name maxcount total rc )
                             = k + k 1
                         }
                     }
@@ -327,7 +352,7 @@ $ `stdlib/core/slice.nu`
                 }
             } {
                 ? ( stat_is_symlink st ) {} {
-                    : i one ( __grep_file pats path path flags with_name maxcount total )
+                    : i one ( __grep_file want path path flags with_name maxcount total )
                     ? & == one 2 != rc 0 {} {}
                     ? == one 2 { = rc 2 } {}
                 }
@@ -377,43 +402,57 @@ $ `stdlib/core/slice.nu`
             ( bx_err `usage: grep [-EFivncl] PATTERN [FILE]...` )
             = rc 2
         } {
-            : ( Vec GrepPat ) pats ( vec_new [GrepPat] )
+            // One pattern of them all: `(one)|(two)`, within the boundaries
+            // that -x and -w ask for.
+            : String all ( string_new )
             : ~ b compiled T
             : i npat ( vec_len [String] rawpats )
             : ~ i pi 0
             ~ < pi npat {
                 : s raw ( bx_at rawpats pi )
                 : String src ? != 0 & flags GREP_IGNORE ( _grep_lower raw ) ( string_from raw )
-                ? != 0 & flags GREP_FIXED {
-                    ( vec_push [GrepPat] pats @ GrepPat { ( _grep_empty_regex ) src T } )
-                } {
-                    : String ere ? extended ( string_clone src ) ( _bre_to_ere ( string_data src ) )
-                    ?? ( regex_compile ( string_data ere ) ) {
-                        T r → { ( vec_push [GrepPat] pats @ GrepPat { r src F } ) }
-                        F _ → {
-                            ( bx_err_at ( string_data src ) `invalid regular expression` )
-                            = compiled F
-                        }
-                    }
+                : String ere ( string_new )
+                ? != 0 & flags GREP_FIXED { ( __grep_quote ere ( string_data src ) ) } {
+                    ( string_append ere ? extended src ( _bre_to_ere ( string_data src ) ) )
                 }
+                // (Alone, too: `a)|(b` is no pattern, though `(a)|(b)` is.)
+                ? | == 0 ( string_len ere ) ?? ( regex_compile ( string_data ere ) ) { T _ → T F _ → F } {} {
+                    ( bx_err_at ( string_data src ) `invalid regular expression` )
+                    = compiled F
+                }
+                ? > pi 0 { ( string_push_char all 124 ) } {}
+                ( string_push_char all 40 )
+                ( string_append all ere )
+                ( string_push_char all 41 )
                 = pi + pi 1
             }
             ? ! compiled { = rc 2 } {
+                : b word & != 0 & flags GREP_WORD == 0 & flags GREP_LINE
+                : b only & != 0 & flags GREP_ONLY == 0 & flags GREP_INVERT
+                : String pat ( string_from ? != 0 & flags GREP_LINE `^(` ? word `(^|\\W)(` `` )
+                ( string_append pat all )
+                ( string_push_str pat ? != 0 & flags GREP_LINE `)$` ? word `)(\\W|$)` `` )
+                : Regex rx ?? ( regex_compile ( string_data pat ) ) { T r → r F _ → ( _grep_empty_regex ) }
+                : Regex core ? word ?? ( regex_compile ( string_data all ) ) { T r → r F _ → ( _grep_empty_regex ) } ( Regex_share rx )
+                : b fixed & & & != 0 & flags GREP_FIXED == npat 1 == 0 & flags | GREP_LINE GREP_WORD ! only
+                : String lit ? != 0 & flags GREP_IGNORE ( _grep_lower ( bx_at rawpats 0 ) ) ( string_from ( bx_at rawpats 0 ) )
+                : i group ? & word only 2 0
+                : ~ GrepWant want @ GrepWant { ? > group 0 ( regex_scan_caps rx ) ( regex_scan rx ) ( regex_scan core ) word F lit fixed group }
                 : i nfiles - nops first_file
                 : b with_name & == 0 & flags GREP_NOFILES | ( bx_has o `H` ) | > nfiles 1 != 0 & flags GREP_RECURSE
                 : ~ i total 0
                 : ~ i walkrc 0
                 ? == nfiles 0 {
-                    : i one ( __grep_file pats `-` `(standard input)` flags F maxcount total )
+                    : i one ( __grep_file want `-` `(standard input)` flags F maxcount total )
                     ? == one 2 { = walkrc 2 } {}
                 } {
                     : ~ i i first_file
                     ~ < i nops {
                         : s p ( bx_operand o i )
                         ? != 0 & flags GREP_RECURSE {
-                            ( __grep_walk pats p flags with_name maxcount total walkrc )
+                            ( __grep_walk want p flags with_name maxcount total walkrc )
                         } {
-                            : i one ( __grep_file pats p p flags with_name maxcount total )
+                            : i one ( __grep_file want p p flags with_name maxcount total )
                             ? == one 2 {
                                 ? == 0 & flags GREP_SILENT {} {}
                                 = walkrc 2

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_result_literal_with_a_computed_tag.nu:4:50: error: the tag of a result literal is written 'T' or 'F': it says whether the value beside it is the result or the error, which are places of their own. Choose the literal instead of the tag: '? c { @ !String i { T value } } { @ !String i { F error } }'.
+@ f b c String s → !String i { ^ @ !String i { c s } }
+                                               ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

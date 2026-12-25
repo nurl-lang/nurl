@@ -19,6 +19,6 @@ boxed: 29
 drop dog
 boxed: recovered: panic in drop dog
 quiet: 6
-drop cap
 drop quiet
+drop cap
 quiet: no panic
