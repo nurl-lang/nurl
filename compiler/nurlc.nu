@@ -1930,15 +1930,20 @@ unsafe @ nurl_llty s t → s {
     // let a caller's owned-arg-temp drop free the very pointer we
     // returned (bit us as garbage `alloca` types in stage2).
     // Asked of nearly every type the compiler touches, and nearly every
-    // one is already LLVM-shaped: only an unsigned spelling (it has a
-    // `u`) or a vector (`v…`) is rewritten — everything else is a copy.
+    // one is already LLVM-shaped: only an unsigned spelling (a `u` and a
+    // digit) or a vector (`v` and a digit) is rewritten — everything else is
+    // a copy.
     // (A slice's one-word name in the drop lists, __slice_word: its type. Told by
     // its first two bytes, the second read only where the first is no NUL: as a
     // `nurl_str_starts` it was a tenth of this function's cost.)
     : *u tp # *u t
     ? && && == # i . tp 0 37 == # i . tp 1 115 != 0 ( nurl_str_starts t `%sl.` ) { ^ ( nurl_llty ( __slice_of_word t ) ) } {}
-    : i __uat ( nurl_str_find t `u` )
-    ? & < __uat 0 < ( nurl_str_find t `v` ) 0 { ^ # s ( nurl_strdup t ) } {}
+    // (One pass by hand: a type is some ten bytes, and a search for each letter
+    // and a length for the copy were three calls into libc for every one.)
+    : ~ i __n 0
+    : ~ i __c # i . tp 0
+    ~ && != __c 0 ! && || == __c 117 == __c 118 && >= # i . tp + __n 1 48 <= # i . tp + __n 1 57 { = __n + __n 1 = __c # i . tp __n }
+    ? == __c 0 { ^ # s ( nurl_strdup_n t __n ) } {}
     // (A type that is one of these words whole begins with its letter: most
     // that hold a `u` or a `v`, `%Vec__u8`, do not.)
     : i __c0 ( nurl_str_get t 0 )
@@ -81125,9 +81130,10 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // The words of `a`, then those of `b` not already there.
 @ __word_union s a s b → s {
     : ~ s out ( nurl_str_cat a `` )
-    : ~ s rest ( nurl_str_cat b `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    : i n ( nurl_str_len b )
+    : ~ i p 0
+    ~ < p n {
+        : s w ( __next_word b n p )
         ? ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -120689,7 +120695,8 @@ unsafe @ origin_call_arg i syms i result s callee s generic i index i tt s value
     // which is the one known until then).
     : b __known_callee ( __user_callee syms callee generic )
     : i current ( nurl_str_to_int ( nurl_sym_get syms `__origin_return__` ) )
-    ? & & ! __clo_callee != current 0 | == result 0 ! ( mem_ffi_arg_local syms callee index ) {
+    : b __may_keep && ! __clo_callee || == result 0 ! ( mem_ffi_arg_local syms callee index )
+    ? && __may_keep != current 0 {
         : s caller # s ( nurl_peek # s current 7 )
         : i unverified ( origin_summary g_fn_unverified caller )
         ? | == result 0 ! __known_callee {
@@ -120698,7 +120705,7 @@ unsafe @ origin_call_arg i syms i result s callee s generic i index i tt s value
             ( origin_edge argument unverified ( origin_summary g_fn_unverified callee ) index )
         }
     } {}
-    ? & ! __clo_callee | == result 0 & ! __known_callee ! ( mem_ffi_arg_local syms callee index )
+    ? && __may_keep || == result 0 ! __known_callee
     { ( origin_guard_barrier argument ) } {}
     ? == result 0 { ^ } {}
     ( origin_edge argument result ( origin_function callee ) index )
@@ -148806,11 +148813,15 @@ unsafe @ __ir_tier_calls s ir i lvl → s {
 
 // The union of the tiers of the functions of g_crypto_fns this IR calls
 // — `@NAME(` with NAME in the set — or 0.
-@ __ir_calls_crypto s ir → i { ^ ( __ir_calls_level ir g_crypto_fns ) }
+@ __ir_calls_crypto s ir → i { ^ ( __ir_calls_level ir g_crypto_fns 0 ) }
 
-// The union of the tiers of the functions of `set` (name → tier) this
-// IR calls — `@NAME(` with NAME in it — or 0.
-unsafe @ __ir_calls_level s ir i set → i {
+// The union of the tiers of the functions of `set` and of `more` (name →
+// tier; 0 for none) this IR calls — `@NAME(` with NAME in one — or 0. Both
+// in one reading of the body, and none where neither names a function.
+unsafe @ __ir_calls_level s ir i set i more → i {
+    : b in_set && != set 0 != 0 ( __sym_count set )
+    : b in_more && != more 0 != 0 ( __sym_count more )
+    ? ! || in_set in_more { ^ 0 } {}
     : i n ( strlen ir )
     : *u p # *u ir
     : ~ i best 0
@@ -148823,9 +148834,13 @@ unsafe @ __ir_calls_level s ir i set → i {
         ~ & < e n ( __dce_ident_byte # i . p e ) { = e + e 1 }
         ? & & > e st < e n == 40 # i . p e {
             : s nm ( nurl_str_slice ir st - e st )
-            : s cl ( nurl_sym_get set nm )
-            ? != 0 ( nurl_str_len cl ) {
-                = best | best ( nurl_str_to_int cl )
+            ? in_set {
+                : s cl ( nurl_sym_get set nm )
+                ? != 0 ( nurl_str_len cl ) { = best | best ( nurl_str_to_int cl ) } {}
+            } {}
+            ? in_more {
+                : s cl ( nurl_sym_get more nm )
+                ? != 0 ( nurl_str_len cl ) { = best | best ( nurl_str_to_int cl ) } {}
             } {}
         } {}
         = k e
@@ -148851,7 +148866,7 @@ unsafe @ __ir_calls_level s ir i set → i {
         ~ < w g_inl_wrap_n {
             : s ir ( nurl_sym_get g_inl_wrap ( nurl_str_int w ) )
             : s nm ( __ir_fn_name ir )
-            : i got ( __ir_calls_level ir g_crypto_inl )
+            : i got ( __ir_calls_level ir g_crypto_inl 0 )
             : s had ( nurl_sym_get g_crypto_inl nm )
             : i was ? > ( nurl_str_len had ) 0 ( nurl_str_to_int had ) 0
             ? ! ( __tier_contains was got ) {
@@ -148895,7 +148910,7 @@ unsafe @ __ir_calls_level s ir i set → i {
     ~ < i g_simd_defer_n {
         : s k ( nurl_str_int i )
         : s ir ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.ir` ) )
-        : i tier | ( __ir_crypto_level ir ) | ( __ir_calls_crypto ir ) ( __ir_calls_level ir g_crypto_inl )
+        : i tier | ( __ir_crypto_level ir ) ( __ir_calls_level ir g_crypto_fns g_crypto_inl )
         : b wide ( __vabi_sig ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.r` ) ) ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.p` ) ) )
         ? & == tier 0 ! wide {
             ( nurl_sym_def g_simd_plain ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.n` ) )
@@ -148948,7 +148963,7 @@ unsafe @ __ir_calls_level s ir i set → i {
         : s k ( nurl_str_int i )
         : s ir0 ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.ir` ) )
         : i own ( __ir_crypto_level ir0 )
-        : i called | ( __ir_calls_crypto ir0 ) ( __ir_calls_level ir0 g_crypto_inl )
+        : i called ( __ir_calls_level ir0 g_crypto_fns g_crypto_inl )
         : i lvl | own called
         : s ir ? > lvl 0 ( __ir_tier_calls ir0 lvl ) ( nurl_str_cat ir0 `` )
         ( emit_multiversion ir ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.n` ) )
@@ -150910,7 +150925,10 @@ unsafe @ __body_end_known i lex i at b find → i {
     : ~ i p + at 1
     : ~ i depth 1
     ~ & > depth 0 < p len {
-        : i c & # i . src p 255
+        : ~ i c & # i . src p 255
+        // (Most bytes are a letter or stand before `/`, a space or a
+        // parenthesis: none of them counts here.)
+        ~ && | < c 47 & > c 96 < c 123 < + p 1 len { = p + p 1 = c & # i . src p 255 }
         ? == c 96 {
             = p + p 1
             ~ & < p len != & # i . src p 255 96 {
@@ -153062,9 +153080,11 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
     ^ ( nurl_str_cat3 t ` ` v )
 }
 
-@ priv_is_private s fname → b {
-    ? < ( nurl_str_len fname ) 3 { ^ F } {}
-    ? | != ( nurl_str_get fname 0 ) 95 != ( nurl_str_get fname 1 ) 95 { ^ F } {}
+unsafe @ priv_is_private s fname → b {
+    // (Asked of every name a body reads: byte by byte, each read only where
+    // the one before it is no NUL, and no length of the whole name.)
+    : *u fp # *u fname
+    ? || || != # i . fp 0 95 != # i . fp 1 95 == # i . fp 2 0 { ^ F } {}
     // Already carries a file-scope marker: a generic instantiation's
     // synthesized `@ <resolved>__<Type>` source re-enters gen_fn_decl and
     // scan_fn_sigs — mangling it AGAIN would define a symbol no call site
@@ -158312,6 +158332,26 @@ unsafe @ __jrnl_blank_jt_stores i ls i le → v {
     }
 }
 
+// Blank every slot's registration and its end in function `fi`, in one
+// reading of the body.
+unsafe @ __jrnl_blank_slot_calls i fi → v {
+    : *u mp # *u # s g_dce_mod
+    : i en ( nurl_peek # s g_dce_end fi )
+    : ~ i p ( nurl_peek # s g_dce_start fi )
+    ~ < p en {
+        : i rel ( nurl_memmem_range # s + g_dce_mod p - en p `  call void @nurl_journal_` 26 )
+        ? < rel 0 { = p en } {
+            : i ls + p rel
+            : i le ( __mp_eol ls en )
+            : s nm # s + # i mp + ls 26
+            : b push == 0 # i ( strncmp nm `push_drop2(` 11 )
+            ? push { ( __jrnl_blank_jt_stores ls le ) } {}
+            ? || push == 0 # i ( strncmp nm `forget_slot(` 12 ) { ( __jrnl_blank_line ls le ) } {}
+            = p le
+        }
+    }
+}
+
 // Blank (as a comment) every line of function `fi` that starts with `pat`.
 unsafe @ __jrnl_blank_calls i fi s pat i pn → v {
     : *u mp # *u # s g_dce_mod
@@ -159152,8 +159192,7 @@ unsafe @ __jrnl_elide i n b lib → v {
         // every journal call is blanked above already, so these scans and
         // the one below find nothing — each was a pass over the body.)
         ? & & != 0 ( nurl_peek # s g_dce_live fi ) == 0 ( nurl_peek # s g_mp fi ) != 0 ( nurl_peek # s g_ext fi ) {
-            ( __jrnl_blank_calls fi `  call void @nurl_journal_push_drop2(` 37 )
-            ( __jrnl_blank_calls fi `  call void @nurl_journal_forget_slot(` 38 )
+            ( __jrnl_blank_slot_calls fi )
             // (…nor, an env's drop method, the env's block: the runtime
             // frees it as soon as the method returns — __cenv_drop_fns.)
             ? == ( __mp_fn_clo_kind fi ) 3 { ( __jrnl_blank_calls fi `  call void @nurl_journal_push(i8* %env)` 40 ) } {}
