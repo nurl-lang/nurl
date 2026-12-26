@@ -75,7 +75,9 @@ function global:Move-Item {
     $global:moves++
     if ($global:moves -ge $global:killAt) {
         if ($global:killHow -eq "kill") { [Environment]::Exit(99) }
-        if ($global:moves -lt $global:killAt + 20) { throw "the file is open in another program" }
+        # ("fail": one rename, each of its 20 tries. "stuck": every one from there
+        # on, those that take the swap back too.)
+        if ($global:killHow -eq "stuck" -or $global:moves -lt $global:killAt + 20) { throw "the file is open in another program" }
     }
     Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force -ErrorAction Stop
 }
@@ -160,7 +162,7 @@ try {
     # Stopped at any rename of the swap, the prefix is still a NURL install
     # and the next run ends the job (AGORA-1909). A rename that fails instead
     # takes the ones before it back.
-    $stops = 0; $unrepaired = @(); $lost = @(); $undone = @()
+    $stops = 0; $unrepaired = @(); $lost = @(); $undone = @(); $gone = @(); $kept = 0
     for ($k = 1; ; $k++) {
         New-Prefix -Installed
         $rc = Stop-Release $prefix $k "kill"
@@ -179,11 +181,34 @@ try {
             (Read-Text "bin\nurlc.bat") -ne "old nurlc" -or (Read-Text "build\gone-upstream") -ne "x" -or
             (Read-Text "bin\nurl-cert.exe") -ne "from the registry" -or (Read-Text "nurl.bat") -ne "old driver" -or
             $null -ne (Read-Text "libexec\get-nurl.ps1") -or (Get-Leftover).Count -ne 0) { $undone += $k; Write-Host $out }
+
+        # The renames that would take it back fail too: the old files are the
+        # only copy there is, and the next run ends the job.
+        New-Prefix -Installed
+        $rc = Stop-Release $prefix $k "stuck"
+        $texts = @(Get-ChildItem -Recurse -Force -File -LiteralPath $prefix | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) })
+        $missing = @("old nurl", "old nurlc", "old compiler", "old stdlib", "old driver", "from the registry", "publish-token") |
+            Where-Object { $texts -notcontains $_ }
+        if ((Get-Leftover).Count -ne 0) { if ($out -match "are kept") { $kept++ } else { $gone += $k } }
+        if ($rc -eq 0 -or $missing) { $gone += $k; Write-Host $out }
+        $rc = Install-Release
+        if ($rc -ne 0 -or (Read-Text "build\nurlc.exe") -ne "new compiler" -or (Get-Leftover).Count -ne 0) { $gone += $k; Write-Host $out }
     }
     Check ($stops -ge 10) "the installer was stopped at each of its $stops renames"
     Check ($lost.Count -eq 0) "  no file of the user's is lost ($lost)"
     Check ($unrepaired.Count -eq 0) "  and running it again ends the job ($unrepaired)"
     Check ($undone.Count -eq 0) "a rename that fails leaves the old toolchain whole ($undone)"
+    Check ($gone.Count -eq 0 -and $kept -ge 5) "what cannot be put back is kept ($gone)"
+
+    # The first install, a rename failing: nothing is left, so the next is a first one.
+    $left = @()
+    for ($k = 1; ; $k++) {
+        New-Prefix
+        if ((Stop-Release $prefix $k "fail") -eq 0) { break }
+        if ($k -gt 60) { throw "the first install never got past its renames" }
+        if (Get-ChildItem -Force -LiteralPath $prefix) { $left += $k; Write-Host $out }
+    }
+    Check ($k -gt 5 -and $left.Count -eq 0) "a first install that fails leaves nothing ($left)"
 
     # Stopped while it unpacks into a prefix that had nothing in it.
     New-Prefix
@@ -203,11 +228,22 @@ try {
     }
 
     Publish-Release $good
-    New-Prefix
-    Write-Tree $prefix @{ "thesis.txt" = "not a toolchain" }
+    # (Whatever a name in it looks like.)
+    foreach ($theirs in @("notes.txt", "notes.old-deadbeef", "docs.old-deadbeef", ".stage-deadbeef", ".stage-deadbeef\photo.jpg", ".stage-deadbeef\nurl")) {
+        New-Prefix
+        Write-Tree $prefix @{ "docs\thesis.txt" = "not a toolchain"; $theirs = "mine" }
+        $rc = Install-Release
+        Check ($rc -ne 0 -and (Read-Text "docs\thesis.txt") -eq "not a toolchain" -and (Read-Text $theirs) -eq "mine" -and
+            $null -eq (Read-Text "nurl.bat")) "a directory that is not a NURL install is refused, with a $theirs in it"
+    }
+    New-Prefix -Installed
+    Write-Tree $prefix @{ "notes.old-deadbeef" = "mine"; "bin\mytool.exe.old-deadbeef" = "mine"; ".stage-deadbeef\photo.jpg" = "mine"
+        "zig.old-deadbeef\zig.exe" = "was running"; "bin\nurl.exe.old-deadbeef" = "was running" }
     $rc = Install-Release
-    Check ($rc -ne 0 -and (Read-Text "thesis.txt") -eq "not a toolchain" -and $null -eq (Read-Text "nurl.bat")) `
-        "a directory that is not a NURL install is refused"
+    Check ($rc -eq 0 -and (Read-Text "notes.old-deadbeef") -eq "mine" -and (Read-Text "bin\mytool.exe.old-deadbeef") -eq "mine" -and
+        (Read-Text ".stage-deadbeef\photo.jpg") -eq "mine") "and what is not the installer's own stays"
+    Check ($null -eq (Read-Text "zig.old-deadbeef\zig.exe") -and $null -eq (Read-Text "bin\nurl.exe.old-deadbeef")) `
+        "what an older installer left behind goes"
 }
 finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }

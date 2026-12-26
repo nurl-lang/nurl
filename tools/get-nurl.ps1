@@ -54,14 +54,18 @@ function Use-OwnModulePath {
 }
 Use-OwnModulePath
 
-# Everything this installer replaces is RENAMED: the old path aside, to
-# <name>.old-<id>, then the new one into its place. Nothing is deleted before
-# the whole of the new toolchain stands. A delete takes seconds for zig's
-# 20 000 files, and a terminal closed in them left a prefix with no compiler
-# in it; and Windows refuses to delete what is running (bin\nurl.exe during
-# `nurl upgrade`), where it allows the rename.
-function New-StalePath($p) {
-    return ($p + ".old-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+# Everything this installer replaces is RENAMED: the old path aside, to the
+# same place under .stage-<id>\old, then the new one into its place. Nothing
+# is deleted before the whole of the new toolchain stands. A delete takes
+# seconds for zig's 20 000 files, and a terminal closed in them left a prefix
+# with no compiler in it; and Windows refuses to delete what is running
+# (bin\nurl.exe during `nurl upgrade`), where it allows the rename.
+#
+# .stage-<id> is this installer's own directory: the new toolchain is unpacked
+# to its nurl\, and it is there from before the first rename until after the
+# last.
+function New-Swap($prefix, $stage) {
+    return @{ Prefix = $prefix; Aside = (Join-Path $stage "old"); Steps = (New-Object System.Collections.ArrayList) }
 }
 
 # Rename $from to $to. A virus scanner that still reads a freshly unpacked
@@ -73,42 +77,61 @@ function Move-IntoPlace($from, $to) {
     }
 }
 
-# One step of the swap: $path aside, and $new (when there is one) in its place.
-# What was done is written to $log first, so Undo-Swap can take it back.
-function Switch-ToolchainPath($log, $path, $new) {
+# One step of the swap: $rel of the prefix aside, and $new (when there is one)
+# in its place. What is done is noted first, so Undo-Swap can take it back.
+function Switch-ToolchainPath($swap, $rel, $new) {
+    $path = Join-Path $swap.Prefix $rel
     $step = @{ Path = $path; Old = $null; New = $new }
     if (Test-Path -LiteralPath $path) {
-        $step.Old = New-StalePath $path
-        [void]$log.Add($step)
+        $step.Old = Join-Path $swap.Aside $rel
+        New-Item -ItemType Directory -Force -Path ([System.IO.Path]::GetDirectoryName($step.Old)) | Out-Null
+        [void]$swap.Steps.Add($step)
         try { Move-IntoPlace $path $step.Old }
         catch { throw "$path is in use, close what has it open and run the installer again: $($_.Exception.Message)" }
-    } else { [void]$log.Add($step) }
+    } else { [void]$swap.Steps.Add($step) }
     if ($new) { Move-IntoPlace $new $path }
 }
 
-# The swap failed on the way: each step back, the last one first.
-function Undo-Swap($log) {
-    for ($i = $log.Count - 1; $i -ge 0; $i--) {
-        $step = $log[$i]
-        if ($step.New -and -not (Test-Path -LiteralPath $step.New) -and (Test-Path -LiteralPath $step.Path)) {
-            Move-IntoPlace $step.Path $step.New
-        }
-        if ($step.Old -and (Test-Path -LiteralPath $step.Old) -and -not (Test-Path -LiteralPath $step.Path)) {
-            Move-IntoPlace $step.Old $step.Path
-        }
+# The swap failed on the way: each step back, the last one first. Returns the
+# old paths that would not go back: they are still where they were put aside.
+function Undo-Swap($swap) {
+    $kept = @()
+    for ($i = $swap.Steps.Count - 1; $i -ge 0; $i--) {
+        $step = $swap.Steps[$i]
+        try {
+            if ($step.New -and -not (Test-Path -LiteralPath $step.New) -and (Test-Path -LiteralPath $step.Path)) {
+                Move-IntoPlace $step.Path $step.New
+            }
+            if ($step.Old -and (Test-Path -LiteralPath $step.Old) -and -not (Test-Path -LiteralPath $step.Path)) {
+                Move-IntoPlace $step.Old $step.Path
+            }
+        } catch { }
+        if ($step.Old -and (Test-Path -LiteralPath $step.Old)) { $kept += $step.Old }
     }
+    return $kept
 }
 
-# The staging directories and the .old-<id> paths of this run and of any that
-# was stopped. (What is still running cannot go: the next run takes it.)
-function Get-StalePath($prefix) {
-    foreach ($d in @($prefix, (Join-Path $prefix "bin"), (Join-Path $prefix "build"))) {
-        if (Test-Path -LiteralPath $d) {
-            Get-ChildItem -Force -LiteralPath $d -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '\.old-[0-9a-f]{8}$' -or $_.Name -match '^\.stage-[0-9a-f]{8}$' }
-        }
+# The staging directories in the prefix, of this run and of any that was
+# stopped: a directory of that name with nothing in it but what this installer
+# puts there. (A name alone is no proof that it is ours to delete.)
+function Get-StagePath($prefix) {
+    Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object {
+        $_.PSIsContainer -and $_.Name -match '^\.stage-[0-9a-f]{8}$' -and
+        -not (Get-ChildItem -Force -LiteralPath $_.FullName -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.PSIsContainer -or @("nurl", "old") -notcontains $_.Name })
     }
 }
+# Those, and what the installers up to v0.106.0 left beside the toolchain's own
+# paths, <name>.old-<id>, when it was running.
+function Get-StalePath($prefix) {
+    Get-StagePath $prefix
+    foreach ($d in @("", "bin", "build")) {
+        $names = if ($d) { '(nurl|nurlc|nurlfmt|nurlpkg|nurl-cert)\.(exe|bat)' } else { '(build|stdlib|docs|zig|formal|libexec)' }
+        Get-ChildItem -Force -LiteralPath (Join-Path $prefix $d) -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "^$names\.old-[0-9a-f]{8}$" }
+    }
+}
+# (What is still running cannot go: the next run takes it.)
 function Remove-StalePath($prefix) {
     foreach ($item in @(Get-StalePath $prefix)) {
         Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue
@@ -179,6 +202,7 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
 $stage = $null
 $swap = $null
+$madeBin = $false
 try {
     Write-Host "downloading $archive ($Version)..."
     $zip = Join-Path $tmp $archive
@@ -242,9 +266,9 @@ try {
     Write-Host "installing to $Prefix..."
     if (Test-Path -LiteralPath $Prefix) {
         $isNurl  = (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurlc.exe"))
-        # (A run that was stopped leaves its staging directory or .old-<id>
-        # paths, and bin\nurl.bat may be among them: ours, and this run ends it.)
-        $isNurl  = $isNurl -or [bool]@(Get-StalePath $Prefix)
+        # (A run that was stopped leaves its staging directory, and bin\nurl.bat
+        # may be in there: ours, and this run ends it.)
+        $isNurl  = $isNurl -or [bool]@(Get-StagePath $Prefix)
         $isEmpty = -not (Get-ChildItem -Force -LiteralPath $Prefix -ErrorAction SilentlyContinue)
         if (-not ($isNurl -or $isEmpty)) {
             throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path."
@@ -277,22 +301,23 @@ try {
     # after the last of them: stopped anywhere in between, the prefix has every
     # old and new file still, and a second run finishes the job. A step that
     # fails (a file somebody holds open) takes back the ones before it.
-    $swap = New-Object System.Collections.ArrayList
+    $swap = New-Swap $Prefix $stage
     $binDir = Join-Path $Prefix "bin"
+    $madeBin = -not (Test-Path -LiteralPath $binDir)
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     $newBin = Join-Path $new "bin"
     $shipped = @(Get-ChildItem -Force -LiteralPath $new | ForEach-Object { $_.Name })
     $shippedBin = @(Get-ChildItem -Force -LiteralPath $newBin | ForEach-Object { $_.Name })
     foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
-        if ($shipped -notcontains $d) { Switch-ToolchainPath $swap (Join-Path $Prefix $d) $null }
+        if ($shipped -notcontains $d) { Switch-ToolchainPath $swap $d $null }
     }
     foreach ($name in $shipped) {
-        if ($name -ne "bin") { Switch-ToolchainPath $swap (Join-Path $Prefix $name) (Join-Path $new $name) }
+        if ($name -ne "bin") { Switch-ToolchainPath $swap $name (Join-Path $new $name) }
     }
     # bin\ is merged file by file, because it also holds what `nurlpkg install`
     # put there; and last, so the commands name a toolchain that is there.
     foreach ($name in $shippedBin) {
-        Switch-ToolchainPath $swap (Join-Path $binDir $name) (Join-Path $newBin $name)
+        Switch-ToolchainPath $swap (Join-Path "bin" $name) (Join-Path $newBin $name)
     }
     # (.exe names too: a NURL_HOME that once held them, or a nurl-cert that
     # `nurlpkg install` put there, would be found before the .bat shim.)
@@ -300,7 +325,7 @@ try {
     # they would call an executable that is gone.)
     foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
                      "nurlfmt.bat", "nurl-cert.bat")) {
-        if ($shippedBin -notcontains $f) { Switch-ToolchainPath $swap (Join-Path $binDir $f) $null }
+        if ($shippedBin -notcontains $f) { Switch-ToolchainPath $swap (Join-Path "bin" $f) $null }
     }
 
     if (-not (Test-Path -LiteralPath (Join-Path $binDir "nurl.bat"))) {
@@ -351,7 +376,19 @@ try {
 }
 finally {
     # (also after Ctrl+C, which ends a script here)
-    if ($swap) { Undo-Swap $swap }
+    if ($swap) {
+        $kept = @(Undo-Swap $swap)
+        if ($kept) {
+            # (The only copy there is: it stays, and so does the staging
+            # directory that says the prefix is ours.)
+            Write-Host "These files of the old toolchain could not be put back, and are kept:"
+            foreach ($k in $kept) { Write-Host "    $k" }
+            Write-Host "Close what has files in $Prefix open and run the installer again."
+            $stage = $null
+        } elseif ($madeBin -and -not (Get-ChildItem -Force -LiteralPath $binDir -ErrorAction SilentlyContinue)) {
+            Remove-Item -Force -LiteralPath $binDir -ErrorAction SilentlyContinue
+        }
+    }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     if ($stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
 }

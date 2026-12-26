@@ -120,7 +120,8 @@ class InstallerUnpack(unittest.TestCase):
 
     def install(self, stop_at=None, how="kill"):
         """Run the installer; with `stop_at`, end it at its Nth `mv`: killed
-        (no trap runs, as when the power goes), or the rename failing."""
+        (no trap runs, as when the power goes), or the rename failing; `stuck`,
+        every one from there on fails, those that take the swap back too."""
         env = dict(os.environ)
         if stop_at is not None:
             shim = os.path.join(self.tmp, "shim")
@@ -131,8 +132,8 @@ class InstallerUnpack(unittest.TestCase):
             with open(os.path.join(shim, "mv"), "w") as fh:
                 fh.write(
                     "#!/bin/sh\nn=$(($(cat '%s') + 1)); printf %%s $n > '%s'\n"
-                    "if [ $n -eq %d ]; then %s; fi\nPATH='%s'; exec mv \"$@\"\n"
-                    % (count, count, stop_at,
+                    "if [ $n %s %d ]; then %s; fi\nPATH='%s'; exec mv \"$@\"\n"
+                    % (count, count, "-ge" if how == "stuck" else "-eq", stop_at,
                        "kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1",
                        env["PATH"]))
             os.chmod(os.path.join(shim, "mv"), 0o755)
@@ -227,8 +228,81 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertNoStagingLeft()
         self.assertGreater(k, 7)
 
+    def test_what_cannot_be_put_back_is_kept(self):
+        """The rename fails, and so do those that would take the swap back:
+        the old files are the only copy there is, and the next run ends it."""
+        self.publish(self.good_release())
+        kept = 0
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            r = self.install(stop_at=k, how="stuck")
+            if r.returncode == 0:
+                break
+            with self.subTest(stuck_from=k):
+                held = {}
+                for top, _, names in os.walk(self.prefix):
+                    for name in names:
+                        with open(os.path.join(top, name)) as fh:
+                            held[fh.read()] = os.path.join(top, name)
+                for old in ("old compiler\n", "old stdlib\n", "old driver\n",
+                            "#!/bin/sh\necho old-nurl\n", "#!/bin/sh\necho old-nurlc\n"):
+                    self.assertIn(old, held)
+                if any("/.stage." in path for path in held.values()):
+                    kept += 1
+                    self.assertIn(b"are kept in", r.stdout + r.stderr)
+                self.assertUserState()
+                r = self.install()
+                self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+                self.assertEqual(self.read("build/nurlc"), "new compiler\n")
+                self.assertUserState()
+                self.assertNoStagingLeft()
+        self.assertGreater(kept, 4)
+
+    def test_a_first_install_that_fails_leaves_nothing(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            if self.install(stop_at=k, how="fail").returncode == 0:
+                break
+            with self.subTest(failed_at=k):
+                self.assertEqual(os.listdir(self.prefix), [])
+        self.assertGreater(k, 4)
+
+    def test_a_link_is_put_back_as_the_link_it_was(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            link = os.path.join(self.prefix, "bin/nurl")
+            os.rename(link, link + "-real")
+            os.symlink("nurl-real", link)
+            if self.install(stop_at=k, how="fail").returncode == 0:
+                break
+            with self.subTest(failed_at=k):
+                self.assertEqual(os.readlink(link), "nurl-real")
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+        self.assertGreater(k, 7)
+
+    def test_a_directory_named_as_a_staging_one_is_no_proof(self):
+        """Somebody's own directory, whatever a name in it looks like."""
+        self.publish(self.good_release())
+        for rel in (".stage.2024/photo", ".stage.2024-tour/nurl/photo", ".stage.2024"):
+            with self.subTest(theirs=rel):
+                shutil.rmtree(self.prefix, ignore_errors=True)
+                for name in (rel, "docs/thesis"):
+                    path = os.path.join(self.prefix, name)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w") as fh:
+                        fh.write("mine\n")
+                r = self.install()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(b"refusing to overwrite", r.stderr)
+                self.assertEqual(self.read(rel), "mine\n")
+                self.assertEqual(self.read("docs/thesis"), "mine\n")
+
     def test_a_first_install_stopped_while_unpacking_is_no_obstacle(self):
-        half = os.path.join(self.prefix, ".stage.99999999", "zig")
+        half = os.path.join(self.prefix, ".stage.99999999", "nurl", "zig")
         os.makedirs(half)
         self.publish(self.good_release())
         r = self.install()

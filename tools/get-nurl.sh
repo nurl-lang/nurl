@@ -205,10 +205,22 @@ esac
 # the shipped binaries, build/, stdlib/, docs/, zig/, formal/, libexec/, the shims.
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
+#
+# The staging directories in the prefix, .stage.<pid>, of runs that were
+# stopped: a directory of that name with nothing in it but what this script
+# puts there. (A name alone is no proof that it is ours to delete.)
+stages() {
+    for s in "$PREFIX"/.stage.[0-9]*; do
+        case "${s##*/.stage.}" in *[!0-9]*) continue ;; esac
+        [ -d "$s" ] && [ ! -L "$s" ] || continue
+        [ -z "$(ls -A "$s" 2>/dev/null | grep -vx -e nurl -e old)" ] || continue
+        printf '%s\n' "$s"
+    done
+}
 if [ -e "$PREFIX" ]; then
-    # (.stage.<pid>: a run that was stopped. Ours, and this one ends it.)
+    # (A run that was stopped left its staging directory: this one ends it.)
     if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ] \
-        || ls -d "$PREFIX"/.stage.[0-9]* >/dev/null 2>&1; then
+        || [ -n "$(stages)" ]; then
         :
     else
         err "'$PREFIX' exists, is not empty, and is not a NURL install (no bin/nurl) — refusing to overwrite it. Remove it yourself or set NURL_HOME to a fresh path."
@@ -225,40 +237,58 @@ mkdir -p "$PREFIX"
 # means every failure up to the last moment leaves the existing install intact,
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
-stage="$PREFIX/.stage.$$"
-aside="$stage.old"
+# (A run that was stopped may have had this process number: a container's
+# numbers start over. Its directory stays until this run has ended the job.)
+id=$$
+while [ -e "$PREFIX/.stage.$id" ]; do id=$((id + 1)); done
+stage="${PREFIX:?}/.stage.$id"
+new="${stage:?}/nurl"
+old="${stage:?}/old"
 swapped=""
-rm -rf "$stage" "$aside"
-mkdir -p "$stage" "$aside/bin" || err "cannot create staging directory $stage"
-# Both are inside the prefix, so they must be cleaned up on every exit path,
-# not just this one — extend the trap that already owns $tmp. A swap that
-# failed on the way is taken back first: what went in goes out, and what was
-# there is there again.
+made_bin=""
+mkdir -p "$new" "$old/bin" || err "cannot create staging directory $stage"
+# It is inside the prefix, so it must be cleaned up on every exit path, not
+# just this one — extend the trap that already owns $tmp. A swap that failed on
+# the way is taken back first: what went in goes back to the staging directory,
+# and what was there is there again. (A symbolic link counts as there whether
+# or not its target is.)
+there() { [ -e "$1" ] || [ -L "$1" ]; }
 undo_swap() {
-    printf '%s' "$swapped" | while IFS= read -r rel; do
-        if [ ! -e "$stage/$rel" ]; then rm -rf "${PREFIX:?}/$rel"; fi
-        if [ -e "$aside/$rel" ] && [ ! -e "$PREFIX/$rel" ]; then mv "$aside/$rel" "$PREFIX/$rel"; fi
-    done
+    printf '%s' "$swapped" | {
+        rc=0
+        while IFS= read -r rel; do
+            there "$new/$rel" || mv "$PREFIX/$rel" "$new/$rel" || rc=1
+            if there "$old/$rel" && ! there "$PREFIX/$rel"; then mv "$old/$rel" "$PREFIX/$rel" || rc=1; fi
+        done
+        exit $rc
+    }
 }
 cleanup() {
-    [ -z "$swapped" ] || undo_swap || true
-    rm -rf "$tmp" "$stage" "$aside"
+    rm -rf "$tmp"
+    if [ -n "$swapped" ] && ! undo_swap; then
+        # (The only copy there is: it stays, and so does the staging directory
+        # that says the prefix is ours.)
+        info "files of the old toolchain could not be put back, and are kept in $old — run the installer again."
+        return
+    fi
+    rm -rf "${stage:?}"
+    [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-tar xzf "$tmp/$archive" -C "$stage" --strip-components=1 \
+tar xzf "$tmp/$archive" -C "$new" --strip-components=1 \
     || err "unpacking $archive failed — the existing install in $PREFIX was not touched."
 
 # Completeness is checked on the STAGED tree, before anything is removed.
-[ -x "$stage/bin/nurl" ] || err "the downloaded archive looks incomplete (no bin/nurl) — the existing install in $PREFIX was not touched."
+[ -x "$new/bin/nurl" ] || err "the downloaded archive looks incomplete (no bin/nurl) — the existing install in $PREFIX was not touched."
 
 # Now the swap. Directories are replaced wholesale so a file deleted upstream
 # cannot linger; bin/ is merged file by file, because it also holds programs
 # the user installed with `nurlpkg install`.
 #
-# It is renames alone: what was there goes aside, to .stage.<pid>.old, and is
+# It is renames alone: what was there goes aside, to .stage.<pid>/old, and is
 # deleted after the last of them (zig/ alone is 20 000 files, seconds a closed
 # terminal could fall in). A file is replaced in one step, with no moment when
 # it is missing.
@@ -271,35 +301,35 @@ switch_path() {
     swapped="$swapped$1
 "
     if [ -d "$PREFIX/$1" ] && [ ! -L "$PREFIX/$1" ]; then
-        mv "$PREFIX/$1" "$aside/$1"
+        mv "$PREFIX/$1" "$old/$1"
     elif [ -e "$PREFIX/$1" ] || [ -L "$PREFIX/$1" ]; then
         # (a symbolic link, or a file system with no hard links: moved)
-        { [ ! -L "$PREFIX/$1" ] && ln "$PREFIX/$1" "$aside/$1" 2>/dev/null; } || mv "$PREFIX/$1" "$aside/$1"
+        { [ ! -L "$PREFIX/$1" ] && ln "$PREFIX/$1" "$old/$1" 2>/dev/null; } || mv "$PREFIX/$1" "$old/$1"
     fi
-    mv -f "$stage/$1" "$PREFIX/$1"
+    mv -f "$new/$1" "$PREFIX/$1"
 }
-mkdir -p "$PREFIX/bin"
+[ -d "$PREFIX/bin" ] || { mkdir "$PREFIX/bin"; made_bin=1; }
 # Everything the archive ships at the top level — build/, stdlib/, docs/, zig/,
 # nurl.sh, env, and whatever a future release adds — without deleting what is
 # there beside it; then bin/, so its commands name a toolchain that is there.
-for f in "$stage"/* "$stage"/.[!.]*; do
+for f in "$new"/* "$new"/.[!.]*; do
     [ -e "$f" ] || continue
     [ "$(basename "$f")" != bin ] || continue
     switch_path "$(basename "$f")"
 done
-for f in "$stage/bin/"*; do
+for f in "$new/bin/"*; do
     [ -e "$f" ] || continue
     switch_path "bin/$(basename "$f")"
 done
 
 [ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
 swapped=""
-rm -rf "$stage" "$aside"
+made_bin=""
+rm -rf "${stage:?}"
 # What a run that was stopped left (one that still runs has its own).
-for f in "$PREFIX"/.stage.[0-9]*; do
-    [ -e "$f" ] || continue
-    pid="${f##*/.stage.}"
-    kill -0 "${pid%%.*}" 2>/dev/null || rm -rf "$f"
+stages | while IFS= read -r s; do
+    if [ "${s##*/.stage.}" != $$ ] && kill -0 "${s##*/.stage.}" 2>/dev/null; then continue; fi
+    rm -rf "${s:?}"
 done
 
 # ── Smoke-test: the shipped binaries must at least *load* ───────────────
