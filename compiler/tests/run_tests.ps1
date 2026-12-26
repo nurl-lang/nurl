@@ -467,7 +467,7 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
         if (-not $proc.WaitForExit([int]($CompileTimeout * 1000))) {
             $proc.Kill($true)
             $proc.WaitForExit()
-            throw "Tool timed out after ${CompileTimeout}s: $exe"
+            throw "Tool timed out after ${CompileTimeout}s on ${name}: $exe"
         }
         return @{ Code = $proc.ExitCode; Out = $o.Result; Err = $e.Result }
     }

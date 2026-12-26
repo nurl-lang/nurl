@@ -54,31 +54,21 @@ function Use-OwnModulePath {
 }
 Use-OwnModulePath
 
-# Delete a toolchain-owned path. Anything Windows refuses to delete because
-# it is IN USE (the running nurlpkg.exe during `nurl upgrade`) is renamed
-# out of the way instead - a rename is permitted where a delete is not -
-# and swept the next time the installer runs.
-function New-StalePath($p) {
-    return ($p + ".old-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-}
-function Remove-ToolchainPath($p) {
-    if (-not (Test-Path -LiteralPath $p)) { return }
-    try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; return } catch { }
-    # Something under $p is in use. Clear what we can, rename what we can't.
-    # A foreach, not ForEach-Object: inside a catch block $_ is the error
-    # record, so a pipeline's $_.FullName there is $null - which is how
-    # replacing a running bin\nurl.exe used to abort `nurl upgrade`.
-    # (For a file, Get-ChildItem yields the file itself.)
-    foreach ($item in @(Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue)) {
-        $f = $item.FullName
-        try { Remove-Item -LiteralPath $f -Force -ErrorAction Stop }
-        catch { Move-Item -LiteralPath $f -Destination (New-StalePath $f) -Force }
-    }
-    # A lone file is gone by now (deleted or renamed); a directory may
-    # still hold the renamed files, so it is renamed aside as a whole.
-    if (-not (Test-Path -LiteralPath $p)) { return }
-    try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop }
-    catch { Move-Item -LiteralPath $p -Destination (New-StalePath $p) -Force }
+# Everything this installer replaces is RENAMED: the old path aside, to the
+# same place under .nurl-install\run-<id>\old, then the new one into its place. Nothing
+# is deleted before the whole of the new toolchain stands. A delete takes
+# seconds for zig's 20 000 files, and a terminal closed in them left a prefix
+# with no compiler in it; and Windows refuses to delete what is running
+# (bin\nurl.exe during `nurl upgrade`), where it allows the rename.
+#
+# .nurl-install is this installer's own directory in the prefix, there while a
+# run is at work and after one that was stopped. A run makes it first and
+# deletes it last, so it says that the prefix is ours, where a name could only
+# be guessed at; and a run has its file `owner` open, which nobody else can
+# then open: one run at a time, and Windows closes it for one that is killed.
+# The new toolchain is unpacked to the run's nurl\.
+function New-Swap($prefix, $stage) {
+    return @{ Prefix = $prefix; Aside = (Join-Path $stage "old"); Steps = (New-Object System.Collections.ArrayList) }
 }
 
 # Rename $from to $to. A virus scanner that still reads a freshly unpacked
@@ -87,6 +77,133 @@ function Move-IntoPlace($from, $to) {
     for ($i = 1; ; $i++) {
         try { Move-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return }
         catch { if ($i -ge 20) { throw } ; Start-Sleep -Milliseconds 250 }
+    }
+}
+
+# One step of the swap: $rel of the prefix aside, and $new (when there is one)
+# in its place. What is done is noted first, so Undo-Swap can take it back.
+function Switch-ToolchainPath($swap, $rel, $new) {
+    $path = Join-Path $swap.Prefix $rel
+    $step = @{ Path = $path; Old = $null; New = $new }
+    if (Test-Path -LiteralPath $path) {
+        $step.Old = Join-Path $swap.Aside $rel
+        New-Item -ItemType Directory -Force -Path ([System.IO.Path]::GetDirectoryName($step.Old)) | Out-Null
+        [void]$swap.Steps.Add($step)
+        try { Move-IntoPlace $path $step.Old }
+        catch { throw "$path is in use, close what has it open and run the installer again: $($_.Exception.Message)" }
+    } else { [void]$swap.Steps.Add($step) }
+    if ($new) { Move-IntoPlace $new $path }
+}
+
+# The swap failed on the way: each step back, the last one first. Returns what
+# would not go: an old path still where it was put aside, or a new one still in
+# its place.
+function Undo-Swap($swap) {
+    $kept = @()
+    for ($i = $swap.Steps.Count - 1; $i -ge 0; $i--) {
+        $step = $swap.Steps[$i]
+        try {
+            if ($step.New -and -not (Test-Path -LiteralPath $step.New) -and (Test-Path -LiteralPath $step.Path)) {
+                Move-IntoPlace $step.Path $step.New
+            }
+            if ($step.Old -and (Test-Path -LiteralPath $step.Old) -and -not (Test-Path -LiteralPath $step.Path)) {
+                Move-IntoPlace $step.Old $step.Path
+            }
+        } catch { }
+        if ($step.Old -and (Test-Path -LiteralPath $step.Old)) { $kept += $step.Old }
+        elseif ($step.New -and -not (Test-Path -LiteralPath $step.New)) { $kept += $step.Path }
+    }
+    return $kept
+}
+
+# Is the prefix ours by what else is in it, the toolchain or nothing?
+function Test-Install($prefix) {
+    (Test-Path -LiteralPath (Join-Path $prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $prefix "bin\nurlc.exe")) -or
+        -not (Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne ".nurl-install" })
+}
+$OwnerText = "NURL installer`n"
+# Has a run made the directory $work? By what its owner says; one that cannot be
+# read is open: a run is at work.
+function Test-Owner($work) {
+    $owner = Join-Path $work "owner"
+    if (-not (Test-Path -LiteralPath $owner -PathType Leaf)) { return $false }
+    try { [System.IO.File]::ReadAllText($owner) -ceq $OwnerText } catch [System.IO.IOException] { $true }
+}
+# Is there a .nurl-install a run has made? (An empty one is no proof.)
+function Test-Stopped($prefix) {
+    $work = Get-Item -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue
+    [bool]$work -and $work.PSIsContainer -and -not ($work.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+        (Test-Owner $work.FullName)
+}
+# This run's turn: returns the open `owner`.
+function Enter-Prefix($prefix) {
+    $work = Join-Path $prefix ".nurl-install"
+    $owner = Join-Path $work "owner"
+    $notOurs = "$work is not this installer's, or holds files that are not: move it away and run the installer again. Nothing in $prefix was replaced."
+    for ($i = 1; ; $i++) {
+        $is = Get-Item -Force -LiteralPath $work -ErrorAction SilentlyContinue
+        if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { throw $notOurs }
+        # (A run's first file there is owner, and that goes last.)
+        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $owner -PathType Leaf)) {
+            if ($i -lt 3) { Start-Sleep -Milliseconds 200; continue }
+            throw $notOurs
+        }
+        New-Item -ItemType Directory -Force -Path $work | Out-Null
+        try { $lock = [System.IO.File]::Open($owner, "OpenOrCreate", "ReadWrite", "None") }
+        catch {
+            # (a run that ends deletes the directory between the two)
+            if ($i -lt 3 -and -not (Test-Path -LiteralPath $owner)) { continue }
+            throw "another installer is at work in ${prefix}: wait for it, or close it, and run this again ($($_.Exception.InnerException.Message))"
+        }
+        # What it says is read now that nobody else can write it.
+        $entered = $false
+        try {
+            $text = [System.Text.Encoding]::ASCII.GetBytes($OwnerText)
+            if ($lock.Length -eq 0) {
+                # (New, or of a run that was stopped before it had written it:
+                # then nothing else is there.)
+                if (Get-ChildItem -Force -LiteralPath $work | Where-Object { $_.Name -ne "owner" }) { throw $notOurs }
+                $lock.Write($text, 0, $text.Length)
+                $lock.Flush()
+            } else {
+                $said = New-Object byte[] ($text.Length + 1)
+                $n = $lock.Read($said, 0, $said.Length)
+                if ([System.Text.Encoding]::ASCII.GetString($said, 0, $n) -cne $OwnerText) { throw $notOurs }
+            }
+            $entered = $true
+            return $lock
+        } finally { if (-not $entered) { $lock.Dispose() } }
+    }
+}
+# The turn given up. .nurl-install goes too, but for $keep, and where a run's
+# directory is still needed or in use: the next run takes that.
+function Exit-Prefix($prefix, $lock, $keep) {
+    $lock.Close()
+    $work = Join-Path $prefix ".nurl-install"
+    # (Somebody's files in there: by owner the next run knows the directory.)
+    if ($keep -or @(Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "owner" }).Count) { return }
+    # (Not recursive: nothing but what a run makes is deleted.)
+    try { [System.IO.File]::Delete((Join-Path $work "owner")); [System.IO.Directory]::Delete($work) } catch { }
+}
+# The staging directories, of this run and of any that was stopped.
+function Get-StagePath($prefix) {
+    Get-ChildItem -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSIsContainer -and $_.Name -match '^run-[0-9a-f]{8}$' }
+}
+# Those, and what the installers up to v0.106.0 left beside the toolchain's own
+# paths, <name>.old-<id>, when it was running.
+function Get-StalePath($prefix) {
+    Get-StagePath $prefix
+    foreach ($d in @("", "bin", "build")) {
+        $names = if ($d) { '(nurl|nurlc|nurlfmt|nurlpkg|nurl-cert)\.(exe|bat)' } else { '(build|stdlib|docs|zig|formal|libexec)' }
+        Get-ChildItem -Force -LiteralPath (Join-Path $prefix $d) -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "^$names\.old-[0-9a-f]{8}$" }
+    }
+}
+# (What is still running cannot go: the next run takes it.)
+function Remove-StalePath($prefix) {
+    foreach ($item in @(Get-StalePath $prefix)) {
+        Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -152,7 +269,10 @@ $Prefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 $tmp = Join-Path $env:TEMP ("nurl-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
+$lock = $null
 $stage = $null
+$swap = $null
+$madeBin = $false
 try {
     Write-Host "downloading $archive ($Version)..."
     $zip = Join-Path $tmp $archive
@@ -215,9 +335,9 @@ try {
     }
     Write-Host "installing to $Prefix..."
     if (Test-Path -LiteralPath $Prefix) {
-        $isNurl  = (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurlc.exe"))
-        $isEmpty = -not (Get-ChildItem -Force -LiteralPath $Prefix -ErrorAction SilentlyContinue)
-        if (-not ($isNurl -or $isEmpty)) {
+        # (A run that was stopped leaves .nurl-install, and bin\nurl.bat may be
+        # in there: ours, and this run ends the job.)
+        if (-not ((Test-Install $Prefix) -or (Test-Stopped $Prefix))) {
             throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path."
         }
     }
@@ -228,7 +348,8 @@ try {
     # leaves the toolchain that is there as it was, and the swap is a handful
     # of renames on one volume. ZipFile, not Expand-Archive, which takes
     # minutes for the bundled zig's 20 000 files in Windows PowerShell 5.1.
-    $stage = Join-Path $Prefix (".stage-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $lock = Enter-Prefix $Prefix
+    $stage = Join-Path $Prefix (".nurl-install\run-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     try { [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage) }
     catch { throw "unpacking $archive failed - the existing install in $Prefix was not touched: $($_.Exception.Message)" }
@@ -244,49 +365,57 @@ try {
     # stdlib\, docs\, zig\, formal\ and libexec\ go wholesale so a file
     # deleted upstream cannot linger.
     #
-    # Windows cannot DELETE a running executable - and `nurl upgrade`
-    # is exactly that case: nurlpkg.exe upgrading the tree it runs
-    # from. It CAN be renamed, so anything undeletable is moved aside
-    # as <name>.old-<id> and swept on the next run. (POSIX needs none
-    # of this: unlinking a running binary is legal there.)
-    foreach ($d in @($Prefix, (Join-Path $Prefix "bin"), (Join-Path $Prefix "build"))) {
-        if (Test-Path -LiteralPath $d) {
-            Get-ChildItem -Force -LiteralPath $d -Filter "*.old-*" -ErrorAction SilentlyContinue |
-                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-    # (.exe names too: a NURL_HOME that once held them, or a nurl-cert that
-    # `nurlpkg install` put there, would be found before the .bat shim.)
-    # (And the shims of the tools an archive may come without: left behind,
-    # they would call an executable that is gone.)
-    foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
-                     "nurlfmt.bat", "nurl-cert.bat")) {
-        Remove-ToolchainPath (Join-Path $Prefix "bin\$f")
-    }
-    foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
-        Remove-ToolchainPath (Join-Path $Prefix $d)
-    }
-    # Everything the archive ships takes its place; bin\ is merged file by
-    # file, because it also holds what `nurlpkg install` put there.
-    foreach ($item in @(Get-ChildItem -Force -LiteralPath $new)) {
-        $dest = Join-Path $Prefix $item.Name
-        if ($item.Name -eq "bin" -and (Test-Path -LiteralPath $dest)) {
-            foreach ($f in @(Get-ChildItem -Force -LiteralPath $item.FullName)) {
-                $to = Join-Path $dest $f.Name
-                Remove-ToolchainPath $to
-                Move-IntoPlace $f.FullName $to
-            }
-        } else {
-            Remove-ToolchainPath $dest
-            Move-IntoPlace $item.FullName $dest
-        }
-    }
-
-    if (-not (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat"))) {
-        throw "install looks incomplete: $Prefix\bin\nurl.bat missing."
-    }
-
+    # The new tree goes in by renames alone, and what was there is deleted
+    # after the last of them: stopped anywhere in between, the prefix has every
+    # old and new file still, and a second run finishes the job. A step that
+    # fails (a file somebody holds open) takes back the ones before it.
     $binDir = Join-Path $Prefix "bin"
+    $newBin = Join-Path $new "bin"
+    $shipped = @(Get-ChildItem -Force -LiteralPath $new | ForEach-Object { $_.Name })
+    $shippedBin = @(Get-ChildItem -Force -LiteralPath $newBin | ForEach-Object { $_.Name })
+    # Command names that go though nothing takes their place. (.exe names: a
+    # NURL_HOME that once held them, or a nurl-cert that `nurlpkg install` put
+    # there, would be found before the .bat shim. And the shims of the tools an
+    # archive may come without: left behind, they would call an executable that
+    # is gone.)
+    $retired = @(@("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
+                   "nurlfmt.bat", "nurl-cert.bat") | Where-Object { $shippedBin -notcontains $_ })
+    # A directory where the toolchain has a file is somebody's own.
+    $files = @(Get-ChildItem -Force -File -LiteralPath $new | ForEach-Object { $_.Name }) +
+        @($shippedBin + $retired | ForEach-Object { Join-Path "bin" $_ })
+    foreach ($f in $files) {
+        $path = Join-Path $Prefix $f
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            throw "$path is a directory, and the toolchain has a file of that name: move it away and run the installer again. Nothing in $Prefix was replaced."
+        }
+    }
+    $swap = New-Swap $Prefix $stage
+    $madeBin = -not (Test-Path -LiteralPath $binDir)
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
+        if ($shipped -notcontains $d) { Switch-ToolchainPath $swap $d $null }
+    }
+    foreach ($name in $shipped) {
+        if (@("bin", "build") -notcontains $name) { Switch-ToolchainPath $swap $name (Join-Path $new $name) }
+    }
+    # bin\ is merged file by file, because it also holds what `nurlpkg install`
+    # put there.
+    foreach ($name in $shippedBin) {
+        Switch-ToolchainPath $swap (Join-Path "bin" $name) (Join-Path $newBin $name)
+    }
+    foreach ($f in $retired) { Switch-ToolchainPath $swap (Join-Path "bin" $f) $null }
+    # build\ last. `nurl upgrade` runs from there and reads the version there,
+    # so until all the rest is in place it does not say there is nothing to do.
+    if ($shipped -contains "build") { Switch-ToolchainPath $swap "build" (Join-Path $new "build") }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $binDir "nurl.bat"))) {
+        throw "install looks incomplete: $binDir\nurl.bat missing."
+    }
+    $swap = $null
+    $stage = $null
+    Remove-StalePath $Prefix
+    Exit-Prefix $Prefix $lock $false
+    $lock = $null
 
     # This session: `iex` evaluates in the caller's session, so we can put
     # NURL on PATH right now - no separate command to copy-paste.
@@ -329,6 +458,24 @@ try {
     Write-Host "Then:  nurl --version   |   nurlpkg install nq   |   nurl upgrade  (later)"
 }
 finally {
+    # (also after Ctrl+C, which ends a script here)
+    $keep = $false
+    if ($swap) {
+        $kept = @(Undo-Swap $swap)
+        if ($kept) {
+            # (An old file aside is the only copy there is: it stays, and so
+            # does .nurl-install, that says the prefix is ours.)
+            Write-Host "The swap could not be taken back whole. These are kept where they are:"
+            foreach ($k in $kept) { Write-Host "    $k" }
+            Write-Host "Close what has files in $Prefix open and run the installer again."
+            $stage = $null
+            $keep = $true
+        } elseif ($madeBin -and -not (Get-ChildItem -Force -LiteralPath $binDir -ErrorAction SilentlyContinue)) {
+            Remove-Item -Force -LiteralPath $binDir -ErrorAction SilentlyContinue
+        }
+    }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     if ($stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
+    # (.nurl-install stays too where nothing else says whose the prefix is.)
+    if ($lock) { Exit-Prefix $Prefix $lock ($keep -or -not (Test-Install $Prefix)) }
 }

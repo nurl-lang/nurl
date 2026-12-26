@@ -22,6 +22,9 @@
 #                           default: a missing checksum file or a missing
 #                           sha256 tool ABORTS the install rather than
 #                           silently trusting unverified bytes.
+#    NURL_TAKE_OVER         the runs this one takes the prefix over from: only
+#                           what an installer that refused to start says here,
+#                           and only once you know that the other is gone.
 #
 #  POSIX sh — no bashisms; works under dash/ash/busybox.
 # ============================================================
@@ -205,8 +208,28 @@ esac
 # the shipped binaries, build/, stdlib/, docs/, zig/, formal/, libexec/, the shims.
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
+#
+# $work is this script's own directory in the prefix, there while a run is at
+# work and after one that was stopped. In it a run has run.<id>/ with the new
+# toolchain (nurl/) and what it replaced (old/); and owner.<id>, an empty file,
+# says that the run <id> wants the prefix or has it.
+work="${PREFIX:?}/.nurl-install"
+there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
+# Is the prefix ours by what else is in it, the toolchain or nothing?
+is_install() {
+    [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] \
+        || [ -z "$(ls -A "$PREFIX" 2>/dev/null | grep -vx '\.nurl-install')" ]
+}
+# The runs an owner's file is there of, one <id> a line.
+owners() {
+    for o in "$work"/owner.[0-9]*.*; do
+        if [ -f "$o" ] && [ ! -L "$o" ] && [ ! -s "$o" ]; then printf '%s\n' "${o##*/owner.}"; fi
+    done
+}
+was_stopped() { [ -d "$work" ] && [ ! -L "$work" ] && [ -n "$(owners)" ]; }
 if [ -e "$PREFIX" ]; then
-    if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ]; then
+    # (A run that was stopped left $work: this one ends the job.)
+    if is_install || was_stopped; then
         :
     else
         err "'$PREFIX' exists, is not empty, and is not a NURL install (no bin/nurl) — refusing to overwrite it. Remove it yourself or set NURL_HOME to a fresh path."
@@ -223,54 +246,188 @@ mkdir -p "$PREFIX"
 # means every failure up to the last moment leaves the existing install intact,
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
-stage="$PREFIX/.stage.$$"
-rm -rf "$stage"
-mkdir -p "$stage" || err "cannot create staging directory $stage"
-# The staging directory is inside the prefix, so it must be cleaned up on every
-# exit path, not just this one — extend the trap that already owns $tmp.
-trap 'rm -rf "$tmp" "$stage"' EXIT
-tar xzf "$tmp/$archive" -C "$stage" --strip-components=1 \
+# A run's <id> is <process>.<machine>.<boot>.<container>.<name>: a process number
+# says which process it is with the three after it (as numbers; 0: not known).
+number() { cksum | cut -d' ' -f1; }
+# (The machine is one by its id and its name: images of containers share ids.)
+machine_id() { cat /etc/machine-id || cat /var/lib/dbus/machine-id || sysctl -n kern.hostuuid || sysctl -n kern.uuid; }
+here=0
+if [ -n "$(machine_id 2>/dev/null)" ]; then here="$({ machine_id; uname -n; } 2>/dev/null | number)"; fi
+here="$here.$({ cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id || echo 0; } 2>/dev/null | number)"
+here="$here.$({ readlink /proc/self/ns/pid || echo 0; } 2>/dev/null | number)"
+me="$$.$here.${tmp##*/}"
+run="${work:?}/run.$me"
+new="$run/nurl"
+old="$run/old"
+claim="" # our <id>, once our owner.<id> is there
+turn=""  # …and the prefix is ours
+swapped=""
+made_bin=""
+# It is inside the prefix, so it must be cleaned up on every exit path, not
+# just this one — extend the trap that already owns $tmp. A swap that failed on
+# the way is taken back first: what went in goes back to the staging directory,
+# and what was there is there again.
+#
+# $swapped has a line for each path begun: its name where something was there,
+# +name where nothing was. What is in $old is whole (switch_path), so it goes
+# back whatever has come in its place, half a copy too; and what is not in
+# $old was not touched yet.
+undo_swap() {
+    printf '%s' "$swapped" | {
+        rc=0
+        while IFS= read -r rel; do
+            at="$PREFIX/${rel#+}"
+            back="$new/${rel#+}"
+            case "$rel" in
+                +*)
+                    there "$at" || continue
+                    if there "$back"; then rm -rf "${at:?}" || rc=1
+                    else mv "$at" "$back" || rc=1; fi
+                    ;;
+                *)
+                    there "$old/$rel" || continue
+                    # (still the one file under both names: it never left)
+                    if [ ! -L "$at" ] && [ "$old/$rel" -ef "$at" ]; then continue; fi
+                    if [ -L "$at" ]; then rm -f "$at"
+                    elif [ -d "$at" ]; then { ! there "$back" && mv "$at" "$back"; } || { rc=1; continue; }
+                    fi
+                    mv -f "$old/$rel" "$at" || rc=1
+                    ;;
+            esac
+        done
+        exit $rc
+    }
+}
+cleanup() {
+    # (Once begun it is not broken off: a second Ctrl-C would stop it with the
+    # prefix half put back, and nobody told.)
+    trap '' HUP INT TERM
+    # (The prefix first: nothing that fails here may end the shell before it.)
+    if [ -n "$swapped" ] && ! undo_swap; then
+        # (The only copy there is: it stays, and so does $work, that says the
+        # prefix is ours.)
+        info "files of the old toolchain could not be put back, and are kept in $old — run the installer again." || true
+        rm -rf "$tmp" || true
+        return
+    fi
+    rm -rf "$tmp" || true
+    if [ -z "$turn" ]; then
+        # (Never ours: only what says that we wanted it is taken back.)
+        [ -z "$claim" ] || rm -f "$work/owner.$claim" || true
+        rmdir "$work" 2>/dev/null || true
+        return 0
+    fi
+    rm -rf "${run:?}" || true
+    [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
+    # (What a run before this one kept is still needed, and so is $work; and
+    # so it is where nothing else says whose the prefix is.)
+    is_install || return 0
+    for r in "$work"/run.*; do if there "$r"; then return 0; fi; done
+    leave_prefix
+}
+# One run at a time: two that swap the same paths would each put aside, and
+# back, what the other brought. A run says first that it wants the prefix, by a
+# file of its own, and has it once it sees no other's whose process lives: of
+# two that both live, the one that said so later sees the other's. What a run
+# that was stopped left of itself, at whatever point, is in nobody's way.
+#
+# May run $1 be alive? ($who: its process.) One of another machine or container
+# may: only its own can tell.
+lives() {
+    IFS=. read -r pid machine boot container rest <<ID
+$1
+ID
+    who="process $pid"
+    case " ${NURL_TAKE_OVER:-} " in *" $1 "*) return 1 ;; esac
+    [ "$machine.$boot.$container" != "$here" ] || {
+        [ "$pid" != "$$" ] || return 1
+        # (kill says no of another user's process too.)
+        kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ] \
+            || { [ ! -d "/proc/$$" ] && ps -p "$pid" > /dev/null 2>&1; }
+        return
+    }
+    # (Of this machine, before it was started again: gone.)
+    if [ "$machine" = "${here%%.*}" ] && [ "$machine" != 0 ] && [ -n "$rest" ]; then
+        at="${here#*.}"
+        [ "$boot" = "${at%%.*}" ] || return 1
+    fi
+    who="process $pid of another machine or container"
+}
+# Is another's there that lives ($other, $who)? With "first", only one that goes
+# before ours: it has begun its work, or its name is the lesser.
+other_lives() {
+    while IFS= read -r other; do
+        [ -n "$other" ] && [ "$other" != "$claim" ] && lives "$other" || continue
+        [ "${1:-}" = first ] || return 0
+        ! there "$work/run.$other" || return 0
+        [ "$(printf '%s\n%s\n' "$other" "$claim" | LC_ALL=C sort | head -n1)" = "$claim" ] || return 0
+    done <<OWNERS
+$(owners)
+OWNERS
+    return 1
+}
+busy() { err "another installer ($who) is at work in $PREFIX. If you know that it is gone, run this again with NURL_TAKE_OVER='${NURL_TAKE_OVER:+$NURL_TAKE_OVER }$other' in the environment."; }
+take_prefix() {
+    tries=0
+    while [ -z "$claim" ]; do
+        mkdir "$work" 2>/dev/null || true
+        if there "$work" && { [ -L "$work" ] || [ ! -d "$work" ]; }; then
+            err "$work is not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
+        fi
+        # (A run's first file there is its owner's, and that goes last.)
+        inside="$(ls -A "$work" 2>/dev/null)" || inside=""
+        if [ -n "$inside" ] && [ -z "$(owners)" ]; then
+            err "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
+        fi
+        ! other_lives || busy
+        # (A run that ends may delete $work between the two.)
+        if (: > "$work/owner.$me") 2>/dev/null; then
+            claim="$me"
+        else
+            tries=$((tries + 1))
+            [ "$tries" -lt 5 ] || err "cannot write in $work. Nothing in $PREFIX was replaced."
+            sleep 1
+        fi
+    done
+    # Of those that came at once one waits for the others to give way.
+    tries=0
+    while other_lives; do
+        ! other_lives first || busy
+        tries=$((tries + 1))
+        [ "$tries" -lt 10 ] || busy
+        sleep 1
+    done
+    turn=1
+}
+# The turn given up. Nothing but what runs make is deleted: while the prefix is
+# ours, their directories and the files of those that were stopped, then our
+# file, and last $work, unless another run has its file there. Where somebody's
+# files are in $work, our file stays: the next run knows by it that $work is ours.
+leave_prefix() {
+    rm -rf "$work"/run.* || return 1
+    while IFS= read -r o; do
+        if [ -z "$o" ] || [ "$o" = "$claim" ] || lives "$o"; then continue; fi
+        rm -f "$work/owner.$o" || return 1
+    done <<OWNERS
+$(owners)
+OWNERS
+    if [ -z "$(ls -A "$work" | grep -v '^owner\.[0-9]')" ]; then rm -f "$work/owner.$claim" || return 1; fi
+    claim=""
+    turn=""
+    rmdir "$work" 2>/dev/null || true
+    return 0
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+take_prefix
+mkdir -p "$new" "$old/bin" || err "cannot create the staging directory $run"
+tar xzf "$tmp/$archive" -C "$new" --strip-components=1 \
     || err "unpacking $archive failed — the existing install in $PREFIX was not touched."
 
 # Completeness is checked on the STAGED tree, before anything is removed.
-[ -x "$stage/bin/nurl" ] || err "the downloaded archive looks incomplete (no bin/nurl) — the existing install in $PREFIX was not touched."
-
-# Now the swap. Directories are replaced wholesale so a file deleted upstream
-# cannot linger; bin/ is merged file by file, because it also holds programs
-# the user installed with `nurlpkg install`.
-#
-# Unlinking a RUNNING binary is fine on POSIX (the kernel keeps the inode
-# alive for the running process), which is what makes `nurl upgrade` —
-# nurlpkg upgrading the very tree it is executing from — safe here. The
-# Windows installer has to work around the same case differently.
-for d in build stdlib docs zig formal libexec; do
-    if [ -e "$stage/$d" ]; then
-        rm -rf "$PREFIX/$d"
-        mv "$stage/$d" "$PREFIX/$d"
-    fi
-done
-mkdir -p "$PREFIX/bin"
-# bin/ is merged file by file: it also holds programs installed with
-# `nurlpkg install`, which an upgrade must not remove.
-if [ -d "$stage/bin" ]; then
-    for f in "$stage/bin/"*; do
-        [ -e "$f" ] || continue
-        rm -f "$PREFIX/bin/$(basename "$f")"
-        mv "$f" "$PREFIX/bin/$(basename "$f")"
-    done
-    rmdir "$stage/bin" 2>/dev/null || true
-fi
-# Everything else the archive ships at the top level — nurl.sh, nurl.bat, env,
-# and whatever a future release adds — without deleting what is already there.
-for f in "$stage"/* "$stage"/.[!.]*; do
-    [ -e "$f" ] || continue
-    rm -rf "$PREFIX/$(basename "$f")"
-    mv "$f" "$PREFIX/$(basename "$f")"
-done
-rm -rf "$stage"
-trap 'rm -rf "$tmp"' EXIT
-
-[ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
+[ -x "$new/bin/nurl" ] || err "the downloaded archive looks incomplete (no bin/nurl) — the existing install in $PREFIX was not touched."
 
 # ── Smoke-test: the shipped binaries must at least *load* ───────────────
 # The toolchain binaries are built to depend on libc only, so this should
@@ -279,26 +436,35 @@ trap 'rm -rf "$tmp"' EXIT
 # libpq.so.5 NEEDED entry that stopped `nurlpkg install` dead on a box with
 # no Postgres client), catch it HERE with an actionable message instead of
 # letting the user hit a cryptic dynamic-loader error at first use.
+#
+# On the staged tree, so before the swap: a toolchain that cannot start here
+# replaces nothing, and what a run that was stopped kept is still there.
 smoke() {
     bin="$1"
     [ -x "$bin" ] || return 0
     # Any argument works — the dynamic loader resolves all NEEDED libraries
     # before main() runs, so a missing .so surfaces regardless of CLI args.
-    out="$("$bin" --version 2>&1 || true)"
+    rc=0
+    out="$("$bin" --version 2>&1)" || rc=$?
     # glibc ld.so: "error while loading shared libraries: libX.so.N: cannot open…"
     # FreeBSD rtld:  Shared object "libX.so.N" not found, required by "nurlc"
-    case "$out" in
-        *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
+    # Whatever the words, 127 (no loader, or no library) and 126 (not a program
+    # for this machine) say that it did not run.
+    case "$rc:$out" in
+        126:* | 127:* | *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
             lib="$(printf '%s\n' "$out" | sed -n 's/.*\(lib[A-Za-z0-9._+-]*\.so[.0-9]*\).*/\1/p' | head -n1)"
             info ""
-            info "ERROR: $(basename "$bin") cannot start — missing shared library: ${lib:-(see below)}"
+            info "ERROR: $(basename "$bin") cannot start here${lib:+ — missing shared library: $lib}"
             info "$out"
             info ""
-            info "Install the missing library with your package manager, then re-run this installer:"
-            info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides ${lib:-the library}>"
-            info "    Fedora/RHEL:    sudo dnf install -y     <package that provides ${lib:-the library}>"
-            info "    Alpine:         sudo apk add            <package that provides ${lib:-the library}>"
-            info "    FreeBSD:        sudo pkg install -y     <package that provides ${lib:-the library}>"
+            info "Nothing was replaced in $PREFIX."
+            if [ -n "$lib" ]; then
+                info "Install the missing library with your package manager, then re-run this installer:"
+                info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides $lib>"
+                info "    Fedora/RHEL:    sudo dnf install -y     <package that provides $lib>"
+                info "    Alpine:         sudo apk add            <package that provides $lib>"
+                info "    FreeBSD:        sudo pkg install -y     <package that provides $lib>"
+            fi
             info ""
             info "Please also report this at https://github.com/nurl-lang/nurl/issues —"
             info "the shipped toolchain is meant to need only libc."
@@ -306,9 +472,73 @@ smoke() {
             ;;
     esac
 }
-smoke "$PREFIX/build/nurlc"
-smoke "$PREFIX/build/nurlpkg"
-smoke "$PREFIX/build/nurl-cert"
+smoke "$new/build/nurlc"
+smoke "$new/build/nurlpkg"
+smoke "$new/build/nurl-cert"
+
+# Now the swap. Directories are replaced wholesale so a file deleted upstream
+# cannot linger; bin/ is merged file by file, because it also holds programs
+# the user installed with `nurlpkg install`.
+#
+# It is renames alone: what was there goes aside, to $old, and is
+# deleted after the last of them (zig/ alone is 20 000 files, seconds a closed
+# terminal could fall in). A file is replaced in one step, with no moment when
+# it is missing.
+#
+# Replacing a RUNNING binary is fine on POSIX (the kernel keeps the inode
+# alive for the running process), which is what makes `nurl upgrade` —
+# nurlpkg upgrading the very tree it is executing from — safe here. The
+# Windows installer has to work around the same case differently.
+#
+# (bin/ may be on another file system, or on one with no hard links: a file is
+# copied there, and has its name in $old once it is whole.)
+switch_path() {
+    if there "$PREFIX/$1"; then
+        swapped="$swapped$1
+"
+        if [ -L "$PREFIX/$1" ] || [ -d "$PREFIX/$1" ]; then
+            mv "$PREFIX/$1" "$old/$1"
+        else
+            ln "$PREFIX/$1" "$old/$1" 2>/dev/null \
+                || { cp -p "$PREFIX/$1" "$old/.part" && mv "$old/.part" "$old/$1"; }
+        fi
+    else
+        swapped="$swapped+$1
+"
+    fi
+    mv -f "$new/$1" "$PREFIX/$1"
+}
+# A directory where the toolchain has a file is somebody's own.
+for f in "$new"/* "$new"/.[!.]* "$new/bin/"*; do
+    [ -f "$f" ] || continue
+    f="$PREFIX/${f#"$new"/}"
+    if [ -d "$f" ] && [ ! -L "$f" ]; then
+        err "$f is a directory, and the toolchain has a file of that name: move it away and run the installer again. Nothing in $PREFIX was replaced."
+    fi
+done
+[ -d "$PREFIX/bin" ] || { mkdir "$PREFIX/bin"; made_bin=1; }
+# Everything the archive ships at the top level — stdlib/, docs/, zig/,
+# nurl.sh, env, and whatever a future release adds — without deleting what is
+# there beside it; then bin/; and build/ last. `nurl upgrade` runs from build/
+# and reads the version there, so until the rest is in place it does not say
+# that there is nothing to do.
+for f in "$new"/* "$new"/.[!.]*; do
+    [ -e "$f" ] || continue
+    case "${f##*/}" in bin | build) continue ;; esac
+    switch_path "${f##*/}"
+done
+for f in "$new/bin/"*; do
+    [ -e "$f" ] || continue
+    switch_path "bin/${f##*/}"
+done
+[ ! -e "$new/build" ] || switch_path build
+
+[ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
+swapped=""
+made_bin=""
+# The toolchain is in place. What cannot be deleted from here on, of this run
+# or of one that was stopped, is litter: no reason to call the install failed.
+leave_prefix || { turn=""; claim=""; info "note: $work could not be deleted; nothing uses it, delete it when you can."; }
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.

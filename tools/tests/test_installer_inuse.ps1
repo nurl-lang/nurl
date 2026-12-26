@@ -5,10 +5,9 @@
 #
 #  `nurl upgrade` runs tools/get-nurl.ps1 from bin\nurl.exe, so the
 #  installer always meets at least one file Windows will not delete.
-#  Remove-ToolchainPath renames such files aside (<name>.old-<id>). It
-#  used to name them by $_.FullName inside a catch block, where $_ is
-#  the error record: the rename got a $null path and the upgrade died
-#  with "Cannot bind argument to parameter 'Path' because it is null".
+#  Switch-ToolchainPath renames what it replaces aside (.nurl-install\run-<id>\old),
+#  Remove-StalePath deletes what it can of that after the swap, and
+#  Undo-Swap takes a swap back that failed on the way.
 #
 #  This loads the installer's own helper functions (by AST, so nothing
 #  is downloaded) and runs them against a prefix whose bin\nurl.exe and
@@ -21,7 +20,8 @@ $ErrorActionPreference = "Stop"
 $installer = Join-Path $PSScriptRoot "..\get-nurl.ps1"
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Resolve-Path $installer), [ref]$null, [ref]$null)
-foreach ($name in @("Use-OwnModulePath", "New-StalePath", "Remove-ToolchainPath")) {
+foreach ($name in @("Use-OwnModulePath", "New-Swap", "Move-IntoPlace", "Switch-ToolchainPath",
+                    "Undo-Swap", "Get-StagePath", "Get-StalePath", "Remove-StalePath")) {
     $fn = $ast.Find({ param($n)
         $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $n.Name -eq $name }, $true)
@@ -80,27 +80,47 @@ try {
     if (-not $locked) { throw "test setup: a running exe was deletable, nothing is exercised" }
 
     # A running file on its own (the bin\*.exe entries).
-    Remove-ToolchainPath $nurlExe
+    $stage = Join-Path $prefix ".nurl-install\run-0123abcd"
+    $swap = New-Swap $prefix $stage
+    Switch-ToolchainPath $swap "bin\nurl.exe" $null
     Check (-not (Test-Path -LiteralPath $nurlExe)) "a running bin\nurl.exe is moved out of the way"
-    Check (@(Get-ChildItem -LiteralPath (Join-Path $prefix "bin") -Filter "nurl.exe.old-*").Count -eq 1) `
-        "it is kept as bin\nurl.exe.old-<id> for the next run to sweep"
+    Check (Test-Path -LiteralPath (Join-Path $stage "old\bin\nurl.exe")) "it is kept as .nurl-install\run-<id>\old\bin\nurl.exe"
 
     # A directory holding a running file (zig\, stdlib\, ...).
-    Remove-ToolchainPath (Join-Path $prefix "zig")
+    Switch-ToolchainPath $swap "zig" $null
     Check (-not (Test-Path -LiteralPath (Join-Path $prefix "zig"))) "a directory with a running exe in it is moved out of the way"
-    Check (@(Get-ChildItem -LiteralPath $prefix -Directory -Filter "zig.old-*").Count -eq 1) `
-        "it is kept as zig.old-<id> for the next run to sweep"
+    Check (Test-Path -LiteralPath (Join-Path $stage "old\zig\zig.exe")) "it is kept as .nurl-install\run-<id>\old\zig"
 
-    # Nothing in use: plain delete, no stale copy.
+    # A new file in the place of an idle one.
     $bat = Join-Path $prefix "bin\nurlc.bat"
-    Remove-ToolchainPath $bat
-    Check (-not (Test-Path -LiteralPath $bat)) "an idle file is deleted"
-    Check (@(Get-ChildItem -LiteralPath (Join-Path $prefix "bin") -Filter "nurlc.bat.old-*").Count -eq 0) `
-        "an idle file leaves no stale copy"
+    $newBat = Join-Path $tmp "nurlc.bat"
+    Set-Content -Path $newBat -Value "new"
+    Switch-ToolchainPath $swap "bin\nurlc.bat" $newBat
+    Check ((Get-Content -LiteralPath $bat) -eq "new" -and -not (Test-Path -LiteralPath $newBat)) "a new file takes an old one's place"
 
     # A path that is not there is not an error.
-    Remove-ToolchainPath (Join-Path $prefix "docs")
+    Switch-ToolchainPath $swap "docs" $null
     Check $true "a missing path is a no-op"
+
+    # Taken back: everything stands as it did, the running files too.
+    $kept = @(Undo-Swap $swap)
+    Check ((Get-Content -LiteralPath $bat) -eq "@echo off" -and (Get-Content -LiteralPath $newBat) -eq "new") "undone, the old file is back"
+    Check ((Test-Path -LiteralPath $nurlExe) -and (Test-Path -LiteralPath $zigExe) -and
+        (Test-Path -LiteralPath (Join-Path $prefix "zig\lib\std.zig"))) "and so are the running ones"
+    Check ($kept.Count -eq 0 -and -not (Get-ChildItem -Recurse -File -LiteralPath $stage)) "and nothing is left aside"
+
+    # The sweep: what is idle goes, what runs stays for the next run, and
+    # nothing that is not the installer's own is touched.
+    Set-Content -Path (Join-Path $prefix "notes.old-fashioned") -Value "mine"
+    foreach ($p in @("bin\nurl.exe", "bin\nurlc.bat", "zig")) { Switch-ToolchainPath $swap $p $null }
+    Remove-StalePath $prefix
+    Check (-not (Test-Path -LiteralPath (Join-Path $stage "old\bin\nurlc.bat"))) "an idle file leaves no stale copy"
+    Check (Test-Path -LiteralPath (Join-Path $stage "old\bin\nurl.exe")) "a running one stays"
+    Check (Test-Path -LiteralPath (Join-Path $prefix "notes.old-fashioned")) "a user's file with '.old-' in its name stays"
+    foreach ($p in $procs) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+    $procs = @()
+    foreach ($i in 1..20) { Remove-StalePath $prefix; if (-not (Get-StalePath $prefix)) { break } ; Start-Sleep -Milliseconds 250 }
+    Check (@(Get-StalePath $prefix).Count -eq 0) "and goes with the next sweep, once it has ended"
 }
 finally {
     foreach ($p in $procs) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; $p.WaitForExit() } catch { } }
