@@ -2616,7 +2616,11 @@ class FnCheck:
         the parameter over, and it is moved on some paths."""
         names = self.param_names(st, vid, av)
         for a in sorted(names):
-            self.param_given(st, a[0])
+            if self.inout_empties(a[0]):
+                # (an `inout` one is given an empty place: take_payload)
+                st.gone = st.gone | {(a[0], ())}
+            else:
+                self.param_given(st, a[0])
             self.effect(st, a, "replace", line)
             st.vals[a[0]] = AV("X")
         if names:
@@ -5498,6 +5502,12 @@ class FnCheck:
                 # the binding without it)
                 if path and vid in self.stale_caps:
                     self.s_consumes.add(self.pidx[vid])
+                elif not path and self.inout_empties(vid):
+                    # (an `inout` parameter handed on whole by a second name:
+                    # its place in the caller is emptied there, as where its
+                    # own name is handed on - the caller's binding is given a
+                    # value, and stays its: AGORA-1868)
+                    st.gone = st.gone | {(vid, ())}
                 else:
                     self.param_given(st, vid)
             self.effect(st, (vid, path), "take" if part else "replace", line)

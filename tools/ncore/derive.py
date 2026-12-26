@@ -198,12 +198,23 @@ def derive(prog, fn, ws):
     # (…and the payload of a shared handle a parameter holds is every
     # share's: an effect there is one on any payload of the type)
     syncd = set(_idx(ws, "syncd", n))
+    # (…and an effect on the elements of a buffer reaches what a handle among
+    # them shares, `( Vec ( Rc K ) )`: of the types the function, or a callee it
+    # hands the parameter to, has in hand (`opens`), or of all where the walk
+    # says the change was made through one, `ireallocs`. AGORA-1862)
+    fixed = set(arcs) | set(getattr(prog, "thread_share", ()))
+    opens = set((ws.get("opens") or "").split())
+    for ks, eff in ((mutates, "replace"), (_idx(ws, "ireallocs", n), "drop")):
+        for k in ks:
+            if k not in syncd:
+                regions |= {(ty, (), eff) for p in owners(k) if pty[k] is not None and T.owns_block(T.at(pty[k], p))
+                            for ty in T.shared_in(T.at(pty[k], p))
+                            if ty not in fixed and (eff == "drop" or ty in opens)}
     for ks, eff in ((reallocs, "realloc"), (mutates, "replace"), (_idx(ws, "ireallocs", n), "realloc")):
         for k in ks:
             if k not in syncd:
                 regions |= {(T.at(pty[k], p)[1], (), eff) for p in held[k] if p and is_shared(k, p)}
                 # (…also of one in a place that stands for all it holds)
-                fixed = set(arcs) | set(getattr(prog, "thread_share", ()))
                 regions |= {(ty, (), "drop" if eff == "realloc" else eff)
                             for p in held[k] if p and not is_shared(k, p) and not T.owns_block(T.at(pty[k], p))
                             for ty in T.shared_in(T.at(pty[k], p)) if ty not in fixed}
