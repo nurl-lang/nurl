@@ -45321,6 +45321,50 @@ unsafe @ __exit_ahead i lex i syms → b {
     }
 }
 
+// Does the release of a call's temporaries (`temps`, mem_drop_arg_temps; `envs`, the
+// environments of closures) run code of the program's own, which may panic?
+@ __temps_run_code s temps s envs → b {
+    ? == 0 g_user_drop_seen { ^ F } {}
+    ? != 0 ( nurl_str_len envs ) { ^ T } {}
+    : ~ s rest ( nurl_str_cat temps `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w `c|` ) { ^ T } {}
+        ? != 0 ( nurl_str_starts w `h|` ) {
+            : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : s tv ( nurl_str_slice tail + ( nurl_str_find tail `|` ) 1 - - ( nurl_str_len tail ) ( nurl_str_find tail `|` ) 1 )
+            ? ( __drop_runs_code ( __unpark_ty ( nurl_str_slice tv 0 ( nurl_str_find tv `|` ) ) ) ) { ^ T } {}
+        } {}
+    }
+    ^ F
+}
+
+// A call is over: its temporaries are released, while its result `res`, of type `rlt`,
+// is in hand. A destructor among them that panics unwinds past the result, which no
+// binding owns yet: it is journaled until they are gone, with the call's own answer to
+// whose it is (`own`: a closure's result, always the caller's). AGORA-1905.
+@ mem_call_temps_end i syms i cg s temps s envs s res s rlt b own → v {
+    ? && == 0 ( nurl_str_len temps ) == 0 ( nurl_str_len envs ) { ( nurl_sym_def syms `__call_own0__` `` ) ^ v } {}
+    : ~ s guard ``
+    : ~ s raw ``
+    ? && ! ( seq rlt `void` ) ( __temps_run_code temps envs ) {
+        : i c0 ( nurl_str_get ( nurl_llty rlt ) 0 )
+        ? ( seq ( nurl_llty rlt ) `i8*` ) {
+            ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) { = raw ( mem_ret_guard_raw cg `i8*` res T ) } {}
+        } {
+            ? ( __is_closure_llty ( nurl_llty rlt ) ) {
+                : s env ( __clo_temp_owner syms res )
+                ? != 0 ( nurl_str_len env ) { = raw ( mem_journal_push_cloenv cg env ) } {}
+            } {
+                ? | == c0 37 == c0 123 { = guard ( mem_ret_guard_into syms cg rlt res ? own ( nurl_str_cat `true` `` ) ( mem_call_retown syms cg ) `` ) } {}
+            }
+        }
+    } {}
+    ( mem_drop_arg_temps syms cg temps ) ( mem_drop_closure_temps envs )
+    ( mem_ret_guard_pop guard )
+    ( mem_ret_guard_raw_pop raw )
+}
+
 @ mem_drop_arg_temps i syms i cg s temps → v {
     : ~ s rest ( nurl_str_cat temps `` )
     ~ != 0 ( nurl_str_len rest ) {
@@ -53644,7 +53688,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     ( mem_capture_hown syms cg fname `` rlt )
     ( mem_raw_lendback syms cg fname raw_lends res rlt )
     = res ( mem_own_lendback syms cg fname res rlt lend_one lend_part lend_idx )
-    ( mem_drop_arg_temps syms cg owned_temps ) ( mem_drop_closure_temps closure_envs_free )
+    ( mem_call_temps_end syms cg owned_temps closure_envs_free res rlt F )
     ( nurl_set_last_type rlt )
     ^ res
 }
@@ -59985,7 +60029,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 != 0 ( nurl_sym_len syms `__last_call_ret_struct_fields__` )
                 ( nurl_str_cat3 __res ` ` ( nurl_str_cat3 __ret ` ` ( nurl_sym_get syms `__last_call_ret_struct_fields__` ) ) )
                 ``
-                ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
+                ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free __res __ret F )
                 ( nurl_set_last_type __ret )
                 ^ __res }
         }
@@ -60071,7 +60115,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             != 0 ( nurl_sym_len syms `__last_call_ret_struct_fields__` )
             ( nurl_str_cat3 res ` ` ( nurl_str_cat3 impl_ret ` ` ( nurl_sym_get syms `__last_call_ret_struct_fields__` ) ) )
             ``
-            ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
+            ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free res impl_ret F )
             ( nurl_set_last_type impl_ret )
             ^ res
         }
@@ -60151,7 +60195,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_set_last_type fn_ret_type )
             = final_result res
         }
-        ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
+        ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free final_result ( nurl_get_last_type ) T )
         final_result
     }
     { ? is_function_pointer
@@ -60186,7 +60230,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ( nurl_set_last_type fn_return_type )
                 = final_result res
             }
-            ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
+            ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free final_result ( nurl_get_last_type ) T )
             final_result
         }
         {
@@ -60277,7 +60321,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 != 0 ( nurl_sym_len syms `__last_call_ret_struct_fields__` )
                 ( nurl_str_cat3 res ` ` ( nurl_str_cat3 rlt ` ` ( nurl_sym_get syms `__last_call_ret_struct_fields__` ) ) )
                 ``
-                ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
+                ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free res rlt F )
                 ( nurl_set_last_type rlt )
                 res
             }
@@ -61228,6 +61272,8 @@ unsafe @ __ty_no_address s ty0 i depth → b {
             : s rs ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_rawstr` ) )
             ? != 0 ( nurl_str_len rs ) { ( __rawstr_free rs ) } {}
         } {}
+        : b __gone && != 0 ( nurl_str_len discard_join ) ( seq discard_join end_label )
+        : s __held ? __gone ( nurl_str_cat `` `` ) ( __arm_hold_begin syms cg lbl ( nurl_sym_get g_fn_escapes skey ) ( nurl_sym_get g_fn_escapes ukey ) ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_viewed` ) ) )
         // (…and the temporaries that value views. A `?` with a value hands its arms'
         // on, with it, to whoever takes it.)
         : s viewed ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_viewed` ) )
@@ -61236,6 +61282,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
             ( mem_view_temps_eaten ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_viewids` ) ) `1` )
         } {}
         ( __arm_exit_release syms cg ( nurl_sym_get g_fn_escapes skey ) ( nurl_sym_get g_fn_escapes ukey ) ? drop ( nurl_str_cat `true` `` ) hown drop )
+        ( __arm_hold_pop __held )
         ( nurl_print `  br label %` ) ( nurl_print end_label ) ( emit_dbg_eol )
         ( nurl_sym_set g_fn_escapes ukey `` )
         ( nurl_sym_set g_fn_escapes skey `` )
@@ -61243,6 +61290,83 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_result` ) `` )
         ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_rawstr` ) `` )
     }
+}
+
+// The value the join takes from the arm that leaves through exit block `lbl`, with
+// its owner (`own`, a bit; `raw`, a raw string's): while the block releases what the
+// arm bound, a destructor that panics unwinds past the join, which has not received
+// it yet (__arm_hold_begin). AGORA-1905.
+@ __arm_hold s lbl s ty s val s own s raw b taken → v {
+    ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) ( __arm_hold_words ty val own raw taken ) )
+}
+
+// …as words: `r <owner>` a raw string's, `c - <value> <type>` a closure's (its
+// own wherever the join takes it, mem_clo_into_owner: `taken`), `v <bit> <value>
+// <type>` any other's; `` for a value nobody owns here.
+@ __arm_hold_words s ty s val s own s raw b taken → s {
+    ? == 0 g_user_drop_seen { ^ ( nurl_str_cat `` `` ) } {}
+    ? ! ( seq raw `null` ) { ^ ( nurl_str_cat `r ` raw ) } {}
+    ? ( __is_closure_ty ty ) {
+        ^ ? taken ( nurl_str_cat4 `c - ` val ` ` ( __park_ty ty ) ) ( nurl_str_cat `` `` )
+    } {}
+    ? || ( seq own `false` ) == 0 ( nurl_str_len own ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat4 `v ` own ` ` ( nurl_str_cat3 val ` ` ( __park_ty ty ) ) )
+}
+
+// …journaled; returns the words that end it (__arm_hold_pop).
+@ __arm_hold_push i syms i cg s hold → s {
+    ? == 0 ( nurl_str_len hold ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s r1 ( str_skip_word hold )
+    ? != 0 ( nurl_str_starts hold `r ` ) { ^ ( nurl_str_cat `r ` ( mem_ret_guard_raw cg `i8*` r1 T ) ) } {}
+    : s r2 ( str_skip_word r1 )
+    : s ty ( __unpark_ty ( str_skip_word r2 ) )
+    ? != 0 ( nurl_str_starts hold `c ` ) { ^ ( nurl_str_cat `r ` ( mem_ret_guard_raw cg ty ( str_first_word r2 ) F ) ) } {}
+    : s slot ( mem_ret_guard_into syms cg ty ( str_first_word r2 ) ( str_first_word r1 ) `` )
+    ^ ? == 0 ( nurl_str_len slot ) ( nurl_str_cat `` `` ) ( nurl_str_cat `s ` slot )
+}
+
+@ __arm_hold_pop s w → v {
+    ? == 0 ( nurl_str_len w ) { ^ v } {}
+    ? != 0 ( nurl_str_starts w `r ` ) { ( mem_ret_guard_raw_pop ( str_skip_word w ) ) } { ( mem_ret_guard_pop ( str_skip_word w ) ) }
+}
+
+// An arm's closures go where it ends, and what they caught may have a destructor too.
+@ __arm_envs_end i syms i cg s cenv s ty s val s own s raw b taken → v {
+    ? || == 0 g_user_drop_seen ( seq ( __sym_peek syms `__owned_closure_envs__` ) cenv ) { ( mem_drop_scope_envs syms cg cenv ) ^ v } {}
+    : s held ( __arm_hold_push syms cg ( __arm_hold_words ty val own raw taken ) )
+    ( mem_drop_scope_envs syms cg cenv )
+    ( __arm_hold_pop held )
+}
+
+// Do the releases an arm left to its exit block (`sf`, structs' owned fields, six
+// words each; `ud`, values with a destructor, four) run code of the program's own?
+@ __arm_exit_runs_code s sf s ud → b {
+    : ~ s rest ( nurl_str_cat ud `` )
+    : ~ i k 0
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? && == 1 & k 3 ( __drop_runs_code w ) { ^ T } {}
+        = k + k 1
+    }
+    = rest ( nurl_str_cat sf `` ) = k 0
+    : ~ s leaf ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? == 4 % k 6 { = leaf ( nurl_str_cat w `` ) } {}
+        ? && == 5 % k 6 ( __drop_runs_code ( nurl_sym_get g_root_syms ( nurl_str_cat4 leaf `__idx_` w `__type` ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// …journaled before exit block `lbl` releases anything, where what it releases runs
+// code of the program's own.
+@ __arm_hold_begin i syms i cg s lbl s sf s ud s viewed → s {
+    : s hold ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) )
+    ? == 0 ( nurl_str_len hold ) { ^ hold } {}
+    ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) `` )
+    ? ! || ( __arm_exit_runs_code sf ud ) ( __temps_run_code viewed `` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __arm_hold_push syms cg hold )
 }
 
 // What an arm made and no join may take: its value `val` of type `ty` with its
@@ -62020,6 +62144,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 : s __tx ( mem_arm_exit_open syms cg old_user_t old_structs_t t_out t_xhown )
                 ? != 0 ( nurl_str_len __tx )
                 { = tlbl ( nurl_str_cat __tx `` )
+                    ( __arm_hold tlbl tt2 tv t_hown t_owner c_valu )
                     = t_via_exit T
                     : s __txr ( nurl_str_cat3 __tx `>` lend )
                     = c_exits ( mem_exits_join c_exits __txr ) }
@@ -62034,7 +62159,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             } {}
             ( __arm_leave tlbl tt2 tv t_xown t_xraw t_dtw t_dti )
         } {}
-        ( mem_drop_scope_envs syms cg old_closure_t )
+        ( __arm_envs_end syms cg old_closure_t tt2 tv t_hown t_owner c_valu )
         ( nurl_print `  br label %` )
         ? t_via_exit { ( nurl_print tlbl ) } { ( nurl_print lend ) }
         ( emit_dbg_eol )
@@ -62300,6 +62425,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 : s __ex ( mem_arm_exit_open syms cg old_user_e old_structs_e e_out e_xhown )
                 ? != 0 ( nurl_str_len __ex )
                 { = elbl ( nurl_str_cat __ex `` )
+                    ( __arm_hold elbl et2 ev e_hown e_owner c_valu )
                     = e_via_exit T
                     : s __exr ( nurl_str_cat3 __ex `>` lend )
                     = c_exits ( mem_exits_join c_exits __exr ) }
@@ -62314,7 +62440,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             } {}
             ( __arm_leave elbl et2 ev e_xown e_xraw e_dtw e_dti )
         } {}
-        ( mem_drop_scope_envs syms cg old_closure_e )
+        ( __arm_envs_end syms cg old_closure_e et2 ev e_hown e_owner c_valu )
         ( nurl_print `  br label %` )
         ? e_via_exit { ( nurl_print elbl ) } { ( nurl_print lend ) }
         ( emit_dbg_eol )
@@ -65319,6 +65445,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     : s __ax ( mem_arm_exit_open syms cg old_user_m old_structs_m arm_out arm_xhown )
                     ? != 0 ( nurl_str_len __ax )
                     { = arm_lbl ( nurl_str_cat __ax `` )
+                        ( __arm_hold arm_lbl arm_type arm_result arm_hown arm_owner m_val )
                         = arm_via_exit T
                         : s __axr ( nurl_str_cat3 __ax `>` end_label )
                         = m_exits ( mem_exits_join m_exits __axr ) }
@@ -65339,7 +65466,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 } {}
             } {}
             ? == arm_did_ret 0
-            { ( mem_drop_scope_envs syms cg old_closure_m ) } {}
+            { ( __arm_envs_end syms cg old_closure_m arm_type arm_result arm_hown arm_owner m_val ) } {}
             ? != 0 g_auto_drop_strings { ( nurl_sym_pop syms ) } {}
             // (Outside the arm's scope, where the match's consumer reads it.)
             ? != 0 ( nurl_str_len m_cm ) { ( nurl_sym_def syms `__last_clo_members__` m_cm ) } {}
@@ -104323,7 +104450,12 @@ unsafe @ gen_assign i lex i syms i cg → v {
         ? & __asn_place != 0 ( nurl_str_len ptr ) {
             = __asn_place_val ( mem_clo_into_store syms cg vt val bck_rhs_tt )
             ? != 0 ( nurl_str_len __asn_slot ) {
+                // (What the old closure caught may have a destructor, and one that
+                // panics unwinds past the new closure, which is not stored yet:
+                // journaled until then. AGORA-1905.)
+                : s __pl_held ? == 0 g_user_drop_seen ( nurl_str_cat `` `` ) ( mem_ret_guard_raw cg vt __asn_place_val F )
                 ( mem_emit_closure_env_drop syms cg name )
+                ( mem_ret_guard_raw_pop __pl_held )
                 : s __pl_e ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __pl_e ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty vt ) )
                 ( nurl_print ` ` ) ( nurl_print __asn_place_val ) ( nurl_print `, 1\n` )
@@ -104335,6 +104467,12 @@ unsafe @ gen_assign i lex i syms i cg → v {
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `\n` )
                 ( nurl_print `  ` ) ( nurl_print __pl_oe ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty vt ) )
                 ( nurl_print ` ` ) ( nurl_print __pl_ov ) ( nurl_print `, 1\n` )
+                // (The place holds the new closure before the old one goes: whoever
+                // owns the place finds that one there if a destructor of the old
+                // one panics, not what is half released. AGORA-1905.)
+                ( nurl_print `  store ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print ` ` ) ( nurl_print __asn_place_val )
+                ( nurl_print `, ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `
+` )
                 ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print __pl_oe ) ( nurl_print `)` ) ( emit_dbg_eol )
             }
         } {}
@@ -104344,6 +104482,10 @@ unsafe @ gen_assign i lex i syms i cg → v {
                 ? __asn_call_env __asn_tmp
                 ? != 0 ( nurl_str_len __asn_slot ) ( mem_clo_owner_of syms cg bck_rhs_val ) ``
                 ? ( mem_clo_in_list syms name ) {
+                    // (…journaled while the old one goes, as a place's above: one this
+                    // statement made. A binding that gives its own is still on the
+                    // journal itself.)
+                    : s __asn_held ? || == 0 g_user_drop_seen ! || != 0 ( nurl_str_len __asn_env ) __asn_call_env ( nurl_str_cat `` `` ) ( mem_journal_push_cloenv cg __asn_owner )
                     // (…and one that had given this binding its env before,
                     // `: ~ ( @ i ) v a  = v a`, by its name or as a block's
                     // tail, `= v { a }`, owns none to give: the binding keeps the env it
@@ -104357,6 +104499,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                         ( nurl_print `  ` ) ( nurl_print now ) ( nurl_print ` = select i1 ` ) ( nurl_print had ) ( nurl_print `, i8* ` ) ( nurl_print __asn_owner ) ( nurl_print `, i8* ` ) ( nurl_print kept ) ( nurl_print `\n` )
                         = __asn_owner now
                     } { ( mem_emit_closure_env_drop syms cg name ) }
+                    ( mem_ret_guard_raw_pop __asn_held )
                 } {}
                 ? __asn_move_env {
                     ( mem_clo_release_source syms bck_rhs_val )
