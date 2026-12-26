@@ -21,6 +21,11 @@ unsafe @ hands_over → Raw {
     ^ @ Raw { t 1 }
 }
 
+unsafe @ hands_over_an_owner → W {
+    : s t ( nurl_str_cat `raw` ` text` )
+    ^ @ W { t 1 }
+}
+
 unsafe @ let_go Raw h → v { ( nurl_free # *v . h v ) }
 
 @ main → i {
@@ -28,5 +33,7 @@ unsafe @ let_go Raw h → v { ( nurl_free # *v . h v ) }
     : Raw h ( hands_over )
     ( nurl_println . h v )
     ( let_go h )
+    : W w ( hands_over_an_owner )
+    ( nurl_println . w v )
     ^ 0
 }

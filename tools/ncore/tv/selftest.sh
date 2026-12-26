@@ -2230,14 +2230,25 @@ else echo "FAIL: raw_proven_null_stored_over_live not refused"; fail=1; fi
 "$NURLC" "$D/raw_text_shown_by_a_struct.nu" > "$TMP/rt.ll" || exit 1
 "$NURLC" --emit-core "$D/raw_text_shown_by_a_struct.nu" > "$TMP/rt.core" || exit 1
 RTJ=(--sums "$TMP/rt.core" --journal --core "$TMP/rt.core" --nurlc "$NURLC")
-for f in shows hands_over; do
+for f in shows hands_over hands_over_an_owner; do
   vok "__nurl_fn.$f" "$TMP/rt.ll" "${RTJ[@]}" --fn "__nurl_fn.$f" || { echo "FAIL: $f (a raw text in a struct) does not validate"; fail=1; }
 done
-awk '/^define void @__nurl_fn.shows\(/{m=1} m && d && /call void @__nurl_rawstr_release\(/{next} m && /call void @__nurl_rawstr_release\(/{rel = $0} { print } m && /call void @nurl_println\(/ && !d { d = 1; print rel } m && /^}/{m=0}' "$TMP/rt.ll" > "$TMP/rt_early.ll"
-cmp -s "$TMP/rt.ll" "$TMP/rt_early.ll" && { echo "FAIL: rt's edit did not apply"; fail=1; }
-if "$NURL_CERT" tv "$TMP/rt_early.ll" "${RTJ[@]}" --fn __nurl_fn.shows -v | grep -q "^mismatch: .*a struct released after the text its field shows"; then
-  echo "ok: a_struct_released_after_the_text_it_shows caught"
-else echo "FAIL: a_struct_released_after_the_text_it_shows not caught"; fail=1; fi
+# rt_edit <name> <function> <awk program>: the function of rt.ll with a line of
+# its own put where the struct would read a text that is gone: a mismatch
+rt_edit() {
+  awk -v F="@__nurl_fn.$2\\\\(" '$0 ~ "^define .*" F {m=1} '"$3"' {print} m && /^}/{m=0}' "$TMP/rt.ll" > "$TMP/$1.ll"
+  cmp -s "$TMP/rt.ll" "$TMP/$1.ll" && { echo "FAIL: $1's edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/$1.ll" "${RTJ[@]}" --fn "__nurl_fn.$2" -v | grep -q "^mismatch: "; then
+    echo "ok: $1 caught"
+  else echo "FAIL: $1 not caught"; fail=1; fi
+}
+RTS='m && /call void @__nurl_rawstr_release\(/{rel=$0}'
+# released while the struct's destructor is still to read it
+rt_edit a_struct_released_after_the_text_it_shows shows "$RTS"' m && /call void @nurl_println\(/{print rel}'
+# another text in the slot: the one the struct shows is gone all the same
+rt_edit a_text_replaced_while_a_struct_shows_it shows "$RTS"' m && /call void @nurl_println\(/{print rel; print "  %zz = call i8* @__nurl_fn.nurl_str_cat(i8* %r0, i8* %r2)"; print "  store i8* %zz, i8** %r5"}'
+# the struct never in a slot, and handed to the caller
+rt_edit a_struct_returned_after_the_text_it_shows hands_over_an_owner "$RTS"' m && /^  ret %W/{print "  call void @__nurl_rawstr_release(i1 true, ptr " raw ")"} m && /= alloca i8\*/{raw=$1}'
 
 # 14. A slice of closures in the journal: its thunk's name has a `$`, and
 # `nurl_closure_adopt` may panic only if a method of the module that copies an
