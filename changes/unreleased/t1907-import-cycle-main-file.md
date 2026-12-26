@@ -1,0 +1,3 @@
+### Fixed
+
+- **The file given on the command line is no longer compiled twice when an import cycle leads back to it** (AGORA-1907). The main file was never marked under its canonical key in the import dedup lists, so a cycle like `a.nu` imports `j/b.nu`, which imports `../a.nu`, re-scanned and re-parsed the main file as an import of `b.nu` and reported every function in it as a duplicate. The main file is now marked in all four dedup lists (`__imported_files__`, `__scanned_files__`, `__tn_scanned__`, and the generic-struct scan's `__scanned__`) before its imports are read. This unblocks `nurlpkg publish` for packages whose modules import each other through `..` (e.g. `packages/RISC-V-emulator`). Test: `compiler/tests/import_cycle_main.nu`.

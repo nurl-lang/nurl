@@ -160968,6 +160968,27 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     ( nurl_print_buf_start )
     ? != g_dbg_enabled 0 { ( dbg_init path ) } {}
     ( init_syms syms )
+    // The main file is marked under its canonical key in every dedup list
+    // before its imports are read, so an import cycle that leads back to
+    // it (a.nu imports j/b.nu, which imports ../a.nu) does not compile it
+    // a second time as an import (AGORA-1907).
+    : s __main_key ( __canon_import_key path )
+    ( mem_mark_imported syms __main_key )
+    : s __main_scanned ( nurl_sym_get syms `__scanned_files__` )
+    : s __main_scanned_new ? == 0 ( nurl_str_len __main_scanned )
+        ( nurl_str_cat __main_key `` )
+        ( nurl_str_cat3 __main_scanned ` ` __main_key )
+    ( nurl_sym_def syms `__scanned_files__` __main_scanned_new )
+    : s __main_tn ( nurl_sym_get syms `__tn_scanned__` )
+    : s __main_tn_new ? == 0 ( nurl_str_len __main_tn )
+        ( nurl_str_cat __main_key `` )
+        ( nurl_str_cat3 __main_tn ` ` __main_key )
+    ( nurl_sym_def syms `__tn_scanned__` __main_tn_new )
+    : s __main_gs ( nurl_sym_get g_generic_struct_syms `__scanned__` )
+    : s __main_gs_new ? == 0 ( nurl_str_len __main_gs )
+        ( nurl_str_cat __main_key `` )
+        ( nurl_str_cat3 __main_gs ` ` __main_key )
+    ( nurl_sym_def g_generic_struct_syms `__scanned__` __main_gs_new )
     = g_prelude_n ( __sym_count syms )
     // Type NAMES first: the generic-struct scan below has to tell a
     // still-abstract type argument (`( Vec A )` inside a template) from a
