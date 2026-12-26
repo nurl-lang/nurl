@@ -299,8 +299,9 @@ try {
     Remove-Item -LiteralPath (Join-Path $prefix "docs") -Recurse
     $rc = Install-Release
     Check ($rc -eq 0 -and (Get-Leftover).Count -eq 0) "and beside nothing else it is no obstacle"
-    # What owner says is read when nobody else can write it: one that is open
-    # while the prefix is looked at, and somebody's.
+    # What owner says is read when nobody else can write it: somebody's, that is
+    # open while the prefix is looked at and let go just before it is opened (the
+    # directory is made between the two).
     New-Prefix
     Write-Tree $prefix @{ "docs\thesis.txt" = "mine"; ".nurl-install\owner" = "mine" }
     $owner = Join-Path $prefix ".nurl-install\owner"
@@ -310,7 +311,7 @@ try {
         . ([scriptblock]::Create(($parts | ForEach-Object { "$_" }) -join "`n"))
         $held = [System.IO.File]::Open($owner, "Open", "ReadWrite", "None")
         $stopped = Test-Stopped $prefix
-        $held.Close()
+        function New-Item { $held.Close(); Microsoft.PowerShell.Management\New-Item @args }
         try { (Enter-Prefix $prefix).Close(); "entered" } catch { "$stopped $_" }
         # (…and it was closed again)
         [System.IO.File]::Open($owner, "Open", "ReadWrite", "None").Close()
