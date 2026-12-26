@@ -57,15 +57,19 @@ class ZigProgramTest(unittest.TestCase):
                               env={**os.environ, 'NURL_ZIG': ZIG, 'NURL_STDLIB': str(ROOT),
                                    'NURL_CACHE_DIR': str(self.dir / 'cache'), **env})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.said = done.stdout
         return self.dir / name
 
     def symbols(self, program):
         return subprocess.run(['nm', str(program)], check=True, text=True, capture_output=True).stdout
 
     def test_the_runtime_is_inlined(self):
-        for name, env in (('counter', {'NURL_SPLIT': '0'}), ('counter_parts', {'NURL_SPLIT': '2'})):
+        # (a part is 128 kB at least unless told: this program would be one)
+        for name, env, split in (('counter', {'NURL_SPLIT': '0'}, False),
+                                 ('counter_parts', {'NURL_SPLIT': '2', 'NURL_SPLIT_MIN': '1'}, True)):
             with self.subTest(name):
                 program = self.build(name, COUNTER, **env)
+                (self.assertIn if split else self.assertNotIn)('×2', self.said)
                 self.assertEqual(subprocess.run([str(program)], timeout=60).returncode, 42)
                 self.assertNotIn('nurl_atomic_', self.symbols(program))
 
@@ -73,7 +77,8 @@ class ZigProgramTest(unittest.TestCase):
         program = self.build('counter_full', COUNTER, NURL_SPLIT='0', NURL_LTO='full')
         self.assertIn('nurl_atomic_', self.symbols(program))
 
-    @unittest.skipUnless(platform.machine() == 'x86_64' and ' bmi2 ' in Path('/proc/cpuinfo').read_text(),
+    @unittest.skipUnless(platform.system() == 'Linux' and platform.machine() == 'x86_64'
+                         and ' bmi2 ' in Path('/proc/cpuinfo').read_text(),
                          "this machine's CPU has nothing over the baseline to look for")
     def test_no_instruction_of_this_machines_cpu(self):
         self.build('shift', SHIFT, '--emit-asm')
