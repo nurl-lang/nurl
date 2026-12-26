@@ -73,7 +73,7 @@ class InstallerUnpack(unittest.TestCase):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as fh:
                 fh.write(content)
-            if rel.startswith("bin/"):
+            if content.startswith("#!"):
                 os.chmod(path, 0o755)
         path = os.path.join(self.serve, self.archive)
         with tarfile.open(path, "w:gz") as tar:
@@ -120,12 +120,25 @@ class InstallerUnpack(unittest.TestCase):
             if rel.startswith("bin/"):
                 os.chmod(path, 0o755)
 
-    def install(self, stop_at=None, how="kill"):
+    def install(self, stop_at=None, how="kill", keeps=None):
         """Run the installer; with `stop_at`, end it at its Nth `mv`: killed
         (no trap runs, as when the power goes), or the rename failing; `stuck`,
         every one from there on fails, those that take the swap back too;
-        `litter`, it fails and what was downloaded cannot be deleted either."""
+        `litter`, it fails and what was downloaded cannot be deleted either;
+        `signal`, the terminal is closed there and at each `mv` after it. No
+        path with `keeps` in it can be deleted."""
         env = dict(os.environ)
+        # (What a run that was killed had downloaded goes with the test.)
+        env["TMPDIR"] = os.path.join(self.tmp, "downloads")
+        os.makedirs(env["TMPDIR"], exist_ok=True)
+        if keeps is not None:
+            shim = os.path.join(self.tmp, "keeps")
+            os.makedirs(shim, exist_ok=True)
+            with open(os.path.join(shim, "rm"), "w") as fh:
+                fh.write("#!/bin/sh\ncase \"$*\" in *{}*) echo refused >&2; exit 1 ;; esac\n"
+                         "PATH={}; exec rm \"$@\"\n".format(shlex.quote(keeps), shlex.quote(env["PATH"])))
+            os.chmod(os.path.join(shim, "rm"), 0o755)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
         if stop_at is not None:
             shim = os.path.join(self.tmp, "shim")
             os.makedirs(shim, exist_ok=True)
@@ -140,8 +153,9 @@ class InstallerUnpack(unittest.TestCase):
                     "if [ $n {test} {at} ]; then : > {fired}; {fault}; fi\n"
                     "PATH={path}; exec mv \"$@\"\n".format(
                         count=shlex.quote(count), fired=shlex.quote(fired), path=shlex.quote(env["PATH"]),
-                        test="-ge" if how == "stuck" else "-eq", at=stop_at,
-                        fault="kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1"))
+                        test="-ge" if how in ("stuck", "signal") else "-eq", at=stop_at,
+                        fault={"kill": "kill -9 $PPID; exit 1", "signal": "kill -TERM 0"}.get(
+                            how, "echo refused >&2; exit 1")))
             os.chmod(os.path.join(shim, "mv"), 0o755)
             rm = os.path.join(shim, "rm")
             if how == "litter":
@@ -162,7 +176,7 @@ class InstallerUnpack(unittest.TestCase):
         env["NURL_NO_MODIFY_PATH"] = "1"
         r = subprocess.run(
             ["bash", INSTALLER, "--version", VERSION, "--prefix", self.prefix],
-            capture_output=True, env=env, timeout=180)
+            capture_output=True, env=env, timeout=180, start_new_session=True)
         if stop_at is not None:
             # It ends badly when the fault was met, and for no other reason.
             self.assertEqual(r.returncode != 0, os.path.exists(fired),
@@ -261,6 +275,59 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertEqual(self.read("nurl.sh"), "old driver\n")
                 self.assertNoStagingLeft()
         self.assertGreater(k, 4)
+
+    def test_a_second_signal_does_not_break_off_the_rollback(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            if self.install(stop_at=k, how="signal").returncode == 0:
+                break
+            with self.subTest(signalled_from=k):
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                self.assertEqual(self.read("stdlib/core/string.nu"), "old stdlib\n")
+                self.assertEqual(self.read("nurl.sh"), "old driver\n")
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+                self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho old-nurlc\n")
+                self.assertUserState()
+                self.assertNoStagingLeft()
+        self.assertGreater(k, 4)
+
+    def test_a_toolchain_that_cannot_start_replaces_nothing(self):
+        """…and what a run that was stopped kept is still there after it."""
+        self.prior_install()
+        kept = os.path.join(self.prefix, ".stage.99999999", "old", "docs")
+        os.makedirs(kept)
+        with open(os.path.join(kept, "guide"), "w") as fh:
+            fh.write("the only copy\n")
+        release = self.good_release()
+        release["build/nurlc"] = (
+            "#!/bin/sh\necho \"$0: error while loading shared libraries: libgone.so.5: "
+            "cannot open shared object file\" >&2\nexit 127\n")
+        self.publish(release)
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"libgone.so.5", r.stdout + r.stderr)
+        self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+        self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+        self.assertEqual(self.read(".stage.99999999/old/docs/guide"), "the only copy\n")
+        self.assertUserState()
+        self.assertEqual([n for n in os.listdir(self.prefix) if n.startswith(".stage.")],
+                         [".stage.99999999"])
+
+    def test_litter_that_stays_does_not_fail_the_install(self):
+        self.publish(self.good_release())
+        for keeps in (".stage.99999999", ".stage."):
+            with self.subTest(keeps=keeps):
+                shutil.rmtree(self.prefix, ignore_errors=True)
+                self.prior_install()
+                os.makedirs(os.path.join(self.prefix, ".stage.99999999", "old", "docs"))
+                r = self.install(keeps=keeps)
+                said = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 0, said.decode("utf-8", "replace")[-2000:])
+                self.assertIn(b".stage.99999999 could not be deleted", said)
+                self.assertEqual(self.read("build/nurlc"), "new compiler\n")
+                self.assertUserState()
 
     def test_what_cannot_be_put_back_is_kept(self):
         """The rename fails, and so do those that would take the swap back:

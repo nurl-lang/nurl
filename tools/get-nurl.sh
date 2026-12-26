@@ -270,6 +270,9 @@ undo_swap() {
     }
 }
 cleanup() {
+    # (Once begun it is not broken off: a second Ctrl-C would stop it with the
+    # prefix half put back, and nobody told.)
+    trap '' HUP INT TERM
     # (The prefix first: nothing that fails here may end the shell before it.)
     if [ -n "$swapped" ] && ! undo_swap; then
         # (The only copy there is: it stays, and so does the staging directory
@@ -290,6 +293,48 @@ tar xzf "$tmp/$archive" -C "$new" --strip-components=1 \
 
 # Completeness is checked on the STAGED tree, before anything is removed.
 [ -x "$new/bin/nurl" ] || err "the downloaded archive looks incomplete (no bin/nurl) — the existing install in $PREFIX was not touched."
+
+# ── Smoke-test: the shipped binaries must at least *load* ───────────────
+# The toolchain binaries are built to depend on libc only, so this should
+# always pass. But if a future build regresses and ships a binary with a
+# stray shared-library dependency (the original failure was a stray
+# libpq.so.5 NEEDED entry that stopped `nurlpkg install` dead on a box with
+# no Postgres client), catch it HERE with an actionable message instead of
+# letting the user hit a cryptic dynamic-loader error at first use.
+#
+# On the staged tree, so before the swap: a toolchain that cannot start here
+# replaces nothing, and what a run that was stopped kept is still there.
+smoke() {
+    bin="$1"
+    [ -x "$bin" ] || return 0
+    # Any argument works — the dynamic loader resolves all NEEDED libraries
+    # before main() runs, so a missing .so surfaces regardless of CLI args.
+    out="$("$bin" --version 2>&1 || true)"
+    # glibc ld.so: "error while loading shared libraries: libX.so.N: cannot open…"
+    # FreeBSD rtld:  Shared object "libX.so.N" not found, required by "nurlc"
+    case "$out" in
+        *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
+            lib="$(printf '%s\n' "$out" | sed -n 's/.*\(lib[A-Za-z0-9._+-]*\.so[.0-9]*\).*/\1/p' | head -n1)"
+            info ""
+            info "ERROR: $(basename "$bin") cannot start — missing shared library: ${lib:-(see below)}"
+            info "$out"
+            info ""
+            info "Nothing was replaced in $PREFIX. Install the missing library with"
+            info "your package manager, then re-run this installer:"
+            info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides ${lib:-the library}>"
+            info "    Fedora/RHEL:    sudo dnf install -y     <package that provides ${lib:-the library}>"
+            info "    Alpine:         sudo apk add            <package that provides ${lib:-the library}>"
+            info "    FreeBSD:        sudo pkg install -y     <package that provides ${lib:-the library}>"
+            info ""
+            info "Please also report this at https://github.com/nurl-lang/nurl/issues —"
+            info "the shipped toolchain is meant to need only libc."
+            exit 1
+            ;;
+    esac
+}
+smoke "$new/build/nurlc"
+smoke "$new/build/nurlpkg"
+smoke "$new/build/nurl-cert"
 
 # Now the swap. Directories are replaced wholesale so a file deleted upstream
 # cannot linger; bin/ is merged file by file, because it also holds programs
@@ -332,53 +377,20 @@ done
 [ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
 swapped=""
 made_bin=""
-rm -rf "${stage:?}"
+# The toolchain is in place. What cannot be deleted from here on is litter, and
+# no reason to call the install failed.
+drop_stage() {
+    rm -rf "${1:?}" || info "note: $1 could not be deleted; nothing uses it, delete it when you can."
+}
+drop_stage "$stage"
 # What a run that was stopped left (one that still runs has its own).
 for s in "$PREFIX"/.stage.[0-9]*; do
     is_stage "$s" || continue
     pid="${s##*/.stage.}"
     pid="${pid%%.*}"
     if [ "$pid" != $$ ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    rm -rf "${s:?}"
+    drop_stage "$s"
 done
-
-# ── Smoke-test: the shipped binaries must at least *load* ───────────────
-# The toolchain binaries are built to depend on libc only, so this should
-# always pass. But if a future build regresses and ships a binary with a
-# stray shared-library dependency (the original failure was a stray
-# libpq.so.5 NEEDED entry that stopped `nurlpkg install` dead on a box with
-# no Postgres client), catch it HERE with an actionable message instead of
-# letting the user hit a cryptic dynamic-loader error at first use.
-smoke() {
-    bin="$1"
-    [ -x "$bin" ] || return 0
-    # Any argument works — the dynamic loader resolves all NEEDED libraries
-    # before main() runs, so a missing .so surfaces regardless of CLI args.
-    out="$("$bin" --version 2>&1 || true)"
-    # glibc ld.so: "error while loading shared libraries: libX.so.N: cannot open…"
-    # FreeBSD rtld:  Shared object "libX.so.N" not found, required by "nurlc"
-    case "$out" in
-        *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
-            lib="$(printf '%s\n' "$out" | sed -n 's/.*\(lib[A-Za-z0-9._+-]*\.so[.0-9]*\).*/\1/p' | head -n1)"
-            info ""
-            info "ERROR: $(basename "$bin") cannot start — missing shared library: ${lib:-(see below)}"
-            info "$out"
-            info ""
-            info "Install the missing library with your package manager, then re-run this installer:"
-            info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides ${lib:-the library}>"
-            info "    Fedora/RHEL:    sudo dnf install -y     <package that provides ${lib:-the library}>"
-            info "    Alpine:         sudo apk add            <package that provides ${lib:-the library}>"
-            info "    FreeBSD:        sudo pkg install -y     <package that provides ${lib:-the library}>"
-            info ""
-            info "Please also report this at https://github.com/nurl-lang/nurl/issues —"
-            info "the shipped toolchain is meant to need only libc."
-            exit 1
-            ;;
-    esac
-}
-smoke "$PREFIX/build/nurlc"
-smoke "$PREFIX/build/nurlpkg"
-smoke "$PREFIX/build/nurl-cert"
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.
