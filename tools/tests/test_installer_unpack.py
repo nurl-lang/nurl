@@ -123,7 +123,8 @@ class InstallerUnpack(unittest.TestCase):
     def install(self, stop_at=None, how="kill"):
         """Run the installer; with `stop_at`, end it at its Nth `mv`: killed
         (no trap runs, as when the power goes), or the rename failing; `stuck`,
-        every one from there on fails, those that take the swap back too."""
+        every one from there on fails, those that take the swap back too;
+        `litter`, it fails and what was downloaded cannot be deleted either."""
         env = dict(os.environ)
         if stop_at is not None:
             shim = os.path.join(self.tmp, "shim")
@@ -142,6 +143,14 @@ class InstallerUnpack(unittest.TestCase):
                         test="-ge" if how == "stuck" else "-eq", at=stop_at,
                         fault="kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1"))
             os.chmod(os.path.join(shim, "mv"), 0o755)
+            rm = os.path.join(shim, "rm")
+            if how == "litter":
+                with open(rm, "w") as fh:
+                    fh.write("#!/bin/sh\nPATH={}\nfor a; do case \"$a\" in -*) ;; {}/*) rm -rf \"$a\" ;; *) bad=1 ;; esac; done\n"
+                             "[ -z \"$bad\" ]\n".format(shlex.quote(env["PATH"]), shlex.quote(self.prefix)))
+                os.chmod(rm, 0o755)
+            elif os.path.exists(rm):
+                os.remove(rm)
             env["PATH"] = shim + os.pathsep + env["PATH"]
         env["NURL_INSTALL_BASE"] = "file://" + urllib.parse.quote(self.serve)
         env["NURL_HOME"] = self.prefix
@@ -237,6 +246,21 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertUserState()
                 self.assertNoStagingLeft()
         self.assertGreater(k, 7)
+
+    def test_the_prefix_is_put_right_before_what_was_downloaded(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            if self.install(stop_at=k, how="litter").returncode == 0:
+                break
+            with self.subTest(failed_at=k):
+                self.assertUserState()
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+                self.assertEqual(self.read("nurl.sh"), "old driver\n")
+                self.assertNoStagingLeft()
+        self.assertGreater(k, 4)
 
     def test_what_cannot_be_put_back_is_kept(self):
         """The rename fails, and so do those that would take the swap back:

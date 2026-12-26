@@ -270,14 +270,15 @@ undo_swap() {
     }
 }
 cleanup() {
-    rm -rf "$tmp"
+    # (The prefix first: nothing that fails here may end the shell before it.)
     if [ -n "$swapped" ] && ! undo_swap; then
         # (The only copy there is: it stays, and so does the staging directory
         # that says the prefix is ours.)
-        info "files of the old toolchain could not be put back, and are kept in $old — run the installer again."
+        info "files of the old toolchain could not be put back, and are kept in $old — run the installer again." || true
+        rm -rf "$tmp" || true
         return
     fi
-    rm -rf "${stage:?}"
+    rm -rf "$tmp" "${stage:?}" || true
     [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
 }
 trap cleanup EXIT
