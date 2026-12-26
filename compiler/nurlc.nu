@@ -35824,7 +35824,9 @@ unsafe @ eng_byte s w i k → i {
 
 // Effect `eff` on what every shared handle in a value of type `t` shares, onto
 // `regions`, but where two threads may use the shares at once (eng_buffers).
-// (`opens`, a word list, or `*`: only what the function has in hand, g_fn_opens.)
+// (`opens`, a word list, or `*`: only what the function has in hand, g_fn_opens.
+// And none of a payload that is numbers, a file's `PFileImpl { i fd b sole }`:
+// no view is of a buffer in it, whatever it is given.)
 @ __derive_shared_in i t i eff i regions s opens → v {
     : i shs ( wv_new )
     ( et_shared_in t shs )
@@ -35832,10 +35834,20 @@ unsafe @ eng_byte s w i k → i {
     ~ < q ( wv_len shs ) {
         : i sh ( wv_at shs q )
         : i r ( tp4 sh 0 eff 0 )
-        ? ! || | | ( et_flag sh ETF_ARC ) ( et_flag sh ETF_TSHARE ) ( __wv_has regions r ) ! | ( seq opens `*` ) ( __opened opens sh ) { ( wv_push regions r ) } {}
+        ? ! || | | ( et_flag sh ETF_ARC ) ( et_flag sh ETF_TSHARE ) ( __wv_has regions r ) || ! | ( seq opens `*` ) ( __opened opens sh ) ( __et_shares_numbers sh ) { ( wv_push regions r ) } {}
         = q + q 1
     }
     ( wv_drop shs )
+}
+
+// Is what the shared handle type `sh` shares numbers only, a destructor's or not?
+@ __et_shares_numbers i sh → b {
+    : i e ( et_at sh ET_E1 )
+    ? < e 0 { ^ == e ET_NUM } {}
+    : i was ( __et_ask )
+    : b r | ( __et_scalar e ) & == ( et_kind e ) EK_NAMED ( __et_all_scalar e )
+    ( __et_asked was )
+    ^ r
 }
 
 // Is the shared handle type `sh` (`%Rc__K`) one of the words `opens` (`Rc__K`)?
@@ -94057,6 +94069,7 @@ unsafe @ __bck_row_sl s rec → s {
 // Does the drop summary `words` (g_fn_drops) say argument `aix` — as a
 // whole (`aix`), or a field of it (`aix.rel`) — has elements dropped?
 @ __drops_has s words s aix → b {
+    ? == 0 ( nurl_str_len words ) { ^ F } {}
     ? ( str_contains_word words aix ) { ^ T } {}
     : s pre ( nurl_str_cat aix `.` )
     : ~ s rest ( nurl_str_cat words `` )
@@ -94141,15 +94154,15 @@ unsafe @ __drops_reach s cal s aix i sid i wid → b {
     // holds — unless it only adds to or reorders it (bck_elem_keeper): an
     // element handle a borrow copied still points where it did.
     ? == lk 2 { ^ F } {}
-    // A safe function handed a view of plain numbers (`( Slice u ) w`)
-    // can store numbers through it and nothing else: a Slice never moves
+    // A safe function says which it may (its drop summary); raw code is
+    // taken at its mutation summary.
+    // One handed a view of plain numbers (`( Slice u ) w`) can store numbers through it and nothing else: a Slice never moves
     // its storage, and a number owns nothing to drop. Other views of the
     // same Vec read what they did (a helper writing one f32 into an output
     // window, gguf's dequantiser).
-    ? & != 0 ( nurl_sym_len g_fn_safe callee ) ( __bck_param_scalar_slice callee aix ) { ^ F } {}
-    // A safe function says which it may (its drop summary); raw code is
-    // taken at its mutation summary.
-    ? != 0 ( nurl_sym_len g_fn_safe callee ) { ^ ( __drops_has ( nurl_sym_get ? ts g_fn_tdrops g_fn_drops callee ) aix ) } {}
+    ? != 0 ( nurl_sym_len g_fn_safe callee ) {
+        ^ && ( __drops_has ( nurl_sym_get ? ts g_fn_tdrops g_fn_drops callee ) aix ) ! ( __bck_param_scalar_slice callee aix )
+    } {}
     ? ! ( nurl_sym_has_word g_fn_mutates callee aix ) { ^ F } {}
     ^ | ! ts ( __thr_unsync_change callee base aix )
 }
@@ -95505,6 +95518,15 @@ unsafe @ __dyn_virtual_drop_edges → v {
     ^ & <= k 62 != 0 & m << 1 k
 }
 
+// The callee of the drop edge `k:callee:j` at es[a, b).
+unsafe @ __drop_edge_callee s es i a i b → s {
+    : i c1 # i ( memchr # *u + # i es a 58 - b a )
+    ? == c1 0 { ^ ( __span_dup es a b ) } {}
+    : i from + - c1 # i es 1
+    : i c2 # i ( memchr # *u + # i es from 58 - b from )
+    ^ ( __span_dup es from ? == c2 0 b - c2 # i es )
+}
+
 // …into g_fn_drops — or (`ts`) into g_fn_tdrops, the drops made with no
 // synchronisation, for the thread rules: the same witnesses and the same
 // edges, less those of a parameter that synchronises itself, as
@@ -95530,9 +95552,15 @@ unsafe @ __dyn_virtual_drop_edges → v {
             ( nurl_sym_def tab f kept )
         } { ( nurl_sym_def tab f seed ) }
     }
+    // (An edge says what it said until its callee's summary grows: after the
+    // first round, only those whose callee's did, in the last round or this
+    // one, are asked again. `moved`: the round each function's grew in.)
+    : Tab moved @ Tab { ( nurl_sym_new ) }
+    : ~ i round 0
     : ~ b changed T
     ~ changed {
         = changed F
+        = round + round 1
         : ~ i rf_p 0
         ~ < rf_p fns_n {
             : i rf_e ( __word_end fns fns_n rf_p ) : s f ( __span_dup fns rf_p rf_e ) = rf_p + rf_e 1
@@ -95540,39 +95568,44 @@ unsafe @ __dyn_virtual_drop_edges → v {
             : i es_n ( nurl_str_len es )
             : ~ i es_p 0
             ~ < es_p es_n {
-                : i es_e ( __word_end es es_n es_p ) : s e ( __span_dup es es_p es_e ) = es_p + es_e 1
-                : i c1 ( nurl_str_find e `:` )
-                : s ks ( nurl_str_slice e 0 c1 )
-                : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
-                : i c2 ( nurl_str_find tail `:` )
-                : s cal ( nurl_str_slice tail 0 c2 )
-                : s ax ( nurl_str_slice tail + c2 1 - - ( nurl_str_len tail ) c2 1 )
-                : ~ s cur ( nurl_sym_get tab f )
-                ? & & ! ( str_contains_word cur ks ) ! & ts ( __drop_key_synced f ks ) ( __callee_drops cal ax ts ) {
-                    // (…the parts the callee drops of what it was handed:
-                    // the field paths under `ks`, agora #600.)
-                    : s rels ( __callee_drops_rels cal ax ts )
-                    : ~ s add ? ( seq rels `*` ) ( nurl_str_cat ks `` ) ``
-                    ? ! ( seq rels `*` ) {
-                        : i kd ( nurl_str_find ks `.` )
-                        : s k0 ? < kd 0 ( nurl_str_cat ks `` ) ( nurl_str_slice ks 0 kd )
-                        : s kr ? < kd 0 `` ( nurl_str_slice ks + kd 1 - - ( nurl_str_len ks ) kd 1 )
-                        : ~ s rr ( nurl_str_cat rels `` )
-                        ~ != 0 ( nurl_str_len rr ) {
-                            : s r ( str_first_word rr ) = rr ( str_skip_word rr )
-                            : s full ? == 0 ( nurl_str_len kr ) ( nurl_str_cat r `` ) ( nurl_str_cat3 kr `.` r )
-                            = add ( __word_union add ( nurl_str_cat3 k0 `.` ( __drop_rel_cap full ) ) )
+                : i es_e ( __word_end es es_n es_p )
+                ? && > round 1 < ( nurl_sym_int . moved h ( __drop_edge_callee es es_p es_e ) ) - round 1 {} {
+                    : s e ( __span_dup es es_p es_e )
+                    : i c1 ( nurl_str_find e `:` )
+                    : s ks ( nurl_str_slice e 0 c1 )
+                    : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
+                    : i c2 ( nurl_str_find tail `:` )
+                    : s cal ( nurl_str_slice tail 0 c2 )
+                    : s ax ( nurl_str_slice tail + c2 1 - - ( nurl_str_len tail ) c2 1 )
+                    : ~ s cur ( nurl_sym_get tab f )
+                    ? & & ! ( str_contains_word cur ks ) ! & ts ( __drop_key_synced f ks ) ( __callee_drops cal ax ts ) {
+                        // (…the parts the callee drops of what it was handed:
+                        // the field paths under `ks`, agora #600.)
+                        : s rels ( __callee_drops_rels cal ax ts )
+                        : ~ s add ? ( seq rels `*` ) ( nurl_str_cat ks `` ) ``
+                        ? ! ( seq rels `*` ) {
+                            : i kd ( nurl_str_find ks `.` )
+                            : s k0 ? < kd 0 ( nurl_str_cat ks `` ) ( nurl_str_slice ks 0 kd )
+                            : s kr ? < kd 0 `` ( nurl_str_slice ks + kd 1 - - ( nurl_str_len ks ) kd 1 )
+                            : ~ s rr ( nurl_str_cat rels `` )
+                            ~ != 0 ( nurl_str_len rr ) {
+                                : s r ( str_first_word rr ) = rr ( str_skip_word rr )
+                                : s full ? == 0 ( nurl_str_len kr ) ( nurl_str_cat r `` ) ( nurl_str_cat3 kr `.` r )
+                                = add ( __word_union add ( nurl_str_cat3 k0 `.` ( __drop_rel_cap full ) ) )
+                            }
+                        } {}
+                        ~ != 0 ( nurl_str_len add ) {
+                            : s aw ( str_first_word add ) = add ( str_skip_word add )
+                            ? ! ( str_contains_word cur aw ) {
+                                = cur ? == 0 ( nurl_str_len cur ) ( nurl_str_cat aw `` ) ( nurl_str_cat3 cur ` ` aw )
+                                ( nurl_sym_def tab f cur )
+                                ( nurl_sym_def . moved h f ( nurl_str_int round ) )
+                                = changed T
+                            } {}
                         }
                     } {}
-                    ~ != 0 ( nurl_str_len add ) {
-                        : s aw ( str_first_word add ) = add ( str_skip_word add )
-                        ? ! ( str_contains_word cur aw ) {
-                            = cur ? == 0 ( nurl_str_len cur ) ( nurl_str_cat aw `` ) ( nurl_str_cat3 cur ` ` aw )
-                            ( nurl_sym_def tab f cur )
-                            = changed T
-                        } {}
-                    }
-                } {}
+                }
+                = es_p + es_e 1
             }
         }
     }

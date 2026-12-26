@@ -202,7 +202,10 @@ def derive(prog, fn, ws):
     # them shares, `( Vec ( Rc K ) )`: of the types the function, or a callee it
     # hands the parameter to, has in hand (`opens`), or of all where the walk
     # says the change was made through one, `ireallocs`. AGORA-1862)
+    # (…and none of a payload that is numbers: no view is of a buffer in it)
     fixed = set(arcs) | set(getattr(prog, "thread_share", ()))
+    fixed |= {ty for ty, e in (getattr(prog, "handle_elem", None) or {}).items()
+              if T.is_scalar(e) or e[0] == "named" and T.all_scalar(e[1])}
     opens = set((ws.get("opens") or "").split())
     for ks, eff in ((mutates, "replace"), (_idx(ws, "ireallocs", n), "drop")):
         for k in ks:
