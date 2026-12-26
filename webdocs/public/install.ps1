@@ -138,32 +138,41 @@ function Test-Stopped($prefix) {
 # This run's turn: returns the open `owner`.
 function Enter-Prefix($prefix) {
     $work = Join-Path $prefix ".nurl-install"
+    $owner = Join-Path $work "owner"
+    $notOurs = "$work is not this installer's, or holds files that are not: move it away and run the installer again. Nothing in $prefix was replaced."
     for ($i = 1; ; $i++) {
         $is = Get-Item -Force -LiteralPath $work -ErrorAction SilentlyContinue
-        if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-            throw "$work is not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
-        }
-        # (A run's first file there is owner, and that goes last. Alone and empty
-        # it is of a run that was stopped before it had written it.)
-        $there = @(Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue)
-        $begun = $there.Count -eq 1 -and $there[0].Name -eq "owner" -and -not $there[0].PSIsContainer -and $there[0].Length -eq 0
-        if ($there.Count -and -not $begun -and -not (Test-Owner $work)) {
+        if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { throw $notOurs }
+        # (A run's first file there is owner, and that goes last.)
+        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $owner -PathType Leaf)) {
             if ($i -lt 3) { Start-Sleep -Milliseconds 200; continue }
-            throw "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
+            throw $notOurs
         }
         New-Item -ItemType Directory -Force -Path $work | Out-Null
-        try { $lock = [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
+        try { $lock = [System.IO.File]::Open($owner, "OpenOrCreate", "ReadWrite", "None") }
         catch {
             # (a run that ends deletes the directory between the two)
-            if ($i -lt 3 -and -not (Test-Path -LiteralPath (Join-Path $work "owner"))) { continue }
+            if ($i -lt 3 -and -not (Test-Path -LiteralPath $owner)) { continue }
             throw "another installer is at work in ${prefix}: wait for it, or close it, and run this again ($($_.Exception.InnerException.Message))"
         }
-        if ($lock.Length -eq 0) {
+        # What it says is read now that nobody else can write it.
+        $entered = $false
+        try {
             $text = [System.Text.Encoding]::ASCII.GetBytes($OwnerText)
-            $lock.Write($text, 0, $text.Length)
-            $lock.Flush()
-        }
-        return $lock
+            if ($lock.Length -eq 0) {
+                # (New, or of a run that was stopped before it had written it:
+                # then nothing else is there.)
+                if (Get-ChildItem -Force -LiteralPath $work | Where-Object { $_.Name -ne "owner" }) { throw $notOurs }
+                $lock.Write($text, 0, $text.Length)
+                $lock.Flush()
+            } else {
+                $said = New-Object byte[] ($text.Length + 1)
+                $n = $lock.Read($said, 0, $said.Length)
+                if ([System.Text.Encoding]::ASCII.GetString($said, 0, $n) -cne $OwnerText) { throw $notOurs }
+            }
+            $entered = $true
+            return $lock
+        } finally { if (-not $entered) { $lock.Dispose() } }
     }
 }
 # The turn given up. .nurl-install goes too, but for $keep, and where a run's

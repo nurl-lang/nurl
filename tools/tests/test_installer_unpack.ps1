@@ -299,6 +299,23 @@ try {
     Remove-Item -LiteralPath (Join-Path $prefix "docs") -Recurse
     $rc = Install-Release
     Check ($rc -eq 0 -and (Get-Leftover).Count -eq 0) "and beside nothing else it is no obstacle"
+    # What owner says is read when nobody else can write it: one that is open
+    # while the prefix is looked at, and somebody's.
+    New-Prefix
+    Write-Tree $prefix @{ "docs\thesis.txt" = "mine"; ".nurl-install\owner" = "mine" }
+    $owner = Join-Path $prefix ".nurl-install\owner"
+    $said = & {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($installer, [ref]$null, [ref]$null)
+        $parts = $ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -or "$_" -like "*OwnerText = *" }
+        . ([scriptblock]::Create(($parts | ForEach-Object { "$_" }) -join "`n"))
+        $held = [System.IO.File]::Open($owner, "Open", "ReadWrite", "None")
+        $stopped = Test-Stopped $prefix
+        $held.Close()
+        try { (Enter-Prefix $prefix).Close(); "entered" } catch { "$stopped $_" }
+        # (…and it was closed again)
+        [System.IO.File]::Open($owner, "Open", "ReadWrite", "None").Close()
+    }
+    Check ($said -match "^True .*move it away" -and (Read-Text ".nurl-install\owner") -eq "mine") "owner is read through the handle that is held"
     foreach ($mine in @(@{ "docs\thesis.txt" = "mine"; ".nurl-install\owner" = "mine" }, @{ ".nurl-install\owner" = "mine" })) {
         New-Prefix
         Write-Tree $prefix $mine
