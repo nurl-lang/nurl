@@ -17,11 +17,13 @@ checksum and unpack path runs; nothing here reaches the network.
 """
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INSTALLER = os.path.join(ROOT, "tools", "get-nurl.sh")
@@ -48,7 +50,7 @@ class InstallerUnpack(unittest.TestCase):
             self.skipTest("get-nurl.sh publishes no archive for this host")
         if shutil.which("curl") is None and shutil.which("wget") is None:
             self.skipTest("no curl or wget to fetch even a file:// URL")
-        self.tmp = tempfile.mkdtemp(prefix="installer-unpack-")
+        self.tmp = tempfile.mkdtemp(prefix="installer's unpack-")
         self.serve = os.path.join(self.tmp, "serve")
         self.prefix = os.path.join(self.tmp, "prefix")
         os.makedirs(self.serve)
@@ -126,19 +128,22 @@ class InstallerUnpack(unittest.TestCase):
         if stop_at is not None:
             shim = os.path.join(self.tmp, "shim")
             os.makedirs(shim, exist_ok=True)
-            count = os.path.join(shim, "count")
+            count, fired = os.path.join(shim, "count"), os.path.join(shim, "fired")
             with open(count, "w") as fh:
                 fh.write("0")
+            if os.path.exists(fired):
+                os.remove(fired)
             with open(os.path.join(shim, "mv"), "w") as fh:
                 fh.write(
-                    "#!/bin/sh\nn=$(($(cat '%s') + 1)); printf %%s $n > '%s'\n"
-                    "if [ $n %s %d ]; then %s; fi\nPATH='%s'; exec mv \"$@\"\n"
-                    % (count, count, "-ge" if how == "stuck" else "-eq", stop_at,
-                       "kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1",
-                       env["PATH"]))
+                    "#!/bin/sh\nn=$(($(cat {count}) + 1)); printf %s $n > {count}\n"
+                    "if [ $n {test} {at} ]; then : > {fired}; {fault}; fi\n"
+                    "PATH={path}; exec mv \"$@\"\n".format(
+                        count=shlex.quote(count), fired=shlex.quote(fired), path=shlex.quote(env["PATH"]),
+                        test="-ge" if how == "stuck" else "-eq", at=stop_at,
+                        fault="kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1"))
             os.chmod(os.path.join(shim, "mv"), 0o755)
             env["PATH"] = shim + os.pathsep + env["PATH"]
-        env["NURL_INSTALL_BASE"] = "file://" + self.serve
+        env["NURL_INSTALL_BASE"] = "file://" + urllib.parse.quote(self.serve)
         env["NURL_HOME"] = self.prefix
         # No signature is published for a locally served archive; without
         # this the minisign leg fails closed, which is its own control.
@@ -146,9 +151,14 @@ class InstallerUnpack(unittest.TestCase):
         # Run from a terminal, the installer would ask on /dev/tty whether to
         # edit the shell's startup file, and wait.
         env["NURL_NO_MODIFY_PATH"] = "1"
-        return subprocess.run(
+        r = subprocess.run(
             ["bash", INSTALLER, "--version", VERSION, "--prefix", self.prefix],
             capture_output=True, env=env, timeout=180)
+        if stop_at is not None:
+            # It ends badly when the fault was met, and for no other reason.
+            self.assertEqual(r.returncode != 0, os.path.exists(fired),
+                             r.stderr.decode("utf-8", "replace")[-2000:])
+        return r
 
     def read(self, rel):
         with open(os.path.join(self.prefix, rel)) as fh:
