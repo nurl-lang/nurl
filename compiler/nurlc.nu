@@ -3413,6 +3413,13 @@ unsafe @ agg_field_count i syms s ot → i {
 // there is returned right here too, through the call, so its environment
 // owns what the frame releases (AGORA-1680). -1 none.
 : ~ i g_ret_call_at -1
+// The join, or the block that ends in one, whose value a `^` hands back starts
+// here (__ret_dist_arm); how many of its arms are literals, each a return of its
+// own; and the next expression is one of those.
+: ~ i g_ret_dist_at -1
+: ~ i g_ret_dist_lex 0
+: ~ i g_ret_dist_n 0
+: ~ b g_ret_dist_lit F
 // Where the literal a `^` hands back starts (`^ @ H { … }`), and the names
 // read in it after a closure literal it holds, which that closure copies in
 // rather than moving: the literal stores them too (`^ @ H { \ … x … x }`;
@@ -10692,6 +10699,8 @@ unsafe @ gen_ret i lex i syms i cg → s {
     : s r ( __gen_ret lex syms cg )
     ? >= g_blit_after 0 { ( nurl_lex_set_pos lex g_blit_after ) } {}
     = g_blit_after __ba0
+    // (What its literal told of itself is nothing of the return around it.)
+    ? > g_ret_lq 1 { ( __ret_agg_clear syms ) } {}
     ( __ret_blk_exit_flush )
     = g_ret_blk_exit __rbx0
     = g_ret_lq - g_ret_lq 1
@@ -10741,6 +10750,23 @@ unsafe @ gen_ret i lex i syms i cg → s {
     : s call ( nurl_sym_get syms `__agg_arg_call__` )
     : s at ( str_skip_word call )
     ^ ( mem_lend_const syms `goes` ( str_first_word call ) ( str_first_word ( str_skip_word at ) ) ( nurl_str_to_int ( str_first_word at ) ) )
+}
+
+// Does the join or the block at `lex` hand its value to a `^` (g_ret_dist_at)?
+@ __ret_dist_here i lex → b {
+    ^ && == g_ret_dist_at ( nurl_lex_cur_start lex ) == g_ret_dist_lex lex
+}
+
+// The arm of such a join, or the statement that ends such a block, starts at `lex`.
+// A literal there is returned by itself, `^ ? c @ T { p } @ T { q }` as `? c { ^ @ T
+// { p } } { ^ @ T { q } }`: what it lends and what it owns is that return's to say.
+// Read as a literal the join kept, it took p over while the function answered that it
+// lends it: a caller's temporary was released by nobody, and beside an arm that lends,
+// a caller's own value was released under it (AGORA-1861). T: it is one.
+@ __ret_dist_arm i lex i tt → b {
+    ? == tt TT_AT { = g_ret_dist_n + g_ret_dist_n 1 ^ T } {}
+    ? || == tt TT_LBRACE || == tt TT_QUEST == tt TT_QUESTQUEST { = g_ret_dist_at ( nurl_lex_cur_start lex ) = g_ret_dist_lex lex } {}
+    ^ F
 }
 
 // …and the statement at `lex` that ends a block an argument is (g_ab_at): a
@@ -10950,6 +10976,10 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : b __jmove & == 0 g_defer_count | == ret_first_tt TT_QUEST == ret_first_tt TT_QUESTQUEST
     ? __jmove { = g_join_rdepth 0 } {}
     = g_blk_fall_value & __ret_imp | | == ret_first_tt TT_LBRACE == ret_first_tt TT_QUEST == ret_first_tt TT_QUESTQUEST
+    // (Of a type with no copy: where there is one, an arm's literal holds a copy.)
+    : i __rdn0 g_ret_dist_n
+    = g_ret_dist_n 0
+    ? && || == ret_first_tt TT_LBRACE || == ret_first_tt TT_QUEST == ret_first_tt TT_QUESTQUEST ( __nc_held_ty ( nurl_llty ( nurl_sym_get syms `__fn_ret_ty__` ) ) ) { ( __ret_dist_arm lex ret_first_tt ) } {}
     = g_ret_vpos ( nurl_lex_cur_start lex ) = g_ret_vlex lex
     // (A block handed back is in value position: its tail's value is what
     // the return's reaches, g_rpg_vreads.)
@@ -11056,7 +11086,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // A fall-off value that turned out to be none — a call that never
     // returns (`( die … )`), or one returning `v` — is the fall-off's to
     // judge (__tail_noreturn_close, ret_ty_agree's fall-off wording).
-    ? & __ret_imp ( seq ( nurl_get_last_type ) `void` ) {
+    // (…and one all of whose arms returned by themselves, __ret_dist_arm.)
+    : b __ret_dist && != 0 g_ret_dist_n != 0 g_did_ret
+    = g_ret_dist_n __rdn0
+    = g_ret_dist_at -1
+    ? && || __ret_imp __ret_dist ( seq ( nurl_get_last_type ) `void` ) {
         = g_fn_ret_count - g_fn_ret_count 1
         // (A `?` / `??` none of whose arms gets here hands nothing back: the
         // IR has the arms' own returns, and no other.)
@@ -40654,7 +40688,7 @@ unsafe @ core_flush i syms → v {
     ? == tt TT_LPAREN ( __gen_call_nested lex syms cg )
     ? == tt TT_HASH ( gen_cast lex syms cg )
     ? == tt TT_DOT ( gen_member lex syms cg )
-    ? == tt TT_AT ( gen_agg_lit lex syms cg )
+    ? == tt TT_AT ? g_ret_dist_lit { = g_ret_dist_lit F = g_ret_implicit T ( gen_ret lex syms cg ) } ( gen_agg_lit lex syms cg )
     ? == tt TT_BACKSLASH ( gen_backslash_expr lex syms cg )
     ? == tt TT_LBRACK ( gen_slice_literal lex syms cg )
     ? == tt TT_OROR ( gen_oror lex syms cg )
@@ -61561,6 +61595,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_bck_fall_sx F
     // (The value a `^` hands back: so are its arms' values, g_ret_vpos.)
     : b c_retv ( __ret_vpos_here lex )
+    : b c_retd ( __ret_dist_here lex )
     ( nurl_sym_set_deep syms `__last_join_reads__` `` )
     ( nurl_lex_advance lex )
     // The condition is a value operand — a `^` here is a cascade.
@@ -61685,7 +61720,8 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // spelling the variant blessing below may trust.
     ( nurl_sym_def syms `__last_call_guard__` `` )
     ( __clo_tmp_set `` )
-    : i t_tt0 ( __value_tt lex syms )
+    : b t_dist ? c_retd ( __ret_dist_arm lex ( nurl_lex_type lex ) ) F
+    : i t_tt0 ? t_dist TT_CARET ( __value_tt lex syms )
     = g_ret_bare_arm ? == t_tt0 TT_CARET 1 0
     : s t_v0 ( nurl_str_cat ( nurl_lex_val lex ) `` )
     // Exits a tail `?`/`??` inside this arm hands up are this arm's to
@@ -61727,6 +61763,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_am_cond + g_am_cond 1
     = g_arm_join_at c_start
     = g_unc_bare ? | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST 1 0
+    = g_ret_dist_lit t_dist
     : ~ s tv ( gen_expr lex syms cg )
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at tv ) c_unc } {}
@@ -62049,7 +62086,8 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ( nurl_sym_def syms `__last_phi_idents__` `` )
     ( nurl_sym_def syms `__last_call_guard__` `` )
     ( __clo_tmp_set `` )
-    : i e_tt0 ( __value_tt lex syms )
+    : b e_dist ? c_retd ( __ret_dist_arm lex ( nurl_lex_type lex ) ) F
+    : i e_tt0 ? e_dist TT_CARET ( __value_tt lex syms )
     = g_ret_bare_arm ? == e_tt0 TT_CARET 1 0
     : b __st | c_heads __in_else
     : i __at_e ( nurl_lex_cur_start lex )
@@ -62083,6 +62121,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_am_cond + g_am_cond 1
     = g_arm_join_at c_start
     = g_unc_bare ? | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
+    = g_ret_dist_lit e_dist
     : ~ s ev ( gen_expr lex syms cg )
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at ev ) c_unc } {}
@@ -63254,6 +63293,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     : b __m_sw & m_is_stmt != 0 g_rpg_swant
     // (The value a `^` hands back: so are its arms' values, g_ret_vpos.)
     : b m_retv ( __ret_vpos_here lex )
+    : b m_retd ( __ret_dist_here lex )
     ? ! try { ( nurl_lex_advance lex ) } {}  // consume '??'
 
     // `?? {` (no scrutinee) is a Go-style channel select, not a match.
@@ -64987,7 +65027,9 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             // its own rather than the previous arm's leftovers.
             ( nurl_sym_def syms `__last_phi_idents__` `` )
             ( __clo_tmp_set `` )
-            : i arm_tt0 ( __value_tt lex syms )
+            : b arm_dist ? m_retd ( __ret_dist_arm lex ( nurl_lex_type lex ) ) F
+            ? arm_dist { = g_ret_bare_arm 1 } {}
+            : i arm_tt0 ? arm_dist TT_CARET ( __value_tt lex syms )
             : s arm_v0 ( nurl_lex_val lex )
             // Exits a tail `?`/`??` inside this arm hands up are this arm's
             // to carry to the join (mem_exits_inherit, after the body).
@@ -65032,6 +65074,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             = g_vb_arm_pub ? & != 0 g_vb_on | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
             = g_unc_bare ? | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
             : i __cmv g_core_var_n
+            ? arm_dist { = g_ret_implicit T } {}
             : ~ s arm_result ( gen_stmt lex syms cg )
             = g_unc_bare 0
             ? & != 0 g_unc_n == 0 g_did_ret { = m_unc ? == 0 ( nurl_str_len m_unc ) ( __unc_at arm_result ) m_unc } {}
@@ -67273,6 +67316,7 @@ unsafe @ __blk_leave b val → v {
     : i bck_line ( nurl_lex_line lex )
     // (The value a `^` hands back: g_ret_blk_exit.)
     : b __blk_retv ( __ret_vpos_here lex )
+    : b __blk_retd ( __ret_dist_here lex )
     // A `?`/`??` arm body (mem_arm_body_mark) leaves the exits its tail
     // handed up to the construct; any other block decides below.
     : s __blk_mark ( nurl_sym_get g_fn_escapes `__arm_body__` )
@@ -67445,6 +67489,10 @@ unsafe @ __blk_leave b val → v {
         = g_member_path_on ? & != 0 __sx_bme == __tail_tt TT_DOT 1 g_member_path_on
         ? && __blk_rtail | == __tail_tt TT_AT == __tail_tt TT_LBRACE { ( __ret_blk_tail lex syms __tail_tt ) } {}
         ? && __blk_atail | == __tail_tt TT_AT == __tail_tt TT_LBRACE { ( __arg_blk_tail lex syms __tail_tt ) } {}
+        // (The block's own literal, `^ { … @ T { p } }`, is the return's: above.)
+        ? && && __blk_retd ! && __blk_rtail == __tail_tt TT_AT ( __is_fall_value_stmt lex syms __tail_tt ) {
+            ? ( __ret_dist_arm lex __tail_tt ) { = g_ret_implicit T } {}
+        } {}
         // (A value block reads its tail's at its `}`, __vb_tail_takes.)
         ? __vb_mine { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
         ? == 1 g_core_live { ( core_discard __cb_h __cb_t ) } {}
