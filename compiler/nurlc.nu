@@ -48405,7 +48405,7 @@ unsafe @ origin_guard_retained i root s key → b {
         : i node ( nurl_str_to_int word )
         ? == 0 ( nurl_sym_len . seen h word ) {
             ( nurl_sym_def . seen h word `1` )
-            ? | != 0 ( nurl_peek # s node 7 )
+            ? | != 0 ( nurl_peek # s node 5 )
             != 0 ( nurl_sym_len2 g_pending_impl `guard-barrier##` word ) {
                 = retained T
                 = pending ( nurl_str_cat `` `` )
@@ -120490,11 +120490,11 @@ unsafe @ str_has_index s list i k → b {
 // scopes. A binding keeps its identity across assignments, including loop
 // backedges. Conditional edges select a caller argument when the callee's
 // return node acquires that parameter. No declaration-order or round limit.
-// Node slots: all-next, outgoing, low bits, overflow words, work-next,
-// queued, watchers, function-name, summary-map. Overflow words: next, word-index, bits.
-// Edge slots: outgoing-next, destination, condition, parameter, watch-next,
-// source. The first 64 parameters use inline bits; larger arities allocate
-// only the nonempty words. Edges and words are owned by their source node.
+// Node slots: below. Overflow words: next, word-index, bits.
+// Edge slots: outgoing-next, destination, condition; and, only where there is
+// a condition, parameter, watch-next, source. The first 64 parameters use
+// inline bits; larger arities allocate only the nonempty words. Edges and
+// words are owned by their source node.
 : ~ i g_origin_nodes 0
 // The edge origin_edge made last, 0 where it made none.
 : ~ i g_origin_last 0
@@ -120504,14 +120504,15 @@ unsafe @ str_has_index s list i k → b {
 : ~ i g_origin_returns 0
 
 // Node words: 0 next node, 1 edges out, 2 bits 0-63, 3 higher bit words,
-// 4 work-list link, 5 queued, 6 edges conditioned on this node, 7 summary
-// name (interned: not released with the node), 8 summary map, 9 copy of the summary text last synced, 10 dirty
+// 4 work-list link (0 where it is not queued, 1 at the list's end), 5 summary
+// name (interned: not released with the node), 6 edges conditioned on this
+// node, 8 summary map, 9 copy of the summary text last synced, 10 dirty
 // (bits changed since that sync), 11 next named node. The named (summary)
 // nodes are a small fraction of the graph and the only ones origin_resolve
 // syncs, so they get a list of their own, and a round skips the summaries
 // it did not touch instead of re-reading and re-writing all of them. (Only a
-// named node, one whose word 7 says so, has words 8 to 11.)
-@ origin_new → i { ^ ( __origin_node 64 ) }
+// named node, one whose word 5 says so, has words 8 to 11.)
+@ origin_new → i { ^ ( __origin_node 56 ) }
 
 unsafe @ __origin_node i bytes → i {
     : i node # i ( nurl_zalloc bytes )
@@ -120521,9 +120522,8 @@ unsafe @ __origin_node i bytes → i {
 }
 
 unsafe @ origin_queue i node → v {
-    ? != ( nurl_peek # s node 5 ) 0 { ^ } {}
-    ( nurl_poke # s node 5 1 )
-    ( nurl_poke # s node 4 g_origin_work )
+    ? != ( nurl_peek # s node 4 ) 0 { ^ } {}
+    ( nurl_poke # s node 4 ? == 0 g_origin_work 1 g_origin_work )
     = g_origin_work node
 }
 
@@ -120549,7 +120549,7 @@ unsafe @ origin_add_bits i node i index i bits → v {
     : i after | before bits
     ? != before after {
         ( nurl_poke # s slot 0 after )
-        ? != 0 ( nurl_peek # s node 7 ) { ( nurl_poke # s node 10 1 ) } {}
+        ? != 0 ( nurl_peek # s node 5 ) { ( nurl_poke # s node 10 1 ) } {}
         ( origin_queue node )
     } {}
 }
@@ -120564,15 +120564,15 @@ unsafe @ origin_has i node i index → b {
 unsafe @ origin_edge i source i dest i condition i index → v {
     = g_origin_last 0
     ? | == source 0 == dest 0 { ^ } {}
-    : i edge # i ( nurl_zalloc 48 )
+    : i edge # i ( nurl_zalloc ? == condition 0 24 48 )
     = g_origin_last edge
     ( nurl_poke # s edge 0 ( nurl_peek # s source 1 ) )
     ( nurl_poke # s source 1 edge )
     ( nurl_poke # s edge 1 dest )
     ( nurl_poke # s edge 2 condition )
-    ( nurl_poke # s edge 3 index )
-    ( nurl_poke # s edge 5 source )
     ? != condition 0 {
+        ( nurl_poke # s edge 3 index )
+        ( nurl_poke # s edge 5 source )
         ( nurl_poke # s edge 4 ( nurl_peek # s condition 6 ) )
         ( nurl_poke # s condition 6 edge )
     } {}
@@ -120616,7 +120616,7 @@ unsafe @ __origin_summary_node i summaries s name → i {
     : i node ( __origin_node 96 )
     // (the interned name, a view valid for the compile: one per name,
     // where each of the four summary tables' nodes held a copy of its own)
-    ( nurl_poke # s node 7 # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) )
+    ( nurl_poke # s node 5 # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) )
     ( nurl_poke # s node 8 summaries )
     ( nurl_poke # s node 11 g_origin_named )
     = g_origin_named node
@@ -120697,7 +120697,7 @@ unsafe @ origin_call_arg i syms i result s callee s generic i index i tt s value
     : i current ( nurl_str_to_int ( nurl_sym_get syms `__origin_return__` ) )
     : b __may_keep && ! __clo_callee || == result 0 ! ( mem_ffi_arg_local syms callee index )
     ? && __may_keep != current 0 {
-        : s caller # s ( nurl_peek # s current 7 )
+        : s caller # s ( nurl_peek # s current 5 )
         : i unverified ( origin_summary g_fn_unverified caller )
         ? | == result 0 ! __known_callee {
             ( origin_edge argument unverified 0 0 )
@@ -120726,10 +120726,9 @@ unsafe @ origin_call_arg i syms i result s callee s generic i index i tt s value
     ( origin_edge argument escape ( origin_summary g_fn_escapes callee ) index )
 }
 
-unsafe @ origin_propagate i edge → v {
+unsafe @ origin_propagate i source i edge → v {
     : i condition ( nurl_peek # s edge 2 )
     ? & != condition 0 ! ( origin_has condition ( nurl_peek # s edge 3 ) ) { ^ } {}
-    : i source ( nurl_peek # s edge 5 )
     : i dest ( nurl_peek # s edge 1 )
     ( origin_add_bits dest 0 ( nurl_peek # s source 2 ) )
     : ~ i word ( nurl_peek # s source 3 )
@@ -120744,7 +120743,7 @@ unsafe @ origin_resolve → b {
     // implications inferred by the older escape walk to the same graph.
     : ~ i node g_origin_named
     ~ != node 0 {
-        : i name ( nurl_peek # s node 7 )
+        : i name ( nurl_peek # s node 5 )
         : i synced ( nurl_peek # s node 9 )
         : ~ b stale F
         ? != name 0 {
@@ -120764,23 +120763,24 @@ unsafe @ origin_resolve → b {
     }
     ~ != g_origin_work 0 {
         : i current g_origin_work
-        = g_origin_work ( nurl_peek # s current 4 )
-        ( nurl_poke # s current 5 0 )
+        : i after ( nurl_peek # s current 4 )
+        = g_origin_work ? == 1 after 0 after
+        ( nurl_poke # s current 4 0 )
         : ~ i edge ( nurl_peek # s current 1 )
         ~ != edge 0 {
-            ( origin_propagate edge )
+            ( origin_propagate current edge )
             = edge ( nurl_peek # s edge 0 )
         }
         = edge ( nurl_peek # s current 6 )
         ~ != edge 0 {
-            ( origin_propagate edge )
+            ( origin_propagate ( nurl_peek # s edge 5 ) edge )
             = edge ( nurl_peek # s edge 4 )
         }
     }
     : ~ b changed F
     = node g_origin_named
     ~ != node 0 {
-        : i name ( nurl_peek # s node 7 )
+        : i name ( nurl_peek # s node 5 )
         ? & != name 0 != 0 ( nurl_peek # s node 10 ) {
             ( nurl_poke # s node 10 0 )
             : s before ( nurl_sym_get ( nurl_peek # s node 8 ) # s name )
@@ -120840,7 +120840,7 @@ unsafe @ origin_free → v {
             : i next ( nurl_peek # s word 0 )
             ( nurl_free # s word ) = word next
         }
-        ? != 0 ( nurl_peek # s node 7 ) { ( nurl_free # s ( nurl_peek # s node 9 ) ) } {}
+        ? != 0 ( nurl_peek # s node 5 ) { ( nurl_free # s ( nurl_peek # s node 9 ) ) } {}
         ( nurl_free # s node )
     }
     = g_origin_named 0
