@@ -40,6 +40,7 @@
 // 32 entries.
 
 $ `stdlib/core/vec.nu`
+$ `rjit.nu`
 
 : Ra {
     ( Vec i ) uo  // per web (nw + 1): its reads are [uo[w], uo[w+1]) in ur …

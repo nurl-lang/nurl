@@ -32,6 +32,9 @@ $ `stdlib/ext/env.nu`
 $ `downkern.nu`
 $ `siftkern.nu`
 
+// The type of 4-bit weights laid out by columns (LkW.gt; downkern.nu): no ggml type.
+: i LK_MX4_COLS 1039
+
 // A weight tensor on the device, in its GGUF form: `gt` the ggml type and
 // `q` its bytes (the quantised blocks — or, for the float types, the f32 /
 // f16 elements' bytes), and for the float types the same memory as f32

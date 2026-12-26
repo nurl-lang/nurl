@@ -5,6 +5,7 @@
 // of its upvalues. A register whose variable a closure captured holds a
 // box (`Ref`), which GetRef and SetRef go through.
 
+$ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`
 

@@ -6,6 +6,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
+$ `core.nu`
 
 // A list of decimal numbers in a string, as integers.
 @ jpeg_ints s txt → ( Vec i ) {

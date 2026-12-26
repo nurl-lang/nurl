@@ -8,6 +8,7 @@
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/ext/http.nu`
 $ `stdlib/ext/protobuf.nu`
 $ `stdlib/std/otel_attrs.nu`
 $ `stdlib/std/otel_scope.nu`

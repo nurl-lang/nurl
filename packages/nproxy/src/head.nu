@@ -24,6 +24,7 @@
 // Header kinds (`hd_kind_*`) name the fields a proxy acts on; every other
 // field is kind 0 and passes through untouched.
 
+$ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
