@@ -68,6 +68,10 @@ class ModulesTest(Tree):
                                            'src/out/o.nu': '', 'src/kept.nu': ''})
         (base / '.gitignore').write_text('# scratch\n/scratch.nu\n*.gen.nu\n\nout/\n!src/kept.nu\n')
         (base / 'src' / 'jit' / '.gitignore').write_text('x.nu\n')
+        (base / 'tests').mkdir()
+        (base / 'tests' / 'broken.nu').write_text('')
+        (base / 'src' / 'linked').symlink_to('../tests')
+        (base / 'src' / 'link.nu').symlink_to('main.nu')
         self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/jit/m.nu', 'src/kept.nu', 'src/main.nu', 'src/x.nu'])
 
 
