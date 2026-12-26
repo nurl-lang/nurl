@@ -121,10 +121,13 @@ function Test-Install($prefix) {
     (Test-Path -LiteralPath (Join-Path $prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $prefix "bin\nurlc.exe")) -or
         -not (Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne ".nurl-install" })
 }
-# Has a run made the directory $work? By its owner, a file with nothing in it.
+$OwnerText = "NURL installer`n"
+# Has a run made the directory $work? By what its owner says; one that cannot be
+# read is open: a run is at work.
 function Test-Owner($work) {
-    $owner = Get-Item -Force -LiteralPath (Join-Path $work "owner") -ErrorAction SilentlyContinue
-    [bool]$owner -and -not $owner.PSIsContainer -and $owner.Length -eq 0
+    $owner = Join-Path $work "owner"
+    if (-not (Test-Path -LiteralPath $owner -PathType Leaf)) { return $false }
+    try { [System.IO.File]::ReadAllText($owner) -ceq $OwnerText } catch [System.IO.IOException] { $true }
 }
 # Is there a .nurl-install a run has made? (An empty one is no proof.)
 function Test-Stopped($prefix) {
@@ -140,18 +143,27 @@ function Enter-Prefix($prefix) {
         if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
             throw "$work is not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
         }
-        # (A run's first file there is owner, and that goes last.)
-        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Owner $work)) {
+        # (A run's first file there is owner, and that goes last. Alone and empty
+        # it is of a run that was stopped before it had written it.)
+        $there = @(Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue)
+        $begun = $there.Count -eq 1 -and $there[0].Name -eq "owner" -and -not $there[0].PSIsContainer -and $there[0].Length -eq 0
+        if ($there.Count -and -not $begun -and -not (Test-Owner $work)) {
             if ($i -lt 3) { Start-Sleep -Milliseconds 200; continue }
             throw "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
         }
         New-Item -ItemType Directory -Force -Path $work | Out-Null
-        try { return [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
+        try { $lock = [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
         catch {
             # (a run that ends deletes the directory between the two)
             if ($i -lt 3 -and -not (Test-Path -LiteralPath (Join-Path $work "owner"))) { continue }
             throw "another installer is at work in ${prefix}: wait for it, or close it, and run this again ($($_.Exception.InnerException.Message))"
         }
+        if ($lock.Length -eq 0) {
+            $text = [System.Text.Encoding]::ASCII.GetBytes($OwnerText)
+            $lock.Write($text, 0, $text.Length)
+            $lock.Flush()
+        }
+        return $lock
     }
 }
 # The turn given up. .nurl-install goes too, but for $keep, and where a run's

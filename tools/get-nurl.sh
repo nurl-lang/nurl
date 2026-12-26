@@ -22,7 +22,7 @@
 #                           default: a missing checksum file or a missing
 #                           sha256 tool ABORTS the install rather than
 #                           silently trusting unverified bytes.
-#    NURL_TAKE_OVER         the run this one takes the prefix over from: only
+#    NURL_TAKE_OVER         the runs this one takes the prefix over from: only
 #                           what an installer that refused to start says here,
 #                           and only once you know that the other is gone.
 #
@@ -338,7 +338,7 @@ lives() {
 $1
 ID
     who="process $pid"
-    [ "$1" != "${NURL_TAKE_OVER:-}" ] || return 1
+    case " ${NURL_TAKE_OVER:-} " in *" $1 "*) return 1 ;; esac
     [ "$machine.$boot.$container" != "$here" ] || {
         [ "$pid" != "$$" ] || return 1
         # (kill says no of another user's process too.)
@@ -366,7 +366,7 @@ $(owners)
 OWNERS
     return 1
 }
-busy() { err "another installer ($who) is at work in $PREFIX. If you know that it is gone, run this again with NURL_TAKE_OVER=$other in the environment."; }
+busy() { err "another installer ($who) is at work in $PREFIX. If you know that it is gone, run this again with NURL_TAKE_OVER='${NURL_TAKE_OVER:+$NURL_TAKE_OVER }$other' in the environment."; }
 take_prefix() {
     tries=0
     while [ -z "$claim" ]; do

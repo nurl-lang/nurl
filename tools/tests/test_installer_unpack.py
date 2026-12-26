@@ -579,7 +579,7 @@ class InstallerUnpack(unittest.TestCase):
         self.publish(self.good_release())
         machine, boot, container = self.HERE.split(".")
         for where, gone in (((machine, boot, "1"), False), (("1", boot, container), False), (("1", "1", "1"), False),
-                            ((machine, "1", container), True), ((machine, "1", "1"), True)):
+                            ((machine, "1", container), machine != "0"), ((machine, "1", "1"), machine != "0")):
             for pid in ("99999999", "1"):
                 with self.subTest(where=where, pid=pid):
                     shutil.rmtree(self.prefix, ignore_errors=True)
@@ -595,9 +595,15 @@ class InstallerUnpack(unittest.TestCase):
                     self.assertEqual(self.read(kept), "the only copy\n")
                     self.assertEqual(self.read("build/nurlc"), "old compiler\n")
                     # (The way in is the one it says, and only for that run.)
-                    run = re.search(rb"NURL_TAKE_OVER=(\S+)", r.stderr).group(1).decode()
+                    run = re.search(rb"NURL_TAKE_OVER='(\S+)'", r.stderr).group(1).decode()
                     self.assertNotEqual(self.install(take_over=run + "x").returncode, 0)
-                    self.assertEqual(self.install(take_over=run).returncode, 0)
+                    # (…and for two, where the one that took over was stopped too)
+                    self.owner(".".join(("99999998",) + where) + ".tmp.y")
+                    r = self.install(take_over=run)
+                    self.assertNotEqual(r.returncode, 0)
+                    both = re.search(rb"NURL_TAKE_OVER='([^']+)'", r.stderr).group(1).decode()
+                    self.assertEqual(both.split()[0], run)
+                    self.assertEqual(self.install(take_over=both).returncode, 0)
                     self.assertNoStagingLeft()
 
     def test_two_containers_with_one_prefix(self):
