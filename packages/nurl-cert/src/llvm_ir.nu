@@ -97,13 +97,14 @@ $ `util.nu`
 }
 
 // Matches `@[\w.]+`
+// a global's name, `@[\w.$-]+` (a mangled closure or slice type has a `$`)
 @ ll_is_global_key s text → b {
     : ( Slice u ) t ( slice_of_str text )
     : i n ( slice_len [u] t )
     ? | < n 2 != ( slice_byte t 0 ) 64 { ^ F } {}
     : ~ i k 1
     ~ < k n {
-        ? ! ( ll_is_reg_ch ( slice_byte t k ) ) { ^ F } {}
+        ? ! ( ll_is_id_ch ( slice_byte t k ) ) { ^ F } {}
         = k + k 1
     }
     ^ T
@@ -861,6 +862,9 @@ $ `util.nu`
     ^ @ LlRet { T ( string_new ) }
 }
 
+// A registration of a slot with the panic journal: the slot and its flag (or
+// `null`). (-1: one whose arguments are not read. A panic then releases what the
+// model never saw, so the function is refused, not walked without it.)
 @ ll_jpush2 s line → LlPair {
     // (no `@nurl_journal_push_drop2` in the line: not this call; skip the parse)
     ? < ( nurl_str_find line `@nurl_journal_push_drop2` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
@@ -869,7 +873,7 @@ $ `util.nu`
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
     } {}
     ? | ! . c has_args != ( vec_len [String] . c raw_args ) 3 {
-        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}
     : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
     : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
@@ -879,10 +883,10 @@ $ `util.nu`
     : String w2 ( ll_last_word ( string_data a2 ) )
     ? | | ! ( string_starts_with a0 `ptr ` ) ! ( ll_is_reg ( string_data w0 ) )
     | ! ( string_starts_with a1 `ptr ` ) ! | ( ll_is_reg ( string_data w1 ) ) ( nc_is w1 `null` ) {
-        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}
     ? | ! ( string_starts_with a2 `ptr ` ) ! ( ll_is_global_key ( string_data w2 ) ) {
-        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+        ^ @ LlPair { -1 ( string_new ) ( string_new ) }
     } {}
     ^ @ LlPair { 1 w0 w1 }
 }

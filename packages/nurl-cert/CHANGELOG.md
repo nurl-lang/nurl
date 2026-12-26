@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.21.1] — 2026-12-26
+
+### Fixed
+
+- **`tv` called four sound functions a mismatch, and passed over a journal registration it could not read.** `certify` refused programs with one of them.
+  - A raw text in a struct's `s` field is a view while the text's own slot still releases it, no part of the struct. That the text lives until the struct is released is checked, too: the struct's destructor may read it.
+  - A closure environment's copy (`nurl_closure_adopt` and the others) may panic only if a method of the module that copies one may, as `nurlc` has it.
+  - A result's slot is registered at each `^` under a flag of its own. Flags that are always true where they are registered are one flag.
+  - A journal thunk's name may have a `$` or a `-` in it (a slice of closures). Its registration was passed over; one that still cannot be read is now `unsupported`.
+
 ## [0.21.0] — 2026-12-26
 
 Requires NURL 0.106.0.

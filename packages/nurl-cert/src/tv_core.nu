@@ -1589,6 +1589,19 @@ $ `shape.nu`
     }
 }
 
+// Does the runtime's closure entry `nm` copy an env (`adopt` copies in what the
+// env viewed), as nurlc's __mp_clo_family says? What it may do is what the module's
+// methods that copy one (__tv_env_copier) may, as nurlc has it: it registers no
+// value across a copy that cannot panic. (An env's drop and its crossing check
+// are held to may panic always.)
+@ __tv_env_copies s nm → b {
+    ^ || || || != 0 ( nurl_str_eq nm `nurl_closure_clone` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt` ) != 0 ( nurl_str_eq nm `nurl_closure_own_copy` ) != 0 ( nurl_str_eq nm `nurl_closure_own` )
+}
+
+@ __tv_env_copier s nm → b {
+    ^ || || != 0 ( nurl_str_starts nm `__cenv_clone.` ) != 0 ( nurl_str_starts nm `__cenv_oclone.` ) != 0 ( nurl_str_starts nm `__cenv_adopt.` )
+}
+
 // Pure-NURL fallback matching `nurlc --may-panic=` (`__mp_query` /
 // `rt_starts_panic` in compiler/nurlc.nu) so `certify` and `verify`
 // require no `nurlc` subprocess even for programs that use `recover`.
@@ -1875,10 +1888,14 @@ $ `shape.nu`
         } {}
         = fi + fi 1
     }
+    // (a copy of a closure's env runs the module's clone methods and nothing else
+    // that may panic: it is settled with the helpers, below)
+    : ( Vec String ) envs ( vec_new [String] )
     = ei 0
     ~ < ei next {
         : s en ( string_data ( vec_at [String] ext ei ) )
-        ? ( ll_map_has mp en ) {
+        ? ( __tv_env_copies en ) { ( vec_push [String] envs ( string_from en ) ) } {}
+        ? && ( ll_map_has mp en ) ! ( __tv_env_copies en ) {
             ( ll_map_set . ctx may_panic en 1 )
             : String lln ( tv_ll_name en )
             ( ll_map_set . ctx may_panic ( string_data lln ) 1 )
@@ -1924,6 +1941,20 @@ $ `shape.nu`
     // glue of a recursive type, adds none. Each helper starts as one that
     // cannot, and is marked as one that may as soon as one of its callees
     // may: AGORA-1110 coverage, `__dropif_Json`)
+    : ~ i evi 0
+    ~ < evi ( vec_len [String] envs ) {
+        : s en ( string_data ( vec_at [String] envs evi ) )
+        : ( Vec String ) ms ( vec_new [String] )
+        : ~ i lgi 0
+        ~ < lgi ( vec_len [String] . lg name ) {
+            : String ln ( vec_at [String] . lg name lgi )
+            ? && ( vec_at [b] . lg defined lgi ) ( __tv_env_copier ( string_data ln ) ) { ( vec_push [String] ms ( string_clone ln ) ) } {}
+            = lgi + lgi 1
+        }
+        ( ll_map_set hdep_ix en ( vec_len [( Vec String )] hdeps ) )
+        ( vec_push [( Vec String )] hdeps ms )
+        = evi + evi 1
+    }
     : ( Vec String ) hks ( map_keys [String i] hdep_ix )
     : ( HashMap String i ) hbad ( map_new [String i] )
     : ~ b hchg T

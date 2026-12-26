@@ -4139,6 +4139,37 @@ $ `tv_core.nu`
     ^ F
 }
 
+// Is `flag` true wherever it is read: is it named, past its alloca, by stores of
+// `true` and by registrations of `slot` alone, each registration after a store in
+// its own block?
+@ __tv_flag_always LlFn f s slot s flag → b {
+    : String al ( string_from flag ) ( string_push_str al ` = alloca i1` )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ b any F
+    : ~ i k 0
+    ~ < k nb {
+        : LlBlock kb ( vec_at [LlBlock] . f blocks k )
+        : i nl ( vec_len [String] . kb lines )
+        : ~ b on F
+        : ~ i j 0
+        ~ < j nl {
+            : s ln ( string_data ( vec_at [String] . kb lines j ) )
+            ? ( ll_has_reg_tok ln flag ) {
+                : LlFlagStore fs ( ll_store_flag ln )
+                : LlPair jp ( ll_jpush2 ln )
+                ? && && == . fs kind 1 . fs val_bool ( nc_is . fs ptr flag ) { = on T } {
+                    ? && && && == . jp status 1 ( nc_is . jp a slot ) ( nc_is . jp b flag ) on { = any T } {
+                        ? ! ( string_starts_with ( string_trim ( string_from ln ) ) ( string_data al ) ) { ^ F } {}
+                    }
+                }
+            } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ any
+}
+
 @ __tv_loop_peel LlFn f → ?LlFn {
     : i nb0 ( vec_len [LlBlock] . f blocks )
     : ~ i k 0
@@ -4172,6 +4203,150 @@ $ `tv_core.nu`
         = round + round 1
     }
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread bs ( vec_clone [String] . f slots ) } }
+}
+
+// The raw texts the function puts into structs (raw_vw, slot_vw above): an `i8*`
+// loaded from a raw text's slot, or stored into one, put into a value of a named
+// struct type; then the struct through further `insertvalue`s into a slot.
+@ __tv_raw_views LlFn f TvPtrInfo pinfo ( HashMap String i ) raw_slots ( HashMap String i ) slot_idx ( HashMap String i ) raw_vw ( HashMap String i ) slot_vw ( Vec ( Vec i ) ) slot_vwl → v {
+    // register → the raw slot whose text it is
+    : ( HashMap String i ) txt ( map_new [String i] )
+    // struct value → its texts' raw slots
+    : ( HashMap String i ) agg ( map_new [String i] )
+    : ( Vec ( Vec i ) ) aggl ( vec_new [( Vec i )] )
+    : i nall ( vec_len [String] . pinfo all_lines )
+    : ~ i pass 0
+    ~ < pass 2 {
+        : ~ i li 0
+        ~ < li nall {
+            : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
+            : i lk ( __tv_line_kind ls )
+            ? == pass 0 {
+                ? == lk 1 {
+                    : LlLoad ld ( ll_parse_load ls )
+                    ? && && == . ld status 1 ( nc_is . ld ty `i8*` ) ( ll_map_has raw_slots ( string_data . ld ptr ) ) {
+                        ( ll_map_set txt ( string_data . ld reg ) ( ll_map_get slot_idx ( string_data . ld ptr ) ) )
+                    } {}
+                } {}
+                ? == lk 2 {
+                    : LlStore st ( ll_parse_store ls )
+                    ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ( ll_map_has raw_slots ( string_data . st ptr ) ) {
+                        ( ll_map_set txt ( string_data . st val ) ( ll_map_get slot_idx ( string_data . st ptr ) ) )
+                    } {}
+                } {}
+            } {
+                ? == lk 4 {
+                    : LlInsert mi ( ll_insertvalue ls )
+                    ? . mi ok {
+                        : i ts ( ll_map_get txt ( string_data . mi elt_reg ) )
+                        : b put && && && >= ts 0 ( nc_is ( __tv_ins_elt_ty ls ) `i8*` ) ( string_contains ( vec_at [String] . pinfo all_lines li ) `insertvalue %` ) ( __tv_raw_rel_after f li ( __tv_raw_slot_at slot_idx ts ) )
+                        ? put { ( ll_map_set raw_vw ( string_data . mi res ) 1 ) } {}
+                        : i bx ( ll_map_get agg ( string_data . mi base_reg ) )
+                        : i ex ( ll_map_get agg ( string_data . mi elt_reg ) )
+                        ? || || put >= bx 0 >= ex 0 {
+                            : ( Vec i ) l ( vec_new [i] )
+                            ? >= bx 0 { ( __tv_vec_add_all l ( vec_at [( Vec i )] aggl bx ) ) } {}
+                            ? >= ex 0 { ( __tv_vec_add_all l ( vec_at [( Vec i )] aggl ex ) ) } {}
+                            ? && put ! ( tv_vec_has_i l ts ) { ( vec_push [i] l ts ) } {}
+                            ( ll_map_set agg ( string_data . mi res ) ( vec_len [( Vec i )] aggl ) )
+                            ( vec_push [( Vec i )] aggl l )
+                        } {}
+                    } {}
+                } {}
+                ? == lk 2 {
+                    : LlStore st ( ll_parse_store ls )
+                    : i ax ? == . st status 1 ( ll_map_get agg ( string_data . st val ) ) -1
+                    ? >= ax 0 {
+                        : s d ( string_data . st ptr )
+                        ? ! ( ll_map_has slot_vw d ) {
+                            ( ll_map_set slot_vw d ( vec_len [( Vec i )] slot_vwl ) )
+                            ( vec_push [( Vec i )] slot_vwl ( vec_new [i] ) )
+                        } {}
+                        : i dx ( ll_map_get slot_vw d )
+                        : ( Vec i ) nl ( __tv_clone_i_vec ( vec_at [( Vec i )] slot_vwl dx ) )
+                        ( __tv_vec_add_all nl ( vec_at [( Vec i )] aggl ax ) )
+                        ( vec_set [( Vec i )] slot_vwl dx nl )
+                    } {}
+                } {}
+            }
+            = li + li 1
+        }
+        = pass + pass 1
+    }
+}
+
+// the slot with index `ix`
+@ __tv_raw_slot_at ( HashMap String i ) slot_idx i ix → String {
+    : ( Vec String ) ks ( map_keys [String i] slot_idx )
+    : i n ( vec_len [String] ks )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( ll_map_get slot_idx ( string_data ( vec_at [String] ks k ) ) ) ix { ^ ( string_clone ( vec_at [String] ks k ) ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// Is the raw text slot `slot` released on some way on from line `at` of f (its
+// lines counted through all its blocks)?
+@ __tv_raw_rel_after LlFn f i at String slot → b {
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ( HashMap String i ) idx ( map_new [String i] )
+    : ( Vec b ) seen ( vec_new [b] )
+    : ~ i k 0
+    : ~ i base 0
+    : ~ i b0 -1
+    : ~ i l0 0
+    ~ < k nb {
+        : LlBlock kb ( vec_at [LlBlock] . f blocks k )
+        ( ll_map_set idx ( string_data . kb label ) k )
+        ( vec_push [b] seen F )
+        : i nl ( vec_len [String] . kb lines )
+        ? && < b0 0 < at + base nl { = b0 k = l0 - at base } {}
+        = base + base nl
+        = k + k 1
+    }
+    ? < b0 0 { ^ T } {}
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ i from + l0 1
+    ~ > ( vec_len [i] work ) 0 {
+        : i x ?? ( vec_pop [i] work ) { T v → v F → 0 }
+        : LlBlock xb ( vec_at [LlBlock] . f blocks x )
+        : i nl ( vec_len [String] . xb lines )
+        : ~ i q from
+        = from 0
+        ~ < q nl {
+            : s ls ( string_data ( vec_at [String] . xb lines q ) )
+            ? && ( __tv_is_raw_rel ls ) ( ll_has_reg_tok ls ( string_data slot ) ) { ^ T } {}
+            = q + q 1
+        }
+        : i ti ( __td_term xb )
+        ? >= ti 0 {
+            : ( Vec String ) ss ( __td_succs ( string_data ( vec_at [String] . xb lines ti ) ) )
+            : i ns ( vec_len [String] ss )
+            : ~ i j 0
+            ~ < j ns {
+                : i y ( ll_map_get idx ( string_data ( vec_at [String] ss j ) ) )
+                // (a label not read: it may be released there)
+                ? < y 0 { ^ T } {}
+                ? ! ( vec_at [b] seen y ) { ( vec_set [b] seen y T ) ( vec_push [i] work y ) } {}
+                = j + j 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// the members of `from` that `to` lacks, added
+@ __tv_vec_add_all ( Vec i ) to ( Vec i ) from → v {
+    : i n ( vec_len [i] from )
+    : ~ i k 0
+    ~ < k n {
+        : i x ( vec_at [i] from k )
+        ? ! ( tv_vec_has_i to x ) { ( vec_push [i] to x ) } {}
+        = k + k 1
+    }
 }
 
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal ( HashMap String i ) clo_own inout String lax_mis → TvFnRes {
@@ -4235,6 +4410,9 @@ $ `tv_core.nu`
             ? ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? & journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
+            } {}
+            ? && journal == . ( ll_jpush2 ls ) status -1 {
+                ^ ( __tv_res_unsup fname `a journal registration not read` )
             } {}
             : LlPair mcif ( ll_clearif ls )
             : b const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
@@ -4634,6 +4812,15 @@ $ `tv_core.nu`
             ? == . jp status 1 {
                 : s sl ( string_data . jp a )
                 : s fp ( string_data . jp b )
+                // (the result's slot, registered by each `^` under a flag of its
+                // own: where every one of them is always true at its registration
+                // they say one thing, and are one flag of the model)
+                : i ex_j ( ll_map_get slot_idx sl )
+                ? && && && >= ex_j 0 ( ll_map_has . pinfo local fp ) ! ( ll_map_has flag_idx fp ) ( vec_at [b] slot_jonly ex_j ) {
+                    ? && ( __tv_flag_always f sl fp ) ( __tv_flag_always f sl ( string_data ( vec_at [String] flag_names ex_j ) ) ) {
+                        ( ll_map_set flag_idx fp ex_j )
+                    } {}
+                } {}
                 ? & & ( ll_map_has . pinfo local sl ) ( ll_map_has . pinfo local fp ) ! ( ll_map_has slot_idx sl ) {
                     : i ex_f ( ll_map_get flag_idx fp )
                     ? >= ex_f 0 {
@@ -4808,6 +4995,17 @@ $ `tv_core.nu`
     // the same index names that element's block again)
     : ( Vec String ) ins_elt ( vec_new [String] )
     : ( HashMap String i ) owning_ins ( map_new [String i] )
+    // A raw text put into a struct (docs/MEMORY.md §2.13): an `s` field owns
+    // nothing, it is a view of the text, which the text's own slot releases
+    // after. (Where no release of that slot follows, the struct has the text
+    // from here, as one an `unsafe` function returns does: a member, as before.)
+    // `raw_vw`: the insertvalue puts in such a view, by its result. `slot_vw`: a slot given such a struct, and the raw slots it may view.
+    : ( HashMap String i ) raw_vw ( map_new [String i] )
+    : ( HashMap String i ) slot_vw ( map_new [String i] )
+    : ( Vec ( Vec i ) ) slot_vwl ( vec_new [( Vec i )] )
+    ? > ( map_len [String i] raw_slots ) 0 {
+        ( __tv_raw_views f pinfo raw_slots slot_idx raw_vw slot_vw slot_vwl )
+    } {}
     = li 0
     ~ < li nall {
         : LlInsert mi ( ll_insertvalue ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
@@ -5827,9 +6025,11 @@ $ `tv_core.nu`
                         ( vec_push [TvOp] ops @ TvOp { OP_JPUSH si si } )
                         ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
-                    ( vec_set [String] . meta jr_flag si ( string_from got_f ) )
-                    // Emit jpush (with wrong flag index if got_f != exp_f so D.checkCFG also fails)
-                    : i farg ? != 0 ( nurl_str_eq got_f exp_f ) si + total_slots 1
+                    // (its own flag, or another that is always true where this one is)
+                    : b own_f || != 0 ( nurl_str_eq got_f exp_f ) && ( vec_at [b] slot_jonly si ) == ( ll_map_get flag_idx got_f ) si
+                    ( vec_set [String] . meta jr_flag si ( string_from ? own_f exp_f got_f ) )
+                    // Emit jpush (with a wrong flag index if it is not, so D.checkCFG also fails)
+                    : i farg ? own_f si + total_slots 1
                     : TvOp jop @ TvOp { OP_JPUSH si farg }
                     ( vec_push [TvOp] ops jop )
                     ? ! ( tv_step_abs abs jop ) {
@@ -6714,8 +6914,8 @@ $ `tv_core.nu`
                         : ~ i j 0
                         ~ < j nbl { ( vec_push [i] nlist ( vec_at [i] bl j ) ) = j + j 1 }
                     } {}
-                    // Add `elt` if tracked
-                    ? > ( nurl_str_len elt ) 0 {
+                    // Add `elt` if tracked (a raw text in a struct is a view, no member)
+                    ? && > ( nurl_str_len elt ) 0 ! ( ll_map_has raw_vw r ) {
                         // (a register whose value moved into a slot puts in what
                         // that slot holds, as a store does: review)
                         : ~ i es ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot elt ) )
@@ -7431,6 +7631,26 @@ $ `tv_core.nu`
                 ? == . pd status 1 {
                     : s fv ( string_data . pd a )
                     : s sl ( string_data . pd b )
+                    // The destructor may read the texts the struct's fields show:
+                    // each is there still.
+                    : i vw_s ( ll_map_get slot_idx sl )
+                    : i vw_l ( ll_map_get slot_vw sl )
+                    ? && && >= vw_s 0 >= vw_l 0 >= ( tv_ss_grp abs vw_s ) 0 {
+                        : ( Vec i ) vws ( vec_at [( Vec i )] slot_vwl vw_l )
+                        : i nvw ( vec_len [i] vws )
+                        : ~ i vwi 0
+                        ~ < vwi nvw {
+                            : i rvs ( vec_at [i] vws vwi )
+                            ? < ( tv_ss_grp abs rvs ) 0 {
+                                ? == ( vec_at [i] . abs sk rvs ) SS_REL {
+                                    ( vec_push [TvOp] ops @ TvOp { OP_READ rvs 0 } )
+                                    ^ ( __tv_res_mis_at fname `a struct released after the text its field shows` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                } {}
+                                ^ ( __tv_res_unsup fname `a struct released where the text its field shows is not known to live` )
+                            } {}
+                            = vwi + vwi 1
+                        }
+                    } {}
                     ? | != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
                         // no-op
                     } {

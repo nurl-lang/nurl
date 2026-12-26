@@ -2223,6 +2223,60 @@ if "$NURL_CERT" tv "$TMP/rnull.ll" --sums "$TMP/rnull.core" --fn __nurl_fn.raw_p
   echo "ok: raw_proven_null_stored_over_live refused"
 else echo "FAIL: raw_proven_null_stored_over_live not refused"; fail=1; fi
 
+# 13. A raw text in a struct's `s` field: a view while the text's own slot
+# still releases it, handed over inside the struct where nothing does. Both
+# validate; the text released before the struct whose destructor reads it:
+# caught.
+"$NURLC" "$D/raw_text_shown_by_a_struct.nu" > "$TMP/rt.ll" || exit 1
+"$NURLC" --emit-core "$D/raw_text_shown_by_a_struct.nu" > "$TMP/rt.core" || exit 1
+RTJ=(--sums "$TMP/rt.core" --journal --core "$TMP/rt.core" --nurlc "$NURLC")
+for f in shows hands_over; do
+  vok "__nurl_fn.$f" "$TMP/rt.ll" "${RTJ[@]}" --fn "__nurl_fn.$f" || { echo "FAIL: $f (a raw text in a struct) does not validate"; fail=1; }
+done
+awk '/^define void @__nurl_fn.shows\(/{m=1} m && d && /call void @__nurl_rawstr_release\(/{next} m && /call void @__nurl_rawstr_release\(/{rel = $0} { print } m && /call void @nurl_println\(/ && !d { d = 1; print rel } m && /^}/{m=0}' "$TMP/rt.ll" > "$TMP/rt_early.ll"
+cmp -s "$TMP/rt.ll" "$TMP/rt_early.ll" && { echo "FAIL: rt's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/rt_early.ll" "${RTJ[@]}" --fn __nurl_fn.shows -v | grep -q "^mismatch: .*a struct released after the text its field shows"; then
+  echo "ok: a_struct_released_after_the_text_it_shows caught"
+else echo "FAIL: a_struct_released_after_the_text_it_shows not caught"; fail=1; fi
+
+# 14. A slice of closures in the journal: its thunk's name has a `$`, and
+# `nurl_closure_adopt` may panic only if a method of the module that copies an
+# environment may. A registration that is not read: refused, never passed over.
+"$NURLC" "$D/slice_of_closures_journaled_across_a_panic.nu" > "$TMP/sj.ll" || exit 1
+"$NURLC" --emit-core "$D/slice_of_closures_journaled_across_a_panic.nu" > "$TMP/sj.core" || exit 1
+SJJ=(--sums "$TMP/sj.core" --journal --core "$TMP/sj.core" --nurlc "$NURLC" --fn __nurl_fn.holds)
+grep -q 'nurl_journal_push_drop2(.*@__jdrop_[A-Za-z0-9_.]*\$' "$TMP/sj.ll" || { echo "FAIL: no thunk with a \$ in its name to read"; fail=1; }
+vok __nurl_fn.holds "$TMP/sj.ll" "${SJJ[@]}" || { echo "FAIL: a slice of closures journaled across a panic does not validate"; fail=1; }
+awk '/@__nurl_fn.holds\(/ && /^define/{m=1} m && /nurl_journal_push_drop2\(.*\$/{sub(/\(ptr %r[0-9]+,/, "(ptr null,")} {print} m && /^}/{m=0}' "$TMP/sj.ll" > "$TMP/sj_unread.ll"
+cmp -s "$TMP/sj.ll" "$TMP/sj_unread.ll" && { echo "FAIL: sj's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/sj_unread.ll" "${SJJ[@]}" -v | grep -qF "a journal registration not read"; then
+  echo "ok: a_journal_registration_not_read refused"
+else echo "FAIL: a_journal_registration_not_read not refused"; fail=1; fi
+# the registration left out: the panic finds the slice in no journal
+awk '/@__nurl_fn.holds\(/ && /^define/{m=1} m && /nurl_journal_push_drop2\(.*\$/{next} {print} m && /^}/{m=0}' "$TMP/sj.ll" > "$TMP/sj_none.ll"
+case "$("$NURL_CERT" tv "$TMP/sj_none.ll" "${SJJ[@]}" | tail -1)" in
+  *"mismatch "[1-9]*) echo "ok: a_slice_of_closures_in_no_journal_across_a_panic caught" ;;
+  *) echo "FAIL: a_slice_of_closures_in_no_journal_across_a_panic not caught"; fail=1 ;;
+esac
+
+# 15. The result's slot registered at each `^`, under flags that are always
+# true there: no wrong flag. One of them false where it is registered, which
+# leaves the result to nobody when the `defer` panics: caught. (Called without
+# the wrapper that asks for a refutation: tv does not follow a value a `defer`
+# keeps past the `^`, so there is no graph to refute, only the wrong flag.)
+"$NURLC" "$D/result_slot_registered_at_each_return.nu" > "$TMP/rr.ll" || exit 1
+"$NURLC" --emit-core "$D/result_slot_registered_at_each_return.nu" > "$TMP/rr.core" || exit 1
+RRJ=(--sums "$TMP/rr.core" --journal --core "$TMP/rr.core" --nurlc "$NURLC" --fn __nurl_fn.two)
+case "$("$NURL_CERT" tv "$TMP/rr.ll" "${RRJ[@]}" | tail -1)" in
+  *"mismatch 0"*) echo "ok: a result slot registered under two flags that are always true" ;;
+  *) echo "FAIL: a result slot registered under two flags that are always true is called a mismatch"; fail=1 ;;
+esac
+awk '/@__nurl_fn.two\(/ && /^define/{m=1} m && /store i1 true, ptr/{n++; if (n == 2) sub(/i1 true/, "i1 false")} {print} m && /^}/{m=0}' "$TMP/rr.ll" > "$TMP/rr_false.ll"
+cmp -s "$TMP/rr.ll" "$TMP/rr_false.ll" && { echo "FAIL: rr's edit did not apply"; fail=1; }
+if "$NURL_CERT_BIN" tv "$TMP/rr_false.ll" "${RRJ[@]}" -v | grep -q "^mismatch: .*slot journaled with wrong flag or twice"; then
+  echo "ok: a_result_registered_under_a_false_flag caught"
+else echo "FAIL: a_result_registered_under_a_false_flag not caught"; fail=1; fi
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue
