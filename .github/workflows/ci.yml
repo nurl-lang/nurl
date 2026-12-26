@@ -820,6 +820,12 @@ jobs:
         # zig at /opt/zig/zig too.
         run: python3 tools/tests/test_sanitizer_toolchain.py
 
+      - name: What the bundled zig builds is as fast as clang's, and runs elsewhere
+        # Whoever installs a release builds with its zig, and every other
+        # job here builds with clang: the runtime inlined, no register of
+        # this machine's CPU, no debug information unasked (AGORA-1910).
+        run: python3 tools/tests/test_zig_programs.py
+
       - name: Consistent source snapshots during compilation
         run: python3 tools/tests/test_compiler_source_snapshot.py
 

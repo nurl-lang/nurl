@@ -229,6 +229,10 @@ REM forwards it for C (`zig cc -O2 -c x.c` reaches cc1 as -O2) but for a
 REM `.ll` it passes nothing and cc1 defaults to -O0 — and NURL compiles
 REM to `.ll`. `-Xclang <level>` goes straight to cc1 and survives. See
 REM the same handling in nurl.sh.
+REM
+REM -mcpu=baseline: without a -target or -mcpu, `zig cc` compiles for the CPU
+REM it runs on, where clang's default is plain x86-64. An .exe built on an
+REM AVX-512 machine used its registers, and died on a machine without them.
 set "CLANG=clang"
 if exist "C:\Program Files\LLVM\bin\clang.exe" (
     set "CLANG=C:\Program Files\LLVM\bin\clang.exe"
@@ -240,7 +244,7 @@ REM The quotes live INSIDE the variable: an install path with a space
 REM (C:\Users\First Last\.nurl\) otherwise splits the command.
 if exist "!ZIG_BIN!" (
     set "USING_ZIG=1"
-    set "CC="!ZIG_BIN!" cc"
+    set "CC="!ZIG_BIN!" cc -mcpu=baseline"
 ) else (
     set "CC="!CLANG!""
 )

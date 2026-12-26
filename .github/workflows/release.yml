@@ -251,7 +251,7 @@ jobs:
       # Bundle a self-contained zig so the installed toolchain can build
       # programs (and `nurlpkg install`) with no system clang and immune to
       # the box's LLVM version. Fetched BEFORE the build: build.sh compiles
-      # stdlib/runtime.zig.o with the zig it finds in vendor/zig, and that
+      # stdlib/runtime.<id>.o with the zig it finds in vendor/zig, and that
       # is the runtime the bundled zig links — its own LLVM's bitcode, so
       # the zig's LLVM need not be at least the clang's (zig 0.17 is LLVM
       # 22; the clang above is 23).

@@ -27,6 +27,7 @@ SAN_CFLAGS = ['-O1', '-g', '-fsanitize=address,undefined',
 
 # A compiler driver that forwards to clang with every ASan flag taken out and
 # UBSan left in, as `zig cc` does; it logs each call when $LOG is set.
+# (`-mcpu=baseline` is zig's name for clang's default; clang refuses it.)
 NO_ASAN_CC = '''#!/bin/sh
 [ -n "${{LOG:-}}" ] && echo "$*" >> "$LOG"
 {drop_cc}
@@ -34,7 +35,7 @@ for a; do
     shift
     case "$a" in
         -fsanitize=address,undefined) set -- "$@" -fsanitize=undefined ;;
-        -fsanitize=address|-fsanitize-address-use-after-scope) ;;
+        -fsanitize=address|-fsanitize-address-use-after-scope|-mcpu=baseline) ;;
         *) set -- "$@" "$a" ;;
     esac
 done

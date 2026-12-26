@@ -426,6 +426,11 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 # features (AVX-512 on today's cloud hosts) into every program a user
 # links, and those die with SIGILL on a CPU without them (v0.96.0's
 # nurllama on a Haswell-E: vpermi2q in nurl_fstat_into).
+#
+# `-g0`: `zig cc` writes debug information unless told not to, where clang
+# writes it when asked. Linked into a program it was most of it: `@ main →
+# i { ^ 0 }` came out at 57 kB, and is 9 kB without. (A `-g` build of a
+# program links a runtime of its own, runtime_debug.o.)
 printf '%s\n' "$CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS" > stdlib/runtime.cflags
 "$CLANG" --version 2>/dev/null | head -1 > stdlib/runtime.cc
 rm -f stdlib/runtime.[0-9]*.o
@@ -438,7 +443,7 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
     _zig_cc_id="$("$ZIG_RT" cc --version 2>/dev/null | head -1)"
     if [ "$_zig_cc_id" != "$(cat stdlib/runtime.cc)" ]; then
         _zig_rt="stdlib/runtime.$(printf '%s' "$_zig_cc_id" | cksum | cut -d' ' -f1).o"
-        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
+        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
         log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt"
         # The gate for the -mcpu above: lowered, a generic x86-64 runtime
         # has no ymm/zmm register at all (runtime.c asks for no wider
@@ -465,12 +470,6 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
             rm -f build/runtime-zig-gate.bc build/runtime-zig-gate.o build/runtime-zig-gate.s
         fi
     fi
-fi
-rm -f stdlib/runtime.zig.o stdlib/runtime.zig.ver
-if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
-    step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o stdlib/runtime.zig.o"
-    "$ZIG_RT" version > stdlib/runtime.zig.ver
-    log "[info] zig runtime: stdlib/runtime.zig.o (via $ZIG_RT, zig $(cat stdlib/runtime.zig.ver))"
 fi
 
 # Under `-flto` the `runtime.o` above is LLVM bitcode, which a plain GNU
