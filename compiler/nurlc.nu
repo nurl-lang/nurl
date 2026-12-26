@@ -112133,12 +112133,12 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             } {}
             ? != 0 ( nurl_str_len __sll ) {
                 ? ! ( __clone_supported vt syms ) {
-                    ( die_pos lex __sel __sec ( nurl_str_cat3
+                    // (an ownership refusal: under `--emit-core` the IR's reader makes it)
+                    ( own_die_pos lex __sel __sec ( nurl_str_cat3
                     ( nurl_str_cat4 `element ` ( nurl_str_int + count 1 ) ` of this slice literal is a '` ( llvm_to_nurl ( nurl_llty vt ) ) )
                     `' it does not own, and one cannot be copied: a slice owns its elements, so it takes a fresh value or a copy.`
                     ` Build the element in place (a constructor call), or keep the values in a Vec and move them in with vec_push.` ) )
-                } {}
-                = v ( mem_emit_cloneif cg vt v __sll )
+                } { = v ( mem_emit_cloneif cg vt v __sll ) }
             } {}
         } {}
         // The stores below are emitted at the DECLARED element type, so an
