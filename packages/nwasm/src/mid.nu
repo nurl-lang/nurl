@@ -23,6 +23,7 @@
 // NURL_NWASM_MID=<mask> leaves passes out (1, 2, 4, 16), for comparison.
 
 $ `stdlib/core/vec.nu`
+$ `rjit.nu`
 
 // The records they make. MULW: A = low half, D = high half, of B × C.
 @ mid_mulw → i { ^ 213 }

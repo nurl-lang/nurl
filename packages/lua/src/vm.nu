@@ -2595,3 +2595,8 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     }
     ^ @ !i Value { T GO_ON }
 }
+
+// These import this file for its types and constants, so they come last.
+$ `gc.nu`
+$ `dbglib.nu`
+$ `lib.nu`

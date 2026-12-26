@@ -22,9 +22,6 @@ $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `kernels.nu`
 
-// The type of weights laid out so (LkW.gt): no ggml type.
-: i LK_MX4_COLS 1039
-
 // Can `rows` × `cols` weights of ggml type gt lie so on this kit?
 @ lk_cols_ok GpuKit kit i gt i rows i cols → b {
     ^ & & & == gt 39 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) & == 0 % rows 256 == 0 % cols 256 ( _lk_gexp_tc kit )
