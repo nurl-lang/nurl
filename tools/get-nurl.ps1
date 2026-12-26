@@ -135,6 +135,11 @@ function Enter-Prefix($prefix) {
         if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
             throw "$work is not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
         }
+        # (A run's first file there is owner, and that goes last.)
+        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath (Join-Path $work "owner"))) {
+            if ($i -lt 3) { Start-Sleep -Milliseconds 200; continue }
+            throw "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
+        }
         New-Item -ItemType Directory -Force -Path $work | Out-Null
         try { return [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
         catch {

@@ -282,6 +282,14 @@ try {
     Check ($rc -ne 0 -and $out -match "move it away" -and (Read-Text ".nurl-install") -eq "mine" -and
         (Read-Text "build\nurlc.exe") -eq "old compiler") "a file named .nurl-install is left alone, with a word on it"
 
+    # Somebody's files in a directory of that name, beside a toolchain and beside nothing.
+    foreach ($prior in @($true, $false)) {
+        if ($prior) { New-Prefix -Installed } else { New-Prefix }
+        Write-Tree $prefix @{ ".nurl-install\run-deadbeef\old\photo.jpg" = "mine" }
+        $rc = Install-Release
+        Check ($rc -ne 0 -and $out -match "move it away" -and (Read-Text ".nurl-install\run-deadbeef\old\photo.jpg") -eq "mine") "somebody's files in .nurl-install are left alone (beside a toolchain: $prior)"
+    }
+
     # An empty directory of that name says nothing of whose the prefix is.
     New-Prefix
     Write-Tree $prefix @{ "docs\thesis.txt" = "mine" }

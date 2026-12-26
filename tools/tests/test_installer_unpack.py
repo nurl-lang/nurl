@@ -196,13 +196,17 @@ class InstallerUnpack(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(self.prefix, ".nurl-install")),
                          "the installer's own directory was left behind")
 
+    def owner(self, run):
+        with open(os.path.join(self.prefix, ".nurl-install", "owner." + run), "w"):
+            pass
+
     def stopped_run(self, rel, owner="99999999.tmp.x"):
         """What a run whose process is gone has left, with the file `rel` in it."""
         path = os.path.join(self.prefix, ".nurl-install", "run." + owner, rel)
         os.makedirs(os.path.dirname(path))
         with open(path, "w") as fh:
             fh.write("the only copy\n")
-        os.symlink(owner, os.path.join(self.prefix, ".nurl-install", "owner.1"))
+        self.owner(owner)
         return os.path.relpath(path, self.prefix)
 
     # ── controls ───────────────────────────────────────────────────────
@@ -356,7 +360,7 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertEqual(self.read(kept), "the only copy\n")
                 self.assertUserState()
                 # (…and the prefix can still be told for ours.)
-                self.assertTrue(os.path.islink(os.path.join(self.prefix, ".nurl-install", "owner.1")))
+                self.assertIn("owner.", " ".join(os.listdir(os.path.join(self.prefix, ".nurl-install"))))
 
     def test_a_directory_where_a_command_goes_is_not_deleted(self):
         self.publish(self.good_release())
@@ -518,17 +522,59 @@ class InstallerUnpack(unittest.TestCase):
         self.assertEqual(self.read(kept), "the only copy\n")
         self.assertEqual(self.read("build/nurlc"), "old compiler\n")
         self.assertEqual(sorted(os.listdir(os.path.join(self.prefix, ".nurl-install"))),
-                         ["owner.1", os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(kept))))])
+                         [n + ".%d.tmp.x" % os.getpid() for n in ("owner", "run")])
 
     def test_a_run_stopped_as_it_took_over_is_taken_over(self):
         self.publish(self.good_release())
         self.prior_install()
         self.stopped_run("old/build/nurlc")
         for n in (2, 3):
-            os.symlink("99999999.tmp.%d" % n, os.path.join(self.prefix, ".nurl-install", "owner.%d" % n))
+            self.owner("99999999.tmp.%d" % n)
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
         self.assertNoStagingLeft()
+
+    def test_one_stopped_as_it_asked_does_not_hide_one_at_work(self):
+        self.publish(self.good_release())
+        live = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        for gone in ("99999999.tmp.z", "1x.tmp.z", None):
+            for run in (True, False):
+                shutil.rmtree(self.prefix, ignore_errors=True)
+                self.prior_install()
+                os.makedirs(os.path.join(self.prefix, ".nurl-install"))
+                self.owner("%d.tmp.a" % live.pid)
+                if run:
+                    os.makedirs(os.path.join(self.prefix, ".nurl-install", "run.%d.tmp.a" % live.pid, "old"))
+                if gone:
+                    self.owner(gone)
+                before = sorted(os.listdir(os.path.join(self.prefix, ".nurl-install")))
+                r = self.install()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(b"another installer (process %d)" % live.pid, r.stderr)
+                self.assertEqual(sorted(os.listdir(os.path.join(self.prefix, ".nurl-install"))), before)
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+
+    def test_a_directory_of_that_name_with_somebodys_files(self):
+        """Beside a toolchain and beside nothing: neither says whose they are."""
+        self.publish(self.good_release())
+        for prior in (True, False):
+            for rel in ("run.1.tmp.x/old/photo", "photo", "owner.txt"):
+                with self.subTest(prior=prior, rel=rel):
+                    shutil.rmtree(self.prefix, ignore_errors=True)
+                    if prior:
+                        self.prior_install()
+                    path = os.path.join(self.prefix, ".nurl-install", rel)
+                    os.makedirs(os.path.dirname(path))
+                    with open(path, "w") as fh:
+                        fh.write("mine\n")
+                    r = self.install()
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(b"move it away", r.stderr)
+                    self.assertEqual(self.read(".nurl-install/" + rel), "mine\n")
+                    if prior:
+                        self.assertEqual(self.read("build/nurlc"), "old compiler\n")
 
     def test_a_first_install_that_fails_again_can_be_run_again(self):
         """An empty bin/ from before, and nothing else that says whose it is."""

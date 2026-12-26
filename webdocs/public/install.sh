@@ -208,10 +208,8 @@ esac
 #
 # $work is this script's own directory in the prefix, there while a run is at
 # work and after one that was stopped. In it a run has run.<id>/ with the new
-# toolchain (nurl/) and what it replaced (old/), and owner.<n>, a link that
-# says whose turn it is: the one with the highest number. Its target is no
-# file but the run's id, <process>.<name>, so that one step both takes the turn
-# and says for whom.
+# toolchain (nurl/) and what it replaced (old/); and owner.<id>, an empty file,
+# says that the run <id>, <process>.<name>, wants the prefix or has it.
 work="${PREFIX:?}/.nurl-install"
 there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
 # Is the prefix ours by what else is in it, the toolchain or nothing?
@@ -219,17 +217,13 @@ is_install() {
     [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] \
         || [ -z "$(ls -A "$PREFIX" 2>/dev/null | grep -vx '\.nurl-install')" ]
 }
-# The number of the last owner.<n>, 0 when there is none.
-last_owner() {
-    last=0
-    for o in "$work"/owner.*; do
-        [ -L "$o" ] || continue
-        o="${o##*.}"
-        case "$o" in "" | *[!0-9]*) continue ;; esac
-        [ "$o" -le "$last" ] || last="$o"
+# The runs an owner's file is there of, one <id> a line.
+owners() {
+    for o in "$work"/owner.[0-9]*.*; do
+        if there "$o"; then printf '%s\n' "${o##*/owner.}"; fi
     done
 }
-was_stopped() { [ -d "$work" ] && [ ! -L "$work" ] && last_owner && [ "$last" -gt 0 ]; }
+was_stopped() { [ -d "$work" ] && [ ! -L "$work" ] && [ -n "$(owners)" ]; }
 if [ -e "$PREFIX" ]; then
     # (A run that was stopped left $work: this one ends the job.)
     if is_install || was_stopped; then
@@ -253,7 +247,8 @@ me="$$.${tmp##*/}"
 run="${work:?}/run.$me"
 new="$run/nurl"
 old="$run/old"
-turn=0
+claim="" # our <id>, once our owner.<id> is there
+turn=""  # …and the prefix is ours
 swapped=""
 made_bin=""
 # It is inside the prefix, so it must be cleaned up on every exit path, not
@@ -304,7 +299,12 @@ cleanup() {
         return
     fi
     rm -rf "$tmp" || true
-    [ "$turn" -gt 0 ] || return 0
+    if [ -z "$turn" ]; then
+        # (Never ours: only what says that we wanted it is taken back.)
+        [ -z "$claim" ] || rm -f "$work/owner.$claim" || true
+        rmdir "$work" 2>/dev/null || true
+        return 0
+    fi
     rm -rf "${run:?}" || true
     [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
     # (What a run before this one kept is still needed, and so is $work; and
@@ -314,54 +314,78 @@ cleanup() {
     leave_prefix
 }
 # One run at a time: two that swap the same paths would each put aside, and
-# back, what the other brought. The turn after a run that was stopped, its
-# process gone, is owner.<n + 1>, and one of those that want it makes that.
+# back, what the other brought. A run says first that it wants the prefix, by a
+# file of its own, and has it once it sees no other's whose process lives: of
+# two that both live, the one that said so later sees the other's. What a run
+# that was stopped left of itself, at whatever point, is in nobody's way.
+#
+# The process of run $1, if it lives. ($$: a container's process
+# numbers start over.)
+owner_pid() {
+    pid="${1%%.*}"
+    case "$pid" in "" | *[!0-9]* | $$) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]
+}
+# Is another's there that lives ($other, $pid)? With "first", only one that goes
+# before ours: it has begun its work, or its name is the lesser.
+other_lives() {
+    while IFS= read -r other; do
+        [ -n "$other" ] && [ "$other" != "$claim" ] && owner_pid "$other" || continue
+        [ "${1:-}" = first ] || return 0
+        ! there "$work/run.$other" || return 0
+        [ "$(printf '%s\n%s\n' "$other" "$claim" | LC_ALL=C sort | head -n1)" = "$claim" ] || return 0
+    done <<OWNERS
+$(owners)
+OWNERS
+    return 1
+}
+busy() { err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner.$other and run this again."; }
 take_prefix() {
     tries=0
-    while :; do
+    while [ -z "$claim" ]; do
         mkdir "$work" 2>/dev/null || true
         if there "$work" && { [ -L "$work" ] || [ ! -d "$work" ]; }; then
             err "$work is not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
         fi
-        last_owner
-        before="$last"
-        was=""
-        [ "$before" = 0 ] || was="$(readlink "$work/owner.$before" 2>/dev/null)" || was=""
-        pid="${was%%.*}"
-        case "$pid" in
-            # ($$: a container's process numbers start over)
-            "" | *[!0-9]* | $$) ;;
-            *)
-                if kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]; then
-                    err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner.$before and run this again."
-                fi
-                ;;
-        esac
-        if ln -s "$me" "$work/owner.$((before + 1))" 2>/dev/null; then
-            turn=$((before + 1))
-            # (Is it the last one, and the one before it still the run that was
-            # gone? Another may have had its turn since that was read.)
-            last_owner
-            if [ "$last" = "$turn" ] \
-                && { [ "$before" = 0 ] || [ "$(readlink "$work/owner.$before" 2>/dev/null)" = "$was" ]; }; then
-                return 0
-            fi
-            rm -f "$work/owner.$turn"
-            turn=0
+        # (A run's first file there is its owner's, and that goes last.)
+        inside="$(ls -A "$work" 2>/dev/null)" || inside=""
+        if [ -n "$inside" ] && ! printf '%s\n' "$inside" | grep -q '^owner\.[0-9][0-9]*\..'; then
+            err "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
         fi
+        ! other_lives || busy
+        # (A run that ends may delete $work between the two.)
+        if (: > "$work/owner.$me") 2>/dev/null; then
+            claim="$me"
+        else
+            tries=$((tries + 1))
+            [ "$tries" -lt 5 ] || err "cannot write in $work. Nothing in $PREFIX was replaced."
+            sleep 1
+        fi
+    done
+    # Of those that came at once one waits for the others to give way.
+    tries=0
+    while other_lives; do
+        ! other_lives first || busy
         tries=$((tries + 1))
-        [ "$tries" -lt 5 ] || err "cannot get a turn in $work: another installer is at work in $PREFIX, or $work cannot be written. Nothing was replaced."
+        [ "$tries" -lt 10 ] || busy
         sleep 1
     done
+    turn=1
 }
-# The turn given up. Nothing but what runs make is deleted: while the turn is
-# ours, their directories and the links before ours, then our link, and last
-# $work, unless the next run has its link there.
+# The turn given up. Nothing but what runs make is deleted: while the prefix is
+# ours, their directories and the files of those that were stopped, then our
+# file, and last $work, unless another run has its file there.
 leave_prefix() {
     rm -rf "$work"/run.* || return 1
-    n=1
-    while [ "$n" -le "$turn" ]; do rm -f "$work/owner.$n" || return 1; n=$((n + 1)); done
-    turn=0
+    while IFS= read -r o; do
+        if [ -z "$o" ] || [ "$o" = "$claim" ] || owner_pid "$o"; then continue; fi
+        rm -f "$work/owner.$o" || return 1
+    done <<OWNERS
+$(owners)
+OWNERS
+    rm -f "$work/owner.$claim" || return 1
+    claim=""
+    turn=""
     rmdir "$work" 2>/dev/null || true
     return 0
 }
@@ -486,7 +510,7 @@ swapped=""
 made_bin=""
 # The toolchain is in place. What cannot be deleted from here on, of this run
 # or of one that was stopped, is litter: no reason to call the install failed.
-leave_prefix || { turn=0; info "note: $work could not be deleted; nothing uses it, delete it when you can."; }
+leave_prefix || { turn=""; claim=""; info "note: $work could not be deleted; nothing uses it, delete it when you can."; }
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.
