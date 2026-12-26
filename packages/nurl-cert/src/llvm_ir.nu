@@ -909,6 +909,22 @@ $ `util.nu`
     ^ @ ?String { T w0 }
 }
 
+// `__nurl_zero_if.<n>(i1 c, ptr p)`: the condition and the place it empties.
+@ ll_zeroif s line → LlPair {
+    ? < ( nurl_str_find line `@__nurl_zero_if.` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    : LlCall c ( ll_parse_call line )
+    ? || || ! . c has_callee ! ( string_starts_with . c callee `@__nurl_zero_if.` ) || ! . c has_args != ( vec_len [String] . c raw_args ) 2 {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    : String a0 ( string_clone ( vec_at [String] . c raw_args 0 ) )
+    : String a1 ( string_clone ( vec_at [String] . c raw_args 1 ) )
+    : String w1 ( ll_last_word ( string_data a1 ) )
+    ? || ! ( string_starts_with a0 `i1 ` ) || ! ( string_starts_with a1 `ptr ` ) ! ( ll_is_reg ( string_data w1 ) ) {
+        ^ @ LlPair { 0 ( string_new ) ( string_new ) }
+    } {}
+    ^ @ LlPair { 1 ( ll_last_word ( string_data a0 ) ) w1 }
+}
+
 @ ll_clearif s line → LlPair {
     // (no `@__nurl_clear_if` in the line: not this call; skip the parse)
     ? < ( nurl_str_find line `@__nurl_clear_if` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}

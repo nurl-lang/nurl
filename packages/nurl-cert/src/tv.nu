@@ -2444,6 +2444,70 @@ $ `tv_core.nu`
     ^ o
 }
 
+// The registers that hold, before line `k` of a block, the value the pointer
+// `place` had there: each a load of a local's slot whose last store before it in
+// the block is of a load of `place`, with nothing between that writes to `place`
+// or hands its address, or the slot's, anywhere.
+@ __tv_out_of_place ( Vec String ) lines i k s place → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    // `val` is the last load of `place` (`` for none that still stands), `at` the
+    // slots that hold it
+    : ~ String val ( string_new )
+    : ~ ( HashMap String i ) at ( map_new [String i] )
+    : ~ i j 0
+    ~ < j k {
+        : s ln ( string_data ( vec_at [String] lines j ) )
+        : i kd ( __tv_line_kind ln )
+        ? == kd 1 {
+            : LlLoad pl ( ll_parse_load ln )
+            ? == . pl status 1 {
+                ? ( nc_is . pl ptr place ) { = val ( string_clone . pl reg ) } {
+                    ? ( ll_map_has at ( string_data . pl ptr ) ) { ( vec_push [String] out ( string_clone . pl reg ) ) } {}
+                }
+            } {}
+        } {
+            ? == kd 2 {
+                : LlStore st ( ll_parse_store ln )
+                ? || != . st status 1 ( nc_is . st ptr place ) { = val ( string_new ) = at ( map_new [String i] ) ( vec_clear [String] out ) } {
+                    ? && > ( string_len val ) 0 ( string_eq . st val val ) { ( ll_map_set at ( string_data . st ptr ) 1 ) } { ( ll_map_del at ( string_data . st ptr ) ) }
+                }
+            } {
+                // (a call, or an address taken: of the place, or of a slot)
+                ? ( __tv_cn_has ln place ) { = val ( string_new ) = at ( map_new [String i] ) ( vec_clear [String] out ) } {
+                    : ( Vec String ) ks ( map_keys [String i] at )
+                    : ~ i q 0
+                    ~ < q ( vec_len [String] ks ) {
+                        ? ( __tv_cn_has ln ( string_data ( vec_at [String] ks q ) ) ) { ( ll_map_del at ( string_data ( vec_at [String] ks q ) ) ) } {}
+                        = q + q 1
+                    }
+                }
+            }
+        }
+        = j + j 1
+    }
+    ^ out
+}
+
+// Is the `__nurl_zero_if.<n>` that line `ls` calls nurlc's own: a zero value
+// stored through `p` where `c` is true, and nothing else?
+@ __tv_zeroif_canonical LlMod m s ls → b {
+    : LlCall c ( ll_parse_call ls )
+    : i nf ( vec_len [LlFn] . m fns )
+    : ~ i k 0
+    ~ < k nf {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        ? || ( string_eq . f name . c callee ) ( nc_is . c callee ( nurl_str_cat `@` ( string_data . f name ) ) ) {
+            : String t ( __tv_sinkstr_text f )
+            : s head `%c i1\n%p ptr\nentry:\n  br i1 %c, label %z, label %x\nz:\n  store `
+            : s tail ` zeroinitializer, ptr %p\n  br label %x\nx:\n  ret void\n`
+            : i at ( nurl_str_find ( string_data t ) tail )
+            ^ && && ( string_starts_with t head ) > at 0 && == + at ( nurl_str_len tail ) ( string_len t ) < ( nurl_str_find ( string_data ( string_substr t ( nurl_str_len head ) - at ( nurl_str_len head ) ) ) `\n` ) 0
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ __tv_sinkstr_canonical LlMod m → b {
     ? | ! ( ll_map_has . m decl_fns `nurl_strdup` ) ( ll_map_has . m def_fns `nurl_strdup` ) { ^ F } {}
     : i nf ( vec_len [LlFn] . m fns )
@@ -6472,6 +6536,44 @@ $ `tv_core.nu`
                 } {}
             } {}
 
+            // An `and` of flags is known where both are, or one is false.
+            ? & ! handled == lk 0 {
+                : i ap ( nurl_str_find ls ` = and i1 ` )
+                ? > ap 0 {
+                    : ( Vec String ) ao ( ll_split_top ( slice_of_str ls ) + ap 10 ( nurl_str_len ls ) )
+                    : String ar ( ll_first_word ls )
+                    ? == ( vec_len [String] ao ) 2 {
+                        : i aa ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] ao 0 ) ) ) )
+                        : i ab ( __tv_bool_of meta ( string_data ( string_trim ( vec_at [String] ao 1 ) ) ) )
+                        ? || == aa 0 == ab 0 { ( ll_map_set . meta reg_bool ( string_data ar ) 0 ) } {
+                            ? && == aa 1 == ab 1 { ( ll_map_set . meta reg_bool ( string_data ar ) 1 ) } { ( ll_map_del . meta reg_bool ( string_data ar ) ) }
+                        }
+                    } {}
+                } {}
+            } {}
+
+            // (AGORA-1868) nurlc's `__nurl_zero_if` with a condition that is true,
+            // of a pointer parameter: the caller's place holds nothing from here,
+            // and what was loaded from it is this function's, to hand on or
+            // release. A register that holds that value, through a local's slot
+            // the walk follows (a second name: `: ?H z a ( eat z )`), owns it.
+            ? & ! handled == lk 3 {
+                : LlPair zif ( ll_zeroif ls )
+                ? && && == . zif status 1 ( ll_map_has . pinfo params ( string_data . zif b ) ) == ( __tv_bool_of meta ( string_data . zif a ) ) 1 {
+                    : ( Vec String ) zrs ( __tv_out_of_place . blk lines k ( string_data . zif b ) )
+                    : ~ i zk 0
+                    ~ < zk ( vec_len [String] zrs ) {
+                        : i zv ( ll_map_get . meta reg_slot ( string_data ( vec_at [String] zrs zk ) ) )
+                        ? && && >= zv n_fixed == ( vec_at [i] . abs sk zv ) SS_EMPTY && ! ( tv_chg abs zv ) ( __tv_zeroif_canonical m ls ) {
+                            : TvOp zop @ TvOp { OP_NEW zv 0 }
+                            ( vec_push [TvOp] ops zop )
+                            : b _z ( tv_step_abs abs zop )
+                        } {}
+                        = zk + zk 1
+                    }
+                } {}
+            } {}
+
             // 5. Keyed & unkeyed `__nurl_cloneif`
             ? & ! handled == lk 3 {
                 : LlClone mc1 ( ll_cloneif ls T )
@@ -8283,7 +8385,14 @@ $ `tv_core.nu`
                                 ? & > ( string_len wa ) 0 ( ll_map_has . meta agg_of ( string_data wa ) ) {
                                     ( ll_map_set . meta agg_of cres ( ll_map_get . meta agg_of ( string_data wa ) ) )
                                     ? ( ll_map_has . meta agg_tmpn ( string_data wa ) ) { ( ll_map_set . meta agg_tmpn cres ( ll_map_get . meta agg_tmpn ( string_data wa ) ) ) } {}
-                                } {}
+                                } {
+                                    // (AGORA-1905: so is another call's result, the
+                                    // journal's until the outer one has its own entry:
+                                    // the outer result is that value by a second name)
+                                    : i wd ( ll_map_get . pinfo def_idx ( string_data wa ) )
+                                    : i wvs ( ll_map_get . meta reg_slot ( string_data wa ) )
+                                    ? && && >= wd 0 >= wvs 0 && ( nc_is ( vec_at [String] def_op wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE { ( ll_map_set . meta reg_slot cres wvs ) } {}
+                                }
                             }
                         }
                     } {}

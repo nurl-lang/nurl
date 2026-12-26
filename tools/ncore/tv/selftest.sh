@@ -2288,6 +2288,44 @@ if "$NURL_CERT_BIN" tv "$TMP/rr_false.ll" "${RRJ[@]}" -v | grep -q "^mismatch: .
   echo "ok: a_result_registered_under_a_false_flag caught"
 else echo "FAIL: a_result_registered_under_a_false_flag not caught"; fail=1; fi
 
+# 16. An `inout` parameter's value handed on by a second name: the function's
+# own once the caller's place is emptied. Left in its place, handed on twice,
+# or handed on nowhere: caught.
+"$NURLC" "$D/parameter_handed_on_by_a_second_name.nu" > "$TMP/pn.ll" || exit 1
+"$NURLC" --emit-core "$D/parameter_handed_on_by_a_second_name.nu" > "$TMP/pn.core" || exit 1
+PNJ=(--sums "$TMP/pn.core" --journal --core "$TMP/pn.core" --nurlc "$NURLC" --fn __nurl_fn.hands_on)
+vok __nurl_fn.hands_on "$TMP/pn.ll" "${PNJ[@]}" || { echo "FAIL: a parameter handed on by a second name does not validate"; fail=1; }
+# fn_edit <name> <file> <function> <awk program> <tv arguments>: a mismatch
+fn_edit() {
+  local n="$1" src="$2" fn="$3" prog="$4"; shift 4
+  awk -v F="@__nurl_fn.$fn\\\\(" '$0 ~ "^define .*" F {m=1} '"$prog"' {print} m && /^}/{m=0}' "$src" > "$TMP/$n.ll"
+  cmp -s "$src" "$TMP/$n.ll" && { echo "FAIL: $n's edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/$n.ll" "$@" -v | grep -q "^mismatch: "; then
+    echo "ok: $n caught"
+  else echo "FAIL: $n not caught"; fail=1; fi
+}
+fn_edit a_parameter_handed_on_and_left_in_its_place "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{next}' "${PNJ[@]}"
+fn_edit a_parameter_handed_on_and_emptied_on_no_run "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{sub(/\(i1 [^,]*,/, "(i1 false,")}' "${PNJ[@]}"
+fn_edit a_parameter_taken_out_and_handed_on_twice "$TMP/pn.ll" hands_on 'm && /call i64 @__nurl_fn.eats\(/{l=$0; sub(/%r[0-9]+ =/, "%zz =", l); print l}' "${PNJ[@]}"
+fn_edit a_parameter_taken_out_and_handed_on_nowhere "$TMP/pn.ll" hands_on 'm && /call i64 @__nurl_fn.eats\(/{next}' "${PNJ[@]}"
+# a helper of that name that does something else empties nothing
+sed 's/^  store %__opt.H zeroinitializer, ptr %p$/  %q = load i1, ptr %p/' "$TMP/pn.ll" > "$TMP/pn_other.ll"
+cmp -s "$TMP/pn.ll" "$TMP/pn_other.ll" && { echo "FAIL: pn_other's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/pn_other.ll" "${PNJ[@]}" -v | grep -q "^mismatch: "; then
+  echo "ok: a_helper_that_empties_nothing caught"
+else echo "FAIL: a_helper_that_empties_nothing not caught"; fail=1; fi
+
+# 17. A call that hands back one of the values made for it: the result is that
+# value by a second name, with a journal entry of its own while the other one's
+# destructor runs. The entry left out, the value released twice, or never: caught.
+"$NURLC" "$D/argument_handed_back_as_the_result.nu" > "$TMP/ab.ll" || exit 1
+"$NURLC" --emit-core "$D/argument_handed_back_as_the_result.nu" > "$TMP/ab.core" || exit 1
+ABJ=(--sums "$TMP/ab.core" --journal --core "$TMP/ab.core" --nurlc "$NURLC" --fn __nurl_fn.keeps_the_first)
+vok __nurl_fn.keeps_the_first "$TMP/ab.ll" "${ABJ[@]}" || { echo "FAIL: an argument handed back as the result does not validate"; fail=1; }
+fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /%[jk]34/ && !/alloca/{next}' "${ABJ[@]}"
+fn_edit an_argument_released_beside_the_result_it_is "$TMP/ab.ll" keeps_the_first 'm && /call void @__dropifv_H\(/{l=$0; sub(/%H %r[0-9]+/, "%H %r0", l); print l}' "${ABJ[@]}"
+fn_edit a_result_that_is_an_argument_never_released "$TMP/ab.ll" keeps_the_first 'm && (/call void @__dropif_H\(i1 true/ || /store %H %r30, %H\*/){next}' "${ABJ[@]}"
+
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
   [ -e "$br" ] || continue
