@@ -107409,7 +107409,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                                     ? & & & & & != __nl_k 0 != __nl_k 1 != __nl_k 4 != __nl_k 5 != __nl_k 7 != __nl_k 8 { ( warn_pos lex __fs_ol __fs_oc ( __fs_borrowed_copy_lost __nl_k __nl_root ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_names__` ) `.` fname ) ( llvm_to_nurl ( nurl_sym_get syms __nl_root ) ) ) ) } {}
                                 } {}
                             }
-                            ? & != 0 ( nurl_str_len __nl_root ) ( __type_needs_drop ftype syms ) {
+                            ? && != 0 ( nurl_str_len __nl_root ) || ( __type_needs_drop ftype syms ) ( __is_closure_ty ftype ) {
                                 ( __iter_assign_check lex __fs_l0 ( nurl_str_cat4 __nl_root `.` ( nurl_sym_get syms `__last_nested_names__` ) ( nurl_str_cat `.` fname ) ) )
                                 ? != 0 g_bck_closure_depth { ( __clo_assign_note syms ( nurl_str_cat4 __nl_root `.` ( nurl_sym_get syms `__last_nested_names__` ) ( nurl_str_cat `.` fname ) ) ftype ) } {}
                                 ( bck_stash_fieldset ( nurl_str_cat4 __nl_root `.` ( nurl_sym_get syms `__last_nested_names__` ) ( nurl_str_cat `.` fname ) ) __fs_l0 )
@@ -107428,6 +107428,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                                 = __nl_alloca ( nurl_sym_get2 syms __nl_root `__ptr` )
                                 : s __nl_idx ( nurl_str_cat3 ( nurl_sym_get syms `__last_nested_idx__` ) `,` ( nurl_str_int fidx ) )
                                 = __nl_ffv ( __fs_drop_replaced syms cg __nl_root __nl_alloca ( nurl_sym_get syms __nl_root ) __nl_idx ftype gep )
+                                ( __fs_clo_replaced syms cg __nl_alloca ( nurl_sym_get syms __nl_root ) __nl_idx ftype gep __nl_ffv ( seq ( nurl_sym_get2 syms __nl_root `__inout` ) `1` ) )
                             } {}
                             // A field written through a pointer is replaced: what
                             // it held is dropped (docs/MEMORY.md §7.6).
@@ -107654,20 +107655,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                 // does a struct with a drop of its own, which releases its
                 // closure fields with the rest: the field has no release of
                 // its own to do it any more, Agora #642.)
-                ? & & ( __is_closure_ty ftype ) | ( __is_owned_struct_ty pt ) ( __agg_drop_takes_fields pt ) | __fs_inout ( nurl_sym_has_word syms `__user_drops__` alloca_ptr )
-                { : s __cf ( __fs_ff_replaced cg alloca_ptr ( nurl_str_int fidx ) ftype gep __ffv ? __fs_inout ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr ) )
-                    : s __cv ( nurl_cg_reg cg )
-                    : s __ce ( nurl_cg_reg cg )
-                    : s __cs ( nurl_cg_reg cg )
-                    ( nurl_print `  ` ) ( nurl_print __cv ) ( nurl_print ` = load ` )
-                    ( nurl_print ( nurl_llty ftype ) ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty ftype ) )
-                    ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print `\n` )
-                    ( nurl_print `  ` ) ( nurl_print __ce ) ( nurl_print ` = extractvalue ` )
-                    ( nurl_print ( nurl_llty ftype ) ) ( nurl_print ` ` ) ( nurl_print __cv ) ( nurl_print `, 1\n` )
-                    ( nurl_print `  ` ) ( nurl_print __cs ) ( nurl_print ` = select i1 ` ) ( nurl_print __cf )
-                    ( nurl_print `, i8* ` ) ( nurl_print __ce ) ( nurl_print `, i8* null\n` )
-                    ( __fs_clodrop_old ftype __cs ) }
-                {}
+                ( __fs_clo_replaced syms cg alloca_ptr pt ( nurl_str_int fidx ) ftype gep __ffv __fs_inout )
                 // A closure field is owned by the struct (docs/MEMORY.md
                 // §7.4): the new value is made owned, and when this binding
                 // owns the field the closure it replaces is released.
@@ -107942,6 +107930,22 @@ inline @ gen_field_store i lex i syms i cg → v {
 @ __fs_clodrop_old s ftype s env → v {
     ? ( __drop_runs_code ftype ) { ( __fs_late_add ( nurl_str_cat `c|` env ) ) ^ v } {}
     ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print env ) ( nurl_print `)` ) ( emit_dbg_eol )
+}
+
+// …the closure of the field at `idx` (its path in a struct held by value in the
+// binding, `= . . w b f v`; AGORA-1895) of the binding at `alloca_ptr`, of type `sty`.
+// (In a closure's body too, of one it captured by pointer: its owner's flag says.)
+@ __fs_clo_replaced i syms i cg s alloca_ptr s sty s idx s ftype s gep s ffv b whole → v {
+    ? ! && ( __is_closure_ty ftype ) && || ( __is_owned_struct_ty sty ) ( __agg_drop_takes_fields sty ) || whole || ( nurl_sym_has_word syms `__user_drops__` alloca_ptr ) && != 0 g_bck_closure_depth != 0 ( nurl_sym_len2 syms alloca_ptr `__outer_owned` ) { ^ v } {}
+    : s own ( __fs_ff_replaced cg alloca_ptr idx ftype gep ffv ? whole ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr ) )
+    : s ll ( nurl_llty ftype )
+    : s v ( nurl_cg_reg cg )
+    : s env ( nurl_cg_reg cg )
+    : s old ( nurl_cg_reg cg )
+    ( nurl_print ( nurl_str_cat4 `  ` v ` = load ` ( nurl_str_cat4 ll `, ` ll ( nurl_str_cat3 `* ` gep `\n` ) ) ) )
+    ( nurl_print ( nurl_str_cat4 `  ` env ` = extractvalue ` ( nurl_str_cat4 ll ` ` v `, 1\n` ) ) )
+    ( nurl_print ( nurl_str_cat4 `  ` old ` = select i1 ` ( nurl_str_cat4 own `, i8* ` env `, i8* null\n` ) ) )
+    ( __fs_clodrop_old ftype old )
 }
 
 // The new value is stored: the held drops run. Each but the first is
@@ -111276,8 +111280,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // (A closure the literal builds — a literal, a call's result — is
         // its own too: its env goes with the literal, like a handle's.)
         // (…a binding's too: the field holds a copy of its env, made for it
-        // — mem_clo_into_store — and dropped with it, agora #173.)
-        : b __ao_cloid & fld_is_clo ( is_ident_tok fld_first_tt )
+        // — mem_clo_into_store — and dropped with it, agora #173. So does one
+        // read from a field or out of a block, however it is written.
+        // AGORA-1895.)
+        : b __ao_cloid fld_is_clo
         : b __ao_clo && ( __is_closure_ty fty ) || || == fld_first_tt TT_BACKSLASH == fld_first_tt TT_LPAREN || __ao_cloid || == fld_first_tt TT_QUEST == fld_first_tt TT_QUESTQUEST
         // (…and a value with a drop of its own that cannot be copied — a
         // `% Drop` struct, one holding such a value — which the literal made:
