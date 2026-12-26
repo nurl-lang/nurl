@@ -207,19 +207,32 @@ esac
 # linger; everything else in the prefix is left alone.
 #
 # $work is this script's own directory in the prefix, there while a run is at
-# work and after one that was stopped. A run makes it first and deletes it
-# last, so it says two things that no name or guess has to: the prefix is
-# ours, and (owner, the process in it) somebody is at it. In it a run has
-# run.<id>/ with the new toolchain (nurl/) and what it replaced (old/).
+# work and after one that was stopped. In it a run has run.<id>/ with the new
+# toolchain (nurl/) and what it replaced (old/), and owner.<n>, a link that
+# says whose turn it is: the one with the highest number. Its target is no
+# file but the run's id, <process>.<name>, so that one step both takes the turn
+# and says for whom.
 work="${PREFIX:?}/.nurl-install"
 there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
-was_stopped() {
-    [ -d "$work" ] && [ ! -L "$work" ] && { [ -f "$work/owner" ] || [ -z "$(ls -A "$work" 2>/dev/null)" ]; }
+# Is the prefix ours by what else is in it, the toolchain or nothing?
+is_install() {
+    [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] \
+        || [ -z "$(ls -A "$PREFIX" 2>/dev/null | grep -vx '\.nurl-install')" ]
 }
+# The number of the last owner.<n>, 0 when there is none.
+last_owner() {
+    last=0
+    for o in "$work"/owner.*; do
+        [ -L "$o" ] || continue
+        o="${o##*.}"
+        case "$o" in "" | *[!0-9]*) continue ;; esac
+        [ "$o" -le "$last" ] || last="$o"
+    done
+}
+was_stopped() { [ -d "$work" ] && [ ! -L "$work" ] && last_owner && [ "$last" -gt 0 ]; }
 if [ -e "$PREFIX" ]; then
     # (A run that was stopped left $work: this one ends the job.)
-    if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ] \
-        || was_stopped; then
+    if is_install || was_stopped; then
         :
     else
         err "'$PREFIX' exists, is not empty, and is not a NURL install (no bin/nurl) — refusing to overwrite it. Remove it yourself or set NURL_HOME to a fresh path."
@@ -236,10 +249,11 @@ mkdir -p "$PREFIX"
 # means every failure up to the last moment leaves the existing install intact,
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
-run="${work:?}/run.$$.${tmp##*/}"
+me="$$.${tmp##*/}"
+run="${work:?}/run.$me"
 new="$run/nurl"
 old="$run/old"
-held=""
+turn=0
 swapped=""
 made_bin=""
 # It is inside the prefix, so it must be cleaned up on every exit path, not
@@ -290,53 +304,66 @@ cleanup() {
         return
     fi
     rm -rf "$tmp" || true
-    [ -n "$held" ] || return 0
+    [ "$turn" -gt 0 ] || return 0
     rm -rf "${run:?}" || true
     [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
-    # (What a run before this one kept is still needed, and so is $work.)
+    # (What a run before this one kept is still needed, and so is $work; and
+    # so it is where nothing else says whose the prefix is.)
+    is_install || return 0
     for r in "$work"/run.*; do if there "$r"; then return 0; fi; done
     leave_prefix
 }
 # One run at a time: two that swap the same paths would each put aside, and
-# back, what the other brought. mkdir is one step, for one of them. A run that
-# was stopped left its $work, and its process is gone: after.<its id> is made
-# by one of those that find it so.
+# back, what the other brought. The turn after a run that was stopped, its
+# process gone, is owner.<n + 1>, and one of those that want it makes that.
 take_prefix() {
-    waited=0
-    until mkdir "$work" 2>/dev/null; do
-        if ! [ -d "$work" ] || [ -L "$work" ]; then
-            [ "$waited" -lt 3 ] || err "cannot make the directory $work — nothing in $PREFIX was replaced."
-            waited=$((waited + 1)); sleep 1; continue
+    tries=0
+    while :; do
+        mkdir "$work" 2>/dev/null || true
+        if there "$work" && { [ -L "$work" ] || [ ! -d "$work" ]; }; then
+            err "$work is not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
         fi
-        was="$(cat "$work/owner" 2>/dev/null)" || was=""
-        # (made this moment, its owner not yet written)
-        if [ -z "$was" ] && [ "$waited" -lt 3 ]; then waited=$((waited + 1)); sleep 1; continue; fi
+        last_owner
+        before="$last"
+        was=""
+        [ "$before" = 0 ] || was="$(readlink "$work/owner.$before" 2>/dev/null)" || was=""
         pid="${was%%.*}"
         case "$pid" in
-            "" | *[!0-9]*) pid="" ;;
-            # (this very number: a container's start over)
-            $$) ;;
+            # ($$: a container's process numbers start over)
+            "" | *[!0-9]* | $$) ;;
             *)
                 if kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]; then
-                    err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner and run this again."
+                    err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner.$before and run this again."
                 fi
                 ;;
         esac
-        after="$work/after.${pid:+${was##*/}}"
-        # (and is it still that run's? Another may have ended the job since.)
-        if ! mkdir "$after" 2>/dev/null \
-            || { [ "$(cat "$work/owner" 2>/dev/null)" != "$was" ] && rmdir "$after"; }; then
-            err "another installer has just begun in $PREFIX. If there is none, delete the empty directories $work/after.* and run this again."
+        if ln -s "$me" "$work/owner.$((before + 1))" 2>/dev/null; then
+            turn=$((before + 1))
+            # (Is it the last one, and the one before it still the run that was
+            # gone? Another may have had its turn since that was read.)
+            last_owner
+            if [ "$last" = "$turn" ] \
+                && { [ "$before" = 0 ] || [ "$(readlink "$work/owner.$before" 2>/dev/null)" = "$was" ]; }; then
+                return 0
+            fi
+            rm -f "$work/owner.$turn"
+            turn=0
         fi
-        break
+        tries=$((tries + 1))
+        [ "$tries" -lt 5 ] || err "cannot get a turn in $work: another installer is at work in $PREFIX, or $work cannot be written. Nothing was replaced."
+        sleep 1
     done
-    held=1
-    printf '%s' "${run##*/run.}" > "$work/owner"
 }
-# (Nothing but what a run makes is deleted, and $work itself last.)
+# The turn given up. Nothing but what runs make is deleted: while the turn is
+# ours, their directories and the links before ours, then our link, and last
+# $work, unless the next run has its link there.
 leave_prefix() {
-    held=""
-    rm -rf "$work"/run.* "$work"/after.* && rm -f "$work/owner" && rmdir "$work" 2>/dev/null
+    rm -rf "$work"/run.* || return 1
+    n=1
+    while [ "$n" -le "$turn" ]; do rm -f "$work/owner.$n" || return 1; n=$((n + 1)); done
+    turn=0
+    rmdir "$work" 2>/dev/null || true
+    return 0
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -459,7 +486,7 @@ swapped=""
 made_bin=""
 # The toolchain is in place. What cannot be deleted from here on, of this run
 # or of one that was stopped, is litter: no reason to call the install failed.
-leave_prefix || info "note: $work could not be deleted; nothing uses it, delete it when you can."
+leave_prefix || { turn=0; info "note: $work could not be deleted; nothing uses it, delete it when you can."; }
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.

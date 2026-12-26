@@ -116,17 +116,25 @@ function Undo-Swap($swap) {
     return $kept
 }
 
-# Is there a .nurl-install a run has made?
+# Is the prefix ours by what else is in it, the toolchain or nothing?
+function Test-Install($prefix) {
+    (Test-Path -LiteralPath (Join-Path $prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $prefix "bin\nurlc.exe")) -or
+        -not (Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne ".nurl-install" })
+}
+# Is there a .nurl-install a run has made? (An empty one is no proof.)
 function Test-Stopped($prefix) {
     $work = Get-Item -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue
-    if (-not $work -or -not $work.PSIsContainer -or $work.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
-    return (Test-Path -LiteralPath (Join-Path $work.FullName "owner") -PathType Leaf) -or
-        -not (Get-ChildItem -Force -LiteralPath $work.FullName)
+    [bool]$work -and $work.PSIsContainer -and -not ($work.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+        (Test-Path -LiteralPath (Join-Path $work.FullName "owner") -PathType Leaf)
 }
 # This run's turn: returns the open `owner`.
 function Enter-Prefix($prefix) {
     $work = Join-Path $prefix ".nurl-install"
     for ($i = 1; ; $i++) {
+        $is = Get-Item -Force -LiteralPath $work -ErrorAction SilentlyContinue
+        if ($is -and (-not $is.PSIsContainer -or $is.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            throw "$work is not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
+        }
         New-Item -ItemType Directory -Force -Path $work | Out-Null
         try { return [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
         catch {
@@ -295,12 +303,9 @@ try {
     }
     Write-Host "installing to $Prefix..."
     if (Test-Path -LiteralPath $Prefix) {
-        $isNurl  = (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurlc.exe"))
         # (A run that was stopped leaves .nurl-install, and bin\nurl.bat may be
         # in there: ours, and this run ends the job.)
-        $isNurl  = $isNurl -or (Test-Stopped $Prefix)
-        $isEmpty = -not (Get-ChildItem -Force -LiteralPath $Prefix -ErrorAction SilentlyContinue)
-        if (-not ($isNurl -or $isEmpty)) {
+        if (-not ((Test-Install $Prefix) -or (Test-Stopped $Prefix))) {
             throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path."
         }
     }
@@ -435,11 +440,10 @@ finally {
             $keep = $true
         } elseif ($madeBin -and -not (Get-ChildItem -Force -LiteralPath $binDir -ErrorAction SilentlyContinue)) {
             Remove-Item -Force -LiteralPath $binDir -ErrorAction SilentlyContinue
-            # (A bin\ that stays, empty, says of nobody whose it is.)
-            $keep = Test-Path -LiteralPath $binDir
         }
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     if ($stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
-    if ($lock) { Exit-Prefix $Prefix $lock $keep }
+    # (.nurl-install stays too where nothing else says whose the prefix is.)
+    if ($lock) { Exit-Prefix $Prefix $lock ($keep -or -not (Test-Install $Prefix)) }
 }

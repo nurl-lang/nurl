@@ -275,11 +275,27 @@ try {
     $rc = Install-Release
     Check ($rc -eq 0 -and (Read-Text "build\nurlc.exe") -eq "new compiler" -and (Get-Leftover).Count -eq 0) "and can be run once that has ended"
 
+    # A file of somebody's in the place of the installer's own directory.
+    New-Prefix -Installed
+    Write-Tree $prefix @{ ".nurl-install" = "mine" }
+    $rc = Install-Release
+    Check ($rc -ne 0 -and $out -match "move it away" -and (Read-Text ".nurl-install") -eq "mine" -and
+        (Read-Text "build\nurlc.exe") -eq "old compiler") "a file named .nurl-install is left alone, with a word on it"
+
+    # An empty directory of that name says nothing of whose the prefix is.
+    New-Prefix
+    Write-Tree $prefix @{ "docs\thesis.txt" = "mine" }
+    New-Item -ItemType Directory -Force -Path (Join-Path $prefix ".nurl-install") | Out-Null
+    $rc = Install-Release
+    Check ($rc -ne 0 -and (Read-Text "docs\thesis.txt") -eq "mine") "an empty .nurl-install is no proof"
+
     # A bin\ that was made for the first install and will not go again.
     New-Prefix
     New-Item -ItemType Directory -Force -Path (Join-Path $prefix ".nurl-install") | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $prefix ".nurl-install\owner"), "")
     New-Item -ItemType Directory -Force -Path (Join-Path $prefix "bin") | Out-Null
+    $rc = Stop-Release $prefix 3 "fail"
+    Check ($rc -ne 0 -and -not (Get-ChildItem -Force -LiteralPath (Join-Path $prefix "bin"))) "a second try that fails too leaves bin\ empty"
     $rc = Install-Release
     Check ($rc -eq 0 -and (Get-Leftover).Count -eq 0) "an empty bin\ a first install could not take back is no obstacle"
 }
