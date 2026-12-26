@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [0.21.0] — 2026-12-26
+
+Requires NURL 0.106.0.
 
 ### Added
 
@@ -49,7 +51,7 @@
 
 ## [0.20.0] — 2026-12-23
 
-Requires NURL 0.107.0.
+Requires NURL 0.106.0.
 
 ### Added
 
@@ -68,7 +70,7 @@ Requires NURL 0.107.0.
 
 ## [0.19.1] — 2026-12-23
 
-Requires NURL 0.107.0.
+Requires NURL 0.106.0.
 
 ### Fixed
 
