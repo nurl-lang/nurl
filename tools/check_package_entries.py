@@ -90,15 +90,45 @@ def entries(root, pkg_dir):
     return found
 
 
+# What `nurlpkg publish` leaves out of a package: the directories among
+# __pack_ignored's names, and what a .gitignore names (stdlib/ext/pkg_publish.nu,
+# whose rules these are: a name, a rooted name, `*.ext`; read in each directory
+# on top of its parents').
+NOT_PACKED = {"deps", "target", "build", ".git", ".github", ".hg", ".svn", ".nurl-bin"}
+
+
+def ignores(directory):
+    try:
+        with open(os.path.join(directory, ".gitignore"), encoding="utf-8", errors="replace") as f:
+            lines = [ln.strip() for ln in f]
+    except OSError:
+        return []
+    return [ln.removeprefix("/").removesuffix("/") for ln in lines if ln and ln[0] not in "#!"]
+
+
+def ignored(patterns, name):
+    return name in NOT_PACKED or any(
+        name == p or (len(p) > 1 and p[0] == "*" and name.endswith(p[1:])) for p in patterns)
+
+
 def modules(root, pkg_dir):
     """Every module the package ships, relative to its directory: the root's
-    `*.nu` and those under src/. Not a dependency's (a `deps` directory, a
-    link), and not what a build or an install left."""
-    base = os.path.join(root, "packages", pkg_dir)
-    found = [f for f in os.listdir(base) if f.endswith(".nu") and os.path.isfile(os.path.join(base, f))]
-    for d, subs, files in os.walk(os.path.join(base, "src")):
-        subs[:] = [s for s in subs if s not in ("deps", "build")]
-        found += [os.path.relpath(os.path.join(d, f), base).replace(os.sep, "/") for f in files if f.endswith(".nu")]
+    `*.nu` and those under src/."""
+    found = []
+
+    def walk(directory, rel, patterns):
+        patterns = patterns + ignores(directory)
+        for name in os.listdir(directory):
+            if ignored(patterns, name):
+                continue
+            path = os.path.join(directory, name)
+            if os.path.isdir(path):
+                if rel or name == "src":
+                    walk(path, rel + name + "/", patterns)
+            elif name.endswith(".nu"):
+                found.append(rel + name)
+
+    walk(os.path.join(root, "packages", pkg_dir), "", [])
     return sorted(found)
 
 

@@ -62557,9 +62557,11 @@ unsafe @ gen_cond i lex i syms i cg → s {
 // The number the file's constant `name` is, where the pattern `name` stands in
 // a match over an integer of type `mt`; `` where it is none (a variant's tag,
 // a binding, a name nobody declared).
-@ __const_pattern i syms s mt s name → s {
+@ __const_pattern i lex i syms s mt s name → s {
     ? || <= ( int_width mt ) 1 != 0 ( nurl_str_len ( __variant_tag name ) ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( __const_int_of syms name )
+    : s v ( __const_int_of syms name )
+    ? != 0 ( nurl_str_len v ) { ( vis_check_xref lex name `global` ) } {}
+    ^ v
 }
 
 // `Name → …` over an integer, where no enum has a variant of that name.
@@ -63542,7 +63544,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             //     a wildcard arm is required to cover the residual.
             // (…or a constant's name, `: i RED 1`, which is its number there:
             // `?? c { RED → … }`, AGORA-1540.)
-            : s __pat_const ? ( is_ident_tok pat_tt ) ( __const_pattern syms match_type ( nurl_lex_val lex ) ) ``
+            : s __pat_const ? ( is_ident_tok pat_tt ) ( __const_pattern lex syms match_type ( nurl_lex_val lex ) ) ``
             : b is_int_pat | == pat_tt TT_INT != 0 ( nurl_str_len __pat_const )
             // A BOOL pattern (`T` / `F`) matches an Option (`? T`) or Result
             // (`! T E`): the T-arm binds the single value / Ok-payload, the
@@ -63594,7 +63596,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     : i oline ( nurl_lex_line lex )
                     : i ocol ( nurl_lex_col lex )
                     : s oname ( nurl_lex_val lex )
-                    : s on ? == ( nurl_lex_type lex ) TT_INT ( __norm_int_lit oname ) ? ( is_ident_tok ( nurl_lex_type lex ) ) ( __const_pattern syms match_type oname ) ``
+                    : s on ? == ( nurl_lex_type lex ) TT_INT ( __norm_int_lit oname ) ? ( is_ident_tok ( nurl_lex_type lex ) ) ( __const_pattern lex syms match_type oname ) ``
                     ? == 0 ( nurl_str_len on ) {
                         ? ( is_ident_tok ( nurl_lex_type lex ) ) { ( __unknown_variant_die lex syms oname match_var_name oline ocol ) } {}
                         ( die lex ( nurl_str_cat3 `an arm for several numbers names each: '1 | 2 | 3 → …'. Found ` ( tok_here lex ) ` after the '|'.` ) )
@@ -130634,7 +130636,7 @@ unsafe @ __scan_const i lex i syms b is_pub → v {
     : i tt ( nurl_lex_type lex )
     : s lt ( llvm_type ty )
     : i w ( int_width lt )
-    : b num & > w 1 | == tt TT_INT & ( __is_const_int_op tt ) ! & ( is_ident_tok tt ) ( seq ( nurl_lex_val lex ) `raw` )
+    : b num & > w 1 | | == tt TT_INT ( __is_const_int_op tt ) & ( is_ident_tok tt ) ! ( seq ( nurl_lex_val lex ) `raw` )
     : s val ? num ? == tt TT_INT ( nurl_str_cat `=` ( nurl_str_int ( nurl_lex_inum lex ) ) ) ( nurl_str_cat `1` `` )
     ? & == tt TT_BOOL ( seq lt `i1` ) ( nurl_str_cat ? ( seq ( nurl_lex_val lex ) `T` ) `=1` `=0` `` )
     ? & == tt TT_FLOAT ( seq lt `double` ) ( nurl_str_cat `=` ( nurl_lex_val lex ) )
@@ -130647,7 +130649,7 @@ unsafe @ __scan_const i lex i syms b is_pub → v {
         : i from ( nurl_lex_cur_start lex )
         ? ( __scan_const_expr lex ) {
             // (the space: its last token ends there)
-            ( nurl_sym_def syms ( nurl_str_cat name `__cexpr` ) ( nurl_str_cat ( nurl_lex_src_slice lex from - ( nurl_lex_cur_start lex ) from ) ` ` ) )
+            ( nurl_sym_def syms ( nurl_str_cat name `__cexpr` ) ( nurl_str_cat ( nurl_lex_src_spelt lex from - ( nurl_lex_cur_start lex ) from ) ` ` ) )
             ( __park_append g_type_layouts `consts` name )
         } {}
     } {}
@@ -130751,6 +130753,7 @@ unsafe @ __scan_const i lex i syms b is_pub → v {
     } {}
     ? ( is_ident_tok tt ) {
         : s name ( nurl_lex_val lex )
+        ( vis_check_xref lex name `global` )
         : s v ( __const_int_of syms name )
         ? == 0 ( nurl_str_len v ) {
             : s near ( __suggest_ident syms name )
@@ -131084,7 +131087,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
         { ( die_pos lex __cv_line __cv_col ( nurl_str_cat
             ( nurl_str_cat4 `a global constant needs its value — ': ` ( llvm_to_nurl lt ) ` ` cname )
             ( nurl_str_cat3 ` <value>'. Found ` ( __tok_label tt ( nurl_lex_val lex ) )
-            ` where the value belongs. Only a literal, or an integer expression over literals and constants above it ('* 60 60'), can initialise a global. If the value was left out, this token starts the next declaration — which the constant would otherwise swallow.` ) ) ) }
+            ` where the value belongs. Only a literal, or an integer expression over literals and constants ('* 60 60'), can initialise a global. If the value was left out, this token starts the next declaration — which the constant would otherwise swallow.` ) ) ) }
     }
     // The name slot holds something that is not an identifier. A struct
     // declaration reaches exactly this point when its '{' body is missing,

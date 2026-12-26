@@ -20,6 +20,9 @@ $ `compiler/tests/constant_used_above_its_declaration_mod.nu`
 @ arm i x → s { ^ ?? x { 7 → `seven` _ → TITLE } }
 
 : i DAY * HOUR 24
+// (…through one that is another's name alone)
+: i NEXT + SAME 1
+: i SAME DAY
 : i HOUR * MIN 60
 : i MIN 60
 : i K 7
@@ -39,5 +42,6 @@ $ `compiler/tests/constant_used_above_its_declaration_mod.nu`
     ( nurl_println_int ( captured ) )
     ( nurl_println ( arm 1 ) )
     ( nurl_println_int ( mod_reads ) )
+    ( nurl_println_int NEXT )
     ^ 0
 }

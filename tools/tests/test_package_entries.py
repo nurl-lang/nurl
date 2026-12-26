@@ -29,6 +29,7 @@ class Tree(unittest.TestCase):
         (base / 'src').mkdir(parents=True)
         (base / 'nurl.toml').write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\n')
         for rel, text in files.items():
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
             (base / rel).write_text(text)
         return base
 
@@ -59,6 +60,15 @@ class ModulesTest(Tree):
             (base / d).mkdir(parents=True)
             (base / d / 'm.nu').write_text('')
         self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/b.nu', 'src/jit/m.nu', 'src/main.nu', 'tool.nu'])
+
+    def test_what_publish_leaves_out(self):
+        # (stdlib/ext/pkg_publish.nu: its names, and each directory's .gitignore)
+        base = self.package('app', 'app', {'src/main.nu': '', 'src/target/old.nu': '', 'src/a.gen.nu': '',
+                                           'src/jit/m.nu': '', 'src/jit/x.nu': '', 'src/x.nu': '', 'scratch.nu': '',
+                                           'src/out/o.nu': '', 'src/kept.nu': ''})
+        (base / '.gitignore').write_text('# scratch\n/scratch.nu\n*.gen.nu\n\nout/\n!src/kept.nu\n')
+        (base / 'src' / 'jit' / '.gitignore').write_text('x.nu\n')
+        self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/jit/m.nu', 'src/kept.nu', 'src/main.nu', 'src/x.nu'])
 
 
 class VerdictTest(unittest.TestCase):

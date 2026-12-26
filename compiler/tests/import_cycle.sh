@@ -52,9 +52,13 @@ check "a file that imports itself by its absolute path" src/abs.nu
 
 # Two declarations of one name in one file are still two.
 printf '@ f → i { ^ 1 }\n@ f → i { ^ 2 }\n@ main → i { ^ ( f ) }\n' > src/dup.nu
-if "$NURLC" --check src/dup.nu > /dev/null 2>&1; then
-    note "a function declared twice in the main file" "FAIL — accepted"; fails=$((fails + 1))
-else note "a function declared twice in the main file" "ok: rejected"; fi
+out="$("$NURLC" --check src/dup.nu 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q "^src/dup.nu:2:.*error: duplicate function '@ f'"; then
+    note "a function declared twice in the main file" "ok: rejected"
+else
+    note "a function declared twice in the main file" "FAIL: exit $rc"
+    printf '%s\n' "$out" | head -4 | sed 's/^/      /'; fails=$((fails + 1))
+fi
 
 if [ "$fails" -eq 0 ]; then echo "import_cycle: all assertions hold"; exit 0; fi
 echo "import_cycle: $fails assertion(s) FAILED"; exit 1
