@@ -110925,14 +110925,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         } {}
         // (Nor a number read out of one — `^ @ Ser { y . kd kind }`: a copy,
         // and `kd` is dropped with all it holds; skipping it leaked its Vec.)
-        // (A struct with a `% Drop` of its own may release what a number
-        // in it names — a handle word: that one stays skipped.)
+        // (…with a `% Drop` of its own or not: `^ @ C { ( mk ) . z n }` leaked z,
+        // where `: i n . z n  ^ @ C { ( mk ) n }` dropped it.)
         // (…and a slice's element, `. xs k`, or its length: the slice keeps
         // its elements, and what is read out of it is a copy.)
         : ~ b __ad_number F
         ? & == fld_first_tt TT_DOT | | > ( int_width fty ) 0 ( seq fty `double` ) ( seq fty `float` ) {
-            : s __adn_ot ( str_first_word ( str_skip_word ( nurl_sym_get syms `__last_field_read__` ) ) )
-            = __ad_number || == 0 ( nurl_str_len __adn_ot ) ! ( __has_user_drop __adn_ot )
+            = __ad_number T
         } {}
         ? && == fld_first_tt TT_DOT != 0 g_last_slice_elem { = __ad_number T } {}
         // (…nor a field of a call's result, `^ @ R { . ( lq w ) s }`: taken

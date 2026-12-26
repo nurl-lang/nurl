@@ -1,0 +1,1 @@
+| A number read out of a local into a returned literal, `^ @ C { ( mk ) . z n }`, is a copy whatever the local's type: the local is released at the return. Before, a local whose type has a `% Drop` was taken for part of the result (AGORA-1861) | §7.6 | yes: reading a copyable part leaves its owner whole | none (a leak before) |

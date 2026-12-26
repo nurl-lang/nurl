@@ -1,3 +1,6 @@
+// raw_function_growing_what_an_rc_in_a_vec_shares_refused: an unsafe function that grows a String behind an Rc in the Vec it is given, while the caller holds a view of that String through another share.
+// Closes AGORA-1862: heap-use-after-free in safe code.
+// map: §7.3 | A3 | rejected | - | a function with raw memory in it may change what an Rc in its argument shares: a view through another share ends at the call
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/rc.nu`
