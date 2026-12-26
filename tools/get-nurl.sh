@@ -22,6 +22,9 @@
 #                           default: a missing checksum file or a missing
 #                           sha256 tool ABORTS the install rather than
 #                           silently trusting unverified bytes.
+#    NURL_TAKE_OVER         the run this one takes the prefix over from: only
+#                           what an installer that refused to start says here,
+#                           and only once you know that the other is gone.
 #
 #  POSIX sh — no bashisms; works under dash/ash/busybox.
 # ============================================================
@@ -220,7 +223,7 @@ is_install() {
 # The runs an owner's file is there of, one <id> a line.
 owners() {
     for o in "$work"/owner.[0-9]*.*; do
-        if there "$o"; then printf '%s\n' "${o##*/owner.}"; fi
+        if [ -f "$o" ] && [ ! -L "$o" ] && [ ! -s "$o" ]; then printf '%s\n' "${o##*/owner.}"; fi
     done
 }
 was_stopped() { [ -d "$work" ] && [ ! -L "$work" ] && [ -n "$(owners)" ]; }
@@ -246,7 +249,10 @@ mkdir -p "$PREFIX"
 # A run's <id> is <process>.<machine>.<boot>.<container>.<name>: a process number
 # says which process it is with the three after it (as numbers; 0: not known).
 number() { cksum | cut -d' ' -f1; }
-here="$(uname -n | number)"
+# (The machine is one by its id and its name: images of containers share ids.)
+machine_id() { cat /etc/machine-id || cat /var/lib/dbus/machine-id || sysctl -n kern.hostuuid || sysctl -n kern.uuid; }
+here=0
+if [ -n "$(machine_id 2>/dev/null)" ]; then here="$({ machine_id; uname -n; } 2>/dev/null | number)"; fi
 here="$here.$({ cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id || echo 0; } 2>/dev/null | number)"
 here="$here.$({ readlink /proc/self/ns/pid || echo 0; } 2>/dev/null | number)"
 me="$$.$here.${tmp##*/}"
@@ -332,6 +338,7 @@ lives() {
 $1
 ID
     who="process $pid"
+    [ "$1" != "${NURL_TAKE_OVER:-}" ] || return 1
     [ "$machine.$boot.$container" != "$here" ] || {
         [ "$pid" != "$$" ] || return 1
         # (kill says no of another user's process too.)
@@ -340,7 +347,7 @@ ID
         return
     }
     # (Of this machine, before it was started again: gone.)
-    if [ "$machine" = "${here%%.*}" ] && [ -n "$rest" ]; then
+    if [ "$machine" = "${here%%.*}" ] && [ "$machine" != 0 ] && [ -n "$rest" ]; then
         at="${here#*.}"
         [ "$boot" = "${at%%.*}" ] || return 1
     fi
@@ -359,7 +366,7 @@ $(owners)
 OWNERS
     return 1
 }
-busy() { err "another installer ($who) is at work in $PREFIX. If that is no installer, delete $work/owner.$other and run this again."; }
+busy() { err "another installer ($who) is at work in $PREFIX. If you know that it is gone, run this again with NURL_TAKE_OVER=$other in the environment."; }
 take_prefix() {
     tries=0
     while [ -z "$claim" ]; do
@@ -369,7 +376,7 @@ take_prefix() {
         fi
         # (A run's first file there is its owner's, and that goes last.)
         inside="$(ls -A "$work" 2>/dev/null)" || inside=""
-        if [ -n "$inside" ] && ! printf '%s\n' "$inside" | grep -q '^owner\.[0-9][0-9]*\..'; then
+        if [ -n "$inside" ] && [ -z "$(owners)" ]; then
             err "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
         fi
         ! other_lives || busy

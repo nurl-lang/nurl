@@ -18,6 +18,7 @@ checksum and unpack path runs; nothing here reaches the network.
 import concurrent.futures
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -121,7 +122,7 @@ class InstallerUnpack(unittest.TestCase):
             if rel.startswith("bin/"):
                 os.chmod(path, 0o755)
 
-    def install(self, stop_at=None, how="kill", keeps=None):
+    def install(self, stop_at=None, how="kill", keeps=None, take_over=None):
         """Run the installer; with `stop_at`, end it at its Nth `mv`: killed
         (no trap runs, as when the power goes), or the rename failing; `stuck`,
         every one from there on fails, those that take the swap back too;
@@ -129,8 +130,10 @@ class InstallerUnpack(unittest.TestCase):
         `signal`, the terminal is closed there and at each `mv` after it;
         `half`, it copies half of a file, as between file systems, and fails
         (not one of a rename inside the staging directory: that is one step). No
-        path with `keeps` in it can be deleted."""
+        path with `keeps` in it can be deleted. `take_over`: NURL_TAKE_OVER."""
         env = dict(os.environ)
+        if take_over is not None:
+            env["NURL_TAKE_OVER"] = take_over
         # (What a run that was killed had downloaded goes with the test.)
         env["TMPDIR"] = os.path.join(self.tmp, "downloads")
         os.makedirs(env["TMPDIR"], exist_ok=True)
@@ -197,11 +200,13 @@ class InstallerUnpack(unittest.TestCase):
                          "the installer's own directory was left behind")
 
     # where process numbers mean what they do here, as the installer says it
-    HERE = ".".join(
-        subprocess.run(["sh", "-c", "{ %s || echo 0; } 2>/dev/null | cksum | cut -d' ' -f1" % ask],
-                       stdout=subprocess.PIPE, check=True).stdout.decode().strip()
-        for ask in ("uname -n", "cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id",
-                    "readlink /proc/self/ns/pid"))
+    HERE = subprocess.run(["sh", "-c", """
+        c() { cksum | cut -d' ' -f1; }
+        id="$(cat /etc/machine-id || cat /var/lib/dbus/machine-id || sysctl -n kern.hostuuid || sysctl -n kern.uuid)"
+        if [ -n "$id" ]; then here="$({ echo "$id"; uname -n; } | c)"; else here=0; fi
+        here="$here.$({ cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id || echo 0; } | c)"
+        echo "$here.$({ readlink /proc/self/ns/pid || echo 0; } | c)" """],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout.decode().strip()
     GONE = "99999999." + HERE + ".tmp."
 
     def owner(self, run):
@@ -589,6 +594,11 @@ class InstallerUnpack(unittest.TestCase):
                     self.assertIn(b"another machine or container", r.stderr)
                     self.assertEqual(self.read(kept), "the only copy\n")
                     self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                    # (The way in is the one it says, and only for that run.)
+                    run = re.search(rb"NURL_TAKE_OVER=(\S+)", r.stderr).group(1).decode()
+                    self.assertNotEqual(self.install(take_over=run + "x").returncode, 0)
+                    self.assertEqual(self.install(take_over=run).returncode, 0)
+                    self.assertNoStagingLeft()
 
     def test_two_containers_with_one_prefix(self):
         """One at work, in a process namespace of its own, where its number is another."""
@@ -601,7 +611,7 @@ class InstallerUnpack(unittest.TestCase):
         os.makedirs(work)
         live = subprocess.Popen(apart + ["sh", "-c", """
             c() { cksum | cut -d' ' -f1; }
-            : > "$1/owner.$$.$(uname -n | c).$(cat /proc/sys/kernel/random/boot_id | c).$(readlink /proc/self/ns/pid | c).tmp.x"
+            : > "$1/owner.$$.1.$(cat /proc/sys/kernel/random/boot_id | c).$(readlink /proc/self/ns/pid | c).tmp.x"
             echo ready; exec sleep 60""", "sh", work], stdout=subprocess.PIPE)
         self.addCleanup(live.stdout.close)
         self.addCleanup(live.wait)
@@ -616,7 +626,7 @@ class InstallerUnpack(unittest.TestCase):
         """Beside a toolchain and beside nothing: neither says whose they are."""
         self.publish(self.good_release())
         for prior in (True, False):
-            for rel in ("run.1.tmp.x/old/photo", "photo", "owner.txt"):
+            for rel in ("run.1.tmp.x/old/photo", "photo", "owner.txt", "owner.1.tmp.x"):
                 with self.subTest(prior=prior, rel=rel):
                     shutil.rmtree(self.prefix, ignore_errors=True)
                     if prior:

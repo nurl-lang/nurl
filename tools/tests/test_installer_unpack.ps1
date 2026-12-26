@@ -292,6 +292,14 @@ try {
         Check ($rc -ne 0 -and $out -match "move it away" -and (Read-Text ".nurl-install\run-deadbeef\old\photo.jpg") -eq "mine") "somebody's files in .nurl-install are left alone (beside a toolchain: $prior)"
     }
 
+    foreach ($mine in @(@{ "docs\thesis.txt" = "mine"; ".nurl-install\owner" = "mine" }, @{ ".nurl-install\owner" = "mine" })) {
+        New-Prefix
+        Write-Tree $prefix $mine
+        $rc = Install-Release
+        Check ($rc -ne 0 -and (Read-Text ".nurl-install\owner") -eq "mine" -and
+            (-not $mine["docs\thesis.txt"] -or (Read-Text "docs\thesis.txt") -eq "mine")) "a file named owner with something in it is somebody's"
+    }
+
     # An empty directory of that name says nothing of whose the prefix is.
     New-Prefix
     Write-Tree $prefix @{ "docs\thesis.txt" = "mine" }

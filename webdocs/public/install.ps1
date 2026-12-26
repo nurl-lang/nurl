@@ -121,11 +121,16 @@ function Test-Install($prefix) {
     (Test-Path -LiteralPath (Join-Path $prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $prefix "bin\nurlc.exe")) -or
         -not (Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne ".nurl-install" })
 }
+# Has a run made the directory $work? By its owner, a file with nothing in it.
+function Test-Owner($work) {
+    $owner = Get-Item -Force -LiteralPath (Join-Path $work "owner") -ErrorAction SilentlyContinue
+    [bool]$owner -and -not $owner.PSIsContainer -and $owner.Length -eq 0
+}
 # Is there a .nurl-install a run has made? (An empty one is no proof.)
 function Test-Stopped($prefix) {
     $work = Get-Item -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue
     [bool]$work -and $work.PSIsContainer -and -not ($work.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
-        (Test-Path -LiteralPath (Join-Path $work.FullName "owner") -PathType Leaf)
+        (Test-Owner $work.FullName)
 }
 # This run's turn: returns the open `owner`.
 function Enter-Prefix($prefix) {
@@ -136,7 +141,7 @@ function Enter-Prefix($prefix) {
             throw "$work is not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
         }
         # (A run's first file there is owner, and that goes last.)
-        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath (Join-Path $work "owner"))) {
+        if ((Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue) -and -not (Test-Owner $work)) {
             if ($i -lt 3) { Start-Sleep -Milliseconds 200; continue }
             throw "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $prefix was replaced."
         }
