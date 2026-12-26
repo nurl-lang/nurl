@@ -196,11 +196,19 @@ class InstallerUnpack(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(self.prefix, ".nurl-install")),
                          "the installer's own directory was left behind")
 
+    # where process numbers mean what they do here, as the installer says it
+    HERE = ".".join(
+        subprocess.run(["sh", "-c", "{ %s || echo 0; } 2>/dev/null | cksum | cut -d' ' -f1" % ask],
+                       stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        for ask in ("uname -n", "cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id",
+                    "readlink /proc/self/ns/pid"))
+    GONE = "99999999." + HERE + ".tmp."
+
     def owner(self, run):
         with open(os.path.join(self.prefix, ".nurl-install", "owner." + run), "w"):
             pass
 
-    def stopped_run(self, rel, owner="99999999.tmp.x"):
+    def stopped_run(self, rel, owner=GONE + "x"):
         """What a run whose process is gone has left, with the file `rel` in it."""
         path = os.path.join(self.prefix, ".nurl-install", "run." + owner, rel)
         os.makedirs(os.path.dirname(path))
@@ -506,7 +514,12 @@ class InstallerUnpack(unittest.TestCase):
             os.makedirs(os.path.join(self.prefix, theirs))
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
-        self.assertEqual(os.listdir(os.path.join(self.prefix, ".nurl-install")), ["photos"])
+        # (with what says that the directory is the installers', so that the
+        # next one goes in too)
+        for _ in range(2):
+            inside = sorted(os.listdir(os.path.join(self.prefix, ".nurl-install")))
+            self.assertEqual([n.split(".")[0] for n in inside], ["owner", "photos"])
+            self.assertEqual(self.install().returncode, 0)
         self.assertTrue(os.path.isdir(os.path.join(self.prefix, ".stage.2024/nurl")))
         with open(os.path.join(beside, "mine")) as fh:
             self.assertEqual(fh.read(), "mine\n")
@@ -515,21 +528,21 @@ class InstallerUnpack(unittest.TestCase):
         """A second one replaces nothing while the first is in its swap."""
         self.publish(self.good_release())
         self.prior_install()
-        kept = self.stopped_run("old/build/nurlc", "%d.tmp.x" % os.getpid())
+        kept = self.stopped_run("old/build/nurlc", "%d.%s.tmp.x" % (os.getpid(), self.HERE))
         r = self.install()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(b"another installer", r.stderr)
         self.assertEqual(self.read(kept), "the only copy\n")
         self.assertEqual(self.read("build/nurlc"), "old compiler\n")
         self.assertEqual(sorted(os.listdir(os.path.join(self.prefix, ".nurl-install"))),
-                         [n + ".%d.tmp.x" % os.getpid() for n in ("owner", "run")])
+                         [n + ".%d.%s.tmp.x" % (os.getpid(), self.HERE) for n in ("owner", "run")])
 
     def test_a_run_stopped_as_it_took_over_is_taken_over(self):
         self.publish(self.good_release())
         self.prior_install()
         self.stopped_run("old/build/nurlc")
         for n in (2, 3):
-            self.owner("99999999.tmp.%d" % n)
+            self.owner(self.GONE + str(n))
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
         self.assertNoStagingLeft()
@@ -539,14 +552,14 @@ class InstallerUnpack(unittest.TestCase):
         live = subprocess.Popen(["sleep", "60"])
         self.addCleanup(live.wait)
         self.addCleanup(live.kill)
-        for gone in ("99999999.tmp.z", "1x.tmp.z", None):
+        for gone in (self.GONE + "z", self.GONE + "0", None):
             for run in (True, False):
                 shutil.rmtree(self.prefix, ignore_errors=True)
                 self.prior_install()
                 os.makedirs(os.path.join(self.prefix, ".nurl-install"))
-                self.owner("%d.tmp.a" % live.pid)
+                self.owner("%d.%s.tmp.a" % (live.pid, self.HERE))
                 if run:
-                    os.makedirs(os.path.join(self.prefix, ".nurl-install", "run.%d.tmp.a" % live.pid, "old"))
+                    os.makedirs(os.path.join(self.prefix, ".nurl-install", "run.%d.%s.tmp.a" % (live.pid, self.HERE), "old"))
                 if gone:
                     self.owner(gone)
                 before = sorted(os.listdir(os.path.join(self.prefix, ".nurl-install")))
@@ -555,6 +568,49 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertIn(b"another installer (process %d)" % live.pid, r.stderr)
                 self.assertEqual(sorted(os.listdir(os.path.join(self.prefix, ".nurl-install"))), before)
                 self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+
+    def test_a_process_number_of_elsewhere_or_before(self):
+        """Of another machine or container it says nothing; before a restart, gone."""
+        self.publish(self.good_release())
+        machine, boot, container = self.HERE.split(".")
+        for where, gone in (((machine, boot, "1"), False), (("1", boot, container), False), (("1", "1", "1"), False),
+                            ((machine, "1", container), True), ((machine, "1", "1"), True)):
+            for pid in ("99999999", "1"):
+                with self.subTest(where=where, pid=pid):
+                    shutil.rmtree(self.prefix, ignore_errors=True)
+                    self.prior_install()
+                    kept = self.stopped_run("old/build/nurlc", ".".join((pid,) + where) + ".tmp.x")
+                    r = self.install()
+                    if gone:
+                        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+                        self.assertNoStagingLeft()
+                        continue
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(b"another machine or container", r.stderr)
+                    self.assertEqual(self.read(kept), "the only copy\n")
+                    self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+
+    def test_two_containers_with_one_prefix(self):
+        """One at work, in a process namespace of its own, where its number is another."""
+        apart = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc"]
+        if shutil.which("unshare") is None or subprocess.run(apart + ["true"], stderr=subprocess.DEVNULL).returncode:
+            self.skipTest("no process namespaces here")
+        self.publish(self.good_release())
+        self.prior_install()
+        work = os.path.join(self.prefix, ".nurl-install")
+        os.makedirs(work)
+        live = subprocess.Popen(apart + ["sh", "-c", """
+            c() { cksum | cut -d' ' -f1; }
+            : > "$1/owner.$$.$(uname -n | c).$(cat /proc/sys/kernel/random/boot_id | c).$(readlink /proc/self/ns/pid | c).tmp.x"
+            echo ready; exec sleep 60""", "sh", work], stdout=subprocess.PIPE)
+        self.addCleanup(live.stdout.close)
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        self.assertEqual(live.stdout.readline(), b"ready\n")
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"another machine or container", r.stderr)
+        self.assertEqual(self.read("build/nurlc"), "old compiler\n")
 
     def test_a_directory_of_that_name_with_somebodys_files(self):
         """Beside a toolchain and beside nothing: neither says whose they are."""
@@ -581,7 +637,7 @@ class InstallerUnpack(unittest.TestCase):
         self.publish(self.good_release())
         self.stopped_run("old/x")
         os.makedirs(os.path.join(self.prefix, "bin"))
-        shutil.rmtree(os.path.join(self.prefix, ".nurl-install", "run.99999999.tmp.x"))
+        shutil.rmtree(os.path.join(self.prefix, ".nurl-install", "run." + self.GONE + "x"))
         self.assertNotEqual(self.install(stop_at=2, how="fail").returncode, 0)
         self.assertEqual(os.listdir(os.path.join(self.prefix, "bin")), [])
         self.assertEqual(self.install().returncode, 0)

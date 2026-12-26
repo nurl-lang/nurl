@@ -209,7 +209,7 @@ esac
 # $work is this script's own directory in the prefix, there while a run is at
 # work and after one that was stopped. In it a run has run.<id>/ with the new
 # toolchain (nurl/) and what it replaced (old/); and owner.<id>, an empty file,
-# says that the run <id>, <process>.<name>, wants the prefix or has it.
+# says that the run <id> wants the prefix or has it.
 work="${PREFIX:?}/.nurl-install"
 there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
 # Is the prefix ours by what else is in it, the toolchain or nothing?
@@ -243,7 +243,13 @@ mkdir -p "$PREFIX"
 # means every failure up to the last moment leaves the existing install intact,
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
-me="$$.${tmp##*/}"
+# A run's <id> is <process>.<machine>.<boot>.<container>.<name>: a process number
+# says which process it is with the three after it (as numbers; 0: not known).
+number() { cksum | cut -d' ' -f1; }
+here="$(uname -n | number)"
+here="$here.$({ cat /proc/sys/kernel/random/boot_id || sysctl -n kern.bootsessionuuid || sysctl -n kern.boot_id || echo 0; } 2>/dev/null | number)"
+here="$here.$({ readlink /proc/self/ns/pid || echo 0; } 2>/dev/null | number)"
+me="$$.$here.${tmp##*/}"
 run="${work:?}/run.$me"
 new="$run/nurl"
 old="$run/old"
@@ -319,18 +325,32 @@ cleanup() {
 # two that both live, the one that said so later sees the other's. What a run
 # that was stopped left of itself, at whatever point, is in nobody's way.
 #
-# The process of run $1, if it lives. ($$: a container's process
-# numbers start over.)
-owner_pid() {
-    pid="${1%%.*}"
-    case "$pid" in "" | *[!0-9]* | $$) return 1 ;; esac
-    kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]
+# May run $1 be alive? ($who: its process.) One of another machine or container
+# may: only its own can tell.
+lives() {
+    IFS=. read -r pid machine boot container rest <<ID
+$1
+ID
+    who="process $pid"
+    [ "$machine.$boot.$container" != "$here" ] || {
+        [ "$pid" != "$$" ] || return 1
+        # (kill says no of another user's process too.)
+        kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ] \
+            || { [ ! -d "/proc/$$" ] && ps -p "$pid" > /dev/null 2>&1; }
+        return
+    }
+    # (Of this machine, before it was started again: gone.)
+    if [ "$machine" = "${here%%.*}" ] && [ -n "$rest" ]; then
+        at="${here#*.}"
+        [ "$boot" = "${at%%.*}" ] || return 1
+    fi
+    who="process $pid of another machine or container"
 }
-# Is another's there that lives ($other, $pid)? With "first", only one that goes
+# Is another's there that lives ($other, $who)? With "first", only one that goes
 # before ours: it has begun its work, or its name is the lesser.
 other_lives() {
     while IFS= read -r other; do
-        [ -n "$other" ] && [ "$other" != "$claim" ] && owner_pid "$other" || continue
+        [ -n "$other" ] && [ "$other" != "$claim" ] && lives "$other" || continue
         [ "${1:-}" = first ] || return 0
         ! there "$work/run.$other" || return 0
         [ "$(printf '%s\n%s\n' "$other" "$claim" | LC_ALL=C sort | head -n1)" = "$claim" ] || return 0
@@ -339,7 +359,7 @@ $(owners)
 OWNERS
     return 1
 }
-busy() { err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner.$other and run this again."; }
+busy() { err "another installer ($who) is at work in $PREFIX. If that is no installer, delete $work/owner.$other and run this again."; }
 take_prefix() {
     tries=0
     while [ -z "$claim" ]; do
@@ -374,16 +394,17 @@ take_prefix() {
 }
 # The turn given up. Nothing but what runs make is deleted: while the prefix is
 # ours, their directories and the files of those that were stopped, then our
-# file, and last $work, unless another run has its file there.
+# file, and last $work, unless another run has its file there. Where somebody's
+# files are in $work, our file stays: the next run knows by it that $work is ours.
 leave_prefix() {
     rm -rf "$work"/run.* || return 1
     while IFS= read -r o; do
-        if [ -z "$o" ] || [ "$o" = "$claim" ] || owner_pid "$o"; then continue; fi
+        if [ -z "$o" ] || [ "$o" = "$claim" ] || lives "$o"; then continue; fi
         rm -f "$work/owner.$o" || return 1
     done <<OWNERS
 $(owners)
 OWNERS
-    rm -f "$work/owner.$claim" || return 1
+    if [ -z "$(ls -A "$work" | grep -v '^owner\.[0-9]')" ]; then rm -f "$work/owner.$claim" || return 1; fi
     claim=""
     turn=""
     rmdir "$work" 2>/dev/null || true

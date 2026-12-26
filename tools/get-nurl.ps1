@@ -153,8 +153,9 @@ function Enter-Prefix($prefix) {
 # directory is still needed or in use: the next run takes that.
 function Exit-Prefix($prefix, $lock, $keep) {
     $lock.Close()
-    if ($keep -or @(Get-StagePath $prefix).Count) { return }
     $work = Join-Path $prefix ".nurl-install"
+    # (Somebody's files in there: by owner the next run knows the directory.)
+    if ($keep -or @(Get-ChildItem -Force -LiteralPath $work -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "owner" }).Count) { return }
     # (Not recursive: nothing but what a run makes is deleted.)
     try { [System.IO.File]::Delete((Join-Path $work "owner")); [System.IO.Directory]::Delete($work) } catch { }
 }

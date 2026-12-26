@@ -264,6 +264,8 @@ try {
     Check ($null -eq (Read-Text ".nurl-install\run-deadbeef\old\nurl.bat")) "what a run that was stopped left goes"
     Check ($null -eq (Read-Text "zig.old-deadbeef\zig.exe") -and $null -eq (Read-Text "bin\nurl.exe.old-deadbeef")) `
         "what an older installer left behind goes"
+    $rc = Install-Release
+    Check ($rc -eq 0 -and (Read-Text ".nurl-install\photo.jpg") -eq "mine") "and somebody's file there does not stop the next one"
 
     # One run at a time: while one has `owner` open, another replaces nothing.
     New-Prefix -Installed
