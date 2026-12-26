@@ -91,7 +91,7 @@ function Stop-Release($prefix, [int]$at, $how) {
 }
 function Get-Leftover {
     @(Get-ChildItem -Force -LiteralPath $script:prefix -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like ".stage-*" -or $_.Name -like "*.old-*" })
+        Where-Object { $_.Name -eq ".nurl-install" -or $_.Name -like "*.old-*" })
 }
 
 $good = @{
@@ -222,7 +222,7 @@ try {
 
     # Stopped while it unpacks into a prefix that had nothing in it.
     New-Prefix
-    Write-Tree $prefix @{ ".stage-0123abcd\nurl\zig\half.zig" = "half" }
+    Write-Tree $prefix @{ ".nurl-install\owner" = ""; ".nurl-install\run-0123abcd\nurl\zig\half.zig" = "half" }
     $rc = Install-Release
     Check ($rc -eq 0 -and (Read-Text "bin\nurl.bat") -eq "new nurl" -and (Get-Leftover).Count -eq 0) "a first install stopped while unpacking is no obstacle"
 
@@ -239,7 +239,8 @@ try {
 
     Publish-Release $good
     # (Whatever a name in it looks like.)
-    foreach ($theirs in @("notes.txt", "notes.old-deadbeef", "docs.old-deadbeef", ".stage-deadbeef", ".stage-deadbeef\photo.jpg", ".stage-deadbeef\nurl")) {
+    foreach ($theirs in @("notes.txt", "notes.old-deadbeef", "docs.old-deadbeef", ".nurl-install", ".nurl-install\photo.jpg",
+            ".nurl-install\run-deadbeef\old\photo.jpg", ".stage-deadbeef\nurl\photo.jpg")) {
         New-Prefix
         Write-Tree $prefix @{ "docs\thesis.txt" = "not a toolchain"; $theirs = "mine" }
         $rc = Install-Release
@@ -255,13 +256,32 @@ try {
             (Read-Text "build\nurlc.exe") -eq "old compiler" -and (Get-Leftover).Count -eq 0) "a directory named $theirs is not deleted"
     }
     New-Prefix -Installed
-    Write-Tree $prefix @{ "notes.old-deadbeef" = "mine"; "bin\mytool.exe.old-deadbeef" = "mine"; ".stage-deadbeef\photo.jpg" = "mine"
-        "zig.old-deadbeef\zig.exe" = "was running"; "bin\nurl.exe.old-deadbeef" = "was running" }
+    Write-Tree $prefix @{ "notes.old-deadbeef" = "mine"; "bin\mytool.exe.old-deadbeef" = "mine"; ".nurl-install\photo.jpg" = "mine"; ".nurl-install\owner" = ""
+        ".nurl-install\run-deadbeef\old\nurl.bat" = "of a run that was stopped";         "zig.old-deadbeef\zig.exe" = "was running"; "bin\nurl.exe.old-deadbeef" = "was running" }
     $rc = Install-Release
     Check ($rc -eq 0 -and (Read-Text "notes.old-deadbeef") -eq "mine" -and (Read-Text "bin\mytool.exe.old-deadbeef") -eq "mine" -and
-        (Read-Text ".stage-deadbeef\photo.jpg") -eq "mine") "and what is not the installer's own stays"
+        (Read-Text ".nurl-install\photo.jpg") -eq "mine") "and what is not the installer's own stays"
+    Check ($null -eq (Read-Text ".nurl-install\run-deadbeef\old\nurl.bat")) "what a run that was stopped left goes"
     Check ($null -eq (Read-Text "zig.old-deadbeef\zig.exe") -and $null -eq (Read-Text "bin\nurl.exe.old-deadbeef")) `
         "what an older installer left behind goes"
+
+    # One run at a time: while one has `owner` open, another replaces nothing.
+    New-Prefix -Installed
+    Write-Tree $prefix @{ ".nurl-install\run-deadbeef\old\build\nurlc.exe" = "the only copy" }
+    $held = [System.IO.File]::Open((Join-Path $prefix ".nurl-install\owner"), "OpenOrCreate", "ReadWrite", "None")
+    try { $rc = Install-Release } finally { $held.Close() }
+    Check ($rc -ne 0 -and $out -match "another installer is at work" -and (Read-Text "build\nurlc.exe") -eq "old compiler" -and
+        (Read-Text ".nurl-install\run-deadbeef\old\build\nurlc.exe") -eq "the only copy") "a second installer replaces nothing while one is at work"
+    $rc = Install-Release
+    Check ($rc -eq 0 -and (Read-Text "build\nurlc.exe") -eq "new compiler" -and (Get-Leftover).Count -eq 0) "and can be run once that has ended"
+
+    # A bin\ that was made for the first install and will not go again.
+    New-Prefix
+    New-Item -ItemType Directory -Force -Path (Join-Path $prefix ".nurl-install") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $prefix ".nurl-install\owner"), "")
+    New-Item -ItemType Directory -Force -Path (Join-Path $prefix "bin") | Out-Null
+    $rc = Install-Release
+    Check ($rc -eq 0 -and (Get-Leftover).Count -eq 0) "an empty bin\ a first install could not take back is no obstacle"
 }
 finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }

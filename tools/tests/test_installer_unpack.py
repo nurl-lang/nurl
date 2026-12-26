@@ -15,6 +15,7 @@ checksum and unpack path runs; nothing here reaches the network.
 
   python3 tools/tests/test_installer_unpack.py
 """
+import concurrent.futures
 import hashlib
 import os
 import shlex
@@ -192,8 +193,18 @@ class InstallerUnpack(unittest.TestCase):
             return fh.read()
 
     def assertNoStagingLeft(self):
-        leftovers = [n for n in os.listdir(self.prefix) if n.startswith(".stage.")]
-        self.assertEqual(leftovers, [], "a staging directory was left behind")
+        self.assertFalse(os.path.lexists(os.path.join(self.prefix, ".nurl-install")),
+                         "the installer's own directory was left behind")
+
+    def stopped_run(self, rel, owner="99999999.tmp.x"):
+        """What a run whose process is gone has left, with the file `rel` in it."""
+        path = os.path.join(self.prefix, ".nurl-install", "run." + owner, rel)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("the only copy\n")
+        with open(os.path.join(self.prefix, ".nurl-install", "owner"), "w") as fh:
+            fh.write(owner)
+        return os.path.relpath(path, self.prefix)
 
     # ── controls ───────────────────────────────────────────────────────
     def test_fresh_install(self):
@@ -334,10 +345,7 @@ class InstallerUnpack(unittest.TestCase):
             with self.subTest(says=says):
                 shutil.rmtree(self.prefix, ignore_errors=True)
                 self.prior_install()
-                kept = os.path.join(self.prefix, ".stage.99999999", "old", "docs")
-                os.makedirs(kept)
-                with open(os.path.join(kept, "guide"), "w") as fh:
-                    fh.write("the only copy\n")
+                kept = self.stopped_run("old/docs/guide")
                 release = self.good_release()
                 release["build/nurlc"] = "#!/bin/sh\necho \"$0: %s\" >&2\nexit %d\n" % (says, status)
                 self.publish(release)
@@ -346,10 +354,10 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertIn(says.encode(), r.stdout + r.stderr)
                 self.assertEqual(self.read("build/nurlc"), "old compiler\n")
                 self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
-                self.assertEqual(self.read(".stage.99999999/old/docs/guide"), "the only copy\n")
+                self.assertEqual(self.read(kept), "the only copy\n")
                 self.assertUserState()
-                self.assertEqual([n for n in os.listdir(self.prefix) if n.startswith(".stage.")],
-                                 [".stage.99999999"])
+                # (…and the prefix can still be told for ours.)
+                self.assertTrue(os.path.exists(os.path.join(self.prefix, ".nurl-install", "owner")))
 
     def test_a_directory_where_a_command_goes_is_not_deleted(self):
         self.publish(self.good_release())
@@ -370,15 +378,15 @@ class InstallerUnpack(unittest.TestCase):
 
     def test_litter_that_stays_does_not_fail_the_install(self):
         self.publish(self.good_release())
-        for keeps in (".stage.99999999", ".stage."):
+        for keeps in ("run.99999999", ".nurl-install"):
             with self.subTest(keeps=keeps):
                 shutil.rmtree(self.prefix, ignore_errors=True)
                 self.prior_install()
-                os.makedirs(os.path.join(self.prefix, ".stage.99999999", "old", "docs"))
+                self.stopped_run("old/docs/guide")
                 r = self.install(keeps=keeps)
                 said = r.stdout + r.stderr
                 self.assertEqual(r.returncode, 0, said.decode("utf-8", "replace")[-2000:])
-                self.assertIn(b".stage.99999999 could not be deleted", said)
+                self.assertIn(b".nurl-install could not be deleted", said)
                 self.assertEqual(self.read("build/nurlc"), "new compiler\n")
                 self.assertUserState()
 
@@ -402,7 +410,7 @@ class InstallerUnpack(unittest.TestCase):
                 for old in ("old compiler\n", "old stdlib\n", "old driver\n",
                             "#!/bin/sh\necho old-nurl\n", "#!/bin/sh\necho old-nurlc\n"):
                     self.assertIn(old, held)
-                if any("/.stage." in path for path in held.values()):
+                if any("/.nurl-install/" in path for path in held.values()):
                     kept += 1
                     self.assertIn(b"are kept in", r.stdout + r.stderr)
                 self.assertUserState()
@@ -438,12 +446,11 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
         self.assertGreater(k, 7)
 
-    def test_a_directory_named_as_a_staging_one_is_no_proof(self):
+    def test_a_directory_named_as_the_installers_is_no_proof(self):
         """Somebody's own directory, whatever a name in it looks like."""
         self.publish(self.good_release())
-        for rel in (".stage.2024/photo", ".stage.2024-tour/nurl/photo", ".stage.2024",
-                    ".stage.2024/nurl", ".stage.2024/nurl\nold", ".stage.2024/.photo",
-                    ".stage.2024.1.2/nurl/photo"):
+        for rel in (".nurl-install/photo", ".nurl-install/run.1.tmp.x/old/photo", ".nurl-install",
+                    ".nurl-install/owner/photo", ".stage.2024/nurl/photo"):
             with self.subTest(theirs=rel):
                 shutil.rmtree(self.prefix, ignore_errors=True)
                 for name in (rel, "docs/thesis"):
@@ -457,7 +464,7 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertEqual(self.read(rel), "mine\n")
                 self.assertEqual(self.read("docs/thesis"), "mine\n")
 
-    def test_the_sweep_takes_dead_runs_and_nothing_else(self):
+    def test_the_sweep_takes_what_a_stopped_run_left_and_nothing_else(self):
         """In a prefix whose name has a line break: a path is one path."""
         beside = self.prefix
         self.prefix += "\nand more"
@@ -466,17 +473,46 @@ class InstallerUnpack(unittest.TestCase):
         os.makedirs(beside)
         with open(os.path.join(beside, "mine"), "w") as fh:
             fh.write("mine\n")
-        dead = [".stage.99999999", ".stage.99999999.2"]
-        live = [".stage.%d" % os.getpid(), ".stage.%d.1" % os.getpid()]
-        for name in dead + live:
-            os.makedirs(os.path.join(self.prefix, name, "old", "build"))
-        os.makedirs(os.path.join(self.prefix, ".stage.99999999.3", "photos"))
+        self.stopped_run("old/build/nurlc")
+        for theirs in (".nurl-install/photos", ".stage.2024/nurl"):
+            os.makedirs(os.path.join(self.prefix, theirs))
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
-        self.assertEqual(sorted(n for n in os.listdir(self.prefix) if n.startswith(".stage.")),
-                         sorted(live + [".stage.99999999.3"]))
+        self.assertEqual(os.listdir(os.path.join(self.prefix, ".nurl-install")), ["photos"])
+        self.assertTrue(os.path.isdir(os.path.join(self.prefix, ".stage.2024/nurl")))
         with open(os.path.join(beside, "mine")) as fh:
             self.assertEqual(fh.read(), "mine\n")
+
+    def test_one_run_at_a_time(self):
+        """A second one replaces nothing while the first is in its swap."""
+        self.publish(self.good_release())
+        self.prior_install()
+        kept = self.stopped_run("old/build/nurlc", "%d.tmp.x" % os.getpid())
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"another installer", r.stderr)
+        self.assertEqual(self.read(kept), "the only copy\n")
+        self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.prefix, ".nurl-install"))),
+                         ["owner", os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(kept))))])
+
+    def test_of_many_that_find_a_stopped_run_one_takes_over(self):
+        self.publish(self.good_release())
+        for _ in range(5):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            self.stopped_run("old/build/nurlc")
+            with concurrent.futures.ThreadPoolExecutor(6) as pool:
+                runs = list(pool.map(lambda _: self.install(), range(6)))
+            self.assertIn(0, [r.returncode for r in runs])
+            for r in runs:
+                if r.returncode != 0:
+                    self.assertIn(b"another installer", r.stderr)
+            self.assertEqual(self.read("build/nurlc"), "new compiler\n")
+            self.assertEqual(self.read("stdlib/core/string.nu"), "new stdlib\n")
+            self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho new-nurlc\n")
+            self.assertUserState()
+            self.assertNoStagingLeft()
 
     def test_a_first_install_stuck_on_the_way_can_be_run_again(self):
         self.publish(self.good_release())
@@ -491,8 +527,7 @@ class InstallerUnpack(unittest.TestCase):
         self.assertGreater(k, 4)
 
     def test_a_first_install_stopped_while_unpacking_is_no_obstacle(self):
-        half = os.path.join(self.prefix, ".stage.99999999", "nurl", "zig")
-        os.makedirs(half)
+        self.stopped_run("nurl/zig/half.zig")
         self.publish(self.good_release())
         r = self.install()
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])

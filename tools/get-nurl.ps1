@@ -55,15 +55,18 @@ function Use-OwnModulePath {
 Use-OwnModulePath
 
 # Everything this installer replaces is RENAMED: the old path aside, to the
-# same place under .stage-<id>\old, then the new one into its place. Nothing
+# same place under .nurl-install\run-<id>\old, then the new one into its place. Nothing
 # is deleted before the whole of the new toolchain stands. A delete takes
 # seconds for zig's 20 000 files, and a terminal closed in them left a prefix
 # with no compiler in it; and Windows refuses to delete what is running
 # (bin\nurl.exe during `nurl upgrade`), where it allows the rename.
 #
-# .stage-<id> is this installer's own directory: the new toolchain is unpacked
-# to its nurl\, and it is there from before the first rename until after the
-# last.
+# .nurl-install is this installer's own directory in the prefix, there while a
+# run is at work and after one that was stopped. A run makes it first and
+# deletes it last, so it says that the prefix is ours, where a name could only
+# be guessed at; and a run has its file `owner` open, which nobody else can
+# then open: one run at a time, and Windows closes it for one that is killed.
+# The new toolchain is unpacked to the run's nurl\.
 function New-Swap($prefix, $stage) {
     return @{ Prefix = $prefix; Aside = (Join-Path $stage "old"); Steps = (New-Object System.Collections.ArrayList) }
 }
@@ -113,15 +116,39 @@ function Undo-Swap($swap) {
     return $kept
 }
 
-# The staging directories in the prefix, of this run and of any that was
-# stopped: a directory of that name with nothing in it but what this installer
-# puts there. (A name alone is no proof that it is ours to delete.)
-function Get-StagePath($prefix) {
-    Get-ChildItem -Force -LiteralPath $prefix -ErrorAction SilentlyContinue | Where-Object {
-        $_.PSIsContainer -and $_.Name -match '^\.stage-[0-9a-f]{8}$' -and
-        -not (Get-ChildItem -Force -LiteralPath $_.FullName -ErrorAction SilentlyContinue |
-            Where-Object { -not $_.PSIsContainer -or @("nurl", "old") -notcontains $_.Name })
+# Is there a .nurl-install a run has made?
+function Test-Stopped($prefix) {
+    $work = Get-Item -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue
+    if (-not $work -or -not $work.PSIsContainer -or $work.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $work.FullName "owner") -PathType Leaf) -or
+        -not (Get-ChildItem -Force -LiteralPath $work.FullName)
+}
+# This run's turn: returns the open `owner`.
+function Enter-Prefix($prefix) {
+    $work = Join-Path $prefix ".nurl-install"
+    for ($i = 1; ; $i++) {
+        New-Item -ItemType Directory -Force -Path $work | Out-Null
+        try { return [System.IO.File]::Open((Join-Path $work "owner"), "OpenOrCreate", "ReadWrite", "None") }
+        catch {
+            # (a run that ends deletes the directory between the two)
+            if ($i -lt 3 -and -not (Test-Path -LiteralPath (Join-Path $work "owner"))) { continue }
+            throw "another installer is at work in ${prefix}: wait for it, or close it, and run this again ($($_.Exception.InnerException.Message))"
+        }
     }
+}
+# The turn given up. .nurl-install goes too, but for $keep, and where a run's
+# directory is still needed or in use: the next run takes that.
+function Exit-Prefix($prefix, $lock, $keep) {
+    $lock.Close()
+    if ($keep -or @(Get-StagePath $prefix).Count) { return }
+    $work = Join-Path $prefix ".nurl-install"
+    # (Not recursive: nothing but what a run makes is deleted.)
+    try { [System.IO.File]::Delete((Join-Path $work "owner")); [System.IO.Directory]::Delete($work) } catch { }
+}
+# The staging directories, of this run and of any that was stopped.
+function Get-StagePath($prefix) {
+    Get-ChildItem -Force -LiteralPath (Join-Path $prefix ".nurl-install") -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSIsContainer -and $_.Name -match '^run-[0-9a-f]{8}$' }
 }
 # Those, and what the installers up to v0.106.0 left beside the toolchain's own
 # paths, <name>.old-<id>, when it was running.
@@ -202,6 +229,7 @@ $Prefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 $tmp = Join-Path $env:TEMP ("nurl-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
+$lock = $null
 $stage = $null
 $swap = $null
 $madeBin = $false
@@ -268,9 +296,9 @@ try {
     Write-Host "installing to $Prefix..."
     if (Test-Path -LiteralPath $Prefix) {
         $isNurl  = (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurlc.exe"))
-        # (A run that was stopped leaves its staging directory, and bin\nurl.bat
-        # may be in there: ours, and this run ends it.)
-        $isNurl  = $isNurl -or [bool]@(Get-StagePath $Prefix)
+        # (A run that was stopped leaves .nurl-install, and bin\nurl.bat may be
+        # in there: ours, and this run ends the job.)
+        $isNurl  = $isNurl -or (Test-Stopped $Prefix)
         $isEmpty = -not (Get-ChildItem -Force -LiteralPath $Prefix -ErrorAction SilentlyContinue)
         if (-not ($isNurl -or $isEmpty)) {
             throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path."
@@ -283,7 +311,8 @@ try {
     # leaves the toolchain that is there as it was, and the swap is a handful
     # of renames on one volume. ZipFile, not Expand-Archive, which takes
     # minutes for the bundled zig's 20 000 files in Windows PowerShell 5.1.
-    $stage = Join-Path $Prefix (".stage-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $lock = Enter-Prefix $Prefix
+    $stage = Join-Path $Prefix (".nurl-install\run-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     try { [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage) }
     catch { throw "unpacking $archive failed - the existing install in $Prefix was not touched: $($_.Exception.Message)" }
@@ -346,7 +375,10 @@ try {
         throw "install looks incomplete: $binDir\nurl.bat missing."
     }
     $swap = $null
+    $stage = $null
     Remove-StalePath $Prefix
+    Exit-Prefix $Prefix $lock $false
+    $lock = $null
 
     # This session: `iex` evaluates in the caller's session, so we can put
     # NURL on PATH right now - no separate command to copy-paste.
@@ -390,19 +422,24 @@ try {
 }
 finally {
     # (also after Ctrl+C, which ends a script here)
+    $keep = $false
     if ($swap) {
         $kept = @(Undo-Swap $swap)
         if ($kept) {
             # (An old file aside is the only copy there is: it stays, and so
-            # does the staging directory that says the prefix is ours.)
+            # does .nurl-install, that says the prefix is ours.)
             Write-Host "The swap could not be taken back whole. These are kept where they are:"
             foreach ($k in $kept) { Write-Host "    $k" }
             Write-Host "Close what has files in $Prefix open and run the installer again."
             $stage = $null
+            $keep = $true
         } elseif ($madeBin -and -not (Get-ChildItem -Force -LiteralPath $binDir -ErrorAction SilentlyContinue)) {
             Remove-Item -Force -LiteralPath $binDir -ErrorAction SilentlyContinue
+            # (A bin\ that stays, empty, says of nobody whose it is.)
+            $keep = Test-Path -LiteralPath $binDir
         }
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     if ($stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
+    if ($lock) { Exit-Prefix $Prefix $lock $keep }
 }

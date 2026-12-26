@@ -206,27 +206,18 @@ esac
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
 #
-# Is $1 the staging directory of a run of this script: .stage.<pid>, or
-# .stage.<pid>.<n>, with nothing in it but the directories nurl/ and old/?
-# (The name alone is no proof that it is ours to delete.)
+# $work is this script's own directory in the prefix, there while a run is at
+# work and after one that was stopped. A run makes it first and deletes it
+# last, so it says two things that no name or guess has to: the prefix is
+# ours, and (owner, the process in it) somebody is at it. In it a run has
+# run.<id>/ with the new toolchain (nurl/) and what it replaced (old/).
+work="${PREFIX:?}/.nurl-install"
 there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
-is_stage() {
-    case "${1##*/.stage.}" in "" | *[!0-9.]* | .* | *. | *.*.*) return 1 ;; esac
-    [ -d "$1" ] && [ ! -L "$1" ] || return 1
-    for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-        there "$e" || continue
-        [ -d "$e" ] && [ ! -L "$e" ] || return 1
-        case "${e##*/}" in nurl | old) ;; *) return 1 ;; esac
-    done
-}
 was_stopped() {
-    for s in "$PREFIX"/.stage.[0-9]*; do
-        if is_stage "$s"; then return 0; fi
-    done
-    return 1
+    [ -d "$work" ] && [ ! -L "$work" ] && { [ -f "$work/owner" ] || [ -z "$(ls -A "$work" 2>/dev/null)" ]; }
 }
 if [ -e "$PREFIX" ]; then
-    # (A run that was stopped left its staging directory: this one ends it.)
+    # (A run that was stopped left $work: this one ends the job.)
     if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ] \
         || was_stopped; then
         :
@@ -245,16 +236,12 @@ mkdir -p "$PREFIX"
 # means every failure up to the last moment leaves the existing install intact,
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
-# (A run that was stopped may have had this process number: a container's
-# numbers start over. Its directory stays until this run has ended the job.)
-stage="${PREFIX:?}/.stage.$$"
-n=0
-while there "$stage"; do n=$((n + 1)); stage="${PREFIX:?}/.stage.$$.$n"; done
-new="${stage:?}/nurl"
-old="${stage:?}/old"
+run="${work:?}/run.$$.${tmp##*/}"
+new="$run/nurl"
+old="$run/old"
+held=""
 swapped=""
 made_bin=""
-mkdir -p "$new" "$old/bin" || err "cannot create staging directory $stage"
 # It is inside the prefix, so it must be cleaned up on every exit path, not
 # just this one — extend the trap that already owns $tmp. A swap that failed on
 # the way is taken back first: what went in goes back to the staging directory,
@@ -296,19 +283,67 @@ cleanup() {
     trap '' HUP INT TERM
     # (The prefix first: nothing that fails here may end the shell before it.)
     if [ -n "$swapped" ] && ! undo_swap; then
-        # (The only copy there is: it stays, and so does the staging directory
-        # that says the prefix is ours.)
+        # (The only copy there is: it stays, and so does $work, that says the
+        # prefix is ours.)
         info "files of the old toolchain could not be put back, and are kept in $old — run the installer again." || true
         rm -rf "$tmp" || true
         return
     fi
-    rm -rf "$tmp" "${stage:?}" || true
+    rm -rf "$tmp" || true
+    [ -n "$held" ] || return 0
+    rm -rf "${run:?}" || true
     [ -z "$made_bin" ] || rmdir "${PREFIX:?}/bin" 2>/dev/null || true
+    # (What a run before this one kept is still needed, and so is $work.)
+    for r in "$work"/run.*; do if there "$r"; then return 0; fi; done
+    leave_prefix
+}
+# One run at a time: two that swap the same paths would each put aside, and
+# back, what the other brought. mkdir is one step, for one of them. A run that
+# was stopped left its $work, and its process is gone: after.<its id> is made
+# by one of those that find it so.
+take_prefix() {
+    waited=0
+    until mkdir "$work" 2>/dev/null; do
+        if ! [ -d "$work" ] || [ -L "$work" ]; then
+            [ "$waited" -lt 3 ] || err "cannot make the directory $work — nothing in $PREFIX was replaced."
+            waited=$((waited + 1)); sleep 1; continue
+        fi
+        was="$(cat "$work/owner" 2>/dev/null)" || was=""
+        # (made this moment, its owner not yet written)
+        if [ -z "$was" ] && [ "$waited" -lt 3 ]; then waited=$((waited + 1)); sleep 1; continue; fi
+        pid="${was%%.*}"
+        case "$pid" in
+            "" | *[!0-9]*) pid="" ;;
+            # (this very number: a container's start over)
+            $$) ;;
+            *)
+                if kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]; then
+                    err "another installer (process $pid) is at work in $PREFIX. If that is no installer, delete $work/owner and run this again."
+                fi
+                ;;
+        esac
+        after="$work/after.${pid:+${was##*/}}"
+        # (and is it still that run's? Another may have ended the job since.)
+        if ! mkdir "$after" 2>/dev/null \
+            || { [ "$(cat "$work/owner" 2>/dev/null)" != "$was" ] && rmdir "$after"; }; then
+            err "another installer has just begun in $PREFIX. If there is none, delete the empty directories $work/after.* and run this again."
+        fi
+        break
+    done
+    held=1
+    printf '%s' "${run##*/run.}" > "$work/owner"
+}
+# (Nothing but what a run makes is deleted, and $work itself last.)
+leave_prefix() {
+    held=""
+    rm -rf "$work"/run.* "$work"/after.* && rm -f "$work/owner" && rmdir "$work" 2>/dev/null
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+take_prefix
+mkdir -p "$new" "$old/bin" || err "cannot create the staging directory $run"
 tar xzf "$tmp/$archive" -C "$new" --strip-components=1 \
     || err "unpacking $archive failed — the existing install in $PREFIX was not touched."
 
@@ -366,7 +401,7 @@ smoke "$new/build/nurl-cert"
 # cannot linger; bin/ is merged file by file, because it also holds programs
 # the user installed with `nurlpkg install`.
 #
-# It is renames alone: what was there goes aside, to .stage.<pid>/old, and is
+# It is renames alone: what was there goes aside, to $old, and is
 # deleted after the last of them (zig/ alone is 20 000 files, seconds a closed
 # terminal could fall in). A file is replaced in one step, with no moment when
 # it is missing.
@@ -422,20 +457,9 @@ done
 [ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
 swapped=""
 made_bin=""
-# The toolchain is in place. What cannot be deleted from here on is litter, and
-# no reason to call the install failed.
-drop_stage() {
-    rm -rf "${1:?}" || info "note: $1 could not be deleted; nothing uses it, delete it when you can."
-}
-drop_stage "$stage"
-# What a run that was stopped left (one that still runs has its own).
-for s in "$PREFIX"/.stage.[0-9]*; do
-    is_stage "$s" || continue
-    pid="${s##*/.stage.}"
-    pid="${pid%%.*}"
-    if [ "$pid" != $$ ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    drop_stage "$s"
-done
+# The toolchain is in place. What cannot be deleted from here on, of this run
+# or of one that was stopped, is litter: no reason to call the install failed.
+leave_prefix || info "note: $work could not be deleted; nothing uses it, delete it when you can."
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.

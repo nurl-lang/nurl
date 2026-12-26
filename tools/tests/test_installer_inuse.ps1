@@ -5,7 +5,7 @@
 #
 #  `nurl upgrade` runs tools/get-nurl.ps1 from bin\nurl.exe, so the
 #  installer always meets at least one file Windows will not delete.
-#  Switch-ToolchainPath renames what it replaces aside (.stage-<id>\old),
+#  Switch-ToolchainPath renames what it replaces aside (.nurl-install\run-<id>\old),
 #  Remove-StalePath deletes what it can of that after the swap, and
 #  Undo-Swap takes a swap back that failed on the way.
 #
@@ -80,16 +80,16 @@ try {
     if (-not $locked) { throw "test setup: a running exe was deletable, nothing is exercised" }
 
     # A running file on its own (the bin\*.exe entries).
-    $stage = Join-Path $prefix ".stage-0123abcd"
+    $stage = Join-Path $prefix ".nurl-install\run-0123abcd"
     $swap = New-Swap $prefix $stage
     Switch-ToolchainPath $swap "bin\nurl.exe" $null
     Check (-not (Test-Path -LiteralPath $nurlExe)) "a running bin\nurl.exe is moved out of the way"
-    Check (Test-Path -LiteralPath (Join-Path $stage "old\bin\nurl.exe")) "it is kept as .stage-<id>\old\bin\nurl.exe"
+    Check (Test-Path -LiteralPath (Join-Path $stage "old\bin\nurl.exe")) "it is kept as .nurl-install\run-<id>\old\bin\nurl.exe"
 
     # A directory holding a running file (zig\, stdlib\, ...).
     Switch-ToolchainPath $swap "zig" $null
     Check (-not (Test-Path -LiteralPath (Join-Path $prefix "zig"))) "a directory with a running exe in it is moved out of the way"
-    Check (Test-Path -LiteralPath (Join-Path $stage "old\zig\zig.exe")) "it is kept as .stage-<id>\old\zig"
+    Check (Test-Path -LiteralPath (Join-Path $stage "old\zig\zig.exe")) "it is kept as .nurl-install\run-<id>\old\zig"
 
     # A new file in the place of an idle one.
     $bat = Join-Path $prefix "bin\nurlc.bat"
