@@ -2304,10 +2304,23 @@ fn_edit() {
     echo "ok: $n caught"
   else echo "FAIL: $n not caught"; fail=1; fi
 }
+# …of which the validator says that it cannot follow it
+fn_edit_un() {
+  local n="$1" src="$2" fn="$3" prog="$4"; shift 4
+  awk -v F="@__nurl_fn.$fn\\\\(" '$0 ~ "^define .*" F {m=1} '"$prog"' {print} m && /^}/{m=0}' "$src" > "$TMP/$n.ll"
+  cmp -s "$src" "$TMP/$n.ll" && { echo "FAIL: $n's edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/$n.ll" "$@" -v | grep -q "^validated 0, unsupported 1, mismatch 0"; then
+    echo "ok: $n refused"
+  else echo "FAIL: $n not refused"; fail=1; fi
+}
 fn_edit a_parameter_handed_on_and_left_in_its_place "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{next}' "${PNJ[@]}"
 fn_edit a_parameter_handed_on_and_emptied_on_no_run "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{sub(/\(i1 [^,]*,/, "(i1 false,")}' "${PNJ[@]}"
 fn_edit a_parameter_taken_out_and_handed_on_twice "$TMP/pn.ll" hands_on 'm && /call i64 @__nurl_fn.eats\(/{l=$0; sub(/%r[0-9]+ =/, "%zz =", l); print l}' "${PNJ[@]}"
 fn_edit a_parameter_taken_out_and_handed_on_nowhere "$TMP/pn.ll" hands_on 'm && /call i64 @__nurl_fn.eats\(/{next}' "${PNJ[@]}"
+fn_edit a_parameter_taken_out_and_read_out_of_the_slot_twice "$TMP/pn.ll" hands_on 'm && /= load { i1, %H }, { i1, %H }\* %r/ && !d {d=1; l=$0; sub(/%r[0-9]+ =/, "%q4 =", l); print; print l; next} m && /call i64 @__nurl_fn.eats\(/{l=$0; print; sub(/%r[0-9]+ =/, "%q8 =", l); sub(/%r[0-9]+\)/, "%q4)", l); print l; next}' "${PNJ[@]}"
+fn_edit a_parameter_handed_on_and_owned_by_its_slot "$TMP/pn.ll" hands_on 'm && /store i1 0, i1\*/{f=$NF} m && /call i64 @__nurl_fn.eats\(/{print; print "  store i1 true, i1* " f; next}' "${PNJ[@]}"
+fn_edit_un a_parameter_owned_by_a_slot_and_left_in_its_place "$TMP/pn.ll" hands_on 'm && /store i1 0, i1\*/{f=$NF} m && /@__nurl_zero_if\./{print "  store i1 true, i1* " f; next} m && /call i64 @__nurl_fn.eats\(/{next}' "${PNJ[@]}"
+fn_edit a_parameters_place_filled_again_by_a_second_name "$TMP/pn.ll" hands_on 'm && /alloca i1$/{print; print "  %al = getelementptr i8, ptr %.a, i64 0"; next} m && /= load { i1, %H }, { i1, %H }\* %r/ && !d {d=1; print "  %nw = call { i1, %H } @__nurl_fn.make(i64 5)"; print "  store { i1, %H } %nw, ptr %al"}' "${PNJ[@]}"
 # a helper of that name that does something else empties nothing
 sed 's/^  store %__opt.H zeroinitializer, ptr %p$/  %q = load i1, ptr %p/' "$TMP/pn.ll" > "$TMP/pn_other.ll"
 cmp -s "$TMP/pn.ll" "$TMP/pn_other.ll" && { echo "FAIL: pn_other's edit did not apply"; fail=1; }

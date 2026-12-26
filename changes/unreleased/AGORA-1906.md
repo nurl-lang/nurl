@@ -26,6 +26,14 @@
   - The payload of an enum that a match keeps in a temporary, given to a
     `sink` or a literal by a second name, or a part of it by any. Have the
     `??` answer the payload, and hand that on (AGORA-1904).
+  - The value of an `inout` struct with a `% Drop`, by the name of a join that
+    selected it, stored (`( vec_push [H] v x )`) or put into another parameter's
+    place (`= q x`). An option or a `Vec` can be left empty and moves
+    (AGORA-1906).
+- **A value given back to the `inout` place it was read out of,
+  `: ?H x ? c p ( mk )  = p x`, was released and then used** (AGORA-1906).
+- **A call that hands back one of its temporary arguments released it twice
+  where the destructor of another one panicked** (AGORA-1905).
 - **`^ ?? q { T a → a F → ( mk ) }` of an option that borrows a parameter on
   some runs released the caller's value.** The result answers per call now
   (AGORA-1845).

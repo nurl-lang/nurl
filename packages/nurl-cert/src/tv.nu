@@ -2488,6 +2488,103 @@ $ `tv_core.nu`
     ^ out
 }
 
+// Is the pointer `place` of `f` named only as itself: what a load reads, what a
+// store writes through, an argument of a call? (`getelementptr i8, ptr %p, i64 0`
+// is a second name of it, and a write through that one is not seen as one of it.)
+@ __tv_place_plain LlFn f s place → b {
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i b 0
+    ~ < b nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : i nl ( vec_len [String] . blk lines )
+        : ~ i k 0
+        ~ < k nl {
+            : s ln ( string_data ( vec_at [String] . blk lines k ) )
+            ? ( __tv_cn_has ln place ) {
+                : i kd ( __tv_line_kind ln )
+                ? == kd 2 {
+                    : LlStore st ( ll_parse_store ln )
+                    ? || != . st status 1 ( nc_is . st val place ) { ^ F } {}
+                } { ? && != kd 1 != kd 3 { ^ F } {} }
+            } {}
+            = k + k 1
+        }
+        = b + b 1
+    }
+    ^ T
+}
+
+// Does the block set up the flag of a slot that holds what was loaded from
+// `place`, anywhere in it? `flags`: each slot's flag, by the slot's number.
+@ __tv_place_flagged ( Vec String ) lines s place ( Vec String ) slots ( Vec String ) flags → b {
+    : ~ ( HashMap String i ) val ( map_new [String i] )
+    : ~ ( HashMap String i ) hold ( map_new [String i] )
+    : i nl ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k nl {
+        : s ln ( string_data ( vec_at [String] lines k ) )
+        : i kd ( __tv_line_kind ln )
+        ? == kd 1 {
+            : LlLoad pl ( ll_parse_load ln )
+            ? && == . pl status 1 || ( nc_is . pl ptr place ) ( ll_map_has hold ( string_data . pl ptr ) ) { ( ll_map_set val ( string_data . pl reg ) 1 ) } {}
+        } {
+            ? == kd 2 {
+                : LlFlagStore fs ( ll_store_flag ln )
+                ? && == . fs kind 1 . fs val_bool {
+                    : ~ i q 0
+                    ~ < q ( vec_len [String] flags ) {
+                        ? && ( nc_is . fs ptr ( string_data ( vec_at [String] flags q ) ) ) ( ll_map_has hold ( string_data ( vec_at [String] slots q ) ) ) { ^ T } {}
+                        = q + q 1
+                    }
+                } {
+                    : LlStore st ( ll_parse_store ln )
+                    ? == . st status 1 {
+                        ? ( ll_map_has val ( string_data . st val ) ) { ( ll_map_set hold ( string_data . st ptr ) 1 ) } { ( ll_map_del hold ( string_data . st ptr ) ) }
+                    } {}
+                }
+            } {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+// The caller's place, one of `params`, that slot `slot` holds a value loaded from
+// before line `k` of the block, and that nothing in the block empties or writes
+// (`` for none): a flag set up says the slot owns what the caller still does.
+@ __tv_left_in_place ( Vec String ) lines i k s slot ( HashMap String i ) params → String {
+    : ~ String reg ( string_new )
+    : ~ i j - k 1
+    ~ & >= j 0 == ( string_len reg ) 0 {
+        : s ln ( string_data ( vec_at [String] lines j ) )
+        ? == ( __tv_line_kind ln ) 2 {
+            : LlStore st ( ll_parse_store ln )
+            ? && == . st status 1 ( nc_is . st ptr slot ) { = reg ( string_clone . st val ) } {}
+        } {}
+        = j - j 1
+    }
+    ? == ( string_len reg ) 0 { ^ ( string_new ) } {}
+    ~ >= j 0 {
+        : s ln ( string_data ( vec_at [String] lines j ) )
+        ? == ( __tv_line_kind ln ) 1 {
+            : LlLoad pl ( ll_parse_load ln )
+            ? && == . pl status 1 ( string_eq . pl reg reg ) {
+                ? ! ( ll_map_has params ( string_data . pl ptr ) ) { ^ ( string_new ) } {}
+                : s pn ( string_data . pl ptr )
+                : ~ i q + j 1
+                ~ < q ( vec_len [String] lines ) {
+                    : s l2 ( string_data ( vec_at [String] lines q ) )
+                    ? && ( __tv_cn_has l2 pn ) != ( __tv_line_kind l2 ) 1 { ^ ( string_new ) } {}
+                    = q + q 1
+                }
+                ^ ( string_from pn )
+            } {}
+        } {}
+        = j - j 1
+    }
+    ^ ( string_new )
+}
+
 // Is the `__nurl_zero_if.<n>` that line `ls` calls nurlc's own: a zero value
 // stored through `p` where `c` is true, and nothing else?
 @ __tv_zeroif_canonical LlMod m s ls → b {
@@ -6556,13 +6653,17 @@ $ `tv_core.nu`
             // of a pointer parameter: the caller's place holds nothing from here,
             // and what was loaded from it is this function's, to hand on or
             // release. A register that holds that value, through a local's slot
-            // the walk follows (a second name: `: ?H z a ( eat z )`), owns it.
+            // the walk follows (a second name: `: ?H z a ( eat z )`), owns it: the
+            // one that does. Two of them, or one and a slot whose flag is up, are
+            // two owners of one value.
             ? & ! handled == lk 3 {
                 : LlPair zif ( ll_zeroif ls )
                 ? && && == . zif status 1 ( ll_map_has . pinfo params ( string_data . zif b ) ) == ( __tv_bool_of meta ( string_data . zif a ) ) 1 {
                     : ( Vec String ) zrs ( __tv_out_of_place . blk lines k ( string_data . zif b ) )
+                    : s zpl ( string_data . zif b )
+                    : b one && && == ( vec_len [String] zrs ) 1 ( __tv_place_plain f zpl ) ! ( __tv_place_flagged . blk lines zpl slot_names flag_names )
                     : ~ i zk 0
-                    ~ < zk ( vec_len [String] zrs ) {
+                    ~ && one < zk ( vec_len [String] zrs ) {
                         : i zv ( ll_map_get . meta reg_slot ( string_data ( vec_at [String] zrs zk ) ) )
                         ? && && >= zv n_fixed == ( vec_at [i] . abs sk zv ) SS_EMPTY && ! ( tv_chg abs zv ) ( __tv_zeroif_canonical m ls ) {
                             : TvOp zop @ TvOp { OP_NEW zv 0 }
@@ -6855,6 +6956,9 @@ $ `tv_core.nu`
                                             }
                                         } {
                                             // Fresh value stored into slot `si` now owned
+                                            // (…not one the caller's place still holds)
+                                            : String lip ( __tv_left_in_place . blk lines k ( string_data ( vec_at [String] slot_names si ) ) . pinfo params )
+                                            ? != ( string_len lip ) 0 { ^ ( __tv_res_unsup fname `a value read out of a caller's place, owned by a slot and left in the place` ) } {}
                                             : TvOp nop @ TvOp { OP_NEW si 0 }
                                             ( vec_push [TvOp] ops nop )
                                             ? ! ( tv_step_abs abs nop ) {
@@ -6915,6 +7019,11 @@ $ `tv_core.nu`
                                             }
                                         } {
                                             // No preceding store (e.g. `rcbox_release` sets flag 0 then 1; `released_twice` sets flag 1 after drop)
+                                            // (…a value the caller's place still holds)
+                                            : String lip ( __tv_left_in_place . blk lines k ( string_data ( vec_at [String] slot_names si ) ) . pinfo params )
+                                            ? && != ( string_len lip ) 0 ! ( __tv_flag_true_then_off blk k ( string_data ( vec_at [String] slot_names si ) ) ( string_data ( vec_at [String] flag_names si ) ) ) {
+                                                ^ ( __tv_res_unsup fname `a value read out of a caller's place, owned by a slot and left in the place` )
+                                            } {}
                                             : i cur_sk ( vec_at [i] . abs sk si )
                                             // (a slot holding a view, `.lent`, a borrowed
                                             // parameter's block or what a closure's

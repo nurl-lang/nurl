@@ -3993,6 +3993,9 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // holds such handles may be a change behind (eng_derive_eff). One that has none in hand, `vec_push [Value]`, moves them at most. Of an instance, not those
 // its type arguments name: they are as opaque to it. (AGORA-1862)
 : ~ i g_fn_opens 0
+// (A handle just made, `( rc_new [K] x )`, or a `:` name of one, shares nothing that was
+// there: it is none in hand. T from where such a value is read to the next operand.)
+: ~ b g_opens_new F
 : ~ i g_fn_opens_n 0
 // `g_fn_replaces[fname]`: the `inout` parameters an owned field of which
 // (or the whole value) the function may replace — releasing what was
@@ -40670,6 +40673,7 @@ unsafe @ core_flush i syms → v {
     : b __opens | | ( is_binop_tt tt ) | | == tt TT_QUEST == tt TT_HASH | == tt TT_DOT == tt TT_BANG
     | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
     ? __opens { = g_open_op_tt tt = g_open_op_pos ( nurl_lex_cur_start lex ) = g_open_op_line ( nurl_lex_line lex ) } {}
+    = g_opens_new F
     : s v ( __gen_expr_level lex syms cg )
     = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
@@ -43126,6 +43130,7 @@ unsafe @ gen_ident i lex i syms i cg → s {
             ^ ( nurl_str_cat `void` `` ) }
         {}
         : s lt ( nurl_sym_get syms name )
+        ? && != 0 g_rcfresh_on && == 0 g_bck_closure_depth && != 0 ( nurl_sym_len2 syms name `__rcfresh` ) == 0 ( nurl_sym_len2 syms name `__mutable` ) { = g_opens_new T } {}
         ( nurl_set_last_type ? == 0 ( nurl_str_len lt ) `i64` lt )
         : s ptr ( nurl_sym_get2 syms name `__ptr` )
         : s glb ( nurl_sym_get2 syms name `__global` )
@@ -49187,6 +49192,7 @@ unsafe @ nurl_set_last_type s t → v {
 // handle (an Rc, a Shared) is one it may change what is shared through
 // (g_fn_opens; the body's own are under `#body`).
 @ __opens_note s t → v {
+    ? g_opens_new { ^ } {}
     : i c ( nurl_str_get t 1 )
     ? & != c 82 != c 83 { ^ } {}
     ? & == 0 ( nurl_str_starts t `%Rc__` ) == 0 ( nurl_str_starts t `%Shared__` ) { ^ } {}
@@ -49196,6 +49202,14 @@ unsafe @ nurl_set_last_type s t → v {
     : s was ( nurl_sym_get g_fn_opens `#body` )
     ? ( str_contains_word was nm ) { ^ } {}
     ( nurl_sym_set g_fn_opens `#body` ? == 0 ( nurl_str_len was ) ( nurl_str_cat nm `` ) ( nurl_str_cat3 was ` ` nm ) )
+}
+
+// The call of `cn` gives its result now: is that a handle it made?
+@ __opens_call s cn → v {
+    = g_opens_new F
+    ? | | != 114 ( nurl_str_get cn 0 ) != 99 ( nurl_str_get cn 1 ) != 95 ( nurl_str_get cn 2 ) { ^ } {}
+    : s cb ( bck_generic_base cn )
+    = g_opens_new && == 0 g_bck_closure_depth || ( seq cb `rc_new` ) ( seq cb `rc_zero` )
 }
 
 // ── symbol table ──────────────────────────────────────────────────
@@ -60215,6 +60229,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_str_cat3 res ` ` ( nurl_str_cat3 impl_ret ` ` ( nurl_sym_get syms `__last_call_ret_struct_fields__` ) ) )
             ``
             ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free res impl_ret F )
+            ( __opens_call fname )
             ( nurl_set_last_type impl_ret )
             ^ res
         }
@@ -60291,6 +60306,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_print ` = call ` ) ( nurl_print ( nurl_llty fn_ret_type ) )
             ( nurl_print ` ` ) ( nurl_print loaded_closure )
             ( nurl_print `(` ) ( nurl_print argstr ) ( nurl_print `)` ) ( emit_dbg_eol )
+            ( __opens_call fname )
             ( nurl_set_last_type fn_ret_type )
             = final_result res
         }
@@ -60326,6 +60342,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ( nurl_print ` = call ` ) ( nurl_print ( nurl_llty fn_return_type ) )
                 ( nurl_print ` ` ) ( nurl_print var_llvm_val )
                 ( nurl_print `(` ) ( nurl_print argstr ) ( nurl_print `)` ) ( emit_dbg_eol )
+                ( __opens_call fname )
                 ( nurl_set_last_type fn_return_type )
                 = final_result res
             }
@@ -60421,6 +60438,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ( nurl_str_cat3 res ` ` ( nurl_str_cat3 rlt ` ` ( nurl_sym_get syms `__last_call_ret_struct_fields__` ) ) )
                 ``
                 ( mem_call_temps_end syms cg owned_arg_temps closure_envs_free res rlt F )
+                ( __opens_call fname )
                 ( nurl_set_last_type rlt )
                 res
             }
@@ -154606,6 +154624,17 @@ unsafe @ parse_program i lex i syms i cg → v {
         = g_call_nest call0
         = g_ret_lq retq0
         = g_defer_body_depth defer0
+        // (…and what an arm, a join and a `^` told the parts of theirs)
+        = g_ret_dist_at -1
+        = g_ret_dist_lex 0
+        = g_ret_dist_n 0
+        = g_ret_dist_lit F
+        = g_arm_place 0
+        = g_join_place 0
+        = g_ret_places F
+        = g_jsel_final F
+        = g_jpb_on 0
+        = g_arm_cur 0
         = g_open_op_tt 0
         = g_open_op_pos -1
         = g_open_op_line 0
