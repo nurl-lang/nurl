@@ -345,6 +345,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_argtmp_inert 0  // the argument mem_arg_temps just read is an inert literal (AGORA-995)
 : ~ i g_lend_glob 0  // mem_local_lend_of counts a global set at start too: asked for a return (mem_ret_local_lend)
 : ~ i g_llh_set 0  // `__last_local_hand__` holds a record (mem_local_lend_of)
+: ~ i g_lefto_n 0  // how many bindings that a call lent another's value were left it by an `=` of that one's (`lefto##<f>`, __lefto_note)
 : ~ i g_coa_set 0  // `__last_call_owns_all__` holds a callee (mem_own_lendback)
 : ~ i g_scalarp_n 0  // how many functions have a `scalarp##` (mem_fn_lent_params asks none before the first)
 : ~ i g_lit_inert 0  // the literal just built holds nothing a drop releases: every field a value of a type with no drop (AGORA-995)
@@ -71445,8 +71446,34 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s f2 ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print f2 ) ( nurl_print ` = or i1 ` ) ( nurl_print f ) ( nurl_print `, ` ) ( nurl_print kept ) ( nurl_print `\n` )
     ( mem_udrop_flag_set syms cg ptr f2 )
+    ( mem_slot_owned syms cg ptr kept )
+}
+
+// The binding with slot `ptr`, lent another's value by a call, was left that value
+// by an `=` of its lender's: noted for the function, since an arm's `=` is read
+// after the arm.
+@ __lefto_note i syms s ptr → v {
+    : s k ( nurl_str_cat `lefto##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    ? ! ( nurl_sym_has_word g_pending_impl k ptr ) { ( nurl_sym_append_word g_pending_impl k ptr ) = g_lefto_n + g_lefto_n 1 } {}
+}
+
+@ __left_to i syms s ptr → b {
+    ? == 0 g_lefto_n { ^ F } {}
+    ^ ( nurl_sym_has_word g_pending_impl ( nurl_str_cat `lefto##` ( nurl_sym_get syms `__fn_self_name__` ) ) ptr )
+}
+
+// Where `kept` (an i1) holds, the binding with slot `ptr` has come to own its
+// value: what a copy reads (`__sborrow`) says so there. One that only ever
+// borrowed owns it where its flag says from here on (`dyn`), and what it borrowed
+// stays its lender's whoever is given the name (__cursor_givers).
+@ mem_slot_owned i syms i cg s ptr s kept → v {
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
+    ? && ( seq sb `1` ) ( __clone_supported ( nurl_sym_get2 syms ptr `__udty` ) syms ) {
+        ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `dyn` )
+        ( __lefto_note syms ptr )
+    } {}
     ? == ( nurl_str_get sb 0 ) 64 {
+        ( __lefto_note syms ptr )
         : s sl ( nurl_str_slice sb 1 - ( nurl_str_len sb ) 1 )
         : s b0 ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print b0 ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print sl ) ( nurl_print `\n` )
@@ -71512,6 +71539,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             : s nbf ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print nbf ) ( nurl_print ` = or i1 ` ) ( nurl_print bf ) ( nurl_print `, ` ) ( nurl_print c ) ( nurl_print `\n` )
             ( mem_udrop_flag_set syms cg b nbf )
+            // (Left "lent", a literal given the borrower's name copied the value,
+            // and the value itself was released by nobody: AGORA-1892.)
+            ( mem_slot_owned syms cg b c )
             : s nc ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print nc ) ( nurl_print ` = xor i1 ` ) ( nurl_print c ) ( nurl_print `, 1\n` )
             : s nxf ( nurl_cg_reg cg )
@@ -72706,6 +72736,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // owns the result (mem_fn_lend_kind, mem_own_lendback).
             : ~ s __tlp ``
             : ~ s __tlb_one ``
+            : ~ s __tlp_kept ``
             : ~ b __thb F
             ? & ( __is_hown_ty __crt ) | != 0 ( nurl_sym_len2 syms call_name `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` ) {
                 = __thb T
@@ -72721,7 +72752,12 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                     ( emit_sink_flag_load ( mem_lend_const syms `part` call_name fname arg_idx ) __tlq )
                     = __tlp ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print __tlp ) ( nurl_print ` = and i1 ` ) ( nurl_print __tc ) ( nurl_print `, ` ) ( nurl_print __tlq ) ( nurl_print `\n` )
-                    ( nurl_sym_def syms `__argtmp_part__` __tlp ) = g_argtmp_set | g_argtmp_set 2
+                    // (One that holds a view may view what it owns itself: a copy
+                    // of it views the temporary's own text, which goes. So where
+                    // the result is the temporary, it moves into it: `p|kept|
+                    // type|value`, mem_own_lendback. AGORA-1890.)
+                    ? && && ! shadowed ( seq at __crt ) ( __ty_holds_view_p at ) { = __tlp_kept ( nurl_cg_reg cg ) } {}
+                    ( nurl_sym_def syms `__argtmp_part__` ? == 0 ( nurl_str_len __tlp_kept ) __tlp ( nurl_str_cat4 __tlp `|` __tlp_kept ( nurl_str_cat4 `|` ( __park_ty at ) `|` av ) ) ) = g_argtmp_set | g_argtmp_set 2
                     = __tlany ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print __tlany ) ( nurl_print ` = or i1 ` ) ( nurl_print __tlo ) ( nurl_print `, ` ) ( nurl_print __tlq ) ( nurl_print `\n` )
                 } {
@@ -72792,7 +72828,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             } {}
             // The part the result was copied from goes now.
             ? != 0 ( nurl_str_len __tlp ) {
-                : s __tpw ( mem_temp_drop_words cg __tlp at av __top __toe )
+                ? && != 0 ( nurl_str_len __tlp_kept ) != 0 ( nurl_str_starts at `{ i1, ` ) { ( gen_drop_for_type at syms ) ( __dropifv_request at ) } {}
+                : s __tpw ? && != 0 ( nurl_str_len __tlp_kept ) != 0 ( nurl_str_starts at `{ i1, ` ) ( nurl_str_cat4 `h|` __tlp_kept ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av )
+                ( mem_temp_drop_words cg ? == 0 ( nurl_str_len __tlp_kept ) __tlp __tlp_kept at av __top __toe )
                 = owned ? == 0 ( nurl_str_len owned ) __tpw ( nurl_str_cat3 owned ` ` __tpw )
             } {}
             ? | __scalar_ret __hret
@@ -73159,6 +73197,29 @@ unsafe @ __src_has_raw_ptr s text → b {
     ^ __tw
 }
 
+// The bit of a `part` word: all of it, or what `bit|kept|type|value` opens with.
+@ __part_bit s w → s {
+    : i b ( nurl_str_find w `|` )
+    ^ ? < b 0 ( nurl_str_cat w `` ) ( nurl_str_slice w 0 b )
+}
+
+// An i1: is `res`, which the call only lent (`nown`), the temporary of the `part`
+// word `bit|kept|type|value` itself? It moves into the result then, with no copy
+// made; `kept`, where it is dropped after the call, is every other run of `bit`.
+@ __part_moves i cg s w s res s rlt s nown → s {
+    : s bit ( __part_bit w )
+    : s r1 ( nurl_str_slice w + ( nurl_str_len bit ) 1 - - ( nurl_str_len w ) ( nurl_str_len bit ) 1 )
+    : s kept ( __part_bit r1 )
+    : i vb ( nurl_str_find ( nurl_str_slice r1 + ( nurl_str_len kept ) 1 - - ( nurl_str_len r1 ) ( nurl_str_len kept ) 1 ) `|` )
+    : i vat + + ( nurl_str_len kept ) vb 2
+    : s val ( nurl_str_slice r1 vat - ( nurl_str_len r1 ) vat )
+    : s rk ( mem_ud_ident_key cg rlt res )
+    : s same ? == 0 ( nurl_str_len rk ) ( nurl_str_cat `false` `` ) ( __same_value cg rlt res rk val ( mem_ud_ident_key cg rlt val ) )
+    : s moves ( __and_i1 cg ( __and_i1 cg bit nown ) same )
+    ( nurl_print `  ` ) ( nurl_print kept ) ( nurl_print ` = xor i1 ` ) ( nurl_print bit ) ( nurl_print `, ` ) ( nurl_print moves ) ( nurl_print `\n` )
+    ^ moves
+}
+
 // The call just emitted may have handed back an argument its caller owned
 // (gen_call's per-argument bits): the whole temporary (`one`, it moved into
 // the result) or part of one (`part`, copied here — the temporary is dropped
@@ -73188,7 +73249,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     : ~ s any ``
     : ~ s rest ( nurl_str_cat3 one ` ` part )
     ~ != 0 ( nurl_str_len rest ) {
-        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s b ( __part_bit ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_len b ) {
             ? == 0 ( nurl_str_len any ) { = any ( nurl_str_cat b `` ) } {
                 : s r ( nurl_cg_reg cg )
@@ -73203,7 +73264,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         : ~ s anyp ``
         : ~ s pr ( nurl_str_cat part `` )
         ~ != 0 ( nurl_str_len pr ) {
-            : s b ( str_first_word pr ) = pr ( str_skip_word pr )
+            : s b ( __part_bit ( str_first_word pr ) ) = pr ( str_skip_word pr )
             ? == 0 ( nurl_str_len b ) {} { ? == 0 ( nurl_str_len anyp ) { = anyp ( nurl_str_cat b `` ) } {
                     : s r ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = or i1 ` ) ( nurl_print anyp ) ( nurl_print `, ` ) ( nurl_print b ) ( nurl_print `\n` )
@@ -73212,8 +73273,13 @@ unsafe @ __src_has_raw_ptr s text → b {
         }
         : s nown ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print nown ) ( nurl_print ` = xor i1 ` ) ( nurl_print own0 ) ( nurl_print `, 1\n` )
-        : s cc ( nurl_cg_reg cg )
+        : ~ s cc ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print cc ) ( nurl_print ` = and i1 ` ) ( nurl_print anyp ) ( nurl_print `, ` ) ( nurl_print nown ) ( nurl_print `\n` )
+        = pr ( nurl_str_cat part `` )
+        ~ != 0 ( nurl_str_len pr ) {
+            : s w ( str_first_word pr ) = pr ( str_skip_word pr )
+            ? >= ( nurl_str_find w `|` ) 0 { = cc ( __and_not cg cc ( __part_moves cg w res rlt nown ) ) } {}
+        }
         = out ( mem_emit_cloneif cg rlt res cc )
     } {}
     : s own ( nurl_cg_reg cg )
@@ -73753,7 +73819,11 @@ unsafe @ __src_has_raw_ptr s text → b {
         // source's value was released there, AGORA-1503, AGORA-1579. A
         // parameter's goes to the name, __pmove below.)
         // (…and a cursor over a parameter that is given that parameter again.)
-        : b __cop ( __cursor_of_param syms ptr src )
+        // (…and an owner that an `=` gives what is a parameter's, of any type with
+        // a copy, `: ~ ?String v ( mk )  = v o`: o is read on, and keeps what it
+        // has. Taken over by v, `( eat v )` gave the callee o's own value,
+        // AGORA-1896.)
+        : b __cop || ( __cursor_of_param syms ptr src ) && && != 0 ( nurl_str_len src ) != 0 ( nurl_sym_len syms `__assign_name__` ) && ( __clone_supported ty syms ) ( __src_lends_param syms src )
         ? & & & & | | __cop ( __is_handle_ty ty ) ( __nc_cursor_slot syms ptr src ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) | | __cop ! ( amv_moves rhs_val ) != 0 ( nurl_sym_len2 syms src `__capval` )
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
         { ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __plp_of syms src ) { ( __link_owner_cursor syms ptr src ) } { ( mem_udrop_link_alias syms ptr src ) }
@@ -138598,9 +138668,11 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 // the one it was bound to? One compiled so far did (`t`), or one further on in
 // a loop the binding is outside of may have, on the run before (its mark is the
 // number of loops open where it was bound). Or a join another arm of may have
-// (`__jopen`).
+// (`__jopen`). Or an `=` of its lender's gave it the old value (mem_slot_owned):
+// it owns that where its flag says, and is lent what it holds elsewhere (`dyn`).
 @ __cursor_turned i syms s ptr → b {
     ? != 0 ( nurl_sym_len2 syms ptr `__jopen` ) { ^ T } {}
+    ? && != 0 g_lefto_n && ( seq ( nurl_sym_get2 syms ptr `__sborrow` ) `dyn` ) ( __left_to syms ptr ) { ^ T } {}
     : s m ( nurl_sym_get2 syms ptr `__mutsl` )
     ? == 0 ( nurl_str_len m ) { ^ F } {}
     ^ | ( seq m `t` ) > g_loop_nest ( nurl_str_to_int m )
@@ -138623,6 +138695,9 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 // a's own value, and never o's - a's while w still holds it (__giver_holds).
 // A parameter behind such a cursor keeps its value too: `: ~ String z p  = z
 // ( pick c p )` hands on what the call made, or a copy, and p may be read.
+// So does the lender of what a call lent, `: String k ( pick s c )`, once an `=`
+// has given s another value: k owns what the call made, or what the `=` left it, and
+// hands on a copy elsewhere.
 // `` for any other cursor: one over a payload takes that out of its option, a
 // parameter's value under a name no `=` turned is the caller's to hand over,
 // and one no `=` turned hands on its owner's value.
@@ -138633,17 +138708,25 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     // (What a call lent it for certain is nobody's to give: __lent_for_sure.)
     ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s own ( nurl_str_cat up `` )
-    : ~ b turned ( __cursor_turned syms up )
+    : ~ b turned || ( __cursor_turned syms up ) ( __bound_by_bit syms up )
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
         ? | | && ! turned != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? ! turned {
             = own ( nurl_str_cat3 own ` ` w )
-            = turned ( __cursor_turned syms w )
+            = turned || ( __cursor_turned syms w ) ( __bound_by_bit syms w )
         } {}
     }
     ? ! turned { ^ ( nurl_str_cat `` `` ) } {}
     ^ own
+}
+
+// May the binding with slot `ptr`, which owns its value by the answer of the call
+// it was bound to and else is lent one of another binding's, have come to own that
+// one, by an `=` of its lender's (mem_slot_owned)?
+@ __bound_by_bit i syms s ptr → b {
+    ? || == 0 g_lefto_n == 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ F } {}
+    ^ && == ( nurl_str_get ( nurl_sym_get2 syms ptr `__sborrow` ) 0 ) 64 ( __left_to syms ptr )
 }
 
 // …of a type with no copy.
