@@ -24,6 +24,7 @@ $ `stdlib/core/vec.nu`
 $ `../machine.nu`
 $ `../translate.nu`
 $ `store.nu`
+$ `../mem.nu`
 
 : i VIEW_PHYSICAL 0
 : i VIEW_SUPERVISOR 1

@@ -8,6 +8,7 @@ $ `machine.nu`
 $ `code.nu`
 $ `mmio.nu`
 $ `room.nu`
+$ `jit/space.nu`
 
 : i MOVE_CHUNK 1048576
 

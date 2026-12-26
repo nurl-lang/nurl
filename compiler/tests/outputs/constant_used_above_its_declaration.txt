@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+86407
+title
+half
+on
+5
+3
+86400
+title
+86608
+86401

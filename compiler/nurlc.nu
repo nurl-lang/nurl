@@ -50384,6 +50384,7 @@ unsafe @ __suggest_ident i syms s name → s {
 : i LX_COLLS 37
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
+: ~ i g_alias_seconds 0  // `sp##` entries in it: modules a file spells its own way
 : ~ i g_alias_tab 0
 
 // Where each brace block ends: "<text identity> <offset of a '{'>" → the
@@ -51903,6 +51904,51 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
     ? < k 0 { = k 0 } {}
     ? > k avail { = k avail } {}
     ^ # s ( nurl_strdup_n # s + # i # *u # s ( nurl_peek p LX_SRC ) st k )
+}
+
+// A slice kept to be lexed again under a name that is not the file's (`<param>`,
+// `<trait_default>`, …): a second spelling of a module (`sp##`, __import_spelling)
+// is the file's own, so `m::x` is written here as the name it stands for.
+@ nurl_lex_src_spelt i h i start i n → s {
+    : s t ( nurl_lex_src_slice h start n )
+    ? || == 0 g_alias_seconds < ( nurl_str_find t `::` ) 0 { ^ t } {}
+    ^ ( __spelt_text t ( nurl_lex_filename h ) )
+}
+
+@ __spelt_text s t s file → s {
+    : ( Slice u ) b ( slice_of_str t )
+    : i n ( slice_len [u] b )
+    : ~ s out ``
+    : ~ i from 0
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte b k )
+        ? == c 96 {
+            // (a string literal holds no name)
+            = k + k 1
+            ~ && < k n != ( slice_byte b k ) 96 { = k + k 1 }
+            = k + k 1
+        } {
+            ? && == c 47 == ( slice_byte b + k 1 ) 47 {
+                ~ && < k n != ( slice_byte b k ) 10 { = k + k 1 }
+            } {
+                ? ( __ident_byte c ) {
+                    : i at k
+                    ~ && < k n ( __ident_byte ( slice_byte b k ) ) { = k + k 1 }
+                    ? && == ( slice_byte b k ) 58 == ( slice_byte b + k 1 ) 58 {
+                        : s sk ( nurl_str_cat4 `sp##` file `|` ( nurl_str_slice t at - k at ) )
+                        ? != 0 ( nurl_sym_len g_alias_tab sk ) {
+                            : s pv ( nurl_sym_get g_alias_tab sk )
+                            = out ( nurl_str_cat3 out ( nurl_str_slice t from - at from ) ( nurl_str_slice pv 1 - ( nurl_str_len pv ) 1 ) )
+                            = from + k 2
+                        } {}
+                        = k + k 2
+                    } {}
+                } { = k + k 1 }
+            }
+        }
+    }
+    ^ ( nurl_str_cat out ( nurl_str_slice t from - n from ) )
 }
 
 // Does the source hold the one byte `needle` in [from, to)? (`to` < 0: to
@@ -62511,9 +62557,11 @@ unsafe @ gen_cond i lex i syms i cg → s {
 // The number the file's constant `name` is, where the pattern `name` stands in
 // a match over an integer of type `mt`; `` where it is none (a variant's tag,
 // a binding, a name nobody declared).
-@ __const_pattern i syms s mt s name → s {
+@ __const_pattern i lex i syms s mt s name → s {
     ? || <= ( int_width mt ) 1 != 0 ( nurl_str_len ( __variant_tag name ) ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( __const_int_of syms name )
+    : s v ( __const_int_of syms name )
+    ? != 0 ( nurl_str_len v ) { ( vis_check_xref lex name `global` ) } {}
+    ^ v
 }
 
 // `Name → …` over an integer, where no enum has a variant of that name.
@@ -62677,7 +62725,7 @@ unsafe @ gen_select i lex i syms i cg i sel_line i sel_col → s {
                 ? > bdepth 0 { ( nurl_lex_advance lex ) } {}
             }
             : i tend ( nurl_lex_cur_start lex )  // at ']'
-            : s ttext ( nurl_lex_src_slice lex tstart - tend tstart )
+            : s ttext ( nurl_lex_src_spelt lex tstart - tend tstart )
             ( nurl_lex_advance lex )  // consume ']'
 
             : i chstart ( nurl_lex_cur_start lex )
@@ -62690,7 +62738,7 @@ unsafe @ gen_select i lex i syms i cg i sel_line i sel_col → s {
                 ( nurl_lex_advance lex )
             }
             : i chend ( nurl_lex_cur_start lex )  // at '→'
-            : s chtext ( nurl_lex_src_slice lex chstart - chend chstart )
+            : s chtext ( nurl_lex_src_spelt lex chstart - chend chstart )
             ( nurl_lex_advance lex )  // consume '→'
 
             ? ! ( is_ident_tok ( nurl_lex_type lex ) )
@@ -62703,7 +62751,7 @@ unsafe @ gen_select i lex i syms i cg i sel_line i sel_col → s {
             : i bstart ( nurl_lex_cur_start lex )
             ( skip_balanced lex )  // cur now sits just after the body's '}'
             : i bend ( nurl_lex_cur_start lex )
-            : s btext ( nurl_lex_src_slice lex bstart - bend bstart )
+            : s btext ( nurl_lex_src_spelt lex bstart - bend bstart )
 
             // The channel operand is READ inline at each use (never let-bound
             // to a fresh `( Channel T )` local — that would move it under the
@@ -62744,7 +62792,7 @@ unsafe @ gen_select i lex i syms i cg i sel_line i sel_col → s {
             : i dstart ( nurl_lex_cur_start lex )
             ( skip_balanced lex )
             : i dend ( nurl_lex_cur_start lex )
-            = default_body ( nurl_lex_src_slice lex dstart - dend dstart )
+            = default_body ( nurl_lex_src_spelt lex dstart - dend dstart )
             = has_default 1
         }
     }
@@ -63496,7 +63544,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             //     a wildcard arm is required to cover the residual.
             // (…or a constant's name, `: i RED 1`, which is its number there:
             // `?? c { RED → … }`, AGORA-1540.)
-            : s __pat_const ? ( is_ident_tok pat_tt ) ( __const_pattern syms match_type ( nurl_lex_val lex ) ) ``
+            : s __pat_const ? ( is_ident_tok pat_tt ) ( __const_pattern lex syms match_type ( nurl_lex_val lex ) ) ``
             : b is_int_pat | == pat_tt TT_INT != 0 ( nurl_str_len __pat_const )
             // A BOOL pattern (`T` / `F`) matches an Option (`? T`) or Result
             // (`! T E`): the T-arm binds the single value / Ok-payload, the
@@ -63548,7 +63596,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     : i oline ( nurl_lex_line lex )
                     : i ocol ( nurl_lex_col lex )
                     : s oname ( nurl_lex_val lex )
-                    : s on ? == ( nurl_lex_type lex ) TT_INT ( __norm_int_lit oname ) ? ( is_ident_tok ( nurl_lex_type lex ) ) ( __const_pattern syms match_type oname ) ``
+                    : s on ? == ( nurl_lex_type lex ) TT_INT ( __norm_int_lit oname ) ? ( is_ident_tok ( nurl_lex_type lex ) ) ( __const_pattern lex syms match_type oname ) ``
                     ? == 0 ( nurl_str_len on ) {
                         ? ( is_ident_tok ( nurl_lex_type lex ) ) { ( __unknown_variant_die lex syms oname match_var_name oline ocol ) } {}
                         ( die lex ( nurl_str_cat3 `an arm for several numbers names each: '1 | 2 | 3 → …'. Found ` ( tok_here lex ) ` after the '|'.` ) )
@@ -102391,6 +102439,21 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     } {}
 }
 
+// …and a parameter's: one with a global's name is the parameter in its whole
+// body. A constant's was read as the constant's number, and one of a global that
+// owns something as that global's storage.
+@ __shadow_reset_param i syms s name → v {
+    ? == 0 ( nurl_sym_len syms name ) { ^ } {}
+    ? != 0 ( nurl_sym_len2 syms name `__global` ) {
+        ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) `` )
+        ( nurl_sym_def syms ( nurl_str_cat name `__ownflag` ) `` )
+        ( nurl_sym_def syms ( nurl_str_cat name `__ownglobal` ) `` )
+        ( nurl_sym_def syms ( nurl_str_cat name `__aggglobal` ) `` )
+        ( nurl_sym_def syms ( nurl_str_cat name `__initglobal` ) `` )
+    } {}
+    ( __shadow_reset syms name T )
+}
+
 // AGORA-1008 (D4c's bound spelling). At `@` of `: T name @ K { … }`: is
 // this a literal whose fields are this function's `in` parameters, named
 // whole and still the parameters (or numbers), bound only to be handed
@@ -116313,6 +116376,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ~ < bpi param_count {
         : s bpname ( str_first_word bp_names )
         : s bptype ( seplist_first bp_types )
+        ( __shadow_reset_param body_syms bpname )
         ? ( __is_clo_inout_ty bptype ) {
             // An inout parameter is the caller's binding itself, exactly as
             // an `inout` function parameter (gen_fn_decl): the incoming
@@ -129218,6 +129282,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
             ( nurl_lex_advance lex )
             ( __default_value lex syms pname lt ) }
         {}
+        ( __shadow_reset_param syms pname )
         ( nurl_sym_def syms pname lt )
         ? == 1 g_core_live { ( core_param syms pname lt ? == pconv 1 2 ? == pconv 2 4 0 ( nurl_lex_line lex ) ) } {}
         // Mark parameter as immutable by design
@@ -130554,8 +130619,118 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     ^ 0
 }
 
-// The number of the integer constant `name` declared above, as text; `` for
-// any other name.
+// `: T name value`, read before anything is compiled (scan_fn_sigs): the
+// constant is known by name from here, as a function and an enum's variant are,
+// so a body above the declaration, or in a module that this one imports back,
+// reads it. gen_const_decl reports what is wrong with one, where it stands.
+// The cursor is at the type; it is left at the value's first token, or past an
+// expression, whose names it notes for the lazy reach.
+unsafe @ __scan_const i lex i syms b is_pub → v {
+    : s ty ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    ( __scan_const_note lex )
+    ( nurl_lex_advance lex )
+    : s name ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    ( __scan_const_note lex )
+    ( nurl_lex_advance lex )
+    ? | != 0 ( nurl_sym_len2 syms name `__global` ) != 0 ( nurl_sym_len syms name ) { ^ } {}
+    : i tt ( nurl_lex_type lex )
+    : s lt ( llvm_type ty )
+    : i w ( int_width lt )
+    : b num & > w 1 | | == tt TT_INT ( __is_const_int_op tt ) & ( is_ident_tok tt ) ! ( seq ( nurl_lex_val lex ) `raw` )
+    : s val ? num ? == tt TT_INT ( nurl_str_cat `=` ( nurl_str_int ( nurl_lex_inum lex ) ) ) ( nurl_str_cat `1` `` )
+    ? & == tt TT_BOOL ( seq lt `i1` ) ( nurl_str_cat ? ( seq ( nurl_lex_val lex ) `T` ) `=1` `=0` `` )
+    ? & == tt TT_FLOAT ( seq lt `double` ) ( nurl_str_cat `=` ( nurl_lex_val lex ) )
+    ? | & == tt TT_FLOAT ( seq lt `float` ) & == tt TT_STR ( seq lt `i8*` ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` )
+    ? == 0 ( nurl_str_len val ) { ^ } {}
+    ( nurl_sym_def syms name lt )
+    ( nurl_sym_def syms ( nurl_str_cat name `__global` ) val )
+    ( vis_record_const name is_pub )
+    ? & num != tt TT_INT {
+        : i from ( nurl_lex_cur_start lex )
+        ? ( __scan_const_expr lex ) {
+            // (the space: its last token ends there)
+            ( nurl_sym_def syms ( nurl_str_cat name `__cexpr` ) ( nurl_str_cat ( nurl_lex_src_spelt lex from - ( nurl_lex_cur_start lex ) from ) ` ` ) )
+            ( __park_append g_type_layouts `consts` name )
+        } {}
+    } {}
+}
+
+@ __scan_const_note i lex → v {
+    ? != 0 g_lazy_edges { ( __lazy_note `__roots__` ( nurl_lex_val lex ) ) } {}
+}
+
+// Past one operand of a constant's expression; F at anything else.
+@ __scan_const_expr i lex → b {
+    : i tt ( nurl_lex_type lex )
+    ? == tt TT_INT { ( nurl_lex_advance lex ) ^ T } {}
+    ? ( is_ident_tok tt ) { ( __scan_const_note lex ) ( nurl_lex_advance lex ) ^ T } {}
+    ? ! ( __is_const_int_op tt ) { ^ F } {}
+    ( nurl_lex_advance lex )
+    ? ( __scan_const_expr lex ) { ^ ( __scan_const_expr lex ) } {}
+    ^ F
+}
+
+// Every constant an expression gives, once all files are scanned: its number,
+// where it has one. (One that has none — an unknown name, a division by 0, one
+// that needs itself — is reported where it is compiled.)
+@ resolve_consts i syms → v {
+    : s all ( nurl_sym_get g_type_layouts `consts` )
+    : i n ( nurl_str_len all )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end all n p )
+        ( __const_resolve syms ( __span_dup all p e ) )
+        = p + e 1
+    }
+}
+
+@ __const_resolve i syms s name → v {
+    : s src ( nurl_str_cat ( nurl_sym_get2 syms name `__cexpr` ) `` )
+    ? == 0 ( nurl_str_len src ) { ^ } {}
+    // (one that needs itself finds no expression here, and has no number)
+    ( nurl_sym_def syms ( nurl_str_cat name `__cexpr` ) `` )
+    : i lex ( nurl_lex_new src `<constant>` )
+    : ~ b ok T
+    : i v ( __const_try lex syms ok )
+    ( nurl_lex_free lex )
+    ? ok { ( nurl_sym_def syms ( nurl_str_cat name `__global` ) ( nurl_str_cat `=` ( nurl_str_int v ) ) ) } {}
+}
+
+// const_eval_int with nothing said: `ok` F where that one reports.
+@ __const_try i lex i syms inout b ok → i {
+    : i tt ( nurl_lex_type lex )
+    ? == tt TT_INT {
+        ? ( __lit_past_i lex ) { = ok F } {}
+        : i v ( nurl_lex_inum lex )
+        ( nurl_lex_advance lex )
+        ^ v
+    } {}
+    ? ( is_ident_tok tt ) {
+        : s name ( nurl_str_cat ( nurl_lex_val lex ) `` )
+        ( nurl_lex_advance lex )
+        ( __const_resolve syms name )
+        : s v ( __const_int_of syms name )
+        ? == 0 ( nurl_str_len v ) { = ok F } {}
+        ^ ( nurl_str_to_int v )
+    } {}
+    ( nurl_lex_advance lex )
+    : i a ( __const_try lex syms ok )
+    : i b ( __const_try lex syms ok )
+    ? | ! ok ! ( __const_int_fits tt a b ) { = ok F ^ 0 } {}
+    ^ ( __const_int_apply lex 0 0 tt a b )
+}
+
+// Does `tt a b` have a value (what __const_int_apply refuses does not)?
+@ __const_int_fits i tt i a i b → b {
+    ? == tt TT_SLASH { ^ != b 0 } {}
+    ? | == tt TT_SHL == tt TT_SHR { ^ & >= b 0 <= b 63 } {}
+    : f x ? == tt TT_PLUS + # f a # f b ? == tt TT_MINUS - # f a # f b ? == tt TT_STAR * # f a # f b 0.0
+    : i r ? == tt TT_PLUS + a b ? == tt TT_MINUS - a b ? == tt TT_STAR * a b 0
+    : f off - x # f r
+    ^ & <= off 9.2e18 >= off -9.2e18
+}
+
+// The number of the integer constant `name`, as text; `` for any other name.
 @ __const_int_of i syms s name → s {
     ? | != 0 ( nurl_sym_len2 syms name `__ptr` ) != 0 ( nurl_sym_len2 syms name `__param` ) { ^ ( nurl_str_cat `` `` ) } {}
     : s g ( nurl_sym_get2 syms name `__global` )
@@ -130578,12 +130753,13 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     } {}
     ? ( is_ident_tok tt ) {
         : s name ( nurl_lex_val lex )
+        ( vis_check_xref lex name `global` )
         : s v ( __const_int_of syms name )
         ? == 0 ( nurl_str_len v ) {
             : s near ( __suggest_ident syms name )
             : b known | != 0 ( nurl_sym_len2 syms name `__global` ) != 0 ( nurl_sym_len syms name )
-            ( die lex ( nurl_str_cat ( nurl_str_cat3 `'` name ? known `' is no integer constant declared above, and` `' is declared nowhere above, and` )
-            ( nurl_str_cat ` a constant is computed when the program is compiled, from integers and constants above it with + - * / << >> & | ^^.`
+            ( die lex ( nurl_str_cat ( nurl_str_cat3 `'` name ? known `' is no integer constant with a value of its own, and` `' is declared nowhere, and` )
+            ( nurl_str_cat ` a constant is computed when the program is compiled, from integers and constants with + - * / << >> & | ^^.`
             ? | known == 0 ( nurl_str_len near ) `` ( nurl_str_cat3 ` Did you mean '` near `'?` ) ) ) )
         } {}
         ( nurl_lex_advance lex )
@@ -130595,8 +130771,8 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
         : i b ( const_eval_int lex syms )
         ^ ( __const_int_apply lex line col tt a b )
     } {}
-    ? == tt TT_LPAREN { ( die lex `a constant calls no function: it is computed when the program is compiled, from integers and constants above it with + - * / << >> & | ^^. Write the number, or compute it where it is used.` ) } {}
-    ( die lex ( nurl_str_cat3 `an operand of a constant is missing: ` ( tok_here lex ) ` stands where one is expected. A constant is computed from integers and constants above it with + - * / << >> & | ^^, two operands each.` ) )
+    ? == tt TT_LPAREN { ( die lex `a constant calls no function: it is computed when the program is compiled, from integers and constants with + - * / << >> & | ^^. Write the number, or compute it where it is used.` ) } {}
+    ( die lex ( nurl_str_cat3 `an operand of a constant is missing: ` ( tok_here lex ) ` stands where one is expected. A constant is computed from integers and constants with + - * / << >> & | ^^, two operands each.` ) )
     ^ 0
 }
 
@@ -130911,7 +131087,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
         { ( die_pos lex __cv_line __cv_col ( nurl_str_cat
             ( nurl_str_cat4 `a global constant needs its value — ': ` ( llvm_to_nurl lt ) ` ` cname )
             ( nurl_str_cat3 ` <value>'. Found ` ( __tok_label tt ( nurl_lex_val lex ) )
-            ` where the value belongs. Only a literal, or an integer expression over literals and constants above it ('* 60 60'), can initialise a global. If the value was left out, this token starts the next declaration — which the constant would otherwise swallow.` ) ) ) }
+            ` where the value belongs. Only a literal, or an integer expression over literals and constants ('* 60 60'), can initialise a global. If the value was left out, this token starts the next declaration — which the constant would otherwise swallow.` ) ) ) }
     }
     // The name slot holds something that is not an identifier. A struct
     // declaration reaches exactly this point when its '{' body is missing,
@@ -145284,6 +145460,7 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     } {}
     : s sk ( nurl_str_cat4 `sp##` ( nurl_lex_filename lex ) `|` alias )
     ? != 0 ( nurl_sym_len tab sk ) { ^ } {}
+    = g_alias_seconds + g_alias_seconds 1
     ( nurl_sym_def tab sk ( nurl_str_cat `=` ? == 0 ( nurl_str_len first ) `` ( nurl_str_cat first `__` ) ) )
     // (The tokens after the import may be lexed already: read them again.)
     ( nurl_lex_set_pos lex ( nurl_lex_cur_start lex ) )
@@ -150120,7 +150297,7 @@ unsafe @ __body_end_note i lex i at i stop → v {
                     // the data so the extension is a localised addition, not a rescan.
                     // Required AND default methods, idempotent (twice-scanned imports).
                     : i msig_end ( nurl_lex_cur_start lex )
-                    : s msig ( nurl_lex_src_slice lex sig_start - msig_end sig_start )
+                    : s msig ( nurl_lex_src_spelt lex sig_start - msig_end sig_start )
                     ( nurl_sym_def g_trait_syms
                     ( nurl_str_cat tname ( nurl_str_cat `__` ( nurl_str_cat mname `__sig` ) ) ) msig )
                     // …and as raw memory, for a `dyn` call, which reaches
@@ -150136,7 +150313,7 @@ unsafe @ __body_end_note i lex i at i stop → v {
                     {  // Default method: consume the body block and capture raw source.
                         ( skip_balanced lex )
                         : i end_pos ( nurl_lex_cur_start lex )
-                        : s src ( nurl_lex_src_slice lex sig_start - end_pos sig_start )
+                        : s src ( nurl_lex_src_spelt lex sig_start - end_pos sig_start )
                         ( nurl_sym_def g_trait_syms
                         ( nurl_str_cat tname ( nurl_str_cat `__` ( nurl_str_cat mname `__src` ) ) )
                         src )
@@ -150505,7 +150682,7 @@ unsafe @ scan_impl_decl i lex i syms → v {
                         ? != 0 ( nurl_str_len __made ) { ( die lex __made ) } {}
                         : i __sig0 ( nurl_lex_cur_start lex )
                         : s ret_ty ( scan_method_signature lex key mname mangled )
-                        ( __note_sig_raw mangled ( nurl_lex_src_slice lex __sig0 - ( nurl_lex_cur_start lex ) __sig0 ) )
+                        ( __note_sig_raw mangled ( nurl_lex_src_spelt lex __sig0 - ( nurl_lex_cur_start lex ) __sig0 ) )
                         ( __coherence_register lex mname impl_llvm impl_nurl tname )
                         ( nurl_sym_def g_impl_name_syms key impl_mangle )
                         ? & ( seq tname `Drop` ) ( seq mname `drop` ) {
@@ -152398,7 +152575,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     ? == 0 ( scan_skip_type lex )
                                     { = gpc_ok F }
                                     { : i __gte ( nurl_lex_cur_start lex )
-                                        : s __gt ( nurl_lex_src_slice lex __gts - __gte __gts )
+                                        : s __gt ( nurl_lex_src_spelt lex __gts - __gte __gts )
                                         = gptypes ? == 0 ( nurl_str_len gptypes )
                                         __gt ( nurl_str_cat3 gptypes `;` __gt )
                                         ? ( is_ident_tok ( nurl_lex_type lex ) )
@@ -152441,7 +152618,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     // A raw-pointer result (`→ *A`, not one in a
                                     // closure type's signature): __fn_raw_ret.
                                     ? >= __grs 0 {
-                                        : s __grt ( nurl_lex_src_slice lex __grs - ( nurl_lex_cur_start lex ) __grs )
+                                        : s __grt ( nurl_lex_src_spelt lex __grs - ( nurl_lex_cur_start lex ) __grs )
                                         ? & >= ( nurl_str_find __grt `*` ) 0 < ( nurl_str_find __grt `( @` ) 0
                                         { ( nurl_sym_def syms ( nurl_str_cat fname `__rawret` ) `1` ) } {}
                                     } {}
@@ -152510,7 +152687,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     ? == 0 ( scan_skip_type lex )
                                     { = pc_ok F }
                                     { : i __pty_e ( nurl_lex_cur_start lex )
-                                        : s __pty ( nurl_lex_src_slice lex __pty_s - __pty_e __pty_s )
+                                        : s __pty ( nurl_lex_src_spelt lex __pty_s - __pty_e __pty_s )
                                         = ptypes_src ? == 0 ( nurl_str_len ptypes_src )
                                         __pty ( nurl_str_cat3 ptypes_src `;` __pty )
                                         ? ( is_ident_tok ( nurl_lex_type lex ) )
@@ -152529,7 +152706,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                                 ( nurl_lex_advance lex )
                                                 : i kde ( nurl_lex_cur_start lex )
                                                 ( nurl_sym_def syms ( __kw_key fname `pd` pcount )
-                                                ( __kw_trim ( nurl_lex_src_slice lex kds - kde kds ) ) )
+                                                ( __kw_trim ( nurl_lex_src_spelt lex kds - kde kds ) ) )
                                                 ( nurl_sym_def syms ( nurl_str_cat fname `__kw_hasdef` ) `1` )
                                             }
                                             {}
@@ -152724,7 +152901,9 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                             ( nurl_sym_def g_privglob ( nurl_lex_val lex ) `1` )
                                         } {}
                                     } {
-                                        ? & ! ( is_ident_tok ( nurl_lex_type lex ) ) != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {}
+                                        ? ( is_ident_tok ( nurl_lex_type lex ) ) {
+                                            ? & ! __gmut ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ( __scan_const lex syms decl_pub ) } {}
+                                        } { ? != ( nurl_lex_type lex ) TT_PIPE { ( skip_one_type lex ) } {} }
                                     } }
                             } {
                                 // (a global's name and what its value names)
@@ -160958,6 +161137,23 @@ unsafe @ split_emit_module i n i mlen → v {
     ( nurl_print `source-to-binary build use ./nurl.sh <file.nu> [output].\n` )
 }
 
+// The file compiled is a module like any it imports: read once, under the plain
+// names it declares. Every pass is told so before the first `$`: an import that
+// leads back to it (`$ ../main.nu` in a file it imports, by any spelling) names
+// what is being compiled, and with an alias, `m::x` is its `x`. Without this the
+// file was compiled again, and each of its functions was a duplicate.
+@ __main_file_read i syms s path → v {
+    : s key ( __canon_import_key path )
+    ? == 0 ( nurl_str_len key ) { ^ v } {}
+    ( nurl_sym_def syms `__tn_scanned__` key )
+    ( nurl_sym_def g_generic_struct_syms `__scanned__` key )
+    ( nurl_sym_def syms `__scanned_files__` key )
+    ( mem_mark_imported syms key )
+    : i tab ( __alias_tab )
+    ( nurl_sym_def tab ( nurl_str_cat `first##` key ) `=` )
+    ( nurl_sym_def tab ( nurl_str_cat `firstat##` key ) ( nurl_str_cat path `:1` ) )
+}
+
 unsafe @ __compile_pipeline s src s path i syms i cg → v {
     : ~ i compile_error 0
     // Collect the whole module into one buffering frame so the
@@ -160968,28 +161164,8 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     ( nurl_print_buf_start )
     ? != g_dbg_enabled 0 { ( dbg_init path ) } {}
     ( init_syms syms )
-    // The main file is marked under its canonical key in every dedup list
-    // before its imports are read, so an import cycle that leads back to
-    // it (a.nu imports j/b.nu, which imports ../a.nu) does not compile it
-    // a second time as an import (AGORA-1907).
-    : s __main_key ( __canon_import_key path )
-    ( mem_mark_imported syms __main_key )
-    : s __main_scanned ( nurl_sym_get syms `__scanned_files__` )
-    : s __main_scanned_new ? == 0 ( nurl_str_len __main_scanned )
-    ( nurl_str_cat __main_key `` )
-    ( nurl_str_cat3 __main_scanned ` ` __main_key )
-    ( nurl_sym_def syms `__scanned_files__` __main_scanned_new )
-    : s __main_tn ( nurl_sym_get syms `__tn_scanned__` )
-    : s __main_tn_new ? == 0 ( nurl_str_len __main_tn )
-    ( nurl_str_cat __main_key `` )
-    ( nurl_str_cat3 __main_tn ` ` __main_key )
-    ( nurl_sym_def syms `__tn_scanned__` __main_tn_new )
-    : s __main_gs ( nurl_sym_get g_generic_struct_syms `__scanned__` )
-    : s __main_gs_new ? == 0 ( nurl_str_len __main_gs )
-    ( nurl_str_cat __main_key `` )
-    ( nurl_str_cat3 __main_gs ` ` __main_key )
-    ( nurl_sym_def g_generic_struct_syms `__scanned__` __main_gs_new )
     = g_prelude_n ( __sym_count syms )
+    ( __main_file_read syms path )
     // Type NAMES first: the generic-struct scan below has to tell a
     // still-abstract type argument (`( Vec A )` inside a template) from a
     // concrete one, and the only sound test is "is this name a type in
@@ -161021,6 +161197,7 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
     } {}
     ( scan_fn_sigs lex1 syms )
     ( nurl_lex_free lex1 )
+    ( resolve_consts syms )
     ( llvm_linkage_init )
     ? g_fn_link_program { ( lazy_reach ) } {}
     = g_layout_reading T

@@ -29,6 +29,7 @@ class Tree(unittest.TestCase):
         (base / 'src').mkdir(parents=True)
         (base / 'nurl.toml').write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\n')
         for rel, text in files.items():
+            (base / rel).parent.mkdir(parents=True, exist_ok=True)
             (base / rel).write_text(text)
         return base
 
@@ -50,6 +51,24 @@ class EntriesTest(Tree):
     def test_a_directory_without_a_manifest_is_not_a_package(self):
         (self.root / 'packages' / 'scratch' / 'src').mkdir(parents=True)
         self.assertEqual(cpe.packages(str(self.root)), [])
+
+
+class ModulesTest(Tree):
+    def test_every_module_of_the_package_and_nothing_else(self):
+        base = self.package('app', 'app', {'src/main.nu': '', 'src/b.nu': '', 'tool.nu': '', 'notes.md': ''})
+        for d in ('src/jit', 'src/deps', 'src/build', 'deps', 'tests'):
+            (base / d).mkdir(parents=True)
+            (base / d / 'm.nu').write_text('')
+        self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/b.nu', 'src/jit/m.nu', 'src/main.nu', 'tool.nu'])
+
+    def test_what_publish_leaves_out(self):
+        # (stdlib/ext/pkg_publish.nu: its names, and each directory's .gitignore)
+        base = self.package('app', 'app', {'src/main.nu': '', 'src/target/old.nu': '', 'src/a.gen.nu': '',
+                                           'src/jit/m.nu': '', 'src/jit/x.nu': '', 'src/x.nu': '', 'scratch.nu': '',
+                                           'src/out/o.nu': '', 'src/kept.nu': ''})
+        (base / '.gitignore').write_text('# scratch\n/scratch.nu\n*.gen.nu\n\nout/\n!src/kept.nu\n')
+        (base / 'src' / 'jit' / '.gitignore').write_text('x.nu\n')
+        self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/jit/m.nu', 'src/kept.nu', 'src/main.nu', 'src/x.nu'])
 
 
 class VerdictTest(unittest.TestCase):
@@ -84,6 +103,28 @@ class EndToEndTest(Tree):
 
     def test_a_library_that_compiles_passes(self):
         self.assertEqual(self.run_one('@ twice i x → i { ^ * 2 x }\n')[2], 'ok')
+
+    def module_verdicts(self, files):
+        self.package('demo', 'demo', files)
+        self.package('other', 'other', {'src/other.nu': '@ far → i { ^ 1 }\n'})
+        cwd = cpe.make_module_root(str(self.root), cpe.packages(str(self.root)))
+        self.addCleanup(shutil.rmtree, cwd, ignore_errors=True)
+        return {m: cpe.check_module(str(NURLC), cwd, str(ROOT), 'demo', m)[2]
+                for m in cpe.modules(str(self.root), 'demo')}
+
+    def test_a_module_that_leans_on_the_main_file_s_import_fails(self):
+        self.assertEqual(self.module_verdicts({
+            'src/main.nu': '$ `a.nu`\n$ `b.nu`\n@ main → i { ^ ( fa ) }\n',
+            'src/a.nu': '@ fa → i { ^ ( fb ) }\n',
+            'src/b.nu': '@ fb → i { ^ 1 }\n',
+        }), {'src/main.nu': 'ok', 'src/a.nu': 'fail', 'src/b.nu': 'ok'})
+
+    def test_modules_that_import_each_other_and_a_dependency_pass(self):
+        self.assertEqual(self.module_verdicts({
+            'src/main.nu': '$ `a.nu`\n@ main → i { ^ ( fa ) }\n',
+            'src/a.nu': '$ `b.nu`\n@ fa → i { ^ + ( fb ) K }\n: i K 2\n',
+            'src/b.nu': '$ `a.nu`\n$ `deps/other/src/other.nu`\n@ fb → i { ^ ? F ( fa ) + ( far ) K }\n',
+        }), {'src/main.nu': 'ok', 'src/a.nu': 'ok', 'src/b.nu': 'ok'})
 
     def test_a_library_that_does_not_compile_fails(self):
         _, _, verdict, err, _ = self.run_one('@ twice i x → i { ^ ( nope x ) }\n')
