@@ -139068,11 +139068,27 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 
 @ __nc_copy_die s fname s ty → v { ( __nc_copy_die_rec ( __stmt_pos_rec fname ) ty ) }
 
+// The words kept (__nc_words_keep) for line `line` of `file`, the last ones, or ``.
+@ __nc_words_of s file s line → s {
+    : ~ i k - g_nc_words_n 1
+    ~ >= k 0 {
+        : s rec ( nurl_sym_get g_nc_words_t ( nurl_str_int k ) )
+        : i nl ( nurl_str_find rec `\n` )
+        : s head ( nurl_str_slice rec 0 nl )
+        ? && ( seq ( str_first_word head ) line ) ( seq ( str_skip_word ( str_skip_word head ) ) file ) { ^ ( nurl_str_slice rec + nl 1 - - ( nurl_str_len rec ) nl 1 ) } {}
+        = k - k 1
+    }
+    ^ ( nurl_str_cat `` `` )
+}
+
 @ __nc_copy_die_rec s rec s ty → v {
     : s r1 ( str_skip_word rec )
     : s r2 ( str_skip_word r1 )
+    // (In the words kept for the line, where a rule of codegen's had some that say
+    // what was lent: a join of one arm is refused here, not by the engine.)
+    : s kept ( __nc_words_of ( str_first_word rec ) ( str_first_word r1 ) )
     ( own_die_file_pos ( str_first_word rec ) ( nurl_str_to_int ( str_first_word r1 ) ) ( nurl_str_to_int ( str_first_word r2 ) )
-    ( __nc_copy_text ( str_first_word ( str_skip_word r2 ) ) ( nurl_str_cat3 `'` ( llvm_to_nurl ty ) `'` ) ) )
+    ? != 0 ( nurl_str_len kept ) kept ( __nc_copy_text ( str_first_word ( str_skip_word r2 ) ) ( nurl_str_cat3 `'` ( llvm_to_nurl ty ) `'` ) ) )
 }
 
 // The refusal of a take of a lent value with no copy, of type `ty` (as it is
