@@ -1,3 +1,7 @@
+// payload_of_an_option_a_join_borrows_pushed_refused: `: ~ ?H q ? c o ( mk 1 )  ( vec_push [H] v ?? q { T a → a F → ( mk 2 ) } )`, `o` a parameter. Where `c` holds, the Vec got the payload of the caller's option.
+// Closed: a payload of what a join or an `=` gave a binding on some runs is lent on those runs.
+// AGORA-1845. ASan: heap-use-after-free.
+// map: §7.6 | A2 | rejected | - | the payload of an option that borrows a parameter on some runs, handed out by a match and pushed: released twice
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

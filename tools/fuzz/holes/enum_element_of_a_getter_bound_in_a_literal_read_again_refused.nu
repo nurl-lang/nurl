@@ -1,3 +1,7 @@
+// enum_element_of_a_getter_bound_in_a_literal_read_again_refused: `?? ( vec_get [G] v 0 ) { T a → { : B y @ B { a 1 } … } }`, twice. The first took the element out of the Vec, and the zeros left there are G's first variant with no value in it.
+// Closed: an element with no copy whose zeros are no value of its type stays in its container.
+// AGORA-1903. ASan: SEGV on a null read.
+// map: §7.6 | A2 | rejected | - | an enum element that a getter lent, taken by a literal: the next read of its place read a variant with no value
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

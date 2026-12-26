@@ -695,6 +695,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_fx -1  // per variable of the function: FX_* bits
 : ~ i g_fx_nocopy -1  // …a literal temporary: the field (1-based) it holds a borrowed value in that cannot be copied, 0 none; NC_BOXED on: a variant's box holds it
 : i NC_BOXED 65536
+: i NC_JOINED 131072  // …and a join's arm was given it: codegen gives the join's value an owner, whoever reads it (AGORA-1861)
 : ~ i g_fx_agg -1  // …a literal temporary: the bindings it shows and has not taken (a set of element * 2^32 + variable)
 : ~ i g_fx_litp -1  // …a literal temporary: the parameters it names whole (a set)
 : ~ i g_fx_blkp -1  // …a value block's temporary: the parts of the block's own locals it was given a copy of (a set of places), for a call it is an argument of, which is lent the part itself
@@ -737,6 +738,7 @@ $ `stdlib/std/source.nu`
 : i FX_PART_NAME 134217728  // a binding (`: T x`, not `: ~`) of a part of a value read in place, `. o 1`, or a second name of one (AGORA-1496)
 : i FX_TMP_PAY 68719476736  // a payload with no copy of a program enum that a match keeps in a temporary (check.py's tmp_pays, AGORA-1871)
 : i FX_PAY_ARM 274877906944  // a join's value, or a binding of one, that an arm gave such a payload by its name (check.py's pay_arms)
+: i FX_PAY_NAME 8796093022208  // a second name, `: ?H w a`, of a payload that is an FX_TMP_PAY (check.py's pay_names, AGORA-1904)
 : i FX_VIA_NAME 34359738368  // a join's or a block's temporary given, on some path, a second name of a raw string: a view, which selects no owner (AGORA-1771)
 : i FX_ASG_PART 268435456  // an `=` gave the binding a part of what another keeps (check.py's asg_part, AGORA-1508)
 : i FX_TEMP_COPY 8589934592  // a temporary (of a join, a value block) given a copy of what ends before it, and what takes its value over: made where a `^` hands that back, if codegen did not make it on the way
@@ -753,6 +755,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_fc_ret_changed 0
 : ~ i g_fc_ret_sel -1  // the owners a `ret`'s join or value block moved out, each with its value before (a vector of pairs)
 : ~ i g_fc_ret_ws 0  // …the ones of them watched while the `;` blocks run (a set)
+: ~ i g_fc_arm_lends 0  // the loans of a local that an arm of a call's argument lent, the call's result being that lend (a set)
 : ~ i g_fc_ret_fresh 0  // some return hands back a value of the function's own that holds something
 : ~ i g_fc_twice 0  // some return hands back a literal naming a parameter twice (check.py's twice, AGORA-995)
 : ~ i g_fc_moved_vid -1  // the last value moved that holds views of its own parts: the binding, and those loans (a set)
@@ -935,6 +938,7 @@ $ `stdlib/std/source.nu`
 : i TG_NP 40  // a part with no copy, read under a name that can be assigned again: lent there, not to be handed on (part_lent, AGORA-1496)
 : i TG_IN 42  // a place inside a raw string that raw code may have handed back (call_result, AGORA-1757)
 : i TG_JT 39  // a loan ended on one path only, as the values of the other path hold it at a join: alive (AGORA-869)
+: i TG_AR 43  // a parameter that a join's arm or an `=` gave a binding on some runs, as a part of the binding's value is lent there (eng_arm_runs, AGORA-1845)
 : i TG_LP 41  // the part a copy lent on some runs had before it was given a new one, as its readers read it on there (AGORA-1748)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
 : ~ i g_fc_dbefore -1  // an armed `;` block (its number) → the variables that had a value when it was armed + 1 (a set)
@@ -20743,12 +20747,14 @@ unsafe @ eng_byte s w i k → i {
 // Is there no value of type `t` a slot of a container could be left with, once
 // what was in it has been taken out? A slot is left all zeros, and the
 // container releases it with the rest: a destructor of the program's own
-// would run on a value nobody made (AGORA-1489). An element of such a type
-// stays where it is, as a `~` loop's does; vec_pop and vec_remove hand it
-// over.
+// would run on a value nobody made (AGORA-1489), and what reads the place next
+// would read one: a Vec with no storage, a variant with no payload (AGORA-1903).
+// An element of such a type stays where it is, as a `~` loop's does; vec_pop and
+// vec_remove hand it over.
 @ et_slot_no_empty i t → b {
     ? | < t 0 ( et_scalar t ) { ^ F } {}
-    ^ ( __zero_drops_user ( eng_str ( et_at t ET_NAME ) ) 0 )
+    : s ty ( eng_str ( et_at t ET_NAME ) )
+    ^ || ( __zero_drops_user ty 0 ) && ! ( et_copyable t ) ! ( __zeros_are_a_value ty g_root_syms )
 }
 
 // An element a getter lent (`ov`) handed over by `what` while its container
@@ -21973,12 +21979,41 @@ unsafe @ eng_byte s w i k → i {
     ^ ( av_make OW_L ( av_loans av ) al rheld ( av_call av ) )
 }
 
+// The literal temporary `vid` is read where it stands, by a part of it (`. @ B
+// { k 1 } n`) or matched: codegen gives it an owner, or releases what the read
+// leaves, so it has taken what it names, as a literal bound to a name has. A
+// value it only borrows, of a type with no copy, it cannot take.
+@ eng_lit_opened i st i vid i line → v {
+    ? || != ( fv_kind vid ) VK_TEMP == ( st_av st vid ) 0 { ^ } {}
+    ? != 0 ( wv_at g_fx_nocopy vid ) {
+        ( eng_nocopy line ( st_av st vid ) ( nurl_str_cat3 `field ` ( nurl_str_int & ( wv_at g_fx_nocopy vid ) - NC_BOXED 1 ) `: a borrowed value would have to be copied here, and it cannot be copied` ) `` `` )
+        ( wv_put g_fx_nocopy vid 0 )
+    } {}
+    ? != 0 ( wv_at g_fx_agg vid ) {
+        : i av ( move_out st vid line )
+        ( st_put st vid ( av_make OW_O ( av_loans av ) ( av_alias av ) ( av_held av ) F ) )
+    } {}
+}
+
+// …and so has a join's value that an arm gave such a literal, `( f ? c @ B { p 1 }
+// ( mk ) )`, for a callee that only reads it as well: one flag says of the whole value
+// that the join made it. (A literal no join was given is lent to the callee.)
+@ eng_joined_args i st i ops i line → v {
+    : ~ i k 0
+    ~ < k ( wv_len ops ) {
+        : i op ( wv_at ops k )
+        ? && && ( op_is_place op ) == ( pl_path op ) 0 && == ( fv_kind ( pl_var op ) ) VK_TEMP != 0 & ( wv_at g_fx_nocopy ( pl_var op ) ) NC_JOINED { ( eng_lit_opened st ( pl_var op ) line ) } {}
+        = k + k 1
+    }
+}
+
 // The value of operand `op`, read. The key for a loan the read makes is
 // (`ktag`, `ka`): the caller's, so each read in a statement makes its own.
 @ eng_read i st i op i line i ktag i ka → i {
     ? ! ( op_is_place op ) { ^ g_av_none } {}
     : i vid ( pl_var op )
     : i path ( pl_path op )
+    ? != path 0 { ( eng_lit_opened st vid line ) } {}
     : i av ( st_av st vid )
     ? == av 0 { ^ g_av_none } {}
     : i own ( av_own av )
@@ -23031,6 +23066,14 @@ unsafe @ eng_byte s w i k → i {
     ( nurl_str_cat3 `Give ` ( eng_vname vid ) ` only values of its own (one a call hands over, one taken out of its container with vec_remove or vec_pop)` ) cure ) )
 }
 
+// `by` takes `vid` over, a payload that a match's temporary keeps (eng_kept_pay).
+@ eng_kept_pay_err i line i vid s by → v {
+    ( eng_err_h line EG_TAKESBORROW ( nurl_str_cat4
+    ( nurl_str_cat3 ( eng_vname vid ) ` is a payload of the value the '??' matched, which keeps it and releases it after, and ` by )
+    ( nurl_str_cat3 ` takes it over. A '` ( llvm_to_nurl ( eng_str ( et_at ( fv_ty vid ) ET_NAME ) ) ) `' cannot be copied, so it would be released twice. ` )
+    `Have the '??' answer the payload, bind that, and hand the binding on.` `` ) )
+}
+
 // A closure that runs here gives away the value of `vid`, which borrows it
 // and cannot be copied (__eng_lent_part).
 @ eng_clo_lent_err i st i line i vid → v {
@@ -23127,12 +23170,19 @@ unsafe @ eng_byte s w i k → i {
             // stand in for it: the literal owns its fields)
             // (…handed back too, where it is its own on other runs. AGORA-1804)
             ? && || ! ( fx_has vid FX_RET_AGG ) == ( st_own st b ) OW_O ( eng_maybe_lent st b ) { ( eng_maybe_lent_err line b `this literal` F ) } {}
+            ? && ! ( fx_has vid FX_RET_AGG ) ( eng_kept_pay st b ) { ( eng_kept_pay_err line b `this literal` ) } {}
             ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
                 ? == ( st_own st b ) OW_O { ( eng_ho_goes st b line ) } {}
                 ? != 0 g_f_np { ( part_lent_gone st b line ) } {}
                 // (a literal has no flag for one field: it would own on every
                 // run what a call lent it on some, AGORA-1774)
-                ? && ! ( fv_agglend vid ) ( eng_own_on_some_runs st b ) { ( eng_lent_given_err b line ) } { ( eng_lent_given st b 0 line ) }
+                ? && ! ( fv_agglend vid ) ( eng_own_on_some_runs st b ) { ( eng_lent_given_err b line ) } {
+                    // (…nor what an arm lent out of a parameter this function
+                    // does not own, `: ?H w ? c o ( mk )`: as the join itself
+                    // named in the literal is refused. An `inout` one's value
+                    // goes, its place left empty.)
+                    ( eng_lent_given st b ? ( fv_agglend vid ) 0 3 line )
+                }
                 ( eng_owners_given st b line )
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
@@ -23481,6 +23531,31 @@ unsafe @ eng_byte s w i k → i {
     ^ T
 }
 
+// Does `vid` hold, under any name, a payload with no copy of an enum that a match
+// keeps in a temporary, or a part of one? The temporary releases the payload with the
+// enum. A return, an `=` and a join's arm take it out of there; a callee or a literal
+// that is given it by a name does not.
+@ eng_kept_pay i st i vid → b {
+    ? == g_fx_tmp_pays 0 { ^ F } {}
+    ? ( fx_has vid | FX_TMP_PAY FX_PAY_NAME ) { ^ T } {}
+    : i av ( st_av st vid )
+    ? || == av 0 != ( av_own av ) OW_L { ^ F } {}
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        ? ( fx_has ( pl_var ( sq_at al k ) ) | FX_TMP_PAY FX_PAY_NAME ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// `vid` is given `rv`: a second name of such a payload, or a block that ends in one?
+@ eng_pay_named i vid i rv → v {
+    ? || == g_fx_tmp_pays 0 ( fv_mut vid ) { ^ } {}
+    : i src ( rv_use_var rv )
+    ? && >= src 0 ( fx_has src | FX_TMP_PAY FX_PAY_NAME ) { ( fx_set vid FX_PAY_NAME ) } {}
+}
+
 // The bindings that arms of `av`, a join handed back, name whole go with it:
 // this function's `sink` parameters that one selected are moved (which: the
 // answer), and one that borrows a local on some runs, `: ~ T e ? c m ( mk )`,
@@ -23770,7 +23845,8 @@ unsafe @ eng_byte s w i k → i {
 // a local an arm selected counts. What a call or a field lent of a local is no
 // value to hand back anyhow. 2, stored or kept by a callee: a parameter that an
 // arm names whole counts, too, which a `sink` takes over. 3, given to a `sink`:
-// as 2, but an `inout` parameter's value goes there, its place left empty.)
+// as 2, but an `inout` parameter's value goes there, its place left empty. 4,
+// read for a part: as 3, but a local's value goes with the binding.)
 @ eng_join_lends i st i vid i how → b {
     : b mut ( fx_has vid FX_JOIN_LENT )
     ? && ! mut ! ( fx_has vid FX_JOIN_BOUND ) { ^ F } {}
@@ -23782,7 +23858,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len sel ) {
         : i x ( pl_var ( sq_at sel k ) )
-        ? && != x vid ? == ( fv_kind x ) VK_LOCAL mut && && && != how 1 == ( st_own st x ) OW_P ! ( eng_sink_pay st ( sq_at sel k ) F ) ! && == how 3 ( __eng_inout_empties x ) { ^ T } {}
+        ? && != x vid ? == ( fv_kind x ) VK_LOCAL && mut != how 4 && && && != how 1 == ( st_own st x ) OW_P ! ( eng_sink_pay st ( sq_at sel k ) F ) ! && >= how 3 ( __eng_inout_empties x ) { ^ T } {}
         = k + k 1
     }
     ? == how 1 { ^ F } {}
@@ -23838,14 +23914,30 @@ unsafe @ eng_byte s w i k → i {
     ^ ? || outlives ? block == ( wv_at g_fx_tail e ) + x 1 != path 0 x -1
 }
 
-// …through a second name, which stands for the owners `al` (places) whole.
+// …through a second name, which stands for the owners `al` (places) whole. (Of
+// one that is what a call lends on some runs, the second name is that too.)
 @ eng_alias_lent_given i st i al i line → v {
     : ~ i k 0
     ~ < k ( sq_len al ) {
         : i a ( sq_at al k )
-        ? == ( pl_path a ) 0 { ( eng_lent_given st ( pl_var a ) 0 line ) } {}
+        ? == ( pl_path a ) 0 {
+            ? ( eng_call_lends st ( pl_var a ) ) { ( eng_lent_given_err ( pl_var a ) line ) } { ( eng_lent_given st ( pl_var a ) 0 line ) }
+        } {}
         = k + k 1
     }
+}
+
+// …where the second name is given to a literal: is one of them what a call lends
+// on some runs? A literal that is only read by the call it is an argument of
+// takes nothing (g_fx_nocopy says so to whatever does).
+@ eng_alias_runs_lent i st i al → b {
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        ? && == ( pl_path a ) 0 ( eng_own_on_some_runs st ( pl_var a ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // A join's temporary `vid`, of a type with no copy, goes to what will own its
@@ -24173,7 +24265,7 @@ unsafe @ eng_byte s w i k → i {
 // Is `av`, the literal `vid`, one with a variant's box that lends nothing but
 // parameters with no copy, named whole?
 @ __eng_boxed_params i vid i av → b {
-    ? || < ( wv_at g_fx_nocopy vid ) NC_BOXED != ( av_own av ) OW_L { ^ F } {}
+    ? || == 0 & ( wv_at g_fx_nocopy vid ) NC_BOXED != ( av_own av ) OW_L { ^ F } {}
     : i al ( av_alias av )
     : ~ i a 0
     ~ < a ( sq_len al ) {
@@ -24253,7 +24345,7 @@ unsafe @ eng_byte s w i k → i {
         // (…a variant's literal handed back out of a value block or a join's arm, `^
         // { @ U { One p } }`: the box is the result's own, and p goes in it there,
         // as it does in `^ @ U { One p }`. AGORA-1805)
-        ? && to_temp && ( fx_has dest_vid FX_RET_AGG ) ( __eng_boxed_params ovid av ) { = av ( __eng_boxed_goes st ovid av line ) } { ? to_temp { ( wv_put g_fx_nocopy dest_vid ( wv_at g_fx_nocopy ovid ) ) } {
+        ? && to_temp && ( fx_has dest_vid FX_RET_AGG ) ( __eng_boxed_params ovid av ) { = av ( __eng_boxed_goes st ovid av line ) } { ? to_temp { ( wv_put g_fx_nocopy dest_vid | ( wv_at g_fx_nocopy ovid ) ? && ( fx_has dest_vid FX_JOIN_TEMP ) ! ( fx_has dest_vid FX_BLOCK_TEMP ) NC_JOINED 0 ) } {
                 ( eng_nocopy line av ( nurl_str_cat3 `field ` ( nurl_str_int & ( wv_at g_fx_nocopy ovid ) - NC_BOXED 1 ) `: a borrowed value would have to be copied here, and it cannot be copied` ) `` `` )
             } }
     } {}
@@ -24972,12 +25064,16 @@ unsafe @ eng_byte s w i k → i {
 // takes the value on, by this name or a second one (take_payload, move_out).
 // A payload a `??` arm binds goes on through a `: ~` name of it: codegen
 // follows that one to its option.
+// So does the value of a block that ends in a payload read by its number,
+// `{ . q 1 }`: nothing tells the option that it went, and the option releases
+// it (AGORA-1897). (A field a block ends in is refused where it is taken.)
 @ part_lent i st i vid i vty i rv i new → i {
-    ? || == vty ET_NONE || != ( fv_kind vid ) VK_LOCAL || ( et_is_view vty ) || == ( et_kind vty ) EK_CLOSURE || ! ( et_owning vty ) ( et_copyable vty ) { ^ new } {}
+    : b tail && && == ( fv_kind vid ) VK_TEMP == ( ec rv ) RV_USE < ( rv_use_var rv ) 0
+    ? || == vty ET_NONE || && ! tail != ( fv_kind vid ) VK_LOCAL || ( et_is_view vty ) || == ( et_kind vty ) EK_CLOSURE || ! ( et_owning vty ) ( et_copyable vty ) { ^ new } {}
     : i src ( rv_use_var rv )
     : b part & == ( ec rv ) RV_USE < src 0
     : b named | part & >= src 0 ( fx_has src FX_PART_NAME )
-    ? ! ( fv_mut vid ) {
+    ? && ! tail ! ( fv_mut vid ) {
         ? named { ( fx_set vid FX_PART_NAME ) } {}
         ^ new
     } {}
@@ -24986,7 +25082,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i a 0
     ~ < a ( sq_len al ) {
         : i pl ( sq_at al a )
-        ? && != ( pl_path pl ) 0 || named ( path_of_field ( pl_path pl ) ) {
+        ? && != ( pl_path pl ) 0 ? tail && != ( fv_kind ( pl_var pl ) ) VK_TEMP ! ( path_of_field ( pl_path pl ) ) || named ( path_of_field ( pl_path pl ) ) {
             ( el_key3 TG_NP rv pl )
             = loans ( sq_add loans ( eng_loan st pl LK_HANDLE ) )
             = g_f_np 1
@@ -25069,14 +25165,43 @@ unsafe @ eng_byte s w i k → i {
 
 // Those of `runs` whose lender keeps the value where a literal takes it. An option
 // or a result (`ty`) that is lent out of a local whole brings the local's value
-// along on those runs, told apart by its buffer.
+// along on those runs, told apart by its buffer. (Not one that an arm of the
+// call's argument lent, `( id ? c a ( mk ) )`: the call was not given `a` by name,
+// so no code compares the two, and `a` keeps its value. AGORA-1906)
 @ eng_runs_kept i runs i ty → i {
     ? && != ( et_kind ty ) EK_OPT != ( et_kind ty ) EK_RES { ^ runs } {}
     : ~ i out 0
     : ~ i k 0
     ~ < k ( sq_len runs ) {
         : i pl ( el_place ( sq_at runs k ) )
-        ? ! && == ( pl_path pl ) 0 == ( fv_kind ( pl_var pl ) ) VK_LOCAL { = out ( sq_add out ( sq_at runs k ) ) } {}
+        ? || ! && == ( pl_path pl ) 0 == ( fv_kind ( pl_var pl ) ) VK_LOCAL ( sq_has g_fc_arm_lends ( sq_at runs k ) ) { = out ( sq_add out ( sq_at runs k ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// What the local `vid`, of a type with no copy, that owns its value on other runs
+// borrows on those a join's arm or an `=` gave it what the caller keeps, or a part
+// of what another value keeps. (Not of a local an arm named: its value goes with the
+// binding.)
+@ eng_arm_runs i st i vid → i {
+    : i av ( st_av st vid )
+    ? || == av 0 != ( av_own av ) OW_O { ^ 0 } {}
+    : i named ( eng_param_names st vid av )
+    ? && == named 0 ! ( eng_join_lends st vid 4 ) { ^ 0 } {}
+    : ~ i out 0
+    : i loans ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE { = out ( sq_add out l ) } {}
+        = k + k 1
+    }
+    : i al ( av_alias av )
+    = k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        ? && == out 0 == ( fv_kind ( pl_var a ) ) VK_PARAM { ( el_key2 TG_AR a ) = out ( sq_add out ( eng_loan st a LK_HANDLE ) ) } {}
         = k + k 1
     }
     ^ out
@@ -25084,15 +25209,16 @@ unsafe @ eng_byte s w i k → i {
 
 // What the parts `al` (places) of owners are lent on some runs: a part of a
 // value that a call lends on some runs, `: ?K o ( pick v c )`, is lent on those
-// runs too. Only of a part that has no copy: any other is copied where it is
-// lent.
+// runs too, and so is one of what a join or an `=` gave a parameter on some, `: ~
+// ?K o ? c p ( mk )` (AGORA-1845). Only of a part that has no copy: any other is
+// copied where it is lent.
 @ eng_runs_lent i st i al → i {
     : ~ i out 0
     : ~ i k 0
     ~ < k ( sq_len al ) {
         : i a ( sq_at al k )
         : i vid ( pl_var a )
-        : i runs ? == ( pl_path a ) 0 0 ( eng_call_runs ( st_av st vid ) vid )
+        : i runs ? == ( pl_path a ) 0 0 ( sq_union ( eng_call_runs ( st_av st vid ) vid ) ( eng_arm_runs st vid ) )
         ? != runs 0 {
             : i pty ( eng_ty_of a )
             : i ty ( fv_ty vid )
@@ -28904,8 +29030,12 @@ unsafe @ eng_byte s w i k → i {
                 ? ( fx_has ( pl_var op ) FX_JOIN_TEMP ) { ( wv_put avs e ( st_av st ( pl_var op ) ) ) } {}
             } { ? != ( wv_at g_fx_blkp ( pl_var op ) ) 0 { ( wv_put avs e ( eng_block_arg st ( pl_var op ) name line ) ) } {} }
         } {}
+        ? && && != g_fx_tmp_pays 0 ( op_is_place op ) && == ( pl_path op ) 0 || ( smw_has ( smb sb SM_CONSUMES ) e ) ( smb_stores_value sb e ) {
+            ? ( eng_kept_pay st ( pl_var op ) ) { ( eng_kept_pay_err line ( pl_var op ) ( eng_fname name ) ) } {}
+        } {}
         = e + e 1
     }
+    ( eng_joined_args st ops line )
     // consumed arguments
     : ~ i copied 0
     // (…and the ones moved into it here: taken out of their bindings,
@@ -30158,6 +30288,7 @@ unsafe @ eng_byte s w i k → i {
                     : i nl ( __el_keyed ( el_place l ) LK_HANDLE )
                     ( el_add_deep nl ( el_deep l ) )
                     = loans ( sq_add loans nl )
+                    = g_fc_arm_lends ( sq_add g_fc_arm_lends nl )
                 } { = loans ( sq_add loans l ) }
                 = ml + ml 1
             }
@@ -31196,6 +31327,7 @@ unsafe @ eng_byte s w i k → i {
         = i 0
         ~ < i n { ( rawf_touch ( wv_at ops + i 1 ) ( wv_at avs i ) ) = i + i 1 }
     } {}
+    ( eng_joined_args st ops line )
     : b frozen ( clo_args_frozen st cav ops avs line )
     : i dead0 ( st_dead st )
     ( run_closures st ( av_held cav ) WK_CLO_CALLED 0 line )
@@ -32521,7 +32653,13 @@ unsafe @ eng_byte s w i k → i {
                     : i al ( av_alias cur )
                     // (…not what a call lent, which is copied, AGORA-1842)
                     : b all && ( eng_cursor_hands_on st al ) ! ( eng_gives_copy ov cur ( sq_at al 0 ) )
-                    ? all { ( eng_alias_lent_given st al line ) } {}
+                    ? all {
+                        : ~ i ak 0
+                        ~ < ak ( sq_len al ) { ? == ( pl_path ( sq_at al ak ) ) 0 { ( eng_lent_given st ( pl_var ( sq_at al ak ) ) 0 line ) } {} = ak + ak 1 }
+                        ? ( eng_alias_runs_lent st al ) {
+                            ? ( fx_has dest FX_RET_AGG ) { ( eng_lent_given_err ov line ) } { ( wv_put g_fx_nocopy dest + i 1 ) }
+                        } {}
+                    } {}
                     // (the cursor is read first, as every value a literal
                     // takes is: a binding with a field taken out of it, or
                     // given a new one, is not whole any more)
@@ -32601,7 +32739,16 @@ unsafe @ eng_byte s w i k → i {
                         ? & & in_box ! keeps_param | param_parts agglend {
                             ( eng_err_named line EG_NOCOPY ( nurl_str_cat3 `payload ` ( nurl_str_int + i 1 ) `: the variant keeps it in a block of its own, and a borrowed value would have to be copied into that, which it cannot be` ) `` `` )
                         } {}
-                        ? | | | param_parts keeps_param handon agglend {
+                        // (…and an element of a container a closure captured: the
+                        // closure's environment keeps the container as it is, as
+                        // eng_slot_take says)
+                        : ~ b cap_elem && && whole ( fx_has ov FX_SLOT ) && != al 0 ! ( fx_has dest FX_RET_AGG )
+                        ? cap_elem {
+                            = cap_elem F
+                            : ~ i a 0
+                            ~ < a ( sq_len al ) { : i sv ( pl_var ( sq_at al a ) ) ? && >= ( fv_pidx sv ) 0 < ( fv_pidx sv ) g_f_ncap { = cap_elem T } {} = a + a 1 }
+                        } {}
+                        ? | | | | param_parts keeps_param handon agglend cap_elem {
                             // a part of a parameter, read in place: the literal
                             // is a lend of the caller's value, good to hand
                             // back as it is and nothing else
@@ -32621,7 +32768,14 @@ unsafe @ eng_byte s w i k → i {
                                 // (…a parameter's container too: the element is
                                 // taken out of its slot, a change to its
                                 // elements, agora #204)
-                                ~ & slot < a ( sq_len al ) { : i so ( st_own st ( pl_var ( sq_at al a ) ) ) ? & != so OW_O != so OW_P { = slot F } {} = a + a 1 }
+                                // (…but a closure's capture: its environment keeps the
+                                // container as it is, as eng_slot_take says)
+                                ~ & slot < a ( sq_len al ) {
+                                    : i sv ( pl_var ( sq_at al a ) )
+                                    : i so ( st_own st sv )
+                                    ? || & != so OW_O != so OW_P && >= ( fv_pidx sv ) 0 < ( fv_pidx sv ) g_f_ncap { = slot F } {}
+                                    = a + a 1
+                                }
                             } {}
                             // (the payload of an option or a result a local
                             // of this function owns, named in a literal handed
@@ -33143,6 +33297,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ( carry_call_lent vid rv )
     ( eng_note_called vid rv )
+    ( eng_pay_named vid rv )
     ? & & == rk RV_USE == kind VK_LOCAL ! ( fv_mut vid ) {
         // (a binding read out of a field of another: which one)
         : i uop ( eng_op ( ec + rv 1 ) )
@@ -33580,6 +33735,7 @@ unsafe @ eng_byte s w i k → i {
         ? cpc { ? | | == cown OW_O == cown OW_P == cown OW_L { = flags | flags TF_KEEP_LEND } {} } {}
         ( carry_call_lent vid rv )
         ( eng_note_called vid rv )
+        ? && == kind VK_TEMP ( fx_has vid FX_BLOCK_TEMP ) { ( eng_pay_named vid rv ) } {}
         ? & & & & == kind VK_TEMP >= psrc 0 != vty ET_NONE ! ( et_is_view vty ) & & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) & ( fx_has psrc FX_PAYLOAD ) ( eng_own_payload st ( st_av st psrc ) ) {
             // an arm's payload of an option a local owns, handed out by a
             // value `??`: it goes over with its option - the walk moves it
@@ -35168,6 +35324,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? == op CO_MATCH {
         : i mop ( eng_op ( ec + at 1 ) )
+        ? ( op_is_place mop ) { ( eng_lit_opened st ( pl_var mop ) ln ) } {}
         ( eng_read st mop ln TG_MATCH at )
         ? & & ( op_is_place mop ) == ( pl_path mop ) 0 ( fx_has ( pl_var mop ) FX_CALL_MIXED ) {
             // a payload matched straight out of a call that answers per
@@ -36429,7 +36586,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_loopseen ( im_new )
     ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
-    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_twice 0
+    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0
