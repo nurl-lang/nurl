@@ -162,7 +162,7 @@ try {
     # Stopped at any rename of the swap, the prefix is still a NURL install
     # and the next run ends the job (AGORA-1909). A rename that fails instead
     # takes the ones before it back.
-    $stops = 0; $unrepaired = @(); $lost = @(); $undone = @(); $gone = @(); $kept = 0
+    $stops = 0; $unrepaired = @(); $lost = @(); $undone = @(); $gone = @(); $mixed = @(); $kept = 0
     for ($k = 1; ; $k++) {
         New-Prefix -Installed
         $rc = Stop-Release $prefix $k "kill"
@@ -170,6 +170,11 @@ try {
         if ($rc -ne 99 -or $k -gt 60) { Write-Host $out; throw "the installer stopped at rename $k in another way (exit $rc)" }
         $stops++
         if ((Read-Text "credentials") -ne "publish-token" -or (Read-Text "bin\mytool.exe") -ne "installed by nurlpkg") { $lost += $k }
+        # (`nurl upgrade` reads the version in build\: the new one is there when
+        # all the rest is, the old commands gone.)
+        if ((Read-Text "build\nurlc.exe") -eq "new compiler" -and ((Read-Text "stdlib\core\string.nu") -ne "new stdlib" -or
+            (Read-Text "bin\nurl.bat") -ne "new nurl" -or (Read-Text "nurl.bat") -ne "new driver" -or
+            $null -ne (Read-Text "bin\nurl-cert.exe"))) { $mixed += $k }
         $rc = Install-Release
         if ($rc -ne 0 -or (Read-Text "build\nurlc.exe") -ne "new compiler" -or (Read-Text "bin\nurl.bat") -ne "new nurl" -or
             (Read-Text "stdlib\core\string.nu") -ne "new stdlib" -or $null -ne (Read-Text "bin\nurl-cert.exe") -or
@@ -196,6 +201,7 @@ try {
     }
     Check ($stops -ge 10) "the installer was stopped at each of its $stops renames"
     Check ($lost.Count -eq 0) "  no file of the user's is lost ($lost)"
+    Check ($mixed.Count -eq 0) "  the version it shows is new when all of it is ($mixed)"
     Check ($unrepaired.Count -eq 0) "  and running it again ends the job ($unrepaired)"
     Check ($undone.Count -eq 0) "a rename that fails leaves the old toolchain whole ($undone)"
     Check ($gone.Count -eq 0 -and $kept -ge 5) "what cannot be put back is kept ($gone)"
@@ -239,6 +245,14 @@ try {
         $rc = Install-Release
         Check ($rc -ne 0 -and (Read-Text "docs\thesis.txt") -eq "not a toolchain" -and (Read-Text $theirs) -eq "mine" -and
             $null -eq (Read-Text "nurl.bat")) "a directory that is not a NURL install is refused, with a $theirs in it"
+    }
+    foreach ($theirs in @("bin\nurlc.bat", "bin\nurlc.exe", "nurl.bat")) {
+        New-Prefix -Installed
+        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath (Join-Path $prefix $theirs)
+        Write-Tree $prefix @{ "$theirs\photo.jpg" = "mine" }
+        $rc = Install-Release
+        Check ($rc -ne 0 -and $out -match "is a directory" -and (Read-Text "$theirs\photo.jpg") -eq "mine" -and
+            (Read-Text "build\nurlc.exe") -eq "old compiler" -and (Get-Leftover).Count -eq 0) "a directory named $theirs is not deleted"
     }
     New-Prefix -Installed
     Write-Tree $prefix @{ "notes.old-deadbeef" = "mine"; "bin\mytool.exe.old-deadbeef" = "mine"; ".stage-deadbeef\photo.jpg" = "mine"

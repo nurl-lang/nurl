@@ -303,32 +303,44 @@ try {
     # after the last of them: stopped anywhere in between, the prefix has every
     # old and new file still, and a second run finishes the job. A step that
     # fails (a file somebody holds open) takes back the ones before it.
-    $swap = New-Swap $Prefix $stage
     $binDir = Join-Path $Prefix "bin"
-    $madeBin = -not (Test-Path -LiteralPath $binDir)
-    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     $newBin = Join-Path $new "bin"
     $shipped = @(Get-ChildItem -Force -LiteralPath $new | ForEach-Object { $_.Name })
     $shippedBin = @(Get-ChildItem -Force -LiteralPath $newBin | ForEach-Object { $_.Name })
+    # Command names that go though nothing takes their place. (.exe names: a
+    # NURL_HOME that once held them, or a nurl-cert that `nurlpkg install` put
+    # there, would be found before the .bat shim. And the shims of the tools an
+    # archive may come without: left behind, they would call an executable that
+    # is gone.)
+    $retired = @(@("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
+                   "nurlfmt.bat", "nurl-cert.bat") | Where-Object { $shippedBin -notcontains $_ })
+    # A directory where the toolchain has a file is somebody's own.
+    $files = @(Get-ChildItem -Force -File -LiteralPath $new | ForEach-Object { $_.Name }) +
+        @($shippedBin + $retired | ForEach-Object { Join-Path "bin" $_ })
+    foreach ($f in $files) {
+        $path = Join-Path $Prefix $f
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            throw "$path is a directory, and the toolchain has a file of that name: move it away and run the installer again. Nothing in $Prefix was replaced."
+        }
+    }
+    $swap = New-Swap $Prefix $stage
+    $madeBin = -not (Test-Path -LiteralPath $binDir)
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
         if ($shipped -notcontains $d) { Switch-ToolchainPath $swap $d $null }
     }
     foreach ($name in $shipped) {
-        if ($name -ne "bin") { Switch-ToolchainPath $swap $name (Join-Path $new $name) }
+        if (@("bin", "build") -notcontains $name) { Switch-ToolchainPath $swap $name (Join-Path $new $name) }
     }
     # bin\ is merged file by file, because it also holds what `nurlpkg install`
-    # put there; and last, so the commands name a toolchain that is there.
+    # put there.
     foreach ($name in $shippedBin) {
         Switch-ToolchainPath $swap (Join-Path "bin" $name) (Join-Path $newBin $name)
     }
-    # (.exe names too: a NURL_HOME that once held them, or a nurl-cert that
-    # `nurlpkg install` put there, would be found before the .bat shim.)
-    # (And the shims of the tools an archive may come without: left behind,
-    # they would call an executable that is gone.)
-    foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
-                     "nurlfmt.bat", "nurl-cert.bat")) {
-        if ($shippedBin -notcontains $f) { Switch-ToolchainPath $swap (Join-Path "bin" $f) $null }
-    }
+    foreach ($f in $retired) { Switch-ToolchainPath $swap (Join-Path "bin" $f) $null }
+    # build\ last. `nurl upgrade` runs from there and reads the version there,
+    # so until all the rest is in place it does not say there is nothing to do.
+    if ($shipped -contains "build") { Switch-ToolchainPath $swap "build" (Join-Path $new "build") }
 
     if (-not (Test-Path -LiteralPath (Join-Path $binDir "nurl.bat"))) {
         throw "install looks incomplete: $binDir\nurl.bat missing."

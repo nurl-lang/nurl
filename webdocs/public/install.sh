@@ -259,12 +259,33 @@ mkdir -p "$new" "$old/bin" || err "cannot create staging directory $stage"
 # just this one — extend the trap that already owns $tmp. A swap that failed on
 # the way is taken back first: what went in goes back to the staging directory,
 # and what was there is there again.
+#
+# $swapped has a line for each path begun: its name where something was there,
+# +name where nothing was. What is in $old is whole (switch_path), so it goes
+# back whatever has come in its place, half a copy too; and what is not in
+# $old was not touched yet.
 undo_swap() {
     printf '%s' "$swapped" | {
         rc=0
         while IFS= read -r rel; do
-            there "$new/$rel" || mv "$PREFIX/$rel" "$new/$rel" || rc=1
-            if there "$old/$rel" && ! there "$PREFIX/$rel"; then mv "$old/$rel" "$PREFIX/$rel" || rc=1; fi
+            at="$PREFIX/${rel#+}"
+            back="$new/${rel#+}"
+            case "$rel" in
+                +*)
+                    there "$at" || continue
+                    if there "$back"; then rm -rf "${at:?}" || rc=1
+                    else mv "$at" "$back" || rc=1; fi
+                    ;;
+                *)
+                    there "$old/$rel" || continue
+                    # (still the one file under both names: it never left)
+                    if [ ! -L "$at" ] && [ "$old/$rel" -ef "$at" ]; then continue; fi
+                    if [ -L "$at" ]; then rm -f "$at"
+                    elif [ -d "$at" ]; then { ! there "$back" && mv "$at" "$back"; } || { rc=1; continue; }
+                    fi
+                    mv -f "$old/$rel" "$at" || rc=1
+                    ;;
+            esac
         done
         exit $rc
     }
@@ -309,22 +330,27 @@ smoke() {
     [ -x "$bin" ] || return 0
     # Any argument works — the dynamic loader resolves all NEEDED libraries
     # before main() runs, so a missing .so surfaces regardless of CLI args.
-    out="$("$bin" --version 2>&1 || true)"
+    rc=0
+    out="$("$bin" --version 2>&1)" || rc=$?
     # glibc ld.so: "error while loading shared libraries: libX.so.N: cannot open…"
     # FreeBSD rtld:  Shared object "libX.so.N" not found, required by "nurlc"
-    case "$out" in
-        *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
+    # Whatever the words, 127 (no loader, or no library) and 126 (not a program
+    # for this machine) say that it did not run.
+    case "$rc:$out" in
+        126:* | 127:* | *"error while loading shared libraries"* | *"cannot open shared object"* | *"Shared object"*"not found"*)
             lib="$(printf '%s\n' "$out" | sed -n 's/.*\(lib[A-Za-z0-9._+-]*\.so[.0-9]*\).*/\1/p' | head -n1)"
             info ""
-            info "ERROR: $(basename "$bin") cannot start — missing shared library: ${lib:-(see below)}"
+            info "ERROR: $(basename "$bin") cannot start here${lib:+ — missing shared library: $lib}"
             info "$out"
             info ""
-            info "Nothing was replaced in $PREFIX. Install the missing library with"
-            info "your package manager, then re-run this installer:"
-            info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides ${lib:-the library}>"
-            info "    Fedora/RHEL:    sudo dnf install -y     <package that provides ${lib:-the library}>"
-            info "    Alpine:         sudo apk add            <package that provides ${lib:-the library}>"
-            info "    FreeBSD:        sudo pkg install -y     <package that provides ${lib:-the library}>"
+            info "Nothing was replaced in $PREFIX."
+            if [ -n "$lib" ]; then
+                info "Install the missing library with your package manager, then re-run this installer:"
+                info "    Debian/Ubuntu:  sudo apt-get install -y <package that provides $lib>"
+                info "    Fedora/RHEL:    sudo dnf install -y     <package that provides $lib>"
+                info "    Alpine:         sudo apk add            <package that provides $lib>"
+                info "    FreeBSD:        sudo pkg install -y     <package that provides $lib>"
+            fi
             info ""
             info "Please also report this at https://github.com/nurl-lang/nurl/issues —"
             info "the shipped toolchain is meant to need only libc."
@@ -349,30 +375,49 @@ smoke "$new/build/nurl-cert"
 # alive for the running process), which is what makes `nurl upgrade` —
 # nurlpkg upgrading the very tree it is executing from — safe here. The
 # Windows installer has to work around the same case differently.
+#
+# (bin/ may be on another file system, or on one with no hard links: a file is
+# copied there, and has its name in $old once it is whole.)
 switch_path() {
-    swapped="$swapped$1
+    if there "$PREFIX/$1"; then
+        swapped="$swapped$1
 "
-    if [ -d "$PREFIX/$1" ] && [ ! -L "$PREFIX/$1" ]; then
-        mv "$PREFIX/$1" "$old/$1"
-    elif [ -e "$PREFIX/$1" ] || [ -L "$PREFIX/$1" ]; then
-        # (a symbolic link, or a file system with no hard links: moved)
-        { [ ! -L "$PREFIX/$1" ] && ln "$PREFIX/$1" "$old/$1" 2>/dev/null; } || mv "$PREFIX/$1" "$old/$1"
+        if [ -L "$PREFIX/$1" ] || [ -d "$PREFIX/$1" ]; then
+            mv "$PREFIX/$1" "$old/$1"
+        else
+            ln "$PREFIX/$1" "$old/$1" 2>/dev/null \
+                || { cp -p "$PREFIX/$1" "$old/.part" && mv "$old/.part" "$old/$1"; }
+        fi
+    else
+        swapped="$swapped+$1
+"
     fi
     mv -f "$new/$1" "$PREFIX/$1"
 }
+# A directory where the toolchain has a file is somebody's own.
+for f in "$new"/* "$new"/.[!.]* "$new/bin/"*; do
+    [ -f "$f" ] || continue
+    f="$PREFIX/${f#"$new"/}"
+    if [ -d "$f" ] && [ ! -L "$f" ]; then
+        err "$f is a directory, and the toolchain has a file of that name: move it away and run the installer again. Nothing in $PREFIX was replaced."
+    fi
+done
 [ -d "$PREFIX/bin" ] || { mkdir "$PREFIX/bin"; made_bin=1; }
-# Everything the archive ships at the top level — build/, stdlib/, docs/, zig/,
+# Everything the archive ships at the top level — stdlib/, docs/, zig/,
 # nurl.sh, env, and whatever a future release adds — without deleting what is
-# there beside it; then bin/, so its commands name a toolchain that is there.
+# there beside it; then bin/; and build/ last. `nurl upgrade` runs from build/
+# and reads the version there, so until the rest is in place it does not say
+# that there is nothing to do.
 for f in "$new"/* "$new"/.[!.]*; do
     [ -e "$f" ] || continue
-    [ "$(basename "$f")" != bin ] || continue
-    switch_path "$(basename "$f")"
+    case "${f##*/}" in bin | build) continue ;; esac
+    switch_path "${f##*/}"
 done
 for f in "$new/bin/"*; do
     [ -e "$f" ] || continue
-    switch_path "bin/$(basename "$f")"
+    switch_path "bin/${f##*/}"
 done
+[ ! -e "$new/build" ] || switch_path build
 
 [ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
 swapped=""

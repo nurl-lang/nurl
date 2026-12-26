@@ -125,7 +125,9 @@ class InstallerUnpack(unittest.TestCase):
         (no trap runs, as when the power goes), or the rename failing; `stuck`,
         every one from there on fails, those that take the swap back too;
         `litter`, it fails and what was downloaded cannot be deleted either;
-        `signal`, the terminal is closed there and at each `mv` after it. No
+        `signal`, the terminal is closed there and at each `mv` after it;
+        `half`, it copies half of a file, as between file systems, and fails
+        (not one of a rename inside the staging directory: that is one step). No
         path with `keeps` in it can be deleted."""
         env = dict(os.environ)
         # (What a run that was killed had downloaded goes with the test.)
@@ -154,7 +156,9 @@ class InstallerUnpack(unittest.TestCase):
                     "PATH={path}; exec mv \"$@\"\n".format(
                         count=shlex.quote(count), fired=shlex.quote(fired), path=shlex.quote(env["PATH"]),
                         test="-ge" if how in ("stuck", "signal") else "-eq", at=stop_at,
-                        fault={"kill": "kill -9 $PPID; exit 1", "signal": "kill -TERM 0"}.get(
+                        fault={"kill": "kill -9 $PPID; exit 1", "signal": "kill -TERM 0", "half":
+                               "for a; do s=$d; d=$a; done; [ \"${s%/.part}\" != \"$s\" ] || [ ! -f \"$s\" ] || [ -d \"$d\" ] || "
+                               "{ rm -f \"$d\"; head -c 5 \"$s\" > \"$d\"; }; exit 1"}.get(
                             how, "echo refused >&2; exit 1")))
             os.chmod(os.path.join(shim, "mv"), 0o755)
             rm = os.path.join(shim, "rm")
@@ -233,6 +237,12 @@ class InstallerUnpack(unittest.TestCase):
             stops += 1
             with self.subTest(killed_at=k):
                 self.assertUserState()
+                # (`nurl upgrade` reads the version in build/: the new one is
+                # there when all the rest is.)
+                if os.path.exists(os.path.join(self.prefix, "build/nurlc")) and self.read("build/nurlc") == "new compiler\n":
+                    self.assertEqual(self.read("stdlib/core/string.nu"), "new stdlib\n")
+                    self.assertEqual(self.read("nurl.sh"), "new driver\n")
+                    self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho new-nurlc\n")
                 r = self.install()
                 self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
                 self.assertEqual(self.read("build/nurlc"), "new compiler\n")
@@ -244,13 +254,36 @@ class InstallerUnpack(unittest.TestCase):
         self.assertGreaterEqual(stops, 7, "the installer was not stopped inside its swap")
 
     def test_a_rename_that_fails_leaves_the_prior_install_whole(self):
-        self.publish(self.good_release())
+        self.rename_fails("fail")
+
+    def test_half_a_copy_is_no_file_put_in_place(self):
+        """Also where nothing was before: half a new command does not stay."""
+        self.rename_fails("half", {"bin/nurlfmt": "#!/bin/sh\necho new-nurlfmt\n"})
+
+    def test_bin_on_another_file_system(self):
+        other = "/dev/shm"
+        if not os.path.isdir(other) or os.stat(other).st_dev == os.stat(self.tmp).st_dev:
+            self.skipTest("no second file system at " + other)
+        elsewhere = tempfile.mkdtemp(prefix="installer's bin-", dir=other)
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        for how in ("fail", "half"):
+            self.rename_fails(how, {"bin/nurlfmt": "#!/bin/sh\necho new-nurlfmt\n"}, elsewhere)
+
+    def rename_fails(self, how, more={}, bin_at=None):
+        self.publish(dict(self.good_release(), **more))
         for k in range(1, 60):
             shutil.rmtree(self.prefix, ignore_errors=True)
             self.prior_install()
-            if self.install(stop_at=k, how="fail").returncode == 0:
+            if bin_at is not None:
+                shutil.rmtree(bin_at)
+                shutil.move(os.path.join(self.prefix, "bin"), bin_at)
+                os.symlink(bin_at, os.path.join(self.prefix, "bin"))
+            if self.install(stop_at=k, how=how).returncode == 0:
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho new-nurl\n")
                 break
-            with self.subTest(failed_at=k):
+            with self.subTest(failed_at=k, how=how):
+                for rel in more:
+                    self.assertFalse(os.path.exists(os.path.join(self.prefix, rel)))
                 self.assertEqual(self.read("build/nurlc"), "old compiler\n")
                 self.assertTrue(os.path.exists(os.path.join(self.prefix, "build/gone-upstream")))
                 self.assertEqual(self.read("stdlib/core/string.nu"), "old stdlib\n")
@@ -295,25 +328,45 @@ class InstallerUnpack(unittest.TestCase):
 
     def test_a_toolchain_that_cannot_start_replaces_nothing(self):
         """…and what a run that was stopped kept is still there after it."""
-        self.prior_install()
-        kept = os.path.join(self.prefix, ".stage.99999999", "old", "docs")
-        os.makedirs(kept)
-        with open(os.path.join(kept, "guide"), "w") as fh:
-            fh.write("the only copy\n")
-        release = self.good_release()
-        release["build/nurlc"] = (
-            "#!/bin/sh\necho \"$0: error while loading shared libraries: libgone.so.5: "
-            "cannot open shared object file\" >&2\nexit 127\n")
-        self.publish(release)
-        r = self.install()
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn(b"libgone.so.5", r.stdout + r.stderr)
-        self.assertEqual(self.read("build/nurlc"), "old compiler\n")
-        self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
-        self.assertEqual(self.read(".stage.99999999/old/docs/guide"), "the only copy\n")
-        self.assertUserState()
-        self.assertEqual([n for n in os.listdir(self.prefix) if n.startswith(".stage.")],
-                         [".stage.99999999"])
+        for says, status in (("error while loading shared libraries: libgone.so.5: "
+                              "cannot open shared object file", 1),
+                             ("Error loading shared library libgone.so.5", 127), ("no such loader", 127)):
+            with self.subTest(says=says):
+                shutil.rmtree(self.prefix, ignore_errors=True)
+                self.prior_install()
+                kept = os.path.join(self.prefix, ".stage.99999999", "old", "docs")
+                os.makedirs(kept)
+                with open(os.path.join(kept, "guide"), "w") as fh:
+                    fh.write("the only copy\n")
+                release = self.good_release()
+                release["build/nurlc"] = "#!/bin/sh\necho \"$0: %s\" >&2\nexit %d\n" % (says, status)
+                self.publish(release)
+                r = self.install()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(says.encode(), r.stdout + r.stderr)
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+                self.assertEqual(self.read(".stage.99999999/old/docs/guide"), "the only copy\n")
+                self.assertUserState()
+                self.assertEqual([n for n in os.listdir(self.prefix) if n.startswith(".stage.")],
+                                 [".stage.99999999"])
+
+    def test_a_directory_where_a_command_goes_is_not_deleted(self):
+        self.publish(self.good_release())
+        for rel in ("bin/nurlc", "nurl.sh"):
+            with self.subTest(directory=rel):
+                shutil.rmtree(self.prefix, ignore_errors=True)
+                self.prior_install()
+                os.remove(os.path.join(self.prefix, rel))
+                os.makedirs(os.path.join(self.prefix, rel))
+                with open(os.path.join(self.prefix, rel, "mine"), "w") as fh:
+                    fh.write("mine\n")
+                r = self.install()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(b"is a directory", r.stdout + r.stderr)
+                self.assertEqual(self.read(rel + "/mine"), "mine\n")
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                self.assertNoStagingLeft()
 
     def test_litter_that_stays_does_not_fail_the_install(self):
         self.publish(self.good_release())
