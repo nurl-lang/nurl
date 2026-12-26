@@ -65,6 +65,28 @@ function Install-Release {
     $script:out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Version $version -Prefix $script:prefix 2>&1 | Out-String
     return $LASTEXITCODE
 }
+# The installer killed at its $At-th rename: nothing of it runs after that, no
+# `finally` either, as when a terminal is closed or the power goes.
+$killer = @'
+param($installer, $version, $prefix, $at, $how)
+$global:killAt = [int]$at; $global:killHow = $how; $global:moves = 0
+function global:Move-Item {
+    param([string]$LiteralPath, [string]$Destination, [switch]$Force)
+    $global:moves++
+    if ($global:moves -ge $global:killAt) {
+        if ($global:killHow -eq "kill") { [Environment]::Exit(99) }
+        if ($global:moves -lt $global:killAt + 20) { throw "the file is open in another program" }
+    }
+    Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force -ErrorAction Stop
+}
+function global:Start-Sleep { }
+& $installer -Version $version -Prefix $prefix
+'@
+function Stop-Release($prefix, [int]$at, $how) {
+    $ErrorActionPreference = "Continue"
+    $script:out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $killerFile $installer $version $prefix $at $how 2>&1 | Out-String
+    return $LASTEXITCODE
+}
 function Get-Leftover {
     @(Get-ChildItem -Force -LiteralPath $script:prefix -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like ".stage-*" -or $_.Name -like "*.old-*" })
@@ -80,6 +102,8 @@ $good = @{
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("nurl-unpack-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $serve = Join-Path $tmp "serve"
 New-Item -ItemType Directory -Force -Path $serve | Out-Null
+$killerFile = Join-Path $tmp "killer.ps1"
+[System.IO.File]::WriteAllText($killerFile, $killer)
 $probe = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0
 $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
 $server = Start-Job -ArgumentList $port, $serve {
@@ -132,6 +156,40 @@ try {
     Check ((Read-Text "bin\nurl-cert.bat") -eq "new nurl-cert" -and $null -eq (Read-Text "bin\nurl-cert.exe")) `
         "nurl-cert is the toolchain's, not one installed from the registry before"
     Check ((Get-Leftover).Count -eq 0) "nothing is left beside it"
+
+    # Stopped at any rename of the swap, the prefix is still a NURL install
+    # and the next run ends the job (AGORA-1909). A rename that fails instead
+    # takes the ones before it back.
+    $stops = 0; $unrepaired = @(); $lost = @(); $undone = @()
+    for ($k = 1; ; $k++) {
+        New-Prefix -Installed
+        $rc = Stop-Release $prefix $k "kill"
+        if ($rc -eq 0) { break }
+        if ($rc -ne 99 -or $k -gt 60) { Write-Host $out; throw "the installer stopped at rename $k in another way (exit $rc)" }
+        $stops++
+        if ((Read-Text "credentials") -ne "publish-token" -or (Read-Text "bin\mytool.exe") -ne "installed by nurlpkg") { $lost += $k }
+        $rc = Install-Release
+        if ($rc -ne 0 -or (Read-Text "build\nurlc.exe") -ne "new compiler" -or (Read-Text "bin\nurl.bat") -ne "new nurl" -or
+            (Read-Text "stdlib\core\string.nu") -ne "new stdlib" -or $null -ne (Read-Text "bin\nurl-cert.exe") -or
+            (Read-Text "credentials") -ne "publish-token" -or (Get-Leftover).Count -ne 0) { $unrepaired += $k; Write-Host $out }
+
+        New-Prefix -Installed
+        $rc = Stop-Release $prefix $k "fail"
+        if ($rc -eq 0 -or (Read-Text "build\nurlc.exe") -ne "old compiler" -or (Read-Text "bin\nurl.bat") -ne "old nurl" -or
+            (Read-Text "bin\nurlc.bat") -ne "old nurlc" -or (Read-Text "build\gone-upstream") -ne "x" -or
+            (Read-Text "bin\nurl-cert.exe") -ne "from the registry" -or (Read-Text "nurl.bat") -ne "old driver" -or
+            $null -ne (Read-Text "libexec\get-nurl.ps1") -or (Get-Leftover).Count -ne 0) { $undone += $k; Write-Host $out }
+    }
+    Check ($stops -ge 10) "the installer was stopped at each of its $stops renames"
+    Check ($lost.Count -eq 0) "  no file of the user's is lost ($lost)"
+    Check ($unrepaired.Count -eq 0) "  and running it again ends the job ($unrepaired)"
+    Check ($undone.Count -eq 0) "a rename that fails leaves the old toolchain whole ($undone)"
+
+    # Stopped while it unpacks into a prefix that had nothing in it.
+    New-Prefix
+    Write-Tree $prefix @{ ".stage-0123abcd\nurl\zig\half.zig" = "half" }
+    $rc = Install-Release
+    Check ($rc -eq 0 -and (Read-Text "bin\nurl.bat") -eq "new nurl" -and (Get-Leftover).Count -eq 0) "a first install stopped while unpacking is no obstacle"
 
     $broken = @{ "the archive is cut short" = $null; "the archive has no bin\nurl.bat" = @{ "build\nurlc.exe" = "new compiler" } }
     foreach ($what in $broken.Keys) {

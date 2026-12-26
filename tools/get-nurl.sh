@@ -206,7 +206,9 @@ esac
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
 if [ -e "$PREFIX" ]; then
-    if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ]; then
+    # (.stage.<pid>: a run that was stopped. Ours, and this one ends it.)
+    if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ] \
+        || ls -d "$PREFIX"/.stage.[0-9]* >/dev/null 2>&1; then
         :
     else
         err "'$PREFIX' exists, is not empty, and is not a NURL install (no bin/nurl) — refusing to overwrite it. Remove it yourself or set NURL_HOME to a fresh path."
@@ -224,11 +226,28 @@ mkdir -p "$PREFIX"
 # and the destructive window is a handful of renames on one filesystem rather
 # than the length of an extraction.
 stage="$PREFIX/.stage.$$"
-rm -rf "$stage"
-mkdir -p "$stage" || err "cannot create staging directory $stage"
-# The staging directory is inside the prefix, so it must be cleaned up on every
-# exit path, not just this one — extend the trap that already owns $tmp.
-trap 'rm -rf "$tmp" "$stage"' EXIT
+aside="$stage.old"
+swapped=""
+rm -rf "$stage" "$aside"
+mkdir -p "$stage" "$aside/bin" || err "cannot create staging directory $stage"
+# Both are inside the prefix, so they must be cleaned up on every exit path,
+# not just this one — extend the trap that already owns $tmp. A swap that
+# failed on the way is taken back first: what went in goes out, and what was
+# there is there again.
+undo_swap() {
+    printf '%s' "$swapped" | while IFS= read -r rel; do
+        if [ ! -e "$stage/$rel" ]; then rm -rf "${PREFIX:?}/$rel"; fi
+        if [ -e "$aside/$rel" ] && [ ! -e "$PREFIX/$rel" ]; then mv "$aside/$rel" "$PREFIX/$rel"; fi
+    done
+}
+cleanup() {
+    [ -z "$swapped" ] || undo_swap || true
+    rm -rf "$tmp" "$stage" "$aside"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 tar xzf "$tmp/$archive" -C "$stage" --strip-components=1 \
     || err "unpacking $archive failed — the existing install in $PREFIX was not touched."
 
@@ -239,38 +258,49 @@ tar xzf "$tmp/$archive" -C "$stage" --strip-components=1 \
 # cannot linger; bin/ is merged file by file, because it also holds programs
 # the user installed with `nurlpkg install`.
 #
-# Unlinking a RUNNING binary is fine on POSIX (the kernel keeps the inode
+# It is renames alone: what was there goes aside, to .stage.<pid>.old, and is
+# deleted after the last of them (zig/ alone is 20 000 files, seconds a closed
+# terminal could fall in). A file is replaced in one step, with no moment when
+# it is missing.
+#
+# Replacing a RUNNING binary is fine on POSIX (the kernel keeps the inode
 # alive for the running process), which is what makes `nurl upgrade` —
 # nurlpkg upgrading the very tree it is executing from — safe here. The
 # Windows installer has to work around the same case differently.
-for d in build stdlib docs zig formal libexec; do
-    if [ -e "$stage/$d" ]; then
-        rm -rf "$PREFIX/$d"
-        mv "$stage/$d" "$PREFIX/$d"
+switch_path() {
+    swapped="$swapped$1
+"
+    if [ -d "$PREFIX/$1" ] && [ ! -L "$PREFIX/$1" ]; then
+        mv "$PREFIX/$1" "$aside/$1"
+    elif [ -e "$PREFIX/$1" ] || [ -L "$PREFIX/$1" ]; then
+        # (a symbolic link, or a file system with no hard links: moved)
+        { [ ! -L "$PREFIX/$1" ] && ln "$PREFIX/$1" "$aside/$1" 2>/dev/null; } || mv "$PREFIX/$1" "$aside/$1"
     fi
-done
+    mv -f "$stage/$1" "$PREFIX/$1"
+}
 mkdir -p "$PREFIX/bin"
-# bin/ is merged file by file: it also holds programs installed with
-# `nurlpkg install`, which an upgrade must not remove.
-if [ -d "$stage/bin" ]; then
-    for f in "$stage/bin/"*; do
-        [ -e "$f" ] || continue
-        rm -f "$PREFIX/bin/$(basename "$f")"
-        mv "$f" "$PREFIX/bin/$(basename "$f")"
-    done
-    rmdir "$stage/bin" 2>/dev/null || true
-fi
-# Everything else the archive ships at the top level — nurl.sh, nurl.bat, env,
-# and whatever a future release adds — without deleting what is already there.
+# Everything the archive ships at the top level — build/, stdlib/, docs/, zig/,
+# nurl.sh, env, and whatever a future release adds — without deleting what is
+# there beside it; then bin/, so its commands name a toolchain that is there.
 for f in "$stage"/* "$stage"/.[!.]*; do
     [ -e "$f" ] || continue
-    rm -rf "$PREFIX/$(basename "$f")"
-    mv "$f" "$PREFIX/$(basename "$f")"
+    [ "$(basename "$f")" != bin ] || continue
+    switch_path "$(basename "$f")"
 done
-rm -rf "$stage"
-trap 'rm -rf "$tmp"' EXIT
+for f in "$stage/bin/"*; do
+    [ -e "$f" ] || continue
+    switch_path "bin/$(basename "$f")"
+done
 
 [ -x "$PREFIX/bin/nurl" ] || err "install looks incomplete: $PREFIX/bin/nurl missing."
+swapped=""
+rm -rf "$stage" "$aside"
+# What a run that was stopped left (one that still runs has its own).
+for f in "$PREFIX"/.stage.[0-9]*; do
+    [ -e "$f" ] || continue
+    pid="${f##*/.stage.}"
+    kill -0 "${pid%%.*}" 2>/dev/null || rm -rf "$f"
+done
 
 # ── Smoke-test: the shipped binaries must at least *load* ───────────────
 # The toolchain binaries are built to depend on libc only, so this should

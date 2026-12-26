@@ -118,8 +118,25 @@ class InstallerUnpack(unittest.TestCase):
             if rel.startswith("bin/"):
                 os.chmod(path, 0o755)
 
-    def install(self):
+    def install(self, stop_at=None, how="kill"):
+        """Run the installer; with `stop_at`, end it at its Nth `mv`: killed
+        (no trap runs, as when the power goes), or the rename failing."""
         env = dict(os.environ)
+        if stop_at is not None:
+            shim = os.path.join(self.tmp, "shim")
+            os.makedirs(shim, exist_ok=True)
+            count = os.path.join(shim, "count")
+            with open(count, "w") as fh:
+                fh.write("0")
+            with open(os.path.join(shim, "mv"), "w") as fh:
+                fh.write(
+                    "#!/bin/sh\nn=$(($(cat '%s') + 1)); printf %%s $n > '%s'\n"
+                    "if [ $n -eq %d ]; then %s; fi\nPATH='%s'; exec mv \"$@\"\n"
+                    % (count, count, stop_at,
+                       "kill -9 $PPID; exit 1" if how == "kill" else "echo refused >&2; exit 1",
+                       env["PATH"]))
+            os.chmod(os.path.join(shim, "mv"), 0o755)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
         env["NURL_INSTALL_BASE"] = "file://" + self.serve
         env["NURL_HOME"] = self.prefix
         # No signature is published for a locally served archive; without
@@ -163,6 +180,59 @@ class InstallerUnpack(unittest.TestCase):
         self.assertEqual(self.read("credentials"), "publish-token\n")
         self.assertEqual(self.read("models/big.gguf"), "tens of gigabytes, pretend\n")
         self.assertEqual(self.read("bin/mytool"), "#!/bin/sh\necho installed-by-nurlpkg\n")
+        self.assertNoStagingLeft()
+
+    def assertUserState(self):
+        self.assertEqual(self.read("credentials"), "publish-token\n")
+        self.assertEqual(self.read("models/big.gguf"), "tens of gigabytes, pretend\n")
+        self.assertEqual(self.read("bin/mytool"), "#!/bin/sh\necho installed-by-nurlpkg\n")
+
+    def test_stopped_at_any_rename_a_second_run_ends_the_job(self):
+        """AGORA-1909: killed inside the swap, the prefix is ours still."""
+        self.publish(self.good_release())
+        stops = 0
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            if self.install(stop_at=k).returncode == 0:
+                break
+            stops += 1
+            with self.subTest(killed_at=k):
+                self.assertUserState()
+                r = self.install()
+                self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+                self.assertEqual(self.read("build/nurlc"), "new compiler\n")
+                self.assertEqual(self.read("stdlib/core/string.nu"), "new stdlib\n")
+                self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho new-nurlc\n")
+                self.assertFalse(os.path.exists(os.path.join(self.prefix, "build/gone-upstream")))
+                self.assertUserState()
+                self.assertNoStagingLeft()
+        self.assertGreaterEqual(stops, 7, "the installer was not stopped inside its swap")
+
+    def test_a_rename_that_fails_leaves_the_prior_install_whole(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            self.prior_install()
+            if self.install(stop_at=k, how="fail").returncode == 0:
+                break
+            with self.subTest(failed_at=k):
+                self.assertEqual(self.read("build/nurlc"), "old compiler\n")
+                self.assertTrue(os.path.exists(os.path.join(self.prefix, "build/gone-upstream")))
+                self.assertEqual(self.read("stdlib/core/string.nu"), "old stdlib\n")
+                self.assertEqual(self.read("nurl.sh"), "old driver\n")
+                self.assertEqual(self.read("bin/nurl"), "#!/bin/sh\necho old-nurl\n")
+                self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho old-nurlc\n")
+                self.assertUserState()
+                self.assertNoStagingLeft()
+        self.assertGreater(k, 7)
+
+    def test_a_first_install_stopped_while_unpacking_is_no_obstacle(self):
+        half = os.path.join(self.prefix, ".stage.99999999", "zig")
+        os.makedirs(half)
+        self.publish(self.good_release())
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
         self.assertNoStagingLeft()
 
     def test_failed_unpack_leaves_prior_install_intact(self):
