@@ -30,11 +30,18 @@ compared that struct as a pointer, and nurllama stopped compiling with
 the gate green (fixed in github#1620). A failure says which stage
 refused it, nurlc or clang.
 
+With --modules what is checked is every module a package ships (`src/**/*.nu`
+and the package root's `*.nu`), each compiled by itself from the package's own
+directory, as `nurlpkg publish` does before it uploads one: a module that uses
+what a sibling happens to import, and compiles only beside it, is refused there.
+Six packages and riscv-emulator's modules stood so, found at the release
+(AGORA-1908).
+
 An entry whose stdlib module needs an optional native library the
 toolchain was built without ("… is required but no build-time
 sentinel") is SKIPPED, not failed: that is the host, not the package.
 
-Usage:  tools/check_package_entries.py [--ir] [-j N] [-v] [PKG…]
+Usage:  tools/check_package_entries.py [--ir | --modules] [-j N] [-v] [PKG…]
         NURL_PKGCHECK_JOBS=N (default min(4, cores)); CLANG (default clang)
 Exit:   0 all compile (or skip) · 1 a failure · 2 no build/nurlc
 """
@@ -81,6 +88,49 @@ def entries(root, pkg_dir):
         if f not in found and os.path.isfile(os.path.join(src, f)):
             found.append(f)
     return found
+
+
+def modules(root, pkg_dir):
+    """Every module the package ships, relative to its directory: the root's
+    `*.nu` and those under src/. Not a dependency's (a `deps` directory, a
+    link), and not what a build or an install left."""
+    base = os.path.join(root, "packages", pkg_dir)
+    found = [f for f in os.listdir(base) if f.endswith(".nu") and os.path.isfile(os.path.join(base, f))]
+    for d, subs, files in os.walk(os.path.join(base, "src")):
+        subs[:] = [s for s in subs if s not in ("deps", "build")]
+        found += [os.path.relpath(os.path.join(d, f), base).replace(os.sep, "/") for f in files if f.endswith(".nu")]
+    return sorted(found)
+
+
+def make_module_root(root, pkgs):
+    """packages/<dir> as an install lays it out: its files, and deps/<name> for
+    every package of the tree."""
+    d = tempfile.mkdtemp(prefix="nurl-pkgmod-")
+    for pkg_dir, _ in pkgs:
+        at = os.path.join(d, pkg_dir)
+        os.mkdir(at)
+        for f in os.listdir(os.path.join(root, "packages", pkg_dir)):
+            if f != "deps":
+                os.symlink(os.path.join(root, "packages", pkg_dir, f), os.path.join(at, f))
+        os.mkdir(os.path.join(at, "deps"))
+        for other, name in pkgs:
+            link = os.path.join(at, "deps", name)
+            if not os.path.lexists(link):
+                os.symlink(os.path.join(root, "packages", other), link)
+    return d
+
+
+def check_module(nurlc, cwd, root, pkg_dir, module):
+    t0 = time.monotonic()
+    try:
+        p = subprocess.run([nurlc, "--check", module], cwd=os.path.join(cwd, pkg_dir),
+                           env=dict(os.environ, NURL_STDLIB=root),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           text=True, errors="replace", timeout=600)
+        rc, err = p.returncode, p.stderr
+    except subprocess.TimeoutExpired:
+        rc, err = 124, "nurlc --check timed out after 600 s"
+    return pkg_dir, module, classify(rc, err), err, time.monotonic() - t0
 
 
 def make_root(root, pkgs):
@@ -164,6 +214,7 @@ def main(argv):
     jobs = int(os.environ.get("NURL_PKGCHECK_JOBS", min(4, os.cpu_count() or 1)))
     verbose = False
     ir = False
+    mods = False
     only = []
     k = 0
     while k < len(argv):
@@ -176,6 +227,8 @@ def main(argv):
             verbose = True
         elif a == "--ir":
             ir = True
+        elif a == "--modules":
+            mods = True
         else:
             only.append(a.rstrip("/").split("/")[-1])
         k += 1
@@ -194,12 +247,17 @@ def main(argv):
     if unknown:
         print(f"error: no such package: {', '.join(unknown)}", file=sys.stderr)
         return 2
-    cwd = make_root(ROOT, pkgs)
-    work = [(d, n, e) for d, n in pkgs if not only or d in only for e in entries(ROOT, d)]
+    if ir and mods:
+        print("error: --ir and --modules are two runs", file=sys.stderr)
+        return 2
+    cwd = make_module_root(ROOT, pkgs) if mods else make_root(ROOT, pkgs)
+    work = [(d, n, e) for d, n in pkgs if not only or d in only
+            for e in (modules(ROOT, d) if mods else entries(ROOT, d))]
     results = []
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-            futs = [ex.submit(check_one, nurlc, cwd, ROOT, d, n, e, clang) for d, n, e in work]
+            futs = [ex.submit(check_module, nurlc, cwd, ROOT, d, e) if mods else
+                    ex.submit(check_one, nurlc, cwd, ROOT, d, n, e, clang) for d, n, e in work]
             for fu in concurrent.futures.as_completed(futs):
                 results.append(fu.result())
     finally:
@@ -207,17 +265,19 @@ def main(argv):
     results.sort()
     fails = [r for r in results if r[2] == "fail"]
     skips = [r for r in results if r[2] == "skip"]
+    at = "" if mods else "src/"
     for pkg_dir, entry, verdict, err, secs in results:
         if verdict == "fail":
-            print(f"packages/{pkg_dir}/src/{entry}: FAIL")
+            print(f"packages/{pkg_dir}/{at}{entry}: FAIL")
             lines = [l for l in err.splitlines() if l.strip()]
             for l in (lines if verbose else lines[:6]):
                 print("    " + l)
         elif verdict == "skip":
-            print(f"packages/{pkg_dir}/src/{entry}: SKIP (an optional native library this build lacks)")
+            print(f"packages/{pkg_dir}/{at}{entry}: SKIP (an optional native library this build lacks)")
         elif verbose:
-            print(f"packages/{pkg_dir}/src/{entry}: ok ({secs:.1f} s)")
-    print(f"\npackage entry points{' (lowered to IR)' if ir else ''}: PASS {len(results) - len(fails) - len(skips)} · "
+            print(f"packages/{pkg_dir}/{at}{entry}: ok ({secs:.1f} s)")
+    what = "package modules, each by itself" if mods else "package entry points" + (" (lowered to IR)" if ir else "")
+    print(f"\n{what}: PASS {len(results) - len(fails) - len(skips)} · "
           f"FAIL {len(fails)} · SKIP {len(skips)}  ({len({r[0] for r in results})} packages, jobs={jobs})")
     return 1 if fails else 0
 

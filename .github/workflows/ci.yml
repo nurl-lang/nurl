@@ -1092,6 +1092,10 @@ jobs:
         # entry selection and the verdicts.
         run: |
           python3 tools/check_package_entries.py --ir
+          # every module by itself, as `nurlpkg publish` compiles it: seven
+          # packages leaned on an import only their main file had, and could
+          # not be published (AGORA-1908)
+          python3 tools/check_package_entries.py --modules
           python3 tools/tests/test_package_entries.py
 
       - name: a package's --version matches its manifest

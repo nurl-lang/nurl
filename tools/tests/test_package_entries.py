@@ -52,6 +52,15 @@ class EntriesTest(Tree):
         self.assertEqual(cpe.packages(str(self.root)), [])
 
 
+class ModulesTest(Tree):
+    def test_every_module_of_the_package_and_nothing_else(self):
+        base = self.package('app', 'app', {'src/main.nu': '', 'src/b.nu': '', 'tool.nu': '', 'notes.md': ''})
+        for d in ('src/jit', 'src/deps', 'src/build', 'deps', 'tests'):
+            (base / d).mkdir(parents=True)
+            (base / d / 'm.nu').write_text('')
+        self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/b.nu', 'src/jit/m.nu', 'src/main.nu', 'tool.nu'])
+
+
 class VerdictTest(unittest.TestCase):
     def test_verdicts(self):
         self.assertEqual(cpe.classify(0, ''), 'ok')
@@ -84,6 +93,28 @@ class EndToEndTest(Tree):
 
     def test_a_library_that_compiles_passes(self):
         self.assertEqual(self.run_one('@ twice i x → i { ^ * 2 x }\n')[2], 'ok')
+
+    def module_verdicts(self, files):
+        self.package('demo', 'demo', files)
+        self.package('other', 'other', {'src/other.nu': '@ far → i { ^ 1 }\n'})
+        cwd = cpe.make_module_root(str(self.root), cpe.packages(str(self.root)))
+        self.addCleanup(shutil.rmtree, cwd, ignore_errors=True)
+        return {m: cpe.check_module(str(NURLC), cwd, str(ROOT), 'demo', m)[2]
+                for m in cpe.modules(str(self.root), 'demo')}
+
+    def test_a_module_that_leans_on_the_main_file_s_import_fails(self):
+        self.assertEqual(self.module_verdicts({
+            'src/main.nu': '$ `a.nu`\n$ `b.nu`\n@ main → i { ^ ( fa ) }\n',
+            'src/a.nu': '@ fa → i { ^ ( fb ) }\n',
+            'src/b.nu': '@ fb → i { ^ 1 }\n',
+        }), {'src/main.nu': 'ok', 'src/a.nu': 'fail', 'src/b.nu': 'ok'})
+
+    def test_modules_that_import_each_other_and_a_dependency_pass(self):
+        self.assertEqual(self.module_verdicts({
+            'src/main.nu': '$ `a.nu`\n@ main → i { ^ ( fa ) }\n',
+            'src/a.nu': '$ `b.nu`\n@ fa → i { ^ + ( fb ) K }\n: i K 2\n',
+            'src/b.nu': '$ `a.nu`\n$ `deps/other/src/other.nu`\n@ fb → i { ^ ? F ( fa ) + ( far ) K }\n',
+        }), {'src/main.nu': 'ok', 'src/a.nu': 'ok', 'src/b.nu': 'ok'})
 
     def test_a_library_that_does_not_compile_fails(self):
         _, _, verdict, err, _ = self.run_one('@ twice i x → i { ^ ( nope x ) }\n')

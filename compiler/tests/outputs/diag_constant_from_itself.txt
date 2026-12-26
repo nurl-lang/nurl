@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_constant_from_itself.nu:2:9: error: 'B' is no integer constant with a value of its own, and a constant is computed when the program is compiled, from integers and constants with + - * / << >> & | ^^.
+: i A + B 1
+        ^
+compiler/tests/diag_constant_from_itself.nu:4:9: error: 'A' is no integer constant with a value of its own, and a constant is computed when the program is compiled, from integers and constants with + - * / << >> & | ^^.
+: i B * A 2
+        ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

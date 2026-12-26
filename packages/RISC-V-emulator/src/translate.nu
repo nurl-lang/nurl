@@ -13,6 +13,8 @@
 // translation off; what is physical memory is in the window.
 
 $ `machine.nu`
+$ `mmio.nu`
+$ `code.nu`
 
 // what an access is for
 : i FOR_LOAD 0

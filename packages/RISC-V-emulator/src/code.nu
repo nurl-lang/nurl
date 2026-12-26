@@ -11,6 +11,7 @@ $ `machine.nu`
 $ `translate.nu`
 $ `decode.nu`
 $ `gen/exec_codes.nu`
+$ `jit/jit.nu`
 
 : i CODE_STRIDE 8192
 : i CODE_STRIDE_LOG2 13

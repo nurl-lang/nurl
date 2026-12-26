@@ -677,11 +677,17 @@ or a `!T E`.
 
 An **integer-typed** const (`i` / `u` / a sized integer, not `b`) may
 instead take a **compile-time-foldable prefix expression** over integer
-literals and integer constants declared above it, using the operators
+literals and integer constants, using the operators
 `+ - * / << >> & | ^^` (not `%`, which is the trait/impl sigil at top
 level). The expression is folded to a single value at compile time. It is
 computed in `i`: a result past what an `i` holds, a division by 0, a shift
 outside 0..63 and a value the declared type does not hold are errors.
+
+A constant may be used above its declaration, in a function and in another
+constant's expression, as a function and an enum's variant may: the order of
+declarations and of imports means nothing to it. One that needs its own value
+is an error. A mutable global and one set at start are declared above their
+uses.
 
 ```nurl
 : i SECS_PER_DAY * * 60 60 24            // 86400
