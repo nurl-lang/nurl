@@ -207,8 +207,12 @@ try {
         if ((Stop-Release $prefix $k "fail") -eq 0) { break }
         if ($k -gt 60) { throw "the first install never got past its renames" }
         if (Get-ChildItem -Force -LiteralPath $prefix) { $left += $k; Write-Host $out }
+        # (And where the renames that take it back fail too, it can be run again.)
+        New-Prefix
+        $rc = Stop-Release $prefix $k "stuck"
+        if ($rc -eq 0 -or (Install-Release) -ne 0 -or (Get-Leftover).Count -ne 0) { $left += $k; Write-Host $out }
     }
-    Check ($k -gt 5 -and $left.Count -eq 0) "a first install that fails leaves nothing ($left)"
+    Check ($k -gt 5 -and $left.Count -eq 0) "a first install that fails leaves nothing, or can be run again ($left)"
 
     # Stopped while it unpacks into a prefix that had nothing in it.
     New-Prefix

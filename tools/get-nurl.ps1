@@ -92,8 +92,9 @@ function Switch-ToolchainPath($swap, $rel, $new) {
     if ($new) { Move-IntoPlace $new $path }
 }
 
-# The swap failed on the way: each step back, the last one first. Returns the
-# old paths that would not go back: they are still where they were put aside.
+# The swap failed on the way: each step back, the last one first. Returns what
+# would not go: an old path still where it was put aside, or a new one still in
+# its place.
 function Undo-Swap($swap) {
     $kept = @()
     for ($i = $swap.Steps.Count - 1; $i -ge 0; $i--) {
@@ -107,6 +108,7 @@ function Undo-Swap($swap) {
             }
         } catch { }
         if ($step.Old -and (Test-Path -LiteralPath $step.Old)) { $kept += $step.Old }
+        elseif ($step.New -and -not (Test-Path -LiteralPath $step.New)) { $kept += $step.Path }
     }
     return $kept
 }
@@ -379,9 +381,9 @@ finally {
     if ($swap) {
         $kept = @(Undo-Swap $swap)
         if ($kept) {
-            # (The only copy there is: it stays, and so does the staging
-            # directory that says the prefix is ours.)
-            Write-Host "These files of the old toolchain could not be put back, and are kept:"
+            # (An old file aside is the only copy there is: it stays, and so
+            # does the staging directory that says the prefix is ours.)
+            Write-Host "The swap could not be taken back whole. These are kept where they are:"
             foreach ($k in $kept) { Write-Host "    $k" }
             Write-Host "Close what has files in $Prefix open and run the installer again."
             $stage = $null

@@ -206,21 +206,29 @@ esac
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
 #
-# The staging directories in the prefix, .stage.<pid>, of runs that were
-# stopped: a directory of that name with nothing in it but what this script
-# puts there. (A name alone is no proof that it is ours to delete.)
-stages() {
-    for s in "$PREFIX"/.stage.[0-9]*; do
-        case "${s##*/.stage.}" in *[!0-9]*) continue ;; esac
-        [ -d "$s" ] && [ ! -L "$s" ] || continue
-        [ -z "$(ls -A "$s" 2>/dev/null | grep -vx -e nurl -e old)" ] || continue
-        printf '%s\n' "$s"
+# Is $1 the staging directory of a run of this script: .stage.<pid>, or
+# .stage.<pid>.<n>, with nothing in it but the directories nurl/ and old/?
+# (The name alone is no proof that it is ours to delete.)
+there() { [ -e "$1" ] || [ -L "$1" ]; } # (a link, whether or not its target is)
+is_stage() {
+    case "${1##*/.stage.}" in "" | *[!0-9.]* | .* | *. | *.*.*) return 1 ;; esac
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        there "$e" || continue
+        [ -d "$e" ] && [ ! -L "$e" ] || return 1
+        case "${e##*/}" in nurl | old) ;; *) return 1 ;; esac
     done
+}
+was_stopped() {
+    for s in "$PREFIX"/.stage.[0-9]*; do
+        if is_stage "$s"; then return 0; fi
+    done
+    return 1
 }
 if [ -e "$PREFIX" ]; then
     # (A run that was stopped left its staging directory: this one ends it.)
     if [ -x "$PREFIX/bin/nurl" ] || [ -x "$PREFIX/bin/nurlc" ] || [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ] \
-        || [ -n "$(stages)" ]; then
+        || was_stopped; then
         :
     else
         err "'$PREFIX' exists, is not empty, and is not a NURL install (no bin/nurl) — refusing to overwrite it. Remove it yourself or set NURL_HOME to a fresh path."
@@ -239,9 +247,9 @@ mkdir -p "$PREFIX"
 # than the length of an extraction.
 # (A run that was stopped may have had this process number: a container's
 # numbers start over. Its directory stays until this run has ended the job.)
-id=$$
-while [ -e "$PREFIX/.stage.$id" ]; do id=$((id + 1)); done
-stage="${PREFIX:?}/.stage.$id"
+stage="${PREFIX:?}/.stage.$$"
+n=0
+while there "$stage"; do n=$((n + 1)); stage="${PREFIX:?}/.stage.$$.$n"; done
 new="${stage:?}/nurl"
 old="${stage:?}/old"
 swapped=""
@@ -250,9 +258,7 @@ mkdir -p "$new" "$old/bin" || err "cannot create staging directory $stage"
 # It is inside the prefix, so it must be cleaned up on every exit path, not
 # just this one — extend the trap that already owns $tmp. A swap that failed on
 # the way is taken back first: what went in goes back to the staging directory,
-# and what was there is there again. (A symbolic link counts as there whether
-# or not its target is.)
-there() { [ -e "$1" ] || [ -L "$1" ]; }
+# and what was there is there again.
 undo_swap() {
     printf '%s' "$swapped" | {
         rc=0
@@ -327,8 +333,11 @@ swapped=""
 made_bin=""
 rm -rf "${stage:?}"
 # What a run that was stopped left (one that still runs has its own).
-stages | while IFS= read -r s; do
-    if [ "${s##*/.stage.}" != $$ ] && kill -0 "${s##*/.stage.}" 2>/dev/null; then continue; fi
+for s in "$PREFIX"/.stage.[0-9]*; do
+    is_stage "$s" || continue
+    pid="${s##*/.stage.}"
+    pid="${pid%%.*}"
+    if [ "$pid" != $$ ] && kill -0 "$pid" 2>/dev/null; then continue; fi
     rm -rf "${s:?}"
 done
 

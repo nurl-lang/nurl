@@ -297,7 +297,9 @@ class InstallerUnpack(unittest.TestCase):
     def test_a_directory_named_as_a_staging_one_is_no_proof(self):
         """Somebody's own directory, whatever a name in it looks like."""
         self.publish(self.good_release())
-        for rel in (".stage.2024/photo", ".stage.2024-tour/nurl/photo", ".stage.2024"):
+        for rel in (".stage.2024/photo", ".stage.2024-tour/nurl/photo", ".stage.2024",
+                    ".stage.2024/nurl", ".stage.2024/nurl\nold", ".stage.2024/.photo",
+                    ".stage.2024.1.2/nurl/photo"):
             with self.subTest(theirs=rel):
                 shutil.rmtree(self.prefix, ignore_errors=True)
                 for name in (rel, "docs/thesis"):
@@ -310,6 +312,39 @@ class InstallerUnpack(unittest.TestCase):
                 self.assertIn(b"refusing to overwrite", r.stderr)
                 self.assertEqual(self.read(rel), "mine\n")
                 self.assertEqual(self.read("docs/thesis"), "mine\n")
+
+    def test_the_sweep_takes_dead_runs_and_nothing_else(self):
+        """In a prefix whose name has a line break: a path is one path."""
+        beside = self.prefix
+        self.prefix += "\nand more"
+        self.publish(self.good_release())
+        self.prior_install()
+        os.makedirs(beside)
+        with open(os.path.join(beside, "mine"), "w") as fh:
+            fh.write("mine\n")
+        dead = [".stage.99999999", ".stage.99999999.2"]
+        live = [".stage.%d" % os.getpid(), ".stage.%d.1" % os.getpid()]
+        for name in dead + live:
+            os.makedirs(os.path.join(self.prefix, name, "old", "build"))
+        os.makedirs(os.path.join(self.prefix, ".stage.99999999.3", "photos"))
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+        self.assertEqual(sorted(n for n in os.listdir(self.prefix) if n.startswith(".stage.")),
+                         sorted(live + [".stage.99999999.3"]))
+        with open(os.path.join(beside, "mine")) as fh:
+            self.assertEqual(fh.read(), "mine\n")
+
+    def test_a_first_install_stuck_on_the_way_can_be_run_again(self):
+        self.publish(self.good_release())
+        for k in range(1, 60):
+            shutil.rmtree(self.prefix, ignore_errors=True)
+            if self.install(stop_at=k, how="stuck").returncode == 0:
+                break
+            with self.subTest(stuck_from=k):
+                r = self.install()
+                self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+                self.assertNoStagingLeft()
+        self.assertGreater(k, 4)
 
     def test_a_first_install_stopped_while_unpacking_is_no_obstacle(self):
         half = os.path.join(self.prefix, ".stage.99999999", "nurl", "zig")
