@@ -224,7 +224,7 @@ newer bitcode. So `build.sh` records which compiler built `runtime.o`
 (`stdlib/runtime.cc`) and with which feature defines
 (`stdlib/runtime.cflags`), and, when a zig is present in `vendor/zig`
 (the release fetches it before the build), also builds the runtime that
-zig links, `stdlib/runtime.zig.o`. `nurl.sh` links `runtime.o` when the
+zig links, `stdlib/runtime.<checksum of its --version line>.o`. `nurl.sh` links `runtime.o` when the
 linking compiler is the one that built it; otherwise it links that
 compiler's own runtime — the shipped one, or one it builds once into
 `~/.cache/nurl/runtime/`.

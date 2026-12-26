@@ -614,6 +614,14 @@ QUIET_FLAGS="-Wno-override-module"
 #
 # `-Xclang <level>` goes straight to cc1 and survives, so it is appended
 # after the driver's own -O. Harmless for C inputs (same level twice).
+#
+# And without a -target or -mcpu, `zig cc` compiles for the CPU it runs
+# on, where clang's default is the architecture's baseline. A program is
+# built to be run elsewhere too: one that `-g` or `--coverage` (no LTO)
+# built on an AVX-512 machine died with SIGILL on a machine without it.
+# So every `zig cc` of this driver says -mcpu=baseline, as build.sh does
+# for the runtime it ships; what profits from a wider CPU is a `simd`
+# function, which carries its own clones and picks one at run time.
 
 # ── Probe cache ──────────────────────────────────────────────────
 # The driver runs three trial compiles before every build: the
@@ -633,6 +641,8 @@ PROBED_FEATURE_LIBS=""
 LTO_PLUGIN_OPT=0
 PROBED_CC_ID=""
 PROBED_CC_KEY=""
+ZIG_CPU=""
+ZIG_FEATURES=""
 probe_cache_init() {
     [ "${NURL_CACHE:-1}" = "0" ] && return 0
     _cc_path="$(command -v "$1" 2>/dev/null || echo "$1")"
@@ -642,13 +652,14 @@ probe_cache_init() {
         echo "${LIBRARY_PATH:-}|${LDFLAGS:-}"
         ls -l "$SCRIPT_DIR"/stdlib/runtime.sqlite3 "$SCRIPT_DIR"/stdlib/runtime.pq 2>/dev/null
     } | cksum | tr -s ' \t' '_')"
-    # `probes3.`: the file gained LTO_PLUGIN_OPT (gold / lld / 0); a file
-    # from before it would leave that answer empty or in an older form,
-    # so it is not read.
-    PROBE_CACHE="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/probes3.$_key"
+    # `probes4.`: the file gained ZIG_CPU and ZIG_FEATURES (before them
+    # LTO_PLUGIN_OPT); a file from before would leave an answer empty or
+    # in an older form, so it is not read.
+    PROBE_CACHE="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/probes4.$_key"
     if [ -f "$PROBE_CACHE" ]; then
         # The file assigns OPAQUE_FLAGS, PROBED_FEATURE_LIBS,
-        # LTO_PLUGIN_OPT, PROBED_CC_ID and PROBED_CC_KEY; it was
+        # LTO_PLUGIN_OPT, PROBED_CC_ID, PROBED_CC_KEY, ZIG_CPU and
+        # ZIG_FEATURES; it was
         # written by this script under a key only this toolchain hashes to.
         . "$PROBE_CACHE"
         PROBE_LOADED=1
@@ -666,7 +677,7 @@ probe_cache_init() {
 USING_ZIG=0
 if [ -x "$ZIG_BIN" ] && [ "$SAN" = 0 ]; then
     USING_ZIG=1
-    cc_run() { "$ZIG_BIN" cc "$@"; }
+    cc_run() { "$ZIG_BIN" cc -mcpu=baseline "$@"; }
     probe_cache_init "$ZIG_BIN"
 else
     resolve_clang
@@ -864,6 +875,18 @@ else
         fi
         rm -rf "$__probe_cd"
     fi
+    # The CPU `zig cc -mcpu=baseline` puts on a C function, and so on
+    # every function of the runtime: "Functions for the runtime's CPU"
+    # below puts the same on the program's. Only what the CPU has (`+`):
+    # what it lacks follows from its name.
+    ZIG_CPU=""
+    ZIG_FEATURES=""
+    if [ "$USING_ZIG" = "1" ] && [ "$(uname -s)" = "Linux" ] \
+       && cc_run -O2 -S -emit-llvm "$__probe_c" -o "$__probe_o" >/dev/null 2>&1; then
+        ZIG_CPU="$(sed -n 's/^attributes .*"target-cpu"="\([^"]*\)".*/\1/p' "$__probe_o" | head -1)"
+        ZIG_FEATURES="$(sed -n 's/^attributes .*"target-features"="\([^"]*\)".*/\1/p' "$__probe_o" | head -1 |
+            tr ',' '\n' | sed -n '/^+/p' | paste -sd, -)"
+    fi
     rm -f "$__probe_c" "$__probe_o"
     # Who this compiler is, by its `--version` line: the runtime it links
     # must be bitcode its own LLVM can read (see "A runtime for the
@@ -882,6 +905,8 @@ else
                 printf 'LTO_PLUGIN_OPT=%s\n' "'$LTO_PLUGIN_OPT'"
                 printf 'PROBED_CC_ID=%s\n' "'$(printf '%s' "$PROBED_CC_ID" | tr -d "'")'"
                 printf 'PROBED_CC_KEY=%s\n' "'$PROBED_CC_KEY'"
+                printf 'ZIG_CPU=%s\n' "'$ZIG_CPU'"
+                printf 'ZIG_FEATURES=%s\n' "'$ZIG_FEATURES'"
             } > "$PROBE_CACHE.$$" 2>/dev/null \
                 && mv "$PROBE_CACHE.$$" "$PROBE_CACHE" 2>/dev/null \
                 || rm -f "$PROBE_CACHE.$$" 2>/dev/null || true
@@ -1131,8 +1156,9 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             # The same bitcode flavour build.sh gives runtime.o on this OS.
             _rt_lto="-flto"; [ "$(uname -s)" = "Linux" ] && _rt_lto="-flto=thin"
             mkdir -p "$_rt_dir"
+            # (-g0: zig writes debug information unasked; build.sh)
             # shellcheck disable=SC2046
-            if ! cc_run -O2 $_rt_lto $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
+            if ! cc_run -O2 -g0 $_rt_lto $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
                     -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_own.$$"; then
                 rm -f "$_rt_own.$$"
                 echo "ERROR: could not compile stdlib/runtime.c for $PROBED_CC_ID" >&2
@@ -1174,9 +1200,11 @@ fi
 #
 # Scope: native Linux builds (GNU ld/gold load LLVMgold.so; lld takes
 # the same `-plugin-opt` codegen options but spells the cache
-# `--thinlto-cache-*`, so the probe above names the dialect). The zig-cc cross paths and
-# Darwin's ld64 spell these flags differently and keep the plain
-# `-flto` behaviour for now. `NURL_LTO=full` opts back into a full-LTO
+# `--thinlto-cache-*`, so the probe above names the dialect). `zig cc`
+# takes neither spelling ("unsupported linker arg"): it links thin
+# without the cache and without the O3 backend. Darwin's ld64 spells
+# these flags differently and keeps the plain `-flto` behaviour for now.
+# `NURL_LTO=full` opts back into a full-LTO
 # link — slower here, not faster: runtime.o is thin bitcode, which a
 # full-LTO link optimises apart from the program, so nothing of the
 # runtime inlines into it (bench/json_parse: 6.9% more instructions than
@@ -1214,7 +1242,34 @@ if [ -n "$LTO_FLAG" ] && [ "$USING_ZIG" != "1" ] && [ "$(uname -s)" = "Linux" ] 
             LTO_CACHED=" cached"
         fi
     fi
+elif [ -n "$LTO_FLAG" ] && [ "$USING_ZIG" = "1" ] && [ "$(uname -s)" = "Linux" ] \
+   && [ "${NURL_LTO:-thin}" != "full" ]; then
+    LTO_FLAG="-flto=thin"
 fi
+
+# ── Functions for the runtime's CPU ──────────────────────────────────
+# LLVM inlines a function only into one compiled for a CPU that has all
+# the callee's CPU has. The runtime's functions name theirs (zig wrote
+# "target-cpu"="x86-64" on each); nurlc's name none, and a function that
+# names none is lowered for the CPU the linker was told. clang tells its
+# linker (-plugin-opt=mcpu=x86-64); zig does not, and has no option for
+# it, so the program was lowered for LLVM's "generic", which has less
+# than x86-64: nothing of the runtime was inlined into any program that
+# the bundled zig built, an atomic add and a NULL test included.
+# packages/otel counted an event in 77 instructions, and in 33 so; clang's
+# thin link takes 48.
+#
+# So the program's functions are given the runtime's CPU in a copy of the
+# module that only the compiler sees ($LLFILE stays what nurlc wrote).
+# A function with features of its own and no CPU (`+neon,+aes`) gets the
+# CPU and its features in front of them; one with a CPU keeps it.
+ZIG_STAMP=0
+if [ "$USING_ZIG" = "1" ] && [ -n "$LTO_FLAG" ] && [ -n "$ZIG_CPU" ]; then ZIG_STAMP=1; fi
+zig_stamp() { # <src.ll> <out.ll>
+    sed -e '/^define /{' -e '/"target-cpu"=/b' \
+        -e "s/ \"target-features\"=\"/ \"target-cpu\"=\"$ZIG_CPU\"&${ZIG_FEATURES:+$ZIG_FEATURES,}/" -e t \
+        -e "s/ {\$/ \"target-cpu\"=\"$ZIG_CPU\" \"target-features\"=\"$ZIG_FEATURES\" {/" -e '}' "$1" > "$2"
+}
 
 # ── Object cache for the pre-link compile ────────────────────────────
 # The ThinLTO cache above covers the LINK's backend codegen; the other
@@ -1272,8 +1327,13 @@ cc_c_cached() {
         { cp "$2" "$_hit.$$" 2>/dev/null && mv "$_hit.$$" "$_hit" 2>/dev/null; } || rm -f "$_hit.$$" 2>/dev/null || true
         return 0
     fi
+    _src="$1"
+    if [ "$ZIG_STAMP" = "1" ]; then
+        _src="$LINK_STAGE/$(basename "$1")"
+        zig_stamp "$1" "$_src" || return 1
+    fi
     # shellcheck disable=SC2086
-    cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+    cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$_src" -o "$2"
 }
 
 if [ "$SPLIT_N" -gt 0 ]; then
@@ -1370,6 +1430,10 @@ else
     # shellcheck disable=SC2086
     LINK_INPUT="$LLFILE"
     if [ "$COVERAGE" -eq 1 ]; then LINK_INPUT="$LINK_STAGE/module.ll"; fi
+    if [ "$ZIG_STAMP" = "1" ]; then
+        LINK_INPUT="$LINK_STAGE/program.ll"
+        zig_stamp "$LLFILE" "$LINK_INPUT"
+    fi
     cc_run $OPT $ZIG_OPT_FIX $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS $DEBUG_FLAGS $COVERAGE_FLAGS $SAN_LINK_FLAGS "$LINK_INPUT" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
 fi
 
