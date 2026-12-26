@@ -179,8 +179,8 @@ inductive Emb (P : Prog) (cfg : D.CFG) (own : Var → Bool) (rv : Var → Option
     order, with the bindings' own bits `own` gives, is a walk of the graph
     from where the body starts to where it ends. -/
 theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var} {s : SK} {p : List D.JOp}
-    (hl : LowK P own rv s none p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
-  generalize hn : (none : Option Nat) = o at hl
+    (hl : LowK P own rv s .fin p) : ∀ {A C : Nat × Nat}, Emb P cfg own rv s A C → Walk cfg A p C := by
+  generalize hn : Ends.fin = o at hl
   induction hl with
   | skip => intro A C he; cases he; exact .refl
   | seq _ _ iha ihb =>
@@ -219,7 +219,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letdVar _ ih =>
     intro A C he; cases he with
     | letdVar hw h2 => exact hw.trans (ih hn h2)
-  | scopeD _ ih =>
+  | scopeD _ _ ih =>
     intro A C he; cases he with
     | scopeD h1 hw => exact (ih hn h1).trans hw
   | dtorEnd => intro A C he; cases he
@@ -229,10 +229,10 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
   | letVarB ho _ ih =>
     intro A C he; cases he with
     | letVar hw h2 => rw [ho] at hw; exact hw.trans (ih hn h2)
-  | scope ho _ ih =>
+  | scope ho _ _ ih =>
     intro A C he; cases he with
     | scope h1 hw => rw [ho] at hw; exact (ih hn h1).trans hw
-  | scopeB ho _ ih =>
+  | scopeB ho _ _ ih =>
     intro A C he; cases he with
     | scope h1 hw => rw [ho] at hw; exact (ih hn h1).trans hw
   | iteT _ _ ih =>
@@ -262,9 +262,9 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
       rw [hσ] at hσ'; cases hσ'
       have := hw.trans (ih hn h2)
       simpa [List.append_assoc] using this
-  | seqX _ _ | whileX _ _ | blockX _ _ | exit | loopX _ _ => cases hn
   | mid _ _ | dtor _ _ | chanNewMid _ _ | block _ _ | blockX0 _ _ | assignExpr | assignVar _ | assignVarB _ | push | free _ | edit
   | loopRound _ _ _ _ | rbind _ _ | wrapEnd _ => intro A C he; cases he
+  | _ => cases hn
 
 /-- **A run's lowering is an execution of the graph**: a way through a body
     placed in the graph from a block's start (`stepsK_low` gives the run's) is
@@ -272,7 +272,7 @@ theorem Emb.sound {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Op
     `D.checkCFG_prefix_sound` proves safe. -/
 theorem LowK.pathPre {P : Prog} {cfg : D.CFG} {own : Var → Bool} {rv : Var → Option Var}
     {s : SK} {p : List D.JOp} {i : Nat} {b : D.Block} {C : Nat × Nat}
-    (hl : LowK P own rv s none p) (he : Emb P cfg own rv s (i, 0) C) (hb : cfg[i]? = some b) :
+    (hl : LowK P own rv s .fin p) (he : Emb P cfg own rv s (i, 0) C) (hb : cfg[i]? = some b) :
     D.PathPre cfg i p :=
   (Emb.sound hl he).toPathPre hb
 

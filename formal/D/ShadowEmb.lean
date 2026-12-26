@@ -83,8 +83,8 @@ theorem exitOps_push {own : Var → Bool} {x : Var} {Γ : XS} {n : Nat} {T : (Na
 
 /-- **A body that cannot end normally has no way through it that does.** -/
 theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → Option Var}
-    {s : SK} {o : Option Nat} {p : List D.JOp} (hl : LowK P own rv s o p) :
-    s.noNormal = true → o ≠ none := by
+    {s : SK} {o : Ends} {p : List D.JOp} (hl : LowK P own rv s o p) :
+    s.noNormal = true → o ≠ .fin := by
   induction hl with
   | seq _ _ iha ihb =>
     intro h
@@ -102,17 +102,22 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
   | letChanClose _ ih => exact ih
   | letdMake _ ih => exact ih
   | letdVar _ ih => exact ih
-  | scopeD _ ih => exact ih
+  | scopeD _ _ ih => exact ih
   | letVar _ _ ih => exact ih
   | letVarB _ _ ih => exact ih
-  | scope _ _ ih => exact ih
-  | scopeB _ _ ih => exact ih
+  | scope _ _ _ ih => exact ih
+  | scopeB _ _ _ ih => exact ih
   | iteT _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).1
   | iteF _ _ ih => intro h; exact ih (Bool.and_eq_true_iff.mp h).2
   | letcall _ _ ih => exact ih
   | callc _ _ ih => exact ih
   | loopRound _ _ _ ih => exact ih
-  | seqX | whileX | blockX | exit | loopX => intro _; exact Option.some_ne_none _
+  | seqX | whileX | blockX | exit | loopX | seqS | whileS | blockS | loopS | scopeS | scopeDS | rbindS => intro _; simp
+  | stopLetNew | stopLetUndef | stopLetExpr | stopLetLend | stopLetMake
+    | stopLetVar | stopIte | stopWhile | stopLoop | stopLetcall | stopCallc
+    | stopExit | stopPanic | stopAssignExpr | stopAssignVar | stopPush
+    | stopFree | stopEdit | stopLetChanNew | stopLetChanSend | stopLetChanRecv
+    | stopLetChanClose | stopLetdMake | stopLetdVar => intro _; simp
   | _ => intro h; cases h
 
 
@@ -120,41 +125,54 @@ theorem LowK.ne_none_of_noNormal {P : Prog} {own : Var → Bool} {rv : Var → O
     goes: one that ends normally has a walk to `C` shadowing it; one that
     takes an exit leaving `n` blocks has a walk to the exit's target
     shadowing it followed by the ends of the scopes it leaves outside the
-    body. -/
+    body; one that stops, a walk to where it stopped shadowing it. -/
 def EOut (J : Bool) (cfg : D.CFG) (own : Var → Bool) (Γ : XS) (A : Nat × Nat) (KA : SZ)
-    (C : Nat × Nat) (KC : SZ) : Option Nat → List D.JOp → Prop
-  | none, p => ∃ C' q, AtEq cfg C C' ∧ Walk cfg A q C' ∧ ShRun J KA p q KC
-  | some n, p => ∃ T T' KT q, tgt Γ n = some (T, KT) ∧ AtEq cfg T T' ∧ Walk cfg A q T' ∧
+    (C : Nat × Nat) (KC : SZ) : Ends → List D.JOp → Prop
+  | .fin, p => ∃ C' q, AtEq cfg C C' ∧ Walk cfg A q C' ∧ ShRun J KA p q KC
+  | .ex n, p => ∃ T T' KT q, tgt Γ n = some (T, KT) ∧ AtEq cfg T T' ∧ Walk cfg A q T' ∧
       ShRun J KA (p ++ exitOps own Γ n) q KT
+  | .stop, p => ∃ B KB q, Walk cfg A q B ∧ ShRun J KA p q KB
 
 /-- A chunk in front of a way. -/
 theorem EOut.pre {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {A B C : Nat × Nat}
-    {KA KB KC : SZ} {o : Option Nat} {p1 p2 q1 : List D.JOp}
+    {KA KB KC : SZ} {o : Ends} {p1 p2 q1 : List D.JOp}
     (h : EOut J cfg own Γ B KB C KC o p2) (hw : Walk cfg A q1 B) (hs : ShRun J KA p1 q1 KB) :
     EOut J cfg own Γ A KA C KC o (p1 ++ p2) := by
   cases o with
-  | none =>
+  | fin =>
     obtain ⟨C', q2, hc, w2, s2⟩ := h
     exact ⟨C', q1 ++ q2, hc, hw.trans w2, hs.append s2⟩
-  | some n =>
+  | ex n =>
     obtain ⟨T, T', KT, q2, ht, hT, w2, s2⟩ := h
     exact ⟨T, T', KT, q1 ++ q2, ht, hT, hw.trans w2,
       by simpa [List.append_assoc] using hs.append s2⟩
+  | stop =>
+    obtain ⟨B', KB', q2, w2, s2⟩ := h
+    exact ⟨B', KB', q1 ++ q2, hw.trans w2, hs.append s2⟩
 
 /-- A way from a point the body ends at alike: the same operations run on
     from there (`Walk.atEq`) to points its ends are alike to. -/
 theorem EOut.move {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {B B' C : Nat × Nat}
-    {KB KC : SZ} {o : Option Nat} {p : List D.JOp}
+    {KB KC : SZ} {o : Ends} {p : List D.JOp}
     (h : EOut J cfg own Γ B KB C KC o p) (hB : AtEq cfg B B') : EOut J cfg own Γ B' KB C KC o p := by
   cases o with
-  | none =>
+  | fin =>
     obtain ⟨C', q, hc, w, sh⟩ := h
     obtain ⟨C'', w', hc'⟩ := w.atEq hB
     exact ⟨C'', q, hc.trans hc', w', sh⟩
-  | some n =>
+  | ex n =>
     obtain ⟨T, T', KT, q, ht, hT, w, sh⟩ := h
     obtain ⟨T'', w', hT'⟩ := w.atEq hB
     exact ⟨T, T'', KT, q, ht, hT.trans hT', w', sh⟩
+  | stop =>
+    obtain ⟨D', KD, q, w, sh⟩ := h
+    obtain ⟨D'', w', -⟩ := w.atEq hB
+    exact ⟨D'', KD, q, w', sh⟩
+
+/-- A way that stopped before it did anything. -/
+theorem EOut.here {J : Bool} {cfg : D.CFG} {own : Var → Bool} {Γ : XS} {A C : Nat × Nat}
+    {KA KC : SZ} : EOut J cfg own Γ A KA C KC .stop [] :=
+  ⟨A, KA, [], .refl, ShRun.nil _ _⟩
 
 /-- A walk on from a point the body ends at alike. -/
 theorem Walk.atEq_of {cfg : D.CFG} {B B' C : Nat × Nat} {q : List D.JOp} (hw : Walk cfg B q C)
@@ -163,12 +181,51 @@ theorem Walk.atEq_of {cfg : D.CFG} {B B' C : Nat × Nat} {q : List D.JOp} (hw : 
 /-- **The emitted embedding is sound**, for every way: one that ends normally
     has a walk of the graph from where the body starts to where it ends whose
     operations shadow it; one that takes an exit, a walk to the exit's
-    target. -/
+    target; one that stops, a walk to where it stopped. -/
 theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {s : SK} {o : Option Nat} {p : List D.JOp} (hl : LowK P own rv s o p) :
+    {rv : Var → Option Var} {s : SK} {o : Ends} {p : List D.JOp} (hl : LowK P own rv s o p) :
     ∀ {Γ : XS} {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv Γ s A KA C KC →
       EOut J cfg own Γ A KA C KC o p := by
   induction hl with
+  | stopLetNew | stopLetUndef | stopLetExpr | stopLetLend | stopLetMake
+    | stopLetVar | stopIte | stopWhile | stopLoop | stopLetcall | stopCallc
+    | stopExit | stopPanic | stopAssignExpr | stopAssignVar | stopPush
+    | stopFree | stopEdit | stopLetChanNew | stopLetChanSend | stopLetChanRecv
+    | stopLetChanClose | stopLetdMake | stopLetdVar =>
+    intro Γ A C KA KC he; exact .here
+  | seqS _ iha =>
+    intro Γ A C KA KC he; cases he with
+    | seq h1 _ => have h := iha h1; exact h
+  | scopeS _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | scope h1 _ _ => have h := ih h1; exact h
+    | scopeX _ h1 => have h := ih h1; exact h
+  | scopeDS _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | scopeD h1 _ _ => have h := ih h1; exact h
+    | scopeDX _ h1 => have h := ih h1; exact h
+  | rbindS _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | rbind h1 _ _ => have h := ih h1; exact h
+  | whileS _ ihs =>
+    intro Γ A C KA KC he
+    cases he with
+    | «while» hle w1 hs _ =>
+      have h1 := ihs hs
+      have := h1.pre w1 ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simp only [List.nil_append] at this
+      exact this
+  | loopS _ ihs =>
+    intro Γ A C KA KC he
+    cases he with
+    | loop hle w1 hs =>
+      have h1 := ihs hs
+      have := h1.pre w1 ((ShRun.nil _ _).weaken hle (SZ.le_refl _))
+      simp only [List.nil_append] at this
+      exact this
+  | blockS _ ih =>
+    intro Γ A C KA KC he; cases he with
+    | block h1 => have h := ih h1; exact h
   | skip =>
     intro Γ A C KA KC he
     cases he with
@@ -215,17 +272,17 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | letdVar _ ih =>
     intro Γ A C KA KC he; cases he with
     | letdVar hw hs h2 => simpa using (ih h2).pre hw hs
-  | @scopeD x _ b o p hb ih =>
+  | @scopeD x _ b o p hstop hb ih =>
     intro Γ A C KA KC he
     cases o with
-    | none =>
+    | fin =>
       cases he with
       | scopeD h1 hw hs =>
         obtain ⟨B', q1, hB, w1, s1⟩ := ih h1
         obtain ⟨C', w2, hC⟩ := hw.atEq hB
         exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
       | scopeDX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
-    | some n =>
+    | ex n =>
       obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
         cases he with
         | scopeD h1 _ _ => exact ⟨_, _, h1⟩
@@ -234,6 +291,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       rw [tgt_push] at ht
       rw [exitOps_push ht] at s1
       exact ⟨T, T', KT, q1, ht, hT, w1, by simpa only [List.append_assoc] using s1⟩
+    | stop => exact absurd rfl hstop
   | dtorEnd => intro Γ A C KA KC he; cases he
   | letVar ho _ ih =>
     intro Γ A C KA KC he; cases he with
@@ -245,10 +303,10 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     | letVar hw hs h2 =>
       simp only [varOps, ho, Bool.false_eq_true, ite_false] at hs
       simpa using (ih h2).pre hw hs
-  | @scope x b o p ho hb ih =>
+  | @scope x b o p ho hstop hb ih =>
     intro Γ A C KA KC he
     cases o with
-    | none =>
+    | fin =>
       cases he with
       | scope h1 hw hs =>
         simp only [endOps, ho, ite_true] at hs
@@ -256,7 +314,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
         obtain ⟨C', w2, hC⟩ := hw.atEq hB
         exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
       | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
-    | some n =>
+    | ex n =>
       obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
         cases he with
         | scope h1 _ _ => exact ⟨_, _, h1⟩
@@ -266,10 +324,11 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       rw [exitOps_push ht] at s1
       exact ⟨T, T', KT, q1, ht, hT, w1, by
         simpa only [endOps, ho, ite_true, List.append_assoc] using s1⟩
-  | @scopeB x b o p ho hb ih =>
+    | stop => exact absurd rfl hstop
+  | @scopeB x b o p ho hstop hb ih =>
     intro Γ A C KA KC he
     cases o with
-    | none =>
+    | fin =>
       cases he with
       | scope h1 hw hs =>
         simp only [endOps, ho, Bool.false_eq_true, ite_false] at hs
@@ -277,7 +336,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
         obtain ⟨C', w2, hC⟩ := hw.atEq hB
         exact ⟨C', _, hC, w1.trans w2, s1.append hs⟩
       | scopeX hn _ => exact absurd rfl (hb.ne_none_of_noNormal hn)
-    | some n =>
+    | ex n =>
       obtain ⟨B, KB, h1⟩ : ∃ B KB, EmbE J P cfg own rv (XS.push x Γ) b A KA B KB := by
         cases he with
         | scope h1 _ _ => exact ⟨_, _, h1⟩
@@ -287,6 +346,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       rw [exitOps_push ht] at s1
       exact ⟨T, T', KT, q1, ht, hT, w1, by
         simpa only [endOps, ho, Bool.false_eq_true, ite_false, List.append_assoc] using s1⟩
+    | stop => exact absurd rfl hstop
   | rbind ho _ ih =>
     intro Γ A C KA KC he; cases he with
     | rbind h1 hw hs =>
@@ -303,7 +363,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
   | iteF hc hb ih =>
     intro Γ A C KA KC he; cases he with
     | ite _ _ w2 h2 => simpa using (ih h2).pre w2 (ShRun.nil _ _)
-    | iteP _ => cases hb
+    | iteP _ => cases hb; exact .here
     | iteL hn _ => exact absurd (by simpa [Expr.mayF] using hc) hn
     | iteL0 h1 => exact ih h1
   | whileExit =>
@@ -404,7 +464,7 @@ theorem EmbE.sound_out {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
     normally has a walk of the graph, from where the body starts to a point
     it ends at alike to where it ends, whose operations shadow it. -/
 theorem EmbE.sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
-    {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s none p) :
+    {rv : Var → Option Var} {s : SK} {p : List D.JOp} (hl : LowK P own rv s .fin p) :
     ∀ {Γ : XS} {A C : Nat × Nat} {KA KC : SZ}, EmbE J P cfg own rv Γ s A KA C KC →
       ∃ C' q, AtEq cfg C C' ∧ Walk cfg A q C' ∧ ShRun J KA p q KC :=
   fun he => EmbE.sound_out hl he

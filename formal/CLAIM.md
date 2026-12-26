@@ -399,6 +399,8 @@ Hypotheses and limits:
 | `D.refutesPre_no_witness`, `D.refutesRet_no_witness` | `D/Path.lean` | a refusal is the kernel's too: from a failing run along a refused graph, no invariants make `D.checkCFG` accept it |
 | `D.refutesKeep_sound` | `D/Path.lean` | a refusal by a protection (the LLVM hands on a value the core IR never moves there) gives a run that hands the protected slot's live block on; such a graph may be memory-safe and accepted by `D.checkCFG` |
 | `D.Tie.FnEmb.Holds.sim` | `D/EmbSim.lean` | for a function a certificate's `drops_embedded` records, every run of its body that ends normally, from a store related to the arrival's state, matches a path prefix of the extracted graph whose operations run to a related state |
+| `D.Tie.FnEmb.ok_reach`, `D.Tie.FnEmb.Holds.sim_reach` | `D/Reach.lean` | the same for a run that need not end: of every state such a run reaches, one that unwinds a panic apart, either the function's own code does not stand in front of a statement there (`D.Tie.SK.stands`: a call or a destructor is in flight, or scopes end), or a path prefix of the extracted graph runs to a state with the live blocks and the borrowed ones of an ideal state the store is related to (`D.Tie.Placed`), whose journal releases every live block once |
+| `D.Tie.steps_panic` | `D/Reach.lean` | a run that ends in a panic panics from a state it reached without one, so `D.Tie.FnEmb.ok_reach` speaks of each state on the way to the panic |
 | `D.RangeVersion.index_below_length` and the other theorems of `D/RangeVersion.lean` | `D/RangeVersion.lean` | the `idx < len` that nurlc's range-versioned loops assume holds in 64-bit arithmetic whenever the loop's guard holds |
 
 `D/Tie.lean`, `D/TieReg.lean` and `D/Sim.lean` relate the path model's
@@ -408,7 +410,7 @@ time (`D.Tie.tie_dropSlot`, `D.Tie.tie_exit_scopes`,
 records per function which link holds (`proved-path-model`, `validated`,
 `unsupported`; `docs/dev/CERTIFICATE.md`).
 
-Hypotheses of `D.Tie.FnEmb.Holds.sim`: the record's check and the checks of
+Hypotheses of `D.Tie.FnEmb.Holds.sim` and `D.Tie.FnEmb.Holds.sim_reach`: the record's check and the checks of
 its graphs and slot maps, which the certificate holds; and, which it does
 not, the program's typing (`ProgOK`), an invariant of the run that every
 step keeps, and the relation at the call's entry.
@@ -425,9 +427,12 @@ Leaves out:
   closure environments. What it decides with (owning types, summaries,
   definitions) it reads from `Program.core`, which the bundle binds by hash;
 - the correspondence between a graph and its function's A2 body, except
-  for a function with an embedding record and a run of its body that ends
-  normally; that composition goes one way (each run has a path, not each
-  path a run) and does not cover a run that panics;
+  for a function with an embedding record; that composition goes one way
+  (each run has a path, not each path a run). Of a run that panics it covers
+  the states up to the last one in which the function's own code stands in
+  front of a statement, not the callee's part of a call in flight nor the
+  unwinding; the journal it drains is the ideal run's, which is the
+  extracted graph's where the record compares the journal (`E.J`);
 - the facts nurlc's range versioning reads off its own IR (that the
   counter changes only at its step, that the bound and offsets are fixed in
   the loop, which branches lie on the way to an access), trusted as the
