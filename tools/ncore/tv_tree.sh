@@ -11,9 +11,14 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 1
 export NURLC="${NURLC:-$ROOT/build/nurlc}" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}" NURL_STDLIB="${NURL_STDLIB:-$ROOT}"
-# (a program is compiled in a directory of its own: a path given is made whole)
-whole() { case "$1" in /*|[A-Za-z]:*) echo "$1" ;; */*) echo "$ROOT/$1" ;; *) echo "$1" ;; esac; }
-NURLC="$(whole "$NURLC")"; NURL_CERT="$(whole "$NURL_CERT")"; NURL_STDLIB="$(cd "$NURL_STDLIB" && pwd)" || exit 1
+# (a program is compiled in a directory of its own: a path given is made whole,
+# and a command's name is looked up here, from the root)
+whole() {
+  local p="$1"
+  case "$p" in */*) ;; *) p="$(type -P -- "$p")" || { echo "tv_tree: no command $1" >&2; return 1; } ;; esac
+  case "$p" in /*|[A-Za-z]:*) echo "$p" ;; *) echo "$ROOT/$p" ;; esac
+}
+NURLC="$(whole "$NURLC")" && NURL_CERT="$(whole "$NURL_CERT")" && NURL_STDLIB="$(cd "$NURL_STDLIB" && pwd)" || exit 1
 TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
 # (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
 . "$ROOT/tools/pkg_roots.sh"
@@ -39,11 +44,12 @@ answer() (
   esac
 )
 export -f one entry answer
-# (a program given is named by the file it is, from the root: `packages/a/../b/…` is b's)
-if [ $# -gt 0 ]; then realpath -m --relative-base="$ROOT" -- "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
+# (a program given is named by its path from the root, `packages/a/../b/…` is b's; a
+# link stays one: what it imports is looked for beside it)
+if [ $# -gt 0 ]; then realpath -ms --relative-base="$ROOT" -- "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
 # (the packages' roots, where a program asked for is a package's)
 while IFS= read -r f; do entry "$f" && { pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }; break; }; done < "$TMP/in"
-xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
+xargs -d '\n' -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
 # (one whose worker did not come to its end)
 sed -n 's/^asked //p' "$TMP/out" | sort > "$TMP/asked"
 sort "$TMP/in" | comm -23 - "$TMP/asked" | sed 's/$/: its run did not end/; s/^/NONE /' >> "$TMP/out"
