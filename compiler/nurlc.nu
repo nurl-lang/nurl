@@ -55681,7 +55681,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             = mangle_sfx ( nurl_str_cat mangle_sfx ( nurl_str_cat `__` ( mangle_src_word ta ) ) )
         }
         ( expect lex TT_RBRACK )
-        : s mangled ( nurl_str_cat fname mangle_sfx )
+        : s mangled ( __ident_mark_str ( nurl_str_cat ( __ident_unmark fname ) mangle_sfx ) )
         = call_targs type_args
         // Type-argument ARITY. A surplus type arg (`vec_get [i i] …`)
         // was silently ignored: the mangle used every arg, the
@@ -146905,6 +146905,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // concatenation this replaced was quadratic).
 unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
+    ? == 0 g_comp_keys { = g_comp_keys ( nurl_sym_new ) ( __ident_keys_fill g_comp_keys ) } {}
     ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
     ( nurl_sym_def g_alias_rewritten path prefix )
 

@@ -108,75 +108,51 @@ class CompilerCleanupTest(unittest.TestCase):
             if k.endswith('__') or (k not in fn_defs and not k.startswith('__nurl_')):
                 whole.add(k)
 
-        # Strip line comments outside backtick strings for balanced call scanning.
-        code = re.sub(r'(?m)(`[^`\n]*`)|//[^\n]*', lambda m: m.group(1) or '', source)
-
-        def balanced_calls(text, fn_re):
-            for m in re.finditer(r'\(\s*(?:' + fn_re + r')\s+', text):
-                i = m.end()
-                depth = 1
-                in_bt = False
-                limit = min(len(text), i + 4000)
-                while i < limit and depth > 0:
-                    ch = text[i]
-                    if ch == '`':
-                        in_bt = not in_bt
-                    elif not in_bt:
-                        if ch == '(':
-                            depth += 1
-                        elif ch == ')':
-                            depth -= 1
-                    i += 1
-                if depth == 0:
-                    yield text[m.end():i - 1]
-
-        def split_top_args(argstr):
-            args = []
-            i, n = 0, len(argstr)
-            while i < n:
-                while i < n and argstr[i].isspace():
-                    i += 1
-                if i >= n:
-                    break
-                start = i
-                if argstr[i] == '`':
-                    i += 1
-                    while i < n and argstr[i] != '`':
-                        i += 1
-                    i += 1
-                elif argstr[i] == '(':
-                    depth = 1
-                    in_bt = False
-                    i += 1
-                    while i < n and depth > 0:
-                        if argstr[i] == '`':
-                            in_bt = not in_bt
-                        elif not in_bt:
-                            if argstr[i] == '(':
-                                depth += 1
-                            elif argstr[i] == ')':
-                                depth -= 1
-                        i += 1
-                else:
-                    while i < n and not argstr[i].isspace() and argstr[i] not in '()':
-                        i += 1
-                args.append(argstr[start:i])
-            return args
+        # Single-pass tokenizer over compiler/nurlc.nu (skips comments and never
+        # matches calls inside backtick string literals; no length cap).
+        tok_re = re.compile(r'//[^\n]*|`[^`]*`|\(|\)|[^\s()`]+')
+        toks = [t for t in tok_re.findall(source) if not t.startswith('//')]
+        sym2_fns = {
+            'nurl_sym_get2', 'nurl_sym_len2', 'nurl_sym_int2', 'nurl_sym_has_word2',
+            'sym_word_set', 'sym_list_has',
+        }
+        cat_fns = {'nurl_str_cat', 'nurl_str_cat2', 'nurl_str_cat3', 'nurl_str_cat4'}
+        key_lit_re = re.compile(r'^`(__[a-zA-Z0-9_]+)`$')
 
         side = set()
-        for call in balanced_calls(code, r'nurl_sym_(?:get2|len2|int2|has_word2)|sym_word_set|sym_list_has'):
-            args = split_top_args(call)
-            if len(args) >= 3:
-                m = re.fullmatch(r'`(__[a-zA-Z0-9_]+)`', args[2])
-                if m:
-                    side.add(m.group(1))
-
-        for call in balanced_calls(code, r'nurl_str_cat[234]?'):
-            args = split_top_args(call)
-            for a in args[1:]:
-                m = re.fullmatch(r'`(__[a-zA-Z0-9_]+)`', a)
-                if m:
-                    side.add(m.group(1))
+        nt = len(toks)
+        idx = 0
+        while idx + 1 < nt:
+            if toks[idx] == '(' and (toks[idx + 1] in sym2_fns or toks[idx + 1] in cat_fns):
+                fn = toks[idx + 1]
+                # Collect top-level argument tokens (None for compound `( ... )` args)
+                # until the matching `)`.
+                top_args = []
+                j = idx + 2
+                depth = 1
+                while j < nt and depth > 0:
+                    tk = toks[j]
+                    if tk == '(':
+                        if depth == 1:
+                            top_args.append(None)
+                        depth += 1
+                    elif tk == ')':
+                        depth -= 1
+                    elif depth == 1:
+                        top_args.append(tk)
+                    j += 1
+                self.assertEqual(depth, 0, f'unterminated call to {fn} near token {idx}')
+                if fn in sym2_fns and len(top_args) >= 3 and top_args[2]:
+                    m = key_lit_re.match(top_args[2])
+                    if m:
+                        side.add(m.group(1))
+                elif fn in cat_fns:
+                    for a in top_args[1:]:
+                        if a:
+                            m = key_lit_re.match(a)
+                            if m:
+                                side.add(m.group(1))
+            idx += 1
 
         prefix = set()
         for m in re.finditer(

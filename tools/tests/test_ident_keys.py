@@ -236,6 +236,14 @@ pub : Box { i ptr }
         self.assertEqual(rc, 0, err)
         self.assertIn('declare i64 @my_vfn(i8*, ...)', ir)
 
+    def test_generic_fn_spelled_like_side_key(self):
+        code = """@ f__ptr [A] A x → A { ^ x }
+@ main → i { ( nurl_println_int ( f__ptr [i] 42 ) ) ^ 0 }
+"""
+        rc, ir, err = self.compile_ir(code)
+        self.assertEqual(rc, 0, err)
+        self.assertIn('@__nurl_fn.f__ptr__i64', ir)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
