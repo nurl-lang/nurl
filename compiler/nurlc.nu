@@ -25152,7 +25152,7 @@ unsafe @ eng_byte s w i k → i {
 // it (AGORA-1897). (A field a block ends in is refused where it is taken. An arm's
 // value is told by the join's flag, `: H z ? c . q 1 ( mk )`: `z` lends it on those runs.)
 @ part_lent i st i vid i vty i rv i new → i {
-    : b tail && && && == ( fv_kind vid ) VK_TEMP ! ( fx_has vid FX_JOIN_TEMP ) == ( ec rv ) RV_USE < ( rv_use_var rv ) 0
+    : b tail && && && == ( fv_kind vid ) VK_TEMP || ! ( fx_has vid FX_JOIN_TEMP ) ( fx_has vid FX_BLOCK_TEMP ) == ( ec rv ) RV_USE < ( rv_use_var rv ) 0
     ? || == vty ET_NONE || && ! tail != ( fv_kind vid ) VK_LOCAL || ( et_is_view vty ) || == ( et_kind vty ) EK_CLOSURE || ! ( et_owning vty ) ( et_copyable vty ) { ^ new } {}
     : i src ( rv_use_var rv )
     : b part & == ( ec rv ) RV_USE < src 0
@@ -142549,7 +142549,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     // (An argument's, given to the call: a field too is read before it goes.)
     ? != g_zq 0 {
         ( __zero_when_called ( nurl_str_cat3 ( nurl_str_cat4 `  ` g ` = getelementptr ` sty ) ( nurl_str_cat4 `, ` sty `* ` ptr ) ( nurl_str_cat `, i32 0` ( __ff_gep_path idx ) ) ) )
-        ( __zero_when_called ( __zero_if_call ( __zero_if_request fl ) ? ( seq cond `1` ) `true` cond g ) )
+        ( __zero_when_called ? ! ( seq cond `1` ) ( __zero_if_call ( __zero_if_request fl ) cond g )
+        ( nurl_str_cat ( nurl_str_cat4 `  store ` fl ` ` ( __empty_const fl ) ) ( nurl_str_cat4 `, ` fl `* ` g ) ) )
         ^ v
     } {}
     ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ` )
