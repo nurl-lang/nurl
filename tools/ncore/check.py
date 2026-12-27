@@ -4403,7 +4403,9 @@ class FnCheck:
         # `( keep @ U { One p } )`, which the callee hands back: the box is
         # the literal's own and goes with the result, so p goes in it, as in
         # `^ @ U { One p }` (AGORA-1805, AGORA-1831)
-        for k in sorted({x[0] for x in sm["lends"]}):
+        # (Not one that hands back a view of the literal, or a part of it: p
+        # stays the parameter it is then, AGORA-1880)
+        for k in sorted({x[0] for x in sm["lends"] if not x[1] and x[2] == "handle"}):
             if (k < len(ops) and k not in sm["consumes"] and ops[k][0] == "v" and not ops[k][2]
                     and ops[k][1] in self.lit_boxed and self.boxed_over_params(avs[k])):
                 avs[k] = self.boxed_goes(st, ops[k][1], avs[k], line)
@@ -4959,7 +4961,9 @@ class FnCheck:
                 clo = self.fn.vars[ops[k][1]].ty[0] == "closure"
                 for l in moved.loans:
                     if (not clo and l in self.loans and self.loans[l][1] == "handle"
-                            and self.fn.vars[self.loans[l][0][0]].kind == "local"):
+                            and self.fn.vars[self.loans[l][0][0]].kind in ("local", "param")):
+                        # (…of a parameter or a capture as much as of a local:
+                        # a payload of the result is lent on those runs, AGORA-1915)
                         nl = self.loan(st, (site, "l", k), self.loans[l][0], "handle",
                                        l[3] if len(l) > 3 else frozenset())
                         self.arm_lends.add(nl)
@@ -5502,6 +5506,11 @@ class FnCheck:
                 # an element taken out leaves its slot all zeros, and a
                 # destructor of the program's own would run on them where the
                 # container is released (AGORA-1489): it stays where it is
+                return False
+            if ("*" in path and vid in self.pidx and self.pidx[vid] < self.ncap
+                    and self.ty_of_place((vid, path)) is not None and not self.T.copyable(self.ty_of_place((vid, path)))):
+                # (…nor out of a container that a closure captured, which keeps
+                # its elements for the next run, AGORA-1915)
                 return False
             if "*" not in path and any(not e.startswith("#") for e in path):
                 pty = self.ty_of_place((vid, path))
@@ -9321,7 +9330,10 @@ class FnCheck:
                         and self.fn.vars[a[1]].kind == "local" and (a[1], ()) in cur.alias
                         # (…not an x that holds another's value on some path:
                         # what g lent of it is copied, AGORA-1577)
-                        and not (xv.loans and self.fn.ret is not None and self.T.copyable(self.fn.ret))):
+                        and not (xv.loans and self.fn.ret is not None and self.T.copyable(self.fn.ret))
+                        # (…nor one given another value since g lent it: the
+                        # read of the result that follows says so, AGORA-1916)
+                        and not cur.loans & st.dead):
                     moved = self.move_out(st, a[1], ln)
                     if op[1] in self.call_mixed:
                         # (a call that hands back a fresh value on some runs:

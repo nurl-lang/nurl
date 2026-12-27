@@ -348,7 +348,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_lefto_n 0  // how many bindings that a call lent another's value were left it by an `=` of that one's (`lefto##<f>`, __lefto_note)
 : ~ i g_coa_set 0  // `__last_call_owns_all__` holds a callee (mem_own_lendback)
 : ~ i g_scalarp_n 0  // how many functions have a `scalarp##` (mem_fn_lent_params asks none before the first)
-: ~ i g_lit_inert 0  // the literal just built holds nothing a drop releases: every field a value of a type with no drop (AGORA-995)
+: ~ i g_lit_inert 0  // the literal just built holds nothing a drop releases: every field a value of a type with no drop (AGORA-995). 2: it is an option's none, which owns nothing (AGORA-1921)
 : ~ i g_ret_judged 0  // the `^` whose value is looked at, where the engine answers for it: what it lends is refused by that answer
 : ~ i g_nc_hand 0  // the lend __park_nc_local_lend parks is handed over where it is whole (__ret_local_hand)
 : ~ s g_lit_names ``  // the names the fields of the literal being handed back took their values from, nested ones included: slot, and an i1 whether the value is the field's own (AGORA-1577)
@@ -6829,6 +6829,19 @@ unsafe @ nurl_cg_lbl i h s hint → s {
     }
     ? & != 0 ( nurl_sym_len syms `__hown_saw_sink__` ) != 0 ( nurl_sym_len syms `__hown_saw_lendp__` ) { ( mem_hown_mark_dyn syms ) } {}
     ( nurl_print `  store i1 ` ) ( nurl_print bit ) ( nurl_print `, ptr ` ) ( nurl_print hs ) ( nurl_print `\n` )
+}
+
+// Argument `idx` of the call of `cn`, a temporary, and the call's result, of type
+// `crt`, cannot be copied: may the result be a part of it (resolve_nocopy_lends)?
+// `retk`: the constant that says whether the temporary is owned; `-` where it is,
+// and `=` where it is and the result, where it is lent, can only be all of it.
+@ __park_nocopy_lend i lex i syms s cn s gn i idx s retk s crt → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nocopylend_n` ) )
+    ( nurl_sym_def g_pending_impl `nocopylend_n` ( nurl_str_int + n 1 ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `nocopylend#` ( nurl_str_int n ) )
+    ( nurl_str_cat4 ( nurl_str_cat4 cn ` ` gn ` ` )
+    ( nurl_str_cat4 ( nurl_str_int idx ) ` ` retk ` ` )
+    ( nurl_str_cat3 ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ( nurl_str_cat ` ` ( llvm_to_nurl crt ) ) ) )
 }
 
 // The call behind a `@.__nurl_retown.N` constant, as `callee generic`.
@@ -25356,6 +25369,9 @@ unsafe @ eng_byte s w i k → i {
         // (an element, or a part of one, is taken out of its slot: et_slot_no_empty)
         : b star ( ep_has_star path )
         ? && star ( et_slot_no_empty ( eng_ty_of a ) ) { ^ F } {}
+        // (…but not out of a container that a closure captured, which keeps its
+        // elements for the next run, as eng_slot_take says. AGORA-1915)
+        ? && && star && >= ( fv_pidx vid ) 0 < ( fv_pidx vid ) g_f_ncap && != ( eng_ty_of a ) ET_NONE ! ( et_copyable ( eng_ty_of a ) ) { ^ F } {}
         ? & != path 0 ( ee_is_pay ( ep_last path ) ) {
             : i parent ( eng_ty_of ( pl_make vid ( ep_parent path ) ) )
             : i pty ( eng_ty_of a )
@@ -29580,8 +29596,11 @@ unsafe @ eng_byte s w i k → i {
     : i nlb ( smw_n ( smb sb SM_LENDS ) )
     = e 0
     ~ < e nlb {
-        : i lk ( tp_at ( smw_at ( smb sb SM_LENDS ) e ) 3 0 )
-        : i lop ? < lk n ( wv_at ops lk ) OP_NONE
+        // (Not one that hands back a view of the literal, or a part of it: p stays
+        // the parameter it is then, as code generation has it, `goes`. AGORA-1880)
+        : i lt ( smw_at ( smb sb SM_LENDS ) e )
+        : i lk ( tp_at lt 3 0 )
+        : i lop ? && && < lk n == ( tp_at lt 3 1 ) 0 == ( tp_at lt 3 2 ) LK_HANDLE ( wv_at ops lk ) OP_NONE
         ? && && ( op_is_place lop ) == ( pl_path lop ) 0 ( __eng_boxed_params ( pl_var lop ) ( wv_at avs lk ) ) { ( wv_put avs lk ( __eng_boxed_goes st ( pl_var lop ) ( wv_at avs lk ) line ) ) } {}
         = e + e 1
     }
@@ -30417,7 +30436,9 @@ unsafe @ eng_byte s w i k → i {
             : ~ i ml 0
             ~ < ml ( sq_len mls ) {
                 : i l ( sq_at mls ml )
-                ? & & && ! mclo ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( fv_kind ( pl_var ( el_place l ) ) ) VK_LOCAL {
+                // (…of a parameter or a capture as much as of a local: a payload
+                // of the result is lent on those runs. AGORA-1915)
+                ? & & && ! mclo ( el_is_loan l ) == ( el_kind l ) LK_HANDLE | == ( fv_kind ( pl_var ( el_place l ) ) ) VK_LOCAL == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
                     ( el_key3 TG_L site wk )
                     : i nl ( __el_keyed ( el_place l ) LK_HANDLE )
                     ( el_add_deep nl ( el_deep l ) )
@@ -34542,6 +34563,9 @@ unsafe @ eng_byte s w i k → i {
     // ( mk ) } {}  ^ ( g x )`: what g lent of it is copied, as of any local that
     // stays - where it has a copy. AGORA-1577.)
     ? && != ( av_loans xv ) 0 && != g_f_ret ET_NONE ( et_copyable g_f_ret ) { ^ } {}
+    // (…nor one given another value since g lent it: `ov` is a name of the old
+    // one, which is gone. The read of `ov` that follows says so. AGORA-1916.)
+    ? ( sq_meets ( av_loans cur ) ( st_dead st ) ) { ^ } {}
     : i moved ( move_out st x ln )
     = g_tr_hand T
     ( mv_note x ln MV_RET 0 0 )
@@ -70548,6 +70572,23 @@ unsafe @ mem_path_to_indices s path → s {
     ^ == 0 ( nurl_sym_len2 syms ( str_first_word ( str_skip_word l ) ) `__mutable` )
 }
 
+// Is `name` a second name of a `vec_get` payload, of a type with no copy? The Vec
+// keeps the element: a take by that name empties no slot.
+@ __names_kept_elem i syms s name → b {
+    ? ! ( __nc_held_ty ( nurl_sym_get syms name ) ) { ^ F } {}
+    // (…or of anything else, one that was given no owner slot: mem_note_lview. In a
+    // closure, one that copies a capture or a part of it.)
+    ? || != 0 ( nurl_sym_len2 syms name `__lview` ) != 0 ( nurl_sym_len2 syms name `__capcopy` ) { ^ T } {}
+    : s up ( mem_udrop_ptr_of syms name )
+    ? == 0 ( nurl_str_len up ) { ^ F } {}
+    : ~ s rest ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? != 0 ( nurl_sym_len2 syms ( str_first_word rest ) `__vget` ) { ^ T } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ F
+}
+
 // `name` (a vec_get payload) was handed to a consumer: empty its slot when
 // `cond` holds (`1`, or a module-end sink constant).
 @ mem_vget_consume i syms i cg s name s cond → v {
@@ -73248,7 +73289,10 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (Not one whose payload is a binding's: `@ ?Conn { T a }` lends `a` to the
     // call, or moves it in where the callee takes the argument over.)
     : b __lw_moved & != 0 ( nurl_str_len __lo ) != 0 ( nurl_str_starts __lo `!moved` )
-    : b __lw_opt ? && == arg_tt TT_AT ! wrap_named ? != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) F F
+    // (Nor a none: it has no value to release, and one handed back beside another
+    // argument, `( or a @ ?K { F } )`, made the result the caller's own on the runs
+    // it was `a`. AGORA-1921.)
+    : b __lw_opt ? && && == arg_tt TT_AT ! wrap_named != g_lit_inert 2 ? != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) F F
     : b __lw_whole ? == arg_tt TT_AT ? ( __has_user_drop at ) T ? __lw_opt ( __holds_user_drop at 0 ) F F
     ? & & != 0 g_auto_drop_strings == arg_tt TT_AT | != 0 ( nurl_str_len __lo ) __lw_whole {
         : s __lnk0 ( mem_arg_not_kept cg call_name fname arg_idx shadowed )
@@ -73274,6 +73318,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 } {}
                 ( emit_sink_flag_load ( mem_lend_const syms `goes` call_name fname arg_idx ) __llo )
             } { ( emit_sink_flag_load ( mem_lend_const syms `one` call_name fname arg_idx ) __llo ) }
+            // (Where the result may be this literal or another argument, or is a part
+            // of a literal that owns more beside it (an enum's box), no one can tell what is left to
+            // release: refused at module end, as a call's temporary is there.
+            // AGORA-1921.)
+            ? & ! ( __clone_supported __crt syms ) | | | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) ( __has_user_drop at ) | ( __nc_enum at ) >= ( nurl_str_find __lo `;` ) 0 {
+                ( __park_nocopy_lend lex syms call_name fname arg_idx ? | ( __ty_reaches_self at syms ) ! | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) `-` `=` __crt )
+            } {}
             ? & ! __lw_moved ! ( __clone_supported __crt syms ) {
                 : s __llz ( nurl_cg_reg cg )
                 ( emit_sink_flag_load ( mem_lend_const syms `part` call_name fname arg_idx ) __llz )
@@ -73534,12 +73585,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                     // temporary: nothing could drop the temporary once the
                     // result is used. Whether the callee lends part of it
                     // is a module-end fact (resolve_nocopy_lends).
-                    : i __ncn ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nocopylend_n` ) )
-                    ( nurl_sym_def g_pending_impl `nocopylend_n` ( nurl_str_int + __ncn 1 ) )
-                    ( nurl_sym_def g_pending_impl ( nurl_str_cat `nocopylend#` ( nurl_str_int __ncn ) )
-                    ( nurl_str_cat4 ( nurl_str_cat4 call_name ` ` fname ` ` )
-                    ( nurl_str_cat4 ( nurl_str_int arg_idx ) ` ` ( nurl_sym_get syms `__last_retown_const__` ) ` ` )
-                    ( nurl_str_cat3 ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ( nurl_str_cat ` ` ( llvm_to_nurl __crt ) ) ) )
+                    ( __park_nocopy_lend lex syms call_name fname arg_idx ( nurl_sym_get syms `__last_retown_const__` ) __crt )
                 }
                 : s __tln ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __tln ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tlany ) ( nurl_print `, 1\n` )
@@ -111289,7 +111335,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             | __arg_box & & != enum_paycount -1 ! agg_is_wrap == ( enum_payload_storage ( nurl_sym_get syms fld_first_val ) syms ) 3
             // (…nor an element its Vec keeps, one a closure captures: lent, whoever it
             // is handed back to.)
-            : b __vg_kept && != 0 ( nurl_sym_len2 syms fld_first_val `__vget` ) ! ( __vget_live syms fld_first_val )
+            // (…nor by a second name of one, `: H j a`. AGORA-1915)
+            : b __vg_kept || && != 0 ( nurl_sym_len2 syms fld_first_val `__vget` ) ! ( __vget_live syms fld_first_val ) ( __names_kept_elem syms fld_first_val )
             ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned ! __vg_kept | __box_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
                 ( mem_note_kept_arg syms cg fld_first_val ( __agg_arg_goes syms ) )
                 // (It is no field the literal made, so the literal lists none to drop:
@@ -113029,7 +113076,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         = idx + idx 1
     }
     ( expect lex TT_RBRACE )  // consume '}'
-    = g_lit_inert ? __lit_drops 0 1
+    = g_lit_inert ? opt_is_none 2 ? __lit_drops 0 1
     = g_lit_nested agg_nested
     // (The literal is complete: it holds the bindings moved in, and its
     // fields' registrations end.)
@@ -138382,7 +138429,9 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         : s line ( str_first_word r ) = r ( str_skip_word r )
         : s file ( str_first_word r ) = r ( str_skip_word r )
         : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
-        ? == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 {
+        // (`@ named D m → D { : D q m ^ q }`: of the only parameter lent, by a
+        // name of it, the result is the whole.)
+        ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
             // …and only a temporary that may be owned: one a call lent is
             // its owner's to drop.
             : s pair ( __retown_pair retk )
