@@ -32,7 +32,13 @@ REM tests (CI does that separately). Mirrors build.sh --no-tests.
 set "NO_TESTS=0"
 if /i "%~1"=="--no-tests" set "NO_TESTS=1"
 
-set "LOG=%TEMP%\nurl_build_%RANDOM%%RANDOM%.log"
+REM The log and the tests' output are this checkout's own, as build.sh has
+REM them: names drawn in %TEMP% with %RANDOM%, which cmd seeds from the clock
+REM in whole seconds, were the same ones for two builds started together, and
+REM the second one failed.
+if not exist build\logs mkdir build\logs
+set "LOG=%SCRIPT_DIR%\build\logs\build.log"
+set "TESTOUT=%SCRIPT_DIR%\build\logs\tests.log"
 type nul > "%LOG%"
 
 REM ── Locate clang ─────────────────────────────────────────────
@@ -46,11 +52,9 @@ if errorlevel 1 (
         echo ERROR: clang not found
         call :cleanup
         popd >nul
-        exit /b 1
+        goto exit_1
     )
 )
-
-if not exist build mkdir build
 
 REM ── FFI library detection (vcpkg) — issue #229 ───────────────
 REM Mirror build.sh's feature-lib wiring on Windows. Probe the vcpkg
@@ -395,7 +399,6 @@ REM is localized, but "<text>: <n>" holds in every locale, so take token 2.
 for /f "tokens=2 delims=:" %%C in ('chcp') do for /f "tokens=1" %%D in ("%%C") do set "OLDCP=%%D"
 chcp 65001 >nul
 
-set "TESTOUT=%TEMP%\nurl_testout_%RANDOM%%RANDOM%.log"
 "%PWSH%" -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\compiler\tests\run_tests.ps1" > "%TESTOUT%" 2>&1
 if errorlevel 1 goto :tests_failed
 
@@ -441,3 +444,8 @@ exit /b 1
 if exist "%LOG%" del "%LOG%" 2>nul
 if defined OLDCP chcp %OLDCP% >nul
 exit /b 0
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1

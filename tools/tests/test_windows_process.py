@@ -7,6 +7,7 @@ it is not a substitute for the required windows-tests workflow.
 """
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,30 @@ class EncoderControls(unittest.TestCase):
             result = checked([str(output), 'controls'], env={**os.environ,
                              'ASAN_OPTIONS': 'detect_leaks=1:halt_on_error=1'})
             self.assertEqual(result.stdout.strip(), b'Windows process encoder controls: ok')
+
+
+class BatchFiles(unittest.TestCase):
+    def test_no_exit_code_is_lost_in_a_nested_block(self):
+        # `exit /b 1` in a block inside another one answers 0 under `cmd /c`
+        # where the outer block goes on after it: such an exit is a `goto`.
+        files = subprocess.run(['git', 'ls-files', '*.bat', '*.cmd'], cwd=ROOT,
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn('nurl.bat', files)
+        lost = []
+        for name in files:
+            depth = 0
+            for number, line in enumerate((ROOT / name).read_text(encoding='utf-8').splitlines(), 1):
+                code = re.sub(r'"[^"]*"', '', line.strip()).replace('^(', '').replace('^)', '')
+                if re.match(r'(rem\b|::|@?echo\b)', code, re.I):
+                    continue
+                if code.startswith(')'):
+                    depth, code = depth - 1, code[1:]
+                nested = depth > 1 or (depth == 1 and not code.lower().startswith('exit'))
+                if nested and re.search(r'\bexit /b (?!0\b)', code, re.I):
+                    lost.append(f'{name}:{number}: {line.strip()}')
+                depth += code.count('(') - code.count(')')
+            self.assertEqual(depth, 0, f'{name}: blocks not read right')
+        self.assertEqual(lost, [])
 
 
 @unittest.skipUnless(os.name == 'nt', 'requires native Windows cmd.exe and process APIs')
@@ -67,6 +92,40 @@ class WindowsProcess(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         expected = ''.join(f'{len(arg.encode())}:{arg}\n' for arg in args).encode()
         self.assertEqual(result.stdout.replace(b'\r\n', b'\n'), expected)
+
+    def test_nurl_bat_links_the_objects_the_program_names(self):
+        # A name is relative to where nurl.bat was called, though the link runs
+        # in a directory of its own; one with a space is quoted; `-…` is a flag.
+        clang = os.environ.get('CLANG', 'clang')
+        work = self.directory / 'own objects'
+        work.mkdir()
+        for name, body in (('add2', 'return a + 2;'), ('times3', 'return a * 3;')):
+            source = work / f'{name}.c'
+            source.write_text(f'long long {name}(long long a) {{ {body} }}\n')
+            checked([clang, '-O2', '-c', str(source), '-o', str(work / f'{name} obj.obj')])
+        (work / 'main.nu').write_text(
+            '& `c` @ add2 i a → i\n& `c` @ times3 i a → i\n'
+            'unsafe @ both i a → i { ^ ( times3 ( add2 a ) ) }\n'
+            '@ main → i { ( nurl_println_int ( both 40 ) ) ^ 0 }\n', encoding='utf-8')
+
+        def build(objects):
+            return subprocess.run(['cmd', '/d', '/c', str(ROOT / 'nurl.bat'), 'main.nu', 'main'],
+                                  cwd=work, env={**self.env, 'NURL_EXTRA_OBJS': objects},
+                                  capture_output=True, timeout=180)
+
+        done = build(f'"add2 obj.obj" "{work / "times3 obj.obj"}" -lgdi32')
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
+        self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
+        absent = build('"no such.obj"')
+        self.assertNotEqual(absent.returncode, 0)
+        self.assertIn(b'NURL_EXTRA_OBJS names "no such.obj"', absent.stdout + absent.stderr)
+
+    def test_build_bat_shares_no_file_with_another_checkout(self):
+        # %RANDOM% is seeded from the clock in whole seconds: two builds
+        # started together drew the same names in %TEMP%, and one failed.
+        lines = (ROOT / 'build.bat').read_text(encoding='utf-8').splitlines()
+        code = [line for line in lines if not line.lstrip().upper().startswith('REM')]
+        self.assertEqual([line for line in code if '%RANDOM%' in line or '%TEMP%' in line], [])
 
     def tied_child_after_runner_killed(self, flags):
         """Kill a runner of `probe linger` (nurl_proc_run_ex with `flags`)

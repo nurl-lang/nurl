@@ -272,7 +272,7 @@ if "!USING_ZIG!"=="1" (
             echo        toolchain does not carry, and no clang was found either.
             echo        Rebuild with build.bat on a box that has zig, or install
             echo        LLVM ^(https://releases.llvm.org^) to link with clang.
-            exit /b 1
+            goto exit_1
         )
         set "USING_ZIG=0"
         set "CC="!CLANG!""
@@ -339,7 +339,7 @@ if "!EMIT_ASM!"=="1" (
     !CC! !NURL_OPT! !CC_OPT_FIX! !DEBUG_FLAG! -S "!LLFILE!" -o "!SFILE!"
     if !errorlevel! neq 0 (
         echo ERROR: -S step failed
-        exit /b 1
+        goto exit_1
     )
     echo.
     echo Done: !SFILE!
@@ -351,6 +351,21 @@ REM Auto-link the canvas when the program references canvas_* FFI: on
 REM user32 + gdi32, or on SDL2 where build.bat found it.
 set "EXTRA_OBJS="
 set "EXTRA_LIBS="
+REM Objects and libraries of the program's own, as nurl.sh takes them:
+REM     set NURL_EXTRA_OBJS=mine.obj "C:\my libs\other.lib" -lgdi32
+REM The link runs in a directory of its own, so a name is made whole here.
+if defined NURL_EXTRA_OBJS for %%O in (!NURL_EXTRA_OBJS!) do (
+    set "XOBJ=%%~O"
+    if "!XOBJ:~0,1!"=="-" (
+        set EXTRA_OBJS=!EXTRA_OBJS! "!XOBJ!"
+    ) else (
+        if not exist "%%~fO" (
+            echo ERROR: NURL_EXTRA_OBJS names "%%~O", and there is no such file.
+            goto exit_1
+        )
+        set EXTRA_OBJS=!EXTRA_OBJS! "%%~fO"
+    )
+)
 set "SDL2_LIBDIR="
 set "SDL2_BINDIR="
 findstr /R /C:"@nurl_canvas_[a-z]" "!LLFILE!" >nul 2>&1
@@ -363,9 +378,9 @@ if not errorlevel 1 (
     if not exist "!CANVAS_O!" (
         echo ERROR: program uses canvas FFI but !CANVAS_O! is missing.
         echo        Run build.bat to build the NURL stdlib first.
-        exit /b 1
+        goto exit_1
     )
-    set EXTRA_OBJS="!CANVAS_O!"
+    set EXTRA_OBJS=!EXTRA_OBJS! "!CANVAS_O!"
     set "EXTRA_LIBS=-luser32 -lgdi32"
     REM build.bat drops a marker next to canvas.o when it compiled the SDL2
     REM back-end.
@@ -390,7 +405,7 @@ if not errorlevel 1 (
         if not defined SDL2_LIBDIR (
             echo ERROR: canvas.o was built with SDL2 but SDL2.lib is no longer
             echo        available. Re-install SDL2 or re-run build.bat.
-            exit /b 1
+            goto exit_1
         )
         set "EXTRA_LIBS=-L"!SDL2_LIBDIR!" -lSDL2"
     )
@@ -447,7 +462,7 @@ if not errorlevel 1 (
         if not exist "!SCRIPTDIR!stdlib\cuda_stubs.c" (
             echo ERROR: program uses the CUDA FFI but !SCRIPTDIR!stdlib\cuda_stubs.c
             echo        is missing. Run build.bat to build the NURL stdlib first.
-            exit /b 1
+            goto exit_1
         )
         set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\cuda_stubs.c"
         echo [info] no linkable CUDA Toolkit - cu* uses stubs; packages\gpu runs on the CPU
@@ -461,7 +476,7 @@ if not errorlevel 1 (
         if not exist "!SCRIPTDIR!stdlib\nvrtc_stubs.c" (
             echo ERROR: program uses the NVRTC FFI but !SCRIPTDIR!stdlib\nvrtc_stubs.c
             echo        is missing. Run build.bat to build the NURL stdlib first.
-            exit /b 1
+            goto exit_1
         )
         set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\nvrtc_stubs.c"
     )
@@ -495,7 +510,7 @@ if not errorlevel 1 (
         echo ERROR: program uses the POSIX dynamic loader ^(dlopen/dlsym/dlclose^)
         echo        but !SCRIPTDIR!stdlib\dl_win32.c is missing. Run build.bat
         echo        to build the NURL stdlib first.
-        exit /b 1
+        goto exit_1
     )
     set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\dl_win32.c"
 )
@@ -597,7 +612,7 @@ if defined CERT_OBJ (
         popd
         rmdir /s /q "!LINK_DIR!"
         echo ERROR: clang could not compile !LLFILE!
-        exit /b 1
+        goto exit_1
     )
     set "LINK_IN=cert.o"
 )
@@ -658,7 +673,7 @@ if exist "!FINAL_PDB!" (
     if errorlevel 1 (
         rmdir /s /q "!LINK_DIR!"
         echo ERROR: could not preserve prior debug symbols
-        exit /b 1
+        goto exit_1
     )
     set "HAD_PDB=1"
 )
@@ -691,7 +706,7 @@ if "!HAD_PDB!"=="1" (
     move /Y "!LINK_DIR!\.previous-pdb" "!FINAL_PDB!" >nul
     if errorlevel 1 (
         echo ERROR: could not restore debug symbols; prior copy retained in !LINK_DIR!
-        exit /b 1
+        goto exit_1
     )
 )
 rmdir /s /q "!LINK_DIR!"
@@ -787,3 +802,8 @@ if exist "%SDIR%bin\nurlpkg.bat" (
     nurlpkg self-update %PKGARGS%
 )
 exit /b %ERRORLEVEL%
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1
