@@ -957,6 +957,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_dt_fn -1  // a type → the destructor of the program's own its release runs + 2, 1 none (et_dtor_fn)
 : ~ i g_ht_memo -1  // the function's: a set of held entries → what held_tidy makes of it, + 1
 : ~ i g_ph_part -1  // the function's: (a parameter's placeholder variable, a part of it) → the loan of what is there, + 1 (ph_moved)
+: ~ i g_own_el -1  // (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence each, so forgotten with them
 : ~ i g_vw_has -1  // (a type, a view type, how many steps) → 2 it has a part of that type within them, 1 not (et_has_view)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
@@ -14863,6 +14864,7 @@ unsafe @ __sq_hash * i p i n → i {
 
 // Every sequence is forgotten; the empty one is id 0 again.
 unsafe @ eng_sq_reset → v {
+    ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
     ? == 0 g_sq_cap {
         = g_sq ( __eng_grown 0 0 1024 )
         = g_sq_cap 1024
@@ -32140,15 +32142,93 @@ unsafe @ eng_byte s w i k → i {
     ^ res
 }
 
-// Is a value of type `t` a view, or a container of views (`?s`, a `Vec s`)?
-// (Not known: yes.)
+// The places in `out`, and those the part `e` of a value has: itself, if it is
+// an element (type `t`) that owns memory, and those in it.
+@ __eng_owned_part i out i e i t i depth → i {
+    ? == t ET_NONE { ^ out } {}
+    : i at ( ep_child 0 e )
+    : ~ i res ? && == e EE_STAR ( et_owning t ) ( sq_add out at ) out
+    : i in ( eng_owned_elements t depth )
+    : ~ i k 0
+    ~ < k ( sq_len in ) { = res ( sq_add res ( ep_cat at ( sq_at in k ) ) ) = k + k 1 }
+    ^ res
+}
+
+// Where a value of type `t` holds elements that own memory: a path to each, of
+// at most `depth` steps. (check.py's owned_elements)
+@ eng_owned_elements i t i depth → i {
+    ? || <= depth 0 || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
+    ? < g_own_el 0 { = g_own_el ( im_new ) } {}
+    : i key + 1 + * t 16 depth
+    : i have ( im_get g_own_el key 0 )
+    ? != have 0 { ^ - have 1 } {}
+    : i kind ( et_kind t )
+    : i d - depth 1
+    : ~ i out 0
+    ? || || == kind EK_VEC == kind EK_BOX == kind EK_SLICE { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
+    ? || == kind EK_OPT == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_T 0 ) ( et_at t ET_E1 ) d ) } {}
+    ? == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_F 0 ) ( et_at t ET_E2 ) d ) } {}
+    ? == kind EK_NAMED {
+        ? ( et_flag t ETF_STRUCT ) {
+            : ~ i k 0
+            ~ < k ( et_at t ET_F_N ) { = out ( __eng_owned_part out ( ee_of ( et_field_name t k ) ) ( et_field_ty t k ) d ) = k + k 1 }
+        } {}
+        ? ( et_flag t ETF_HANDLE ) { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
+        ? ( et_flag t ETF_ENUM ) {
+            : ~ i v 0
+            ~ < v ( et_at t ET_V_N ) {
+                : i at ( __et_variant_at t v )
+                : ~ i k 0
+                ~ < k ( wv_at g_et_w + at 1 ) {
+                    = out ( __eng_owned_part out ( ee_pay ( wv_at g_et_w at ) k ) ( et_of ( wv_at g_et_w + + at 2 k ) ) d )
+                    = k + k 1
+                }
+                = v + v 1
+            }
+        } {}
+    } {}
+    ( im_put g_own_el key + out 1 )
+    ^ out
+}
+
+// `out`, and the views of the elements of an argument that the call at `site` may
+// hand back: of argument `i`, of type `t`, that is at `op` and whose value is `av`
+// - a slice's elements are in what the slice views. An element that gets a new
+// value leaves its container as it is, so a view of the container is not one of
+// them (AGORA-1931).
+@ eng_lent_elements i st i out i site i i i t i op i av → i {
+    : i subs ( eng_owned_elements t PATH_MAX )
+    ? == subs 0 { ^ out } {}
+    : ~ i res out
+    : ~ i of ( sq_add 0 op )
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) { ? >= ( pl_var ( sq_at al k ) ) 0 { = of ( sq_add of ( sq_at al k ) ) } {} = k + k 1 }
+    = k 0
+    ~ < k ( sq_len of ) {
+        : i q ( sq_at of k )
+        : ~ i j 0
+        ~ < j ( sq_len subs ) {
+            : i at ( pl_make ( pl_var q ) ( ep_take ( ep_cat ( pl_path q ) ( sq_at subs j ) ) PATH_MAX ) )
+            ( el_key3 TG_CA site i )
+            = res ( sq_add res ( he_make 0 ( eng_loan st at LK_VIEW ) ) )
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ res
+}
+
+// Is a value of type `t` a view, or does it have a place for one (`?s`, a
+// `Vec s`, a struct with a slice in it)? (Not known: yes.)
 @ et_view_result i t → b {
     ? == t ET_NONE { ^ T } {}
     : i kind ( et_kind t )
     ? ( et_is_view t ) { ^ T } {}
     ? | | == kind EK_OPT == kind EK_VEC == kind EK_BOX { ^ & != ( et_at t ET_E1 ) ET_NONE ( et_view_result ( et_at t ET_E1 ) ) } {}
     ? == kind EK_RES { ^ | & != ( et_at t ET_E1 ) ET_NONE ( et_view_result ( et_at t ET_E1 ) ) & != ( et_at t ET_E2 ) ET_NONE ( et_view_result ( et_at t ET_E2 ) ) } {}
-    ^ F
+    // (a copy of a struct or an enum has what it views in common with it)
+    ^ && == kind EK_NAMED ( et_view_capable t )
 }
 
 // The closure binding `vid` was run, or another thread was handed a copy
@@ -32520,11 +32600,14 @@ unsafe @ eng_byte s w i k → i {
         } {}
         // what a closure the caller chose hands back is its caller's own,
         // and may hold what the closure holds: the views its captures hold
-        = out ( clo_result_views st cav out )
+        // (a raw string comes back a copy, whatever the body lent of it,
+        // MEMORY.md §7.5: it views nothing)
+        : b copied && != dest_ty ET_NONE == ( et_kind dest_ty ) EK_S
+        ? ! copied { = out ( clo_result_views st cav out ) } {}
         // …and views of what it is handed: a body nothing here says - `\
         // String x → ( Vec s ) { … ( string_data x ) … }` - may hand back a
         // holder of views of its arguments (agora #422, AGORA-877)
-        ? ( et_view_result dest_ty ) {
+        ? && ! copied ( et_view_result dest_ty ) {
             = i 0
             ~ < i n {
                 : i op ( wv_at ops + i 1 )
@@ -32532,6 +32615,7 @@ unsafe @ eng_byte s w i k → i {
                 ? & & ( op_is_place op ) != oty ET_NONE ! ( et_scalar oty ) {
                     ( el_key3 TG_CA site i )
                     = out ( sq_add out ( he_make 0 ( eng_loan st op LK_VIEW ) ) )
+                    = out ( eng_lent_elements st out site i oty op ( wv_at avs i ) )
                 } {}
                 = i + i 1
             }
@@ -54507,6 +54591,50 @@ unsafe @ nurl_lex_peek3_type i h → i {
     ^ T
 }
 
+@ __kw_unknown_die i lex s fname s aname → v {
+    ( die lex ( nurl_str_cat3 `call to '` fname
+    ( nurl_str_cat3 `' has no parameter named '` aname `'. Named arguments must match the declared parameter names exactly — check the declaration, or pass them positionally in declaration order.` ) ) )
+}
+
+@ __kw_twice_die i lex s fname s aname → v {
+    ( die lex ( nurl_str_cat3 `argument '` aname ( nurl_str_cat3 `' of '` fname `' is given twice: here by name, and before it. Drop one of them.` ) ) )
+}
+
+// The named arguments of this call (lexer at its first argument) are not in
+// their declared order (__kw_labels_in_order), which `fname`, with a `sink` or an
+// `inout` parameter, asks for. Stops at a name it does not have, at one given
+// twice, and at one out of the order. What is left is a parameter without its
+// argument, or a positional one behind a name: gen_call says those.
+@ __kw_order_check i lex i syms s fname → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get2 syms fname `__kw_n` ) )
+    : i save ( nurl_lex_cur_start lex )
+    : ~ i depth 0
+    : ~ i last -1
+    : ~ s seen ``
+    : ~ i bad -1
+    ~ && ! == ( nurl_lex_type lex ) TT_EOF ! && == depth 0 == ( nurl_lex_type lex ) TT_RPAREN {
+        : i tt ( nurl_lex_type lex )
+        ? | | == tt TT_LPAREN == tt TT_LBRACK == tt TT_LBRACE { = depth + depth 1 } {}
+        ? | | == tt TT_RPAREN == tt TT_RBRACK == tt TT_RBRACE { = depth - depth 1 } {}
+        ? && && == depth 0 ( is_ident_tok tt ) == ( nurl_lex_peek_type lex ) TT_COLON {
+            : s name ( nurl_lex_val lex )
+            : i j ( __kw_param_index syms fname n name )
+            ? < j 0 { ( __kw_unknown_die lex fname name ) } {}
+            ? ( str_contains_word seen name ) { ( __kw_twice_die lex fname name ) } {}
+            = seen ( nurl_str_cat3 seen name ` ` )
+            ? && < j last < bad 0 { = bad ( nurl_lex_cur_start lex ) } {}
+            = last j
+        } {}
+        ( nurl_lex_advance lex )
+    }
+    ( nurl_lex_set_pos lex ? < bad 0 save bad )
+    ? < bad 0 { ^ } {}
+    : ~ s order ``
+    : ~ i k 0
+    ~ < k n { = order ( nurl_str_cat4 order ? == k 0 `` ` ` ( nurl_sym_get syms ( __kw_key fname `pn` k ) ) `` ) = k + k 1 }
+    ( die lex ( nurl_str_cat4 `argument '` ( nurl_lex_val lex ) `' is named out of the order '` ( nurl_str_cat4 fname `' declares, and '` fname ( nurl_str_cat3 `' takes an argument over ('sink') or changes one in place ('inout'): what such a call moves and changes is followed in declared order only. Give the arguments in the order: ` order `.` ) ) ) )
+}
+
 // The position of `fname`'s parameter `name` (of its `n`), or -1.
 @ __kw_param_index i syms s fname i n s name → i {
     : ~ i j 0
@@ -54877,13 +55005,12 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
                 { = slot j = j kw_n } { = j + j 1 }
             }
             ? == slot -1
-            { ( die lex ( nurl_str_cat3 `call to '` fname
-                ( nurl_str_cat3 `' has no parameter named '` aname `'. Named arguments must match the declared parameter names exactly — check the declaration, or pass them positionally in declaration order.` ) ) ) }
+            { ( __kw_unknown_die lex fname aname ) }
             {}
             // (One given already — positionally, or by name before: the
             // later value replaced the earlier one in silence.)
             ? != 0 ( nurl_sym_len syms ( __kw_slot_key kwseq slot ) )
-            { ( die lex ( nurl_str_cat3 `argument '` aname ( nurl_str_cat3 `' of '` fname `' is given twice: here by name, and before it. Drop one of them.` ) ) ) }
+            { ( __kw_twice_die lex fname aname ) }
             {}
         }
         { ? seen_named
@@ -56974,21 +57101,24 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // Convention: callees borrow i8* args and must `strdup` if they retain
     // (see runtime.c hardening for nurl_set_last_type, nurl_sym_get, ...).
     // Keyword-args — named call arguments. When the callee is an ordinary
-    // @-function (kw_n recorded) with no inout/sink parameters, not
-    // shadowed by a local, and the call uses `name:` labels, route to the
+    // @-function (kw_n recorded), not shadowed by a local, with no
+    // inout/sink parameters, and the call uses `name:` labels, route to the
     // reordering path. A `name:` label never appears at a positional call's
     // top level, so legacy calls never divert → byte-identical codegen.
     // (…unless it sets them in declared order, __kw_labels_in_order: then
     // it is a positional call whose labels the argument loop below skips,
     // agora #434.)
-    : b __kw_call && && && && ! __callee_shadowed
-    == 0 ( nurl_str_len callee_inout )
-    == 0 ( nurl_str_len callee_sink )
-    ( __kw_has_named lex )
+    : b __kw_call && && ! __callee_shadowed ( __kw_has_named lex )
     != 0 ( nurl_sym_len2 syms fname `__kw_n` )
-    : b __kw_inorder ? __kw_call ( __kw_labels_in_order lex syms fname ) F
+    : ~ b __kw_inorder ? __kw_call ( __kw_labels_in_order lex syms fname ) F
     : ~ b __kw_seen F
-    ? & __kw_call ! __kw_inorder { ^ ( gen_call_kwargs lex syms cg fname ) } {}
+    ? & __kw_call ! __kw_inorder {
+        // (What takes an argument over, or its address, is told by the order
+        // it is given in: the positional path knows both, the other neither.)
+        ? & == 0 ( nurl_str_len callee_inout ) == 0 ( nurl_str_len callee_sink ) { ^ ( gen_call_kwargs lex syms cg fname ) } {}
+        ( __kw_order_check lex syms fname )
+        = __kw_inorder T
+    } {}
     : ~ s owned_arg_temps ``
     : i __hand0 g_hand_n
     // The impl a method call dispatches to statically, once the receiver's
@@ -57166,7 +57296,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             } {
                 ? __kw_seen { ( die lex `a positional argument cannot follow a named one — once you write 'name: value', every later argument must be named too. Either name them all from that point, or pass them all positionally in declaration order.` ) } {}
             }
-        } {}
+        } {
+            ? & ( is_ident_tok ( nurl_lex_type lex ) ) == ( nurl_lex_peek_type lex ) TT_COLON {
+                ( die lex ( nurl_str_cat4 `'` ( nurl_lex_val lex ) `:' names an argument of '` ( nurl_str_cat fname_bare `', and only the arguments of an ordinary function can be named: not those of a generic or foreign function, a method or a closure. Drop the name and give the arguments in the order they are declared in.` ) ) )
+            } {}
+        }
         ? & > arg_idx 0 != 0 ( nurl_sym_len syms `__deferred_temps__` ) {
             = __dt_carry ( __words_join __dt_carry ( nurl_sym_get syms `__deferred_temps__` ) )
             = __di_carry ( __words_join __di_carry ( nurl_sym_get syms `__deferred_ids__` ) )
@@ -133757,14 +133891,30 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             // CWD-relative check here meant a user building a compress.nu-importing
             // program outside the stdlib tree got a bogus "no build-time sentinel" error.
             ? == ( nurl_file_exists ( __norm_import_path sentinel ) ) 1 {} {
-                : s msg ( nurl_str_cat4
-                `FFI library '` lib `' is required but no build-time sentinel '`
-                ( nurl_str_cat sentinel `' found - install lib` ) )
-                : s msg2 ( nurl_str_cat3 msg norm `-dev (or equivalent) and run build.sh again` )
-                ( die lex msg2 )
+                ( die lex ( nurl_str_cat ( nurl_str_cat4
+                `FFI library '` lib `' is required but no build-time sentinel '` sentinel )
+                ( nurl_str_cat `' found. ` ( __no_lib_help norm ) ) ) )
             }
         }
     } {}
+}
+
+// What to do about a library the toolchain has no `stdlib/runtime.<lib>` for:
+// install it, where the build looks for one of that name (build.sh), or link the
+// functions as those of any other object. A Windows build has every library it
+// can have, so there is nothing to install there.
+@ __no_lib_help s lib → s {
+    : s pkg ? ( seq lib `sqlite3` ) `libsqlite3-dev` ? ( seq lib `X11` ) `libx11-dev` ? ( seq lib `opus` ) `libopus-dev` ? ( seq lib `asound` ) `libasound2-dev` ``
+    : s os ( getenv `OS` )
+    : b win && != 0 # i os ( seq os `Windows_NT` )
+    ? & ! win != 0 ( nurl_str_len pkg ) {
+        ^ ( nurl_str_cat3 `Install its development files (` pkg `, or your system's package of it) and run build.sh again` )
+    } {}
+    ? & win | | ( seq lib `X11` ) ( seq lib `opus` ) ( seq lib `asound` ) {
+        ^ ( nurl_str_cat3 `A NURL toolchain on Windows has no '` lib `': build this program on Linux, or leave out the module that declares it` )
+    } {}
+    ^ ( nurl_str_cat `The toolchain knows no library of this name. For C functions of your own write '& `
+    ( nurl_str_cat ( __diag_lit `c` ) ` @ name …' and give the build their object or library file in NURL_EXTRA_OBJS (docs/BUILDING.md)` ) )
 }
 
 // A NURL `@ f` sharing a name with an FFI symbol DEFINES that symbol for
