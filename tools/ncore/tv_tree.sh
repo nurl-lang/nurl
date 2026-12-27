@@ -24,17 +24,6 @@ NURLC="$(whole "$NURLC")" && NURL_CERT="$(whole "$NURL_CERT")" && NURL_STDLIB="$
 TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
 # (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
 . "$ROOT/tools/pkg_roots.sh"
-# (…and where the caller confines what a compilation may read, the directories are
-# made whole too, and those roots may be read)
-if [ -n "${NURL_IMPORT_ROOTS:-}" ]; then
-  IFS=: read -r -a may <<< "$NURL_IMPORT_ROOTS"; NURL_IMPORT_ROOTS="$TMP/roots"
-  for d in "${may[@]}"; do
-    [ -n "$d" ] || continue
-    d="$(cd -- "$d" 2> /dev/null && pwd)" || { echo "tv_tree: NURL_IMPORT_ROOTS names a directory that is not there" >&2; exit 1; }
-    NURL_IMPORT_ROOTS="$NURL_IMPORT_ROOTS:$d"
-  done
-  export NURL_IMPORT_ROOTS
-fi
 export ROOT TMP
 one() {
   answer "$1" && echo "asked $1"
@@ -44,6 +33,8 @@ entry() { case "$1" in packages/*/*/src/main.nu) return 1 ;; packages/*/src/main
 answer() (
   src="$1"
   [ -f "$1" ] || { echo "NONE $1: no such file"; exit; }
+  # (that root holds copies, which no directory the caller lets a compilation read covers)
+  entry "$1" && [ -n "${NURL_IMPORT_ROOTS:-}" ] && { echo "NONE $1: a package is compiled in a root of its own, outside NURL_IMPORT_ROOTS"; exit; }
   entry "$1" && { n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" 2> /dev/null || { echo "NONE $1: the package has no root of its own to be compiled in"; exit; }; src=src/main.nu; }
   # refused, or no program: nothing to validate. (A package that does not compile
   # here, for a library this host lacks, is said, not passed over: AGORA-1902.)
