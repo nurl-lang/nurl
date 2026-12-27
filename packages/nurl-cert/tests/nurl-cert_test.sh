@@ -72,6 +72,11 @@
 #     reads it, and proves nothing on a build lake cannot make; that
 #     bundle's reasons name no machine's path; the source put back, a fresh
 #     bundle verifies.
+#  3u. What no run enters is no part of the term (AGORA-1870): it is named in
+#     the coverage (`unreached`) and nowhere else; a status that says
+#     otherwise does not verify; a term whose program calls a function left
+#     out is not made; and what only a hook, a `% Drop`, a `dyn` impl, a held
+#     closure, a global's make or a library generic reaches is kept.
 #  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
 #     small bundles of every form, stated as a large program's are, prove
 #     what they prove whole; a term that differs from the words' in one
@@ -1006,7 +1011,7 @@ else bad "the axiom reader's cases"; tail -3 "$TMP/au.build"; grep -v "^  ok" "$
 
 echo "== 3b. coverage, function by function (AGORA-1015)"
 # Two functions the translation does not cover (a raw pointer parameter),
-# one it does, and main: each its own status; the program refused with the
+# the `unsafe` one that calls them, one it does, and main: each its own status; the program refused with the
 # first one's reason, and its name (AGORA-1644): it is not assumed either.
 mkdir -p "$TMP/cov"
 cat > "$TMP/cov/two_gaps.nu" <<'EOF3'
@@ -1016,7 +1021,9 @@ cat > "$TMP/cov/two_gaps.nu" <<'EOF3'
 
 @ peek_b * u p → i { ^ 1 }
 
-@ main → i { ^ ( add 1 2 ) }
+unsafe @ peeks → i { ^ + ( peek_a # *u `a` ) ( peek_b # *u `b` ) }
+
+@ main → i { ^ + ( add 1 2 ) ( peeks ) }
 EOF3
 "$C" certify "$TMP/cov/two_gaps.nu" "${CA[@]}" --out "$TMP/cov/two_gaps.cert" > "$TMP/cov.out" 2>&1; crc=$?
 "$C" translate "$TMP/cov/two_gaps.cert/Program.core" > /dev/null 2> "$TMP/cov.tr"
@@ -1029,14 +1036,14 @@ ok = (st["peek_a"] == ("unsupported", "type %u8*") and st["peek_b"] == ("unsuppo
       and st["add"][0] == "open" and st["main"][0] == "open"
       and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == "peek_a: " + first + "; neither translated nor assumed"
       and first == st["peek_a"][1]
-      and m["coverage"]["unsupported"] == 2 and m["coverage"]["open"] == 2
+      and st["peeks"][0] == "unsupported" and m["coverage"]["unsupported"] == 3 and m["coverage"]["open"] == 2
       and all(c["status"] != "proved" for c in m["claims"]))
 sys.exit(0 if ok else 1)
 EOF3
 then ok "each function its own status; the program refused with the first one's reason, as translate says"
 else bad "each function its own status"; cat "$TMP/cov.out"; cat "$TMP/cov/two_gaps.cert/manifest.json" | head -80; fi
 "$C" coverage "$TMP/cov" > "$TMP/cov.md" 2>&1
-if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (4) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (50.0 %) | 2 (50.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
+if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (5) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (40.0 %) | 3 (60.0 %) | 0 (0.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
     && grep -q '^| 2 | [0-9]* | `type %u8\*` | `two_gaps.cert peek_a` |$' "$TMP/cov.md"; then
     ok "coverage: programs by verdict, functions by status, one row per reason family"
 else bad "coverage: the table"; cat "$TMP/cov.md"; fi
@@ -6245,9 +6252,85 @@ if "$C" panics "$PP/greetings.core" > "$PP/noans.pp" && grep -q "^panic point: .
     ok "with no answers, every runtime call is listed as one that may panic"
 else bad "with no answers, every runtime call is listed"; sed 's/^/        /' "$PP/noans.pp"; fi
 
+# (AGORA-1934) a panic in code the compiler calls and no statement shows
+cat > "$PP/hk.nu" <<'EOF'
+: W { i n }
+: Kit [T] { T held i n }
+
+@ at_the_end i n → v { ( nurl_println_int / 100 n ) }
+
+% Drop W { @ drop W w → v { ( at_the_end . w n ) } }
+
+@ of_a_kit i n → v { ( nurl_println_int % 100 n ) }
+
+@ Kit_drop [T] sink ( Kit T ) k → v { ( of_a_kit . k n ) }
+
+@ main → i {
+    : W w @ W { 0 }
+    : ( Kit i ) kit @ ( Kit i ) { 1 0 }
+    ^ 0
+}
+EOF
+if pp_list "$PP/hk.nu" && grep -q ': a division by zero, or of the least value by -1, in drop__W → at_the_end$' "$PP/hk.pp" \
+    && grep -q ': a remainder by zero, or of the least value by -1, in Kit_drop__i64 → of_a_kit$' "$PP/hk.pp"; then
+    ok "a panic in a % Drop body, and one in a generic handle's hook, are listed"
+else bad "a panic in a % Drop body, and one in a generic handle's hook, are listed"; sed 's/^/        /' "$PP/hk.pp"; fi
+
+echo "== 3u. what no run enters is no part of the term (AGORA-1870)"
+UR="$TMP/unreached"; mkdir -p "$UR"
+cp packages/nurl-cert/tests/unreached_functions_left_out.nu packages/nurl-cert/tests/reached_through_no_call.nu "$UR/"
+"$C" certify "$UR/unreached_functions_left_out.nu" "${CA[@]}" > "$UR/out" 2>&1; crc=$?
+"$C" verify "$UR/unreached_functions_left_out.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$UR/vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/out" && python3 - "$UR/unreached_functions_left_out.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+assert st == {"raw_of": "unreached", "lonely_too": "unreached", "lonely": "unreached", "twice": "proved", "main": "proved"}, st
+assert m["coverage"]["unreached"] == 3 and m["coverage"]["proved"] == 2
+assert [r["id"] for r in m["ledger"]].count("unreached-functions") == 1
+assert m["claims"][0]["binary_status"] == "proved-path-model", m["claims"][0]
+EOF
+then ok "functions nothing reaches are named, and cost the program nothing"
+else bad "functions nothing reaches are left out (certify rc $crc, verify rc $vrc)"; tail -5 "$UR/out" | sed 's/^/        /'; grep FAIL "$UR/vout" | sed 's/^/        /'; fi
+# (a function that is called and marked as one no run enters, and one no run
+# enters marked as proved)
+urok=1
+for e in "twice unreached" "lonely proved"; do
+    rm -rf "$UR/w"; cp -r "$UR/unreached_functions_left_out.cert" "$UR/w"
+    python3 - "$UR/w/manifest.json" $e <<'EOF'
+import json, sys
+p, n, to = sys.argv[1:]
+m = json.load(open(p)); c = m["coverage"]
+for f in c["functions"]:
+    if f["name"] == n:
+        c[f["status"]] -= 1; c[to] += 1; f["status"] = to
+        f["reason"] = next((g["reason"] for g in c["functions"] if g["status"] == to and g["name"] != n), "")
+open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF
+    out="$("$C" verify "$UR/w" --formal "$ROOT/formal" 2>&1)" && urok=0
+    printf '%s\n' "$out" | grep -q "FAIL  coverage.functions statuses" || urok=0
+done
+if [ "$urok" = 1 ]; then ok "verify: the functions named unreached are the walk's, no more and no fewer"
+else bad "verify: the functions named unreached are the walk's"; fi
+# (were the walk to miss a call, the term would not hide it)
+sed '/^fn	twice	/,/^endfn$/d' "$UR/unreached_functions_left_out.cert/Program.core" \
+    | sed '/^fn	raw_of	/,/^endfn$/d' > "$UR/cut.core"
+"$C" translate "$UR/cut.core" > "$UR/cut.out" 2>&1; crc=$?
+if [ "$crc" = 2 ] && grep -q "twice" "$UR/cut.out"; then ok "a term whose program calls a function left out is not made"
+else bad "a term whose program calls a function left out is not made (rc $crc)"; tail -3 "$UR/cut.out" | sed 's/^/        /'; fi
+"$C" certify "$UR/reached_through_no_call.nu" "${CA[@]}" > "$UR/rout" 2>&1
+if python3 - "$UR/reached_through_no_call.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+un = [f["name"] for f in m["coverage"]["functions"] if f["status"] == "unreached"]
+assert un == ["never"], un
+EOF
+then ok "what only a drop, a hook, a dyn impl, a held closure, a global's make or a library generic reaches is kept"
+else bad "what no call names but a run enters is kept"; tail -3 "$UR/rout" | sed 's/^/        /'; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

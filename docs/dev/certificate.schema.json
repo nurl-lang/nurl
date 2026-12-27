@@ -498,6 +498,7 @@
                   "open",
                   "refused",
                   "unsupported",
+                  "unreached",
                   "error"
                 ]
               },
