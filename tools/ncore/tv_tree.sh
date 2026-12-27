@@ -6,21 +6,28 @@
 # mismatch is either a wrong drop insertion in nurlc or a right one the
 # validator must read, or say it does not (`unsupported`).
 #   tools/ncore/tv_tree.sh [FILE.nu ...]      (default: the whole tree)
-# Env: NURLC, NURL_CERT, JOBS (default nproc). Exit 1 on a mismatch, or a
-# program the validator gives no answer for.
+# Env: NURLC, NURL_CERT, JOBS (default nproc). Exit 1 on a mismatch, a
+# program the validator gives no answer for, or one that was never asked about.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 1
 export NURLC="${NURLC:-$ROOT/build/nurlc}" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}" NURL_STDLIB="${NURL_STDLIB:-$ROOT}"
+# (a program is compiled in a directory of its own: a path given is made whole)
+whole() { case "$1" in /*|[A-Za-z]:*) echo "$1" ;; */*) echo "$ROOT/$1" ;; *) echo "$1" ;; esac; }
+NURLC="$(whole "$NURLC")"; NURL_CERT="$(whole "$NURL_CERT")"; NURL_STDLIB="$(cd "$NURL_STDLIB" && pwd)" || exit 1
 TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
 # (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
 . "$ROOT/tools/pkg_roots.sh"
 export ROOT TMP
 one() {
+  answer "$1"
+  echo "asked $1"
+}
+answer() (
   src="$1"
-  case "$1" in packages/*/src/main.nu) n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" || exit 1; src=src/main.nu ;; esac
+  case "$1" in packages/*/src/main.nu) n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" 2> /dev/null || { echo "NONE $1: the package has no root of its own to be compiled in"; exit; }; src=src/main.nu ;; esac
   # refused, or no program: nothing to validate. (A package that does not compile
   # here, for a library this host lacks, is said, not passed over: AGORA-1902.)
-  "$NURLC" --check "$src" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; esac; exit 0; }
+  "$NURLC" --check "$src" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; *) echo refused ;; esac; exit 0; }
   out="$(timeout 300 bash "$ROOT/tools/ncore/tv.sh" "$src" --journal 2>&1)"
   last="$(printf '%s\n' "$out" | grep -a '^validated ' | tail -1)"
   case "$last" in
@@ -28,13 +35,16 @@ one() {
     "") echo "NONE $1: $(printf '%s\n' "$out" | tail -1 | cut -c1-200)" ;;
     *) printf '%s\n' "$out" | grep -a '^mismatch: ' | sed "s|^|BAD $1: |" ;;
   esac
-}
-export -f one
+)
+export -f one answer
 pkg_roots "$TMP"
-if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi \
-  | xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} > "$TMP/out"
-grep -v '^ok$' "$TMP/out" | sort
+if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
+xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
+# (one whose worker did not come to its end)
+sed -n 's/^asked //p' "$TMP/out" | sort > "$TMP/asked"
+sort "$TMP/in" | comm -23 - "$TMP/asked" | sed 's/$/: its run did not end/; s/^/NONE /' >> "$TMP/out"
+grep -v '^ok$\|^refused$\|^asked ' "$TMP/out" | sort
 n=$(grep -c '^ok$' "$TMP/out"); bad=$(grep -c '^BAD ' "$TMP/out"); none=$(grep -c '^NONE ' "$TMP/out")
-out=$(grep -c '^LEFT OUT ' "$TMP/out")
-echo "tv_tree: $n programs with no mismatch, $bad mismatches, $none with no answer, $out packages left out"
+out=$(grep -c '^LEFT OUT ' "$TMP/out"); refused=$(grep -c '^refused$' "$TMP/out")
+echo "tv_tree: $n programs with no mismatch, $bad mismatches, $none with no answer, $out packages left out; nurlc refuses $refused"
 [ "$bad" = 0 ] && [ "$none" = 0 ] && [ "$n" -gt 0 ]
