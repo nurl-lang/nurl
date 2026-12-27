@@ -16,12 +16,25 @@ export NURLC="${NURLC:-$ROOT/build/nurlc}" NURL_CERT="${NURL_CERT:-$ROOT/build/n
 whole() {
   local p="$1"
   case "$p" in */*) ;; *) p="$(type -P -- "$p")" || { echo "tv_tree: no command $1" >&2; return 1; } ;; esac
-  case "$p" in /*|[A-Za-z]:*) echo "$p" ;; *) echo "$ROOT/$p" ;; esac
+  case "$p" in /*|[A-Za-z]:*) ;; *) p="$ROOT/$p" ;; esac
+  [ -x "$p" ] || { echo "tv_tree: no program $p" >&2; return 1; }
+  echo "$p"
 }
 NURLC="$(whole "$NURLC")" && NURL_CERT="$(whole "$NURL_CERT")" && NURL_STDLIB="$(cd "$NURL_STDLIB" && pwd)" || exit 1
 TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
 # (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
 . "$ROOT/tools/pkg_roots.sh"
+# (…and where the caller confines what a compilation may read, the directories are
+# made whole too, and those roots may be read)
+if [ -n "${NURL_IMPORT_ROOTS:-}" ]; then
+  IFS=: read -r -a may <<< "$NURL_IMPORT_ROOTS"; NURL_IMPORT_ROOTS="$TMP/roots"
+  for d in "${may[@]}"; do
+    [ -n "$d" ] || continue
+    d="$(cd -- "$d" 2> /dev/null && pwd)" || { echo "tv_tree: NURL_IMPORT_ROOTS names a directory that is not there" >&2; exit 1; }
+    NURL_IMPORT_ROOTS="$NURL_IMPORT_ROOTS:$d"
+  done
+  export NURL_IMPORT_ROOTS
+fi
 export ROOT TMP
 one() {
   answer "$1" && echo "asked $1"
@@ -44,9 +57,17 @@ answer() (
   esac
 )
 export -f one entry answer
-# (a program given is named by its path from the root, `packages/a/../b/…` is b's; a
-# link stays one: what it imports is looked for beside it)
-if [ $# -gt 0 ]; then realpath -ms --relative-base="$ROOT" -- "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
+# (a program given is named by its path from the root, `packages/a/../b/…` is b's. Its
+# directory is the one the system opens, links followed; a file that is a link stays
+# one: what it imports is looked for beside it)
+named() {
+  local f d
+  for f in "$@"; do
+    d="$(realpath -m --relative-base="$ROOT" -- "$(dirname -- "$f")")"; f="${f##*/}"
+    [ "$d" = . ] && echo "$f" || echo "$d/$f"
+  done
+}
+if [ $# -gt 0 ]; then named "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
 # (the packages' roots, where a program asked for is a package's)
 while IFS= read -r f; do entry "$f" && { pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }; break; }; done < "$TMP/in"
 xargs -d '\n' -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
