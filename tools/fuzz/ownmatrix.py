@@ -36,7 +36,7 @@ badir (LLVM refuses what nurlc accepted), crash (nurlc itself), noinst (the
 library's code does not compile for the type), hang. The exit status is 1 when
 a cell fails.
 
-A sample goes through every pair of a source and a consumer (18,976) before one
+A sample goes through every pair of a source and a consumer (20,431) before one
 comes twice; the type and the rest are drawn.
 
 With --base a program that REF compiles to a clean run and this compiler
@@ -176,13 +176,14 @@ def tdecl(t):
 # parameter the function takes and what the runner hands it.
 class S:
     def __init__(self, pre='', expr='', open='', close='', idt=1, idf=None, place=None, asg=False, sig='', call='', need=None,
-                 cpre='', cpost='', cint=False):
+                 cpre='', cpost='', cint=False, cnew=False):
         self.pre, self.expr, self.open, self.close = pre, expr, open, close
         self.idt, self.idf = idt, idt if idf is None else idf
         self.place, self.asg, self.sig, self.call = place, asg, sig, call
         # (cpre: the caller's own value, `pa`; cpost: where it reads it again, or
-        # with cint the number it reads)
-        self.need, self.cpre, self.cpost, self.cint = need, cpre, cpost, cint
+        # with cint the number it reads; cnew: it gives it a new value first, and
+        # so never reads what the function left there)
+        self.need, self.cpre, self.cpost, self.cint, self.cnew = need, cpre, cpost, cint, cnew
 
 
 def opt_of(t):
@@ -227,6 +228,7 @@ def sources(t):
         'param_pick': S(expr=f'( pick_{k} c a )', idt=1, idf=5, sig=f'{ty} a', place='a', cpre=f': {ty} pa {mk}', cpost='pa'),
         'sinkp': S(expr='a', sig=f'sink {ty} a', call=mk, place='a'),
         'inoutp': S(expr='a', sig=f'inout {ty} a', place='a', asg=True, cpre=f': ~ {ty} pa {mk}', cpost='pa'),
+        'inoutp_new': S(expr='a', sig=f'inout {ty} a', place='a', asg=True, cpre=f': ~ {ty} pa {mk}', cpost='pa', cnew=True),
         'field': S(pre=f': ~ B_{k} w ( mkb_{k} 1 )', expr='. w f', place='. w f', asg=True),
         'field_name': S(pre=f': ~ B_{k} w ( mkb_{k} 1 ) : {ty} a . w f', expr='a', place='. w f', asg=True),
         'field_mut': S(pre=f': ~ B_{k} w ( mkb_{k} 1 ) : ~ {ty} a . w f', expr='a', place='. w f', asg=True),
@@ -235,6 +237,8 @@ def sources(t):
         # (a struct taken over: what is not handed on is released here)
         'fieldsink': S(expr='. w f', sig=f'sink BR_{k} w', call=f'( mkbr_{k} 1 )', place='. w f'),
         'fieldinout': S(expr='. w f', sig=f'inout B_{k} w', place='. w f', asg=True, cpre=f': ~ B_{k} pa ( mkb_{k} 1 )', cpost='. pa f'),
+        'fieldinout_new': S(expr='. w f', sig=f'inout B_{k} w', place='. w f', asg=True, cpre=f': ~ B_{k} pa ( mkb_{k} 1 )', cpost='. pa f',
+                            cnew=True),
         'fieldtmp': S(expr=f'. ( mkb_{k} 1 ) f'),
         'fieldtmp_name': S(pre=f': {ty} a . ( mkb_{k} 1 ) f', expr='a', place='a'),
         'fieldlent': S(pre=f': B_{k} w ( mkb_{k} 1 )', expr=f'. ( lendb_{k} w ) f', place='. w f'),
@@ -417,6 +421,10 @@ S_CONSUMERS = ('let letmut letmut_set assign assign2 sink let_sink mut_sink in c
                'discard_then discard_only discard_else discard_int discard_match ret let_ret mut_ret').split()
 
 
+# The sources whose value the caller gets back through its own binding.
+INOUTS = ('inoutp', 'inoutp_new', 'fieldinout', 'fieldinout_new')
+
+
 class Skip(Exception):
     pass
 
@@ -553,7 +561,8 @@ def build(cell, name):
     post = ''
     if s.cpost:
         # the caller reads what it still owns: the parameter only lent it
-        post = f' = r + * r 100 ( ck {s.cpost if s.cint else f"( us_{k} {s.cpost} )"} )'
+        post = f' = {s.cpost} ( mk_{k} 3 )' if s.cnew else ''
+        post += f' = r + * r 100 ( ck {s.cpost if s.cint else f"( us_{k} {s.cpost} )"} )'
     fn += f'@ rn_{name} b c → i {{ : ~ i r 0 {s.cpre} {rd}{post} ^ r }}\n'
 
     def val(ix):
@@ -566,11 +575,11 @@ def build(cell, name):
             for v in seq:
                 # (a caller's value given a new one in the first turn of the
                 # loop is that one in the second)
-                r = r * 100 + (3 if turn and v == 1 and sk in ('inoutp', 'fieldinout') and ak in ('set', 'set_read') else v)
+                r = r * 100 + (3 if turn and v == 1 and sk in INOUTS and ak in ('set', 'set_read') else v)
         if ek == 'panic' and ix == 0:
             r = -5
         if post:
-            p = {'set': 3, 'set_read': 3}.get(ak, 1)
+            p = 3 if s.cnew else {'set': 3, 'set_read': 3}.get(ak, 1)
             r = r * 100 + p
         return r
     return fn, (val(0), val(1))
