@@ -226,18 +226,17 @@ def _root_.A2.Ty.isHeapless : Ty → Bool
   | .dtor _ t => t.isHeapless
   | _ => false
 
-/-- An in-flight destructor cleanup closing `x`: either `.scope x b`,
-    `.scopeD x f b`, or an unwinding `.seq c .panic` around one (AGORA-1245).
+/-- An in-flight destructor cleanup closing `x`: `.scope x b` or
+    `.scopeD x f b` (AGORA-1245). One that catches a panic is none of them: the
+    body is lost there (`Lost.own`).
     Its statement is never `.skip` and never source (`src = false`). -/
 inductive DtorC (x : Var) where
   | scope (b : Stmt)
   | scopeD (f : Nat) (b : Stmt)
-  | unw (c : DtorC x)
 
 def DtorC.stmt {x : Var} : DtorC x → Stmt
   | .scope b => .scope x b
   | .scopeD f b => .scopeD x f b
-  | .unw c => .seq c.stmt .panic
 
 /-- What a call in flight runs inside, around the callee's frames
     (AGORA-1248): nothing for a direct call (`letcall`, `none`); A2's

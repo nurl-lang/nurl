@@ -388,8 +388,9 @@ public import D.ResHand
 - **D/Reach.lean**: a run that need not end. `D.Tie.LowK` has a third way through a body, one
   that stops (`D.Tie.Ends.stop`) in front of a statement about to run, and `D.Tie.EmbE.sound_out`
   gives it a walk of the graph to that point. So `D.Tie.FnEmb.ok_reach`: from the booleans a
-  certificate decides and a typed store, every state a run of the body reaches unwinds a panic,
-  or is in a call, a destructor or a scope's end, or has a path prefix of the extracted graph
+  certificate decides and a typed store, every state a run of the body reaches unwinds a panic
+  (`D.Tie.Unwinds`: the run passed the step the body was lost at, `D.Tie.Lost`), or is in a call,
+  a destructor or a scope's end, whose code is not the body's (`D.Tie.SK.Apart`), or has a path prefix of the extracted graph
   whose operations run to a state with the live and the borrowed blocks of the ideal run
   (`D.Tie.Placed`), whose journal releases every live block once. A run that panics reached its
   panic from such states (`D.Tie.steps_panic`).
