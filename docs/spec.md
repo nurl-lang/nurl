@@ -240,8 +240,8 @@ $ `stdlib/core/string.nu`
 ```
 
 With an alias, every top-level `@`-function, struct/enum type (a generic
-struct included: `( geo::Pair i )`), enum variant, and global `:`
-constant defined in the imported file is renamed
+struct included: `( geo::Pair i )`), enum variant, and global
+of any type defined in the imported file is renamed
 to `alias__name` by a pre-tokenisation source rewrite; internal
 cross-calls inside the imported file are rewritten to match. The
 renamed names are reached from the importer via `alias::name`, which
@@ -259,8 +259,6 @@ unsafe @ scratch → v {
 FFI declarations (`& "lib" @ name …`) and trait/impl methods are
 intentionally **not** renamed — FFI symbols resolve at the linker by
 literal C-ABI name, and trait dispatch is mangled by impl-target type.
-A global whose type is not a base type (a struct, `?i`, `( Vec T )`)
-keeps its bare name too.
 Neither are struct **field** names renamed: a field is part of its struct's
 layout, not a name of the module, so the importer reads it with its own
 spelling (`. p x`) even where the module also declares a function `x`.

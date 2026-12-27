@@ -146538,7 +146538,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
 //   * top-level `@ name`           — function definitions
 //   * top-level `: Name { ... }`   — struct types
 //   * top-level `: | Name { ... }` — enum types + every variant inside
-//   * top-level `: TYPE_KW NAME …` — global constants
+//   * top-level `: TYPE NAME …`    — globals and constants, of any type
 //
 // Names that are NOT rewritten (intentional):
 //   * `& "lib" @ name`             — FFI declarations. The linker resolves
@@ -146565,101 +146565,96 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // what follows it is that type's result, not a name the module
         // declares. Taken for one, `( @ v )` renamed every `v` of the
         // module: its functions then returned `alias__v`.)
-        ? | == tt TT_LBRACE == tt TT_LPAREN
-        { = depth + depth 1 ( nurl_lex_advance lx ) }
-        { ? | == tt TT_RBRACE == tt TT_RPAREN
-            { = depth - depth 1 ( nurl_lex_advance lx ) }
-            { ? & == depth 0 == tt TT_AMP
-                {  // FFI: skip '& STR @ IDENT' so the FFI target name is not collected
-                    ( nurl_lex_advance lx )
-                    ? == ( nurl_lex_type lx ) TT_STR { ( nurl_lex_advance lx ) } {}
-                    ? == ( nurl_lex_type lx ) TT_AT { ( nurl_lex_advance lx ) } {}
-                    ? ( is_ident_tok ( nurl_lex_type lx ) ) { ( nurl_lex_advance lx ) } {}
-                }
-                { ? & == depth 0 == tt TT_DOLLAR
-                    {  // Nested import: skip path STR + optional alias IDENT
+        // (A trait or an impl, `% Sub : Base {`, declares no name of this list.)
+        ? & == depth 0 == tt TT_PERCENT
+        { ~ & != ( nurl_lex_type lx ) TT_LBRACE != ( nurl_lex_type lx ) TT_EOF { ( nurl_lex_advance lx ) } }
+        { ? | == tt TT_LBRACE == tt TT_LPAREN
+            { = depth + depth 1 ( nurl_lex_advance lx ) }
+            { ? | == tt TT_RBRACE == tt TT_RPAREN
+                { = depth - depth 1 ( nurl_lex_advance lx ) }
+                { ? & == depth 0 == tt TT_AMP
+                    {  // FFI: skip '& STR @ IDENT' so the FFI target name is not collected
                         ( nurl_lex_advance lx )
                         ? == ( nurl_lex_type lx ) TT_STR { ( nurl_lex_advance lx ) } {}
-                        ? ( __import_alias_tok lx ) { ( nurl_lex_advance lx ) } {}
+                        ? == ( nurl_lex_type lx ) TT_AT { ( nurl_lex_advance lx ) } {}
+                        ? ( is_ident_tok ( nurl_lex_type lx ) ) { ( nurl_lex_advance lx ) } {}
                     }
-                    { ? & == depth 0 == tt TT_AT
-                        { ( nurl_lex_advance lx )
-                            ? ( is_ident_tok ( nurl_lex_type lx ) )
-                            { : s n ( nurl_lex_val lx )
-                                = names ? == 0 ( nurl_str_len names )
-                                ( nurl_str_cat n `` )
-                                ( nurl_str_cat3 names ` ` n )
-                                ( nurl_lex_advance lx )
-                            }
-                            {}
+                    { ? & == depth 0 == tt TT_DOLLAR
+                        {  // Nested import: skip path STR + optional alias IDENT
+                            ( nurl_lex_advance lx )
+                            ? == ( nurl_lex_type lx ) TT_STR { ( nurl_lex_advance lx ) } {}
+                            ? ( __import_alias_tok lx ) { ( nurl_lex_advance lx ) } {}
                         }
-                        { ? & == depth 0 | | | == tt TT_PUB == tt TT_SIMD == tt TT_INLINE == tt TT_UNSAFE
-                            {  // `pub` / `simd` / `inline` prefix on any decl — skip the
-                                // keyword (and a `simd` level), the following decl
-                                // will be picked up by its own branch on the next
-                                // iteration.
-                                ( nurl_lex_advance lx )
-                                ? & == tt TT_SIMD & ( is_ident_tok ( nurl_lex_type lx ) ) ( seq ( nurl_lex_val lx ) `v4` ) { ( nurl_lex_advance lx ) } {}
+                        { ? & == depth 0 == tt TT_AT
+                            { ( nurl_lex_advance lx )
+                                ? ( is_ident_tok ( nurl_lex_type lx ) )
+                                { : s n ( nurl_lex_val lx )
+                                    = names ? == 0 ( nurl_str_len names )
+                                    ( nurl_str_cat n `` )
+                                    ( nurl_str_cat3 names ` ` n )
+                                    ( nurl_lex_advance lx )
+                                    // (`[A : Send B]`: a bound's colon declares nothing.)
+                                    ? ( __at_type_params lx ) { ( skip_balanced_bracks lx ) } {}
+                                }
+                                {}
                             }
-                            { ? & == depth 0 == tt TT_COLON
-                                { ( nurl_lex_advance lx )  // consume ':'
-                                    // Optional mutable marker on a const.
-                                    ? == ( nurl_lex_type lx ) TT_TILDE { ( nurl_lex_advance lx ) } {}
-                                    : i tt2 ( nurl_lex_type lx )
-                                    ? == tt2 TT_PIPE
-                                    {  // `: | Name { Variant1 Variant2(payload?) ... }`
-                                        ( nurl_lex_advance lx )  // consume '|'
-                                        ? ( is_ident_tok ( nurl_lex_type lx ) )
-                                        { : s en ( nurl_lex_val lx )
-                                            = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat en `` ) ( nurl_str_cat3 names ` ` en )
-                                            ( nurl_lex_advance lx )
-                                        } {}
-                                        // Walk into the body and collect variant
-                                        // names. Each variant is `Name optional-payload-tys`;
-                                        // a TYPE_KW or sigil token (`*`, `?`, `[`,
-                                        // `!`, `(`) introduces a payload type, not
-                                        // a variant — skip those. IDENTs that are
-                                        // already on `names` (e.g. nested struct
-                                        // type appearing as a payload) are noticed
-                                        // by alias_rewrite_source's whole-identifier
-                                        // dedup.
-                                        ? == ( nurl_lex_type lx ) TT_LBRACE
-                                        { ( nurl_lex_advance lx )
-                                            ~ & != ( nurl_lex_type lx ) TT_RBRACE != ( nurl_lex_type lx ) TT_EOF {
-                                                ? ( is_ident_tok ( nurl_lex_type lx ) )
-                                                { : s vn ( nurl_lex_val lx )
-                                                    = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat vn `` ) ( nurl_str_cat3 names ` ` vn )
-                                                    ( nurl_lex_advance lx )
-                                                } { ( nurl_lex_advance lx ) }
-                                            }
-                                            ? == ( nurl_lex_type lx ) TT_RBRACE { ( nurl_lex_advance lx ) } {}
-                                        } {}
-                                    }
-                                    { ? == tt2 TT_TYPE_KW
-                                        {  // `: TYPE_KW NAME value` (global const).
-                                            // Checked BEFORE the IDENT branch because
-                                            // is_ident_tok matches TYPE_KW too — a
-                                            // bare `i` / `s` / `f` etc. would otherwise
-                                            // be mistaken for a struct name.
-                                            ( nurl_lex_advance lx )  // consume type kw
+                            { ? & == depth 0 | | | == tt TT_PUB == tt TT_SIMD == tt TT_INLINE == tt TT_UNSAFE
+                                {  // `pub` / `simd` / `inline` prefix on any decl — skip the
+                                    // keyword (and a `simd` level), the following decl
+                                    // will be picked up by its own branch on the next
+                                    // iteration.
+                                    ( nurl_lex_advance lx )
+                                    ? & == tt TT_SIMD & ( is_ident_tok ( nurl_lex_type lx ) ) ( seq ( nurl_lex_val lx ) `v4` ) { ( nurl_lex_advance lx ) } {}
+                                }
+                                { ? & == depth 0 == tt TT_COLON
+                                    { ( nurl_lex_advance lx )  // consume ':'
+                                        // Optional mutable marker on a const.
+                                        ? == ( nurl_lex_type lx ) TT_TILDE { ( nurl_lex_advance lx ) } {}
+                                        : i tt2 ( nurl_lex_type lx )
+                                        ? == tt2 TT_PIPE
+                                        {  // `: | Name { Variant1 Variant2(payload?) ... }`
+                                            ( nurl_lex_advance lx )  // consume '|'
+                                            ? ( is_ident_tok ( nurl_lex_type lx ) )
+                                            { : s en ( nurl_lex_val lx )
+                                                = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat en `` ) ( nurl_str_cat3 names ` ` en )
+                                                ( nurl_lex_advance lx )
+                                            } {}
+                                            // The body, as gen_enum_decl reads it: a variant's
+                                            // name, then its payload types. A word after the
+                                            // name is a payload where it names a type, and the
+                                            // next variant otherwise (could_be_payload_type):
+                                            // taken for a variant, the `String` of `{ JS String
+                                            // JN }` was renamed in the whole module. AGORA-1779.
+                                            ? == ( nurl_lex_type lx ) TT_LBRACE
+                                            { ( nurl_lex_advance lx )
+                                                : ~ b first T
+                                                ~ & != ( nurl_lex_type lx ) TT_RBRACE != ( nurl_lex_type lx ) TT_EOF {
+                                                    ? || first && == ( nurl_lex_type lx ) TT_IDENT ! ( __alias_prog_type ( nurl_lex_val lx ) )
+                                                    { : s vn ( nurl_lex_val lx )
+                                                        = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat vn `` ) ( nurl_str_cat3 names ` ` vn )
+                                                        ( nurl_lex_advance lx )
+                                                        = first F
+                                                    } { ( skip_one_type lx ) }
+                                                }
+                                                ? == ( nurl_lex_type lx ) TT_RBRACE { ( nurl_lex_advance lx ) } {}
+                                            } {}
+                                        }
+                                        {  // `: Name { ... }` (struct), `: Name [tparams] { ... }`
+                                            // (generic struct), or `: TYPE NAME value`, a global of
+                                            // any type: the name is the word after the type.
+                                            : i nx ( nurl_lex_peek_type lx )
+                                            : b st & == tt2 TT_IDENT | == nx TT_LBRACE == nx TT_LBRACK
+                                            ? ! st { ( skip_one_type lx ) } {}
                                             ? ( is_ident_tok ( nurl_lex_type lx ) )
                                             { : s cn ( nurl_lex_val lx )
                                                 = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat cn `` ) ( nurl_str_cat3 names ` ` cn )
                                                 ( nurl_lex_advance lx )
+                                                ? & st == nx TT_LBRACK { ( skip_balanced_bracks lx ) } {}
                                             } {}
                                         }
-                                        { ? == tt2 TT_IDENT
-                                            {  // `: Name { ... }` (struct) OR
-                                                // `: Name [tparams] { ... }` (generic struct).
-                                                : s sn ( nurl_lex_val lx )
-                                                = names ? == 0 ( nurl_str_len names ) ( nurl_str_cat sn `` ) ( nurl_str_cat3 names ` ` sn )
-                                                ( nurl_lex_advance lx )
-                                            }
-                                            {}
-                                        }
                                     }
+                                    { ( nurl_lex_advance lx ) }
                                 }
-                                { ( nurl_lex_advance lx ) }
                             }
                         }
                     }
@@ -146669,6 +146664,58 @@ unsafe @ __jpb_note i cg s up s bit → v {
     }
     ( nurl_lex_free lx )
     names
+}
+
+// Is `name` a type of the program: one that its main file, or a file imported
+// plainly on the way from it, declares? (A module's own type is on the list of
+// what is renamed whether or not a payload names it.) Asked while the first pass
+// reads the program, before its types are known: the files are walked here, once,
+// when the first enum of an aliased module needs it.
+@ __alias_prog_type s name → b {
+    : i tab ( __alias_tab )
+    ? == 0 ( nurl_sym_len tab `types##` ) {
+        ( nurl_sym_def tab `types##` `1` )
+        : s main ( nurl_str_cat ( nurl_sym_get tab `main##` ) `` )
+        ? != 0 ( nurl_str_len main ) { ( __alias_note_types main T ) } {}
+    } {}
+    ^ != 0 ( nurl_sym_len2 tab `type##` name )
+}
+
+// The types the file `path` declares (`plain`: not where it is imported under an
+// alias, which has them as `alias__T`), and those of what it imports.
+@ __alias_note_types s path b plain → v {
+    : i tab ( __alias_tab )
+    : s seen ( nurl_str_cat3 `typesof##` ? plain `p|` `a|` ( __canon_import_key path ) )
+    ? != 0 ( nurl_sym_len tab seen ) { ^ } {}
+    ( nurl_sym_def tab seen `1` )
+    : i lx ( nurl_lex_new ( compiler_read_source path ) path )
+    : s saved ( nurl_str_cat ( vis_current_src_file ) `` )
+    ( vis_set_current_src_file path )
+    : ~ i depth 0
+    ~ != ( nurl_lex_type lx ) TT_EOF {
+        : i tt ( nurl_lex_type lx )
+        ( nurl_lex_advance lx )
+        ? | == tt TT_LBRACE == tt TT_LPAREN { = depth + depth 1 } {}
+        ? | == tt TT_RBRACE == tt TT_RPAREN { = depth - depth 1 } {}
+        ? && && plain == depth 0 == tt TT_COLON {
+            : b en == ( nurl_lex_type lx ) TT_PIPE
+            ? en { ( nurl_lex_advance lx ) } {}
+            : i nx ( nurl_lex_peek_type lx )
+            ? & == ( nurl_lex_type lx ) TT_IDENT | == nx TT_LBRACE == nx TT_LBRACK {
+                ( nurl_sym_def tab ( nurl_str_cat `type##` ( nurl_lex_val lx ) ) `1` )
+            } {}
+        } {}
+        ? && && == depth 0 == tt TT_DOLLAR == ( nurl_lex_type lx ) TT_STR {
+            : s sub ( __norm_import_path ( nurl_lex_val lx ) )
+            ( nurl_lex_advance lx )
+            // (A file that is not there is reported where the import is read.)
+            ? && && ( __file_name_ok sub ) == ( nurl_file_exists sub ) 1 || == 0 ( nurl_str_len g_import_roots ) ( __import_allowed sub ) {
+                ( __alias_note_types sub ! ( __import_alias_tok lx ) )
+            } {}
+        } {}
+    }
+    ( nurl_lex_free lx )
+    ( vis_set_current_src_file saved )
 }
 
 // ── The alias rewrite ─────────────────────────────────────────────
@@ -162739,6 +162786,7 @@ unsafe @ split_emit_module i n i mlen → v {
     : i tab ( __alias_tab )
     ( nurl_sym_def tab ( nurl_str_cat `first##` key ) `=` )
     ( nurl_sym_def tab ( nurl_str_cat `firstat##` key ) ( nurl_str_cat path `:1` ) )
+    ( nurl_sym_def tab `main##` path )
 }
 
 unsafe @ __compile_pipeline s src s path i syms i cg → v {
