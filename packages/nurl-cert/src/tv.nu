@@ -2447,12 +2447,14 @@ $ `tv_core.nu`
 // The registers that hold, before line `k` of a block, the value the pointer
 // `place` had there: each a load of a local's slot whose last store before it in
 // the block is of a load of `place`, with nothing between that writes to `place`
-// or hands its address, or the slot's, anywhere.
+// or hands its address, or the slot's, anywhere. Every load is of one type, the
+// last load's of `place` (__tv_load_ty): one of another type reads another value.
 @ __tv_out_of_place ( Vec String ) lines i k s place → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     // `val` is the last load of `place` (`` for none that still stands), `at` the
     // slots that hold it
     : ~ String val ( string_new )
+    : ~ String vty ( string_new )
     : ~ ( HashMap String i ) at ( map_new [String i] )
     : ~ i j 0
     ~ < j k {
@@ -2461,8 +2463,16 @@ $ `tv_core.nu`
         ? == kd 1 {
             : LlLoad pl ( ll_parse_load ln )
             ? == . pl status 1 {
-                ? ( nc_is . pl ptr place ) { = val ( string_clone . pl reg ) } {
-                    ? ( ll_map_has at ( string_data . pl ptr ) ) { ( vec_push [String] out ( string_clone . pl reg ) ) } {}
+                : String ty ( string_trim . pl ty )
+                ? ( nc_is . pl ptr place ) {
+                    ? ! ( string_eq ty vty ) {
+                        = at ( map_new [String i] )
+                        ( vec_clear [String] out )
+                        = vty ( string_clone ty )
+                    } {}
+                    = val ( string_clone . pl reg )
+                } {
+                    ? && ( ll_map_has at ( string_data . pl ptr ) ) ( string_eq ty vty ) { ( vec_push [String] out ( string_clone . pl reg ) ) } {}
                 }
             } {}
         } {

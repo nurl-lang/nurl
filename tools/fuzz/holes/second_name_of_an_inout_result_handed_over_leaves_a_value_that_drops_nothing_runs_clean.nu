@@ -5,7 +5,13 @@ $ `stdlib/core/string.nu`
 
 : H { i n String t }
 
-% Drop H { @ drop H h → v { ( nurl_print `gone ` ) ( nurl_println_int . h n ) } }
+% Drop H {
+    @ drop H h → v {
+        ? == . h n 0 { ( nurl_eprintln `probe check failed: an H that nobody made was released` ) } {}
+        ( nurl_print `gone ` )
+        ( nurl_println_int . h n )
+    }
+}
 
 @ mk i n → !i H { ^ @ !i H { F @ H { n ( string_from `a text long enough for the heap` ) } } }
 

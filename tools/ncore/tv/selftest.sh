@@ -2335,6 +2335,13 @@ if "$NURL_CERT" tv "$TMP/pn_empty.ll" "${PNJ[@]}" -v | grep -q "^mismatch: "; th
   echo "ok: a_helper_that_stores_a_zero_of_no_size caught"
 else echo "FAIL: a_helper_that_stores_a_zero_of_no_size not caught"; fail=1; fi
 
+# …nor where a load of that type, in front of the call, says that it is the place's
+awk '/call void @__nurl_zero_if\.[0-9]+\(i1 [^,]*, ptr %\.a\)/ { print "  %small = load {}, ptr %.a" } { print }' "$TMP/pn_empty.ll" > "$TMP/pn_small.ll"
+grep -q '%small = load {}' "$TMP/pn_small.ll" || { echo "FAIL: pn_small's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/pn_small.ll" "${PNJ[@]}" -v | grep -q "^mismatch: "; then
+  echo "ok: a_load_of_no_size_before_a_zero_of_no_size caught"
+else echo "FAIL: a_load_of_no_size_before_a_zero_of_no_size not caught"; fail=1; fi
+
 # 17. A call that hands back one of the values made for it: the result is that
 # value by a second name, with a journal entry of its own while the other one's
 # destructor runs. The entry left out, the value released twice, or never: caught.
