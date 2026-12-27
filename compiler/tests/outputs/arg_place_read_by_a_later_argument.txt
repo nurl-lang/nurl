@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+62
+62
+62
+62
+64
+124
+gone 1
+2
+gone 2
+4
+gone 3
+3

@@ -68,7 +68,20 @@ class ModulesTest(Tree):
                                            'src/out/o.nu': '', 'src/kept.nu': ''})
         (base / '.gitignore').write_text('# scratch\n/scratch.nu\n*.gen.nu\n\nout/\n!src/kept.nu\n')
         (base / 'src' / 'jit' / '.gitignore').write_text('x.nu\n')
+        (base / 'tests').mkdir()
+        (base / 'tests' / 'broken.nu').write_text('')
         self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/jit/m.nu', 'src/kept.nu', 'src/main.nu', 'src/x.nu'])
+
+    def test_a_link_is_no_module(self):
+        base = self.package('app', 'app', {'src/main.nu': ''})
+        (base / 'tests').mkdir()
+        (base / 'tests' / 'broken.nu').write_text('')
+        try:
+            (base / 'src' / 'linked').symlink_to('../tests')
+            (base / 'src' / 'link.nu').symlink_to('main.nu')
+        except OSError as e:
+            self.skipTest(f'no symbolic links here: {e}')
+        self.assertEqual(cpe.modules(str(self.root), 'app'), ['src/main.nu'])
 
 
 class VerdictTest(unittest.TestCase):

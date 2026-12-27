@@ -93,7 +93,7 @@ def entries(root, pkg_dir):
 # What `nurlpkg publish` leaves out of a package: the directories among
 # __pack_ignored's names, and what a .gitignore names (stdlib/ext/pkg_publish.nu,
 # whose rules these are: a name, a rooted name, `*.ext`; read in each directory
-# on top of its parents').
+# on top of its parents'). A link is no file of the package either.
 NOT_PACKED = {"deps", "target", "build", ".git", ".github", ".hg", ".svn", ".nurl-bin"}
 
 
@@ -122,6 +122,8 @@ def modules(root, pkg_dir):
             if ignored(patterns, name):
                 continue
             path = os.path.join(directory, name)
+            if os.path.islink(path):
+                continue
             if os.path.isdir(path):
                 if rel or name == "src":
                     walk(path, rel + name + "/", patterns)

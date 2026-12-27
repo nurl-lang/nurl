@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.21.2] — 2026-12-26
+
+A bundle whose program holds one of the two shapes below is checked by 0.21.2 or later: an older `nurl-cert verify` reads the compiled code again and calls the shape a mismatch.
+
+### Fixed
+
+- **`tv` called two more sound shapes a mismatch.**
+  - The value of an `inout` parameter handed on by a second name (`: ?H z a ( eat z )`): once `__nurl_zero_if` has emptied the caller's place, the value is the function's own.
+  - A call that hands back one of the values made for it: the result is that value by a second name, and its journal entry is the value's while the other one's destructor runs.
+
+- **`tv` passed over a value left in a caller's place.** A slot whose flag is set up over a value read out of an `inout` parameter's place, with the place neither emptied nor written, is `unsupported`: the caller releases that value too.
+
 ## [0.21.1] — 2026-12-26
 
 ### Fixed

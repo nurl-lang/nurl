@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_error_in_an_arm_leaves_the_next_function_alone.nu:9:35: error: the condition is '! c', and '1' behind it is no part of it. Leave '1' out, or write in front of the value the operator that takes both.
+@ bad b c → i { : i x ? c ? ! c 1 { 2 } { 3 } ^ x }
+                                ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
