@@ -31,6 +31,7 @@ public import D.EmbCheck
 public import D.EmbCert
 public import D.EmbSim
 public import D.EmbRun
+public import D.Reach
 public import D.EmbAt
 public import D.EmbCall
 public import D.ResHand
@@ -384,6 +385,16 @@ public import D.ResHand
   starts from (the hypotheses of `A2.soundness`) and that the call enters with (the moved-in
   values owned, as `ok_tied`) matches a path prefix of the extracted graph. No run invariant
   is assumed.
+- **D/Reach.lean**: a run that need not end. `D.Tie.LowK` has a third way through a body, one
+  that stops (`D.Tie.Ends.stop`) in front of a statement about to run, and `D.Tie.EmbE.sound_out`
+  gives it a walk of the graph to that point. So `D.Tie.FnEmb.ok_reach`: from the booleans a
+  certificate decides and a typed store, every state a run of the body reaches unwinds a panic
+  (`D.Tie.Unwinds`: the run passed the step the body was lost at, `D.Tie.Lost`), or has a call,
+  a destructor or a channel's making in flight since a step of the run (`D.Tie.InFlight`), or is
+  at a scope's end (`D.Tie.Ending`), or has a path prefix of the extracted graph
+  whose operations run to a state with the live and the borrowed blocks of the ideal run
+  (`D.Tie.Placed`), whose journal releases every live block once. A run that panics reached its
+  panic from such states (`D.Tie.steps_panic`).
 - **D/EmbAt.lean (AGORA-1199)**: the record run at a call's frame. A2 runs a call of `fn` as
   `fnRun fn` renamed by `callRen` (`D.Tie.fnRun_callRen`): an `inout` parameter is the
   caller's argument, every other variable `v` is `base + v`. A renaming of the body is a

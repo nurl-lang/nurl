@@ -274,13 +274,11 @@ theorem Make.args_ren (β : Var → Var) (mk : Make) : (mk.ren β).args = mk.arg
 def DtorC.ren {x : Var} (β : Var → Var) : DtorC x → DtorC (β x)
   | .scope b => .scope (b.rename β)
   | .scopeD f b => .scopeD f (b.rename β)
-  | .unw c => .unw (c.ren β)
 
 theorem DtorC.stmt_ren {x : Var} (β : Var → Var) :
     ∀ c : DtorC x, (c.ren β).stmt = c.stmt.rename β
   | .scope _ => rfl
   | .scopeD _ _ => rfl
-  | .unw c => by simp [DtorC.ren, DtorC.stmt, Stmt.rename, DtorC.stmt_ren β c]
 
 def SK.ren (β : Var → Var) : SK → SK
   | .skip => .skip
