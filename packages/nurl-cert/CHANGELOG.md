@@ -10,6 +10,8 @@ A bundle whose program holds one of the two shapes below is checked by 0.21.2 or
   - The value of an `inout` parameter handed on by a second name (`: ?H z a ( eat z )`): once `__nurl_zero_if` has emptied the caller's place, the value is the function's own.
   - A call that hands back one of the values made for it: the result is that value by a second name, and its journal entry is the value's while the other one's destructor runs.
 
+- **`tv` stopped at a value handed to a call through a value.** Whether the callee keeps it is not known, so the function is `unsupported`; another value of the function's that leaks is told now all the same.
+
 - **`tv` passed over a value left in a caller's place.** A slot whose flag is set up over a value read out of an `inout` parameter's place, with the place neither emptied nor written, is `unsupported`: the caller releases that value too.
 
 ## [0.21.1] — 2026-12-26

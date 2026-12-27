@@ -87,52 +87,15 @@ programs() {
     esac
 }
 
-# A package imports its dependencies as `deps/<name>/…`, which nurlc looks
-# up in the working directory: each package is certified from a root of its
-# own, as an installed package's, whose `src` is the package's and whose
-# `deps/` links every in-tree package under its manifest name
-# (tools/tree_sweep.sh links them the same way). A bundle names its files
-# relative to that root (src/main.nu, deps/<name>/…), never by a path of
-# this machine (AGORA-1032). On Windows a link is a directory junction,
-# which needs no privilege.
-link_dir() {
-    case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*) cmd //c mklink //J "$(cygpath -w "$1")" "$(cygpath -w "$2")" > /dev/null ;;
-        *) ln -sfn "$2" "$1" ;;
-    esac
-}
-pkg_roots() {
-    local d="$OUT/deps" pd name f n
-    mkdir -p "$d" "$OUT/roots"
-    for pd in packages/*/; do
-        pd="${pd%/}"; pd="${pd#packages/}"
-        [ -f "packages/$pd/nurl.toml" ] || continue
-        name="$(sed -n 's/^name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "packages/$pd/nurl.toml" | head -1)"
-        [ -n "$name" ] && [ ! -e "$d/$name" ] && link_dir "$d/$name" "$ROOT/packages/$pd"
-    done
-    # (a root holds what the package holds, its nurl.toml among them, which
-    # `( pkg_version )` reads; directories linked, files copied, and its
-    # deps/ the shared one)
-    local e b
-    for f in packages/*/src/main.nu; do
-        n="$(basename "$(dirname "$(dirname "$f")")")"
-        mkdir -p "$OUT/roots/$n"
-        for e in "$ROOT/packages/$n"/*; do
-            b="$(basename "$e")"
-            [ "$b" = deps ] && continue
-            [ -e "$OUT/roots/$n/$b" ] && continue
-            if [ -d "$e" ]; then link_dir "$OUT/roots/$n/$b" "$e"; else cp "$e" "$OUT/roots/$n/$b"; fi
-        done
-        [ -e "$OUT/roots/$n/deps" ] || link_dir "$OUT/roots/$n/deps" "$d"
-    done
-}
+# Each package is certified from a root of its own.
+. "$ROOT/tools/pkg_roots.sh"
 
 table="$OUT/table.md"
 : > "$table"
 for c in "${corpora[@]}"; do
     mkdir -p "$OUT/$c"
     roots=""
-    [ "$c" = packages ] && { pkg_roots; roots="$OUT/roots"; }
+    [ "$c" = packages ] && { pkg_roots "$OUT" || { echo "coverage: the packages' roots could not be made"; exit 1; }; roots="$OUT/roots"; }
     # (the net_* tests take up to 9.8 GB each, and sort side by side)
     gb=3; [ "$c" = tests ] && gb=10
     # (xargs appends `<name> <source>` as $6 and $7: names of the checkout's

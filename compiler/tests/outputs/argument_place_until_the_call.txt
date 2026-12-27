@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+[drop 1] try 2
+[drop 1]2
+[drop 1]2
+ vec 2
+[drop 1][drop 21][drop 11]34
+[drop 1] lend 3
+[drop 5] try -7
+[drop 5]-1
+[drop 5] caught
+ vec -7
+[drop 25][drop 15][drop 5] caught
+[drop 5] lend -7
