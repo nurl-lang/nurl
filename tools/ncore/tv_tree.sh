@@ -20,8 +20,10 @@ whole() {
   [ -x "$p" ] || { echo "tv_tree: no program $p" >&2; return 1; }
   echo "$p"
 }
-NURLC="$(whole "$NURLC")" && NURL_CERT="$(whole "$NURL_CERT")" && NURL_STDLIB="$(cd "$NURL_STDLIB" && pwd)" || exit 1
-TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
+# (…and a directory, as the system opens it: links followed before a `..`)
+NURLC="$(whole "$NURLC")" && NURL_CERT="$(whole "$NURL_CERT")" && NURL_STDLIB="$(cd -P -- "$NURL_STDLIB" && pwd -P)" || exit 1
+[ -z "${TMPDIR:-}" ] || { TMPDIR="$(cd -P -- "$TMPDIR" && pwd -P)" && export TMPDIR; } || exit 1
+TMP="$(mktemp -d)" || exit 1; trap 'rm -rf "${TMP:?}"' EXIT
 # (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
 . "$ROOT/tools/pkg_roots.sh"
 export ROOT TMP
