@@ -19,14 +19,16 @@ def extract_key_lists():
     return get('__COMP_WHOLE_KEYS'), get('__COMP_SIDE_KEYS'), get('__COMP_PREFIX_KEYS')
 
 
-def normalize_ir(ir: str, names: list[str]) -> str:
-    """Replace test identifiers (marked with optional trailing '.') with neutral tokens."""
+def normalize_ir(ir: str, names: list[str], marked: bool) -> str:
+    """Replace test identifiers with neutral tokens without masking mark mismatches."""
     # Sort longest first so e.g. n__idx_0__type is replaced before n__idx_0,
-    # while keeping each name's original positional index.
+    # while keeping each name's original positional index. When marked=True,
+    # only the marked spelling (`nm + '.'`) is replaced so a declaration/call
+    # mismatch (`@f__ptr.` vs `@f__ptr`) remains visible.
     out = ir
+    suffix = '.' if marked else ''
     for idx, nm in sorted(enumerate(names), key=lambda p: len(p[1]), reverse=True):
-        out = out.replace(nm + '.', f'__NORM_{idx}__')
-        out = out.replace(nm, f'__NORM_{idx}__')
+        out = out.replace(nm + suffix, f'__NORM_{idx}__')
     return out
 
 
@@ -37,7 +39,7 @@ class IdentKeysSweepTest(unittest.TestCase):
         cls.env = {**os.environ, 'NURL_STDLIB': str(ROOT)}
         cls.whole, cls.side, cls.prefix = extract_key_lists()
 
-    def compile_ir(self, code: str, extra_files: dict[str, str] | None = None) -> tuple[int, str, str]:
+    def compile_ir(self, code: str, extra_files: dict[str, str] | None = None, flags: tuple[str, ...] = ()) -> tuple[int, str, str]:
         with tempfile.TemporaryDirectory(prefix='nurl-ident-keys-') as td:
             root = Path(td)
             if extra_files:
@@ -48,7 +50,7 @@ class IdentKeysSweepTest(unittest.TestCase):
             src = root / 'main.nu'
             src.write_text(code)
             run = subprocess.run(
-                [str(self.compiler), str(src)],
+                [str(self.compiler), *flags, str(src)],
                 cwd=ROOT, capture_output=True, text=True, env=self.env, timeout=60,
             )
             return run.returncode, run.stdout, run.stderr
@@ -63,8 +65,8 @@ class IdentKeysSweepTest(unittest.TestCase):
         rc_t, ir_t, err_t = self.compile_ir(code_builder(names))
         self.assertEqual(rc_t, 0, f'{label} ({names[:3]}...) failed: {err_t}')
         self.assertEqual(
-            normalize_ir(ir_t, names),
-            normalize_ir(ir_n, neutral_names),
+            normalize_ir(ir_t, names, marked=True),
+            normalize_ir(ir_n, neutral_names, marked=False),
             f'{label}: IR differed for {names[:5]}',
         )
 
@@ -196,18 +198,43 @@ unsafe @ call_ffi → i { ^ ( foo__ptr 1 ) }
 
     def test_aliased_module_exporting_side_key_name(self):
         mod = """pub @ ptr i x → i { ^ + x 1 }
+pub @ foo__ptr i x → i { ^ + x 2 }
 pub : Box { i ptr }
 """
         main = """$ `mod.nu` a
 @ main → i {
     : a::Box b @ a::Box { ( a::ptr 41 ) }
-    ( nurl_println_int . b ptr )
+    ( nurl_println_int + . b ptr ( a::foo__ptr 1 ) )
     ^ 0
 }
 """
         rc, ir, err = self.compile_ir(main, extra_files={'mod.nu': mod})
         self.assertEqual(rc, 0, err)
         self.assertIn('define', ir)
+
+    def test_keep_export_unmarked_in_ir(self):
+        code = """@ callback__ptr i x → i { ^ + x 1 }
+@ main → i { ( nurl_println_int ( callback__ptr 41 ) ) ^ 0 }
+"""
+        rc, ir, err = self.compile_ir(code, flags=('--keep=callback__ptr',))
+        self.assertEqual(rc, 0, err)
+        self.assertIn('define i64 @callback__ptr(i64', ir)
+        self.assertNotIn('@__nurl_fn.callback__ptr', ir)
+
+    def test_source_dot_and_ellipsis_preserved_after_marked_ident(self):
+        code = """& `c` @ my_vfn s fmt__ptr... → i
+: Box { i val }
+@ combine i a i b → i { ^ + a b }
+@ main → i {
+    : Box box @ Box { 7 }
+    : i x__ptr 5
+    ( nurl_println_int ( combine x__ptr. box val ) )
+    ^ 0
+}
+"""
+        rc, ir, err = self.compile_ir(code)
+        self.assertEqual(rc, 0, err)
+        self.assertIn('declare i64 @my_vfn(i8*, ...)', ir)
 
 
 if __name__ == '__main__':

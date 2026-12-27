@@ -108,26 +108,75 @@ class CompilerCleanupTest(unittest.TestCase):
             if k.endswith('__') or (k not in fn_defs and not k.startswith('__nurl_')):
                 whole.add(k)
 
+        # Strip line comments outside backtick strings for balanced call scanning.
+        code = re.sub(r'(?m)(`[^`\n]*`)|//[^\n]*', lambda m: m.group(1) or '', source)
+
+        def balanced_calls(text, fn_re):
+            for m in re.finditer(r'\(\s*(?:' + fn_re + r')\s+', text):
+                i = m.end()
+                depth = 1
+                in_bt = False
+                limit = min(len(text), i + 4000)
+                while i < limit and depth > 0:
+                    ch = text[i]
+                    if ch == '`':
+                        in_bt = not in_bt
+                    elif not in_bt:
+                        if ch == '(':
+                            depth += 1
+                        elif ch == ')':
+                            depth -= 1
+                    i += 1
+                if depth == 0:
+                    yield text[m.end():i - 1]
+
+        def split_top_args(argstr):
+            args = []
+            i, n = 0, len(argstr)
+            while i < n:
+                while i < n and argstr[i].isspace():
+                    i += 1
+                if i >= n:
+                    break
+                start = i
+                if argstr[i] == '`':
+                    i += 1
+                    while i < n and argstr[i] != '`':
+                        i += 1
+                    i += 1
+                elif argstr[i] == '(':
+                    depth = 1
+                    in_bt = False
+                    i += 1
+                    while i < n and depth > 0:
+                        if argstr[i] == '`':
+                            in_bt = not in_bt
+                        elif not in_bt:
+                            if argstr[i] == '(':
+                                depth += 1
+                            elif argstr[i] == ')':
+                                depth -= 1
+                        i += 1
+                else:
+                    while i < n and not argstr[i].isspace() and argstr[i] not in '()':
+                        i += 1
+                args.append(argstr[start:i])
+            return args
+
         side = set()
-        for m in re.finditer(
-            r'nurl_sym_(?:get2|len2|int2|has_word2)\s+\S+\s+\S+\s+`(__[a-zA-Z0-9_]+)`',
-            source):
-            side.add(m.group(1))
-        for m in re.finditer(
-            r'(?:sym_word_set|sym_list_has)\s+\S+\s+\S+\s+`(__[a-zA-Z0-9_]+)`',
-            source):
-            side.add(m.group(1))
-        for m in re.finditer(r'nurl_str_cat[234]?\s+([^)\n]+)', source):
-            args = m.group(1)
-            lits = re.findall(r'`(__[a-zA-Z0-9_]+)`', args)
-            if not lits:
-                continue
-            if re.match(r'^\s*`(__[a-zA-Z0-9_]+)`', args):
-                for l in lits[1:]:
-                    side.add(l)
-            else:
-                for l in lits:
-                    side.add(l)
+        for call in balanced_calls(code, r'nurl_sym_(?:get2|len2|int2|has_word2)|sym_word_set|sym_list_has'):
+            args = split_top_args(call)
+            if len(args) >= 3:
+                m = re.fullmatch(r'`(__[a-zA-Z0-9_]+)`', args[2])
+                if m:
+                    side.add(m.group(1))
+
+        for call in balanced_calls(code, r'nurl_str_cat[234]?'):
+            args = split_top_args(call)
+            for a in args[1:]:
+                m = re.fullmatch(r'`(__[a-zA-Z0-9_]+)`', a)
+                if m:
+                    side.add(m.group(1))
 
         prefix = set()
         for m in re.finditer(

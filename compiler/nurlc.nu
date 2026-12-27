@@ -2829,7 +2829,7 @@ unsafe @ agg_field_count i syms s ot → i {
 
 @ llvm_source_fn s name → s {
     ? ( seq name `main` ) { ^ ( nurl_str_cat `_nurl_main` `` ) } {}
-    ? | ! g_fn_link_program != 0 ( nurl_sym_len g_fn_link_exports name )
+    ? || ! g_fn_link_program || != 0 ( nurl_sym_len g_fn_link_exports name ) != 0 ( nurl_sym_len g_fn_link_exports ( __ident_unmark name ) )
     { ^ ( __ident_unmark name ) } {}
     ^ ( nurl_str_cat `__nurl_fn.` name )
 }
@@ -43282,11 +43282,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
         { ? ( __names_a_type syms name ) { ( die_pos lex __id_line __id_col ( nurl_str_cat4 `'` name `' is a type, not a value.` ( __made_how syms name name ) ) ) } {}
             : s __bare ( __fr_bare_call lex name __id_line __id_col )
             ? != 0 ( nurl_str_len __bare ) { ( die_pos lex __id_line __id_col __bare ) } {}
-            : s tail ( nurl_str_cat name ` args ) }' — but that is the rarer reading.` )
+            : s uname ( __ident_unmark name )
+            : s tail ( nurl_str_cat uname ` args ) }' — but that is the rarer reading.` )
             ( die_pos lex __id_line __id_col ( nurl_str_cat4
-            `bare function name '` name
+            `bare function name '` uname
             `' used as a value. If you meant to CALL it, calls need parentheses: '( `
-            ( nurl_str_cat3 name ` args )', never '` ( nurl_str_cat3 name ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
+            ( nurl_str_cat3 uname ` args )', never '` ( nurl_str_cat3 uname ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
         {}
         // Cross-file visibility check for globals (consts + enum
         // variants). Locals have a `__ptr` entry and skip this entirely
@@ -52067,10 +52068,13 @@ unsafe @ __lex_one i lex i base → v {
                 } {}
             } {}
             ? mark_key {
-                // Re-lexing reconstructed source (templates, type layouts,
-                // default params) sees `name.` already marked; consume the
-                // mark so re-lexing is idempotent while leaving `a.b` intact.
-                ? && ! merged && < pos len && == & # i . src pos 255 46 || == + pos 1 len ! ( __lx_is_ident_cont & # i . src + pos 1 255 ) {
+                // Re-lexing reconstructed buffers (type layouts, generic/
+                // template/param/select buffers) sees `name.` already marked;
+                // consume a single trailing mark there so re-lexing is
+                // idempotent, while never touching `.` or `...` in original
+                // source files.
+                : b __recon || g_layout_reading || g_inst_fields || != 0 ( nurl_str_len g_diag_notes ) == & # i . # *u # s ( nurl_peek p LX_FILENAME ) 0 255 60
+                ? && __recon && ! merged && < pos len && == & # i . src pos 255 46 || == + pos 1 len && != & # i . src + pos 1 255 46 ! ( __lx_is_ident_cont & # i . src + pos 1 255 ) {
                     = pos + pos 1
                 } {}
                 : *u mb # *u ( nurl_alloc + n 2 )
@@ -103631,11 +103635,11 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // A view read after its source may have moved its buffer: under the
     // sound rules a use-after-free like any other, so an error.
     : b __pse ( bck_sound )
-    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat msg ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat ( __diag_unmark msg ) ctx ) ) )
     ( __diag_echo ( __own_line file line ) col )
     ? __pse { = g_bck_errors + g_bck_errors 1 } {}
-    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` name
-    ( nurl_str_cat3 ` = ( string_data / vec_data … ` cont ` ) ), or read through the owner` ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` ( __ident_unmark name )
+    ( nurl_str_cat3 ` = ( string_data / vec_data … ` ( __ident_unmark cont ) ` ) ), or read through the owner` ) ) )
 }
 
 @ __ptr_stale_warn i lex i line i col s name s cont i dline → v {
@@ -103649,11 +103653,11 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // A view read after its source may have moved its buffer: under the
     // sound rules a use-after-free like any other, so an error.
     : b __pse ( bck_sound )
-    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat ( __diag_unmark msg ) g_diag_ctx ) ) )
     ( __diag_echo ( nurl_lex_line_text_at lex line ) col )
     ? __pse { = g_bck_errors + g_bck_errors 1 } {}
-    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` name
-    ( nurl_str_cat3 ` = ( string_data / vec_data … ` cont ` ) ), or read through the owner` ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` ( __ident_unmark name )
+    ( nurl_str_cat3 ` = ( string_data / vec_data … ` ( __ident_unmark cont ) ` ) ), or read through the owner` ) ) )
 }
 
 // The container a pointer was borrowed from ("" when unknown).
@@ -146908,7 +146912,7 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
     ~ != 0 ( nurl_str_len nrest ) {
-        ( nurl_sym_def want ( str_first_word nrest ) `1` )
+        ( nurl_sym_def want ( __ident_unmark ( str_first_word nrest ) ) `1` )
         = nrest ( str_skip_word nrest )
     }
     // Byte k is 1 when the token starting at k is a field name.
@@ -146931,10 +146935,19 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     ~ more {
         : i tt ( nurl_lex_type lx2 )
         : i st ? == tt TT_EOF slen ( nurl_lex_cur_start lx2 )
-        // A name token's text is its own span of the source (valid 3): a
-        // merged `a::b` is not (and is another module's name anyway).
-        : b hit & & | | == tt TT_IDENT == tt TT_TYPE_KW == tt TT_BOOL == 3 ( nurl_peek lp + LX_CUR TF_VALID )
-        & == 0 # i . fp st != 0 ( nurl_sym_len want ( nurl_lex_val lx2 ) )
+        // A name token's text is its own span (valid 3), or a key-marked
+        // non-merged identifier (valid 1 with no `:` in its source span); a
+        // merged `a::b` is another module's name and is left alone.
+        : i tv_v ( nurl_peek lp + LX_CUR TF_VALID )
+        : b hit && | | == tt TT_IDENT == tt TT_TYPE_KW == tt TT_BOOL
+        && | == 3 tv_v == 1 tv_v
+        && == 0 # i . fp st
+        {
+            : s tvu ( __ident_unmark ( nurl_lex_val lx2 ) )
+            : i tvl ( nurl_str_len tvu )
+            && != 0 ( nurl_sym_len want tvu )
+            || == 3 tv_v == # i ( memchr # *u + base st 58 ? <= + st tvl slen tvl - slen st ) 0
+        }
         ? | hit == tt TT_EOF {
             // Room for the text before it, the prefix and the terminator.
             : i need + + + olen - st copied plen 1
@@ -147096,9 +147109,9 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     ( nurl_sym_def tab ( nurl_str_cat `pre##` path ) prefix )
     : ~ s nrest ( nurl_str_cat names `` )
     ~ != 0 ( nurl_str_len nrest ) {
-        : s nm ( str_first_word nrest )
+        : s nm ( __ident_unmark ( str_first_word nrest ) )
         ( nurl_sym_def tab ( nurl_str_cat4 `nm##` path `|` nm ) `1` )
-        ( nurl_sym_def tab ( nurl_str_cat3 `full##` prefix nm ) ( nurl_str_cat3 alias `::` nm ) )
+        ( nurl_sym_def tab ( nurl_str_cat `full##` ( __ident_mark_str ( nurl_str_cat prefix nm ) ) ) ( nurl_str_cat3 alias `::` nm ) )
         = nrest ( str_skip_word nrest )
     }
     ( nurl_sym_def tab ck out )
