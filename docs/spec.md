@@ -2269,10 +2269,11 @@ declarations, or parameters carrying the `inout` / `sink` convention; all
 four are rejected at the declaration. An `inout` argument is the address
 of a mutable binding, which a default value does not have; a `sink`
 parameter consumes its argument, which one value spliced into every call
-cannot give more than once. Arguments cannot be named in a call of a
-generic or foreign function, or of one with an `inout` or `sink` parameter
-(declared or inferred), and a binding that owns heap storage can be named
-only in declaration order.
+cannot give more than once. In a call of a function with an `inout` or
+`sink` parameter (declared or inferred) arguments are named in declaration
+order, `( put x: n y: 3 )`, and so is a binding that owns heap storage in any
+call. Arguments cannot be named in a call of a generic or foreign function, a
+method or a closure.
 
 #### Parameter conventions
 

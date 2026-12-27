@@ -54723,6 +54723,50 @@ unsafe @ nurl_lex_peek3_type i h → i {
     ^ T
 }
 
+@ __kw_unknown_die i lex s fname s aname → v {
+    ( die lex ( nurl_str_cat3 `call to '` fname
+    ( nurl_str_cat3 `' has no parameter named '` aname `'. Named arguments must match the declared parameter names exactly — check the declaration, or pass them positionally in declaration order.` ) ) )
+}
+
+@ __kw_twice_die i lex s fname s aname → v {
+    ( die lex ( nurl_str_cat3 `argument '` aname ( nurl_str_cat3 `' of '` fname `' is given twice: here by name, and before it. Drop one of them.` ) ) )
+}
+
+// The named arguments of this call (lexer at its first argument) are not in
+// their declared order (__kw_labels_in_order), which `fname`, with a `sink` or an
+// `inout` parameter, asks for. Stops at a name it does not have, at one given
+// twice, and at one out of the order. What is left is a parameter without its
+// argument, or a positional one behind a name: gen_call says those.
+@ __kw_order_check i lex i syms s fname → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get2 syms fname `__kw_n` ) )
+    : i save ( nurl_lex_cur_start lex )
+    : ~ i depth 0
+    : ~ i last -1
+    : ~ s seen ``
+    : ~ i bad -1
+    ~ && ! == ( nurl_lex_type lex ) TT_EOF ! && == depth 0 == ( nurl_lex_type lex ) TT_RPAREN {
+        : i tt ( nurl_lex_type lex )
+        ? | | == tt TT_LPAREN == tt TT_LBRACK == tt TT_LBRACE { = depth + depth 1 } {}
+        ? | | == tt TT_RPAREN == tt TT_RBRACK == tt TT_RBRACE { = depth - depth 1 } {}
+        ? && && == depth 0 ( is_ident_tok tt ) == ( nurl_lex_peek_type lex ) TT_COLON {
+            : s name ( nurl_lex_val lex )
+            : i j ( __kw_param_index syms fname n name )
+            ? < j 0 { ( __kw_unknown_die lex fname name ) } {}
+            ? ( str_contains_word seen name ) { ( __kw_twice_die lex fname name ) } {}
+            = seen ( nurl_str_cat3 seen name ` ` )
+            ? && < j last < bad 0 { = bad ( nurl_lex_cur_start lex ) } {}
+            = last j
+        } {}
+        ( nurl_lex_advance lex )
+    }
+    ( nurl_lex_set_pos lex ? < bad 0 save bad )
+    ? < bad 0 { ^ } {}
+    : ~ s order ``
+    : ~ i k 0
+    ~ < k n { = order ( nurl_str_cat4 order ? == k 0 `` ` ` ( nurl_sym_get syms ( __kw_key fname `pn` k ) ) `` ) = k + k 1 }
+    ( die lex ( nurl_str_cat4 `argument '` ( nurl_lex_val lex ) `' is named out of the order '` ( nurl_str_cat4 fname `' declares, and '` fname ( nurl_str_cat3 `' takes an argument over ('sink') or changes one in place ('inout'): what such a call moves and changes is followed in declared order only. Give the arguments in the order: ` order `.` ) ) ) )
+}
+
 // The position of `fname`'s parameter `name` (of its `n`), or -1.
 @ __kw_param_index i syms s fname i n s name → i {
     : ~ i j 0
@@ -55093,13 +55137,12 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
                 { = slot j = j kw_n } { = j + j 1 }
             }
             ? == slot -1
-            { ( die lex ( nurl_str_cat3 `call to '` fname
-                ( nurl_str_cat3 `' has no parameter named '` aname `'. Named arguments must match the declared parameter names exactly — check the declaration, or pass them positionally in declaration order.` ) ) ) }
+            { ( __kw_unknown_die lex fname aname ) }
             {}
             // (One given already — positionally, or by name before: the
             // later value replaced the earlier one in silence.)
             ? != 0 ( nurl_sym_len syms ( __kw_slot_key kwseq slot ) )
-            { ( die lex ( nurl_str_cat3 `argument '` aname ( nurl_str_cat3 `' of '` fname `' is given twice: here by name, and before it. Drop one of them.` ) ) ) }
+            { ( __kw_twice_die lex fname aname ) }
             {}
         }
         { ? seen_named
@@ -57190,21 +57233,24 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // Convention: callees borrow i8* args and must `strdup` if they retain
     // (see runtime.c hardening for nurl_set_last_type, nurl_sym_get, ...).
     // Keyword-args — named call arguments. When the callee is an ordinary
-    // @-function (kw_n recorded) with no inout/sink parameters, not
-    // shadowed by a local, and the call uses `name:` labels, route to the
+    // @-function (kw_n recorded), not shadowed by a local, with no
+    // inout/sink parameters, and the call uses `name:` labels, route to the
     // reordering path. A `name:` label never appears at a positional call's
     // top level, so legacy calls never divert → byte-identical codegen.
     // (…unless it sets them in declared order, __kw_labels_in_order: then
     // it is a positional call whose labels the argument loop below skips,
     // agora #434.)
-    : b __kw_call && && && && ! __callee_shadowed
-    == 0 ( nurl_str_len callee_inout )
-    == 0 ( nurl_str_len callee_sink )
-    ( __kw_has_named lex )
+    : b __kw_call && && ! __callee_shadowed ( __kw_has_named lex )
     != 0 ( nurl_sym_len2 syms fname `__kw_n` )
-    : b __kw_inorder ? __kw_call ( __kw_labels_in_order lex syms fname ) F
+    : ~ b __kw_inorder ? __kw_call ( __kw_labels_in_order lex syms fname ) F
     : ~ b __kw_seen F
-    ? & __kw_call ! __kw_inorder { ^ ( gen_call_kwargs lex syms cg fname ) } {}
+    ? & __kw_call ! __kw_inorder {
+        // (What takes an argument over, or its address, is told by the order
+        // it is given in: the positional path knows both, the other neither.)
+        ? & == 0 ( nurl_str_len callee_inout ) == 0 ( nurl_str_len callee_sink ) { ^ ( gen_call_kwargs lex syms cg fname ) } {}
+        ( __kw_order_check lex syms fname )
+        = __kw_inorder T
+    } {}
     : ~ s owned_arg_temps ``
     : i __hand0 g_hand_n
     // The impl a method call dispatches to statically, once the receiver's
@@ -57382,7 +57428,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             } {
                 ? __kw_seen { ( die lex `a positional argument cannot follow a named one — once you write 'name: value', every later argument must be named too. Either name them all from that point, or pass them all positionally in declaration order.` ) } {}
             }
-        } {}
+        } {
+            ? & ( is_ident_tok ( nurl_lex_type lex ) ) == ( nurl_lex_peek_type lex ) TT_COLON {
+                ( die lex ( nurl_str_cat4 `'` ( nurl_lex_val lex ) `:' names an argument of '` ( nurl_str_cat fname_bare `', and only the arguments of an ordinary function can be named: not those of a generic or foreign function, a method or a closure. Drop the name and give the arguments in the order they are declared in.` ) ) )
+            } {}
+        }
         ? & > arg_idx 0 != 0 ( nurl_sym_len syms `__deferred_temps__` ) {
             = __dt_carry ( __words_join __dt_carry ( nurl_sym_get syms `__deferred_temps__` ) )
             = __di_carry ( __words_join __di_carry ( nurl_sym_get syms `__deferred_ids__` ) )
@@ -134008,7 +134058,8 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
 // can have, so there is nothing to install there.
 @ __no_lib_help s lib → s {
     : s pkg ? ( seq lib `sqlite3` ) `libsqlite3-dev` ? ( seq lib `X11` ) `libx11-dev` ? ( seq lib `opus` ) `libopus-dev` ? ( seq lib `asound` ) `libasound2-dev` ``
-    : b win ( seq ( getenv `OS` ) `Windows_NT` )
+    : s os ( getenv `OS` )
+    : b win && != 0 # i os ( seq os `Windows_NT` )
     ? & ! win != 0 ( nurl_str_len pkg ) {
         ^ ( nurl_str_cat3 `Install its development files (` pkg `, or your system's package of it) and run build.sh again` )
     } {}
