@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+binding 20000
+text 20000
+field 20000
+deep 20000
+lent 20000
+another field 32
+a fresh one 22

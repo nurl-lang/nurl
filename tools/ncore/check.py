@@ -1611,7 +1611,7 @@ class FnCheck:
             live |= v.loans | hloans(v.held)
         return live
 
-    def effect(self, st, place, eff, line, depth=0, weak=False):
+    def effect(self, st, place, eff, line, depth=0, weak=False, here=False):
         """`weak`: the effect may not have happened (a callee that gives its
         `inout` parameter a new value on some of its paths only): what was
         lent out of the place ends all the same, what the place holds it
@@ -1638,7 +1638,7 @@ class FnCheck:
                 self.eff_seen.add((vid, tuple(path), weak))
         if vid == self.ret_watch and eff != "end":
             self.ret_changed = True
-        if av.own == "L" and eff != "end":
+        if av.own == "L" and eff != "end" and not here:
             # (an option made at a call around a lend - a callee's result
             # handed to an option parameter, wrapped in its `T` - names the
             # payload's value: inside its `T` is inside what it names,
@@ -2187,6 +2187,9 @@ class FnCheck:
             lid = self.loan(st, site, (vid, path), "handle")
             return AV("L", {lid}, {(vid, path)}, sub)
         if av.own == "L":
+            mine = self.own_part_loans(st, site, vid, path) if st.cop else frozenset()
+            if mine and not path:
+                av = AV("L", av.loans | mine, av.alias, av.held, av.call)
             if not path:
                 # (a second name of the places it was made of: it holds the
                 # views they hold too, one stored into them through another
@@ -2211,11 +2214,16 @@ class FnCheck:
                 self.check_live(st, v, line, self.pname((vid, path)))
                 return AV("L", v.loans | av.loans, v.alias, frozenset())
             alias = {(a[0], a[1] + path) for a in av.alias}
-            loans = set(av.loans)
+            loans = set(av.loans) | mine
+            owned = mine and any(v == vid and prefix(p, tuple(path)) for v, p in st.did) and any(
+                v == vid and prefix(p, tuple(path)) for v, p in st.cop)
             held = set(sub)
             for a0 in av.alias:
                 a = (a0[0], a0[1] + path)
-                loans.add(self.loan_al(st, site, av, a0, path, "handle"))
+                # (Not out of what it is a second name of, a part that is its
+                # own on every path here.)
+                if not owned:
+                    loans.add(self.loan_al(st, site, av, a0, path, "handle"))
                 # (…and what that part of the value it is a second name of
                 # holds - a view pushed in through another name of it: read,
                 # what the view points into must still be there, agora #292)
@@ -2227,6 +2235,98 @@ class FnCheck:
                         held |= hs
             return AV("L", loans, alias, frozenset(held))
         return av
+
+    def own_part_loans(self, st, site, vid, path):
+        """What is read out of the struct cursor `vid`, at `path`, has the
+        parts there that the cursor was given of its own (`st.cop`) out of
+        the cursor itself, not out of what it is a second name of: `: ~ W y x
+         = . y g ( mk )  : W z y`. The next store into one of them releases
+        it under `z` (nurlc's __eng_own_parts, AGORA-1925)."""
+        path = tuple(path)
+        return frozenset(self.loan(st, site, (vid, path if prefix(p, path) else p), "handle")
+                         for v, p in st.cop if v == vid and (prefix(p, path) or prefix(path, p)))
+
+    @staticmethod
+    def did_home(st, went):
+        """The parts `went` of struct cursors, their own, are their owner's
+        now: the cursor is a second name of them again (nurlc's
+        __st_did_home)."""
+        if st.did and went:
+            st.did = frozenset(d for d in st.did if not any(
+                w == d[0] and (prefix(p, d[1]) or prefix(d[1], p)) for w, p in went))
+
+    def cop_home(self, st, rest):
+        """...and no copy's own any more: `rest` is what is left."""
+        self.did_home(st, st.cop - rest)
+        st.cop = rest
+
+    def old_parts_go(self, st, vid, went, line):
+        """The parts `went` of struct cursors over the owner `vid`, their own,
+        are given to it: the ones it had there are released, and what reads
+        them ends. (What reads the cursor's part reads it on: the owner has
+        it now. nurlc's __eng_old_parts_go.)"""
+        for c, p in sorted(went):
+            spare = set()
+            for av in st.vals.values():
+                if any(x in self.loans and self.loans[x][0][0] == c and self.loans[x][0][1]
+                       and (prefix(self.loans[x][0][1], p) or prefix(p, self.loans[x][0][1])) for x in av.loans):
+                    spare |= set(av.loans)
+            ends = {x for x, (q, k) in self.loans.items() if q[0] == vid and prefix(tuple(p), tuple(q[1]))
+                    and x not in st.dead and x not in spare and k in ("handle", "view", "pself")}
+            if ends:
+                st.dead = frozenset(st.dead) | ends
+                for x in ends:
+                    self.end_set(x, (line, "replace"))
+
+    def parts_home(self, st, vid, src, line):
+        """The owner `vid` is given back its own value by `src`, a struct
+        cursor over it that was given parts of its own (`st.cop`), or what a
+        call or a join lends of one: codegen gives it those parts too, or a
+        copy of the whole. It views none of them in the cursor. (Where the
+        cursor is named here, the parts are the owner's from now on; nurlc's
+        __eng_parts_home.)"""
+        def over(w):
+            av = st.vals.get(w)
+            return w != vid and av is not None and av.own == "L" and set(av.alias) == {(vid, ())}
+
+        if self.fn.vars[src].kind != "temp":
+            if over(src):
+                self.old_parts_go(st, vid, {x for x in st.cop if x[0] == src}, line)
+                self.cop_home(st, frozenset(x for x in st.cop if x[0] != src))
+            return
+        av = st.vals.get(src)
+        if av is not None:
+            home = {x for x in av.loans if x in self.loans and over(self.loans[x][0][0]) and self.of_own_part(st, x)}
+            self.old_parts_go(st, vid, {self.loans[x][0] for x in home}, line)
+            self.did_home(st, {self.loans[x][0] for x in home})
+            st.vals[src] = AV(av.own, frozenset(av.loans) - home, av.alias, av.held, av.call)
+
+    def own_part_handover(self, st, vid, path, dead0):
+        """The part of its own that the struct cursor `vid` had at `path` is
+        replaced: what reads it takes it over, or borrows it from what does,
+        as where the struct owns its part (nurlc's
+        __eng_own_part_handover)."""
+        at = {(vid, path), (vid, path + ("#T0",)), (vid, path + ("#F0",))}
+        asked = []
+        for r, av in list(st.vals.items()):
+            if r == vid or av.own not in ("L", "O") or self.fn.vars[r].kind == "temp":
+                continue
+            here = {self.loans[x][0] for x in av.loans if x in self.loans} & at
+            if here - set(av.alias):
+                st.vals[r] = AV(av.own, av.loans, frozenset(av.alias) | here, av.held, av.call)
+                asked.append(r)
+        if not asked:
+            return
+        self.handover(st, (vid, path), dead0)
+        for r in asked:
+            av = st.vals[r]
+            if any(a[0] == vid for a in av.alias):
+                st.vals[r] = AV(av.own, av.loans, frozenset(a for a in av.alias if a[0] != vid), av.held, av.call)
+
+    def of_own_part(self, st, lid):
+        """Is loan `lid` one of a part a cursor has of its own?"""
+        w, q = self.loans[lid][0]
+        return any(v == w and (prefix(p, q) or prefix(q, p)) for v, p in st.cop)
 
     def fresh_string_kept(self, st, op, cur, line, where):
         """A fresh raw string - the result of a call that hands its string
@@ -3816,7 +3916,7 @@ class FnCheck:
             if st.cop and not self.in_defer:
                 # (a copy written back into its slot: what it was given
                 # through itself is the slot's now, not the copy's)
-                st.cop = frozenset(p for p in st.cop if p[0] not in back)
+                self.cop_home(st, frozenset(p for p in st.cop if p[0] not in back))
         if name in self.prog.fns or call_may_unwind(name):
             self.unwind_check(st, ops, line, name, sm)
         avs = []
@@ -8338,7 +8438,7 @@ class FnCheck:
             for a, ap in sorted(cur.alias if cur is not None else (), key=repr):
                 self.effect(st, (a, tuple(ap) + tuple(p)), "replace", line)
             self.effect(st, (vid, tuple(p)), "replace", line)
-        st.cop = frozenset(x for x in st.cop if x[0] != vid)
+        self.cop_home(st, frozenset(x for x in st.cop if x[0] != vid))
 
     def loop_leave(self, st, line):
         """A `break` or a `continue` leaves every scope opened inside its
@@ -8445,6 +8545,10 @@ class FnCheck:
                     if (vid, a[0]) not in self.links and (
                             (a[1] and tuple(a[1]) not in (("#T0",), ("#F0",))) or self.rv_links(s[2], a[0])):
                         self.links[(vid, a[0])] = at
+                # (…and to the struct cursors whose own parts it borrows)
+                for a in {self.loans[x][0] for x in av.loans if st.cop and x in self.loans and self.of_own_part(st, x)
+                          and self.rv_names(s[2], self.loans[x][0][0])}:
+                    self.links.setdefault((vid, a[0]), at)
         return st
 
     def _clo_ret_lends(self, st, op):
@@ -8486,6 +8590,18 @@ class FnCheck:
             if pv is None or pv not in self.fn.vars or self.fn.vars[pv].kind != "local":
                 return False
         return bool(mine)
+
+    def rv_names(self, rv, var):
+        """Is `var` itself, or a part of it, what the value `rv` is read out
+        of, by itself or in an arm of the block it is (a temporary linked to
+        it), or handed to the call that makes it?  A part read through another
+        name of a cursor is told to nobody (nurlc's __eng_rv_names)."""
+        if rv is None or rv[0] not in ("use", "payload", "call"):
+            return False
+        if rv[0] == "call":
+            return any(op[0] == "v" and op[1] == var for op in rv[2])
+        op = rv[1]
+        return op[0] == "v" and (op[1] == var or self.fn.vars[op[1]].kind == "temp" and self.linked(op[1], var))
 
     def rv_links(self, rv, var):
         """Is a value made by `rv` linked to the owner `var`: read out of it, or
@@ -8861,6 +8977,8 @@ class FnCheck:
                     isrc = st.vals.get(rv[1][1])
                     if isrc is not None and isrc.own == "O" and isrc.alias:
                         ijalias = isrc.alias
+                if st.cop and psrc is not None and v.kind != "temp" and cur is not None and cur.own in ("O", "P"):
+                    self.parts_home(st, vid, psrc, ln)
                 new = self.rvalue(st, rv, ln, ddepth, v.ty, v.name, copy_ok=not repoint, dest_vid=vid,
                                   named=v.kind != "temp",
                                   lend_owner=outer if v.kind == "temp" else (cursor_lends if v.mut and repoint else (lambda x: False)),
@@ -9158,6 +9276,11 @@ class FnCheck:
                              f"and it cannot be copied")
             if cur is not None and cur.own in ("M", "X", "D"):
                 self.err(ln, f"{v.name} is used after it was moved")
+            if st.cop and cur is not None and cur.own == "L" and new.own == "L" and fcopy:
+                # (a part of the cursor's own given back to it is copied: no
+                # view of the old one)
+                new = AV("L", frozenset(x for x in new.loans if x not in self.loans or self.loans[x][0][0] != vid
+                                        or not self.of_own_part(st, x)), new.alias, new.held, new.call)
             add = (hfrom(new.loans) | new.held) if new.own == "L" else new.held
             vty = v.ty
             if cur is not None and cur.own == "L" and vty is not None and vty[0] == "named" and path[0] != "*":
@@ -9170,6 +9293,12 @@ class FnCheck:
                 # holds, until the copy is written back there (`putback`,
                 # agora #870)
                 fty0 = self.ty_of_place((vid, tuple(path)))
+                if (vid, tuple(path)) in st.cop:
+                    self.own_part_handover(st, vid, tuple(path), dead0)
+                # (what it was given there before is released, and what was
+                # read of that ends: own_part_loans)
+                for p in sorted(p for w, p in st.cop if w == vid and (prefix(p, tuple(path)) or prefix(tuple(path), p))):
+                    self.effect(st, (vid, tuple(path) if prefix(p, tuple(path)) else p), "replace", ln, here=True)
                 # (the reader's alias is flattened onto the copy's own sources)
                 rd = {frozenset({(vid, tuple(path))}),
                       frozenset((a, tuple(ap) + tuple(path)) for a, ap in cur.alias)}
