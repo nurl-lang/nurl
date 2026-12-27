@@ -105457,7 +105457,8 @@ unsafe @ gen_assign i lex i syms i cg → v {
         : b __io_sel & & & & != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io & != 0 ( nurl_str_len __io_src ) ! ( seq bck_rhs_val name ) ? ( __jsel_has syms bck_rhs_val ) ( __nc_held_ty vt ) F
         // (…and one with no copy is asked by its value: `: H x ? c p ( mk )  = p x` gives
         // this place back what it holds, on some runs.)
-        : b __io_back && && && && != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io && != 0 ( nurl_str_len __io_src ) ! ( seq bck_rhs_val name ) && | ( __is_handle_ty vt ) __io_oty ( __nc_held_ty vt )
+        // (A payload that a match lent goes out of what it was matched in, below.)
+        : b __io_back && && && && && != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io && != 0 ( nurl_str_len __io_src ) ! ( seq bck_rhs_val name ) && | ( __is_handle_ty vt ) __io_oty ( __nc_held_ty vt ) || == 0 g_etake_n == 0 ( nurl_str_len ( __etake_rec syms bck_rhs_val ) )
         ? & __io_sel || __io_back ! __io_move {
             ( __jsel_settle syms cg bck_rhs_tt bck_rhs_val )
             = __io_move T

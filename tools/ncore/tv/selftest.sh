@@ -2335,7 +2335,7 @@ else echo "FAIL: a_helper_that_empties_nothing not caught"; fail=1; fi
 "$NURLC" --emit-core "$D/argument_handed_back_as_the_result.nu" > "$TMP/ab.core" || exit 1
 ABJ=(--sums "$TMP/ab.core" --journal --core "$TMP/ab.core" --nurlc "$NURLC" --fn __nurl_fn.keeps_the_first)
 vok __nurl_fn.keeps_the_first "$TMP/ab.ll" "${ABJ[@]}" || { echo "FAIL: an argument handed back as the result does not validate"; fail=1; }
-fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /%[jk]34/ && !/alloca/{next}' "${ABJ[@]}"
+fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /store %H %r30, ptr %j/{j=substr($NF, 3)} m && j != "" && $0 ~ ("%[jk]" j "([^0-9]|$)"){next}' "${ABJ[@]}"
 fn_edit an_argument_released_beside_the_result_it_is "$TMP/ab.ll" keeps_the_first 'm && /call void @__dropifv_H\(/{l=$0; sub(/%H %r[0-9]+/, "%H %r0", l); print l}' "${ABJ[@]}"
 fn_edit a_result_that_is_an_argument_never_released "$TMP/ab.ll" keeps_the_first 'm && (/call void @__dropif_H\(i1 true/ || /store %H %r30, %H\*/){next}' "${ABJ[@]}"
 
