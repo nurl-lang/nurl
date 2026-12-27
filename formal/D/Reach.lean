@@ -11,15 +11,18 @@ public import D.EmbRun
 that never ends, has no end to relate; it has the points it goes through. The
 theorems here are about each of those.
 
-A state of a run is one of four things (`stepsK_reach`, `SK.stands_or_ends`):
+A state of a run is one of four things (`FnEmb.Holds.sim_reach`), told by the
+run and the text of the state, not by how the state is read:
 
-* it unwinds a panic: at one of its steps the body was lost (`Unwinds`, `Lost`);
-* a call, a destructor or a channel's making is in flight (`¬ noMid`): the
-  caller's own code waits, and what runs names none of its slots
-  (`SK.Apart`), so no code of the body's own can pass for it;
-* its own code **stands** in front of a statement (`SK.stands`);
-* it ends scopes: what is left of a statement that is done, or that an exit
-  leaves (`SK.ends`).
+* it **unwinds** a panic: at one of its steps the body was lost (`Unwinds`,
+  `Lost`);
+* a call, a destructor or a channel's making is **in flight**: the run took a
+  step that begins one (`Starts`), and all it has done since are steps of what
+  began, which is still there (`InFlight`);
+* it **ends** scopes: what runs next is `skip`, all that is left of a
+  statement that is done, or that an exit leaves (`Ending`);
+* its own code **stands** in front of a statement (`SK.stands`), and the run
+  is placed on the graph (`Placed`).
 
 Where it stands, the operations it has behind it are a way through the body
 that stops there (`LowK`'s `.stop`), the embedding places that way on the
@@ -57,35 +60,68 @@ theorem SK.isSkip_iff {s : SK} : s.isSkip = true ↔ s = .skip := by
 def SK.stands : SK → Bool
   | .skip => false
   | .seq a b => if a.isSkip then b.stands else a.stands
-  | .scope _ s | .rbind _ s | .block s | .scopeD _ _ s => s.stands
-  | .mid .. | .wrapEnd .. | .dtor .. | .chanNewMid .. | .dtorEnd .. => false
+  | .scope _ s | .rbind _ s | .block s | .scopeD _ _ s | .wrapEnd _ _ s => s.stands
+  | .mid .. | .dtor .. | .chanNewMid .. | .dtorEnd .. => false
   | _ => true
 
-/-- What is left are ends of scopes, up to the next statement if there is
-    one after them. -/
-def SK.ends : SK → Bool
-  | .skip => true
-  | .seq a b => if a.isSkip then b.ends else a.ends
-  | .scope _ s | .rbind _ s | .block s | .scopeD _ _ s => s.ends
-  | _ => false
+/-- **What runs next is the end of a scope**, or of a statement that is done. -/
+inductive Ending : Stmt → Prop
+  | skip : Ending .skip
+  | seqSkip {b : Stmt} : Ending b → Ending (.seq .skip b)
+  | seqL {a : Stmt} (b : Stmt) : a ≠ .skip → Ending a → Ending (.seq a b)
+  | scope (x : Var) {a : Stmt} : Ending a → Ending (.scope x a)
+  | rbind (p : Var) {a : Stmt} : Ending a → Ending (.rbind p a)
+  | scopeD (x : Var) (f : Nat) {a : Stmt} : Ending a → Ending (.scopeD x f a)
+  | block {a : Stmt} : Ending a → Ending (.block a)
+  | frozen (z io : List Var) {a : Stmt} : Ending a → Ending (.frozen z io a)
 
-/-- With nothing in flight, a run stands or ends scopes. -/
-theorem SK.stands_or_ends : ∀ {s : SK}, s.noMid → s.stands = true ∨ s.ends = true := by
+/-- A body stands, or ends scopes, or has something in flight. -/
+theorem SK.stands_or : ∀ {s : SK}, s.WF →
+    s.stands = true ∨ Ending s.stmt ∨ ∃ C K c, s.flight = some (C, K, c) := by
   intro s
   induction s with
   | seq a b iha ihb =>
     intro h
-    simp only [SK.stands, SK.ends]
+    simp only [SK.stands]
     split
-    · exact ihb h.2
-    · exact iha h.1
-  | scope _ _ ih | rbind _ _ ih | block _ ih | scopeD _ _ _ ih => intro h; exact ih h
-  | mid | wrapEnd | dtor | chanNewMid | dtorEnd => intro h; cases h
-  | skip => intro _; exact .inr rfl
+    · rename_i ha
+      obtain rfl := SK.isSkip_iff.mp ha
+      rcases ihb (SK.WF.of_noMid h.2) with h1 | h1 | ⟨C, K, c, h1⟩
+      · exact .inl h1
+      · exact .inr (.inl (.seqSkip h1))
+      · rw [SK.flight_of_noMid h.2] at h1; cases h1
+    · rename_i ha
+      rcases iha h.1 with h1 | h1 | ⟨C, K, c, h1⟩
+      · exact .inl h1
+      · exact .inr (.inl (.seqL _ (fun e => ha (SK.isSkip_iff.mpr (SK.stmt_skip e))) h1))
+      · exact .inr (.inr ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | scope x s ih =>
+    intro h
+    exact (ih h).imp id (Or.imp (.scope x) fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | rbind x s ih =>
+    intro h
+    exact (ih h).imp id (Or.imp (.rbind x) fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | block s ih =>
+    intro h
+    exact (ih h).imp id (Or.imp .block fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | scopeD x f s ih =>
+    intro h
+    exact (ih h).imp id (Or.imp (.scopeD x f) fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | wrapEnd hd rb s ih =>
+    intro h
+    cases rb with
+    | none =>
+      exact (ih h).imp id (Or.imp (.frozen hd []) fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+    | some p =>
+      exact (ih h).imp id (Or.imp (fun h => .frozen hd [] (.rbind p h))
+        fun ⟨_, K, c, h1⟩ => ⟨_, K, c, by simp only [SK.flight, h1]; rfl⟩)
+  | mid | dtor | dtorEnd | chanNewMid => intro _; exact .inr (.inr ⟨_, _, _, rfl⟩)
+  | skip => intro _; exact .inr (.inl .skip)
   | _ => intro _; exact .inl rfl
 
 /-- Where a run stands, nothing is in flight. -/
-theorem SK.stands_noMid : ∀ {s : SK}, s.WF → s.stands = true → s.noMid := by
+theorem SK.stands_none : ∀ {s : SK}, s.WF → s.stands = true →
+    s.call? = none ∧ s.dt? = none ∧ s.cn? = none ∧ s.de? = none := by
   intro s
   induction s with
   | seq a b iha _ =>
@@ -94,12 +130,37 @@ theorem SK.stands_noMid : ∀ {s : SK}, s.WF → s.stands = true → s.noMid := 
     split at h
     · rename_i ha
       obtain rfl := SK.isSkip_iff.mp ha
-      exact ⟨trivial, hwf.2⟩
-    · exact ⟨iha hwf.1 h, hwf.2⟩
-  | scope _ _ ih | rbind _ _ ih | block _ ih | scopeD _ _ _ ih =>
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    · exact iha hwf.1 h
+  | scope _ _ ih | rbind _ _ ih | block _ ih | scopeD _ _ _ ih | wrapEnd _ _ _ ih =>
     intro hwf h; exact ih hwf h
-  | skip | mid | wrapEnd | dtor | chanNewMid | dtorEnd => intro _ h; cases h
-  | _ => intro hwf _; exact hwf
+  | skip | mid | dtor | chanNewMid | dtorEnd => intro _ h; cases h
+  | _ => intro _ _; exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- What is in flight in a body related to its frame is what it has to be. -/
+theorem RelK.flight {P : Prog} {own : Var → Bool} {S R : List Var} {m : Mem} {st : D.JState}
+    {ownMap : Nat → List Nat} : ∀ {s : SK}, RelK P own S R s m st ownMap →
+    ∀ {C : Stmt → Stmt} {K : Stmt → Prop} {c : Stmt}, s.flight = some (C, K, c) → K c := by
+  intro s
+  induction s with
+  | seq _ _ ih _ | scope _ _ ih | scopeD _ _ _ ih | rbind _ _ ih | block _ ih =>
+    intro h C K c hf
+    simp only [SK.flight, Option.map_eq_some_iff] at hf
+    obtain ⟨⟨C0, K0, c0⟩, h1, h2⟩ := hf
+    cases h2
+    exact ih h h1
+  | wrapEnd _ rb _ ih =>
+    intro h C K c hf
+    cases rb <;>
+    · simp only [SK.flight, Option.map_eq_some_iff] at hf
+      obtain ⟨⟨C0, K0, c0⟩, h1, h2⟩ := hf
+      cases h2
+      exact ih h h1
+  | mid => intro h C K c hf; cases hf; exact h.2.2.2.2.2.2.1
+  | dtor => intro h C K c hf; cases hf; exact h.2.2.2.1
+  | dtorEnd x M c => intro _ C K c hf; cases hf; exact c.inCall
+  | chanNewMid => intro _ C K c hf; cases hf; exact ⟨_, _, _, rfl⟩
+  | _ => intro _ C K c hf; cases hf
 
 /-- Where a run stands, a way stops, with nothing run yet. -/
 theorem SK.stands_low {P : Prog} {own : Var → Bool} {rv : Var → Option Var} :
@@ -118,127 +179,19 @@ theorem SK.stands_low {P : Prog} {own : Var → Bool} {rv : Var → Option Var} 
   | rbind _ _ ih => intro h; exact .rbindS (ih h)
   | block _ ih => intro h; exact .blockS (ih h)
   | scopeD _ _ _ ih => intro h; exact .scopeDS (ih h)
-  | skip | mid | wrapEnd | dtor | chanNewMid | dtorEnd => intro h; cases h
+  | wrapEnd _ _ _ ih => intro h; exact .wrapEnd (ih h)
+  | skip | mid | dtor | chanNewMid | dtorEnd => intro h; cases h
   | _ => intro _; constructor
 
-/-! ## What is in flight is not the body's own code -/
+/-! ## In flight -/
 
-/-- **What is in flight names no slot of the body's**: a call's inside none but
-    the result's and those that hold a borrow, which an `inout` argument is
-    written back to; the destructors reaps put there none, in `chan_new`'s
-    making neither; a scope's end none but the slot it ends. -/
-def SK.Apart (S : List Var) (m : Mem) : SK → Prop
-  | .seq a _ => a.Apart S m
-  | .scope _ s | .scopeD _ _ s | .rbind _ s | .block s | .wrapEnd _ _ s => s.Apart S m
-  | .mid x _ _ _ c _ =>
-      InCall c ∧ ∀ y ∈ S, y ≠ x → y ∉ c.nmx ∨ BorSl (m.st y) ∧ y ∉ c.spine
-  | .dtor _ c _ => InCall c ∧ ∀ y ∈ S, y ∉ c.nmx
-  | .chanNewMid _ _ _ _ _ _ _ c _ => ∀ d ∈ c, ∀ y ∈ S, y ∉ d.nmx
-  | .dtorEnd x _ c => ∀ y ∈ S, y ≠ x → y ∉ c.stmt.nmx
-  | _ => True
-
-theorem RelK.apart {P : Prog} {own : Var → Bool} {S R : List Var} {m : Mem}
-    {st : D.JState} {ownMap : Nat → List Nat} :
-    ∀ {s : SK}, RelK P own S R s m st ownMap → s.Apart S m := by
-  intro s
-  induction s with
-  | seq _ _ ih _ => intro h; exact ih h
-  | scope _ _ ih | scopeD _ _ _ ih | rbind _ _ ih | block _ ih | wrapEnd _ _ _ ih =>
-    intro h; exact ih h
-  | mid x fn M w c k =>
-    intro h
-    exact ⟨h.2.2.2.2.2.2.1, fun y hy hyx =>
-      (h.2.2.2.1 y hy hyx).imp (fun h => h.2.1) (fun h => ⟨h.2.1, h.2.2.1⟩)⟩
-  | dtor M c k => intro h; exact ⟨h.2.2.2.1, fun y hy => (h.2.2.1 y hy).2.1⟩
-  | chanNewMid stg q k p x el M c b =>
-    intro h d hd y hy
-    simp only [RelK, SK.call?, SK.dt?, SK.cn?] at h
-    cases c with
-    | nil => cases hd
-    | cons d0 ds =>
-      obtain ⟨-, -, -, -, -, M0, -, h1⟩ := h
-      exact (h1 y hy).2.1 d hd
-  | dtorEnd x M c =>
-    intro h y hy hyx
-    simp only [RelK, SK.call?, SK.dt?, SK.cn?, SK.de?] at h
-    exact (h.2.2.1 y hy hyx).2.1
-  | _ => intro _; trivial
-
-/-- `y` is bound next: the statement about to run, inside the scopes the body
-    is in, is a `let` of `y`. -/
-inductive BindsNext (y : Var) : Stmt → Prop
-  | letv (r : Rhs) (b : Stmt) : BindsNext y (.letv y r b)
-  | letd (f : Nat) (r : Rhs) (b : Stmt) : BindsNext y (.letd y f r b)
-  | letcall (f : Nat) (args : List Var) (b : Stmt) : BindsNext y (.letcall y f args b)
-  | callc (c : Var) (j σ : Nat) (zs : List Var) (b : Stmt) : BindsNext y (.callc y c j σ zs b)
-  | seqL {a : Stmt} (b : Stmt) : BindsNext y a → BindsNext y (.seq a b)
-  | scope (x : Var) {a : Stmt} : BindsNext y a → BindsNext y (.scope x a)
-  | rbind (p : Var) {a : Stmt} : BindsNext y a → BindsNext y (.rbind p a)
-  | scopeD (x : Var) (f : Nat) {a : Stmt} : BindsNext y a → BindsNext y (.scopeD x f a)
-  | block {a : Stmt} : BindsNext y a → BindsNext y (.block a)
-
-theorem BindsNext.nmx {y : Var} {s : Stmt} (h : BindsNext y s) : y ∈ s.nmx := by
-  induction h <;> simp_all [Stmt.nmx]
-
-/-- **A state that binds a slot of the body's next is the body's own**: read as
-    any `SK` that what is in flight is apart from, it stands there, or makes a
-    channel. So the reading `s2` that `FnEmb.ok_reach` gives cannot take the
-    body's own allocation for a destructor's. (`y` is not bound yet, as a `let`
-    asks: it holds no slot, and none of the scopes the state is in is its.) -/
-theorem SK.Apart.stands {S : List Var} {m : Mem} {y : Var} (hy : y ∈ S) (hn : m.st y = none) :
-    ∀ {s : SK}, s.WF → s.Apart S m → y ∉ s.stmt.spine → BindsNext y s.stmt →
-      s.stands = true ∨ s.cn? ≠ none := by
-  intro s
-  induction s with
-  | seq a b iha ihb =>
-    intro hwf ha hsp hb
-    cases hb with
-    | seqL _ hb =>
-      rcases iha hwf.1 ha hsp hb with h | h
-      · refine .inl ?_
-        have : a.isSkip = false := by cases a <;> simp_all [SK.isSkip, SK.stands]
-        simp [SK.stands, this, h]
-      · exact .inr h
-  | scope x s ih =>
-    intro hwf ha hsp hb
-    cases hb with
-    | scope _ hb => exact ih hwf ha (fun h => hsp (List.mem_cons_of_mem _ h)) hb
-  | scopeD x f s ih =>
-    intro hwf ha hsp hb
-    cases hb with
-    | scopeD _ _ hb => exact ih hwf ha (fun h => hsp (List.mem_cons_of_mem _ h)) hb
-  | rbind x s ih =>
-    intro hwf ha hsp hb
-    cases hb with
-    | rbind _ hb => exact ih hwf ha (fun h => hsp (List.mem_cons_of_mem _ h)) hb
-  | block s ih =>
-    intro hwf ha hsp hb
-    cases hb with
-    | block hb => exact ih hwf ha hsp hb
-  | mid x fn M w c k =>
-    intro _ ha hsp hb
-    have hyx : y ≠ x := fun e => hsp (e ▸ List.mem_cons_self)
-    cases hb with
-    | scope _ hb =>
-      cases hb with
-      | seqL _ hb =>
-        cases w with
-        | none =>
-          rcases ha.2 y hy hyx with h | ⟨⟨v, h⟩, _⟩
-          · exact absurd hb.nmx h
-          · rw [hn] at h; cases h
-        | some w => cases hb
-  | wrapEnd => intro _ _ _ hb; cases hb
-  | dtor M c k =>
-    intro _ ha _ hb
-    cases hb with
-    | seqL _ hb => exact absurd hb.nmx (ha.2 y hy)
-  | dtorEnd x M c =>
-    intro _ ha hsp hb
-    exact absurd hb.nmx (ha y hy fun e => hsp (by subst e; cases c <;> exact List.mem_cons_self))
-  | chanNewMid => intro _ _ _ _; exact .inr (by simp [SK.cn?])
-  | skip => intro _ _ _ hb; cases hb
-  | _ => intro _ _ _ _; exact .inl rfl
+/-- **Something is in flight**: from `t`, the run came to a statement that
+    begins a call, a destructor or a channel's making (`Starts`), and every
+    step it took since is a step of what began (`Began`). It is still there, as
+    `c` with the code `C` around it, and it is a callee's frames, a
+    destructor's (`InCall`), or `chan_new`'s bindings (`K`). -/
+def InFlight (P : Prog) (m : Mem) (t : Stmt) (m' : Mem) (t' : Stmt) : Prop :=
+  ∃ C K c, Began P m t m' C K c ∧ K c ∧ t' = C c
 
 /-! ## Every state of a run -/
 
@@ -256,7 +209,7 @@ theorem stepsK_reach_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
       (∀ x ∈ s.ovars P, x ∈ S) →
       ∀ {st : D.JState} {ownMap : Nat → List Nat}, RelK P own S R s m st ownMap →
       RelChanHl hl s m → (∀ a ∈ hl, a ∈ S) →
-      Unwinds P S m t m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧
+      Unwinds P S m t m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧ Since P m s m' s2 ∧
         ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
           runJOps ops st = some st' ∧ RelK P own S R s2 m' st' ownMap' := by
   intro m m' t t' h
@@ -265,26 +218,27 @@ theorem stepsK_reach_hl {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var �
   | refl =>
     intro s hl hs hIs hwf _ _ st ownMap hr _ _
     cases hR
-    exact .inr ⟨s, hs, hIs, hwf, [], st, ownMap, fun _ _ h => h, rfl, hr⟩
+    exact .inr ⟨s, hs, hIs, hwf, .refl, [], st, ownMap, fun _ _ h => h, rfl, hr⟩
   | @step m1 m2 m3 t1 t2 t3 _ hst hset hrest ih =>
     intro s hl hs hIs hwf hcl hS st ownMap hr hch hhlS
     subst hs
     obtain ⟨hlt, hcd, ht, hck⟩ := hI _ _ hIs
     obtain ⟨hnv, hh⟩ := hstep _ _ _ _ hIs hst
     rcases stepK_low_hl hP hrv s hst hwf hcl hS hlt hcd ht hck hnv hh hr hch hhlS with
-      hd | ⟨s1, hl1, rfl, hwf1, hcl1, hS1, _, _, _, hhlS1, ops, st1, ow1, hlow, hrun, hr1, hch1⟩
+      hd | ⟨s1, hl1, rfl, hwf1, htk1, hcl1, hS1, _, _, _, hhlS1, ops, st1, ow1, hlow, hrun, hr1, hch1⟩
     · subst hR
       exact .inl ⟨_, _, _, _, .refl, hst, hd, (Go.of_settle hset).trans (.of_steps hrest)⟩
     rcases settleK_hl hP hrv I hI hstep hpres hset s1 hl1 rfl (hpres _ _ _ _ hIs hst) hwf1 hcl1 hS1
         (hr1.sweepD hh) hch1.sweepD hhlS1 with
-      hd | ⟨s2, hl2, rfl, hI2, hwf2, hcl2, hS2, hhlS2, ops2, st2, ow2, hlow2, hrun2, hr2, hch2⟩
+      hd | ⟨s2, hl2, rfl, hI2, hwf2, hsc2, hcl2, hS2, hhlS2, ops2, st2, ow2, hlow2, hrun2, hr2, hch2⟩
     · subst hR
       obtain ⟨m4, s4, m5, s5, h1, h2, h3, h4⟩ := hd
       exact .inl ⟨m4, s4, m5, s5, .step hst h1, h2, h3, h4.trans (.of_steps hrest)⟩
     rcases ih hR s2 hl2 rfl hI2 hwf2 hcl2 hS2 hr2 hch2 hhlS2 with
-      hd | ⟨s3, h3, hI3, hwf3, ops3, st3, ow3, hlow3, hrun3, hr3⟩
+      hd | ⟨s3, h3, hI3, hwf3, hsc3, ops3, st3, ow3, hlow3, hrun3, hr3⟩
     · exact .inl (hd.after (.step hst (.of_settle hset)))
-    refine .inr ⟨s3, h3, hI3, hwf3, ops ++ (ops2 ++ ops3), st3, ow3, fun o p2 h2 => ?_, ?_, hr3⟩
+    refine .inr ⟨s3, h3, hI3, hwf3, ((htk1.since hst).trans (.step hst .refl) hsc2).trans
+      (.step hst (.of_settle hset)) hsc3, ops ++ (ops2 ++ ops3), st3, ow3, fun o p2 h2 => ?_, ?_, hr3⟩
     · rw [List.append_assoc, List.append_assoc]
       exact hlow _ _ (hlow2 _ _ (hlow3 _ _ h2))
     · rw [runJOps_append, hrun]
@@ -303,7 +257,7 @@ theorem stepsK_reach {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → 
     {m m' : Mem} {t' : Stmt} {s : SK} (hrun : Steps P m s.stmt (.ok m' t')) (hIs : I m s)
     (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {st : D.JState} {ownMap : Nat → List Nat} (hr : RelK P own S R s m st ownMap) :
-    Unwinds P S m s.stmt m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧
+    Unwinds P S m s.stmt m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧ Since P m s m' s2 ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 → LowK P own rv s o (ops ++ p2)) ∧
         runJOps ops st = some st' ∧ RelK P own S R s2 m' st' ownMap' :=
   stepsK_reach_hl hP hrv I hI hstep hpres hrun s [] rfl hIs hwf hcl hS hr (RelChanHl.nil s m)
@@ -346,8 +300,8 @@ def Placed (J : Bool) (own : Var → Bool) (S R : List Var) (cfg : D.CFG) (φ : 
 
 /-- **Every state of a run, on the graph nurl-cert extracts, through its slot
     map** (`stepsK_lowered_at`, for a run that need not end): the state unwinds
-    a panic, or it is a body's, and where that body stands in front of a
-    statement the run is placed on the graph. -/
+    a panic, or something is in flight since a step of the run, or it ends a
+    scope, or it is placed on the graph. -/
 theorem stepsK_lowered_reach {P : Prog} (hP : ProgOK P) {S R : List Var} {own : Var → Bool}
     {rv : Var → Option Var} (hrv : ∀ x v, rv x = some v → v ∈ R) (I : Mem → SK → Prop)
     (hI : ∀ m s, I m s → (∀ y ∈ S, y < m.nv) ∧ MemCodes P m ∧ InvAt P m s.stmt ∧
@@ -363,14 +317,21 @@ theorem stepsK_lowered_reach {P : Prog} (hP : ProgOK P) {S R : List Var} {own : 
     {m m' : Mem} {t' : Stmt} (hrun : Steps P m s.stmt (.ok m' t'))
     (hIs : I m s) (hwf : s.WF) (hcl : s.Calls P S R own) (hS : ∀ x ∈ s.ovars P, x ∈ S)
     {a0 : D.JState} (hag : Ag J [] a0 st0)
-    {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap) :
-    Unwinds P S m s.stmt m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧ s2.Apart S m' ∧
-      (s2.stands = true → Placed J own S R cfg sm.φ m') := by
+    {ownMap : Nat → List Nat} (hr : RelK P own S R s m a0 ownMap) (hnf : s.noMid) :
+    Unwinds P S m s.stmt m' t' ∨ ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧
+      (InFlight P m s.stmt m' t' ∨ Ending t' ∨ Placed J own S R cfg sm.φ m') := by
   obtain ⟨b0, hb0⟩ := checkCFG_entry_ren sm.φ hchk
   rcases stepsK_reach hP hrv I hI hstep hpres hrun hIs hwf hcl hS hr with
-    hd | ⟨s2, h2, hI2, hwf2, ops, a', ow', hlow, hpa, hra⟩
+    hd | ⟨s2, h2, hI2, hwf2, hsc, ops, a', ow', hlow, hpa, hra⟩
   · exact .inl hd
-  refine .inr ⟨s2, h2, hI2, hwf2, hra.apart, fun hs => ?_⟩
+  have hcase : InFlight P m s.stmt m' t' ∨ Ending t' ∨ s2.stands = true := by
+    rcases SK.stands_or hwf2 with hs | hs | ⟨C, K, c, hs⟩
+    · exact .inr (.inr hs)
+    · exact .inr (.inl (h2 ▸ hs))
+    · rcases hsc _ _ _ hs with ⟨_, h0, -⟩ | h0
+      · rw [SK.flight_of_noMid hnf] at h0; cases h0
+      · exact .inl ⟨C, K, c, h0, hra.flight hs, h2 ▸ SK.flight_stmt hs⟩
+  refine .inr ⟨s2, h2, hI2, hwf2, hcase.imp id (Or.imp id fun hs => ?_)⟩
   have hl0 := hlow _ _ (SK.stands_low hs)
   rw [List.append_nil] at hl0
   obtain ⟨B, KB, q, hw, hsh⟩ := EmbE.sound_out hl0 he
@@ -381,7 +342,9 @@ theorem stepsK_lowered_reach {P : Prog} (hP : ProgOK P) {S R : List Var} {own : 
   have h1' : s1 = st0 := by rw [hst0] at h1; exact (Option.some.inj h1).symm
   rw [h1'] at hq
   have hrel : FrameRelR S R m' a' ow' ∧ JReg own S m' a' ∧ OwnAgree own S m' :=
-    (RelK.of_noMid (SK.stands_noMid hwf2 hs)).mp hra
+    by
+      obtain ⟨h1, h2, h3, h4⟩ := SK.stands_none hwf2 hs
+      simpa only [RelK, h1, h2, h3, h4] using hra
   obtain ⟨o, ho, ho'⟩ := D.PathPre_ren hpq
   refine ⟨o, b', a', ow', KB.1, ho, by rw [← ho']; exact hqb, (hsh _ _ _ _ hag ?_ hpa hq ?_).1,
     hrel.1, hrel.2.1, hrel.2.2, drain_of_rel hrel.1 hrel.2.1⟩
@@ -389,15 +352,21 @@ theorem stepsK_lowered_reach {P : Prog} (hP : ProgOK P) {S R : List Var} {own : 
   · exact (runJCPreF_append hF hst0).2
 
 /-- **A record, run to any point** (`FnEmb.Holds.sim`, for a run that need not
-    end): of every state a run of the function's body reaches, one that unwinds
-    a panic apart (`Unwinds`: the run passed the step the body was lost at),
-    either the caller's own code does not stand there (a call or a destructor
-    is in flight, whose code is not the body's, `SK.Apart`, or scopes end), or
-    there is a path of the
-    extracted graph from the entry to that point: its operations, read through
-    the map, run to a state with the live blocks, the borrowed ones and (under
-    `E.J`) the registrations of an ideal state that the store is related to,
-    and whose journal releases every live block once. -/
+    end): of every state a run of the function's body reaches, either
+
+    * the run unwinds a panic there (`Unwinds`: it passed the step the body was
+      lost at), or
+    * a call, a destructor or a channel's making is in flight, since a step of
+      this run (`InFlight`), or
+    * what runs next is the end of a scope (`Ending`), or
+    * there is a path of the extracted graph from the entry to that point: its
+      operations, read through the map, run to a state with the live blocks,
+      the borrowed ones and (under `E.J`) the registrations of an ideal state
+      that the store is related to, and whose journal releases every live
+      block once (`Placed`).
+
+    None of the first three is about how the state is read: they are told by
+    the run's own steps and the state's text. -/
 theorem FnEmb.Holds.sim_reach {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hH : E.Holds P cfgs maps ix fn) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
@@ -416,8 +385,9 @@ theorem FnEmb.Holds.sim_reach {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps
         (_hr : FrameRelR (s.ovars P) E.R m a0 ownMap ∧ JReg (ownOf E.own) (s.ovars P) m a0 ∧
           OwnAgree (ownOf E.own) (s.ovars P) m),
         Unwinds P (s.ovars P) m (E.run fn) m' t' ∨
-          ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧ s2.Apart (s.ovars P) m' ∧
-          (s2.stands = true → Placed E.J (ownOf E.own) (s.ovars P) E.R f.cfg sm.φ m') := by
+          ∃ s2 : SK, s2.stmt = t' ∧ I m' s2 ∧ s2.WF ∧
+            (InFlight P m (E.run fn) m' t' ∨ Ending t' ∨
+              Placed E.J (ownOf E.own) (s.ovars P) E.R f.cfg sm.φ m') := by
   obtain ⟨s, hs, hst, hmid, ⟨b, st0, hb, hpre, hst0, hoff⟩, he, hret, hend, hJ, hc, hrv, -⟩ :=
     hH
   obtain ⟨f, sm, hf, hsm, hcfg⟩ := embCfg_some hret.retAt.choose_spec
@@ -432,17 +402,16 @@ theorem FnEmb.Holds.sim_reach {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps
   intro hP I hI hstep hpres m m' t' hrun hIs a0 hag ownMap hr
   rw [← hst] at hrun ⊢
   exact stepsK_lowered_reach hP hrv I hI hstep hpres hfc hlw hpre hst0 hoff he hrun hIs
-    (SK.WF.of_noMid hmid) (SK.callsB_sound hc) (fun _ h => h) hag ((RelK.of_noMid hmid).mpr hr)
+    (SK.WF.of_noMid hmid) (SK.callsB_sound hc) (fun _ h => h) hag ((RelK.of_noMid hmid).mpr hr) hmid
 
 /-- **A certificate's record, run to any point, on a typed store**
     (`FnEmb.ok_run`, for a run that need not end). What a certificate decides
     of one function gives, for every state a run of its body reaches from a
-    store as `FnEmb.ok_run` asks: it unwinds a panic (`Unwinds`), or it is a
-    body's with A2's invariant (`RunInv`), what is in flight there is no code
-    of the body's own (`SK.Apart`), and where that body stands in front of a
-    statement of its own the run is placed on the extracted graph
-    (`Placed`). With `steps_panic` this speaks of a run that ends in a panic:
-    of each state on the way to it. -/
+    store as `FnEmb.ok_run` asks: it unwinds a panic (`Unwinds`), or it has
+    A2's invariant (`RunInv`) and something is in flight there since a step of
+    the run (`InFlight`), or a scope ends (`Ending`), or the run is placed on
+    the extracted graph (`Placed`). With `steps_panic` this speaks of a run
+    that ends in a panic: of each state on the way to it. -/
 theorem FnEmb.ok_reach {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
@@ -461,8 +430,9 @@ theorem FnEmb.ok_reach {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List
         (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as → (m.st y).isSome = true →
           ownOf E.own y = false),
         Unwinds P (s.ovars P) m (E.run fn) m' t' ∨
-          ∃ s2 : SK, s2.stmt = t' ∧ RunInv P (s.ovars P) m' s2 ∧ s2.WF ∧ s2.Apart (s.ovars P) m' ∧
-          (s2.stands = true → Placed E.J (ownOf E.own) (s.ovars P) E.R f.cfg sm.φ m') := by
+          ∃ s2 : SK, s2.stmt = t' ∧ RunInv P (s.ovars P) m' s2 ∧ s2.WF ∧
+            (InFlight P m (E.run fn) m' t' ∨ Ending t' ∨
+              Placed E.J (ownOf E.own) (s.ovars P) E.R f.cfg sm.φ m') := by
   have hH := FnEmb.ok_sound hok
   have hR := hH
   obtain ⟨s0, hs0, -, -, -, -, hret, -, -, -, -, hd, b0, as, hb0, hpre, hn, has, har, hJ, -⟩ :=
