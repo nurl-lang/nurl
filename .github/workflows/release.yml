@@ -293,6 +293,8 @@ jobs:
       # `GLIBC_2.34 not found`. Relink the shipped nurlc + nurlpkg with the
       # bundled zig against an old glibc floor (zig provides the versioned
       # stubs), so they run on old distros too. Brings the floor to ~2.14.
+      # The clang above makes the object zig links: the runtime inlined, and
+      # nurlc with a profile of itself (tools/profile-nurlc.sh).
       - name: Relink toolchain for old-glibc portability
         run: |
           case "${{ matrix.target }}" in
@@ -402,6 +404,7 @@ jobs:
             ./build.sh --no-tests
             ./tools/nurlpkg/build.sh
             ./tools/nurl-cert/build.sh
+            ./tools/profile-nurlc.sh --link
             NURL_HOME="$PWD/dist/nurl" ./tools/install-toolchain.sh
             # Smoke: the assembled toolchain must build + run a trivial program.
             printf '$ `stdlib/core/io.nu`\n@ main \xe2\x86\x92 i { ( nurl_print `ok\\n` ) ^ 0 }\n' > /tmp/s.nu
@@ -497,6 +500,13 @@ jobs:
           call tools\nurlfmt\build.bat || exit /b 1
           call tools\nurlpkg\build.bat || exit /b 1
           call tools\nurl-cert\build.bat || exit /b 1
+
+      # The nurlc that ships: its runtime inlined, linked with a profile of
+      # itself, and held to build.bat's fixed point (AGORA-1930). The Linux
+      # legs do the same in the relink below.
+      - name: Link nurlc with its profile
+        shell: pwsh
+        run: ./tools/profile-nurlc.ps1
 
       - name: Assemble relocatable prefix
         shell: cmd

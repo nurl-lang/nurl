@@ -447,6 +447,23 @@ cannot change the result, because the IR a stage emits does not depend on it
 and the fixed-point check compares that IR in every build. In a `--san`
 build stage 1 is the compiler that is kept, and it is linked `-O2`.
 
+### The compiler that is shipped
+
+A release links nurlc once more, from stage 2's IR:
+
+- its runtime is inlined into it, on every platform;
+- the link reads a profile of nurlc compiling `compiler/nurlc.nu` and an
+  example. `tools/profile-nurlc.sh` makes it, `tools/profile-nurlc.ps1` on
+  Windows;
+- the result must write stage 2's IR again, byte for byte, or there is no
+  release.
+
+On Linux it runs 27 % fewer instructions than one linked without either and
+takes 7 to 10 % less time, on Windows 6 to 9 % less time. It costs a release
+three links of the whole compiler. After a `./build.sh` of your own,
+`tools/profile-nurlc.sh --link` (`pwsh tools/profile-nurlc.ps1` after
+`build.bat`) does the same to `build/nurlc`.
+
 ## Continuous integration
 
 Every pull request and every merge-queue group runs

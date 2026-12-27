@@ -15,17 +15,21 @@
 #  build on the modern runner yet target an old floor — no old container,
 #  no old clang.
 #
-#  We deliberately DON'T use `-flto` here: monolithic/thin LTO of nurlc's
-#  large module fails on the arm64 release runner (silent exit after the
-#  frontend). Instead we recompile runtime.c from source with zig at the
-#  old target and link without LTO. To stay lean without LTO's dead-code
-#  elimination, nurlpkg's runtime is built with ONLY the zlib/zstd back-ends
+#  clang makes each program and its runtime one native object, the runtime
+#  inlined and everything but `main` internal, and zig only links that object
+#  to the old glibc. zig's own `-flto` of nurlc's large module fails on the
+#  arm64 release runner (silent exit after the frontend), and without LTO the
+#  shipped nurlc ran a quarter more instructions than it does now, with its
+#  profile (tools/profile-nurlc.sh, AGORA-1930). The runtime is compiled
+#  against zig's headers for the target, so it asks for no newer symbol.
+#  nurlpkg's runtime is built with ONLY the zlib/zstd back-ends
 #  it actually uses (not curl/openssl/sqlite/pq), and nurlc's with none —
 #  so each links against just what it needs. Floor lands ~glibc 2.25
 #  (getrandom), which still covers the Pi (2.31) and beyond.
 #
 #  Usage:  relink-toolchain-portable.sh <x86_64|aarch64> [glibc_version]
 #  Env:    NURL_BUNDLE_ZIG  dir containing the `zig` binary (default vendor/zig)
+#          CLANG            the clang that built build/*.ll's toolchain (default clang)
 # ============================================================
 set -euo pipefail
 
@@ -41,16 +45,50 @@ ZIG="${NURL_BUNDLE_ZIG:-$ROOT/vendor/zig}/zig"
 [[ -f "$ROOT/build/nurlpkg.ll" ]]     || { echo "ERROR: build/nurlpkg.ll missing — run ./tools/nurlpkg/build.sh first" >&2; exit 1; }
 [[ -f "$ROOT/stdlib/runtime.c" ]]     || { echo "ERROR: stdlib/runtime.c missing" >&2; exit 1; }
 
+CLANG="${CLANG:-clang}"
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# nurlc is libc-only: recompile runtime.c with no back-end defines, link
-# without LTO straight to the old floor.
-echo "Relinking nurlc → $TARGET"
-"$ZIG" cc -O2 -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlc.o"
-"$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
-    "$ROOT/build/nurlc_self2.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
-    -o "$ROOT/build/nurlc"
+# zig's libc headers for the target: what `zig cc` itself searches, but for its
+# clang's builtin headers, for which this clang has its own.
+INCLUDES=(-nostdinc -isystem "$("$CLANG" -print-resource-dir)/include")
+while IFS= read -r d; do
+    [[ -f "$d/stddef.h" && -f "$d/stdarg.h" ]] || INCLUDES+=(-isystem "$d")
+done < <("$ZIG" cc -target "$TARGET" -E -v -x c /dev/null -o /dev/null 2>&1 \
+    | sed -n '/^#include <...> search starts here/,/^End of search list/s/^ //p')
+(( ${#INCLUDES[@]} > 3 )) || { echo "ERROR: $ZIG cc names no libc headers for $TARGET" >&2; exit 1; }
+CC=("$CLANG" -O2 -flto=full -target "${ARCH}-linux-gnu")
+
+# runtime OUT.o [FLAG...]: the runtime as bitcode
+runtime() {
+    local out="$1"; shift
+    "${CC[@]}" "${INCLUDES[@]}" "-D__GLIBC_MINOR__=${GLIBC_VER#*.}" "$@" \
+        -c "$ROOT/stdlib/runtime.c" -o "$out"
+}
+# relink NAME PROGRAM.ll RUNTIME.o [FLAG or library...]: build/NAME. The link by
+# clang is for its LTO object; the program it writes is this machine's.
+relink() {
+    local name="$1" ir="$2" rt="$3"; shift 3
+    local libs=() flags=() a
+    for a in "$@"; do case "$a" in -*) flags+=("$a") ;; *) libs+=("$a") ;; esac; done
+    echo "Relinking $name → $TARGET"
+    "${CC[@]}" -fuse-ld=lld -Wno-override-module ${flags[@]+"${flags[@]}"} "$ir" "$rt" \
+        ${libs[@]+"${libs[@]}"} -lm -lpthread -ldl -Wl,--lto-obj-path="$TMP/$name.o" -o "$TMP/$name.here"
+    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed "$TMP/$name.o" \
+        ${libs[@]+"${libs[@]}"} -lm -lpthread -o "$TMP/$name"
+}
+install_built() { cp "$TMP/$1" "$ROOT/build/.$1.relinked" && mv -f "$ROOT/build/.$1.relinked" "$ROOT/build/$1"; }
+
+# nurlc is libc-only: no back-end defines. What it is shipped with is its own
+# profile, and it must compile its source to the IR it was linked from.
+runtime "$TMP/rt-nurlc.o"
+CLANG="$CLANG" "$ROOT/tools/profile-nurlc.sh" "$TMP/rt-nurlc.o"
+relink nurlc "$ROOT/build/nurlc_self2.ll" "$TMP/rt-nurlc.o" "-fprofile-use=$ROOT/build/nurlc.profdata"
+( cd "$ROOT" && NURL_STDLIB="$ROOT" "$TMP/nurlc" compiler/nurlc.nu ) > "$TMP/nurlc.ll"
+cmp "$TMP/nurlc.ll" "$ROOT/build/nurlc_self2.ll" \
+    || { echo "ERROR: the relinked nurlc does not write build/nurlc_self2.ll" >&2; exit 1; }
+install_built nurlc
 
 # nurlpkg uses zlib + zstd (gzip/zstd of package tarballs) and nothing else
 # native. Build its runtime with ONLY those back-ends so the link stays lean
@@ -59,10 +97,8 @@ echo "Relinking nurlc → $TARGET"
 # zstd.h, without overriding zig's own target libc headers. zlib + zstd are
 # linked statically (full path — zig doesn't search system lib dirs in target
 # mode); their symbols are ancient, so they don't raise the floor.
-echo "Relinking nurlpkg → $TARGET"
-"$ZIG" cc -O2 -target "$TARGET" -DNURL_HAVE_ZLIB -DNURL_HAVE_ZSTD \
-    -idirafter /usr/include -idirafter "/usr/include/$MULTIARCH" \
-    -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlpkg.o"
+runtime "$TMP/rt-nurlpkg.o" -DNURL_HAVE_ZLIB -DNURL_HAVE_ZSTD \
+    -idirafter /usr/include -idirafter "/usr/include/$MULTIARCH"
 # Search only directories that exist: on arm64 there is no /usr/lib64, and
 # `find` over a missing dir exits non-zero — which under `set -o pipefail`
 # + `set -e` would kill this script *silently* (the bug that made every
@@ -74,9 +110,8 @@ for n in libz.a libzstd.a; do
     p="$(find "${search_dirs[@]}" -name "$n" 2>/dev/null | head -1 || true)"
     [[ -n "$p" ]] && ZA+=("$p")
 done
-"$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
-    "$ROOT/build/nurlpkg.ll" "$TMP/rt-nurlpkg.o" -lm -lpthread "${ZA[@]}" \
-    -o "$ROOT/build/nurlpkg"
+relink nurlpkg "$ROOT/build/nurlpkg.ll" "$TMP/rt-nurlpkg.o" ${ZA[@]+"${ZA[@]}"}
+install_built nurlpkg
 
 # nurlfmt is libc-only like nurlc (a source formatter, no FFI back-ends).
 # Best-effort: build.sh builds it best-effort, so it may be absent — only
@@ -86,11 +121,8 @@ done
 # on the same old distros the relink exists to support.
 HAVE_NURLFMT=0
 if [[ -f "$ROOT/build/nurlfmt.ll" ]]; then
-    echo "Relinking nurlfmt → $TARGET"
-    "$ZIG" cc -O2 -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlfmt.o"
-    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
-        "$ROOT/build/nurlfmt.ll" "$TMP/rt-nurlfmt.o" -lm -lpthread \
-        -o "$ROOT/build/nurlfmt"
+    relink nurlfmt "$ROOT/build/nurlfmt.ll" "$TMP/rt-nurlc.o"
+    install_built nurlfmt
     HAVE_NURLFMT=1
 else
     echo "Note: build/nurlfmt.ll absent — not relinking nurlfmt."
@@ -101,10 +133,8 @@ fi
 # when its IR is there.
 HAVE_NURL_CERT=0
 if [[ -f "$ROOT/build/nurl-cert.ll" ]]; then
-    echo "Relinking nurl-cert → $TARGET"
-    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
-        "$ROOT/build/nurl-cert.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
-        -o "$ROOT/build/nurl-cert"
+    relink nurl-cert "$ROOT/build/nurl-cert.ll" "$TMP/rt-nurlc.o"
+    install_built nurl-cert
     HAVE_NURL_CERT=1
 else
     echo "Note: build/nurl-cert.ll absent — not relinking nurl-cert."

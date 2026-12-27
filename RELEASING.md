@@ -259,10 +259,14 @@ driver links the one that matches its compiler. Both ship in the archive.
 
 glibc is backward- but not forward-compatible, so a binary linked on the
 release runner's glibc does not start on an older distribution. The
-release relinks the shipped `nurlc` and `nurlpkg` with the bundled zig
-against a **glibc 2.28 floor** (`tools/relink-toolchain-portable.sh`,
-`zig cc -target <arch>-linux-gnu.2.28`); zig supplies the versioned glibc
-stubs. The relink fails if any code needs a newer symbol, so a relinked
+release relinks the shipped `nurlc`, `nurlpkg`, `nurlfmt` and `nurl-cert`
+with the bundled zig against a **glibc 2.28 floor**
+(`tools/relink-toolchain-portable.sh`, `zig cc -target
+<arch>-linux-gnu.2.28`); zig supplies the versioned glibc stubs. The object
+zig links is clang's: the program with its runtime inlined, and `nurlc` with
+a profile of itself (docs/BUILDING.md, "The compiler that is shipped"), as on
+Windows and FreeBSD. A change to one of these scripts is tried with a dry run
+of release.yml (`workflow_dispatch` without `publish`). The relink fails if any code needs a newer symbol, so a relinked
 binary runs on glibc 2.28 or later. Programs that the bundled zig builds
 target the machine's own glibc.
 
