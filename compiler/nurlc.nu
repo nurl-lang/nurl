@@ -133841,14 +133841,29 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             // CWD-relative check here meant a user building a compress.nu-importing
             // program outside the stdlib tree got a bogus "no build-time sentinel" error.
             ? == ( nurl_file_exists ( __norm_import_path sentinel ) ) 1 {} {
-                : s msg ( nurl_str_cat4
-                `FFI library '` lib `' is required but no build-time sentinel '`
-                ( nurl_str_cat sentinel `' found - install lib` ) )
-                : s msg2 ( nurl_str_cat3 msg norm `-dev (or equivalent) and run build.sh again` )
-                ( die lex msg2 )
+                ( die lex ( nurl_str_cat ( nurl_str_cat4
+                `FFI library '` lib `' is required but no build-time sentinel '` sentinel )
+                ( nurl_str_cat `' found. ` ( __no_lib_help norm ) ) ) )
             }
         }
     } {}
+}
+
+// What to do about a library the toolchain has no `stdlib/runtime.<lib>` for:
+// install it, where the build looks for one of that name (build.sh), or link the
+// functions as those of any other object. A Windows build has every library it
+// can have, so there is nothing to install there.
+@ __no_lib_help s lib → s {
+    : s pkg ? ( seq lib `sqlite3` ) `libsqlite3-dev` ? ( seq lib `X11` ) `libx11-dev` ? ( seq lib `opus` ) `libopus-dev` ? ( seq lib `asound` ) `libasound2-dev` ``
+    : b win ( seq ( getenv `OS` ) `Windows_NT` )
+    ? & ! win != 0 ( nurl_str_len pkg ) {
+        ^ ( nurl_str_cat3 `Install its development files (` pkg `, or your system's package of it) and run build.sh again` )
+    } {}
+    ? & win | | ( seq lib `X11` ) ( seq lib `opus` ) ( seq lib `asound` ) {
+        ^ ( nurl_str_cat3 `A NURL toolchain on Windows has no '` lib `': build this program on Linux, or leave out the module that declares it` )
+    } {}
+    ^ ( nurl_str_cat `The toolchain knows no library of this name. For C functions of your own write '& `
+    ( nurl_str_cat ( __diag_lit `c` ) ` @ name …' and give the build their object or library file in NURL_EXTRA_OBJS (docs/BUILDING.md)` ) )
 }
 
 // A NURL `@ f` sharing a name with an FFI symbol DEFINES that symbol for

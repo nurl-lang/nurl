@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_ffi_unknown_library.nu:7:3: error: FFI library 'mine' is required but no build-time sentinel 'stdlib/runtime.mine' found. The toolchain knows no library of this name. For C functions of your own write '& `c` @ name …' and give the build their object or library file in NURL_EXTRA_OBJS (docs/BUILDING.md)
+& `mine` @ add2 i a → i
+  ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
