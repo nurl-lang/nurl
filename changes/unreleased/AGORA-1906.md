@@ -41,3 +41,13 @@
 - **`^ ?? q { T a → a F → ( mk ) }` of an option that borrows a parameter on
   some runs released the caller's value.** The result answers per call now
   (AGORA-1845).
+- **`( eat a ( string_len a ) )` answered a wrong number**, `a` an `inout`
+  parameter: its place was emptied as soon as the first argument was read, and
+  the argument after it read an empty value. So did a field, `( eat . w x
+  ( string_len . w x ) )`, a join and a block. Every argument is evaluated
+  before the call takes any of them, as with a local binding (AGORA-1917).
+- **A second name of an `inout` parameter given to a `sink`, `: String z a
+  ( eat z )  = a ( text )`, released the value twice**, and with a `: ~` name
+  leaked it. The caller's place is emptied, as where `a` itself is given: the
+  caller may go on using its binding, which the call was said to take over
+  (AGORA-1868).

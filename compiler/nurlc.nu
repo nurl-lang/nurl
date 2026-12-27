@@ -5120,10 +5120,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // __is_ownflag answers without building a key (AGORA-1234).
 : ~ i g_ownflag_n 0
 : ~ i g_nc_who_at 0  // the g_lc_seq of the mem_lent_cond that noted `__nc_who__` (__nc_who)
-: ~ s g_ie_late ``  // what empties an `inout` place the argument just read hands over (AGORA-1525)
+: ~ i g_zq 0  // the call whose argument is being handed over: what empties a place waits for it (__zero_when_called)
 : ~ i g_share_gen 0  // questions __holds_share and __enum_share asked: `shareq##<enum>` holds the last that met it
 : ~ i g_lend_arm 0  // 1 while what an arm of a join names is handed over (__join_sel_goes): lent back in part, __rec_lent_back
-: ~ i g_dlz_seq 0  // calls whose put-off reads empty their place after them: `dlz##<n><mark>` holds what does
+: ~ i g_zq_seq 0  // calls so far; `zq##<n>` in g_impl_name_syms holds what waits for the n-th
 : ~ i g_lc_byflag 0  // the last mem_lent_cond answered by the binding's own drop flag (__lent_by_flag)
 : ~ i g_mlent_n 0  // `=` marks __mlent_note recorded in the function compiled now (mlent##<f>); 0: none, and __mlent_of builds no key
 : ~ i g_plp_n 0  // bindings __call_lends_params_only marked `__plp` in this module; 0: __plp_of looks nothing up
@@ -25407,7 +25407,7 @@ unsafe @ eng_byte s w i k → i {
             // the caller is emptied there, __ioplace_note, as where its own name is
             // handed on. The caller's binding is given a value, and stays its.)
             ? && != path 0 ( fv_byref vid ) { = g_s_consumes ( sq_add g_s_consumes ( fv_pidx vid ) ) } {
-                ? && == path 0 ( __eng_inout_name_empties vid ) { ( st_gone_add st ( pl_make vid 0 ) ) } { ( __eng_param_given st vid ) }
+                ? && == path 0 ( __eng_inout_empties vid ) { ( st_gone_add st ( pl_make vid 0 ) ) } { ( __eng_param_given st vid ) }
             }
         } {}
         = g_eff_keep keep
@@ -55502,8 +55502,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     : ~ s __dl_wraps ``
     // (…and what empties the place of an `inout` parameter once its load has
     // run: this argument's, and `marker|instruction` a line.)
-    : ~ i __ie_on 0
-    : ~ i __dl_zk 0
+    = g_zq_seq + g_zq_seq 1
+    : i __zq_at g_zq_seq
     : ~ i first 1
     : ~ s first_arg_type ``
     : ~ s string_transfers ``
@@ -55951,7 +55951,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         : s arg_ix ( nurl_str_int arg_idx )
         = __dl_regok F
         = __dl_reg0 -1
-        = __ie_on 0
+        = g_zq 0
         // (A bare name handed to a call that keeps, shares and lends nothing
         // of an Rc handle leaves a fresh one private: __rcfresh_use.)
         ? != 0 g_rcfresh_on {
@@ -56419,6 +56419,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? | | == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST == bck_arg_tt TT_LBRACE { = g_join_rdepth -3 } {}
             = av ( gen_operand lex syms cg )
             = g_join_rdepth -1
+            // (What it hands over is emptied after the arguments behind it.)
+            = g_zq __zq_at
             // (A block that ended in a literal is that literal from here on.)
             ? g_ab_lit { = bck_arg_tt TT_AT } {}
             = g_ab_at __ab_at0
@@ -57965,11 +57967,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     = __ie_c ( nurl_cg_reg cg )
                     ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) __ie_c )
                 } {}
-                : s __ie_z ( nurl_str_cat ( nurl_str_cat4 `  call void @__nurl_zero_if.` ( __zero_if_request __atl0 ) `(i1 ` __ie_c ) ( nurl_str_cat3 `, ptr ` __ie_p `)` ) )
-                // (Read when the call runs, AGORA-1290: emptied after that
-                // read, not here, or the callee got the empty value and the
-                // caller's was released by no one - AGORA-1525.)
-                ? __dl_regok { = __ie_on 1 = g_ie_late __ie_z } { ( nurl_print __ie_z ) ( nurl_print `\n` ) }
+                : s __ie_z ( __zero_if_call ( __zero_if_request __atl0 ) __ie_c __ie_p )
+                // (Read when the call runs, AGORA-1290, by it or by an argument
+                // behind it: emptied after those reads, not here, or the callee
+                // got the empty value - AGORA-1525.)
+                ( __zero_when_called __ie_z )
                 // (…which gives the caller's binding a new value, the empty one:
                 // a replace of the parameter, so what the caller lent out of
                 // it ends at the call — agora #776. Where the callee takes it:
@@ -57995,6 +57997,18 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             `' cannot be copied: the next call would hand over what this one released. Give the callee a value the body makes, take the value as a parameter of the closure, or hand it over outside the closure.` ) ) }
         {}
         : ~ s arg_slend ? & & & & summary_callee ! __crcp ( is_ident_tok bck_arg_tt ) ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) ( __sink_lend_cond syms cg bck_arg_val arg_lent ) ``
+        // (…and what is a share of a value, an Rc, lent out of a caller's place by a
+        // second name of it: its copy is one more share. __io_second)
+        : b io2 && && ( is_ident_tok bck_arg_tt ) != 0 ( nurl_str_len g_fn_ioh_names ) && | summary_callee ( str_has_index callee_sink arg_idx ) ( __io_second syms bck_arg_val at )
+        : ~ s io2_lent ``
+        // (Where it owns what it holds, no place of the caller's has it. Asked before
+        // the hand-over below clears its flag.)
+        : s io2_free ? io2 ( __not_i1 cg ( __lent_owns syms cg ( mem_udrop_ptr_of syms bck_arg_val ) ) ) ``
+        : s io2_av ( nurl_str_cat av `` )
+        ? && io2 ( __may_hold_share at syms ) {
+            = io2_lent ( __and_i1 cg ( __io_second_same syms cg av at ) io2_free )
+            ? ( str_has_index callee_sink arg_idx ) { = arg_slend ? == 0 ( nurl_str_len arg_slend ) ( nurl_str_cat io2_lent `` ) ? ( seq arg_slend `1` ) arg_slend ( __or_i1 cg arg_slend io2_lent ) } {}
+        } {}
         = g_jsel_unless ? ? == 0 g_jsel_any F ( __copied_where_unowned syms bck_arg_tt bck_arg_val ) ( nurl_str_cat arg_slend `` ) ``
         ? & ( is_ident_tok bck_arg_tt ) ! __crcp { ( mem_arg_consumption syms cg call_name fname arg_idx bck_arg_tt bck_arg_val at callee_sink summary_callee T ) } {}
         = g_jsel_unless ``
@@ -58087,8 +58101,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         = fa_z ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print fa_z ) ( nurl_print ` = and i1 ` ) ( nurl_print fa_c ) ( nurl_print `, ` ) ( nurl_print fa_n ) ( nurl_print `\n` )
                     } {}
-                    ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print ( __zero_if_request __atl0 ) )
-                    ( nurl_print `(i1 ` ) ( nurl_print fa_z ) ( nurl_print `, ptr ` ) ( nurl_print fa_p ) ( nurl_print `)\n` )
+                    ( __zero_when_called ( __zero_if_call ( __zero_if_request __atl0 ) fa_z fa_p ) )
                 } {} }
         } {}
         // A FIELD of a foreach element handed to a parameter that takes it
@@ -58149,8 +58162,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         = zf ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print zf ) ( nurl_print ` = and i1 ` ) ( nurl_print zc ) ( nurl_print `, ` ) ( nurl_print zn ) ( nurl_print `\n` )
                     } {}
-                    ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print ( __zero_if_request fl ) )
-                    ( nurl_print `(i1 ` ) ( nurl_print zf ) ( nurl_print `, ptr ` ) ( nurl_print es ) ( nurl_print `)\n` )
+                    ( __zero_when_called ( __zero_if_call ( __zero_if_request fl ) zf es ) )
                 } {} }
         } {}
         // …and one that is no handle — a struct with a `% Drop` of its own:
@@ -58338,8 +58350,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         : s ea_fp ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print ea_fp ) ( nurl_print ` = getelementptr ` ) ( nurl_print fr_sty )
                         ( nurl_print `, ptr ` ) ( nurl_print ( nurl_sym_get2 syms fr_ptr `__eaddr` ) ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path fr_idx ) ) ( nurl_print `\n` )
-                        ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print ( __zero_if_request ( nurl_llty fr_fty ) ) )
-                        ( nurl_print `(i1 ` ) ( nurl_print ? ( seq zc `1` ) `true` zc ) ( nurl_print `, ptr ` ) ( nurl_print ea_fp ) ( nurl_print `)\n` )
+                        ( __zero_when_called ( __zero_if_call ( __zero_if_request ( nurl_llty fr_fty ) ) ? ( seq zc `1` ) `true` zc ea_fp ) )
                     } {}
                     // Through a cursor (a payload of an option binding, `# T t`
                     // of one): the struct takes over its owner's value, since
@@ -58507,8 +58518,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         ( nurl_print `  ` ) ( nurl_print __jz_l ) ( nurl_print ` = xor i1 ` ) ( nurl_print arg_join_own ) ( nurl_print `, 1\n` )
                         = __jz_c ( __and_i1 cg __jz_c __jz_l )
                     } {}
-                    ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print ( __zero_if_request __atl0 ) )
-                    ( nurl_print `(i1 ` ) ( nurl_print __jz_c ) ( nurl_print `, ptr ` ) ( nurl_print __jz_p ) ( nurl_print `)\n` )
+                    ( __zero_when_called ( __zero_if_call ( __zero_if_request __atl0 ) __jz_c __jz_p ) )
                     ? ( str_has_index callee_sink arg_idx ) { ( __replaces_note syms arg_join_ioh `` ) ( __empties_note syms arg_join_ioh ) } { ( __repl_s_edge syms arg_join_ioh call_name arg_idx ) }
                 } {}
             } {}
@@ -58611,6 +58621,24 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ~ != 0 ( nurl_str_len ws ) {
                 : s w ( str_first_word ws ) = ws ( str_skip_word ws )
                 ? ( __inout_handle_param syms w ) { ? snk { ( __replaces_note syms w `` ) ( __empties_note syms w ) } { ( __repl_s_edge syms w call_name arg_idx ) } } {}
+            }
+        } {}
+        // (…or by a second name of its value, of a type with a copy, `: String z a
+        // ( eat z )`: emptied where the place holds what goes. Not where a copy
+        // does, nor to a callee that keeps it, which is given one below. __io_second)
+        ? && io2 ! ( __lent_by_bit syms ( mem_udrop_ptr_of syms bck_arg_val ) ) {
+            : b snk ( str_has_index callee_sink arg_idx )
+            : ~ s c io2_free
+            ? ! snk {
+                : s g ( nurl_cg_reg cg )
+                ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) g )
+                : s k ( nurl_cg_reg cg )
+                ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_store.` ( nurl_str_int ( store_flag call_name fname arg_idx ) ) ) k )
+                = c ( __and_i1 cg c ( __and_i1 cg g ( __not_i1 cg k ) ) )
+            } {}
+            ? == 0 ( nurl_str_len io2_lent ) { ( __io_second_goes syms cg av at c ) } {
+                // (…copied already where it was lent, for another reason.)
+                ? && ! snk ( seq av io2_av ) { = av ( mem_emit_cloneif cg at av ( __and_i1 cg c io2_lent ) ) } {}
             }
         } {}
         // A borrowed String / Vec handed to a parameter its callee keeps
@@ -59374,12 +59402,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             : s __dl_avcopy ( nurl_str_cat av `` )
             = __dl_fire ( seq __dl_avcopy __dl_exp )
         } {}
-        ? != 0 __ie_on {
-            ? __dl_fire {
-                ? == 0 __dl_zk { = g_dlz_seq + g_dlz_seq 1 = __dl_zk g_dlz_seq } {}
-                ( nurl_sym_def syms ( nurl_str_cat4 `dlz##` ( nurl_str_int __dl_zk ) `%rDEFER##` ( nurl_str_cat arg_ix `##` ) ) g_ie_late )
-            } { ( nurl_print g_ie_late ) ( nurl_print `\n` ) }
-        } {}
         : ~ s __dl_val ? __dl_fire ( nurl_str_cat3 `%rDEFER##` arg_ix `##` ) av
         ? != first 0
         { = argstr ( nurl_str_cat3 __atl1 ` ` __dl_val )
@@ -59417,6 +59439,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         } {}
         = arg_idx + arg_idx 1
     }
+    = g_zq 0
     = g_pk_last __pk_acc
     // (The call takes them, or drops them after it.)
     = g_hand_n __hand0
@@ -59559,10 +59582,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_print ` = load ` ) ( nurl_print __dl_fty )
             ( nurl_print `, ` ) ( nurl_print __dl_fty )
             ( nurl_print `* ` ) ( nurl_print __dl_fptr ) ( nurl_print `\n` )
-            ? != 0 __dl_zk {
-                : s __dl_z ( nurl_sym_get syms ( nurl_str_cat3 `dlz##` ( nurl_str_int __dl_zk ) __dl_fmark ) )
-                ? != 0 ( nurl_str_len __dl_z ) { ( nurl_print __dl_z ) ( nurl_print `\n` ) } {}
-            } {}
             // A wrap the transform deferred (AGORA-1290): print it on the
             // fresh load and substitute the wrap's own register, so the call
             // reads the place when it runs and the callee-keeps copy is made
@@ -59593,6 +59612,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             } {}
         }
     } {}
+    ( __zero_now __zq_at )
     // Unknown callee: nothing registered a return type for this name —
     // not an @-fn seen by scan_fn_sigs (this file or any '$'-import
     // processed so far), not an FFI extern, not a runtime builtin from
@@ -70197,6 +70217,66 @@ unsafe @ mem_path_to_indices s path → s {
     ^ && != 0 ( nurl_str_len up ) != 0 ( nurl_str_len ( __ioplace_of syms up ) )
 }
 
+// Can the binding `name`, of type `ty`, which has a copy, be a second name of the value
+// of an `inout` parameter that has a place to empty? Told by the type alone, since the
+// name may have come by it in a block or an arm: which one it is, a run tells by the
+// value's own identity (__io_second_goes).
+@ __io_second i syms s name s ty → b {
+    ? || ( str_contains_word g_fn_ioh_names name ) ! ( __clone_supported ty syms ) { ^ F } {}
+    : ~ s rest g_fn_ioh_names
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( __io_place_ty syms w ty ) { ^ T } {}
+    }
+    ^ F
+}
+
+// Is `w` such a parameter of type `ty`?
+@ __io_place_ty i syms s w s ty → b {
+    ? ! ( __inout_handle_param syms w ) { ^ F } {}
+    : s t ( nurl_sym_get syms w )
+    : i n ( nurl_str_len t )
+    ^ || ( seq t ty ) && && > n 1 == ( nurl_str_get t - n 1 ) 42 ( seq ( nurl_str_slice t 0 - n 1 ) ty )
+}
+
+// `v`, of type `ty`, goes to a `sink` where `cond` holds: each place of the caller's
+// that holds that value still is emptied, as where the parameter goes by its own name.
+// Left as it was, the function that gave the parameter another value released the one
+// that had gone.
+@ __io_second_goes i syms i cg s v s ty s cond → v {
+    : s vk ( mem_ud_ident_key cg ty v )
+    : ~ s rest g_fn_ioh_names
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( __io_place_ty syms w ty ) {
+            : s pp ( nurl_sym_get2 syms w `__ptr` )
+            : s same ( __io_place_has cg pp vk ty )
+            ( __zero_when_called ( __zero_if_call ( __zero_if_request ( nurl_llty ty ) ) ? ( seq cond `true` ) same ( __and_i1 cg same cond ) pp ) )
+        } {}
+    }
+}
+
+// …does one hold it (an i1)?
+@ __io_second_same i syms i cg s v s ty → s {
+    : s vk ( mem_ud_ident_key cg ty v )
+    : ~ s any ( nurl_str_cat `false` `` )
+    : ~ s rest g_fn_ioh_names
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( __io_place_ty syms w ty ) { = any ( __or_i1 cg any ( __io_place_has cg ( nurl_sym_get2 syms w `__ptr` ) vk ty ) ) } {}
+    }
+    ^ any
+}
+
+@ __io_place_has i cg s pp s vk s ty → s {
+    : s sv ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print `, ptr ` ) ( nurl_print pp ) ( nurl_print `\n` )
+    : s sk ( mem_ud_ident_key cg ty sv )
+    : s same ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print same ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print sk ) ( nurl_print `, ` ) ( nurl_print vk ) ( nurl_print `\n` )
+    ^ same
+}
+
 // The first of the caller's places the cursor `ptr` borrows from, `` for none.
 @ __ioplace_of i syms s ptr → s {
     : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
@@ -70279,7 +70359,7 @@ unsafe @ mem_path_to_indices s path → s {
     ? == 0 ( nurl_str_len z ) { ^ F } {}
     ? && ! g_ret_places != 0 ( nurl_str_len cond ) {
         ? != 0 ( nurl_sym_len2 syms ptr `__ioslot` ) { ( __zero_place cg z cond ( __load_of cg `ptr` ptr ) ) } {
-            ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print z ) ( nurl_print `(i1 ` ) ( nurl_print cond ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `)\n` )
+            ( __zero_when_called ( __zero_if_call z cond ptr ) )
         }
     } {}
     ^ T
@@ -70290,7 +70370,7 @@ unsafe @ mem_path_to_indices s path → s {
     : s nn ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print nn ) ( nurl_print ` = icmp ne ptr ` ) ( nurl_print p ) ( nurl_print `, null\n` )
     : s c ( __and_i1 cg cond nn )
-    ( nurl_print `  call void @__nurl_zero_if.` ) ( nurl_print z ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print p ) ( nurl_print `)\n` )
+    ( __zero_when_called ( __zero_if_call z c p ) )
 }
 
 // `inout` parameters of this module that a drop flag tells of (`__iogate`).
@@ -142465,9 +142545,15 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 @ mem_zero_field i cg s ptr s sty s idx s fty s cond → v {
     : s g ( nurl_cg_reg cg )
+    : s fl ( nurl_llty fty )
+    // (An argument's, given to the call: a field too is read before it goes.)
+    ? != g_zq 0 {
+        ( __zero_when_called ( nurl_str_cat3 ( nurl_str_cat4 `  ` g ` = getelementptr ` sty ) ( nurl_str_cat4 `, ` sty `* ` ptr ) ( nurl_str_cat `, i32 0` ( __ff_gep_path idx ) ) ) )
+        ( __zero_when_called ( __zero_if_call ( __zero_if_request fl ) ? ( seq cond `1` ) `true` cond g ) )
+        ^ v
+    } {}
     ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ` )
     ( nurl_print sty ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
-    : s fl ( nurl_llty fty )
     ? ( seq cond `1` ) {
         ( nurl_print `  store ` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print ( __empty_const fl ) ) ( nurl_print `, ` ) ( nurl_print fl ) ( nurl_print `* ` ) ( nurl_print g ) ( nurl_print `\n` )
         ^ v
@@ -142606,6 +142692,29 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 // `__nurl_zero_if.<n>(i1 c, ptr p)` empties the `fl` at `p` (__empty_const)
 // when `c` holds — one helper per field type, emitted at module end.
+@ __zero_if_call s id s cond s p → s {
+    ^ ( nurl_str_cat ( nurl_str_cat4 `  call void @__nurl_zero_if.` id `(i1 ` cond ) ( nurl_str_cat3 `, ptr ` p `)` ) )
+}
+
+// `text`, which empties the place an argument leaves, is printed after the call's
+// other arguments are evaluated, `( eat a ( string_len a ) )`: a place is read
+// before the call takes its value, whichever argument reads it. Printed at once, the
+// second argument read an empty value. (Outside a call's argument: now.)
+@ __zero_when_called s text → v {
+    ? == g_zq 0 { ( nurl_print text ) ( nurl_print `\n` ) ^ v } {}
+    : s key ( nurl_str_cat `zq##` ( nurl_str_int g_zq ) )
+    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat3 ( nurl_sym_get g_impl_name_syms key ) text `\n` ) )
+}
+
+// …the arguments of the `n`-th call are: it runs next.
+@ __zero_now i n → v {
+    : s key ( nurl_str_cat `zq##` ( nurl_str_int n ) )
+    : s all ( nurl_sym_get g_impl_name_syms key )
+    ? == 0 ( nurl_str_len all ) { ^ v } {}
+    ( nurl_print all )
+    ( nurl_sym_def g_impl_name_syms key `` )
+}
+
 @ __zero_if_request s fl → s {
     : s key ( nurl_str_cat `zeroif##` fl )
     : s known ( nurl_sym_get g_impl_name_syms key )
