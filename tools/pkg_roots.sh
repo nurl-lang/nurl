@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # pkg_roots.sh: a root of its own for every package of the tree. Sourced, from the
 # checkout's root, by packages/nurl-cert/tests/coverage.sh and tools/ncore/tv_tree.sh.
-#   pkg_roots DIR      makes DIR/roots/<package directory> and DIR/deps
+#   pkg_roots DIR      makes DIR/roots/<package directory> and DIR/deps; fails
+#                      where a directory, a link or a copy could not be made
 #
 # A package imports its dependencies as `deps/<name>/…`, which nurlc looks
 # up in the working directory: each package is certified from a root of its
@@ -20,12 +21,13 @@ link_dir() {
 pkg_roots() {
     local OUT="$1" ROOT="$PWD"
     local d="$OUT/deps" pd name f n
-    mkdir -p "$d" "$OUT/roots"
+    mkdir -p "$d" "$OUT/roots" || return 1
     for pd in packages/*/; do
         pd="${pd%/}"; pd="${pd#packages/}"
         [ -f "packages/$pd/nurl.toml" ] || continue
         name="$(sed -n 's/^name[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "packages/$pd/nurl.toml" | head -1)"
-        [ -n "$name" ] && [ ! -e "$d/$name" ] && link_dir "$d/$name" "$ROOT/packages/$pd"
+        [ -n "$name" ] && [ ! -e "$d/$name" ] || continue
+        link_dir "$d/$name" "$ROOT/packages/$pd" || return 1
     done
     # (a root holds what the package holds, its nurl.toml among them, which
     # `( pkg_version )` reads; directories linked, files copied, and its
@@ -33,13 +35,13 @@ pkg_roots() {
     local e b
     for f in packages/*/src/main.nu; do
         n="$(basename "$(dirname "$(dirname "$f")")")"
-        mkdir -p "$OUT/roots/$n"
+        mkdir -p "$OUT/roots/$n" || return 1
         for e in "$ROOT/packages/$n"/*; do
             b="$(basename "$e")"
             [ "$b" = deps ] && continue
             [ -e "$OUT/roots/$n/$b" ] && continue
-            if [ -d "$e" ]; then link_dir "$OUT/roots/$n/$b" "$e"; else cp "$e" "$OUT/roots/$n/$b"; fi
+            if [ -d "$e" ]; then link_dir "$OUT/roots/$n/$b" "$e"; else cp "$e" "$OUT/roots/$n/$b"; fi || return 1
         done
-        [ -e "$OUT/roots/$n/deps" ] || link_dir "$OUT/roots/$n/deps" "$d"
+        [ -e "$OUT/roots/$n/deps" ] || link_dir "$OUT/roots/$n/deps" "$d" || return 1
     done
 }

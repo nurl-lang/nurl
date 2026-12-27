@@ -95,7 +95,7 @@ table="$OUT/table.md"
 for c in "${corpora[@]}"; do
     mkdir -p "$OUT/$c"
     roots=""
-    [ "$c" = packages ] && { pkg_roots "$OUT"; roots="$OUT/roots"; }
+    [ "$c" = packages ] && { pkg_roots "$OUT" || { echo "coverage: the packages' roots could not be made"; exit 1; }; roots="$OUT/roots"; }
     # (the net_* tests take up to 9.8 GB each, and sort side by side)
     gb=3; [ "$c" = tests ] && gb=10
     # (xargs appends `<name> <source>` as $6 and $7: names of the checkout's

@@ -19,8 +19,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
 . "$ROOT/tools/pkg_roots.sh"
 export ROOT TMP
 one() {
-  answer "$1"
-  echo "asked $1"
+  answer "$1" && echo "asked $1"
 }
 answer() (
   src="$1"
@@ -37,7 +36,7 @@ answer() (
   esac
 )
 export -f one answer
-pkg_roots "$TMP"
+pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }
 if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
 xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
 # (one whose worker did not come to its end)
