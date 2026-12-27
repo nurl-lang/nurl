@@ -306,17 +306,72 @@ class LoanTable(dict):
         dict.__setitem__(self, k, v)
 
 
+def ph_in_place(l):
+    """The placeholder of what a parameter came with: the value holds those
+    views where the parameter does - it is the parameter's value, or a copy
+    of it."""
+    return (isinstance(l, tuple) and len(l) == 3 and l[2] == "held" and isinstance(l[1], tuple)
+            and l[1][0] < 0 and l[1][1] == ())
+
+
+# The loans of the function being walked (FnCheck.check).
+LOANS = [None]
+
+
+def ph_moved(l, path=()):
+    """A value that is not the parameter's, or a copy of it, and holds some of
+    what its placeholder `l` stands for, holds another: what was read at
+    `path` of the parameter's value holds some of what that part of it did,
+    and a value put together, stored, or handed back by a call (path ()) some
+    of all, `*`.  `l` itself if it is no placeholder.  (nurlc's ph_moved)"""
+    if not ph_in_place(l):
+        return l
+    m = (l[0], (l[1][0], tuple(path[:PATH_MAX]) or ("*",)), l[2])
+    if m not in LOANS[0]:
+        LOANS[0][m] = (m[1], "held")
+    return m
+
+
+# …moved by a closure the function was handed: its callers know what that does
+# (`cloargs`), and no store of the summary says it again.
+BY_CLO = ("*", "*")
+
+
+def held_mixed(held, by=()):
+    """What a value holds, once its parts were moved about in it: any of it
+    anywhere.  (nurlc's held_mixed)"""
+    return frozenset(((), ph_moved(l, by)) for _, l in held
+                     if l not in PSELF and not (isinstance(l, tuple) and len(l) == 2 and l[0] == "clo"))
+
+
+def held_stored(held, path, j, k, at):
+    """What an argument that holds `held` holds at `path`, for `at`, the place
+    in parameter `j` that the callee left holding it, out of its parameter
+    `k`: a part said to hold what it held itself had its own parts moved
+    about.  (nurlc's held_stored)"""
+    of = hsub(held, path)
+    return held_mixed(of) if j == k and tuple(at) == tuple(path) else of
+
+
+def held_moved(held):
+    return frozenset((hp, ph_moved(l)) for hp, l in held)
+
+
+def av_held_moved(av):
+    return AV(av.own, av.loans, av.alias, held_moved(av.held), av.call) if av is not None and av.held else av
+
+
 def hsub(held, path):
     """What a value holds at its sub-path `path`, re-rooted there."""
     out = set()
     n = len(path)
     for hp, l in held:
         if prefix(path, hp):
-            out.add((hp[n:], l))
+            out.add((hp[n:], ph_moved(l) if n else l))
         elif prefix(hp, path) and l not in PSELF:
             # (…a stand-in for what a whole value views of itself is none
             # of a part's)
-            out.add(((), l))
+            out.add(((), ph_moved(l, () if hp else path)))
     return frozenset(out)
 
 
@@ -389,7 +444,7 @@ def widen_held(held):
             while n < len(lcp) and n < len(hp) and lcp[n] == hp[n]:
                 n += 1
             lcp = lcp[:n]
-        out.add((lcp, l))
+        out.add((lcp, ph_moved(l)))
     return frozenset(out)
 
 
@@ -668,6 +723,9 @@ class FnCheck:
         # tail in the same run of statements (a join's is given its value
         # inside the arms)
         self.block_temps = set()
+        self.read_clos = set()
+        self.views_memo = {}
+        self.copy_of = {}     # a copy of a struct of views (or an option of one) -> the variable it was copied of
         self.fe_vars = set()     # the element bindings of `~ x xs` loops
         # a `~` loop that moves its element out takes over what it iterates
         # (MEMORY.md §7.6, AGORA-1073): the elements a consuming callee took,
@@ -1558,7 +1616,7 @@ class FnCheck:
         if k in ("share", "held", "heldin", "stale") or eff == "permute":
             return False
         if (eff in ("replace", "drop", "take") and k in ("handle", "view") and p is not None
-                and self.owns_nothing(p)):
+                and (self.owns_nothing(p) or eff == "replace" and (self.ty_of_place(p) or ("",))[0] == "slice")):
             # (a value that owns nothing - numbers, and views of what others
             # own - releases nothing when it is given a new value: what was
             # lent through it is where it was. `= r next` over a reader of
@@ -1795,6 +1853,7 @@ class FnCheck:
                         q = self.loans[l][0]
                         if q[0] >= 0:
                             out.add((q[0], (tuple(q[1]) + p[len(hp):])[:PATH_MAX]))
+            out |= self.caller_places(vid, av.held, tuple(path) + p)
         return out
 
     def effect_in_views(self, st, vid, held, path, eff, line, depth=0, weak=False, base=()):
@@ -1815,6 +1874,8 @@ class FnCheck:
                         # (…and in the payloads below the view's place its cut
                         # left out, AGORA-1122)
                         self.effect_deep(st, self.deep.get(l), path[len(hp):], eff, line, q)
+        for q in self.caller_places(vid, held, tuple(base) + tuple(path)):
+            self.effect(st, q, eff, line, depth + 1, weak)
 
     def value_aliases(self, vid, alias):
         """The places of `alias` that are the borrowed value itself: a call
@@ -2088,6 +2149,95 @@ class FnCheck:
             return False
         return True
 
+    def view_paths(self, ty, want, depth=PATH_MAX):
+        """The parts of a value of type `ty` that are of the slice type
+        `want` (None: of any), as paths, within `depth` steps."""
+        if ty is None or self.T.is_scalar(ty):
+            return ()
+        if ty[0] == "slice" and (want is None or ty[1] == want[1]):
+            return ((),)
+        if not depth:
+            return ()
+        key = (ty, want, depth)
+        if key not in self.views_memo:
+            self.views_memo[key] = tuple(step + p for step, t in self.dtor_parts(ty)
+                                         for p in self.view_paths(t, want, depth - 1))
+        return self.views_memo[key]
+
+    def caller_views(self, held_here, ty, known=(), path=()):
+        """The places a view of type `ty` that a value holds (`held_here`) may
+        be, of the views a parameter came with (its placeholder, the caller's
+        to say): what is done through it is done there, by which the callers
+        find what it views.  `known`: the places it was read at or in, with
+        `path` below them, where the value is that parameter's, or a copy of
+        it (ph_in_place); else every part of the parameter that is of the
+        type.  Raw text has none: nothing safe writes through it.  (nurlc's
+        caller_views)"""
+        out = set()
+        if ty is None or ty[0] != "slice":
+            return out
+        for hp, l in held_here:
+            if l not in self.loans or self.loans[l][1] not in ("held", "heldin") or self.loans[l][0][0] >= 0:
+                continue
+            v = -1 - self.loans[l][0][0]
+            at = {(v, (tuple(a[1]) + tuple(path))[:PATH_MAX]) for a in known
+                  if v in (a[0], self.copy_of.get(a[0]))} if not hp and ph_in_place(l) else ()
+            if not at:
+                p = self.loans[l][0][1]
+                of = self.view_paths(self.ty_of_place((v, p)), ty) if p else ()
+                out |= {(v, (p + q)[:PATH_MAX]) for q in of} or {(v, q) for q in self.view_paths(self.ty_of_place((v, ())), ty)}
+            for a in at:
+                # (…or holds it: what a call hands back out of an argument)
+                aty = self.ty_of_place(a)
+                out |= {a} if aty is None else {(v, (a[1] + p)[:PATH_MAX]) for p in self.view_paths(aty, ty)}
+        return out
+
+    def behind_view(self, av, op, path):
+        """The places that `path` below an argument `av`, the operand `op`, is
+        of, where the path goes through a slice the argument holds: a slice is
+        a view, so what lies behind it is inside what it views, not inside the
+        argument.  Empty: the path goes through none, or nothing says what it
+        views.  (nurlc's behind_view)"""
+        path = tuple(path)
+        t = self.ty_of_place((op[1], tuple(op[2]))) if op[0] == "v" else None
+        n = self.view_step(t, path)
+        if not n:
+            return set()
+        part = hsub(av.held, path[:n])
+        of = set(self.view_value(part).alias) | self.caller_views(part, self.T.at(t, path[:n]), av.alias, path[:n])
+        return {(q[0], (tuple(q[1]) + path[n:])[:PATH_MAX]) for q in of}
+
+    def view_step(self, t, path):
+        """The first step count of `path` below a value of type `t` that is a
+        slice with a step behind it, 0: none."""
+        for n in range(1, len(path) if t is not None else 0):
+            ty = self.T.at(t, path[:n])
+            if ty is None:
+                break
+            if ty[0] == "slice":
+                return n
+        return 0
+
+    def caller_places(self, vid, held, path):
+        """The places in a parameter that `path` below the variable `vid` is
+        of, where it goes through a slice that came with that parameter
+        (`held`: what the value holds): what is done there is the callers' to
+        know.  (nurlc's caller_places)"""
+        path = tuple(path)
+        t = self.fn.vars[vid].ty if vid in self.fn.vars else None
+        n = self.view_step(t, path)
+        if not n:
+            return set()
+        of = self.caller_views(hsub(held, path[:n]), self.T.at(t, path[:n]), {(vid, path[:n])})
+        # (not the place itself: a parameter's own is said by the effect on it)
+        return {(q[0], (tuple(q[1]) + path[n:])[:PATH_MAX]) for q in of if q != (vid, path[:n])}
+
+    def view_through(self, v, held_here, ty, known=(), path=()):
+        """...and a view-typed value `v` read there, a second name of them
+        too."""
+        at = self.caller_views(held_here, ty, known, path) if v.own == "L" else ()
+        return AV("L", v.loans, set(v.alias) | at, v.held, v.call) if at else v
+
     def view_value(self, held_here):
         """A view-typed value read out of where it is held: its loans are the
         loans held there, and it views their places."""
@@ -2183,7 +2333,7 @@ class FnCheck:
             if ty is not None and ty[0] in VIEW_TYPES:
                 v = self.view_value(sub)
                 self.check_live(st, v, line, self.pname((vid, path)))
-                return v
+                return self.view_through(v, sub, ty, {(vid, tuple(path))})
             lid = self.loan(st, site, (vid, path), "handle")
             return AV("L", {lid}, {(vid, path)}, sub)
         if av.own == "L":
@@ -2212,7 +2362,8 @@ class FnCheck:
             if ty is not None and ty[0] in VIEW_TYPES and sub:
                 v = self.view_value(sub)
                 self.check_live(st, v, line, self.pname((vid, path)))
-                return AV("L", v.loans | av.loans, v.alias, frozenset())
+                through = set(v.alias) | self.caller_views(sub, ty, av.alias, path)
+                return AV("L", v.loans | av.loans, through, frozenset())
             alias = {(a[0], a[1] + path) for a in av.alias}
             loans = set(av.loans) | mine
             owned = mine and any(v == vid and prefix(p, tuple(path)) for v, p in st.did) and any(
@@ -3123,6 +3274,11 @@ class FnCheck:
                 av = AV("O", av.loans - mine, (), av.held)
         if stored and op[0] == "v" and not op[2] and av.own == "O" and self.ho_on(av) and self.fn.vars[op[1]].kind == "local":
             av = self.ho_goes(st, op[1], line)
+        if stored and not is_ret and op[0] == "v" and not op[2] and av.own == "L" and op[1] in self.read_clos:
+            # (a closure read for a field that stands before one that runs
+            # statements: the literal owns a copy of it, as of one that is
+            # stored by its name)
+            av = AV("O", (), (), self.closure_owned(av.held))
         if op[0] == "v" and not op[2] and av.own in ("O", "P"):
             vid = op[1]
             src = st.vals[vid]
@@ -3130,14 +3286,32 @@ class FnCheck:
             raw = vty is not None and vty[0] in VIEW_TYPES
             to_view = dest_ty is not None and dest_ty[0] == "s" and vty is not None and vty[0] != "s"
             dv = self.fn.vars[dest_vid] if dest_vid is not None else None
-            if self.T.nodrop(vty) and src.own == "P":
+            if self.T.nodrop(vty) and (src.own == "P" or (
+                    # (…or a binding of one, given another name or read where it
+                    # stands for an argument or a field, `let t use w`: `t`
+                    # holds what `w` does there. AGORA-1926, 1929)
+                    dv is not None and dest_vid not in self.join_temps
+                    and self.fn.vars[vid].kind != "temp" and not is_ret and not stored)):
                 # a parameter with nothing to release (a struct of views and
                 # numbers, an option of one): its new holder is given a copy
                 # of its words, which holds the views it holds and nothing of the
                 # parameter itself (MEMORY.md §2.13)
-                av = AV("N", (), (), src.held)
+                av = AV("O" if src.held else "N", (), (), src.held)
+                if dest_vid is not None:
+                    self.copy_of[dest_vid] = self.copy_of.get(vid, vid)
             elif to_view:
                 av = AV("L", {self.loan(st, site, (vid, ()), "view")}, {(vid, ())}, frozenset())
+            elif (src.own == "O" and dv is not None and dv.kind == "temp" and dest_vid not in self.join_temps
+                  and self.fn.vars[vid].kind != "temp" and not is_ret and not stored and self.T.wraps_text(vty)):
+                # (…read there too, an option of a raw string views what the
+                # binding's does: a string of its own cannot be stored in one.
+                # AGORA-1926)
+                av = AV("L", src.loans, {(vid, ())}, src.held)
+            elif (dv is not None and dv.kind == "temp" and dest_vid not in self.join_temps and vty is not None
+                  and vty[0] == "closure" and self.fn.vars[vid].kind != "temp" and not is_ret and not stored):
+                # (…and a closure is lent out of its binding)
+                self.read_clos.add(dest_vid)
+                av = AV("L", {self.loan(st, site, (vid, ()), "view")} | set(src.loans), {(vid, ())}, src.held)
             elif (src.own == "O" and vty is not None and vty[0] == "s" and self.fn.vars[vid].kind != "temp"
                   and dv is not None and dv.mut and dv.kind == "local" and not is_ret
                   # (a slot born from a view is a cursor: given a cursor
@@ -3154,8 +3328,10 @@ class FnCheck:
                         frozenset() if own_slot else src.held)
             elif (src.own == "O" and not src.loans and vty is not None and vty[0] == "s"
                   and (self.fn.vars[vid].kind == "local" or self.sink_text(vid)) and dv is not None and dv.kind == "temp"
-                  and dest_vid not in self.block_temps and not is_ret and not stored
+                  and dest_vid in self.join_temps and dest_vid not in self.block_temps and not is_ret and not stored
                   and self.fn.vars[vid].depth <= dv.depth):
+                # (AGORA-1926: a temporary that only reads the binding, for an
+                # argument, is a view of it)
                 # a join whose arm is an owned raw string of a binding that
                 # lives on hands the join a copy of its text where that owns
                 # it on every run (MEMORY.md §7.6, owned string slots), and a
@@ -3595,8 +3771,9 @@ class FnCheck:
                     self.s_unw_sclos.add((j, clo_path(hp), lid[1]))
                     continue
                 pl = self.param_loan(lid)
-                if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
-                    self.s_unw_stores.add((j, hp[:3]) + pl)
+                if pl and not (pl[2] in ("held", "heldin") and pl[0] == j
+                               and not self.moved_in(vid, hp, lid, pl)):
+                    self.s_unw_stores.add((j, hp[:3]) + self.store_said(j, lid, pl))
 
     def fe_part_viewed(self, st, x, path, line):
         """Part `path` of a walked loop's element `x` is taken out of it: the
@@ -4904,7 +5081,7 @@ class FnCheck:
             elif kind == "heldin":
                 add = hroot(captured_held(src.held), dpath)
             elif kind == "held":
-                add = hroot(hsub(self.held_of_copy(src.held, name), tuple(path)), dpath)
+                add = hroot(held_stored(self.held_of_copy(src.held, name), tuple(path), j, k, dpath), dpath)
             else:
                 add = set(hfrom(src.loans, dpath))
                 for a in src.alias:
@@ -4980,7 +5157,7 @@ class FnCheck:
                 whole_clo = (not path and ops[k][0] == "v" and not ops[k][2]
                              and self.fn.vars[ops[k][1]].ty is not None
                              and self.fn.vars[ops[k][1]].ty[0] == "closure")
-                sub = hsub(self.held_of_copy(avs[k].held, name), tuple(path))
+                sub = held_stored(self.held_of_copy(avs[k].held, name), tuple(path), 0, 0 if len(dpath) == 3 else 1, dpath)
                 held |= hroot(sub if whole_clo else self.closure_owned(sub), dpath)
                 if not path and not dpath and avs[k].own == "L" and dest_vid is not None:
                     ty = self.fn.vars[dest_vid].ty
@@ -5000,7 +5177,10 @@ class FnCheck:
                     vcopy_own = True
             else:
                 held |= hfrom(avs[k].loans, dpath)
-                for a in avs[k].alias:
+                behind = self.behind_view(avs[k], ops[k], path)
+                for q in behind:
+                    held.add((dpath, self.loan(st, (site, "bvr", k, dpath, q), q, kind)))
+                for a in avs[k].alias if not behind else ():
                     held.add((dpath, self.loan_al(st, (site, "r", k, dpath), avs[k], a, path, kind, sm, k)))
         # (a core library function whose summary is declared, that takes an
         # argument over and keeps it in its result, changing nothing of it
@@ -5089,7 +5269,13 @@ class FnCheck:
                 av = avs[k]
                 if kind == "held":
                     # what the argument holds, handed back as the value itself
-                    loans |= hloans(hsub(self.held_of_copy(av.held, name), tuple(path)))
+                    back = hsub(self.held_of_copy(av.held, name), tuple(path))
+                    loans |= hloans(back)
+                    bty = self.fn.vars[dest_vid].ty if dest_vid is not None else None
+                    if bty is not None and bty[0] == "slice":
+                        # (…a slice: what is done through it is done where the
+                        # argument's own view of it points)
+                        alias |= set(self.view_value(back).alias) | self.caller_views(back, bty, av.alias, path)
                     continue
                 if kind == "handle" and not path and k in sm["consumes"] and k not in whole:
                     # an argument the callee took over and hands back as it
@@ -5121,7 +5307,11 @@ class FnCheck:
                 if (k == 0 and len(ops) == 2 and tuple(path) == ("*",) and kind == "handle"
                         and ops[1][0] == "c" and len(ops[1]) > 2 and idx_callee(name) and self.lib_callee(name)):
                     kix = ops[1][2]
-                cands = [(a[0], (a[1] + tuple(path))[:PATH_MAX]) for a in av.alias]
+                behind = self.behind_view(av, ops[k], path)
+                for q in behind:
+                    alias.add(q)
+                    loans.add(self.loan(st, (site, "bv", k, q), q, kind))
+                cands = [(a[0], (a[1] + tuple(path))[:PATH_MAX]) for a in av.alias] if not behind else []
                 # (the alias each place is below: what its cut left out, AGORA-1122)
                 srcal = {(a[0], (a[1] + tuple(path))[:PATH_MAX]): a for a in av.alias}
                 typed = [pl for pl in cands if not self.ill_typed(pl)]
@@ -5170,7 +5360,8 @@ class FnCheck:
                 # a view handed back out of where it was kept (an element
                 # that is a slice, a raw string) is that view: it points
                 # where the kept one points
-                kept = self.view_value(frozenset((hp, l) for hp, l in held if not hp))
+                top = frozenset((hp, l) for hp, l in held if not hp)
+                kept = self.view_through(self.view_value(top), top, dty)
                 if kept.own == "L":
                     loans |= kept.loans
                     alias |= kept.alias
@@ -5183,7 +5374,8 @@ class FnCheck:
                     # (a string of the callee's own on some runs, a literal
                     # it was given on the rest)
                     self.call_mixed.add(dest_vid)
-                return AV("N", (), (), held)
+                # (…and a struct of views is what it holds)
+                return AV("O" if held and self.T.nodrop(dty) else "N", (), (), held)
             if dty == ("s",) and (name not in self.prog.fns or name in getattr(self.prog, "trusted", ())):
                 # (raw code may hand back a place inside the string it was
                 # given: a view of a part of it, which is not told by the
@@ -5757,6 +5949,7 @@ class FnCheck:
             for a in av.alias:
                 self.store_into(st, (a[0], a[1]), frozenset((hp, l) for hp, l in add), depth + 1, True, a[1])
             return
+        add = self.held_into(vid, add)
         self.younger_views(vid, add)
         self.store_sibling_view(st, vid, add)
         self.self_views_order(st, vid, add)
@@ -6537,7 +6730,7 @@ class FnCheck:
             # run_cap_stores, agora #887)
             cap_stores = []
             for (j, dpath, k, path, kind) in sm["stores"]:
-                if not (j < ncap and k < ncap and j != k and j < len(fn.params)
+                if not (j < ncap and k < ncap and (j != k or kind == "held") and j < len(fn.params)
                         and getattr(fn.vars[fn.params[j]], "byref", False)):
                     continue
                 if not caps.get(j) or not caps.get(k):
@@ -6551,7 +6744,8 @@ class FnCheck:
                             cap_stores.append((pj, None, (j, k, src, kind, tuple(dpath))))
                         else:
                             sav = st.vals.get(src[0])
-                            add = hroot(hsub(sav.held, src[1]), tuple(dpath)) if sav is not None else frozenset()
+                            add = (hroot(held_stored(hsub(sav.held, tuple(ps[1])), tuple(path), j, k, dpath), tuple(dpath))
+                                   if sav is not None else frozenset())
                             cap_stores.append((pj, add, None))
             # (what the body changes through one capture may end what
             # another of its captures views: the body reads that one too,
@@ -6853,6 +7047,19 @@ class FnCheck:
                 if fname:
                     self.opaque_changes(st, (place[0], tuple(place[1]) + (fname,)), line, depth - 1)
 
+    def opaque_moves(self, st, place, told):
+        """…and it may move what the argument holds about in it, one field's
+        view into another: it may hold any of it anywhere from here on.
+        `told`: the closure is one this function was handed.  (nurlc's
+        eng_opaque_moves)"""
+        av = st.vals.get(place[0])
+        ty = self.ty_of_place(place)
+        if av is None or (ty is not None and not self.T.view_capable(ty)):
+            return
+        held = hsub(av.held, place[1])
+        if held:
+            self.store_into(st, place, held_mixed(held, BY_CLO if told else ()))
+
     def opaque_handed(self, st, op, cav, pl, line):
         """A callee runs the closure `op` (its value `cav`), whose body
         nothing here knows, on the places `pl` (None: none): they are changed
@@ -6870,6 +7077,7 @@ class FnCheck:
                 if q[0] in self.pidx:
                     self.s_cloargs |= {(r, i, self.pidx[q[0]], tuple(q[1])[:3]) for r in roots}
             self.opaque_changes(st, (p[0], tuple(p[1])), line)
+            self.opaque_moves(st, (p[0], tuple(p[1])), bool(roots))
 
     def call_closure(self, st, rv, line, dest_ty=None):
         """A call through a closure value: its arguments are lent, its result
@@ -7036,6 +7244,7 @@ class FnCheck:
             for op in ops[1:]:
                 if op[0] == "v":
                     self.opaque_changes(st, (op[1], tuple(op[2])), line)
+                    self.opaque_moves(st, (op[1], tuple(op[2])), bool(roots))
             # what a closure the caller chose hands back is its caller's
             # own, and may hold what the closure holds: the views its
             # captures hold (an iterator's elements) - and views of what it
@@ -7307,7 +7516,8 @@ class FnCheck:
                 add = {(tuple(dpath), self.loan(st, ("cs", fname, j, k), src, kind))}
             else:
                 av = st.vals.get(src[0])
-                add = hroot(hsub(av.held, src[1]), tuple(dpath)) if av is not None else frozenset()
+                add = (hroot(held_stored(hsub(av.held, tuple(places[b][1])), tuple(path), a, b, dpath), tuple(dpath))
+                       if av is not None else frozenset())
             self.store_into(st, places[a], add)
         self.inout_taken(st, takes)
 
@@ -8144,6 +8354,7 @@ class FnCheck:
                     vl = {self.loan(st, ("pl", id(rv), vp), (op[1], tuple(op[2]) + (tag,)), "view")}
                     return AV("L", vl | (v.loans if v.own == "L" else set()), {vp}, frozenset())
                 if v.own == "L":
+                    v = self.view_through(v, sub, pty, av.alias, (tag,))
                     return AV("L", v.loans | av.loans, v.alias, frozenset())
                 return NONE
             loans, alias = set(av.loans), set()
@@ -8693,6 +8904,8 @@ class FnCheck:
                 at_depth = 99 if v.carried and v.ty == ("s",) else v.depth
                 new = self.rvalue(st, rv, ln, at_depth, v.ty, v.name, dest_vid=vid,
                                   lend_owner=(lambda x: True) if v.mut else (lambda x: False))
+                if rv is None or rv[0] not in ("use", "payload"):
+                    new = av_held_moved(new)
                 if jalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, jalias, new.held, new.call)
                 self.join_given(vid, rv)
@@ -8984,6 +9197,7 @@ class FnCheck:
                                   lend_owner=outer if v.kind == "temp" else (cursor_lends if v.mut and repoint else (lambda x: False)),
                                   keep_lend=cp_given or (not repoint and v.kind != "temp" and self.kept_lend(st, psrc)),
                                   cursor=v.mut and repoint)
+                new = self.av_held_into(vid, new)
                 if cp_given and psrc is not None and psrc not in self.join_bound:
                     # (codegen took the value over from the owner a call
                     # lent it out of)
@@ -9212,6 +9426,7 @@ class FnCheck:
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, and it cannot be copied")
                 return st
             new = self.rvalue(st, rv, ln, ddepth, fty, self.pname((vid, path)), copy_ok=fcopy, named=True)
+            new = self.av_held_into(vid, new)
             mf, self.moved_from = self.moved_from, None
             if (new.own == "L" and fcopy and v.kind == "local" and self.T.has_udrop(v.ty)
                     and any(l in self.loans and self.loans[l][1] in ("view", "handle")
@@ -9790,7 +10005,7 @@ class FnCheck:
         if ety is not None and self.T.is_scalar(ety):
             cur.vals[vid] = NONE
         elif ety is not None and ety[0] in VIEW_TYPES:
-            v = self.view_value(hsub(src.held, ("*",)))
+            v = self.view_through(self.view_value(hsub(src.held, ("*",))), hsub(src.held, ("*",)), ety, elem_alias)
             cur.vals[vid] = AV("L", v.loans | src.loans, v.alias, frozenset()) if v.own == "L" else NONE
         else:
             cur.vals[vid] = AV("L", loans, elem_alias, hsub(src.held, ("*",)))
@@ -9808,6 +10023,7 @@ class FnCheck:
 
     # -- the whole function ----------------------------------------------------
     def check(self):
+        LOANS[0] = self.loans
         st = State()
         for vid in self.fn.params:
             v = self.fn.vars[vid]
@@ -9925,6 +10141,47 @@ class FnCheck:
             return pi, p3, kind
         return None
 
+    def held_into(self, vid, held):
+        """What goes into variable `vid`, `held` (held_moved).  A lend out of a
+        slice of `vid`'s own, `vid` a parameter, is not of anything in it: it
+        is of what that slice viewed, which the parameter came with.  (nurlc's
+        held_into)"""
+        held = held_moved(held)
+        if vid not in self.pidx:
+            return held
+        out = set()
+        for hp, l in held:
+            place, kind = self.loans[l][:2] if l in self.loans else ((None, ()), None)
+            if place[0] == vid and kind in ("view", "handle"):
+                for n in range(1, len(place[1]) + 1):
+                    ty = self.ty_of_place((vid, tuple(place[1][:n])))
+                    if ty is not None and ty[0] == "slice":
+                        l = ph_moved((("ph", vid), (-1 - vid, ()), "held"), tuple(place[1][:n]))
+                        break
+            out.add((hp, l))
+        return frozenset(out)
+
+    def av_held_into(self, vid, av):
+        return AV(av.own, av.loans, av.alias, self.held_into(vid, av.held), av.call) if av is not None and av.held else av
+
+    def store_said(self, j, lid, pl):
+        """The store of `lid`, `pl` in the summary, into parameter `j`: of what
+        `j` came with itself, the part it was in."""
+        if pl[2] != "held" or pl[0] != j:
+            return pl
+        part = self.loans[lid][0][1]
+        return j, () if part in (("*",), BY_CLO) else tuple(part[:3]), "held"
+
+    def moved_in(self, vid, hp, lid, pl):
+        """Is what parameter `vid` came with (`lid`, `pl` in the summary) held
+        at `hp` of it, elsewhere in it than where it was, and where there is
+        room for a view?"""
+        if pl[2] != "held" or ph_in_place(lid):
+            return False
+        at = self.loans[lid][0]
+        ty = self.ty_of_place((vid, tuple(hp)))
+        return not (at[0] < 0 and at[1] in (tuple(hp), BY_CLO)) and (ty is None or self.T.view_capable(ty))
+
     def make_summary(self):
         res = "none"
         lends, rholds = set(), set()
@@ -10001,8 +10258,9 @@ class FnCheck:
                         sclos.add((j, clo_path(hp), lid[1]))
                         continue
                     pl = self.param_loan(lid)
-                    if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
-                        stores.add((j, hp[:3]) + pl)
+                    if pl and not (pl[2] in ("held", "heldin") and pl[0] == j
+                                   and not self.moved_in(vid, hp, lid, pl)):
+                        stores.add((j, hp[:3]) + self.store_said(j, lid, pl))
         stores |= self.s_unw_stores
         sclos |= self.s_unw_sclos
         consumes = set(self.s_consumes) | {k for k, m in enumerate(self.fn.modes) if m == "sink"}
@@ -10176,8 +10434,12 @@ def check_program(prog):
                 # another capture: the closure points into the frame that
                 # made it, and the binding is given it where it runs -
                 # run_closures; the engine's cap_to_ref, agora #887)
-                and not (x[0] < ncap_ and x[2] < ncap_ and x[0] != x[2]
+                and not (x[0] < ncap_ and x[2] < ncap_ and (x[0] != x[2] or x[4] == "held")
                          and getattr(fn.vars[fn.params[x[0]]], "byref", False))
+                # (…nor what an `inout` argument came with, moved about in it:
+                # the caller of a closure it does not know takes it that it
+                # was, opaque_changes)
+                and not (x[4] == "held" and x[0] >= ncap_ and x[0] == x[2])
                 and not (x[4] == "handle" and x[0] >= ncap_ and not x[3]
                          and T.at(fn.vars[fn.params[x[0]]].ty, x[1]) is not None
                          and T.at(fn.vars[fn.params[x[0]]].ty, x[1])[0] not in VIEW_TYPES

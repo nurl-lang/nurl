@@ -1,0 +1,39 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_string_read_before_it_ends.nu:11:1: error: 'm' is read where it stands, and what was read ended at line 11 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ positional → v { : ~ s m ( mk `a` ) ( show m { = m ( mk m ) 4 } ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:13:1: error: 'm' is read where it stands, and what was read ended at line 13 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ named → v { : ~ s m ( mk `a` ) ( show x : m n : { = m ( mk m ) 4 } ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:15:1: error: 'm' is read where it stands, and what was read ended at line 15 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ a_literal_text → v { : ~ s m `a` ( show m { = m `bcd` 4 } ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:17:1: error: 'm' is read where it stands, and what was read ended at line 17 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ on_some_runs i n → v { : ~ s m ( mk `a` ) ( show m { ? > n 3 { = m ( mk m ) } {} 4 } ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:19:1: error: 'm' is read where it stands, and what was read ended at line 19 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ through_a_closure → v { : ~ s m ( mk `a` ) : ( @ v s i ) f \ s a i b → v { ( show a b ) } ( f m { = m ( mk m ) 4 } ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:21:1: error: 'm' is read where it stands, and what was read ended at line 21 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ field → v { : ~ s m ( mk `a` ) : W w @ W { m { = m ( mk m ) 4 } } ( show . w v 1 ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:23:1: error: 'm' is read where it stands, and what was read ended at line 23 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: nurl_str_cat of m and an empty string.
+@ element → v { : ~ s m ( mk `a` ) : [s xs [s | m { = m ( mk m ) `z` }] ( show . xs 0 1 ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:29:1: error: 'f' is read where it stands, and what was read ended at line 29 — it was given a new value. What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: ( mem_dup f ).
+@ a_closure → v { : ~ ( @ i i ) f ( add 1 ) ( nurl_println_int ( app f { = f ( add 2 ) 4 } ) ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_read_before_it_ends.nu:33:1: error: 'f' is read where it stands, and what was read ended at line 33 — it was passed to 'change', which may give it a new value (an 'inout' parameter it replaces, or a field of one). What follows a name in a call or a literal runs before the call or the literal takes it. Do that on a line of its own, before this one or after it, or give a copy here: ( mem_dup f ).
+@ a_closure_changed_by_a_call → v { : ~ ( @ i i ) f ( add 1 ) ( nurl_println_int ( app f ( change f ) ) ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+error: compilation aborted — 9 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

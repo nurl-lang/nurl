@@ -1018,6 +1018,17 @@ $ `stdlib/core/string.nu`
                                 //        or free its buffer
 ```
 
+A raw string binding's name is such a view where it is an argument, a field or
+an element: it is read where it stands, and what follows it runs before the
+call or the literal takes it. `( show m { = m ( next m ) 4 } )`, `m` a `: ~ s`,
+is refused; give `m` its new value on a line of its own. A struct or an option that
+views `m` is read the same way, and so is a closure: the call runs the one its
+binding held there.
+
+A slice inside an argument is a way to the elements it views, for a callee as for
+the caller: `( poke h )`, where `poke` puts an element through `. h s`, ends the views of
+that element.
+
 Fetch the view again after the mutation. A source stored into a field, a
 literal or a container takes its views along: they are views of the value
 at its new place. A view stays a view wherever it

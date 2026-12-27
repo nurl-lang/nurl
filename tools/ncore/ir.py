@@ -280,6 +280,15 @@ class Types:
                     and not all(self.is_scalar(p) for p in ps))
         return False
 
+    def wraps_text(self, ty):
+        """Is this an option or a result of raw strings, or of one and of
+        what owns nothing?"""
+        if ty is None or ty[0] not in ("opt", "res"):
+            return False
+        ps = ty[1:2] if ty[0] == "opt" else ty[1:3]
+        return (all(p is not None and (p[0] == "s" or self.is_scalar(p) or self.nodrop(p)) for p in ps)
+                and any(p[0] == "s" for p in ps))
+
     def owning(self, ty, seen=()):
         """Does a value of this type own heap memory when it is an owner?"""
         if self.is_scalar(ty):

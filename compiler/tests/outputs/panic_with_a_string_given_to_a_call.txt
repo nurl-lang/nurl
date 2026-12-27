@@ -1,0 +1,46 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+bound
+caught
+caught
+3
+3
+5
+5
+whole
+caught
+caught
+5
+5
+5
+5
+shown
+caught
+caught
+caught
+8
+10
+10
+taken
+caught
+caught
+caught
+8
+10
+10
+literal taken
+caught
+8
+caught
+8
+8
+8
+text taken
+caught
+5
+caught
+5
+5
+5
