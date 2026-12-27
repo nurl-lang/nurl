@@ -2610,7 +2610,11 @@ $ `tv_core.nu`
                 : ~ i q + j 1
                 ~ < q ( vec_len [String] lines ) {
                     : s l2 ( string_data ( vec_at [String] lines q ) )
-                    ? && ( __tv_cn_has l2 pn ) != ( __tv_line_kind l2 ) 1 { ^ ( string_new ) } {}
+                    : i k2 ( __tv_line_kind l2 )
+                    // (a store through it, or a call given it. Its address in a
+                    // comparison, or taken, empties nothing.)
+                    : LlStore s2 ( ll_parse_store l2 )
+                    ? || && == k2 3 ( __tv_cn_has l2 pn ) && && == k2 2 == . s2 status 1 ( nc_is . s2 ptr pn ) { ^ ( string_new ) } {}
                     = q + q 1
                 }
                 ^ ( string_from pn )
@@ -8538,7 +8542,10 @@ $ `tv_core.nu`
                                     // the outer result is that value by a second name)
                                     : i wd ( ll_map_get . pinfo def_idx ( string_data wa ) )
                                     : i wvs ( ll_map_get . meta reg_slot ( string_data wa ) )
-                                    ? && && >= wd 0 >= wvs 0 && ( nc_is ( vec_at [String] def_op wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE { ( ll_map_set . meta reg_slot cres wvs ) } {}
+                                    ? && && >= wd 0 >= wvs 0 && ( nc_is ( vec_at [String] def_op wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
+                                        ( ll_map_set . meta reg_slot cres wvs )
+                                        ? ( ll_map_has . meta reg_maybe ( string_data wa ) ) { ( ll_map_set . meta reg_maybe cres 1 ) } {}
+                                    } {}
                                 }
                             }
                         }

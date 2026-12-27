@@ -2313,6 +2313,15 @@ fn_edit_un() {
     echo "ok: $n refused"
   else echo "FAIL: $n not refused"; fail=1; fi
 }
+# …of which it does not say that it validates
+fn_edit_any() {
+  local n="$1" src="$2" fn="$3" prog="$4"; shift 4
+  awk -v F="@__nurl_fn.$fn\\\\(" '$0 ~ "^define .*" F {m=1} '"$prog"' {print} m && /^}/{m=0}' "$src" > "$TMP/$n.ll"
+  cmp -s "$src" "$TMP/$n.ll" && { echo "FAIL: $n's edit did not apply"; fail=1; return; }
+  if "$NURL_CERT" tv "$TMP/$n.ll" "$@" -v | grep -q "^validated 0, unsupported"; then
+    echo "ok: $n not validated"
+  else echo "FAIL: $n validated"; fail=1; fi
+}
 fn_edit a_parameter_handed_on_and_left_in_its_place "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{next}' "${PNJ[@]}"
 fn_edit a_parameter_handed_on_and_emptied_on_no_run "$TMP/pn.ll" hands_on 'm && /@__nurl_zero_if\./{sub(/\(i1 [^,]*,/, "(i1 false,")}' "${PNJ[@]}"
 fn_edit a_parameter_taken_out_and_handed_on_twice "$TMP/pn.ll" hands_on 'm && /call i64 @__nurl_fn.eats\(/{l=$0; sub(/%r[0-9]+ =/, "%zz =", l); print l}' "${PNJ[@]}"
@@ -2320,6 +2329,10 @@ fn_edit a_parameter_taken_out_and_handed_on_nowhere "$TMP/pn.ll" hands_on 'm && 
 fn_edit a_parameter_taken_out_and_read_out_of_the_slot_twice "$TMP/pn.ll" hands_on 'm && /= load { i1, %H }, { i1, %H }\* %r/ && !d {d=1; l=$0; sub(/%r[0-9]+ =/, "%q4 =", l); print; print l; next} m && /call i64 @__nurl_fn.eats\(/{l=$0; print; sub(/%r[0-9]+ =/, "%q8 =", l); sub(/%r[0-9]+\)/, "%q4)", l); print l; next}' "${PNJ[@]}"
 fn_edit a_parameter_handed_on_and_owned_by_its_slot "$TMP/pn.ll" hands_on 'm && /store i1 0, i1\*/{f=$NF} m && /call i64 @__nurl_fn.eats\(/{print; print "  store i1 true, i1* " f; next}' "${PNJ[@]}"
 fn_edit_un a_parameter_owned_by_a_slot_and_left_in_its_place "$TMP/pn.ll" hands_on 'm && /store i1 0, i1\*/{f=$NF} m && /@__nurl_zero_if\./{print "  store i1 true, i1* " f; next} m && /call i64 @__nurl_fn.eats\(/{next}' "${PNJ[@]}"
+# (a comparison of its address, or a second name of it, empties nothing)
+for ad in 'icmp eq ptr %.a, null' 'getelementptr i8, ptr %.a, i64 0'; do
+  fn_edit_un "a_parameter_left_in_its_place_beside_${ad%% *}" "$TMP/pn.ll" hands_on 'm && /store i1 0, i1\*/{f=$NF} m && /@__nurl_zero_if\./{print "  %ad = '"$ad"'"; print "  store i1 true, i1* " f; next} m && /call i64 @__nurl_fn.eats\(/{next}' "${PNJ[@]}"
+done
 fn_edit a_parameters_place_filled_again_by_a_second_name "$TMP/pn.ll" hands_on 'm && /alloca i1$/{print; print "  %al = getelementptr i8, ptr %.a, i64 0"; next} m && /= load { i1, %H }, { i1, %H }\* %r/ && !d {d=1; print "  %nw = call { i1, %H } @__nurl_fn.make(i64 5)"; print "  store { i1, %H } %nw, ptr %al"}' "${PNJ[@]}"
 # a helper of that name that does something else empties nothing
 sed 's/^  store %__opt.H zeroinitializer, ptr %p$/  %q = load i1, ptr %p/' "$TMP/pn.ll" > "$TMP/pn_other.ll"
@@ -2352,6 +2365,9 @@ vok __nurl_fn.keeps_the_first "$TMP/ab.ll" "${ABJ[@]}" || { echo "FAIL: an argum
 fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /store %H %r30, ptr %j/{j=substr($NF, 3)} m && j != "" && $0 ~ ("%[jk]" j "([^0-9]|$)"){next}' "${ABJ[@]}"
 fn_edit an_argument_released_beside_the_result_it_is "$TMP/ab.ll" keeps_the_first 'm && /call void @__dropifv_H\(/{l=$0; sub(/%H %r[0-9]+/, "%H %r0", l); print l}' "${ABJ[@]}"
 fn_edit a_result_that_is_an_argument_never_released "$TMP/ab.ll" keeps_the_first 'm && (/call void @__dropif_H\(i1 true/ || /store %H %r30, %H\*/){next}' "${ABJ[@]}"
+# …nor where the argument is a copy on some runs only, and the value it was made
+# of on the others: the result is as uncertain as it is
+fn_edit_any a_result_that_may_be_a_copy_released_as_one "$TMP/ab.ll" keeps_the_first 'm && /call %H @__nurl_fn.first\(/{print "  %mc = call %H @__nurl_cloneif_H(i1 %.c, %H %r0)"; sub(/%H %r0,/, "%H %mc,")}' "${ABJ[@]}"
 
 # The Lean route of every refusal (AGORA-1056)
 for br in "$REF_DIR"/*.broken; do
