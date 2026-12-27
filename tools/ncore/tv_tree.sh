@@ -37,7 +37,8 @@ answer() (
 )
 export -f one answer
 pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }
-if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
+# (a program given is named by the file it is, from the root: `packages/a/../b/…` is b's)
+if [ $# -gt 0 ]; then realpath -m --relative-base="$ROOT" -- "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
 xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
 # (one whose worker did not come to its end)
 sed -n 's/^asked //p' "$TMP/out" | sort > "$TMP/asked"
