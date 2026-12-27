@@ -35441,6 +35441,13 @@ unsafe @ eng_byte s w i k → i {
             ? != target OP_UNSUP { ( eng_unsup `a store into a place the engine reads as a number` ) } {}
             ^ ( eng_next at )
         } {}
+        // (`= s s` gives s no new value: codegen stores nothing and hands the
+        // old value to no one. Taken for a new value, it was the end of the old
+        // one, which a name a call had lent it to then owned as well. AGORA-1914)
+        ? && && == ( pl_path target ) 0 == ( ec + at 2 ) RV_USE == ( eng_op ( ec + at 3 ) ) target {
+            ( eng_read st target ln TG_USE at )
+            ^ ( eng_next at )
+        } {}
         ( stmt_assign st at target ln )
         ? && != 0 g_mv_now || != ( pl_path target ) 0 != ( ec + at 2 ) RV_USE { ( moved_views_order st ) } {}
         // (`=` of a binding by name links the target to what it names, and of a
@@ -106431,7 +106438,8 @@ unsafe @ gen_assign i lex i syms i cg → v {
         : i __as_lit ? & == bck_rhs_tt TT_LBRACE == g_blk_tail_eff TT_AT TT_AT bck_rhs_tt
         // (…and is no cursor over the one value it was bound to any more:
         // __cursor_turned.)
-        ? & != 0 ( nurl_str_len ptr ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mutsl` ) `t` ) } {}
+        // (…`= s s` leaves it that cursor: AGORA-1914.)
+        ? && & != 0 ( nurl_str_len ptr ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) ! && ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mutsl` ) `t` ) } {}
         // Owned result: owned; the caller's own value handed back: as before.
         ? != 0 ( nurl_str_len __ud_ro_new ) {
             ( mem_udrop_flag_set syms cg __ud_ptr __ud_ro_new )
@@ -140836,7 +140844,9 @@ unsafe @ __sx_names_capture i syms s sx → b {
     : s ty ( nurl_get_last_type )
     // (…or a field taken out of a call's result: the call's lend where the
     // result is, AGORA-1475)
-    : b on & | == tt TT_LPAREN & == tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) ( __nc_held_ty ty )
+    // (…and that of a block that ends in a call: `: H k { ( id s ) }` is lent
+    // what `: H k ( id s )` is, AGORA-1914)
+    : b on & | | == tt TT_LPAREN & == tt TT_LBRACE == g_blk_tail_eff TT_LPAREN & == tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) ( __nc_held_ty ty )
     // (A binding of a field read, or of another binding, that was given no
     // owner slot views the value where it is: what it was read out of —
     // mem_note_lview, agora #635.)

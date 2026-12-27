@@ -8722,6 +8722,11 @@ class FnCheck:
         if k == "assign":
             dead0 = st.dead
             _, (vid, path), rv, ln = s
+            if not path and rv[0] == "use" and rv[1][0] == "v" and rv[1][1] == vid and not rv[1][2]:
+                # (`= s s` gives s no new value: codegen stores nothing and
+                # hands the old value to no one - AGORA-1914)
+                self.read(st, rv[1], ln, ("use", id(s)))
+                return st
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
             if vid in self.block_temps and not path and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
