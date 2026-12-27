@@ -7278,6 +7278,10 @@ class FnCheck:
             # captures hold (an iterator's elements) - and views of what it
             # is handed: a body nothing here says may hand back a holder of
             # views of its arguments (agora #422, AGORA-877)
+            # (a raw string comes back a copy, whatever the body lent of it,
+            # MEMORY.md §7.5: it views nothing)
+            if dest_ty == ("s",):
+                return AV("O", (), (), frozenset())
             held = set(self.closure_result_views(st, cav))
             if dest_ty is not None and self.view_result(dest_ty):
                 for i, op in enumerate(ops[1:]):
@@ -7285,6 +7289,13 @@ class FnCheck:
                         oty = self.ty_of_place((op[1], tuple(op[2])))
                         if oty is not None and not self.T.is_scalar(oty):
                             held.add(((), self.loan(st, ("ca", site, i), (op[1], tuple(op[2])), "view")))
+                            # (…of its elements too: one given a new value
+                            # leaves the container as it is, AGORA-1931)
+                            # (…and of a slice's, in what the slice views)
+                            for q in {(op[1], tuple(op[2]))} | {a for a in avs[i].alias if a[0] >= 0}:
+                                for sub in self.owned_elements(oty):
+                                    held.add(((), self.loan(st, ("ca", site, i),
+                                                            (q[0], (tuple(q[1]) + sub)[:PATH_MAX]), "view")))
             return AV("O", (), (), frozenset(held))
         # what a known body's result holds of its parameters, the result of
         # this call holds of these arguments (MEMORY.md §2.8, agora #422)
@@ -7385,8 +7396,8 @@ class FnCheck:
         return AV("O", (), (), out)
 
     def view_result(self, ty):
-        """Is a value of type `ty` a view, or a container of views (`?s`, a
-        `Vec s`)?  (Not known: yes.)"""
+        """Is a value of type `ty` a view, or does it have a place for one (`?s`,
+        a `Vec s`, a struct with a slice in it)?  (Not known: yes.)"""
         if ty is None:
             return True
         k = ty[0]
@@ -7396,7 +7407,21 @@ class FnCheck:
             return self.view_result(ty[1]) if ty[1] is not None else False
         if k == "res":
             return any(t is not None and self.view_result(t) for t in ty[1:3])
-        return False
+        # (a copy of a struct or an enum has what it views in common with it)
+        return k == "named" and self.T.view_capable(ty)
+
+    def owned_elements(self, ty, path=()):
+        """Where a value of type `ty` holds elements that own memory, a path to
+        each, no longer than a loan's place is.  (nurlc's eng_owned_elements)"""
+        out = []
+        if ty is None or len(path) >= PATH_MAX:
+            return out
+        for sub, sty in self.dtor_parts(ty):
+            below = tuple(path) + tuple(sub)
+            if sub[-1] == "*" and sty is not None and self.T.owning(sty):
+                out.append(below)
+            out += self.owned_elements(sty, below)
+        return out
 
     def closure_result_views(self, st, cav):
         """What a call of a closure no summary speaks for may hand back of

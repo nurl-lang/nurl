@@ -957,6 +957,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_dt_fn -1  // a type → the destructor of the program's own its release runs + 2, 1 none (et_dtor_fn)
 : ~ i g_ht_memo -1  // the function's: a set of held entries → what held_tidy makes of it, + 1
 : ~ i g_ph_part -1  // the function's: (a parameter's placeholder variable, a part of it) → the loan of what is there, + 1 (ph_moved)
+: ~ i g_own_el -1  // (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence each, so forgotten with them
 : ~ i g_vw_has -1  // (a type, a view type, how many steps) → 2 it has a part of that type within them, 1 not (et_has_view)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
@@ -14863,6 +14864,7 @@ unsafe @ __sq_hash * i p i n → i {
 
 // Every sequence is forgotten; the empty one is id 0 again.
 unsafe @ eng_sq_reset → v {
+    ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
     ? == 0 g_sq_cap {
         = g_sq ( __eng_grown 0 0 1024 )
         = g_sq_cap 1024
@@ -32140,15 +32142,93 @@ unsafe @ eng_byte s w i k → i {
     ^ res
 }
 
-// Is a value of type `t` a view, or a container of views (`?s`, a `Vec s`)?
-// (Not known: yes.)
+// The places in `out`, and those the part `e` of a value has: itself, if it is
+// an element (type `t`) that owns memory, and those in it.
+@ __eng_owned_part i out i e i t i depth → i {
+    ? == t ET_NONE { ^ out } {}
+    : i at ( ep_child 0 e )
+    : ~ i res ? && == e EE_STAR ( et_owning t ) ( sq_add out at ) out
+    : i in ( eng_owned_elements t depth )
+    : ~ i k 0
+    ~ < k ( sq_len in ) { = res ( sq_add res ( ep_cat at ( sq_at in k ) ) ) = k + k 1 }
+    ^ res
+}
+
+// Where a value of type `t` holds elements that own memory: a path to each, of
+// at most `depth` steps. (check.py's owned_elements)
+@ eng_owned_elements i t i depth → i {
+    ? || <= depth 0 || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
+    ? < g_own_el 0 { = g_own_el ( im_new ) } {}
+    : i key + 1 + * t 16 depth
+    : i have ( im_get g_own_el key 0 )
+    ? != have 0 { ^ - have 1 } {}
+    : i kind ( et_kind t )
+    : i d - depth 1
+    : ~ i out 0
+    ? || || == kind EK_VEC == kind EK_BOX == kind EK_SLICE { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
+    ? || == kind EK_OPT == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_T 0 ) ( et_at t ET_E1 ) d ) } {}
+    ? == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_F 0 ) ( et_at t ET_E2 ) d ) } {}
+    ? == kind EK_NAMED {
+        ? ( et_flag t ETF_STRUCT ) {
+            : ~ i k 0
+            ~ < k ( et_at t ET_F_N ) { = out ( __eng_owned_part out ( ee_of ( et_field_name t k ) ) ( et_field_ty t k ) d ) = k + k 1 }
+        } {}
+        ? ( et_flag t ETF_HANDLE ) { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
+        ? ( et_flag t ETF_ENUM ) {
+            : ~ i v 0
+            ~ < v ( et_at t ET_V_N ) {
+                : i at ( __et_variant_at t v )
+                : ~ i k 0
+                ~ < k ( wv_at g_et_w + at 1 ) {
+                    = out ( __eng_owned_part out ( ee_pay ( wv_at g_et_w at ) k ) ( et_of ( wv_at g_et_w + + at 2 k ) ) d )
+                    = k + k 1
+                }
+                = v + v 1
+            }
+        } {}
+    } {}
+    ( im_put g_own_el key + out 1 )
+    ^ out
+}
+
+// `out`, and the views of the elements of an argument that the call at `site` may
+// hand back: of argument `i`, of type `t`, that is at `op` and whose value is `av`
+// - a slice's elements are in what the slice views. An element that gets a new
+// value leaves its container as it is, so a view of the container is not one of
+// them (AGORA-1931).
+@ eng_lent_elements i st i out i site i i i t i op i av → i {
+    : i subs ( eng_owned_elements t PATH_MAX )
+    ? == subs 0 { ^ out } {}
+    : ~ i res out
+    : ~ i of ( sq_add 0 op )
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) { ? >= ( pl_var ( sq_at al k ) ) 0 { = of ( sq_add of ( sq_at al k ) ) } {} = k + k 1 }
+    = k 0
+    ~ < k ( sq_len of ) {
+        : i q ( sq_at of k )
+        : ~ i j 0
+        ~ < j ( sq_len subs ) {
+            : i at ( pl_make ( pl_var q ) ( ep_take ( ep_cat ( pl_path q ) ( sq_at subs j ) ) PATH_MAX ) )
+            ( el_key3 TG_CA site i )
+            = res ( sq_add res ( he_make 0 ( eng_loan st at LK_VIEW ) ) )
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ res
+}
+
+// Is a value of type `t` a view, or does it have a place for one (`?s`, a
+// `Vec s`, a struct with a slice in it)? (Not known: yes.)
 @ et_view_result i t → b {
     ? == t ET_NONE { ^ T } {}
     : i kind ( et_kind t )
     ? ( et_is_view t ) { ^ T } {}
     ? | | == kind EK_OPT == kind EK_VEC == kind EK_BOX { ^ & != ( et_at t ET_E1 ) ET_NONE ( et_view_result ( et_at t ET_E1 ) ) } {}
     ? == kind EK_RES { ^ | & != ( et_at t ET_E1 ) ET_NONE ( et_view_result ( et_at t ET_E1 ) ) & != ( et_at t ET_E2 ) ET_NONE ( et_view_result ( et_at t ET_E2 ) ) } {}
-    ^ F
+    // (a copy of a struct or an enum has what it views in common with it)
+    ^ && == kind EK_NAMED ( et_view_capable t )
 }
 
 // The closure binding `vid` was run, or another thread was handed a copy
@@ -32520,11 +32600,14 @@ unsafe @ eng_byte s w i k → i {
         } {}
         // what a closure the caller chose hands back is its caller's own,
         // and may hold what the closure holds: the views its captures hold
-        = out ( clo_result_views st cav out )
+        // (a raw string comes back a copy, whatever the body lent of it,
+        // MEMORY.md §7.5: it views nothing)
+        : b copied && != dest_ty ET_NONE == ( et_kind dest_ty ) EK_S
+        ? ! copied { = out ( clo_result_views st cav out ) } {}
         // …and views of what it is handed: a body nothing here says - `\
         // String x → ( Vec s ) { … ( string_data x ) … }` - may hand back a
         // holder of views of its arguments (agora #422, AGORA-877)
-        ? ( et_view_result dest_ty ) {
+        ? && ! copied ( et_view_result dest_ty ) {
             = i 0
             ~ < i n {
                 : i op ( wv_at ops + i 1 )
@@ -32532,6 +32615,7 @@ unsafe @ eng_byte s w i k → i {
                 ? & & ( op_is_place op ) != oty ET_NONE ! ( et_scalar oty ) {
                     ( el_key3 TG_CA site i )
                     = out ( sq_add out ( he_make 0 ( eng_loan st op LK_VIEW ) ) )
+                    = out ( eng_lent_elements st out site i oty op ( wv_at avs i ) )
                 } {}
                 = i + i 1
             }
