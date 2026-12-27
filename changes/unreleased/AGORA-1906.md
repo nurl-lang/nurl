@@ -30,6 +30,10 @@
     selected it, stored (`( vec_push [H] v x )`) or put into another parameter's
     place (`= q x`). An option or a `Vec` can be left empty and moves
     (AGORA-1906).
+  - What reads the payload of an option by its number,
+    `: String z . q 1`, also as a block's end or a join's arm, after the
+    option was given another value. Bind the payload in a `??`, whose name
+    keeps the old value (AGORA-1914).
 - **A value given back to the `inout` place it was read out of,
   `: ?H x ? c p ( mk )  = p x`, was released and then used** (AGORA-1906).
 - **A call that hands back one of its temporary arguments released it twice
