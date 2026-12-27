@@ -8907,6 +8907,8 @@ class FnCheck:
                                   lend_owner=(lambda x: True) if v.mut else (lambda x: False))
                 if rv is None or rv[0] not in ("use", "payload"):
                     new = av_held_moved(new)
+                if new is not None:
+                    new = AV(new.own, self.loans_into(new.loans, v.ty), new.alias, new.held, new.call)
                 if jalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, jalias, new.held, new.call)
                 self.join_given(vid, rv)
@@ -10142,12 +10144,25 @@ class FnCheck:
             return pi, p3, kind
         return None
 
+    def same_range(self, lid, ty):
+        """Is loan `lid`, in a value of type `ty`, only that the value names the
+        elements of a slice a parameter holds, as a slice cut out of that one
+        does?  An element given a new value ends it as little as it ends the
+        slice; the loan of the slice itself stays.  (nurlc's el_same_range)"""
+        if ty is None or ty[0] != "slice" or lid not in self.loans or self.deep.get(lid):
+            return False
+        (root, path), kind = self.loans[lid][:2]
+        return (kind == "handle" and root in self.pidx and bool(path) and path[-1] == "*"
+                and self.ty_of_place((root, tuple(path[:-1]))) == ty)
+
     def held_into(self, vid, held):
         """What goes into variable `vid`, `held` (held_moved).  A lend out of a
-        slice of `vid`'s own, `vid` a parameter, is not of anything in it: it
-        is of what that slice viewed, which the parameter came with.  (nurlc's
-        held_into)"""
-        held = held_moved(held)
+        slice of `vid`'s own, `vid` a parameter, is of what that slice viewed
+        too, which the parameter came with: that is what it is to the caller.
+        Here it is of the element as well, and ends where the element is
+        changed.  (nurlc's held_into)"""
+        held = frozenset((hp, l) for hp, l in held_moved(held)
+                         if not self.same_range(l, self.ty_of_place((vid, tuple(hp)))))
         if vid not in self.pidx:
             return held
         out = set()
@@ -10157,13 +10172,17 @@ class FnCheck:
                 for n in range(1, len(place[1]) + 1):
                     ty = self.ty_of_place((vid, tuple(place[1][:n])))
                     if ty is not None and ty[0] == "slice":
-                        l = ph_moved((("ph", vid), (-1 - vid, ()), "held"), tuple(place[1][:n]))
+                        out.add((hp, ph_moved((("ph", vid), (-1 - vid, ()), "held"), tuple(place[1][:n]))))
                         break
             out.add((hp, l))
         return frozenset(out)
 
     def av_held_into(self, vid, av):
-        return AV(av.own, av.loans, av.alias, self.held_into(vid, av.held), av.call) if av is not None and av.held else av
+        return av if av is None else AV(av.own, self.loans_into(av.loans, self.fn.vars[vid].ty), av.alias,
+                                        self.held_into(vid, av.held), av.call)
+
+    def loans_into(self, loans, ty):
+        return frozenset(l for l in loans if not self.same_range(l, ty))
 
     def store_said(self, j, lid, pl):
         """The store of `lid`, `pl` in the summary, into parameter `j`: of what

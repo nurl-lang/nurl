@@ -18296,11 +18296,46 @@ inline @ st_nextv i st i v → i {
     ^ ? == held now av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) now ( av_call av ) )
 }
 
+// Is loan `l`, in a value of type `ty`, only that the value names the elements of
+// a slice a parameter holds, as a slice cut out of that one does? An element
+// given a new value ends it as little as it ends the slice; the loan of the slice
+// itself stays. (check.py's same_range)
+@ el_same_range i l i ty → b {
+    ? || || ! ( el_is_loan l ) != ( el_kind l ) LK_HANDLE != ( el_deep l ) 0 { ^ F } {}
+    : i pl ( el_place l )
+    : i path ( pl_path pl )
+    ? || || < ( pl_var pl ) 0 == path 0 != ( ep_last path ) EE_STAR { ^ F } {}
+    ? < ( fv_pidx ( pl_var pl ) ) 0 { ^ F } {}
+    : i of ( pl_make ( pl_var pl ) ( ep_parent path ) )
+    ^ && ( eng_is_slice of ) == ( eng_ty_of of ) ty
+}
+
+// `av`, a value of type `ty`, without the loans that say only that.
+@ av_loans_into i av i ty → i {
+    ? || || == av 0 == ty ET_NONE != ( et_kind ty ) EK_SLICE { ^ av } {}
+    : i loans ( av_loans av )
+    : ~ i out loans
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        ? ( el_same_range ( sq_at loans k ) ty ) { = out ( sq_del out ( sq_at loans k ) ) } {}
+        = k + k 1
+    }
+    ^ ? == out loans av ( av_make ( av_own av ) out ( av_alias av ) ( av_held av ) ( av_call av ) )
+}
+
 // …of each that goes into variable `vid`. A lend out of a slice of `vid`'s own,
-// `vid` a parameter, is not of anything in it: it is of what that slice viewed,
-// which the parameter came with. (check.py's held_into)
+// `vid` a parameter, is of what that slice viewed too, which the parameter came
+// with: that is what it is to the caller. Here it is of the element as well, and
+// ends where the element is changed. (check.py's held_into)
 @ held_into i vid i held → i {
-    : i of ( held_moved held )
+    : i moved ( held_moved held )
+    : ~ i of moved
+    : ~ i j 0
+    ~ < j ( sq_len moved ) {
+        : i he ( sq_at moved j )
+        ? ( el_same_range ( he_loan he ) ( eng_ty_of ( pl_make vid ( he_path he ) ) ) ) { = of ( sq_del of he ) } {}
+        = j + j 1
+    }
     ? < ( fv_pidx vid ) 0 { ^ of } {}
     : ~ i out of
     : ~ i k 0
@@ -18314,7 +18349,7 @@ inline @ st_nextv i st i v → i {
             : ~ i n 1
             ~ && ! at <= n ( ep_len path ) {
                 ? ( eng_is_slice ( pl_make vid ( ep_take path n ) ) ) {
-                    = out ( sq_add ( sq_del out he ) ( he_make ( he_path he ) ( ph_part - -1 vid ( ep_take path n ) ) ) )
+                    = out ( sq_add out ( he_make ( he_path he ) ( ph_part - -1 vid ( ep_take path n ) ) ) )
                     = at T
                 } {}
                 = n + n 1
@@ -18325,7 +18360,8 @@ inline @ st_nextv i st i v → i {
     ^ out
 }
 
-@ av_held_into i vid i av → i {
+@ av_held_into i vid i av0 → i {
+    : i av ( av_loans_into av0 ( fv_ty vid ) )
     : i held ( av_held av )
     : i now ( held_into vid held )
     ^ ? == held now av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) now ( av_call av ) )
@@ -34267,6 +34303,7 @@ unsafe @ eng_byte s w i k → i {
     : i at_depth ? && && ( fv_carried vid ) != vty ET_NONE == ( et_kind vty ) EK_S 99 ( fv_depth vid )
     : ~ i new ( eng_rvalue st rv ln at_depth vty WK_VAR vid ? | mut ( fv_second vid ) TF_LEND_OWNER 0 vid )
     ? && != ( ec rv ) RV_USE != ( ec rv ) RV_PAYLOAD { = new ( av_held_moved new ) } {}
+    = new ( av_loans_into new vty )
     // (A raw string binding codegen gave a copy of its own - the raw view a
     // value block lent out of one of its own locals, CORE_VF_CPCOPY on the
     // binding (gen_let_or_struct's `__blk_slend`, AGORA-953): it owns the

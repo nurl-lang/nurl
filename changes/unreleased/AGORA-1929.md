@@ -17,6 +17,10 @@
   and its use read freed memory in v0.106.0 and is refused now.
   Migration: read the view before the change, or take it again after it.
 
+  So is a view of such an element that is stored into another field of the same
+  `inout` parameter, `= . k b ( string_data ( slice_at [String] . k a 0 ) )`, once
+  the element has a new value.
+
 - **A view that a callee or a closure moves to another field of its `inout`
   parameter is held there by the caller's binding** (AGORA-1929).
   `@ move inout S k → v { = . k b . k a }`, `S` a struct of two raw strings, then
