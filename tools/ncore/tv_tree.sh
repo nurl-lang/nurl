@@ -11,12 +11,17 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 1
 export NURLC="${NURLC:-$ROOT/build/nurlc}" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}" NURL_STDLIB="${NURL_STDLIB:-$ROOT}"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; trap 'rm -rf "${TMP:?}"' EXIT
+# (A package imports `deps/…`: compiled in a root of its own, as an installed one is.)
+. "$ROOT/tools/pkg_roots.sh"
+export ROOT TMP
 one() {
-  # refused, or no program: nothing to validate. (A package that imports
-  # `deps/…` does not compile from here: said, not passed over, AGORA-1902.)
-  "$NURLC" --check "$1" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; esac; exit 0; }
-  out="$(timeout 300 bash tools/ncore/tv.sh "$1" --journal 2>&1)"
+  src="$1"
+  case "$1" in packages/*/src/main.nu) n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" || exit 1; src=src/main.nu ;; esac
+  # refused, or no program: nothing to validate. (A package that does not compile
+  # here, for a library this host lacks, is said, not passed over: AGORA-1902.)
+  "$NURLC" --check "$src" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; esac; exit 0; }
+  out="$(timeout 300 bash "$ROOT/tools/ncore/tv.sh" "$src" --journal 2>&1)"
   last="$(printf '%s\n' "$out" | grep -a '^validated ' | tail -1)"
   case "$last" in
     *"mismatch 0"*) echo "ok" ;;
@@ -25,6 +30,7 @@ one() {
   esac
 }
 export -f one
+pkg_roots "$TMP"
 if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi \
   | xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} > "$TMP/out"
 grep -v '^ok$' "$TMP/out" | sort

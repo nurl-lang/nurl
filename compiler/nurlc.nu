@@ -45304,28 +45304,47 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     }
 }
 
+// Does the `.` at `lex` read an element of a slice, which its bounds may refuse? (Yes
+// too for what is read out of another read, whose type is not known here.)
+@ __slice_elem_ahead i lex i syms → b {
+    : i nt ( nurl_lex_peek_type lex )
+    ? == nt TT_DOT { ^ T } {}
+    ? != nt TT_IDENT { ^ F } {}
+    ^ ( mem_is_slice_ty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+}
+
 // May what is left of the call or the literal at `lex` leave the function, or the
 // loop round it: is there a `^`, a `\` that may fail, a `break` or a `continue`
-// before its closing bracket? (Not in a closure, whose ways out are its own.)
-unsafe @ __exit_ahead i lex i syms → b {
+// before its closing bracket, or, with `panics`, what may panic: a call, a division,
+// an element of a slice by its number, an `=` (it drops the old value)? (Not in a
+// closure, whose ways out are its own.)
+unsafe @ __exit_ahead i lex i syms b panics → b {
     : i from ( nurl_lex_cur_start lex )
+    // (What is known to have none, for the next one asked: a closure passed over is
+    // not, and the calls of its body ask for themselves.)
+    : ~ i clear from
     ? && && == g_xa_lex lex >= from g_xa_from < from g_xa_to { ^ F } {}
     : ~ i depth 0
     : ~ b found F
     : ~ b done F
     ~ ! done {
         : i tt ( nurl_lex_type lex )
-        ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK { = depth + depth 1 } {
+        ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK {
+            = depth + depth 1
+            ? && panics == tt TT_LPAREN { = found T = done T } {}
+        } {
             ? | | == tt TT_RPAREN == tt TT_RBRACE == tt TT_RBRACK {
                 = depth - depth 1
                 ? < depth 0 { = done T } {}
             } {
+                ? && panics | | | == tt TT_SLASH == tt TT_PERCENT == tt TT_EQ && == tt TT_DOT ( __slice_elem_ahead lex syms ) { = found T = done T } {}
                 ? | | == tt TT_CARET == tt TT_BREAK == tt TT_CONTINUE { = found T = done T } {
                     ? == tt TT_EOF { = done T } {
                         ? == tt TT_BACKSLASH {
                             ? == ( __value_tt lex syms ) TT_BACKSLASH {
                                 ~ && != ( nurl_lex_type lex ) TT_LBRACE != ( nurl_lex_type lex ) TT_EOF { ( nurl_lex_advance lex ) }
                                 ( skip_balanced lex )
+                                = clear ( nurl_lex_cur_start lex )
                                 continue
                             } { = found T = done T }
                         } {}
@@ -45335,7 +45354,7 @@ unsafe @ __exit_ahead i lex i syms → b {
         }
         ? ! done { ( nurl_lex_advance lex ) } {}
     }
-    ? ! found { = g_xa_lex lex = g_xa_from from = g_xa_to ( nurl_lex_cur_start lex ) } {}
+    ? && ! found panics { = g_xa_lex lex = g_xa_from clear = g_xa_to ( nurl_lex_cur_start lex ) } {}
     ( nurl_lex_set_pos lex from )
     ^ found
 }
@@ -45461,29 +45480,86 @@ unsafe @ __exit_ahead i lex i syms → b {
 // `takes_env`, that of whatever closure went in; `viewed`: the temporaries it views.
 @ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s own s lit s env b takes_env s viewed → v {
     : ~ s hand ( __hand_forgets words )
+    // (…a panic too: what no registration among `words` has.)
+    : ~ s bare ``
     ? ( seq ( nurl_llty at ) `i8*` ) {
-        ? != 0 ( nurl_str_len owner ) { = hand ( nurl_str_cat4 hand `r\t` owner `\n` ) } {}
+        ? != 0 ( nurl_str_len owner ) {
+            : s line ( nurl_str_cat3 `r\t` owner `\n` )
+            = hand ( nurl_str_cat hand line )
+            ? < ( nurl_str_find ( nurl_str_cat ` ` words ) ` p|` ) 0 { = bare ( nurl_str_cat line `` ) } {}
+        } {}
     } {
         ? ( __is_closure_ty at ) {
             // (A `sink` holds what goes in: the temporary, or a copy.)
-            ? takes_env { = hand ( nurl_str_cat hand ( __hand_fields syms cg ( nurl_str_cat3 at `|1|` av ) `true` ) ) } {
+            ? takes_env {
+                = bare ( __hand_fields syms cg ( nurl_str_cat3 at `|1|` av ) `true` )
+                = hand ( nurl_str_cat hand bare )
+            } {
                 ? != 0 ( nurl_str_len env ) { = hand ( nurl_str_cat4 hand `c\t` env `\n` ) } {}
             }
         } {
             // (Handed over, to a `sink` or a callee that keeps it, it is
             // the call's - a copy of its own where it was lent.)
             : ~ s cond ( nurl_str_cat own `` )
-            ? && ! ( seq cond `true` ) ! shadowed {
+            ? ! shadowed {
                 : s kept ( nurl_cg_reg cg )
                 : s nk ( mem_arg_not_kept cg cn gn ix F )
                 ( nurl_print `  ` ) ( nurl_print kept ) ( nurl_print ` = xor i1 ` ) ( nurl_print nk ) ( nurl_print `, 1\n` )
-                = cond ? || == 0 ( nurl_str_len cond ) ( seq cond `false` ) kept ( __or_i1 cg cond kept )
+                = bare ( __hand_value syms at av kept )
+                = cond ? || == 0 ( nurl_str_len cond ) ( seq cond `false` ) kept ? ( seq cond `true` ) cond ( __or_i1 cg cond kept )
                 ? != 0 ( nurl_str_len lit ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg lit nk ) ) } {}
             } { ? != 0 ( nurl_str_len lit ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg lit `true` ) ) } {} }
             ? != 0 ( nurl_str_len cond ) { = hand ( nurl_str_cat hand ( __hand_value syms at av cond ) ) } {}
         }
     }
-    ( __hand_push ( nurl_str_cat hand ( __hand_viewed syms viewed ) ) )
+    ( __hand_push ( nurl_str_cat3 ( __hand_journal cg bare ) hand ( __hand_viewed syms viewed ) ) )
+}
+
+// What `lines` release is registered with the journal while it is in hand: a panic
+// in a later argument releases it. The lines that end the registrations (`J`, `P`),
+// which a way out runs first, and the call before it takes the values, __hand_end.
+@ __hand_journal i cg s lines → s {
+    : ~ s rest ( nurl_str_cat lines `` )
+    : ~ s out ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : i nl ( nurl_str_find rest `\n` )
+        : i c ( nurl_str_get rest 0 )
+        : s a ( nurl_str_slice rest 2 - nl 2 )
+        = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+        ? == c 114 {
+            ( mem_journal_push_raw a )
+            = out ( nurl_str_cat4 out `P\t` a `\n` )
+        } {
+            : ~ s word ``
+            ? == c 99 { = word ( mem_journal_push_cloenv cg a ) } {
+                : i t1 ( nurl_str_find a `\t` )
+                : s b ( nurl_str_slice a + t1 1 - - ( nurl_str_len a ) t1 1 )
+                : i t2 ( nurl_str_find b `\t` )
+                : s ty ( nurl_str_slice b 0 t2 )
+                : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ( __jthunk_of ty )
+                ? != 0 ( nurl_str_len fnv ) {
+                    = word ( mem_journal_push_temp_fn cg ty ( nurl_str_slice b + t2 1 - - ( nurl_str_len b ) t2 1 ) ( nurl_str_slice a 0 t1 ) fnv )
+                } {}
+            }
+            ? != 0 ( nurl_str_len word ) { = out ( nurl_str_cat4 out `J\t` ( nurl_str_slice word 2 - ( nurl_str_len word ) 2 ) `\n` ) } {}
+        }
+    }
+    ^ out
+}
+
+// The arguments are made, and the call takes what is in hand from `from` on: it is
+// the callee's, or the caller's by a registration that lasts through the call.
+@ __hand_end i from → v {
+    ~ > g_hand_n from {
+        = g_hand_n - g_hand_n 1
+        : ~ s rest ( nurl_str_cat ( nurl_sym_get g_hand_tab ( nurl_str_cat `hand##` ( nurl_str_int g_hand_n ) ) ) `` )
+        ~ | != 0 ( nurl_str_starts rest `J` ) != 0 ( nurl_str_starts rest `P` ) {
+            : i nl ( nurl_str_find rest `\n` )
+            ( nurl_print ? == ( nurl_str_get rest 0 ) 74 `  call void @nurl_journal_forget_slot(ptr ` `  call void @nurl_journal_forget(i8* ` )
+            ( nurl_print ( nurl_str_slice rest 2 - nl 2 ) ) ( nurl_print `)` ) ( emit_dbg_eol )
+            = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+        }
+    }
 }
 
 // The way out taken here releases what is in hand from `from` on, newest first.
@@ -45504,7 +45580,7 @@ unsafe @ __exit_ahead i lex i syms → b {
                 ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ty ) ) ( nurl_print `(i1 ` ) ( nurl_print ( nurl_str_slice a 0 t1 ) )
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_slice b + t2 1 - - ( nurl_str_len b ) t2 1 ) ) ( nurl_print `)` ) ( emit_dbg_eol )
             } {
-                ( nurl_print ? == c 106 `  call void @nurl_journal_forget_slot(ptr ` ? == c 112 `  call void @nurl_journal_forget(i8* ` ? == c 99 `  call void @nurl_closure_drop(i8* ` `  call void @nurl_free(i8* ` )
+                ( nurl_print ? | == c 106 == c 74 `  call void @nurl_journal_forget_slot(ptr ` ? | == c 112 == c 80 `  call void @nurl_journal_forget(i8* ` ? == c 99 `  call void @nurl_closure_drop(i8* ` `  call void @nurl_free(i8* ` )
                 ( nurl_print a ) ( nurl_print `)` ) ( emit_dbg_eol )
             }
         }
@@ -53787,7 +53863,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : ~ b __xa F
         : ~ s __xa_own ``
         ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-            = __xa ( __exit_ahead lex syms )
+            = __xa ( __exit_ahead lex syms T )
             ? && __xa ! ( is_ident_tok origin_tt ) { = __xa_own ( __hand_own syms cg origin_tt av ) } {}
         } {}
         ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
@@ -53908,11 +53984,11 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s __hw ( nurl_str_slice owned_temps __xa_t0 - ( nurl_str_len owned_temps ) __xa_t0 )
         ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __xa_own __kw_own __cle F __hv ) } {
             ? && && != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
-                ? ( __exit_ahead lex syms ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
+                ? ( __exit_ahead lex syms F ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
             } {}
         }
     }
-    = g_hand_n __hand0
+    ( __hand_end __hand0 )
     ( expect lex TT_RPAREN )
     ? == 1 g_core_live { ( core_kw_note __ck_h __ck_slots ) } {}
     ( mem_emit_string_arg_transfers cg string_transfers )
@@ -55086,16 +55162,6 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
     } {}
 }
 
-// AGORA-1290: substitute the first occurrence of `mark` in `str` with
-// `reg` — a deferred place-load marker replaced by its call-time load
-// register. Unchanged when the marker is absent.
-@ __dl_subst s str s mark s reg → s {
-    : i at ( nurl_str_find str mark )
-    ? < at 0 { ^ ( nurl_str_cat str `` ) } {}
-    : i ml ( nurl_str_len mark )
-    ^ ( nurl_str_cat3 ( nurl_str_slice str 0 at ) reg ( nurl_str_slice str + at ml - - ( nurl_str_len str ) at ml ) )
-}
-
 unsafe @ gen_call i lex i syms i cg → s {
     // (Is this a direct call of a binding a callee lent its closure, and
     // has a call's effect not been recorded yet — an earlier one in the
@@ -55599,23 +55665,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     }
     {}
     : ~ s argstr ``
-    // AGORA-1290: deferred place loads. A lent place argument is read when
-    // the call RUNS (docs/dev/CORE_IR.md §1), not when the argument is
-    // evaluated: the detection in the argument loop records such an
-    // argument (__defer_loads) and its early-loaded register number
-    // (__dl_reg0/__dl_regok, reset at the loop top); the appends write the
-    // argument's marker instead of the early-loaded register exactly when
-    // av still is that register (no transform moved it off the place), and
-    // the flush before the call prints emits the load and substitutes it.
-    // Only ints/bools are carried across the transform region (string
-    // storage there is recycled); the record strings are written at
-    // detection and read after the loop, like first_arg_val.
-    : ~ b __dl_regok F
-    : ~ i __dl_reg0 -1
-    : ~ s __defer_loads ``
-    : ~ s __dl_wraps ``
-    // (…and what empties the place of an `inout` parameter once its load has
-    // run: this argument's, and `marker|instruction` a line.)
     = g_zq_seq + g_zq_seq 1
     : i __zq_at g_zq_seq
     : ~ i first 1
@@ -56063,8 +56112,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         : s bck_arg_val ( nurl_lex_val lex )
         // (…its number as the lists of positions name it.)
         : s arg_ix ( nurl_str_int arg_idx )
-        = __dl_regok F
-        = __dl_reg0 -1
         = g_zq 0
         // (A bare name handed to a call that keeps, shares and lends nothing
         // of an Rc handle leaves a fresh one private: __rcfresh_use.)
@@ -56161,6 +56208,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // binding's backing pointer (`__ptr`) typed `<T>*`; emit no
         // value load. Everything else is the ordinary by-value path.
         : b is_inout_arg ( str_has_index callee_inout arg_idx )
+        // A name is a place the call reads when it runs (docs/dev/CORE_IR.md §1), as
+        // the engine reads it: its whole code, the read, a copy and the hand-over,
+        // waits until the arguments behind it are made (__arg_when_called). Where
+        // none of them calls, assigns or leaves, the place is what it is now.
+        // (AGORA-1290, 1902, 1923, 1924)
+        : b __late && ! is_inout_arg ( __arg_reads_late lex syms bck_arg_tt bck_arg_val )
+        ? __late { ( nurl_print_buf_start ) } {}
         ? && is_inout_arg != 0 g_jpb_any {
             ( __jpb_settle syms cg ( mem_udrop_ptr_of syms ? && == bck_arg_tt TT_DOT ( is_ident_tok ( nurl_lex_peek_type lex ) ) ( nurl_lex_peek_val lex ) bck_arg_val ) )
         } {}
@@ -56546,7 +56600,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
             } {}
             ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-                = __xa ( __exit_ahead lex syms )
+                = __xa ( __exit_ahead lex syms T )
                 ? && __xa ! ( is_ident_tok bck_arg_tt ) { = __xa_own ( __hand_own syms cg bck_arg_tt av ) } {}
             } {}
             = g_ret_call_at __rca_saved
@@ -57432,34 +57486,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // (One its callee may have lent is settled first where this call
         // takes it over — a `sink` parameter, a spawn's handover — agora
         // #552; dropped after the call, a lent one's env is null.)
-        // AGORA-1290: a bare-ident argument of a needs-drop type, handed to
-        // a parameter that is no sink and no autodrop enum, is a place the
-        // call reads WHEN IT RUNS (docs/dev/CORE_IR.md §1) — the engine
-        // already reads it at call time (core_arg_read keeps how=0 places
-        // on CT_OS). Record it: the appends write its marker instead of the
-        // early-loaded register when av still is that register, and the
-        // flush before the call prints emits the load and substitutes it.
-        // An argument a transform moved off the place fails the append's
-        // register check and keeps today's behaviour exactly; the flush
-        // finds no marker in the argument strings and emits nothing.
-        ? ! is_inout_arg {
-            ? ( is_ident_tok bck_arg_tt ) {
-                ? != 0 ( nurl_sym_len2 syms bck_arg_val `__ptr` ) {
-                    ? == 0 ( core_arg_how syms at ) {
-                        ? ! ( str_has_index callee_sink arg_idx ) {
-                            ? ! ( __is_autodrop_enum at syms ) {
-                                : s __dl_ty0 ( nurl_llty at )
-                                ? & < ( nurl_str_find __dl_ty0 ` ` ) 0 & > ( nurl_str_len av ) 2 ( seq ( nurl_str_slice av 0 2 ) `%r` ) {
-                                    = __dl_regok T
-                                    = __dl_reg0 ( nurl_str_to_int ( nurl_str_slice av 2 - ( nurl_str_len av ) 2 ) )
-                                    = __defer_loads ? == 0 ( nurl_str_len __defer_loads )
-                                    ( nurl_str_cat3 ( nurl_str_cat3 `%rDEFER##` arg_ix `##` ) `|` ( nurl_str_cat3 ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `|` __dl_ty0 ) )
-                                    ( nurl_str_cat __defer_loads ( nurl_str_cat4 ` ` ( nurl_str_cat3 `%rDEFER##` arg_ix `##` ) `|` ( nurl_str_cat3 ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `|` __dl_ty0 ) ) )
-                                } {}
-                            } {}
-                        } {}
-                    } {}
-                } {} } {} } {}
         ? & ( __is_closure_ty at ) | ( str_has_index callee_sink arg_idx ) & ! __callee_shadowed ( __thr_is_detach fname ) { = av ( __clo_tmp_settle syms cg at av ) } {}
         : s __cle_tmp ( __clo_temp_owner syms av )
         : s __cle ? != 0 ( nurl_str_len __cle_tmp ) __cle_tmp
@@ -58780,44 +58806,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? & & | ! __jgoes __jkcp ! __apc ? ! summary_callee F ? == 0 ( nurl_str_len arg_lent ) F & ! ( str_has_index callee_sink arg_idx ) != ( nurl_str_get at - ( nurl_str_len at ) 1 ) 42 {
             : b __kbit & ( is_ident_tok bck_arg_tt ) | ( __lent_by_bit syms ( mem_udrop_ptr_of syms bck_arg_val ) ) & ( __is_clo_capture syms bck_arg_val ) ( __clone_supported at syms )
             : s __kfl ? __kbit ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) ( nurl_str_cat `@.__nurl_store.` ( nurl_str_int ( store_flag call_name fname arg_idx ) ) )
-            : ~ b __dl_wcan F
-            ? __dl_regok {
-                = __dl_wcan & ( seq av ( nurl_str_cat `%r` ( nurl_str_int __dl_reg0 ) ) ) ! is_variadic
-                = __dl_wcan & __dl_wcan ! ( seq __atl0 `i8*` )
-            } {}
-            : b __dl_wskip & & == 0 ( nurl_str_starts at `{ i1, ` ) ! ( seq arg_lent `0` ) ( __nc_drop_ty at )
-            ? & __dl_wcan ! __dl_wskip {
-                // AGORA-1290: this argument is a place the call reads when it
-                // runs (a deferral record exists, and av still is its early
-                // register), so the clone-if-kept wrap must clone the
-                // call-time load, not this early one — mem_emit_cloneif_k
-                // would emit the call here, before the later arguments run.
-                // Record the emission instead (everything but the value
-                // operand), hand av the wrap's own register, and let the
-                // flush print load + wrap and substitute that register for
-                // the marker. av moving to the wrap register keeps the gate
-                // honest (__dl_reg0 follows it): a transform that later
-                // emits with av references a register the flush defines —
-                // clang refuses the module rather than silently miscompiling.
-                ( __clone_request at )
-                : s __dl_wm ( __drop_mangle at )
-                : s __dl_wll ( nurl_llty at )
-                : s __dl_wr ( nurl_cg_reg cg )
-                : s __dl_wmark ( nurl_str_cat3 `%rDEFER##` arg_ix `##` )
-                : b __dl_wkr == ( nurl_str_get arg_lent 0 ) 33
-                : s __dl_wlent ? ( seq arg_lent `1` ) `true` arg_lent
-                : s __dl_wkf ? __dl_wkr `r` ``
-                : s __dl_wlops ? __dl_wkr
-                ( nurl_str_cat3 `, ptr ` ( nurl_str_slice arg_lent 1 - ( nurl_str_len arg_lent ) 1 ) `, ` )
-                ( nurl_str_cat3 `, i1 ` __dl_wlent `, ` )
-                : ~ s __dl_wspec ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat ` = call ` __dl_wll ) ` @__nurl_cloneifk` ) __dl_wkf ) `_` ) __dl_wm ) ( nurl_str_cat3 `(ptr ` __kfl __dl_wlops ) )
-                = __dl_wspec ( nurl_str_cat __dl_wspec ( nurl_str_cat __dl_wll ` ` ) )
-                = __dl_wraps ( nurl_str_cat __dl_wraps ( nurl_str_cat ( nurl_str_cat4 __dl_wmark `|` __dl_wr `|` ) ( nurl_str_cat __dl_wspec `\n` ) ) )
-                = av __dl_wr
-                = __dl_reg0 ( nurl_str_to_int ( nurl_str_slice __dl_wr 2 - ( nurl_str_len __dl_wr ) 2 ) )
-            } {
-                = av ( mem_emit_cloneif_k cg at av __kfl arg_lent )
-            }
+            = av ( mem_emit_cloneif_k cg at av __kfl arg_lent )
         } {}
         // …and the same question when the callee has NOT been compiled
         // yet (§2.2 / §6.4). `callee_sink` and the returned-handle
@@ -59510,36 +59499,24 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = av ( mem_sink_str_arg syms cg call_name arg_idx bck_arg_tt bck_arg_val av argument_owner )
             } {}
         } {}
-        // AGORA-1290: defer exactly when av still is the register the
-        // detection recorded — no transform moved the argument off the
-        // place. The expected name is rebuilt fresh here (string storage
-        // across the transform region is recycled); the comparison is
-        // against av read here, not against an early-captured string.
-        : ~ b __dl_fire F
-        ? __dl_regok {
-            : s __dl_exp ( nurl_str_cat `%r` ( nurl_str_int __dl_reg0 ) )
-            : s __dl_avcopy ( nurl_str_cat av `` )
-            = __dl_fire ( seq __dl_avcopy __dl_exp )
-        } {}
-        : ~ s __dl_val ? __dl_fire ( nurl_str_cat3 `%rDEFER##` arg_ix `##` ) av
         ? != first 0
-        { = argstr ( nurl_str_cat3 __atl1 ` ` __dl_val )
+        { = argstr ( nurl_str_cat3 __atl1 ` ` av )
             = first 0
             // Copies, not aliases: at/av are tracked loop-locals whose
             // slots are freed on the next argument's re-entry, while
             // first_arg_* are read after the loop.
             = first_arg_type ( nurl_str_cat at `` )
-            = first_arg_val ( nurl_str_cat __dl_val `` )
+            = first_arg_val ( nurl_str_cat av `` )
         }
         { : s __atl ( nurl_llty at )
-            = argstr ( nurl_str_cat argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
+            = argstr ( nurl_str_cat argstr ( nurl_str_cat4 `, ` __atl ` ` av ) )
             // Lowered like argstr: a dyn call emits these as they are, so
             // an unlowered `u64 %r` reached clang ("expected type") — and,
             // checked first against the method's lowered fn-ptr type, a
             // dyn method's own `u64` parameter refused its `u64` argument.
             = rest_argstr ? == 0 ( nurl_str_len rest_argstr )
-            ( nurl_str_cat3 __atl ` ` __dl_val )
-            ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
+            ( nurl_str_cat3 __atl ` ` av )
+            ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` av ) )
         }
         ? & < arg_idx 62 ( __mx_scalar_ty at ) { = __mx_sc | __mx_sc << 1 arg_idx } {}
         // (A view is no owner, and what it looks into is in hand all the same:
@@ -59548,11 +59525,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
         ( nurl_sym_def syms `__hand_viewed__` `` )
         ? && && && ! __xa != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
-            ? ( __exit_ahead lex syms ) {
+            ? ( __exit_ahead lex syms F ) {
                 ( __hand_push ( nurl_str_cat ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) ) ( __hand_viewed syms __hv ) ) )
             } {}
         } {}
-        ? && __xa ! is_inout_arg {
+        ? __late { ( __arg_when_called ( nurl_print_buf_stop ) ) } {}
+        // (Nor is a place that the call reads when it runs in hand before that.)
+        ? && && __xa ! is_inout_arg ! __late {
             ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av
             ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __xa_own arg_lit_own __xa_env __clo_sink __hv )
         } {}
@@ -59560,8 +59539,10 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     }
     = g_zq 0
     = g_pk_last __pk_acc
+    // (The names among them are read now.)
+    ( __late_now __zq_at )
     // (The call takes them, or drops them after it.)
-    = g_hand_n __hand0
+    ( __hand_end __hand0 )
     ? != 0 ( nurl_str_len __sxr_uses ) { ( __bck_sxr_uses __sxr_uses ( nurl_lex_line lex ) call_name ) } {}
     // (A kept argument of a callee of the program, into the locals among
     // its other arguments — the container it is put into, wherever it is:
@@ -59672,65 +59653,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         }
     }
     {}
-    // AGORA-1290: the deferred place loads run NOW — after every argument
-    // statement and every keyword default, just before the call — so a lent
-    // place is read when the call runs (docs/dev/CORE_IR.md §1), exactly
-    // what the engine proves. Each `marker|ptr|llty` record substitutes its
-    // marker in the argument strings with a fresh load of the place; a
-    // record whose argument a transform moved off the place finds no marker
-    // and emits nothing.
-    ? != 0 ( nurl_str_len __defer_loads ) {
-        : ~ s __dl_frest ( nurl_str_cat __defer_loads `` )
-        ~ != 0 ( nurl_str_len __dl_frest ) {
-            : s __dl_frec ( str_first_word __dl_frest )
-            = __dl_frest ( str_skip_word __dl_frest )
-            : i __dl_fb1 ( nurl_str_find __dl_frec `|` )
-            : s __dl_fmark ( nurl_str_slice __dl_frec 0 __dl_fb1 )
-            : s __dl_fw ( nurl_str_slice __dl_frec + __dl_fb1 1 - - ( nurl_str_len __dl_frec ) __dl_fb1 1 )
-            : i __dl_fb2 ( nurl_str_find __dl_fw `|` )
-            : s __dl_fptr ( nurl_str_slice __dl_fw 0 __dl_fb2 )
-            : s __dl_fty ( nurl_str_slice __dl_fw + __dl_fb2 1 - - ( nurl_str_len __dl_fw ) __dl_fb2 1 )
-            // AGORA-1290: a record whose marker no argument string carries
-            // (the gate refused — a transform moved the argument off the
-            // place) emits nothing at all: its load would be dead.
-            ? & & < ( nurl_str_find argstr __dl_fmark ) 0 < ( nurl_str_find first_arg_val __dl_fmark ) 0 < ( nurl_str_find rest_argstr __dl_fmark ) 0 {
-                continue
-            } {}
-            : s __dl_freg ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __dl_freg )
-            ( nurl_print ` = load ` ) ( nurl_print __dl_fty )
-            ( nurl_print `, ` ) ( nurl_print __dl_fty )
-            ( nurl_print `* ` ) ( nurl_print __dl_fptr ) ( nurl_print `\n` )
-            // A wrap the transform deferred (AGORA-1290): print it on the
-            // fresh load and substitute the wrap's own register, so the call
-            // reads the place when it runs and the callee-keeps copy is made
-            // of that value.
-            : ~ s __dl_wrest ( nurl_str_cat __dl_wraps `` )
-            : ~ b __dl_wdone F
-            ~ & != 0 ( nurl_str_len __dl_wrest ) ! __dl_wdone {
-                : i __dl_wnl ( nurl_str_find __dl_wrest `\n` )
-                : s __dl_wrec ? < __dl_wnl 0 __dl_wrest ( nurl_str_slice __dl_wrest 0 __dl_wnl )
-                = __dl_wrest ? < __dl_wnl 0 `` ( nurl_str_slice __dl_wrest + __dl_wnl 1 - ( nurl_str_len __dl_wrest ) + __dl_wnl 1 )
-                : i __dl_wb1 ( nurl_str_find __dl_wrec `|` )
-                ? ( seq ( nurl_str_slice __dl_wrec 0 __dl_wb1 ) __dl_fmark ) {
-                    : s __dl_wtail ( nurl_str_slice __dl_wrec + __dl_wb1 1 - ( nurl_str_len __dl_wrec ) + __dl_wb1 1 )
-                    : i __dl_wb2 ( nurl_str_find __dl_wtail `|` )
-                    : s __dl_wr ( nurl_str_slice __dl_wtail 0 __dl_wb2 )
-                    : s __dl_wspec ( nurl_str_slice __dl_wtail + __dl_wb2 1 - ( nurl_str_len __dl_wtail ) + __dl_wb2 1 )
-                    ( nurl_print `  ` ) ( nurl_print __dl_wr ) ( nurl_print __dl_wspec ) ( nurl_print __dl_freg ) ( nurl_print `)\n` )
-                    = argstr ( __dl_subst argstr __dl_fmark __dl_wr )
-                    = first_arg_val ( __dl_subst first_arg_val __dl_fmark __dl_wr )
-                    = rest_argstr ( __dl_subst rest_argstr __dl_fmark __dl_wr )
-                    = __dl_wdone T
-                } {}
-            }
-            ? ! __dl_wdone {
-                = argstr ( __dl_subst argstr __dl_fmark __dl_freg )
-                = first_arg_val ( __dl_subst first_arg_val __dl_fmark __dl_freg )
-                = rest_argstr ( __dl_subst rest_argstr __dl_fmark __dl_freg )
-            } {}
-        }
-    } {}
     ( __zero_now __zq_at )
     // Unknown callee: nothing registered a return type for this name —
     // not an @-fn seen by scan_fn_sigs (this file or any '$'-import
@@ -111006,7 +110928,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ? ! ( __agg_field_quiet lex syms fld_first_tt ) {
                 : i n0 ( nurl_str_len __fj_words )
                 = __fj_words ( __agg_field_journal_flush cg __fj_pend __fj_words )
-                ? ( __exit_ahead lex syms ) { ( __hand_push ( __hand_forgets ( nurl_str_slice __fj_words n0 - ( nurl_str_len __fj_words ) n0 ) ) ) } {}
+                ? ( __exit_ahead lex syms F ) { ( __hand_push ( __hand_forgets ( nurl_str_slice __fj_words n0 - ( nurl_str_len __fj_words ) n0 ) ) ) } {}
                 = __fj_pend ``
             } {}
         } {}
@@ -111265,8 +111187,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // A binding moved in hands its value over when the literal is
         // complete: its drop flag is cleared at the `}`, so a later field's
         // expression that panics finds the value the binding's still, and
-        // the unwind drops it once (Agora #741). A last field is the `}`.
-        : b __fj_defer & ( is_ident_tok fld_first_tt ) != ( nurl_lex_peek_type lex ) TT_RBRACE
+        // the unwind drops it once (Agora #741). A last field is the `}`, but
+        // for the copy of what is lent on some runs, which is made before it.
+        : b __fj_defer && ( is_ident_tok fld_first_tt ) || != ( nurl_lex_peek_type lex ) TT_RBRACE && != 0 ( nurl_str_len fld_lent ) ! ( seq fld_lent `0` )
         ? __fj_defer { ( nurl_print_buf_start ) } {}
         : i __mx_ln0 g_alias_lends
         ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! fld_param_lend | agg_returned == 0 ( nurl_str_len __argk ) ! __fk_rawparam
@@ -113063,12 +112986,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? & & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACE ! ( seq actual_fval `zeroinitializer` ) ? ( is_ident_tok fld_first_tt ) != 0 ( nurl_str_len __fj_c ) | | | | | | == fld_first_tt TT_LPAREN == fld_first_tt TT_AT == fld_first_tt TT_BACKSLASH == fld_first_tt TT_DOT == fld_first_tt TT_LBRACK == fld_first_tt TT_LBRACE | == fld_first_tt TT_QUEST == fld_first_tt TT_QUESTQUEST {
             ? ! ( seq __lm_l `1` ) {
                 = __fj_pend ( nurl_str_cat4 __fj_pend actual_fty `\t` ( nurl_str_cat4 actual_fval `\t` __fj_c `\n` ) )
-                ? ( __exit_ahead lex syms ) { ( __hand_push ( __hand_fields syms cg ( nurl_str_cat4 actual_fty `|` __fj_c ( nurl_str_cat `|` actual_fval ) ) `true` ) ) } {}
+                ? ( __exit_ahead lex syms F ) { ( __hand_push ( __hand_fields syms cg ( nurl_str_cat4 actual_fty `|` __fj_c ( nurl_str_cat `|` actual_fval ) ) `true` ) ) } {}
             } {}
         } {}
         // (A variant's payload is a word or a box by now: the value that went in,
         // where it was the literal's, and the box.)
-        ? && && != 0 g_auto_drop_strings >= enum_paycount 0 && ! __ao_tag ( __exit_ahead lex syms ) {
+        ? && && != 0 g_auto_drop_strings >= enum_paycount 0 && ! __ao_tag ( __exit_ahead lex syms F ) {
             : ~ s hand ? || == 0 ( nurl_str_len __fj_c ) ( seq __lm_l `1` ) `` ( __hand_fields syms cg ( nurl_str_cat4 fty `|` __fj_c ( nurl_str_cat `|` fval ) ) `true` )
             ? != 0 ( nurl_str_ends enum_boxes ( nurl_str_cat ` ` actual_fval ) ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg ( nurl_str_cat `!box|1|` actual_fval ) `true` ) ) } {}
             ( __hand_push hand )
@@ -113359,7 +113282,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             ? ! ( __agg_field_quiet lex syms ( nurl_lex_type lex ) ) {
                 : i n0 ( nurl_str_len __se_words )
                 = __se_words ( __agg_field_journal_flush cg __se_pend __se_words )
-                ? ( __exit_ahead lex syms ) { ( __hand_push ( __hand_forgets ( nurl_str_slice __se_words n0 - ( nurl_str_len __se_words ) n0 ) ) ) } {}
+                ? ( __exit_ahead lex syms F ) { ( __hand_push ( __hand_forgets ( nurl_str_slice __se_words n0 - ( nurl_str_len __se_words ) n0 ) ) ) } {}
                 = __se_pend ``
             } {}
         } {}
@@ -113489,7 +113412,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? & & != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RBRACK | ( __is_closure_ty vt ) ( __slice_owns_elems ( nurl_llty elem_ty ) ) {
             ? ! | __se_bare ( seq v `zeroinitializer` ) {
                 = __se_pend ( nurl_str_cat4 __se_pend ( nurl_llty elem_ty ) `\t` ( nurl_str_cat v `\n` ) )
-                ? ( __exit_ahead lex syms ) { ( __hand_push ( __hand_fields syms cg ( nurl_str_cat3 ( nurl_llty elem_ty ) `|true|` v ) `true` ) ) } {}
+                ? ( __exit_ahead lex syms F ) { ( __hand_push ( __hand_fields syms cg ( nurl_str_cat3 ( nurl_llty elem_ty ) `|true|` v ) `true` ) ) } {}
             } {}
         } {}
         = vals ? == 0 count v ( nurl_str_cat vals ( nurl_str_cat ` ` v ) )
@@ -142974,9 +142897,44 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat3 ( nurl_sym_get g_impl_name_syms key ) text `\n` ) )
 }
 
+// Is the argument at `lex` (its first token `tt`, `name`) a name that the call reads
+// when it runs, and may an argument behind it call, assign or leave the function? Only
+// a value with a destructor is a place to the engine: a number is read where it stands.
+@ __arg_reads_late i lex i syms i tt s name → b {
+    ? || ! ( is_ident_tok tt ) == 0 ( nurl_sym_len2 syms name `__ptr` ) { ^ F } {}
+    ^ && && == 0 ( core_arg_how syms ( nurl_sym_get syms name ) ) != ( nurl_lex_peek_type lex ) TT_RPAREN ( __exit_ahead lex syms T )
+}
+
+// `text` is the code of an argument that is a name, all of it: the read of the place,
+// a copy of what is only lent, the hand-over. It runs when the call does. Until then
+// the binding owns its value: for a later argument that panics, leaves the function or
+// gives the binding a new value. Read and handed over in its turn, the value was
+// nobody's when a later argument panicked, the way out of a `\` released it unread,
+// and a later argument that replaced it released it under the callee. (A slot the text
+// makes and fills with a constant is there from here on: a way out may read it.)
+@ __arg_when_called s text → v {
+    : ~ s rest ( nurl_str_cat text `` )
+    : ~ s late ``
+    : ~ b made F
+    ~ != 0 ( nurl_str_len rest ) {
+        : i nl ( nurl_str_find rest `\n` )
+        : s line ( nurl_str_slice rest 0 + nl 1 )
+        = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+        : b slot >= ( nurl_str_find line ` = alloca ` ) 0
+        ? || slot && made != 0 ( nurl_str_starts line `  store i1 1, i1* ` ) { ( nurl_print line ) } { = late ( nurl_str_cat late line ) }
+        = made slot
+    }
+    : s key ( nurl_str_cat `late##` ( nurl_str_int g_zq ) )
+    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat ( nurl_sym_get g_impl_name_syms key ) late ) )
+}
+
+// …the arguments of the `n`-th call are made: the names among them are read, in order.
+@ __late_now i n → v { ( __queue_out ( nurl_str_cat `late##` ( nurl_str_int n ) ) ) }
+
 // …the arguments of the `n`-th call are: it runs next.
-@ __zero_now i n → v {
-    : s key ( nurl_str_cat `zq##` ( nurl_str_int n ) )
+@ __zero_now i n → v { ( __queue_out ( nurl_str_cat `zq##` ( nurl_str_int n ) ) ) }
+
+@ __queue_out s key → v {
     : s all ( nurl_sym_get g_impl_name_syms key )
     ? == 0 ( nurl_str_len all ) { ^ v } {}
     ( nurl_print all )
@@ -160858,6 +160816,59 @@ unsafe @ __fold_replay → v {
     ^ & == g_fold_k 1 == g_fold_x 0
 }
 
+// The number N of the slot `%j<N>`, or its own-flag slot `%k<N>`, that ends at `e`
+// (__jt_reg), its letter in g_fold_x; -1 for any other name.
+@ __fold_jt_at i ls i e → i {
+    : ~ i q - e 1
+    : ~ i v 0
+    : ~ i ten 1
+    ~ && > q ls && >= ( __fold_byte q ) 48 <= ( __fold_byte q ) 57 {
+        = v + v * ten - ( __fold_byte q ) 48
+        = ten * ten 10
+        = q - q 1
+    }
+    : i c ( __fold_byte q )
+    ? || || == q - e 1 ! | == c 106 == c 107 != ( __fold_byte - q 1 ) 37 { ^ -1 } {}
+    = g_fold_x c
+    ^ v
+}
+
+// Is [ls, le) a line of a temporary's registration whose own-flag folds false? Then
+// it is no temporary (the flag only ever falls: __temp_moved), and the stores into its
+// slots, the registration and what ends it are not written. The slots are no registers
+// of the table, whose record N, the number being theirs alone, keeps the answer.
+@ __fold_jt_dead i ls i le b call → b {
+    ? call {
+        ? ! ( __fold_at ls `  call void @nurl_journal_` 26 ) { ^ F } {}
+        : i a ? ( __fold_at + ls 26 `push_drop2(ptr %j` 17 ) + ls 41 ? ( __fold_at + ls 26 `forget_slot(ptr %j` 18 ) + ls 42 -1
+        ? < a 0 { ^ F } {}
+        : ~ i e + a 2
+        ~ && < e le && >= ( __fold_byte e ) 48 <= ( __fold_byte e ) 57 { = e + e 1 }
+        : i n ( __fold_jt_at ls e )
+        ^ && >= n 0 == 3 ( __fold_get n 3 )
+    } {}
+    : i n ( __fold_jt_at ls le )
+    ? < n 0 { ^ F } {}
+    ? == 3 ( __fold_get n 3 ) { ^ T } {}
+    // The flag's store: this line, or the one after the value's.
+    : ~ i fs ls
+    : ~ i fe le
+    ? == g_fold_x 106 {
+        ? ! ( __fold_at ls `  store ` 8 ) { ^ F } {}
+        = fs + le 1
+        ? ( __fold_at fs `  %k` 4 ) { = fs + ( __fold_next fs g_fold_fn_end 10 ) 1 } {}
+        ? >= fs g_fold_fn_end { ^ F } {}
+        = fe ( __fold_next fs g_fold_fn_end 10 )
+        ? || != n ( __fold_jt_at fs fe ) != g_fold_x 107 { ^ F } {}
+    } {}
+    ? ! ( __fold_at fs `  store i1 ` 11 ) { ^ F } {}
+    ? ! ( __fold_arg_false + fs 11 fe ) { ^ F } {}
+    // (…and the registration is what follows it.)
+    ? ! ( __fold_at + fe 1 `  call void @nurl_journal_push_drop2(ptr %j` 43 ) { ^ F } {}
+    ( __fold_put n 3 3 )
+    ^ T
+}
+
 // Pass 2 over one line [ls, le] (le at its newline).
 unsafe @ __fold_emit_line i ls i le i part → v {
     // The line's own register, `  %rN`, for the write at the end.
@@ -160921,6 +160932,7 @@ unsafe @ __fold_emit_line i ls i le i part → v {
     // A flag store needs an `s` as the third byte, each `  call void @…`
     // shape below a `c`.
     : i c2 ( __fold_byte + ls 2 )
+    ? && | == c2 115 == c2 99 ( __fold_jt_dead ls le == c2 99 ) { ^ v } {}
     ? & != 0 g_fold_nf == c2 115 {
         : i sf ( __fold_store_flag ls le )
         ? & >= sf 0 >= ( __fold_get sf 3 ) 3 { ^ v } {}

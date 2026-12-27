@@ -1,0 +1,40 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+fresh: [drop 4] = 8
+binding: [drop 4] = 8
+divided by: [drop 4] = 7
+literal: [drop 4] = 8
+binding in a literal: [drop 4] = 8
+nested: [drop 4] = 8
+text:  = 36
+lent text:  = 40
+some: [drop 4] = 8
+none:  = 4
+vec: [drop 4][drop 5] = 6
+closure:  = 36
+two: [drop 5][drop 4] = 13
+one of two: [drop 1][drop 4] = 9
+a join: [drop 4] = 8
+inner: [drop 5][drop 4] = 13
+element: [drop 4] = 9
+lent: [drop 4] = 8
+fresh: [drop 9] caught
+binding: [drop 9] caught
+divided by: [drop 9] caught
+literal: [drop 9] caught
+binding in a literal: [drop 9] caught
+nested: [drop 9] caught
+text:  caught
+lent text:  caught
+some: [drop 9] caught
+none:  caught
+vec: [drop 9][drop 10] caught
+closure:  caught
+two: [drop 10][drop 9] caught
+one of two: [drop 9] caught
+a join: [drop 9] caught
+inner: [drop 10][drop 9] caught
+element: [drop 9] caught
+lent: [drop 9] caught

@@ -2110,6 +2110,15 @@ invoked. An argument passed to an `inout` parameter takes the address
 of its binding when that argument is evaluated; the call happens after
 every argument has been evaluated.
 
+A binding whose type owns something (a `String`, a `Vec`, a type with a
+destructor, a struct, an enum or an option that holds one), named as an
+argument, is read when the call happens, whatever the parameter does with
+it. It owns its value until then: a later argument that gives it a new
+value gives the callee that value, `( f x { = x ( mk 9 ) 4 } )`, and one
+that leaves the function or panics leaves `x` to its own scope. A value
+that owns nothing (a number, a raw string, a struct of them) is read
+where it stands.
+
 An `inout` borrow therefore lives for the duration of the call. With `f`
 taking its first parameter `inout`, the reads of `c` in `( f c ( g c ) )`
 and `( f c . c n )` happen before the borrow starts and are accepted
