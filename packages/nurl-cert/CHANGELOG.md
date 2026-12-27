@@ -2,6 +2,8 @@
 
 ## [0.21.2] — 2026-12-26
 
+A bundle whose program holds one of the two shapes below is checked by 0.21.2 or later: an older `nurl-cert verify` reads the compiled code again and calls the shape a mismatch.
+
 ### Fixed
 
 - **`tv` called two more sound shapes a mismatch.**

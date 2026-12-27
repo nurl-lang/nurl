@@ -81612,7 +81612,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : ~ s rest ( nurl_str_cat caps `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? ! ( __scalar_ty ( nurl_sym_get syms w ) ) { ( __rpg_write syms w `m` ) } {}
+        ? ( __may_hold_share ( nurl_sym_get syms w ) syms ) { ( __rpg_write syms w `m` ) } {}
     }
 }
 
@@ -117674,6 +117674,9 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // body — its statements must not inline into the enclosing
     // function's list (where they would conflate same-named bindings).
     = g_bck_closure_depth + g_bck_closure_depth 1
+    // (a shared handle in hand is this body's, __opens_note)
+    : b __cl_opens0 && != 0 g_fn_opens != 0 ( nurl_sym_len g_fn_opens `#clo` )
+    ? __cl_opens0 { ( nurl_sym_set g_fn_opens `#clo` `` ) } {}
     : i __hand0 g_hand_base
     = g_hand_base g_hand_n
     : i __crb_saved g_clo_ret_body
@@ -118564,6 +118567,11 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     : s __cl_ceffs ( __word_union __cl_effs ( __clo_asg_effs syms __cl_asg ) )
     ? && == 1 g_rpg_on != 0 ( nurl_str_len __cl_ceffs ) { ( __rpg_clo_effs syms __cl_ceffs ) } {}
     ? && == 1 g_rpg_on != 0 ( nurl_sym_len g_fn_opens `#clo` ) { ( __rpg_clo_opens syms captured_vars ) } {}
+    // (…and of the closure around this one, which captured what this one did; behind
+    // it, of no other)
+    ? != 0 g_fn_opens {
+        ? == 0 g_bck_closure_depth { ( nurl_sym_set g_fn_opens `#clo` `` ) } { ? __cl_opens0 { ( nurl_sym_set g_fn_opens `#clo` `1` ) } {} }
+    } {}
     ? & != 0 __sx_me != 0 ( nurl_str_len __cl_ceffs ) {
         : s __cm_sx ( __clo_caps_sx syms captured_vars )
         ? != 0 ( nurl_str_len __cm_sx ) { ( bck_stash_clox ( __clo_routes_add `` -2 __cl_ceffs ) __cl_line0 __cm_sx F ) } {}
@@ -135718,6 +135726,61 @@ unsafe @ __cc_walk_r s ty i syms → s {
 // Rc, or a closure)?
 @ __cc_holds_rc s ty i syms → b {
     ^ != 0 ( nurl_str_len ( __cc_edges ty syms ) )
+}
+
+// Can a value of type `ty` hold a handle on a value that others share (an Rc, a
+// Shared, a Weak)? A closure, an interface's value, a pointer and a library's handle
+// that names no type of its own may.
+@ __may_hold_share s ty i syms → b {
+    = g_share_gen + g_share_gen 1
+    ^ ( __may_hold_share_r ty syms )
+}
+
+@ __may_hold_share_r s ty i syms → b {
+    : i n ( nurl_str_len ty )
+    ? || < n 2 ( __scalar_ty ty ) { ^ F } {}
+    // (each is asked once in a question, as in __share_in)
+    ? == ( nurl_sym_int2 g_impl_name_syms `mhsq##` ty ) g_share_gen { ^ F } {}
+    ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `mhsq##` ty ) ( nurl_str_int g_share_gen ) )
+    ? || || ( __is_closure_ty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) == ( nurl_str_get ty - n 1 ) 42 { ^ T } {}
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ || ( __may_hold_share_r ( __wrap_part ty 0 ) syms ) ( __may_hold_share_r ( __wrap_part ty 1 ) syms ) } {}
+    ? != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? ( seq ty `%String` ) { ^ F } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __may_hold_share_r ( __vec_elem_llvm ty ) syms ) } {}
+    ? ( __is_libh ty ) {
+        : s b ( __libh_base ty )
+        : i na ( count_words ( nurl_sym_get2 g_impl_name_syms `libhta##` ty ) )
+        ? || == na 0 ( str_contains_word `Rc Shared Weak` b ) { ^ T } {}
+        : ~ i k 0
+        ~ < k na {
+            ? ( __may_hold_share_r ( __libh_targ ty k ) syms ) { ^ T } {}
+            = k + k 1
+        }
+        ^ F
+    } {}
+    : s sname ( nurl_str_slice ty 1 - n 1 )
+    : s vlist ( nurl_sym_get2 syms sname `__variants` )
+    ? != 0 ( nurl_str_len vlist ) {
+        : i scan_n ( nurl_str_len vlist )
+        : ~ i scan_p 0
+        ~ < scan_p scan_n {
+            : i scan_e ( __word_end vlist scan_n scan_p ) : s vname ( __span_dup vlist scan_p scan_e ) = scan_p + scan_e 1
+            : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vname `__paycount` ) )
+            : ~ i pi 0
+            ~ < pi pc {
+                ? ( __may_hold_share_r ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) ) syms ) { ^ T } {}
+                = pi + pi 1
+            }
+        }
+        ^ F
+    } {}
+    : i fc ( nurl_str_to_int ( nurl_sym_get2 syms sname `__field_count` ) )
+    : ~ i fi 0
+    ~ < fi fc {
+        ? ( __may_hold_share_r ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) syms ) { ^ T } {}
+        = fi + fi 1
+    }
+    ^ F
 }
 
 // Does a value of type `ty` hold anything the collector must see — an Rc

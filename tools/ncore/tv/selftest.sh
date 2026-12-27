@@ -2328,6 +2328,13 @@ if "$NURL_CERT" tv "$TMP/pn_other.ll" "${PNJ[@]}" -v | grep -q "^mismatch: "; th
   echo "ok: a_helper_that_empties_nothing caught"
 else echo "FAIL: a_helper_that_empties_nothing not caught"; fail=1; fi
 
+# …nor one that stores a zero of another type, which leaves the value there
+sed 's/^  store %__opt.H zeroinitializer, ptr %p$/  store {} zeroinitializer, ptr %p/' "$TMP/pn.ll" > "$TMP/pn_empty.ll"
+cmp -s "$TMP/pn.ll" "$TMP/pn_empty.ll" && { echo "FAIL: pn_empty's edit did not apply"; fail=1; }
+if "$NURL_CERT" tv "$TMP/pn_empty.ll" "${PNJ[@]}" -v | grep -q "^mismatch: "; then
+  echo "ok: a_helper_that_stores_a_zero_of_no_size caught"
+else echo "FAIL: a_helper_that_stores_a_zero_of_no_size not caught"; fail=1; fi
+
 # 17. A call that hands back one of the values made for it: the result is that
 # value by a second name, with a journal entry of its own while the other one's
 # destructor runs. The entry left out, the value released twice, or never: caught.

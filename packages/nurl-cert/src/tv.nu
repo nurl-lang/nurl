@@ -2488,6 +2488,32 @@ $ `tv_core.nu`
     ^ out
 }
 
+// Are `a` and `b` one type, by a name of it or by its text?
+@ __tv_same_ty LlMod m s a s b → b {
+    : String x ( __tv_ty_text m a )
+    ^ && > ( string_len x ) 0 ( string_eq x ( __tv_ty_text m b ) )
+}
+
+// What the named type `ty` stands for; another type as it is written.
+@ __tv_ty_text LlMod m s ty → String {
+    : i ti ( ll_map_get . m type_idx ty )
+    ^ ( string_trim ? < ti 0 ( string_from ty ) ( vec_at [String] . m type_body ti ) )
+}
+
+// The type that the last load of `place` before line `k` reads (`` for none).
+@ __tv_load_ty ( Vec String ) lines i k s place → String {
+    : ~ i j - k 1
+    ~ >= j 0 {
+        : s ln ( string_data ( vec_at [String] lines j ) )
+        ? == ( __tv_line_kind ln ) 1 {
+            : LlLoad pl ( ll_parse_load ln )
+            ? && == . pl status 1 ( nc_is . pl ptr place ) { ^ ( string_trim . pl ty ) } {}
+        } {}
+        = j - j 1
+    }
+    ^ ( string_new )
+}
+
 // Is the pointer `place` of `f` named only as itself: what a load reads, what a
 // store writes through, an argument of a call? (`getelementptr i8, ptr %p, i64 0`
 // is a second name of it, and a write through that one is not seen as one of it.)
@@ -2586,8 +2612,9 @@ $ `tv_core.nu`
 }
 
 // Is the `__nurl_zero_if.<n>` that line `ls` calls nurlc's own: a zero value
-// stored through `p` where `c` is true, and nothing else?
-@ __tv_zeroif_canonical LlMod m s ls → b {
+// stored through `p` where `c` is true, and nothing else? (The whole of a value of
+// type `ty`: `store {} zeroinitializer` empties nothing.)
+@ __tv_zeroif_canonical LlMod m s ls s ty → b {
     : LlCall c ( ll_parse_call ls )
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i k 0
@@ -2598,7 +2625,8 @@ $ `tv_core.nu`
             : s head `%c i1\n%p ptr\nentry:\n  br i1 %c, label %z, label %x\nz:\n  store `
             : s tail ` zeroinitializer, ptr %p\n  br label %x\nx:\n  ret void\n`
             : i at ( nurl_str_find ( string_data t ) tail )
-            ^ && && ( string_starts_with t head ) > at 0 && == + at ( nurl_str_len tail ) ( string_len t ) < ( nurl_str_find ( string_data ( string_substr t ( nurl_str_len head ) - at ( nurl_str_len head ) ) ) `\n` ) 0
+            : i hn ( nurl_str_len head )
+            ^ && && ( string_starts_with t head ) > at hn && == + at ( nurl_str_len tail ) ( string_len t ) ( __tv_same_ty m ( string_data ( string_substr t hn - at hn ) ) ty )
         } {}
         = k + k 1
     }
@@ -6665,7 +6693,7 @@ $ `tv_core.nu`
                     : ~ i zk 0
                     ~ && one < zk ( vec_len [String] zrs ) {
                         : i zv ( ll_map_get . meta reg_slot ( string_data ( vec_at [String] zrs zk ) ) )
-                        ? && && >= zv n_fixed == ( vec_at [i] . abs sk zv ) SS_EMPTY && ! ( tv_chg abs zv ) ( __tv_zeroif_canonical m ls ) {
+                        ? && && >= zv n_fixed == ( vec_at [i] . abs sk zv ) SS_EMPTY && ! ( tv_chg abs zv ) ( __tv_zeroif_canonical m ls ( string_data ( __tv_load_ty . blk lines k ( string_data . zif b ) ) ) ) {
                             : TvOp zop @ TvOp { OP_NEW zv 0 }
                             ( vec_push [TvOp] ops zop )
                             : b _z ( tv_step_abs abs zop )
