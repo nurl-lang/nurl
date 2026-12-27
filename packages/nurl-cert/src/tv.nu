@@ -8294,7 +8294,10 @@ $ `tv_core.nu`
                                             // (while a refusal is recorded the walk reads on for
                                             // its graph, with the value taken as handed on)
                                             ? > ( string_len lax_mis ) 0 { ( vec_push [String] sink_regs ar_s ) } {
-                                                ^ ( __tv_res_unsup fname `an owed value passed to a callee with no summary, which borrows it` )
+                                                // (one that a call through a value was handed has no answer as it is)
+                                                ? & >= vs 0 ( vec_at [b] . abs hv vs ) { ? == 0 ( string_len lax_val ) { = lax_val ( string_from `a value given away in a call through a value, which no summary names` ) } {} } {
+                                                    ^ ( __tv_res_unsup fname `an owed value passed to a callee with no summary, which borrows it` )
+                                                }
                                             }
                                         } {}
                                     } {}
@@ -8316,7 +8319,11 @@ $ `tv_core.nu`
                                 : i vs ( ll_map_get . meta reg_slot ( string_data ar_s ) )
                                 ? & >= vs 0 & >= ( tv_ss_grp abs vs ) 0 ! ( tv_has_other_grp abs vs ( tv_ss_grp abs vs ) ) {
                                     ? > ( string_len lax_mis ) 0 { ( vec_push [String] sink_regs ar_s ) } {
-                                        ^ ( __tv_res_unsup fname `an owed value passed to a call whose callee's argument modes are not known` )
+                                        // (an argument marked as handed over just above has no answer,
+                                        // and hides no other value's leak: the walk reads on)
+                                        ? ( vec_at [b] . abs hv vs ) { ? == 0 ( string_len lax_val ) { = lax_val ( string_from `an owed value passed to a call whose callee's argument modes are not known` ) } {} } {
+                                            ^ ( __tv_res_unsup fname `an owed value passed to a call whose callee's argument modes are not known` )
+                                        }
                                     }
                                 } {}
                                 = ri + ri 1
@@ -8943,9 +8950,11 @@ $ `tv_core.nu`
                     }
                     ? ! ( tv_ret_ok abs ) {
                         // Check if any leaking alloca had unk_src / maybe_early / mem_forget
+                        // (but a value that a call through a value was handed: that
+                        // one has no answer, and says nothing of another that leaks)
                         : ~ i si 0
                         ~ < si n_alloca {
-                            ? & >= ( tv_ss_grp abs si ) 0 | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
+                            ? & & >= ( tv_ss_grp abs si ) 0 ! ( vec_at [b] . abs hv si ) | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
                                 ^ ( __tv_res_unsup fname `value leaks at return (untracked source / possible clone / mem_forget)` )
                             } {}
                             = si + si 1
@@ -8953,7 +8962,7 @@ $ `tv_core.nu`
                         // …or a register loaded from such a slot holds it
                         : ~ i vsi n_alloca
                         ~ < vsi ( vec_len [i] . abs sk ) {
-                            ? >= ( tv_ss_grp abs vsi ) 0 {
+                            ? & >= ( tv_ss_grp abs vsi ) 0 ! ( vec_at [b] . abs hv vsi ) {
                                 : String vsk ( string_new )
                                 ( string_push_int vsk vsi )
                                 : i vfrom ( ll_map_get vload_src ( string_data vsk ) )

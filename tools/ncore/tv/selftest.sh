@@ -1121,6 +1121,15 @@ lw a_literal_lent_back_whole_never_released_is_not_validated "validated 0," "/@_
 "$NURLC" "$D/binding_moved_into_a_call_read_for_its_later_argument.nu" > "$TMP/lw.ll" || exit 1
 "$NURLC" --emit-core "$D/binding_moved_into_a_call_read_for_its_later_argument.nu" > "$TMP/lw.core" || exit 1
 vok __nurl_fn.mk "$TMP/lw.ll" --sums "$TMP/lw.core" --fn __nurl_fn.mk || { echo "FAIL: a binding read for a later argument after its move does not validate"; fail=1; }
+# (The compiler reads the binding for the later argument first; the flag down in
+# front of that read, as it was written before, is one value all the same: the
+# edits below are of that form)
+read -r MS ML MR <<< "$(awk '/^define %M @__nurl_fn.mk\(/{m=1} m && /= load %C, %C\* /{s=$NF; l[$1]=1; q=p; p=$1} m && /= call %M @__nurl_fn.blank\(/{print s, p, q; exit}' "$TMP/lw.ll")"
+[ -n "$MR" ] || { echo "FAIL: mk's slot and reads are not found in the LLVM"; fail=1; }
+awk -v r="$MR" '/^define %M @__nurl_fn.mk\(/{m=1} m && /^}/{m=0} FNR==NR{if(m && /^  store i1 0, ptr /)f=$0; next} m && $0==f{next} m && $1==r{print f} {print}' "$TMP/lw.ll" "$TMP/lw.ll" > "$TMP/lw_first.ll"
+cmp -s "$TMP/lw.ll" "$TMP/lw_first.ll" && { echo "FAIL: the flag down in front of the read: the edit did not apply"; fail=1; }
+mv "$TMP/lw_first.ll" "$TMP/lw.ll"
+vok __nurl_fn.mk "$TMP/lw.ll" --sums "$TMP/lw.core" --fn __nurl_fn.mk || { echo "FAIL: a binding read for a later argument with its flag down does not validate"; fail=1; }
 mv1() {  # mv1 <what> <sed on mk> [<the last line's start>]
   sed "/^define %M @__nurl_fn.mk(/,/^}/{ $2 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
   if cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
@@ -1133,13 +1142,13 @@ mv1 a_binding_moved_into_a_call_released_by_its_frame_is_caught 's/@__dropif_C(i
 mv1 a_binding_moved_into_a_call_its_flag_left_up_is_caught '/store i1 0/d'
 # (…its slot written to in between, by the address of a field or by a callee
 # handed that address: what is read there then is not known to be that value)
-mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_before_the_read 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  store %Vec__i64 zeroinitializer, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
-mv1 a_binding_moved_into_a_call_its_address_handed_on_before_the_read 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  call void @__nurl_zero_if.9(i1 true, ptr %zf)\n&/' "validated 0, unsupported 1, mismatch 0"
-mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_a_selected_address 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  %zs = select i1 true, ptr %zf, ptr %zf\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
-mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_an_address_named_load 's/^  %r23 = load/  %load = getelementptr %C, ptr %r3, i32 0, i32 0\n  %zs = bitcast ptr %load to ptr\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
-mv1 a_binding_moved_into_a_call_a_field_of_it_given_the_address_of_a_journal_call 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  store ptr @nurl_journal_forget_slot, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_before_the_read 's/^  '"$ML"' = load/  %zf = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  store %Vec__i64 zeroinitializer, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_its_address_handed_on_before_the_read 's/^  '"$ML"' = load/  %zf = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  call void @__nurl_zero_if.9(i1 true, ptr %zf)\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_a_selected_address 's/^  '"$ML"' = load/  %zf = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  %zs = select i1 true, ptr %zf, ptr %zf\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_an_address_named_load 's/^  '"$ML"' = load/  %load = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  %zs = bitcast ptr %load to ptr\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_a_field_of_it_given_the_address_of_a_journal_call 's/^  '"$ML"' = load/  %zf = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  store ptr @nurl_journal_forget_slot, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
 # (the callee keeps it, so it may still be there: no answer, never `validated`)
-mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* %r3\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
+mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* '"$MS"'\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
 # (AGORA-1840) A capture given away in a call through a value: no answer.
 # Another value of the body's that a path does not release: caught.
 ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
@@ -1153,6 +1162,11 @@ ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
 }
 MIS="validated 0, unsupported 0, mismatch 1"
 GIV="$D/capture_given_away_in_a_call_through_a_value.nu"
+# (its registers: the capture's slot and flag, the two bits of the check, the value
+# read, the callee and its environment, the call's result, the last read of the flag)
+read -r GS GF GB GT GA GC GE GR GL <<< "$("$NURLC" "$GIV" | awk '/^define void @__closure_1\(/{m=1} m && /= alloca %String$/{s=$1} m && /= load i1, /{if(!b)b=$1; else if(!k)k=$1; else l=$1}
+  m && /= load %String, / && $NF==s{a=$1} m && /^  store i1 0, i1\* /{f=$NF} m && /= extractvalue /{e=c0; c0=$1; if($NF==0)c=$1; else e=$1} m && /= call i1 %r/{r=$1} m && /^}/{print s, f, b, k, a, c, e, r, l; exit}')"
+[ -n "$GL" ] || { echo "FAIL: the closure's registers are not found in the LLVM"; fail=1; }
 ed1 a_capture_given_away_in_a_call_through_a_value_has_no_answer "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" ""
 OWN='s/^entry:/&\n  %zo = alloca %String\n  %zf = alloca i1\n  store i1 0, i1* %zf/;s/^  ret void/  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %zo\n  store i1 1, i1* %zf\n  GOTO\nzd:\n  %zg = load i1, i1* %zf\n  call void @__dropif_String(i1 %zg, ptr %zo)\n  br label %zx\nzx:\n&/'
 ed1 beside_it_a_value_released_on_every_path "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" "${OWN/GOTO/br label %zd}"
@@ -1160,20 +1174,20 @@ ed1 beside_it_a_value_released_on_one_path_is_caught "$GIV" __closure_1 "$MIS" "
 ed1 beside_it_a_value_released_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/ret void}"
 # (…nor does the slot's name stand for the value: given another one after the
 # call, or named by a call that no path reaches)
-ed1 its_slot_given_another_value_never_released_is_caught "$GIV" __closure_1 "$MIS" 's/^  ret void/  call void @__nurl_fn.drop__String(%String %r24)\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %r17\n  store i1 1, i1* %r18\n&/'
+ed1 its_slot_given_another_value_never_released_is_caught "$GIV" __closure_1 "$MIS" 's/^  ret void/  call void @__nurl_fn.drop__String(%String '"${GA}"')\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* '"${GS}"'\n  store i1 1, i1* '"${GF}"'\n&/'
 # (a body that releases the capture itself: validated, a call in a block that no
 # path reaches or not; a part of a released value handed over is none of what its
 # slot holds now; one path hands it over, the other leaks it)
-RELS='/^  store i1 0, i1\* %r18/d;s/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0/'
+RELS='/^  store i1 0, i1\* '"${GF}"'/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0/'
 ed1 the_capture_released_and_not_given_away "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "$RELS"
-ed1 a_value_given_away_only_where_no_path_goes_is_not_given_away "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "$RELS;"'s/^}/zc:\n  %zr = call i1 %r26(i8* %r27, %String %r24)\n  ret void\n}/'
-ed1 a_part_of_a_released_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* %r18/d;s/^  %r28 = call i1 .*/  %zt = extractvalue %String %r24, 0\n  %zg = load i1, i1* %r18\n  call void @__dropif_String(i1 %zg, ptr %r17)\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %r17\n  store i1 1, i1* %r18\n  %r28 = call i1 %r26(i8* %r27, i64 %zt)/;s/^  %r30 = load i1.*/  store i1 0, i1* %r18\n&/'
-ed1 a_value_given_away_on_one_path_and_leaked_on_the_other_is_caught "$GIV" __closure_1 "$MIS" 's/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0\n  br i1 %r22, label %zskip, label %zhand\nzhand:\n  %zq = load %String, %String* %r17\n  %zr = call i1 %r26(i8* %r27, %String %zq)\n  br label %zskip\nzskip:/'
+ed1 a_value_given_away_only_where_no_path_goes_is_not_given_away "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "$RELS;"'s/^}/zc:\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String '"${GA}"')\n  ret void\n}/'
+ed1 a_part_of_a_released_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;s/^  '"${GR}"' = call i1 .*/  %zt = extractvalue %String '"${GA}"', 0\n  %zg = load i1, i1* '"${GF}"'\n  call void @__dropif_String(i1 %zg, ptr '"${GS}"')\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* '"${GS}"'\n  store i1 1, i1* '"${GF}"'\n  '"${GR}"' = call i1 '"${GC}"'(i8* '"${GE}"', i64 %zt)/;s/^  '"${GL}"' = load i1.*/  store i1 0, i1* '"${GF}"'\n&/'
+ed1 a_value_given_away_on_one_path_and_leaked_on_the_other_is_caught "$GIV" __closure_1 "$MIS" 's/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zskip, label %zhand\nzhand:\n  %zq = load %String, %String* '"${GS}"'\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String %zq)\n  br label %zskip\nzskip:/'
 # (…nor does a scalar read at the slot's address stand for its value, nor a
 # call on one path for the leak of another that a join cannot take in)
-ed1 a_bit_of_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zb = load i1, ptr %zo\\n  %zc = call i1 %r26(i8* %r27, i1 %zb)\\n  ret void}"
-ed1 a_leak_a_join_cannot_take_in_beside_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* %r18/d;/%r2[34] = load/d;s/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0\n  br i1 %r22, label %zleak, label %zchoose\nzchoose:\n  br i1 %r19, label %zhand, label %zdrop\nzhand:\n  %zq = load %String, %String* %r17\n  %zr = call i1 %r26(i8* %r27, %String %zq)\n  store i1 0, i1* %r18\n  br label %zend\nzend:\n  ret void\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n&/'
-ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* %r18/d;/%r2[34] = load/d;s/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0\n  br i1 %r22, label %zleak, label %zdrop\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n  %zr = call i1 %r26(i8* %r27)\n&/'
+ed1 a_bit_of_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zb = load i1, ptr %zo\\n  %zc = call i1 ${GC}(i8* ${GE}, i1 %zb)\\n  ret void}"
+ed1 a_leak_a_join_cannot_take_in_beside_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;/'"${GA}"' = load/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zleak, label %zchoose\nzchoose:\n  br i1 '"${GB}"', label %zhand, label %zdrop\nzhand:\n  %zq = load %String, %String* '"${GS}"'\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String %zq)\n  store i1 0, i1* '"${GF}"'\n  br label %zend\nzend:\n  ret void\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n&/'
+ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;/'"${GA}"' = load/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zleak, label %zdrop\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"')\n&/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;
@@ -2362,9 +2376,9 @@ else echo "FAIL: a_load_of_no_size_before_a_zero_of_no_size not caught"; fail=1;
 "$NURLC" --emit-core "$D/argument_handed_back_as_the_result.nu" > "$TMP/ab.core" || exit 1
 ABJ=(--sums "$TMP/ab.core" --journal --core "$TMP/ab.core" --nurlc "$NURLC" --fn __nurl_fn.keeps_the_first)
 vok __nurl_fn.keeps_the_first "$TMP/ab.ll" "${ABJ[@]}" || { echo "FAIL: an argument handed back as the result does not validate"; fail=1; }
-fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /store %H %r30, ptr %j/{j=substr($NF, 3)} m && j != "" && $0 ~ ("%[jk]" j "([^0-9]|$)"){next}' "${ABJ[@]}"
+fn_edit a_result_in_no_journal_while_a_destructor_runs "$TMP/ab.ll" keeps_the_first 'm && /= call %H @__nurl_fn.first\(/{r=$1} m && r != "" && index($0, "store %H " r ", ptr %j"){j=substr($NF, 3)} m && j != "" && $0 ~ ("%[jk]" j "([^0-9]|$)"){next}' "${ABJ[@]}"
 fn_edit an_argument_released_beside_the_result_it_is "$TMP/ab.ll" keeps_the_first 'm && /call void @__dropifv_H\(/{l=$0; sub(/%H %r[0-9]+/, "%H %r0", l); print l}' "${ABJ[@]}"
-fn_edit a_result_that_is_an_argument_never_released "$TMP/ab.ll" keeps_the_first 'm && (/call void @__dropif_H\(i1 true/ || /store %H %r30, %H\*/){next}' "${ABJ[@]}"
+fn_edit a_result_that_is_an_argument_never_released "$TMP/ab.ll" keeps_the_first 'm && /= call %H @__nurl_fn.first\(/{r=$1} m && (/call void @__dropif_H\(i1 true/ || (r != "" && index($0, "store %H " r ", %H*"))){next}' "${ABJ[@]}"
 # …nor where the argument is a copy on some runs only, and the value it was made
 # of on the others: the result is as uncertain as it is
 fn_edit_any a_result_that_may_be_a_copy_released_as_one "$TMP/ab.ll" keeps_the_first 'm && /call %H @__nurl_fn.first\(/{print "  %mc = call %H @__nurl_cloneif_H(i1 %.c, %H %r0)"; sub(/%H %r0,/, "%H %mc,")}' "${ABJ[@]}"
