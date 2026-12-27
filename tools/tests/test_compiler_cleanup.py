@@ -81,6 +81,69 @@ class CompilerCleanupTest(unittest.TestCase):
         self.assertGreater(len(tags), 30)
         self.assertEqual(len({value for _, value in tags}), len(tags), sorted(tags, key=lambda t: int(t[1])))
 
+    def test_compiler_key_isolation_table_is_complete(self):
+        # Every compiler-internal symbol-table key in compiler/nurlc.nu must be
+        # listed in __COMP_WHOLE_KEYS / __COMP_SIDE_KEYS / __COMP_PREFIX_KEYS so
+        # no user identifier can overwrite compiler metadata (AGORA-1552).
+        source = (ROOT / 'compiler/nurlc.nu').read_text()
+        def parse_list(name):
+            m = re.search(rf'^: s {name} `([^`]*)`', source, re.M)
+            self.assertIsNotNone(m, f'missing {name} in compiler/nurlc.nu')
+            return set(m.group(1).split())
+
+        listed_whole = parse_list('__COMP_WHOLE_KEYS')
+        listed_side = parse_list('__COMP_SIDE_KEYS')
+        listed_prefix = parse_list('__COMP_PREFIX_KEYS')
+        listed_all = listed_whole | listed_side | listed_prefix
+
+        fn_defs = set(re.findall(
+            r'^\s*(?:pub\s+|inline\s+|unsafe\s+|simd\s+)*@\s+([a-zA-Z_][a-zA-Z0-9_]*)\b',
+            source, re.M))
+
+        whole = set()
+        for m in re.finditer(
+            r'nurl_sym_(?:def|def_module|get|get_here|len|set|set_deep|int|append|append_word|append_line|has_word|word_index|depth_of|index_of|tail)\s+\S+\s+`(__[a-zA-Z0-9_]+)`',
+            source):
+            k = m.group(1)
+            if k.endswith('__') or (k not in fn_defs and not k.startswith('__nurl_')):
+                whole.add(k)
+
+        side = set()
+        for m in re.finditer(
+            r'nurl_sym_(?:get2|len2|int2|has_word2)\s+\S+\s+\S+\s+`(__[a-zA-Z0-9_]+)`',
+            source):
+            side.add(m.group(1))
+        for m in re.finditer(
+            r'(?:sym_word_set|sym_list_has)\s+\S+\s+\S+\s+`(__[a-zA-Z0-9_]+)`',
+            source):
+            side.add(m.group(1))
+        for m in re.finditer(r'nurl_str_cat[234]?\s+([^)\n]+)', source):
+            args = m.group(1)
+            lits = re.findall(r'`(__[a-zA-Z0-9_]+)`', args)
+            if not lits:
+                continue
+            if re.match(r'^\s*`(__[a-zA-Z0-9_]+)`', args):
+                for l in lits[1:]:
+                    side.add(l)
+            else:
+                for l in lits:
+                    side.add(l)
+
+        prefix = set()
+        for m in re.finditer(
+            r'nurl_sym_(?:def|def_module|get|get_here|len|set|set_deep|int|append|append_word|append_line|has_word|word_index|depth_of|index_of|tail)\s+\S+\s+\(\s*nurl_str_cat[234]?\s+`(__[a-zA-Z0-9_]+)`',
+            source):
+            k = m.group(1)
+            if k not in ('__enc_', '__len_'):
+                prefix.add(k)
+
+        missing_whole = sorted(whole - listed_all)
+        missing_side = sorted(side - listed_side)
+        missing_prefix = sorted(prefix - listed_prefix)
+        self.assertEqual(missing_whole, [], f'missing whole keys in __COMP_WHOLE_KEYS: {missing_whole}')
+        self.assertEqual(missing_side, [], f'missing side keys in __COMP_SIDE_KEYS: {missing_side}')
+        self.assertEqual(missing_prefix, [], f'missing prefix keys in __COMP_PREFIX_KEYS: {missing_prefix}')
+
     def test_all_corpus_rejections_release_the_compilation(self):
         # Derive the sweep from current golden verdicts instead of preserving
         # a historical count. Use the real runners' per-fixture compiler flags.
