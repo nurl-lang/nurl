@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_named_as_a_library_generic_behind_an_alias.nu:10:7: error: two types are named 'Rc' and this could mean either: the type declared at compiler/tests/diag_type_named_as_a_library_generic_behind_an_alias.nu:7 and the generic struct declared in stdlib/std/rc.nu. Types share one namespace at file scope, and a module of the standard library keeps its own names under an import alias too. Rename the one that is yours.
+    : Rc c @ Rc { 4 }
+      ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

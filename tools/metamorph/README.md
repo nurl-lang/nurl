@@ -165,3 +165,11 @@ worse failure. Removing an entry is progress — fix the checker, then
 Adding a spelling costs three lines and is the point: if you fix a checker
 hole, add the spelling that was missing *and* the two neighbours nobody
 tried.
+
+## The library under an alias (`library_alias.py`)
+
+nurlc's rules know the standard library's types and functions by name, so an
+import alias must change no answer. `library_alias.py` compiles each hole
+probe, test and example twice, as it is and with an alias on its library
+imports: the two modules are the same, or both programs are refused with the
+same message. CI compares every 8th (`--shard 1/8`), `fuzz.yml` all of them.

@@ -1295,6 +1295,13 @@ jobs:
         # Two seconds, and it uses the build/nurlc from ./build.sh above.
         run: ./tools/metamorph/spellings.py
 
+      - name: An import alias of a library module changes no answer
+        # tools/metamorph/library_alias.py: the hole probes, the corpus and the
+        # examples, each with and without an alias on its library imports: the
+        # same module, or the same refusal. Every 8th here, half a minute on
+        # four cores; fuzz.yml compares all of them every week.
+        run: ./tools/metamorph/library_alias.py --shard 1/8
+
       - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
         # tools/fuzz/typematrix.py: every construct with a value of every
         # type in its places. A fixed 1/23 of the 140 000 programs here,

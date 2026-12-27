@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Dual-licensed under MIT (LICENSE-MIT) or Apache-2.0 (LICENSE-APACHE) at your option.
+"""tools/metamorph/library_alias.py — an import alias of a standard library
+module changes no answer.
+
+nurlc's rules know the library's types and functions by name (an `Rc` stays on
+its thread, `rc_set` ends the views of a payload). So a program must get the
+same answer when it imports the library under an alias. Every program given is
+compiled twice, as it is and with an alias on each of its library imports and
+`zq::` before each library name it uses:
+
+  - accepted: the two modules are the same but for the places a message names;
+  - refused:  both are, and the first error (by text) is the same.
+
+Usage:
+  tools/metamorph/library_alias.py                 # probes, corpus, examples
+  tools/metamorph/library_alias.py --shard K/N     # every Nth of them, from the Kth
+  tools/metamorph/library_alias.py FILE.nu …       # some
+  NURLC=path                                       # another compiler
+
+Exit: 0 = every answer is the same, 1 = one differs, 2 = nothing was compared.
+"""
+
+import collections
+import concurrent.futures
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+NURLC = os.environ.get("NURLC", str(ROOT / "build" / "nurlc"))
+ALIAS = "zq"
+SKIPPED = "skipped"
+
+DECL_FN = re.compile(r"(?:(?:pub|unsafe|inline|simd(?: v4)?) )*@ ([A-Za-z]\w*)")
+DECL_TYPE = re.compile(r"(?:pub )?: (?:\| )?([A-Z]\w*)\s*[\[{]")
+OWN = re.compile(r"(?:^|\n)\s*(?:(?:pub|unsafe|inline) )*(?:@|: \||:) ([A-Za-z_]\w*)")
+IMPORT = re.compile(r"^(\s*\$ `stdlib/[^`]*`)[ \t]*$", re.M)
+ALIASED = re.compile(r"^\s*\$ `[^`]*`[ \t]+[A-Za-z_]", re.M)
+TOKEN = re.compile(r"`[^`]*`|//[^\n]*|::|[A-Za-z_]\w*|\s+|.", re.S)
+# Where the source stands: a panic's text holds `file:line:col`, and the length
+# of that text is in the type of its constant.
+PLACE = re.compile(r":\d+:\d+")
+STR_TYPE = re.compile(r"\[\d+ x i8\]")
+
+
+def library_names():
+    names = set()
+    for path in (ROOT / "stdlib").rglob("*.nu"):
+        for line in path.read_text(errors="replace").splitlines():
+            m = DECL_FN.match(line) or DECL_TYPE.match(line)
+            if m:
+                names.add(m[1])
+    return names
+
+
+def aliased(src, names):
+    own = set(OWN.findall(src))
+    out, before = [], ""
+    for tok in TOKEN.findall(IMPORT.sub(lambda m: m[1] + " " + ALIAS, src)):
+        # (after a `.` a word may be a field's name, which no alias stands before)
+        if tok in names and tok not in own and before not in (".", "::"):
+            out.append(ALIAS + "::")
+        out.append(tok)
+        if not tok.isspace() and not tok.startswith("//"):
+            before = tok
+    return "".join(out)
+
+
+def compile_one(path):
+    r = subprocess.run([NURLC, path], cwd=ROOT, capture_output=True, text=True,
+                       errors="replace", timeout=300)
+    return r.returncode, r.stdout, r.stderr
+
+
+def errors(text):
+    text = PLACE.sub("", text.replace(ALIAS + "::", ""))
+    return sorted(re.findall(r"error: (.{0,60})", text))[:1]
+
+
+def module(text):
+    return STR_TYPE.sub("[N x i8]", PLACE.sub("", text))
+
+
+def compare(path, names, tmp):
+    """(kind, detail) of one program; kind `same` or `refused` is right."""
+    src = pathlib.Path(path).read_text(errors="replace")
+    if not IMPORT.search(src) or ALIASED.search(src):
+        return SKIPPED, ""
+    base = os.path.basename(path)
+    answers = []
+    for which, text in (("a", src), ("b", aliased(src, names))):
+        # (names of one length, so that the texts that hold them are too)
+        f = pathlib.Path(tmp, which, base)
+        f.write_text(text)
+        try:
+            rc, out, err = compile_one(str(f))
+        except subprocess.TimeoutExpired:
+            return "timeout", which
+        answers.append((rc, out.replace(f"{tmp}/{which}/", ""), err))
+    (rc1, out1, err1), (rc2, out2, err2) = answers
+    if rc1 < 0 or rc2 < 0:
+        return "crash", f"exit {rc1} and {rc2}"
+    if (rc1 == 0) != (rc2 == 0):
+        said = "only under the alias" if rc2 else "only without the alias"
+        return "verdict", f"refused {said}: {errors(err2 or err1)}"
+    if rc1 == 0:
+        return ("same", "") if module(out1) == module(out2) else ("module", "")
+    e1, e2 = errors(err1), errors(err2)
+    return ("refused", "") if e1 == e2 else ("message", f"{e1} / {e2}")
+
+
+def main():
+    args = sys.argv[1:]
+    shard = (1, 1)
+    if args[:1] == ["--shard"]:
+        k, _, n = "".join(args[1:2]).partition("/")
+        if not (k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+            print("library_alias.py: --shard K/N, with 1 <= K <= N", file=sys.stderr)
+            return 2
+        shard, args = (int(k), int(n)), args[2:]
+    files = args or [
+        str(p) for d in ("tools/fuzz/holes", "compiler/tests", "examples")
+        for p in sorted((ROOT / d).glob("*.nu"))]
+    files = files[shard[0] - 1::shard[1]]
+    names = library_names()
+    count = collections.Counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        for d in ("a", "b"):
+            os.mkdir(os.path.join(tmp, d))
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+            jobs = [pool.submit(compare, f, names, tmp) for f in files]
+            for f, job in zip(files, jobs):
+                kind, detail = job.result()
+                count[kind] += 1
+                if kind not in ("same", "refused", SKIPPED):
+                    print(f"DIFFERS {f}: {kind} {detail}")
+    right = count["same"] + count["refused"]
+    wrong = sum(count.values()) - right - count[SKIPPED]
+    print(f"library alias: {right} answers the same ({count['same']} accepted, "
+          f"{count['refused']} refused), {wrong} differ, "
+          f"{count[SKIPPED]} import no library or have aliases already")
+    if wrong:
+        return 1
+    return 0 if right else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

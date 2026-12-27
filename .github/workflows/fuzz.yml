@@ -218,6 +218,12 @@ jobs:
           FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/typematrix.json" \
             python3 tools/fuzz/typematrix.py --cures --backend
 
+      - name: An import alias of a library module changes no answer (every program)
+        if: success() || failure()
+        # tools/metamorph/library_alias.py: the hole probes, the corpus and the
+        # examples; CI compares every 8th. Three minutes on four cores.
+        run: python3 tools/metamorph/library_alias.py
+
       - name: Altered programs (one slip each)
         if: success() || failure()
         # Programs of the tree with one word changed: accepted by nurlc and

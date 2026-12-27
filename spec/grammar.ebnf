@@ -130,7 +130,9 @@ simd_prefix = 'simd' ( 'v4' )? ;
      rewritten to match. The renamed names are reached from the importer
      via `alias::name`, which the lexer fuses into the same single IDENT
      `alias__name`. FFI declarations (`& STR @ name …`), trait / impl
-     methods and struct field names are NOT renamed.
+     methods and struct field names are NOT renamed. A module of the
+     standard library is not renamed at all: `alias::name` is a second
+     spelling of its `name`.
      Example:  $ `stdlib/core/mem` m
                ( m::alloc [u] 16 )   — call alloc from the `m` module
      Nested aliased imports compose: an alias applied here is in effect

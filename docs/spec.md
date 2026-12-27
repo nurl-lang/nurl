@@ -239,22 +239,40 @@ global namespace unchanged:
 $ `stdlib/core/string.nu`
 ```
 
-With an alias, every top-level `@`-function, struct/enum type (a generic
-struct included: `( geo::Pair i )`), enum variant, and global
-of any type defined in the imported file is renamed
-to `alias__name` by a pre-tokenisation source rewrite; internal
-cross-calls inside the imported file are rewritten to match. The
-renamed names are reached from the importer via `alias::name`, which
-the lexer fuses into the same single identifier:
+With an alias, a module of the program's own has names of its own: every
+top-level `@`-function, struct/enum type (a generic struct included:
+`( geo::Pair i )`), enum variant, and global of any type defined in the
+imported file is renamed to `alias__name` by a pre-tokenisation source
+rewrite; internal cross-calls inside the imported file are rewritten to
+match. The renamed names are reached from the importer via `alias::name`,
+which the lexer fuses into the same single identifier:
+
+```nurl
+$ `shapes.nu` geo                 // declares `Point` and `make_point`
+
+@ main → i {
+    : geo::Point p ( geo::make_point 3 4 )   // geo__Point, geo__make_point
+    ^ - . p x 3
+}
+```
+
+A module of the standard library keeps its names under an alias, which is a
+second spelling of them:
 
 ```nurl
 $ `stdlib/core/mem.nu` m
 
 unsafe @ scratch → v {
-    : *u p ( m::alloc [u] 16 )    // resolves to alias-rewritten `m__alloc`
+    : *u p ( m::alloc [u] 16 )    // `alloc`
     ( nurl_free # s p )
 }
 ```
+
+The rules for threads, shared handles and views know the library's types and
+functions by name (`docs/MEMORY.md`), so an alias changes nothing about a
+program's meaning or safety. A program that imports a library module, with an
+alias or without, declares no type or function that clashes with a name of
+that module.
 
 FFI declarations (`& "lib" @ name …`) and trait/impl methods are
 intentionally **not** renamed — FFI symbols resolve at the linker by

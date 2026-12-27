@@ -51864,7 +51864,7 @@ unsafe @ __lex_one i lex i base → v {
                     : ~ i sl 0
                     ~ != & # i . sp + id_start sl 255 58 { = sl + sl 1 }
                     : s sk ( nurl_str_cat4 `sp##` # s ( nurl_peek p LX_FILENAME ) `|` ( nurl_str_slice # s idp 0 sl ) )
-                    ? != 0 ( nurl_sym_len g_alias_tab sk ) {
+                    ? && != 0 ( nurl_sym_len g_alias_tab sk ) ! ( __alias_own_name # s ( nurl_peek p LX_FILENAME ) # s idp sl ) {
                         : s pv ( nurl_sym_get g_alias_tab sk )
                         : i pl - ( nurl_str_len pv ) 1
                         : i rl - - n sl 2
@@ -52542,6 +52542,15 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
     ^ ( __spelt_text t ( nurl_lex_filename h ) )
 }
 
+// Is `w` (`n__x`, read of an `n::x` in `file`, the alias `n` its first `al`
+// bytes) a name of a module that has its names from `file`'s own `$ path n`?
+// One alias may stand for two modules, and the other may be the library's or one
+// imported before, whose names are spelled another way.
+@ __alias_own_name s file s w i al → b {
+    ? == 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat4 `own##` file `|` ( nurl_str_slice w 0 al ) ) ) { ^ F } {}
+    ^ != 0 ( nurl_sym_len2 g_alias_tab `full##` w )
+}
+
 @ __spelt_text s t s file → s {
     : ( Slice u ) b ( slice_of_str t )
     : i n ( slice_len [u] b )
@@ -52564,7 +52573,9 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
                     ~ && < k n ( __ident_byte ( slice_byte b k ) ) { = k + k 1 }
                     ? && == ( slice_byte b k ) 58 == ( slice_byte b + k 1 ) 58 {
                         : s sk ( nurl_str_cat4 `sp##` file `|` ( nurl_str_slice t at - k at ) )
-                        ? != 0 ( nurl_sym_len g_alias_tab sk ) {
+                        : ~ i e + k 2
+                        ~ && < e n ( __ident_byte ( slice_byte b e ) ) { = e + e 1 }
+                        ? && != 0 ( nurl_sym_len g_alias_tab sk ) ! ( __alias_own_name file ( nurl_str_cat3 ( nurl_str_slice t at - k at ) `__` ( nurl_str_slice t + k 2 - e + k 2 ) ) - k at ) {
                             : s pv ( nurl_sym_get g_alias_tab sk )
                             = out ( nurl_str_cat3 out ( nurl_str_slice t from - at from ) ( nurl_str_slice pv 1 - ( nurl_str_len pv ) 1 ) )
                             = from + k 2
@@ -125374,7 +125385,14 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                             // far from the source.
                             ? & != 0 g_generic_struct_syms
                             != 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` )
-                            { ( die_pos lex tline tcol ( nurl_str_cat
+                            {  // (A type of the program's own of that name beside it.)
+                                : s __own ( nurl_sym_get2 g_fn_pos_syms `ty##` name )
+                                ? != 0 ( nurl_str_len __own ) {
+                                    ( die_pos lex tline tcol ( nurl_str_cat
+                                    ( nurl_str_cat4 `two types are named '` name `' and this could mean either: the type declared at ` __own )
+                                    ( nurl_str_cat3 ` and the generic struct declared in ` ( nurl_sym_get2 g_generic_struct_syms name `__sfile` ) `. Types share one namespace at file scope, and a module of the standard library keeps its own names under an import alias too. Rename the one that is yours.` ) ) )
+                                } {}
+                                ( die_pos lex tline tcol ( nurl_str_cat
                                 ( nurl_str_cat4 `generic struct '` name `' used without type arguments in ` ctx )
                                 ( nurl_str_cat3 ` — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( ` name ` i )' — the parenthesised form, one argument per type parameter.` ) ) ) }
                             {}
@@ -131375,13 +131393,15 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // that saw it first. (The scans that read every import before the first
 // declaration is compiled run under the pipeline's frame alone: a `die`
 // there — an alias's own spelling — ends the run with that one error.)
-@ __import_alias_check i lex i line i col s alias → v {
+@ __import_alias_check i lex i line i col s alias s path → v {
     ? | >= ( nurl_str_find alias `__` ) 0 != 0 ( nurl_str_ends alias `_` ) {
         ( die_pos lex line col ( nurl_str_cat
         ( nurl_str_cat3 `the import alias '` alias `' ` )
         ( nurl_str_cat3 ? >= ( nurl_str_find alias `__` ) 0 `holds '__'` `ends in '_'`
         `: the alias stands before each of the module's names with '__' between — its 'Point' is spelled '` ( nurl_str_cat alias `__Point' — and the alias is read up to the first '__' there, so one of its own, or a '_' right before it, moves where it ends. Use single underscores inside the alias, or none ('geo', 'my_geo').` ) ) ) )
     } {}
+    // (Nothing is spelled with an alias of the library's modules.)
+    ? ( bck_trusted_file path ) { ^ } {}
     ? == 0 g_import_aliases { = g_import_aliases ( nurl_sym_new ) } {}
     : b said ( seq ( nurl_sym_get g_import_aliases alias ) `2` )
     : s tprev ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `ty##` alias ) )
@@ -146676,7 +146696,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( nurl_lex_advance lx )
             // (A file that is not there is reported where the import is read.)
             ? && && ( __file_name_ok sub ) == ( nurl_file_exists sub ) 1 || == 0 ( nurl_str_len g_import_roots ) ( __import_allowed sub ) {
-                ( __alias_note_types sub ! ( __import_alias_tok lx ) )
+                ( __alias_note_types sub || ( bck_trusted_file sub ) ! ( __import_alias_tok lx ) )
             } {}
         } {}
     }
@@ -146884,6 +146904,8 @@ unsafe @ __ar_mark_cur i lx i flags → v {
 //   `sp##<file>|<alias>`   → for an alias the lexer reads as another
 //                            spelling of a module imported before (agora
 //                            #694): `=` + the prefix `alias::` stands for.
+//   `own##<file>|<alias>`  → `1` where an import in the file gave a module the
+//                            names `alias__x` (__alias_own_name).
 //   `first##<key>`, `firstat##<key>` → the spelling a module was first
 //                            imported under (`=` + alias), and where.
 // (g_alias_tab itself is declared beside the lexer, which reads it.)
@@ -146978,6 +147000,11 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     ^ ( nurl_sym_has_word g_imp_files rk ( __imp_file_id to ) )
 }
 
+// The file `lex` reads gave a module its names by the alias `alias`.
+@ __alias_note_own i tab i lex s alias → v {
+    ? != 0 ( nurl_str_len alias ) { ( nurl_sym_def tab ( nurl_str_cat4 `own##` ( nurl_lex_filename lex ) `|` alias ) `1` ) } {}
+}
+
 // One module, one set of names (agora #694). A file is compiled once, under
 // the spelling its first import gave it: plain, or `m` (its names then
 // `m__x`). A later `$ path n` — in the same file or another — is that same
@@ -146986,6 +147013,12 @@ unsafe @ __ar_mark_cur i lx i flags → v {
 // import), so every importer reaches the one compiled module however it
 // spells it. Its names cannot be bare a second time, though: a plain
 // import after an aliased one is refused at the import, naming both.
+// A module of the standard library has one spelling, its own: an alias of it
+// is a second spelling from its first import on (`r::Rc` is `Rc`). The rules
+// of threads, of shared handles, of views and of what a call takes over know
+// the library's types and functions by name, and a renamed `r__Rc` was a type
+// none of them knew: its count crossed threads, and a view of its payload was
+// read after `r::rc_set` had released it (AGORA-1606).
 // Called by every pass at every `$` (idempotent); `lex` is on the token
 // after the import, and its lookahead is read again when a spelling is
 // registered, so the very next token already sees it.
@@ -146995,12 +147028,13 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     : s fk ( nurl_str_cat `first##` key )
     : s here ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int line ) )
     ? == 0 ( nurl_sym_len tab fk ) {
-        ( nurl_sym_def tab fk ( nurl_str_cat `=` alias ) )
+        : b own ( bck_trusted_file path )
+        ( nurl_sym_def tab fk ( nurl_str_cat `=` ? own `` alias ) )
         ( nurl_sym_def tab ( nurl_str_cat `firstat##` key ) here )
-        ^
+        ? ! own { ( __alias_note_own tab lex alias ) ^ } {}
     } {}
     : s first ( nurl_str_slice ( nurl_sym_get tab fk ) 1 - ( nurl_str_len ( nurl_sym_get tab fk ) ) 1 )
-    ? ( seq first alias ) { ^ } {}
+    ? ( seq first alias ) { ( __alias_note_own tab lex alias ) ^ } {}
     : s at ( nurl_sym_get tab ( nurl_str_cat `firstat##` key ) )
     ? == 0 ( nurl_str_len alias ) {
         : s m1 ( nurl_str_cat4 `'` path `' is already imported under the alias '` first )
@@ -147247,7 +147281,7 @@ unsafe @ __import_allowed s path → b {
     // token to the top-level dispatcher, which names it.
     ? ( __import_alias_tok lex )
     { = alias ( nurl_lex_val lex )
-        ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+        ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
         ( nurl_lex_advance lex )
     }
     {}
@@ -154361,7 +154395,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                         : ~ s alias ``
                         ? ( __import_alias_tok lex )
                         { = alias ( nurl_lex_val lex )
-                            ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+                            ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
                             ( nurl_lex_advance lex )
                         }
                         {}
@@ -154754,7 +154788,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             : ~ s alias ``
                             ? ( __import_alias_tok lex )
                             { = alias ( nurl_lex_val lex )
-                                ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+                                ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
                                 ( nurl_lex_advance lex ) }
                             {}
                             : s __tn_key ( __canon_import_key path )
@@ -155663,7 +155697,8 @@ unsafe @ __dce_index i mlen → i {
 // tokens.
 unsafe @ __import_src s path s alias → s {
     : s src ( compiler_read_source path )
-    ? == 0 ( nurl_str_len alias ) { ^ src } {}
+    // (The library's modules keep their names: __import_spelling.)
+    ? || == 0 ( nurl_str_len alias ) ( bck_trusted_file path ) { ^ src } {}
     ^ ( __import_eff_src src path alias )
 }
 
