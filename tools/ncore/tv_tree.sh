@@ -21,9 +21,12 @@ export ROOT TMP
 one() {
   answer "$1" && echo "asked $1"
 }
+# (a package's own program: `*` alone would take packages/x/y/src/main.nu for x's)
+entry() { case "$1" in packages/*/*/src/main.nu) return 1 ;; packages/*/src/main.nu) return 0 ;; *) return 1 ;; esac; }
 answer() (
   src="$1"
-  case "$1" in packages/*/src/main.nu) n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" 2> /dev/null || { echo "NONE $1: the package has no root of its own to be compiled in"; exit; }; src=src/main.nu ;; esac
+  [ -f "$1" ] || { echo "NONE $1: no such file"; exit; }
+  entry "$1" && { n="${1#packages/}"; cd "$TMP/roots/${n%%/*}" 2> /dev/null || { echo "NONE $1: the package has no root of its own to be compiled in"; exit; }; src=src/main.nu; }
   # refused, or no program: nothing to validate. (A package that does not compile
   # here, for a library this host lacks, is said, not passed over: AGORA-1902.)
   "$NURLC" --check "$src" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; *) echo refused ;; esac; exit 0; }
@@ -35,10 +38,11 @@ answer() (
     *) printf '%s\n' "$out" | grep -a '^mismatch: ' | sed "s|^|BAD $1: |" ;;
   esac
 )
-export -f one answer
-pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }
+export -f one entry answer
 # (a program given is named by the file it is, from the root: `packages/a/../b/…` is b's)
 if [ $# -gt 0 ]; then realpath -m --relative-base="$ROOT" -- "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi > "$TMP/in"
+# (the packages' roots, where a program asked for is a package's)
+while IFS= read -r f; do entry "$f" && { pkg_roots "$TMP" || { echo "tv_tree: the packages' roots could not be made"; exit 1; }; break; }; done < "$TMP/in"
 xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} < "$TMP/in" > "$TMP/out"
 # (one whose worker did not come to its end)
 sed -n 's/^asked //p' "$TMP/out" | sort > "$TMP/asked"
