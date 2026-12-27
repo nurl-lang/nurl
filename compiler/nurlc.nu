@@ -45478,15 +45478,19 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
 // string's buffer; `own`: where the value is the call's (__hand_own); `lit`: a
 // literal's own fields; `env`: a temporary closure's environment, or, where
 // `takes_env`, that of whatever closure went in; `viewed`: the temporaries it views.
-@ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s own s lit s env b takes_env s viewed → v {
+@ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s after s own s lit s env b takes_env s viewed → v {
     : ~ s hand ( __hand_forgets words )
     // (…a panic too: what no registration among `words` has.)
     : ~ s bare ``
     ? ( seq ( nurl_llty at ) `i8*` ) {
         ? != 0 ( nurl_str_len owner ) {
-            : s line ( nurl_str_cat3 `r\t` owner `\n` )
-            = hand ( nurl_str_cat hand line )
-            ? < ( nurl_str_find ( nurl_str_cat ` ` words ) ` p|` ) 0 { = bare ( nurl_str_cat line `` ) } {}
+            // (Registered as it is made, mem_journal_push_raw. What the caller
+            // keeps of it, `after`, takes that place when the call runs: the end of
+            // a registration ends all that its buffer has.)
+            = hand ( nurl_str_cat4 hand `r\t` owner `\n` )
+            ? ! ( seq after owner ) {
+                = hand ( nurl_str_cat3 ( nurl_str_cat3 `P\t` owner `\n` ) ? ( seq after `null` ) `` ( nurl_str_cat3 `N\t` after `\n` ) hand )
+            } {}
         } {}
     } {
         ? ( __is_closure_ty at ) {
@@ -45516,8 +45520,8 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
 }
 
 // What `lines` release is registered with the journal while it is in hand: a panic
-// in a later argument releases it. The lines that end the registrations (`J`, `P`),
-// which a way out runs first, and the call before it takes the values, __hand_end.
+// in a later argument releases it. The lines that end the registrations (`J`), which
+// a way out runs first, and the call before it takes the values, __hand_end.
 @ __hand_journal i cg s lines → s {
     : ~ s rest ( nurl_str_cat lines `` )
     : ~ s out ``
@@ -45526,23 +45530,18 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
         : i c ( nurl_str_get rest 0 )
         : s a ( nurl_str_slice rest 2 - nl 2 )
         = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
-        ? == c 114 {
-            ( mem_journal_push_raw a )
-            = out ( nurl_str_cat4 out `P\t` a `\n` )
-        } {
-            : ~ s word ``
-            ? == c 99 { = word ( mem_journal_push_cloenv cg a ) } {
-                : i t1 ( nurl_str_find a `\t` )
-                : s b ( nurl_str_slice a + t1 1 - - ( nurl_str_len a ) t1 1 )
-                : i t2 ( nurl_str_find b `\t` )
-                : s ty ( nurl_str_slice b 0 t2 )
-                : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ( __jthunk_of ty )
-                ? != 0 ( nurl_str_len fnv ) {
-                    = word ( mem_journal_push_temp_fn cg ty ( nurl_str_slice b + t2 1 - - ( nurl_str_len b ) t2 1 ) ( nurl_str_slice a 0 t1 ) fnv )
-                } {}
-            }
-            ? != 0 ( nurl_str_len word ) { = out ( nurl_str_cat4 out `J\t` ( nurl_str_slice word 2 - ( nurl_str_len word ) 2 ) `\n` ) } {}
+        : ~ s word ``
+        ? == c 99 { = word ( mem_journal_push_cloenv cg a ) } {
+            : i t1 ( nurl_str_find a `\t` )
+            : s b ( nurl_str_slice a + t1 1 - - ( nurl_str_len a ) t1 1 )
+            : i t2 ( nurl_str_find b `\t` )
+            : s ty ( nurl_str_slice b 0 t2 )
+            : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ( __jthunk_of ty )
+            ? != 0 ( nurl_str_len fnv ) {
+                = word ( mem_journal_push_temp_fn cg ty ( nurl_str_slice b + t2 1 - - ( nurl_str_len b ) t2 1 ) ( nurl_str_slice a 0 t1 ) fnv )
+            } {}
         }
+        ? != 0 ( nurl_str_len word ) { = out ( nurl_str_cat4 out `J\t` ( nurl_str_slice word 2 - ( nurl_str_len word ) 2 ) `\n` ) } {}
     }
     ^ out
 }
@@ -45553,9 +45552,11 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
     ~ > g_hand_n from {
         = g_hand_n - g_hand_n 1
         : ~ s rest ( nurl_str_cat ( nurl_sym_get g_hand_tab ( nurl_str_cat `hand##` ( nurl_str_int g_hand_n ) ) ) `` )
-        ~ | != 0 ( nurl_str_starts rest `J` ) != 0 ( nurl_str_starts rest `P` ) {
+        ~ || || != 0 ( nurl_str_starts rest `J` ) != 0 ( nurl_str_starts rest `P` ) != 0 ( nurl_str_starts rest `N` ) {
             : i nl ( nurl_str_find rest `\n` )
-            ( nurl_print ? == ( nurl_str_get rest 0 ) 74 `  call void @nurl_journal_forget_slot(ptr ` `  call void @nurl_journal_forget(i8* ` )
+            : i c ( nurl_str_get rest 0 )
+            // (`N`: what the caller keeps of the one before, registered in its place.)
+            ( nurl_print ? == c 74 `  call void @nurl_journal_forget_slot(ptr ` ? == c 80 `  call void @nurl_journal_forget(i8* ` `  call void @nurl_journal_push(i8* ` )
             ( nurl_print ( nurl_str_slice rest 2 - nl 2 ) ) ( nurl_print `)` ) ( emit_dbg_eol )
             = rest ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
         }
@@ -45579,10 +45580,10 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
                 : s ty ( nurl_str_slice b 0 t2 )
                 ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle ty ) ) ( nurl_print `(i1 ` ) ( nurl_print ( nurl_str_slice a 0 t1 ) )
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_slice b + t2 1 - - ( nurl_str_len b ) t2 1 ) ) ( nurl_print `)` ) ( emit_dbg_eol )
-            } {
-                ( nurl_print ? | == c 106 == c 74 `  call void @nurl_journal_forget_slot(ptr ` ? | == c 112 == c 80 `  call void @nurl_journal_forget(i8* ` ? == c 99 `  call void @nurl_closure_drop(i8* ` `  call void @nurl_free(i8* ` )
-                ( nurl_print a ) ( nurl_print `)` ) ( emit_dbg_eol )
-            }
+            } { ? != c 78 {
+                    ( nurl_print ? | == c 106 == c 74 `  call void @nurl_journal_forget_slot(ptr ` ? | == c 112 == c 80 `  call void @nurl_journal_forget(i8* ` ? == c 99 `  call void @nurl_closure_drop(i8* ` `  call void @nurl_free(i8* ` )
+                    ( nurl_print a ) ( nurl_print `)` ) ( emit_dbg_eol )
+                } {} }
         }
         = k - k 1
     }
@@ -53937,10 +53938,13 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         // spelling (`u8`, from a `: u x` argument) is not an LLVM type.
         ( nurl_sym_def syms ( __kw_slot_key kwseq slot ) ( nurl_str_cat3 ( nurl_llty at ) ` ` av ) )
         : s argument_owner ( mem_argument_value syms cg at origin_tt av )
+        : ~ s __kept ``
         ? & != 0 g_auto_drop_strings != 0 ( nurl_str_len argument_owner )
         { : s owned_tmp ( mem_arg_owner syms cg fname fname slot argument_owner )
             ( mem_note_owned_string_arg lex syms fname fname slot origin_tt )
-            ( mem_journal_push_raw owned_tmp )
+            // (In hand, a panic releases it whoever is to own it: __hand_arg.)
+            ( mem_journal_push_raw ? __xa argument_owner owned_tmp )
+            = __kept ( nurl_str_cat owned_tmp `` )
             : s owner ( mem_raw_view_defer syms cg fname fname slot origin_tt F owned_tmp )
             = owned_temps ? == 0 ( nurl_str_len owned_temps ) ( nurl_str_cat owner `` ) ( nurl_str_cat3 owned_temps ` ` owner )
             : s __rlw ( mem_raw_lend_word syms fname fname slot argument_owner av )
@@ -53982,7 +53986,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
         ( nurl_sym_def syms `__hand_viewed__` `` )
         : s __hw ( nurl_str_slice owned_temps __xa_t0 - ( nurl_str_len owned_temps ) __xa_t0 )
-        ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __xa_own __kw_own __cle F __hv ) } {
+        ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __kept __xa_own __kw_own __cle F __hv ) } {
             ? && && != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
                 ? ( __exit_ahead lex syms F ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
             } {}
@@ -59421,10 +59425,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // Both positional and named calls use the same argument lifetime
         // proof. Local callbacks cannot inherit a same-named global's facts.
         : s argument_owner ( mem_argument_value syms cg at bck_arg_tt av )
+        : ~ s __kept ``
         ? & & != 0 g_auto_drop_strings != 0 ( nurl_str_len argument_owner ) ! __callee_shadowed
         { : s owned_tmp ( mem_arg_owner syms cg call_name fname arg_idx argument_owner )
             ( mem_note_owned_string_arg lex syms call_name fname arg_idx bck_arg_tt )
-            ( mem_journal_push_raw owned_tmp )
+            // (In hand, a panic releases it whoever is to own it: __hand_arg.)
+            ( mem_journal_push_raw ? && && __xa ! is_inout_arg ! __late argument_owner owned_tmp )
+            = __kept ( nurl_str_cat owned_tmp `` )
             : s owner ( mem_raw_view_defer syms cg call_name fname arg_idx bck_arg_tt F owned_tmp )
             = owned_arg_temps ? == 0 ( nurl_str_len owned_arg_temps )
             ( nurl_str_cat owner `` )
@@ -59437,6 +59444,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // caller's to release once it returns.
             ? & & != 0 g_auto_drop_strings != 0 ( nurl_str_len argument_owner ) __callee_shadowed {
                 ( mem_journal_push_raw argument_owner )
+                = __kept ( nurl_str_cat argument_owner `` )
                 : s __cown ( mem_raw_view_defer syms cg call_name fname arg_idx bck_arg_tt T argument_owner )
                 = owned_arg_temps ? == 0 ( nurl_str_len owned_arg_temps )
                 ( nurl_str_cat __cown `` )
@@ -59533,7 +59541,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // (Nor is a place that the call reads when it runs in hand before that.)
         ? && && __xa ! is_inout_arg ! __late {
             ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av
-            ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __xa_own arg_lit_own __xa_env __clo_sink __hv )
+            ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __kept __xa_own arg_lit_own __xa_env __clo_sink __hv )
         } {}
         = arg_idx + arg_idx 1
     }

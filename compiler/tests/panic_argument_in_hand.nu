@@ -42,6 +42,17 @@ $ `stdlib/std/panic.nu`
 
 @ look K k i m → i { ^ + . k n m }
 
+@ raw i n → s { ^ ( nurl_str_cat `a string of ` ( nurl_str_int n ) ) }
+
+@ lens s a s b i m → i { ^ + + ( nurl_str_len a ) ( nurl_str_len b ) ( cnt m ) }
+
+@ taken sink s a s b i m → i { ^ + + ( nurl_str_len a ) ( nurl_str_len b ) ( cnt m ) }
+
+@ some_taken sink s a s b i m → i {
+    ? > m 3 { : s k a ^ + ( nurl_str_len k ) ( cnt m ) } {}
+    ^ ( nurl_str_len b )
+}
+
 @ run s what i n ( @ i i ) f → v {
     ( nurl_print what ) ( nurl_print `: ` )
     ?? ( recover \ → v { : i r ( f n ) ( nurl_print ` = ` ) ( nurl_println_int r ) } ) { T _ → {} F e → ( nurl_println ` caught` ) }
@@ -66,6 +77,12 @@ $ `stdlib/std/panic.nu`
     ( run `inner` n \ i n → i { ^ ( eat ( kk n ) ( eat ( kk + n 1 ) ( cnt n ) ) ) } )
     ( run `element` n \ i n → i { : [i xs [i | 1 2 3 4 5 6] ^ ( eat ( kk n ) . xs n ) } )
     ( run `lent` n \ i n → i { ^ ( look ( kk n ) ( cnt n ) ) } )
+    // (…and one in the callee, which has two made strings.)
+    ( run `raw` n \ i n → i { ^ ( lens ( raw n ) ( raw 1 ) n ) } )
+    ( run `raw by name` n \ i n → i { ^ ( lens a : ( raw n ) b : ( raw 1 ) m : n ) } )
+    ( run `raw taken` n \ i n → i { ^ ( taken ( raw n ) ( raw 1 ) n ) } )
+    ( run `raw taken on some runs` n \ i n → i { ^ ( some_taken ( raw n ) ( raw 1 ) n ) } )
+    ( run `raw in hand` n \ i n → i { ^ ( taken ( raw n ) ( raw 1 ) ( cnt n ) ) } )
 }
 
 @ main → i { ( all 4 ) ( all 9 ) ^ 0 }

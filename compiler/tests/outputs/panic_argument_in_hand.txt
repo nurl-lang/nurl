@@ -20,6 +20,11 @@ a join: [drop 4] = 8
 inner: [drop 5][drop 4] = 13
 element: [drop 4] = 9
 lent: [drop 4] = 8
+raw:  = 30
+raw by name:  = 30
+raw taken:  = 30
+raw taken on some runs:  = 17
+raw in hand:  = 30
 fresh: [drop 9] caught
 binding: [drop 9] caught
 divided by: [drop 9] caught
@@ -38,3 +43,8 @@ a join: [drop 9] caught
 inner: [drop 10][drop 9] caught
 element: [drop 9] caught
 lent: [drop 9] caught
+raw:  caught
+raw by name:  caught
+raw taken:  caught
+raw taken on some runs:  caught
+raw in hand:  caught
