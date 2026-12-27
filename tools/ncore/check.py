@@ -3279,6 +3279,7 @@ class FnCheck:
             # statements: the literal owns a copy of it, as of one that is
             # stored by its name)
             av = AV("O", (), (), self.closure_owned(av.held))
+            st.vals[op[1]] = av
         if op[0] == "v" and not op[2] and av.own in ("O", "P"):
             vid = op[1]
             src = st.vals[vid]
