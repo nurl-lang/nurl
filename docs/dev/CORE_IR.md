@@ -52,10 +52,11 @@ model (`formal/A2`), extended where NURL has more.
   bound to a temporary, `let t use <place>`, and the call is handed `t`;
   an aggregate that owns nothing is read in place, `eval scalar 1
   <place>`, and the call still names the place (`use` of a whole binding
-  would move it). An `inout` argument, and an owner the call is given,
-  lent or handed over, stay places the call reads when it runs: codegen
-  emits all the code of such an argument, the read, a copy and the
-  hand-over, behind the other arguments (`__arg_when_called`).
+  would move it). An owner the call is given, lent or handed over, stays
+  a place the call reads when it runs: codegen emits all the code of such
+  an argument, the read, a copy and the hand-over, behind the other
+  arguments (`__arg_when_called`). An `inout` argument stays a place too,
+  and nothing of it is read or copied: codegen passes its address.
 
 With `@ reset inout W w → i` and `@ g i a i b → i`, the statement
 `^ ( g . w v ( reset w ) )` (`w` is `v1`) is:

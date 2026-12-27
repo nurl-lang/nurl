@@ -13,5 +13,6 @@
 - The compiled code registers fewer temporaries for a panic: one that owns
   nothing is not registered. 15 to 20 % fewer registrations in `nurllama` and
   `anomaly` (AGORA-1902).
-- `tools/ncore/tv_tree.sh` validates every package, each compiled in a root of its
-  own. Most import a dependency and were left out (AGORA-1902).
+- `tools/ncore/tv_tree.sh` compiles each package in a root of its own, so the ones
+  that import a dependency are validated too; most do, and were left out. A package
+  that does not compile on the host is named as left out (AGORA-1902).
