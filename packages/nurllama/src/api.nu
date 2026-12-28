@@ -1504,6 +1504,14 @@ $ `deps/hub/src/hub.nu`
     ^ ( __oai_event j )
 }
 
+// Has a reply calls, and none the request asked for? Its text is what the
+// parse made of them then, not the markup.
+@ __api_calls_turned GenReq rq String answer → b {
+    ? . rq tools_on {} { ^ F }
+    ? > ( vec_len [ToolCall] . ( __api_reply_tools rq answer ) calls ) 0 { ^ F } {}
+    ^ > ( vec_len [ToolCall] . ( chat_parse_tools . rq style answer . rq tools ) calls ) 0
+}
+
 // The content a reply that called keeps past its calls — the parse's
 // content beyond the text before the first call, which a stream has
 // already sent.
@@ -1601,7 +1609,7 @@ $ `deps/hub/src/hub.nu`
             : Parts ts ( _api_parts . one full . rq split . rq think_open . rq style )
             : ToolParse tp ( __api_reply_tools rq . ts answer )
             : b called > ( vec_len [ToolCall] . tp calls ) 0
-            : String full ( __api_utf8 ? called . tp content . ts answer )
+            : String full ( __api_utf8 ? | called ( __api_calls_turned rq . ts answer ) . tp content . ts answer )
             : String thinking ( __api_utf8 . ts reasoning )
             : Json ch ( json_obj_new )
             : b _1 ( json_obj_set ch `index` ( json_int k ) )
@@ -2253,28 +2261,31 @@ $ `deps/hub/src/hub.nu`
             : s finish0 ? ended `stop` ? & diffusion < produced limit `stop` `length`
             = total + total produced
             ? . rq stream {
-                : ( Vec ToolCall ) calls . ( __api_reply_tools rq . ( _api_parts full . rq split . rq think_open . rq style ) answer ) calls
+                : String answer . ( _api_parts full . rq split . rq think_open . rq style ) answer
+                : ( Vec ToolCall ) calls . ( __api_reply_tools rq answer ) calls
                 : b called > ( vec_len [ToolCall] calls ) 0
+                // (its calls end the text as calls do, asked for or not)
+                : b cut | called ( __api_calls_turned rq answer )
                 // what was held back for a stop or a `</think>` that never
                 // came (and a <tool_call> that did not parse: its text is
                 // the answer's)
-                ? ( __api_flush c rq full T called rsent csent ) {} { ^ T }
+                ? ( __api_flush c rq full T cut rsent csent ) {} { ^ T }
                 // text after the calls (the stream held back all of it from
                 // the first <tool_call>): what the parse kept as content
-                ? called {
+                ? cut {
                     : String extra ( __api_after_calls rq full )
                     ? > ( string_len extra ) 0 {
                         : String ex ( __api_utf8 extra )
                         : String fr ? == . rq proto API_WEB ( __web_piece `text` ( string_data ex ) ) ( __oai_chunk rq ( string_data ex ) F `` F )
                         ? ( __api_write_str c fr ) {} { ^ T }
                     } {}
-                    // (the web chat runs them, and the reply goes on)
-                    = . rq called . rq more
                 } {}
+                // (the web chat runs them, and the reply goes on)
+                ? called { = . rq called . rq more } {}
                 ? & want_lp < lsent ( vec_len [i] tends ) {
                     : i a ( __api_answer_at rq full )
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                    : i ce ( __api_content_end rq full a called )
+                    : i ce ( __api_content_end rq full a cut )
                     : i lo ? < a 0 ce ? < from a a from
                     : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ( vec_len [LpTok] lps ) lo ce ) ) )
                 } {}

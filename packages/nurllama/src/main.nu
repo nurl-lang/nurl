@@ -942,6 +942,21 @@ $ `stdlib/core/slice.nu`
         ^ 0
     } {}
 
+    // `chat-flow PIECE …`: a muse reply's tokens, one an argument (<|…|> a
+    // control token, whose bytes are none), as the APIs read them.
+    ? ( nurl_str_eq cmd `chat-flow` ) {
+        : ~ ChatFlow fl ( chat_flow CHAT_MUSE ( string_from `<|start|>assistant` ) )
+        : ~ i k 1
+        ~ < k ( vec_len [String] pos ) {
+            : String w ( string_clone ( vec_at [String] pos k ) )
+            : b ctl & ( string_starts_with w `<|` ) ( string_ends_with w `|>` )
+            ( nurl_print ( string_data ( chat_flow_take fl ? ctl ( string_new ) ( string_clone w ) ( string_data w ) ) ) )
+            = k + k 1
+        }
+        ( nurl_print `\n` )
+        ^ 0
+    } {}
+
     ? ( nurl_str_eq cmd `think-split` ) {
         : String oarg ?? ( vec_get [String] pos 1 ) { T c → ( string_clone c ) F → ( string_new ) }
         : b g4 ( string_starts_with oarg `gemma4:` )

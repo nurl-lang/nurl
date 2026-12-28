@@ -454,11 +454,12 @@ $ `chat.nu`
     String head  // the header so far
     b think  // the <think> block is open
     b said  // there is text outside it
+    b shut  // the block is closed: a reply has one
 }
 
 @ chat_flow i style String prompt → ChatFlow {
-    ? != style CHAT_MUSE { ^ @ ChatFlow { CF_PLAIN ( string_new ) F F } } {}
-    ^ @ ChatFlow { ? ( string_ends_with prompt `<|start|>assistant` ) CF_HEADER CF_TEXT ( string_new ) F F }
+    ? != style CHAT_MUSE { ^ @ ChatFlow { CF_PLAIN ( string_new ) F F F } } {}
+    ^ @ ChatFlow { ? ( string_ends_with prompt `<|start|>assistant` ) CF_HEADER CF_TEXT ( string_new ) F F F }
 }
 
 @ chat_flow_take inout ChatFlow f String piece s raw → String {
@@ -475,7 +476,7 @@ $ `chat.nu`
         ? ( nurl_str_eq ( string_data who ) `self` ) {
             // (reasoning behind text the reader has: the APIs give a reply's
             // reasoning before its answer, and it is not part of that)
-            ? . f said { = . f at CF_HIDDEN ^ out } {}
+            ? | . f said . f shut { = . f at CF_HIDDEN ^ out } {}
             = . f at CF_SELF
             // (one block for one message of reasoning after another)
             ( string_push_str out ? . f think `\n\n` `<think>` )
@@ -483,7 +484,7 @@ $ `chat.nu`
             ^ out
         } {}
         = . f at CF_TEXT
-        ? . f think { ( string_push_str out `</think>` ) = . f think F } {
+        ? . f think { ( string_push_str out `</think>` ) = . f think F = . f shut T } {
             // (a call goes out as one: no white space before it)
             : b text | | == ( string_len who ) 0 != 0 ( nurl_str_eq ( string_data who ) `user` ) != 0 ( nurl_str_eq ( string_data who ) `commentary` )
             ? & . f said text { ( string_push_str out `\n\n` ) } {}

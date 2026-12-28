@@ -174,10 +174,14 @@ $ `deps/gpukit/src/dev.nu`
     ? == ( vec_at [i] . w held s ) u {} {
         : GpuMark m ( gk_mark kit )
         : i n ( vec_len [WsUnit] . w units )
+        // (a slot takes one: the units after the last begin again at slot 0)
+        : ~ i taken 0
         : ~ i j 0
         ~ & < j ns < j n {
             : i v ? < + u j n + u j - + u j n
-            ? & > j 0 == % v ns s {} { ? ( __ws_load kit w v m ) {} { ^ F } }
+            : i bit << 1 % v ns
+            ? != 0 & taken bit {} { ? ( __ws_load kit w v m ) {} { ^ F } }
+            = taken | taken bit
             = j + j 1
         }
     }

@@ -148,6 +148,10 @@ C='</atem:parameter>'; P='<atem:parameter name="x">'; PJ='<atem:parameter name=\
 [ "$(parse "$(V o " {\"s\": \"$C\"}$C")")" = "[\"\", [[\"w\", {\"o\": {\"s\": \"$C\"}}]]]" ] && [ "$(parse "$(V o '{"s": "</atem:invoke>"}')")" = '["", [["w", {"o": {"s": "</atem:invoke>"}}]]]' ] && [ "$(parse "$(V city "a => ${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"a => ${PJ}b\"}]]]" ] && ok "an object behind a space or left open, an arrow before a quoted tag" || bad "values: $(parse "$(V o " {\"s\": \"$C\"}$C")") $(parse "$(V o '{"s": "</atem:invoke>"}')") $(parse "$(V city "a => ${P}b$C")")"
 [ "$(parse "$(V city "x>${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"x>${PJ}b\"}]]]" ] && ok "a quoted tag right behind a >" || bad "behind a >: $(parse "$(V city "x>${P}b$C")")"
 O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><atem:parameter name="n">4</atem:parameter></atem:invoke>'
+# the messages of a reply, as one text: <to> <words>, three pieces and an end each
+flow() { local a=(); while [ $# -gt 1 ]; do a+=("<|start|>" "assistant" " to=$1" "<|message|>"); [ -n "$2" ] && a+=("$2"); a+=("<|eom|>"); shift 2; done; "$NL" chat-flow "${a[@]}"; }
+[ "$(flow self r user A)" = "<think>r</think>A" ] && [ "$(flow self r self s user A)" = "<think>r"$'\n\n'"s</think>A" ] && [ "$(flow commentary "" self r user A)" = "<think>r</think>A" ] \
+    && [ "$(flow self r commentary "" self s user A)" = "<think>r</think>A" ] && [ "$(flow user A self s user B)" = "A"$'\n\n'"B" ] && ok "one block of reasoning, before the text" || bad "messages: $(flow self r self s user A) $(flow commentary "" self r user A) $(flow self r commentary "" self s user A) $(flow user A self s user B)"
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
