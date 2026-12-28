@@ -6425,6 +6425,8 @@ assert "left-out-functions" in ids and "assumed-fn:main" in ids, ids
 for c in m["claims"]:
     if c["id"] in ("M.safe", "M.leak", "N.cap"):
         assert "left-out-functions" in c["premises"], c
+row = [r for r in m["ledger"] if r["id"] == "left-out-functions"][0]
+assert set(row["claims"]) == {c["id"] for c in m["claims"] if "left-out-functions" in c["premises"]}, row
 assert "the ones left out keep the language's rules" in m["claims"][0]["sentence"]["en"]
 assert "stdio.out" in [c["class"] for c in m["capabilities"]["classes"]], m["capabilities"]
 EOF

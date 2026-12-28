@@ -1249,7 +1249,7 @@ open A2 C
         ? globs `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn, and that no make of a global enters one that is spawned; nothing of them is checked. main is an open stub (assumed-fn:main)`
         ? threads `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn; nothing of them is checked. main is an open stub (assumed-fn:main)`
         `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK), whatever they call; nothing of them is checked. main is an open stub (assumed-fn:main)`
-        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/Complete.lean` `assumed (not translated, not modelled)` mc ) )
+        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/Complete.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
     } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0
