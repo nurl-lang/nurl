@@ -1022,7 +1022,8 @@ $ `tv_help.nu`
                 } {}
             } {}
             ? | == . x kind TG_ODD & | rel == . x kind TG_READ < . x u 0 { ^ r } {}
-            ? rel { ( vec_push [i] . r gone . x u ) } {}
+            // (one that owns nothing is released with its box)
+            ? | rel & == . x kind TG_FREE < ( vec_at [i] . e vs . x u ) 0 { ( vec_push [i] . r gone . x u ) } {}
             ? | | | == . x kind TG_DROP == . x kind TG_READ == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}
             ? == . x kind TG_STAGE {
                 ?? ( __tge_stage ctx m memo e ( string_data . x a ) root + depth 1 ) {

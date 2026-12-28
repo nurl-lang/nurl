@@ -136,10 +136,10 @@ def main():
     new = [s for s in out if s not in known]
     # (one listed that is refused now is no longer one)
     # (of the lines asked for: a function's text is its own, registers renamed)
-    asked = {plain(f, lines[k]) for f, a, b in functions(lines, o.fns) for k in range(a, b)
+    asked = {(f, plain(f, lines[k])) for f, a, b in functions(lines, o.fns) for k in range(a, b)
              if re.search(o.lines, lines[k])}
     gone = sorted(s for s in known - set(out)
-                  if s.split(' ')[1] in regs and s.split(' | ')[1].split(' => ')[0].removesuffix(' =>') in asked)
+                  if (s.split(' ')[1], s.split(' | ')[1].split(' => ')[0].removesuffix(' =>')) in asked)
     for s in new:
         print(s)
     for s in gone:

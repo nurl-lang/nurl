@@ -1406,7 +1406,7 @@ for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_
 # where nothing journals it at a panic, a payload after one that may panic in no journal,
 # or in it once it is gone, another type's destructor. And a trait object's
 DES="$D/enum_and_trait_object_destructors.nu"
-for f in drop__Ev drop__Ev.v4.from1 drop__Seal drop__dyn.Show; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Ev drop__Ev.v4.from1 drop__Seal drop__Mix drop__Mix.v1.from1 drop__dyn.Show; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_variant_never_asked drop__Ev drop__Ev "$MIS" '/^  %d8 = /,/^Ln3:/{/^  %d8 = /s/.*/  br label %Ln3/;/^  br label %Ln3$/!{/^Ln3:/!d}};/^drop_done_12:/,/^Ln3:/{/^Ln3:/!d}'
 gl1 a_variant_asked_twice drop__Ev drop__Ev "$NOA" 's/\(%d8 = icmp eq i64 %dtag\), 3/\1, 2/'
 gl1 a_payload_s_memory_never_released drop__Ev drop__Ev "$MIS" "/$VD%d2,/d"
@@ -1445,6 +1445,8 @@ GP=__nurl_fn.
 TWO='s/^  call void @__nurl_fn.drop__Twin.v1.from1(i8.*/  %q2 = extractvalue %Twin %d1, 2\n  %q3 = inttoptr i64 %q2 to i8*\n  %q4 = icmp ne i64 %q2, 0\n  br i1 %q4, label %ql, label %qd\nql:\n  %q5 = insertvalue %Rc__i64 zeroinitializer, i8* %q3, 0\n  call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %q5)\n  br label %qd\nqd:/'
 gl1 two_payloads_each_under_a_test drop__Twin drop__Twin "$OK1" "$TWO"
 gl1 a_payload_s_test_that_one_way_goes_past drop__Twin drop__Twin "$NOA" "$TWO"';s/^  br i1 %d4, label %drop_hlive_5, label %drop_hdone_5/  br i1 %d4, label %drop_hlive_5, label %qd/'
+gl1 a_box_of_plain_words_never_freed drop__Mix.v1.from1 drop__Mix "validated 0," '/@nurl_free(/d'
+gl1 a_box_of_plain_words_freed_twice drop__Mix drop__Mix "$MIS" 's/^  call void @__nurl_fn.drop__Mix.v1.from1(i8.*/&\n&/'
 gl1 a_one_pointer_payload_s_box_never_freed drop__Seal drop__Seal "$MIS" '/@nurl_free(/d'
 gl1 a_one_pointer_payload_never_released drop__Seal drop__Seal "$MIS" '/@__nurl_fn.drop__Own(/d'
 # (a stage's registers are its own: here one has the name of its caller's test, made before
@@ -1500,8 +1502,14 @@ for f in field element renamed twice; do
 done
 # …through a choice that says nothing of whose they are, or a slot named by another address
 LNT='s/^entry:/&\n  %zs = alloca i8*/;s/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zb = call i8* @__nurl_fn.string_data(%String \2)\n'
+# (a block of the function's own is its own, whatever stands in it)
+ed1 a_block_a_parameter_is_put_in_freed "$VWS" __nurl_fn.field "$ONE" 's/^  store %Row %.r, .*/&\n  %zb = call i8* @nurl_alloc(i64 64)\n  store %Row %.r, ptr %zb\n  call void @nurl_free(i8* %zb)/'
 ed1 a_parameter_s_bytes_chosen_over_nothing_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zq = select i1 true, i8* %zb, i8* null\n  store i8* %zq, i8** %zs\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)/'
 ed1 a_parameter_s_bytes_stored_by_another_address_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %za = getelementptr i8*, i8** %zs, i64 0\n  store i8* %zb, i8** %za\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)/'
+# …or by way of an aggregate, a number, or a block of the function's own
+ed1 a_parameter_s_bytes_put_in_an_aggregate_and_freed "$VWS" __nurl_fn.twice "$NOV" 's/^entry:/&\n  %zs = alloca { i8* }/;s/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zb = call i8* @__nurl_fn.string_data(%String \2)\n  %za = insertvalue { i8* } zeroinitializer, i8* %zb, 0\n  store { i8* } %za, ptr %zs\n  %zl = load { i8* }, ptr %zs\n  %zx = extractvalue { i8* } %zl, 0\n  call void @nurl_free(i8* %zx)/'
+ed1 a_parameter_s_bytes_made_a_number_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zi = ptrtoint i8* %zb to i64\n  %zj = add i64 %zi, 0\n  %zl = inttoptr i64 %zj to i8*\n  store i8* %zl, i8** %zs\n  call void @nurl_free(i8* %zl)/'
+ed1 a_parameter_s_bytes_kept_in_a_block_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zb, ptr %zh\n  store i8* %zh, i8** %zs\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_view_s_slot_read_with_nothing_stored_in_it "$VWS" __nurl_fn.field "$NOV" '/^  store %String /d'
 ed1 a_view_s_slot_read_before_it_is_stored "$VWS" __nurl_fn.field "$NOV" '/^  store %String /{h;d};/^  %r10 = load/{G}'
 ed1 a_part_read_past_the_slot "$VWS" __nurl_fn.field "$NOV" 's/^\(  %r6 = getelementptr %Row, ptr %r0, i32\) 0/\1 1/'
@@ -1515,6 +1523,15 @@ slot1() { ed1 "$1" "$VWS" __nurl_fn.more "$2" 's/^entry:/&\n  %zs = alloca '"$3"
 slot1 a_part_of_an_array "$ONE" '[2 x i64]' '[2 x i64] zeroinitializer' '  %zp = getelementptr [2 x i64], ptr %zs, i64 0, i64 1\n  %zv = load i64, ptr %zp'
 slot1 a_part_past_an_array_s_end "$NOV" '[2 x i64]' '[2 x i64] zeroinitializer' '  %zp = getelementptr [2 x i64], ptr %zs, i64 0, i64 2\n  %zv = load i64, ptr %zp'
 slot1 a_number_s_slot_named_an_array "$NOV" i64 'i64 7' '  %zp = getelementptr [1 x i64], ptr %zs, i64 0, i64 1\n  %zv = load i64, ptr %zp'
+slot1 a_part_s_address_by_a_second_name "$ONE" '{ i64, i64 }' '{ i64, i64 } zeroinitializer' '  %zp = getelementptr { i64, i64 }, ptr %zs, i32 0, i32 1\n  %zq = getelementptr i64, ptr %zp, i64 0\n  %zv = load i64, ptr %zq'
+slot1 a_slot_s_address_named_as_a_type "$NOV" i64 'i64 7' '  %Row = getelementptr i64, ptr %zs, i64 0\n  %zv = load i64, ptr %Row'
+# (what is no store: a comparison of its address, or a choice between two; and an address
+# made in a block that is written after the one that reads by it)
+slot0() { ed1 "$1" "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zs = alloca i64\n  %zo = alloca i64\n  store i64 0, ptr %zo\n'"$2"'/'; }
+slot0 a_slot_s_address_compared_is_no_store '  %zc = icmp eq ptr %zs, null\n  %zv = load i64, ptr %zs'
+slot0 a_slot_read_by_a_choice_of_addresses '  %zp = select i1 true, ptr %zs, ptr %zo\n  %zv = load i64, ptr %zp'
+ed1 a_slot_read_by_an_address_made_further_down "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %r900 = alloca i64\n  br label %zmake\nzread:\n  %r902 = load i64, ptr %r901\n  br label %zgo\nzmake:\n  %r901 = getelementptr i64, ptr %r900, i64 0\n  br label %zread\nzgo:/'
+ed1 a_slot_read_by_a_name_made_further_down "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %r900 = alloca i64\n  br label %zmake\nzread:\n  %r902 = load i64, ptr %rlate\n  br label %zgo\nzmake:\n  %rlate = getelementptr i64, ptr %r900, i64 0\n  br label %zread\nzgo:/'
 slot1 a_slot_read_by_a_wider_type "$NOV" i64 'i64 7' '  %zv = load { i64, i64 }, ptr %zs'
 slot1 a_slot_stored_by_a_narrower_type "$NOV" i64 'i8 7' '  %zv = load i64, ptr %zs'
 ed1 a_match_whose_tests_are_of_a_bit_read_twice "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zb = alloca i1\n  store i1 0, ptr %zb/;s/^  %r[09] = extractvalue .*/XX&/;s/^XX  \(%r[09]\) = .*/  \1 = load i1, ptr %zb/;s/^  br i1 %r1, .*/  store i1 1, ptr %zb\n&/'

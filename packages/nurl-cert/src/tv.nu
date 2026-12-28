@@ -1903,11 +1903,44 @@ $ `tv_init.nu`
     | | ( string_starts_with a `call i64 @nurl_ret_owned_get(` ) ( string_starts_with a `call i64 @__nurl_ret_owned_ask(` ) ( string_starts_with a `call i1 @__nurl_ret_own(` )
 }
 
-// (AGORA-1973) The registers that hold what a function's caller owns: a parameter it is
+// Right side `d` as a line of its own.
+@ __tv_as_line String d → String {
+    : String l ( string_from `  %x = ` )
+    ( string_push_str l ( string_data d ) )
+    ^ l
+}
+
+// The register address `p` is made of, by `getelementptr` and `bitcast` alone.
+@ __tv_addr_root TvPtrInfo pi s p0 → String {
+    : ~ String p ( string_from p0 )
+    : ~ i hops 0
+    ~ <= hops ( vec_len [String] . pi def_rhs ) {
+        : i di ( ll_map_get . pi def_idx ( string_data p ) )
+        ? < di 0 { ^ p } {}
+        : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
+        ? ( string_starts_with d `getelementptr ` ) {
+            : i from ? ( string_starts_with d `getelementptr inbounds ` ) 23 14
+            : ( Vec String ) ops ( ll_split_top ( slice_of_str ( string_data d ) ) from ( string_len d ) )
+            ? < ( vec_len [String] ops ) 2 { ^ p } {}
+            = p ( ll_last_word ( string_data ( vec_at [String] ops 1 ) ) )
+        } {
+            : i to ( nurl_str_find ( string_data d ) ` to ` )
+            ? | ! ( string_starts_with d `bitcast ` ) < to 0 { ^ p } {}
+            = p ( ll_last_word ( string_data ( string_substr d 0 to ) ) )
+        }
+        = hops + hops 1
+    }
+    ^ p
+}
+
+// (AGORA-1973) The registers that hold what a function's caller owns, 1: a parameter it is
 // lent and does not change through its handle, the slot nurlc stores it in, and each slot
 // something out of one is stored in (a second name of it, a field, an element), but for one
-// that takes it where its callee says at run time that it is the function's own (`select i1
-// %own, i8* %r, i8* null`). A block of the heap one is put in is the function's.
+// that takes it where its callee says at run time that it is the function's own
+// (`__tv_own_told`). Other memory one is put in is the function's, and what is read out of
+// it is not: TV_HELD (no slot's index, which the map holds for others).
+: i TV_HELD 1000000007
+
 @ __tv_lent_homes TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) lent → ( HashMap String i ) {
     : ( HashMap String i ) o ( map_new [String i] )
     : ( Vec LlStore ) left ( vec_new [LlStore] )
@@ -1916,18 +1949,11 @@ $ `tv_init.nu`
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
         ? >= ( nurl_str_find l `store ` ) 0 {
             : LlStore st ( ll_parse_store l )
-            ? & == . st status 1 ( ll_map_has lent ( string_data . st val ) ) {
-                ( ll_map_set o ( string_data . st val ) 1 )
-                ( ll_map_set o ( string_data . st ptr ) 1 )
-            } {
-                ? & == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
-                    : i di ( ll_map_get . pi def_idx ( string_data . st val ) )
-                    : String d ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . pi def_rhs di ) )
-                    // (by whatever address of the slot; `?`: any slot's)
-                    : String to ( __tv_local_base pi ( string_data . st ptr ) )
-                    ? & > ( string_len to ) 0 ! ( __tv_own_told pi d ) { ( vec_push [LlStore] left @ LlStore { . st status ( string_clone . st val ) to ( string_clone . st ty ) } ) } {}
-                } {}
-            }
+            ? & == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
+                : i di ( ll_map_get . pi def_idx ( string_data . st val ) )
+                : String d ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . pi def_rhs di ) )
+                ? ! ( __tv_own_told pi d ) { ( vec_push [LlStore] left @ LlStore { 1 ( string_clone . st val ) ( __tv_addr_root pi ( string_data . st ptr ) ) ( string_clone . st ty ) } ) } {}
+            } {}
         } {}
         = k + k 1
     }
@@ -1946,7 +1972,9 @@ $ `tv_init.nu`
             ? ! ( ll_map_has o ( string_data . st ptr ) ) {
                 : ( HashMap String i ) seen ( map_new [String i] )
                 ? ( __tv_derives_tracked ctx pi meta slot_idx o T ( string_data . st val ) seen 0 ) {
-                    ( ll_map_set o ( string_data . st ptr ) 1 )
+                    : i pd ( ll_map_get . pi def_idx ( string_data . st ptr ) )
+                    : b frame & >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `alloca ` )
+                    ( ll_map_set o ( string_data . st ptr ) ? frame 1 TV_HELD )
                     = more T
                 } {}
             } {}
@@ -1968,7 +1996,7 @@ $ `tv_init.nu`
     ( ll_map_set seen reg 1 )
     // (a register gone dead, or stored into a tracked slot: `dead_slot`)
     // (`only`: nothing but `dead_slot` is a source)
-    ? ( ll_map_has dead_slot reg ) { ^ T } {}
+    ? & ( ll_map_has dead_slot reg ) != TV_HELD ( ll_map_get dead_slot reg ) { ^ T } {}
     ? & ! only | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | ( ll_map_has slot_idx reg ) ( ll_map_has . pi mv_n reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
@@ -2001,7 +2029,12 @@ $ `tv_init.nu`
     } {}
     : b through | | | ( nc_is fw `extractvalue` ) ( nc_is fw `getelementptr` ) | ( nc_is fw `bitcast` ) ( nc_is fw `addrspacecast` )
     | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
-    ? ! through { ^ F } {}
+    // (what a function's caller owns, wherever it goes but into a comparison: and out of
+    // memory it was put in, `__tv_lent_homes`)
+    ? only {
+        ? | ( nc_is fw `icmp` ) ( nc_is fw `fcmp` ) { ^ F } {}
+        ? & ( nc_is fw `load` ) == TV_HELD ( ll_map_get dead_slot ( string_data ( __tv_addr_root pi ( string_data . ( ll_parse_load ( string_data ( __tv_as_line d ) ) ) ptr ) ) ) ) { ^ T } {}
+    } { ? ! through { ^ F } {} }
     : ( Vec String ) rgs ( vec_new [String] )
     ( ll_find_regs ( string_data d ) rgs )
     : i nr ( vec_len [String] rgs )

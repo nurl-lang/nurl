@@ -4,8 +4,10 @@
 // has no such state: one that is read with nothing ever stored in it reads whatever the
 // stack held, and no release goes wrong by it. So that is asked here, of every `alloca` of
 // the function: does some path from the entry come to a load of it (or of a part of it)
-// with no store to it before? Any other use of its address, a call it is handed to, say,
-// counts as a store: what is done there is not followed. What is stored by the address of
+// with no store to it before? A call its address is handed to, and a store of the address
+// itself, count as a store: what is done with it there is not followed. A comparison of it
+// is no use of the slot, and one that goes on by any other means, a choice between two or
+// a number made of it, has no answer. What is stored by the address of
 // one part of a slot, or by another type than the slot's, stores nothing for the whole: the
 // rest may be unset. And an address is of the slot where it is made with the slot's own
 // type and by numbers written there, each within it; a load by any other address made of a
@@ -23,7 +25,8 @@ $ `util.nu`
 $ `llvm_ir.nu`
 
 // The slots by register: `%rN` by its number, any other by its name; both twice 1 more than
-// the slot's index, and 1 for the address of a part of it; 0 for no slot.
+// the slot's index, and 1 for the address of a part of it; 0 for no slot, -1 for one read as
+// an address, by a number, before the line that makes it one is come to.
 : TiRegs {
     ( Vec i ) num
     ( HashMap String i ) named
@@ -56,6 +59,15 @@ $ `llvm_ir.nu`
     ? < n 0 { ( ll_map_set . rs named ( string_data ( ll_cut t k - z k ) ) slot ) ^ } {}
     ~ <= ( vec_len [i] . rs num ) n { ( vec_push [i] . rs num 0 ) }
     ( vec_set [i] . rs num n slot )
+}
+
+// The register at `k` of a line that reads by it, or makes an address of it, and that no
+// line so far has made one of a slot's.
+@ __ti_early TiRegs rs ( Slice u ) t i k i z → v {
+    : i n ( __ti_num t k z )
+    ? < n 0 { ^ } {}
+    ~ <= ( vec_len [i] . rs num ) n { ( vec_push [i] . rs num 0 ) }
+    ( vec_set [i] . rs num n -1 )
 }
 
 // The end of the register that starts at `k`.
@@ -128,6 +140,11 @@ $ `llvm_ir.nu`
 @ __ti_make LlMod m TiRegs rs TiTypes ty ( Slice u ) t i a i rhs s r i got → b {
     : i n ( slice_len [u] t )
     : i de ( __ti_end t a n )
+    // (one named as a type is: as of a slot, ti_unset; and one read by before this line,
+    // in a block written before its own)
+    : i dn ( __ti_num t a de )
+    ? ( ll_map_has . m type_idx ( string_data ( ll_cut t a - de a ) ) ) { ^ F } {}
+    ? & & >= dn 0 < dn ( vec_len [i] . rs num ) < ( vec_at [i] . rs num ? < dn 0 0 dn ) 0 { ^ F } {}
     ? ( ll_at t rhs `bitcast ` ) { ( __ti_put rs t a de | got 1 ) ^ T } {}
     : i from + + rhs 14 ? ( ll_at t + rhs 14 `inbounds ` ) 9 0
     : ( Vec String ) ops ( ll_split_top t from n )
@@ -138,6 +155,9 @@ $ `llvm_ir.nu`
     : String by ?? ( ll_take_type t from te ) { T q → q F → ( string_new ) }
     ? ! ( __ti_same m by of ) { ^ F } {}
     ? == no 3 {
+        ? == % got 2 1 {
+            ( ll_map_set . ty part_ix ( string_data ( ll_cut t a - de a ) ) ( ll_map_get . ty part_ix r ) )
+        } {}
         ( __ti_put rs t a de got )
         ^ T
     } {}
@@ -150,6 +170,10 @@ $ `llvm_ir.nu`
         }
         F → { ^ F }
     }
+}
+
+@ __ti_calls ( Slice u ) t i k → b {
+    ^ | | ( ll_at t k `call ` ) ( ll_at t k `invoke ` ) | ( ll_at t k `tail ` ) | ( ll_at t k `musttail ` ) ( ll_at t k `notail ` )
 }
 
 // The slots line `t` names, as TiRegs has them, into `hits`, which is emptied first: 1 for
@@ -174,11 +198,17 @@ $ `llvm_ir.nu`
                 ( vec_push [i] hits s )
                 = ks k
                 = ke z
-            } {}
+            } { ? | | made load store { ( __ti_early rs t k z ) } {} }
             = k z
         } { = k + k 1 }
     }
-    ? | < ks 0 ! | load store { ^ 0 } {}
+    ? < ks 0 { ^ 0 } {}
+    ? ! | load store {
+        ? | < rhs 0 ( __ti_calls t rhs ) { ^ 0 } {}
+        // (compared, or gone on by other means)
+        ? ( ll_at t rhs `icmp ` ) { ( vec_clear [i] hits ) ^ 0 } {}
+        ^ -1
+    } {}
     // (the address is the last register; a store's value, before it, may be another's)
     ? & store ! | == ke n | ( ll_at t ke `, align ` ) ( ll_at t ke `, !` ) { ^ 0 } {}
     : ~ i at ? load + rhs 5 + a 6
@@ -295,6 +325,25 @@ $ `llvm_ir.nu`
     ^ & & ( string_eq . p of . g of ) & ( nc_is . p ne here ) ! ( nc_is . p eq here ) & ( nc_is . g ne there ) ! ( nc_is . g eq there )
 }
 
+// Does line `t`, in block `bi` of `f`, make an address of a slot's under a name that is no
+// number, and one a block written before has read by already?
+@ __ti_named_late LlFn f TiRegs rs ( Slice u ) t i a i bi → b {
+    : i z ( __ti_end t a ( slice_len [u] t ) )
+    ? | >= ( __ti_num t a z ) 0 == 0 ( __ti_get rs t a z ) { ^ F } {}
+    : String nm ( ll_cut t a - z a )
+    : ~ i k 0
+    ~ < k bi {
+        : LlBlock b ( vec_at [LlBlock] . f blocks k )
+        : ~ i q 0
+        ~ < q ( vec_len [String] . b lines ) {
+            ? ( ll_has_reg_tok ( string_data ( vec_at [String] . b lines q ) ) ( string_data nm ) ) { ^ T } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 // What is wrong with how `f` reads its slots: one that nothing is stored in before, on
 // some path, or past one's end; empty for nothing.
 @ ti_unset LlFn f LlMod m → s {
@@ -334,7 +383,7 @@ $ `llvm_ir.nu`
                     } {}
                 } {
                     : i what ( __ti_line m rs ty t a rhs hits )
-                    ? < what 0 { ^ `a slot read by an address or a type that is not known to stay in it` } {}
+                    ? | < what 0 & & > bi 0 >= rhs 0 ( __ti_named_late f rs t a bi ) { ^ `a slot read by an address or a type that is not known to stay in it` } {}
                     : b load == what 1
                     : ~ i h 0
                     ~ < h ( vec_len [i] hits ) {

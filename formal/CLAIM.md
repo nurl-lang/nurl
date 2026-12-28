@@ -445,7 +445,8 @@ Leaves out:
   called (each is read by itself too, and has its own answer; a closure
   environment's is not), that a callee which tells its caller at run time whether
   the result is the caller's tells the truth (such a callee is itself `unsupported`; its caller is read as
-  one path for each answer, `packages/nurl-cert/src/tv_own.nu`), and it
+  one path for each answer, `packages/nurl-cert/src/tv_own.nu`), that a call
+  given a slot's address stores the slot, and it
   does not track what a container holds (a view of an element is a view of the
   container: that no change of it ends the view is the checker's), raw strings or
   what a closure's environment owns where the environment is made. A closure's
