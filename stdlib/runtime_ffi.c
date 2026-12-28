@@ -2370,7 +2370,7 @@ static struct {
     pthread_cond_t  cv;
     NurlDnsJob     *head, *tail;
     int             queued, threads, idle;
-    int             ready;              /* cv is made */
+    int             ready;              /* cv is made; without one no thread waits for work */
 } nurl__dns = { .lock = PTHREAD_MUTEX_INITIALIZER };  /* cv: nurl__dns_submit */
 
 /* Test hook (compiler/tests/net_resolve_fiber.nu): every pool lookup
@@ -2397,6 +2397,11 @@ static void *nurl__dns_thread(void *arg) {
     pthread_mutex_lock(&nurl__dns.lock);
     for (;;) {
         while (!nurl__dns.head) {
+            if (!nurl__dns.ready) {
+                nurl__dns.threads--;
+                pthread_mutex_unlock(&nurl__dns.lock);
+                return NULL;
+            }
             nurl__dns.idle++;
             int signalled = nurl_cond_wait_ms(&nurl__dns.cv, &nurl__dns.lock,
                                               NURL_DNS_IDLE_S * 1000LL);
@@ -2454,17 +2459,14 @@ static void nurl__dns_atfork_child(void) {
 #endif
 
 /* Queue `j`, growing the pool when every thread is busy. 0 on success;
- * -1 when no thread exists to run it (creation failed, pool empty) or
- * none could wait for it — the caller resolves inline instead. */
+ * -1 when no thread exists to run it (creation failed, pool empty) —
+ * the caller resolves inline instead. */
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
     if (!nurl__dns.ready) {
-        /* No thread has seen the condvar yet: the first is made below. */
-        if (nurl__cond_init(&nurl__dns.cv) != 0) {
-            pthread_mutex_unlock(&nurl__dns.lock);
-            return -1;
-        }
-        nurl__dns.ready = 1;
+        /* No thread has seen the condvar yet. If libc cannot make one, the
+         * threads do what is queued and end; the next job asks again. */
+        nurl__dns.ready = nurl__cond_init(&nurl__dns.cv) == 0;
 #ifndef _WIN32
         static int atfork_done;
         if (!atfork_done) {
@@ -2492,7 +2494,7 @@ static int nurl__dns_submit(NurlDnsJob *j) {
     else                nurl__dns.head = j;
     nurl__dns.tail = j;
     nurl__dns.queued++;
-    pthread_cond_signal(&nurl__dns.cv);
+    if (nurl__dns.ready) pthread_cond_signal(&nurl__dns.cv);
     pthread_mutex_unlock(&nurl__dns.lock);
     return 0;
 }
