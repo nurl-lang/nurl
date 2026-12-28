@@ -439,8 +439,10 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 # on the release runner (2.39) made every program fail to link on anything
 # older than 2.38: Debian 12, Ubuntu 22.04, Raspberry Pi OS bookworm. An
 # object compiled against the floor links with the floor and with every
-# newer glibc. A host with another libc, an older glibc or another CPU
-# makes no such archive and keeps the native target.
+# newer glibc. What a newer glibc has and the floor lacks,
+# runtime.<cksum>.compat.o supplies: nurl.sh links it on such a machine
+# (runtime_glibc_compat.c). A host with another libc, an older glibc or
+# another CPU makes no such archive and keeps the native target.
 GLIBC_FLOOR=2.28   # as tools/relink-toolchain-portable.sh; RELEASING.md, "glibc floor"
 printf '%s\n' "$CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS" > stdlib/runtime.cflags
 "$CLANG" --version 2>/dev/null | head -1 > stdlib/runtime.cc
@@ -455,29 +457,37 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
     if [ "$_zig_cc_id" != "$(cat stdlib/runtime.cc)" ]; then
         _zig_rt="stdlib/runtime.$(printf '%s' "$_zig_cc_id" | cksum | cut -d' ' -f1).o"
         _zig_floor=""
+        _zig_def=""
+        _zig_compat="${_zig_rt%.o}.compat.o"
         _host_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)"
         case "$(uname -s)-$(uname -m)" in
             Linux-x86_64|Linux-aarch64)
                 if [ -n "$_host_glibc" ] && [ "$(printf '%s\n' "$GLIBC_FLOOR" "$_host_glibc" | sort -V | head -1)" = "$GLIBC_FLOOR" ]; then
                     _zig_floor="-target $(uname -m)-linux-gnu.$GLIBC_FLOOR"
+                    _zig_def="-DNURL_GLIBC_FLOOR_BUILD"
                 fi ;;
         esac
-        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 $_zig_floor -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
+        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 $_zig_floor $_zig_def -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
         log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt${_zig_floor:+ ($_zig_floor)}"
         if [ -n "$_zig_floor" ] || [ "$(uname -m)" = "x86_64" ]; then
             cp "$_zig_rt" build/runtime-zig-gate.bc
             step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
         fi
         # The gate for the -target above: the whole runtime links with the
-        # floor's glibc and with this machine's. Lowered to an ELF object
-        # first — a ThinLTO link of the bitcode drops what the program does
-        # not reach, and with it the names that would be missing.
+        # floor's glibc and with this machine's, the compat object beside it
+        # where nurl.sh puts it. Lowered to an ELF object first — a ThinLTO
+        # link of the bitcode drops what the program does not reach, and
+        # with it the names that would be missing.
         if [ -n "$_zig_floor" ]; then
+            # shellcheck disable=SC2086
+            step "runtime-zig-compat" "$ZIG_RT" cc -O2 -g0 $_zig_floor -mcpu=baseline $RT_LTO_FLAG -c stdlib/runtime_glibc_compat.c -o "$_zig_compat"
+            _host_compat=""
+            if [ "$(printf '%s\n' 2.32 "$_host_glibc" | sort -V | head -1)" != 2.32 ]; then _host_compat="$_zig_compat"; fi
             printf 'int main(void) { return 0; }\n' > build/runtime-zig-gate.c
-            for _t in "$_zig_floor" ""; do
-                # shellcheck disable=SC2086
-                step "runtime-zig-glibc${_t:+-$GLIBC_FLOOR}" "$ZIG_RT" cc $_t build/runtime-zig-gate.c build/runtime-zig-gate.o -o build/runtime-zig-gate -lm -lpthread -ldl
-            done
+            # shellcheck disable=SC2086
+            step "runtime-zig-glibc-$GLIBC_FLOOR" "$ZIG_RT" cc $_zig_floor build/runtime-zig-gate.c build/runtime-zig-gate.o "$_zig_compat" -o build/runtime-zig-gate -lm -lpthread -ldl
+            # shellcheck disable=SC2086
+            step "runtime-zig-glibc-host" "$ZIG_RT" cc build/runtime-zig-gate.c build/runtime-zig-gate.o $_host_compat -o build/runtime-zig-gate -lm -lpthread -ldl
         fi
         # The gate for the -mcpu above: lowered, a generic x86-64 runtime
         # has no ymm/zmm register at all (runtime.c asks for no wider

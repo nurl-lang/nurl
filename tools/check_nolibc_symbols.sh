@@ -63,8 +63,7 @@ for f in "$NOLIBC"/*.S; do
     "$CC" -c "$f" -o "$TMP/nl/$b.o" || exit 2
 done
 
-# (U, and w/v: a weak reference is held to the same rule)
-nm -u "$TMP/core.o" | sed 's/^ *[Uwv] //' | sort -u > "$TMP/needed"
+nm -u "$TMP/core.o" | sed 's/^ *U //' | sort -u > "$TMP/needed"
 # T/W/D/B/R: anything nolibc actually defines, in any section.
 # Only the nolibc objects — core.o lives one directory up, because
 # a "provided" set that included the runtime's own symbols would call

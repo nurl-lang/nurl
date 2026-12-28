@@ -641,6 +641,7 @@ PROBED_FEATURE_LIBS=""
 LTO_PLUGIN_OPT=0
 PROBED_CC_ID=""
 PROBED_CC_KEY=""
+ZIG_OLD_GLIBC=0
 ZIG_CPU=""
 ZIG_FEATURES=""
 probe_cache_init() {
@@ -652,14 +653,14 @@ probe_cache_init() {
         echo "${LIBRARY_PATH:-}|${LDFLAGS:-}"
         ls -l "$SCRIPT_DIR"/stdlib/runtime.sqlite3 "$SCRIPT_DIR"/stdlib/runtime.pq 2>/dev/null
     } | cksum | tr -s ' \t' '_')"
-    # `probes4.`: the file gained ZIG_CPU and ZIG_FEATURES (before them
-    # LTO_PLUGIN_OPT); a file from before would leave an answer empty or
-    # in an older form, so it is not read.
-    PROBE_CACHE="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/probes4.$_key"
+    # `probes5.`: the file gained ZIG_OLD_GLIBC (before it ZIG_CPU and
+    # ZIG_FEATURES); a file from before would leave an answer empty or in
+    # an older form, so it is not read.
+    PROBE_CACHE="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/probes5.$_key"
     if [ -f "$PROBE_CACHE" ]; then
         # The file assigns OPAQUE_FLAGS, PROBED_FEATURE_LIBS,
-        # LTO_PLUGIN_OPT, PROBED_CC_ID, PROBED_CC_KEY, ZIG_CPU and
-        # ZIG_FEATURES; it was
+        # LTO_PLUGIN_OPT, PROBED_CC_ID, PROBED_CC_KEY, ZIG_CPU,
+        # ZIG_FEATURES and ZIG_OLD_GLIBC; it was
         # written by this script under a key only this toolchain hashes to.
         . "$PROBE_CACHE"
         PROBE_LOADED=1
@@ -886,6 +887,16 @@ else
         ZIG_CPU="$(sed -n 's/^attributes .*"target-cpu"="\([^"]*\)".*/\1/p' "$__probe_o" | head -1)"
         ZIG_FEATURES="$(sed -n 's/^attributes .*"target-features"="\([^"]*\)".*/\1/p' "$__probe_o" | head -1 |
             tr ',' '\n' | sed -n '/^+/p' | paste -sd, -)"
+        # The same file's target triple names the glibc zig links with here
+        # (x86_64-unknown-linux5.10.0-gnu2.39.0). One older than 2.32 lacks
+        # a variable the shipped runtime reads: runtime_glibc_compat.c.
+        while IFS= read -r _line; do
+            case "$_line" in
+                'target triple = '*-gnu2.[0-9].*|'target triple = '*-gnu2.[12][0-9].*|'target triple = '*-gnu2.3[01].*)
+                    ZIG_OLD_GLIBC=1; break ;;
+                'target triple = '*) break ;;
+            esac
+        done < "$__probe_o"
     fi
     rm -f "$__probe_c" "$__probe_o"
     # Who this compiler is, by its `--version` line: the runtime it links
@@ -907,6 +918,7 @@ else
                 printf 'PROBED_CC_KEY=%s\n' "'$PROBED_CC_KEY'"
                 printf 'ZIG_CPU=%s\n' "'$ZIG_CPU'"
                 printf 'ZIG_FEATURES=%s\n' "'$ZIG_FEATURES'"
+                printf 'ZIG_OLD_GLIBC=%s\n' "'$ZIG_OLD_GLIBC'"
             } > "$PROBE_CACHE.$$" 2>/dev/null \
                 && mv "$PROBE_CACHE.$$" "$PROBE_CACHE" 2>/dev/null \
                 || rm -f "$PROBE_CACHE.$$" 2>/dev/null || true
@@ -1148,6 +1160,7 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
     # built once into the cache, and again when runtime.o is newer. (A
     # toolchain from before runtime.cc existed keeps linking runtime.o.)
     _rt_own="$SCRIPT_DIR/stdlib/runtime.$PROBED_CC_KEY.o"
+    _rt_compat="${_rt_own%.o}.compat.o"
     if [ ! -f "$_rt_own" ] || [ "$RUNTIME" -nt "$_rt_own" ]; then
         _rt_dir="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/runtime"
         _rt_own="$_rt_dir/runtime.$PROBED_CC_KEY.o"
@@ -1166,6 +1179,11 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             fi
             mv "$_rt_own.$$" "$_rt_own"
         fi
+        # (compiled against this machine's own headers: nothing to supply)
+        _rt_compat=""
+    fi
+    if [ "$ZIG_OLD_GLIBC" = "1" ] && [ -n "$_rt_compat" ] && [ -f "$_rt_compat" ]; then
+        EXTRA_OBJS="$EXTRA_OBJS $_rt_compat"
     fi
     RUNTIME_TO_LINK="$_rt_own"
 fi

@@ -62,8 +62,8 @@
 #define NURL_LK_HOLDER_T NurlRwHolder
 #define NURL_LK_ME()     nurl__rw_me()
 #define NURL_LK_IN_FIBER() nurl__rw_in_fiber()
-#if defined(NURL_SINGLE_THREADED)   /* runtime_core.c */
-#  define NURL_LK_SINGLE() NURL_SINGLE_THREADED()
+#if defined(NURL_HAVE_SINGLE_THREADED)   /* runtime_core.c */
+#  define NURL_LK_SINGLE() (__libc_single_threaded)
 #endif
 #if defined(__linux__) && !defined(__wasi__)
 #  include <linux/futex.h>
