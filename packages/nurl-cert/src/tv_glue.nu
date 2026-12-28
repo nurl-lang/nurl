@@ -993,6 +993,15 @@ $ `tv_help.nu`
                 ? & & == kd TG_DROP journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
                 ? == kd TG_DROP { ( __tg_both ops sl el OP_OFF ) } {}
             } {}
+            // (a Vec's elements are released where the function given for one is right)
+            ? == kd TG_DROP {
+                : i pat ( nurl_str_find ( string_data . x b ) `ptr @__nurl_fn.drop_ptr__` )
+                ? >= pat 0 {
+                    : String rest ( string_substr . x b + pat 5 - - ( string_len . x b ) pat 5 )
+                    : i cut ?? ( string_index_of rest `,` ) { T q → q F → ( string_len rest ) }
+                    ? ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr rest 0 cut ) ) ) { ^ none } {}
+                } {}
+            } {}
             // (nor is it by the plain release of a Vec: only `nurl_vec_drop_dtor` goes on
             // with the rest where an element's destructor panics)
             ? & & & journal == kd TG_DROP ( panics . x b ) ( nc_is . ( ll_parse_call ( string_data . x b ) ) callee `@nurl_vec_drop` ) { ^ none } {}
