@@ -26,6 +26,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
 $ `chat.nu`
@@ -171,21 +172,22 @@ $ `chat.nu`
     ( string_push_str out `</atem:invoke>\n</atem:function_calls>` )
 }
 
-// The function whose call a tool result answers ("" none has its id: the id).
-@ __cm_called ( Vec ChatMsg ) msgs String id → String {
-    : ~ String name ( string_clone id )
-    : ~ i k 0
-    ~ < k ( vec_len [ChatMsg] msgs ) {
+// The function whose call message `at`, a tool's result, answers: the last one
+// before it with its id (none has it: the id).
+@ __cm_called ( Vec ChatMsg ) msgs i at → String {
+    : ChatMsg res ( vec_at [ChatMsg] msgs at )
+    : ~ i k - at 1
+    ~ >= k 0 {
         : ChatMsg m ( vec_at [ChatMsg] msgs k )
-        : ~ i c 0
-        ~ < c ( vec_len [ToolCall] . m calls ) {
+        : ~ i c - ( vec_len [ToolCall] . m calls ) 1
+        ~ >= c 0 {
             : ToolCall tc ( vec_at [ToolCall] . m calls c )
-            ? ( string_eq . tc id id ) { = name ( string_clone . tc name ) } {}
-            = c + c 1
+            ? ( string_eq . tc id . res call_id ) { ^ ( string_clone . tc name ) } {}
+            = c - c 1
         }
-        = k + k 1
+        = k - k 1
     }
-    ^ name
+    ^ ( string_clone . res call_id )
 }
 
 @ __cm_is_system ChatMsg m → b { ^ | ( _chat_is m `system` ) ( _chat_is m `developer` ) }
@@ -230,7 +232,7 @@ $ `chat.nu`
             ( string_push_str out `<|eot|>` )
         } {}
         ? ( _chat_is m `tool` ) {
-            : String name ( __cm_called msgs . m call_id )
+            : String name ( __cm_called msgs k )
             ( string_push_str out `<|start|>tool ` )
             ( __cm_put out ( __cm_header name ) )
             ( string_push_str out `<|message|><tool_output name="` )
@@ -301,57 +303,38 @@ $ `chat.nu`
     : ~ i at 0
     ~ < at n {
         : i bs ( nurl_str_find_from ts at `<atem:function_calls>` )
-        : i be ? < bs 0 -1 ( nurl_str_find_from ts bs `</atem:function_calls>` )
-        : i upto ? < bs 0 n bs
-        : ~ String gap ( string_trim_end ( string_substr text at - upto at ) )
+        : ~ String gap ( string_trim_end ( string_substr text at - ? < bs 0 n bs at ) )
         ? > at 0 { = gap ( string_trim gap ) } {}
-        // (the last block of a reply cut short: as far as it goes)
-        : i end ? < be 0 n be
-        : ~ i got 0
-        ? >= bs 0 {
-            : ~ i p ( nurl_str_find_from ts bs `<atem:invoke name="` )
-            ~ & >= p 0 < p end {
-                : i ns + p 19
-                : i ne ( nurl_str_find_from ts ns `">` )
-                ? < ne 0 { = p -1 } {
-                    : i nx ( nurl_str_find_from ts ne `</atem:invoke>` )
-                    : i ie ? | < nx 0 > nx end end nx
-                    : String name ( __cm_unattr ( string_trim ( string_substr text ns - ne ns ) ) )
-                    : Json args ( json_obj_new )
-                    : ~ i q ( nurl_str_find_from ts ne `<atem:parameter name="` )
-                    ~ & >= q 0 < q ie {
-                        : i ks + q 22
-                        : i ke ( nurl_str_find_from ts ks `">` )
-                        ? | < ke 0 > ke ie { = q -1 } {
-                            : i vs + ke 2
-                            : i vx ( nurl_str_find_from ts vs `</atem:parameter>` )
-                            : i ve ? | < vx 0 > vx ie ie vx
-                            : String key ( __cm_unattr ( string_substr text ks - ke ks ) )
-                            : String raw ( string_substr text vs - ve vs )
-                            : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
-                            : ~ b done F
-                            ? ( nurl_str_eq ( string_data ty ) `string` ) {} {
-                                ?? ( json_parse ( string_data raw ) ) {
-                                    T v → { : b _1 ( json_obj_set args ( string_data key ) v ) = done T }
-                                    F _ → {}
-                                }
-                            }
-                            ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }
-                            = q ( nurl_str_find_from ts ve `<atem:parameter name="` )
-                        }
+        : i from at
+        ? < bs 0 { = at n } {
+            : ~ i got 0
+            : ~ i p + bs 21
+            // (read tag by tag, so that what a value quotes is not one)
+            : ~ b more T
+            ~ more {
+                : i iv ( nurl_str_find_from ts p `<atem:invoke name="` )
+                : i be ( nurl_str_find_from ts p `</atem:function_calls>` )
+                ? | < iv 0 & >= be 0 < be iv {
+                    // (the last block of a reply cut short: as far as it goes)
+                    = p ? < be 0 n + be 22
+                    = more F
+                } {
+                    : i ne ( nurl_str_find_from ts + iv 19 `">` )
+                    ? | < ne 0 & >= be 0 < be ne { = p ? < be 0 n + be 22 = more F } {
+                        : String name ( __cm_unattr ( string_trim ( string_substr text + iv 19 - ne + iv 19 ) ) )
+                        : Json args ( json_obj_new )
+                        = p ( __cm_params text + ne 2 tools name args )
+                        ? > ( string_len name ) 0 {
+                            ( vec_push [ToolCall] . r calls @ ToolCall { ( string_new ) name ( json_stringify args ) } )
+                            = got + got 1
+                        } {}
                     }
-                    ? > ( string_len name ) 0 {
-                        ( vec_push [ToolCall] . r calls @ ToolCall { ( string_new ) name ( json_stringify args ) } )
-                        = got + got 1
-                    } {}
-                    = p ( nurl_str_find_from ts ie `<atem:invoke name="` )
                 }
             }
-        } {}
-        // (a block with no call in it stays text)
-        : i from at
-        = at ? < bs 0 n ? < be 0 n + be 22
-        ? & >= bs 0 == got 0 { = gap ( string_substr text from - at from ) } {}
+            = at p
+            // (a block with no call in it stays text)
+            ? == got 0 { = gap ( string_substr text from - at from ) } {}
+        }
         ? > ( string_len gap ) 0 {
             ? > ( string_len content ) 0 { ( string_push_str content `\n\n` ) } {}
             ( __cm_put content gap )
@@ -360,10 +343,56 @@ $ `chat.nu`
     = . r content content
 }
 
+// The parameters of a call to `name` from `at` on, into `args`; where they
+// end: past </atem:invoke>, or where something else begins.
+@ __cm_params String text i at Json tools String name Json args → i {
+    : s ts ( string_data text )
+    : i n ( string_len text )
+    : ( Slice u ) tv ( slice_of_str ts )
+    : ~ i p at
+    ~ T {
+        : i q ( nurl_str_find_from ts p `<atem:parameter name="` )
+        : i ie ( nurl_str_find_from ts p `</atem:invoke>` )
+        : i ke ? < q 0 -1 ( nurl_str_find_from ts + q 22 `">` )
+        ? | | < q 0 < ke 0 & >= ie 0 < ie ke { ^ ? < ie 0 ( __cm_block_end ts p n ) + ie 14 } {}
+        : String key ( __cm_unattr ( string_substr text + q 22 - ke + q 22 ) )
+        : i vs + ke 2
+        // (an object's or a list's strings may quote the closing tag)
+        : ~ i from vs
+        ? & < vs n | == ( slice_byte tv vs ) 123 == ( slice_byte tv vs ) 91 {
+            : i je ( _chat_json_end tv vs )
+            ? >= je 0 { = from je } {}
+        } {}
+        : i vx ( nurl_str_find_from ts from `</atem:parameter>` )
+        : i ve ? < vx 0 ( __cm_block_end ts vs n ) vx
+        : String raw ( string_substr text vs - ve vs )
+        : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
+        : ~ b done F
+        ? ( nurl_str_eq ( string_data ty ) `string` ) {} {
+            ?? ( json_parse ( string_data raw ) ) {
+                T v → { : b _1 ( json_obj_set args ( string_data key ) v ) = done T }
+                F _ → {}
+            }
+        }
+        ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }
+        ? < vx 0 { ^ ve } {}
+        = p + vx 17
+    }
+    ^ p
+}
+
+// Where a value or a call that is never closed ends: at the block's end.
+@ __cm_block_end s ts i from i n → i {
+    : i ie ( nurl_str_find_from ts from `</atem:invoke>` )
+    : i be ( nurl_str_find_from ts from `</atem:function_calls>` )
+    ^ ? & >= ie 0 | < be 0 < ie be ie ? < be 0 n be
+}
+
 : i CF_PLAIN 0  // another dialect, or a raw completion: every piece is text
 : i CF_HEADER 1  // before a message's <|message|>
 : i CF_SELF 2  // in the reasoning
 : i CF_TEXT 3  // in a message for the user, or a call
+: i CF_HIDDEN 4  // in reasoning that comes after some
 
 : ChatFlow {
     i at
@@ -389,6 +418,9 @@ $ `chat.nu`
         ( string_clear . f head )
         : ~ String out ( string_new )
         ? ( nurl_str_eq ( string_data who ) `self` ) {
+            // (reasoning behind text the reader has: the APIs give a reply's
+            // reasoning before its answer, and it is not part of that)
+            ? . f said { = . f at CF_HIDDEN ^ out } {}
             = . f at CF_SELF
             // (one block for one message of reasoning after another)
             ( string_push_str out ? . f think `\n\n` `<think>` )
@@ -405,8 +437,12 @@ $ `chat.nu`
         ^ out
     } {}
     ? ( nurl_str_eq raw `<|eom|>` ) { = . f at CF_HEADER ^ ( string_new ) } {}
-    ^ ( string_clone piece )
+    ^ ? == . f at CF_HIDDEN ( string_new ) ( string_clone piece )
 }
+
+// Is what the flow gave for a token the token's own text? (Else no record of
+// the token stands for it: a header, or the white space between messages.)
+@ chat_flow_own String piece String out → b { ^ ( string_eq piece out ) }
 
 // A text the prompt began the reply with (chat_tool_prefill), as the flow
 // would have given it: past its header.

@@ -789,7 +789,11 @@ $ `stdlib/core/slice.nu`
                                         }
                                     }
                                     ( nurl_print `\n` )
-                                    ( vec_push [ChatMsg] msgs ( chat_msg `assistant` ( string_data reply ) ) )
+                                    // (Muse Glimmer's reasoning goes back as such)
+                                    ? == style CHAT_MUSE {
+                                        : Parts rp ( _api_parts reply T F style )
+                                        ( vec_push [ChatMsg] msgs ( chat_msg_r `assistant` ( string_data . rp answer ) ( string_data . rp reasoning ) ) )
+                                    } { ( vec_push [ChatMsg] msgs ( chat_msg `assistant` ( string_data reply ) ) ) }
                                 }
                             }
                         }

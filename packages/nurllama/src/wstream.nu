@@ -5,16 +5,16 @@
 // for the launches that read it. Every evaluation reads every matrix, in the
 // same order: what is copied is the same whatever is kept, so the kept ones
 // stay for good and the others pass, one after another, through a few slots
-// (WS_SLOTS) — a cache that keeps the latest would miss every time. The bus
+// (two, or as many as one layer has of them) — a cache that keeps the latest would miss every time. The bus
 // is what an evaluation waits for, so it never rests: a slot takes its next
 // matrix as soon as the kernels that read the last one are over, while those
 // of the layers between run, and past the end of an evaluation the first ones
 // of the next. The device waits for a copy, the host for none.
 //
-//   ( ws_pick sizes need )       → ( Vec i )   which of the matrices, in the
+//   ( ws_pick sizes need n )     → ( Vec i )   which of the matrices, in the
 //                                              order they are read, to stream so
 //                                              that `need` bytes come free:
-//                                              evenly among them, the slots paid
+//                                              evenly among them, n slots paid
 //   ( ws_next w u )              → i           the unit that follows u in its slot
 
 $ `stdlib/core/vec.nu`
@@ -23,6 +23,21 @@ $ `deps/gpukit/src/gpukit.nu`
 
 // One is read while the next arrives.
 : i WS_SLOTS 2
+
+// The slots a choice of matrices (their layer · 3 + k) needs: a prompt's pass
+// reads those of one layer again and again, and they stay for it.
+@ ws_slots ( Vec i ) pick → i {
+    : ~ i most WS_SLOTS
+    : ~ i k 0
+    ~ < k ( vec_len [i] pick ) {
+        : ~ i n 0
+        : ~ i j 0
+        ~ < j ( vec_len [i] pick ) { ? == / ( vec_at [i] pick j ) 3 / ( vec_at [i] pick k ) 3 { = n + n 1 } {} = j + j 1 }
+        ? > n most { = most n } {}
+        = k + k 1
+    }
+    ^ most
+}
 
 // The chunks a prompt's pass over the layers takes at most: a layer's
 // matrices cross the bus once for all of them.
@@ -47,12 +62,16 @@ $ `deps/gpukit/src/gpukit.nu`
     ( Vec GkXfer ) way  // … and its copy
     b asked  // the caller said how much: none of it comes back to the device
     b hold  // a prompt's pass reads the layer again: its matrices stay
+    b graphs  // what reads them next is a graph (gk_graph_behind)
     i sent  // bytes copied so far
 }
 
 @ ws_none → WStream {
-    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F 0 }
+    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F F 0 }
 }
+
+// A matrix's bytes in the words it is copied by.
+@ ws_words i nb → i { ^ / + nb 3 4 }
 
 // n of m, evenly: the j-th.
 @ ws_even i j i n i m → i { ^ / * + * 2 j 1 m * 2 n }
@@ -77,7 +96,7 @@ $ `deps/gpukit/src/gpukit.nu`
 }
 
 // (`sizes`: 0 for one that has to stay.) Empty: they do not free as much.
-@ ws_pick ( Vec i ) sizes i need → ( Vec i ) {
+@ ws_pick ( Vec i ) sizes i need i slots → ( Vec i ) {
     : ~ ( Vec i ) best ( vec_new [i] )
     : ~ i least 0
     : ~ i c 0
@@ -90,7 +109,7 @@ $ `deps/gpukit/src/gpukit.nu`
         ? seen {} {
             : ( Vec i ) e ( __ws_class sizes cap )
             : i m ( vec_len [i] e )
-            : i goal + need * WS_SLOTS cap
+            : i goal + need * slots cap
             ? >= ( __ws_sum sizes e m ) goal {
                 // (the fewest that free enough; more never free less by
                 // more than a matrix, so from below)
@@ -112,16 +131,16 @@ $ `deps/gpukit/src/gpukit.nu`
 }
 
 @ ws_next WStream w i u → i {
-    : i s % u WS_SLOTS
-    ^ ? < + u WS_SLOTS ( vec_len [WsUnit] . w units ) + u WS_SLOTS s
+    : i n ( vec_len [GkBuf] . w slot )
+    ^ ? < + u n ( vec_len [WsUnit] . w units ) + u n % u n
 }
 
 // Unit u on its way to its slot, behind the mark `m`.
 @ __ws_load GpuKit kit inout WStream w i u GpuMark m → b {
-    : i s % u WS_SLOTS
+    : i s % u ( vec_len [GkBuf] . w slot )
     : WsUnit x ( vec_at [WsUnit] . w units u )
     : ~ ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
-    ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot s ) 0 / . x nb 4 ) ( gpu_pinned_share . x mem ) 0 } )
+    ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot s ) 0 ( ws_words . x nb ) ) ( gpu_pinned_share . x mem ) 0 } )
     // (the copy it replaces is over: this waits for it, and for nothing else)
     ( vec_set [GkXfer] . w way s ( gk_xfer_after kit m ups ( vec_new [GkPinCopy] ) ) )
     ( vec_set [i] . w held s u )
@@ -133,18 +152,22 @@ $ `deps/gpukit/src/gpukit.nu`
 // its way — the first evaluation, or one after another that stopped: it and
 // what follows it leave now.)
 @ ws_use GpuKit kit inout WStream w i u → b {
-    : i s % u WS_SLOTS
+    : i ns ( vec_len [GkBuf] . w slot )
+    : i s % u ns
     ? == ( vec_at [i] . w held s ) u {} {
         : GpuMark m ( gk_mark kit )
         : i n ( vec_len [WsUnit] . w units )
         : ~ i j 0
-        ~ & < j WS_SLOTS < j n {
+        ~ & < j ns < j n {
             : i v ? < + u j n + u j - + u j n
-            ? & > j 0 == % v WS_SLOTS s {} { ? ( __ws_load kit w v m ) {} { ^ F } }
+            ? & > j 0 == % v ns s {} { ? ( __ws_load kit w v m ) {} { ^ F } }
             = j + j 1
         }
     }
-    ^ ( gk_launch_behind kit ( vec_at [GkXfer] . w way s ) )
+    ? ? . w graphs ( gk_graph_behind kit ( vec_at [GkXfer] . w way s ) ) ( gk_launch_behind kit ( vec_at [GkXfer] . w way s ) ) { ^ T } {}
+    // (a copy that did not start: the next evaluation sends it again)
+    ( vec_set [i] . w held s -1 )
+    ^ F
 }
 
 // The launches that read unit u are out: its slot's next one follows them.

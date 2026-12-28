@@ -110,7 +110,7 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
         "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null
         "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null
         "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/s3" 2>/dev/null
-        for mb in 1 3 8; do
+        for mb in 1 3 8 $([ $m = f32 ] && echo 11); do
             NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/t1" 2>"$WORK/err"
             n=$(sed -n 's/.*device: \([0-9]*\) of its FFN matrices.*/\1/p' "$WORK/err")
             NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/t2" 2>"$WORK/err2"
@@ -138,6 +138,9 @@ B='<atem:function_calls>'; E='</atem:function_calls>'
 CALL=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="city">42</atem:parameter>\n<atem:parameter name="n">3</atem:parameter>\n<atem:parameter name="a&quot;b">{"k": [1, null]}</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E")
 [ "$(parse "Looking. $CALL$CALL")" = '["Looking.", [["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}], ["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}]]]' ] && ok "two calls parsed" || bad "two calls: $(parse "Looking. $CALL$CALL")"
 [ "$(parse "no $B call $E here")" = "[\"no $B call $E\\n\\nhere\", []]" ] && ok "a block with no call is text" || bad "a block with no call: $(parse "no $B call $E here")"
+Q=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="o">{"s": "</atem:parameter></atem:invoke>%s"}</atem:parameter>\n<atem:parameter name="city">a </atem:invoke> b</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E" "$E")
+[ "$(parse "$Q ok")" = '["ok", [["w", {"o": {"s": "</atem:parameter></atem:invoke>'"$E"'"}, "city": "a </atem:invoke> b"}]]]' ] && ok "tags that a value quotes are text" || bad "tags in a value: $(parse "$Q ok")"
+[ "$(parse "x $B<atem:invoke name=\"w$E y\"> z")" = "[\"x $B<atem:invoke name=\\\"w$E\\n\\ny\\\"> z\", []]" ] && ok "a call whose name never closes is text" || bad "an open name: $(parse "x $B<atem:invoke name=\"w$E y\"> z")"
 [ "$same" = "$NC" ] && ok "$NC conversations${MUSE_TEMPLATE:+, held to the template itself}" || bad "$((NC-same)) of $NC conversations"
 
 echo

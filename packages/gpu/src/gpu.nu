@@ -1294,7 +1294,9 @@ unsafe @ gpu_graph_behind Gpu g GpuXfer x → b {
 
 // The same for everything launched on `g` from here on — kernels one by one
 // as well as graphs —, so that a program whose launches read what transfers
-// bring can hand the device all of it at once. F as above.
+// bring can hand the device all of it at once. (Where only graphs follow,
+// gpu_graph_behind: to start one the host waits for what was launched before
+// it, and here that is this wait.) F as above.
 unsafe @ gpu_launch_behind Gpu g GpuXfer x → b {
     : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . x a )
     ? ( gpu_graph_behind g x ) {} { ^ F }

@@ -3161,8 +3161,13 @@ $ `stdlib/core/slice.nu`
         ? & & & & >= w 0 < w * 3 nl == . tt d0 cols == . tt d1 rows ( _lm_native . tt gtype cols ) { ( vec_set [i] sizes w . tt nbytes ) } {}
         = ti + ti 1
     }
-    : ( Vec i ) pick ( ws_pick sizes need )
-    ? == ( vec_len [i] pick ) 0 { ^ @ !v String { T 0 } } {}
+    : ~ ( Vec i ) pick ( ws_pick sizes need WS_SLOTS )
+    : i slots ( ws_slots pick )
+    ? > slots WS_SLOTS { = pick ( ws_pick sizes need slots ) } {}
+    ? == ( vec_len [i] pick ) 0 {
+        ? > ask 0 { ( nurl_eprintln `[nurllama] NURLLAMA_STREAM: the model has not as many FFN matrices of one size to stream: none are` ) } {}
+        ^ @ !v String { T 0 }
+    } {}
     : ~ i cap 0
     : ~ i ram 0
     : ~ i k 0
@@ -3186,7 +3191,7 @@ $ `stdlib/core/slice.nu`
     } {}
     = . . m ws cap cap
     = k 0
-    ~ < k WS_SLOTS {
+    ~ < k slots {
         : GkBuf b ( gk_dbuf_new . m kit / + cap 3 4 GK_F32 )
         ? ( gk_buf_ok b ) {} { ^ ( __lm_err `nurllama: out of device memory for the slots of streamed weights` ) }
         ( vec_push [GkBuf] . . m ws slot b )
@@ -3205,19 +3210,20 @@ $ `stdlib/core/slice.nu`
     : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg name ) )
     : i nb . t nbytes
     : i gt . t gtype
-    : GkBuf s0 ( gk_buf_view ( vec_at [GkBuf] . . m ws slot 0 ) 0 / nb 4 )
+    : i nw ( ws_words nb )
+    : GkBuf s0 ( gk_buf_view ( vec_at [GkBuf] . . m ws slot 0 ) 0 nw )
     : b rpk & ( lk_repacked gt ) == % . t d0 32 0
-    : GkBuf raw ? rpk ( gk_dbuf_new . m kit / nb 4 GK_F32 ) ( mem_dup s0 )
+    : GkBuf raw ? rpk ( gk_dbuf_new . m kit nw GK_F32 ) ( mem_dup s0 )
     : ~ b ok & ( gk_buf_ok raw ) ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
     ? & ok rpk {
         : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
         = ok & ( lk_repack . m kit gt ( gk_bbuf_of raw 0 nb ) ( gk_bbuf_of s0 0 nb ) / . t d0 32 / nb ( gguf_type_size gt ) rp ) ( lk_run rp )
     } {}
-    : GpuPinned mem ( gk_pinned . m kit nb )
+    : GpuPinned mem ( gk_pinned . m kit * 4 nw )
     = ok & ok ( gpu_pinned_ok mem )
     ? ok {
         : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
-        ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view s0 0 / nb 4 ) ( gpu_pinned_share mem ) 0 } )
+        ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view s0 0 nw ) ( gpu_pinned_share mem ) 0 } )
         = ok ( gk_xfer_wait ( gk_xfer . m kit ( vec_new [GkPinCopy] ) dn ) )
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
@@ -3257,10 +3263,10 @@ $ `stdlib/core/slice.nu`
         : WsUnit x ( vec_at [WsUnit] . . m ws units j )
         : ~ b home F
         ? == ( vec_at [i] back j ) 1 {
-            : GkBuf b ( gk_dbuf_new . m kit / . x nb 4 GK_F32 )
+            : GkBuf b ( gk_dbuf_new . m kit ( ws_words . x nb ) GK_F32 )
             ? ( gk_buf_ok b ) {
                 : ~ ( Vec GkPinCopy ) up ( vec_new [GkPinCopy] )
-                ( vec_push [GkPinCopy] up @ GkPinCopy { ( gk_buf_view b 0 / . x nb 4 ) ( gpu_pinned_share . x mem ) 0 } )
+                ( vec_push [GkPinCopy] up @ GkPinCopy { ( gk_buf_view b 0 ( ws_words . x nb ) ) ( gpu_pinned_share . x mem ) 0 } )
                 = home ( gk_xfer_wait ( gk_xfer . m kit up ( vec_new [GkPinCopy] ) ) )
                 ? home { ( __lm_ws_put m x ( __lm_w_of b . x gt . x nb ) ) = . m dev_bytes + . m dev_bytes . x nb } {}
             } {}
@@ -3268,7 +3274,7 @@ $ `stdlib/core/slice.nu`
         ? home {} {
             : i u ( vec_len [WsUnit] stay )
             ( vec_set [i] . . m ws at + * . x L 3 . x k u )
-            ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u WS_SLOTS ) 0 / . x nb 4 ) . x gt . x nb ) )
+            ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u ( vec_len [GkBuf] . . m ws slot ) ) 0 ( ws_words . x nb ) ) . x gt . x nb ) )
             = total + total . x nb
             ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) } )
         }
@@ -3278,7 +3284,7 @@ $ `stdlib/core/slice.nu`
     = . . m ws units stay
     ? == ( vec_len [WsUnit] . . m ws units ) 0 { = . m ws ( ws_none ) ^ } {}
     = j 0
-    ~ < j WS_SLOTS {
+    ~ < j ( vec_len [GkBuf] . . m ws slot ) {
         ( vec_push [i] . . m ws held -1 )
         ( vec_push [GkXfer] . . m ws way ( gk_xfer . m kit ( vec_new [GkPinCopy] ) ( vec_new [GkPinCopy] ) ) )
         = j + j 1
@@ -8642,8 +8648,10 @@ $ `stdlib/core/slice.nu`
         ? < sg - nseg 1 {
             // (the next one is a graph already: it can wait for itself)
             = . . m xc gated & . q gtry ( gpu_graph_ok ( vec_at [GpuGraph] . q grs + sg 1 ) )
+            = . . m ws graphs . . m xc gated
             : b took ( __lm_cut_take m ( vec_at [i] . q cdev sg ) ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) )
             = . . m xc gated F
+            = . . m ws graphs F
             ? took {} { ^ F }
         } {}
         = from to

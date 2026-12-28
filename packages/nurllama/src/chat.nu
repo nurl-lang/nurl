@@ -1446,7 +1446,7 @@ $ `chatmuse.nu`
 // Where the JSON object starting at `from` (a `{`) ends — the index past
 // its closing brace — reading strings so a brace or a `</tool_call>` inside
 // one does not count; -1 when it does not close.
-@ __chat_json_end ( Slice u ) v i from → i {
+@ _chat_json_end ( Slice u ) v i from → i {
     : i n ( slice_len [u] v )
     : ~ i depth 0
     : ~ b instr F
@@ -1494,7 +1494,7 @@ $ `chatmuse.nu`
             ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
             // (an argument may quote the call's own tags: the object's end,
             // then the next call)
-            ? & < from n == ( slice_byte tv from ) 123 { = je ( __chat_json_end tv from ) } {}
+            ? & < from n == ( slice_byte tv from ) 123 { = je ( _chat_json_end tv from ) } {}
             ? >= je 0 {
                 ?? ( json_parse ( string_data ( string_substr text from - je from ) ) ) {
                     T args → {
@@ -1543,7 +1543,7 @@ $ `chatmuse.nu`
         : ~ i from bs
         ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
         ? & < from n == ( slice_byte tv from ) 123 {
-            : i je ( __chat_json_end tv from )
+            : i je ( _chat_json_end tv from )
             ? >= je 0 { = from je } {}
         } {}
         : ~ i be ( nurl_str_find_from ts from `</tool_call>` )
