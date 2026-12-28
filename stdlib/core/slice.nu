@@ -191,8 +191,8 @@ $ `stdlib/core/vec.nu`
 @ slice_bytes_eq ( Slice u ) a ( Slice u ) b → b {
     : i n . a len
     ? != n . b len { ^ F } {}
-    ? <= n 0 { ^ T } {}
-    ^ == 0 # i ( memcmp # s . a data # s . b data n )
+    // (a short pair is compared in place, with no call to the C library)
+    ^ != 0 ( nurl_bytes_same # s . a data # s . b data n )
 }
 
 // The first index at or past `from` where the bytes of `needle` occur in

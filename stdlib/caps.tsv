@@ -298,6 +298,7 @@ nurl_lk_try_take	thread	starts, joins, schedules or synchronises threads and fib
 nurl_lstat_into	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_malloc	mem	allocates, shares or releases memory of the process
 nurl_memcpy	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_bytes_same	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_memmove	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_memset	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_monotonic_ns	clock	reads a clock or sleeps

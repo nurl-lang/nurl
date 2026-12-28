@@ -12952,6 +12952,28 @@ void nurl_atomic_f64_max(void *p, double x) {
            !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
 }
 
+/* a[0..n) == b[0..n)? What two Strings, keys or slices of one length ask:
+ * most are short, and those are two overlapping loads of each side with no
+ * call. */
+long long nurl_bytes_same(const void *a, const void *b, long long n) {
+    const char *p = (const char *)a, *q = (const char *)b;
+    if (n >= 8) {
+        uint64_t x, y, z, w;
+        if (n > 16) return memcmp(p, q, (size_t)n) == 0;
+        memcpy(&x, p, 8); memcpy(&y, q, 8);
+        memcpy(&z, p + n - 8, 8); memcpy(&w, q + n - 8, 8);
+        return ((x ^ y) | (z ^ w)) == 0;
+    }
+    if (n >= 4) {
+        uint32_t x, y, z, w;
+        memcpy(&x, p, 4); memcpy(&y, q, 4);
+        memcpy(&z, p + n - 4, 4); memcpy(&w, q + n - 4, 4);
+        return ((x ^ y) | (z ^ w)) == 0;
+    }
+    if (n <= 0) return 1;
+    return ((p[0] ^ q[0]) | (p[n >> 1] ^ q[n >> 1]) | (p[n - 1] ^ q[n - 1])) == 0;
+}
+
 /* The `bytes` bytes at `p` will be written soon (core/vec.nu:
  * _vec_prefetch_end). */
 void nurl_prefetch_write(void *p, long long bytes) {

@@ -150,6 +150,12 @@
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_count_byte s p i len i target → i
 
+// 1 when a[0..n) and b[0..n) hold the same bytes, else 0. A short pair (up
+// to 16 bytes, most keys and words) is compared in place, with no call to the
+// C library. string_eq and slice_bytes_eq are this behind a length check.
+// (Raw memory: only an `unsafe` function may call it.)
+& `c` @ nurl_bytes_same s a s b i n → i
+
 // libc string primitives (NUL-terminated).
 & `c` @ strlen s text → i
 

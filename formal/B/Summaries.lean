@@ -3363,9 +3363,21 @@ theorem anyBound_run (P : A2.Prog) (a : Operands) (m : A2.Mem) (hx : m.st a.x = 
     Run P m (.letv a.x (.expr .any) a.rest) (.ok (m.set a.x ⟨false, some (.int k)⟩) (.scope a.x a.rest)) :=
   .one (.letv hx (.expr .any))
 
-/-- `nurl_str_eq`: `strcmp`, then 1 for 0. -/
+/-- `nurl_str_eq`: the two first bytes (the NUL of an empty text is one);
+    texts that differ there are not equal. Else `strcmp`, then 1 for 0. -/
 def nurlStrEqOp (_ : Operands) (s : CmpSt) : Option Nat :=
-  (strcmpM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2).map fun c => if c = 0 then 1 else 0
+  match s.h.load s.q1.1.1 s.q1.1.2, s.h.load s.q2.1.1 s.q2.1.2 with
+  | some x, some y =>
+    if x ≠ y then some 0
+    else (strcmpM s.h s.q1.1.1 s.q1.1.2 s.q2.1.1 s.q2.1.2).map fun c => if c = 0 then 1 else 0
+  | _, _ => none
+
+/-- A text's first byte, or the NUL of an empty one: a read inside its block. -/
+theorem text_head {h : Heap Nat} {b o : Nat} {src : List Nat} (ht : TextAt h b o src) :
+    h.load b o = some (src.headD 0) := by
+  cases src with
+  | nil => exact ht.reads.nil
+  | cons x xs => exact ht.reads.head.1
 
 def nurlStrEqPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Nat) (res : A2.Res) : Prop :=
   (n = 1 ↔ s.q1.2 = s.q2.2) ∧ (n = 0 ∨ n = 1) ∧ anyBound a m res
@@ -3374,8 +3386,12 @@ def nurlStrEqPost (a : Operands) (m : A2.Mem) (s : CmpSt) (n : Nat) (res : A2.Re
     are equal, every read inside their blocks; memory unchanged. -/
 theorem nurl_str_eq_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) textCmpPre
     nurlStrEqOp nurlStrEqPost := by
-  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ⟨_, _, by simp [nurlStrEqOp, strcmpM_ok t1 t2]; rfl,
-    anyBound_run P a m hx 0, ?_, ?_, 0, rfl⟩⟩
+  refine ⟨fun P a m s ⟨hx, t1, t2⟩ => ?_⟩
+  by_cases hd : s.q1.2.headD 0 ≠ s.q2.2.headD 0
+  · refine ⟨0, _, by simp only [nurlStrEqOp, text_head t1, text_head t2]; rw [ite_eq_left hd],
+      anyBound_run P a m hx 0, ⟨fun e => (by cases e), fun e => absurd (by rw [e]) hd⟩, Or.inl rfl, 0, rfl⟩
+  refine ⟨_, _, by simp only [nurlStrEqOp, text_head t1, text_head t2]; rw [ite_eq_right hd, strcmpM_ok t1 t2]; rfl,
+    anyBound_run P a m hx 0, ?_, ?_, 0, rfl⟩
   · rw [← lexCmp_eq_zero]; by_cases h : lexCmp s.q1.2 s.q2.2 = 0 <;> simp [h]
   · by_cases h : lexCmp s.q1.2 s.q2.2 = 0 <;> simp [h]
 
@@ -4202,39 +4218,27 @@ theorem string_with_cap_refines :
 
 /-! ### `string_eq` (AGORA-1306) -/
 
-/-- `memcmp` of `n` cells of two blocks that hold two lists of one length, any
-    bytes (a `String` holds NULs as it holds any byte): 0 exactly when they
-    are equal. -/
-theorem memcmpM_cells {h : Heap Nat} {b1 b2 : Nat} : ∀ (s1 s2 : List Nat) (o1 o2 : Nat),
-    s1.length = s2.length →
-    (∀ i (hi : i < s1.length), h.load b1 (o1 + i) = some s1[i]) →
-    (∀ i (hi : i < s2.length), h.load b2 (o2 + i) = some s2[i]) →
-    ∃ r, memcmpM h b1 b2 o1 o2 s2.length = some r ∧ (r = 0 ↔ s1 = s2) := by
-  intro s1
-  induction s1 with
-  | nil => intro s2 o1 o2 hl _ _; cases s2 with
-    | nil => exact ⟨0, rfl, by simp⟩
-    | cons _ _ => simp at hl
-  | cons x xs ih =>
-    intro s2 o1 o2 hl r1 r2
-    cases s2 with
-    | nil => simp at hl
-    | cons y ys =>
-      have hx : h.load b1 o1 = some x := r1 0 (by simp)
-      have hy : h.load b2 o2 = some y := r2 0 (by simp)
-      obtain ⟨r, hr, hiff⟩ := ih ys (o1 + 1) (o2 + 1) (by simpa using hl)
-        (fun i hi => by
-          have := r1 (i + 1) (by simp; omega)
-          simpa [Nat.add_assoc, Nat.add_comm 1 i] using this)
-        (fun i hi => by
-          have := r2 (i + 1) (by simp; omega)
-          simpa [Nat.add_assoc, Nat.add_comm 1 i] using this)
-      simp only [List.length_cons, memcmpM, hx, hy, List.cons.injEq]
-      by_cases h1 : x < y
-      · exact ⟨-1, by simp [h1], fun h => by simp at h, fun ⟨e, _⟩ => by omega⟩
-      by_cases h2 : y < x
-      · exact ⟨1, by simp [h1, h2], fun h => by simp at h, fun ⟨e, _⟩ => by omega⟩
-      · exact ⟨r, by simp [h1, h2, hr], by rw [hiff]; exact ⟨fun h => ⟨by omega, h⟩, fun h => h.2⟩⟩
+/-- `nurl_bytes_same` (`runtime_core.c`): do `n` cells of two blocks hold the
+    same bytes, any bytes (a `String` holds NULs as it holds any byte)? 1 when
+    they do, 0 when not. The code reads them a word at a time, words that
+    overlap where `n` is no multiple of one; which cells it reads, and in what
+    order, is not in the answer, so the model reads each of the `n` cells of
+    both, every read inside its block. -/
+def bytesSameM (h : Heap Nat) (b1 o1 b2 o2 n : Nat) : Option Nat :=
+  match readN h b1 o1 n, readN h b2 o2 n with
+  | some x, some y => some (if x = y then 1 else 0)
+  | _, _ => none
+
+/-- `readN` of cells that hold a list of bytes: the list. -/
+theorem readN_cells {h : Heap Nat} {b : Nat} : ∀ (bs : List Nat) (o : Nat),
+    (∀ i (hi : i < bs.length), h.load b (o + i) = some bs[i]) → readN h b o bs.length = some bs
+  | [], _, _ => rfl
+  | x :: xs, o, hc => by
+    have hx : h.load b o = some x := hc 0 (by simp)
+    have ht := readN_cells xs (o + 1) fun i hi => by
+      have := hc (i + 1) (by simp; omega)
+      simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
+    simp only [List.length_cons, readN, hx, Option.bind_some, ht, Option.map_some]
 
 /-- The state of `string_eq`: the heap, and the two strings' control blocks
     and bytes. -/
@@ -4250,14 +4254,13 @@ structure EqSt where
 def stringEqPre (a : Operands) (m : A2.Mem) (s : EqSt) : Prop :=
   m.st a.x = none ∧ SRep s.h s.v1 s.bs1 ∧ SRep s.h s.v2 s.bs2
 
-/-- `string_eq` (`stdlib/core/string.nu`): the two lengths compared, equal
-    and empty is equal, else libc's `memcmp` of that many bytes from the two
-    buffers (`vec_data`); 1 for equal, 0 not. -/
+/-- `string_eq` (`stdlib/core/string.nu`): the two lengths compared, then that
+    many bytes of the two buffers (`vec_data`, `nurl_bytes_same`); 1 for
+    equal, 0 not. -/
 def stringEqOp (_ : Operands) (s : EqSt) : Option Nat :=
   if s.v1.len ≠ s.v2.len then some 0
-  else if s.v1.len = 0 then some 1
   else match s.v1.data, s.v2.data with
-    | some d1, some d2 => (memcmpM s.h d1 d2 0 0 s.v1.len).map fun c => if c = 0 then 1 else 0
+    | some d1, some d2 => bytesSameM s.h d1 0 d2 0 s.v1.len
     | _, _ => none
 
 def stringEqPost (a : Operands) (m : A2.Mem) (s : EqSt) (n : Nat) (res : A2.Res) : Prop :=
@@ -4285,23 +4288,16 @@ theorem string_eq_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) str
   · refine ⟨0, _, by simp [stringEqOp, hne], anyBound_run P a m hx 0, ?_, Or.inl rfl, 0, rfl⟩
     exact ⟨fun h => (by cases h), fun e => absurd (by rw [hl1, hl2, e] : s.v1.len = s.v2.len) hne⟩
   have heq : s.v1.len = s.v2.len := Classical.not_not.mp hne
-  by_cases h0 : s.v1.len = 0
-  · have h0' : s.v2.len = 0 := by omega
-    refine ⟨1, _, by simp [stringEqOp, heq, h0'], anyBound_run P a m hx 0, ?_, Or.inr rfl, 0, rfl⟩
-    have e1 : s.bs1 = [] := List.eq_nil_of_length_eq_zero (by omega)
-    have e2 : s.bs2 = [] := List.eq_nil_of_length_eq_zero (by omega)
-    simp [e1, e2]
   obtain ⟨d1, hd1, _⟩ := r1.2.2
   obtain ⟨d2, hd2, _⟩ := r2.2.2
-  obtain ⟨c, hc, hiff⟩ := memcmpM_cells (h := s.h) (b1 := d1) (b2 := d2) s.bs1 s.bs2 0 0
-    (by omega) (srep_loads r1 hd1) (srep_loads r2 hd2)
-  have h0' : ¬ s.v2.len = 0 := by omega
-  have hop : stringEqOp a s = some (if c = 0 then 1 else 0) := by
-    simp only [stringEqOp, heq, ne_eq, not_true_eq_false, ↓reduceIte, h0', hd1, hd2]
-    rw [hl2, hc]; rfl
+  have e1 := readN_cells s.bs1 0 (srep_loads r1 hd1)
+  have e2 := readN_cells s.bs2 0 (srep_loads r2 hd2)
+  have hop : stringEqOp a s = some (if s.bs1 = s.bs2 then 1 else 0) := by
+    simp only [stringEqOp, heq, ne_eq, not_true_eq_false, ↓reduceIte, hd1, hd2, bytesSameM]
+    rw [hl2, e2, ← hl2, ← heq, hl1, e1]
   refine ⟨_, _, hop, anyBound_run P a m hx 0, ?_, ?_, 0, rfl⟩
-  · rw [← hiff]; by_cases e : c = 0 <;> simp [e]
-  · by_cases e : c = 0 <;> simp [e]
+  · by_cases e : s.bs1 = s.bs2 <;> simp [e]
+  · by_cases e : s.bs1 = s.bs2 <;> simp [e]
 
 /-! ### `string_push_int` (AGORA-1306)
 
@@ -5044,7 +5040,7 @@ def summaryTable : List SummaryRow := [
   ⟨"string_with_cap", false, "(.ite .any (.letv x (.new .int) rest) .panic)", "B.string_with_cap_refines", .proved,
     "stdlib/core/string.nu: a fresh buffer with room for n bytes and the NUL (vec_with_cap's first buffer of n + 1, at least 4), the NUL at cell 0; or the count or size check's panic, before anything changes", .proved (.of string_with_cap_refines)⟩,
   ⟨"string_eq", false, "(.letv x (.expr .any) rest)", "B.string_eq_refines", .proved,
-    "stdlib/core/string.nu over libc memcmp: 1 exactly when both strings hold the same bytes (NULs among them), every read inside their buffers, heap unchanged (each argument is read by a statement before this one)", .proved (.of string_eq_refines)⟩,
+    "stdlib/core/string.nu over the runtime's nurl_bytes_same: 1 exactly when both strings hold the same bytes (NULs among them), every read inside their buffers, heap unchanged (each argument is read by a statement before this one)", .proved (.of string_eq_refines)⟩,
   ⟨"string_push_int", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_int_refines", .proved,
     "stdlib/core/string.nu: room for twenty bytes and the NUL at the string's end (in place or with one realloc), the i64's decimal text written there, the length and the NUL", .proved (.of string_push_int_refines)⟩,
   -- (AGORA-1187) a string's bytes mapped into a fresh one
@@ -5111,7 +5107,7 @@ def summaryTable : List SummaryRow := [
   ⟨"nurl_alloc_count", false, "(.letv x (.expr .any) rest)", "—", .assumed,
     "C runtime counter read (stdlib/runtime.c)", .assumed⟩,
   ⟨"nurl_str_eq", false, "(.letv x (.expr .any) rest)", "B.nurl_str_eq_refines", .proved,
-    "stdlib/core/string.nu over libc strcmp: 1 exactly when the texts are equal, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_eq_refines)⟩,
+    "stdlib/core/string.nu: the first bytes compared, then libc strcmp: 1 exactly when the texts are equal, every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_eq_refines)⟩,
   ⟨"nurl_str_cmp", false, "(.letv x (.expr .any) rest)", "B.nurl_str_cmp_refines", .proved,
     "stdlib/core/string.nu over libc strcmp: the texts' order (-1, 0, 1), every read inside their blocks, heap unchanged (each argument is read by a statement before this one)", .proved (.of nurl_str_cmp_refines)⟩,
   ⟨"nurl_str_starts", false, "(.letv x (.expr .any) rest)", "B.nurl_str_starts_refines", .proved,

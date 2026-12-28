@@ -153124,11 +153124,12 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // strstr / memcmp / memmem / atoll / atof directly via the global
     // preamble declarations emitted above).
     ( __emit_rt_decl syms `declare i64    @nurl_scan_byte3(i8* nocapture nofree, i64, i64, i64, i64) "nurl.value-only"="1 2 3 4" "nurl.raw"="1"` )
-    // A number's text written where it goes (core/string.nu). They write what
-    // they are given and keep none of it, which only a declaration here can
-    // say: a library function that called them as foreign ones would be taken
-    // to keep its argument, and so would every function of a program that
-    // calls it.
+    // Two runs of bytes compared; a number's text written where it goes
+    // (core/slice.nu, core/string.nu). They read and write what they are given
+    // and keep none of it, which only a declaration here can say: a library
+    // function that called them as foreign ones would be taken to keep its
+    // argument, and so would every function of a program that calls it.
+    ( __emit_rt_decl syms `declare i64    @nurl_bytes_same(i8* nocapture nofree, i8* nocapture nofree, i64) "nurl.value-only"="2" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_put_int(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_put_float(i8* nocapture nofree, double) "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_byte_substr(i8* nocapture nofree, i64, i8* nocapture nofree, i64) "nurl.value-only"="1 3" "nurl.raw"="1"` )
@@ -154029,6 +154030,7 @@ unsafe @ __canon_key_ask s path → s {
     // @-fns. Their return types are discovered from the @-fn
     // declaration itself.
     ( nurl_sym_def syms `nurl_scan_byte3` `i64` )
+    ( nurl_sym_def syms `nurl_bytes_same` `i64` )
     ( nurl_sym_def syms `nurl_put_int` `i64` )
     ( nurl_sym_def syms `nurl_put_float` `i64` )
     ( nurl_sym_def syms `nurl_byte_substr` `i64` )

@@ -82,7 +82,10 @@ $ `stdlib/core/char.nu`
     ^ ( strlen str )
 }
 
+// (Most texts asked about differ in their first byte, and a program that asks
+// after one literal after another gets there with no call.)
 @ nurl_str_eq s a s b → i {
+    ? != ( nurl_str_get a 0 ) ( nurl_str_get b 0 ) { ^ 0 } {}
     : i c # i ( strcmp a b )
     ^ ? == c 0 1 0
 }
@@ -698,7 +701,7 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
 }
 
 // Content equality over the FULL byte range [0, len). The lengths are
-// compared first, then the bytes with `memcmp` — not `strcmp`, which
+// compared first, then the bytes — not with `strcmp`, which
 // stops at the first embedded NUL and would report two strings equal
 // when they differ only after it. `String` stores inner NULs verbatim
 // (see the module header), so the comparison has to honour them.
@@ -708,10 +711,7 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
     : i la ( vec_len [u] ba )
     : i lb ( vec_len [u] bb )
     ? != la lb { ^ F } {}
-    ? == la 0 { ^ T } {}
-    : *u pa ( vec_data [u] ba )
-    : *u pb ( vec_data [u] bb )
-    ^ == 0 # i ( memcmp # s pa # s pb la )
+    ^ != 0 ( nurl_bytes_same # s ( vec_data [u] ba ) # s ( vec_data [u] bb ) la )
 }
 
 // ── Bulk emission cursor ────────────────────────────────────────────
