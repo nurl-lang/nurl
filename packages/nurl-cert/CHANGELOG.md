@@ -9,7 +9,7 @@
 ### Fixed
 
 - **`tv` accepted a closure that gave a capture away without telling its owner** (AGORA-1874). The body of a closure marks a captured value it gives away, in the environment or by the drop flag of the frame that made it, and whoever owns the value releases it only where the mark is absent. `tv` did not read the marks: with one left out, a double release, the body was `validated`. Each capture's mark is now read as its drop flag, and a capture with no mark as lent, so a mark left out, written for another capture, or written with the value given to nobody is not validated. Which mark is which capture's is read off the function that makes the environment and off its destructor.
-- **`tv` had no answer for most closures that only read what they capture**, and has one now: over the hole probes, the compiler's tests, the certify corpus and the examples 1,115 more functions are `validated`, and none fewer.
+- **`tv` had no answer for most closures that only read what they capture**, and has one now: over the hole probes, the compiler's tests, the certify corpus and the examples 1,123 more functions are `validated`, and none fewer. Where the term reads the capture as a parameter by name, or as all the environment holds, the body is placed in its graph too (`Cert.drops_embedded`).
 - **`tv` took a type for a value** (AGORA-1884): in a call through a value, the type of an argument was read as a register of the same name, which could turn a leak into `unsupported`.
 - **A value handed to a function that releases a parameter its summary lends** is `unsupported`, not a mismatch.
 

@@ -4529,11 +4529,13 @@ else bad "Phase D: chan_int_sent_and_received's main is placed in its graph"; gr
 # (AGORA-1248) A call through a closure package (.callc x c j σ zs s) is read by
 # SK.ofStmt (SK.callc), lowered on its interface σ (sig.params.tail over zs):
 # each of these closure programs has every validated function placed in its graph.
+# (AGORA-1874: the closures' own bodies among them, their captures lent: read by
+# name, changed by name, or held by the environment)
 for spec in "clo_called_in_a_loop:_nurl_main (fn1, graph 0):2/2" \
-            "clo_changes_a_captured_vec:_nurl_main (fn1, graph 0):1/1" \
+            "clo_changes_a_captured_vec:_nurl_main (fn1, graph 0):2/2" \
             "clo_no_captures_two_arguments:_nurl_main (fn1, graph 0):2/2" \
             "clo_number_capture_called:_nurl_main (fn1, graph 0):2/2" \
-            "clo_string_captured_and_read_after:_nurl_main (fn1, graph 0):1/1" \
+            "clo_string_captured_and_read_after:_nurl_main (fn1, graph 0):2/2" \
             "clo_two_captures_passed_to_a_function:__nurl_fn.twice (fn0, graph 0):3/3"; do
     cn="${spec%%:*}"; rest="${spec#*:}"; cfn="${rest%:*}"; ccount="${rest##*:}"
     CD="$TMP/progs/$cn/$cn.cert/Drops.lean"
