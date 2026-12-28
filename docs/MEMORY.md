@@ -132,6 +132,14 @@ a struct holding `( string_data s )`, a `Slice` of a Vec — is bound after
 its source, so it is dropped before it, and a destructor that reads the
 view reads it while it is good (§2.14).
 
+When `main` returns, the process is about to give all its memory back. A
+drop there that can do nothing but release memory leaves a `Vec`'s
+elements to that (the compiler reads off the finished module which drops
+those are). A drop from which anything else can be reached runs in full: a
+`% Drop` that prints or writes to another value, a map, a file, a socket, a
+lock, a reference count, a call through a pointer. So does every drop under the sanitizers, `-g` and Valgrind, where a
+block that is not released is what is being looked for.
+
 ### Temporaries
 
 An allocating call used directly as another call's argument is a
@@ -956,8 +964,9 @@ $ `stdlib/std/thread.nu`
                //        by pointer to 'detach' - it escapes …
 ```
 
-Passing a field of a stack reference counts the same. A parameter the
-callee only reads or invokes does not escape. Summaries are final only
+Passing a field of a stack reference counts the same, a slice's length
+excepted: it is a number and points nowhere. A parameter the callee only
+reads or invokes does not escape. Summaries are final only
 after the whole module is compiled, so forward and generic callees are
 judged the same as functions defined above the call.
 

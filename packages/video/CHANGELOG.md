@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.1] — 2026-12-28
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- The last pictures of an MP4 edit are handed out where they are shown earlier than they are decoded (negative composition offsets, as in CMAF files). The reader ended the edit at the first sample decoded at or after its end; a picture that an edit holds could be missing altogether.
+- A fragmented MP4 whose next fragment cannot be read, on a disk or a network that fails, gives the error and can be read on later. It looked like the end of the video.
+
 ## [0.8.0] — 2026-12-25
 
 Requires NURL 0.106.0.

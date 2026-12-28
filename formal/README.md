@@ -272,7 +272,7 @@ run of the proof in CI has it in its summary.
 | Module | Library code | Main theorems |
 |---|---|---|
 | `B/Vec.lean` | `Vec`: push with growth, get, store, pop, insert, remove, truncate, swap, reserve, append, free; a borrowed view's push; the packed layout | `B.push_refines`, `B.vpush_ok`, `B.releaseFrom_ok`, `B.packedPush_ok` |
-| `B/String.lean` | `String`: the NUL discipline over `Vec u` | `B.pushBytes_ok`, `B.data_ok` |
+| `B/String.lean` | `String`: the NUL discipline over `Vec u`; the packed layout every short one has | `B.pushBytes_ok`, `B.packedPushBytes_ok`, `B.packedPushBytes_release`, `B.data_ok` |
 | `B/Rc.lean` | `rcbox`, behind `Shared` and every library handle | `B.rcRelease_ok` |
 | `B/Map.lean` | `HashMap`: probing, growth, release | `B.set_probe_answers`, `B.grow_ok`, `B.release_ok` |
 | `B/Arc.lean` | `Arc` and `Weak` | `B.arcDrop_ok`, `B.upgrade_ok` |
@@ -303,6 +303,7 @@ run of the proof in CI has it in its summary.
 | `B/RsaMont.lean` | RSA's Montgomery rows, big integers' row | `B.RM.mulRows_ok`, `B.RM.redc_ok`, `B.RM.mulGen_low`, `B.RM.bigAddmul_ok` |
 | `B/Tls.lean` | TLS's socket hand-offs | `B.TLS.sockWrite_ok`, `B.TLS.wr2_ok`, `B.TLS.ktlsRead_ok` |
 | `B/RawHand.lean` | a raw-pointer field handed over by a constant store | `B.RH.handover_ok` |
+| `B/Exit.lean` | the drops `main` ends with, which leave a container's elements to the process's end | `B.exitDrop_ok`, `B.exitDrop_load`, `B.exitDrop_later`, `B.exitDrop_left` |
 | `B/StrRt.lean`, `B/StrCmp.lean`, `B/RtOut.lean`, `B/StrToInt.lean` | the runtime's text primitives, comparisons and printers, and `nurl_str_to_int` | models behind `proved` rows of the summary table |
 | `B/Sim.lean` | what a model refining an A2 form means, and the relation between a model's heap and A2's allocation map | `B.Refines`, `B.Sim`, `B.Sim.no_leak` |
 | `B/Summaries.lean` | one row per library call a certificate's term uses, each `proved` (holding a `B.Refines`), `model` or `assumed`; [`B/SUMMARIES.md`](B/SUMMARIES.md) is generated from it | `B.summaryTable` |
