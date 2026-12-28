@@ -6,6 +6,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/async.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/http_full.nu`
@@ -65,6 +66,7 @@ $ `stdlib/ext/http_full.nu`
         T listener → {
             : i port ( tcp_local_port listener )
             : HttpServer srv ( server_new_full listener ( service ) 30000 ( server_keepalive_unlimited ) )
+            : Atomic failed ( atomic_new 0 )
             : ( @ v ) client \ → v {
                 : ~ i bytes 0
                 : ~ i bad 0
@@ -82,12 +84,14 @@ $ `stdlib/ext/http_full.nu`
                     F _ → { = bad 1 }
                 }
                 ( nurl_print `bad=` ) ( nurl_println_int bad )
+                ( atomic_store failed bad )
                 ( server_stop srv )
             }
             ?? ( thread_spawn client ) {
                 T t → {
                     ?? ( server_run_async srv ) { T _ → { = code 0 } F _ → {} }
                     ( thread_join t )
+                    ? != 0 ( atomic_load failed ) { = code 1 } {}
                 }
                 F _ → {}
             }

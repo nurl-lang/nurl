@@ -59,6 +59,7 @@ $ `stdlib/std/fs.nu`
                     } )
                 } { = more F }
             }
+            ? ( bufreader_error br ) { ( nurl_println `cannot read the log` ) ^ 1 } {}
         }
     }
     ( sort_by [PathStat] stats \ PathStat a PathStat b → i { ^ - . b bytes . a bytes } )

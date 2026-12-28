@@ -18,7 +18,7 @@ Rows:
   wasm/<name>   the same programs as wasm32-wasi modules on packages/nwasm
                 (the runtime is the NURL program measured), only with --wasm
   self          DIR/build/nurlc compiling the frozen compiler/nurlc.nu given
-                by --self-src (default: the tree's own)
+                by --self-src (default: that of the tree this script lies in)
   real/<name>   bench/real/*.nu over the files bench/real/gen_data.py writes
 
 Measured how:
@@ -82,7 +82,7 @@ __attribute__((destructor)) static void done(void) {
 
 
 # The end of Valgrind's client-request sequence (stdlib/runtime_core.c,
-# nurl__sc_on_valgrind): four rotates of rdi, 128 bits in all.
+# nurl__on_valgrind): four rotates of rdi, 128 bits in all.
 VG_REQUEST = bytes.fromhex("48c1c70348c1c70d48c1c73d48c1c733")
 VG_BROKEN = bytes.fromhex("48c1c70d48c1c70348c1c73d48c1c733")
 
@@ -112,6 +112,7 @@ class Bench:
         self.work = os.path.abspath(a.work or tempfile.mkdtemp(prefix="ledger-"))
         self.data = os.path.abspath(a.data)
         os.makedirs(self.work, exist_ok=True)
+        self.built = set()  # the wasm tools built by this run: a --work of another tree's is not used
         self.spawn = os.path.join(self.work, "spawn")
         sh(["clang", "-O2", os.path.join(BENCH, "wasmraw_spawn.c"), "-o", self.spawn])
         c = os.path.join(self.work, "count.c")
@@ -161,14 +162,19 @@ class Bench:
     def command(self, name, kind, src, args):
         out = os.path.join(self.work, name.replace("/", "."))
         if kind == "self":
-            return [self.nurlc, self.a.self_src or os.path.join(self.tree, "compiler", "nurlc.nu")]
+            return [self.nurlc, self.a.self_src or os.path.join(ROOT, "compiler", "nurlc.nu")]
         if kind == "wasm":
             env = dict(os.environ, NURLC=self.nurlc, NURL_STDLIB=self.tree, NURL_WASM_NO_DOWNLOAD="1",
                        NURL_HOME=os.path.join(self.work, "nurl-home"))
             os.makedirs(env["NURL_HOME"], exist_ok=True)
+            # (The zig of an installed toolchain is found by NURL_HOME, which is another here.)
+            zig = os.path.join(os.environ.get("NURL_HOME", os.path.expanduser("~/.nurl")), "zig", "zig")
+            if not env.get("NURL_ZIG") and os.access(zig, os.X_OK):
+                env["NURL_ZIG"] = zig
             for pkg in ("wasmbuilder", "nwasm"):
                 p = os.path.join(self.work, pkg)
-                if not os.path.exists(p):
+                if pkg not in self.built:
+                    self.built.add(pkg)
                     # nwasm can compute on a GPU; these stubs stand in for the driver, as in nurl.sh.
                     stubs = [os.path.join(self.tree, "stdlib", o) for o in ("cuda_stubs.o", "nvrtc_stubs.o")]
                     self.build(os.path.join(self.tree, "packages", pkg, "src", "main.nu"), p, stubs)
@@ -252,7 +258,7 @@ def turns(a):
                 line = sh([sides[i].spawn, "1800", "-", "--"] + argv[i], cwd=ROOT, env=env).split()
                 if line[0] != b"ok":
                     sys.exit("ledger.py: %s: %s" % (name, line))
-                if k > 0:
+                if k > 0 or a.reps == 0:
                     walls[i].append(int(line[2]) / 1e6)
         res["rows"][name] = [{"wall_min_ms": min(w), "wall_med_ms": statistics.median(w)} for w in walls]
         sys.stderr.write("%-34s %s\n" % (name, json.dumps(res["rows"][name])))
@@ -290,6 +296,10 @@ def compare(base, cand, timed):
     print("\nGeomean over %d rows: instructions %.3fx, wall %.3fx" % (len(rw), geo(ri), geo(rw)))
     if bad:
         print("OUTPUT DIFFERS: " + ", ".join(bad))
+    alone = sorted(set(b) ^ set(c))
+    if alone:
+        print("ONLY ON ONE SIDE, not compared: " + ", ".join(alone))
+    if bad or alone:
         sys.exit(1)
 
 

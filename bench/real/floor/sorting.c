@@ -16,8 +16,8 @@ int main(void) {
   // names sort as their digits' text: the number left-justified in 8 digits, shorter first
   for (long i = 0; i < m; i++) { x = step(x); uint64_t v = x >> 40, w = v; int d = 1; while (w >= 10) { w /= 10; d++; } uint64_t j = v; for (int e = d; e < 8; e++) j *= 10; nm[i].k = j << 4 | d; } radix(nm, b, m, 33);
   for (long i = 0; i < m; i++) { x = step(x); rc[i].k = x >> 40; rc[i].id = i; } radix(rc, b, m, 24);
-  long sum = 0, found = 0; for (long k = 0; k < n; k += 97) sum = (sum * 31 + (long)a[k].k) & 1152921504606846975;
+  uint64_t sum = 0; long found = 0; for (long k = 0; k < n; k += 97) sum = (sum * 31 + a[k].k) & 1152921504606846975;
   for (long k = 0; k < m; k++) { uint64_t t = a[k].k + (k & 1); long lo = 0, hi = n; while (lo < hi) { long md = lo + (hi - lo) / 2; if (a[md].k < t) lo = md + 1; else hi = md; } found += lo < n && a[lo].k == t; }
-  for (long k = 0; k < m; k += 101) { sum = (sum * 31 + rc[k].id) & 1152921504606846975; sum = (sum * 31 + 5 + (long)(nm[k].k & 15)) & 1152921504606846975; }
-  printf("%ld %ld\n", sum, found); return 0;
+  for (long k = 0; k < m; k += 101) { sum = (sum * 31 + rc[k].id) & 1152921504606846975; sum = (sum * 31 + 5 + (nm[k].k & 15)) & 1152921504606846975; }
+  printf("%ld %ld\n", (long)sum, found); return 0;
 }

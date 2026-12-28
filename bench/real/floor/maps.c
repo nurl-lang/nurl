@@ -14,6 +14,6 @@ int main(void) {
   for (long k = 0; k < 1 << 24; k++) left += m[k] * (k & 1023);
   long found = 0; for (long k = 0; k < 600000; k++) { x = step(x); long q = (x >> 33) % 500000; found += q < 300000 ? q & 7 : 0; }
   uint64_t *o = malloc(300000 * 8); for (long k = 0; k < 300000; k++) { x = step(x); o[k] = x >> 34; } qsort(o, 300000, 8, by);
-  long ord = 0; for (long k = 0; k < 300000; k++) if (!k || o[k] != o[k - 1]) ord = (ord * 31 + (long)o[k]) & 1152921504606846975;
-  printf("%ld %ld %ld 300000 %ld %ld\n", n, hits, left, found, ord); return 0;
+  uint64_t ord = 0; for (long k = 0; k < 300000; k++) if (!k || o[k] != o[k - 1]) ord = (ord * 31 + o[k]) & 1152921504606846975;
+  printf("%ld %ld %ld 300000 %ld %ld\n", n, hits, left, found, (long)ord); return 0;
 }

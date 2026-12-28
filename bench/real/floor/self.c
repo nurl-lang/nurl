@@ -2,13 +2,12 @@
 // about it: the source read and cut into tokens, every name looked up in a
 // table, and a module of the size nurlc writes put out.
 // Usage: self <nurlc.nu> <module.ll> <out>
+#include "io.h"
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 static char *slurp(const char *p, size_t *n) {
-  FILE *f = fopen(p, "rb"); fseek(f, 0, SEEK_END); *n = ftell(f); rewind(f);
-  char *b = malloc(*n + 1); if (fread(b, 1, *n, f) != *n) exit(1); b[*n] = 0; fclose(f); return b;
+  FILE *f = fopen(p, "rb"); need(f && !fseek(f, 0, SEEK_END), p); long z = ftell(f); need(z > 0, p); rewind(f); *n = z;
+  char *b = malloc(*n + 1); need(b && fread(b, 1, *n, f) == *n, p); b[*n] = 0; fclose(f); return b;
 }
 int main(int c, char **v) {
   if (c < 4) return 2;
@@ -28,6 +27,6 @@ int main(int c, char **v) {
     size_t j = h >> 44; while (tab[j].len && (tab[j].h != h || tab[j].len != i - a || memcmp(s + tab[j].at, s + a, i - a))) j = (j + 1) & ((1 << 20) - 1);
     if (!tab[j].len) { tab[j].h = h; tab[j].at = a; tab[j].len = i - a; names++; }
   }
-  char *o = slurp(v[2], &m); FILE *f = fopen(v[3], "wb"); fwrite(o, 1, m, f); fclose(f);
+  char *o = slurp(v[2], &m); FILE *f = opened(v[3]); fwrite(o, 1, m, f); closed(f);
   fprintf(stderr, "%zu tokens, %zu names, %zu bytes out\n", tokens, names, m); return 0;
 }
