@@ -3136,11 +3136,13 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 // When a function is compiled: after the interpreter has run as many records
 // of it as this many passes over all of them. Compiling a record costs a
 // hundred times what interpreting it does, and most functions of a large
-// program run a few times. A call counts as one pass, and the back edges of
+// program run a few times: waiting for about the cost of the compile bounds
+// what is lost either way (256 left X25519 a sixth slower, for a gain of 5 %
+// on the shortest runs of nurlc.wasm). A call counts as one pass, and the back edges of
 // loops are sampled (__spent); a loop that gets there goes on in the code it
 // has just been given (__jit_callee). NURL_NWASM_TIER=<passes>, 0: compile
 // everything at its first call.
-: ~ i g_ripe 256
+: ~ i g_ripe 64
 
 @ interp_enable_jit → v { = g_jit 1 }
 

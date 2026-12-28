@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.16.1] — 2026-12-28
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A hot function is compiled after 64 passes, not 256.** A module whose work is
+  in a few large functions spent its start in the interpreter: 14 % fewer
+  instructions on X25519, 1 % on the geometric mean of the benchmark modules. A
+  guest that runs much code once may compile more of it (4 % more time measured
+  on one).
+  `NURL_NWASM_TIER=256` is the old number.
+
 ## [3.16.0] — 2026-12-25
 
 Requires NURL 0.106.0.
