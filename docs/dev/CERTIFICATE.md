@@ -69,8 +69,10 @@ only for `--rebuild`, and clang only to re-check a bound object file
 nothing that was checked is wrong. How much was checked is in the bundle, not in
 the exit code. `certify` prints it, a claim is `proved` only where no function
 is assumed, and one with an assumed function or with functions left out is
-`assumed`. A script that needs the whole program checked reads each M claim's
-`status` in the manifest and asks for `proved`.
+`assumed`. A script that needs the whole program checked reads the `status` of
+`M.safe`, `M.leak` and, where the program has threads, `M.race` in the manifest
+and asks for `proved`. (`M.unsafe`, the hand-vouched code, is `assumed` by what
+it says: a person reads its list.)
 
 **Fail closed.** A program the checker refuses (exit 3) or the translation
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the

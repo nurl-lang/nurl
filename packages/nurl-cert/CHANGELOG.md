@@ -2,7 +2,7 @@
 
 ## [0.23.0] — 2026-12-28
 
-A bundle whose `main` is open is checked by 0.23.0 or later. A bundle 0.22 made of a program it accepted or refused verifies as before, against the `formal/` it was made with; certify again a program it called `unsupported`.
+A bundle whose `main` is open is checked by 0.23.0 or later. A bundle 0.22.1 made of a program it accepted or refused verifies as before, against the `formal/` it was made with (of an older one, 0.22.1's entry says which); certify again a program it called `unsupported`.
 
 ### Added
 
