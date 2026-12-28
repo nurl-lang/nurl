@@ -77,6 +77,7 @@ $ `wscpu.nu`
     b asked  // the caller said how much: none of it comes back to the device
     b hold  // a prompt's pass reads the layer again: its matrices stay
     ( Vec i ) whole  // 1: all rows of the slot's unit are there
+    i mems  // the matrices that will stream, all of `cap` bytes (0: not so)
     i cpu  // the CPU's sixteenths of a matrix's rows (0: it takes no part)
     ( Vec WcPool ) pool  // its threads
     ( Vec GpuPinned ) host  // … their input and their answers …
@@ -86,7 +87,7 @@ $ `wscpu.nu`
 }
 
 @ ws_none → WStream {
-    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F ( vec_new [i] ) 0 ( vec_new [WcPool] ) ( vec_new [GpuPinned] ) ( vec_new [GkBuf] ) F 0 }
+    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F ( vec_new [i] ) 0 0 ( vec_new [WcPool] ) ( vec_new [GpuPinned] ) ( vec_new [GkBuf] ) F 0 }
 }
 
 // A matrix's bytes in the words it is copied by.

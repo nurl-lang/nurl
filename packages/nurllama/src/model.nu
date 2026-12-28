@@ -86,6 +86,7 @@ $ `gemm8.nu`
 $ `nckern.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
+$ `lahead.nu`
 $ `wstream.nu`
 $ `pbf.nu`
 $ `dflash.nu`
@@ -777,6 +778,7 @@ $ `stdlib/core/slice.nu`
     f post_eps  // the eps of the norms after the attention and the FFN (eps elsewhere)
     f logit_scale  // the logits times this, before the soft cap (1: not scaled)
     // the FFN matrices of a dense model that do not fit the device (wstream.nu)
+    LoadAhead la  // a load's: what it takes next, made ready (lahead.nu)
     WStream ws
     // A layer that attends a window of W positions keeps its last rows only
     // (__lm_slide): `kwin` of them, __lm_kwin_of (0: every layer has a row
@@ -958,7 +960,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none )
-        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) 0 ( vec_new [i] ) 0
+        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( la_none ) ( ws_none ) 0 ( vec_new [i] ) 0
         ( string_new ) ( gk_none ) 0 + LM_MTP_MAX 1 ( vec_new [i] ) ( vec_new [GkBuf] ) 0 0 F 0 0 ( vec_new [GpuPinned] ) -1 } )
 }
 
@@ -1256,6 +1258,7 @@ $ `stdlib/core/slice.nu`
     }
     : i ti ( gguf_find_tensor gg name )
     ? < ti 0 { ^ ( lk_w_none ) } {}
+    ( la_at . m la gg ti )
     : ~ i gt -1
     : ~ i nb -1
     : ~ i ne0 0
@@ -2309,6 +2312,7 @@ $ `stdlib/core/slice.nu`
     ? < ti 0 { ^ ( __lm_upload m gg name ) } {}
     : GgufTensor t ( __lm_tensor gg ti )
     ? ( __lm_packs m t ) {} { ^ ( __lm_upload m gg name ) }
+    ( la_at . m la gg ti )
     : i nb ( lk_pbf_bytes . t nbytes )
     : i off0 . m arena_off
     : i db0 . m dev_bytes
@@ -3253,6 +3257,10 @@ $ `stdlib/core/slice.nu`
     ^ ? ( string_ends_with name `.ffn_down.weight` ) + * L 3 WS_DOWN -1
 }
 
+// The pieces of memory of `cap` bytes the matrices that stream take: one
+// each, or none where they are of several sizes.
+@ __lm_ws_mems LlmImpl m → i { ^ ? . . m ws on . . m ws mems 0 }
+
 @ __lm_ws_wants LlmImpl m i w → b { ^ & >= w 0 == 1 ( __lm_l_i . . m ws want w 0 ) }
 
 // A model of `total` bytes (weights, caches at `pctx` positions, scratch) on
@@ -3320,6 +3328,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F em }
     } {}
     = . . m ws cap cap
+    = . . m ws mems ? == ram * cap ( vec_len [i] pick ) ( vec_len [i] pick ) 0
     = k 0
     ~ < k ( ws_slots pick ) {
         : GkBuf b ( gk_dbuf_new . m kit / + cap 3 4 GK_F32 )
@@ -3337,7 +3346,9 @@ $ `stdlib/core/slice.nu`
 // (__lm_ws_open).
 @ __lm_ws_take inout LlmImpl m Gguf gg i w s name → LmW {
     : LkW none ( lk_w_none )
-    : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg name ) )
+    : i ti ( gguf_find_tensor gg name )
+    ( la_at . m la gg ti )
+    : GgufTensor t ( __lm_tensor gg ti )
     : i nb ( __lm_tt_bytes m t )
     : i gt ? ( __lm_packs m t ) LK_PBF . t gtype
     : i nw ( ws_words nb )
@@ -3365,7 +3376,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_ws_keep inout LlmImpl m Gguf gg GgufTensor t i w GkBuf s0 i gt i nb → LmW {
     : LkW none ( lk_w_none )
     : i nw ( ws_words nb )
-    : GpuPinned mem ( gk_pinned . m kit * 4 nw )
+    : GpuPinned mem ( la_mem . m la . m kit * 4 nw )
     : ~ b ok ( gpu_pinned_ok mem )
     ? ok {
         : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
@@ -4544,6 +4555,7 @@ $ `stdlib/core/slice.nu`
         T _ → {}
         F e → { ^ @ !v String { F e } }
     }
+    ? & . m warp ! ( __lm_has_st m ) { = . m la ( la_start . m kit gg ( __lm_ws_mems m ) * 4 ( ws_words . . m ws cap ) ) } {}
     ? & & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 != 0 & arena_mode 1 {
         : String mpre ( __lm_tname . m n_layer `` )
         // (an arena a device: each takes its layers' tensors, the first
@@ -4857,6 +4869,7 @@ $ `stdlib/core/slice.nu`
     }
 
     ( __lm_lp `weights_upload` )
+    = . m la ( la_none )
     // (what the arena did not hand out stays unused; later blocks are
     // their own)
     ? & > . m arena_len 0 ( _lm_verbose ) {
