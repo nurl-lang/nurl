@@ -27752,7 +27752,7 @@ unsafe @ eng_byte s w i k → i {
                     ? ( ef_is_closure g_ec_f ) { ( clo_opaque_run st 0 0 0 line ) } {}
                 }
                 ? != 0 ( sm_n f SM_CLOENDS ) {
-                    ( eng_closure_ends f ik h2 roots + ik 1 `in a run of the closure, ` line )
+                    ( eng_closure_ends f ik h2 roots + ik 1 `in a run of the closure, ` line 0 0 )
                 } {}
                 // …on what the body hands it of its captures
                 : i nca ( sm_n f SM_CLOARGS )
@@ -31001,7 +31001,7 @@ unsafe @ eng_byte s w i k → i {
                 // nothing here knows: what a call of it here does, and what
                 // this function's callers are told. AGORA-1768)
                 ? == 0 ( wv_len cl ) { ( eng_opaque_handed st ( wv_at ops k ) ( wv_at avs k ) pl line ) } {}
-                ? != 0 ( smw_n ( smb sb SM_CLOENDS ) ) { ( eng_closure_ends sm k ( av_held ( wv_at avs k ) ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) + k 1 ( eng_in_call name ) line ) } {}
+                ? != 0 ( smw_n ( smb sb SM_CLOENDS ) ) { ( eng_closure_ends sm k ( av_held ( wv_at avs k ) ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) + k 1 ( eng_in_call name ) line ops avs ) } {}
             } {}
             = k + k 1
         }
@@ -32885,18 +32885,79 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
-// Does the body `f` of the closure, handed as argument `k`, change what a view of
-// `path` in its own argument `src` is of?
+// Does the body `f` of a closure change what a view of `path` in its own argument
+// `src` is of (-1: anything of that argument)? Elements that move leave what they
+// own where it is.
 @ __eng_clo_changes i f i src i path → b {
     : ~ i e 0
     ~ < e ( sm_n f SM_EFFECTS ) {
         : i t ( sm_at f SM_EFFECTS e )
         : i eff ( tp_at t 3 2 )
         : i at ( tp_at t 3 1 )
-        ? && && == ( tp_at t 3 0 ) + src ( ef_ncap f ) || ( ep_prefix at path ) ( ep_prefix path at ) || || == eff EF_REPLACE == eff EF_REALLOC || == eff EF_DROP == eff EF_TAKE { ^ T } {}
+        ? && && == ( tp_at t 3 0 ) + src ( ef_ncap f ) || == path -1 || ( ep_prefix at path ) ( ep_prefix path at ) || || == eff EF_REPLACE && == eff EF_REALLOC || || == path -1 == at path ! ( ep_prefix at path ) || == eff EF_DROP == eff EF_TAKE { ^ T } {}
         = e + e 1
     }
     ^ F
+}
+
+// May two arguments, the operands `o1` and `o2` of values `a1` and `a2`, reach one
+// value?
+@ __eng_args_meet i o1 i a1 i o2 i a2 → b {
+    : i p1 ? ( op_is_place o1 ) ( sq_add ( av_alias a1 ) o1 ) ( av_alias a1 )
+    : i p2 ? ( op_is_place o2 ) ( sq_add ( av_alias a2 ) o2 ) ( av_alias a2 )
+    : ~ i x 0
+    ~ < x ( sq_len p1 ) {
+        : ~ i y 0
+        ~ < y ( sq_len p2 ) {
+            ? == ( pl_var ( sq_at p1 x ) ) ( pl_var ( sq_at p2 y ) ) { ^ T } {}
+            = y + y 1
+        }
+        = x + x 1
+    }
+    ^ F
+}
+
+// The callee `g` runs `f`, the closure in its argument `k`, which leaves a view of
+// `path` in its argument `src`: does a closure that `g` runs, this one again or
+// another, end what that view is of? `ops`, `avs`: the call's arguments (0: not known
+// here, and then neither is another closure's body). What one changes through its
+// captures is held against the call's arguments where it is run. (check.py's
+// closure_ends_it)
+@ __eng_clo_ends_it i g i k i f i src i path i ops i avs → b {
+    : i n ( sm_n g SM_CLOARGS )
+    : i cl ( wv_new )
+    : ~ b ends F
+    : ~ i e 0
+    ~ && ! ends < e n {
+        : i t ( sm_at g SM_CLOARGS e )
+        : i c ( tp_at t 4 0 )
+        : i j ( tp_at t 4 2 )
+        ( wv_trunc cl 0 )
+        ? == c k { ( wv_push cl 0 ) ( wv_push cl f ) } {
+            ? && != ops 0 < c ( wv_len avs ) { ( closures_in ( av_held ( wv_at avs c ) ) cl ) } {}
+            ? == 0 ( wv_len cl ) { = ends T } {}
+        }
+        : ~ i w 0
+        ~ && ! ends < w n {
+            : i u ( sm_at g SM_CLOARGS w )
+            ? && == ( tp_at u 4 0 ) k == ( tp_at u 4 1 ) src {
+                : i j0 ( tp_at u 4 2 )
+                : i p0 ( tp_at u 4 3 )
+                : i p1 ( tp_at t 4 3 )
+                : b meet ? == j j0 || ( ep_prefix p0 p1 ) ( ep_prefix p1 p0 ) && && != ops 0 < j ( wv_len avs ) && < j0 ( wv_len avs ) ( __eng_args_meet ( wv_at ops j ) ( wv_at avs j ) ( wv_at ops j0 ) ( wv_at avs j0 ) )
+                : ~ i x 0
+                ~ && && meet ! ends < x ( wv_len cl ) {
+                    : i h ( wv_at cl + x 1 )
+                    = ends || || ! ( sm_have h ) && != c k != 0 ( sm_n h SM_INVOKES ) ( __eng_clo_changes h ( tp_at t 4 1 ) ? && == j j0 == p0 p1 path -1 )
+                    = x + x 2
+                }
+            } {}
+            = w + w 1
+        }
+        = e + e 1
+    }
+    ( wv_drop cl )
+    ^ ends
 }
 
 // The parameters of this function that the operand `op`, of value `av`, names.
@@ -32916,17 +32977,15 @@ unsafe @ eng_byte s w i k → i {
 // `k` and the call's argument `arg`, and ends after that what the closure may have
 // left a view of (SM_CLOENDS): refused where the closure - one that `held` holds -
 // does leave one there. One this function was handed, as its parameters `roots`:
-// its callers are told. (check.py's closure_ends, AGORA-1936)
-@ eng_closure_ends i g i k i held i roots i arg s where i line → v {
+// its callers are told. `ops`, `avs`: the call's arguments (0: not known here).
+// (check.py's closure_ends, AGORA-1936)
+@ eng_closure_ends i g i k i held i roots i arg s where i line i ops i avs → v {
     : i n ( sm_n g SM_CLOENDS )
     ? == n 0 { ^ } {}
     : i cl ( wv_new )
     ( closures_in held cl )
-    : ~ b one T
-    : ~ i e 0
-    ~ < e ( sm_n g SM_CLOARGS ) { ? != ( tp_at ( sm_at g SM_CLOARGS e ) 4 0 ) k { = one F } {} = e + e 1 }
     : ~ b said F
-    = e 0
+    : ~ i e 0
     ~ && ! said < e n {
         : i t ( sm_at g SM_CLOENDS e )
         ? == ( tp_at t 5 0 ) k {
@@ -32944,9 +33003,9 @@ unsafe @ eng_byte s w i k → i {
                     : i u ( sm_at f SM_STORES x )
                     : i kind ( tp_at u 5 4 )
                     : i path ( tp_at u 5 3 )
-                    // (…by another run of the closure only: one that changes
-                    // nothing there ends nothing)
-                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nc i && == - ( tp_at u 5 2 ) nc src || ( ep_prefix path end ) ( ep_prefix end path ) || || == ( tp_at t 5 4 ) 0 ! one ( __eng_clo_changes f src path ) {
+                    // (…by a run of a closure only: where none changes anything
+                    // there, nothing ends)
+                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nc i && == - ( tp_at u 5 2 ) nc src || ( ep_prefix path end ) ( ep_prefix end path ) || == ( tp_at t 5 4 ) 0 ( __eng_clo_ends_it g k f src path ops avs ) {
                         = said T
                         ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat3 where `the closure in argument ` ( nurl_str_int arg ) ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
                     } {}
@@ -33051,7 +33110,7 @@ unsafe @ eng_byte s w i k → i {
             }
             = e 0
             ~ && < e n != 0 ( sm_n f SM_CLOENDS ) {
-                ( eng_closure_ends f + e ncap ( av_held ( wv_at avs e ) ) ( __eng_param_roots ( wv_at ops + e 1 ) ( wv_at avs e ) ) + e 1 `in the call of the closure value, ` line )
+                ( eng_closure_ends f + e ncap ( av_held ( wv_at avs e ) ) ( __eng_param_roots ( wv_at ops + e 1 ) ( wv_at avs e ) ) + e 1 `in the call of the closure value, ` line 0 0 )
                 = e + e 1
             }
             = e 0

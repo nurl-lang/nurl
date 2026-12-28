@@ -5113,7 +5113,7 @@ class FnCheck:
                 self.closure_arg_effects(st, fname, pl, line)
             if not bodies:
                 self.opaque_handed(st, ops[k], avs[k], pl, line)
-            self.closure_ends(st, name, sm, k, avs[k], ops[k], line)
+            self.closure_ends(st, name, sm, k, avs[k], ops[k], line, 0, ops, avs)
         # stores into arguments
         for (j, dpath, k, path, kind) in sm["stores"]:
             if j >= len(ops) or k >= len(ops) or ops[j][0] != "v":
@@ -7377,15 +7377,61 @@ class FnCheck:
                 self.store_into(st, p, frozenset(add))
             st.left = st.left | left
 
-    def closure_ends(self, st, name, sm, k, av, op, line, ncap=0):
+    def closure_ends_it(self, sm, k, f, src, path, ops, avs):
+        """The callee, of summary `sm`, runs `f`, the closure in its argument
+        `k`, which leaves a view of `path` in its argument `src`: does a
+        closure the callee runs, this one again or another, end what that view
+        is of?  `ops`, `avs`: the call's arguments (None: not known here, and
+        then neither is another closure's body).  What one changes through its
+        captures is held against the call's arguments where it is run.
+        (nurlc's __eng_clo_ends_it)"""
+        ran = sm.get("cloargs", ())
+
+        def reach(j):
+            own = {ops[j][1]} if ops[j][0] == "v" else set()
+            return own | {a[0] for a in avs[j].alias}
+
+        def changes(h, p, path):
+            nc = getattr(self.prog.fns[h], "ncap", 0)
+            for (q, at, eff) in self.summ[h]["effects"]:
+                if q - nc != p or eff not in ("replace", "realloc", "drop", "take"):
+                    continue
+                at = tuple(at)
+                # (elements that move leave what they own where it is)
+                if path is None or prefix(path, at) or prefix(at, path) and eff != "realloc":
+                    return True
+            return False
+
+        for (c, pi, j, p1) in ran:
+            if c == k:
+                bodies = [f]
+            else:
+                bodies = [h for _, h in self.closures_in(avs[c])] if ops is not None and c < len(avs) else []
+                if not bodies:
+                    return True
+            for (c0, pi0, j0, p0) in ran:
+                if c0 != k or pi0 != src:
+                    continue
+                p0, p1 = tuple(p0), tuple(p1)
+                if j == j0:
+                    meet = prefix(p0, p1) or prefix(p1, p0)
+                else:
+                    meet = ops is not None and max(j, j0) < len(avs) and bool(reach(j) & reach(j0))
+                if meet and any(self.summ.get(h) is None or self.prog.fns.get(h) is None
+                                or c != k and self.summ[h]["invokes"]
+                                or changes(h, pi, tuple(path) if (j, p1) == (j0, p0) else None) for h in bodies):
+                    return True
+        return False
+
+    def closure_ends(self, st, name, sm, k, av, op, line, ncap=0, ops=None, avs=None):
         """The callee `name` (its summary `sm`) runs the closure `op`, of value
         `av`, its parameter `k`, and ends after that what the closure may have
         left a view of (`cloends`): refused where the closure does leave one
-        there.  (nurlc's eng_closure_ends)"""
+        there.  `ops`, `avs`: the call's arguments (None: not known here).
+        (nurlc's eng_closure_ends)"""
         ends = [x[1:] for x in sm.get("cloends", ()) if x[0] == k]
         if not ends:
             return
-        one = all(x[0] == k for x in sm.get("cloargs", ()))
         bodies = self.closures_in(av)
         if not bodies:
             roots = {self.pidx[a[0]] for a in av.alias if a[0] in self.pidx}
@@ -7402,11 +7448,9 @@ class FnCheck:
                     if (kind not in ("view", "handle") or j - nc != i or k2 - nc != src
                             or not (prefix(tuple(path), tuple(end)) or prefix(tuple(end), tuple(path)))):
                         continue
-                    if again and one and not any(e[0] - nc == src and e[2] in ("replace", "realloc", "drop", "take")
-                                                 and (prefix(tuple(e[1]), tuple(path)) or prefix(tuple(path), tuple(e[1])))
-                                                 for e in csm["effects"]):
-                        # (…by another run of the closure only, which changes
-                        # nothing that the view is of)
+                    if again and not self.closure_ends_it(sm, k, f, src, path, ops, avs):
+                        # (…by a run of a closure only, and none changes
+                        # anything that the view is of)
                         continue
                     self.err(line, f"{name}: the closure in argument {k - ncap + 1} leaves in its argument {i + 1} a view "
                                    f"of its argument {src + 1}, which the call ends")
