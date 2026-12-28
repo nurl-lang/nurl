@@ -1609,7 +1609,8 @@ $ `deps/hub/src/hub.nu`
             : Parts ts ( _api_parts . one full . rq split . rq think_open . rq style )
             : ToolParse tp ( __api_reply_tools rq . ts answer )
             : b called > ( vec_len [ToolCall] . tp calls ) 0
-            : String full ( __api_utf8 ? | called ( __api_calls_turned rq . ts answer ) . tp content . ts answer )
+            : b cut | called ( __api_calls_turned rq . ts answer )
+            : String full ( __api_utf8 ? cut . tp content . ts answer )
             : String thinking ( __api_utf8 . ts reasoning )
             : Json ch ( json_obj_new )
             : b _1 ( json_obj_set ch `index` ( json_int k ) )
@@ -1627,7 +1628,7 @@ $ `deps/hub/src/hub.nu`
             }
             ? >= . rq ntop 0 {
                 : i a ( __api_answer_at rq . one full )
-                : i ce ( __api_content_end rq . one full a called )
+                : i ce ( __api_content_end rq . one full a cut )
                 : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ( vec_len [LpTok] . one lps ) ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
             : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
