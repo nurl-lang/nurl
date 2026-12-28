@@ -2,6 +2,13 @@
 
 All notable changes to this package are documented here.
 
+## [0.4.1] — 2026-12-28
+
+### Fixed
+
+- A program whose only canvas call is one this package did not know of
+  (`canvas_title`) links the canvas too (AGORA-1841).
+
 ## [0.4.0] — 2026-12-25
 
 ### Changed

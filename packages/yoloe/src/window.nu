@@ -24,7 +24,8 @@ $ `image.nu`
 @ win_ok Win x → b { ^ . x ok }
 
 // Open a window of w×h named `title`. Not ok without a display (headless):
-// canvas_try_open has said why on standard error.
+// canvas_try_open has said why on standard error. One Win at a time: the
+// canvas is the process's one window, and the first drop closes it.
 @ win_open i w i h s title → Win {
     ?? ( canvas_try_open w h ) {
         T frame → {

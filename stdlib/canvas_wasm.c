@@ -108,6 +108,11 @@ void nurl_canvas_sleep(int64_t ms) {
     _host_canvas_sleep(ms);                    /* Asyncify yield */
 }
 
+/* (A page's canvas has no window to name.) */
+void nurl_canvas_title(const char *title) {
+    (void)title;
+}
+
 int64_t nurl_canvas_should_close(void) {
     return _host_canvas_should_close();
 }

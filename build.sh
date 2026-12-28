@@ -525,7 +525,7 @@ else
         log "[info] SDL2 not found — a program that opens a canvas window will fail to (brew install sdl2)"
     fi
 fi
-step "canvas-check" tools/canvas_check.sh
+CLANG="$CLANG" step "canvas-check" tools/canvas_check.sh
 # ── --refresh-bootstrap (optional, pre-clean) ────────────────────────
 # When a grammar or runtime-ABI change leaves the committed
 # `compiler/nurlc_lastgood.ll` unable to compile current nurlc.nu,

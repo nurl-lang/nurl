@@ -353,7 +353,7 @@ set "EXTRA_OBJS="
 set "EXTRA_LIBS="
 set "SDL2_LIBDIR="
 set "SDL2_BINDIR="
-findstr /R /C:"@nurl_canvas_open\>" /C:"@nurl_canvas_present\>" /C:"@nurl_canvas_sleep\>" /C:"@nurl_canvas_should_close\>" /C:"@nurl_canvas_title\>" /C:"@nurl_canvas_close\>" /C:"@nurl_canvas_mouse_x\>" /C:"@nurl_canvas_mouse_y\>" /C:"@nurl_canvas_mouse_btn\>" "!LLFILE!" >nul 2>&1
+findstr /R /C:"@nurl_canvas_[a-z]" "!LLFILE!" >nul 2>&1
 if not errorlevel 1 (
     REM canvas.o is clang-built and SDL2.lib an MSVC import lib, so neither
     REM can go into the MinGW image the bundled zig links. There the canvas

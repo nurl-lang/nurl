@@ -7,4 +7,4 @@
 
 - **`canvas_mouse_x` and `canvas_mouse_y` are always a pixel of the framebuffer** natively. With the button held and the cursor dragged out of the window they could be outside it.
 - **`canvas_mouse_btn` tells of a click that began and ended between two frames** natively. A program that draws slowly used to miss it.
-- **A canvas call on a toolchain without a window back-end no longer ends the process** from inside C: `canvas_open` panics, which `recover` sees, and the other calls do nothing.
+- **A canvas call on a toolchain without a window back-end no longer ends the process** from inside C: `canvas_open` panics, which `recover` sees, `canvas_sleep` still waits, and the other calls do nothing. Nor does a window that the X server refuses end it.

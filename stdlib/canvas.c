@@ -313,7 +313,11 @@ enum { X_KEY = 2, X_BUTTON = 4, X_RELEASE = 5, X_MOTION = 6, X_EXPOSE = 12, X_CL
 #define X_EVENTS ((1L << 0) | (1L << 2) | (1L << 3) | (1L << 6) | (1L << 15))
 #define X_ESCAPE 0xff1bUL
 
+typedef int (*XOnError)(void *display, void *error);
+
 #define X_FUNCTIONS(F) \
+    F(XOnError, XSetErrorHandler, (XOnError)) \
+    F(int, XSync, (void *, int)) \
     F(void *, XOpenDisplay, (const char *)) \
     F(int, XCloseDisplay, (void *)) \
     F(int, XDefaultScreen, (void *)) \
@@ -349,6 +353,17 @@ static void    *g_gc = NULL;
 static void    *g_img = NULL;                /* owns g_big */
 static int32_t *g_big = NULL;                /* the frame at the window's size */
 static XId      g_wm_delete = 0;
+static int      g_refused = 0;               /* the server refused a request */
+static XOnError g_on_error = NULL;           /* whom errors went to before */
+
+/* A request the server refuses is told of later, and Xlib's own answer is
+ * to end the process. Here it is a window that did not open, or one that
+ * should close. The errors of another library's display stay its own. */
+static int canvas_x11_error(void *display, void *error) {
+    if (display != g_dpy) return g_on_error ? g_on_error(display, error) : 0;
+    g_refused = g_should_close = 1;
+    return 0;
+}
 
 /* libX11, once. 1: every function is there. */
 static int canvas_x11(void) {
@@ -366,6 +381,7 @@ static int canvas_x11(void) {
     X_FUNCTIONS(X_FIND)
 #undef X_FIND
     lib = l;
+    g_on_error = p_XSetErrorHandler(canvas_x11_error);
     return 1;
 }
 
@@ -397,6 +413,7 @@ static int be_open(void) {
         fprintf(stderr, "canvas_open: no X display (DISPLAY is %s)\n", d && *d ? d : "not set");
         return 0;
     }
+    g_refused = 0;
     const int scr = p_XDefaultScreen(g_dpy);
     const int depth = p_XDefaultDepth(g_dpy, scr);
     if (depth != 24 && depth != 32) {
@@ -426,13 +443,17 @@ static int be_open(void) {
     }
     if (!g_gc || !g_img) {
         fprintf(stderr, "canvas_open: the X window's picture could not be made\n");
-        free(g_big);
-        g_big = NULL;
+        if (!g_img) free(g_big);
         be_close();
         return 0;
     }
     p_XMapWindow(g_dpy, g_win);
-    p_XFlush(g_dpy);
+    p_XSync(g_dpy, 0);                       /* every answer is in after this */
+    if (g_refused) {
+        fprintf(stderr, "canvas_open: the X server refused the window\n");
+        be_close();
+        return 0;
+    }
     return 1;
 }
 
@@ -546,6 +567,7 @@ int64_t nurl_canvas_open(int64_t w, int64_t h) {
         free(g_rgba);
         g_rgba = NULL;
         g_w = g_h = 0;
+        g_should_close = 0;
     }
     return g_open;
 }

@@ -786,7 +786,7 @@ esac
 # stdlib/runtime_core.c).
 LINK_LEAN="-Wl,--as-needed -Wl,--gc-sections"
 case "$(uname -s)" in Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;; esac
-if grep -qE '@nurl_canvas_(open|present|sleep|should_close|title|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
+if grep -qE '@nurl_canvas_[a-z_]+' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
         echo "ERROR: program uses canvas FFI but $CANVAS_O is missing." >&2
