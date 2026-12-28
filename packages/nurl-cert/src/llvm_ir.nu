@@ -1076,8 +1076,7 @@ $ `util.nu`
     // (AGORA-1218) functions defined (`define ... @name`) and declared
     // (`declare ... @name`) in this module, without leading `@`
     // (AGORA-1943: 2 for the drop glue of a type that owns nothing,
-    // __ll_idle_glue; AGORA-1946: 3 for a method that is its type's
-    // destructor, _ll_drop_method; else 1)
+    // __ll_idle_glue; else 1)
     ( HashMap String i ) def_fns
     ( HashMap String i ) decl_fns
 }
@@ -1846,20 +1845,6 @@ $ `util.nu`
     }
 }
 
-// (AGORA-1946) The method that is the destructor of a type of the library
-// (`Mutex_drop`, `Shared_drop__T`), read off the `drop__T` nurlc writes for it, whose
-// body does nothing but call it: its name, `` for any other function.
-@ _ll_drop_method LlFn f → String {
-    ? | | | ! ( string_starts_with . f name `__nurl_fn.drop__` ) . f unread != ( vec_len [String] . f params ) 1 != ( vec_len [LlBlock] . f blocks ) 1 { ^ ( string_new ) } {}
-    ? ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) { ^ ( string_new ) } {}
-    : LlBlock bk ( vec_at [LlBlock] . f blocks 0 )
-    ? | != ( vec_len [String] . bk lines ) 2 ! ( nc_is ( ll_first_word ( string_data ( vec_at [String] . bk lines 1 ) ) ) `ret` ) { ^ ( string_new ) } {}
-    : LlCall pc ( ll_parse_call ( string_data ( vec_at [String] . bk lines 0 ) ) )
-    ? | | | ! . pc is_call ! . pc has_args != 1 ( vec_len [String] . pc arg_regs ) ! ( string_starts_with . pc callee `@__nurl_fn.` ) { ^ ( string_new ) } {}
-    ? | ! ( nc_is ( vec_at [String] . pc arg_regs 0 ) `%v` ) ( string_starts_with . pc callee `@__nurl_fn.drop_` ) { ^ ( string_new ) } {}
-    ^ ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
-}
-
 // (AGORA-1943) Is `f` the drop glue of a type that owns nothing: a body that only
 // returns, of a type with neither a named nor an unnamed struct among its fields? An
 // owner is one of those (a `String`, a `Vec`, a closure), so glue emptied of its
@@ -1892,8 +1877,6 @@ $ `util.nu`
     ~ < fi nf {
         : LlFn f ( vec_at [LlFn] fns fi )
         ? ! ( ll_map_has def_fns ( string_data . f name ) ) { ( ll_map_set def_fns ( string_data . f name ) ? ( __ll_idle_glue f named_idx named_vals ) 2 1 ) } {}
-        : String dm ( _ll_drop_method f )
-        ? > ( string_len dm ) 0 { ( ll_map_set def_fns ( string_data dm ) 3 ) } {}
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
             = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )

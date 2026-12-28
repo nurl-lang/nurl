@@ -35,7 +35,16 @@ $ `stdlib/std/panic.nu`
 
 @ some b y → ?[String { ? y { ^ @ ?[String { T ( words ) } } {} ^ @ ?[String { F } }
 
+// (named as a library type's destructor is, and lent its value)
+@ Pair_drop Pair p → v { ( nurl_println ( string_data . p a ) ) }
+
+@ shown → v {
+    : Pair p ( pair 3 )
+    ( Pair_drop p )
+}
+
 @ main → i {
+    ( shown )
     : Slices sl @ Slices { [i | 1 2 3] ( words ) }
     : ?[String ws ( some T )
     : ( Vec ? String ) os ( vec_new [? String] )

@@ -2898,8 +2898,8 @@ $ `tv_glue.nu`
     ? ! | | != 0 ( nurl_str_starts fname `__nurl_fn.` ) != 0 ( nurl_str_starts fname `__closure_` ) != 0 ( nurl_str_eq fname `_nurl_main` ) { ^ F } {}
     ? | ! . pc has_args != 1 ( vec_len [String] . pc raw_args ) { ^ F } {}
     : i at ? ( string_starts_with . pc callee `@__nurl_fn.drop__` ) 17 ? ( string_starts_with . pc callee `@__nurl_fn.drop_glue__` ) 22 0
-    // (AGORA-1946: or the method that is a library type's destructor)
-    ? == at 0 { ^ & ( string_contains . pc callee `_drop` ) == 3 ( ll_map_get . m def_fns ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) ) } {}
+    // (a library type's method, `Mutex_drop`, takes its value where its summary says so)
+    ? == at 0 { ^ F } {}
     ? & == at 22 == 2 ( ll_map_get . m def_fns ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) ) {
         : i si ( ll_map_get . ctx sink_of fname )
         ? | < si 0 ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) 0 ) { ^ F } {}
@@ -2907,28 +2907,11 @@ $ `tv_glue.nu`
     : String ty ( string_from `%` )
     ( string_push_str ty ( string_data ( string_substr . pc callee at - ( string_len . pc callee ) at ) ) )
     // (AGORA-1946: nor does the drop that does nothing but call this function)
-    ? & == at 17 == 3 ( ll_map_get . m def_fns fname ) {
+    ? & == at 17 >= ( nurl_str_find fname `_drop` ) 0 {
         : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) )
-        ? & >= fi 0 ( nc_is ( _ll_drop_method ( vec_at [LlFn] . m fns fi ) ) fname ) { ^ F } {}
+        ? & >= fi 0 ( nc_is ( _tg_drop_method ( vec_at [LlFn] . m fns fi ) ) fname ) { ^ F } {}
     } {}
     ^ ( string_eq ty ( ll_first_word ( string_data ( vec_at [String] . pc raw_args 0 ) ) ) )
-}
-
-// (AGORA-1943) Is function `fn`, whose one parameter is of type `ty`, that type's
-// destructor, and has the type parts to release after its body: `drop_glue__T`?
-@ __tv_takes_self LlMod m String fn String ty → b {
-    ? ( string_starts_with fn `__nurl_fn.drop__` ) { ^ == 1 ( ll_map_get . m def_fns ( string_data ( __tv_glue_name fn ) ) ) } {}
-    ? | != 3 ( ll_map_get . m def_fns ( string_data fn ) ) ! ( string_starts_with ty `%` ) { ^ F } {}
-    : String g ( string_from `__nurl_fn.drop_glue__` )
-    ( string_push_str g ( string_data ( string_substr ty 1 - ( string_len ty ) 1 ) ) )
-    ^ == 1 ( ll_map_get . m def_fns ( string_data g ) )
-}
-
-// `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
-@ __tv_glue_name String fn → String {
-    : String g ( string_from `__nurl_fn.drop_glue__` )
-    ( string_push_str g ( string_data ( string_substr fn 16 - ( string_len fn ) 16 ) ) )
-    ^ g
 }
 
 // (AGORA-1943) What register `r`, an owning value, is a part of, where it is read
@@ -5617,7 +5600,7 @@ $ `tv_glue.nu`
             // through a value reads no summary of it, and lends)
             // (AGORA-1943: a destructor's own is, where the type has parts to
             // release after its body: `drop_glue__T`)
-            ? & & == pi 0 == np_ir 1 ( __tv_takes_self m fkey_s ( vec_at [String] . f ptypes pi ) ) {} {
+            ? & & == pi 0 & == np_ir 1 ( string_starts_with fkey_s `__nurl_fn.drop__` ) == 1 ( ll_map_get . m def_fns ( string_data ( __tg_glue_of fkey_s ) ) ) {} {
                 ? | ! ( tv_vec_has_i fn_sidxs cpi ) & == env_off 1 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) cpi ) {
                     ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
                 } {

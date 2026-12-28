@@ -117,6 +117,26 @@ $ `tv_help.nu`
     ^ && && ( string_starts_with rest `u` ) ( string_starts_with w `i` ) ( nc_is ( string_substr rest 1 - ( string_len rest ) 1 ) ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) )
 }
 
+// (AGORA-1946) The method that is the destructor of a type of the library
+// (`Mutex_drop`, `Shared_drop__T`), read off the `drop__T` nurlc writes for it, whose
+// body does nothing but call it: its name, `` for any other function.
+@ _tg_drop_method LlFn f → String {
+    ? | | | ! ( string_starts_with . f name `__nurl_fn.drop__` ) . f unread != ( vec_len [String] . f params ) 1 != ( vec_len [LlBlock] . f blocks ) 1 { ^ ( string_new ) } {}
+    ? ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) { ^ ( string_new ) } {}
+    : LlBlock bk ( vec_at [LlBlock] . f blocks 0 )
+    ? | != ( vec_len [String] . bk lines ) 2 ! ( nc_is ( ll_first_word ( string_data ( vec_at [String] . bk lines 1 ) ) ) `ret` ) { ^ ( string_new ) } {}
+    : LlCall pc ( ll_parse_call ( string_data ( vec_at [String] . bk lines 0 ) ) )
+    ? | | | ! . pc is_call ! . pc has_args != 1 ( vec_len [String] . pc arg_regs ) ! ( string_starts_with . pc callee `@__nurl_fn.` ) { ^ ( string_new ) } {}
+    ? | ! ( nc_is ( vec_at [String] . pc arg_regs 0 ) `%v` ) ( string_starts_with . pc callee `@__nurl_fn.drop_` ) { ^ ( string_new ) } {}
+    ^ ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+}
+
+// Does the core IR say function `fn` (no `@`) takes its first argument for its own?
+@ __tg_sinks TvCtx ctx s fn → b {
+    : i si ( ll_map_get . ctx sink_of fn )
+    ^ && >= si 0 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) 0 )
+}
+
 // Is `callee` (no `@`) the destructor of a value of type `ty`, whole: `drop__T`, or
 // the method a library handle's is named by, `Mutex_drop`, `Shared_drop__T`? What its
 // one parameter is typed as is checked by the caller. A part of one
@@ -136,11 +156,13 @@ $ `tv_help.nu`
         ^ & == 1 ( vec_len [String] . g ptypes ) ( nc_is ( __tg_ll m ( string_clone ( vec_at [String] . g ptypes 0 ) ) ) ty )
     } {}
     ? ( string_starts_with nm `drop__` ) { ^ ( nc_is mg ( string_data ( string_substr nm 6 - ( string_len nm ) 6 ) ) ) } {}
-    // (…by the method that type's `drop__T` calls, where the module has one:
-    // llvm_ir.nu, def_fns)
+    // (…a method: one the core IR says takes its value, and the one that type's
+    // `drop__T` calls, where the module has it)
+    ? ! ( __tg_sinks ctx callee ) { ^ F } {}
     : String whole ( string_from `__nurl_fn.drop__` )
     ( string_push_str whole ( string_data mg ) )
-    ? && ( ll_map_has . m def_fns ( string_data whole ) ) != 3 ( ll_map_get . m def_fns callee ) { ^ F } {}
+    : i wi ( ll_map_get . ctx fn_ix ( string_data whole ) )
+    ? && >= wi 0 ! ( nc_is ( _tg_drop_method ( vec_at [LlFn] . m fns wi ) ) callee ) { ^ F } {}
     : i at ( nurl_str_find ( string_data nm ) `_drop` )
     ? <= at 0 { ^ F } {}
     : String w ( string_substr nm 0 at )
@@ -549,7 +571,8 @@ $ `tv_help.nu`
             ( string_push_str c ( string_data ( string_substr mg 0 k ) ) )
             ( string_push_str c `_drop` )
             ( string_push_str c ( string_data ( string_substr mg k - n k ) ) )
-            ? ( ll_map_has . ctx fn_ix ( string_data c ) ) { ^ T } {}
+            // (a function of the name the core IR says is lent its value is none)
+            ? && ( ll_map_has . ctx fn_ix ( string_data c ) ) || ! ( ll_map_has . ctx sink_of ( string_data c ) ) ( __tg_sinks ctx ( string_data c ) ) { ^ T } {}
         } {}
         = k + k 1
     }
@@ -654,6 +677,13 @@ $ `tv_help.nu`
 }
 
 // Function `f`, read as the destructor named `as`.
+// `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
+@ __tg_glue_of String fn → String {
+    : String g ( string_from `__nurl_fn.drop_glue__` )
+    ( string_push_str g ( string_data ( string_substr fn 16 - ( string_len fn ) 16 ) ) )
+    ^ g
+}
+
 @ __tg_check_in LlFn f String as LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
     : s fname ( string_data . f name )
     : ~ TgRes none ( __tg_none fname )
@@ -661,7 +691,14 @@ $ `tv_help.nu`
     : i nb ( vec_len [LlBlock] . f blocks )
     ? | | . f unread != 1 ( vec_len [String] . f params ) == nb 0 { ^ none } {}
     : b by_addr ( nc_is ( vec_at [String] . f params 0 ) `%p` )
-    ? & ! by_addr ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) { ^ none } {}
+    ? & ! by_addr ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) {
+        // (nurlc names it so in one it writes; the program's own has its names, and
+        // its type the parts to release in a `drop_glue__T`)
+        ? | ( string_starts_with as `__nurl_fn.drop_glue__` ) & ( string_starts_with as `__nurl_fn.drop__` ) ! ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) {
+            ? ( __tg_in_parts ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
+        } {}
+        ^ none
+    } {}
     ? & by_addr ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ none } {}
     : b is_ptr ( string_starts_with as `__nurl_fn.drop_ptr__` )
     : b is_glue ( string_starts_with as `__nurl_fn.drop_glue__` )

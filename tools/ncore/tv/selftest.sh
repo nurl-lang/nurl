@@ -1251,6 +1251,16 @@ gl1 a_vec_whose_elements_go_to_another_type_s_destructor drop__Pair drop__Pair "
 gl1 a_vec_whose_elements_have_another_size drop__Pair drop__Pair "$NOA" "s/getelementptr %String, %String\*/getelementptr %Pair, %Pair*/"
 gl1 a_destructor_that_calls_itself drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.drop__Pair(%Pair %v)\n&/'
 gl1 an_option_element_s_destructor_emptied drop_ptr__w__opt.String drop_ptr__w__opt.String "$NOA" '/^  [%c]/d'
+gl1 a_destructor_that_hands_on_to_a_function_that_borrows drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/'
+gl1 a_destructor_with_another_parameter_name_emptied drop__Pair drop__Pair "$NOA" 's/%Pair %v)/%Pair %q)/;/^  [%c]/d'
+# …nor does the shape of `drop__Pair` make a borrowing `Pair_drop` take what a caller owes
+if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core"; then
+  sed '/^define .*@__nurl_fn.drop__Pair(/,/^}/{/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/};/^define .*@__nurl_fn.shown(/,/^}/{/@__dropif_Pair(/d}' "$TMP/gl.ll" > "$TMP/gl_h.ll"
+  case "$("$NURL_CERT" tv "$TMP/gl_h.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.shown | tail -1)" in
+    "validated 0,"*) echo "ok: a_caller_whose_value_a_borrowing_method_is_given" ;;
+    *) echo "FAIL: a_caller_whose_value_a_borrowing_method_is_given"; fail=1 ;;
+  esac
+fi
 gl1 an_element_never_released drop_ptr__Pair drop_ptr__Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
 gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%c]/d"
 gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
