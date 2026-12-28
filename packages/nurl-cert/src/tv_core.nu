@@ -106,6 +106,13 @@ $ `shape.nu`
     // on nurl_str_cat3/4, whose `# s` cast the summary reads - does not take
     // it out: codegen releases by `ret_owned`.
     ( HashMap String i ) raw_fresh
+    // (AGORA-1874) the module's functions by name, and what tv_takes_param has
+    // answered: `<fn>\t<k>` -> 1 or 0
+    ( HashMap String i ) fn_ix
+    ( HashMap String i ) takes
+    // (AGORA-1874) closure name -> the function that makes its environment
+    // (-2: more than one), filled at the first question (tv_env.nu)
+    ( HashMap String i ) made_in
 }
 
 @ tv_ctx_new → TvCtx {
@@ -135,7 +142,54 @@ $ `shape.nu`
         ( vec_new [String] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
     }
+}
+
+// (AGORA-1874) Does function `fnm` release its parameter `k` itself, on every
+// run, whatever its summary says of it? (nurlc gives a function a share of its
+// own of a handle that a closure it hands back holds: the body registers and
+// releases the parameter's slot, and every caller hands it a share.)
+@ tv_takes_param TvCtx ctx LlMod m s fnm i k → b {
+    : i fi ( ll_map_get . ctx fn_ix fnm )
+    ? < fi 0 { ^ F } {}
+    : String key ( string_from fnm )
+    ( string_push_str key `\t` )
+    ( string_push_int key k )
+    : i known ( ll_map_get . ctx takes ( string_data key ) )
+    ? >= known 0 { ^ == known 1 } {}
+    : b r ( __tv_releases_param ( vec_at [LlFn] . m fns fi ) k )
+    ( ll_map_set . ctx takes ( string_data key ) ? r 1 0 )
+    ^ r
+}
+
+@ __tv_releases_param LlFn f i k → b {
+    ? | >= k ( vec_len [String] . f params ) == 0 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : s p ( string_data ( vec_at [String] . f params k ) )
+    // the slot the entry block stores it to
+    : LlBlock e ( vec_at [LlBlock] . f blocks 0 )
+    : ~ String sl ( string_new )
+    : ~ i li 0
+    ~ & == 0 ( string_len sl ) < li ( vec_len [String] . e lines ) {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] . e lines li ) ) )
+        ? & == . st status 1 != 0 ( nurl_str_eq ( string_data . st val ) p ) { = sl ( string_clone . st ptr ) } {}
+        = li + li 1
+    }
+    ? == 0 ( string_len sl ) { ^ F } {}
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock b ( vec_at [LlBlock] . f blocks bi )
+        = li 0
+        ~ < li ( vec_len [String] . b lines ) {
+            : LlPair d ( ll_dropif ( string_data ( vec_at [String] . b lines li ) ) )
+            ? & & == . d status 1 ( string_eq . d b sl ) | != 0 ( nurl_str_eq ( string_data . d a ) `true` ) != 0 ( nurl_str_eq ( string_data . d a ) `1` ) { ^ T } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    ^ F
 }
 
 // Does a value of LLVM type `ty` own something: the core IR's `ty` lines
