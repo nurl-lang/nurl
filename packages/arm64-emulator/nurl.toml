@@ -1,10 +1,10 @@
 [package]
 name = "arm64-emulator"
-version = "0.15.0"
+version = "0.15.1"
 nurl-version = "0.106.0"
 description = "An AArch64 emulator in pure NURL: a library that makes A64 machines and runs them, and a command that runs AArch64 Linux programs, static or dynamically linked, and bare-metal flat binaries. An interpreter over the a64 package's instruction table."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl"
 
 [dependencies]
-a64 = { path = "../a64", version = "^0.1" }
+a64 = { path = "../a64", version = "^0.1.1" }

@@ -292,7 +292,7 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
 @ sig_answer inout Machine m i r → v { ( cpu_wz . m cpu 0 r ) }
 
 @ sys_rt_sigaction inout Machine m → v {
-    : i sig ( cpu_rz . m cpu 0 )
+    : i sig ( arg_int m 0 )
     : i act ( cpu_rz . m cpu 1 )
     : i old ( cpu_rz . m cpu 2 )
     ? | | < sig 1 > sig 64 & != act 0 | == sig SIGKILL == sig SIGSTOP { ( sig_answer m -22 ) ^ v } {}
@@ -318,7 +318,7 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
 }
 
 @ sys_rt_sigprocmask inout Machine m → v {
-    : i how ( cpu_rz . m cpu 0 )
+    : i how ( arg_int m 0 )
     : i set ( cpu_rz . m cpu 1 )
     : i old ( cpu_rz . m cpu 2 )
     ? | & != set 0 ! ( mem_ok . m mem set 8 ) & != old 0 ! ( mem_ok . m mem old 8 ) { ( sig_answer m -14 ) ^ v } {}
@@ -373,8 +373,8 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
 }
 
 @ sys_kill inout Machine m → v {
-    : i pid ( vi_sx32 ( cpu_rz . m cpu 0 ) )
-    : i sig ( cpu_rz . m cpu 1 )
+    : i pid ( arg_int m 0 )
+    : i sig ( arg_int m 1 )
     ? | < sig 0 > sig 64 { ( sig_answer m -22 ) ^ v } {}
     // the caller's group is taken to be the caller
     : i to ? | == pid 0 == pid -1 . m pid ? < pid 0 - 0 pid pid
@@ -383,6 +383,10 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
 }
 
 inline @ vi_sx32 i x → i { ^ >> << x 32 32 }
+
+// Argument k of a system call where the kernel takes an int: the low half of
+// the register. What is above it is whatever the program left there.
+@ arg_int Machine m i k → i { ^ ( vi_sx32 ( cpu_rz . m cpu k ) ) }
 
 @ sys_tkill inout Machine m i pid i tid i sig → v {
     ? | < sig 0 > sig 64 { ( sig_answer m -22 ) ^ v } {}
@@ -406,7 +410,7 @@ inline @ vi_sx32 i x → i { ^ >> << x 32 32 }
 @ sys_itimer inout Machine m b set → v {
     : i new ? set ( cpu_rz . m cpu 1 ) 0
     : i old ( cpu_rz . m cpu ? set 2 1 )
-    ? != ( cpu_rz . m cpu 0 ) 0 { ( sig_answer m -22 ) ^ v } {}
+    ? != ( arg_int m 0 ) 0 { ( sig_answer m -22 ) ^ v } {}
     ? | & != new 0 ! ( mem_ok . m mem new 32 ) & != old 0 ! ( mem_ok . m mem old 32 ) { ( sig_answer m -14 ) ^ v } {}
     : i now ( now_ms )
     : i at . . m signals alarm_at

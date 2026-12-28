@@ -182,8 +182,8 @@ $ `load.nu`
         102 → { ( sys_itimer m F ) }
         103 → { ( sys_itimer m T ) }
         129 → { ( sys_kill m ) }
-        130 → { ( sys_tkill m -1 a0 a1 ) }
-        131 → { ( sys_tkill m a0 a1 a2 ) }
+        130 → { ( sys_tkill m -1 ( arg_int m 0 ) ( arg_int m 1 ) ) }
+        131 → { ( sys_tkill m ( arg_int m 0 ) ( arg_int m 1 ) ( arg_int m 2 ) ) }
         133 → { ( sys_rt_sigsuspend m ) }
         136 → { ( sys_rt_sigpending m ) }
         139 → { ( signal_return m ) }
@@ -371,7 +371,7 @@ $ `load.nu`
     // starts fresh); the argument registers must stay untouched
     // across a park — see sys_read.
     = . . m cpu pend_op 0
-    : i r ( fd_write m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) ( cpu_rz . m cpu 2 ) )
+    : i r ( fd_write m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) ( cpu_rz . m cpu 2 ) )
     ? == . . m cpu pend_op 0 { ( cpu_wz . m cpu 0 r ) } {}
 }
 
@@ -395,7 +395,7 @@ $ `load.nu`
 
 @ fd_vector inout Machine m b writing → v {
     = . . m cpu pend_op 0
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i iovp ( cpu_rz . m cpu 1 )
     : i iovcnt ( cpu_rz . m cpu 2 )
     ? | < iovcnt 0 > iovcnt 1024 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
@@ -437,7 +437,7 @@ $ `load.nu`
 // stops the vector like readv/writev do.
 @ sys_preadv inout Machine m → v {
     = . . m cpu pend_op 0
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i iovp ( cpu_rz . m cpu 1 )
     : i iovcnt ( cpu_rz . m cpu 2 )
     : i pos ( cpu_rz . m cpu 3 )
@@ -467,7 +467,7 @@ $ `load.nu`
 
 @ sys_pwritev inout Machine m → v {
     = . . m cpu pend_op 0
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i iovp ( cpu_rz . m cpu 1 )
     : i iovcnt ( cpu_rz . m cpu 2 )
     : i pos ( cpu_rz . m cpu 3 )
@@ -596,7 +596,7 @@ $ `load.nu`
     : i count ( cpu_rz . m cpu 2 )
     ? < count 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? == count 0 { ( cpu_wz . m cpu 0 0 ) ^ v } {}
-    ( cpu_wz . m cpu 0 ( read_fd_at m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) count ( cpu_rz . m cpu 3 ) ) )
+    ( cpu_wz . m cpu 0 ( read_fd_at m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) count ( cpu_rz . m cpu 3 ) ) )
 }
 
 // pwrite64 (68): the positional single-buffer write — file_write_at
@@ -607,7 +607,7 @@ $ `load.nu`
     : i count ( cpu_rz . m cpu 2 )
     ? < count 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? == count 0 { ( cpu_wz . m cpu 0 0 ) ^ v } {}
-    ( cpu_wz . m cpu 0 ( file_write_at m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) count ( cpu_rz . m cpu 3 ) ) )
+    ( cpu_wz . m cpu 0 ( file_write_at m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) count ( cpu_rz . m cpu 3 ) ) )
 }
 
 @ sys_read inout Machine m → v {
@@ -618,7 +618,7 @@ $ `load.nu`
     // here would destroy the fd argument (the busybox sh
     // command-substitution bug: the re-executed read saw fd=0).
     = . . m cpu pend_op 0
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
     : i count ( cpu_rz . m cpu 2 )
     ? < count 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
@@ -631,8 +631,8 @@ $ `load.nu`
 
 // sendfile (71): from a regular file to anything that can be written.
 @ sys_sendfile inout Machine m → v {
-    : i out_fd ( cpu_rz . m cpu 0 )
-    : i in_fd ( cpu_rz . m cpu 1 )
+    : i out_fd ( arg_int m 0 )
+    : i in_fd ( arg_int m 1 )
     : i offp ( cpu_rz . m cpu 2 )
     : i count ( cpu_rz . m cpu 3 )
     : i kind ( fd_kind m in_fd )
@@ -675,9 +675,9 @@ $ `load.nu`
 // ── openat / close / lseek ────────────────────────────────────────
 
 @ sys_openat inout Machine m → v {
-    : i dirfd ( cpu_rz . m cpu 0 )
+    : i dirfd ( arg_int m 0 )
     : i pathp ( cpu_rz . m cpu 1 )
-    : i flags ( cpu_rz . m cpu 2 )
+    : i flags ( arg_int m 2 )
     // without a writable area (--tmp/--home) the root is the only
     // area and read-only: the write-flag refusal happens before the
     // path is read, exactly as before the writable areas existed
@@ -854,8 +854,8 @@ $ `load.nu`
 // unlinkat: a file, or with AT_REMOVEDIR an empty directory, in a writable
 // area. The root area is read-only.
 @ sys_unlinkat inout Machine m → v {
-    : b dir != & ( cpu_rz . m cpu 2 ) 0x200 0
-    ?? ( writable_name m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) F ) {
+    : b dir != & ( arg_int m 2 ) 0x200 0
+    ?? ( writable_name m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) F ) {
         F e → { ( cpu_wz . m cpu 0 e ) }
         T gp → {
             : s host ( string_data . gp host )
@@ -932,7 +932,7 @@ $ `load.nu`
 }
 
 @ sys_mkdirat inout Machine m → v {
-    ( sys_mkdir_at m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) )
+    ( sys_mkdir_at m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) )
 }
 
 // sched_getaffinity (123): report the host's online-CPU mask, matching
@@ -951,7 +951,7 @@ $ `load.nu`
 // sys_cpu_count is the safe stdlib wrapper (stdlib/std/sysinfo.nu) —
 // no new FFI.
 @ sys_sched_getaffinity inout Machine m → v {
-    : i len ( cpu_rz . m cpu 1 )
+    : i len ( arg_int m 1 )
     : i buf ( cpu_rz . m cpu 2 )
     ? != & len 7 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i n ( sys_cpu_count )
@@ -1033,7 +1033,7 @@ $ `load.nu`
 @ sys_open_file inout Machine m GFPath gp FileStat st i flags → v { ( sys_open_body m gp st flags 1 ) }
 
 @ sys_close inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     ? < fd 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
     : ~ i kind -1
     ?? ( vec_get [GuestFd] . m fds fd ) {
@@ -1048,9 +1048,9 @@ $ `load.nu`
 }
 
 @ sys_lseek inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i offset ( cpu_rz . m cpu 1 )
-    : i whence ( cpu_rz . m cpu 2 )
+    : i whence ( arg_int m 2 )
     ? | < whence 0 > whence 2 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i kind ( fd_kind m fd )
     ? == kind 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
@@ -1080,7 +1080,7 @@ $ `load.nu`
 
 // fsync and fdatasync
 @ sys_fsync inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i kind ( fd_kind m fd )
     ? == kind 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
     ? & & != kind 1 != kind 11 != kind 2 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
@@ -1112,7 +1112,7 @@ $ `load.nu`
 @ sys_msync inout Machine m → v {
     : i addr ( cpu_rz . m cpu 0 )
     : i len ( cpu_rz . m cpu 1 )
-    : i flags ( cpu_rz . m cpu 2 )
+    : i flags ( arg_int m 2 )
     ? | | != & addr 4095 0 != & flags ~ 7 0 == & flags 5 5 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? ! ( mem_ok . m mem addr len ) { ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v } {}
     ( shared_sync m )
@@ -1140,7 +1140,7 @@ $ `load.nu`
     ? | | < sec 0 < nsec 0 >= nsec 1000000000 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i now ( now_ms )
     : ~ i ms + * sec 1000 / + nsec 999999 1000000
-    ? absolute { = ms - ms ? == ( cpu_rz . m cpu 0 ) 0 now ( monotonic_ms ) } {}
+    ? absolute { = ms - ms ? == ( arg_int m 0 ) 0 now ( monotonic_ms ) } {}
     ( cpu_wz . m cpu 0 0 )
     ? <= ms 0 { ^ v } {}
     = . . m cpu tstate 1
@@ -1153,7 +1153,7 @@ $ `load.nu`
 }
 
 @ sys_ftruncate inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i len ( cpu_rz . m cpu 1 )
     : i kind ( fd_kind m fd )
     ? == kind 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
@@ -1218,7 +1218,7 @@ $ `load.nu`
         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
         T target → {
             ? == ( string_len target ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) ^ v } {}
-            ?? ( writable_name m ( cpu_rz . m cpu 1 ) ( cpu_rz . m cpu 2 ) T ) {
+            ?? ( writable_name m ( arg_int m 1 ) ( cpu_rz . m cpu 2 ) T ) {
                 F e → { ( cpu_wz . m cpu 0 e ) }
                 T at → {
                     ?? ( fs_symlink ( string_data target ) ( string_data . at host ) ) {
@@ -1307,10 +1307,10 @@ $ `load.nu`
 // renameat and renameat2 without flags
 @ sys_renameat inout Machine m i flags → v {
     ? != flags 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
-    ?? ( writable_name m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) F ) {
+    ?? ( writable_name m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) F ) {
         F e → { ( cpu_wz . m cpu 0 e ) }
         T from → {
-            ?? ( writable_name m ( cpu_rz . m cpu 2 ) ( cpu_rz . m cpu 3 ) T ) {
+            ?? ( writable_name m ( arg_int m 2 ) ( cpu_rz . m cpu 3 ) T ) {
                 F e → { ( cpu_wz . m cpu 0 e ) }
                 T to → {
                     : b isdir ( host_is_dir . from host )
@@ -1344,7 +1344,7 @@ $ `load.nu`
 
 // ── stat family ───────────────────────────────────────────────────
 
-@ sys_fstat inout Machine m → v { ( fstat_to m ( cpu_rz . m cpu 0 ) ( cpu_rz . m cpu 1 ) ) }
+@ sys_fstat inout Machine m → v { ( fstat_to m ( arg_int m 0 ) ( cpu_rz . m cpu 1 ) ) }
 
 @ fstat_to inout Machine m i fd i buf → v {
     ? ! ( mem_ok . m mem buf 128 ) {
@@ -1381,10 +1381,10 @@ $ `load.nu`
 }
 
 @ sys_newfstatat inout Machine m → v {
-    : i dirfd ( cpu_rz . m cpu 0 )
+    : i dirfd ( arg_int m 0 )
     : i pathp ( cpu_rz . m cpu 1 )
     : i buf ( cpu_rz . m cpu 2 )
-    : i flags ( cpu_rz . m cpu 3 )
+    : i flags ( arg_int m 3 )
     ? ! ( mem_ok . m mem buf 128 ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v
     } {}
@@ -1424,9 +1424,9 @@ $ `load.nu`
 // ── getdents64 ────────────────────────────────────────────────────
 
 @ sys_getdents64 inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
-    : i count ( cpu_rz . m cpu 2 )
+    : i count ( arg_int m 2 )
     : ~ i kind -1
     : ~ i pos 0
     : ~ i off 0
@@ -1517,10 +1517,10 @@ $ `load.nu`
 }
 
 @ sys_readlinkat inout Machine m → v {
-    : i dirfd ( cpu_rz . m cpu 0 )
+    : i dirfd ( arg_int m 0 )
     : i pathp ( cpu_rz . m cpu 1 )
     : i buf ( cpu_rz . m cpu 2 )
-    : i size ( cpu_rz . m cpu 3 )
+    : i size ( arg_int m 3 )
     ? <= size 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ?? ( gf_read_str m pathp 4096 ) {
         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
@@ -1607,11 +1607,11 @@ $ `load.nu`
 }
 
 @ sys_faccessat inout Machine m → v {
-    : i mode ( cpu_rz . m cpu 2 )
+    : i mode ( arg_int m 2 )
     ?? ( gf_read_str m ( cpu_rz . m cpu 1 ) 4096 ) {
         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
         T path → {
-            ?? ( gf_dir_base m ( cpu_rz . m cpu 0 ) path ) {
+            ?? ( gf_dir_base m ( arg_int m 0 ) path ) {
                 F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
                 T abs → {
                     ?? ( gf_resolve_any m abs T ) {
@@ -1677,14 +1677,14 @@ $ `load.nu`
 }
 
 @ sys_fcntl inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
-    : i cmd ( cpu_rz . m cpu 1 )
+    : i fd ( arg_int m 0 )
+    : i cmd ( arg_int m 1 )
     : i arg ( cpu_rz . m cpu 2 )
     ?? cmd {
-        0 → { ( fcntl_dupfd m fd arg F ) }
+        0 → { ( fcntl_dupfd m fd ( arg_int m 2 ) F ) }
         1030 → {
             // F_DUPFD_CLOEXEC (busybox sh's redirection machinery)
-            ( fcntl_dupfd m fd arg T )
+            ( fcntl_dupfd m fd ( arg_int m 2 ) T )
         }
         1 → {
             // F_GETFD: the CLOEXEC bit
@@ -1812,7 +1812,7 @@ $ `load.nu`
     : i addr ( cpu_rz . m cpu 0 )
     : i length ( cpu_rz . m cpu 1 )
     : i flags ( cpu_rz . m cpu 3 )
-    : i fd ( cpu_rz . m cpu 4 )
+    : i fd ( arg_int m 4 )
     : i offset ( cpu_rz . m cpu 5 )
     ? | <= length 0 > length . . m mem size {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
@@ -1957,7 +1957,7 @@ $ `load.nu`
 }
 
 @ sys_prlimit64 inout Machine m → v {
-    : i resource ( cpu_rz . m cpu 1 )
+    : i resource ( arg_int m 1 )
     : i old ( cpu_rz . m cpu 3 )
     ? != old 0 {
         ? ! ( mem_ok . m mem old 16 ) {
@@ -2019,7 +2019,7 @@ $ `load.nu`
 }
 
 @ sys_clock_getres inout Machine m → v {
-    : i clk ( cpu_rz . m cpu 0 )
+    : i clk ( arg_int m 0 )
     : i tp ( cpu_rz . m cpu 1 )
     ? | < clk 0 > clk 7 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? != tp 0 {
@@ -2031,7 +2031,7 @@ $ `load.nu`
 }
 
 @ sys_clock_gettime inout Machine m → v {
-    : i clk ( cpu_rz . m cpu 0 )
+    : i clk ( arg_int m 0 )
     : i tp ( cpu_rz . m cpu 1 )
     ? ! ( mem_ok . m mem tp 16 ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v
@@ -2157,7 +2157,7 @@ $ `load.nu`
 // at x4 instead; with `checked`, only while the word still holds x5.
 @ futex_requeue inout Machine m i uaddr i val b checked → v {
     : i to ( cpu_rz . m cpu 4 )
-    : i most ( vi_sx32 ( cpu_rz . m cpu 3 ) )
+    : i most ( arg_int m 3 )
     ? | ! ( mem_ok . m mem to 4 ) < most 0 { ( cpu_wz . m cpu 0 - 0 ? < most 0 LINUX_EINVAL LINUX_EFAULT ) ^ v } {}
     ? & checked != ( mem_r32 . m mem uaddr ) & ( cpu_rz . m cpu 5 ) 0xFFFFFFFF { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
     : i woken ( futex_wake_addr m uaddr val -1 )
@@ -2177,7 +2177,7 @@ $ `load.nu`
 
 @ futex_wait inout Machine m i uaddr i val i op i timeout → v {
     : i cur ( mem_r32 . m mem uaddr )
-    ? != cur val {
+    ? != cur & val 0xFFFFFFFF {
         ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v
     } {}
     : ~ i dl 0
@@ -2212,7 +2212,7 @@ $ `load.nu`
 // command is the low 7 bits.
 @ sys_futex inout Machine m → v {
     : i uaddr ( cpu_rz . m cpu 0 )
-    : i op ( cpu_rz . m cpu 1 )
+    : i op ( arg_int m 1 )
     : i val ( cpu_rz . m cpu 2 )
     : i timeout ( cpu_rz . m cpu 3 )
     : i cmd & op 127
@@ -2394,7 +2394,7 @@ $ `load.nu`
 // (pend_op 1) for the waking writer to complete.
 @ sys_eventfd2 inout Machine m → v {
     : i initval ( cpu_rz . m cpu 0 )
-    : i flags ( cpu_rz . m cpu 1 )
+    : i flags ( arg_int m 1 )
     : i fd ( gf_fd_alloc m )
     ? < fd 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EMFILE ) ^ v } {}
     : GuestFd g ( guest_fd_new )
@@ -2570,8 +2570,8 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // is a regular file.
 @ sys_flock inout Machine m → v {
     = . . m cpu pend_op 0
-    : i fd ( cpu_rz . m cpu 0 )
-    : i op ( cpu_rz . m cpu 1 )
+    : i fd ( arg_int m 0 )
+    : i op ( arg_int m 1 )
     ? != & op ~ 15 0 {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
@@ -2620,7 +2620,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // EINVAL. The fd pair is written as two i32 at the guest pointer.
 @ sys_pipe2 inout Machine m → v {
     : i fds ( cpu_rz . m cpu 0 )
-    : i flags ( cpu_rz . m cpu 1 )
+    : i flags ( arg_int m 1 )
     ? != & flags ~ 0x80800 0 {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
@@ -2658,9 +2658,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // state via mem_dup), atomically closing any previous newfd.
 // flags may carry O_CLOEXEC. oldfd == newfd is EINVAL.
 @ sys_dup3 inout Machine m → v {
-    : i oldfd ( cpu_rz . m cpu 0 )
-    : i newfd ( cpu_rz . m cpu 1 )
-    : i flags ( cpu_rz . m cpu 2 )
+    : i oldfd ( arg_int m 0 )
+    : i newfd ( arg_int m 1 )
+    : i flags ( arg_int m 2 )
     ? != & flags ~ 0x80000 0 {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
@@ -2827,9 +2827,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // child's exit bumps it); no such child → -ECHILD. options WNOHANG
 // (1) returns 0 instead of parking. pid -1 waits for any child.
 @ sys_wait4 inout Machine m → v {
-    : i pid ( cpu_rz . m cpu 0 )
+    : i pid ( arg_int m 0 )
     : i statusp ( cpu_rz . m cpu 1 )
-    : i options ( cpu_rz . m cpu 2 )
+    : i options ( arg_int m 2 )
     : i my_pid . m pid
     // snapshot the process table (fresh Vec built inside the closure —
     // locked_get would refuse to hand out a handle-containing copy)
@@ -3009,9 +3009,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // until connect() — no host call yet. DGRAM and other domains are
 // deferred (they fall through to the unimplemented report).
 @ sys_socket inout Machine m → v {
-    : i domain ( cpu_rz . m cpu 0 )
-    : i type ( cpu_rz . m cpu 1 )
-    : i protocol ( cpu_rz . m cpu 2 )
+    : i domain ( arg_int m 0 )
+    : i type ( arg_int m 1 )
+    : i protocol ( arg_int m 2 )
     : i basetype & type 15
     ? != domain AF_INET {
         // AF_INET6 datagram: the IPv6 capability probe (curl's
@@ -3069,9 +3069,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // handshake itself happens synchronously inside this call (documented
 // approximation: identical guest-visible sequence, different timing).
 @ sys_connect inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i addr ( cpu_rz . m cpu 1 )
-    : i addrlen ( cpu_rz . m cpu 2 )
+    : i addrlen ( arg_int m 2 )
     : ~ i kind -1
     : ~ i state -1
     : ~ i sflags 0
@@ -3138,7 +3138,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // sendto(206) — libc send() lowers to this with a NULL destination.
 // MSG_NOSIGNAL needs no work (the emulator never raises signals).
 @ sys_sendto inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
     : i len ( cpu_rz . m cpu 2 )
     : i dest ( cpu_rz . m cpu 4 )
@@ -3201,7 +3201,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // answers 0; NetTimeout is the nonblocking emulation's EAGAIN (the
 // 1 ms read timeout set at connect time on O_NONBLOCK sockets).
 @ sys_recvfrom inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
     : i len ( cpu_rz . m cpu 2 )
     : i srcaddr ( cpu_rz . m cpu 4 )
@@ -3241,7 +3241,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     // consume, so recv returns the buffered bytes before new host reads
     // MSG_PEEK (2) leaves what it reads; MSG_DONTWAIT (0x40) does not wait, and
     // neither does a look at what is there. Both read into the queue first.
-    : i how ( cpu_rz . m cpu 3 )
+    : i how ( arg_int m 3 )
     : b peek != & how 2 0
     ? | peek != & how 0x40 0 {
         ? & != & how 0x40 0 == ( sock_probe m fd 1 ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
@@ -3306,7 +3306,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // safe local-address API for a connection, so the local port and
 // address read back as zero.
 @ sys_getsockname inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i addr ( cpu_rz . m cpu 1 )
     : i addrlen ( cpu_rz . m cpu 2 )
     : ~ i kind -1
@@ -3320,7 +3320,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // getpeername(205): the peer address connect() gave, written back in
 // sockaddr_in form — exact, no approximation.
 @ sys_getpeername inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : i addr ( cpu_rz . m cpu 1 )
     : i addrlen ( cpu_rz . m cpu 2 )
     : ~ i kind -1
@@ -3351,7 +3351,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // success but not applied to the host socket (no safe API); the options
 // curl sets (TCP_NODELAY, keepalive) do not change the byte stream.
 @ sys_setsockopt inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
+    : i fd ( arg_int m 0 )
     : ~ i kind -1
     ?? ( vec_get [GuestFd] . m fds fd ) { F → {} T f → { = kind . f kind } }
     ? | == kind -1 != kind 6 {
@@ -3364,9 +3364,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 // nonblocking-connect completion check); anything else reads back 0
 // (documented approximation).
 @ sys_getsockopt inout Machine m → v {
-    : i fd ( cpu_rz . m cpu 0 )
-    : i level ( cpu_rz . m cpu 1 )
-    : i optname ( cpu_rz . m cpu 2 )
+    : i fd ( arg_int m 0 )
+    : i level ( arg_int m 1 )
+    : i optname ( arg_int m 2 )
     : i optval ( cpu_rz . m cpu 3 )
     : i optlen ( cpu_rz . m cpu 4 )
     : ~ i kind -1
@@ -3573,7 +3573,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 
 @ sys_ppoll inout Machine m → v {
     : i fds ( cpu_rz . m cpu 0 )
-    : i nfds ( cpu_rz . m cpu 1 )
+    : i nfds ( arg_int m 1 )
     : i tsp ( cpu_rz . m cpu 2 )
     ? | < nfds 0 > nfds 1024 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? & > nfds 0 ! ( mem_ok . m mem fds * nfds 8 ) { ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v } {}
@@ -3647,7 +3647,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 
 // pselect6: bit sets instead of a list
 @ sys_pselect6 inout Machine m → v {
-    : i nfds ( cpu_rz . m cpu 0 )
+    : i nfds ( arg_int m 0 )
     ? | < nfds 0 > nfds 1024 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i words / + nfds 63 64
     : ~ i which 1
@@ -3702,7 +3702,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ( poll_answer m ready )
 }
 
-@ sys_dup inout Machine m → v { ( fcntl_dupfd m ( cpu_rz . m cpu 0 ) 0 F ) }
+@ sys_dup inout Machine m → v { ( fcntl_dupfd m ( arg_int m 0 ) 0 F ) }
 
 // ── execve (221) — replace the process image ─────────────
 // The path, argv and envp are read from the CURRENT window first;
