@@ -376,13 +376,14 @@ $ `chat.nu`
         : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
         : b words != 0 ( nurl_str_eq ( string_data ty ) `string` )
         // (an object's or a list's strings may quote the closing tag; a string
-        // that begins like one is none)
+        // is one only when it reads as one: `{` alone is not)
         : ~ i from vs
         : ~ i js vs
         ~ & < js n != 0 ( is_space ( slice_byte tv js ) ) { = js + js 1 }
-        ? & & ! words < js n | == ( slice_byte tv js ) 123 == ( slice_byte tv js ) 91 {
+        ? & < js n | == ( slice_byte tv js ) 123 == ( slice_byte tv js ) 91 {
             : i je ( _chat_json_end tv js )
-            ? >= je 0 { = from je } {}
+            : b whole & >= je 0 | ! words ?? ( json_parse ( string_data ( string_substr text js - je js ) ) ) { T _ → T F _ → F }
+            ? whole { = from je } {}
         } {}
         // (a tag behind the next opening is that one's: this value is never
         // closed)

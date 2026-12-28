@@ -156,6 +156,8 @@ Z=$'\xe2\x80\x8b'
 [ "$("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")" = "<think>a </think$Z> b </think$Z></think>A" ] && ok "a </think> in the reasoning does not end it" || bad "a </think> in the reasoning: $("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")"
 K="$B<atem:invoke name=\"w\"><atem:parameter name=\"city\">{$C<atem:parameter name=\"b\">}$C</atem:invoke>$E"
 [ "$(parse "$K")" = '["", [["w", {"city": "{", "b": "}"}]]]' ] && ok "a string that begins like an object" || bad "a string that begins like an object: $(parse "$K")"
+K="$(V city "{\"s\":\"$C\"}$C")"
+[ "$(parse "$K")" = "[\"\", [[\"w\", {\"city\": \"{\\\"s\\\":\\\"$C\\\"}\"}]]]" ] && ok "a string that is an object's text, a closing tag in it" || bad "a string that is an object's text: $(parse "$K")"
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
