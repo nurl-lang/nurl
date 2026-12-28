@@ -76,6 +76,11 @@ $ `stdlib/std/unicat.nu`
 // … `tekken-num3`: digits in groups of three from the right (`1234567` is
 // 1, 234, 567).
 : i PRE_TEKKEN3 7
+// GPT-4o's (llama.cpp `gpt-4o`, `llama4`): tekken's words, each with a
+// contraction right after it (`don't` is one pre-token, `'s` in either
+// case), and digits up to three at a time from the left. Its BPE has no
+// `ignore_merges`.
+: i PRE_GPT4O 8
 
 : TokImpl {
     i mode
@@ -194,7 +199,7 @@ $ `stdlib/std/unicat.nu`
 // Everything a vocabulary needs to say about itself, whatever file it came in.
 : TokSpec {
     i mode  // TOK_SPM | TOK_BPE
-    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4 | PRE_QWEN4 | PRE_TEKKEN | PRE_TEKKEN3
+    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4 | PRE_QWEN4 | PRE_TEKKEN | PRE_TEKKEN3 | PRE_GPT4O
     i bos
     i eos
     i unk
@@ -745,6 +750,12 @@ $ `stdlib/std/unicat.nu`
     ^ ? | ( uc_is_letter c ) ( uc_is_mark c ) 3 0
 }
 
+// The bytes of a contraction at r, 0 where there is none.
+@ __tk_contraction_at ( Slice u ) t i r i n → i {
+    ? & < r n == ( slice_byte t r ) 39 { ^ ( __tk_contraction_ci t r n ) } {}
+    ^ 0
+}
+
 // The end of a word of tekken's split that starts at q (q: none does). With
 // U = [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}] and L = [\p{Ll}\p{Lm}\p{Lo}\p{M}]:
 //   `low`    U*L+   U* takes all it can; where no L follows it gives back
@@ -777,10 +788,13 @@ $ `stdlib/std/unicat.nu`
 //   4   ?[^\s\p{L}\p{N}]+[\r\n/]*
 //   5  \s*[\r\n]+|\s+(?!\S)|\s+
 //
+// GPT-4o's (`gpt4o`) is this split but for two rules: a word (1, 2) takes a
+// contraction after it, (?i:'s|'t|'re|'ve|'m|'ll|'d)?, and 3 is \p{N}{1,3}.
+//
 // `digits`: how many digits the run at p has, where a group before p counted
 // them (0: not known) — a caller that walks a text passes the same one on,
 // and a long run is counted once, not once a group.
-@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 inout i digits → i {
+@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 b gpt4o inout i digits → i {
     : i b0 ( slice_byte text_v p )
     : b dig ( __tk_digit_at text_v p n )
     // 1, 2 — each with a lead character first, where the character at p can
@@ -791,10 +805,10 @@ $ `stdlib/std/unicat.nu`
         ~ < alt 2 {
             ? > q p {
                 : i e ( __tk_tekken_word text_v q n == alt 0 )
-                ? > e q { ^ - e p } {}
+                ? > e q { ^ + - e p ? gpt4o ( __tk_contraction_at text_v e n ) 0 } {}
             } {}
             : i e ( __tk_tekken_word text_v p n == alt 0 )
-            ? > e p { ^ - e p } {}
+            ? > e p { ^ + - e p ? gpt4o ( __tk_contraction_at text_v e n ) 0 } {}
             = alt + alt 1
         }
     }
@@ -802,6 +816,15 @@ $ `stdlib/std/unicat.nu`
     // 3
     ? dig {
         : i one ( __tk_cp_len text_v p n )
+        ? gpt4o {
+            : ~ i e + p one
+            : ~ i nd 1
+            ~ & & < nd 3 < e n ( __tk_digit_at text_v e n ) {
+                = e + e ( __tk_cp_len text_v e n )
+                = nd + nd 1
+            }
+            ^ - e p
+        } {}
         ? num3 {} { ^ one }
         : ~ i r p
         ? == digits 0 {
@@ -877,6 +900,8 @@ $ `stdlib/std/unicat.nu`
     ? | | == c1 115 == c1 116 | == c1 109 == c1 100 { ^ 2 } {}
     ? >= + p 2 n { ^ 0 } {}
     : i c2 ( __tk_lower ( slice_byte text_v + p 2 ) )
+    // (ſ, U+017F, is an s to a regex that folds case)
+    ? & == c1 197 == c2 191 { ^ 3 } {}
     ? & == c1 114 == c2 101 { ^ 3 } {}
     ? & == c1 118 == c2 101 { ^ 3 } {}
     ? & == c1 108 == c2 108 { ^ 3 } {}
@@ -1108,12 +1133,13 @@ $ `stdlib/std/unicat.nu`
     : b marks | == . t pre PRE_QWEN35 == . t pre PRE_QWEN4
     : b q2 | | == . t pre PRE_QWEN2 marks == . t pre PRE_LLAMA3
     : b num3 == . t pre PRE_TEKKEN3
-    : b tk | num3 == . t pre PRE_TEKKEN
+    : b gpt4o == . t pre PRE_GPT4O
+    : b tk | | num3 gpt4o == . t pre PRE_TEKKEN
     : ~ i p 0
     : ~ i digits 0
     : TkWork w ( __tk_work )
     ~ < p n {
-        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 digits ) ? q2
+        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 gpt4o digits ) ? q2
         ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
         ( __tk_bpe_word t text_v p ? < len 1 1 len w out )
         = p + p ? < len 1 1 len

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.8] — 2026-12-28
+
+### Added
+
+- `gpu_launch_behind g x` (AGORA-1933): everything launched from here on,
+  kernels one by one as well as graphs, begins on the device once the
+  transfer's uploads are there. The host waits for neither.
+
 ## [0.19.7] — 2026-12-23
 
 ### Added

@@ -1,8 +1,8 @@
 // tests/presplit_check.nu — the byte-level BPE pre-split of each line of a
-// file, six lines out per line in: the pre-tokens joined by `|`, by
+// file, seven lines out per line in: the pre-tokens joined by `|`, by
 // qwen2's split, llama3's (digits in threes), qwen35's (marks in the
 // word class), Mistral's two (tekken: a digit at a time, and in threes
-// from the right) and GPT-2's. tests/presplit_test.sh holds it against the
+// from the right), GPT-4o's and GPT-2's. tests/presplit_test.sh holds it against the
 // same regexes run by Python's `regex` module.
 //   presplit_check <lines.txt>
 $ `stdlib/core/io.nu`
@@ -23,11 +23,11 @@ $ `src/tokenizer.nu`
     }
 }
 
-@ split_tekken String out ( Slice u ) d_v i ls i le b num3 → v {
+@ split_tekken String out ( Slice u ) d_v i ls i le b num3 b gpt4o → v {
     : ~ i p ls
     : ~ i digits 0
     ~ < p le {
-        : i k ( __tk_pretoken_len_tekken d_v p le num3 digits )
+        : i k ( __tk_pretoken_len_tekken d_v p le num3 gpt4o digits )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k
@@ -67,11 +67,14 @@ $ `src/tokenizer.nu`
                         ( split c d_v ls p T 1 )
                         ( nurl_println ( string_data c ) )
                         : String d ( string_new )
-                        ( split_tekken d d_v ls p F )
+                        ( split_tekken d d_v ls p F F )
                         ( nurl_println ( string_data d ) )
                         : String e ( string_new )
-                        ( split_tekken e d_v ls p T )
+                        ( split_tekken e d_v ls p T F )
                         ( nurl_println ( string_data e ) )
+                        : String h ( string_new )
+                        ( split_tekken h d_v ls p F T )
+                        ( nurl_println ( string_data h ) )
                         : String g ( string_new )
                         ( split_gpt2 g d_v ls p )
                         ( nurl_println ( string_data g ) )
