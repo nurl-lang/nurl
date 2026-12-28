@@ -249,8 +249,8 @@ class OtelTest(unittest.TestCase):
         else:
             cmd = ["docker", "run", "--rm", "--name", f"nurl-otel-{os.getpid()}", "--network", "host",
                    "-v", f"{config}:/config.yaml:ro", "-v", f"{tls}:/tls:ro", COLLECTOR, "--config=/config.yaml"]
-        log = open(self.dir / "collector.log", "w+")
-        p = subprocess.Popen(cmd, stdout=log, stderr=log)
+        with open(self.dir / "collector.log", "w") as log:
+            p = subprocess.Popen(cmd, stdout=log, stderr=log)
         try:
             for _ in range(600):
                 if p.poll() is not None:

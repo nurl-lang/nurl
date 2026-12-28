@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.3] — 2026-12-28
+
+### Changed
+
+- The test references are made without Pillow's deprecated `mode` argument. The library is the same.
+
 ## [0.8.2] — 2026-12-24
 
 ### Changed

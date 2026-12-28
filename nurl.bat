@@ -332,8 +332,9 @@ if defined CLI_OPT (
 )
 
 REM zig needs the level restated for cc1 (see the CC selection above).
-set "CC_OPT_FIX="
-if "!USING_ZIG!"=="1" set "CC_OPT_FIX=-Xclang !NURL_OPT!"
+REM nurlc names no target triple, so the C compiler says that it fills one in.
+set "CC_OPT_FIX=-Wno-override-module"
+if "!USING_ZIG!"=="1" set "CC_OPT_FIX=-Wno-override-module -Xclang !NURL_OPT!"
 
 REM The frontend emits source locations above; clang preserves them in
 REM the native object when debug information was requested.

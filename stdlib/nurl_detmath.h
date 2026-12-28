@@ -80,9 +80,9 @@
 // that computed both paths for every input (2.4x slower), and every call
 // site of sin in a kernel carried its own copy of the Payne-Hanek reduction.
 #if defined(__GNUC__) || defined(__clang__)
-#define __ND_COLD __attribute__((noinline, cold))
+#define __ND_COLD __attribute__((noinline, cold, unused))
 #else
-#define __ND_COLD
+#define __ND_COLD inline
 #endif
 
 static inline uint64_t __nd_u64(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
@@ -479,7 +479,7 @@ static const double __nd_exp_C5 = 0x1.1111167a4d017p-7;
 static inline uint32_t __nd_top12(double x) { return (uint32_t)(__nd_u64(x) >> 52); }
 // scale*(1+tmp) where scale's computed exponent may have overflowed (k > 0)
 // or the result is subnormal (k < 0), rounded once.
-static inline __ND_COLD double __nd_exp_special(double tmp, uint64_t sbits, uint64_t ki) {
+static __ND_COLD double __nd_exp_special(double tmp, uint64_t sbits, uint64_t ki) {
     double scale, y;
     if ((ki & 0x80000000) == 0) {
         sbits = sbits - (1009ULL << 52);
@@ -557,7 +557,7 @@ static const double __nd_log_B[11] = {
     -0x1.5521375d145cdp-4 };
 // log x for x close to 1 (1 - 2^-4 <= x < 1 + 0x1.09p-4): a longer
 // polynomial in x - 1, worst error about 0.507 ulp.
-static inline __ND_COLD double __nd_log_near1(double x) {
+static __ND_COLD double __nd_log_near1(double x) {
     const double *B = __nd_log_B;
     double w, r, r2, r3, y, hi, lo, rhi, rlo;
     if (__nd_u64(x) == __nd_u64(1.0)) return 0.0;
@@ -749,7 +749,7 @@ static inline double __nd_kcos(double x, double y) {
 }
 // Payne-Hanek for |x| >= 2^20 pi/2: x = sum tx[0..nx) 2^(e0 - 24 i) in
 // 24-bit chunks; y[0] + y[1] = x mod pi/2, the quadrant returned (mod 8).
-static inline __ND_COLD int __nd_rem_pio2_large(const double *x, double *y, int e0, int nx) {
+static __ND_COLD int __nd_rem_pio2_large(const double *x, double *y, int e0, int nx) {
     static const double PIo2[8] = {
         1.57079625129699707031e+00, 7.54978941586159635335e-08,
         5.39030252995776476554e-15, 3.28200341580791294123e-22,

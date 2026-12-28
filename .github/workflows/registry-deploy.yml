@@ -13,6 +13,13 @@ name: Deploy registry Worker
 on:
   workflow_dispatch: {}
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  WRANGLER_HIDE_BANNER: true
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -27,9 +34,9 @@ jobs:
         working-directory: registry
     steps:
       - if: env.DEPLOY_ENABLED == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - if: env.DEPLOY_ENABLED == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - if: env.DEPLOY_ENABLED == 'true'

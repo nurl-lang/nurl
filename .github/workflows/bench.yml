@@ -64,6 +64,12 @@ concurrency:
 permissions:
   contents: write          # to publish the results to the bench-data branch
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   bench:
     name: 20 benchmarks × NURL / C / Rust (+ Node / Python)
@@ -76,7 +82,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history and tags: the report header's NURL version is
           # `git describe` (tools/version.sh).
@@ -195,7 +201,7 @@ jobs:
         # Always uploaded — this is how push-triggered runs surface their
         # numbers without committing them.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-results-${{ github.run_id }}
           path: |
