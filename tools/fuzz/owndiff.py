@@ -11,12 +11,13 @@ to but the compiler it started from. This writes typed programs - every name is
 bound, every argument has its parameter's type - so that what is refused in them
 is mostly refused by the engine: Strings, Vecs, slices, structs that hold views,
 options, an enum, an Rc, closures and functions handed one, loops, `;` blocks,
-`inout` and `sink` parameters, functions that call one another. Each is compiled by this checkout's
-compiler and by another, and the two are compared: exit status, every message,
-the IR.
+`inout` and `sink` parameters, functions that call one another. Each is compiled
+by this checkout's compiler and by another, and the two are compared: exit
+status, every message, the IR.
 
   verdict  one refuses what the other takes, or refuses it elsewhere or by
            another rule, or the IR differs;
+  crash    one of the two, or both, end in another way than taken or refused;
   words    the same findings, but one names another end of a borrow that ends
            in more than one place: `ended at line N — …`. Not a failure.
 
@@ -24,9 +25,10 @@ the IR.
     python3 tools/fuzz/owndiff.py --with other/build/nurlc --n 20000 --seed 7
     python3 tools/fuzz/owndiff.py --show 7.12                  # that program
 
-The same seed makes the same programs. One that differs is kept in --out. Exit 1
-where a verdict does. Whether the other compiler can compile this checkout's
-library is for the caller to know: it is given the same one.
+The same seed makes the same programs. One that differs or crashes is kept in --out.
+Exit 1 where a verdict differs or a compiler crashes. Whether the other compiler
+can compile this checkout's library is for the caller to know: it is given the
+same one.
 """
 import argparse
 import collections
@@ -130,9 +132,11 @@ class Program:
             inner, q = dict(env), self.name('q')
             if t == 'X':
                 inner[q] = ('K', True)
+            around, self.result = self.result, 't' if t == 'G' else 'v'
             self.closures += 1
             body = ' '.join(self.statement(inner, 1, False) for _ in range(r.randrange(1, 3)))
             self.closures -= 1
+            self.result = around
             return {'C': f'\\ → v {{ {body} }}', 'X': f'\\ inout K {q} → v {{ {body} }}'}.get(t) or f'\\ → s {{ {body} ^ {self.value(inner, "t", 1)} }}'
         run = [f'( {n} )' for n, v in env.items() if v[0] == 'G'] if t == 't' else []
         return self.fill(env, r.choice(MADE[t] + run), d)
@@ -261,14 +265,17 @@ class Program:
 
 
 def source(seed, i):
-    """Program `i` of `seed`: most have a few functions, some have one that is
-    taken and so has IR to compare, some have many."""
-    return Program(f'{seed}.{i}', (2, 6, 2, 6, 12)[i % 5]).text
+    """Program `i` of `seed`. One function is often taken, and so has IR to
+    compare; of many that call one another nearly every one is refused, for
+    more than one thing."""
+    return Program(f'{seed}.{i}', (1, 6, 2, 1, 12, 1)[i % 6]).text
 
 
 def say(compiler, path):
+    # (`main` calls none of the functions: with the dead ones left out there would
+    # be no IR of theirs to compare)
     try:
-        p = subprocess.run([compiler, path], cwd=ROOT, capture_output=True, timeout=60, env=dict(os.environ, NURL_STDLIB=ROOT))
+        p = subprocess.run([compiler, '--no-dce', path], cwd=ROOT, capture_output=True, timeout=60, env=dict(os.environ, NURL_STDLIB=ROOT))
     except subprocess.TimeoutExpired:
         return 'timeout', '', b''
     return p.returncode, hashlib.sha256(p.stdout).hexdigest(), p.stderr
@@ -294,7 +301,9 @@ def main():
         seed, _, i = a.show.rpartition('.')
         print(source(seed, int(i)), end='')
         return 0
-    mine = os.environ.get('NURLC', os.path.join(ROOT, 'build', 'nurlc'))
+    mine = os.path.abspath(os.environ.get('NURLC', os.path.join(ROOT, 'build', 'nurlc')))
+    # (the compilers run from the checkout's root)
+    a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
     count = collections.Counter()
     with tempfile.TemporaryDirectory() as tmp:
@@ -307,6 +316,8 @@ def main():
                     f.write(source(a.seed, i))
                 x, y = say(theirs, path), say(mine, path)
                 found = x[2].count(b': error: ')
+                if {x[0], y[0]} - {0, 1}:
+                    return 'crash', x[0], found, path
                 if x == y:
                     os.unlink(path)
                     return 'same', x[0], found, path
@@ -316,16 +327,15 @@ def main():
                 for how, code, found, path in ex.map(one, range(a.n)):
                     count[how] += 1
                     count['findings'] += found
-                    count['crashes'] += code not in (0, 1)
                     count['taken'] += code == 0
-                    if how == 'verdict':
-                        print(f'verdict: {path}')
+                    if how in ('verdict', 'crash'):
+                        print(f'{how}: {path}')
         finally:
             if a.base:
                 subprocess.run(['git', '-C', ROOT, 'worktree', 'remove', '--force', os.path.join(tmp, 'base')], stderr=subprocess.DEVNULL)
     print(f'owndiff: {a.n} programs (seed {a.seed}), {count["taken"]} taken, {count["findings"]} findings in the others: '
-          f'{count["verdict"]} with another verdict, {count["words"]} with other words, {count["crashes"]} crash the other compiler')
-    return 1 if count['verdict'] or count['crashes'] else 0
+          f'{count["verdict"]} with another verdict, {count["words"]} with other words, {count["crash"]} that crash a compiler or run out of time')
+    return 1 if count['verdict'] or count['crash'] else 0
 
 
 if __name__ == '__main__':
