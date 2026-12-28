@@ -951,7 +951,7 @@ $ `load.nu`
 // sys_cpu_count is the safe stdlib wrapper (stdlib/std/sysinfo.nu) —
 // no new FFI.
 @ sys_sched_getaffinity inout Machine m → v {
-    : i len ( arg_int m 1 )
+    : i len ( arg_uint m 1 )
     : i buf ( cpu_rz . m cpu 2 )
     ? != & len 7 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i n ( sys_cpu_count )
@@ -1426,7 +1426,7 @@ $ `load.nu`
 @ sys_getdents64 inout Machine m → v {
     : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
-    : i count ( arg_int m 2 )
+    : i count ( arg_uint m 2 )
     : ~ i kind -1
     : ~ i pos 0
     : ~ i off 0
@@ -3573,7 +3573,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 
 @ sys_ppoll inout Machine m → v {
     : i fds ( cpu_rz . m cpu 0 )
-    : i nfds ( arg_int m 1 )
+    : i nfds ( arg_uint m 1 )
     : i tsp ( cpu_rz . m cpu 2 )
     ? | < nfds 0 > nfds 1024 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? & > nfds 0 ! ( mem_ok . m mem fds * nfds 8 ) { ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v } {}

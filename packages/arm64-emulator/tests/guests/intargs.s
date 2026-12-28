@@ -1,7 +1,7 @@
 // tests/guests/intargs.s — int arguments whose upper half is not the sign:
 // `mov w0, #-100` leaves zeros above AT_FDCWD, and Linux reads the low half
 // only. With it the 32-bit adds of an extended register, the flags too.
-// Exit code: one bit for each answer that is right (want 127).
+// Exit code: one bit for each answer that is right (want 255).
 
     .global _start
     .text
@@ -64,6 +64,16 @@ _start:
     cmn w10, w11, sxtb #2
     cset x9, eq
     orr x19, x19, x9, lsl #6
+    // a length is unsigned: 0xfffffff8 is a long one. Linux answers with the
+    // size of its mask; qemu-aarch64 crashes here, so 255 is not from it
+    mov x0, #0
+    mov w1, #-8
+    adr x2, buf
+    mov x8, #123            // sched_getaffinity
+    svc #0
+    cmp x0, #0
+    cset x9, gt
+    orr x19, x19, x9, lsl #7
     mov x0, x19
     mov x8, #93
     svc #0
@@ -81,6 +91,8 @@ moment:
     .quad 0, 1000000
 word:
     .word -1
+
+    .data
     .balign 8
 buf:
-    .skip 128
+    .skip 1024

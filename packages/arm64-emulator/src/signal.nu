@@ -388,6 +388,9 @@ inline @ vi_sx32 i x → i { ^ >> << x 32 32 }
 // the register. What is above it is whatever the program left there.
 @ arg_int Machine m i k → i { ^ ( vi_sx32 ( cpu_rz . m cpu k ) ) }
 
+// The same where it takes an unsigned int that is a length or a count.
+@ arg_uint Machine m i k → i { ^ & ( cpu_rz . m cpu k ) 0xFFFFFFFF }
+
 @ sys_tkill inout Machine m i pid i tid i sig → v {
     ? | < sig 0 > sig 64 { ( sig_answer m -22 ) ^ v } {}
     ? & != pid -1 != pid . m pid {
