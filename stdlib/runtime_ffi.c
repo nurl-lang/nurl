@@ -2344,6 +2344,7 @@ static long long nurl__conn_left_ms(long long deadline) {
 
 #  define NURL_DNS_MAX_THREADS 8
 #  define NURL_DNS_IDLE_S      30
+#  define NURL_DNS_LOOK_MS     10   /* between looks, where there is no condvar */
 
 /* One lookup for the pool: a forward getaddrinfo, or a reverse
  * getnameinfo (`reverse`, reading sa/salen and writing `name`). */
@@ -2370,7 +2371,7 @@ static struct {
     pthread_cond_t  cv;
     NurlDnsJob     *head, *tail;
     int             queued, threads, idle;
-    int             ready;              /* cv is made; without one no thread waits for work */
+    int             ready;              /* cv is made; without one idle threads look for work */
 } nurl__dns = { .lock = PTHREAD_MUTEX_INITIALIZER };  /* cv: nurl__dns_submit */
 
 /* Test hook (compiler/tests/net_resolve_fiber.nu): every pool lookup
@@ -2392,21 +2393,36 @@ static void nurl__dns_job_free(NurlDnsJob *j) {
     free(j);
 }
 
+/* Wait for a job as an idle thread, with the lock held: 0 when the idle
+ * spell passed without one. Where libc could not make the condvar, look
+ * for one now and then instead: a thread that ended here might not be
+ * made again, and the next lookup would run on the caller's. */
+static int nurl__dns_idle(void) {
+    int woken = 1;
+    nurl__dns.idle++;
+    if (nurl__dns.ready) {
+        woken = nurl_cond_wait_ms(&nurl__dns.cv, &nurl__dns.lock,
+                                  NURL_DNS_IDLE_S * 1000LL);
+    } else {
+        long long until = nurl__conn_now_ms() + NURL_DNS_IDLE_S * 1000LL;
+        while (!nurl__dns.head && !nurl__dns.ready && woken) {
+            struct timespec dt = { 0, NURL_DNS_LOOK_MS * 1000000L };
+            pthread_mutex_unlock(&nurl__dns.lock);
+            nanosleep(&dt, NULL);
+            pthread_mutex_lock(&nurl__dns.lock);
+            woken = nurl__conn_now_ms() < until;
+        }
+    }
+    nurl__dns.idle--;
+    return woken || nurl__dns.head;
+}
+
 static void *nurl__dns_thread(void *arg) {
     (void)arg;
     pthread_mutex_lock(&nurl__dns.lock);
     for (;;) {
         while (!nurl__dns.head) {
-            if (!nurl__dns.ready) {
-                nurl__dns.threads--;
-                pthread_mutex_unlock(&nurl__dns.lock);
-                return NULL;
-            }
-            nurl__dns.idle++;
-            int signalled = nurl_cond_wait_ms(&nurl__dns.cv, &nurl__dns.lock,
-                                              NURL_DNS_IDLE_S * 1000LL);
-            nurl__dns.idle--;
-            if (!signalled && !nurl__dns.head) {
+            if (!nurl__dns_idle()) {
                 nurl__dns.threads--;
                 pthread_mutex_unlock(&nurl__dns.lock);
                 return NULL;
@@ -2464,8 +2480,8 @@ static void nurl__dns_atfork_child(void) {
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
     if (!nurl__dns.ready) {
-        /* No thread has seen the condvar yet. If libc cannot make one, the
-         * threads do what is queued and end; the next job asks again. */
+        /* No thread waits on the condvar yet. If libc cannot make one, the
+         * idle threads look for work themselves; the next job asks again. */
         nurl__dns.ready = nurl__cond_init(&nurl__dns.cv) == 0;
 #ifndef _WIN32
         static int atfork_done;
