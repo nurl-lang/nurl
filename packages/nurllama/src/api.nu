@@ -884,11 +884,13 @@ $ `deps/hub/src/hub.nu`
     // OpenAI tools: the function calls the reply writes are its tool_calls
     // (chat_parse_tools), held back from the streamed content; `prefill`
     // the text the prompt already began the reply with (chat_tool_prefill);
-    // `parallel` F: only the first call is returned
+    // `parallel` F: only the first call is returned; `only` the function the
+    // caller chose (empty: any)
     b tools_on
     Json tools
     String prefill
     b parallel
+    String only
     // the logits adjustments (src/lproc.nu) and what the reply carries
     f presence
     f frequency
@@ -1022,26 +1024,25 @@ $ `deps/hub/src/hub.nu`
 }
 
 // The finished reply's calls (none when the request offered no tools):
-// each given an id, only the first when parallel calls are off.
+// each given an id, and only those it asked for (chat_calls_asked).
 @ __api_reply_tools GenReq rq String answer → ToolParse {
     ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
     // (the answer already starts with a forced call's prefill: `full` does)
     : ~ ToolParse tp ( chat_parse_tools . rq style answer . rq tools )
+    : ( Vec ToolCall ) asked ( chat_calls_asked . tp calls ( string_data . rq only ) . rq parallel )
     : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
     : ~ i k 0
-    ~ < k ( vec_len [ToolCall] . tp calls ) {
-        ? | . rq parallel == k 0 {
-            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
-            : ~ String id ( string_from `call_` )
-            : String u ( uuid_v4 )
-            : ~ i p 0
-            ~ < p ( string_len u ) {
-                : i ch ( string_get u p )
-                ? != ch 45 { ( string_push_char id ch ) } {}
-                = p + p 1
-            }
-            ( vec_push [ToolCall] out @ ToolCall { id ( string_clone . tc name ) ( string_clone . tc args ) } )
-        } {}
+    ~ < k ( vec_len [ToolCall] asked ) {
+        : ToolCall tc ( vec_at [ToolCall] asked k )
+        : ~ String id ( string_from `call_` )
+        : String u ( uuid_v4 )
+        : ~ i p 0
+        ~ < p ( string_len u ) {
+            : i ch ( string_get u p )
+            ? != ch 45 { ( string_push_char id ch ) } {}
+            = p + p 1
+        }
+        ( vec_push [ToolCall] out @ ToolCall { id ( string_clone . tc name ) ( string_clone . tc args ) } )
         = k + k 1
     }
     ^ @ ToolParse { ( string_clone . tp content ) out }
@@ -2678,6 +2679,7 @@ $ `deps/hub/src/hub.nu`
         = . rq tools_on > ( json_arr_len tools ) 0
         = . rq parallel ( __api_bool j `parallel_tool_calls` T )
         = . rq tools ( json_clone tools )
+        ? ( nurl_str_eq ( string_data force ) ( chat_force_any ) ) {} { = . rq only ( string_clone force ) }
         = . opts tools tools
         = . opts force force
     } {}
@@ -3117,7 +3119,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -4098,7 +4100,7 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
     : ~ b r ( __api_generate c rq )
     // a reply that called: each call run, its result sent and given to the
     // model, and the reply goes on — WEB_TOOL_ROUNDS rounds at most (the

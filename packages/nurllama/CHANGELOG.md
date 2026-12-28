@@ -22,6 +22,8 @@ Requires NURL 0.106.0.
 ### Changed
 
 - Requires tokenizer 0.7.2 (Llama 4's split), gpu 0.19.8 and gpukit 0.13.11.
+- A request whose `tool_choice` names one function gets back only calls to that
+  function, whatever else the model calls (every dialect).
 
 ## [0.47.2] — 2026-12-25
 

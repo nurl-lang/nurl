@@ -134,7 +134,7 @@ done
 # (a call's text back into the call: values by the tool's schema, the names'
 # entities undone, a block without a call left in the text)
 echo '[{"type":"function","function":{"name":"w","parameters":{"type":"object","properties":{"city":{"type":"string"},"n":{"type":"integer"}}}}}]' > "$WORK/tools.json"
-parse() { "$NL" tool-parse "$WORK/tools.json" "$1" muse | "$PY" -c 'import json,sys; o=json.load(sys.stdin); print(json.dumps([o["content"], [[n, json.loads(a)] for n, a in o["calls"]]]))'; }
+parse() { "$NL" tool-parse "$WORK/tools.json" "$1" muse ${2:+"$2"} | "$PY" -c 'import json,sys; o=json.load(sys.stdin); print(json.dumps([o["content"], [[n, json.loads(a)] for n, a in o["calls"]]]))'; }
 B='<atem:function_calls>'; E='</atem:function_calls>'
 CALL=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="city">42</atem:parameter>\n<atem:parameter name="n">3</atem:parameter>\n<atem:parameter name="a&quot;b">{"k": [1, null]}</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E")
 [ "$(parse "Looking. $CALL$CALL")" = '["Looking.", [["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}], ["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}]]]' ] && ok "two calls parsed" || bad "two calls: $(parse "Looking. $CALL$CALL")"
@@ -146,8 +146,10 @@ Q=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="o">{"s": "</atem:p
 V() { printf '%s<atem:invoke name="w"><atem:parameter name="%s">%s</atem:invoke>%s' "$B" "$1" "$2" "$E"; }
 C='</atem:parameter>'; P='<atem:parameter name="x">'; PJ='<atem:parameter name=\"x\">'
 [ "$(parse "$(V o " {\"s\": \"$C\"}$C")")" = "[\"\", [[\"w\", {\"o\": {\"s\": \"$C\"}}]]]" ] && [ "$(parse "$(V o '{"s": "</atem:invoke>"}')")" = '["", [["w", {"o": {"s": "</atem:invoke>"}}]]]' ] && [ "$(parse "$(V city "a => ${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"a => ${PJ}b\"}]]]" ] && ok "an object behind a space or left open, an arrow before a quoted tag" || bad "values: $(parse "$(V o " {\"s\": \"$C\"}$C")") $(parse "$(V o '{"s": "</atem:invoke>"}')") $(parse "$(V city "a => ${P}b$C")")"
+[ "$(parse "$(V city "x>${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"x>${PJ}b\"}]]]" ] && ok "a quoted tag right behind a >" || bad "behind a >: $(parse "$(V city "x>${P}b$C")")"
 O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><atem:parameter name="n">4</atem:parameter></atem:invoke>'
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
+[ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "$B$O</atem:invoke>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O
 $G$E")" = "$W4" ] && [ "$(parse "$B$O
 <atem:parameter name=\"city\">x</atem:parameter></atem:invoke>$E")" = '["", [["w", {"n": 3, "city": "x"}]]]' ] && ok "a value or a call left open takes nothing from the next" || bad "left open: $(parse "$B$O</atem:invoke>$E$B$G$E") $(parse "$B$O</atem:parameter>$G$E") $(parse "$B$O</atem:parameter>$E$B$G$E")"

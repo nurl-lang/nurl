@@ -1521,6 +1521,22 @@ $ `chatmuse.nu`
     = . r content content
 }
 
+// Which calls of a reply the request asked for: with one function chosen
+// (`only`, else ``) the calls to it, with `parallel` F the first.
+@ chat_calls_asked ( Vec ToolCall ) calls s only b parallel → ( Vec ToolCall ) {
+    : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] calls ) {
+        : ToolCall c ( vec_at [ToolCall] calls k )
+        : b asked | == ( nurl_str_len only ) 0 != 0 ( nurl_str_eq ( string_data . c name ) only )
+        ? & asked | parallel == ( vec_len [ToolCall] out ) 0 {
+            ( vec_push [ToolCall] out @ ToolCall { ( string_clone . c id ) ( string_clone . c name ) ( string_clone . c args ) } )
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // The calls of a reply in the dialect `style`.
 @ chat_parse_tools i style String text Json tools → ToolParse {
     : s ts ( string_data text )
