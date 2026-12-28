@@ -35,6 +35,21 @@ $ `stdlib/std/panic.nu`
 
 @ some b y → ?[String { ? y { ^ @ ?[String { T ( words ) } } {} ^ @ ?[String { F } }
 
+// (its name starts as the register of an element does in `__slice_drop__Vec__event`)
+: event { String what }
+
+// (large enough to be passed by its address, `byval`)
+: Eight { i a i b i c i d i e i f i g i h }
+
+: Large { Bomb b String s Eight c Eight d Eight e Eight f Eight g Eight h Eight i Eight j }
+
+: Wide { String s Eight c Eight d Eight e Eight f Eight g Eight h Eight i Eight j }
+
+@ large i n → Large {
+    : Eight e @ Eight { 0 0 0 0 0 0 0 0 }
+    ^ @ Large { @ Bomb { n } ( string_from `a text` ) e e e e e e e e }
+}
+
 // (named as a library type's destructor is, and lent its value)
 @ Pair_drop Pair p → v { ( nurl_println ( string_data . p a ) ) }
 
@@ -54,6 +69,11 @@ $ `stdlib/std/panic.nu`
     : ~ ( Vec Slices ) ss ( vec_new [Slices] )
     ( vec_push [Slices] ss @ Slices { [i | 4] ( words ) } )
     : [Bomb bs [Bomb | @ Bomb { 4 } @ Bomb { 5 }]
+    : ( Vec event ) ev ( vec_new [event] )
+    ( vec_push [event] ev @ event { ( string_from `an event` ) } )
+    : [( Vec event ) es [( Vec event ) | ev]
+    : Large lg ( large 5 )
+    : Wide wd @ Wide { ( string_from `a text` ) . lg c . lg c . lg c . lg c . lg c . lg c . lg c . lg c }
     : Held h ( held 3 )
     : Staged st @ Staged { @ Bomb { 1 } ( words ) }
     : ?Pair m ( maybe T )

@@ -1145,7 +1145,10 @@ $ `util.nu`
                 : String pn ( ll_last_word ( string_data pa ) )
                 ? ( ll_is_reg ( string_data pn ) ) {
                     ( vec_push [String] params pn )
-                    ( vec_push [String] ptypes pty )
+                    // (AGORA-1946: a destructor's large value, `ptr byval(%T) align 8
+                    // %v.bv`: the type it points at with it. tv_glue.nu reads it.)
+                    : i bv ? ( nc_is ( vec_at [String] params - ( vec_len [String] params ) 1 ) `%v.bv` ) ( nurl_str_find ( string_data pa ) `) align ` ) -1
+                    ( vec_push [String] ptypes ? && > bv 0 ( string_starts_with pa `ptr byval(` ) ( string_substr pa 0 + bv 1 ) pty )
                 } {
                     = unread T
                 }

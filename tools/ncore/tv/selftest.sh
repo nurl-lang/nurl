@@ -1240,7 +1240,7 @@ gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start>
   esac
 }
 VD='call void @nurl_vec_drop(i8\* '
-for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String drop__Large drop__Large.from0 drop__Wide; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
 gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
 gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
@@ -1288,11 +1288,18 @@ gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$
 gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
 gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
 gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
+gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
+gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
+gl1 a_large_value_whose_text_is_never_released drop__Wide drop__Wide "$MIS" "/$VD/d"
+gl1 a_large_value_whose_text_is_released_twice drop__Wide drop__Wide "$MIS" "s/^  $VD.*/&\n&/"
+gl1 a_stage_of_a_large_value_left_out drop__Large.from1 drop__Large "$MIS" "/$VD/d"
+gl1 a_stage_not_read_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d;s/%p\\b/%q/g"
 gl1 a_stage_that_leaves_its_part_out_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" "0,/$VD/{/$VD/d}"
 gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
 # (the helpers beside them: the frame nurlc writes, word for word, around such a body)
 GP=
-for f in __dropif_Pair __dropif_Slices __dropif___opt.Pair __dropifv_String __dropifv_sl..String __slice_drop__String __jglue_Bomb nurl_closure_drop; do gl1 "helper_${f}" "$f" "$f" "$OK1" ""; done
+for f in __dropif_Pair __dropif_Slices __dropif___opt.Pair __dropifv_String __dropifv_sl..String __slice_drop__String __slice_drop__Vec__event __jglue_Bomb nurl_closure_drop; do gl1 "helper_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_loop_that_skips_the_first_element __slice_drop__String __slice_drop__String "$NOA" 's/\[ 0, %entry \]/[ 1, %entry ]/'
 gl1 a_loop_that_releases_every_other_element __slice_drop__String __slice_drop__String "$NOA" 's/add i64 %i, 1/add i64 %i, 2/'
 gl1 a_loop_that_releases_one_element_over_and_over __slice_drop__String __slice_drop__String "$NOA" 's/%ep = getelementptr %String, %String\* %b, i64 %i/%ep = getelementptr %String, %String* %b, i64 0/'

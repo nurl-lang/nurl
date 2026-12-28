@@ -661,6 +661,13 @@ $ `tv_help.nu`
     ^ no
 }
 
+// Does `f` do nothing but return?
+@ __tg_empty LlFn f → b {
+    ? | . f unread != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : LlBlock b ( vec_at [LlBlock] . f blocks 0 )
+    ^ & == 1 ( vec_len [String] . b lines ) ( nc_is ( ll_first_word ( string_data ( vec_at [String] . b lines 0 ) ) ) `ret` )
+}
+
 // Is stage `name` right itself? What calls it, or has it in the journal, is no better.
 @ __tg_right LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics s name → b {
     : i known ( ll_map_get . memo right name )
@@ -670,13 +677,12 @@ $ `tv_help.nu`
     ? < fi 0 { ^ F } {}
     : LlFn g ( vec_at [LlFn] . m fns fi )
     : TgRes r ( __tg_check_in g . g name m ctx memo journal panics )
-    // (0: one that releases nothing, of no type it says)
-    : b ok | == . r status 1 == . r status 0
+    // (0: not read. Right only where there is nothing to read, a stage past the last part)
+    : b ok | == . r status 1 & == . r status 0 ( __tg_empty g )
     ( ll_map_set . memo right name ? ok 1 0 )
     ^ ok
 }
 
-// Function `f`, read as the destructor named `as`.
 // `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
 @ __tg_glue_of String fn → String {
     : String g ( string_from `__nurl_fn.drop_glue__` )
@@ -684,13 +690,66 @@ $ `tv_help.nu`
     ^ g
 }
 
-@ __tg_check_in LlFn f String as LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
+// A destructor given a large value by its address (`ptr byval(%T) align 8 %v.bv`): the
+// copy is its own, so it is read as one given the value: one that loads all of it at its
+// start, or has it stored (`%p`) for its stages.
+// Any other function is handed back as it is.
+@ __tg_by_value LlFn f → LlFn {
+    ? | | | . f unread != 1 ( vec_len [String] . f params ) == 0 ( vec_len [LlBlock] . f blocks ) ! ( nc_is ( vec_at [String] . f params 0 ) `%v.bv` ) { ^ f } {}
+    : String pt ( vec_at [String] . f ptypes 0 )
+    : LlBlock b ( vec_at [LlBlock] . f blocks 0 )
+    ? | ! ( string_starts_with pt `ptr byval(` ) == 0 ( vec_len [String] . b lines ) { ^ f } {}
+    : ~ i e 0
+    : String ty ?? ( ll_take_type ( slice_of_str ( string_data pt ) ) 10 e ) { T t → t F → ( string_new ) }
+    ? ! ( string_starts_with ty `%` ) { ^ f } {}
+    : String first ( string_trim ( vec_at [String] . b lines 0 ) )
+    : String load ( string_from `%v = load ` )
+    ( string_push_str load ( string_data ty ) )
+    ( string_push_str load `, ptr %v.bv` )
+    : b whole ( string_eq first load )
+    ? & ! whole ! ( nc_is first `%p = getelementptr inbounds i8, ptr %v.bv, i64 0` ) { ^ f } {}
+    : ( Vec LlBlock ) bs ( vec_new [LlBlock] )
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock c ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls ( vec_new [String] )
+        ? & == bi 0 ! whole {
+            : String al ( string_from `  %p = alloca ` )
+            ( string_push_str al ( string_data ty ) )
+            ( vec_push [String] ls al )
+            : String so ( string_from `  store ` )
+            ( string_push_str so ( string_data ty ) )
+            ( string_push_str so ` %v, ptr %p` )
+            ( vec_push [String] ls so )
+        } {}
+        : ~ i k ? == bi 0 1 0
+        ~ < k ( vec_len [String] . c lines ) {
+            // (the argument used in any other way is not nurlc's)
+            ? ( string_contains ( vec_at [String] . c lines k ) `%v.bv` ) { ^ f } {}
+            ( vec_push [String] ls ( string_clone ( vec_at [String] . c lines k ) ) )
+            = k + k 1
+        }
+        ( vec_push [LlBlock] bs @ LlBlock { ( string_clone . c label ) ls } )
+        = bi + bi 1
+    }
+    : ( Vec String ) ps ( vec_new [String] )
+    ( vec_push [String] ps ( string_from `%v` ) )
+    : ( Vec String ) ts ( vec_new [String] )
+    ( vec_push [String] ts ty )
+    ^ @ LlFn { ( string_clone . f name ) ps ts F bs ( vec_new [String] ) }
+}
+
+// Function `f`, read as the destructor named `as`.
+@ __tg_check_in LlFn f0 String as LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
+    : LlFn f ( __tg_by_value f0 )
     : s fname ( string_data . f name )
     : ~ TgRes none ( __tg_none fname )
     ? ! ( string_starts_with as `__nurl_fn.drop_` ) { ^ none } {}
     : i nb ( vec_len [LlBlock] . f blocks )
     ? | | . f unread != 1 ( vec_len [String] . f params ) == nb 0 { ^ none } {}
     : b by_addr ( nc_is ( vec_at [String] . f params 0 ) `%p` )
+    // (a large value's, in another form than __tg_by_value reads)
+    ? ( nc_is ( vec_at [String] . f params 0 ) `%v.bv` ) { = . none status 3 ^ none } {}
     ? & ! by_addr ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) {
         // (nurlc names it so in one it writes; the program's own has its names, and
         // its type the parts to release in a `drop_glue__T`)

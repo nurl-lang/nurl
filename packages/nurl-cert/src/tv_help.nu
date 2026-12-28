@@ -58,6 +58,26 @@ $ `llvm_ir.nu`
     ^ ( nc_is all want )
 }
 
+// Line `l` with register `reg` named `%v`: the register, and not a name that starts as it
+// does (`%ev` in `%event`).
+@ __th_rename String l s reg → String {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i n ( slice_len [u] t )
+    : i rn ( nurl_str_len reg )
+    : String o ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        ? && ( ll_at t k reg ) || >= + k rn n ! ( ll_is_id_ch ( slice_byte t + k rn ) ) {
+            ( string_push_str o `%v` )
+            = k + k rn
+        } {
+            ( string_push_char o ( slice_byte t k ) )
+            = k + k 1
+        }
+    }
+    ^ o
+}
+
 // `f` as a destructor `drop__<mg>` whose one block is the lines from `a` up to `z` of
 // `ls`, a value of type `ty` named `reg` there.
 @ __th_body LlFn f String mg s ty s reg ( Vec String ) ls i a i z → TvHelp {
@@ -65,7 +85,7 @@ $ `llvm_ir.nu`
     : ~ i j a
     ~ < j z {
         : String l ( string_from `  ` )
-        ( string_push_str l ( string_data ( string_replace ( vec_at [String] ls j ) reg `%v` ) ) )
+        ( string_push_str l ( string_data ( __th_rename ( vec_at [String] ls j ) reg ) ) )
         ( vec_push [String] out l )
         = j + j 1
     }
