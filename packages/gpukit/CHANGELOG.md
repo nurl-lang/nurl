@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.11] — 2026-12-28
+
+### Added
+
+- `gk_launch_behind kit x` (AGORA-1933): every launch from here on, a graph or
+  not, begins on the device once the transfer's uploads are there. Requires gpu
+  0.19.8.
+
 ## [0.13.10] — 2026-12-23
 
 ### Added
