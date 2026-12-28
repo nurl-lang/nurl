@@ -17,7 +17,10 @@
 // taken back from the step's per-position slots (llm_spec_rollback); the
 // KV rows past it are overwritten later.
 //
-// Without an MTP block (or K = 0) a step is one token, as ever. The prefill
+// A DFlash model (dflash.nu) drafts a whole block at once in place of the MTP
+// block's one token after another; the rest is the same.
+//
+// Without either (or K = 0) a step is one token, as ever. The prefill
 // must have run with llm_mtp_fill on for the block's KV cache to hold the
 // prompt.
 
@@ -35,6 +38,7 @@ $ `lproc.nu`
     i topk
     f topp
     i k  // drafts a step (0: one token a step)
+    b df  // … and they are a DFlash model's, all at once (dflash.nu)
     i pos  // the position of `nxt`, the next to evaluate
     i nxt  // the last token handed out, not yet evaluated (-1: none yet)
     i d1  // the MTP block's first draft for the next step
@@ -71,7 +75,8 @@ $ `lproc.nu`
 // drafts gain ~0).
 @ dec_k_for Llm m → i {
     : i n ( __dec_k_env )
-    ^ ? >= n 0 n ? ( llm_mtp_moe m ) 1 3
+    : i bk ( llm_df_block m )
+    ^ ? >= n 0 n ? > bk 0 - bk 1 ? ( llm_mtp_moe m ) 1 3
 }
 
 // NURLLAMA_DRAFT, -1 when it is not set (or no number).
@@ -101,11 +106,13 @@ $ `lproc.nu`
 // After the prefill of `pos` tokens: the logits row 0 holds the next
 // token's distribution, the last evaluation's last h row its hidden state.
 @ dec_new Llm m i pos Rng rng f temp i topk f topp i k → Dec {
-    : ~ i kk ? ( llm_mtp_on m ) k 0
-    ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
+    : i bk ( llm_df_block m )
+    : ~ i kk ? | > bk 0 ( llm_mtp_on m ) k 0
+    : i most ? > bk 0 - bk 1 ( llm_mtp_max )
+    ? > kk most { = kk most } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
+    ^ @ Dec { m rng temp topk topp kk > bk 0 pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
 }
 
 // The request's logits adjustments, before the first dec_next.
@@ -146,7 +153,7 @@ $ `lproc.nu`
         // prompt's last h row with it for the first draft
         : i t0 ( __dec_draw d 0 )
         = . d nxt t0
-        ? > . d k 0 {
+        ? & > . d k 0 ! . d df {
             : ( Vec i ) one ( vec_new [i] )
             ( vec_push [i] one t0 )
             = . d d1 ( llm_mtp_draft_c m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 ( __dec_cut d ) )
@@ -197,8 +204,12 @@ $ `lproc.nu`
     // nxt, d1 … dkk
     : ~ ( Vec i ) seq ( vec_with_cap [i] + kk 1 )
     ( vec_push [i] seq . d nxt )
-    ( vec_push [i] seq . d d1 )
-    : ~ i j 1
+    ? . d df {
+        : ( Vec i ) dr ( llm_df_draft m . d nxt . d pos )
+        ? > kk ( vec_len [i] dr ) { = kk ( vec_len [i] dr ) } {}
+        ( vec_extend_range [i] seq dr 0 kk )
+    } { ( vec_push [i] seq . d d1 ) }
+    : ~ i j ? . d df kk 1
     : ~ f pl . d p1
     ~ < j kk {
         ? < pl . d pmin { = kk j } {
@@ -242,8 +253,10 @@ $ `lproc.nu`
     = j 1
     ~ <= j acc { ( vec_push [i] cu ( vec_at [i] seq j ) ) = j + j 1 }
     ( vec_push [i] cu bonus )
-    = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
-    = . d p1 ( llm_win_prob m 0 )
+    ? . d df { ( llm_df_feed m + acc 1 . d pos ) } {
+        = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
+        = . d p1 ( llm_win_prob m 0 )
+    }
     = . d pos + + . d pos acc 1
     = . d nxt bonus
     = . d steps + . d steps 1

@@ -50,6 +50,17 @@ $ `siftkern.nu`
 
 @ lk_w_ok LkW w → b { ^ >= . w gt 0 }
 
+// A weight of type gt, nb bytes at byte `off` of `blk` (as bytes, and for
+// f32 / f16 as floats / halves too).
+// The weight of type `gt` in `nb` bytes of `blk` from byte `off`: its bytes,
+// and the view its kernels read — f32 words, or halves (F16; BF16, read as
+// bfloat16 — its GEMM reads the bytes).
+@ lk_w_at GkBuf blk i off i gt i nb → LkW {
+    ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_view blk / off 4 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
+    ? | == gt 1 == gt 30 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 == gt 30 ) ( gk_buf_none GK_F32 ) } } {}
+    ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
+}
+
 // Record `body` over `c`, append it to `plan`. F (and why, on stderr — a
 // refused kernel is a bug in this file) when it is refused.
 @ _lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {

@@ -1495,7 +1495,7 @@ $ `stdlib/core/slice.nu`
         ( __nl_mtp_set smarg ( string_data sres ) T )
         ?? ( llm_open ( string_data sres ) 0 ) {
             T m → {
-                ? ( llm_mtp_on m ) {} { ( nurl_eprintln `spec: the model has no MTP block` ) ^ 1 }
+                ? | ( llm_mtp_on m ) > ( llm_df_block m ) 0 {} { ( nurl_eprintln `spec: the model has no MTP block and no draft model` ) ^ 1 }
                 ? < dk 0 { = dk ( dec_k_for m ) } {}
                 : Tok t ( Tok_share ( llm_tok m ) )
                 : ( Vec i ) ids ( tok_encode t sprompt T )
