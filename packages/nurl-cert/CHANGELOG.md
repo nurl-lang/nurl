@@ -17,7 +17,8 @@ A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle a
 
 - **A function of very many bindings stopped the check** (AGORA-1644): Lean makes code of each definition too, and that recurses once a binding. Program.lean's bound on it counts them now (packages whisper, nwasm and swarm-mcp).
 - **A left-out function that changes a field of its own struct** (AGORA-1644): its stub said that it changes something through a borrow, which its body, since 0.24.0, does not. Lean then refused the proof that the term is the core IR's (`Cert.elab`), and no body completes such a stub. The stub now says what the body does.
-- **A struct of buffers copied into a literal** is refused by name in the value layer (`vterm`), which has no term for it.
+- **The functional model of a program with structs of numbers** (AGORA-1644): since 0.24.0 the plain term copied such a struct as numbers from nowhere, which the values term does not, so the proof that the one erases to the other failed for some. The two halves of a model follow one rule now. What the value layer has no form for (a borrow, a struct of buffers copied into a literal) is refused by name.
+- **A global with no term whose maker can start a thread** is no hole: such a program is `unsupported`, as `verify` has it.
 
 ## [0.24.0] — 2026-12-28
 

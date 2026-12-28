@@ -6663,6 +6663,15 @@ assert all("left-out-globals" in c["premises"] for c in m["claims"] if c["id"].s
 EOF
 then ok "a global no term makes: its place is a hole, what reads it is left out, the rest and the other global are checked; verifies"
 else bad "a global whose maker has no term (certify rc $crc, verify rc $vrc)"; tail -9 "$UR/gh.out" | sed 's/^/        /'; grep FAIL "$UR/gh.vout" | sed 's/^/        /'; fi
+# …but a global made by what can start a thread is no hole: certify says so, as
+# verify would.
+sed 's/^unsafe @ raw_blank → ( Locked Raw ) {/@ starts → v { ?? ( thread_spawn_owned \\ → v { ( nurl_print `t` ) } ) { T t → ( thread_join t ) F _ → {} } }\n\nunsafe @ raw_blank → ( Locked Raw ) { ( starts )/' \
+    packages/nurl-cert/tests/global_with_no_term.nu > "$UR/gt.nu"
+"$NURLC" "$UR/gt.nu" > /dev/null 2>&1; nrc=$?
+"$C" certify "$UR/gt.nu" "${CA[@]}" > "$UR/gt.out" 2>&1; crc=$?
+if [ "$nrc" = 0 ] && [ "$crc" = 2 ] && grep -q "unsupported: the global g_raw is set at start by raw_blank, which can start a thread" "$UR/gt.out"; then
+    ok "a global with no term made by what can start a thread: unsupported, no hole"
+else bad "a global with no term made by what can start a thread (nurlc $nrc, certify $crc)"; tail -3 "$UR/gt.out" | sed 's/^/        /'; fi
 ntamper "the row of the hole naming another global" "the trust ledger is the one certify writes" 'r = [r for r in m["ledger"] if r["id"] == "left-out-globals"][0]; k = [k for k in r if isinstance(r[k], str) and "g_raw" in r[k]][0]; r[k] = r[k].replace("g_raw", "g_count")' global_with_no_term
 ntamper "a hole's place given as another global's" "Lean proves Cert.elab .*error: Tactic" 't = t.replace("def holes : List Nat := [1]", "def holes : List Nat := [0]")' global_with_no_term
 ntamper "a hole given a maker and a type" "Lean proves Cert.elab .*error: Tactic" 't = t.replace("(0, .rv)]", "(1, .int)]")' global_with_no_term
@@ -6906,6 +6915,24 @@ printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair 
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "copied into a literal (values)" "$MK/cv.out"; then
     ok "a struct of buffers copied into a literal is no term of the value layer: vterm says so (AGORA-1644)"
 else bad "a struct of buffers copied into a literal in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/cv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (a struct of numbers pushed, or put into a literal: the values term erases to
+# the plain one, and the checker accepts it; a borrow is refused by name)
+cat > "$MK/vn.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+: P { i x i y }
+: W { P a i n }
+@ put inout ( Vec P ) v P p → v { ( vec_push [P] v p ) }
+@ f P p → i { : W w @ W { p 3 } ^ . w n }
+@ main → i { : ~ ( Vec P ) v ( vec_new [P] ) ( put v @ P { 1 2 } ) ^ - + ( vec_len [P] v ) ( f @ P { 1 2 } ) 4 }
+EOF
+"$NURLC" --emit-core=values "$MK/vn.nu" > "$MK/vn.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/vn.core" > "$MK/vn.lean" 2>&1; vrc=$?
+(cd formal && lake env lean "$MK/vn.lean") > "$MK/vn.out" 2>&1; lrc=$?
+"$NURLC" --emit-core=values tools/ncore/certify/reader_of_its_own_read_after_its_source_moved_refused.nu > "$MK/vb.core" 2> /dev/null
+"$C" vterm "$MK/vb.core" > "$MK/vb.out" 2>&1; brc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 0 ] && [ "$lrc" = 0 ] && grep -qx "true" "$MK/vn.out" && [ "$brc" = 2 ] && grep -q "no form for (values)" "$MK/vb.out"; then
+    ok "a struct of numbers handed on in the value layer: its term erases to the plain one, accepted (AGORA-1644)"
+else bad "a struct of numbers handed on in values mode (emit $erc, vterm $vrc, Lean $lrc, a borrow $brc)"; grep -v warning "$MK/vn.out" | head -3 | cut -c1-200 | sed 's/^/        /'; fi
 # (nor has it a loop over a Vec, whose elements it would read by a view)
 "$NURLC" --emit-core=values tools/ncore/certify/foreach_summing_a_vec.nu > "$MK/fv.core" 2> /dev/null; erc=$?
 "$C" vterm "$MK/fv.core" > "$MK/fv.out" 2>&1; vrc=$?

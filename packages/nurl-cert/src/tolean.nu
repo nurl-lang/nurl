@@ -370,6 +370,12 @@ $ `marks.nu`
 // erases to the plain mode's `Prog` (`F.VProg.erase VP = P`, by `rfl`). Set
 // only for one translation, by `tolean_translate_values`.
 : ~ b g_tl_vals F
+// (AGORA-1644) Is the translation one of the two halves of a functional model,
+// the values term or the plain one it erases to (tolean_translate_erased)?
+// Then a struct of numbers alone is what it was before its numbers were copied
+// as numbers from nowhere: the value layer keeps the numbers themselves, and
+// the two are one text only where neither copies.
+: ~ b g_tl_pair F
 // (AGORA-1305) The translation takes in library bodies the IR holds whole
 // and translates them (`__lib_body_whole`), as it does only where that makes
 // the whole term one with nothing assumed (`__translate`); unset, every
@@ -2879,7 +2885,7 @@ $ `marks.nu`
 // values IR keeps the numbers themselves, and so the value. (C.Elab's
 // numsCopyTy.)
 @ __nums_copied TlMod m inout TlSt t i k → String {
-    ? | ! . t res_own g_tl_vals { ^ ( string_new ) } {}
+    ? | ! . t res_own g_tl_pair { ^ ( string_new ) } {}
     ?? ( __vlean m t k ) {
         T ty → { ? ( __nums_prod ( string_data ty ) ) { ^ ty } {} }
         F _ → {}
@@ -4546,7 +4552,7 @@ $ `marks.nu`
             // (AGORA-1644) a struct of numbers alone given to one: numbers of
             // the target's own, after a read of the value, whoever holds it;
             // so is a name's value read into a temporary: the name keeps its own
-            ? & & & | assign & & != dest ( __nil ) == kd 2 | == ky 0 == ky 1 ! g_tl_vals has_pre ! ( __in . t slo y ) {
+            ? & & & | assign & & != dest ( __nil ) == kd 2 | == ky 0 == ky 1 ! g_tl_pair has_pre ! ( __in . t slo y ) {
                 ?? ( __vlean m t y ) {
                     T yty → {
                         ? ( __nums_prod ( string_data yty ) ) {
@@ -5920,7 +5926,7 @@ $ `marks.nu`
 // alone? (C.Elab's numsFieldB.)
 @ __nums_field TlMod m inout TlSt t i y → b {
     : i ky ( __vkind m . t p y )
-    ? | g_tl_vals & != ky 0 != ky 1 { ^ F } {}
+    ? | g_tl_pair & != ky 0 != ky 1 { ^ F } {}
     ^ ?? ( __vlean m t y ) { T ty → ( __nums_prod ( string_data ty ) ) F _ → F }
 }
 
@@ -8018,7 +8024,7 @@ $ `marks.nu`
                 ? & & & unl >= sl 0 == k 1 & ( __eq w0 `ret` ) ( __num_place m t wk ) { = ok T } {}
                 // (AGORA-1644: a struct of numbers alone is copied where it is
                 // handed back or given to another)
-                ? & & < sl 0 ! g_tl_vals | & & == k 1 ( __eq w0 `ret` ) . t res_own & & == k 3 ( __eq w0 `assign` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                ? & & < sl 0 ! g_tl_pair | & & == k 1 ( __eq w0 `ret` ) . t res_own & & == k 3 ( __eq w0 `assign` ) ( __eq ( __wd m p l 2 ) `use` ) {
                     ?? ( __vlean m t ( __pint_from ( string_data base ) 1 ) ) {
                         T bty → { ? ( __nums_prod ( string_data bty ) ) { = ok T } {} }
                         F _ → {}
@@ -8096,7 +8102,7 @@ $ `marks.nu`
     // out of)
     // (AGORA-1644: nor does a struct of numbers alone, the caller's own)
     : s fret ( string_data . ( vec_at [CoreFn] . . m ir fns ( __cf m fi ) ) ret )
-    : b fnums ?? ( __lean_ty m t fret ) { T rty → & ! g_tl_vals ( __nums_prod ( string_data rty ) ) F _ → F }
+    : b fnums ?? ( __lean_ty m t fret ) { T rty → & ! g_tl_pair ( __nums_prod ( string_data rty ) ) F _ → F }
     ? & ( __lends_whole m f ) ! | ( __int_ty fret ) fnums {
         : i cx ? == off 2 ( __pint ( __rw m t r 0 1 ) ) -1
         : String why ( __lent_taken m t r off f cx F )
@@ -10831,7 +10837,7 @@ $ `marks.nu`
     : b vialk & ! sinko | | | ( __shas m name `ret_alias` ) lslice rdyn rbor
     // (AGORA-1644: a struct of numbers alone is no storage either: a value of
     // the caller's own, whatever nurlc says it was read from)
-    : b nres & & ! g_tl_vals ! . t closure ( __nums_prod ( string_data . t res_ty ) )
+    : b nres & & ! g_tl_pair ! . t closure ( __nums_prod ( string_data . t res_ty ) )
     ? & & & | vialk rp ! bor . t res_own ! nres {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
@@ -11081,7 +11087,7 @@ $ `marks.nu`
         : String vs \ ( __vlean m t i )
         ? ( __eq ( string_data vs ) `.int` ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         // (AGORA-1644: nor does a struct of numbers alone own anything)
-        ? ( __nums_prod ( string_data vs ) ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        ? & ! g_tl_pair ( __nums_prod ( string_data vs ) ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         // (AGORA-1644) a slice kept (__kept_view): a view, which nothing moves
         ? & ( __sw ( string_data vs ) `(.slice ` ) ( __kept_view m . t p i ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         ^ ( __ok ( string_from `.sink` ) )
@@ -15420,10 +15426,20 @@ $ `marks.nu`
 // AGORA-1111: the translation of a values IR in the values mode (g_tl_vals).
 @ tolean_translate_values s text → !String String {
     = g_tl_vals T
+    = g_tl_pair T
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
     : !String String r ( __translate text miss stubs F ( vec_new [String] ) F )
     = g_tl_vals F
+    = g_tl_pair F
+    ^ r
+}
+
+// (AGORA-1644) The plain term of a values IR, the one its values term erases to.
+@ tolean_translate_erased s text → !String String {
+    = g_tl_pair T
+    : !String String r ( tolean_translate text )
+    = g_tl_pair F
     ^ r
 }
 

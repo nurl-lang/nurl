@@ -1786,8 +1786,12 @@ $ `tolean.nu`
 // C.certOK2B P entry 1 = true` (Cert.verdict's form: the verified checker
 // accepts P, so C.Cert's M.safe and M.leak hold of it).
 @ fm_vterm_text s text i mode → !String String {
-    : String plain \ ( tolean_translate text )
+    : String plain \ ( tolean_translate_erased text )
     : String vals \ ( tolean_translate_values text )
+    // (forms of A2's that `F.VRhs` lacks: a term with one is none of its)
+    ? | >= ( nurl_str_find ( string_data vals ) `(.borrow ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.undef ` ) 0 {
+        ^ @ !String String { F ( string_from `a borrow, or a place given its value later, which the value layer has no form for (values)` ) }
+    } {}
     : ~ String v ( string_replace vals `def fn` `def vfn` )
     = v ( string_replace v `: Fn :=` `: F.VFn :=` )
     = v ( string_replace v `def P : Prog := [fn` `def VP : F.VProg := [vfn` )

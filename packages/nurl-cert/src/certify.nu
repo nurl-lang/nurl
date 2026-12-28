@@ -211,6 +211,11 @@ open A2 C
 @ cert_translate String text b all b bodies → Translated {
     : ~ Translated tr ( __ct_translate text all bodies )
     ? | ! all . tr ok { ^ tr } {}
+    // (a global made by what may start a thread is none of the model's, a hole
+    // no more than another: asked of the whole core IR, which verify reads,
+    // before anything is left out of it)
+    : String mst ( cert_make_starts_thread ( string_data text ) )
+    ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
     : ( Vec TlMiss ) gone ( vec_new [TlMiss] )
     : ( Vec String ) cut ( vec_new [String] )
     : ~ String core ( string_clone text )
