@@ -243,6 +243,7 @@ $ `stdlib/std/slots.nu`
             ( __set_release [E] c . rest next )
             ( mem_forget rest )
         } {
+            ? != 0 ( nurl_exiting ) { ^ } {}
             : *E keys # *E ( raw_block_ptr . c keys )
             : *u states # *u ( raw_block_ptr . c states )
             : ~ i i 0

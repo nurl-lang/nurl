@@ -153132,6 +153132,9 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( __emit_rt_decl syms `declare i64    @nurl_bytes_same(i8* nocapture nofree, i8* nocapture nofree, i64) "nurl.value-only"="2" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_put_int(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_put_float(i8* nocapture nofree, double) "nurl.raw"="1"` )
+    // Is the program on its way out (__xd_main)? What a container asks before
+    // it walks its entries to drop them.
+    ( __emit_rt_decl syms `declare i64    @nurl_exiting()` )
     ( __emit_rt_decl syms `declare i64    @nurl_byte_substr(i8* nocapture nofree, i64, i8* nocapture nofree, i64) "nurl.value-only"="1 3" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_count_byte(i8* nocapture nofree, i64, i64) "nurl.value-only"="1 2" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare double @nurl_fast_atof(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
@@ -153189,6 +153192,9 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
     ( emit `declare void @nurl_free_nonnull(i8* nocapture)` )
+    // The marks around the drops `main` ends with (__xd_main).
+    ( emit `declare void @nurl_exit_begin()` )
+    ( emit `declare void @nurl_exit_end()` )
     // The one empty string every empty copy is (runtime_core.c §9a): its
     // text, 64 bytes into its block. Known here, a copy of `` is no call, and
     // neither is its release: most string variables start as it, and many end
@@ -154033,6 +154039,7 @@ unsafe @ __canon_key_ask s path → s {
     ( nurl_sym_def syms `nurl_bytes_same` `i64` )
     ( nurl_sym_def syms `nurl_put_int` `i64` )
     ( nurl_sym_def syms `nurl_put_float` `i64` )
+    ( nurl_sym_def syms `nurl_exiting` `i64` )
     ( nurl_sym_def syms `nurl_byte_substr` `i64` )
     ( nurl_sym_def syms `nurl_count_byte` `i64` )
     ( nurl_sym_def syms `nurl_fast_atof` `double` )
@@ -158074,6 +158081,7 @@ unsafe @ __sp_code_bytes i st i en → i {
 : ~ i g_dce_jat 0  // i64[]: where each deferred journal thunk is named (its `@`)
 : ~ i g_dce_jn 0
 : ~ i g_dce_jcap 0
+: ~ i g_dce_n 0  // how many `define`s there are
 : ~ i g_dce_at 0  // i64[n]: 1 when the scan saw function n's address taken
 : ~ i g_dce_map 0  // symtab: function name → its index, as decimal text
 : ~ b g_dce_dotfn F  // some function's name starts with a `.`
@@ -164151,7 +164159,180 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ ( nurl_str_cat3 `  call void @llvm.assume(i1 true) [ ` out ` ]\n` )
 }
 
+// ── The drops main ends with ──────────────────────────────────────
+//
+// A process that is about to end gives its memory back in one step. What
+// `main` drops on its way out was all the same walked and released block by
+// block: a parsed document, a table, a Vec of Strings - a quarter of the time
+// of a program that reads one, makes something of it and ends.
+//
+// So the drops at a return of `main` that release memory and do nothing else
+// are written between two calls, nurl_exit_begin and nurl_exit_end, and
+// between them the runtime does not go through a container's elements
+// (nurl__vec_drop_elems, and `( nurl_exiting )` where a container of the
+// library walks its own). The drops are there as before, each owner's on
+// every path, and one that may do anything a program could see - a `% Drop`,
+// a file closed, a lock, a reference count - is outside the calls and does
+// it. Which is which is read off the finished module, from everything the
+// drop can reach (__xd_frees_only): no knowledge of a type is asked for, and
+// what is not known is not skipped.
+//
+// Under the sanitizers and `-g` nothing is marked, and on Valgrind the calls
+// do nothing (runtime_core.c): there a block that is not released is what is
+// being looked for.
+: ~ b g_xd_in F  // main's marked text is being written
+
+// May a drop that names `nm`, a function or a global this module does not
+// define as a function, still be one that only releases memory?
+@ __xd_harmless s nm → b {
+    ? == 0 ( nurl_str_len nm ) { ^ F } {}
+    // constants of the module's own (`@.str.N`, `@.__nurl_k.N`), intrinsics
+    ? == 46 ( nurl_str_get nm 0 ) { ^ T } {}
+    ? != 0 ( nurl_str_starts nm `llvm.` ) { ^ T } {}
+    ^ | | | ( seq nm `nurl_free_nonnull` ) ( seq nm `nurl_vec_drop` ) | ( seq nm `nurl_vec_drop_dtor` ) ( seq nm `nurl_empty_blk` ) | ( seq nm `nurl_journal_forget_slot` ) | ( seq nm `nurl_journal_forget` ) ( seq nm `nurl_exiting` )
+}
+
+// Is there a call through a pointer in the module's line [p, le), or an
+// instruction other threads can see? (A direct call names an `@` before its
+// arguments; a `%name(` is a pointer called.)
+@ __xd_line_opaque i p i le → b {
+    ? | >= ( __fold_find p le `atomic` 6 0 ) 0 | >= ( __fold_find p le `fence ` 6 0 ) 0 >= ( __fold_find p le ` asm ` 5 2 ) 0 { ^ T } {}
+    : i c ( __fold_find p le `call ` 5 0 )
+    ? < c 0 { ^ >= ( __fold_find p le `invoke ` 7 2 ) 0 } {}
+    : ~ i q + + p c 5
+    ~ < q le {
+        : i ch ( __fold_byte q )
+        ? == ch 64 { ^ F } {}
+        = q + q 1
+        ? == ch 37 {
+            ~ & < q le ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
+            ? & < q le == ( __fold_byte q ) 40 { ^ T } {}
+        } {}
+    }
+    ^ T
+}
+
+// Does the function `root` release memory and nothing else? Everything it
+// reaches - by a call or by its address, a container's element thunk - is a
+// function of this module that calls through no pointer and touches nothing
+// other threads see, and all that is not of this module is in __xd_harmless.
+// (`starts` and `ends`: where each function of the module lies in its text.)
+@ __xd_frees_only s root ( Slice i ) starts ( Slice i ) ends → b {
+    : i r ( __dce_index_of root )
+    ? < r 0 { ^ F } {}
+    : ( Vec i ) seen ( vec_zeroed [i] ( slice_len [i] starts ) )
+    : ( Vec i ) todo ( vec_new [i] )
+    ( vec_put [i] seen r 1 )
+    ( vec_push [i] todo r )
+    : ~ i qh 0
+    ~ < qh ( vec_len [i] todo ) {
+        : i f ( vec_at [i] todo qh )
+        : i en ( slice_at [i] ends f )
+        // (past the `define` line, whose first `@` is the function itself)
+        : ~ i p + ( __mp_eol ( slice_at [i] starts f ) en ) 1
+        ~ < p en {
+            : i le ( __mp_eol p en )
+            ? & < p le != 59 ( __fold_byte p ) {
+                ? ( __xd_line_opaque p le ) { ^ F } {}
+                : ~ i a ( __fold_next p le 64 )
+                ~ < a le {
+                    : ~ i q + a 1
+                    ~ & < q le ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
+                    : s nm ( __bsv_text + a 1 q )
+                    : i fi ( __dce_index_of nm )
+                    ? < fi 0 { ? ! ( __xd_harmless nm ) { ^ F } {} } {
+                        ? == 0 ( vec_at [i] seen fi ) { ( vec_put [i] seen fi 1 ) ( vec_push [i] todo fi ) } {}
+                    }
+                    = a ( __fold_next q le 64 )
+                }
+            } {}
+            = p + le 1
+        }
+        = qh + qh 1
+    }
+    ^ T
+}
+
+// A line of the text before a return that belongs to the drops: a comment,
+// a value read or tested for a drop's flag, a slot emptied, a release.
+@ __xd_epilogue_line i p i le → b {
+    ? == p le { ^ T } {}
+    ? == 59 ( __fold_byte p ) { ^ T } {}
+    ? | | | ( __fold_at p `  call void @__dropif_` 22 ) ( __fold_at p `  call void @nurl_closure_drop(` 31 ) ( __fold_at p `  call void @nurl_free(` 23 )
+    | ( __fold_at p `  store i8* null, i8** %` 24 ) ( __fold_at p `  store i1 false, i1* %` 23 ) { ^ T } {}
+    ? ! ( __fold_at p `  %` 3 ) { ^ F } {}
+    ^ & & < ( __fold_find p le ` = call ` 8 1 ) 0 < ( __fold_find p le ` = phi ` 7 1 ) 0 < ( __fold_find p le ` = tail ` 8 1 ) 0
+}
+
+// main's text [st, en) with the drops before each of its returns that only
+// release memory marked, or `` when there are none.
+@ __xd_main i st i en ( Slice i ) starts ( Slice i ) ends → s {
+    : ~ b any F
+    ( nurl_print_buf_start )
+    : ~ i from st  // what is written up to here
+    : ~ i ep st  // where the run of epilogue lines the scan is in starts
+    : ~ i p st
+    ~ < p en {
+        : i le ( __mp_eol p en )
+        ? ( __fold_at p `  ret ` 6 ) {
+            : ~ b in F
+            : ~ i q ep
+            ~ < q p {
+                : i qe ( __mp_eol q p )
+                ? ( __fold_at q `  call void @` 13 ) {
+                    : ~ b pure F
+                    ? ( __fold_at q `  call void @__dropif_` 22 ) {
+                        : ~ i e + q 13
+                        ~ & < e qe ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
+                        = pure ( __xd_frees_only ( __bsv_text + q 13 e ) starts ends )
+                    } {}
+                    ? & pure ! in {
+                        ( nurl_print ( __bsv_text from q ) )
+                        ( nurl_print `  call void @nurl_exit_begin()\n` )
+                        = from q
+                        = in T
+                        = any T
+                    } {}
+                    ? & in & ! pure ! ( __fold_at q `  call void @nurl_free(` 23 ) {
+                        ( nurl_print ( __bsv_text from q ) )
+                        ( nurl_print `  call void @nurl_exit_end()\n` )
+                        = from q
+                        = in F
+                    } {}
+                } {}
+                = q + qe 1
+            }
+        } {}
+        ? ! ( __xd_epilogue_line p le ) { = ep + le 1 } {}
+        = p + le 1
+    }
+    ( nurl_print ( __bsv_text from en ) )
+    : s out ( nurl_print_buf_stop )
+    ? any { ^ out } {}
+    ^ ``
+}
+
 unsafe @ __ir_write_function i st i en i part → v {
+    // main, with the drops it ends with marked (__xd_main): the writer goes on
+    // with that text in place of the module's, as below for large types.
+    ? & & ! g_xd_in ! g_bsv_in & == 0 g_sanitize_address == 0 g_dbg_enabled {
+        : i he ( __fold_next st en 10 )
+        ? & != 0 g_dce_map >= ( nurl_memmem_range # s + g_dce_mod st - he st `@_nurl_main(` 12 ) 0 {
+            : s g ( __xd_main st en ( slice_from_raw [i] # *i # s g_dce_start g_dce_n ) ( slice_from_raw [i] # *i # s g_dce_end g_dce_n ) )
+            ? > ( nurl_str_len g ) 0 {
+                : i m0 g_dce_mod
+                : i ml0 g_dce_mod_len
+                = g_dce_mod # i g
+                = g_dce_mod_len ( nurl_str_len g )
+                = g_xd_in T
+                ( __ir_write_function 0 g_dce_mod_len part )
+                = g_xd_in F
+                = g_dce_mod m0
+                = g_dce_mod_len ml0
+                ^ v
+            } {}
+        } {}
+    } {}
     // A function that names a large type, its large structs through
     // memory (__bsv_fn): the writer goes on with its text in place of the
     // module's, the module's offsets read from the function's start.
@@ -164495,6 +164676,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
+    = g_dce_n n
     = g_dce_live # i # s ( nurl_zalloc * n 8 )
     = g_dce_at # i # s ( nurl_zalloc * n 8 )
     = g_dce_queue # i # s ( nurl_zalloc * n 8 )

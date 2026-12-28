@@ -303,6 +303,7 @@ run of the proof in CI has it in its summary.
 | `B/RsaMont.lean` | RSA's Montgomery rows, big integers' row | `B.RM.mulRows_ok`, `B.RM.redc_ok`, `B.RM.mulGen_low`, `B.RM.bigAddmul_ok` |
 | `B/Tls.lean` | TLS's socket hand-offs | `B.TLS.sockWrite_ok`, `B.TLS.wr2_ok`, `B.TLS.ktlsRead_ok` |
 | `B/RawHand.lean` | a raw-pointer field handed over by a constant store | `B.RH.handover_ok` |
+| `B/Exit.lean` | the drops `main` ends with, which leave a container's elements to the process's end | `B.exitDrop_ok`, `B.exitDrop_load`, `B.exitDrop_later`, `B.exitDrop_left` |
 | `B/StrRt.lean`, `B/StrCmp.lean`, `B/RtOut.lean`, `B/StrToInt.lean` | the runtime's text primitives, comparisons and printers, and `nurl_str_to_int` | models behind `proved` rows of the summary table |
 | `B/Sim.lean` | what a model refining an A2 form means, and the relation between a model's heap and A2's allocation map | `B.Refines`, `B.Sim`, `B.Sim.no_leak` |
 | `B/Summaries.lean` | one row per library call a certificate's term uses, each `proved` (holding a `B.Refines`), `model` or `assumed`; [`B/SUMMARIES.md`](B/SUMMARIES.md) is generated from it | `B.summaryTable` |

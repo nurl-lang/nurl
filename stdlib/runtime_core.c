@@ -11715,7 +11715,27 @@ __attribute__((noinline)) static void nurl__vec_drop_run(void *ctl, char *base, 
     nurl_free(ctl);
     if (--nurl__cc_batch == 0) nurl__cc_batch_end();
 }
+/* The drops `main` ends with that release memory and do nothing else come
+ * between these two calls (nurlc: "The drops main ends with"). The process
+ * gives all of it back when it ends, a moment later: a container's elements
+ * are not gone through. Under a sanitizer, or on Valgrind, they are. */
+static __thread int nurl__exit_drops;
+NURL_TLS_FN void nurl_exit_begin(void) {
+#if !defined(NURL__SC_ASAN) && !defined(NURL_TSAN)
+#  ifdef NURL__SC_HDR_FAST
+#    ifndef NURL__SC_ONE_THREAD
+    if (nurl__sc_on_valgrind()) return;
+#    endif
+#  endif
+    nurl__exit_drops = 1;
+#endif
+}
+NURL_TLS_FN void nurl_exit_end(void) { nurl__exit_drops = 0; }
+/* 1 between them: what a container of the library asks before it walks its
+ * own entries to drop them. */
+NURL_TLS_FN long long nurl_exiting(void) { return nurl__exit_drops; }
 __attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*elem_drop)(void*), long long elem_size) {
+    if (nurl__exit_drops) return;
     long long *c = (long long*)ctl;
     void *data = (void*)(intptr_t)c[0];
     long long len = c[1];

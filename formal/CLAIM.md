@@ -336,8 +336,17 @@ the library code does not go wrong, the calculus form the row shows runs
 are live, the model's heap and A2's allocation map are related by
 `B.Sim`, and A2's leak freedom is the model's (`B.Sim.no_leak`).
 
+The leak claims are about the drops a program runs. The binary runs them all
+but one kind: when `main` returns, a drop that can do nothing but release
+memory leaves a container's elements for the process to give back
+([`docs/MEMORY.md`](../docs/MEMORY.md), "Where values are dropped"). `B.exitDrop_ok`,
+`B.exitDrop_load` and `B.exitDrop_later` say that the rest of the run is the
+same with and without it, and `B.exitDrop_left` that the blocks left live are
+the elements' and no other.
+
 Leaves out: that the models are the library's code (they follow it by
-inspection); the composition of refinements along a run (each is one call;
+inspection); that a drop nurlc marks as one `main` ends with only releases
+memory (nurlc reads that off the module it wrote); the composition of refinements along a run (each is one call;
 between calls the program's own code runs); a `String`'s bytes in A2; the
 runtime's C; a SIMD scan's contract (`nurl_v128_ldn`); the library pieces
 no model names. An `assumed` or `model` row is a premise of every claim of

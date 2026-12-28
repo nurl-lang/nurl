@@ -205,7 +205,10 @@ writer passes over the finished IR text:
   can panic through ("Journal elision"), inserts the ASan attribute under
   `--sanitize-address`, and with `--split=N` writes up to N modules
   ("Partitioned emission"). Dropping a function something still
-  references fails at link time as an undefined symbol.
+  references fails at link time as an undefined symbol. In `main` it puts
+  the drops before each return that can only release memory between
+  `nurl_exit_begin` and `nurl_exit_end` ("The drops main ends with"); not
+  under `--sanitize-address` or `-g`.
 - under `-g`, `dbg_fix_module_locations` gives every call and every
   synthetic definition in the written module a debug location; with `--coverage=PREFIX`, `emit_coverage_modules` writes the
   module instead of `dce_emit_module`.
