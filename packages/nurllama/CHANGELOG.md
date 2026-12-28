@@ -15,8 +15,8 @@ Requires NURL 0.106.0.
   model's logits are within 5e-6 of a numpy reference, on CUDA and on the CPU
   backend.
 - A dense GGUF model larger than the device runs: the FFN matrices it has no
-  room for stay in RAM and stream through it, without either the host or the bus
-  waiting. The 35 GB file above runs on a 24 GB RTX 4090 with 31 GB of RAM,
+  room for stay in RAM and stream through it, each on its way while the layers
+  before it run, so that the bus is never idle. The 35 GB file above runs on a 24 GB RTX 4090 with 31 GB of RAM,
   at the bus's rate. `NURLLAMA_STREAM=MiB` streams more than has to.
 
 ### Changed

@@ -653,7 +653,8 @@ stay in page-locked RAM, in the layout the kernels read, and each is copied
 to the device for the launches that read it. A step reads every matrix in
 the same order, so which ones stay on the device does not change how much is
 copied: as many as fit stay there for good, and the others, spread evenly
-over the layers, pass through two slots. The next one is on its way while
+over the layers, pass through two slots (three, where all three matrices of a
+layer do). The next one is on its way while
 the layers between run, past the end of a step too, so the bus never waits,
 and the host only when it is two matrices ahead of it. A prompt goes through a layer with up to 4096 positions before
 the next layer, so its matrices cross the bus once for all of them.

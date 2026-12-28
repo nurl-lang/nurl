@@ -373,11 +373,14 @@ $ `chat.nu`
         ? < be q { ^ be } {}
         : String key ( __cm_unattr ( string_substr text + q 22 - ke + q 22 ) )
         : i vs + ke 2
-        // (an object's or a list's strings may quote the closing tag)
+        : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
+        : b words != 0 ( nurl_str_eq ( string_data ty ) `string` )
+        // (an object's or a list's strings may quote the closing tag; a string
+        // that begins like one is none)
         : ~ i from vs
         : ~ i js vs
         ~ & < js n != 0 ( is_space ( slice_byte tv js ) ) { = js + js 1 }
-        ? & < js n | == ( slice_byte tv js ) 123 == ( slice_byte tv js ) 91 {
+        ? & & ! words < js n | == ( slice_byte tv js ) 123 == ( slice_byte tv js ) 91 {
             : i je ( _chat_json_end tv js )
             ? >= je 0 { = from je } {}
         } {}
@@ -392,9 +395,8 @@ $ `chat.nu`
             ? < op ve { = ve op } {}
         } {}
         : String raw ( string_substr text vs - ve vs )
-        : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
         : ~ b done F
-        ? ( nurl_str_eq ( string_data ty ) `string` ) {} {
+        ? words {} {
             ?? ( json_parse ( string_data raw ) ) {
                 T v → { : b _1 ( json_obj_set args ( string_data key ) v ) = done T }
                 F _ → {}
