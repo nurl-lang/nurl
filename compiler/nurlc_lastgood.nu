@@ -611,6 +611,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_el_slot -1  // where in the list being made short each record stands (el_carry_short); never cleared: an entry counts only where the list has that record there
 : i EC_NONE 0  // what the effects being applied come from (g_ek_ctx): nothing more known than the effect
 : i EC_CALL 1  // a call's, on an argument
+: ~ i g_ek_told 0  // …one this function was handed: its callers know it
 : ~ i g_ek_opaque 0  // …of a closure whose body nothing here knows (eng_opaque_changes)
 : i EC_CLO 2  // a closure's that runs here, on what it captured
 : i EC_ASSIGN 3  // an assignment's, on its target
@@ -653,9 +654,10 @@ $ `stdlib/std/source.nu`
 : ~ i g_f_np 0  // 1: this function has a TG_NP loan
 : ~ i g_f_did 0  // 1: a path of this function recorded something in ST_DID: the joins meet the sets
 : i ST_COP 5  // the parts a `: ~` struct cursor was given through itself, owned by its copy (a set of places; check.py's cop)
-: i ST_ROOT 6  // the tree of the variables' values (a node's number + 1; 0: every variable holds none) - see st_av
-: i ST_DEPTH 7  // how many levels that tree has: variables 0 .. STN_W^depth - 1 are in its reach
-: i ST_WORDS 8  // a state's words
+: i ST_LEFT 6  // what a closure this function was handed may have left a view of in what it was handed (a set of (loan, (closure parameter, i, j, path)): in its argument i, of `path` in its argument j; eng_opaque_lends, check.py's left)
+: i ST_ROOT 7  // the tree of the variables' values (a node's number + 1; 0: every variable holds none) - see st_av
+: i ST_DEPTH 8  // how many levels that tree has: variables 0 .. STN_W^depth - 1 are in its reach
+: i ST_WORDS 9  // a state's words
 : i STN_LOG 6  // a tree node's words, as a power of two
 : i STN_W 64  // a tree node's words: a leaf's are variables' values (an AV; 0 none), an inner node's its children (a node's number + 1; 0: none below holds a value)
 : ~ i g_av_none 0  // the AV of a value with nothing to follow, in this function's sequences
@@ -793,6 +795,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_s_shares 0  // …parameters handed (whole, or inside a value) to a callee that shares them across threads (SM_SHARES)
 : ~ i g_s_stale 0  // …(capture * 2^32 + path): read before the body gave it a value
 : ~ i g_s_credits 0
+: ~ i g_s_cloends 0  // …SM_CLOENDS
 : ~ i g_s_cloargs 0  // …(closure parameter, its parameter, the parameter handed, path): a sequence each
 : ~ i g_s_deep 0  // …(parameter, path, handle type, path below its `*`): SM_DEEP
 : ~ i g_s_regions 0  // …(shared handle type, tail, effect, parameter through + 1): a sequence each
@@ -881,7 +884,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 31
+: i SM_W 32
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -892,6 +895,7 @@ $ `stdlib/std/source.nu`
 : i SM_ELEMS 7
 : i SM_INVOKES 8
 : i SM_CLOARGS 9  // (closure parameter, its parameter, the parameter handed, path)
+: i SM_CLOENDS 31  // (closure parameter, i, j, path, 1: by another run of it): that closure has run, and what is at `path` in its argument `j` ended after, of which it may have left a view in its argument `i` (AGORA-1936)
 : i SM_DETACHES 10
 : i SM_SHARES 11
 : i SM_REGIONS 12  // (shared handle type, path below its payload, effect, the parameter it is made through + 1 or 0)
@@ -948,6 +952,8 @@ $ `stdlib/std/source.nu`
 : i TG_JT 39  // a loan ended on one path only, as the values of the other path hold it at a join: alive (AGORA-869)
 : i TG_AR 43  // a parameter that a join's arm or an `=` gave a binding on some runs, as a part of the binding's value is lent there (eng_arm_runs, AGORA-1845)
 : i TG_PH2 45  // …of a part of it, or some of it (ph_moved)
+: i TG_CB 46  // a view a closure of unknown body may have left in one argument, of another (eng_opaque_lends, AGORA-1936)
+: i TG_CBT 47  // …one this function was handed, between places its caller holds (ST_LEFT)
 : i TG_BV 44  // what lies behind a slice an argument holds, lent by a call (behind_view, AGORA-1929)
 : i TG_LP 41  // the part a copy lent on some runs had before it was given a new one, as its readers read it on there (AGORA-1748)
 : ~ i g_fc_dvars -1  // a `;` block (its offset) → the variables its body names + 1 (a set), for this function
@@ -18090,6 +18096,7 @@ inline @ st_nextv i st i v → i {
     : i ca ( wv_at a ST_COP )
     : i cb ( wv_at b ST_COP )
     ? != ca cb { ( wv_put a ST_COP ( sq_union ca cb ) ) } {}
+    ? != ( wv_at a ST_LEFT ) ( wv_at b ST_LEFT ) { ( wv_put a ST_LEFT ( sq_union ( wv_at a ST_LEFT ) ( wv_at b ST_LEFT ) ) ) } {}
     // (done is what every path did; most functions record nothing: no set
     // to meet)
     ? != 0 g_f_did {
@@ -20928,6 +20935,7 @@ unsafe @ eng_byte s w i k → i {
     }
     ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
+    ? != 0 ( wv_at st ST_LEFT ) { ( __eng_left_ended st ) } {}
 }
 
 // Every loan some variable's value is or holds.
@@ -21789,6 +21797,7 @@ unsafe @ eng_byte s w i k → i {
     }
     ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
+    ? != 0 ( wv_at st ST_LEFT ) { ( __eng_left_ended st ) } {}
     // (elements that may change slots: a loan inside one by its index is
     // one inside any from here - AGORA-1120)
     ? & != 0 g_f_ix | == eff EF_REALLOC == eff EF_PERMUTE { ( eng_ix_shift st vid path eff eix line ) } {}
@@ -22708,6 +22717,7 @@ unsafe @ eng_byte s w i k → i {
             = x ( wv_at g_el_next l )
         }
         ? != 0 g_dd_n { ( wv_put st ST_DEAD ( __dd_flush dead ) ) } {}
+        ? != 0 ( wv_at st ST_LEFT ) { ( __eng_left_ended st ) } {}
         = q + q 1
     }
 }
@@ -27616,6 +27626,9 @@ unsafe @ eng_byte s w i k → i {
                     // this one, as a closure parameter run here may)
                     ? ( ef_is_closure g_ec_f ) { ( clo_opaque_run st 0 0 0 line ) } {}
                 }
+                ? != 0 ( sm_n f SM_CLOENDS ) {
+                    ( eng_closure_ends f ik h2 roots + ik 1 `in a run of the closure, ` line )
+                } {}
                 // …on what the body hands it of its captures
                 : i nca ( sm_n f SM_CLOARGS )
                 : ~ i e2 0
@@ -30858,6 +30871,7 @@ unsafe @ eng_byte s w i k → i {
                 // nothing here knows: what a call of it here does, and what
                 // this function's callers are told. AGORA-1768)
                 ? == 0 ( wv_len cl ) { ( eng_opaque_handed st ( wv_at ops k ) ( wv_at avs k ) pl line ) } {}
+                ? != 0 ( smw_n ( smb sb SM_CLOENDS ) ) { ( eng_closure_ends sm k ( av_held ( wv_at avs k ) ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) + k 1 ( eng_in_call name ) line ) } {}
             } {}
             = k + k 1
         }
@@ -32261,16 +32275,33 @@ unsafe @ eng_byte s w i k → i {
     ^ res
 }
 
-// The places in `out`, and those the part `e` of a value has: itself, if it is
-// an element (type `t`) that owns memory, and those in it.
-@ __eng_owned_part i out i e i t i depth → i {
-    ? == t ET_NONE { ^ out } {}
-    : i at ( ep_child 0 e )
-    : ~ i res ? && == e EE_STAR ( et_owning t ) ( sq_add out at ) out
-    : i in ( eng_owned_elements t depth )
-    : ~ i k 0
-    ~ < k ( sq_len in ) { = res ( sq_add res ( ep_cat at ( sq_at in k ) ) ) = k + k 1 }
-    ^ res
+// The parts of a value of type `t` that are released with it, two words each in
+// `out`: the step to it, its type. A struct's fields, the payloads of an option, a
+// result and an enum, a container's or a handle's element. (check.py's dtor_parts)
+@ et_parts i t i out → v {
+    : i kind ( et_kind t )
+    ? || || == kind EK_VEC == kind EK_BOX == kind EK_SLICE { ( wv_push out EE_STAR ) ( wv_push out ( et_at t ET_E1 ) ) } {}
+    ? || == kind EK_OPT == kind EK_RES { ( wv_push out ( ee_pay g_etn_T 0 ) ) ( wv_push out ( et_at t ET_E1 ) ) } {}
+    ? == kind EK_RES { ( wv_push out ( ee_pay g_etn_F 0 ) ) ( wv_push out ( et_at t ET_E2 ) ) } {}
+    ? != kind EK_NAMED { ^ } {}
+    ? ( et_flag t ETF_STRUCT ) {
+        : ~ i k 0
+        ~ < k ( et_at t ET_F_N ) { ( wv_push out ( ee_of ( et_field_name t k ) ) ) ( wv_push out ( et_field_ty t k ) ) = k + k 1 }
+    } {}
+    ? ( et_flag t ETF_HANDLE ) { ( wv_push out EE_STAR ) ( wv_push out ( et_at t ET_E1 ) ) } {}
+    ? ( et_flag t ETF_ENUM ) {
+        : ~ i v 0
+        ~ < v ( et_at t ET_V_N ) {
+            : i at ( __et_variant_at t v )
+            : ~ i k 0
+            ~ < k ( wv_at g_et_w + at 1 ) {
+                ( wv_push out ( ee_pay ( wv_at g_et_w at ) k ) )
+                ( wv_push out ( et_of ( wv_at g_et_w + + at 2 k ) ) )
+                = k + k 1
+            }
+            = v + v 1
+        }
+    } {}
 }
 
 // Where a value of type `t` holds elements that own memory: a path to each, of
@@ -32281,32 +32312,77 @@ unsafe @ eng_byte s w i k → i {
     : i key + 1 + * t 16 depth
     : i have ( im_get g_own_el key 0 )
     ? != have 0 { ^ - have 1 } {}
-    : i kind ( et_kind t )
-    : i d - depth 1
+    : i parts ( wv_new )
+    ( et_parts t parts )
     : ~ i out 0
-    ? || || == kind EK_VEC == kind EK_BOX == kind EK_SLICE { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
-    ? || == kind EK_OPT == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_T 0 ) ( et_at t ET_E1 ) d ) } {}
-    ? == kind EK_RES { = out ( __eng_owned_part out ( ee_pay g_etn_F 0 ) ( et_at t ET_E2 ) d ) } {}
-    ? == kind EK_NAMED {
-        ? ( et_flag t ETF_STRUCT ) {
-            : ~ i k 0
-            ~ < k ( et_at t ET_F_N ) { = out ( __eng_owned_part out ( ee_of ( et_field_name t k ) ) ( et_field_ty t k ) d ) = k + k 1 }
+    : ~ i k 0
+    ~ < k ( wv_len parts ) {
+        : i e ( wv_at parts k )
+        : i ty ( wv_at parts + k 1 )
+        ? != ty ET_NONE {
+            ? && == e EE_STAR ( et_owning ty ) { = out ( sq_add out ( ep_child 0 e ) ) } {}
+            = out ( __paths_below out e ( eng_owned_elements ty - depth 1 ) )
         } {}
-        ? ( et_flag t ETF_HANDLE ) { = out ( __eng_owned_part out EE_STAR ( et_at t ET_E1 ) d ) } {}
-        ? ( et_flag t ETF_ENUM ) {
-            : ~ i v 0
-            ~ < v ( et_at t ET_V_N ) {
-                : i at ( __et_variant_at t v )
-                : ~ i k 0
-                ~ < k ( wv_at g_et_w + at 1 ) {
-                    = out ( __eng_owned_part out ( ee_pay ( wv_at g_et_w at ) k ) ( et_of ( wv_at g_et_w + + at 2 k ) ) d )
-                    = k + k 1
-                }
-                = v + v 1
-            }
-        } {}
-    } {}
+        = k + k 2
+    }
+    ( wv_drop parts )
     ( im_put g_own_el key + out 1 )
+    ^ out
+}
+
+// `out`, and the paths `in`, each behind the step `e`.
+@ __paths_below i out i e i in → i {
+    : ~ i res out
+    : ~ i k 0
+    ~ < k ( sq_len in ) { = res ( sq_add res ( ep_cat ( ep_child 0 e ) ( sq_at in k ) ) ) = k + k 1 }
+    ^ res
+}
+
+// The types of the views that a value of type `t` has room for behind a handle of
+// its own (`behind`: it is behind one already), within `depth` steps: an element
+// of a Vec, what an Rc shares. A copy of the value reaches those too. (check.py's
+// view_rooms)
+@ et_view_rooms i t b behind i depth → i {
+    ? || < depth 0 || < t 0 ! ( et_view_capable t ) { ^ 0 } {}
+    : i kind ( et_kind t )
+    ? || || == kind EK_S == kind EK_SLICE == kind EK_CLOSURE { ^ ? behind ( sq_add 0 t ) 0 } {}
+    : i parts ( wv_new )
+    ( et_parts t parts )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( wv_len parts ) {
+        = out ( sq_union out ( et_view_rooms ( wv_at parts + k 1 ) || behind == ( wv_at parts k ) EE_STAR - depth 1 ) )
+        = k + k 2
+    }
+    ( wv_drop parts )
+    ^ out
+}
+
+// Where a value of type `t` has text or elements that a view of one of the types
+// `rooms` may be of: a path to each, of at most `depth` steps. (check.py's
+// viewed_as)
+@ et_viewed_as i t i rooms i depth → i {
+    ? || < depth 0 || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
+    : i kind ( et_kind t )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len rooms ) {
+        : i w ( sq_at rooms k )
+        : i wk ( et_kind w )
+        : b els || == kind EK_VEC == kind EK_SLICE
+        // (a closure's type does not say what it captured: any view)
+        ? ?? wk {
+            EK_S → == kind EK_STRING
+            EK_SLICE → && els == ( et_at w ET_E1 ) ( et_at t ET_E1 )
+            _ → || els == kind EK_STRING
+        } { = out ( sq_add out 0 ) } {}
+        = k + k 1
+    }
+    : i parts ( wv_new )
+    ( et_parts t parts )
+    = k 0
+    ~ < k ( wv_len parts ) { = out ( __paths_below out ( wv_at parts k ) ( et_viewed_as ( wv_at parts + k 1 ) rooms - depth 1 ) ) = k + k 2 }
+    ( wv_drop parts )
     ^ out
 }
 
@@ -32456,11 +32532,12 @@ unsafe @ eng_byte s w i k → i {
                 } {}
                 = a + a 1
             }
-            ( eng_opaque_changes st p ( eng_ty_of p ) line 3 )
+            ( eng_opaque_changes st p ( eng_ty_of p ) line != roots 0 3 )
             ( eng_opaque_moves st p != roots 0 )
         } {}
         = i + i 1
     }
+    ( eng_opaque_lends st - -1 line pl roots )
 }
 
 // What a closure whose body nothing here knows - its caller chose it - may do
@@ -32470,8 +32547,9 @@ unsafe @ eng_byte s w i k → i {
 // levels, are the body's to change alike. What a shared handle reaches is left
 // out: the handle's own rules say what may change under it. A parameter's
 // place is said to this function's callers by SM_CLOARGS, not as an effect:
-// they know what they hand it. (AGORA-1768)
-@ eng_opaque_changes i st i place i ty i line i depth → v {
+// they know what they hand it. `told`: it is one this function was handed.
+// (AGORA-1768)
+@ eng_opaque_changes i st i place i ty i line b told i depth → v {
     ? | == ty ET_NONE < depth 0 { ^ } {}
     : i k ( et_kind ty )
     ? | | == k EK_STRING == k EK_VEC & & == k EK_NAMED ( et_flag ty ETF_HANDLE ) ! ( et_flag ty ETF_SHARED ) {
@@ -32480,10 +32558,10 @@ unsafe @ eng_byte s w i k → i {
         : i ek_was g_ek_ctx
         : i eka_was g_ek_arg
         = g_ek_ctx EC_CLO = g_ek_arg 0
-        = g_ek_opaque 1
+        = g_ek_opaque 1 = g_ek_told ? told 1 0
         ? != k EK_STRING { ( eng_effect st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) EE_STAR ) ) EF_REPLACE line 0 ) } {}
         ( eng_effect st place EF_REALLOC line 0 )
-        = g_ek_opaque 0
+        = g_ek_opaque 0 = g_ek_told 0
         = g_ek_ctx ek_was = g_ek_arg eka_was
         = g_s_effects eff0
         = g_s_regions reg0
@@ -32494,7 +32572,7 @@ unsafe @ eng_byte s w i k → i {
         ~ < f ( et_at ty ET_F_N ) {
             : i fname ( et_field_name ty f )
             ? != 0 ( nurl_str_len ( eng_str fname ) ) {
-                ( eng_opaque_changes st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) ( ee_of fname ) ) ) ( et_field_ty ty f ) line - depth 1 )
+                ( eng_opaque_changes st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) ( ee_of fname ) ) ) ( et_field_ty ty f ) line told - depth 1 )
             } {}
             = f + f 1
         }
@@ -32509,6 +32587,184 @@ unsafe @ eng_byte s w i k → i {
     ? || == av 0 ! ( et_view_capable ( eng_ty_of place ) ) { ^ } {}
     : i held ( held_sub ( av_held av ) ( pl_path place ) )
     ? != held 0 { ( store_into st place ( held_mixed held ? told ( ph_moved_by_clo ) 0 ) 0 F 0 ) } {}
+}
+
+// What a closure this function was handed may have left a view of has ended: the
+// summary's SM_CLOENDS says so. (check.py's left_ended)
+@ __eng_left_ended i st → v {
+    : i left ( wv_at st ST_LEFT )
+    : i dead ( st_dead st )
+    : ~ i now left
+    : ~ i k 0
+    ~ < k ( sq_len left ) {
+        : i x ( sq_at left k )
+        ? ( sq_has dead ( tp_at x 2 0 ) ) {
+            = now ( sq_minus now ( sq_add 0 x ) )
+            = g_s_cloends ( sq_add g_s_cloends ( tp2 ( tp_at x 2 1 ) g_ek_told ) )
+        } {}
+        = k + k 1
+    }
+    ? != now left { ( wv_put st ST_LEFT now ) } {}
+}
+
+// Is variable `v` a parameter that is not a `sink`?
+@ __eng_callers_var i v → b {
+    ? < v 0 { ^ F } {}
+    : i k ( fv_pidx v )
+    ^ && >= k 0 != ( fp_mode k ) PM_SINK
+}
+
+// Is `place` a part of what this function's caller holds on to: of a parameter
+// that is not a `sink`, or of a local that is a second name of one? (check.py's
+// callers_place)
+@ __eng_callers_place i st i place → b {
+    ? ( __eng_callers_var ( pl_var place ) ) { ^ T } {}
+    : i av ( st_av st ( pl_var place ) )
+    ? || == av 0 != ( av_own av ) OW_L { ^ F } {}
+    : i al ( av_alias av )
+    : ~ b all != al 0
+    : ~ i a 0
+    ~ && all < a ( sq_len al ) { = all ( __eng_callers_var ( pl_var ( sq_at al a ) ) ) = a + a 1 }
+    ^ all
+}
+
+// …and it may leave one argument holding a view of another, or of a part of its
+// own, where a copy of the argument reaches: a raw string pushed into a `Vec s` it
+// was handed. `places`: the arguments' (-1: none). `roots`: the closure is one of
+// these parameters of this function's, and what it leaves between two places the
+// caller holds is the caller's to follow, who knows the closure: this function says
+// only where it ends what such a view is of (ST_LEFT, SM_CLOENDS). (check.py's
+// opaque_lends, AGORA-1936)
+@ eng_opaque_lends i st i site i places i roots → v {
+    : i n ( wv_len places )
+    : ~ i i 0
+    ~ < i n {
+        : i p ( wv_at places i )
+        : i rooms ? >= p 0 ( et_view_rooms ( eng_ty_of p ) F PATH_MAX ) 0
+        : b mine || == rooms 0 || == roots 0 ! ( __eng_callers_place st p )
+        : ~ i add 0
+        : ~ i left ( wv_at st ST_LEFT )
+        : ~ i j 0
+        ~ && != rooms 0 < j n {
+            : i q ( wv_at places j )
+            : i qty ? >= q 0 ( eng_ty_of q ) ET_NONE
+            : i qav ? >= q 0 ( st_av st ( pl_var q ) ) 0
+            ? && && != qty ET_NONE != qav 0 ! ( et_scalar qty ) {
+                : b own || mine ! ( __eng_callers_place st q )
+                : ~ i at ( sq_add 0 q )
+                : i al ? == ( av_own qav ) OW_L ( av_alias qav ) 0
+                : ~ i a 0
+                ~ < a ( sq_len al ) {
+                    : i pa ( sq_at al a )
+                    ? >= ( pl_var pa ) 0 { = at ( sq_add at ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) ( pl_path q ) ) PATH_MAX ) ) ) } {}
+                    = a + a 1
+                }
+                : i subs ( et_viewed_as qty rooms PATH_MAX )
+                = a 0
+                ~ < a ( sq_len at ) {
+                    : i pa ( sq_at at a )
+                    : ~ i s 0
+                    ~ < s ( sq_len subs ) {
+                        : i sub ( sq_at subs s )
+                        ( el_key4 ? own TG_CB TG_CBT site i j )
+                        : i l ( eng_loan st ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) sub ) PATH_MAX ) ) LK_VIEW )
+                        ? own { = add ( sq_add add ( he_make 0 l ) ) } {
+                            : ~ i r 0
+                            ~ < r ( sq_len roots ) {
+                                = left ( sq_add left ( tp2 l ( tp4 ( sq_at roots r ) i j ( ep_take sub 3 ) ) ) )
+                                = r + r 1
+                            }
+                        }
+                        = s + s 1
+                    }
+                    = a + a 1
+                }
+                ? && && own != i j ( et_view_capable qty ) {
+                    // (…or one of the views that argument holds, or is)
+                    = add ( sq_union add ( held_mixed ( held_sub ( av_held qav ) ( pl_path q ) ) ? != roots 0 ( ph_moved_by_clo ) 0 ) )
+                    ? || == ( et_kind qty ) EK_S == ( et_kind qty ) EK_SLICE { = add ( sq_union add ( held_from ( av_loans qav ) 0 ) ) } {}
+                } {}
+            } {}
+            = j + j 1
+        }
+        ? != add 0 { ( store_into st p add 0 F 0 ) } {}
+        ? != left ( wv_at st ST_LEFT ) { ( wv_put st ST_LEFT left ) } {}
+        = i + i 1
+    }
+}
+
+// Does the body `f` of the closure, handed as argument `k`, change what is in its
+// own argument `src`?
+@ __eng_clo_changes i f i src → b {
+    : ~ i e 0
+    ~ < e ( sm_n f SM_EFFECTS ) {
+        : i t ( sm_at f SM_EFFECTS e )
+        : i eff ( tp_at t 3 2 )
+        ? && == ( tp_at t 3 0 ) + src ( ef_ncap f ) || || == eff EF_REPLACE == eff EF_REALLOC || == eff EF_DROP == eff EF_TAKE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// The parameters of this function that the operand `op`, of value `av`, names.
+@ __eng_param_roots i op i av → i {
+    : ~ i out 0
+    : i as ? ( op_is_place op ) ( sq_add ( av_alias av ) op ) ( av_alias av )
+    : ~ i a 0
+    ~ < a ( sq_len as ) {
+        : i pi ( fv_pidx ( pl_var ( sq_at as a ) ) )
+        ? >= pi 0 { = out ( sq_add out pi ) } {}
+        = a + a 1
+    }
+    ^ out
+}
+
+// The callee, function `g` (`where`: a call of what), runs a closure, its parameter
+// `k` and the call's argument `arg`, and ends after that what the closure may have
+// left a view of (SM_CLOENDS): refused where the closure - one that `held` holds -
+// does leave one there. One this function was handed, as its parameters `roots`:
+// its callers are told. (check.py's closure_ends, AGORA-1936)
+@ eng_closure_ends i g i k i held i roots i arg s where i line → v {
+    : i n ( sm_n g SM_CLOENDS )
+    ? == n 0 { ^ } {}
+    : i cl ( wv_new )
+    ( closures_in held cl )
+    : ~ b one T
+    : ~ i e 0
+    ~ < e ( sm_n g SM_CLOARGS ) { ? != ( tp_at ( sm_at g SM_CLOARGS e ) 4 0 ) k { = one F } {} = e + e 1 }
+    : ~ b said F
+    = e 0
+    ~ && ! said < e n {
+        : i t ( sm_at g SM_CLOENDS e )
+        ? == ( tp_at t 5 0 ) k {
+            : i i ( tp_at t 5 1 )
+            : i src ( tp_at t 5 2 )
+            : i end ( tp_at t 5 3 )
+            : ~ i r 0
+            ~ && == 0 ( wv_len cl ) < r ( sq_len roots ) { = g_s_cloends ( sq_add g_s_cloends ( tp5 ( sq_at roots r ) i src end ( tp_at t 5 4 ) ) ) = r + r 1 }
+            : ~ i c 0
+            ~ && ! said < c ( wv_len cl ) {
+                : i f ( wv_at cl + c 1 )
+                : i nc ( ef_ncap f )
+                : ~ i x 0
+                ~ && && ! said ( sm_have f ) < x ( sm_n f SM_STORES ) {
+                    : i u ( sm_at f SM_STORES x )
+                    : i kind ( tp_at u 5 4 )
+                    : i path ( tp_at u 5 3 )
+                    // (…by another run of the closure only: one that changes
+                    // nothing there ends nothing)
+                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nc i && == - ( tp_at u 5 2 ) nc src || ( ep_prefix path end ) ( ep_prefix end path ) || || == ( tp_at t 5 4 ) 0 ! one ( __eng_clo_changes f src ) {
+                        = said T
+                        ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat3 where `the closure in argument ` ( nurl_str_int arg ) ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
+                    } {}
+                    = x + x 1
+                }
+                = c + c 2
+            }
+        } {}
+        = e + e 1
+    }
+    ( wv_drop cl )
 }
 
 @ call_closure i st i ops i site i line i dest_ty → i {
@@ -32598,6 +32854,11 @@ unsafe @ eng_byte s w i k → i {
                         }
                     } {}
                 }
+                = e + e 1
+            }
+            = e 0
+            ~ && < e n != 0 ( sm_n f SM_CLOENDS ) {
+                ( eng_closure_ends f + e ncap ( av_held ( wv_at avs e ) ) ( __eng_param_roots ( wv_at ops + e 1 ) ( wv_at avs e ) ) + e 1 `in the call of the closure value, ` line )
                 = e + e 1
             }
             = e 0
@@ -32696,9 +32957,13 @@ unsafe @ eng_byte s w i k → i {
         = i 0
         ~ < i n {
             : i op ( wv_at ops + i 1 )
-            ? ( op_is_place op ) { ( eng_opaque_changes st op ( eng_ty_of op ) line 3 ) ( eng_opaque_moves st op != roots 0 ) } {}
+            ? ( op_is_place op ) { ( eng_opaque_changes st op ( eng_ty_of op ) line != roots 0 3 ) ( eng_opaque_moves st op != roots 0 ) } {}
             = i + i 1
         }
+        ( wv_trunc places 0 )
+        = i 0
+        ~ < i n { : i o ( wv_at ops + i 1 ) ( wv_push places ? ( op_is_place o ) o -1 ) = i + i 1 }
+        ( eng_opaque_lends st site places roots )
         // …and an argument that is no part of a parameter (a value of this
         // frame) is followed by no caller: it may be left holding what the
         // closure's captures hold, as its result may
@@ -37887,7 +38152,7 @@ unsafe @ eng_byte s w i k → i {
     ? < g_unw_memo 0 { = g_unw_memo ( wv_new ) } {}
     ( wv_fill g_unw_memo * 2 ( fp_n ) -1 )
     = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
-    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_deep 0
+    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_cloends 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_deep 0
     = g_s_rmoves 0 = g_fc_ret_pself 0 = g_fc_pself 0
     = g_fc_weak 0
     // the value block temporaries: made empty and given the block's tail
@@ -38573,6 +38838,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( sm_merge f SM_ELEMS g_s_elems ) { = changed T } {}
     ? ( sm_merge f SM_INVOKES g_s_invokes ) { = changed T } {}
     ? ( sm_merge f SM_CLOARGS g_s_cloargs ) { = changed T } {}
+    ? ( sm_merge f SM_CLOENDS g_s_cloends ) { = changed T } {}
     ? ( sm_merge f SM_DETACHES g_s_detaches ) { = changed T } {}
     ? ( sm_merge f SM_SHARES g_s_shares ) { = changed T } {}
     ? ( sm_merge f SM_REGIONS g_s_regions ) { = changed T } {}
