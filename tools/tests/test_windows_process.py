@@ -130,6 +130,10 @@ class WindowsProcess(unittest.TestCase):
         done = build('"add2 obj.obj" -L libs -l times3 -Xlinker /OPT:REF')
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
         self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
+        (work / 'main.exe').unlink()
+        done = build('"add2 obj.obj" -Xlinker libs/times3.lib')
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
+        self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
         # A certificate cannot name them, so there is none. The IR alone needs none.
         emitted = build('"add2 obj.obj"', '--certify', '--emit-ir')
         self.assertEqual(emitted.returncode, 0, (emitted.stdout + emitted.stderr).decode(errors='replace'))

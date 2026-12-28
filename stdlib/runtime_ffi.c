@@ -2370,6 +2370,7 @@ static struct {
     pthread_cond_t  cv;
     NurlDnsJob     *head, *tail;
     int             queued, threads, idle;
+    int             ready;              /* cv is made */
 } nurl__dns = { .lock = PTHREAD_MUTEX_INITIALIZER };  /* cv: nurl__dns_submit */
 
 /* Test hook (compiler/tests/net_resolve_fiber.nu): every pool lookup
@@ -2446,7 +2447,7 @@ static void *nurl__dns_thread(void *arg) {
  * fork.) */
 static void nurl__dns_atfork_child(void) {
     pthread_mutex_init(&nurl__dns.lock, NULL);
-    nurl__cond_init(&nurl__dns.cv);
+    nurl__dns.ready = 0;                /* (made if the child ever asks) */
     nurl__dns.head = nurl__dns.tail = NULL;
     nurl__dns.queued = nurl__dns.threads = nurl__dns.idle = 0;
 }
@@ -2457,13 +2458,16 @@ static void nurl__dns_atfork_child(void) {
  * the caller resolves inline instead. */
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
-    static int begun;
-    if (!begun) {
+    if (!nurl__dns.ready) {
         /* No thread has seen the condvar yet: the first is made below. */
-        begun = 1;
         nurl__cond_init(&nurl__dns.cv);
+        nurl__dns.ready = 1;
 #ifndef _WIN32
-        pthread_atfork(NULL, NULL, nurl__dns_atfork_child);
+        static int atfork_done;
+        if (!atfork_done) {
+            atfork_done = 1;
+            pthread_atfork(NULL, NULL, nurl__dns_atfork_child);
+        }
 #endif
     }
     if (nurl__dns.queued + 1 > nurl__dns.idle &&

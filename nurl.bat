@@ -816,6 +816,7 @@ REM One name of NURL_EXTRA_OBJS, XOBJ (whole: XFULL), goes to EXTRA_OBJS; the fi
 REM that is no file is XGONE. XFLAG is the flag before it whose operand it is.
 :extra_obj
 if "%XFLAG%"=="-L" set "XOBJ=%XFULL%\."
+if "%XFLAG%"=="-Xlinker" if exist "%XFULL%" set "XOBJ=%XFULL%"
 if defined XFLAG goto extra_flag
 REM (A directory of -L is relative to the caller too. The dot: a last \ would
 REM take the quote after it.)
