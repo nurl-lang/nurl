@@ -81,6 +81,8 @@ aarch64 build of zig 0.17.1 compiles and links a C program in it.
 - **Memory protection.** `mprotect` changes nothing, so writing to read-only
   memory is no fault. A file mapped shared gets what was written when it is
   unmapped, synced, or looked at by a call.
+- **Memory shared between processes.** After `fork` each has a copy: a file mapped
+  shared passes writes on at the calls above, anonymous shared memory not at all.
 - **Files larger than memory.** An open file is held in the emulator's memory.
 - **In system mode**: exceptions, `svc`, an MMU, timers and interrupts.
 

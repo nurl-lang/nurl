@@ -5,8 +5,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-int main(void) {
-  int fd = open("/tmp/m", O_RDWR | O_CREAT | O_TRUNC, 0644);
+int main(int n_args, char **args) {
+  // where both runs may write
+  if (n_args > 1 && chdir(args[1])) return 99;
+  int fd = open("m", O_RDWR | O_CREAT | O_TRUNC, 0644);
   ftruncate(fd, 9000);
   char *p = mmap(0, 9000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   strcpy(p + 5000, "through the mapping");
@@ -16,17 +18,17 @@ int main(void) {
   close(fd);
   strcpy(p, "after close");
   munmap(p, 9000);
-  fd = open("/tmp/m", O_RDONLY);
+  fd = open("m", O_RDONLY);
   char *q = mmap(0, 9000, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
   puts(q);
   strcpy(q, "private");
   memset(b, 0, 32);
   read(fd, b, 11);
   puts(b);
-  rename("/tmp/m", "/tmp/n");
+  rename("m", "n");
   struct stat s;
-  printf("%d %d %ld\n", stat("/tmp/m", &s), stat("/tmp/n", &s), (long)s.st_size);
-  unlink("/tmp/n");
+  printf("%d %d %ld\n", stat("m", &s), stat("n", &s), (long)s.st_size);
+  unlink("n");
   long sum = 0;
   for (int i = 0; i < 2000; i++) {
     size_t n = (1 + i % 7) << 20;

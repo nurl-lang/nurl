@@ -59,11 +59,12 @@ _start:
     ldp q1, q2, [x24, #0x20]!
     str q1, [x20], #16
     str q2, [x20], #16
-    str x24, [x20], #8        // writeback value
-    // write(1, out, 56)
+    sub x24, x24, x23
+    str x24, [x20], #8        // how far the writeback moved it
+    // write(1, out, 88)
     mov x0, #1
     adr x1, out
-    mov x2, #56
+    mov x2, #88
     mov x8, #64
     svc #0
     mov x0, #0
@@ -78,4 +79,4 @@ pdata: .byte 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
        .byte 17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32
        .byte 33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48
        .byte 49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64
-out: .skip 64
+out: .skip 96

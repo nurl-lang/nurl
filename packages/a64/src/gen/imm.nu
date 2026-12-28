@@ -180,6 +180,154 @@
 
 @ a64_imm_insert_SSLK i imm → i { ^ | | | << & >> imm 4 1 30 << & >> imm 3 1 21 << & >> imm 2 1 13 << & imm 3 10 }
 
+@ a64_imm_extract_BITS_40007800 i word → i { ^ | << & >> word 30 1 4 & >> word 11 15 }
+
+@ a64_imm_insert_BITS_40007800 i imm → i { ^ | << & >> imm 4 1 30 << & imm 15 11 }
+
+@ a64_imm_extract_BITS_20FFFBE0 i word → i { ^ | | << & >> word 29 1 18 << & >> word 11 8191 5 & >> word 5 31 }
+
+@ a64_imm_insert_BITS_20FFFBE0 i imm → i { ^ | | << & >> imm 18 1 29 << & >> imm 5 8191 11 << & imm 31 5 }
+
+@ a64_imm_extract_BITS_40FF3C00 i word → i { ^ | | << & >> word 30 1 12 << & >> word 16 255 4 & >> word 10 15 }
+
+@ a64_imm_insert_BITS_40FF3C00 i imm → i { ^ | | << & >> imm 12 1 30 << & >> imm 4 255 16 << & imm 15 10 }
+
+@ a64_imm_extract_BITS_608000 i word → i { ^ | << & >> word 21 3 1 & >> word 15 1 }
+
+@ a64_imm_insert_BITS_608000 i imm → i { ^ | << & >> imm 1 3 21 << & imm 1 15 }
+
+@ a64_imm_extract_BITS_40F000 i word → i { ^ | << & >> word 22 1 4 & >> word 12 15 }
+
+@ a64_imm_insert_BITS_40F000 i imm → i { ^ | << & >> imm 4 1 22 << & imm 15 12 }
+
+@ a64_imm_extract_BITS_400000 i word → i { ^ & >> word 22 1 }
+
+@ a64_imm_insert_BITS_400000 i imm → i { ^ << & imm 1 22 }
+
+@ a64_imm_extract_BITS_40001F i word → i { ^ | << & >> word 22 1 5 & word 31 }
+
+@ a64_imm_insert_BITS_40001F i imm → i { ^ | << & >> imm 5 1 22 & imm 31 }
+
+@ a64_imm_extract_BITS_5FE000 i word → i { ^ | << & >> word 22 1 8 & >> word 13 255 }
+
+@ a64_imm_insert_BITS_5FE000 i imm → i { ^ | << & >> imm 8 1 22 << & imm 255 13 }
+
+@ a64_imm_extract_BITS_408000 i word → i { ^ | << & >> word 22 1 1 & >> word 15 1 }
+
+@ a64_imm_insert_BITS_408000 i imm → i { ^ | << & >> imm 1 1 22 << & imm 1 15 }
+
+@ a64_imm_extract_BITS_438000 i word → i { ^ | << & >> word 22 1 3 & >> word 15 7 }
+
+@ a64_imm_insert_BITS_438000 i imm → i { ^ | << & >> imm 3 1 22 << & imm 7 15 }
+
+@ a64_imm_extract_BITS_80590000 i word → i { ^ | | | << & >> word 31 1 4 << & >> word 22 1 3 << & >> word 19 3 1 & >> word 16 1 }
+
+@ a64_imm_insert_BITS_80590000 i imm → i { ^ | | | << & >> imm 4 1 31 << & >> imm 3 1 22 << & >> imm 1 3 19 << & imm 1 16 }
+
+@ a64_imm_extract_BITS_80410000 i word → i { ^ | | << & >> word 31 1 2 << & >> word 22 1 1 & >> word 16 1 }
+
+@ a64_imm_insert_BITS_80410000 i imm → i { ^ | | << & >> imm 2 1 31 << & >> imm 1 1 22 << & imm 1 16 }
+
+@ a64_imm_extract_BITS_805BFC00 i word → i { ^ | | | << & >> word 31 1 11 << & >> word 22 1 10 << & >> word 19 3 8 & >> word 10 255 }
+
+@ a64_imm_insert_BITS_805BFC00 i imm → i { ^ | | | << & >> imm 11 1 31 << & >> imm 10 1 22 << & >> imm 8 3 19 << & imm 255 10 }
+
+@ a64_imm_extract_BITS_60FFF800 i word → i { ^ | << & >> word 29 3 13 & >> word 11 8191 }
+
+@ a64_imm_insert_BITS_60FFF800 i imm → i { ^ | << & >> imm 13 3 29 << & imm 8191 11 }
+
+@ a64_imm_extract_BITS_20FFF800 i word → i { ^ | << & >> word 29 1 13 & >> word 11 8191 }
+
+@ a64_imm_insert_BITS_20FFF800 i imm → i { ^ | << & >> imm 13 1 29 << & imm 8191 11 }
+
+@ a64_imm_extract_BITS_20C0F800 i word → i { ^ | | << & >> word 29 1 7 << & >> word 22 3 5 & >> word 11 31 }
+
+@ a64_imm_insert_BITS_20C0F800 i imm → i { ^ | | << & >> imm 7 1 29 << & >> imm 5 3 22 << & imm 31 11 }
+
+@ a64_imm_extract_BITS_20C0F000 i word → i { ^ | | << & >> word 29 1 6 << & >> word 22 3 4 & >> word 12 15 }
+
+@ a64_imm_insert_BITS_20C0F000 i imm → i { ^ | | << & >> imm 6 1 29 << & >> imm 4 3 22 << & imm 15 12 }
+
+@ a64_imm_extract_BITS_20C07000 i word → i { ^ | | << & >> word 29 1 5 << & >> word 22 3 3 & >> word 12 7 }
+
+@ a64_imm_insert_BITS_20C07000 i imm → i { ^ | | << & >> imm 5 1 29 << & >> imm 3 3 22 << & imm 7 12 }
+
+@ a64_imm_extract_BITS_20C03000 i word → i { ^ | | << & >> word 29 1 4 << & >> word 22 3 2 & >> word 12 3 }
+
+@ a64_imm_insert_BITS_20C03000 i imm → i { ^ | | << & >> imm 4 1 29 << & >> imm 2 3 22 << & imm 3 12 }
+
+@ a64_imm_extract_BITS_20C00000 i word → i { ^ | << & >> word 29 1 2 & >> word 22 3 }
+
+@ a64_imm_insert_BITS_20C00000 i imm → i { ^ | << & >> imm 2 1 29 << & imm 3 22 }
+
+@ a64_imm_extract_BITS_20400000 i word → i { ^ | << & >> word 29 1 1 & >> word 22 1 }
+
+@ a64_imm_insert_BITS_20400000 i imm → i { ^ | << & >> imm 1 1 29 << & imm 1 22 }
+
+@ a64_imm_extract_BITS_20C01000 i word → i { ^ | | << & >> word 29 1 3 << & >> word 22 3 1 & >> word 12 1 }
+
+@ a64_imm_insert_BITS_20C01000 i imm → i { ^ | | << & >> imm 3 1 29 << & >> imm 1 3 22 << & imm 1 12 }
+
+@ a64_imm_extract_BITS_C1F000 i word → i { ^ | << & >> word 22 3 5 & >> word 12 31 }
+
+@ a64_imm_insert_BITS_C1F000 i imm → i { ^ | << & >> imm 5 3 22 << & imm 31 12 }
+
+@ a64_imm_extract_BITS_1F0000 i word → i { ^ & >> word 16 31 }
+
+@ a64_imm_insert_BITS_1F0000 i imm → i { ^ << & imm 31 16 }
+
+@ a64_imm_extract_BITS_F00 i word → i { ^ & >> word 8 15 }
+
+@ a64_imm_insert_BITS_F00 i imm → i { ^ << & imm 15 8 }
+
+@ a64_imm_extract_BITS_40008000 i word → i { ^ | << & >> word 30 1 1 & >> word 15 1 }
+
+@ a64_imm_insert_BITS_40008000 i imm → i { ^ | << & >> imm 1 1 30 << & imm 1 15 }
+
+@ a64_imm_extract_BITS_8000FC00 i word → i { ^ | << & >> word 31 1 6 & >> word 10 63 }
+
+@ a64_imm_insert_BITS_8000FC00 i imm → i { ^ | << & >> imm 6 1 31 << & imm 63 10 }
+
+@ a64_imm_extract_BITS_8020FC00 i word → i { ^ | | << & >> word 31 1 7 << & >> word 21 1 6 & >> word 10 63 }
+
+@ a64_imm_insert_BITS_8020FC00 i imm → i { ^ | | << & >> imm 7 1 31 << & >> imm 6 1 21 << & imm 63 10 }
+
+@ a64_imm_extract_BITS_807F8000 i word → i { ^ | << & >> word 31 1 8 & >> word 15 255 }
+
+@ a64_imm_insert_BITS_807F8000 i imm → i { ^ | << & >> imm 8 1 31 << & imm 255 15 }
+
+@ a64_imm_extract_BITS_7F8000 i word → i { ^ & >> word 15 255 }
+
+@ a64_imm_insert_BITS_7F8000 i imm → i { ^ << & imm 255 15 }
+
+@ a64_imm_extract_BITS_3F8000 i word → i { ^ & >> word 15 127 }
+
+@ a64_imm_insert_BITS_3F8000 i imm → i { ^ << & imm 127 15 }
+
+@ a64_imm_extract_BITS_C07F8000 i word → i { ^ | << & >> word 30 3 8 & >> word 15 255 }
+
+@ a64_imm_insert_BITS_C07F8000 i imm → i { ^ | << & >> imm 8 3 30 << & imm 255 15 }
+
+@ a64_imm_extract_BITS_C0DFF000 i word → i { ^ | | << & >> word 30 3 11 << & >> word 22 3 9 & >> word 12 511 }
+
+@ a64_imm_insert_BITS_C0DFF000 i imm → i { ^ | | << & >> imm 11 3 30 << & >> imm 9 3 22 << & imm 511 12 }
+
+@ a64_imm_extract_BITS_5FF000 i word → i { ^ | << & >> word 22 1 9 & >> word 12 511 }
+
+@ a64_imm_insert_BITS_5FF000 i imm → i { ^ | << & >> imm 9 1 22 << & imm 511 12 }
+
+@ a64_imm_extract_BITS_1FF01F i word → i { ^ | << & >> word 12 511 5 & word 31 }
+
+@ a64_imm_insert_BITS_1FF01F i imm → i { ^ | << & >> imm 5 511 12 & imm 31 }
+
+@ a64_imm_extract_BITS_8000 i word → i { ^ & >> word 15 1 }
+
+@ a64_imm_insert_BITS_8000 i imm → i { ^ << & imm 1 15 }
+
+@ a64_imm_extract_BITS_1FFFE0 i word → i { ^ & >> word 5 65535 }
+
+@ a64_imm_insert_BITS_1FFFE0 i imm → i { ^ << & imm 65535 5 }
+
 // the immediate of a word, by its format's number (IMMF_*)
 @ a64_imm_extract i fmt i word → i {
     ?? fmt {
@@ -225,6 +373,43 @@
         40 → { ^ ( a64_imm_extract_V3TB word ) }
         41 → { ^ ( a64_imm_extract_LIT19 word ) }
         42 → { ^ ( a64_imm_extract_SSLK word ) }
+        43 → { ^ ( a64_imm_extract_BITS_40007800 word ) }
+        44 → { ^ ( a64_imm_extract_BITS_20FFFBE0 word ) }
+        45 → { ^ ( a64_imm_extract_BITS_40FF3C00 word ) }
+        46 → { ^ ( a64_imm_extract_BITS_608000 word ) }
+        47 → { ^ ( a64_imm_extract_BITS_40F000 word ) }
+        48 → { ^ ( a64_imm_extract_BITS_400000 word ) }
+        49 → { ^ ( a64_imm_extract_BITS_40001F word ) }
+        50 → { ^ ( a64_imm_extract_BITS_5FE000 word ) }
+        51 → { ^ ( a64_imm_extract_BITS_408000 word ) }
+        52 → { ^ ( a64_imm_extract_BITS_438000 word ) }
+        53 → { ^ ( a64_imm_extract_BITS_80590000 word ) }
+        54 → { ^ ( a64_imm_extract_BITS_80410000 word ) }
+        55 → { ^ ( a64_imm_extract_BITS_805BFC00 word ) }
+        56 → { ^ ( a64_imm_extract_BITS_60FFF800 word ) }
+        57 → { ^ ( a64_imm_extract_BITS_20FFF800 word ) }
+        58 → { ^ ( a64_imm_extract_BITS_20C0F800 word ) }
+        59 → { ^ ( a64_imm_extract_BITS_20C0F000 word ) }
+        60 → { ^ ( a64_imm_extract_BITS_20C07000 word ) }
+        61 → { ^ ( a64_imm_extract_BITS_20C03000 word ) }
+        62 → { ^ ( a64_imm_extract_BITS_20C00000 word ) }
+        63 → { ^ ( a64_imm_extract_BITS_20400000 word ) }
+        64 → { ^ ( a64_imm_extract_BITS_20C01000 word ) }
+        65 → { ^ ( a64_imm_extract_BITS_C1F000 word ) }
+        66 → { ^ ( a64_imm_extract_BITS_1F0000 word ) }
+        67 → { ^ ( a64_imm_extract_BITS_F00 word ) }
+        68 → { ^ ( a64_imm_extract_BITS_40008000 word ) }
+        69 → { ^ ( a64_imm_extract_BITS_8000FC00 word ) }
+        70 → { ^ ( a64_imm_extract_BITS_8020FC00 word ) }
+        71 → { ^ ( a64_imm_extract_BITS_807F8000 word ) }
+        72 → { ^ ( a64_imm_extract_BITS_7F8000 word ) }
+        73 → { ^ ( a64_imm_extract_BITS_3F8000 word ) }
+        74 → { ^ ( a64_imm_extract_BITS_C07F8000 word ) }
+        75 → { ^ ( a64_imm_extract_BITS_C0DFF000 word ) }
+        76 → { ^ ( a64_imm_extract_BITS_5FF000 word ) }
+        77 → { ^ ( a64_imm_extract_BITS_1FF01F word ) }
+        78 → { ^ ( a64_imm_extract_BITS_8000 word ) }
+        79 → { ^ ( a64_imm_extract_BITS_1FFFE0 word ) }
         _ → { ^ 0 }
     }
 }
@@ -274,6 +459,43 @@
         40 → { ^ ( a64_imm_insert_V3TB imm ) }
         41 → { ^ ( a64_imm_insert_LIT19 imm ) }
         42 → { ^ ( a64_imm_insert_SSLK imm ) }
+        43 → { ^ ( a64_imm_insert_BITS_40007800 imm ) }
+        44 → { ^ ( a64_imm_insert_BITS_20FFFBE0 imm ) }
+        45 → { ^ ( a64_imm_insert_BITS_40FF3C00 imm ) }
+        46 → { ^ ( a64_imm_insert_BITS_608000 imm ) }
+        47 → { ^ ( a64_imm_insert_BITS_40F000 imm ) }
+        48 → { ^ ( a64_imm_insert_BITS_400000 imm ) }
+        49 → { ^ ( a64_imm_insert_BITS_40001F imm ) }
+        50 → { ^ ( a64_imm_insert_BITS_5FE000 imm ) }
+        51 → { ^ ( a64_imm_insert_BITS_408000 imm ) }
+        52 → { ^ ( a64_imm_insert_BITS_438000 imm ) }
+        53 → { ^ ( a64_imm_insert_BITS_80590000 imm ) }
+        54 → { ^ ( a64_imm_insert_BITS_80410000 imm ) }
+        55 → { ^ ( a64_imm_insert_BITS_805BFC00 imm ) }
+        56 → { ^ ( a64_imm_insert_BITS_60FFF800 imm ) }
+        57 → { ^ ( a64_imm_insert_BITS_20FFF800 imm ) }
+        58 → { ^ ( a64_imm_insert_BITS_20C0F800 imm ) }
+        59 → { ^ ( a64_imm_insert_BITS_20C0F000 imm ) }
+        60 → { ^ ( a64_imm_insert_BITS_20C07000 imm ) }
+        61 → { ^ ( a64_imm_insert_BITS_20C03000 imm ) }
+        62 → { ^ ( a64_imm_insert_BITS_20C00000 imm ) }
+        63 → { ^ ( a64_imm_insert_BITS_20400000 imm ) }
+        64 → { ^ ( a64_imm_insert_BITS_20C01000 imm ) }
+        65 → { ^ ( a64_imm_insert_BITS_C1F000 imm ) }
+        66 → { ^ ( a64_imm_insert_BITS_1F0000 imm ) }
+        67 → { ^ ( a64_imm_insert_BITS_F00 imm ) }
+        68 → { ^ ( a64_imm_insert_BITS_40008000 imm ) }
+        69 → { ^ ( a64_imm_insert_BITS_8000FC00 imm ) }
+        70 → { ^ ( a64_imm_insert_BITS_8020FC00 imm ) }
+        71 → { ^ ( a64_imm_insert_BITS_807F8000 imm ) }
+        72 → { ^ ( a64_imm_insert_BITS_7F8000 imm ) }
+        73 → { ^ ( a64_imm_insert_BITS_3F8000 imm ) }
+        74 → { ^ ( a64_imm_insert_BITS_C07F8000 imm ) }
+        75 → { ^ ( a64_imm_insert_BITS_C0DFF000 imm ) }
+        76 → { ^ ( a64_imm_insert_BITS_5FF000 imm ) }
+        77 → { ^ ( a64_imm_insert_BITS_1FF01F imm ) }
+        78 → { ^ ( a64_imm_insert_BITS_8000 imm ) }
+        79 → { ^ ( a64_imm_insert_BITS_1FFFE0 imm ) }
         _ → { ^ 0 }
     }
 }

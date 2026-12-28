@@ -32,6 +32,7 @@ $ `stack.nu`
         T prog_entry → {
             : ~ i pc prog_entry
             : ~ i atbase 0
+            : ~ i used 0  // where the interpreter ends
             ? != ( string_len . info interp ) 0 {
                 ? == ( string_len . m root ) 0 {
                     ^ ( string_from `dynamic program (PT_INTERP) needs --root DIR to resolve the interpreter` )
@@ -63,6 +64,7 @@ $ `stack.nu`
                                     T ientry → {
                                         = pc ientry
                                         = atbase ibase
+                                        = used + ibase ispan
                                     }
                                 }
                             }
@@ -72,6 +74,7 @@ $ `stack.nu`
             } {}
             : i sp ( stack_build scratch argv env execfn_s prog_entry . info phdr . info phnum atbase )
             ? < sp 0 { ^ ( string_from `stack does not fit the window` ) } {}
+            ? | < sp . info brk_end < sp used { ^ ( string_from `arguments and environment leave no room for the program (raise --mem)` ) } {}
             // every step succeeded — commit the new image
             = . m mem scratch
             = . . m cpu pc pc

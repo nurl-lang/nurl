@@ -8,7 +8,10 @@
 // What is written past the end of what the host has goes there at once. Other
 // changes go when the file is closed, synced, or about to be looked at by its
 // name, and at the end of the run. A file that has been removed keeps its
-// content for those that have it open, and no longer reaches the host.
+// content for those that have it open, and no longer reaches the host. One that
+// the host would not take keeps it too, with nobody left to use it, and is
+// tried again whenever the others are: what a guest wrote is never dropped
+// without a word.
 //
 // All of it lies in the state the processes share; nothing here is called with
 // that lock held.
@@ -40,8 +43,15 @@ $ `machine.nu`
     ^ -1
 }
 
-// Bring the host's file up to date. F when that failed.
+// Bring the host's file up to date. F when that failed. An append that failed
+// may have left a part behind, so the whole file is written the next time.
 @ body_put inout FileBody b → b {
+    : b ok ( body_put_once b )
+    ? ! ok { = . b dirty T } {}
+    ^ ok
+}
+
+@ body_put_once inout FileBody b → b {
     ? == ( string_len . b host ) 0 { ^ T } {}
     : i n ( vec_len [u] . b data )
     ? . b dirty {
@@ -105,18 +115,22 @@ $ `machine.nu`
     } )
 }
 
-@ body_close Machine m i id → v {
-    ( locked_update [SysState] . m sys \ inout SysState s → v {
+// One user less. -1 when it was the last and the host did not take what is
+// new: the body stays then, for bodies_sync to try again.
+@ body_close Machine m i id → i {
+    ^ ( locked_apply [SysState i] . m sys \ inout SysState s → i {
         : i at ( body_index s id )
-        ? >= at 0 {
-            : ~ i left 0
-            ( vec_update [FileBody] . s bodies at \ inout FileBody b → v {
-                = . b users - . b users 1
-                = left . b users
-                ? == left 0 { : b ok ( body_put b ) } {}
-            } )
-            ? == left 0 { ?? ( vec_remove [FileBody] . s bodies at ) { T b → {} F → {} } } {}
-        } {}
+        ? < at 0 { ^ 0 } {}
+        : ~ b gone F
+        : ~ i r 0
+        ( vec_update [FileBody] . s bodies at \ inout FileBody b → v {
+            = . b users - . b users 1
+            ? <= . b users 0 {
+                ? ( body_put b ) { = gone T } { = r -1 }
+            } {}
+        } )
+        ? gone { ?? ( vec_remove [FileBody] . s bodies at ) { T b → {} F → {} } } {}
+        ^ r
     } )
 }
 
@@ -172,35 +186,81 @@ $ `machine.nu`
     } )
 }
 
+// fsync: to the host's file, and from there to the storage
 @ body_sync Machine m i id → i {
-    ^ ( body_change m id \ inout FileBody b → i { ^ ? ( body_put b ) 0 -1 } )
+    ^ ( body_change m id \ inout FileBody b → i {
+        ? ! ( body_put b ) { ^ -1 } {}
+        ? == ( string_len . b host ) 0 { ^ 0 } {}
+        ?? ( file_append ( string_data . b host ) ) {
+            F e → { ^ -1 }
+            T f → {
+                : b ok ?? ( file_sync f ) { T _ → T F e → F }
+                : b closed ?? ( file_close f ) { T _ → T F e → F }
+                ^ ? & ok closed 0 -1
+            }
+        }
+    } )
 }
 
-// before the host is asked about names, and at the end
-@ bodies_sync Machine m → v {
+// Before the host is asked about names, and at the end. How many files it did
+// not take.
+@ bodies_sync Machine m → i {
+    ^ ( locked_apply [SysState i] . m sys \ inout SysState s → i {
+        : ~ i failed 0
+        : ~ i k 0
+        ~ < k ( vec_len [FileBody] . s bodies ) {
+            : ~ b gone F
+            ( vec_update [FileBody] . s bodies k \ inout FileBody b → v {
+                ? ( body_put b ) { = gone <= . b users 0 } { = failed + failed 1 }
+            } )
+            ? gone { ?? ( vec_remove [FileBody] . s bodies k ) { T b → {} F → {} } } { = k + k 1 }
+        }
+        ^ failed
+    } )
+}
+
+// what comes after `dir/` in name, "" when name does not lie below dir
+@ name_below String name String dir → String {
+    : i n ( string_len dir )
+    ? <= ( string_len name ) + n 1 { ^ ( string_new ) } {}
+    ? != ( string_get name n ) 47 { ^ ( string_new ) } {}
+    ? == ( nurl_str_eq ( nurl_str_slice ( string_data name ) 0 n ) ( string_data dir ) ) 0 { ^ ( string_new ) } {}
+    ^ ( string_from ( nurl_str_slice ( string_data name ) + n 1 - - ( string_len name ) n 1 ) )
+}
+
+// The host file `from` is now called `to`, or gone when that is empty; what
+// was called `to` before is gone as well. When it is a directory, what is open
+// below it has moved along.
+@ body_renamed Machine m String from String to → v {
+    ? ( string_eq from to ) { ^ v } {}
     ( locked_update [SysState] . m sys \ inout SysState s → v {
         : ~ i k 0
         ~ < k ( vec_len [FileBody] . s bodies ) {
-            ( vec_update [FileBody] . s bodies k \ inout FileBody b → v { : b ok ( body_put b ) } )
+            ( vec_update [FileBody] . s bodies k \ inout FileBody b → v {
+                ? == ( string_len . b host ) 0 {} {
+                    ? ( string_eq . b host to ) { = . b host ( string_new ) } {
+                        ? ( string_eq . b host from ) { = . b host ( string_clone to ) } {
+                            : String rest ( name_below . b host from )
+                            ? & > ( string_len rest ) 0 > ( string_len to ) 0 {
+                                : String moved ( string_clone to )
+                                ( string_push_char moved 47 )
+                                ( string_push_str moved ( string_data rest ) )
+                                = . b host moved
+                            } {}
+                        }
+                    }
+                }
+            } )
             = k + k 1
         }
     } )
 }
 
-// The host file `from` is now called `to`, or gone when that is empty; what
-// was called `to` before is gone as well.
-@ body_renamed Machine m String from String to → v {
-    ( locked_update [SysState] . m sys \ inout SysState s → v {
-        ? > ( string_len to ) 0 {
-            : i old ( body_named s to )
-            ? >= old 0 { ( vec_update [FileBody] . s bodies old \ inout FileBody b → v { = . b host ( string_new ) } ) } {}
-        } {}
-        : i at ( body_named s from )
-        ? >= at 0 { ( vec_update [FileBody] . s bodies at \ inout FileBody b → v { = . b host ( string_clone to ) } ) } {}
-    } )
-}
-
 // ── mapped files ────────────────────────────────────────────────
+//
+// The memory of a mapping is a copy. `seen` is what it held when it was last
+// compared: a byte that differs from it was written through this mapping, and
+// one of the file that differs from the memory was written some other way.
 
 @ shared_add inout Machine m i addr i len i body i off → v {
     // the mapping keeps the file open
@@ -208,37 +268,89 @@ $ `machine.nu`
         = . b users + . b users 1
         ^ . b users
     } )
-    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off } )
+    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off ( body_read m body off len ) } )
 }
 
-// Bring what is mapped over to the files, as far as it has changed.
+// Bring what was written through the mappings to the files, and then what is
+// new in the files to the mappings.
 @ shared_sync inout Machine m → v {
+    : i maps ( vec_len [SharedMap] . m shared )
     : ~ i k 0
-    ~ < k ( vec_len [SharedMap] . m shared ) {
+    ~ < k maps {
         : SharedMap s ( vec_at [SharedMap] . m shared k )
-        : ( Vec u ) have ( body_read m . s body . s off . s len )
-        : i n ( vec_len [u] have )
+        // what lies past the end of the file belongs to nobody
+        : i left - ( body_size m . s body ) . s off
+        : i had ( vec_len [u] . s seen )
+        : i n ? < left had ? < left 0 0 left had
         : ( Vec u ) now ( mem_read_vec . m mem . s addr n )
         : ~ i j 0
-        ~ & < j n == ( vec_at [u] have j ) ( vec_at [u] now j ) { = j + j 1 }
-        ? < j n { : i r ( body_write m . s body . s off now ) } {}
+        ~ < j n {
+            ? == ( vec_at [u] . s seen j ) ( vec_at [u] now j ) { = j + j 1 } {
+                : i from j
+                : ( Vec u ) run ( vec_new [u] )
+                ~ & < j n != ( vec_at [u] . s seen j ) ( vec_at [u] now j ) {
+                    ( vec_push [u] run ( vec_at [u] now j ) )
+                    = j + j 1
+                }
+                // a host that refuses is asked again: the body stays dirty
+                : i r ( body_write m . s body + . s off from run )
+            }
+        }
+        = k + k 1
+    }
+    = k 0
+    ~ < k maps {
+        : SharedMap s ( vec_at [SharedMap] . m shared k )
+        : ( Vec u ) have ( body_read m . s body . s off . s len )
+        : i addr . s addr
+        : i n ( vec_len [u] have )
+        : ( Vec u ) now ( mem_read_vec . m mem addr n )
+        : ~ i j 0
+        ~ < j n {
+            ? != ( vec_at [u] have j ) ( vec_at [u] now j ) { ( mem_w8 . m mem + addr j # i ( vec_at [u] have j ) ) } {}
+            = j + j 1
+        }
+        ( vec_update [SharedMap] . m shared k \ inout SharedMap x → v { = . x seen ( vec_clone [u] have ) } )
         = k + k 1
     }
 }
 
-// the mappings that begin in [addr, addr + len) end here
+// The part [from, to) of a mapping, as one of its own.
+@ shared_part inout Machine m SharedMap s i from i to → v {
+    ? < from to { ( shared_add m from - to from . s body + . s off - from . s addr ) } {}
+}
+
+// what is mapped in [addr, addr + len) ends here; the rest stays
 @ shared_drop inout Machine m i addr i len → v {
     ? == ( vec_len [SharedMap] . m shared ) 0 { ^ v } {}
     ( shared_sync m )
+    : i end + addr len
+    : ( Vec SharedMap ) old . m shared
+    = . m shared ( vec_new [SharedMap] )
     : ~ i k 0
-    ~ < k ( vec_len [SharedMap] . m shared ) {
-        : SharedMap s ( vec_at [SharedMap] . m shared k )
-        : i at . s addr
-        : i body . s body
-        ? & >= at addr < at + addr len {
-            ?? ( vec_remove [SharedMap] . m shared k ) { T _ → {} F → {} }
-            ( body_close m body )
-        } { = k + k 1 }
+    ~ < k ( vec_len [SharedMap] old ) {
+        : SharedMap s ( vec_at [SharedMap] old k )
+        : i a . s addr
+        : i z + a . s len
+        ? | <= z addr >= a end { ( shared_part m s a z ) } {
+            ( shared_part m s a addr )
+            ( shared_part m s end z )
+        }
+        // munmap has no way to tell; a body that could not be written stays
+        : i r ( body_close m . s body )
+        = k + k 1
+    }
+}
+
+// The memory they were in is gone: all of them end, without a look at it.
+@ shared_forget inout Machine m → v {
+    : ( Vec SharedMap ) old . m shared
+    = . m shared ( vec_new [SharedMap] )
+    : ~ i k 0
+    ~ < k ( vec_len [SharedMap] old ) {
+        : SharedMap s ( vec_at [SharedMap] old k )
+        : i r ( body_close m . s body )
+        = k + k 1
     }
 }
 

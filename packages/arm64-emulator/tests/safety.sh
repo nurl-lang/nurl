@@ -37,7 +37,7 @@ STDLIB=${NURL_STDLIB:-$HOME/.nurl}/stdlib
 fail=0
 
 echo "safety: checking zero unsafe declarations..."
-if grep -rnE '(^|[^A-Za-z0-9_])unsafe[[:space:]]+[@%&]' src/ tests/*.nu 2>/dev/null; then
+if grep -rnE '(^|[^A-Za-z0-9_])unsafe[[:space:]]+[@%&]' --include='*.nu' src/ tests/ 2>/dev/null; then
     echo "FAIL safety: unsafe declaration found (above)" >&2
     fail=1
 else
@@ -56,18 +56,27 @@ fi
 # exception + the pre-existing baseline
 allow=" nurl_errno_get nurl_f64_to_bits nurl_bits_to_f64 nurl_f32_to_bits nurl_bits_to_f32 nurl_eprintln nurl_eprint nurl_println nurl_str_int "
 
+# The code without its comments, all white space one space: a call is `(`, then
+# the name, however they are laid out. What stands in
+# backticks is text and goes too.
+code=$(find src -name '*.nu' -exec awk '
+    { out = ""; text = 0
+      for (i = 1; i <= length($0); i++) {
+          c = substr($0, i, 1)
+          if (c == "`") text = !text
+          if (!text && substr($0, i, 2) == "//") break
+          if (!text) out = out c
+      }
+      print out }' {} + | tr -s ' \t\r\n' ' ')
+called=$(printf '%s' "$code" | grep -oE '\( ?[A-Za-z_][A-Za-z0-9_]*' | tr -d '( ' | sort -u)
 bad=0
 for n in $names; do
     case "$allow" in
         *" $n "*) continue ;;
     esac
-    # call sites in src/: `( name ...)` — open paren, at least one space,
-    # the name, then a space or the closing paren. Comment lines are
-    # excluded (grep -rn prefixes file:line: before the content).
-    hits=$(grep -rnE "\( +$n( | *\))" src/ 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
-    if [ -n "$hits" ]; then
+    if printf '%s\n' "$called" | grep -qx "$n"; then
         echo "FAIL safety: non-allowlisted FFI call: $n" >&2
-        echo "$hits" | head -3 >&2
+        grep -rn "$n" src/ | head -3 >&2
         bad=1
     fi
 done

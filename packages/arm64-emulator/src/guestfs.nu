@@ -111,39 +111,40 @@ $ `machine.nu`
 }
 
 // Split a guest absolute path into segments, dropping empty and `.`
-// segments and resolving `..` lexically; popping above the root is
-// GEscape. The result is the normalized segment list.
-@ gf_segments String p → !( Vec String ) GFErr {
+// segments. `..` stays: what it goes back from may be a link, which only the
+// walk can tell.
+@ gf_segments String p → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : i n ( string_len p )
     : ~ i i 0
-    : ~ b going T
-    ~ going {
-        ~ & < i n == ( string_get p i ) 47 { = i + i 1 }
-        ? >= i n { = going F } {
-            : ~ i j i
-            ~ & < j n != ( string_get p j ) 47 { = j + j 1 }
+    ~ < i n {
+        : ~ i j i
+        ~ & < j n != ( string_get p j ) 47 { = j + j 1 }
+        ? > j i {
             : String seg ( string_from ( nurl_str_slice ( string_data p ) i - j i ) )
-            : i sl ( string_len seg )
-            ? & == sl 1 == ( string_get seg 0 ) 46 {
-                // `.` — drop
-            } {
-                ? & == sl 2 & == ( string_get seg 0 ) 46 == ( string_get seg 1 ) 46 {
-                    : i sn ( vec_len [String] out )
-                    ? == sn 0 {
-                        ^ @ !( Vec String ) GFErr { F GEscape }
-                    } {
-                        : ?String popped ( vec_pop [String] out )
-                        ?? popped { T t → {} F → {} }
-                    }
-                } {
-                    ( vec_push [String] out seg )
-                }
-            }
-            = i j
-        }
+            ? == ( nurl_str_eq ( string_data seg ) `.` ) 0 { ( vec_push [String] out seg ) } {}
+        } {}
+        = i + j 1
     }
-    ^ @ !( Vec String ) GFErr { T out }
+    ^ out
+}
+
+// Can this path only name a directory? It ends in `/`, `/.` or `/..`.
+@ gf_wants_dir String p → b {
+    : i n ( string_len p )
+    ? == n 0 { ^ F } {}
+    ? == ( string_get p - n 1 ) 47 { ^ T } {}
+    : ~ i k - n 1
+    ~ & >= k 0 == ( string_get p k ) 46 { = k - k 1 }
+    ^ & & >= k 0 == ( string_get p k ) 47 <= - - n 1 k 2
+}
+
+// the directory above cur; both without a leading `/`
+@ gf_parent String cur → String {
+    : ~ i k - ( string_len cur ) 1
+    ~ & >= k 0 != ( string_get cur k ) 47 { = k - k 1 }
+    ? <= k 0 { ^ ( string_new ) } {}
+    ^ ( string_from ( nurl_str_slice ( string_data cur ) 0 k ) )
 }
 
 // The base for a symlink restart: the target (absolute, or relative
@@ -186,74 +187,75 @@ $ `machine.nu`
     : ~ i links 0
     : ~ b going T
     ~ going {
-        ?? ( gf_segments pending ) {
-            F e → { ^ @ !GFPath GFErr { F e } }
-            T segs → {
-                : i n ( vec_len [String] segs )
-                ? == n 0 {
-                    // the area root itself
-                    ?? ( fs_lstat ( string_data hostroot ) ) {
-                        T st → {
-                            ? ( stat_is_dir st ) {
-                                ^ @ !GFPath GFErr { T @ GFPath { ( string_clone hostroot ) ( string_from `/` ) } }
-                            } {
-                                ^ @ !GFPath GFErr { F GNotDir }
-                            }
-                        }
-                        F e → { ^ @ !GFPath GFErr { F GNotFound } }
+        : ( Vec String ) segs ( gf_segments pending )
+        : b wantdir ( gf_wants_dir pending )
+        : i n ( vec_len [String] segs )
+        : ~ String cur ( string_from `` )
+        : ~ i i 0
+        : ~ b walking T
+        : ~ b restart F
+        ~ & walking < i n {
+            : String seg ( vec_at [String] segs i )
+            : b last == i - n 1
+            ? ( nurl_str_eq ( string_data seg ) `..` ) {
+                // out of the area there is no way
+                ? == ( string_len cur ) 0 { ^ @ !GFPath GFErr { F GEscape } } {}
+                = cur ( gf_parent cur )
+                = i + i 1
+            } {
+                : String host_try ( gf_host_join hostroot cur seg )
+                ?? ( fs_lstat ( string_data host_try ) ) {
+                    F e → {
+                        // the final component may be about to be
+                        // created (O_CREAT); anything else is ENOENT
+                        ? & last allow_missing {
+                            ^ @ !GFPath GFErr { T @ GFPath { host_try ( gf_guest_join cur seg ) } }
+                        } {}
+                        ^ @ !GFPath GFErr { F GNotFound }
                     }
-                } {}
-                : ~ String cur ( string_from `` )
-                : ~ i i 0
-                : ~ b walking T
-                : ~ b restart F
-                ~ walking {
-                    ? >= i n { = walking F } {
-                        : String seg ( vec_at [String] segs i )
-                        : b last == i - n 1
-                        : String host_try ( gf_host_join hostroot cur seg )
-                        ?? ( fs_lstat ( string_data host_try ) ) {
-                            F e → {
-                                // the final component may be about to be
-                                // created (O_CREAT); anything else is ENOENT
-                                ? & last allow_missing {
-                                    : String guest ( gf_guest_join cur seg )
-                                    ^ @ !GFPath GFErr { T @ GFPath { host_try guest } }
-                                } {}
-                                ^ @ !GFPath GFErr { F GNotFound }
-                            }
-                            T st → {
-                                : b islnk ( stat_is_symlink st )
-                                : b nlast ! last
-                                : b dolink | nlast follow_final
-                                ? & islnk dolink {
-                                    = links + links 1
-                                    ? > links 40 { ^ @ !GFPath GFErr { F GLoop } } {}
-                                    ?? ( fs_readlink ( string_data host_try ) ) {
-                                        F e → { ^ @ !GFPath GFErr { F GIo } }
-                                        T target → {
-                                            = pending ( gf_restart_base cur target segs + i 1 )
-                                            = restart T
-                                            = walking F
-                                        }
-                                    }
-                                } {
-                                    ? last {
-                                        : String guest ( gf_guest_join cur seg )
-                                        ^ @ !GFPath GFErr { T @ GFPath { host_try guest } }
-                                    } {
-                                        ? ! ( stat_is_dir st ) { ^ @ !GFPath GFErr { F GNotDir } } {}
-                                        = cur ( gf_descend cur seg )
-                                        = i + i 1
-                                    }
+                    T st → {
+                        ? & ( stat_is_symlink st ) | | ! last follow_final wantdir {
+                            = links + links 1
+                            ? > links 40 { ^ @ !GFPath GFErr { F GLoop } } {}
+                            ?? ( fs_readlink ( string_data host_try ) ) {
+                                F e → { ^ @ !GFPath GFErr { F GIo } }
+                                T target → {
+                                    = pending ( gf_restart_base cur target segs + i 1 )
+                                    ? wantdir { ( string_push_char pending 47 ) } {}
+                                    = restart T
+                                    = walking F
                                 }
                             }
+                        } {
+                            ? & | ! last wantdir ! ( stat_is_dir st ) { ^ @ !GFPath GFErr { F GNotDir } } {}
+                            ? last {
+                                ^ @ !GFPath GFErr { T @ GFPath { host_try ( gf_guest_join cur seg ) } }
+                            } {}
+                            = cur ( gf_descend cur seg )
+                            = i + i 1
                         }
                     }
                 }
-                ? ! restart { = going F } {}
             }
         }
+        ? ! restart {
+            // a directory the walk has been in: the area's root, or what
+            // a last `..` went back to
+            : String host ( string_clone hostroot )
+            ? > ( string_len cur ) 0 {
+                ( string_push_char host 47 )
+                ( string_push_str host ( string_data cur ) )
+            } {}
+            ?? ( fs_lstat ( string_data host ) ) {
+                F e → { ^ @ !GFPath GFErr { F GNotFound } }
+                T st → {
+                    ? ! ( stat_is_dir st ) { ^ @ !GFPath GFErr { F GNotDir } } {}
+                    : String guest ( string_from `/` )
+                    ( string_push_str guest ( string_data cur ) )
+                    ^ @ !GFPath GFErr { T @ GFPath { host guest } }
+                }
+            }
+        } {}
     }
     ^ @ !GFPath GFErr { F GLoop }
 }
@@ -273,7 +275,7 @@ $ `machine.nu`
     ? == ( string_len . m tmp ) 0 { ^ F } {}
     ? ( nurl_str_eq ( string_data abs ) `/tmp` ) { ^ T } {}
     : i n ( string_len abs )
-    ? <= n 5 { ^ F } {}
+    ? < n 5 { ^ F } {}
     ^ & & & & == ( string_get abs 0 ) 47 == ( string_get abs 1 ) 116 == ( string_get abs 2 ) 109 == ( string_get abs 3 ) 112 == ( string_get abs 4 ) 47
 }
 
@@ -335,6 +337,13 @@ $ `machine.nu`
     ^ ( gf_home_rel abs )
 }
 
+// the guest path of what an area calls `inner`
+@ gf_in_area s area String inner → String {
+    : String out ( string_from area )
+    ? > ( string_len inner ) 1 { ( string_push_str out ( string_data inner ) ) } {}
+    ^ out
+}
+
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest
 // $HOME /home/guest (when --home is set) resolve under their host
 // dirs, everything else under .m root. The returned GFPath's guest
@@ -345,7 +354,7 @@ $ `machine.nu`
             F e → { ^ @ !GFPath GFErr { F e } }
             T g → {
                 : ~ GFPath g2 g
-                = . g2 guest ( string_clone abs )
+                = . g2 guest ( gf_in_area `/tmp` . g guest )
                 ^ @ !GFPath GFErr { T g2 }
             }
         }
@@ -355,7 +364,7 @@ $ `machine.nu`
                 F e → { ^ @ !GFPath GFErr { F e } }
                 T g → {
                     : ~ GFPath g2 g
-                    = . g2 guest ( string_clone abs )
+                    = . g2 guest ( gf_in_area `/home/guest` . g guest )
                     ^ @ !GFPath GFErr { T g2 }
                 }
             }
@@ -379,6 +388,8 @@ $ `machine.nu`
 // paths pass through, AT_FDCWD (-100) uses the cwd, any other dirfd
 // must be an open directory whose guest path is the base.
 @ gf_dir_base inout Machine m i dirfd String path → !String GFErr {
+    // no name is no file; AT_EMPTY_PATH is for the callers that know it
+    ? == ( string_len path ) 0 { ^ @ !String GFErr { F GNotFound } } {}
     ? ( gf_is_abs path ) { ^ @ !String GFErr { T ( string_clone path ) } } {}
     ? == dirfd -100 { ^ @ !String GFErr { T ( gf_absolute m path ) } } {}
     ?? ( vec_get [GuestFd] . m fds dirfd ) {
@@ -409,7 +420,10 @@ $ `machine.nu`
 
 // ── the guest fd table ────────────────────────────────────────────
 
-// The lowest free fd ≥ min, growing the table as needed.
+// How many descriptors a process can have, as the usual RLIMIT_NOFILE.
+: i FD_LIMIT 1024
+
+// The lowest free fd ≥ min, growing the table as needed; -1 when all are used.
 @ gf_fd_alloc_from inout Machine m i min → i {
     : i n ( vec_len [GuestFd] . m fds )
     : ~ i k min
@@ -420,6 +434,7 @@ $ `machine.nu`
         }
         = k + k 1
     }
+    ? >= k FD_LIMIT { ^ -1 } {}
     ~ <= ( vec_len [GuestFd] . m fds ) k {
         ( vec_push [GuestFd] . m fds ( guest_fd_new ) )
     }

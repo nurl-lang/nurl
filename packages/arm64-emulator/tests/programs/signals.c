@@ -24,8 +24,14 @@ int main() {
   } else
     puts("caught");
   signal(SIGALRM, h);
+  // blocked until the wait has begun
+  sigset_t block, old;
+  sigemptyset(&block);
+  sigaddset(&block, SIGALRM);
+  sigprocmask(SIG_BLOCK, &block, &old);
   alarm(1);
-  pause();
+  sigsuspend(&old);
+  sigprocmask(SIG_SETMASK, &old, 0);
   printf("got %d\n", got);
   fflush(stdout);
   raise(SIGTERM);

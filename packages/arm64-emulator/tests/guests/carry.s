@@ -106,12 +106,13 @@ _start:
     csel x3, x25, xzr, cs
     str x3, [x20], #8
     // 8. adcs.w: signed overflow 32. C=0;
-    //    adcs w0, w22, w4 -> 0x7fffffff + 1 + 0 = 0x80000000 V=1 N=1
+    //    adcs w0, w9, w4 -> 0x7fffffff + 1 + 0 = 0x80000000 V=1 N=1
     mov x1, #3
     mov x2, #5
     cmp x1, x2
     mov x4, #1
-    adcs w0, w22, w4
+    mov w9, #0x7fffffff     // w22 is the low half of a 64-bit value
+    adcs w0, w9, w4
     str x0, [x20], #8       // expect 0x0000000080000000
     csel x3, x25, xzr, vs
     str x3, [x20], #8
@@ -125,12 +126,13 @@ _start:
     csel x3, x25, xzr, cc
     str x3, [x20], #8
     // 10. sbcs.w: signed overflow. C=1;
-    //     sbcs w0, w23, w4 -> 0x80000000 - 1 - 0 = 0x7fffffff V=1
+    //     sbcs w0, w9, w4 -> 0x80000000 - 1 - 0 = 0x7fffffff V=1
     mov x7, #9
     mov x8, #4
     cmp x7, x8
     mov x4, #1
-    sbcs w0, w23, w4
+    mov w9, #0x80000000
+    sbcs w0, w9, w4
     str x0, [x20], #8       // expect 0x000000007fffffff
     csel x3, x25, xzr, vs
     str x3, [x20], #8

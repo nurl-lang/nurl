@@ -23,7 +23,7 @@ SKIP_NAMES = re.compile(r"^(b|bl|b\.cond|cbn?z.*|tbn?z|blr?|br|ret|svc|adrp?|ldl
 # half precision, and what came after Armv8.0
 LATER = re.compile(r"^((?!fcvt |fcvt[nl]2? )f|[su]cvtf)\S*\s.*(\bh\d|\.[248]?h)|^pmull2?\s.*1q|^(sqrdml[as]h|fcmla|fcadd|fmls?l2?|fmlal2?|frint(32|64).|bf\w+|[su]dot|usdot|sudot|"
                    r"[su]mmla|usmmla|fjcvtzs|rax1|sha\w+|aes\w+|sm\w+)\s")
-STATE = 4 * 8 + 8 * 16 + 8 + 128  # x0-x3, v0-v7, base moved and flags, memory
+STATE = 4 * 8 + 9 * 16 + 8 + 128  # x0-x3, v0-v7 and v31, base moved and flags, memory
 SPECIAL = [0, 1, 2, 3, 31, 32, 63, 64, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x200000, 0x7FFFFFFF, 0x80000000,
            0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF]
 
@@ -94,7 +94,7 @@ def program(cases):
     for word, state in cases:
         text += ["    ldp x0, x1, [x21], #16", "    ldp x2, x3, [x21], #16"]
         text += [f"    ldp q{i}, q{i+1}, [x21], #32" for i in (0, 2, 4, 6)]
-        text += ["    ldp x6, x7, [x21], #16", "    add x5, x20, #232", "    add x8, x20, #168"]
+        text += ["    ldp x6, x7, [x21], #16", "    add x5, x20, #248", "    add x8, x20, #184"]
         text += ["    mov x9, #0", "    1: str x7, [x8], #8", "    add x7, x7, x7, lsl #3", "    add x9, x9, #1",
                  "    cmp x9, #16", "    b.ne 1b"]
         flags = state[-1]
@@ -105,9 +105,8 @@ def program(cases):
                  "    sub x5, x5, x20", "    orr x10, x10, x5, lsl #8", "    mov x11, sp",
                  "    sub x11, x11, x20", "    bfi x10, x11, #40, #24",
                  "    stp x0, x1, [x20], #16", "    stp x2, x3, [x20], #16"]
-        # register 31 goes in as v6 and comes out in its place
-        text += ["    mov v6.16b, v31.16b"]
-        text += [f"    stp q{i}, q{i+1}, [x20], #32" for i in (0, 2, 4, 6)]
+        # register 31 went in as v6
+        text += [f"    stp q{i}, q{i+1}, [x20], #32" for i in (0, 2, 4, 6)] + ["    str q31, [x20], #16"]
         text += ["    str x10, [x20], #8", "    add x20, x20, #128"]
         data += state[:-1]
     size = len(cases) * STATE + (1 << 17)
@@ -125,9 +124,9 @@ def run(command):
 
 def show(state):
     x = struct.unpack("<4Q", state[:32])
-    v = [state[32 + 16 * i:48 + 16 * i][::-1].hex() for i in range(8)]
-    tail = struct.unpack("<Q", state[160:168])[0]
-    return x, v, tail & 0xFF, (tail >> 8 & 0xFFFFFFFF, tail >> 40), state[168:].hex()
+    v = [state[32 + 16 * i:48 + 16 * i][::-1].hex() for i in range(9)]
+    tail = struct.unpack("<Q", state[176:184])[0]
+    return x, v, tail & 0xFF, (tail >> 8 & 0xFFFFFFFF, tail >> 40), state[184:].hex()
 
 
 def batch(job):

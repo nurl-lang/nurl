@@ -114,16 +114,18 @@ if [ "$(cat "$HOREF/f.txt" 2>/dev/null)" != "hello" ]; then
 fi
 
 # ── 4. --home confinement (ours only; qemu-user does not confine) ──
+# a shell whose redirection is refused ends with 1; a timeout or a crash is
+# no refusal
 run_ours "$BB" sh -c 'echo x > /etc/evil' >"$o1" 2>&1; orc=$?
-if [ "$orc" = 0 ] || [ -e "$ROOT/etc/evil" ]; then
-    echo "FAIL home-confine: write to read-only root succeeded" >&2
+if [ "$orc" != 1 ] || [ -e "$ROOT/etc/evil" ]; then
+    echo "FAIL home-confine: write to read-only root not refused, rc=$orc" >&2
     fail=1
 else
     echo "PASS home-confine-root (write to /etc refused, rc=$orc)"
 fi
 run_ours "$BB" sh -c 'echo x > $HOME/../../evil' >"$o1" 2>&1; orc=$?
-if [ "$orc" = 0 ] || [ -e "$(dirname "$HO")/evil" ]; then
-    echo "FAIL home-confine: \$HOME/../.. escape succeeded" >&2
+if [ "$orc" != 1 ] || [ -e "$(dirname "$HO")/evil" ]; then
+    echo "FAIL home-confine: \$HOME/../.. escape not refused, rc=$orc" >&2
     fail=1
 else
     echo "PASS home-confine-escape (\$HOME/../.. refused, rc=$orc)"
@@ -131,8 +133,8 @@ fi
 # symlink escape: a link inside the home area pointing outside
 ln -s /etc "$HO/linkout" 2>/dev/null
 run_ours "$BB" sh -c 'echo x > $HOME/linkout/evil2' >"$o1" 2>&1; orc=$?
-if [ "$orc" = 0 ] || [ -e "$ROOT/etc/evil2" ]; then
-    echo "FAIL home-confine: symlink escape succeeded" >&2
+if [ "$orc" != 1 ] || [ -e "$ROOT/etc/evil2" ]; then
+    echo "FAIL home-confine: symlink escape not refused, rc=$orc" >&2
     fail=1
 else
     echo "PASS home-confine-symlink (link-out refused, rc=$orc)"
@@ -142,8 +144,8 @@ rm -f "$HO/linkout"
 out=$(timeout 60 env -i PATH="/usr/bin:/bin" HOME=/tmp \
     "$EMU" --root "$ROOT" "$BB" sh -c 'echo x > /home/guest/f.txt' 2>&1)
 rc=$?
-if [ "$rc" = 0 ]; then
-    echo "FAIL home-confine: write to /home/guest without --home succeeded" >&2
+if [ "$rc" != 1 ]; then
+    echo "FAIL home-confine: write to /home/guest without --home not refused, rc=$rc" >&2
     fail=1
 else
     echo "PASS home-confine-unset (no --home: write refused, rc=$rc)"

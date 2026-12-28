@@ -158,9 +158,9 @@ _start:
     mov x8, #57
     svc #0
     str x0, [x20], #8
-    // 18. write(1, out, 19*8) ; exit(0)
+    // 18. write(1, out, 25*8) ; exit(0)
     adr x1, out
-    mov x2, #152
+    mov x2, #200
     mov x0, #1
     mov x8, #64
     svc #0
@@ -182,4 +182,4 @@ msg2:
 buf:
     .skip 16
 out:
-    .skip 152
+    .skip 200

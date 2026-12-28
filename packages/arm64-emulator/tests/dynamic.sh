@@ -69,7 +69,7 @@ check() {
     o_code=$?
     run_qemu "$bin" --version >"$q_out" 2>/dev/null
     q_code=$?
-    if [ "$o_code" != "$q_code" ]; then
+    if [ "$o_code" != "$q_code" ] || [ "$q_code" != 0 ]; then
         echo "FAIL $name: exit code $o_code, qemu $q_code" >&2
         fail=1
     elif ! cmp -s "$o_out" "$q_out"; then
@@ -149,7 +149,7 @@ if [ -f "$CURL" ]; then
     o_code=$?
     run_qemu "$CURL" -sV >"$q_out" 2>/dev/null
     q_code=$?
-    if [ "$o_code" != "$q_code" ]; then
+    if [ "$o_code" != "$q_code" ] || [ "$q_code" != 0 ]; then
         echo "FAIL curl -sV: exit code $o_code, qemu $q_code" >&2
         fail=1
     elif ! cmp -s "$o_out" "$q_out"; then

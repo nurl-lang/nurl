@@ -18,9 +18,8 @@
 # Requires: a built ./arm64-emulator, qemu-aarch64, the rootfs at
 # tests/rootfs-arm64 (with /etc/hosts pinning reg.nurl-lang.org), and
 # network reachability of reg.nurl-lang.org (the registry also serves
-# plain HTTP). The committed tests/expected/nq_http.json and
-# tests/expected/nq_https.json are the reference captures; the live
-# qemu comparison is the primary check.
+# plain HTTP). The index is live: what is compared is what
+# QEMU gets a moment later.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -49,7 +48,7 @@ if [ ! -f "$CURL" ]; then
 fi
 
 check_fetch() {
-    # $1 = scheme (http|https), $2 = committed fixture name
+    # $1 = scheme (http|https)
     url="$1://reg.nurl-lang.org/index/nq.json"
     o_out=$(mktemp); q_out=$(mktemp)
     run_ours --root "$ROOT" "$CURL" -s "$url" >"$o_out" 2>/dev/null
@@ -64,17 +63,17 @@ check_fetch() {
         echo "FAIL $1 fetch: stdout differs from qemu" >&2
         diff "$q_out" "$o_out" | head -5 >&2
         fail=1
-    elif ! cmp -s "$o_out" "tests/expected/$2"; then
-        echo "FAIL $1 fetch: stdout differs from committed tests/expected/$2" >&2
+    elif [ "$q_code" != 0 ] || ! grep -q '"nq"' "$o_out"; then
+        echo "FAIL $1 fetch: no package index came (exit $q_code)" >&2
         fail=1
     else
-        echo "PASS $1 fetch (exit $o_code, $(wc -c <"$o_out") bytes, byte-exact vs qemu and committed expected)"
+        echo "PASS $1 fetch (exit $o_code, $(wc -c <"$o_out") bytes, byte-exact vs qemu)"
     fi
     rm -f "$o_out" "$q_out"
 }
 
-check_fetch http nq_http.json
-check_fetch https nq_https.json
+check_fetch http
+check_fetch https
 
 if [ "$fail" = 0 ]; then
     echo "httpfetch.sh: ALL PASS"

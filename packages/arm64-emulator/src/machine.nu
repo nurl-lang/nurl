@@ -121,6 +121,15 @@ $ `mem.nu`
     ( locked_update [SysState] . m sys \ inout SysState s → v { = . s ev_counter + . s ev_counter 1 } )
 }
 
+// a number nothing else has: open files and eventfds
+@ sys_next_id Machine m → i {
+    ^ ( locked_apply [SysState i] . m sys \ inout SysState s → i {
+        : i id . s next_ofd
+        = . s next_ofd + id 1
+        ^ id
+    } )
+}
+
 // Allocate a pid/tid from the shared counter.
 @ sys_next_pid Machine m → i {
     ^ ( locked_apply [SysState i] . m sys \ inout SysState s → i {
@@ -299,6 +308,8 @@ $ `mem.nu`
         ( mem_dup . m input )
         ( decoded_none )
         F
+        . m precise
+        ( vec_new [i] )
         . m multi
     }
 }
@@ -362,9 +373,11 @@ $ `mem.nu`
     i sstate
     i soerror
     i sflags
-    i eval  // kind 7 (eventfd): the counter
+    i eval  // kind 7 (eventfd): its number
     i body  // kinds 1/11: the file's content (files.nu)
-    ( Locked PipeState ) pipe  // kind 9 (pipe): the shared pipe state
+    //; kind 9 (pipe): the shared pipe state; 7: the counter, in head;
+    //; 6 (socket): what a poll has read ahead
+    ( Locked PipeState ) pipe
     i pdir  // kind 9: 0 read end, 1 write end
     i ofd  // kinds 1/11 (files): the open-file-description id
     //; dup/fork copy it, fresh opens allocate
@@ -377,6 +390,7 @@ $ `mem.nu`
     i len
     i body
     i off
+    ( Vec u ) seen  // what the memory held when it was last compared
 }
 
 // What a process does about signals: see signal.nu.
@@ -449,6 +463,8 @@ $ `mem.nu`
     BufReader input  // the host's standard input, one reader for all
     ( Vec i ) decoded  // the interpreter's cache of decoded words
     b yielded  // sched_yield: the slice ends here
+    b precise  // a handler of SIGSEGV is there: see regs_keep in interp.nu
+    ( Vec i ) kept
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
 }
 
@@ -528,6 +544,8 @@ $ `mem.nu`
         ( bufreader_stdin )
         ( decoded_none )
         F
+        F
+        ( vec_new [i] )
         F
     }
     ( vec_push [GuestFd] . m fds ( guest_fd_stdio 3 ) )
@@ -752,9 +770,9 @@ $ `mem.nu`
     ^ best
 }
 
-// Earliest future deadline among parked timed waiters, 0 when none.
+// Earliest future deadline among the timed waiters, 0 when none.
 @ machine_earliest_deadline inout Machine m → i {
-    : ~ i earliest 0
+    : ~ i earliest ? == . . m cpu tstate 1 . . m cpu wait_deadline 0
     : ~ i k 0
     ~ < k ( vec_len [Cpu] . m parked ) {
         : ~ i st 0
@@ -807,11 +825,11 @@ $ `mem.nu`
     // must come before the poller resume: a parked poller would
     // otherwise starve them (glibc's resolver threads park
     // on timed WAIT_BITSET waits that the kernel expires).
-    ? & != . . m cpu wait_deadline 0 <= . . m cpu wait_deadline ( now_ms ) {
+    ? & & == . . m cpu tstate 1 != . . m cpu wait_deadline 0 <= . . m cpu wait_deadline ( now_ms ) {
         = . . m cpu tstate 0
         = . . m cpu wait_deadline 0
         = . . m cpu wait_addr -1
-        ( cpu_timed_out . m cpu )
+        ? ! ( cpu_rewindable . . m cpu pend_op ) { ( cpu_timed_out . m cpu ) } {}
         ^ v
     } {}
     : i due ( machine_wake_due m )
@@ -844,8 +862,9 @@ $ `mem.nu`
         ? != dl 0 {
             : i now ( now_ms )
             ? > dl now { ( sleep_ms - dl now ) } {}
-            : i w ( machine_wake_due m )
-            ? >= w 0 { ( machine_switch m w ) ^ v } {}
+            // the one it belongs to, this thread or another, is due now
+            ( machine_schedule m )
+            ^ v
         } {}
     } {}
     // other processes are alive or a fork child is waiting to be

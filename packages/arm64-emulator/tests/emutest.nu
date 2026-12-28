@@ -281,6 +281,8 @@ $ `../src/stack.nu`
     ( emit p ( a64_encode OP_SVC 0 0 0 0 0 0 ) )
     : ~ Machine m ( run_prog p 1000 )
     ( check `cbz/cbnz exit=7` == . m exit_code 7 )
+    // the two that are jumped over are not counted
+    ( check `cbz/cbnz both taken` == . m steps 7 )
 }
 
 // The 32-bit and pair load/store forms. W writes zero-extend, so
@@ -854,11 +856,14 @@ $ `../src/stack.nu`
     ( cpu_wz . m cpu 1 1 )
     ( cpu_wz . m cpu 2 4 )
     ( cpu_wz . m cpu 3 0x2100 )
-    ( cpu_wz . m cpu 4 4 )
+    // the length is read from memory, and written back
+    ( mem_w32 . m mem 0x2200 16 )
+    ( cpu_wz . m cpu 4 0x2200 )
     ( sys_getsockopt m )
     ( check `getsockopt so_error ret` == ( cpu_rz . m cpu 0 ) 0 )
     : i soval ( mem_r32 . m mem 0x2100 )
     ( check `getsockopt so_error val` == soval 0 )
+    ( check `getsockopt so_error len` == ( mem_r32 . m mem 0x2200 ) 4 )
     // setsockopt on the socket → accepted, 0
     ( cpu_wz . m cpu 0 fd )
     ( sys_setsockopt m )
@@ -1241,10 +1246,11 @@ $ `../src/stack.nu`
     ( cpu_wz . m cpu 1 0x2100 )
     ( cpu_wz . m cpu 2 0x2200 )
     // no root set → the target cannot resolve → -ENOENT, untouched
+    : i before ( mem_r32 . m mem 0x2000 )
     ( sys_execve m )
     ( check `execve enoent` == ( cpu_rz . m cpu 0 ) neg2 )
     ( check `execve enoent pc kept` == . . m cpu pc 0x3000 )
-    ( check `execve enoent mem kept` == ( mem_r32 . m mem 0x2000 ) ( mem_r32 . m mem 0x2000 ) )
+    ( check `execve enoent mem kept` == ( mem_r32 . m mem 0x2000 ) before )
     // a temp root with a non-ELF file → -ENOEXEC, still untouched
     ?? ( fs_tempdir `/tmp` `emutest-execve` ) {
         F e → { ( check `execve tempdir` 0 ) }
@@ -1362,6 +1368,103 @@ $ `../src/stack.nu`
 
 // ── main ─────────────────────────────────────────────────────────
 
+// A host that does not take what was written: the directory of the file goes
+// away under it. close says so, the content is kept, and it reaches the host
+// as soon as that can take it.
+@ t_lost_write → v {
+    : ~ Machine m ( machine_new 1048576 1000 F )
+    ?? ( fs_tempdir `/tmp` `emutest-lost` ) {
+        F e → { ( check `lost write tempdir` F ) }
+        T dir → {
+            : String sub ( string_from ( nurl_str_cat ( string_data dir ) `/d` ) )
+            : String file ( string_from ( nurl_str_cat ( string_data dir ) `/d/f` ) )
+            : b made ?? ( dir_create ( string_data sub ) ) { T _ → T F e → F }
+            : b there ?? ( write_file ( string_data file ) `before` ) { T _ → T F e → F }
+            ( check `lost write set up` & made there )
+            ( machine_set_tmp m ( string_clone dir ) )
+            ( mem_write_strz . m mem 0x2000 ( string_from `/tmp/d/f` ) )
+            ( mem_write_strz . m mem 0x2100 ( string_from `AFTER` ) )
+            ( cpu_wz . m cpu 0 -100 )
+            ( cpu_wz . m cpu 1 0x2000 )
+            ( cpu_wz . m cpu 2 2 )
+            ( sys_openat m )
+            : i fd ( cpu_rz . m cpu 0 )
+            ( check `lost write open` >= fd 3 )
+            ( cpu_wz . m cpu 1 0x2100 )
+            ( cpu_wz . m cpu 2 5 )
+            ( sys_write m )
+            ( check `lost write write` == ( cpu_rz . m cpu 0 ) 5 )
+            : b gone ?? ( file_delete ( string_data file ) ) { T _ → T F e → F }
+            : b gone2 ?? ( dir_remove ( string_data sub ) ) { T _ → T F e → F }
+            ( check `lost write directory gone` & gone gone2 )
+            ( cpu_wz . m cpu 0 fd )
+            ( sys_close m )
+            ( check `lost write close is EIO` == ( cpu_rz . m cpu 0 ) - 0 5 )
+            ( check `lost write still waits` == ( bodies_sync m ) 1 )
+            : b again ?? ( dir_create ( string_data sub ) ) { T _ → T F e → F }
+            ( check `lost write goes out later` & again == ( bodies_sync m ) 0 )
+            ?? ( read_file ( string_data file ) ) {
+                F e → { ( check `lost write content` F ) }
+                T text → { ( check `lost write content` == ( nurl_str_eq ( string_data text ) `AFTERe` ) 1 ) }
+            }
+            ( check `lost write nothing left` == ( bodies_sync m ) 0 )
+            : b c1 ?? ( file_delete ( string_data file ) ) { T _ → T F e → F }
+            : b c2 ?? ( dir_remove ( string_data sub ) ) { T _ → T F e → F }
+            : b c3 ?? ( dir_remove ( string_data dir ) ) { T _ → T F e → F }
+        }
+    }
+}
+
+// Values at the edge of what 64 bits hold.
+@ t_edges → v {
+    : ~ Mem w ( mem_new 65536 )
+    ( check `mem_ok at the end of the numbers` ! ( mem_ok w 0x7FFFFFFFFFFFFFFF 8 ) )
+    ( check `mem_ok negative length` ! ( mem_ok w 16 -1 ) )
+    ( check `mem_ok whole window` ( mem_ok w 0 65536 ) )
+    : ( Vec u ) img ( vec_zeroed [u] 64 )
+    ( check `elf_has wraps` ! ( elf_has img 0x7FFFFFFFFFFFFFF0 56 ) )
+    : i inf 0x7FF0000000000000
+    : i one 0x3FF0000000000000
+    ( check `fma 0 * inf + 1 is NaN` == ( fp_muladd one 0 inf 8 ) 0x7FF8000000000000 )
+    ( check `fma inf * 0 + 1 is NaN` == ( fp_muladd one inf 0 8 ) 0x7FF8000000000000 )
+}
+
+// words that decode, and that the architecture reserves: refused, no panic
+@ t_reserved → v {
+    : ( Vec i ) bad ( vec_new [i] )
+    ( vec_push [i] bad 0x0ec01800 )  // uzp1 .1d
+    ( vec_push [i] bad 0x4e100400 )  // dup of 16-byte elements
+    ( vec_push [i] bad 0x6e100400 )  // ins of 16-byte elements
+    ~ word bad {
+        : ( Vec i ) p ( mkprog )
+        ( emit p word )
+        : ~ Machine m ( run_prog p 10 )
+        ( check `reserved word is unknown` == ( nurl_str_eq . m stop `unknown instruction` ) 1 )
+    }
+}
+
+// machine_run by itself: a sleeper wakes, whoever runs it
+@ t_sleep_alone → v {
+    : ~ Machine m ( machine_new 1048576 1000 F )
+    ( mem_w64 . m mem 0x2000 0 )
+    ( mem_w64 . m mem 0x2008 2000000 )
+    : ( Vec i ) p ( mkprog )
+    ( emit p ( a64_encode OP_MOVZ 0 0 0 0 0 0x2000 ) )
+    ( emit p ( a64_encode OP_MOVZ 1 0 0 0 0 0 ) )
+    ( emit p ( a64_encode OP_MOVZ 8 0 0 0 0 101 ) )
+    ( emit p ( a64_encode OP_SVC 0 0 0 0 0 0 ) )
+    ( emit p ( a64_encode OP_MOVZ 8 0 0 0 0 93 ) )
+    ( emit p ( a64_encode OP_SVC 0 0 0 0 0 0 ) )
+    : ~ i k 0
+    ~ < k ( vec_len [i] p ) {
+        ( mem_w32 . m mem + 0x1000 * k 4 ( vec_at [i] p k ) )
+        = k + k 1
+    }
+    = . . m cpu pc 0x1000
+    ( machine_run m )
+    ( check `nanosleep under machine_run` & == ( nurl_str_eq . m stop `exit` ) 1 == . m exit_code 0 )
+}
+
 @ main → i {
     ( t_exit42 )
     ( t_flags )
@@ -1382,6 +1485,10 @@ $ `../src/stack.nu`
     ( t_pipes )
     ( t_fork_wait )
     ( t_execve )
+    ( t_lost_write )
+    ( t_edges )
+    ( t_reserved )
+    ( t_sleep_alone )
     ( t_no_mkdir_83 )
     ( t_linked_root )
     ( t_div )

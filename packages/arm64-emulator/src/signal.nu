@@ -126,7 +126,8 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
 // A call that waited is cut short: it answers EINTR, or with SA_RESTART and a
 // call that can be made again it will be.
 @ signal_wake inout Machine m b restart → v {
-    ? & != . . m cpu tstate 1 != . . m cpu pend_op 3 { ^ v } {}
+    // one that was woken may still have its call to make again
+    ? & != . . m cpu tstate 1 ! ( cpu_rewindable . . m cpu pend_op ) { ^ v } {}
     : i op . . m cpu pend_op
     : b again & >= op 4 <= op 7
     ? & restart again {} {
@@ -297,6 +298,7 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
     : i k ( vec_at [i] . . m signals mask sig )
     ? != act 0 {
         ( vec_set [i] . . m signals handler sig ( mem_r64 . m mem act ) )
+        ? == sig SIGSEGV { = . m precise > ( vec_at [i] . . m signals handler sig ) 1 } {}
         ( vec_set [i] . . m signals flags sig ( mem_r64 . m mem + act 8 ) )
         ( vec_set [i] . . m signals restorer sig ( mem_r64 . m mem + act 16 ) )
         ( vec_set [i] . . m signals mask sig ( mem_r64 . m mem + act 24 ) )

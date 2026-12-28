@@ -82,6 +82,9 @@ if assemble -o $WORK/loop.elf $WORK/loop.s; then
     else
         echo "PASS fuel (runaway stopped: $msg)"
     fi
+else
+    echo "FAIL fuel: clang assembly failed" >&2
+    fail=1
 fi
 
 if [ "$fail" = 0 ]; then

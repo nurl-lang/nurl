@@ -315,6 +315,7 @@ inline @ fp_usr i a i n → i { ^ # i >> # u64 a n }
         ? ( fp_is_nan c es ) { ^ c } {}
         ^ ( fp_nan_of a b es )
     } {}
+    ? wild { ^ ( fp_nan es ) } {}
     ? == es 8 { ^ ( fp_made ( fp_fma64 a b c ) 8 ) } {}
     ^ ( fp_made ( fp_fma32 ( bits_to_f32 a ) ( bits_to_f32 b ) ( bits_to_f32 c ) ) 4 )
 }

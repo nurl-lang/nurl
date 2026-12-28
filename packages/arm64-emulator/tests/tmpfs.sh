@@ -27,7 +27,10 @@ if [ ! -x "$EMU" ]; then
 fi
 
 TMPD=$(mktemp -d /tmp/emutmp.XXXXXX)
-trap 'rm -rf "$TMPD" /tmp/emu-t1' EXIT
+ROOTD=$(mktemp -d)
+mkdir "$ROOTD/etc"
+echo root > "$ROOTD/etc/passwd"
+trap 'rm -rf "$TMPD" "$ROOTD" /tmp/emu-t1' EXIT
 
 for g in tmpfile tmpconf; do
     if ! assemble -o "tests/guests/$g.elf" "tests/guests/$g.s"; then
@@ -58,7 +61,7 @@ fi
 
 # 2. confinement guest: exit code 15 = all four refusals correct
 ln -sf /etc/passwd "$TMPD/lnk"
-"$EMU" --tmp "$TMPD" --root tests/rootfs-arm64 tests/guests/tmpconf.elf > /dev/null 2>"$TMPD/conf.err"
+"$EMU" --tmp "$TMPD" --root "$ROOTD" tests/guests/tmpconf.elf > /dev/null 2>"$TMPD/conf.err"
 ccode=$?
 if [ "$ccode" = 15 ]; then
     echo "PASS tmpconf (all 4 confinement refusals correct)"

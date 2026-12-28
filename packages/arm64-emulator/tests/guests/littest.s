@@ -70,6 +70,7 @@ after_bwd:
     ldrb w13, [x14]               // uoff read-back
     str x13, [x19], #8
     mov x11, #-2
+    movz w12, #0x5c              // not what lies there already
     strb w12, [x10, x11, sxtx]   // reg sxtx store -> buf-2
     ldrb w13, [x14]
     str x13, [x19], #8

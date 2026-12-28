@@ -159,7 +159,7 @@ $ `load.nu`
     ~ < k ( vec_len [String] env ) {
         : String e ( vec_at [String] env k )
         : b ishome & >= ( string_len e ) 5 != ( nurl_str_eq ( nurl_str_slice ( string_data e ) 0 5 ) `HOME=` ) 0
-        ? ! ishome { ( vec_push [String] out ( string_clone e ) ) } {}
+        ? ! & ishome sethome { ( vec_push [String] out ( string_clone e ) ) } {}
         = k + k 1
     }
     ? sethome { ( vec_push [String] out ( string_from ( nurl_str_cat `HOME=` ( string_data ( gf_home_path ) ) ) ) ) } {}
@@ -272,10 +272,8 @@ $ `load.nu`
         ? == tl 0 { ^ i } {}
         ? != ( string_get tok 0 ) 45 { ^ i } {}
         ? == tl 1 { ^ i } {}
-        ? == tl 2 {
-            // `--` terminator: an emulator token; PROGRAM is next
-            ^ + i 1
-        } {}
+        // a terminator is there already
+        ? ( nurl_str_eq ( string_data tok ) `--` ) { ^ i } {}
         ? == ( string_get tok 1 ) 45 {
             // long option: value opts without '=' eat the next token
             ? & ( opt_takes_next tok ) < + i 1 n { = i + i 1 } {}
@@ -336,6 +334,8 @@ $ `load.nu`
     }
     ( vec_push [String] all ( string_from `--` ) )
     : ~ i k split
+    // the one that was given is not repeated
+    ? & < k ntoks == ( nurl_str_eq ( string_data ( vec_at [String] toks k ) ) `--` ) 1 { = k + k 1 } {}
     ~ < k ntoks {
         ( vec_push [String] all ( string_from ( string_data ( vec_at [String] toks k ) ) ) )
         = k + k 1

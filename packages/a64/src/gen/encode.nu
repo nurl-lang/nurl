@@ -361,7 +361,7 @@ $ `imm.nu`
         349 → { ^ | | | | 0xe200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3K imm ) }  // neon.3same
         350 → { ^ | | | 0xe200800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3K8 imm ) }  // neon.2misc
         351 → { ^ 0xd503251f }  // chkfeat
-        352 → { ^ | | | 0x2e000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // ext
+        352 → { ^ | | | | 0x2e000000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40007800 imm ) }  // ext
         353 → { ^ | | | | 0xe001800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp1
         354 → { ^ | | | | 0xe005800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp2
         355 → { ^ | | | | 0xe002800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // trn1
@@ -413,7 +413,7 @@ $ `imm.nu`
         401 → { ^ | | | 0x78800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.pre
         402 → { ^ | | | 0x78c00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.post
         403 → { ^ | | | 0x78c00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.pre
-        404 → { ^ | 0x5f000400 & rd 31 }  // shiftimm.scalar
+        404 → { ^ | | 0x5f000400 & rd 31 ( a64_imm_insert_BITS_20FFFBE0 imm ) }  // shiftimm.scalar
         405 → { ^ | | | | 0x8a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bic.reg.lsr
         406 → { ^ | | | | 0x8a800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // and.reg.asr
         407 → { ^ | | | | 0xaa600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.lsr
@@ -471,56 +471,56 @@ $ `imm.nu`
         459 → { ^ | | 0x7e21d800 & rd 31 << & rn 31 5 }  // ucvtf.s.s
         460 → { ^ | | 0x7e61d800 & rd 31 << & rn 31 5 }  // ucvtf.d.d
         461 → { ^ | 0xd5380000 & rd 31 }  // mrs.midr_el1
-        462 → { ^ | | 0xd000000 & rd 31 << & rn 31 5 }  // ldst1.lane.b
-        463 → { ^ | | 0xd004000 & rd 31 << & rn 31 5 }  // ldst1.lane.h
-        464 → { ^ | | 0xd008000 & rd 31 << & rn 31 5 }  // ldst1.lane.sd
+        462 → { ^ | | | 0xd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.b
+        463 → { ^ | | | 0xd004000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.h
+        464 → { ^ | | | 0xd008000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.sd
         465 → { ^ | | 0x5ef1b800 & rd 31 << & rn 31 5 }  // addp.scalar
-        466 → { ^ | | | | 0x1f000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // fp.three
-        467 → { ^ | | | 0x1e200800 & rd 31 << & rn 31 5 << & rm 31 16 }  // fp.two
-        468 → { ^ | | | | 0x1e200c00 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // fcsel
-        469 → { ^ | | | 0x1e200400 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // fccmp
-        470 → { ^ | | 0x1e202000 << & rn 31 5 << & rm 31 16 }  // fcmp
-        471 → { ^ | 0x1e201000 & rd 31 }  // fmov.imm
-        472 → { ^ | | 0x1e20c000 & rd 31 << & rn 31 5 }  // fabs
-        473 → { ^ | | 0x1e214000 & rd 31 << & rn 31 5 }  // fneg.fsqrt
-        474 → { ^ | | 0x1e244000 & rd 31 << & rn 31 5 }  // frint
-        475 → { ^ | | 0x1e200000 & rd 31 << & rn 31 5 }  // fcvt.int
-        476 → { ^ | | 0x1e240000 & rd 31 << & rn 31 5 }  // fcvta.int
-        477 → { ^ | | 0x1e000000 & rd 31 << & rn 31 5 }  // fcvt.fixed
-        478 → { ^ | | 0xf000000 & rd 31 << & rn 31 5 }  // neon.element
-        479 → { ^ | | 0x5f000000 & rd 31 << & rn 31 5 }  // one.element
-        480 → { ^ | | | 0x5e200400 & rd 31 << & rn 31 5 << & rm 31 16 }  // one.3same
-        481 → { ^ | | | 0x5e200000 & rd 31 << & rn 31 5 << & rm 31 16 }  // one.3diff
-        482 → { ^ | | 0x5e200800 & rd 31 << & rn 31 5 }  // one.2misc
-        483 → { ^ | | 0x5e210800 & rd 31 << & rn 31 5 }  // one.2misc.10
-        484 → { ^ | | 0x5e218800 & rd 31 << & rn 31 5 }  // one.2misc.18
-        485 → { ^ | | 0x5e21c800 & rd 31 << & rn 31 5 }  // one.2misc.1c
-        486 → { ^ | | 0x5ea1d800 & rd 31 << & rn 31 5 }  // one.2misc.1d
-        487 → { ^ | | 0x5e21e800 & rd 31 << & rn 31 5 }  // one.2misc.1e
-        488 → { ^ | | 0x7e300800 & rd 31 << & rn 31 5 }  // one.pair
-        489 → { ^ | | 0x5e000400 & rd 31 << & rn 31 5 }  // one.dup
+        466 → { ^ | | | | | 0x1f000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_608000 imm ) }  // fp.three
+        467 → { ^ | | | | 0x1e200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40F000 imm ) }  // fp.two
+        468 → { ^ | | | | | 0x1e200c00 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_400000 imm ) }  // fcsel
+        469 → { ^ | | | | 0x1e200400 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_40001F imm ) }  // fccmp
+        470 → { ^ | | | 0x1e202000 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40001F imm ) }  // fcmp
+        471 → { ^ | | 0x1e201000 & rd 31 ( a64_imm_insert_BITS_5FE000 imm ) }  // fmov.imm
+        472 → { ^ | | | 0x1e20c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fabs
+        473 → { ^ | | | 0x1e214000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_408000 imm ) }  // fneg.fsqrt
+        474 → { ^ | | | 0x1e244000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_438000 imm ) }  // frint
+        475 → { ^ | | | 0x1e200000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80590000 imm ) }  // fcvt.int
+        476 → { ^ | | | 0x1e240000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80410000 imm ) }  // fcvta.int
+        477 → { ^ | | | 0x1e000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_805BFC00 imm ) }  // fcvt.fixed
+        478 → { ^ | | | 0xf000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_60FFF800 imm ) }  // neon.element
+        479 → { ^ | | | 0x5f000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20FFF800 imm ) }  // one.element
+        480 → { ^ | | | | 0x5e200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F800 imm ) }  // one.3same
+        481 → { ^ | | | | 0x5e200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.3diff
+        482 → { ^ | | | 0x5e200800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.2misc
+        483 → { ^ | | | 0x5e210800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C07000 imm ) }  // one.2misc.10
+        484 → { ^ | | | 0x5e218800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C03000 imm ) }  // one.2misc.18
+        485 → { ^ | | | 0x5e21c800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C00000 imm ) }  // one.2misc.1c
+        486 → { ^ | | | 0x5ea1d800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20400000 imm ) }  // one.2misc.1d
+        487 → { ^ | | | 0x5e21e800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C01000 imm ) }  // one.2misc.1e
+        488 → { ^ | | | 0x7e300800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C1F000 imm ) }  // one.pair
+        489 → { ^ | | | 0x5e000400 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_1F0000 imm ) }  // one.dup
         490 → { ^ | 0xd51b4400 & rd 31 }  // msr.fpcr
         491 → { ^ | 0xd51b4420 & rd 31 }  // msr.fpsr
-        492 → { ^ 0xd503305f }  // clrex
-        493 → { ^ | | | 0x887f0000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldxp
-        494 → { ^ | | | | 0x88200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // stxp
-        495 → { ^ | | | 0x2b400000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adds.reg.lsr
-        496 → { ^ | | | 0x2b800000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adds.reg.asr
-        497 → { ^ | | | 0xac00000 & rd 31 << & rn 31 5 << & rm 31 16 }  // and.ror
-        498 → { ^ | | | 0x2ac00000 & rd 31 << & rn 31 5 << & rm 31 16 }  // orr.ror
-        499 → { ^ | | | 0x4ae00000 & rd 31 << & rn 31 5 << & rm 31 16 }  // eon.ror
-        500 → { ^ | | | 0x6ac00000 & rd 31 << & rn 31 5 << & rm 31 16 }  // ands.ror
-        501 → { ^ | | | 0x28000000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.np
-        502 → { ^ | | | 0x29800000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.w.pre
-        503 → { ^ | | | 0x68c00000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldpsw.post
-        504 → { ^ | | | 0x69c00000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldpsw.pre
-        505 → { ^ | | | 0x2c000000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.v.np
-        506 → { ^ | | | 0x2d000000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.s
-        507 → { ^ | | | 0x2c800000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.s.post
-        508 → { ^ | | | 0x2d800000 & rd 31 << & rn 31 5 << & ra 31 10 }  // ldst.s.pre
-        509 → { ^ | | 0x38000800 & rd 31 << & rn 31 5 }  // ldst.user
-        510 → { ^ | | 0x38800000 & rd 31 << & rn 31 5 }  // ldursb
-        511 → { ^ | 0xf8800000 << & rn 31 5 }  // prfum
+        492 → { ^ | 0xd503305f ( a64_imm_insert_BITS_F00 imm ) }  // clrex
+        493 → { ^ | | | | 0x887f0000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // ldxp
+        494 → { ^ | | | | | 0x88200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // stxp
+        495 → { ^ | | | | 0x2b400000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.lsr
+        496 → { ^ | | | | 0x2b800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.asr
+        497 → { ^ | | | | 0xac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // and.ror
+        498 → { ^ | | | | 0x2ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // orr.ror
+        499 → { ^ | | | | 0x4ae00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // eon.ror
+        500 → { ^ | | | | 0x6ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // ands.ror
+        501 → { ^ | | | | 0x28000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_807F8000 imm ) }  // ldst.np
+        502 → { ^ | | | | 0x29800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.w.pre
+        503 → { ^ | | | | 0x68c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.post
+        504 → { ^ | | | | 0x69c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.pre
+        505 → { ^ | | | | 0x2c000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_C07F8000 imm ) }  // ldst.v.np
+        506 → { ^ | | | | 0x2d000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s
+        507 → { ^ | | | | 0x2c800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.post
+        508 → { ^ | | | | 0x2d800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.pre
+        509 → { ^ | | | 0x38000800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C0DFF000 imm ) }  // ldst.user
+        510 → { ^ | | | 0x38800000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_5FF000 imm ) }  // ldursb
+        511 → { ^ | | 0xf8800000 << & rn 31 5 ( a64_imm_insert_BITS_1FF01F imm ) }  // prfum
         512 → { ^ | 0xd50b7a20 & rd 31 }  // dc.cvac
         513 → { ^ | 0xd50b7b20 & rd 31 }  // dc.cvau
         514 → { ^ | 0xd50b7e20 & rd 31 }  // dc.civac
@@ -528,9 +528,9 @@ $ `imm.nu`
         516 → { ^ | | 0xdac00400 & rd 31 << & rn 31 5 }  // rev16
         517 → { ^ | | 0x9eae0000 & rd 31 << & rn 31 5 }  // fmov.x.top
         518 → { ^ | | 0x9eaf0000 & rd 31 << & rn 31 5 }  // fmov.top.x
-        519 → { ^ | | 0x1ee24000 & rd 31 << & rn 31 5 }  // fcvt.from.h
-        520 → { ^ | | 0x1e23c000 & rd 31 << & rn 31 5 }  // fcvt.to.h
-        521 → { ^ 0xd4200000 }  // brk
+        519 → { ^ | | | 0x1ee24000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_8000 imm ) }  // fcvt.from.h
+        520 → { ^ | | | 0x1e23c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fcvt.to.h
+        521 → { ^ | 0xd4200000 ( a64_imm_insert_BITS_1FFFE0 imm ) }  // brk
         _ → { ^ -1 }
     }
 }

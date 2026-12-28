@@ -39,57 +39,66 @@ _start:
     //    -> writeback x21 = buf+10, load halfword at buf+10 = 0x7fff
     add x21, x19, #8
     ldrh w0, [x21, #2]!
-    str x21, [x20], #8        // dump writeback pointer (offset from buf)
+    sub x22, x21, x19
+    str x22, [x20], #8        // dump writeback pointer (offset from buf)
     str w0, [x20], #4         // dump loaded value
     // 2. ldrh.pre negative imm: x21 = buf+10; ldrh w1, [x21, #-2]!
     //    -> writeback x21 = buf+8, load halfword at buf+8 = 0x8001
     add x21, x19, #10
     ldrh w1, [x21, #-2]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str w1, [x20], #4
     // 3. ldrsb.x post: x21 = buf; ldrsb x2, [x21], #1
     //    -> load byte at buf = 0x80 (sign-extends to 0xffffffffffffff80),
     //       then writeback x21 = buf+1
     mov x21, x19
     ldrsb x2, [x21], #1
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x2, [x20], #8         // full 64-bit dump proves x-form extension
     // 4. ldrsb.x pre negative: x21 = buf+6; ldrsb x3, [x21, #-6]!
     //    -> writeback x21 = buf, load byte at buf = 0x80
     add x21, x19, #6
     ldrsb x3, [x21, #-6]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x3, [x20], #8
     // 5. ldrsb.x pre positive on 0x7f (positive byte): x21 = buf;
     //    ldrsb x4, [x21, #1]! -> writeback buf+1, load 0x7f
     mov x21, x19
     ldrsb x4, [x21, #1]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x4, [x20], #8
     // 6. ldrsh.pre x form on negative halfword: x21 = buf+8;
     //    ldrsh x5, [x21, #2]! -> writeback buf+10, load 0x7fff (positive)
     add x21, x19, #8
     ldrsh x5, [x21, #2]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x5, [x20], #8
     // 7. ldrsh.pre x form negative imm onto 0x8001: x21 = buf+10;
     //    ldrsh x6, [x21, #-2]! -> writeback buf+8, load 0x8001 -> sext
     add x21, x19, #10
     ldrsh x6, [x21, #-2]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x6, [x20], #8         // expect 0xffffffffffff8001
     // 8. ldrsh.w post: x21 = buf+8; ldrsh w7, [x21], #2
     //    -> load halfword at buf+8 = 0x8001 into W (sext to 32:
     //       0xffff8001, upper 32 zeroed), then writeback buf+10
     add x21, x19, #8
     ldrsh w7, [x21], #2
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x7, [x20], #8         // full 64-bit dump proves upper-half zeroing
     // 9. ldrsh.w pre positive: x21 = buf+8; ldrsh w8, [x21, #2]!
     //    -> writeback buf+10, load 0x7fff into W
     add x21, x19, #8
     ldrsh w8, [x21, #2]!
-    str x21, [x20], #8
+    sub x22, x21, x19
+    str x22, [x20], #8
     str x8, [x20], #8         // expect 0x000000000000ff... 0x7fff
     // 10. SP base: set sp to buf+16 area, ldrh.pre via sp
     //     (Rn=31 means SP in every load/store form)

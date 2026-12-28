@@ -39,7 +39,7 @@ $ `mem.nu`
 // range offset.
 
 @ elf_has ( Vec u ) img i off i n → b {
-    ^ & >= off 0 <= + off n ( vec_len [u] img )
+    ^ & & >= off 0 >= n 0 <= n - ( vec_len [u] img ) off
 }
 
 @ elf_u8 ( Vec u ) img i off → i {
@@ -135,7 +135,7 @@ $ `mem.nu`
     : i phnum ( elf_u16 img 56 )
 
     // the program header table must lie inside the file
-    ? | | < phentsize 56 == phnum 0 < phoff 0 { ^ ( elf_err EBadPhdr ) } {}
+    ? | | != phentsize 56 == phnum 0 < phoff 0 { ^ ( elf_err EBadPhdr ) } {}
     ? ! ( elf_has img phoff * phnum phentsize ) { ^ ( elf_err EBadPhdr ) } {}
 
     : ~ i pi 0
@@ -216,7 +216,7 @@ $ `mem.nu`
     : i phoff ( elf_u64 img 32 )
     : i phentsize ( elf_u16 img 54 )
     : i phnum ( elf_u16 img 56 )
-    ? | | < phentsize 56 == phnum 0 < phoff 0 { ^ -1 } {}
+    ? | | != phentsize 56 == phnum 0 < phoff 0 { ^ -1 } {}
     ? ! ( elf_has img phoff * phnum phentsize ) { ^ -1 } {}
     : ~ i pi 0
     : ~ i top 0

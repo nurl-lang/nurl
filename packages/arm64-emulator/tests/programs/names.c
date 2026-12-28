@@ -1,0 +1,131 @@
+// Names and descriptors where the easy answer is the wrong one.
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static void say(const char *what, long r) { printf("%s %ld %d\n", what, r, r < 0 ? errno : 0); }
+static void put(const char *name, const char *text) {
+  int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  write(fd, text, strlen(text));
+  close(fd);
+}
+static void show(const char *name) {
+  char b[64];
+  int fd = open(name, O_RDONLY);
+  int n = fd < 0 ? -1 : read(fd, b, 63);
+  b[n < 0 ? 0 : n] = 0;
+  printf("%s: %d \"%s\"\n", name, n, b);
+  if (fd >= 0) close(fd);
+}
+int main(int n, char **v) {
+  if (n > 1 && chdir(v[1])) return 99;
+  struct stat s;
+  char b[64] = {0};
+  // paths
+  mkdir("a", 0755);
+  mkdir("a/b", 0755);
+  put("a/file", "in a");
+  put("file", "at the top");
+  symlink("a/b", "link");
+  show("link/../file");
+  say("missing/..", open("missing/../file", O_RDONLY));
+  say("file/", open("file/", O_RDONLY));
+  say("file/ trunc", open("file/", O_RDWR | O_TRUNC));
+  show("file");
+  say("new/", open("new/", O_RDWR | O_CREAT, 0644));
+  say("mkdir new/", mkdir("new/", 0755));
+  say("empty", open("", O_RDONLY));
+  say("chdir empty", chdir(""));
+  say("stat empty", stat("", &s));
+  say("nofollow", open("link", O_RDONLY | O_NOFOLLOW) < 0);
+  say("w ok", access("file", W_OK));
+  // stat by descriptor
+  int fd = open("file", O_RDWR);
+  s.st_size = 0;
+  say("empty path", fstatat(fd, "", &s, AT_EMPTY_PATH));
+  printf("%ld\n", (long)s.st_size);
+  // truncation is seen by who has it open
+  int other = open("file", O_RDWR | O_TRUNC);
+  fstat(fd, &s);
+  printf("size %ld read %zd\n", (long)s.st_size, read(fd, b, 9));
+  close(other);
+  // renames, of itself and of the directory above
+  say("rename self", rename("file", "file"));
+  write(fd, "kept", 4);
+  close(fd);
+  show("file");
+  fd = open("a/file", O_RDWR);
+  rename("a", "moved");
+  write(fd, "IN", 2);
+  close(fd);
+  show("moved/file");
+  // the kinds in a directory
+  DIR *d = opendir("moved");
+  int dirs = 0, files = 0;
+  for (struct dirent *e; (e = readdir(d));) dirs += e->d_type == DT_DIR, files += e->d_type == DT_REG;
+  closedir(d);
+  printf("%d directories, %d files\n", dirs, files);
+  // what was moved before an element failed counts
+  fd = open("file", O_RDWR);
+  struct iovec io[2] = {{b, 1}, {(void *)-4096, 4}};
+  say("readv", readv(fd, io, 2));
+  say("position", lseek(fd, 0, SEEK_CUR));
+  say("preadv", preadv(fd, io, 2, 0));
+  close(fd);
+  int p[2];
+  pipe(p);
+  write(p[1], "x", 1);
+  struct iovec one[2] = {{b, 1}, {b + 1, 1}};
+  say("pipe readv", readv(p[0], one, 2));
+  // descriptors
+  say("dupfd", fcntl(1, F_DUPFD, 1 << 30));
+  int e = eventfd(3, EFD_NONBLOCK), f = dup(e);
+  unsigned long long x = 4;
+  write(f, &x, 8);
+  read(e, &x, 8);
+  say("shared count", x);
+  say("empty now", read(f, &x, 8));
+  x = 1ull << 63;
+  write(e, &x, 8);
+  say("no room", write(f, &x, 8));
+  x = 0;
+  read(f, &x, 8);
+  printf("%llx\n", x);
+  fflush(stdout);
+  // a child takes what the parent waits for
+  int g = eventfd(0, 0);
+  if (!fork()) {
+    x = 5;
+    write(g, &x, 8);
+    _exit(0);
+  }
+  read(g, &x, 8);
+  say("from the child", x);
+  wait(0);
+  // one that has ended comes before one that runs
+  int hold[2];
+  pipe(hold);
+  pid_t done = fork();
+  if (!done) _exit(3);
+  waitid(P_PID, done, &(siginfo_t){0}, WEXITED | WNOWAIT);
+  pid_t runs = fork();
+  if (!runs) {
+    close(hold[1]);
+    read(hold[0], b, 1);
+    _exit(4);
+  }
+  int st = 0;
+  pid_t got = 0;
+  while (!(got = waitpid(-1, &st, WNOHANG))) usleep(1000);
+  printf("%d %d\n", got == done, WEXITSTATUS(st));
+  close(hold[1]);
+  waitpid(runs, &st, 0);
+  printf("%d\n", WEXITSTATUS(st));
+}

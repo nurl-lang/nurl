@@ -146,10 +146,36 @@ $ `gen/decode.nu`
 
 // ── operand tokens ──────────────────────────────────────────────
 
+// The value a logical immediate stands for, from N:immr:imms: a run of ones,
+// turned right by immr, in an element that is repeated over the register.
+@ logic_mask i imm b isw → i {
+    : i s & imm 63
+    : i r & >> imm 6 63
+    // the element's size is the highest bit of N:NOT(imms)
+    : i width | << & >> imm 12 1 6 ^^ s 63
+    : ~ i len 6
+    ~ & > len 0 == & >> width len 1 0 { = len - len 1 }
+    : i size << 1 len
+    : i ones + & s - size 1 1
+    : i turn & r - size 1
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ? isw 32 64 {
+        ? < % + k turn size ones { = out | out << 1 k } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // the immediate token: hex but for svc (decimal 0 only) and the lsl #12
 // rows (raw field, then the shift)
-@ push_imm String o i op i fmt i imm → v {
+@ push_imm String o i op i fmt i imm b isw → v {
     ( string_push_char o 35 )
+    ? == fmt IMMF_LOGIC { ( push_hex o ( logic_mask imm isw ) ) ^ v } {}
+    // the value and the flags lie side by side
+    // N is the width once more
+    ? == fmt IMMF_EXTR { ( push_hex o & imm 63 ) ^ v } {}
+    ? == fmt IMMF_CCMP { ( push_hex o >> imm 4 ) ^ v } {}
     ? == op OP_SVC {
         ? == imm 0 { ( string_push_char o 48 ) ^ v } {}
         ( push_hex o imm )
@@ -181,31 +207,67 @@ $ `gen/decode.nu`
 }
 
 // the target token: pc + imm, on the pc's page for adrp
-@ push_target String o i op i pc i imm → v {
+@ push_target String o i op i fmt i pc i imm → v {
+    // tbz and tbnz: the distance lies above the bit's number
+    ? == fmt IMMF_TB14 { ( push_shex o + pc << >> imm 8 2 ) ^ v } {}
     ? == op OP_ADRP { ( push_shex o + & pc ~ 4095 imm ) ^ v } {}
     ( push_shex o + pc imm )
 }
 
-// log2 of a byte count (1/2/4/8), for the register-offset shift
+// log2 of a byte count (1/2/4/8/16), for the register-offset shift
 @ log2_bytes i bytes → i {
     ?? bytes {
         1 → { ^ 0 }
         2 → { ^ 1 }
         4 → { ^ 2 }
+        16 → { ^ 4 }
         _ → { ^ 3 }
     }
 }
 
-// the register-offset memory token: [rn, rm, lsl #shift], the shift being
-// log2 of the class's byte count (option LSL scaled — the only reg row)
-@ push_memreg String o ( Vec String ) cw i rn i rm → v {
+// how a register is extended, by the option field
+@ ext_name i option → s {
+    ^ ?? & option 7 {
+        0 → `uxtb`
+        1 → `uxth`
+        2 → `uxtw`
+        3 → `uxtx`
+        4 → `sxtb`
+        5 → `sxth`
+        6 → `sxtw`
+        _ → `sxtx`
+    }
+}
+
+// The register-offset memory token. The immediate is option:S; with S the
+// register is shifted by log2 of the class's byte count.
+@ push_memreg String o ( Vec String ) cw i rn i rm i imm → v {
+    : i option >> imm 1
+    : b scaled != & imm 1 0
     ( string_push_char o 91 )
     ( push_basereg o rn )
     ( string_push_str o `, ` )
-    ( push_reg o rm F F )
-    ( string_push_str o `, lsl #` )
-    ( string_push_int o ( log2_bytes ( num ( vec_at [String] cw 1 ) ) ) )
+    ( push_reg o rm != & option 3 3 F )
+    ? | != option 3 scaled {
+        ( string_push_str o `, ` )
+        ( string_push_str o ? == option 3 `lsl` ( ext_name option ) )
+        ? scaled {
+            ( string_push_str o ` #` )
+            ( string_push_int o ( log2_bytes ( num ( vec_at [String] cw 1 ) ) ) )
+        } {}
+    } {}
     ( string_push_char o 93 )
+}
+
+// The extension of an extended-register operand, option:imm3. Next to the
+// stack pointer the one that changes nothing is written lsl, or not at all.
+@ push_ext String o i imm b isw b sp → v {
+    : i option >> imm 3
+    : i shift & imm 7
+    : b plain & sp == option ? isw 2 3
+    ? & plain == shift 0 { ^ v } {}
+    ( string_push_str o ? plain `lsl` ( ext_name option ) )
+    ? != shift 0 { ( string_push_str o ` #` ) ( string_push_int o shift ) } {}
 }
 
 // a shift token (`lsl#imm` etc): the name before the #, decimal amount.
@@ -233,6 +295,15 @@ $ `gen/decode.nu`
     ? ( nurl_str_eq ts `mem` ) { ^ 8 } {}
     ? ( nurl_str_eq ts `target` ) { ^ 9 } {}
     ? ( nurl_str_eq ts `memreg` ) { ^ 11 } {}
+    ? ( nurl_str_eq ts `rs` ) { ^ 12 } {}
+    ? ( nurl_str_eq ts `ext` ) { ^ 13 } {}
+    ? ( nurl_str_eq ts `bit` ) { ^ 14 } {}
+    ? ( nurl_str_eq ts `nzcv` ) { ^ 15 } {}
+    ? ( nurl_str_eq ts `ft` ) { ^ 19 } {}
+    ? ( nurl_str_eq ts `ft2` ) { ^ 20 } {}
+    ? | ( nurl_str_eq ts `vd` ) ( nurl_str_eq ts `vt` ) { ^ 16 } {}
+    ? ( nurl_str_eq ts `vn` ) { ^ 17 } {}
+    ? ( nurl_str_eq ts `vm` ) { ^ 18 } {}
     ? >= ( nurl_str_find ts `#` ) 0 { ^ 10 } {}
     ^ 0
 }
@@ -282,12 +353,33 @@ $ `gen/decode.nu`
     ( string_push_str o `, #` ) ( string_push_int o + imms 1 )
 }
 
+// The rows of class `shifted`, which leave the width, the inversion of the last
+// operand and the amount open.
+@ disas_shifted String o ( Vec String ) nc i word i rd i rn i rm → v {
+    : s base ( string_data ( vec_at [String] nc 0 ) )
+    : i isw ? == & >> word 31 1 0 1 0
+    : b logic == & >> word 24 31 10
+    : b inverted & logic != & >> word 21 1 0
+    ( string_push_str o ? ! inverted base ? ( nurl_str_eq base `and` ) `bic` ? ( nurl_str_eq base `orr` ) `orn` ? ( nurl_str_eq base `eor` ) `eon` `bics` )
+    ( string_push_char o 32 )
+    ( push_reg o rd isw F )
+    ( string_push_str o `, ` )
+    ( push_reg o rn isw F )
+    ( string_push_str o `, ` )
+    ( push_reg o rm isw F )
+    : i kind & >> word 22 3
+    ? & == kind 0 == & >> word 10 63 0 { ^ v } {}
+    ( string_push_str o `, ` )
+    ( push_shift o ( string_from ?? kind { 0 → `lsl#` 1 → `lsr#` 2 → `asr#` _ → `ror#` } ) & >> word 10 63 )
+}
+
 // movz/movn/movk: the mov alias (shifted value, resp. inverted value
 // masked to the register width), or movk with its lsl #shift
 @ disas_movw String o i rd i imm i isw ( Vec String ) cw → v {
     : s wc ( string_data ( vec_at [String] cw 1 ) )
     : i shift ( num ( vec_at [String] cw 2 ) )
-    : i field >> imm shift
+    // the topmost field has the value's sign bit
+    : i field & >> imm shift 65535
     ? ( nurl_str_eq wc `movk` ) {
         ( string_push_str o `movk ` )
         ( push_reg o rd isw F )
@@ -419,6 +511,11 @@ $ `gen/decode.nu`
         ^ out
     } {}
 
+    ? ( nurl_str_eq kind `shifted` ) {
+        ( disas_shifted out nc word rd rn rm )
+        ^ out
+    } {}
+
     // ── the alias paths ──
     ? == op OP_B_COND {
         ( string_push_str out `b.` )
@@ -435,18 +532,18 @@ $ `gen/decode.nu`
         ( disas_movw out rd imm isw cw )
         ^ out
     } {}
-    ? & | == op OP_ADDS == op OP_ADDS_W == rd 31 {
+    ? & | | == op OP_ADDS == op OP_ADDS_W | == op OP_ADDS_LSL12 == op OP_ADDS_W_LSL12 == rd 31 {
         ( string_push_str out `cmn ` )
         ( push_reg out rn isw T )
         ( string_push_str out `, ` )
-        ( push_imm out op fmt imm )
+        ( push_imm out op fmt imm isw )
         ^ out
     } {}
-    ? & | == op OP_SUBS == op OP_SUBS_W == rd 31 {
+    ? & | | == op OP_SUBS == op OP_SUBS_W | == op OP_SUBS_LSL12 == op OP_SUBS_W_LSL12 == rd 31 {
         ( string_push_str out `cmp ` )
         ( push_reg out rn isw T )
         ( string_push_str out `, ` )
-        ( push_imm out op fmt imm )
+        ( push_imm out op fmt imm isw )
         ^ out
     } {}
     ? & == op OP_SUBS_REG == rd 31 {
@@ -493,6 +590,14 @@ $ `gen/decode.nu`
         ^ out
     } {}
 
+    ? & | == op OP_ANDS_IMM == op OP_ANDS_IMM_W == rd 31 {
+        ( string_push_str out `tst ` )
+        ( push_reg out rn isw F )
+        ( string_push_str out `, ` )
+        ( push_imm out op fmt imm isw )
+        ^ out
+    } {}
+
     // ── the generic path: mnemonic, then the operands tokens ──
     : s base ( string_data ( vec_at [String] nc 0 ) )
     : s mn ? ( nurl_str_eq base `lslv` ) `lsl` ? ( nurl_str_eq base `lsrv` ) `lsr` base
@@ -500,21 +605,37 @@ $ `gen/decode.nu`
     ? == ( nurl_str_len ops ) 0 { ^ out } {}
     ( string_push_char out 32 )
     : ( Vec String ) toks ( string_split ( string_from ops ) `,` )
+    // where 31 is the stack pointer: not in what sets the flags
+    : b isext ( nurl_str_eq kind `ext` )
+    : b sets ? < ( vec_len [String] cw ) 2 F | ( nurl_str_eq ( string_data ( vec_at [String] cw 1 ) ) `adds` ) | ( nurl_str_eq ( string_data ( vec_at [String] cw 1 ) ) `subs` ) ( nurl_str_eq ( string_data ( vec_at [String] cw 1 ) ) `ands` )
+    : b dsp & | | alui isext != ( nurl_str_eq kind `logi` ) 0 ! sets
+    : b nsp | alui isext
     : ~ b first T
     ~ t toks {
         : String piece ( string_new )
         ?? ( token_kind ( string_data t ) ) {
-            1 → { ( push_reg piece rd isw alui ) }
-            2 → { ( push_reg piece rn isw alui ) }
-            3 → { ( push_reg piece rm isw F ) }
+            1 → { ( push_reg piece rd isw dsp ) }
+            2 → { ( push_reg piece rn isw nsp ) }
+            3 → { ( push_reg piece rm | isw & isext != & >> imm 3 3 3 F ) }
             4 → { ( push_reg piece ra isw F ) }
             5 → { ( push_reg piece rd isw F ) }
-            6 → { ( push_imm piece op fmt imm ) }
+            6 → { ( push_imm piece op fmt imm isw ) }
             7 → { ( string_push_str piece ( cond_name c ) ) }
             8 → { ( push_mem piece cw rn imm ) }
-            9 → { ( push_target piece op pc imm ) }
+            9 → { ( push_target piece op fmt pc imm ) }
             10 → { ( push_shift piece t imm ) }
-            11 → { ( push_memreg piece cw rn rm ) }
+            11 → { ( push_memreg piece cw rn rm imm ) }
+            // a store-exclusive answers in a w register
+            12 → { ( push_reg piece rm T F ) }
+            13 → { ( push_ext piece imm isw | == rn 31 & == rd 31 ! sets ) }
+            14 → { ( string_push_char piece 35 ) ( push_hex piece & imm 63 ) }
+            15 → { ( string_push_char piece 35 ) ( push_hex piece & imm 15 ) }
+            16 → { ( string_push_char piece 118 ) ( string_push_int piece rd ) }
+            17 → { ( string_push_char piece 118 ) ( string_push_int piece rn ) }
+            // b, h, s, d or q: the third word of the class
+            19 → { ( string_append piece ( string_clone ( vec_at [String] cw 2 ) ) ) ( string_push_int piece rd ) }
+            20 → { ( string_append piece ( string_clone ( vec_at [String] cw 2 ) ) ) ( string_push_int piece ra ) }
+            18 → { ( string_push_char piece 118 ) ( string_push_int piece rm ) }
         }
         ? > ( string_len piece ) 0 {
             ? ! first { ( string_push_str out `, ` ) } {}

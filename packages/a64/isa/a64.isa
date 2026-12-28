@@ -369,12 +369,12 @@ cbz.w | 00110100iiiiiiiiiiiiiiiiiiiddddd | CB19 | rt,target | cb cbz
 cbnz.w | 00110101iiiiiiiiiiiiiiiiiiiddddd | CB19 | rt,target | cb cbnz
 tbz | i0110110iiiiiiiiiiiiiiiiiiiddddd | TB14 | rt,bit,target | tbs tbz
 tbnz | i0110111iiiiiiiiiiiiiiiiiiiddddd | TB14 | rt,bit,target | tbs tbnz
-ccmp.imm.w | 01111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,c,nzcv | ccmp imm ccmp
-ccmp.imm | 11111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,c,nzcv | ccmp imm ccmp
-ccmn.imm.w | 00111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,c,nzcv | ccmp imm ccmn
-ccmn.imm | 10111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,c,nzcv | ccmp imm ccmn
-ccmp.reg.w | 01111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,c,nzcv | ccmp reg ccmp
-ccmp.reg | 11111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,c,nzcv | ccmp reg ccmp
+ccmp.imm.w | 01111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmp
+ccmp.imm | 11111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmp
+ccmn.imm.w | 00111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmn
+ccmn.imm | 10111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmn
+ccmp.reg.w | 01111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,nzcv,c | ccmp reg ccmp
+ccmp.reg | 11111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,nzcv,c | ccmp reg ccmp
 csel.w | 00011010100mmmmmcccc00nnnnnddddd | - | rd,rn,rm,c | cond csel
 csinc.w | 00011010100mmmmmcccc01nnnnnddddd | - | rd,rn,rm,c | cond csinc
 csinv.w | 01011010100mmmmmcccc00nnnnnddddd | - | rd,rn,rm,c | cond csinv
@@ -461,68 +461,68 @@ stlr | 1100100010011111111111nnnnnddddd | - | rt,mem | store 8 excl
 ldar | 1100100011011111111111nnnnnddddd | - | rt,mem | load 8 u excl
 
 # --- rung 0 checkpoint B: FP/SIMD data movement (memset/memcpy) ---
-str.b | 0011110100iiiiiiiiiiiinnnnnddddd | UOFF0 | rd,rn,imm | fstore 1 b uoff
-ldr.b | 0011110101iiiiiiiiiiiinnnnnddddd | UOFF0 | rd,rn,imm | fload 1 b uoff
-str.h | 0111110100iiiiiiiiiiiinnnnnddddd | UOFF1 | rd,rn,imm | fstore 2 h uoff
-ldr.h | 0111110101iiiiiiiiiiiinnnnnddddd | UOFF1 | rd,rn,imm | fload 2 h uoff
-str.s | 1011110100iiiiiiiiiiiinnnnnddddd | UOFF2 | rd,rn,imm | fstore 4 s uoff
-ldr.s | 1011110101iiiiiiiiiiiinnnnnddddd | UOFF2 | rd,rn,imm | fload 4 s uoff
-str.d | 1111110100iiiiiiiiiiiinnnnnddddd | UOFF3 | rd,rn,imm | fstore 8 d uoff
-ldr.d | 1111110101iiiiiiiiiiiinnnnnddddd | UOFF3 | rd,rn,imm | fload 8 d uoff
-str.q | 0011110110iiiiiiiiiiiinnnnnddddd | UOFF4 | rd,rn,imm | fstore 16 q uoff
-ldr.q | 0011110111iiiiiiiiiiiinnnnnddddd | UOFF4 | rd,rn,imm | fload 16 q uoff
-stur.b | 00111100000iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fstore 1 b unscaled
-ldur.b | 00111100010iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fload 1 b unscaled
-stur.h | 01111100000iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fstore 2 h unscaled
-ldur.h | 01111100010iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fload 2 h unscaled
-stur.s | 10111100000iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fstore 4 s unscaled
-ldur.s | 10111100010iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fload 4 s unscaled
-stur.d | 11111100000iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fstore 8 d unscaled
-ldur.d | 11111100010iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fload 8 d unscaled
-stur.q | 00111100100iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fstore 16 q unscaled
-ldur.q | 00111100110iiiiiiiii00nnnnnddddd | SIMM9 | rd,rn,imm | fload 16 q unscaled
-str.b.post | 00111100000iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fstore 1 b post
-str.b.pre | 00111100000iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fstore 1 b pre
-ldr.b.post | 00111100010iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fload 1 b post
-ldr.b.pre | 00111100010iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fload 1 b pre
-str.h.post | 01111100000iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fstore 2 h post
-str.h.pre | 01111100000iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fstore 2 h pre
-ldr.h.post | 01111100010iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fload 2 h post
-ldr.h.pre | 01111100010iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fload 2 h pre
-str.s.post | 10111100000iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fstore 4 s post
-str.s.pre | 10111100000iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fstore 4 s pre
-ldr.s.post | 10111100010iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fload 4 s post
-ldr.s.pre | 10111100010iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fload 4 s pre
-str.d.post | 11111100000iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fstore 8 d post
-str.d.pre | 11111100000iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fstore 8 d pre
-ldr.d.post | 11111100010iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fload 8 d post
-ldr.d.pre | 11111100010iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fload 8 d pre
-str.q.post | 00111100100iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fstore 16 q post
-str.q.pre | 00111100100iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fstore 16 q pre
-ldr.q.post | 00111100110iiiiiiiii01nnnnnddddd | SIMM9 | rd,rn,imm | fload 16 q post
-ldr.q.pre | 00111100110iiiiiiiii11nnnnnddddd | SIMM9 | rd,rn,imm | fload 16 q pre
-stp.d | 0110110100iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fstore 8 d pair
-ldp.d | 0110110101iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fload 8 d pair
-stp.d.post | 0110110010iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fstore 8 d pair post
-ldp.d.post | 0110110011iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fload 8 d pair post
-stp.d.pre | 0110110110iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fstore 8 d pair pre
-ldp.d.pre | 0110110111iiiiiiiaaaaannnnnddddd | PAIR3 | rd,ra,rn,imm | fload 8 d pair pre
-stp.q | 1010110100iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fstore 16 q pair
-ldp.q | 1010110101iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fload 16 q pair
-stp.q.post | 1010110010iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fstore 16 q pair post
-ldp.q.post | 1010110011iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fload 16 q pair post
-stp.q.pre | 1010110110iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fstore 16 q pair pre
-ldp.q.pre | 1010110111iiiiiiiaaaaannnnnddddd | PAIR4 | rd,ra,rn,imm | fload 16 q pair pre
-str.b.reg | 00111100001mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fstore 1 b reg
-ldr.b.reg | 00111100011mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fload 1 b reg
-str.h.reg | 01111100001mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fstore 2 h reg
-ldr.h.reg | 01111100011mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fload 2 h reg
-str.s.reg | 10111100001mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fstore 4 s reg
-ldr.s.reg | 10111100011mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fload 4 s reg
-str.d.reg | 11111100001mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fstore 8 d reg
-ldr.d.reg | 11111100011mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fload 8 d reg
-str.q.reg | 00111100101mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fstore 16 q reg
-ldr.q.reg | 00111100111mmmmmiiii10nnnnnddddd | REGZ | rd,rn,rm,imm | fload 16 q reg
+str.b | 0011110100iiiiiiiiiiiinnnnnddddd | UOFF0 | ft,mem | fstore 1 b uoff
+ldr.b | 0011110101iiiiiiiiiiiinnnnnddddd | UOFF0 | ft,mem | fload 1 b uoff
+str.h | 0111110100iiiiiiiiiiiinnnnnddddd | UOFF1 | ft,mem | fstore 2 h uoff
+ldr.h | 0111110101iiiiiiiiiiiinnnnnddddd | UOFF1 | ft,mem | fload 2 h uoff
+str.s | 1011110100iiiiiiiiiiiinnnnnddddd | UOFF2 | ft,mem | fstore 4 s uoff
+ldr.s | 1011110101iiiiiiiiiiiinnnnnddddd | UOFF2 | ft,mem | fload 4 s uoff
+str.d | 1111110100iiiiiiiiiiiinnnnnddddd | UOFF3 | ft,mem | fstore 8 d uoff
+ldr.d | 1111110101iiiiiiiiiiiinnnnnddddd | UOFF3 | ft,mem | fload 8 d uoff
+str.q | 0011110110iiiiiiiiiiiinnnnnddddd | UOFF4 | ft,mem | fstore 16 q uoff
+ldr.q | 0011110111iiiiiiiiiiiinnnnnddddd | UOFF4 | ft,mem | fload 16 q uoff
+stur.b | 00111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 1 b unscaled
+ldur.b | 00111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 1 b unscaled
+stur.h | 01111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 2 h unscaled
+ldur.h | 01111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 2 h unscaled
+stur.s | 10111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 4 s unscaled
+ldur.s | 10111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 4 s unscaled
+stur.d | 11111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 8 d unscaled
+ldur.d | 11111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 8 d unscaled
+stur.q | 00111100100iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 16 q unscaled
+ldur.q | 00111100110iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 16 q unscaled
+str.b.post | 00111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 1 b post
+str.b.pre | 00111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 1 b pre
+ldr.b.post | 00111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 1 b post
+ldr.b.pre | 00111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 1 b pre
+str.h.post | 01111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 2 h post
+str.h.pre | 01111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 2 h pre
+ldr.h.post | 01111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 2 h post
+ldr.h.pre | 01111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 2 h pre
+str.s.post | 10111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 4 s post
+str.s.pre | 10111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 4 s pre
+ldr.s.post | 10111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 4 s post
+ldr.s.pre | 10111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 4 s pre
+str.d.post | 11111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 8 d post
+str.d.pre | 11111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 8 d pre
+ldr.d.post | 11111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 8 d post
+ldr.d.pre | 11111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 8 d pre
+str.q.post | 00111100100iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 16 q post
+str.q.pre | 00111100100iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 16 q pre
+ldr.q.post | 00111100110iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 16 q post
+ldr.q.pre | 00111100110iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 16 q pre
+stp.d | 0110110100iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair
+ldp.d | 0110110101iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair
+stp.d.post | 0110110010iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair post
+ldp.d.post | 0110110011iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair post
+stp.d.pre | 0110110110iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair pre
+ldp.d.pre | 0110110111iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair pre
+stp.q | 1010110100iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair
+ldp.q | 1010110101iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair
+stp.q.post | 1010110010iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair post
+ldp.q.post | 1010110011iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair post
+stp.q.pre | 1010110110iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair pre
+ldp.q.pre | 1010110111iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair pre
+str.b.reg | 00111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 1 b reg
+ldr.b.reg | 00111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 1 b reg
+str.h.reg | 01111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 2 h reg
+ldr.h.reg | 01111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 2 h reg
+str.s.reg | 10111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 4 s reg
+ldr.s.reg | 10111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 4 s reg
+str.d.reg | 11111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 8 d reg
+ldr.d.reg | 11111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 8 d reg
+str.q.reg | 00111100101mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 16 q reg
+ldr.q.reg | 00111100111mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 16 q reg
 dup.gen | 0i001110000iiiii000011nnnnnddddd | DUPK | rd,rn,imm | ndup
 fmov.s | 0001111000100000010000nnnnnddddd | - | rd,rn | fmov ss
 fmov.d | 0001111001100000010000nnnnnddddd | - | rd,rn | fmov dd
@@ -1090,8 +1090,8 @@ one.dup      | 01011110000iiiii000001nnnnnddddd | - | vd,vn | vector
 
 # the control register takes rounding to nearest-even only; the status
 # register is not kept
-msr.fpcr     | 110101010001101101000100000ddddd | - | rd | sys msr
-msr.fpsr     | 110101010001101101000100001ddddd | - | rd | sys msr
+msr.fpcr     | 110101010001101101000100000ddddd | - | rd | sys msr FPCR
+msr.fpsr     | 110101010001101101000100001ddddd | - | rd | sys msr FPSR
 
 # exclusive pairs, and giving up the mark
 clrex        | 11010101000000110011iiii01011111 | - | - | sys clrex

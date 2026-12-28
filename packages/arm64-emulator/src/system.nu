@@ -126,7 +126,7 @@ $ `interp.nu`
             F → {}
             T fm → {
                 : ~ i dl . . fm cpu wait_deadline
-                ? & != dl 0 | == earliest 0 < dl earliest { = earliest dl } {}
+                ? & & == . . fm cpu tstate 1 != dl 0 | == earliest 0 < dl earliest { = earliest dl } {}
                 : i alarm . . fm signals alarm_at
                 ? & != alarm 0 | == earliest 0 < alarm earliest { = earliest alarm } {}
                 : ~ i j 0
@@ -135,7 +135,7 @@ $ `interp.nu`
                         F → {}
                         T c → {
                             : i d . c wait_deadline
-                            ? & != d 0 | == earliest 0 < d earliest { = earliest d } {}
+                            ? & & == . c tstate 1 != d 0 | == earliest 0 < d earliest { = earliest d } {}
                         }
                     }
                     = j + j 1
@@ -161,7 +161,7 @@ $ `interp.nu`
             F → {}
             T fm → {
                 : ~ i dl . . fm cpu wait_deadline
-                ? & & != dl 0 <= dl now | == best -1 < dl earliest {
+                ? & & & == . . fm cpu tstate 1 != dl 0 <= dl now | == best -1 < dl earliest {
                     = best k
                     = earliest dl
                 } {}
@@ -171,7 +171,7 @@ $ `interp.nu`
                         F → {}
                         T c → {
                             : i d . c wait_deadline
-                            ? & & != d 0 <= d now | == best -1 < d earliest {
+                            ? & & & == . c tstate 1 != d 0 <= d now | == best -1 < d earliest {
                                 = best k
                                 = earliest d
                             } {}
@@ -191,7 +191,7 @@ $ `interp.nu`
             // wake the due thread: the current one first, then the
             // first due parked one
             : ~ b woke F
-            ? & != . . fm cpu wait_deadline 0 <= . . fm cpu wait_deadline now {
+            ? & & == . . fm cpu tstate 1 != . . fm cpu wait_deadline 0 <= . . fm cpu wait_deadline now {
                 = . . fm cpu tstate 0
                 = . . fm cpu wait_deadline 0
                 = . . fm cpu wait_addr -1
@@ -204,7 +204,7 @@ $ `interp.nu`
                 : ~ i j 0
                 ~ & < j ( vec_len [Cpu] . fm parked ) ! woke {
                     ( vec_update [Cpu] . fm parked j \ inout Cpu c → v {
-                        ? & & != . c wait_deadline 0 <= . c wait_deadline now ! woke {
+                        ? & & & == . c tstate 1 != . c wait_deadline 0 <= . c wait_deadline now ! woke {
                             = . c tstate 0
                             = . c wait_deadline 0
                             = . c wait_addr -1
@@ -298,12 +298,12 @@ $ `interp.nu`
         : ~ i k 0
         ~ < k ( vec_len [ProcEntry] . s procs ) {
             : ProcEntry e ( vec_at [ProcEntry] . s procs k )
-            ? & == . e pid my_pid != . e xsignal 0 { = p . e ppid } {}
+            ? & == . e pid my_pid != . e xsignal 0 { = p | << . e ppid 8 . e xsignal } {}
             = k + k 1
         }
         ^ p
     } )
-    ? != parent 0 { : b told ( signal_process m parent SIGCHLD ) } {}
+    ? != parent 0 { : b told ( signal_process m >> parent 8 & parent 255 ) } {}
     ( sys_bump m )
     : ~ i k 0
     ~ < k ( vec_len [GuestFd] . m fds ) {
@@ -312,9 +312,18 @@ $ `interp.nu`
             F → {}
             T f → { = kind . f kind }
         }
-        ? | != kind -1 != kind 0 { ( fd_close m k ) } {}
+        ? | != kind -1 != kind 0 { : i r ( fd_close m k ) } {}
         = k + k 1
     }
+}
+
+// The last chance for what the host has not taken yet. T, and a line about it,
+// when it does not take it now either.
+@ system_lost Machine m → b {
+    : i n ( bodies_sync m )
+    ? == n 0 { ^ F } {}
+    ( nurl_eprintln ( nurl_str_cat `arm64-emulator: files whose last changes could not be written: ` ( nurl_str_int n ) ) )
+    ^ T
 }
 
 // Merge a dead child's capture buffers into the root process (pid 1)
@@ -441,14 +450,14 @@ $ `interp.nu`
                 ? ( nurl_str_eq . cur stop `exit` ) {
                     ( system_record_exit cur )
                     ? == . cur pid 1 {
-                        ( bodies_sync cur )
                         = exit_code ? >= . cur exit_code 256 - . cur exit_code 128 . cur exit_code
+                        ? & ( system_lost cur ) == exit_code 0 { = exit_code 1 } {}
                         = done T
                     } {
                         ( system_merge_output rest cur )
                     }
                 } {
-                    ( bodies_sync cur )
+                    : b lost ( system_lost cur )
                     ( system_report cur stats total )
                     = failed T
                     = done T

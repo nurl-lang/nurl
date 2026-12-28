@@ -92,10 +92,12 @@ instructions, and most system registers.
 - **Families in one row.** Most vector and floating-point operations share a row by
   class (`neon.3same`, `fp.two`, …). `a64_decode` says which class it is; the
   caller reads the rest from the word.
-- **The disassembler** prints the forms of `tests/ref.s` as LLVM does. Others come
-  out differently: logical immediates as their raw field, extended registers
-  without the extension, `tbz` without the bit, vector classes by the name of the
-  row, and a branch to before address 0 as a negative number.
+- **The disassembler** prints the forms of `tests/ref.s` as LLVM does. Among the
+  others some differ: not every alias is chosen (`subs xzr, …` for `cmp`),
+  vector classes print the name of the row and the numbers of their registers,
+  and a branch to before address 0 is a negative number. Of random words of
+  every row, two in three print the same as `llvm-objdump` prints; most of the
+  rest are vector classes and reserved words.
 
 ## Tests
 

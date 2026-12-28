@@ -80,9 +80,9 @@ $ `stdlib/core/string.nu`
 // page. Only fully-contained accesses route to a device.
 @ mem_dev Mem m i addr i n → i {
     ? . m system {
-        : b in_uart & >= addr UART_BASE <= + addr n + UART_BASE UART_SIZE
+        : b in_uart & >= addr UART_BASE <= addr - + UART_BASE UART_SIZE n
         ? in_uart { ^ 1 } {}
-        : b in_fin & >= addr FIN_BASE <= + addr n + FIN_BASE FIN_SIZE
+        : b in_fin & >= addr FIN_BASE <= addr - + FIN_BASE FIN_SIZE n
         ? in_fin { ^ 2 } {}
     } {}
     ^ 0
@@ -115,10 +115,9 @@ $ `stdlib/core/string.nu`
 }
 
 // Is [addr, addr+n) inside the window? A negative addr (a wrapped
-// guest offset) faults too, and addr+n wraps negative before it could
-// pass the upper check.
+// guest offset) faults too. The sum is never made: it could wrap.
 @ mem_ok Mem m i addr i n → b {
-    ^ & >= addr 0 <= + addr n . m size
+    ^ & & >= addr 0 >= n 0 <= n - . m size addr
 }
 
 // ── little-endian reads ──────────────────────────────────────────
@@ -269,7 +268,7 @@ inline @ mem_w64_in inout Mem m i addr i val → v { ( slice_put_u64_le ( slice_
 }
 
 @ mem_ok_src ( Vec u ) src i off i n → b {
-    ^ & >= off 0 <= + off n ( vec_len [u] src )
+    ^ & & >= off 0 >= n 0 <= n - ( vec_len [u] src ) off
 }
 
 // Copy a String's bytes plus a NUL terminator into the window (the

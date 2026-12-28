@@ -93,8 +93,15 @@ $ `linux.nu`
 // ── the run loop ─────────────────────────────────────────────────
 
 @ machine_run inout Machine m → v {
+    : ~ i slice TIME_SLICE
     ~ ( machine_running m ) {
         ( machine_step m )
+        = slice - slice 1
+        ? & | <= slice 0 . m yielded ( machine_running m ) {
+            = . m yielded F
+            ( machine_rotate m )
+            = slice TIME_SLICE
+        } {}
         // switch threads when the running one blocked/exited
         // (only while still running — never overwrite a stop reason)
         ? ( machine_running m ) { ( machine_schedule m ) } {}
@@ -133,6 +140,45 @@ $ `linux.nu`
     ( machine_stop_fault m )
 }
 
+// A load or store that faults must leave the registers as they were for a
+// handler of SIGSEGV. What one can change is named by its register fields: as
+// a general register, or as one of up to four vector registers from Rt on.
+// Only a process with such a handler (Machine.precise) pays for this.
+@ regs_keep inout Machine m i word → v {
+    : ( Vec i ) k ( vec_new [i] )
+    ( vec_push [i] k . . m cpu sp )
+    ( vec_push [i] k ( cpu_rz . m cpu & word 31 ) )
+    ( vec_push [i] k ( cpu_rz . m cpu & >> word 5 31 ) )
+    ( vec_push [i] k ( cpu_rz . m cpu & >> word 10 31 ) )
+    ( vec_push [i] k ( cpu_rz . m cpu & >> word 16 31 ) )
+    : ~ i j 0
+    ~ < j 5 {
+        : i r ( kept_vector word j )
+        ( vec_push [i] k ( fp_lo . m cpu r ) )
+        ( vec_push [i] k ( fp_hi . m cpu r ) )
+        = j + j 1
+    }
+    = . m kept k
+}
+
+// the vector registers a load can change: Rt to Rt+3, and Rt2 of a pair
+@ kept_vector i word i j → i { ^ ? == j 4 & >> word 10 31 & + word j 31 }
+
+@ regs_back inout Machine m i word → v {
+    ? != ( vec_len [i] . m kept ) 15 { ^ v } {}
+    = . . m cpu sp ( vec_at [i] . m kept 0 )
+    ( cpu_wz . m cpu & word 31 ( vec_at [i] . m kept 1 ) )
+    ( cpu_wz . m cpu & >> word 5 31 ( vec_at [i] . m kept 2 ) )
+    ( cpu_wz . m cpu & >> word 10 31 ( vec_at [i] . m kept 3 ) )
+    ( cpu_wz . m cpu & >> word 16 31 ( vec_at [i] . m kept 4 ) )
+    : ~ i j 0
+    ~ < j 5 {
+        : i at + 5 * j 2
+        ( fp_set128 . m cpu ( kept_vector word j ) ( vec_at [i] . m kept at ) ( vec_at [i] . m kept + at 1 ) )
+        = j + j 1
+    }
+}
+
 @ machine_step inout Machine m → v {
     ? <= . m fuel 0 {
         = . m stop `fuel exhausted`
@@ -160,6 +206,7 @@ $ `linux.nu`
     ? . m trace { ( trace_insn m pc word op ) } {}
     // the default: PC advances by 4; a taken branch overwrites it
     = . . m cpu pc + pc 4
+    ? . m precise { ( regs_keep m word ) } {}
     ( exec_insn m word op group pc )
     // system mode: drain the UART, then honor the test finisher
     ? . . m mem system {
@@ -169,7 +216,10 @@ $ `linux.nu`
             = . m stop `finisher`
         } {}
     } {}
-    ? ( mem_faulted . m mem ) { ( machine_fault m pc ) } {}
+    ? ( mem_faulted . m mem ) {
+        ? . m precise { ( regs_back m word ) } {}
+        ( machine_fault m pc )
+    } {}
 }
 
 // Which executor carries an operation out, as a number: exec_insn's arms.
@@ -623,8 +673,9 @@ $ `linux.nu`
             = . . m cpu pc target
         }
         48 → {
-            ( cpu_wz . m cpu 30 + pc 4 )
+            // the target first: it may be x30 itself
             : i target ( cpu_rz . m cpu ( a64_rn word ) )
+            ( cpu_wz . m cpu 30 + pc 4 )
             = . . m cpu pc target
         }
         49 → {
@@ -3785,6 +3836,7 @@ $ `linux.nu`
     : i imm ( a64_imm_extract IMMF_VPERMQ word )
     : i q & >> imm 2 1
     : i size & imm 3
+    ? & == q 0 == size 3 { ( stop_unknown m word ) ^ v } {}
     : i esize << 1 size
     : i vb ? == q 1 16 8
     : i n / vb esize
@@ -4095,7 +4147,7 @@ $ `linux.nu`
     : i imm ( a64_imm_extract IMMF_V3CP word )
     : i q & >> imm 5 1
     : i imm5 & imm 31
-    ? == imm5 0 { ( stop_unknown m word ) ^ v } {}
+    ? == & imm5 15 0 { ( stop_unknown m word ) ^ v } {}
     // size = position of the lowest set bit of imm5
     : ~ i size 0
     ~ == & >> imm5 size 1 0 { = size + size 1 }
@@ -4155,7 +4207,7 @@ $ `linux.nu`
     : i imm ( a64_imm_extract IMMF_V3IV word )
     : i imm5 & >> imm 5 31
     : i srcf & imm 31
-    ? == imm5 0 { ( stop_unknown m word ) ^ v } {}
+    ? == & imm5 15 0 { ( stop_unknown m word ) ^ v } {}
     // size = position of the lowest set bit of imm5
     : ~ i size 0
     ~ == & >> imm5 size 1 0 { = size + size 1 }

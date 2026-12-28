@@ -47,6 +47,12 @@ $ `machine.nu`
 
 // [from, to) is taken, whatever part of it was free
 @ room_sub inout Machine m i from i to → v {
+    // out of the untouched part: what is above it there is a stretch now
+    ? & < from . m mmap_cur > to . m brk_cur {
+        : i edge . m mmap_cur
+        = . m mmap_cur ? < from . m brk_cur . m brk_cur from
+        ? < to edge { ( room_add m to edge ) } {}
+    } {}
     ? == ( vec_len [i] . m room ) 0 { ^ v } {}
     : ( Vec i ) out ( vec_new [i] )
     : ~ i k 0

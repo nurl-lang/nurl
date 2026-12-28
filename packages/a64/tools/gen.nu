@@ -193,6 +193,37 @@ $ `stdlib/ext/env.nu`
     ^ 0
 }
 
+// A row that names no format but leaves bits open gets one of its own, called
+// BITS_ and the places of those bits, so that the encoder loses none of them:
+// the immediate is the bits side by side, the topmost first.
+@ own_formats inout Isa isa → v {
+    : ~ i k 0
+    ~ < k ( vec_len [Row] . isa rows ) {
+        : Row r ( vec_at [Row] . isa rows k )
+        : i open ( count_ch . r pat 105 )
+        ? & == ( string_len . r imm ) 0 > open 0 {
+            : ~ i places 0
+            : ( Vec i ) bits ( vec_new [i] )
+            : ~ i j 0
+            ~ < j 32 {
+                ? == ( string_get . r pat j ) 105 {
+                    = places | places << 1 - 31 j
+                    ( vec_push [i] bits - - open 1 ( vec_len [i] bits ) )
+                } {}
+                = j + j 1
+            }
+            : String hex ( string_new )
+            ( puth hex places )
+            : String name ( string_replace hex `0x` `BITS_` )
+            : ~ b known F
+            ~ m . isa imms { ? ( string_eq . m name name ) { = known T } {} }
+            ? ! known { ( vec_push [Imm] . isa imms @ Imm { ( string_clone name ) F bits - open 1 } ) } {}
+            ( vec_update [Row] . isa rows k \ inout Row x → v { = . x imm ( string_clone name ) } )
+        } {}
+        = k + k 1
+    }
+}
+
 // ── table checks ────────────────────────────────────────────────
 
 // No word may decode to two operations: two rows conflict exactly when
@@ -635,6 +666,7 @@ $ `stdlib/ext/env.nu`
     : ~ Isa isa @ Isa { ( vec_new [Imm] ) ( vec_new [Row] ) }
     ( load_table isa ( read_text ( path root `isa/a64.isa` ) ) )
     ? == ( vec_len [Row] . isa rows ) 0 { ( die `no rows in the table` `` ) } {}
+    ( own_formats isa )
     ( check_disjoint isa )
     ( check_opnames isa )
     : ~ b ok T

@@ -65,6 +65,9 @@ imm NAME s|u BITS
 `BITS` says which bit of the immediate each `i` of a pattern carries, from
 the pattern's most significant `i` down; `a:b` is a run, commas separate
 runs (an immediate split across the word, like `adr`'s immlo/immhi).
+A row that names no format (`-`) but has `i` bits gets one from the
+generator, `BITS_` and the places of those bits: they lie side by side in it,
+so that decoding and encoding lose nothing.
 Bits not named are zero. `s` sign-extends from the highest named bit, `u`
 zero-extends. The immediate is a signed 64-bit value.
 
@@ -81,8 +84,8 @@ imm SH6     u 5:0          # shifted-register shift amount (imm6)
 imm Bcc     s 20:2         # b.cond: imm19 << 2, sign-extended
 imm B26     s 27:2         # b/bl: imm26 << 2, sign-extended
 imm CB19    s 20:2         # cbz/cbnz: imm19 << 2
-imm ADR     s 20:2,1:0     # adr: immhi:immlo, sign-extended 21 bits
-imm ADRP    s 32:14,13:12  # adrp: (immhi:immlo) << 12
+imm ADR     s 1:0,20:2     # adr: immlo is the topmost run of the word, immhi the lower
+imm ADRP    s 13:12,32:14  # adrp: the same, << 12
 imm UOFF0   u 11:0         # ldr/str unsigned offset, scale 1 (b/h variants use their own)
 imm UOFF2   u 13:2         # … scale 4 (w forms)
 imm UOFF3   u 14:3         # … scale 8 (x forms)

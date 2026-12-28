@@ -40,7 +40,7 @@ _start:
     str x5, [x21], #8        // dump masked status
     mov x0, #1
     adr x1, out
-    mov x2, #(16*8+24)
+    mov x2, #(16*9+24)
     mov x8, #64
     svc #0
     mov x0, #0
@@ -51,4 +51,4 @@ _start:
 table: .xword 0x8000800800000001, 0, 0, 0
 block: .ascii "ttp://reg.nurl-l"
 .balign 16
-out:   .skip 160
+out:   .skip 176

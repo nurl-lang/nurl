@@ -156,6 +156,21 @@ $ `../src/a64.nu`
             ( println_fmt3 `FAIL reach {}: field word {} decodes to {}` name ( string_data ( hexstr w ) ) ( nurl_str_int ( a64_decode w ) ) )
         } {}
         ? ! ( roundtrip1 w `reach` ) { = fails + fails 1 } {}
+        // and with every bit the row leaves open set at random
+        : ~ i r + * op 0x9E3779B1 0x7F4A7C15
+        : ~ i k 0
+        ~ < k 64 {
+            = r & + * r 1103515245 12345 0xFFFFFFFFFFFF
+            : i open & ^^ ( a64_op_mask op ) 0xFFFFFFFF >> r 8
+            : i x | match & open 0xFFFFFFFF
+            ? != ( a64_decode x ) op {
+                = fails + fails 1
+                ( println_fmt2 `FAIL reach {}: {} decodes to another` name ( string_data ( hexstr x ) ) )
+            } {}
+            ? ! ( roundtrip1 x `random` ) { = fails + fails 1 } {}
+            : String text ( a64_disasm x 4096 )
+            = k + k 1
+        }
         = op + op 1
     }
     ( println_fmt3 `roundtrip: {} ground-truth words, {} ops reachable, {} failures` ( nurl_str_int total ) ( nurl_str_int OP_COUNT ) ( nurl_str_int fails ) )

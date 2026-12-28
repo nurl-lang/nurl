@@ -66,5 +66,5 @@ marker:
 .bss
 .align 4
 out:
-    .skip 160
+    .skip 176
 out_end:

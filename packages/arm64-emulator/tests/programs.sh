@@ -15,15 +15,17 @@ cat > "$WORK/one.sh" <<'EOF'
 src=$1
 name=$(basename "${src%.*}")
 d=$WORK/$name
-mkdir -p "$d/tmp"
+mkdir -p "$d/tmp" "$d/theirs.tmp"
 case $src in *.cpp) cc=c++ ;; *) cc=cc ;; esac
 if ! "$ZIG" $cc -target aarch64-linux-musl -static -O2 -w "$src" -o "$d/program" -lm > "$d/log" 2>&1; then
     echo "FAIL $name: does not compile"; head -5 "$d/log"; exit 1
 fi
 cd "$d" || exit 1
-env -i "$EMU" --fuel 20000000000 --mem 256 --tmp "$d/tmp" ./program > ours 2> err < /dev/null
+# our own programs are told where to write; the others take no argument
+case $src in tests/programs/*) dir=/tmp ;; *) dir= ;; esac
+timeout 120 env -i "$EMU" --fuel 20000000000 --mem 256 --tmp "$d/tmp" ./program $dir > ours 2> err < /dev/null
 a=$?
-env -i "$(command -v qemu-aarch64)" ./program > theirs 2> /dev/null < /dev/null
+timeout 120 env -i "$(command -v qemu-aarch64)" ./program ${dir:+"$d/theirs.tmp"} > theirs 2> /dev/null < /dev/null
 b=$?
 if [ $a = $b ] && cmp -s ours theirs; then echo "PASS $name"; else
     echo "FAIL $name: exit status $a, QEMU $b"; diff ours theirs | head -5; head -5 err; exit 1

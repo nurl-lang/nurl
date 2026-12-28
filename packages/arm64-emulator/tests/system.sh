@@ -72,15 +72,16 @@ check_decode fault 4
 run() {
     # $1 = name (for the err capture file), $2... = emulator args
     name=$1; shift
-    OUT=$("$EMU" "$@" 2> "$WORK/$name.err")
+    "$EMU" "$@" > "$WORK/$name.out" 2> "$WORK/$name.err"
     ERRCODE=$?
+    OUT=$(cat "$WORK/$name.out")  # for messages: the file is what is compared
     ERR=$(cat "$WORK/$name.err")
 }
 
 # hello: exact stdout, exit 0 via the finisher
 run hello --system "$BM/hello.bin"
 printf 'hello from bare metal aarch64\n' > $WORK/hello.want
-if [ "$OUT" = "$(cat $WORK/hello.want)" ] && [ "$ERRCODE" = 0 ]; then
+if cmp -s "$WORK/$name.out" "$WORK/hello.want" && [ "$ERRCODE" = 0 ]; then
     pass "hello (exit 0 via finisher, stdout byte-exact)"
 else
     bad "hello (exit=$ERRCODE stdout='$OUT')"
@@ -92,7 +93,7 @@ esac
 
 # fin7: exit code 7 via the finisher
 run fin7 --system "$BM/fin7.bin"
-if [ "$ERRCODE" = 7 ] && [ -z "$OUT" ]; then
+if [ "$ERRCODE" = 7 ] && [ ! -s "$WORK/fin7.out" ]; then
     pass "fin7 (exit 7 via finisher)"
 else
     bad "fin7 (exit=$ERRCODE stdout='$OUT')"
@@ -116,7 +117,7 @@ esac
 
 # --load at a different address: the guest is position-independent
 run hello_load --system --load 0x100000 "$BM/hello.bin"
-if [ "$OUT" = "$(cat $WORK/hello.want)" ] && [ "$ERRCODE" = 0 ]; then
+if cmp -s "$WORK/$name.out" "$WORK/hello.want" && [ "$ERRCODE" = 0 ]; then
     pass "hello --load 0x100000 (position-independent guest)"
 else
     bad "hello --load 0x100000 (exit=$ERRCODE stdout='$OUT')"
@@ -125,7 +126,7 @@ fi
 # --mem 64: the device pages lie outside the smaller RAM window and
 # must still route to the devices
 run hello_mem64 --system --mem 64 "$BM/hello.bin"
-if [ "$OUT" = "$(cat $WORK/hello.want)" ] && [ "$ERRCODE" = 0 ]; then
+if cmp -s "$WORK/$name.out" "$WORK/hello.want" && [ "$ERRCODE" = 0 ]; then
     pass "hello --mem 64 (devices outside the RAM window)"
 else
     bad "hello --mem 64 (exit=$ERRCODE stdout='$OUT')"

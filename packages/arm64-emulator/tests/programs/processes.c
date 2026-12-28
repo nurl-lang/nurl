@@ -37,13 +37,16 @@ int main() {
   struct sigaction a = {0};
   a.sa_handler = h;
   sigaction(SIGALRM, &a, 0);
-  ualarm(20000, 0);
   r = read(0, &r, 0);
   int g[2];
   pipe(g);
   char c;
+  // again and again: the first may come before the read has begun
+  ualarm(20000, 20000);
   r = read(g[0], &c, 1);
-  printf("eintr %d %d\n", r, errno == EINTR);
+  int e = errno;
+  ualarm(0, 0);
+  printf("eintr %d %d\n", r, e == EINTR);
   if (!(p = fork())) {
     abort();
   }
