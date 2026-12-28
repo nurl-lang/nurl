@@ -24,8 +24,9 @@ holds nothing still (`RSetup.heldA`: a type that holds no views holds no
 closure by name), so the renamed read is exact (`RSetup.projE_fresh_lift`).
 The push is an `edit false`, `add` is not through-changing, and the call is
 typed, safe and leak-free. `A2/FreshProjWitness.lean` has the negatives: a
-read through a borrow that is not fresh, or of a type that holds views, is
-never fresh (`proj_stale_not_fresh`, `nested_view_not_fresh`).
+read through a borrow that is not fresh is never fresh
+(`proj_stale_not_fresh`), and one of a type that holds views is never
+held-fresh (`proj_view_not_heldFresh`).
 -/
 
 namespace A2.FreshNestWitness
@@ -100,14 +101,16 @@ def G5 : Ctx := A2.setE G4 5 intE
 theorem fst0_typed : RhsT (ctx R0) [] (.fst 0) Et (ctx R0) := by
   have h0 : ctx R0 0 = some Ep := by simp [ctx]
   have := RhsT.fst (Γ := ctx R0) (F := []) (E := Ep) (a := bag) (b := .int) (f := true) h0 rfl rfl
-    (fun _ => ⟨Or.inl (Or.inr ⟨.replace, rfl⟩), rfl, rfl, fun s h => by cases h⟩)
+    (g := true) (fun _ => ⟨⟨Ep, h0, Or.inl (Or.inr ⟨.replace, rfl⟩)⟩, fun s h => by cases h⟩)
+    (fun _ => ⟨rfl, Or.inl (Or.inr ⟨.replace, rfl⟩), rfl, rfl⟩)
   simpa [projE, projDeps, Ep, Et, bag, Mode.ownSlot] using this
 
 /-- `. t items`: fresh, `t` is a fresh, held-fresh borrow holding nothing. -/
 theorem fst3_typed : RhsT G3 [] (.fst 3) Ee G3 := by
   have h3 : G3 3 = some Et := by simp [G3, A2.setE, upd]
   have := RhsT.fst (Γ := G3) (F := []) (E := Et) (a := vi) (b := .int) (f := true) h3 rfl rfl
-    (fun _ => ⟨Or.inr ⟨rfl, rfl, rfl⟩, rfl, rfl, fun s h => by cases h⟩)
+    (g := true) (fun _ => ⟨⟨Et, h3, Or.inr ⟨rfl, rfl, rfl, by simp [Et, bag]⟩⟩, fun s h => by cases h⟩)
+    (fun _ => ⟨rfl, Or.inr ⟨rfl, rfl⟩, rfl, rfl⟩)
   simpa [projE, projDeps, Et, Ee, vi, Mode.ownSlot] using this
 
 theorem Ep_nodeps : Ep.vdeps = [] := by simp [Ep, Entry.vdeps, Mode.ownSlot]

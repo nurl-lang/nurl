@@ -3625,12 +3625,12 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
         (fun h => NoHeld.of_rootb (hno _ (by simp [Rhs.vars]) h) post1.cmode post1.rootb) hpa2 htk2
       exact ⟨post1.trans post2, out_pair post1.inv hanch1 pu1 post2 pu2 hz hlz rfl hpa2 htk2 hzd
         ⟨hi.tyok hy, post1.inv.tyok hz⟩ ⟨Ty.ok_flat (hi.tyok hy) hfl.1, Ty.ok_flat (post1.inv.tyok hz) hfl.2⟩⟩
-  | @fst _ _ _ _ f hy hl hty =>
+  | @fst _ _ _ _ f g hy hl hty =>
     cases he with
-    | fst hv => exact ⟨RhsPost.same hi, ((out_fst hi hy hl hty hv).setFresh f).setHeldFresh f⟩
-  | @snd _ _ _ _ f hy hl hty =>
+    | fst hv => exact ⟨RhsPost.same hi, ((out_fst hi hy hl hty hv).setFresh f).setHeldFresh g⟩
+  | @snd _ _ _ _ f g hy hl hty =>
     cases he with
-    | snd hv => exact ⟨RhsPost.same hi, ((out_snd hi hy hl hty hv).setFresh f).setHeldFresh f⟩
+    | snd hv => exact ⟨RhsPost.same hi, ((out_snd hi hy hl hty hv).setFresh f).setHeldFresh g⟩
   | @inl y b Ey Γ1 D hy hly hpa hb hfl =>
     cases he with
     | inl htk =>
@@ -3686,12 +3686,12 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
             · exact absurd hcc.symm (hnD _ hd)
         · cases hc with
           | pkg => exact pu.pk _ _ _ _ _ hs'
-  | @getl _ _ _ _ f hy hl hty =>
+  | @getl _ _ _ _ f g hy hl hty =>
     cases he with
-    | getl hv => exact ⟨RhsPost.same hi, ((out_getl hi hy hl hty hv).setFresh f).setHeldFresh f⟩
-  | @getr _ _ _ _ f hy hl hty =>
+    | getl hv => exact ⟨RhsPost.same hi, ((out_getl hi hy hl hty hv).setFresh f).setHeldFresh g⟩
+  | @getr _ _ _ _ f g hy hl hty =>
     cases he with
-    | getr hv => exact ⟨RhsPost.same hi, ((out_getr hi hy hl hty hv).setFresh f).setHeldFresh f⟩
+    | getr hv => exact ⟨RhsPost.same hi, ((out_getr hi hy hl hty hv).setFresh f).setHeldFresh g⟩
   | takel hy hl hm hty hyF hpin hds hof =>
     cases he with
     | takel hv =>
@@ -4647,9 +4647,9 @@ theorem reroot_valOK_gen (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
   | pair _ _ ihx ihy =>
     intro D hDs hDm hlt hnp
     have hx := ihx hDs hDm hlt hnp; have hy := ihy hDs hDm hlt hnp
-    rw [happ] at hx hy; exact .pair hx hy
-  | inl _ ih => intro D hDs hDm hlt hnp; have hx := ih hDs hDm hlt hnp; rw [happ] at hx; exact .inl hx
-  | inr _ ih => intro D hDs hDm hlt hnp; have hx := ih hDs hDm hlt hnp; rw [happ] at hx; exact .inr hx
+    rw [happ, ← projHeld_comm _ (F := reroot p D) rfl] at hx hy; exact .pair hx hy
+  | inl _ ih => intro D hDs hDm hlt hnp; have hx := ih hDs hDm hlt hnp; rw [happ, ← projHeld_comm _ (F := reroot p D) rfl] at hx; exact .inl hx
+  | inr _ ih => intro D hDs hDm hlt hnp; have hx := ih hDs hDm hlt hnp; rw [happ, ← projHeld_comm _ (F := reroot p D) rfl] at hx; exact .inr hx
   | @pkg fs te ms q x cs P0 H0 _ hq ih =>
     intro D hDs hDm hlt hnp
     -- the environment is rerooted through what the parameter held but a

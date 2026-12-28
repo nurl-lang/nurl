@@ -65,6 +65,15 @@ and nothing is proved. `certify` also needs `nurlc`; `verify` needs nurlc
 only for `--rebuild`, and clang only to re-check a bound object file
 (below).
 
+**Exit 0** says that the program is `accepted`: a certificate was made, and
+nothing that was checked is wrong. How much was checked is in the bundle, not in
+the exit code. `certify` prints it, a claim is `proved` only where no function
+is assumed, and one with an assumed function or with functions left out is
+`assumed`. A script that needs the whole program checked reads the `status` of
+`M.safe`, `M.leak` and, where the program has threads, `M.race` in the manifest
+and asks for `proved`. (`M.unsafe`, the hand-vouched code, is `assumed` by what
+it says: a person reads its list.)
+
 **Fail closed.** A program the checker refuses (exit 3) or the translation
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the
 reason in the manifest. A bundle is replaced whole: certify writes it into
@@ -235,10 +244,10 @@ only when nurlc compiled no LLVM IR.
 
 A program with functions the translation does not cover still gets claims,
 conditional on those functions. A program gets a conditional certificate
-when every function the translation leaves out can be stubbed and at least
-one of its own functions is translated; otherwise it is `unsupported`, and
-the reason names the first of its own functions that is neither translated
-nor assumed, with why. Let `A` be the indices of the assumed
+when at least one of its own functions is translated, and what makes each
+module global set at start is translated or assumed; otherwise it is
+`unsupported`, and the reason names the first of its own functions that is
+neither translated nor assumed, with why. Let `A` be the indices of the assumed
 functions: the program's own functions the translation does not cover
 (every `unsafe` one among them), and each library function a function of
 the program calls that the translation can stub. `Program.lean` holds, at
@@ -307,6 +316,50 @@ released everything. The real program is one such `P'`. With `A = []`,
   M claims and `N.cap` list it among their premises and are `assumed`.
 - `coverage.functions` gives each assumed function of the program's own
   `unsupported` and every other one `conditional`.
+
+#### Functions with no term
+
+A function that can be neither translated nor assumed has no place in the
+term: its signature names a type the calculus has no picture of, say. Nor
+has a function that calls it, makes a closure of it or can dispatch to it,
+since the term of each would name it. So the term is of what is left, and
+`main`, which is above all of them, is an **open stub**, `.seq .panic
+.panic`: nothing is said of its body, not even whom it calls (AGORA-1644).
+`reach_open` (`packages/nurl-cert/src/reach.nu`) cuts them out of the core
+IR that both builders of the term read, and writes `open` in the place of
+`main`'s statements (`open threads` where the code left out can start a
+thread).
+
+The claims are then over every program that **completes** `P` with more
+functions of its own, past `P`'s end, which `main`'s body may call:
+
+```lean
+theorem Cert.m_safe :
+    ∀ P', C.CompletesOpen assumed P P' → C.AssumedOK (C.openA assumed P P') P' →
+      ∀ m' s', A2.Steps P' (A2.emptyMem n) entry (.ok m' s') → ¬ A2.Stuck P' m' s'
+```
+
+`C.openA assumed P P'` are the assumed functions and the ones past `P`'s
+end: each is assumed well-typed, and nothing of them is checked. In words:
+the functions that are checked keep the program safe whatever the others
+do, as long as those keep the rules. No typing of `P` reads what a
+completion adds, because no function of `P` calls an open stub or an index
+past the end, and an open stub takes no parameters (`C.openOKB`, part of the
+verdict). With threads the claims are also over whichever of the added
+functions are spawned (`spawns ++ ex`).
+
+- `coverage.functions` names each function left out, `unsupported`, with
+  why: that it can be neither translated nor assumed, or the function with
+  no term that it reaches.
+- The ledger has a row for them, `left-out-functions`, beside
+  `assumed-fn:main`; the premises of the claims name both, and the claims'
+  sentences say that they are assumed.
+- `N.cap` still counts what they do: the capabilities are read off the whole
+  of `Program.core`.
+- A fault in a function that is checked is refused as in any program.
+
+A certificate with no open stub has the statement above this section, as
+before.
 
 ### N.cap: what the program can do
 
@@ -787,8 +840,8 @@ ledger        [ { id, what, why, where, vouches, claims [..] } ]
   from the bytes nurlc compiled.
   - `unsupported`: the translation does not cover it, and `reason` says
     why. The translation goes on past it, so every such function is
-    listed; a program whose uncovered function cannot be assumed is
-    refused with the first one's reason, and its claims are `open`.
+    listed. One that is assumed, or that has no term (*Functions with no
+    term*), leaves the program a conditional certificate.
   - `unreached`: no run of the program enters it, so it is no part of the
     term and costs the program nothing (AGORA-1870). A package's `main.nu`
     compiles its whole library, so most packages have some. The walk
@@ -836,6 +889,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `caps-table`, `caps-attribution`, `caps-binary` | (`N.cap` claimed) the capability table and the machine's resources not running out, the core IR's calls as what a function does, and the binary doing only what its model does |
 | `unsafe-report` | `M.unsafe` is what `nurlc --unsafe-report` says |
 | `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it; a premise of the M claims and `N.cap` |
+| `left-out-functions` | (with an open `main`) the functions the term has no place for: assumed well-typed, nothing of them checked |
 | `assumed-fn:<name>` | (a conditional certificate) one row per assumed function, with its obligations |
 
 A bundle with no `unsafe-<n>` row and no `assumed-fn:` row has no

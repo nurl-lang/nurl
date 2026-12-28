@@ -472,6 +472,8 @@ int mprotect(void *p, unsigned long len, int prot) {
     for (; va < end; va += 4096) {
         u64 *l2e = l2_entry_for(va);
         if (!l2e || !(*l2e & PTE_VALID)) return -1;
+        /* As on x86: a writable 2 MiB block stays whole. */
+        if ((prot & 0x2) && !(*l2e & (PTE_TABLE | PTE_RO))) { va |= 0x1FF000; continue; }
         split_2m(l2e);
         u64 *l3 = (u64 *)(unsigned long)(*l2e & 0x0000FFFFFFFFF000UL);
         u64 *pte = &l3[(va >> 12) & 511];

@@ -158,7 +158,7 @@ theorem certOKGB_claim {P : Prog} {sp : List Nat} {D : List A3.Decl} {s : Stmt} 
 /-! ### Conditional: with assumed functions -/
 
 theorem DeclsOK.complete {A : List Nat} {P P' : Prog} {D : List A3.Decl}
-    (hc : Completes A P P') (h : A3.DeclsOK P D) : A3.DeclsOK P' D := by
+    (hc : CompletesO A P P') (h : A3.DeclsOK P D) : A3.DeclsOK P' D := by
   intro g d hd
   obtain ⟨hs, fn, hfn, hp, hr, ho⟩ := h g d hd
   obtain ⟨fn', hfn', hsig, -⟩ := hc.fn_at hfn
@@ -181,35 +181,49 @@ def certOKGBA (P : Prog) (sp A : List Nat) (D : List A3.Decl) (s : Stmt) (nv : N
   certOK2BA P A s nv && spawnOKB P sp && declsOKB P D && progGlobsB P (A3.declTy D) &&
     stmtGlobsB (A3.declTy D) s && makesOKB P sp D (makeFns P D)
 
-theorem certOKGBA_claim {P P' : Prog} {sp A : List Nat} {D : List A3.Decl} {s : Stmt} {nv : Nat}
-    (h : certOKGBA P sp A D s nv = true) (hc : Completes A P P') (ha : AssumedOKG A P D P') :
-    ClaimG P' sp D s nv := by
+/-- The claims of a program with globals and an open stub (AGORA-1644): `ex`
+    are the functions that the code past the program's own spawns; a `make`
+    enters none of them. -/
+theorem certOKGBA_open {P P' : Prog} {sp ex A : List Nat} {D : List A3.Decl} {s : Stmt} {nv : Nat}
+    (h : certOKGBA P sp A D s nv = true) (hc : CompletesOpen A P P') (ha : AssumedOKG (openA A P P') P D P')
+    (hex : A3.SpawnOK P' (fun f => decide (f ∈ ex))) (hxm : ∀ f ∈ ex, f ∉ makeFns P D) :
+    ClaimG P' (sp ++ ex) D s nv := by
   simp only [certOKGBA, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨h2, hsp⟩, hD⟩, hpg⟩, hsg⟩, hmk⟩ := h
   obtain ⟨hmD, hmP, hms⟩ := makesOKB_parts hmk
+  obtain ⟨hc, hok, hcodes, ⟨Δ, ht⟩, hs, hsc, hv⟩ := certOK2BA_open h2 hc ha.toAssumedOK
+  have hms' : ∀ f ∈ sp ++ ex, f ∉ makeFns P D := fun f hf => (List.mem_append.mp hf).elim (hms f) (hxm f)
   have hmP' : ProgFns (· ∈ makeFns P D) P' := by
     intro f fn hf hL
-    by_cases hA : f ∈ A
+    by_cases hA : f ∈ openA A P P'
     · obtain ⟨fn', hf', _, _, _, hn⟩ := ha f hA
       rw [hf] at hf'; cases hf'; exact hn hL
-    · exact hmP f fn (hc.keep f hA ▸ hf) hL
-  obtain ⟨hok, hcodes, ⟨Δ, ht⟩, hs, hsc, hv⟩ := certOK2BA_typed h2 hc ha.toAssumedOK
-  have hSp' : A3.SpawnOK P' (fun f => decide (f ∈ sp)) :=
-    SpawnOK.complete hc (spawnOKB_sound hsp)
+    · obtain ⟨hA, hlt⟩ := not_openA hA (List.getElem?_eq_some_iff.mp hf).1
+      exact hmP f fn (hc.keep f hA hlt ▸ hf) hL
+  have hSp' : A3.SpawnOK P' (fun f => decide (f ∈ sp ++ ex)) :=
+    SpawnOK.append (SpawnOK.complete hc (spawnOKB_sound hsp)) hex
   have hPG' : ProgGlobs P' (A3.declTy D) := by
     intro fn hfn
     obtain ⟨i, hlt, hget⟩ := List.mem_iff_getElem.mp hfn
     have hi : P'[i]? = some fn := by rw [List.getElem?_eq_getElem hlt, hget]
-    by_cases hA : i ∈ A
+    by_cases hA : i ∈ openA A P P'
     · obtain ⟨fn', hf', _, _, hg', _⟩ := ha i hA
       rw [hi] at hf'; cases hf'; exact hg'
-    · have hk := hc.keep i hA
+    · obtain ⟨hA, hlt'⟩ := not_openA hA hlt
+      have hk := hc.keep i hA hlt'
       rw [hi] at hk
       exact progGlobsB_sound hpg fn (List.mem_of_getElem? hk.symm)
   obtain ⟨hm, hrun⟩ := A3.claim_made_full P' _ D s Δ nv hok hcodes hSp'
     (DeclsOK.complete hc (declsOKB_sound hD)) hPG' ht hs hsc (stmtGlobsB_sound hsg) hv
-  exact ⟨fun i G d h1 h2 => ⟨(hm i G d h1 h2).1, (hm i G d h1 h2).2.1, makes_single hmP' hmD hms h1 h2⟩,
+  exact ⟨fun i G d h1 h2 => ⟨(hm i G d h1 h2).1, (hm i G d h1 h2).2.1, makes_single hmP' hmD hms' h1 h2⟩,
     fun G hG => (hrun G hG).1, fun G hG => (hrun G hG).2.1, fun G hG => (hrun G hG).2.2.1⟩
+
+theorem certOKGBA_claim {P P' : Prog} {sp A : List Nat} {D : List A3.Decl} {s : Stmt} {nv : Nat}
+    (h : certOKGBA P sp A D s nv = true) (hc : Completes A P P') (ha : AssumedOKG A P D P') :
+    ClaimG P' sp D s nv := by
+  have := certOKGBA_open (ex := []) h hc.toOpen (openA_same hc.len ▸ ha) (fun f hf => by simp at hf)
+    (fun f hf => by simp at hf)
+  simpa using this
 
 /-- With no global it is the threaded verdict. -/
 theorem certOKGB_nil (P : Prog) (sp : List Nat) (s : Stmt) (nv : Nat) :

@@ -1182,6 +1182,17 @@ theorem ValOK.view_flat {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValO
   | mup h _ => intro d o l hv; subst hv; cases h
   | _ => intro d o l hv; cases hv
 
+/-- (AGORA-1644) A part that is a view carries what the whole holds. -/
+theorem ValOK.view_projHeld {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m τ v P H) :
+    ∀ {d o l : Nat}, v = .view d o l → ∀ H', projHeld τ H' = H' := by
+  induction h with
+  | view _ _ => intro _ _ _ _ _; rfl
+  | sview _ => intro _ _ _ _ _; rfl
+  | dtor _ ih => intro d o l hv H'; exact ih hv H'
+  | mus h _ => intro d o l hv; subst hv; cases h
+  | mup h _ => intro d o l hv; subst hv; cases h
+  | _ => intro d o l hv; cases hv
+
 /-- AGORA-1408: what the buffer a valid view views stores lies in memory. -/
 theorem MInv.viewNode_home {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {τ : Ty} {P H : List Dep} {d o l : Nat}
     (hok : ValOK m τ (.view d o l) P H) {r : Var} {T : Val} {t : Ty} {c : Nat} {es : List Val}
@@ -1269,16 +1280,16 @@ theorem ValOK.bare_href' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : Val
   | pair _ _ iha ihb =>
     intro c hb
     cases hb with
-    | fst h => obtain ⟨dep, hd, r⟩ := iha c h; exact ⟨dep, mem_PHH hd, r⟩
-    | snd h => obtain ⟨dep, hd, r⟩ := ihb c h; exact ⟨dep, mem_PHH hd, r⟩
+    | fst h => obtain ⟨dep, hd, r⟩ := iha c h; exact ⟨dep, append_proj_sub hd, r⟩
+    | snd h => obtain ⟨dep, hd, r⟩ := ihb c h; exact ⟨dep, append_proj_sub hd, r⟩
   | inl _ ih =>
     intro c hb
     cases hb with
-    | inl h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
+    | inl h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, append_proj_sub hd, r⟩
   | inr _ ih =>
     intro c hb
     cases hb with
-    | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
+    | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, append_proj_sub hd, r⟩
   | dtor _ ih => exact ih
   | mus _ ih => mu_ih; exact ih
   | mup _ ih => mu_ih; exact ih
@@ -1333,16 +1344,16 @@ theorem ValOK.bare_href_held {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h :
   | pair _ _ iha ihb =>
     intro c hb
     cases hb with
-    | fst h => obtain ⟨dep, hd, r⟩ := iha c h; exact ⟨dep, mem_PHH hd, r⟩
-    | snd h => obtain ⟨dep, hd, r⟩ := ihb c h; exact ⟨dep, mem_PHH hd, r⟩
+    | fst h => obtain ⟨dep, hd, r⟩ := iha c h; exact ⟨dep, append_proj_sub hd, r⟩
+    | snd h => obtain ⟨dep, hd, r⟩ := ihb c h; exact ⟨dep, append_proj_sub hd, r⟩
   | inl _ ih =>
     intro c hb
     cases hb with
-    | inl h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
+    | inl h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, append_proj_sub hd, r⟩
   | inr _ ih =>
     intro c hb
     cases hb with
-    | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, mem_PHH hd, r⟩
+    | inr h => obtain ⟨dep, hd, r⟩ := ih c h; exact ⟨dep, append_proj_sub hd, r⟩
   | dtor _ ih => exact ih
   | mus _ ih => mu_ih; exact ih
   | mup _ ih => mu_ih; exact ih
@@ -1367,16 +1378,16 @@ theorem ValOK.bare_view_in {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : V
   | pair _ _ iha ihb =>
     intro d o l hb
     cases hb with
-    | fst h => exact (iha d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, mem_PHH hd, r⟩
-    | snd h => exact (ihb d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, mem_PHH hd, r⟩
+    | fst h => exact (iha d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, append_proj_sub hd, r⟩
+    | snd h => exact (ihb d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, append_proj_sub hd, r⟩
   | inl _ ih =>
     intro d o l hb
     cases hb with
-    | inl h => exact (ih d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, mem_PHH hd, r⟩
+    | inl h => exact (ih d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, append_proj_sub hd, r⟩
   | inr _ ih =>
     intro d o l hb
     cases hb with
-    | inr h => exact (ih d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, mem_PHH hd, r⟩
+    | inr h => exact (ih d o l h).imp_left fun ⟨dep, hd, r⟩ => ⟨dep, append_proj_sub hd, r⟩
   | dtor _ ih => exact ih
   | mus _ ih => mu_ih; exact ih
   | mup _ ih => mu_ih; exact ih
