@@ -97,6 +97,15 @@
 // round-trips back to the same double. Owned result.
 & `c` @ nurl_str_float f x → s
 
+// The same two texts written at `p`, which has room for 20 bytes (32 for the
+// float), with no NUL: the answer is how many bytes there are. What appends a
+// number to a buffer (string_push_int, string_push_float) writes it where it
+// goes.
+// (Raw memory: only an `unsafe` function may call them.)
+& `c` @ nurl_put_int s p i n → i
+
+& `c` @ nurl_put_float s p f x → i
+
 // Parse a float from the first `len` bytes at `p`. Correctly rounded
 // (the same double `strtod` returns, ties to even), no locale, no
 // leading space, no hex. Recognises `inf` / `infinity` / `nan`
@@ -140,6 +149,12 @@
 // Count occurrences of byte `target` in p[0..len). memchr loop.
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_count_byte s p i len i target → i
+
+// 1 when a[0..n) and b[0..n) hold the same bytes, else 0. A short pair (up
+// to 16 bytes, most keys and words) is compared in place, with no call to the
+// C library. string_eq and slice_bytes_eq are this behind a length check.
+// (Raw memory: only an `unsafe` function may call it.)
+& `c` @ nurl_bytes_same s a s b i n → i
 
 // libc string primitives (NUL-terminated).
 & `c` @ strlen s text → i
@@ -280,6 +295,14 @@
 // it does nurl_free.
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_block_free s ptr → v
+
+// nurl_alloc and nurl_zalloc for such a block: the optimiser leaves the whole
+// block out where all that is written to it is read from registers. A little
+// slower than nurl_alloc for one it keeps. Each module defines them itself.
+// (Raw memory: only an `unsafe` function may call them.)
+& `c` @ nurl_block_alloc i bytes → s
+
+& `c` @ nurl_block_zalloc i bytes → s
 
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_malloc i bytes → s

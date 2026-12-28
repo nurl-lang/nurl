@@ -1126,6 +1126,7 @@ $ `llvm_ir.nu`
 : i API_STR_CLONE 27
 : i API_STR_EQ 28
 : i API_STR_PUSH_CHAR 29
+: i API_STR_PUSH_INT 30
 : i API_RAW_CAT 40
 : i API_RAW_EQ 41
 : i API_RAW_CMP 42
@@ -1159,6 +1160,7 @@ $ `llvm_ir.nu`
         ? != 0 ( nurl_str_eq t `string_clone` ) { ^ API_STR_CLONE } {}
         ? != 0 ( nurl_str_eq t `string_eq` ) { ^ API_STR_EQ } {}
         ? != 0 ( nurl_str_eq t `string_push_char` ) { ^ API_STR_PUSH_CHAR } {}
+        ? != 0 ( nurl_str_eq t `string_push_int` ) { ^ API_STR_PUSH_INT } {}
         ? | | != 0 ( nurl_str_eq t `nurl_str_cat` ) != 0 ( nurl_str_eq t `nurl_str_cat3` ) != 0 ( nurl_str_eq t `nurl_str_cat4` ) { ^ API_RAW_CAT } {}
         ? != 0 ( nurl_str_eq t `nurl_str_eq` ) { ^ API_RAW_EQ } {}
         ? != 0 ( nurl_str_eq t `nurl_str_cmp` ) { ^ API_RAW_CMP } {}
@@ -1356,6 +1358,16 @@ $ `llvm_ir.nu`
         : i c & ( vec_at [i] args 1 ) 255
         : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_push_char x c ) } )
         = . st hsize + . st hsize 1
+        = . st rv 0
+        ^ IX_NEXT
+    } {}
+    // (writes the digits into the String's own buffer, so its body is raw)
+    ? == api API_STR_PUSH_INT {
+        ? != na 2 { ^ ( _ix_unsup2 st `a library call of another arity than its model's: ` callee ) } {}
+        : String text ( string_new )
+        ( string_push_int text ( vec_at [i] args 1 ) )
+        : b _u ( vec_update [String] . st hbytes h \ inout String x → v { ( string_append x text ) } )
+        = . st hsize + . st hsize ( string_len text )
         = . st rv 0
         ^ IX_NEXT
     } {}

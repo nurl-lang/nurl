@@ -72,7 +72,10 @@ $ `mp4_index.nu`
     : ~ i dts . . c at dts
     : ?Mp4Sample got \ ( _mp4_frag_sample . w page src . t id . t dflt . . t t setups . w run . c frag dts )
     = . . c at dts dts
-    ? ( opt_is_some [Mp4Sample] got ) { = . . c at n + . . c at n 1 } {}
+    ? ( opt_is_some [Mp4Sample] got ) { = . . c at n + . . c at n 1 } {
+        // (a fragment that cannot be read is not the end)
+        ? . . w page failed { ^ @ !?Mp4Sample VideoErr { F @ VideoErr { VideoIo ( string_from `cannot read the video` ) } } } {}
+    }
     ^ @ !?Mp4Sample VideoErr { T got }
 }
 
@@ -153,6 +156,27 @@ $ `mp4_index.nu`
     ^ edits
 }
 
+// Is an edit over at the sample before `c`, which is decoded at its `end` or
+// after? A picture may be shown earlier than it is decoded, so the next ones are
+// asked. (None is stored more than 16 places late.)
+@ __mp_over %VidSource src Mp4Track t i end inout Mp4Window w Mp4Cursor c → !b VideoErr {
+    : ~ Mp4Cursor ahead c
+    : ~ i k 0
+    ~ < k 16 {
+        ?? ( __mp_sample src t w ahead ) {
+            F e → {
+                // A failed read is tried again; what is damaged behind the end
+                // is no matter.
+                ? | . . w page failed ( _mp4_pages_failed . w g ) { ^ @ !b VideoErr { F e } } {}
+                = k 16
+            }
+            T got → { ?? got { T s → { ? < . s cts end { ^ @ !b VideoErr { T F } } {} } F → { = k 16 } } }
+        }
+        = k + k 1
+    }
+    ^ @ !b VideoErr { T T }
+}
+
 // The track's next packet, which is of stream k: the edits one after the other, each from its
 // key sample to its end.
 @ __mp_packet %VidSource src Mp4Track t i k inout Mp4Window w inout Mp4Cursor c → !?VidPacket VideoErr {
@@ -168,7 +192,7 @@ $ `mp4_index.nu`
         ?? got {
             F → { = over T }
             T s → {
-                ? & & ! . e rest != . s dts VID_TS_NONE >= . s dts . e end { = over T } {
+                ? && && && && ! . e rest != . s dts VID_TS_NONE >= . s dts . e end >= . s cts . e end \ ( __mp_over src t . e end w c ) { = over T } {
                     ? == . e media MP4_WHOLE {
                         ^ ( vid_some_packet @ VidPacket { k . s off . s size . s cts . s dts . s dur . s key F F . s setup } )
                     } {}

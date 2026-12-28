@@ -2582,10 +2582,10 @@ $ `tv_init.nu`
 }
 
 // (AGORA-1250 review) The module's `__nurl_sinkstr` is nurlc's own: its
-// parameters and body exactly what nurlc defines (copy `v` with the
-// runtime's `nurl_strdup` when the flag is set and `v` is not the owner),
-// and `nurl_strdup` the runtime's, declared and not defined here. A module
-// that defines either otherwise gets no fresh text from it.
+// parameters and body exactly what nurlc defines (copy `v` with
+// `nurl_strdup` when the flag is set and `v` is not the owner), and
+// `nurl_strdup` nurlc's too (__tv_strdup_own). A module that defines either
+// otherwise gets no fresh text from it.
 @ __tv_sinkstr_text LlFn f → String {
     : String o ( string_new )
     : i np ( vec_len [String] . f params )
@@ -2819,18 +2819,35 @@ $ `tv_init.nu`
 }
 
 @ __tv_sinkstr_canonical LlMod m → b {
-    ? | ! ( ll_map_has . m decl_fns `nurl_strdup` ) ( ll_map_has . m def_fns `nurl_strdup` ) { ^ F } {}
+    ^ && ( __tv_strdup_own m ) ( __tv_defined_as m `__nurl_sinkstr` `%f ptr\n%o i8*\n%v i8*\nentry:\n  %c = load i1, ptr %f\n  br i1 %c, label %t, label %x\nt:\n  %e = icmp eq i8* %v, %o\n  br i1 %e, label %x, label %d\nd:\n  %n = call i8* @nurl_strdup(i8* %v)\n  br label %x\nx:\n  %r = phi i8* [ %v, %entry ], [ %v, %t ], [ %n, %d ]\n  ret i8* %r\n` )
+}
+
+// Does the module define `name` with exactly the parameters and body `text`
+// (__tv_sinkstr_text's)?
+@ __tv_defined_as LlMod m s name s text → b {
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i k 0
     ~ < k nf {
         : LlFn f ( vec_at [LlFn] . m fns k )
-        ? | ( nc_is . f name `__nurl_sinkstr` ) ( nc_is . f name `@__nurl_sinkstr` ) {
+        ? | ( nc_is . f name name ) ( nc_is . f name ( nurl_str_cat `@` name ) ) {
             : String t ( __tv_sinkstr_text f )
-            ^ != 0 ( nurl_str_eq ( string_data t ) `%f ptr\n%o i8*\n%v i8*\nentry:\n  %c = load i1, ptr %f\n  br i1 %c, label %t, label %x\nt:\n  %e = icmp eq i8* %v, %o\n  br i1 %e, label %x, label %d\nd:\n  %n = call i8* @nurl_strdup(i8* %v)\n  br label %x\nx:\n  %r = phi i8* [ %v, %entry ], [ %v, %t ], [ %n, %d ]\n  ret i8* %r\n` )
+            ^ != 0 ( nurl_str_eq ( string_data t ) text )
         } {}
         = k + k 1
     }
     ^ F
+}
+
+@ __tv_runtime_has LlMod m s name → b { ^ && ( ll_map_has . m decl_fns name ) ! ( ll_map_has . m def_fns name ) }
+
+// Is `nurl_strdup` fresh text of the caller's own? It is where it is the
+// runtime's, declared and not defined here, and where the module defines it
+// exactly as nurlc does: null for null, the shared empty string for an empty
+// text, which a release passes over, and else the copy the runtime makes
+// (`nurl_strdup_nonempty` and `nurl_empty_blk`, declared and not defined here: a
+// release would free an empty text of the module's own).
+@ __tv_strdup_own LlMod m → b {
+    ^ || ( __tv_runtime_has m `nurl_strdup` ) && && ( __tv_runtime_has m `nurl_strdup_nonempty` ) ( __tv_runtime_has m `nurl_empty_blk` ) ( __tv_defined_as m `nurl_strdup` `%s i8*\nentry:\n  %sd.n = icmp eq i8* %s, null\n  br i1 %sd.n, label %sd.done, label %sd.look\nsd.look:\n  %sd.c = load i8, i8* %s\n  %sd.e = icmp eq i8 %sd.c, 0\n  br i1 %sd.e, label %sd.done, label %sd.go\nsd.go:\n  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)\n  br label %sd.done\nsd.done:\n  %sd.r = phi i8* [ null, %entry ], [ getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64), %sd.look ], [ %sd.p, %sd.go ]\n  ret i8* %sd.r\n` )
 }
 
 // (AGORA-1250) Is register `reg` the result of nurlc's `__nurl_sinkstr`?
@@ -2871,7 +2888,14 @@ $ `tv_init.nu`
     : i rf ( ll_map_get . ctx raw_fresh cns )
     : ~ b res F
     ? == rf 1 { = res T } {
-        ? == rf 2 { = res & ( ll_map_has . m decl_fns cns ) ! ( ll_map_has . m def_fns cns ) } {}
+        ? == rf 2 {
+            // (nurl_strdup may be the module's own, asked once: `@nurl_strdup`)
+            ? != 0 ( nurl_str_eq cns `nurl_strdup` ) {
+                : i sd ( ll_map_get cache `@nurl_strdup` )
+                = res ? >= sd 0 == sd 1 ( __tv_strdup_own m )
+                ? < sd 0 { ( ll_map_set cache `@nurl_strdup` ? res 1 0 ) } {}
+            } { = res ( __tv_runtime_has m cns ) }
+        } {}
     }
     ( ll_map_set cache reg ? res 1 0 )
     ^ res

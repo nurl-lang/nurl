@@ -41,6 +41,28 @@ on a fixed `ubuntu-latest` runner — nightly, and on demand from the Actions
 tab and for every release tag. The runs publish the files to the
 `bench-data` branch, where nurl-lang.org takes its numbers from.
 
+## One toolchain against another — `ledger.py`
+
+[`ledger.py`](ledger.py) answers another question than the two runners: what
+did a change to the compiler, the library or the runtime do, on every program
+we measure? It records instructions, wall time, allocations, peak RSS and
+system calls for the twenty-five programs above (native, and with `--wasm` on
+packages/nwasm), the compiler compiling itself, and ten programs shaped like
+real use ([`real/`](real): logs, CSV, JSON, HTTP, maps, strings, sorting), and
+sets two such records side by side. [`LEDGER.md`](LEDGER.md) holds the numbers
+it was written for: the baseline, the floor of every row, what each idea
+gained and cost, and the ideas that did not work.
+
+```sh
+python3 bench/ledger.py run --tree . --label before --out before.json --wasm
+python3 bench/ledger.py run --tree ../candidate --label after --out after.json --wasm
+python3 bench/ledger.py compare before.json after.json
+```
+
+It needs `strace`, clang and [DynamoRIO](https://dynamorio.org) (for the
+instruction counts: `DYNAMORIO_HOME`, or `--no-insns`), and for `--wasm` what
+the wasm suite needs.
+
 ## On Windows — `bench.ps1`
 
 [`bench.ps1`](bench.ps1) is the same suite, same manifest, same protocol,

@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.25.1] — 2026-12-28
+## [0.25.2] — 2026-12-28
 
-`verify` reads the compiled code again, and 0.25.1 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
+`verify` reads the compiled code again, and 0.25.2 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
 
 ### Added
 
@@ -10,7 +10,7 @@
 - **`tv` knows a slot that holds a view for one** (AGORA-1962): a field read in place out of a borrowed value (`: String n . r name`, `r` a parameter), and an element a call lends out of a field. It was `an owning slot with no drop flag`. The slot names the value it is a view of, so a use past that value's release is refused, and so is one of a field read out of a borrowed slot, which was tied to nothing.
 - **`tv` answers for a caller of a function whose result is the caller's on some calls and lent on others** (AGORA-1969). The caller asks at run time which it is, and is read as two paths from there on, one for each answer; the kernel checks both. Where the answer is one for every call, no path is parted, and a getter that hands back a field of its parameter is known to lend it.
 
-Over 4,300 programs 3,098 more functions are `validated`, 340 of them the programs' own, and none is a mismatch. It takes no more time than 0.24.1.
+Over 4,300 programs 3,109 more functions are `validated`, 340 of them the programs' own, and none is a mismatch. It takes no more time than 0.24.1.
 
 ### Fixed
 
@@ -26,7 +26,16 @@ Over 4,300 programs 3,098 more functions are `validated`, 340 of them the progra
 
 - **A lent text's bytes freed by a function that gets them from a `simd` tier** of the one that hands them back were not seen.
 
-248 functions that were `validated` over those programs have no answer now.
+249 functions that were `validated` over those programs have no answer now.
+
+## [0.25.1] — 2026-12-28
+
+A bundle made with a `nurlc` that defines `nurl_strdup` in the module (from the next NURL release on) is checked by 0.25.1 or later: an older `verify` finds no owner for the copy a `sink` parameter is handed.
+
+### Changed
+
+- **`tv` knows `nurl_strdup` as `nurlc` now writes it**: a short function of the module's own that answers null and the shared empty string in place and calls the runtime (`nurl_strdup_nonempty`) for every other copy. Its result is fresh text where the definition is that one to the letter, or where the runtime's is only declared, as before. Any other definition gives no fresh text, and a slot that would release what it handed back stays `unsupported`.
+- **The interpreter has a model of `string_push_int`**, which writes a number's digits into the String's own buffer now: without it seven of the compiler's tests were no longer run.
 
 ## [0.25.0] — 2026-12-28
 

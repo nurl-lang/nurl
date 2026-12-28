@@ -117,3 +117,6 @@ Disassembly of section .text:
      1b8: d5033f9f     	dsb	sy
      1bc: d5033fdf     	isb
      1c0: d508751f     	ic	iallu
+     1c4: 2b2a0108     	adds	w8, w8, w10, uxtb
+     1c8: 2b23a841     	adds	w1, w2, w3, sxth #2
+     1cc: 2b2680a4     	adds	w4, w5, w6, sxtb

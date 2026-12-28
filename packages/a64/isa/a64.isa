@@ -359,6 +359,7 @@ bfm | 1011001101iiiiiiiiiiiinnnnnddddd | BF12 | rd,rn,imm | misc bfm
 extr.w | 000100111i0mmmmmiiiiiinnnnnddddd | EXTR | rd,rn,rm,imm | extr
 extr | 100100111i0mmmmmiiiiiinnnnnddddd | EXTR | rd,rn,rm,imm | extr
 add.ext.w | 00001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext add
+adds.ext.w | 00101011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext adds
 sub.ext.w | 01001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext sub
 subs.ext.w | 01101011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext subs
 add.ext | 10001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext add
