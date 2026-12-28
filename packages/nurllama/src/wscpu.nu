@@ -346,6 +346,13 @@ simd @ __wc_floats ( Slice u ) sc ( Slice u ) q i n ( Slice f32 ) out → v {
 
 // ── the threads ─────────────────────────────────────────────────────────
 
+@ __wc_clear ( Slice f32 ) s → v {
+    : ~ i k 0
+    ~ < k ( slice_len [f32] s ) { ( slice_put [f32] s k # f32 0.0 ) = k + k 1 }
+}
+
+@ wc_zero GpuPinned h → v { ( __wc_clear ( gpu_pinned_f32_at h 0 / ( gpu_pinned_bytes h ) 4 ) ) }
+
 // Rows r0 … r0 + nr of the matrix in `w`, times the input in `x`; nr 0: go
 // home.
 : WcJob { GpuPinned w GpuPinned x i r0 i nr i cols }
@@ -402,14 +409,14 @@ simd @ __wc_floats ( Slice u ) sc ( Slice u ) q i n ( Slice f32 ) out → v {
 
 // Every piece sent, back: row r of them at row r − r0 of `out`.
 @ wc_wait WcPool p GpuPinned out i r0 → b {
-    : ( Slice f32 ) o ( gpu_pinned_f32_at out 0 / ( gpu_pinned_bytes out ) 4 )
+    : i room / ( gpu_pinned_bytes out ) 4
     : ~ b ok T
     ~ > ( vec_at [i] . p sent 0 ) 0 {
         ?? ( chan_recv [WcDone] . p done ) {
             T d → {
                 : i n ( vec_len [f32] . d out )
                 : i at * - . d r0 r0 WC_POS
-                ? & >= at 0 <= + at n ( slice_len [f32] o ) { : i _c ( slice_copy [f32] ( slice_from_vec [f32] . d out ) ( slice_window [f32] o at n ) ) } { = ok F }
+                ? & >= at 0 <= + at n room { = ok & ok == n ( slice_copy [f32] ( gpu_pinned_f32_at out * 4 at n ) ( slice_from_vec [f32] . d out ) ) } { = ok F }
             }
             F → { = ok F }
         }
