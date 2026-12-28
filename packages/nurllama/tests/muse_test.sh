@@ -220,6 +220,8 @@ K="$B<atem:invoke name=\"w\"><atem:parameter name=\"city\">{$C<atem:parameter na
 [ "$(parse "$K")" = '["", [["w", {"city": "{", "b": "}"}]]]' ] && ok "a string that begins like an object" || bad "a string that begins like an object: $(parse "$K")"
 K="$(V city "{\"s\":\"$C\"}$C")"
 [ "$(parse "$K")" = "[\"\", [[\"w\", {\"city\": \"{\\\"s\\\":\\\"$C\\\"}\"}]]]" ] && ok "a string that is an object's text, a closing tag in it" || bad "a string that is an object's text: $(parse "$K")"
+M=("<|start|>" "assistant to=user" "<|message|>")
+[ "$("$NL" chat-flow "${M[@]}" A "${M[@]}" B)" = "A"$'\n\n'"B" ] && ok "a message begun before the last one ended" || bad "a message begun early: $("$NL" chat-flow "${M[@]}" A "${M[@]}" B)"
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
