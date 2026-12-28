@@ -1397,7 +1397,7 @@ inline @ __string_piece * s slots i at * u src i n i room → v {
     : ~ i total 0
     : ~ i k 0
     ~ < k n {
-        = total + + total slen ( string_len ( vec_at [String] parts k ) )
+        = total + + total ? > k 0 slen 0 ( string_len ( vec_at [String] parts k ) )
         = k + k 1
     }
     : String out ( _string_with_room total )

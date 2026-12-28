@@ -124,9 +124,14 @@ $ `stdlib/core/vec.nu`
 
 // ── Public API ─────────────────────────────────────────────────────
 
-// An empty String with room for the template and `n` short arguments, so that
-// most answers are built with no buffer outgrown on the way.
-@ __fmt_room s tmpl i n → String { ^ ( _string_with_room + ( nurl_str_len tmpl ) * n 16 ) }
+// An empty String with room for the template and `n` short arguments (or as many as
+// it can have places for, two bytes each), so that most answers are built with
+// no buffer outgrown on the way.
+@ __fmt_room s tmpl i n → String {
+    : i len ( nurl_str_len tmpl )
+    : i places >> len 1
+    ^ ( _string_with_room + len * ? < n places n places 16 )
+}
 
 @ fmt s tmpl ( Vec s ) args → String {
     : String out ( __fmt_room tmpl ( vec_len [s] args ) )
