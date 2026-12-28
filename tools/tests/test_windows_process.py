@@ -110,9 +110,8 @@ class WindowsProcess(unittest.TestCase):
             '@ main → i { ( nurl_println_int ( both 40 ) ) ^ 0 }\n', encoding='utf-8')
 
         def build(objects, *flags):
-            return subprocess.run(['cmd', '/d', '/c', str(ROOT / 'nurl.bat'), *flags, 'main.nu', 'main'],
-                                  cwd=work, env={**self.env, 'NURL_EXTRA_OBJS': objects},
-                                  capture_output=True, timeout=180)
+            return self.invoke('run', ROOT / 'nurl.bat', [*flags, 'main.nu', 'main'],
+                               cwd=work, env={**self.env, 'NURL_EXTRA_OBJS': objects})
 
         done = build(f'"add2 obj.obj" "{work / "times3! obj.obj"}" "-Lno,such" -lgdi32')
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
