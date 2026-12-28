@@ -12,6 +12,8 @@ a gain. Times are the least of eleven runs of each side taken in turns
   FNV-1a.
 - **15, the heap on huge pages.** `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` on the second
   side, the same program. It has no instruction count: the program is the same.
+  (`ledger.py turns` gives both sides one environment. This round ran a copy of it that
+  set the variable for the second alone.)
 
 | Geometric mean | self | real | micro | wasm | all 61 |
 |---|--:|--:|--:|--:|--:|

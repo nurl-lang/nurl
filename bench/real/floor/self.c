@@ -19,9 +19,9 @@ int main(int c, char **v) {
   while (i < n) {
     unsigned char x = s[i];
     if (x <= ' ') { i++; continue; }
-    if (x == '/' && s[i + 1] == '/') { i = (char *)memchr(s + i, '\n', n - i) - s; continue; }
+    if (x == '/' && s[i + 1] == '/') { char *e = memchr(s + i, '\n', n - i); i = e ? (size_t)(e - s) : n; continue; }
     tokens++;
-    if (x == '`') { i++; while (s[i] != '`') i += s[i] == '\\' ? 2 : 1; i++; continue; }
+    if (x == '`') { i++; while (i < n && s[i] != '`') i += s[i] == '\\' ? 2 : 1; need(i < n, "an open literal"); i++; continue; }
     if (!k[x]) { i++; continue; }
     size_t a = i; uint64_t h = 0; while (k[(unsigned char)s[i]]) h = (h ^ (unsigned char)s[i++]) * 0x9E3779B97F4A7C15ull;
     size_t j = h >> 44; while (tab[j].len && (tab[j].h != h || tab[j].len != i - a || memcmp(s + tab[j].at, s + a, i - a))) j = (j + 1) & ((1 << 20) - 1);

@@ -157,7 +157,10 @@ class Bench:
                 args = [p if p == "OUT" else os.path.join(self.data, p) for p in REAL_ARGS.get(n, [])]
                 out.append(("real/" + n, "native", os.path.join(BENCH, "real", f), args))
         want = a.rows.split(",") if a.rows else None
-        return [r for r in out if not want or any(r[0] == w or (w.endswith("/") and r[0].startswith(w)) for w in want)]
+        out = [r for r in out if not want or any(r[0] == w or (w.endswith("/") and r[0].startswith(w)) for w in want)]
+        if not out:
+            sys.exit("ledger.py: no row is called " + a.rows)
+        return out
 
     def command(self, name, kind, src, args):
         out = os.path.join(self.work, name.replace("/", "."))
@@ -209,27 +212,35 @@ class Bench:
             row["wall_min_ms"], row["wall_med_ms"] = min(walls), statistics.median(walls)
             row["rss_kib"] = max(rss)
             if not self.a.no_insns:
-                o = subprocess.run([os.path.join(self.dr, "bin64", "drrun"), "-c",
+                r = subprocess.run([os.path.join(self.dr, "bin64", "drrun"), "-c",
                                     os.path.join(self.dr, "samples", "bin64", "libinscount.so"), "--",
                                     without_valgrind_request(argv[0], os.path.join(self.work, "insns.bin"))] + argv[1:],
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=ROOT, env=env).stdout
-                m = re.search(rb"Instrumentation results: (\d+) instructions", o)
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
+                ended_well(name, "drrun", r)
+                m = re.search(rb"Instrumentation results: (\d+) instructions", r.stdout)
                 row["insns"] = int(m.group(1)) if m else None
             cf = os.path.join(self.work, "count.txt")
             if os.path.exists(cf):
                 os.unlink(cf)
-            subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT,
-                           env=dict(env, LD_PRELOAD=self.count, LEDGER_COUNT=cf, NURL_ALLOC_CACHE="0"))
+            r = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT,
+                               env=dict(env, LD_PRELOAD=self.count, LEDGER_COUNT=cf, NURL_ALLOC_CACHE="0"))
+            ended_well(name, "the count of allocations", r)
             row["allocs"] = int(open(cf).read()) if os.path.exists(cf) else None
             st = os.path.join(self.work, "strace.txt")
-            subprocess.run(["strace", "-f", "-c", "-o", st] + argv, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
+            r = subprocess.run(["strace", "-f", "-c", "-o", st] + argv, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
+            ended_well(name, "strace", r)
             m = re.search(r"^\s*100\.00\s+\S+\s+(?:\S+\s+)?(\d+)\s+(?:\d+\s+)?total", open(st).read(), re.M)
             row["syscalls"] = int(m.group(1)) if m else None
             res["rows"][name] = row
             sys.stderr.write("%-34s %s\n" % (name, json.dumps(row)))
             sys.stderr.flush()
             json.dump(res, open(self.a.out, "w"), indent=1)
+
+
+def ended_well(name, how, r):
+    if r.returncode != 0:
+        sys.exit("ledger.py: %s: exit %d under %s" % (name, r.returncode, how))
 
 
 def human(n):
@@ -326,6 +337,8 @@ def main():
     c.add_argument("cand")
     c.add_argument("--turns")
     a = p.parse_args()
+    if a.cmd != "compare" and a.reps < 0:
+        p.error("--reps: no less than 0")
     if a.cmd == "compare":
         return compare(a.base, a.cand, a.turns)
     if a.cmd == "turns":
