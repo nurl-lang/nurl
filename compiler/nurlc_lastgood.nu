@@ -20570,8 +20570,9 @@ unsafe @ eng_byte s w i k → i {
 // payload)?
 // Does the place hold a value that releases nothing when it goes - a
 // number, or a struct of numbers and views (no drop)?
-@ eng_owns_nothing i pl → b {
-    : i ty ( eng_ty_of pl )
+@ eng_owns_nothing i pl → b { ^ ( et_owns_nothing ( eng_ty_of pl ) ) }
+
+@ et_owns_nothing i ty → b {
     ? == ty ET_NONE { ^ F } {}
     ? == ( et_kind ty ) EK_SCALAR { ^ T } {}
     // (…or a raw pointer, where the engine reads raw bodies: a view of what
@@ -20737,9 +20738,16 @@ unsafe @ eng_byte s w i k → i {
     ? & & != g_kill_ix 0 != 0 ( el_idx l ) == ( pl_var q ) ( pl_var p ) {
         ? ( ix_apart g_kill_ix ( pl_path p ) ( el_idx l ) ( pl_path q ) ) { = g_kill_spared 1 ^ F } {}
     } {}
-    : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE | | sc ( eng_owns_nothing p ) & == eff EF_REPLACE ( eng_is_slice p )
+    // (A loan on another variable is ended through a shared payload alone: most
+    // are neither, and are told by that before any type is asked for.)
+    : b same == ( pl_var q ) ( pl_var p )
+    ? && ! same == 0 ( sq_len ( shared_tails p ) ) { ^ F } {}
+    // (The place's type, asked for once: this runs for each loan of each effect.)
+    : i pty ( eng_ty_of p )
+    : i eat ( eff_at eff pty )
+    : b pscalar && | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE || || sc ( et_owns_nothing pty ) && && == eff EF_REPLACE != pty ET_NONE == ( et_kind pty ) EK_SLICE
     : b cut != ( el_deep l ) 0
-    ? && == ( pl_var q ) ( pl_var p ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( pl_path p ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( pl_path q ) k pscalar cut ) { ^ T } {}
+    ? && same ( kills_paths eat ( pl_path p ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( pl_path q ) k pscalar cut ) { ^ T } {}
     ? & & & == eff EF_TAKE ( el_cap l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
         // read that part when it runs)
@@ -20759,7 +20767,7 @@ unsafe @ eng_byte s w i k → i {
     ~ < a ( sq_len qs ) {
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) k pscalar cut ) { ^ T } {}
+            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths eat ( sq_at ps + b 1 ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) k pscalar cut ) { ^ T } {}
             = b + b 2
         }
         = a + a 2
@@ -20771,7 +20779,7 @@ unsafe @ eng_byte s w i k → i {
         : i d ( sq_at dq a )
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar F ) { ^ T } {}
+            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths eat ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar F ) { ^ T } {}
             = b + b 2
         }
         = a + a 1
@@ -21203,13 +21211,14 @@ unsafe @ eng_byte s w i k → i {
         // (`permute` is not mapped: a sort moves the elements' handles in their
         // slots, but a view of an element's own buffer stays valid, and a view
         // into the sorted buffer sees the same storage)
+        : b mine && == ( tp_at t 3 0 ) k | | | == eff EF_REALLOC == eff EF_DROP == eff EF_REPLACE == eff EF_TAKE
         : ~ b scalar F
-        ? & == eff EF_REPLACE ! ( eng_path_no_star p ) {
+        ? && mine && == eff EF_REPLACE ! ( eng_path_no_star p ) {
             // (a number written into a buffer's element ends nothing another
             // argument views: the `changed` row's exemption)
             = scalar ( eng_place_scalar ( pl_make ( pl_var ok ) ( ep_take ( ep_cat ( pl_path ok ) p ) PATH_MAX ) ) )
         } {}
-        ? & & ! scalar == ( tp_at t 3 0 ) k | | | == eff EF_REALLOC == eff EF_DROP == eff EF_REPLACE == eff EF_TAKE {
+        ? & mine ! scalar {
             : ~ i j 0
             ~ < j ( sq_len hd ) {
                 : i he ( sq_at hd j )
