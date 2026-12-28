@@ -3576,6 +3576,22 @@ $ `deps/hub/src/hub.nu`
     } {}
 }
 
+// A stored turn; a tool's result is stored behind the call it answers, which
+// is the last one given back so far.
+@ __web_push_turn inout ( Vec ChatMsg ) msgs String role String text → v {
+    : ~ ChatMsg m ( chat_msg ( string_data role ) ( string_data text ) )
+    ? ( nurl_str_eq ( string_data role ) `tool` ) {
+        : ~ i q - ( vec_len [ChatMsg] msgs ) 1
+        ~ >= q 0 {
+            : ( Vec ToolCall ) cs . ( vec_at [ChatMsg] msgs q ) calls
+            : i nc ( vec_len [ToolCall] cs )
+            ? > nc 0 { = . m call_id ( string_clone . ( vec_at [ToolCall] cs - nc 1 ) id ) = q 0 } {}
+            = q - q 1
+        }
+    } {}
+    ( vec_push [ChatMsg] msgs m )
+}
+
 @ __web_msgs String sys Json history s content → ( Vec ChatMsg ) {
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     ? > ( string_len sys ) 0 { ( vec_push [ChatMsg] msgs ( chat_msg `system` ( string_data sys ) ) ) } {}
@@ -3585,7 +3601,7 @@ $ `deps/hub/src/hub.nu`
             T mo → {
                 : String role ( __api_str mo `role` `user` )
                 : String text ( __api_str mo `content` `` )
-                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) ) }
+                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( __web_push_turn msgs role text ) }
             }
             F → {}
         }
@@ -4124,7 +4140,9 @@ $ `deps/hub/src/hub.nu`
             ( string_push_str said ( string_data . res text ) )
             ( __web_step_call rq tc )
             ( __web_step rq `tool` ( string_data said ) )
-            ( vec_push [ChatMsg] msgs ( chat_msg `tool` ( string_data said ) ) )
+            : ~ ChatMsg rm ( chat_msg `tool` ( string_data said ) )
+            = . rm call_id ( string_clone . tc id )
+            ( vec_push [ChatMsg] msgs rm )
             ? ( __api_write_str c ( __web_frame f2 ) ) {} {
                 ( __web_keep_steps rq )
                 ^ T
@@ -4409,7 +4427,7 @@ $ `deps/hub/src/hub.nu`
             T mo → {
                 : String role ( __api_str mo `role` `user` )
                 : String text ( __web_turn_text_img mo ? vision 1 0 imgs )
-                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) ) }
+                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( __web_push_turn msgs role text ) }
             }
             F → {}
         }

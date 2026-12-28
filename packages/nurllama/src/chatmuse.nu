@@ -212,7 +212,15 @@ $ `chat.nu`
             = said >= ( nurl_str_find ( string_data ( string_to_lower t ) ) `reasoning strength:` ) 0
         } {}
     } {}
-    ? > ( json_arr_len . o tools ) 0 { ( string_push_str out `\n\n` ) ( __cm_tools . o tools out ) } {}
+    ? > ( json_arr_len . o tools ) 0 {
+        ( string_push_str out `\n\n` )
+        ( __cm_tools . o tools out )
+        // (a call is asked for, of any of several functions: the reply cannot be
+        // begun with one, so the model is told)
+        ? & != 0 ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) > ( json_arr_len . o tools ) 1 {
+            ( string_push_str out `\nIn this turn you have to call at least one of the functions.` )
+        } {}
+    } {}
     ? said {} {
         ( string_push_str out `\n\nReasoning strength: ` )
         ( string_push_str out ( __cm_strength o ) )
@@ -354,7 +362,14 @@ $ `chat.nu`
         : i q ( nurl_str_find_from ts p `<atem:parameter name="` )
         : i ie ( nurl_str_find_from ts p `</atem:invoke>` )
         : i ke ? < q 0 -1 ( nurl_str_find_from ts + q 22 `">` )
-        ? | | < q 0 < ke 0 & >= ie 0 < ie ke { ^ ? < ie 0 ( __cm_block_end ts p n ) + ie 14 } {}
+        ? | | < q 0 < ke 0 & >= ie 0 < ie ke {
+            // (a call that is never closed ends with its block, or where
+            // another begins)
+            : i be ( __cm_first ts p `</atem:function_calls>` `<atem:invoke name="` n )
+            ^ ? | < ie 0 < be ie be + ie 14
+        } {}
+        : i be ( __cm_first ts p `</atem:function_calls>` `<atem:invoke name="` n )
+        ? < be q { ^ be } {}
         : String key ( __cm_unattr ( string_substr text + q 22 - ke + q 22 ) )
         : i vs + ke 2
         // (an object's or a list's strings may quote the closing tag)
@@ -363,7 +378,10 @@ $ `chat.nu`
             : i je ( _chat_json_end tv vs )
             ? >= je 0 { = from je } {}
         } {}
-        : i vx ( nurl_str_find_from ts from `</atem:parameter>` )
+        // (a tag behind the next parameter's opening is that one's: this value
+        // is never closed)
+        : ~ i vx ( nurl_str_find_from ts from `</atem:parameter>` )
+        ? & >= vx 0 < ( __cm_first ts from `<atem:parameter name="` `<atem:invoke name="` n ) vx { = vx -1 } {}
         : i ve ? < vx 0 ( __cm_block_end ts vs n ) vx
         : String raw ( string_substr text vs - ve vs )
         : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
@@ -379,6 +397,13 @@ $ `chat.nu`
         = p + vx 17
     }
     ^ p
+}
+
+// The first of two tags from `from` on; n: neither.
+@ __cm_first s ts i from s a s b i n → i {
+    : i x ( nurl_str_find_from ts from a )
+    : i y ( nurl_str_find_from ts from b )
+    ^ ? & >= x 0 | < y 0 < x y x ? < y 0 n y
 }
 
 // Where a value or a call that is never closed ends: at the block's end.

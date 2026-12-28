@@ -97,6 +97,20 @@ $ `deps/gpukit/src/dev.nu`
 }
 
 // (`sizes`: 0 for one that has to stay.) Empty: they do not free as much.
+// The sizes with each layer's smallest of three left out.
+@ ws_two ( Vec i ) sizes → ( Vec i ) {
+    : ( Vec i ) out ( vec_clone [i] sizes )
+    : ~ i L 0
+    ~ < + * L 3 2 ( vec_len [i] out ) {
+        : ~ i least * L 3
+        : ~ i k 1
+        ~ < k 3 { ? < ( vec_at [i] out + * L 3 k ) ( vec_at [i] out least ) { = least + * L 3 k } {} = k + k 1 }
+        ( vec_set [i] out least 0 )
+        = L + L 1
+    }
+    ^ out
+}
+
 @ ws_pick ( Vec i ) sizes i need i slots → ( Vec i ) {
     : ~ ( Vec i ) best ( vec_new [i] )
     : ~ i least 0

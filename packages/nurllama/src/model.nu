@@ -3163,7 +3163,11 @@ $ `stdlib/core/slice.nu`
     }
     : ~ ( Vec i ) pick ( ws_pick sizes need WS_SLOTS )
     : i slots ( ws_slots pick )
-    ? > slots WS_SLOTS { = pick ( ws_pick sizes need slots ) } {}
+    ? > slots WS_SLOTS {
+        = pick ( ws_pick sizes need slots )
+        // (three of a layer need a slot more; two of each may do without it)
+        ? == ( vec_len [i] pick ) 0 { = pick ( ws_pick ( ws_two sizes ) need WS_SLOTS ) } {}
+    } {}
     ? == ( vec_len [i] pick ) 0 {
         ? > ask 0 { ( nurl_eprintln `[nurllama] NURLLAMA_STREAM: the model has not as many FFN matrices of one size to stream: none are` ) } {}
         ^ @ !v String { T 0 }
@@ -3191,7 +3195,7 @@ $ `stdlib/core/slice.nu`
     } {}
     = . . m ws cap cap
     = k 0
-    ~ < k slots {
+    ~ < k ( ws_slots pick ) {
         : GkBuf b ( gk_dbuf_new . m kit / + cap 3 4 GK_F32 )
         ? ( gk_buf_ok b ) {} { ^ ( __lm_err `nurllama: out of device memory for the slots of streamed weights` ) }
         ( vec_push [GkBuf] . . m ws slot b )
