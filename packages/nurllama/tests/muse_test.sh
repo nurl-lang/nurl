@@ -107,16 +107,17 @@ echo "[3/4] weights streamed from RAM"
 if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
     LONG="$P3$P3$P3$P3$P3$P3$P3"
     for m in f32 q; do
-        "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null
-        "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null
-        "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/s3" 2>/dev/null
+        "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null || bad "$m, resident: failed"
+        "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null || bad "$m, resident: failed"
+        "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/s3" 2>/dev/null || bad "$m, resident: failed"
         for mb in 1 3 8 $([ $m = f32 ] && echo 11); do
-            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/t1" 2>"$WORK/err"
+            ran=1
+            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/t1" 2>"$WORK/err" || ran=0
             n=$(sed -n 's/.*device: \([0-9]*\) of its FFN matrices.*/\1/p' "$WORK/err")
-            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/t2" 2>"$WORK/err2"
-            NURLLAMA_STREAM=$mb "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/t3" 2>/dev/null
+            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/t2" 2>"$WORK/err2" || ran=0
+            NURLLAMA_STREAM=$mb "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/t3" 2>/dev/null || ran=0
             if [ "${n:-0}" -lt 2 ] || ! grep -q 'layer-major prefill: [0-9]* positions, 4096 at a time' "$WORK/err2"; then bad "$m, $mb MiB: not streamed"
-            elif [ -s "$WORK/s1" ] && cmp -s "$WORK/s1" "$WORK/t1" && cmp -s "$WORK/s2" "$WORK/t2" && cmp -s "$WORK/s3" "$WORK/t3"; then ok "$m, $n matrices from RAM: the same logits and text"
+            elif [ $ran = 1 ] && [ -s "$WORK/s1" ] && [ -s "$WORK/s2" ] && [ -s "$WORK/s3" ] && cmp -s "$WORK/s1" "$WORK/t1" && cmp -s "$WORK/s2" "$WORK/t2" && cmp -s "$WORK/s3" "$WORK/t3"; then ok "$m, $n matrices from RAM: the same logits and text"
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
