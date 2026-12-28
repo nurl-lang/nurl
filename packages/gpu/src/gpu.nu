@@ -1004,6 +1004,20 @@ unsafe @ gpu_pinned_none → GpuPinned { ^ @ GpuPinned { 0 0 ( __gpu_nores ) } }
     ^ ( __gpu_pinned_word h off )
 }
 
+// Its bytes [off, off + n) as the host reads and writes them, or as f32 (n
+// floats): empty when they are not all inside it. The view is the memory's as
+// long as somebody holds `h`; what a transfer moves meanwhile is the caller's
+// to know.
+unsafe @ gpu_pinned_bytes_at GpuPinned h i off i n → ( Slice u ) {
+    ? | | < off 0 < n 1 > n - . h bytes off { ^ ( slice_from_raw [u] # *u 0 0 ) } {}
+    ^ ( slice_from_raw [u] # *u + . h base off n )
+}
+
+unsafe @ gpu_pinned_f32_at GpuPinned h i off i n → ( Slice f32 ) {
+    ? | | | < off 0 != % off 4 0 < n 1 > n / - . h bytes off 4 { ^ ( slice_from_raw [f32] # *f32 0 0 ) } {}
+    ^ ( slice_from_raw [f32] # *f32 + . h base off n )
+}
+
 // (`off` is checked by the caller above.)
 unsafe @ __gpu_pinned_word GpuPinned h i off → i { ^ . # *i + . h base off 0 }
 
