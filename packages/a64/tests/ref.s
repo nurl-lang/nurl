@@ -124,3 +124,7 @@ _start:
 	dsb sy
 	isb
 	ic iallu
+	// 32-bit flag-setting add of an extended register
+	adds w8, w8, w10, uxtb
+	adds w1, w2, w3, sxth #2
+	adds w4, w5, w6, sxtb

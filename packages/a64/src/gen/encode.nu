@@ -186,351 +186,352 @@ $ `imm.nu`
         174 → { ^ | | | | 0x13800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTR imm ) }  // extr.w
         175 → { ^ | | | | 0x93800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTR imm ) }  // extr
         176 → { ^ | | | | 0xb200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // add.ext.w
-        177 → { ^ | | | | 0x4b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // sub.ext.w
-        178 → { ^ | | | | 0x6b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // subs.ext.w
-        179 → { ^ | | | | 0x8b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // add.ext
-        180 → { ^ | | | | 0xab200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // adds.ext
-        181 → { ^ | | | | 0xcb200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // sub.ext
-        182 → { ^ | | | | 0xeb200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // subs.ext
-        183 → { ^ | | 0x34000000 & rd 31 ( a64_imm_insert_CB19 imm ) }  // cbz.w
-        184 → { ^ | | 0x35000000 & rd 31 ( a64_imm_insert_CB19 imm ) }  // cbnz.w
-        185 → { ^ | | 0x36000000 & rd 31 ( a64_imm_insert_TB14 imm ) }  // tbz
-        186 → { ^ | | 0x37000000 & rd 31 ( a64_imm_insert_TB14 imm ) }  // tbnz
-        187 → { ^ | | | 0x7a400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmp.imm.w
-        188 → { ^ | | | 0xfa400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmp.imm
-        189 → { ^ | | | 0x3a400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmn.imm.w
-        190 → { ^ | | | 0xba400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmn.imm
-        191 → { ^ | | | | 0x7a400000 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_CCMPR imm ) }  // ccmp.reg.w
-        192 → { ^ | | | | 0xfa400000 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_CCMPR imm ) }  // ccmp.reg
-        193 → { ^ | | | | 0x1a800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csel.w
-        194 → { ^ | | | | 0x1a800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinc.w
-        195 → { ^ | | | | 0x5a800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinv.w
-        196 → { ^ | | | | 0x5a800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csneg.w
-        197 → { ^ | | | | 0xda800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinv
-        198 → { ^ | | | | 0xda800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csneg
-        199 → { ^ | | | 0x1ac02000 & rd 31 << & rn 31 5 << & rm 31 16 }  // lslv.w
-        200 → { ^ | | | 0x1ac02400 & rd 31 << & rn 31 5 << & rm 31 16 }  // lsrv.w
-        201 → { ^ | | | 0x1ac02800 & rd 31 << & rn 31 5 << & rm 31 16 }  // asrv.w
-        202 → { ^ | | | 0x9ac02800 & rd 31 << & rn 31 5 << & rm 31 16 }  // asrv
-        203 → { ^ | | | 0x1ac00800 & rd 31 << & rn 31 5 << & rm 31 16 }  // udiv.w
-        204 → { ^ | | | 0x1ac00c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // sdiv.w
-        205 → { ^ | | 0x5ac00000 & rd 31 << & rn 31 5 }  // rbit.w
-        206 → { ^ | | 0x5ac00400 & rd 31 << & rn 31 5 }  // rev16.w
-        207 → { ^ | | 0x5ac00800 & rd 31 << & rn 31 5 }  // rev.w
-        208 → { ^ | | 0x5ac01000 & rd 31 << & rn 31 5 }  // clz.w
-        209 → { ^ | | 0xdac00000 & rd 31 << & rn 31 5 }  // rbit
-        210 → { ^ | | 0xdac00c00 & rd 31 << & rn 31 5 }  // rev
-        211 → { ^ | | 0xdac01000 & rd 31 << & rn 31 5 }  // clz
-        212 → { ^ | | | | 0x1b000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // madd.w
-        213 → { ^ | | | | 0x1b008000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // msub.w
-        214 → { ^ | | | | 0x9ba00000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // umaddl
-        215 → { ^ | | | | 0x9ba08000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // umsubl
-        216 → { ^ | | | | 0x9b200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // smaddl
-        217 → { ^ | | | 0x9bc07c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // umulh
-        218 → { ^ | | | 0x9b407c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // smulh
-        219 → { ^ | | | 0x5a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbc.w
-        220 → { ^ | | | 0x9a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adc
-        221 → { ^ | | | 0xda000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbc
-        222 → { ^ | | | | 0x28800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // stp.w.post
-        223 → { ^ | | | | 0x28c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // ldp.w.post
-        224 → { ^ | | | | 0x69400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // ldpsw
-        225 → { ^ | | | | 0xa8800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.post
-        226 → { ^ | | | | 0xa8c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.post
-        227 → { ^ | | | | 0xa9800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.pre
-        228 → { ^ | | | | 0xa9c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.pre
-        229 → { ^ | | | 0x38000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // sturb
-        230 → { ^ | | | 0x38400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldurb
-        231 → { ^ | | | 0x78000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // sturh
-        232 → { ^ | | | 0x78400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldurh
-        233 → { ^ | | | 0x78800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursh
-        234 → { ^ | | | 0x78c00000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursh.w
-        235 → { ^ | | | 0xb8000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.w
-        236 → { ^ | | | 0xb8400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.w
-        237 → { ^ | | | 0xb8800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursw.unscaled
-        238 → { ^ | | | 0x38000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strb.post
-        239 → { ^ | | | 0x38000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strb.pre
-        240 → { ^ | | | 0x38400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrb.post
-        241 → { ^ | | | 0x38400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrb.pre
-        242 → { ^ | | | 0x38c00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.w.post
-        243 → { ^ | | | 0x38c00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.w.pre
-        244 → { ^ | | | 0x78000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strh.post
-        245 → { ^ | | | 0x78000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strh.pre
-        246 → { ^ | | | 0x78400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrh.post
-        247 → { ^ | | | 0x78800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.post
-        248 → { ^ | | | 0xb8000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.w.post
-        249 → { ^ | | | 0xb8000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.w.pre
-        250 → { ^ | | | 0xb8800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsw.post
-        251 → { ^ | | | 0xb8800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsw.pre
-        252 → { ^ | | | 0xf8000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.post
-        253 → { ^ | | | 0xf8000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.pre
-        254 → { ^ | | | | 0x38200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // strb.reg
-        255 → { ^ | | | | 0x38600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrb.reg
-        256 → { ^ | | | | 0x38a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsb.reg
-        257 → { ^ | | | | 0x38e00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsb.reg.w
-        258 → { ^ | | | | 0x78200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // strh.reg
-        259 → { ^ | | | | 0x78600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrh.reg
-        260 → { ^ | | | | 0x78e00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsh.reg.w
-        261 → { ^ | | | | 0xb8200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.w.reg
-        262 → { ^ | | | | 0xb8600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.w.reg
-        263 → { ^ | | | | 0xb8a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsw.reg
-        264 → { ^ | | | | 0xf8200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.reg
-        265 → { ^ | | | 0x88007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxr.w
-        266 → { ^ | | | 0x8800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxr.w
-        267 → { ^ | | 0x885f7c00 & rd 31 << & rn 31 5 }  // ldxr.w
-        268 → { ^ | | 0x885ffc00 & rd 31 << & rn 31 5 }  // ldaxr.w
-        269 → { ^ | | 0x889ffc00 & rd 31 << & rn 31 5 }  // stlr.w
-        270 → { ^ | | 0x88dffc00 & rd 31 << & rn 31 5 }  // ldar.w
-        271 → { ^ | | | 0xc8007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxr
-        272 → { ^ | | | 0xc800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxr
-        273 → { ^ | | 0xc85f7c00 & rd 31 << & rn 31 5 }  // ldxr
-        274 → { ^ | | 0xc85ffc00 & rd 31 << & rn 31 5 }  // ldaxr
-        275 → { ^ | | 0xc89ffc00 & rd 31 << & rn 31 5 }  // stlr
-        276 → { ^ | | 0xc8dffc00 & rd 31 << & rn 31 5 }  // ldar
-        277 → { ^ | | | 0x3d000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF0 imm ) }  // str.b
-        278 → { ^ | | | 0x3d400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF0 imm ) }  // ldr.b
-        279 → { ^ | | | 0x7d000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF1 imm ) }  // str.h
-        280 → { ^ | | | 0x7d400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF1 imm ) }  // ldr.h
-        281 → { ^ | | | 0xbd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF2 imm ) }  // str.s
-        282 → { ^ | | | 0xbd400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF2 imm ) }  // ldr.s
-        283 → { ^ | | | 0xfd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // str.d
-        284 → { ^ | | | 0xfd400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // ldr.d
-        285 → { ^ | | | 0x3d800000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF4 imm ) }  // str.q
-        286 → { ^ | | | 0x3dc00000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF4 imm ) }  // ldr.q
-        287 → { ^ | | | 0x3c000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.b
-        288 → { ^ | | | 0x3c400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.b
-        289 → { ^ | | | 0x7c000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.h
-        290 → { ^ | | | 0x7c400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.h
-        291 → { ^ | | | 0xbc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.s
-        292 → { ^ | | | 0xbc400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.s
-        293 → { ^ | | | 0xfc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.d
-        294 → { ^ | | | 0xfc400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.d
-        295 → { ^ | | | 0x3c800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.q
-        296 → { ^ | | | 0x3cc00000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.q
-        297 → { ^ | | | 0x3c000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.b.post
-        298 → { ^ | | | 0x3c000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.b.pre
-        299 → { ^ | | | 0x3c400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.b.post
-        300 → { ^ | | | 0x3c400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.b.pre
-        301 → { ^ | | | 0x7c000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.h.post
-        302 → { ^ | | | 0x7c000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.h.pre
-        303 → { ^ | | | 0x7c400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.h.post
-        304 → { ^ | | | 0x7c400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.h.pre
-        305 → { ^ | | | 0xbc000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.s.post
-        306 → { ^ | | | 0xbc000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.s.pre
-        307 → { ^ | | | 0xbc400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.s.post
-        308 → { ^ | | | 0xbc400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.s.pre
-        309 → { ^ | | | 0xfc000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.d.post
-        310 → { ^ | | | 0xfc000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.d.pre
-        311 → { ^ | | | 0xfc400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.d.post
-        312 → { ^ | | | 0xfc400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.d.pre
-        313 → { ^ | | | 0x3c800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.q.post
-        314 → { ^ | | | 0x3c800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.q.pre
-        315 → { ^ | | | 0x3cc00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.q.post
-        316 → { ^ | | | 0x3cc00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.q.pre
-        317 → { ^ | | | | 0x6d000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d
-        318 → { ^ | | | | 0x6d400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d
-        319 → { ^ | | | | 0x6c800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d.post
-        320 → { ^ | | | | 0x6cc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d.post
-        321 → { ^ | | | | 0x6d800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d.pre
-        322 → { ^ | | | | 0x6dc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d.pre
-        323 → { ^ | | | | 0xad000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q
-        324 → { ^ | | | | 0xad400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q
-        325 → { ^ | | | | 0xac800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q.post
-        326 → { ^ | | | | 0xacc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q.post
-        327 → { ^ | | | | 0xad800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q.pre
-        328 → { ^ | | | | 0xadc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q.pre
-        329 → { ^ | | | | 0x3c200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.b.reg
-        330 → { ^ | | | | 0x3c600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.b.reg
-        331 → { ^ | | | | 0x7c200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.h.reg
-        332 → { ^ | | | | 0x7c600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.h.reg
-        333 → { ^ | | | | 0xbc200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.s.reg
-        334 → { ^ | | | | 0xbc600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.s.reg
-        335 → { ^ | | | | 0xfc200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.d.reg
-        336 → { ^ | | | | 0xfc600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.d.reg
-        337 → { ^ | | | | 0x3ca00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.q.reg
-        338 → { ^ | | | | 0x3ce00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.q.reg
-        339 → { ^ | | | 0xe000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_DUPK imm ) }  // dup.gen
-        340 → { ^ | | 0x1e204000 & rd 31 << & rn 31 5 }  // fmov.s
-        341 → { ^ | | 0x1e604000 & rd 31 << & rn 31 5 }  // fmov.d
-        342 → { ^ | | 0x1e260000 & rd 31 << & rn 31 5 }  // fmov.w.s
-        343 → { ^ | | 0x1e270000 & rd 31 << & rn 31 5 }  // fmov.s.w
-        344 → { ^ | | 0x9e660000 & rd 31 << & rn 31 5 }  // fmov.x.d
-        345 → { ^ | | 0x9e670000 & rd 31 << & rn 31 5 }  // fmov.d.x
-        346 → { ^ | | 0xf000400 & rd 31 ( a64_imm_insert_MOVIK imm ) }  // movi.gen
-        347 → { ^ | | | 0xc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_LDMK imm ) }  // ld1.multi
-        348 → { ^ | | | | 0xc800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_LDMK imm ) }  // ld1.multi.post
-        349 → { ^ | | | | 0xe200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3K imm ) }  // neon.3same
-        350 → { ^ | | | 0xe200800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3K8 imm ) }  // neon.2misc
-        351 → { ^ 0xd503251f }  // chkfeat
-        352 → { ^ | | | | 0x2e000000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40007800 imm ) }  // ext
-        353 → { ^ | | | | 0xe001800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp1
-        354 → { ^ | | | | 0xe005800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp2
-        355 → { ^ | | | | 0xe002800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // trn1
-        356 → { ^ | | | | 0xe006800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // trn2
-        357 → { ^ | | | | 0xe003800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // zip1
-        358 → { ^ | | | | 0xe007800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // zip2
-        359 → { ^ | | | 0xe210800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3K8 imm ) }  // neon.2misc.hi
-        360 → { ^ | | | | 0xe200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3K8 imm ) }  // neon.3diff
-        361 → { ^ | | | 0xe000400 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // dup.el
-        362 → { ^ | | | 0xe001c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // ins.el
-        363 → { ^ | | | 0xe002c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // smov
-        364 → { ^ | | | 0xe003c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // umov
-        365 → { ^ | | | 0xe300800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3AL imm ) }  // neon.across
-        366 → { ^ | | | | 0xe000000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3TB imm ) }  // neon.tbl
-        367 → { ^ | | 0x18000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.w
-        368 → { ^ | | 0x58000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.x
-        369 → { ^ | | 0x98000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.sw
-        370 → { ^ | | 0x1c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.s
-        371 → { ^ | | 0x5c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.d
-        372 → { ^ | | 0x9c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.q
-        373 → { ^ | | 0xd8000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // prfm.lit
-        374 → { ^ | | | 0xf9800000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // prfm.uoff
-        375 → { ^ | | | | 0xf8a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // prfm.reg
-        376 → { ^ | | | | 0x78a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsh.reg
-        377 → { ^ | | | | 0x9b208000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // smsubl
-        378 → { ^ | | | 0xd40c000 & rd 31 << & rn 31 5 ( a64_imm_insert_SSLK imm ) }  // ldnr
-        379 → { ^ | | | | 0xdc0c000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SSLK imm ) }  // ldnr.post
-        380 → { ^ 0xd50320df }  // dgh
-        381 → { ^ 0xd50320ff }  // xpaclri
-        382 → { ^ 0xd503211f }  // pacia1716
-        383 → { ^ 0xd503215f }  // pacib1716
-        384 → { ^ 0xd503219f }  // autia1716
-        385 → { ^ 0xd50321df }  // autib1716
-        386 → { ^ 0xd503221f }  // esb
-        387 → { ^ 0xd503223f }  // psb
-        388 → { ^ 0xd503225f }  // tsb
-        389 → { ^ 0xd503227f }  // gcsb
-        390 → { ^ 0xd503229f }  // csdb
-        391 → { ^ 0xd50322df }  // clrbhb
-        392 → { ^ 0xd503231f }  // paciaz
-        393 → { ^ 0xd503235f }  // pacibz
-        394 → { ^ 0xd503239f }  // autiaz
-        395 → { ^ 0xd50323df }  // autibz
-        396 → { ^ 0xd503467f }  // smstop
-        397 → { ^ | | 0xf000c00 & rd 31 ( a64_imm_insert_MOVIK imm ) }  // shiftimm.gen
-        398 → { ^ | | | 0x78400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrh.pre
-        399 → { ^ | | | 0x38800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.x.post
-        400 → { ^ | | | 0x38800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.x.pre
-        401 → { ^ | | | 0x78800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.pre
-        402 → { ^ | | | 0x78c00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.post
-        403 → { ^ | | | 0x78c00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.pre
-        404 → { ^ | | 0x5f000400 & rd 31 ( a64_imm_insert_BITS_20FFFBE0 imm ) }  // shiftimm.scalar
-        405 → { ^ | | | | 0x8a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bic.reg.lsr
-        406 → { ^ | | | | 0x8a800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // and.reg.asr
-        407 → { ^ | | | | 0xaa600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.lsr
-        408 → { ^ | | | | 0xaa800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orr.reg.asr
-        409 → { ^ | | | | 0xaaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.asr
-        410 → { ^ | | | | 0xca200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg
-        411 → { ^ | | | | 0xca600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.lsr
-        412 → { ^ | | | | 0xcaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.asr
-        413 → { ^ | | | | 0xea400000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.lsr
-        414 → { ^ | | | | 0xea600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.lsr
-        415 → { ^ | | | | 0xea800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.asr
-        416 → { ^ | | | | 0xeaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.asr
-        417 → { ^ | | | | 0xa600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bic.reg.w.lsr
-        418 → { ^ | | | | 0x2a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.w.lsr
-        419 → { ^ | | | | 0x2aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.w.asr
-        420 → { ^ | | | | 0x4a200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w
-        421 → { ^ | | | | 0x4a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w.lsr
-        422 → { ^ | | | | 0x4aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w.asr
-        423 → { ^ | | | | 0x6a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.w.lsr
-        424 → { ^ | | | | 0x6a800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.w.asr
-        425 → { ^ | | | | 0x6aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.w.asr
-        426 → { ^ | | | 0x1a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adc.w
-        427 → { ^ | | | 0xba000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adcs
-        428 → { ^ | | | 0x3a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adcs.w
-        429 → { ^ | | | 0xfa000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbcs
-        430 → { ^ | | | 0x7a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbcs.w
-        431 → { ^ | | | 0x6e000400 & rd 31 << & rn 31 5 ( a64_imm_insert_V3IV imm ) }  // ins.elv
-        432 → { ^ | | 0xdac00800 & rd 31 << & rn 31 5 }  // rev32.x
-        433 → { ^ | | 0x85f7c00 & rd 31 << & rn 31 5 }  // ldxrb
-        434 → { ^ | | 0x485f7c00 & rd 31 << & rn 31 5 }  // ldxrh
-        435 → { ^ | | 0x85ffc00 & rd 31 << & rn 31 5 }  // ldaxrb
-        436 → { ^ | | 0x485ffc00 & rd 31 << & rn 31 5 }  // ldaxrh
-        437 → { ^ | | | 0x8007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxrb
-        438 → { ^ | | | 0x48007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxrh
-        439 → { ^ | | | 0x800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxrb
-        440 → { ^ | | | 0x4800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxrh
-        441 → { ^ | | 0x89ffc00 & rd 31 << & rn 31 5 }  // stlrb
-        442 → { ^ | | 0x489ffc00 & rd 31 << & rn 31 5 }  // stlrh
-        443 → { ^ | | 0x8dffc00 & rd 31 << & rn 31 5 }  // ldarb
-        444 → { ^ | | 0x48dffc00 & rd 31 << & rn 31 5 }  // ldarh
-        445 → { ^ | | | 0x9ac02c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // rorv
-        446 → { ^ | | | 0x1ac02c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // rorv.w
-        447 → { ^ | | 0x1e624000 & rd 31 << & rn 31 5 }  // fcvt.s.d
-        448 → { ^ | | 0x1e22c000 & rd 31 << & rn 31 5 }  // fcvt.d.s
-        449 → { ^ | | 0x1e220000 & rd 31 << & rn 31 5 }  // scvtf.s.w
-        450 → { ^ | | 0x1e620000 & rd 31 << & rn 31 5 }  // scvtf.d.w
-        451 → { ^ | | 0x9e220000 & rd 31 << & rn 31 5 }  // scvtf.s.x
-        452 → { ^ | | 0x9e620000 & rd 31 << & rn 31 5 }  // scvtf.d.x
-        453 → { ^ | | 0x1e230000 & rd 31 << & rn 31 5 }  // ucvtf.s.w
-        454 → { ^ | | 0x1e630000 & rd 31 << & rn 31 5 }  // ucvtf.d.w
-        455 → { ^ | | 0x9e230000 & rd 31 << & rn 31 5 }  // ucvtf.s.x
-        456 → { ^ | | 0x9e630000 & rd 31 << & rn 31 5 }  // ucvtf.d.x
-        457 → { ^ | | 0x5e21d800 & rd 31 << & rn 31 5 }  // scvtf.s.s
-        458 → { ^ | | 0x5e61d800 & rd 31 << & rn 31 5 }  // scvtf.d.d
-        459 → { ^ | | 0x7e21d800 & rd 31 << & rn 31 5 }  // ucvtf.s.s
-        460 → { ^ | | 0x7e61d800 & rd 31 << & rn 31 5 }  // ucvtf.d.d
-        461 → { ^ | 0xd5380000 & rd 31 }  // mrs.midr_el1
-        462 → { ^ | | | 0xd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.b
-        463 → { ^ | | | 0xd004000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.h
-        464 → { ^ | | | 0xd008000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.sd
-        465 → { ^ | | 0x5ef1b800 & rd 31 << & rn 31 5 }  // addp.scalar
-        466 → { ^ | | | | | 0x1f000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_608000 imm ) }  // fp.three
-        467 → { ^ | | | | 0x1e200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40F000 imm ) }  // fp.two
-        468 → { ^ | | | | | 0x1e200c00 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_400000 imm ) }  // fcsel
-        469 → { ^ | | | | 0x1e200400 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_40001F imm ) }  // fccmp
-        470 → { ^ | | | 0x1e202000 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40001F imm ) }  // fcmp
-        471 → { ^ | | 0x1e201000 & rd 31 ( a64_imm_insert_BITS_5FE000 imm ) }  // fmov.imm
-        472 → { ^ | | | 0x1e20c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fabs
-        473 → { ^ | | | 0x1e214000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_408000 imm ) }  // fneg.fsqrt
-        474 → { ^ | | | 0x1e244000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_438000 imm ) }  // frint
-        475 → { ^ | | | 0x1e200000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80590000 imm ) }  // fcvt.int
-        476 → { ^ | | | 0x1e240000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80410000 imm ) }  // fcvta.int
-        477 → { ^ | | | 0x1e000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_805BFC00 imm ) }  // fcvt.fixed
-        478 → { ^ | | | 0xf000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_60FFF800 imm ) }  // neon.element
-        479 → { ^ | | | 0x5f000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20FFF800 imm ) }  // one.element
-        480 → { ^ | | | | 0x5e200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F800 imm ) }  // one.3same
-        481 → { ^ | | | | 0x5e200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.3diff
-        482 → { ^ | | | 0x5e200800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.2misc
-        483 → { ^ | | | 0x5e210800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C07000 imm ) }  // one.2misc.10
-        484 → { ^ | | | 0x5e218800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C03000 imm ) }  // one.2misc.18
-        485 → { ^ | | | 0x5e21c800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C00000 imm ) }  // one.2misc.1c
-        486 → { ^ | | | 0x5ea1d800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20400000 imm ) }  // one.2misc.1d
-        487 → { ^ | | | 0x5e21e800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C01000 imm ) }  // one.2misc.1e
-        488 → { ^ | | | 0x7e300800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C1F000 imm ) }  // one.pair
-        489 → { ^ | | | 0x5e000400 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_1F0000 imm ) }  // one.dup
-        490 → { ^ | 0xd51b4400 & rd 31 }  // msr.fpcr
-        491 → { ^ | 0xd51b4420 & rd 31 }  // msr.fpsr
-        492 → { ^ | 0xd503305f ( a64_imm_insert_BITS_F00 imm ) }  // clrex
-        493 → { ^ | | | | 0x887f0000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // ldxp
-        494 → { ^ | | | | | 0x88200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // stxp
-        495 → { ^ | | | | 0x2b400000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.lsr
-        496 → { ^ | | | | 0x2b800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.asr
-        497 → { ^ | | | | 0xac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // and.ror
-        498 → { ^ | | | | 0x2ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // orr.ror
-        499 → { ^ | | | | 0x4ae00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // eon.ror
-        500 → { ^ | | | | 0x6ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // ands.ror
-        501 → { ^ | | | | 0x28000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_807F8000 imm ) }  // ldst.np
-        502 → { ^ | | | | 0x29800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.w.pre
-        503 → { ^ | | | | 0x68c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.post
-        504 → { ^ | | | | 0x69c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.pre
-        505 → { ^ | | | | 0x2c000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_C07F8000 imm ) }  // ldst.v.np
-        506 → { ^ | | | | 0x2d000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s
-        507 → { ^ | | | | 0x2c800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.post
-        508 → { ^ | | | | 0x2d800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.pre
-        509 → { ^ | | | 0x38000800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C0DFF000 imm ) }  // ldst.user
-        510 → { ^ | | | 0x38800000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_5FF000 imm ) }  // ldursb
-        511 → { ^ | | 0xf8800000 << & rn 31 5 ( a64_imm_insert_BITS_1FF01F imm ) }  // prfum
-        512 → { ^ | 0xd50b7a20 & rd 31 }  // dc.cvac
-        513 → { ^ | 0xd50b7b20 & rd 31 }  // dc.cvau
-        514 → { ^ | 0xd50b7e20 & rd 31 }  // dc.civac
-        515 → { ^ | 0xd50b7520 & rd 31 }  // ic.ivau
-        516 → { ^ | | 0xdac00400 & rd 31 << & rn 31 5 }  // rev16
-        517 → { ^ | | 0x9eae0000 & rd 31 << & rn 31 5 }  // fmov.x.top
-        518 → { ^ | | 0x9eaf0000 & rd 31 << & rn 31 5 }  // fmov.top.x
-        519 → { ^ | | | 0x1ee24000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_8000 imm ) }  // fcvt.from.h
-        520 → { ^ | | | 0x1e23c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fcvt.to.h
-        521 → { ^ | 0xd4200000 ( a64_imm_insert_BITS_1FFFE0 imm ) }  // brk
+        177 → { ^ | | | | 0x2b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // adds.ext.w
+        178 → { ^ | | | | 0x4b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // sub.ext.w
+        179 → { ^ | | | | 0x6b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // subs.ext.w
+        180 → { ^ | | | | 0x8b200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // add.ext
+        181 → { ^ | | | | 0xab200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // adds.ext
+        182 → { ^ | | | | 0xcb200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // sub.ext
+        183 → { ^ | | | | 0xeb200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_EXTI imm ) }  // subs.ext
+        184 → { ^ | | 0x34000000 & rd 31 ( a64_imm_insert_CB19 imm ) }  // cbz.w
+        185 → { ^ | | 0x35000000 & rd 31 ( a64_imm_insert_CB19 imm ) }  // cbnz.w
+        186 → { ^ | | 0x36000000 & rd 31 ( a64_imm_insert_TB14 imm ) }  // tbz
+        187 → { ^ | | 0x37000000 & rd 31 ( a64_imm_insert_TB14 imm ) }  // tbnz
+        188 → { ^ | | | 0x7a400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmp.imm.w
+        189 → { ^ | | | 0xfa400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmp.imm
+        190 → { ^ | | | 0x3a400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmn.imm.w
+        191 → { ^ | | | 0xba400800 << & rn 31 5 << & c 15 12 ( a64_imm_insert_CCMP imm ) }  // ccmn.imm
+        192 → { ^ | | | | 0x7a400000 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_CCMPR imm ) }  // ccmp.reg.w
+        193 → { ^ | | | | 0xfa400000 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_CCMPR imm ) }  // ccmp.reg
+        194 → { ^ | | | | 0x1a800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csel.w
+        195 → { ^ | | | | 0x1a800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinc.w
+        196 → { ^ | | | | 0x5a800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinv.w
+        197 → { ^ | | | | 0x5a800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csneg.w
+        198 → { ^ | | | | 0xda800000 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csinv
+        199 → { ^ | | | | 0xda800400 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 }  // csneg
+        200 → { ^ | | | 0x1ac02000 & rd 31 << & rn 31 5 << & rm 31 16 }  // lslv.w
+        201 → { ^ | | | 0x1ac02400 & rd 31 << & rn 31 5 << & rm 31 16 }  // lsrv.w
+        202 → { ^ | | | 0x1ac02800 & rd 31 << & rn 31 5 << & rm 31 16 }  // asrv.w
+        203 → { ^ | | | 0x9ac02800 & rd 31 << & rn 31 5 << & rm 31 16 }  // asrv
+        204 → { ^ | | | 0x1ac00800 & rd 31 << & rn 31 5 << & rm 31 16 }  // udiv.w
+        205 → { ^ | | | 0x1ac00c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // sdiv.w
+        206 → { ^ | | 0x5ac00000 & rd 31 << & rn 31 5 }  // rbit.w
+        207 → { ^ | | 0x5ac00400 & rd 31 << & rn 31 5 }  // rev16.w
+        208 → { ^ | | 0x5ac00800 & rd 31 << & rn 31 5 }  // rev.w
+        209 → { ^ | | 0x5ac01000 & rd 31 << & rn 31 5 }  // clz.w
+        210 → { ^ | | 0xdac00000 & rd 31 << & rn 31 5 }  // rbit
+        211 → { ^ | | 0xdac00c00 & rd 31 << & rn 31 5 }  // rev
+        212 → { ^ | | 0xdac01000 & rd 31 << & rn 31 5 }  // clz
+        213 → { ^ | | | | 0x1b000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // madd.w
+        214 → { ^ | | | | 0x1b008000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // msub.w
+        215 → { ^ | | | | 0x9ba00000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // umaddl
+        216 → { ^ | | | | 0x9ba08000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // umsubl
+        217 → { ^ | | | | 0x9b200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // smaddl
+        218 → { ^ | | | 0x9bc07c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // umulh
+        219 → { ^ | | | 0x9b407c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // smulh
+        220 → { ^ | | | 0x5a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbc.w
+        221 → { ^ | | | 0x9a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adc
+        222 → { ^ | | | 0xda000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbc
+        223 → { ^ | | | | 0x28800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // stp.w.post
+        224 → { ^ | | | | 0x28c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // ldp.w.post
+        225 → { ^ | | | | 0x69400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR2 imm ) }  // ldpsw
+        226 → { ^ | | | | 0xa8800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.post
+        227 → { ^ | | | | 0xa8c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.post
+        228 → { ^ | | | | 0xa9800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.pre
+        229 → { ^ | | | | 0xa9c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.pre
+        230 → { ^ | | | 0x38000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // sturb
+        231 → { ^ | | | 0x38400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldurb
+        232 → { ^ | | | 0x78000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // sturh
+        233 → { ^ | | | 0x78400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldurh
+        234 → { ^ | | | 0x78800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursh
+        235 → { ^ | | | 0x78c00000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursh.w
+        236 → { ^ | | | 0xb8000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.w
+        237 → { ^ | | | 0xb8400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.w
+        238 → { ^ | | | 0xb8800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldursw.unscaled
+        239 → { ^ | | | 0x38000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strb.post
+        240 → { ^ | | | 0x38000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strb.pre
+        241 → { ^ | | | 0x38400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrb.post
+        242 → { ^ | | | 0x38400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrb.pre
+        243 → { ^ | | | 0x38c00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.w.post
+        244 → { ^ | | | 0x38c00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.w.pre
+        245 → { ^ | | | 0x78000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strh.post
+        246 → { ^ | | | 0x78000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // strh.pre
+        247 → { ^ | | | 0x78400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrh.post
+        248 → { ^ | | | 0x78800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.post
+        249 → { ^ | | | 0xb8000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.w.post
+        250 → { ^ | | | 0xb8000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.w.pre
+        251 → { ^ | | | 0xb8800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsw.post
+        252 → { ^ | | | 0xb8800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsw.pre
+        253 → { ^ | | | 0xf8000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.post
+        254 → { ^ | | | 0xf8000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.pre
+        255 → { ^ | | | | 0x38200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // strb.reg
+        256 → { ^ | | | | 0x38600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrb.reg
+        257 → { ^ | | | | 0x38a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsb.reg
+        258 → { ^ | | | | 0x38e00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsb.reg.w
+        259 → { ^ | | | | 0x78200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // strh.reg
+        260 → { ^ | | | | 0x78600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrh.reg
+        261 → { ^ | | | | 0x78e00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsh.reg.w
+        262 → { ^ | | | | 0xb8200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.w.reg
+        263 → { ^ | | | | 0xb8600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.w.reg
+        264 → { ^ | | | | 0xb8a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsw.reg
+        265 → { ^ | | | | 0xf8200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.reg
+        266 → { ^ | | | 0x88007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxr.w
+        267 → { ^ | | | 0x8800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxr.w
+        268 → { ^ | | 0x885f7c00 & rd 31 << & rn 31 5 }  // ldxr.w
+        269 → { ^ | | 0x885ffc00 & rd 31 << & rn 31 5 }  // ldaxr.w
+        270 → { ^ | | 0x889ffc00 & rd 31 << & rn 31 5 }  // stlr.w
+        271 → { ^ | | 0x88dffc00 & rd 31 << & rn 31 5 }  // ldar.w
+        272 → { ^ | | | 0xc8007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxr
+        273 → { ^ | | | 0xc800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxr
+        274 → { ^ | | 0xc85f7c00 & rd 31 << & rn 31 5 }  // ldxr
+        275 → { ^ | | 0xc85ffc00 & rd 31 << & rn 31 5 }  // ldaxr
+        276 → { ^ | | 0xc89ffc00 & rd 31 << & rn 31 5 }  // stlr
+        277 → { ^ | | 0xc8dffc00 & rd 31 << & rn 31 5 }  // ldar
+        278 → { ^ | | | 0x3d000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF0 imm ) }  // str.b
+        279 → { ^ | | | 0x3d400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF0 imm ) }  // ldr.b
+        280 → { ^ | | | 0x7d000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF1 imm ) }  // str.h
+        281 → { ^ | | | 0x7d400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF1 imm ) }  // ldr.h
+        282 → { ^ | | | 0xbd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF2 imm ) }  // str.s
+        283 → { ^ | | | 0xbd400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF2 imm ) }  // ldr.s
+        284 → { ^ | | | 0xfd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // str.d
+        285 → { ^ | | | 0xfd400000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // ldr.d
+        286 → { ^ | | | 0x3d800000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF4 imm ) }  // str.q
+        287 → { ^ | | | 0x3dc00000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF4 imm ) }  // ldr.q
+        288 → { ^ | | | 0x3c000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.b
+        289 → { ^ | | | 0x3c400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.b
+        290 → { ^ | | | 0x7c000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.h
+        291 → { ^ | | | 0x7c400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.h
+        292 → { ^ | | | 0xbc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.s
+        293 → { ^ | | | 0xbc400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.s
+        294 → { ^ | | | 0xfc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.d
+        295 → { ^ | | | 0xfc400000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.d
+        296 → { ^ | | | 0x3c800000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // stur.q
+        297 → { ^ | | | 0x3cc00000 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldur.q
+        298 → { ^ | | | 0x3c000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.b.post
+        299 → { ^ | | | 0x3c000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.b.pre
+        300 → { ^ | | | 0x3c400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.b.post
+        301 → { ^ | | | 0x3c400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.b.pre
+        302 → { ^ | | | 0x7c000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.h.post
+        303 → { ^ | | | 0x7c000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.h.pre
+        304 → { ^ | | | 0x7c400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.h.post
+        305 → { ^ | | | 0x7c400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.h.pre
+        306 → { ^ | | | 0xbc000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.s.post
+        307 → { ^ | | | 0xbc000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.s.pre
+        308 → { ^ | | | 0xbc400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.s.post
+        309 → { ^ | | | 0xbc400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.s.pre
+        310 → { ^ | | | 0xfc000400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.d.post
+        311 → { ^ | | | 0xfc000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.d.pre
+        312 → { ^ | | | 0xfc400400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.d.post
+        313 → { ^ | | | 0xfc400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.d.pre
+        314 → { ^ | | | 0x3c800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.q.post
+        315 → { ^ | | | 0x3c800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // str.q.pre
+        316 → { ^ | | | 0x3cc00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.q.post
+        317 → { ^ | | | 0x3cc00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldr.q.pre
+        318 → { ^ | | | | 0x6d000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d
+        319 → { ^ | | | | 0x6d400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d
+        320 → { ^ | | | | 0x6c800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d.post
+        321 → { ^ | | | | 0x6cc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d.post
+        322 → { ^ | | | | 0x6d800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // stp.d.pre
+        323 → { ^ | | | | 0x6dc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR3 imm ) }  // ldp.d.pre
+        324 → { ^ | | | | 0xad000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q
+        325 → { ^ | | | | 0xad400000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q
+        326 → { ^ | | | | 0xac800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q.post
+        327 → { ^ | | | | 0xacc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q.post
+        328 → { ^ | | | | 0xad800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // stp.q.pre
+        329 → { ^ | | | | 0xadc00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_PAIR4 imm ) }  // ldp.q.pre
+        330 → { ^ | | | | 0x3c200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.b.reg
+        331 → { ^ | | | | 0x3c600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.b.reg
+        332 → { ^ | | | | 0x7c200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.h.reg
+        333 → { ^ | | | | 0x7c600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.h.reg
+        334 → { ^ | | | | 0xbc200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.s.reg
+        335 → { ^ | | | | 0xbc600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.s.reg
+        336 → { ^ | | | | 0xfc200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.d.reg
+        337 → { ^ | | | | 0xfc600800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.d.reg
+        338 → { ^ | | | | 0x3ca00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // str.q.reg
+        339 → { ^ | | | | 0x3ce00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldr.q.reg
+        340 → { ^ | | | 0xe000c00 & rd 31 << & rn 31 5 ( a64_imm_insert_DUPK imm ) }  // dup.gen
+        341 → { ^ | | 0x1e204000 & rd 31 << & rn 31 5 }  // fmov.s
+        342 → { ^ | | 0x1e604000 & rd 31 << & rn 31 5 }  // fmov.d
+        343 → { ^ | | 0x1e260000 & rd 31 << & rn 31 5 }  // fmov.w.s
+        344 → { ^ | | 0x1e270000 & rd 31 << & rn 31 5 }  // fmov.s.w
+        345 → { ^ | | 0x9e660000 & rd 31 << & rn 31 5 }  // fmov.x.d
+        346 → { ^ | | 0x9e670000 & rd 31 << & rn 31 5 }  // fmov.d.x
+        347 → { ^ | | 0xf000400 & rd 31 ( a64_imm_insert_MOVIK imm ) }  // movi.gen
+        348 → { ^ | | | 0xc000000 & rd 31 << & rn 31 5 ( a64_imm_insert_LDMK imm ) }  // ld1.multi
+        349 → { ^ | | | | 0xc800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_LDMK imm ) }  // ld1.multi.post
+        350 → { ^ | | | | 0xe200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3K imm ) }  // neon.3same
+        351 → { ^ | | | 0xe200800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3K8 imm ) }  // neon.2misc
+        352 → { ^ 0xd503251f }  // chkfeat
+        353 → { ^ | | | | 0x2e000000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40007800 imm ) }  // ext
+        354 → { ^ | | | | 0xe001800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp1
+        355 → { ^ | | | | 0xe005800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // uzp2
+        356 → { ^ | | | | 0xe002800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // trn1
+        357 → { ^ | | | | 0xe006800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // trn2
+        358 → { ^ | | | | 0xe003800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // zip1
+        359 → { ^ | | | | 0xe007800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_VPERMQ imm ) }  // zip2
+        360 → { ^ | | | 0xe210800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3K8 imm ) }  // neon.2misc.hi
+        361 → { ^ | | | | 0xe200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3K8 imm ) }  // neon.3diff
+        362 → { ^ | | | 0xe000400 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // dup.el
+        363 → { ^ | | | 0xe001c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // ins.el
+        364 → { ^ | | | 0xe002c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // smov
+        365 → { ^ | | | 0xe003c00 & rd 31 << & rn 31 5 ( a64_imm_insert_V3CP imm ) }  // umov
+        366 → { ^ | | | 0xe300800 & rd 31 << & rn 31 5 ( a64_imm_insert_V3AL imm ) }  // neon.across
+        367 → { ^ | | | | 0xe000000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_V3TB imm ) }  // neon.tbl
+        368 → { ^ | | 0x18000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.w
+        369 → { ^ | | 0x58000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.x
+        370 → { ^ | | 0x98000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.sw
+        371 → { ^ | | 0x1c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.s
+        372 → { ^ | | 0x5c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.d
+        373 → { ^ | | 0x9c000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // ldlit.q
+        374 → { ^ | | 0xd8000000 & rd 31 ( a64_imm_insert_LIT19 imm ) }  // prfm.lit
+        375 → { ^ | | | 0xf9800000 & rd 31 << & rn 31 5 ( a64_imm_insert_UOFF3 imm ) }  // prfm.uoff
+        376 → { ^ | | | | 0xf8a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // prfm.reg
+        377 → { ^ | | | | 0x78a00800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_REGZ imm ) }  // ldrsh.reg
+        378 → { ^ | | | | 0x9b208000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 }  // smsubl
+        379 → { ^ | | | 0xd40c000 & rd 31 << & rn 31 5 ( a64_imm_insert_SSLK imm ) }  // ldnr
+        380 → { ^ | | | | 0xdc0c000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SSLK imm ) }  // ldnr.post
+        381 → { ^ 0xd50320df }  // dgh
+        382 → { ^ 0xd50320ff }  // xpaclri
+        383 → { ^ 0xd503211f }  // pacia1716
+        384 → { ^ 0xd503215f }  // pacib1716
+        385 → { ^ 0xd503219f }  // autia1716
+        386 → { ^ 0xd50321df }  // autib1716
+        387 → { ^ 0xd503221f }  // esb
+        388 → { ^ 0xd503223f }  // psb
+        389 → { ^ 0xd503225f }  // tsb
+        390 → { ^ 0xd503227f }  // gcsb
+        391 → { ^ 0xd503229f }  // csdb
+        392 → { ^ 0xd50322df }  // clrbhb
+        393 → { ^ 0xd503231f }  // paciaz
+        394 → { ^ 0xd503235f }  // pacibz
+        395 → { ^ 0xd503239f }  // autiaz
+        396 → { ^ 0xd50323df }  // autibz
+        397 → { ^ 0xd503467f }  // smstop
+        398 → { ^ | | 0xf000c00 & rd 31 ( a64_imm_insert_MOVIK imm ) }  // shiftimm.gen
+        399 → { ^ | | | 0x78400c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrh.pre
+        400 → { ^ | | | 0x38800400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.x.post
+        401 → { ^ | | | 0x38800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsb.x.pre
+        402 → { ^ | | | 0x78800c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.pre
+        403 → { ^ | | | 0x78c00400 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.post
+        404 → { ^ | | | 0x78c00c00 & rd 31 << & rn 31 5 ( a64_imm_insert_SIMM9 imm ) }  // ldrsh.w.pre
+        405 → { ^ | | 0x5f000400 & rd 31 ( a64_imm_insert_BITS_20FFFBE0 imm ) }  // shiftimm.scalar
+        406 → { ^ | | | | 0x8a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bic.reg.lsr
+        407 → { ^ | | | | 0x8a800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // and.reg.asr
+        408 → { ^ | | | | 0xaa600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.lsr
+        409 → { ^ | | | | 0xaa800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orr.reg.asr
+        410 → { ^ | | | | 0xaaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.asr
+        411 → { ^ | | | | 0xca200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg
+        412 → { ^ | | | | 0xca600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.lsr
+        413 → { ^ | | | | 0xcaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.asr
+        414 → { ^ | | | | 0xea400000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.lsr
+        415 → { ^ | | | | 0xea600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.lsr
+        416 → { ^ | | | | 0xea800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.asr
+        417 → { ^ | | | | 0xeaa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.asr
+        418 → { ^ | | | | 0xa600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bic.reg.w.lsr
+        419 → { ^ | | | | 0x2a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.w.lsr
+        420 → { ^ | | | | 0x2aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // orn.reg.w.asr
+        421 → { ^ | | | | 0x4a200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w
+        422 → { ^ | | | | 0x4a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w.lsr
+        423 → { ^ | | | | 0x4aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // eon.reg.w.asr
+        424 → { ^ | | | | 0x6a600000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.w.lsr
+        425 → { ^ | | | | 0x6a800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // ands.reg.w.asr
+        426 → { ^ | | | | 0x6aa00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_SH6 imm ) }  // bics.reg.w.asr
+        427 → { ^ | | | 0x1a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adc.w
+        428 → { ^ | | | 0xba000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adcs
+        429 → { ^ | | | 0x3a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // adcs.w
+        430 → { ^ | | | 0xfa000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbcs
+        431 → { ^ | | | 0x7a000000 & rd 31 << & rn 31 5 << & rm 31 16 }  // sbcs.w
+        432 → { ^ | | | 0x6e000400 & rd 31 << & rn 31 5 ( a64_imm_insert_V3IV imm ) }  // ins.elv
+        433 → { ^ | | 0xdac00800 & rd 31 << & rn 31 5 }  // rev32.x
+        434 → { ^ | | 0x85f7c00 & rd 31 << & rn 31 5 }  // ldxrb
+        435 → { ^ | | 0x485f7c00 & rd 31 << & rn 31 5 }  // ldxrh
+        436 → { ^ | | 0x85ffc00 & rd 31 << & rn 31 5 }  // ldaxrb
+        437 → { ^ | | 0x485ffc00 & rd 31 << & rn 31 5 }  // ldaxrh
+        438 → { ^ | | | 0x8007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxrb
+        439 → { ^ | | | 0x48007c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stxrh
+        440 → { ^ | | | 0x800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxrb
+        441 → { ^ | | | 0x4800fc00 & rd 31 << & rn 31 5 << & rm 31 16 }  // stlxrh
+        442 → { ^ | | 0x89ffc00 & rd 31 << & rn 31 5 }  // stlrb
+        443 → { ^ | | 0x489ffc00 & rd 31 << & rn 31 5 }  // stlrh
+        444 → { ^ | | 0x8dffc00 & rd 31 << & rn 31 5 }  // ldarb
+        445 → { ^ | | 0x48dffc00 & rd 31 << & rn 31 5 }  // ldarh
+        446 → { ^ | | | 0x9ac02c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // rorv
+        447 → { ^ | | | 0x1ac02c00 & rd 31 << & rn 31 5 << & rm 31 16 }  // rorv.w
+        448 → { ^ | | 0x1e624000 & rd 31 << & rn 31 5 }  // fcvt.s.d
+        449 → { ^ | | 0x1e22c000 & rd 31 << & rn 31 5 }  // fcvt.d.s
+        450 → { ^ | | 0x1e220000 & rd 31 << & rn 31 5 }  // scvtf.s.w
+        451 → { ^ | | 0x1e620000 & rd 31 << & rn 31 5 }  // scvtf.d.w
+        452 → { ^ | | 0x9e220000 & rd 31 << & rn 31 5 }  // scvtf.s.x
+        453 → { ^ | | 0x9e620000 & rd 31 << & rn 31 5 }  // scvtf.d.x
+        454 → { ^ | | 0x1e230000 & rd 31 << & rn 31 5 }  // ucvtf.s.w
+        455 → { ^ | | 0x1e630000 & rd 31 << & rn 31 5 }  // ucvtf.d.w
+        456 → { ^ | | 0x9e230000 & rd 31 << & rn 31 5 }  // ucvtf.s.x
+        457 → { ^ | | 0x9e630000 & rd 31 << & rn 31 5 }  // ucvtf.d.x
+        458 → { ^ | | 0x5e21d800 & rd 31 << & rn 31 5 }  // scvtf.s.s
+        459 → { ^ | | 0x5e61d800 & rd 31 << & rn 31 5 }  // scvtf.d.d
+        460 → { ^ | | 0x7e21d800 & rd 31 << & rn 31 5 }  // ucvtf.s.s
+        461 → { ^ | | 0x7e61d800 & rd 31 << & rn 31 5 }  // ucvtf.d.d
+        462 → { ^ | 0xd5380000 & rd 31 }  // mrs.midr_el1
+        463 → { ^ | | | 0xd000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.b
+        464 → { ^ | | | 0xd004000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.h
+        465 → { ^ | | | 0xd008000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_40FF3C00 imm ) }  // ldst1.lane.sd
+        466 → { ^ | | 0x5ef1b800 & rd 31 << & rn 31 5 }  // addp.scalar
+        467 → { ^ | | | | | 0x1f000000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_608000 imm ) }  // fp.three
+        468 → { ^ | | | | 0x1e200800 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40F000 imm ) }  // fp.two
+        469 → { ^ | | | | | 0x1e200c00 & rd 31 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_400000 imm ) }  // fcsel
+        470 → { ^ | | | | 0x1e200400 << & rn 31 5 << & rm 31 16 << & c 15 12 ( a64_imm_insert_BITS_40001F imm ) }  // fccmp
+        471 → { ^ | | | 0x1e202000 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_40001F imm ) }  // fcmp
+        472 → { ^ | | 0x1e201000 & rd 31 ( a64_imm_insert_BITS_5FE000 imm ) }  // fmov.imm
+        473 → { ^ | | | 0x1e20c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fabs
+        474 → { ^ | | | 0x1e214000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_408000 imm ) }  // fneg.fsqrt
+        475 → { ^ | | | 0x1e244000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_438000 imm ) }  // frint
+        476 → { ^ | | | 0x1e200000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80590000 imm ) }  // fcvt.int
+        477 → { ^ | | | 0x1e240000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_80410000 imm ) }  // fcvta.int
+        478 → { ^ | | | 0x1e000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_805BFC00 imm ) }  // fcvt.fixed
+        479 → { ^ | | | 0xf000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_60FFF800 imm ) }  // neon.element
+        480 → { ^ | | | 0x5f000000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20FFF800 imm ) }  // one.element
+        481 → { ^ | | | | 0x5e200400 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F800 imm ) }  // one.3same
+        482 → { ^ | | | | 0x5e200000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.3diff
+        483 → { ^ | | | 0x5e200800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C0F000 imm ) }  // one.2misc
+        484 → { ^ | | | 0x5e210800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C07000 imm ) }  // one.2misc.10
+        485 → { ^ | | | 0x5e218800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C03000 imm ) }  // one.2misc.18
+        486 → { ^ | | | 0x5e21c800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C00000 imm ) }  // one.2misc.1c
+        487 → { ^ | | | 0x5ea1d800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20400000 imm ) }  // one.2misc.1d
+        488 → { ^ | | | 0x5e21e800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_20C01000 imm ) }  // one.2misc.1e
+        489 → { ^ | | | 0x7e300800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C1F000 imm ) }  // one.pair
+        490 → { ^ | | | 0x5e000400 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_1F0000 imm ) }  // one.dup
+        491 → { ^ | 0xd51b4400 & rd 31 }  // msr.fpcr
+        492 → { ^ | 0xd51b4420 & rd 31 }  // msr.fpsr
+        493 → { ^ | 0xd503305f ( a64_imm_insert_BITS_F00 imm ) }  // clrex
+        494 → { ^ | | | | 0x887f0000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // ldxp
+        495 → { ^ | | | | | 0x88200000 & rd 31 << & rn 31 5 << & rm 31 16 << & ra 31 10 ( a64_imm_insert_BITS_40008000 imm ) }  // stxp
+        496 → { ^ | | | | 0x2b400000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.lsr
+        497 → { ^ | | | | 0x2b800000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // adds.reg.asr
+        498 → { ^ | | | | 0xac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // and.ror
+        499 → { ^ | | | | 0x2ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // orr.ror
+        500 → { ^ | | | | 0x4ae00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8000FC00 imm ) }  // eon.ror
+        501 → { ^ | | | | 0x6ac00000 & rd 31 << & rn 31 5 << & rm 31 16 ( a64_imm_insert_BITS_8020FC00 imm ) }  // ands.ror
+        502 → { ^ | | | | 0x28000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_807F8000 imm ) }  // ldst.np
+        503 → { ^ | | | | 0x29800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.w.pre
+        504 → { ^ | | | | 0x68c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.post
+        505 → { ^ | | | | 0x69c00000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_3F8000 imm ) }  // ldpsw.pre
+        506 → { ^ | | | | 0x2c000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_C07F8000 imm ) }  // ldst.v.np
+        507 → { ^ | | | | 0x2d000000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s
+        508 → { ^ | | | | 0x2c800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.post
+        509 → { ^ | | | | 0x2d800000 & rd 31 << & rn 31 5 << & ra 31 10 ( a64_imm_insert_BITS_7F8000 imm ) }  // ldst.s.pre
+        510 → { ^ | | | 0x38000800 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_C0DFF000 imm ) }  // ldst.user
+        511 → { ^ | | | 0x38800000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_5FF000 imm ) }  // ldursb
+        512 → { ^ | | 0xf8800000 << & rn 31 5 ( a64_imm_insert_BITS_1FF01F imm ) }  // prfum
+        513 → { ^ | 0xd50b7a20 & rd 31 }  // dc.cvac
+        514 → { ^ | 0xd50b7b20 & rd 31 }  // dc.cvau
+        515 → { ^ | 0xd50b7e20 & rd 31 }  // dc.civac
+        516 → { ^ | 0xd50b7520 & rd 31 }  // ic.ivau
+        517 → { ^ | | 0xdac00400 & rd 31 << & rn 31 5 }  // rev16
+        518 → { ^ | | 0x9eae0000 & rd 31 << & rn 31 5 }  // fmov.x.top
+        519 → { ^ | | 0x9eaf0000 & rd 31 << & rn 31 5 }  // fmov.top.x
+        520 → { ^ | | | 0x1ee24000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_8000 imm ) }  // fcvt.from.h
+        521 → { ^ | | | 0x1e23c000 & rd 31 << & rn 31 5 ( a64_imm_insert_BITS_400000 imm ) }  // fcvt.to.h
+        522 → { ^ | 0xd4200000 ( a64_imm_insert_BITS_1FFFE0 imm ) }  // brk
         _ → { ^ -1 }
     }
 }

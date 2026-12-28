@@ -23,9 +23,9 @@
 //   75..80 ext   ldur/stur, subs.reg, eor.reg.lsl,
 //               add.reg.lsr, ldr.reg                (ex_ext)
 //   81..113 sys  bti/hints/pac/mrs/msr/dc/barriers  (ex_sys)
-//   114..276 integer rows: the scalar-integer rows real
+//   114..277 integer rows: the scalar-integer rows real
 //               libc binaries need (ex_new and its groups)
-//   277..345 FP/SIMD data movement
+//   278..346 FP/SIMD data movement
 //               (ex_fp and its groups)
 //
 // Register 31 follows the cpu.nu helper rule per class: add/sub
@@ -936,7 +936,7 @@ $ `linux.nu`
         OP_MRS_DCZID_EL0 → { ( cpu_wz . m cpu ( a64_rd word ) 7 ) }
         OP_MRS_CTR_EL0 → { ( cpu_wz . m cpu ( a64_rd word ) 0x80038003 ) }
         OP_MRS_MIDR_EL1 → { ( cpu_wz . m cpu ( a64_rd word ) 0x000f0510 ) }
-        // addp d, v.2d (op 465): wrapping u64 lane0 + lane1 of V[rn],
+        // addp d, v.2d (op 466): wrapping u64 lane0 + lane1 of V[rn],
         // written to the low 64 of V[rd] with the upper 64 zeroed
         // (fp_set_d). Lanes are read before the write, so rd == rn is
         // safe. Semantics proven byte-exact vs qemu (tests/guests/
@@ -997,7 +997,7 @@ $ `linux.nu`
     }
 }
 
-// ── integer rows: ops 114..276 ────────────────────────────────
+// ── integer rows: ops 114..277 ────────────────────────────────
 // The scalar-integer rows added for real libc binaries (see
 // a64/isa/a64.isa). Grouped by encoding family; every group notes its
 // register-31 rule. All shifted-register, logical, conditional and
@@ -1442,7 +1442,7 @@ $ `linux.nu`
     ? isw { = r & r 0xFFFFFFFF ( cpu_wz_w . m cpu rd r ) } { ( cpu_wz . m cpu rd r ) }
 }
 
-// ── 176..182: add/sub extended register ──────────────────────────
+// ── 176..183: add/sub extended register ──────────────────────────
 // Rn=31 is SP; Rd=31 is SP for the plain forms, ZR for the
 // flag-setting forms.
 
@@ -1456,7 +1456,7 @@ $ `linux.nu`
     ? > scale 4 { ( stop_unknown m word ) ^ v } {}
     : b isw <= op OP_SUBS_EXT_W
     : b issub | | | == op OP_SUB_EXT_W == op OP_SUBS_EXT_W == op OP_SUB_EXT == op OP_SUBS_EXT
-    : b sets | | == op OP_SUBS_EXT_W == op OP_ADDS_EXT == op OP_SUBS_EXT
+    : b sets | | | == op OP_ADDS_EXT_W == op OP_SUBS_EXT_W == op OP_ADDS_EXT == op OP_SUBS_EXT
     : i a ? isw ( cpu_rsp_w . m cpu rn ) ( cpu_rsp . m cpu rn )
     : ~ i b << ( extend_rm ( cpu_rz . m cpu rm ) option ) scale
     ? isw { = b & b 0xFFFFFFFF } {}
@@ -1476,7 +1476,7 @@ $ `linux.nu`
     }
 }
 
-// ── 183..184: compare and branch, 32-bit ─────────────────────────
+// ── 184..185: compare and branch, 32-bit ─────────────────────────
 
 @ ex_cb2 inout Machine m i word i op i pc → v {
     : i rt ( a64_rd word )
@@ -1485,7 +1485,7 @@ $ `linux.nu`
     ? take { = . . m cpu pc + pc ( a64_imm_extract IMMF_CB19 word ) } {}
 }
 
-// ── 185..186: test and branch ────────────────────────────────────
+// ── 186..187: test and branch ────────────────────────────────────
 // The TB14 immediate packs the bit number in the low 6 bits and the
 // sign-extended byte offset above them.
 
@@ -1499,7 +1499,7 @@ $ `linux.nu`
     ? take { = . . m cpu pc + pc offset } {}
 }
 
-// ── 187..192: conditional compare ────────────────────────────────
+// ── 188..193: conditional compare ────────────────────────────────
 // If the condition holds, the flags come from the compare; otherwise
 // they are replaced by the nzcv immediate (bits 3:0 → N,Z,C,V at
 // 31:28). ccmn adds instead of subtracting.
@@ -1527,7 +1527,7 @@ $ `linux.nu`
     }
 }
 
-// ── 193..198: conditional select, the missing forms ──────────────
+// ── 194..199: conditional select, the missing forms ──────────────
 
 @ ex_csel2 inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -1552,7 +1552,7 @@ $ `linux.nu`
     ? isw { = r & r 0xFFFFFFFF ( cpu_wz_w . m cpu rd r ) } { ( cpu_wz . m cpu rd r ) }
 }
 
-// ── 199..204: 2-source, 32-bit forms and asrv ────────────────────
+// ── 200..205: 2-source, 32-bit forms and asrv ────────────────────
 // A64 divides by zero give 0 and sdiv of MIN by -1 gives MIN.
 
 @ ex_src2 inout Machine m i word i op → v {
@@ -1589,7 +1589,7 @@ $ `linux.nu`
     }
 }
 
-// ── 205..211: 1-source: rbit/rev16/rev/clz ───────────────────────
+// ── 206..212: 1-source: rbit/rev16/rev/clz ───────────────────────
 
 @ ex_src1 inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -1607,7 +1607,7 @@ $ `linux.nu`
     }
 }
 
-// ── 212..213: madd/msub, 32-bit ──────────────────────────────────
+// ── 213..214: madd/msub, 32-bit ──────────────────────────────────
 
 @ ex_madd2 inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -1618,7 +1618,7 @@ $ `linux.nu`
     ( cpu_wz_w . m cpu rd r )
 }
 
-// ── 214..218: long multiply and multiply-high ────────────────────
+// ── 215..219: long multiply and multiply-high ────────────────────
 // umaddl/umsubl/smaddl: 32x32 → 64 plus/minus the 64-bit Ra.
 // umulh/smulh: the high 64 bits of the 64x64 product.
 
@@ -1659,7 +1659,7 @@ $ `linux.nu`
     }
 }
 
-// ── 219..221: add/sub with carry (no flags set) ──────────────────
+// ── 220..222: add/sub with carry (no flags set) ──────────────────
 
 @ ex_carry inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -1671,7 +1671,7 @@ $ `linux.nu`
     ? isw { ( cpu_wz_w . m cpu rd r ) } { ( cpu_wz . m cpu rd r ) }
 }
 
-// ── 222..228: load/store pair, post/pre index and ldpsw ──────────
+// ── 223..229: load/store pair, post/pre index and ldpsw ──────────
 // Base Rn=31 is SP; writeback goes to SP; Rt/Rt2=31 is ZR.
 
 @ ex_pair2 inout Machine m i word i op → v {
@@ -1719,7 +1719,7 @@ $ `linux.nu`
     ( cpu_wz . m cpu ra >> << ( mem_r32 . m mem + addr 4 ) 32 32 )
 }
 
-// ── 229..237: load/store unscaled, the missing sizes ─────────────
+// ── 230..238: load/store unscaled, the missing sizes ─────────────
 
 @ ex_unscaled2 inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -1738,7 +1738,7 @@ $ `linux.nu`
     }
 }
 
-// ── 238..253: load/store pre/post index, the missing sizes ───────
+// ── 239..254: load/store pre/post index, the missing sizes ───────
 // Even ops are post-index (access at the base, then writeback),
 // odd ops pre-index (writeback first, access at base+imm) — the
 // same ordering ex_loadstore uses.
@@ -1762,7 +1762,7 @@ $ `linux.nu`
         OP_LDRSW_PRE → { ( cpu_wz . m cpu rd >> << ( mem_r32 . m mem addr ) 32 32 ) }
         OP_STR_POST → { ( mem_w64 . m mem addr ( cpu_rz . m cpu rd ) ) }
         OP_STR_PRE → { ( mem_w64 . m mem addr ( cpu_rz . m cpu rd ) ) }
-        // 398..403: ldrh.pre and the sign-extending
+        // 399..404: ldrh.pre and the sign-extending
         // x/w forms. x forms sign-extend into the full 64-bit
         // register, .w forms into the 32-bit register (which zeroes
         // the upper half) — the same rule ex_loadstore documents.
@@ -1791,7 +1791,7 @@ $ `linux.nu`
     }
 }
 
-// ── 254..264 and op 80: load/store register offset ───────────────
+// ── 255..265 and op 80: load/store register offset ───────────────
 // The REGZ immediate packs option(3:1) and the scale flag S(0);
 // the offset is the extended Rm shifted by log2(size) when S=1.
 // lsz is log2 of the access size in bytes.
@@ -1846,7 +1846,7 @@ $ `linux.nu`
     }
 }
 
-// ── 265..276: exclusives and acquire/release ─────────────────────
+// ── 266..277: exclusives and acquire/release ─────────────────────
 // Single-threaded, so acquire/release need no ordering work: loads
 // and stores are plain; stxr/stlxr write whether they stored, 0 or 1,
 // to the 32-bit register in the Rm field.
@@ -1886,7 +1886,7 @@ $ `linux.nu`
         OP_LDAXR → { ( cpu_wz . m cpu rt ( mem_r64 . m mem addr ) ) }
         OP_STLR → { ( mem_w64 . m mem addr ( cpu_rz . m cpu rt ) ) }
         OP_LDAR → { ( cpu_wz . m cpu rt ( mem_r64 . m mem addr ) ) }
-        // byte/halfword forms (433..444;
+        // byte/halfword forms (434..445;
         // word 0x08dffd08 = ldarb w8,[x8]). Loads zero-extend
         // into the W destination; stores write the low byte/half;
         OP_LDXRB → { ( cpu_wz_w . m cpu rt ( mem_r8 . m mem addr ) ) }
@@ -1913,9 +1913,9 @@ $ `linux.nu`
     }
 }
 
-// ── the dispatcher for ops 114..276 ──────────────────────────────
+// ── the dispatcher for ops 114..277 ──────────────────────────────
 
-// ── ASIMD load single structure, replicate (ops 378..379) ────────
+// ── ASIMD load single structure, replicate (ops 379..380) ────────
 // ld1r/ld2r/ld3r/ld4r: load nregs consecutive elements of esize
 // bytes from [rn]; destination register rd+k gets element k
 // replicated across all its lanes (Q=1: 16 bytes per register, Q=0:
@@ -2194,7 +2194,7 @@ $ `linux.nu`
     ? == op OP_NEON_ELEMENT { ( known_or_stop m word ( vec_int . m cpu word ) ) } { ( ex_one m word op ) }
 }
 
-// ── FP/SIMD data movement (ops 277..345) ─────
+// ── FP/SIMD data movement (ops 278..346) ─────
 // The vector loads/stores glibc's memset/memcpy use, dup (general to
 // vector), and the fmov register moves. No FP arithmetic: the size
 // index 0..4 means 1/2/4/8/16 bytes (b/h/s/d/q). Base Rn=31 is SP;
@@ -2225,23 +2225,23 @@ $ `linux.nu`
     }
 }
 
-// 277..286: unsigned offset. Store ops are odd, load ops even.
+// 278..287: unsigned offset. A store, then the load of the same size.
 @ ex_fpuoff inout Machine m i word i op → v {
     : i rd ( a64_rd word )
     : i addr + ( cpu_rsp . m cpu ( a64_rn word ) ) ( a64_imm_extract ( a64_op_immfmt op ) word )
     : i idx / - op OP_STR_B 2
-    ? == 1 % op 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
+    ? == 0 % - op OP_STR_B 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
 }
 
-// 287..296: unscaled.
+// 288..297: unscaled.
 @ ex_fpunscaled inout Machine m i word i op → v {
     : i rd ( a64_rd word )
     : i addr + ( cpu_rsp . m cpu ( a64_rn word ) ) ( a64_imm_extract IMMF_SIMM9 word )
     : i idx / - op OP_STUR_B 2
-    ? == 1 % op 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
+    ? == 0 % - op OP_STUR_B 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
 }
 
-// 297..316: pre/post index. Groups of four per size: store post,
+// 298..317: pre/post index. Groups of four per size: store post,
 // store pre, load post, load pre.
 @ ex_fpidx inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -2250,7 +2250,7 @@ $ `linux.nu`
     : i base ( cpu_rsp . m cpu rn )
     : i idx / - op OP_STR_B_POST 4
     : b isload == 1 % / - op OP_STR_B_POST 2 2
-    : b ispre == 0 % op 2
+    : b ispre == 1 % - op OP_STR_B_POST 2
     ? ispre {
         : i addr + base imm
         ( cpu_wsp . m cpu rn addr )
@@ -2261,7 +2261,7 @@ $ `linux.nu`
     }
 }
 
-// 317..328: pairs. Groups of six per size (d then q): store offset,
+// 318..329: pairs. Groups of six per size (d then q): store offset,
 // load offset, store post, load post, store pre, load pre.
 @ ex_fppair inout Machine m i word i op → v {
     : i rd ( a64_rd word )
@@ -2307,7 +2307,7 @@ $ `linux.nu`
     }
 }
 
-// 329..338: register offset. The size index is also log2(bytes).
+// 330..339: register offset. The size index is also log2(bytes).
 @ ex_fpregoff inout Machine m i word i op → v {
     : i rd ( a64_rd word )
     : i imm ( a64_imm_extract IMMF_REGZ word )
@@ -2315,10 +2315,10 @@ $ `linux.nu`
     ? & & & != option 2 != option 3 != option 6 != option 7 { ( stop_unknown m word ) ^ v } {}
     : i idx / - op OP_STR_B_REG 2
     : i addr ( regoff_addr . m cpu ( a64_rn word ) ( a64_rm word ) imm idx )
-    ? == 1 % op 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
+    ? == 0 % - op OP_STR_B_REG 2 { ( fp_store m rd idx addr ) } { ( fp_load m rd idx addr ) }
 }
 
-// ── load/store literal + prefetch (ops 367..375) ──────────────────
+// ── load/store literal + prefetch (ops 368..376) ──────────────────
 // The literal class: opc(31:30) 011 V(26) 00 imm19(23:5) Rt; the byte
 // offset is imm19<<2 sign-extended (the LIT19 extract) added to the
 // PC of the instruction. GP forms write Wd (zeroing the upper half)
@@ -2367,7 +2367,7 @@ $ `linux.nu`
     ( fp_set128 . m cpu rd lo hi )
 }
 
-// 340..345: fmov register moves (bit copies, no conversion).
+// 341..346: fmov register moves (bit copies, no conversion).
 @ ex_fmov inout Machine m i word i op → v {
     : i rd ( a64_rd word )
     : i rn ( a64_rn word )
@@ -2384,7 +2384,7 @@ $ `linux.nu`
     }
 }
 
-// ── scalar FP precision converts (447..448) ────────
+// ── scalar FP precision converts (448..449) ────────
 // fcvt.s.d: D → S, round-to-nearest-even. fcvt.d.s: S → D, exact.
 // The value conversion rides NURL's float-width coercion (`# f32` is
 // fptrunc, `# f` is fpext — LLVM IEEE-754, correctly rounded on the
@@ -2431,7 +2431,7 @@ $ `linux.nu`
     }
 }
 
-// ── integer -> scalar FP converts (449..456) ────────
+// ── integer -> scalar FP converts (450..457) ────────
 // scvtf/ucvtf x S/D destination x W/X source. Signed forms interpret
 // the source as signed (W sources sign-extend from 32 bits —
 // cpu_rz_w zero-extends, so the sign extension is manual here);
@@ -2493,7 +2493,7 @@ $ `linux.nu`
     }
 }
 
-// ── ASIMD scalar-lane int->FP converts (457..460) ───
+// ── ASIMD scalar-lane int->FP converts (458..461) ───
 // scvtf/ucvtf s/d forms: convert only the LOW lane of the source
 // vector and ZERO the upper bits of the destination (verified
 // against qemu .inst probes — see the a64.isa row comments).
@@ -2529,7 +2529,7 @@ $ `linux.nu`
     }
 }
 
-// ── NEON modified immediate: movi/mvni (op 346) ──────────────────
+// ── NEON modified immediate: movi/mvni (op 347) ──────────────────
 // cmode semantics (verified against clang/llvm samples):
 //   0x0: 32-bit lanes = imm13            0x8: 16-bit lanes = imm13
 //   0x2/0x4/0x6: 32-bit lanes = imm13 << 8/16/24
@@ -2780,7 +2780,7 @@ $ `linux.nu`
     ( fp_set128 . m cpu rd & ( fp_lo . m cpu rd ) ( bitmask * 8 esize ) 0 )
 }
 
-// 405..425: the remaining logical shifted-register
+// 406..426: the remaining logical shifted-register
 // combos — {and,orr,eor,ands} x {normal, inverted (bic/orn/eon/
 // bics)} x {lsl,lsr,asr} x {x,w} minus the 27 combos that already
 // had rows. One generic executor reads every field from the word:
@@ -2828,7 +2828,7 @@ $ `linux.nu`
     ? == sf 1 ( cpu_wz . m cpu rd r ) ( cpu_wz_w . m cpu rd r )
 }
 
-// 426..430: the remaining add/subtract-with-carry
+// 427..431: the remaining add/subtract-with-carry
 // forms — adc.w, adcs, adcs.w, sbcs, sbcs.w (the libcrypto bignum
 // word 0xba0b0294 = adcs x20, x20, x11). Reads sf (b31), op
 // (b30: 0 add, 1 sub) and S (b29: set flags) from the word. The
@@ -3130,7 +3130,7 @@ $ `linux.nu`
     }
 }
 
-// ── ASIMD extract (op 352) ────────────────────────────────────────
+// ── ASIMD extract (op 353) ────────────────────────────────────────
 // ext Vd, Vn, Vm, #imm4: result byte i is byte (i + imm4) of the
 // concatenation of Vn (low half) and Vm (high half), over the
 // Q-selected width (16 bytes for Q=1, 8 for Q=0). A Q=0 write
@@ -3168,7 +3168,7 @@ $ `linux.nu`
     ^ v
 }
 
-// ── ASIMD load/store multiple structures (ops 347..348) ────────────
+// ── ASIMD load/store multiple structures (ops 348..349) ────────────
 // ld1/st1 (1..4 registers, no interleave), ld2/ld3/ld4 (interleaved),
 // no-offset and post-index forms. The opcode field picks the register
 // count and the interleaving; Q picks 8 vs 16 bytes per register;
@@ -3250,7 +3250,7 @@ $ `linux.nu`
     } {}
 }
 
-// ── ASIMD load/store single structure to one lane (ops 462..464, ──
+// ── ASIMD load/store single structure to one lane (ops 463..465, ──
 // 0x0d400640 = ld1 { v0.b }[1], [x18]).
 // Field map (empirical, 35 clang/llvm-objdump probes; see the a64.isa
 // row comments): Q=b30, post=b23, L=b22 (1=load), count = 1+b21+2*b13,
@@ -3345,7 +3345,7 @@ $ `linux.nu`
     ? == post 1 { ( cpu_wsp . m cpu rn + base step ) } {}
 }
 
-// ── ASIMD three-same / two-reg-misc vector integer (ops 349..350) ──
+// ── ASIMD three-same / two-reg-misc vector integer (ops 350..351) ──
 // Element-wise operations on lanes of 1<<size bytes; Q picks 8 vs 16
 // bytes per register. three-same dispatches on (U, opc5, size):
 //   opc5 10000: add (U=0) / sub (U=1)
@@ -3629,7 +3629,7 @@ $ `linux.nu`
     // against clang+llvm-objdump (14 probe words across
     // 8b/16b/4h/8h/2s/4s, Q=0/1); semantics guest
     // tests/guests/neonmul.s. No new table row: the words already
-    // decode as neon.3same (op 349); this extends the executor.
+    // decode as neon.3same (op 350); this extends the executor.
     ? | == opc5 18 == opc5 19 {
         ? == size 3 {
             ( stop_unknown m word )
@@ -3821,9 +3821,9 @@ $ `linux.nu`
     ( ex_vector m word )
 }
 
-// ── the dispatcher for ops 277..345 ──────────────────────────────
+// ── the dispatcher for ops 278..346 ──────────────────────────────
 
-// ── ASIMD permute: uzp1/uzp2/trn1/trn2/zip1/zip2 (ops 353..358) ───
+// ── ASIMD permute: uzp1/uzp2/trn1/trn2/zip1/zip2 (ops 354..359) ───
 // Element size = 1<<size bytes (size 0..3 → b/h/s/d lanes); a Q=1
 // vector holds 16/esize elements per source, Q=0 holds 8/esize and
 // zeroes the upper half of the destination. Both sources are
@@ -3927,7 +3927,7 @@ $ `linux.nu`
     } {}
 }
 
-// ── ASIMD two-misc b16=1 variant (op 359): xtn (opc5=5, U=0) ──────
+// ── ASIMD two-misc b16=1 variant (op 360): xtn (opc5=5, U=0) ──────
 // xtn truncates each wide source lane to its low nes bytes. Sources
 // are read in full (w wide lanes); results are w narrow lanes written
 // to the Q-selected half of the destination: Q=0 low half + zero
@@ -3967,7 +3967,7 @@ $ `linux.nu`
     } {}
 }
 
-// ── ASIMD three-different (op 360): saddl/uaddl/ssubl/usubl ───────
+// ── ASIMD three-different (op 361): saddl/uaddl/ssubl/usubl ───────
 // (op4 0/2), saddw/uaddw/ssubw/usubw (op4 1/3), addhn/raddhn (op4 4),
 // subhn/rsubhn (op4 6). size = log2 narrow element bytes (size=3 is
 // reserved and stops); U selects unsigned (long/wide ops) or rounding
@@ -4129,7 +4129,7 @@ $ `linux.nu`
     }
 }
 
-// ── ASIMD copy class (ops 361..364): dup.el / ins.el / smov / umov ──
+// ── ASIMD copy class (ops 362..365): dup.el / ins.el / smov / umov ──
 // V3CP imm: bit 5 = Q (b30), bits 4:0 = the imm5 field (b20:16); U
 // (b29) is fixed 0 in the table rows (U=1 variants such as
 // ins-from-vector are separate allocations and do not decode here).
@@ -4195,7 +4195,7 @@ $ `linux.nu`
     }
 }
 
-// ── ASIMD ins element from vector element (op 431, ins.elv) ──────
+// ── ASIMD ins element from vector element (op 432, ins.elv) ──────
 // libcrypto's 0x6e03063f = mov
 // v31.b[1], v17.b[0]. The U=1 copy-class allocation; Q is fixed 1 in
 // the encoding (a Q=0 word SIGILLs under qemu — probed with .inst).
@@ -4231,7 +4231,7 @@ $ `linux.nu`
     ( fp_set_lane . m cpu rd index esize val )
 }
 
-// ── ASIMD across-lanes (op 365): addv / saddlv / uaddlv / smaxv /
+// ── ASIMD across-lanes (op 366): addv / saddlv / uaddlv / smaxv /
 // sminv / umaxv / uminv ─────────────────────────────────────────────
 // V3AL imm: bit 9 = Q (b30), bit 8 = U (b29), bits 7:6 = size
 // (b23:22), bit 5 = ophi (b16), bits 4:1 = op4 (b15:12). lanes =
@@ -4305,7 +4305,7 @@ $ `linux.nu`
     }
 }
 
-// ── ASIMD table lookup (op 366): tbl / tbx ─────────────────────────
+// ── ASIMD table lookup (op 367): tbl / tbx ─────────────────────────
 // V3TB imm: bit 3 = Q (b30), bits 2:1 = len-1 (b14:13), bit 0 = tbx
 // (b12). The table is the len consecutive vector registers starting
 // at rn (each 16 bytes, concatenated); rm holds one byte index per
