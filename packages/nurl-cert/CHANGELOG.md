@@ -2,7 +2,7 @@
 
 ## [0.22.1] — 2026-12-28
 
-A bundle whose program has a closure that captures an owning value is checked by 0.22.1 or later: `verify` reads the compiled code again, and an older one reads such a closure otherwise.
+A bundle whose program has a closure that captures an owning value is checked by 0.22.1 or later: `verify` reads the compiled code again, and an older one reads such a closure otherwise. A bundle made before 0.22.1 for a program with a module global set at start, or with such a closure, no longer verifies: the ledger's row on globals says more, and the closure's graph is another. Certify it again.
 
 ### Added
 

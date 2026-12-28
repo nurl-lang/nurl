@@ -1228,6 +1228,7 @@ capm a_taken_mark_the_destructor_tests_for_the_other_capture_has_no_answer "vali
 capm a_taken_mark_the_destructor_tests_in_another_field_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/\(%tkp1 = getelementptr .*, ptr %t, i32 0, i32\) 2, i32 0$/\1 3, i32 0/'
 capm a_capture_read_under_its_flag_and_released_past_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/{/^  call void @__nurl_fn.drop__G(/d;s/^  ret void/  call void @__nurl_fn.drop__G(%G %vo2)\n&/}'
 capm a_capture_past_its_mark_released_past_the_join_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/{/^  call void @__nurl_fn.drop__Vec__i64(/d;s/^  ret void/  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v1)\n&/}'
+capm a_capture_released_whatever_its_flag_says_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo2, label %yo2, label %zo2/  br i1 %lo2, label %yo2, label %yo2/'
 capm an_environment_s_flag_its_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo[0-9]*, label/  br i1 true, label/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;

@@ -5138,7 +5138,8 @@ if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^accepted" "$RB/numinit.out" && 
 import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 g = re.findall(r"\((\d+), \(\.lk \.int\)\)", re.search(r"^def globals .*$", t, re.M).group(0))
-calls = lambda k: re.search(r"def fn%s : Fn :=.*?\.block \(\.letcall 1 (\d+) \[\] \(\.seq \(\.assign 0 \(\.lockNew \.int 1\)\)" % k, t, re.S)
+# (each maker's own definition alone: up to the next one)
+calls = lambda k: re.search(r"\.block \(\.letcall 1 (\d+) \[\] \(\.seq \(\.assign 0 \(\.lockNew \.int 1\)\)", re.search(r"^def fn%s : Fn :=.*?(?=^def |\Z)" % k, t, re.S | re.M).group(0))
 a, c = calls(g[0]), calls(g[2])
 sys.exit(0 if len(g) == 3 and len(set(g)) == 3 and a and c and a.group(1) == c.group(1) and ".glob 0" not in t and ".glob 2" not in t else 1)
 EOF3
