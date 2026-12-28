@@ -1149,8 +1149,10 @@ mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_an_address_named_load '
 mv1 a_binding_moved_into_a_call_a_field_of_it_given_the_address_of_a_journal_call 's/^  '"$ML"' = load/  %zf = getelementptr %C, ptr '"$MS"', i32 0, i32 0\n  store ptr @nurl_journal_forget_slot, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
 # (the callee keeps it, so it may still be there: no answer, never `validated`)
 mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* '"$MS"'\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
-# (AGORA-1840) A capture given away in a call through a value: no answer.
-# Another value of the body's that a path does not release: caught.
+# (AGORA-1840) A capture handed to a call through a value, with no mark that it
+# was given away: a closure's type names no `sink`, so the callee borrows it, and
+# the capture is its owner's still (AGORA-1874). A value of the body's own that a
+# path does not release: caught.
 ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
   "$NURLC" "$2" > "$TMP/lw.ll" && "$NURLC" --emit-core "$2" > "$TMP/lw.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
   sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
@@ -1167,27 +1169,91 @@ GIV="$D/capture_given_away_in_a_call_through_a_value.nu"
 read -r GS GF GB GT GA GC GE GR GL <<< "$("$NURLC" "$GIV" | awk '/^define void @__closure_1\(/{m=1} m && /= alloca %String$/{s=$1} m && /= load i1, /{if(!b)b=$1; else if(!k)k=$1; else l=$1}
   m && /= load %String, / && $NF==s{a=$1} m && /^  store i1 0, i1\* /{f=$NF} m && /= extractvalue /{e=c0; c0=$1; if($NF==0)c=$1; else e=$1} m && /= call i1 %r/{r=$1} m && /^}/{print s, f, b, k, a, c, e, r, l; exit}')"
 [ -n "$GL" ] || { echo "FAIL: the closure's registers are not found in the LLVM"; fail=1; }
-ed1 a_capture_given_away_in_a_call_through_a_value_has_no_answer "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" ""
+ed1 a_capture_lent_to_a_call_through_a_value "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" ""
 OWN='s/^entry:/&\n  %zo = alloca %String\n  %zf = alloca i1\n  store i1 0, i1* %zf/;s/^  ret void/  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %zo\n  store i1 1, i1* %zf\n  GOTO\nzd:\n  %zg = load i1, i1* %zf\n  call void @__dropif_String(i1 %zg, ptr %zo)\n  br label %zx\nzx:\n&/'
-ed1 beside_it_a_value_released_on_every_path "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" "${OWN/GOTO/br label %zd}"
+ed1 beside_it_a_value_released_on_every_path "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "${OWN/GOTO/br label %zd}"
+# (a value of its own that the flag says went with such a call: no answer)
+ed1 a_value_given_away_in_a_call_through_a_value_has_no_answer "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" "${OWN/GOTO/%zp = load %String, ptr %zo\\n  store i1 0, i1* %zf\\n  %zc = call i1 ${GC}(i8* ${GE}, %String %zp)\\n  br label %zd}"
 ed1 beside_it_a_value_released_on_one_path_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/br i1 %r0, label %zd, label %zx}"
 ed1 beside_it_a_value_released_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/ret void}"
 # (…nor does the slot's name stand for the value: given another one after the
 # call, or named by a call that no path reaches)
 ed1 its_slot_given_another_value_never_released_is_caught "$GIV" __closure_1 "$MIS" 's/^  ret void/  call void @__nurl_fn.drop__String(%String '"${GA}"')\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* '"${GS}"'\n  store i1 1, i1* '"${GF}"'\n&/'
-# (a body that releases the capture itself: validated, a call in a block that no
-# path reaches or not; a part of a released value handed over is none of what its
-# slot holds now; one path hands it over, the other leaks it)
+# (a body that releases a capture lent to it: its owner releases it again, a call
+# in a block that no path reaches or not; a part of a released value handed over is
+# none of what its slot holds now; one path hands it over, the other does not:
+# lent on both)
 RELS='/^  store i1 0, i1\* '"${GF}"'/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0/'
-ed1 the_capture_released_and_not_given_away "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "$RELS"
-ed1 a_value_given_away_only_where_no_path_goes_is_not_given_away "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" "$RELS;"'s/^}/zc:\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String '"${GA}"')\n  ret void\n}/'
+ed1 a_capture_lent_released_by_the_body_is_caught "$GIV" __closure_1 "$MIS" "$RELS"
+ed1 a_capture_lent_released_beside_a_call_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "$RELS;"'s/^}/zc:\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String '"${GA}"')\n  ret void\n}/'
 ed1 a_part_of_a_released_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;s/^  '"${GR}"' = call i1 .*/  %zt = extractvalue %String '"${GA}"', 0\n  %zg = load i1, i1* '"${GF}"'\n  call void @__dropif_String(i1 %zg, ptr '"${GS}"')\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* '"${GS}"'\n  store i1 1, i1* '"${GF}"'\n  '"${GR}"' = call i1 '"${GC}"'(i8* '"${GE}"', i64 %zt)/;s/^  '"${GL}"' = load i1.*/  store i1 0, i1* '"${GF}"'\n&/'
-ed1 a_value_given_away_on_one_path_and_leaked_on_the_other_is_caught "$GIV" __closure_1 "$MIS" 's/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zskip, label %zhand\nzhand:\n  %zq = load %String, %String* '"${GS}"'\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String %zq)\n  br label %zskip\nzskip:/'
+ed1 a_capture_lent_to_a_call_on_one_path "$GIV" __closure_1 "validated 1, unsupported 0, mismatch 0" 's/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zskip, label %zhand\nzhand:\n  %zq = load %String, %String* '"${GS}"'\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String %zq)\n  br label %zskip\nzskip:/'
 # (…nor does a scalar read at the slot's address stand for its value, nor a
 # call on one path for the leak of another that a join cannot take in)
 ed1 a_bit_of_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zb = load i1, ptr %zo\\n  %zc = call i1 ${GC}(i8* ${GE}, i1 %zb)\\n  ret void}"
 ed1 a_leak_a_join_cannot_take_in_beside_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;/'"${GA}"' = load/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zleak, label %zchoose\nzchoose:\n  br i1 '"${GB}"', label %zhand, label %zdrop\nzhand:\n  %zq = load %String, %String* '"${GS}"'\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"', %String %zq)\n  store i1 0, i1* '"${GF}"'\n  br label %zend\nzend:\n  ret void\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n&/'
 ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* '"${GF}"'/d;/'"${GA}"' = load/d;s/^  '"${GR}"' = call i1 .*/  '"${GR}"' = icmp eq i64 0, 0\n  br i1 '"${GT}"', label %zleak, label %zdrop\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n  %zr = call i1 '"${GC}"'(i8* '"${GE}"')\n&/'
+# (AGORA-1884: a type of the program's with the name of a register that holds a
+# value of the body's own: the call's argument has that type, and is another value)
+ed1 a_value_named_as_the_type_of_an_argument_is_not_given_away "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zq = load %String, ptr %zo\\n  %zc = call i1 ${GC}(i8* ${GE}, %zq undef)\\n  br i1 %r0, label %zd, label %zx}"
+# (AGORA-1874) A capture the body gives away is marked in the environment, by
+# its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
+# written for the other capture: the value is released twice, caught. A mark
+# written with the value given to nobody: it leaks, not validated. A mark whose
+# capture is not read off the module: no answer
+CAP="$D/captures_given_away_by_a_closure.nu"
+for c in 1:taken_mark 3:taken_mark_of_each_of_two 5:taken_mark_in_one_arm 7:no_mark_the_captures_lent 9:flag_of_the_frame 12:flag_of_the_frame_one_closure_further_in 15:flag_of_the_environment_s_own; do
+  ed1 "a_closure_that_gives_a_capture_away_with_a_${c#*:}" "$CAP" "__closure_${c%%:*}" "validated 1, unsupported 0, mismatch 0" ""
+done
+for c in 1 5; do ed1 "closure_${c}_its_taken_mark_left_out_is_caught" "$CAP" "__closure_$c" "$MIS" '/^  store i1 1, ptr /d'; done
+for c in 9 12 15; do ed1 "closure_${c}_its_owner_s_flag_left_up_is_caught" "$CAP" "__closure_$c" "$MIS" '/^  store i1 0, i1\* /d'; done
+ed1 one_of_two_taken_marks_written_for_the_other_capture_is_caught "$CAP" __closure_3 "$MIS" 's/\(\[2 x i1\] }, ptr %r[0-9]*, i32 0, i32 3, i32\) 1$/\1 0/'
+ed1 a_taken_mark_with_the_capture_given_to_nobody_is_not_validated "$CAP" __closure_1 "validated 0," 's/= call i64 @__nurl_fn.eat(/= call i64 @__nurl_fn.size(/'
+ed1 a_capture_lent_given_away_is_caught "$CAP" __closure_7 "$MIS" 's/= call i64 @__nurl_fn.size(/= call i64 @__nurl_fn.eat(/'
+ed1 a_mark_of_a_field_there_is_none_of_has_no_answer "$CAP" __closure_1 "validated 0, unsupported 1, mismatch 0" 's/^  store i1 1, ptr \(%r[0-9]*\)/  store i8 1, ptr \1/'
+capm() {  # capm <what> <the last line's start> <function> <sed on the module, but for the closure>
+  "$NURLC" "$CAP" > "$TMP/lw.ll" && "$NURLC" --emit-core "$CAP" > "$TMP/lw.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "$4" "$TMP/lw.ll" > "$TMP/lw_e.ll"
+  cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3" | tail -1)" in
+    "$2"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+capm a_frame_s_flag_that_guards_no_slot_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_9 '/^define i64 @__nurl_fn.framed(/,/^}/s/call void @__dropif_G(i1 %r[0-9]*, ptr/call void @__nurl_other(i1 false, ptr/'
+capm a_taken_mark_the_environment_s_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  br i1 %tk1, label/  br i1 false, label/'
+capm a_taken_mark_the_destructor_tests_for_the_other_capture_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_3 '/^define void @__cenv_drop.__closure_3(/,/^}/s/\(\[2 x i1\] }, ptr %t, i32 0, i32 3, i32\) 0$/\1 1/'
+# (…nor one tested in another field, nor a value read under its flag and released
+# past it)
+capm a_taken_mark_the_destructor_tests_in_another_field_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/\(%tkp1 = getelementptr .*, ptr %t, i32 0, i32\) 2, i32 0$/\1 3, i32 0/'
+capm a_capture_read_under_its_flag_and_released_past_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/{/^  call void @__nurl_fn.drop__G(/d;s/^  ret void/  call void @__nurl_fn.drop__G(%G %vo2)\n&/}'
+capm a_capture_past_its_mark_released_past_the_join_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/{/^  call void @__nurl_fn.drop__Vec__i64(/d;s/^  ret void/  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v1)\n&/}'
+# (…nor one reached by a second name of the environment, nor one that the other
+# destructor, of an environment that owns a copy, releases untested)
+capm a_capture_released_by_a_second_name_of_the_environment_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  ret void/  %za = bitcast i8* %env to { i64, %Vec__i64, [1 x i1] }*\n  %zp = getelementptr { i64, %Vec__i64, [1 x i1] }, { i64, %Vec__i64, [1 x i1] }* %za, i32 0, i32 1\n  %zv = load %Vec__i64, %Vec__i64* %zp\n  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %zv)\n&/'
+capm a_capture_the_other_destructor_releases_untested_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/{i\
+define void @__cenv_odrop.__closure_15(i8* %env) {\
+entry:\
+  %t = bitcast i8* %env to { i64, %G, i1, i8* }*\
+  %q = getelementptr { i64, %G, i1, i8* }, { i64, %G, i1, i8* }* %t, i32 0, i32 1\
+  %v = load %G, %G* %q\
+  call void @__nurl_fn.drop__G(%G %v)\
+  ret void\
+}
+}'
+# (…nor one released by a later link of the destructor, which nurlc writes as a
+# chain, `….from1`, where that tests no mark; one that hands the environment on to a
+# link that releases nothing is as good as without it)
+LINK='/^define void @__cenv_drop.__closure_1(/,/^}/{s/^  ret void/  musttail call void @__cenv_drop.__closure_1.from1(i8* %env)\n&/;s/^}/&\ndefine void @__cenv_drop.__closure_1.from1(i8* %env) {\nentry:\n  %t = bitcast i8* %env to { i64, %Vec__i64, [1 x i1] }*\nREL  ret void\n}/}'
+capm a_destructor_in_two_links_is_read "validated 1, unsupported 0, mismatch 0" __closure_1 "${LINK/REL/}"
+capm a_capture_a_later_link_releases_untested_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 "${LINK/REL/  %p = getelementptr { i64, %Vec__i64, [1 x i1] \}, { i64, %Vec__i64, [1 x i1] \}* %t, i32 0, i32 1\\n  %v = load %Vec__i64, %Vec__i64* %p\\n  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v)\\n}"
+# (…nor one whose mark the destructor writes before it tests it; the journal's own
+# lines, which a destructor that may stop has, are no use of the environment)
+capm a_mark_the_destructor_clears_before_it_tests_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  %tk1 = load i1, ptr %tkp1/  store i1 0, ptr %tkp1\n&/'
+capm a_destructor_registered_for_a_panic_is_read "validated 1, unsupported 0, mismatch 0" __closure_1 "${LINK/REL/}"';/^define void @__cenv_drop.__closure_1(/,/^}/{s/^  %tkp1 = /  call void @nurl_journal_push(i8* %env)\n  call void @nurl_journal_push_drop2(ptr %env, ptr null, ptr @__cenv_drop.__closure_1.from1)\n&/;s/^  musttail /  call void @nurl_journal_forget_slot(ptr %env)\n&/}'
+capm a_destructor_registered_with_another_link_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 "${LINK/REL/}"';/^define void @__cenv_drop.__closure_1(/,/^}/s/^  %tkp1 = /  call void @nurl_journal_push_drop2(ptr %env, ptr null, ptr @__cenv_drop.__closure_3)\n&/'
+capm a_capture_released_whatever_its_flag_says_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo2, label %yo2, label %zo2/  br i1 %lo2, label %yo2, label %yo2/'
+capm an_environment_s_flag_its_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo[0-9]*, label/  br i1 true, label/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;
@@ -1646,9 +1712,11 @@ esac
 # the process. `rw_get`'s guard, owned across the clone, needs no journal
 # entry there: no mismatch (and the function validates: the clone helper's
 # result is proved fresh, 2p). The clone given an element cloner, which may
-# panic: caught
+# panic: caught (AGORA-1874: nurlc writes the copy as `__nurl_cloneif_T`, which
+# may stop where the clone it calls may)
 "$NURLC" "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.ll" || exit 1
 "$NURLC" --emit-core "$D/value_cloned_under_a_read_guard.nu" > "$TMP/rw.core" || exit 1
+grep -q "= call %Vec__u8 @__nurl_cloneif_Vec__u8(" "$TMP/rw.ll" || { echo "FAIL: rw_get's copy is not a clone-if"; fail=1; }
 RWJ=(--sums "$TMP/rw.core" --journal --core "$TMP/rw.core" --nurlc "$NURLC" --fn __nurl_fn.rw_get__Vec__u8)
 case "$("$NURL_CERT" tv "$TMP/rw.ll" "${RWJ[@]}" | tail -1)" in
   *"mismatch 0"*) echo "ok: a_guard_owned_across_a_clone_that_cannot_panic not refuted" ;;

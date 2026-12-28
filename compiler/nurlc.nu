@@ -115216,7 +115216,10 @@ unsafe @ __l2n_list s lst → s {
 
 // The captures that cannot be copied which carry their binding's drop flag
 // (g_nc_flag_caps): owned by a binding of this frame, captured by value,
-// in a closure that is not returned or detached here.
+// in a closure that is not returned or detached here. In a closure's body also
+// a capture of its own that came with its flag (`__capval`): a closure made
+// there has the same flag, so a value it never gives away stays with whoever
+// owns it (AGORA-1935).
 @ __nc_flag_caps s captured_vars i syms b leaves → s {
     : ~ s out ( nurl_str_cat `` `` )
     ? | leaves == 0 g_auto_drop_strings { ^ out } {}
@@ -115227,7 +115230,7 @@ unsafe @ __l2n_list s lst → s {
         ? & & ! ( __is_capture_byref v syms ) ! ( __is_handle_ty t ) ( __nc_drop_ty t ) {
             : s p ( nurl_sym_get2 syms v `__ptr` )
             ? & & & != 0 ( nurl_str_len p ) != 0 ( nurl_sym_len2 syms p `__live` ) != 0 ( nurl_sym_len2 syms p `__udty` )
-            && == 0 ( nurl_sym_len2 syms p `__outer_owned` ) ! ( __cap_lent_payload syms v ) {
+            && || == 0 ( nurl_sym_len2 syms p `__outer_owned` ) != 0 ( nurl_sym_len2 syms p `__capval` ) ! ( __cap_lent_payload syms v ) {
                 = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
             } {}
         } {}

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.22.1] — 2026-12-28
+
+A bundle whose program has a closure that captures an owning value is checked by 0.22.1 or later: `verify` reads the compiled code again, and an older one reads such a closure otherwise. A bundle made before 0.22.1 for a program with a module global set at start, or with such a closure, no longer verifies: the ledger's row on globals says more, and the closure's graph is another. Certify it again.
+
+### Added
+
+- **A program with a global `FiberLocal` is certified** (AGORA-1752): `: ( FiberLocal Num ) g ( make )` was `refused`, for the key such a global holds is a number, which owns nothing that A3.6's declaration could share. The term declares a lock over the number, by a function of its own that calls the program's `make`, so the `make` runs in its place among the others; a use of the global is any number. The kernel builds the same term from the core IR.
+
+### Fixed
+
+- **`tv` accepted a closure that gave a capture away without telling its owner** (AGORA-1874). The body of a closure marks a captured value it gives away, in the environment or by the drop flag of the frame that made it, and whoever owns the value releases it only where the mark is absent. `tv` did not read the marks: with one left out, a double release, the body was `validated`. Each capture's mark is now read as its drop flag, and a capture with no mark as lent, so a mark left out, written for another capture, or written with the value given to nobody is not validated. Which mark is which capture's is read off the function that makes the environment and off its destructor.
+- **`tv` had no answer for most closures that only read what they capture**, and has one now: over the hole probes, the compiler's tests, the certify corpus and the examples 1,123 more functions are `validated`, and none fewer. Where the term reads the capture as a parameter by name, or as all the environment holds, the body is placed in its graph too (`Cert.drops_embedded`).
+- **`tv` took a type for a value** (AGORA-1884): in a call through a value, the type of an argument was read as a register of the same name, which could turn a leak into `unsupported`.
+- **A value handed to a function that releases a parameter its summary lends** is `unsupported`, not a mismatch.
+
 ## [0.22.0] — 2026-12-28
 
 A bundle that names an `unreached` function is checked by 0.22.0 or later.
