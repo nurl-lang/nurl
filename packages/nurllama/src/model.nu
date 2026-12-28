@@ -3783,6 +3783,7 @@ $ `stdlib/core/slice.nu`
     : String path ( locked_apply [LlmImpl String] . h l \ inout LlmImpl m → String { ^ ( string_clone . m df_path ) } )
     : GpuKit kit ( locked_apply [LlmImpl GpuKit] . h l \ inout LlmImpl m → GpuKit { ^ ? ( gk_ok . m df_kit ) ( GpuKit_share . m df_kit ) ( GpuKit_share . m kit ) } )
     ? == ( string_len path ) 0 { ^ } {}
+    ( __lm_prof_kit kit )
     ?? ( df_open kit ( string_data path ) ) {
         T d → {
             : ( Vec i ) taps ( df_taps . d gg )
@@ -5477,6 +5478,7 @@ $ `stdlib/core/slice.nu`
             ( nurl_eprintln ( string_data pm ) )
             ? ( gk_prof_on ) {
                 ( gk_prof_report . m kit )
+                ? ( gk_ok . m df_kit ) { ( gk_prof_report . m df_kit ) } {}
                 // (a split's other devices: each its own kit, its own report)
                 : ~ i dv 1
                 ~ < dv ( vec_len [LmDev] . m devs ) { ( gk_prof_report . ( vec_at [LmDev] . m devs dv ) kit ) = dv + dv 1 }
