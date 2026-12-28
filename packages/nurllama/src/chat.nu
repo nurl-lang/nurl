@@ -48,6 +48,9 @@
 //   CHAT_MISTRAL  [INST]…[/INST] after a [MODEL_SETTINGS] with the
 //                 reasoning effort; [THINK]…[/THINK] opened by the model
 //                 itself, its own tool tags (Mistral's reasoning models)
+//   CHAT_MUSE     <|start|>role<|message|>…<|eot|>, the assistant's messages
+//                 addressed (` to=self` its reasoning), calls in
+//                 <atem:function_calls> (Muse Glimmer: chatmuse.nu)
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -71,6 +74,7 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/uuid.nu`
 $ `deps/gguf/src/gguf.nu`
+$ `chatmuse.nu`
 
 : i CHAT_PLAIN 0
 : i CHAT_LLAMA2 1
@@ -85,10 +89,12 @@ $ `deps/gguf/src/gguf.nu`
 : i CHAT_GEMMA4 10
 : i CHAT_QWEN4 11
 : i CHAT_MISTRAL 12
+: i CHAT_MUSE 13
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
 : i TOOLS_MISTRAL 3
+: i TOOLS_ATEM 4
 
 // ChatOpts.force for tool_choice `required`: no function can be named it
 // (OpenAI's names are [A-Za-z0-9_-]), so a function called `required`
@@ -161,6 +167,7 @@ $ `deps/gguf/src/gguf.nu`
         // Mistral's reasoning models before llama2, whose turn tags they share
         ? >= ( nurl_str_find tpl `[MODEL_SETTINGS]` ) 0 { ^ CHAT_MISTRAL } {}
         ? >= ( nurl_str_find tpl `[INST]` ) 0 { ^ CHAT_LLAMA2 } {}
+        ? >= ( nurl_str_find tpl `<atem:function_calls>` ) 0 { ^ CHAT_MUSE } {}
         ? >= ( nurl_str_find tpl `<start_of_turn>` ) 0 { ^ CHAT_GEMMA } {}
         ? >= ( nurl_str_find tpl `<|assistant|>` ) 0 { ^ CHAT_PHI3 } {}
         ? >= ( nurl_str_find tpl `<role>HUMAN</role>` ) 0 { ^ CHAT_BAILING } {}
@@ -178,6 +185,7 @@ $ `deps/gguf/src/gguf.nu`
 //               instruction-tuned models follow
 //   TOOLS_MISTRAL  CHAT_MISTRAL's own: [TOOL_CALLS]NAME[ARGS]{…}, the tools in
 //               [AVAILABLE_TOOLS], a result in [TOOL_RESULTS]
+//   TOOLS_ATEM  CHAT_MUSE's own (chatmuse.nu)
 // A tool's result goes back as <tool_response>\n…\n</tool_response> in a
 // user turn, in the first two.
 
@@ -194,10 +202,11 @@ $ `deps/gguf/src/gguf.nu`
     : s tpl ( gguf_kv_str_or g `tokenizer.chat_template` `` )
     ? >= ( nurl_str_find tpl `<function=` ) 0 { ^ TOOLS_XML } {}
     ? >= ( nurl_str_find tpl `[MODEL_SETTINGS]` ) 0 { ^ TOOLS_MISTRAL } {}
+    ? >= ( nurl_str_find tpl `<atem:function_calls>` ) 0 { ^ TOOLS_ATEM } {}
     ^ TOOLS_JSON
 }
 
-@ __chat_role ChatMsg m → s { ^ ( string_data . m role ) }
+@ _chat_role ChatMsg m → s { ^ ( string_data . m role ) }
 
 @ __chat_text ChatMsg m → s { ^ ( string_data . m content ) }
 
@@ -272,7 +281,7 @@ $ `deps/gguf/src/gguf.nu`
     ^ @ ChatSpelled { out pads }
 }
 
-@ __chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( __chat_role m ) want ) T F }
+@ _chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( _chat_role m ) want ) T F }
 
 // llama-2: one [INST] block per user turn, the system prompt folded
 // into the FIRST block, assistant replies closed with </s>.
@@ -283,7 +292,7 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `system` ) {
+                ? ( _chat_is m `system` ) {
                     = sys ( string_from ( __chat_text m ) )
                 } {}
             }
@@ -296,7 +305,7 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `user` ) {
+                ? ( _chat_is m `user` ) {
                     ( string_push_str out `[INST] ` )
                     ? & first > ( string_len sys ) 0 {
                         ( string_push_str out `<<SYS>>\n` )
@@ -307,7 +316,7 @@ $ `deps/gguf/src/gguf.nu`
                     ( string_push_str out ` [/INST] ` )
                     = first F
                 } {}
-                ? ( __chat_is m `assistant` ) {
+                ? ( _chat_is m `assistant` ) {
                     ( string_push_str out ( __chat_text m ) )
                     ( string_push_str out ` </s>` )
                 } {}
@@ -326,7 +335,7 @@ $ `deps/gguf/src/gguf.nu`
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
                 ( string_push_str out `<|start_header_id|>` )
-                ( string_push_str out ( __chat_role m ) )
+                ( string_push_str out ( _chat_role m ) )
                 ( string_push_str out `<|end_header_id|>\n\n` )
                 ( string_push_str out ( __chat_text m ) )
                 ( string_push_str out `<|eot_id|>` )
@@ -346,7 +355,7 @@ $ `deps/gguf/src/gguf.nu`
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
                 ( string_push_str out `<|im_start|>` )
-                ( string_push_str out ( __chat_role m ) )
+                ( string_push_str out ( _chat_role m ) )
                 ( string_push_char out 10 )
                 ( string_push_str out ( __chat_text m ) )
                 ( string_push_str out `<|im_end|>\n` )
@@ -369,7 +378,7 @@ $ `deps/gguf/src/gguf.nu`
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
                 ( string_push_str out `<|` )
-                ( string_push_str out ( __chat_role m ) )
+                ( string_push_str out ( _chat_role m ) )
                 ( string_push_str out `|>\n` )
                 ( string_push_str out ( __chat_text m ) )
                 ( string_push_str out `<|end|>\n` )
@@ -393,7 +402,7 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `system` ) {
+                ? ( _chat_is m `system` ) {
                     = sys ( string_from ( __chat_text m ) )
                 } {}
             }
@@ -406,8 +415,8 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `system` ) {} {
-                    : b usr ( __chat_is m `user` )
+                ? ( _chat_is m `system` ) {} {
+                    : b usr ( _chat_is m `user` )
                     ( string_push_str out `<start_of_turn>` )
                     ( string_push_str out ? usr `user` `model` )
                     ( string_push_char out 10 )
@@ -437,7 +446,7 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_think_close i style → s { ^ ? == style CHAT_GEMMA4 `<channel|>` ? == style CHAT_MISTRAL `[/THINK]` `</think>` }
 
 // What a reply opens a function call with.
-@ chat_call_open i style → s { ^ ? == style CHAT_MISTRAL `[TOOL_CALLS]` `<tool_call>` }
+@ chat_call_open i style → s { ^ ? == style CHAT_MISTRAL `[TOOL_CALLS]` ? == style CHAT_MUSE `<atem:function_calls>` `<tool_call>` }
 
 // Whether the prompt leaves the reply inside its reasoning (GLM's end with
 // <think>): the reply reasons from its first token.
@@ -477,7 +486,7 @@ $ `deps/gguf/src/gguf.nu`
     : ~ b sys_first F
     ? > n 0 {
         : ChatMsg m0 ( vec_at [ChatMsg] msgs 0 )
-        = sys_first | ( __chat_is m0 `system` ) ( __chat_is m0 `developer` )
+        = sys_first | ( _chat_is m0 `system` ) ( _chat_is m0 `developer` )
     } {}
     ? | think sys_first {
         ( string_push_str out `<|turn>system\n` )
@@ -491,10 +500,10 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i k first
     ~ < k n {
         : ChatMsg m ( vec_at [ChatMsg] msgs k )
-        : b asst ( __chat_is m `assistant` )
+        : b asst ( _chat_is m `assistant` )
         ? & asst prev_asst {} {
             ( string_push_str out `<|turn>` )
-            ( string_push_str out ? asst `model` ( __chat_role m ) )
+            ( string_push_str out ? asst `model` ( _chat_role m ) )
             ( string_push_char out 10 )
         }
         ? & & asst . m has_reasoning & > k last_user > ( string_len . m reasoning ) 0 {
@@ -504,7 +513,7 @@ $ `deps/gguf/src/gguf.nu`
         } {}
         ( string_push_str out ( string_data ? asst ( __chat_g4_strip . m content ) ( string_trim . m content ) ) )
         // (an assistant message the next one continues leaves its turn open)
-        : b next_asst & < + k 1 n ( __chat_is ( vec_at [ChatMsg] msgs + k 1 ) `assistant` )
+        : b next_asst & < + k 1 n ( _chat_is ( vec_at [ChatMsg] msgs + k 1 ) `assistant` )
         ? & asst next_asst {} { ( string_push_str out `<turn|>\n` ) }
         = prev_asst asst
         = k + k 1
@@ -550,14 +559,14 @@ $ `deps/gguf/src/gguf.nu`
                         F → {}
                     }
                 } {}
-                ? as_is { ( __chat_pyjson t out ) } {
+                ? as_is { ( _chat_pyjson t out ) } {
                     : Json w ( json_obj_new )
                     : b _1 ( json_obj_set w `type` ( json_str_lit `function` ) )
                     ?? ( json_obj_get t `function` ) {
                         T f → { : b _2 ( json_obj_set w `function` ( json_clone f ) ) }
                         F → { : b _3 ( json_obj_set w `function` ( json_clone t ) ) }
                     }
-                    ( __chat_pyjson w out )
+                    ( _chat_pyjson w out )
                 }
                 ( string_push_char out 10 )
             }
@@ -598,7 +607,7 @@ $ `deps/gguf/src/gguf.nu`
                         ( string_push_str out ( string_data key ) )
                         ( string_push_str out `>\n` )
                         ?? ( json_obj_get args ( string_data key ) ) {
-                            T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( __chat_pyjson v out ) } }
+                            T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( _chat_pyjson v out ) } }
                             F → {}
                         }
                         ( string_push_str out `\n</parameter>\n` )
@@ -632,15 +641,15 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i k 0
     ~ < k ( vec_len [ChatMsg] msgs ) {
         : ChatMsg m ( vec_at [ChatMsg] msgs k )
-        : b user ( __chat_is m `user` )
-        ? | | user ( __chat_is m `system` ) ( __chat_is m `developer` ) {
+        : b user ( _chat_is m `user` )
+        ? | | user ( _chat_is m `system` ) ( _chat_is m `developer` ) {
             ( string_push_str out `<|im_start|>` )
             ( string_push_str out ? user `user` `system` )
             ( string_push_char out 10 )
             ( string_push_str out ( __chat_text m ) )
             ( string_push_str out `<|im_end|>\n` )
         } {}
-        ? ( __chat_is m `assistant` ) {
+        ? ( _chat_is m `assistant` ) {
             ( string_push_str out `<|im_start|>assistant\n<think>` )
             ? . m has_reasoning {
                 : String r ( string_trim . m reasoning )
@@ -652,7 +661,7 @@ $ `deps/gguf/src/gguf.nu`
             ( __chat_q4_calls m out )
             ( string_push_str out `<|im_end|>\n` )
         } {}
-        ? ( __chat_is m `tool` ) {
+        ? ( _chat_is m `tool` ) {
             ( string_push_str out `<|im_start|>tool\n` )
             ( string_push_str out ( __chat_text m ) )
             ( string_push_str out `\n<|im_end|>\n` )
@@ -687,18 +696,18 @@ $ `deps/gguf/src/gguf.nu`
                 : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
                 ? > k 0 { ( string_push_str out `, ` ) } {}
                 ( string_push_str out `{"type": "function", "function": {"name": ` )
-                ?? ( json_obj_get f `name` ) { T v → { ( __chat_pyjson v out ) } F → { ( string_push_str out `""` ) } }
+                ?? ( json_obj_get f `name` ) { T v → { ( _chat_pyjson v out ) } F → { ( string_push_str out `""` ) } }
                 ( string_push_str out `, "description": ` )
                 : ~ b said F
                 ?? ( json_obj_get f `description` ) {
-                    T v → { ? & ( json_is_str v ) > ( nurl_str_len ( json_str_data v ) ) 0 { ( __chat_pyjson v out ) = said T } {} }
+                    T v → { ? & ( json_is_str v ) > ( nurl_str_len ( json_str_data v ) ) 0 { ( _chat_pyjson v out ) = said T } {} }
                     F → {}
                 }
                 ? said {} { ( string_push_str out `""` ) }
                 ( string_push_str out `, "parameters": ` )
                 = said F
                 ?? ( json_obj_get f `parameters` ) {
-                    T v → { ? ( json_is_obj v ) { ( __chat_pyjson v out ) = said T } {} }
+                    T v → { ? ( json_is_obj v ) { ( _chat_pyjson v out ) = said T } {} }
                     F → {}
                 }
                 ? said {} { ( string_push_str out `{}` ) }
@@ -724,9 +733,9 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_mi_results ( Vec ChatMsg ) msgs i a i b inout String out → v {
     // (that turn: the last run of assistant messages since other results)
     : ~ i e - a 1
-    ~ & >= e 0 ! | ( __chat_is ( vec_at [ChatMsg] msgs e ) `assistant` ) ( __chat_is ( vec_at [ChatMsg] msgs e ) `tool` ) { = e - e 1 }
+    ~ & >= e 0 ! | ( _chat_is ( vec_at [ChatMsg] msgs e ) `assistant` ) ( _chat_is ( vec_at [ChatMsg] msgs e ) `tool` ) { = e - e 1 }
     : ~ i f e
-    ~ & >= f 0 ( __chat_is ( vec_at [ChatMsg] msgs f ) `assistant` ) { = f - f 1 }
+    ~ & >= f 0 ( _chat_is ( vec_at [ChatMsg] msgs f ) `assistant` ) { = f - f 1 }
     : ( Vec i ) done ( vec_zeroed [i] + - b a 1 )
     : ~ i t + f 1
     ~ <= t e {
@@ -776,18 +785,18 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i k 0
     ~ < k n {
         : ChatMsg m ( vec_at [ChatMsg] msgs k )
-        : s role ( __chat_role m )
-        : b first | == k 0 ! ( __chat_is ( vec_at [ChatMsg] msgs - k 1 ) role )
-        : b last | == k - n 1 ! ( __chat_is ( vec_at [ChatMsg] msgs + k 1 ) role )
+        : s role ( _chat_role m )
+        : b first | == k 0 ! ( _chat_is ( vec_at [ChatMsg] msgs - k 1 ) role )
+        : b last | == k - n 1 ! ( _chat_is ( vec_at [ChatMsg] msgs + k 1 ) role )
         ? first { = run k = text F } {}
-        : b asst ( __chat_is m `assistant` )
-        ? | ( __chat_is m `system` ) ( __chat_is m `developer` ) {
+        : b asst ( _chat_is m `assistant` )
+        ? | ( _chat_is m `system` ) ( _chat_is m `developer` ) {
             ( string_push_str out `[SYSTEM_PROMPT]` )
             ( string_push_str out ( __chat_text m ) )
             ( string_push_str out `[/SYSTEM_PROMPT]` )
         } {}
-        ? & last ( __chat_is m `tool` ) { ( __chat_mi_results msgs run k out ) } {}
-        ? ( __chat_is m `user` ) {
+        ? & last ( _chat_is m `tool` ) { ( __chat_mi_results msgs run k out ) } {}
+        ? ( _chat_is m `user` ) {
             ? set {} {
                 = set T
                 ? > ( json_arr_len . o tools ) 0 { ( __chat_mi_tools o out ) } {}
@@ -809,7 +818,7 @@ $ `deps/gguf/src/gguf.nu`
                 = strip -1
                 : ~ b think F
                 : ~ i j k
-                ~ & < j n ( __chat_is ( vec_at [ChatMsg] msgs j ) `assistant` ) {
+                ~ & < j n ( _chat_is ( vec_at [ChatMsg] msgs j ) `assistant` ) {
                     : ChatMsg a ( vec_at [ChatMsg] msgs j )
                     ? > ( string_len . a content ) 0 { = strip j } {}
                     ? & . a has_reasoning > ( string_len . a reasoning ) 0 { = think T } {}
@@ -861,7 +870,7 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `assistant` ) {} {
+                ? ( _chat_is m `assistant` ) {} {
                     ? > ( string_len out ) 0 { ( string_push_str out `\n\n` ) } {}
                     ( string_push_str out ( __chat_text m ) )
                 }
@@ -878,7 +887,7 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i last -1
     : ~ i k 0
     ~ < k ( vec_len [ChatMsg] msgs ) {
-        ? ( __chat_is ( vec_at [ChatMsg] msgs k ) `user` ) { = last k } {}
+        ? ( _chat_is ( vec_at [ChatMsg] msgs k ) `user` ) { = last k } {}
         = k + k 1
     }
     ^ last
@@ -943,15 +952,15 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i k 0
     ~ < k ( vec_len [ChatMsg] msgs ) {
         : ChatMsg m ( vec_at [ChatMsg] msgs k )
-        ? ( __chat_is m `system` ) {
+        ? ( _chat_is m `system` ) {
             ( string_push_str out `<|system|>` )
             ( string_push_str out ( __chat_text m ) )
         } {}
-        ? ( __chat_is m `user` ) {
+        ? ( _chat_is m `user` ) {
             ( string_push_str out `<|user|>` )
             ( string_push_str out ( __chat_text m ) )
         } {}
-        ? ( __chat_is m `assistant` ) {
+        ? ( _chat_is m `assistant` ) {
             ( string_push_str out `<|assistant|>` )
             : ~ String answer ( string_clone . m content )
             : ~ String reasoning ( string_new )
@@ -1005,7 +1014,7 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? & first_sys ( __chat_is m `system` ) {
+                ? & first_sys ( _chat_is m `system` ) {
                     ( string_push_str out ( __chat_text m ) )
                     ( string_push_str out `\n` )
                 } {}
@@ -1020,19 +1029,19 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `user` ) {
+                ? ( _chat_is m `user` ) {
                     ( string_push_str out `<role>HUMAN</role>` )
                     ( string_push_str out ( __chat_text m ) )
                     ( string_push_str out `<|role_end|>` )
                 } {}
-                ? ( __chat_is m `assistant` ) {
+                ? ( _chat_is m `assistant` ) {
                     ( string_push_str out `<role>ASSISTANT</role>` )
                     ( string_push_str out ( __chat_text m ) )
                     ( string_push_str out `<|role_end|>` )
                 } {}
                 // messages[0]'s system content is already folded into
                 // the opening SYSTEM turn; a later system turn stands
-                ? & ( __chat_is m `system` ) > k 0 {
+                ? & ( _chat_is m `system` ) > k 0 {
                     ( string_push_str out `<role>SYSTEM</role>` )
                     ( string_push_str out ( __chat_text m ) )
                     ( string_push_str out `<|role_end|>` )
@@ -1059,7 +1068,7 @@ $ `deps/gguf/src/gguf.nu`
 
 // Python's json.dumps (the templates' `tojson`): `, ` and `: ` between
 // items, keys in their given order, non-ASCII as itself.
-@ __chat_pyjson Json j inout String out → v {
+@ _chat_pyjson Json j inout String out → v {
     ? ( json_is_obj j ) {
         ( string_push_char out 123 )
         : ( Vec String ) ks ( json_obj_keys j )
@@ -1070,7 +1079,7 @@ $ `deps/gguf/src/gguf.nu`
             : String kt ( json_stringify ( json_str_lit ( string_data key ) ) )
             ( string_push_str out ( string_data kt ) )
             ( string_push_str out `: ` )
-            ?? ( json_obj_get j ( string_data key ) ) { T v → { ( __chat_pyjson v out ) } F → { ( string_push_str out `null` ) } }
+            ?? ( json_obj_get j ( string_data key ) ) { T v → { ( _chat_pyjson v out ) } F → { ( string_push_str out `null` ) } }
             = k + k 1
         }
         ( string_push_char out 125 )
@@ -1081,7 +1090,7 @@ $ `deps/gguf/src/gguf.nu`
         : ~ i k 0
         ~ < k ( json_arr_len j ) {
             ? > k 0 { ( string_push_str out `, ` ) } {}
-            ?? ( json_arr_get j k ) { T v → { ( __chat_pyjson v out ) } F → {} }
+            ?? ( json_arr_get j k ) { T v → { ( _chat_pyjson v out ) } F → {} }
             = k + k 1
         }
         ( string_push_char out 93 )
@@ -1105,7 +1114,7 @@ $ `deps/gguf/src/gguf.nu`
         ?? ( json_arr_get . o tools k ) {
             T t → {
                 ( string_push_char out 10 )
-                ( __chat_pyjson t out )
+                ( _chat_pyjson t out )
             }
             F → {}
         }
@@ -1154,7 +1163,7 @@ $ `deps/gguf/src/gguf.nu`
                     ( string_push_str out ( string_data key ) )
                     ( string_push_str out `>\n` )
                     ?? ( json_obj_get args ( string_data key ) ) {
-                        T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( __chat_pyjson v out ) } }
+                        T v → { ? ( json_is_str v ) { ( string_push_str out ( json_str_data v ) ) } { ( _chat_pyjson v out ) } }
                         F → {}
                     }
                     ( string_push_str out `\n</parameter>\n` )
@@ -1165,9 +1174,9 @@ $ `deps/gguf/src/gguf.nu`
         } {
             ? | > k 0 said { ( string_push_char out 10 ) } {}
             ( string_push_str out `<tool_call>\n{"name": ` )
-            ( __chat_pyjson ( json_str_lit ( string_data . tc name ) ) out )
+            ( _chat_pyjson ( json_str_lit ( string_data . tc name ) ) out )
             ( string_push_str out `, "arguments": ` )
-            ? parsed { ( __chat_pyjson args out ) } { ( string_push_str out ( string_data . tc args ) ) }
+            ? parsed { ( _chat_pyjson args out ) } { ( string_push_str out ( string_data . tc args ) ) }
             ( string_push_str out `}\n</tool_call>` )
         }
         = k + k 1
@@ -1186,7 +1195,7 @@ $ `deps/gguf/src/gguf.nu`
     : ~ i k 0
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
-            T m → { ? | ( __chat_is m `tool` ) > ( vec_len [ToolCall] . m calls ) 0 { ^ T } {} }
+            T m → { ? | ( _chat_is m `tool` ) > ( vec_len [ToolCall] . m calls ) 0 { ^ T } {} }
             F → {}
         }
         = k + k 1
@@ -1206,7 +1215,7 @@ $ `deps/gguf/src/gguf.nu`
         ~ & more < k n {
             ?? ( vec_get [ChatMsg] msgs k ) {
                 T m → {
-                    ? ( __chat_is m `system` ) {
+                    ? ( _chat_is m `system` ) {
                         : String t ( string_trim . m content )
                         ? > ( string_len t ) 0 {
                             ? > ( string_len sys ) 0 { ( string_push_char sys 10 ) } {}
@@ -1232,14 +1241,14 @@ $ `deps/gguf/src/gguf.nu`
     ~ < k n {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                ? ( __chat_is m `tool` ) {
+                ? ( _chat_is m `tool` ) {
                     // a run of results: one user turn
                     : ~ String u ( string_new )
                     : ~ b run T
                     ~ & run < k n {
                         ?? ( vec_get [ChatMsg] msgs k ) {
                             T r → {
-                                ? ( __chat_is r `tool` ) {
+                                ? ( _chat_is r `tool` ) {
                                     ? > ( string_len u ) 0 { ( string_push_char u 10 ) } {}
                                     ( string_push_str u `<tool_response>\n` )
                                     ( string_push_str u ( string_data ( string_trim . r content ) ) )
@@ -1275,6 +1284,7 @@ $ `deps/gguf/src/gguf.nu`
 @ chat_tool_prefill ChatOpts o String prompt → String {
     : ~ String out ( string_new )
     ? == 0 ( string_len . o force ) { ^ out } {}
+    ? == . o tfmt TOOLS_ATEM { ^ ( chat_muse_prefill o ) } {}
     ? == . o tfmt TOOLS_MISTRAL {
         ( string_push_str out `[TOOL_CALLS]` )
         ? ( nurl_str_eq ( string_data . o force ) ( chat_force_any ) ) { ^ out } {}
@@ -1291,7 +1301,7 @@ $ `deps/gguf/src/gguf.nu`
         ( string_push_str out `>\n` )
     } {
         ( string_push_str out `{"name": ` )
-        ( __chat_pyjson ( json_str_lit ( string_data . o force ) ) out )
+        ( _chat_pyjson ( json_str_lit ( string_data . o force ) ) out )
         ( string_push_str out `, "arguments": ` )
     }
     ^ out
@@ -1310,7 +1320,7 @@ $ `deps/gguf/src/gguf.nu`
 
 // The JSON-schema type of `fname`'s parameter `pname` in `tools` ("" when
 // the schema does not say).
-@ __chat_param_type Json tools s fname s pname → String {
+@ _chat_param_type Json tools s fname s pname → String {
     : ~ i k 0
     ~ < k ( json_arr_len tools ) {
         ?? ( json_arr_get tools k ) {
@@ -1380,7 +1390,7 @@ $ `deps/gguf/src/gguf.nu`
                     : ~ i vend ve
                     ? & > vend vs == ( string_get b - vend 1 ) 10 { = vend - vend 1 } {}
                     : String raw ( string_substr b vs - vend vs )
-                    : String ty ( __chat_param_type tools ( string_data name ) ( string_data key ) )
+                    : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
                     : ~ b done F
                     ? ( nurl_str_eq ( string_data ty ) `string` ) {} {
                         ?? ( json_parse ( string_data raw ) ) {
@@ -1436,7 +1446,7 @@ $ `deps/gguf/src/gguf.nu`
 // Where the JSON object starting at `from` (a `{`) ends — the index past
 // its closing brace — reading strings so a brace or a `</tool_call>` inside
 // one does not count; -1 when it does not close.
-@ __chat_json_end ( Slice u ) v i from → i {
+@ _chat_json_end ( Slice u ) v i from → i {
     : i n ( slice_len [u] v )
     : ~ i depth 0
     : ~ b instr F
@@ -1484,7 +1494,7 @@ $ `deps/gguf/src/gguf.nu`
             ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
             // (an argument may quote the call's own tags: the object's end,
             // then the next call)
-            ? & < from n == ( slice_byte tv from ) 123 { = je ( __chat_json_end tv from ) } {}
+            ? & < from n == ( slice_byte tv from ) 123 { = je ( _chat_json_end tv from ) } {}
             ? >= je 0 {
                 ?? ( json_parse ( string_data ( string_substr text from - je from ) ) ) {
                     T args → {
@@ -1511,11 +1521,68 @@ $ `deps/gguf/src/gguf.nu`
     = . r content content
 }
 
+// Is a function `name` among the request's tools?
+@ chat_tool_offered Json tools s name → b {
+    : ~ i k 0
+    ~ < k ( json_arr_len tools ) {
+        ?? ( json_arr_get tools k ) {
+            T t → {
+                : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
+                ?? ( json_obj_get f `name` ) {
+                    T nv → { ? & ( json_is_str nv ) != 0 ( nurl_str_eq ( json_str_data nv ) name ) { ^ T } {} }
+                    F → {}
+                }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+// A reply's calls to the request's functions; a call to another becomes text
+// behind the rest, its name and its arguments.
+@ chat_calls_offered ToolParse tp Json tools → ToolParse {
+    : ~ String said ( string_clone . tp content )
+    : ~ ( Vec ToolCall ) known ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] . tp calls ) {
+        : ToolCall c ( vec_at [ToolCall] . tp calls k )
+        ? ( chat_tool_offered tools ( string_data . c name ) ) {
+            ( vec_push [ToolCall] known @ ToolCall { ( string_clone . c id ) ( string_clone . c name ) ( string_clone . c args ) } )
+        } {
+            ? > ( string_len said ) 0 { ( string_push_str said `\n\n` ) } {}
+            ( string_push_str said ( string_data . c name ) )
+            ( string_push_char said 32 )
+            ( string_push_str said ( string_data . c args ) )
+        }
+        = k + k 1
+    }
+    ^ @ ToolParse { said known }
+}
+
+// Which calls of a reply the request asked for: with one function chosen
+// (`only`, else ``) the calls to it, with `parallel` F the first.
+@ chat_calls_asked ( Vec ToolCall ) calls s only b parallel → ( Vec ToolCall ) {
+    : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] calls ) {
+        : ToolCall c ( vec_at [ToolCall] calls k )
+        : b asked | == ( nurl_str_len only ) 0 != 0 ( nurl_str_eq ( string_data . c name ) only )
+        ? & asked | parallel == ( vec_len [ToolCall] out ) 0 {
+            ( vec_push [ToolCall] out @ ToolCall { ( string_clone . c id ) ( string_clone . c name ) ( string_clone . c args ) } )
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // The calls of a reply in the dialect `style`.
 @ chat_parse_tools i style String text Json tools → ToolParse {
     : s ts ( string_data text )
     : ~ ToolParse r @ ToolParse { ( string_new ) ( vec_new [ToolCall] ) }
     ? == style CHAT_MISTRAL { ( __chat_mi_parse text r ) ^ r } {}
+    ? == style CHAT_MUSE { ( chat_muse_parse text tools r ) ^ r } {}
     : i first ( nurl_str_find ts `<tool_call>` )
     ? < first 0 {
         = . r content ( string_clone text )
@@ -1532,7 +1599,7 @@ $ `deps/gguf/src/gguf.nu`
         : ~ i from bs
         ~ & < from n != 0 ( is_space ( slice_byte tv from ) ) { = from + from 1 }
         ? & < from n == ( slice_byte tv from ) 123 {
-            : i je ( __chat_json_end tv from )
+            : i je ( _chat_json_end tv from )
             ? >= je 0 { = from je } {}
         } {}
         : ~ i be ( nurl_str_find_from ts from `</tool_call>` )
@@ -1579,6 +1646,7 @@ $ `deps/gguf/src/gguf.nu`
     // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
+    ? == style CHAT_MUSE { ^ ( chat_muse msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
@@ -1620,6 +1688,7 @@ $ `deps/gguf/src/gguf.nu`
     ? == style CHAT_GEMMA4 { = mk `<|turn>model` } {}
     ? | | == style CHAT_PHI3 == style CHAT_GLM5 == style CHAT_GLM53 { = mk `<|assistant|>` } {}
     ? == style CHAT_BAILING { = mk `<role>ASSISTANT</role>` } {}
+    ? == style CHAT_MUSE { = mk `<|start|>assistant` } {}
     ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
     : ~ i last -1
     : ~ i from 0

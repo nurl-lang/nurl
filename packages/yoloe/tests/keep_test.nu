@@ -111,7 +111,7 @@ unsafe @ waits inout Tally t → v {
     ( check t ?? ( keep_open ( string_data avi ) 32 24 ) { T _ → F F _ → T } `AVI has no times of its own and is refused` )
     : String capitals ( path_join dir `SEG.AVI` )
     ( check t ?? ( keep_open ( string_data capitals ) 32 24 ) { T _ → F F _ → T } `in capitals too` )
-    ( waits t )
+    ? ( cam_here ) { ( waits t ) } { ( nurl_print `NOT RUN the wait for a camera: this system has no V4L2\n` ) }
     ( check t ?? ( keep_open `` 32 24 ) { T _ → T F _ → F } `without --out nothing is kept` )
     ^ ? == . t bad 0 0 1
 }

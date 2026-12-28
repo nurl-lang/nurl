@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  tests/muse_test.sh — the muse-glimmer architecture (Muse Glimmer) against
+#  an independent numpy forward pass (tests/muse_ref.py), on a tiny random
+#  model that script writes, and weights that stream from RAM.
+#
+#    1. logits     f32 weights, and the types a published Q8 file mixes: a
+#                  prompt inside the sliding window, one past it, one past a
+#                  prefill chunk; on CUDA and the CPU backend, with the
+#                  kernels that keep x in f32, and with the default ones
+#    2. text       24 greedy tokens, the reference's
+#    3. streaming  FFN matrices kept in RAM (NURLLAMA_STREAM), for a prompt
+#                  longer than one pass over the layers takes: the resident
+#                  model's logits and text to the bit
+#    4. chat       the conversations of tests/muse_chats.json, byte for byte as
+#                  the model's own Jinja template renders them (their `want`;
+#                  held to the template itself given
+#                  MUSE_TEMPLATE=<chat_template.jinja> and python3 with
+#                  jinja2), and replies parsed back into calls
+#
+#  Needs python3 with numpy (PYTHON=…). SKIPs without it.
+#  Run from the package dir:  ./tests/muse_test.sh
+# ============================================================
+set -u
+cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd ../.. && pwd)"
+
+if [ -n "${NURL:-}" ]; then :;
+elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
+else NURL="nurl"; fi
+PY="${PYTHON:-python3}"
+
+WORK="$(mktemp -d -t nurllama-muse.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+PASS=0; FAIL=0
+ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
+bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
+
+for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb http-client image; do
+    [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
+done
+if ! "$PY" -c 'import numpy' >/dev/null 2>&1; then echo "  SKIP (python3 with numpy required — PYTHON=…)"; exit 0; fi
+# (the user's own settings are not the test's: each case names its own)
+unset ${!NURLLAMA_@}
+
+echo "[1/4] build nurllama, make the model; logits against numpy"
+if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
+    echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
+fi
+NL="$WORK/nurllama"
+REF="tests/muse_ref.py"
+if ! { "$PY" $REF make "$WORK/f32.gguf" f32 && "$PY" $REF make "$WORK/q.gguf" q; } 2>"$WORK/make.err"; then
+    echo "FAIL: could not make the model:"; tail -5 "$WORK/make.err"; exit 1
+fi
+P1="The capital of France is"
+P2="$P1 Paris, and it's a city; don't stop: 12345 HTTPServer's camelCase"
+P3=""; for i in 1 2 3 4 5 6; do P3="$P3 Section $i. In 1905 Albert Einstein published four papers that changed physics: on the photoelectric effect, on Brownian motion."; done
+N1=$("$NL" tokenize "$WORK/q.gguf" "$P1" | wc -w); N2=$("$NL" tokenize "$WORK/q.gguf" "$P2" | wc -w); N3=$("$NL" tokenize "$WORK/q.gguf" "$P3" | wc -w)
+[ "$N1" -lt 24 ] && [ "$N2" -gt 48 ] && [ "$N3" -gt 520 ] && ok "prompts of $N1, $N2 and $N3 tokens (the window is 24, a chunk 512)" || bad "prompts of $N1, $N2 and $N3 tokens"
+for m in f32 q; do
+    for w in 1 2 3; do P=P$w; "$PY" $REF logits "$WORK/$m.gguf" "$("$NL" tokenize "$WORK/$m.gguf" "${!P}")" > "$WORK/$m.$w" & done
+    "$PY" $REF greedy "$WORK/$m.gguf" "$("$NL" tokenize "$WORK/$m.gguf" "$P1")" 24 > "$WORK/$m.greedy" &
+done
+wait
+# close <ours> <reference> <tolerance, of the span>
+close() {
+    "$PY" - "$1" "$2" "$3" <<'PYEOF'
+import sys, numpy as np
+def fail(m):
+    print("    " + m); sys.exit(1)
+a = np.loadtxt(sys.argv[1], ndmin=1); b = np.loadtxt(sys.argv[2], ndmin=1); tol = float(sys.argv[3])
+if a.ndim != 1 or a.size == 0 or a.shape != b.shape: fail("shapes: ours %s, reference %s" % (a.shape, b.shape))
+span = b.max() - b.min(); d = np.abs(a - b).max()
+print("    max delta %.3g (span %.3g)" % (d, span))
+if not d <= tol * span: fail("over %g of the span" % tol)
+if tol < 1e-3 and list(np.argsort(-a)[:5]) != list(np.argsort(-b)[:5]): fail("top-5 differ")
+PYEOF
+}
+F32X=(NURLLAMA_G8=0 NURLLAMA_X8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32)
+BACKENDS=cpu
+NURLLAMA_VERBOSE=1 "$NL" logits "$WORK/q.gguf" x --ctx 256 2>&1 >/dev/null | grep -q 'device: .*\(NVIDIA\|GeForce\|Tesla\|RTX\|GTX\)' && BACKENDS="default cpu"
+[ "$BACKENDS" = cpu ] && echo "  SKIP CUDA (no device)"
+on() { [ "$1" = cpu ] && echo NURL_GPU=cpu || echo NURLLAMA_TEST=1; }
+for be in $BACKENDS; do for m in f32 q; do for w in 1 2 3; do
+    P=P$w
+    env "$(on $be)" "${F32X[@]}" "$NL" logits "$WORK/$m.gguf" "${!P}" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"
+    close "$WORK/o" "$WORK/$m.$w" 2e-5 && ok "$m, prompt $w, $be" || bad "$m, prompt $w, $be"
+done; done; done
+# (f32 weights leave only the f16 cache in the way; q's x in int8 is worth
+# two in a hundred on a random model)
+if [ "$BACKENDS" != cpu ]; then for m in "f32 2e-3" "q 3e-2"; do for w in 1 2 3; do
+    P=P$w; set -- $m
+    "$NL" logits "$WORK/$1.gguf" "${!P}" --ctx 2048 > "$WORK/o" 2>"$WORK/err"
+    close "$WORK/o" "$WORK/$1.$w" $2 && ok "$1, prompt $w, the default kernels" || bad "$1, prompt $w, the default kernels"
+done; done; fi
+
+echo "[2/4] greedy text"
+for be in $BACKENDS; do for m in f32 q; do
+    want=$("$NL" detok "$WORK/$m.gguf" $(cat "$WORK/$m.greedy"))
+    got=$(env "$(on $be)" "${F32X[@]}" "$NL" run "$WORK/$m.gguf" "$P1" -n 24 --temp 0 --ctx 1024 2>/dev/null)
+    [ -n "$want" ] && [ "$got" = "$want" ] && ok "$m, 24 tokens, $be" || bad "$m, 24 tokens, $be"
+done; done
+
+echo "[3/4] weights streamed from RAM"
+if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
+    LONG="$P3$P3$P3$P3$P3$P3$P3"
+    for m in f32 q; do
+        "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null || bad "$m, resident: failed"
+        "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null || bad "$m, resident: failed"
+        "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/s3" 2>/dev/null || bad "$m, resident: failed"
+        for mb in 1 3 8 $([ $m = f32 ] && echo 11); do
+            ran=1
+            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/t1" 2>"$WORK/err" || ran=0
+            n=$(sed -n 's/.*device: \([0-9]*\) of its FFN matrices.*/\1/p' "$WORK/err")
+            NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/t2" 2>"$WORK/err2" || ran=0
+            NURLLAMA_STREAM=$mb "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/t3" 2>/dev/null || ran=0
+            if [ "${n:-0}" -lt 2 ] || ! grep -q 'layer-major prefill: [0-9]* positions, 4096 at a time' "$WORK/err2"; then bad "$m, $mb MiB: not streamed"
+            elif [ $ran = 1 ] && [ -s "$WORK/s1" ] && [ -s "$WORK/s2" ] && [ -s "$WORK/s3" ] && cmp -s "$WORK/s1" "$WORK/t1" && cmp -s "$WORK/s2" "$WORK/t2" && cmp -s "$WORK/s3" "$WORK/t3"; then ok "$m, $n matrices from RAM: the same logits and text"
+            else bad "$m, $n matrices from RAM: other logits or text"; fi
+        done
+    done
+fi
+
+echo "[4/4] the chat dialect"
+NC=$("$PY" -c 'import json;print(len(json.load(open("tests/muse_chats.json"))))')
+same=0
+for n in $(seq 0 $((NC-1))); do
+    "$PY" $REF chat tests/muse_chats.json $n "$WORK/chat.json" ${MUSE_TEMPLATE:+"$MUSE_TEMPLATE"} > "$WORK/chat.ref" 2>"$WORK/chat.err"
+    "$NL" chat-template muse "$WORK/chat.json" > "$WORK/chat.our" 2>>"$WORK/chat.err"
+    if [ -s "$WORK/chat.ref" ] && cmp -s "$WORK/chat.ref" "$WORK/chat.our"; then same=$((same+1)); else echo "    conversation $n differs"; tail -2 "$WORK/chat.err"; fi
+done
+# (a call's text back into the call: values by the tool's schema, the names'
+# entities undone, a block without a call left in the text)
+echo '[{"type":"function","function":{"name":"w","parameters":{"type":"object","properties":{"city":{"type":"string"},"n":{"type":"integer"}}}}}]' > "$WORK/tools.json"
+parse() { "$NL" tool-parse "$WORK/tools.json" "$1" muse ${2:+"$2"} | "$PY" -c 'import json,sys; o=json.load(sys.stdin); print(json.dumps([o["content"], [[n, json.loads(a)] for n, a in o["calls"]]]))'; }
+B='<atem:function_calls>'; E='</atem:function_calls>'
+CALL=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="city">42</atem:parameter>\n<atem:parameter name="n">3</atem:parameter>\n<atem:parameter name="a&quot;b">{"k": [1, null]}</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E")
+[ "$(parse "Looking. $CALL$CALL")" = '["Looking.", [["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}], ["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}]]]' ] && ok "two calls parsed" || bad "two calls: $(parse "Looking. $CALL$CALL")"
+[ "$(parse "no $B call $E here")" = "[\"no $B call $E\\n\\nhere\", []]" ] && ok "a block with no call is text" || bad "a block with no call: $(parse "no $B call $E here")"
+Q=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="o">{"s": "</atem:parameter></atem:invoke>%s"}</atem:parameter>\n<atem:parameter name="city">a </atem:invoke> or <atem:invoke name="x"> b</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E" "$E")
+[ "$(parse "$Q ok")" = '["ok", [["w", {"o": {"s": "</atem:parameter></atem:invoke>'"$E"'"}, "city": "a </atem:invoke> or <atem:invoke name=\"x\"> b"}]]]' ] && ok "tags that a value quotes are text" || bad "tags in a value: $(parse "$Q ok")"
+[ "$(parse "x $B<atem:invoke name=\"w$E y\"> z")" = "[\"x $B<atem:invoke name=\\\"w$E\\n\\ny\\\"> z\", []]" ] && ok "a call whose name never closes is text" || bad "an open name: $(parse "x $B<atem:invoke name=\"w$E y\"> z")"
+# one <parameter> <value and its close>
+V() { printf '%s<atem:invoke name="w"><atem:parameter name="%s">%s</atem:invoke>%s' "$B" "$1" "$2" "$E"; }
+C='</atem:parameter>'; P='<atem:parameter name="x">'; PJ='<atem:parameter name=\"x\">'
+[ "$(parse "$(V o " {\"s\": \"$C\"}$C")")" = "[\"\", [[\"w\", {\"o\": {\"s\": \"$C\"}}]]]" ] && [ "$(parse "$(V o '{"s": "</atem:invoke>"}')")" = '["", [["w", {"o": {"s": "</atem:invoke>"}}]]]' ] && [ "$(parse "$(V city "a => ${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"a => ${PJ}b\"}]]]" ] && ok "an object behind a space or left open, an arrow before a quoted tag" || bad "values: $(parse "$(V o " {\"s\": \"$C\"}$C")") $(parse "$(V o '{"s": "</atem:invoke>"}')") $(parse "$(V city "a => ${P}b$C")")"
+[ "$(parse "$(V city "x>${P}b$C")")" = "[\"\", [[\"w\", {\"city\": \"x>${PJ}b\"}]]]" ] && ok "a quoted tag right behind a >" || bad "behind a >: $(parse "$(V city "x>${P}b$C")")"
+O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><atem:parameter name="n">4</atem:parameter></atem:invoke>'
+# the messages of a reply, as one text: <to> <words>, three pieces and an end each
+flow() { local a=(); while [ $# -gt 1 ]; do a+=("<|start|>" "assistant" " to=$1" "<|message|>"); [ -n "$2" ] && a+=("$2"); a+=("<|eom|>"); shift 2; done; "$NL" chat-flow "${a[@]}"; }
+[ "$(flow self r user A)" = "<think>r</think>A" ] && [ "$(flow self r self s user A)" = "<think>r"$'\n\n'"s</think>A" ] && [ "$(flow commentary "" self r user A)" = "<think>r</think>A" ] \
+    && [ "$(flow self r commentary "" self s user A)" = "<think>r</think>A" ] && [ "$(flow user A self s user B)" = "A"$'\n\n'"B" ] && ok "one block of reasoning, before the text" || bad "messages: $(flow self r self s user A) $(flow commentary "" self r user A) $(flow self r commentary "" self s user A) $(flow user A self s user B)"
+Z=$'\xe2\x80\x8b'
+[ "$("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")" = "<think>a </think$Z> b </think$Z></think>A" ] && ok "a </think> in the reasoning does not end it" || bad "a </think> in the reasoning: $("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")"
+K="$B<atem:invoke name=\"w\"><atem:parameter name=\"city\">{$C<atem:parameter name=\"b\">}$C</atem:invoke>$E"
+[ "$(parse "$K")" = '["", [["w", {"city": "{", "b": "}"}]]]' ] && ok "a string that begins like an object" || bad "a string that begins like an object: $(parse "$K")"
+K="$(V city "{\"s\":\"$C\"}$C")"
+[ "$(parse "$K")" = "[\"\", [[\"w\", {\"city\": \"{\\\"s\\\":\\\"$C\\\"}\"}]]]" ] && ok "a string that is an object's text, a closing tag in it" || bad "a string that is an object's text: $(parse "$K")"
+W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
+[ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
+[ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
+[ "$(parse "$B$O</atem:invoke>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O
+$G$E")" = "$W4" ] && [ "$(parse "$B$O
+<atem:parameter name=\"city\">x</atem:parameter></atem:invoke>$E")" = '["", [["w", {"n": 3, "city": "x"}]]]' ] && ok "a value or a call left open takes nothing from the next" || bad "left open: $(parse "$B$O</atem:invoke>$E$B$G$E") $(parse "$B$O</atem:parameter>$G$E") $(parse "$B$O</atem:parameter>$E$B$G$E")"
+[ "$same" = "$NC" ] && ok "$NC conversations${MUSE_TEMPLATE:+, held to the template itself}" || bad "$((NC-same)) of $NC conversations"
+
+echo
+echo "PASS=$PASS FAIL=$FAIL"
+[ "$FAIL" = 0 ]

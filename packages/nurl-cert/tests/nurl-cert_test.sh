@@ -77,12 +77,19 @@
 #     otherwise does not verify; a term whose program calls a function left
 #     out is not made; and what only a hook, a `% Drop`, a `dyn` impl, a held
 #     closure, a global's make or a library generic reaches is kept.
+#  3v. A function with no term (AGORA-1644), one that can be neither
+#     translated nor assumed: main is an open stub, the claims are over every
+#     completion that holds it, and what it does is still in N.cap; so with
+#     threads and a global; a fault in a checked function is refused all the
+#     same, and a bundle that hides what was left out does not verify.
 #  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
 #     small bundles of every form, stated as a large program's are, prove
 #     what they prove whole; a term that differs from the words' in one
 #     function is not proved, whichever function it is.
 # ============================================================
 set -u
+# (python reads and writes UTF-8 whatever the host's own encoding is)
+export PYTHONUTF8=1
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 export NURL_STDLIB="$ROOT"
@@ -106,6 +113,17 @@ fail=0
 pass=0
 ok()  { pass=$((pass + 1)); echo "  ok    $1"; }
 bad() { fail=$((fail + 1)); echo "  FAIL  $1"; }
+
+# fn_why CERT TEXT [FN]: a function of the bundle (FN, else any) is
+# `unsupported`, with a reason that holds TEXT.
+fn_why() {
+    python3 - "$@" <<'EOFW'
+import json, sys
+m = json.load(open(sys.argv[1] + "/manifest.json"))
+sys.exit(0 if any(f["status"] == "unsupported" and sys.argv[2] in f["reason"] and (len(sys.argv) < 4 or f["name"] == sys.argv[3])
+                  for f in m["coverage"]["functions"]) else 1)
+EOFW
+}
 
 if [ -n "${NURL_CERT:-}" ]; then
     CERT="$NURL_CERT"
@@ -1011,8 +1029,8 @@ else bad "the axiom reader's cases"; tail -3 "$TMP/au.build"; grep -v "^  ok" "$
 
 echo "== 3b. coverage, function by function (AGORA-1015)"
 # Two functions the translation does not cover (a raw pointer parameter),
-# the `unsafe` one that calls them, one it does, and main: each its own status; the program refused with the
-# first one's reason, and its name (AGORA-1644): it is not assumed either.
+# the `unsafe` one that calls them, one it does, and main: each its own status. Neither is assumed either, so they and what calls
+# them have no term, and `main` is an open stub (AGORA-1644).
 mkdir -p "$TMP/cov"
 cat > "$TMP/cov/two_gaps.nu" <<'EOF3'
 @ peek_a * u p → i { ^ 0 }
@@ -1027,24 +1045,25 @@ unsafe @ peeks → i { ^ + ( peek_a # *u `a` ) ( peek_b # *u `b` ) }
 EOF3
 "$C" certify "$TMP/cov/two_gaps.nu" "${CA[@]}" --out "$TMP/cov/two_gaps.cert" > "$TMP/cov.out" 2>&1; crc=$?
 "$C" translate "$TMP/cov/two_gaps.cert/Program.core" > /dev/null 2> "$TMP/cov.tr"
-if [ "$crc" = 2 ] && python3 - "$TMP/cov/two_gaps.cert/manifest.json" "$(cat "$TMP/cov.tr")" <<'EOF3'
+if [ "$crc" = 0 ] && python3 - "$TMP/cov/two_gaps.cert/manifest.json" "$(cat "$TMP/cov.tr")" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
 st = {f["name"]: (f["status"], f["reason"]) for f in m["coverage"]["functions"]}
 first = sys.argv[2].removeprefix("unsupported: ")
-ok = (st["peek_a"] == ("unsupported", "type %u8*") and st["peek_b"] == ("unsupported", "type %u8*")
-      and st["add"][0] == "open" and st["main"][0] == "open"
-      and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == "peek_a: " + first + "; neither translated nor assumed"
-      and first == st["peek_a"][1]
-      and st["peeks"][0] == "unsupported" and m["coverage"]["unsupported"] == 3 and m["coverage"]["open"] == 2
+gone = "type %u8*; no part of the term, as it can not be assumed (type %u8*)"
+ok = (st["peek_a"] == ("unsupported", gone) and st["peek_b"] == ("unsupported", gone)
+      and st["add"][0] == "conditional" and st["main"][0] == "unsupported" and m["program"]["verdict"] == "accepted"
+      and gone.startswith(first + ";")
+      and st["peeks"][0] == "unsupported" and "which it calls or hands on, is none" in st["peeks"][1]
+      and m["coverage"]["unsupported"] == 4 and m["coverage"]["conditional"] == 1
       and all(c["status"] != "proved" for c in m["claims"]))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "each function its own status; the program refused with the first one's reason, as translate says"
+then ok "each function its own status, one with no term its reason, as translate says"
 else bad "each function its own status"; cat "$TMP/cov.out"; cat "$TMP/cov/two_gaps.cert/manifest.json" | head -80; fi
 "$C" coverage "$TMP/cov" > "$TMP/cov.md" 2>&1
-if grep -q '^| 1 | 0 | 0 | 1 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (5) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) | 2 (40.0 %) | 3 (60.0 %) | 0 (0.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
-    && grep -q '^| 2 | [0-9]* | `type %u8\*` | `two_gaps.cert peek_a` |$' "$TMP/cov.md"; then
+if grep -q '^| 1 | 1 | 0 | 0 | 0 |$' "$TMP/cov.md" && grep -q '^| by count (5) | 0 (0.0 %) | 0 (0.0 %) | 1 (20.0 %) | 0 (0.0 %) | 0 (0.0 %) | 4 (80.0 %) | 0 (0.0 %) | 0 (0.0 %) |$' "$TMP/cov.md" \
+    && grep -q '^| 2 | [0-9]* | `type %u8\*; no part of the term, as it can not be assumed (…)` | `two_gaps.cert peek_a` |$' "$TMP/cov.md"; then
     ok "coverage: programs by verdict, functions by status, one row per reason family"
 else bad "coverage: the table"; cat "$TMP/cov.md"; fi
 # A program refused before any function is translated (no main): none of
@@ -1677,8 +1696,11 @@ $ `stdlib/std/net.nu`
 EOF3
 # A construct N.cap does not reach yet fails closed (AGORA-1038): a foreign
 # call reached through a `dyn` method (its `virt` call, and the `%dyn.T` type,
-# are not translated). The program is `unsupported`, N.cap stays open, and the
-# bundle claims no capabilities and holds no Caps.lean. (AGORA-1639) One in a
+# are not translated): `announce` has no term, `main` is an open stub, and the
+# claim still names standard output, by the method's body (AGORA-1644). Where
+# the program has no term (what makes its global has none), it is
+# `unsupported`, N.cap stays open, and the bundle claims no capabilities and
+# holds no Caps.lean. (AGORA-1639) One in a
 # module global's initialiser is N.cap's: `main` does nothing, `mk` prints,
 # and the claim names standard output, by `mk`.
 cat > "$NC/dynp.nu" <<'EOF3'
@@ -1714,7 +1736,19 @@ $ `stdlib/std/thread.nu`
     ^ 0
 }
 EOF3
-for n in dynp; do
+{ echo '$ `stdlib/std/thread.nu`'; sed 's/^@ main → i {$/@ mk → ( Locked i ) { ^ ( locked_new [i] ( announce ( dyn Speaker @ Dog { 1 } ) 1 ) ) }\n\n: ( Locked i ) g ( mk )\n\n@ main → i {/' "$NC/dynp.nu"; } > "$NC/dynu.nu"
+"$C" certify "$NC/dynp.nu" "${CA[@]}" > "$NC/dynp.out" 2>&1; crc=$?
+"$C" verify "$NC/dynp.cert" --formal "$ROOT/formal" > "$NC/dynp.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$NC/dynp.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+nc = [c for c in m["claims"] if c["id"] == "N.cap"][0]
+cl = {c["class"]: c["chain"] for c in m["capabilities"]["classes"]}
+sys.exit(0 if nc["status"] == "assumed" and any("speak__Dog" in x for x in cl["stdio.out"]) else 1)
+EOF3
+then ok "dynp: what a dyn method prints is N.cap's, though its caller has no term (AGORA-1644)"
+else bad "dynp: N.cap of a dyn method (rc $crc, $vrc)"; tail -3 "$NC/dynp.out"; fi
+for n in dynu; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1 || true
     if [ ! -e "$NC/$n.cert/Caps.lean" ] && python3 - "$NC/$n.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -2790,7 +2824,7 @@ else bad "a handle over library handles (AGORA-1644, rc $crc, $vrc)"; head -3 "$
 # …and one whose `_share` does more keeps its `k`: no code hides behind a copy
 sed 's/@ Kit_share Kit k → Kit {/@ Kit_share Kit k → Kit { ( nurl_println `shared` )/' "$NC/handle_over_library_handles.nu" > "$NC/hlh_hook.nu"
 "$C" certify "$NC/hlh_hook.nu" "${CA[@]}" > "$NC/hlhk.out" 2>&1; crc=$?
-if [ "$crc" = 2 ] && grep -q "a handle of the program's own: a hook of it" "$NC/hlhk.out"; then
+if [ "$crc" = 0 ] && fn_why "$NC/hlh_hook.cert" "a handle of the program's own: a hook of it" kit_new; then
     ok "a handle whose _share does more than share is not translated (AGORA-1644)"
 else bad "a handle whose _share prints (AGORA-1644, rc $crc)"; head -2 "$NC/hlhk.out"; fi
 # (AGORA-1644) A closure reading what its function borrows holds a view of
@@ -2824,9 +2858,9 @@ sys.exit(0 if st["shelf"] == st["main"] == "conditional" and st["sort_in_place"]
 EOF3
 then ok "a function that calls one the program does not hold is assumed, the closure it hands on among its callees (AGORA-1644)"
 else bad "a call of a function the program does not hold (AGORA-1644, rc $crc, $vrc)"; head -3 "$NC/cnh.out"; fi
-if grep -q "main: not translated (.*), and it can not be assumed either (" "$NC/dynp.out"; then
+if grep -q "^unsupported: .*: not translated (.*), and it can not be assumed either (" "$NC/dynu.out"; then
     ok "a program with no term: the reason names the function that is neither translated nor assumed (AGORA-1644)"
-else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynp.out"; fi
+else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynu.out"; fi
 # (AGORA-1678) A stub of a program's own function says all its summary says,
 # or is not made: a closure it hands back that will grow what it was handed,
 # a view it stores beside the value viewed, a buffer moved through another
@@ -2889,11 +2923,12 @@ open(sys.argv[2], 'w', encoding='utf-8').write(s.replace(call, names))
 open(sys.argv[3], 'w', encoding='utf-8').write(s.replace(call, later))
 PY3
 for v in names later; do
-    "$C" certify "$NC/ap_$v.nu" "${CA[@]}" > "$NC/ap_$v.out" 2>&1 && apbrc=0
-    grep -q "handed to a closure that changes it" "$NC/ap_$v.out" || { apbrc=0; cat "$NC/ap_$v.out"; }
+    "$C" certify "$NC/ap_$v.nu" "${CA[@]}" > "$NC/ap_$v.out" 2>&1
+    fn_why "$NC/ap_$v.cert" "handed to a closure that changes it" || { apbrc=1; cat "$NC/ap_$v.out"; }
 done
 "$C" certify "$NC/ap_good.nu" "${CA[@]}" > "$NC/apg.out" 2>&1; apgrc=$?
-if [ "$apbrc" != 0 ] && grep -q "can not be assumed either (what a shared handle lends, handed to a closure that changes it)" "$NC/apb.out" && ! grep -q "handed to a closure that changes it" "$NC/apg.out"; then
+if [ "$apbrc" != 1 ] && [ "$apgrc" = 0 ] && grep -q "^accepted" "$NC/apg.out" && [ -f "$NC/ap_good.cert/manifest.json" ] \
+    && fn_why "$NC/ap_bad.cert" "can not be assumed (what a shared handle lends, handed to a closure that changes it)" && ! fn_why "$NC/ap_good.cert" "handed to a closure that changes it"; then
     ok "an Arc's payload handed to a closure that changes it: no stub; to one that reads it or sends through it: as before (AGORA-1674)"
 else bad "an Arc's payload handed to a closure (AGORA-1674, rc $apbrc, $apgrc)"; head -2 "$NC/apb.out" "$NC/apg.out"; fi
 # (AGORA-1716) An element of a field's Vec read past a push into that Vec is
@@ -3099,7 +3134,7 @@ else bad "a parameter handed to a thread in a closure (AGORA-1830, rc $tkrc, $tk
 # stub's signature says, so the function is not assumed
 cp "$ROOT/tools/fuzz/holes/closure_over_an_option_parameters_payload_run_after_the_option_is_given_away.nu" "$NC/rlend.nu"
 "$C" certify "$NC/rlend.nu" "${CA[@]}" > "$NC/rlend.out" 2>&1; rlrc=$?
-if [ "$rlrc" != 0 ] && grep -q "a result that views a parameter, which its signature does not say" "$NC/rlend.out"; then
+if [ "$rlrc" != 1 ] && fn_why "$NC/rlend.cert" "a result that views a parameter, which its signature does not say"; then
     ok "a closure over a parameter's payload, handed back by a function not translated: not assumed (AGORA-1830)"
 else bad "a closure over a parameter's payload handed back (AGORA-1830, rc $rlrc)"; head -2 "$NC/rlend.out"; fi
 # (AGORA-1676) Two windows of one Vec, one written through while the other is
@@ -6364,7 +6399,7 @@ sed '/^fn	twice	/,/^endfn$/d' "$UR/unreached_functions_left_out.cert/Program.cor
 if [ "$crc" = 2 ] && grep -q "twice" "$UR/cut.out"; then ok "a term whose program calls a function left out is not made"
 else bad "a term whose program calls a function left out is not made (rc $crc)"; tail -3 "$UR/cut.out" | sed 's/^/        /'; fi
 "$C" certify "$UR/reached_through_no_call.nu" "${CA[@]}" > "$UR/rout" 2>&1
-if python3 - "$UR/reached_through_no_call.cert/manifest.json" <<'EOF'
+if python3 - "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" <<'EOF'
 import json, sys
 m = json.load(open(sys.argv[1]))
 un = [f["name"] for f in m["coverage"]["functions"] if f["status"] == "unreached"]
@@ -6373,9 +6408,197 @@ EOF
 then ok "what only a drop, a hook, a dyn impl, a held closure, a global's make or a library generic reaches is kept"
 else bad "what no call names but a run enters is kept"; tail -3 "$UR/rout" | sed 's/^/        /'; fi
 
+echo "== 3v. a function with no term costs the program what is above it, not its certificate (AGORA-1644)"
+cp packages/nurl-cert/tests/function_with_no_term.nu packages/nurl-cert/tests/function_with_no_term_starts_a_thread.nu "$UR/"
+nt="$UR/function_with_no_term"
+"$C" certify "$nt.nu" "${CA[@]}" > "$UR/nt.out" 2>&1; crc=$?
+"$C" verify "$nt.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$UR/nt.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/nt.out" && grep -q "left out: 3 function" "$UR/nt.out" \
+    && grep -q "C.CompletesOpen assumed P P' → C.AssumedOK (C.openA assumed P P') P'" "$nt.cert/Claims.lean" \
+    && python3 - "$nt.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f for f in m["coverage"]["functions"]}
+assert {n: f["status"] for n, f in st.items()} == {"raw_of": "unsupported", "shown": "unsupported", "total": "conditional",
+    "filled": "conditional", "main": "unsupported"}, st
+assert "it can not be assumed (type %u8*)" in st["raw_of"]["reason"], st["raw_of"]
+assert "as raw_of, which it calls or hands on, is none" in st["shown"]["reason"], st["shown"]
+ids = [r["id"] for r in m["ledger"]]
+assert "left-out-functions" in ids and "assumed-fn:main" in ids, ids
+for c in m["claims"]:
+    if c["id"] in ("M.safe", "M.leak", "N.cap"):
+        assert "left-out-functions" in c["premises"], c
+row = [r for r in m["ledger"] if r["id"] == "left-out-functions"][0]
+assert set(row["claims"]) == {c["id"] for c in m["claims"] if "left-out-functions" in c["premises"]}, row
+assert "the ones left out keep the language's rules" in m["claims"][0]["sentence"]["en"]
+assert "stdio.out" in [c["class"] for c in m["capabilities"]["classes"]], m["capabilities"]
+EOF
+then ok "a function with no term: main is an open stub, the rest checked, each named with why; its print is in N.cap; verifies"
+else bad "a function with no term (certify rc $crc, verify rc $vrc)"; tail -8 "$UR/nt.out" | sed 's/^/        /'; grep FAIL "$UR/nt.vout" | sed 's/^/        /'; fi
+nt="$UR/function_with_no_term_starts_a_thread"
+"$C" certify "$nt.nu" "${CA[@]}" > "$UR/nth.out" 2>&1; crc=$?
+"$C" verify "$nt.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$UR/nth.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/nth.out" && grep -q "M.race assumed" "$UR/nth.out" \
+    && grep -q "∀ C, A3.Reach P' (fun f => decide (f ∈ spawns ++ ex))" "$nt.cert/Claims.lean"
+then ok "one that starts a thread, beside a global: the claims are A3's, over whatever the code past the term spawns; verifies"
+else bad "one that starts a thread (certify rc $crc, verify rc $vrc)"; tail -9 "$UR/nth.out" | sed 's/^/        /'; grep FAIL "$UR/nth.vout" | sed 's/^/        /'; fi
+# (a fault in a function that is checked: refused, open main or not)
+python3 - "$UR" <<'EOF'
+import sys
+d = sys.argv[1]; s = open(d + "/function_with_no_term.nu", encoding="utf-8").read()
+s = s.replace("@ total ( Vec i ) v → i {", "@ stale → i {\n    : ~ ( Vec i ) v ( filled 3 )\n    : ( Slice i ) w ( slice_from_vec [i] v )\n    ( vec_push [i] v 9 )\n    ^ ( slice_at [i] w 0 )\n}\n\n@ total ( Vec i ) v → i {")
+s = s.replace("$ `stdlib/core/vec.nu`", "$ `stdlib/core/vec.nu`\n$ `stdlib/core/slice.nu`").replace("( total v )", "+ ( total v ) ( stale )")
+open(d + "/no_term_stale.nu", "wb").write(s.encode())
+EOF
+"$C" certify "$UR/no_term_stale.nu" "${CA[@]}" > "$UR/st.out" 2>&1; crc=$?
+if [ "$crc" = 3 ] && head -1 "$UR/st.out" | grep -q "^refused"; then ok "a view read after its Vec grew, in a function that is checked: refused all the same"
+else bad "a fault in a checked function beside one with no term (rc $crc)"; head -3 "$UR/st.out" | sed 's/^/        /'; fi
+cp packages/nurl-cert/tests/function_with_no_term_and_a_destructor.nu "$UR/"
+nt="$UR/function_with_no_term_and_a_destructor"
+"$C" certify "$nt.nu" "${CA[@]}" > "$UR/ntd.out" 2>&1; crc=$?
+"$C" verify "$nt.cert" --formal "$ROOT/formal" > "$UR/ntd.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$nt.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert "stdio.out" in [c["class"] for c in m["capabilities"]["classes"]], m["capabilities"]
+EOF
+then ok "a destructor only main's open body runs: what it does is in N.cap; verifies"
+else bad "a destructor beside an open main (certify rc $crc, verify rc $vrc)"; tail -9 "$UR/ntd.out" | sed 's/^/        /'; grep FAIL "$UR/ntd.vout" | sed 's/^/        /'; fi
+# (a statement the core IR's reader cannot read, in main, beside a function
+# with no term: said, and not left out with main's body)
+cat > "$UR/nurlc_malformed" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | tee "$UR/core_was" | sed \${MALFORM_Z:+-z} "\$MALFORM" | tee "$UR/core_is"; exit "\${PIPESTATUS[0]}" ;; esac
+exec "$NURLC" "\$@"
+EOF
+chmod +x "$UR/nurlc_malformed"
+# (total: in main's own body; nurl_print and nurl_eprint: in unsafe functions,
+# which are not translated: one whose stub meets it, one with no stub;
+# a wrong operand count, and a variable that is none)
+cp packages/nurl-cert/tests/function_with_no_term_keeps_raw_text.nu "$UR/"
+"$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" "${CA[@]}" > "$UR/kr.out" 2>&1; krc=$?
+while read -r fn prog what edit; do
+    MALFORM="$edit" "$C" certify "$UR/$prog.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+    if [ "$krc" = 0 ] && [ "$crc" != 0 ] && grep -q "internal: malformed $what: $fn, " "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "$fn" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1])); f = {f["name"]: f for f in m["coverage"]["functions"]}[sys.argv[2]]
+assert m["program"]["verdict"] == "unsupported" and f["status"] == "error" and "internal: malformed" in f["reason"], (m["program"], f)
+EOF
+    then ok "a core IR its reader cannot read in $fn ($what), beside a function with no term: said so"
+    else bad "a malformed core IR ($what) in $fn beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+done <<'EOF'
+main function_with_no_term operands s/ call total 1 / call total 7 /
+shown function_with_no_term operands s/ call nurl_print 1 / call nurl_print 7 /
+kept function_with_no_term_keeps_raw_text operands s/ call nurl_eprint 1 / call nurl_eprint 7 /
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a drop -3
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a ret
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a eval use
+kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ call nurl_eprint 1 v77/
+EOF
+# (…not one whose lines end in CRLF, nor a function called v77: both are read)
+MALFORM='/^fn/,/^endfn/s/$/\r/; /^prim/!s/call nurl_eprint/call v77/' "$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+# (…and the edit is there: a core IR it left as it was would be read as well)
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/mf.out" && ! grep -q "call v77 " "$UR/core_was" && grep -q "call v77 .*$(printf '\r')$" "$UR/core_is"; then ok "a core IR of CRLF lines, and a call of a function named as a variable: read"
+else bad "a core IR of CRLF lines, or a function named v77 (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+# (…nor one whose lines, to the last function's, end in CR alone, which the
+# reader takes as well: the cut that did not see them was made again without
+# end)
+MALFORM_Z=1 MALFORM='s/\n/\r/g;s/\(.*\rendfn\)\r/\1\n/;:a;s/\(\rendfn\n.*\)\r/\1\n/;ta' timeout 300 "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "left out: 3 function" "$UR/mf.out" && ! grep -q "^fn" "$UR/core_is" && grep -q "$(printf '\r')fn.*$(printf '\r')endfn$" "$UR/core_is"; then ok "a core IR of CR lines: cut as any other"
+else bad "a core IR of CR lines (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+# (…and its bundle is the one of LF lines: the same core IR, functions, term
+# and capabilities, and it verifies)
+if [ "$crc" = 0 ] && ( for f in Program.core Program.lean Claims.lean Elab.lean caps.tsv; do cmp -s "$UR/mf.cert/$f" "$UR/function_with_no_term.cert/$f" || { echo "        $f differs"; exit 1; }; done ) &&
+   python3 - "$UR/mf.cert" "$UR/function_with_no_term.cert" <<'EOF' && "$C" verify "$UR/mf.cert" --formal "$ROOT/formal" > "$UR/mfv.out" 2>&1
+import json, sys
+a, b = (json.load(open(d + "/manifest.json", encoding="utf-8")) for d in sys.argv[1:])
+sys.exit(0 if a["coverage"] == b["coverage"] and len(a["coverage"]["functions"]) > 3 else 1)
+EOF
+then ok "a core IR of CR lines: its bundle is that of LF lines, and verifies"
+else bad "a core IR of CR lines: its bundle"; grep -m3 FAIL "$UR/mfv.out" | sed 's/^/        /'; fi
+# (`open` is nurl-cert's own word, for a `main` without parameters: a
+# core IR that says it of one with a parameter is refused, and of another
+# function it is a statement as unknown as any: `main` alone is open)
+while IFS='|' read -r what rc edit; do
+    MALFORM="$edit" "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+    if ! cmp -s "$UR/core_was" "$UR/core_is" && grep -q "^open$" "$UR/core_is" && [ "$crc" = "$rc" ] &&
+       { [ "$rc" != 0 ] || { [ "$(grep -c "body := (.seq .panic .panic)" "$UR/mf.cert/Program.lean")" = 1 ] && grep -q "total: statement open" "$UR/mf.cert/manifest.json"; }; }; then ok "a core IR that says \`open\` of $what: no open stub for it"
+    else bad "a core IR that says \`open\` of $what (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+done <<'EOF'
+a main with a parameter|2|/^fn\tmain\t/,/^endfn/{/^fn/{s/^\(fn\tmain\t[^\t]*\t\)0/\11/;b};/^v/b;/^endfn/{s/^/open\n/;b};d}
+a function that is not main|0|/^fn\ttotal\t/,/^endfn/{/^fn/b;/^v/b;/^endfn/{s/^/open\n/;b};d}
+EOF
+# (…but a function called `internal`, or whose name ends so, is one like any
+# other: a core IR that can not be read is not told by the reason's text)
+for nm in raw_internal internal; do
+    sed "s/raw_of/$nm/g" "$UR/function_with_no_term.nu" > "$UR/named_$nm.nu"
+    if "$C" certify "$UR/named_$nm.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then
+        ok "a function with no term named $nm: left out, as any other"
+    else bad "a function with no term named $nm"; head -3 "$UR/ni.out" | sed 's/^/        /'; fi
+done
+# (each tampered with alone, its hash made again, so that verify fails for it)
+ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
+    rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
+    python3 - "$UR/w" "$3" <<'EOF' || { bad "verify: $1: the bundle could not be edited"; return; }
+import hashlib, json, sys
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json", encoding="utf-8")); t = open(d + "/Program.lean", encoding="utf-8").read()
+was = (json.dumps(m), t); ns = {"m": m, "t": t}
+exec(sys.argv[2], ns)
+assert (json.dumps(ns["m"]), ns["t"]) != was
+open(d + "/Program.lean", "wb").write(ns["t"].encode())
+ns["m"]["hashes"]["program_lean"] = hashlib.sha256(ns["t"].encode()).hexdigest()
+open(d + "/manifest.json", "wb").write((json.dumps(ns["m"], indent=2, ensure_ascii=False) + "\n").encode())
+EOF
+    if "$C" verify "$UR/w" --formal "$ROOT/formal" > "$UR/w.out" 2>&1; then bad "verify: $1: accepted"
+    elif grep -q "FAIL  .*$2" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: $1: refused"
+    else bad "verify: $1: refused, but not for it"; grep FAIL "$UR/w.out" | head -5 | sed 's/^/        /'; fi
+}
+ntamper "main's stub closed again in the term" "Claims.lean is the claims' template, byte for byte" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
+ntamper "the row of the functions left out dropped" "the trust ledger is the one certify writes" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "that row dropped, main's stub written with other spaces" "the trust ledger is the one certify writes" 't = t.replace("body := (.seq .panic .panic)", "body := ( .seq  (.panic)\n      .panic )"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "that row dropped, main's stub written with a type said of a part" "Program.lean only defines the program" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq (.panic : Stmt) .panic)"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+# (a whole bundle forged: main's stub written as a constructor, which no
+# reader of the text looks for, the claims the closed template's, and nothing
+# that names the functions left out)
+python3 - "$UR/function_with_no_term.cert" "$UR/forged.cert" <<'EOF'
+import json,hashlib,sys,shutil
+src,dst=sys.argv[1:3]; shutil.rmtree(dst,ignore_errors=True); shutil.copytree(src,dst)
+rd=lambda f: open(dst+'/'+f,encoding='utf-8').read()
+def wr(f,t): open(dst+'/'+f,'wb').write(t.encode())
+t=rd('Program.lean'); a='''  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.seq .panic .panic), nvars := 0 }'''
+assert t.count(a)==1; t=t.replace(a,'  .mk [] .int false [] [] [] (.seq .panic .panic) 0 [] false [] []'); wr('Program.lean',t)
+c=rd('Claims.lean')
+for a,b in (("C.CompletesOpen assumed","C.Completes assumed"),("C.AssumedOK (C.openA assumed P P') P'","C.AssumedOK assumed P'"),("_open verdict","_cond verdict")): c=c.replace(a,b)
+E1,E2=" and the ones left out keep the language's rules,",","; F1,F2=" ja pois jätetyt kielen sääntöjä,",","
+c=c.replace(E1,E2).replace(F1,F2); wr('Claims.lean',c)
+m=json.loads(rd('manifest.json'))
+m['ledger']=[r for r in m['ledger'] if r['id']!='left-out-functions']
+for q in m['claims']:
+    q['premises']=[p for p in q['premises'] if p!='left-out-functions']
+    q['sentence']={k:v.replace(E1,E2).replace(F1,F2) for k,v in q['sentence'].items()}
+m['hashes']['program_lean']=hashlib.sha256(t.encode()).hexdigest(); m['hashes']['claims_lean']=hashlib.sha256(c.encode()).hexdigest()
+wr('manifest.json',json.dumps(m,indent=2,ensure_ascii=False)+'\n')
+EOF
+if "$C" verify "$UR/forged.cert" --formal "$ROOT/formal" > "$UR/w.out" 2>&1; then bad "verify: a bundle that hides its open main: accepted"
+elif grep -q "FAIL  assumed functions in Program.lean match" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: a bundle that hides its open main: refused"
+else bad "verify: a bundle that hides its open main: refused, but not for it"; grep FAIL "$UR/w.out" | head -5 | sed 's/^/        /'; fi
+cp packages/nurl-cert/tests/function_with_no_term_calls_main.nu "$UR/"
+if "$C" certify "$UR/function_with_no_term_calls_main.nu" "${CA[@]}" > "$UR/cm.out" 2>&1 && python3 - "$UR/function_with_no_term_calls_main.cert/manifest.json" <<'EOF'
+import json, sys
+st = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+assert st["total"]["status"] == "conditional" and st["again"]["status"] == "unsupported", st
+assert "as main, which it calls" in st["again"]["reason"], st["again"]
+EOF
+then ok "a function that calls an open main has no term either: left out, the rest checked"
+else bad "a function that calls an open main"; head -4 "$UR/cm.out" | sed 's/^/        /'; fi
+ntamper "why main is open, there and in the ledger" "coverage.functions statuses, reasons and counts" 'import json; f = next(f for f in m["coverage"]["functions"] if f["name"] == "main"); m = json.loads(json.dumps(m).replace(json.dumps(f["reason"])[1:-1], "nothing of note"))'
+ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
+ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0

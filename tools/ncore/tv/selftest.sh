@@ -1253,11 +1253,16 @@ gl1 a_destructor_that_calls_itself drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^ 
 gl1 an_option_element_s_destructor_emptied drop_ptr__w__opt.String drop_ptr__w__opt.String "$NOA" '/^  [%c]/d'
 gl1 a_destructor_that_hands_on_to_a_function_that_borrows drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/'
 gl1 a_destructor_with_another_parameter_name_emptied drop__Pair drop__Pair "$NOA" 's/%Pair %v)/%Pair %q)/;/^  [%c]/d'
+gl1 a_destructor_with_the_name_of_an_address_emptied drop__Pair drop__Pair "$NOA" 's/%Pair %v)/%Pair %p)/;/^  [%c]/d'
+gl1 a_text_s_destructor_with_another_parameter_name_emptied drop__String drop__String "$NOA" 's/%String %v)/%String %q)/;/^  [%c]/d'
+gl1 a_stage_with_another_parameter_name_emptied drop__Held.from1 drop__Held.from1 "$NOA" 's/%p)/%q)/;/^  [%c]/d'
+gl1 an_arm_that_reads_what_the_other_stored drop____opt.String.Pair drop____opt.String.Pair "$NOA" 's/^entry:/&\n  %zp = alloca %__opt.String.Pair/;s/^d:/&\n  store %__opt.String.Pair %v, ptr %zp/;s/^  %q = extractvalue \(%[^ ]*\) %v, 2/  %zv = load \1, ptr %zp\n  %q = extractvalue \1 %zv, 2/'
 # …nor does the shape of `drop__Pair` make a borrowing `Pair_drop` take what a caller owes
 if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core"; then
   sed '/^define .*@__nurl_fn.drop__Pair(/,/^}/{/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/};/^define .*@__nurl_fn.shown(/,/^}/{/@__dropif_Pair(/d}' "$TMP/gl.ll" > "$TMP/gl_h.ll"
+  vok __nurl_fn.shown "$TMP/gl.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.shown || { echo "FAIL: shown, as compiled"; fail=1; }
   case "$("$NURL_CERT" tv "$TMP/gl_h.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.shown | tail -1)" in
-    "validated 0,"*) echo "ok: a_caller_whose_value_a_borrowing_method_is_given" ;;
+    "validated 0, unsupported 1, mismatch 0"*|"validated 0, unsupported 0, mismatch 1"*) echo "ok: a_caller_whose_value_a_borrowing_method_is_given" ;;
     *) echo "FAIL: a_caller_whose_value_a_borrowing_method_is_given"; fail=1 ;;
   esac
 fi

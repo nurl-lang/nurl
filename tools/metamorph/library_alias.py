@@ -42,6 +42,7 @@ DECL_TYPE = re.compile(r"(?:pub )?: (?:\| )?([A-Z]\w*)\s*[\[{]")
 OWN = re.compile(r"(?:^|\n)\s*(?:(?:pub|unsafe|inline) )*(?:@|: \||:) ([A-Za-z_]\w*)")
 IMPORT = re.compile(r"^(\s*\$ `stdlib/[^`]*`)[ \t]*$", re.M)
 ALIASED = re.compile(r"^\s*\$ `[^`]*`[ \t]+[A-Za-z_]", re.M)
+BESIDE = re.compile(r"^\s*\$ `([^`/\n]+)`", re.M)
 TOKEN = re.compile(r"`[^`]*`|//[^\n]*|::|[A-Za-z_]\w*|\s+|.", re.S)
 TEXT = re.compile(r'^(@\S+) = .*? c"(.*)"', re.M)
 
@@ -76,21 +77,30 @@ def compile_one(path):
 
 
 def errors(text, path):
-    """The diagnostics, whole, by text: the columns are what an alias moves."""
-    found = re.findall(r"error: (.*)", re.sub(re.escape(path) + r":\d+:\d+", "HERE", text))
+    """The diagnostics, whole, by text: the columns are what an alias moves, and
+    the directory is the comparison's own (a sibling module stands there too)."""
+    text = text.replace(os.path.dirname(path) + os.sep, "")
+    # (the whole name: `x.nu` is no part of `prefix.nu`)
+    own = r"(?<![^\s'\"`(])" + re.escape(os.path.basename(path)) + r"(?::\d+:\d+|(?![\w.]))"
+    found = re.findall(r"error: (.*)", re.sub(own, "HERE", text))
     return sorted(e.replace(ALIAS + "::", "") for e in found
                   if not re.match(r"(aborting due to|compilation aborted)", e))
 
 
 def module(text, path):
     """The module without the places in `path` that its messages name: the line
-    and column in each such text, and the length of that text's type."""
+    and column in each such text, and the length of that text's type. The
+    directory is the comparison's own, for a sibling module as well."""
+    text = text.replace(os.path.dirname(path) + os.sep, "DIR/")
+    path = "DIR/" + os.path.basename(path)
     place = re.compile(re.escape(path) + r":\d+:\d+")
     moved = {name for name, value in TEXT.findall(text) if place.search(value)}
     text = place.sub("HERE", text).replace(path, "HERE")
 
     def lengths(line):
-        if not any(name in moved for name in re.findall(r"@[\w.$]+", line)):
+        # (a name inside a text is part of the program, not a use of one)
+        code = re.sub(r'"[^"]*"', '""', line)
+        if not any(name in moved for name in re.findall(r"@[\w.$]+", code)):
             return line
         return re.sub(r"\[\d+ x i8\]", "[N x i8]", line)
 
@@ -109,6 +119,11 @@ def compare(path, names):
             f = pathlib.Path(tmp, which, os.path.basename(path))
             f.parent.mkdir()
             f.write_text(text)
+            # (what it imports from beside itself is found there)
+            for name in set(BESIDE.findall(src)):
+                beside = pathlib.Path(path).resolve().parent / name
+                if beside.is_file() and name != f.name:
+                    (f.parent / name).symlink_to(beside)
             try:
                 rc, out, err = compile_one(str(f))
             except subprocess.TimeoutExpired:

@@ -602,6 +602,7 @@ nurl_canvas_open	device+panic	opens a window (the canvas device); may stop with 
 nurl_canvas_present	device+panic	shows pixels the program lends it in a window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_canvas_sleep	device+panic	waits, yielding to the window's host (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_canvas_should_close	device+panic	asks whether the user closed the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_canvas_title	device+panic	names the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_canvas_close	device	closes the window (the canvas device)
 nurl_canvas_mouse_x	device+panic	reads the pointer over the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_canvas_mouse_y	device+panic	reads the pointer over the window (the canvas device); may stop with an error (a message on standard error, then a recover or the end of the process)

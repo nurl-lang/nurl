@@ -36,7 +36,8 @@ REM                           even when nothing in the module calls them
 REM    --certify            After the build, write a memory-safety
 REM                           certificate beside the binary (<output>.cert\,
 REM                           docs/dev/CERTIFICATE.md) with nurl-cert. The
-REM                           exit code is then the certificate's (0 proved,
+REM                           exit code is then the certificate's (0 accepted:
+REM                           its claims say what is proved and what assumed,
 REM                           2 unsupported, 3 refused).
 REM                           `nurl verify <output>.cert` checks it again.
 REM
@@ -347,36 +348,31 @@ if "!EMIT_ASM!"=="1" (
     exit /b 0
 )
 
-REM Auto-link canvas.o + SDL2 when the program references canvas_* FFI.
+REM Auto-link the canvas when the program references canvas_* FFI: on
+REM user32 + gdi32, or on SDL2 where build.bat found it.
 set "EXTRA_OBJS="
 set "EXTRA_LIBS="
 set "SDL2_LIBDIR="
 set "SDL2_BINDIR="
-findstr /R /C:"@nurl_canvas_open\>" /C:"@nurl_canvas_present\>" /C:"@nurl_canvas_sleep\>" /C:"@nurl_canvas_should_close\>" /C:"@nurl_canvas_close\>" /C:"@nurl_canvas_mouse_x\>" /C:"@nurl_canvas_mouse_y\>" /C:"@nurl_canvas_mouse_btn\>" "!LLFILE!" >nul 2>&1
+findstr /R /C:"@nurl_canvas_[a-z]" "!LLFILE!" >nul 2>&1
 if not errorlevel 1 (
-    REM canvas.o is clang-built and SDL2.lib is an MSVC import lib, so
-    REM neither can go into a MinGW image. Say so here rather than let the
-    REM linker report it as a pile of undefined symbols.
-    if "!MINGW_ABI!"=="1" (
-        echo ERROR: this program uses the canvas FFI, which needs canvas.o and
-        echo        SDL2 — both MSVC-ABI, while the bundled zig links MinGW.
-        echo        Build it with clang instead: install LLVM and re-run with
-        echo        NURL_ZIG set to a path that does not exist, e.g.
-        echo            set NURL_ZIG=none
-        exit /b 1
-    )
+    REM canvas.o is clang-built and SDL2.lib an MSVC import lib, so neither
+    REM can go into the MinGW image the bundled zig links. There the canvas
+    REM goes in as SOURCE, on user32 and gdi32, as the CUDA stubs do below.
     set "CANVAS_O=!SCRIPTDIR!stdlib\canvas.o"
+    if "!MINGW_ABI!"=="1" set "CANVAS_O=!SCRIPTDIR!stdlib\canvas.c"
     if not exist "!CANVAS_O!" (
         echo ERROR: program uses canvas FFI but !CANVAS_O! is missing.
         echo        Run build.bat to build the NURL stdlib first.
         exit /b 1
     )
     set EXTRA_OBJS="!CANVAS_O!"
-    REM Was canvas.o compiled with the real SDL2 back-end? build.bat
-    REM drops a marker file next to canvas.o in that case. On a stub
-    REM build we link *without* -lSDL2 — the exe runs fine, and any
-    REM canvas_* call prints a clear diagnostic and exits.
-    if exist "!SCRIPTDIR!stdlib\canvas.sdl2" (
+    set "EXTRA_LIBS=-luser32 -lgdi32"
+    REM build.bat drops a marker next to canvas.o when it compiled the SDL2
+    REM back-end.
+    set "CANVAS_SDL2="
+    if not "!MINGW_ABI!"=="1" if exist "!SCRIPTDIR!stdlib\canvas.sdl2" set "CANVAS_SDL2=1"
+    if defined CANVAS_SDL2 (
         REM Locate SDL2.lib + SDL2.dll. vcpkg's x64-windows triplet keeps the
         REM import library under `lib\` and the DLL under `bin\`.
         if exist "C:\SDL2\lib\SDL2.lib" (
@@ -398,10 +394,6 @@ if not errorlevel 1 (
             exit /b 1
         )
         set "EXTRA_LIBS=-L"!SDL2_LIBDIR!" -lSDL2"
-    ) else (
-        echo [info] canvas.o is a stub build ^(no SDL2 at build time^).
-        echo        Program will compile and link, but any canvas_* call
-        echo        will abort at runtime with a diagnostic.
     )
 )
 
@@ -434,7 +426,7 @@ REM `set NURL_GPU_STUBS=1` forces the stub path (same knob as nurl.sh).
 set "CUDA_LIBDIR="
 if not defined NURL_GPU_STUBS if defined CUDA_PATH if exist "!CUDA_PATH!\lib\x64\nvrtc.lib" (
     REM Those are MSVC import libs, so they can only go into an MSVC-ABI
-    REM image — the same constraint canvas.o + SDL2.lib carry above. Under
+    REM image — the same constraint SDL2.lib carries above. Under
     REM the bundled zig, say so and fall through to the stubs rather than
     REM emit a link the user cannot act on.
     if "!MINGW_ABI!"=="1" (

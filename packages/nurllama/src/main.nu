@@ -771,6 +771,7 @@ $ `stdlib/core/slice.nu`
                                     ( llm_mtp_fill m > dk 0 )
                                     ( llm_prefill m ids )
                                     : String reply ( string_new )
+                                    : ~ ChatFlow flow ( chat_flow style prompt )
                                     : ~ Dec dc ( dec_new ( Llm_share m ) nprompt ( Rng_share rng ) temp topk topp dk )
                                     : ~ i produced 0
                                     : ~ b stop F
@@ -778,7 +779,7 @@ $ `stdlib/core/slice.nu`
                                         : i nt ( dec_next dc )
                                         ? ( llm_is_eog m nt ) { = stop T } {
                                             : ( Vec u ) pb ( tok_piece t nt )
-                                            : String piece ( bytes_to_str pb )
+                                            : String piece ( chat_flow_take flow ( bytes_to_str pb ) ( tok_piece_str t nt ) )
                                             ? ( chat_stop_matches style ( string_data piece ) ) { = stop T } {
                                                 ( nurl_print ( string_data piece ) )
                                                 ( flush )
@@ -788,7 +789,11 @@ $ `stdlib/core/slice.nu`
                                         }
                                     }
                                     ( nurl_print `\n` )
-                                    ( vec_push [ChatMsg] msgs ( chat_msg `assistant` ( string_data reply ) ) )
+                                    // (Muse Glimmer's reasoning goes back as such)
+                                    ? == style CHAT_MUSE {
+                                        : Parts rp ( _api_parts reply T F style )
+                                        ( vec_push [ChatMsg] msgs ( chat_msg_r `assistant` ( string_data . rp answer ) ( string_data . rp reasoning ) ) )
+                                    } { ( vec_push [ChatMsg] msgs ( chat_msg `assistant` ( string_data reply ) ) ) }
                                 }
                             }
                         }
@@ -891,10 +896,10 @@ $ `stdlib/core/slice.nu`
     // (["R", reasoning piece] / ["C", answer piece]) and then what one
     // non-streamed reply gives (["END", has reasoning, reasoning, answer,
     // stopped]).
-    // `tool-parse TOOLS.json TEXT [mistral]`: a reply's text through the OpenAI
+    // `tool-parse TOOLS.json TEXT [mistral|muse [NAME]]`: a reply's text through the OpenAI
     // tools parser (chat_parse_tools) — printed as {content, calls:[[name,
     // arguments]…]}; TOOLS.json the request's tools array (for the
-    // parameters' schema types).
+    // parameters' schema types), NAME the function its caller chose (+: any it offered).
     ? ( nurl_str_eq cmd `tool-parse` ) {
         : ~ Json tools ( json_arr_new )
         ?? ( vec_get [String] pos 1 ) {
@@ -915,14 +920,17 @@ $ `stdlib/core/slice.nu`
         }
         : String text ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
         : String pdial ?? ( vec_get [String] pos 3 ) { T c → ( string_clone c ) F → ( string_new ) }
-        : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL CHAT_CHATML
-        : ToolParse tp ( chat_parse_tools pstyle text tools )
+        : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL ? != 0 ( nurl_str_eq ( string_data pdial ) `muse` ) CHAT_MUSE CHAT_CHATML
+        : ~ ToolParse tp ( chat_parse_tools pstyle text tools )
+        : ~ String only ?? ( vec_get [String] pos 4 ) { T c → ( string_clone c ) F → ( string_new ) }
+        ? ( string_eq_raw only `+` ) { = tp ( chat_calls_offered tp tools ) = only ( string_new ) } {}
+        : ( Vec ToolCall ) asked ( chat_calls_asked . tp calls ( string_data only ) T )
         : Json o ( json_obj_new )
         : b _1 ( json_obj_set o `content` ( json_str_lit ( string_data . tp content ) ) )
         : Json arr ( json_arr_new )
         : ~ i k 0
-        ~ < k ( vec_len [ToolCall] . tp calls ) {
-            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
+        ~ < k ( vec_len [ToolCall] asked ) {
+            : ToolCall tc ( vec_at [ToolCall] asked k )
             : Json one ( json_arr_new )
             : b _2 ( json_arr_push one ( json_str_lit ( string_data . tc name ) ) )
             : b _3 ( json_arr_push one ( json_str_lit ( string_data . tc args ) ) )
@@ -931,6 +939,21 @@ $ `stdlib/core/slice.nu`
         }
         : b _5 ( json_obj_set o `calls` arr )
         ( nurl_println ( string_data ( json_stringify o ) ) )
+        ^ 0
+    } {}
+
+    // `chat-flow PIECE …`: a muse reply's tokens, one an argument (<|…|> a
+    // control token, whose bytes are none), as the APIs read them.
+    ? ( nurl_str_eq cmd `chat-flow` ) {
+        : ~ ChatFlow fl ( chat_flow CHAT_MUSE ( string_from `<|start|>assistant` ) )
+        : ~ i k 1
+        ~ < k ( vec_len [String] pos ) {
+            : String w ( string_clone ( vec_at [String] pos k ) )
+            : b ctl & ( string_starts_with w `<|` ) ( string_ends_with w `|>` )
+            ( nurl_print ( string_data ( chat_flow_take fl ? ctl ( string_new ) ( string_clone w ) ( string_data w ) ) ) )
+            = k + k 1
+        }
+        ( nurl_print `\n` )
         ^ 0
     } {}
 
@@ -1025,6 +1048,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}
         ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
         ? ( nurl_str_eq which `mistral` ) { = style CHAT_MISTRAL = tfmt TOOLS_MISTRAL } {}
+        ? ( nurl_str_eq which `muse` ) { = style CHAT_MUSE = tfmt TOOLS_ATEM } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {

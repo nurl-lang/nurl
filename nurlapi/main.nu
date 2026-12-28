@@ -1312,7 +1312,7 @@ i clang_rc s build_stdout s build_log → v {
                     // canvas.wasm.o (sand.nu and doomfire.nu once silently
                     // failed to link it).
                     : ~ b uses_canvas F
-                    : !Regex ParseErr re_canv ( regex_compile `@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` )
+                    : !Regex ParseErr re_canv ( regex_compile `@nurl_canvas_[a-z_]+\(` )
                     ?? re_canv { T rc → { = uses_canvas ( regex_test rc ( string_data ir_fixed ) ) } F _ → {} }
 
                     : ~ b uses_audio F

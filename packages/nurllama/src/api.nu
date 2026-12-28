@@ -884,11 +884,13 @@ $ `deps/hub/src/hub.nu`
     // OpenAI tools: the function calls the reply writes are its tool_calls
     // (chat_parse_tools), held back from the streamed content; `prefill`
     // the text the prompt already began the reply with (chat_tool_prefill);
-    // `parallel` F: only the first call is returned
+    // `parallel` F: only the first call is returned; `only` the function the
+    // caller chose (empty: any)
     b tools_on
     Json tools
     String prefill
     b parallel
+    String only
     // the logits adjustments (src/lproc.nu) and what the reply carries
     f presence
     f frequency
@@ -1022,26 +1024,28 @@ $ `deps/hub/src/hub.nu`
 }
 
 // The finished reply's calls (none when the request offered no tools):
-// each given an id, only the first when parallel calls are off.
+// each given an id, and only those it asked for (chat_calls_asked).
 @ __api_reply_tools GenReq rq String answer → ToolParse {
     ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
     // (the answer already starts with a forced call's prefill: `full` does)
     : ~ ToolParse tp ( chat_parse_tools . rq style answer . rq tools )
+    // (OpenAI's clients look a call's name up among the functions they sent;
+    // the web chat answers a call to another itself)
+    ? ( __api_is_oai . rq proto ) { = tp ( chat_calls_offered tp . rq tools ) } {}
+    : ( Vec ToolCall ) asked ( chat_calls_asked . tp calls ( string_data . rq only ) . rq parallel )
     : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
     : ~ i k 0
-    ~ < k ( vec_len [ToolCall] . tp calls ) {
-        ? | . rq parallel == k 0 {
-            : ToolCall tc ( vec_at [ToolCall] . tp calls k )
-            : ~ String id ( string_from `call_` )
-            : String u ( uuid_v4 )
-            : ~ i p 0
-            ~ < p ( string_len u ) {
-                : i ch ( string_get u p )
-                ? != ch 45 { ( string_push_char id ch ) } {}
-                = p + p 1
-            }
-            ( vec_push [ToolCall] out @ ToolCall { id ( string_clone . tc name ) ( string_clone . tc args ) } )
-        } {}
+    ~ < k ( vec_len [ToolCall] asked ) {
+        : ToolCall tc ( vec_at [ToolCall] asked k )
+        : ~ String id ( string_from `call_` )
+        : String u ( uuid_v4 )
+        : ~ i p 0
+        ~ < p ( string_len u ) {
+            : i ch ( string_get u p )
+            ? != ch 45 { ( string_push_char id ch ) } {}
+            = p + p 1
+        }
+        ( vec_push [ToolCall] out @ ToolCall { id ( string_clone . tc name ) ( string_clone . tc args ) } )
         = k + k 1
     }
     ^ @ ToolParse { ( string_clone . tp content ) out }
@@ -1432,11 +1436,12 @@ $ `deps/hub/src/hub.nu`
     : Json offs ( json_arr_new )
     : ~ i k k0
     ~ & < k k1 < k ( vec_len [LpTok] lps ) {
-        // the token's span in `full` (a token starts where the last one
-        // ended; the first where the reply began, past a forced prefill),
+        // the token's span in `full` (it ends with the token's text; between
+        // two records there may be text that is no token's: a dialect's),
         // kept where it overlaps (from, upto] and cut to the overlap
         : i e ( vec_at [i] tends k )
-        : i st ? > k 0 ( vec_at [i] tends - k 1 ) base
+        : i back - e ( vec_len [u] ( tok_piece t . ( vec_at [LpTok] lps k ) id ) )
+        : i st ? < back base base back
         ? & > e from < st upto {
             : LpTok x ( vec_at [LpTok] lps k )
             : i lo - ? > from st from st st
@@ -1453,7 +1458,7 @@ $ `deps/hub/src/hub.nu`
                     = q + q 1
                 }
                 : b _5 ( json_arr_push tops tm )
-                : b _6 ( json_arr_push offs ( json_int ? > k 0 ( vec_at [i] tends - k 1 ) 0 ) )
+                : b _6 ( json_arr_push offs ( json_int ? > k 0 st 0 ) )
             }
         } {}
         = k + k 1
@@ -1497,6 +1502,14 @@ $ `deps/hub/src/hub.nu`
     : b _7 ( json_obj_set j `choices` arr )
     ? . rq usage { : b _8 ( json_obj_set j `usage` ( json_null ) ) } {}
     ^ ( __oai_event j )
+}
+
+// Has a reply calls, and none the request asked for? Its text is what the
+// parse made of them then, not the markup.
+@ __api_calls_turned GenReq rq String answer → b {
+    ? . rq tools_on {} { ^ F }
+    ? > ( vec_len [ToolCall] . ( __api_reply_tools rq answer ) calls ) 0 { ^ F } {}
+    ^ > ( vec_len [ToolCall] . ( chat_parse_tools . rq style answer . rq tools ) calls ) 0
 }
 
 // The content a reply that called keeps past its calls — the parse's
@@ -1596,7 +1609,8 @@ $ `deps/hub/src/hub.nu`
             : Parts ts ( _api_parts . one full . rq split . rq think_open . rq style )
             : ToolParse tp ( __api_reply_tools rq . ts answer )
             : b called > ( vec_len [ToolCall] . tp calls ) 0
-            : String full ( __api_utf8 ? called . tp content . ts answer )
+            : b cut | called ( __api_calls_turned rq . ts answer )
+            : String full ( __api_utf8 ? cut . tp content . ts answer )
             : String thinking ( __api_utf8 . ts reasoning )
             : Json ch ( json_obj_new )
             : b _1 ( json_obj_set ch `index` ( json_int k ) )
@@ -1614,7 +1628,7 @@ $ `deps/hub/src/hub.nu`
             }
             ? >= . rq ntop 0 {
                 : i a ( __api_answer_at rq . one full )
-                : i ce ( __api_content_end rq . one full a called )
+                : i ce ( __api_content_end rq . one full a cut )
                 : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ( vec_len [LpTok] . one lps ) ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
             : b _7 ( json_obj_set ch `finish_reason` ( json_str_lit ? called `tool_calls` ( string_data . one finish ) ) )
@@ -2181,11 +2195,14 @@ $ `deps/hub/src/hub.nu`
             ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
         ( llm_stage_set LM_WRITING limit `` )
+        // (a raw completion's text is its own: no dialect)
+        : ~ ChatFlow flow ( chat_flow ? . rq split . rq style CHAT_PLAIN . rq prompt )
         ~ & & & ! ended ! broken ! ( llm_aborted ) ? diffusion < produced ( vec_len [i] gen ) < produced limit {
             : ~ i nt 0
             ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) = drawn + drawn 1 }
             ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
-                : String piece ( bytes_to_str ( tok_piece t nt ) )
+                : String own ( bytes_to_str ( tok_piece t nt ) )
+                : String piece ( chat_flow_take flow own ( tok_piece_str t nt ) )
                 // a chat dialect's terminator may arrive as plain text
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
@@ -2199,7 +2216,8 @@ $ `deps/hub/src/hub.nu`
                     ? & & >= . rq sess 0 == ci 0 ! stopped { ( apis_live_push ( string_data piece ) ) } {}
                     // (the token that completed a stop sequence carries text
                     // past the cut: its record is left out)
-                    ? & & want_lp ! diffusion ! stopped {
+                    // (nor one the dialect gave other text for)
+                    ? & & & want_lp ! diffusion ! stopped ( chat_flow_own own piece ) {
                         ( vec_push [LpTok] lps ( lproc_lp_at . dc p - drawn 1 ) )
                         ( vec_push [i] tends ( string_len full ) )
                     } {}
@@ -2244,28 +2262,31 @@ $ `deps/hub/src/hub.nu`
             : s finish0 ? ended `stop` ? & diffusion < produced limit `stop` `length`
             = total + total produced
             ? . rq stream {
-                : ( Vec ToolCall ) calls . ( __api_reply_tools rq . ( _api_parts full . rq split . rq think_open . rq style ) answer ) calls
+                : String answer . ( _api_parts full . rq split . rq think_open . rq style ) answer
+                : ( Vec ToolCall ) calls . ( __api_reply_tools rq answer ) calls
                 : b called > ( vec_len [ToolCall] calls ) 0
+                // (its calls end the text as calls do, asked for or not)
+                : b cut | called ( __api_calls_turned rq answer )
                 // what was held back for a stop or a `</think>` that never
                 // came (and a <tool_call> that did not parse: its text is
                 // the answer's)
-                ? ( __api_flush c rq full T called rsent csent ) {} { ^ T }
+                ? ( __api_flush c rq full T cut rsent csent ) {} { ^ T }
                 // text after the calls (the stream held back all of it from
                 // the first <tool_call>): what the parse kept as content
-                ? called {
+                ? cut {
                     : String extra ( __api_after_calls rq full )
                     ? > ( string_len extra ) 0 {
                         : String ex ( __api_utf8 extra )
                         : String fr ? == . rq proto API_WEB ( __web_piece `text` ( string_data ex ) ) ( __oai_chunk rq ( string_data ex ) F `` F )
                         ? ( __api_write_str c fr ) {} { ^ T }
                     } {}
-                    // (the web chat runs them, and the reply goes on)
-                    = . rq called . rq more
                 } {}
+                // (the web chat runs them, and the reply goes on)
+                ? called { = . rq called . rq more } {}
                 ? & want_lp < lsent ( vec_len [i] tends ) {
                     : i a ( __api_answer_at rq full )
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
-                    : i ce ( __api_content_end rq full a called )
+                    : i ce ( __api_content_end rq full a cut )
                     : i lo ? < a 0 ce ? < from a a from
                     : b _l ( __api_write_str c ( __oai_lp_chunk rq ( __oai_lp t == . rq proto API_OAI_CHAT lps tends ( string_len . rq prefill ) lsent ( vec_len [LpTok] lps ) lo ce ) ) )
                 } {}
@@ -2673,6 +2694,7 @@ $ `deps/hub/src/hub.nu`
         = . rq tools_on > ( json_arr_len tools ) 0
         = . rq parallel ( __api_bool j `parallel_tool_calls` T )
         = . rq tools ( json_clone tools )
+        ? ( nurl_str_eq ( string_data force ) ( chat_force_any ) ) {} { = . rq only ( string_clone force ) }
         = . opts tools tools
         = . opts force force
     } {}
@@ -3112,7 +3134,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -3144,7 +3166,9 @@ $ `deps/hub/src/hub.nu`
             ? . rq tools_on {
                 = . rq prefill ( chat_tool_prefill opts . rq prompt )
                 ( string_push_str . rq prompt ( string_data . rq prefill ) )
+                = . rq prefill ( chat_flow_prefill g_api_style . rq prefill )
             } {}
+            ? & & == g_api_style CHAT_MUSE . rq json == 0 ( string_len . rq prefill ) { ( string_push_str . rq prompt ( chat_muse_answer ) ) } {}
         } {}
     } {
         : String operr ( __ollama_parse j rq )
@@ -3397,7 +3421,7 @@ $ `deps/hub/src/hub.nu`
 // Synchronous full-reply generation: run the model over `ids` and
 // return the decoded text (no streaming — the web UI wants one reply).
 // Diffusion models denoise a block; others sample autoregressively.
-@ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
+@ __web_gen_reply Llm m String prompt ( Vec i ) ids i npredict f temp i seed → String {
     ( __api_prefix_clear )
     // (no image of an earlier request stays on the shared model: a text
     // prompt over its positions would read its rows)
@@ -3434,11 +3458,12 @@ $ `deps/hub/src/hub.nu`
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
+    : ~ ChatFlow flow ( chat_flow g_api_style prompt )
     ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
         : i nt ( dec_next dc )
         ? ( llm_is_eog m nt ) { = stop T } {
             : ( Vec u ) pb ( tok_piece t nt )
-            : String piece ( bytes_to_str pb )
+            : String piece ( chat_flow_take flow ( bytes_to_str pb ) ( tok_piece_str t nt ) )
             ? ( chat_stop_matches g_api_style ( string_data piece ) ) { = stop T } {
                 ( string_push_str out ( string_data piece ) )
                 = pos + pos 1
@@ -3471,7 +3496,7 @@ $ `deps/hub/src/hub.nu`
     ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) {
         ^ @ !String String { F ( string_from `the conversation (with your system prompt) is longer than the model's context — shorten or clear the system prompt, or start a new chat` ) }
     } {}
-    : String reply ( __web_gen_reply m ids 512 0.0 42 )
+    : String reply ( __web_gen_reply m prompt ids 512 0.0 42 )
     // the conversation keeps the answer; a reasoning model's reasoning is
     // cut off as the APIs cut it (__api_think_split)
     : b open ( chat_think_opened g_api_style prompt )
@@ -3568,6 +3593,22 @@ $ `deps/hub/src/hub.nu`
     } {}
 }
 
+// A stored turn; a tool's result is stored behind the call it answers, which
+// is the last one given back so far.
+@ __web_push_turn inout ( Vec ChatMsg ) msgs String role String text → v {
+    : ~ ChatMsg m ( chat_msg ( string_data role ) ( string_data text ) )
+    ? ( nurl_str_eq ( string_data role ) `tool` ) {
+        : ~ i q - ( vec_len [ChatMsg] msgs ) 1
+        ~ >= q 0 {
+            : ( Vec ToolCall ) cs . ( vec_at [ChatMsg] msgs q ) calls
+            : i nc ( vec_len [ToolCall] cs )
+            ? > nc 0 { = . m call_id ( string_clone . ( vec_at [ToolCall] cs - nc 1 ) id ) = q 0 } {}
+            = q - q 1
+        }
+    } {}
+    ( vec_push [ChatMsg] msgs m )
+}
+
 @ __web_msgs String sys Json history s content → ( Vec ChatMsg ) {
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     ? > ( string_len sys ) 0 { ( vec_push [ChatMsg] msgs ( chat_msg `system` ( string_data sys ) ) ) } {}
@@ -3577,7 +3618,7 @@ $ `deps/hub/src/hub.nu`
             T mo → {
                 : String role ( __api_str mo `role` `user` )
                 : String text ( __api_str mo `content` `` )
-                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) ) }
+                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( __web_push_turn msgs role text ) }
             }
             F → {}
         }
@@ -4074,7 +4115,7 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
     : ~ b r ( __api_generate c rq )
     // a reply that called: each call run, its result sent and given to the
     // model, and the reply goes on — WEB_TOOL_ROUNDS rounds at most (the
@@ -4116,7 +4157,9 @@ $ `deps/hub/src/hub.nu`
             ( string_push_str said ( string_data . res text ) )
             ( __web_step_call rq tc )
             ( __web_step rq `tool` ( string_data said ) )
-            ( vec_push [ChatMsg] msgs ( chat_msg `tool` ( string_data said ) ) )
+            : ~ ChatMsg rm ( chat_msg `tool` ( string_data said ) )
+            = . rm call_id ( string_clone . tc id )
+            ( vec_push [ChatMsg] msgs rm )
             ? ( __api_write_str c ( __web_frame f2 ) ) {} {
                 ( __web_keep_steps rq )
                 ^ T
@@ -4401,7 +4444,7 @@ $ `deps/hub/src/hub.nu`
             T mo → {
                 : String role ( __api_str mo `role` `user` )
                 : String text ( __web_turn_text_img mo ? vision 1 0 imgs )
-                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( vec_push [ChatMsg] msgs ( chat_msg ( string_data role ) ( string_data text ) ) ) }
+                ? ( nurl_str_eq ( string_data role ) `tool_call` ) { ( __web_fold_call msgs mo ) } { ( __web_push_turn msgs role text ) }
             }
             F → {}
         }
@@ -4765,6 +4808,12 @@ $ `deps/hub/src/hub.nu`
             F → {}
         }
     }
+    ? == style CHAT_MUSE {
+        : b _0 ( json_arr_push arr ( json_str_lit `low` ) )
+        : b _1 ( json_arr_push arr ( json_str_lit `medium` ) )
+        : b _2 ( json_arr_push arr ( json_str_lit `high` ) )
+        : b _3 ( json_arr_push arr ( json_str_lit `xhigh` ) )
+    } {}
     ? | | == style CHAT_QWEN4 == style CHAT_GLM53 == style CHAT_MISTRAL {
         : b _1 ( json_arr_push arr ( json_str_lit `low` ) )
         : b _2 ( json_arr_push arr ( json_str_lit `high` ) )

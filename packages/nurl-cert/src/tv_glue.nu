@@ -744,24 +744,21 @@ $ `tv_help.nu`
     : LlFn f ( __tg_by_value f0 )
     : s fname ( string_data . f name )
     : ~ TgRes none ( __tg_none fname )
-    ? ! ( string_starts_with as `__nurl_fn.drop_` ) { ^ none } {}
+    : b is_ptr ( string_starts_with as `__nurl_fn.drop_ptr__` )
+    : b is_glue ( string_starts_with as `__nurl_fn.drop_glue__` )
+    ? ! | | is_ptr is_glue ( string_starts_with as `__nurl_fn.drop__` ) { ^ none } {}
     : i nb ( vec_len [LlBlock] . f blocks )
     ? | | . f unread != 1 ( vec_len [String] . f params ) == nb 0 { ^ none } {}
     : b by_addr ( nc_is ( vec_at [String] . f params 0 ) `%p` )
     // (a large value's, in another form than __tg_by_value reads)
     ? ( nc_is ( vec_at [String] . f params 0 ) `%v.bv` ) { = . none status 3 ^ none } {}
-    ? & ! by_addr ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) {
+    ? ! ( nc_is ( vec_at [String] . f params 0 ) ? ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) `%p` `%v` ) {
         // (nurlc names it so in one it writes; the program's own has its names, and
         // its type the parts to release in a `drop_glue__T`)
-        ? | ( string_starts_with as `__nurl_fn.drop_glue__` ) & ( string_starts_with as `__nurl_fn.drop__` ) ! ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) {
-            ? ( __tg_in_parts ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
-        } {}
+        ? & & ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) { ^ none } {}
+        ? | ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( __tg_owns ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
         ^ none
     } {}
-    ? & by_addr ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ none } {}
-    : b is_ptr ( string_starts_with as `__nurl_fn.drop_ptr__` )
-    : b is_glue ( string_starts_with as `__nurl_fn.drop_glue__` )
-    ? ! | | is_ptr is_glue ( string_starts_with as `__nurl_fn.drop__` ) { ^ none } {}
     : i pre ? is_ptr 20 ? is_glue 21 16
     : ~ String root_s ? by_addr ( tg_ptr_type m f ) ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) )
     // (one that loads nothing: of the type it is named by. Only a type that owns
@@ -801,6 +798,8 @@ $ `tv_help.nu`
         ~ < k ( vec_len [String] . bk lines ) {
             : TgLine x ( __tg_read ctx m st ( string_data ( vec_at [String] . bk lines k ) ) root )
             ? == . x kind TG_ODD { ^ none } {}
+            // (what is stored in a later block is not there on every path)
+            ? & > bi 0 ( string_starts_with ( string_trim ( vec_at [String] . bk lines k ) ) `store ` ) { ^ none } {}
             // (a call of itself releases nothing)
             ? & == . x kind TG_DROP ( nc_is . ( ll_parse_call ( string_data ( vec_at [String] . bk lines k ) ) ) callee ( nurl_str_cat `@` fname ) ) { ^ none } {}
             ? & | == . x kind TG_DROP == . x kind TG_SFREE == . x u TG_ALL { = whole T } {}

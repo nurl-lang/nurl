@@ -18,7 +18,7 @@
 // own functions by status, and why the unsupported ones are (AGORA-1015).
 // docs/dev/CERTIFICATE.md describes the bundle.
 //
-// Exit codes: certify 0 every claim proved (or, under fast, validated) ·
+// Exit codes: certify 0 accepted, each M claim proved, assumed or (under fast) validated ·
 // 1 an error · 2 unsupported by the translation · 3 refused by the
 // checker; verify 0 verified · 1 a check failed · 2 usage or no bundle;
 // translate 0 translated · 1 a core IR it cannot read · 2 unsupported;
@@ -376,7 +376,7 @@ $ `panics.nu`
             0
         }
         F why → {
-            ? ( string_starts_with why `internal: ` ) {
+            ? ( tolean_unread ) {
                 ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
                 1
             } {

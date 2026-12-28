@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.13] — 2026-12-28
+
+### Changed
+
+- Requires yoloe 0.10. No code changed in this package.
+
 ## [0.3.12] — 2026-12-25
 
 Requires NURL 0.106.0.

@@ -86,6 +86,68 @@ theorem cond3_witness_race :
       ¬ A3.Race condWitnessReal C :=
   cert3_race_cond cond3_witness_ok _ cond_witness_completes cond3_witness_assumed
 
+/-! ### An open stub (AGORA-1644)
+
+`main` calls a function that the term has no picture of, so `main` is an open
+stub and the function has no index: `openWitnessP` is `seven` and the stub.
+The real program has `main`'s own body and the function, `extra`, past the
+term's end. -/
+
+def openWitnessStub : Fn := { condWitnessMain with body := .seq .panic .panic, nvars := 0 }
+
+/-- `main`, calling `seven` and the function past the term's end. -/
+def openWitnessMain : Fn :=
+  { condWitnessMain with body := .block (.seq (.letcall 1 0 [] (.letcall 2 2 [] (.assign 0 (.expr .any)))) (.exit 0)), nvars := 4 }
+
+/-- It changes an element through a borrow, which nothing in the term says. -/
+def openWitnessExtra : Fn :=
+  { condWitnessSeven with
+    body := .block (.seq (.letv 2 (.new .int) (.letv 3 (.borrow 2) (.edit true 3 (.trunc (.lit 0))))) (.seq (.assign 0 (.expr .any)) (.exit 0))),
+    nvars := 4 }
+
+def openWitnessP : Prog := [condWitnessSeven, openWitnessStub]
+def openWitnessReal : Prog := [condWitnessSeven, openWitnessMain, openWitnessExtra]
+
+theorem open_witness_ok : certOK2BA openWitnessP [1] condWitnessEntry 1 = true := by decide +kernel
+
+theorem open_witness_completes : CompletesOpen [1] openWitnessP openWitnessReal where
+  len := .inr ⟨by decide, by decide⟩
+  keep := by
+    intro i hi hlt
+    match i with
+    | 0 => rfl
+    | 1 => exact absurd (List.mem_singleton_self 1) hi
+    | n + 2 => simp only [openWitnessP, List.length_cons, List.length_nil] at hlt; omega
+  stub := by
+    intro i hi
+    rw [List.mem_singleton] at hi; subst hi
+    exact ⟨openWitnessStub, openWitnessMain, rfl, rfl, rfl, .inl rfl, .panic, rfl⟩
+
+theorem open_witness_assumed : AssumedOK (openA [1] openWitnessP openWitnessReal) openWitnessReal := by
+  intro i hi
+  rcases mem_openA.mp hi with h | ⟨h1, h2⟩
+  · rw [List.mem_singleton] at h; subst h
+    exact ⟨openWitnessMain, rfl, fnOK2B_sound (f := 1) rfl (by decide +kernel), stmtCodesB_sound (by decide +kernel)⟩
+  · have : i = 2 := by simp only [openWitnessP, openWitnessReal, List.length_cons, List.length_nil] at h1 h2; omega
+    subst this
+    exact ⟨openWitnessExtra, rfl, fnOK2B_sound (f := 2) rfl (by decide +kernel), stmtCodesB_sound (by decide +kernel)⟩
+
+/-- The real program, one function longer than the term, never gets stuck. -/
+theorem open_witness_safe :
+    ∀ m' s', Steps openWitnessReal (emptyMem 1) condWitnessEntry (.ok m' s') → ¬ Stuck openWitnessReal m' s' :=
+  cert_safe_open open_witness_ok _ open_witness_completes open_witness_assumed
+
+/-- A function that calls an open stub has read nothing of it, so the checker
+    refuses the program; so it does one whose open stub takes a parameter,
+    whatever the entry hands it. -/
+theorem open_witness_called_refused :
+    certOK2BA [{ condWitnessMain with body := .block (.seq (.letcall 1 1 [] (.assign 0 (.expr .any))) (.exit 0)) }, openWitnessStub]
+      [1] condWitnessEntry 1 = false := by decide +kernel
+
+theorem open_witness_params_refused :
+    certOK2BA [condWitnessSeven, { openWitnessStub with params := [(.inp, .int)] }] [1] (.letcall 0 0 [] .skip) 1 = false := by
+  decide +kernel
+
 /-! ### A spawned closure's capture given to a `sink` (AGORA-1368)
 
 `cap_sink2.nu` spawns a closure that captures a `Mutex` and gives it to

@@ -25,9 +25,14 @@
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
 #                    3 GB of available memory, 10 GB for tests)
-#         COV_OUT    keep the bundles here (default: a temporary directory);
-#                    a program whose bundle is there already is not certified
-#                    again, so a corpus can be run in parts and resumed
+#         COV_OUT    keep the bundles in COV_OUT/<toolchain>/<corpus> (default:
+#                    a temporary directory); a program whose bundle is there
+#                    already is not certified again, so a corpus can be run in
+#                    parts and resumed. <toolchain> is a hash of what makes a
+#                    bundle, so that none of another is taken for one of this:
+#                    nurlc, nurl-cert, formal/ (its sources and its build's
+#                    pins, as nurl-cert hashes it), and the checkout's NURL
+#                    sources (a changed program or library is certified again)
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -60,7 +65,20 @@ for a in "$@"; do
 done
 [ "${#corpora[@]}" -gt 0 ] || { echo "usage: coverage.sh CORPUS... [--readme]" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "coverage.sh: no nurl-cert at $CERT" >&2; exit 2; }
-if [ -n "${COV_OUT:-}" ]; then mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)"; else
+# (macOS has shasum, and no sha256sum)
+if command -v sha256sum > /dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
+toolchain() (
+    set -o pipefail
+    { "${sha[@]}" < "$NURLC" && "${sha[@]}" < "$CERT" &&
+      find formal -type f \( -name '*.lean' -o -name lean-toolchain -o -name lakefile.toml -o -name lake-manifest.json \) \
+          -not -path '*/.lake/*' | LC_ALL=C sort | xargs "${sha[@]}" &&
+      find stdlib packages examples tools compiler -type f \( -name '*.nu' -o -name nurl.toml -o -name nurl.lock \) \
+          -not -path '*/build/*' -print0 | LC_ALL=C sort -z | xargs -0 "${sha[@]}"
+    } | "${sha[@]}" | cut -c1-16
+)
+if [ -n "${COV_OUT:-}" ]; then
+    tc="$(toolchain)" && [ "${#tc}" = 16 ] || { echo "coverage: the toolchain's files cannot be hashed (sha256sum or shasum)"; exit 1; }
+    COV_OUT="$COV_OUT/$tc"; OUT="$(mkdir -p "$COV_OUT" && cd "$COV_OUT" && pwd)" || { echo "coverage: $COV_OUT cannot be made"; exit 1; }; else
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 fi
 
@@ -108,7 +126,7 @@ for c in "${corpora[@]}"; do
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"
     # A program with no bundle is counted and named, not left out: nurl-cert
     # stopped before its manifest (it does not compile, say); its log is
-    # $COV_OUT/<corpus>/<name>.log.
+    # COV_OUT/<toolchain>/<corpus>/<name>.log.
     nprog=0; missing=""
     while read -r name src; do
         nprog=$((nprog + 1))
@@ -171,7 +189,8 @@ for f in sorted(os.listdir(src)):
     # (AGORA-1664: or accepted with every function of its own translated: only
     # library functions are assumed, so one of their stubs says too much - a
     # lent result as the caller's own, say)
-    fns = man.get('coverage', {}).get('functions', [])
+    # (AGORA-1870: one no run enters is no part of what is claimed)
+    fns = [x for x in man.get('coverage', {}).get('functions', []) if x['status'] != 'unreached']
     if not hit and man['program']['verdict'] == 'accepted' and fns \
             and all(x['status'] in ('proved', 'conditional') for x in fns):
         hit = ['accepted, only library functions assumed']

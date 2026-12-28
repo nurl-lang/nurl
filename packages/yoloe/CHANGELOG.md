@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0] — 2026-12-28
+
+### Added
+
+- Builds and runs on Windows (AGORA-1841): `detect` and `seg` on a picture. `cam` reads its camera through Video4Linux2 and stays on Linux.
+
+### Changed
+
+- The preview window stands on `stdlib/ext/canvas.nu` instead of binding libX11 itself, so building the package no longer asks for libX11. The window needs the `canvas_try_open` of the NURL after 0.106.0.
+- Escape, a click in the window or its close button ends the preview. Any other key used to end it too.
+- `src/window.nu`: `XWin` and `xwin_*` are `Win` and `win_*` now. No function of the module is `unsafe`.
+
 ## [0.9.2] — 2026-12-25
 
 ### Changed
