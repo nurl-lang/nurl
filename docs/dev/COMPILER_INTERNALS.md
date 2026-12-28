@@ -427,6 +427,9 @@ address as text.
    ownership changes the `borrow_*` goldens are the behavioural spec, and
    a new expression form needs its core IR hook
    ([CORE_IR.md §4](CORE_IR.md#4-completeness-is-checked-not-assumed)).
+   One that means to change no verdict, a merge into the engine included, is
+   held to the compiler before it: `python3 tools/fuzz/owndiff.py --base REF`
+   ([tools/fuzz](../../tools/fuzz/README.md#two-compilers-over-ownership-owndiffpy)).
 4. `./tools/memgate.sh`: the peak-RSS budget.
 5. `./tools/dcegate.sh`: the dead-function pass still drops unreachable
    code and still keeps the indirect routes (dyn vtable thunks, `% Drop`,
