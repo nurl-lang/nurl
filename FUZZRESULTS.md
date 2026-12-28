@@ -5,18 +5,23 @@
 > the same way `bench.yml` commits the benchmark numbers. Do not edit by hand;
 > curate the findings log in [`tools/fuzz/FINDINGS.json`](tools/fuzz/FINDINGS.json).
 
-_Last run: **2026-12-21** · toolchain `9efdac1` · commit `9efdac1`_
+_Last run: **2026-12-28** · toolchain `0a160d2` · commit `0a160d2`_
 
-**Latest run:** ✅ **clean** — no findings
+**Latest run:** ❌ **367 finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)
 
 | family | configuration | executions | pass | findings | sanitized runs | wasm runs |
 |---|---|---:|---:|---:|---:|---:|
-| `differential-int` | seeds 1–1500, size=12, depth=4 | 1500 | 1500 | 0 | 0 | 150 |
+| `altered-programs` | seeds None–0, size=None, depth=None | 0 | 59996 | 4 | 0 | 0 |
+| `differential-int` | seeds 56001–57500, size=12, depth=4 | 1500 | 1355 | 145 | 0 | 129 |
+| `library-differential` | seed 84, 16 groups | 235668 | 235668 | 0 | 235668 | 0 |
+| `library-differential` | seed 85, 16 groups | 235380 | 235380 | 0 | 235380 | 0 |
+| `library-differential` | seed 86, 16 groups | 235180 | 235180 | 0 | 235180 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=1 | 4000 | 4000 | 0 | 4000 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=2 | 4000 | 4000 | 0 | 4000 | 0 |
-| `parser-mutational` | 4 min × 14 targets, rng-seed=27 | 3123456 | 3123456 | 0 | 3123456 | 0 |
-| `reject-inverse` | seeds 1–400, depth=3 | 400 | 400 | 0 | 0 | 0 |
-| `differential-struct` | seeds 1–600, size=14, depth=3 | 600 | 600 | 0 | 120 | 120 |
+| `parser-mutational` | 4 min × 14 targets, rng-seed=28 | 2933312 | 2933312 | 0 | 2933312 | 0 |
+| `reject-inverse` | seeds 56001–56400, depth=3 | 400 | 400 | 0 | 0 | 0 |
+| `differential-struct` | seeds 56001–56600, size=14, depth=3 | 600 | 384 | 216 | 73 | 73 |
+| `type-matrix` | 9419 accepted, 132677 rejected, 26564 mended | 142096 | 142094 | 2 | 0 | 0 |
 
 Parser targets (all `parser-mutational` legs of this run):
 
@@ -24,24 +29,24 @@ Parser targets (all `parser-mutational` legs of this run):
 |---|---:|---:|---:|
 | `cbor` | 704 | 0.0 | 0 |
 | `csr` | 1216 | 0.0 | 0 |
-| `h2` | 79072 | 4.0 | 0 |
-| `h2frame` | 418176 | 4.0 | 0 |
-| `h3frame` | 416064 | 4.0 | 0 |
-| `hpack` | 356608 | 4.0 | 0 |
-| `http1` | 80816 | 4.0 | 0 |
-| `http1resp` | 73920 | 4.0 | 0 |
+| `h2` | 81456 | 4.0 | 0 |
+| `h2frame` | 392256 | 4.0 | 0 |
+| `h3frame` | 388864 | 4.0 | 0 |
+| `hpack` | 318912 | 4.0 | 0 |
+| `http1` | 83120 | 4.0 | 0 |
+| `http1resp` | 79888 | 4.0 | 0 |
 | `json` | 1024 | 0.0 | 0 |
-| `mqtt` | 72944 | 4.0 | 0 |
+| `mqtt` | 83264 | 4.0 | 0 |
 | `msgpack` | 1056 | 0.0 | 0 |
-| `multipart` | 542016 | 4.0 | 0 |
+| `multipart` | 504384 | 4.0 | 0 |
 | `pem` | 832 | 0.0 | 0 |
-| `qpack` | 428416 | 4.0 | 0 |
-| `tls` | 43936 | 4.0 | 0 |
-| `tlscert` | 20864 | 4.0 | 0 |
-| `tlscli` | 67632 | 4.0 | 0 |
+| `qpack` | 403968 | 4.0 | 0 |
+| `tls` | 43392 | 4.0 | 0 |
+| `tlscert` | 17984 | 4.0 | 0 |
+| `tlscli` | 65232 | 4.0 | 0 |
 | `toml` | 800 | 0.0 | 0 |
-| `urlish` | 458816 | 4.0 | 0 |
-| `ws` | 64176 | 4.0 | 0 |
+| `urlish` | 407296 | 4.0 | 0 |
+| `ws` | 63296 | 4.0 | 0 |
 | `x509` | 832 | 0.0 | 0 |
 | `xml` | 704 | 0.0 | 0 |
 | `yaml` | 832 | 0.0 | 0 |
@@ -51,6 +56,9 @@ Parser targets (all `parser-mutational` legs of this run):
 - **`differential-int`** — `gen.py` — random integer/float expression trees with a Python oracle; compiled at `-O0` and `-O2`, both outputs must equal the oracle bit for bit.
 - **`differential-struct`** — `genprog.py` — whole structural programs (enums with N-ary mixed payloads, match guards/or-patterns/literal constraints, struct field writes, nested aggregates and struct-payload enums, generic functions and generic structs, `?T` / `!T E` with `\` propagation, traits with default methods and bounds, closures, while/foreach with `break`/`continue`, defer, `% Drop`, string/Vec/slice ownership incl. containers of structs, helper calls, recursion) with a statement-level oracle; `-O0` vs `-O2` vs oracle, plus an ASan+LSan leg and a wasm32-wasi/wasmtime leg on sampled seeds.
 - **`reject-inverse`** — `genreject.py` — the inverse oracle: programs that are ownership violations by construction (alias double free, use after move, loop-carried free, iterator invalidation), crossed with every context the language offers (`?` arms, loops, foreach, bare blocks, defers, `??` arms, helpers, generic bodies, trait methods, closure bodies) and nested. Each MUST be rejected, with the diagnostic that violation deserves — a program that compiles, or one rejected for an unrelated reason, is the finding.
+- **`library-differential`** — `libdiff.py` — library functions on generated inputs (numbers, text, dates, zones, JSON, YAML, TOML, XML, CBOR, MessagePack, CSV, deflate, regular expressions, containers) against Python's own answers.
+- **`type-matrix`** — `typematrix.py` — every construct with a value of every type in every one of its places: what nurlc accepts, `llvm-as` and clang accept; what it refuses has a position, the source line and a caret, and the program compiles once the code its message says to write stands in the value's place.
+- **`altered-programs`** — `alter.py` — programs of the tree with one word replaced, put in, left out, doubled or swapped, or the file cut there: what nurlc accepts, `llvm-as` and clang accept; what it refuses has a position, the source line and a caret.
 - **`parser-mutational`** — `fuzz_parsers.py` — mutated seeds, real captures and generated message streams for the untrusted-input parsers against an ASan+UBSan+LSan harness: the data formats (x509/DER with structure-aware TLV mutation, CSR, PEM, cbor, msgpack, json, yaml, xml, toml) and the network-facing protocol stacks, driven over loopback where the real code reads a socket (HTTP/1.1 server and client, HTTP/2 + HPACK, HTTP/3 frames + QPACK, TLS records + ClientHello / ServerHello / Certificate chain, WebSocket incl. permessage-deflate, MQTT, multipart, URL / query / cookie); any crash / OOB / UB / leak / oversized allocation / hang is a finding.
 
 A **finding** is any of: output divergence from the oracle at either
