@@ -921,6 +921,8 @@ if (( RUN_TESTS == 1 )); then
     # compile_scaling: the bytes a compile allocates and the strings it
     # compares grow linearly with a program's functions, instances, types,
     # impls and traits (AGORA-1433, AGORA-1444).
+    # alloc_threads: blocks one thread is given and another gives back to
+    # libc leave libc's chunks as they were.
     # alloc_attrs: a block one module allocates and another clears becomes
     # a nurl_zalloc while the program links, and the runtime still has it;
     # a secret wiped just before its block is released is wiped (AGORA-1385).
@@ -934,7 +936,7 @@ if (( RUN_TESTS == 1 )); then
     # cond_wait_clock: a bounded wait on a condition variable lasts as long as
     # asked when the wall clock is an hour off (AGORA-1960).
     step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling cond_wait_clock
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

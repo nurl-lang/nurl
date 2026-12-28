@@ -38,6 +38,7 @@ public import B.Mlkem
 public import B.RsaMont
 public import B.Tls
 public import B.RawHand
+public import B.Exit
 
 @[expose] public section
 

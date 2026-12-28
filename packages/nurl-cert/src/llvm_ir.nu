@@ -1730,6 +1730,11 @@ $ `util.nu`
             } {}
         } {}
     } {}
+    // (The runtime's empty text, declared here and not made here: a name of
+    // decl_fns, as its functions are.)
+    ? & ! . st in_fn != 0 ( nurl_str_eq rs `@nurl_empty_blk = external global [128 x i8], align 64` ) {
+        ( ll_map_set . st decl_fns `nurl_empty_blk` 1 )
+    } {}
     // `%Name = type T`
     ? & ! . st in_fn ( string_starts_with raw `%` ) {
         : ( Slice u ) rt ( slice_of_str rs )

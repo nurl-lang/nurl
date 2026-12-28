@@ -323,7 +323,7 @@ function, when the function has earned it. Compiling a record costs a hundred
 times what interpreting it does, and most functions of a large program run a
 few times. So the interpreter runs a function first; a call counts as one pass
 over its records, and the driver looks every 512 records at which loop it is
-in. After 256 passes the function is compiled, and a loop that gets there goes
+in. After 64 passes the function is compiled, and a loop that gets there goes
 on in the code, from its head: tier 8 makes an entry there that takes the
 interpreter's slots into its registers (`NURL_NWASM_TIER=<passes>` sets the
 number; 0 compiles everything at its first call). Everything else —
