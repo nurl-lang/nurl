@@ -104,6 +104,16 @@ theorem callPost_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f')
 def SameCalls (s s' : Stmt) : Prop :=
   (∀ g, g ∈ s.calls ↔ g ∈ s'.calls) ∧ s.hasThru = s'.hasThru
 
+/-- An *open* stub's body (AGORA-1644): one of which nothing is said, not
+    even whom it calls. Its function calls code that has no place in the
+    program (`CompletesOpen`). -/
+def _root_.A2.Stmt.isOpenB : Stmt → Bool
+  | .seq .panic .panic => true
+  | _ => false
+
+/-- Does the program hold an open stub? -/
+def hasOpenB (P : Prog) : Bool := P.any (·.body.isOpenB)
+
 /-- `P'` completes `P` at the assumed indices `A`. -/
 structure Completes (A : List Nat) (P P' : Prog) : Prop where
   len : P'.length = P.length
@@ -111,55 +121,135 @@ structure Completes (A : List Nat) (P P' : Prog) : Prop where
   stub : ∀ i ∈ A, ∃ f f', P[i]? = some f ∧ P'[i]? = some f' ∧ SameSig f f' ∧
     SameCalls f.body f'.body ∧ ∃ s, f.body = .seq s .panic
 
-/-- At every index, the two programs hold functions with the same callees
-    and the same `hasThru` (or neither holds one). -/
-theorem Completes.calls_at {A : List Nat} {P P' : Prog} (hc : Completes A P P') (i : Nat) :
+/-- `P'` completes a program `P` some of whose code has no place in it
+    (AGORA-1644): `Completes`, but an open stub fixes the signature alone, and
+    where `P` has one, `P'` may hold more functions, past `P`'s own: the ones
+    the open stub's real body calls, which `P` has no picture of. -/
+structure CompletesOpen (A : List Nat) (P P' : Prog) : Prop where
+  len : P'.length = P.length ∨ P.length ≤ P'.length ∧ hasOpenB P = true
+  keep : ∀ i, i ∉ A → i < P.length → P'[i]? = P[i]?
+  stub : ∀ i ∈ A, ∃ f f', P[i]? = some f ∧ P'[i]? = some f' ∧ SameSig f f' ∧
+    (f.body.isOpenB = true ∨ SameCalls f.body f'.body) ∧ ∃ s, f.body = .seq s .panic
+
+theorem Completes.toOpen {A : List Nat} {P P' : Prog} (h : Completes A P P') : CompletesOpen A P P' :=
+  ⟨.inl h.len, fun i hi _ => h.keep i hi, fun i hi =>
+    let ⟨f, f', h1, h2, h3, h4, h5⟩ := h.stub i hi; ⟨f, f', h1, h2, h3, .inr h4, h5⟩⟩
+
+/-- `f` names no function of `P`, or one that is no open stub. -/
+def NotOpen (P : Prog) (f : Nat) : Prop := ∀ fn, P[f]? = some fn → fn.body.isOpenB = false
+
+/-- What a program with an open stub must be (`openOKB` decides it): an open
+    stub takes no parameters, and no function calls one, nor an index past the
+    program's end. So no typing of `P` reads what a completion adds. -/
+def OpenOK (P : Prog) : Prop :=
+  ∀ (f : Nat) (fn : Fn), P[f]? = some fn → (fn.body.isOpenB = true → fn.params = []) ∧
+    ∀ g ∈ fn.body.calls, g < P.length ∧ NotOpen P g
+
+/-- `CompletesOpen`, of a program whose open stubs are `OpenOK`. -/
+structure CompletesO (A : List Nat) (P P' : Prog) : Prop extends CompletesOpen A P P' where
+  opn : hasOpenB P = true → OpenOK P
+
+theorem not_open_of {P : Prog} (h : hasOpenB P = false) (f : Nat) : NotOpen P f := by
+  intro fn hf
+  have := List.any_eq_false.mp h fn (List.mem_of_getElem? hf)
+  simpa using this
+
+/-- A function with a parameter is no open stub. -/
+theorem CompletesO.not_open {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {fn : Fn}
+    (hf : P[f]? = some fn) (hp : fn.params ≠ []) : NotOpen P f := by
+  intro fn' hf'
+  rw [hf] at hf'; cases hf'
+  cases ho : fn.body.isOpenB with
+  | false => rfl
+  | true =>
+    have hP : hasOpenB P = true := List.any_eq_true.mpr ⟨fn, List.mem_of_getElem? hf, ho⟩
+    exact absurd ((hc.opn hP f fn hf).1 ho) hp
+
+/-- A callee of a function of `P` is one of `P`'s and no open stub, but where
+    no program with more functions is spoken of. -/
+theorem CompletesO.callee {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f g : Nat} {fn : Fn}
+    (hf : P[f]? = some fn) (hg : g ∈ fn.body.calls) : (g < P.length ∨ P'.length = P.length) ∧ NotOpen P g := by
+  cases h : hasOpenB P with
+  | false =>
+    refine ⟨.inr ?_, not_open_of h g⟩
+    rcases hc.len with h' | ⟨_, h'⟩
+    · exact h'
+    · rw [h] at h'; cases h'
+  | true => exact ⟨.inl ((hc.opn h f fn hf).2 g hg).1, ((hc.opn h f fn hf).2 g hg).2⟩
+
+/-- At every index of `P`, the two programs hold functions with the same
+    callees and the same `hasThru`, but at an open stub. -/
+theorem CompletesO.calls_at {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {i : Nat}
+    (hi : i < P.length ∨ P'.length = P.length) (hn : NotOpen P i) :
     (P[i]? = none ∧ P'[i]? = none) ∨
       ∃ f f', P[i]? = some f ∧ P'[i]? = some f' ∧ SameCalls f.body f'.body := by
-  by_cases hA : i ∈ A
-  · obtain ⟨f, f', hf, hf', _, hs, _⟩ := hc.stub i hA
-    exact Or.inr ⟨f, f', hf, hf', hs⟩
-  · have hk := hc.keep i hA
-    cases h : P[i]? with
-    | none => exact Or.inl ⟨rfl, by rw [hk, h]⟩
-    | some f =>
-      exact Or.inr ⟨f, f, rfl, by rw [hk, h], fun _ => Iff.rfl, rfl⟩
+  rcases Nat.lt_or_ge i P.length with hlt | hge
+  · by_cases hA : i ∈ A
+    · obtain ⟨f, f', hf, hf', _, hs, _⟩ := hc.stub i hA
+      rcases hs with ho | hs
+      · rw [hn f hf] at ho; cases ho
+      · exact Or.inr ⟨f, f', hf, hf', hs⟩
+    · have hk := hc.keep i hA hlt
+      have hf : P[i]? = some P[i] := List.getElem?_eq_getElem hlt
+      exact Or.inr ⟨P[i], P[i], hf, by rw [hk, hf], fun _ => Iff.rfl, rfl⟩
+  · refine Or.inl ⟨List.getElem?_eq_none hge, List.getElem?_eq_none ?_⟩
+    rcases hi with h | h
+    · omega
+    · omega
 
 /-- `ThruFn` carries over from `P` to a completion. -/
-theorem ThruFn.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') :
+theorem ThruFn.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') :
     ∀ {g : Nat}, ThruFn P g → ThruFn P' g := by
   intro g h
+  -- (an open stub changes nothing and calls nobody)
+  have hno : ∀ {f : Nat} {fn : Fn}, P[f]? = some fn → (fn.body.hasThru = true ∨ ∃ g, g ∈ fn.body.calls) →
+      NotOpen P f := by
+    intro f fn hf h fn' hf'
+    rw [hf] at hf'; cases hf'
+    cases hb : fn.body with
+    | seq a b =>
+      cases a <;> cases b <;> simp_all [Stmt.isOpenB, Stmt.hasThru, Stmt.calls]
+    | _ => rfl
   induction h with
   | @here f fn hf hb =>
-    rcases hc.calls_at f with ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
+    rcases hc.calls_at (.inl (List.getElem?_eq_some_iff.mp hf).1) (hno hf (.inl hb)) with ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
     · rw [h0] at hf; cases hf
     · rw [h1] at hf; cases hf
       exact .here h2 (by rw [← hs.2]; exact hb)
   | @call f g' fn hf hg _ ih =>
-    rcases hc.calls_at f with ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
+    rcases hc.calls_at (.inl (List.getElem?_eq_some_iff.mp hf).1) (hno hf (.inr ⟨g', hg⟩)) with
+      ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
     · rw [h0] at hf; cases hf
     · rw [h1] at hf; cases hf
       exact .call h2 ((hs.1 g').mp hg) ih
 
-/-- … and back from the completion to `P`. -/
-theorem ThruFn.uncomplete {A : List Nat} {P P' : Prog} (hc : Completes A P P') :
-    ∀ {g : Nat}, ThruFn P' g → ThruFn P g := by
-  intro g h
+/-- … and back from the completion to `P`, of a function of `P`'s that is no
+    open stub. -/
+theorem ThruFn.uncomplete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') :
+    ∀ {g : Nat}, (g < P.length ∨ P'.length = P.length) → NotOpen P g → ThruFn P' g → ThruFn P g := by
+  intro g hi hn h
   induction h with
   | @here f fn hf hb =>
-    rcases hc.calls_at f with ⟨_, h0⟩ | ⟨f1, f2, h1, h2, hs⟩
+    rcases hc.calls_at hi hn with ⟨_, h0⟩ | ⟨f1, f2, h1, h2, hs⟩
     · rw [h0] at hf; cases hf
     · rw [h2] at hf; cases hf
       exact .here h1 (by rw [hs.2]; exact hb)
   | @call f g' fn hf hg _ ih =>
-    rcases hc.calls_at f with ⟨_, h0⟩ | ⟨f1, f2, h1, h2, hs⟩
+    rcases hc.calls_at hi hn with ⟨_, h0⟩ | ⟨f1, f2, h1, h2, hs⟩
     · rw [h0] at hf; cases hf
     · rw [h2] at hf; cases hf
-      exact .call h1 ((hs.1 g').mpr hg) ih
+      have hg' := (hs.1 g').mpr hg
+      obtain ⟨hi', hn'⟩ := hc.callee h1 hg'
+      exact .call h1 hg' (ih hi' hn')
 
-theorem ThruFn.complete_iff {A : List Nat} {P P' : Prog} (hc : Completes A P P') (g : Nat) :
-    ThruFn P' g ↔ ThruFn P g :=
-  ⟨ThruFn.uncomplete hc, ThruFn.complete hc⟩
+/-- … of one with a parameter. -/
+theorem ThruFn.back {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {fn : Fn}
+    (hf : P[f]? = some fn) (hp : fn.params ≠ []) (h : ThruFn P' f) : ThruFn P f :=
+  ThruFn.uncomplete hc (.inl (List.getElem?_eq_some_iff.mp hf).1) (hc.not_open hf hp) h
+
+theorem ThruFn.complete_iff {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {g : Nat}
+    (hi : g < P.length) (hn : NotOpen P g) : ThruFn P' g ↔ ThruFn P g :=
+  ⟨ThruFn.uncomplete hc (.inl hi) hn, ThruFn.complete hc⟩
 
 end C
 
@@ -169,33 +259,47 @@ open A2
 /-- `CallThruOK` over `P` is `CallThruOK` over `P'` for a callee of the same
     signature that calls no more, when `P'` has no more `ThruFn`s. -/
 theorem CallThruOK.transfer {P P' : Prog} {Γ : Ctx} {F : List Var} {fn fn' : Fn} {args : List Var}
-    (hthru : ∀ g, ThruFn P' g → ThruFn P g) (hs : SameSig fn fn')
-    (hcalls : ∀ g ∈ fn'.body.calls, g ∈ fn.body.calls) :
+    (hs : SameSig fn fn')
+    (hcalls : ∀ g ∈ fn'.body.calls, g ∈ fn.body.calls ∧ (ThruFn P' g → ThruFn P g)) :
     CallThruOK P Γ F fn args → CallThruOK P' Γ F fn' args := by
   intro h
   obtain ⟨h1, rest⟩ := h
-  refine ⟨fun g hg ht => h1 g (hcalls g hg) (hthru g ht), ?_⟩
+  refine ⟨fun g hg ht => h1 g (hcalls g hg).1 ((hcalls g hg).2 ht), ?_⟩
   rw [← hs.params, callPost_sig hs, ← hs.thruOn]
   exact rest
 
 /-- A function of `P` has, at its index in a completion, one of the same
-    signature, callees and `hasThru`. -/
-theorem Completes.fn_at {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {fn : Fn}
+    signature, and of the same callees and `hasThru` unless it is an open
+    stub, which takes no parameters. -/
+theorem CompletesO.fn_at {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {fn : Fn}
     (hf : P[f]? = some fn) :
-    ∃ fn', P'[f]? = some fn' ∧ SameSig fn fn' ∧ SameCalls fn.body fn'.body := by
-  rcases hc.calls_at f with ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
-  · rw [h0] at hf; cases hf
-  · rw [h1] at hf; cases hf
-    refine ⟨f2, h2, ?_, hs⟩
+    ∃ fn', P'[f]? = some fn' ∧ SameSig fn fn' ∧
+      (fn.params = [] ∧ fn.body.isOpenB = true ∨ NotOpen P f ∧ SameCalls fn.body fn'.body) := by
+  have hlt : f < P.length := (List.getElem?_eq_some_iff.mp hf).1
+  cases ho : fn.body.isOpenB with
+  | false =>
+    have hn : NotOpen P f := fun fn1 h1 => by rw [hf] at h1; cases h1; exact ho
+    rcases hc.calls_at (.inl hlt) hn with ⟨h0, _⟩ | ⟨f1, f2, h1, h2, hs⟩
+    · rw [h0] at hf; cases hf
+    · rw [h1] at hf; cases hf
+      refine ⟨f2, h2, ?_, .inr ⟨hn, hs⟩⟩
+      by_cases hA : f ∈ A
+      · obtain ⟨g1, g2, hg1, hg2, hsig, -⟩ := hc.stub f hA
+        rw [h1] at hg1; rw [h2] at hg2; cases hg1; cases hg2; exact hsig
+      · have := hc.keep f hA hlt; rw [h1, h2] at this; cases this; rfl
+  | true =>
+    have hP : hasOpenB P = true := List.any_eq_true.mpr ⟨fn, List.mem_of_getElem? hf, ho⟩
+    have hp := (hc.opn hP f fn hf).1 ho
     by_cases hA : f ∈ A
     · obtain ⟨g1, g2, hg1, hg2, hsig, -⟩ := hc.stub f hA
-      rw [h1] at hg1; rw [h2] at hg2; cases hg1; cases hg2; exact hsig
-    · have := hc.keep f hA; rw [h1, h2] at this; cases this; rfl
+      rw [hf] at hg1; cases hg1
+      exact ⟨g2, hg2, hsig, .inl ⟨hp, rfl⟩⟩
+    · exact ⟨fn, by rw [hc.keep f hA hlt, hf], rfl, .inl ⟨hp, rfl⟩⟩
 
 /-- What a call asks of a callee's `thru` parameters reads its signature and
     the callees of its body, which a completion keeps. -/
-theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f f' : Fn}
-    (hs : SameSig f f') (hcl : SameCalls f.body f'.body) {Γ : Ctx} {F : List Var} {args : List Var}
+theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f f' : Fn}
+    {i : Nat} (hf : P[i]? = some f) (hs : SameSig f f') (hcl : SameCalls f.body f'.body) {Γ : Ctx} {F : List Var} {args : List Var}
     (h : ThruCallOK P Γ F f args) : ThruCallOK P' Γ F f' args := by
   have hsig : f.sig = f'.sig := hs
   have hth : f.thru = f'.thru := by have := congrArg Fn.thru hsig; simpa [Fn.sig] using this
@@ -214,13 +318,16 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
     · rw [← hth]; exact h2 o (by rw [ho]; exact ho')
     · rw [← hth]; exact h5 jk (by rw [hl, hrh]; exact hjk)
     · -- (a through-changing callee is a `thru` one, in the completion too)
-      obtain ⟨fg, hfg, hth⟩ := h3 g ((hcl.1 g).mpr hg) (ThruFn.uncomplete hc hgt)
+      have hgc := (hcl.1 g).mpr hg
+      have hge := hc.callee hf hgc
+      obtain ⟨fg, hfg, hth⟩ := h3 g hgc (ThruFn.uncomplete hc hge.1 hge.2 hgt)
+      have hlt : g < P.length := (List.getElem?_eq_some_iff.mp hfg).1
       by_cases hA : g ∈ A
       · obtain ⟨f1, f1', hf1, hf1', hs1, _, _⟩ := hc.stub g hA
         rw [hfg] at hf1; cases hf1
         exact ⟨f1', hf1', by rw [← hs1.thruOn]; exact hth.1, fun hne' => by
           rw [← hs1.thruPart, ← hs1.thruOn]; exact hth.2 (by rw [hs.thruPart]; exact hne')⟩
-      · exact ⟨fg, by rw [hc.keep g hA]; exact hfg, hth.1, fun hne' => hth.2 (by rw [hs.thruPart]; exact hne')⟩
+      · exact ⟨fg, by rw [hc.keep g hA hlt]; exact hfg, hth.1, fun hne' => hth.2 (by rw [hs.thruPart]; exact hne')⟩
   · obtain ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, hsurv, hmut, hsh, hsp, hshape, hpart, hnrb⟩ :=
       h.2 q (by rw [hs.thruOn]; exact hq)
     refine ⟨Ea, hEa, hl, hcan, hF, hdb, hds, hno, hargs, hne, fun i hi => ?_, hmut, hsh, hsp, hshape,
@@ -230,7 +337,7 @@ theorem ThruCallOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
     rw [he]; exact hsurv i hi'
 
 /-- A call typed over `P` is typed over a completion. -/
-theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {Γ : Ctx} {F : List Var}
     {f : Nat} {args : List Var} {E : Entry} {Γ' : Ctx} :
     CallT P Γ F f args E Γ' → CallT P' Γ F f args E Γ' := by
   intro h
@@ -238,15 +345,25 @@ theorem CallT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ 
   obtain ⟨fn', hf', hs, hsc⟩ := hc.fn_at hf
   refine ⟨fn', hf', ?_⟩
   rw [← hs.params, callRes_sig hs, callPost_sig hs]
-  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.complete hc hs hsc hton⟩
-  rcases hthru (ThruFn.uncomplete hc ht) with hr | hk
+  rcases hsc with ⟨hp, -⟩ | ⟨hn, hsc⟩
+  · -- (an open stub: called with nothing)
+    have ha : args = [] := by rw [hp] at hlen; exact List.length_eq_zero_iff.mp hlen
+    subst ha
+    refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun _ => Or.inl fun r hr => ?_, ThruCallOK.nil ?_⟩
+    · simp [callR] at hr
+    · have h0 : fn'.params = [] := hs.params ▸ hp
+      simp [Fn.thruOn, h0]
+  refine ⟨hlen, hargs, hnf, hds, hE, hΓ, fun ht => ?_, ThruCallOK.complete hc hf hs hsc hton⟩
+  rcases hthru (ThruFn.uncomplete hc (.inl (List.getElem?_eq_some_iff.mp hf).1) hn ht) with hr | hk
   · exact Or.inl hr
-  · exact Or.inr (hk.imp (CallThruOK.transfer (fun _ => ThruFn.uncomplete hc) hs (fun g hg => (hsc.1 g).mpr hg))
-      fun hne => by rw [← hs.thruOn]; exact hne)
+  · refine Or.inr (hk.imp (CallThruOK.transfer hs fun g hg => ?_) fun hne => by rw [← hs.thruOn]; exact hne)
+    have hgc := (hsc.1 g).mpr hg
+    have hge := hc.callee hf hgc
+    exact ⟨hgc, ThruFn.uncomplete hc hge.1 hge.2⟩
 
 /-- AGORA-1528: ... and what a direct call writes back is by the callee's
     signature. -/
-theorem CallBT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+theorem CallBT.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {Γ : Ctx} {F : List Var}
     {f : Nat} {args : List Var} {E : Entry} {Γ' : Ctx} :
     CallBT P Γ F f args E Γ' → CallBT P' Γ F f args E Γ' := by
   rintro ⟨fn, Γ1, hf, h, hb, rfl⟩
@@ -255,7 +372,7 @@ theorem CallBT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ
   exact ⟨fn', Γ1, hf', CallT.complete hc h, fun a ha => hb a (hbk ▸ ha), by rw [hbk]⟩
 
 /-- AGORA-1174: a kept call reads only its callee's signature. -/
-theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {F : List Var}
+theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {Γ : Ctx} {F : List Var}
     {x : Var} {f : Nat} {args : List Var} {j : Nat} {u : Ty} {sv : Var} :
     KeptCall P Γ F x f args j u sv → KeptCall P' Γ F x f args j u sv := by
   rintro ⟨fn, hf, hro, hrd, hu, hjk, hpj, rest⟩
@@ -265,51 +382,51 @@ theorem KeptCall.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {
 
 /-- A function whose body is no stub's (`.seq _ .panic`) is outside `A`:
     the completion holds the very same function. -/
-theorem Completes.same_of_shape {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {fn : Fn}
+theorem CompletesO.same_of_shape {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {fn : Fn}
     (hf : P[f]? = some fn) (hb : ∀ s, fn.body ≠ .seq s .panic) : P'[f]? = some fn := by
   by_cases hA : f ∈ A
   · obtain ⟨g1, _, hg1, _, _, _, s, hs⟩ := hc.stub f hA
     rw [hf] at hg1; cases hg1; exact absurd hs (hb s)
-  · rw [hc.keep f hA, hf]
+  · rw [hc.keep f hA (List.getElem?_eq_some_iff.mp hf).1, hf]
 
-theorem DtorOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
+theorem DtorOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} :
     DtorOK P f t → DtorOK P' f t := by
   intro ⟨fn, hf, hp, hr, ho, hl, hrh, hoh, hth, hton⟩
   obtain ⟨fn', hf', hs, -⟩ := hc.fn_at hf
   exact ⟨fn', hf', hs.params ▸ hp, hs.resTy ▸ hr, hs.resOwn ▸ ho, hs.lends ▸ hl, hs.rholds ▸ hrh,
-    hs.outHolds ▸ hoh, fun h => hth (ThruFn.uncomplete hc h), hs.thruOn ▸ hton⟩
+    hs.outHolds ▸ hoh, fun h => hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h), hs.thruOn ▸ hton⟩
 
-theorem GlueOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
+theorem GlueOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} :
     GlueOK P f t → GlueOK P' f t := by
   intro ⟨fn, a, b, hf, ht, hp, hr, ho, hl, hrh, hoh, hth, x, z, s, hb, hg⟩
   have hf' := hc.same_of_shape hf (by intro s' h; rw [hb] at h; cases h)
-  exact ⟨fn, a, b, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.uncomplete hc h), x, z, s, hb, hg⟩
+  exact ⟨fn, a, b, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h), x, z, s, hb, hg⟩
 
-theorem EnumGlueOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
+theorem EnumGlueOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} :
     EnumGlueOK P f t → EnumGlueOK P' f t := by
   intro ⟨fn, a, b, sa, sb, hf, ht, hp, hr, ho, hl, hrh, hoh, hth, hb, rest⟩
   have hf' := hc.same_of_shape hf (by intro s' h; rw [hb] at h; cases h)
-  exact ⟨fn, a, b, sa, sb, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.uncomplete hc h), hb, rest⟩
+  exact ⟨fn, a, b, sa, sb, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h), hb, rest⟩
 
-theorem ImplGlueOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} {h i : Nat} :
+theorem ImplGlueOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} {h i : Nat} :
     ImplGlueOK P f t h i → ImplGlueOK P' f t h i := by
   intro ⟨fn, w, r, e, hf, hst, hp, hr, ho, hl, hrh, hoh, hth, hg, hd, hb⟩
   have hf' := hc.same_of_shape hf (by intro s' h; rw [hb] at h; cases h)
-  refine ⟨fn, w, r, e, hf', hst, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.uncomplete hc h), ?_,
+  refine ⟨fn, w, r, e, hf', hst, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h), ?_,
     DtorOK.complete hc hd, hb⟩
   rcases hg with hg | hg
   · exact Or.inl (GlueOK.complete hc hg)
   · exact Or.inr (EnumGlueOK.complete hc hg)
 
-theorem ClosureGlueOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
+theorem ClosureGlueOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} :
     ClosureGlueOK P f t → ClosureGlueOK P' f t := by
   intro ⟨fn, ms, j, σ, sig, r, e, hf, ht, hp, hr, ho, hl, hrh, hoh, hth, hj, hσ, hsp, hb⟩
   have hf' := hc.same_of_shape hf (by intro s' h; rw [hb] at h; cases h)
   obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at hσ
-  exact ⟨fn, ms, j, σ, sig', r, e, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.uncomplete hc h),
+  exact ⟨fn, ms, j, σ, sig', r, e, hf', ht, hp, hr, ho, hl, hrh, hoh, fun h => hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h),
     hj, hσ', hs.params ▸ hsp, hb⟩
 
-theorem DropFnOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t : Ty} :
+theorem DropFnOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t : Ty} :
     DropFnOK P f t → DropFnOK P' f t := by
   rintro (⟨hd, hh⟩ | hg | ⟨h, i, hi⟩ | he | hcl)
   · exact Or.inl ⟨DtorOK.complete hc hd, hh⟩
@@ -318,28 +435,26 @@ theorem DropFnOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {
   · exact Or.inr (Or.inr (Or.inr (Or.inl (EnumGlueOK.complete hc he))))
   · exact Or.inr (Or.inr (Or.inr (Or.inr (ClosureGlueOK.complete hc hcl))))
 
-theorem LetdFn.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {t a : Ty}
+theorem LetdFn.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {t a : Ty}
     {x : Var} {s : Stmt} : LetdFn P f t a x s → LetdFn P' f t a x s := by
   intro ⟨hd, hg⟩
   refine ⟨DropFnOK.complete hc hd, fun g ha hne => ?_⟩
   obtain ⟨i, r, k, hi, hs⟩ := hg g ha hne
   exact ⟨i, r, k, ImplGlueOK.complete hc hi, hs⟩
 
-theorem TakeOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {Γ : Ctx} {r : Rhs} :
+theorem TakeOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {Γ : Ctx} {r : Rhs} :
     TakeOK P Γ r → TakeOK P' Γ r :=
   fun h y Ey g u hr hy ht => EnumGlueOK.complete hc (h y Ey g u hr hy ht)
 
-/-- A function of a completion is one of `P`'s, of the same signature. -/
-theorem Completes.fn_back {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {fn' : Fn}
-    (hf : P'[f]? = some fn') : ∃ fn, P[f]? = some fn ∧ SameSig fn fn' := by
-  rcases hc.calls_at f with ⟨_, h0⟩ | ⟨f1, f2, h1, h2, -⟩
-  · rw [h0] at hf; cases hf
-  · rw [h2] at hf; cases hf
-    obtain ⟨g, hg, hs, -⟩ := hc.fn_at h1
-    rw [h2] at hg; cases hg; exact ⟨f1, h1, hs⟩
+/-- What a completion holds at the index of a function of `P` has its
+    signature. -/
+theorem CompletesO.same_sig {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {fn fn' : Fn}
+    (hf : P[f]? = some fn) (hf' : P'[f]? = some fn') : SameSig fn fn' := by
+  obtain ⟨g, hg, hs, -⟩ := hc.fn_at hf
+  rw [hf'] at hg; cases hg; exact hs
 
 -- One premise of a `StmtT` rule over `P'`, from the same premise over `P`:
--- as it is, or by its transfer lemma (`hc : Completes A P P'`).
+-- as it is, or by its transfer lemma (`hc : CompletesO A P P'`).
 set_option hygiene false in
 local macro "transfer_premise" : tactic =>
   `(tactic| (try (first
@@ -351,7 +466,7 @@ local macro "transfer_premise" : tactic =>
     | (exact LetdFn.complete hc ‹_›)
     | (exact DropFnOK.complete hc ‹_›))))
 
-theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ : Exits} {Γ : Ctx}
+theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {ξ : Exits} {Γ : Ctx}
     {F : List Var} {s : Stmt} {Δ : Ctx} : StmtT P ξ Γ F s Δ → StmtT P' ξ Γ F s Δ := by
   intro h
   induction h
@@ -365,10 +480,11 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case letdk => apply StmtT.letdk <;> transfer_premise
   case letak => apply StmtT.letak <;> transfer_premise
   case letcall =>
-    rename_i hdk _ _
+    rename_i h4 _ _ hdk _ _
     apply StmtT.letcall <;> transfer_premise
     exact fun fn' hf' hro hd => by
-      obtain ⟨fn, hf, hs⟩ := hc.fn_back hf'
+      obtain ⟨fn, _, hf, -⟩ := h4
+      have hs := hc.same_sig hf hf'
       exact hdk fn hf (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)
   case letcallk => apply StmtT.letcallk <;> transfer_premise
   case scope => apply StmtT.scope <;> transfer_premise
@@ -412,7 +528,8 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
     obtain ⟨sig', hσ', hs, -⟩ := hc.fn_at h9
     exact StmtT.callcE h1 h2 h3 h4 h5 h6 h7 h8 hσ' (by rw [← hs.params, ← hs.resOwn]; exact h10)
       (hs.lends ▸ h11) (hs.rholds ▸ h12) (hs.outHolds ▸ h13) h14 h15 (CallT.complete hc h16) ih h18
-      (fun h => h19 (ThruFn.uncomplete hc h))
+      (fun h => h19 (ThruFn.back hc h9 (by
+        rcases h10 with ⟨ps, h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> exact List.cons_ne_nil _ _) h))
       (fun hro hd => hdk (hs.resOwn.trans hro) (by rw [hs.resTy]; exact hd)) hnr hofc
   case scopeD =>
     apply StmtT.scopeD <;> transfer_premise
@@ -426,7 +543,7 @@ theorem StmtT.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {ξ 
   case block => apply StmtT.block <;> transfer_premise
   case loop => apply StmtT.loop <;> transfer_premise
 
-theorem Implements.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {f : Nat} {te : Ty}
+theorem Implements.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {f : Nat} {te : Ty}
     {cs : List (Var × PMode × Ty)} {σ : Nat} : Implements P f te cs σ → Implements P' f te cs σ := by
   intro ⟨fn, sig, hf, hσ, hp, hrv, hr, ho, hl, hrh, hoh, hth, hton⟩
   obtain ⟨fn', hf', hs, -⟩ := hc.fn_at hf
@@ -440,14 +557,14 @@ theorem Implements.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   · rw [← hs.lends, ← hs'.lends]; exact hl
   · rw [← hs.rholds, ← hs'.rholds]; exact hrh
   · rw [← hs.outHolds, ← hs'.outHolds]; exact hoh
-  · obtain ⟨h1, h2, h3, h4⟩ := hth (ThruFn.uncomplete hc h)
+  · obtain ⟨h1, h2, h3, h4⟩ := hth (ThruFn.back hc hf (by rw [hp]; exact List.cons_ne_nil _ _) h)
     exact ⟨ThruFn.complete hc h1, h2, hrecv ▸ h3, hs'.thruOn ▸ h4⟩
 
-theorem CodeOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fs : List Nat} {te : Ty}
+theorem CodeOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {fs : List Nat} {te : Ty}
     {ms : List Nat} {cs : List (Var × PMode × Ty)} : CodeOK P fs te ms cs → CodeOK P' fs te ms cs :=
   fun ⟨hl, h⟩ => ⟨hl, fun j f σ hf hσ => Implements.complete hc (h j f σ hf hσ)⟩
 
-theorem Rhs.codeOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {r : Rhs} :
+theorem Rhs.codeOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {r : Rhs} :
     r.codeOK P → r.codeOK P' := by
   intro h
   cases r with
@@ -457,7 +574,7 @@ theorem Rhs.codeOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P')
   | cellNew t q => exact fun f u hr => DropFnOK.complete hc (h f u hr)
   | _ => trivial
 
-theorem Stmt.codesOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') :
+theorem Stmt.codesOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') :
     ∀ {s : Stmt}, s.codesOK P → s.codesOK P' := by
   intro s
   induction s <;> intro h <;> simp only [Stmt.codesOK] at h ⊢ <;>
@@ -478,7 +595,7 @@ theorem ClosureGlueOK.not_stub {P : Prog} {f : Nat} {u : Ty} {fn : Fn} (hg : Clo
   obtain ⟨fn0, _, _, _, _, _, _, hf0, _, _, _, _, _, _, _, _, _, _, _, hb⟩ := hg
   rw [hf] at hf0; cases hf0; intro s h; rw [hb] at h; cases h
 
-theorem DtorParamsOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} :
+theorem DtorParamsOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {fn : Fn} :
     DtorParamsOK P fn → DtorParamsOK P' fn := by
   intro ⟨h1, h2, h3⟩
   refine ⟨fun i hi hs hd => ?_, h2, fun ho hd => ?_⟩
@@ -493,13 +610,13 @@ theorem DtorParamsOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P
     exact ⟨hasg, g, t, hr, hv, hfn, DropFnOK.complete hc hd'⟩
 
 /-- AGORA-1174: a kept parameter over `P` is kept over a completion. -/
-theorem KeepOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} {j : Nat} :
+theorem KeepOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {fn : Fn} {j : Nat} :
     KeepOK P fn j → KeepOK P' fn j := by
   intro ⟨hj, u, hp, Δ, hb, rest⟩
   exact ⟨hj, u, hp, Δ, StmtT.complete hc hb, rest⟩
 
 /-- A function typed over `P` is typed over a completion. -/
-theorem FnOK.complete {A : List Nat} {P P' : Prog} (hc : Completes A P P') {fn : Fn} :
+theorem FnOK.complete {A : List Nat} {P P' : Prog} (hc : CompletesO A P P') {fn : Fn} :
     FnOK P fn → FnOK P' fn := by
   intro ⟨h1, h2, h3, h4, hk, h5, h6, h7, h8, h9, h10, h11, h12, Δ, hb, rest⟩
   exact ⟨h1, h2, h3, h4, fun j hj => KeepOK.complete hc (hk j hj), h5, h6, h7, h8, h9, h10, h11,
@@ -562,34 +679,119 @@ theorem progOK2BA_sound {P : Prog} {A : List Nat} (h : progOK2BA P A = true) :
     · exact Stmt.isStubB_sound this
     · exact absurd hA ‹i ∉ A›
 
+/-- `f` names no open stub, decided. -/
+def notOpenB (P : Prog) (f : Nat) : Bool := match fnOf P f with
+  | some fn => !fn.body.isOpenB
+  | none => true
+
+theorem notOpenB_sound {P : Prog} {f : Nat} (h : notOpenB P f = true) : NotOpen P f := by
+  intro fn hf
+  rw [notOpenB, fnOf_eq, hf] at h
+  simpa using h
+
+/-- What the checker asks of a program with an open stub (`OpenOK`): nothing
+    of one without. -/
+def openOKB (P : Prog) : Bool :=
+  !hasOpenB P || P.all fun fn => (!fn.body.isOpenB || fn.params.isEmpty) &&
+    fn.body.calls.all fun g => decide (g < P.length) && notOpenB P g
+
+theorem openOKB_sound {P : Prog} (h : openOKB P = true) (ho : hasOpenB P = true) : OpenOK P := by
+  intro f fn hf
+  rw [openOKB, ho] at h
+  simp only [Bool.not_true, Bool.false_or, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true,
+    Bool.not_eq_true', decide_eq_true_eq] at h
+  obtain ⟨h1, h2⟩ := h fn (List.mem_of_getElem? hf)
+  refine ⟨fun hb => ?_, fun g hg => ⟨(h2 g hg).1, notOpenB_sound (h2 g hg).2⟩⟩
+  rcases h1 with h1 | h1
+  · rw [hb] at h1; cases h1
+  · exact List.isEmpty_iff.mp h1
+
+/-- The functions a completion's claim assumes: the program's own at `A`, and
+    every one a completion holds past the program's end. -/
+def openA (A : List Nat) (P P' : Prog) : List Nat :=
+  A ++ (List.range P'.length).filter fun i => decide (P.length ≤ i)
+
+theorem mem_openA {A : List Nat} {P P' : Prog} {i : Nat} :
+    i ∈ openA A P P' ↔ i ∈ A ∨ i < P'.length ∧ P.length ≤ i := by
+  simp [openA]
+
+theorem not_openA {A : List Nat} {P P' : Prog} {i : Nat} (h : i ∉ openA A P P') (hi : i < P'.length) :
+    i ∉ A ∧ i < P.length := by
+  rw [mem_openA] at h
+  exact ⟨fun hA => h (.inl hA), Nat.lt_of_not_le fun hP => h (.inr ⟨hi, hP⟩)⟩
+
+/-- A completion with no function of its own adds nothing to assume. -/
+theorem openA_same {A : List Nat} {P P' : Prog} (h : P'.length = P.length) : openA A P P' = A := by
+  rw [openA, h, List.filter_eq_nil_iff.mpr, List.append_nil]
+  intro i hi
+  simpa using List.mem_range.mp hi
+
 /-- The checker's verdict on a program with assumed functions `A`. -/
 def certOK2BA (P : Prog) (A : List Nat) (s : Stmt) (nv : Nat) : Bool :=
   progOK2BA P A && (checkA2 P s.vars (fun _ => none) [] s).isSome && stmtCodesB P s && s.src &&
-    s.vars.all (fun v => decide (v < nv))
+    s.vars.all (fun v => decide (v < nv)) && openOKB P
 
 /-- A completion of an accepted program is typed. -/
-theorem certOK2BA_typed {P P' : Prog} {A : List Nat} {s : Stmt} {nv : Nat}
-    (h : certOK2BA P A s nv = true) (hc : Completes A P P') (ha : AssumedOK A P') :
-    ProgOK P' ∧ ProgCodes P' ∧ (∃ Δ, StmtT P' .none (fun _ => none) [] s Δ) ∧ s.src = true ∧
-      s.codesOK P' ∧ ∀ v ∈ s.vars, v < nv := by
+theorem certOK2BA_open {P P' : Prog} {A : List Nat} {s : Stmt} {nv : Nat}
+    (h : certOK2BA P A s nv = true) (hc : CompletesOpen A P P') (ha : AssumedOK (openA A P P') P') :
+    CompletesO A P P' ∧ ProgOK P' ∧ ProgCodes P' ∧ (∃ Δ, StmtT P' .none (fun _ => none) [] s Δ) ∧
+      s.src = true ∧ s.codesOK P' ∧ ∀ v ∈ s.vars, v < nv := by
   simp only [certOK2BA, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
     Option.isSome_iff_exists] at h
-  obtain ⟨⟨⟨⟨hP, ⟨Δ, hck⟩⟩, hsc⟩, hs⟩, hv⟩ := h
+  obtain ⟨⟨⟨⟨⟨hP, ⟨Δ, hck⟩⟩, hsc⟩, hs⟩, hv⟩, ho⟩ := h
+  have hc : CompletesO A P P' := ⟨hc, openOKB_sound ho⟩
   obtain ⟨hok, -, -⟩ := progOK2BA_sound hP
   obtain ⟨ht, _⟩ := checkA2_sound (ξ := .none) (fun _ _ => rfl) (fun v hv => hv) hck
   have hfn : ∀ fn ∈ P', FnOK P' fn ∧ fn.body.codesOK P' := by
     intro fn hfn
     obtain ⟨i, hlt, hget⟩ := List.mem_iff_getElem.mp hfn
     have hi : P'[i]? = some fn := by rw [List.getElem?_eq_getElem hlt, hget]
-    by_cases hA : i ∈ A
+    by_cases hA : i ∈ openA A P P'
     · obtain ⟨fn', hf', hok', hc'⟩ := ha i hA
       rw [hi] at hf'; cases hf'; exact ⟨hok', hc'⟩
-    · have hk := hc.keep i hA
+    · obtain ⟨hA, hlt'⟩ := not_openA hA hlt
+      have hk := hc.keep i hA hlt'
       rw [hi] at hk
       obtain ⟨h1, h2⟩ := hok i hA fn hk.symm
       exact ⟨FnOK.complete hc h1, Stmt.codesOK.complete hc h2⟩
-  exact ⟨fun fn h => (hfn fn h).1, fun fn h => (hfn fn h).2, ⟨Δ, StmtT.complete hc ht⟩, hs,
+  exact ⟨hc, fun fn h => (hfn fn h).1, fun fn h => (hfn fn h).2, ⟨Δ, StmtT.complete hc ht⟩, hs,
     Stmt.codesOK.complete hc (stmtCodesB_sound hsc), fun v h => hv v h⟩
+
+/-- … of a program of the same length, with the functions `A` alone assumed. -/
+theorem certOK2BA_typed {P P' : Prog} {A : List Nat} {s : Stmt} {nv : Nat}
+    (h : certOK2BA P A s nv = true) (hc : Completes A P P') (ha : AssumedOK A P') :
+    ProgOK P' ∧ ProgCodes P' ∧ (∃ Δ, StmtT P' .none (fun _ => none) [] s Δ) ∧ s.src = true ∧
+      s.codesOK P' ∧ ∀ v ∈ s.vars, v < nv :=
+  (certOK2BA_open h hc.toOpen (openA_same hc.len ▸ ha)).2
+
+/-- `M.safe`, conditional, of a program with an open stub (AGORA-1644): every
+    completion in which the assumed functions, and the ones it has past the
+    program's own, are well-typed never gets stuck. -/
+theorem cert_safe_open {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : certOK2BA P A s nv = true) :
+    ∀ P', CompletesOpen A P P' → AssumedOK (openA A P P') P' →
+      ∀ m' s', Steps P' (emptyMem nv) s (.ok m' s') → ¬ Stuck P' m' s' := by
+  intro P' hc ha
+  obtain ⟨-, hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2BA_open h hc ha
+  exact fun _ _ hr => memory_safe hok hcodes ht hs hsc hv hr
+
+/-- `M.leak`, conditional, of a program with an open stub, a finished run. -/
+theorem cert_leak_end_open {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : certOK2BA P A s nv = true) :
+    ∀ P', CompletesOpen A P P' → AssumedOK (openA A P P') P' →
+      ∀ m', Steps P' (emptyMem nv) s (.ok m' .skip) →
+        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
+  intro P' hc ha
+  obtain ⟨-, hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2BA_open h hc ha
+  exact fun _ hr => no_leak_end hok hcodes ht hs hsc hv hr
+
+/-- `M.leak`, conditional, of a program with an open stub, a run ended by an
+    uncaught panic. -/
+theorem cert_leak_panic_open {P : Prog} {A : List Nat} {s : Stmt} {nv : Nat} (h : certOK2BA P A s nv = true) :
+    ∀ P', CompletesOpen A P P' → AssumedOK (openA A P P') P' →
+      ∀ m', Steps P' (emptyMem nv) s (.panic m') →
+        (∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none := by
+  intro P' hc ha
+  obtain ⟨-, hok, hcodes, ⟨_, ht⟩, hs, hsc, hv⟩ := certOK2BA_open h hc ha
+  exact fun _ hr => no_leak_panic hok hcodes ht hs hsc hv hr
 
 /-- `M.safe`, conditional: every completion of the program in which the
     assumed functions are well-typed never gets stuck. -/

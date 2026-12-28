@@ -357,3 +357,35 @@ $ `stdlib/std/path.nu`
     ( nurl_eprint a )
     ( nurl_eprintln b )
 }
+
+// (AGORA-1644) Is the term of Program.lean `text` one whose `main` is an open
+// stub (tolean.nu's `__fn_stub`): functions of the program have no place in it?
+// (Read as Lean reads it, whatever spaces, line ends and parentheses stand
+// between its tokens, which shape.nu's grammar allows.)
+@ cert_open String text → b {
+    : ( Slice u ) t ( string_bytes text )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    ~ < a n {
+        ? & == ( slice_byte t a ) 98 ( __nc_open_at t a ) { ^ T } {}
+        = a + a 1
+    }
+    ^ F
+}
+
+@ __nc_open_at ( Slice u ) t i a → b {
+    : ( Slice u ) w ( slice_of_str `body:=.seq.panic.panic` )
+    : i nw ( slice_len [u] w )
+    : i n ( slice_len [u] t )
+    : ~ i k a
+    : ~ i j 0
+    ~ & < k n < j nw {
+        : i c ( slice_byte t k )
+        ? | | | == c 32 == c 10 == c 40 == c 41 {} {
+            ? != c ( slice_byte w j ) { ^ F } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ == j nw
+}
