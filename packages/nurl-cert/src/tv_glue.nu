@@ -155,6 +155,14 @@ $ `tv_help.nu`
         : LlFn g ( vec_at [LlFn] . m fns fi )
         ^ & == 1 ( vec_len [String] . g ptypes ) ( nc_is ( __tg_ll m ( string_clone ( vec_at [String] . g ptypes 0 ) ) ) ty )
     } {}
+    // (where the module defines it, it is given a value of the type, or its address)
+    : i ci ( ll_map_get . ctx fn_ix callee )
+    ? >= ci 0 {
+        : LlFn cf ( vec_at [LlFn] . m fns ci )
+        ? != 1 ( vec_len [String] . cf ptypes ) { ^ F } {}
+        : String pt ( vec_at [String] . cf ptypes 0 )
+        ? ! | ( string_starts_with pt `ptr` ) ( nc_is ( __tg_ll m ( string_clone pt ) ) ty ) { ^ F } {}
+    } {}
     ? ( string_starts_with nm `drop__` ) { ^ ( nc_is mg ( string_data ( string_substr nm 6 - ( string_len nm ) 6 ) ) ) } {}
     // (…a method: one the core IR says takes its value, and the one that type's
     // `drop__T` calls, where the module has it)
@@ -650,6 +658,11 @@ $ `tv_help.nu`
         : TgRes r ( __tg_check_in . h body . h nm m ctx memo journal panics )
         ^ ? == . r status 0 no r
     } {}
+    ? ( __tg_ptr_odd f ) {
+        : ~ TgRes no ( __tg_none ( string_data . f name ) )
+        = . no status 3
+        ^ no
+    } {}
     : TgRes r ( __tg_check_in f . f name m ctx memo journal panics )
     // (a stage releases a share of the value: that the shares make the whole is seen where
     // the destructor it is one of is read; one with nothing in it says nothing itself)
@@ -678,6 +691,12 @@ $ `tv_help.nu`
         = k + k 1
     }
     ^ F
+}
+
+// Is `f` a `drop_ptr__T` that is not given an address, as the runtime does give it?
+@ __tg_ptr_odd LlFn f → b {
+    ? ! ( string_starts_with . f name `__nurl_fn.drop_ptr__` ) { ^ F } {}
+    ^ | != 1 ( vec_len [String] . f ptypes ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` )
 }
 
 // Does `f` do nothing but return?
@@ -710,6 +729,7 @@ $ `tv_help.nu`
         ( ll_map_set . memo right name ? fits 1 0 )
         ^ fits
     } {}
+    ? ( __tg_ptr_odd g ) { ( ll_map_set . memo right name 0 ) ^ F } {}
     : TgRes r ( __tg_check_in g . g name m ctx memo journal panics )
     // (0: not read. Right only where there is nothing to read, a stage past the last part)
     : b ok | == . r status 1 & == . r status 0 ( __tg_empty g )

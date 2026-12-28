@@ -1316,6 +1316,9 @@ GP=__nurl_fn.
 gl1 an_element_s_destructor_that_loads_a_number drop_ptr__Pair drop_ptr__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  %q = bitcast i8* %p to i64*\n  %r = load i64, i64* %q\n&/'
 gl1 a_destructor_of_the_whole_given_an_address drop__Pair drop__Pair "$NOA" 's/%Pair %v)/i8* %p)/;s/^  %d0 = /  %v = load %Pair, ptr %p\n&/;/^  %d[2-5] = /d;/i64 %d5)/d'
 gl1 a_vec_whose_elements_function_releases_nothing drop_ptr__Pair drop__Vec__Pair "$NOA" '/@__nurl_fn.drop__Pair(/d'
+gl1 a_vec_whose_elements_function_takes_a_value drop_ptr__Pair drop__Vec__Pair "$NOA" 's/(i8\* %p)/(%Pair %v)/;s/^entry:/&\n  %p = alloca %Pair\n  store %Pair %v, ptr %p/;s/^  %d0 = bitcast i8\* %p to %Pair\*$//;s/%Pair\* %d0/ptr %p/'
+gl1 an_element_s_function_that_takes_a_value drop_ptr__Pair drop_ptr__Pair "$NOA" 's/(i8\* %p)/(%Pair %v)/;s/^entry:/&\n  %p = alloca %Pair\n  store %Pair %v, ptr %p/;s/^  %d0 = bitcast i8\* %p to %Pair\*$//;s/%Pair\* %d0/ptr %p/'
+gl1 a_part_s_destructor_that_takes_an_address drop__Pair drop_ptr__Pair "$NOA" 's/(%Pair %v)/(i8* %v)/'
 gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
 gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
 gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
