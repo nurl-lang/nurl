@@ -111,7 +111,7 @@ REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
 REM (A certificate says what it rests on; of an object linked in it would say
 REM nothing.)
-if "%CERTIFY%"=="1" if defined NURL_EXTRA_OBJS (
+if "%CERTIFY%%EMIT_IR%%EMIT_ASM%"=="100" if defined NURL_EXTRA_OBJS (
     echo ERROR: --certify does not see the objects and libraries in NURL_EXTRA_OBJS, so the certificate could not say that the program rests on them. Build without one of the two. 1>&2
     exit /b 1
 )
@@ -364,6 +364,7 @@ REM (Read with delayed expansion off: it would take a ! out of a name. On again
 REM in a scope inside that one, which the script's end closes with the others.)
 setlocal DisableDelayedExpansion
 set "XGONE="
+set "XFLAG="
 if defined NURL_EXTRA_OBJS for %%O in (%NURL_EXTRA_OBJS%) do (
     set "XOBJ=%%~O"
     set "XFULL=%%~fO"
@@ -812,18 +813,25 @@ if exist "%SDIR%bin\nurlpkg.bat" (
 exit /b %ERRORLEVEL%
 
 REM One name of NURL_EXTRA_OBJS, XOBJ (whole: XFULL), goes to EXTRA_OBJS; the first
-REM that is no file is XGONE.
+REM that is no file is XGONE. XFLAG is the flag before it whose operand it is.
 :extra_obj
+if "%XFLAG%"=="-L" set "XOBJ=%XFULL%\."
+if defined XFLAG goto extra_flag
 REM (A directory of -L is relative to the caller too. The dot: a last \ would
 REM take the quote after it.)
 if "%XOBJ:~0,2%"=="-L" if not "%XOBJ:~2%"=="" for %%D in ("%XOBJ:~2%") do set "XOBJ=-L%%~fD\."
-if "%XOBJ:~0,1%"=="-" (
-    set EXTRA_OBJS=%EXTRA_OBJS% "%XOBJ%"
-    exit /b 0
-)
+if "%XOBJ:~0,1%"=="-" goto extra_flag
 if exist "%XFULL%" (
     set EXTRA_OBJS=%EXTRA_OBJS% "%XFULL%"
 ) else if not defined XGONE set "XGONE=%XOBJ%"
+exit /b 0
+:extra_flag
+set EXTRA_OBJS=%EXTRA_OBJS% "%XOBJ%"
+if defined XFLAG (
+    set "XFLAG="
+    exit /b 0
+)
+for %%F in (-L -l -Xlinker -u -z) do if "%XOBJ%"=="%%F" set "XFLAG=%%F"
 exit /b 0
 
 REM `exit /b 1` in a block inside another one loses its code under `cmd /c`

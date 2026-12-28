@@ -125,7 +125,14 @@ class WindowsProcess(unittest.TestCase):
         done = build('"add2 obj.obj" -Llibs -ltimes3')
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
         self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
-        # A certificate cannot name them, so there is none.
+        # A flag may have its operand after a space.
+        (work / 'main.exe').unlink()
+        done = build('"add2 obj.obj" -L libs -l times3 -Xlinker /OPT:REF')
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
+        self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
+        # A certificate cannot name them, so there is none. The IR alone needs none.
+        emitted = build('"add2 obj.obj"', '--certify', '--emit-ir')
+        self.assertEqual(emitted.returncode, 0, (emitted.stdout + emitted.stderr).decode(errors='replace'))
         certified = build('"add2 obj.obj"', '--certify')
         self.assertNotEqual(certified.returncode, 0)
         self.assertIn(b'--certify does not see the objects', certified.stdout + certified.stderr)

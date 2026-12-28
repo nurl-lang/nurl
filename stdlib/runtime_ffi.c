@@ -2084,7 +2084,7 @@ static void nurl__signal_close(nurl_sockfd_t rd, nurl_sockfd_t wr) {
 
 int nurl_cond_wait_ms(void *cv, void *m, long long ms);
 /* A condvar that nurl_cond_wait_ms may wait on (§19): made by nothing else. */
-static int nurl__cond_init(pthread_cond_t *cv);
+static void nurl__cond_init(pthread_cond_t *cv);
 
 /* AF_INET sockaddr → owned "ip:port" string. */
 static char *nurl__net_format_peer(const struct sockaddr_in *sa) {
@@ -6030,19 +6030,27 @@ void nurl_pthread_detach_ptr(pthread_t *t) {
  * neither ends a wait nor makes one last. A POSIX condvar has its clock
  * from the attributes it is made with, and that is the wall clock unless
  * they say otherwise, so every condvar with a bounded wait on it is made
- * here. Darwin and winpthreads have a relative wait instead. */
-static int nurl__cond_init(pthread_cond_t *cv) {
+ * here. Darwin and winpthreads have a relative wait instead.
+ *
+ * A libc with no memory for one ends the program, as an allocation that
+ * fails does: what is waited on here is never half made. */
+static void nurl__cond_init(pthread_cond_t *cv) {
+    int rc;
 #  if defined(_WIN32) || defined(__APPLE__)
-    return pthread_cond_init(cv, NULL);
+    rc = pthread_cond_init(cv, NULL);
 #  else
     pthread_condattr_t a;
-    int rc = pthread_condattr_init(&a);
-    if (rc) return rc;
-    rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
-    if (!rc) rc = pthread_cond_init(cv, &a);
-    pthread_condattr_destroy(&a);
-    return rc;
+    rc = pthread_condattr_init(&a);
+    if (!rc) {
+        rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+        if (!rc) rc = pthread_cond_init(cv, &a);
+        pthread_condattr_destroy(&a);
+    }
 #  endif
+    if (rc) {
+        fprintf(stderr, "nurl: cannot make a condition variable (error %d)\n", rc);
+        abort();
+    }
 }
 
 /* Wait on a condvar of nurl__cond_init's for at most `ms` milliseconds
@@ -6161,7 +6169,8 @@ int nurl_fcond_init(void *cp) {
     if (!c) return 22;
     c->lk = 0;
     c->head = c->tail = NULL;
-    return nurl__cond_init(&c->cv);
+    nurl__cond_init(&c->cv);
+    return 0;
 }
 
 int nurl_fcond_destroy(void *cp) {
