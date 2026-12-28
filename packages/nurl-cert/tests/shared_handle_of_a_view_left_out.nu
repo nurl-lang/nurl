@@ -18,5 +18,7 @@ unsafe @ raw_new s t → ( Shared s ) { ^ ( shared_new [s] t ) }
 @ main → i {
     : ( Shared Note ) h ( note_new `hi` )
     : ( Shared s ) r ( raw_new `ho` )
+    // (made, never run: `hold_node` is one a run could enter)
+    : ( @ i ( Shared Node ) ) f \ ( Shared Node ) n → i { ^ ( hold_node n ) }
     ^ - + ( hold h ) ( hold_raw r ) 2
 }

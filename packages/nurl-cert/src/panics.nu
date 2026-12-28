@@ -18,13 +18,8 @@
 //     gave no answer for is listed, as one that may;
 //   - a construct the IR does not show (`opaque`).
 //
-// What `main` reaches: its calls, the bodies of the closures a reached
-// function makes (made is taken as run), the impls of a `dyn` call, the
-// functions `init` runs before main, and the program's own hooks the
-// compiler calls at no statement (`<T>_drop`, `_clone`, `_share`,
-// `_trace`, `_sendck` outside the standard library). Each of these over-
-// approximates: the list may hold a place no run reaches, never miss one a
-// run does. A place whose operand is a constant that cannot fail (a divisor
+// What `main` reaches is reach.nu's walk, which over-approximates: the list
+// may hold a place no run reaches, never miss one a run does. A place whose operand is a constant that cannot fail (a divisor
 // that is neither 0 nor -1, a shift amount below the width) is not listed.
 //
 // A `recover` frame is not followed: a panic it catches is still listed.
@@ -34,25 +29,13 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/hashmap.nu`
 $ `coreir.nu`
+$ `reach.nu`
 
 : PanicPoint {
     i fn
     String file
     i line
     String kind
-}
-
-@ __pp_hash String x → i { ^ ( hash_string ( string_data x ) ) }
-
-@ __pp_eq String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) }
-
-@ __pp_put ( HashMap String i ) m s key i v → v {
-    : ?i _o ( map_set [String i] m ( string_from key ) v \ String x → i { ^ ( __pp_hash x ) } \ String p String q → b { ^ ( __pp_eq p q ) } )
-}
-
-// m[key], or `dflt`.
-@ __pp_get ( HashMap String i ) m s key i dflt → i {
-    ^ ?? ( map_get [String i] m ( string_from key ) \ String x → i { ^ ( __pp_hash x ) } \ String p String q → b { ^ ( __pp_eq p q ) } ) { T x → x F → dflt }
 }
 
 @ __pp_is s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
@@ -255,11 +238,10 @@ $ `coreir.nu`
     ^ w
 }
 
-// Function f's own places (into `pts`) and the functions it reaches (into
-// `out`, as indexes of ir.fns). `fidx`: the functions by name; `virt`: a
-// dyn method's index in ir.virts; `ans`: nurlc's answers (1 can panic, 0
+// Function f's own places (into `pts`). `fidx`: the functions by name;
+// `virt`: a dyn method's index in ir.virts; `ans`: nurlc's answers (1 can panic, 0
 // cannot; a name with none is taken as one that can).
-@ __pp_scan CoreIR ir i f ( HashMap String i ) fidx ( HashMap String i ) virt ( HashMap String i ) ans ( Vec PanicPoint ) pts ( Vec i ) out → v {
+@ __pp_scan CoreIR ir i f ( HashMap String i ) fidx ( HashMap String i ) virt ( HashMap String i ) ans ( Vec PanicPoint ) pts → v {
     : CoreFn fn ( vec_at [CoreFn] . ir fns f )
     : ( Vec i ) cids ( vec_new [i] )
     : ( Vec i ) cvals ( vec_new [i] )
@@ -277,36 +259,32 @@ $ `coreir.nu`
             : i jc ( __pp_find_word fn k `call` )
             ? >= jc 0 {
                 : s callee ( core_word fn k + jc 1 )
-                : i g ( __pp_get fidx callee -1 )
-                ? >= g 0 { ( vec_push [i] out g ) } {
-                    : i vi ( __pp_get virt callee -1 )
+                : i g ( reach_get fidx callee -1 )
+                ? < g 0 {
+                    : i vi ( reach_get virt callee -1 )
                     ? >= vi 0 {
                         : CoreVirt cv ( vec_at [CoreVirt] . ir virts vi )
                         : ~ i q 0
                         ~ < q ( vec_len [String] . cv impls ) {
-                            : i h ( __pp_get fidx ( string_data ( vec_at [String] . cv impls q ) ) -1 )
-                            ? >= h 0 { ( vec_push [i] out h ) } {
-                                ( __pp_point pts f fn line `a dyn method's impl the IR does not hold` )
-                            }
+                            : i h ( reach_get fidx ( string_data ( vec_at [String] . cv impls q ) ) -1 )
+                            ? < h 0 { ( __pp_point pts f fn line `a dyn method's impl the IR does not hold` ) } {}
                             = q + q 1
                         }
                     } {
                         // (the three that are a panic by their name need no answer)
-                        : i a ? | | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) ( __pp_is callee `nurl_panic_index_u` ) 1 ( __pp_get ans callee -1 )
+                        : i a ? | | ( __pp_is callee `nurl_panic` ) ( __pp_is callee `nurl_panic_index` ) ( __pp_is callee `nurl_panic_index_u` ) 1 ( reach_get ans callee -1 )
                         ? != a 0 {
                             : String kd ( __pp_rt_kind callee )
                             ? < a 0 { ( string_push_str kd ` (nurlc gave no answer for it)` ) } {}
                             ( __pp_point pts f fn line ( string_data kd ) )
                         } {}
                     }
-                }
+                } {}
             } {}
             : i jl ( __pp_find_word fn k `closure` )
             ? >= jl 0 {
-                : i g ( __pp_get fidx ( core_word fn k + jl 1 ) -1 )
-                ? >= g 0 { ( vec_push [i] out g ) } {
-                    ( __pp_point pts f fn line `a closure whose body the IR does not hold` )
-                }
+                : i g ( reach_get fidx ( core_word fn k + jl 1 ) -1 )
+                ? < g 0 { ( __pp_point pts f fn line `a closure whose body the IR does not hold` ) } {}
             } {}
             ? >= ( __pp_find_word fn k `opaque` ) 0 {
                 ( __pp_point pts f fn line `a construct the IR does not show (opaque)` )
@@ -391,12 +369,6 @@ $ `coreir.nu`
     } {}
 }
 
-@ __pp_is_hook CoreFn fn → b {
-    ? != 0 ( nurl_str_starts ( string_data . fn file ) `stdlib/` ) { ^ F } {}
-    : String n . fn name
-    ^ | | | | ( string_ends_with n `_drop` ) ( string_ends_with n `_clone` ) ( string_ends_with n `_share` ) ( string_ends_with n `_trace` ) ( string_ends_with n `_sendck` )
-}
-
 // The callee names outside the IR that main reaches, comma-separated: what
 // to ask `nurlc --may-panic=` (`nurl-cert panics --foreign`). An empty
 // answer table makes every one of them a listed place, so this is the
@@ -405,9 +377,8 @@ $ `coreir.nu`
     : ( HashMap String i ) none ( map_new [String i] )
     : String acc ( string_new )
     : ( Vec i ) reach ( vec_new [i] )
-    : ( Vec i ) par ( vec_new [i] )
     : ( Vec PanicPoint ) pts ( vec_new [PanicPoint] )
-    ( __pp_walk ir none reach par pts )
+    : ( Vec i ) _par ( __pp_walk ir none reach pts )
     : ( HashMap String i ) seen ( map_new [String i] )
     : ~ i q 0
     ~ < q ( vec_len [PanicPoint] pts ) {
@@ -417,8 +388,8 @@ $ `coreir.nu`
             : i e ( nurl_str_find ks `, ` )
             ? > e 10 {
                 : s nm ( nurl_str_slice ks 10 - e 10 )
-                ? < ( __pp_get seen nm -1 ) 0 {
-                    ( __pp_put seen nm 1 )
+                ? < ( reach_get seen nm -1 ) 0 {
+                    ( reach_put seen nm 1 )
                     ? > ( string_len acc ) 0 { ( string_push_str acc `,` ) } {}
                     ( string_push_str acc nm )
                 } {}
@@ -429,38 +400,21 @@ $ `coreir.nu`
     ^ acc
 }
 
-// The walk from the entries: `reach` gets the reached functions in the
-// order they are reached, `par` (one per function of the IR) each one's
-// parent (-1 for an entry, -2 for one not reached), `pts` every reached
-// function's places.
-@ __pp_walk CoreIR ir ( HashMap String i ) ans ( Vec i ) reach ( Vec i ) par ( Vec PanicPoint ) pts → v {
-    : i nf ( vec_len [CoreFn] . ir fns )
-    : ( HashMap String i ) fidx ( map_new [String i] )
+// The walk (`reach_walk`): `reach` gets the reached functions in the order
+// they are reached, `pts` every reached function's places; each function's
+// parent is the answer.
+@ __pp_walk CoreIR ir ( HashMap String i ) ans ( Vec i ) reach ( Vec PanicPoint ) pts → ( Vec i ) {
+    : ReachIx ix ( reach_index ir )
+    : ( Vec i ) par ( reach_walk ir ix reach )
+    // (an initializer the IR holds no body of - a foreign one - is a call
+    // startup makes: listed at main as any runtime call is, so its answer is
+    // asked for, never dropped)
+    : i mi ( reach_get . ix fns `main` -1 )
     : ~ i k 0
-    ~ < k nf {
-        ( __pp_put fidx ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) k )
-        ( vec_push [i] par -2 )
-        = k + k 1
-    }
-    : ( HashMap String i ) virt ( map_new [String i] )
-    = k 0
-    ~ < k ( vec_len [CoreVirt] . ir virts ) {
-        ( __pp_put virt ( string_data . ( vec_at [CoreVirt] . ir virts k ) callee ) k )
-        = k + k 1
-    }
-    // the entries: main, what init runs before it, the program's own hooks
-    : i mi ( __pp_get fidx `main` -1 )
-    ? >= mi 0 { ( vec_put [i] par mi -1 ) ( vec_push [i] reach mi ) } {}
-    = k 0
     ~ < k ( vec_len [CoreInit] . ir inits ) {
-        : i g ( __pp_get fidx ( string_data . ( vec_at [CoreInit] . ir inits k ) func ) -1 )
-        ? & >= g 0 == ( vec_at [i] par g ) -2 { ( vec_put [i] par g -1 ) ( vec_push [i] reach g ) } {}
-        // (an initializer the IR holds no body of - a foreign one - is a
-        // call startup makes: listed at main as any runtime call is, so
-        // its answer is asked for, never dropped)
-        ? & < g 0 >= mi 0 {
-            : s nm ( string_data . ( vec_at [CoreInit] . ir inits k ) func )
-            : i a ( __pp_get ans nm -1 )
+        : s nm ( string_data . ( vec_at [CoreInit] . ir inits k ) func )
+        ? & < ( reach_get . ix fns nm -1 ) 0 >= mi 0 {
+            : i a ( reach_get ans nm -1 )
             ? != a 0 {
                 : CoreFn mf ( vec_at [CoreFn] . ir fns mi )
                 : String kd ( __pp_rt_kind nm )
@@ -471,24 +425,11 @@ $ `coreir.nu`
         = k + k 1
     }
     = k 0
-    ~ < k nf {
-        ? & == ( vec_at [i] par k ) -2 ( __pp_is_hook ( vec_at [CoreFn] . ir fns k ) ) { ( vec_put [i] par k -1 ) ( vec_push [i] reach k ) } {}
+    ~ < k ( vec_len [i] reach ) {
+        ( __pp_scan ir ( vec_at [i] reach k ) . ix fns . ix virts ans pts )
         = k + k 1
     }
-    // breadth first: a function's parent is on a shortest chain to it
-    : ~ i h 0
-    ~ < h ( vec_len [i] reach ) {
-        : i f ( vec_at [i] reach h )
-        : ( Vec i ) out ( vec_new [i] )
-        ( __pp_scan ir f fidx virt ans pts out )
-        : ~ i q 0
-        ~ < q ( vec_len [i] out ) {
-            : i g ( vec_at [i] out q )
-            ? == ( vec_at [i] par g ) -2 { ( vec_put [i] par g f ) ( vec_push [i] reach g ) } {}
-            = q + q 1
-        }
-        = h + h 1
-    }
+    ^ par
 }
 
 // The chain of calls from an entry to function f: `main → a → f`.
@@ -512,9 +453,8 @@ $ `coreir.nu`
 // The list and the claim, as text; `n` gets the number of places.
 @ panics_report CoreIR ir ( HashMap String i ) ans inout i n → String {
     : ( Vec i ) reach ( vec_new [i] )
-    : ( Vec i ) par ( vec_new [i] )
     : ( Vec PanicPoint ) pts ( vec_new [PanicPoint] )
-    ( __pp_walk ir ans reach par pts )
+    : ( Vec i ) par ( __pp_walk ir ans reach pts )
     : String o ( string_new )
     : i np ( vec_len [PanicPoint] pts )
     : ~ i q 0
@@ -557,7 +497,7 @@ $ `coreir.nu`
     ~ < + k 1 ( vec_len [String] f ) {
         : s nm ( string_data ( vec_at [String] f k ) )
         : s v ( string_data ( vec_at [String] f + k 1 ) )
-        ( __pp_put m nm ? ( __pp_is v `F` ) 0 1 )
+        ( reach_put m nm ? ( __pp_is v `F` ) 0 1 )
         = k + k 2
     }
     ^ m

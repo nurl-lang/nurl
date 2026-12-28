@@ -44,11 +44,12 @@ $ `../src/certify.nu`
     : s bundle ( nurl_argv 3 )
     : i part ( nurl_str_to_int ( nurl_argv 4 ) )
     : String text ( __pu_read bundle `Program.lean` )
-    : String core ( __pu_read bundle `Program.core` )
+    : Reached rc ( reach_cut ( __pu_read bundle `Program.core` ) )
+    : String core . rc core
     : ShapeRes sh ( cert_shape text )
     : b cond > ( vec_len [i] . sh assumed ) 0
     : String claims ( cert_claims_lean `kernel` . sh nv . sh threads cond . sh globs text part )
-    : ( Vec String ) libs ( cert_lib_names ( cert_translate_f ( string_data core ) T ! cond ) )
+    : ( Vec String ) libs ( cert_lib_names ( cert_translate core T ! cond ) )
     : String elab ?? ( cert_elab_lean core . sh threads cond . sh globs ( cert_marked ( string_data text ) ) ( cert_rec_depth text ) libs text part ) {
         T e → e
         F → ( string_new )
