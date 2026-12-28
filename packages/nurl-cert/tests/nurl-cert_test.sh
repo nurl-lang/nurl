@@ -6491,6 +6491,8 @@ main function_with_no_term operands s/ call total 1 / call total 7 /
 shown function_with_no_term operands s/ call nurl_print 1 / call nurl_print 7 /
 kept function_with_no_term_keeps_raw_text operands s/ call nurl_eprint 1 / call nurl_eprint 7 /
 kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a drop -3
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a ret
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a eval use
 kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ call nurl_eprint 1 v77/
 EOF
 # (…not one whose lines end in CRLF, nor a function called v77: both are read)

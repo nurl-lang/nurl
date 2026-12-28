@@ -9906,9 +9906,18 @@ $ `marks.nu`
     ^ @ !v String { T }
 }
 
+// (AGORA-1644) The words a statement `w` has at least (what the translation of each reads
+// without asking, `__need`).
+@ __least_words s w → i {
+    ? | ( __eq w `assign` ) ( __eq w `let` ) { ^ 3 } {}
+    ? ( __eq w `foreach` ) { ^ 3 } {}
+    ? | | | ( __eq w `ret` ) ( __eq w `drop` ) ( __eq w `eval` ) | | ( __eq w `if` ) ( __eq w `match` ) ( __eq w `loopcond` ) { ^ 2 } {}
+    ^ 1
+}
+
 // (AGORA-1644) Can the body of `p` be read whole, where nothing translated it
-// and nothing will: well formed (`__wellformed`), and naming no variable but
-// the function's own?
+// and nothing will: well formed (`__wellformed`), each statement with the
+// words it needs, and naming no variable but the function's own?
 @ __readable TlMod m i p → !v String {
     \ ( __wellformed m p )
     : i nl ( __nl m p )
@@ -9916,6 +9925,11 @@ $ `marks.nu`
     ~ < l nl {
         : i nw ( __nw m p l )
         : s w ( __wd m p l 0 )
+        ? < nw ( __least_words w ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f1 `a % without its operand` w ) ) ) } {}
+        // (`use <op>`, `payload <op> <variant> <n>`)
+        : i off ( __wf_rv m p l )
+        : s h ? & >= off 0 < off nw ( __wd m p l off ) ``
+        ? | & ( __eq h `use` ) < nw + off 2 & ( __eq h `payload` ) < nw + off 4 { ^ ( __wf_bad m p `statement` l ( string_data ( __f1 `a % without its operand` h ) ) ) } {}
         ? | | ( __eq w `let` ) ( __eq w `drop` ) ( __eq w `foreach` ) {
             : s id ? > nw 1 ( __wd m p l 1 ) ``
             ? | ! ( __isdig id ) ! ( __vhas m p ( __pidx id ) ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f2 `a % of no variable of the function: %` w id ) ) ) } {}
