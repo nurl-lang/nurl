@@ -27,6 +27,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/core/char.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
 $ `chat.nu`
@@ -378,11 +379,16 @@ $ `chat.nu`
             : i je ( _chat_json_end tv vs )
             ? >= je 0 { = from je } {}
         } {}
-        // (a tag behind the next parameter's opening is that one's: this value
-        // is never closed)
+        // (a tag behind the next opening is that one's: this value is never
+        // closed)
+        : i op ( __cm_opening tv ts from n )
         : ~ i vx ( nurl_str_find_from ts from `</atem:parameter>` )
-        ? & >= vx 0 < ( __cm_first ts from `<atem:parameter name="` `<atem:invoke name="` n ) vx { = vx -1 } {}
-        : i ve ? < vx 0 ( __cm_block_end ts vs n ) vx
+        ? < op vx { = vx -1 } {}
+        : ~ i ve vx
+        ? < vx 0 {
+            = ve ( __cm_block_end ts vs n )
+            ? < op ve { = ve op } {}
+        } {}
         : String raw ( string_substr text vs - ve vs )
         : String ty ( _chat_param_type tools ( string_data name ) ( string_data key ) )
         : ~ b done F
@@ -393,10 +399,27 @@ $ `chat.nu`
             }
         }
         ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }
-        ? < vx 0 { ^ ve } {}
-        = p + vx 17
+        ? < vx 0 {
+            ? == ve ( nurl_str_find_from ts ve `<atem:parameter name="` ) { = p ve } { ^ ve }
+        } { = p + vx 17 }
     }
     ^ p
+}
+
+// Where the next parameter or call opens; n: nowhere. On a line of its own or
+// right behind a tag, that is: anywhere else a value speaks of one.
+@ __cm_opening ( Slice u ) tv s ts i from i n → i {
+    : ~ i at from
+    ~ T {
+        : i x ( __cm_first ts at `<atem:parameter name="` `<atem:invoke name="` n )
+        ? >= x n { ^ n } {}
+        : ~ i q - x 1
+        ? & >= q from == ( slice_byte tv q ) 10 { ^ x } {}
+        ~ & >= q from != 0 ( is_space ( slice_byte tv q ) ) { = q - q 1 }
+        ? & >= q from == ( slice_byte tv q ) 62 { ^ x } {}
+        = at + x 1
+    }
+    ^ n
 }
 
 // The first of two tags from `from` on; n: neither.

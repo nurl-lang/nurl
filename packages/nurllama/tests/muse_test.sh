@@ -139,12 +139,14 @@ B='<atem:function_calls>'; E='</atem:function_calls>'
 CALL=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="city">42</atem:parameter>\n<atem:parameter name="n">3</atem:parameter>\n<atem:parameter name="a&quot;b">{"k": [1, null]}</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E")
 [ "$(parse "Looking. $CALL$CALL")" = '["Looking.", [["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}], ["w", {"city": "42", "n": 3, "a\"b": {"k": [1, null]}}]]]' ] && ok "two calls parsed" || bad "two calls: $(parse "Looking. $CALL$CALL")"
 [ "$(parse "no $B call $E here")" = "[\"no $B call $E\\n\\nhere\", []]" ] && ok "a block with no call is text" || bad "a block with no call: $(parse "no $B call $E here")"
-Q=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="o">{"s": "</atem:parameter></atem:invoke>%s"}</atem:parameter>\n<atem:parameter name="city">a </atem:invoke> b</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E" "$E")
-[ "$(parse "$Q ok")" = '["ok", [["w", {"o": {"s": "</atem:parameter></atem:invoke>'"$E"'"}, "city": "a </atem:invoke> b"}]]]' ] && ok "tags that a value quotes are text" || bad "tags in a value: $(parse "$Q ok")"
+Q=$(printf '%s\n<atem:invoke name="w">\n<atem:parameter name="o">{"s": "</atem:parameter></atem:invoke>%s"}</atem:parameter>\n<atem:parameter name="city">a </atem:invoke> or <atem:invoke name="x"> b</atem:parameter>\n</atem:invoke>\n%s' "$B" "$E" "$E")
+[ "$(parse "$Q ok")" = '["ok", [["w", {"o": {"s": "</atem:parameter></atem:invoke>'"$E"'"}, "city": "a </atem:invoke> or <atem:invoke name=\"x\"> b"}]]]' ] && ok "tags that a value quotes are text" || bad "tags in a value: $(parse "$Q ok")"
 [ "$(parse "x $B<atem:invoke name=\"w$E y\"> z")" = "[\"x $B<atem:invoke name=\\\"w$E\\n\\ny\\\"> z\", []]" ] && ok "a call whose name never closes is text" || bad "an open name: $(parse "x $B<atem:invoke name=\"w$E y\"> z")"
 O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><atem:parameter name="n">4</atem:parameter></atem:invoke>'
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
-[ "$(parse "$B$O</atem:invoke>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$E$B$G$E")" = "$W4" ] && ok "a value or a call left open takes nothing from the next" || bad "left open: $(parse "$B$O</atem:invoke>$E$B$G$E") $(parse "$B$O</atem:parameter>$G$E") $(parse "$B$O</atem:parameter>$E$B$G$E")"
+[ "$(parse "$B$O</atem:invoke>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O
+$G$E")" = "$W4" ] && [ "$(parse "$B$O
+<atem:parameter name=\"city\">x</atem:parameter></atem:invoke>$E")" = '["", [["w", {"n": 3, "city": "x"}]]]' ] && ok "a value or a call left open takes nothing from the next" || bad "left open: $(parse "$B$O</atem:invoke>$E$B$G$E") $(parse "$B$O</atem:parameter>$G$E") $(parse "$B$O</atem:parameter>$E$B$G$E")"
 [ "$same" = "$NC" ] && ok "$NC conversations${MUSE_TEMPLATE:+, held to the template itself}" || bad "$((NC-same)) of $NC conversations"
 
 echo
