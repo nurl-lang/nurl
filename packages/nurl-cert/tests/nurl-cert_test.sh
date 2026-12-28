@@ -6482,7 +6482,7 @@ while read -r fn prog what edit; do
     if [ "$krc" = 0 ] && [ "$crc" != 0 ] && grep -q "internal: malformed $what: $fn, " "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "$fn" <<'EOF'
 import json, sys
 m = json.load(open(sys.argv[1])); f = {f["name"]: f for f in m["coverage"]["functions"]}[sys.argv[2]]
-assert m["program"]["verdict"] == "unsupported" and (f["name"] != "main" or f["status"] == "error"), (m["program"], f)
+assert m["program"]["verdict"] == "unsupported" and f["status"] == "error" and "internal: malformed" in f["reason"], (m["program"], f)
 EOF
     then ok "a core IR its reader cannot read in $fn ($what), beside a function with no term: said so"
     else bad "a malformed core IR ($what) in $fn beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
@@ -6506,6 +6506,28 @@ else bad "a core IR of CRLF lines, or a function named v77 (rc $crc)"; head -3 "
 MALFORM_Z=1 MALFORM='s/\n/\r/g;s/\(.*\rendfn\)\r/\1\n/;:a;s/\(\rendfn\n.*\)\r/\1\n/;ta' timeout 300 "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && grep -q "left out: 3 function" "$UR/mf.out" && ! grep -q "^fn" "$UR/core_is" && grep -q "$(printf '\r')fn.*$(printf '\r')endfn$" "$UR/core_is"; then ok "a core IR of CR lines: cut as any other"
 else bad "a core IR of CR lines (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+# (…and its bundle is the one of LF lines: the same core IR, functions, term
+# and capabilities, and it verifies)
+if [ "$crc" = 0 ] && ( for f in Program.core Program.lean Claims.lean Elab.lean caps.tsv; do cmp -s "$UR/mf.cert/$f" "$UR/function_with_no_term.cert/$f" || { echo "        $f differs"; exit 1; }; done ) &&
+   python3 - "$UR/mf.cert" "$UR/function_with_no_term.cert" <<'EOF' && "$C" verify "$UR/mf.cert" --formal "$ROOT/formal" > "$UR/mfv.out" 2>&1
+import json, sys
+a, b = (json.load(open(d + "/manifest.json", encoding="utf-8")) for d in sys.argv[1:])
+sys.exit(0 if a["coverage"] == b["coverage"] and len(a["coverage"]["functions"]) > 3 else 1)
+EOF
+then ok "a core IR of CR lines: its bundle is that of LF lines, and verifies"
+else bad "a core IR of CR lines: its bundle"; grep -m3 FAIL "$UR/mfv.out" | sed 's/^/        /'; fi
+# (`open` is nurl-cert's own word, for a `main` without parameters: a
+# core IR that says it of one with a parameter is refused, and of another
+# function it is a statement as unknown as any: `main` alone is open)
+while IFS='|' read -r what rc edit; do
+    MALFORM="$edit" "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+    if ! cmp -s "$UR/core_was" "$UR/core_is" && grep -q "^open$" "$UR/core_is" && [ "$crc" = "$rc" ] &&
+       { [ "$rc" != 0 ] || { [ "$(grep -c "body := (.seq .panic .panic)" "$UR/mf.cert/Program.lean")" = 1 ] && grep -q "total: statement open" "$UR/mf.cert/manifest.json"; }; }; then ok "a core IR that says \`open\` of $what: no open stub for it"
+    else bad "a core IR that says \`open\` of $what (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+done <<'EOF'
+a main with a parameter|2|/^fn\tmain\t/,/^endfn/{/^fn/{s/^\(fn\tmain\t[^\t]*\t\)0/\11/;b};/^v/b;/^endfn/{s/^/open\n/;b};d}
+a function that is not main|0|/^fn\ttotal\t/,/^endfn/{/^fn/b;/^v/b;/^endfn/{s/^/open\n/;b};d}
+EOF
 # (…but a function called `internal`, or whose name ends so, is one like any
 # other: a core IR that can not be read is not told by the reason's text)
 for nm in raw_internal internal; do

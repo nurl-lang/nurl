@@ -194,6 +194,12 @@ open A2 C
     ^ F
 }
 
+// A run of nurlc that prints a core IR: its lines end in `\n` (`core_lf`).
+@ cert_nurlc_core s nurlc ( Vec String ) args → Run {
+    : Run r ( nc_run nurlc args )
+    ^ @ Run { . r started . r code ( core_lf . r out ) ( string_clone . r err ) }
+}
+
 // The translation of core IR `text`, which is the bundle's Program.core
 // without the functions no run enters (`reach_cut`). (AGORA-1305) With
 // `bodies` unset, every library function taken in is a stub, its body
@@ -1747,7 +1753,7 @@ open A2 C
     ( string_push_str tag_arg ( string_data tag ) )
     ( vec_push [String] a1 tag_arg )
     ( vec_push [String] a1 ( string_from src ) )
-    : Run r1 ( nc_run ( string_data . o nurlc ) a1 )
+    : Run r1 ( cert_nurlc_core ( string_data . o nurlc ) a1 )
     ? | ! . r1 started != . r1 code 0 {
         ( nurl_eprint ( string_data . r1 err ) )
         ^ ( __ct_fail `nurlc did not compile the program; nothing to certify` )
@@ -2167,7 +2173,7 @@ open A2 C
         ( string_push_str tag3_arg ( string_data tag3 ) )
         ( vec_push [String] a3 tag3_arg )
         ( vec_push [String] a3 ( string_from src ) )
-        : Run rv ( nc_run ( string_data . o nurlc ) a3 )
+        : Run rv ( cert_nurlc_core ( string_data . o nurlc ) a3 )
         : ( Vec String ) sources3 ( vec_new [String] )
         : ( Vec String ) shas3 ( vec_new [String] )
         : ( Vec String ) rest3 ( vec_new [String] )
@@ -2376,7 +2382,9 @@ open A2 C
                 } {
                     ? >= mi 0 {
                         = why ( string_clone . ( vec_at [TlMiss] . tr miss mi ) why )
-                        = st ( string_from ? == . ( vec_at [TlMiss] . tr miss mi ) unread 1 `error` `unsupported` )
+                        : i unread . ( vec_at [TlMiss] . tr miss mi ) unread
+                        ? == unread 2 { = why ( string_clone . ( vec_at [TlMiss] . tr miss mi ) nostub ) } {}
+                        = st ( string_from ? != unread 0 `error` `unsupported` )
                         ? & > ( string_len stop_at ) 0 ( nc_is . f name ( string_data stop_at ) ) { = past T } {}
                     } {
                         ? none_reached {

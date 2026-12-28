@@ -13345,8 +13345,11 @@ $ `marks.nu`
 // (AGORA-1644) Is `p` a `main` whose program holds functions with no term:
 // `open` or `open threads`, its one statement, in the place of all it had
 // (`reach_open`)? Its stub is an open
-// one (`C.CompletesOpen`): nothing is said of its body. (C.Elab's openFnB.)
+// one (`C.CompletesOpen`): nothing is said of its body. (C.Elab's openFnB,
+// asked of `main` without a parameter in fnStubElab: the open stub has none,
+// and only `main` is called by nothing.)
 @ __is_open TlMod m i p → b {
+    ? | ! ( __eq ( __name m p ) `main` ) != ( __np m p ) 0 { ^ F } {}
     ? | != ( __nl m p ) 1 ! ( __eq ( __wd m p 0 0 ) `open` ) { ^ F } {}
     ^ | == ( __nw m p 0 ) 1 & == ( __nw m p 0 ) 2 ( __eq ( __wd m p 0 1 ) `threads` )
 }

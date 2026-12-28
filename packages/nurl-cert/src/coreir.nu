@@ -559,6 +559,26 @@ $ `stdlib/std/hashmap.nu`
 
 @ core_line_next ( Slice u ) t i z i n → i { ^ ? >= z n n ? & & < + z 1 n == ( slice_byte t z ) 13 == ( slice_byte t + z 1 ) 10 + z 2 + z 1 }
 
+// The core IR `text` with `\n` for every line break the reader takes: what
+// nurlc wrote is made so where it is read (`cert_nurlc_core`), so that whatever
+// goes over its lines sees the same ones.
+@ core_lf String text → String {
+    : ( Slice u ) t ( slice_of_str ( string_data text ) )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ & < k n | == ( slice_byte t k ) 10 ! ( __cr_is_nl ( slice_byte t k ) ) { = k + k 1 }
+    ? >= k n { ^ ( string_clone text ) } {}
+    : String o ( string_with_cap n )
+    : ~ i a 0
+    ~ < a n {
+        : i z ( core_line_end t a n )
+        ( string_push_window o t a - z a )
+        ? < z n { ( string_push_str o `\n` ) } {}
+        = a ( core_line_next t z n )
+    }
+    ^ o
+}
+
 // Is the line t[a, z) an `endfn` line (1), a `fn` line (2)? 0: neither.
 @ core_line_fn ( Slice u ) t i a i z → i {
     : i h ( __cr_head t a z )

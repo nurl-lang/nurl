@@ -250,6 +250,7 @@ $ `summaries.nu`
     // their premises and agree with itself (AGORA-1068, AGORA-1069 item 1).
     : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
+    ( __vf_check t ( string_eq ( core_lf core_u ) core_u ) `Program.core's lines end as certify writes them` `` )
     ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 5 (its init and unsafe records are there, and its summaries name what a function takes over)` `` )
     ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) ( cert_open ptext0 ) )
 
@@ -883,7 +884,7 @@ $ `summaries.nu`
         ( vec_push [String] a1 ( string_clone src ) )
         // (no compile from a root that failed that check: nurlc would read
         // its files; the checks below then fail on a run never started)
-        : Run r1 ? root_ok ( nc_run ( string_data . o nurlc ) a1 ) @ Run { F -1 ( string_new ) ( string_new ) }
+        : Run r1 ? root_ok ( cert_nurlc_core ( string_data . o nurlc ) a1 ) @ Run { F -1 ( string_new ) ( string_new ) }
         // and Model.core, where the bundle holds one: nurlc's value-carrying
         // core IR of the same sources, from the same root, as certify ran it
         : b has_mcore ( file_exists ( string_data ( nc_join bundle `Model.core` ) ) )
@@ -894,7 +895,7 @@ $ `summaries.nu`
         ( string_push_str tag2_arg ( string_data tag2 ) )
         ( vec_push [String] a2 tag2_arg )
         ( vec_push [String] a2 ( string_clone src ) )
-        : Run r2 ? & root_ok has_mcore ( nc_run ( string_data . o nurlc ) a2 ) @ Run { F -1 ( string_new ) ( string_new ) }
+        : Run r2 ? & root_ok has_mcore ( cert_nurlc_core ( string_data . o nurlc ) a2 ) @ Run { F -1 ( string_new ) ( string_new ) }
         ?? ( env_chdir ( string_data back ) ) { T _ → {} F _ → {} }
         : String core_have ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
         ( __vf_check t & & . r1 started == . r1 code 0 ( string_eq . r1 out core_have )
