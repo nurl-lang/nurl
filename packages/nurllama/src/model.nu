@@ -3394,8 +3394,13 @@ $ `stdlib/core/slice.nu`
     : ~ ( Vec WsUnit ) stay ( vec_new [WsUnit] )
     // (left free: a prompt's store, what the caller asked for, and slack for
     // the pool)
-    : i spare - - - ( __lm_mem_free m ) * * * WS_CHUNKS LM_CHUNK . m xw 4 + g_lm_reserve . m df_bytes 268435456
+    : i spare - - - ( __lm_mem_free m ) * * * WS_CHUNKS LM_CHUNK . m xw 4 + g_lm_reserve . m df_bytes 134217728
     : ~ i nb ? | . . m ws asked < spare cap 0 / spare cap
+    ? ( _lm_verbose ) {
+        : String fm ( string_from `[nurllama] behind the load: ` )
+        ( string_push_int fm / ( __lm_mem_free m ) 1048576 ) ( string_push_str fm ` MiB free, matrices back on the device: ` ) ( string_push_int fm nb )
+        ( nurl_eprintln ( string_data fm ) )
+    } {}
     ? > nb nu { = nb nu } {}
     : ( Vec i ) back ( vec_zeroed [i] nu )
     : ~ i j 0

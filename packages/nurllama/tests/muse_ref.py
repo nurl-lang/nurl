@@ -9,6 +9,9 @@ model this script writes itself.
                                     shape (CFG below)
     logits MODEL "id id …"          the last position's logits, one a line
     greedy MODEL "id id …" N        N greedy ids
+    draft OUT.gguf                  a random DFlash draft model for it (CFG's shape)
+    drafts MODEL DRAFT "id … idn"   the tokens that one drafts behind idn, the
+                                    ids before it read by the model
     chat CHATS K OUT.json [TEMPLATE]
                                     conversation K of CHATS as the model's
                                     template renders it (its `want`, {DATE} for
@@ -115,6 +118,115 @@ def make(path, kind, over):
     w.save(path)
 
 
+DRAFT = dict(n_layer=2, n_head=4, n_kv=2, n_ff=512, block=16, topk=16, rank=32, ck=2, cg=16, window=40, taps=[1, 3, 6])
+
+
+def make_draft(path):
+    c, d = CFG, DRAFT
+    w = W16()
+    A = 'dflash.'
+    ne, hd, nv = c['n_embd'], c['head_dim'], 256 + len(MERGES) + len(SPECIAL)
+    w.str('general.architecture', 'dflash')
+    for k, v in (('block_count', d['n_layer']), ('context_length', c['ctx']), ('embedding_length', ne), ('feed_forward_length', d['n_ff']),
+                 ('attention.head_count', d['n_head']), ('attention.head_count_kv', d['n_kv']), ('attention.key_length', hd),
+                 ('attention.value_length', hd), ('block_size', d['block']), ('conv_kernel_size', d['ck']), ('conv_group_size', d['cg']),
+                 ('selector_rank', d['rank']), ('selector_top_k', d['topk']), ('attention.sliding_window', d['window'])):
+        w.u32(A + k, v)
+    w.bool(A + 'attention.causal', False)
+    w.f32(A + 'rope.freq_base', c['base'])
+    w.f32(A + 'attention.layer_norm_rms_epsilon', c['eps'])
+    w.u32s(A + 'target_layers', d['taps'])
+    w.u32('tokenizer.ggml.mask_token_id', nv - 1)
+    rng = np.random.default_rng(11)
+
+    def mat(name, rows, cols, s=1.0):
+        w.tensor(name, rng.normal(0, s / np.sqrt(cols), (rows, cols)), 8)
+
+    def norm(name, n):
+        w.tensor(name, 1 + rng.normal(0, 0.1, n), 0)
+
+    qd, kd, dyn = d['n_head'] * hd, d['n_kv'] * hd, 2 * d['ck'] * ne // d['cg']
+    mat('fc.weight', ne, ne * len(d['taps']))
+    norm('enc.output_norm.weight', ne)
+    norm('output_norm.weight', ne)
+    mat('selector_hidden.weight', d['rank'], ne, 3.0)
+    mat('selector_predecessor.weight', nv, d['rank'], 6.0)
+    mat('selector_successor.weight', nv, d['rank'], 6.0)
+    for L in range(d['n_layer']):
+        b = 'blk.%d.' % L
+        for k in ('attn_norm', 'ffn_norm'):
+            norm(b + k + '.weight', ne)
+        for k in ('attn_q_norm', 'attn_k_norm'):
+            norm(b + k + '.weight', hd)
+        for k, r, n in (('attn_q', qd, ne), ('attn_k', kd, ne), ('attn_v', kd, ne), ('attn_output', ne, qd), ('ffn_gate', d['n_ff'], ne),
+                        ('ffn_up', d['n_ff'], ne), ('ffn_down', ne, d['n_ff'])):
+            mat(b + k + '.weight', r, n)
+        for k in ('attn_conv', 'ffn_conv'):
+            mat(b + k + '_proj.weight', dyn, ne, 0.3)
+            w.tensor(b + k + '_base', rng.normal(0, 0.3, (2, d['ck'], ne)) + np.array([1, 0])[None, :, None], 0)
+    w.save(path)
+
+
+def drafts(model, path, ids):
+    """DFlash 2, from llama.cpp's src/models/dflash.cpp and dflash2.cpp."""
+    kv, ts, data = read(path)
+    t = {n: decode(data, *x) for n, x in ts.items()}
+    g = lambda k: kv['dflash.' + k]  # noqa: E731
+    m, eps, hd, ne = model, g('attention.layer_norm_rms_epsilon'), g('attention.key_length'), g('embedding_length')
+    nh, nkv, nb, win = g('attention.head_count'), g('attention.head_count_kv'), g('block_size'), g('attention.sliding_window')
+    ck, cg, k = g('conv_kernel_size'), g('conv_group_size'), g('selector_top_k')
+    n = len(ids) - 1
+    m.logits(ids[:-1])
+    feats = np.concatenate([m.inputs[L] for L in g('target_layers')], axis=1)
+
+    def rms(x, w):
+        return x / np.sqrt((x * x).mean(-1, keepdims=True) + eps) * w
+
+    def rope(x, at):  # (the two halves of a head turn together)
+        a = at[:, None] * g('rope.freq_base') ** (-np.arange(0, hd, 2) / hd)
+        co, si = np.cos(a)[:, None], np.sin(a)[:, None]
+        p, q = x[..., :hd // 2], x[..., hd // 2:]
+        return np.concatenate([p * co - q * si, p * si + q * co], -1)
+
+    def conv(h, dyn, base, side):
+        co = np.repeat(dyn.reshape(len(h), 2, ck, ne // cg)[:, side], cg, -1) + base[side]
+        return sum(co[:, a] * np.vstack([np.zeros((a, ne)), h[:len(h) - a]]) for a in range(ck))
+
+    ctx = rms(feats @ t['fc.weight'].T, t['enc.output_norm.weight'])
+    mask = kv['tokenizer.ggml.mask_token_id']
+    x = m.t['token_embd.weight'][[ids[-1]] + [mask] * (nb - 1)]
+    at = np.arange(n, n + nb)
+    lo = max(0, n - win + 1)
+    for L in range(g('block_count')):
+        w = lambda s: t['blk.%d.%s' % (L, s)]  # noqa: E731,B023
+        keys = lambda h, p: rope(rms((h @ w('attn_k.weight').T).reshape(len(h), nkv, hd), w('attn_k_norm.weight')), p)  # noqa: E731,B023
+        vals = lambda h: (h @ w('attn_v.weight').T).reshape(len(h), nkv, hd)  # noqa: E731,B023
+        h = rms(x, w('attn_norm.weight'))
+        dyn = h @ w('attn_conv_proj.weight').T
+        h = conv(h, dyn, w('attn_conv_base'), 0)
+        q = rope(rms((h @ w('attn_q.weight').T).reshape(nb, nh, hd), w('attn_q_norm.weight')), at)
+        kk = np.concatenate([keys(ctx, np.arange(n))[lo:], keys(h, at)]).repeat(nh // nkv, 1)
+        vv = np.concatenate([vals(ctx)[lo:], vals(h)]).repeat(nh // nkv, 1)
+        s = np.einsum('ihd,jhd->hij', q, kk) / np.sqrt(hd)
+        s = np.exp(s - s.max(-1, keepdims=True))
+        a = np.einsum('hij,jhd->ihd', s / s.sum(-1, keepdims=True), vv).reshape(nb, -1) @ w('attn_output.weight').T
+        x = x + conv(a, dyn, w('attn_conv_base'), 1)
+        h = rms(x, w('ffn_norm.weight'))
+        dyn = h @ w('ffn_conv_proj.weight').T
+        h = conv(h, dyn, w('ffn_conv_base'), 0)
+        u = h @ w('ffn_gate.weight').T
+        x = x + conv((u / (1 + np.exp(-u)) * (h @ w('ffn_up.weight').T)) @ w('ffn_down.weight').T, dyn, w('ffn_conv_base'), 1)
+    h = rms(x, t['output_norm.weight'])
+    logits, gate = h @ m.t['output.weight'].T, h @ t['selector_hidden.weight'].T
+    out, prev = [], ids[-1]
+    for r in range(1, nb):
+        c = np.argsort(-logits[r], kind='stable')[:k]
+        s = logits[r][c] + t['selector_successor.weight'][c] @ (t['selector_predecessor.weight'][prev] * gate[r])
+        prev = int(c[s.argmax()])
+        out.append(prev)
+    return out
+
+
 class Model:
     def __init__(self, path):
         kv, ts, data = read(path)
@@ -141,7 +253,9 @@ class Model:
         t, n = self.t, len(ids)
         x = self.rms(t['token_embd.weight'][ids])
         at = np.arange(n)
+        self.inputs = []
         for L in range(self.nl):
+            self.inputs.append(x)
             w = lambda k: t['blk.%d.%s.weight' % (L, k)]  # noqa: E731,B023
             h = self.rms(x, w('attn_norm'))
             q = self.rms((h @ w('attn_q').T).reshape(n, self.nh, self.hd), w('attn_q_norm'))
@@ -274,6 +388,10 @@ def main():
         return chat(a[2], int(a[3]), *a[4:])
     if a[1] == 'make':
         return make(a[2], a[3], {k: int(v) for k, v in (x.split('=') for x in a[4:])})
+    if a[1] == 'draft':
+        return make_draft(a[2])
+    if a[1] == 'drafts':
+        return print(*drafts(Model(a[2]), a[3], [int(x) for x in a[4].split()]))
     m, ids = Model(a[2]), [int(x) for x in a[3].split()]
     if a[1] == 'logits':
         print('\n'.join('%.9g' % v for v in m.logits(ids)))
