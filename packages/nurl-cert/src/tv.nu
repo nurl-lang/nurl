@@ -2696,9 +2696,10 @@ $ `tv_glue.nu`
 // runtime's, declared and not defined here, and where the module defines it
 // exactly as nurlc does: null for null, the shared empty string for an empty
 // text, which a release passes over, and else the copy the runtime makes
-// (`nurl_strdup_nonempty`, declared and not defined here).
+// (`nurl_strdup_nonempty` and `nurl_empty_blk`, declared and not defined here: a
+// release would free an empty text of the module's own).
 @ __tv_strdup_own LlMod m → b {
-    ^ || ( __tv_runtime_has m `nurl_strdup` ) && ( __tv_runtime_has m `nurl_strdup_nonempty` ) ( __tv_defined_as m `nurl_strdup` `%s i8*\nentry:\n  %sd.n = icmp eq i8* %s, null\n  br i1 %sd.n, label %sd.done, label %sd.look\nsd.look:\n  %sd.c = load i8, i8* %s\n  %sd.e = icmp eq i8 %sd.c, 0\n  br i1 %sd.e, label %sd.done, label %sd.go\nsd.go:\n  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)\n  br label %sd.done\nsd.done:\n  %sd.r = phi i8* [ null, %entry ], [ getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64), %sd.look ], [ %sd.p, %sd.go ]\n  ret i8* %sd.r\n` )
+    ^ || ( __tv_runtime_has m `nurl_strdup` ) && && ( __tv_runtime_has m `nurl_strdup_nonempty` ) ( __tv_runtime_has m `nurl_empty_blk` ) ( __tv_defined_as m `nurl_strdup` `%s i8*\nentry:\n  %sd.n = icmp eq i8* %s, null\n  br i1 %sd.n, label %sd.done, label %sd.look\nsd.look:\n  %sd.c = load i8, i8* %s\n  %sd.e = icmp eq i8 %sd.c, 0\n  br i1 %sd.e, label %sd.done, label %sd.go\nsd.go:\n  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)\n  br label %sd.done\nsd.done:\n  %sd.r = phi i8* [ null, %entry ], [ getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64), %sd.look ], [ %sd.p, %sd.go ]\n  ret i8* %sd.r\n` )
 }
 
 // (AGORA-1250) Is register `reg` the result of nurlc's `__nurl_sinkstr`?
