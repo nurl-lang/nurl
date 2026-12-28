@@ -238,6 +238,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     host_answers_a_batch_of_datagrams \
+    buffers_beside_a_view values_handed_on \
     | sort | tr '\n' ' ')
 # (their number is the list's: written out, two changes that each add a
 # program merge cleanly into a wrong one)
@@ -6494,6 +6495,7 @@ kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a drop -
 kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a ret
 kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a eval use
 kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ call nurl_eprint 1 v77/
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a eval scalar 1 v2/missing
 EOF
 # (…not one whose lines end in CRLF, nor a function called v77: both are read)
 MALFORM='/^fn/,/^endfn/s/$/\r/; /^prim/!s/call nurl_eprint/call v77/' "$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
@@ -6595,6 +6597,19 @@ else bad "a function that calls an open main"; head -4 "$UR/cm.out" | sed 's/^/ 
 ntamper "why main is open, there and in the ledger" "coverage.functions statuses, reasons and counts" 'import json; f = next(f for f in m["coverage"]["functions"] if f["name"] == "main"); m = json.loads(json.dumps(m).replace(json.dumps(f["reason"])[1:-1], "nothing of note"))'
 ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
 ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
+
+echo "== 3w. what a function hands back out of something it was lent (AGORA-1644)"
+cp packages/nurl-cert/tests/values_read_out_of_what_is_lent.nu "$UR/"
+"$C" certify "$UR/values_read_out_of_what_is_lent.nu" "${CA[@]}" > "$UR/vr.out" 2>&1; crc=$?
+"$C" verify "$UR/values_read_out_of_what_is_lent.cert" --formal "$ROOT/formal" > "$UR/vr.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$UR/values_read_out_of_what_is_lent.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+assert set(st.values()) == {"conditional"} and len(st) == 7, st
+EOF
+then ok "numbers, text and an option's payload read out of what is lent and handed on: every function checked; verifies"
+else bad "values read out of what is lent (certify rc $crc, verify rc $vrc)"; tail -8 "$UR/vr.out" | sed 's/^/        /'; grep FAIL "$UR/vr.vout" | sed 's/^/        /'; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

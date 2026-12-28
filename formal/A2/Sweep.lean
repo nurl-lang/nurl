@@ -564,10 +564,10 @@ theorem ValOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {v : Val} {P H : List Dep}
       hvs.sweep hR hu hkn fun _ dep h _ => hd dep (List.mem_append_right _ h)⟩
   | sview h => exact .sview (h.sweep fun k bl hk hks hdi => hv.sview (Sub.refl _) hk hks hdi)
   | pair _ _ ihx ihy =>
-    exact .pair (ihx (hv.sub (Sub.fst (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
-      (ihy (hv.sub (Sub.snd (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
-  | inl _ ih => exact .inl (ih (hv.sub (Sub.inl (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
-  | inr _ ih => exact .inr (ih (hv.sub (Sub.inr (Sub.refl _))) fun dep h => hd dep (app_app_sub h))
+    exact .pair (ihx (hv.sub (Sub.fst (Sub.refl _))) fun dep h => hd dep (append_proj_sub h))
+      (ihy (hv.sub (Sub.snd (Sub.refl _))) fun dep h => hd dep (append_proj_sub h))
+  | inl _ ih => exact .inl (ih (hv.sub (Sub.inl (Sub.refl _))) fun dep h => hd dep (append_proj_sub h))
+  | inr _ ih => exact .inr (ih (hv.sub (Sub.inr (Sub.refl _))) fun dep h => hd dep (append_proj_sub h))
   | pkg _ hq ih => exact .pkg (ih (hv.sub (Sub.pkg (Sub.refl _))) fun dep h => hd dep (append_envDeps_sub h)) hq
   | arc hk hw hvf hl =>
     obtain ⟨dep, hdp, hla⟩ := hl

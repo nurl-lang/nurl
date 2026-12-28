@@ -154,11 +154,6 @@ theorem LeafOK.of_ne {D : List Dep} {x : Val} (h1 : ∀ c, x ≠ .href c) (h2 : 
   ⟨fun c hc => absurd hc (h1 c), fun d o l hv => absurd hv (h2 d o l), fun k q hq => absurd hq (h3 k q),
     fun k hc => absurd hc (h4 k)⟩
 
-theorem app_app_sub {P H : List Dep} : (P ++ H) ++ H ⊆ P ++ H := fun _ hd => by
-  rcases List.mem_append.mp hd with h | h
-  · exact h
-  · exact List.mem_append_right _ h
-
 /-- **Every leaf inside a borrowed value lands**, through what the value
     depends on or holds. -/
 theorem ValOK.leaf {τ : Ty} {w : Val} {P H : List Dep} (hok : ValOK m τ w P H) {x : Val} (hs : Sub x w) :
@@ -182,16 +177,16 @@ theorem ValOK.leaf {τ : Ty} {w : Val} {P H : List Dep} (hok : ValOK m τ w P H)
   | pair _ _ ih1 ih2 =>
     cases hs with
     | refl => exact LeafOK.of_ne (by simp) (by simp) (fun k q => by cases q <;> simp [Val.share]) (by simp)
-    | fst hs => exact (ih1 hs).mono app_app_sub
-    | snd hs => exact (ih2 hs).mono app_app_sub
+    | fst hs => exact (ih1 hs).mono append_proj_sub
+    | snd hs => exact (ih2 hs).mono append_proj_sub
   | inl _ ih =>
     cases hs with
     | refl => exact LeafOK.of_ne (by simp) (by simp) (fun k q => by cases q <;> simp [Val.share]) (by simp)
-    | inl hs => exact (ih hs).mono app_app_sub
+    | inl hs => exact (ih hs).mono append_proj_sub
   | inr _ ih =>
     cases hs with
     | refl => exact LeafOK.of_ne (by simp) (by simp) (fun k q => by cases q <;> simp [Val.share]) (by simp)
-    | inr hs => exact (ih hs).mono app_app_sub
+    | inr hs => exact (ih hs).mono append_proj_sub
   | pkg _ _ ih =>
     cases hs with
     | refl => exact LeafOK.of_ne (by simp) (by simp) (fun k q => by cases q <;> simp [Val.share]) (by simp)

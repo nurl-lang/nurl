@@ -117,7 +117,7 @@ theorem condOver_typed {e : Expr} (hP : ProgOK P) (hΓ : PlainOK Γ) (he : ExprT
         List.mem_cons] at hd
       rcases hd with (rfl | hd) | hd
       · rfl
-      · exact hx d (by simp [projHeld_sub _ _ _ hd])
+      · exact hx d (by simp [projHeld_sub _ _ hd])
       · exact hx d (by simp [hd])
     · exact hv d hd
 

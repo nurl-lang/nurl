@@ -291,7 +291,7 @@ theorem storeP_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ)
   -- `. d s`: a field read of the borrowed parameter, lent: it views what the caller lent
   have hfst : RhsT G6 [] (.fst 0) Ef G6 := by
     have := RhsT.fst (Γ := G6) (F := []) (E := Ed) (a := sl) (b := .int) hG60 rfl rfl
-    simpa [projE, projDeps, projHeld_bor, Ed, Ef, sl, Mode.ownSlot] using this
+    simpa [projE, projDeps, projHeld_slice, Ed, Ef, sl, Mode.ownSlot] using this
   let G7 := A2.setE G6 6 Ef
   have hG7 : Calm G7 := hG6.setE (by simp [Ef])
   have hG73 : G7 3 = some Eloc := by simp [G7, G6, A2.setE, upd, hG53]
