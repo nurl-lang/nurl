@@ -2,7 +2,7 @@
 
 ## [0.25.0] — 2026-12-28
 
-A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. The exception is a bundle that says `unsupported` for a module global: 0.25.0 has a term for that program, so it refuses the old record. Certify the program again.
+A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. The exception is a bundle that says `unsupported` for a module global: 0.25.0 has a term for that program, so it refuses the old record. Certify the program again.
 
 ### Added
 
@@ -19,6 +19,21 @@ A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle a
 - **A left-out function that changes a field of its own struct** (AGORA-1644): its stub said that it changes something through a borrow, which its body, since 0.24.0, does not. Lean then refused the proof that the term is the core IR's (`Cert.elab`), and no body completes such a stub. The stub now says what the body does.
 - **The functional model of a program with structs of numbers** (AGORA-1644): since 0.24.0 the plain term copied such a struct as numbers from nowhere, which the values term does not, so the proof that the one erases to the other failed for some. The two halves of a model follow one rule now. What the value layer has no form for (a borrow, a struct of buffers copied into a literal) is refused by name.
 - **A global with no term whose maker can start a thread** is no hole: such a program is `unsupported`, as `verify` has it.
+
+## [0.24.1] — 2026-12-28
+
+`verify` reads the compiled code again by its own rules: check a bundle with the release that made it, or certify again. Over the programs below no function of a program's own is answered otherwise than before; the graph of one that releases a closure may be another.
+
+### Added
+
+- **`tv` answers for the destructors nurlc writes** (AGORA-1946): `drop__T`, `drop_glue__T`, their stages (`.from1`) and `drop_ptr__T`, for a struct, an option, a result, a `Vec`, a slice and a closure. Which parts of a value own something is read off the core IR, and each must be released once, by its own type's destructor: a field never released, one released twice or in another's place, a stage that leaves a part out, and a part in no journal while a destructor that may panic runs are mismatches. A `Vec` whose elements no one releases, or by another type's destructor, has no answer. An enum's drop and a trait object's are `unsupported`; they were `validated` with nothing said of what they release. Over 4,300 programs 22,127 more functions are `validated`, and 633 no longer are.
+- **The helpers beside them are read too** (AGORA-1946): `__dropif_T`, `__dropifv_T`, `__slice_drop__T`, `__elem_drop__T`, `__jdrop_T` and their like. They were `validated` whatever they did, a loop that skips an element, say. The frame nurlc writes is compared word for word, and the body in it read as a destructor's.
+- The destructor of a large struct, which is given its value by address (`byval`), is read as the others are. It was `validated` whatever it released.
+- A library type's own destructor (`Mutex_drop`, `Shared_drop__T`) releases its value whole where the core IR says that it takes it. What the compiled code calls does not make a function one.
+
+### Changed
+
+- The release of a closure's environment counts as a call that may panic only where an environment's destructor in the module may, as nurlc has it.
 
 ## [0.24.0] — 2026-12-28
 
