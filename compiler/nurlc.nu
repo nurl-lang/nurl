@@ -112694,13 +112694,14 @@ inline @ __gen_member_any i lex i syms i cg → s {
     ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat ( nurl_str_cat4 ` Bind it as one first: ': i ` ix ` ` code ) ( nurl_str_cat4 `', then read '. ` xs ` ` ( nurl_str_cat ix `'.` ) ) ) ) ) )
 }
 
-// Is the field `f` of a value of type `ot` the length of a slice (`[ T`, or the
-// library's `Slice`)? It counts elements and points at none: who is handed it
-// has nothing of what the slice views. (Any other number read out of a
+// Is the field `f` of a value of type `ot` the length of a slice (`length` of a
+// `[ T`, `len` of the library's `Slice`)? It counts elements and points at none:
+// who is handed it has nothing of what the slice views. (`. xs len` of a `[ T` is
+// the element at the index `len` holds. And any other number read out of a
 // struct may be an address its library keeps in it.)
 @ __len_member s ot s f → b {
-    ? ! | ( seq f `len` ) ( seq f `length` ) { ^ F } {}
-    ^ | ( mem_is_slice_ty ot ) != 0 ( nurl_str_starts ot `%Slice__` )
+    ? ( seq f `length` ) { ^ ( mem_is_slice_ty ot ) } {}
+    ^ & ( seq f `len` ) != 0 ( nurl_str_starts ot `%Slice__` )
 }
 
 unsafe @ __gen_member_body i lex i syms i cg → s {
@@ -164478,6 +164479,13 @@ unsafe @ __ir_fold_range i st i en i part → v {
                 } {}
                 = q + qe 1
             }
+            // (Not left open: what runs after main, a cycle collected at the end
+            // or an `at_end`, drops whole.)
+            ? in {
+                ( nurl_print ( __bsv_text from p ) )
+                ( nurl_print `  call void @nurl_exit_end()\n` )
+                = from p
+            } {}
         } {}
         ? ! ( __xd_epilogue_line p le ) { = ep + le 1 } {}
         = p + le 1
