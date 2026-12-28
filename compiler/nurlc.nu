@@ -754,6 +754,7 @@ $ `stdlib/std/source.nu`
 : i FX_TURNED 4398046511104  // a `: ~` binding an `=` gave a borrow since it was bound, or a second name of one: what takes its value over is handed a copy (check.py's turned, AGORA-1842)
 : i FX_NUM_PAY 17592186044416  // a value block's temporary given a payload read by its number, `{ . q 1 }` (__eng_num_pay)
 : i FX_READ_CLO 549755813888  // a temporary that is a closure read for an argument or a field, `let t use f`: a lend of f, and stored a copy (check.py's read_clos, AGORA-1926)
+: i FX_CLO_BARE 140737488355328  // a temporary: a closure literal that captures nothing, which has no environment to own
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
@@ -33654,7 +33655,8 @@ unsafe @ eng_byte s w i k → i {
             // (a literal nested in this one that lends the parameters it
             // names whole is no value of its own; nor is an option's `F`, which
             // holds nothing, for codegen either)
-            ? & & & & == cown OW_O == ( fv_kind ov ) VK_TEMP & != fty ET_NONE ! ( et_is_view fty ) ( et_owning fty ) ! | ( fx_has ov FX_TEMP_NONE ) & != 0 ( wv_at g_fx_litp ov ) ! ( fx_has ov FX_LIT_MIXED ) { = owned_fresh T } {}
+            // (…a closure's own is its environment: AGORA-1958)
+            ? & & & & == cown OW_O == ( fv_kind ov ) VK_TEMP & != fty ET_NONE ! ( et_is_view fty ) || ( et_owning fty ) && == ( et_kind fty ) EK_CLOSURE ! ( fx_has ov FX_CLO_BARE ) ! | ( fx_has ov FX_TEMP_NONE ) & != 0 ( wv_at g_fx_litp ov ) ! ( fx_has ov FX_LIT_MIXED ) { = owned_fresh T } {}
             // (…and a `sink` parameter named whole: the function's own, it
             // moves in, so the literal holds a value of its own beside the
             // `in` ones - nurlc's gen_agg_lit, AGORA-995)
@@ -33986,6 +33988,7 @@ unsafe @ eng_byte s w i k → i {
         : i av ( make_closure st f ops at line )
         ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
         ( wv_drop ops )
+        ? && >= dest 0 == n 0 { ( fx_set dest FX_CLO_BARE ) } {}
         ^ av
     } {}
     ? == k RV_CALLIND {
@@ -112405,6 +112408,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : i fld_first_tt ( __value_tt lex syms )
         : i fld_at ( nurl_lex_cur_start lex )
         : s fld_first_val ? ( is_ident_tok fld_first_tt ) ( __nc_param_named syms ( nurl_lex_val lex ) ) ( nurl_lex_val lex )
+        // (What the name took over of the parameter it stands for, `: K w p`, the
+        // parameter has again: the literal empties that one, and `w` went on
+        // releasing what the literal holds. AGORA-1958)
+        ? && ( is_ident_tok fld_first_tt ) ! ( seq fld_first_val ( nurl_lex_val lex ) ) { ( __nparam_gives_back syms cg ( nurl_lex_val lex ) fld_first_val ) } {}
         // (Whether a literal may be written in this field's expression at
         // all — not in a name or a constant: where it goes, agora #799.)
         : b agg_fsub ! | | | | ( is_ident_tok fld_first_tt ) == fld_first_tt TT_INT == fld_first_tt TT_STR == fld_first_tt TT_BOOL == fld_first_tt TT_FLOAT
@@ -114443,11 +114450,15 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                     // (A literal that holds nothing, `@ ?S { F }`, is no value of its own.)
                     // (Neither a closure's type nor a slice's names an owner:
                     // the environment is one, and the buffer.)
-                    ? & & | | fld_clo_env ( __owned_slice_ty ( nurl_llty __mx_ft ) ) ( __type_needs_drop __mx_ft syms ) ! ( seq __mx_fv `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
+                    // (…and the block a variant keeps a wide payload in, whatever the
+                    // payload is, an empty option too: lent beside a borrowed payload,
+                    // `@ E { Two p c }`, that block was released by no one. AGORA-1963.)
+                    : b __mx_block && != enum_paycount -1 == ( enum_payload_storage __mx_ft syms ) 3
+                    ? || __mx_block & & | | fld_clo_env ( __owned_slice_ty ( nurl_llty __mx_ft ) ) ( __type_needs_drop __mx_ft syms ) ! ( seq __mx_fv `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
                         = __mx_n + __mx_n 1
                         // (…nor surely one, a name copied in on the runs it is a
                         // parameter's: `: V j ? c p q  ^ @ P { p j }`.)
-                        ? && && != 0 ( nurl_str_len __mx_kp ) == ( nurl_str_get fld_lent 0 ) 37 ( __slot_may_be_param syms __mx_kp ) { = __mx_may T } { = __mx_own T }
+                        ? && && && ! __mx_block != 0 ( nurl_str_len __mx_kp ) == ( nurl_str_get fld_lent 0 ) 37 ( __slot_may_be_param syms __mx_kp ) { = __mx_may T } { = __mx_own T }
                     } {}
                     ? & == __mx_f0 0 != 0 ( nurl_sym_len syms `__agg_lends__` ) { = __mx_foreign T } {}
                 } }
@@ -134414,17 +134425,43 @@ unsafe @ __brace_close s s → i {
     ^ -1
 }
 
-// Where a result body's T ends: the `, ` before E (`T, E` inside
-// `{ i1, … }`), past T's braces when T is an option or a result itself
-// (agora #158). -1 for an option's body (one T, braced or not).
+// Where a result body's T ends: the `, ` before E (`T, E` inside `{ i1, … }`),
+// whatever T and E are: a comma inside braces or parentheses is a part's own. -1 for
+// an option's body, which is T alone. (One place splits them, and one says whether a
+// part owns: each had rules of its own for a part spelled with blanks, and a result
+// with a closure or a slice beside an owner released neither, AGORA-1963.)
 @ __res_t_end s body → i {
-    ? == ( nurl_str_get body 0 ) 123 {
-        : i bc ( __brace_close body )
-        ? | < bc 0 == bc - ( nurl_str_len body ) 1 { ^ -1 } {}
-        ? ( seq ( nurl_str_slice body + bc 1 2 ) `, ` ) { ^ + bc 1 } {}
-        ^ -1
-    } {}
-    ^ ( nurl_str_find body `, ` )
+    // (No brace: a word each. A closure's type holds commas in parentheses, and
+    // stands in braces.)
+    ? < ( nurl_str_find body `{` ) 0 { ^ ( nurl_str_find body `, ` ) } {}
+    : ( Slice u ) b ( slice_of_str body )
+    : i n ( slice_len [u] b )
+    : ~ i depth 0
+    : ~ i i 0
+    ~ < i n {
+        : i c ( slice_byte b i )
+        ? | == c 123 == c 40 { = depth + depth 1 } {
+            ? | == c 125 == c 41 { = depth - depth 1 } {
+                ? & == c 44 == depth 0 { ^ i } {}
+            }
+        }
+        = i + i 1
+    }
+    ^ -1
+}
+
+// Does a value of type `p`, the payload or the error of an option or a result, own
+// something: is it one that a binding of its own would release?
+@ __wrap_part_owns s p → b {
+    ? == 0 ( nurl_str_len p ) { ^ F } {}
+    ? != 0 ( nurl_str_starts p `{ i1, ` ) { ^ ( __opt_owns p ) } {}
+    // (A closure owns its environment and a slice its buffer, as they do as a
+    // struct's field: docs/MEMORY.md §7.5, §7.6.)
+    ? || ( __is_closure_llty p ) ( __owned_slice_ty p ) { ^ T } {}
+    ? >= ( nurl_str_find p ` ` ) 0 { ^ F } {}
+    // (One that cannot be copied, a `% Drop` value with no clone, as well: it was
+    // never dropped, h223, h237.)
+    ^ || ( __is_value_handle p ) ( __nc_drop_ty p )
 }
 
 // An option or a result of plain words (`{ i1, i64 }`): nothing in it
@@ -134435,8 +134472,6 @@ unsafe @ __brace_close s s → i {
     ^ == 0 ( nurl_str_len ( __opt_clo_payload ty ) )
 }
 
-// The payload type of an option `{ i1, T }` whose T is a String, a Vec or
-// an owning struct; `` otherwise.
 // Does option (or result) type `ty` own something, so that it is dropped
 // through a twin of its own: what __wrap_twin answers, without building the
 // twin. Its payload or its error owns. (Asked through __wrap_twin, an option
@@ -134447,62 +134482,15 @@ unsafe @ __brace_close s s → i {
     ^ | != 0 ( nurl_str_len ( __opt_payload ty ) ) != 0 ( nurl_str_len ( __opt_err_payload ty ) )
 }
 
+// The payload type T of an option `{ i1, T }` or a result `{ i1, T, E }` where it
+// owns something; `` otherwise.
 @ __opt_payload s ty → s {
     : i n ( nurl_str_len ty )
-    // An option of an option that owns something (`??String`, `??Res`):
-    // the inner one is the payload, dropped through its own twin (h238).
-    ? & & > n 12 != 0 ( nurl_str_starts ty `{ i1, { i1, ` ) == ( nurl_str_get ty - n 1 ) 125 {
-        : s ip ( nurl_str_slice ty 6 - n 8 )
-        ? == ( __brace_close ip ) - ( nurl_str_len ip ) 1 {
-            ? ( __opt_owns ip ) { ^ ip } {}
-        } {
-            // …or a result of one (`! ?String E`): T up to its brace, an
-            // error of plain words or one that owns (its own drop).
-            : i te ( __res_t_end ip )
-            ? >= te 0 {
-                : s t ( nurl_str_slice ip 0 te )
-                : s e ( nurl_str_slice ip + te 2 - - ( nurl_str_len ip ) te 2 )
-                ? & ( __opt_owns t ) | < ( nurl_str_find e ` ` ) 0 | ( __opt_of_words e ) ( __opt_owns e ) { ^ t } {}
-            } {}
-        }
-        ^ ( nurl_str_cat `` `` )
-    } {}
-    // An option of a closure owns the closure's env, as a struct field of
-    // one does (docs/MEMORY.md §7.5): `?( @ i i )` is dropped and copied
-    // through its twin like `?String`. (Before, nothing owned it: a
-    // returned `@ ?( @ i i ) { T f }` carried an env `f`'s frame freed,
-    // and a `vec_pop` of closures handed back one its Vec had freed.)
-    : s __cp ( __opt_clo_payload ty )
-    ? != 0 ( nurl_str_len __cp ) { ^ __cp } {}
-    // …and an option of an owned slice owns the slice, its buffer and the
-    // elements it owns, as a struct field of one does (docs/MEMORY.md
-    // §7.6): `?[i` is dropped and copied through its twin. (Nothing owned
-    // it: `@ ?[i { T [i | 1 2] }` leaked its buffer, agora #841.)
-    : s __sp ( __opt_slice_payload ty )
-    ? != 0 ( nurl_str_len __sp ) { ^ __sp } {}
-    ? | < n 9 == 0 ( nurl_str_starts ty `{ i1, %` ) { ^ ( nurl_str_cat `` `` ) } {}
-    ? != ( nurl_str_get ty - n 1 ) 125 { ^ ( nurl_str_cat `` `` ) } {}
-    : ~ s p ( nurl_str_slice ty 6 - n 8 )
-    // A result `{ i1, T, E }` whose error needs no drop: T is its payload.
-    : i cm ( nurl_str_find p `, ` )
-    ? >= cm 0 {
-        : s e ( nurl_str_slice p + cm 2 - - ( nurl_str_len p ) cm 2 )
-        // Only the Ok payload is ever dropped through this registration;
-        // the error side keeps whatever protocol it had. (An error that is
-        // an option or result itself — of plain words, or owning, with its
-        // own drop — leaves T the payload: agora #158.)
-        ? & >= ( nurl_str_find e ` ` ) 0 ! | ( __opt_of_words e ) != 0 ( nurl_str_len ( __wrap_twin e ) ) { ^ ( nurl_str_cat `` `` ) } {}
-        = p ( nurl_str_slice p 0 cm )
-
-    } {}
-    ? >= ( nurl_str_find p ` ` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-    ? ( __is_value_handle p )
-    { ^ p } {}
-    // An option (or result) of a value that cannot be copied (a `% Drop`
-    // value with no clone): registered through the same twin, so a binding of it drops
-    // its payload (h223) — it was never dropped.
-    ? ( __nc_drop_ty p ) { ^ p } {}
-    ^ ( nurl_str_cat `` `` )
+    ? | | < n 9 == 0 ( nurl_str_starts ty `{ i1, ` ) != ( nurl_str_get ty - n 1 ) 125 { ^ ( nurl_str_cat `` `` ) } {}
+    : s body ( nurl_str_slice ty 6 - n 8 )
+    : i cm ( __res_t_end body )
+    : s p ? < cm 0 body ( nurl_str_slice body 0 cm )
+    ^ ? ( __wrap_part_owns p ) ( nurl_str_cat p `` ) ( nurl_str_cat `` `` )
 }
 
 // An option `{ i1, T }` of a value that is dropped but cannot be copied
@@ -134610,31 +134598,15 @@ unsafe @ __opt_err_mangle s e → s {
     ^ out
 }
 
-// The error type of a result `{ i1, T, E }` whose E is a String, a Vec or
-// an owning struct (and whose T has a one-word spelling); `` otherwise.
+// The error type E of a result `{ i1, T, E }` where it owns something; `` otherwise.
 @ __opt_err_payload s ty → s {
     : i n ( nurl_str_len ty )
-    ? | < n 9 == 0 ( nurl_str_starts ty `{ i1, ` ) { ^ ( nurl_str_cat `` `` ) } {}
-    ? != ( nurl_str_get ty - n 1 ) 125 { ^ ( nurl_str_cat `` `` ) } {}
+    ? | | < n 9 == 0 ( nurl_str_starts ty `{ i1, ` ) != ( nurl_str_get ty - n 1 ) 125 { ^ ( nurl_str_cat `` `` ) } {}
     : s body ( nurl_str_slice ty 6 - n 8 )
-    // (T an option or a result itself: split past its braces, agora #158.)
     : i cm ( __res_t_end body )
     ? < cm 0 { ^ ( nurl_str_cat `` `` ) } {}
-    // (A closure payload has commas of its own: split nesting-aware.)
-    : b __ecl != 0 ( nurl_str_len ( __opt_clo_payload ty ) )
-    : s __ete ? __ecl ( __wrap_te ty ) ``
-    : s t ? __ecl ( seplist_first __ete ) ( nurl_str_slice body 0 cm )
-    : s e ? __ecl ( __seplist_rest __ete ) ( nurl_str_slice body + cm 2 - - ( nurl_str_len body ) cm 2 )
-    // (An option or result error that owns: dropped through its own twin.)
-    : b t_ok | < ( nurl_str_find t ` ` ) 0 | __ecl | ( __opt_of_words t ) != 0 ( nurl_str_len ( __wrap_twin t ) )
-    ? & t_ok != 0 ( nurl_str_len ( __wrap_twin e ) ) { ^ e } {}
-    ? | ! t_ok >= ( nurl_str_find e ` ` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-    ? ( __is_value_handle e )
-    { ^ e } {}
-    // An error that cannot be copied (a `% Drop` value with no clone):
-    // owned the same way (h237) — it was never dropped.
-    ? ( __nc_drop_ty e ) { ^ e } {}
-    ^ ( nurl_str_cat `` `` )
+    : s e ( nurl_str_slice body + cm 2 - - ( nurl_str_len body ) cm 2 )
+    ^ ? ( __wrap_part_owns e ) ( nurl_str_cat e `` ) ( nurl_str_cat `` `` )
 }
 
 // An option / result type `{ i1, … }` that owns something (a String, Vec,
@@ -134671,10 +134643,7 @@ unsafe @ __opt_err_mangle s e → s {
     : s body ( nurl_str_slice ty 6 - ( nurl_str_len ty ) 8 )
     // (An option of an option: the whole body is T, h238. A result of
     // one: T ends past its braces, agora #158.)
-    : i cm0 ( __res_t_end body )
-    // (A result of a closure: its payload has commas of its own.)
-    : s __rte ? & >= cm0 0 != 0 ( nurl_str_len ( __opt_clo_payload ty ) ) ( __wrap_te ty ) ``
-    : i cm ? != 0 ( nurl_str_len __rte ) ( nurl_str_len ( seplist_first __rte ) ) cm0
+    : i cm ( __res_t_end body )
     : s t ? < cm 0 ( nurl_str_cat body `` ) ( nurl_str_slice body 0 cm )
     // (The payload spelled like the error: a result of `*St` is `St*`.)
     : s sv ? < cm 0 ( nurl_str_cat `%__opt.` ( __drop_mangle t ) )
@@ -135976,6 +135945,9 @@ unsafe @ __holds_user_drop s ty i depth → b {
     ? ( __owned_slice_ty ty ) { ^ ( __slice_mangle ty ) } {}
     : s tw ( __wrap_twin ty )
     ? != 0 ( nurl_str_len tw ) { ^ ( nurl_str_cat `w` ( nurl_str_slice tw 1 - ( nurl_str_len tw ) 1 ) ) } {}
+    // (An option or a result of plain words, a payload in a variant's box: it has
+    // no twin, and its spelling is no name either.)
+    ? & != 0 ( nurl_str_len ty ) == ( nurl_str_get ty 0 ) 123 { ^ ( __ty_name_bytes ty ) } {}
     ^ ( nurl_str_cat ty `` )
 }
 
@@ -136057,14 +136029,13 @@ unsafe @ __ty_name_bytes s ty → s {
 }
 
 // The closure an option `{ i1, <closure> }` or a result `{ i1, <closure>, E }`
-// holds (E one word); "" for any other type.
+// holds; "" for any other type.
 @ __opt_clo_payload s ty → s {
     ? | == 0 ( nurl_str_starts ty `{ i1, { ` ) < ( nurl_str_find ty `)*, i8* }` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
     : s fs ( __agg_fields ty )
     : s rest ( __seplist_rest fs )
     : s p ( seplist_first rest )
-    : s e ( __seplist_rest rest )
-    ? & ( __is_closure_llty p ) & < ( nurl_str_find e ` ` ) 0 < ( nurl_str_find e `;` ) 0 { ^ p } {}
+    ? ( __is_closure_llty p ) { ^ p } {}
     ^ ( nurl_str_cat `` `` )
 }
 
@@ -136075,15 +136046,8 @@ unsafe @ __ty_name_bytes s ty → s {
     : s fs ( __agg_fields ty )
     : s rest ( __seplist_rest fs )
     : s p ( seplist_first rest )
-    : s e ( __seplist_rest rest )
-    ? & ( __owned_slice_ty p ) & < ( nurl_str_find e ` ` ) 0 < ( nurl_str_find e `;` ) 0 { ^ p } {}
+    ? ( __owned_slice_ty p ) { ^ p } {}
     ^ ( nurl_str_cat `` `` )
-}
-
-// The payload and the error of a result `{ i1, T, E }` (`T;E`) — split
-// nesting-aware, for a T whose spelling has commas of its own (a closure).
-@ __wrap_te s ty → s {
-    ^ ( __seplist_rest ( __agg_fields ty ) )
 }
 
 // Does a Vec element of type `elem` own something its Vec drops and copies
@@ -142321,6 +142285,16 @@ unsafe @ __sx_names_capture i syms s sx → b {
     ? ! g_nparam_any { ^ ( nurl_str_cat name `` ) } {}
     : s p ( nurl_sym_get2 syms name `__nparam` )
     ^ ? == 0 ( nurl_str_len p ) ( nurl_str_cat name `` ) ( nurl_str_cat p `` )
+}
+
+// The name `w` of the parameter `p` (`__nparam`) gives back what it took over: p
+// owns the value on the runs that either did.
+@ __nparam_gives_back i syms i cg s w s p → v {
+    : s wp ( mem_udrop_ptr_of syms w )
+    : s pp ( mem_udrop_ptr_of syms p )
+    ? | | == 0 ( nurl_sym_len2 syms wp `__live` ) == 0 ( nurl_sym_len2 syms pp `__live` ) ( seq wp pp ) { ^ v } {}
+    ( mem_udrop_flag_set syms cg pp ( __or_i1 cg ( mem_udrop_flag_get syms cg pp ) ( mem_udrop_flag_get syms cg wp ) ) )
+    ( mem_udrop_flag_set syms cg wp `0` )
 }
 
 @ __nc_bind_lend_note i syms s name i tt b deep → v {
