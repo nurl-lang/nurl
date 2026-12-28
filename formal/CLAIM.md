@@ -341,8 +341,10 @@ but one kind: when `main` returns, a drop that can do nothing but release
 memory leaves the elements of a `Vec` for the process to give back, and the
 `Vec`'s buffer and control block with them
 ([`docs/MEMORY.md`](../docs/MEMORY.md), "Where values are dropped"). `B.exitDrop_ok`,
-`B.exitDrop_load` and `B.exitDrop_later` say that the rest of the run is the
-same with and without it, whichever of its blocks it leaves, and
+`B.exitDrop_load` and `B.exitDrop_later` say that such a drop goes through where
+the whole one does, that what can be read after the whole one is read the same,
+and that every run of releases that goes through after it still does, whichever
+of its blocks it leaves (that the rest of `main` is made of these is not proved), and
 `B.exitDrop_left` that the blocks left live are those and no other. That the
 runtime leaves these blocks is read off its C, not proved.
 
