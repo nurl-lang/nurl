@@ -163,6 +163,19 @@ each change are in the linked tables.
   0.8 MB larger. (`self` above grew by 12 MiB from the frozen baseline. Main had
   grown by 11 of them in the ten commits between.)
 
+## The last three rounds
+
+After the twelve, three more ideas of three different kinds, each measured on every
+row ([table](ledger/13-last-rounds.md)). Each gained less than 2 % on the whole, and
+none was taken. The eight rounds before them, 5 to 12 in the table above, had each
+gained less than 1 % of the instructions on the whole too.
+
+| Round | instructions: real | all 61 | time: real | all 61 | why it was not taken |
+|---|--:|--:|--:|--:|---|
+| 13. A split's Vec, handles and text in one block, freed as one | 1.042 | 1.007 | 1.035 | 1.004 | etl_log 1.42× in instructions and 1.25× in time, next to nothing elsewhere. One piece kept keeps the whole block: a program that holds one field of each of 200 000 lines goes from 12 to 134 MiB and from 30 to 124 ms. It needs a proof that no piece outlives the Vec |
+| 14. `hash_string` eight bytes at a time, in place of FNV-1a | 1.031 | 1.005 | 1.010 | 0.996 | maps 1.12× in instructions and 0.89× in time. The processor hashes a key while it waits for the table's cache lines, so the saved work was free already. It would also change the order every map keyed by text is walked in |
+| 15. The heap on huge pages | – | – | 1.036 | 1.008 | json_events 1.18×, sorting 1.10×, maps 1.07×, self 1.03×. Anyone can have it today with `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`. From inside the process it takes growing the heap behind glibc's back, two megabytes at a time |
+
 ## What did not work
 
 Kept with its numbers, so that nobody digs there twice.
@@ -171,15 +184,12 @@ Kept with its numbers, so that nobody digs there twice.
 |---|---|---|
 | A map's keys and values interleaved, one cache line for both | 90 ms against 91 ms (a C model of the table with a million keys) | the state bytes already send nearly every miss away, so a hit's second line is a small part |
 | Huge pages for the regions of small blocks | json +7 % instructions; sorting and strings +15 % memory, strings 5 % slower | it raises libc's `mmap` threshold, so buffers that grow are copied where they were remapped |
-| The whole heap on huge pages | `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`, which anyone can set today: json_events 1.21×, sorting 1.08×, maps 1.04×, the other real rows and a self-compile within 2 % (+15 MB there), 0.6 % on the mean of all rows | from inside the process it takes growing the heap behind glibc's back, two megabytes at a time. Not worth that until glibc has a call for it |
 | Huge pages for a buffer that is reallocated | strings and json 4 to 7 % slower | the end of a growing buffer is not written yet |
 | `hash_string` walks to the NUL without a `strlen` first | maps +5 % instructions, +6 % time | the vector `strlen` is cheaper than a test for each byte |
-| `hash_string` eight bytes at a time (two 128-bit multiplies for a short key) in place of FNV-1a byte by byte | instructions: maps −11 %, wordfreq −7 %, etl_csv −4 %; time, taken in turns: wordfreq 1.00×, etl_csv 0.98×, maps 0.87× | the processor hashes a key while it waits for the table's cache lines, so the saved work was free already. Why maps got slower was not followed up. It would also change the order every map keyed by text is walked in |
 | A rotation hash modulo 2⁶¹ − 1 | about 45 operations against 27 on the 43.7 M plain lookups of a self-compile | it pays only for its 11.4 M two-part keys |
 | Composing `x = a·x + c` across unrolled steps | prefix_scan would go from 21 to 8 ms, as its wasm build does | clang 18 undoes the composed form. The wasm build uses a newer LLVM. Of the rows with such a step, only prefix_scan and bloom_filter wait for it |
 | Both arms of packet_classifier computed, then selected | no change | LLVM folds it back into a select before one multiply |
 | The compiler's symbol table as 32-byte records | −0.2 % instructions, time within noise | the entries were in cache |
-| Pieces of a split from one slab with a count | not built | a pop is already nine instructions |
 | A `Vec<String>` drop specialised in the runtime by a weak symbol | etl_log 2.7 %, strings 0.6 % | too little for a second path through the drop code |
 | The ownership check on a second core | at most 7 % of a self-compile's time | its answers feed code generation, and only the module writer could run beside it |
 | Seeing through `__multi3` in wasm | already there | nwasm makes one wide multiply of it (`__m3_emit`) |
@@ -277,7 +287,8 @@ itself to itself is the bootstrap's fixed point.)
    for every binding what it views and which of the two ends first. A field cut
    from a line, a key looked up once, a piece of a split: where the source outlives
    the copy and neither is changed, the copy need not be made. It would take the
-   copies and releases out of etl_log and etl_csv, about half of what they do.
+   copies and releases out of etl_log and etl_csv, about half of what they do. Round 13
+   is the least of it, a split whose pieces die with their Vec: 1.42× on etl_log.
 2. **A comparison that is an order on a number.** A closure given to a sort is often
    a field of a record, or two of them. Proved to be one, the sort can be a radix
    sort, over vectors, on several cores.
