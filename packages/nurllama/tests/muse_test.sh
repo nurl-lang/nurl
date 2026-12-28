@@ -13,7 +13,8 @@
 #    2. text       24 greedy tokens, the reference's
 #    3. streaming  FFN matrices kept in RAM (NURLLAMA_STREAM), for a prompt
 #                  longer than one pass over the layers takes: the resident
-#                  model's logits and text to the bit
+#                  model's logits and text to the bit; and with a part of
+#                  the rows multiplied by the CPU, numpy's logits
 #                  … and the KV cache of a layer that attends a window,
 #                  which keeps its last rows only: a prompt far past them
 #                  against numpy
@@ -113,6 +114,7 @@ done; done
 echo "[3/5] weights streamed from RAM"
 if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
     LONG="$P3$P3$P3$P3$P3$P3$P3"
+    export NURLLAMA_STREAM_CPU=0
     for m in f32 q; do
         "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null || bad "$m, resident: failed"
         "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null || bad "$m, resident: failed"
@@ -131,6 +133,25 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
+    # (the CPU's rows: every count of positions it takes, 16 among them, which
+    # goes to other kernels than fewer do; and one more, which it does not take)
+    far=0; tried=" "; P=a
+    for k in $(seq 40); do
+        I=$("$NL" tokenize "$WORK/q.gguf" "$P"); np=$(echo $I | wc -w); P="$P z"
+        case "$tried" in *" $np "*) continue ;; esac
+        [ "$np" -gt 18 ] && break
+        tried="$tried$np "
+        "$PY" $REF logits "$WORK/q.gguf" "$I" > "$WORK/c.ref"; Q=${P% z}
+        "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.own" 2>/dev/null
+        for c in 3 5 12; do for mb in 3 8; do
+            env "${F32X[@]}" NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb NURLLAMA_STREAM_CPU=$c "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.x" 2>"$WORK/err"
+            NURLLAMA_STREAM=$mb NURLLAMA_STREAM_CPU=$c "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.d" 2>/dev/null
+            grep -q "the $c sixteenths" "$WORK/err" && close "$WORK/c.x" "$WORK/c.ref" 5e-6 && close "$WORK/c.d" "$WORK/c.own" 3e-2 || { far=$((far+1)); echo "    $np positions, $c sixteenths, $mb MiB"; }
+        done; done
+    done
+    case "$tried" in *" 16 "*) ;; *) far=$((far+1)); echo "    no prompt of 16 positions" ;; esac
+    [ $far = 0 ] && ok "the CPU multiplies a part of the rows:$tried positions" || bad "the CPU's part of the rows: $far wrong"
+    unset NURLLAMA_STREAM_CPU
     # (planned packed by the look at some of their values, and then not: the
     # load is made again, and they stream as they are)
     "$PY" $REF make "$WORK/odd.gguf" odd || bad "could not make the odd model"
