@@ -1256,7 +1256,11 @@ gl1 an_arm_that_releases_the_other_arm_s_part drop____opt.String.Pair drop____op
 gl1 an_option_whose_tag_is_never_asked drop____opt.String.Pair drop____opt.String.Pair "$MIS" '/^entry:/,/^x:/{/^x:/!{/^entry:/!d}};s/^x:/  br label %x\n&/'
 gl1 an_option_s_destructor_emptied drop____opt.Pair drop____opt.Pair "$MIS" '/^entry:/!{/^define/!{/^  ret void/!{/^}/!d}}}'
 gl1 a_slice_whose_elements_nobody_releases drop____opt.sl..String drop____opt.sl..String "$NOA" "/@__slice_drop__String(/d"
-gl1 a_slice_released_by_another_length drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  %d2 = extractvalue .*/  %d2 = add i64 0, 1/'
+gl1 a_slice_whose_elements_are_released_twice drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  call void @__slice_drop__String(.*/&\n  %zd = bitcast %String* %d0 to i8*\n  call void @__slice_drop__String(i8* %zd, i64 %d2)/'
+gl1 a_slice_whose_elements_are_released_once_its_memory_is_gone drop____opt.sl..String drop____opt.sl..String "$NOA" '/@__slice_drop__String(/{h;d};/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_are_released_before_and_after_its_memory drop____opt.sl..String drop____opt.sl..String "$NOA" '/@__slice_drop__String(/h;/@nurl_free(/{G}'
+gl1 a_slice_read_by_its_own_length drop__Slices drop__Slices "$OK1" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/'
+gl1 a_slice_released_by_another_slice_s_length drop__Slices drop__Slices "$NOA" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/;s/i64 %d6)/i64 %zl)/'
 gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl..String "$MIS" "/@nurl_free(/d"
 gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
 gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"

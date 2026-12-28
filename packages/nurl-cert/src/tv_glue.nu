@@ -53,7 +53,7 @@ $ `tv_core.nu`
     ( HashMap String i ) mem
     ( HashMap String i ) size
     ( Vec String ) tys
-    // the memory of slices whose elements are released
+    // the slices whose elements are released, by the part each is
     ( HashMap String i ) emptied
     // a slice's length -> the part that slice is (counted from TG_ALL: 0)
     ( HashMap String i ) len_of
@@ -248,6 +248,8 @@ $ `tv_core.nu`
                 } {}
                 ? ( __tg_is_closure ty ) { ^ ? & == na 1 ( nc_is cn `nurl_closure_drop` ) ( __tg_line TG_DROP . v u ) odd } {}
                 ? ( __tg_is_slice ty ) {
+                    : String uk ( string_new )
+                    ( string_push_int uk . v u )
                     // (elements that own something are released first, all of
                     // them, and by their type's own)
                     : String el ( string_substr ( string_from ty ) 1 - ( string_len ( string_from ty ) ) 7 )
@@ -258,13 +260,15 @@ $ `tv_core.nu`
                             T w → {
                                 // (the length of that very slice)
                                 ? | != . w u TG_LEN != ( ll_map_get . st len_of ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) - . v u TG_ALL { ^ odd } {}
-                                ( ll_map_set . st emptied ( string_data r0 ) 1 )
+                                // (once)
+                                ? ( ll_map_has . st emptied ( string_data uk ) ) { ^ odd } {}
+                                ( ll_map_set . st emptied ( string_data uk ) 1 )
                                 ^ ( __tg_line TG_READ . v u )
                             }
                             F → odd
                         }
                     } {}
-                    ? & ( __tg_owns ctx ( string_data el ) ) ! ( ll_map_has . st emptied ( string_data r0 ) ) { ^ odd } {}
+                    ? & ( __tg_owns ctx ( string_data el ) ) ! ( ll_map_has . st emptied ( string_data uk ) ) { ^ odd } {}
                     ^ ? & == na 1 ( nc_is cn `nurl_free` ) ( __tg_line TG_DROP . v u ) odd
                 } {}
                 ^ odd

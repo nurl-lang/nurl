@@ -27,11 +27,14 @@ $ `stdlib/std/panic.nu`
 
 @ tried b y → !String Pair { ? y { ^ @ !String Pair { T ( string_from `a text` ) } } {} ^ @ !String Pair { F ( pair 2 ) } }
 
+: Slices { [i a [String b }
+
 @ words → [String { ^ [String | ( string_from `one` ) ( string_from `two` )] }
 
 @ some b y → ?[String { ? y { ^ @ ?[String { T ( words ) } } {} ^ @ ?[String { F } }
 
 @ main → i {
+    : Slices sl @ Slices { [i | 1 2 3] ( words ) }
     : ?[String ws ( some T )
     : ( Vec Pair ) ps ( vec_new [Pair] )
     ( vec_push [Pair] ps ( pair 1 ) )
