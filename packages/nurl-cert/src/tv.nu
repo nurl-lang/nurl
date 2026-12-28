@@ -5261,7 +5261,7 @@ $ `tv_env.nu`
     // (AGORA-1874: the captures lent to its body are read as parameters after
     // the core IR's own, tv_env.nu)
     : ~ i np_ir np
-    ~ & > np_ir 0 == 1 ( ll_map_get env_caps ( string_data ( vec_at [String] . f params - np_ir 1 ) ) ) {
+    ~ & > np_ir 0 < 0 ( ll_map_get env_caps ( string_data ( vec_at [String] . f params - np_ir 1 ) ) ) {
         = np_ir - np_ir 1
         ( ll_map_set lent_params ( string_data ( vec_at [String] . f params np_ir ) ) 1 )
     }
@@ -5762,7 +5762,9 @@ $ `tv_env.nu`
             // frame does not hold (no `lent`, as D.Tie's arrival has none)
             // (a `sink` one is the callee's own, whatever else its summary
             // says: A2's mode reads `sink` first)
-            : b pchg & ( ll_map_has lent_params pn ) ( __tv_param_changed ctx fkey_s pi )
+            // (AGORA-1874: so is a capture the body changes in place, `capmut`)
+            : i ecap ( ll_map_get env_caps pn )
+            : b pchg & ( ll_map_has lent_params pn ) ? > ecap 0 ( tv_capture_changed ctx fkey - ecap 1 ) ( __tv_param_changed ctx fkey_s pi )
             ? pchg { ( vec_push [i] chg_slots ps ) } {}
             ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! pchg )
         } {}
@@ -9568,8 +9570,12 @@ $ `tv_env.nu`
         } {
             ? < ski n_fixed {
                 : s ppn ( string_data ( vec_at [String] . f params ( vec_at [i] param_index - ski n_alloca ) ) )
-                ( string_push_char ky 112 )
-                ( string_push_str ky ppn )
+                // (AGORA-1874: a capture by its place among them, `c<k>`)
+                : i ecap ( ll_map_get env_caps ppn )
+                ? > ecap 0 { ( string_push_char ky 99 ) ( string_push_int ky - ecap 1 ) } {
+                    ( string_push_char ky 112 )
+                    ( string_push_str ky ppn )
+                }
             } { ( string_push_str ky ( string_data ( vec_at [String] regk ski ) ) ) }
         }
         ( vec_push [String] skeys ky )

@@ -113,6 +113,16 @@ $ `shape.nu`
     // (AGORA-1874) closure name -> the function that makes its environment
     // (-2: more than one), filled at the first question (tv_env.nu)
     ( HashMap String i ) made_in
+    // (AGORA-1874, --sums) `<llvm fn>\t<k>`: the closure's body changes its
+    // capture k in place (`capmut=`): A2's `inout` one
+    ( HashMap String i ) capmut
+}
+
+@ tv_capture_changed TvCtx ctx s fnm i k → b {
+    : String key ( string_from fnm )
+    ( string_push_str key `\t` )
+    ( string_push_int key k )
+    ^ ( ll_map_has . ctx capmut ( string_data key ) )
 }
 
 @ tv_ctx_new → TvCtx {
@@ -140,6 +150,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [String] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -492,6 +503,17 @@ $ `shape.nu`
                         // call site nurlc moves a temporary lent back whole
                         // into the result, or copies the result (tests/
                         // lend_back_temps), so `fresh` is not read from it
+                        ? ( string_starts_with kv `capmut=` ) {
+                            : ( Vec String ) cw ( string_split ( string_substr kv 7 - ( string_len kv ) 7 ) ` ` )
+                            : ~ i cq 0
+                            ~ < cq ( vec_len [String] cw ) {
+                                : String ck ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
+                                ( string_push_str ck `\t` )
+                                ( string_push_str ck ( string_data ( vec_at [String] cw cq ) ) )
+                                ( ll_map_set . ctx capmut ( string_data ck ) 1 )
+                                = cq + cq 1
+                            }
+                        } {}
                         ? ( string_starts_with kv `lkind=` ) { = lmask ( __tv_lkind_mask kv ) } {}
                         ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
                         ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
@@ -2955,6 +2977,21 @@ $ `shape.nu`
     ^ -1
 }
 
+// The core variable of `cf`'s capture `k` (kind 3, in order); -1: none.
+@ __tv_core_capture CoreFn cf i k → i {
+    : ~ i n 0
+    : ~ i vi 0
+    ~ < vi ( vec_len [i] . cf vids ) {
+        : CoreVar cv ( vec_at [CoreVar] . cf vars ( vec_at [i] . cf vrec vi ) )
+        ? == . cv kind 3 {
+            ? == n k { ^ . cv id } {}
+            = n + n 1
+        } {}
+        = vi + vi 1
+    }
+    ^ -1
+}
+
 // Core temporary `id` (kind 2) of `cf`, recorded at line `line`: its id;
 // else -1.
 @ __tv_core_tmp_of CoreFn cf i id i line → i {
@@ -2998,6 +3035,8 @@ $ `shape.nu`
 @ __tv_key_var String key LlFn lf CoreFn cf → i {
     ? == 0 ( string_len key ) { ^ -1 } {}
     : String rest ( string_substr key 1 - ( string_len key ) 1 )
+    // (AGORA-1874: `c<k>`, a closure's capture k: the k-th of the core IR's)
+    ? ( string_starts_with key `c` ) { ^ ( __tv_core_capture cf ( _tv_parse_uint ( string_data rest ) ) ) } {}
     ? ( string_starts_with key `p` ) {
         // (nurlc writes the parameter `x` as `%.x`)
         : String nm ? ( string_starts_with rest `%.` ) ( string_substr rest 2 - ( string_len rest ) 2 ) ( string_clone rest )
@@ -3121,6 +3160,10 @@ $ `shape.nu`
                     : i q ( core_bsearch . an ids cv )
                     : ~ i v -1
                     ? >= q 0 { = v ( vec_at [i] . an a2 q ) } {}
+                    // (AGORA-1874: a lent capture the environment holds is read
+                    // out of A2's parameter 0, the environment: one that is all
+                    // of it has that slot; one of several has none of its own)
+                    ? & ( string_starts_with ( vec_at [String] . r slot_keys si ) `c` ) ( tv_vec_has_i . an env_held cv ) { = v ? == 1 ( vec_len [i] . an env_held ) 0 -1 } {}
                     // (AGORA-1250) a register nurlc notes `^<pos> <line>`: the
                     // copy it hands argument `pos` of the call on source line
                     // `line`, the term's buffer of the call's own

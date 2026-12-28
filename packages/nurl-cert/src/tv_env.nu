@@ -46,8 +46,9 @@ $ `tv_core.nu`
     // body as read; -1: a mark that is not one of the forms
     i status
     LlFn fn
-    // the registers that hold an owning capture as it is loaded: 1 where it is
-    // lent to the body, 0 where it is not known whose it is
+    // the registers that hold an owning capture as it is loaded: where it is lent
+    // to the body its field in the environment (from 1), 0 where it is not known
+    // whose it is
     ( HashMap String i ) caps
 }
 
@@ -646,7 +647,7 @@ $ `tv_core.nu`
         : b first == 0 ( vec_at [i] . x bl . cp at )
         ? & ! mine first {
             // lent: a parameter of the body's
-            ( ll_map_set regs ( string_data . cp val ) 1 )
+            ( ll_map_set regs ( string_data . cp val ) . cp field )
             ( vec_push [String] params ( string_clone . cp val ) )
             ( vec_push [String] ptypes ( string_clone . cp ty ) )
             ( vec_set [b] cut . cp at T )

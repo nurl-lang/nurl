@@ -14046,14 +14046,14 @@ $ `marks.nu`
 // other function only the module's base (`tolean_mod`).
 @ tolean_num TlMod m inout TlSt t i p i nvars b stub → A2Num {
     : String nm ( string_from ( __name m p ) )
-    ? stub { ^ @ A2Num { nm nvars F ( vec_new [i] ) ( vec_new [i] ) } } {}
+    ? stub { ^ @ A2Num { nm nvars F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
     ? ( __sw ( __name m p ) `__closure_` ) {
         : ~ b set F
         ?? ( __fn_sig_init m t p F ) {
             T _ → { = set T }
             F _ → {}
         }
-        ? ! set { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+        ? ! set { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
     } {
         // (what `__fn_sig_init` sets of a function that is no closure's
         // code, as far as `__var` and `__split_ok` read it: the numbering
@@ -14072,7 +14072,7 @@ $ `marks.nu`
     : ~ i l 0
     ~ < l nl {
         ? & > ( __nw m p l ) 0 ( __eq ( __wd m p l 0 ) `assign` ) {
-            ? >= ( __split_ok m t l ) 0 { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+            ? >= ( __split_ok m t l ) 0 { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
         } {}
         = l + l 1
     }
@@ -14084,7 +14084,7 @@ $ `marks.nu`
         ( vec_push [i] a2 ( __var t ( vec_at [i] ids j ) ) )
         = j + j 1
     }
-    ^ @ A2Num { nm nvars F ids a2 }
+    ^ @ A2Num { nm nvars F ids a2 ? ( __sw ( __name m p ) `__closure_` ) ( vec_clone [i] . t caps ) ( vec_new [i] ) }
 }
 
 // (AGORA-1250) The copies nurlc hands raw-text `sink` parameters in program
