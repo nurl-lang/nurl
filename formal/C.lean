@@ -81,7 +81,13 @@ callees and `hasThru`); `certOK2BA` checks the rest, and `cert_safe_cond`,
 `cert_leak_end_cond` and `cert_leak_panic_cond` give A2's claims for every
 completion in which the assumed functions are well-typed (`StmtT.complete`:
 typing over the stubs is typing over any completion); `cond_witness_safe`
-shows the hypotheses hold for a real program.
+shows the hypotheses hold for a real program. Where code of the program has
+no place in the term at all, a function above it (`main`) is an *open* stub,
+of whose body nothing is said (AGORA-1644): `cert_safe_open` and its like, and
+`certOKGBA_open` with globals, give the claims for every completion that may
+hold more functions past the program's own (`CompletesOpen`), those assumed
+well-typed too (`openA`), whichever of them it spawns; `open_witness_safe` is
+a real program one function longer than its term.
 C17, module globals set at start (`C/CertG.lean`, AGORA-1639): `certOKGB`
 takes the program's declarations (A3.6) into the verdict, and `ClaimG` is
 A3's claim from every start the make phase can end in, each `make` safe on
@@ -107,7 +113,8 @@ lock share of its queue and closed flag, its calls `.lockNew`,
 
 What the kernel is spared (AGORA-1632). The reader looks a function's
 summary and a type's line up in a tree by name (`C/Names.lean`), and walks
-lists with functions written on `List.rec` (`C/Fast.lean`); the checkers'
+lists with functions written on `List.rec` (`C/Fast.lean`); the functions that change something through a borrow are
+found from one number a body (`Stmt.thruMask`, `C/A2Stmt.lean`); the checkers'
 context tree is read and changed on its own recursor (`C/Dedup.lean`:
 `CtxT.get`, `CtxT.set`). Each is proved equal to the plain definition,
 which compiled code runs (the reader's lookups: `C/ElabReaders.lean`). A

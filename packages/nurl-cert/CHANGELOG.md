@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.0] — 2026-12-28
+
+A bundle whose `main` is open is checked by 0.23.0 or later. A bundle 0.22.2 made of a program it accepted or refused verifies as before, against the `formal/` it was made with (of an older one, the entries of 0.22.2 and 0.22.1 say which); certify again a program it called `unsupported`.
+
+### Added
+
+- **A function that can be neither translated nor assumed no longer costs the program its certificate** (AGORA-1644). It has no term, nor has what calls it; `main`'s stub says nothing of its body, and the claims are over every program that holds the functions left out, each assumed to keep the language's rules (`C.CompletesOpen`, `C.cert_safe_open`). The rest is checked as before. Each function left out is named with why, the ledger has a row for them that the claims' premises name, and what they can do is still in `N.cap`. Every example has a certificate now, and packages benchmark, gpu, hub, iforest, lsmdb, nurl-cov, nurl-mcp, ply, registry, safetensor, swarm, tokenizer and ukcloud have their first.
+
+### Changed
+
+- **The verdict on a large program takes a third of the time** (AGORA-1644). Which functions change something through a borrow was found anew, from every body, in each of the theorems that a large program's verdict is split into. It is now found from one number a body: 23 s and 6.1 GB a theorem became 7.5 s and 3.0 GB on nurl-cert's own source (1,326 functions, 77 theorems).
+
 ## [0.22.2] — 2026-12-28
 
 `verify` reads the compiled code again, and 0.22.2 reads some functions otherwise than an older one: certify again a bundle whose program matches on an option, a result or an enum that owns something, or has a `% Drop` of its own.
@@ -28,7 +40,7 @@ A bundle whose program has a closure that captures an owning value is checked by
 
 ## [0.22.0] — 2026-12-28
 
-A bundle that names an `unreached` function is checked by 0.22.0 or later.
+Certify again any bundle whose program has a function that `main` cannot reach: `verify` asks for its new status, `unreached`, and for the ledger's row, and refuses a bundle without them. A bundle that has them is checked by 0.22.0 or later.
 
 ### Added
 

@@ -1746,9 +1746,168 @@ theorem ThruFn.none {P : Prog} (h : thruNoneB P = true) {f : Nat} : ¬ ThruFn P 
     rw [hb] at this; cases this
   | call _ _ _ ih => exact ih
 
+/-- What a body says of the through-changing set, as one number: bit 0 where
+    it changes elements through a borrow (`hasThru`), bit `g + 1` where it
+    calls function `g` (`calls`). The kernel works it out once a body, whatever
+    set it is asked against: the rounds that grow the set (`thruIter`) and the
+    check that it is closed each read the number, not the body. (On a program
+    of 1326 functions, whose verdict is 77 theorems that each need the set, it
+    took 16 s and 3.5 GB of each read off the bodies, and takes 2 s and 0.4 GB.) -/
+def _root_.A2.Stmt.thruMask : Stmt → Nat
+  | .seq a b => Nat.lor a.thruMask b.thruMask
+  | .ite _ a b => Nat.lor a.thruMask b.thruMask
+  | .letv _ _ s => s.thruMask
+  | .letcall _ f _ s => Nat.lor (Nat.shiftLeft 2 f) s.thruMask
+  | .while _ s => s.thruMask
+  | .scope _ s => s.thruMask
+  | .rbind _ s => s.thruMask
+  | .frozen _ _ s => s.thruMask
+  | .letrec _ f s => Nat.lor (Nat.shiftLeft 2 f) s.thruMask
+  | .catchR _ _ s => s.thruMask
+  | .unpair _ _ _ s => s.thruMask
+  | .callc _ _ _ f _ s => Nat.lor (Nat.shiftLeft 2 f) s.thruMask
+  | .letd _ f _ s => Nat.lor (Nat.shiftLeft 2 f) s.thruMask
+  | .scopeD _ f s => Nat.lor (Nat.shiftLeft 2 f) s.thruMask
+  | .withLock _ _ s => s.thruMask
+  | .scopeL _ _ _ s => s.thruMask
+  | .withElem _ _ _ s => s.thruMask
+  | .callcE _ _ _ _ s => s.thruMask
+  | .block s => s.thruMask
+  | .give _ _ _ s => s.thruMask
+  | .loop s => s.thruMask
+  | .takeB _ _ _ s => Nat.lor 1 s.thruMask
+  | .edit b _ _ => match b with
+    | true => 1
+    | false => 0
+  | .skip | .assign _ _ | .push _ _ | .free _ | .panic | .insert _ _ _ | .exit _ => 0
+
+theorem testBit_two_shift (f i : Nat) : (Nat.shiftLeft 2 f).testBit i = decide (i = f + 1) := by
+  show (2 <<< f).testBit i = _
+  have : 2 <<< f = 2 ^ (f + 1) := by rw [Nat.shiftLeft_eq, Nat.pow_succ, Nat.mul_comm]
+  rw [this, Nat.testBit_two_pow]
+  exact decide_eq_decide.mpr eq_comm
+
+theorem one_testBit : ∀ i, Nat.testBit 1 i = decide (i = 0)
+  | 0 => rfl
+  | i + 1 => by rw [Nat.testBit_succ]; simp
+
+/-- Bit `i` of a body's mask, said of the body. -/
+def thruBit (s : Stmt) : Nat → Bool
+  | 0 => s.hasThru
+  | g + 1 => decide (g ∈ s.calls)
+
+theorem _root_.A2.Stmt.thruMask_bit (s : Stmt) : ∀ i, s.thruMask.testBit i = thruBit s i := by
+  have two : ∀ (a b : Stmt) (i : Nat), (∀ i, a.thruMask.testBit i = thruBit a i) → (∀ i, b.thruMask.testBit i = thruBit b i) →
+      (Nat.lor a.thruMask b.thruMask).testBit i = (thruBit a i || thruBit b i) := fun a b i ha hb => by
+    show (a.thruMask ||| b.thruMask).testBit i = _
+    rw [Nat.testBit_or, ha, hb]
+  have call : ∀ (f : Nat) (a : Stmt) (i : Nat), (∀ i, a.thruMask.testBit i = thruBit a i) →
+      (Nat.lor (Nat.shiftLeft 2 f) a.thruMask).testBit i = (decide (i = f + 1) || thruBit a i) := fun f a i ha => by
+    show (Nat.shiftLeft 2 f ||| a.thruMask).testBit i = _
+    rw [Nat.testBit_or, ha, testBit_two_shift]
+  induction s with
+  | seq a b ha hb => intro i; rw [Stmt.thruMask, two a b i ha hb]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | ite _ a b ha hb => intro i; rw [Stmt.thruMask, two a b i ha hb]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | letcall _ f _ a ha => intro i; rw [Stmt.thruMask, call f a i ha]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | letrec _ f a ha => intro i; rw [Stmt.thruMask, call f a i ha]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | callc _ _ _ f _ a ha => intro i; rw [Stmt.thruMask, call f a i ha]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | letd _ f _ a ha => intro i; rw [Stmt.thruMask, call f a i ha]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | scopeD _ f a ha => intro i; rw [Stmt.thruMask, call f a i ha]; cases i <;> simp [thruBit, Stmt.hasThru, Stmt.calls]
+  | takeB _ _ _ a ha =>
+    intro i
+    show (1 ||| a.thruMask).testBit i = _
+    rw [Nat.testBit_or, ha, one_testBit]
+    cases i with
+    | zero => rfl
+    | succ g => rw [decide_eq_false (Nat.succ_ne_zero g), Bool.false_or]; rfl
+  | edit b _ _ => intro i; cases b <;> cases i <;> simp [thruBit, Stmt.thruMask, Stmt.hasThru, Stmt.calls, one_testBit]
+  | _ => first
+    | (rename_i ha; intro i; exact (ha i).trans (by cases i <;> rfl))
+    | (intro i; cases i <;> simp [thruBit, Stmt.thruMask, Stmt.hasThru, Stmt.calls])
+
+/-- `Stmt.thruMask` on the recursor itself, which the kernel steps through
+    without the tables that structural recursion compiles to (as
+    `CtxT.get`, `C/Dedup.lean`). -/
+noncomputable def thruMaskR (s : Stmt) : Nat :=
+  let call := fun (f ih : Nat) => Nat.lor (Nat.shiftLeft 2 f) ih
+  Stmt.rec (motive := fun _ => Nat)
+    (skip := 0)
+    (seq := fun _ _ x y => Nat.lor x y)
+    (letv := fun _ _ _ x => x)
+    (letcall := fun _ f _ _ x => call f x)
+    (assign := fun _ _ => 0)
+    (ite := fun _ _ _ x y => Nat.lor x y)
+    («while» := fun _ _ x => x)
+    (push := fun _ _ => 0)
+    (free := fun _ => 0)
+    (scope := fun _ _ x => x)
+    (rbind := fun _ _ x => x)
+    (frozen := fun _ _ _ x => x)
+    (panic := 0)
+    (letrec := fun _ f _ x => call f x)
+    (catchR := fun _ _ _ x => x)
+    (unpair := fun _ _ _ _ x => x)
+    (callc := fun _ _ _ f _ _ x => call f x)
+    (letd := fun _ f _ _ x => call f x)
+    (scopeD := fun _ f _ x => call f x)
+    (edit := fun b _ _ => Bool.rec (motive := fun _ => Nat) 0 1 b)
+    (withLock := fun _ _ _ x => x)
+    (scopeL := fun _ _ _ _ x => x)
+    (insert := fun _ _ _ => 0)
+    (withElem := fun _ _ _ _ x => x)
+    (callcE := fun _ _ _ _ _ x => x)
+    (block := fun _ x => x)
+    (exit := fun _ => 0)
+    (loop := fun _ x => x)
+    (takeB := fun _ _ _ _ x => Nat.lor 1 x)
+    (give := fun _ _ _ _ x => x) s
+
+@[csimp] theorem thruMaskR_eq : thruMaskR = Stmt.thruMask := by
+  funext s
+  induction s with
+  | seq _ _ ha hb => exact (congrArg (Nat.lor · _) ha).trans (congrArg (Nat.lor _) hb)
+  | ite _ _ _ ha hb => exact (congrArg (Nat.lor · _) ha).trans (congrArg (Nat.lor _) hb)
+  | letcall _ f _ _ h => exact congrArg (Nat.lor (Nat.shiftLeft 2 f)) h
+  | letrec _ f _ h => exact congrArg (Nat.lor (Nat.shiftLeft 2 f)) h
+  | callc _ _ _ f _ _ h => exact congrArg (Nat.lor (Nat.shiftLeft 2 f)) h
+  | letd _ f _ _ h => exact congrArg (Nat.lor (Nat.shiftLeft 2 f)) h
+  | scopeD _ f _ h => exact congrArg (Nat.lor (Nat.shiftLeft 2 f)) h
+  | takeB _ _ _ _ h => exact congrArg (Nat.lor 1) h
+  | edit b _ _ => cases b <;> rfl
+  | _ => first | rfl | (rename_i h; exact h)
+
 /-- Does `fn` change elements through a borrow, or call a function of the
     set `S` (`bitB`)? -/
-def thruIn (S : Nat) (fn : Fn) : Bool := fn.body.hasThru || fn.body.calls.any (bitB S)
+def thruIn (S : Nat) (fn : Fn) : Bool := !Nat.beq (Nat.land (thruMaskR fn.body) (Nat.lor (Nat.shiftLeft S 1) 1)) 0
+
+theorem thruIn_eq (S : Nat) (fn : Fn) : thruIn S fn = (fn.body.hasThru || fn.body.calls.any (bitB S)) := by
+  have key : thruIn S fn = true ↔ ∃ i, fn.body.thruMask.testBit i = true ∧ ((S <<< 1) ||| 1).testBit i = true := by
+    unfold thruIn
+    rw [thruMaskR_eq, Bool.not_eq_true', ← Bool.not_eq_true, Nat.beq_eq]
+    show ¬ (fn.body.thruMask &&& ((S <<< 1) ||| 1)) = 0 ↔ _
+    constructor
+    · intro h
+      obtain ⟨i, hi⟩ := Nat.exists_testBit_of_ne_zero h
+      rw [Nat.testBit_and, Bool.and_eq_true] at hi
+      exact ⟨i, hi⟩
+    · rintro ⟨i, h1, h2⟩ h0
+      have := Nat.testBit_and fn.body.thruMask ((S <<< 1) ||| 1) i
+      rw [h0, h1, h2, Nat.zero_testBit] at this; cases this
+  rw [Bool.eq_iff_iff, key, Bool.or_eq_true, List.any_eq_true]
+  constructor
+  · rintro ⟨i, h1, h2⟩
+    rw [Stmt.thruMask_bit] at h1
+    cases i with
+    | zero => exact Or.inl h1
+    | succ g =>
+      refine Or.inr ⟨g, of_decide_eq_true h1, ?_⟩
+      rw [bitB_eq]
+      simpa [Nat.testBit_or, Nat.testBit_shiftLeft, one_testBit] using h2
+  · rintro (h | ⟨g, hg, hS⟩)
+    · exact ⟨0, by rw [Stmt.thruMask_bit]; exact h, by simp⟩
+    · refine ⟨g + 1, by rw [Stmt.thruMask_bit]; exact decide_eq_true hg, ?_⟩
+      rw [bitB_eq] at hS
+      simpa [Nat.testBit_or, Nat.testBit_shiftLeft, one_testBit] using hS
 
 /-- One round of the through-changing set: `S` and every function of `fns`
     (the program's from index `f` on) that is `thruIn` what the round has
@@ -1791,7 +1950,7 @@ theorem thruStep_sound {P : Prog} : ∀ {fns : List Fn} {f S : Nat},
       rw [bitB_set, Bool.or_eq_true, decide_eq_true_eq] at hg
       rcases hg with hg | rfl
       · exact hS g hg
-      · simp only [thruIn, Bool.or_eq_false_iff, Bool.not_eq_false', Bool.or_eq_true, List.any_eq_true] at hc
+      · simp only [thruIn_eq, Bool.or_eq_false_iff, Bool.not_eq_false', Bool.or_eq_true, List.any_eq_true] at hc
         rcases hc.2 with h | ⟨g', hg', hgS⟩
         · exact .here (hP 0 fn rfl) h
         · exact .call (hP 0 fn rfl) hg' (hS g' hgS)
@@ -1837,11 +1996,11 @@ theorem thruClosedB_sound {P : Prog} {S : Nat} (hc : thruClosedB S P 0 = true) :
   intro f ht
   induction ht with
   | here hP hb =>
-    have := thruClosedB_at hc hP (by rw [thruIn, hb]; rfl)
+    have := thruClosedB_at hc hP (by rw [thruIn_eq, hb]; rfl)
     rwa [Nat.zero_add] at this
   | call hP hg _ ih =>
     have := thruClosedB_at hc hP (by
-      rw [thruIn, Bool.or_eq_true]; exact Or.inr (List.any_eq_true.mpr ⟨_, hg, ih⟩))
+      rw [thruIn_eq, Bool.or_eq_true]; exact Or.inr (List.any_eq_true.mpr ⟨_, hg, ih⟩))
     rwa [Nat.zero_add] at this
 
 /-- `¬ ThruFn P σ`, decided: no function is one, or `σ` is outside the

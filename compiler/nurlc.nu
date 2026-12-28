@@ -41541,6 +41541,43 @@ unsafe @ __ws_syncd s f i np → s {
     ^ && && >= sm 0 == ( sm_word sm SM_RES ) RES_OWN && == 0 ( sm_n sm SM_LENDS ) == 0 ( sm_n sm SM_RHOLDS )
 }
 
+// Is `f`'s result a borrow of its caller's on every call by the engine's
+// answer, the one its callers are compiled by (eng_ret_whose)? The walk has
+// no table that says it of a field read out of a second name (`: G g ( get h )
+// ^ . g kvs`), or of a call's result of a callee compiled later. (Not of a
+// body that uses raw memory: there the engine's lends say the most it may
+// lend, and arc_clone's result is a share of its own. Nor of raw text,
+// which `retptr` and `ret_owned` speak of.) (AGORA-1644)
+@ __core_eng_lent s f → b {
+    ? == 0 g_eng_quiet { ^ F } {}
+    : i fi ( ef_find ( eng_intern f ) )
+    ? | < fi 0 || != 0 & ( ef_at fi EF_FLAGS ) 7 ( __core_raw_ty ( et_of ( ef_at fi EF_RET ) ) ) { ^ F } {}
+    : i sm ( eng_summary_of ( ef_at fi EF_NAME ) )
+    ^ & >= sm 0 == ( eng_ret_whose fi sm ) 2
+}
+
+// `lkind` (`lk`, a digit for each of the `np` parameters) of such a function,
+// with 2 where it has 0 and the engine lends the result from the parameter.
+@ __core_eng_lkind s f i np s lk → s {
+    : i fi ( ef_find ( eng_intern f ) )
+    : i sm ( eng_summary_of ( ef_at fi EF_NAME ) )
+    : ( Slice u ) w ( slice_of_str lk )
+    : ~ s out ``
+    : ~ i k 0
+    ~ < k np {
+        : ~ b lent F
+        : ~ i e 0
+        ~ < e ( sm_n sm SM_LENDS ) {
+            : i t ( sm_at sm SM_LENDS e )
+            ? & == ( tp_at t 3 0 ) + k ( ef_ncap fi ) != ( tp_at t 3 2 ) LK_SHARE { = lent T } {}
+            = e + e 1
+        }
+        = out ( nurl_str_cat out ? & lent == ( slice_byte w k ) 48 `2` ( nurl_str_slice lk k 1 ) )
+        = k + k 1
+    }
+    ^ out
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_eng_words f CEW_SINK ( __core_tab g_fn_sink f ) ( __core_tab g_fn_keeps f ) ) )
@@ -41601,18 +41638,7 @@ unsafe @ __ws_syncd s f i np → s {
     // caller's. Not one that answers per call, `retdyn`, nor a raw text handed
     // through, `retpass`, whose other path may hand back a fresh one:
     // AGORA-1664)
-    : s __cbor ? & & & == 0 ( nurl_sym_len2 syms f `__ret_borrow` ) ! ( __core_ret_dyn syms f ) == 0 ( nurl_sym_len2 g_pending_impl `retpass##` f ) ( mem_fn_lends syms f 0 ) ( nurl_str_cat `1` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` )
-    ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
-    ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
-    ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
-    // (`ffi`: a foreign function nurlc holds no body of. A NURL function
-    // that takes a foreign declaration's name, with its signature
-    // (__check_ffi_definition), defines that symbol: its body is what a
-    // call runs, so it is no foreign function here - AGORA-1307's readers
-    // take an `ffi=1` callee for the C library's.)
-    : b __has_body != 0 ( nurl_str_len ( nurl_sym_get2 syms f `__body_done` ) )
-    ( __core_sum_kv `ffi` ? __has_body ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
-    ( __core_sum_kv `ffi_writes` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi_writes` ) `` ) )
+    : ~ s __cbor ? & & & == 0 ( nurl_sym_len2 syms f `__ret_borrow` ) ! ( __core_ret_dyn syms f ) == 0 ( nurl_sym_len2 g_pending_impl `retpass##` f ) ( mem_fn_lends syms f 0 ) ( nurl_str_cat `1` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` )
     // (per parameter: how the result may lend it — 0 never, 1 the argument
     // itself, 2 possibly a part of it — and whether the function runs what
     // the parameter holds)
@@ -41627,10 +41653,30 @@ unsafe @ __ws_syncd s f i np → s {
         ? ( __hruns_is ( nurl_str_cat3 f `#` ( nurl_str_int k ) ) ) { = hr ( nurl_str_cat3 hr ? == 0 ( nurl_str_len hr ) `` ` ` ( nurl_str_int k ) ) } {}
         = k + k 1
     }
+    : s named ( nurl_str_cat4 ( __core_rv_words __crv ) ` ` ( __core_tab g_pending_impl ( nurl_str_cat `retptr##` f ) ) ( nurl_str_cat ` ` ( __core_tab g_pending_impl ( nurl_str_cat `retclo##` f ) ) ) )
+    : ~ s rl ( __core_eng_rlend f __crd | | != 0 ( nurl_str_len __cbor ) != 0 ( nurl_str_len ( __core_tab g_fn_ret_alias f ) ) != 0 ( nurl_sym_len2 g_pending_impl `retlend##` f ) lk named ( __core_tab g_fn_vcopies f ) )
+    // (AGORA-1644: a result those words do not account for, and that the
+    // callers are compiled to borrow on every call, is a borrow of the
+    // parameters the engine lends it from)
+    ? & & & != 0 ( nurl_str_len rl ) ! __own ! __crd ( __core_eng_lent f ) {
+        = lk ( __core_eng_lkind f np lk )
+        = any T
+        = __cbor `1`
+        = rl ( __core_eng_rlend f __crd T lk named ( __core_tab g_fn_vcopies f ) )
+    } {}
+    ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
+    ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
+    ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
+    // (`ffi`: a foreign function nurlc holds no body of. A NURL function
+    // that takes a foreign declaration's name, with its signature
+    // (__check_ffi_definition), defines that symbol: its body is what a
+    // call runs, so it is no foreign function here - AGORA-1307's readers
+    // take an `ffi=1` callee for the C library's.)
+    : b __has_body != 0 ( nurl_str_len ( nurl_sym_get2 syms f `__body_done` ) )
+    ( __core_sum_kv `ffi` ? __has_body ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi` ) `` ) )
+    ( __core_sum_kv `ffi_writes` ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi_writes` ) `` ) )
     ? & any ! __own { ( __core_sum_kv `lkind` lk ) } {}
-    ( __core_sum_kv `rlend` ( __core_eng_rlend f __crd | | != 0 ( nurl_str_len __cbor ) != 0 ( nurl_str_len ( __core_tab g_fn_ret_alias f ) ) != 0 ( nurl_sym_len2 g_pending_impl `retlend##` f ) lk
-    ( nurl_str_cat4 ( __core_rv_words __crv ) ` ` ( __core_tab g_pending_impl ( nurl_str_cat `retptr##` f ) ) ( nurl_str_cat ` ` ( __core_tab g_pending_impl ( nurl_str_cat `retclo##` f ) ) ) )
-    ( __core_tab g_fn_vcopies f ) ) )
+    ( __core_sum_kv `rlend` rl )
     ( __core_sum_kv `hrun` hr )
     // (the parameters it changes only through a handle that synchronises
     // itself - a Locked, a store behind its own mutex - read out of them:

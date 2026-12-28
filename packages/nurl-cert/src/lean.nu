@@ -371,6 +371,13 @@ $ `stdlib/std/time.nu`
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
     ( string_push_str o ( string_data cbody ) )
+    // (AGORA-1644) Claims that say nothing of functions left out are about a
+    // term with none: the kernel finds no open stub in it, whatever way
+    // Program.lean writes one. (`cert_open` reads the text the translator
+    // writes.) In `A2`'s own words, so that an older formal/ checks it too.
+    ? ! ( string_contains cbody `CompletesOpen` ) {
+        ( string_push_str o `\nopen A2 in\ntheorem Cert.no_open_stub : (P.all fun fn => match fn.body with\n    | .seq .panic .panic => false\n    | _ => true) = true := by decide +kernel\n` )
+    } {}
     ? has_elab {
         ( string_push_str o `\n` )
         // (the line the Elab.lean part starts at: the lines so far, plus one)

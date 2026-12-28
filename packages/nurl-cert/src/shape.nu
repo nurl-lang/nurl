@@ -37,6 +37,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `marks.nu`
+$ `util.nu`
 
 : ShapeRes {
     b ok
@@ -91,6 +92,7 @@ $ `marks.nu`
 // The tokens of lines [a, z) of the text: names, `.name`, numbers and the
 // allowed punctuation.
 @ __sh_tokens ( Slice u ) t i a i z i line → ShapeRes {
+    : ~ b typed F
     : ~ i k a
     : ~ i prev 32
     ~ < k z {
@@ -127,7 +129,14 @@ $ `marks.nu`
             continue
         } {}
         ? == c 58 {
-            // `:` or `:=`
+            // `:=`, or the one `:` of a definition's own type (`def fn0 :
+            // Fn :=`): a type said anywhere else, `(.panic : Stmt)`, would
+            // be another way to write a term, which what reads this text
+            // (`cert_open`) does not know
+            ? | >= + k 1 z != ( slice_byte t + k 1 ) 61 {
+                ? | typed ! ( __sh_starts t a z `def ` ) { ^ ( __sh_bad `a type said of a part of a term` line ) } {}
+                = typed T
+            } {}
             = prev 58
             = k + k 1
             continue
@@ -404,7 +413,9 @@ $ `marks.nu`
     ? ! & have_p have_entry { ^ ( __sh_bad `P or entry is missing` line ) } {}
     ? & have_globs ! have_spawns { ^ ( __sh_bad `globals without spawns` line ) } {}
     ? & > need 0 ! have_depth { ^ ( __sh_bad `a term this deep has no set_option maxRecDepth line` 3 ) } {}
-    ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | some_spawns ! have_globs assumed have_globs }
+    // (AGORA-1644: with an open `main`, the code past the program's own may
+    // spawn whatever the term does, and the claims are over all of it)
+    ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | | some_spawns ! have_globs ( cert_open text ) assumed have_globs }
 }
 
 : StubRead {
