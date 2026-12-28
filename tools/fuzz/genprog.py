@@ -29,7 +29,7 @@ import random
 import gen  # the expression engine + oracle primitives (same directory)
 
 from gen import (
-    TYPES, TYPE_NAMES, wrap, to_u64_bits, Lit, Var, Cmp, Bin, Gen,
+    TYPES, TYPE_NAMES, wrap, to_u64_bits, stored, Lit, Var, Cmp, Bin, Gen,
 )
 
 STRING_POOL = ["hi", "nurl", "fuzz", "abc", "xyzw", "k9", "deep",
@@ -138,7 +138,7 @@ class Prog:
 
     def stmt_int_let(self):
         ty = self.rng.choice(TYPE_NAMES)
-        init = self.genx(self.rng.choice(TYPE_NAMES))
+        init = stored(self.genx(self.rng.choice(TYPE_NAMES)), ty)
         name = self.fresh("v")
         self.emit(f"    : {norm_ty(ty)} {name} {init.render()}")
         self.env.append(Var(ty, name, wrap(init.eval(), ty)))
@@ -160,7 +160,7 @@ class Prog:
         inits = []
         vals = []
         for ft in ftypes:
-            n = self.genx(self.rng.choice(INT_PAYLOADS), depth=2)
+            n = stored(self.genx(self.rng.choice(INT_PAYLOADS), depth=2), ft)
             inits.append(n.render())
             vals.append(None)  # filled below
             vals[-1] = wrap(n.eval(), ft)
@@ -171,7 +171,7 @@ class Prog:
             idx = self.rng.randrange(nfields)
             ft = ftypes[idx]
             if self.rng.random() < 0.7:
-                node = self.genx(self.rng.choice(INT_PAYLOADS), depth=2)
+                node = stored(self.genx(self.rng.choice(INT_PAYLOADS), depth=2), ft)
                 self.emit(f"    = . {inst} f{idx} {node.render()}")
                 field_vals[idx] = wrap(node.eval(), ft)
             else:
@@ -212,7 +212,7 @@ class Prog:
         w, _signed = TYPES[ptype]
         hi = (1 << 62) if w == 64 else (1 << w)
         bits = self.rng.randrange(hi)
-        return str(bits), wrap(bits, ptype), wrap(bits, ptype)
+        return str(wrap(bits, ptype)), wrap(bits, ptype), wrap(bits, ptype)
 
     def arm_expr_terms(self, ptypes, pnames):
         """Render + oracle for an arm body: payloads folded into an i64 sum.
@@ -364,7 +364,7 @@ class Prog:
         elems = [self.rng.randrange(1 << min(w, 62)) for _ in range(nelem)]
         xs = self.fresh("xs")
         sm = self.fresh("sum")
-        self.emit(f"    : [{ety} {xs} [ {ety} | {' '.join(str(e) for e in elems)} ]")
+        self.emit(f"    : [{ety} {xs} [ {ety} | {' '.join(str(wrap(e, ety)) for e in elems)} ]")
         self.emit(f"    : ~ i {sm} 0")
         x = self.fresh("x")
         cast = x if ety == "i64" else f"# i {x}"
