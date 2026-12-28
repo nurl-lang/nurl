@@ -81,6 +81,18 @@ class CompilerCleanupTest(unittest.TestCase):
         self.assertGreater(len(tags), 30)
         self.assertEqual(len({value for _, value in tags}), len(tags), sorted(tags, key=lambda t: int(t[1])))
 
+    def test_no_global_knows_a_lexer_by_its_address(self):
+        # The next lexer may stand where a freed one stood, and what was kept of
+        # the first is then an answer about the second (AGORA-1932). A global
+        # keeps `( nurl_lex_id lex )`, or a lexer that it uses as one:
+        # nurl_lex_free clears g_stmt_lex and g_try_lex, and g_try_out is read
+        # beside g_try_lex only.
+        source = (ROOT / 'compiler/nurlc.nu').read_text()
+        kept = set(re.findall(r'(?<![=!<>])= (g_\w+) (?:lex|lx)\b', source))
+        self.assertEqual(kept, {'g_stmt_lex', 'g_try_out'})
+        asked = set(re.findall(r'[=!]= (?:lex|lx) (g_\w+)|[=!]= (g_\w+) (?:lex|lx)\b', source))
+        self.assertEqual({a or b for a, b in asked}, {'g_try_lex'})
+
     def test_compiler_key_isolation_table_is_complete(self):
         # Every compiler-internal symbol-table key in compiler/nurlc.nu must be
         # listed in __COMP_WHOLE_KEYS / __COMP_SIDE_KEYS / __COMP_PREFIX_KEYS so

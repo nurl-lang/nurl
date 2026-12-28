@@ -10780,7 +10780,7 @@ unsafe @ gen_ret i lex i syms i cg → s {
     ( nurl_sym_def syms `__last_closure_param_idents__` `` )
     ( nurl_sym_set_deep syms `__ret_agg__` `1` )
     = g_ret_lit_pos ( nurl_lex_cur_start lex )
-    = g_ret_lit_lex lex
+    = g_ret_lit_lex ( nurl_lex_id lex )
     = g_ret_tail_lit T
 }
 
@@ -10794,7 +10794,7 @@ unsafe @ gen_ret i lex i syms i cg → s {
 
 // Does the join or the block at `lex` hand its value to a `^` (g_ret_dist_at)?
 @ __ret_dist_here i lex → b {
-    ^ && == g_ret_dist_at ( nurl_lex_cur_start lex ) == g_ret_dist_lex lex
+    ^ && == g_ret_dist_at ( nurl_lex_cur_start lex ) == g_ret_dist_lex ( nurl_lex_id lex )
 }
 
 // The arm of such a join, or the statement that ends such a block, starts at `lex`.
@@ -10805,7 +10805,7 @@ unsafe @ gen_ret i lex i syms i cg → s {
 // a caller's own value was released under it (AGORA-1861). T: it is one.
 @ __ret_dist_arm i lex i tt → b {
     ? == tt TT_AT { = g_ret_dist_n + g_ret_dist_n 1 ^ T } {}
-    ? || == tt TT_LBRACE || == tt TT_QUEST == tt TT_QUESTQUEST { = g_ret_dist_at ( nurl_lex_cur_start lex ) = g_ret_dist_lex lex } {}
+    ? || == tt TT_LBRACE || == tt TT_QUEST == tt TT_QUESTQUEST { = g_ret_dist_at ( nurl_lex_cur_start lex ) = g_ret_dist_lex ( nurl_lex_id lex ) } {}
     ^ F
 }
 
@@ -10991,7 +10991,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     = g_ret_tail_at -1
     = g_ret_tail_lit F
     = g_ret_lit_pos ? == ret_first_tt TT_AT ( nurl_lex_cur_start lex ) -1
-    = g_ret_lit_lex lex
+    = g_ret_lit_lex ( nurl_lex_id lex )
     // `^ . p field` hands back a handle stored INSIDE a parameter — an
     // alias of the caller's value, exactly like `^ p`. The root has to be
     // peeked before gen_operand consumes the expression. Ownership only;
@@ -11020,7 +11020,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : i __rdn0 g_ret_dist_n
     = g_ret_dist_n 0
     ? && || == ret_first_tt TT_LBRACE || == ret_first_tt TT_QUEST == ret_first_tt TT_QUESTQUEST ( __nc_held_ty ( nurl_llty ( nurl_sym_get syms `__fn_ret_ty__` ) ) ) { ( __ret_dist_arm lex ret_first_tt ) } {}
-    = g_ret_vpos ( nurl_lex_cur_start lex ) = g_ret_vlex lex
+    = g_ret_vpos ( nurl_lex_cur_start lex ) = g_ret_vlex ( nurl_lex_id lex )
     // (A block handed back is in value position: its tail's value is what
     // the return's reaches, g_rpg_vreads.)
     ? & != 0 g_rpg_on == ret_first_tt TT_LBRACE { = g_rpg_want 1 } {}
@@ -41212,6 +41212,12 @@ unsafe @ core_flush i syms → v {
     ^ k
 }
 
+// …behind the name there, whole where it goes through an import's alias, `m::x`.
+@ __fr_ne s t i p → i {
+    : i k ( __fr_we t p )
+    ^ ? && && > k p == ( __fr_c t k ) 58 && == ( __fr_c t + k 1 ) 58 ( __lx_is_ident_cont ( __fr_c t + k 2 ) ) ( __fr_ne t + k 2 ) k
+}
+
 @ __fr_word s t i p → s { ^ ( nurl_str_slice t p - ( __fr_we t p ) p ) }
 
 @ __fr_cut s t i a i b → s { ^ ? > b a ( nurl_str_slice t a - b a ) ( nurl_str_cat `` `` ) }
@@ -41284,7 +41290,7 @@ unsafe @ core_flush i syms → v {
     : i c ( __fr_c t p )
     : i d ( __fr_c t + p 1 )
     ? | ( __lx_is_ident_cont c ) & == c 45 ( __lx_is_digit d ) {
-        : ~ i k + p 1
+        : ~ i k ? > ( __fr_ne t p ) p ( __fr_ne t p ) + p 1
         ~ | ( __lx_is_ident_cont ( __fr_c t k ) ) & == ( __fr_c t k ) 46 ( __lx_is_digit ( __fr_c t + k 1 ) ) { = k + k 1 }
         ? && ( __lx_is_alpha_us c ) || ( str_contains_word `and or not` ( __fr_word t p ) ) ( __fr_is_head ( __fr_word t p ) ) { ^ -1 } {}
         // (`f(x)`, `xs[0]`: no operand of NURL's)
@@ -43799,12 +43805,13 @@ unsafe @ __agg_twin_hint i lex i syms s aty → s {
     : ~ i k 0
     ~ < + k 2 n {
         ? & == ( nurl_str_at lp n k ) 40 == ( nurl_str_at lp n + k 1 ) 32 {
-            : ~ i e + k 2
-            ~ & < e n | | | & >= ( nurl_str_at lp n e ) 97 <= ( nurl_str_at lp n e ) 122 & >= ( nurl_str_at lp n e ) 48 <= ( nurl_str_at lp n e ) 57 == ( nurl_str_at lp n e ) 95 & >= ( nurl_str_at lp n e ) 65 <= ( nurl_str_at lp n e ) 90 { = e + e 1 }
+            : i e ( __fr_ne line + k 2 )
             : s nm ( nurl_str_slice line + k 2 - e + k 2 )
             ? & > ( nurl_str_len nm ) 4 != 0 ( nurl_str_ends nm `_get` ) {
                 : s twin ( nurl_str_cat ( nurl_str_slice nm 0 - ( nurl_str_len nm ) 4 ) `_at` )
-                ? | != 0 ( nurl_sym_len2 g_generic_syms twin `__tparams` ) != 0 ( nurl_sym_len2 syms twin `__arity` ) {
+                : i al ( nurl_str_find twin `::` )
+                : s known ? < al 0 twin ( nurl_str_slice twin + al 2 - - ( nurl_str_len twin ) al 2 )
+                ? | != 0 ( nurl_sym_len2 g_generic_syms known `__tparams` ) != 0 ( nurl_sym_len2 syms known `__arity` ) {
                     ^ ( nurl_str_cat ( nurl_str_cat4 ` '` nm `' returns '` ( llvm_to_nurl aty ) )
                     ( nurl_str_cat4 `'; '` twin `' returns the element itself, bounds-checked (it panics past the end) — use it, or destructure the option with '??'.` `` ) )
                 } {}
@@ -45305,13 +45312,14 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     }
 }
 
-// Does the `.` at `lex` read an element of a slice, which its bounds may refuse? (Yes
-// too for what is read out of another read, whose type is not known here.)
-@ __slice_elem_ahead i lex i syms → b {
-    : i nt ( nurl_lex_peek_type lex )
-    ? == nt TT_DOT { ^ T } {}
-    ? != nt TT_IDENT { ^ F } {}
-    ^ ( mem_is_slice_ty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) ) )
+// May the `.` at `lex` panic: is it anything but a field of a struct? An element of
+// a slice may be past its end, and a payload read by its number may not be there. (Yes
+// too for what is read out of another read, and for a name not known here.)
+@ __dot_may_panic i lex i syms → b {
+    ? != ( nurl_lex_peek_type lex ) TT_IDENT { ^ T } {}
+    : s ty ( nurl_sym_get syms ( nurl_lex_peek_val lex ) )
+    ? | == 0 ( nurl_str_len ty ) != ( nurl_str_get ty 0 ) 37 { ^ T } {}
+    ^ == 0 ( nurl_sym_len2 syms ( __lty_base_name ty ) `__field_count` )
 }
 
 // May what is left of the call or the literal at `lex` leave the function, or the
@@ -45319,17 +45327,20 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // before its closing bracket, or, with `panics`, what may panic: a call, a division,
 // an element of a slice by its number, an `=` (it drops the old value)? (Not in a
 // closure, whose ways out are its own.)
-unsafe @ __exit_ahead i lex i syms b panics → b {
+@ __exit_ahead i lex i syms b panics → b {
     : i from ( nurl_lex_cur_start lex )
     // (What is known to have none, for the next one asked: a closure passed over is
     // not, and the calls of its body ask for themselves.)
     : ~ i clear from
-    ? && && == g_xa_lex lex >= from g_xa_from < from g_xa_to { ^ F } {}
+    ? && && == g_xa_lex ( nurl_lex_id lex ) >= from g_xa_from < from g_xa_to { ^ F } {}
     : ~ i depth 0
     : ~ b found F
     : ~ b done F
+    // (A name bound in what is walked is not known yet: `{ : [i y w  . y 9 }`.)
+    : ~ b binds F
     ~ ! done {
         : i tt ( nurl_lex_type lex )
+        ? == tt TT_COLON { = binds T } {}
         ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK {
             = depth + depth 1
             ? && panics == tt TT_LPAREN { = found T = done T } {}
@@ -45338,7 +45349,7 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
                 = depth - depth 1
                 ? < depth 0 { = done T } {}
             } {
-                ? && panics | | | == tt TT_SLASH == tt TT_PERCENT == tt TT_EQ && == tt TT_DOT ( __slice_elem_ahead lex syms ) { = found T = done T } {}
+                ? && panics | | | == tt TT_SLASH == tt TT_PERCENT == tt TT_EQ && == tt TT_DOT || binds ( __dot_may_panic lex syms ) { = found T = done T } {}
                 ? | | == tt TT_CARET == tt TT_BREAK == tt TT_CONTINUE { = found T = done T } {
                     ? == tt TT_EOF { = done T } {
                         ? == tt TT_BACKSLASH {
@@ -45355,7 +45366,7 @@ unsafe @ __exit_ahead i lex i syms b panics → b {
         }
         ? ! done { ( nurl_lex_advance lex ) } {}
     }
-    ? && ! found panics { = g_xa_lex lex = g_xa_from clear = g_xa_to ( nurl_lex_cur_start lex ) } {}
+    ? && ! found panics { = g_xa_lex ( nurl_lex_id lex ) = g_xa_from clear = g_xa_to ( nurl_lex_cur_start lex ) } {}
     ( nurl_lex_set_pos lex from )
     ^ found
 }
@@ -50993,7 +51004,7 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 304  // 38 slots × 8 bytes
+: i LX_SIZE 312  // 39 slots × 8 bytes
 // The identity of this lexer's text for g_body_ends — "path len hash" (an
 // interned text: "path len @address"),
 // owned — or 0 when brace ends are not shared (see skip_balanced).
@@ -51010,6 +51021,9 @@ unsafe @ __suggest_ident i syms s name → s {
 // The source never changes, so the pair stays true whatever the lexer does.
 : i LX_COLPOS 36
 : i LX_COLLS 37
+// This lexer's number: the first of the compile is 1, and no two have the same.
+: i LX_ID 38
+: ~ i g_lexers_made 0
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_seconds 0  // `sp##` entries in it: modules a file spells its own way
@@ -51976,7 +51990,7 @@ unsafe @ __lex_one i lex i base → v {
                     ~ != & # i . sp + id_start sl 255 58 { = sl + sl 1 }
                     : s sk ( nurl_str_cat4 `sp##` # s ( nurl_peek p LX_FILENAME ) `|` ( nurl_str_slice # s idp 0 sl ) )
                     ? != 0 ( nurl_sym_len g_alias_tab sk ) {
-                        : s pv ( nurl_sym_get g_alias_tab sk )
+                        : s pv ( __alias_prefix sk ( nurl_str_slice # s idp + sl 2 - - n sl 2 ) )
                         : i pl - ( nurl_str_len pv ) 1
                         : i rl - - n sl 2
                         : *u nb # *u ( nurl_alloc + + pl rl 1 )
@@ -52357,6 +52371,8 @@ unsafe inline @ nurl_lex_new s src s filename → i { ^ ( nurl_lex_new_at src fi
 // generic instances spent half the compile there, AGORA-1325.)
 unsafe @ nurl_lex_new_at s src s filename i first → i {
     : s lx # s ( nurl_zalloc LX_SIZE )
+    = g_lexers_made + g_lexers_made 1
+    ( nurl_poke lx LX_ID g_lexers_made )
     ( nurl_poke lx LX_NEXT g_live_lexers )
     ? != g_live_lexers 0 { ( nurl_poke # s g_live_lexers LX_PREV # i lx ) } {}
     = g_live_lexers # i lx
@@ -52410,6 +52426,13 @@ unsafe @ nurl_lex_new_at s src s filename i first → i {
     ^ # i lx
 }
 
+// Which lexer `h` is, for what remembers a place in a text to ask later "is this
+// that place". Its address does not say: an instance of a generic is read by a
+// lexer of its own, and the next instance's may stand where that one stood. What
+// __exit_ahead knew of the first was then its answer for the second, and an
+// argument was read before the one behind it released it (AGORA-1932).
+unsafe inline @ nurl_lex_id i h → i { ^ ( nurl_peek # s h LX_ID ) }
+
 // Release a lexer: every valid token slot's val string, the strdup'd
 // source and filename, the line-number table, and the struct itself.
 // The compiler creates a lexer per import per scan pass plus a mini-
@@ -52418,6 +52441,7 @@ unsafe @ nurl_lex_new_at s src s filename i first → i {
 unsafe @ nurl_lex_free sink i h → v {
     ? == h 0 { ^ } {}
     ? == g_stmt_lex h { = g_stmt_lex 0 } {}
+    ? == g_try_lex h { = g_try_lex 0 } {}
     : s p # s h
     : i previous ( nurl_peek p LX_PREV )
     : i following ( nurl_peek p LX_NEXT )
@@ -52701,6 +52725,18 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
     ^ ( __spelt_text t ( nurl_lex_filename h ) )
 }
 
+// What the `n::` of an `n::x` stands for, `sk` its key (`sp##<file>|n`): `=` and the
+// prefix. One alias may stand for several modules in a file. `own##` has the prefixes
+// of those that have one: the first whose module declares `x`, else `sp##`'s own.
+@ __alias_prefix s sk s x → s {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get2 g_alias_tab `own##` sk ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_sym_len2 g_alias_tab ( nurl_str_cat `full##` p ) x ) { ^ ( nurl_str_cat `=` p ) } {}
+    }
+    ^ ( nurl_str_cat ( nurl_sym_get g_alias_tab sk ) `` )
+}
+
 @ __spelt_text s t s file → s {
     : ( Slice u ) b ( slice_of_str t )
     : i n ( slice_len [u] b )
@@ -52723,8 +52759,10 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
                     ~ && < k n ( __ident_byte ( slice_byte b k ) ) { = k + k 1 }
                     ? && == ( slice_byte b k ) 58 == ( slice_byte b + k 1 ) 58 {
                         : s sk ( nurl_str_cat4 `sp##` file `|` ( nurl_str_slice t at - k at ) )
+                        : ~ i e + k 2
+                        ~ && < e n ( __ident_byte ( slice_byte b e ) ) { = e + e 1 }
                         ? != 0 ( nurl_sym_len g_alias_tab sk ) {
-                            : s pv ( nurl_sym_get g_alias_tab sk )
+                            : s pv ( __alias_prefix sk ( nurl_str_slice t + k 2 - e + k 2 ) )
                             = out ( nurl_str_cat3 out ( nurl_str_slice t from - at from ) ( nurl_str_slice pv 1 - ( nurl_str_len pv ) 1 ) )
                             = from + k 2
                         } {}
@@ -53997,7 +54035,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : i __ab_lend0 g_ab_lend
         : b __ab_lit0 g_ab_lit
         = g_ab_at ? __kw_blk __ka_off -1
-        = g_ab_lex lex
+        = g_ab_lex ( nurl_lex_id lex )
         = g_ab_lend 0
         = g_ab_lit F
         : s __ab_sink0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_sink__` ) ``
@@ -55355,7 +55393,7 @@ unsafe @ gen_call i lex i syms i cg → s {
     // of a call among its arguments: its result keeps `*`.)
     ? & == 0 g_call_retms_mine != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
     = g_call_retms_mine __rm0
-    ? __unw_q { ( bck_note_unwind __unw_ln ? & == g_unw_who g_unw_want == g_unw_wlex lex g_unw_cn `` ) } {}
+    ? __unw_q { ( bck_note_unwind __unw_ln ? & == g_unw_who g_unw_want == g_unw_wlex ( nurl_lex_id lex ) g_unw_cn `` ) } {}
     ? >= __gc_d 0 { ( wv_trunc g_gc_open __gc_d ) } {}
     = g_unw_want __unw_w0
     // (…or a call in a defer body, which runs at a scope's exit, not here;
@@ -55445,7 +55483,7 @@ unsafe @ gen_call i lex i syms i cg → s {
     : s t ( nurl_str_cat ( nurl_lex_line_text_at lex line ) `` )
     : i o - col 1
     : i z ? | > ( nurl_str_len t ) FR_LINE != ( __fr_c t o ) 40 -1 ( __fr_close t o )
-    : i a ( __fr_sp t + ( __fr_sp t + o 1 ) ( nurl_str_len shown ) )
+    : i a ( __fr_sp t ( __fr_ne t ( __fr_sp t + o 1 ) ) )
     : s args ? < z 0 `` ( __fr_trim ( __fr_cut t a - z 1 ) )
     : b none == 0 ( nurl_str_len args )
     // (`[i]`, type arguments: what stands behind them is the value's)
@@ -56710,7 +56748,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             : i __ab_lend0 g_ab_lend
             : b __ab_lit0 g_ab_lit
             = g_ab_at ? __ab_blk ( nurl_lex_cur_start lex ) -1
-            = g_ab_lex lex
+            = g_ab_lex ( nurl_lex_id lex )
             = g_ab_lend 0
             = g_ab_lit F
             ? & | == bck_arg_tt TT_AT __ab_blk ! __callee_shadowed {
@@ -60107,7 +60145,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // (Which function this call runs, for a `unw` row: gen_call.)
     ? & >= g_unw_want 0 == g_unw_want __gc_at {
         = g_unw_cn ? __callee_shadowed `` ( nurl_str_cat call_name `` )
-        = g_unw_who __gc_at = g_unw_wlex lex
+        = g_unw_who __gc_at = g_unw_wlex ( nurl_lex_id lex )
     } {}
     ? != 0 __sx_me {
         : b __sx_sum ( __summarised_callee syms fname call_name )
@@ -67832,8 +67870,8 @@ unsafe @ __blk_leave b val → v {
     : s __blk_mark ( nurl_sym_get g_fn_escapes `__arm_body__` )
     : b blk_is_arm ( seq __blk_mark `1` )
     // (It ends the value a `^` hands back - an arm's block is the join's.)
-    : b __blk_rtail && ! blk_is_arm | __blk_retv && == g_ret_tail_at ( nurl_lex_cur_start lex ) == g_ret_vlex lex
-    : b __blk_atail && && ! blk_is_arm == g_ab_at ( nurl_lex_cur_start lex ) == g_ab_lex lex
+    : b __blk_rtail && ! blk_is_arm | __blk_retv && == g_ret_tail_at ( nurl_lex_cur_start lex ) == g_ret_vlex ( nurl_lex_id lex )
+    : b __blk_atail && && ! blk_is_arm == g_ab_at ( nurl_lex_cur_start lex ) == g_ab_lex ( nurl_lex_id lex )
     ( nurl_sym_set g_fn_escapes `__arm_body__` `` )
     // (A block that ends another block whose value is taken is that value: what
     // it binds is not released at its `}`, under whoever reads it.)
@@ -73504,8 +73542,10 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                     // slice payload: its elements and buffer, by its parked
                     // name - agora #841.)
                     ? ( __owned_slice_ty lty ) {
+                        : s __lsf ( __jthunk_of lty )
+                        : s __lsj ? != 0 ( nurl_str_len __lsf ) ( mem_journal_push_temp_fn cg lty lval lc __lsf ) ``
                         ( __dropifv_request lty )
-                        = w ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval )
+                        = w ( nurl_str_cat3 __lsj ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
                     } { ? != 0 ( nurl_str_starts lty `{ i1, ` ) {
                             // (An option or a result field, as a whole literal one
                             // above.)
@@ -114559,7 +114599,7 @@ unsafe @ __l2n_list s lst → s {
 // end of the literal the `^` hands back (g_ret_lit_pos): what that literal
 // stores besides the closure. Lexer position restored.
 @ __ret_lit_names_after i lex → s {
-    ? | < g_ret_lit_pos 0 != g_ret_lit_lex lex { ^ ( nurl_str_cat `` `` ) } {}
+    ? | < g_ret_lit_pos 0 != g_ret_lit_lex ( nurl_lex_id lex ) { ^ ( nurl_str_cat `` `` ) } {}
     : i here ( nurl_lex_cur_start lex )
     ( nurl_lex_set_pos lex g_ret_lit_pos )
     ( skip_balanced lex )
@@ -114611,7 +114651,7 @@ unsafe @ __l2n_list s lst → s {
 // Is the token at `lex` where the value a `^` hands back starts
 // (g_ret_vpos)?
 @ __ret_vpos_here i lex → b {
-    ^ & == g_ret_vpos ( nurl_lex_cur_start lex ) == g_ret_vlex lex
+    ^ & == g_ret_vpos ( nurl_lex_cur_start lex ) == g_ret_vlex ( nurl_lex_id lex )
 }
 
 // Whether the '\' just consumed opens a closure literal rather than a
@@ -116907,9 +116947,9 @@ unsafe @ __thr_peel s lty → s {
 // here if need be. F: walk the rest, to g_cfx_end. The lexer is left
 // anywhere; the caller puts it back.
 @ __cfx_use_index i lex i syms i hp i s0 → b {
-    ? | != g_cfx_lex lex != g_cfx_hp hp {
+    ? | != g_cfx_lex ( nurl_lex_id lex ) != g_cfx_hp hp {
         ( __cfx_reset )
-        = g_cfx_lex lex
+        = g_cfx_lex ( nurl_lex_id lex )
         = g_cfx_hp hp
         ( nurl_lex_set_pos lex hp )
         ( skip_balanced lex )
@@ -116976,7 +117016,7 @@ unsafe @ __thr_peel s lty → s {
 // back. No function around it (or another lexer): it may.
 @ __clo_bind_escapes i lex i syms s bind i from → b {
     : s hp ( nurl_sym_get syms `__fn_hdr_pos__` )
-    ? | == 0 ( nurl_str_len hp ) ! ( seq ( nurl_sym_get syms `__fn_hdr_lex__` ) ( nurl_str_int lex ) ) { ^ T } {}
+    ? | == 0 ( nurl_str_len hp ) ! ( seq ( nurl_sym_get syms `__fn_hdr_lex__` ) ( nurl_str_int ( nurl_lex_id lex ) ) ) { ^ T } {}
     : i here ( nurl_lex_cur_start lex )
     ( nurl_lex_set_pos lex from )
     : i s0 ( nurl_lex_cur_start lex )
@@ -117069,7 +117109,7 @@ unsafe @ __thr_peel s lty → s {
 unsafe @ __clo_detach_moves i lex i syms s caps b lit s bind → s {
     ? & ! lit == 0 ( nurl_str_len bind ) { ^ ( nurl_str_cat `` `` ) } {}
     : s hp ( nurl_sym_get syms `__fn_hdr_pos__` )
-    ? | == 0 ( nurl_str_len hp ) ! ( seq ( nurl_sym_get syms `__fn_hdr_lex__` ) ( nurl_str_int lex ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? | == 0 ( nurl_str_len hp ) ! ( seq ( nurl_sym_get syms `__fn_hdr_lex__` ) ( nurl_str_int ( nurl_lex_id lex ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
     // The innermost loop around the closure: a binding made outside it is
     // captured again by the next iteration's closure.
     : s ld ( nurl_sym_get syms `__loop_depth__` )
@@ -125533,7 +125573,14 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                             // far from the source.
                             ? & != 0 g_generic_struct_syms
                             != 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` )
-                            { ( die_pos lex tline tcol ( nurl_str_cat
+                            {  // (A type of the program's own of that name beside it.)
+                                : s __own ( nurl_sym_get2 g_fn_pos_syms `ty##` name )
+                                ? != 0 ( nurl_str_len __own ) {
+                                    ( die_pos lex tline tcol ( nurl_str_cat
+                                    ( nurl_str_cat4 `two types are named '` name `' and this could mean either: the type declared at ` __own )
+                                    ( nurl_str_cat3 ` and the generic struct declared in ` ( nurl_sym_get2 g_generic_struct_syms name `__sfile` ) `. Types share one namespace at file scope, and a module of the standard library keeps its own names under an import alias too. Rename the one that is yours.` ) ) )
+                                } {}
+                                ( die_pos lex tline tcol ( nurl_str_cat
                                 ( nurl_str_cat4 `generic struct '` name `' used without type arguments in ` ctx )
                                 ( nurl_str_cat3 ` — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( ` name ` i )' — the parenthesised form, one argument per type parameter.` ) ) ) }
                             {}
@@ -129613,7 +129660,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // the last function means nothing here.
     = g_last_alloc_reg ``
     = g_last_alloc_size ``
-    ( nurl_sym_def syms `__fn_hdr_lex__` ( nurl_str_int lex ) )
+    ( nurl_sym_def syms `__fn_hdr_lex__` ( nurl_str_int ( nurl_lex_id lex ) ) )
     // (No name of this function has ended with a value block yet.)
     = g_vb_marks 0
     ( nurl_sym_def syms `__last_ident_name__` `` )
@@ -131535,13 +131582,15 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // that saw it first. (The scans that read every import before the first
 // declaration is compiled run under the pipeline's frame alone: a `die`
 // there — an alias's own spelling — ends the run with that one error.)
-@ __import_alias_check i lex i line i col s alias → v {
+@ __import_alias_check i lex i line i col s alias s path → v {
     ? | >= ( nurl_str_find alias `__` ) 0 != 0 ( nurl_str_ends alias `_` ) {
         ( die_pos lex line col ( nurl_str_cat
         ( nurl_str_cat3 `the import alias '` alias `' ` )
         ( nurl_str_cat3 ? >= ( nurl_str_find alias `__` ) 0 `holds '__'` `ends in '_'`
         `: the alias stands before each of the module's names with '__' between — its 'Point' is spelled '` ( nurl_str_cat alias `__Point' — and the alias is read up to the first '__' there, so one of its own, or a '_' right before it, moves where it ends. Use single underscores inside the alias, or none ('geo', 'my_geo').` ) ) ) )
     } {}
+    // (Nothing is spelled with an alias of the library's modules.)
+    ? ( bck_trusted_file path ) { ^ } {}
     ? == 0 g_import_aliases { = g_import_aliases ( nurl_sym_new ) } {}
     : b said ( seq ( nurl_sym_get g_import_aliases alias ) `2` )
     : s tprev ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `ty##` alias ) )
@@ -146836,7 +146885,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( nurl_lex_advance lx )
             // (A file that is not there is reported where the import is read.)
             ? && && ( __file_name_ok sub ) == ( nurl_file_exists sub ) 1 || == 0 ( nurl_str_len g_import_roots ) ( __import_allowed sub ) {
-                ( __alias_note_types sub ! ( __import_alias_tok lx ) )
+                ( __alias_note_types sub || ( bck_trusted_file sub ) ! ( __import_alias_tok lx ) )
             } {}
         } {}
     }
@@ -147054,6 +147103,8 @@ unsafe @ __ar_mark_cur i lx i flags → v {
 //   `sp##<file>|<alias>`   → for an alias the lexer reads as another
 //                            spelling of a module imported before (agora
 //                            #694): `=` + the prefix `alias::` stands for.
+//   `own##sp##<file>|<alias>` → the prefixes (`m__`) of the modules the alias
+//                            stands for in the file (__alias_prefix).
 //   `first##<key>`, `firstat##<key>` → the spelling a module was first
 //                            imported under (`=` + alias), and where.
 // (g_alias_tab itself is declared beside the lexer, which reads it.)
@@ -147148,6 +147199,15 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     ^ ( nurl_sym_has_word g_imp_files rk ( __imp_file_id to ) )
 }
 
+// In the file `lex` reads, `alias` stands for a module whose names have `first__`.
+@ __alias_note_own i lex s alias s first → v {
+    ? != 0 ( nurl_str_len first ) {
+        : s k ( nurl_str_cat4 `own##sp##` ( nurl_lex_filename lex ) `|` alias )
+        : s p ( nurl_str_cat first `__` )
+        ? ! ( nurl_sym_has_word g_alias_tab k p ) { ( nurl_sym_append_word g_alias_tab k p ) } {}
+    } {}
+}
+
 // One module, one set of names (agora #694). A file is compiled once, under
 // the spelling its first import gave it: plain, or `m` (its names then
 // `m__x`). A later `$ path n` — in the same file or another — is that same
@@ -147156,6 +147216,12 @@ unsafe @ __ar_mark_cur i lx i flags → v {
 // import), so every importer reaches the one compiled module however it
 // spells it. Its names cannot be bare a second time, though: a plain
 // import after an aliased one is refused at the import, naming both.
+// A module of the standard library has one spelling, its own: an alias of it
+// is a second spelling from its first import on (`r::Rc` is `Rc`). The rules
+// of threads, of shared handles, of views and of what a call takes over know
+// the library's types and functions by name, and a renamed `r__Rc` was a type
+// none of them knew: its count crossed threads, and a view of its payload was
+// read after `r::rc_set` had released it (AGORA-1606).
 // Called by every pass at every `$` (idempotent); `lex` is on the token
 // after the import, and its lookahead is read again when a spelling is
 // registered, so the very next token already sees it.
@@ -147165,12 +147231,13 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     : s fk ( nurl_str_cat `first##` key )
     : s here ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int line ) )
     ? == 0 ( nurl_sym_len tab fk ) {
-        ( nurl_sym_def tab fk ( nurl_str_cat `=` alias ) )
+        : b own ( bck_trusted_file path )
+        ( nurl_sym_def tab fk ( nurl_str_cat `=` ? own `` alias ) )
         ( nurl_sym_def tab ( nurl_str_cat `firstat##` key ) here )
-        ^
+        ? ! own { ( __alias_note_own lex alias alias ) ^ } {}
     } {}
     : s first ( nurl_str_slice ( nurl_sym_get tab fk ) 1 - ( nurl_str_len ( nurl_sym_get tab fk ) ) 1 )
-    ? ( seq first alias ) { ^ } {}
+    ? ( seq first alias ) { ( __alias_note_own lex alias alias ) ^ } {}
     : s at ( nurl_sym_get tab ( nurl_str_cat `firstat##` key ) )
     ? == 0 ( nurl_str_len alias ) {
         : s m1 ( nurl_str_cat4 `'` path `' is already imported under the alias '` first )
@@ -147186,7 +147253,10 @@ unsafe @ __ar_mark_cur i lx i flags → v {
         ^
     } {}
     : s sk ( nurl_str_cat4 `sp##` ( nurl_lex_filename lex ) `|` alias )
-    ? != 0 ( nurl_sym_len tab sk ) { ^ } {}
+    ( __alias_note_own lex alias first )
+    // (Names with no prefix are what is left when no other module has the name.)
+    : s was ( nurl_sym_get tab sk )
+    ? | ( seq was `=` ) && != 0 ( nurl_str_len was ) != 0 ( nurl_str_len first ) { ^ } {}
     = g_alias_seconds + g_alias_seconds 1
     ( nurl_sym_def tab sk ( nurl_str_cat `=` ? == 0 ( nurl_str_len first ) `` ( nurl_str_cat first `__` ) ) )
     // (The tokens after the import may be lexed already: read them again.)
@@ -147420,7 +147490,7 @@ unsafe @ __import_allowed s path → b {
     // token to the top-level dispatcher, which names it.
     ? ( __import_alias_tok lex )
     { = alias ( nurl_lex_val lex )
-        ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+        ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
         ( nurl_lex_advance lex )
     }
     {}
@@ -154534,7 +154604,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                         : ~ s alias ``
                         ? ( __import_alias_tok lex )
                         { = alias ( nurl_lex_val lex )
-                            ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+                            ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
                             ( nurl_lex_advance lex )
                         }
                         {}
@@ -154927,7 +154997,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             : ~ s alias ``
                             ? ( __import_alias_tok lex )
                             { = alias ( nurl_lex_val lex )
-                                ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias )
+                                ( __import_alias_check lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) alias path )
                                 ( nurl_lex_advance lex ) }
                             {}
                             : s __tn_key ( __canon_import_key path )
@@ -155836,7 +155906,8 @@ unsafe @ __dce_index i mlen → i {
 // tokens.
 unsafe @ __import_src s path s alias → s {
     : s src ( compiler_read_source path )
-    ? == 0 ( nurl_str_len alias ) { ^ src } {}
+    // (The library's modules keep their names: __import_spelling.)
+    ? || == 0 ( nurl_str_len alias ) ( bck_trusted_file path ) { ^ src } {}
     ^ ( __import_eff_src src path alias )
 }
 
