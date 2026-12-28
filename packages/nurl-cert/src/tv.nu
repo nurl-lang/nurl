@@ -3147,11 +3147,19 @@ $ `tv_env.nu`
 @ __tv_whole_only s sl ( Vec String ) lines → b { ^ ( __tv_only_accessed sl lines T ) }
 
 // (AGORA-1943) The tracked slot that address `p` is a field's of (`getelementptr` on
-// it, of a field of a field too), or -1.
+// it, of a field of a field too, or the slot's own by another type), or -1.
 @ __tv_field_slot TvPtrInfo pi ( HashMap String i ) slot_idx s p i depth → i {
     : i di ( ll_map_get . pi def_idx p )
     ? | < di 0 > depth 16 { ^ -1 } {}
     : s d ( string_data ( vec_at [String] . pi def_rhs di ) )
+    ? != 0 ( nurl_str_starts d `bitcast ` ) {
+        : ( Vec String ) rs ( vec_new [String] )
+        ( ll_find_regs d rs )
+        ? == 0 ( vec_len [String] rs ) { ^ -1 } {}
+        : String of ( string_clone ( vec_at [String] rs ( __tv_cast_operand d rs ) ) )
+        : i bsi ( ll_map_get slot_idx ( string_data of ) )
+        ^ ? >= bsi 0 bsi ( __tv_field_slot pi slot_idx ( string_data of ) + depth 1 )
+    } {}
     ? == 0 ( nurl_str_starts d `getelementptr` ) { ^ -1 } {}
     : ( Slice u ) t ( slice_of_str d )
     : ( Vec String ) ws ( ll_split_top t 14 ( slice_len [u] t ) )
@@ -3185,8 +3193,43 @@ $ `tv_env.nu`
     ^ ty
 }
 
+// The value a cast line converts: the register before ` to ` (a type named before it
+// or after it is none).
+@ __tv_cast_operand s rhs ( Vec String ) regs → i {
+    : i at ( nurl_str_find rhs ` to ` )
+    : String head ( string_from ( nurl_str_slice rhs 0 ? < at 0 ( nurl_str_len rhs ) at ) )
+    : ~ i k - ( vec_len [String] regs ) 1
+    ~ > k 0 {
+        ? ( string_ends_with head ( string_data ( vec_at [String] regs k ) ) ) { ^ k } {}
+        = k - k 1
+    }
+    ^ 0
+}
+
+// Is word `w` used for anything but a pointer made of it, or a comparison, in a body
+// that makes a pointer of some word?
+@ __tv_word_strays s w ( Vec String ) lines → b {
+    : String def ( string_from w )
+    ( string_push_str def ` = ` )
+    : ~ b strays F
+    : ~ b ptrs F
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : s ls ( string_data ( vec_at [String] lines k ) )
+        : b mk >= ( nurl_str_find ls ` = inttoptr ` ) 0
+        ? mk { = ptrs T } {}
+        ? && && ! mk ( ll_has_reg_tok ls w ) ! ( string_starts_with ( string_trim ( string_from ls ) ) ( string_data def ) ) {
+            ? < ( nurl_str_find ls ` = icmp ` ) 0 { = strays T } {}
+        } {}
+        = k + k 1
+    }
+    ^ && strays ptrs
+}
+
 // …and is what such a load gives, `r` of type `ty`, no view to follow? (A raw pointer is
-// none where all the body does with it is make a word of it.)
+// none where all the body does with it is make a word of it, and the body makes no
+// pointer of any word.)
 @ __tv_field_plain String ty s r ( Vec String ) lines → b {
     ? ( __tv_num_field ty ( string_from r ) lines ) { ^ T } {}
     ? ! | ( string_ends_with ty `*` ) ( nc_is ty `ptr` ) { ^ F } {}
@@ -3197,6 +3240,7 @@ $ `tv_env.nu`
     : ~ i k 0
     ~ < k n {
         : s ls ( string_data ( vec_at [String] lines k ) )
+        ? >= ( nurl_str_find ls ` = inttoptr ` ) 0 { ^ F } {}
         ? && ( ll_has_reg_tok ls r ) ! ( string_starts_with ( string_trim ( string_from ls ) ) ( string_data def ) ) {
             ? < ( nurl_str_find ls ` = ptrtoint ` ) 0 { ^ F } {}
             = word T
@@ -7638,6 +7682,29 @@ $ `tv_env.nu`
                     }
                     F → {}
                 }
+            } {}
+
+            // 6c. (AGORA-1943) a view by another type, a word made of it, and a pointer
+            // made of that word: the same view
+            ? & ! handled > ( map_len [String i] . pinfo mv_n ) 0 {
+                : i ceq ( nurl_str_find ls ` = ` )
+                : s crhs ? < ceq 0 `` ( nurl_str_slice ls + ceq 3 ( nurl_str_len ls ) )
+                : b to_word != 0 ( nurl_str_starts crhs `ptrtoint ` )
+                ? | | to_word != 0 ( nurl_str_starts crhs `inttoptr ` ) != 0 ( nurl_str_starts crhs `bitcast ` ) {
+                    : String cr ( ll_first_word ls )
+                    : ( Vec String ) crs ( vec_new [String] )
+                    ( ll_find_regs crhs crs )
+                    : String src ? > ( vec_len [String] crs ) 0 ( string_clone ( vec_at [String] crs ( __tv_cast_operand crhs crs ) ) ) ( string_new )
+                    ? > ( ll_map_get . pinfo mv_n ( string_data src ) ) 0 {
+                        // (a word that goes on by other means than a pointer made of
+                        // it, in a body that makes one: whose it is then is not known)
+                        ? & to_word ( __tv_word_strays ( string_data cr ) . pinfo all_lines ) {
+                            ^ ( __tv_res_unsup fname `a word made of a view's address and handed on, where a pointer is made of a word` )
+                        } {}
+                        ? ! ( ll_map_has . pinfo mv_n ( string_data cr ) ) { = mv_before + mv_before ( ll_map_get . pinfo mv_n ( string_data src ) ) } {}
+                        ( __tv_mv_alias pinfo ( string_data cr ) ( string_data src ) )
+                    } {}
+                } {}
             } {}
 
             // 7. `insertvalue`

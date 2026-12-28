@@ -1239,6 +1239,12 @@ ed1 a_part_of_the_whole_used_past_its_release "$FLD" __nurl_fn.f "validated 0," 
 for w in '' '  %zi = ptrtoint i8* %ze to i64\n'; do
   ed1 "a_field_s_block_used_past_its_value_s_release${w:+_and_made_a_word}" "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n'"$w"'&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
 done
+# (…or used through the word alone)
+ed1 a_field_s_block_used_through_a_word_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n  %zi = ptrtoint i8* %ze to i64\n&/;s/^  ret i64 %r28/  %zq = inttoptr i64 %zi to i8*\n  %zz = call i64 @nurl_vec_len(i8* %zq)\n&/'
+# (…read by the slot's address as another type's, through a join, or bound to a name)
+ed1 a_field_read_through_a_cast_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = bitcast %W* %r8 to %String*\n  %zf = load %String, %String* %zp\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+ed1 a_field_chosen_at_run_time_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zi = icmp sgt i64 %.n, 9\n  %zf = select i1 %zi, %String %r11, %String zeroinitializer\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+ed1 a_field_s_name_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^entry:/&\n  %zs = alloca %String/;s/^  %r18 = call/  store %String %r11, %String* %zs\n&/;s/^  ret i64 %r28/  %zf = load %String, %String* %zs\n  %zz = '"$LK"' %zf)\n&/'
 for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_fn.${f%:*}" "validated 0," 's/^  '"${f#*:}"' = /  store %String zeroinitializer, ptr %r10\n&/'; done
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
