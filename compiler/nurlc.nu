@@ -17983,7 +17983,9 @@ inline @ st_nextv i st i v → i {
 //   - those the statements being run made, or took out of the state with
 //     the value that had them: a value on its way from one binding to the
 //     next is in neither (an argument read, a result being put together);
-//   - those a `~` loop walks its container by (g_fc_walking).
+//   - those a `~` loop walks its container by (g_fc_walking);
+//   - those a closure this function was handed may have left in what it was
+//     handed (ST_LEFT): the caller's value has it, and is told where it ends.
 // Any other was let go of by the last value that had it, and comes back
 // only by being made again, which puts it in play. (Of all the loans a large
 // function made on the variable of an effect, 98 in 100 are such: to walk
@@ -18043,8 +18045,20 @@ inline @ st_nextv i st i v → i {
     ~ < k ( sq_len ls ) { ( ip_add ( sq_at ls k ) ) = k + k 1 }
 }
 
-// Does a value of `st` have loan `l`?
+// May a closure this function was handed have left loan `l` (ST_LEFT)?
+@ __ip_left i st i l → b {
+    : i left ( wv_at st ST_LEFT )
+    : ~ i k 0
+    ~ < k ( sq_len left ) {
+        ? == ( tp_at ( sq_at left k ) 2 0 ) l { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does a value of `st` have loan `l`, or one of the caller's?
 @ __ip_held i st i l → b {
+    ? ( __ip_left st l ) { ^ T } {}
     : i n ( ip_live_holders st ( wv_at g_el_slot_of l ) )
     : ~ i k 0
     ~ < k n {
@@ -18319,6 +18333,13 @@ inline @ st_nextv i st i v → i {
     : ~ i w 0
     ~ < w ( sq_len g_fc_walking ) {
         : i l ( sq_at g_fc_walking w )
+        ? ? shared != 0 ( wv_at g_el_shr l ) == ( wv_at g_el_slot_of l ) slot { ( __ip_answer l ) } {}
+        = w + w 1
+    }
+    : i left ( wv_at st ST_LEFT )
+    = w 0
+    ~ < w ( sq_len left ) {
+        : i l ( tp_at ( sq_at left w ) 2 0 )
         ? ? shared != 0 ( wv_at g_el_shr l ) == ( wv_at g_el_slot_of l ) slot { ( __ip_answer l ) } {}
         = w + w 1
     }
