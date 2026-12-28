@@ -16,6 +16,7 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_glue.nu`
+$ `tv_own.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -72,8 +73,7 @@ $ `tv_glue.nu`
         ^ | ( ll_map_has . ctx may_panic ( string_data clone ) ) ! ( ll_map_has . ctx known_fn ( string_data clone ) )
     } {}
     ? ( _tv_nopanic_callee callee ) { ^ F } {}
-    : String nm ( string_new )
-    ( string_push_window nm t 1 - n 1 )
+    : String nm ( ll_cut t 1 - n 1 )
     : s ns ( string_data nm )
     ? ! . ctx has_may_panic { ^ T } {}
     ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
@@ -913,7 +913,7 @@ $ `tv_glue.nu`
     : ( Vec b ) runk ( vec_new [b] )
     : ~ i k 0
     ~ < k n_alloca {
-        ( vec_push [i] fv -1 )
+        ( vec_push [i] fv TV_FLAG_UNSET )
         ( vec_push [b] fp F )
         ( vec_push [i] ps -2 )
         ( vec_push [b] pc F )
@@ -1023,6 +1023,19 @@ $ `tv_glue.nu`
     ^ grew
 }
 
+// (AGORA-1969) Slot `dst`, its drop flag down, holds what register slot `src` names: a
+// view of that value, unless it is the caller's as long as the function runs. (`links`:
+// the slots such a view names, which stand to the function's end, so that a path on which
+// `dst` is given a value of its own meets the other in one state.)
+@ __tv_bor_slot TvAbs abs TvMeta m ( HashMap String i ) links s dst i src → v {
+    ( __tv_bor_clear m dst )
+    ? | < src 0 | == ( vec_at [i] . abs sk src ) SS_LENT ( tv_chg abs src ) { ^ } {}
+    ( ll_map_set . m bor_val dst src )
+    : String lk ( string_new )
+    ( string_push_int lk src )
+    ( ll_map_set links ( string_data lk ) src )
+}
+
 // (AGORA-1126) Do `a` and `b` give every borrowed slot the same view
 // (bor_val, candidates included)?
 @ __tv_bor_same TvMeta a TvMeta b → b {
@@ -1056,6 +1069,10 @@ $ `tv_glue.nu`
     ( ll_map_del . m bor_val dst )
 }
 
+// `flag_v` of a drop flag no store has set yet on some path (AGORA-1973): a fresh
+// alloca's memory is no `false`
+: i TV_FLAG_UNSET -3
+
 // Merge metadata `b` into `a` at a CFG join point. Returns T if `a` changed.
 @ __tv_meta_join TvMeta a TvMeta b → b {
     : ~ b chg F
@@ -1066,6 +1083,11 @@ $ `tv_glue.nu`
         : i fb ( vec_at [i] . b flag_v k )
         ? & >= fa 0 != fa fb {
             ( vec_set [i] . a flag_v k -1 )
+            = chg T
+        } {}
+        // (AGORA-1973: never set on one path is never set)
+        ? & == fb TV_FLAG_UNSET != fa TV_FLAG_UNSET {
+            ( vec_set [i] . a flag_v k TV_FLAG_UNSET )
             = chg T
         } {}
         ? & ( vec_at [b] . b slot_unk k ) ! ( vec_at [b] . a slot_unk k ) {
@@ -1847,10 +1869,48 @@ $ `tv_glue.nu`
     ^ F
 }
 
+// (AGORA-1973) Is `callee` a release nurlc writes in a destructor or a helper, and in no
+// function of a program: a stage of a type's destructor, a closure's environment's, a
+// Vec's, a slice's?
+@ __tv_raw_drop s callee → b {
+    ^ | | ( __tv_is_word `@nurl_closure_drop_nonnull @nurl_vec_drop @nurl_vec_drop_dtor @nurl_slice_drop_dtor` callee ) != 0 ( nurl_str_starts callee `@__slice_drop__` )
+    & != 0 ( nurl_str_starts callee `@__nurl_fn.drop__` ) >= ( nurl_str_find callee `.from` ) 0
+}
+
+// …or one it writes in a function too, of what that function owns?
+@ __tv_raw_gives s callee → b {
+    ^ | | ( _tv_raw_release callee ) ( __tv_raw_drop callee ) ( __tv_is_word `@nurl_closure_drop @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release` callee )
+}
+
+// (AGORA-1973) The registers that hold what a function's caller owns: a parameter it is
+// lent and does not change through its handle, and the slot nurlc stores it in.
+@ __tv_lent_homes TvPtrInfo pi ( HashMap String i ) lent → ( HashMap String i ) {
+    : ( HashMap String i ) o ( map_new [String i] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pi all_lines ) {
+        : s l ( string_data ( vec_at [String] . pi all_lines k ) )
+        ? >= ( nurl_str_find l `store ` ) 0 {
+            : LlStore st ( ll_parse_store l )
+            ? & == . st status 1 ( ll_map_has lent ( string_data . st val ) ) {
+                ( ll_map_set o ( string_data . st val ) 1 )
+                ( ll_map_set o ( string_data . st ptr ) 1 )
+            } {}
+        } {}
+        = k + k 1
+    }
+    : ( Vec String ) ks ( map_keys [String i] lent )
+    = k 0
+    ~ < k ( vec_len [String] ks ) {
+        ( ll_map_set o ( string_data ( vec_at [String] ks k ) ) 1 )
+        = k + k 1
+    }
+    ^ o
+}
+
 // Does register `reg` point into memory a tracked value or slot owns? It is
 // followed back through `extractvalue`, `getelementptr`, casts, `load`,
 // `phi` and `select` (not through calls: a call's result is its own).
-@ __tv_derives_tracked TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) dead_slot s reg ( HashMap String i ) seen i depth → b {
+@ __tv_derives_tracked TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) dead_slot b only s reg ( HashMap String i ) seen i depth → b {
     ? ! ( ll_is_reg reg ) { ^ F } {}
     // a register already walked adds no source (a phi cycle); `seen` bounds
     // the walk, the depth only the recursion (fail closed past it)
@@ -1858,7 +1918,9 @@ $ `tv_glue.nu`
     ? > depth 4096 { ^ T } {}
     ( ll_map_set seen reg 1 )
     // (a register gone dead, or stored into a tracked slot: `dead_slot`)
-    ? | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | | ( ll_map_has slot_idx reg ) ( ll_map_has dead_slot reg ) ( ll_map_has . pi mv_n reg ) { ^ T } {}
+    // (`only`: nothing but `dead_slot` is a source)
+    ? ( ll_map_has dead_slot reg ) { ^ T } {}
+    ? & ! only | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | ( ll_map_has slot_idx reg ) ( ll_map_has . pi mv_n reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
@@ -1871,7 +1933,20 @@ $ `tv_glue.nu`
     // (only a result of a named or aggregate type, `%T` / `{ … }`, which
     // owns memory: a number or a pointer handed back is not - review of
     // github#2872)
-    ? & ( __tv_call_fresh ctx pi reg ) ( __tv_call_ret_aggr ( string_data d ) ) { ^ T } {}
+    ? & & ! only ( __tv_call_fresh ctx pi reg ) ( __tv_call_ret_aggr ( string_data d ) ) { ^ T } {}
+    // (AGORA-1973) an address in what a parameter holds, handed back (`string_data`)
+    ? | ( nc_is fw `call` ) ( nc_is fw `tail` ) {
+        ? == 0 ( map_len [String i] . ctx ret_in ) { ^ F } {}
+        : LlCall dc ( ll_parse_call ( string_data d ) )
+        ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+        : i mk ( ll_map_get . ctx ret_in ( string_data ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 ) ) )
+        : ~ i ak 0
+        ~ & > mk 0 < ak ( vec_len [String] . dc arg_regs ) {
+            ? & != 0 & mk << 1 ak ( __tv_derives_tracked ctx pi meta slot_idx dead_slot only ( string_data ( vec_at [String] . dc arg_regs ak ) ) seen + depth 1 ) { ^ T } {}
+            = ak + ak 1
+        }
+        ^ F
+    } {}
     : b through | | | ( nc_is fw `extractvalue` ) ( nc_is fw `getelementptr` ) | ( nc_is fw `bitcast` ) ( nc_is fw `addrspacecast` )
     | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
     ? ! through { ^ F } {}
@@ -1880,7 +1955,7 @@ $ `tv_glue.nu`
     : i nr ( vec_len [String] rgs )
     : ~ i k 0
     ~ < k nr {
-        ? ( __tv_derives_tracked ctx pi meta slot_idx dead_slot ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
+        ? ( __tv_derives_tracked ctx pi meta slot_idx dead_slot only ( string_data ( vec_at [String] rgs k ) ) seen + depth 1 ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -2233,8 +2308,7 @@ $ `tv_glue.nu`
     : i a ( nurl_str_find rhs ` @` )
     : i b ( nurl_str_find rhs `(` )
     ? | < a 0 < b + a 3 { ^ F } {}
-    : String cn ( string_new )
-    ( string_push_window cn ( slice_of_str rhs ) + a 2 - b + a 2 )
+    : String cn ( ll_cut ( slice_of_str rhs ) + a 2 - b + a 2 )
     ^ == ( ll_map_get . ctx ret_fresh ( string_data cn ) ) 2
 }
 
@@ -2295,8 +2369,7 @@ $ `tv_glue.nu`
         : b sep | == k n ( __tv_is_sep ( slice_byte t k ) )
         ? sep {
             ? > k a {
-                : String w ( string_new )
-                ( string_push_window w t a - k a )
+                : String w ( ll_cut t a - k a )
                 ( vec_push [String] out w )
             } {}
             = a + k 1
@@ -2375,6 +2448,29 @@ $ `tv_glue.nu`
 
 // (AGORA-1206) a call whose parsed callee is `@__nurl_rawstr_release`: the
 // name elsewhere in the line (an operand bundle) does not make it one
+// (AGORA-1973) Is the helper on line `l` (`@__dropif_T`, or a journal entry's
+// `@__jdrop_T`) one for the type slot `sl` is made with? A helper the module does not
+// define, or that loads nothing, says nothing.
+@ __tv_helper_fits LlMod m TvCtx ctx TvPtrInfo pi s l s sl → b {
+    : i di ( ll_map_get . pi def_idx sl )
+    ? < di 0 { ^ T } {}
+    : s rhs ( string_data ( vec_at [String] . pi def_rhs di ) )
+    ? ! ( ll_at ( slice_of_str rhs ) 0 `alloca ` ) { ^ T } {}
+    : ~ i at ( nurl_str_find l `@__dropif_` )
+    ? < at 0 { = at ( nurl_str_find l `@__jdrop_` ) } {}
+    ? < at 0 { ^ T } {}
+    : ( Slice u ) t ( slice_of_str l )
+    : i n ( slice_len [u] t )
+    : ~ i z + at 1
+    ~ & < z n && != ( slice_byte t z ) 40 && != ( slice_byte t z ) 41 != ( slice_byte t z ) 44 { = z + z 1 }
+    : i fi ( ll_map_get . ctx fn_ix ( string_data ( ll_cut t + at 1 - - z at 1 ) ) )
+    ? < fi 0 { ^ T } {}
+    : String has ( tg_helper_type m ( vec_at [LlFn] . m fns fi ) )
+    ? == 0 ( string_len has ) { ^ T } {}
+    : ~ i e 0
+    ^ ?? ( ll_take_type ( slice_of_str rhs ) 7 e ) { T ty → ( string_eq ( tg_layout m ty ) has ) F → T }
+}
+
 @ __tv_is_raw_rel s ls → b {
     ? < ( nurl_str_find ls `@__nurl_rawstr_release(` ) 0 { ^ F } {}
     : LlCall c ( ll_parse_call ls )
@@ -2888,6 +2984,12 @@ $ `tv_glue.nu`
     ^ ( ll_map_get slot_idx sl )
 }
 
+// Is `fname` a function of the program or the library, a closure's code included, and no
+// helper nurlc emits?
+@ __tv_of_program s fname → b {
+    ^ | | != 0 ( nurl_str_starts fname `__nurl_fn.` ) != 0 ( nurl_str_starts fname `__closure_` ) != 0 ( nurl_str_eq fname `_nurl_main` )
+}
+
 // (AGORA-1943) Is this the call of a type's destructor or drop glue, on a value of
 // the type: `@__nurl_fn.drop__T(%T v)`, `@__nurl_fn.drop_glue__T(%T v)`? Asked in
 // function `fname` of the program or the library, a closure's code included: in a
@@ -2895,7 +2997,7 @@ $ `tv_glue.nu`
 // from its caller by address, the walk has nothing to say of it. The glue of a type
 // that owns nothing takes nothing in a function its value is lent to.
 @ __tv_is_destructor TvCtx ctx LlMod m s fname LlCall pc → b {
-    ? ! | | != 0 ( nurl_str_starts fname `__nurl_fn.` ) != 0 ( nurl_str_starts fname `__closure_` ) != 0 ( nurl_str_eq fname `_nurl_main` ) { ^ F } {}
+    ? ! ( __tv_of_program fname ) { ^ F } {}
     ? | ! . pc has_args != 1 ( vec_len [String] . pc raw_args ) { ^ F } {}
     : i at ? ( string_starts_with . pc callee `@__nurl_fn.drop__` ) 17 ? ( string_starts_with . pc callee `@__nurl_fn.drop_glue__` ) 22 0
     // (a library type's method, `Mutex_drop`, takes its value where its summary says so)
@@ -3191,6 +3293,14 @@ $ `tv_glue.nu`
         = k + k 1
     }
     ^ ty
+}
+
+// (AGORA-1962) The local slot that address `p` is a field's of, or ``.
+@ __tv_field_base TvPtrInfo pi s p → String {
+    : i di ( ll_map_get . pi def_idx p )
+    ? < di 0 { ^ ( string_new ) } {}
+    ? == 0 ( nurl_str_starts ( string_data ( vec_at [String] . pi def_rhs di ) ) `getelementptr` ) { ^ ( string_new ) } {}
+    ^ ( __tv_local_base pi p )
 }
 
 // The value a cast line converts: the register before ` to ` (a type named before it
@@ -3584,8 +3694,7 @@ $ `tv_glue.nu`
             ? == ( slice_byte lv p ) 37 {
                 : ~ i z + p 1
                 ~ & < z ln ( ll_is_reg_ch ( slice_byte lv z ) ) { = z + z 1 }
-                : String w ( string_new )
-                ( string_push_window w lv p - z p )
+                : String w ( ll_cut lv p - z p )
                 : i wi ( ll_map_get tmp_ix ( string_data w ) )
                 ? >= wi 0 {
                     : i wk ( vec_at [i] tmp_k wi )
@@ -3923,7 +4032,34 @@ $ `tv_glue.nu`
     ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
 }
 
+// (AGORA-1969) A function that calls one whose result is its caller's on some calls only
+// is read with its paths parted there (tv_own.nu): the walk of the function as it is
+// takes such a result for owned, on every call, so its `validated` says nothing here.
+// Only what it finds wrong is asked, where the parted function is found wrong or cannot
+// be made.
 @ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+    ? ! ( tow_must f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
+    // (what is not read with each such result the caller's is not with two paths)
+    ?? ( tow_owned f00 m ctx ) {
+        T g → {
+            : TvFnRes r1 ( __tv_check_whole g m ctx journal )
+            ? == . r1 status 1 { ^ r1 } {}
+        }
+        F → {}
+    }
+    ?? ( tow_split f00 m ctx ) {
+        T g → {
+            : TvFnRes r2 ( __tv_check_whole g m ctx journal )
+            ? != . r2 status 2 { ^ r2 } {}
+        }
+        F → {}
+    }
+    : TvFnRes r ( __tv_check_whole f00 m ctx journal )
+    ? == . r status 0 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a call whose result is owned on some calls only` ) } {}
+    ^ r
+}
+
+@ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
     // (AGORA-1946) a destructor nurlc wrote, read part by part
     : TgRes tg ( tg_check f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } )
     ? == . tg status 1 { ^ . tg r } {}
@@ -4114,8 +4250,7 @@ $ `tv_glue.nu`
     ? ! ( ll_at t a `br i1 %` ) { ^ ( string_new ) } {}
     : ~ i z + a 6
     ~ & < z n != ( slice_byte t z ) 44 { = z + z 1 }
-    : String r ( string_new )
-    ( string_push_window r t + a 6 - z + a 6 )
+    : String r ( ll_cut t + a 6 - z + a 6 )
     ^ r
 }
 
@@ -4193,8 +4328,7 @@ $ `tv_glue.nu`
         ? ( ll_at t k `label %` ) {
             : ~ i z + k 7
             ~ & < z n ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
-            : String lab ( string_new )
-            ( string_push_window lab t + k 7 - z + k 7 )
+            : String lab ( ll_cut t + k 7 - z + k 7 )
             ? ( ll_map_has ren ( string_data lab ) ) {
                 ( string_push_window o t a - z a )
                 ( string_push_str o suffix )
@@ -5185,8 +5319,7 @@ $ `tv_glue.nu`
             : ~ i rhs_st 0
             ?? ( ll_lhs_reg lt rhs_st ) {
                 T lr → {
-                    : String rhs ( string_new )
-                    ( string_push_window rhs lt rhs_st - ( slice_len [u] lt ) rhs_st )
+                    : String rhs ( ll_cut lt rhs_st - ( slice_len [u] lt ) rhs_st )
                     ( ll_map_set def_idx ( string_data lr ) ( vec_len [String] def_rhs ) )
                     : ~ String fw ( ll_first_word ( string_data rhs ) )
                     ? | | ( nc_is fw `tail` ) ( nc_is fw `musttail` ) ( nc_is fw `notail` ) {
@@ -5323,8 +5456,7 @@ $ `tv_glue.nu`
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
-            : String rhs_e ( string_new )
-            ( string_push_window rhs_e lt rhs_st - ( slice_len [u] lt ) rhs_st )
+            : String rhs_e ( ll_cut lt rhs_st - ( slice_len [u] lt ) rhs_st )
             : ( Vec String ) ok_regs ( vec_new [String] )
             : String ew ( ll_first_word ( string_data rhs_e ) )
             ? ( nc_is ew `load` ) {
@@ -5445,6 +5577,7 @@ $ `tv_glue.nu`
             ? == . pd status 1 {
                 : s fv ( string_data . pd a )
                 : s sl ( string_data . pd b )
+                ? ! ( __tv_helper_fits m ctx pinfo ls sl ) { ^ ( __tv_res_unsup fname `a slot released by the helper of another type` ) } {}
                 // (a raw text release's flag is a constant: the null facts that
                 // make a release no operation are read for `true` only)
                 ? & ( __tv_is_raw_rel ls ) ! | | | != 0 ( nurl_str_eq fv `true` ) != 0 ( nurl_str_eq fv `1` ) != 0 ( nurl_str_eq fv `false` ) != 0 ( nurl_str_eq fv `0` ) {
@@ -5525,6 +5658,7 @@ $ `tv_glue.nu`
             ? == . jp status 1 {
                 : s sl ( string_data . jp a )
                 : s fp ( string_data . jp b )
+                ? ! ( __tv_helper_fits m ctx pinfo ( string_data ( vec_at [String] . pinfo all_lines li ) ) sl ) { ^ ( __tv_res_unsup fname `a slot in the journal with the helper of another type` ) } {}
                 // (the result's slot, registered by each `^` under a flag of its
                 // own: where every one of them is always true at its registration
                 // they say one thing, and are one flag of the model)
@@ -5642,7 +5776,11 @@ $ `tv_glue.nu`
                                     : i lsi ( ll_map_get load_src_idx sv )
                                     : b own_back & >= lsi 0 ( nc_is ( vec_at [String] load_src_ptr lsi ) sl )
                                     ? own_back { = st_own + st_own 1 } {}
-                                    ? & ! own_back | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
+                                    // (AGORA-1962: a field read in place out of a borrowed
+                                    // slot's value, or a tracked one's: a view of that)
+                                    : String fbase ? | own_back < lsi 0 ( string_new ) ( __tv_field_base pinfo ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
+                                    : b of_field & > ( string_len fbase ) 0 | ( ll_map_has borrowed ( string_data fbase ) ) ( ll_map_has slot_idx ( string_data fbase ) )
+                                    ? & & ! own_back ! of_field | < lsi 0 ! ( ll_map_has borrowed ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                         // (AGORA-1258, the second walk) a member read out of
                                         // a value a slot of the graph holds whole
                                         // (`extractvalue` of its load: a match's payload): a
@@ -5840,8 +5978,7 @@ $ `tv_glue.nu`
                 // tracked value; any other keeps its operands alive as before
                 : ~ i pty_end 4
                 ~ & < pty_end ptn != ( slice_byte pt pty_end ) 91 { = pty_end + pty_end 1 }
-                : String pty ( string_new )
-                ( string_push_window pty pt 4 - pty_end 4 )
+                : String pty ( ll_cut pt 4 - pty_end 4 )
                 : b pown ( tv_owns ctx m ( string_data ( string_trim pty ) ) )
                 ? pown { ( ll_map_set pdst ( string_data lhs ) 1 ) } {}
                 : ~ i pa 0
@@ -5849,8 +5986,7 @@ $ `tv_glue.nu`
                     ? == ( slice_byte pt pa ) 91 {
                         : ~ i pz + pa 1
                         ~ & < pz ptn != ( slice_byte pt pz ) 93 { = pz + pz 1 }
-                        : String grp ( string_new )
-                        ( string_push_window grp pt + pa 1 - pz + pa 1 )
+                        : String grp ( ll_cut pt + pa 1 - pz + pa 1 )
                         : ( Vec String ) rgs ( vec_new [String] )
                         ( ll_find_regs ( string_data grp ) rgs )
                         : i ngr ( vec_len [String] rgs )
@@ -6071,6 +6207,9 @@ $ `tv_glue.nu`
     : ~ i total_slots n_alloca
     : ( Vec i ) param_slots ( vec_new [i] )
     : ( Vec b ) param_is_lent ( vec_new [b] )
+    : ( HashMap String i ) lent_same ( map_new [String i] )
+    : ~ ( HashMap String i ) homes ( map_new [String i] )
+    : ~ b homes_done F
     // (AGORA-1269) the slots of the parameters changed through their handle
     // (A2's `inout`): the caller's, neither lent nor owned here; marked
     // `SG_CHG` at entry, a mark the walk carries with the value (`tv_chg`)
@@ -6104,6 +6243,7 @@ $ `tv_glue.nu`
             : b pchg & ( ll_map_has lent_params pn ) ? > ecap 0 ( tv_capture_changed ctx fkey - ecap 1 ) ( __tv_param_changed ctx fkey_s pi )
             ? pchg { ( vec_push [i] chg_slots ps ) } {}
             ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! pchg )
+            ? & ( ll_map_has lent_params pn ) ! pchg { ( ll_map_set lent_same pn 1 ) } {}
         } {}
         = pi + pi 1
     }
@@ -6117,6 +6257,9 @@ $ `tv_glue.nu`
     // (AGORA-1943) the loads of a field in place -> the register that names the value
     // each is a view of
     : ( HashMap String i ) fld_vw ( map_new [String i] )
+    : ( HashMap String i ) links ( map_new [String i] )
+    // (AGORA-1962) …and those of a lent parameter's
+    : ( HashMap String i ) lent_rd ( map_new [String i] )
     // the last line of each block that loads each slot (`<block>\t<ptr>`):
     // a flag clear with a load of its slot still to come in the block is
     // deferred to that load (the move)
@@ -6507,6 +6650,8 @@ $ `tv_glue.nu`
         // not track: a view of a value something else owns (a closure's
         // environment), unless the slot comes to own it
         : ( Vec b ) pend_view ( vec_new [b] )
+        // (AGORA-1969) …is it a call's result that is this function's own on every call?
+        : ( Vec b ) pend_own ( vec_new [b] )
         // (AGORA-1261) the slot's pending value a call's named temporary
         // (its register's place in `treg_names`, or -1)
         : ( Vec i ) pend_tk ( vec_new [i] )
@@ -6514,6 +6659,7 @@ $ `tv_glue.nu`
         : ~ i pdi 0
         ~ < pdi n_alloca {
             ( vec_push [b] pend_view F )
+            ( vec_push [b] pend_own F )
             ( vec_push [i] pend_tk -1 )
             ( vec_push [i] pend_agg -1 )
             ( vec_push [b] def_off F )
@@ -6861,6 +7007,7 @@ $ `tv_glue.nu`
                     ? >= fi_s 0 {
                         ( ll_map_set . meta reg_fsrc r fi_s )
                         : i fv ( vec_at [i] . meta flag_v fi_s )
+                        ? == fv TV_FLAG_UNSET { ^ ( __tv_res_unsup fname `a drop flag read before anything sets it` ) } {}
                         ? >= fv 0 { ( ll_map_set . meta reg_bool r fv ) } { ( ll_map_del . meta reg_bool r ) }
                     } {
                         : i nfv ( ll_map_get . meta nflag_v fp )
@@ -6950,6 +7097,19 @@ $ `tv_glue.nu`
                                         ^ ( __tv_res_unsup fname `load copy failed` )
                                     } {}
                                     ( ll_map_set . meta reg_slot r vr )
+                                    // (AGORA-1969) a slot whose flag was put down over a
+                                    // view: what is read is one of that value too
+                                    ? > ( map_len [String i] . meta bor_val ) 0 {
+                                        : ( Vec i ) vcs ( __tv_bor_cands meta ptr )
+                                        ? > ( vec_len [i] vcs ) 0 {
+                                            : i mvb ( map_len [String i] . pinfo mv_slot )
+                                            : b first ! ( ll_map_has . pinfo mv_n r )
+                                            ( __tv_mv_add pinfo r vr )
+                                            : ~ i vq 0
+                                            ~ < vq ( vec_len [i] vcs ) { ( __tv_mv_add pinfo r ( vec_at [i] vcs vq ) ) = vq + vq 1 }
+                                            ? first { = mv_before + mv_before - ( map_len [String i] . pinfo mv_slot ) mvb } {}
+                                        } {}
+                                    } {}
                                     // (AGORA-1259) the move-load of the value an owning
                                     // `ret` hands back: its virtual slot is A2's result
                                     // variable (`res`), and a slot with no drop flag gives
@@ -6988,6 +7148,28 @@ $ `tv_glue.nu`
                         // the body makes a word of or stores: it is handed on by means
                         // the walk does not read.)
                         : ~ i fsi ( __tv_field_slot pinfo slot_idx ptr 0 )
+                        // (AGORA-1962: a field of a borrowed slot's value: a view of what
+                        // that value is one of)
+                        : String fbs ? >= fsi 0 ( string_new ) ( __tv_field_base pinfo ptr )
+                        ? & > ( string_len fbs ) 0 ( ll_map_has borrowed ( string_data fbs ) ) {
+                            : i fbv ( ll_map_get . meta bor_val ( string_data fbs ) )
+                            // (a parameter's, lent or changed through its handle, is the
+                            // caller's as long as the function runs)
+                            : b par & >= fbv 0 | == ( vec_at [i] . abs sk fbv ) SS_LENT ( tv_chg abs fbv )
+                            ? par { ( ll_map_set lent_rd r + fbv 1 ) } {}
+                            ? & & ! par != fbv -1 ! ( __tv_field_plain . pl ty r . pinfo all_lines ) {
+                                : i mvb ( map_len [String i] . pinfo mv_slot )
+                                : b first ! ( ll_map_has . pinfo mv_n r )
+                                ? >= fbv 0 { ( __tv_mv_add pinfo r fbv ) } {
+                                    : ( Vec i ) bcs ( __tv_bor_cands meta ( string_data fbs ) )
+                                    : ~ i bq 0
+                                    ~ < bq ( vec_len [i] bcs ) { ( __tv_mv_add pinfo r ( vec_at [i] bcs bq ) ) = bq + bq 1 }
+                                }
+                                ? first { = mv_before + mv_before - ( map_len [String i] . pinfo mv_slot ) mvb } {}
+                                ( ll_map_del . meta reg_slot r )
+                                = handled T
+                            } {}
+                        } {}
                         ? >= fsi 0 { ? ( __tv_field_plain . pl ty r . pinfo all_lines ) { = fsi -1 } {} } {}
                         ? & >= fsi 0 ! ( vec_at [b] slot_jonly fsi ) {
                             : TvOp frop @ TvOp { OP_READ fsi 0 }
@@ -6997,8 +7179,16 @@ $ `tv_glue.nu`
                             : TvOp fcop @ TvOp { OP_COPY fvr fsi }
                             ? ! ( tv_step_abs abs fcop ) { ^ ( __tv_res_unsup fname `load copy failed` ) } {}
                             ( vec_push [TvOp] ops fcop )
-                            ? ! ( ll_map_has . pinfo mv_n r ) { = mv_before + mv_before 1 } {}
+                            : i mvb ( map_len [String i] . pinfo mv_slot )
+                            : b first ! ( ll_map_has . pinfo mv_n r )
                             ( __tv_mv_add pinfo r fvr )
+                            // (AGORA-1969: and of what a slot with its flag down is a view of)
+                            ? > ( map_len [String i] . meta bor_val ) 0 {
+                                : ( Vec i ) vcs ( __tv_bor_cands meta ( string_data ( vec_at [String] slot_names fsi ) ) )
+                                : ~ i vq 0
+                                ~ < vq ( vec_len [i] vcs ) { ( __tv_mv_add pinfo r ( vec_at [i] vcs vq ) ) = vq + vq 1 }
+                            } {}
+                            ? first { = mv_before + mv_before - ( map_len [String i] . pinfo mv_slot ) mvb } {}
                             ( ll_map_set fld_vw r fvr )
                             = handled T
                         } {}
@@ -7488,7 +7678,9 @@ $ `tv_glue.nu`
                                             // refused, review of github#2534)
                                             // (…or a parameter changed through its handle,
                                             // the caller's, AGORA-1269)
-                                            ? | == cur_sk SS_LENT ( tv_chg abs si ) {
+                                            // (…or one given a view with its flag down, and
+                                            // no value since, AGORA-1973)
+                                            ? | | == cur_sk SS_LENT ( tv_chg abs si ) & != ( ll_map_get . meta bor_val sl_name ) -1 ! ( __tv_flag_true_then_off blk k sl_name ( string_data ( vec_at [String] flag_names si ) ) ) {
                                                 ^ ( __tv_res_unsup fname `a drop flag set on a slot that holds a view of a value it does not own` )
                                             } {}
                                             ? | == cur_sk SS_EMPTY == cur_sk SS_CLEARED {
@@ -7521,7 +7713,13 @@ $ `tv_glue.nu`
                                     } {}
                                 } {}
                                 ? ( vec_at [b] . meta fresh_put si ) {
+                                    // (a value of its own put in a slot that says it owns
+                                    // nothing: nobody releases it)
+                                    ? & ( vec_at [b] pend_own si ) == ( vec_at [i] . meta pend_src si ) -1 {
+                                        ^ ( __tv_res_unsup fname `a value of the function's own in a slot whose drop flag is false` )
+                                    } {}
                                     ( vec_set [b] . meta fresh_put si F )
+                                    ( __tv_bor_slot abs meta links sl_name ( vec_at [i] . meta pend_src si ) )
                                     ( vec_set [i] . meta pend_src si -2 )
                                     ( vec_set [i] pend_agg si -1 )
                                     : TvOp pop @ TvOp { OP_PUT si 0 }
@@ -7612,6 +7810,7 @@ $ `tv_glue.nu`
                                     ^ ( __tv_res_unsup fname `a drop flag copied into a slot that does not hold the source flag's value` )
                                 } {}
                                 ? == fval 0 {
+                                    ( __tv_bor_slot abs meta links ( string_data ( vec_at [String] slot_names si ) ) psrc )
                                     : TvOp pop @ TvOp { OP_PUT si 0 }
                                     ( vec_push [TvOp] ops pop )
                                     : b _ok ( tv_step_abs abs pop )
@@ -7982,6 +8181,7 @@ $ `tv_glue.nu`
                     } {
                         : i si ( ll_map_get slot_idx dst )
                         ? >= si 0 {
+                            ( __tv_bor_clear meta dst )
                             // Store into a tracked alloca slot `si`: a register whose
                             // value moved into `si` no longer names what `si` holds.
                             ( __tv_moved_forget meta si )
@@ -7991,13 +8191,17 @@ $ `tv_glue.nu`
                             // values (3) stored here is the slot's from now on, no
                             // temporary to take up. A journal-only slot registers
                             // the value for a panic and owns nothing: not these.
+                            : ~ b lit_own F
                             ? & & sv_reg == 0 ( string_len lax_mis ) ! ( vec_at [b] slot_jonly si ) {
                                 : String sroot ( __tv_tmp_root tmp_alias tmp_src sv )
                                 : i cm ( ll_map_get tmp_roots ( string_data sroot ) )
                                 ? == cm 2 {
                                     ^ ( __tv_res_unsup fname `a value a literal carries stored into a slot` )
                                 } {}
-                                ? == cm 3 { ( ll_map_set tmp_roots ( string_data sroot ) 2 ) } {}
+                                ? == cm 3 {
+                                    = lit_own ! ( ll_map_has lit_scalar ( string_data sroot ) )
+                                    ( ll_map_set tmp_roots ( string_data sroot ) 2 )
+                                } {}
                             } {}
                             : ~ i vs ? sv_reg ( ll_map_get . meta reg_slot sv ) -1
                             ? & & & has_ret_own_get sv_reg < vs 0 ( ll_map_has . meta ret_own_slot sv ) {
@@ -8336,6 +8540,8 @@ $ `tv_glue.nu`
                                         } {}
                                     } {}
                                     ( vec_set [b] pend_view si is_view )
+                                    // (…or a literal of fresh values, AGORA-1973)
+                                    ( vec_set [b] pend_own si | & < vs 0 | lit_own > ( ll_map_get . meta agg_tmpn sv ) 0 & & is_call < vs 0 & ( tv_owns ctx m ( string_data . ms ty ) ) ( __tv_ret_strict ctx ( string_data ( vec_at [String] . pinfo def_rhs ( ll_map_get . pinfo def_idx sv ) ) ) ) )
                                     ( vec_set [b] . meta pend_call si is_call )
                                     ( vec_set [b] . meta fresh_put si T )
                                 }
@@ -8679,6 +8885,22 @@ $ `tv_glue.nu`
                     // destructor called outside `__dropif` is a release.
                     : b raw_mem | | ( _tv_raw_release ( string_data . pc callee ) ) ( string_starts_with . pc callee `@llvm.memcpy` )
                     | ( string_starts_with . pc callee `@llvm.memmove` ) ( string_starts_with . pc callee `@__drop_` )
+                    // (AGORA-1973) so is a release of what a parameter lends, by any
+                    // name; the parameters' slots are looked for at the first one
+                    ? & ( __tv_of_program fname ) ( __tv_raw_gives ( string_data . pc callee ) ) {
+                        ? ! homes_done {
+                            = homes ( __tv_lent_homes pinfo lent_same )
+                            = homes_done T
+                        } {}
+                        : ~ i hk 0
+                        ~ < hk ( vec_len [String] . pc arg_regs ) {
+                            : ( HashMap String i ) hseen ( map_new [String i] )
+                            ? ( __tv_derives_tracked ctx pinfo meta slot_idx homes ! ( __tv_raw_drop ( string_data . pc callee ) ) ( string_data ( vec_at [String] . pc arg_regs hk ) ) hseen 0 ) {
+                                ^ ( __tv_res_unsup fname `a release of memory a lent parameter or a tracked value owns` )
+                            } {}
+                            = hk + hk 1
+                        }
+                    } {}
                     ? raw_mem {
                         : ( Vec String ) mrg ( vec_new [String] )
                         ( ll_find_regs ls mrg )
@@ -8686,7 +8908,7 @@ $ `tv_glue.nu`
                         : ~ i mri 0
                         ~ < mri nmr {
                             : ( HashMap String i ) dseen ( map_new [String i] )
-                            ? ( __tv_derives_tracked ctx pinfo meta slot_idx dead_slot ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
+                            ? ( __tv_derives_tracked ctx pinfo meta slot_idx dead_slot F ( string_data ( vec_at [String] mrg mri ) ) dseen 0 ) {
                                 ^ ( __tv_res_unsup fname `a raw free, copy or destructor call on memory a tracked value owns` )
                             } {}
                             = mri + mri 1
@@ -9022,7 +9244,7 @@ $ `tv_glue.nu`
                             // the result is a view of each of them too; one
                             // of no slot the walk knows, a parameter's aside:
                             // a view no read finds alive)
-                            ? & & < lvs 0 > ( string_len la ) 0 ! ( ll_map_has lent_params ( string_data la ) ) {
+                            ? & & < lvs 0 > ( string_len la ) 0 ! | ( ll_map_has lent_params ( string_data la ) ) ( ll_map_has lent_rd ( string_data la ) ) {
                                 ? ! ( ll_map_has . pinfo mv_n cres ) { ( ll_map_set . pinfo mv_n cres 0 ) } {}
                                 ( __tv_mv_add_of pinfo meta cres ( string_data la ) )
                             } {}
@@ -9038,7 +9260,7 @@ $ `tv_glue.nu`
                                 : ~ i mq 0
                                 ~ < mq ( vec_len [String] mla ) {
                                     : s ma ( string_data ( vec_at [String] mla mq ) )
-                                    ( __tv_mv_add_of pinfo meta cres ma )
+                                    ? ! ( ll_map_has lent_rd ma ) { ( __tv_mv_add_of pinfo meta cres ma ) } {}
                                     = mq + mq 1
                                 }
                             } {
@@ -9178,8 +9400,7 @@ $ `tv_glue.nu`
                 : ~ i brs 0
                 ?? ( ll_lhs_reg bt brs ) {
                     T breg → {
-                        : String brhs ( string_new )
-                        ( string_push_window brhs bt brs - ( slice_len [u] bt ) brs )
+                        : String brhs ( ll_cut bt brs - ( slice_len [u] bt ) brs )
                         : String bw ( ll_first_word ( string_data brhs ) )
                         ? ( nc_is bw `load` ) {
                             : LlLoad bl ( ll_parse_load ls )
@@ -9364,70 +9585,86 @@ $ `tv_glue.nu`
                                         } {}
                                     } {}
                                 } {
-                                    ? ( ll_map_has . pinfo mv_n rr ) {
-                                        // (AGORA-1126) a view that may be of any of several
-                                        // blocks handed back: each must be a parameter the
-                                        // function borrows and its summary says the result
-                                        // lends (as for one, above); each is read
-                                        : ~ i mq 0
-                                        ~ < mq ( ll_map_get . pinfo mv_n rr ) {
-                                            : i mvs ( __tv_mv_slot pinfo rr mq )
-                                            : ~ i mpi -1
-                                            ? & >= mvs n_alloca < mvs n_fixed {
-                                                ? == ( vec_at [i] . abs sk mvs ) SS_LENT {
-                                                    : ~ i pj 0
-                                                    ~ < pj ( vec_len [i] param_slots ) {
-                                                        ? == ( vec_at [i] param_slots pj ) mvs { = mpi ( vec_at [i] param_index pj ) } {}
-                                                        = pj + pj 1
-                                                    }
-                                                } {}
-                                            } {}
-                                            ? | < mpi 0 ! ( tv_result_lends ctx fkey mpi ) {
-                                                ^ ( __tv_res_unsup fname `returns a view that may be of a block its summary does not say the result lends` )
-                                            } {}
-                                            : TvOp mrop @ TvOp { OP_READ mvs 0 }
-                                            ( vec_push [TvOp] ops mrop )
-                                            : b _mr ( tv_step_abs abs mrop )
-                                            = mq + mq 1
+                                    // (AGORA-1969) a field of a parameter the function
+                                    // borrows, which its summary says the result lends
+                                    : i lfs - ( ll_map_get lent_rd rr ) 1
+                                    : ~ i lfp -1
+                                    ? & & >= lfs n_alloca < lfs n_fixed == ( vec_at [i] . abs sk lfs ) SS_LENT {
+                                        : ~ i pj 0
+                                        ~ < pj ( vec_len [i] param_slots ) {
+                                            ? == ( vec_at [i] param_slots pj ) lfs { = lfp ( vec_at [i] param_index pj ) } {}
+                                            = pj + pj 1
                                         }
+                                    } {}
+                                    ? & >= lfp 0 ( tv_result_lends ctx fkey lfp ) {
+                                        : TvOp fro @ TvOp { OP_READ lfs 0 }
+                                        ( vec_push [TvOp] ops fro )
+                                        : b _fr ( tv_step_abs abs fro )
                                         = ret_lent T
-                                    } {
-                                        // (AGORA-1067) an owning value returned that no slot
-                                        // holds: a fresh call result is a temporary the return
-                                        // hands on (`new`, then `sink`, so a release of it
-                                        // before is seen); anything else (a part of a tracked
-                                        // value, a value of untraced memory) is not followed
-                                        : String rty ( __tv_typed_ty ( string_data ( string_substr ( string_trim ( string_from ls ) ) 4 - ( string_len ( string_trim ( string_from ls ) ) ) 4 ) ) )
-                                        ? & == 0 ( string_len lax_mis ) ( tv_owns ctx m ( string_data rty ) ) {
-                                            : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
-                                            ? < ts 0 {
-                                                ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
-                                            } {}
-                                            // (AGORA-1280) moved into the result variable first,
-                                            // as a slot's value is (above)
-                                            : ~ i sts ts
-                                            ? & & >= ts n_fixed ! ( tv_vec_has_i res_ld ts ) > ( string_len ret_reg ) 0 {
-                                                : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
-                                                : TvOp rcop @ TvOp { OP_COPY rv ts }
-                                                ( vec_push [TvOp] ops rcop )
-                                                ? ! ( tv_step_abs abs rcop ) {
+                                    } { ? ( ll_map_has . pinfo mv_n rr ) {
+                                            // (AGORA-1126) a view that may be of any of several
+                                            // blocks handed back: each must be a parameter the
+                                            // function borrows and its summary says the result
+                                            // lends (as for one, above); each is read
+                                            : ~ i mq 0
+                                            ~ < mq ( ll_map_get . pinfo mv_n rr ) {
+                                                : i mvs ( __tv_mv_slot pinfo rr mq )
+                                                : ~ i mpi -1
+                                                ? & >= mvs n_alloca < mvs n_fixed {
+                                                    ? == ( vec_at [i] . abs sk mvs ) SS_LENT {
+                                                        : ~ i pj 0
+                                                        ~ < pj ( vec_len [i] param_slots ) {
+                                                            ? == ( vec_at [i] param_slots pj ) mvs { = mpi ( vec_at [i] param_index pj ) } {}
+                                                            = pj + pj 1
+                                                        }
+                                                    } {}
+                                                } {}
+                                                ? | < mpi 0 ! ( tv_result_lends ctx fkey mpi ) {
+                                                    ^ ( __tv_res_unsup fname `returns a view that may be of a block its summary does not say the result lends` )
+                                                } {}
+                                                : TvOp mrop @ TvOp { OP_READ mvs 0 }
+                                                ( vec_push [TvOp] ops mrop )
+                                                : b _mr ( tv_step_abs abs mrop )
+                                                = mq + mq 1
+                                            }
+                                            = ret_lent T
+                                        } {
+                                            // (AGORA-1067) an owning value returned that no slot
+                                            // holds: a fresh call result is a temporary the return
+                                            // hands on (`new`, then `sink`, so a release of it
+                                            // before is seen); anything else (a part of a tracked
+                                            // value, a value of untraced memory) is not followed
+                                            : String rty ( __tv_typed_ty ( string_data ( string_substr ( string_trim ( string_from ls ) ) 4 - ( string_len ( string_trim ( string_from ls ) ) ) 4 ) ) )
+                                            ? & == 0 ( string_len lax_mis ) ( tv_owns ctx m ( string_data rty ) ) {
+                                                : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
+                                                ? < ts 0 {
+                                                    ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
+                                                } {}
+                                                // (AGORA-1280) moved into the result variable first,
+                                                // as a slot's value is (above)
+                                                : ~ i sts ts
+                                                ? & & >= ts n_fixed ! ( tv_vec_has_i res_ld ts ) > ( string_len ret_reg ) 0 {
+                                                    : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
+                                                    : TvOp rcop @ TvOp { OP_COPY rv ts }
+                                                    ( vec_push [TvOp] ops rcop )
+                                                    ? ! ( tv_step_abs abs rcop ) {
+                                                        ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                                    } {}
+                                                    : TvOp rfop @ TvOp { OP_OFF ts 0 }
+                                                    ( vec_push [TvOp] ops rfop )
+                                                    : b _rf ( tv_step_abs abs rfop )
+                                                    ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
+                                                        ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
+                                                    }
+                                                    = sts rv
+                                                } {}
+                                                : TvOp tsop @ TvOp { OP_SINK sts 0 }
+                                                ( vec_push [TvOp] ops tsop )
+                                                ? ! ( tv_step_abs abs tsop ) {
                                                     ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                                 } {}
-                                                : TvOp rfop @ TvOp { OP_OFF ts 0 }
-                                                ( vec_push [TvOp] ops rfop )
-                                                : b _rf ( tv_step_abs abs rfop )
-                                                ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
-                                                    ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
-                                                }
-                                                = sts rv
                                             } {}
-                                            : TvOp tsop @ TvOp { OP_SINK sts 0 }
-                                            ( vec_push [TvOp] ops tsop )
-                                            ? ! ( tv_step_abs abs tsop ) {
-                                                ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
-                                            } {}
-                                        } {}
-                                    }
+                                        } }
                                 }
                             }
                         }
@@ -9678,6 +9915,16 @@ $ `tv_glue.nu`
             = di_e + di_e 1
         }
 
+        // (AGORA-1969) a value of the function's own put in a slot whose drop flag nothing
+        // in the block set after it: whether anybody releases it is not said
+        : ~ i poi 0
+        ~ < poi ( vec_len [b] pend_own ) {
+            ? & ( vec_at [b] pend_own poi ) & == ( vec_at [i] . meta pend_src poi ) -1 ! | ( vec_at [b] slot_uncond poi ) ( vec_at [b] slot_jonly poi ) {
+                ^ ( __tv_res_unsup fname `a value of the function's own in a slot whose drop flag is not set` )
+            } {}
+            = poi + poi 1
+        }
+
         // Before propagating to successors, clear dead virtual slots (`>= n_fixed`) not in `live_out[cur]`
         ? > ( vec_len [i] out_succs ) 0 {
             : i lob * cur lw
@@ -9720,6 +9967,12 @@ $ `tv_glue.nu`
                     ? >= bvs 0 { ( vec_push [i] live_vs bvs ) } {}
                     = bi + bi 1
                 }
+            } {}
+            // (AGORA-1969) nor those a slot with its flag down was given a view of
+            ? > ( map_len [String i] links ) 0 {
+                : ( Vec String ) lks ( map_keys [String i] links )
+                : ~ i li 0
+                ~ < li ( vec_len [String] lks ) { ( vec_push [i] live_vs ( ll_map_get links ( string_data ( vec_at [String] lks li ) ) ) ) = li + li 1 }
             } {}
             // (AGORA-1209) nor those a non-escaping shuttle holds
             // (shuttle_val): a load of the shuttle in a later block aliases that owner
@@ -10199,7 +10452,8 @@ $ `tv_glue.nu`
             ? ! ( ll_map_has lent_params a ) {
                 : i lsi ( ll_map_get load_src_idx a )
                 ? < lsi 0 { ^ F } {}
-                ? ! ( ll_map_has . pi local ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) { ^ F } {}
+                // (AGORA-1962: a load of a local slot, or of a field of one)
+                ? ! ( ll_map_has . pi local ( string_data ( __tv_local_base pi ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) ) ) { ^ F } {}
             } {}
         } {}
         = k + k 1
@@ -10274,8 +10528,7 @@ $ `tv_glue.nu`
     ? >= a n { ^ F } {}
     : ~ i z + a 1
     ~ & < z n != ( slice_byte t z ) 40 { = z + z 1 }
-    : String nm ( string_new )
-    ( string_push_window nm t + a 1 - - z a 1 )
+    : String nm ( ll_cut t + a 1 - - z a 1 )
     ^ ( ll_map_has . ctx lend_whole ( string_data nm ) )
 }
 
@@ -10565,10 +10818,45 @@ $ `tv_glue.nu`
     }
 }
 
+// (AGORA-1969) The functions whose result the core IR calls owned on some calls and lent
+// on others, but which say of no call which it is (`@__nurl_hown_pub`): the answer is
+// one for every call. Read as one that lends, where its own body, checked so, does hand
+// back what it lends on every path; as before where not.
+@ __tv_lent_always LlMod m TvCtx ctx → v {
+    : ( Vec i ) mute ( tow_mute m ctx )
+    : ~ b more T
+    : ~ i rounds 0
+    ~ & more < rounds 4 {
+        = more F
+        : ~ i k 0
+        ~ < k ( vec_len [i] mute ) {
+            : LlFn f ( vec_at [LlFn] . m fns ( vec_at [i] mute k ) )
+            : s n ( string_data . f name )
+            ? ( ll_map_has . ctx ret_dyn n ) {
+                : i fresh ( ll_map_get . ctx ret_fresh n )
+                ( ll_map_set . ctx lend_of n ( ll_map_get . ctx dyn_lend n ) )
+                ( ll_map_set . ctx lend_whole n 1 )
+                ( ll_map_del . ctx ret_dyn n )
+                ( ll_map_del . ctx ret_fresh n )
+                : TvFnRes r ( tv_check_fn f m ctx F )
+                ? == . r status 0 { = more T } {
+                    ( ll_map_del . ctx lend_of n )
+                    ( ll_map_del . ctx lend_whole n )
+                    ( ll_map_set . ctx ret_dyn n 1 )
+                    ? >= fresh 0 { ( ll_map_set . ctx ret_fresh n fresh ) } {}
+                }
+            } {}
+            = k + k 1
+        }
+        = rounds + rounds 1
+    }
+}
+
 @ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
     ( tv_clone_fresh_scan m ctx )
     : ~ i xi 0
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
+    ( __tv_lent_always m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover
     : i nf ( vec_len [LlFn] . m fns )

@@ -135,14 +135,19 @@ $ `util.nu`
     ^ k
 }
 
+// The `n` bytes of `t` from `a` on, in a buffer of their own size.
+@ ll_cut ( Slice u ) t i a i n → String {
+    : String o ( string_with_cap n )
+    ( string_push_window o t a n )
+    ^ o
+}
+
 @ ll_trim_window ( Slice u ) t i a i z → String {
     : ~ i p a
     : ~ i q z
     ~ & < p q ( ll_is_ws ( slice_byte t p ) ) { = p + p 1 }
     ~ & > q p ( ll_is_ws ( slice_byte t - q 1 ) ) { = q - q 1 }
-    : String o ( string_new )
-    ( string_push_window o t p - q p )
-    ^ o
+    ^ ( ll_cut t p - q p )
 }
 
 @ ll_first_word s text → String {
@@ -151,9 +156,7 @@ $ `util.nu`
     : i a ( ll_skip_ws t 0 n )
     : ~ i z a
     ~ & < z n ! ( ll_is_ws ( slice_byte t z ) ) { = z + z 1 }
-    : String o ( string_new )
-    ( string_push_window o t a - z a )
-    ^ o
+    ^ ( ll_cut t a - z a )
 }
 
 @ ll_last_word s text → String {
@@ -162,9 +165,7 @@ $ `util.nu`
     ~ & > z 0 ( ll_is_ws ( slice_byte t - z 1 ) ) { = z - z 1 }
     : ~ i a z
     ~ & > a 0 ! ( ll_is_ws ( slice_byte t - a 1 ) ) { = a - a 1 }
-    : String o ( string_new )
-    ( string_push_window o t a - z a )
-    ^ o
+    ^ ( ll_cut t a - z a )
 }
 
 // ── Bracket balancing & LLVM type parser ─────────────────────────────
@@ -201,16 +202,18 @@ $ `util.nu`
     ^ o
 }
 
-@ __ll_is_not_type s w → b {
+// Is the word of `t` from `a` up to `z` a value, no type?
+@ __ll_is_not_type ( Slice u ) t i a i z → b {
     // (told by the first byte, then one comparison: a type - `i64`, `ptr`,
     // `%T`, `{ … }` - meets at most one, where it met six)
-    : i c ( nurl_str_get w 0 )
-    ? == c 116 { ^ != 0 ( nurl_str_eq w `true` ) } {}
-    ? == c 102 { ^ != 0 ( nurl_str_eq w `false` ) } {}
-    ? == c 110 { ^ != 0 ( nurl_str_eq w `null` ) } {}
-    ? == c 117 { ^ != 0 ( nurl_str_eq w `undef` ) } {}
-    ? == c 122 { ^ != 0 ( nurl_str_eq w `zeroinitializer` ) } {}
-    ? == c 112 { ^ != 0 ( nurl_str_eq w `poison` ) } {}
+    : i c ( slice_byte t a )
+    : i n - z a
+    ? == c 116 { ^ & == n 4 ( ll_at t a `true` ) } {}
+    ? == c 102 { ^ & == n 5 ( ll_at t a `false` ) } {}
+    ? == c 110 { ^ & == n 4 ( ll_at t a `null` ) } {}
+    ? == c 117 { ^ & == n 5 ( ll_at t a `undef` ) } {}
+    ? == c 122 { ^ & == n 15 ( ll_at t a `zeroinitializer` ) } {}
+    ? == c 112 { ^ & == n 6 ( ll_at t a `poison` ) } {}
     ^ F
 }
 
@@ -247,9 +250,7 @@ $ `util.nu`
             ~ & < j n | | ( ll_is_alpha ( slice_byte t j ) ) ( ll_is_digit ( slice_byte t j ) ) == ( slice_byte t j ) 95 {
                 = j + j 1
             }
-            : String w ( string_new )
-            ( string_push_window w t st - j st )
-            ? ( __ll_is_not_type ( string_data w ) ) { ^ @ ?String { F } } {}
+            ? ( __ll_is_not_type t st j ) { ^ @ ?String { F } } {}
         }
     }
     : ~ b cont T
@@ -290,8 +291,7 @@ $ `util.nu`
                 = depth - depth 1
             } {
                 ? & == c 44 == depth 0 {
-                    : String piece ( string_new )
-                    ( string_push_window piece t st - k st )
+                    : String piece ( ll_cut t st - k st )
                     ( vec_push [String] out piece )
                     = st + k 1
                 } {}
@@ -299,8 +299,7 @@ $ `util.nu`
         }
         = k + k 1
     }
-    : String last ( string_new )
-    ( string_push_window last t st - z st )
+    : String last ( ll_cut t st - z st )
     ( vec_push [String] out last )
     ^ out
 }
@@ -322,23 +321,27 @@ $ `util.nu`
 
 @ ll_operand s a b ptr_only → LlOp {
     : ( Slice u ) t ( slice_of_str a )
-    : i n ( slice_len [u] t )
-    : ~ i end_i 0
-    : String ty ?? ( ll_take_type t 0 end_i ) {
+    ^ ( __ll_operand_in t 0 ( slice_len [u] t ) ptr_only )
+}
+
+// …the operand `t` holds from `a` up to `z`.
+@ __ll_operand_in ( Slice u ) t i a i z b ptr_only → LlOp {
+    : ( Slice u ) w ( slice_window [u] t 0 z )
+    : ~ i end_i a
+    : String ty ?? ( ll_take_type w a end_i ) {
         T s0 → s0
         F → { ^ @ LlOp { F ( string_new ) ( string_new ) } }
     }
-    : String v ( ll_trim_window t end_i n )
-    ? == 0 ( string_len v ) { ^ @ LlOp { F ( string_new ) ( string_new ) } } {}
-    ? ptr_only {
-        : String fw ( ll_first_word ( string_data v ) )
-        ? ( ll_is_ptr_val ( string_data fw ) ) {
-            ^ @ LlOp { T ty fw }
-        } {
-            ^ @ LlOp { F ( string_new ) ( string_new ) }
-        }
+    ? ! ptr_only {
+        : String v ( ll_trim_window w end_i z )
+        ^ @ LlOp { != 0 ( string_len v ) ty v }
     } {}
-    ^ @ LlOp { T ty v }
+    : i p ( ll_skip_ws w end_i z )
+    : ~ i q p
+    ~ & < q z ! ( ll_is_ws ( slice_byte w q ) ) { = q + q 1 }
+    : String fw ( ll_cut w p - q p )
+    ? ! ( ll_is_ptr_val ( string_data fw ) ) { ^ @ LlOp { F ( string_new ) ( string_new ) } } {}
+    ^ @ LlOp { T ty fw }
 }
 
 // Check `^[ \t]*(%[\w.]+) = ` prefix, returning reg name and setting rhs_start.
@@ -363,8 +366,7 @@ $ `util.nu`
     ~ & < k n ( ll_is_reg_ch ( slice_byte t k ) ) { = k + k 1 }
     ? == k + a 1 { ^ @ ?String { F } } {}
     ? ! ( ll_at t k ` = ` ) { ^ @ ?String { F } } {}
-    : String r ( string_new )
-    ( string_push_window r t a - k a )
+    : String r ( ll_cut t a - k a )
     = rhs_start + k 3
     ^ @ ?String { T r }
 }
@@ -430,6 +432,18 @@ $ `util.nu`
     String ptr
 }
 
+// The first comma of t[a..z) outside `({[<` brackets, z for none.
+@ __ll_top_comma ( Slice u ) t i a i z → i {
+    : ~ i k a
+    : ~ i depth 0
+    ~ & < k z | > depth 0 != ( slice_byte t k ) 44 {
+        : i c ( slice_byte t k )
+        ? ( ll_is_open c ) { = depth + depth 1 } { ? ( ll_is_close c ) { = depth - depth 1 } {} }
+        = k + k 1
+    }
+    ^ k
+}
+
 @ ll_parse_load s line → LlLoad {
     // (the opcode first: a line that is not one is answered with no copy)
     : i rp0 ( ll_rhs_pos ( slice_of_str line ) )
@@ -454,15 +468,8 @@ $ `util.nu`
     }
     : i cm ( ll_skip_ws t e0 n )
     ? | >= cm n != ( slice_byte t cm ) 44 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    : ~ i z + cm 1
-    : ~ i depth 0
-    ~ & < z n | > depth 0 != ( slice_byte t z ) 44 {
-        : i c ( slice_byte t z )
-        ? ( ll_is_open c ) { = depth + depth 1 } { ? ( ll_is_close c ) { = depth - depth 1 } {} }
-        = z + z 1
-    }
-    : String op1 ( ll_trim_window t + cm 1 z )
-    : LlOp po ( ll_operand ( string_data op1 ) T )
+    : i z ( __ll_top_comma t + cm 1 n )
+    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + cm 1 z ) z T )
     ? ! . po ok { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     ^ @ LlLoad { 1 reg ty . po val }
 }
@@ -483,12 +490,12 @@ $ `util.nu`
     ? ( ll_at t p `volatile ` ) { = p + p 9 } {
         ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
     }
-    : ( Vec String ) ops ( ll_split_top t p n )
-    ? < ( vec_len [String] ops ) 2 { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    : String op0 ( string_trim ( vec_at [String] ops 0 ) )
-    : String op1 ( string_trim ( vec_at [String] ops 1 ) )
-    : LlOp vo ( ll_operand ( string_data op0 ) F )
-    : LlOp po ( ll_operand ( string_data op1 ) T )
+    // (what is stored, a comma, then where, up to the next comma)
+    : i c0 ( __ll_top_comma t p n )
+    ? >= c0 n { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : LlOp vo ( __ll_operand_in t ( ll_skip_ws t p c0 ) c0 F )
+    : i c1 ( __ll_top_comma t + c0 1 n )
+    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + c0 1 c1 ) c1 T )
     ? | ! . vo ok ! . po ok { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     ^ @ LlStore { 1 . vo val . po val . vo ty }
 }
@@ -564,8 +571,7 @@ $ `util.nu`
                         ~ & < e n ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
                     }
                     ? & > e + i 1 & < e n == ( slice_byte t e ) 40 {
-                        : String callee ( string_new )
-                        ( string_push_window callee t i - e i )
+                        : String callee ( ll_cut t i - e i )
                         : i close ( ll_balanced t e )
                         ? < close 0 {
                             ^ @ LlCall { T T F res callee ( vec_new [String] ) ( vec_new [String] ) }
@@ -1012,9 +1018,7 @@ $ `util.nu`
             : ~ i e + k 1
             ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
             ? > e + k 1 {
-                : String r ( string_new )
-                ( string_push_window r t k - e k )
-                ( vec_push [String] out r )
+                ( vec_push [String] out ( ll_cut t k - e k ) )
                 = k e
             } {
                 = k + k 1
@@ -1114,8 +1118,7 @@ $ `util.nu`
     : i nend par
     ~ & < par n ( ll_is_ws ( slice_byte t par ) ) { = par + par 1 }
     ? | >= par n != ( slice_byte t par ) 40 { ^ ( string_new ) } {}
-    : String fname ( string_new )
-    ( string_push_window fname t + at 1 - nend + at 1 )
+    : String fname ( ll_cut t + at 1 - nend + at 1 )
     // A name nurlc never writes, quoted (`@"F"`, which LLVM reads as `@F`:
     // each check by name would take it for another symbol) or parted from
     // its parameters by blanks, leaves the function unread (__ll_odd_global)
@@ -1168,8 +1171,7 @@ $ `util.nu`
     : ~ i k 0
     ~ & < k n ( ll_is_id_ch ( slice_byte t k ) ) { = k + k 1 }
     ? | == k 0 | >= k n != ( slice_byte t k ) 58 { ^ @ ?String { F } } {}
-    : String lab ( string_new )
-    ( string_push_window lab t 0 k )
+    : String lab ( ll_cut t 0 k )
     ^ @ ?String { T lab }
 }
 
@@ -1231,8 +1233,7 @@ $ `util.nu`
             : ~ i e st
             ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
             ? & > e st & < e n == ( slice_byte t e ) 40 {
-                : String nm ( string_new )
-                ( string_push_window nm t st - e st )
+                : String nm ( ll_cut t st - e st )
                 ( ll_map_set owning_names ( string_data nm ) 1 )
             } {}
             = k e
@@ -1242,8 +1243,7 @@ $ `util.nu`
                 : ~ i e st
                 ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
                 ? & > e st & < e n == ( slice_byte t e ) 40 {
-                    : String nm ( string_new )
-                    ( string_push_window nm t st - e st )
+                    : String nm ( ll_cut t st - e st )
                     ( ll_map_set owning_names ( string_data nm ) 1 )
                 } {}
                 = k e
@@ -1724,8 +1724,7 @@ $ `util.nu`
             : i vp + sp ? ua 36 23
             : b on ( ll_at rt vp `true` )
             ? | on ( ll_at rt vp `false` ) {
-                : String ck ( string_new )
-                ( string_push_window ck rt 0 sp )
+                : String ck ( ll_cut rt 0 sp )
                 ( ll_map_set . st consts ( string_data ck ) ? on 1 0 )
             } {}
         } {}
@@ -1740,8 +1739,7 @@ $ `util.nu`
             : ~ i e0 0
             ?? ( ll_take_type rt + sp 8 e0 ) {
                 T body_ty → {
-                    : String tn ( string_new )
-                    ( string_push_window tn rt 0 sp )
+                    : String tn ( ll_cut rt 0 sp )
                     ( ll_map_set . st named_idx ( string_data tn ) ( vec_len [String] . st named_vals ) )
                     ( vec_push [String] . st named_vals body_ty )
                 }
@@ -1764,8 +1762,7 @@ $ `util.nu`
                     ~ & < de dn ( ll_is_id_ch ( slice_byte dt de ) ) { = de + de 1 }
                 }
                 ? & > de + di 1 & < de dn == ( slice_byte dt de ) 40 {
-                    : String dnm ( string_new )
-                    ( string_push_window dnm dt + di 1 - de + di 1 )
+                    : String dnm ( ll_cut dt + di 1 - de + di 1 )
                     ( ll_map_set . st decl_fns ( string_data dnm ) 1 )
                     = di dn
                 } {
@@ -1924,8 +1921,7 @@ $ `util.nu`
     ~ < ta tn {
         : ~ i tz ta
         ~ & < tz tn != ( slice_byte tx tz ) 10 { = tz + tz 1 }
-        : String raw ( string_new )
-        ( string_push_window raw tx ta - tz ta )
+        : String raw ( ll_cut tx ta - tz ta )
         = ta + tz 1
         ( __ll_parse_line st raw )
     }
@@ -1959,8 +1955,7 @@ $ `util.nu`
     ? ( ll_map_has . m owning_types ty ) { ^ T } {}
     : ( Slice u ) t ( slice_of_str ty )
     ? == ( slice_byte t 0 ) 37 {
-        : String sub ( string_new )
-        ( string_push_window sub t 1 - n 1 )
+        : String sub ( ll_cut t 1 - n 1 )
         ? ( ll_map_has . m owning_names ( string_data sub ) ) { ^ T } {}
     } {}
     ^ F
@@ -2003,14 +1998,12 @@ $ `util.nu`
             : ~ i p 1
             ~ & < p n ( ll_is_digit ( slice_byte t p ) ) { = p + p 1 }
             ? ( ll_at t p ` = !DILocalVariable(name: "` ) {
-                : String mid ( string_new )
-                ( string_push_window mid t 0 p )
+                : String mid ( ll_cut t 0 p )
                 : i ns + p 27
                 : ~ i ne ns
                 ~ & < ne n != ( slice_byte t ne ) 34 { = ne + ne 1 }
                 ? < ne n {
-                    : String vname ( string_new )
-                    ( string_push_window vname t ns - ne ns )
+                    : String vname ( ll_cut t ns - ne ns )
                     // Find `line: `
                     : ~ i lp ne
                     : ~ i lnum -1

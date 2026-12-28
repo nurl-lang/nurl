@@ -1,0 +1,39 @@
+// (AGORA-1962) A slot with no drop flag that holds a view: `field`, a field read in
+// place out of a parameter; `element`, an element lent out of a field of one; `chosen`,
+// the same out of a local that is released at the end. selftest.sh reads `chosen`'s past
+// that release, and hands `field`'s to a function that takes it.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Row { String name ( Vec String ) words i at }
+
+@ len String s → i { ^ ( string_len s ) }
+
+@ eat sink String s → i { ^ ( string_len s ) }
+
+@ field Row r → i {
+    : String n . r name
+    ^ + ( len n ) ( string_len n )
+}
+
+@ element Row r → i {
+    : String w ( vec_at [String] . r words . r at )
+    ^ + ( len w ) ( string_len w )
+}
+
+@ chosen i k → i {
+    : ( Vec String ) ws ( vec_new [String] )
+    ( vec_push [String] ws ( string_from `a word` ) )
+    : Row r @ Row { ( string_from `a name` ) ws 0 }
+    : String w ( vec_at [String] . r words . r at )
+    : String n . r name
+    : i a + ( len w ) ( len n )
+    ^ + a k
+}
+
+@ main → i {
+    : ( Vec String ) ws ( vec_new [String] )
+    ( vec_push [String] ws ( string_from `one` ) )
+    : Row r @ Row { ( string_from `two` ) ws 0 }
+    ^ - + + ( field r ) ( element r ) ( chosen 1 ) 25
+}

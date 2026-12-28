@@ -1,0 +1,43 @@
+// (AGORA-1952) The destructors nurlc writes for an enum, whose payloads are a handle's
+// memory (`Text`), a handle under a test (`Kept`), a boxed struct (`Both`) and, in
+// stages, a value whose destructor may panic with another after it (`Trio`); and for a
+// trait object. selftest.sh takes a variant's test out, a payload's release, a box's,
+// writes one twice, and takes a payload or a box out of the journal.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/panic.nu`
+$ `stdlib/std/rc.nu`
+
+: Pair { String a String b }
+
+: Bomb { i n String t }
+
+% Drop Bomb { @ drop Bomb b → v { ? == . b n 7 { ( nurl_panic `a destructor that panics` ) } {} } }
+
+: | Ev { Quiet i Text String Kept ( Rc i ) Both Pair Trio Bomb String Names ( Vec String ) Words [String }
+
+% Show [T] { @ show T x → i }
+
+: Card { String name }
+
+% Show Card { @ show Card c → i { ^ ( string_len . c name ) } }
+
+@ ev i k → Ev {
+    ? == k 1 { ^ @ Ev { Text ( string_from `a text` ) } } {}
+    ? == k 2 { ^ @ Ev { Kept ( rc_new [i] 5 ) } } {}
+    ? == k 3 { ^ @ Ev { Both @ Pair { ( string_from `one` ) ( string_from `two` ) } } } {}
+    ? == k 4 { ^ @ Ev { Trio @ Bomb { 7 ( string_from `boom` ) } ( string_from `after it` ) } } {}
+    ? == k 5 { ^ @ Ev { Names ( vec_new [String] ) } } {}
+    ? == k 6 { ^ @ Ev { Words [String | ( string_from `one` ) ( string_from `two` )] } } {}
+    ^ @ Ev { Quiet k }
+}
+
+@ main → i {
+    : ~ i k 0
+    ~ < k 7 {
+        ?? ( recover \ → v { : Ev e ( ev k ) ( nurl_println `made` ) } ) { T _ → {} F _ → { ( nurl_println `caught` ) } }
+        = k + k 1
+    }
+    : %Show s ( dyn Show @ Card { ( string_from `a card` ) } )
+    ^ - ( show s ) 6
+}

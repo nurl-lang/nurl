@@ -1081,11 +1081,19 @@ rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_another pick 's/
 # (AGORA-1637) …one that answers per call is not validated, and is no mismatch
 # either: its callers ask at run time whose the result is, a word the graph
 # does not have (`pick` of a parameter or a lent element is such a function)
+# (AGORA-1969: one that never says which it is lends on every call, and its body proves it)
 sed "/^sum\tfwd\t/ { s/\$/\tretdyn=1/ }" "$TMP/rv.core" > "$TMP/rv_dyn.core"
-case "$("$NURL_CERT" tv "$TMP/rv.ll" --sums "$TMP/rv_dyn.core" --fn __nurl_fn.fwd | tail -1)" in
-  "validated 0, unsupported 1, mismatch 0"*) echo "ok: a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call is not validated" ;;
-  *) echo "FAIL: a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call: not unsupported"; fail=1 ;;
-esac
+per_call() {  # per_call <name> <expected verdict> <line put before the return>
+  awk -v L="$3" 'index($0, "define ") == 1 && /@__nurl_fn\.fwd\(/ {m=1} m && /^}/ {m=0} m && L != "" && /^  ret / {print L} {print}' "$TMP/rv.ll" > "$TMP/rv_dyn.ll"
+  case "$("$NURL_CERT" tv "$TMP/rv_dyn.ll" --sums "$TMP/rv_dyn.core" --fn __nurl_fn.fwd | tail -1)" in
+    "$2"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+for q in 'void @__nurl_hown_pub(ptr @.__nurl_retdyn.0, ptr null)' 'void @nurl_ret_owned_set(i64 0)' 'void @__nurl_ret_owned_pub(i1 false)'; do
+  per_call "a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call has no answer (${q%%(*})" "validated 0, unsupported 1, mismatch 0" "  call $q"
+done
+per_call a_borrowed_parameter_handed_back_by_a_function_that_never_says_whose_it_is "validated 1, unsupported 0, mismatch 0" ""
 # (AGORA-1637) the programs whose drops are right and were mismatches: none is
 # one. (A parameter a thread's closure takes; a lent parameter a closure hands
 # back, told at run time; a text given to a `dyn` method; a released slot whose
@@ -1302,6 +1310,10 @@ gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$
 gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
 gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
 gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+# …and a function lent a value releases no memory of it, by whatever name
+gl1 a_lent_text_s_bytes_freed Pair_drop Pair_drop "$NOA" 's/^  call void @nurl_println(i8\* \(%r[0-9]*\))/&\n  call void @nurl_free(i8* \1)/'
+gl1 a_stage_given_a_lent_text_s_bytes Pair_drop Pair_drop "$NOA" 's/^  call void @nurl_println(i8\* \(%r[0-9]*\))/&\n  call void @__nurl_fn.drop__Held.from1(i8* \1)/'
+gl1 a_lent_field_released_in_place Pair_drop Pair_drop "$NOA" 's/^\(  %r[0-9]* = call i8\* @__nurl_fn.string_data(%String \)\(%r[0-9]*\))/  %zz = extractvalue %String \2, 0\n  call void @nurl_vec_drop(i8* %zz, ptr null, i64 1)\n&/'
 gl1 a_vec_whose_elements_drop_may_panic_released_plainly drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
 gl1 a_vec_field_whose_elements_drop_may_panic_released_plainly drop__Bombs.from0 drop__Bombs.from0 "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
 gl1 a_stage_emptied_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" '/^  [%c]/d'
@@ -1320,6 +1332,12 @@ gl1 a_vec_whose_elements_function_takes_a_value drop_ptr__Pair drop__Vec__Pair "
 gl1 an_element_s_function_that_takes_a_value drop_ptr__Pair drop_ptr__Pair "$NOA" 's/(i8\* %p)/(%Pair %v)/;s/^entry:/&\n  %p = alloca %Pair\n  store %Pair %v, ptr %p/;s/^  %d0 = bitcast i8\* %p to %Pair\*$//;s/%Pair\* %d0/ptr %p/'
 gl1 a_part_s_destructor_that_takes_an_address drop__Pair drop_ptr__Pair "$NOA" 's/(%Pair %v)/(i8* %v)/'
 gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
+gl1 a_large_value_s_destructor_of_another_type drop__Large drop__Large "$NOA" 's/ptr byval(%Large)/ptr byval(%Wide)/'
+GP=
+gl1 helper___dropif_Large __dropif_Large __dropif_Large "$OK1" ""
+gl1 a_flagged_drop_of_a_large_value_as_another_type __dropif_Large __dropif_Large "$NOA" 's/ptr byval(%Large)/ptr byval(%Wide)/'
+gl1 a_flagged_drop_by_a_large_value_s_other_type __dropif_Large __dropif_Large "$NOA" 's/drop__Large(/drop__Wide(/'
+GP=__nurl_fn.
 gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
 gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
 gl1 a_large_value_whose_text_is_never_released drop__Wide drop__Wide "$MIS" "/$VD/d"
@@ -1379,6 +1397,93 @@ ed1 a_field_read_through_a_cast_used_past_its_value_s_release "$FLD" __nurl_fn.f
 ed1 a_field_chosen_at_run_time_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zi = icmp sgt i64 %.n, 9\n  %zf = select i1 %zi, %String %r11, %String zeroinitializer\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
 ed1 a_field_s_name_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^entry:/&\n  %zs = alloca %String/;s/^  %r18 = call/  store %String %r11, %String* %zs\n&/;s/^  ret i64 %r28/  %zf = load %String, %String* %zs\n  %zz = '"$LK"' %zf)\n&/'
 for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_fn.${f%:*}" "validated 0," 's/^  '"${f#*:}"' = /  store %String zeroinitializer, ptr %r10\n&/'; done
+# (AGORA-1952) An enum's drop asks its tag once for each variant that owns something,
+# and releases each payload of it once, its box beside it: a variant never asked, or
+# asked for another's number, a payload or a box never released, or twice, a box freed
+# where nothing journals it at a panic, a payload after one that may panic in no journal,
+# or in it once it is gone, another type's destructor. And a trait object's
+DES="$D/enum_and_trait_object_destructors.nu"
+for f in drop__Ev drop__Ev.v4.from1 drop__dyn.Show; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+gl1 a_variant_never_asked drop__Ev drop__Ev "$MIS" '/^  %d8 = /,/^Ln3:/{/^  %d8 = /s/.*/  br label %Ln3/;/^  br label %Ln3$/!{/^Ln3:/!d}};/^drop_done_12:/,/^Ln3:/{/^Ln3:/!d}'
+gl1 a_variant_asked_twice drop__Ev drop__Ev "$NOA" 's/\(%d8 = icmp eq i64 %dtag\), 3/\1, 2/'
+gl1 a_payload_s_memory_never_released drop__Ev drop__Ev "$MIS" "/$VD%d2,/d"
+gl1 a_payload_s_memory_released_twice drop__Ev drop__Ev "$MIS" "s/^  $VD%d2,.*/&\n&/"
+gl1 a_handle_never_released drop__Ev drop__Ev "$MIS" "/@__nurl_fn.Rc_drop__i64(/d"
+gl1 a_boxed_value_never_released drop__Ev drop__Ev "$MIS" "/@__nurl_fn.drop__Pair(/d"
+gl1 a_box_never_freed drop__Ev drop__Ev "$MIS" '/@nurl_free(i8\* %d10)/d'
+gl1 a_box_freed_twice drop__Ev drop__Ev "$MIS" 's/^  call void @nurl_free(i8\* %d10)/&\n&/'
+gl1 a_box_freed_in_place_of_another drop__Ev drop__Ev "$NOA" 's/@nurl_free(i8\* %d10)/@nurl_free(i8* %d2)/'
+gl1 a_boxed_value_read_once_its_box_is_gone drop__Ev drop__Ev "$MIS" '/^  %d13 = load/{h;d};/@__nurl_fn.drop__Pair(/{H;d};/@nurl_free(i8\* %d10)/{G}'
+gl1 a_handle_made_of_another_field drop__Ev drop__Ev "$NOA" 's/\(insertvalue %Rc__i64 zeroinitializer, i8\* %d5\), 0/\1, 1/'
+gl1 a_tag_test_some_values_miss drop__Ev drop__Ev "$NOA" 's/^  br i1 %d3, label %Ld2, label %Ln2/  br i1 %d3, label %Ld2, label %Ln3/'
+gl1 a_boxed_slice_whose_elements_nobody_releases drop__Ev drop__Ev "$MIS" '/@__slice_drop__String(/d'
+gl1 a_boxed_slice_whose_elements_go_once_its_memory_is_gone drop__Ev drop__Ev "$MIS" '/@__slice_drop__String(/{h;d};/@nurl_free(i8\* %d33)/{G}'
+gl1 a_boxed_slice_whose_memory_is_never_released drop__Ev drop__Ev "$MIS" '/@nurl_free(i8\* %d33)/d'
+gl1 a_payload_s_journal_entry_ended_at_another_address drop__Ev drop__Ev "$NOA" 's/^  %es = alloca .*/&\n  %z0 = alloca %Ev\n  store %Ev %v, ptr %z0/;s/@nurl_journal_forget_slot(ptr %es)/@nurl_journal_forget_slot(ptr %z0)/'
+gl1 a_box_in_no_journal_at_a_panic drop__Ev drop__Ev "$MIS" '/@nurl_journal_push(i8\*/d'
+gl1 the_payload_after_it_in_no_journal_at_a_panic drop__Ev drop__Ev "$MIS" '/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d'
+gl1 the_payload_after_it_left_out drop__Ev drop__Ev "$MIS" '/@__nurl_fn.drop__Ev.v4.from1(i8/d'
+gl1 the_payload_after_it_released_twice drop__Ev drop__Ev "$MIS" 's/^  call void @__nurl_fn.drop__Ev.v4.from1(i8.*/&\n&/'
+gl1 a_stage_that_releases_nothing drop__Ev.v4.from1 drop__Ev "$MIS" "/$VD/d"
+gl1 a_trait_object_s_box_never_freed drop__dyn.Show drop__dyn.Show "$NOA" '/@nurl_free(/d'
+gl1 a_trait_object_s_box_in_the_journal drop__dyn.Show drop__dyn.Show "$OK1" 's/^  call void %f(.*/  call void @nurl_journal_push(i8* %data)\n&/'
+gl1 a_trait_object_s_box_in_the_journal_twice drop__dyn.Show drop__dyn.Show "$NOA" 's/^  call void %f(.*/  call void @nurl_journal_push(i8* %data)\n  call void @nurl_journal_push(i8* %data)\n&/'
+gl1 a_trait_object_s_box_in_the_journal_too_late drop__dyn.Show drop__dyn.Show "$NOA" 's/^  call void %f(.*/&\n  call void @nurl_journal_push(i8* %data)/'
+gl1 a_trait_object_s_value_never_released drop__dyn.Show drop__dyn.Show "$NOA" '/call void %f(/d'
+# (AGORA-1962) A slot that holds a field of a borrowed value, or an element a call lends
+# out of one, is a view of it: used past the value's release, handed to a function that
+# takes it, released itself, or handed back as the function's own, there is no answer
+VWS="$D/views_out_of_a_borrowed_value.nu"; ONE="validated 1, unsupported 0, mismatch 0"
+for f in field element chosen; do ed1 "a_view_out_of_a_borrowed_value_in_${f}" "$VWS" "__nurl_fn.$f" "$ONE" ""; done
+for w in %r52:an_element %r58:a_field; do
+  ed1 "${w#*:}_used_past_its_owner_s_release" "$VWS" __nurl_fn.chosen "validated 0," 's/^  ret i64 %r75/  %zv = load %String, %String* '"${w%:*}"'\n  %zz = call i64 @__nurl_fn.len(%String %zv)\n&/'
+  ed1 "${w#*:}_released_beside_its_owner" "$VWS" __nurl_fn.chosen "validated 0," 's/^  ret i64 %r75/  %zv = load %String, %String* '"${w%:*}"'\n  call void @__nurl_fn.drop__String(%String %zv)\n&/'
+  ed1 "${w#*:}_handed_to_a_function_that_takes_it" "$VWS" __nurl_fn.chosen "validated 0," 's/^  %r74 = /  %zv = load %String, %String* '"${w%:*}"'\n  %zz = call i64 @__nurl_fn.eat(%String %zv)\n&/'
+done
+ed1 a_parameter_s_field_handed_to_a_function_that_takes_it "$VWS" __nurl_fn.field "validated 0," 's/^  %r18 = /  %zz = call i64 @__nurl_fn.eat(%String %r7)\n&/'
+ed1 a_parameter_s_field_released "$VWS" __nurl_fn.field "validated 0," 's/^  ret i64 /  call void @__nurl_fn.drop__String(%String %r7)\n&/'
+ed1 a_parameter_s_element_released "$VWS" __nurl_fn.element "validated 0," 's/^  ret i64 /  %zv = load %String, %String* %r19\n  call void @__nurl_fn.drop__String(%String %zv)\n&/'
+# (AGORA-1969) A result owned on some calls and lent on others, read as two paths: its
+# drop flag turned round, always up (a lent one released), never (an owned one leaked),
+# or left out; released once more; and one that may be lent used past its owner
+SOM="$D/result_owned_on_some_calls.nu"
+for f in once each joined out_of_its_own; do ed1 "a_result_owned_on_some_calls_in_${f}" "$SOM" "__nurl_fn.$f" "$ONE" ""; done
+for f in once:%r8:%r10 each:%r14:%r16; do
+  IFS=: read -r fn q fl <<< "$f"
+  ed1 "a_result_s_answer_turned_round_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "s/^  store i1 ${q}, i1\* ${fl}/  %zi = xor i1 ${q}, 1\n  store i1 %zi, i1* ${fl}/"
+  ed1 "a_result_taken_for_owned_on_every_call_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "s/^  store i1 ${q}, i1\* ${fl}/  store i1 1, i1* ${fl}/"
+  ed1 "a_result_taken_for_lent_on_every_call_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "s/^  store i1 ${q}, i1\* ${fl}/  store i1 0, i1* ${fl}/"
+  ed1 "a_result_whose_answer_goes_nowhere_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "/^  store i1 ${q}, i1\* ${fl}/d"
+  ed1 "a_result_never_released_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "/@__dropif_String(/d"
+  ed1 "a_result_released_twice_in_${fn}" "$SOM" "__nurl_fn.$fn" "validated 0," "s/^  call void @__dropif_String(.*/&\n&/"
+done
+ed1 a_result_used_past_its_release "$SOM" __nurl_fn.once "validated 0," 's/^  ret i64 %r17/  %zz = call i64 @__nurl_fn.len(%String %r13)\n&/'
+ed1 a_result_used_past_the_release_of_what_lends_it "$SOM" __nurl_fn.out_of_its_own "validated 0," '/^  call void @__dropif_Row(/d; s/^  %r21 = call i64 @__nurl_fn.len/  call void @__dropif_Row(i1 true, ptr %r8)\n&/'
+ed1 a_lent_result_released_with_what_lends_it "$SOM" __nurl_fn.out_of_its_own "validated 0," 's/^  call void @__dropif_String(i1 %r26/  call void @__dropif_String(i1 true/'
+# (a slot with a drop flag, down: what it is given is a view of its owner all the same)
+for f in name_of given_another second_name; do ed1 "a_view_in_a_slot_with_a_flag_${f}" "$SOM" "__nurl_fn.$f" "$ONE" ""; done
+for f in given_another second_name; do
+  ed1 "a_view_in_a_slot_with_a_flag_used_past_its_owners_release_in_${f}" "$SOM" "__nurl_fn.$f" "validated 0," '/^  call void @__dropif_Row(i1 true, ptr %r8)/d; s/^  %r[0-9]* = call i64 @__nurl_fn.len(/  call void @__dropif_Row(i1 true, ptr %r8)\n&/'
+done
+ed1 a_result_of_another_call_asked_about "$SOM" __nurl_fn.once "validated 0," 's/^  %r8 = call i1 @__nurl_ret_own/  %zq = call %String @__nurl_fn.string_new()\n&/'
+# (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
+# drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
+# stays down
+ed1 a_slot_released_by_the_helper_of_another_type "$SOM" __nurl_fn.once "$NOA" 's/@__dropif_String(/@__dropif_Row(/'
+ed1 a_drop_flag_nothing_sets "$SOM" __nurl_fn.given_another "$NOA" '/^  store i1 false, i1\*/d'
+ed1 a_flag_put_up_over_a_view "$SOM" __nurl_fn.second_name "$NOA" '/^  store %Row %r20, /d'
+ed1 a_literal_of_fresh_values_whose_flag_stays_down "$SOM" __nurl_fn.second_name "$NOA" '/^  store i1 1, /d'
+# …and every line of these functions changed, one at a time (mutate.py): what is still
+# `validated` is listed in mutate.known
+mut1() {  # mut1 <program> <functions> [<lines>]
+  "$NURLC" "$1" > "$TMP/mu.ll" && "$NURLC" --emit-core "$1" > "$TMP/mu.core" || { echo "FAIL: mutants of $(basename "$1"): not compiled"; fail=1; return; }
+  if python3 "$D/mutate.py" "$NURL_CERT" "$TMP/mu.ll" "$TMP/mu.core" "$2" --lines "${3:-}" --known "$D/mutate.known" > "$TMP/mu.out" 2> "$TMP/mu.err"; then echo "ok: mutants of $(basename "$1") ($(tail -1 "$TMP/mu.err"))"
+  else echo "FAIL: mutants of $(basename "$1"): $(tail -1 "$TMP/mu.err")"; head -20 "$TMP/mu.out"; fail=1; fi
+}
+mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
+mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
+mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
+mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

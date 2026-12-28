@@ -1,0 +1,60 @@
+# Changes to the compiled functions of the selftest's programs that `nurl-cert tv` still
+# calls `validated` (mutate.py, selftest.sh). A new one is a gap to close, or an edit that
+# means the same: say which.
+
+# The same value read again, or a type's destructor by its other name.
+register __nurl_fn.drop__Held.from1 | %d = extractvalue %Held %d, 2 => %d = extractvalue %Held %d, 2
+callee __dropif_Rc__i64 | call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %v) => call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %v)
+
+# A flag nothing reads (`lent`), a release under a flag that is down, the flag's own
+# register in the place of a load of it, a literal without its last number, another view
+# of a value that lives as long.
+del __nurl_fn.each | store i1 %r, ptr %r =>
+del __nurl_fn.given_another | call void @__dropif_String(i1 %r, ptr %r) =>
+del __nurl_fn.joined | store i1 %r, ptr %r =>
+del __nurl_fn.once | store i1 %r, ptr %r =>
+del __nurl_fn.out_of_its_own | store i1 %r, ptr %r =>
+del __nurl_fn.second_name | call void @__dropif_Row(i1 %r, ptr %r) =>
+dup __nurl_fn.given_another | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r) /   call void @__dropif_String(i1 %r, ptr %r)
+dup __nurl_fn.second_name | call void @__dropif_Row(i1 %r, ptr %r) => call void @__dropif_Row(i1 %r, ptr %r) /   call void @__dropif_Row(i1 %r, ptr %r)
+register __nurl_fn.each | store i1 %r, ptr %r => store i1 %r, ptr %r
+register __nurl_fn.given_another #2 | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
+register __nurl_fn.joined | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
+register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %.more, ptr %r
+register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %.own, ptr %r
+register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %r, ptr %r
+register __nurl_fn.once | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
+register __nurl_fn.once | store i1 %r, ptr %r => store i1 %.own, ptr %r
+register __nurl_fn.once | store i1 %r, ptr %r => store i1 %r, ptr %r
+register __nurl_fn.out_of_its_own | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
+register __nurl_fn.out_of_its_own | store i1 %r, ptr %r => store i1 %.own, ptr %r
+register __nurl_fn.out_of_its_own | store i1 %r, ptr %r => store i1 %r, ptr %r
+register __nurl_fn.chosen #2 | store %String %r, %String* %r => store %String %r, %String* %r
+register __nurl_fn.chosen | store %Row %r, %Row* %r => store %Row %r, %Row* %r
+
+# not seen yet (AGORA-1974): a view's slot read with nothing stored in it
+del __nurl_fn.given_another | store %String %r, %String* %r =>
+del __nurl_fn.second_name #2 | store %Row %r, %Row* %r =>
+del __nurl_fn.chosen #2 | store %String %r, %String* %r =>
+del __nurl_fn.chosen | store %String %r, %String* %r =>
+del __nurl_fn.element | store %String %r, %String* %r =>
+del __nurl_fn.field | store %String %r, %String* %r =>
+register __nurl_fn.second_name #2 | store %Row %r, %Row* %r => store %Row %r, %Row* %r
+
+# A view of a lent value: a line printed or not, another part of it read, or its slot read
+# with nothing in it (AGORA-1974). Nothing is released.
+del __nurl_fn.Pair_drop | call void @nurl_println(i8* %r) =>
+del __nurl_fn.Pair_drop | store %Pair %.p, %Pair* %r =>
+dup __nurl_fn.Pair_drop | call void @nurl_println(i8* %r) => call void @nurl_println(i8* %r) /   call void @nurl_println(i8* %r)
+number __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %r, i32 0, i32 1
+number __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %r, i32 1, i32 0
+register __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %Pair, i32 0, i32 0
+register __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %r, ptr %r, i32 0, i32 0
+register __nurl_fn.Pair_drop | %r = load %String, ptr %r => %r = load %String, ptr %Pair
+register __nurl_fn.Pair_drop | %r = load %String, ptr %r => %r = load %String, ptr %r
+
+# An alignment that is no power of two: LLVM does not read it.
+number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align 8 %p) => call void @__nurl_fn.drop__Large(ptr byval(%Large) align 7 %p)
+number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align 8 %p) => call void @__nurl_fn.drop__Large(ptr byval(%Large) align 9 %p)
+number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 7 %p)
+number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 9 %p)

@@ -426,7 +426,14 @@ Leaves out:
   which takes it if the type owns anything; one nurlc writes is read part by part,
   the owning parts named by the core IR), that a release or a clone does not
   itself panic, that an owning parameter the function neither stores, hands
-  on nor releases needs no leak check, and it does not track raw strings or
+  on nor releases needs no leak check, that a type's destructor, or a helper the
+  code generator writes for one (`__dropif_T`), does what its name says where it is
+  called (each is read by itself too, and has its own answer; a closure
+  environment's is not), that a callee which tells its caller at run time whether
+  the result is the caller's tells the truth (such a callee is itself `unsupported`; its caller is read as
+  one path for each answer, `packages/nurl-cert/src/tv_own.nu`), and it
+  does not track what a container holds (a view of an element is a view of the
+  container: that no change of it ends the view is the checker's), raw strings or
   what a closure's environment owns where the environment is made. A closure's
   body it reads with each capture's mark as the capture's drop flag
   (`packages/nurl-cert/src/tv_env.nu`). What it decides with (owning types, summaries,

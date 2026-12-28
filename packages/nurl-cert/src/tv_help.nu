@@ -208,6 +208,25 @@ $ `llvm_ir.nu`
         ^ ( __th_body f mg ( string_data ( vec_at [String] . f ptypes 1 ) ) `%v` ls 0 - n 1 )
     } {}
     ? ! ( nc_is ( vec_at [String] . f ptypes 1 ) `ptr` ) { ^ odd } {}
+    // (a large value: its destructor is handed the address)
+    ? & dif == n 2 {
+        : String l ( vec_at [String] ls 0 )
+        : String w ( string_from `call void @__nurl_fn.drop__` )
+        ( string_push_str w ( string_data mg ) )
+        ( string_push_str w `(ptr byval(%` )
+        ( string_push_str w ( string_data mg ) )
+        ( string_push_str w `) align ` )
+        ? & ( string_starts_with l ( string_data w ) ) ( string_ends_with l ` %p)` ) {
+            : i al - - ( string_len l ) 4 ( string_len w )
+            : ~ b num > al 0
+            : ~ i k 0
+            ~ < k al {
+                ? ! ( ll_is_digit ( string_get l + ( string_len w ) k ) ) { = num F } {}
+                = k + k 1
+            }
+            ^ ( __th_none f ? num 2 3 )
+        } {}
+    } {}
     ^ ( __th_loaded f mg gi `%v` `%p` ls 0 - n 1 )
 }
 

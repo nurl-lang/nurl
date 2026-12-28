@@ -29,6 +29,13 @@ $ `shape.nu`
     String var_name
 }
 
+// A payload of an enum: `vk` its variant's number, `pi` its place in it, `ty` its type.
+: TvPay {
+    i vk
+    i pi
+    String ty
+}
+
 : TvCtx {
     // D0c (--sums): llvm fn -> index in sink_arity / sink_idxs
     ( HashMap String i ) sink_of
@@ -120,6 +127,17 @@ $ `shape.nu`
     // the types of its parts in order (index into parts), written so too
     ( HashMap String i ) part_ix
     ( Vec ( Vec String ) ) parts
+    // (AGORA-1952) and, of an enum, its payloads, a variant's after another's
+    // (aligned with parts; none for any other type)
+    ( Vec ( Vec TvPay ) ) pays
+    // (…and every enum, written so, owning or not)
+    ( HashMap String i ) enum_ty
+    // (AGORA-1969, --sums) llvm fn whose result is owned on some calls (ret_dyn) ->
+    // the parameters it lends its result out of on the others, as lend_of
+    ( HashMap String i ) dyn_lend
+    // (AGORA-1973, --sums) llvm fn whose result is an address in memory its parameters
+    // hold (`retptr=`, `string_data`'s) -> which ones, as lend_of
+    ( HashMap String i ) ret_in
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -162,6 +180,10 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
+        ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
+        ( map_new [String i] )
+        ( map_new [String i] )
     }
 }
 
@@ -384,6 +406,19 @@ $ `shape.nu`
     ^ != 0 & mk << 1 pi
 }
 
+// The parameters a `retptr=` answer names (`kv`, with its key), as a mask.
+@ __tv_words_mask String kv i at → i {
+    : ( Vec String ) ws ( string_split ( string_substr kv at - ( string_len kv ) at ) ` ` )
+    : ~ i mk 0
+    : ~ i k 0
+    ~ < k ( vec_len [String] ws ) {
+        : i x ( _tv_parse_uint ( string_data ( vec_at [String] ws k ) ) )
+        ? & >= x 0 < x 62 { = mk | mk << 1 x } {}
+        = k + k 1
+    }
+    ^ mk
+}
+
 // the `lend_mask` of an `lkind=` answer (`kv`, with its key)
 @ __tv_lkind_mask String kv → i {
     : ( Slice u ) t ( slice_of_str ( string_data kv ) )
@@ -436,7 +471,8 @@ $ `shape.nu`
 
 // (AGORA-1946) The parts of an owning type, off its `ty` line: past the type
 // arguments (`A`, their count, each) the fields (`F`, their count, a name and a type
-// each). An enum's payloads (`V`) are none of them: its type has an entry with no parts.
+// each). An enum's payloads (`V`, the count of its variants, of each its name, the count
+// of its payloads, and their types) are none of them: its type has an entry with no parts.
 @ __tv_load_parts TvCtx ctx ( Vec String ) cols → v {
     : i nc ( vec_len [String] cols )
     : ~ i k 7
@@ -453,6 +489,25 @@ $ `shape.nu`
     }
     ( ll_map_set . ctx part_ix ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) ( vec_len [( Vec String )] . ctx parts ) )
     ( vec_push [( Vec String )] . ctx parts ps )
+    : ( Vec TvPay ) pays ( vec_new [TvPay] )
+    = k + k + 2 * 2 nf
+    ? & < + k 1 nc ( nc_is ( vec_at [String] cols k ) `V` ) {
+        : i nv ( nurl_str_to_int ( string_data ( vec_at [String] cols + k 1 ) ) )
+        = k + k 2
+        : ~ i vk 0
+        ~ & < vk nv < + k 1 nc {
+            : i np ( nurl_str_to_int ( string_data ( vec_at [String] cols + k 1 ) ) )
+            = k + k 2
+            : ~ i pi 0
+            ~ & < pi np < k nc {
+                ( vec_push [TvPay] pays @ TvPay { vk pi ( tg_norm ( string_data ( vec_at [String] cols k ) ) ) } )
+                = pi + pi 1
+                = k + k 1
+            }
+            = vk + vk 1
+        }
+    } {}
+    ( vec_push [( Vec TvPay )] . ctx pays pays )
 }
 
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
@@ -510,6 +565,13 @@ $ `shape.nu`
             // `ty`, the type, its binding class, then its flags: `1` first
             // when it has something to release
             ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
+                ? & > nc 6 ( nc_is ( vec_at [String] cols 5 ) `A` ) {
+                    : i fk + 7 ( nurl_str_to_int ( string_data ( vec_at [String] cols 6 ) ) )
+                    : i vk ? < + fk 1 nc + + fk 2 * 2 ( nurl_str_to_int ( string_data ( vec_at [String] cols + fk 1 ) ) ) nc
+                    ? & < + vk 1 nc ( nc_is ( vec_at [String] cols vk ) `V` ) {
+                        ? > ( nurl_str_to_int ( string_data ( vec_at [String] cols + vk 1 ) ) ) 0 { ( ll_map_set . ctx enum_ty ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) 1 ) } {}
+                    } {}
+                } {}
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
                     ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
                     ( __tv_load_parts ctx cols )
@@ -538,6 +600,7 @@ $ `shape.nu`
                     : ( Vec i ) chg ( vec_new [i] )
                     : ~ b fresh T
                     : ~ i lmask 0
+                    : ~ i pmask 0
                     : ~ b rdyn F
                     // (AGORA-1126) __lends_whole's other conditions
                     : ~ b h_alias F
@@ -573,6 +636,7 @@ $ `shape.nu`
                         ? ( string_starts_with kv `lkind=` ) { = lmask ( __tv_lkind_mask kv ) } {}
                         ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
                         ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
+                        ? ( string_starts_with kv `retptr=` ) { = pmask ( __tv_words_mask kv 7 ) } {}
                         ? | ( string_starts_with kv `retptr=` ) ( string_starts_with kv `lsrc=` ) { = h_tied T } {}
                         ? ( nc_is kv `ret_borrow=1` ) { = h_borrow T } {}
                         ? ( string_starts_with kv `retlend=` ) { = h_rlend T } {}
@@ -622,6 +686,7 @@ $ `shape.nu`
                     : String lln ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
+                    ? & != pmask 0 ! rdyn { ( ll_map_set . ctx ret_in ( string_data lln ) pmask ) } {}
                     : i fkind ? | | rdyn h_rlend | | h_alias h_tied != lmask 0 1 ? h_borrow 3 2
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) fkind ) } {}
                     // (AGORA-1218) register the mangled NURL symbol as 1, and
@@ -651,6 +716,7 @@ $ `shape.nu`
                     ( vec_push [( Vec i )] . ctx sink_idxs idxs )
                     ? rdyn {
                         ( ll_map_set . ctx ret_dyn ( string_data lln ) 1 )
+                        ? > lmask 0 { ( ll_map_set . ctx dyn_lend ( string_data lln ) lmask ) } {}
                         : ~ i dti 0
                         ~ < dti TV_DEFS {
                             : String dtn ( string_clone lln )
@@ -717,8 +783,7 @@ $ `shape.nu`
     : i n ( slice_len [u] t )
     : ~ i k 0
     ~ & < k n != ( slice_byte t k ) 47 { = k + k 1 }
-    : String o ( string_new )
-    ( string_push_window o t 0 k )
+    : String o ( ll_cut t 0 k )
     ^ o
 }
 
@@ -802,8 +867,7 @@ $ `shape.nu`
             : ~ i e + k 1
             ~ & < e z ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
             ? > e + k 1 {
-                : String nm ( string_new )
-                ( string_push_window nm t + k 1 - e + k 1 )
+                : String nm ( ll_cut t + k 1 - e + k 1 )
                 : String fk ( __tv_fn_key nm fn_idx )
                 : i kid ( __tv_lg_id g fk )
                 ( vec_set [b] . g defined kid T )
@@ -841,8 +905,7 @@ $ `shape.nu`
                 // `@name(`: a call's callee, or a definition
                 : b called & < e z == ( slice_byte t e ) 40
                 ? > e + k 1 {
-                    : String nm ( string_new )
-                    ( string_push_window nm t + k 1 - e + k 1 )
+                    : String nm ( ll_cut t + k 1 - e + k 1 )
                     : i kid ( ll_map_get raw ( string_data nm ) )
                     ? & is_def first {
                         = cur_i kid
@@ -1045,8 +1108,7 @@ $ `shape.nu`
 @ __tv_nopanic_callee_w ( Slice u ) t i q i e → b {
     ? ( ll_at t q `@llvm.` ) { ^ T } {}
     ? ! ( ll_at t q `@nurl_` ) { ^ F } {}
-    : String name ( string_new )
-    ( string_push_window name t q - e q )
+    : String name ( ll_cut t q - e q )
     ^ ( _tv_nopanic_runtime ( string_data name ) )
 }
 
@@ -1205,8 +1267,7 @@ $ `shape.nu`
                     : ~ i e + q 1
                     ~ & < e z != ( slice_byte t e ) 40 { = e + e 1 }
                     ? | >= q z >= e z { = helper_ind T } {
-                        : ~ String cn ( string_new )
-                        ( string_push_window cn t + q 1 - e + q 1 )
+                        : ~ String cn ( ll_cut t + q 1 - e + q 1 )
                         // (`nurl_vec_drop` with no element dropper frees the
                         // buffer and the control block, and calls nothing
                         // else: runtime_core.c)
@@ -1904,8 +1965,7 @@ $ `shape.nu`
         ~ & > ls 0 != ( slice_byte lt - ls 1 ) 10 { = ls - ls 1 }
         : ~ i lz la
         ~ & < lz ltn != ( slice_byte lt lz ) 10 { = lz + lz 1 }
-        : String l ( string_new )
-        ( string_push_window l lt ls - lz ls )
+        : String l ( ll_cut lt ls - lz ls )
         = la ? >= lz ltn -1 ( slice_find_bytes lt lz at_nurl )
         ? ( string_contains l `call ` ) {
             : LlCall pc ( ll_parse_call ( string_data l ) )
