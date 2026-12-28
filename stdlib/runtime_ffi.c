@@ -2083,6 +2083,8 @@ static void nurl__signal_close(nurl_sockfd_t rd, nurl_sockfd_t wr) {
 }
 
 int nurl_cond_wait_ms(void *cv, void *m, long long ms);
+/* A condvar that nurl_cond_wait_ms may wait on (§19): made by nothing else. */
+static int nurl__cond_init(pthread_cond_t *cv);
 
 /* AF_INET sockaddr → owned "ip:port" string. */
 static char *nurl__net_format_peer(const struct sockaddr_in *sa) {
@@ -2368,8 +2370,7 @@ static struct {
     pthread_cond_t  cv;
     NurlDnsJob     *head, *tail;
     int             queued, threads, idle;
-} nurl__dns = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER,
-                NULL, NULL, 0, 0, 0 };
+} nurl__dns = { .lock = PTHREAD_MUTEX_INITIALIZER };  /* cv: nurl__dns_submit */
 
 /* Test hook (compiler/tests/net_resolve_fiber.nu): every pool lookup
  * first sleeps this many ms. A real lookup answered from /etc/hosts is
@@ -2445,7 +2446,7 @@ static void *nurl__dns_thread(void *arg) {
  * fork.) */
 static void nurl__dns_atfork_child(void) {
     pthread_mutex_init(&nurl__dns.lock, NULL);
-    pthread_cond_init(&nurl__dns.cv, NULL);
+    nurl__cond_init(&nurl__dns.cv);
     nurl__dns.head = nurl__dns.tail = NULL;
     nurl__dns.queued = nurl__dns.threads = nurl__dns.idle = 0;
 }
@@ -2456,13 +2457,15 @@ static void nurl__dns_atfork_child(void) {
  * the caller resolves inline instead. */
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
+    static int begun;
+    if (!begun) {
+        /* No thread has seen the condvar yet: the first is made below. */
+        begun = 1;
+        nurl__cond_init(&nurl__dns.cv);
 #ifndef _WIN32
-    static int atfork_done;
-    if (!atfork_done) {
-        atfork_done = 1;
         pthread_atfork(NULL, NULL, nurl__dns_atfork_child);
-    }
 #endif
+    }
     if (nurl__dns.queued + 1 > nurl__dns.idle &&
         nurl__dns.threads < NURL_DNS_MAX_THREADS) {
         /* Detached: a pool thread exits on its own after an idle spell
@@ -6022,14 +6025,29 @@ void nurl_pthread_detach_ptr(pthread_t *t) {
     if (t) pthread_detach(*t);
 }
 
-/* cond_wait_ms (stdlib/std/thread.nu): pthread_cond_timedwait takes an
- * absolute CLOCK_REALTIME deadline in a struct timespec, which NURL's
- * FFI would have to lay out per platform. 1 = signalled (or a spurious
- * wake — the caller re-checks its predicate either way), 0 = timed out.
- * The condvars are made with default attributes, whose clock is
- * CLOCK_REALTIME on every POSIX libc; a wall-clock step moves the
- * deadline with it, which a caller that loops on its own monotonic
- * deadline absorbs. */
+/* A bounded wait counts time that passes, not the time of day: setting
+ * the wall clock (NTP, an administrator, a virtual machine that resumes)
+ * neither ends a wait nor makes one last. A POSIX condvar has its clock
+ * from the attributes it is made with, and that is the wall clock unless
+ * they say otherwise, so every condvar with a bounded wait on it is made
+ * here. Darwin and winpthreads have a relative wait instead. */
+static int nurl__cond_init(pthread_cond_t *cv) {
+#  if defined(_WIN32) || defined(__APPLE__)
+    return pthread_cond_init(cv, NULL);
+#  else
+    pthread_condattr_t a;
+    int rc = pthread_condattr_init(&a);
+    if (rc) return rc;
+    rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    if (!rc) rc = pthread_cond_init(cv, &a);
+    pthread_condattr_destroy(&a);
+    return rc;
+#  endif
+}
+
+/* Wait on a condvar of nurl__cond_init's for at most `ms` milliseconds
+ * (< 0: no bound). 1 = signalled (or a spurious wake — the caller
+ * re-checks its predicate either way), 0 = timed out. */
 int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
     if (ms < 0) return pthread_cond_wait((pthread_cond_t *)cv, (pthread_mutex_t *)m) == 0;
 #  ifdef NURL_WIN32_PTHREAD_SHIM
@@ -6047,9 +6065,12 @@ int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
         if (left <= 0) return 0;
         ms = (left + 999999LL) / 1000000LL;
     }
+#  elif defined(_WIN32) || defined(__APPLE__)
+    struct timespec ts = { (time_t)(ms / 1000), (long)((ms % 1000) * 1000000L) };
+    return pthread_cond_timedwait_relative_np((pthread_cond_t *)cv, (pthread_mutex_t *)m, &ts) != ETIMEDOUT;
 #  else
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     ts.tv_sec += (time_t)(ms / 1000);
     ts.tv_nsec += (long)((ms % 1000) * 1000000L);
     if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
@@ -6140,7 +6161,7 @@ int nurl_fcond_init(void *cp) {
     if (!c) return 22;
     c->lk = 0;
     c->head = c->tail = NULL;
-    return pthread_cond_init(&c->cv, NULL);
+    return nurl__cond_init(&c->cv);
 }
 
 int nurl_fcond_destroy(void *cp) {
