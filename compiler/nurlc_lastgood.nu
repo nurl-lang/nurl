@@ -24993,6 +24993,7 @@ unsafe @ eng_byte s w i k → i {
 // or 4): what a call hands back of a closure made elsewhere (`: g \ … s …`
 // then `^ ( id g )`) is a copy of an environment that holds the handles it
 // held (AGORA-1680). One inside a struct was stored there, and adopted.
+// (__cap_all_own: of a join's closures, each that captured it.)
 @ __closure_owned_at i held i dpath b ret b self → i {
     ? | == held 0 ! ( held_has_clo held ) { ^ held } {}
     : i n ( sq_len held )
@@ -25041,7 +25042,7 @@ unsafe @ eng_byte s w i k → i {
                     // in every round of a loop.)
                     ? & | == ( el_kind l ) LK_HANDLE && == ( el_kind l ) LK_SHARE != ( el_tag l ) TG_SHARE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
                         : i cty ( efp_ty f ( ee_cap_no ( ep_last hp ) ) )
-                        : b envown | ! self | == ( et_kind cty ) EK_CLOSURE != 0 & ( efp_flags f ( ee_cap_no ( ep_last hp ) ) ) + CORE_VF_ENVOWN 4
+                        : b envown || ! self || == ( et_kind cty ) EK_CLOSURE ( __cap_all_own bases base ( ee_cap_no ( ep_last hp ) ) ( pl_var ( el_place l ) ) )
                         ? & & != cty ET_NONE envown | ( et_copyable cty ) == ( et_kind cty ) EK_CLOSURE {
                             // (a captured closure is copied as any closure kept is)
                             ( wv_put tmp k -1 )
@@ -25069,6 +25070,30 @@ unsafe @ eng_byte s w i k → i {
     : i r ( sq_set_of_wv out )
     ( wv_drop tmp ) ( wv_drop out )
     ^ r
+}
+
+// Do the environments of the closures at `base` (`bases`: where, and which body)
+// own their capture `i`, `vid`'s value? The arms of a join put theirs at one
+// place, where one that owns it says nothing of another that views it: each that
+// captured `vid` is asked, or, where none names it, each with such a capture
+// (AGORA-1954).
+@ __cap_all_own i bases i base i i i vid → b {
+    : i nm ( ev vid 0 )
+    : ~ b named F
+    : ~ b own T
+    : ~ b other T
+    : i n ( wv_len bases )
+    : ~ i k 0
+    ~ < k n {
+        : i f ( wv_at bases + k 1 )
+        : i w ? == ( wv_at bases k ) base ( __efp_words f i ) -1
+        ? >= w 0 {
+            : b o && ( ef_walked f ) != 0 & ( efp_flags f i ) + CORE_VF_ENVOWN 4
+            ? ( seq ( eng_str ( pk_at g_ef_vars w ) ) ( eng_str nm ) ) { = named T ? o {} { = own F } } { ? o {} { = other F } }
+        } {}
+        = k + k 2
+    }
+    ^ ? named own other
 }
 
 // A closure that leaves the frame it was made in owns a capture it
@@ -41195,14 +41220,15 @@ unsafe @ eng_print_types → v {
 // the binding: flag CORE_VF_ENVOWN, for readers of the IR (tools/ncore's
 // translation to A2); the engine does not ask it, so its verdicts stay as
 // they are. Not a capture taken by pointer, nor one flag 4 already says the
-// env takes over (AGORA-978).
-@ core_capture_envown i syms s caps → v {
+// env takes over (AGORA-978), nor, in an arm of the join handed back (`join`),
+// a part of what the caller lent, which stays a view (`views`, __join_views).
+@ core_capture_envown i syms s caps s views → v {
     : ~ s rest ( nurl_str_cat caps `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s nm ( str_first_word rest )
         = rest ( str_skip_word rest )
         : s t ( nurl_sym_get syms nm )
-        ? & & ( __env_handle_ty t syms ) ! ( __is_capture_byref nm syms ) ! ( str_contains_word g_nc_own_caps nm ) {
+        ? && && && ( __env_handle_ty t syms ) ! ( __is_capture_byref nm syms ) ! ( str_contains_word g_nc_own_caps nm ) ! ( str_contains_word views nm ) {
             ( core_capture_flag ( __core_in nm ) CORE_VF_ENVOWN F )
         } {}
     }
@@ -62554,6 +62580,16 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ^ tail
 }
 
+// Whether anything takes a closure this `?` / `??` hands on: its value is taken
+// (`taken`), or it is the value a body falls off with (`fall`), or an arm of
+// such a join (`inarm`); the one that heads the statement, at `at`, is its
+// body's last then. An arm releases a closure nobody takes (AGORA-1953).
+@ __join_hands_on i lex i syms b taken b inarm b fall i at → b {
+    ? taken { ^ T } {}
+    ? ! || inarm fall { ^ F } {}
+    ^ || < at 0 ( __join_value_taken lex syms at )
+}
+
 // Whether the arm has registered anything its end releases.
 @ __arm_made_any i syms s old_user s old_structs → b {
     ? != ( nurl_sym_len syms `__user_drops__` ) ( nurl_str_len old_user ) { ^ T } {}
@@ -63688,6 +63724,9 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : b c_rval & != 0 g_rpg_on | c_valu & c_is_stmt != 0 g_rpg_swant
     // (…and, for an arm's take of an enum payload, an arm's whole value.)
     : b c_armq == g_arm_qval 1
+    // (…and for a closure, whose arms hand over an environment of their own
+    // or release it: an arm's whole value is taken as any other is.)
+    : b c_taken || c_valu c_armq
     : i c_at ? c_inarm g_join_aat ? & c_is_stmt ! c_armq ( nurl_lex_cur_start lex ) -1
     = g_arm_qval 0
     : b c_fsx g_bck_fall_sx
@@ -63827,7 +63866,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // carry to the join (mem_exits_inherit, after the body).
     : s t_pend0 ( nurl_sym_get g_fn_escapes `__pend_exits__` )
     ( mem_arm_body_mark lex )
-    = g_arm_val | ! c_is_stmt != 0 g_blk_val_depth
+    = g_arm_val c_taken
     ? c_fsx { = g_bck_fall_sx | | == t_tt0 TT_LBRACE == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST } {}
     : i t_sxn0 g_sx_n
     : i t_mp0 g_member_path_on
@@ -63848,7 +63887,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_ldepth -1
     = g_join_rdepth ? && != 0 c_curs || == t_tt0 TT_LBRACE || == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST - -1 c_curs ? & < c_jdepth c_jdepth0 | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST c_jdepth -1
     = g_join_cur ? & != 0 c_cur ( __holds_join t_tt0 ) c_cur 0
-    ? | | c_valu c_armq c_fall { ( __join_arm_enter t_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_t ) c_at ) } {}
+    ? || | | c_valu c_armq c_fall c_inarm { ( __join_arm_enter t_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_t ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == t_tt0 TT_LBRACE { = g_rpg_want 1 } {}
     // (What the arm stashes from here is the arm's: agora #757.)
@@ -63915,7 +63954,8 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // as a clone. A join nothing takes (a statement) owns nothing: each
     // arm drops the temporary it made, and an assignment leaves its RHS in
     // the assigned binding (mem_clo_arm_discard).
-    ? ( __is_closure_ty tt2 ) { ? c_valu { = tv ( mem_clo_into_owner syms cg tt2 tv t_tt0 ) } { ( mem_clo_arm_discard syms cg tt2 tv t_tt0 ) } } {}
+    : b t_clo && ( __is_closure_ty tt2 ) ( __join_hands_on lex syms c_taken c_inarm c_fall c_at )
+    ? ( __is_closure_ty tt2 ) { ? t_clo { = tv ( mem_clo_into_owner syms cg tt2 tv t_tt0 ) } { ( mem_clo_arm_discard syms cg tt2 tv t_tt0 ) } } {}
     : s t_str_flag ( nurl_str_cat ( nurl_sym_get syms `__last_call_ret_owned__` ) `` )
     : b t_alias != 0 ( nurl_sym_len syms `__last_value_alias__` )
     : s t_retid ( nurl_str_cat ( nurl_sym_get syms `__last_ident_name__` ) `` )
@@ -63983,7 +64023,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     } {}
     : s t_owner ( mem_arm_string_owner syms cg tt2 t_tt0 tv t_dup )
     : ~ s t_hown `false`
-    = g_arm_valu ? | c_valu c_armq 1 0
+    = g_arm_valu ? c_taken 1 0
     = g_arm_curs c_curs
     = g_arm_cur c_cur
     ? == 0 g_did_ret { = t_hown ( mem_arm_hown syms cg tt2 t_tt0 t_v0 t_retid c_jdepth tv ) } { = g_arm_place 0 }
@@ -64112,7 +64152,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 : s __tx ( mem_arm_exit_open syms cg old_user_t old_structs_t t_out t_xhown )
                 ? != 0 ( nurl_str_len __tx )
                 { = tlbl ( nurl_str_cat __tx `` )
-                    ( __arm_hold tlbl tt2 tv t_hown t_owner c_valu )
+                    ( __arm_hold tlbl tt2 tv t_hown t_owner t_clo )
                     = t_via_exit T
                     : s __txr ( nurl_str_cat3 __tx `>` lend )
                     = c_exits ( mem_exits_join c_exits __txr ) }
@@ -64127,7 +64167,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             } {}
             ( __arm_leave tlbl tt2 tv t_xown t_xraw t_dtw t_dti )
         } {}
-        ( __arm_envs_end syms cg old_closure_t tt2 tv t_hown t_owner c_valu )
+        ( __arm_envs_end syms cg old_closure_t tt2 tv t_hown t_owner t_clo )
         ( nurl_print `  br label %` )
         ? t_via_exit { ( nurl_print tlbl ) } { ( nurl_print lend ) }
         ( emit_dbg_eol )
@@ -64190,7 +64230,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s e_v0 ( nurl_str_cat ( nurl_lex_val lex ) `` )
     : s e_pend0 ( nurl_sym_get g_fn_escapes `__pend_exits__` )
     ( mem_arm_body_mark lex )
-    = g_arm_val | ! c_is_stmt != 0 g_blk_val_depth
+    = g_arm_val c_taken
     ? c_fsx { = g_bck_fall_sx | | == e_tt0 TT_LBRACE == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST } {}
     : i e_sxn0 g_sx_n
     : i e_mp0 g_member_path_on
@@ -64203,7 +64243,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_ldepth -1
     = g_join_rdepth ? && != 0 c_curs || == e_tt0 TT_LBRACE || == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST - -1 c_curs ? & < c_jdepth c_jdepth0 | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST c_jdepth -1
     = g_join_cur ? & != 0 c_cur ( __holds_join e_tt0 ) c_cur 0
-    ? | | c_valu c_armq c_fall { ( __join_arm_enter e_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_e ) c_at ) } {}
+    ? || | | c_valu c_armq c_fall c_inarm { ( __join_arm_enter e_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_e ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == e_tt0 TT_LBRACE { = g_rpg_want 1 } {}
     : b __aj_e & != 0 g_borrowck | | == e_tt0 TT_AT == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST
@@ -64256,7 +64296,8 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = c_exits ( mem_exits_join c_exits e_inherited )
     : s et2 ( nurl_get_last_type )
     : s e_cm ? & != 0 g_borrowck ( __is_closure_ty et2 ) ( __clo_val_members syms e_tt0 e_v0 ) ``
-    ? ( __is_closure_ty et2 ) { ? c_valu { = ev ( mem_clo_into_owner syms cg et2 ev e_tt0 ) } { ( mem_clo_arm_discard syms cg et2 ev e_tt0 ) } } {}
+    : b e_clo && ( __is_closure_ty et2 ) ( __join_hands_on lex syms c_taken c_inarm c_fall c_at )
+    ? ( __is_closure_ty et2 ) { ? e_clo { = ev ( mem_clo_into_owner syms cg et2 ev e_tt0 ) } { ( mem_clo_arm_discard syms cg et2 ev e_tt0 ) } } {}
     : s e_str_flag ( nurl_str_cat ( nurl_sym_get syms `__last_call_ret_owned__` ) `` )
     : b e_alias != 0 ( nurl_sym_len syms `__last_value_alias__` )
     : s e_retid ( nurl_str_cat ( nurl_sym_get syms `__last_ident_name__` ) `` )
@@ -64296,7 +64337,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     } {}
     : s e_owner ( mem_arm_string_owner syms cg et2 e_tt0 ev e_dup )
     : ~ s e_hown `false`
-    = g_arm_valu ? | c_valu c_armq 1 0
+    = g_arm_valu ? c_taken 1 0
     = g_arm_curs c_curs
     = g_arm_cur c_cur
     ? == 0 g_did_ret { = e_hown ( mem_arm_hown syms cg et2 e_tt0 e_v0 e_retid c_jdepth ev ) } { = g_arm_place 0 }
@@ -64386,7 +64427,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 : s __ex ( mem_arm_exit_open syms cg old_user_e old_structs_e e_out e_xhown )
                 ? != 0 ( nurl_str_len __ex )
                 { = elbl ( nurl_str_cat __ex `` )
-                    ( __arm_hold elbl et2 ev e_hown e_owner c_valu )
+                    ( __arm_hold elbl et2 ev e_hown e_owner e_clo )
                     = e_via_exit T
                     : s __exr ( nurl_str_cat3 __ex `>` lend )
                     = c_exits ( mem_exits_join c_exits __exr ) }
@@ -64401,7 +64442,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             } {}
             ( __arm_leave elbl et2 ev e_xown e_xraw e_dtw e_dti )
         } {}
-        ( __arm_envs_end syms cg old_closure_e et2 ev e_hown e_owner c_valu )
+        ( __arm_envs_end syms cg old_closure_e et2 ev e_hown e_owner e_clo )
         ( nurl_print `  br label %` )
         ? e_via_exit { ( nurl_print elbl ) } { ( nurl_print lend ) }
         ( emit_dbg_eol )
@@ -64742,7 +64783,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             // Both arms handed over an owned env: so does the join.
             // (The first instruction of the join that is no phi and reads
             // its value: a slot's load goes before it.)
-            ? & c_valu ( __is_closure_ty phi_ty ) {
+            ? && ( __is_closure_ty phi_ty ) ( __join_hands_on lex syms c_taken c_inarm c_fall c_at ) {
                 ? != 0 ( nurl_str_len c_jload ) { ( __agg_slot_get c_jload c_jslot ( nurl_llty phi_ty ) ) = c_jload `` } {}
                 ( mem_retclo_take syms cg res phi_ty )
             } {}
@@ -65485,6 +65526,8 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     // expression rides on the `match` row, h214.)
     = g_bck_match_sx ? & & != 0 g_srcx_on == match_first_tt TT_LPAREN == g_sx_at + __msxn0 1 ( nurl_str_cat g_sx `` ) ( nurl_str_cat `` `` )
     : b m_val | ! m_is_stmt != 0 g_blk_val_depth
+    // (…or, an outer match's whole arm, that one's: gen_cond's c_taken.)
+    : b m_taken || m_val m_armq
     : b m_rval & != 0 g_rpg_on | m_val __m_sw
     // (Its source expression is published wherever its value is taken: a
     // value, or an outer join's whole arm — `F → ?? o2 { … F → b }`, no
@@ -67123,8 +67166,8 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             : s arm_pend0 ( nurl_sym_get g_fn_escapes `__pend_exits__` )
             ( mem_arm_body_mark lex )
             = g_arm_join_at ? m_is_stmt m_start -1
-            = g_arm_val | ! m_is_stmt != 0 g_blk_val_depth
-            = g_arm_qval ? & m_val | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
+            = g_arm_val m_taken
+            = g_arm_qval ? & m_taken | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
             ? m_fsx { = g_bck_fall_sx | | == arm_tt0 TT_LBRACE == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST } {}
             : i arm_sxn0 g_sx_n
             = g_join_flends 0
@@ -67133,7 +67176,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             = g_join_rdepth ? && != 0 m_curs || == arm_tt0 TT_LBRACE || == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST - -1 m_curs ? & < m_jdepth m_jdepth0 | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST m_jdepth -1
             = g_join_cur ? & != 0 m_cur ( __holds_join arm_tt0 ) m_cur 0
             // (A payload is the arm's own: a bare inner join may select it.)
-            ? | | m_val m_armq m_fall { ( __join_arm_enter arm_tt0 T m_jdepth m_ascope ( nurl_str_len ? m_inarm m_auser old_user_m ) m_at ) } {}
+            ? || | | m_val m_armq m_fall m_inarm { ( __join_arm_enter arm_tt0 T m_jdepth m_ascope ( nurl_str_len ? m_inarm m_auser old_user_m ) m_at ) } {}
             // An arm's body is conditional, braced or not: a brace-less one
             // runs no bck_block_enter, so it is counted here, or its `=`
             // looks straight-line to mem_note_assign_lend (formal's #1610).
@@ -67146,7 +67189,8 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             // (Only a closure literal written as the arm's value: a join
             // there hands its arms' closures out through the match's copy,
             // after the arm released them.)
-            ? & m_retv == arm_tt0 TT_BACKSLASH { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
+            // (…a join that is the whole arm too: its arms' closures are returned right here)
+            ? && m_retv || == arm_tt0 TT_BACKSLASH || == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
             // (An arm's block with a `;` in it, in a defer loop: what is in
             // sight at its head — the payloads it just bound — is kept from
             // here, so a way out above the `;` leaves it for the defer, as
@@ -67262,12 +67306,12 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             // nothing takes the join's value, drops the one it made
             // (gen_cond).
             ? & == 0 g_did_ret ( __is_closure_ty arm_type ) {
-                ? m_val { = arm_result ( mem_clo_into_owner syms cg arm_type arm_result arm_tt0 ) }
+                ? ( __join_hands_on lex syms m_taken m_inarm m_fall m_at ) { = arm_result ( mem_clo_into_owner syms cg arm_type arm_result arm_tt0 ) }
                 { ( mem_clo_arm_discard syms cg arm_type arm_result arm_tt0 ) }
             } {}
             : s arm_owner ( mem_arm_string_owner syms cg arm_type arm_tt0 arm_result arm_dup )
             : ~ s arm_hown `false`
-            = g_arm_valu ? | m_val m_armq 1 0
+            = g_arm_valu ? m_taken 1 0
             = g_arm_call ``
             = g_arm_try ? try 1 0
             = g_arm_curs m_curs
@@ -67407,7 +67451,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     : s __ax ( mem_arm_exit_open syms cg old_user_m old_structs_m arm_out arm_xhown )
                     ? != 0 ( nurl_str_len __ax )
                     { = arm_lbl ( nurl_str_cat __ax `` )
-                        ( __arm_hold arm_lbl arm_type arm_result arm_hown arm_owner m_val )
+                        ( __arm_hold arm_lbl arm_type arm_result arm_hown arm_owner && ( __is_closure_ty arm_type ) ( __join_hands_on lex syms m_taken m_inarm m_fall m_at ) )
                         = arm_via_exit T
                         : s __axr ( nurl_str_cat3 __ax `>` end_label )
                         = m_exits ( mem_exits_join m_exits __axr ) }
@@ -67428,7 +67472,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 } {}
             } {}
             ? == arm_did_ret 0
-            { ( __arm_envs_end syms cg old_closure_m arm_type arm_result arm_hown arm_owner m_val ) } {}
+            { ( __arm_envs_end syms cg old_closure_m arm_type arm_result arm_hown arm_owner && ( __is_closure_ty arm_type ) ( __join_hands_on lex syms m_taken m_inarm m_fall m_at ) ) } {}
             ? != 0 g_auto_drop_strings { ( nurl_sym_pop syms ) } {}
             // (Outside the arm's scope, where the match's consumer reads it.)
             ? != 0 ( nurl_str_len m_cm ) { ( nurl_sym_def syms `__last_clo_members__` m_cm ) } {}
@@ -67683,7 +67727,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
         // Every arm handed over an owned env: so does the join.
         // (The join's first instruction that is no phi and reads its
         // value: a slot's load goes before it.)
-        ? & m_val ( __is_closure_ty phi_type ) {
+        ? && ( __is_closure_ty phi_type ) ( __join_hands_on lex syms m_taken m_inarm m_fall m_at ) {
             ? m_jload { ( __agg_slot_get final_reg m_jslot m_jslot_ll ) = m_jload F } {}
             ( mem_retclo_take syms cg final_reg phi_type )
         } {}
@@ -69561,8 +69605,9 @@ unsafe @ __blk_leave b val → v {
         ? __blk_ret_val { = g_ret_implicit ( __is_fall_value_stmt lex syms __tail_tt ) } {}
         ? & >= __blk_adepth 0 | | == __tail_tt TT_QUEST == __tail_tt TT_QUESTQUEST == __tail_tt TT_LBRACE {
             // (Asked where it matters: the arm has made something, or its
-            // value goes to a binding of a scope around the join.)
-            ? | != ( nurl_sym_len syms `__user_drops__` ) __blk_auser < + __blk_adepth 1 __blk_ascope {
+            // value goes to a binding of a scope around the join, or is a
+            // closure the body hands back.)
+            ? || | != ( nurl_sym_len syms `__user_drops__` ) __blk_auser < + __blk_adepth 1 __blk_ascope ( __is_closure_ty ( nurl_sym_get syms `__fn_ret_ty__` ) ) {
                 ? ( __fall_join_is_tail lex syms ) { ( __join_arm_enter __tail_tt T __blk_adepth __blk_ascope __blk_auser __blk_aat ) } {}
             } {}
         } {}
@@ -117263,6 +117308,22 @@ unsafe @ __bck_made_from s name → s {
     ^ out
 }
 
+// The captures `caps` of a closure in an arm of the join a function hands
+// back that stay views: names of a part of what the caller lent. Asked
+// before the body's scope opens, where the enclosing function's registrations
+// are read: the core IR says it at the body's start, the environment is
+// built after its end (g_env_join_views).
+@ __join_views i syms s caps → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat caps `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s p ( mem_udrop_ptr_of syms w )
+        ? && != 0 ( nurl_str_len p ) ( __alias_of_borrowed_param syms p ) { = out ( nurl_str_cat3 out ` ` w ) } {}
+    }
+    ^ out
+}
+
 @ __capture_lends s var i syms → b {
     ? & != 0 ( nurl_str_len g_env_join_views ) ( str_contains_word g_env_join_views var ) { ^ T } {}
     : i pi ( __param_index syms var )
@@ -119351,6 +119412,8 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // (…and which captures are second names of another binding's value.)
     : s __cl_curs ? == 0 g_auto_drop_strings `` ( __cursor_caps syms captured_vars )
     : ~ s __cl_asks ``
+    // (In a join's arm: a capture of the caller's value stays a view.)
+    : s __cl_jviews ? clo_ret_join ( __join_views syms captured_vars ) ``
     // Build closure body symtable: copy outer scope + add params + captured vars
     ( nurl_sym_push syms )
     : i body_syms syms
@@ -119501,7 +119564,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     : i __cc_h g_core_os_n
     ? != 0 g_core_live {
         = __cl_asks ( core_closure_begin syms captured_vars __cl_curs closure_fn_name ( nurl_lex_filename lex ) __cl_line0 ret_type )
-        ? clo_returned { ( core_capture_envown syms captured_vars ) } {}
+        ? clo_returned { ( core_capture_envown syms captured_vars __cl_jviews ) } {}
     } {}
     // Register closure parameters
     : ~ s bp_types ( nurl_str_cat param_types `` )
@@ -120551,15 +120614,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // much as a handle (h299).
     // (In a join's arm: a capture of the caller's value stays a view —
     // g_env_join_views, read by __capture_lends until the env is built.)
-    = g_env_join_views ``
-    ? clo_ret_join {
-        : ~ s __jvr ( nurl_str_cat captured_vars `` )
-        ~ != 0 ( nurl_str_len __jvr ) {
-            : s __jvw ( str_first_word __jvr ) = __jvr ( str_skip_word __jvr )
-            : s __jvp ( mem_udrop_ptr_of syms __jvw )
-            ? & != 0 ( nurl_str_len __jvp ) ( __alias_of_borrowed_param syms __jvp ) { = g_env_join_views ( nurl_str_cat3 g_env_join_views ` ` __jvw ) } {}
-        }
-    } {}
+    = g_env_join_views __cl_jviews
     ? & clo_returned > captured_count 0 {
         : ~ s __rcv ( nurl_str_cat captured_vars `` )
         ~ != 0 ( nurl_str_len __rcv ) {

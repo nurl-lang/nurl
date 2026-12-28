@@ -3585,7 +3585,8 @@ class FnCheck:
             # captured (§7.5); a binding of one - handed back by name, or
             # assigned to a binding that outlives its captures - holds only
             # copies of their handles (MEMORY.md §2.11, h310)
-            av = AV(av.own, av.loans, av.alias, self.closure_owned(av.held, ret=True), av.call)
+            av = AV(av.own, av.loans, av.alias,
+                    self.closure_owned(av.held, ret=True, itself=dest_ty is not None and dest_ty[0] == "closure"), av.call)
         if (dest_vid in self.own_slots and (av.loans and av.own in ("L", "O") or av.own == "N") and not is_ret
                 and not stored and dest_ty == ("s",)):
             # a string binding that owns its value from birth takes its own
@@ -5195,7 +5196,9 @@ class FnCheck:
                                                       and op[1] not in self.call_given
                                                       and self.pidx[a[0]] >= self.ncap
                                                       and not getattr(self.fn, "is_closure", False))))
-                                       or (a[1] and st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
+                                       or (a[1] and st.vals[a[0]].own == "O" and a[1][-1].startswith("#")
+                                           # (one read by its number is copied)
+                                           and not (op[0] == "v" and self.T.copyable(ty) and self.num_name(op[1]))))
                                   for a in src.alias)
                           and self.take_payload(st, src, line, direct=bool(op[2]))):
                         # a field or a payload of an `in` parameter kept by
@@ -6836,7 +6839,7 @@ class FnCheck:
                     self.err(line, f"a closure reads, through {self.pname(place)}, a view of a value that has ended")
                     return
 
-    def closure_owned(self, held, ret=False):
+    def closure_owned(self, held, ret=False, itself=False):
         """What a closure kept by an owner - stored into a container, a
         field or a literal, or handed back - holds: it copies in every
         capture it held a handle of that has a copy (§7.5), so only what it
@@ -6844,7 +6847,11 @@ class FnCheck:
         frame still borrow. `ret`: the literal is handed back as it is (no
         owner adopts it): a parameter's handle stays in its env as it is, a
         view of the caller's value lent through the result - as nurlc's
-        engine reads it (__closure_owned_at, AGORA-877)."""
+        engine reads it (__closure_owned_at, AGORA-877). `itself`: the value
+        is the closure, so nobody adopts it, and only what its environment
+        was given where it was made is its own: the IR says so of each
+        capture. The arms of a join put theirs at one place, so each that
+        captured the value is asked (AGORA-1954)."""
         bases = [(hp[:-1], l[1]) for hp, l in held
                  if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"]
         if not bases:
@@ -6877,6 +6884,8 @@ class FnCheck:
                     continue
                 i = int(hp[n][1:])
                 cty = body.vars[body.params[i]].ty if i < len(body.params) else None
+                if itself and cty is not None and cty[0] != "closure" and not self.cap_all_own(bases, base, i, self.loans[l][0][0]):
+                    continue
                 if cty is not None and (self.T.copyable(cty) or cty[0] == "closure"):
                     # (a captured closure is copied as any closure kept is)
                     drop.add((hp, l))
@@ -6887,6 +6896,20 @@ class FnCheck:
                         self.loans[sl] = (self.loans[l][0], "share")
                         add.add((hp, sl))
         return (frozenset(held) - drop) | add
+
+    def cap_all_own(self, bases, base, i, vid):
+        """Do the environments of the closures at `base` own their capture
+        `i`, `vid`'s value? Each that captured `vid` is asked or, where none
+        names it, each with such a capture."""
+        named, other = [], []
+        for b, f in bases:
+            fn = self.prog.fns.get(f)
+            if b != base or fn is None or i >= getattr(fn, "ncap", 0):
+                continue
+            v = fn.vars[fn.params[i]]
+            own = getattr(v, "envown", False) or getattr(v, "taken", False)
+            (named if v.name == self.fn.vars[vid].name else other).append(own)
+        return all(named or other)
 
     def closures_in(self, av):
         """The closure bodies a value may run, with where its captures sit."""

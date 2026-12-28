@@ -2470,9 +2470,11 @@ A closure literal that is handed back owns what its frame releases: the
 String, the Vec or the option it captured moves into its environment (or is
 copied in, where the frame still needs it), while a parameter the function only
 borrows stays the caller's, viewed. That holds for a literal written in the
-`^`, in an arm of a `?` or `??` there, and handed to the call the `^` hands
+`^`, in an arm of a `?` or `??` there (the arm itself, or the arm of a join
+that is one), and handed to the call the `^` hands
 back: `^ ( id \ → i { ^ ( string_len s ) } )` is as good as
-`^ \ → i { ^ ( string_len s ) }`. A closure bound to a name first holds only
+`^ \ → i { ^ ( string_len s ) }`. Where several arms' closures captured one
+value, it leaves with them only if each of them owns it. A closure bound to a name first holds only
 the handle, and returning it past `s` is rejected either way.
 
 Three rules make this sound without reference counting:
