@@ -411,7 +411,8 @@ nurllama reads them from the file rather than guessing:
     adjacent pairs (NORM). The fourth attends everything and does **not
     rotate at all**.
   - Two KV heads of 128 serve 32 query heads: a position of context takes
-    1 KB a layer at f16.
+    1 KB a layer at f16, and a sliding layer keeps its last 4608 only, so
+    64 000 positions are 1 GB over the whole model.
   - The logits are scaled, then soft-capped.
   The Q8 file is 35 GB; on a 24 GB card part of it streams from RAM (*A
   dense model larger than the device* below). Its chat addresses every
@@ -739,6 +740,22 @@ all. A device named twice splits on itself: the same arithmetic as
 unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
 split to the unsplit model bit for bit. The routed experts of a split MoE
 stay whole on their layers' devices (the expert cache streams through one).
+
+### Drafts: a DFlash model beside it
+
+A `dflash-*.gguf` in the model's repository (Muse Glimmer has one) drafts for
+it (`src/dflash.nu`): a small model that reads five of the main model's hidden
+states a position and proposes 15 tokens at once, which the main model
+verifies in one step. It is found as an MTP file is, and `--mtp FILE` / `off`
+and `NURLLAMA_DRAFT=N` work on it as below. It goes on a second GPU when one
+has the memory (3 GB for Muse Glimmer's), even one that is no use for the
+model itself: a GTX 970 drafts a block in 0.12 s. Without one it shares the
+model's device, unless that alone would keep the model from fitting.
+
+Where the bus sets the speed, a step that verifies 16 tokens costs what a step
+of one does. How many drafts are kept depends on the text: on an RTX 4090 and
+a GTX 970, about 1.4 a step for a list of facts and 6.8 for a Python function,
+as many as in llama.cpp. The text is the model's own either way.
 
 ### Drafts: the model's own multi-token-prediction block, or its own loops
 
