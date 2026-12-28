@@ -6169,13 +6169,9 @@ int nurl_fcond_init(void *cp) {
     if (!c) return 22;
     c->lk = 0;
     c->head = c->tail = NULL;
-    int rc = nurl__cond_init(&c->cv);
-    if (rc) {
-        /* As an allocation that fails: a Cond or a Locked half made would
-         * be waited on. */
-        fprintf(stderr, "nurl: cannot make a condition variable (error %d)\n", rc);
-        abort();
-    }
+    /* (libc had nothing left to make it of. A Cond or a Locked half made
+     * would be waited on.) */
+    if (nurl__cond_init(&c->cv) != 0) nurl__oom(sizeof c->cv);
     return 0;
 }
 
