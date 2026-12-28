@@ -36351,7 +36351,11 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ( wv_trunc g_el_key 0 )
     ( wv_push g_el_key at ) ( wv_push g_el_key ( st_seq st ) ) ( wv_push g_el_key g_fc_walking )
-    : i key ( sq_of_wv g_el_key 0 3 )
+    // (…and what the statements around it keep aside, whose loans its rounds may
+    // end as they may the state's: the source of a `~` loop round it, or what a `^`
+    // hands back while its `;` blocks run)
+    ( wv_push g_el_key ? == 0 ( wv_len g_ip_kept ) 0 ( sq_set_of_wv g_ip_kept ) )
+    : i key ( sq_of_wv g_el_key 0 4 )
     ( wv_trunc g_el_key 0 )
     ^ key
 }
