@@ -64,15 +64,17 @@ for a in "$@"; do
 done
 [ "${#corpora[@]}" -gt 0 ] || { echo "usage: coverage.sh CORPUS... [--readme]" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "coverage.sh: no nurl-cert at $CERT" >&2; exit 2; }
+# (macOS has shasum, and no sha256sum)
+if command -v sha256sum > /dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
 toolchain() (
     set -o pipefail
-    { sha256sum < "$NURLC" && sha256sum < "$CERT" &&
+    { "${sha[@]}" < "$NURLC" && "${sha[@]}" < "$CERT" &&
       find formal -type f \( -name '*.lean' -o -name lean-toolchain -o -name lakefile.toml -o -name lake-manifest.json \) \
-          -not -path '*/.lake/*' | LC_ALL=C sort | xargs sha256sum
-    } | sha256sum | cut -c1-16
+          -not -path '*/.lake/*' | LC_ALL=C sort | xargs "${sha[@]}"
+    } | "${sha[@]}" | cut -c1-16
 )
 if [ -n "${COV_OUT:-}" ]; then
-    tc="$(toolchain)" && [ "${#tc}" = 16 ] || { echo "coverage: the toolchain's files cannot be hashed (sha256sum)"; exit 1; }
+    tc="$(toolchain)" && [ "${#tc}" = 16 ] || { echo "coverage: the toolchain's files cannot be hashed (sha256sum or shasum)"; exit 1; }
     COV_OUT="$COV_OUT/$tc"; OUT="$(mkdir -p "$COV_OUT" && cd "$COV_OUT" && pwd)" || { echo "coverage: $COV_OUT cannot be made"; exit 1; }; else
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 fi
