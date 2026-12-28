@@ -32,3 +32,11 @@
 
 - **A struct of views bound to a new name, `: H g h`, is a copy that leaves `h`
   usable**, and what is done through `g` is done to what `h` views (AGORA-1929).
+
+- **A write through a slice that may be any one of more than 1024 slices of a
+  parameter is refused** (AGORA-1929): the compiler tells up to that many parts
+  apart, five steps deep. Four enums of eight variants each, one in the other,
+  with a slice in the innermost, have 4096; a struct, an option or a list of
+  them comes nowhere near. Reading such a slice is as before.
+  Migration: give the function the slice as a parameter of its own, or write
+  into a copy (`slice_to_vec`).

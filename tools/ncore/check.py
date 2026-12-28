@@ -265,6 +265,10 @@ def call_may_panic(prog, name):
 # before its declared one - how far the walk's own answers carry.
 DERIVE_FIRST = os.environ.get("NCORE_DERIVE") == "1"
 PATH_MAX = 5
+# The parts of a value that a view may be are told apart up to this many (nurlc's
+# VIEW_PLACES_MAX); past it a place ends in `~`: some part below, which one is
+# not said (view_paths).
+VIEW_PLACES_MAX = 1024
 # (where in a value a loan is held is followed this deep: a loop that
 # stores into a value what it already holds - `e.layers[*].qw` given what
 # `e` holds - re-roots it under itself every round, and the paths would
@@ -1029,6 +1033,10 @@ class FnCheck:
         # one cut place that keep different deep tails are different loans.
         # AGORA-1122)
         dt = frozenset(xdt or ())
+        if "~" in place[1]:
+            # (…of some part, which one is not known: cut there, and what is
+            # at its real end not known either)
+            place, dt, exact = (place[0], place[1][:place[1].index("~")]), dt | {(None, (), None)}, False
         if len(place[1]) > PATH_MAX:
             if exact:
                 anch = [d[2] for d in dt if d[0] is None]
@@ -1703,6 +1711,9 @@ class FnCheck:
         may still hold."""
         vid, path = place
         eix, self.eff_ix = self.eff_ix, None
+        if "~" in path:
+            self.err(line, f"a write through a view that may be any one of more than {VIEW_PLACES_MAX} parts of {self.pname((vid, path[:path.index('~')]))}")
+            return
         if depth == 0:
             self.eff_seen = set()
         av = st.vals.get(vid)
@@ -2140,7 +2151,9 @@ class FnCheck:
         vid, path = place
         av = st.vals.get(vid)
         seen = {} if seen is None else seen
-        if av is None or depth > 8 or seen.get(place, 9) <= depth:
+        # (`~`, some part of a value, which one is not known: the effect
+        # itself is refused)
+        if av is None or depth > 8 or seen.get(place, 9) <= depth or "~" in path:
             return set()
         seen[place] = depth
         if av.own == "L":
@@ -2178,7 +2191,10 @@ class FnCheck:
 
     def view_paths(self, ty, want, depth=PATH_MAX):
         """The parts of a value of type `ty` that are of the slice type
-        `want` (None: of any), as paths, within `depth` steps."""
+        `want` (None: of any), as paths, within `depth` steps. Where a
+        struct, an enum or a result has more than VIEW_PLACES_MAX of them
+        (five enums of 16 variants, one in the other, have a million) it is
+        one path, `~`: some part of it."""
         if ty is None or self.T.is_scalar(ty):
             return ()
         if ty[0] == "slice" and (want is None or ty[1] == want[1]):
@@ -2186,10 +2202,37 @@ class FnCheck:
         if not depth:
             return ()
         key = (ty, want, depth)
+        if key not in self.views_memo and self.view_count(ty, want, depth) > VIEW_PLACES_MAX and self.view_split(ty):
+            self.views_memo[key] = (("~",),)
         if key not in self.views_memo:
             self.views_memo[key] = tuple(step + p for step, t in self.dtor_parts(ty)
                                          for p in self.view_paths(t, want, depth - 1))
         return self.views_memo[key]
+
+    def view_split(self, ty):
+        """Are the parts of a `ty` several: a struct's, an enum's, a result's?"""
+        return ty[0] == "res" or ty[0] == "named" and (ty[1] in self.prog.structs or ty[1] in getattr(self.prog, "enums", ()))
+
+    def view_count(self, ty, want, depth):
+        """How many view_paths there are: VIEW_PLACES_MAX + 1 for more."""
+        if ty is None or self.T.is_scalar(ty):
+            return 0
+        if ty[0] == "slice" and (want is None or ty[1] == want[1]):
+            return 1
+        if not depth:
+            return 0
+        key = (ty, want, depth, "n")
+        if key not in self.views_memo:
+            n = 0
+            for _, t in self.dtor_parts(ty):
+                n = min(n + self.view_count(t, want, depth - 1), VIEW_PLACES_MAX + 1)
+            self.views_memo[key] = n
+        return self.views_memo[key]
+
+    @staticmethod
+    def cut_view(path):
+        """A place's path, cut PATH_MAX deep: a `~` stays its end."""
+        return path[:PATH_MAX - 1] + ("~",) if "~" in path[PATH_MAX - 1:] else path[:PATH_MAX]
 
     def caller_views(self, held_here, ty, known=(), path=()):
         """The places a view of type `ty` that a value holds (`held_here`) may
@@ -2212,11 +2255,11 @@ class FnCheck:
             if not at:
                 p = self.loans[l][0][1]
                 of = self.view_paths(self.ty_of_place((v, p)), ty) if p else ()
-                out |= {(v, (p + q)[:PATH_MAX]) for q in of} or {(v, q) for q in self.view_paths(self.ty_of_place((v, ())), ty)}
+                out |= {(v, self.cut_view(p + q)) for q in of} or {(v, q) for q in self.view_paths(self.ty_of_place((v, ())), ty)}
             for a in at:
                 # (…or holds it: what a call hands back out of an argument)
                 aty = self.ty_of_place(a)
-                out |= {a} if aty is None else {(v, (a[1] + p)[:PATH_MAX]) for p in self.view_paths(aty, ty)}
+                out |= {a} if aty is None else {(v, self.cut_view(a[1] + p)) for p in self.view_paths(aty, ty)}
         return out
 
     def behind_view(self, av, op, path):
