@@ -6,7 +6,7 @@
 
 ### Added
 
-- **`tv` answers for an enum's destructor and a trait object's** (AGORA-1952). An enum's tag must be asked once for each variant that owns something, each payload of it released once by its type's own destructor, and a boxed payload's box freed beside it: a variant never asked, a payload or a box never released or released twice, and one in no journal while a destructor that may panic runs are mismatches. A trait object's drop has one form, and is read as it is written.
+- **`tv` answers for an enum's destructor and a trait object's** (AGORA-1952). An enum's tag must be asked once for each variant that owns something, each payload of it released once by its type's own destructor, and a boxed payload's box freed beside it: a variant never asked, a payload or a box never released or released twice, and one in no journal while a destructor that may panic runs are mismatches. A payload of one pointer whose type has a `% Drop` of the program's own has a box too. A trait object's drop has one form, and is read as it is written.
 - **`tv` knows a slot that holds a view for one** (AGORA-1962): a field read in place out of a borrowed value (`: String n . r name`, `r` a parameter), and an element a call lends out of a field. It was `an owning slot with no drop flag`. The slot names the value it is a view of, so a use past that value's release is refused, and so is one of a field read out of a borrowed slot, which was tied to nothing.
 - **`tv` answers for a caller of a function whose result is the caller's on some calls and lent on others** (AGORA-1969). The caller asks at run time which it is, and is read as two paths from there on, one for each answer; the kernel checks both. Where the answer is one for every call, no path is parted, and a getter that hands back a field of its parameter is known to lend it.
 
@@ -20,7 +20,7 @@ Over 4,300 programs 3,098 more functions are `validated`, 340 of them the progra
 
 - **Four more changes of the compiled code that release wrongly were `validated`** (AGORA-1973), found by changing every line of a function in turn: a slot released, or named in the journal, by the helper of another type; a drop flag that nothing sets; a flag put up over a slot that still holds a view; a literal of fresh values whose flag stays down. Each is `unsupported` now. `tools/ncore/tv/mutate.py` makes those changes, and the selftest runs it over its programs.
 
-- **A function lent a value could release its memory** (AGORA-1973): a field's, or the bytes `string_data` hands back, by `nurl_free` or `nurl_vec_drop` in the compiled code. Such a function was `validated`; it has no answer now.
+- **A function lent a value could release its memory** (AGORA-1973): a field's, or the bytes `string_data` hands back, by `nurl_free` or `nurl_vec_drop` in the compiled code, whatever name of its own the function had given it since. Such a function was `validated`; it has no answer now.
 
 - **A slot read with nothing stored in it was `validated`** (AGORA-1974) where it owns nothing, a view's: a load that some path from the entry reaches with no store before it is `unsupported` now (`tv_init.nu`), and so is an address made past the slot's end. Six functions whose `defer` or match reads such a slot under a test the reader does not follow lose their answer.
 

@@ -1406,7 +1406,7 @@ for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_
 # where nothing journals it at a panic, a payload after one that may panic in no journal,
 # or in it once it is gone, another type's destructor. And a trait object's
 DES="$D/enum_and_trait_object_destructors.nu"
-for f in drop__Ev drop__Ev.v4.from1 drop__dyn.Show; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Ev drop__Ev.v4.from1 drop__Seal drop__dyn.Show; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_variant_never_asked drop__Ev drop__Ev "$MIS" '/^  %d8 = /,/^Ln3:/{/^  %d8 = /s/.*/  br label %Ln3/;/^  br label %Ln3$/!{/^Ln3:/!d}};/^drop_done_12:/,/^Ln3:/{/^Ln3:/!d}'
 gl1 a_variant_asked_twice drop__Ev drop__Ev "$NOA" 's/\(%d8 = icmp eq i64 %dtag\), 3/\1, 2/'
 gl1 a_payload_s_memory_never_released drop__Ev drop__Ev "$MIS" "/$VD%d2,/d"
@@ -1431,9 +1431,23 @@ gl1 a_stage_that_releases_nothing drop__Ev.v4.from1 drop__Ev "$MIS" "/$VD/d"
 gl1 a_payload_released_and_then_journaled drop__Ev drop__Ev "$NOA" '/@__nurl_fn.drop__Ev.v4.from1(i8/d;s/^  call void @nurl_journal_push_drop2(.*/  call void @__nurl_fn.drop__Ev.v4.from1(i8* %es)\n&/'
 gl1 a_value_spilled_in_one_variant_s_blocks drop__Ev drop__Ev "$NOA" '/^  store %Ev %v, ptr %es/d;s/^Ld4:/&\n  store %Ev %v, ptr %es/'
 gl1 a_payload_s_vec_whose_elements_function_releases_nothing drop_ptr__String drop__Ev "$NOA" "/$VD/d"
+"$NURLC" "$DES" | sed '/@__nurl_fn.drop__Ev(/,/^}/s/ptr @__nurl_fn.drop_ptr__String/ptr  @__nurl_fn.drop_ptr__String/' > "$TMP/sp.ll"
+sed "/^define .*@__nurl_fn.drop_ptr__String(/,/^}/{ /$VD/d }" "$TMP/sp.ll" > "$TMP/sp_e.ll"
+case "$("$NURL_CERT" tv "$TMP/sp_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.drop__Ev | tail -1)" in
+  "$NOA"*) echo "ok: a_payload_s_vec_whose_elements_function_releases_nothing, two spaces before its name" ;;
+  *) echo "FAIL: a_payload_s_vec_whose_elements_function_releases_nothing, two spaces before its name"; fail=1 ;;
+esac
 GP=
 gl1 a_payload_s_slice_whose_helper_releases_nothing __slice_drop__String __nurl_fn.drop__Ev "$NOA" "/$VD/d"
 GP=__nurl_fn.
+gl1 a_one_pointer_payload_s_box_never_freed drop__Seal drop__Seal "$MIS" '/@nurl_free(/d'
+gl1 a_one_pointer_payload_never_released drop__Seal drop__Seal "$MIS" '/@__nurl_fn.drop__Own(/d'
+# (a stage's registers are its own: here one has the name of its caller's test, made before
+# the call and read after it)
+"$NURLC" "$DES" > "$TMP/sr0.ll" && "$NURLC" --emit-core "$DES" > "$TMP/sr.core"
+sed '/^define .*fn.drop__Ev.v4.from1(/,/^}/s/%d1\b/%d21/g;/^define .*fn.drop__Ev(/,/^}/{/^  %d21 = /d;s/^  call void @__nurl_fn.drop__Ev.v4.from1(i8.*/  %d21 = icmp eq i64 %dtag, 5\n&/}' "$TMP/sr0.ll" > "$TMP/sr.ll"
+if [ "$(diff "$TMP/sr0.ll" "$TMP/sr.ll" | grep -c '^>')" = 3 ] && vok __nurl_fn.drop__Ev "$TMP/sr.ll" --sums "$TMP/sr.core" --journal --core "$TMP/sr.core" --nurlc "$NURLC" --fn __nurl_fn.drop__Ev; then echo "ok: a_stage_s_register_named_as_its_caller_s"
+else echo "FAIL: a_stage_s_register_named_as_its_caller_s"; fail=1; fi
 gl1 a_trait_object_s_box_never_freed drop__dyn.Show drop__dyn.Show "$NOA" '/@nurl_free(/d'
 gl1 a_trait_object_s_box_in_the_journal drop__dyn.Show drop__dyn.Show "$OK1" 's/^  call void %f(.*/  call void @nurl_journal_push(i8* %data)\n&/'
 gl1 a_trait_object_s_box_in_the_journal_twice drop__dyn.Show drop__dyn.Show "$NOA" 's/^  call void %f(.*/  call void @nurl_journal_push(i8* %data)\n  call void @nurl_journal_push(i8* %data)\n&/'
@@ -1474,12 +1488,20 @@ done
 # (AGORA-1974) A slot read with nothing stored in it, on every path or on one alone (the
 # way past both arms of a match on one bit is none: `more`)
 NOV="validated 0, unsupported 1, mismatch 0"
+# (AGORA-1973) the bytes of what a parameter lends, freed by a later name of it
+for f in renamed twice; do ed1 "a_parameter_named_again_in_${f}" "$VWS" "__nurl_fn.$f" "$ONE" ""; done
+for f in field element renamed twice; do
+  ed1 "a_parameter_s_bytes_freed_by_another_name_in_${f}" "$VWS" "__nurl_fn.$f" "$NOV" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zb = call i8* @__nurl_fn.string_data(%String \2)\n  call void @nurl_free(i8* %zb)/'
+done
 ed1 a_view_s_slot_read_with_nothing_stored_in_it "$VWS" __nurl_fn.field "$NOV" '/^  store %String /d'
 ed1 a_view_s_slot_read_before_it_is_stored "$VWS" __nurl_fn.field "$NOV" '/^  store %String /{h;d};/^  %r10 = load/{G}'
 ed1 a_part_read_past_the_slot "$VWS" __nurl_fn.field "$NOV" 's/^\(  %r6 = getelementptr %Row, ptr %r0, i32\) 0/\1 1/'
+ed1 a_part_read_as_far_past_the_slot_as_a_number_says "$VWS" __nurl_fn.more "$NOV" 's/^arm_3:/&\n  %zi = extractvalue { i1, i64 } %.o, 1/;s/^  %r5 = load .*/  %zp = getelementptr i64, ptr %r3, i64 %zi\n  %r5 = load i64, ptr %zp/'
 ed1 a_slot_stored_on_one_way_alone "$VWS" __nurl_fn.of_chosen "$NOV" '/^  store %Row %r14,/d'
 ed1 a_slot_stored_in_one_arm_alone "$VWS" __nurl_fn.more "$NOV" '/^  store { i1, i64 } %r11,/d'
 ed1 a_match_whose_second_test_is_the_first_again "$VWS" __nurl_fn.more "$NOV" 's/icmp eq i1 %r9, 0/icmp eq i1 %r9, 1/'
+ed1 a_slot_stored_in_part_alone "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zs = alloca { i64, i64 }\n  %zp = getelementptr { i64, i64 }, ptr %zs, i32 0, i32 0\n  store i64 0, ptr %zp\n  %zq = getelementptr { i64, i64 }, ptr %zs, i32 0, i32 1\n  %zv = load i64, ptr %zq/'
+ed1 a_match_whose_tests_are_of_a_bit_read_twice "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zb = alloca i1\n  store i1 0, ptr %zb/;s/^  %r[09] = extractvalue .*/XX&/;s/^XX  \(%r[09]\) = .*/  \1 = load i1, ptr %zb/;s/^  br i1 %r1, .*/  store i1 1, ptr %zb\n&/'
 ed1 a_match_whose_second_test_is_of_another_value "$VWS" __nurl_fn.more "$NOV" 's/^  %r9 = .*/  %r9 = load i1, ptr @g_other/'
 # (AGORA-1969) A result owned on some calls and lent on others, read as two paths: its
 # drop flag turned round, always up (a lent one released), never (an owned one leaked),

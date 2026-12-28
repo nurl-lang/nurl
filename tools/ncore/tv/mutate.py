@@ -89,10 +89,11 @@ def main():
         def ok(path, f):
             r = subprocess.run([o.cert, 'tv', path, '--sums', o.core, '--fn', f, '--journal'],
                                capture_output=True, text=True).stdout
-            m = re.search(r'^validated (\d+), unsupported \d+, mismatch \d+', r, re.M)
+            m = re.search(r'^validated (\d+), unsupported (\d+), mismatch (\d+)', r, re.M)
             if not m:
                 sys.exit(f'mutate.py: no answer about {f}')
-            return m[1] == '1'
+            # (more than one: a `simd` function's tiers)
+            return int(m[1]) > 0 and m[2] == m[3] == '0'
 
         def ask(q):
             n, (f, k, new, _) = q
@@ -134,7 +135,11 @@ def main():
         known = {l.rstrip('\n') for l in open(o.known) if l.strip() and l[0] != '#'}
     new = [s for s in out if s not in known]
     # (one listed that is refused now is no longer one)
-    gone = sorted(s for s in known - set(out) if s.split(' ')[1] in regs)
+    # (of the lines asked for: a function's text is its own, registers renamed)
+    asked = {plain(f, lines[k]) for f, a, b in functions(lines, o.fns) for k in range(a, b)
+             if re.search(o.lines, lines[k])}
+    gone = sorted(s for s in known - set(out)
+                  if s.split(' ')[1] in regs and s.split(' | ')[1].split(' => ')[0].removesuffix(' =>') in asked)
     for s in new:
         print(s)
     for s in gone:

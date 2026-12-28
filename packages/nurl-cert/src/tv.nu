@@ -1884,9 +1884,13 @@ $ `tv_init.nu`
 }
 
 // (AGORA-1973) The registers that hold what a function's caller owns: a parameter it is
-// lent and does not change through its handle, and the slot nurlc stores it in.
-@ __tv_lent_homes TvPtrInfo pi ( HashMap String i ) lent → ( HashMap String i ) {
+// lent and does not change through its handle, the slot nurlc stores it in, and each slot
+// something out of one is stored in (a second name of it, a field, an element), but for one
+// that takes it where its callee says at run time that it is the function's own (`select i1
+// %own, i8* %r, i8* null`). A block of the heap one is put in is the function's.
+@ __tv_lent_homes TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) lent → ( HashMap String i ) {
     : ( HashMap String i ) o ( map_new [String i] )
+    : ( Vec LlStore ) left ( vec_new [LlStore] )
     : ~ i k 0
     ~ < k ( vec_len [String] . pi all_lines ) {
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
@@ -1895,7 +1899,15 @@ $ `tv_init.nu`
             ? & == . st status 1 ( ll_map_has lent ( string_data . st val ) ) {
                 ( ll_map_set o ( string_data . st val ) 1 )
                 ( ll_map_set o ( string_data . st ptr ) 1 )
-            } {}
+            } {
+                ? & == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
+                    : i di ( ll_map_get . pi def_idx ( string_data . st val ) )
+                    : String d ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . pi def_rhs di ) )
+                    : i pd ( ll_map_get . pi def_idx ( string_data . st ptr ) )
+                    : b frame & >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `alloca ` )
+                    ? & frame ! & ( string_starts_with d `select ` ) ( string_ends_with d ` null` ) { ( vec_push [LlStore] left st ) } {}
+                } {}
+            }
         } {}
         = k + k 1
     }
@@ -1904,6 +1916,22 @@ $ `tv_init.nu`
     ~ < k ( vec_len [String] ks ) {
         ( ll_map_set o ( string_data ( vec_at [String] ks k ) ) 1 )
         = k + k 1
+    }
+    : ~ b more > ( map_len [String i] o ) 0
+    ~ more {
+        = more F
+        = k 0
+        ~ < k ( vec_len [LlStore] left ) {
+            : LlStore st ( vec_at [LlStore] left k )
+            ? ! ( ll_map_has o ( string_data . st ptr ) ) {
+                : ( HashMap String i ) seen ( map_new [String i] )
+                ? ( __tv_derives_tracked ctx pi meta slot_idx o T ( string_data . st val ) seen 0 ) {
+                    ( ll_map_set o ( string_data . st ptr ) 1 )
+                    = more T
+                } {}
+            } {}
+            = k + k 1
+        }
     }
     ^ o
 }
@@ -1935,12 +1963,15 @@ $ `tv_init.nu`
     // owns memory: a number or a pointer handed back is not - review of
     // github#2872)
     ? & & ! only ( __tv_call_fresh ctx pi reg ) ( __tv_call_ret_aggr ( string_data d ) ) { ^ T } {}
-    // (AGORA-1973) an address in what a parameter holds, handed back (`string_data`)
+    // (AGORA-1973) an address in what a parameter holds, handed back (`string_data`), or
+    // a part of it lent
     ? | ( nc_is fw `call` ) ( nc_is fw `tail` ) {
-        ? == 0 ( map_len [String i] . ctx ret_in ) { ^ F } {}
         : LlCall dc ( ll_parse_call ( string_data d ) )
         ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
-        : i mk ( ll_map_get . ctx ret_in ( string_data ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 ) ) )
+        : String dn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+        : i mp ( ll_map_get . ctx ret_in ( string_data dn ) )
+        : i ml ( ll_map_get . ctx lend_of ( string_data dn ) )
+        : i mk | ? < mp 0 0 mp ? < ml 0 0 ml
         : ~ i ak 0
         ~ & > mk 0 < ak ( vec_len [String] . dc arg_regs ) {
             ? & != 0 & mk << 1 ak ( __tv_derives_tracked ctx pi meta slot_idx dead_slot only ( string_data ( vec_at [String] . dc arg_regs ak ) ) seen + depth 1 ) { ^ T } {}
@@ -8900,7 +8931,7 @@ $ `tv_init.nu`
                     // name; the parameters' slots are looked for at the first one
                     ? & ( __tv_of_program fname ) ( __tv_raw_gives ( string_data . pc callee ) ) {
                         ? ! homes_done {
-                            = homes ( __tv_lent_homes pinfo lent_same )
+                            = homes ( __tv_lent_homes ctx pinfo meta slot_idx lent_same )
                             = homes_done T
                         } {}
                         : ~ i hk 0

@@ -6,7 +6,8 @@
 // the function: does some path from the entry come to a load of it (or of a part of it)
 // with no store to it before? Any other use of its address, a call it is handed to, say,
 // counts as a store: what is done there is not followed. Nor is a part of a slot reached
-// for past it, by a `getelementptr` that steps over the slot itself.
+// for past it, by a `getelementptr` that steps over the slot itself. What is done with the
+// address of one part of a slot stores nothing for the whole: the others may be unset.
 //
 // A load whose slot is stored in its own block, or in the entry, is answered as the lines
 // are read. For any other the blocks are gone through from the load backwards, up to the
@@ -19,8 +20,8 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 
-// The slots by register: `%rN` by its number, any other by its name; both 1 more than the
-// slot's index, 0 for no slot.
+// The slots by register: `%rN` by its number, any other by its name; both twice 1 more than
+// the slot's index, and 1 for the address of a part of it; 0 for no slot.
 : TiRegs {
     ( Vec i ) num
     ( HashMap String i ) named
@@ -62,7 +63,7 @@ $ `llvm_ir.nu`
     ^ z
 }
 
-// The slots line `l` names, each 1 more than its index, into `hits`, which is emptied
+// The slots line `t` names, as TiRegs has them, into `hits`, which is emptied
 // first: 1 for a load, 0 for any other, -1 for an address past the slot. What `rhs`, the
 // place past its ` = ` or -1, makes an address of a slot's is the slot's from here on.
 @ __ti_line TiRegs rs ( Slice u ) t i a i rhs ( Vec i ) hits → i {
@@ -76,9 +77,14 @@ $ `llvm_ir.nu`
             : i s ( __ti_get rs t k z )
             ? > s 0 {
                 ? made {
-                    // (`…, i32 0, …`: the first number steps over whole slots)
-                    ? & | ( ll_at t z `, i32 ` ) ( ll_at t z `, i64 ` ) & < + z 6 n & != ( slice_byte t + z 6 ) 37 != ( slice_byte t + z 6 ) 48 { ^ -1 } {}
-                    ( __ti_put rs t a ( __ti_end t a n ) s )
+                    // (`…, i32 0, …`: the first number steps over whole slots, and one
+                    // not written there may)
+                    ? & | ( ll_at t z `, i32 ` ) ( ll_at t z `, i64 ` ) ! | ( ll_at t + z 6 `0,` ) & ( ll_at t + z 6 `0` ) == n + z 7 { ^ -1 } {}
+                    // (a second number names a part)
+                    : ~ i q + z 6
+                    ~ & < q n != ( slice_byte t q ) 44 { = q + q 1 }
+                    : b part & & ( ll_at t rhs `getelementptr ` ) < + z 6 n < q n
+                    ( __ti_put rs t a ( __ti_end t a n ) ? & part == % s 2 0 + s 1 s )
                     ^ 0
                 } {}
                 ( vec_push [i] hits s )
@@ -123,7 +129,11 @@ $ `llvm_ir.nu`
     : i dn ( string_len d )
     : b one ( string_ends_with d `, 1` )
     ? | ! ( string_starts_with d `icmp eq i1 %` ) & ! one ! ( string_ends_with d `, 0` ) { ^ ( __ti_no_tag ) } {}
-    : String of ( __ti_def b ( string_substr d 11 - dn 14 ) )
+    // (one value: the same register, or the same part of one. What two loads read may
+    // differ)
+    : String r ( string_substr d 11 - dn 14 )
+    : String rd ( __ti_def b r )
+    : String of ? ( string_starts_with rd `extractvalue ` ) rd r
     ^ @ TiTag { T of one ( string_clone . bc t_lab ) ( string_clone . bc e_lab ) }
 }
 
@@ -207,7 +217,7 @@ $ `llvm_ir.nu`
                     // (the journal's own array of addresses is none of the frame's values)
                     ? ! ( ll_at t a `%__jc` ) {
                         ( vec_push [i] last -1 )
-                        ( __ti_put rs t a ( __ti_end t a rhs ) ( vec_len [i] last ) )
+                        ( __ti_put rs t a ( __ti_end t a rhs ) * 2 ( vec_len [i] last ) )
                     } {}
                 } {
                     : i what ( __ti_line rs t a rhs hits )
@@ -215,14 +225,15 @@ $ `llvm_ir.nu`
                     : b load == what 1
                     : ~ i h 0
                     ~ < h ( vec_len [i] hits ) {
-                        : i s - ( vec_at [i] hits h ) 1
+                        : i got ( vec_at [i] hits h )
+                        : i s - / got 2 1
                         : i at ( vec_at [i] last s )
                         // (stored in the entry, or in this block: every load from here is of that)
                         ? & != at 0 != at bi {
-                            ? ! load {
-                                ( vec_set [i] last s bi )
-                                ? != bi 0 { ( vec_push [i] st_s s ) ( vec_push [i] st_b bi ) } {}
-                            } {
+                            ? ! load { ? == % got 2 0 {
+                                    ( vec_set [i] last s bi )
+                                    ? != bi 0 { ( vec_push [i] st_s s ) ( vec_push [i] st_b bi ) } {}
+                                } {} } {
                                 ? == bi 0 { ^ unset } {}
                                 ( vec_push [i] ld_s s )
                                 ( vec_push [i] ld_b bi )

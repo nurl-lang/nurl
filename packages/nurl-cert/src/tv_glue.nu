@@ -763,6 +763,12 @@ $ `tv_help.nu`
     : ( Vec String ) fs ( ll_split_top ( slice_of_str ( string_data b ) ) 1 - ( string_len b ) 1 )
     ? != 1 ( vec_len [String] fs ) { ^ T } {}
     ? ( ll_map_has . ctx enum_ty ty ) { ^ F } {}
+    // (one with a `% Drop` of the program's own is: the destructor runs for a null pointer
+    // too. The core IR has a summary of what the program wrote, and none of a destructor
+    // nurlc did)
+    : String ud ( string_from `__nurl_fn.drop__` )
+    ( string_push_str ud ( string_data ( __tg_mangle ty ) ) )
+    ? ( ll_map_has . ctx sink_of ( string_data ud ) ) { ^ T } {}
     ^ ( __tge_boxed ctx m ( string_data ( vec_at [String] fs 0 ) ) + depth 1 )
 }
 
@@ -1078,7 +1084,9 @@ $ `tv_help.nu`
     : LlFn f ( vec_at [LlFn] . m fns fi )
     ? | . f unread != 1 ( vec_len [String] . f params ) { ^ @ ?( Vec i ) { F } } {}
     ? ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ @ ?( Vec i ) { F } } {}
-    : TgeBody r ( __tge_body ctx m memo e f root T vk depth )
+    // (its registers are its own)
+    : TgEn se @ TgEn { ( map_new [String i] ) ( vec_clone [TvPay] . e pays ) ( vec_clone [i] . e vs ) ( vec_clone [i] . e es ) ( vec_clone [i] . e bs ) . e n_slots }
+    : TgeBody r ( __tge_body ctx m memo se f root T vk depth )
     ? ! . r ok { ^ @ ?( Vec i ) { F } } {}
     ( ll_map_set . memo ix ( string_data key ) ( vec_len [( Vec i )] . memo parts ) )
     ( vec_push [( Vec i )] . memo parts ( vec_clone [i] . r gone ) )
@@ -1424,11 +1432,12 @@ $ `tv_help.nu`
     ? == 0 ( string_len l ) { ^ T } {}
     : String hn ( string_clone . ( ll_parse_call ( string_data l ) ) callee )
     ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ F } {}
-    : i pat ( nurl_str_find ( string_data l ) `ptr @__nurl_fn.drop_ptr__` )
+    : i pat ( nurl_str_find ( string_data l ) `@__nurl_fn.drop_ptr__` )
     ? < pat 0 { ^ T } {}
-    : String rest ( string_substr l + pat 5 - - ( string_len l ) pat 5 )
-    : i cut ?? ( string_index_of rest `,` ) { T q → q F → ( string_len rest ) }
-    ^ ( __tg_right m ctx memo journal panics ( string_data ( string_substr rest 0 cut ) ) )
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : ~ i z + pat 1
+    ~ & < z ( slice_len [u] t ) ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+    ^ ( __tg_right m ctx memo journal panics ( string_data ( ll_cut t + pat 1 - - z pat 1 ) ) )
 }
 
 // Does `op` journal a part released already, or may it panic with one released since its

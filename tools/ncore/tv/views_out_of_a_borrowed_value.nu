@@ -3,7 +3,8 @@
 // the same out of a local that is released at the end. selftest.sh reads `chosen`'s past
 // that release, and hands `field`'s to a function that takes it. `of_two` and `of_chosen`
 // hand back a view of either of two parameters, which selftest.sh has their summary say
-// of one alone; `more` joins the two arms of a match, one of which it leaves empty.
+// of one alone; `renamed` and `twice` name a parameter, or its field, again, and selftest.sh
+// frees that name's bytes; `more` joins the two arms of a match, one of which it leaves empty.
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -45,6 +46,17 @@ $ `stdlib/core/vec.nu`
     ^ . r name
 }
 
+@ renamed Row r → i {
+    : Row q r
+    ^ ( len . q name )
+}
+
+@ twice Row r → i {
+    : String n . r name
+    : String m n
+    ^ ( len m )
+}
+
 @ more ? i o → ?i { ^ ?? o { T x → @ ?i { T + x 1 } F → @ ?i { F } } }
 
 @ main → i {
@@ -53,5 +65,7 @@ $ `stdlib/core/vec.nu`
     : Row r @ Row { ( string_from `two` ) ws 0 }
     : i two + ( string_len ( of_two r r 1 ) ) ( string_len ( of_chosen r r 0 ) )
     : i one ?? ( more @ ?i { T 0 } ) { T x → x F → 0 }
-    ^ - + + + + ( field r ) ( element r ) ( chosen 1 ) two one 32
+    ( nurl_println ( string_data . r name ) )
+    : i again + ( renamed r ) ( twice r )
+    ^ - + + + + + ( field r ) ( element r ) ( chosen 1 ) two one again 38
 }
