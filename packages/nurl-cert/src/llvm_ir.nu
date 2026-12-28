@@ -1023,12 +1023,15 @@ $ `util.nu`
 
 // Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?
 @ ll_has_reg_tok s text s reg → b {
+    // (most lines do not hold it at all)
+    : i at ( nurl_str_find text reg )
+    ? < at 0 { ^ F } {}
     : ( Slice u ) t ( slice_of_str text )
     : ( Slice u ) r ( slice_of_str reg )
     : i n ( slice_len [u] t )
     : i m ( slice_len [u] r )
     ? == m 0 { ^ F } {}
-    : ~ i k 0
+    : ~ i k at
     ~ <= + k m n {
         ? ( ll_at t k reg ) {
             : i after + k m

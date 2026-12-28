@@ -3096,10 +3096,78 @@ $ `tv_env.nu`
 }
 
 // (AGORA-1258) Is slot `sl` used only as itself: its alloca, whole loads
-// from it and whole stores into it (not of its own address)? (AGORA-1937: and
-// fields of it read or written in place, by an address used for nothing else,
-// as the walk reads them of a slot with a flag.) Comments are no use.
+// from it and whole stores into it (not of its own address)? (AGORA-1937: and a
+// field of it read in place, by an address used for nothing else, or one that holds
+// a number written so.) Comments are no use.
 @ __tv_whole_only s sl ( Vec String ) lines → b { ^ ( __tv_only_accessed sl lines T ) }
+
+// (AGORA-1943) The tracked slot that address `p` is a field's of (`getelementptr` on
+// it, of a field of a field too), or -1.
+@ __tv_field_slot TvPtrInfo pi ( HashMap String i ) slot_idx s p i depth → i {
+    : i di ( ll_map_get . pi def_idx p )
+    ? | < di 0 > depth 16 { ^ -1 } {}
+    : s d ( string_data ( vec_at [String] . pi def_rhs di ) )
+    ? == 0 ( nurl_str_starts d `getelementptr` ) { ^ -1 } {}
+    : ( Slice u ) t ( slice_of_str d )
+    : ( Vec String ) ws ( ll_split_top t 14 ( slice_len [u] t ) )
+    ? < ( vec_len [String] ws ) 2 { ^ -1 } {}
+    : ( Vec String ) bs ( string_split ( string_trim ( vec_at [String] ws 1 ) ) ` ` )
+    : s base ( string_data ( vec_at [String] bs - ( vec_len [String] bs ) 1 ) )
+    : i si ( ll_map_get slot_idx base )
+    ^ ? >= si 0 si ( __tv_field_slot pi slot_idx base + depth 1 )
+}
+
+// The type of part `key` (`1`, `0,2`) of the value line `l` (`… = extractvalue T %v,
+// key`) reads it out of; `` where it is not to be told.
+@ __tv_part_type LlMod m s l s key → String {
+    : i at ( nurl_str_find l `extractvalue ` )
+    ? < at 0 { ^ ( string_new ) } {}
+    : ~ i e 0
+    : ~ String ty ?? ( ll_take_type ( slice_of_str l ) + at 13 e ) { T t → t F → ( string_new ) }
+    : ( Vec String ) ks ( string_split ( string_from key ) `,` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ks ) {
+        : i ni ( ll_map_get . m type_idx ( string_data ty ) )
+        ? >= ni 0 { = ty ( string_clone ( vec_at [String] . m type_body ni ) ) } {}
+        ? | ! ( string_starts_with ty `{` ) ! ( string_ends_with ty `}` ) { ^ ( string_new ) } {}
+        : ( Vec String ) fs ( ll_split_top ( slice_of_str ( string_data ty ) ) 1 - ( string_len ty ) 1 )
+        : i ix ( nurl_str_to_int ( string_data ( vec_at [String] ks k ) ) )
+        ? | < ix 0 >= ix ( vec_len [String] fs ) { ^ ( string_new ) } {}
+        : String nx ( string_clone ( vec_at [String] fs ix ) )
+        = ty nx
+        = k + k 1
+    }
+    ^ ty
+}
+
+// …and is what such a load gives, `r` of type `ty`, no view to follow?
+@ __tv_field_plain String ty s r ( Vec String ) lines → b {
+    ? ( __tv_num_field ty ( string_from r ) lines ) { ^ T } {}
+    ? ! | ( string_ends_with ty `*` ) ( nc_is ty `ptr` ) { ^ F } {}
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : s ls ( string_data ( vec_at [String] lines k ) )
+        ? && ( ll_has_reg_tok ls r ) || >= ( nurl_str_find ls `ptrtoint ` ) 0 >= ( nurl_str_find ls `store ` ) 0 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Is `v`, of type `ty`, a number, and no address in the form of one (an enum's
+// payload: `inttoptr i64 %v`, `%v = ptrtoint …`)?
+@ __tv_num_field String ty String v ( Vec String ) lines → b {
+    ? ! | | ( nc_is ty `double` ) ( nc_is ty `float` ) & ( string_starts_with ty `i` ) ! ( string_contains ty `*` ) { ^ F } {}
+    ? ! ( ll_is_reg ( string_data v ) ) { ^ T } {}
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : s ls ( string_data ( vec_at [String] lines k ) )
+        ? && ( ll_has_reg_tok ls ( string_data v ) ) || >= ( nurl_str_find ls `inttoptr ` ) 0 >= ( nurl_str_find ls `ptrtoint ` ) 0 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
 
 @ __tv_only_accessed s sl ( Vec String ) lines b fields → b {
     : i n ( vec_len [String] lines )
@@ -3114,7 +3182,7 @@ $ `tv_env.nu`
             : LlStore ps ( ll_parse_store ls )
             : ~ b ok | | & == . pa status 1 ( nc_is . pa reg sl )
             & == . pl status 1 ( nc_is . pl ptr sl )
-            & & == . ps status 1 ( nc_is . ps ptr sl ) ! ( nc_is . ps val sl )
+            & & & == . ps status 1 ( nc_is . ps ptr sl ) ! ( nc_is . ps val sl ) | fields ( __tv_num_field . ps ty . ps val lines )
             ? ! ok {
                 : String r ( ll_first_word ( string_data tr ) )
                 ? ( nc_is r sl ) { = ok ! fields } {
@@ -5929,6 +5997,9 @@ $ `tv_env.nu`
     // into a tracked slot (the raw-memory guard's walk reads it; a register
     // names one value on every path, so this holds for the function)
     : ( HashMap String i ) dead_slot ( map_new [String i] )
+    // (AGORA-1943) the loads of a field in place -> the register that names the value
+    // each is a view of
+    : ( HashMap String i ) fld_vw ( map_new [String i] )
     // the last line of each block that loads each slot (`<block>\t<ptr>`):
     // a flag clear with a load of its slot still to come in the block is
     // deferred to that load (the move)
@@ -6287,7 +6358,9 @@ $ `tv_env.nu`
                 = mvq + mvq 1
             }
         } {}
-        : i mv_before ( map_len [String i] . pinfo mv_slot )
+        // (what a register of this block is first found to be a view of is no news to
+        // a block walked before: counted in as it is found)
+        : ~ i mv_before ( map_len [String i] . pinfo mv_slot )
         : ( Vec TvOp ) ops ( vec_new [TvOp] )
         : ( Vec i ) hands ( vec_new [i] )
         : ( Vec i ) out_succs ( vec_new [i] )
@@ -6791,6 +6864,27 @@ $ `tv_env.nu`
                                     = handled T
                                 } } }
                     } {
+                        // (AGORA-1943) a field of a tracked slot's value, read in place,
+                        // is a view of that value: named by a register of its own, so
+                        // that a use past the value's release is seen, whatever the
+                        // slot holds then. (A number is no view, nor is a raw pointer
+                        // the body makes a word of or stores: it is handed on by means
+                        // the walk does not read.)
+                        : ~ i fsi ( __tv_field_slot pinfo slot_idx ptr 0 )
+                        ? >= fsi 0 { ? ( __tv_field_plain . pl ty r . pinfo all_lines ) { = fsi -1 } {} } {}
+                        ? & >= fsi 0 ! ( vec_at [b] slot_jonly fsi ) {
+                            : TvOp frop @ TvOp { OP_READ fsi 0 }
+                            ? ! ( tv_step_abs abs frop ) { ^ ( __tv_res_unsup fname `a field read of a value that may have been released or moved out` ) } {}
+                            ( vec_push [TvOp] ops frop )
+                            : i fvr ( __tv_get_vslot vslot_map total_slots r abs )
+                            : TvOp fcop @ TvOp { OP_COPY fvr fsi }
+                            ? ! ( tv_step_abs abs fcop ) { ^ ( __tv_res_unsup fname `load copy failed` ) } {}
+                            ( vec_push [TvOp] ops fcop )
+                            ? ! ( ll_map_has . pinfo mv_n r ) { = mv_before + mv_before 1 } {}
+                            ( __tv_mv_add pinfo r fvr )
+                            ( ll_map_set fld_vw r fvr )
+                            = handled T
+                        } {}
                         ? ( ll_map_has borrowed ptr ) {
                             : i bv ( ll_map_get . meta bor_val ptr )
                             // (AGORA-1126) views of different blocks on different
@@ -7477,7 +7571,16 @@ $ `tv_env.nu`
                                     ( ll_map_set . meta reg_slot ( string_data xr ) evs )
                                     ? ( ll_map_has . meta reg_maybe ( string_data elt ) ) { ( ll_map_set . meta reg_maybe ( string_data xr ) 1 ) } {}
                                     = handled T
-                                } {}
+                                } {
+                                    // (AGORA-1943) any other part of a value the walk
+                                    // names is a view of it, but a number
+                                    ? & & == 0 ( string_len elt ) ! ( __tv_num_field ( __tv_part_type m ls ( string_data xkey ) ) xr . pinfo all_lines ) | >= ( ll_map_get . meta reg_slot ( string_data xagg ) ) 0 > ( ll_map_get . pinfo mv_n ( string_data xagg ) ) 0 {
+                                        : i mvb ( map_len [String i] . pinfo mv_slot )
+                                        : b first ! ( ll_map_has . pinfo mv_n ( string_data xr ) )
+                                        ( __tv_mv_add_of pinfo meta ( string_data xr ) ( string_data xagg ) )
+                                        ? first { = mv_before + mv_before - ( map_len [String i] . pinfo mv_slot ) mvb } {}
+                                    } {}
+                                }
                             } {}
                         } {}
                     }
@@ -7703,7 +7806,9 @@ $ `tv_env.nu`
                             ? >= vs 0 { ( ll_map_set . meta bor_val dst vs ) } {
                                 // (AGORA-1126) a view of any of several blocks
                                 // (mv_n): the slot holds a view of each
-                                : i smn ( ll_map_get . pinfo mv_n sv )
+                                // (…but a member of a value a slot of the graph keeps
+                                // whole, on the second walk, is a view of that slot, below)
+                                : i smn ? & g_tv_flagless != -1 ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr . pinfo local slot_idx borrowed ) 0 ( ll_map_get . pinfo mv_n sv )
                                 ? > smn 0 {
                                     : ( Vec i ) scs ( vec_new [i] )
                                     : ~ i sq 0
@@ -7767,6 +7872,11 @@ $ `tv_env.nu`
                                     ? > ( string_len whole ) 0 {
                                         : i wv ( __tv_get_vslot vslot_map total_slots ( string_data whole ) abs )
                                         : String was ( __tv_part_text pinfo sv )
+                                        // (a result given up already on this path has
+                                        // nothing more to give)
+                                        ? & < ( tv_ss_grp abs wv ) 0 != ( vec_at [i] . abs sk wv ) SS_EMPTY {
+                                            ^ ( __tv_res_unsup fname `a part taken out of a result given up already` )
+                                        } {}
                                         ? < ( tv_ss_grp abs wv ) 0 {
                                             : TvOp wop @ TvOp { OP_NEW wv 0 }
                                             ( vec_push [TvOp] ops wop )
@@ -8091,6 +8201,12 @@ $ `tv_env.nu`
                             } {}
                         } {
                             // Store into non-tracked memory (`dst`): hand-on ONLY if `ptr_root(dst) == 1 ("other")`
+                            // (AGORA-1943) a constant written over an owning field of a
+                            // tracked slot: what the field held has no owner after it,
+                            // and the walk has no name for that part
+                            ? & & ! sv_reg ( tv_owns ctx m ( string_data . ms ty ) ) >= ( __tv_field_slot pinfo slot_idx dst 0 ) 0 {
+                                ^ ( __tv_res_unsup fname `an owning field of a slot written over in place` )
+                            } {}
                             // (AGORA-1209) a non-escaping local shuttle `alloca i8*`
                             // carrying a run-time raw-text hand-over keeps that
                             // owner's virtual slot so every load aliases it; any
@@ -8398,6 +8514,19 @@ $ `tv_env.nu`
                 } {}
             } {}
 
+            // (AGORA-1943) a call run again (a loop) gives a new result: what a part of
+            // the one before was taken out of is no more
+            ? & == lk 3 > ( map_len [String i] part_first ) 0 {
+                : LlCall nc ( ll_parse_call ls )
+                ? & > ( string_len . nc res ) 0 ( ll_map_has part_first ( string_data . nc res ) ) {
+                    : i nv ( __tv_get_vslot vslot_map total_slots ( string_data . nc res ) abs )
+                    ? & < ( tv_ss_grp abs nv ) 0 != ( vec_at [i] . abs sk nv ) SS_EMPTY {
+                        : TvOp nop @ TvOp { OP_PUT nv 0 }
+                        ? ( tv_step_abs abs nop ) { ( vec_push [TvOp] ops nop ) } {}
+                    } {}
+                } {}
+            } {}
+
             // 11. General `call` (sink handovers)
             ? & ! handled == lk 3 {
                 : LlCall pc ( ll_parse_call ls )
@@ -8428,9 +8557,9 @@ $ `tv_env.nu`
                         ? & . pc has_callee ( string_starts_with . pc callee `@` ) {
                             : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
                             : i csi ( ll_map_get . ctx sink_of ( string_data cn ) )
-                            // (AGORA-1943) a destructor, whose summary says nothing of
-                            // what it releases, takes what it is given
-                            ? & ( __tv_is_destructor ctx m fname pc ) ( ll_is_reg ( string_data ( vec_at [String] . pc arg_regs 0 ) ) ) {
+                            // (AGORA-1943) a destructor takes what it is given, where
+                            // its summary, if it has one, does not say so below
+                            ? & & | < csi 0 ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs csi ) 0 ) ( __tv_is_destructor ctx m fname pc ) ( ll_is_reg ( string_data ( vec_at [String] . pc arg_regs 0 ) ) ) {
                                 ( vec_push [String] sink_regs ( string_clone ( vec_at [String] . pc arg_regs 0 ) ) )
                             } {}
                             ? >= csi 0 {
@@ -9460,6 +9589,21 @@ $ `tv_env.nu`
                     : i shvs ( ll_map_get . meta shuttle_val ( string_data ( vec_at [String] shks shi ) ) )
                     ? & >= shvs 0 != shvs TV_SH_NULL { ( vec_push [i] live_vs shvs ) } {}
                     = shi + shi 1
+                }
+            } {}
+            // (AGORA-1943) a view of a field that is read no more names nothing
+            ? > ( map_len [String i] fld_vw ) 0 {
+                : ( Vec String ) fks ( map_keys [String i] fld_vw )
+                : ~ i fq 0
+                ~ < fq ( vec_len [String] fks ) {
+                    : s frn ( string_data ( vec_at [String] fks fq ) )
+                    : i fvs ( ll_map_get fld_vw frn )
+                    ? & & & ! ( __tv_live pinfo live_out lob frn ) ! ( tv_vec_has_i live_vs fvs ) != ( vec_at [i] . abs sk fvs ) SS_EMPTY != ( vec_at [i] . abs sk fvs ) SS_CLEARED {
+                        : TvOp fop @ TvOp { OP_OFF fvs 0 }
+                        ( vec_push [TvOp] ops fop )
+                        ? ! ( tv_step_abs abs fop ) { ( __tv_soft_last abs ops lax_mis `value leaks when its register goes dead` ) } {}
+                    } {}
+                    = fq + fq 1
                 }
             } {}
             = ri 0

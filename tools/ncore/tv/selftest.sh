@@ -1157,6 +1157,11 @@ ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
   "$NURLC" "$2" > "$TMP/lw.ll" && "$NURLC" --emit-core "$2" > "$TMP/lw.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
   sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
   if [ -n "$5" ] && cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  # (a positive control: its graph checked by the kernel too)
+  if [ "$4" = "validated 1, unsupported 0, mismatch 0" ]; then
+    if vok "$3" "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
   case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3" | tail -1)" in
     "$4"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
@@ -1211,6 +1216,20 @@ ed1 a_payload_of_a_result_taken_beside_a_release_of_the_whole "$PAY" __nurl_fn.m
 ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," 's/^  ret void/  call void @__nurl_fn.drop_glue__W(%W %r4)\n&/'
 ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
 ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
+# (a part taken out of a result a second time, once the first is released)
+ed1 a_payload_of_a_result_released_then_taken_again "$PAY" __nurl_fn.made "validated 0," 's/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zq = extractvalue { i1, %String } %r0, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\n  %zu = extractvalue { i1, %String } %r0, 1\n  store %String %zu, %String* %zt\n  call void @__dropif_String(i1 true, ptr %zt)\n&/'
+# (AGORA-1943) A field read in place is a view of the value it is read out of, and so
+# is a part of that field, or of the whole: used past the value's release, or written
+# over by a constant, there is no answer
+FLD="$D/field_read_in_place.nu"
+for f in f g; do ed1 "a_field_read_in_place_in_${f}" "$FLD" "__nurl_fn.$f" "validated 1, unsupported 0, mismatch 0" ""; done
+LK='call i64 @__nurl_fn.look(%String'
+ed1 a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  ret i64 %r28/  %zz = '"$LK"' %r11)\n&/'
+ed1 a_field_used_past_the_hand_over_of_its_value "$FLD" __nurl_fn.g "validated 0," 's/^  %r23 = add/  %zz = '"$LK"' %r11)\n&/'
+ed1 a_part_of_a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %ze = extractvalue %String %r11, 0\n&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+ed1 a_part_of_the_whole_used_past_its_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zw = load %W, ptr %r8\n  %zf = extractvalue %W %zw, 0\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+ed1 a_field_s_block_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_fn.${f%:*}" "validated 0," 's/^  '"${f#*:}"' = /  store %String zeroinitializer, ptr %r10\n&/'; done
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
