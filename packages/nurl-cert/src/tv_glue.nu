@@ -85,6 +85,38 @@ $ `tv_help.nu`
     ^ ( string_substr t 1 - ( string_len t ) 1 )
 }
 
+// Is `nm` what nurlc calls type `ty`, which has no name of its own in LLVM, in the names of
+// its destructors and helpers (compiler/nurlc.nu, __drop_mangle): an option or a result by
+// the name of its layout (`__opt.String`, or `w__opt.String`), a slice by its element's?
+@ __tg_names LlMod m String nm s ty → b {
+    ? ( string_starts_with nm `sl.` ) { ^ ( __tg_slice_name nm ty ) } {}
+    ? ( __tg_is_closure ty ) { ^ ( string_starts_with nm `fn` ) } {}
+    : String t ( string_from `%` )
+    ( string_push_str t ( string_data ? ( string_starts_with nm `w__opt.` ) ( string_substr nm 1 - ( string_len nm ) 1 ) ( string_clone nm ) ) )
+    ^ && ( string_starts_with t `%__opt.` ) ( nc_is ( __tg_ll m t ) ty )
+}
+
+// `sl.i64` for `{i64*,i64}`, `sl..H` for `{%H*,i64}`, `sl.sl.i64` for a slice of those.
+@ __tg_slice_name String nm s ty → b {
+    : i n ( nurl_str_len ty )
+    ? ! && && ( string_starts_with nm `sl.` ) > n 7 && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `*,i64}` ) { ^ F } {}
+    : String rest ( string_substr nm 3 - ( string_len nm ) 3 )
+    : s el ( nurl_str_slice ty 1 - n 7 )
+    ? ( __tg_slice_name rest el ) { ^ T } {}
+    // (a byte no name holds is `$` and a letter; an unsigned number is its width's)
+    : String w ( string_new )
+    : ( Slice u ) t ( slice_of_str el )
+    : ~ i k 0
+    ~ < k ( slice_len [u] t ) {
+        : i c ( slice_byte t k )
+        : s x ? == c 42 `$P` ? == c 123 `$L` ? == c 125 `$R` ? == c 44 `$_` ? == c 40 `$O` ? == c 41 `$C` ? == c 37 `.` ``
+        ? > ( nurl_str_len x ) 0 { ( string_push_str w x ) } { ( string_push_char w c ) }
+        = k + k 1
+    }
+    ? ( string_eq rest w ) { ^ T } {}
+    ^ && && ( string_starts_with rest `u` ) ( string_starts_with w `i` ) ( nc_is ( string_substr rest 1 - ( string_len rest ) 1 ) ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) )
+}
+
 // Is `callee` (no `@`) the destructor of a value of type `ty`, whole: `drop__T`, or
 // the method a library handle's is named by, `Mutex_drop`, `Shared_drop__T`? What its
 // one parameter is typed as is checked by the caller. A part of one
@@ -543,6 +575,33 @@ $ `tv_help.nu`
     ^ @ TgRes { 0 @ TvFnRes { ( string_from name ) 1 ( string_new ) F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) } `` 0 ( vec_new [TvOp] ) ( vec_new [( Vec TvOp )] ) ( vec_new [( Vec i )] ) ( vec_new [b] ) F }
 }
 
+// The destructor function `name` is a stage of (`drop__T.from1`, of `drop__T`): the
+// longest name of a function before one of its dots; empty where it is none.
+@ __tg_stage_of TvCtx ctx String name → String {
+    ? ! | | ( string_contains name `.from` ) ( string_contains name `.unw` ) ( string_contains name `.rest` ) { ^ ( string_new ) } {}
+    : ( Slice u ) t ( slice_of_str ( string_data name ) )
+    : ~ i k - ( string_len name ) 1
+    ~ > k 0 {
+        ? == ( slice_byte t k ) 46 {
+            : String w ( string_substr name 0 k )
+            ? ( ll_map_has . ctx fn_ix ( string_data w ) ) { ^ w } {}
+        } {}
+        = k - k 1
+    }
+    ^ ( string_new )
+}
+
+@ __tg_may_panic LlFn f ( @ b String ) panics → b {
+    : LlBlock b ( vec_at [LlBlock] . f blocks 0 )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . b lines ) {
+        : String l ( vec_at [String] . b lines k )
+        ? && ( string_contains l `call ` ) ( panics ( string_clone l ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Function `f` read as a destructor nurlc writes. `panics`: may the call on a line
 // panic (tv.nu)?
 @ tg_check LlFn f LlMod m TvCtx ctx b journal ( @ b String ) panics → TgRes {
@@ -555,11 +614,28 @@ $ `tv_help.nu`
         : ~ TgRes no ( __tg_none ( string_data . f name ) )
         ? == . h status 2 { ^ no } {}
         = . no status 3
-        ? == . h status 3 { ^ no } {}
+        // (a loop whose element's drop may panic leaves the rest to nobody)
+        ? | == . h status 3 & . h loop ( __tg_may_panic . h body panics ) { ^ no } {}
         : TgRes r ( __tg_check_in . h body . h nm m ctx memo journal panics )
         ^ ? == . r status 0 no r
     } {}
-    ^ ( __tg_check_in f . f name m ctx memo journal panics )
+    : TgRes r ( __tg_check_in f . f name m ctx memo journal panics )
+    // (a stage releases a share of the value: that the shares make the whole is seen where
+    // the destructor it is one of is read)
+    : String of ( __tg_stage_of ctx . f name )
+    ? | != . r status 1 == 0 ( string_len of ) { ^ r } {}
+    // (asked once for all its stages: `takes`, by a key no function has)
+    : String key ( string_clone of )
+    ( string_push_str key ? journal `\tright, journaled` `\tright` )
+    : ~ i known ( ll_map_get . ctx takes ( string_data key ) )
+    ? < known 0 {
+        = known ? ( __tg_right m ctx memo journal panics ( string_data of ) ) 1 0
+        ( ll_map_set . ctx takes ( string_data key ) known )
+    } {}
+    ? == known 1 { ^ r } {}
+    : ~ TgRes no ( __tg_none ( string_data . f name ) )
+    = . no status 3
+    ^ no
 }
 
 // Is stage `name` right itself? What calls it, or has it in the journal, is no better.
@@ -613,6 +689,7 @@ $ `tv_help.nu`
     } {}
     : String mg ( __tg_mangle root )
     ? & & ! stage > ( string_len mg ) 0 ! ( string_eq mg nm ) { ^ none } {}
+    ? & & ! stage == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
     // the lines
     : TgSt st ( __tg_state f root by_addr )
     : ( Vec ( Vec TgLine ) ) bl ( vec_new [( Vec TgLine )] )

@@ -44,6 +44,7 @@ $ `stdlib/std/panic.nu`
     ( vec_push [Pair] ps ( pair 1 ) )
     : ~ ( Vec Slices ) ss ( vec_new [Slices] )
     ( vec_push [Slices] ss @ Slices { [i | 4] ( words ) } )
+    : [Bomb bs [Bomb | @ Bomb { 4 } @ Bomb { 5 }]
     : Held h ( held 3 )
     : Staged st @ Staged { @ Bomb { 1 } ( words ) }
     : ?Pair m ( maybe T )

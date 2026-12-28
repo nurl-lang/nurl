@@ -27,6 +27,8 @@ $ `llvm_ir.nu`
     i status
     LlFn body
     String nm
+    // is it done once for each element?
+    b loop
 }
 
 // The lines of block `k` of `f`, without comments, each trimmed.
@@ -76,11 +78,11 @@ $ `llvm_ir.nu`
     ( vec_push [String] ts ( string_from ty ) )
     : String nm ( string_from `__nurl_fn.drop_ptr__` )
     ( string_push_str nm ( string_data mg ) )
-    ^ @ TvHelp { 1 @ LlFn { ( string_clone . f name ) ps ts . f unread bs ( vec_new [String] ) } nm }
+    ^ @ TvHelp { 1 @ LlFn { ( string_clone . f name ) ps ts . f unread bs ( vec_new [String] ) } nm ( string_starts_with . f name `__slice_drop__` ) }
 }
 
 @ __th_none LlFn f i status → TvHelp {
-    ^ @ TvHelp { status @ LlFn { ( string_clone . f name ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] ) } ( string_new ) }
+    ^ @ TvHelp { status @ LlFn { ( string_clone . f name ) ( vec_new [String] ) ( vec_new [String] ) F ( vec_new [LlBlock] ) ( vec_new [String] ) } ( string_new ) F }
 }
 
 @ __th_param LlFn f i k s name s ty → b {

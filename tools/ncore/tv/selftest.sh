@@ -1278,6 +1278,7 @@ gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$
 gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
 gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
 gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_stage_that_leaves_its_part_out_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" "0,/$VD/{/$VD/d}"
 gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
 # (the helpers beside them: the frame nurlc writes, word for word, around such a body)
 GP=
@@ -1292,6 +1293,9 @@ gl1 a_drop_flag_not_asked __dropif_Pair __dropif_Pair "$NOA" 's/br i1 %c, label 
 gl1 a_flagged_drop_that_releases_nothing __dropif_Pair __dropif_Pair "validated 0," '/drop__Pair(/d'
 gl1 a_flagged_drop_that_releases_twice __dropif_Pair __dropif_Pair "validated 0," 's/^  call void @__nurl_fn.drop__Pair(.*/&\n&/'
 gl1 a_flagged_drop_of_another_type __dropif_Pair __dropif_Pair "validated 0," 's/@__nurl_fn.drop__Pair(/@__nurl_fn.drop__Slices(/'
+gl1 a_flagged_drop_that_reads_a_slice_as_one_of_numbers __dropifv_sl..String __dropifv_sl..String "$NOA" 's/%String\*/i64*/g; /@__slice_drop__String(/d'
+gl1 a_flagged_drop_that_reads_an_option_as_another __dropif___opt.Pair __dropif___opt.Pair "$NOA" 's/%__opt.Pair/%__opt.String/g; s/drop____opt.Pair/drop____opt.String/'
+gl1 a_loop_over_elements_whose_drop_may_panic __slice_drop__Bomb __slice_drop__Bomb "$NOA" ""
 gl1 the_elements_of_a_released_slice_left __dropifv_sl..String __dropifv_sl..String "validated 0," '/@__slice_drop__String(/d'
 gl1 the_glue_of_another_type_in_the_journal __jglue_Bomb __jglue_Bomb "$NOA" 's/@__nurl_fn.drop_glue__Bomb(/@__nurl_fn.drop_glue__Pair(/'
 gl1 a_closure_drop_that_drops_nothing nurl_closure_drop nurl_closure_drop "$NOA" '/@nurl_closure_drop_nonnull(/d'
