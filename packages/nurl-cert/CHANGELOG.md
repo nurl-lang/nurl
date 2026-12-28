@@ -2,7 +2,7 @@
 
 ## [0.25.0] — 2026-12-28
 
-A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. Certify again a program it called `unsupported` for a module global.
+A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. The exception is a bundle that says `unsupported` for a module global: 0.25.0 has a term for that program, so it refuses the old record. Certify the program again.
 
 ### Added
 
@@ -17,6 +17,7 @@ A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle a
 
 - **A function of very many bindings stopped the check** (AGORA-1644): Lean makes code of each definition too, and that recurses once a binding. Program.lean's bound on it counts them now (packages whisper, nwasm and swarm-mcp).
 - **A left-out function that changes a field of its own struct** (AGORA-1644): its stub said that it changes something through a borrow, which its body, since 0.24.0, does not. Lean then refused the proof that the term is the core IR's (`Cert.elab`), and no body completes such a stub. The stub now says what the body does.
+- **A struct of buffers copied into a literal** is refused by name in the value layer (`vterm`), which has no term for it.
 
 ## [0.24.0] — 2026-12-28
 

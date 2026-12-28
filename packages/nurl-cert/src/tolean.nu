@@ -5863,6 +5863,8 @@ $ `marks.nu`
     ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) {
         // (AGORA-1644) a struct or an enum the parameter lends: copied whole
         ? ! ( __copied_field m t y dest ) { ^ @ !i String { T x } } {}
+        // (the value layer has no place given its value later, `.undef`)
+        ? g_tl_vals { ^ @ !i String { F ( __u m p `a struct or an enum copied into a literal (values)` ) } } {}
         : String dty \ ( __lean_ty m t irty )
         : i c ( __fresh t )
         : i d ( __fresh t )

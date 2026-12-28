@@ -239,7 +239,7 @@ open A2 C
             ?? ( reach_open core left ) {
                 // (a round that takes nothing out would be made again for ever)
                 T o → ? ! ( string_eq . o core core ) {
-                    ( __ct_gone . tr miss . o cut . o via gone )
+                    ( __ct_gone . tr miss . o cut . o via . o reads gone )
                     ( vec_append [String] cut . o cut )
                     = core . o core
                     = tr ( __ct_translate core all F )
@@ -310,8 +310,9 @@ open A2 C
 }
 
 // The functions `cut` with why each has no term, onto `gone`: what the
-// translation said of it, or the function with none that it reaches (`via`).
-@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec TlMiss ) gone → v {
+// translation said of it, or the function with none that it reaches (`via`), by
+// a call or a closure, or only by a global that one makes (`reads`).
+@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec b ) reads ( Vec TlMiss ) gone → v {
     : ~ i k 0
     ~ < k ( vec_len [String] cut ) {
         : s name ( string_data ( vec_at [String] cut k ) )
@@ -321,7 +322,9 @@ open A2 C
             = why ( string_from name )
             ( string_push_str why `: no part of the term, as ` )
             ( string_push_str why ( string_data to ) )
-            ( string_push_str why `, which it calls or hands on, or whose global it reads, is none` )
+            // (a bundle's reasons are compared word for word: the words of a
+            // call are those of every version since 0.23.0)
+            ( string_push_str why ? ( vec_at [b] reads k ) `, whose global it reads, is none` `, which it calls or hands on, is none` )
         } {
             : i at ( __ct_miss_at miss name )
             ? >= at 0 {
@@ -1287,7 +1290,7 @@ open A2 C
         ( string_push_str hn ` (def holes, their places among the program's)` )
         ( json_arr_push L ( mj_row CERT_LEFT_GLOBS ( string_data hn )
         `the claims assume that each is made as the language's rules say, by a function of the ones left out, and is of a type that synchronises itself (C.HolesOK), whatever its type is (C.Fills); no function that is checked reads one (C.declTyH)`
-        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/CertG.lean` `assumed (not translated, not modelled)` mc ) )
+        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/CertG.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
     } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0

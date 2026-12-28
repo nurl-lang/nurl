@@ -279,6 +279,8 @@ $ `coreir.nu`
     // beside each of `cut`, the function it calls or hands on that is cut
     // too; empty for one of `left`
     ( Vec String ) via
+    // …and whether it only reads a global that one makes at start
+    ( Vec b ) reads
 }
 
 // Core IR `core` without the functions `left`, which have no term and no
@@ -352,13 +354,25 @@ $ `coreir.nu`
     : ( Vec String ) cut ( vec_new [String] )
     : String o ( __rc_cut core what cut )
     : ( Vec String ) via ( vec_new [String] )
+    : ( Vec b ) reads ( vec_new [b] )
     = k 0
     ~ < k ( vec_len [String] cut ) {
-        : i t ( vec_at [i] to ( reach_get . ix fns ( string_data ( vec_at [String] cut k ) ) 0 ) )
+        : i ck ( reach_get . ix fns ( string_data ( vec_at [String] cut k ) ) 0 )
+        : i t ( vec_at [i] to ck )
+        // (an edge of its own to it, or none but the global)
+        : ( Vec i ) out ( vec_new [i] )
+        ? >= t 0 { ( reach_edges ir ( vec_at [CoreFn] . ir fns ck ) ix out ) } {}
+        : ~ b calls < t 0
+        : ~ i q 0
+        ~ & ! calls < q ( vec_len [i] out ) {
+            ? == ( vec_at [i] out q ) t { = calls T } {}
+            = q + q 1
+        }
+        ( vec_push [b] reads ! calls )
         ( vec_push [String] via ? < t 0 ( string_new ) ( string_clone . ( vec_at [CoreFn] . ir fns t ) name ) )
         = k + k 1
     }
-    ^ @ ?Opened { T @ Opened { o cut via } }
+    ^ @ ?Opened { T @ Opened { o cut via reads } }
 }
 
 // Onto `from`, beside what makes each global set at start, every function that

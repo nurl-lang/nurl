@@ -11236,7 +11236,7 @@ def fieldStoredB (prog : List CoreFn) : Bool :=
 def handedTo (cand : List (W × Nat)) (f : W) (j : Nat) : Nat → List W → List (W × Nat)
   | _, [] => []
   | a, o :: ops =>
-    if rootId (wordOf o) == some j && cand.anyK (fun e => e.1 == f && e.2 == a) then (f, a) :: handedTo cand f j (a + 1) ops
+    if rootOf o == some j && cand.anyK (fun e => e.1 == f && e.2 == a) then (f, a) :: handedTo cand f j (a + 1) ops
     else handedTo cand f j (a + 1) ops
 
 /-- (AGORA-1644) One pass of `keepsInout`: the parameters of `edges` handed

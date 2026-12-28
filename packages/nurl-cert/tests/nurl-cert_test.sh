@@ -1055,7 +1055,7 @@ gone = "type %u8*; no part of the term, as it can not be assumed (type %u8*)"
 ok = (st["peek_a"] == ("unsupported", gone) and st["peek_b"] == ("unsupported", gone)
       and st["add"][0] == "conditional" and st["main"][0] == "unsupported" and m["program"]["verdict"] == "accepted"
       and gone.startswith(first + ";")
-      and st["peeks"][0] == "unsupported" and "which it calls or hands on, or whose global it reads, is none" in st["peeks"][1]
+      and st["peeks"][0] == "unsupported" and "which it calls or hands on, is none" in st["peeks"][1]
       and m["coverage"]["unsupported"] == 4 and m["coverage"]["conditional"] == 1
       and all(c["status"] != "proved" for c in m["claims"]))
 sys.exit(0 if ok else 1)
@@ -6438,7 +6438,7 @@ st = {f["name"]: f for f in m["coverage"]["functions"]}
 assert {n: f["status"] for n, f in st.items()} == {"raw_of": "unsupported", "shown": "unsupported", "total": "conditional",
     "filled": "conditional", "main": "unsupported"}, st
 assert "it can not be assumed (type %u8*)" in st["raw_of"]["reason"], st["raw_of"]
-assert "as raw_of, which it calls or hands on, or whose global it reads, is none" in st["shown"]["reason"], st["shown"]
+assert "as raw_of, which it calls or hands on, is none" in st["shown"]["reason"], st["shown"]
 ids = [r["id"] for r in m["ledger"]]
 assert "left-out-functions" in ids and "assumed-fn:main" in ids, ids
 for c in m["claims"]:
@@ -6654,9 +6654,11 @@ m = json.load(open(sys.argv[1]))
 st = {f["name"]: f for f in m["coverage"]["functions"]}
 assert st["count_blank"]["status"] == st["total"]["status"] == "conditional", st
 assert st["raw_blank"]["status"] == st["raw_n"]["status"] == st["main"]["status"] == "unsupported", st
-assert "as raw_blank, which it calls or hands on, or whose global it reads, is none" in st["raw_n"]["reason"], st["raw_n"]
+assert "as raw_blank, whose global it reads, is none" in st["raw_n"]["reason"], st["raw_n"]
 row = [r for r in m["ledger"] if r["id"] == "left-out-globals"]
 assert len(row) == 1 and "makes at start: g_raw (def holes" in json.dumps(row[0]), row
+cited = sorted(c["id"] for c in m["claims"] if "left-out-globals" in c.get("premises", []) and c["id"] != "M.unsafe")
+assert all(c in json.dumps(row[0]) for c in cited), (cited, row)
 assert all("left-out-globals" in c["premises"] for c in m["claims"] if c["id"].startswith("M.") and c["id"] != "M.unsafe"), m["claims"]
 EOF
 then ok "a global no term makes: its place is a hole, what reads it is left out, the rest and the other global are checked; verifies"
@@ -6895,6 +6897,15 @@ else bad "left-out functions that change a field (AGORA-1644, certify $crc, veri
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
     ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
 else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (AGORA-1644: nor a struct of buffers copied into a literal, whose copy is
+# declared before it has a value)
+printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair { Name a i n }' \
+    '@ keep Name x → i { : Pair p @ Pair { x 1 } ^ . p n }' '@ main → i { ^ 0 }' > "$MK/cv.nu"
+"$NURLC" --emit-core=values "$MK/cv.nu" > "$MK/cv.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/cv.core" > "$MK/cv.out" 2>&1; vrc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "copied into a literal (values)" "$MK/cv.out"; then
+    ok "a struct of buffers copied into a literal is no term of the value layer: vterm says so (AGORA-1644)"
+else bad "a struct of buffers copied into a literal in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/cv.out" | cut -c1-200 | sed 's/^/        /'; fi
 # (nor has it a loop over a Vec, whose elements it would read by a view)
 "$NURLC" --emit-core=values tools/ncore/certify/foreach_summing_a_vec.nu > "$MK/fv.core" 2> /dev/null; erc=$?
 "$C" vterm "$MK/fv.core" > "$MK/fv.out" 2>&1; vrc=$?
