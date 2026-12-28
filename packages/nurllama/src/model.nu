@@ -8386,7 +8386,7 @@ $ `stdlib/core/slice.nu`
 // cache is, lk_attn's score matrix otherwise. Two launches either way, both
 // taking `npos0`.
 @ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
-    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
+    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
