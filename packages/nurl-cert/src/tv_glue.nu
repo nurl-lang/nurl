@@ -425,9 +425,13 @@ $ `tv_core.nu`
 
 // The parts that stage `name` of a value of type `root` releases, those of the stage
 // it goes on to with them; none where its body is not one as nurlc writes it.
-// (`memo`: the ones answered already, by name.)
+// (`memo`: the ones answered already, by name and type.)
 @ __tg_stage TvCtx ctx LlMod m TgMemo memo s name s root i depth → ?( Vec i ) {
-    : i mk ( ll_map_get . memo ix name )
+    // (of a value of this type: a stage is one of its own type's)
+    : String key ( string_from name )
+    ( string_push_char key 9 )
+    ( string_push_str key root )
+    : i mk ( ll_map_get . memo ix ( string_data key ) )
     ? >= mk 0 { ^ @ ?( Vec i ) { T ( vec_clone [i] ( vec_at [( Vec i )] . memo parts mk ) ) } } {}
     : i fi ( ll_map_get . ctx fn_ix name )
     ? | < fi 0 > depth 400 { ^ @ ?( Vec i ) { F } } {}
@@ -472,7 +476,7 @@ $ `tv_core.nu`
         = k + k 1
     }
     ? > ( vec_len [i] walked ) 0 { ^ @ ?( Vec i ) { F } } {}
-    ( ll_map_set . memo ix name ( vec_len [( Vec i )] . memo parts ) )
+    ( ll_map_set . memo ix ( string_data key ) ( vec_len [( Vec i )] . memo parts ) )
     ( vec_push [( Vec i )] . memo parts ( vec_clone [i] out ) )
     ^ @ ?( Vec i ) { T out }
 }

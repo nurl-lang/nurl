@@ -1269,6 +1269,8 @@ gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl
 gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
 gl1 a_staged_slice_whose_elements_nobody_releases drop__Staged.from1 drop__Staged "$NOA" "/@__slice_drop__String(/d"
 gl1 a_staged_slice_whose_memory_is_never_released drop__Staged.from1 drop__Staged "$NOA" "/@nurl_free(/d"
+gl1 another_type_s_stage_called drop__Held drop__Held "$NOA" "s/drop__Held.from0(i8/drop__Staged.from0(i8/"
+gl1 another_type_s_stage_in_the_journal drop__Held.from0 drop__Held.from0 "$NOA" "/@nurl_journal_push_drop2(/s/drop__Held.from1/drop__Staged.from1/"
 gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
 gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"
 gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$MIS" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
