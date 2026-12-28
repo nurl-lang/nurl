@@ -263,8 +263,19 @@ release relinks the shipped `nurlc` and `nurlpkg` with the bundled zig
 against a **glibc 2.28 floor** (`tools/relink-toolchain-portable.sh`,
 `zig cc -target <arch>-linux-gnu.2.28`); zig supplies the versioned glibc
 stubs. The relink fails if any code needs a newer symbol, so a relinked
-binary runs on glibc 2.28 or later. Programs that the bundled zig builds
-target the machine's own glibc.
+binary runs on glibc 2.28 or later.
+
+Programs that the bundled zig builds target the machine's own glibc, and
+link the shipped `stdlib/runtime.<checksum>.o` with it. `build.sh`
+compiles that runtime against the same floor (`GLIBC_FLOOR`): compiled
+against the runner's own headers it would name symbols only the runner's
+glibc has (`__isoc23_strtoll`, 2.38), and no program would link on an
+older machine. The runtime reads one variable the floor lacks,
+`__libc_single_threaded` (2.32), and reads it directly, so it costs
+nothing where glibc has it; on 2.28 to 2.31 `nurl.sh` links
+`stdlib/runtime.<checksum>.compat.o`, which supplies it. The build links
+the whole runtime with the floor and with the runner's glibc and stops
+when either fails (`runtime-zig-glibc-2.28`, `runtime-zig-glibc-host`).
 
 ## The website and the installers
 

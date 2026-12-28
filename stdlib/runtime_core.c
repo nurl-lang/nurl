@@ -686,6 +686,23 @@ void nurl_println_int(long long n) {
  * to the capture buffer and NURL_IO_LOCK. Everything else formats with
  * `nurl_str_*` and prints with this family. */
 
+/* __libc_single_threaded: glibc's word, from 2.32 on, that this process
+ * has only ever had one thread. The runtime a release ships is compiled
+ * against the oldest glibc it supports (build.sh: NURL_GLIBC_FLOOR_BUILD),
+ * whose headers do not declare it, so it is declared here: the code is the
+ * same as against new headers. Where a program is linked with a glibc
+ * that lacks the variable, runtime_glibc_compat.c supplies it. */
+#if defined(NURL_GLIBC_FLOOR_BUILD)
+extern char __libc_single_threaded;
+#  define NURL_HAVE_SINGLE_THREADED 1
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 32)) && \
+      defined(__has_include)
+#  if __has_include(<sys/single_threaded.h>)
+#    include <sys/single_threaded.h>
+#    define NURL_HAVE_SINGLE_THREADED 1
+#  endif
+#endif
+
 /* One print is one critical section: nurl_println writes its text and
  * its newline under one hold, and the capture buffer (g_outbuf) is only
  * touched under it. libc's own stream locks cover one call each, so two
@@ -707,14 +724,12 @@ void nurl__io_release(void);
 #elif defined(_WIN32)
 #  define NURL_IO_LOCK()   _lock_file(stdout)
 #  define NURL_IO_UNLOCK() _unlock_file(stdout)
-#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 32)) && \
-      defined(__has_include) && __has_include(<sys/single_threaded.h>)
+#elif defined(NURL_HAVE_SINGLE_THREADED)
 /* glibc says when the process has only ever had one thread, and its own
  * stdio skips the lock then; so does this — a print loop would otherwise
  * pay two atomics a line (+20 % on a println loop). The answer taken at
  * the lock is the one the unlock uses: a thread started in between
  * cannot be, since this thread is the one printing. */
-#  include <sys/single_threaded.h>
 static inline int nurl__io_lock(void) {
     if (__libc_single_threaded) return 0;
     flockfile(stdout);
