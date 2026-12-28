@@ -30,8 +30,9 @@
 #                    already is not certified again, so a corpus can be run in
 #                    parts and resumed. <toolchain> is a hash of what makes a
 #                    bundle, so that none of another is taken for one of this:
-#                    nurlc, nurl-cert, and formal/ (its sources and its build's
-#                    pins, as nurl-cert hashes it)
+#                    nurlc, nurl-cert, formal/ (its sources and its build's
+#                    pins, as nurl-cert hashes it), and the checkout's NURL
+#                    sources (a changed program or library is certified again)
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -70,7 +71,9 @@ toolchain() (
     set -o pipefail
     { "${sha[@]}" < "$NURLC" && "${sha[@]}" < "$CERT" &&
       find formal -type f \( -name '*.lean' -o -name lean-toolchain -o -name lakefile.toml -o -name lake-manifest.json \) \
-          -not -path '*/.lake/*' | LC_ALL=C sort | xargs "${sha[@]}"
+          -not -path '*/.lake/*' | LC_ALL=C sort | xargs "${sha[@]}" &&
+      find stdlib packages examples tools compiler -type f \( -name '*.nu' -o -name nurl.toml -o -name nurl.lock \) \
+          -not -path '*/build/*' -print0 | LC_ALL=C sort -z | xargs -0 "${sha[@]}"
     } | "${sha[@]}" | cut -c1-16
 )
 if [ -n "${COV_OUT:-}" ]; then

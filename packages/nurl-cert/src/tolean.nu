@@ -1412,6 +1412,14 @@ $ `marks.nu`
 // holding views of the raw-text parameters it keeps there (__svr_ks)
 : ~ b g_tl_svr F
 
+// (AGORA-1644) T once the translation has met a core IR it can not read: what
+// it then answers is `internal: …`. (`__emit` clears it for each function, and
+// what it is at the end is of the reason the whole translation gives.)
+: ~ b g_tl_unread F
+
+// Is the reason the last translation gave that the core IR can not be read?
+@ tolean_unread → b { ^ g_tl_unread }
+
 @ __no_clo s ty → !v String {
     : b c \ ( __is_clo ty )
     ? & c ! g_tl_cloval { ^ @ !v String { F ( __f1 `a closure inside a value (%)` ty ) } } {}
@@ -9827,6 +9835,7 @@ $ `marks.nu`
 }
 
 @ __wf_bad TlMod m i p s kind i l s what → !v String {
+    = g_tl_unread T
     : String o ( string_from `internal: malformed ` )
     ( string_push_str o kind )
     ( string_push_str o `: ` )
@@ -11256,7 +11265,7 @@ $ `marks.nu`
     : ~ String inner \ ( __stmts m t all 0 nl ( string_data tail ) )
     // (every literal temporary is bound at the statement that consumes it:
     // __stmts leaves none)
-    ? > + ( vec_len [i] . t lits ) ( vec_len [i] . t cpv ) 0 { ^ @ !String String { F ( string_from `internal: a literal temporary bound by no statement` ) } } {}
+    ? > + ( vec_len [i] . t lits ) ( vec_len [i] . t cpv ) 0 { = g_tl_unread T ^ @ !String String { F ( string_from `internal: a literal temporary bound by no statement` ) } } {}
     ? . t closure { = inner \ ( __read_caps m t ( string_data inner ) ) } {}
     = inner ( __wrap npre ( string_data inner ) )
     : String body ( __f1 `(.block %)` ( string_data inner ) )
@@ -12235,6 +12244,10 @@ $ `marks.nu`
     // why it can not be assumed either (AGORA-1644); empty where a stub
     // stands for it
     String nostub
+    // 1 where `why` says that the core IR of it can not be read, 2 where
+    // `nostub` does; else 0 (told by what met it, not by the reason's text: a
+    // function may be called `internal`)
+    i unread
 }
 
 // A stub emitted for an assumed function (AGORA-1033, formal/C/Complete.lean):
@@ -14305,7 +14318,9 @@ $ `marks.nu`
     // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
+    = g_tl_unread T
     : CoreIR ir \ ( core_read_strict text )
+    = g_tl_unread F
     // Code the binary runs that no statement of the IR shows (AGORA-1068):
     // - a global set at start: the entry point calls its initialiser
     //   before `main` (an `init` line), a declaration of the term's (A3.6,
@@ -14380,6 +14395,7 @@ $ `marks.nu`
     : ~ String first_own ( string_new )
     : ~ String no_stub ( string_new )
     : ~ b failed F
+    : ~ b first_unread F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
     // each function's term, its text
@@ -14400,6 +14416,7 @@ $ `marks.nu`
         : i nclo0 ( vec_len [String] . t clo_list )
         : i nexp0 ( vec_len [String] . t expanding )
         : i nrv0 ( vec_len [b] . t rvhit )
+        = g_tl_unread F
         ( vec_clear [String] cur )
         ( vec_push [String] cur ( string_from ( __name mm p ) ) )
         ?? ( __fn_lean_lib mm t p ) {
@@ -14410,14 +14427,16 @@ $ `marks.nu`
                 : b _r ( vec_truncate [b] . t rvhit nrv0 )
                 = . t mch ( vec_new [( Vec i )] )
                 : ~ String nst ( string_new )
+                : ~ i unread ? g_tl_unread 1 0
                 ? ! failed {
                     = first ( string_clone e )
+                    = first_unread g_tl_unread
                     = failed T
                 } {}
                 // (a library function taken in is assumed by design: the
                 // reason the program is refused for is an own function's)
                 ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
-                ? & & all ! g_tl_bodies ! ( string_starts_with e `internal: ` ) {
+                ? & & all ! g_tl_bodies == unread 0 {
                     ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
@@ -14451,16 +14470,18 @@ $ `marks.nu`
                             : b _s ( vec_truncate [b] . t rvhit nrv0 )
                             = . t mch ( vec_new [( Vec i )] )
                             = stub_ok F
+                            ? g_tl_unread { = unread 2 } {}
                         }
                     }
                 } {
                     = stub_ok F
                 }
-                ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) nst } )
+                ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) nst unread } )
             }
         }
         = p + p 1
     }
+    = g_tl_unread first_unread
     ( vec_clear [String] cur )
     // (AGORA-1305) the library functions the program takes in, in its
     // order, translated or assumed: certify's numbering and the words C.Elab
@@ -14671,7 +14692,7 @@ $ `marks.nu`
     : ~ i wj 0
     ~ < wj nsp {
         : i sg ( vec_at [i] . t wsig wj )
-        ? < sg 0 { ^ @ !String String { F ( string_from `internal: a spawned closure code whose spawn was not translated` ) } } {}
+        ? < sg 0 { = g_tl_unread T ^ @ !String String { F ( string_from `internal: a spawned closure code whose spawn was not translated` ) } } {}
         : String sgs ( __ns sg )
         // (AGORA-1368: the wrapper's interface takes the receiver
         // `inout .replace` — a run-once closure's, `take:` or
@@ -14850,6 +14871,7 @@ $ `marks.nu`
         T _ → {}
         F pi → {
             = ok F
+            = g_tl_unread T
             ( vec_clear [TlStub] stubs )
             : ~ String iw ( string_clone . pi msg )
             ? ! ( string_starts_with iw `internal: ` ) { = iw ( __f1 `internal: %` ( string_data . pi msg ) ) } {}
@@ -14862,8 +14884,8 @@ $ `marks.nu`
                     ? == nm 0 { = why ( string_clone iw ) } {
                         = why ( string_clone . ( vec_at [TlMiss] miss 0 ) why )
                     }
-                    ( vec_push [TlMiss] miss @ TlMiss { ( string_clone fname ) ( string_clone iw ) ( string_new ) } )
-                    ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( __f1 `internal: the translation stopped in %` ( string_data fname ) ) ( string_new ) } )
+                    ( vec_push [TlMiss] miss @ TlMiss { ( string_clone fname ) ( string_clone iw ) ( string_new ) 1 } )
+                    ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( __f1 `internal: the translation stopped in %` ( string_data fname ) ) ( string_new ) 1 } )
                 }
                 F _ → { = why ( string_clone iw ) }
             }
@@ -14873,6 +14895,6 @@ $ `marks.nu`
     ? ok { ^ @ !String String { T res } } {}
     // (refused before any function was translated: an entry with an empty
     // name, and no function named before it, says that none was reached)
-    ? == ( vec_len [i] reached ) 0 { ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( string_clone why ) ( string_new ) } ) } {}
+    ? == ( vec_len [i] reached ) 0 { ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( string_clone why ) ( string_new ) ? g_tl_unread 1 0 } ) } {}
     ^ @ !String String { F why }
 }

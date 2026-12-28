@@ -87,6 +87,8 @@ $ `stdlib/std/pfile.nu`
     // less the functions `cut`, which have no term (`miss` says why of each)
     String core
     ( Vec String ) cut
+    // is `why` that the core IR can not be read?
+    b unread
 }
 
 // (AGORA-1187) The names of the library functions the translation `tr`
@@ -214,7 +216,7 @@ open A2 C
         // no function of it left out to hide it)
         : String iw ( __ct_internal tr )
         ? > ( string_len iw ) 0 {
-            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) }
+            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) T }
         } {}
         : ( Vec String ) left ( vec_new [String] )
         : ~ i k 0
@@ -229,13 +231,14 @@ open A2 C
         = more F
         ? > ( vec_len [String] left ) 0 {
             ?? ( reach_open core left ) {
-                T o → {
+                // (a round that takes nothing out would be made again for ever)
+                T o → ? ! ( string_eq . o core core ) {
                     ( __ct_gone . tr miss . o cut . o via gone )
                     ( vec_append [String] cut . o cut )
                     = core . o core
                     = tr ( __ct_translate core all F )
                     = more T
-                }
+                } {}
                 F → {}
             }
         } {}
@@ -246,7 +249,7 @@ open A2 C
     ? ! . tr ok { ^ ( __ct_translate text all bodies ) } {}
     ? > ( string_len mwhy ) 0 {
         : i at ( __ct_miss_at . tr miss `main` )
-        ? >= at 0 { ( vec_put [TlMiss] . tr miss at @ TlMiss { ( string_from `main` ) ( string_clone mwhy ) ( string_new ) } ) } {}
+        ? >= at 0 { ( vec_put [TlMiss] . tr miss at @ TlMiss { ( string_from `main` ) ( string_clone mwhy ) ( string_new ) 0 } ) } {}
         : ~ i k 0
         ~ < k ( vec_len [TlStub] . tr stubs ) {
             : TlStub sb ( vec_at [TlStub] . tr stubs k )
@@ -257,26 +260,21 @@ open A2 C
         }
     } {}
     ( vec_append [TlMiss] . tr miss gone )
-    ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut }
+    ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut F }
 }
-
-// Is the reason `why` that the core IR could not be read: `internal: …`, or
-// `<function>: internal: …`? (A function's own name may end in `internal`.)
-@ __ct_unread String why → b { ^ | ( string_starts_with why `internal: ` ) ( string_contains why ` internal: ` ) }
 
 // Where the translation `tr` met a core IR it cannot read (`internal: …`), or
 // "".
 @ __ct_internal Translated tr → String {
-    ? ( __ct_unread . tr why ) { ^ ( string_clone . tr why ) } {}
     : ~ i k 0
     ~ < k ( vec_len [TlMiss] . tr miss ) {
         : TlMiss m ( vec_at [TlMiss] . tr miss k )
-        ? ( __ct_unread . m why ) { ^ ( string_clone . m why ) } {}
+        ? == . m unread 1 { ^ ( string_clone . m why ) } {}
         // (or the attempt to assume it met one)
-        ? ( __ct_unread . m nostub ) { ^ ( string_clone . m nostub ) } {}
+        ? == . m unread 2 { ^ ( string_clone . m nostub ) } {}
         = k + k 1
     }
-    ^ ( string_new )
+    ^ ? . tr unread ( string_clone . tr why ) ( string_new )
 }
 
 // `miss` with the functions whose core IR could not be read first: the first
@@ -288,8 +286,8 @@ open A2 C
         : ~ i k 0
         ~ < k ( vec_len [TlMiss] miss ) {
             : TlMiss m ( vec_at [TlMiss] miss k )
-            : b unread | ( __ct_unread . m why ) ( __ct_unread . m nostub )
-            ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) } ) } {}
+            : b unread != . m unread 0
+            ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) . m unread } ) } {}
             = k + k 1
         }
         = round + round 1
@@ -325,7 +323,7 @@ open A2 C
                 = why ( __ct_nowhere ( vec_at [TlMiss] miss at ) )
             } {}
         }
-        ( vec_push [TlMiss] gone @ TlMiss { ( string_from name ) why ( string_new ) } )
+        ( vec_push [TlMiss] gone @ TlMiss { ( string_from name ) why ( string_new ) 0 } )
         = k + k 1
     }
 }
@@ -340,10 +338,10 @@ open A2 C
             // (AGORA-1639: a global made by what may start a thread is no
             // global of the model's, `A3.Made`: the program has no term)
             : String mst ( cert_make_starts_thread ( string_data text ) )
-            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) } } {}
-            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs ( string_clone text ) ( vec_new [String] ) }
+            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
+            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs ( string_clone text ) ( vec_new [String] ) F }
         }
-        F why → @ Translated { F ( string_new ) why miss stubs libs ( string_clone text ) ( vec_new [String] ) }
+        F why → @ Translated { F ( string_new ) why miss stubs libs ( string_clone text ) ( vec_new [String] ) ( tolean_unread ) }
     }
 }
 
@@ -2378,7 +2376,7 @@ open A2 C
                 } {
                     ? >= mi 0 {
                         = why ( string_clone . ( vec_at [TlMiss] . tr miss mi ) why )
-                        = st ( string_from ? ( string_starts_with why `internal: ` ) `error` `unsupported` )
+                        = st ( string_from ? == . ( vec_at [TlMiss] . tr miss mi ) unread 1 `error` `unsupported` )
                         ? & > ( string_len stop_at ) 0 ( nc_is . f name ( string_data stop_at ) ) { = past T } {}
                     } {
                         ? none_reached {

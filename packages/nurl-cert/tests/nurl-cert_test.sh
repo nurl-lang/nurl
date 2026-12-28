@@ -6468,7 +6468,7 @@ else bad "a destructor beside an open main (certify rc $crc, verify rc $vrc)"; t
 # with no term: said, and not left out with main's body)
 cat > "$UR/nurlc_malformed" <<EOF
 #!/usr/bin/env bash
-case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed "\$MALFORM"; exit "\${PIPESTATUS[0]}" ;; esac
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | tee "$UR/core_was" | sed \${MALFORM_Z:+-z} "\$MALFORM" | tee "$UR/core_is"; exit "\${PIPESTATUS[0]}" ;; esac
 exec "$NURLC" "\$@"
 EOF
 chmod +x "$UR/nurlc_malformed"
@@ -6497,13 +6497,23 @@ kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ cal
 EOF
 # (…not one whose lines end in CRLF, nor a function called v77: both are read)
 MALFORM='/^fn/,/^endfn/s/$/\r/; /^prim/!s/call nurl_eprint/call v77/' "$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
-if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/mf.out"; then ok "a core IR of CRLF lines, and a call of a function named as a variable: read"
+# (…and the edit is there: a core IR it left as it was would be read as well)
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/mf.out" && ! grep -q "call v77 " "$UR/core_was" && grep -q "call v77 .*$(printf '\r')$" "$UR/core_is"; then ok "a core IR of CRLF lines, and a call of a function named as a variable: read"
 else bad "a core IR of CRLF lines, or a function named v77 (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
-# (…but a function whose own name ends in `internal` is one like any other)
-sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
-if "$C" certify "$UR/named_internal.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then
-    ok "a function with no term named raw_internal: left out, as any other"
-else bad "a function with no term named raw_internal"; head -3 "$UR/ni.out" | sed 's/^/        /'; fi
+# (…nor one whose lines, to the last function's, end in CR alone, which the
+# reader takes as well: the cut that did not see them was made again without
+# end)
+MALFORM_Z=1 MALFORM='s/\n/\r/g;s/\(.*\rendfn\)\r/\1\n/;:a;s/\(\rendfn\n.*\)\r/\1\n/;ta' timeout 300 "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "left out: 3 function" "$UR/mf.out" && ! grep -q "^fn" "$UR/core_is" && grep -q "$(printf '\r')fn.*$(printf '\r')endfn$" "$UR/core_is"; then ok "a core IR of CR lines: cut as any other"
+else bad "a core IR of CR lines (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+# (…but a function called `internal`, or whose name ends so, is one like any
+# other: a core IR that can not be read is not told by the reason's text)
+for nm in raw_internal internal; do
+    sed "s/raw_of/$nm/g" "$UR/function_with_no_term.nu" > "$UR/named_$nm.nu"
+    if "$C" certify "$UR/named_$nm.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then
+        ok "a function with no term named $nm: left out, as any other"
+    else bad "a function with no term named $nm"; head -3 "$UR/ni.out" | sed 's/^/        /'; fi
+done
 # (each tampered with alone, its hash made again, so that verify fails for it)
 ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
     rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"

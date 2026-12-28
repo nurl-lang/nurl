@@ -376,7 +376,7 @@ $ `panics.nu`
             0
         }
         F why → {
-            ? ( string_starts_with why `internal: ` ) {
+            ? ( tolean_unread ) {
                 ( nc_eprint2 `nurl-cert: ` ( string_data why ) )
                 1
             } {

@@ -548,6 +548,23 @@ $ `stdlib/std/hashmap.nu`
     ? < cut sz { ( core_split_words t + cut 4 sz . fn vwords ) } {}
 }
 
+// Where the line of `t` (n bytes long) that starts at `a` ends, and where the
+// one after it starts (`\r\n` is one break): what reads or cuts the text of a
+// core IR takes its lines so.
+@ core_line_end ( Slice u ) t i a i n → i {
+    : ~ i z a
+    ~ & < z n ! ( __cr_is_nl ( slice_byte t z ) ) { = z + z 1 }
+    ^ z
+}
+
+@ core_line_next ( Slice u ) t i z i n → i { ^ ? >= z n n ? & & < + z 1 n == ( slice_byte t z ) 13 == ( slice_byte t + z 1 ) 10 + z 2 + z 1 }
+
+// Is the line t[a, z) an `endfn` line (1), a `fn` line (2)? 0: neither.
+@ core_line_fn ( Slice u ) t i a i z → i {
+    : i h ( __cr_head t a z )
+    ^ ? <= h 2 h 0
+}
+
 // The kind of line t[a, z) by its first tab-separated column, read in
 // place: 1 `endfn`, 2 `fn`, 3 `v`, 4 `sum`, 5 `ty`, 6 `virt`, 7 `init`, 0 any
 // other (a statement).
@@ -592,10 +609,8 @@ $ `stdlib/std/hashmap.nu`
     : ~ i lno 0
     ~ < a n {
         = lno + lno 1
-        : ~ i z a
-        ~ & < z n ! ( __cr_is_nl ( slice_byte t z ) ) { = z + z 1 }
-        // (`\r\n` is one break)
-        : i nxt ? & & < + z 1 n == ( slice_byte t z ) 13 == ( slice_byte t + z 1 ) 10 + z 2 + z 1
+        : i z ( core_line_end t a n )
+        : i nxt ( core_line_next t z n )
         // the line without the whitespace around it
         : ~ i sa a
         ~ & < sa z ( core_is_ws ( slice_byte t sa ) ) { = sa + sa 1 }

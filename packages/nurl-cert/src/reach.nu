@@ -211,18 +211,16 @@ $ `coreir.nu`
     : ~ i in 0
     : ~ i a 0
     ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
-        : i nxt ? < z n + z 1 z
+        : i z ( core_line_end t a n )
+        : i nxt ( core_line_next t z n )
+        : i hd ( core_line_fn t a z )
         ? != in 0 {
-            // (a line may end in `\r\n`, as the reader takes it)
-            : i zt ? & > z a == ( slice_byte t - z 1 ) 13 - z 1 z
-            ? & == - zt a 5 ( __rc_at t a `endfn` ) {
+            ? == hd 1 {
                 = st ? == in 1 nxt a
                 = in 0
             } {}
         } {
-            ? & > - z a 3 ( __rc_at t a `fn	` ) {
+            ? & == hd 2 > - z a 3 {
                 : ~ i e + a 3
                 ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
                 : String nm ( string_new )
@@ -243,17 +241,6 @@ $ `coreir.nu`
     }
     ? == in 0 { ( string_push_window o t st - n st ) } {}
     ^ o
-}
-
-// Does t[a …) start with `w`, which the caller knows fits?
-@ __rc_at ( Slice u ) t i a s w → b {
-    : ( Slice u ) wv ( slice_of_str w )
-    : ~ i k 0
-    ~ < k ( slice_len [u] wv ) {
-        ? != ( slice_byte t + a k ) ( slice_byte wv k ) { ^ F } {}
-        = k + k 1
-    }
-    ^ T
 }
 
 // Is `name` one of the functions left out?
