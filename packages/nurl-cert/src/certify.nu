@@ -83,6 +83,12 @@ $ `stdlib/std/pfile.nu`
     // (AGORA-1305) the library functions the term takes in, in its order:
     // translated, or assumed by one of `stubs`
     ( Vec String ) libs
+    // (AGORA-1644) the core IR the term is of: the text it was asked for,
+    // less the functions `cut`, which have no term (`miss` says why of each)
+    String core
+    ( Vec String ) cut
+    // is `why` that the core IR can not be read?
+    b unread
 }
 
 // (AGORA-1187) The names of the library functions the translation `tr`
@@ -188,11 +194,147 @@ open A2 C
     ^ F
 }
 
+// A run of nurlc that prints a core IR: its lines end in `\n` (`core_lf`).
+@ cert_nurlc_core s nurlc ( Vec String ) args → Run {
+    : Run r ( nc_run nurlc args )
+    ^ @ Run { . r started . r code ( core_lf . r out ) ( string_clone . r err ) }
+}
+
 // The translation of core IR `text`, which is the bundle's Program.core
 // without the functions no run enters (`reach_cut`). (AGORA-1305) With
 // `bodies` unset, every library function taken in is a stub, its body
 // unread (`tolean_translate_fns`).
+// (AGORA-1644) A function that is neither translated nor assumed has no term,
+// nor has what is above it (`reach_open`): the term is of the rest, `main` an
+// open stub. A program made without them is translated again, until every
+// function that is left has a term or a stub.
 @ cert_translate String text b all b bodies → Translated {
+    : ~ Translated tr ( __ct_translate text all bodies )
+    ? | ! all . tr ok { ^ tr } {}
+    : ( Vec TlMiss ) gone ( vec_new [TlMiss] )
+    : ( Vec String ) cut ( vec_new [String] )
+    : ~ String core ( string_clone text )
+    // (`main` keeps its own reason, where it had one before it was opened)
+    : ~ String mwhy ( string_new )
+    : ~ b more T
+    ~ & more ! . tr ok {
+        // (a core IR the reader cannot read is no program: that is said, and
+        // no function of it left out to hide it)
+        : String iw ( __ct_internal tr )
+        ? > ( string_len iw ) 0 {
+            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) T }
+        } {}
+        : ( Vec String ) left ( vec_new [String] )
+        : ~ i k 0
+        ~ < k ( vec_len [TlMiss] . tr miss ) {
+            : TlMiss m ( vec_at [TlMiss] . tr miss k )
+            ? > ( string_len . m nostub ) 0 {
+                ( vec_push [String] left ( string_clone . m name ) )
+                ? ( nc_is . m name `main` ) { = mwhy ( __ct_nowhere m ) } {}
+            } {}
+            = k + k 1
+        }
+        = more F
+        ? > ( vec_len [String] left ) 0 {
+            ?? ( reach_open core left ) {
+                // (a round that takes nothing out would be made again for ever)
+                T o → ? ! ( string_eq . o core core ) {
+                    ( __ct_gone . tr miss . o cut . o via gone )
+                    ( vec_append [String] cut . o cut )
+                    = core . o core
+                    = tr ( __ct_translate core all F )
+                    = more T
+                } {}
+                F → {}
+            }
+        } {}
+    }
+    // (none has a term but `main`'s stub and the assumed ones, or a global
+    // set at start is made by one that has none: nothing to check, and the
+    // program is `unsupported` for what the first round said)
+    ? ! . tr ok { ^ ( __ct_translate text all bodies ) } {}
+    ? > ( string_len mwhy ) 0 {
+        : i at ( __ct_miss_at . tr miss `main` )
+        ? >= at 0 { ( vec_put [TlMiss] . tr miss at @ TlMiss { ( string_from `main` ) ( string_clone mwhy ) ( string_new ) 0 } ) } {}
+        : ~ i k 0
+        ~ < k ( vec_len [TlStub] . tr stubs ) {
+            : TlStub sb ( vec_at [TlStub] . tr stubs k )
+            ? ( nc_is . sb name `main` ) {
+                ( vec_put [TlStub] . tr stubs k @ TlStub { . sb idx ( string_clone . sb name ) ( string_clone . sb sig ) ( string_clone . sb callees ) . sb has_thru ( string_clone mwhy ) } )
+            } {}
+            = k + k 1
+        }
+    } {}
+    ( vec_append [TlMiss] . tr miss gone )
+    ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut F }
+}
+
+// Where the translation `tr` met a core IR it cannot read (`internal: …`), or
+// "".
+@ __ct_internal Translated tr → String {
+    : ~ i k 0
+    ~ < k ( vec_len [TlMiss] . tr miss ) {
+        : TlMiss m ( vec_at [TlMiss] . tr miss k )
+        ? == . m unread 1 { ^ ( string_clone . m why ) } {}
+        // (or the attempt to assume it met one)
+        ? == . m unread 2 { ^ ( string_clone . m nostub ) } {}
+        = k + k 1
+    }
+    ^ ? . tr unread ( string_clone . tr why ) ( string_new )
+}
+
+// `miss` with the functions whose core IR could not be read first: the first
+// is what the program is `unsupported` for.
+@ __ct_internal_first ( Vec TlMiss ) miss → ( Vec TlMiss ) {
+    : ( Vec TlMiss ) out ( vec_new [TlMiss] )
+    : ~ i round 0
+    ~ < round 2 {
+        : ~ i k 0
+        ~ < k ( vec_len [TlMiss] miss ) {
+            : TlMiss m ( vec_at [TlMiss] miss k )
+            : b unread != . m unread 0
+            ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) . m unread } ) } {}
+            = k + k 1
+        }
+        = round + round 1
+    }
+    ^ out
+}
+
+// Why function `m` is neither translated nor assumed.
+@ __ct_nowhere TlMiss m → String {
+    : String why ( string_clone . m why )
+    ( string_push_str why `; no part of the term, as it can not be assumed (` )
+    ( string_push_str why ( string_data . m nostub ) )
+    ( string_push_str why `)` )
+    ^ why
+}
+
+// The functions `cut` with why each has no term, onto `gone`: what the
+// translation said of it, or the function with none that it reaches (`via`).
+@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec TlMiss ) gone → v {
+    : ~ i k 0
+    ~ < k ( vec_len [String] cut ) {
+        : s name ( string_data ( vec_at [String] cut k ) )
+        : String to ( vec_at [String] via k )
+        : ~ String why ( string_new )
+        ? > ( string_len to ) 0 {
+            = why ( string_from name )
+            ( string_push_str why `: no part of the term, as ` )
+            ( string_push_str why ( string_data to ) )
+            ( string_push_str why `, which it calls or hands on, is none` )
+        } {
+            : i at ( __ct_miss_at miss name )
+            ? >= at 0 {
+                = why ( __ct_nowhere ( vec_at [TlMiss] miss at ) )
+            } {}
+        }
+        ( vec_push [TlMiss] gone @ TlMiss { ( string_from name ) why ( string_new ) 0 } )
+        = k + k 1
+    }
+}
+
+@ __ct_translate String text b all b bodies → Translated {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
     : ( Vec String ) libs ( vec_new [String] )
@@ -202,10 +344,10 @@ open A2 C
             // (AGORA-1639: a global made by what may start a thread is no
             // global of the model's, `A3.Made`: the program has no term)
             : String mst ( cert_make_starts_thread ( string_data text ) )
-            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) } } {}
-            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs }
+            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
+            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs ( string_clone text ) ( vec_new [String] ) F }
         }
-        F why → @ Translated { F ( string_new ) why miss stubs libs }
+        F why → @ Translated { F ( string_new ) why miss stubs libs ( string_clone text ) ( vec_new [String] ) ( tolean_unread ) }
     }
 }
 
@@ -603,6 +745,13 @@ open A2 C
     ^ -1
 }
 
+// Why function `name` is not covered, as `miss` says; "" when it is.
+@ cert_miss_why ( Vec TlMiss ) miss s name → String {
+    : i k ( __ct_miss_at miss name )
+    ? < k 0 { ^ ( string_new ) } {}
+    ^ ( string_clone . ( vec_at [TlMiss] miss k ) why )
+}
+
 // The index in `miss` of its entry with an empty name (the translation
 // stopped, or never reached the functions), or -1.
 @ __ct_stop_ix ( Vec TlMiss ) miss → i {
@@ -991,12 +1140,16 @@ open A2 C
     ^ ( string_new )
 }
 
+// (AGORA-1644) The ledger row of the functions the term has no place for,
+// and the premise that names it.
+: s CERT_LEFT_OUT `left-out-functions`
+
 // `elab`: the bundle has Elab.lean, so the term is the kernel's
 // (`Cert.elab`): the translation is what is left of it, the core IR's
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -1099,6 +1252,15 @@ open A2 C
         }
         = k + k 1
     }
+    // (AGORA-1644) the functions the term has no place for, main's own body
+    // among them
+    ? open {
+        ( json_arr_push L ( mj_row CERT_LEFT_OUT `the functions of the program that a run can enter and the term has no place for: each that can be neither translated nor assumed, and each that calls or hands on one, main's body among them (coverage.functions names them, status unsupported, with why)`
+        ? globs `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn, and that no make of a global enters one that is spawned; nothing of them is checked. main is an open stub (assumed-fn:main)`
+        ? threads `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn; nothing of them is checked. main is an open stub (assumed-fn:main)`
+        `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK), whatever they call; nothing of them is checked. main is an open stub (assumed-fn:main)`
+        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/Complete.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
+    } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0
     ~ < ak na {
@@ -1591,7 +1753,7 @@ open A2 C
     ( string_push_str tag_arg ( string_data tag ) )
     ( vec_push [String] a1 tag_arg )
     ( vec_push [String] a1 ( string_from src ) )
-    : Run r1 ( nc_run ( string_data . o nurlc ) a1 )
+    : Run r1 ( cert_nurlc_core ( string_data . o nurlc ) a1 )
     ? | ! . r1 started != . r1 code 0 {
         ( nurl_eprint ( string_data . r1 err ) )
         ^ ( __ct_fail `nurlc did not compile the program; nothing to certify` )
@@ -1800,7 +1962,7 @@ open A2 C
     : i nf ( vec_len [FnRow] fns )
 
     // Phase D: pure-NURL drop validation and D.FnCFG extraction (AGORA-1017).
-    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) ( string_data . rc core ) fns ( string_data . tr lean ) prof )
+    : DropsExtract de ? compiled ( cert_extract_drops ( string_data . r2 out ) ( string_data . r1 out ) ( string_data . tr core ) fns ( string_data . tr lean ) prof )
     @ DropsExtract { F ( string_new ) 0 nf ( string_new ) ( vec_new [i] ) ( vec_new [String] ) 0 0 }
     ? & compiled . de has_mismatch {
         = verdict ( string_from `error` )
@@ -1844,7 +2006,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . rc core threads cond globs ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) . tr lean ( cert_elab_part ) ) {
+            ?? ( cert_elab_lean . tr core threads cond globs ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) . tr lean ( cert_elab_part ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }
@@ -1855,7 +2017,7 @@ open A2 C
         : String ctab_src ( nc_join ( string_data . o stdlib ) `stdlib/caps.tsv` )
         ?? ( nc_read ( string_data ctab_src ) ) {
             T tab → {
-                ?? ( cert_caps_make . tr lean . rc core tab ( cert_lib_names tr ) ) {
+                ?? ( cert_caps_make . tr lean . rc core tab ( cert_lib_names tr ) . tr cut ) {
                     T cm → {
                         ? & ( nc_write ( string_data caps_path ) ( string_data ( cert_caps_lean . cm runs prof threads globs ) ) )
                         ( nc_write ( string_data ctab_path ) ( string_data tab ) ) {
@@ -2011,7 +2173,7 @@ open A2 C
         ( string_push_str tag3_arg ( string_data tag3 ) )
         ( vec_push [String] a3 tag3_arg )
         ( vec_push [String] a3 ( string_from src ) )
-        : Run rv ( nc_run ( string_data . o nurlc ) a3 )
+        : Run rv ( cert_nurlc_core ( string_data . o nurlc ) a3 )
         : ( Vec String ) sources3 ( vec_new [String] )
         : ( Vec String ) shas3 ( vec_new [String] )
         : ( Vec String ) rest3 ( vec_new [String] )
@@ -2089,7 +2251,7 @@ open A2 C
     : ( Vec String ) assumed_ids ( vec_new [String] )
     // (AGORA-1187: the term's numbering, the library functions it takes in
     // among the program's)
-    : ( Vec FnRow ) pfns ( cert_prog_functions ( string_data . rc core ) ( cert_lib_names tr ) )
+    : ( Vec FnRow ) pfns ( cert_prog_functions ( string_data . tr core ) ( cert_lib_names tr ) )
     : i npf ( vec_len [FnRow] pfns )
     ? cond {
         : i nst ( vec_len [TlStub] . tr stubs )
@@ -2110,6 +2272,8 @@ open A2 C
             ( vec_push [String] assumed_ids ( cert_assumed_id ( string_data . sb name ) ) )
             = si + si 1
         }
+        // (AGORA-1644: and every function the term has no place for)
+        ? ( cert_open . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
     } {}
     : Json m ( json_obj_new )
     ( mj_str m `schema` CERT_SCHEMA )
@@ -2138,7 +2302,7 @@ open A2 C
         T x → x
         F e → { ^ ( __ct_fail ( string_data e ) ) }
     }
-    : ( Vec LibSumRow ) lib_sums ?? ( cert_core_lib_summaries ( string_data . rc core ) sum_tab assumed_names ( cert_lib_names tr ) . tr ok ) {
+    : ( Vec LibSumRow ) lib_sums ?? ( cert_core_lib_summaries ( string_data . tr core ) sum_tab assumed_names ( cert_lib_names tr ) . tr ok ) {
         T x → x
         F e → { ^ ( __ct_fail ( string_data e ) ) }
     }
@@ -2156,7 +2320,7 @@ open A2 C
         : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops ( vec_len [String] unsafe_rows ) )
         : s eff ( cert_m_effective_status ( string_data st ) bin_agg )
         ( json_arr_push cl ( __ct_claim_m ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st ) bin_agg eff
-        ( cert_claim_sentence threads cond globs k ) ( cert_claim_sentence_fi threads cond globs k ) ( string_data why ) ax ( string_data prem ) ) )
+        ( string_data ( cert_sentence_of threads cond globs ( cert_open . tr lean ) k F ) ) ( string_data ( cert_sentence_of threads cond globs ( cert_open . tr lean ) k T ) ) ( string_data why ) ax ( string_data prem ) ) )
         = k + k 1
     }
     // M.unsafe: what nurlc's report says.
@@ -2218,7 +2382,9 @@ open A2 C
                 } {
                     ? >= mi 0 {
                         = why ( string_clone . ( vec_at [TlMiss] . tr miss mi ) why )
-                        = st ( string_from ? ( string_starts_with why `internal: ` ) `error` `unsupported` )
+                        : i unread . ( vec_at [TlMiss] . tr miss mi ) unread
+                        ? == unread 2 { = why ( string_clone . ( vec_at [TlMiss] . tr miss mi ) nostub ) } {}
+                        = st ( string_from ? != unread 0 `error` `unsupported` )
                         ? & > ( string_len stop_at ) 0 ( nc_is . f name ( string_data stop_at ) ) { = past T } {}
                     } {
                         ? none_reached {
@@ -2344,7 +2510,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
@@ -2386,6 +2552,11 @@ open A2 C
             ( nurl_print `  assumed: ` )
             ( nurl_print_int ( vec_len [AssumedRow] assumed_rows ) )
             ( nurl_println ` function(s)` )
+        } {}
+        ? ( cert_open . tr lean ) {
+            ( nurl_print `  left out: ` )
+            ( nurl_print_int + ( vec_len [String] . tr cut ) 1 )
+            ( nurl_println ` function(s) with no term, or above one, main's body among them: assumed, whatever they call` )
         } {}
         ? > ( vec_len [String] . rc left ) 0 {
             ( nurl_print `  no run enters: ` )

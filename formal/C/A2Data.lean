@@ -99,22 +99,22 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
     | none => none
   | .fst y => match liveE2 Γ y with
     | some E => match prodOf E.ty.undtor with
-      | some (a, _) => some ({ projE y E a with fresh := false, heldFresh := false }, Γ)
+      | some (a, _) => some ({ projE y E a with fresh := freshSrcB E && notSliceB a, heldFresh := false }, Γ)
       | none => none
     | none => none
   | .snd y => match liveE2 Γ y with
     | some E => match prodOf E.ty.undtor with
-      | some (_, b) => some ({ projE y E b with fresh := false, heldFresh := false }, Γ)
+      | some (_, b) => some ({ projE y E b with fresh := freshSrcB E && notSliceB b, heldFresh := false }, Γ)
       | none => none
     | none => none
   | .getl y => match liveE2 Γ y with
     | some E => match sumOf E.ty.undtor with
-      | some (a, _) => some ({ projE y E a with fresh := false, heldFresh := false }, Γ)
+      | some (a, _) => some ({ projE y E a with fresh := freshSrcB E && notSliceB a, heldFresh := false }, Γ)
       | none => none
     | none => none
   | .getr y => match liveE2 Γ y with
     | some E => match sumOf E.ty.undtor with
-      | some (_, b) => some ({ projE y E b with fresh := false, heldFresh := false }, Γ)
+      | some (_, b) => some ({ projE y E b with fresh := freshSrcB E && notSliceB b, heldFresh := false }, Γ)
       | none => none
     | none => none
   | .inl y b => match liveE2 Γ y with
@@ -198,7 +198,9 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       split at h
       · rename_i a b hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨.fst (f := false) hy hl (prodOf_some hp) (fun e => by cases e), hs⟩
+        exact ⟨.fst (f := freshSrcB E0 && notSliceB a) (g := false) hy hl (prodOf_some hp) (fun e => by
+          rw [Bool.and_eq_true] at e
+          exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
       · cases h
     · cases h
   | snd y =>
@@ -209,7 +211,9 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       split at h
       · rename_i a b hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨.snd (f := false) hy hl (prodOf_some hp) (fun e => by cases e), hs⟩
+        exact ⟨.snd (f := freshSrcB E0 && notSliceB b) (g := false) hy hl (prodOf_some hp) (fun e => by
+          rw [Bool.and_eq_true] at e
+          exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
       · cases h
     · cases h
   | getl y =>
@@ -220,7 +224,9 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       split at h
       · rename_i a b hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨.getl (f := false) hy hl (sumOf_some hp) (fun e => by cases e), hs⟩
+        exact ⟨.getl (f := freshSrcB E0 && notSliceB a) (g := false) hy hl (sumOf_some hp) (fun e => by
+          rw [Bool.and_eq_true] at e
+          exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
       · cases h
     · cases h
   | getr y =>
@@ -231,7 +237,9 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       split at h
       · rename_i a b hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨.getr (f := false) hy hl (sumOf_some hp) (fun e => by cases e), hs⟩
+        exact ⟨.getr (f := freshSrcB E0 && notSliceB b) (g := false) hy hl (sumOf_some hp) (fun e => by
+          rw [Bool.and_eq_true] at e
+          exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
       · cases h
     · cases h
   | inl y b =>

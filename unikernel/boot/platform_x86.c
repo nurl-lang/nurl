@@ -573,6 +573,9 @@ int mprotect(void *p, unsigned long len, int prot) {
     for (; va < end; va += 4096) {
         u64 *pde = pd_entry_for(va);
         if (!pde || !(*pde & 1)) return -1;
+        /* A writable 2 MiB page asked to be writable needs no table:
+         * munmap asks that of every range it frees. */
+        if ((prot & 0x2) && (*pde & 0x82) == 0x82) { va |= 0x1FF000; continue; }
         split_2m(pde);
         u64 *pt = (u64 *)(unsigned long)(*pde & 0x000FFFFFFFFFF000ULL);
         u64 *pte = &pt[(va >> 12) & 511];

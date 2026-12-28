@@ -133,6 +133,8 @@ on the device between kernels:
 - `gk_graph_behind kit x` and `gk_xfer_behind kit first ups dns`: graphs, or
   another transfer, that the device begins when a transfer's uploads are over,
   with no wait on the host;
+- `gk_launch_behind kit x`: the same for every launch from here on, a graph or
+  not;
 - `gk_pieces kit n bytes`: room for `n` pieces of page-locked memory that come
   and go (`gk_pieces_put t k h`), which a checked kernel reads as one row of
   bytes (`gk_call_pieces_in c name t`; `gk_pieces_at t k off` is where byte

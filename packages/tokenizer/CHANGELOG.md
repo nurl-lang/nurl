@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.2] — 2026-12-28
+
+Requires NURL 0.106.0.
+
+### Added
+
+- `PRE_GPT4O` (AGORA-1933): the pre-split of GPT-4o's tokenizer, `gpt-4o` and
+  `llama4` in a GGUF (Llama 4, Muse Glimmer). tekken's words, each with a
+  contraction right after it (`don't` is one pre-token), and digits up to
+  three at a time from the left.
+
+### Fixed
+
+- A contraction with a long s (`a'ſ`) is one, as in the regexes, which fold
+  case.
+
 ## [0.7.1] — 2026-12-23
 
 Requires NURL 0.106.0.

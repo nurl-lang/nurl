@@ -243,7 +243,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `muse-glimmer`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -395,6 +395,28 @@ nurllama reads them from the file rather than guessing:
   Its MTP block, `mtp-*.gguf`, drafts as Qwen4's does (*Drafts* below), and
   its chat is Mistral's reasoning dialect, tools and effort included. It
   reads images through its Pixtral projector (*Images* below).
+
+* **muse-glimmer** — Muse Glimmer 1.5 30B and its finetunes, a dense model
+  in llama's frame with these differences:
+  - The token row is RMSNormed, without a weight, before the first layer;
+    each layer also norms its attention's and its FFN's output (eps 1e-8)
+    before adding it.
+  - Q and K are RMSNormed per head, and a full matrix off the attention's
+    input gates its output (`out · σ(gate)`) before the output projection.
+  - Three layers of four attend a 2048-token **sliding window** and rotate
+    adjacent pairs (NORM). The fourth attends everything and does **not
+    rotate at all**.
+  - Two KV heads of 128 serve 32 query heads: a position of context takes
+    1 KB a layer at f16.
+  - The logits are scaled, then soft-capped.
+  The Q8 file is 35 GB; on a 24 GB card part of it streams from RAM (*A
+  dense model larger than the device* below). Its chat addresses every
+  message (`to=self` is its reasoning, `to=commentary` what it says between
+  calls, `to=user` the answer, a function's name a call), which the APIs
+  give as `reasoning_content`, `content` and `tool_calls`; `reasoning_effort`
+  is `low`, `medium`, `high` or `xhigh` (the default). Checked against
+  llama.cpp on the real file: the same token ids and the same 80 tokens of
+  greedy text.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -623,6 +645,30 @@ down projections used from there, and the bytes and time read; the server's log 
 3 and 1 slots, with the level in RAM and without, read either way, on CUDA
 and on the CPU backend, and the EXL3 experts to transformers.
 
+### A dense model larger than the device
+
+A dense model that fits neither the best GPU nor all of them together runs
+on the best one all the same (`src/wstream.nu`): some of its FFN matrices
+stay in page-locked RAM, in the layout the kernels read, and each is copied
+to the device for the launches that read it. A step reads every matrix in
+the same order, so which ones stay on the device does not change how much is
+copied: as many as fit stay there for good, and the others, spread evenly
+over the layers, pass through two slots (three, where all three matrices of a
+layer do). The next one is on its way while
+the layers between run, past the end of a step too, so the bus never waits,
+and the host only when it is two matrices ahead of it. A prompt goes through a layer with up to 4096 positions before
+the next layer, so its matrices cross the bus once for all of them.
+
+The bus sets the speed of a reply: a step takes the streamed bytes over the
+bus's rate, about 80 ms a GB on PCIe 3.0 x16. A smaller `--ctx`, or `q8` KV
+rows, leaves room for more matrices. `nurllama` says at the load how many
+stream. The results are the resident model's to the bit
+(`tests/muse_test.sh`). `NURLLAMA_STREAM=MiB` streams at least so much, to
+leave memory for something else; a model whose FFN matrices do not come to
+that streams none, and says so. CUDA, one device, and weights from a GGUF
+file: a list of several `--gpus` splits, and a checkpoint directory's or
+`--weights`' tensors stay on the device.
+
 ### Several GPUs: one model across devices
 
 A model that does not fit on the best GPU runs across several: its layers
@@ -785,6 +831,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
+| `NURLLAMA_STREAM=MiB` | stream at least this much of a dense GGUF model's FFN matrices from RAM, on one device (by default: what does not fit) |
 | `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |
 | `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |

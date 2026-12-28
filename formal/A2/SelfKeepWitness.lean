@@ -83,7 +83,7 @@ theorem s_kept : K4 2 = some (Es.moveAllL [0] 3) ∧ (Es.moveAllL [0] 3).live = 
 
 /-- **The field read is a view of `t`'s own tree**. -/
 theorem p_views_t : (⟨3, .own⟩ : Dep) ∈ Ep.path := by
-  simp [Ep, projE, Et, keepEB, projHeld, Mode.ownSlot, Ty.holdsView]
+  simp [Ep, projE, Et, keepEB, projHeld, Ty.undtor]
 
 /-- **The program is typed**, with the literal by `StmtT.letks`. -/
 theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by

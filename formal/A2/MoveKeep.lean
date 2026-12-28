@@ -184,9 +184,9 @@ theorem MovedInto.valOK {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : M
     obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := he hv
     exact ⟨_, mem_rootToL_of hd, c, es, h.landed hla, hwn, h.viewsOK hvs⟩
   | sview hs => exact .sview (hs.of_blk h.blk)
-  | pair _ _ iha ihb => rw [rootToL_append] at iha ihb; exact .pair iha ihb
-  | inl _ ih => rw [rootToL_append] at ih; exact .inl ih
-  | inr _ ih => rw [rootToL_append] at ih; exact .inr ih
+  | pair _ _ iha ihb => rw [rootToL_append, ← projHeld_comm _ (F := rootToL ys w) rfl] at iha ihb; exact .pair iha ihb
+  | inl _ ih => rw [rootToL_append, ← projHeld_comm _ (F := rootToL ys w) rfl] at ih; exact .inl ih
+  | inr _ ih => rw [rootToL_append, ← projHeld_comm _ (F := rootToL ys w) rfl] at ih; exact .inr ih
   | pkg _ hq ih =>
     rw [rootToL_append, rootToL_envDeps] at ih; exact .pkg ih hq
   | arc hb hw hh hx =>

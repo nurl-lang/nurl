@@ -36,7 +36,8 @@ REM                           even when nothing in the module calls them
 REM    --certify            After the build, write a memory-safety
 REM                           certificate beside the binary (<output>.cert\,
 REM                           docs/dev/CERTIFICATE.md) with nurl-cert. The
-REM                           exit code is then the certificate's (0 proved,
+REM                           exit code is then the certificate's (0 accepted:
+REM                           its claims say what is proved and what assumed,
 REM                           2 unsupported, 3 refused).
 REM                           `nurl verify <output>.cert` checks it again.
 REM

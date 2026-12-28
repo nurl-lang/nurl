@@ -30,13 +30,13 @@ check does (`isRegionIdx`). The path-side negative is `vw_not_ok`: a borrow
 of the `sink` parameter's own buffer is still refused, the parameter being
 no region and not lendable.
 
-A field of an owned struct that can hold no view or closure depends on the
-struct alone, not on what its sibling fields' views point into (`projHeld`):
-a truncation through a borrow of the first field of a `sink (prod (Vec i)
-(Vec [s))` parameter passes `ThruOK` (`fst_trunc_ok`), where it was refused
-with the struct's held view of the region in its path
-(`fst_trunc_old_refused`); the second field still carries the region
-(`snd_trunc_refused`). -/
+A field of a struct depends on the struct alone, not on what the struct's
+views point into, unless the field is a view itself (`projHeld`): a
+truncation through a borrow of either field of a `sink (prod (Vec i) (Vec
+[s))` parameter passes `ThruOK` (`fst_trunc_ok`, `snd_trunc_ok`), where it
+was refused with the struct's held view of the region in its path
+(`fst_trunc_old_refused`); a slice field carries the region
+(`slice_field_path`). -/
 
 namespace A2.RegionResWitness
 
@@ -415,7 +415,7 @@ theorem ftr_sig2 : sigCtx ftr 2 = some regionE := by
 /-- **A borrow of the first field depends on the struct alone**: what the
     second field's views point into is no part of it (`projHeld`). -/
 theorem fst_path : (projE 0 Ep (.vec .int)).path = [⟨0, .inner⟩] := by
-  simp [projE, projDeps, projHeld, Ep, Mode.ownSlot, Ty.holdsView, Ty.hasFn]
+  simp [projE, projDeps, projHeld, Ep, Mode.ownSlot, Ty.undtor]
 
 /-- **So a truncation through it passes `ThruOK`**: the struct is an owned
     `sink` parameter, which may drop its elements. -/
@@ -444,15 +444,33 @@ theorem fst_trunc_old_refused :
   rw [ftr_sig2] at hEr; cases hEr
   rcases hcan with h | ⟨_, h, _⟩ <;> cases h
 
-/-- **The second field still carries the region**: a slice of the caller's
-    memory is lent with what it depends on, and a truncation through it is
-    refused. -/
-theorem snd_trunc_refused :
-    ¬ ThruOK (sigCtx ftr) [] (.trunc (.lit 0)) vsi (projE 0 Ep vsi).path := by
-  intro h
-  obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := h ⟨2, .self⟩
-    (by simp [memDeps, Kind.isName, Ep, projE, projDeps, projHeld, Mode.ownSlot, vsi, Ty.holdsView])
-  rw [ftr_sig2] at hEr; cases hEr
-  rcases hcan with h | ⟨_, h, _⟩ <;> cases h
+/-- **Nor does the second field's own buffer** (AGORA-1644): the struct's
+    `Vec` of views lies in its tree, and what its elements view is none of
+    the memory a truncation of it changes. Its path carried the region
+    before, and the truncation was refused. -/
+theorem snd_path : (projE 0 Ep vsi).path = [⟨0, .inner⟩] := by
+  simp [projE, projDeps, projHeld, Ep, Mode.ownSlot, vsi, Ty.undtor]
+
+theorem snd_trunc_ok : ThruOK (sigCtx ftr) [] (.trunc (.lit 0)) vsi (projE 0 Ep vsi).path := by
+  rw [snd_path, ← fst_path]
+  intro d hd
+  rw [fst_path] at hd
+  simp only [memDeps, List.filter_cons, Kind.isName, Bool.not_false, ↓reduceIte, List.filter_nil,
+    List.mem_singleton] at hd
+  subst hd
+  refine ⟨List.not_mem_nil, fun y hy => (by simp [Edit.stored] at hy), Ep, ftr_sig0, rfl, Or.inl rfl,
+    DtorSafe.of_none (fun v E h => ?_) _ _ _, (by decide), HeldOK.of_noRootb (fun v E h hm => ?_) _ _,
+    by own_free⟩
+  · rcases v with _ | _ | _ | v <;>
+      simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
+      subst h <;> rfl
+  · rcases v with _ | _ | _ | v <;>
+      simp [sigCtx, isRegionIdx, Fn.thruOn, regionP, regioned, paramE, ftr, pvt, vsi, Ty.holdsView, Ty.hasFn, resMode] at h <;>
+      subst h <;> simp_all [regionE]
+
+/-- **A field that is a slice carries the region**: the view is copied with
+    what it depends on. -/
+theorem slice_field_path : (projE 0 Ep (.slice .int)).path = [⟨0, .inner⟩, ⟨2, .self⟩] := by
+  simp [projE, projDeps, projHeld, Ep, Mode.ownSlot, Ty.undtor]
 
 end A2.RegionResWitness

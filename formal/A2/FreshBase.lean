@@ -293,50 +293,30 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
     | int => exact absurd rfl hn
     | slice s => exact absurd rfl (hns s)
     | _ => exact derive_freshE_any h hy (Or.inr (Or.inl rfl)) hs
-  | @fst y E a b f hy hl ht hf =>
+  | @fst y E a b f g hy hl ht hf hg =>
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
-    obtain ⟨hsrc, _, hh, hns⟩ := hf hfr
-    have hs : FreshSrc Γ y := by
-      rcases hsrc with h0 | ⟨hb, hf0, _⟩
-      · exact ⟨E, hy, Or.inl h0⟩
-      · exact ⟨E, hy, Or.inr ⟨hb, hf0, hl, Ty.undtor_ne_int_of ht⟩⟩
+    obtain ⟨hs, hns⟩ := hf hfr
     cases a with
     | int => simp [projE, intE] at hn
-    | slice s => exact absurd rfl (hns s)
-    | _ => simpa [projE, hh] using projDeps_freshE h hy hs
-  | @snd y E a b f hy hl ht hf =>
+    | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
+  | @snd y E a b f g hy hl ht hf hg =>
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
-    obtain ⟨hsrc, _, hh, hns⟩ := hf hfr
-    have hs : FreshSrc Γ y := by
-      rcases hsrc with h0 | ⟨hb, hf0, _⟩
-      · exact ⟨E, hy, Or.inl h0⟩
-      · exact ⟨E, hy, Or.inr ⟨hb, hf0, hl, Ty.undtor_ne_int_of ht⟩⟩
+    obtain ⟨hs, hns⟩ := hf hfr
     cases b with
     | int => simp [projE, intE] at hn
-    | slice s => exact absurd rfl (hns s)
-    | _ => simpa [projE, hh] using projDeps_freshE h hy hs
-  | @getl y E a b f hy hl ht hf =>
+    | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
+  | @getl y E a b f g hy hl ht hf hg =>
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
-    obtain ⟨hsrc, _, hh, hns⟩ := hf hfr
-    have hs : FreshSrc Γ y := by
-      rcases hsrc with h0 | ⟨hb, hf0, _⟩
-      · exact ⟨E, hy, Or.inl h0⟩
-      · exact ⟨E, hy, Or.inr ⟨hb, hf0, hl, Ty.undtor_ne_int_of_sum ht⟩⟩
+    obtain ⟨hs, hns⟩ := hf hfr
     cases a with
     | int => simp [projE, intE] at hn
-    | slice s => exact absurd rfl (hns s)
-    | _ => simpa [projE, hh] using projDeps_freshE h hy hs
-  | @getr y E a b f hy hl ht hf =>
+    | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
+  | @getr y E a b f g hy hl ht hf hg =>
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
-    obtain ⟨hsrc, _, hh, hns⟩ := hf hfr
-    have hs : FreshSrc Γ y := by
-      rcases hsrc with h0 | ⟨hb, hf0, _⟩
-      · exact ⟨E, hy, Or.inl h0⟩
-      · exact ⟨E, hy, Or.inr ⟨hb, hf0, hl, Ty.undtor_ne_int_of_sum ht⟩⟩
+    obtain ⟨hs, hns⟩ := hf hfr
     cases b with
     | int => simp [projE, intE] at hn
-    | slice s => exact absurd rfl (hns s)
-    | _ => simpa [projE, hh] using projDeps_freshE h hy hs
+    | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
   | @take y E t hy =>
     have hk : ∀ Ex, A2.kill .replace false y Γ y = some Ex → Ex.mode = E.mode := by
       intro Ex hEx; simp [A2.kill, hy] at hEx; rw [← hEx]; unfold killE; split <;> rfl

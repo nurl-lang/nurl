@@ -264,7 +264,8 @@ while [ $# -gt 0 ]; do
         # A memory-safety certificate beside the binary: <prog>.cert/,
         # written by nurl-cert after the build (docs/dev/CERTIFICATE.md).
         # The build itself is unchanged; the exit code is the
-        # certificate's (0 proved, 2 unsupported, 3 refused).
+        # certificate's (0 accepted: its claims say what is proved and
+        # what assumed; 2 unsupported, 3 refused).
         --certify|--certify=m) CERTIFY=1; shift ;;
         *) break ;;
     esac

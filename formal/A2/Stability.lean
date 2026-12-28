@@ -211,23 +211,11 @@ theorem ValOK.keep {m m' : Mem} {τ : Ty} {v : Val} {P H : List Dep}
     exact ⟨dep', hd', (hp dep' hd').2.2.2.2 _ _ _ hv (fun h hh' => (hh h hh').1) hb hel⟩
   | sview h => exact .sview (h.of_blk hb)
   | pair _ _ ihx ihy =>
-    have hph : ∀ dep ∈ _ ++ _, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => by
-      rcases List.mem_append.mp hd with hd | hd
-      · exact hp dep hd
-      · exact hh dep hd
-    exact .pair (ihx hph hh) (ihy hph hh)
+    exact .pair (ihx (projHeld_all hp hh) hh) (ihy (projHeld_all hp hh) hh)
   | inl _ ih =>
-    have hph : ∀ dep ∈ _ ++ _, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => by
-      rcases List.mem_append.mp hd with hd | hd
-      · exact hp dep hd
-      · exact hh dep hd
-    exact .inl (ih hph hh)
+    exact .inl (ih (projHeld_all hp hh) hh)
   | inr _ ih =>
-    have hph : ∀ dep ∈ _ ++ _, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => by
-      rcases List.mem_append.mp hd with hd | hd
-      · exact hp dep hd
-      · exact hh dep hd
-    exact .inr (ih hph hh)
+    exact .inr (ih (projHeld_all hp hh) hh)
   | @pkg fs te ms q x cs P H _ hq ih =>
     have hr : ∀ dep ∈ envDeps cs H, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => hh dep (envDeps_sub _ _ hd)
     have hph : ∀ dep ∈ P ++ envDeps cs H, VKeep m m' dep ∧ HKeep m m' dep := fun dep hd => by
@@ -602,6 +590,15 @@ theorem append_assoc_sub {P H : List Dep} : (P ++ H) ++ H ⊆ P ++ H := by
   · exact hd
   · exact List.mem_append_right _ hd
 
+/-- What a part depends on or holds, the whole does. -/
+theorem append_proj_sub {t : Ty} {P H : List Dep} : (P ++ projHeld t H) ++ H ⊆ P ++ H := by
+  intro d hd
+  rcases List.mem_append.mp hd with hd | hd
+  · rcases List.mem_append.mp hd with hd | hd
+    · exact List.mem_append_left _ hd
+    · exact List.mem_append_right _ (projHeld_sub _ _ hd)
+  · exact List.mem_append_right _ hd
+
 theorem append_readers_sub {P H : List Dep} : (P ++ readers H) ++ readers H ⊆ P ++ H := by
   intro d hd
   simp only [List.mem_append] at hd ⊢
@@ -640,14 +637,14 @@ theorem valOK_href {m : Mem} (hh : HeapOK m) {c : Nat} {n : Val} (hn : NodeAt m 
     exact ⟨dep, List.mem_append_left _ hd, hla⟩
   | pair _ _ ihx ihy =>
     cases ht with
-    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases ht with
-    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases ht with
-    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -679,14 +676,14 @@ theorem valOK_view {m : Mem} (hh : HeapOK m) {d o l : Nat} {n : Val} (hn : DataA
     exact (h.not_dataAtM hh hn).elim
   | pair _ _ ihx ihy =>
     cases ht with
-    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases ht with
-    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases ht with
-    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -773,14 +770,14 @@ theorem valOK_arc {m : Mem} {k : Nat} {q : Val} {τ : Ty} {w : Val} {P H : List 
   | cell _ _ => cases ht
   | pair _ _ ihx ihy =>
     cases ht with
-    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases ht with
-    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases ht with
-    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -805,14 +802,14 @@ theorem valOK_lk {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
   | cell _ _ => cases ht
   | pair _ _ ihx ihy =>
     cases ht with
-    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases ht with
-    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases ht with
-    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -845,14 +842,14 @@ theorem valOK_cell {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
     exact ⟨dep, List.mem_append_left _ hd, hla⟩
   | pair _ _ ihx ihy =>
     cases ht with
-    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst ht => obtain ⟨dep, hd, rest⟩ := ihx ht; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd ht => obtain ⟨dep, hd, rest⟩ := ihy ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases ht with
-    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases ht with
-    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases ht with
     | pkg ht => obtain ⟨dep, hd, rest⟩ := ih ht; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -1381,13 +1378,13 @@ theorem ValOK.memDeps {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK 
   | pair _ _ ihx ihy =>
     simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf
     have hx := ihx hf.1; have hy := ihy hf.2
-    rw [app] at hx hy; exact .pair hx hy
+    rw [app, ← projHeld_memDeps] at hx hy; exact .pair hx hy
   | inl _ ih =>
     simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf
-    have hx := ih hf.1; rw [app] at hx; exact .inl hx
+    have hx := ih hf.1; rw [app, ← projHeld_memDeps] at hx; exact .inl hx
   | inr _ ih =>
     simp only [Ty.hasFn, Bool.or_eq_false_iff] at hf
-    have hx := ih hf.2; rw [app] at hx; exact .inr hx
+    have hx := ih hf.2; rw [app, ← projHeld_memDeps] at hx; exact .inr hx
   | @pkg fs te ms q x cs P H _ hq ih =>
     -- A3.5b: a Send closure captures nothing by name
     obtain ⟨hf', hcs⟩ := hq.noFn hf

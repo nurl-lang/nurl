@@ -134,7 +134,7 @@ theorem h_views_itself : K10 9 = some E9 ∧ (⟨9, .own⟩ : Dep) ∈ E9.held :
 
 /-- **The field read is a view of `h`'s own tree**. -/
 theorem q_views_h : (⟨9, .own⟩ : Dep) ∈ Eq.path := by
-  simp [Eq, projE, E9, keepEB, projHeld, Mode.ownSlot, Ty.holdsView]
+  simp [Eq, projE, E9, keepEB, projHeld, Ty.undtor]
 
 /-! No binding holds a name, so no move is refused one. -/
 
