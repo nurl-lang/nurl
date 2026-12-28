@@ -5,8 +5,11 @@ A FIFO supplies the first version. Its pathname is atomically replaced before
 EOF is delivered, making subsequent filesystem reads see the second version
 without sleeps, polling, or changes to the compiler under test.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -114,6 +117,65 @@ class SourceSnapshotTest(unittest.TestCase):
         # The last line is the structured notes mapping. Every instruction,
         # type and debug location preceding it is emitted only once.
         self.assertEqual(run.stdout.rsplit(b'\n', 2)[0], alternate.rsplit(b'\n', 2)[0])
+
+
+class ModuleByDirectoryTest(unittest.TestCase):
+    """One program gives one module, whatever its directory is called.
+
+    An answer the compiler kept by the address of a freed lexer was taken for
+    the next lexer's at that address, and the length of the source's path
+    decided whether there was one (AGORA-1932).
+    """
+    LENGTHS = range(3, 123, 10)
+
+    @staticmethod
+    def without_directory(text, directory):
+        """The module with DIR for `directory`: in the string constants that hold
+        it, and in their length where one is made or named. Nothing else."""
+        # A constant spells every byte but printable ASCII as \HH, and its
+        # length is counted in bytes.
+        raw = directory.encode()
+        spelled = ''.join(chr(b) if 32 <= b < 127 and b not in b'"\\' else f'\\{b:02X}' for b in raw)
+        size = dict(re.findall(r'(?m)^(@\S+) = .*constant \[(\d+) x i8\] c".*' + re.escape(spelled), text))
+
+        def line(m):
+            n = size.get(m[2])
+            return m[0] if n is None else m[0].replace(f'[{n} x i8]', f'[DIR + {int(n) - len(raw)} x i8]')
+        return re.sub(r'(?m)^(.*?)(@\.str\.\d+)\b.*$', line, text).replace(spelled, 'DIR')
+
+    def test_only_the_directory_is_left_out(self):
+        module = ('@.str.1 = private constant [9 x i8] c"/abc/x.nu\\00"\n'
+                  '@.str.2 = private constant [9 x i8] c"another.\\00"\n'
+                  '  %r = getelementptr [9 x i8], [9 x i8]* @.str.1, i64 0, i64 0\n'
+                  '  %q = getelementptr [9 x i8], [9 x i8]* @.str.2, i64 0, i64 0\n'
+                  '  call void @nurl_exit(i64 0)\n')
+        left = self.without_directory(module, '/abc')
+        self.assertEqual(left.count('[DIR + 5 x i8]'), 3)
+        self.assertEqual(left.count('[9 x i8]'), 3)
+        for old, new in (('nurl_exit(i64 0)', 'nurl_exit(i64 1)'), ('another', 'anotter'), ('x.nu', 'y.nu')):
+            self.assertNotEqual(self.without_directory(module.replace(old, new), '/abc'), left)
+        accented = module.replace('/abc', '/\\C3\\A9').replace('[9 x i8]', '[8 x i8]', 1).replace(
+            '[9 x i8], [9 x i8]* @.str.1', '[8 x i8], [8 x i8]* @.str.1')
+        self.assertEqual(self.without_directory(accented, '/é'), left)
+
+    def test_same_module_under_every_directory_name(self):
+        compiler = Path(os.environ.get('NURLC', ROOT / 'build/nurlc')).resolve()
+        env = {**os.environ, 'NURL_STDLIB': str(ROOT)}
+
+        def module(length):
+            directory = Path(tmp) / ('x' * length)
+            shutil.copytree(ROOT / 'packages/lua/src', directory)
+            run = subprocess.run([str(compiler), str(directory / 'oslib.nu')], env=env,
+                                 capture_output=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr.decode(errors='replace')[:2000])
+            return self.without_directory(run.stdout.decode(), str(directory))
+
+        with tempfile.TemporaryDirectory(prefix='nurl-module-by-directory-') as tmp:
+            with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+                modules = list(pool.map(module, self.LENGTHS))
+        self.assertGreater(len(modules[0]), 100000)
+        other = [n for n, text in zip(self.LENGTHS, modules) if text != modules[0]]
+        self.assertEqual(other, [], 'directory names of these lengths give another module')
 
 
 if __name__ == '__main__':

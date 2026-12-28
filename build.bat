@@ -238,13 +238,9 @@ if defined WINLIBS (
 )
 
 REM ── canvas ──────────────────────────────────────────────────
-REM canvas.o is ALWAYS built. When SDL2 dev headers are available we
-REM compile the real SDL2 back-end (-DNURL_HAVE_SDL2); otherwise a
-REM stub back-end is compiled that prints a diagnostic and exits if
-REM the program actually calls into the canvas API. This way:
-REM   - Non-canvas programs link cleanly on every system, no SDL2.
-REM   - Canvas programs on stub builds fail loudly with clear guidance.
-REM   - Canvas programs on SDL2 builds get the full native window.
+REM canvas.o: the window back-end. Where SDL2 dev headers are found that
+REM is SDL2 (-DNURL_HAVE_SDL2), otherwise user32 and gdi32, which every
+REM Windows has.
 set "SDL2_INC="
 if exist "C:\SDL2\include\SDL2\SDL.h" set "SDL2_INC=C:\SDL2\include"
 if not defined SDL2_INC if exist "C:\SDL2\include\SDL.h" set "SDL2_INC=C:\SDL2"
@@ -253,16 +249,16 @@ if not defined SDL2_INC if exist "C:\vcpkg\installed\x64-windows\include\SDL2\SD
 set "LABEL=canvas"
 >>"%LOG%" echo.
 if defined SDL2_INC (
-    >>"%LOG%" echo [%LABEL%] "%CLANG%" -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"%SDL2_INC%" -o stdlib/canvas.o
-    "%CLANG%" -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"%SDL2_INC%" -o stdlib/canvas.o >>"%LOG%" 2>&1
+    >>"%LOG%" echo [%LABEL%] "%CLANG%" -O2 -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"%SDL2_INC%" -o stdlib/canvas.o
+    "%CLANG%" -O2 -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"%SDL2_INC%" -o stdlib/canvas.o >>"%LOG%" 2>&1
 ) else (
-    >>"%LOG%" echo [%LABEL%] "%CLANG%" -c stdlib/canvas.c -o stdlib/canvas.o  ^(stub: no SDL2 headers found^)
-    "%CLANG%" -c stdlib/canvas.c -o stdlib/canvas.o >>"%LOG%" 2>&1
+    >>"%LOG%" echo [%LABEL%] "%CLANG%" -O2 -c stdlib/canvas.c -o stdlib/canvas.o
+    "%CLANG%" -O2 -c stdlib/canvas.c -o stdlib/canvas.o >>"%LOG%" 2>&1
 )
 if errorlevel 1 goto :failed
 
 REM Marker so nurl.bat knows whether to link -lSDL2 and ship SDL2.dll
-REM for canvas-using programs. Present = real SDL2 back-end in canvas.o.
+REM for canvas-using programs. Present = SDL2 back-end in canvas.o.
 if defined SDL2_INC (
     > stdlib\canvas.sdl2 echo 1
 ) else (

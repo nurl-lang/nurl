@@ -13,9 +13,9 @@
 #  declared first, with a function for each level; a match over n numbers, whose
 #  arms are numbers or calls, a function with n early returns, and one of n
 #  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
-#  n blocks that each move what they bind; a String given a new value in each arm
-#  of n `?`, a String field stored to the same way, and n pushes to a Vec, an
-#  element read after each.
+#  n blocks that each move what they bind, a chain of n / 25 names of one value;
+#  a String given a new value in each arm of n `?`, a String field stored to the
+#  same way, and n pushes to a Vec, an element read after each.
 #
 #  Five counts, so the gate depends on no clock and no machine. Three are taken
 #  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
@@ -136,6 +136,12 @@ gen() {
         assigns) echo '@ f i x → i { : ~ String t ( string_new )'; for ((k = 1; k <= n; k++)); do echo "    ? > x $k { = t ( string_from \`a\` ) } { = t ( string_from \`b\` ) }"; done; echo '    ^ ( string_len t ) }' ;;
         stores) echo ': S { String a i c }'; echo '@ f inout S s i x → v {'; for ((k = 1; k <= n; k++)); do echo "    ? > x $k { = . s a ( string_from \`a\` ) } { = . s c + . s c 1 }"; done; echo '}' ;;
         pushes) echo '$ `stdlib/core/vec.nu`'; echo '@ f i x → i { : ~ ( Vec String ) t ( vec_new [String] ) : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    ( vec_push [String] t ( string_from \`a\` ) ) = r + r ( string_len ( vec_at [String] t $k ) )"; done; echo '    ^ r }' ;;
+        names)
+            # (a name of a name of …, n / 25 of them, given to an owner by `=`:
+            # each is a second name of all before it, AGORA-1945)
+            echo '@ f i k String h → ?String { : ~ String r ( string_new )'; echo '    : String w0 h'
+            for ((k = 1; k <= n / 25; k++)); do echo "    : String w$k w$((k - 1))"; done
+            echo "    ? > k 0 { = r w$((n / 25)) } {} ^ @ ?String { T r } }" ;;
         returns) echo '@ f i x → i {'; for ((k = 1; k <= n; k++)); do echo "    ? == x $k { ^ $((k + 1)) } {}"; done; echo '    ^ 0 }' ;;
         picks) echo '@ f i x → i { : ~ i t 0'; for ((k = 1; k <= n; k++)); do echo "    : i v$k ? == x $k 1 0 = t + t v$k"; done; echo '    ^ t }' ;;
     esac
@@ -170,11 +176,12 @@ gen() {
 }
 
 # counts KIND N: "<bytes> <strings compared> <bytes measured> <state words>
-# <loans asked>", nothing when it does not compile.
+# <loans asked>", nothing when it does not compile. (`timeout` runs without the
+# library: its own count, written last, would take the place of the compiler's.)
 counts() {
     gen "$1" "$2" > "$WORK/$1_$2.nu"
     rm -f "$WORK/count"
-    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
+    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout 60 env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
         echo "compile failed:" >&2; head -5 "$WORK/err" >&2; return
     }
     echo "$(cat "$WORK/count") $(sed -n 's/^engops: state words \([0-9]*\)$/\1/p' "$WORK/err") $(sed -n 's/^engops: loans asked \([0-9]*\)$/\1/p' "$WORK/err")"
@@ -186,7 +193,7 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # (The states of n exits are joined one after another: each join looks at the
 # nodes that the two do not share, one more of them a level of the tree.)
 EXITS_STATE=700
-for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks assigns stores pushes; do
+for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names assigns stores pushes; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
     read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"

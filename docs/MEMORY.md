@@ -585,6 +585,12 @@ the same way: an owner moves, a borrow is copied.
 - `: ~ ( Vec i ) cur a` is a *cursor*: a mutable working binding that
   borrows `a` (§7.6). So is a `: ~` name of a value of any type that cannot be
   copied: `: ~ Conn c a  = c ( open )` releases nothing of `a`.
+- A cursor over a struct, `: ~ W y x`, owns a part it is given: `= . y g ( mk )`
+  leaves `x` as it was. `= x y` gives `x` that part, and `y` is a second name
+  of `x` again; what was read out of the part `x` had before ends there. A
+  binding that reads a part of `y`'s own (`: ( Vec i ) z . y g`) takes it over
+  where `y` is given another, as it does from any owner; a name given `y` whole
+  borrows it, and ends there.
 - `= b a` moves an owner and copies a borrow, like `:`. The move is made
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
@@ -597,9 +603,10 @@ the same way: an owner moves, a borrow is copied.
   its value on both paths. Given a parameter
   the caller keeps (`= r p`), `r` is a borrow of `p` from there on, as
   `: ~ ( Vec i ) r p` is: it owns none of the value, so a loop over it
-  cannot move its elements out (§2.5). A join that hands a binding its
-  own value back (`= x ? c x ( f )`) copies the value in where the join
-  lends, and ends the views of `x` as any other new value does (§2.10):
+  cannot move its elements out (§2.5). A join that hands a binding, or a field,
+  its own value back (`= x ? c x ( f )`, `= . w f ? c ( f ) . w f`) leaves the
+  value where it is on the runs that do, and copies in what it lends of
+  another. It ends the views of `x` as any other new value does (§2.10):
   only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
   A part of `x` given to `x` (`= x ( vec_at [T] . x kids 0 )`) is copied
   out before the old value goes.
@@ -1010,6 +1017,17 @@ $ `stdlib/core/string.nu`
                                 //        'string_push_str', which may move
                                 //        or free its buffer
 ```
+
+A raw string binding's name is such a view where it is an argument, a field or
+an element: it is read where it stands, and what follows it runs before the
+call or the literal takes it. `( show m { = m ( next m ) 4 } )`, `m` a `: ~ s`,
+is refused; give `m` its new value on a line of its own. A struct or an option that
+views `m` is read the same way, and so is a closure: the call runs the one its
+binding held there.
+
+A slice inside an argument is a way to the elements it views, for a callee as for
+the caller: `( poke h )`, where `poke` puts an element through `. h s`, ends the views of
+that element.
 
 Fetch the view again after the mutation. A source stored into a field, a
 literal or a container takes its views along: they are views of the value

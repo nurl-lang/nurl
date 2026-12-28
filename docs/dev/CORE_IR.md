@@ -48,15 +48,22 @@ model (`formal/A2`), extended where NURL has more.
   argument passed by value where it reads it, before the arguments after
   it run. When a later argument runs statements of its own (a call, a
   store, a literal), each earlier argument that is a place is read there
-  (`core_arg_read`): one loaded as a word (a number, a raw string) is
-  bound to a temporary, `let t use <place>`, and the call is handed `t`;
-  an aggregate that owns nothing is read in place, `eval scalar 1
-  <place>`, and the call still names the place (`use` of a whole binding
-  would move it). An owner the call is given, lent or handed over, stays
-  a place the call reads when it runs: codegen emits all the code of such
-  an argument, the read, a copy and the hand-over, behind the other
-  arguments (`__arg_when_called`). An `inout` argument stays a place too,
-  and nothing of it is read or copied: codegen passes its address.
+  (`core_arg_read`): one that has nothing to release (a number, a raw
+  string, a struct or an option of them) is bound to a temporary, `let t
+  use <place>`, and the call is handed `t`, which views what the place
+  does there; the place keeps its value. So is a closure, lent out of its
+  binding. A number, a raw string or a closure that is a whole variable
+  given its value once (a temporary, a binding with no `~`, a parameter
+  that is not `inout`) needs no temporary: it is the same whenever it is
+  read, and one that a later argument moved or ended is refused at the
+  call (`__core_set_once`). An owner the call is given, lent or handed
+  over, stays a place the call reads when it runs: codegen emits all the
+  code of such an argument, the read, a copy and the hand-over, behind the
+  other arguments (`__arg_when_called`). An `inout` argument stays a place
+  too, and nothing of it is read or copied: codegen passes its address.
+  A field of a literal or an element of a slice that may view something,
+  and stands before one that runs statements, is bound to a temporary there
+  too.
 
 With `@ reset inout W w → i` and `@ g i a i b → i`, the statement
 `^ ( g . w v ( reset w ) )` (`w` is `v1`) is:
