@@ -80,15 +80,19 @@ def errors(text, path):
     """The diagnostics, whole, by text: the columns are what an alias moves, and
     the directory is the comparison's own (a sibling module stands there too)."""
     text = text.replace(os.path.dirname(path) + os.sep, "")
-    path = os.path.basename(path)
-    found = re.findall(r"error: (.*)", re.sub(re.escape(path) + r"(?::\d+:\d+)?", "HERE", text))
+    # (the whole name: `x.nu` is no part of `prefix.nu`)
+    own = r"(?<![^\s'\"`(])" + re.escape(os.path.basename(path)) + r"(?::\d+:\d+|(?![\w.]))"
+    found = re.findall(r"error: (.*)", re.sub(own, "HERE", text))
     return sorted(e.replace(ALIAS + "::", "") for e in found
                   if not re.match(r"(aborting due to|compilation aborted)", e))
 
 
 def module(text, path):
     """The module without the places in `path` that its messages name: the line
-    and column in each such text, and the length of that text's type."""
+    and column in each such text, and the length of that text's type. The
+    directory is the comparison's own, for a sibling module as well."""
+    text = text.replace(os.path.dirname(path) + os.sep, "DIR/")
+    path = "DIR/" + os.path.basename(path)
     place = re.compile(re.escape(path) + r":\d+:\d+")
     moved = {name for name, value in TEXT.findall(text) if place.search(value)}
     text = place.sub("HERE", text).replace(path, "HERE")
