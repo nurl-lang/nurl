@@ -1447,9 +1447,9 @@ $ `load.nu`
     }
     ? == kind -1 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
     ? != kind 2 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOTDIR ) ^ v } {}
-    ? <= count 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : i total + size 2
     ? >= pos total { ( cpu_wz . m cpu 0 0 ) ^ v } {}
+    ? <= count 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : ~ i written 0
     : ~ i e pos
     : ~ b going T
