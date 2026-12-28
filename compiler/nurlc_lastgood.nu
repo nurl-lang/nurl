@@ -9679,7 +9679,7 @@ unsafe @ __arg_lend_root i syms → s {
 // The site of the `^` that settles what it hands back (0: none): a copy made
 // then is made only where this function's result is its caller's own, by the
 // answer the callers read too (mem_emit_clone_on; AGORA-1577).
-: ~ i g_ret_gate 0
+: ~ i g_ret_gate 0  // …and -1 at a `^` of a closure the engine does not read (`unsafe` code): codegen's own word holds
 // …the condition such copies were made on, or-ed: register %r<n>, -1 none yet.
 : ~ i g_ret_cc -1
 // 1 while a `^` of a name that may own parts on its own (mem_ff_slot) is
@@ -11103,16 +11103,17 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : b __rnone ( __ost_none val )
     = g_rpg_want 0
     // (The engine's answers for this site: of a result that owns something,
-    // in safe code. A closure's result is always its caller's own.)
+    // in safe code. A closure's result is always its caller's own: there the
+    // engine says what is not the body's to give, and is copied, AGORA-1955.)
     = g_ret_cc -1
     = g_ret_sup -1
     = g_ret_gate 0
-    ? && ( __eng_says_returns ) ( __is_hown_ty ( nurl_get_last_type ) ) {
+    ? && ( __eng_says_takes ) ( __is_hown_ty ( nurl_get_last_type ) ) {
         = g_ret_sites + g_ret_sites 1
         = g_ret_gate g_ret_sites
-        ( nurl_sym_set_deep syms `__fn_ret_asks__` `1` )
-    } {}
-    : i __ret_site_n g_ret_gate
+        ? == 0 g_bck_closure_depth { ( nurl_sym_set_deep syms `__fn_ret_asks__` `1` ) } {}
+    } { ? && != 0 g_bck_closure_depth ( __is_hown_ty ( nurl_get_last_type ) ) { = g_ret_gate -1 } {} }
+    : i __ret_site_n ? < g_ret_gate 0 0 g_ret_gate
     = g_ret_const_bit ``
     = g_ret_vpos __rvp0 = g_ret_vlex __rvl0
     = g_ret_call_at __rca0
@@ -40171,6 +40172,16 @@ unsafe @ eng_print_types → v {
             : i rt ( ef_at f EF_RET )
             : b text && != rt 0 == ( et_kind ( et_of rt ) ) EK_S
             ? && text != 0 & bits RS_COPY { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` ( nurl_str_int n ) ) `1` ) } {}
+            // (A closure's caller is told nothing, it owns what it gets: what
+            // the body only lends is copied, always or on the runs codegen's
+            // own answer says it is lent. AGORA-1955.)
+            ? && ! text && ( ef_is_closure f ) ( __eng_answers_for f ) {
+                : i lent & bits | RS_LENT RS_MIXED
+                : b some | != 0 & bits | RS_OWN RS_COPYIF != 0 & bits RS_MIXED
+                ? | != 0 & bits RS_COPY & != lent 0 ! some { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` ( nurl_str_int n ) ) `1` ) } {
+                    ? | != lent 0 != 0 & bits RS_COPYIF { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#cm` ( nurl_str_int n ) ) `1` ) } {}
+                }
+            } {}
             ? && ! text != 0 ( eng_ret_whose f ( eng_summary_of ( ef_at f EF_NAME ) ) ) {
                 : s num ( nurl_str_int n )
                 ? != 0 & bits RS_COPY { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` num ) `1` ) } {}
@@ -147634,7 +147645,16 @@ unsafe @ __jpb_note i cg s up s bit → v {
             } {} } {} }
     : ~ s cond ? ( seq cond0 `true` ) ( nurl_str_cat `1` `` ) ( mem_lent_reg cg cond0 )
     : i gate g_ret_gate
-    ? & != 0 gate ! ( seq cond0 `0` ) {
+    ? && < gate 0 ! ( seq cond0 `0` ) {
+        // (No engine's answer here, `unsafe` code in a closure: told alone what
+        // was copied so far, for a value is copied once. AGORA-1955.)
+        ? == g_ret_cc -2 { ^ val } {}
+        ? >= g_ret_cc 0 { = cond ( __and_i1 cg ? ( seq cond `1` ) `true` cond ( __not_i1 cg ( nurl_str_cat `%r` ( nurl_str_int g_ret_cc ) ) ) ) } {}
+        : s cc ? | ( seq cond `1` ) < g_ret_cc 0 ( nurl_str_cat cond `` ) ( __or_i1 cg ( nurl_str_cat `%r` ( nurl_str_int g_ret_cc ) ) cond )
+        = g_ret_cc ? ( seq cc `1` ) -2 ( nurl_str_to_int ( nurl_str_slice cc 2 - ( nurl_str_len cc ) 2 ) )
+        = g_ret_gate 0
+    } {}
+    ? & > gate 0 ! ( seq cond0 `0` ) {
         : s ln ( __ret_site_flag cg `nc` gate )
         : s stays ( __not_i1 cg ln )
         : s off ? ( seq cond `1` ) ( nurl_str_cat ln `` ) ( __and_i1 cg cond ln )
@@ -147815,7 +147835,17 @@ unsafe @ __jpb_note i cg s up s bit → v {
     = g_ret_gate 0
     ( nurl_sym_def syms `__ret_bit__` bit )
     ? == site 0 { ^ ( nurl_str_cat val `` ) } {}
-    ? ( seq bit `true` ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `retsown##` ( nurl_sym_get syms `__fn_self_name__` ) ) `1` ) } {}
+    // (A closure of `unsafe` code, which the engine does not read: its caller
+    // owns what it gets there too, so what no rule before found this run's own
+    // to give, or copied, is copied. AGORA-1955.)
+    ? < site 0 {
+        ? || || == g_ret_cc -2 ( seq bit `true` ) | ( __is_closure_ty ty ) ! ( __clone_supported ty syms ) { ^ ( nurl_str_cat val `` ) } {}
+        : ~ s need ? ( seq bit `false` ) ( nurl_str_cat `1` `` ) ( __not_i1 cg bit )
+        ? >= g_ret_cc 0 { = need ( __and_i1 cg ? ( seq need `1` ) `true` need ( __not_i1 cg ( nurl_str_cat `%r` ( nurl_str_int g_ret_cc ) ) ) ) } {}
+        ( nurl_sym_def syms `__ret_bit__` `true` )
+        ^ ( mem_emit_cloneif cg ty val need )
+    } {}
+    ? && ( seq bit `true` ) == 0 g_bck_closure_depth { ( nurl_sym_def g_pending_impl ( nurl_str_cat `retsown##` ( nurl_sym_get syms `__fn_self_name__` ) ) `1` ) } {}
     : ~ s out ( nurl_str_cat val `` )
     : ~ s own ( nurl_str_cat bit `` )
     ? & ( __clone_supported ty syms ) ! & settled ( seq bit `true` ) {

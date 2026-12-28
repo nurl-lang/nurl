@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a field long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
+a text the closure made itself
+a field long enough for the heap
+a field long enough for the heap
+an arm of a join that made its own
+a payload long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
+a field long enough for the heap
