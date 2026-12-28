@@ -758,7 +758,7 @@ if [ $EMIT_ASM -eq 1 ]; then
     exit 0
 fi
 
-# Auto-link the canvas back-end and SDL2 if the program reaches the canvas
+# Auto-link the canvas back-end (and SDL2 where it stands on it) if the program reaches the canvas
 # host (nurl_canvas_*, through stdlib/ext/canvas.nu). Otherwise a plain
 # `clang runtime.o` is enough.
 # Extra objects for the link (e.g. a generated kernels_static.o for the
@@ -787,7 +787,7 @@ esac
 # stdlib/runtime_core.c).
 LINK_LEAN="-Wl,--as-needed -Wl,--gc-sections"
 case "$(uname -s)" in Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;; esac
-if grep -qE '@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\b' "$LLFILE"; then
+if grep -qE '@nurl_canvas_[a-z_]+' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
         echo "ERROR: program uses canvas FFI but $CANVAS_O is missing." >&2
@@ -795,16 +795,15 @@ if grep -qE '@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y
         exit 1
     fi
     EXTRA_OBJS="$EXTRA_OBJS $CANVAS_O"
-    # -lSDL2 is added only when canvas.o was compiled with the real SDL2
-    # back-end (build.sh drops a marker file in that case). On a stub
-    # build the exe links fine without SDL2, but any canvas_* call will
-    # abort at runtime with a clear diagnostic.
+    # -lSDL2 is added only when canvas.o was compiled with the SDL2
+    # back-end (build.sh drops a marker file in that case). Without it the
+    # window is X11's, which canvas.o loads when a program opens one (-ldl,
+    # below); macOS has only SDL2.
     if [ -f "$SCRIPT_DIR/stdlib/canvas.sdl2" ]; then
         EXTRA_LIBS="$EXTRA_LIBS -lSDL2"
-    else
-        echo "[info] canvas.o is a stub build (no SDL2 at build time)." >&2
-        echo "       Program will compile and link, but any canvas_* call will" >&2
-        echo "       abort at runtime with a diagnostic." >&2
+    elif [ "$(uname -s)" = Darwin ]; then
+        echo "[info] canvas.o has no window back-end (no SDL2 at build time):" >&2
+        echo "       the program links, and opening a window fails when it runs." >&2
     fi
 fi
 

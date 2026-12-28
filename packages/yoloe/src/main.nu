@@ -183,6 +183,7 @@ $ `window.nu`
     ? == nc 0 { ( p `missing/empty --classes <classes.txt>\n` ) ^ 1 } {}
     : b save > ( string_len od ) 0
 
+    ? ! ( cam_here ) { ( p `cam needs Linux: cameras are read through Video4Linux2\n` ) ^ 1 } {}
     : Camera cam ( cam_open ( string_data dev ) 640 480 4 )
     ? ! ( cam_ok cam ) {
         ( p `cannot open webcam ` ) ( p ( string_data dev ) ) ( p `\n` )
@@ -206,14 +207,14 @@ $ `window.nu`
     ? ! ( rt_ok e ) { ( p `GPU ` ) ( pn gpu ) ( p ` init / kernel compile failed (try --gpu 0)\n` ) ( cam_close cam ) ^ 1 } {}
 
     // display mode: 2=window, 1=terminal, 0=none. A window that fails to open
-    // (no X) falls back to the terminal.
+    // (no display) falls back to the terminal.
     : ~ i disp mode
-    : ~ XWin win ( xwin_none cw ch )
+    : ~ Win win ( win_none cw ch )
     ? == disp 2 {
-        = win ( xwin_open cw ch `yoloe — live segmentation (any key/close to quit)` )
-        ? ! ( xwin_ok win ) { ( p `no X display — falling back to the terminal (use --no-show to disable)\n` ) = disp 1 } {
+        = win ( win_open cw ch `yoloe — live segmentation (Escape or a click to quit)` )
+        ? ! ( win_ok win ) { ( p `no window — falling back to the terminal (use --no-show to disable)\n` ) = disp 1 } {
             ( p `webcam ` ) ( p ( string_data dev ) ) ( p ` ` ) ( pn cw ) ( p `x` ) ( pn ch )
-            ( p ` in a window on ` ) ( p ( rt_name e ) ) ( p ` — any key or the close button quits\n` )
+            ( p ` in a window on ` ) ( p ( rt_name e ) ) ( p ` — Escape, a click or the close button quits\n` )
         }
     } {}
     ? == disp 1 { ( term_enter ) } {}
@@ -247,8 +248,8 @@ $ `window.nu`
             : Image im ( image_of cw ch 3 rgb )
             : i nd ( process_frame im g e names nc want_boxes want_masks F )
             ? == disp 2 {
-                ( xwin_show win im )
-                ? ( xwin_should_close win ) { = stop T } {}
+                ( win_show win im )
+                ? ( win_should_close win ) { = stop T } {}
             } {}
             ? == disp 1 {
                 ( img_show im )
@@ -267,7 +268,7 @@ $ `window.nu`
         }
         = f + f 1
     }
-    ? == disp 2 { ( xwin_close win ) } {}
+    ? == disp 2 { ( win_close win ) } {}
     ? == disp 1 { ( term_leave ) } {}
     ( rt_close e )
     ( cam_close cam )
@@ -332,7 +333,7 @@ $ `window.nu`
     ( cli_flag_bool c `boxes` 98 `draw bounding boxes` )
     ( cli_flag_bool c `mask` 0 `draw the segmentation masks (neither flag = draw both)` )
     ( cli_flag_bool c `segment` 0 `alias for --mask` )
-    ( cli_flag_bool c `window` 119 `cam: show in a real GUI window (X11)` )
+    ( cli_flag_bool c `window` 119 `cam: show in a real GUI window` )
     ( cli_flag_bool c `terminal` 116 `cam: show in the terminal (truecolor half-blocks)` )
     ( cli_flag_bool c `no-show` 0 `cam: no display (default: window if $DISPLAY, else terminal)` )
     ( cli_cmd c `detect` `draw boxes for the prompted classes` \ CliCtx x → i { ^ ( __ye_cmd_still x T ) } )

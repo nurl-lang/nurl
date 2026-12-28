@@ -251,7 +251,7 @@ $ `stdlib/core/slice.nu`
     ( __wb_say . opts quiet `wasmbuilder: rewriting IR for wasm32-wasi` )
     : String ir_fixed ( wb_prepare_ir_for_wasi_opts ir . opts threads )
 
-    : b uses_canvas ( __wb_ir_uses `@nurl_canvas_(open|present|sleep|should_close|close|mouse_x|mouse_y|mouse_btn)\(` ir_fixed )
+    : b uses_canvas ( __wb_ir_uses `@nurl_canvas_[a-z_]+\(` ir_fixed )
     : b uses_audio ( __wb_ir_uses `@nurl_audio_(level|bin|bin_count|peak_bin|centroid|freq_of|sample_rate|is_silent|ready)\(` ir_fixed )
 
     // 3. wasm compiler + runtime objects

@@ -53,17 +53,17 @@ yoloe cam    --model M --classes C [options]                 live webcam
 | `--frames <N>` | `cam`: stop after N frames — **omit to run until Ctrl-C** |
 | `--boxes` | draw bounding boxes |
 | `--mask` | draw the segmentation masks (alias `--segment`) — **neither flag ⇒ both; pick one for just that** |
-| `--window` | `cam`: show in a real GUI window (X11) |
+| `--window` | `cam`: show in a real GUI window |
 | `--terminal` | `cam`: show in the terminal (truecolor half-blocks) |
 | `--no-show` | `cam`: don't display (e.g. when only `--out`-saving) |
 | `--gpu <N>` | CUDA device ordinal to run on (default `0`) — pick the card on a multi-GPU box |
 
 **`yoloe cam` shows the segmented feed live.** By default it opens a **real
-GUI window** (X11, full webcam resolution) when `$DISPLAY` is set, and
+GUI window** (full webcam resolution) when `$DISPLAY` is set, and
 otherwise draws into the **terminal** as true-colour half-blocks (two
 area-averaged pixels per character cell) — which also works over SSH, with no
 X11. Force either with `--window` / `--terminal`. With no `--frames` it
-streams until you quit (any key / the window's close button, or Ctrl-C in the
+streams until you quit (Escape, a click or the window's close button, or Ctrl-C in the
 terminal); add `--out frames/` to also save each frame as a PPM, or `--out seg.mp4`
 for a video (Motion JPEG, each frame at the time it was seen; Ctrl-C completes
 it). A half-block
@@ -272,9 +272,11 @@ reference detections used to verify the NURL implementation.
 ## Requirements
 
 - NVIDIA driver (`libcuda.so`) + NVRTC (`libnvrtc.so`) — via `onnx` → `gpu`.
-- **`libX11`** for the GUI window (`yoloe cam --window`). The toolchain links
-  it only when the window code is used, but it must be present at build time
-  (`libX11.so.6`, on every Linux desktop; `apt install libx11-6`). The
-  terminal preview (`--terminal`) needs no X11 and works over SSH.
-- A V4L2 webcam at `/dev/videoN` for `yoloe cam`.
+- For the GUI window (`yoloe cam --window`), a desktop: nothing to install on
+  Windows, and on Linux the `libX11.so.6` every desktop has
+  (`apt install libx11-6`), looked for when the window opens, not when
+  `yoloe` is built. The terminal preview (`--terminal`) needs no X11 and
+  works over SSH.
+- Linux and a V4L2 webcam at `/dev/videoN` for `yoloe cam`. `detect` and
+  `seg` run on Windows too.
 - The exported model (≈45 MB) is not bundled; produce it with `tools/`.

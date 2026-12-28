@@ -5,7 +5,8 @@
  * (canvas_open, canvas_present, …) are the only callers. Two back-ends
  * implement this contract:
  *
- *   - stdlib/canvas.c         uses SDL2 (native Linux/macOS/Windows)
+ *   - stdlib/canvas.c         a native window: SDL2 where the toolchain was
+ *                             built with it, else Win32 or X11
  *   - stdlib/canvas_wasm.c    forwards to JS imports (browser playground)
  *
  * The framebuffer belongs to the program, not to the host: it is an
@@ -40,7 +41,8 @@ extern "C" {
 #endif
 
 /* Open a window `w` × `h` pixels (1..4096 each). Returns 1 on success,
- * 0 when the window cannot be opened (bad size, no display). Opening an
+ * 0 with the reason on standard error when it cannot be opened (bad size,
+ * no display); a caller may go on without one. Opening an
  * already open canvas with its own size returns 1 and changes nothing;
  * with another size it returns 0 (the window is not resized). */
 int64_t nurl_canvas_open(int64_t w, int64_t h);
@@ -51,7 +53,7 @@ int64_t nurl_canvas_open(int64_t w, int64_t h);
  * queue, so close-events are observed here. No-op before open. */
 void nurl_canvas_present(const int64_t *px, int64_t n);
 
-/* Sleep approximately `ms` milliseconds. On native this is SDL_Delay;
+/* Sleep approximately `ms` milliseconds. A native build waits;
  * in wasm this yields through a JS-side timer so the event loop can
  * redraw. Programs that skip the sleep will hang the browser. */
 void nurl_canvas_sleep(int64_t ms);
@@ -60,18 +62,25 @@ void nurl_canvas_sleep(int64_t ms);
  * the X, pressed Escape, or in the browser pressed the Stop button). */
 int64_t nurl_canvas_should_close(void);
 
+/* Name the window: UTF-8, read during the call only. Nothing before open,
+ * and nothing where the host has no window of its own (the browser). */
+void nurl_canvas_title(const char *title);
+
 /* Tear down the window. Safe to call even if the canvas was never
  * opened or is already closed. */
 void nurl_canvas_close(void);
 
 /* Mouse state queried at the time of the call. Coordinates are in
  * framebuffer pixels (i.e. already descaled from any window upscale
- * factor applied by nurl_canvas_open). If the cursor is outside the
- * window the last-known values are returned. Returns 0 before open. */
+ * factor applied by nurl_canvas_open). Always a pixel of
+ * the framebuffer: with the cursor outside the window, the last known
+ * place or the edge. Returns 0 before open. */
 int64_t nurl_canvas_mouse_x(void);
 int64_t nurl_canvas_mouse_y(void);
 
-/* Returns 1 while the left mouse button is held down, 0 otherwise. */
+/* Returns 1 while the left mouse button is held down, 0 otherwise. A click
+ * that began and ended between two frames is told of too (natively), in
+ * the frame after it. */
 int64_t nurl_canvas_mouse_btn(void);
 
 #ifdef __cplusplus

@@ -543,11 +543,10 @@ step "cuda-stubs"    "$CLANG" -O2 -fPIC -c stdlib/cuda_stubs.c  -o stdlib/cuda_s
 step "nvrtc-stubs"   "$CLANG" -O2 -fPIC -c stdlib/nvrtc_stubs.c -o stdlib/nvrtc_stubs.o
 step "cuda-stubs-check" tools/cuda_stubs_check.sh
 
-# Always build canvas.o. With SDL2 headers present we get the real
-# native back-end (-DNURL_HAVE_SDL2); otherwise we compile a stub that
-# prints a clear diagnostic and exits if the program actually calls
-# into the canvas API. A marker file (stdlib/canvas.sdl2) tells nurl.sh
-# whether to link -lSDL2 for canvas-using programs.
+# canvas.o: the window back-end. With SDL2 headers present that is SDL2
+# (-DNURL_HAVE_SDL2), otherwise X11, whose library canvas.o loads when a
+# program opens a window; macOS has only SDL2. A marker file
+# (stdlib/canvas.sdl2) tells nurl.sh whether to link -lSDL2.
 SDL2_INC=""
 if   [ -f /usr/include/SDL2/SDL.h ]; then
     SDL2_INC="/usr/include"
@@ -559,13 +558,16 @@ elif pkg-config --exists sdl2 2>/dev/null; then
     SDL2_INC="${SDL2_INC%/SDL2}"
 fi
 if [ -n "$SDL2_INC" ]; then
-    step "canvas"    "$CLANG" -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"$SDL2_INC" -o stdlib/canvas.o
+    step "canvas"    "$CLANG" -O2 -c stdlib/canvas.c -DNURL_HAVE_SDL2 -I"$SDL2_INC" -o stdlib/canvas.o
     echo 1 > stdlib/canvas.sdl2
 else
-    step "canvas"    "$CLANG" -c stdlib/canvas.c -o stdlib/canvas.o
+    step "canvas"    "$CLANG" -O2 -c stdlib/canvas.c -o stdlib/canvas.o
     rm -f stdlib/canvas.sdl2
-    log "[info] libsdl2-dev not found — built canvas.o as a stub (canvas demos will link but abort at runtime)"
+    if [ "$(uname -s)" = Darwin ]; then
+        log "[info] SDL2 not found — a program that opens a canvas window will fail to (brew install sdl2)"
+    fi
 fi
+CLANG="$CLANG" step "canvas-check" tools/canvas_check.sh
 # ── --refresh-bootstrap (optional, pre-clean) ────────────────────────
 # When a grammar or runtime-ABI change leaves the committed
 # `compiler/nurlc_lastgood.ll` unable to compile current nurlc.nu,
