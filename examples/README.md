@@ -27,7 +27,7 @@ Each example is tagged for where it can run:
 - **playground** — runs on the public WASM playground at
   [play.nurl-lang.org](https://play.nurl-lang.org), and locally unless the
   row names audio.
-- **canvas** — runs on the playground, and locally with SDL2.
+- **canvas** — runs on the playground, and locally in a window (macOS: with SDL2).
 - **local** — runs only on a local build. The row gives the reason.
 
 ### CLI tools — file I/O, argv, no network
@@ -139,10 +139,11 @@ The PostgreSQL client is the [`psql` package](../packages/psql/README.md).
 | [`claude_chat.nu`](claude_chat.nu) | Minimal Anthropic Messages-API CLI: reads `ANTHROPIC_API_KEY`, sends prompt from argv or stdin, streams the response. | local (API key + network) |
 | [`claude_agent.nu`](claude_agent.nu) | Tool-using Claude agent loop with two registered tools. Demonstrates the full tool-use cycle: model emits `tool_use` → executor runs tool → result fed back → model continues. | local (API key + network) |
 
-### Canvas / graphics (SDL2)
+### Canvas / graphics
 
-These open a window through `stdlib/ext/canvas.nu` (SDL2 natively, via
-`stdlib/canvas.c`; build locally with SDL2 dev libs installed). The
+These open a window through `stdlib/ext/canvas.nu` (`stdlib/canvas.c`
+natively: Windows' own, X11, or SDL2 where the toolchain was built with
+it). The
 framebuffer `canvas_open` hands back is an ordinary `( Vec i )` the
 program writes with `vec_put`, and the examples keep their own buffers in
 Vecs too: none of them is `unsafe`. The microphone
@@ -186,7 +187,7 @@ are provided only by the WebAssembly playground, where all of these run.
 | Async / fibers | `async_http_server.nu` |
 | Anthropic SDK | `claude_chat.nu` |
 | Regex | `find_clone.nu` |
-| SDL2 canvas | `pixels_demo.nu` |
+| canvas | `pixels_demo.nu` |
 
 ## Running examples on the playground
 

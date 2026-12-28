@@ -24,6 +24,7 @@ $ `stdlib/core/string.nu`
 // a different ABI for the same linker symbol — and the compiler now
 // says so instead of emitting a call the module never declared.
 $ `stdlib/core/posix.nu`
+$ `stdlib/ext/env.nu`
 
 // `ioctl` as C declares it — `int ioctl(int, unsigned long, ...)`.
 // stdlib/std/term.nu declares the same symbol, and one linker symbol
@@ -138,6 +139,9 @@ unsafe @ cam_open s path i w i h i nbuf → Camera {
         ^ ( __cam_new @ Camera { - 0 1 aw ah got ptrs lens 0 } ) } {}
     ^ ( __cam_new @ Camera { fd aw ah got ptrs lens 1 } )
 }
+
+// Whether this system can have such a camera at all: Windows has no V4L2.
+@ cam_here → b { ^ == 0 ( nurl_str_eq ( string_data ( env_var_or `OS` `` ) ) `Windows_NT` ) }
 
 @ cam_ok Camera h → b { ^ != . h ok 0 }
 

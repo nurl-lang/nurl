@@ -249,11 +249,11 @@ driver links the one that matches its compiler. Both ship in the archive.
 - The zig fetch must come **before** `build.bat` in any workflow that
   builds a shippable prefix; otherwise the MinGW object is missing, and
   nothing fails on a runner that has LLVM installed.
-- Two things are MSVC-only, because the library each needs is an MSVC
-  import library: the **canvas** FFI (`canvas.o` + `SDL2.lib`), and
-  **GPU compute** (`cuda.lib` / `nvrtc.lib` from a CUDA Toolkit). The
-  driver refuses canvas under zig with a message; `gpu` falls back to the
-  driverless stubs and runs on the CPU backend.
+- **GPU compute** is MSVC-only, because the libraries it needs are MSVC
+  import libraries (`cuda.lib` / `nvrtc.lib` from a CUDA Toolkit): under
+  zig `gpu` falls back to the driverless stubs and runs on the CPU
+  backend. The **canvas** needs nothing but Windows; under zig the driver
+  compiles `stdlib\canvas.c` into the program.
 
 ### glibc floor
 

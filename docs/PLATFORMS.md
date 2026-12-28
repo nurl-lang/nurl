@@ -55,13 +55,17 @@ every program from linking there. `tools/check_mingw_cross.sh` compiles
 `stdlib/runtime.c` for that target and links a trivial `main` against it;
 `ci.yml` runs it.
 
-Two things are MSVC-ABI only, because the library each needs is an MSVC
-import lib: the **canvas** FFI (`canvas.o` + `SDL2.lib`), and **real GPU compute**
-(`cuda.lib` / `nvrtc.lib` from a CUDA Toolkit). The driver refuses canvas
-under the bundled zig with a message. Under it a
+**Real GPU compute** is MSVC-ABI only, because the libraries it needs are MSVC
+import libs (`cuda.lib` / `nvrtc.lib` from a CUDA Toolkit). Under the bundled zig a
 program using `packages/gpu` still builds and runs — it falls through to
 the driverless stubs and reports the CPU backend. For GPU compute on the
 device, build with a system clang.
+
+A **canvas** window (`stdlib/ext/canvas.nu`) needs nothing installed on
+Windows, under clang and under zig alike, and on Linux and the BSDs the
+`libX11` of the desktop, which the program loads when it opens a window. A
+toolchain built where SDL2's headers are uses SDL2 instead (under clang), and
+macOS has only that one.
 
 The shipped `nurlc` / `nurlpkg` binaries link **libc only**, and so does a
 program that uses no optional FFI library (they are linked `--as-needed`).
