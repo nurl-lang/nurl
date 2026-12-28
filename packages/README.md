@@ -33,6 +33,8 @@ it does, which NURL it needs and how to use it.
 | [`wasmbuilder`](wasmbuilder/README.md) | P | compiles NURL to wasm32-wasi on this machine |
 | [`nwasm`](nwasm/README.md) | P | a WebAssembly runtime |
 | [`riscv-emulator`](RISC-V-emulator/README.md) | P | RV64 machines as a library, and a command that runs static RV64 Linux programs |
+| [`arm64-emulator`](arm64-emulator/README.md) | P | A64 machines as a library, and a command that runs AArch64 Linux programs, static or dynamic |
+| [`a64`](a64/README.md) | L | a decoder, encoder and disassembler of AArch64 instructions, from one table |
 | [`x64`](x64/README.md) | L | an encoder of x86-64 instructions, for programs that generate code |
 | [`ukcloud`](ukcloud/README.md) | P | runs a NURL unikernel on Unikraft Cloud |
 | [`registry`](registry/README.md) | P | a package registry to host yourself, with the protocol `nurlpkg` speaks |
