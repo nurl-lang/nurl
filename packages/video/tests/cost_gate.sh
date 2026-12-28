@@ -14,7 +14,10 @@ set -u
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(cd ../.. && pwd)"
 
-if [ -n "${NURL:-}" ]; then :;
+# (An installed NURL compiles with the zig it brings, whose LLVM is another: this
+# is 0.106.0's number.)
+EXPECT=11850
+if [ -n "${NURL:-}" ]; then EXPECT=12450;
 elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
 else NURL="nurl"; fi
 
@@ -22,7 +25,6 @@ else NURL="nurl"; fi
 # transform.
 CLIP=tests/data/h264_cost.mp4
 MACROBLOCKS=7200
-EXPECT=11850
 SLACK=4 # percent
 
 command -v valgrind >/dev/null 2>&1 || { echo "cost gate: needs valgrind"; exit 0; }

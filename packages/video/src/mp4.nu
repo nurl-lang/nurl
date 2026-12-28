@@ -72,7 +72,10 @@ $ `mp4_index.nu`
     : ~ i dts . . c at dts
     : ?Mp4Sample got \ ( _mp4_frag_sample . w page src . t id . t dflt . . t t setups . w run . c frag dts )
     = . . c at dts dts
-    ? ( opt_is_some [Mp4Sample] got ) { = . . c at n + . . c at n 1 } {}
+    ? ( opt_is_some [Mp4Sample] got ) { = . . c at n + . . c at n 1 } {
+        // (a fragment that cannot be read is not the end)
+        ? . . w page failed { ^ @ !?Mp4Sample VideoErr { F @ VideoErr { VideoIo ( string_from `cannot read the video` ) } } } {}
+    }
     ^ @ !?Mp4Sample VideoErr { T got }
 }
 
