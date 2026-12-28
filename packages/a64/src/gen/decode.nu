@@ -163,6 +163,7 @@ $ `ops.nu`
         }
         43 → {
             ? == & word 0xffe00000 0x2b000000 { ^ OP_ADDS_REG_W } {}
+            ? == & word 0xffe00000 0x2b200000 { ^ OP_ADDS_EXT_W } {}
             ? == & word 0x7fe00000 0x2b400000 { ^ OP_ADDS_REG_LSR } {}
             ? == & word 0x7fe00000 0x2b800000 { ^ OP_ADDS_REG_ASR } {}
         }

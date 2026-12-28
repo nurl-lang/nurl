@@ -20,6 +20,21 @@
 
 #include <limits.h>
 
+/* Where the program's own image is: its first address, and the one past the
+ * last of what the file holds. A string literal lies in it for as long as the
+ * process runs, and never changes. 0 for both where the linker has no name for
+ * them. */
+#if defined(__linux__) && defined(__ELF__)
+extern const char __executable_start[] __attribute__((weak, visibility("hidden")));
+extern const char edata[] __attribute__((weak, visibility("hidden")));
+long long nurl_static_text(long long end) {
+    if (!__executable_start || !edata) return 0;
+    return (long long)(intptr_t)(end ? edata : __executable_start);
+}
+#else
+long long nurl_static_text(long long end) { (void)end; return 0; }
+#endif
+
 /* ── §14  HTTP client response ABI ────────────────────────────── */
 /*
  * The HTTP client itself is now pure NURL (stdlib/ext/http_pure.nu over

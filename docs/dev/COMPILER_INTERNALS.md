@@ -205,7 +205,10 @@ writer passes over the finished IR text:
   can panic through ("Journal elision"), inserts the ASan attribute under
   `--sanitize-address`, and with `--split=N` writes up to N modules
   ("Partitioned emission"). Dropping a function something still
-  references fails at link time as an undefined symbol.
+  references fails at link time as an undefined symbol. In `main` it puts
+  the drops before each return that can only release memory between
+  `nurl_exit_begin` and `nurl_exit_end` ("The drops main ends with"); not
+  under `--sanitize-address` or `-g`.
 - under `-g`, `dbg_fix_module_locations` gives every call and every
   synthetic definition in the written module a debug location; with `--coverage=PREFIX`, `emit_coverage_modules` writes the
   module instead of `dce_emit_module`.
@@ -261,6 +264,21 @@ as SSA values. Two shapes LLVM cannot see through are never emitted
   of a global is opaque until LTO internalises it, after the pre-link
   inliner and jump threading have run.
 
+An allocation is known to LLVM as one (`allockind`) while it is a call. The
+common case of `nurl_alloc` is inlined at the link, and what is left of it is a
+load from a freelist. A raw block's (`raw_block`, `nurl_block_alloc`) stays a
+call for that reason: LLVM leaves such a block out, call and all, where
+everything written to it is read back from registers.
+
+What the runtime's allocator and the empty string are is said once, in the
+module's header (`emit_header`): an allocation is never null (`nonnull` on
+`nurl_alloc` and `nurl_zalloc`; the runtime aborts first), and
+`@nurl_empty_blk` is the block of the one string every empty copy is, its
+text 64 bytes in. The module's own `nurl_strdup` and `nurl_free` are short
+inline definitions over `nurl_strdup_nonempty` and `nurl_free_nonnull` that
+answer for null and for that string in place, so a slot that starts as a
+copy of an empty literal and is never given another value costs nothing.
+
 Three returns keep a `ret` of their own: a tail call's result
 (`g_tail_reg`), which has to stand beside the call for the recursion to
 become a loop; the body's last statement when no return before it took
@@ -305,7 +323,11 @@ below is the compiler's own scoped string→string map (`nurl_sym_new`,
 `nurl_sym_def`, `nurl_sym_get`, `nurl_sym_push` / `nurl_sym_pop` for
 scopes). Keys and values are interned: `nurl_sym_get` returns the interned
 copy, a view that lives for the compile, or the empty string on a miss;
-the caller releases nothing.
+the caller releases nothing. Most keys are literals of the compiler's own
+text. A literal's hash, length and interned copy are kept by its address
+("Literal cells"), so a table asked for one compares an address instead of
+bytes, and `__sym_lit_head` answers where the entry is the first of its
+bucket. A key built at run time takes the general path.
 
 | family | key globals | role and lifetime |
 |---|---|---|

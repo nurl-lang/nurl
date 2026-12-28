@@ -1,0 +1,52 @@
+; The module defines a `nurl_strdup` that is not nurlc's: it makes a copy and hands
+; back `%s` itself. nurlc's `__nurl_sinkstr` over it gives a slot memory the
+; caller owns, which the slot would release. tv reads `nurl_strdup` as fresh text
+; only where it is the runtime's or defined as nurlc does: refused.
+@.__nurl_argtransfer.0 = private constant i1 true
+declare i8* @nurl_strdup_nonempty(i8*)
+define linkonce_odr i8* @nurl_strdup(i8* nocapture nofree %s) alwaysinline {
+entry:
+  %sd.n = icmp eq i8* %s, null
+  br i1 %sd.n, label %sd.done, label %sd.go
+sd.go:
+  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)
+  br label %sd.done
+sd.done:
+  %sd.r = phi i8* [ null, %entry ], [ %s, %sd.go ]
+  ret i8* %sd.r
+}
+declare void @nurl_free(i8*)
+define linkonce_odr i8* @__nurl_sinkstr(ptr %f, i8* %o, i8* %v) alwaysinline {
+entry:
+  %c = load i1, ptr %f
+  br i1 %c, label %t, label %x
+t:
+  %e = icmp eq i8* %v, %o
+  br i1 %e, label %x, label %d
+d:
+  %n = call i8* @nurl_strdup(i8* %v)
+  br label %x
+x:
+  %r = phi i8* [ %v, %entry ], [ %v, %t ], [ %n, %d ]
+  ret i8* %r
+}
+define linkonce_odr void @__nurl_rawstr_release(i1 %c, ptr %p) alwaysinline {
+entry:
+  br i1 %c, label %t, label %x
+t:
+  %v = load i8*, ptr %p
+  store i8* null, ptr %p
+  call void @nurl_free(i8* %v)
+  br label %x
+x:
+  ret void
+}
+define i64 @__nurl_fn.f(i8* %p) {
+entry:
+  %a = alloca i8*
+  store i8* null, i8** %a
+  %c = call i8* @__nurl_sinkstr(ptr @.__nurl_argtransfer.0, i8* null, i8* %p)
+  store i8* %c, i8** %a
+  call void @__nurl_rawstr_release(i1 true, ptr %a)
+  ret i64 0
+}

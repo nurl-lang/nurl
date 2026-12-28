@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 EMU=./arm64-emulator
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-GUESTS="exit42 hello arith memory stress moviall exttest flagstest msltest vechazard neontest shrntest zvatest dczid tdifftest movic14 vshifttest misc2test littest repltest shimmtest lptest sctest idx3test scshift logshift carry mull umulh pipe fork neonmul insv rev revx exclbh rorv fcvt scvtf scvtf2 moviorr lane1 midr2 sgaff addp satsub"
+GUESTS="exit42 hello arith memory stress moviall exttest flagstest msltest vechazard neontest shrntest zvatest dczid tdifftest movic14 vshifttest misc2test littest repltest shimmtest lptest sctest idx3test scshift logshift carry mull umulh pipe fork neonmul insv rev revx exclbh rorv fcvt scvtf scvtf2 moviorr lane1 midr2 sgaff addp satsub intargs"
 fail=0
 
 assemble() {

@@ -314,6 +314,38 @@ $ `../src/h264.nu`
     }
 }
 
+// How many packets there are in a file whose disk fails from byte `bad` on, once
+// it is open; -1 where that is said.
+@ drained ( Vec u ) clip i bad → i {
+    : Atomic from ( atomic_new ( vec_len [u] clip ) )
+    ?? ( vid_demux_open ( dyn VidSource @ Worn { ( vec_clone [u] clip ) ( Atomic_share from ) } ) ) {
+        F _ → { ^ -1 }
+        T got → {
+            : ~ % VidDemuxer d got
+            ( atomic_store from bad )
+            : ~ i n 0
+            ~ T { ?? ( vid_demux_next d ( vid_demux_video d ) ) { T p → { ?? p { T _ → { = n + n 1 } F → { ^ n } } } F _ → { ^ -1 } } }
+            ^ n
+        }
+    }
+}
+
+// …wherever it begins to.
+@ worn_anywhere inout Tally t s path → v {
+    ( nurl_print path ) ( nurl_print `\n` )
+    : ( Vec u ) clip ?? ( read_file_bytes path ) { T b → b F _ → ( vec_new [u] ) }
+    : i whole ( drained clip ( vec_len [u] clip ) )
+    : ~ i short 0
+    : ~ i bad 0
+    ~ < bad ( vec_len [u] clip ) {
+        : i n ( drained clip bad )
+        ? & >= n 0 != n whole { = short + short 1 } {}
+        = bad + bad 16
+    }
+    ( is t `packets there are` ? > whole 0 1 0 1 )
+    ( is t `ends that are failures` short 0 )
+}
+
 // Which field of a frame is said to be first: of the first four frames of a
 // file, a digit each.
 @ woven inout Tally t s path i want → v {
@@ -428,6 +460,8 @@ $ `../src/h264.nu`
         ( worn t `tests/data/mjpeg_pcm.avi` 3 few )
         = few + few 4
     }
+    ( worn_anywhere t `tests/data/mjpeg_fragments.mp4` )
+    ( worn_anywhere t `tests/data/mjpeg_edits.mp4` )
     ( woven t `tests/data/h264_high.mp4` 0 )
     ( woven t `tests/data/h264_fields.mp4` 1111 )
     ( woven t `tests/data/h264_pairs.mp4` 2222 )

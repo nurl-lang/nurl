@@ -3191,6 +3191,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_ffx_n 0  // registers the late field-owner drops (`;ffx` markers) take
 : ~ i g_ptr_own_n 0  // 1 once this function recorded a pointer's owner (the pointer-owner scope check)
 : ~ i g_member_obj 0  // 1 while gen_member reads its object (an ident there is not a whole value leaving)
+: ~ b g_member_len F  // the member read last is a slice's own length, a number (__len_member)
 // A field read or written in place (__gen_member_body, __gen_field_store_body):
 // set just before the object is generated, taken by the gen_ident that
 // generates it. A struct binding with storage then hands back its address
@@ -3636,7 +3637,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_call_jphi_set 0
 : ~ i g_bck_ajp 0
 // (nurlc compiles on one thread: nothing races on the list.)
-unsafe @ __fn_io_reset → v { = g_fn_io_names `` = g_fn_ioh_names `` }
+@ __fn_io_reset → v { = g_fn_io_names `` = g_fn_ioh_names `` }
 
 unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_names ` ` name ) }
 
@@ -10821,7 +10822,7 @@ unsafe @ __sx_top_roots s sx → s {
     } {}
 }
 
-unsafe @ gen_ret i lex i syms i cg → s {
+@ gen_ret i lex i syms i cg → s {
     = g_ret_lq + g_ret_lq 1
     : i __rbx0 g_ret_blk_exit
     = g_ret_blk_exit 0
@@ -13616,7 +13617,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // and no accessor keeps a view of a table past its own body. Every index
 // is checked: `vec_at` panics past the end, and so does a `vec_set` that
 // does not land. (AGORA-905)
-unsafe inline @ __ct_init → v {
+inline @ __ct_init → v {
     ? ! g_ct_made { ( __ct_make ) } {}
 }
 
@@ -13693,7 +13694,7 @@ unsafe inline @ __ct_len i t → i {
 }
 
 // Table `t` is at least `n` words long: it doubles, zeroed, from 64.
-unsafe inline @ __ct_need i t i n → v {
+inline @ __ct_need i t i n → v {
     : i len ( __ct_len t )
     ? < len n { ( __ct_grow t len n ) } {}
 }
@@ -15061,7 +15062,7 @@ unsafe @ sq_to_wv i id i h → v {
     = . r + * h 3 1 + len n
 }
 
-unsafe @ __sq_tmp_room i need → v {
+@ __sq_tmp_room i need → v {
     ? <= need g_sq_tmp_cap { ^ } {}
     : ~ i nc ? == g_sq_tmp_cap 0 256 * g_sq_tmp_cap 2
     ~ < nc need { = nc * nc 2 }
@@ -15240,7 +15241,7 @@ unsafe @ eng_str i name → s {
 }
 
 // …and the word a string is, interned.
-unsafe @ eng_in s x → i { ^ ( __core_in x ) }
+@ eng_in s x → i { ^ ( __core_in x ) }
 
 // ── Ownership engine: maps ───────────────────────────────────────────
 // A map from words to words in a vector: open addressing, two words a
@@ -48567,7 +48568,11 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 }
 
 @ __is_closure_ty s ty → b {
-    ? == 0 ( nurl_str_len ty ) { ^ F } {}
+    // (A closure's type starts with a brace, as written and as lowered; a
+    // slice's one-word name, `%sl.`, is read as its type. Asked of every type
+    // a call meets, and nearly none is one.)
+    : i c ( nurl_str_get ty 0 )
+    ? & != c 123 ! & == c 37 != 0 ( nurl_str_starts ty `%sl.` ) { ^ F } {}
     ^ ( __is_closure_ll ( nurl_llty ty ) )
 }
 
@@ -51737,26 +51742,6 @@ unsafe @ __sym_w8 s p i off i cnt → i {
     ^ 0
 }
 
-// The same window over the concatenation of base[0, bl) and suffix (sl bytes).
-unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
-    ? <= + off cnt bl { ^ ( __sym_w8 base off cnt ) } {}
-    ? >= off bl { ^ ( __sym_w8 suffix - off bl cnt ) } {}
-    // A word across the join, of a base and a suffix of 8 bytes or more:
-    // the base's last word shifted down to its last k bytes, and the
-    // suffix's first 8 - k bytes above them. Two loads, each inside its own
-    // string (a key's middle window crosses the join more often than not).
-    ? & & == cnt 8 >= bl 8 >= sl 8 {
-        : i k - bl off
-        : i lo & >> ( __sym_w8 base - bl 8 8 ) * 8 - 8 k - << 1 * 8 k 1
-        : i hi & ( __sym_w8 suffix 0 8 ) - << 1 * 8 - 8 k 1
-        ^ | lo << hi * 8 k
-    } {}
-    // (any other: the base's k bytes from `off`, the suffix's first
-    // cnt - k above them - two windows, each inside its own string)
-    : i k - bl off
-    ^ | ( __sym_w8 base off k ) << ( __sym_w8 suffix 0 - cnt k ) * 8 k
-}
-
 // The hash of a key of more than 24 bytes: every window between the first
 // and the last one, folded in turn. (The last of them ends where the last
 // window starts, and overlaps the one before it.)
@@ -51770,35 +51755,7 @@ unsafe inline @ __sym_cw8 s base i bl s suffix i sl i off i cnt → i {
     ^ ( __sym_mix n ( __sym_w8 name 0 8 ) ^^ ( __sym_fold b ) ( __sym_w8 name - n 16 8 ) ( __sym_w8 name - n 8 8 ) )
 }
 
-// __sym_hash_long of base then suffix. The windows before the join are read
-// from the base alone.
-@ __sym_hash2_long s base i bl s suffix i sl → i {
-    : i n + bl sl
-    : ~ i b ( __sym_cw8 base bl suffix sl 8 8 )
-    : ~ i off 16
-    ~ & < off - n 16 <= + off 8 bl {
-        = b ^^ ( __sym_fold b ) ( __sym_w8 base off 8 )
-        = off + off 8
-    }
-    ~ < off - n 16 {
-        = b ^^ ( __sym_fold b ) ( __sym_cw8 base bl suffix sl off 8 )
-        = off + off 8
-    }
-    ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 8 ) ^^ ( __sym_fold b ) ( __sym_cw8 base bl suffix sl - n 16 8 ) ( __sym_cw8 base bl suffix sl - n 8 8 ) )
-}
-
-@ __sym_hash2 s base i bl s suffix i sl → i {
-    : i n + bl sl
-    ? > n 24 { ^ ( __sym_hash2_long base bl suffix sl ) } {}
-    ? < n 8 { ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 n ) 0 0 ) } {}
-    ^ ( __sym_mix n ( __sym_cw8 base bl suffix sl 0 8 ) ( __sym_cw8 base bl suffix sl - >> n 1 4 8 ) ( __sym_cw8 base bl suffix sl - n 8 8 ) )
-}
-
-@ __sym_hash s name → i {
-    ^ ( __sym_hash_n name ( nurl_str_len name ) )
-}
-
-// __sym_hash over the first `n` bytes of `name`, for a caller that has
+// The hash of the first `n` bytes of `name`, for a caller that has
 // already measured it.
 @ __sym_hash_n s name i n → i {
     ? > n 24 { ^ ( __sym_hash_long name n ) } {}
@@ -51974,8 +51931,134 @@ unsafe @ nurl_intern_n s p i n i h → s {
     ^ cp
 }
 
+// ── Literal cells ─────────────────────────────────────────────────
+// Most of what the tables are asked is a literal of this file: `__arity`,
+// `__last_call_guard__`, an empty value, `1`. Its text never changes and
+// nothing else is ever at its address, so what was worked out for it once -
+// its hash, its length, its interned copy - is kept under that address, and
+// asking for it again is a load and a compare instead of a pass over the
+// text. (Whether a string is one is asked of its address: the program's own
+// image, nurl_static_text. Where the linker does not say where that is, no
+// string is, and every key is read as before.)
+// g_lit_at has a word of four bytes for every place in the image, in pages
+// that are there once a literal on them is asked for: the number of the
+// literal's cell, 0 for none yet. A cell (g_lit_tab) is three words: the
+// literal's __sym_hash_n, its length, its interned copy.
+// (`unsafe`, all that read them: the question is about an address, which safe
+// code cannot ask, and the tables asked are raw blocks named by a number. The
+// blocks here are owned, by the three `Buf`s, and every read is of a cell
+// inside one: an offset into the image is compared with its size, and a
+// cell's number is one __lit_new gave out.)
+: ~ i g_lit_tab 0
+: ~ Buf g_lit_tab_own 0  // …and whose it is
+: ~ i g_lit_cap 0
+: ~ i g_lit_n 0
+: ~ i g_lit_at 0
+: ~ Buf g_lit_at_own 0
+
+: ~ i g_lit_lo 0
+: ~ i g_lit_len 0
+
+// The cell of the literal `p` of `n` bytes, or 0 when `p` is no literal, or one
+// asked for by a part of its text.
+unsafe inline @ __lit_cell s p i n → i {
+    : i at - # i p g_lit_lo
+    ? >= # u64 at # u64 g_lit_len { ^ 0 } {}
+    : *i32 ids # *i32 # s g_lit_at
+    : i id # i . ids at
+    ? == id 0 { ^ ( __lit_new at p n ) } {}
+    : i c + g_lit_tab * id 24
+    ^ ? == n ( nurl_peek # s c 1 ) c 0
+}
+
+// …made, the first time it is asked for. (Cell 0 is nobody's.)
+unsafe @ __lit_new i at s p i n → i {
+    = g_lit_n + g_lit_n 1
+    ? >= g_lit_n g_lit_cap {
+        : s more ( nurl_alloc * g_lit_cap 48 )
+        ( memcpy more # s g_lit_tab * g_lit_cap 24 )
+        = g_lit_tab_own @ Buf { # i more }
+        = g_lit_tab # i more
+        = g_lit_cap * g_lit_cap 2
+    } {}
+    : *i32 ids # *i32 # s g_lit_at
+    = . ids at # i32 g_lit_n
+    : i h ( __sym_hash_n p n )
+    : s made # s + g_lit_tab * g_lit_n 24
+    ( nurl_poke made 0 h )
+    ( nurl_poke made 1 n )
+    ( nurl_poke made 2 # i ( nurl_intern_n p n & h 2147483647 ) )
+    ^ + g_lit_tab * g_lit_n 24
+}
+
+// Is the interned name `cand` the key `name` of `n` bytes, whose interned
+// copy is `lit` when it is a literal (0 when it is none)?
+unsafe inline @ __sym_is s cand s name i n i lit → b {
+    ? != lit 0 { ^ == # i cand lit } {}
+    ? != ( __in_len # i cand ) n { ^ F } {}
+    // (Most keys are 8 to 24 bytes: three windows that cover them.)
+    ? & >= n 8 <= n 24 {
+        ^ & & == ( __sym_w8 cand 0 8 ) ( __sym_w8 name 0 8 ) == ( __sym_w8 cand - n 8 8 ) ( __sym_w8 name - n 8 8 )
+        == ( __sym_w8 cand - >> n 1 4 8 ) ( __sym_w8 name - >> n 1 4 8 )
+    } {}
+    ^ == 0 # i ( memcmp cand name n )
+}
+
+// A two-part key put together: in one place, used again and again, and
+// valid until the next one is asked for. Its hash and its compare are then a
+// plain key's.
+: ~ i g_key2 0
+: ~ Buf g_key2_own 0
+
+: ~ i g_key2_cap 0
+
+unsafe @ __sym_key2 s base i bl s suffix i sl → s {
+    ? >= + bl sl g_key2_cap {
+        = g_key2_cap + * + bl sl 2 256
+        = g_key2_own @ Buf { # i ( nurl_alloc g_key2_cap ) }
+        = g_key2 . g_key2_own p
+    } {}
+    ( memcpy # s g_key2 base bl )
+    ( memcpy # s + g_key2 bl suffix sl )
+    : *u k # *u g_key2
+    = . k + bl sl # u 0
+    ^ # s g_key2
+}
+
+// Where the answer nearly always is: the key a literal that has its cell, and
+// its entry the first of its bucket (a channel redefined on every call is). The
+// entry's index then; -1 when the bucket is empty, so that the table has no
+// such name; -2 when the question is for the general lookup. No loop, no
+// call and nothing kept across one: what asks this first saves no register
+// for it.
+unsafe inline @ __sym_lit_head i h s name i nl → i {
+    : i at - # i name g_lit_lo
+    ? | == h 0 >= # u64 at # u64 g_lit_len { ^ -2 } {}
+    : *i32 ids # *i32 # s g_lit_at
+    : i id # i . ids at
+    ? == id 0 { ^ -2 } {}
+    : *i cell # *i # s + g_lit_tab * id 24
+    ? != . cell 1 nl { ^ -2 } {}
+    : *i tt # *i # s h
+    : *i32 buckets # *i32 # s . tt 7
+    : i idx - # i . buckets & . cell 0 - . tt 6 1 1
+    ? < idx 0 { ^ -1 } {}
+    : *s names # *s # s . tt 3
+    ^ ? == # i . names idx . cell 2 idx -2
+}
+
 // Exit-time release of the arena and its index.
 unsafe @ nurl_intern_free → v {
+    = g_lit_tab_own @ Buf { 0 }
+    = g_lit_at_own @ Buf { 0 }
+    = g_lit_tab 0
+    = g_lit_at 0
+    = g_lit_n 0
+    = g_lit_lo 0
+    = g_lit_len 0
+    = g_key2_own @ Buf { 0 }
+    = g_key2 0
+    = g_key2_cap 0
     // (the interned texts' noted body ends go with them)
     ? != g_be_tab 0 { ( nurl_free # s g_be_tab ) } {}
     = g_be_tab 0
@@ -52036,7 +52119,8 @@ unsafe @ __sym_view s t i idx → s {
 // buffer it held is released (when it had one). Interning first: `v` may
 // be that very buffer's text.
 unsafe @ __sym_put s t i idx s v i vl → v {
-    : s nv ( nurl_intern_n v vl -1 )
+    : i vc ( __lit_cell v vl )
+    : s nv ? != vc 0 # s ( nurl_peek # s vc 2 ) ( nurl_intern_n v vl -1 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
@@ -52169,6 +52253,19 @@ unsafe @ nurl_sym_new → i {
     // 14 pins: a table of the module-scope definitions made inside a
     // scope (nurl_sym_def_module), replayed by each pop until the table
     // is back at depth 0; 0 when there are none.
+    ? == g_lit_tab 0 {
+        // (the literals' cells, __lit_cell)
+        = g_lit_cap 1024
+        = g_lit_tab_own @ Buf { # i ( nurl_alloc * g_lit_cap 24 ) }
+        = g_lit_tab . g_lit_tab_own p
+        = g_lit_lo ( nurl_static_text 0 )
+        : i len - ( nurl_static_text 1 ) g_lit_lo
+        ? > len 0 {
+            = g_lit_at_own @ Buf { # i ( nurl_zalloc * len 4 ) }
+            = g_lit_at . g_lit_at_own p
+            = g_lit_len len
+        } {}
+    } {}
     : i h ( __sym_alloc )
     : s t # s h
     // Compilation owns every table until its explicit release. Intrusive
@@ -52246,7 +52343,7 @@ unsafe @ nurl_sym_free sink i h → v {
     ( nurl_free t )
 }
 
-unsafe @ __sym_def_n i h s name i nl s type i tl → v {
+unsafe @ __sym_def_any i h s name i nl s type i tl → v {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : i cap ( nurl_peek t 2 )
@@ -52261,7 +52358,9 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
     // Each string is measured once: the hash, both copies and the cached
     // length below share the two lengths.
-    : i hn ( __sym_hash_n name nl )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     // A name defined again in the scope that already holds it (the
     // compiler's side channels — `__last_call_guard__` and the like —
@@ -52278,7 +52377,7 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes0 idx == 0 # i ( strcmp name . names idx ) {
+            ? && == # i32 hn . hashes0 idx ( __sym_is . names idx name nl lit ) {
                 ? == # i . depths idx dnow {
                     // (Most redefinitions reset a channel that is already
                     // empty, or store what it holds: nothing to copy.)
@@ -52293,8 +52392,9 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
         }
     }
     // (An entry of an outer scope has the interned name already.)
-    = . names count ? >= seen 0 . names seen ( nurl_intern_n name nl & hn 2147483647 )
-    = . types count ? && && != tl 0 >= seen 0 && == 0 # i . # *i32 # s ( nurl_peek t 13 ) seen && == tl ( __sym_vlen t types seen ) == 0 # i ( memcmp . types seen type tl ) . types seen ( nurl_intern_n type tl -1 )
+    = . names count ? >= seen 0 . names seen ? != lit 0 # s lit ( nurl_intern_n name nl & hn 2147483647 )
+    : i vc ( __lit_cell type tl )
+    = . types count ? && && != tl 0 >= seen 0 && == 0 # i . # *i32 # s ( nurl_peek t 13 ) seen && == tl ( __sym_vlen t types seen ) == 0 # i ( memcmp . types seen type tl ) . types seen ? != vc 0 # s ( nurl_peek # s vc 2 ) ( nurl_intern_n type tl -1 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     = . owns count # i32 0
     = . depths count # i32 ( nurl_peek t 1 )
@@ -52316,18 +52416,38 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     ( nurl_poke t 0 + count 1 )
     ? > + count 1 * 2 ( nurl_peek t 6 ) { ( __sym_rehash h ) } {}
 }
+
+// (Two of three definitions store in a channel what it holds: nothing to do.
+// Apart from the general way, which keeps ten registers for its search: so
+// split, a compile takes 3 % fewer instructions.)
+unsafe @ __sym_def_n i h s name i nl s type i tl → v {
+    : i e ( __sym_lit_head h name nl )
+    ? >= e 0 {
+        : *i tt # *i # s h
+        : *i32 depths # *i32 # s . tt 5
+        : *i32 lens # *i32 # s . tt 11
+        ? & == # i . depths e . tt 1 == # i . lens e tl {
+            : *s types # *s # s . tt 4
+            ? | == tl 0 == # i . types e # i type { ^ } {}
+            ? & == tl 1 == ( nurl_str_get . types e 0 ) ( nurl_str_get type 0 ) { ^ } {}
+        } {}
+    } {}
+    ( __sym_def_any h name nl type tl )
+}
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
 inline @ nurl_sym_def i h s name s type → v { ( __sym_def_n h name ( nurl_str_len name ) type ( nurl_str_len type ) ) }
 
-unsafe @ __sym_get_n i h s name i nl → s {
+unsafe @ __sym_get_any i h s name i nl → s {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash_n name nl )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Walk this name's bucket chain newest-first. Entries are stored as
@@ -52336,12 +52456,19 @@ unsafe @ __sym_get_n i h s name i nl → s {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx && == 0 # i ( strncmp name . names idx nl ) == 0 & # i . # *u . names idx nl 255
+            ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit )
             { ^ ( __sym_view t idx ) }
             { = cur # i . prev idx }
         }
     }
     ^ ``
+}
+
+unsafe @ __sym_get_n i h s name i nl → s {
+    : i e ( __sym_lit_head h name nl )
+    ? == e -1 { ^ `` } {}
+    ? >= e 0 { ^ ( __sym_view # s h e ) } {}
+    ^ ( __sym_get_any h name nl )
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
@@ -52366,7 +52493,9 @@ unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash2 base bl suffix sl )
+    : i nl + bl sl
+    : s name ( __sym_key2 base bl suffix sl )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
@@ -52374,9 +52503,7 @@ unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
             : s cand . names idx
-            ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
-            && == 0 # i ( memcmp cand base bl )
-            == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
+            ? && == # i32 hn . hashes idx ( __sym_is cand name nl 0 )
             { ^ ( __sym_view t idx ) }
             { = cur # i . prev idx }
         }
@@ -52431,7 +52558,10 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_get — the entry it would
@@ -52440,7 +52570,7 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit )
             { ( __sym_put t idx value ( nurl_str_len value ) )
                 ^ v }
             { = cur # i . prev idx }
@@ -52494,7 +52624,10 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_set_deep, so the entry
@@ -52503,7 +52636,7 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit )
             { : *i32 lens # *i32 # s ( nurl_peek t 11 )
                 // The cached length is what keeps this O(1) in the list's
                 // size. Without it the strlen alone is O(L) per append,
@@ -52535,14 +52668,17 @@ unsafe @ nurl_sym_append_line i h s name s line → v {
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit )
             { : *i32 lens # *i32 # s ( nurl_peek t 11 )
                 : i ol # i . lens idx
                 : i wl ( nurl_str_len line )
@@ -52567,14 +52703,17 @@ unsafe @ __sym_find_here i h s name → i {
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) {
             ? == # i . depths idx ( nurl_peek t 1 ) { ^ idx } {}
             ^ -1
         } {}
@@ -52586,24 +52725,37 @@ unsafe @ __sym_find_here i h s name → i {
 // Length of the stored value, without copying it out. The idiom
 // `( nurl_sym_len h name )` — 75 sites in this file —
 // allocates a copy of the value just to measure it.
-unsafe @ __sym_len_n i h s name i nl → i {
+unsafe @ __sym_len_any i h s name i nl → i {
     : s t # s h
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash_n name nl )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ 0 } {}
-        ? && == # i32 hn . hashes idx && == 0 # i ( strncmp name . names idx nl ) == 0 & # i . # *u . names idx nl 255 { ^ ( __sym_vlen t types idx ) } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ ( __sym_vlen t types idx ) } {}
         = cur # i . prev idx
     }
     0
+}
+
+unsafe @ __sym_len_n i h s name i nl → i {
+    : i e ( __sym_lit_head h name nl )
+    ? == e -1 { ^ 0 } {}
+    ? >= e 0 {
+        : *i tt # *i # s h
+        : *i32 lens # *i32 # s . tt 11
+        ^ # i . lens e
+    } {}
+    ^ ( __sym_len_any h name nl )
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
@@ -52617,14 +52769,17 @@ unsafe @ nurl_sym_depth_of i h s name → i {
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ # i . depths idx } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ # i . depths idx } {}
         = cur # i . prev idx
     }
     ^ -1
@@ -52638,14 +52793,17 @@ unsafe @ nurl_sym_index_of i h s name → i {
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ idx } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ idx } {}
         = cur # i . prev idx
     }
     ^ -1
@@ -52666,7 +52824,9 @@ unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash2 base bl suffix sl )
+    : i nl + bl sl
+    : s name ( __sym_key2 base bl suffix sl )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
@@ -52674,9 +52834,7 @@ unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
         : i idx - cur 1
         ? >= idx count { ^ 0 } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
-        && == 0 # i ( memcmp cand base bl )
-        == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
+        ? && == # i32 hn . hashes idx ( __sym_is cand name nl 0 )
         { ^ ( __sym_vlen t types idx ) }
         { = cur # i . prev idx }
     }
@@ -52697,14 +52855,17 @@ unsafe @ nurl_sym_int i h s name → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( __sym_vint . types idx ) } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ ( __sym_vint . types idx ) } {}
         = cur # i . prev idx
     }
     -1
@@ -52720,7 +52881,9 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
     : i bl ( nurl_str_len base )
     : i sl ( nurl_str_len suffix )
-    : i hn ( __sym_hash2 base bl suffix sl )
+    : i nl + bl sl
+    : s name ( __sym_key2 base bl suffix sl )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
@@ -52728,9 +52891,7 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
-        && == 0 # i ( memcmp cand base bl )
-        == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
+        ? && == # i32 hn . hashes idx ( __sym_is cand name nl 0 )
         { ^ ( __sym_vint . types idx ) }
         { = cur # i . prev idx }
     }
@@ -52762,14 +52923,17 @@ unsafe @ nurl_sym_tail i h s name i off → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
+            ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) {
                 : i vl ( __sym_vlen t types idx )
                 : i o ? > off vl vl ? < off 0 0 off
                 ^ # s ( nurl_strdup_n # s + # i # *u . types idx o - vl o )
@@ -52789,14 +52953,17 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) {
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) {
             // (A long value is asked about its last 128 bytes first, from
             // the first word that starts there, and only then searched
             // whole: a list that grows at its tail — a scope's drop list,
@@ -52844,14 +53011,17 @@ unsafe @ __sym_peek i h s name → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ `` } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ . types idx } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ . types idx } {}
         = cur # i . prev idx
     }
     ^ ``
@@ -52867,7 +53037,9 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
     : i bl ( nurl_str_len base )
     : i sl ( nurl_str_len suffix )
-    : i hn ( __sym_hash2 base bl suffix sl )
+    : i nl + bl sl
+    : s name ( __sym_key2 base bl suffix sl )
+    : i hn ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
@@ -52875,9 +53047,7 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
         : i idx - cur 1
         ? >= idx count { ^ F } {}
         : s cand . names idx
-        ? && && == # i32 hn . hashes idx == ( __in_len # i cand ) + bl sl
-        && == 0 # i ( memcmp cand base bl )
-        == 0 # i ( memcmp # s + # i # *u cand bl suffix sl )
+        ? && == # i32 hn . hashes idx ( __sym_is cand name nl 0 )
         {  // (The last 128 bytes first, as nurl_sym_has_word: AGORA-1265.)
             : *i32 lens # *i32 # s ( nurl_peek t 11 )
             : i vn # i . lens idx
@@ -52900,14 +53070,17 @@ unsafe @ nurl_sym_word_index i h s name s word → i {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
-    : i hn ( __sym_hash name )
+    : i nl ( nurl_str_len name )
+    : i cell ( __lit_cell name nl )
+    : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
+    : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
     : i bh & hn - ( nurl_peek t 6 ) 1
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ -1 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( str_word_index . types idx word ) } {}
+        ? && == # i32 hn . hashes idx ( __sym_is . names idx name nl lit ) { ^ ( str_word_index . types idx word ) } {}
         = cur # i . prev idx
     }
     -1
@@ -60128,8 +60301,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // A FIELD of a parameter reaching an escaping slot makes the
             // parameter itself escape: the callee keeps a pointer into
             // the struct the caller passed. Nothing else about the
-            // situation differs from the bare-parameter spelling.
-            ? & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root )
+            // situation differs from the bare-parameter spelling. A
+            // slice's length is a number: what keeps it keeps no pointer.
+            ? & & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root ) ! g_member_len
             { ( bck_record_inferred_escape syms bck_arg_root ) }
             {}
             ? ( is_ident_tok bck_arg_tt )
@@ -66061,7 +66235,7 @@ unsafe @ __sx_subst_pvs s sx s pvs s repl b inclo → s {
     ^ ( nurl_str_cat out ( nurl_str_slice sx done - n done ) )
 }
 
-unsafe @ gen_match i lex i syms i cg → s { ^ ( __gen_match lex syms cg F 0 0 ) }
+@ gen_match i lex i syms i cg → s { ^ ( __gen_match lex syms cg F 0 0 ) }
 
 // `\ e` is the match `?? e { T v → v  F e → ^ @ … { F e } }`, its arms written
 // here (__try_arms) and read from there: whose the payload is, and the error,
@@ -83574,7 +83748,7 @@ unsafe @ bck_core_file_name s path → s {
 @ __bck_raw_call_l s base → b {
     // (`vec_set_len` declares raw writes initialised: the elements it
     // exposes are whatever the memory held.)
-    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
+    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
 }
 
 // A function that takes a raw pointer (`*T` in a parameter's type, outside
@@ -88231,7 +88405,7 @@ unsafe @ bck_intern s name → i {
 
 // Has any field path of the binding `id` is (or is a path of) been named in
 // this function? Asked before a scan over every source for its paths.
-unsafe @ bck_root_has_paths i id → b {
+@ bck_root_has_paths i id → b {
     ? == 0 g_bck_has_paths { ^ F } {}
     ^ != 0 ( nurl_sym_len g_bck ( bck_bkey `hp_` ( nurl_str_int ( bck_path_root id ) ) ) )
 }
@@ -93767,7 +93941,7 @@ unsafe @ __bck_try_exit_check s st i p i line → v {
 // frame, the later of their `let`s (a parameter's or a global's is none:
 // older than any local). Values are dropped newest first, at a scope's end
 // and by a panic's unwind alike, so a younger one goes first.
-unsafe @ __bck_younger i src i holder i p → b {
+@ __bck_younger i src i holder i p → b {
     : i ds ( bck_id_dser src )
     : i dh ( bck_id_dser holder )
     ? != ds dh { ^ > ds dh } {}
@@ -94236,7 +94410,7 @@ unsafe @ bck_ret_drop_check s st i line → v {
     ( bck_emit_error ( nurl_sym_get g_bck `file` ) line ( nurl_str_cat4 m1 `' viewing that argument's storage (it does where it returns): '` ( nurl_str_cat4 sn `' is released while '` hn `' may still be read. Pass it something that outlives '` ) ( nurl_str_cat hn `', or have the callee keep a copy that owns its data (string_from, slice_to_vec).` ) ) )
 }
 
-unsafe @ __vk_assume_reset → v { = g_vk_assumed `` }
+@ __vk_assume_reset → v { = g_vk_assumed `` }
 
 // The answer just asked of `cal` for holder `h` of source `k` (at `line`)
 // assumed some impl leaves no view: record the call, to be checked.
@@ -98516,7 +98690,7 @@ unsafe @ resolve_irealloc_summaries → v {
 
 // The drop summaries closed over the calls (rounds until nothing changes:
 // each carries a summary one call further), at module end.
-unsafe @ resolve_drop_summaries → v {
+@ resolve_drop_summaries → v {
     ? == 0 g_fn_safe { ^ } {}
     ( __dyn_virtual_drop_edges )
     ( __drops_close F )
@@ -109786,7 +109960,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
 
 // The allocation functions whose result holds no value yet.
 @ __is_alloc_call s cn → b {
-    ? ( str_contains_word `nurl_alloc nurl_zalloc nurl_malloc malloc calloc alloc zalloc` cn ) { ^ T } {}
+    ? ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_malloc malloc calloc alloc zalloc` cn ) { ^ T } {}
     // A generic wrapper's instance (`alloc [T]` → alloc__T).
     ^ || ( __made_from cn `alloc__` ) ( __made_from cn `zalloc__` )
 }
@@ -112421,7 +112595,7 @@ inline @ gen_member i lex i syms i cg → s {
     ^ r
 }
 
-inline unsafe @ __gen_member_any i lex i syms i cg → s {
+inline @ __gen_member_any i lex i syms i cg → s {
     ? != 1 g_core_live { ^ ( __gen_member_body lex syms cg ) } {}
     : i h0 g_core_os_n
     : i e0 g_core_mb_elem
@@ -112617,6 +112791,16 @@ inline unsafe @ __gen_member_any i lex i syms i cg → s {
     ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat ( nurl_str_cat4 ` Bind it as one first: ': i ` ix ` ` code ) ( nurl_str_cat4 `', then read '. ` xs ` ` ( nurl_str_cat ix `'.` ) ) ) ) ) )
 }
 
+// Is the field `f` of a value of type `ot` the length of a slice (`length` of a
+// `[ T`, `len` of the library's `Slice`)? It counts elements and points at none:
+// who is handed it has nothing of what the slice views. (`. xs len` of a `[ T` is
+// the element at the index `len` holds. And any other number read out of a
+// struct may be an address its library keeps in it.)
+@ __len_member s ot s f → b {
+    ? ( seq f `length` ) { ^ ( mem_is_slice_ty ot ) } {}
+    ^ & ( seq f `len` ) != 0 ( nurl_str_starts ot `%Slice__` )
+}
+
 unsafe @ __gen_member_body i lex i syms i cg → s {
     ( nurl_lex_advance lex )
     : i __mb_at ( nurl_lex_cur_start lex )
@@ -112637,6 +112821,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     : s __mb_place ( nurl_str_cat g_place_got `` )
     = g_place_got ``
     : s ot ( nurl_get_last_type )
+    = g_member_len & ( is_ident_tok ( nurl_lex_type lex ) ) ( __len_member ot ( nurl_lex_val lex ) )
     ? == 1 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
     // chain (`. . k cn m`), or out of a binding that views one: a callee
@@ -136914,7 +137099,7 @@ unsafe @ __hmemo_open s key → i {
 // answers "none" for that path; the type it belongs to is an ancestor on
 // the same path, whose own answer decides the question.)
 // What the kept answers about types read has changed (g_drop_gen).
-unsafe @ __type_facts_changed → v {
+@ __type_facts_changed → v {
     = g_drop_gen + g_drop_gen 1
     ? != 0 g_dmrv_fin { ( __type_questions_final ) } {}
 }
@@ -153085,7 +153270,11 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // which parks the block in the runtime's small-allocation cache;
     // taking the copy from libc instead meant nothing was ever handed
     // back out of that cache. Same block, same lifetime.
-    ( __emit_rt_decl syms `declare i8*  @nurl_strdup(i8* nocapture nofree)` )
+    // (Defined here as nurl_free is: a null or empty source is answered in
+    // place, and a copy of the literal `` folds to the empty string's address.)
+    ( emit `declare i8* @nurl_strdup_nonempty(i8* nocapture nofree)` )
+    ( __emit_rt_decl_as syms `declare i8*  @nurl_strdup(i8* nocapture nofree)`
+    `define linkonce_odr i8* @nurl_strdup(i8* nocapture nofree %s) alwaysinline {\nentry:\n  %sd.n = icmp eq i8* %s, null\n  br i1 %sd.n, label %sd.done, label %sd.look\nsd.look:\n  %sd.c = load i8, i8* %s\n  %sd.e = icmp eq i8 %sd.c, 0\n  br i1 %sd.e, label %sd.done, label %sd.go\nsd.go:\n  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)\n  br label %sd.done\nsd.done:\n  %sd.r = phi i8* [ null, %entry ], [ getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64), %sd.look ], [ %sd.p, %sd.go ]\n  ret i8* %sd.r\n}` )
     ( __emit_rt_decl syms `declare i8*  @nurl_strdup_n(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
     // libc stdio primitives — declared here so the pure-NURL
     // `nurl_file_*` helpers in stdlib/std/fs.nu can call them
@@ -153201,6 +153390,16 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // strstr / memcmp / memmem / atoll / atof directly via the global
     // preamble declarations emitted above).
     ( __emit_rt_decl syms `declare i64    @nurl_scan_byte3(i8* nocapture nofree, i64, i64, i64, i64) "nurl.value-only"="1 2 3 4" "nurl.raw"="1"` )
+    // Two runs of bytes compared; a number's text written where it goes
+    // (core/slice.nu, core/string.nu). They read and write what they are given
+    // and keep none of it, which only a declaration here can say: a library
+    // function that called them as foreign ones would be taken to keep its
+    // argument, and so would every function of a program that calls it.
+    ( __emit_rt_decl syms `declare i64    @nurl_bytes_same(i8* nocapture nofree, i8* nocapture nofree, i64) "nurl.value-only"="2" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare i64    @nurl_put_int(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare i64    @nurl_put_float(i8* nocapture nofree, double) "nurl.raw"="1"` )
+    // Is the program on its way out (__xd_main)? What a container asks before
+    // it walks its entries to drop them.
     ( __emit_rt_decl syms `declare i64    @nurl_byte_substr(i8* nocapture nofree, i64, i8* nocapture nofree, i64) "nurl.value-only"="1 3" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_count_byte(i8* nocapture nofree, i64, i64) "nurl.value-only"="1 2" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare double @nurl_fast_atof(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
@@ -153224,7 +153423,10 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // and _set_last_type are pure-NURL @-fns (see top of this file).
     ( __emit_rt_decl syms `declare i8*  @nurl_malloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
     // The runtime's allocator, described to LLVM: what these return is fresh
-    // memory no other pointer reaches (noalias), of the size asked for. A
+    // memory no other pointer reaches (noalias), of the size asked for, and
+    // there (nonnull: running out of memory ends the program, and a size of
+    // 0 is a block too) - so a Vec made where it is used is read without the
+    // test for a null handle in front of every access. A
     // loop over several blocks keeps their pointers apart, as it would for
     // malloc's. A block the program clears right away becomes one
     // nurl_zalloc ("alloc-variant-zeroed", LLVM 21 on; before that the
@@ -153237,10 +153439,12 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     //  - nurl_alloc is not "uninitialized". A byte nobody wrote would then be
     //    undefined, a different value at each look; it is some value
     //    (formal/B/Cell.lean).
-    // The runtime keeps the bodies out of line (NURL_TLS_FN): a release reads
-    // the word before the block, which is outside of what the size describes.
-    ( __emit_rt_decl syms `declare noalias i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare noalias i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
+    // A release's body stays out of line: it reads the word before the block,
+    // which is outside of what the size describes. An allocation's common case
+    // is inlined when the program is linked, and is then no allocation LLVM
+    // knows: nurl_block_alloc below is one it keeps knowing.
+    ( __emit_rt_decl syms `declare noalias nonnull i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias nonnull i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare noalias i8*  @nurl_realloc(i8* allocptr nocapture, i64) allockind("realloc") allocsize(1) "alloc-family"="nurl" "nurl.value-only"="1" "nurl.raw"="1"` )
     // nurl_free is DEFINED here, like nurl_peek below, as its NULL test
     // in front of the runtime's release (nurl_free_nonnull). Most
@@ -153253,6 +153457,14 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
     ( emit `declare void @nurl_free_nonnull(i8* nocapture)` )
+    // The marks around the drops `main` ends with (__xd_main).
+    ( emit `declare void @nurl_exit_begin()` )
+    ( emit `declare void @nurl_exit_end()` )
+    // The one empty string every empty copy is (runtime_core.c §9a): its
+    // text, 64 bytes into its block. Known here, a copy of `` is no call, and
+    // neither is its release: most string variables start as it, and many end
+    // as it.
+    ( emit `@nurl_empty_blk = external global [128 x i8], align 64` )
     // A named function's publish of its proof, made only where a caller
     // asks it (`%need`, its `@.__nurl_rosneed.N`; mem_publish_return_proof).
     // A direct call, inlined, so the panic graph (__mp_callee) still sees
@@ -153260,7 +153472,7 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( emit `define linkonce_odr void @__nurl_ret_owned_pub(i1 %need, i64 %p) alwaysinline {\nentry:\n  br i1 %need, label %pub, label %done\npub:\n  call void @nurl_ret_owned_set(i64 %p)\n  br label %done\ndone:\n  ret void\n}` )
     ( emit `define linkonce_odr i64 @__nurl_ret_owned_ask(i1 %ask) alwaysinline {\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n}` )
     ( __emit_rt_decl_as syms `declare void @nurl_free(i8*) "nurl.raw"="1"`
-    `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.z = icmp eq i8* %p, null\n  %fr.e = icmp eq i8* %p, getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64)\n  %fr.n = or i1 %fr.z, %fr.e\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
     // …and the release of a block whose contents end with it (RawBlock's
     // drop): LLVM may leave out what was written to it last and nothing
     // read, and a block nothing reads at all. A loop that works in a scratch
@@ -153268,6 +153480,17 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // end for a release to see.
     ( __emit_rt_decl_as syms `declare void @nurl_block_free(i8*) "nurl.raw"="1"`
     `define linkonce_odr void @nurl_block_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* allocptr %p) allockind("free") "alloc-family"="nurl"\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    // …and the making of one (raw_block): the runtime's allocation as a call
+    // that is never inlined and says at its place what it is. LLVM goes on
+    // knowing the block for one nobody else has, and leaves it out where
+    // everything written to it is read from registers: small arrays in a loop
+    // that is unrolled. ("alloc-variant-zeroed" is not said at the call: where
+    // program and runtime are made one module, as for wasm, nurl_zalloc is
+    // there without what LLVM asks of a function that attribute names.)
+    ( __emit_rt_decl_as syms `declare i8* @nurl_block_alloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
+    `define linkonce_odr i8* @nurl_block_alloc(i64 %n) alwaysinline {\nentry:\n  %ba.p = call noalias nonnull i8* @nurl_alloc(i64 %n) noinline allockind("alloc") allocsize(0) "alloc-family"="nurl"\n  ret i8* %ba.p\n}` )
+    ( __emit_rt_decl_as syms `declare i8* @nurl_block_zalloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
+    `define linkonce_odr i8* @nurl_block_zalloc(i64 %n) alwaysinline {\nentry:\n  %bz.p = call noalias nonnull i8* @nurl_zalloc(i64 %n) noinline allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl"\n  ret i8* %bz.p\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
     // runtime and answered from a constructor, so the dispatcher a
     // marked function grows is a load, a test and a branch the predictor
@@ -154020,6 +154243,8 @@ unsafe @ __canon_key_ask s path → s {
     ( nurl_sym_def syms `nurl_malloc` `i8*` )
     ( nurl_sym_def syms `nurl_alloc` `i8*` )
     ( nurl_sym_def syms `nurl_zalloc` `i8*` )
+    ( nurl_sym_def syms `nurl_block_alloc` `i8*` )
+    ( nurl_sym_def syms `nurl_block_zalloc` `i8*` )
     ( nurl_sym_def syms `nurl_realloc` `i8*` )
     // libc string / parse primitives
     ( nurl_sym_def syms `strlen` `i64` )
@@ -154076,6 +154301,9 @@ unsafe @ __canon_key_ask s path → s {
     // @-fns. Their return types are discovered from the @-fn
     // declaration itself.
     ( nurl_sym_def syms `nurl_scan_byte3` `i64` )
+    ( nurl_sym_def syms `nurl_bytes_same` `i64` )
+    ( nurl_sym_def syms `nurl_put_int` `i64` )
+    ( nurl_sym_def syms `nurl_put_float` `i64` )
     ( nurl_sym_def syms `nurl_byte_substr` `i64` )
     ( nurl_sym_def syms `nurl_count_byte` `i64` )
     ( nurl_sym_def syms `nurl_fast_atof` `double` )
@@ -157772,6 +158000,10 @@ unsafe @ priv_resolve i lex i syms s fname → s {
 // caches it): no strlen. Bootstrap declaration, like the one above.
 & `c` @ nurl_strdup_n s x i n → s
 
+// Where the program's own image starts and ends (runtime_core.c): the
+// literals' cells ask it (__lit_open).
+& `c` @ nurl_static_text i end → i
+
 // Decompose the closure into (fn, env) and run it under lean recovery
 // (above): a sanitized compiler still reclaims compiler-owned temporaries
 // before skipping their frames, and the enclosing compilation still
@@ -158117,6 +158349,7 @@ unsafe @ __sp_code_bytes i st i en → i {
 : ~ i g_dce_jat 0  // i64[]: where each deferred journal thunk is named (its `@`)
 : ~ i g_dce_jn 0
 : ~ i g_dce_jcap 0
+: ~ i g_dce_n 0  // how many `define`s there are
 : ~ i g_dce_at 0  // i64[n]: 1 when the scan saw function n's address taken
 : ~ i g_dce_map 0  // symtab: function name → its index, as decimal text
 : ~ b g_dce_dotfn F  // some function's name starts with a `.`
@@ -163240,7 +163473,7 @@ unsafe @ __fold_commit_all → v {
 // One line of a function's first round: its flag bookkeeping, or its
 // value. A value that read a register not yet known to be constant is
 // kept for the rounds after (g_fold_rlines).
-unsafe @ __fold_scan_line i ls i le → v {
+@ __fold_scan_line i ls i le → v {
     ? ( __fold_flag_line ls le ) { ^ v } {}
     = g_fold_dep F
     ( __fold_value_line ls le )
@@ -164194,7 +164427,243 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ ( nurl_str_cat3 `  call void @llvm.assume(i1 true) [ ` out ` ]\n` )
 }
 
+// ── The drops main ends with ──────────────────────────────────────
+//
+// A process that is about to end gives its memory back in one step. What
+// `main` drops on its way out was all the same walked and released block by
+// block: a parsed document, a table, a Vec of Strings - a quarter of the time
+// of a program that reads one, makes something of it and ends.
+//
+// So the drops at a return of `main` that release memory and do nothing else
+// are written between two calls, nurl_exit_begin and nurl_exit_end, and
+// between them the runtime does not go through a Vec's elements
+// (nurl__vec_drop_elems). The drops are there as before, each owner's on
+// every path, and one that may do anything a program could see - a `% Drop`,
+// a write to memory another value may read, a file closed, a lock, a reference
+// count - is outside the calls and does it. Which is which is read off the finished module, from everything the
+// drop can reach (__xd_frees_only): no knowledge of a type is asked for, and
+// what is not known is not skipped.
+//
+// Under the sanitizers and `-g` nothing is marked, and on Valgrind the calls
+// do nothing (runtime_core.c): there a block that is not released is what is
+// being looked for.
+: ~ b g_xd_in F  // main's marked text is being written
+
+// May a drop that names `nm`, a function or a global this module does not
+// define as a function, still be one that only releases memory?
+@ __xd_harmless s nm → b {
+    ? == 0 ( nurl_str_len nm ) { ^ F } {}
+    // constants of the module's own (`@.str.N`, `@.__nurl_k.N`)
+    ? == 46 ( nurl_str_get nm 0 ) { ^ T } {}
+    // intrinsics that compute or tell LLVM something, not those that write
+    ? != 0 ( nurl_str_starts nm `llvm.` ) {
+        ? | | | != 0 ( nurl_str_starts nm `llvm.lifetime.` ) != 0 ( nurl_str_starts nm `llvm.dbg.` ) ( seq nm `llvm.assume` ) != 0 ( nurl_str_starts nm `llvm.expect.` ) { ^ T } {}
+        ^ | | != 0 ( nurl_str_starts nm `llvm.smin.` ) != 0 ( nurl_str_starts nm `llvm.smax.` ) | != 0 ( nurl_str_starts nm `llvm.umin.` ) != 0 ( nurl_str_starts nm `llvm.umax.` )
+    } {}
+    ^ | | | ( seq nm `nurl_free_nonnull` ) ( seq nm `nurl_vec_drop` ) | ( seq nm `nurl_vec_drop_dtor` ) ( seq nm `nurl_empty_blk` ) | ( seq nm `nurl_journal_forget_slot` ) ( seq nm `nurl_journal_forget` )
+}
+
+// Is there a call through a pointer in the module's line [p, le), or an
+// instruction someone else can see, another thread or a device (`volatile`)? (A direct call names an `@` before its
+// arguments; a `%name(` is a pointer called.)
+@ __xd_line_opaque i p i le → b {
+    ? | | >= ( __fold_find p le `atomic` 6 0 ) 0 >= ( __fold_find p le ` volatile ` 10 0 ) 0 | >= ( __fold_find p le `fence ` 6 0 ) 0 >= ( __fold_find p le ` asm ` 5 2 ) 0 { ^ T } {}
+    : i c ( __fold_find p le `call ` 5 0 )
+    ? < c 0 { ^ >= ( __fold_find p le `invoke ` 7 2 ) 0 } {}
+    : ~ i q + + p c 5
+    ~ < q le {
+        : i ch ( __fold_byte q )
+        ? == ch 64 { ^ F } {}
+        = q + q 1
+        ? == ch 37 {
+            ~ & < q le ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
+            ? & < q le == ( __fold_byte q ) 40 { ^ T } {}
+        } {}
+    }
+    ^ T
+}
+
+// The `%name` at q, or `` where there is none.
+@ __xd_reg_at i q i le → s {
+    ? | >= q le != 37 ( __fold_byte q ) { ^ `` } {}
+    : ~ i e + q 1
+    ~ & < e le ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
+    ^ ( __bsv_text q e )
+}
+
+// The place of the first operand `%name` of a pointer type from p on, or -1.
+@ __xd_ptr_operand i p i le → i {
+    : i t ( __fold_find p le `* %` 3 0 )
+    : i o ( __fold_find p le `ptr %` 5 0 )
+    ? < t 0 { ^ ? < o 0 -1 + + p o 4 } {}
+    ^ ? < o 0 + + p t 2 ( __min_i + + p t 2 + + p o 4 )
+}
+
+// The module's line [p, le) of a function: does it write to memory that is not
+// a variable of the function's own? `own` holds the names the lines before it gave
+// to addresses in those: an `alloca`, and a part or another type of one. What
+// is stored anywhere else, through a parameter or an address read from memory,
+// may be read after the drop.
+@ __xd_writes_elsewhere i own i p i le → b {
+    ? ( __fold_at p `  store ` 8 ) {
+        // `  store T V, T* %dst[, align N]`: the last pointer operand, with
+        // nothing but the alignment after it
+        : ~ i d -1
+        : ~ i k ( __xd_ptr_operand p le )
+        ~ >= k 0 {
+            = d k
+            = k ( __xd_ptr_operand k le )
+        }
+        ? < d 0 { ^ T } {}
+        : s dst ( __xd_reg_at d le )
+        : i after + d ( nurl_str_len dst )
+        ? & < after le ! ( __fold_at after `, align ` 8 ) { ^ T } {}
+        ^ == 0 ( nurl_str_len ( nurl_sym_get own dst ) )
+    } {}
+    ? >= ( __fold_find p le ` store ` 7 0 ) 0 { ^ T } {}
+    : s r ( __xd_reg_at + p 2 le )
+    : i n ( nurl_str_len r )
+    ? == n 0 { ^ F } {}
+    : i v + + p 2 n
+    ? ( __fold_at v ` = alloca ` 10 ) { ( nurl_sym_def own r `1` ) ^ F } {}
+    ? | ( __fold_at v ` = getelementptr ` 17 ) ( __fold_at v ` = bitcast ` 11 ) {
+        : i b ( __xd_ptr_operand v le )
+        ? & >= b 0 != 0 ( nurl_str_len ( nurl_sym_get own ( __xd_reg_at b le ) ) ) { ( nurl_sym_def own r `1` ) } {}
+    } {}
+    ^ F
+}
+
+// Does the function `root` release memory and nothing else? Everything it
+// reaches - by a call or by its address, a container's element thunk - is a
+// function of this module that calls through no pointer, writes to its own
+// variables alone and touches nothing other threads see, and all that is not of
+// this module is in __xd_harmless.
+// (`starts` and `ends`: where each function of the module lies in its text.)
+@ __xd_frees_only s root ( Slice i ) starts ( Slice i ) ends → b {
+    : i r ( __dce_index_of root )
+    ? < r 0 { ^ F } {}
+    : ( Vec i ) seen ( vec_zeroed [i] ( slice_len [i] starts ) )
+    : ( Vec i ) todo ( vec_new [i] )
+    ( vec_put [i] seen r 1 )
+    ( vec_push [i] todo r )
+    : ~ i qh 0
+    ~ < qh ( vec_len [i] todo ) {
+        : i f ( vec_at [i] todo qh )
+        : i en ( slice_at [i] ends f )
+        : i own ( nurl_sym_new )
+        // (past the `define` line, whose first `@` is the function itself)
+        : ~ i p + ( __mp_eol ( slice_at [i] starts f ) en ) 1
+        ~ < p en {
+            : i le ( __mp_eol p en )
+            ? & < p le != 59 ( __fold_byte p ) {
+                ? | ( __xd_line_opaque p le ) ( __xd_writes_elsewhere own p le ) { ( nurl_sym_free own ) ^ F } {}
+                : ~ i a ( __fold_next p le 64 )
+                ~ < a le {
+                    : ~ i q + a 1
+                    ~ & < q le ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
+                    : s nm ( __bsv_text + a 1 q )
+                    : i fi ( __dce_index_of nm )
+                    ? < fi 0 { ? ! ( __xd_harmless nm ) { ( nurl_sym_free own ) ^ F } {} } {
+                        ? == 0 ( vec_at [i] seen fi ) { ( vec_put [i] seen fi 1 ) ( vec_push [i] todo fi ) } {}
+                    }
+                    = a ( __fold_next q le 64 )
+                }
+            } {}
+            = p + le 1
+        }
+        ( nurl_sym_free own )
+        = qh + qh 1
+    }
+    ^ T
+}
+
+// A line of the text before a return that belongs to the drops: a comment,
+// a value read or tested for a drop's flag, a slot emptied, a release.
+@ __xd_epilogue_line i p i le → b {
+    ? == p le { ^ T } {}
+    ? == 59 ( __fold_byte p ) { ^ T } {}
+    ? | | | ( __fold_at p `  call void @__dropif_` 22 ) ( __fold_at p `  call void @nurl_closure_drop(` 31 ) ( __fold_at p `  call void @nurl_free(` 23 )
+    | ( __fold_at p `  store i8* null, i8** %` 24 ) ( __fold_at p `  store i1 false, i1* %` 23 ) { ^ T } {}
+    ? ! ( __fold_at p `  %` 3 ) { ^ F } {}
+    ^ & & < ( __fold_find p le ` = call ` 8 1 ) 0 < ( __fold_find p le ` = phi ` 7 1 ) 0 < ( __fold_find p le ` = tail ` 8 1 ) 0
+}
+
+// main's text [st, en) with the drops before each of its returns that only
+// release memory marked, or `` when there are none.
+@ __xd_main i st i en ( Slice i ) starts ( Slice i ) ends → s {
+    : ~ b any F
+    ( nurl_print_buf_start )
+    : ~ i from st  // what is written up to here
+    : ~ i ep st  // where the run of epilogue lines the scan is in starts
+    : ~ i p st
+    ~ < p en {
+        : i le ( __mp_eol p en )
+        ? ( __fold_at p `  ret ` 6 ) {
+            : ~ b in F
+            : ~ i q ep
+            ~ < q p {
+                : i qe ( __mp_eol q p )
+                ? ( __fold_at q `  call void @` 13 ) {
+                    : ~ b pure F
+                    ? ( __fold_at q `  call void @__dropif_` 22 ) {
+                        : ~ i e + q 13
+                        ~ & < e qe ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
+                        = pure ( __xd_frees_only ( __bsv_text + q 13 e ) starts ends )
+                    } {}
+                    ? & pure ! in {
+                        ( nurl_print ( __bsv_text from q ) )
+                        ( nurl_print `  call void @nurl_exit_begin()\n` )
+                        = from q
+                        = in T
+                        = any T
+                    } {}
+                    ? & in & ! pure ! ( __fold_at q `  call void @nurl_free(` 23 ) {
+                        ( nurl_print ( __bsv_text from q ) )
+                        ( nurl_print `  call void @nurl_exit_end()\n` )
+                        = from q
+                        = in F
+                    } {}
+                } {}
+                = q + qe 1
+            }
+            // (Not left open: what runs after main, a cycle collected at the end
+            // or an `at_end`, drops whole.)
+            ? in {
+                ( nurl_print ( __bsv_text from p ) )
+                ( nurl_print `  call void @nurl_exit_end()\n` )
+                = from p
+            } {}
+        } {}
+        ? ! ( __xd_epilogue_line p le ) { = ep + le 1 } {}
+        = p + le 1
+    }
+    ( nurl_print ( __bsv_text from en ) )
+    : s out ( nurl_print_buf_stop )
+    ? any { ^ out } {}
+    ^ ``
+}
+
 unsafe @ __ir_write_function i st i en i part → v {
+    // main, with the drops it ends with marked (__xd_main): the writer goes on
+    // with that text in place of the module's, as below for large types.
+    ? & & ! g_xd_in ! g_bsv_in & == 0 g_sanitize_address == 0 g_dbg_enabled {
+        : i he ( __fold_next st en 10 )
+        ? & != 0 g_dce_map >= ( nurl_memmem_range # s + g_dce_mod st - he st `@_nurl_main(` 12 ) 0 {
+            : s g ( __xd_main st en ( slice_from_raw [i] # *i # s g_dce_start g_dce_n ) ( slice_from_raw [i] # *i # s g_dce_end g_dce_n ) )
+            ? > ( nurl_str_len g ) 0 {
+                : i m0 g_dce_mod
+                : i ml0 g_dce_mod_len
+                = g_dce_mod # i g
+                = g_dce_mod_len ( nurl_str_len g )
+                = g_xd_in T
+                ( __ir_write_function 0 g_dce_mod_len part )
+                = g_xd_in F
+                = g_dce_mod m0
+                = g_dce_mod_len ml0
+                ^ v
+            } {}
+        } {}
+    } {}
     // A function that names a large type, its large structs through
     // memory (__bsv_fn): the writer goes on with its text in place of the
     // module's, the module's offsets read from the function's start.
@@ -164538,6 +165007,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
+    = g_dce_n n
     = g_dce_live # i # s ( nurl_zalloc * n 8 )
     = g_dce_at # i # s ( nurl_zalloc * n 8 )
     = g_dce_queue # i # s ( nurl_zalloc * n 8 )
