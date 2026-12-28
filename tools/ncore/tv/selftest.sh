@@ -1223,6 +1223,11 @@ capm() {  # capm <what> <the last line's start> <function> <sed on the module, b
 capm a_frame_s_flag_that_guards_no_slot_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_9 '/^define i64 @__nurl_fn.framed(/,/^}/s/call void @__dropif_G(i1 %r[0-9]*, ptr/call void @__nurl_other(i1 false, ptr/'
 capm a_taken_mark_the_environment_s_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  br i1 %tk1, label/  br i1 false, label/'
 capm a_taken_mark_the_destructor_tests_for_the_other_capture_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_3 '/^define void @__cenv_drop.__closure_3(/,/^}/s/\(\[2 x i1\] }, ptr %t, i32 0, i32 3, i32\) 0$/\1 1/'
+# (…nor one tested in another field, nor a value read under its flag and released
+# past it)
+capm a_taken_mark_the_destructor_tests_in_another_field_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/\(%tkp1 = getelementptr .*, ptr %t, i32 0, i32\) 2, i32 0$/\1 3, i32 0/'
+capm a_capture_read_under_its_flag_and_released_past_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/{/^  call void @__nurl_fn.drop__G(/d;s/^  ret void/  call void @__nurl_fn.drop__G(%G %vo2)\n&/}'
+capm a_capture_past_its_mark_released_past_the_join_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/{/^  call void @__nurl_fn.drop__Vec__i64(/d;s/^  ret void/  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v1)\n&/}'
 capm an_environment_s_flag_its_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo[0-9]*, label/  br i1 true, label/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;

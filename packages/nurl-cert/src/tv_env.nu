@@ -373,12 +373,16 @@ $ `tv_core.nu`
 
 // Form 1: do the destructors of closure `name`'s environment (`__cenv_drop`, and
 // `__cenv_odrop` where it owns a copy) reach field `field` only where its taken
-// mark is false? (One that never does releases nothing there.)
-@ __env_mark_tested TvCtx ctx LlMod m s name i field → b {
-    ^ & ( __env_past_marks ctx m `__cenv_drop.` name field ) ( __env_past_marks ctx m `__cenv_odrop.` name field )
+// mark, element `field - 1` of field `marks`, is false? (One that never does
+// releases nothing there.)
+@ __env_mark_tested TvCtx ctx LlMod m s name i field i marks → b {
+    ^ & ( __env_guarded ctx m `__cenv_drop.` name field marks - field 1 F ) ( __env_guarded ctx m `__cenv_odrop.` name field marks - field 1 F )
 }
 
-@ __env_past_marks TvCtx ctx LlMod m s kind s name i field → b {
+// Does the destructor `<kind><name>` take field `field` only under the flag that
+// is element `j` of field `ff` (-1: the field itself), where that is `val`? T
+// where there is no such destructor.
+@ __env_guarded TvCtx ctx LlMod m s kind s name i field i ff i j b val → b {
     : String dn ( string_from kind )
     ( string_push_str dn name )
     : i fi ( ll_map_get . ctx fn_ix ( string_data dn ) )
@@ -392,27 +396,31 @@ $ `tv_core.nu`
     ~ < k ( vec_len [String] . x ls ) {
         : TvEnvAddr a ( __env_addr ( __env_line x k ) ( string_data e ) )
         ? & == . a field field < . a elem 0 {
-            ? ! ( __env_past_mark x ( string_data . ( vec_at [LlBlock] . g blocks ( vec_at [i] . x bl k ) ) label ) ( string_data e ) - field 1 ) { ^ F } {}
+            : i bl ( vec_at [i] . x bl k )
+            ? ! & ( __env_under x ( string_data . ( vec_at [LlBlock] . g blocks bl ) label ) ( string_data e ) ff j val ) ( __env_stays x ( string_data . a reg ) bl ) { ^ F } {}
         } {}
         = k + k 1
     }
     ^ T
 }
 
-// Is block `label` entered from one branch alone, on taken mark `j` false?
-@ __env_past_mark TvEnvLines x s label s e i j → b {
+// Is block `label` entered from one branch alone, on the flag that is element `j`
+// of field `ff` of the environment at `e`, where it is `val`?
+@ __env_under TvEnvLines x s label s e i ff i j b val → b {
     : ~ b got F
     : ~ i k 0
     ~ < k ( vec_len [String] . x ls ) {
         : s l ( __env_line x k )
         : LlBrCond br ( ll_br_cond l )
         ? . br ok {
-            ? ( nc_is . br t_lab label ) { ^ F } {}
-            ? ( nc_is . br e_lab label ) {
+            : b on_t ( nc_is . br t_lab label )
+            : b on_f ( nc_is . br e_lab label )
+            ? | on_t on_f {
+                ? | | got & on_t on_f != on_t val { ^ F } {}
                 : LlPair f ( ll_load_flag ( string_data ( __env_def x ( string_data . br cond ) ) ) )
-                ? | got != . f status 1 { ^ F } {}
+                ? != . f status 1 { ^ F } {}
                 : TvEnvAddr a ( __env_addr ( string_data ( __env_def x ( string_data . f b ) ) ) e )
-                ? | < . a field 0 != . a elem j { ^ F } {}
+                ? | != . a field ff != . a elem j { ^ F } {}
                 = got T
             } {}
         } {
@@ -423,8 +431,30 @@ $ `tv_core.nu`
     ^ got
 }
 
+// Are register `r` and all that is read or made from it used in block `bl` alone?
+@ __env_stays TvEnvLines x s r i bl → b {
+    : ( Vec String ) todo ( vec_new [String] )
+    ( vec_push [String] todo ( string_from r ) )
+    : ~ i t 0
+    ~ < t ( vec_len [String] todo ) {
+        : ( Vec i ) us ( __env_uses x ( string_data ( vec_at [String] todo t ) ) )
+        : ~ i k 0
+        ~ < k ( vec_len [i] us ) {
+            : i u ( vec_at [i] us k )
+            ? != ( vec_at [i] . x bl u ) bl { ^ F } {}
+            : String d ( ll_first_word ( __env_line x u ) )
+            ? == ( ll_map_get . x def ( string_data d ) ) u { ( vec_push [String] todo d ) } {}
+            // (put somewhere else in memory: read from there no one knows where)
+            ? != . ( ll_parse_store ( __env_line x u ) ) status 0 { ^ F } {}
+            = k + k 1
+        }
+        = t + t 1
+    }
+    ^ T
+}
+
 // Form 3: the field that the environment's destructor releases where its flag
-// in field `ff` is true; -1 where that is not read.
+// in field `ff` is true, and nowhere else; -1 where that is not read.
 @ __env_pair_dropped TvCtx ctx LlMod m s name i ff → i {
     : String dn ( string_from `__cenv_drop.` )
     ( string_push_str dn name )
@@ -438,38 +468,14 @@ $ `tv_core.nu`
     : ~ i got -1
     : ~ i k 0
     ~ < k ( vec_len [String] . x ls ) {
-        : LlBrCond br ( ll_br_cond ( __env_line x k ) )
-        ? . br ok {
-            : LlPair l ( ll_load_flag ( string_data ( __env_def x ( string_data . br cond ) ) ) )
-            ? == . l status 1 {
-                : TvEnvAddr a ( __env_addr ( string_data ( __env_def x ( string_data . l b ) ) ) ( string_data e ) )
-                ? & == . a field ff < . a elem 0 {
-                    : i t ( __env_field_of g x ( string_data . br t_lab ) ( string_data e ) )
-                    ? | < t 0 >= got 0 { ^ -1 } {}
-                    = got t
-                } {}
-            } {}
+        : TvEnvAddr a ( __env_addr ( __env_line x k ) ( string_data e ) )
+        ? & & >= . a field 0 < . a elem 0 ( __env_under x ( string_data . ( vec_at [LlBlock] . g blocks ( vec_at [i] . x bl k ) ) label ) ( string_data e ) ff -1 T ) {
+            ? & >= got 0 != got . a field { ^ -1 } {}
+            = got . a field
         } {}
         = k + k 1
     }
-    ^ got
-}
-
-// The one field the block `label` takes the address of; -1: none, or several.
-@ __env_field_of LlFn g TvEnvLines x s label s e → i {
-    : ~ i got -1
-    : ~ i k 0
-    ~ < k ( vec_len [String] . x ls ) {
-        ? ( nc_is . ( vec_at [LlBlock] . g blocks ( vec_at [i] . x bl k ) ) label label ) {
-            : TvEnvAddr a ( __env_addr ( __env_line x k ) e )
-            ? >= . a field 0 {
-                ? | >= got 0 >= . a elem 0 { ^ -1 } {}
-                = got . a field
-            } {}
-        } {}
-        = k + k 1
-    }
-    ^ got
+    ^ ? & >= got 0 ( __env_guarded ctx m `__cenv_drop.` name got ff -1 T ) got -1
 }
 
 // An owning capture: its field, its slot, the lines its value is loaded and
@@ -482,11 +488,13 @@ $ `tv_core.nu`
     String ty
 }
 
-// A mark written: its line, and the form (above) with the field it is read at.
+// A mark written: its line, and the form (above) with the field it is read at;
+// `marks`: the field that holds the taken marks, for one of those.
 : TvEnvMark {
     i at
     i form
     i field
+    i marks
 }
 
 @ __env_cap_ix ( Vec TvEnvCap ) caps i field → i {
@@ -554,7 +562,7 @@ $ `tv_core.nu`
                 : i at ( vec_at [i] pu j )
                 : s l ( __env_line x at )
                 ? >= . a elem 0 {
-                    ? ( __env_const_store l p T ) { ( vec_push [TvEnvMark] marks @ TvEnvMark { at 1 + . a elem 1 } ) } {
+                    ? ( __env_const_store l p T ) { ( vec_push [TvEnvMark] marks @ TvEnvMark { at 1 + . a elem 1 . a field } ) } {
                         // (else the taken check reads it)
                         ? < ( nurl_str_find l ` = select i1 ` ) 0 { = odd T } {}
                     }
@@ -579,17 +587,17 @@ $ `tv_core.nu`
                                     : i fat ( vec_at [i] fu q )
                                     : LlStore fs ( ll_parse_store ( __env_line x fat ) )
                                     ? == . fs status 0 {
-                                        ? != 1 . ( ll_load_flag ( __env_line x fat ) ) status { ( vec_push [TvEnvMark] marks @ TvEnvMark { fat 0 . a field } ) } {}
+                                        ? != 1 . ( ll_load_flag ( __env_line x fat ) ) status { ( vec_push [TvEnvMark] marks @ TvEnvMark { fat 0 . a field -1 } ) } {}
                                     } {
                                         : b clear ( __env_const_store ( __env_line x fat ) ( string_data . ld reg ) F )
-                                        ( vec_push [TvEnvMark] marks @ TvEnvMark { fat ? clear 2 0 . a field } )
+                                        ( vec_push [TvEnvMark] marks @ TvEnvMark { fat ? clear 2 0 . a field -1 } )
                                     }
                                     = q + q 1
                                 }
                             } {}
                         }
                     } {
-                        ? ( __env_const_store l p F ) { ( vec_push [TvEnvMark] marks @ TvEnvMark { at 3 . a field } ) } { = odd T }
+                        ? ( __env_const_store l p F ) { ( vec_push [TvEnvMark] marks @ TvEnvMark { at 3 . a field -1 } ) } { = odd T }
                     }
                 }
                 = j + j 1
@@ -619,7 +627,7 @@ $ `tv_core.nu`
         // pointer, whose place is the frame's: the walk reads it as it stands)
         : i c ( __env_cap_ix caps field )
         ? >= c 0 {
-            ? | | == . mk form 0 == 0 ( string_len . ( vec_at [TvEnvCap] caps c ) slot ) & == . mk form 1 ! ( __env_mark_tested ctx m ( string_data . f name ) field ) { ^ ( __env_none f -1 regs ) } {}
+            ? | | == . mk form 0 == 0 ( string_len . ( vec_at [TvEnvCap] caps c ) slot ) & == . mk form 1 ! ( __env_mark_tested ctx m ( string_data . f name ) field . mk marks ) { ^ ( __env_none f -1 regs ) } {}
             ( vec_set [i] mark_of . mk at c )
             ( vec_set [b] marked c T )
         } {}
