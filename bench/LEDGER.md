@@ -158,6 +158,25 @@ after these numbers were taken. The table of every row above is of the repaired 
   maps takes 4.5 % more instructions than with the change as it was, and no other row
   moved.
 
+## `bench/wasmraw.py`
+
+The same twenty-five programs in its thirteen cells, on the baseline and on f04f293e's
+compiler and library, five runs each, seed 7. Every cell ran and printed the same on
+both sides. The time of the baseline over the time now, geometric means of 25 rows:
+
+| Cell | NURL | C | Rust |
+|---|--:|--:|--:|
+| native | 1.00 | 0.96 | 0.98 |
+| native, for this CPU | 1.01 | 0.98 | 1.00 |
+| wasm in wasmtime | 0.96 | 0.94 | 0.95 |
+| wasm in nwasm | 0.99 | 0.99 | 0.98 |
+| native, no run-time CPU dispatch | 0.98 | | |
+
+The C and Rust programs are the same bytes on both sides, except in nwasm, which is
+NURL's own. What they moved by is the machine: the two sides were run one after the
+other. Beside them NURL did not move by more than that. In nwasm x25519 is faster in
+all three languages (1.23 to 1.27), by change 12.
+
 ## What it costs
 
 - `hash_join` takes 5 % more instructions: told that an allocation is not null, LLVM
