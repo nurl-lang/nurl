@@ -63,6 +63,7 @@ $ `mem.nu`
     ( Vec OfdEnt ) ofds  // flock: the live file OFDs + locks
     ( Vec FileBody ) bodies  // the content of the files that are open
     ( Vec i ) mail  // signals from process to process: pid << 8 | signal
+    ( Vec String ) moves  // renamed directories: from and to, in turn
     ( Vec u ) typed  // read from the host's standard input, not yet by a guest
 }
 
@@ -314,6 +315,7 @@ $ `mem.nu`
         . m precise
         ( vec_new [i] )
         0
+        . m moved
         0
         0
         . m multi
@@ -472,6 +474,7 @@ $ `mem.nu`
     b precise  // a handler of SIGSEGV is there: see regs_keep in interp.nu
     ( Vec i ) kept
     i links  // symbolic links a path has gone through already, for the next walk
+    i moved  // how many of SysState.moves its directories have followed
     i links_seen  // and after the last one
     i unwritten  // files the host had not taken when machine_run ended
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
@@ -544,7 +547,7 @@ $ `mem.nu`
         ( vec_new [Cpu] )
         2
         F
-        ( locked_new [SysState] @ SysState { 2 0 procs0 1 ( vec_new [OfdEnt] ) ( vec_new [FileBody] ) ( vec_new [i] ) ( vec_new [u] ) } )
+        ( locked_new [SysState] @ SysState { 2 0 procs0 1 ( vec_new [OfdEnt] ) ( vec_new [FileBody] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [u] ) } )
         ( vec_new [Machine] )
         F
         F
@@ -555,6 +558,7 @@ $ `mem.nu`
         F
         F
         ( vec_new [i] )
+        0
         0
         0
         0

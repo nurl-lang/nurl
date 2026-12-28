@@ -426,6 +426,7 @@ $ `interp.nu`
             // can another process run / is another process alive?
             = . cur other_runnable ( system_any_runnable rest )
             = . cur others_live ( system_any_live rest )
+            ( dirs_follow cur )
             // normalize the current thread, then run the turn
             ( signals_deliver cur )
             ( machine_schedule cur )
@@ -452,7 +453,9 @@ $ `interp.nu`
                 }
             }
             ? ( machine_running cur ) {
-                // parked → back to the waiting list
+                // parked → back to the waiting list. What it wrote through
+                // mapped files comes before what the others will write.
+                ? > ( vec_len [Machine] rest ) 0 { ( shared_sync cur ) } {}
                 ( vec_push [Machine] rest cur )
             } {
                 = total + total . cur steps

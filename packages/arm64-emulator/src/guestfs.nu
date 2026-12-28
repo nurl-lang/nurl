@@ -350,8 +350,17 @@ $ `machine.nu`
 
 // the writable area's directory a host path of it lies in
 @ gf_host_area Machine m String host → String {
-    ? & > ( string_len . m tmp ) 0 ( string_starts_with host ( string_data . m tmp ) ) { ^ ( string_clone . m tmp ) } {}
-    ^ ( string_clone . m home )
+    : b tmp ( gf_host_below host . m tmp )
+    : b home ( gf_host_below host . m home )
+    // one may lie in the other: the inner one it is
+    ? & tmp | ! home > ( string_len . m tmp ) ( string_len . m home ) { ^ ( string_clone . m tmp ) } {}
+    ^ ? home ( string_clone . m home ) ( string_new )
+}
+
+@ gf_host_below String host String dir → b {
+    : i n ( string_len dir )
+    ? | == n 0 <= ( string_len host ) n { ^ F } {}
+    ^ & == ( string_get host n ) 47 ( string_starts_with host ( string_data dir ) )
 }
 
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -84,7 +85,22 @@ int main(int n, char **v) {
   say("sync renamed", fsync(dir));
   say("in renamed", mkdirat(dir, "inner", 0755));
   say("there", access("after/inner", F_OK));
+  // and when a child gives it one, and makes another of the old name
+  if (!fork()) {
+    rename("after", "later");
+    mkdir("after", 0755);
+    _exit(0);
+  }
+  wait(0);
+  say("still mine", mkdirat(dir, "mine", 0755));
+  say("in the renamed", access("later/mine", F_OK));
+  say("not in the new", access("after/mine", F_OK));
   close(dir);
+  // sendfile from before the beginning
+  fd = open("log", O_RDONLY);
+  off_t bad = -1;
+  say("sendfile", sendfile(1, fd, &bad, 1));
+  close(fd);
   int ends[2];
   pipe(ends);
   printf("ends %d %d\n", fcntl(ends[0], F_GETFL) & O_ACCMODE, fcntl(ends[1], F_GETFL) & O_ACCMODE);

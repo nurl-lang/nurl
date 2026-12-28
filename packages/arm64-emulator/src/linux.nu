@@ -164,6 +164,7 @@ $ `load.nu`
 
 @ linux_syscall inout Machine m → v {
     : i nr ( cpu_rz . m cpu 8 )
+    = . m links 0
     : i a0 ( cpu_rz . m cpu 0 )
     : i a1 ( cpu_rz . m cpu 1 )
     : i a2 ( cpu_rz . m cpu 2 )
@@ -648,6 +649,7 @@ $ `load.nu`
         }
     }
     : i pos ? == offp 0 ( ofd_pos m ofd ) ( mem_r64 . m mem offp )
+    ? < pos 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : ( Vec u ) data ( body_read m body pos ? < count 1048576 count 1048576 )
     : i n ( vec_len [u] data )
     ? > n 0 {
@@ -1228,7 +1230,28 @@ $ `load.nu`
     }
 }
 
-// Open directories and the working directory of this process keep to the
+// The names a process has for its directories follow what any process has
+// renamed: at once in the one that did, and before their next turn in others.
+@ dirs_follow inout Machine m → v {
+    : i seen . m moved
+    : ( Vec String ) fresh ( locked_apply [SysState ( Vec String )] . m sys \ inout SysState s → ( Vec String ) {
+        : ( Vec String ) out ( vec_new [String] )
+        : ~ i k seen
+        ~ < k ( vec_len [String] . s moves ) {
+            ( vec_push [String] out ( string_clone ( vec_at [String] . s moves k ) ) )
+            = k + k 1
+        }
+        ^ out
+    } )
+    : ~ i k 0
+    ~ < k ( vec_len [String] fresh ) {
+        ( dirs_renamed m ( vec_at [String] fresh k ) ( vec_at [String] fresh + k 1 ) )
+        = k + k 2
+    }
+    = . m moved + seen ( vec_len [String] fresh )
+}
+
+// Open directories and the working directory of a process keep to the
 // directory when it, or one above it, gets another name.
 @ dirs_renamed inout Machine m String from String to → v {
     = . m cwd ( dir_after . m cwd from to )
@@ -1256,6 +1279,7 @@ $ `load.nu`
             ?? ( writable_name m ( cpu_rz . m cpu 2 ) ( cpu_rz . m cpu 3 ) T ) {
                 F e → { ( cpu_wz . m cpu 0 e ) }
                 T to → {
+                    : b isdir ( host_is_dir . from host )
                     ( shared_sync m )
                     : i failed ( bodies_sync m )
                     // two names of one file: Linux leaves both
@@ -1265,7 +1289,12 @@ $ `load.nu`
                         F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
                         T _ → {
                             ( body_renamed m . from host . to host )
-                            ( dirs_renamed m . from guest . to guest )
+                            ? ! isdir { ( cpu_wz . m cpu 0 0 ) ^ v } {}
+                            ( locked_update [SysState] . m sys \ inout SysState s → v {
+                                ( vec_push [String] . s moves ( string_clone . from guest ) )
+                                ( vec_push [String] . s moves ( string_clone . to guest ) )
+                            } )
+                            ( dirs_follow m )
                             ( cpu_wz . m cpu 0 0 )
                         }
                     }
@@ -3278,10 +3307,17 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     } {}
     : ( Vec u ) value ( vec_zeroed [u] 4 )
     ? & == level SOL_SOCKET == optname SO_ERROR {
+        ? == soerror 0 { = soerror ( sock_failure m fd ) } {}
         ( vec_set [u] value 0 # u & soerror 255 )
         ( vec_set [u] value 1 # u & >> soerror 8 255 )
     } {}
-    ( cpu_wz . m cpu 0 ( sock_give m optval optlen value ) )
+    : i r ( sock_give m optval optlen value )
+    // asking for it takes it
+    ? & & == r 0 == level SOL_SOCKET == optname SO_ERROR {
+        ( vec_update [GuestFd] . m fds fd \ inout GuestFd g → v { = . g soerror 0 } )
+        ( sock_failed m fd 0 )
+    } {}
+    ( cpu_wz . m cpu 0 r )
 }
 
 // ── ppoll (73) ────────────────────────────────────────
@@ -3315,12 +3351,27 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 : i POLLNVAL 32
 
 // a failure of the connection that a look has met, for the next call to report
+// or to ask for. It lies with the connection, in PipeState.nread, for all
+// descriptors of it.
 @ sock_failed inout Machine m i fd i err → v {
-    ( vec_update [GuestFd] . m fds fd \ inout GuestFd g → v { = . g soerror err } )
+    ?? ( vec_get [GuestFd] . m fds fd ) {
+        F → {}
+        T f → {
+            : ( Locked PipeState ) shared ( mem_dup . f pipe )
+            ( locked_update [PipeState] shared \ inout PipeState p → v { = . p nread err } )
+        }
+    }
 }
 
 @ sock_failure Machine m i fd → i {
-    ?? ( vec_get [GuestFd] . m fds fd ) { F → { ^ 0 } T f → { ^ ? == . f sstate 1 . f soerror 0 } }
+    ?? ( vec_get [GuestFd] . m fds fd ) {
+        F → { ^ 0 }
+        T f → {
+            ? | != . f kind 6 != . f sstate 1 { ^ 0 } {}
+            : ( Locked PipeState ) shared ( mem_dup . f pipe )
+            ^ ( locked_apply [PipeState i] shared \ inout PipeState p → i { ^ . p nread } )
+        }
+    }
 }
 
 // Probe-read one fd for POLLIN readiness; buffers any data (see
