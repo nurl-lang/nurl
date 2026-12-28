@@ -1240,7 +1240,7 @@ gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start>
   esac
 }
 VD='call void @nurl_vec_drop(i8\* '
-for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String drop__Large drop__Large.from0 drop__Wide; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String drop__Large drop__Large.from0 drop__Wide drop__Vec__Bomb drop__Bombs.from0; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
 gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
 gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
@@ -1293,6 +1293,11 @@ gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$
 gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
 gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
 gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_vec_whose_elements_drop_may_panic_released_plainly drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
+gl1 a_vec_field_whose_elements_drop_may_panic_released_plainly drop__Bombs.from0 drop__Bombs.from0 "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
+gl1 a_stage_emptied_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" '/^  [%c]/d'
+gl1 a_large_value_with_another_parameter_name_emptied drop__Wide drop__Wide "$NOA" 's/%v\.bv)/%q)/;/^  [%c]/d'
+gl1 a_vec_of_elements_whose_drop_may_panic_emptied drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/ %v)/ %p)/;/^  [%c]/d'
 gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
 gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
 gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"

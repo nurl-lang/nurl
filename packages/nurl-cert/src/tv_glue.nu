@@ -644,9 +644,9 @@ $ `tv_help.nu`
     } {}
     : TgRes r ( __tg_check_in f . f name m ctx memo journal panics )
     // (a stage releases a share of the value: that the shares make the whole is seen where
-    // the destructor it is one of is read)
+    // the destructor it is one of is read; one with nothing in it says nothing itself)
     : String of ( __tg_stage_of ctx . f name )
-    ? | != . r status 1 == 0 ( string_len of ) { ^ r } {}
+    ? | > . r status 1 ! ( string_starts_with of `__nurl_fn.drop_` ) { ^ r } {}
     // (asked once for all its stages: `takes`, by a key no function has)
     : String key ( string_clone of )
     ( string_push_str key ? journal `\tright, journaled` `\tright` )
@@ -752,11 +752,12 @@ $ `tv_help.nu`
     : b by_addr ( nc_is ( vec_at [String] . f params 0 ) `%p` )
     // (a large value's, in another form than __tg_by_value reads)
     ? ( nc_is ( vec_at [String] . f params 0 ) `%v.bv` ) { = . none status 3 ^ none } {}
-    ? ! ( nc_is ( vec_at [String] . f params 0 ) ? ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) `%p` `%v` ) {
-        // (nurlc names it so in one it writes; the program's own has its names, and
-        // its type the parts to release in a `drop_glue__T`)
-        ? & & ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) { ^ none } {}
-        ? | ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( __tg_owns ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
+    ? | ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ! ( nc_is ( vec_at [String] . f params 0 ) ? ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) `%p` `%v` ) {
+        // (nurlc names it so in one it writes; the program's own has its names, `%.x`,
+        // and its type the parts to release in a `drop_glue__T`)
+        ? & & & ( string_starts_with ( vec_at [String] . f params 0 ) `%.` ) ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) { ^ none } {}
+        // (an address, `byval` or not, is some value's to release)
+        ? | | ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ( __tg_owns ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
         ^ none
     } {}
     : i pre ? is_ptr 20 ? is_glue 21 16
@@ -948,6 +949,9 @@ $ `tv_help.nu`
                 ? & & == kd TG_DROP journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
                 ? == kd TG_DROP { ( __tg_both ops sl el OP_OFF ) } {}
             } {}
+            // (nor is it by the plain release of a Vec: only `nurl_vec_drop_dtor` goes on
+            // with the rest where an element's destructor panics)
+            ? & & & journal == kd TG_DROP ( panics . x b ) ( nc_is . ( ll_parse_call ( string_data . x b ) ) callee `@nurl_vec_drop` ) { ^ none } {}
             // (a panic while a slice's elements are released: who releases the rest
             // of them, and the memory, is not read here)
             ? & & journal == kd TG_READ ( panics . x b ) { ^ none } {}

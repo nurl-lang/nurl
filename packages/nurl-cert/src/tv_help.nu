@@ -147,7 +147,9 @@ $ `llvm_ir.nu`
     : b difv ( string_starts_with . f name `__dropifv_` )
     : b sl ( string_starts_with . f name `__slice_drop__` )
     : b clo ( nc_is . f name `nurl_closure_drop` )
-    ? ! | | | dif gi difv | sl clo { ^ ( __th_none f 0 ) } {}
+    // (a part-wise destructor under a flag, `drop__T.but0.if`: the call of it, in the frame)
+    : b but & ( string_starts_with . f name `__nurl_fn.drop__` ) ( string_ends_with . f name `.if` )
+    ? ! | | | | dif gi difv | sl clo but { ^ ( __th_none f 0 ) } {}
     : TvHelp odd ( __th_none f 3 )
     : i nb ( vec_len [LlBlock] . f blocks )
     ? | . f unread != ( vec_len [String] . f params ) ? clo 1 2 { ^ odd } {}
@@ -179,10 +181,18 @@ $ `llvm_ir.nu`
         ? ! ok { ^ odd } {}
         ^ ( __th_body f mg t `%ev` ls 2 - n 2 )
     } {}
-    ? | != nb 3 ! & & ( __th_param f 0 `%c` `i1` ) ( nc_is ( vec_at [String] . f params 1 ) ? difv `%v` `%p` ) & ( __th_is f 0 `entry` `br i1 %c, label %d, label %x` ) ( __th_is f 2 `x` `ret void` ) { ^ odd } {}
+    ? | != nb 3 ! & & ( __th_param f 0 `%c` `i1` ) ( nc_is ( vec_at [String] . f params 1 ) ? | difv but `%v` `%p` ) & ( __th_is f 0 `entry` `br i1 %c, label %d, label %x` ) ( __th_is f 2 `x` `ret void` ) { ^ odd } {}
     : ( Vec String ) ls ( __th_lines f 1 )
     : i n ( vec_len [String] ls )
     ? | | < n 1 ! ( nc_is . ( vec_at [LlBlock] . f blocks 1 ) label `d` ) ! ( nc_is ( vec_at [String] ls - n 1 ) `br label %x` ) { ^ odd } {}
+    ? but {
+        : String want ( string_from `call void @` )
+        ( string_push_str want ( string_data ( string_substr . f name 0 - ( string_len . f name ) 3 ) ) )
+        ( string_push_str want `(` )
+        ( string_push_str want ( string_data ( vec_at [String] . f ptypes 1 ) ) )
+        ( string_push_str want ` %v)` )
+        ^ ( __th_none f ? & == n 2 ( string_eq ( vec_at [String] ls 0 ) want ) 2 3 )
+    } {}
     ? difv {
         // (a raw text has no destructor: it is given back)
         ? ( nc_is mg `rawstr` ) { ^ ( __th_none f ? & & == n 2 ( __th_param f 1 `%v` `i8*` ) ( nc_is ( vec_at [String] ls 0 ) `call void @nurl_free(i8* %v)` ) 2 3 ) } {}
