@@ -32,13 +32,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SANITIZE = {"LSAN_OPTIONS": "use_stacks=0:use_registers=0", "ASAN_OPTIONS": "detect_leaks=1"}
 
-KNOWN = [
-    (r"^literal\..*\.enum\.", "AGORA-1707"),
-    (r"^payload\.clo\.(error|callerror)\.", "AGORA-1512"),
-    (r"^payload\.res\w+\..*\.push$", "AGORA-1517"),
-]
+KNOWN = []
 REFUSED = ["is used after it was moved", "is used after it was taken out of", "cannot be copied", "is made in the call and released with it", "borrows part of its argument",
-           "borrows from", "now would read freed memory", "views a value that has ended", "a view of a value that has ended", "may be a copy of a value another binding keeps", "takes over a part of", "views a value that is released before it leaves", "hands back a view"]
+           "borrows from", "now would read freed memory", "views a value that has ended", "a view of a value that has ended", "may be a copy of a value another binding keeps", "takes over a part of", "views a value that is released before it leaves", "hands back a view", "takes no result of such a type"]
 
 STR, VEC, PANIC = "$ `stdlib/core/string.nu`", "$ `stdlib/core/vec.nu`", "$ `stdlib/std/panic.nu`"
 TEXT = "( string_from `a text long enough for the heap` )"

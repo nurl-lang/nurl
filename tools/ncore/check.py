@@ -8433,7 +8433,9 @@ class FnCheck:
                 fp = (names[i],)
                 cur = st.vals.get(op[1]) if op[0] == "v" and not op[2] else None
                 if (cur is not None and cur.own == "O" and self.fn.vars[op[1]].kind == "temp"
-                        and fty is not None and fty[0] not in VIEW_TYPES and self.T.owning(fty)
+                        and fty is not None and fty[0] not in VIEW_TYPES
+                        # (a closure's own is its environment, AGORA-1958)
+                        and (self.T.owning(fty) or fty[0] == "closure" and self.clo_has_env(st, ("use", op)))
                         # (a literal nested in this one that lends the
                         # parameters it names whole is no value of its own;
                         # nor is an option's `F`, which holds nothing)
