@@ -3899,11 +3899,16 @@ def wrapPre (pre : List (Nat × Rhs)) (st : Stmt) : Stmt :=
     `.glob g t`, a new share of what the global holds, bound around the
     statement (`__glob_temp`). None for any other operand. (A word is a
     number, its first byte the lowest: `g:` before `name` is
-    `name * 65536 + 0x3a67`.) -/
+    `name * 65536 + 0x3a67`.) (AGORA-1752) A global that is a number, a
+    `FiberLocal`'s key, owns nothing to share: a number from nowhere. -/
+def globRhs (i : Nat) : Ty → Rhs
+  | .int => .expr .any
+  | t => .glob i t
+
 def globAt (cl : CloTab) (op : W) : Nat → List (List W) → Option Rhs
   | _, [] => none
   | i, l :: ls => match l with
-    | [kInit, name, _, ty] => if name * 65536 + 0x3a67 == op then (tyOf cl ty).mapK (.glob i) else globAt cl op (i + 1) ls
+    | [kInit, name, _, ty] => if name * 65536 + 0x3a67 == op then (tyOf cl ty).mapK (globRhs i) else globAt cl op (i + 1) ls
     | _ => globAt cl op i ls
 
 def globTemp (c : Ctx) (op : W) : M Nat := M.lift (globAt c.cl op 0 c.tops) >>= M.temp
@@ -11004,6 +11009,26 @@ def declsOf (names : List W) (cl : CloTab) : List (List W) → Option (List (Nat
       | _, _, _ => none
     | _ => declsOf names cl ls
 
+/-- (AGORA-1752) What makes a global that is a number, `mk` its function: A3.6's
+    `make` hands back a value that synchronises itself, so it calls `mk` and
+    puts the number behind a lock. So `mk` runs where the binary runs it, after
+    the makes before it and before those after; nothing reads the lock
+    (`globRhs`). -/
+def numMakeFn (mk : Nat) : Fn :=
+  { params := [], resTy := .lk .int, resOwn := true, lends := [], rholds := [], outHolds := [],
+    body := .block (.letcall 1 mk [] (.seq (.assign 0 (.lockNew .int 1)) (.exit 0))), nvars := 2 }
+
+/-- The declarations with each number's made by such a function, the first at
+    `n` in the program, and those functions, in order. -/
+def numMakes : Nat → List (Nat × Ty) → List (Nat × Ty) × List Fn
+  | _, [] => ([], [])
+  | n, (mk, .int) :: ds => let r := numMakes (n + 1) ds; ((n, .lk .int) :: r.1, numMakeFn mk :: r.2)
+  | n, d :: ds => let r := numMakes n ds; (d :: r.1, r.2)
+
+example : (numMakes 7 [(3, .int), (1, .lk .int), (0, .int)]).1 = [(7, .lk .int), (1, .lk .int), (8, .lk .int)] :=
+  by decide +kernel
+example (a b : Nat) (t : Ty) : (numMakes 7 [(a, .int), (b, .lk t), (b, .int)]).2 = [numMakeFn a, numMakeFn b] := rfl
+
 /-- The program and its entry statement (`__emit`): the program's
     functions (`progOfS`: its own, and the library functions they call,
     each assumed by a stub), in order, and a call of `main`.
@@ -11149,7 +11174,9 @@ def elabEnd (gl : Bool) (p : Plan) (T : List (Nat × List Nat)) (PW : List (Fn �
   let wb := cl.base + cl.tys.length
   -- (AGORA-1639) the globals set at start: what makes each, and its type
   let D ← if gl then declsOf names cl tops else some []
-  pure (D, thr, Fs, I ++ W, (List.range spawned.length).mapK (wb + ·), .letcall 0 mi [] .skip)
+  -- (AGORA-1752) …and the functions that make those that are numbers, last
+  let GM := numMakes (wb + spawned.length) D
+  pure (GM.1, thr, Fs, I ++ W ++ GM.2, (List.range spawned.length).mapK (wb + ·), .letcall 0 mi [] .skip)
 
 /-- The program's globals set at start, whether it spawns, the program, its
     spawn wrappers and its entry statement. -/
