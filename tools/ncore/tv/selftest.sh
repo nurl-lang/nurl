@@ -1239,7 +1239,7 @@ gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start>
   esac
 }
 VD='call void @nurl_vec_drop(i8\* '
-for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
 gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
 gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
@@ -1248,6 +1248,8 @@ gl1 a_field_released_in_place_of_another drop__Pair drop__Pair "$MIS" "s/^  $VD%
 gl1 a_vec_whose_elements_nobody_releases drop__Pair drop__Pair "$NOA" "s/ptr @__nurl_fn.drop_ptr__String, i64 %d5/ptr null, i64 1/"
 gl1 a_vec_whose_elements_go_to_another_type_s_destructor drop__Pair drop__Pair "$NOA" "s/drop_ptr__String/drop_ptr__Pair/"
 gl1 a_vec_whose_elements_have_another_size drop__Pair drop__Pair "$NOA" "s/getelementptr %String, %String\*/getelementptr %Pair, %Pair*/"
+gl1 a_destructor_that_calls_itself drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.drop__Pair(%Pair %v)\n&/'
+gl1 an_option_element_s_destructor_emptied drop_ptr__w__opt.String drop_ptr__w__opt.String "$NOA" '/^  [%c]/d'
 gl1 an_element_never_released drop_ptr__Pair drop_ptr__Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
 gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%c]/d"
 gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
@@ -1265,6 +1267,8 @@ gl1 a_slice_read_by_its_own_length drop__Slices drop__Slices "$OK1" 's/^  %d6 = 
 gl1 a_slice_released_by_another_slice_s_length drop__Slices drop__Slices "$NOA" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/;s/i64 %d6)/i64 %zl)/'
 gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl..String "$MIS" "/@nurl_free(/d"
 gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
+gl1 a_staged_slice_whose_elements_nobody_releases drop__Staged.from1 drop__Staged "$NOA" "/@__slice_drop__String(/d"
+gl1 a_staged_slice_whose_memory_is_never_released drop__Staged.from1 drop__Staged "$NOA" "/@nurl_free(/d"
 gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
 gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"
 gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$MIS" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"

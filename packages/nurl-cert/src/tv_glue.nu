@@ -429,6 +429,9 @@ $ `tv_core.nu`
     ? ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ @ ?( Vec i ) { F } } {}
     : TgSt st ( __tg_state f root T )
     : ( Vec i ) out ( vec_new [i] )
+    : ( Vec String ) ps ( __tg_parts ctx root )
+    // the slices whose elements are released, and whose memory is not yet
+    : ( Vec i ) walked ( vec_new [i] )
     : LlBlock bk ( vec_at [LlBlock] . f blocks 0 )
     : ~ i k 0
     ~ < k ( vec_len [String] . bk lines ) {
@@ -436,7 +439,16 @@ $ `tv_core.nu`
         ? == . x kind TG_ODD { ^ @ ?( Vec i ) { F } } {}
         ? | == . x kind TG_DROP == . x kind TG_SFREE {
             ? < . x u 0 { ^ @ ?( Vec i ) { F } } {}
+            // (a slice is released where its elements are too, before its memory)
+            ? & == . x kind TG_SFREE & < . x u ( vec_len [String] ps ) ( __tg_has_elems ctx ( string_data ( vec_at [String] ps . x u ) ) ) {
+                ? ! ( tv_vec_has_i walked . x u ) { ^ @ ?( Vec i ) { F } } {}
+                ( __tg_drop_i walked . x u )
+            } {}
             ( vec_push [i] out . x u )
+        } {}
+        ? == . x kind TG_READ {
+            ? | ( tv_vec_has_i walked . x u ) ( tv_vec_has_i out . x u ) { ^ @ ?( Vec i ) { F } } {}
+            ( vec_push [i] walked . x u )
         } {}
         ? == . x kind TG_STAGE {
             ?? ( __tg_stage ctx m memo ( string_data . x a ) root + depth 1 ) {
@@ -452,6 +464,7 @@ $ `tv_core.nu`
         ? > ( vec_len [i] out ) TG_MOST { ^ @ ?( Vec i ) { F } } {}
         = k + k 1
     }
+    ? > ( vec_len [i] walked ) 0 { ^ @ ?( Vec i ) { F } } {}
     ( ll_map_set . memo ix name ( vec_len [( Vec i )] . memo parts ) )
     ( vec_push [( Vec i )] . memo parts ( vec_clone [i] out ) )
     ^ @ ?( Vec i ) { T out }
@@ -463,6 +476,16 @@ $ `tv_core.nu`
     ? ! ( __tg_is_slice ty ) { ^ F } {}
     : String t ( string_from ty )
     ^ ( __tg_owns ctx ( string_data ( string_substr t 1 - ( string_len t ) 7 ) ) )
+}
+
+// `v` without `x`.
+@ __tg_drop_i ( Vec i ) v i x → v {
+    : ( Vec i ) keep ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] v ) { ? != x ( vec_at [i] v k ) { ( vec_push [i] keep ( vec_at [i] v k ) ) } {} = k + k 1 }
+    ( vec_clear [i] v )
+    = k 0
+    ~ < k ( vec_len [i] keep ) { ( vec_push [i] v ( vec_at [i] keep k ) ) = k + k 1 }
 }
 
 // `kind` for a part: its slot `sl`, and its elements' `el` (-1: none).
@@ -524,8 +547,10 @@ $ `tv_core.nu`
     ? ! | | is_ptr is_glue ( string_starts_with . f name `__nurl_fn.drop__` ) { ^ none } {}
     : i pre ? is_ptr 20 ? is_glue 21 16
     : ~ String root_s ? by_addr ( tg_ptr_type m f ) ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) )
-    // (one that loads nothing: of the type it is named by)
+    // (one that loads nothing: of the type it is named by. Only a type that owns
+    // something has one: where the name is no type's, a slice's say, no answer)
     ? & is_ptr == 0 ( string_len root_s ) {
+        = . none status 3
         = root_s ( string_from `%` )
         ( string_push_str root_s ( string_data ( string_substr . f name pre - ( string_len . f name ) pre ) ) )
     } {}
@@ -559,6 +584,8 @@ $ `tv_core.nu`
         ~ < k ( vec_len [String] . bk lines ) {
             : TgLine x ( __tg_read ctx m st ( string_data ( vec_at [String] . bk lines k ) ) root )
             ? == . x kind TG_ODD { ^ none } {}
+            // (a call of itself releases nothing)
+            ? & == . x kind TG_DROP ( nc_is . ( ll_parse_call ( string_data ( vec_at [String] . bk lines k ) ) ) callee ( nurl_str_cat `@` fname ) ) { ^ none } {}
             ? & | == . x kind TG_DROP == . x kind TG_SFREE == . x u TG_ALL { = whole T } {}
             ? & | == . x kind TG_DROP == . x kind TG_SFREE >= . x u 0 { = parted T } {}
             ? | == . x kind TG_DROP | == . x kind TG_READ | == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}

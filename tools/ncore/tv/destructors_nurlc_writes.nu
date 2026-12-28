@@ -15,6 +15,8 @@ $ `stdlib/std/panic.nu`
 
 : Held { Bomb b String t ( Vec i ) v }
 
+: Staged { Bomb b [String s }
+
 @ pair i n → Pair {
     : ( Vec String ) b ( vec_new [String] )
     ( vec_push [String] b ( string_from `an element` ) )
@@ -36,11 +38,14 @@ $ `stdlib/std/panic.nu`
 @ main → i {
     : Slices sl @ Slices { [i | 1 2 3] ( words ) }
     : ?[String ws ( some T )
+    : ( Vec ? String ) os ( vec_new [? String] )
+    ( vec_push [? String] os @ ?String { T ( string_from `held` ) } )
     : ( Vec Pair ) ps ( vec_new [Pair] )
     ( vec_push [Pair] ps ( pair 1 ) )
     : ~ ( Vec Slices ) ss ( vec_new [Slices] )
     ( vec_push [Slices] ss @ Slices { [i | 4] ( words ) } )
     : Held h ( held 3 )
+    : Staged st @ Staged { @ Bomb { 1 } ( words ) }
     : ?Pair m ( maybe T )
     : !String Pair r ( tried F )
     ?? ( recover \ → v { : Held x ( held 7 ) ( nurl_println ( string_data . x t ) ) } ) { T _ → {} F _ → {} }
