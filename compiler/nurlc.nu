@@ -59535,10 +59535,23 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 } {}
             }
         } {}
+        // (…and one with no copy handed to a callee that may take it over, by
+        // what that callee turns out to do: `~ x v { ( keep . x o ) }` with `o`
+        // an option of such a value was released by both. AGORA-1982.)
+        ? && && && && == bck_arg_tt TT_DOT == arg_selem 0 != 0 ( nurl_str_len arg_froot ) && summary_callee ! ( str_has_index callee_sink arg_idx ) && ( __slot_empties at syms ) ! ( __clone_supported at syms ) {
+            : s ffs ( __fe_field_slot_now syms cg arg_froot )
+            ? != 0 ( nurl_str_len ffs ) {
+                : s ff_k ( nurl_cg_reg cg )
+                ( emit_sink_flag_load ( consume_flag call_name fname arg_idx ) ff_k )
+                : s ff_s ( nurl_cg_reg cg )
+                ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_store.` ( nurl_str_int ( store_flag call_name fname arg_idx ) ) ) ff_s )
+                ( __zero_when_called ( __zero_if_call ( __zero_if_request __atl0 ) ( __or_i1 cg ff_k ff_s ) ffs ) )
+            } {}
+        } {}
         // A foreach element handed to a consumer (`~ x v { ( string_free x ) }`)
         // leaves the container: its slot is emptied, so dropping or freeing
         // the container afterwards skips it (docs/MEMORY.md §7.6).
-        ? & & ( is_ident_tok bck_arg_tt ) ( __fe_has_slot syms bck_arg_val ) ( __is_handle_ty at ) {
+        ? & & ( is_ident_tok bck_arg_tt ) ( __fe_has_slot syms bck_arg_val ) ( __slot_empties at syms ) {
             : s es ( __fe_slot_now syms cg bck_arg_val )
             : s fl ( nurl_llty at )
             ? ( str_has_index callee_sink arg_idx ) {
@@ -59572,7 +59585,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ( __zero_when_called ( __zero_if_call ( __zero_if_request fl ) zf es ) )
                 } {} }
         } {}
-        // …and one that is no handle — a struct with a `% Drop` of its own:
+        // …and one whose slot cannot be left empty — a struct with a `% Drop`:
         // its slot cannot be emptied (the container would run the
         // destructor on the emptied value, agora #759's fault), so the
         // `sink` is handed a copy where one can be made, and one that
@@ -97161,6 +97174,16 @@ unsafe @ resolve_irealloc_summaries → v {
     ^ && != 0 g_plf_n != 0 ( nurl_str_len ( __plf_rec syms x ) )
 }
 
+// Does the slot of a `~` loop's element of type `ty` hold nothing once it is
+// emptied, so that what takes the element takes it out of the container? A
+// handle's does, and an option's of a value with no copy: `F` (the walk's
+// et_slot_no_empty; left full, the container released what the callee had,
+// AGORA-1982). An option that can be copied goes over as a copy.
+@ __slot_empties s ty i syms → b {
+    ? ( __is_handle_ty ty ) { ^ T } {}
+    ^ && && != 0 ( nurl_str_starts ty `{ i1, ` ) ! ( __clone_supported ty syms ) ! ( __zero_drops_user ty 0 )
+}
+
 // Is `x` a `~` loop element whose slot in its container this code can
 // reach: one its loop bound, in that loop's round — not the body of a `;`
 // defer registered there, which runs at the function's exit, outside every
@@ -97184,9 +97207,9 @@ unsafe @ resolve_irealloc_summaries → v {
     ? == 0 ( nurl_str_len at ) { ^ ( nurl_str_cat es `` ) } {}
     : s ctl ( str_first_word at ) = at ( str_skip_word at )
     : s idx ( str_first_word at ) = at ( str_skip_word at )
-    // (The element and pointer types may hold spaces: split at the last
-    // word, the pointer type's `*` suffix form `<elem>*`.)
-    : i sp ( str_last_space at )
+    // (Two types, `<elem> <elem>*`, that may hold blanks of their own, an
+    // option's or a slice's: split in the middle.)
+    : i sp / - ( nurl_str_len at ) 2 2
     : s ety ( nurl_str_slice at 0 sp )
     : s pty ( nurl_str_slice at + sp 1 - - ( nurl_str_len at ) sp 1 )
     : s d ( nurl_cg_reg cg )
@@ -147292,38 +147315,14 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 // Component `k` (0 payload, 1 error) of an option / result type `{ i1, T }`
-// / `{ i1, T, E }`; `` when absent or not a simple type.
+// / `{ i1, T, E }`, whatever it is; `` when absent.
 @ __wrap_part s ty i k → s {
     : i n ( nurl_str_len ty )
     ? | < n 9 != ( nurl_str_get ty - n 1 ) 125 { ^ ( nurl_str_cat `` `` ) } {}
-    // A closure part has commas and blanks of its own: split nesting-aware,
-    // and answer with it (an option of a closure owns it, __opt_payload).
-    ? >= ( nurl_str_find ty `)*, i8* }` ) 0 {
-        : s fs ( __seplist_rest ( __agg_fields ty ) )
-        : s p ? == k 0 ( seplist_first fs ) ( seplist_first ( __seplist_rest fs ) )
-        ? | ( __is_closure_llty p ) < ( nurl_str_find p ` ` ) 0 { ^ p } {}
-        ^ ( nurl_str_cat `` `` )
-    } {}
-    // …and so does an owned slice part (an option of one owns it,
-    // __opt_slice_payload; agora #841).
-    ? != 0 ( nurl_str_len ( __opt_slice_payload ty ) ) {
-        : s fs ( __seplist_rest ( __agg_fields ty ) )
-        ^ ? == k 0 ( seplist_first fs ) ( seplist_first ( __seplist_rest fs ) )
-    } {}
     : s body ( nurl_str_slice ty 6 - n 8 )
-    : i cm ( nurl_str_find body `, ` )
-    : s part ? == k 0 ? < cm 0 ( nurl_str_cat body `` ) ( nurl_str_slice body 0 cm )
-    ? < cm 0 ( nurl_str_cat `` `` ) ( nurl_str_slice body + cm 2 - - ( nurl_str_len body ) cm 2 )
-    // …and a part that is an option or a result itself (`{ i1, { i1, %String
-    // } }`'s payload) is split by nesting, as an aggregate's fields are.
-    ? & >= ( nurl_str_find body ` ` ) 0 >= ( nurl_str_find body `{ i1, ` ) 0 {
-        : s fs ( __seplist_rest ( __agg_fields ty ) )
-        : s q ? == k 0 ( seplist_first fs ) ( seplist_first ( __seplist_rest fs ) )
-        ? | != 0 ( nurl_str_starts q `{ i1, ` ) < ( nurl_str_find q ` ` ) 0 { ^ q } {}
-        ^ ( nurl_str_cat `` `` )
-    } {}
-    ? >= ( nurl_str_find part ` ` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-    ^ part
+    : i cm ( __res_t_end body )
+    ? == k 0 { ^ ? < cm 0 ( nurl_str_cat body `` ) ( nurl_str_slice body 0 cm ) } {}
+    ^ ? < cm 0 ( nurl_str_cat `` `` ) ( nurl_str_slice body + cm 2 - - ( nurl_str_len body ) cm 2 )
 }
 
 // …or, for a key, a part that is an option or a result itself (`{ i1, {
