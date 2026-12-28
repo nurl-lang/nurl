@@ -63,6 +63,7 @@ $ `load.nu`
 : i LINUX_EBADF 9
 : i LINUX_EMFILE 24
 : i LINUX_EBUSY 16
+: i LINUX_ENETUNREACH 101
 : i LINUX_EFAULT 14
 : i LINUX_EINVAL 22
 : i LINUX_ENOTTY 25
@@ -125,7 +126,9 @@ $ `load.nu`
 : i O_EXCL 0x80
 : i O_TRUNC 0x200
 : i O_APPEND 0x400
-: i O_NOFOLLOW 0x20000
+// these two are other bits than on x86-64
+: i O_DIRECTORY 0x4000
+: i O_NOFOLLOW 0x8000
 : i MAP_FIXED 0x10
 : i RLIMIT_STACK 3
 
@@ -720,7 +723,8 @@ $ `load.nu`
         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
         T gp → {
             : ~ GFPath g2 gp
-            = . g2 guest ( string_clone abs )
+            // where it is, whatever links led there
+            = . g2 guest ( gf_in_area ? ( gf_in_tmp m abs ) `/tmp` `/home/guest` . gp guest )
             ?? ( fs_lstat ( string_data . g2 host ) ) {
                 F e → {
                     // missing final component: O_CREAT creates it
@@ -761,6 +765,7 @@ $ `load.nu`
 
 // a descriptor of a regular file: 1 for reading only, 11 in a writable area
 @ sys_open_body inout Machine m GFPath gp FileStat st i flags i kind → v {
+    ? != & flags O_DIRECTORY 0 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOTDIR ) ^ v } {}
     ( shared_sync m )
     : i body ( body_open m . gp host )
     ? < body 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EACCES ) ^ v } {}
@@ -864,7 +869,10 @@ $ `load.nu`
                 }
                 ?? ( dir_remove host ) {
                     F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
-                    T _ → { ( cpu_wz . m cpu 0 0 ) }
+                    T _ → {
+                        ( dir_moved m . gp guest ( string_new ) )
+                        ( cpu_wz . m cpu 0 0 )
+                    }
                 }
                 ^ v
             } {}
@@ -983,6 +991,7 @@ $ `load.nu`
 }
 
 @ sys_open_dir inout Machine m GFPath gp FileStat st i flags → v {
+    ? | != & flags O_ACCMODE 0 != & flags O_CREAT 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EISDIR ) ^ v } {}
     ?? ( dir_list ( string_data . gp host ) ) {
         F e → { ( cpu_wz . m cpu 0 - 0 LINUX_EIO ) }
         T names → {
@@ -1081,6 +1090,7 @@ $ `load.nu`
             F → {}
             T f → { = dir ( string_clone . f path ) }
         }
+        // that includes one that has been removed
         ? ! ( gf_in_writable m dir ) { ( cpu_wz . m cpu 0 0 ) ^ v } {}
         ?? ( gf_resolve_any m dir T ) {
             F e → { ( cpu_wz . m cpu 0 - 0 LINUX_EIO ) }
@@ -1230,6 +1240,20 @@ $ `load.nu`
     }
 }
 
+// The directory `from` is called `to` now, or gone when that is empty.
+@ dir_moved inout Machine m String from String to → v {
+    ( locked_update [SysState] . m sys \ inout SysState s → v {
+        ( vec_push [String] . s moves ( string_clone from ) )
+        ( vec_push [String] . s moves ( string_clone to ) )
+    } )
+    ( dirs_follow m )
+    // nobody else is there to be told
+    ? ( machine_alone m ) {
+        ( locked_update [SysState] . m sys \ inout SysState s → v { = . s moves ( vec_new [String] ) } )
+        = . m moved 0
+    } {}
+}
+
 // The names a process has for its directories follow what any process has
 // renamed: at once in the one that did, and before their next turn in others.
 @ dirs_follow inout Machine m → v {
@@ -1252,7 +1276,8 @@ $ `load.nu`
 }
 
 // Open directories and the working directory of a process keep to the
-// directory when it, or one above it, gets another name.
+// directory when it, or one above it, gets another name. One that was removed
+// has the empty name.
 @ dirs_renamed inout Machine m String from String to → v {
     = . m cwd ( dir_after . m cwd from to )
     : ~ i k 0
@@ -1267,7 +1292,8 @@ $ `load.nu`
 @ dir_after String name String from String to → String {
     : ( Vec String ) now ( vec_new [String] )
     ( name_after now name from to )
-    ^ ? > ( vec_len [String] now ) 0 ( string_clone ( vec_at [String] now 0 ) ) ( string_clone name )
+    // without a name nothing can be looked up in it any more
+    ^ ? > ( vec_len [String] now ) 0 ( string_clone ( vec_at [String] now 0 ) ) ( string_new )
 }
 
 // renameat and renameat2 without flags
@@ -1280,6 +1306,7 @@ $ `load.nu`
                 F e → { ( cpu_wz . m cpu 0 e ) }
                 T to → {
                     : b isdir ( host_is_dir . from host )
+                    : b replaced ( host_is_dir . to host )
                     ( shared_sync m )
                     : i failed ( bodies_sync m )
                     // two names of one file: Linux leaves both
@@ -1290,11 +1317,9 @@ $ `load.nu`
                         T _ → {
                             ( body_renamed m . from host . to host )
                             ? ! isdir { ( cpu_wz . m cpu 0 0 ) ^ v } {}
-                            ( locked_update [SysState] . m sys \ inout SysState s → v {
-                                ( vec_push [String] . s moves ( string_clone . from guest ) )
-                                ( vec_push [String] . s moves ( string_clone . to guest ) )
-                            } )
-                            ( dirs_follow m )
+                            // an empty one that was there is gone
+                            ? replaced { ( dir_moved m . to guest ( string_new ) ) } {}
+                            ( dir_moved m . from guest . to guest )
                             ( cpu_wz . m cpu 0 0 )
                         }
                     }
@@ -1428,9 +1453,10 @@ $ `load.nu`
                 = name ( gf_name_at m off - e 2 )
                 // unknown, until the name is found in the area it lies in
                 = dtype 0
-                : String at ( string_clone dirpath )
+                : ~ String at ( string_clone dirpath )
                 ? != ( string_len dirpath ) 1 { ( string_push_char at 47 ) } {}
                 ( string_push_str at ( string_data name ) )
+                ? == ( string_len dirpath ) 0 { = at ( string_from `/..` ) } {}
                 ?? ( gf_resolve_any m at F ) {
                     F er → {}
                     T gp → {
@@ -1524,6 +1550,7 @@ $ `load.nu`
     : i buf ( cpu_rz . m cpu 0 )
     : i size ( cpu_rz . m cpu 1 )
     : i n + ( string_len . m cwd ) 1
+    ? == n 1 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) ^ v } {}
     ? | <= size 0 < size n {
         ( cpu_wz . m cpu 0 - 0 LINUX_ERANGE ) ^ v
     } {}
@@ -2194,6 +2221,12 @@ $ `load.nu`
     ? | < sig 0 > sig 64 {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
+    : i living ( locked_apply [SysState i] . m sys \ inout SysState s → i {
+        : ~ i n 0
+        ~ e . s procs { ? == . e state 0 { = n + n 1 } {} }
+        ^ n
+    } )
+    ? >= living PROCESS_LIMIT { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
     : i child_pid ( sys_next_pid m )
     : i my_pid . m pid
     // record the process entry (state 0 = running) in the shared table
@@ -3021,6 +3054,8 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ? != family AF_INET {
         ( cpu_wz . m cpu 0 - 0 LINUX_EAFNOSUPPORT ) ^ v
     } {}
+    // as on a host without a network
+    ? ! . m net { ( cpu_wz . m cpu 0 - 0 LINUX_ENETUNREACH ) ^ v } {}
     : i p0 ( mem_r8 . m mem + addr 2 )
     : i p1 ( mem_r8 . m mem + addr 3 )
     : i port + << p0 8 p1
@@ -3793,6 +3828,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ( shared_sync m )
     ? != ( bodies_sync m ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EIO ) ^ v } {}
     ? == ( string_len path ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) ^ v } {}
+    ? & == ( string_len . m cwd ) 0 ! ( gf_is_abs path ) { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) ^ v } {}
     : String abs ( gf_clean m ( gf_absolute m path ) )
     : ~ String cur abs
     : ~ ( Vec String ) curargv ( str_vec_clone argv )

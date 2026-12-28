@@ -318,6 +318,8 @@ $ `mem.nu`
         . m moved
         0
         0
+        . m proc_dev
+        . m net
         . m multi
     }
 }
@@ -477,6 +479,8 @@ $ `mem.nu`
     i moved  // how many of SysState.moves its directories have followed
     i links_seen  // and after the last one
     i unwritten  // files the host had not taken when machine_run ended
+    i proc_dev  // the device of the host's /proc, 0 before it was asked for
+    b net  // may it open connections? machine_set_net
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
 }
 
@@ -562,6 +566,8 @@ $ `mem.nu`
         0
         0
         0
+        0
+        F
         F
     }
     ( vec_push [GuestFd] . m fds ( guest_fd_stdio 3 ) )
@@ -604,6 +610,12 @@ $ `mem.nu`
         F → { ^ ( string_clone dir ) }
     }
 }
+
+// Let the guest open TCP connections, to anywhere the host can reach.
+@ machine_set_net inout Machine m b net → v { = . m net net }
+
+// How many processes a guest can have at a time: each has a window of its own.
+: i PROCESS_LIMIT 64
 
 // Configure the guest filesystem root and the program path. The root
 // is stripped of trailing slashes; an empty root leaves the guest

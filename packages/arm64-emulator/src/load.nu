@@ -24,6 +24,8 @@ $ `guestfs.nu`
 $ `stack.nu`
 
 @ machine_load_program inout Machine m ( Vec u ) img ( Vec String ) argv ( Vec String ) env String execfn_s → String {
+    : String clash ( gf_dirs_clash m )
+    ? > ( string_len clash ) 0 { ^ clash } {}
     : i winsize . . m mem size
     : ~ Mem scratch ( mem_new winsize )
     : ~ ElfInfo info ( elf_info_zero )

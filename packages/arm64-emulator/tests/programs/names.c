@@ -45,6 +45,8 @@ int main(int n, char **v) {
   say("empty", open("", O_RDONLY));
   say("chdir empty", chdir(""));
   say("stat empty", stat("", &s));
+  say("a directory for writing", open("a", O_RDWR));
+  say("a file as a directory", open("file", O_RDONLY | O_DIRECTORY));
   say("nofollow", open("link", O_RDONLY | O_NOFOLLOW));
   say("w ok", access("file", W_OK));
   // stat by descriptor
@@ -97,10 +99,35 @@ int main(int n, char **v) {
   say("not in the new", access("after/mine", F_OK));
   close(dir);
   // sendfile from before the beginning
-  fd = open("log", O_RDONLY);
+  int in = open("log", O_RDONLY);
   off_t bad = -1;
-  say("sendfile", sendfile(1, fd, &bad, 1));
-  close(fd);
+  say("sendfile", sendfile(1, in, &bad, 1));
+  close(in);
+  // opened through a link that then gets another name
+  mkdir("real", 0755);
+  symlink("real", "via");
+  dir = open("via", O_RDONLY | O_DIRECTORY);
+  rename("via", "other");
+  say("link renamed", mkdirat(dir, "one", 0755));
+  rename("real", "really");
+  mkdir("real", 0755);
+  mkdirat(dir, "two", 0755);
+  say("in the opened", access("really/two", F_OK));
+  say("not in the new", access("real/two", F_OK));
+  close(dir);
+  // one that another takes the place of, and one that is removed
+  mkdir("src", 0755);
+  mkdir("dst", 0755);
+  dir = open("dst", O_RDONLY | O_DIRECTORY);
+  rename("src", "dst");
+  say("in the replaced", mkdirat(dir, "x", 0755));
+  say("sync replaced", fsync(dir));
+  close(dir);
+  dir = open("dst", O_RDONLY | O_DIRECTORY);
+  rmdir("dst");
+  mkdir("dst", 0755);
+  say("in the removed", mkdirat(dir, "x", 0755));
+  close(dir);
   int ends[2];
   pipe(ends);
   printf("ends %d %d\n", fcntl(ends[0], F_GETFL) & O_ACCMODE, fcntl(ends[1], F_GETFL) & O_ACCMODE);

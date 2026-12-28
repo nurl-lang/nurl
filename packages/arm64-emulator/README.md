@@ -16,6 +16,7 @@ arm64-emulator --strace ./program            # log the system calls and refused 
 arm64-emulator --trace ./program             # log every instruction
 arm64-emulator --root rootfs rootfs/bin/app  # a dynamically linked program
 arm64-emulator --root rootfs --tmp t --home h rootfs/bin/app
+arm64-emulator --net --env API_KEY ./program  # a connection, and one variable more
 arm64-emulator --system kernel.bin           # bare metal, loaded at 0x80000
 arm64-emulator --system --load 0x100000 kernel.bin
 ```
@@ -29,11 +30,16 @@ otherwise.
 
 ## What the program can reach
 
-**This is not a sandbox for programs you do not trust.** The guest gets the
-host's environment variables, as under QEMU's user mode, and it may open TCP
-connections to anywhere the host can.
+A program gets what it is given and nothing else. By default that is its
+arguments, the standard streams and a few variables.
 
-Files are another matter. Without a directory it opens none:
+- **Environment**: `PATH`, `HOME`, `TERM`, `LANG`, `LANGUAGE`, `LC_*` and `TZ`.
+  `--env NAME` passes another one, `--env NAME=VALUE` one with that value.
+- **Network**: none. With `--net` it may open TCP connections to anywhere the host
+  can, the host itself and its local network included.
+- **Processes**: 64 at a time, each with up to `--mem` of memory.
+
+**Files**: none, without a directory:
 
 - `--root DIR` is the guest's `/`, for reading only.
 - `--tmp DIR` is its `/tmp`, for reading and writing.
@@ -41,8 +47,22 @@ Files are another matter. Without a directory it opens none:
   says so.
 
 A path is resolved one name at a time in the guest's view, links included, so
-neither `..` nor a link leads out of the directory. That holds against the
-program, not against others on the host who change the directory while it runs.
+neither `..` nor a link leads out of the directory. `/proc` of the host is never
+shown. A directory that can be written must not hold another one that is given,
+for the program could put a link in its place; the emulator refuses to start then.
+Lying in the read-only `--root` is fine.
+
+What this does not cover:
+
+- Others on the host who change the directories while the program runs.
+- Links the program leaves behind in `--tmp` and `--home`. They cannot lead the
+  program out, but they can lead you: look before you follow them.
+- Disk space, and the memory open files take. `--fuel` bounds the instructions;
+  for a program you do not trust, set limits with the means of the host too.
+
+The emulator is ordinary NURL without `unsafe`, so an instruction or a system call
+that is wrong ends in an error and not in the host's memory. It has been tested
+against such programs (`tests/isolation.sh`), and not been audited by anybody.
 
 ## What runs
 
@@ -102,6 +122,7 @@ $ `deps/arm64-emulator/src/interp.nu`
 | Call | |
 | --- | --- |
 | `( machine_new bytes fuel trace )` → `Machine` | a machine with a zeroed window of that many bytes and fuel for that many instructions |
+| `( machine_set_net m T )` | let it open connections |
 | `( machine_set_root m dir prog )`, `( machine_set_tmp m dir )`, `( machine_set_home m dir )` | the directories of the guest; `prog` is what the program is told it is called |
 | `( machine_load_program m image argv env prog )` → `String` | load an ELF file and its interpreter and build the stack; empty when it went well, or why not, and then the machine is as it was |
 | `( machine_run m )` | run one process until it stops; `. m unwritten` is then how many files the host did not take |

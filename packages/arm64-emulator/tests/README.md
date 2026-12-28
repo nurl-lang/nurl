@@ -12,6 +12,7 @@ for; what is missing is named and skipped, and does not count as a failure.
 | `tmpfs.sh`, `threads.sh`, `socket.sh` | clang, lld, qemu-aarch64; `socket.sh` python3 too | `--tmp` and its confinement, threads, TCP |
 | `fuzz.py` | python3, clang, lld, llvm-objdump, qemu-aarch64 | random instructions from every row of the table, all registers, flags and memory against QEMU |
 | `programs.sh` | zig, qemu-aarch64 | the C and C++ programs in `programs/` and `riscv-emulator`'s benchmark programs, against QEMU |
+| `isolation.sh` | zig | a program that tries to reach files, variables, the network and processes it was not given |
 | `busybox.sh` | qemu-aarch64, `alpine/` | Debian's static busybox beside QEMU |
 | `dynamic.sh`, `home.sh`, `httpfetch.sh`, `procmodel.sh` | qemu-aarch64, `rootfs-arm64/`, `bin/proot`; the last two the network | dynamically linked programs, `--home` and scripts, curl over HTTP and HTTPS, `nurlpkg info` with its child processes |
 | `zigcc.sh` | zig in `rootfs-arm64/` | a compiler inside the emulator, and what it made |

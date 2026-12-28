@@ -47,7 +47,7 @@ o_out=$(mktemp); o_err=$(mktemp)
 # ── (a) the http acceptance: end-to-end, byte-exact, exit 0 ──────
 timeout 300 env -i PATH="/usr/bin:/bin" HOME=/tmp \
     NURL_REGISTRY=http://reg.nurl-lang.org \
-    "$EMU" --mem 512 --root "$ROOT" --tmp "$TMPD" \
+    "$EMU" --net --env NURL_REGISTRY --mem 512 --root "$ROOT" --tmp "$TMPD" \
     "$NURLPKG" info nq >"$o_out" 2>"$o_err"
 o_code=$?
 
@@ -70,7 +70,7 @@ fi
 # ── (b) the default https run: FINAL goal acceptance path ────────
 h_out=$(mktemp); h_err=$(mktemp)
 timeout 300 env -i PATH="/usr/bin:/bin" HOME=/tmp \
-    "$EMU" --mem 512 --root "$ROOT" --tmp "$TMPD" \
+    "$EMU" --net --env NURL_REGISTRY --mem 512 --root "$ROOT" --tmp "$TMPD" \
     "$NURLPKG" info nq >"$h_out" 2>"$h_err"
 h_code=$?
 

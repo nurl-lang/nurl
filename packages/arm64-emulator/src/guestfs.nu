@@ -207,6 +207,7 @@ $ `machine.nu`
                 = i + i 1
             } {
                 : String host_try ( gf_host_join hostroot cur seg )
+                ? ( gf_host_hidden host_try ) { ^ @ !GFPath GFErr { F GNotFound } } {}
                 ?? ( fs_lstat ( string_data host_try ) ) {
                     F e → {
                         // the final component may be about to be
@@ -217,6 +218,8 @@ $ `machine.nu`
                         ^ @ !GFPath GFErr { F GNotFound }
                     }
                     T st → {
+                        // mounted somewhere else it is the same
+                        ? ( gf_is_proc m st ) { ^ @ !GFPath GFErr { F GNotFound } } {}
                         ? & ( stat_is_symlink st ) | | ! last follow_final wantdir {
                             = links + links 1
                             = . m links_seen links
@@ -359,8 +362,52 @@ $ `machine.nu`
 
 @ gf_host_below String host String dir → b {
     : i n ( string_len dir )
-    ? | == n 0 <= ( string_len host ) n { ^ F } {}
+    ? == n 0 { ^ F } {}
+    // the host's own root ends in the separator already
+    ? ( nurl_str_eq ( string_data dir ) `/` ) { ^ > ( string_len host ) 1 } {}
+    ? <= ( string_len host ) n { ^ F } {}
     ^ & == ( string_get host n ) 47 ( string_starts_with host ( string_data dir ) )
+}
+
+// Why the directories the guest is given cannot be used together, empty when
+// they can. None may lie in one that can be written, or be one: a program could
+// put a link in the place of the inner directory, and the host would follow it
+// on the way to every file in there.
+@ gf_dirs_clash Machine m → String {
+    ? ( gf_inside . m root . m tmp ) { ^ ( string_from `--root lies inside --tmp, where the program could replace it` ) } {}
+    ? ( gf_inside . m root . m home ) { ^ ( string_from `--root lies inside --home, where the program could replace it` ) } {}
+    ? | ( gf_inside . m tmp . m home ) ( gf_inside . m home . m tmp ) { ^ ( string_from `--tmp and --home lie inside one another, where the program could replace one` ) } {}
+    ^ ( string_new )
+}
+
+@ gf_inside String inner String outer → b {
+    ? | == ( string_len inner ) 0 == ( string_len outer ) 0 { ^ F } {}
+    ^ | ( string_eq inner outer ) ( gf_host_below inner outer )
+}
+
+@ gf_is_proc inout Machine m FileStat st → b {
+    ? == . m proc_dev 0 {
+        = . m proc_dev -1
+        ?? ( fs_lstat `/proc/self` ) {
+            F e → {}
+            T p → {
+                : GStat g ( gstat_from p )
+                = . m proc_dev . g dev
+            }
+        }
+    } {}
+    : GStat g ( gstat_from st )
+    ^ == . g dev . m proc_dev
+}
+
+// What the kernel shows of the running processes, this emulator with its
+// environment and memory among them, is not there for a guest, whatever
+// directory it was given.
+@ gf_host_hidden String host → b {
+    : ~ i k 0
+    ~ & < k ( string_len host ) == ( string_get host k ) 47 { = k + k 1 }
+    : String rest ( string_from ( nurl_str_slice ( string_data host ) k - ( string_len host ) k ) )
+    ^ | ( string_eq rest ( string_from `proc` ) ) ( string_starts_with rest `proc/` )
 }
 
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest
@@ -465,11 +512,14 @@ $ `machine.nu`
     // no name is no file; AT_EMPTY_PATH is for the callers that know it
     ? == ( string_len path ) 0 { ^ @ !String GFErr { F GNotFound } } {}
     ? ( gf_is_abs path ) { ^ @ !String GFErr { T ( string_clone path ) } } {}
+    // the directory it is relative to has been removed
+    ? & == dirfd -100 == ( string_len . m cwd ) 0 { ^ @ !String GFErr { F GNotFound } } {}
     ? == dirfd -100 { ^ @ !String GFErr { T ( gf_absolute m path ) } } {}
     ?? ( vec_get [GuestFd] . m fds dirfd ) {
         F → { ^ @ !String GFErr { F GBad } }
         T f → {
             ? != . f kind 2 { ^ @ !String GFErr { F GNotDir } } {}
+            ? == ( string_len . f path ) 0 { ^ @ !String GFErr { F GNotFound } } {}
             : String out ( string_clone . f path )
             ? != ( string_len . f path ) 1 { ( string_push_char out 47 ) } {}
             ( string_push_str out ( string_data path ) )

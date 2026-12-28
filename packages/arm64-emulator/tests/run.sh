@@ -58,6 +58,7 @@ done
 have socket clang ld.lld qemu-aarch64 python3 && run socket tests/socket.sh
 have fuzz python3 clang ld.lld llvm-objdump qemu-aarch64 && run fuzz tests/fuzz.py --per-row 8
 have programs "${NURL_ZIG:-zig}" qemu-aarch64 && run programs tests/programs.sh
+have isolation "${NURL_ZIG:-zig}" && run isolation tests/isolation.sh
 have zigcc tests/rootfs-arm64/nurl/zig/zig && run zigcc tests/zigcc.sh
 have busybox qemu-aarch64 tests/alpine && run busybox tests/busybox.sh
 for t in dynamic home httpfetch procmodel; do

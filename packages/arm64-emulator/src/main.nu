@@ -147,26 +147,42 @@ $ `load.nu`
 // program is refused with a clear message (there is no guest
 // filesystem to resolve the interpreter in).
 
-// The guest environment: the host's env_list with HOME replaced by
-// the canonical guest home when --home is set (sethome). The host's
-// HOME must not leak into the guest (it would name host paths the
-// guest cannot see), and a deterministic guest home makes the qemu
-// reference run reproducible (it runs with HOME=/home/guest too).
-// Without --home the env passes through unchanged (cloned).
-@ env_for_guest ( Vec String ) env b sethome → ( Vec String ) {
+// The guest's environment. Of the host's it gets what says how to talk to its
+// user and where programs lie, and nothing else unasked: the rest may hold keys.
+// `extra` is what --env names, NAME to pass the host's value and NAME=VALUE to
+// give one. With --home, HOME is the canonical guest home, so that no path of
+// the host shows and the guest's view is the same everywhere.
+@ env_for_guest ( Vec String ) env ( Vec String ) extra b sethome → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
-    : ~ i k 0
-    ~ < k ( vec_len [String] env ) {
-        : String e ( vec_at [String] env k )
-        : b ishome & >= ( string_len e ) 5 != ( nurl_str_eq ( nurl_str_slice ( string_data e ) 0 5 ) `HOME=` ) 0
-        ? ! & ishome sethome { ( vec_push [String] out ( string_clone e ) ) } {}
-        = k + k 1
+    ~ e env {
+        : String name ( env_name e )
+        : ~ b pass ( env_plain name )
+        ~ x extra { ? ( string_eq x name ) { = pass T } {} }
+        // a value that is given replaces the host's
+        ~ x extra { ? & ( string_contains x `=` ) ( string_eq ( env_name x ) name ) { = pass F } {} }
+        ? & sethome ( string_eq name ( string_from `HOME` ) ) { = pass F } {}
+        ? pass { ( vec_push [String] out ( string_clone e ) ) } {}
+    }
+    ~ x extra {
+        ? & ( string_contains x `=` ) ! & sethome ( string_eq ( env_name x ) ( string_from `HOME` ) ) { ( vec_push [String] out ( string_clone x ) ) } {}
     }
     ? sethome { ( vec_push [String] out ( string_from ( nurl_str_cat `HOME=` ( string_data ( gf_home_path ) ) ) ) ) } {}
     ^ out
 }
 
-@ run_program ( Vec u ) img ( Vec String ) argv i fuel i mem_mb b trace b stats b strace String root String tmp String home String prog → i {
+@ env_name String e → String {
+    : i at ( nurl_str_find ( string_data e ) `=` )
+    ^ ? < at 0 ( string_clone e ) ( string_from ( nurl_str_slice ( string_data e ) 0 at ) )
+}
+
+@ env_plain String name → b {
+    ? ( string_starts_with name `LC_` ) { ^ T } {}
+    : ( Vec String ) plain ( string_split ( string_from `PATH HOME TERM LANG LANGUAGE TZ` ) ` ` )
+    ~ p plain { ? ( string_eq p name ) { ^ T } {} }
+    ^ F
+}
+
+@ run_program ( Vec u ) img ( Vec String ) argv i fuel i mem_mb b trace b stats b strace String root String tmp String home String prog b net ( Vec String ) extra → i {
     : ~ Machine m ( machine_new * * mem_mb 1024 1024 fuel trace )
     ? strace { = . m strace T } {}
     // the root must be set before the load: the interpreter is
@@ -174,7 +190,8 @@ $ `load.nu`
     ( machine_set_root m root prog )
     ( machine_set_tmp m tmp )
     ( machine_set_home m home )
-    : String err ( machine_load_program m img argv ( env_for_guest ( env_list ) != ( string_len home ) 0 ) prog )
+    ( machine_set_net m net )
+    : String err ( machine_load_program m img argv ( env_for_guest ( env_list ) extra != ( string_len home ) 0 ) prog )
     ? != ( string_len err ) 0 {
         ( nurl_eprintln ( nurl_str_cat `arm64-emulator: ` ( string_data err ) ) )
         ^ 1
@@ -256,7 +273,7 @@ $ `load.nu`
             ? ( nurl_str_eq ( string_data tok ) `--root` ) { ^ T } {
                 ? ( nurl_str_eq ( string_data tok ) `--tmp` ) { ^ T } {
                     ? ( nurl_str_eq ( string_data tok ) `--home` ) { ^ T } {
-                        ? ( nurl_str_eq ( string_data tok ) `--load` ) { ^ T } {
+                        ? | ( nurl_str_eq ( string_data tok ) `--load` ) ( nurl_str_eq ( string_data tok ) `--env` ) { ^ T } {
                             ^ F
                         } } } } } }
 }
@@ -311,6 +328,8 @@ $ `load.nu`
     ( args_opt p `root` 114 `DIR` `host directory mapped to the guest / (read-only, user mode only)` )
     ( args_opt p `tmp` 0 `DIR` `host directory mapped to the guest /tmp (writable, confined, user mode only)` )
     ( args_opt p `home` 0 `DIR` `host directory mapped to the guest $HOME (/home/guest), writable, confined, user mode only` )
+    ( args_flag p `net` 0 `let the program open TCP connections (user mode only)` )
+    ( args_opt p `env` 0 `NAME[=VALUE]` `pass this environment variable, with the host's value or this one; may be repeated` )
     ( args_flag p `system` 115 `system mode: run a bare-metal flat binary (no ELF, no Linux)` )
     ( args_flag p `help` 104 `print this text` )
     ( args_opt p `load` 108 `ADDR` `system-mode load address, hex or decimal (default 0x80000)` )
@@ -351,7 +370,7 @@ $ `load.nu`
     } {}
     : ( Vec String ) pos ( args_positionals p )
     ? == ( vec_len [String] pos ) 0 {
-        ( nurl_eprintln `usage: arm64-emulator [--fuel N] [--mem MB] [--trace] [--stats] [--strace] [--root DIR] [--tmp DIR] [--home DIR] PROGRAM [ARG...]` )
+        ( nurl_eprintln `usage: arm64-emulator [--fuel N] [--mem MB] [--trace] [--stats] [--strace] [--root DIR] [--tmp DIR] [--home DIR] [--net] [--env NAME[=VALUE]] PROGRAM [ARG...]` )
         ( nurl_eprintln `       arm64-emulator --system [--load ADDR] [--mem MB] [--fuel N] [--trace] [--stats] [--strace] FILE` )
         ^ 2
     } {}
@@ -370,9 +389,15 @@ $ `load.nu`
     : String root ( args_value_or p `root` `` )
     : String tmp ( args_value_or p `tmp` `` )
     : String home ( args_value_or p `home` `` )
+    : b net ( args_present p `net` )
+    : ( Vec String ) extra ( args_values p `env` )
     ? system {
         ? | | != ( string_len root ) 0 != ( string_len tmp ) 0 != ( string_len home ) 0 {
             ( nurl_eprintln `arm64-emulator: --root/--tmp/--home are user-mode only` )
+            ^ 2
+        } {}
+        ? | net > ( vec_len [String] extra ) 0 {
+            ( nurl_eprintln `arm64-emulator: --net and --env are user-mode only` )
             ^ 2
         } {}
         ? > ( vec_len [String] pos ) 1 {
@@ -417,9 +442,9 @@ $ `load.nu`
                         ( vec_push [String] argv ( string_clone ( vec_at [String] pos k ) ) )
                         = k + k 1
                     }
-                    ^ ( run_program img argv fuel mem_mb trace stats strace root tmp home gprog )
+                    ^ ( run_program img argv fuel mem_mb trace stats strace root tmp home gprog net extra )
                 } {
-                    ^ ( run_program img pos fuel mem_mb trace stats strace root tmp home progabs )
+                    ^ ( run_program img pos fuel mem_mb trace stats strace root tmp home progabs net extra )
                 }
             }
             F e → {

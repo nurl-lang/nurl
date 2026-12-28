@@ -66,8 +66,8 @@ q_out=$(mktemp); o_out=$(mktemp); q_err=$(mktemp); o_err=$(mktemp)
 env -i PATH=/usr/bin:/bin qemu-aarch64 "$GUEST.elf" >"$q_out" 2>"$q_err"
 q_rc=$?
 
-# ours, also in a clean env (the emulator forwards its env to the guest)
-env -i PATH=/usr/bin:/bin HOME=/tmp "$EMU" "$GUEST.elf" >"$o_out" 2>"$o_err"
+# ours, also in a clean env (PATH and HOME go on to the guest)
+env -i PATH=/usr/bin:/bin HOME=/tmp "$EMU" --net "$GUEST.elf" >"$o_out" 2>"$o_err"
 o_rc=$?
 
 kill $SRV 2>/dev/null

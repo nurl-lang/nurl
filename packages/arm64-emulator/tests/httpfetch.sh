@@ -31,7 +31,7 @@ QEMU=qemu-aarch64
 fail=0
 
 run_ours() {
-    timeout 300 env -i PATH="/usr/bin:/bin" HOME=/tmp "$EMU" --mem 512 "$@"
+    timeout 300 env -i PATH="/usr/bin:/bin" HOME=/tmp "$EMU" --net --mem 512 "$@"
 }
 run_qemu() {
     timeout 300 env -i PATH="/usr/bin:/bin" HOME=/tmp QEMU_LD_PREFIX="$ROOT_ABS" "$QEMU" -L "$ROOT" "$@"

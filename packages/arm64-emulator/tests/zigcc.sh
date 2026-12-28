@@ -17,7 +17,7 @@ void _start(void) {
 }
 EOF
 env -i PATH=/usr/bin:/bin HOME=/tmp ZIG_LOCAL_CACHE_DIR=/tmp/a ZIG_GLOBAL_CACHE_DIR=/tmp/b \
-    ./arm64-emulator --root "$ROOT" --tmp "$WORK/tmp" --home "$WORK/home" --mem 2048 --fuel 100000000000 \
+    ./arm64-emulator --env ZIG_LOCAL_CACHE_DIR --env ZIG_GLOBAL_CACHE_DIR --root "$ROOT" --tmp "$WORK/tmp" --home "$WORK/home" --mem 2048 --fuel 100000000000 \
     "$ROOT/nurl/zig/zig" cc -target aarch64-linux-gnu -nostdlib -static -O1 -fno-sanitize=undefined \
     /tmp/answer.c -o /tmp/answer || { echo "FAIL zig cc: exit status $?"; exit 1; }
 ./arm64-emulator "$WORK/tmp/answer"
