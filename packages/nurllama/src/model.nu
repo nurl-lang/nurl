@@ -860,6 +860,14 @@ $ `stdlib/core/slice.nu`
     WStream ws
     PleStep ple_step  // a decode step's PLE rows, …
     PleAsker ple_ak  // … and who reads them
+    // A layer that attends a window of W positions keeps its last rows only
+    // (__lm_slide): `kwin` of them, 2 · W + LM_CHUNK (0: every layer has a row
+    // a position), from position kbase[L] on.
+    i kwin
+    ( Vec i ) kbase
+    i kpos  // where the last evaluation ended
+    ( Vec GpuPinned ) ksnap  // the rows a sequence goes on from at ksnap_pos (-1: none)
+    i ksnap_pos
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -1015,7 +1023,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none ) ( __lm_do_none )
-        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) } )
+        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) 0 ( vec_new [i] ) 0 ( vec_new [GpuPinned] ) -1 } )
 }
 
 // A handle on the engine in `lk`, which has loaded.
@@ -3903,10 +3911,10 @@ $ `stdlib/core/slice.nu`
     = need + need * * * WS_CHUNKS LM_CHUNK . m xw 4
     ? ctx_max {
         : i mctx ( __lm_kv_i gg ( gguf_kv_str_or gg `general.architecture` `` ) `context_length` 2048 )
-        : i more - ? < mctx 32768 mctx 32768 pctx
+        : i most ? < mctx 32768 mctx 32768
         : ~ i L 0
-        ~ & > more 0 < L nl {
-            ? ( __lm_lin m L ) {} { = need + need * * 4 more ( __lm_l_kvd m L ) }
+        ~ & > most pctx < L nl {
+            ? ( __lm_lin m L ) {} { = need + need * * 4 - ( __lm_kv_rows m L most ) ( __lm_kv_rows m L pctx ) ( __lm_l_kvd m L ) }
             = L + L 1
         }
     } {}
@@ -5348,13 +5356,16 @@ $ `stdlib/core/slice.nu`
             // (qwen4exp's MTP block is a QSA layer: its indexer's rows too)
             ? & & == cd 0 >= . m mtp_L 0 ( __lm_picks m ) { = per_pos + per_pos ( __lm_pick_bytes m ) } {}
             : ~ i nlin 0
+            : ~ i wins 0  // the sliding layers' rows, whatever the context
             : ~ i L2 0
             ~ < L2 . m n_layer {
                 ? == ( __lm_ldev m L2 ) cd {
                     ? ! ( __lm_lin m L2 ) {
                         = nfull + nfull 1
                         : i kvd2 ( __lm_l_kvd m L2 )
-                        = per_pos + per_pos * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        : i rb2 * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        : i rows2 ? . m kv16 ( __lm_kv_rows m L2 model_ctx ) model_ctx
+                        ? < rows2 model_ctx { = wins + wins * rows2 rb2 } { = per_pos + per_pos rb2 }
                         // (qwen4exp's QSA layers: the indexer's raw key a
                         // position and pooled key a block of qkp)
                         ? ( __lm_picks m ) { = per_pos + per_pos ( __lm_pick_bytes m ) } {}
@@ -5382,7 +5393,7 @@ $ `stdlib/core/slice.nu`
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd ( __lm_ssm_cdim m )
             : i st_bytes ? . m hybrid * * + 8 ? ( __lm_drafts m ) * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-            : i reserve + + * 576 1048576 st_bytes ? == cd 0 g_lm_reserve 0
+            : i reserve + + + * 576 1048576 st_bytes wins ? == cd 0 g_lm_reserve 0
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
             // context may not take; a tenth of them more for __lm_experts'
@@ -5528,6 +5539,17 @@ $ `stdlib/core/slice.nu`
         } {}
     } {}
     : i kvel ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvdim ) 3 4 * . m n_ctx kvdim
+    // (rows are moved as words: a row of a compact type that is none keeps
+    // its layer whole)
+    ? & & . m kv16 > . m swa_window 0 < ( __lm_kwin_of . m swa_window ) . m n_ctx {
+        = . m kwin ( __lm_kwin_of . m swa_window )
+        = L 0
+        ~ < L . m n_layer {
+            ( vec_push [i] . m kbase 0 )
+            ? != 0 % ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) ) 4 { = . m kwin 0 } {}
+            = L + L 1
+        }
+    } {}
     // qwen35: a KV cache only for the full-attention layers; a DeltaNet layer
     // keeps its conv inputs and its recurrent state instead (a few hundred
     // KB, whatever the context).
@@ -5557,16 +5579,18 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkBuf] . m rec_slots ? ( __lm_drafts m ) ( __lm_scratch m * * * LM_MTP_MAX . m ssm_nv . m ssm_dk . m ssm_dv ) ( gk_buf_none GK_F32 ) )
         } {
             : i kvd ( __lm_l_kvd m L )
-            : i kvelL ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvd ) 3 4 * . m n_ctx kvd
+            : b slides ( __lm_slides m L )
+            : i rowsL ? slides . m kwin . m n_ctx
+            : i kvelL ? . m kv16 / + * rowsL ( lk_kv_row_bytes . m kvt kvd ) 3 4 * rowsL kvd
             : i kvpbL ? . m kv16 ( lk_kv_row_bytes . m kvt kvd ) * kvd 4
-            ( vec_push [GkBuf] . m kcache ? . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 0 ( vec_len [GkBuf] . m kcache ) ) )
+            ( vec_push [GkBuf] . m kcache ? | slides . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 0 ( vec_len [GkBuf] . m kcache ) ) )
             // MLA: the latent row is the key AND the value — one cache
             ? . m mla {
                 ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
                 : b full ( lk_w_ok . ( vec_at [LmW] . m idx_k L ) w )
                 ( vec_push [GkBuf] . m idx_kcache ? full ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
             } {
-                ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvelL kvpbL 0 1 ( vec_len [GkBuf] . m vcache ) ) )
+                ( vec_push [GkBuf] . m vcache ? slides ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 1 ( vec_len [GkBuf] . m vcache ) ) )
             }
             ? . m hybrid {
                 ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
@@ -9209,7 +9233,7 @@ $ `stdlib/core/slice.nu`
     ~ < L nl {
         : b attends ! ( __lm_lin m L )
         : ~ i st 0
-        ? attends { = st * * ? kv32 8 4 pctx ( __lm_l_kvd m L ) } {
+        ? attends { = st * * ? kv32 8 4 ? kv32 pctx ( __lm_kv_rows m L pctx ) ( __lm_l_kvd m L ) } {
             : i cdim ( __lm_ssm_cdim m )
             = st * 8 + * - . m ssm_kconv 1 cdim * * . m ssm_nv . m ssm_dk . m ssm_dv
         }
@@ -9601,14 +9625,20 @@ $ `stdlib/core/slice.nu`
     : ~ i j 0
     ~ < j ( vec_len [i] . q rope ) { = ok & ok ( lk_set . q l ( vec_at [i] . q rope j ) `pos0` pos0 ) = j + j 1 }
     = j 0
-    ~ < j ( vec_len [i] . q copy ) { = ok & ok ( lk_set . q l ( vec_at [i] . q copy j ) `off` * pos0 ( vec_at [i] . q copyw j ) ) = j + j 1 }
+    ~ < j ( vec_len [i] . q copy ) {
+        // (a sliding layer's rows, two launches a layer, and its attention's
+        // position count from its base on)
+        = ok & ok ( lk_set . q l ( vec_at [i] . q copy j ) `off` * - pos0 ( __lm_kb m / j 2 ) ( vec_at [i] . q copyw j ) )
+        = j + j 1
+    }
     = j 0
     ~ < j ( vec_len [i] . q attn ) {
         : i at ( vec_at [i] . q attn j )
-        = ok & ok ( lk_set . q l at `npos0` npos0 )
+        : i nposb - npos0 ( __lm_kb m j )
+        = ok & ok ( lk_set . q l at `npos0` nposb )
         // (the split kernel's join takes it too; the tensor-core
         // kernel is one launch, and the next has no npos0)
-        : b _j ( lk_set . q l + at 1 `npos0` npos0 )
+        : b _j ( lk_set . q l + at 1 `npos0` nposb )
         = j + j 1
     }
     = j 0
@@ -10993,12 +11023,13 @@ $ `stdlib/core/slice.nu`
             // attends, so a position can see every earlier one in this chunk
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdl )
-            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) kbuf * pos0 kvdl * count kvdl kvdl p )
+            : i kb ( __lm_kb m L )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) kbuf * - pos0 kb kvdl * count kvdl kvdl p )
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdl )
-            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdl * count kvdl kvdl p )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * - pos0 kb kvdl * count kvdl kvdl p )
             ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
-            = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkvl hdl ? causal + pos0 1 kvlen count window ? causal 1 0 p )
+            = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkvl hdl - ? causal + pos0 1 kvlen kb count window ? causal 1 0 p )
             ? . m muse { = ok & ok ( lk_sigmul kit . m aod . m gated * qdl count p ) } {}
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qdl count p )
             // gemma3 norms the block's OUTPUT as well, before the residual add.
@@ -11327,6 +11358,7 @@ $ `stdlib/core/slice.nu`
         ^
     }
     ? & ! lpart ( __lm_rows_lost m pos0 ) { ^ } {}
+    ? < logits_mode 13 { ? ( __lm_slide m pos0 count ) {} { ^ } } {}
     // (a layer-major prefill's store outlives it only between its passes —
     // its tails and its MTP block's rows: one that failed part way left it,
     // and any other evaluation of the main model lets it go)
@@ -11603,6 +11635,7 @@ $ `stdlib/core/slice.nu`
     } {}
 
     ? & & == pos0 0 ! lpart < logits_mode 13 { = . m ctx_lost F } {}
+    ? & ! lpart < logits_mode 13 { = . m kpos + pos0 count } {}
 
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
@@ -12891,6 +12924,7 @@ $ `stdlib/core/slice.nu`
     : b whole & ok == L . m n_layer
     ? . m hybrid { = . m ssm_pos ? whole + pos0 count -1 } {}
     ? & whole == pos0 0 { = . m ctx_lost F } {}
+    ? whole { = . m kpos + pos0 count } {}
     ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }
@@ -13149,7 +13183,94 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// ── layers that keep their window's rows ────────────────────────────────
+
+@ __lm_kwin_of i w → i { ^ + * 2 w LM_CHUNK }
+
+// The rows layer L's cache has for a context of n positions, where the cache
+// is compact (kv16).
+@ __lm_kv_rows LlmImpl m i L i n → i {
+    : i w ( __lm_l_i . m l_window L 0 )
+    ^ ? & & . m warp > w 0 < ( __lm_kwin_of . m swa_window ) n ( __lm_kwin_of . m swa_window ) n
+}
+
+@ __lm_slides LlmImpl m i L → b { ^ & > . m kwin 0 > ( __lm_l_i . m l_window L 0 ) 0 }
+
+// The position of layer L's first row.
+@ __lm_kb LlmImpl m i L → i { ^ ? ( __lm_slides m L ) ( vec_at [i] . m kbase L ) 0 }
+
+// Rows [a, a + n) of a sliding layer's cache: k (which 0) or v.
+@ __lm_kv_view LlmImpl m i L i which i a i n → GkBuf {
+    : i rw / ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) ) 4
+    ^ ( gk_buf_view ? == which 0 ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) * a rw * n rw )
+}
+
+// Room for positions pos0 … pos0 + count − 1 in the layers this evaluation
+// runs: where a sliding layer's rows have come to their end, those the window
+// still reads move to the front (there are twice as many: they do not
+// overlap). F, and the evaluation fails, for a step back past the rows there
+// are — llm_snap_restore is how a sequence goes back.
+@ __lm_slide inout LlmImpl m i pos0 i count → b {
+    ? > . m kwin 0 {} { ^ T }
+    : i hi ? | < . m lm_L1 0 > . m lm_L1 . m n_layer . m n_layer . m lm_L1
+    : ~ i L . m lm_L0
+    ~ < L hi {
+        ? ( __lm_slides m L ) {
+            : i w ( __lm_l_i . m l_window L 0 )
+            : i from ? < pos0 w 0 + - pos0 w 1
+            ? == pos0 0 { ( vec_set [i] . m kbase L 0 ) } {}
+            : i base ( vec_at [i] . m kbase L )
+            ? < from base {
+                ( __lm_fail `nurllama: the sequence cannot go back so far — a layer that attends a window keeps its last rows only: start again` )
+                ^ F
+            } {}
+            ? > - + pos0 count base . m kwin {
+                : i n - pos0 from
+                : GpuKit kit ( __lm_lkit m L )
+                : b ok & ( gk_dbuf_copy kit ( __lm_kv_view m L 0 0 n ) ( __lm_kv_view m L 0 - from base n ) )
+                ( gk_dbuf_copy kit ( __lm_kv_view m L 1 0 n ) ( __lm_kv_view m L 1 - from base n ) )
+                ? ok {} { ( __lm_fail `nurllama: the device failed moving a sliding window's rows` ) ^ F }
+                ( vec_set [i] . m kbase L from )
+            } {}
+        } {}
+        = L + L 1
+    }
+    ^ T
+}
+
+// The rows the sliding layers would read at position `pos`, between the
+// device and `ksnap`: `save` or put back, at the front of each cache.
+@ __lm_kwin_xfer inout LlmImpl m i pos b save → b {
+    : ~ b ok T
+    : ~ i L 0
+    : ~ i k 0
+    ~ & ok < L . m n_layer {
+        ? ( __lm_slides m L ) {
+            : i w ( __lm_l_i . m l_window L 0 )
+            : i from ? < pos w 0 + - pos w 1
+            : i n - pos from
+            : i rb ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) )
+            ? <= ( vec_len [GpuPinned] . m ksnap ) k { ( vec_push [GpuPinned] . m ksnap ( gk_pinned ( __lm_lkit m L ) * * 2 w rb ) ) } {}
+            : ~ ( Vec GkPinCopy ) cs ( vec_new [GkPinCopy] )
+            : i at ? save - from ( vec_at [i] . m kbase L ) 0
+            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 0 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) 0 } )
+            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 1 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) * w rb } )
+            : ( Vec GkPinCopy ) none ( vec_new [GkPinCopy] )
+            = ok ( gk_xfer_wait ? save ( gk_xfer ( __lm_lkit m L ) none cs ) ( gk_xfer ( __lm_lkit m L ) cs none ) )
+            ? & ok ! save { ( vec_set [i] . m kbase L from ) } {}
+            = k + k 1
+        } {}
+        = L + L 1
+    }
+    ^ ok
+}
+
 @ __lm_snap_save inout LlmImpl m → i {
+    ? > . m kwin 0 {
+        = . m ksnap_pos -1
+        ? & & ! . m ctx_lost > . m kpos 0 ( __lm_kwin_xfer m . m kpos T ) { = . m ksnap_pos . m kpos } {}
+        ^ . m ksnap_pos
+    } {}
     // (a pending rollback first; a failed one publishes no snapshot, nor
     // does a sequence whose rows a failed growth lost)
     : b sin_ok ( __lm_sin_apply m )
@@ -13194,6 +13315,12 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_snap_restore inout LlmImpl m → i {
+    ? > . m kwin 0 {
+        ? >= . m ksnap_pos 0 {} { ^ -1 }
+        ? ( __lm_kwin_xfer m . m ksnap_pos F ) {} { = . m ksnap_pos -1 }
+        ? >= . m ksnap_pos 0 { = . m kpos . m ksnap_pos } {}
+        ^ . m ksnap_pos
+    } {}
     : ~ i r -1
     ? & . m hybrid >= . m snap_pos 0 {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -13373,7 +13500,7 @@ $ `stdlib/core/slice.nu`
 // Does the model keep state that only a snapshot can take back (qwen35)?
 @ llm_is_recurrent Llm h → b {
     : ~ b r F
-    ( __lm_with h \ inout LlmImpl m → v { = r . m hybrid } )
+    ( __lm_with h \ inout LlmImpl m → v { = r | . m hybrid > . m kwin 0 } )
     ^ r
 }
 
