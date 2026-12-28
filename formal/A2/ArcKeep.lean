@@ -416,9 +416,9 @@ theorem valOK (h : ArcMoved m m' y w k V t) {τ : Ty} {T : Val} {P H : List Dep}
     obtain ⟨dep, hd, c, es, hla, hwn, hvs⟩ := he hv
     exact ⟨_, mem_arcTo_of hd, c, es, h.landed hla, hwn, h.viewsOK hvs⟩
   | sview hs => exact .sview (hs.blkLe h.blkLe)
-  | pair _ _ iha ihb => rw [List.map_append] at iha ihb; exact .pair iha ihb
-  | inl _ ih => rw [List.map_append] at ih; exact .inl ih
-  | inr _ ih => rw [List.map_append] at ih; exact .inr ih
+  | pair _ _ iha ihb => rw [List.map_append, ← projHeld_map] at iha ihb; exact .pair iha ihb
+  | inl _ ih => rw [List.map_append, ← projHeld_map] at ih; exact .inl ih
+  | inr _ ih => rw [List.map_append, ← projHeld_map] at ih; exact .inr ih
   | pkg _ hq ih =>
     rw [List.map_append, arcTo_envDeps] at ih; exact .pkg ih hq
   | arc hb hw hh hx =>

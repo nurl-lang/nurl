@@ -5296,6 +5296,8 @@ def summaryTable : List SummaryRow := [
     "C runtime: CLOCK_MONOTONIC in nanoseconds, 0 if the clock is missing; numbers in, a number out, no memory of the program's read or written, nothing kept or allocated", .assumed⟩,
   ⟨"nurl_cpu_x86_v3", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "C runtime: whether the CPU has the x86-64-v3 instructions (cpuid); no operand, a number out, no memory of the program's read or written", .assumed⟩,
+  ⟨"nurl_cpu_x86_v4", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
+    "C runtime: whether the CPU has the x86-64-v4 instructions (cpuid); no operand, a number out, no memory of the program's read or written", .assumed⟩,
   ⟨"nurl_ctz", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,
     "compiler/nurlc.nu defines it in the module, over llvm.cttz: the count of trailing zero bits, 64 of 0; numbers in, a number out, no memory read or written", .assumed⟩,
   ⟨"nurl_clz", false, "(.letv x (.expr .any) rest) [reads its numbers]", "—", .assumed,

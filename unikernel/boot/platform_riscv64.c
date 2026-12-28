@@ -442,6 +442,8 @@ int mprotect(void *p, unsigned long len, int prot) {
     for (; va < end; va += 4096) {
         u64 *l1e = l1_entry_for(va);
         if (!l1e || !(*l1e & PTE_V)) return -1;
+        /* As on x86: a writable 2 MiB leaf stays whole. */
+        if ((prot & 0x2) && (*l1e & PTE_W)) { va |= 0x1FF000; continue; }
         split_2m(l1e);
         u64 *l0 = (u64 *)(unsigned long)((*l1e >> 10) << 12);
         u64 *pte = &l0[(va >> 12) & 511];

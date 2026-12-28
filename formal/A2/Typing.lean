@@ -1369,36 +1369,71 @@ def popE (y : Var) (E : Entry) : Ty → Entry
 def projDeps (y : Var) (E : Entry) : List Dep :=
   if E.mode.ownSlot then [⟨y, .inner⟩] else if E.mode = .rootb then [⟨y, .view⟩] else E.path
 
-/-- What a field of type `t` read out of a struct (whose slot owns its value
-    when `o`) holding `H` depends on, past the struct itself. A field read
-    out of a borrowed struct depends on what the struct holds: its parts are
-    valid only through the struct's path and what it holds (`ValOK.pair`).
-    So does one that may hold a view or a closure, a stored view being copied
-    with what it depends on. A field of an owned struct that can hold
-    neither depends on nothing more: what a sibling field's views point into
-    is no part of it, and no root a change through it edits (AGORA-937). -/
-def projHeld (o : Bool) (t : Ty) (H : List Dep) : List Dep :=
-  if o && !(t.holdsView || t.hasFn) then [] else H
+/-- What a part of type `t` of a struct or an enum holding `H` depends on,
+    past what the whole does. A stored view is copied with what it depends
+    on, which the whole holds. Any other part is where the whole is, and the
+    views it stores in turn are its own parts': a sibling field's are no part
+    of it, and no root a change through it edits (AGORA-937, AGORA-1644). -/
+def projHeld (t : Ty) (H : List Dep) : List Dep :=
+  match t.undtor with
+  | .slice _ => H
+  | _ => []
 
-@[simp] theorem projHeld_nil (o : Bool) (t : Ty) : projHeld o t [] = [] := by
+@[simp] theorem projHeld_nil (t : Ty) : projHeld t [] = [] := by
   unfold projHeld; split <;> rfl
 
-theorem projHeld_sub (o : Bool) (t : Ty) (H : List Dep) : projHeld o t H ⊆ H := by
+theorem projHeld_cases (t : Ty) : (∀ H, projHeld t H = H) ∨ (∀ H, projHeld t H = []) := by
   unfold projHeld; split
-  · exact List.nil_subset _
+  · exact .inl fun _ => rfl
+  · exact .inr fun _ => rfl
+
+theorem projHeld_sub (t : Ty) (H : List Dep) : projHeld t H ⊆ H := by
+  rcases projHeld_cases t with h | h <;> rw [h]
   · exact List.Subset.refl _
+  · exact List.nil_subset _
 
-theorem projHeld_bor {t : Ty} {H : List Dep} : projHeld false t H = H := by
-  simp [projHeld]
+theorem projHeld_mono (t : Ty) {H H' : List Dep} (hs : H ⊆ H') : projHeld t H ⊆ projHeld t H' := by
+  rcases projHeld_cases t with h | h <;> rw [h, h]
+  · exact hs
+  · exact List.nil_subset _
 
-theorem projHeld_view {o : Bool} {t : Ty} {H : List Dep} (h : t.holdsView = true) : projHeld o t H = H := by
-  simp [projHeld, h]
+/-- A change of a list that leaves the empty one empty may be made of what a
+    part depends on or of what the whole holds. -/
+theorem projHeld_comm (t : Ty) {F : List Dep → List Dep} (hF : F [] = []) (H : List Dep) :
+    projHeld t (F H) = F (projHeld t H) := by
+  rcases projHeld_cases t with h | h <;> rw [h, h]; exact hF.symm
+
+theorem projHeld_map (t : Ty) (f : Dep → Dep) (H : List Dep) : projHeld t (H.map f) = (projHeld t H).map f := by
+  rcases projHeld_cases t with h | h <;> rw [h, h]; rfl
+
+theorem projHeld_memDeps (t : Ty) (H : List Dep) : projHeld t (memDeps H) = memDeps (projHeld t H) := by
+  rcases projHeld_cases t with h | h <;> rw [h, h]; rfl
+
+/-- What holds of all a whole depends on and holds does of a part's. -/
+theorem projHeld_all {A : Dep → Prop} {t : Ty} {P H : List Dep} (hp : ∀ d ∈ P, A d) (hh : ∀ d ∈ H, A d) :
+    ∀ d ∈ P ++ projHeld t H, A d := fun d hd =>
+  (List.mem_append.mp hd).elim (hp d) fun h => hh d (projHeld_sub _ _ h)
+
+/-- A part that is no view depends on nothing more than the whole does. -/
+theorem projHeld_noSlice {t : Ty} (h : ∀ s, t.undtor ≠ .slice s) (H : List Dep) : projHeld t H = [] := by
+  unfold projHeld; split
+  · rename_i s hs; exact absurd hs (h s)
+  · rfl
+
+theorem projHeld_slice {s : Ty} {H : List Dep} : projHeld (.slice s) H = H := rfl
+
+@[simp] theorem projHeld_undtor (t : Ty) (H : List Dep) : projHeld t.undtor H = projHeld t H := by
+  have h : t.undtor.undtor = t.undtor := by
+    induction t with
+    | dtor _ _ ih => exact ih
+    | _ => rfl
+  unfold projHeld; rw [h]
 
 /-- A field read: an integer is copied, anything else is lent (a stored view
     is copied with what it depends on). -/
 def projE (y : Var) (E : Entry) : Ty → Entry
   | .int => intE
-  | t => ⟨t, .bor, true, projDeps y E ++ projHeld E.mode.ownSlot t E.held, E.held, false, false, false, false⟩
+  | t => ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held, false, false, false, false⟩
 
 /-- A field read is lent (A2-drop.3a: so `letv` binds it, whatever its type). -/
 @[simp] theorem projE_mode (y : Var) (E : Entry) (t : Ty) : (projE y E t).mode = .bor := by
@@ -1660,22 +1695,25 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   -- element borrow (`RhsT.at`) may, and held-fresh, as a view (`RhsT.view`)
   -- may: its path, `projDeps`, is structural and rooted at the frame, when
   -- the source is a binding of the frame's own (an owner or an `inout`
-  -- parameter) or a fresh, held-fresh borrow, of a type that holds no views,
-  -- holding nothing (`projE`'s path is `projDeps` and what the source holds).
-  -- A call lifts such a source to one that holds nothing still (`heldA`: a
-  -- type that holds no views holds no closure by name), so a nested read
-  -- `. . b x items` is fresh where each step is. Not a slice field: its view
-  -- reaches what the field holds, not the frame.)
-  | fst {y : Var} {E : Entry} {a b : Ty} {f : Bool} :
+  -- parameter) or a fresh borrow. Not a slice field: its view reaches what
+  -- the struct holds, not the frame, and its path says so (`projHeld`).
+  -- AGORA-1644: any other field's path names none of that, whatever a sibling
+  -- views. The field is held-fresh too where the source is of a type that
+  -- holds no views and holds nothing: a call lifts such a source to one that
+  -- holds nothing still (`heldA`: a type that holds no views holds no closure
+  -- by name), so a nested read `. . b x items` is where each step is.)
+  | fst {y : Var} {E : Entry} {a b : Ty} {f g : Bool} :
       Γ y = some E → E.live = true → E.ty.undtor = .prod a b →
-      (hf : f = true → (E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true ∧ E.heldFresh = true)) ∧
-        E.ty.holdsView = false ∧ E.held = [] ∧ ∀ s, a ≠ .slice s := by fresh_src) →
-      RhsT Γ F (.fst y) { projE y E a with fresh := f, heldFresh := f } Γ
-  | snd {y : Var} {E : Entry} {a b : Ty} {f : Bool} :
+      (hf : f = true → FreshSrc Γ y ∧ ∀ s, a.undtor ≠ .slice s := by fresh_src) →
+      (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
+        E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
+      RhsT Γ F (.fst y) { projE y E a with fresh := f, heldFresh := g } Γ
+  | snd {y : Var} {E : Entry} {a b : Ty} {f g : Bool} :
       Γ y = some E → E.live = true → E.ty.undtor = .prod a b →
-      (hf : f = true → (E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true ∧ E.heldFresh = true)) ∧
-        E.ty.holdsView = false ∧ E.held = [] ∧ ∀ s, b ≠ .slice s := by fresh_src) →
-      RhsT Γ F (.snd y) { projE y E b with fresh := f, heldFresh := f } Γ
+      (hf : f = true → FreshSrc Γ y ∧ ∀ s, b.undtor ≠ .slice s := by fresh_src) →
+      (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
+        E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
+      RhsT Γ F (.snd y) { projE y E b with fresh := f, heldFresh := g } Γ
   | inl {y : Var} {b : Ty} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → b.ok = true →
       -- (AGORA-1408: a payload is of a flat type, `Ty.ok_flat`)
@@ -1691,16 +1729,18 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   -- the enum's destructor would never run.)
   -- (AGORA-909: a payload read in place may be fresh on the premise a
   -- field read's is, `fst`)
-  | getl {y : Var} {E : Entry} {a b : Ty} {f : Bool} :
+  | getl {y : Var} {E : Entry} {a b : Ty} {f g : Bool} :
       Γ y = some E → E.live = true → E.ty.undtor = .sum a b →
-      (hf : f = true → (E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true ∧ E.heldFresh = true)) ∧
-        E.ty.holdsView = false ∧ E.held = [] ∧ ∀ s, a ≠ .slice s := by fresh_src) →
-      RhsT Γ F (.getl y) { projE y E a with fresh := f, heldFresh := f } Γ
-  | getr {y : Var} {E : Entry} {a b : Ty} {f : Bool} :
+      (hf : f = true → FreshSrc Γ y ∧ ∀ s, a.undtor ≠ .slice s := by fresh_src) →
+      (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
+        E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
+      RhsT Γ F (.getl y) { projE y E a with fresh := f, heldFresh := g } Γ
+  | getr {y : Var} {E : Entry} {a b : Ty} {f g : Bool} :
       Γ y = some E → E.live = true → E.ty.undtor = .sum a b →
-      (hf : f = true → (E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true ∧ E.heldFresh = true)) ∧
-        E.ty.holdsView = false ∧ E.held = [] ∧ ∀ s, b ≠ .slice s := by fresh_src) →
-      RhsT Γ F (.getr y) { projE y E b with fresh := f, heldFresh := f } Γ
+      (hf : f = true → FreshSrc Γ y ∧ ∀ s, b.undtor ≠ .slice s := by fresh_src) →
+      (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
+        E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
+      RhsT Γ F (.getr y) { projE y E b with fresh := f, heldFresh := g } Γ
   | takel {y : Var} {E : Entry} {a b : Ty} :
       Γ y = some E → E.live = true → E.mode = .own →
       -- (Agora #632: or an enum under its destructor type, the payload one

@@ -136,6 +136,28 @@ def sliceElem2 : Ty → Option Ty
   | .slice t => some t
   | _ => none
 
+/-- May a borrow from a live binding of entry `E` be fresh (`FreshSrc`): one
+    of the frame's own, or a fresh borrow? -/
+def freshSrcB (E : Entry) : Bool :=
+  isFrame E.mode || (match E.mode with | .bor => E.fresh && E.ty != .int | _ => false)
+
+theorem freshSrcB_sound {Γ : Ctx} {y : Var} {E : Entry} (hy : Γ y = some E) (hl : E.live = true)
+    (h : freshSrcB E = true) : FreshSrc Γ y := by
+  unfold freshSrcB at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact ⟨E, hy, Or.inl (isFrame_sound h)⟩
+  · split at h
+    · rename_i hm
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+      exact ⟨E, hy, Or.inr ⟨hm, h.1, hl, h.2⟩⟩
+    · cases h
+
+/-- Is `t` no slice, whatever destructor wraps it? -/
+def notSliceB (t : Ty) : Bool := match t.undtor with | .slice _ => false | _ => true
+
+theorem notSliceB_sound {t : Ty} (h : notSliceB t = true) : ∀ s, t.undtor ≠ .slice s := by
+  intro s hs; simp [notSliceB, hs] at h
+
 theorem vecElem2_some {ty t : Ty} (h : vecElem2 ty = some t) : ty = .vec t := by
   cases ty <;> simp [vecElem2] at h; subst h; rfl
 
@@ -171,14 +193,14 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
     | none => none
   | .borrow y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some _ => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, isFrame E.mode, false⟩, Γ)
+      | some _ => some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, freshSrcB E, false⟩, Γ)
       -- (AGORA-1528: an owner of another type that holds no view)
       | none => if E.ty.lendWhole then
           some (⟨E.ty, .bor, true, derive y E .self, E.held, false, false, false, false⟩, Γ) else none
     | none => none
   | .at y i => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
-      | some t => if checkExpr2 Γ i then some ({ elemE y E t with fresh := false }, Γ) else none
+      | some t => if checkExpr2 Γ i then some ({ elemE y E t with fresh := freshSrcB E && notSliceB t }, Γ) else none
       | none => none
     | none => none
   | .view y => match liveE2 Γ y with
@@ -189,7 +211,7 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
     | none => none
   | .sat y i => match liveE2 Γ y with
     | some E => match sliceElem2 E.ty with
-      | some t => if checkExpr2 Γ i then some ({ elemE y E t with fresh := false }, Γ) else none
+      | some t => if checkExpr2 Γ i then some ({ elemE y E t with fresh := freshSrcB E && notSliceB t }, Γ) else none
       | none => none
     | none => none
   -- AGORA-980: a literal's text handed back as a view, valid with no dependency
@@ -278,8 +300,8 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       split at h
       · rename_i t ht; cases h
         have ht := vecElem2_some ht
-        exact .borrow (f := isFrame E0.mode) hy hl (by rw [ht]; rfl)
-          (fun e => ⟨⟨E0, hy, Or.inl (isFrame_sound e)⟩, _, ht⟩)
+        exact .borrow (f := freshSrcB E0) hy hl (by rw [ht]; rfl)
+          (fun e => ⟨freshSrcB_sound hy hl e, _, ht⟩)
       · split at h
         · rename_i hw; cases h
           exact .borrow (f := false) hy hl hw (fun e => by cases e)
@@ -294,7 +316,9 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       · rename_i t ht
         split at h
         · rename_i hi; cases h
-          exact .at (f := false) hy hl (vecElem2_some ht) (checkExpr2_sound hi) (fun e => by cases e)
+          exact .at (f := freshSrcB E0 && notSliceB t) hy hl (vecElem2_some ht) (checkExpr2_sound hi) (fun e => by
+            rw [Bool.and_eq_true] at e
+            exact ⟨freshSrcB_sound hy hl e.1, fun s hs => notSliceB_sound e.2 s (by rw [hs]; rfl)⟩)
         · cases h
       · cases h
     · cases h
@@ -321,7 +345,9 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
       · rename_i t ht
         split at h
         · rename_i hi; cases h
-          exact .sat (f := false) hy hl (sliceElem2_some ht) (checkExpr2_sound hi) (fun e => by cases e)
+          exact .sat (f := freshSrcB E0 && notSliceB t) hy hl (sliceElem2_some ht) (checkExpr2_sound hi) (fun e => by
+            rw [Bool.and_eq_true] at e
+            exact ⟨freshSrcB_sound hy hl e.1, fun s hs => notSliceB_sound e.2 s (by rw [hs]; rfl)⟩)
         · cases h
       · cases h
     · cases h

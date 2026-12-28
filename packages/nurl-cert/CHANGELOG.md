@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.23.1] — 2026-12-28
+## [0.24.1] — 2026-12-28
 
 ### Added
 
@@ -13,13 +13,27 @@
 
 - The release of a closure's environment counts as a call that may panic only where an environment's destructor in the module may, as nurlc has it.
 
+## [0.24.0] — 2026-12-28
+
+A bundle 0.23.0 made verifies as before, against the `formal/` it was made with.
+
+### Added
+
+- **A buffer beside a view may be changed** (AGORA-1644). A parser that holds the slice it reads and the `Vec`s it fills was refused wherever it pushed into one: the calculus took a field of a struct for a view of all that the struct's other fields view. A field depends on what the struct views only where it is a view itself (`projHeld`, `formal/A2`), so such a push is checked for what it is, and a function that makes one may be handed a struct that views a local.
+- **Values handed on** (AGORA-1644). Each of these was refused, though nurlc compiles it safely: a struct of numbers read out of an element or a parameter and handed back, or given to another; a slice's own `len`; a text lent from what an `Arc` shares, or from one of two parameters call by call; an option's payload given away on each way out, or after its fields were read; `: ~ String out head … ^ out`; and a parameter's buffer changed under a second name.
+- Packages gguf, image, ncode, pki-server, psql, redis and torchpt have their first certificate.
+
+### Changed
+
+- **A program is not refused for a type the calculus does not have** (AGORA-1644). A struct with a field that is a slice of values holding views, and an option's payload that a call lent and the function hands on as its own, are named as not translated, with why.
+
 ## [0.23.0] — 2026-12-28
 
 A bundle whose `main` is open is checked by 0.23.0 or later. A bundle 0.22.2 made of a program it accepted or refused verifies as before, against the `formal/` it was made with (of an older one, the entries of 0.22.2 and 0.22.1 say which); certify again a program it called `unsupported`.
 
 ### Added
 
-- **A function that can be neither translated nor assumed no longer costs the program its certificate** (AGORA-1644). It has no term, nor has what calls it; `main`'s stub says nothing of its body, and the claims are over every program that holds the functions left out, each assumed to keep the language's rules (`C.CompletesOpen`, `C.cert_safe_open`). The rest is checked as before. Each function left out is named with why, the ledger has a row for them that the claims' premises name, and what they can do is still in `N.cap`. Every example has a certificate now, and packages benchmark, gpu, hub, iforest, lsmdb, nurl-cov, nurl-mcp, ply, registry, safetensor, swarm, tokenizer and ukcloud have their first.
+- **A function that can be neither translated nor assumed no longer costs the program its certificate** (AGORA-1644), where something is left to check without it and no global of the program's is made by it. It has no term, nor has what calls it; `main`'s stub says nothing of its body, and the claims are over every program that holds the functions left out, each assumed to keep the language's rules (`C.CompletesOpen`, `C.cert_safe_open`). The rest is checked as before. Each function left out is named with why, the ledger has a row for them that the claims' premises name, and what they can do is still in `N.cap`. Every example has a certificate now, and packages benchmark, gpu, hub, iforest, lsmdb, nurl-cov, nurl-mcp, ply, registry, safetensor, swarm, tokenizer and ukcloud have their first.
 
 ### Changed
 
@@ -53,7 +67,7 @@ A bundle whose program has a closure that captures an owning value is checked by
 
 ## [0.22.0] — 2026-12-28
 
-Certify again any bundle whose program has a function that `main` cannot reach: `verify` asks for its new status, `unreached`, and for the ledger's row, and refuses a bundle without them. A bundle that has them is checked by 0.22.0 or later.
+Certify again any bundle whose program has a function no run of it enters (none that starts from `main`, a hook of a type or a global's maker): `verify` asks for its new status, `unreached`, and for the ledger's row, and refuses a bundle without them. A bundle that has them is checked by 0.22.0 or later.
 
 ### Added
 

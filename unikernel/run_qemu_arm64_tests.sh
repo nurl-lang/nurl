@@ -74,7 +74,7 @@ done
 # ── the demos, which only exist in the guest ────────────────────
 demos=0
 if [ $# -eq 0 ]; then
-    for demo in devices netdev dhcp loopback; do
+    for demo in devices netdev dhcp loopback guardpages; do
         src="$ROOT/unikernel/demos/$demo.nu"
         # A machine-specific expectation when the machines genuinely
         # differ, the shared one otherwise. `virt` publishes 32 static

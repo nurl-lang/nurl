@@ -73,7 +73,7 @@ def ownE (τ : Ty) (D : List Dep) : Entry := ⟨τ, .own, true, [], D, false, fa
 def cellE (a τ : Ty) (D : List Dep) : Entry := ⟨.sum a τ, .own, true, [], D, false, false, false, false⟩
 /-- A reader, which reads the cell. -/
 def readE (c : Var) (τ : Ty) (D : List Dep) : Entry :=
-  ⟨τ, .bor, true, ⟨c, .inner⟩ :: projHeld true τ D, D, false, false, false, false⟩
+  ⟨τ, .bor, true, ⟨c, .inner⟩ :: projHeld τ D, D, false, false, false, false⟩
 /-- A binding whose value moved away. -/
 def goneE (E : Entry) : Entry := { E with live := false, dtor := false }
 
@@ -124,7 +124,7 @@ theorem readE_off {v : Var} (hc : v ≠ c) (hD : v ∉ roots D) : v ∉ roots (r
   simp only [readE, Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ite_false, List.mem_append, List.mem_cons] at hd
   rcases hd with (rfl | hd) | hd
   · exact hc rfl
-  · exact hD (List.mem_map_of_mem (projHeld_sub _ _ _ hd))
+  · exact hD (List.mem_map_of_mem (projHeld_sub _ _ hd))
   · exact hD (List.mem_map_of_mem hd)
 
 theorem ownFree_of {v : Var} {E : Entry} (h : v ∉ roots E.held) : OwnFree v E :=

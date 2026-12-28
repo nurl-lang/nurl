@@ -1266,6 +1266,15 @@ if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core
     *) echo "FAIL: a_caller_whose_value_a_borrowing_method_is_given"; fail=1 ;;
   esac
 fi
+# …nor is another type's destructor an element's own because it loads one first: `drop__Pair`
+# hands the texts of its Vec to `drop_ptr__Pair`, which reads a text and then a Pair
+if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core"; then
+  sed '/^define .*@__nurl_fn.drop__Pair(/,/^}/s/@__nurl_fn.drop_ptr__String/@__nurl_fn.drop_ptr__Pair/;/^define .*@__nurl_fn.drop_ptr__Pair(/,/^}/s/^entry:/&\n  %z = load %String, ptr %p/' "$TMP/gl.ll" > "$TMP/gl_h.ll"
+  case "$("$NURL_CERT" tv "$TMP/gl_h.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.drop__Pair | tail -1)" in
+    "$NOA"*) echo "ok: a_vec_s_elements_given_to_another_type_s_destructor" ;;
+    *) echo "FAIL: a_vec_s_elements_given_to_another_type_s_destructor"; fail=1 ;;
+  esac
+fi
 gl1 an_element_never_released drop_ptr__Pair drop_ptr__Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
 gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%c]/d"
 gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
@@ -1306,7 +1315,6 @@ gl1 a_slice_whose_helper_skips_an_element __slice_drop__String __nurl_fn.drop___
 GP=__nurl_fn.
 gl1 an_element_s_destructor_that_loads_a_number drop_ptr__Pair drop_ptr__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  %q = bitcast i8* %p to i64*\n  %r = load i64, i64* %q\n&/'
 gl1 a_destructor_of_the_whole_given_an_address drop__Pair drop__Pair "$NOA" 's/%Pair %v)/i8* %p)/;s/^  %d0 = /  %v = load %Pair, ptr %p\n&/;/^  %d[2-5] = /d;/i64 %d5)/d'
-gl1 a_vec_s_elements_given_to_another_s_destructor drop__Pair drop__Pair "$NOA" 's/@__nurl_fn.drop_ptr__String/@__nurl_fn.drop_ptr__Decoy/'
 gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
 gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
 gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
