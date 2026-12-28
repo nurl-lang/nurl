@@ -4,6 +4,8 @@
 // free: the fiber's old worker is then not yet done with it. tools/tsan_gate.sh
 // runs this one for that moment, which a few runs in a hundred meet
 // (AGORA-1961).
+//
+// requires: live
 
 $ `stdlib/std/async.nu`
 $ `stdlib/std/atomic.nu`

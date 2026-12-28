@@ -162,16 +162,17 @@ unsafe @ plus_two i a → i { ^ ( add2 a ) }
 ```
 
 ```bash
-cc -O2 -c mine.c && NURL_EXTRA_OBJS=mine.o nurl main.nu
+cc -O2 -c mine.c && NURL_EXTRA_OBJS=mine.o ./nurl.sh main.nu
 ```
 
 ```bat
 clang -O2 -c mine.c -o mine.obj
 set NURL_EXTRA_OBJS=mine.obj
-nurl main.nu
+nurl.bat main.nu
 ```
 
-The variable takes several names, and linker flags (`-lfoo`). Another library
+The variable takes several names, and linker flags (`-lfoo`). One with a space in it
+is quoted; on Windows one with a comma, `;`, `=` or a parenthesis is too (`"-Wl,--subsystem,console"`). Another library
 name than `c` in the declaration (`` & `sqlite3` ``) is one that the toolchain
 itself finds and links: nurlc refuses a name it does not know.
 

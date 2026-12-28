@@ -269,6 +269,9 @@ PATH_MAX = 5
 # VIEW_PLACES_MAX); past it a place ends in `~`: some part below, which one is
 # not said (view_paths).
 VIEW_PLACES_MAX = 1024
+# …and those that a closure of unknown body may have lent, up to this many (nurlc's
+# LENT_PLACES_MAX).
+LENT_PLACES_MAX = 64
 # (where in a value a loan is held is followed this deep: a loop that
 # stores into a value what it already holds - `e.layers[*].qw` given what
 # `e` holds - re-roots it under itself every round, and the paths would
@@ -7287,25 +7290,37 @@ class FnCheck:
             return frozenset()
         if ty[0] in VIEW_TYPES or ty[0] == "closure":
             return frozenset((ty,)) if behind else frozenset()
-        out = frozenset()
-        for sub, sty in self.dtor_parts(ty):
-            out |= self.view_rooms(sty, behind or sub[-1] == "*", depth - 1)
-        return out
+        key = (ty, behind, depth, "rooms")
+        if key not in self.views_memo:
+            self.views_memo[key] = frozenset().union(*(
+                self.view_rooms(sty, behind or sub[-1] == "*", depth - 1) for sub, sty in self.dtor_parts(ty)))
+        return self.views_memo[key]
 
-    def viewed_as(self, ty, rooms, path=()):
+    def paths_below(self, ty, own, parts):
+        """The paths `own`, and those of each part of a `ty` behind the step to
+        it (`parts`: a step, its paths); past LENT_PLACES_MAX of them, `~`: some
+        part below.  (nurlc's __paths_below, __paths_any)"""
+        out = list(own)
+        for step, paths in parts:
+            if len(out) + len(paths) > LENT_PLACES_MAX and self.view_split(ty):
+                return (("~",),)
+            out += [step + p for p in paths]
+        return tuple(out)
+
+    def viewed_as(self, ty, rooms, depth=PATH_MAX):
         """Where a value of type `ty` has text or elements that a view of one of
         the types `rooms` may be of: a path to each.  (nurlc's et_viewed_as)"""
-        out = []
-        if ty is None or len(path) > PATH_MAX:
-            return out
-        # (a closure's type does not say what it captured: any view)
-        clo = any(w[0] == "closure" for w in rooms)
-        if (ty[0] == "String" and (clo or ("s",) in rooms)
-                or ty[0] in ("vec", "slice") and (clo or ("slice", ty[1]) in rooms)):
-            out.append(tuple(path))
-        for sub, sty in self.dtor_parts(ty):
-            out += self.viewed_as(sty, rooms, tuple(path) + tuple(sub))
-        return out
+        if ty is None or depth < 0:
+            return ()
+        key = (ty, rooms, depth, "as")
+        if key not in self.views_memo:
+            # (a closure's type does not say what it captured: any view)
+            clo = any(w[0] == "closure" for w in rooms)
+            here = (ty[0] == "String" and (clo or ("s",) in rooms)
+                    or ty[0] in ("vec", "slice") and (clo or ("slice", ty[1]) in rooms))
+            self.views_memo[key] = self.paths_below(ty, ((),) if here else (), (
+                (tuple(sub), self.viewed_as(sty, rooms, depth - 1)) for sub, sty in self.dtor_parts(ty)))
+        return self.views_memo[key]
 
     def callers_place(self, st, place):
         """Is `place` a part of what this function's caller holds on to: of a
@@ -7317,7 +7332,7 @@ class FnCheck:
         return param(place[0]) or (av is not None and av.own == "L" and bool(av.alias)
                                    and all(param(a[0]) for a in av.alias))
 
-    def opaque_lends(self, st, site, places, roots):
+    def opaque_lends(self, st, places, roots):
         """…and it may leave one argument holding a view of another, or of a
         part of its own, where a copy of the argument reaches: a raw string
         pushed into a `Vec s` it was handed.  `roots`: the closure is one of
@@ -7344,11 +7359,15 @@ class FnCheck:
                     at |= {(a[0], (tuple(a[1]) + tuple(q[1]))[:PATH_MAX]) for a in qav.alias if a[0] >= 0}
                 for a in at:
                     for sub in self.viewed_as(qty, rooms):
-                        l = self.loan(st, ("cb" if own else "cbt", site, i, j), (a[0], (a[1] + sub)[:PATH_MAX]), "view")
+                        # (one for every such call: as long as it lives the next
+                        # call's says the same, and is made anew where it ended)
+                        l = self.loan(st, ("cb" if own else "cbt", i, j), (a[0], (a[1] + sub)[:PATH_MAX]), "view")
                         if own:
                             add.add(((), l))
                         else:
-                            left |= {(l, r, i, j, sub[:3]) for r in roots}
+                            # (…of some part: its callers are told of the whole)
+                            some = sub[:sub.index("~")] if "~" in sub else sub
+                            left |= {(l, r, i, j, some[:3]) for r in roots}
                 if own and j != i and self.T.view_capable(qty):
                     # (…or one of the views that argument holds)
                     add |= held_mixed(hsub(qav.held, tuple(q[1])), BY_CLO if roots else ())
@@ -7384,9 +7403,10 @@ class FnCheck:
                             or not (prefix(tuple(path), tuple(end)) or prefix(tuple(end), tuple(path)))):
                         continue
                     if again and one and not any(e[0] - nc == src and e[2] in ("replace", "realloc", "drop", "take")
+                                                 and (prefix(tuple(e[1]), tuple(path)) or prefix(tuple(path), tuple(e[1])))
                                                  for e in csm["effects"]):
                         # (…by another run of the closure only, which changes
-                        # nothing there)
+                        # nothing that the view is of)
                         continue
                     self.err(line, f"{name}: the closure in argument {k - ncap + 1} leaves in its argument {i + 1} a view "
                                    f"of its argument {src + 1}, which the call ends")
@@ -7410,7 +7430,7 @@ class FnCheck:
                     self.s_cloargs |= {(r, i, self.pidx[q[0]], tuple(q[1])[:3]) for r in roots}
             self.opaque_changes(st, (p[0], tuple(p[1])), line, bool(roots))
             self.opaque_moves(st, (p[0], tuple(p[1])), bool(roots))
-        self.opaque_lends(st, ("oh", line), [p and (p[0], tuple(p[1])) for p in pl], roots)
+        self.opaque_lends(st, [p and (p[0], tuple(p[1])) for p in pl], roots)
 
     def call_closure(self, st, rv, line, dest_ty=None):
         """A call through a closure value: its arguments are lent, its result
@@ -7580,7 +7600,7 @@ class FnCheck:
                 if op[0] == "v":
                     self.opaque_changes(st, (op[1], tuple(op[2])), line, bool(roots))
                     self.opaque_moves(st, (op[1], tuple(op[2])), bool(roots))
-            self.opaque_lends(st, site, [(op[1], tuple(op[2])) if op[0] == "v" else None for op in ops[1:]],
+            self.opaque_lends(st, [(op[1], tuple(op[2])) if op[0] == "v" else None for op in ops[1:]],
                               roots)
             # what a closure the caller chose hands back is its caller's
             # own, and may hold what the closure holds: the views its
@@ -7719,18 +7739,18 @@ class FnCheck:
         # (a copy of a struct or an enum has what it views in common with it)
         return k == "named" and self.T.view_capable(ty)
 
-    def owned_elements(self, ty, path=()):
+    def owned_elements(self, ty, depth=PATH_MAX):
         """Where a value of type `ty` holds elements that own memory, a path to
         each, no longer than a loan's place is.  (nurlc's eng_owned_elements)"""
-        out = []
-        if ty is None or len(path) >= PATH_MAX:
-            return out
-        for sub, sty in self.dtor_parts(ty):
-            below = tuple(path) + tuple(sub)
-            if sub[-1] == "*" and sty is not None and self.T.owning(sty):
-                out.append(below)
-            out += self.owned_elements(sty, below)
-        return out
+        if ty is None or depth <= 0:
+            return ()
+        key = (ty, depth, "own")
+        if key not in self.views_memo:
+            def below(sub, sty):
+                el = sub[-1] == "*" and sty is not None and self.T.owning(sty)
+                return tuple(sub), (((),) if el else ()) + self.owned_elements(sty, depth - 1)
+            self.views_memo[key] = self.paths_below(ty, (), (below(*x) for x in self.dtor_parts(ty)))
+        return self.views_memo[key]
 
     def closure_result_views(self, st, cav):
         """What a call of a closure no summary speaks for may hand back of

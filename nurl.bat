@@ -354,18 +354,20 @@ set "EXTRA_LIBS="
 REM Objects and libraries of the program's own, as nurl.sh takes them:
 REM     set NURL_EXTRA_OBJS=mine.obj "C:\my libs\other.lib" -lgdi32
 REM The link runs in a directory of its own, so a name is made whole here.
-if defined NURL_EXTRA_OBJS for %%O in (!NURL_EXTRA_OBJS!) do (
+REM (Read with delayed expansion off: it would take a ! out of a name. On again
+REM in a scope inside that one, which the script's end closes with the others.)
+setlocal DisableDelayedExpansion
+set "XGONE="
+if defined NURL_EXTRA_OBJS for %%O in (%NURL_EXTRA_OBJS%) do (
     set "XOBJ=%%~O"
-    if "!XOBJ:~0,1!"=="-" (
-        set EXTRA_OBJS=!EXTRA_OBJS! "!XOBJ!"
-    ) else (
-        if not exist "%%~fO" (
-            echo ERROR: NURL_EXTRA_OBJS names "%%~O", and there is no such file.
-            goto exit_1
-        )
-        set EXTRA_OBJS=!EXTRA_OBJS! "%%~fO"
-    )
+    set "XFULL=%%~fO"
+    call :extra_obj
 )
+if defined XGONE (
+    echo ERROR: NURL_EXTRA_OBJS names "%XGONE%", and there is no such file.
+    goto exit_1
+)
+setlocal EnableDelayedExpansion
 set "SDL2_LIBDIR="
 set "SDL2_BINDIR="
 findstr /R /C:"@nurl_canvas_[a-z]" "!LLFILE!" >nul 2>&1
@@ -802,6 +804,18 @@ if exist "%SDIR%bin\nurlpkg.bat" (
     nurlpkg self-update %PKGARGS%
 )
 exit /b %ERRORLEVEL%
+
+REM One name of NURL_EXTRA_OBJS, XOBJ (whole: XFULL), goes to EXTRA_OBJS; the first
+REM that is no file is XGONE.
+:extra_obj
+if "%XOBJ:~0,1%"=="-" (
+    set EXTRA_OBJS=%EXTRA_OBJS% "%XOBJ%"
+    exit /b 0
+)
+if exist "%XFULL%" (
+    set EXTRA_OBJS=%EXTRA_OBJS% "%XFULL%"
+) else if not defined XGONE set "XGONE=%XOBJ%"
+exit /b 0
 
 REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
 REM where the outer block goes on after it: the caller reads 0. So it is done here.

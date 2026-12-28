@@ -544,6 +544,7 @@ $ `stdlib/std/source.nu`
 : i EE_STAR 0  // element 0 is `*`
 : i EE_ANY 1  // element 1 is `~`: some part below, which one is not said (et_view_places)
 : i VIEW_PLACES_MAX 1024  // the parts of a value that a view may be are told apart up to this many
+: i LENT_PLACES_MAX 64  // …and those that a closure of unknown body may have lent, up to this many: it may be any of them, so little is told by more, and each call makes a loan on each (AGORA-1931, AGORA-1936)
 : i BUFS_MAX 256  // the buffers of a raw function's parameter are told apart up to this many (eng_buffers)
 : i BUFS_SEEN_MAX 4096  // …and looked for in this many of its parts
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
@@ -971,6 +972,8 @@ $ `stdlib/std/source.nu`
 : ~ i g_vw_at -1  // …where they are, as they are found (et_view_places)
 : ~ b g_vw_wide F  // a type with more than VIEW_PLACES_MAX of them was met: a place may end in EE_ANY
 : ~ i g_own_el -1  // (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence each, so forgotten with them
+: ~ i g_vw_rooms -1  // …→ 1 + the types of the views it has room for (et_view_rooms)
+: ~ i g_vw_as -1  // (those types, a type, how many steps) → 1 + where in it a view of one of them may be of (et_viewed_as)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
 : ~ i g_rd_w -1  // …a count, then the paths (0: the parameter whole)
@@ -14883,6 +14886,8 @@ unsafe @ __sq_hash * i p i n → i {
 // Every sequence is forgotten; the empty one is id 0 again.
 unsafe @ eng_sq_reset → v {
     ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
+    ? >= g_vw_rooms 0 { ( wv_drop g_vw_rooms ) = g_vw_rooms -1 } {}
+    ? >= g_vw_as 0 { ( wv_drop g_vw_as ) = g_vw_as -1 } {}
     ? == 0 g_sq_cap {
         = g_sq ( __eng_grown 0 0 1024 )
         = g_sq_cap 1024
@@ -16574,10 +16579,16 @@ unsafe @ eng_keep_fn → v {
 // somewhere below. -1: it does not.
 @ pl_before_any i pl → i {
     ? ! g_vw_wide { ^ -1 } {}
-    : ~ i q ( pl_path pl )
+    : i at ( ep_before_any ( pl_path pl ) )
+    ^ ? < at 0 at ( pl_make ( pl_var pl ) at )
+}
+
+// …of a path alone.
+@ ep_before_any i p → i {
+    : ~ i q p
     : ~ i at -1
     ~ != q 0 { ? == ( ep_last q ) EE_ANY { = at ( ep_parent q ) } {} = q ( ep_parent q ) }
-    ^ ? < at 0 at ( pl_make ( pl_var pl ) at )
+    ^ at
 }
 
 @ pl_make i vid i path → i { ^ + * + vid PV_BIAS 4294967296 path }
@@ -32449,8 +32460,21 @@ unsafe @ eng_byte s w i k → i {
     } {}
 }
 
+// Are the parts of a `t` several: a struct's, an enum's, a result's?
+@ et_view_split i t → b {
+    : i kind ( et_kind t )
+    ^ || == kind EK_RES && == kind EK_NAMED || ( et_flag t ETF_STRUCT ) ( et_flag t ETF_ENUM )
+}
+
+// The one path that stands for more than LENT_PLACES_MAX below a value: some part.
+@ __paths_any → i {
+    = g_vw_wide T
+    ^ ( sq_add 0 ( ep_child 0 EE_ANY ) )
+}
+
 // Where a value of type `t` holds elements that own memory: a path to each, of
-// at most `depth` steps. (check.py's owned_elements)
+// at most `depth` steps; one EE_ANY below what has more than LENT_PLACES_MAX.
+// (check.py's owned_elements)
 @ eng_owned_elements i t i depth → i {
     ? || <= depth 0 || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
     ? < g_own_el 0 { = g_own_el ( im_new ) } {}
@@ -32465,8 +32489,12 @@ unsafe @ eng_byte s w i k → i {
         : i e ( wv_at parts k )
         : i ty ( wv_at parts + k 1 )
         ? != ty ET_NONE {
-            ? && == e EE_STAR ( et_owning ty ) { = out ( sq_add out ( ep_child 0 e ) ) } {}
-            = out ( __paths_below out e ( eng_owned_elements ty - depth 1 ) )
+            : i below ( eng_owned_elements ty - depth 1 )
+            : b el && == e EE_STAR ( et_owning ty )
+            ? && ( et_view_split t ) > + + ( sq_len out ) ( sq_len below ) ? el 1 0 LENT_PLACES_MAX { = out ( __paths_any ) = k ( wv_len parts ) } {
+                ? el { = out ( sq_add out ( ep_child 0 e ) ) } {}
+                = out ( __paths_below out e below )
+            }
         } {}
         = k + k 2
     }
@@ -32491,6 +32519,10 @@ unsafe @ eng_byte s w i k → i {
     ? || < depth 0 || < t 0 ! ( et_view_capable t ) { ^ 0 } {}
     : i kind ( et_kind t )
     ? || || == kind EK_S == kind EK_SLICE == kind EK_CLOSURE { ^ ? behind ( sq_add 0 t ) 0 } {}
+    ? < g_vw_rooms 0 { = g_vw_rooms ( im_new ) } {}
+    : i key + 1 + * t 16 + * 2 depth ? behind 1 0
+    : i have ( im_get g_vw_rooms key 0 )
+    ? != have 0 { ^ - have 1 } {}
     : i parts ( wv_new )
     ( et_parts t parts )
     : ~ i out 0
@@ -32500,14 +32532,19 @@ unsafe @ eng_byte s w i k → i {
         = k + k 2
     }
     ( wv_drop parts )
+    ( im_put g_vw_rooms key + out 1 )
     ^ out
 }
 
 // Where a value of type `t` has text or elements that a view of one of the types
-// `rooms` may be of: a path to each, of at most `depth` steps. (check.py's
-// viewed_as)
+// `rooms` may be of: a path to each, of at most `depth` steps; one EE_ANY below
+// what has more than LENT_PLACES_MAX. (check.py's viewed_as)
 @ et_viewed_as i t i rooms i depth → i {
     ? || < depth 0 || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
+    ? < g_vw_as 0 { = g_vw_as ( im_new ) } {}
+    : i key + 1 + * rooms 4294967296 + * t 8 depth
+    : i have ( im_get g_vw_as key 0 )
+    ? != have 0 { ^ - have 1 } {}
     : i kind ( et_kind t )
     : ~ i out 0
     : ~ i k 0
@@ -32526,8 +32563,13 @@ unsafe @ eng_byte s w i k → i {
     : i parts ( wv_new )
     ( et_parts t parts )
     = k 0
-    ~ < k ( wv_len parts ) { = out ( __paths_below out ( wv_at parts k ) ( et_viewed_as ( wv_at parts + k 1 ) rooms - depth 1 ) ) = k + k 2 }
+    ~ < k ( wv_len parts ) {
+        : i below ( et_viewed_as ( wv_at parts + k 1 ) rooms - depth 1 )
+        ? && ( et_view_split t ) > + ( sq_len out ) ( sq_len below ) LENT_PLACES_MAX { = out ( __paths_any ) = k ( wv_len parts ) } { = out ( __paths_below out ( wv_at parts k ) below ) }
+        = k + k 2
+    }
     ( wv_drop parts )
+    ( im_put g_vw_as key + out 1 )
     ^ out
 }
 
@@ -32682,7 +32724,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = i + i 1
     }
-    ( eng_opaque_lends st - -1 line pl roots )
+    ( eng_opaque_lends st pl roots )
 }
 
 // What a closure whose body nothing here knows - its caller chose it - may do
@@ -32780,7 +32822,7 @@ unsafe @ eng_byte s w i k → i {
 // caller holds is the caller's to follow, who knows the closure: this function says
 // only where it ends what such a view is of (ST_LEFT, SM_CLOENDS). (check.py's
 // opaque_lends, AGORA-1936)
-@ eng_opaque_lends i st i site i places i roots → v {
+@ eng_opaque_lends i st i places i roots → v {
     : i n ( wv_len places )
     : ~ i i 0
     ~ < i n {
@@ -32811,12 +32853,17 @@ unsafe @ eng_byte s w i k → i {
                     : ~ i s 0
                     ~ < s ( sq_len subs ) {
                         : i sub ( sq_at subs s )
-                        ( el_key4 ? own TG_CB TG_CBT site i j )
+                        // (…of some part: its callers are told of the whole)
+                        : i some ( ep_before_any sub )
+                        // (one for every such call: as long as it lives the
+                        // next call's says the same, and is made anew where it
+                        // ended)
+                        ( el_key3 ? own TG_CB TG_CBT i j )
                         : i l ( eng_loan st ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) sub ) PATH_MAX ) ) LK_VIEW )
                         ? own { = add ( sq_add add ( he_make 0 l ) ) } {
                             : ~ i r 0
                             ~ < r ( sq_len roots ) {
-                                = left ( sq_add left ( tp2 l ( tp4 ( sq_at roots r ) i j ( ep_take sub 3 ) ) ) )
+                                = left ( sq_add left ( tp2 l ( tp4 ( sq_at roots r ) i j ( ep_take ? < some 0 sub some 3 ) ) ) )
                                 = r + r 1
                             }
                         }
@@ -32838,14 +32885,15 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
-// Does the body `f` of the closure, handed as argument `k`, change what is in its
-// own argument `src`?
-@ __eng_clo_changes i f i src → b {
+// Does the body `f` of the closure, handed as argument `k`, change what a view of
+// `path` in its own argument `src` is of?
+@ __eng_clo_changes i f i src i path → b {
     : ~ i e 0
     ~ < e ( sm_n f SM_EFFECTS ) {
         : i t ( sm_at f SM_EFFECTS e )
         : i eff ( tp_at t 3 2 )
-        ? && == ( tp_at t 3 0 ) + src ( ef_ncap f ) || || == eff EF_REPLACE == eff EF_REALLOC || == eff EF_DROP == eff EF_TAKE { ^ T } {}
+        : i at ( tp_at t 3 1 )
+        ? && && == ( tp_at t 3 0 ) + src ( ef_ncap f ) || ( ep_prefix at path ) ( ep_prefix path at ) || || == eff EF_REPLACE == eff EF_REALLOC || == eff EF_DROP == eff EF_TAKE { ^ T } {}
         = e + e 1
     }
     ^ F
@@ -32898,7 +32946,7 @@ unsafe @ eng_byte s w i k → i {
                     : i path ( tp_at u 5 3 )
                     // (…by another run of the closure only: one that changes
                     // nothing there ends nothing)
-                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nc i && == - ( tp_at u 5 2 ) nc src || ( ep_prefix path end ) ( ep_prefix end path ) || || == ( tp_at t 5 4 ) 0 ! one ( __eng_clo_changes f src ) {
+                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nc i && == - ( tp_at u 5 2 ) nc src || ( ep_prefix path end ) ( ep_prefix end path ) || || == ( tp_at t 5 4 ) 0 ! one ( __eng_clo_changes f src path ) {
                         = said T
                         ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat3 where `the closure in argument ` ( nurl_str_int arg ) ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
                     } {}
@@ -33108,7 +33156,7 @@ unsafe @ eng_byte s w i k → i {
         ( wv_trunc places 0 )
         = i 0
         ~ < i n { : i o ( wv_at ops + i 1 ) ( wv_push places ? ( op_is_place o ) o -1 ) = i + i 1 }
-        ( eng_opaque_lends st site places roots )
+        ( eng_opaque_lends st places roots )
         // …and an argument that is no part of a parameter (a value of this
         // frame) is followed by no caller: it may be left holding what the
         // closure's captures hold, as its result may

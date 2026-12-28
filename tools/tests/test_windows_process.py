@@ -95,13 +95,14 @@ class WindowsProcess(unittest.TestCase):
 
     def test_nurl_bat_links_the_objects_the_program_names(self):
         # A name is relative to where nurl.bat was called, though the link runs
-        # in a directory of its own; one with a space is quoted; `-…` is a flag.
+        # in a directory of its own; one with a space or a comma is quoted; a `!`
+        # is a part of the name; `-…` is a flag.
         clang = os.environ.get('CLANG', 'clang')
         work = self.directory / 'own objects'
         work.mkdir()
-        for name, body in (('add2', 'return a + 2;'), ('times3', 'return a * 3;')):
+        for name, body in (('add2', 'return a + 2;'), ('times3!', 'return a * 3;')):
             source = work / f'{name}.c'
-            source.write_text(f'long long {name}(long long a) {{ {body} }}\n')
+            source.write_text(f'long long {name.strip("!")}(long long a) {{ {body} }}\n')
             checked([clang, '-O2', '-c', str(source), '-o', str(work / f'{name} obj.obj')])
         (work / 'main.nu').write_text(
             '& `c` @ add2 i a → i\n& `c` @ times3 i a → i\n'
@@ -113,7 +114,7 @@ class WindowsProcess(unittest.TestCase):
                                   cwd=work, env={**self.env, 'NURL_EXTRA_OBJS': objects},
                                   capture_output=True, timeout=180)
 
-        done = build(f'"add2 obj.obj" "{work / "times3 obj.obj"}" -lgdi32')
+        done = build(f'"add2 obj.obj" "{work / "times3! obj.obj"}" "-Lno,such" -lgdi32')
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
         self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
         absent = build('"no such.obj"')

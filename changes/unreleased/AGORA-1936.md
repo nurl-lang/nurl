@@ -8,5 +8,5 @@
   that runs the closure where one of the two is its own, and else where a closure
   that leaves such a view is handed to a function that ends it - a function such as
   `with_transaction` takes every other closure as before.
-  Migration: store a copy that owns its data (`string_from`), or read the view before
-  the change.
+  Migration: store a copy that owns its data (`string_from`). Where the change is a
+  later line of your own, not one the call makes, reading the view before it does too.
