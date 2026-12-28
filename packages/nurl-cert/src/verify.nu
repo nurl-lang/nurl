@@ -204,6 +204,8 @@ $ `summaries.nu`
             }
             = ai + ai 1
         }
+        // (AGORA-1644: and every function the term has no place for)
+        ? ( cert_open ptext0 ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
         ( __vf_check t assumed_ok `assumed functions in Program.lean match Program.core and coverage.functions` `` )
     } {}
     // Library-boundary summaries (AGORA-1014): load B.summaryTable from
@@ -249,7 +251,7 @@ $ `summaries.nu`
     : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
     ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 5 (its init and unsafe records are there, and its summaries name what a function takes over)` `` )
-    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) ( vec_len [String] . tr0 cut ) ( cert_open ptext0 ) )
+    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) ( cert_open ptext0 ) )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -777,10 +779,13 @@ $ `summaries.nu`
         : b left_f ( reach_left . rc left ( string_data . ( vec_at [FnRow] fns_d fk ) name ) )
         ? | left_f ( nc_is hst `unreached` ) { = good & & left_f ( nc_is hst `unreached` ) ( nc_is hwhy CERT_UNREACHED ) } {
             ? acc_d {
-                // (AGORA-1644: a function with no place in the term is `unsupported`)
-                ? | assumed_f ( reach_left . tr0 cut ( string_data . ( vec_at [FnRow] fns_d fk ) name ) ) { = good ( nc_is hst `unsupported` ) } {
-                    = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
-                }
+                // (AGORA-1644: a function with no place in the term is `unsupported`,
+                // for the reason the translation gives now)
+                ? ( reach_left . tr0 cut ( string_data . ( vec_at [FnRow] fns_d fk ) name ) ) {
+                    = good & ( nc_is hst `unsupported` ) ( string_eq hwhy ( cert_miss_why . tr0 miss ( string_data . ( vec_at [FnRow] fns_d fk ) name ) ) )
+                } { ? assumed_f { = good ( nc_is hst `unsupported` ) } {
+                        = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
+                    } }
             } {
                 : b low | | ( nc_is hst `open` ) ( nc_is hst `unsupported` ) ( nc_is hst `error` )
                 = good ? refused_v | low ( nc_is hst `refused` ) low
@@ -1090,7 +1095,7 @@ $ `summaries.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows i n_left i n_cut b open → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows i n_left b open → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
@@ -1323,7 +1328,7 @@ $ `summaries.nu`
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.fi` ) ) ) ( cert_model_fi model ) ) { = claims_ok F } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
     // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
-    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model n_left n_cut )
+    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model n_left open )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

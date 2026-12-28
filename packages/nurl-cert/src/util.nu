@@ -357,3 +357,7 @@ $ `stdlib/std/path.nu`
     ( nurl_eprint a )
     ( nurl_eprintln b )
 }
+
+// (AGORA-1644) Is the term of Program.lean `text` one whose `main` is an open
+// stub (tolean.nu's `__fn_stub`): functions of the program have no place in it?
+@ cert_open String text → b { ^ ( string_contains text `body := (.seq .panic .panic)` ) }

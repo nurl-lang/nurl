@@ -6365,7 +6365,7 @@ cp packages/nurl-cert/tests/function_with_no_term.nu packages/nurl-cert/tests/fu
 nt="$UR/function_with_no_term"
 "$C" certify "$nt.nu" "${CA[@]}" > "$UR/nt.out" 2>&1; crc=$?
 "$C" verify "$nt.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$UR/nt.vout" 2>&1; vrc=$?
-if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/nt.out" && grep -q "left out: 2 function" "$UR/nt.out" \
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/nt.out" && grep -q "left out: 3 function" "$UR/nt.out" \
     && grep -q "C.CompletesOpen assumed P P' → C.AssumedOK (C.openA assumed P P') P'" "$nt.cert/Claims.lean" \
     && python3 - "$nt.cert/manifest.json" <<'EOF'
 import json, sys
@@ -6377,6 +6377,9 @@ assert "it can not be assumed (type %u8*)" in st["raw_of"]["reason"], st["raw_of
 assert "as raw_of, which it calls or hands on, is none" in st["shown"]["reason"], st["shown"]
 ids = [r["id"] for r in m["ledger"]]
 assert "left-out-functions" in ids and "assumed-fn:main" in ids, ids
+for c in m["claims"]:
+    if c["id"] in ("M.safe", "M.leak", "N.cap"):
+        assert "left-out-functions" in c["premises"], c
 assert "the ones left out keep the language's rules" in m["claims"][0]["sentence"]["en"]
 assert "stdio.out" in [c["class"] for c in m["capabilities"]["classes"]], m["capabilities"]
 EOF
@@ -6400,20 +6403,27 @@ EOF
 "$C" certify "$UR/no_term_stale.nu" "${CA[@]}" > "$UR/st.out" 2>&1; crc=$?
 if [ "$crc" = 3 ] && head -1 "$UR/st.out" | grep -q "^refused"; then ok "a view read after its Vec grew, in a function that is checked: refused all the same"
 else bad "a fault in a checked function beside one with no term (rc $crc)"; head -3 "$UR/st.out" | sed 's/^/        /'; fi
-# (the stub closed again in Program.lean, and a left-out function's row dropped)
-urok=1
-rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
-sed -i 's/body := (.seq .panic .panic)/body := (.seq .skip .panic)/' "$UR/w/Program.lean"
-"$C" verify "$UR/w" --formal "$ROOT/formal" > /dev/null 2>&1 && urok=0
-rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
-python3 - "$UR/w/manifest.json" <<'EOF'
-import json, sys
-p = sys.argv[1]; m = json.load(open(p)); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]
-open(p, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+# (each tampered with alone, its hash made again, so that verify fails for it)
+ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
+    rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
+    python3 - "$UR/w" "$3" <<'EOF' || { bad "verify: $1: the bundle could not be edited"; return; }
+import hashlib, json, sys
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json")); t = open(d + "/Program.lean").read()
+was = (json.dumps(m), t); ns = {"m": m, "t": t}
+exec(sys.argv[2], ns)
+assert (json.dumps(ns["m"]), ns["t"]) != was
+open(d + "/Program.lean", "w").write(ns["t"])
+ns["m"]["hashes"]["program_lean"] = hashlib.sha256(ns["t"].encode()).hexdigest()
+open(d + "/manifest.json", "w").write(json.dumps(ns["m"], indent=2, ensure_ascii=False) + "\n")
 EOF
-"$C" verify "$UR/w" --formal "$ROOT/formal" > /dev/null 2>&1 && urok=0
-if [ "$urok" = 1 ]; then ok "verify: main's stub closed in the term, or the row of the functions left out dropped, fails"
-else bad "verify: an open stub's tampering"; fi
+    if "$C" verify "$UR/w" --formal "$ROOT/formal" > "$UR/w.out" 2>&1; then bad "verify: $1: accepted"
+    elif grep -q "FAIL  .*$2" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: $1: refused"
+    else bad "verify: $1: refused, but not for it"; grep FAIL "$UR/w.out" | head -5 | sed 's/^/        /'; fi
+}
+ntamper "main's stub closed again in the term" "Program.lean" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
+ntamper "the row of the functions left out dropped" "ledger" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "a claim that does not name that row" "claims" 'm["claims"][0]["premises"].remove("left-out-functions")'
+ntamper "a function left out for no reason" "coverage" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

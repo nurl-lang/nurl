@@ -262,10 +262,6 @@ $ `parts.nu`
     ^ ? ( cert_open text ) ( __cl_open o ) o
 }
 
-// (AGORA-1644) Is the term of Program.lean `text` one whose `main` is an open
-// stub (tolean.nu's `__fn_stub`): functions of the program have no place in it?
-@ cert_open String text → b { ^ ( string_contains text `body := (.seq .panic .panic)` ) }
-
 // (AGORA-1644) The conditional template `text` as a term with an open stub
 // has it: over every completion that may hold more functions past the
 // program's own (`C.CompletesOpen`), each assumed as the listed ones are

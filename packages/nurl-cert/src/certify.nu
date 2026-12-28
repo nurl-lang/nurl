@@ -698,6 +698,13 @@ open A2 C
     ^ -1
 }
 
+// Why function `name` is not covered, as `miss` says; "" when it is.
+@ cert_miss_why ( Vec TlMiss ) miss s name → String {
+    : i k ( __ct_miss_at miss name )
+    ? < k 0 { ^ ( string_new ) } {}
+    ^ ( string_clone . ( vec_at [TlMiss] miss k ) why )
+}
+
 // The index in `miss` of its entry with an empty name (the translation
 // stopped, or never reached the functions), or -1.
 @ __ct_stop_ix ( Vec TlMiss ) miss → i {
@@ -1086,12 +1093,16 @@ open A2 C
     ^ ( string_new )
 }
 
+// (AGORA-1644) The ledger row of the functions the term has no place for,
+// and the premise that names it.
+: s CERT_LEFT_OUT `left-out-functions`
+
 // `elab`: the bundle has Elab.lean, so the term is the kernel's
 // (`Cert.elab`): the translation is what is left of it, the core IR's
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left i n_cut → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -1194,12 +1205,13 @@ open A2 C
         }
         = k + k 1
     }
-    // (AGORA-1644) the functions the term has no place for
-    ? > n_cut 0 {
-        ( json_arr_push L ( mj_row `left-out-functions` `the functions of the program that a run can enter and the term has no place for: each that can be neither translated nor assumed, and each that calls or hands on one (coverage.functions names them, status unsupported, with why)`
-        ? globs `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn, and that no make of a global enters one that is spawned; nothing of them is checked. main, which reaches them, is an open stub (assumed-fn:main)`
-        ? threads `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn; nothing of them is checked. main, which reaches them, is an open stub (assumed-fn:main)`
-        `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK), whatever they call; nothing of them is checked. main, which reaches them, is an open stub (assumed-fn:main)`
+    // (AGORA-1644) the functions the term has no place for, main's own body
+    // among them
+    ? open {
+        ( json_arr_push L ( mj_row CERT_LEFT_OUT `the functions of the program that a run can enter and the term has no place for: each that can be neither translated nor assumed, and each that calls or hands on one, main's body among them (coverage.functions names them, status unsupported, with why)`
+        ? globs `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn, and that no make of a global enters one that is spawned; nothing of them is checked. main is an open stub (assumed-fn:main)`
+        ? threads `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn; nothing of them is checked. main is an open stub (assumed-fn:main)`
+        `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK), whatever they call; nothing of them is checked. main is an open stub (assumed-fn:main)`
         `Program.core, packages/nurl-cert/src/reach.nu, formal/C/Complete.lean` `assumed (not translated, not modelled)` mc ) )
     } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
@@ -2213,6 +2225,8 @@ open A2 C
             ( vec_push [String] assumed_ids ( cert_assumed_id ( string_data . sb name ) ) )
             = si + si 1
         }
+        // (AGORA-1644: and every function the term has no place for)
+        ? ( cert_open . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
     } {}
     : Json m ( json_obj_new )
     ( mj_str m `schema` CERT_SCHEMA )
@@ -2447,7 +2461,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( vec_len [String] . tr cut ) ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
@@ -2490,10 +2504,10 @@ open A2 C
             ( nurl_print_int ( vec_len [AssumedRow] assumed_rows ) )
             ( nurl_println ` function(s)` )
         } {}
-        ? > ( vec_len [String] . tr cut ) 0 {
+        ? ( cert_open . tr lean ) {
             ( nurl_print `  left out: ` )
-            ( nurl_print_int ( vec_len [String] . tr cut ) )
-            ( nurl_println ` function(s) with no term, or above one: main is assumed, whatever it calls` )
+            ( nurl_print_int + ( vec_len [String] . tr cut ) 1 )
+            ( nurl_println ` function(s) with no term, or above one, main's body among them: assumed, whatever they call` )
         } {}
         ? > ( vec_len [String] . rc left ) 0 {
             ( nurl_print `  no run enters: ` )

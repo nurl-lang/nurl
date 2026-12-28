@@ -65,6 +65,13 @@ and nothing is proved. `certify` also needs `nurlc`; `verify` needs nurlc
 only for `--rebuild`, and clang only to re-check a bound object file
 (below).
 
+**Exit 0** says that the program is `accepted`: a certificate was made, and
+nothing that was checked is wrong. How much was checked is in the bundle, not in
+the exit code. `certify` prints it, a claim is `proved` only where no function
+is assumed, and one with an assumed function or with functions left out is
+`assumed`. A script that needs the whole program checked reads each M claim's
+`status` in the manifest and asks for `proved`.
+
 **Fail closed.** A program the checker refuses (exit 3) or the translation
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the
 reason in the manifest. A bundle is replaced whole: certify writes it into
@@ -340,7 +347,8 @@ functions are spawned (`spawns ++ ex`).
   why: that it can be neither translated nor assumed, or the function with
   no term that it reaches.
 - The ledger has a row for them, `left-out-functions`, beside
-  `assumed-fn:main`, and the claims' sentences say that they are assumed.
+  `assumed-fn:main`; the premises of the claims name both, and the claims'
+  sentences say that they are assumed.
 - `N.cap` still counts what they do: the capabilities are read off the whole
   of `Program.core`.
 - A fault in a function that is checked is refused as in any program.
