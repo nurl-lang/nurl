@@ -13,7 +13,7 @@ The first version in this repository. Requires NURL 0.106.0.
 - `--root`, `--tmp` and `--home`: the directories the guest sees, the first for
   reading only. Neither `..` nor a link leads out of them.
 - `--net` and `--env`: without them there is no network, and of the host's
-  environment only what is harmless.
+  environment only the few variables the README names.
 - `--system`: flat binaries on bare metal, with a serial port and a finisher.
 - `--fuel`, `--mem`, `--trace`, `--strace` and `--stats`.
 - The same as a library.

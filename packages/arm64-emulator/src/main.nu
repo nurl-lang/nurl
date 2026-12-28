@@ -48,7 +48,8 @@ $ `load.nu`
         T v → {
             ?? ( string_to_int v ) {
                 T n → { ^ n }
-                F e → { ^ dflt }
+                // not a number: what the checks refuse
+                F e → { ^ -1 }
             }
         }
         F → { ^ dflt }
@@ -176,8 +177,7 @@ $ `load.nu`
 }
 
 @ env_plain String name → b {
-    ? ( string_starts_with name `LC_` ) { ^ T } {}
-    : ( Vec String ) plain ( string_split ( string_from `PATH HOME TERM LANG LANGUAGE TZ` ) ` ` )
+    : ( Vec String ) plain ( string_split ( string_from `PATH HOME TERM TZ LANG LANGUAGE LC_ALL LC_COLLATE LC_CTYPE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME` ) ` ` )
     ~ p plain { ? ( string_eq p name ) { ^ T } {} }
     ^ F
 }

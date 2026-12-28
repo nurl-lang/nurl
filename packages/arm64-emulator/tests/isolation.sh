@@ -91,6 +91,21 @@ int main(int n, char **v) {
 EOF
 "$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/try.c" -o "$W/try" > "$W/log" 2>&1 || { cat "$W/log"; exit 1; }
 
+cat > "$W/look.c" <<'EOF'
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+  char b[4096];
+  int f = open("/other/self/environ", O_RDONLY), n = f < 0 ? -1 : read(f, b, sizeof b);
+  for (int k = 0; k + 9 <= n; k++)
+    if (!memcmp(b + k, "SECRET-42", 9)) puts("REACHED");
+  puts("looked");
+}
+EOF
+"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/look.c" -o "$W/look" 2> /dev/null
+
 want='key none, given yes, term dumb
 connect -1 1
 processes 64'
@@ -123,6 +138,37 @@ if ! grep -q "^processes" "$W/got"; then bad "--root /: the program did not run"
 # /proc given as the root, as a directory that has one mounted would
 env -i API_KEY=SECRET-42 "$EMU" --mem 24 --root /proc "$W/try" /self > "$W/got" 2>&1
 if ! grep -q "^processes" "$W/got"; then bad "--root /proc: the program did not run"; elif grep -q REACHED "$W/got"; then bad "--root /proc"; else echo "PASS --root /proc shows nothing"; fi
+
+# One directory in two places: the root lies in --tmp by another path. The
+# program can put a link in the root's place; the root is then not there.
+if unshare -Urm true 2> /dev/null; then
+    rm -rf "$W/out" "$W/t" && mkdir -p "$W/out" "$W/t/inner" "$W/mnt"
+    echo SECRET-42 > "$W/out/secret"
+    unshare -Urm sh -c 'mount --bind "$1/t" "$1/mnt" && exec env -i "$2" --mem 24 --tmp "$1/t" --root "$1/mnt/inner" "$1/try" "$1/out"' sh "$W" "$EMU" > "$W/got" 2>&1
+    if ! grep -q "^processes" "$W/got"; then bad "a mount: the program did not run: $(head -3 "$W/got")"
+    elif grep -q REACHED "$W/got" || [ "$(cat "$W/out/secret")" != SECRET-42 ]; then bad "a mount: $(grep REACHED "$W/got")"
+    else echo "PASS one directory mounted in two places"; fi
+    unshare -Urmpf sh -c 'mount --bind "$1/r" "$1/mnt" && mkdir -p "$1/mnt/other" && mount -t proc proc "$1/mnt/other" && exec env -i API_KEY=SECRET-42 "$2" --mem 24 --root "$1/mnt" "$1/look"' sh "$W" "$EMU" > "$W/got" 2>&1
+    if ! grep -q "^looked" "$W/got"; then echo "skipped another /proc: $(head -1 "$W/got")"
+    elif grep -q REACHED "$W/got"; then bad "another /proc: $(grep REACHED "$W/got")"
+    else echo "PASS another /proc shows nothing"; fi
+else
+    echo "skipped the mounts: no user namespaces"
+fi
+
+# all processes together have the fuel that was given
+cat > "$W/spin.c" <<'EOF'
+#include <unistd.h>
+int main(void) {
+  for (int k = 0; k < 5; k++) fork();
+  for (volatile long n = 0;; n++) {
+  }
+}
+EOF
+"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/spin.c" -o "$W/spin" 2> /dev/null
+"$EMU" --mem 24 --fuel 3000000 --stats "$W/spin" > "$W/got" 2>&1
+steps=$(grep -oE '[0-9]+ instructions' "$W/got" | sort -n | tail -1 | cut -d' ' -f1)
+if [ "${steps:-0}" -ge 2900000 ] && [ "$steps" -le 3100000 ]; then echo "PASS fuel is for all processes together"; else bad "fuel: ${steps:-no} instructions: $(cat "$W/got")"; fi
 
 refused() { # name, options…
     name=$1

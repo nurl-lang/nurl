@@ -30,6 +30,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/bufio.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/fs.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/thread.nu`
 $ `cpu.nu`
@@ -318,7 +319,8 @@ $ `mem.nu`
         . m moved
         0
         0
-        . m proc_dev
+        ( vec_clone [i] . m areas )
+        ( vec_clone [i] . m devices )
         . m net
         . m multi
     }
@@ -400,6 +402,8 @@ $ `mem.nu`
     i len
     i body
     i off
+    b writes  // what is written here goes to the file
+    b may  // mprotect can make it so
     ( Vec u ) seen  // what the memory held when it was last compared
 }
 
@@ -479,7 +483,8 @@ $ `mem.nu`
     i moved  // how many of SysState.moves its directories have followed
     i links_seen  // and after the last one
     i unwritten  // files the host had not taken when machine_run ended
-    i proc_dev  // the device of the host's /proc, 0 before it was asked for
+    ( Vec i ) areas  // device and inode of root, tmp and home, as they were given
+    ( Vec i ) devices  // of the host, in turn: number, and 1 when a guest does not see it
     b net  // may it open connections? machine_set_net
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
 }
@@ -566,7 +571,8 @@ $ `mem.nu`
         0
         0
         0
-        0
+        ( vec_zeroed [i] 6 )
+        ( vec_new [i] )
         F
         F
     }
@@ -617,11 +623,26 @@ $ `mem.nu`
 // How many processes a guest can have at a time: each has a window of its own.
 : i PROCESS_LIMIT 64
 
+// Remember which directory an area is, so that no other can take its place.
+@ area_mark inout Machine m i at String dir → v {
+    ( vec_set [i] . m areas at 0 )
+    ( vec_set [i] . m areas + at 1 0 )
+    ? == ( string_len dir ) 0 { ^ v } {}
+    ?? ( fs_lstat ( string_data dir ) ) {
+        F e → {}
+        T st → {
+            ( vec_set [i] . m areas at . st dev )
+            ( vec_set [i] . m areas + at 1 . st ino )
+        }
+    }
+}
+
 // Configure the guest filesystem root and the program path. The root
 // is stripped of trailing slashes; an empty root leaves the guest
 // without a filesystem (path syscalls return ENOENT).
 @ machine_set_root inout Machine m String root String prog → v {
     = . m root ( host_dir root )
+    ( area_mark m 0 . m root )
     = . m prog ( string_clone prog )
 }
 
@@ -630,6 +651,7 @@ $ `mem.nu`
 // the guest without a writable area.
 @ machine_set_tmp inout Machine m String tmp → v {
     = . m tmp ( host_dir tmp )
+    ( area_mark m 2 . m tmp )
 }
 
 // map the guest $HOME (the canonical guest path /home/guest, see
@@ -639,6 +661,7 @@ $ `mem.nu`
 // view is deterministic and no host path leaks into the guest env.
 @ machine_set_home inout Machine m String home → v {
     = . m home ( host_dir home )
+    ( area_mark m 4 . m home )
 }
 
 // Set up the brk heap and the mmap allocator after the ELF is loaded:

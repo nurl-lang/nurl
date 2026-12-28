@@ -33,7 +33,8 @@ otherwise.
 A program gets what it is given and nothing else. By default that is its
 arguments, the standard streams and a few variables.
 
-- **Environment**: `PATH`, `HOME`, `TERM`, `LANG`, `LANGUAGE`, `LC_*` and `TZ`.
+- **Environment**: `PATH`, `HOME`, `TERM`, `TZ`, and what sets the language (`LANG`,
+  `LANGUAGE`, `LC_ALL` and its kind).
   `--env NAME` passes another one, `--env NAME=VALUE` one with that value.
 - **Network**: none. With `--net` it may open TCP connections to anywhere the host
   can, the host itself and its local network included.
@@ -47,17 +48,18 @@ arguments, the standard streams and a few variables.
   says so.
 
 A path is resolved one name at a time in the guest's view, links included, so
-neither `..` nor a link leads out of the directory. `/proc` of the host is never
-shown. A directory that can be written must not hold another one that is given,
+neither `..` nor a link leads out of the directory. `/proc`, `/sys` and other
+filesystems that show the kernel's state are never there. A directory that can be written must not hold another one that is given,
 for the program could put a link in its place; the emulator refuses to start then.
-Lying in the read-only `--root` is fine.
+Lying in the read-only `--root` is fine. A file that is no longer the one that was
+opened is not written to.
 
 What this does not cover:
 
 - Others on the host who change the directories while the program runs.
 - Links the program leaves behind in `--tmp` and `--home`. They cannot lead the
   program out, but they can lead you: look before you follow them.
-- Disk space, and the memory open files take. `--fuel` bounds the instructions;
+- Disk space, and the memory open files take. `--fuel` bounds the instructions of all processes together;
   for a program you do not trust, set limits with the means of the host too.
 
 The emulator is ordinary NURL without `unsafe`, so an instruction or a system call

@@ -641,6 +641,7 @@ $ `load.nu`
     ? | | < count 0 & != kind 1 != kind 11 | == out 9 == out 0 {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
+    : ~ i mode 0
     ? & != offp 0 ! ( mem_ok . m mem offp 8 ) { ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v } {}
     : ~ i ofd 0
     : ~ i body 0
@@ -649,8 +650,11 @@ $ `load.nu`
         T f → {
             = ofd . f ofd
             = body . f body
+            = mode & . f flags O_ACCMODE
         }
     }
+    ? == mode 1 { ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v } {}
+    ( shared_sync m )
     : i pos ? == offp 0 ( ofd_pos m ofd ) ( mem_r64 . m mem offp )
     ? < pos 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     : ( Vec u ) data ( body_read m body pos ? < count 1048576 count 1048576 )
@@ -717,6 +721,7 @@ $ `load.nu`
     : b nofollow != & flags O_NOFOLLOW 0
     : b follow ? nofollow F T
     : b create != & flags O_CREAT 0
+    ? & create != & flags O_DIRECTORY 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     // before anything is made or emptied
     ? < ( gf_fd_alloc m ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EMFILE ) ^ v } {}
     ?? ( gf_resolve_area m area rel follow create ) {
@@ -871,6 +876,7 @@ $ `load.nu`
                     F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
                     T _ → {
                         ( dir_moved m . gp guest ( string_new ) )
+                        ( dir_moved m ( gf_in_root m . gp host ) ( string_new ) )
                         ( cpu_wz . m cpu 0 0 )
                     }
                 }
@@ -1013,6 +1019,7 @@ $ `load.nu`
             : GuestFd g ( guest_fd_new )
             = . g kind 2
             = . g flags flags
+            = . g sflags ? != & flags 0x80000 0 2 0
             = . g off off
             = . g size cnt
             = . g st ( gstat_from st )
@@ -1242,6 +1249,7 @@ $ `load.nu`
 
 // The directory `from` is called `to` now, or gone when that is empty.
 @ dir_moved inout Machine m String from String to → v {
+    ? == ( string_len from ) 0 { ^ v } {}
     ( locked_update [SysState] . m sys \ inout SysState s → v {
         ( vec_push [String] . s moves ( string_clone from ) )
         ( vec_push [String] . s moves ( string_clone to ) )
@@ -1318,8 +1326,13 @@ $ `load.nu`
                             ( body_renamed m . from host . to host )
                             ? ! isdir { ( cpu_wz . m cpu 0 0 ) ^ v } {}
                             // an empty one that was there is gone
-                            ? replaced { ( dir_moved m . to guest ( string_new ) ) } {}
+                            : String none ( string_new )
+                            ? replaced {
+                                ( dir_moved m . to guest none )
+                                ( dir_moved m ( gf_in_root m . to host ) none )
+                            } {}
                             ( dir_moved m . from guest . to guest )
+                            ( dir_moved m ( gf_in_root m . from host ) ( gf_in_root m . to host ) )
                             ( cpu_wz . m cpu 0 0 )
                         }
                     }
@@ -1715,6 +1728,11 @@ $ `load.nu`
                             // pipes: O_LARGEFILE always, plus O_NONBLOCK
                             ( cpu_wz . m cpu 0 | | 32768 ? != & . f sflags 1 0 2048 0 . f pdir )
                         } {
+                            ? & >= . f kind 6 <= . f kind 8 {
+                                // sockets and eventfds: read and write
+                                ( cpu_wz . m cpu 0 | 2 ? != & . f sflags 1 0 2048 0 )
+                                ^ v
+                            } {}
                             : i shared ? & | == . f kind 1 == . f kind 11 ( ofd_append m . f ofd ) O_APPEND 0
                             ( cpu_wz . m cpu 0 | & . f flags ~ O_APPEND shared )
                         }
@@ -1732,10 +1750,17 @@ $ `load.nu`
             ? | == kind -1 == kind 0 {
                 ( cpu_wz . m cpu 0 - 0 LINUX_EBADF )
             } {
-                ? == kind 9 {
+                ? & >= kind 6 <= kind 9 {
                     ( vec_update [GuestFd] . m fds fd \ inout GuestFd g → v {
                         = . g sflags | & . g sflags ~ 1 ? != & arg 2048 0 1 0
                     } )
+                } {}
+                ? == kind 6 {
+                    // how long a read of the connection waits: see sock_probe
+                    ?? ( vec_get [GuestFd] . m fds fd ) {
+                        F → {}
+                        T f → { ? == . f sstate 1 { : TcpConn conn ( mem_dup . f conn ) ( tcp_set_timeout conn ? != & arg 2048 0 1 0 ) } {} }
+                    }
                 } {}
                 ? | == kind 1 == kind 11 {
                     // O_APPEND belongs to the open file, whatever descriptor
@@ -1793,10 +1818,10 @@ $ `load.nu`
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
     : b file == & flags 0x20 0
+    : ~ i mode 0
     ? file {
         : i kind ( fd_kind m fd )
         ? & != kind 1 != kind 11 { ( cpu_wz . m cpu 0 - 0 ? == kind 0 LINUX_EBADF LINUX_EACCES ) ^ v } {}
-        : ~ i mode 0
         ?? ( vec_get [GuestFd] . m fds fd ) {
             F → {}
             T f → { = mode & . f flags O_ACCMODE }
@@ -1838,8 +1863,11 @@ $ `load.nu`
             F → {}
             T f → { = body . f body }
         }
-        // MAP_SHARED and PROT_WRITE on a file open for writing
-        ? & & != & flags 1 0 != & ( cpu_rz . m cpu 2 ) 2 0 == ( fd_kind m fd ) 11 { ( shared_add m base need body offset ) } {}
+        // MAP_SHARED: to see what others write, and with PROT_WRITE on a file
+        // open for that to write itself
+        ? != & flags 1 0 {
+            ( shared_add m base need body offset != & ( cpu_rz . m cpu 2 ) 2 0 & == ( fd_kind m fd ) 11 == mode 2 )
+        } {}
     } {}
     ( cpu_wz . m cpu 0 base )
 }
@@ -1867,6 +1895,9 @@ $ `load.nu`
     // protections are not enforced; the range must be valid
     ? | <= length 0 ! ( mem_ok . m mem addr length ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v
+    } {}
+    ? != & ( cpu_rz . m cpu 2 ) 2 0 {
+        ? ! ( shared_unprotect m addr length ) { ( cpu_wz . m cpu 0 - 0 LINUX_EACCES ) ^ v } {}
     } {}
     ( cpu_wz . m cpu 0 0 )
 }
@@ -2056,7 +2087,9 @@ $ `load.nu`
     ? | < length 0 ! ( mem_ok . m mem addr length ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v
     } {}
-    ( cpu_wz . m cpu 0 0 )
+    // MADV_DONTNEED promises that the memory is as new afterwards; what does not
+    // do that must not say it did. The rest is advice.
+    ( cpu_wz . m cpu 0 ? == & ( cpu_rz . m cpu 2 ) 0xFFFFFFFF 4 - 0 LINUX_EINVAL 0 )
 }
 
 // ── unknown numbers ───────────────────────────────────────────────
@@ -2083,17 +2116,18 @@ $ `load.nu`
 // Wake up to nr parked threads blocked on the futex word uaddr;
 // returns how many were woken. Shared by FUTEX_WAKE and the
 // CLONE_CHILD_CLEARTID exit path.
-@ futex_wake_addr inout Machine m i uaddr i nr → i {
+@ futex_wake_addr inout Machine m i uaddr i nr i mask → i {
     : ~ i woken 0
     : ~ i k 0
     ~ & < k ( vec_len [Cpu] . m parked ) < woken nr {
         : ~ i st -1
         : ~ i wa -1
+        : ~ i wm 0
         ?? ( vec_get [Cpu] . m parked k ) {
             F → {}
-            T c → { = st . c tstate = wa . c wait_addr }
+            T c → { = st . c tstate = wa . c wait_addr = wm . c wait_mask }
         }
-        ? & == st 1 == wa uaddr {
+        ? & & == st 1 == wa uaddr != & wm mask 0 {
             ( vec_update [Cpu] . m parked k \ inout Cpu p → v {
                 = . p tstate 0
                 = . p wait_addr -1
@@ -2126,7 +2160,7 @@ $ `load.nu`
     : i most ( vi_sx32 ( cpu_rz . m cpu 3 ) )
     ? | ! ( mem_ok . m mem to 4 ) < most 0 { ( cpu_wz . m cpu 0 - 0 ? < most 0 LINUX_EINVAL LINUX_EFAULT ) ^ v } {}
     ? & checked != ( mem_r32 . m mem uaddr ) & ( cpu_rz . m cpu 5 ) 0xFFFFFFFF { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
-    : i woken ( futex_wake_addr m uaddr val )
+    : i woken ( futex_wake_addr m uaddr val -1 )
     : ~ i moved 0
     : ~ i k 0
     ~ < k ( vec_len [Cpu] . m parked ) {
@@ -2185,9 +2219,13 @@ $ `load.nu`
     ? ! ( mem_ok . m mem uaddr 4 ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_EFAULT ) ^ v
     } {}
+    // the bit sets of 9 and 10; a wait or a wake without one is for all
+    : i mask ? | == cmd 9 == cmd 10 & ( cpu_rz . m cpu 5 ) 0xFFFFFFFF 0xFFFFFFFF
+    ? == mask 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
+    = . . m cpu wait_mask mask
     ?? cmd {
-        1 → { ( cpu_wz . m cpu 0 ( futex_wake_addr m uaddr val ) ) }
-        10 → { ( cpu_wz . m cpu 0 ( futex_wake_addr m uaddr val ) ) }
+        1 → { ( cpu_wz . m cpu 0 ( futex_wake_addr m uaddr val -1 ) ) }
+        10 → { ( cpu_wz . m cpu 0 ( futex_wake_addr m uaddr val mask ) ) }
         0 → { ( futex_wait m uaddr val op timeout ) }
         9 → { ( futex_wait m uaddr val op timeout ) }
         3 → { ( futex_requeue m uaddr val F ) }
@@ -2239,7 +2277,7 @@ $ `load.nu`
     : ~ i j 0
     ~ < j ( vec_len [SharedMap] . m shared ) {
         : SharedMap s ( vec_at [SharedMap] . m shared j )
-        ( shared_add child . s addr . s len . s body . s off )
+        ( shared_add child . s addr . s len . s body . s off . s writes . s may )
         = j + j 1
     }
     ? != stack 0 { = . . child cpu sp stack } {}
@@ -2338,7 +2376,7 @@ $ `load.nu`
     ? != ct 0 {
         ? ( mem_ok . m mem ct 4 ) {
             ( mem_w32 . m mem ct 0 )
-            ( futex_wake_addr m ct 2147483647 )
+            ( futex_wake_addr m ct 2147483647 -1 )
         } {}
     } {}
 }
@@ -3473,7 +3511,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
             = pipe ( mem_dup . f pipe )
         }
     }
-    ? == kind -1 { ^ POLLNVAL } {}
+    ? | == kind -1 == kind 0 { ^ POLLNVAL } {}
     ? == kind 1 { ^ & ev 7 } {}  // file: POLLIN|POLLPRI|POLLOUT
     ? == kind 11 { ^ & ev 7 } {}  // writable file: same
     ? == kind 9 {
@@ -3484,22 +3522,11 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
         } )
         : i nwrite ( locked_apply [PipeState i] pipe \ inout PipeState p → i { ^ . p nwrite } )
         : i nread ( locked_apply [PipeState i] pipe \ inout PipeState p → i { ^ . p nread } )
+        // that the other side is gone is said whether asked for or not
         ? == pdir 0 {
-            : ~ i r 0
-            ? & ev POLLIN {
-                ? | > avail 0 == nwrite 0 { = r | r POLLIN } {}
-            } {}
-            ^ r
+            ^ | ? > avail 0 & ev POLLIN 0 ? == nwrite 0 POLLHUP 0
         } {
-            : ~ i r 0
-            ? & ev POLLOUT {
-                ? > - PIPE_CAP avail 0 {
-                    = r | r POLLOUT
-                } {
-                    ? == nread 0 { = r | r | POLLOUT POLLERR } {}
-                }
-            } {}
-            ^ r
+            ^ | ? > - PIPE_CAP avail 0 & ev POLLOUT 0 ? == nread 0 POLLERR 0
         }
     } {}
     ? == kind 2 { ^ & ev POLLIN } {}  // dir: readable
@@ -3639,14 +3666,14 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ~ <= which 3 {
         : i set ( cpu_rz . m cpu which )
         : i ev ?? which { 1 → POLLIN 2 → POLLOUT _ → POLLPRI }
-        ? & != set 0 != which 3 {
+        ? != set 0 {
             : ~ i fd 0
             ~ < fd nfds {
                 : i at / fd 64
                 ? != & >> ( mem_r64 . m mem + set * at 8 ) % fd 64 1 0 {
                     ? == ( fd_kind m fd ) 0 { ( poll_answer m - 0 LINUX_EBADF ) ^ v } {}
                     // the end of what is read counts as something to read
-                    ? != ( ppoll_one m fd ev 1 ) 0 {
+                    ? & != which 3 != ( ppoll_one m fd ev 1 ) 0 {
                         : i w + * - which 1 words at
                         ( vec_set [i] out w | ( vec_at [i] out w ) << 1 % fd 64 )
                         = ready + ready 1
@@ -3917,6 +3944,8 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     = . . m cpu pend_fd -1
     = . . m cpu pend_buf 0
     = . m parked ( vec_new [Cpu] )
+    // whichever thread it was, it is the process now
+    = . . m cpu tid . m pid
     = . m prog ( string_clone abs )
     = . m exit_code 0
     = . m bad_word 0

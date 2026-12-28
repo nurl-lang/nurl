@@ -29,6 +29,7 @@ $ `machine.nu`
     GNotFound  // a component does not exist    → ENOENT
     GNotDir  // a component is not a directory → ENOTDIR
     GLoop  // more than 40 symlinks         → ELOOP
+    GIsDir  // what may only be a directory, where a file is to be made
     GEscape  // `..` above the guest root     → EACCES
     GIo  // a host read/readlink failed   → EIO
     GEfault  // a bad guest buffer            → EFAULT
@@ -43,6 +44,7 @@ $ `machine.nu`
         GNotFound → { ^ 2 }
         GNotDir → { ^ 20 }
         GLoop → { ^ 40 }
+        GIsDir → { ^ 21 }
         GEscape → { ^ 13 }
         GIo → { ^ 5 }
         GEfault → { ^ 14 }
@@ -183,12 +185,14 @@ $ `machine.nu`
 // a link inside one area can never name a host path outside it.
 @ gf_resolve_area inout Machine m String hostroot String abspath b follow_final b allow_missing → !GFPath GFErr {
     ? == ( string_len hostroot ) 0 { ^ @ !GFPath GFErr { F GNoRoot } } {}
+    ? ! ( gf_area_same m hostroot ) { ^ @ !GFPath GFErr { F GNotFound } } {}
     : ~ String pending ( string_clone abspath )
     // a path has one allowance, also when gf_clean has walked a part of it
     : ~ i links . m links
     = . m links 0
     = . m links_seen links
     : ~ b going T
+    : ~ b linked F
     ~ going {
         : ( Vec String ) segs ( gf_segments pending )
         : b wantdir ( gf_wants_dir pending )
@@ -212,16 +216,17 @@ $ `machine.nu`
                     F e → {
                         // the final component may be about to be
                         // created (O_CREAT); anything else is ENOENT
-                        ? & last allow_missing {
+                        ? & & last allow_missing | ! wantdir ! linked {
                             ^ @ !GFPath GFErr { T @ GFPath { host_try ( gf_guest_join cur seg ) } }
                         } {}
-                        ^ @ !GFPath GFErr { F GNotFound }
+                        ^ @ !GFPath GFErr { F ? & last allow_missing GIsDir GNotFound }
                     }
                     T st → {
                         // mounted somewhere else it is the same
-                        ? ( gf_is_proc m st ) { ^ @ !GFPath GFErr { F GNotFound } } {}
+                        ? ( gf_dev_hidden m st host_try ) { ^ @ !GFPath GFErr { F GNotFound } } {}
                         ? & ( stat_is_symlink st ) | | ! last follow_final wantdir {
                             = links + links 1
+                            = linked last
                             = . m links_seen links
                             ? > links 40 { ^ @ !GFPath GFErr { F GLoop } } {}
                             ?? ( fs_readlink ( string_data host_try ) ) {
@@ -385,19 +390,42 @@ $ `machine.nu`
     ^ | ( string_eq inner outer ) ( gf_host_below inner outer )
 }
 
-@ gf_is_proc inout Machine m FileStat st → b {
-    ? == . m proc_dev 0 {
-        = . m proc_dev -1
-        ?? ( fs_lstat `/proc/self` ) {
-            F e → {}
-            T p → {
-                : GStat g ( gstat_from p )
-                = . m proc_dev . g dev
-            }
+// Is the area still the directory that was given, and one a guest may see? The
+// host follows links on the way to it. Should a program manage to change that
+// way, by a mount that shows one directory in two places, this finds another
+// directory there.
+@ gf_area_same inout Machine m String hostroot → b {
+    : i at ? ( string_eq hostroot . m tmp ) 2 ? ( string_eq hostroot . m home ) 4 0
+    ?? ( fs_lstat ( string_data hostroot ) ) {
+        F e → { ^ F }
+        T st → {
+            : GStat g ( gstat_from st )
+            : i ino ( vec_at [i] . m areas + at 1 )
+            ? & != ino 0 | != ino . g ino != ( vec_at [i] . m areas at ) . g dev { ^ F } {}
+            ^ & ! ( gf_host_hidden hostroot ) ! ( gf_dev_hidden m st hostroot )
         }
-    } {}
+    }
+}
+
+// A filesystem that has neither blocks nor inodes to count holds no files but
+// shows the kernel's state: /proc, wherever it is mounted, /sys and the like.
+// Asked once for every device.
+@ gf_dev_hidden inout Machine m FileStat st String host → b {
     : GStat g ( gstat_from st )
-    ^ == . g dev . m proc_dev
+    : ~ i k 0
+    ~ < k ( vec_len [i] . m devices ) {
+        ? == ( vec_at [i] . m devices k ) . g dev { ^ == ( vec_at [i] . m devices + k 1 ) 1 } {}
+        = k + k 2
+    }
+    // a link is on the device of its directory, but statfs would follow it
+    ? ( stat_is_symlink st ) { ^ F } {}
+    : b hidden ?? ( fs_statfs ( string_data host ) ) {
+        F e → F
+        T s → & == . s blocks 0 == . s files 0
+    }
+    ( vec_push [i] . m devices . g dev )
+    ( vec_push [i] . m devices ? hidden 1 0 )
+    ^ hidden
 }
 
 // What the kernel shows of the running processes, this emulator with its
@@ -408,6 +436,14 @@ $ `machine.nu`
     ~ & < k ( string_len host ) == ( string_get host k ) 47 { = k + k 1 }
     : String rest ( string_from ( nurl_str_slice ( string_data host ) k - ( string_len host ) k ) )
     ^ | ( string_eq rest ( string_from `proc` ) ) ( string_starts_with rest `proc/` )
+}
+
+// What a host path is called in the read-only root, empty when it is not there:
+// the root may hold a directory that can be written, which has two names then.
+@ gf_in_root Machine m String host → String {
+    ? ! ( gf_host_below host . m root ) { ^ ( string_new ) } {}
+    : i n ? ( nurl_str_eq ( string_data . m root ) `/` ) 0 ( string_len . m root )
+    ^ ( string_from ( nurl_str_slice ( string_data host ) n - ( string_len host ) n ) )
 }
 
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest

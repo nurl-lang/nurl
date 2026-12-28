@@ -82,6 +82,13 @@ $ `stack.nu`
             = . . m cpu pc pc
             = . . m cpu sp sp
             ( machine_set_brk m . info brk_end )
+            // a large set of arguments moves the stack down, and what is kept
+            // free for it to grow with it
+            : i room & - sp 1048576 ~ 4095
+            ? & > - winsize sp 65536 < room . m mmap_cur {
+                = . m mmap_cur ? < room . m brk_start . m brk_start room
+                = . m mmap_top . m mmap_cur
+            } {}
             // the mmap allocator must stay below the interpreter
             ? & > atbase 0 < atbase . m mmap_cur {
                 = . m mmap_cur atbase

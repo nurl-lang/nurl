@@ -55,13 +55,27 @@ $ `guestfs.nu`
     ^ ok
 }
 
+// Is the name still the file that was opened? Nothing is ever written to
+// another one, however it came to be there.
+@ body_there FileBody b → b {
+    ? == . b ino 0 { ^ T } {}
+    ?? ( fs_lstat ( string_data . b host ) ) {
+        F e → { ^ F }
+        T st → {
+            : GStat g ( gstat_from st )
+            ^ & == . g ino . b ino == . g dev . b dev
+        }
+    }
+}
+
 @ body_put_once inout FileBody b → b {
     ? == ( string_len . b host ) 0 { ^ T } {}
     : i n ( vec_len [u] . b data )
+    ? & ! . b dirty <= n . b synced { ^ T } {}
+    ? ! ( body_there b ) { ^ F } {}
     ? . b dirty {
         ?? ( write_file_bytes ( string_data . b host ) . b data ) { T _ → {} F e → { ^ F } }
     } {
-        ? <= n . b synced { ^ T } {}
         : ( Vec u ) more ( vec_new [u] )
         : ~ i k . b synced
         ~ < k n {
@@ -217,6 +231,7 @@ $ `guestfs.nu`
         ? ! ( body_put b ) { ^ -1 } {}
         ? == ( string_len . b host ) 0 { ^ 0 } {}
         // for reading: the file may be one that cannot be written
+        ? ! ( body_there b ) { ^ -1 } {}
         ?? ( file_open ( string_data . b host ) ) {
             F e → { ^ -1 }
             T f → {
@@ -355,13 +370,13 @@ $ `guestfs.nu`
 // byte written with the value it had cannot be seen: when two mappings of one
 // place are written between two calls, the one that changed it wins.
 
-@ shared_add inout Machine m i addr i len i body i off → v {
+@ shared_add inout Machine m i addr i len i body i off b writes b may → v {
     // the mapping keeps the file open
     : i users ( body_change m body \ inout FileBody b → i {
         = . b users + . b users 1
         ^ . b users
     } )
-    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off ( mem_read_vec . m mem addr len ) } )
+    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off writes may ( mem_read_vec . m mem addr len ) } )
 }
 
 // Bring what was written through the mappings to the files, and then what is
@@ -374,7 +389,8 @@ $ `guestfs.nu`
         // what lies past the end of the file belongs to nobody
         : i left - ( body_size m . s body ) . s off
         : i had ( vec_len [u] . s seen )
-        : i n ? < left had ? < left 0 0 left had
+        // one for reading only takes what is new and gives nothing
+        : i n ? ! . s writes 0 ? < left had ? < left 0 0 left had
         : ( Vec u ) now ( mem_read_vec . m mem . s addr n )
         : ~ i j 0
         ~ < j n {
@@ -411,7 +427,7 @@ $ `guestfs.nu`
 
 // The part [from, to) of a mapping, as one of its own.
 @ shared_part inout Machine m SharedMap s i from i to → v {
-    ? < from to { ( shared_add m from - to from . s body + . s off - from . s addr ) } {}
+    ? < from to { ( shared_add m from - to from . s body + . s off - from . s addr . s writes . s may ) } {}
 }
 
 // what is mapped in [addr, addr + len) ends here; the rest stays
@@ -462,6 +478,22 @@ $ `guestfs.nu`
         : i at ( ofd_index s ofd )
         ? >= at 0 { ( vec_update [OfdEnt] . s ofds at \ inout OfdEnt e → v { = . e append append } ) } {}
     } )
+}
+
+// mprotect with PROT_WRITE: F when a file that is not open for writing would
+// be written
+@ shared_unprotect inout Machine m i addr i len → b {
+    : ~ b ok T
+    : ~ i k 0
+    ~ < k ( vec_len [SharedMap] . m shared ) {
+        ( vec_update [SharedMap] . m shared k \ inout SharedMap s → v {
+            ? & < . s addr + addr len > + . s addr . s len addr {
+                ? . s may { = . s writes T } { = ok F }
+            } {}
+        } )
+        = k + k 1
+    }
+    ^ ok
 }
 
 // ── positions ───────────────────────────────────────────────────

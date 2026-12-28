@@ -64,6 +64,7 @@ $ `stdlib/core/vec.nu`
     i mask_kept  // rt_sigsuspend: the mask to go back to, -1 = none
     i alt_sp
     i alt_size
+    i wait_mask  // FUTEX_WAIT_BITSET: which wakes it is for
     i watched  // the address a load-exclusive has marked, -1 for none
 }
 
@@ -81,7 +82,7 @@ $ `stdlib/core/vec.nu`
     ^ @ Cpu {
         ( vec_zeroed [i] 31 ) 0 0 0 0 0 ( vec_zeroed [i] 64 )
         1 0 -1 -1 0 0 0 -1 0 0 0
-        0 0 0 -1 0 0 -1
+        0 0 0 -1 0 0 -1 -1
     }
 }
 

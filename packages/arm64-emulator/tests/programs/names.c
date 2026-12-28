@@ -2,10 +2,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/select.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
@@ -103,6 +105,44 @@ int main(int n, char **v) {
   off_t bad = -1;
   say("sendfile", sendfile(1, in, &bad, 1));
   close(in);
+  in = open("log", O_WRONLY);
+  bad = 0;
+  say("sendfile from the write-only", sendfile(1, in, &bad, 1));
+  close(in);
+  say("create a directory by open", open("made", O_RDWR | O_CREAT | O_DIRECTORY, 0755));
+  say("and there is none", access("made", F_OK));
+  symlink("nowhere/", "slash");
+  say("create through a link to a directory", open("slash", O_WRONLY | O_CREAT, 0644));
+  dir = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  say("cloexec", fcntl(dir, F_GETFD));
+  close(dir);
+  // what a poll says of a side that is gone, and of a descriptor that is none
+  int q[2];
+  pipe(q);
+  close(q[1]);
+  struct pollfd pf[2] = {{q[0], 0}, {q[1], POLLIN}};
+  int pr = poll(pf, 2, 0);
+  printf("poll %d %x %x\n", pr, pf[0].revents, pf[1].revents);
+  close(q[0]);
+  pipe(q);
+  close(q[0]);
+  pf[0] = (struct pollfd){q[1], POLLOUT};
+  pr = poll(pf, 1, 0);
+  printf("poll %d %x\n", pr, pf[0].revents);
+  close(q[1]);
+  fd_set odd;
+  FD_ZERO(&odd);
+  FD_SET(40, &odd);
+  struct timeval soon = {0, 1000};
+  say("select on none", select(41, 0, 0, &odd, &soon));
+  // not to wait, asked for afterwards
+  int ev = eventfd(0, 0);
+  printf("flags %x", fcntl(ev, F_GETFL) & O_NONBLOCK);
+  fcntl(ev, F_SETFL, O_NONBLOCK);
+  printf(" %x\n", fcntl(ev, F_GETFL) & O_NONBLOCK ? 1 : 0);
+  unsigned long long none;
+  say("empty eventfd", read(ev, &none, 8));
+  close(ev);
   // opened through a link that then gets another name
   mkdir("real", 0755);
   symlink("real", "via");

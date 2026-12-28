@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/sendfile.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
@@ -91,6 +92,24 @@ int main(int n, char **v) {
   close(fd);
   fd = open("t", O_RDONLY);
   printf("read-only %d\n", mmap(0, P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED);
+  close(fd);
+  // a view for reading only sees what another writes
+  fd = open("t", O_RDWR);
+  t = mmap(0, P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  char *view = mmap(0, P, PROT_READ, MAP_SHARED, fd, 0);
+  t[0] = 'Q';
+  msync(t, P, MS_SYNC);
+  printf("view %c\n", view[0]);
+  int only = open("t", O_RDONLY);
+  char *locked = mmap(0, P, PROT_READ, MAP_SHARED, only, 0);
+  printf("unprotect %d %d\n", mprotect(view, P, PROT_READ | PROT_WRITE), mprotect(locked, P, PROT_READ | PROT_WRITE));
+  // sendfile sends what the mapping holds
+  t[1] = '!';
+  off_t from = 0;
+  fflush(stdout);
+  sendfile(1, fd, &from, 2);
+  puts("");
+  close(only);
   close(fd);
   // a fixed mapping is not handed out again
   char *low = mmap(0, P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

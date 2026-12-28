@@ -380,7 +380,7 @@ $ `interp.nu`
         ( string_push_str why ( nurl_str_int . . m mem fault_addr ) )
     } {}
     ( string_push_str why ` after ` )
-    ( string_push_int why . m steps )
+    ( string_push_int why total )
     ( string_push_str why ` instructions` )
     ( nurl_eprintln ( string_data why ) )
 }
@@ -397,10 +397,13 @@ $ `interp.nu`
 // machine_step, which move fields out of their argument). The F arm is
 // unreachable (pick was scanned in range) and yields a throwaway machine.
 @ system_run sink Machine first b stats → i {
+    // what the first was given is for all of them together
+    : ~ i fuel . first fuel
     : ~ ( Vec Machine ) rest ( vec_new [Machine] )
     ( vec_push [Machine] rest first )
     : ~ i exit_code 0
-    : ~ i total 0
+    : i given fuel
+    : ~ i total 0  // instructions, of all processes
     : ~ b done F
     : ~ b failed F
     ~ ! done {
@@ -426,6 +429,7 @@ $ `interp.nu`
             // can another process run / is another process alive?
             = . cur other_runnable ( system_any_runnable rest )
             = . cur others_live ( system_any_live rest )
+            = . cur fuel fuel
             ( dirs_follow cur )
             // normalize the current thread, then run the turn
             ( signals_deliver cur )
@@ -443,6 +447,8 @@ $ `interp.nu`
                     = slice ? ( machine_alone cur ) TIME_SLICE 0
                 } {}
             }
+            = fuel . cur fuel
+            = total - given fuel
             // drain fork children into the waiting list
             : ( Vec Machine ) kids . cur spawned
             = . cur spawned ( vec_new [Machine] )
@@ -458,7 +464,6 @@ $ `interp.nu`
                 ? > ( vec_len [Machine] rest ) 0 { ( shared_sync cur ) } {}
                 ( vec_push [Machine] rest cur )
             } {
-                = total + total . cur steps
                 ? ( nurl_str_eq . cur stop `exit` ) {
                     ( system_record_exit cur )
                     ? == . cur pid 1 {

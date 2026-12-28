@@ -905,18 +905,18 @@ $ `../src/stack.nu`
     = . w tstate 1
     = . w wait_addr 0x2000
     ( vec_push [Cpu] . m parked w )
-    ( check `futex wake counts` == ( futex_wake_addr m 0x2000 1 ) 1 )
+    ( check `futex wake counts` == ( futex_wake_addr m 0x2000 1 -1 ) 1 )
     ?? ( vec_get [Cpu] . m parked 0 ) {
         F → { ( check `futex wake entry present` 0 ) }
         T c → { ( check `futex wake runnable` == . c tstate 0 ) }
     }
-    ( check `futex wake none left` == ( futex_wake_addr m 0x2000 1 ) 0 )
+    ( check `futex wake none left` == ( futex_wake_addr m 0x2000 1 -1 ) 0 )
     // a waiter on a DIFFERENT address is not woken
     : ~ Cpu w2 ( cpu_new )
     = . w2 tstate 1
     = . w2 wait_addr 0x2004
     ( vec_push [Cpu] . m parked w2 )
-    ( check `futex wake other addr` == ( futex_wake_addr m 0x2000 1 ) 0 )
+    ( check `futex wake other addr` == ( futex_wake_addr m 0x2000 1 -1 ) 0 )
     ?? ( vec_get [Cpu] . m parked 1 ) {
         F → { ( check `futex other entry present` 0 ) }
         T c → { ( check `futex other still parked` == . c tstate 1 ) }
@@ -1394,14 +1394,24 @@ $ `../src/stack.nu`
             ( cpu_wz . m cpu 2 5 )
             ( sys_write m )
             ( check `lost write write` == ( cpu_rz . m cpu 0 ) 5 )
-            : b gone ?? ( file_delete ( string_data file ) ) { T _ → T F e → F }
-            : b gone2 ?? ( dir_remove ( string_data sub ) ) { T _ → T F e → F }
-            ( check `lost write directory gone` & gone gone2 )
+            : String away ( string_from ( nurl_str_cat ( string_data dir ) `/away` ) )
+            : b gone ?? ( fs_rename ( string_data sub ) ( string_data away ) ) { T _ → T F e → F }
+            ( check `lost write directory gone` gone )
             ( cpu_wz . m cpu 0 fd )
             ( sys_close m )
             ( check `lost write close is EIO` == ( cpu_rz . m cpu 0 ) - 0 5 )
             ( check `lost write still waits` == ( bodies_sync m ) 1 )
-            : b again ?? ( dir_create ( string_data sub ) ) { T _ → T F e → F }
+            // another file of that name is not touched
+            : b other ?? ( dir_create ( string_data sub ) ) { T _ → T F e → F }
+            : b other2 ?? ( write_file ( string_data file ) `somebody's` ) { T _ → T F e → F }
+            ( check `lost write not into another file` & & other other2 == ( bodies_sync m ) 1 )
+            ?? ( read_file ( string_data file ) ) {
+                F e → { ( check `the other file is whole` F ) }
+                T text → { ( check `the other file is whole` == ( nurl_str_eq ( string_data text ) `somebody's` ) 1 ) }
+            }
+            : b o3 ?? ( file_delete ( string_data file ) ) { T _ → T F e → F }
+            : b o4 ?? ( dir_remove ( string_data sub ) ) { T _ → T F e → F }
+            : b again ?? ( fs_rename ( string_data away ) ( string_data sub ) ) { T _ → T F e → F }
             ( check `lost write goes out later` & again == ( bodies_sync m ) 0 )
             ?? ( read_file ( string_data file ) ) {
                 F e → { ( check `lost write content` F ) }
@@ -1481,6 +1491,46 @@ $ `../src/stack.nu`
             ( check `refused append is not kept` == ( body_size m body ) 8 )
         }
     }
+}
+
+// The root was put aside and a link to another directory stands in its place,
+// as somebody could do who has it mounted a second time to write.
+@ t_area_replaced → v {
+    : ~ Machine m ( machine_new 1048576 1000 F )
+    ?? ( fs_tempdir `/tmp` `emutest-area` ) {
+        F e → { ( check `area tempdir` F ) }
+        T dir → {
+            : String root ( string_from ( nurl_str_cat ( string_data dir ) `/root` ) )
+            : String away ( string_from ( nurl_str_cat ( string_data dir ) `/away` ) )
+            : String out ( string_from ( nurl_str_cat ( string_data dir ) `/out` ) )
+            : String mine ( string_from ( nurl_str_cat ( string_data root ) `/f` ) )
+            : String theirs ( string_from ( nurl_str_cat ( string_data out ) `/f` ) )
+            : b d1 ?? ( dir_create ( string_data root ) ) { T _ → T F e → F }
+            : b d2 ?? ( dir_create ( string_data out ) ) { T _ → T F e → F }
+            : b f1 ?? ( write_file ( string_data mine ) `mine` ) { T _ → T F e → F }
+            : b f2 ?? ( write_file ( string_data theirs ) `theirs` ) { T _ → T F e → F }
+            ( check `area set up` & & d1 d2 & f1 f2 )
+            ( machine_set_root m root ( string_from `p` ) )
+            ( check `area found` ?? ( gf_resolve m ( string_from `/f` ) T ) { T g → T F e → F } )
+            : b r1 ?? ( fs_rename ( string_data root ) ( string_data away ) ) { T _ → T F e → F }
+            : b r2 ?? ( fs_symlink ( string_data out ) ( string_data root ) ) { T _ → T F e → F }
+            ( check `area replaced` & r1 r2 )
+            ( check `another in its place is not entered` ?? ( gf_resolve m ( string_from `/f` ) T ) { T g → F F e → T } )
+            : b c1 ?? ( file_delete ( string_data root ) ) { T _ → T F e → F }
+            : b c2 ?? ( file_delete ( string_data theirs ) ) { T _ → T F e → F }
+            : b c3 ?? ( dir_remove ( string_data out ) ) { T _ → T F e → F }
+            : String kept ( string_from ( nurl_str_cat ( string_data away ) `/f` ) )
+            : b c4 ?? ( file_delete ( string_data kept ) ) { T _ → T F e → F }
+            : b c5 ?? ( dir_remove ( string_data away ) ) { T _ → T F e → F }
+            : b c6 ?? ( dir_remove ( string_data dir ) ) { T _ → T F e → F }
+        }
+    }
+    // the kernel's own filesystems, where there are such
+    ? ( file_exists `/sys/kernel` ) {
+        : ~ Machine s ( machine_new 65536 10 F )
+        ( machine_set_root s ( string_from `/sys` ) ( string_from `p` ) )
+        ( check `/sys as the root shows nothing` ?? ( gf_resolve s ( string_from `/` ) T ) { T g → F F e → T } )
+    } {}
 }
 
 // Values at the edge of what 64 bits hold.
@@ -1593,6 +1643,7 @@ $ `../src/stack.nu`
     ( t_execve )
     ( t_lost_write )
     ( t_two_names )
+    ( t_area_replaced )
     ( t_edges )
     ( t_reserved )
     ( t_any_word )
