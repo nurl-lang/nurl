@@ -137,13 +137,15 @@ $ `stdlib/std/hashmap.nu`
 // function's stub none, and no `ids`). `split`: a cursor split at its
 // `assign` is a fresh A2 variable from there on (tolean.nu's `ren_k`), so
 // one core variable stands for two of A2's and the function has no one
-// numbering (`ids`, `a2` empty).
+// numbering (`ids`, `a2` empty). `env_held`: a closure's captures that its
+// environment, A2's parameter 0, holds (the others are parameters by name).
 : A2Num {
     String name
     i nvars
     b split
     ( Vec i ) ids
     ( Vec i ) a2
+    ( Vec i ) env_held
 }
 
 : CoreIR {

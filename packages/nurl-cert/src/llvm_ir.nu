@@ -809,6 +809,13 @@ $ `util.nu`
     String e_lab
 }
 
+// Is `line` a branch, of either kind? Asked first where every line of a function
+// is read: `ll_br_cond` makes a record of empty texts to say no.
+@ ll_is_br s line → b {
+    : ( Slice u ) t ( slice_of_str line )
+    ^ ( ll_at t ( ll_skip_ws t 0 ( slice_len [u] t ) ) `br ` )
+}
+
 @ ll_br_cond s line → LlBrCond {
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
@@ -1688,23 +1695,22 @@ $ `util.nu`
     ? & ! . st has_recover ( string_contains raw `call i64 @nurl_recover` ) {
         = . st has_recover T
     } {}
-    // `@key = private constant i1 true|false`
+    // `@key = private [unnamed_addr ]constant i1 true|false`
     ? & ! . st in_fn ( string_starts_with raw `@` ) {
         : ( Slice u ) rt ( slice_of_str rs )
         : i rn ( slice_len [u] rt )
         : ~ i sp 1
         ~ & < sp rn ( ll_is_reg_ch ( slice_byte rt sp ) ) { = sp + sp 1 }
-        ? ( ll_at rt sp ` = private constant i1 true` ) {
-            : String ck ( string_new )
-            ( string_push_window ck rt 0 sp )
-            ( ll_map_set . st consts ( string_data ck ) 1 )
-        } {
-            ? ( ll_at rt sp ` = private constant i1 false` ) {
+        : b ua ( ll_at rt sp ` = private unnamed_addr constant i1 ` )
+        ? | ua ( ll_at rt sp ` = private constant i1 ` ) {
+            : i vp + sp ? ua 36 23
+            : b on ( ll_at rt vp `true` )
+            ? | on ( ll_at rt vp `false` ) {
                 : String ck ( string_new )
                 ( string_push_window ck rt 0 sp )
-                ( ll_map_set . st consts ( string_data ck ) 0 )
+                ( ll_map_set . st consts ( string_data ck ) ? on 1 0 )
             } {}
-        }
+        } {}
     } {}
     // `%Name = type T`
     ? & ! . st in_fn ( string_starts_with raw `%` ) {

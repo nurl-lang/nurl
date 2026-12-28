@@ -425,7 +425,9 @@ Leaves out:
   no summary borrows what it is passed, that a release or a clone does not
   itself panic, that an owning parameter the function neither stores, hands
   on nor releases needs no leak check, and it does not track raw strings or
-  closure environments. What it decides with (owning types, summaries,
+  what a closure's environment owns where the environment is made. A closure's
+  body it reads with each capture's mark as the capture's drop flag
+  (`packages/nurl-cert/src/tv_env.nu`). What it decides with (owning types, summaries,
   definitions) it reads from `Program.core`, which the bundle binds by hash;
 - the correspondence between a graph and its function's A2 body, except
   for a function with an embedding record; that composition goes one way

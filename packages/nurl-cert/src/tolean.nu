@@ -5591,7 +5591,12 @@ $ `marks.nu`
         : CoreInit gi ( vec_at [CoreInit] . . m ir inits k )
         ? ( __eq ( string_data . gi global ) ( string_data ( __from op 2 ) ) ) {
             ?? ( __lean_ty m t ( string_data . gi ty ) ) {
-                T ty → { ^ ( __f2 `.glob % %` ( string_data ( __ns k ) ) ( string_data ty ) ) }
+                // (AGORA-1752: a number, a `FiberLocal`'s key, owns nothing to share:
+                // one from nowhere. C.Elab's globRhs)
+                T ty → {
+                    ? ( __eq ( string_data ty ) `.int` ) { ^ ( string_from `.expr .any` ) } {}
+                    ^ ( __f2 `.glob % %` ( string_data ( __ns k ) ) ( string_data ty ) )
+                }
                 F _ → { ^ ( string_new ) }
             }
         } {}
@@ -14062,14 +14067,14 @@ $ `marks.nu`
 // other function only the module's base (`tolean_mod`).
 @ tolean_num TlMod m inout TlSt t i p i nvars b stub → A2Num {
     : String nm ( string_from ( __name m p ) )
-    ? stub { ^ @ A2Num { nm nvars F ( vec_new [i] ) ( vec_new [i] ) } } {}
+    ? stub { ^ @ A2Num { nm nvars F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
     ? ( __sw ( __name m p ) `__closure_` ) {
         : ~ b set F
         ?? ( __fn_sig_init m t p F ) {
             T _ → { = set T }
             F _ → {}
         }
-        ? ! set { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+        ? ! set { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
     } {
         // (what `__fn_sig_init` sets of a function that is no closure's
         // code, as far as `__var` and `__split_ok` read it: the numbering
@@ -14088,7 +14093,7 @@ $ `marks.nu`
     : ~ i l 0
     ~ < l nl {
         ? & > ( __nw m p l ) 0 ( __eq ( __wd m p l 0 ) `assign` ) {
-            ? >= ( __split_ok m t l ) 0 { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) } } {}
+            ? >= ( __split_ok m t l ) 0 { ^ @ A2Num { nm nvars T ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } } {}
         } {}
         = l + l 1
     }
@@ -14100,7 +14105,7 @@ $ `marks.nu`
         ( vec_push [i] a2 ( __var t ( vec_at [i] ids j ) ) )
         = j + j 1
     }
-    ^ @ A2Num { nm nvars F ids a2 }
+    ^ @ A2Num { nm nvars F ids a2 ? ( __sw ( __name m p ) `__closure_` ) ( vec_clone [i] . t caps ) ( vec_new [i] ) }
 }
 
 // (AGORA-1250) The copies nurlc hands raw-text `sink` parameters in program
@@ -14630,8 +14635,24 @@ $ `marks.nu`
         }
         = wj + wj 1
     }
+    // (AGORA-1752) A global that is a number is made by a function of the
+    // term's own, after the others: it calls the program's and puts the number
+    // behind a lock, a value A3.6's `make` may hand back (C.Elab's numMakes)
+    : ~ i ntot + + nfn nclo nsp
+    : ( Vec i ) gmk ( vec_new [i] )
+    : ~ i gq 0
+    ~ < gq ( vec_len [CoreInit] . . mm ir inits ) {
+        : CoreInit gi ( vec_at [CoreInit] . . mm ir inits gq )
+        : i gf ( __mget . mm names ( string_data . gi func ) )
+        : b num ?? ( __lean_ty mm t ( string_data . gi ty ) ) { T ty → ( __eq ( string_data ty ) `.int` ) F _ → F }
+        ? & num >= gf 0 {
+            ( string_push_str out ( string_data ( __f2 `def fn% : Fn :=\n  { params := [], resTy := (.lk .int), resOwn := true, lends := [], rholds := [],\n    outHolds := [], body := (.block (.letcall 1 % [] (.seq (.assign 0 (.lockNew .int 1)) (.exit 0)))), nvars := 2 }\n` ( string_data ( __ns ntot ) ) ( string_data ( __ns gf ) ) ) ) )
+            ( vec_push [i] gmk ntot )
+            = ntot + ntot 1
+        } { ( vec_push [i] gmk -1 ) }
+        = gq + gq 1
+    }
     ( string_push_str out `\ndef P : Prog := [` )
-    : i ntot + + nfn nclo nsp
     : ~ i k 0
     ~ < k ntot {
         ? > k 0 { ( string_push_str out `, ` ) } {}
@@ -14656,7 +14677,8 @@ $ `marks.nu`
             } {}
             : String gt \ ( __lean_ty mm t ( string_data . gi ty ) )
             ? > gk 0 { ( string_push_str out `, ` ) } {}
-            ( string_push_str out ( string_data ( __f2 `(%, %)` ( string_data ( __ns gf ) ) ( string_data gt ) ) ) )
+            : i gw ( vec_at [i] gmk gk )
+            ( string_push_str out ( string_data ( __f2 `(%, %)` ( string_data ( __ns ? >= gw 0 gw gf ) ) ? >= gw 0 `(.lk .int)` ( string_data gt ) ) ) )
             = gk + gk 1
         }
         ( string_push_str out `]` )

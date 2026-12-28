@@ -14,6 +14,7 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
+$ `tv_env.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -492,21 +493,23 @@ $ `tv_core.nu`
         : ~ i li 0
         ~ < li nl {
             : s ln ( string_data ( vec_at [String] . blk lines li ) )
-            : LlBrCond bc ( ll_br_cond ln )
-            ? . bc ok {
-                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
-                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
-                ? >= ti 0 { ( vec_push [i] sc ti ) } {}
-                ? >= ei 0 { ( vec_push [i] sc ei ) } {}
-            } {
-                ?? ( ll_br ln ) {
-                    T bl → {
-                        : i ti ( ll_map_get lab_idx ( string_data bl ) )
-                        ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+            ? ( ll_is_br ln ) {
+                : LlBrCond bc ( ll_br_cond ln )
+                ? . bc ok {
+                    : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                    : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                    ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                    ? >= ei 0 { ( vec_push [i] sc ei ) } {}
+                } {
+                    ?? ( ll_br ln ) {
+                        T bl → {
+                            : i ti ( ll_map_get lab_idx ( string_data bl ) )
+                            ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                        }
+                        F → {}
                     }
-                    F → {}
                 }
-            }
+            } {}
             = li + li 1
         }
         ( vec_push [( Vec i )] succs sc )
@@ -527,47 +530,49 @@ $ `tv_core.nu`
         : i nl ( vec_len [String] . blk lines )
         : ~ i li 0
         ~ < li nl {
-            : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines li ) ) )
-            ? & & . bc ok ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) {
-                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
-                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
-                // Forward reach from ti (index > bi) and ei (index > bi)
-                = g + g 1
-                : ( Vec i ) todo ( vec_new [i] )
-                ? > ti bi { ( vec_push [i] todo ti ) } {}
-                ~ > ( vec_len [i] todo ) 0 {
-                    : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
-                    ? & > cur bi != ( vec_at [i] rt cur ) g {
-                        ( vec_set [i] rt cur g )
-                        : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
-                        : i ns ( vec_len [i] sc )
-                        : ~ i si 0
-                        ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
-                    } {}
-                }
-                ? > ei bi { ( vec_push [i] todo ei ) } {}
-                ~ > ( vec_len [i] todo ) 0 {
-                    : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
-                    ? & > cur bi != ( vec_at [i] re cur ) g {
-                        ( vec_set [i] re cur g )
-                        : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
-                        : i ns ( vec_len [i] sc )
-                        : ~ i si 0
-                        ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
-                    } {}
-                }
-                : ( Vec i ) t_only ( vec_new [i] )
-                : ( Vec i ) e_only ( vec_new [i] )
-                = k + bi 1
-                ~ < k nb {
-                    : b in_t == ( vec_at [i] rt k ) g
-                    : b in_e == ( vec_at [i] re k ) g
-                    ? & in_t ! in_e { ( vec_push [i] t_only k ) } {}
-                    ? & in_e ! in_t { ( vec_push [i] e_only k ) } {}
-                    = k + k 1
-                }
-                ( vec_push [( Vec i )] out t_only )
-                ( vec_push [( Vec i )] out e_only )
+            ? ( ll_is_br ( string_data ( vec_at [String] . blk lines li ) ) ) {
+                : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines li ) ) )
+                ? & & . bc ok ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) {
+                    : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                    : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                    // Forward reach from ti (index > bi) and ei (index > bi)
+                    = g + g 1
+                    : ( Vec i ) todo ( vec_new [i] )
+                    ? > ti bi { ( vec_push [i] todo ti ) } {}
+                    ~ > ( vec_len [i] todo ) 0 {
+                        : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
+                        ? & > cur bi != ( vec_at [i] rt cur ) g {
+                            ( vec_set [i] rt cur g )
+                            : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
+                            : i ns ( vec_len [i] sc )
+                            : ~ i si 0
+                            ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
+                        } {}
+                    }
+                    ? > ei bi { ( vec_push [i] todo ei ) } {}
+                    ~ > ( vec_len [i] todo ) 0 {
+                        : i cur ?? ( vec_pop [i] todo ) { T x → x F → -1 }
+                        ? & > cur bi != ( vec_at [i] re cur ) g {
+                            ( vec_set [i] re cur g )
+                            : ( Vec i ) sc ( vec_at [( Vec i )] succs cur )
+                            : i ns ( vec_len [i] sc )
+                            : ~ i si 0
+                            ~ < si ns { ( vec_push [i] todo ( vec_at [i] sc si ) ) = si + si 1 }
+                        } {}
+                    }
+                    : ( Vec i ) t_only ( vec_new [i] )
+                    : ( Vec i ) e_only ( vec_new [i] )
+                    = k + bi 1
+                    ~ < k nb {
+                        : b in_t == ( vec_at [i] rt k ) g
+                        : b in_e == ( vec_at [i] re k ) g
+                        ? & in_t ! in_e { ( vec_push [i] t_only k ) } {}
+                        ? & in_e ! in_t { ( vec_push [i] e_only k ) } {}
+                        = k + k 1
+                    }
+                    ( vec_push [( Vec i )] out t_only )
+                    ( vec_push [( Vec i )] out e_only )
+                } {}
             } {}
             = li + li 1
         }
@@ -2063,14 +2068,9 @@ $ `tv_core.nu`
 // `pos`, how many of the block's ops come before the call.
 @ __tv_hand_to_value inout TvAbs abs ( HashMap String i ) reg_slot ( Vec String ) slot_names ( Vec String ) lines i li i pos ( Vec i ) noted → v {
     : s l ( string_data ( vec_at [String] lines li ) )
-    : i c ( nurl_str_find l `call ` )
-    ? | < c 0 >= ( nurl_str_find l ` @` ) 0 { ^ } {}
-    // (its arguments: past the callee's own register and its `(`)
-    : ( Slice u ) t ( slice_of_str l )
-    : ~ i a c
-    ~ & < a ( slice_len [u] t ) ! & == ( slice_byte t a ) 40 ( __tv_after_reg t a ) { = a + a 1 }
+    ? | < ( nurl_str_find l `call ` ) 0 >= ( nurl_str_find l ` @` ) 0 { ^ } {}
     : ( Vec String ) args ( vec_new [String] )
-    ( __tv_regs_from t a args )
+    ( __tv_value_regs l args )
     : ~ i k 0
     ~ < k ( vec_len [String] args ) {
         : s r ( string_data ( vec_at [String] args k ) )
@@ -2136,19 +2136,23 @@ $ `tv_core.nu`
 
 @ __tv_name_byte i c → b { ^ | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 | == c 95 == c 46 }
 
-// The registers named in `t` from byte `a` on, onto `out`.
-@ __tv_regs_from ( Slice u ) t i a ( Vec String ) out → v {
+// (AGORA-1884) The registers a call through a value is handed, onto `out`:
+// the last word of each argument. The others are its type's, and LLVM lets a
+// type and a register share a name (`%r5 %r5`). A line whose arguments are not
+// read so: every register it names.
+@ __tv_value_regs s l ( Vec String ) out → v {
+    : ( Slice u ) t ( slice_of_str l )
     : i n ( slice_len [u] t )
-    : ~ i k a
-    ~ < k n {
-        ? == ( slice_byte t k ) 37 {
-            : ~ i e + k 1
-            ~ & < e n ( __tv_name_byte ( slice_byte t e ) ) { = e + e 1 }
-            : String r ( string_new )
-            ( string_push_window r t k - e k )
-            ( vec_push [String] out r )
-            = k e
-        } { = k + k 1 }
+    : ~ i a ( nurl_str_find l `call ` )
+    ? >= a 0 { ~ & < a n ! & == ( slice_byte t a ) 40 ( __tv_after_reg t a ) { = a + a 1 } } {}
+    : i z ? & >= a 0 < a n ( ll_balanced t a ) -1
+    ? < z 0 { ( ll_find_regs l out ) ^ } {}
+    : ( Vec String ) ps ( ll_split_top t + a 1 - z 1 )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ps ) {
+        : String r ( ll_arg_value ( string_data ( vec_at [String] ps k ) ) )
+        ? > ( string_len r ) 0 { ( vec_push [String] out r ) } {}
+        = k + k 1
     }
 }
 
@@ -2182,6 +2186,24 @@ $ `tv_core.nu`
         ^
     } {}
     ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+}
+
+// (AGORA-1874) Is a value the walk holds as owned handed to a callee that
+// releases it, though its summary lends it (`tv_takes_param`)? Whose it is after
+// the call, nothing says. `sinks`: the arguments the summary says it takes.
+@ __tv_args_taken TvCtx ctx LlMod m TvAbs abs ( HashMap String i ) reg_slot LlCall pc ( Vec String ) sinks → b {
+    ? | ! . pc has_args < ( string_len . pc callee ) 2 { ^ F } {}
+    : String nm ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pc arg_regs ) {
+        : s r ( string_data ( vec_at [String] . pc arg_regs k ) )
+        : i vs ( ll_map_get reg_slot r )
+        ? & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 ! ( tv_vec_has_s sinks r ) {
+            ? ( tv_takes_param ctx m ( string_data nm ) k ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 @ __tv_raw_param LlFn f s reg → b {
@@ -3591,12 +3613,16 @@ $ `tv_core.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
 }
 
-@ tv_check_fn LlFn f0 LlMod m TvCtx ctx b journal → TvFnRes {
+@ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+    // (AGORA-1874) a closure's captures, read with their marks as drop flags
+    : TvEnv env ( tv_env_norm f00 m ctx journal )
+    ? < . env status 0 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a use of the closure's environment not as nurlc writes it` ) } {}
+    : LlFn f0 ? == . env status 1 . env fn f00
     // (AGORA-1261) a closure binding's owner slot read as its drop flag
     : ( HashMap String i ) clo_own ( map_new [String i] )
     : LlFn f ?? ( __tv_clo_norm f0 clo_own ) { T g → g F → f0 }
     : ~ String lax ( string_new )
-    : TvFnRes r ( __tv_check_fn_lax f m ctx journal clo_own lax )
+    : TvFnRes r ( __tv_check_fn_lax f m ctx journal clo_own . env caps lax )
     // (AGORA-1106) refused: the same paths with each guarded join's region
     // copied per predecessor (__tv_tail_dup) are walked again, and that
     // graph is the one certified where it validates; a refusal of it, or
@@ -3606,7 +3632,7 @@ $ `tv_core.nu`
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
-                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal clo_own lax2 )
+                : TvFnRes r2 ( __tv_check_fn_lax g m ctx journal clo_own . env caps lax2 )
                 ? & == . r2 status 0 == 0 ( string_len lax2 ) { ^ r2 } {}
             }
             F → {}
@@ -3617,7 +3643,7 @@ $ `tv_core.nu`
         ?? pfn {
             T g → {
                 : ~ String lax3 ( string_new )
-                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal clo_own lax3 )
+                : TvFnRes r3 ( __tv_check_fn_lax g m ctx journal clo_own . env caps lax3 )
                 ? & == . r3 status 0 == 0 ( string_len lax3 ) { ^ r3 } {}
             }
             F → {}
@@ -3630,7 +3656,7 @@ $ `tv_core.nu`
     ? & & == . r status 1 == 0 ( string_len lax ) ( string_contains . r reason ` with no drop flag` ) {
         = g_tv_flagless T
         : ~ String laxf ( string_new )
-        : TvFnRes rf ( __tv_check_fn_lax f m ctx journal clo_own laxf )
+        : TvFnRes rf ( __tv_check_fn_lax f m ctx journal clo_own . env caps laxf )
         = g_tv_flagless F
         ? & == . rf status 0 == 0 ( string_len laxf ) { ^ rf } {}
     } {}
@@ -4716,7 +4742,7 @@ $ `tv_core.nu`
     ^ F
 }
 
-@ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal ( HashMap String i ) clo_own inout String lax_mis → TvFnRes {
+@ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal ( HashMap String i ) clo_own ( HashMap String i ) env_caps inout String lax_mis → TvFnRes {
     // (AGORA-1840: the first value given away in a call through a value, whose
     // callee no summary names: no answer, unless there is a finding)
     : ~ String lax_val ( string_new )
@@ -4755,7 +4781,8 @@ $ `tv_core.nu`
     : ~ b pti_unk F
     // (AGORA-1106) a closure that takes a captured value out of its
     // environment (nurlc's taken check): a value it loads from there may be
-    // its own from then on, so none is read as a view
+    // its own from then on, so none is read as a view (one that owns something
+    // has its mark read already: tv_env.nu)
     : ~ b takes_env F
 
     // Static pre-checks (exact parity with tvdrops.py)
@@ -4774,7 +4801,7 @@ $ `tv_core.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
-            ? ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
+            ? & == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? & journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
@@ -5231,12 +5258,21 @@ $ `tv_core.nu`
     // which the core IR's parameters leave out: its summary's positions are
     // those of the parameters after it
     : i env_off ? & & & >= fn_si 0 > np 0 ( string_starts_with fkey_s `__closure_` ) ( nc_is ( vec_at [String] . f params 0 ) `%__env` ) 1 0
-    ? & >= fn_si 0 == + ( vec_at [i] . ctx sink_arity fn_si ) env_off np {
+    // (AGORA-1874: the captures lent to its body are read as parameters after
+    // the core IR's own, tv_env.nu)
+    : ~ i np_ir np
+    ~ & > np_ir 0 < 0 ( ll_map_get env_caps ( string_data ( vec_at [String] . f params - np_ir 1 ) ) ) {
+        = np_ir - np_ir 1
+        ( ll_map_set lent_params ( string_data ( vec_at [String] . f params np_ir ) ) 1 )
+    }
+    ? & >= fn_si 0 == + ( vec_at [i] . ctx sink_arity fn_si ) env_off np_ir {
         : ( Vec i ) fn_sidxs ( vec_at [( Vec i )] . ctx sink_idxs fn_si )
         : ~ i pi env_off
-        ~ < pi np {
+        ~ < pi np_ir {
             : i cpi - pi env_off
-            ? ! ( tv_vec_has_i fn_sidxs cpi ) {
+            // (AGORA-1874: nor is a closure's that it only keeps: who calls it
+            // through a value reads no summary of it, and lends)
+            ? | ! ( tv_vec_has_i fn_sidxs cpi ) & == env_off 1 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) cpi ) {
                 ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
             } {
                 // (a `keeps=` position is a view kept, not raw text handed over)
@@ -5318,6 +5354,14 @@ $ `tv_core.nu`
                 ( string_push_str why ` with no drop flag` )
                 ^ ( __tv_res_unsup fname ( string_data why ) )
             } {}
+            // (AGORA-1874: nor is a capture whose owner is not known one)
+            : ~ i ek 0
+            ~ < ek ( vec_len [String] st_ptr ) {
+                ? & ( nc_is ( vec_at [String] st_ptr ek ) sl ) ( ll_map_has env_caps ( string_data ( vec_at [String] st_val ek ) ) ) {
+                    ^ ( __tv_res_unsup fname `a captured value in a slot given others` )
+                } {}
+                = ek + ek 1
+            }
             : String uf ( string_from `!` )
             ( string_push_str uf sl )
             : i idx ( vec_len [String] slot_names )
@@ -5422,21 +5466,23 @@ $ `tv_core.nu`
         : ~ i k 0
         ~ < k nl {
             : s ln ( string_data ( vec_at [String] . blk lines k ) )
-            : LlBrCond bc ( ll_br_cond ln )
-            ? . bc ok {
-                : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
-                : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
-                ? >= ti 0 { ( vec_push [i] sc ti ) } {}
-                ? >= ei 0 { ( vec_push [i] sc ei ) } {}
-            } {
-                ?? ( ll_br ln ) {
-                    T bl → {
-                        : i ti ( ll_map_get lab_idx ( string_data bl ) )
-                        ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+            ? ( ll_is_br ln ) {
+                : LlBrCond bc ( ll_br_cond ln )
+                ? . bc ok {
+                    : i ti ( ll_map_get lab_idx ( string_data . bc t_lab ) )
+                    : i ei ( ll_map_get lab_idx ( string_data . bc e_lab ) )
+                    ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                    ? >= ei 0 { ( vec_push [i] sc ei ) } {}
+                } {
+                    ?? ( ll_br ln ) {
+                        T bl → {
+                            : i ti ( ll_map_get lab_idx ( string_data bl ) )
+                            ? >= ti 0 { ( vec_push [i] sc ti ) } {}
+                        }
+                        F → {}
                     }
-                    F → {}
                 }
-            }
+            } {}
             : ( Slice u ) lt ( slice_of_str ln )
             : ~ i rhs_st 0
             : String lhs ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
@@ -5716,7 +5762,9 @@ $ `tv_core.nu`
             // frame does not hold (no `lent`, as D.Tie's arrival has none)
             // (a `sink` one is the callee's own, whatever else its summary
             // says: A2's mode reads `sink` first)
-            : b pchg & ( ll_map_has lent_params pn ) ( __tv_param_changed ctx fkey_s pi )
+            // (AGORA-1874: so is a capture the body changes in place, `capmut`)
+            : i ecap ( ll_map_get env_caps pn )
+            : b pchg & ( ll_map_has lent_params pn ) ? > ecap 0 ( tv_capture_changed ctx fkey - ecap 1 ) ( __tv_param_changed ctx fkey_s pi )
             ? pchg { ( vec_push [i] chg_slots ps ) } {}
             ( vec_push [b] param_is_lent & ( ll_map_has lent_params pn ) ! pchg )
         } {}
@@ -6448,6 +6496,7 @@ $ `tv_core.nu`
                         ? & >= psi 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs psi ) ) 0 {
                             = defer_pp T
                         } {
+                            ? ( __tv_args_taken ctx m abs . meta reg_slot pc ( vec_new [String] ) ) { ^ ( __tv_res_unsup fname `an owed value passed to a callee that releases a parameter its summary lends` ) } {}
                             : TvOp pop @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops pop )
                             ? ! ( tv_step_abs abs pop ) {
@@ -8311,7 +8360,7 @@ $ `tv_core.nu`
                             // not known here, so an owed value passed to it is not
                             // taken as handed on (AGORA-1067): unsupported
                             : ( Vec String ) rgs ( vec_new [String] )
-                            ( ll_find_regs ls rgs )
+                            ( __tv_value_regs ls rgs )
                             : i nrg ( vec_len [String] rgs )
                             : ~ i ri 0
                             ~ < ri nrg {
@@ -8329,6 +8378,7 @@ $ `tv_core.nu`
                                 = ri + ri 1
                             }
                         }
+                        ? ( __tv_args_taken ctx m abs . meta reg_slot pc sink_regs ) { ^ ( __tv_res_unsup fname `an owed value passed to a callee that releases a parameter its summary lends` ) } {}
                         // Every other tracked argument is borrowed by the call: its
                         // value must still be there (read).
                         : ( Vec String ) use_regs ( vec_new [String] )
@@ -9520,8 +9570,12 @@ $ `tv_core.nu`
         } {
             ? < ski n_fixed {
                 : s ppn ( string_data ( vec_at [String] . f params ( vec_at [i] param_index - ski n_alloca ) ) )
-                ( string_push_char ky 112 )
-                ( string_push_str ky ppn )
+                // (AGORA-1874: a capture by its place among them, `c<k>`)
+                : i ecap ( ll_map_get env_caps ppn )
+                ? > ecap 0 { ( string_push_char ky 99 ) ( string_push_int ky - ecap 1 ) } {
+                    ( string_push_char ky 112 )
+                    ( string_push_str ky ppn )
+                }
             } { ( string_push_str ky ( string_data ( vec_at [String] regk ski ) ) ) }
         }
         ( vec_push [String] skeys ky )
@@ -10039,6 +10093,8 @@ $ `tv_core.nu`
 
 @ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
     ( tv_clone_fresh_scan m ctx )
+    : ~ i xi 0
+    ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover
     : i nf ( vec_len [LlFn] . m fns )

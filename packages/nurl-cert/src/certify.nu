@@ -773,7 +773,7 @@ open A2 C
         `every copy of the handle is one state, which the library alone changes in place and the last owner's drop releases; the library's calls on it are assumed functions, each a premise of its own (AGORA-1187)` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-globals` ) {
-        ^ ( mj_row id `a module global set at start (an init line) is A3.6's declaration, its make and its type: every make has run before main, in order, and a use of the global is a new share of what it holds, released where the statement ends`
+        ^ ( mj_row id `a module global set at start (an init line) is A3.6's declaration, its make and its type: every make has run before main, in order, and a use of the global is a new share of what it holds, released where the statement ends; a global that is a number (a FiberLocal's key) is declared as a lock over it, by a function that calls its make, and a use of it is any number`
         `the binary's main calls the same functions in the same order before the program's main (emit_global_inits), a use of the global hands its handle on without a share, or shares it, and nothing writes or releases it (docs/MEMORY.md §1); a make spawns no thread` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-channels` ) {

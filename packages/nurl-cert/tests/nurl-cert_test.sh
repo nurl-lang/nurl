@@ -4568,11 +4568,13 @@ else bad "Phase D: chan_int_sent_and_received's main is placed in its graph"; gr
 # (AGORA-1248) A call through a closure package (.callc x c j σ zs s) is read by
 # SK.ofStmt (SK.callc), lowered on its interface σ (sig.params.tail over zs):
 # each of these closure programs has every validated function placed in its graph.
+# (AGORA-1874: the closures' own bodies among them, their captures lent: read by
+# name, changed by name, or held by the environment)
 for spec in "clo_called_in_a_loop:_nurl_main (fn1, graph 0):2/2" \
-            "clo_changes_a_captured_vec:_nurl_main (fn1, graph 0):1/1" \
+            "clo_changes_a_captured_vec:_nurl_main (fn1, graph 0):2/2" \
             "clo_no_captures_two_arguments:_nurl_main (fn1, graph 0):2/2" \
             "clo_number_capture_called:_nurl_main (fn1, graph 0):2/2" \
-            "clo_string_captured_and_read_after:_nurl_main (fn1, graph 0):1/1" \
+            "clo_string_captured_and_read_after:_nurl_main (fn1, graph 0):2/2" \
             "clo_two_captures_passed_to_a_function:__nurl_fn.twice (fn0, graph 0):3/3"; do
     cn="${spec%%:*}"; rest="${spec#*:}"; cfn="${rest%:*}"; ccount="${rest##*:}"
     CD="$TMP/progs/$cn/$cn.cert/Drops.lean"
@@ -5132,6 +5134,49 @@ if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$RB/init.out" &&
     && grep -q '"enc-globals"' "$RB/init.cert/manifest.json"; then
     ok "a global set at start by a function: the term declares it with what makes it, the kernel builds that term itself, and the leak claim says what the global keeps (AGORA-1639)"
 else bad "a global set at start by a function (AGORA-1639, rc=$irc, verify $vrc)"; head -5 "$RB/init.out" "$RB/init.vout"; fi
+# (AGORA-1752) A global that is a number, a `FiberLocal`'s key, owns nothing: a
+# function of the term's own calls what makes it and hands back a lock over it.
+# Three globals, the one between them a Mutex, made in the binary's order, and
+# read by `main`: the number from nowhere.
+cat > "$RB/numinit.nu" <<'EOF3'
+$ `stdlib/std/fiber_local.nu`
+$ `stdlib/std/thread.nu`
+
+: Num { i n }
+
+@ key → ( FiberLocal Num ) { ^ ( fiber_local_new [Num] ) }
+
+@ gate → Mutex { ^ ( mutex_new ) }
+
+: ( FiberLocal Num ) g_n ( key )
+
+: Mutex g_lock ( gate )
+
+: ( FiberLocal Num ) g_m ( key )
+
+@ main → i {
+    ( mutex_lock g_lock )
+    : ?Num _n ( fiber_local_set [Num] g_n @ ?Num { T @ Num { 7 } } )
+    : ?Num _m ( fiber_local_set [Num] g_m @ ?Num { F } )
+    ( mutex_unlock g_lock )
+    ?? ( fiber_local_get [Num] g_n ) { T x → { ( nurl_print ( nurl_str_int . x n ) ) } F → {} }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/numinit.nu" "${CA[@]}" --out "$RB/numinit.cert" > "$RB/numinit.out" 2>&1; irc=$?
+"$C" verify "$RB/numinit.cert" --formal "$ROOT/formal" > "$RB/numinit.vout" 2>&1; vrc=$?
+if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^accepted" "$RB/numinit.out" && grep -q "term: Cert.elab" "$RB/numinit.out" \
+    && python3 - "$RB/numinit.cert/Program.lean" <<'EOF3'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+g = re.findall(r"\((\d+), \(\.lk \.int\)\)", re.search(r"^def globals .*$", t, re.M).group(0))
+# (each maker's own definition alone: up to the next one)
+calls = lambda k: re.search(r"\.block \(\.letcall 1 (\d+) \[\] \(\.seq \(\.assign 0 \(\.lockNew \.int 1\)\)", re.search(r"^def fn%s : Fn :=.*?(?=^def |\Z)" % k, t, re.S | re.M).group(0))
+a, c = calls(g[0]), calls(g[2])
+sys.exit(0 if len(g) == 3 and len(set(g)) == 3 and a and c and a.group(1) == c.group(1) and ".glob 0" not in t and ".glob 2" not in t else 1)
+EOF3
+then ok "a global that is a number is made behind a lock, in its place among the others, and its use is a number from nowhere (AGORA-1752)"
+else bad "a global that is a number (AGORA-1752, rc=$irc, verify $vrc)"; head -5 "$RB/numinit.out" "$RB/numinit.vout"; fi
 # The declaration made another function's, or taken out, the manifest's hash
 # made to agree: it is no term of the words.
 gone=0
@@ -6420,10 +6465,10 @@ EOF
     elif grep -q "FAIL  .*$2" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: $1: refused"
     else bad "verify: $1: refused, but not for it"; grep FAIL "$UR/w.out" | head -5 | sed 's/^/        /'; fi
 }
-ntamper "main's stub closed again in the term" "Program.lean" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
-ntamper "the row of the functions left out dropped" "ledger" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
-ntamper "a claim that does not name that row" "claims" 'm["claims"][0]["premises"].remove("left-out-functions")'
-ntamper "a function left out for no reason" "coverage" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
+ntamper "main's stub closed again in the term" "Claims.lean is the claims' template, byte for byte" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
+ntamper "the row of the functions left out dropped" "the trust ledger is the one certify writes" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
+ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
