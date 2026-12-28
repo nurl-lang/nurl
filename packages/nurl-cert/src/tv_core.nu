@@ -116,6 +116,10 @@ $ `shape.nu`
     // (AGORA-1874, --sums) `<llvm fn>\t<k>`: the closure's body changes its
     // capture k in place (`capmut=`): A2's `inout` one
     ( HashMap String i ) capmut
+    // (AGORA-1946, --sums) an owning type, as tv_glue.nu's `tg_norm` writes it, ->
+    // the types of its parts in order (index into parts), written so too
+    ( HashMap String i ) part_ix
+    ( Vec ( Vec String ) ) parts
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -156,6 +160,8 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( map_new [String i] )
+        ( vec_new [( Vec String )] )
     }
 }
 
@@ -259,6 +265,7 @@ $ `shape.nu`
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
     ( string_push_str pre `.` )
+    : b glue | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
     : ~ i di -1
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i fi 0
@@ -280,7 +287,9 @@ $ `shape.nu`
                 = ti + ti 1
             }
             ? ! tier {
-                ? == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}
+                // (AGORA-1946: `drop__T.from1` is a stage of a destructor nurlc
+                // wrote, `drop____opt.A.B` another type's: functions of their own)
+                ? & ! glue == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}
             } {
                 : ~ b same >= di 0
                 ? same {
@@ -400,6 +409,47 @@ $ `shape.nu`
     ^ ( string_clone t )
 }
 
+// A type as the core IR writes it (`{ i1, u8 }`) in the LLVM's words and without
+// blanks: `{i1,i8}`.
+@ tg_norm s ty → String {
+    : ( Slice u ) t ( slice_of_str ty )
+    : i n ( slice_len [u] t )
+    : String o ( string_with_cap n )
+    : ~ i k 0
+    : ~ i before 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? != c 32 {
+            : b num & & == c 117 ! ( ll_is_id_ch before ) & < + k 1 n ( ll_is_digit ( slice_byte t + k 1 ) )
+            ( string_push_char o ? num 105 c )
+        } {}
+        = before c
+        = k + k 1
+    }
+    ^ o
+}
+
+// (AGORA-1946) The parts of an owning type, off its `ty` line: past the type
+// arguments (`A`, their count, each) the fields (`F`, their count, a name and a type
+// each). An enum's payloads (`V`) are none of them: its type has an entry with no parts.
+@ __tv_load_parts TvCtx ctx ( Vec String ) cols → v {
+    : i nc ( vec_len [String] cols )
+    : ~ i k 7
+    ? | <= nc 6 ! ( nc_is ( vec_at [String] cols 5 ) `A` ) { ^ v } {}
+    = k + 7 ( nurl_str_to_int ( string_data ( vec_at [String] cols 6 ) ) )
+    ? | >= + k 1 nc ! ( nc_is ( vec_at [String] cols k ) `F` ) { ^ v } {}
+    : i nf ( nurl_str_to_int ( string_data ( vec_at [String] cols + k 1 ) ) )
+    ? >= + k + 1 * 2 nf nc { ^ v } {}
+    : ( Vec String ) ps ( vec_new [String] )
+    : ~ i j 0
+    ~ < j nf {
+        ( vec_push [String] ps ( tg_norm ( string_data ( vec_at [String] cols + + k 3 * 2 j ) ) ) )
+        = j + j 1
+    }
+    ( ll_map_set . ctx part_ix ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) ( vec_len [( Vec String )] . ctx parts ) )
+    ( vec_push [( Vec String )] . ctx parts ps )
+}
+
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
 @ tv_ctx_load_sums TvCtx ctx s core_text → v {
     // a line at a time: the core IR's text is not split up front
@@ -457,6 +507,7 @@ $ `shape.nu`
             ? & != 0 ( nurl_str_eq c0 `ty` ) > nc 3 {
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
                     ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                    ( __tv_load_parts ctx cols )
                 } {}
                 // (the class, `A`, the count of type arguments, then each)
                 ? > nc 6 {
@@ -1668,14 +1719,24 @@ $ `shape.nu`
 // Does the runtime's closure entry `nm` copy an env (`adopt` copies in what the
 // env viewed), as nurlc's __mp_clo_family says? What it may do is what the module's
 // methods that copy one (__tv_env_copier) may, as nurlc has it: it registers no
-// value across a copy that cannot panic. (An env's drop and its crossing check
-// are held to may panic always.)
+// value across a copy that cannot panic. (An env's crossing check is held to may
+// panic always.)
 @ __tv_env_copies s nm → b {
     ^ || || || != 0 ( nurl_str_eq nm `nurl_closure_clone` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt` ) != 0 ( nurl_str_eq nm `nurl_closure_own_copy` ) != 0 ( nurl_str_eq nm `nurl_closure_own` )
 }
 
 @ __tv_env_copier s nm → b {
     ^ || || != 0 ( nurl_str_starts nm `__cenv_clone.` ) != 0 ( nurl_str_starts nm `__cenv_oclone.` ) != 0 ( nurl_str_starts nm `__cenv_adopt.` )
+}
+
+// (AGORA-1946) …and one that releases a closure's env, which runs the env's destructor:
+// it may panic where one of the module's may.
+@ __tv_env_drops s nm → b {
+    ^ || || != 0 ( nurl_str_eq nm `nurl_closure_drop` ) != 0 ( nurl_str_eq nm `nurl_closure_drop_nonnull` ) != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
+}
+
+@ __tv_env_dropper s nm → b {
+    ^ || != 0 ( nurl_str_starts nm `__cenv_drop.` ) != 0 ( nurl_str_starts nm `__cenv_odrop.` )
 }
 
 // Pure-NURL fallback matching `nurlc --may-panic=` (`__mp_query` /
@@ -1969,13 +2030,15 @@ $ `shape.nu`
         = fi + fi 1
     }
     // (a copy of a closure's env runs the module's clone methods and nothing else
-    // that may panic: it is settled with the helpers, below)
+    // that may panic, and its release the module's env destructors: settled with the
+    // helpers, below)
     : ( Vec String ) envs ( vec_new [String] )
     = ei 0
     ~ < ei next {
         : s en ( string_data ( vec_at [String] ext ei ) )
-        ? ( __tv_env_copies en ) { ( vec_push [String] envs ( string_from en ) ) } {}
-        ? && ( ll_map_has mp en ) ! ( __tv_env_copies en ) {
+        : b env_run || ( __tv_env_copies en ) ( __tv_env_drops en )
+        ? env_run { ( vec_push [String] envs ( string_from en ) ) } {}
+        ? && ( ll_map_has mp en ) ! env_run {
             ( ll_map_set . ctx may_panic en 1 )
             : String lln ( tv_ll_name en )
             ( ll_map_set . ctx may_panic ( string_data lln ) 1 )
@@ -2024,11 +2087,12 @@ $ `shape.nu`
     : ~ i evi 0
     ~ < evi ( vec_len [String] envs ) {
         : s en ( string_data ( vec_at [String] envs evi ) )
+        : b drops ( __tv_env_drops en )
         : ( Vec String ) ms ( vec_new [String] )
         : ~ i lgi 0
         ~ < lgi ( vec_len [String] . lg name ) {
             : String ln ( vec_at [String] . lg name lgi )
-            ? && ( vec_at [b] . lg defined lgi ) ( __tv_env_copier ( string_data ln ) ) { ( vec_push [String] ms ( string_clone ln ) ) } {}
+            ? && ( vec_at [b] . lg defined lgi ) ? drops ( __tv_env_dropper ( string_data ln ) ) ( __tv_env_copier ( string_data ln ) ) { ( vec_push [String] ms ( string_clone ln ) ) } {}
             = lgi + lgi 1
         }
         ( ll_map_set hdep_ix en ( vec_len [( Vec String )] hdeps ) )
@@ -2102,6 +2166,12 @@ $ `shape.nu`
             ? >= hid 0 { = hdef ( vec_at [b] . lg defined hid ) } {}
             ? & hdef ! ( ll_map_has helper_seen cw ) {
                 ( ll_map_set helper_seen cw 1 )
+                // (AGORA-1946: but a destructor nurlc wrote journals the parts it
+                // has still to release: read under the journal where it is reached)
+                ? | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) {
+                    ( ll_map_set . ctx under_recover cw 1 )
+                    ( ll_map_set . ctx under_recover ( string_data ( tv_ll_name cw ) ) 1 )
+                } {}
                 = fresh T
             } {}
         }

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.3] — 2026-12-28
+
+### Added
+
+- **`tv` answers for the destructors nurlc writes** (AGORA-1946): `drop__T`, `drop_glue__T`, their stages (`.from1`) and `drop_ptr__T`, for a struct, an option, a result, a `Vec`, a slice and a closure. Which parts of a value own something is read off the core IR, and each must be released once, by its own type's destructor: a field never released, one released twice or in another's place, a stage that leaves a part out, and a part in no journal while a destructor that may panic runs are mismatches. A `Vec` whose elements no one releases, or by another type's destructor, has no answer. Over 4,300 programs 21,653 more functions are `validated`. An enum's drop and a trait object's are `unsupported`: 396 functions that were `validated` with nothing said of what they release.
+- A library type's own destructor (`Mutex_drop`, `Shared_drop__T`) takes the value it is given, as `drop__T` does.
+
+### Changed
+
+- The release of a closure's environment counts as a call that may panic only where an environment's destructor in the module may, as nurlc has it.
+
 ## [0.22.2] — 2026-12-28
 
 `verify` reads the compiled code again, and 0.22.2 reads some functions otherwise than an older one: certify again a bundle whose program matches on an option, a result or an enum that owns something, or has a `% Drop` of its own.

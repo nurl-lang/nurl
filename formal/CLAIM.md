@@ -422,7 +422,8 @@ Leaves out:
   `tv.nu`) builds it and is trusted. It fails closed: a function it cannot
   read whole is `unsupported` with its reason. It assumes that a callee with
   no summary borrows what it is passed (but a type's destructor or drop glue,
-  which takes it if the type owns anything), that a release or a clone does not
+  which takes it if the type owns anything; one nurlc writes is read part by part,
+  the owning parts named by the core IR), that a release or a clone does not
   itself panic, that an owning parameter the function neither stores, hands
   on nor releases needs no leak check, and it does not track raw strings or
   what a closure's environment owns where the environment is made. A closure's

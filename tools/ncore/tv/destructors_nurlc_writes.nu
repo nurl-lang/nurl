@@ -1,0 +1,38 @@
+// (AGORA-1946) The destructors nurlc writes for the types of a program: a struct
+// released field by field (`Pair`), one with a field whose destructor may panic, in
+// stages that the journal holds the rest of (`Held`), an element of a Vec
+// (`drop_ptr__Pair`), an option and a result. selftest.sh takes a release out, writes
+// one twice, exchanges two fields, and takes the rest of a value out of the journal.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/panic.nu`
+
+: Pair { String a i n ( Vec String ) b }
+
+: Bomb { i n }
+
+% Drop Bomb { @ drop Bomb b → v { ? == . b n 7 { ( nurl_panic `a destructor that panics` ) } {} } }
+
+: Held { Bomb b String t ( Vec i ) v }
+
+@ pair i n → Pair {
+    : ( Vec String ) b ( vec_new [String] )
+    ( vec_push [String] b ( string_from `an element` ) )
+    ^ @ Pair { ( string_from `a text` ) n b }
+}
+
+@ held i n → Held { ^ @ Held { @ Bomb { n } ( string_from `a text` ) ( vec_new [i] ) } }
+
+@ maybe b y → ?Pair { ? y { ^ @ ?Pair { T ( pair 1 ) } } {} ^ @ ?Pair { F } }
+
+@ tried b y → !String Pair { ? y { ^ @ !String Pair { T ( string_from `a text` ) } } {} ^ @ !String Pair { F ( pair 2 ) } }
+
+@ main → i {
+    : ( Vec Pair ) ps ( vec_new [Pair] )
+    ( vec_push [Pair] ps ( pair 1 ) )
+    : Held h ( held 3 )
+    : ?Pair m ( maybe T )
+    : !String Pair r ( tried F )
+    ?? ( recover \ → v { : Held x ( held 7 ) ( nurl_println ( string_data . x t ) ) } ) { T _ → {} F _ → {} }
+    ^ + ( vec_len [Pair] ps ) - ( vec_len [i] . h v ) 1
+}

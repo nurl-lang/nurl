@@ -1217,6 +1217,43 @@ ed1 a_payload_of_a_result_taken_beside_a_release_of_the_whole "$PAY" __nurl_fn.m
 ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," 's/^  ret void/  call void @__nurl_fn.drop_glue__W(%W %r4)\n&/'
 ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
 ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
+# (AGORA-1946) A destructor nurlc writes owns each part of its value that owns
+# something, and releases each once: a release left out, written twice, or of
+# another part in its place, an arm that releases nothing, a stage with a part
+# missing, one more or run twice, the parts after a destructor that may panic in no
+# journal, or in it beside the one released. What it releases a part by is that
+# part's own: elements no one releases, or another type's, have no answer.
+DES="$D/destructors_nurlc_writes.nu"
+OK1="validated 1, unsupported 0, mismatch 0"; NOA="validated 0, unsupported 1, mismatch 0"
+gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start> <sed on the first>
+  "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "/^define .*@__nurl_fn.$2(/,/^}/{ $5 }" "$TMP/gl.ll" > "$TMP/gl_e.ll"
+  if [ -n "$5" ] && cmp -s "$TMP/gl.ll" "$TMP/gl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "__nurl_fn.$3" | tail -1)" in
+    "$4"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+VD='call void @nurl_vec_drop(i8\* '
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop____opt.Pair drop____opt.String.Pair drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
+gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
+gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
+gl1 a_field_released_twice drop__Pair drop__Pair "$MIS" "s/^  $VD%d1,.*/&\n&/"
+gl1 a_field_released_in_place_of_another drop__Pair drop__Pair "$MIS" "s/^  $VD%d3,.*/  ${VD}%d1, ptr null, i64 1)/"
+gl1 a_vec_whose_elements_nobody_releases drop__Pair drop__Pair "$NOA" "s/ptr @__nurl_fn.drop_ptr__String, i64 %d5/ptr null, i64 1/"
+gl1 a_vec_whose_elements_go_to_another_type_s_destructor drop__Pair drop__Pair "$NOA" "s/drop_ptr__String/drop_ptr__Pair/"
+gl1 a_vec_whose_elements_have_another_size drop__Pair drop__Pair "$NOA" "s/getelementptr %String, %String\*/getelementptr %Pair, %Pair*/"
+gl1 an_element_never_released drop_ptr__Pair drop_ptr__Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
+gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%c]/d"
+gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
+gl1 an_arm_that_releases_nothing drop____opt.String.Pair drop____opt.String.Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
+gl1 an_arm_that_releases_the_other_arm_s_part drop____opt.String.Pair drop____opt.String.Pair "$MIS" "s/%q = extractvalue \(%[^ ]*\) %v, 2/%q0 = extractvalue \1 %v, 1/;s/^  call void @__nurl_fn.drop__Pair(.*/  %q1 = extractvalue %String %q0, 0\n  ${VD}%q1, ptr null, i64 1)/"
+gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
+gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
+gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"
+gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$MIS" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
 # (a part taken out of a result a second time, once the first is released)
 # (`made` takes a payload of its own; the edits, one out of another result)
 AGN='s/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zc = call { i1, %String } @__nurl_fn.mk(i64 1)\n  %zq = extractvalue { i1, %String } %zc, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\nMORE&/'
@@ -1730,7 +1767,7 @@ else echo "FAIL: a_view_of_the_environment_given_a_drop_flag not refused"; fail=
 # 2m. (AGORA-1106) a runtime call that cannot panic by its arguments:
 # `nurl_closure_drop` of a null environment returns at once
 # (runtime_core.c), so an owner no journal entry covers stays sound across
-# it. The environment made non-null (its destructor may panic): caught
+# it. The environment made non-null, its destructor one that may panic: caught
 RF="$ROOT/compiler/tests/recover_fiber_interleave.nu"
 "$NURLC" "$RF" > "$TMP/rf.ll" || exit 1
 "$NURLC" --emit-core "$RF" > "$TMP/rf.core" || exit 1
@@ -1739,6 +1776,10 @@ RFJ=(--sums "$TMP/rf.core" --journal --core "$TMP/rf.core" --nurlc "$NURLC" --fn
 vok "$RFF" "$TMP/rf.ll" "${RFJ[@]}" || { echo "FAIL: a closure drop of a null environment counted as one that may panic"; fail=1; }
 awk -v F="$RFF" 'index($0, "define void @" F "(") == 1 {m=1} { if (m && $0 ~ /call void @nurl_closure_drop\(i8\* null\)/) sub(/i8\* null/, "i8* %__env"); print } m && /^}/ { m = 0 }' "$TMP/rf.ll" > "$TMP/rf_env.ll"
 cmp -s "$TMP/rf.ll" "$TMP/rf_env.ll" && { echo "FAIL: rf's edit did not apply"; fail=1; }
+# (AGORA-1946: as nurlc has it, a release runs an env destructor of the module: one
+# that panics is put beside them. Without it nothing panics)
+vok "$RFF" "$TMP/rf_env.ll" "${RFJ[@]}" || { echo "FAIL: an environment's release counted as one that may panic in a module with no env destructor that does"; fail=1; }
+printf 'define void @__cenv_drop.zz(i8* %%env) {\nentry:\n  call void @nurl_panic(i8* null)\n  ret void\n}\n' >> "$TMP/rf_env.ll"
 case "$("$NURL_CERT" tv "$TMP/rf_env.ll" "${RFJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_closure_environment_dropped_past_an_unjournaled_owner caught" ;;
   *) echo "FAIL: a_closure_environment_dropped_past_an_unjournaled_owner not caught"; fail=1 ;;
