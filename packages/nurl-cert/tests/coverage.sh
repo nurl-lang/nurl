@@ -70,7 +70,7 @@ toolchain() {
         printf 'formal/%s\n' lean-toolchain lakefile.toml lake-manifest.json; } | LC_ALL=C sort | xargs sha256sum
     } | sha256sum | cut -c1-16
 }
-if [ -n "${COV_OUT:-}" ]; then COV_OUT="$COV_OUT/$(toolchain)"; mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)"; else
+if [ -n "${COV_OUT:-}" ]; then COV_OUT="$COV_OUT/$(toolchain)"; OUT="$(mkdir -p "$COV_OUT" && cd "$COV_OUT" && pwd)" || { echo "coverage: $COV_OUT cannot be made"; exit 1; }; else
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 fi
 

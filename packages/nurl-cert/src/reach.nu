@@ -215,7 +215,9 @@ $ `coreir.nu`
         ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
         : i nxt ? < z n + z 1 z
         ? != in 0 {
-            ? & == - z a 5 ( __rc_at t a `endfn` ) {
+            // (a line may end in `\r\n`, as the reader takes it)
+            : i zt ? & > z a == ( slice_byte t - z 1 ) 13 - z 1 z
+            ? & == - zt a 5 ( __rc_at t a `endfn` ) {
                 = st ? == in 1 nxt a
                 = in 0
             } {}

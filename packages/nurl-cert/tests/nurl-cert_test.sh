@@ -6493,6 +6493,10 @@ kept function_with_no_term_keeps_raw_text operands s/ call nurl_eprint 1 / call 
 kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a drop -3
 kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ call nurl_eprint 1 v77/
 EOF
+# (…not one whose lines end in CRLF, nor a function called v77: both are read)
+MALFORM='/^fn/,/^endfn/s/$/\r/; /^prim/!s/call nurl_eprint/call v77/' "$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/mf.out"; then ok "a core IR of CRLF lines, and a call of a function named as a variable: read"
+else bad "a core IR of CRLF lines, or a function named v77 (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
 # (…but a function whose own name ends in `internal` is one like any other)
 sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
 if "$C" certify "$UR/named_internal.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then

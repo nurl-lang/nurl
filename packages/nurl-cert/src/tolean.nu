@@ -9920,9 +9920,11 @@ $ `marks.nu`
             : s id ? > nw 1 ( __wd m p l 1 ) ``
             ? | ! ( __isdig id ) ! ( __vhas m p ( __pidx id ) ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f2 `a % of no variable of the function: %` w id ) ) ) } {}
         } {}
-        : ~ i k 1
-        ~ < k nw {
-            : s o ( __wd m p l k )
+        // (operands alone: a function may be called v77 too)
+        : ( Vec i ) ops ( __operand_words m p l )
+        : ~ i k 0
+        ~ < k ( vec_len [i] ops ) {
+            : s o ? < ( vec_at [i] ops k ) nw ( __wd m p l ( vec_at [i] ops k ) ) ``
             : i r ( __root_id o )
             ? & >= r 0 ! ( __vhas m p r ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f1 `a variable the function does not have: %` o ) ) ) } {}
             = k + k 1
