@@ -2,7 +2,7 @@
 
 All notable changes to the `nurllama` package.
 
-## [0.57.0] — 2026-12-29
+## [0.56.0] — 2026-12-29
 
 Requires NURL 0.106.0.
 
@@ -16,9 +16,17 @@ Requires NURL 0.106.0.
 - A looped model drafts for itself at one loop (AGORA-2031): Dory 2.0 at four
   loops replies at 75 to 92 tokens a second for 63 on an RTX 4090, the same
   text. The first token does not wait for it.
+- `min_tokens` in requests to the OpenAI endpoints and the web chat, as in vLLM:
+  the turn does not end before the reply has so many tokens, its reasoning among
+  them. The web chat has a field for it, and its limit of tokens takes any
+  number, or none.
 
 ### Performance
 
+- A prompt's attention runs on the tensor cores for heads of 64 and 128 values
+  too, and for any number of query heads a KV head (AGORA-1951); it did for
+  heads of 256 and up to eight. 4096 positions behind 32 768 f16 rows, 32 heads
+  of 128 over 8 KV heads, take 29 ms a layer on an RTX 4090 for 254.
 - A verification of drafts goes through the KV rows once for up to four
   positions, not once each: 0.56 ms for 1.40 behind 65 536 rows of a layer of
   24 heads.
@@ -29,17 +37,6 @@ Requires NURL 0.106.0.
 
 - A tekken tokenizer whose file says that no `<s>` goes before a text got one
   all the same.
-
-## [0.56.0] — 2026-12-29
-
-Requires NURL 0.106.0.
-
-### Performance
-
-- A prompt's attention runs on the tensor cores for heads of 64 and 128 values
-  too, and for any number of query heads a KV head (AGORA-1951); it did for
-  heads of 256 and up to eight. 4096 positions behind 32 768 f16 rows, 32 heads
-  of 128 over 8 KV heads, take 29 ms a layer on an RTX 4090 for 254.
 
 ## [0.55.0] — 2026-12-29
 

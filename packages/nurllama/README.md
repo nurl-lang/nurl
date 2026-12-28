@@ -135,6 +135,9 @@ data: [DONE]
   `stream_options.include_usage` behave as OpenAI documents them, with
   OpenAI's defaults (temperature 1, top_p 1; a chat runs to the end of its
   turn, a completion to 16 tokens). `top_k` is taken too.
+* `min_tokens` (vLLM's): the turn does not end before the reply has so many
+  tokens, reasoning included; where the model would end it, the next likeliest
+  token takes the end's place. A `stop` sequence ends it all the same.
 * Every response carries `usage`; `finish_reason` is `stop` (end of turn
   or a stop sequence) or `length` (the token budget or the context).
 * A stop sequence is never sent, not even the part of it that arrived
@@ -970,7 +973,7 @@ remembers it).
 | `POST /web/chat` | `{conversation_id, content}` → generates against the full history, persists both turns, returns `{conversation_id, reply}` |
 | `GET /web/settings` | this client's settings: `{system_prompt}` |
 | `POST /web/settings` | `{system_prompt}` — this client's own system prompt (`""` clears it), stored in the history database and given as the system turn of every chat it starts or continues |
-| `POST /web/chat/stream` | `{conversation_id, content, attachments?, think?, max_tokens?}` → NDJSON frames: `start` (`conversation_id`, `user_message_id`), `think`/`text` pieces, `done` (token counts, `context_tokens`, `n_ctx`, the stored reply's `message_id`) |
+| `POST /web/chat/stream` | `{conversation_id, content, attachments?, think?, max_tokens?, min_tokens?}` → NDJSON frames: `start` (`conversation_id`, `user_message_id`), `think`/`text` pieces, `done` (token counts, `context_tokens`, `n_ctx`, the stored reply's `message_id`) |
 | `GET /web/conversations/:id/tokens` | `{tokens, n_ctx, exact}` — how much of the model's context the conversation fills |
 | `POST /web/conversations/:id/branch` | `{message_id}` → `{conversation_id}`: a new conversation with the turns up to that one |
 | `POST /web/uploads?name=FILE` | the body is the file (≤ 64 MiB) → `{id, name, mime, size}`, sent with the next message's `attachments` |

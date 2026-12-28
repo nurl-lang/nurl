@@ -188,6 +188,7 @@
   .pchip button { border:none; background:none; color:var(--muted); cursor:pointer; padding:0 4px; }
   .pchip .prog { position:absolute; left:0; bottom:0; height:2px; background:var(--accent); }
   #composer .opts { max-width:848px; margin:6px auto 0; display:flex; gap:16px; color:var(--muted); font-size:13px; align-items:center; }
+  #composer .ntok { width:92px; padding:3px 6px; border:1px solid var(--b2); border-radius:6px; background:var(--input); color:var(--text); font:inherit; }
   #composer label { cursor:pointer; user-select:none; }
   #send { padding:10px 18px; border:none; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
   #send.stop { background:var(--stop); }
@@ -315,7 +316,8 @@
       <div class="opts">
         <label><input type="checkbox" id="think" onchange="saveOpts()"> Think (stream the model's reasoning)</label>
         <label id="effortl" style="display:none" title="How long the model reasons before it answers (while Think is on)">Effort <select id="effort" onchange="saveEffort()"></select></label>
-        <label>Max tokens <select id="maxtok" onchange="saveOpts()"><option>1024</option><option>4096</option><option selected>8192</option><option>32768</option></select></label>
+        <label title="The reply does not end before it has this many tokens, its reasoning among them. Empty: it ends when the model ends it.">Min tokens <input type="number" class="ntok" id="mintok" min="0" step="1" placeholder="none" onchange="saveOpts(this)"></label>
+        <label title="The reply is cut at this many tokens, its reasoning among them. Empty: it may go on until the context is full.">Max tokens <input type="number" class="ntok" id="maxtok" min="1" step="1" value="8192" placeholder="no limit" list="maxtoks" onchange="saveOpts(this)"><datalist id="maxtoks"><option>1024</option><option>4096</option><option>8192</option><option>32768</option><option>65536</option><option>131072</option></datalist></label>
       </div>
       <div id="rono">Read-only: an API client drives this session. It updates here as the client works.</div>
     </div>
@@ -1100,7 +1102,7 @@
     setBusy(true); status("busy", "generating…");
     ctl = new AbortController();
     try {
-      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", model: current, max_tokens: +g("maxtok").value }, ctl.signal);
+      var r = await raw("POST", "/web/chat/stream", { conversation_id: cur, content: text, attachments: atts.map(function (a) { return a.id; }), think: g("think").checked, effort: efforts.length ? g("effort").value : "", model: current, max_tokens: tokOpt("maxtok"), min_tokens: tokOpt("mintok") }, ctl.signal);
       var rd = r.body.getReader(), dec = new TextDecoder(), buf = "", done = null;
       for (;;) {
         var x = await rd.read(); if (x.done) break;
@@ -2013,8 +2015,13 @@
       else { var d = await api("DELETE", "/web/mcp/" + encodeURIComponent(name)); toast(name + " removed"); if (mcpStill(at)) drawMcp(d); }
     } catch (e) { toast("Could not remove it: " + e.message, true); }
   }
-  function saveOpts() {
-    localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value);
+  // (0: no such limit)
+  function tokOpt(id) { var n = Math.floor(+g(id).value); return n > 0 ? n : 0; }
+  function saveOpts(by) {
+    // the least is no more than the most: the one just changed holds
+    var lo = tokOpt("mintok"), hi = tokOpt("maxtok");
+    if (hi && lo > hi) { if (by === g("mintok")) g("maxtok").value = lo; else g("mintok").value = hi; }
+    localStorage.setItem("nl_think", g("think").checked ? "1" : "0"); localStorage.setItem("nl_maxtok", g("maxtok").value); localStorage.setItem("nl_mintok", g("mintok").value);
     g("effort").disabled = !g("think").checked;
   }
   // (the effort only when it is picked: a model without the saved one shows
@@ -2034,7 +2041,8 @@
     paneDraw();
     var w = localStorage.getItem("nl_logw"); if (w) document.documentElement.style.setProperty("--logw", w);
     g("think").checked = localStorage.getItem("nl_think") === "1";
-    if (localStorage.getItem("nl_maxtok")) g("maxtok").value = localStorage.getItem("nl_maxtok");
+    if (localStorage.getItem("nl_maxtok") !== null) g("maxtok").value = localStorage.getItem("nl_maxtok");
+    if (localStorage.getItem("nl_mintok") !== null) g("mintok").value = localStorage.getItem("nl_mintok");
     // a session moved here (?nl_client=, the server took it) or an ncode
     // session to take (?pair=): the address bar is cleaned at once
     var q = new URLSearchParams(location.search), pair = q.get("pair"), moved = q.has("nl_client");

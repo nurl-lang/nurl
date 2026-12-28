@@ -872,6 +872,7 @@ $ `deps/hub/src/hub.nu`
     String prompt
     b stream
     i npredict  // tokens at most; ≤ 0 = until the turn or the context ends
+    i least  // tokens at least: the turn does not end before
     f temp
     i topk  // ≤ 0: no top-k filter
     f topp
@@ -2204,6 +2205,7 @@ $ `deps/hub/src/hub.nu`
         ? | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0 {
             ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
+        ( dec_set_least dc ? < . rq least limit . rq least limit )
         ( llm_stage_set LM_WRITING limit `` )
         // (a raw completion's text is its own: no dialect)
         : ~ ChatFlow flow ( chat_flow ? . rq split . rq style CHAT_PLAIN . rq prompt )
@@ -2780,6 +2782,8 @@ $ `deps/hub/src/hub.nu`
     // not OpenAI's, but servers commonly take it); a chat runs to the end
     // of its turn, a completion to 16 tokens
     = . rq npredict ( __api_num_i j `max_completion_tokens` ( __api_num_i j `max_tokens` ? chat 0 16 ) )
+    = . rq least ( __api_num_i j `min_tokens` 0 )
+    ? & > . rq npredict 0 > . rq least . rq npredict { ^ ( string_from `min_tokens is more than max_tokens` ) } {}
     = . rq temp ( __api_num_f j `temperature` 1.0 )
     = . rq topp ( __api_num_f j `top_p` 1.0 )
     = . rq topk ( __api_num_i j `top_k` 0 )
@@ -3144,7 +3148,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) 0 }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) 0 }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -3901,7 +3905,7 @@ $ `deps/hub/src/hub.nu`
 
 // ── the web UI's model management, downloads and live log ────────────
 
-// POST /web/chat/stream  { conversation_id, content, attachments?, think?, effort?, model?, max_tokens? }
+// POST /web/chat/stream  { conversation_id, content, attachments?, think?, effort?, model?, max_tokens?, min_tokens? }
 // (`effort`: the reasoning effort while thinking, one of the model's
 // /web/models `efforts`; "" its template's default. `model`: the model the
 // page's menus are for — another one is refused with 409)
@@ -3928,6 +3932,7 @@ $ `deps/hub/src/hub.nu`
             : String effort ( __api_str j `effort` `` )
             : String want ( __api_str j `model` `` )
             : i npredict ( __api_num_i j `max_tokens` 8192 )
+            : i nleast ( __api_num_i j `min_tokens` 0 )
             // the MCP servers that are due, started before the generation
             // lock is taken: a slow one holds up this reply, not every
             // other generation and model load — and only for a model that
@@ -3950,7 +3955,7 @@ $ `deps/hub/src/hub.nu`
                 : ApiGenEnd ge ( __api_gen_locked \ → v {
                     : String now ( __api_cfg_model )
                     ? & & ! ensured ( mcp_any ) ( __api_model_takes_tools ( string_data now ) ) { = again T } {
-                        = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict ( string_data now ) )
+                        = r ( __web_stream_gen c ( string_data guid ) conv ( string_data content ) atts think ( string_data effort ) ( string_data want ) npredict nleast ( string_data now ) )
                     }
                 } )
                 ?? . ge why {
@@ -4007,7 +4012,7 @@ $ `deps/hub/src/hub.nu`
 // message names; `conv0`: the conversation it goes on, -1 a new one).
 // `model0`: the default model as it was when the lock was taken (the
 // MCP servers were started, or not, for it).
-@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort s want i npredict s model0 → b {
+@ __web_stream_gen TcpConn c s guid i conv1 s content ( Vec i ) atts0 b think s effort s want i npredict i nleast s model0 → b {
     // (under the lock: two streams cannot both send one upload; only this
     // client's that no message has taken yet)
     : ( Vec i ) atts ( hist_att_unsent atts0 guid )
@@ -4132,7 +4137,7 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) 0 }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict nleast ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) 0 }
     : ~ b r ( __api_generate c rq )
     // a reply that called: each call run, its result sent and given to the
     // model, and the reply goes on — WEB_TOOL_ROUNDS rounds at most (the

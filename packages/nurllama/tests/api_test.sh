@@ -351,6 +351,11 @@ s = "".join(json.loads(e)["choices"][0]["text"] for e in ev[:-1])
 assert s == t, (s, t)
 PYEOF
 
+# (min_tokens: past where the reply ends by itself. The model does not end one
+# in 300 tokens: a bias makes its end likely.)
+mt() { curl -s "$B/completions" -d "{\"model\":\"stories260K\",\"prompt\":\"Once upon a time\",\"max_tokens\":60,\"temperature\":0,\"logit_bias\":{\"2\":100}$1}" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["usage"]["completion_tokens"], r["choices"][0]["finish_reason"])'; }
+[ "$(mt '')" = "0 stop" ] && [ "$(mt ',"min_tokens":25')" = "25 stop" ] && ok "min_tokens: 25 tokens before the end" || bad "min_tokens: $(mt '') and $(mt ',"min_tokens":25')"
+curl -s "$B/completions" -d '{"model":"stories260K","prompt":"x","max_tokens":4,"min_tokens":5}' | grep -q 'min_tokens is more than max_tokens' && ok "min_tokens above max_tokens is refused" || bad "min_tokens above max_tokens"
 curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":"x"}],"n":2,"max_tokens":4}' \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if [c["index"] for c in d["choices"]] == [0, 1] else 1)' \
     && ok "n = 2 answers with two choices" || bad "n > 1"
