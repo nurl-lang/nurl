@@ -20,6 +20,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
 | `own_parts.py` | [own parts](#whose-is-a-part-own_partspy): a part a value was given or is asked for | nightly |
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
+| `owndiff.py` | [two compilers over ownership](#two-compilers-over-ownership-owndiffpy): do they refuse the same programs | by hand, for a change that means to change no verdict |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
 | `probe_forms.py` | asks of a list of hand-written sources: does nurlc refuse it, does clang accept its IR | by hand |
@@ -378,6 +379,32 @@ that needs more can pass a pull request's run and turn up on a later night: thre
 samples were drawn against github#3731, which had brought three such faults, and
 two of them showed one. A type or a form that a
 hole found by hand needs belongs in `TYPES`, `sources` or `consumers`.
+
+## Two compilers over ownership (`owndiff.py`)
+
+A change to the ownership engine that means to change no verdict - a faster walk,
+a fact found once, a merge of two branches that both touched a rule - has only
+the compiler it started from to be held to. `owndiff.py` writes typed programs:
+every name is bound and every argument has its parameter's type, so what is
+refused in them is mostly refused by the engine. Views stored in structs, parts
+replaced, moves in one arm of a branch, functions that call one another with
+`inout` and `sink`, closures that change what they are handed. Both compilers
+must refuse the same ones, at the same lines, with the same IR for the rest.
+
+```sh
+python3 tools/fuzz/owndiff.py --base origin/main            # 4 000 programs
+python3 tools/fuzz/owndiff.py --with other/build/nurlc --n 24000 --seed 3
+python3 tools/fuzz/owndiff.py --show 3.12403                # that program
+```
+
+A program with another verdict is kept in `--out`, and the run exits 1. It does not
+say which compiler is right: that is for the author to find. Where a borrowed value
+ends in several places, the two may name different ones; those are counted apart
+and do not fail the run.
+
+It is worth its half a minute after a merge without conflicts. Two branches that
+each kept every verdict can lose one together: a way out taken early in one, a
+question added behind it in the other.
 
 ## Fault injection (`faults.sh`)
 
