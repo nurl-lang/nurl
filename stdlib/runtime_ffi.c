@@ -8348,6 +8348,25 @@ void *__tsan_create_fiber(unsigned flags);
 void  __tsan_destroy_fiber(void *fiber);
 void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
 #  define NURL_TSAN_SWITCH(to) __tsan_switch_to_fiber((to), 0)
+void __tsan_mutex_pre_lock(void *m, unsigned flags);
+void __tsan_mutex_post_lock(void *m, unsigned flags, int recursion);
+int  __tsan_mutex_pre_unlock(void *m, unsigned flags);
+void __tsan_mutex_post_unlock(void *m, unsigned flags);
+/* A fiber that parks leaves its mutex locked, and the worker unlocks it
+ * once the fiber's context is saved. For ThreadSanitizer the two are two
+ * threads, and the worker cannot take the fiber's name for the unlock: from
+ * the moment the mutex is free another worker may be running the fiber, and
+ * one name on two threads is its end (AGORA-1961). So the fiber gives the
+ * mutex up and the worker takes it, in ThreadSanitizer's books only. */
+static void nurl__tsan_give_mutex(void *m) {
+    if (!m) return;
+    __tsan_mutex_pre_unlock(m, 0);
+    __tsan_mutex_post_unlock(m, 0);
+}
+static void nurl__tsan_take_mutex(void *m) {
+    __tsan_mutex_pre_lock(m, 0);
+    __tsan_mutex_post_lock(m, 0, 0);
+}
 #else
 #  define NURL_TSAN_SWITCH(to) ((void)0)
 #endif
@@ -8355,6 +8374,9 @@ void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
 /* Fiber → worker loop. Returns when the fiber is resumed, which may be
  * on another worker thread entirely. */
 static void nurl__swap_to_loop(NurlFiber *f, NurlWorker *w) {
+#ifdef NURL_TSAN
+    nurl__tsan_give_mutex(f->pending_unlock);
+#endif
     NURL_TSAN_SWITCH(w->tsan);
 #ifdef NURL_FIBER_OWN_CTX
 #  ifdef NURL_FIBER_ASAN
@@ -9672,17 +9694,13 @@ static void *nurl__worker_loop(void *arg) {
             extern void nurl__reactor_activate(struct NurlReactorWait *w);
             pthread_mutex_t *pm = f->pending_unlock;
             struct NurlReactorWait *prw = f->pending_reactor_wait;
-#ifdef NURL_TSAN
-            void *f_tsan = f->tsan;
-#endif
             f->pending_unlock = NULL;
             f->pending_reactor_wait = NULL;
             if (pm) {
-                /* (The fiber locked it, on this thread; ThreadSanitizer
-                 * takes the two for two threads.) */
-                NURL_TSAN_SWITCH(f_tsan);
+#ifdef NURL_TSAN
+                nurl__tsan_take_mutex(pm);
+#endif
                 pthread_mutex_unlock(pm);
-                NURL_TSAN_SWITCH(w->tsan);
             }
             if (prw) nurl__reactor_activate(prw);
         } else {

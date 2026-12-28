@@ -32,7 +32,7 @@ export LIMIT="${TSAN_LIMIT:-120}"
 WORK="$(mktemp -d -t tsan-gate.XXXXXX)"; export WORK
 trap 'rm -rf "$WORK"' EXIT
 
-NAMES="runtime_started_by_many_threads runtime_restarted_sleeps runtime_stop_ends_fibers runtime_stop_against_spawns async_basic async_chan async_mn async_sleep async_udp
+NAMES="runtime_started_by_many_threads runtime_restarted_sleeps runtime_stop_ends_fibers runtime_stop_against_spawns async_basic async_chan chan_pairs_park_and_wake async_mn async_sleep async_udp
 async_http_server cond_fiber_park fiber_sleep_timer_not_lost net_full_duplex_fibers http3_streams
 http_server_dos signal_basic println_whole_lines print_buf_two_threads
 local_values local_copy_hook trace_concurrent trace_span http_telemetry metric http_measure log_record"
@@ -68,8 +68,9 @@ one() {
     mkdir -p "$b.dir"
     (cd "$b.dir" && run_tsan "$b"); rc=$?
     if grep -q 'ThreadSanitizer' "$ERR"; then
-        echo "FAIL $n: $(grep -hE '^SUMMARY: ThreadSanitizer|ThreadSanitizer:DEADLYSIGNAL|FATAL: ThreadSanitizer' "$ERR" | sort -u | head -4 | cut -c1-160 | paste -sd';')"
+        echo "FAIL $n: $(grep -hE '^SUMMARY: ThreadSanitizer|ThreadSanitizer:DEADLYSIGNAL|FATAL: ThreadSanitizer|ThreadSanitizer: CHECK failed' "$ERR" | sort -u | head -4 | cut -c1-160 | paste -sd';')"
         cp "$ERR" "$WORK/../tsan-$n.txt" 2>/dev/null
+        cp "$ERR" "$b.report"
     elif [ $rc -eq 124 ] || [ $rc -eq 137 ]; then echo "FAIL $n: still running after $LIMIT s"
     elif [ $rc -gt 128 ]; then echo "FAIL $n: signal $((rc-128)): $(head -1 "$ERR" | cut -c1-120)"
     # (A program that stops early has not run what it is here for. What it
@@ -104,6 +105,12 @@ grep -q 'ThreadSanitizer: data race' "$ERR" || { echo "FAIL control: two threads
 # shellcheck disable=SC2086
 printf '%s\n' $NAMES | xargs -P "$jobs" -n 1 bash -c 'one "$1"' _ | sort > "$WORK/verdicts"
 cat "$WORK/verdicts"
+# The start of each report: a run elsewhere may not show it again.
+for f in "$WORK"/*.report; do
+    [ -f "$f" ] || continue
+    echo "── $(basename "$f" .report)"
+    head -n 40 "$f" | cut -c1-220
+done
 bad=$(grep -c '^FAIL' "$WORK/verdicts")
 echo "tsan_gate: $(wc -l < "$WORK/verdicts") program(s), $bad with a report"
 [ "$bad" -eq 0 ]
