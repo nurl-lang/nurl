@@ -83477,7 +83477,7 @@ unsafe @ bck_core_file_name s path → s {
 @ __bck_raw_call_l s base → b {
     // (`vec_set_len` declares raw writes initialised: the elements it
     // exposes are whatever the memory held.)
-    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
+    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
 }
 
 // A function that takes a raw pointer (`*T` in a parameter's type, outside
@@ -109689,7 +109689,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
 
 // The allocation functions whose result holds no value yet.
 @ __is_alloc_call s cn → b {
-    ? ( str_contains_word `nurl_alloc nurl_zalloc nurl_malloc malloc calloc alloc zalloc` cn ) { ^ T } {}
+    ? ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_malloc malloc calloc alloc zalloc` cn ) { ^ T } {}
     // A generic wrapper's instance (`alloc [T]` → alloc__T).
     ^ || ( __made_from cn `alloc__` ) ( __made_from cn `zalloc__` )
 }
@@ -153144,8 +153144,10 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     //  - nurl_alloc is not "uninitialized". A byte nobody wrote would then be
     //    undefined, a different value at each look; it is some value
     //    (formal/B/Cell.lean).
-    // The runtime keeps the bodies out of line (NURL_TLS_FN): a release reads
-    // the word before the block, which is outside of what the size describes.
+    // A release's body stays out of line: it reads the word before the block,
+    // which is outside of what the size describes. An allocation's common case
+    // is inlined when the program is linked, and is then no allocation LLVM
+    // knows: nurl_block_alloc below is one it keeps knowing.
     ( __emit_rt_decl syms `declare noalias i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare noalias i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare noalias i8*  @nurl_realloc(i8* allocptr nocapture, i64) allockind("realloc") allocsize(1) "alloc-family"="nurl" "nurl.value-only"="1" "nurl.raw"="1"` )
@@ -153175,6 +153177,17 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // end for a release to see.
     ( __emit_rt_decl_as syms `declare void @nurl_block_free(i8*) "nurl.raw"="1"`
     `define linkonce_odr void @nurl_block_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* allocptr %p) allockind("free") "alloc-family"="nurl"\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    // …and the making of one (raw_block): the runtime's allocation as a call
+    // that is never inlined and says at its place what it is. LLVM goes on
+    // knowing the block for one nobody else has, and leaves it out where
+    // everything written to it is read from registers: small arrays in a loop
+    // that is unrolled. ("alloc-variant-zeroed" is not said at the call: where
+    // program and runtime are made one module, as for wasm, nurl_zalloc is
+    // there without what LLVM asks of a function that attribute names.)
+    ( __emit_rt_decl_as syms `declare i8* @nurl_block_alloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
+    `define linkonce_odr i8* @nurl_block_alloc(i64 %n) alwaysinline {\nentry:\n  %ba.p = call noalias i8* @nurl_alloc(i64 %n) noinline allockind("alloc") allocsize(0) "alloc-family"="nurl"\n  ret i8* %ba.p\n}` )
+    ( __emit_rt_decl_as syms `declare i8* @nurl_block_zalloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
+    `define linkonce_odr i8* @nurl_block_zalloc(i64 %n) alwaysinline {\nentry:\n  %bz.p = call noalias i8* @nurl_zalloc(i64 %n) noinline allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl"\n  ret i8* %bz.p\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
     // runtime and answered from a constructor, so the dispatcher a
     // marked function grows is a load, a test and a branch the predictor
@@ -153927,6 +153940,8 @@ unsafe @ __canon_key_ask s path → s {
     ( nurl_sym_def syms `nurl_malloc` `i8*` )
     ( nurl_sym_def syms `nurl_alloc` `i8*` )
     ( nurl_sym_def syms `nurl_zalloc` `i8*` )
+    ( nurl_sym_def syms `nurl_block_alloc` `i8*` )
+    ( nurl_sym_def syms `nurl_block_zalloc` `i8*` )
     ( nurl_sym_def syms `nurl_realloc` `i8*` )
     // libc string / parse primitives
     ( nurl_sym_def syms `strlen` `i64` )

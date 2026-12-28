@@ -426,7 +426,11 @@ static void *nurl__xcalloc(size_t a, size_t b) {
  * realloc(). 64 zero bytes on a line of their own: a wide load past the
  * terminator stays inside, and a store of the terminator (s[len] = 0)
  * leaves it as it was. */
-static _Alignas(64) char nurl__empty_str[64];
+/* The word before it reads as a chunk size no freelist class has, so that a
+ * release looks at one word and sends it to the path that tells it apart
+ * (nurl_free_nonnull). */
+static _Alignas(64) struct { size_t pad[64 / sizeof(size_t) - 1], size; char text[64]; } nurl_empty_blk = { .size = ~(size_t)0 };
+#define nurl__empty_str (nurl_empty_blk.text)
 static void *nurl__xrealloc(void *q, size_t n) {
     if (q == (void *)nurl__empty_str) {
         /* Growing it starts a block holding what it held, the terminator;
@@ -4885,6 +4889,11 @@ static unsigned long long nurl__actr_total(int freed) {
 #  define nurl__sc_usable(p) malloc_usable_size(p)
 #endif
 
+/* The cache's finer form, on glibc's own chunks (see §9a″). */
+#if defined(NURL__SC_ENABLED) && !defined(NURL__SC_ONE_THREAD) && defined(__GLIBC__) && NURL_TLS_ASM
+#  define NURL__TILED 1
+#endif
+
 #ifdef NURL__SC_ENABLED
 #  ifdef NURL__SC_ONE_THREAD
 #    define NURL__SC_TLS
@@ -4915,8 +4924,14 @@ static void nurl__sc_register(void) { nurl__sc_registered = 1; }
 #else
 static pthread_key_t  nurl__sc_key;
 static pthread_once_t nurl__sc_once = PTHREAD_ONCE_INIT;
+#ifdef NURL__TILED
+static void nurl__tl_flush(void);
+#endif
 static void nurl__sc_thread_flush(void *unused) {
     (void)unused;
+#ifdef NURL__TILED
+    nurl__tl_flush();
+#endif
     for (int c = 0; c < NURL__SC_CLASSES; c++) {
         void *p = nurl__sc_head[c];
         while (p) { void *n = *(void**)p; free(p); p = n; }
@@ -5122,6 +5137,180 @@ static inline int nurl__sc_push(void *p) {
 static inline void *nurl__sc_pop(size_t n)  { (void)n; return NULL; }
 static inline int   nurl__sc_push(void *p)  { (void)p; return 0; }
 #endif
+/* A block given up, back to the freelists the thread allocates from; 0 when
+ * it is libc's to take. */
+static int nurl__cache_push(void *p);
+
+/* ── §9a″  Tiled classes ────────────────────────────────────────
+ *
+ * Where the size word before a block is glibc's (nurl__sc_probe_hdr has
+ * compared it with the library), the cache above has a finer and cheaper
+ * form. Its classes are glibc's own chunk sizes, sixteen bytes apart: every
+ * block of a class holds every request of that class, so taking one is a
+ * load and a store with no size to compare, and a class's blocks waste no
+ * more than malloc's do.
+ *
+ * And a miss does not ask malloc for one block. It cuts the next one off a
+ * region the class got with a single malloc: writes the size word of the
+ * block and the size word of what is left, which is what malloc itself does
+ * when it splits a free chunk. The region stays a run of valid chunks in
+ * use after every cut, each with its own size, the arena bit of the region
+ * and "the chunk before is in use" set. So each block is still an ordinary
+ * libc block, by itself: free(), realloc() and malloc_usable_size() take it,
+ * and libc merges it with a freed neighbour as it does any other. Blocks
+ * made one after another lie one after another, too.
+ *
+ *   nurl__tl_head[c]  the class's free blocks, linked through their first word
+ *   nurl__tl_room[c]  how many more it may hold before a release goes to libc
+ *                     (NURL__TL_BUDGET bytes of them, and up to NURL__TL_KEEP
+ *                     more as blocks are cut for the class: its own peak, for
+ *                     a program that stays below that);
+ *                     0 in a thread that has not opened its cache, so that its
+ *                     first release takes the path that opens it
+ *   nurl__tl_ctr      the thread's counters (set before any head can be)
+ *   nurl__tl_rest[c]  what is left of the class's region
+ *
+ * The three the inlined paths touch go through one-instruction accesses
+ * (NURL_TLS_LD / _ST), so a fiber that moved to another thread between two
+ * allocations uses that thread's. */
+#ifdef NURL__TILED
+enum {
+    NURL__TL_CLASSES = 32,                     /* blocks of 24, 40, … 520 bytes */
+    NURL__TL_BUDGET  = 1 << 20,                /* bytes of free blocks any class keeps */
+    NURL__TL_KEEP    = 1 << 23,                /* … and of those cut for it, on top */
+    NURL__TL_REGION  = 1 << 16,                /* the most one region holds */
+};
+NURL_TLS_HOT void              *nurl__tl_head[NURL__TL_CLASSES];
+NURL_TLS_HOT unsigned           nurl__tl_room[NURL__TL_CLASSES];
+NURL_TLS_HOT struct nurl__actr *nurl__tl_ctr;
+static __thread struct { char *at; size_t left; unsigned next, kept; } nurl__tl_rest[NURL__TL_CLASSES];
+#  if defined(__x86_64__)
+#    define NURL__TL_LDX(T, sym, i, sz) __extension__ ({ T v_; \
+         if (__builtin_constant_p(i)) __asm__ volatile("mov %%fs:" #sym "@tpoff+%c1, %0" : "=r"(v_) : "i"((i) * sz)); \
+         else __asm__ volatile("mov %%fs:" #sym "@tpoff(,%1," #sz "), %0" : "=r"(v_) : "r"((size_t)(i))); v_; })
+#    define NURL__TL_STX(sym, i, v, sz) do { __typeof__(v) v_ = (v); \
+         if (__builtin_constant_p(i)) __asm__ volatile("mov %0, %%fs:" #sym "@tpoff+%c1" :: "r"(v_), "i"((i) * sz) : "memory"); \
+         else __asm__ volatile("mov %0, %%fs:" #sym "@tpoff(,%1," #sz ")" :: "r"(v_), "r"((size_t)(i)) : "memory"); } while (0)
+#    define NURL__TL_INCX(sym, i) do { \
+         if (__builtin_constant_p(i)) __asm__ volatile("incl %%fs:" #sym "@tpoff+%c0" :: "i"((i) * 4) : "memory", "cc"); \
+         else __asm__ volatile("incl %%fs:" #sym "@tpoff(,%0,4)" :: "r"((size_t)(i)) : "memory", "cc"); } while (0)
+#  else
+#    define NURL__TL_LDX(T, sym, i, sz) __extension__ ({ T v_; void *a_; \
+         __asm__ volatile(NURL__TLS_ADR(sym) : "=&r"(v_), "=&r"(a_)); \
+         __asm__ volatile("ldr %" NURL__TL_W##sz "0, [%1, %2]" : "=r"(v_) : "r"(a_), "r"((size_t)(i) * sz)); v_; })
+#    define NURL__TL_STX(sym, i, v, sz) do { __typeof__(v) v_ = (v), t_; void *a_; \
+         __asm__ volatile(NURL__TLS_ADR(sym) : "=&r"(t_), "=&r"(a_)); \
+         __asm__ volatile("str %" NURL__TL_W##sz "0, [%1, %2]" :: "r"(v_), "r"(a_), "r"((size_t)(i) * sz) : "memory"); } while (0)
+#    define NURL__TL_W8 "x"
+#    define NURL__TL_W4 "w"
+#    define NURL__TL_INCX(sym, i) NURL__TL_STX(sym, i, NURL__TL_LDX(unsigned, sym, i, 4) + 1, 4)
+#  endif
+/* The class whose blocks hold n bytes; NURL__TL_CLASSES or more: none. */
+static inline size_t nurl__tl_class(size_t n) { return n <= 24 ? 0 : ((n + 7) >> 4) - 1; }
+/* The class a chunk of size word h is of (its low four bits are flags). */
+static inline size_t nurl__tl_of(size_t h) { return (h >> 4) - 2; }
+static inline size_t *nurl__tl_word(void *p) { return (size_t *)p - 1; }
+
+/* Blocks cut off the class's region: one for the caller and up to fifteen
+ * more for its freelist, which was empty, the next address at its head. (One
+ * at a time, each block of a program that builds and does not release paid
+ * for the way here: 39 instructions where this is six and a pop.) What the
+ * list gets counts against its room, as a release does. The size words are
+ * written as volatile: they lie before the object malloc returned. */
+static void *nurl__tl_cut(size_t c) {
+    size_t size = 32 + 16 * c, left = nurl__tl_rest[c].left;
+    char *p = nurl__tl_rest[c].at, *q = p;
+    size_t h = *(volatile size_t *)nurl__tl_word(p), arena = h & 4;
+    size_t k = left / size;                    /* the last one takes the rest */
+    if (k > 16) k = 16;
+    void **link = NULL;
+    for (size_t i = 1; i < k; i++) {
+        *(volatile size_t *)nurl__tl_word(q) = size | (i == 1 ? h & 7 : arena | 1);
+        q += size;
+        left -= size;
+        if (link) *link = q; else nurl__tl_head[c] = q;
+        link = (void **)q;
+    }
+    if (left >= 2 * size) {                    /* there is more: the next cut's */
+        *(volatile size_t *)nurl__tl_word(q) = size | (k == 1 ? h & 7 : arena | 1);
+        q += size;
+        left -= size;
+        *(volatile size_t *)nurl__tl_word(q) = left | arena | 1;
+        nurl__tl_rest[c].at = q;
+        nurl__tl_rest[c].left = left;
+    } else {
+        *(volatile size_t *)nurl__tl_word(q) = left | (k == 1 ? h & 7 : arena | 1);
+        nurl__tl_rest[c].left = 0;
+    }
+    if (link) { *link = NULL; nurl__tl_room[c] -= (unsigned)(k - 1); }
+    return p;
+}
+/* The thread's cache opened: its exit hook put in place, then its budgets
+ * handed out. (The caller has asked whether the cache is on and the size
+ * word vouched for.) */
+__attribute__((noinline, cold))
+static void nurl__tl_open(void) {
+    if (!nurl__sc_registered) nurl__sc_register();
+    nurl__tl_ctr = nurl__actr_slot();
+    for (size_t c = 0; c < NURL__TL_CLASSES; c++) nurl__tl_room[c] = (unsigned)(NURL__TL_BUDGET / (32 + 16 * c));
+}
+/* A miss, uncounted. Regions double from eight blocks to 64 KiB, so a class
+ * asked for once costs next to nothing. */
+__attribute__((noinline))
+static void *nurl__tl_miss(size_t n) {
+    size_t c = nurl__tl_class(n);
+    if (c >= NURL__TL_CLASSES || !nurl__sc_live() || !__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) return malloc(n);
+    if (!nurl__tl_ctr) nurl__tl_open();
+    if (!nurl__tl_rest[c].left) {
+        size_t size = 32 + 16 * c;
+        size_t want = (size_t)8 * size << nurl__tl_rest[c].next;
+        if (want < NURL__TL_REGION) nurl__tl_rest[c].next++; else want = NURL__TL_REGION / size * size;
+        char *p = (char *)malloc(want - sizeof(size_t));
+        size_t h = *(volatile size_t *)nurl__tl_word(p);
+        if (NURL__SC_HDR_ODD(h)) return p;     /* a mapping of its own: one block */
+        nurl__tl_rest[c].at = p;
+        nurl__tl_rest[c].left = h & ~(size_t)15;
+        /* What is cut for a class the class may keep: a program that builds
+         * and drops the same things again and again finds them all in its
+         * freelists. Up to a bound, past which a release is libc's to merge
+         * for blocks of other sizes. */
+        if (nurl__tl_rest[c].kept < NURL__TL_KEEP) {
+            nurl__tl_rest[c].kept += (unsigned)h;
+            nurl__tl_room[c] += (unsigned)(h / size);
+        }
+    }
+    return nurl__tl_cut(c);
+}
+static inline void *nurl__tl_take(size_t c) {
+    void *p = NURL__TL_LDX(void *, nurl__tl_head, c, 8);
+    if (p) {
+        NURL__TL_STX(nurl__tl_head, c, *(void **)p, 8);
+        NURL__TL_INCX(nurl__tl_room, c);
+    }
+    return p;
+}
+/* A block of n bytes, uncounted: for a buffer that moves. */
+static inline void *nurl__tl_get(size_t n) {
+    size_t c = nurl__tl_class(n);
+    void *p = c < NURL__TL_CLASSES ? nurl__tl_take(c) : NULL;
+    return p ? p : nurl__tl_miss(n);
+}
+/* Everything the thread holds back to libc: its free blocks, and the uncut
+ * part of each region, which is a block like any other. The thread goes on
+ * without a cache. */
+static void nurl__tl_flush(void) {
+    nurl__tl_ctr = NULL;
+    for (size_t c = 0; c < NURL__TL_CLASSES; c++) {
+        void *p = nurl__tl_head[c];
+        nurl__tl_head[c] = NULL;
+        nurl__tl_room[c] = 0;
+        while (p) { void *n = *(void **)p; free(p); p = n; }
+        if (nurl__tl_rest[c].left) free(nurl__tl_rest[c].at);
+        nurl__tl_rest[c].left = nurl__tl_rest[c].kept = nurl__tl_rest[c].next = 0;
+    }
+    nurl__sc_registered = 0;                   /* a later destructor's blocks: flushed again */
+}
+#endif
 
 /* OOM aborts inside the checked wrappers at the top of this file (see
  * "OOM is fatal, loudly") — malloc/calloc here are already the checked
@@ -5129,9 +5318,58 @@ static inline int   nurl__sc_push(void *p)  { (void)p; return 0; }
 /* nurl_alloc, the block cleared. LLVM turns an allocation the program
  * clears itself into this call ("alloc-variant-zeroed", emit_header in
  * compiler/nurlc.nu), and may do so while it links, when a runtime function
- * nothing names is already gone: `used` keeps this one. */
+ * nothing names is already gone: `used` keeps this one. And it is never
+ * inlined at the link, as nurl_alloc is: LLVM (21 on) refuses a module where
+ * the function that attribute names does not say which family it is of. The
+ * program's declaration says so; a definition brought in to be inlined, which
+ * takes the declaration's place, cannot. */
 __attribute__((used)) void *nurl_zalloc(long long bytes);
-#if defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
+#ifdef NURL__TILED
+/* A miss in the tiled classes, counted. A class with a region goes straight
+ * to the cut: that there is one says that the cache is on and open. */
+__attribute__((noinline))
+static void *nurl__alloc_miss(long long bytes) {
+    size_t c = nurl__tl_class((size_t)bytes);
+    if (__builtin_expect(c < NURL__TL_CLASSES && nurl__tl_rest[c].left, 1)) {
+        nurl__actr_bump(&nurl__tl_ctr->alloc);
+        return nurl__tl_cut(c);
+    }
+    nurl__actr_bump(&nurl__actr_slot()->alloc);
+    return nurl__tl_miss((size_t)bytes);
+}
+/* A hit: a head that is not null means that the thread's counters are there
+ * (nurl__tl_open comes before the first release that parks a block). Inline
+ * in the program: for a size known there the class is a constant and the
+ * whole is nine instructions. */
+static inline void *nurl__tl_hit(size_t c) {
+    void *p = nurl__tl_take(c);
+    if (__builtin_expect(p != NULL, 1)) {
+        struct nurl__actr *a = NURL_TLS_LD(struct nurl__actr *, nurl__tl_ctr);
+        nurl__actr_bump(&a->alloc);
+    }
+    return p;
+}
+NURL_TLS_WRAP void* nurl_alloc(long long bytes) {
+    size_t c = nurl__tl_class((size_t)bytes);
+    void *p = __builtin_expect(c < NURL__TL_CLASSES, 1) ? nurl__tl_hit(c) : NULL;
+    return __builtin_expect(p != NULL, 1) ? p : nurl__alloc_miss(bytes);
+}
+__attribute__((noinline))
+static void *nurl__zalloc_miss(long long bytes) {
+    /* (A size the classes have none for: libc's calloc, whose fresh pages
+     * need no clearing.) */
+    if (nurl__tl_class((size_t)bytes) >= NURL__TL_CLASSES) {
+        nurl__actr_bump(&nurl__actr_slot()->alloc);
+        return calloc(1, (size_t)bytes);
+    }
+    return memset(nurl__alloc_miss(bytes), 0, (size_t)bytes);
+}
+NURL_TLS_FN void* nurl_zalloc(long long bytes) {
+    size_t c = nurl__tl_class((size_t)bytes);
+    void *p = __builtin_expect(c < NURL__TL_CLASSES, 1) ? nurl__tl_hit(c) : NULL;
+    return __builtin_expect(p != NULL, 1) ? memset(p, 0, (size_t)bytes) : nurl__zalloc_miss(bytes);
+}
+#elif defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
 /* The general allocation — the first of a thread, a size past the
  * classes — and a miss in the classes: out of line, so the hit below makes
  * no call that would need its registers saved. The hit does not ask
@@ -5223,6 +5461,27 @@ char *nurl_strdup_n(const char *s, long long n) {
 }
 long long nurl_alloc_count(void)               { return (long long)nurl__actr_total(0); }
 long long nurl_free_count(void)                { return (long long)nurl__actr_total(1); }
+#ifdef NURL__TILED
+/* A block of a class that grows: it stays where it is while it has the room,
+ * else its bytes go to a block of the class that has, and it to its own
+ * freelist, where libc would split and merge chunks. Any larger one is
+ * libc's to grow. Not counted, as a realloc is not. */
+static int nurl__tl_park(void *ptr);
+NURL_TLS_FN static void *nurl__tl_realloc(void *ptr, size_t n) {
+    if (nurl__tl_ctr && n) {
+        size_t h = *(volatile size_t *)nurl__tl_word(ptr);
+        if (nurl__tl_of(h) < NURL__TL_CLASSES) {
+            size_t u = NURL__SC_HDR_SIZE(h);
+            if (n <= u) return ptr;
+            void *q = nurl__tl_get(n);
+            memcpy(q, ptr, u);
+            if (!nurl__tl_park(ptr)) free(ptr);
+            return q;
+        }
+    }
+    return realloc(ptr, n);
+}
+#endif
 void* nurl_realloc(void *ptr, long long bytes) {
     /* A block grown from nothing is an allocation: off the freelists its
      * release fills, and counted as that release is. */
@@ -5235,7 +5494,11 @@ void* nurl_realloc(void *ptr, long long bytes) {
         *p = 0;
         return p;
     }
+#ifdef NURL__TILED
+    return nurl__tl_realloc(ptr, (size_t)bytes);
+#else
     return realloc(ptr, (size_t)bytes);
+#endif
 }
 
 /* Dynamic string-return proof belongs to the executing thread. The compiler
@@ -5865,7 +6128,7 @@ static void nurl__drain_release(void) {
     nurl__dset = NULL;
     if (!d) return;
     for (size_t i = 0; i < d->cap; i++)
-        if (d->slot[i] && !nurl__sc_push(d->slot[i])) free(d->slot[i]);
+        if (d->slot[i] && !nurl__cache_push(d->slot[i])) free(d->slot[i]);
     free(d);
 }
 
@@ -6135,6 +6398,51 @@ static void nurl__free_draining(void *ptr) {
     if (nurl__jrnl_cap) nurl__jrnl_forget_body(ptr);
     if (!nurl__drain_seen(ptr)) nurl__actr_bump(&nurl__actr_slot()->freed);
 }
+#ifdef NURL__TILED
+static inline int nurl__tl_push(void *ptr, size_t c) {
+    unsigned room = nurl__tl_room[c];
+    if (!room) return 0;
+    nurl__tl_room[c] = room - 1;
+    *(void **)ptr = nurl__tl_head[c];
+    nurl__tl_head[c] = ptr;
+    return 1;
+}
+static int nurl__tl_park(void *ptr) {
+    size_t c = nurl__tl_of(*(volatile size_t *)nurl__tl_word(ptr));
+    return c < NURL__TL_CLASSES && nurl__tl_push(ptr, c);
+}
+/* (Its word is a size only where the cache is open: the probe vouched for
+ * it.) */
+static int nurl__cache_push(void *p) { return nurl__tl_ctr && nurl__tl_park(p); }
+/* The general free: the first of a thread, which opens its cache, and every
+ * one where the word before a block is not known to be its size. */
+__attribute__((noinline))
+static void nurl__free_general(void *ptr) {
+    if (ptr == (void *)nurl__empty_str) return;
+    nurl__actr_bump(&nurl__actr_slot()->freed);
+    if (nurl__sc_live() && __atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED) && !nurl__tl_ctr) nurl__tl_open();
+    if (!nurl__cache_push(ptr)) free(ptr);
+}
+/* A block of no class (the shared empty string among them), or one its
+ * class has no room for. */
+__attribute__((noinline))
+static void nurl__free_big(void *ptr) {
+    if (ptr == (void *)nurl__empty_str) return;
+    nurl__actr_bump(&nurl__tl_ctr->freed);
+    free(ptr);
+}
+/* The common free: the class from the size word, a push, a count. */
+static inline int nurl__free_fast(void *ptr) {
+    struct nurl__actr *a = nurl__tl_ctr;
+    if (__builtin_expect(a == NULL, 0)) return 0;
+    size_t c = nurl__tl_of(*(volatile size_t *)nurl__tl_word(ptr));
+    if (__builtin_expect(c >= NURL__TL_CLASSES || !nurl__tl_push(ptr, c), 0)) { nurl__free_big(ptr); return 1; }
+    nurl__actr_bump(&a->freed);
+    return 1;
+}
+static inline void nurl__free_slot_open(void) {}
+#else
+static int nurl__cache_push(void *p) { return nurl__sc_push(p); }
 #if defined(NURL__SC_ENABLED) && defined(NURL__SC_HDR_FAST)
 /* The thread's counter slot, once the common free below may serve it: the
  * thread counted, the cache on, the chunk header vouched for, the exit
@@ -6186,11 +6494,13 @@ static inline int nurl__free_fast(void *ptr) {
 #else
 static inline int nurl__free_fast(void *ptr) { (void)ptr; return 0; }
 #endif
+#endif /* NURL__TILED */
 /* A free with journal entries live (inside a recover extent): the
  * journal's registration of `ptr` ends first. Out of line so the free with
  * nothing journaled — every free of a program that never recovers — keeps
  * the bucket walk, and the registers it needs, off its path. */
 NURL_TLS_FN static void nurl__free_journaled(void *ptr) {
+    if (ptr == (void *)nurl__empty_str) return;
     if (__builtin_expect(nurl__drain_depth, 0)) { nurl__free_draining(ptr); return; }
     nurl__jrnl_forget_body(ptr);
     if (!nurl__free_fast(ptr)) nurl__free_general(ptr);
@@ -6207,7 +6517,9 @@ void nurl_free(void *ptr) {
  * nurl_alloc's blocks to LLVM with their size (emit_header), and the
  * release reads the word before one. */
 NURL_TLS_FN void nurl_free_nonnull(void *ptr) {
+#ifndef NURL__TILED                             /* (there its size word says so) */
     if (ptr == (void *)nurl__empty_str) return;
+#endif
     if (nurl__jrnl_live) { nurl__free_journaled(ptr); return; }
     if (!nurl__free_fast(ptr)) nurl__free_general(ptr);
 }

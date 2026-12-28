@@ -281,6 +281,14 @@
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_block_free s ptr → v
 
+// nurl_alloc and nurl_zalloc for such a block: the optimiser leaves the whole
+// block out where all that is written to it is read from registers. A little
+// slower than nurl_alloc for one it keeps. Each module defines them itself.
+// (Raw memory: only an `unsafe` function may call them.)
+& `c` @ nurl_block_alloc i bytes → s
+
+& `c` @ nurl_block_zalloc i bytes → s
+
 // (Raw memory: only an `unsafe` function may call it.)
 & `c` @ nurl_malloc i bytes → s
 

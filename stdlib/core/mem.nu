@@ -64,12 +64,12 @@ unsafe @ mem_replace [T] inout T place sink T x → T {
 // dereference (`cell_read_u8`, Set's slots): the allocator aborts when it is
 // out of memory.
 unsafe inline @ raw_block i n → RawBlock {
-    ^ @ RawBlock { ( nurl_alloc ? > n 0 n 1 ) n }
+    ^ @ RawBlock { ( nurl_block_alloc ? > n 0 n 1 ) n }
 }
 
 // …zeroed.
 unsafe inline @ raw_block_zero i n → RawBlock {
-    ^ @ RawBlock { ( nurl_zalloc ? > n 0 n 1 ) n }
+    ^ @ RawBlock { ( nurl_block_zalloc ? > n 0 n 1 ) n }
 }
 
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }

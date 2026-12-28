@@ -261,6 +261,12 @@ as SSA values. Two shapes LLVM cannot see through are never emitted
   of a global is opaque until LTO internalises it, after the pre-link
   inliner and jump threading have run.
 
+An allocation is known to LLVM as one (`allockind`) while it is a call. The
+common case of `nurl_alloc` is inlined at the link, and what is left of it is a
+load from a freelist. A raw block's (`raw_block`, `nurl_block_alloc`) stays a
+call for that reason: LLVM leaves such a block out, call and all, where
+everything written to it is read back from registers.
+
 Three returns keep a `ret` of their own: a tail call's result
 (`g_tail_reg`), which has to stand beside the call for the recursion to
 become a loop; the body's last statement when no return before it took

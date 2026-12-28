@@ -150,7 +150,9 @@ nurl_blk_flush	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_read	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_sector_count	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_write	device	reads or writes a block device (the unikernel's disk)
+nurl_block_alloc	mem	allocates, shares or releases memory of the process
 nurl_block_free	mem	allocates, shares or releases memory of the process
+nurl_block_zalloc	mem	allocates, shares or releases memory of the process
 nurl_byte_substr	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_cc_buffered	mem	allocates, shares or releases memory of the process
 nurl_cc_collect	mem	allocates, shares or releases memory of the process
