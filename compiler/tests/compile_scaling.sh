@@ -15,7 +15,8 @@
 #  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
 #  n blocks that each move what they bind, a chain of n / 25 names of one value;
 #  a String given a new value in each arm of n `?`, a String field stored to the
-#  same way, and n pushes to a Vec, an element read after each.
+#  same way, and n pushes to a Vec, an element read after each; a slice literal of
+#  n structs that each own a String.
 #
 #  Five counts, so the gate depends on no clock and no machine. Three are taken
 #  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
@@ -142,6 +143,7 @@ gen() {
             echo '@ f i k String h → ?String { : ~ String r ( string_new )'; echo '    : String w0 h'
             for ((k = 1; k <= n / 25; k++)); do echo "    : String w$k w$((k - 1))"; done
             echo "    ? > k 0 { = r w$((n / 25)) } {} ^ @ ?String { T r } }" ;;
+        literal) echo '$ `stdlib/core/string.nu`'; echo ': P { String a i b }'; echo '@ f → i { : [ P a [ P'; echo -n '|'; for ((k = 1; k <= n; k++)); do echo " @ P { ( string_from \`a\` ) $k }"; done; echo '    ] ^ 0 }' ;;
         returns) echo '@ f i x → i {'; for ((k = 1; k <= n; k++)); do echo "    ? == x $k { ^ $((k + 1)) } {}"; done; echo '    ^ 0 }' ;;
         picks) echo '@ f i x → i { : ~ i t 0'; for ((k = 1; k <= n; k++)); do echo "    : i v$k ? == x $k 1 0 = t + t v$k"; done; echo '    ^ t }' ;;
     esac
@@ -193,7 +195,7 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # (The states of n exits are joined one after another: each join looks at the
 # nodes that the two do not share, one more of them a level of the tree.)
 EXITS_STATE=700
-for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names assigns stores pushes; do
+for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names assigns stores pushes literal; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
     read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"
