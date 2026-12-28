@@ -25,10 +25,13 @@
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
 #                    3 GB of available memory, 10 GB for tests)
-#         COV_OUT    keep the bundles here (default: a temporary directory);
-#                    a program whose bundle is there already is not certified
-#                    again, so a corpus can be run in parts and resumed; one
-#                    that another nurlc, nurl-cert or formal/ made is
+#         COV_OUT    keep the bundles in COV_OUT/<toolchain>/<corpus> (default:
+#                    a temporary directory); a program whose bundle is there
+#                    already is not certified again, so a corpus can be run in
+#                    parts and resumed. <toolchain> is a hash of what makes a
+#                    bundle, so that none of another is taken for one of this:
+#                    nurlc, nurl-cert, and formal/ (its sources and its build's
+#                    pins, as nurl-cert hashes it)
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -61,16 +64,15 @@ for a in "$@"; do
 done
 [ "${#corpora[@]}" -gt 0 ] || { echo "usage: coverage.sh CORPUS... [--readme]" >&2; exit 2; }
 [ -x "$CERT" ] || { echo "coverage.sh: no nurl-cert at $CERT" >&2; exit 2; }
-if [ -n "${COV_OUT:-}" ]; then mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)"; else
+toolchain() {
+    { sha256sum < "$NURLC"; sha256sum < "$CERT"
+      { find formal -name '*.lean' -not -path '*/.lake/*'
+        printf 'formal/%s\n' lean-toolchain lakefile.toml lake-manifest.json; } | LC_ALL=C sort | xargs sha256sum
+    } | sha256sum | cut -c1-16
+}
+if [ -n "${COV_OUT:-}" ]; then COV_OUT="$COV_OUT/$(toolchain)"; mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)"; else
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 fi
-
-# What makes the bundles: another nurlc, nurl-cert or formal/ (its sources and
-# its build's pins, as nurl-cert hashes it) may say something else of the same
-# program. Each bundle has it beside it, in <name>.made, and one of another is
-# made again: by certify, which holds the bundle's lock while it replaces it.
-export MADE
-MADE="$( { sha256sum < "$NURLC"; sha256sum < "$CERT"; { find formal -name '*.lean' -not -path '*/.lake/*'; echo formal/lean-toolchain; echo formal/lakefile.toml; echo formal/lake-manifest.json; } | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)"
 
 # The programs of a corpus, one per line: `<bundle name> <source>`.
 programs() {
@@ -111,12 +113,12 @@ for c in "${corpora[@]}"; do
     # given (a package's own root), else from the checkout, $4. The
     # directories are fixed arguments, so a space in them stays in one.)
     programs "$c" | xargs -P "$(jobs_for "$gb")" -L 1 sh -c \
-        '[ -f "$1/$6.cert/manifest.json" ] && [ "$(cat "$1/$6.made" 2>/dev/null)" = "$MADE" ] || { rm -f "$1/$6.made"; if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && { "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; echo "$MADE" > "$1/$6.made"; }; } > "$1/$6.log" 2>&1; :' \
+        '[ -f "$1/$6.cert/manifest.json" ] || { if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; } > "$1/$6.log" 2>&1; :' \
         "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" "$ROOT" "$roots" 2>/dev/null || true
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"
     # A program with no bundle is counted and named, not left out: nurl-cert
     # stopped before its manifest (it does not compile, say); its log is
-    # $COV_OUT/<corpus>/<name>.log.
+    # COV_OUT/<toolchain>/<corpus>/<name>.log.
     nprog=0; missing=""
     while read -r name src; do
         nprog=$((nprog + 1))

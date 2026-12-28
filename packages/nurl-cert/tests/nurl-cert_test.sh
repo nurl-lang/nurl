@@ -2927,7 +2927,8 @@ for v in names later; do
     fn_why "$NC/ap_$v.cert" "handed to a closure that changes it" || { apbrc=1; cat "$NC/ap_$v.out"; }
 done
 "$C" certify "$NC/ap_good.nu" "${CA[@]}" > "$NC/apg.out" 2>&1; apgrc=$?
-if [ "$apbrc" != 1 ] && fn_why "$NC/ap_bad.cert" "can not be assumed (what a shared handle lends, handed to a closure that changes it)" && ! fn_why "$NC/ap_good.cert" "handed to a closure that changes it"; then
+if [ "$apbrc" != 1 ] && [ "$apgrc" = 0 ] && grep -q "^accepted" "$NC/apg.out" && [ -f "$NC/ap_good.cert/manifest.json" ] \
+    && fn_why "$NC/ap_bad.cert" "can not be assumed (what a shared handle lends, handed to a closure that changes it)" && ! fn_why "$NC/ap_good.cert" "handed to a closure that changes it"; then
     ok "an Arc's payload handed to a closure that changes it: no stub; to one that reads it or sends through it: as before (AGORA-1674)"
 else bad "an Arc's payload handed to a closure (AGORA-1674, rc $apbrc, $apgrc)"; head -2 "$NC/apb.out" "$NC/apg.out"; fi
 # (AGORA-1716) An element of a field's Vec read past a push into that Vec is
@@ -6467,25 +6468,31 @@ else bad "a destructor beside an open main (certify rc $crc, verify rc $vrc)"; t
 # with no term: said, and not left out with main's body)
 cat > "$UR/nurlc_malformed" <<EOF
 #!/usr/bin/env bash
-case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed "s/ call \$MALFORM 1 / call \$MALFORM 7 /"; exit "\${PIPESTATUS[0]}" ;; esac
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed "\$MALFORM"; exit "\${PIPESTATUS[0]}" ;; esac
 exec "$NURLC" "\$@"
 EOF
 chmod +x "$UR/nurlc_malformed"
 # (total: in main's own body; nurl_print and nurl_eprint: in unsafe functions,
-# which are not translated: one whose stub meets it, one with no stub)
+# which are not translated: one whose stub meets it, one with no stub;
+# a wrong operand count, and a variable that is none)
 cp packages/nurl-cert/tests/function_with_no_term_keeps_raw_text.nu "$UR/"
 "$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" "${CA[@]}" > "$UR/kr.out" 2>&1; krc=$?
-for f in total:main: nurl_print:shown: nurl_eprint:kept:_keeps_raw_text; do
-    fn="${f#*:}"; fn="${fn%:*}"
-    MALFORM="${f%%:*}" "$C" certify "$UR/function_with_no_term${f##*:}.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
-    if [ "$krc" = 0 ] && [ "$crc" != 0 ] && grep -q "internal: malformed operands: $fn, " "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "$fn" <<'EOF'
+while read -r fn prog what edit; do
+    MALFORM="$edit" "$C" certify "$UR/$prog.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+    if [ "$krc" = 0 ] && [ "$crc" != 0 ] && grep -q "internal: malformed $what: $fn, " "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "$fn" <<'EOF'
 import json, sys
 m = json.load(open(sys.argv[1])); f = {f["name"]: f for f in m["coverage"]["functions"]}[sys.argv[2]]
 assert m["program"]["verdict"] == "unsupported" and (f["name"] != "main" or f["status"] == "error"), (m["program"], f)
 EOF
-    then ok "a core IR its reader cannot read in $fn, beside a function with no term: said so"
-    else bad "a malformed core IR in $fn beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
-done
+    then ok "a core IR its reader cannot read in $fn ($what), beside a function with no term: said so"
+    else bad "a malformed core IR ($what) in $fn beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+done <<'EOF'
+main function_with_no_term operands s/ call total 1 / call total 7 /
+shown function_with_no_term operands s/ call nurl_print 1 / call nurl_print 7 /
+kept function_with_no_term_keeps_raw_text operands s/ call nurl_eprint 1 / call nurl_eprint 7 /
+kept function_with_no_term_keeps_raw_text statement /call nurl_eprint 1/a drop -3
+kept function_with_no_term_keeps_raw_text statement s/ call nurl_eprint 1 c/ call nurl_eprint 1 v77/
+EOF
 # (…but a function whose own name ends in `internal` is one like any other)
 sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
 if "$C" certify "$UR/named_internal.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then

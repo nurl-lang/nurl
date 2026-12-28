@@ -9906,6 +9906,32 @@ $ `marks.nu`
     ^ @ !v String { T }
 }
 
+// (AGORA-1644) Can the body of `p` be read whole, where nothing translated it
+// and nothing will: well formed (`__wellformed`), and naming no variable but
+// the function's own?
+@ __readable TlMod m i p → !v String {
+    \ ( __wellformed m p )
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w ( __wd m p l 0 )
+        ? | | ( __eq w `let` ) ( __eq w `drop` ) ( __eq w `foreach` ) {
+            : s id ? > nw 1 ( __wd m p l 1 ) ``
+            ? | ! ( __isdig id ) ! ( __vhas m p ( __pidx id ) ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f2 `a % of no variable of the function: %` w id ) ) ) } {}
+        } {}
+        : ~ i k 1
+        ~ < k nw {
+            : s o ( __wd m p l k )
+            : i r ( __root_id o )
+            ? & >= r 0 ! ( __vhas m p r ) { ^ ( __wf_bad m p `statement` l ( string_data ( __f1 `a variable the function does not have: %` o ) ) ) } {}
+            = k + k 1
+        }
+        = l + l 1
+    }
+    ^ @ !v String { T }
+}
+
 // (AGORA-1187) Does every `ret` of the closure code being translated hand
 // back a literal (static text), a static capture of it (`__stat_caps`) or a
 // raw string argument it only reads (a view parameter, `t.views`)? (C.Elab's
@@ -13288,9 +13314,13 @@ $ `marks.nu`
 // one the certificate may call proved (AGORA-1068). It is refused with
 // this reason, and a conditional certificate assumes it by a stub.
 // (AGORA-1644) Is `p` a `main` whose program holds functions with no term:
-// `open`, in the place of its statements (`reach_open`)? Its stub is an open
+// `open` or `open threads`, its one statement, in the place of all it had
+// (`reach_open`)? Its stub is an open
 // one (`C.CompletesOpen`): nothing is said of its body. (C.Elab's openFnB.)
-@ __is_open TlMod m i p → b { ^ & > ( __nl m p ) 0 ( __eq ( __wd m p 0 0 ) `open` ) }
+@ __is_open TlMod m i p → b {
+    ? | != ( __nl m p ) 1 ! ( __eq ( __wd m p 0 0 ) `open` ) { ^ F } {}
+    ^ | == ( __nw m p 0 ) 1 & == ( __nw m p 0 ) 2 ( __eq ( __wd m p 0 1 ) `threads` )
+}
 
 @ __fn_lean_safe TlMod m inout TlSt t i p → !String String {
     ? ( __is_open m p ) { ^ @ !String String { F ( __f1 `%: it calls functions that have no term` ( __name m p ) ) } } {}
@@ -14384,7 +14414,7 @@ $ `marks.nu`
                             // first, which neither the refusal of an unsafe
                             // function nor a stub's earliest ones did)
                             ? ! ( __sw ( __file mm p ) `stdlib/` ) {
-                                ?? ( __wellformed mm p ) {
+                                ?? ( __readable mm p ) {
                                     T _v → {}
                                     F we → { = nst ( __after_name we ( __name mm p ) ) }
                                 }

@@ -9746,13 +9746,14 @@ def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn 
     body is the one statement `open`, in the place of all the core IR shows
     of it (the translator's `reach_open`). -/
 def openFnB (fn : CoreFn) : Bool := match fn.body with
-  | (w :: _) :: _ => w == kOpen
+  | [[w]] => w == kOpen
+  | [[w, t]] => w == kOpen && t == kThreads
   | _ => false
 
 /-- (AGORA-1644) …and one of whose functions with no term can start a
     thread: `open threads`. -/
 def openThrB (fn : CoreFn) : Bool := match fn.body with
-  | [w, t] :: _ => w == kOpen && t == kThreads
+  | [[w, t]] => w == kOpen && t == kThreads
   | _ => false
 
 /-- (AGORA-1644) Its stub, an open one (`C.CompletesOpen`): nothing is said
