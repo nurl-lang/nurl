@@ -1051,6 +1051,8 @@ $ `stdlib/std/source.nu`
 : ~ i g_ip_ents -1  // the loans the statements being run made or took out of the state, three words each: the loan, the slot's entry before it + 1, the slot
 : ~ i g_ip_n 0  // how long g_ip_ents is
 : ~ i g_ip_mark 0  // how long g_ip_ents was where the statement being run began
+: ~ i g_ip_kept -1  // the loans of the values that statements being run keep aside while others run inside them (ip_keep)
+: ~ i g_ip_kmark 0  // how many of those there were where the statement being run began
 : ~ i g_ip_seen -1  // per loan: the last question (g_ip_asked) it was an answer to
 : ~ i g_ip_asked 0
 : ~ i g_ip_out -1  // the loans in play that loans_in_play found
@@ -17956,9 +17958,11 @@ inline @ st_nextv i st i v → i {
 // use of a loan it is or holds. So what an effect may end is asked of the
 // loans in play, never of every loan the function made:
 //   - those a value of the state is or holds;
-//   - those the statements being run made, or took out of the state with
+//   - those the statement being run made, or took out of the state with
 //     the value that had them: a value on its way from one binding to the
 //     next is in neither (an argument read, a result being put together);
+//   - those of a value that a statement around it keeps aside meanwhile (a `~`
+//     loop's source, a result under `;` blocks: ip_keep);
 //   - those a `~` loop walks its container by (g_fc_walking).
 // Any other was let go of by the last value that had it, and comes back
 // only by being made again, which puts it in play. (Of all the loans a large
@@ -17972,13 +17976,14 @@ inline @ st_nextv i st i v → i {
 // the values to ask. st_put notes them; a join gives a variable what it held
 // on one of its paths, or its loan's twin on the same place, noted then.
 // The second kind is a stack (g_ip_ents), cut back at each statement's end
-// (eng_run). A statement that keeps a value of its own while statements
-// inside it run (a `~` loop's source, a result under `;` blocks) puts its
-// loans there itself (ip_keep).
+// (eng_run). What a statement around made is not asked about by one inside
+// it: it may be on another path, as the twin that a join of two arms makes is
+// to the third. Ended there, where nothing has it, it would be an end of what
+// the first arm stored.
 
 @ __ip_begin → v {
     ? < g_ip_first 0 {
-        = g_ip_first ( wv_new ) = g_ip_ents ( wv_new ) = g_ip_holders ( wv_new )
+        = g_ip_first ( wv_new ) = g_ip_ents ( wv_new ) = g_ip_kept ( wv_new ) = g_ip_holders ( wv_new )
         = g_ip_holders_wvs ( wv_new ) = g_ip_seen ( wv_new ) = g_ip_out ( wv_new ) = g_ip_vars ( wv_new )
     } {}
     : ~ i k 0
@@ -17987,8 +17992,9 @@ inline @ st_nextv i st i v → i {
     ( wv_fill g_ip_holders + * g_f_nv 2 3 0 )
     ( wv_fill g_ip_first + * g_f_nv 2 3 0 )
     ( wv_trunc g_ip_ents 0 )
+    ( wv_trunc g_ip_kept 0 )
     ( wv_trunc g_ip_seen 0 )
-    = g_ip_mark 0 = g_ip_n 0
+    = g_ip_mark 0 = g_ip_n 0 = g_ip_kmark 0
 }
 
 // The slot of the loans inside shared payloads, after the variables'.
@@ -17996,7 +18002,7 @@ inline @ st_nextv i st i v → i {
 
 @ __ip_push i slot i l → v {
     : i have ( wv_at g_ip_first slot )
-    ? && != have 0 == ( wv_at g_ip_ents - have 1 ) l { ^ } {}
+    ? && > have g_ip_mark == ( wv_at g_ip_ents - have 1 ) l { ^ } {}
     ( wv_put g_ip_first slot + g_ip_n 1 )
     ( wv_push g_ip_ents l ) ( wv_push g_ip_ents have ) ( wv_push g_ip_ents slot )
     = g_ip_n + g_ip_n 3
@@ -18010,13 +18016,18 @@ inline @ st_nextv i st i v → i {
     ? != 0 ( wv_at g_el_shr l ) { ( __ip_push ( ip_shared_slot ) l ) } {}
 }
 
-// …and so is every loan the value `av` is or holds: its statement keeps it
-// while others run.
+// …and so is every loan the value `av` is or holds, for the statements inside
+// this one as well: it keeps the value aside while they run.
 @ ip_keep i av → v {
     ? == av 0 { ^ } {}
     : i ls ( av_all av )
     : ~ i k 0
-    ~ < k ( sq_len ls ) { ( ip_add ( sq_at ls k ) ) = k + k 1 }
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ( ip_add l )
+        ? >= ( wv_at g_el_slot_of l ) 0 { ( wv_push g_ip_kept l ) } {}
+        = k + k 1
+    }
 }
 
 // Does a value of `st` have loan `l`?
@@ -18030,12 +18041,12 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
-// Did a statement around the one being run put loan `l` in play?
+// Does a statement around the one being run keep a value with loan `l`?
 @ __ip_around i l → b {
-    : ~ i e ( wv_at g_ip_first ( wv_at g_el_slot_of l ) )
-    ~ != e 0 {
-        ? && <= e g_ip_mark == ( wv_at g_ip_ents - e 1 ) l { ^ T } {}
-        = e ( wv_at g_ip_ents e )
+    : ~ i k 0
+    ~ < k g_ip_kmark {
+        ? == ( wv_at g_ip_kept k ) l { ^ T } {}
+        = k + k 1
     }
     ^ F
 }
@@ -18075,6 +18086,7 @@ inline @ st_nextv i st i v → i {
         ( wv_put g_ip_first ( wv_at g_ip_ents + n 2 ) ( wv_at g_ip_ents + n 1 ) )
     }
     ( wv_trunc g_ip_ents g_ip_mark )
+    ( wv_trunc g_ip_kept g_ip_kmark )
     = g_ip_n g_ip_mark
 }
 
@@ -18288,11 +18300,17 @@ inline @ st_nextv i st i v → i {
     = g_ip_asked + g_ip_asked 1
     ( __ip_of_values st slot )
     : ~ i e ( wv_at g_ip_first slot )
-    ~ != e 0 {
+    ~ > e g_ip_mark {
         ( __ip_answer ( wv_at g_ip_ents - e 1 ) )
         = e ( wv_at g_ip_ents e )
     }
     : ~ i w 0
+    ~ < w g_ip_kmark {
+        : i l ( wv_at g_ip_kept w )
+        ? ? shared != 0 ( wv_at g_el_shr l ) == ( wv_at g_el_slot_of l ) slot { ( __ip_answer l ) } {}
+        = w + w 1
+    }
+    = w 0
     ~ < w ( sq_len g_fc_walking ) {
         : i l ( sq_at g_fc_walking w )
         ? ? shared != 0 ( wv_at g_el_shr l ) == ( wv_at g_el_slot_of l ) slot { ( __ip_answer l ) } {}
@@ -36964,13 +36982,16 @@ unsafe @ eng_byte s w i k → i {
 @ eng_run i st i from i to → v {
     : ~ i at from
     : i around g_ip_mark
+    : i kept g_ip_kmark
     = g_ip_mark g_ip_n
+    = g_ip_kmark ( wv_len g_ip_kept )
     ~ & < at to ! ( st_bottom st ) {
         = at ( eng_stmt st at )
         ? > g_ip_n g_ip_mark { ( ip_done st ) } {}
         ? != g_fc_unsup 0 { ( st_set_bottom st ) } {}
     }
     = g_ip_mark around
+    = g_ip_kmark kept
 }
 
 // ── Ownership engine: summaries that are not walked ──────────────────
