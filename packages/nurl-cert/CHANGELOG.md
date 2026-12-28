@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.22.0] — 2026-12-28
+
+A bundle that names an `unreached` function is checked by 0.22.0 or later.
+
+### Added
+
+- **A function no run enters costs a program nothing** (AGORA-1870). A package's `main.nu` compiles its whole library, and one function that nothing calls could cost the program its certificate: an `unsafe` one that hands back a `*u`, say. What `main` cannot reach is left out of the term, named in `coverage.functions` with the status `unreached`, and counted in the coverage table; the ledger has a row, `unreached-functions`, where there is one. `verify` works the list out again. Nothing changes for a program without such functions.
+
+### Fixed
+
+- **`panics` missed the places in a `% Drop` body and in a generic handle's hooks** (AGORA-1934). `% Drop W { @ drop W w → v { … / 100 n … } }` divides by zero where a `W` is released, and the list said nothing of it: a hook was known by the end of its name, which is `drop__W` for an impl and `Kit_drop__i64` for an instance of a generic handle's. The hooks of the standard library's own handles are followed too.
+
 ## [0.21.2] — 2026-12-26
 
 A bundle whose program holds one of the two shapes below is checked by 0.21.2 or later: an older `nurl-cert verify` reads the compiled code again and calls the shape a mismatch.

@@ -183,6 +183,7 @@ jobs:
               - 'stdlib/runtime*.c'
               - 'tools/leakgate.sh'
               - 'tools/tests/test_compiler_cleanup.py'
+              - 'tools/tests/test_ident_keys.py'
               - 'tools/tests/test_string_argument_ownership.py'
               - 'tools/tests/test_arithmetic_safety.py'
               - 'compiler/tests/enum_tree_drop.nu'
@@ -1996,6 +1997,9 @@ jobs:
 
       - name: rejected-source compiler leak gate (all rejection goldens)
         run: python3 tools/tests/test_compiler_cleanup.py
+
+      - name: compiler table-key identifier isolation sweep (AGORA-1552)
+        run: python3 tools/tests/test_ident_keys.py
 
       - name: metamorphic reclamation gate (§7.2, runtime axis)
         # The compile-verdict classes run in the build-gates job; this one
