@@ -110,6 +110,7 @@ $ `src/dev.nu`
     : GkXfer bad ( gk_xfer kit ( one_copy far hb 8 ) ( vec_new [GkPinCopy] ) )
     ( expect ! ( gk_xfer_wait bad ) `a copy past the memory's end` )
     ( expect ! ( gk_graph_behind kit bad ) `no graph behind it` )
+    ( expect ! ( gk_launch_behind kit bad ) `no launch behind it` )
     ( expect ! ( gk_xfer_wait ( gk_xfer_behind kit bad ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) ) ) `no transfer behind it` )
 
     // (one that brings nothing: there is nothing to wait for — on its own
@@ -149,6 +150,24 @@ $ `src/dev.nu`
             = turn + turn 1
         }
         ( expect saw `a graph behind a transfer reads what it brought` )
+
+        // … and so does a launch that is no graph
+        ( gk_async kit T )
+        : GkLaunch one ( count_rec kit last hout n 1 )
+        = saw T
+        = turn 0
+        ~ < turn 8 {
+            = j 0
+            ~ < j n { ( gpu_pinned_put_i64 hb * 8 + - big n j + 200 turn ) ( gpu_pinned_put_i64 h * 8 + n j -1 ) = j + j 1 }
+            : GkXfer u ( gk_xfer kit ( one_copy far hb 0 ) ( vec_new [GkPinCopy] ) )
+            = saw & saw ( gk_launch_behind kit u )
+            = saw & saw ( gk_replay one )
+            = saw & saw ( gk_sync kit )
+            = saw & saw & == ( gpu_pinned_i64 h * 8 n ) + 201 turn == ( gpu_pinned_i64 h * 8 - * 2 n 1 ) + 201 turn
+            = turn + turn 1
+        }
+        ( gk_async kit F )
+        ( expect saw `a launch behind a transfer reads what it brought` )
 
         : GkBuf a ( filled kit n 10 )
         : GkBuf b ( filled kit n 0 )

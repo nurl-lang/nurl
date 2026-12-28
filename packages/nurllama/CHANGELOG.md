@@ -2,6 +2,27 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.48.0] — 2026-12-28
+
+Requires NURL 0.106.0.
+
+### Added
+
+- The `muse-glimmer` architecture (AGORA-1933): Muse Glimmer 1.5 30B and its
+  finetunes, with its chat dialect: reasoning, tool calls and the four
+  reasoning efforts, in the web chat and over both APIs. On the Q8 file of a
+  finetune, token ids and 80 tokens of greedy text are llama.cpp's; a tiny
+  model's logits are within 5e-6 of a numpy reference, on CUDA and on the CPU
+  backend.
+- A dense model larger than the device runs: the FFN matrices it has no room
+  for stay in RAM and stream through it, without either the host or the bus
+  waiting. The 35 GB file above runs on a 24 GB RTX 4090 with 31 GB of RAM,
+  at the bus's rate. `NURLLAMA_STREAM=MiB` streams more than has to.
+
+### Changed
+
+- Requires tokenizer 0.7.2 (Llama 4's split), gpu 0.19.8 and gpukit 0.13.11.
+
 ## [0.47.2] — 2026-12-25
 
 Requires NURL 0.106.0.

@@ -183,7 +183,8 @@ number. Everything else is safe to call.
 | `gpu_timer_new` / `gpu_timer_mark` / `gpu_timer_ns` | CUDA events; 0 on other backends |
 | `gpu_graph_begin` / `gpu_graph_end` / `gpu_graph_launch` | capture launches into a CUDA graph and replay them with one call; CUDA only |
 | `gpu_graph_start g x` / `gpu_graph_wait g` | the same without waiting: the host goes on, and every other operation but a `gpu_xfer_after` waits for the graphs started before it; or wait here |
-| `gpu_graph_behind g x → b` | graphs started from here on begin, on the device, once the uploads of the transfer `x` are over; the host waits for neither. For graphs only: `gpu_xfer_wait` before a launch or a copy that reads what it brings |
+| `gpu_graph_behind g x → b` | graphs started from here on begin, on the device, once the uploads of the transfer `x` are over; the host waits for neither. For graphs only: `gpu_launch_behind`, or `gpu_xfer_wait`, before a launch that reads what it brings |
+| `gpu_launch_behind g x → b` | the same for every launch from here on, a graph or not |
 | `gpu_close` / `gpu_free` / `gpu_kernel_free` / `gpu_host_free` / `gpu_timer_free` / `gpu_graph_free` | early release (optional) |
 
 Results are 0 on success unless stated. Every handle is a small value

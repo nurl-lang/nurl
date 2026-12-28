@@ -396,7 +396,10 @@ $ `chat.nu`
             ^ out
         } {}
         = . f at CF_TEXT
-        ? . f think { ( string_push_str out `</think>` ) = . f think F } { ? . f said { ( string_push_str out `\n\n` ) } {} }
+        ? . f think { ( string_push_str out `</think>` ) = . f think F } {
+            // (a call goes out as one: no white space before it)
+            ? & . f said | | == ( string_len who ) 0 ( nurl_str_eq ( string_data who ) `user` ) ( nurl_str_eq ( string_data who ) `commentary` ) { ( string_push_str out `\n\n` ) } {}
+        }
         = . f said T
         ^ out
     } {}
