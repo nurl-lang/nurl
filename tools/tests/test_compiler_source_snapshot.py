@@ -132,12 +132,16 @@ class ModuleByDirectoryTest(unittest.TestCase):
     def without_directory(text, directory):
         """The module with DIR for `directory`: in the string constants that hold
         it, and in their length where one is made or named. Nothing else."""
-        size = dict(re.findall(r'(?m)^(@\S+) = .*constant \[(\d+) x i8\] c".*' + re.escape(directory), text))
+        # A constant spells every byte but printable ASCII as \HH, and its
+        # length is counted in bytes.
+        raw = directory.encode()
+        spelled = ''.join(chr(b) if 32 <= b < 127 and b not in b'"\\' else f'\\{b:02X}' for b in raw)
+        size = dict(re.findall(r'(?m)^(@\S+) = .*constant \[(\d+) x i8\] c".*' + re.escape(spelled), text))
 
         def line(m):
             n = size.get(m[2])
-            return m[0] if n is None else m[0].replace(f'[{n} x i8]', f'[DIR + {int(n) - len(directory)} x i8]')
-        return re.sub(r'(?m)^(.*?)(@\.str\.\d+)\b.*$', line, text).replace(directory, 'DIR')
+            return m[0] if n is None else m[0].replace(f'[{n} x i8]', f'[DIR + {int(n) - len(raw)} x i8]')
+        return re.sub(r'(?m)^(.*?)(@\.str\.\d+)\b.*$', line, text).replace(spelled, 'DIR')
 
     def test_only_the_directory_is_left_out(self):
         module = ('@.str.1 = private constant [9 x i8] c"/abc/x.nu\\00"\n'
@@ -150,6 +154,9 @@ class ModuleByDirectoryTest(unittest.TestCase):
         self.assertEqual(left.count('[9 x i8]'), 3)
         for old, new in (('nurl_exit(i64 0)', 'nurl_exit(i64 1)'), ('another', 'anotter'), ('x.nu', 'y.nu')):
             self.assertNotEqual(self.without_directory(module.replace(old, new), '/abc'), left)
+        accented = module.replace('/abc', '/\\C3\\A9').replace('[9 x i8]', '[8 x i8]', 1).replace(
+            '[9 x i8], [9 x i8]* @.str.1', '[8 x i8], [8 x i8]* @.str.1')
+        self.assertEqual(self.without_directory(accented, '/é'), left)
 
     def test_same_module_under_every_directory_name(self):
         compiler = Path(os.environ.get('NURLC', ROOT / 'build/nurlc')).resolve()
