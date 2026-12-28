@@ -1283,7 +1283,7 @@ $ `stdlib/std/source.nu`
     : i col ? == 0 ( nurl_str_len orig ) ( __diag_col text col0 ) ( __diag_tmpl_col text col0 orig line file )
     : s shown ? == 0 ( nurl_str_len orig ) ( __diag_src text ) orig
     : s loc ( nurl_str_cat4 file `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int col ) ) )
-    ( nurl_eprintln ( nurl_str_cat4 loc `: ` sev ( nurl_str_cat3 `: ` msg g_diag_ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat4 loc `: ` sev ( nurl_str_cat3 `: ` ( __diag_unmark msg ) g_diag_ctx ) ) )
     ( __diag_echo shown col )
 }
 
@@ -1605,7 +1605,7 @@ unsafe @ __import_hint s name b is_type → s {
 // source-line echo, but the same parseable "loc: msg" prefix. A check that
 // can keep the position it is about uses die_file_pos instead.
 @ die_at s loc s msg → v {
-    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat ( __diag_unmark msg ) g_diag_ctx ) ) )
     ( __diag_notes_print )
     ( __diag_abort )
 }
@@ -1635,7 +1635,7 @@ unsafe @ die_file_pos s file0 i line i col s msg → v {
         = c + k 1
     } {}
     : s loc ( nurl_str_cat4 file `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int c ) ) )
-    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc `: error: ` ( nurl_str_cat ( __diag_unmark msg ) g_diag_ctx ) ) )
     ? != 0 ( nurl_str_len lt ) { ( __diag_echo lt c ) } { ( __diag_notes_print ) }
     ( __diag_abort )
 }
@@ -2829,8 +2829,8 @@ unsafe @ agg_field_count i syms s ot → i {
 
 @ llvm_source_fn s name → s {
     ? ( seq name `main` ) { ^ ( nurl_str_cat `_nurl_main` `` ) } {}
-    ? | ! g_fn_link_program != 0 ( nurl_sym_len g_fn_link_exports name )
-    { ^ ( nurl_str_cat name `` ) } {}
+    ? || ! g_fn_link_program || != 0 ( nurl_sym_len g_fn_link_exports name ) != 0 ( nurl_sym_len g_fn_link_exports ( __ident_unmark name ) )
+    { ^ ( __ident_unmark name ) } {}
     ^ ( nurl_str_cat `__nurl_fn.` name )
 }
 
@@ -2838,7 +2838,7 @@ unsafe @ agg_field_count i syms s ot → i {
 // place of the C library's own, and `: i malloc 4` was no module at all
 // (AGORA-1552).
 @ llvm_source_global s name → s {
-    ? ! g_fn_link_program { ^ ( nurl_str_cat name `` ) } {}
+    ? ! g_fn_link_program { ^ ( __ident_unmark name ) } {}
     ^ ( nurl_str_cat `__nurl_gl.` name )
 }
 
@@ -2849,7 +2849,7 @@ unsafe @ agg_field_count i syms s ot → i {
 @ llvm_call_fn s name → s {
     ? != 0 ( nurl_sym_len g_fn_link_sources name )
     { ^ ( llvm_source_fn name ) } {}
-    ^ ( nurl_str_cat name `` )
+    ^ ( __ident_unmark name )
 }
 
 //   `@ fname` scan registration. Two files are free to each have a private
@@ -13284,7 +13284,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     ? > g_stmt_line 0
     { ? ( __die_foreign lex g_stmt_line ) {} { ( __diag_pos_emit `error` ( nurl_lex_filename lex ) g_stmt_line g_stmt_col ( nurl_lex_line_text_at lex g_stmt_line ) msg ) } }
     {
-        ( nurl_eprintln ( nurl_str_cat3 ( nurl_lex_filename lex ) `: error: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+        ( nurl_eprintln ( nurl_str_cat3 ( nurl_lex_filename lex ) `: error: ` ( nurl_str_cat ( __diag_unmark msg ) g_diag_ctx ) ) )
         ( __diag_notes_print )
     }
     ( __diag_abort )
@@ -43282,11 +43282,12 @@ unsafe @ gen_ident i lex i syms i cg → s {
         { ? ( __names_a_type syms name ) { ( die_pos lex __id_line __id_col ( nurl_str_cat4 `'` name `' is a type, not a value.` ( __made_how syms name name ) ) ) } {}
             : s __bare ( __fr_bare_call lex name __id_line __id_col )
             ? != 0 ( nurl_str_len __bare ) { ( die_pos lex __id_line __id_col __bare ) } {}
-            : s tail ( nurl_str_cat name ` args ) }' — but that is the rarer reading.` )
+            : s uname ( __ident_unmark name )
+            : s tail ( nurl_str_cat uname ` args ) }' — but that is the rarer reading.` )
             ( die_pos lex __id_line __id_col ( nurl_str_cat4
-            `bare function name '` name
+            `bare function name '` uname
             `' used as a value. If you meant to CALL it, calls need parentheses: '( `
-            ( nurl_str_cat3 name ` args )', never '` ( nurl_str_cat3 name ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
+            ( nurl_str_cat3 uname ` args )', never '` ( nurl_str_cat3 uname ` args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( ` tail ) ) ) ) }
         {}
         // Cross-file visibility check for globals (consts + enum
         // variants). Locals have a `__ptr` entry and skip this entirely
@@ -50134,7 +50135,7 @@ unsafe @ __sym_get_n i h s name i nl → s {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { = cur 0 } {
-            ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx )
+            ? && == # i32 hn . hashes idx && == 0 # i ( strncmp name . names idx nl ) == 0 & # i . # *u . names idx nl 255
             { ^ ( __sym_view t idx ) }
             { = cur # i . prev idx }
         }
@@ -50398,7 +50399,7 @@ unsafe @ __sym_len_n i h s name i nl → i {
     ~ != cur 0 {
         : i idx - cur 1
         ? >= idx count { ^ 0 } {}
-        ? && == # i32 hn . hashes idx == 0 # i ( strcmp name . names idx ) { ^ ( __sym_vlen t types idx ) } {}
+        ? && == # i32 hn . hashes idx && == 0 # i ( strncmp name . names idx nl ) == 0 & # i . # *u . names idx nl 255 { ^ ( __sym_vlen t types idx ) } {}
         = cur # i . prev idx
     }
     0
@@ -51334,6 +51335,111 @@ unsafe @ __suggest_ident i syms s name → s {
     ( die_pos lex line col ( nurl_str_cat3 `a part of a value is read with the '.' in front of the value. Write '` code `'.` ) )
 }
 
+// ── Compiler-internal table-key isolation (AGORA-1552) ───────────
+// Any source identifier that spells one of nurlc's own symbol-table keys
+// (whole key, side-key suffix, or numeric prefix key) gets a trailing `.`
+// at lex time — legal in LLVM IR, impossible in NURL source — so user names
+// never overwrite compiler metadata (`__user_drops__`, `n__ptr`, ...).
+// Kept complete by tools/tests/test_compiler_cleanup.py.
+: ~ i g_comp_keys 0
+: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__ `
+: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids `
+: s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
+
+@ __ident_keys_add i t s list s tag → v {
+    : i n ( nurl_str_len list )
+    : ( Slice u ) sv ( slice_of_str list )
+    : ~ i i 0
+    ~ < i n {
+        : ~ i j i
+        ~ && < j n != ( slice_byte sv j ) 32 { = j + j 1 }
+        ? > j i {
+            : s w ( nurl_str_slice list i - j i )
+            ? && ( seq tag `P` ) != 0 ( nurl_sym_len t w ) { ( nurl_sym_def t w `SP` ) } { ( nurl_sym_def t w tag ) }
+        } {}
+        = i + j 1
+    }
+}
+
+@ __ident_keys_fill i t → v {
+    ( __ident_keys_add t __COMP_WHOLE_KEYS `W` )
+    ( __ident_keys_add t __COMP_SIDE_KEYS `S` )
+    ( __ident_keys_add t __COMP_PREFIX_KEYS `P` )
+}
+
+@ __ident_unmark s name → s {
+    : i n ( nurl_str_len name )
+    ? && > n 1 == ( nurl_str_get name - n 1 ) 46 { ^ ( nurl_str_slice name 0 - n 1 ) } {}
+    ^ ( nurl_str_cat name `` )
+}
+
+@ __diag_unmark s msg → s {
+    ? < ( nurl_str_find msg `.'` ) 0 { ^ ( nurl_str_cat msg `` ) } {}
+    : i n ( nurl_str_len msg )
+    : ( Slice u ) mv ( slice_of_str msg )
+    : ~ s out ``
+    : ~ i seg 0
+    : ~ i i 0
+    ~ < + i 1 n {
+        ? && == ( slice_byte mv i ) 46 == ( slice_byte mv + i 1 ) 39 {
+            : ~ i k - i 1
+            : ~ b dd F
+            : ~ b go T
+            ~ && go >= k 0 {
+                : i c ( slice_byte mv k )
+                ? | | | & >= c 97 <= c 122 & >= c 65 <= c 90 & >= c 48 <= c 57 == c 95 {
+                    ? && == c 95 && > k 0 == ( slice_byte mv - k 1 ) 95 { = dd T } {}
+                    = k - k 1
+                } { = go F }
+            }
+            ? dd {
+                = out ( nurl_str_cat out ( nurl_str_slice msg seg - i seg ) )
+                = seg + i 1
+            } {}
+        } {}
+        = i + i 1
+    }
+    ? == seg 0 { ^ ( nurl_str_cat msg `` ) } {}
+    ^ ( nurl_str_cat out ( nurl_str_slice msg seg - n seg ) )
+}
+
+@ __ident_is_key s name → b {
+    : i n ( nurl_str_len name )
+    ? | < n 3 == 0 g_comp_keys { ^ F } {}
+    ? != 0 ( nurl_sym_len g_comp_keys name ) { ^ T } {}
+    : ( Slice u ) sv ( slice_of_str name )
+    : ~ i k 1
+    ~ < + k 1 n {
+        ? && == ( slice_byte sv k ) 95 == ( slice_byte sv + k 1 ) 95 {
+            : s suf ( nurl_str_slice name k - n k )
+            ? != 0 ( nurl_str_starts suf `__kw_` ) { ^ T } {}
+            ? != 0 ( nurl_str_starts suf `__idx_` ) { ^ T } {}
+            ? != 0 ( nurl_str_starts suf `__payload__` ) { ^ T } {}
+            : s v ( nurl_sym_get g_comp_keys suf )
+            ? && != 0 ( nurl_str_len v ) == ( nurl_str_get v 0 ) 83 { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ? && >= n 4 && == ( slice_byte sv 0 ) 95 == ( slice_byte sv 1 ) 95 {
+        : ~ i d 2
+        ~ && < d n ! & >= ( slice_byte sv d ) 48 <= ( slice_byte sv d ) 57 { = d + d 1 }
+        ? < d n {
+            : s v ( nurl_sym_get g_comp_keys ( nurl_str_slice name 0 d ) )
+            : i vl ( nurl_str_len v )
+            ? && != 0 vl | == ( nurl_str_get v 0 ) 80 && == vl 2 == ( nurl_str_get v 1 ) 80 { ^ T } {}
+        } {}
+    } {}
+    ^ F
+}
+
+@ __ident_mark_str s name → s {
+    : i n ( nurl_str_len name )
+    ? | < n 3 < ( nurl_str_find name `__` ) 0 { ^ ( nurl_str_cat name `` ) } {}
+    ? == ( nurl_str_get name - n 1 ) 46 { ^ ( nurl_str_cat name `` ) } {}
+    ? ( __ident_is_key name ) { ^ ( nurl_str_cat name `.` ) } {}
+    ^ ( nurl_str_cat name `` )
+}
+
 // ── Token-slot helpers ───────────────────────────────────────────
 
 // Write a complete token into slot at `base`. `val` is taken
@@ -51816,7 +51922,11 @@ unsafe @ __lex_one i lex i base → v {
     ? ! done {
         ? ( __lx_is_alpha_us & # i . src pos 255 ) {
             : i id_start pos
-            ~ & < pos len ( __lx_is_ident_cont & # i . src pos 255 ) { = pos + pos 1 }
+            : ~ b has_dd F
+            ~ & < pos len ( __lx_is_ident_cont & # i . src pos 255 ) {
+                ? && == & # i . src pos 255 95 && < + pos 1 len == & # i . src + pos 1 255 95 { = has_dd T } {}
+                = pos + pos 1
+            }
             // Namespace `::` merge — a::b[::c...] becomes a__b[__c...].
             // Each `::` is exactly two ASCII bytes followed by an
             // ident-start char (alpha or _).
@@ -51831,12 +51941,13 @@ unsafe @ __lex_one i lex i base → v {
             // The identifier's text is its source span (__tok_span), read
             // in place; only a merged `a::b`, whose text is not in the
             // source, is materialised.
-            : i n - pos id_start
+            : ~ i n - pos id_start
             : ~ * u idp # *u + # i src id_start
             // (The merged text, as the address the token takes over: a
             // raw buffer, never a string binding the scope would drop.)
             : ~ i idw 0
             ? merged {
+                = has_dd T
                 : *u idb # *u ( nurl_alloc + n 1 )
                 ( memcpy # s idb # s + # i # *u # s ( nurl_peek p LX_SRC ) id_start n )
                 = idp idb
@@ -51875,6 +51986,8 @@ unsafe @ __lex_one i lex i base → v {
                         ( nurl_free # s idb )
                         = idp nb
                         = idw # i nb
+                        = n + pl rl
+                        = has_dd >= ( nurl_str_find # s nb `__` ) 0
                     } {}
                 } {}
             } {}
@@ -52003,7 +52116,53 @@ unsafe @ __lex_one i lex i base → v {
                     = ttype TT_SIMD
                 } {}
             } {}
-            ? merged { ( __tok_write lex base ttype # s idw inum line start ) } { ( __tok_span lex base ttype n inum line start ) }
+            : ~ b mark_key F
+            ? && == ttype TT_IDENT && has_dd >= n 3 {
+                ? == 0 g_comp_keys { = g_comp_keys ( nurl_sym_new ) ( __ident_keys_fill g_comp_keys ) } {}
+                ? != 0 ( __sym_len_n g_comp_keys # s idp n ) { = mark_key T } {}
+                : ~ i mk 1
+                ~ && ! mark_key < + mk 1 n {
+                    ? && == & # i . idp mk 255 95 == & # i . idp + mk 1 255 95 {
+                        : i rem - n mk
+                        ? && >= rem 5 ( __bytes_at idp mk n `__kw_` ) { = mark_key T } {}
+                        ? && ! mark_key && >= rem 6 ( __bytes_at idp mk n `__idx_` ) { = mark_key T } {}
+                        ? && ! mark_key && >= rem 11 ( __bytes_at idp mk n `__payload__` ) { = mark_key T } {}
+                        ? ! mark_key {
+                            : s mv ( __sym_get_n g_comp_keys # s + # i idp mk rem )
+                            ? && != 0 ( nurl_str_len mv ) == ( nurl_str_get mv 0 ) 83 { = mark_key T } {}
+                        } {}
+                    } {}
+                    = mk + mk 1
+                }
+                ? && ! mark_key && >= n 4 && == & # i . idp 0 255 95 == & # i . idp 1 255 95 {
+                    : ~ i md 2
+                    ~ && < md n ! & >= & # i . idp md 255 48 <= & # i . idp md 255 57 { = md + md 1 }
+                    ? < md n {
+                        : s mv ( __sym_get_n g_comp_keys # s idp md )
+                        : i mvl ( nurl_str_len mv )
+                        ? && != 0 mvl || == ( nurl_str_get mv 0 ) 80 && == mvl 2 == ( nurl_str_get mv 1 ) 80 { = mark_key T } {}
+                    } {}
+                } {}
+            } {}
+            ? mark_key {
+                // Re-lexing reconstructed buffers (type layouts, generic/
+                // template/param/select buffers) sees `name.` already marked;
+                // consume a single trailing mark there so re-lexing is
+                // idempotent, while never touching `.` or `...` in original
+                // source files.
+                : b __recon || g_layout_reading || g_inst_fields || != 0 ( nurl_str_len g_diag_notes ) == & # i . # *u # s ( nurl_peek p LX_FILENAME ) 0 255 60
+                ? && __recon && ! merged && < pos len && == & # i . src pos 255 46 || == + pos 1 len && != & # i . src + pos 1 255 46 ! ( __lx_is_ident_cont & # i . src + pos 1 255 ) {
+                    = pos + pos 1
+                } {}
+                : *u mb # *u ( nurl_alloc + n 2 )
+                ( memcpy # s mb # s idp n )
+                = . mb n # u 46
+                = . mb + n 1 # u 0
+                ? != 0 idw { ( nurl_free # s idw ) } {}
+                ( __tok_write lex base ttype # s mb inum line start )
+            } {
+                ? merged { ( __tok_write lex base ttype # s idw inum line start ) } { ( __tok_span lex base ttype n inum line start ) }
+            }
             = done T
         } {}
     } {}
@@ -55592,7 +55751,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             = mangle_sfx ( nurl_str_cat mangle_sfx ( nurl_str_cat `__` ( mangle_src_word ta ) ) )
         }
         ( expect lex TT_RBRACK )
-        : s mangled ( nurl_str_cat fname mangle_sfx )
+        : s mangled ( __ident_mark_str ( nurl_str_cat ( __ident_unmark fname ) mangle_sfx ) )
         = call_targs type_args
         // Type-argument ARITY. A surplus type arg (`vec_get [i i] …`)
         // was silently ignored: the mangle used every arg, the
@@ -103406,11 +103565,11 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // A view read after its source may have moved its buffer: under the
     // sound rules a use-after-free like any other, so an error.
     : b __pse ( bck_sound )
-    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat msg ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat ( __diag_unmark msg ) ctx ) ) )
     ( __diag_echo ( __own_line file line ) col )
     ? __pse { = g_bck_errors + g_bck_errors 1 } {}
-    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` name
-    ( nurl_str_cat3 ` = ( string_data / vec_data … ` cont ` ) ), or read through the owner` ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` ( __ident_unmark name )
+    ( nurl_str_cat3 ` = ( string_data / vec_data … ` ( __ident_unmark cont ) ` ) ), or read through the owner` ) ) )
 }
 
 @ __ptr_stale_warn i lex i line i col s name s cont i dline → v {
@@ -103424,11 +103583,11 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
     // A view read after its source may have moved its buffer: under the
     // sound rules a use-after-free like any other, so an error.
     : b __pse ( bck_sound )
-    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat msg g_diag_ctx ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 loc ? __pse `: error: ` `: warning: ` ( nurl_str_cat ( __diag_unmark msg ) g_diag_ctx ) ) )
     ( __diag_echo ( nurl_lex_line_text_at lex line ) col )
     ? __pse { = g_bck_errors + g_bck_errors 1 } {}
-    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` name
-    ( nurl_str_cat3 ` = ( string_data / vec_data … ` cont ` ) ), or read through the owner` ) ) )
+    ( nurl_eprintln ( nurl_str_cat3 `  note: take the view again after the mutation (` ( __ident_unmark name )
+    ( nurl_str_cat3 ` = ( string_data / vec_data … ` ( __ident_unmark cont ) ` ) ), or read through the owner` ) ) )
 }
 
 // The container a pointer was borrowed from ("" when unknown).
@@ -131300,7 +131459,8 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // stands before the first `__` of a type's name is a generic type or an
 // alias, never both.
 
-@ __type_name_guard i lex i line i col s name s what → v {
+@ __type_name_guard i lex i line i col s name0 s what → v {
+    : s name ( __ident_unmark name0 )
     ? & != 0 g_import_aliases != 0 ( nurl_sym_len g_import_aliases name ) {
         // (Said once for the pair: `2` — the import, read after this
         // declaration, has nothing to add.)
@@ -132800,7 +132960,7 @@ unsafe @ __ffi_param_count s pt → i {
         // caller masks it: a C function returning `bool` need not extend it
         // past its low byte — AAPCS64 leaves bits 8..31 unspecified)
         ( nurl_print `declare ` ) ( nurl_print ( nurl_llty ret_ty ) )
-        ( nurl_print ` @` ) ( nurl_print fname )
+        ( nurl_print ` @` ) ( nurl_print ( __ident_unmark fname ) )
         ( nurl_print `(` ) ( nurl_print __ff_dparams ) ( nurl_print `)\n\n` )
     }
     // Non-variadic FFI arity: register the same `__arity` key
@@ -146714,6 +146874,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // concatenation this replaced was quadratic).
 unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i slen ( nurl_str_len src )
+    ? == 0 g_comp_keys { = g_comp_keys ( nurl_sym_new ) ( __ident_keys_fill g_comp_keys ) } {}
     ? == g_alias_rewritten 0 { = g_alias_rewritten ( nurl_sym_new ) } {}
     ( nurl_sym_def g_alias_rewritten path prefix )
 
@@ -146721,7 +146882,7 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
     ~ != 0 ( nurl_str_len nrest ) {
-        ( nurl_sym_def want ( str_first_word nrest ) `1` )
+        ( nurl_sym_def want ( __ident_unmark ( str_first_word nrest ) ) `1` )
         = nrest ( str_skip_word nrest )
     }
     // Byte k is 1 when the token starting at k is a field name.
@@ -146744,10 +146905,19 @@ unsafe @ alias_rewrite_source s src s path s names s prefix → s {
     ~ more {
         : i tt ( nurl_lex_type lx2 )
         : i st ? == tt TT_EOF slen ( nurl_lex_cur_start lx2 )
-        // A name token's text is its own span of the source (valid 3): a
-        // merged `a::b` is not (and is another module's name anyway).
-        : b hit & & | | == tt TT_IDENT == tt TT_TYPE_KW == tt TT_BOOL == 3 ( nurl_peek lp + LX_CUR TF_VALID )
-        & == 0 # i . fp st != 0 ( nurl_sym_len want ( nurl_lex_val lx2 ) )
+        // A name token's text is its own span (valid 3), or a key-marked
+        // non-merged identifier (valid 1 with no `:` in its source span); a
+        // merged `a::b` is another module's name and is left alone.
+        : i tv_v ( nurl_peek lp + LX_CUR TF_VALID )
+        : b hit && | | == tt TT_IDENT == tt TT_TYPE_KW == tt TT_BOOL
+        && | == 3 tv_v == 1 tv_v
+        && == 0 # i . fp st
+        {
+            : s tvu ( __ident_unmark ( nurl_lex_val lx2 ) )
+            : i tvl ( nurl_str_len tvu )
+            && != 0 ( nurl_sym_len want tvu )
+            || == 3 tv_v == # i ( memchr # *u + base st 58 ? <= + st tvl slen tvl - slen st ) 0
+        }
         ? | hit == tt TT_EOF {
             // Room for the text before it, the prefix and the terminator.
             : i need + + + olen - st copied plen 1
@@ -146909,9 +147079,9 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     ( nurl_sym_def tab ( nurl_str_cat `pre##` path ) prefix )
     : ~ s nrest ( nurl_str_cat names `` )
     ~ != 0 ( nurl_str_len nrest ) {
-        : s nm ( str_first_word nrest )
+        : s nm ( __ident_unmark ( str_first_word nrest ) )
         ( nurl_sym_def tab ( nurl_str_cat4 `nm##` path `|` nm ) `1` )
-        ( nurl_sym_def tab ( nurl_str_cat3 `full##` prefix nm ) ( nurl_str_cat3 alias `::` nm ) )
+        ( nurl_sym_def tab ( nurl_str_cat `full##` ( __ident_mark_str ( nurl_str_cat prefix nm ) ) ) ( nurl_str_cat3 alias `::` nm ) )
         = nrest ( str_skip_word nrest )
     }
     ( nurl_sym_def tab ck out )
@@ -147058,14 +147228,16 @@ unsafe @ __alias_field_tok i lex i syms s sname → v {
     : s pre ( __alias_prefix_of lex )
     : i pl ( nurl_str_len pre )
     ? == 0 pl { ^ } {}
-    : s w ( nurl_lex_val lex )
-    : i wl ( nurl_str_len w )
-    ? | <= wl pl == 0 ( nurl_str_starts w pre ) { ^ } {}
-    ? != 0 ( nurl_sym_len2 syms sname ( nurl_str_cat3 `__` w `__idx` ) ) { ^ } {}
-    : s orig ( nurl_str_slice w pl - wl pl )
+    : s w0 ( nurl_lex_val lex )
+    : s wu ( __ident_unmark w0 )
+    : i wl ( nurl_str_len wu )
+    ? | <= wl pl == 0 ( nurl_str_starts wu pre ) { ^ } {}
+    ? != 0 ( nurl_sym_len2 syms sname ( nurl_str_cat3 `__` w0 `__idx` ) ) { ^ } {}
+    : s orig ( nurl_str_slice wu pl - wl pl )
     ? == 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat4 `nm##` ( nurl_lex_filename lex ) `|` orig ) ) { ^ } {}
-    ? == 0 ( nurl_sym_len2 syms sname ( nurl_str_cat3 `__` orig `__idx` ) ) { ^ } {}
-    ( nurl_lex_set_cur_text lex orig )
+    : s origm ( __ident_mark_str orig )
+    ? == 0 ( nurl_sym_len2 syms sname ( nurl_str_cat3 `__` origm `__idx` ) ) { ^ } {}
+    ( nurl_lex_set_cur_text lex origm )
 }
 
 // The word `w` of the file `lex` reads as that file's own text spelled it:
@@ -147076,11 +147248,12 @@ unsafe @ __alias_field_tok i lex i syms s sname → v {
     ? == 0 g_alias_tab { ^ ( nurl_str_cat w `` ) } {}
     : s pre ( __alias_prefix_of lex )
     : i pl ( nurl_str_len pre )
-    : i wl ( nurl_str_len w )
-    ? | | == 0 pl <= wl pl == 0 ( nurl_str_starts w pre ) { ^ ( nurl_str_cat w `` ) } {}
-    : s orig ( nurl_str_slice w pl - wl pl )
+    : s wu ( __ident_unmark w )
+    : i wl ( nurl_str_len wu )
+    ? | | == 0 pl <= wl pl == 0 ( nurl_str_starts wu pre ) { ^ ( nurl_str_cat w `` ) } {}
+    : s orig ( nurl_str_slice wu pl - wl pl )
     ? == 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat4 `nm##` ( nurl_lex_filename lex ) `|` orig ) ) { ^ ( nurl_str_cat w `` ) } {}
-    ^ orig
+    ^ ( __ident_mark_str orig )
 }
 
 // …after a slice's `.`: its `ptr` / `length`, or an index binding.
@@ -147089,7 +147262,7 @@ unsafe @ __alias_slice_tok i lex → v {
     : s pre ( __alias_prefix_of lex )
     : i pl ( nurl_str_len pre )
     ? == 0 pl { ^ } {}
-    : s w ( nurl_lex_val lex )
+    : s w ( __ident_unmark ( nurl_lex_val lex ) )
     ? | ( seq w `ptr` ) ( seq w `length` ) { ^ } {}
     ? | ( seq w ( nurl_str_cat pre `ptr` ) ) ( seq w ( nurl_str_cat pre `length` ) ) {
         ( nurl_lex_set_cur_text lex ( nurl_str_slice w pl - ( nurl_str_len w ) pl ) )
@@ -147106,9 +147279,9 @@ unsafe @ __alias_index_tok i lex → v {
     ? | == 0 g_alias_tab != ( nurl_lex_type lex ) TT_IDENT { ^ } {}
     : s pre ( __alias_prefix_of lex )
     ? == 0 ( nurl_str_len pre ) { ^ } {}
-    : s w ( nurl_lex_val lex )
+    : s w ( __ident_unmark ( nurl_lex_val lex ) )
     ? == 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat4 `nm##` ( nurl_lex_filename lex ) `|` w ) ) { ^ } {}
-    ( nurl_lex_set_cur_text lex ( nurl_str_cat pre w ) )
+    ( nurl_lex_set_cur_text lex ( __ident_mark_str ( nurl_str_cat pre w ) ) )
 }
 
 // Add `dir` to the import roots, canonical. F when it does not resolve:
@@ -163624,6 +163797,7 @@ unsafe @ main → i {
     ~ != g_live_symtables 0 { ( nurl_sym_free g_live_symtables ) }
     // (created lazily: a later compile in this process starts it afresh)
     = g_source_snapshots 0
+    = g_comp_keys 0
     // Last: the strings every table's keys and values were.
     ( nurl_intern_free )
     ^ compile_error

@@ -1,6 +1,8 @@
 # Changelog
 
-## [0.21.3] — 2026-12-27
+## [0.22.1] — 2026-12-28
+
+A bundle whose program has a closure that captures an owning value is checked by 0.22.1 or later: `verify` reads the compiled code again, and an older one reads such a closure otherwise.
 
 ### Added
 
@@ -12,6 +14,18 @@
 - **`tv` had no answer for most closures that only read what they capture**, and has one now: over the hole probes, the compiler's tests, the certify corpus and the examples 1,123 more functions are `validated`, and none fewer. Where the term reads the capture as a parameter by name, or as all the environment holds, the body is placed in its graph too (`Cert.drops_embedded`).
 - **`tv` took a type for a value** (AGORA-1884): in a call through a value, the type of an argument was read as a register of the same name, which could turn a leak into `unsupported`.
 - **A value handed to a function that releases a parameter its summary lends** is `unsupported`, not a mismatch.
+
+## [0.22.0] — 2026-12-28
+
+A bundle that names an `unreached` function is checked by 0.22.0 or later.
+
+### Added
+
+- **A function no run enters costs a program nothing** (AGORA-1870). A package's `main.nu` compiles its whole library, and one function that nothing calls could cost the program its certificate: an `unsafe` one that hands back a `*u`, say. What `main` cannot reach is left out of the term, named in `coverage.functions` with the status `unreached`, and counted in the coverage table; the ledger has a row, `unreached-functions`, where there is one. `verify` works the list out again. Nothing changes for a program without such functions.
+
+### Fixed
+
+- **`panics` missed the places in a `% Drop` body and in a generic handle's hooks** (AGORA-1934). `% Drop W { @ drop W w → v { … / 100 n … } }` divides by zero where a `W` is released, and the list said nothing of it: a hook was known by the end of its name, which is `drop__W` for an impl and `Kit_drop__i64` for an instance of a generic handle's. The hooks of the standard library's own handles are followed too.
 
 ## [0.21.2] — 2026-12-26
 

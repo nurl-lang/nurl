@@ -235,7 +235,10 @@ reading and compares them.
 ## Code the binary runs that no statement of the core IR shows
 
 The term's entry is a call of `main` from the empty store, and a function
-is in the term because a statement of the core IR calls it. The compiler
+is in the term because a statement of the core IR calls it, or because one of
+the records below says that the binary runs it: what neither reaches is cut
+out of the text both builders read (`reach_cut`, coverage status
+`unreached`, AGORA-1870; nurl-cert_test 3u). The compiler
 also has the binary run code where the IR has no statement. For each kind,
 either the core IR says it in a record the translator and `C.Elab.elabIR`
 both read, or the program is refused; none is passed over. A new kind of

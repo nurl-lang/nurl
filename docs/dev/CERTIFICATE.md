@@ -629,7 +629,7 @@ its commas + 512.
 
 Each entry of `coverage.functions` records `binary` (`proved-path-model`,
 `validated` or `unsupported`) and `binary_reason`; each M claim records
-`binary_status` (the aggregate over the own functions) and
+`binary_status` (the aggregate over the own functions a run can enter) and
 `effective_status`: `assumed` for a claim that holds of the model, since
 the path from the IR to the binary (`llvm`, `linker`, `os`, `c-runtime`)
 is assumed, `open` for an open claim.
@@ -789,6 +789,15 @@ ledger        [ { id, what, why, where, vouches, claims [..] } ]
     why. The translation goes on past it, so every such function is
     listed; a program whose uncovered function cannot be assumed is
     refused with the first one's reason, and its claims are `open`.
+  - `unreached`: no run of the program enters it, so it is no part of the
+    term and costs the program nothing (AGORA-1870). A package's `main.nu`
+    compiles its whole library, so most packages have some. The walk
+    (`packages/nurl-cert/src/reach.nu`) starts at `main`, at what each
+    `init` record runs and at every hook the compiler calls at no
+    statement (a `% Drop`, a handle's `_drop`, `_clone`, `_share`, `_trace`
+    and `_sendck`), and follows every call, every closure made and every
+    implementation of a `dyn` call. verify walks again. Its drop paths are
+    checked all the same: a mismatch in one fails the program.
   - `error`: the translation stopped on an internal error in it, or did not
     reach it after one (`reason` names the function it stopped in).
   - `open`: the translation covers it, but not the whole program
@@ -818,6 +827,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `translation` | (without Elab.lean) `nurlc --emit-core`, then the translator `tolean.nu` |
 | `core-ir-words` | (with Elab.lean, in place of `translation`) `nurlc --emit-core` and the split of Program.core into words (`words.nu`); verify makes Elab.lean again from Program.core |
 | `enc-…` | (with Elab.lean) one row per encoding the term uses, how a part of the core IR is read as the calculus: `enc-numbers` (always), `enc-raw-text`, `enc-shapes`, `enc-destructors`, `enc-closures`, `enc-threads`, `enc-channels`, `enc-cells`, `enc-summaries`, `enc-globals`. Read off Program.lean's constructors (`cert_enc_ids`), generously: a row may be named where its encoding is not used, never left out where it is ([`TRANSLATION_TRUST.md`](TRANSLATION_TRUST.md#the-encodings)) |
+| `unreached-functions` | (where the coverage names one `unreached`) that no code but what the core IR shows calls a function left out of the term. A translated function that called one would have no term, and an assumed one's premise is all it does |
 | `library-summaries` | the standard library as the term has it: A2 primitives and declared summaries |
 | `lib-summary:<name>` | one row per library summary the program's non-assumed functions use, read from `formal/B/Summaries.lean`: `proved` (the row holds a refinement, `B.Refines`), `model` or `assumed`. An `assumed` or `model` row is also a premise of `M.safe`, `M.leak` and `M.race`. verify fails a summary with no row or a mismatched one |
 | `llvm-path-extractor` | (with Drops.lean) the extractor from Program.ll to `D.FnCFG`, and that a function's graph is its A2 body's |

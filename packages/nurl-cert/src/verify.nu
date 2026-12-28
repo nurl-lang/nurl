@@ -134,10 +134,12 @@ $ `summaries.nu`
     // from the translation of the bundle's own Program.core (AGORA-1305: a
     // term with no stub may take some in too, each translated; one with a
     // stub reads no library body)
-    : ( Vec String ) libs ( cert_lib_names ( cert_translate_f ( string_data ( nc_join bundle `Program.core` ) ) T ! cond ) )
+    // (AGORA-1870: the term is of what a run can enter: Program.core
+    // without the functions the walk does not reach, cut again here)
+    : Reached rc ( reach_cut ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) } )
+    : ( Vec String ) libs ( cert_lib_names ( cert_translate . rc core T ! cond ) )
     ? cond {
-        : String core0 ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
-        : ( Vec FnRow ) fns0 ( cert_prog_functions ( string_data core0 ) libs )
+        : ( Vec FnRow ) fns0 ( cert_prog_functions ( string_data . rc core ) libs )
         : i nf0 ( vec_len [FnRow] fns0 )
         : i na0 ( vec_len [i] . sh0 assumed )
         : ~ i ai 0
@@ -217,8 +219,7 @@ $ `summaries.nu`
     : ~ String lib_sum_err ( string_new )
     ?? ( cert_load_summaries ( string_data . o formal ) ) {
         T stab → {
-            : String core_ls ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
-            ?? ( cert_core_lib_summaries ( string_data core_ls ) stab assumed_names libs . sh0 ok ) {
+            ?? ( cert_core_lib_summaries ( string_data . rc core ) stab assumed_names libs . sh0 ok ) {
                 T ls → {
                     = lib_sums ls
                     = lib_sum_ok T
@@ -247,7 +248,7 @@ $ `summaries.nu`
     : String core_u ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
     ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 5 (its init and unsafe records are there, and its summaries name what a function takes over)` `` )
-    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows )
+    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -464,7 +465,7 @@ $ `summaries.nu`
     : i nf_d ( vec_len [FnRow] fns_d )
     // (AGORA-1127: Drops.lean's slot maps name A2's variables as the term
     // of the bundle's Program.lean numbers them)
-    : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) fns_d ( string_data ptext0 ) ( string_data prof ) )
+    : DropsExtract de_d ? & has_ll > ( string_len ll_text ) 0 ( cert_extract_drops ( string_data ll_text ) ( string_data core_d ) ( string_data . rc core ) fns_d ( string_data ptext0 ) ( string_data prof ) )
     @ DropsExtract { F ( string_new ) 0 nf_d ( string_new ) ( vec_new [i] ) ( vec_new [String] ) 0 0 }
     ? has_ll {
         ? ! ( nc_is verdict `error` ) {
@@ -489,9 +490,8 @@ $ `summaries.nu`
         ( __vf_check t ( string_eq want have ) `Claims.lean is the claims' template, byte for byte` `its statements or proofs were edited` )
         ? elab {
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
-            : String core_text ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean core_text threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ptext ( cert_elab_part ) ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean . rc core threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ptext ( cert_elab_part ) ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}
@@ -513,11 +513,10 @@ $ `summaries.nu`
             ? > . t bad 0 {
                 ( __vf_bad t `the capabilities can be made again from the bundle` `not run: the bundle failed the checks above` )
             } {
-                : String core_text2 ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
                 : String tab_text ?? ( nc_read ( string_data ( nc_join bundle `caps.tsv` ) ) ) { T x → x F → ( string_new ) }
                 // (with the library functions the term takes in, `libs`
                 // above, whose capabilities the term's stubs carry, AGORA-1187)
-                ?? ( cert_caps_make ptext core_text2 tab_text libs ) {
+                ?? ( cert_caps_make ptext . rc core tab_text libs ) {
                     T cm → {
                         : String khave ?? ( nc_read ( string_data ( nc_join bundle `Caps.lean` ) ) ) { T x → x F → ( string_new ) }
                         ( __vf_check t ( string_eq ( cert_caps_lean . cm runs ( string_data prof ) threads globs ) khave )
@@ -772,13 +771,18 @@ $ `summaries.nu`
             }
         } {}
         : ~ b good T
-        ? acc_d {
-            ? assumed_f { = good ( nc_is hst `unsupported` ) } {
-                = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
+        // (one no run enters is `unreached`, whatever the verdict is, and no
+        // other function is)
+        : b left_f ( reach_left . rc left ( string_data . ( vec_at [FnRow] fns_d fk ) name ) )
+        ? | left_f ( nc_is hst `unreached` ) { = good & & left_f ( nc_is hst `unreached` ) ( nc_is hwhy CERT_UNREACHED ) } {
+            ? acc_d {
+                ? assumed_f { = good ( nc_is hst `unsupported` ) } {
+                    = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
+                }
+            } {
+                : b low | | ( nc_is hst `open` ) ( nc_is hst `unsupported` ) ( nc_is hst `error` )
+                = good ? refused_v | low ( nc_is hst `refused` ) low
             }
-        } {
-            : b low | | ( nc_is hst `open` ) ( nc_is hst `unsupported` ) ( nc_is hst `error` )
-            = good ? refused_v | low ( nc_is hst `refused` ) low
         }
         ? & ! good cst_ok {
             = cst_ok F
@@ -827,7 +831,7 @@ $ `summaries.nu`
         = cst_err ( string_from `a status of coverage.functions has no count beside them` )
     } {}
     ( __vf_check t cst_ok `coverage.functions statuses, reasons and counts are the claims' and the verdict's` ( string_data cst_err ) )
-    : s bin_agg_w ( cert_agg_binary_status bin_st_w )
+    : s bin_agg_w ( cert_agg_binary_status bin_st_w fns_d . rc left )
     : ~ b mbin_ok T
     : ~ String mbin_err ( string_new )
     : ~ i mc 0
@@ -918,7 +922,7 @@ $ `summaries.nu`
             // (AGORA-1305) a bundle with a stub reads no library body (a
             // probe in certify may have found the checker refuses one:
             // `cert_probe_refused`)
-            : Translated tr ( cert_translate_f ( string_data ( nc_join bundle `Program.core` ) ) T ! cond )
+            : Translated tr ( cert_translate . rc core T ! cond )
             : String lean_have ?? ( nc_read ( string_data plp ) ) { T x → x F → ( string_new ) }
             ( __vf_check t & . tr ok ( string_eq . tr lean lean_have )
             `--rebuild: the translation makes Program.lean from Program.core again` `` )
@@ -1084,7 +1088,7 @@ $ `summaries.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows i n_left → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
@@ -1250,7 +1254,7 @@ $ `summaries.nu`
         ( string_push_str fps ( string_data ( __vf_path `coverage.functions.` f `.binary_reason` ) ) )
         ( __vf_strings m ( string_data fps ) bad )
         : String fs ( __vf_path `coverage.functions.` f `.status` )
-        ? ! ( __vf_enum ( mj_get_str m ( string_data fs ) ) `proved validated conditional open refused unsupported error` ) {
+        ? ! ( __vf_enum ( mj_get_str m ( string_data fs ) ) `proved validated conditional open refused unsupported unreached error` ) {
             ( string_push_str bad ( string_data fs ) )
             ( string_push_str bad ` ` )
         } {}
@@ -1317,7 +1321,7 @@ $ `summaries.nu`
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.fi` ) ) ) ( cert_model_fi model ) ) { = claims_ok F } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
     // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
-    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model )
+    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model n_left )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )
