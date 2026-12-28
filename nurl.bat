@@ -614,7 +614,7 @@ REM bundle's Program.ll, and link that. (Clang writes the time of day into a
 REM Windows object unless told not to: -mno-incremental-linker-compatible.) zig's cc is not a compiler that
 REM verify replays, so a binary it built is certified without this binding.
 set "CERT_OBJ="
-set "CERT_CC_FLAGS=!NURL_OPT! -mno-incremental-linker-compatible"
+set "CERT_CC_FLAGS=!NURL_OPT! -Wno-override-module -mno-incremental-linker-compatible"
 set "LINK_IN=!LLFILE!"
 if "!CERTIFY!"=="1" if "!USING_ZIG!"=="0" if "!DEBUG_INFO!"=="0" if not defined NURLC_DIAG set "CERT_OBJ=!LINK_DIR!\cert.o"
 if defined CERT_OBJ (

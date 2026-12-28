@@ -653,6 +653,20 @@ jobs:
           ./tools/check_release_artifacts.sh artifacts "$NURL_TAG" \
             ${RELEASE_SIGNED:+--signed}
 
+      - name: The notes of a release this tag already has
+        # The action writes generated notes over the ones there, so they are
+        # handed back to it. Generated ones are for a release that is new.
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.NURL_TAG) | {body: (.body // "")}' > "$RUNNER_TEMP/release.json"
+          if [ -s "$RUNNER_TEMP/release.json" ]; then
+            jq -sr '.[0].body' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/notes.md"
+            echo "file=$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish release
         # An existing release for the tag (one made in the UI, or a repair
         # dispatch) is updated in place: its notes are kept, the title is
@@ -662,7 +676,8 @@ jobs:
         with:
           tag_name: ${{ env.NURL_TAG }}
           name: NURL ${{ env.NURL_TAG }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.file }}
+          generate_release_notes: ${{ steps.notes.outputs.file == '' }}
           files: |
             artifacts/*.tar.gz
             artifacts/*.zip
