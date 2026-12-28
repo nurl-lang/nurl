@@ -1,0 +1,22 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+back 143
+on this run 183
+not on this one 183
+past a panic 183
+past none 43
+text 45
+deep 167
+part 127
+option 14
+rounds 126
+some rounds 63
+one of two 46183
+the other 46066
+its own part 86
+read in front 4
+and after 123
+read between 102
+[drop 1]destructor 9

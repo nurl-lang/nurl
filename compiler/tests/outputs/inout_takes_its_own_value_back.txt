@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+1
+[drop 1]72
+[drop 72][drop 70][drop 71][drop 72][drop 73][drop 74]75
+caught
+75
+10
+[drop 10]72
+20
+[drop 20]72
+[drop 72][drop 72][drop 75]
