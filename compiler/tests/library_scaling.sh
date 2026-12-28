@@ -20,7 +20,8 @@
 #  their results taken; n connections made one after another to a listener n
 #  fibers accept on.
 #
-#  Four counts, so the gate depends on no clock and no machine: the steps the
+#  Four counts, and random numbers that are the same in every run, so the gate
+#  depends on no clock, no machine and no chance: the steps the
 #  library's own code takes (the edges of its control flow, counted by the
 #  compiler's coverage hook), the bytes asked malloc for, the comparisons of
 #  memory, and the bytes read to measure a string. A table searched from its
@@ -62,6 +63,7 @@ cat > "$WORK/count.c" <<'EOF'
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
 static unsigned long long steps, bytes, cmps, measured;
 static void *(*real_malloc)(size_t);
 static void *(*real_realloc)(void *, size_t);
@@ -86,6 +88,14 @@ size_t strlen(const char *s) {
     measured += (size_t)(e - s) + 1;
     return (size_t)(e - s);
 }
+// (the system's random numbers, the same in every run: the key of a keyed hash
+// decides which names share a bucket, and so how many are compared)
+static void same_bytes(unsigned char *p, size_t n) {
+    static unsigned long long s = 20261228;
+    for (; n; n--) { s = s * 6364136223846793005ull + 1442695040888963407ull; *p++ = (unsigned char)(s >> 56); }
+}
+ssize_t getrandom(void *p, size_t n, unsigned int flags) { (void)flags; same_bytes(p, n); return (ssize_t)n; }
+void arc4random_buf(void *p, size_t n) { same_bytes(p, n); }
 __attribute__((destructor)) static void done(void) {
     const char *f = getenv("COUNT_TO");
     FILE *o = f ? fopen(f, "w") : NULL;

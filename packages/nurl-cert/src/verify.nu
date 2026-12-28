@@ -206,6 +206,7 @@ $ `summaries.nu`
         }
         // (AGORA-1644: and every function the term has no place for)
         ? ( cert_open ptext0 ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
+        ? ( cert_holes ptext0 ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_GLOBS ) ) } {}
         ( __vf_check t assumed_ok `assumed functions in Program.lean match Program.core and coverage.functions` `` )
     } {}
     // Library-boundary summaries (AGORA-1014): load B.summaryTable from
@@ -252,7 +253,7 @@ $ `summaries.nu`
     : ( Vec String ) core_urows ( cert_core_unsafe_rows ( string_data core_u ) )
     ( __vf_check t ( string_eq ( core_lf core_u ) core_u ) `Program.core's lines end as certify writes them` `` )
     ( __vf_check t ( cert_core_version_ok ( string_data core_u ) ) `Program.core is of the core IR's format 5 (its init and unsafe records are there, and its summaries name what a function takes over)` `` )
-    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) ( cert_open ptext0 ) )
+    ( __vf_structure t m ( string_data prof ) threads cond globs elab ( cert_marked ( string_data ptext0 ) ) enc assumed_ids assumed_rows lib_premise_ids lib_sums caps drops has_build core_urows ( vec_len [String] . rc left ) ( cert_open ptext0 ) ( cert_hole_names . tr0 core ) )
 
     // The sources, by their names under the program's root (--root, else
     // the working directory; the library's from --stdlib unless the root
@@ -495,7 +496,7 @@ $ `summaries.nu`
         ? elab {
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean . tr0 core threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ptext ( cert_elab_part ) ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean . tr0 core threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth_set ptext ) libs ptext ( cert_elab_part ) ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}
@@ -1100,7 +1101,7 @@ $ `summaries.nu`
 
 @ __vf_has Json m s path → b { ^ ?? ( json_get m path ) { T _ → T F → F } }
 
-@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows i n_left b open → v {
+@ __vf_structure inout Tally t Json m s prof b threads b cond b globs b elab b marked ( Vec String ) enc ( Vec String ) assumed_ids ( Vec AssumedRow ) assumed_rows ( Vec String ) lib_premise_ids ( Vec LibSumRow ) lib_sums b caps b drops b has_build ( Vec String ) core_urows i n_left b open ( Vec String ) holes → v {
     // the top-level members, exactly
     : ( Vec String ) keys ( json_obj_keys m )
     : String wbase ( string_from `schema tool profile program claims coverage hashes versions ledger` )
@@ -1333,7 +1334,7 @@ $ `summaries.nu`
     ? ! ( nc_is ( mj_get_str m ( string_data ( __vf_path `claims.` nfm `.sentence.fi` ) ) ) ( cert_model_fi model ) ) { = claims_ok F } {}
     ( __vf_check t claims_ok `the claims are the template's: ids, theorems, sentences, premises` `` )
     // the ledger, as certify writes it, its `unsafe-<n>` rows Program.core's
-    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model n_left open )
+    : Json lw ( cert_ledger prof core_urows threads globs elab marked enc assumed_rows lib_sums caps drops model n_left open holes )
     : String lws ( json_stringify lw )
     : String lhs ?? ( json_get m `ledger` ) { T j → ( json_stringify j ) F → ( string_new ) }
     ( __vf_check t ( string_eq lws lhs ) `the trust ledger is the one certify writes (no row dropped or reworded)` `` )

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.25.0] — 2026-12-28
+
+A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. The exception is a bundle that says `unsupported` for a module global: 0.25.0 has a term for that program, so it refuses the old record. Certify the program again.
+
+### Added
+
+- **A module global that has no term no longer costs the program its certificate** (AGORA-1644). Where what makes a global at start can be neither translated nor assumed, its place among the term's globals is a hole, the functions that read it are left out, and the rest is checked. The claims are over whatever fills the hole (`C.certOKGHA_open`), and the ledger's row `left-out-globals` names each such global.
+- **A reader handed on** (AGORA-1644). A function that takes a struct of numbers and views `inout`, and hands it to one that gives it a value whole, was refused: the term said that it only read it. A library function that changes such a struct is no longer taken to change what the struct views.
+- **What a literal keeps of a parameter** (AGORA-1644): a struct or an enum that nurlc copies into it, a struct of numbers put into two places, and a slice that a local struct holds were refused, and are read as what the binary does. So are a handle cast to a number and one more share of an `Rc`.
+- **A struct of numbers pushed into a `Vec`** (AGORA-1644), where an element of another or a parameter lends it, is copied, as the binary copies it; it was refused.
+- **A reader of one's own** (AGORA-1644): `: ~ Reader r from`, over a parameter's struct of numbers and views, was refused where `r` was then handed on to be changed; it is the copy that the binary makes.
+- Packages arima, embed, lua and pctiles have their first certificate.
+
+### Fixed
+
+- **A function of very many bindings stopped the check** (AGORA-1644): Lean makes code of each definition too, and that recurses once a binding. Program.lean's bound on it counts them now (packages whisper, nwasm and swarm-mcp).
+- **A left-out function that changes a field of its own struct** (AGORA-1644): its stub said that it changes something through a borrow, which its body, since 0.24.0, does not. Lean then refused the proof that the term is the core IR's (`Cert.elab`), and no body completes such a stub. The stub now says what the body does.
+- **The functional model of a program with structs of numbers** (AGORA-1644): since 0.24.0 the plain term copied such a struct as numbers from nowhere, which the values term does not, so the proof that the one erases to the other failed for some. The two halves of a model follow one rule now. What the value layer has no form for (a borrow, a struct of buffers copied into a literal) is refused by name.
+- **A global with no term whose maker can start a thread** is no hole: such a program is `unsupported`, as `verify` has it.
+
 ## [0.24.1] — 2026-12-28
 
 `verify` reads the compiled code again by its own rules: check a bundle with the release that made it, or certify again. Over the programs below no function of a program's own is answered otherwise than before; the graph of one that releases a closure may be another.
@@ -17,7 +37,7 @@
 
 ## [0.24.0] — 2026-12-28
 
-A bundle 0.23.0 made verifies as before, against the `formal/` it was made with.
+A bundle 0.23.0 made verifies as before, against the `formal/` it was made with; `verify --rebuild` of one needs 0.23.0, whose terms for a change of a field are other ones.
 
 ### Added
 

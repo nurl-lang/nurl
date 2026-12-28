@@ -109,6 +109,17 @@ class Cast(Node):
         return wrap(self.child.eval(), self.ty)
 
 
+def stored(node, ty):
+    """`node` as the initialiser of a `ty`. The store cuts a computed value to
+    the width; a constant that does not fit is refused, so it is cast first."""
+    const = node
+    while isinstance(const, Cast):
+        const = const.child
+    if isinstance(const, Lit) and wrap(node.eval(), ty) != node.eval():
+        return Cast(ty, node)
+    return node
+
+
 class Var(Node):
     """A reference to a previously `let`-bound local of known type + value."""
     def __init__(self, ty, name, value):
@@ -401,7 +412,7 @@ def build(seed, n_exprs, depth):
         fields = []                        # (fname, ftype, init_node, value)
         for i in range(rng.randint(2, 5)):
             ftype = rng.choice(TYPE_NAMES)
-            init = g.gen(rng.choice(TYPE_NAMES), max(1, depth - 1))
+            init = stored(g.gen(rng.choice(TYPE_NAMES), max(1, depth - 1)), ftype)
             fname = f"g{i}"
             fields.append((fname, ftype, init, wrap(init.eval(), ftype)))
         struct = ("FZ", fields)
@@ -416,7 +427,7 @@ def build(seed, n_exprs, depth):
     for i in range(rng.randint(0, 5)):
         bty = rng.choice(TYPE_NAMES)
         ity = rng.choice(TYPE_NAMES)
-        init = g.gen(ity, max(1, depth - 1))
+        init = stored(g.gen(ity, max(1, depth - 1)), bty)
         name = f"v{i}"
         lets.append((name, bty, init))
         g.env.append(Var(bty, name, wrap(init.eval(), bty)))

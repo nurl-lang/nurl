@@ -211,6 +211,11 @@ open A2 C
 @ cert_translate String text b all b bodies → Translated {
     : ~ Translated tr ( __ct_translate text all bodies )
     ? | ! all . tr ok { ^ tr } {}
+    // (a global made by what may start a thread is none of the model's, a hole
+    // no more than another: asked of the whole core IR, which verify reads,
+    // before anything is left out of it)
+    : String mst ( cert_make_starts_thread ( string_data text ) )
+    ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
     : ( Vec TlMiss ) gone ( vec_new [TlMiss] )
     : ( Vec String ) cut ( vec_new [String] )
     : ~ String core ( string_clone text )
@@ -239,7 +244,7 @@ open A2 C
             ?? ( reach_open core left ) {
                 // (a round that takes nothing out would be made again for ever)
                 T o → ? ! ( string_eq . o core core ) {
-                    ( __ct_gone . tr miss . o cut . o via gone )
+                    ( __ct_gone . tr miss . o cut . o via . o reads gone )
                     ( vec_append [String] cut . o cut )
                     = core . o core
                     = tr ( __ct_translate core all F )
@@ -249,9 +254,8 @@ open A2 C
             }
         } {}
     }
-    // (none has a term but `main`'s stub and the assumed ones, or a global
-    // set at start is made by one that has none: nothing to check, and the
-    // program is `unsupported` for what the first round said)
+    // (none has a term but `main`'s stub and the assumed ones: nothing to
+    // check, and the program is `unsupported` for what the first round said)
     ? ! . tr ok { ^ ( __ct_translate text all bodies ) } {}
     ? > ( string_len mwhy ) 0 {
         : i at ( __ct_miss_at . tr miss `main` )
@@ -311,8 +315,9 @@ open A2 C
 }
 
 // The functions `cut` with why each has no term, onto `gone`: what the
-// translation said of it, or the function with none that it reaches (`via`).
-@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec TlMiss ) gone → v {
+// translation said of it, or the function with none that it reaches (`via`), by
+// a call or a closure, or only by a global that one makes (`reads`).
+@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec b ) reads ( Vec TlMiss ) gone → v {
     : ~ i k 0
     ~ < k ( vec_len [String] cut ) {
         : s name ( string_data ( vec_at [String] cut k ) )
@@ -322,7 +327,9 @@ open A2 C
             = why ( string_from name )
             ( string_push_str why `: no part of the term, as ` )
             ( string_push_str why ( string_data to ) )
-            ( string_push_str why `, which it calls or hands on, is none` )
+            // (a bundle's reasons are compared word for word: the words of a
+            // call are those of every version since 0.23.0)
+            ( string_push_str why ? ( vec_at [b] reads k ) `, whose global it reads, is none` `, which it calls or hands on, is none` )
         } {
             : i at ( __ct_miss_at miss name )
             ? >= at 0 {
@@ -1144,12 +1151,32 @@ open A2 C
 // and the premise that names it.
 : s CERT_LEFT_OUT `left-out-functions`
 
+// (AGORA-1644) …and of the module globals such a function makes.
+: s CERT_LEFT_GLOBS `left-out-globals`
+
+// (AGORA-1644) The module globals the term has nothing of, by name: the `init`
+// lines of its core IR with `-` for what makes one (`reach_open`).
+@ cert_hole_names String core → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) ls ( nc_lines ( string_data core ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        : String l ( string_clone ( vec_at [String] ls k ) )
+        ? ( string_starts_with l `init	` ) {
+            : ( Vec String ) ws ( string_split l `	` )
+            ? & > ( vec_len [String] ws ) 2 ( nc_is ( vec_at [String] ws 2 ) `-` ) { ( vec_push [String] out ( string_clone ( vec_at [String] ws 1 ) ) ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // `elab`: the bundle has Elab.lean, so the term is the kernel's
 // (`Cert.elab`): the translation is what is left of it, the core IR's
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open ( Vec String ) holes → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -1260,6 +1287,15 @@ open A2 C
         ? threads `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK, globsAt), whatever they call and whichever functions of theirs they spawn; nothing of them is checked. main is an open stub (assumed-fn:main)`
         `the claims assume them well-typed as the assumed functions are (C.openA: FnOK, codesOK), whatever they call; nothing of them is checked. main is an open stub (assumed-fn:main)`
         `Program.core, packages/nurl-cert/src/reach.nu, formal/C/Complete.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
+    } {}
+    // (AGORA-1644) …and the globals such a function makes
+    ? > ( vec_len [String] holes ) 0 {
+        : String hn ( string_from `the module globals that a function with no place in the term makes at start: ` )
+        ( string_push_str hn ( string_data ( string_join holes `, ` ) ) )
+        ( string_push_str hn ` (def holes, their places among the program's)` )
+        ( json_arr_push L ( mj_row CERT_LEFT_GLOBS ( string_data hn )
+        `the claims assume that each is made as the language's rules say, by a function of the ones left out, and is of a type that synchronises itself (C.HolesOK), whatever its type is (C.Fills); no function that is checked reads one (C.declTyH)`
+        `Program.core, packages/nurl-cert/src/reach.nu, formal/C/CertG.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
     } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0
@@ -2274,6 +2310,7 @@ open A2 C
         }
         // (AGORA-1644: and every function the term has no place for)
         ? ( cert_open . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
+        ? ( cert_holes . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_GLOBS ) ) } {}
     } {}
     : Json m ( json_obj_new )
     ( mj_str m `schema` CERT_SCHEMA )
@@ -2510,7 +2547,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ( cert_hole_names . tr core ) ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )

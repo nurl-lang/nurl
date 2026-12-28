@@ -50,7 +50,7 @@ $ `../src/certify.nu`
     : b cond > ( vec_len [i] . sh assumed ) 0
     : String claims ( cert_claims_lean `kernel` . sh nv . sh threads cond . sh globs text part )
     : ( Vec String ) libs ( cert_lib_names ( cert_translate core T ! cond ) )
-    : String elab ?? ( cert_elab_lean core . sh threads cond . sh globs ( cert_marked ( string_data text ) ) ( cert_rec_depth text ) libs text part ) {
+    : String elab ?? ( cert_elab_lean core . sh threads cond . sh globs ( cert_marked ( string_data text ) ) ( cert_rec_depth_set text ) libs text part ) {
         T e → e
         F → ( string_new )
     }

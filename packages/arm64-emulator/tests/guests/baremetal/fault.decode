@@ -1,0 +1,5 @@
+0  0xd2a20013  mov x19, #0x10000000
+4  0x52800020  mov w0, #0x1
+8  0xb9000260  str w0, [x19]
+12  0x14000000  b 0xc
+decode_check: all words decode

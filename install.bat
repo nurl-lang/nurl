@@ -99,7 +99,7 @@ if "%DO_BUILD%"=="1" (
         powershell -NoProfile -Command "Get-Content -LiteralPath '!BUILD_LOG!' -Tail 30"
         call :die "build.bat failed (full log: !BUILD_LOG!)"
         popd >nul
-        exit /b 1
+        goto exit_1
     )
     if exist "!BUILD_LOG!" del "!BUILD_LOG!" >nul 2>&1
     call :ok "build\nurlc.exe ready"
@@ -119,7 +119,7 @@ if "%DO_LSP%"=="1" (
         powershell -NoProfile -Command "Get-Content -LiteralPath '!LSP_LOG!' -Tail 30"
         call :die "tools\nurl-lsp\build.bat failed (full log: !LSP_LOG!)"
         popd >nul
-        exit /b 1
+        goto exit_1
     )
     if exist "!LSP_LOG!" del "!LSP_LOG!" >nul 2>&1
     call :ok "build\nurl-lsp.exe built"
@@ -205,7 +205,7 @@ if "%DO_PKG%"=="1" (
         popd >nul
         call :die "vsce package failed"
         popd >nul
-        exit /b 1
+        goto exit_1
     )
     del "!VSCE_LOG!" >nul 2>&1
     popd >nul
@@ -317,3 +317,8 @@ echo   --uninstall   Remove the LSP binary + extension; leave build\ alone.
 echo   -h, --help    Show this help.
 popd >nul
 exit /b 0
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1

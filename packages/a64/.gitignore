@@ -1,0 +1,10 @@
+*.o
+*.ll
+/tools/gen
+/a64
+deps/
+nurl.lock
+tests/*.bin
+tests/*.out
+/tests/roundtrip
+/tests/golden

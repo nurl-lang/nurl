@@ -1,0 +1,12 @@
+0  0xd2a12013  mov x19, #0x9000000
+4  0xd2a08012  mov x18, #0x4000000
+8  0x10000134  adr x20, 0x2c
+12  0x39400295  ldrb w21, [x20]
+16  0x34000095  cbz w21, 0x20
+20  0x39000275  strb w21, [x19]
+24  0x91000694  add x20, x20, #0x1
+28  0x17fffffc  b 0xc
+32  0x52800000  mov w0, #0x0
+36  0xb9000240  str w0, [x18]
+40  0x14000000  b 0x28
+decode_check: all words decode

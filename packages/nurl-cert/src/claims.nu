@@ -259,7 +259,24 @@ $ `parts.nu`
 // (`cert_verdict_part`).
 @ cert_claims_lean s prof i nv b threads b cond b globs String text i part → String {
     : String o ( __cl_claims_of prof nv threads cond globs text part )
-    ^ ? ( cert_open text ) ( __cl_open o ) o
+    ^ ? ( cert_open text ) ? ( cert_holes text ) ( __cl_holes ( __cl_open o ) ) ( __cl_open o ) o
+}
+
+// (AGORA-1644) Has the term of Program.lean `text` holes among its globals?
+@ cert_holes String text → b { ^ ( string_contains text `\ndef holes ` ) }
+
+// (AGORA-1644) The open template `text` as a term with holes among its globals
+// has it: over every filling `D` of them too (`C.Fills`), each made by a
+// function that is one of those left out, which it enters with `M`
+// (`C.HolesOK`).
+@ __cl_holes String text → String {
+    : ~ String o ( string_replace text `C.certOKGBA P spawns assumed (C.decls globals)` `C.certOKGHA P spawns assumed holes (C.decls globals)` )
+    = o ( string_replace o `C.certOKGBA, ` `C.certOKGHA, ` )
+    = o ( string_replace o `∀ P' ex, C.CompletesOpen assumed P P' → C.AssumedOKG (C.openA assumed P P') P (C.decls globals) P' →` `∀ P' ex D M, C.CompletesOpen assumed P P' → C.Fills holes (C.decls globals) D →\n      C.AssumedOKGH (C.openA assumed P P') P holes (C.decls globals) D P' → C.HolesOK P' (spawns ++ ex) holes M D →` )
+    = o ( string_replace o `C.makeFns P (C.decls globals)` `C.makeFns P (C.filled holes (C.decls globals))` )
+    = o ( string_replace o `(C.decls globals) i G → (C.decls globals)[i]? = some d` `D i G → D[i]? = some d` )
+    = o ( string_replace o `(C.decls globals) (C.decls globals).length G` `D D.length G` )
+    ^ ( string_replace o `fun _ _ hc ha hs hm => (C.certOKGBA_open verdict hc ha hs hm).` `fun _ _ _ _ hc hf ha hh hs hm => (C.certOKGHA_open verdict hc hf ha hh hs hm).` )
 }
 
 // (AGORA-1644) The conditional template `text` as a term with an open stub
@@ -689,8 +706,15 @@ $ `parts.nu`
         ? parts { ( __el_joined o `elabIRG_of` - ( vec_len [i] ends ) 1 ) } {
             ( string_push_str o `  C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
         }
+        // (AGORA-1644: which of the globals the words say nothing of)
+        : b holed ( cert_holes text )
+        ? holed {
+            ( string_push_str o `/-- The holes among the globals are those of the words' init lines with no function. -/\n` )
+            ( string_push_str o `theorem holes_elab : C.Elab.holesOf 0 ir = holes := by decide +kernel\n\n` )
+        } {}
         ( string_push_str o `end Cert\n\n` )
         ( string_push_str o `#print axioms Cert.«elab»\n` )
+        ? holed { ( string_push_str o `#print axioms Cert.holes_elab\n` ) } {}
         ^ @ ?String { T o }
     } {}
     ? marked {
@@ -779,7 +803,7 @@ $ `parts.nu`
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `arc arcNew arcClone arcGet skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr takel any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone cellClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent glob`
+: s ELAB_CTORS `rv arc arcNew arcClone arcGet skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr takel any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone cellClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent glob`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms

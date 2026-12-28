@@ -7,5 +7,4 @@
   a temporary of its own, and the lines that the output stage blanked are no
   longer written: the IR of nurlc itself is 4 % smaller.
   An effect on a place asks for the place's type once for each loan it is held against, not
-  three times, and not at all for a loan on another variable: `packages/lua` compiles with
-  6 % fewer instructions.
+  three times, and not at all for a loan on another variable.
