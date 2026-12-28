@@ -132,6 +132,12 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
+    # (what a prompt's last chunk is short of, down to one position, crosses no
+    # more of the bus: every matrix once, whether the CPU multiplies too or not)
+    kib() { NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 NURLLAMA_STREAM_CPU=$1 "$NL" logits "$WORK/q.gguf" "$2" --ctx 2048 2>&1 >/dev/null | sed -n 's/.*layer-major prefill: \([0-9]*\) positions.* \([0-9]*\) KiB of streamed.*/\1 \2/p'; }
+    base=$(printf ' z%.0s' $(seq 256)); W="a"; got=""  # (514 positions and on)
+    for k in $(seq 4); do got="$got$(kib 0 "$W$base") $(kib 5 "$W$base")|"; W="$W z"; done
+    [ -n "$(kib 0 "$W$base")" ] && [ "$(echo "$got" | tr '|' '\n' | awk 'NF==4 && $2==$4 && $2>0' | wc -l)" = 4 ] && ok "a prompt crosses the bus once, whatever its last chunk" || bad "a prompt's streamed KiB: $got"
     # (the CPU's rows: every count of positions it takes, 16 among them, which
     # goes to other kernels than fewer do; and one more, which it does not take)
     far=0; tried=" "; P=a
