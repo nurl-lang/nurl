@@ -213,7 +213,9 @@ open A2 C
         // (a core IR the reader cannot read is no program: that is said, and
         // no function of it left out to hide it)
         : String iw ( __ct_internal tr )
-        ? > ( string_len iw ) 0 { ^ @ Translated { F ( string_new ) iw ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) } } {}
+        ? > ( string_len iw ) 0 {
+            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) }
+        } {}
         : ( Vec String ) left ( vec_new [String] )
         : ~ i k 0
         ~ < k ( vec_len [TlMiss] . tr miss ) {
@@ -269,6 +271,24 @@ open A2 C
         = k + k 1
     }
     ^ ( string_new )
+}
+
+// `miss` with the functions whose core IR could not be read first: the first
+// is what the program is `unsupported` for.
+@ __ct_internal_first ( Vec TlMiss ) miss → ( Vec TlMiss ) {
+    : ( Vec TlMiss ) out ( vec_new [TlMiss] )
+    : ~ i round 0
+    ~ < round 2 {
+        : ~ i k 0
+        ~ < k ( vec_len [TlMiss] miss ) {
+            : TlMiss m ( vec_at [TlMiss] miss k )
+            : b unread ( string_contains . m why `internal: ` )
+            ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) } ) } {}
+            = k + k 1
+        }
+        = round + round 1
+    }
+    ^ out
 }
 
 // Why function `m` is neither translated nor assumed.

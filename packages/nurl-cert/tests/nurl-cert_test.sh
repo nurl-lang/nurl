@@ -6468,7 +6468,12 @@ exec "$NURLC" "\$@"
 EOF
 chmod +x "$UR/nurlc_malformed"
 "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
-if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out"; then ok "a core IR its reader cannot read, beside a function with no term: said so"
+if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" <<'EOF'
+import json, sys
+f = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}["main"]
+assert f["status"] == "error" and "internal: malformed" in f["reason"], f
+EOF
+then ok "a core IR its reader cannot read, beside a function with no term: said so"
 else bad "a malformed core IR beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
 # (each tampered with alone, its hash made again, so that verify fails for it)
 ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
@@ -6490,6 +6495,7 @@ EOF
 ntamper "main's stub closed again in the term" "Claims.lean is the claims' template, byte for byte" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
 ntamper "the row of the functions left out dropped" "the trust ledger is the one certify writes" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
 ntamper "that row dropped, main's stub written with other spaces" "the trust ledger is the one certify writes" 't = t.replace("body := (.seq .panic .panic)", "body := ( .seq  (.panic)\n      .panic )"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "that row dropped, main's stub written with a type said of a part" "Program.lean only defines the program" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq (.panic : Stmt) .panic)"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
 ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
 ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
 

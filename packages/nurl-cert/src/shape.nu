@@ -92,6 +92,7 @@ $ `util.nu`
 // The tokens of lines [a, z) of the text: names, `.name`, numbers and the
 // allowed punctuation.
 @ __sh_tokens ( Slice u ) t i a i z i line → ShapeRes {
+    : ~ b typed F
     : ~ i k a
     : ~ i prev 32
     ~ < k z {
@@ -128,7 +129,14 @@ $ `util.nu`
             continue
         } {}
         ? == c 58 {
-            // `:` or `:=`
+            // `:=`, or the one `:` of a definition's own type (`def fn0 :
+            // Fn :=`): a type said anywhere else, `(.panic : Stmt)`, would
+            // be another way to write a term, which what reads this text
+            // (`cert_open`) does not know
+            ? | >= + k 1 z != ( slice_byte t + k 1 ) 61 {
+                ? | typed ! ( __sh_starts t a z `def ` ) { ^ ( __sh_bad `a type said of a part of a term` line ) } {}
+                = typed T
+            } {}
             = prev 58
             = k + k 1
             continue
