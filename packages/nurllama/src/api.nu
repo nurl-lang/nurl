@@ -2188,8 +2188,8 @@ $ `deps/hub/src/hub.nu`
             : ~ i nt 0
             ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) = drawn + drawn 1 }
             ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
-                : String raw ( bytes_to_str ( tok_piece t nt ) )
-                : String piece ( chat_flow_take flow raw ( tok_piece_str t nt ) )
+                : String own ( bytes_to_str ( tok_piece t nt ) )
+                : String piece ( chat_flow_take flow own ( tok_piece_str t nt ) )
                 // a chat dialect's terminator may arrive as plain text
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
@@ -2204,7 +2204,7 @@ $ `deps/hub/src/hub.nu`
                     // (the token that completed a stop sequence carries text
                     // past the cut: its record is left out)
                     // (nor one the dialect gave other text for)
-                    ? & & & want_lp ! diffusion ! stopped ( chat_flow_own raw piece ) {
+                    ? & & & want_lp ! diffusion ! stopped ( chat_flow_own own piece ) {
                         ( vec_push [LpTok] lps ( lproc_lp_at . dc p - drawn 1 ) )
                         ( vec_push [i] tends ( string_len full ) )
                     } {}

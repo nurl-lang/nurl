@@ -375,8 +375,10 @@ $ `chat.nu`
         : i vs + ke 2
         // (an object's or a list's strings may quote the closing tag)
         : ~ i from vs
-        ? & < vs n | == ( slice_byte tv vs ) 123 == ( slice_byte tv vs ) 91 {
-            : i je ( _chat_json_end tv vs )
+        : ~ i js vs
+        ~ & < js n != 0 ( is_space ( slice_byte tv js ) ) { = js + js 1 }
+        ? & < js n | == ( slice_byte tv js ) 123 == ( slice_byte tv js ) 91 {
+            : i je ( _chat_json_end tv js )
             ? >= je 0 { = from je } {}
         } {}
         // (a tag behind the next opening is that one's: this value is never
@@ -386,7 +388,7 @@ $ `chat.nu`
         ? < op vx { = vx -1 } {}
         : ~ i ve vx
         ? < vx 0 {
-            = ve ( __cm_block_end ts vs n )
+            = ve ( __cm_block_end ts from n )
             ? < op ve { = ve op } {}
         } {}
         : String raw ( string_substr text vs - ve vs )
@@ -407,7 +409,9 @@ $ `chat.nu`
 }
 
 // Where the next parameter or call opens; n: nowhere. On a line of its own or
-// right behind a tag, that is: anywhere else a value speaks of one.
+// right behind a tag of the format's, that is: anywhere else a value speaks of
+// one. (A value with such a tag at the start of a line of its own is read as
+// if it ended there: a value left open looks just the same.)
 @ __cm_opening ( Slice u ) tv s ts i from i n → i {
     : ~ i at from
     ~ T {
@@ -416,7 +420,10 @@ $ `chat.nu`
         : ~ i q - x 1
         ? & >= q from == ( slice_byte tv q ) 10 { ^ x } {}
         ~ & >= q from != 0 ( is_space ( slice_byte tv q ) ) { = q - q 1 }
-        ? & >= q from == ( slice_byte tv q ) 62 { ^ x } {}
+        : ~ String before ( string_new )
+        : i b0 ? > - q 24 from - q 24 from
+        ? >= q b0 { ( string_push_window before tv b0 - + q 1 b0 ) } {}
+        ? | | ( string_ends_with before `</atem:parameter>` ) ( string_ends_with before `</atem:invoke>` ) ( string_ends_with before `<atem:function_calls>` ) { ^ x } {}
         = at + x 1
     }
     ^ n
