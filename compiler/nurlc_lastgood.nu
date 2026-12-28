@@ -542,6 +542,8 @@ $ `stdlib/std/source.nu`
 : i EE_CAP 2  // `^3`: a closure's capture
 : i EE_FN 4  // `^f`: the closure's body
 : i EE_STAR 0  // element 0 is `*`
+: i EE_ANY 1  // element 1 is `~`: some part below, which one is not said (et_view_places)
+: i VIEW_PLACES_MAX 1024  // the parts of a value that a view may be are told apart up to this many
 : i BUFS_MAX 256  // the buffers of a raw function's parameter are told apart up to this many (eng_buffers)
 : i BUFS_SEEN_MAX 4096  // …and looked for in this many of its parts
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
@@ -957,8 +959,10 @@ $ `stdlib/std/source.nu`
 : ~ i g_dt_fn -1  // a type → the destructor of the program's own its release runs + 2, 1 none (et_dtor_fn)
 : ~ i g_ht_memo -1  // the function's: a set of held entries → what held_tidy makes of it, + 1
 : ~ i g_ph_part -1  // the function's: (a parameter's placeholder variable, a part of it) → the loan of what is there, + 1 (ph_moved)
+: ~ i g_vw_has -1  // (a type, a view type, how many steps) → how many parts of that type it has within them, + 1 (et_view_count)
+: ~ i g_vw_at -1  // …where they are, as they are found (et_view_places)
+: ~ b g_vw_wide F  // a type with more than VIEW_PLACES_MAX of them was met: a place may end in EE_ANY
 : ~ i g_own_el -1  // (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence each, so forgotten with them
-: ~ i g_vw_has -1  // (a type, a view type, how many steps) → 2 it has a part of that type within them, 1 not (et_has_view)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
 : ~ i g_rd_w -1  // …a count, then the paths (0: the parameter whole)
@@ -16443,6 +16447,8 @@ unsafe @ eng_keep_fn → v {
     ( wv_push g_ep -1 ) ( wv_push g_ep -1 ) ( wv_push g_ep 0 )
     ( wv_push g_ee ( __core_in `*` ) ) ( wv_push g_ee 0 ) ( wv_push g_ee 0 ) ( wv_push g_ee 0 )
     ( im_put g_ee_ix ( __core_in `*` ) 1 )
+    ( wv_push g_ee ( __core_in `~` ) ) ( wv_push g_ee 0 ) ( wv_push g_ee 0 ) ( wv_push g_ee 0 )
+    ( im_put g_ee_ix ( __core_in `~` ) 2 )
 }
 
 // The element named by the interned string `name`.
@@ -16548,6 +16554,16 @@ unsafe @ eng_keep_fn → v {
     : ~ i q p
     ~ != q 0 { ? == ( ep_last q ) EE_STAR { ^ T } {} = q ( ep_parent q ) }
     ^ F
+}
+
+// The place `pl`, where it goes through EE_ANY, before that: the part it is
+// somewhere below. -1: it does not.
+@ pl_before_any i pl → i {
+    ? ! g_vw_wide { ^ -1 } {}
+    : ~ i q ( pl_path pl )
+    : ~ i at -1
+    ~ != q 0 { ? == ( ep_last q ) EE_ANY { = at ( ep_parent q ) } {} = q ( ep_parent q ) }
+    ^ ? < at 0 at ( pl_make ( pl_var pl ) at )
 }
 
 @ pl_make i vid i path → i { ^ + * + vid PV_BIAS 4294967296 path }
@@ -19653,6 +19669,12 @@ unsafe @ eng_byte s w i k → i {
 // reach (AGORA-1122). Loans on one cut place that keep different deep
 // tails are different loans.
 @ eng_loan_x i st i place i kind i xdt b exact → i {
+    ? g_vw_wide {
+        // (…of some part, which one is not known: cut there, and what is at
+        // its real end not known either)
+        : i around ( pl_before_any place )
+        ? >= around 0 { ^ ( eng_loan_x st around kind ( sq_add xdt ( dt_anchor_of ET_NONE ) ) F ) } {}
+    } {}
     : b cut > ( ep_len ( pl_path place ) ) PATH_MAX
     : i pl ? cut ( pl_make ( pl_var place ) ( ep_take ( pl_path place ) PATH_MAX ) ) place
     : i dt ? & cut exact ( cut_deep place xdt ) xdt
@@ -20550,8 +20572,9 @@ unsafe @ eng_byte s w i k → i {
 // payload)?
 // Does the place hold a value that releases nothing when it goes - a
 // number, or a struct of numbers and views (no drop)?
-@ eng_owns_nothing i pl → b {
-    : i ty ( eng_ty_of pl )
+@ eng_owns_nothing i pl → b { ^ ( et_owns_nothing ( eng_ty_of pl ) ) }
+
+@ et_owns_nothing i ty → b {
     ? == ty ET_NONE { ^ F } {}
     ? == ( et_kind ty ) EK_SCALAR { ^ T } {}
     // (…or a raw pointer, where the engine reads raw bodies: a view of what
@@ -20717,9 +20740,16 @@ unsafe @ eng_byte s w i k → i {
     ? & & != g_kill_ix 0 != 0 ( el_idx l ) == ( pl_var q ) ( pl_var p ) {
         ? ( ix_apart g_kill_ix ( pl_path p ) ( el_idx l ) ( pl_path q ) ) { = g_kill_spared 1 ^ F } {}
     } {}
-    : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE | | sc ( eng_owns_nothing p ) & == eff EF_REPLACE ( eng_is_slice p )
+    // (A loan on another variable is ended through a shared payload alone: most
+    // are neither, and are told by that before any type is asked for.)
+    : b same == ( pl_var q ) ( pl_var p )
+    ? && ! same == 0 ( sq_len ( shared_tails p ) ) { ^ F } {}
+    // (The place's type, asked for once: this runs for each loan of each effect.)
+    : i pty ( eng_ty_of p )
+    : i eat ( eff_at eff pty )
+    : b pscalar && | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE || || sc ( et_owns_nothing pty ) && && == eff EF_REPLACE != pty ET_NONE == ( et_kind pty ) EK_SLICE
     : b cut != ( el_deep l ) 0
-    ? && == ( pl_var q ) ( pl_var p ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( pl_path p ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( pl_path q ) k pscalar cut ) { ^ T } {}
+    ? && same ( kills_paths eat ( pl_path p ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( pl_path q ) k pscalar cut ) { ^ T } {}
     ? & & & == eff EF_TAKE ( el_cap l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
         // read that part when it runs)
@@ -20739,7 +20769,7 @@ unsafe @ eng_byte s w i k → i {
     ~ < a ( sq_len qs ) {
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) k pscalar cut ) { ^ T } {}
+            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths eat ( sq_at ps + b 1 ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) k pscalar cut ) { ^ T } {}
             = b + b 2
         }
         = a + a 2
@@ -20751,7 +20781,7 @@ unsafe @ eng_byte s w i k → i {
         : i d ( sq_at dq a )
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar F ) { ^ T } {}
+            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths eat ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar F ) { ^ T } {}
             = b + b 2
         }
         = a + a 1
@@ -21183,13 +21213,14 @@ unsafe @ eng_byte s w i k → i {
         // (`permute` is not mapped: a sort moves the elements' handles in their
         // slots, but a view of an element's own buffer stays valid, and a view
         // into the sorted buffer sees the same storage)
+        : b mine && == ( tp_at t 3 0 ) k | | | == eff EF_REALLOC == eff EF_DROP == eff EF_REPLACE == eff EF_TAKE
         : ~ b scalar F
-        ? & == eff EF_REPLACE ! ( eng_path_no_star p ) {
+        ? && mine && == eff EF_REPLACE ! ( eng_path_no_star p ) {
             // (a number written into a buffer's element ends nothing another
             // argument views: the `changed` row's exemption)
             = scalar ( eng_place_scalar ( pl_make ( pl_var ok ) ( ep_take ( ep_cat ( pl_path ok ) p ) PATH_MAX ) ) )
         } {}
-        ? & & ! scalar == ( tp_at t 3 0 ) k | | | == eff EF_REALLOC == eff EF_DROP == eff EF_REPLACE == eff EF_TAKE {
+        ? & mine ! scalar {
             : ~ i j 0
             ~ < j ( sq_len hd ) {
                 : i he ( sq_at hd j )
@@ -21471,6 +21502,16 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// Written through a view of some part of `around`, which one is not known
+// (EE_ANY).
+@ eng_any_part_err i line i around → v {
+    ? | == 0 g_fc_final < g_fe_cur 0 { ^ } {}
+    : s who ( eng_pname around )
+    : s more ( nurl_str_cat3 ` is written through, and it may be any one of more than ` ( nurl_str_int VIEW_PLACES_MAX ) ` parts of ` )
+    ( eng_err_h line EG_ENDED ( nurl_str_cat ( nurl_str_cat4 ( eng_pname g_ek_top ) more who `: which one is not known, and so neither is which borrows of ` )
+    ( nurl_str_cat who ` end here. Give the function the slice it writes into as a parameter of its own, or write into a copy (slice_to_vec)` ) ) )
+}
+
 : ~ i g_eff_here 0  // 1: the next effect is on the binding's own part, not on what it names
 
 @ eng_effect i st i place i eff i line i depth → v {
@@ -21481,6 +21522,10 @@ unsafe @ eng_byte s w i k → i {
     : i eix ? > depth 8 0 g_eff_ix
     = g_eff_ix 0
     ? == depth 0 { = g_ek_top place = g_eff_serial + g_eff_serial 1 } {}
+    ? g_vw_wide {
+        : i around ( pl_before_any place )
+        ? >= around 0 { ( eng_any_part_err line around ) ^ } {}
+    } {}
     : i vid ( pl_var place )
     : i path ( pl_path place )
     : i av ( st_av st vid )
@@ -21815,6 +21860,9 @@ unsafe @ eng_byte s w i k → i {
 // names lead there: 48 readers of one field that each borrow from every one
 // before it have more ways between them than can be walked.
 @ would_kill i st i place i eff i loans i depth → b {
+    // (…some part of a value, which one is not known: the effect itself is
+    // refused, eng_any_part_err)
+    ? && g_vw_wide >= ( pl_before_any place ) 0 { ^ F } {}
     : i vid ( pl_var place )
     : i av ( st_av st vid )
     ? | == av 0 > depth 8 { ^ F } {}
@@ -22027,60 +22075,77 @@ unsafe @ eng_byte s w i k → i {
     ^ && == kind EK_SLICE == ( et_at t ET_E1 ) ( et_at want ET_E1 )
 }
 
-// A view-typed value read out of where it is held: its loans are the
-// loans held there, and it views their places.
-// Does a value of type `t` have a part of the view type `want`, within
-// `depth` steps?
-@ et_has_view i t i want i depth → b {
-    ? || < t 0 == ( et_kind t ) EK_SCALAR { ^ F } {}
-    ? ( et_is_slice_of t want ) { ^ T } {}
-    ? == depth 0 { ^ F } {}
+// How many parts of a value of type `t` are of the view type `want` (ET_NONE:
+// of any), within `depth` steps: VIEW_PLACES_MAX + 1 for more than it.
+@ et_view_count i t i want i depth → i {
+    ? || < t 0 == ( et_kind t ) EK_SCALAR { ^ 0 } {}
+    ? ( et_is_slice_of t want ) { ^ 1 } {}
+    ? == depth 0 { ^ 0 } {}
     : i key + * 8 | << t 30 + want 1 depth
     : i have ( im_get g_vw_has key 0 )
-    ? != have 0 { ^ == have 2 } {}
+    ? != have 0 { ^ - have 1 } {}
     : i kind ( et_kind t )
-    : ~ b r F
-    ? || || || == kind EK_OPT == kind EK_RES == kind EK_BOX || == kind EK_VEC == kind EK_SLICE { = r ( et_has_view ( et_at t ET_E1 ) want - depth 1 ) } {}
-    ? && ! r == kind EK_RES { = r ( et_has_view ( et_at t ET_E2 ) want - depth 1 ) } {}
+    : ~ i n 0
+    ? || || || == kind EK_OPT == kind EK_RES == kind EK_BOX || == kind EK_VEC == kind EK_SLICE { = n ( et_view_count ( et_at t ET_E1 ) want - depth 1 ) } {}
+    ? == kind EK_RES { = n + n ( et_view_count ( et_at t ET_E2 ) want - depth 1 ) } {}
     ? == kind EK_NAMED {
         ? ( et_flag t ETF_STRUCT ) {
             : ~ i k 0
-            ~ && ! r < k ( et_at t ET_F_N ) { = r ( et_has_view ( et_field_ty t k ) want - depth 1 ) = k + k 1 }
+            ~ && <= n VIEW_PLACES_MAX < k ( et_at t ET_F_N ) { = n + n ( et_view_count ( et_field_ty t k ) want - depth 1 ) = k + k 1 }
         } {}
-        ? && ! r ( et_flag t ETF_HANDLE ) { = r ( et_has_view ( et_at t ET_E1 ) want - depth 1 ) } {}
-        ? && ! r ( et_flag t ETF_ENUM ) {
+        ? ( et_flag t ETF_HANDLE ) { = n + n ( et_view_count ( et_at t ET_E1 ) want - depth 1 ) } {}
+        ? ( et_flag t ETF_ENUM ) {
             : ~ i v 0
-            ~ && ! r < v ( et_at t ET_V_N ) {
+            ~ && <= n VIEW_PLACES_MAX < v ( et_at t ET_V_N ) {
                 : i at ( __et_variant_at t v )
                 : ~ i k 0
-                ~ && ! r < k ( wv_at g_et_w + at 1 ) { = r ( et_has_view ( et_of ( wv_at g_et_w + + at 2 k ) ) want - depth 1 ) = k + k 1 }
+                ~ && <= n VIEW_PLACES_MAX < k ( wv_at g_et_w + at 1 ) { = n + n ( et_view_count ( et_of ( wv_at g_et_w + + at 2 k ) ) want - depth 1 ) = k + k 1 }
                 = v + v 1
             }
         } {}
     } {}
-    ( im_put g_vw_has key ? r 2 1 )
-    ^ r
+    ? > n VIEW_PLACES_MAX { = n + VIEW_PLACES_MAX 1 } {}
+    ( im_put g_vw_has key + n 1 )
+    ^ n
 }
 
+@ et_has_view i t i want i depth → b { ^ != 0 ( et_view_count t want depth ) }
+
 // …each of them, `path` below `v`, added to the places `out`.
-@ et_view_places i t i want i depth i v i path i out → i {
-    ? ! ( et_has_view t want depth ) { ^ out } {}
+@ et_view_places i t i want i v i path i out → i {
+    ? < g_vw_at 0 { = g_vw_at ( wv_new ) } { ( wv_trunc g_vw_at 0 ) }
+    ( __et_view_at t want PATH_MAX v path )
+    ( __wv_sort g_vw_at )
+    ^ ( sq_union out ( sq_set_of_sorted g_vw_at ) )
+}
+
+// (…into g_vw_at, a place a word.) Where a struct, an enum or a result has more
+// than VIEW_PLACES_MAX of them (five enums of 16 variants, one in the other, have
+// a million) it is one place, EE_ANY below it: some part of it.
+@ __et_view_at i t i want i depth i v i path → v {
+    ? ! ( et_has_view t want depth ) { ^ } {}
     : i kind ( et_kind t )
-    ? ( et_is_slice_of t want ) { ^ ( sq_add out ( pl_make v ( ep_take path PATH_MAX ) ) ) } {}
+    ? ( et_is_slice_of t want ) { ( wv_push g_vw_at ( pl_make v ( ep_take path PATH_MAX ) ) ) ^ } {}
     : i d - depth 1
-    ? == kind EK_OPT { ^ ( et_view_places ( et_at t ET_E1 ) want d v ( ep_child path ( ee_pay g_etn_T 0 ) ) out ) } {}
+    ? && > ( et_view_count t want depth ) VIEW_PLACES_MAX || == kind EK_RES || ( et_flag t ETF_STRUCT ) ( et_flag t ETF_ENUM ) {
+        = g_vw_wide T
+        ( wv_push g_vw_at ( pl_make v ( ep_child ( ep_take path - PATH_MAX 1 ) EE_ANY ) ) )
+        ^
+    } {}
+    ? == kind EK_OPT { ( __et_view_at ( et_at t ET_E1 ) want d v ( ep_child path ( ee_pay g_etn_T 0 ) ) ) ^ } {}
     ? == kind EK_RES {
-        : i ok ( et_view_places ( et_at t ET_E1 ) want d v ( ep_child path ( ee_pay g_etn_T 0 ) ) out )
-        ^ ( et_view_places ( et_at t ET_E2 ) want d v ( ep_child path ( ee_pay g_etn_F 0 ) ) ok )
+        ( __et_view_at ( et_at t ET_E1 ) want d v ( ep_child path ( ee_pay g_etn_T 0 ) ) )
+        ( __et_view_at ( et_at t ET_E2 ) want d v ( ep_child path ( ee_pay g_etn_F 0 ) ) )
+        ^
     } {}
     ? || || == kind EK_BOX == kind EK_VEC || == kind EK_SLICE && == kind EK_NAMED ( et_flag t ETF_HANDLE ) {
-        ^ ( et_view_places ( et_at t ET_E1 ) want d v ( ep_child path EE_STAR ) out )
+        ( __et_view_at ( et_at t ET_E1 ) want d v ( ep_child path EE_STAR ) )
+        ^
     } {}
-    : ~ i res out
     ? ( et_flag t ETF_STRUCT ) {
         : ~ i k 0
         ~ < k ( et_at t ET_F_N ) {
-            = res ( et_view_places ( et_field_ty t k ) want d v ( ep_child path ( ee_of ( et_field_name t k ) ) ) res )
+            ( __et_view_at ( et_field_ty t k ) want d v ( ep_child path ( ee_of ( et_field_name t k ) ) ) )
             = k + k 1
         }
     } {}
@@ -22090,13 +22155,12 @@ unsafe @ eng_byte s w i k → i {
             : i at ( __et_variant_at t n )
             : ~ i k 0
             ~ < k ( wv_at g_et_w + at 1 ) {
-                = res ( et_view_places ( et_of ( wv_at g_et_w + + at 2 k ) ) want d v ( ep_child path ( ee_pay ( wv_at g_et_w at ) k ) ) res )
+                ( __et_view_at ( et_of ( wv_at g_et_w + + at 2 k ) ) want d v ( ep_child path ( ee_pay ( wv_at g_et_w at ) k ) ) )
                 = k + k 1
             }
             = n + n 1
         }
     } {}
-    ^ res
 }
 
 // The places a view of type `ty` that a value holds (`held_here`) may be, of
@@ -22126,15 +22190,15 @@ unsafe @ eng_byte s w i k → i {
                     : i pp ( ep_take ( ep_cat ( pl_path pa ) path ) PATH_MAX )
                     : i pt ( eng_ty_at ( fv_ty v ) pp )
                     // (…or holds it: what a call hands back out of an argument)
-                    = out ? == pt ET_NONE ( sq_add out ( pl_make v pp ) ) ( et_view_places pt ty PATH_MAX v pp out )
+                    = out ? == pt ET_NONE ( sq_add out ( pl_make v pp ) ) ( et_view_places pt ty v pp out )
                 } {}
                 = a + a 1
             }
             ? ! at {
                 : i pp ( pl_path ( el_place l ) )
                 : i pt ( eng_ty_at ( fv_ty v ) pp )
-                : i of ? == pp 0 0 ( et_view_places pt ty PATH_MAX v pp 0 )
-                = out ? != of 0 ( sq_union out of ) ( et_view_places ( fv_ty v ) ty PATH_MAX v 0 out )
+                : i of ? == pp 0 0 ( et_view_places pt ty v pp 0 )
+                = out ? != of 0 ( sq_union out of ) ( et_view_places ( fv_ty v ) ty v 0 out )
             } {}
         } {}
         = k + k 1
@@ -22220,6 +22284,8 @@ unsafe @ eng_byte s w i k → i {
     ^ ? == at 0 v ( av_make OW_L ( av_loans v ) ( sq_union ( av_alias v ) at ) ( av_held v ) ( av_call v ) )
 }
 
+// A view-typed value read out of where it is held: its loans are the
+// loans held there, and it views their places.
 @ view_value i held_here → i {
     : i loans ( held_loans_real held_here )
     ? == loans 0 { ^ g_av_none } {}
@@ -22575,6 +22641,50 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// Is the value `av`, a second name of the place `pl`, read out of a struct cursor's own
+// part alone there - `( id . y g )`, `: W c y … . c g`, y given its `g` on every path?
+// Then it reads nothing that the owner has at `pl`: no loan of it is of another read, as
+// a join's other arm `. x g` has. (check.py's of_own_part_alone.)
+@ __eng_of_own_part_alone i st i av i pl → b {
+    : i cop ( wv_at st ST_COP )
+    ? == cop 0 { ^ F } {}
+    : i ls ( av_loans av )
+    : ~ i own 0
+    : ~ b any F
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && ( el_is_loan l ) ( __eng_own_part_at cop ( pl_var ( el_place l ) ) ( pl_path ( el_place l ) ) ) {
+            : i c ( pl_var ( el_place l ) )
+            : i cav ( st_av st c )
+            : i al ? && != cav 0 == ( av_own cav ) OW_L ( av_alias cav ) 0
+            : ~ i a 0
+            ~ < a ( sq_len al ) {
+                : i pa ( sq_at al a )
+                ? && == ( pl_var pa ) ( pl_var pl ) ( ep_prefix ( pl_path pa ) ( pl_path pl ) ) {
+                    : i rel ( ep_drop ( pl_path pl ) ( ep_len ( pl_path pa ) ) )
+                    ? && ( ep_prefix ( pl_path ( el_place l ) ) rel ) ( __eng_own_here st c rel ) {
+                        = own ( sq_union own ( av_loans cav ) )
+                        = any T
+                    } {}
+                } {}
+                = a + a 1
+            }
+        } {}
+        = k + k 1
+    }
+    ? ! any { ^ F } {}
+    = k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && && ( el_is_loan l ) == ( pl_var ( el_place l ) ) ( pl_var pl ) ! ( sq_has own l ) {
+            ? || ( ep_prefix ( pl_path ( el_place l ) ) ( pl_path pl ) ) ( ep_prefix ( pl_path pl ) ( pl_path ( el_place l ) ) ) { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // The parts `went` of struct cursors over the owner `vid`, their own, are given to it: the
 // ones it had there are released, and what reads them ends. (What reads the cursor's part
 // reads it on: the owner has it now.)
@@ -22583,21 +22693,10 @@ unsafe @ eng_byte s w i k → i {
     ~ < q ( sq_len went ) {
         : i c ( pl_var ( sq_at went q ) )
         : i p ( pl_path ( sq_at went q ) )
-        : ~ i spare 0
-        : ~ i r 0
-        ~ < r g_f_nv {
-            : i av ( st_av st r )
-            : i loans ? == av 0 0 ( av_loans av )
-            : ~ b reads F
-            : ~ i k 0
-            ~ && ! reads < k ( sq_len loans ) {
-                : i l ( sq_at loans k )
-                ? && && ( el_is_loan l ) == ( pl_var ( el_place l ) ) c != 0 ( pl_path ( el_place l ) ) { = reads || ( ep_prefix p ( pl_path ( el_place l ) ) ) ( ep_prefix ( pl_path ( el_place l ) ) p ) } {}
-                = k + k 1
-            }
-            ? reads { = spare ( sq_union spare loans ) } {}
-            = r + r 1
-        }
+        // (Such a reader has the cursor's own loans beside that of the part. What else it
+        // may hold, a join's other arm `. x g`, reads what the owner had: that ends.)
+        : i cav ( st_av st c )
+        : i spare ? == cav 0 0 ( av_loans cav )
         : i dead ( st_dead st )
         : ~ i x ( wv_at g_el_first + + vid g_f_nv 1 )
         ~ != x 0 {
@@ -22867,7 +22966,7 @@ unsafe @ eng_byte s w i k → i {
             = alias ( sq_add alias a2 )
             // (Not out of what it is a second name of, a part that is its own on every
             // path here.)
-            ? ! owned { ( el_key2 ktag ka ) = loans ( sq_add loans ( eng_loan_al st av a path LK_HANDLE ) ) } {}
+            ? ! || owned ( __eng_of_own_part_alone st av a2 ) { ( el_key2 ktag ka ) = loans ( sq_add loans ( eng_loan_al st av a path LK_HANDLE ) ) } {}
             // (…and what that part of the value it is a second name of
             // holds - a view pushed in through another name of it: read,
             // what the view points into must still be there, MEMORY.md
@@ -28067,6 +28166,27 @@ unsafe @ eng_byte s w i k → i {
         ? & & >= p 0 == ( sm_mode f + e ncap ) PM_INOUT | ( sm_releases_in f + e ncap p ) ( __sm_may_empty f + e ncap p ) { ( eng_inout_lent st f + e ncap p `the closure` line takes ) } {}
         = e + e 1
     }
+    // (what one argument holds that the body leaves in another, `= . q b . q a`, is read
+    // before the body's effects: `= . q a …` after it ends what `. q a` held. As
+    // run_cap_stores reads a capture's)
+    : i ns ( sm_n f SM_STORES )
+    : i was ( wv_new )
+    = e 0
+    ~ < e ns {
+        : i t ( sm_at f SM_STORES e )
+        : i a - ( tp_at t 5 0 ) ncap
+        : i b - ( tp_at t 5 2 ) ncap
+        : i kind ( tp_at t 5 4 )
+        : ~ i add 0
+        ? && && && != kind LK_VIEW != kind LK_HANDLE && >= a 0 < a np && && >= b 0 < b np && >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
+            : i pb ( wv_at places b )
+            : i sav ( st_av st ( pl_var pb ) )
+            : i dpath ( tp_at t 5 1 )
+            ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) dpath ) } {}
+        } {}
+        ( wv_push was add )
+        = e + e 1
+    }
     = e 0
     ~ < e ne {
         : i t ( sm_at f SM_EFFECTS e )
@@ -28084,7 +28204,6 @@ unsafe @ eng_byte s w i k → i {
     // …and what it leaves one argument holding of another, or of what a
     // capture taken by value holds, where the call that runs it is seen:
     // the holder holds it here
-    : i ns ( sm_n f SM_STORES )
     = e 0
     ~ < e ns {
         : i t ( sm_at f SM_STORES e )
@@ -28100,20 +28219,18 @@ unsafe @ eng_byte s w i k → i {
             : i src ( pl_make ( pl_var pb ) ( ep_cat ( pl_path pb ) ( tp_at t 5 3 ) ) )
             : i kind ( tp_at t 5 4 )
             : i dpath ( tp_at t 5 1 )
-            : ~ i add 0
+            : ~ i add ( wv_at was e )
             ? | == kind LK_VIEW == kind LK_HANDLE {
                 ( el_key4 TG_CS f ( tp_at t 5 0 ) ( tp_at t 5 2 ) )
                 = add ( sq_add 0 ( he_make dpath ( eng_loan st src kind ) ) )
-            } {
-                : i sav ( st_av st ( pl_var src ) )
-                ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) dpath ) } {}
-            }
+            } {}
             ( store_into st ( wv_at places a ) add 0 F 0 )
         } {}
         = e + e 1
     }
     ( eng_inout_taken st takes 0 line )
     ( wv_drop takes )
+    ( wv_drop was )
 }
 
 // ── Ownership engine: a call ─────────────────────────────────────────
@@ -31366,8 +31483,10 @@ unsafe @ eng_byte s w i k → i {
                                 : i plty ? & == lkind LK_HANDLE != lpath 0 ( eng_ty_of pl ) ET_NONE
                                 ? & ! skip_ill | | != lkind LK_HANDLE == lpath 0 | == plty ET_NONE != ( et_kind plty ) EK_SCALAR {
                                     = alias ( sq_add alias pl )
-                                    ( el_key3 TG_L site lk )
-                                    = loans ( sq_add loans ( eng_loan_sm_ix st av pa lpath lkind sm lk pix ) )
+                                    ? ! ( __eng_of_own_part_alone st av pl ) {
+                                        ( el_key3 TG_L site lk )
+                                        = loans ( sq_add loans ( eng_loan_sm_ix st av pa lpath lkind sm lk pix ) )
+                                    } {}
                                     ? & != 0 g_eng_rawwalk != pl pa { = covered ( sq_add covered pa ) } {}
                                 } {}
                                 = a + a 1
@@ -53699,7 +53818,8 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get2 g_alias_tab `own##` sk ) `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s p ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? != 0 ( nurl_sym_len2 g_alias_tab ( nurl_str_cat `full##` p ) x ) { ^ ( nurl_str_cat `=` p ) } {}
+        // (stored as the lexer hands the name on: `value__ptr` is `value__ptr.`)
+        ? != 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat `full##` ( __ident_mark_str ( nurl_str_cat p x ) ) ) ) { ^ ( nurl_str_cat `=` p ) } {}
     }
     ^ ( nurl_str_cat ( nurl_sym_get g_alias_tab sk ) `` )
 }
@@ -77494,12 +77614,19 @@ unsafe @ __ff_stores_ahead i lex → v {
     ? || == g_ffc_n 0 == 0 g_auto_drop_strings { ^ v } {}
     ( __ff_stores_ahead lex )
     : i here ( nurl_lex_cur_start lex )
-    : ~ s rest ( nurl_str_cat g_ffa_list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i e ( nurl_str_find rest `\n` )
-        : s l ( nurl_str_slice rest 0 e )
-        = rest ( nurl_str_slice rest + e 1 - - ( nurl_str_len rest ) e 1 )
-        ? >= ( nurl_str_to_int ( str_first_word l ) ) here { ( __ff_slot_ahead syms cg ( str_skip_word l ) ) } {}
+    : s all ( nurl_str_cat g_ffa_list `` )
+    : ( Slice u ) b ( slice_of_str all )
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        // (a line: the position, and a space and the path where the store is into a
+        // binding, not into what a call hands back, `= . ( mk ) 0 9`)
+        : ~ i at 0
+        ~ && < k n > ( slice_byte b k ) 32 { = at + * at 10 - ( slice_byte b k ) 48 = k + k 1 }
+        : i from + k 1
+        ~ && < k n != ( slice_byte b k ) 10 { = k + k 1 }
+        ? && < from k >= at here { ( __ff_slot_ahead syms cg ( nurl_str_slice all from - k from ) ) } {}
+        = k + k 1
     }
 }
 
