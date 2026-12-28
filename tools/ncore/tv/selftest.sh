@@ -1247,6 +1247,11 @@ entry:\
 LINK='/^define void @__cenv_drop.__closure_1(/,/^}/{s/^  ret void/  musttail call void @__cenv_drop.__closure_1.from1(i8* %env)\n&/;s/^}/&\ndefine void @__cenv_drop.__closure_1.from1(i8* %env) {\nentry:\n  %t = bitcast i8* %env to { i64, %Vec__i64, [1 x i1] }*\nREL  ret void\n}/}'
 capm a_destructor_in_two_links_is_read "validated 1, unsupported 0, mismatch 0" __closure_1 "${LINK/REL/}"
 capm a_capture_a_later_link_releases_untested_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 "${LINK/REL/  %p = getelementptr { i64, %Vec__i64, [1 x i1] \}, { i64, %Vec__i64, [1 x i1] \}* %t, i32 0, i32 1\\n  %v = load %Vec__i64, %Vec__i64* %p\\n  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v)\\n}"
+# (…nor one whose mark the destructor writes before it tests it; the journal's own
+# lines, which a destructor that may stop has, are no use of the environment)
+capm a_mark_the_destructor_clears_before_it_tests_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  %tk1 = load i1, ptr %tkp1/  store i1 0, ptr %tkp1\n&/'
+capm a_destructor_registered_for_a_panic_is_read "validated 1, unsupported 0, mismatch 0" __closure_1 "${LINK/REL/}"';/^define void @__cenv_drop.__closure_1(/,/^}/{s/^  %tkp1 = /  call void @nurl_journal_push(i8* %env)\n  call void @nurl_journal_push_drop2(ptr %env, ptr null, ptr @__cenv_drop.__closure_1.from1)\n&/;s/^  musttail /  call void @nurl_journal_forget_slot(ptr %env)\n&/}'
+capm a_destructor_registered_with_another_link_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 "${LINK/REL/}"';/^define void @__cenv_drop.__closure_1(/,/^}/s/^  %tkp1 = /  call void @nurl_journal_push_drop2(ptr %env, ptr null, ptr @__cenv_drop.__closure_3)\n&/'
 capm a_capture_released_whatever_its_flag_says_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo2, label %yo2, label %zo2/  br i1 %lo2, label %yo2, label %yo2/'
 capm an_environment_s_flag_its_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo[0-9]*, label/  br i1 true, label/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in

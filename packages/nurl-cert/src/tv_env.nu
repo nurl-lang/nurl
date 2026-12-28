@@ -384,17 +384,27 @@ $ `tv_core.nu`
 // where there is no such destructor; F where it uses its environment for
 // anything but the addresses of fields, by which it could reach the capture.
 @ __env_guarded TvCtx ctx LlMod m s kind s name i field i ff i j b val → b {
-    : String dn ( string_from kind )
+    : ~ String dn ( string_from kind )
     ( string_push_str dn name )
-    ^ | ! ( ll_map_has . ctx fn_ix ( string_data dn ) ) ( __env_guarded_in ctx m ( string_data dn ) field ff j val 0 )
+    ? ! ( ll_map_has . ctx fn_ix ( string_data dn ) ) { ^ T } {}
+    // (nurlc writes a destructor of many captures as several, each handing the
+    // environment on to the next, `….from1`: a chain, read link by link)
+    : ( HashMap String i ) read ( map_new [String i] )
+    ~ > ( string_len dn ) 0 {
+        ? ( ll_map_has read ( string_data dn ) ) { ^ F } {}
+        ( ll_map_set read ( string_data dn ) 1 )
+        : i fi ( ll_map_get . ctx fn_ix ( string_data dn ) )
+        ? < fi 0 { ^ F } {}
+        : ~ String next ( string_new )
+        ? ! ( __env_guarded_in ( vec_at [LlFn] . m fns fi ) field ff j val next ) { ^ F } {}
+        = dn next
+    }
+    ^ T
 }
 
-// …of function `dn`. (nurlc writes a destructor of many captures as several, each
-// handing the environment on to the next, `….from1`: `link` counts them.)
-@ __env_guarded_in TvCtx ctx LlMod m s dn i field i ff i j b val i link → b {
-    : i fi ( ll_map_get . ctx fn_ix dn )
-    ? | < fi 0 > link 64 { ^ F } {}
-    : LlFn g ( vec_at [LlFn] . m fns fi )
+// …in one link `g` of it; `next` is the one it hands the environment on to, empty
+// where it is the last.
+@ __env_guarded_in LlFn g i field i ff i j b val inout String next → b {
     ? != ( vec_len [String] . g params ) 1 { ^ F } {}
     : TvEnvLines x ( __env_lines g )
     : s env ( string_data ( vec_at [String] . g params 0 ) )
@@ -403,12 +413,13 @@ $ `tv_core.nu`
     : ~ i k 0
     ~ < k ( vec_len [i] pu ) {
         : s l ( __env_line x ( vec_at [i] pu k ) )
-        : LlCall c ( ll_parse_call l )
-        : b next & & . c has_args == 1 ( vec_len [String] . c raw_args ) | ( string_starts_with . c callee `@__cenv_drop.` ) ( string_starts_with . c callee `@__cenv_odrop.` )
-        ? next {
-            ? ! ( __env_guarded_in ctx m ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) field ff j val + link 1 ) { ^ F } {}
-        } {
-            ? | == 0 ( string_len e ) ! ( nc_is ( ll_first_word l ) ( string_data e ) ) { ^ F } {}
+        ? & > ( string_len e ) 0 ( nc_is ( ll_first_word l ) ( string_data e ) ) {} {
+            : String to ( __env_handed_on l )
+            // (`=`: a line that hands it on to nobody)
+            ? ( nc_is to `=` ) {} {
+                ? | == 0 ( string_len to ) & > ( string_len next ) 0 ! ( string_eq next to ) { ^ F } {}
+                = next to
+            }
         }
         = k + k 1
     }
@@ -422,6 +433,33 @@ $ `tv_core.nu`
             : i bl ( vec_at [i] . x bl at )
             ? ! & ( __env_under x ( string_data . ( vec_at [LlBlock] . g blocks bl ) label ) ( string_data e ) ff j val ) ( __env_stays x ( string_data . a reg ) bl ) { ^ F } {}
         } {}
+        // (the flag is what the body left there: read, never written)
+        ? & == . a field ff ! ( __env_only_read x ( string_data . a reg ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// What line `l` does with the environment a destructor was given whole: the
+// function it hands it on to, or registers to have it on a panic; `=` for the
+// journal's own bookkeeping of its block (`nurl_journal_push`, `forget_slot`);
+// empty for anything else.
+@ __env_handed_on s l → String {
+    : LlCall c ( ll_parse_call l )
+    ? | ! . c has_args == 0 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    : i n ( vec_len [String] . c raw_args )
+    ? & == n 1 | ( nc_is . c callee `@nurl_journal_push` ) ( nc_is . c callee `@nurl_journal_forget_slot` ) { ^ ( string_from `=` ) } {}
+    : String to ? & == n 3 ( nc_is . c callee `@nurl_journal_push_drop2` ) ( ll_last_word ( string_data ( vec_at [String] . c raw_args 2 ) ) ) ? == n 1 ( string_clone . c callee ) ( string_new )
+    ? ! | ( string_starts_with to `@__cenv_drop.` ) ( string_starts_with to `@__cenv_odrop.` ) { ^ ( string_new ) } {}
+    ^ ( string_substr to 1 - ( string_len to ) 1 )
+}
+
+// Is the flag at address `r` only read there?
+@ __env_only_read TvEnvLines x s r → b {
+    : ( Vec i ) us ( __env_uses x r )
+    : ~ i k 0
+    ~ < k ( vec_len [i] us ) {
+        ? != 1 . ( ll_load_flag ( __env_line x ( vec_at [i] us k ) ) ) status { ^ F } {}
         = k + k 1
     }
     ^ T
