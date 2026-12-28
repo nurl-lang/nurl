@@ -604,7 +604,9 @@ loop met again in the same state is not run again. What a function's last
 check found is its findings. Where and why a loan ended or a variable
 lost its value is recorded only by a run made again for a finding that
 says so (`g_fc_explain`): a function without findings keeps no such
-record. In a default compile the module-end text that carries ownership
+record. Only the end of a share (`LK_SHARE`) is recorded by every run:
+whether a run of a closure gave the value away is a question of the rules
+(`__given_by_a_run`). In a default compile the module-end text that carries ownership
 answers (`emit_sink_flags`, `mem_emit_arg_flags`,
 `mem_emit_view_flags`) is held back with markers; `eng_print_answered`
 writes the engine's answer at each marker where it gives one, and the
