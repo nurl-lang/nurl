@@ -2470,9 +2470,11 @@ A closure literal that is handed back owns what its frame releases: the
 String, the Vec or the option it captured moves into its environment (or is
 copied in, where the frame still needs it), while a parameter the function only
 borrows stays the caller's, viewed. That holds for a literal written in the
-`^`, in an arm of a `?` or `??` there, and handed to the call the `^` hands
+`^`, in an arm of a `?` or `??` there (the arm itself, or the arm of a join
+that is one), and handed to the call the `^` hands
 back: `^ ( id \ → i { ^ ( string_len s ) } )` is as good as
-`^ \ → i { ^ ( string_len s ) }`. A closure bound to a name first holds only
+`^ \ → i { ^ ( string_len s ) }`. Where several arms' closures captured one
+value, it leaves with them only if each of them owns it. A closure bound to a name first holds only
 the handle, and returning it past `s` is rejected either way.
 
 Three rules make this sound without reference counting:
@@ -2608,7 +2610,11 @@ fixed:
   the closure is made, whatever the closure is used for: `z` is moved from
   there on, and the environment releases it if the closure never runs. A
   second run finds it gone and panics. A
-  binding that only borrows its value gives the environment a copy. To go
+  binding that only borrows a part of another value (a field, an element, an
+  enum's payload) gives the environment a copy, which is the closure's own:
+  the owner may be given a new value before the closure runs. One that names a
+  whole local or `sink` parameter, or the payload that a match took out of one
+  (§7.6), gives that owner's value, which is gone from there on. To go
   on using `z`, hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a
   new value (`= z …`): that one is the binding's own, and the closure runs
   on the value it took. This is the rule for a capture taken by value; one
@@ -2642,7 +2648,10 @@ run again.)
 
 - Of a value the binding only borrows where the closure runs (an element,
   a field, a parameter) the body hands on a copy, and the binding goes on
-  borrowing. One that cannot be copied is refused there.
+  borrowing. One that cannot be copied is refused there. What it borrows from
+  must be there still when the closure runs, as where the binding is read.
+- A field of such a binding is not handed to a `sink` (`( eat . h s )`): the
+  binding releases it. Hand on a copy, `( eat ( mem_dup . h s ) )`.
 - After a run the binding may have no value: reading it is an error until
   it is given a new one, and so is running a closure that reads it, the
   same one a second time included. (A closure may be made while the
@@ -2818,6 +2827,15 @@ are dropped, moved and copied by the same rules:
   keeping parameter is deep-copied, so the new owner and the old never
   share a buffer. A literal returned as is lends instead, and so does a
   field written back where it was read.
+- **A payload that a match names goes with its option.** `?? o { T a → … }`
+  over an option or a result that this function owns (a local, a `sink`
+  parameter, one in another): `a` handed on by its name, stored in a literal
+  or a container, given to a `sink` or given away by a closure (§7.5), takes
+  `o` along, with no copy made. `o` is not read after that until it is given a
+  new value; to keep it, hand on a copy, `( mem_dup a )`. So does a `: ~` name
+  that was given `a` on some runs. A payload read by its number (`. o 1`), one
+  of an option in a struct's field, and an enum's payload stay where they are,
+  and what takes them is given a copy.
 - **A borrowed value outlives its owner only as a copy.** `= out s`, where
   `s` is borrowed from something bound in a scope that ends before `out`'s
   (an element, a payload, a field, what a call lends out of one), copies it

@@ -129,11 +129,6 @@ $ `stdlib/core/rcbox.nu`
 
 & `c` @ pthread_cond_destroy *u cv → i32
 
-// pthread_cond_timedwait over a relative bound in milliseconds (the
-// absolute struct timespec deadline is laid out on the C side,
-// runtime_ffi.c §19). 1 signalled (or spuriously woken), 0 timed out.
-& `c` @ nurl_cond_wait_ms sync *u cv sync *u m i ms → i32
-
 // The Cond's own primitives (runtime_ffi.c §19): a wait on a fiber parks
 // the fiber; ms < 0 is no bound. 1 woken (or spuriously), 0 timed out.
 & `c` @ nurl_fcond_init *u cv → i32
