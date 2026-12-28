@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.1] — 2026-12-28
+
+Requires NURL 0.106.0 and a64 0.1.1.
+
+### Fixed
+
+- `adds` and `cmn` of 32 bits with an extended register are executed. A program
+  that had one stopped with "unknown instruction".
+- System calls read an `int` argument from the low half of its register, as Linux
+  does. A program that passes `AT_FDCWD` with `mov w0, #-100`, which zig's
+  compiler writes, got `EBADF` from `access`, `unlink`, `symlink` and others.
+- `futex` compares the low 32 bits of the value a thread waits with.
+
 ## [0.15.0] — 2026-12-28
 
 The first version in this repository. Requires NURL 0.106.0.

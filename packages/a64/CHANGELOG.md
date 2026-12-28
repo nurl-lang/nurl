@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1] — 2026-12-28
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- `adds` (and `cmn`) of 32 bits with an extended register, `adds.ext.w`, was not
+  in the table: such a word decoded to no operation.
+
 ## [0.1.0] — 2026-12-28
 
 Requires NURL 0.106.0.

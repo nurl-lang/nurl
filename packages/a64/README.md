@@ -37,7 +37,7 @@ $ `deps/a64/src/a64.nu`
 | `( a64_op_name op )`, `( a64_op_class op )`, `( a64_op_mask op )`, `( a64_op_match op )`, `( a64_op_immfmt op )`, `( a64_op_cshift op )`, `( a64_op_fields op )`, `( a64_op_operands op )` | the per-operation facts the generator wrote from the table |
 
 Operation numbers are `OP_…`, 0 to `OP_COUNT` - 1 in the order of the table's
-522 rows, and immediate formats `IMMF_…`. Register 31 is context-
+523 rows, and immediate formats `IMMF_…`. Register 31 is context-
 dependent in A64; the toolkit only extracts fields — what 31 means (SP
 or ZR) is the engine's rule, and the disassembler follows llvm's
 conventions per class.
@@ -68,7 +68,7 @@ on their shared fixed bits — so the flat decode chain is unambiguous.
 
 ## Coverage
 
-522 rows:
+523 rows:
 
 - integer arithmetic and logic with immediate, shifted and extended registers,
   in both widths; bitfields, multiplication, division, carry, conditional select

@@ -1,6 +1,6 @@
 [package]
 name = "a64"
-version = "0.1.0"
+version = "0.1.1"
 nurl-version = "0.106.0"
 description = "AArch64 (A64) instruction toolkit in pure NURL: one instruction table in isa/a64.isa generates the decoder, the encoder and the disassembler's tables. The layer an emulator, a JIT or a binary translator stands on."
 license = "MIT OR Apache-2.0"
