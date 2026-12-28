@@ -1100,14 +1100,14 @@ theorem valOK_cell_sub {m : Mem} {k : Nat} {τ : Ty} {w : Val} {P H : List Dep}
     exact ⟨dep, List.mem_append_left _ hd, hla⟩
   | pair _ _ ihx ihy =>
     cases hs with
-    | fst hs => obtain ⟨dep, hd, rest⟩ := ihx hs; exact ⟨dep, append_assoc_sub hd, rest⟩
-    | snd hs => obtain ⟨dep, hd, rest⟩ := ihy hs; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | fst hs => obtain ⟨dep, hd, rest⟩ := ihx hs; exact ⟨dep, append_proj_sub hd, rest⟩
+    | snd hs => obtain ⟨dep, hd, rest⟩ := ihy hs; exact ⟨dep, append_proj_sub hd, rest⟩
   | inl _ ih =>
     cases hs with
-    | inl hs => obtain ⟨dep, hd, rest⟩ := ih hs; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inl hs => obtain ⟨dep, hd, rest⟩ := ih hs; exact ⟨dep, append_proj_sub hd, rest⟩
   | inr _ ih =>
     cases hs with
-    | inr hs => obtain ⟨dep, hd, rest⟩ := ih hs; exact ⟨dep, append_assoc_sub hd, rest⟩
+    | inr hs => obtain ⟨dep, hd, rest⟩ := ih hs; exact ⟨dep, append_proj_sub hd, rest⟩
   | pkg _ _ ih =>
     cases hs with
     | pkg hs => obtain ⟨dep, hd, rest⟩ := ih hs; exact ⟨dep, append_envDeps_sub hd, rest⟩
@@ -1565,28 +1565,28 @@ theorem lend_valOK' {m : Mem} {H : List Dep} {τ : Ty} {e : Val} (hw : WFv τ e)
     intro hpk P hn ha hc hvs hnm hsh _ hev
     refine .pair (ihv (hpk.sub (Sub.fst (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.fst hs)))
       (fun k q hs => upa (ha k q (Top.fst hs))) (fun k hs => upc (hc k (Top.fst hs))) (fun s x hin => hvs s x
-      (ViewIn.fst hin)) ((hnm.sub fun x hx => by simp only [Val.names]; exact List.mem_append_left _ hx)) hsh.fst (fun s _ => ?_)
+      (ViewIn.fst hin)) ((hnm.sub fun x hx => by simp only [Val.names]; exact List.mem_append_left _ hx)) hsh.fst (fun s hs => ?_)
       (fun s d o l hin => (hev s d o l (ViewIn.fst hin)).mono (List.subset_append_left _ _) (List.Subset.refl _)))
       (ihw (hpk.sub (Sub.snd (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.snd hs)))
       (fun k q hs => upa (ha k q (Top.snd hs))) (fun k hs => upc (hc k (Top.snd hs)))
       (fun s x hin => hvs s x (ViewIn.snd hin))
-      ((hnm.sub fun x hx => by simp only [Val.names]; exact List.mem_append_right _ hx)) hsh.snd (fun s _ => ?_)
+      ((hnm.sub fun x hx => by simp only [Val.names]; exact List.mem_append_right _ hx)) hsh.snd (fun s hs => ?_)
       (fun s d o l hin => (hev s d o l (ViewIn.snd hin)).mono (List.subset_append_left _ _) (List.Subset.refl _)))
-    · exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.fst hin))
-    · exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.snd hin))
+    · subst hs; exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.fst hin))
+    · subst hs; exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.snd hin))
   | @inl a b v _ ihv =>
     intro hpk P hn ha hc hvs hnm hsh _ hev
     exact .inl (ihv (hpk.sub (Sub.inl (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.inl hs)))
       (fun k q hs => upa (ha k q (Top.inl hs))) (fun k hs => upc (hc k (Top.inl hs))) (fun s x hin => hvs s x (ViewIn.inl hin))
       ((hnm.sub fun x hx => by simp only [Val.names]; exact hx)) hsh.inl
-      (fun s _ => ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.inl hin)))
+      (fun s hs => by subst hs; exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.inl hin)))
       (fun s d o l hin => (hev s d o l (ViewIn.inl hin)).mono (List.subset_append_left _ _) (List.Subset.refl _)))
   | @inr a b v _ ihv =>
     intro hpk P hn ha hc hvs hnm hsh _ hev
     exact .inr (ihv (hpk.sub (Sub.inr (Sub.refl _))) (fun t c d es hs => up (hn t c d es (Top.inr hs)))
       (fun k q hs => upa (ha k q (Top.inr hs))) (fun k hs => upc (hc k (Top.inr hs))) (fun s x hin => hvs s x (ViewIn.inr hin))
       ((hnm.sub fun x hx => by simp only [Val.names]; exact hx)) hsh.inr
-      (fun s _ => ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.inr hin)))
+      (fun s hs => by subst hs; exact ViewsOK.mono (List.subset_append_right _ _) (fun s x hin => hvs s x (ViewIn.inr hin)))
       (fun s d o l hin => (hev s d o l (ViewIn.inr hin)).mono (List.subset_append_left _ _) (List.Subset.refl _)))
   | @pkg fs te ms q v cs _ hq ihv =>
     intro hpk P hn ha hc hvs hnm hsh _ hev
@@ -2321,17 +2321,13 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
     {t : Ty} (htok : t.ok = true) (htf : t.viewsFlat = true)
     (hown : WFv E.ty T → ViewsOK m E.ty T E.held → SharesOK m E.ty T →
       WFv t x ∧ ViewsOK m t x E.held ∧ SharesOK m t x)
-    (hbor : ValOK m E.ty T E.path E.held → ValOK m t x (E.path ++ E.held) E.held) :
+    (hbor : ValOK m E.ty T E.path E.held → ValOK m t x (E.path ++ projHeld t E.held) E.held) :
     RhsOut m Γ (projE y E t) (lendOf x) false := by
   have hint : t = .int ∨ projE y E t =
-      ⟨t, .bor, true, projDeps y E ++ projHeld E.mode.ownSlot t E.held, E.held, false, false, false, false⟩ := by
+      ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held, false, false, false, false⟩ := by
     cases t <;> simp [projE]
-  -- (AGORA-937: a field of an owned struct that can hold no view depends on
-  -- no view the struct holds; one of a borrowed struct does, `ValOK.pair`)
-  have hphb : E.mode.ownSlot = false → projHeld E.mode.ownSlot t E.held = E.held := fun h => by
-    rw [h]; exact projHeld_bor
   -- what the field holds, valid as a borrow through `P`
-  have key : ValOK m t (lendOf x) (projDeps y E ++ projHeld E.mode.ownSlot t E.held) E.held := by
+  have key : ValOK m t (lendOf x) (projDeps y E ++ projHeld t E.held) E.held := by
     rcases hi.mode_cases hy with hm | hm | hm
     · have hos : E.mode.ownSlot = true := by rw [hm]; rfl
       obtain ⟨T', hT', hwT, hvsT⟩ := hi.own_val hy hl hos
@@ -2342,20 +2338,20 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
         (fun n' hs => ⟨⟨y, .inner⟩, by simp [hpd], Or.inl ⟨T, Or.inl ⟨T, hT', Top.refl _⟩,
         Or.inr (Or.inr (Or.inl ⟨rfl, x, hc, hs⟩))⟩⟩) hi.noCellPay hvx ((hi.held y E _ T hy hl hT' rfl).sub (names_child hc))
         hshx (fun s hs => ?_) (ElemViews.of_flat hwx htf)
-      rw [projHeld_view (by rw [hs]; rfl)]
+      subst hs
       exact ViewsOK.mono (List.subset_append_right _ _) hvx
     · have hos : E.mode.ownSlot = false := by rw [hm]; rfl
       obtain ⟨T', hT', hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
       rw [hT'] at hv; cases hv
       have hpd : projDeps y E = [⟨y, .view⟩] := by simp [projDeps, hm, Mode.ownSlot]
       have hx := hbor hok
-      rw [hphb hos, hpd, hx.lend]; exact valOK_via hT' hx htop (by simp)
+      rw [hpd, hx.lend]; exact valOK_via hT' hx htop (by simp)
     · have hos : E.mode.ownSlot = false := by rw [hm]; rfl
       obtain ⟨T', hT', hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
       rw [hT'] at hv; cases hv
       have hpd : projDeps y E = E.path := by simp [projDeps, hm, Mode.ownSlot]
       have hx := hbor hok
-      rw [hphb hos, hpd, hx.lend]; exact hx
+      rw [hpd, hx.lend]; exact hx
   rcases hint with rfl | heq
   · obtain ⟨n, hn⟩ := valOK_int.mp key
     simp only [projE]; rw [hn]; exact intE_out n
@@ -2363,8 +2359,8 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
     refine ⟨rfl, Or.inr rfl, rfl, htok, fun _ r hr => ?_, fun h => (by cases h), fun _ => key,
       fun _ => by
         have h := hi.names y E hy hl (Or.inl hnint)
-        show DepsNamed Γ ((projDeps y E ++ projHeld E.mode.ownSlot t E.held) ++ E.held)
-        exact ((projDeps_named h).append (h.held.sub (projHeld_sub _ _ _))).append h.held,
+        show DepsNamed Γ ((projDeps y E ++ projHeld t E.held) ++ E.held)
+        exact ((projDeps_named h).append (h.held.sub (projHeld_sub _ _))).append h.held,
       ((hi.held y E _ T hy hl hv rfl).sub (names_child hc)).lendOf,
       ((hi.pkgs y _ T hv rfl).sub (hc.sub (Sub.refl _))).lendOf, (fun h => nomatch h), fun i hn => ?_⟩
     rotate_left
@@ -2399,20 +2395,20 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
           | mup hw' => cases hw'
         have hvw : CleanDeps Γ E.held → ∀ i o l, Sub (.view i o l) x → PkgFreeId m i := fun hcl i o l hv =>
           hi.pkgFree y E true T hy (Or.inl hl) hT' i (Or.inr (Or.inr (Or.inr ⟨hos, hcl, o, l, hv.trans (hc.sub (Sub.refl _))⟩)))
-        refine lend_pkgNames (E' := ⟨t, .bor, true, projDeps y E ++ projHeld E.mode.ownSlot t E.held, E.held,
+        refine lend_pkgNames (E' := ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held,
             false, false, false, false⟩) hi.heap
           (Or.inl ⟨y, T, hT', hc.sub (Sub.refl _)⟩) (fun _ => hwx.noHref) rfl
           (fun _ ⟨c', hb⟩ => ?_) hvw (fun hcl i o l he => hvw (by
             -- (the field is a view: a slice, which the path carries with
             -- what the struct holds)
             subst he
-            have hsv : t.holdsView = true := by
+            have hsv : projHeld t E.held = E.held := by
               cases hwx with
               | dtor hst hw' => cases hw' <;> simp [Ty.isStruct] at hst
               | mus hw' => cases hw'
               | mup hw' => cases hw'
               | _ => rfl
-            rw [← projHeld_view (o := E.mode.ownSlot) (H := E.held) hsv]; exact hcl.right) i o l (he ▸ Sub.refl _))
+            rw [← hsv]; exact hcl.right) i o l (he ▸ Sub.refl _))
           hvnode hn
         have hiT := hc.ids c' (bare_lend_ids x (fun _ => hwx.noHref) hb)
         exact (PkgFreeAt.top hi.heap hT' hiT).child' hi.heap (Or.inl ⟨y, T, hT', Sub.refl _⟩) hnp hc
@@ -2428,7 +2424,7 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
             ⟨_, hcl, c', r, T1, t1, d1, es1, hb | ⟨o1, l1, rfl⟩, hT1, hs1, o2, l2, hv1⟩ | ⟨h, _⟩
         · exact Or.inl ⟨hmb, hpd hcl.left hos, Or.inl ⟨c', hb.trans hbx, hic⟩⟩
         · subst hxv
-          exact Or.inr (Or.inl ⟨hmb, (hpd hcl.left hos).append (by rw [← hphb hos]; exact hcl.right), o, l, hbx⟩)
+          exact Or.inr (Or.inl ⟨hmb, (hpd hcl.left hos).append (by rw [← (hbor hok).view_projHeld rfl E.held]; exact hcl.right), o, l, hbx⟩)
         · exact Or.inr (Or.inl ⟨hmb, (hpd hcl.left.left hos).append hcl.right, o, l, hb.trans hbx⟩)
         · exact Or.inr (Or.inr (Or.inl ⟨hmb, hcl, c', r, T1, t1, d1, es1, Or.inl (hb.trans hbx), hT1, hs1, o2, l2, hv1⟩))
         · -- (AGORA-1408: a field slice's buffer holds no views, the field flat)
@@ -2439,7 +2435,7 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
     rw [bor_vdeps _ rfl] at hr
     refine wf_append (wf_append ?_ (fun r hr => wf_held hi hy hl hnint r (by
       simp only [roots, List.mem_map] at hr ⊢
-      obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ _ hd, rfl⟩))) (wf_held hi hy hl hnint) r hr
+      obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ hd, rfl⟩))) (wf_held hi hy hl hnint) r hr
     unfold projDeps
     split
     · intro r hr; simp [roots] at hr; subst hr

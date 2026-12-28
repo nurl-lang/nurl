@@ -775,9 +775,9 @@ inductive ValOK (m : Mem) : Ty → Val → List Dep → List Dep → Prop
   | sview {t : Ty} {d o l : Nat} {P H : List Dep} :
       SViewAt m d o l t → ValOK m (.slice t) (.view d o l) P H
   | pair {a b : Ty} {x y : Val} {P H : List Dep} :
-      ValOK m a x (P ++ H) H → ValOK m b y (P ++ H) H → ValOK m (.prod a b) (.pair x y) P H
-  | inl {a b : Ty} {x : Val} {P H : List Dep} : ValOK m a x (P ++ H) H → ValOK m (.sum a b) (.inl x) P H
-  | inr {a b : Ty} {x : Val} {P H : List Dep} : ValOK m b x (P ++ H) H → ValOK m (.sum a b) (.inr x) P H
+      ValOK m a x (P ++ projHeld a H) H → ValOK m b y (P ++ projHeld b H) H → ValOK m (.prod a b) (.pair x y) P H
+  | inl {a b : Ty} {x : Val} {P H : List Dep} : ValOK m a x (P ++ projHeld a H) H → ValOK m (.sum a b) (.inl x) P H
+  | inr {a b : Ty} {x : Val} {P H : List Dep} : ValOK m b x (P ++ projHeld b H) H → ValOK m (.sum a b) (.inr x) P H
   -- a package's environment is valid through what the package depends on and
   -- holds but its own writer captures, which are no part of it (they are its
   -- arguments of their own when it is called); a closure it holds that may
@@ -887,14 +887,14 @@ theorem ValOK.of_viewOr {d o l : Nat} {t : Ty}
   h.elim (fun h => .view h.1 h.2) .sview
 
 theorem valOK_prod {a b : Ty} :
-    ValOK m (.prod a b) v P H ↔ ∃ x y, v = .pair x y ∧ ValOK m a x (P ++ H) H ∧ ValOK m b y (P ++ H) H := by
+    ValOK m (.prod a b) v P H ↔ ∃ x y, v = .pair x y ∧ ValOK m a x (P ++ projHeld a H) H ∧ ValOK m b y (P ++ projHeld b H) H := by
   constructor
   · intro h; cases h with | pair hx hy => exact ⟨_, _, rfl, hx, hy⟩
   · rintro ⟨x, y, rfl, hx, hy⟩; exact .pair hx hy
 
 theorem valOK_sum {a b : Ty} :
     ValOK m (.sum a b) v P H ↔
-      (∃ x, v = .inl x ∧ ValOK m a x (P ++ H) H) ∨ (∃ x, v = .inr x ∧ ValOK m b x (P ++ H) H) := by
+      (∃ x, v = .inl x ∧ ValOK m a x (P ++ projHeld a H) H) ∨ (∃ x, v = .inr x ∧ ValOK m b x (P ++ projHeld b H) H) := by
   constructor
   · intro h
     cases h with

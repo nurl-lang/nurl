@@ -16,20 +16,22 @@ public import A2.InoutViewArgWitness
     ( slice_at s 0 )                        -- and `s` is read after it
 
 A field read `. b items` (`RhsT.fst`) of a binding of the frame's own (`b` is
-`inout`) whose type holds no views and that holds nothing is a fresh borrow,
-as an element borrow of one is (`RhsT.at`, Agora #909 design e): its path,
-`projDeps`, is `[⟨b, .inner⟩]`. So the push is an `edit false`, `add` is not
-through-changing (`g_not_thru`), and `CallT`'s `callR` premise asks nothing.
-The call passes `s`, and `s` is read after it.
+`inout`) is a fresh borrow, as an element borrow of one is (`RhsT.at`, Agora
+#909 design e): its path, `projDeps`, is `[⟨b, .inner⟩]`. So the push is an
+`edit false`, `add` is not through-changing (`g_not_thru`), and `CallT`'s
+`callR` premise asks nothing. The call passes `s`, and `s` is read after it.
+A slice held beside the items changes nothing of that
+(`items_beside_a_view_fresh`, AGORA-1644).
 
 What stays refused (`proj_fresh_src`): a field or payload read is fresh only
-of a binding of the frame's own or of a fresh, held-fresh borrow, of a type
-that holds no views, holding nothing. So a read of a borrowed parameter
-(`fst_rootb_not_fresh`), of a borrow that is not fresh (`proj_stale_not_fresh`)
-or of a type that holds views (`nested_view_not_fresh`) is not, and a nested
-projection is fresh exactly where every step is (`proj_of_proj_fresh`;
-`A2/FreshNestWitness.lean` types `. . o bag items`). A fresh payload borrow
-ends when its enum is given a new value, and that kill does not read the bit
+of a binding of the frame's own or of a fresh borrow, and never a slice
+(`slice_field_not_fresh`). So a read of a borrowed parameter
+(`fst_rootb_not_fresh`) or of a borrow that is not fresh
+(`proj_stale_not_fresh`) is not, and a nested projection is fresh exactly
+where every step is (`proj_of_proj_fresh`; `A2/FreshNestWitness.lean` types
+`. . o bag items`). It is held-fresh only of a type that holds no views,
+holding nothing (`proj_view_not_heldFresh`). A fresh payload borrow ends when
+its enum is given a new value, and that kill does not read the bit
 (`payload_fresh_killed`).
 -/
 
@@ -101,7 +103,8 @@ theorem calm_ctx {r : Entry} (hr : r.mode = .bor) (hd : r.dtor = false) (hb : r.
 theorem fst_typed : RhsT (ctx R0) [] (.fst 0) Ee (ctx R0) := by
   have h0 : ctx R0 0 = some Ep := by simp [ctx]
   have := RhsT.fst (Γ := ctx R0) (F := []) (E := Ep) (a := vi) (b := .int) (f := true) h0 rfl rfl
-    (fun _ => ⟨Or.inl (Or.inr ⟨.replace, rfl⟩), rfl, rfl, fun s h => by cases h⟩)
+    (g := true) (fun _ => ⟨⟨Ep, h0, Or.inl (Or.inr ⟨.replace, rfl⟩)⟩, fun s h => by cases h⟩)
+    (fun _ => ⟨rfl, Or.inl (Or.inr ⟨.replace, rfl⟩), rfl, rfl⟩)
   simpa [projE, projDeps, Ep, Ee, vi, Mode.ownSlot] using this
 
 theorem Ep_nodeps : Ep.vdeps = [] := by simp [Ep, Entry.vdeps, Mode.ownSlot]
@@ -372,90 +375,110 @@ theorem main_no_leak {m' : Mem} (hr : Steps P (emptyMem 8) main (.ok m' .skip)) 
 /-! ### What stays refused, and how the bit composes -/
 
 /-- What a fresh field or payload read may be taken from: a binding of the
-    frame's own, or a fresh, held-fresh borrow. -/
-def ProjSrc (E : Entry) : Prop := E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true ∧ E.heldFresh = true)
+    frame's own, or a fresh borrow. -/
+def ProjSrc (E : Entry) : Prop := E.mode.frame ∨ (E.mode = .bor ∧ E.fresh = true)
 
-/-- **A fresh field or payload read is of a `ProjSrc` that holds nothing, of
-    a type that holds no views**: whatever the derivation, the bit is set
-    only there. -/
+/-- **A fresh field or payload read is of a `ProjSrc`, and no slice**:
+    whatever the derivation, the bit is set only there. **A held-fresh one**
+    is of a `ProjSrc` that holds nothing, of a type that holds no views. -/
 theorem proj_fresh_src {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E : Entry}
-    (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
-    (hf : E.fresh = true) : ∃ Ey, Γ y = some Ey ∧ ProjSrc Ey ∧ Ey.ty.holdsView = false ∧ Ey.held = [] := by
+    (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1) :
+    ∃ Ey, Γ y = some Ey ∧ (E.fresh = true → ProjSrc Ey ∧ ∀ s, E.ty ≠ .slice s) ∧
+      (E.heldFresh = true → E.fresh = true ∧ (Ey.mode.frame ∨ Ey.heldFresh = true) ∧
+        Ey.ty.holdsView = false ∧ Ey.held = []) := by
+  have src : ∀ {Ey : Entry}, Γ y = some Ey → FreshSrc Γ y → ProjSrc Ey := fun hy ⟨E0, h0, hc⟩ => by
+    rw [hy] at h0; cases h0; exact hc.imp_right fun h => ⟨h.1, h.2.1⟩
+  have ty : ∀ (Ey : Entry) (a : Ty), (∀ s, a.undtor ≠ .slice s) → ∀ s, (projE y Ey a).ty ≠ .slice s :=
+    fun Ey a hn s h => by cases a <;> simp [projE, intE] at h; exact hn _ rfl
   rcases hr with rfl | rfl | rfl | rfl
   · cases ht with
-    | @fst _ Ey _ _ f hy _ _ hff =>
-      cases f
-      · simp at hf
-      · exact ⟨Ey, hy, (hff rfl).1, (hff rfl).2.1, (hff rfl).2.2.1⟩
+    | @fst _ Ey _ _ f g hy _ _ hf hg =>
+      exact ⟨Ey, hy, fun h => ⟨src hy (hf h).1, ty Ey _ (hf h).2⟩,
+        fun h => ⟨(hg h).1, (hg h).2.1.imp_right (·.2), (hg h).2.2⟩⟩
   · cases ht with
-    | @snd _ Ey _ _ f hy _ _ hff =>
-      cases f
-      · simp at hf
-      · exact ⟨Ey, hy, (hff rfl).1, (hff rfl).2.1, (hff rfl).2.2.1⟩
+    | @snd _ Ey _ _ f g hy _ _ hf hg =>
+      exact ⟨Ey, hy, fun h => ⟨src hy (hf h).1, ty Ey _ (hf h).2⟩,
+        fun h => ⟨(hg h).1, (hg h).2.1.imp_right (·.2), (hg h).2.2⟩⟩
   · cases ht with
-    | @getl _ Ey _ _ f hy _ _ hff =>
-      cases f
-      · simp at hf
-      · exact ⟨Ey, hy, (hff rfl).1, (hff rfl).2.1, (hff rfl).2.2.1⟩
+    | @getl _ Ey _ _ f g hy _ _ hf hg =>
+      exact ⟨Ey, hy, fun h => ⟨src hy (hf h).1, ty Ey _ (hf h).2⟩,
+        fun h => ⟨(hg h).1, (hg h).2.1.imp_right (·.2), (hg h).2.2⟩⟩
   · cases ht with
-    | @getr _ Ey _ _ f hy _ _ hff =>
-      cases f
-      · simp at hf
-      · exact ⟨Ey, hy, (hff rfl).1, (hff rfl).2.1, (hff rfl).2.2.1⟩
+    | @getr _ Ey _ _ f g hy _ _ hf hg =>
+      exact ⟨Ey, hy, fun h => ⟨src hy (hf h).1, ty Ey _ (hf h).2⟩,
+        fun h => ⟨(hg h).1, (hg h).2.1.imp_right (·.2), (hg h).2.2⟩⟩
 
 /-- **A read of anything else is never fresh.** -/
 theorem proj_not_src_not_fresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E Ey : Entry}
     (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
-    (hy : Γ y = some Ey) (hn : ¬ (ProjSrc Ey ∧ Ey.ty.holdsView = false)) : E.fresh = false := by
+    (hy : Γ y = some Ey) (hn : ¬ ProjSrc Ey) : E.fresh = false := by
   cases hE : E.fresh
   · rfl
-  · obtain ⟨Ey', hy', hs, hv, _⟩ := proj_fresh_src hr ht hE
-    rw [hy] at hy'; cases hy'; exact absurd ⟨hs, hv⟩ hn
+  · obtain ⟨Ey', hy', hs, _⟩ := proj_fresh_src hr ht
+    rw [hy] at hy'; cases hy'; exact absurd (hs hE).1 hn
 
 /-- **A field read of a borrowed parameter is never fresh** (the
     `at_rootb_not_fresh` analogue; so is `snd`, `getl` and `getr`'s). -/
 theorem fst_rootb_not_fresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E Ey : Entry}
     (ht : RhsT Γ F (.fst y) E Γ1) (hy : Γ y = some Ey) (hm : Ey.mode = .rootb) : E.fresh = false :=
   proj_not_src_not_fresh (Or.inl rfl) ht hy (by
-    rintro ⟨(h | ⟨_, h⟩) | ⟨h, _⟩, _⟩ <;> rw [hm] at h <;> cases h)
+    rintro ((h | ⟨_, h⟩) | ⟨h, _⟩) <;> rw [hm] at h <;> cases h)
 
-/-- **Nor is a read of a borrow that is not fresh or not held-fresh**: a
-    projection of a projection that was not fresh is not either. -/
+/-- **Nor is a read of a borrow that is not fresh**: a projection of a
+    projection that was not fresh is not either. -/
 theorem proj_stale_not_fresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E Ey : Entry}
     (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
-    (hy : Γ y = some Ey) (hm : Ey.mode = .bor) (hf : Ey.fresh = false ∨ Ey.heldFresh = false) :
-    E.fresh = false :=
+    (hy : Γ y = some Ey) (hm : Ey.mode = .bor) (hf : Ey.fresh = false) : E.fresh = false :=
   proj_not_src_not_fresh hr ht hy (by
-    rintro ⟨(h | ⟨_, h⟩) | ⟨_, h1, h2⟩, _⟩
+    rintro ((h | ⟨_, h⟩) | ⟨_, h⟩)
     · rw [hm] at h; cases h
     · rw [hm] at h; cases h
-    · rcases hf with h | h <;> simp_all)
+    · rw [hf] at h; cases h)
 
 /-- **A nested projection composes**: a read through a binding that a field
     or payload read made is fresh only when that read was. `. . b x items` is
     fresh exactly where every step is. -/
 theorem proj_of_proj_fresh {Γ Γ1 : Ctx} {F : List Var} {y z : Var} {r : Rhs} {E Ez : Entry}
-    {t : Ty} {f : Bool} (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
-    (hy : Γ y = some { projE z Ez t with fresh := f, heldFresh := f }) (hE : E.fresh = true) : f = true := by
-  obtain ⟨Ey, hy', hs, _, _⟩ := proj_fresh_src hr ht hE
+    {t : Ty} {f g : Bool} (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
+    (hy : Γ y = some { projE z Ez t with fresh := f, heldFresh := g }) (hE : E.fresh = true) : f = true := by
+  obtain ⟨Ey, hy', hs, _⟩ := proj_fresh_src hr ht
   rw [hy] at hy'; cases hy'
-  rcases hs with (h | ⟨_, h⟩) | ⟨_, h, _⟩ <;> cases t <;> simp_all [projE, intE]
+  rcases (hs hE).1 with (h | ⟨_, h⟩) | ⟨_, h⟩ <;> cases t <;> simp_all [projE, intE]
 
-/-- **A read of a binding of a type that holds views is never fresh**: such
-    a borrow lifts with what the arguments hold. Concretely, a `Bag` that
-    holds a slice beside its items. -/
-theorem proj_view_not_fresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E Ey : Entry}
+/-- **A slice field is never fresh**: what it views is not the frame's. -/
+theorem slice_field_not_fresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E : Entry} {s : Ty}
     (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
-    (hy : Γ y = some Ey) (hv : Ey.ty.holdsView = true) : E.fresh = false :=
-  proj_not_src_not_fresh hr ht hy (by rintro ⟨_, h⟩; simp_all)
+    (hs : E.ty = .slice s) : E.fresh = false := by
+  obtain ⟨Ey, _, h, _⟩ := proj_fresh_src hr ht
+  cases hE : E.fresh
+  · rfl
+  · exact absurd hs ((h hE).2 s)
 
-/-- `Bag { ( Vec i ) items ( Slice i ) s }`, inside a `Box`. -/
+/-- **A read of a binding of a type that holds views is never held-fresh**:
+    such a borrow's `held` lifts with what the arguments hold. -/
+theorem proj_view_not_heldFresh {Γ Γ1 : Ctx} {F : List Var} {y : Var} {r : Rhs} {E Ey : Entry}
+    (hr : r = .fst y ∨ r = .snd y ∨ r = .getl y ∨ r = .getr y) (ht : RhsT Γ F r E Γ1)
+    (hy : Γ y = some Ey) (hv : Ey.ty.holdsView = true) : E.heldFresh = false := by
+  obtain ⟨Ey', hy', _, h⟩ := proj_fresh_src hr ht
+  rw [hy] at hy'; cases hy'
+  cases hE : E.heldFresh
+  · rfl
+  · have := (h hE).2.2.1; simp_all
+
+/-- `Bag { ( Vec i ) items ( Slice i ) s }`: a buffer beside a view. -/
 def bagV : Ty := .prod vi sl
-def boxV : Ty := .prod bagV .int
+/-- A `Bag` handed over `inout`, whose slice views a region of the caller's
+    (`⟨7, .self⟩`). -/
+def EpV : Entry := ⟨bagV, .inout .replace, true, [], [⟨7, .self⟩], false, false, false, false⟩
 
-theorem nested_view_not_fresh {Γ1 Γ2 : Ctx} {F : List Var} {y : Var} {Ey E : Entry}
-    (hy : Γ1 y = some Ey) (hty : Ey.ty = bagV) (ht : RhsT Γ1 F (.fst y) E Γ2) : E.fresh = false :=
-  proj_view_not_fresh (Or.inl rfl) ht hy (by rw [hty]; rfl)
+/-- **Its items are fresh all the same** (AGORA-1644): the borrow's path is
+    the bag alone, not what the slice beside the items views, so a push
+    through it is an `edit false`. -/
+theorem items_beside_a_view_fresh {Γ : Ctx} (h0 : Γ 0 = some EpV) :
+    RhsT Γ [] (.fst 0) ⟨vi, .bor, true, [⟨0, .inner⟩], [⟨7, .self⟩], false, false, true, false⟩ Γ := by
+  have := RhsT.fst (Γ := Γ) (F := []) (E := EpV) (a := vi) (b := sl) (f := true) (g := false) h0 rfl rfl
+    (fun _ => ⟨⟨EpV, h0, Or.inl (Or.inr ⟨.replace, rfl⟩)⟩, fun s h => by cases h⟩) (fun h => by cases h)
+  simpa [projE, projDeps, projHeld, Ty.undtor, EpV, vi, Mode.ownSlot] using this
 
 /-- **A fresh payload borrow ends when its enum is given a new value**, and
     the kill does not read the bit: whatever `f` is, a `.replace` of the

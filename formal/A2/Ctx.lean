@@ -200,9 +200,11 @@ theorem ValOK.mono' {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m 
   | view h he =>
     intro P' H' hp hs; obtain ⟨dep, hd, ha⟩ := h; exact .view ⟨dep, hp hd, ha⟩ (he.mono hp hs)
   | sview h => intro _ _ _ _; exact .sview h
-  | pair _ _ ihx ihy => intro P' H' hp hs; exact .pair (ihx (app hp hs) hs) (ihy (app hp hs) hs)
-  | inl _ ih => intro P' H' hp hs; exact .inl (ih (app hp hs) hs)
-  | inr _ ih => intro P' H' hp hs; exact .inr (ih (app hp hs) hs)
+  | pair _ _ ihx ihy =>
+    intro P' H' hp hs
+    exact .pair (ihx (app hp (projHeld_mono _ hs)) hs) (ihy (app hp (projHeld_mono _ hs)) hs)
+  | inl _ ih => intro P' H' hp hs; exact .inl (ih (app hp (projHeld_mono _ hs)) hs)
+  | inr _ ih => intro P' H' hp hs; exact .inr (ih (app hp (projHeld_mono _ hs)) hs)
   | pkg _ hq ih =>
     intro P' H' hp hs; exact .pkg (ih (app hp (envDeps_mono hs)) (envDeps_mono hs)) hq
   | arc h hw hv hl =>
@@ -290,9 +292,9 @@ theorem ValOK.coarse {m : Mem} {τ : Ty} {v : Val} {P H : List Dep} (h : ValOK m
     obtain ⟨dep', hd', c, es, hla, hwn, hvs⟩ := he hv
     exact ⟨dep'.coarse, List.mem_map_of_mem hd', c, es, hla.coarse, hwn, hvs.coarse⟩
   | sview h => exact .sview h
-  | pair _ _ ihx ihy => rw [List.map_append] at ihx ihy; exact .pair ihx ihy
-  | inl _ ih => rw [List.map_append] at ih; exact .inl ih
-  | inr _ ih => rw [List.map_append] at ih; exact .inr ih
+  | pair _ _ ihx ihy => rw [List.map_append, ← projHeld_map] at ihx ihy; exact .pair ihx ihy
+  | inl _ ih => rw [List.map_append, ← projHeld_map] at ih; exact .inl ih
+  | inr _ ih => rw [List.map_append, ← projHeld_map] at ih; exact .inr ih
   | pkg _ hq ih =>
     rw [List.map_append, ← envDeps_map_coarse] at ih
     exact .pkg ih hq

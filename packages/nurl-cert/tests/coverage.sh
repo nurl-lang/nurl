@@ -32,7 +32,9 @@
 #                    bundle, so that none of another is taken for one of this:
 #                    nurlc, nurl-cert, formal/ (its sources and its build's
 #                    pins, as nurl-cert hashes it), and the checkout's NURL
-#                    sources (a changed program or library is certified again)
+#                    sources and capability table (a changed program or
+#                    library is certified again), and where the checkout is:
+#                    a package's root links into it
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -69,10 +71,10 @@ done
 if command -v sha256sum > /dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
 toolchain() (
     set -o pipefail
-    { "${sha[@]}" < "$NURLC" && "${sha[@]}" < "$CERT" &&
+    { printf '%s\n' "$ROOT" && "${sha[@]}" < "$NURLC" && "${sha[@]}" < "$CERT" &&
       find formal -type f \( -name '*.lean' -o -name lean-toolchain -o -name lakefile.toml -o -name lake-manifest.json \) \
           -not -path '*/.lake/*' | LC_ALL=C sort | xargs "${sha[@]}" &&
-      find stdlib packages examples tools compiler -type f \( -name '*.nu' -o -name nurl.toml -o -name nurl.lock \) \
+      find stdlib packages examples tools compiler -type f \( -name '*.nu' -o -name nurl.toml -o -name nurl.lock -o -name caps.tsv \) \
           -not -path '*/build/*' -print0 | LC_ALL=C sort -z | xargs -0 "${sha[@]}"
     } | "${sha[@]}" | cut -c1-16
 )
