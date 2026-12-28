@@ -64,6 +64,9 @@ one() {
     if ! ./nurl.sh -O1 -g "compiler/tests/$n.nu" "$b" >"$b.log" 2>&1; then
         echo "FAIL $n: does not build: $(grep -m1 -E 'error|ERROR' "$b.log" | cut -c1-140)"; return
     fi
+    # ThreadSanitizer ends a child that starts a thread after a fork with
+    # threads, unless told not to. That is what this one tests.
+    if [ "$n" = net_resolve_after_fork ]; then export TSAN_OPTIONS="die_after_fork=0${TSAN_OPTIONS:+:$TSAN_OPTIONS}"; fi
     # In a directory of its own, as run_tests.sh runs it: some write files.
     mkdir -p "$b.dir"
     (cd "$b.dir" && run_tsan "$b"); rc=$?

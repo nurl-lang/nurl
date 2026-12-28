@@ -13,6 +13,7 @@ $ `stdlib/core/vec.nu`
     ( vec_push [String] v ( mk 1 ) )
     : s q ( f v )
     ( vec_push [String] v ( mk 5 ) )
+    ( vec_set [String] v 0 ( mk 6 ) )
     ( nurl_print q )
 }
 

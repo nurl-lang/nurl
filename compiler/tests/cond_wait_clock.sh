@@ -75,7 +75,14 @@ $ `stdlib/std/time.nu`
 unsafe @ threads → i { ^ ( threads_now ) }
 
 @ main → i {
+    : i first ( threads )
     ?? ( thread_spawn \ → v { ( alone ) } ) { T t → { ( thread_join t ) } F _ → { ( nurl_println `no thread` ) } }
+    // (A thread that was joined may be in the list for a moment more.)
+    : ~ i tries 0
+    ~ & > ( threads ) first < tries 200 {
+        ( sleep_ms 10 )
+        = tries + tries 1
+    }
     : i before ( threads )
     ?? ( tcp_connect_timeout `localhost` 1 5000 ) { T _c → {} F _ → {} }
     ( sleep_ms 200 )

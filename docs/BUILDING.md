@@ -174,6 +174,9 @@ nurl.bat main.nu
 The variable takes several names, and linker flags (`-Llibs -lfoo`), with a space
 between them. On Windows one that has a space, a comma, `;`, `=` or a parenthesis in
 it is quoted (`"C:\my libs\foo.lib"`); on Linux and macOS a name has no space in it.
+On Windows the link runs in a directory of its own. The driver finds an object, a library
+and the directory of a `-L` from yours; a path inside another flag is written whole
+(`-Xlinker /DEF:C:\src\exports.def`).
 `--certify` is refused together with the variable on Windows: a certificate does not
 name what was linked in this way.
 

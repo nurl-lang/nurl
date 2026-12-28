@@ -2084,7 +2084,7 @@ static void nurl__signal_close(nurl_sockfd_t rd, nurl_sockfd_t wr) {
 
 int nurl_cond_wait_ms(void *cv, void *m, long long ms);
 /* A condvar that nurl_cond_wait_ms may wait on (§19): made by nothing else. */
-static void nurl__cond_init(pthread_cond_t *cv);
+static int nurl__cond_init(pthread_cond_t *cv);
 
 /* AF_INET sockaddr → owned "ip:port" string. */
 static char *nurl__net_format_peer(const struct sockaddr_in *sa) {
@@ -2454,13 +2454,16 @@ static void nurl__dns_atfork_child(void) {
 #endif
 
 /* Queue `j`, growing the pool when every thread is busy. 0 on success;
- * -1 when no thread exists to run it (creation failed, pool empty) —
- * the caller resolves inline instead. */
+ * -1 when no thread exists to run it (creation failed, pool empty) or
+ * none could wait for it — the caller resolves inline instead. */
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
     if (!nurl__dns.ready) {
         /* No thread has seen the condvar yet: the first is made below. */
-        nurl__cond_init(&nurl__dns.cv);
+        if (nurl__cond_init(&nurl__dns.cv) != 0) {
+            pthread_mutex_unlock(&nurl__dns.lock);
+            return -1;
+        }
         nurl__dns.ready = 1;
 #ifndef _WIN32
         static int atfork_done;
@@ -6035,26 +6038,19 @@ void nurl_pthread_detach_ptr(pthread_t *t) {
  * from the attributes it is made with, and that is the wall clock unless
  * they say otherwise, so every condvar with a bounded wait on it is made
  * here. Darwin and winpthreads have a relative wait instead.
- *
- * A libc with no memory for one ends the program, as an allocation that
- * fails does: what is waited on here is never half made. */
-static void nurl__cond_init(pthread_cond_t *cv) {
-    int rc;
+ * 0, or an error number and there is no condvar. */
+static int nurl__cond_init(pthread_cond_t *cv) {
 #  if defined(_WIN32) || defined(__APPLE__)
-    rc = pthread_cond_init(cv, NULL);
+    return pthread_cond_init(cv, NULL);
 #  else
     pthread_condattr_t a;
-    rc = pthread_condattr_init(&a);
-    if (!rc) {
-        rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
-        if (!rc) rc = pthread_cond_init(cv, &a);
-        pthread_condattr_destroy(&a);
-    }
+    int rc = pthread_condattr_init(&a);
+    if (rc) return rc;
+    rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    if (!rc) rc = pthread_cond_init(cv, &a);
+    pthread_condattr_destroy(&a);
+    return rc;
 #  endif
-    if (rc) {
-        fprintf(stderr, "nurl: cannot make a condition variable (error %d)\n", rc);
-        abort();
-    }
 }
 
 /* Wait on a condvar of nurl__cond_init's for at most `ms` milliseconds
@@ -6173,7 +6169,13 @@ int nurl_fcond_init(void *cp) {
     if (!c) return 22;
     c->lk = 0;
     c->head = c->tail = NULL;
-    nurl__cond_init(&c->cv);
+    int rc = nurl__cond_init(&c->cv);
+    if (rc) {
+        /* As an allocation that fails: a Cond or a Locked half made would
+         * be waited on. */
+        fprintf(stderr, "nurl: cannot make a condition variable (error %d)\n", rc);
+        abort();
+    }
     return 0;
 }
 
