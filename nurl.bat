@@ -110,6 +110,12 @@ REM `--stdin NAME`: the program arrives on stdin and nurlc knows it as NAME
 REM (its diagnostics read NAME:6:12, not a temp file's path). The one
 REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
+REM (A certificate says what it rests on; of an object linked in it would say
+REM nothing.)
+if "%CERTIFY%%EMIT_IR%%EMIT_ASM%"=="100" if defined NURL_EXTRA_OBJS (
+    echo ERROR: --certify does not see the objects and libraries in NURL_EXTRA_OBJS, so the certificate could not say that the program rests on them. Build without one of the two. 1>&2
+    exit /b 1
+)
 if "%CERTIFY%"=="1" if defined STDIN_NAME (
     echo ERROR: --certify needs the source as a file ^(a certificate hashes the files it rests on^). 1>&2
     exit /b 1
@@ -273,7 +279,7 @@ if "!USING_ZIG!"=="1" (
             echo        toolchain does not carry, and no clang was found either.
             echo        Rebuild with build.bat on a box that has zig, or install
             echo        LLVM ^(https://releases.llvm.org^) to link with clang.
-            exit /b 1
+            goto exit_1
         )
         set "USING_ZIG=0"
         set "CC="!CLANG!""
@@ -340,7 +346,7 @@ if "!EMIT_ASM!"=="1" (
     !CC! !NURL_OPT! !CC_OPT_FIX! !DEBUG_FLAG! -S "!LLFILE!" -o "!SFILE!"
     if !errorlevel! neq 0 (
         echo ERROR: -S step failed
-        exit /b 1
+        goto exit_1
     )
     echo.
     echo Done: !SFILE!
@@ -352,6 +358,24 @@ REM Auto-link the canvas when the program references canvas_* FFI: on
 REM user32 + gdi32, or on SDL2 where build.bat found it.
 set "EXTRA_OBJS="
 set "EXTRA_LIBS="
+REM Objects and libraries of the program's own, as nurl.sh takes them:
+REM     set NURL_EXTRA_OBJS=mine.obj "C:\my libs\other.lib" -lgdi32
+REM The link runs in a directory of its own, so a name is made whole here.
+REM (Read with delayed expansion off: it would take a ! out of a name. On again
+REM in a scope inside that one, which the script's end closes with the others.)
+setlocal DisableDelayedExpansion
+set "XGONE="
+set "XFLAG="
+if defined NURL_EXTRA_OBJS for %%O in (%NURL_EXTRA_OBJS%) do (
+    set "XOBJ=%%~O"
+    set "XFULL=%%~fO"
+    call :extra_obj
+)
+if defined XGONE (
+    echo ERROR: NURL_EXTRA_OBJS names "%XGONE%", and there is no such file.
+    goto exit_1
+)
+setlocal EnableDelayedExpansion
 set "SDL2_LIBDIR="
 set "SDL2_BINDIR="
 findstr /R /C:"@nurl_canvas_[a-z]" "!LLFILE!" >nul 2>&1
@@ -364,9 +388,9 @@ if not errorlevel 1 (
     if not exist "!CANVAS_O!" (
         echo ERROR: program uses canvas FFI but !CANVAS_O! is missing.
         echo        Run build.bat to build the NURL stdlib first.
-        exit /b 1
+        goto exit_1
     )
-    set EXTRA_OBJS="!CANVAS_O!"
+    set EXTRA_OBJS=!EXTRA_OBJS! "!CANVAS_O!"
     set "EXTRA_LIBS=-luser32 -lgdi32"
     REM build.bat drops a marker next to canvas.o when it compiled the SDL2
     REM back-end.
@@ -391,7 +415,7 @@ if not errorlevel 1 (
         if not defined SDL2_LIBDIR (
             echo ERROR: canvas.o was built with SDL2 but SDL2.lib is no longer
             echo        available. Re-install SDL2 or re-run build.bat.
-            exit /b 1
+            goto exit_1
         )
         set "EXTRA_LIBS=-L"!SDL2_LIBDIR!" -lSDL2"
     )
@@ -448,7 +472,7 @@ if not errorlevel 1 (
         if not exist "!SCRIPTDIR!stdlib\cuda_stubs.c" (
             echo ERROR: program uses the CUDA FFI but !SCRIPTDIR!stdlib\cuda_stubs.c
             echo        is missing. Run build.bat to build the NURL stdlib first.
-            exit /b 1
+            goto exit_1
         )
         set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\cuda_stubs.c"
         echo [info] no linkable CUDA Toolkit - cu* uses stubs; packages\gpu runs on the CPU
@@ -462,7 +486,7 @@ if not errorlevel 1 (
         if not exist "!SCRIPTDIR!stdlib\nvrtc_stubs.c" (
             echo ERROR: program uses the NVRTC FFI but !SCRIPTDIR!stdlib\nvrtc_stubs.c
             echo        is missing. Run build.bat to build the NURL stdlib first.
-            exit /b 1
+            goto exit_1
         )
         set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\nvrtc_stubs.c"
     )
@@ -496,7 +520,7 @@ if not errorlevel 1 (
         echo ERROR: program uses the POSIX dynamic loader ^(dlopen/dlsym/dlclose^)
         echo        but !SCRIPTDIR!stdlib\dl_win32.c is missing. Run build.bat
         echo        to build the NURL stdlib first.
-        exit /b 1
+        goto exit_1
     )
     set EXTRA_OBJS=!EXTRA_OBJS! "!SCRIPTDIR!stdlib\dl_win32.c"
 )
@@ -598,7 +622,7 @@ if defined CERT_OBJ (
         popd
         rmdir /s /q "!LINK_DIR!"
         echo ERROR: clang could not compile !LLFILE!
-        exit /b 1
+        goto exit_1
     )
     set "LINK_IN=cert.o"
 )
@@ -659,7 +683,7 @@ if exist "!FINAL_PDB!" (
     if errorlevel 1 (
         rmdir /s /q "!LINK_DIR!"
         echo ERROR: could not preserve prior debug symbols
-        exit /b 1
+        goto exit_1
     )
     set "HAD_PDB=1"
 )
@@ -692,7 +716,7 @@ if "!HAD_PDB!"=="1" (
     move /Y "!LINK_DIR!\.previous-pdb" "!FINAL_PDB!" >nul
     if errorlevel 1 (
         echo ERROR: could not restore debug symbols; prior copy retained in !LINK_DIR!
-        exit /b 1
+        goto exit_1
     )
 )
 rmdir /s /q "!LINK_DIR!"
@@ -788,3 +812,31 @@ if exist "%SDIR%bin\nurlpkg.bat" (
     nurlpkg self-update %PKGARGS%
 )
 exit /b %ERRORLEVEL%
+
+REM One name of NURL_EXTRA_OBJS, XOBJ (whole: XFULL), goes to EXTRA_OBJS; the first
+REM that is no file is XGONE. XFLAG is the flag before it whose operand it is.
+:extra_obj
+if "%XFLAG%"=="-L" set "XOBJ=%XFULL%\."
+if "%XFLAG%"=="-Xlinker" if exist "%XFULL%" set "XOBJ=%XFULL%"
+if defined XFLAG goto extra_flag
+REM (A directory of -L is relative to the caller too. The dot: a last \ would
+REM take the quote after it.)
+if "%XOBJ:~0,2%"=="-L" if not "%XOBJ:~2%"=="" for %%D in ("%XOBJ:~2%") do set "XOBJ=-L%%~fD\."
+if "%XOBJ:~0,1%"=="-" goto extra_flag
+if exist "%XFULL%" (
+    set EXTRA_OBJS=%EXTRA_OBJS% "%XFULL%"
+) else if not defined XGONE set "XGONE=%XOBJ%"
+exit /b 0
+:extra_flag
+set EXTRA_OBJS=%EXTRA_OBJS% "%XOBJ%"
+if defined XFLAG (
+    set "XFLAG="
+    exit /b 0
+)
+for %%F in (-L -l -Xlinker -u -z) do if "%XOBJ%"=="%%F" set "XFLAG=%%F"
+exit /b 0
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1

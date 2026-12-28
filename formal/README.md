@@ -324,7 +324,7 @@ run of the proof in CI has it in its summary.
 | `C/Elab.lean` | the core IR as words, and the term built from them in the kernel (`C.Elab.elabIR`, `C.Elab.elabIR3`, `C.Elab.elabIRCond`) |
 | `C/Cert.lean`, `C/Cert3.lean` | a program's certificate: one boolean verdict (`C.certOK2B`, `C.certOK3B`) and the claims it gives (`C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak`) |
 | `C/Complete.lean`, `C/Complete3.lean` | conditional certificates: the claims for every completion of a program with assumed functions (`C.certOK2BA`, `C.cert_safe_cond`, `C.certOK3BA`, `C.cert3_safe_cond`), and of one some of whose code has no place in the term (`C.cert_safe_open`, `C.cert3_safe_open`) |
-| `C/CertG.lean`, `C/CapsG.lean` | a program with module globals set at start: `C.certOKGB` and `C.certOKGBA`, the claims `C.ClaimG` over A3.6's make phase, each `make` on one thread (`C.makes_single`), and N.cap's `C.capsG_runs` |
+| `C/CertG.lean`, `C/CapsG.lean` | a program with module globals set at start: `C.certOKGB` and `C.certOKGBA`, the claims `C.ClaimG` over A3.6's make phase, each `make` on one thread (`C.makes_single`), and N.cap's `C.capsG_runs`; `C.certOKGHA_open`, the claims where what makes a global has no term, over every filling of those holes (`C.Fills`, `C.HolesOK`; `C/HoleWitness.lean`) |
 | `C/Caps.lean`, `C/Caps3.lean` | N.cap: `C.capsOKB`, `C.caps_runs`, `C.caps3_runs` |
 | `C/*Witness.lean`, `C/A2Glue.lean` | checker runs on witness programs |
 

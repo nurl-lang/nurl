@@ -2083,6 +2083,8 @@ static void nurl__signal_close(nurl_sockfd_t rd, nurl_sockfd_t wr) {
 }
 
 int nurl_cond_wait_ms(void *cv, void *m, long long ms);
+/* A condvar that nurl_cond_wait_ms may wait on (§19): made by nothing else. */
+static int nurl__cond_init(pthread_cond_t *cv);
 
 /* AF_INET sockaddr → owned "ip:port" string. */
 static char *nurl__net_format_peer(const struct sockaddr_in *sa) {
@@ -2342,6 +2344,7 @@ static long long nurl__conn_left_ms(long long deadline) {
 
 #  define NURL_DNS_MAX_THREADS 8
 #  define NURL_DNS_IDLE_S      30
+#  define NURL_DNS_LOOK_MS     10   /* between looks, where there is no condvar */
 
 /* One lookup for the pool: a forward getaddrinfo, or a reverse
  * getnameinfo (`reverse`, reading sa/salen and writing `name`). */
@@ -2368,8 +2371,8 @@ static struct {
     pthread_cond_t  cv;
     NurlDnsJob     *head, *tail;
     int             queued, threads, idle;
-} nurl__dns = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER,
-                NULL, NULL, 0, 0, 0 };
+    int             ready;              /* cv is made; without one idle threads look for work */
+} nurl__dns = { .lock = PTHREAD_MUTEX_INITIALIZER };  /* cv: nurl__dns_submit */
 
 /* Test hook (compiler/tests/net_resolve_fiber.nu): every pool lookup
  * first sleeps this many ms. A real lookup answered from /etc/hosts is
@@ -2390,16 +2393,36 @@ static void nurl__dns_job_free(NurlDnsJob *j) {
     free(j);
 }
 
+/* Wait for a job as an idle thread, with the lock held: 0 when the idle
+ * spell passed without one. Where libc could not make the condvar, look
+ * for one now and then instead: a thread that ended here might not be
+ * made again, and the next lookup would run on the caller's. */
+static int nurl__dns_idle(void) {
+    int woken = 1;
+    nurl__dns.idle++;
+    if (nurl__dns.ready) {
+        woken = nurl_cond_wait_ms(&nurl__dns.cv, &nurl__dns.lock,
+                                  NURL_DNS_IDLE_S * 1000LL);
+    } else {
+        long long until = nurl__conn_now_ms() + NURL_DNS_IDLE_S * 1000LL;
+        while (!nurl__dns.head && !nurl__dns.ready && woken) {
+            struct timespec dt = { 0, NURL_DNS_LOOK_MS * 1000000L };
+            pthread_mutex_unlock(&nurl__dns.lock);
+            nanosleep(&dt, NULL);
+            pthread_mutex_lock(&nurl__dns.lock);
+            woken = nurl__conn_now_ms() < until;
+        }
+    }
+    nurl__dns.idle--;
+    return woken || nurl__dns.head;
+}
+
 static void *nurl__dns_thread(void *arg) {
     (void)arg;
     pthread_mutex_lock(&nurl__dns.lock);
     for (;;) {
         while (!nurl__dns.head) {
-            nurl__dns.idle++;
-            int signalled = nurl_cond_wait_ms(&nurl__dns.cv, &nurl__dns.lock,
-                                              NURL_DNS_IDLE_S * 1000LL);
-            nurl__dns.idle--;
-            if (!signalled && !nurl__dns.head) {
+            if (!nurl__dns_idle()) {
                 nurl__dns.threads--;
                 pthread_mutex_unlock(&nurl__dns.lock);
                 return NULL;
@@ -2445,7 +2468,7 @@ static void *nurl__dns_thread(void *arg) {
  * fork.) */
 static void nurl__dns_atfork_child(void) {
     pthread_mutex_init(&nurl__dns.lock, NULL);
-    pthread_cond_init(&nurl__dns.cv, NULL);
+    nurl__dns.ready = 0;                /* (made if the child ever asks) */
     nurl__dns.head = nurl__dns.tail = NULL;
     nurl__dns.queued = nurl__dns.threads = nurl__dns.idle = 0;
 }
@@ -2456,13 +2479,18 @@ static void nurl__dns_atfork_child(void) {
  * the caller resolves inline instead. */
 static int nurl__dns_submit(NurlDnsJob *j) {
     pthread_mutex_lock(&nurl__dns.lock);
+    if (!nurl__dns.ready) {
+        /* No thread waits on the condvar yet. If libc cannot make one, the
+         * idle threads look for work themselves; the next job asks again. */
+        nurl__dns.ready = nurl__cond_init(&nurl__dns.cv) == 0;
 #ifndef _WIN32
-    static int atfork_done;
-    if (!atfork_done) {
-        atfork_done = 1;
-        pthread_atfork(NULL, NULL, nurl__dns_atfork_child);
-    }
+        static int atfork_done;
+        if (!atfork_done) {
+            atfork_done = 1;
+            pthread_atfork(NULL, NULL, nurl__dns_atfork_child);
+        }
 #endif
+    }
     if (nurl__dns.queued + 1 > nurl__dns.idle &&
         nurl__dns.threads < NURL_DNS_MAX_THREADS) {
         /* Detached: a pool thread exits on its own after an idle spell
@@ -2482,7 +2510,7 @@ static int nurl__dns_submit(NurlDnsJob *j) {
     else                nurl__dns.head = j;
     nurl__dns.tail = j;
     nurl__dns.queued++;
-    pthread_cond_signal(&nurl__dns.cv);
+    if (nurl__dns.ready) pthread_cond_signal(&nurl__dns.cv);
     pthread_mutex_unlock(&nurl__dns.lock);
     return 0;
 }
@@ -6022,14 +6050,30 @@ void nurl_pthread_detach_ptr(pthread_t *t) {
     if (t) pthread_detach(*t);
 }
 
-/* cond_wait_ms (stdlib/std/thread.nu): pthread_cond_timedwait takes an
- * absolute CLOCK_REALTIME deadline in a struct timespec, which NURL's
- * FFI would have to lay out per platform. 1 = signalled (or a spurious
- * wake — the caller re-checks its predicate either way), 0 = timed out.
- * The condvars are made with default attributes, whose clock is
- * CLOCK_REALTIME on every POSIX libc; a wall-clock step moves the
- * deadline with it, which a caller that loops on its own monotonic
- * deadline absorbs. */
+/* A bounded wait counts time that passes, not the time of day: setting
+ * the wall clock (NTP, an administrator, a virtual machine that resumes)
+ * neither ends a wait nor makes one last. A POSIX condvar has its clock
+ * from the attributes it is made with, and that is the wall clock unless
+ * they say otherwise, so every condvar with a bounded wait on it is made
+ * here. Darwin and winpthreads have a relative wait instead.
+ * 0, or an error number and there is no condvar. */
+static int nurl__cond_init(pthread_cond_t *cv) {
+#  if defined(_WIN32) || defined(__APPLE__)
+    return pthread_cond_init(cv, NULL);
+#  else
+    pthread_condattr_t a;
+    int rc = pthread_condattr_init(&a);
+    if (rc) return rc;
+    rc = pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    if (!rc) rc = pthread_cond_init(cv, &a);
+    pthread_condattr_destroy(&a);
+    return rc;
+#  endif
+}
+
+/* Wait on a condvar of nurl__cond_init's for at most `ms` milliseconds
+ * (< 0: no bound). 1 = signalled (or a spurious wake — the caller
+ * re-checks its predicate either way), 0 = timed out. */
 int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
     if (ms < 0) return pthread_cond_wait((pthread_cond_t *)cv, (pthread_mutex_t *)m) == 0;
 #  ifdef NURL_WIN32_PTHREAD_SHIM
@@ -6047,9 +6091,12 @@ int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
         if (left <= 0) return 0;
         ms = (left + 999999LL) / 1000000LL;
     }
+#  elif defined(_WIN32) || defined(__APPLE__)
+    struct timespec ts = { (time_t)(ms / 1000), (long)((ms % 1000) * 1000000L) };
+    return pthread_cond_timedwait_relative_np((pthread_cond_t *)cv, (pthread_mutex_t *)m, &ts) != ETIMEDOUT;
 #  else
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     ts.tv_sec += (time_t)(ms / 1000);
     ts.tv_nsec += (long)((ms % 1000) * 1000000L);
     if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
@@ -6140,7 +6187,10 @@ int nurl_fcond_init(void *cp) {
     if (!c) return 22;
     c->lk = 0;
     c->head = c->tail = NULL;
-    return pthread_cond_init(&c->cv, NULL);
+    /* (libc had nothing left to make it of. A Cond or a Locked half made
+     * would be waited on.) */
+    if (nurl__cond_init(&c->cv) != 0) nurl__oom(sizeof c->cv);
+    return 0;
 }
 
 int nurl_fcond_destroy(void *cp) {
@@ -8327,6 +8377,25 @@ void *__tsan_create_fiber(unsigned flags);
 void  __tsan_destroy_fiber(void *fiber);
 void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
 #  define NURL_TSAN_SWITCH(to) __tsan_switch_to_fiber((to), 0)
+void __tsan_mutex_pre_lock(void *m, unsigned flags);
+void __tsan_mutex_post_lock(void *m, unsigned flags, int recursion);
+int  __tsan_mutex_pre_unlock(void *m, unsigned flags);
+void __tsan_mutex_post_unlock(void *m, unsigned flags);
+/* A fiber that parks leaves its mutex locked, and the worker unlocks it
+ * once the fiber's context is saved. For ThreadSanitizer the two are two
+ * threads, and the worker cannot take the fiber's name for the unlock: from
+ * the moment the mutex is free another worker may be running the fiber, and
+ * one name on two threads is its end (AGORA-1961). So the fiber gives the
+ * mutex up and the worker takes it, in ThreadSanitizer's books only. */
+static void nurl__tsan_give_mutex(void *m) {
+    if (!m) return;
+    __tsan_mutex_pre_unlock(m, 0);
+    __tsan_mutex_post_unlock(m, 0);
+}
+static void nurl__tsan_take_mutex(void *m) {
+    __tsan_mutex_pre_lock(m, 0);
+    __tsan_mutex_post_lock(m, 0, 0);
+}
 #else
 #  define NURL_TSAN_SWITCH(to) ((void)0)
 #endif
@@ -8334,6 +8403,9 @@ void  __tsan_switch_to_fiber(void *fiber, unsigned flags);
 /* Fiber → worker loop. Returns when the fiber is resumed, which may be
  * on another worker thread entirely. */
 static void nurl__swap_to_loop(NurlFiber *f, NurlWorker *w) {
+#ifdef NURL_TSAN
+    nurl__tsan_give_mutex(f->pending_unlock);
+#endif
     NURL_TSAN_SWITCH(w->tsan);
 #ifdef NURL_FIBER_OWN_CTX
 #  ifdef NURL_FIBER_ASAN
@@ -9651,17 +9723,13 @@ static void *nurl__worker_loop(void *arg) {
             extern void nurl__reactor_activate(struct NurlReactorWait *w);
             pthread_mutex_t *pm = f->pending_unlock;
             struct NurlReactorWait *prw = f->pending_reactor_wait;
-#ifdef NURL_TSAN
-            void *f_tsan = f->tsan;
-#endif
             f->pending_unlock = NULL;
             f->pending_reactor_wait = NULL;
             if (pm) {
-                /* (The fiber locked it, on this thread; ThreadSanitizer
-                 * takes the two for two threads.) */
-                NURL_TSAN_SWITCH(f_tsan);
+#ifdef NURL_TSAN
+                nurl__tsan_take_mutex(pm);
+#endif
                 pthread_mutex_unlock(pm);
-                NURL_TSAN_SWITCH(w->tsan);
             }
             if (prw) nurl__reactor_activate(prw);
         } else {

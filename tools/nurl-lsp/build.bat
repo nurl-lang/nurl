@@ -47,7 +47,7 @@ if errorlevel 1 (
     if not defined CLANG if exist "C:\Program Files (x86)\LLVM\bin\clang.exe" set "CLANG=C:\Program Files (x86)\LLVM\bin\clang.exe"
     if not defined CLANG (
         echo ERROR: clang not found 1>&2
-        exit /b 1
+        goto exit_1
     )
 )
 
@@ -70,3 +70,9 @@ if errorlevel 1 (
 echo.
 echo Done: %ROOT_DIR%\build\nurl-lsp.exe
 endlocal
+exit /b 0
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1

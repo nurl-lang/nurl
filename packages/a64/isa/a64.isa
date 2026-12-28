@@ -1,0 +1,1128 @@
+# The a64 instruction table: every AArch64 (A64) encoding the toolkit knows is
+# one row here, and nowhere else. tools/gen.nu reads this file and writes
+# src/gen/ (ops.nu, imm.nu, decode.nu, disasm.nu, encode.nu); the format is
+# specified in docs/ISA_TABLE.md.
+#
+# Row format:
+#   name | pattern | imm | operands | class
+#   pattern    32 characters, most significant bit first. 0 and 1 are fixed
+#              bits. Field letters: d Rd/Rt (bits 4:0), n Rn (9:5), m Rm
+#              (20:16), a Ra/Rt2 (14:10), c condition (15:12 or 3:0),
+#              i immediate, _ grouping only (no bit).
+#              Sub-fields that are not registers, condition or the main
+#              immediate (shift types, scale bits, index modes, the bitfield
+#              N bit) are fixed bits: one row per variant.
+#   imm        immediate format declared by an imm line below, or -
+#   operands   how the disassembler writes the instruction. rd/rn/rm/ra/rt
+#              refer to the pattern fields, imm is the immediate, c prints
+#              the condition name (eq ne cs cc mi pl vs vc hi ls ge lt gt le
+#              al), mem prints [rn] / [rn, #imm] with the index mode taken
+#              from the class parameter (uoff: [rn] or [rn, #imm]; pre:
+#              [rn, #imm]!; post: [rn], #imm; pair: [rn] or [rn, #imm];
+#              unscaled: [rn] or [rn, #imm] with the signed imm9),
+#              memreg prints [rn, rm, lsl #shift] with the shift taken
+#              from the class's byte count (register-offset addressing),
+#              target prints pc + imm as an absolute address. A shifted-
+#              register row prints its shift only when imm != 0.
+#   class      what the instruction is to an engine (docs/ISA_TABLE.md).
+#
+# Row names are the real instruction. Suffixes are table-only discriminators
+# and are not printed: .w (32-bit form; prints the base mnemonic with w
+# registers), .reg (shifted-register form), .lsl12/.lsl16/.lsl32 (immediate
+# shift variant), .pre/.post (index mode). b.cond prints as b.<cond> <target>.
+# A shifted-register row carries exactly one shift variant (the class
+# parameter says which); when a second variant of the same operation is
+# added, the new row takes a .lsl/.lsr/.asr suffix — eor.reg is the asr
+# variant, eor.reg.lsl the lsl one.
+#
+# Aliases are comments on the real instruction's row:
+#   mov rd,#imm  -> movz / movn      cmp rn,#imm -> subs (Rd=31)
+#   cmn rn,#imm  -> adds (Rd=31)     mov rd,rm   -> orr.reg (Rn=31, lsl#0)
+#   mul rd,rn,rm -> madd (Ra=31)     cset rd,cond -> csinc (cond^1, Rm=Rn=31)
+#   ret          -> ret row (Rn=30 default)
+#   lsl/lsr/asr rd,rn,#sh -> ubfm/sbfm (see deviation 3)
+#   lsl/lsr rd,rn,rm      -> lslv/lsrv
+#   nop is a fixed word (no fields).
+#
+# Format deviations from docs/ISA_TABLE.md (each verified against
+# clang/llvm-objdump, see /tmp/a64ref/verify.py):
+# 1. imm ADR / ADRP: the spec's examples list the BITS runs immhi-first
+#    ("s 20:2,1:0"). Per the spec's own rule ("which bit of the immediate
+#    each i carries, from the pattern's most significant i down") and the
+#    rv64gc.isa B/J formats, the runs are listed in pattern-i order, so
+#    immlo's run comes first: ADR s 1:0,20:2 and ADRP s 13:12,32:14.
+#    Checked: "adr x0, .+1" assembles to 0x30000000, which puts immediate
+#    bit 0 at word bit 29 (immlo); the spec's order would put it at bit 5.
+# 2. b.cond is one row with a c field at bits 3:0; the class column is
+#    "branch" and the condition comes from the pattern's c field (the class
+#    table lists cond as a parameter; with the field in the pattern the
+#    generator reads it from there).
+# 3. ubfm/sbfm are the real encodings behind the lsl/lsr/asr immediate
+#    aliases. They carry two 6-bit immediates (immr, imms) as one 12-bit imm
+#    (BF12: immr in bits 11:6, imms in bits 5:0); the disassembler prints
+#    them as two #operands. The N bit (22) is fixed to 1 (= sf) on these x
+#    rows. Class is "misc ubfm"/"misc sbfm": no v1 class fits bitfield moves.
+# 4. lslv/lsrv class is "misc lslv"/"misc lsrv": no v1 class fits
+#    register-variable shifts.
+# 5. movw operands are rd,imm; the printed "lsl #shift" comes from the class
+#    parameter (movw op shift). The w movw rows cover both valid hw values
+#    (0 and 1); the x movw rows are exactly those in tests/ground_truth.txt
+#    (movk x is hw=2, which has no w twin: hw>=2 is reserved when sf=0).
+# 6. The load/store pair class bytes parameter is per register (8 for x
+#    pairs, 4 for w pairs).
+# 7. New imm formats beyond the spec's list: UOFF1 (unsigned offset, scale 2,
+#    h forms) and BF12 (bitfield immr:imms).
+# 8. ldr.reg is the register-offset form with option LSL and S=1 (scaled):
+#    the address is rn + rm << log2(bytes), printed [rn, rm, lsl #3] for
+#    the 8-byte row. Its operands token is memreg, not mem.
+#
+# Every row is verified bit-for-bit against tests/ground_truth.txt (assembled
+# from tests/ref.s) and, for the .w rows, against fresh clang/llvm-objdump
+# output; the checker is /tmp/a64ref/verify.py.
+
+imm IMM12    u 11:0         # add/sub immediate, sh=0 row
+imm IMM12S   u 23:12        # add/sub immediate, sh=1 row (value << 12)
+imm IMM16    u 15:0         # movz/movn/movk hw=0; svc imm16
+imm IMM16S16 u 31:16        # movw hw=1 (lsl #16)
+imm IMM16S32 u 47:32        # movw hw=2 (lsl #32)
+imm IMM16S48 u 63:48        # movw hw=3 (lsl #48)
+imm SH6      u 5:0          # shifted-register shift amount (imm6)
+imm BF12     u 11:0         # ubfm/sbfm: immr (bits 11:6), imms (bits 5:0)
+imm Bcc      s 20:2         # b.cond: imm19 << 2, sign-extended
+imm B26      s 27:2         # b/bl: imm26 << 2, sign-extended
+imm CB19     s 20:2         # cbz/cbnz: imm19 << 2, sign-extended
+imm ADR      s 1:0,20:2     # adr: immlo:immhi, sign-extended (deviation 1)
+imm ADRP     s 13:12,32:14  # adrp: (immlo:immhi) << 12 (deviation 1)
+imm UOFF0    u 11:0         # ldr/str unsigned offset, scale 1 (b forms)
+imm UOFF1    u 12:1         # ldr/str unsigned offset, scale 2 (h forms)
+imm UOFF2    u 13:2         # ldr/str unsigned offset, scale 4 (w forms)
+imm UOFF3    u 14:3         # ldr/str unsigned offset, scale 8 (x forms)
+imm SIMM9    s 8:0          # pre/post-index: imm9, sign-extended
+imm PAIR2    s 8:2          # ldp/stp w: imm7 << 2, sign-extended
+imm PAIR3    s 9:3          # ldp/stp x: imm7 << 3, sign-extended
+imm BARR     u 3:0          # dmb/dsb option field (sy/ish/nsh/…)
+imm LOGIC    u 12:0         # logical immediate: N(22) immr(21:16) imms(15:10)
+imm EXTI     u 5:0          # extended register: option(15:13) imm3(12:10)
+imm EXTR     u 6,5:0        # extract: N(22) imms(15:10)
+imm CCMP     u 8:4,3:0      # ccmp immediate: imm5(20:16) nzcv(3:0)
+imm CCMPR    u 3:0          # ccmp register: nzcv(3:0)
+imm TB14     s 5,4:0,21:8   # tbz/tbnz: bit number (31,23:19) + imm14(18:5)<<2
+imm REGZ     u 3:0          # register offset: option(15:13) S(12)
+imm UOFF4    u 15:4         # FP/SIMD unsigned offset, scale 16 (q forms)
+imm PAIR4    s 10:4         # FP/SIMD pair: imm7 << 4, sign-extended (q forms)
+imm DUPK     u 5,4:0        # dup general: Q(30) + imm5(20:16) packed
+imm MOVIK    u 18,17,16:9,8:5,4:3,2:0 # NEON modified immediate: Q op imm8 cmode imm2 imm3
+imm LDMK     u 7,6,5:2,1:0      # ASIMD multiple structures: Q L opcode size
+imm V3K      u 8,7,6:5,4:0      # ASIMD three-same/two-misc: Q U size opc5
+imm VPERMQ   u 2,1:0            # ASIMD permute: Q(30) size(23:22)
+imm V3K8     u 8,7,6:5,4:1      # ASIMD 2misc(b11=1)/3diff(b11=0): Q U size op4(b15:12)
+imm V3CP     u 5,4:0            # ASIMD copy: Q(30) imm5(20:16), U(29)=0 fixed
+imm V3IV     u 9:5,4:0          # ASIMD ins-from-vector: imm5(20:16) << 5 | src(15:11)
+imm V3AL     u 9,8,7:6,5,4:1    # ASIMD across-lanes: Q U size ophi(16) op4(15:12)
+imm V3TB     u 3,2:1,0          # ASIMD tbl/tbx: Q(30) len(14:13) tbx(12)
+
+# --- data processing: immediate ---
+add         | 1001000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui add
+add.lsl12   | 1001000101_iiiiiiiiiiii_nnnnn_ddddd | IMM12S | rd,rn,imm | alui add
+sub         | 1101000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui sub
+adds        | 1011000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui adds
+subs        | 1111000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui subs
+# aliases: cmp rn,#imm = subs with Rd=31; cmn rn,#imm = adds with Rd=31
+add.w       | 0001000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui add
+add.w.lsl12 | 0001000101_iiiiiiiiiiii_nnnnn_ddddd | IMM12S | rd,rn,imm | alui add
+sub.w       | 0101000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui sub
+adds.w      | 0011000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui adds
+subs.w      | 0111000100_iiiiiiiiiiii_nnnnn_ddddd | IMM12  | rd,rn,imm | alui subs
+
+# --- data processing: shifted register ---
+add.reg     | 10001011000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur add lsl
+sub.reg     | 11001011010_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur sub lsr
+and.reg     | 10001010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur and lsl
+orr.reg     | 10101010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur orr lsl
+# alias: mov rd,rm = orr.reg with Rn=31 and imm=0
+eor.reg     | 11001010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur eor asr
+ands.reg    | 11101010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur ands lsl
+add.reg.w   | 00001011000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur add lsl
+sub.reg.w   | 01001011010_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur sub lsr
+and.reg.w   | 00001010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur and lsl
+orr.reg.w   | 00101010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur orr lsl
+eor.reg.w   | 01001010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur eor asr
+ands.reg.w  | 01101010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur ands lsl
+
+# --- move wide immediate ---
+movz        | 11010010100_iiiiiiiiiiiiiiii_ddddd | IMM16    | rd,imm | movw movz 0
+# alias: mov rd,#imm = movz (hw=0) or movn, see the value
+movz.lsl16  | 11010010101_iiiiiiiiiiiiiiii_ddddd | IMM16S16 | rd,imm | movw movz 16
+movn        | 10010010100_iiiiiiiiiiiiiiii_ddddd | IMM16    | rd,imm | movw movn 0
+movk.lsl32  | 11110010110_iiiiiiiiiiiiiiii_ddddd | IMM16S32 | rd,imm | movw movk 32
+movz.w      | 01010010100_iiiiiiiiiiiiiiii_ddddd | IMM16    | rd,imm | movw movz 0
+movz.w.lsl16 | 01010010101_iiiiiiiiiiiiiiii_ddddd | IMM16S16 | rd,imm | movw movz 16
+movn.w      | 00010010100_iiiiiiiiiiiiiiii_ddddd | IMM16    | rd,imm | movw movn 0
+movn.w.lsl16 | 00010010101_iiiiiiiiiiiiiiii_ddddd | IMM16S16 | rd,imm | movw movn 16
+movk.w      | 01110010100_iiiiiiiiiiiiiiii_ddddd | IMM16    | rd,imm | movw movk 0
+movk.w.lsl16 | 01110010101_iiiiiiiiiiiiiiii_ddddd | IMM16S16 | rd,imm | movw movk 16
+
+# --- bitfield move (real encodings of the lsl/lsr/asr immediate aliases) ---
+ubfm        | 1101001101_iiiiii_iiiiii_nnnnn_ddddd | BF12 | rd,rn,imm | misc ubfm
+# aliases: lsl rd,rn,#sh (immr=(64-sh)&63, imms=63-sh); lsr rd,rn,#sh
+#          (immr=sh, imms=63); ubfx/ubfiz for other immr/imms
+sbfm        | 1001001101_iiiiii_iiiiii_nnnnn_ddddd | BF12 | rd,rn,imm | misc sbfm
+# aliases: asr rd,rn,#sh (immr=sh, imms=63); sbfx/sbfiz for other immr/imms
+
+# --- data processing: 2 source ---
+lslv        | 10011010110_mmmmm_001000_nnnnn_ddddd | - | rd,rn,rm | misc lslv
+# alias: lsl rd,rn,rm
+lsrv        | 10011010110_mmmmm_001001_nnnnn_ddddd | - | rd,rn,rm | misc lsrv
+# alias: lsr rd,rn,rm
+udiv        | 10011010110_mmmmm_000010_nnnnn_ddddd | - | rd,rn,rm | mul udiv
+sdiv        | 10011010110_mmmmm_000011_nnnnn_ddddd | - | rd,rn,rm | mul sdiv
+
+# --- multiply / divide ---
+madd        | 10011011000_mmmmm_0_aaaaa_nnnnn_ddddd | - | rd,rn,rm,ra | mul madd
+# alias: mul rd,rn,rm = madd with Ra=31
+msub        | 10011011000_mmmmm_1_aaaaa_nnnnn_ddddd | - | rd,rn,rm,ra | mul msub
+
+# --- conditional select ---
+csel        | 10011010100_mmmmm_cccc_00_nnnnn_ddddd | - | rd,rn,rm,c | cond csel
+csinc       | 10011010100_mmmmm_cccc_01_nnnnn_ddddd | - | rd,rn,rm,c | cond csinc
+# alias: cset rd,cond = csinc with cond^1 and Rm=Rn=31
+
+# --- branches ---
+b           | 000101_iiiiiiiiiiiiiiiiiiiiiiiiii | B26  | target   | b
+bl          | 100101_iiiiiiiiiiiiiiiiiiiiiiiiii | B26  | target   | bl
+b.cond      | 01010100_iiiiiiiiiiiiiiiiiii_0_cccc | Bcc | c,target | branch
+cbz         | 1011010_0_iiiiiiiiiiiiiiiiiii_ddddd | CB19 | rt,target | cb cbz
+cbnz        | 1011010_1_iiiiiiiiiiiiiiiiiii_ddddd | CB19 | rt,target | cb cbnz
+
+# --- branch to register ---
+br          | 1101011_0000_11111_000000_nnnnn_00000 | - | rn | br br
+blr         | 1101011_0001_11111_000000_nnnnn_00000 | - | rn | br blr
+ret         | 1101011_0010_11111_000000_nnnnn_00000 | - | rn | br ret
+# alias: ret with no operand = ret with Rn=30
+
+# --- loads and stores: unsigned immediate offset ---
+ldr         | 11111001_01_iiiiiiiiiiii_nnnnn_ddddd | UOFF3 | rt,mem | load 8 u uoff
+ldr.w       | 10111001_01_iiiiiiiiiiii_nnnnn_ddddd | UOFF2 | rt,mem | load 4 u uoff
+ldrb        | 00111001_01_iiiiiiiiiiii_nnnnn_ddddd | UOFF0 | rt,mem | load 1 u uoff
+ldrh        | 01111001_01_iiiiiiiiiiii_nnnnn_ddddd | UOFF1 | rt,mem | load 2 u uoff
+ldrsb       | 00111001_10_iiiiiiiiiiii_nnnnn_ddddd | UOFF0 | rt,mem | load 1 s uoff
+ldrsb.w     | 00111001_11_iiiiiiiiiiii_nnnnn_ddddd | UOFF0 | rt,mem | load 1 s uoff
+ldrsh       | 01111001_10_iiiiiiiiiiii_nnnnn_ddddd | UOFF1 | rt,mem | load 2 s uoff
+ldrsh.w     | 01111001_11_iiiiiiiiiiii_nnnnn_ddddd | UOFF1 | rt,mem | load 2 s uoff
+ldrsw       | 10111001_10_iiiiiiiiiiii_nnnnn_ddddd | UOFF2 | rt,mem | load 4 s uoff
+str         | 11111001_00_iiiiiiiiiiii_nnnnn_ddddd | UOFF3 | rt,mem | store 8 uoff
+str.w       | 10111001_00_iiiiiiiiiiii_nnnnn_ddddd | UOFF2 | rt,mem | store 4 uoff
+strb        | 00111001_00_iiiiiiiiiiii_nnnnn_ddddd | UOFF0 | rt,mem | store 1 uoff
+strh        | 01111001_00_iiiiiiiiiiii_nnnnn_ddddd | UOFF1 | rt,mem | store 2 uoff
+
+# --- loads and stores: pre/post index (imm9, unscaled value) ---
+ldr.pre     | 11111000_01_0_iiiiiiiii_11_nnnnn_ddddd | SIMM9 | rt,mem | load 8 u pre
+ldr.post    | 11111000_01_0_iiiiiiiii_01_nnnnn_ddddd | SIMM9 | rt,mem | load 8 u post
+ldr.w.pre   | 10111000_01_0_iiiiiiiii_11_nnnnn_ddddd | SIMM9 | rt,mem | load 4 u pre
+ldr.w.post  | 10111000_01_0_iiiiiiiii_01_nnnnn_ddddd | SIMM9 | rt,mem | load 4 u post
+
+# --- loads and stores: register pair, signed offset ---
+ldp         | 1010100101_iiiiiii_aaaaa_nnnnn_ddddd | PAIR3 | rt,ra,mem | load 8 u pair
+ldp.w       | 0010100101_iiiiiii_aaaaa_nnnnn_ddddd | PAIR2 | rt,ra,mem | load 4 u pair
+stp         | 1010100100_iiiiiii_aaaaa_nnnnn_ddddd | PAIR3 | rt,ra,mem | store 8 pair
+stp.w       | 0010100100_iiiiiii_aaaaa_nnnnn_ddddd | PAIR2 | rt,ra,mem | store 4 pair
+
+# --- misc ---
+nop         | 11010101000000110010000000011111 | - |  | misc nop
+svc         | 11010100000_iiiiiiiiiiiiiiii_00001 | IMM16 | imm | misc svc
+adr         | 0_ii_10000_iiiiiiiiiiiiiiiiiii_ddddd | ADR  | rd,target | adr
+adrp        | 1_ii_10000_iiiiiiiiiiiiiiiiiii_ddddd | ADRP | rd,target | adrp
+
+# --- added 2026-12-26: common forms clang emits, hit by the arm64-emulator's
+# --- stress guest. Appended so the original 75 operation numbers keep their
+# --- meaning; the emulator dispatches ops 75.. by name in interp.nu.
+
+# --- loads and stores: unscaled (signed imm9, no scaling) ---
+ldur        | 11111000_01_0_iiiiiiiii_00_nnnnn_ddddd | SIMM9 | rt,mem | load 8 u unscaled
+stur        | 11111000_00_0_iiiiiiiii_00_nnnnn_ddddd | SIMM9 | rt,mem | store 8 unscaled
+
+# --- shifted-register variants the first table left out (one shift per
+# --- row; the class parameter names it, the name suffix only discriminates)
+subs.reg    | 11101011000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur subs lsl
+# aliases: cmp rn,rm = subs.reg with Rd=31
+eor.reg.lsl | 11001010000_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur eor lsl
+add.reg.lsr | 10001011010_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur add lsr
+
+# --- load: register offset, option LSL scaled (address = rn + rm << 3) ---
+ldr.reg     | 11111000011_mmmmm_iiii_10_nnnnn_ddddd | REGZ | rt,memreg | load 8 u reg
+
+# --- added 2026-12-27, rung 0: system instructions real glibc binaries
+# --- need (Debian builds with branch protection: every function entry is
+# --- bti, every return autiasp). Appended so all earlier operation numbers
+# --- keep their meaning. bti/hints/pac/barriers are no-ops in the emulator;
+# --- mrs/msr name the system register in the class parameter (the emulator
+# --- switches on the OP_ constant); dc zva zeroes a 64-byte block.
+
+bti         | 11010101000000110010010000011111 | - |  | sys bti
+bti.c       | 11010101000000110010010001011111 | - |  | sys bti c
+bti.j       | 11010101000000110010010010011111 | - |  | sys bti j
+bti.jc      | 11010101000000110010010011011111 | - |  | sys bti jc
+yield       | 11010101000000110010000000111111 | - |  | sys hint
+wfe         | 11010101000000110010000001011111 | - |  | sys hint
+wfi         | 11010101000000110010000001111111 | - |  | sys hint
+sev         | 11010101000000110010000010011111 | - |  | sys hint
+sevl        | 11010101000000110010000010111111 | - |  | sys hint
+paciasp     | 11010101000000110010001100111111 | - |  | sys hint
+autiasp     | 11010101000000110010001110111111 | - |  | sys hint
+pacibsp     | 11010101000000110010001101111111 | - |  | sys hint
+autibsp     | 11010101000000110010001111111111 | - |  | sys hint
+mrs.tpidr_el0  | 110101010011101111010000010ddddd | - | rd | sys mrs TPIDR_EL0
+mrs.tpidr2_el0 | 110101010011101111010000101ddddd | - | rd | sys mrs TPIDR2_EL0
+mrs.dczid_el0  | 110101010011101100000000111ddddd | - | rd | sys mrs DCZID_EL0
+mrs.spsel      | 110101010011100001000010000ddddd | - | rd | sys mrs SPSel
+mrs.daif       | 110101010011101101000010001ddddd | - | rd | sys mrs DAIF
+mrs.cntvct_el0 | 110101010011101111100000010ddddd | - | rd | sys mrs CNTVCT_EL0
+mrs.cntfrq_el0 | 110101010011101111100000000ddddd | - | rd | sys mrs CNTFRQ_EL0
+mrs.fpsr       | 110101010011101101000100001ddddd | - | rd | sys mrs FPSR
+mrs.fpcr       | 110101010011101101000100000ddddd | - | rd | sys mrs FPCR
+mrs.ctr_el0    | 110101010011101100000000001ddddd | - | rd | sys mrs CTR_EL0
+mrs.gcspr_el0  | 110101010011101100100101001ddddd | - | rd | sys mrs GCSPR_EL0
+msr.tpidr_el0  | 110101010001101111010000010ddddd | - | rd | sys msr TPIDR_EL0
+msr.tpidr2_el0 | 110101010001101111010000101ddddd | - | rd | sys msr TPIDR2_EL0
+dc.zva        | 110101010000101101110100001ddddd | - | rd | sys dc zva
+dc.gzva       | 110101010000101101110100100ddddd | - | rd | sys dc gzva
+dc.gva        | 110101010000101101110100011ddddd | - | rd | sys dc gva
+dmb           | 11010101000000110011iiii10111111 | BARR |  | sys dmb
+dsb           | 11010101000000110011iiii10011111 | BARR |  | sys dsb
+isb           | 11010101000000110011111111011111 | - |  | sys isb
+ic.iallu      | 11010101000010000111010100011111 | - |  | sys ic iallu
+
+# --- rung 0 expansion: scalar-integer rows busybox needs ---
+# verified against every matching word of the llvm-objdump disassembly
+# of debian busybox-static 1.37.0 (tests/alpine/debstatic)
+
+adds.lsl12 | 1011000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui adds
+sub.lsl12 | 1101000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui sub
+subs.lsl12 | 1111000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui subs
+adds.w.lsl12 | 0011000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui adds
+sub.w.lsl12 | 0101000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui sub
+subs.w.lsl12 | 0111000101iiiiiiiiiiiinnnnnddddd | IMM12S | rd,rn,imm | alui subs
+add.reg.w.lsr | 00001011010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur add lsr
+add.reg.w.asr | 00001011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur add asr
+adds.reg.w | 00101011000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur adds lsl
+sub.reg.w.lsl | 01001011000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur sub lsl
+sub.reg.w.asr | 01001011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur sub asr
+subs.reg.w | 01101011000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur subs lsl
+subs.reg.w.lsr | 01101011010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur subs lsr
+subs.reg.w.asr | 01101011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur subs asr
+add.reg.asr | 10001011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur add asr
+adds.reg | 10101011000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur adds lsl
+sub.reg.lsl | 11001011000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur sub lsl
+sub.reg.asr | 11001011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur sub asr
+subs.reg.lsr | 11101011010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur subs lsr
+subs.reg.asr | 11101011100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur subs asr
+bic.reg.w | 00001010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur bic lsl
+and.reg.w.lsr | 00001010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur and lsr
+and.reg.w.asr | 00001010100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur and asr
+bic.reg.w.asr | 00001010101mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur bic asr
+orn.reg.w | 00101010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur orn lsl
+orr.reg.w.lsr | 00101010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur orr lsr
+orr.reg.w.asr | 00101010100mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur orr asr
+eor.reg.w.lsl | 01001010000mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur eor lsl
+eor.reg.w.lsr | 01001010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur eor lsr
+eor.reg.w.ror | 01001010110mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,ror#imm | alur eor ror
+bics.reg.w | 01101010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur bics lsl
+ands.reg.w.lsr | 01101010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur ands lsr
+bic.reg | 10001010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur bic lsl
+and.reg.lsr | 10001010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur and lsr
+bic.reg.asr | 10001010101mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,asr#imm | alur bic asr
+orn.reg | 10101010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur orn lsl
+orr.reg.lsr | 10101010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur orr lsr
+eor.reg.lsr | 11001010010mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsr#imm | alur eor lsr
+eor.reg.ror | 11001010110mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,ror#imm | alur eor ror
+bics.reg | 11101010001mmmmmiiiiiinnnnnddddd | SH6 | rd,rn,rm,lsl#imm | alur bics lsl
+and.imm.w | 000100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi and
+orr.imm.w | 001100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi orr
+eor.imm.w | 010100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi eor
+ands.imm.w | 011100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi ands
+and.imm | 100100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi and
+orr.imm | 101100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi orr
+eor.imm | 110100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi eor
+ands.imm | 111100100iiiiiiiiiiiiinnnnnddddd | LOGIC | rd,rn,imm | logi ands
+movn.lsl16 | 10010010101iiiiiiiiiiiiiiiiddddd | IMM16S16 | rd,imm | movw movn 16
+movn.lsl32 | 10010010110iiiiiiiiiiiiiiiiddddd | IMM16S32 | rd,imm | movw movn 32
+movn.lsl48 | 10010010111iiiiiiiiiiiiiiiiddddd | IMM16S48 | rd,imm | movw movn 48
+movz.lsl32 | 11010010110iiiiiiiiiiiiiiiiddddd | IMM16S32 | rd,imm | movw movz 32
+movz.lsl48 | 11010010111iiiiiiiiiiiiiiiiddddd | IMM16S48 | rd,imm | movw movz 48
+movk | 11110010100iiiiiiiiiiiiiiiiddddd | IMM16 | rd,imm | movw movk 0
+movk.lsl16 | 11110010101iiiiiiiiiiiiiiiiddddd | IMM16S16 | rd,imm | movw movk 16
+movk.lsl48 | 11110010111iiiiiiiiiiiiiiiiddddd | IMM16S48 | rd,imm | movw movk 48
+sbfm.w | 0001001100iiiiiiiiiiiinnnnnddddd | BF12 | rd,rn,imm | misc sbfm
+bfm.w | 0011001100iiiiiiiiiiiinnnnnddddd | BF12 | rd,rn,imm | misc bfm
+ubfm.w | 0101001100iiiiiiiiiiiinnnnnddddd | BF12 | rd,rn,imm | misc ubfm
+bfm | 1011001101iiiiiiiiiiiinnnnnddddd | BF12 | rd,rn,imm | misc bfm
+extr.w | 000100111i0mmmmmiiiiiinnnnnddddd | EXTR | rd,rn,rm,imm | extr
+extr | 100100111i0mmmmmiiiiiinnnnnddddd | EXTR | rd,rn,rm,imm | extr
+add.ext.w | 00001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext add
+sub.ext.w | 01001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext sub
+subs.ext.w | 01101011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext subs
+add.ext | 10001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext add
+adds.ext | 10101011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext adds
+sub.ext | 11001011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext sub
+subs.ext | 11101011001mmmmmiiiiiinnnnnddddd | EXTI | rd,rn,rm,ext | ext subs
+cbz.w | 00110100iiiiiiiiiiiiiiiiiiiddddd | CB19 | rt,target | cb cbz
+cbnz.w | 00110101iiiiiiiiiiiiiiiiiiiddddd | CB19 | rt,target | cb cbnz
+tbz | i0110110iiiiiiiiiiiiiiiiiiiddddd | TB14 | rt,bit,target | tbs tbz
+tbnz | i0110111iiiiiiiiiiiiiiiiiiiddddd | TB14 | rt,bit,target | tbs tbnz
+ccmp.imm.w | 01111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmp
+ccmp.imm | 11111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmp
+ccmn.imm.w | 00111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmn
+ccmn.imm | 10111010010iiiiicccc10nnnnn0iiii | CCMP | rn,imm,nzcv,c | ccmp imm ccmn
+ccmp.reg.w | 01111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,nzcv,c | ccmp reg ccmp
+ccmp.reg | 11111010010mmmmmcccc00nnnnn0iiii | CCMPR | rn,rm,nzcv,c | ccmp reg ccmp
+csel.w | 00011010100mmmmmcccc00nnnnnddddd | - | rd,rn,rm,c | cond csel
+csinc.w | 00011010100mmmmmcccc01nnnnnddddd | - | rd,rn,rm,c | cond csinc
+csinv.w | 01011010100mmmmmcccc00nnnnnddddd | - | rd,rn,rm,c | cond csinv
+csneg.w | 01011010100mmmmmcccc01nnnnnddddd | - | rd,rn,rm,c | cond csneg
+csinv | 11011010100mmmmmcccc00nnnnnddddd | - | rd,rn,rm,c | cond csinv
+csneg | 11011010100mmmmmcccc01nnnnnddddd | - | rd,rn,rm,c | cond csneg
+lslv.w | 00011010110mmmmm001000nnnnnddddd | - | rd,rn,rm | misc lslv
+lsrv.w | 00011010110mmmmm001001nnnnnddddd | - | rd,rn,rm | misc lsrv
+asrv.w | 00011010110mmmmm001010nnnnnddddd | - | rd,rn,rm | misc asrv
+asrv | 10011010110mmmmm001010nnnnnddddd | - | rd,rn,rm | misc asrv
+udiv.w | 00011010110mmmmm000010nnnnnddddd | - | rd,rn,rm | mul udiv
+sdiv.w | 00011010110mmmmm000011nnnnnddddd | - | rd,rn,rm | mul sdiv
+rbit.w | 0101101011000000000000nnnnnddddd | - | rd,rn | src1 rbit
+rev16.w | 0101101011000000000001nnnnnddddd | - | rd,rn | src1 rev16
+rev.w | 0101101011000000000010nnnnnddddd | - | rd,rn | src1 rev
+clz.w | 0101101011000000000100nnnnnddddd | - | rd,rn | src1 clz
+rbit | 1101101011000000000000nnnnnddddd | - | rd,rn | src1 rbit
+rev | 1101101011000000000011nnnnnddddd | - | rd,rn | src1 rev
+clz | 1101101011000000000100nnnnnddddd | - | rd,rn | src1 clz
+madd.w | 00011011000mmmmm0aaaaannnnnddddd | - | rd,rn,rm,ra | mul madd
+msub.w | 00011011000mmmmm1aaaaannnnnddddd | - | rd,rn,rm,ra | mul msub
+umaddl | 10011011101mmmmm0aaaaannnnnddddd | - | rd,rn,rm,ra | mull umaddl
+umsubl | 10011011101mmmmm1aaaaannnnnddddd | - | rd,rn,rm,ra | mull umsubl
+smaddl | 10011011001mmmmm0aaaaannnnnddddd | - | rd,rn,rm,ra | mull smaddl
+umulh | 10011011110mmmmm011111nnnnnddddd | - | rd,rn,rm | mulh umulh
+smulh | 10011011010mmmmm011111nnnnnddddd | - | rd,rn,rm | mulh smulh
+sbc.w | 01011010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry sbc
+adc | 10011010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry adc
+sbc | 11011010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry sbc
+stp.w.post | 0010100010iiiiiiiaaaaannnnnddddd | PAIR2 | rt,ra,mem | store 4 pair post
+ldp.w.post | 0010100011iiiiiiiaaaaannnnnddddd | PAIR2 | rt,ra,mem | load 4 u pair post
+ldpsw | 0110100101iiiiiiiaaaaannnnnddddd | PAIR2 | rt,ra,mem | load 4 s pair
+stp.post | 1010100010iiiiiiiaaaaannnnnddddd | PAIR3 | rt,ra,mem | store 8 pair post
+ldp.post | 1010100011iiiiiiiaaaaannnnnddddd | PAIR3 | rt,ra,mem | load 8 u pair post
+stp.pre | 1010100110iiiiiiiaaaaannnnnddddd | PAIR3 | rt,ra,mem | store 8 pair pre
+ldp.pre | 1010100111iiiiiiiaaaaannnnnddddd | PAIR3 | rt,ra,mem | load 8 u pair pre
+sturb | 00111000000iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | store 1 unscaled
+ldurb | 00111000010iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 1 u unscaled
+sturh | 01111000000iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | store 2 unscaled
+ldurh | 01111000010iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 2 u unscaled
+ldursh | 01111000100iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 2 s unscaled
+ldursh.w | 01111000110iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 2 s unscaled
+stur.w | 10111000000iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | store 4 unscaled
+ldur.w | 10111000010iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 4 u unscaled
+ldursw.unscaled | 10111000100iiiiiiiii00nnnnnddddd | SIMM9 | rt,mem | load 4 s unscaled
+strb.post | 00111000000iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | store 1 post
+strb.pre | 00111000000iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | store 1 pre
+ldrb.post | 00111000010iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 1 u post
+ldrb.pre | 00111000010iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 1 u pre
+ldrsb.w.post | 00111000110iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 1 s post
+ldrsb.w.pre | 00111000110iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 1 s pre
+strh.post | 01111000000iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | store 2 post
+strh.pre | 01111000000iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | store 2 pre
+ldrh.post | 01111000010iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 2 u post
+ldrsh.post | 01111000100iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 2 s post
+str.w.post | 10111000000iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | store 4 post
+str.w.pre | 10111000000iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | store 4 pre
+ldrsw.post | 10111000100iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 4 s post
+ldrsw.pre | 10111000100iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 4 s pre
+str.post | 11111000000iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | store 8 post
+str.pre | 11111000000iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | store 8 pre
+strb.reg | 00111000001mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | store 1 reg
+ldrb.reg | 00111000011mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 1 u reg
+ldrsb.reg | 00111000101mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 1 s reg
+ldrsb.reg.w | 00111000111mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 1 s reg
+strh.reg | 01111000001mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | store 2 reg
+ldrh.reg | 01111000011mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 2 u reg
+ldrsh.reg.w | 01111000111mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 2 s reg
+str.w.reg | 10111000001mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | store 4 reg
+ldr.w.reg | 10111000011mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 4 u reg
+ldrsw.reg | 10111000101mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | load 4 s reg
+str.reg | 11111000001mmmmmiiii10nnnnnddddd | REGZ | rt,memreg | store 8 reg
+stxr.w | 10001000000mmmmm011111nnnnnddddd | - | rs,rt,mem | store 4 excl
+stlxr.w | 10001000000mmmmm111111nnnnnddddd | - | rs,rt,mem | store 4 excl
+ldxr.w | 1000100001011111011111nnnnnddddd | - | rt,mem | load 4 u excl
+ldaxr.w | 1000100001011111111111nnnnnddddd | - | rt,mem | load 4 u excl
+stlr.w | 1000100010011111111111nnnnnddddd | - | rt,mem | store 4 excl
+ldar.w | 1000100011011111111111nnnnnddddd | - | rt,mem | load 4 u excl
+stxr | 11001000000mmmmm011111nnnnnddddd | - | rs,rt,mem | store 8 excl
+stlxr | 11001000000mmmmm111111nnnnnddddd | - | rs,rt,mem | store 8 excl
+ldxr | 1100100001011111011111nnnnnddddd | - | rt,mem | load 8 u excl
+ldaxr | 1100100001011111111111nnnnnddddd | - | rt,mem | load 8 u excl
+stlr | 1100100010011111111111nnnnnddddd | - | rt,mem | store 8 excl
+ldar | 1100100011011111111111nnnnnddddd | - | rt,mem | load 8 u excl
+
+# --- rung 0 checkpoint B: FP/SIMD data movement (memset/memcpy) ---
+str.b | 0011110100iiiiiiiiiiiinnnnnddddd | UOFF0 | ft,mem | fstore 1 b uoff
+ldr.b | 0011110101iiiiiiiiiiiinnnnnddddd | UOFF0 | ft,mem | fload 1 b uoff
+str.h | 0111110100iiiiiiiiiiiinnnnnddddd | UOFF1 | ft,mem | fstore 2 h uoff
+ldr.h | 0111110101iiiiiiiiiiiinnnnnddddd | UOFF1 | ft,mem | fload 2 h uoff
+str.s | 1011110100iiiiiiiiiiiinnnnnddddd | UOFF2 | ft,mem | fstore 4 s uoff
+ldr.s | 1011110101iiiiiiiiiiiinnnnnddddd | UOFF2 | ft,mem | fload 4 s uoff
+str.d | 1111110100iiiiiiiiiiiinnnnnddddd | UOFF3 | ft,mem | fstore 8 d uoff
+ldr.d | 1111110101iiiiiiiiiiiinnnnnddddd | UOFF3 | ft,mem | fload 8 d uoff
+str.q | 0011110110iiiiiiiiiiiinnnnnddddd | UOFF4 | ft,mem | fstore 16 q uoff
+ldr.q | 0011110111iiiiiiiiiiiinnnnnddddd | UOFF4 | ft,mem | fload 16 q uoff
+stur.b | 00111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 1 b unscaled
+ldur.b | 00111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 1 b unscaled
+stur.h | 01111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 2 h unscaled
+ldur.h | 01111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 2 h unscaled
+stur.s | 10111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 4 s unscaled
+ldur.s | 10111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 4 s unscaled
+stur.d | 11111100000iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 8 d unscaled
+ldur.d | 11111100010iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 8 d unscaled
+stur.q | 00111100100iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fstore 16 q unscaled
+ldur.q | 00111100110iiiiiiiii00nnnnnddddd | SIMM9 | ft,mem | fload 16 q unscaled
+str.b.post | 00111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 1 b post
+str.b.pre | 00111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 1 b pre
+ldr.b.post | 00111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 1 b post
+ldr.b.pre | 00111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 1 b pre
+str.h.post | 01111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 2 h post
+str.h.pre | 01111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 2 h pre
+ldr.h.post | 01111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 2 h post
+ldr.h.pre | 01111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 2 h pre
+str.s.post | 10111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 4 s post
+str.s.pre | 10111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 4 s pre
+ldr.s.post | 10111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 4 s post
+ldr.s.pre | 10111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 4 s pre
+str.d.post | 11111100000iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 8 d post
+str.d.pre | 11111100000iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 8 d pre
+ldr.d.post | 11111100010iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 8 d post
+ldr.d.pre | 11111100010iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 8 d pre
+str.q.post | 00111100100iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fstore 16 q post
+str.q.pre | 00111100100iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fstore 16 q pre
+ldr.q.post | 00111100110iiiiiiiii01nnnnnddddd | SIMM9 | ft,mem | fload 16 q post
+ldr.q.pre | 00111100110iiiiiiiii11nnnnnddddd | SIMM9 | ft,mem | fload 16 q pre
+stp.d | 0110110100iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair
+ldp.d | 0110110101iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair
+stp.d.post | 0110110010iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair post
+ldp.d.post | 0110110011iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair post
+stp.d.pre | 0110110110iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fstore 8 d pair pre
+ldp.d.pre | 0110110111iiiiiiiaaaaannnnnddddd | PAIR3 | ft,ft2,mem | fload 8 d pair pre
+stp.q | 1010110100iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair
+ldp.q | 1010110101iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair
+stp.q.post | 1010110010iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair post
+ldp.q.post | 1010110011iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair post
+stp.q.pre | 1010110110iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fstore 16 q pair pre
+ldp.q.pre | 1010110111iiiiiiiaaaaannnnnddddd | PAIR4 | ft,ft2,mem | fload 16 q pair pre
+str.b.reg | 00111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 1 b reg
+ldr.b.reg | 00111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 1 b reg
+str.h.reg | 01111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 2 h reg
+ldr.h.reg | 01111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 2 h reg
+str.s.reg | 10111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 4 s reg
+ldr.s.reg | 10111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 4 s reg
+str.d.reg | 11111100001mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 8 d reg
+ldr.d.reg | 11111100011mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 8 d reg
+str.q.reg | 00111100101mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fstore 16 q reg
+ldr.q.reg | 00111100111mmmmmiiii10nnnnnddddd | REGZ | ft,memreg | fload 16 q reg
+dup.gen | 0i001110000iiiii000011nnnnnddddd | DUPK | rd,rn,imm | ndup
+fmov.s | 0001111000100000010000nnnnnddddd | - | rd,rn | fmov ss
+fmov.d | 0001111001100000010000nnnnnddddd | - | rd,rn | fmov dd
+fmov.w.s | 0001111000100110000000nnnnnddddd | - | rd,rn | fmov ws
+fmov.s.w | 0001111000100111000000nnnnnddddd | - | rd,rn | fmov sw
+fmov.x.d | 1001111001100110000000nnnnnddddd | - | rd,rn | fmov xd
+fmov.d.x | 1001111001100111000000nnnnnddddd | - | rd,rn | fmov dx
+
+# --- NEON modified immediate (movi/mvni; op bit selects) ---
+movi.gen | 0ii01111iiiiiiiiiiii01iiiiiddddd | MOVIK | rd,imm | nmovi
+
+# --- ASIMD load/store multiple structures (ld1/st1/ld2/ld3/ld4; the ---
+# --- replicate forms with b24=1 stay unknown and stop the machine) ---
+# no offset:  b20:16 = 00000; post-index: b23=1, b20:16 = Rm (31 = the
+# immediate form, stepping by the total byte count). opcode picks the
+# register count and interleaving; Q and size are free.
+ld1.multi | 0i0011000i000000iiiiiinnnnnddddd | LDMK | vt,rn | ldmulti
+ld1.multi.post | 0i0011001i0mmmmmiiiiiinnnnnddddd | LDMK | vt,rn,rm | ldmulti
+
+# --- ASIMD three-same vector integer (b21=1, b10=1, Rm free) and ---
+# --- two-register miscellaneous (b21=1, b10=0, Rm=00000). The three- ---
+# --- different class lives in the neon.3diff row at the end of the ---
+# --- table. Every sampled two-misc word (23 ops: rev32/rev64/abs/neg/ ---
+# --- sqabs/sqneg/cmeq0/cmge0/cmgt0/cmle0/not/xtn/sqxtn/sqxtun/sxtl/ ---
+# --- uxtl/fcvtl/scvtf/ucvtf/frintn/frintz) carries b11=1, so b11 is ---
+# --- fixed here to keep this row disjoint from neon.3diff (b11=0); ---
+# --- opc5 (b15:11) is therefore always odd. opc5 + U + size select ---
+# --- the operation; semantics dispatch at runtime and stop the ---
+# --- machine on combinations we do not implement. ---
+neon.3same | 0ii01110ii1mmmmmiiiii1nnnnnddddd | V3K | vd,vn,vm | v3same
+neon.2misc | 0ii01110ii100000iiii10nnnnnddddd | V3K8 | vd,vn | v2misc
+
+# --- FEAT_CHK: chkfeat x16 is a single fixed encoding (llvm accepts ---
+# --- no other register). qemu-aarch64 8.2 executes it as a no-op for ---
+# --- every x16 value (verified with a .inst guest), so the emulator ---
+# --- does the same. Appended to keep all earlier op numbers stable. ---
+chkfeat | 11010101000000110010010100011111 | - |  | sys hint
+
+# --- ASIMD extract (byte extract from a vector pair). Verified ---
+# --- against llvm-objdump (all 4 busybox words are ext) and qemu ---
+# --- semantics: result byte i = concat(Vn low, Vm high)[i + imm4]; ---
+# --- a Q=0 write zeroes the upper half of the destination. ---
+ext | 0i101110000mmmmm0iiii0nnnnnddddd | - | vd,vn,vm | asimd ext
+
+# --- ASIMD permute (uzp1/uzp2/trn1/trn2/zip1/zip2). Encoding ---
+# --- verified bit-for-bit against clang+llvm-objdump for every op at ---
+# --- Q=0 and Q=1 across sizes (tests/guests/permutetest.s in the ---
+# --- emulator package): 0 Q 0 0 1 1 1 0 | size | 0 | Rm | 0 | op3 | ---
+# --- 1 | 0 | Rn | Rd, op3 = 001 uzp1, 010 trn1, 011 zip1, 101 uzp2, ---
+# --- 110 trn2, 111 zip2 (b15=0, b11=1, b10=0, b21=0 fixed). Needed by ---
+# --- glibc 2.44's ld.so, whose compiler emits plain-NEON struct ---
+# --- copies (uzp1 v30.2d, v28.2d, v30.2d with Vd==Vm). Semantics per ---
+# --- the ARM ARM, verified against qemu-aarch64 with a directed guest; ---
+# --- a Q=0 write zeroes the upper half of the destination. Appended ---
+# --- to keep all earlier op numbers stable. ---
+uzp1 | 0i001110ii0mmmmm000110nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+uzp2 | 0i001110ii0mmmmm010110nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+trn1 | 0i001110ii0mmmmm001010nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+trn2 | 0i001110ii0mmmmm011010nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+zip1 | 0i001110ii0mmmmm001110nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+zip2 | 0i001110ii0mmmmm011110nnnnnddddd | VPERMQ | vd,vn,vm | v3same
+
+# --- ASIMD two-register miscellaneous, b16=1 variant (xtn/sqxtn/ ---
+# --- sqxtun/fcvtl/scvtf/ucvtf/frintn/frintz): the same class as ---
+# --- neon.2misc but with b16=1 (b20:17=0000). All sampled words of ---
+# --- both variants carry b11=1, fixed in both rows so the ---
+# --- three-different row below (b11=0) stays disjoint. The executor ---
+# --- implements xtn (opc5=5, U=0) and stops on the rest for now. ---
+neon.2misc.hi | 0ii01110ii100001iiii10nnnnnddddd | V3K8 | vd,vn | v2misc
+
+# --- ASIMD three-different (saddl/uaddl/ssubl/usubl/saddw/uaddw/ ---
+# --- ssubw/usubw/addhn/raddhn/subhn/rsubhn): 0 Q U 0 1 1 1 0 | size | ---
+# --- 1 | Rm | op4 | 0 | 0 | Rn | Rd — b11=0 and b10=0 fixed, which ---
+# --- separates it from both two-misc rows (b11=1) and from ---
+# --- three-same (b10=1). op4 (b15:12): 0=addl, 1=addw, 2=subl, ---
+# --- 3=subw, 4=addhn (raddhn when U=1), 6=subhn (rsubhn when U=1); ---
+# --- U selects unsigned/rounding. size = log2 of the NARROW element ---
+# --- bytes (size=3 is reserved and stops). Semantics verified ---
+# --- byte-exact against qemu-aarch64 with a directed guest ---
+# --- (tests/guests/tdifftest.s in the emulator package): long ops ---
+# --- read the Q-selected half of the narrow sources and fill the ---
+# --- whole destination; wide-vn ops read vn in full and the ---
+# --- Q-selected half of vm; narrow ops (addhn/subhn) read both ---
+# --- sources in full and write the Q-selected half of the destination ---
+# --- (Q=0 low half + zero upper, Q=1 high half + preserve lower). ---
+neon.3diff | 0ii01110ii1mmmmmiiii00nnnnnddddd | V3K8 | vd,vn,vm | v3diff
+
+# --- ASIMD copy class (dup element / ins element / smov / umov). ---
+# --- Encoding verified bit-for-bit against clang+llvm-objdump: ---
+# --- 0 Q U 0 1 1 1 0 | 0 0 0 | imm5(20:16) | opc5(15:11) | 1 | Rn | Rd, ---
+# --- with b21=b22=b23=0 and b10=1 fixed. imm5 encodes size+index as ---
+# --- (index << (size+1)) | (1 << size): the lowest set bit position is ---
+# --- the element size log2 and the bits above are the lane index ---
+# --- (dup.b[0]=0x01, dup.h[2]=0x0a, ins.b[3]=0x07, ins.d[1]=0x18). ---
+# --- opc5: 0=dup element, 3=ins element (from GP), 5=smov, 7=umov; ---
+# --- opc5=1 is dup general, which already has its own earlier row ---
+# --- (dup.gen), so each copy row fixes opc5 to stay disjoint from it. ---
+# --- For smov/umov Rd is the GP destination and Rn the vector source. ---
+dup.el | 0i001110000iiiii000001nnnnnddddd | V3CP | vd,vn | v3copy
+ins.el | 0i001110000iiiii000111nnnnnddddd | V3CP | vd,vn | v3copy
+smov | 0i001110000iiiii001011nnnnnddddd | V3CP | vd,vn | v3copy
+umov | 0i001110000iiiii001111nnnnnddddd | V3CP | vd,vn | v3copy
+
+# --- ASIMD across lanes (addv/saddlv/uaddlv/smaxv/uminv/...): ---
+# --- 0 Q U 0 1 1 1 0 | size | 1 | 1 0 0 0 | ophi(16) | op4(15:12) | ---
+# --- 1 | 0 | Rn | Rd — b20=1, b19:17=000, b11=1, b10=0 fixed, which ---
+# --- separates it from two-misc (b20=0), three-diff (b11=0) and ---
+# --- three-same (b10=1). op6 = ophi:op4:1; addv=47, saddlv/uaddlv=7, ---
+# --- smaxv=21, uminv=53. Verified against clang+llvm-objdump; ---
+# --- semantics (addv wraps at the element size, saddlv/uaddlv widen, ---
+# --- result in the low element with the rest of the destination ---
+# --- zeroed) verified against qemu-aarch64 (tests/guests/tdifftest.s). ---
+neon.across | 0ii01110ii11000iiiii10nnnnnddddd | V3AL | vd,vn | v3across
+
+# --- ASIMD table lookup (tbl/tbx): 0 Q 0 0 1 1 1 0 | 0 0 0 | Rm(20:16) | ---
+# --- 0 | len-1(14:13) | tbx(12) | 0 | 0 | Rn | Rd — b29=0 fixed (which ---
+# --- separates it from ext, b29=1), Rm is the index vector, Rn the ---
+# --- first table register, len-1 the table length minus one (1..4 ---
+# --- registers), b12 selects tbx (preserve dst bytes for out-of-range ---
+# --- indices) over tbl (zero them). Verified against clang+llvm-objdump; ---
+# --- semantics verified against qemu-aarch64 (tests/guests/tdifftest.s). ---
+neon.tbl | 0i001110000mmmmm0iii00nnnnnddddd | V3TB | vd,vn,vm | v3tbl
+
+# --- load/store literal (PC-relative) and prefetch ─────────────────
+# Added for the curl/OpenSSL run: libcrypto keeps constants in literal
+# pools and OpenSSL's bignum code prefetches. The literal class is
+# opc(31:30) 011 V(26) 00 imm19(23:5) Rt; the byte offset is
+# imm19 << 2 sign-extended, added to the PC of the instruction (the
+# same bit layout as Bcc, declared again as LIT19 for readability).
+# opc with V=0 selects the 32/64/sign-extending-32 GP loads
+# (w/x/ldrsw); with V=1 the 32/64/128-bit FP-SIMD loads (s/d/q).
+# opc=11 V=0 is prfm (literal); opc=11 V=1 is unallocated and has no
+# row, so it fails decode and stops the machine. prfm also occupies
+# the size=11 opc=10 slot of the unsigned-offset and register-offset
+# spaces (prfm.uoff / prfm.reg). Every row verified bit-for-bit
+# against clang+llvm-objdump; load semantics verified against
+# qemu-aarch64 (tests/guests/littest.s). prfm is a no-op hint in the
+# emulator: it never faults and touches no memory.
+imm LIT19    s 20:2         # load/store literal: imm19 << 2, sign-extended
+
+ldlit.w      | 00011000iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | load 4 u lit
+ldlit.x      | 01011000iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | load 8 u lit
+ldlit.sw     | 10011000iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | load 4 s lit
+ldlit.s      | 00011100iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | fload 4 s lit
+ldlit.d      | 01011100iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | fload 8 d lit
+ldlit.q      | 10011100iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | fload 16 q lit
+prfm.lit     | 11011000iiiiiiiiiiiiiiiiiiiddddd | LIT19 | rt,target | prfm lit
+prfm.uoff    | 1111100110_iiiiiiiiiiii_nnnnn_ddddd | UOFF3 | rt,mem | prfm uoff
+prfm.reg     | 11111000101_mmmmm_iiii_10_nnnnn_ddddd | REGZ | rt,memreg | prfm reg
+
+# ldrsh register-offset with an X destination (opc=10); the .w form
+# (opc=11) already has a row above. Added for tests/guests/littest.s;
+# verified bit-for-bit against clang+llvm-objdump.
+ldrsh.reg    | 01111000101_mmmmm_iiii_10_nnnnn_ddddd | REGZ | rt,memreg | load 2 s reg
+
+# smsubl: the bit-15=1 sibling of smaddl (signed multiply-subtract-
+# long, 32x32->64). Added for the curl/OpenSSL run (word 0x9b20d034);
+# verified bit-for-bit against clang+llvm-objdump.
+smsubl | 10011011001mmmmm1aaaaannnnnddddd | - | rd,rn,rm,ra | mull smsubl
+
+# --- ASIMD load single structure, replicate to all lanes (ld1r/ ---
+# --- ld2r/ld3r/ld4r), no-offset / post-index immediate / post- ---
+# --- index register. Added for the curl/OpenSSL run (word ---
+# --- 0x4d40cc3f = ld1r {v31.2d}); every form verified bit-for-bit ---
+# --- against clang+llvm-objdump. Encoding: Q(30) L(22)=1 R(21) ---
+# --- reg34(13) size(11:10); nregs = 1 + R + 2*reg34, esize = ---
+# --- 1<<size bytes, lanes = (Q?16:8)/esize per register; the ---
+# --- post-index immediate is implicit (nregs*esize bytes), the ---
+# --- register form adds Xm. Q=0 zeroes the upper half of each ---
+# --- destination register. Semantics verified against qemu- ---
+# --- aarch64 (tests/guests/repltest.s). The one-lane forms ---
+# --- (ld1/st1 {v.b}[i] etc.) are a separate, more intricate ---
+# --- encoding and are not covered yet.
+imm SSLK     u 4,3,2,1:0      # replicate: Q(30) R(21) reg34(13) size(11:10)
+
+ldnr         | 0i00110101i0000011i0iinnnnnddddd | SSLK | vt,rn | lsrepl
+ldnr.post    | 0i00110111immmmm11i0iinnnnnddddd | SSLK | vt,rn,rm | lsrepl post
+
+# --- fixed-word hint / PAC / barrier instructions, appended for the
+# --- curl/OpenSSL run (xpaclri = 0xd50320ff was the 11M-instruction
+# --- stop in libcrypto; the rest are its siblings found by grepping
+# --- the rootfs disassembly). All are no-ops in the emulator: without
+# --- PAC, speculation barriers and SM there is nothing to do. Every
+# --- word verified bit-for-bit against llvm-objdump (.inst battery).
+# --- They decode to consecutive op numbers at the end of the table;
+# --- the emulator no-ops the whole range in ex_new.
+dgh       | 11010101000000110010000011011111 | - |  | sys hint
+xpaclri   | 11010101000000110010000011111111 | - |  | sys hint
+pacia1716 | 11010101000000110010000100011111 | - |  | sys hint
+pacib1716 | 11010101000000110010000101011111 | - |  | sys hint
+autia1716 | 11010101000000110010000110011111 | - |  | sys hint
+autib1716 | 11010101000000110010000111011111 | - |  | sys hint
+esb       | 11010101000000110010001000011111 | - |  | sys hint
+psb       | 11010101000000110010001000111111 | - |  | sys hint
+tsb       | 11010101000000110010001001011111 | - |  | sys hint
+gcsb      | 11010101000000110010001001111111 | - |  | sys hint
+csdb      | 11010101000000110010001010011111 | - |  | sys hint
+clrbhb    | 11010101000000110010001011011111 | - |  | sys hint
+paciaz    | 11010101000000110010001100011111 | - |  | sys hint
+pacibz    | 11010101000000110010001101011111 | - |  | sys hint
+autiaz    | 11010101000000110010001110011111 | - |  | sys hint
+autibz    | 11010101000000110010001111011111 | - |  | sys hint
+smstop    | 11010101000000110100011001111111 | - |  | sys hint
+
+# --- shift-by-immediate with b11=1 (odd opcodes: rshrn/sqrshrun ---
+# --- opc 17, sqrshrn/uqrshrn opc 19, and the unallocated odd ---
+# --- opcodes which the executor stops). The movi.gen row above ---
+# --- fixes b11=0, so it only covers even opcodes; this sibling ---
+# --- covers b11=1. Same class space, same MOVIK immediate layout; ---
+# --- the emulator reads every field from the word in ex_shiftimm. ---
+# --- Pattern verified against clang+llvm-objdump (rshrn v0.8b, ---
+# --- v2.8h, #4 = 0x0f0c8c40 et al.; tests/guests/shimmtest.s).
+shiftimm.gen | 0ii01111iiiiiiiiiiii11iiiiiddddd | MOVIK | rd,imm | nshiftimm
+
+# --- scalar load/store pre/post index, appended 2026-12-27 (M4 gate ---
+# --- 4): the missing ldrh.pre — the libcrypto TLS-handshake wall ---
+# --- word 0x78402d88 = ldrh w8, [x12, #0x2]! — plus the sign- ---
+# --- extending x/w destination forms for symmetry. Appended so all ---
+# --- existing op numbers stay stable. Patterns verified bit-for-bit ---
+# --- against clang+llvm-objdump (ldrh w8, [x12, #2]! = 0x78402d88; ---
+# --- ldrsb x2, [x3, #-5]! = 0x389fbc62; ldrsh x8, [x9, #-2]! = ---
+# --- 0x789fed28; ldrsh w12, [x13, #5]! = 0x78c05dac et al.; ---
+# --- semantics guest: tests/guests/idx3test.s). The emulator reads ---
+# --- pre/post from word bit 11 in ex_idx3 (op parity is meaningless ---
+# --- for appended op numbers). ---
+ldrh.pre     | 01111000010iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 2 u pre
+ldrsb.x.post | 00111000100iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 1 s post
+ldrsb.x.pre  | 00111000100iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 1 s pre
+ldrsh.pre    | 01111000100iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 2 s pre
+ldrsh.w.post | 01111000110iiiiiiiii01nnnnnddddd | SIMM9 | rt,mem | load 2 s post
+ldrsh.w.pre  | 01111000110iiiiiiiii11nnnnnddddd | SIMM9 | rt,mem | load 2 s pre
+
+# --- scalar (d-form) shift-by-immediate, appended 2026-12-27 (M4 ---
+# --- gate 4): the libcrypto bignum wall word 0x7f7807ff = ushr d31, ---
+# --- d31, #8. Same value field (b23:16) and opcode map (b15:11) as ---
+# --- the vector shiftimm.gen row, but b28=1 marks the scalar form, ---
+# --- b30=1 is fixed where the vector form reads Q, esize is always ---
+# --- 64 bits (one lane) and the upper half of the destination is ---
+# --- zeroed. Valid scalar values are 64..127 (right shift = 128 - ---
+# --- value, left shift = value - 64); the executor validates that ---
+# --- and the opcode set {0,2,4,6,8,10,12,14} (narrowing/long and FP ---
+# --- forms in this space stop as unknown). Patterns verified ---
+# --- bit-for-bit against clang+llvm-objdump for all 19 forms (ushr/ ---
+# --- sshr/shl/sli/sri/ssra/usra/srshr/urshr/srsra/ursra/sqshl/uqshl/ ---
+# --- sqshlu, both U values, shifts 1..64); semantics guest: ---
+# --- tests/guests/scshift.s. Appended so op numbers stay stable. ---
+shiftimm.scalar | 01i11111iiiiiiiiiiiii1iiiiiddddd | - | rd,rn | nshiftimms
+
+
+# --- logical shifted-register, remaining combos, appended 2026-12-27 ---
+# --- (M4 gate 4): the libcrypto wall word 0x8a81fc61 = and x1, x3, ---
+# --- x1, asr #63 and the 20 sibling combos the table was missing ---
+# --- (27 of the 48 {and,orr,eor,ands} x {normal,bic/orn/eon/bics} x ---
+# --- {lsl,lsr,asr} x {x,w} combos already had rows). One generic ---
+# --- executor (ex_logshift) reads sf/opc/shift/N/imm6 from the word. ---
+# --- Every pattern verified bit-for-bit against clang+llvm-objdump ---
+# --- (21/21 words match exactly one row); semantics guest: ---
+# --- tests/guests/logshift.s. Appended so op numbers stay stable. ---
+# --- Rn=31 is ZR here (not SP); W forms with imm6 >= 32 are ---
+# --- unallocated and stop the machine. ---
+bic.reg.lsr | 10001010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur bic lsr
+and.reg.asr | 10001010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur and asr
+orn.reg.lsr | 10101010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur orn lsr
+orr.reg.asr | 10101010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur orr asr
+orn.reg.asr | 10101010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur orn asr
+eon.reg | 11001010001_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur eon lsl
+eon.reg.lsr | 11001010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur eon lsr
+eon.reg.asr | 11001010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur eon asr
+ands.reg.lsr | 11101010010_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur ands lsr
+bics.reg.lsr | 11101010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur bics lsr
+ands.reg.asr | 11101010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur ands asr
+bics.reg.asr | 11101010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur bics asr
+bic.reg.w.lsr | 00001010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur bic lsr
+orn.reg.w.lsr | 00101010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur orn lsr
+orn.reg.w.asr | 00101010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur orn asr
+eon.reg.w | 01001010001_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsl#imm | alur eon lsl
+eon.reg.w.lsr | 01001010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur eon lsr
+eon.reg.w.asr | 01001010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur eon asr
+bics.reg.w.lsr | 01101010011_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,lsr#imm | alur bics lsr
+ands.reg.w.asr | 01101010100_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur ands asr
+bics.reg.w.asr | 01101010101_mmmmm_iiiiii_nnnnn_ddddd | SH6 | rd,rn,rm,asr#imm | alur bics asr
+
+# --- add/subtract with carry, remaining forms, appended 2026-12-27 ---
+# --- (M4 gate 4): the libcrypto bignum wall word 0xba0b0294 = ---
+# --- adcs x20, x20, x11. The table had only adc/sbc/sbc.w (no flag ---
+# --- setting, no W adc); these 5 rows complete {adc,adcs,sbc,sbcs} x ---
+# --- {x,w}. Patterns verified bit-for-bit against clang+llvm-objdump ---
+# --- (adc w0, w1, w2 = 0x1a020020; adcs x3, x4, x5 = 0xba050083; ---
+# --- sbcs w12, w13, w14 = 0x7a0e01ac et al.). The executor ---
+# --- (ex_carry2) reads sf/op/S from the word and sets NZCV when ---
+# --- S=1 (formulas verified over 400k random+edge cases in python); ---
+# --- semantics guest: tests/guests/carry.s. Appended so op numbers ---
+# --- stay stable. ---
+adc.w  | 00011010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry adc
+adcs   | 10111010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry adcs
+adcs.w | 00111010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry adcs
+sbcs   | 11111010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry sbcs
+sbcs.w | 01111010000mmmmm000000nnnnnddddd | - | rd,rn,rm | carry sbcs
+
+# --- ASIMD ins element from vector element (the U=1 copy-class ---
+# --- allocation), appended 2026-12-28 (M4 gate 4 resume): the ---
+# --- libcrypto wall word 0x6e03063f = mov v31.b[1], v17.b[0]. The ---
+# --- existing copy rows fix U(29)=0 and do not decode these words ---
+# --- (their own comment notes the U=1 variants are separate ---
+# --- allocations). Layout verified bit-for-bit against ---
+# --- clang+llvm-objdump over 15 probe words (b/h/s/d elements, ---
+# --- indices 0..15, both mnemonics mov/ins): 0 1 1 0 1110 000 ---
+# --- imm5(20:16) src(15:11) 1 Rn Rd, with Q(30) FIXED 1 (a Q=0 ---
+# --- word SIGILLs under qemu-aarch64 — probed with .inst) and ---
+# --- b28=0, b27:24=1110, b23:21=000, b10=1 fixed. imm5 encodes the ---
+# --- destination size+index as (index << (size+1)) | (1 << size) ---
+# --- (same as the other copy rows); the src field (b15:11) is the ---
+# --- source lane index shifted left by size (src = index2 << size, ---
+# --- verified over all 15 probes). Semantics: destination lane ---
+# --- index1 = source lane index2 of Rn, same element size, all ---
+# --- other destination lanes preserved; the source lane is read ---
+# --- before the write (Rd may alias Rn). imm V3IV packs ---
+# --- imm5 << 5 | src so encode round-trips. Executor ex_insv; ---
+# --- semantics guest tests/guests/insv.s. Appended so op numbers ---
+# --- stay stable. ---
+ins.elv | 01101110000iiiiiiiiii1nnnnnddddd | V3IV | vd,vn | v3copy
+
+# --- scalar rev32 X-form (sf=1, opcode 000010), appended 2026-12-28 ---
+# --- (M4 gate 4 resume): the libcrypto wall word 0xdac00863 = ---
+# --- rev32 x3, x3. The existing src1 rows cover rev16.w (sf=0 ---
+# --- opcode 000001), rev32 W-form under the legacy mnemonic ---
+# --- "rev.w" (sf=0 opcode 000010, verified: clang assembles ---
+# --- "rev w0, w1" to 0x5ac00820 and rejects "rev32 w0, w1"), and ---
+# --- rev64.x "rev" (sf=1 opcode 000011); the sf=1 opcode-000010 ---
+# --- allocation had no row. Verified bit-for-bit against ---
+# --- clang+llvm-objdump: rev32 x0, x1 = 0xdac00820, rev32 x3, x3 ---
+# --- = 0xdac00863 (the wall word); pattern is the rev.w row with ---
+# --- sf(31) flipped to 1. Semantics: reverse the bytes inside ---
+# --- each 32-bit word of the 64-bit register (low word and high ---
+# --- word swapped independently). Rn=31 reads as ZR, Rd=31 ---
+# --- discards (1-source rules). Executor ex_src1 (new arm ---
+# --- OP_REV32_X + helper rev32_x); semantics guest ---
+# --- tests/guests/revx.s. Note: cls (opcode 000101, both sf) is ---
+# --- also unrowed but appears in no rootfs library (grep over ---
+# --- libcrypto/libssl/libcurl/libc disassembly: 0 hits), so it ---
+# --- was NOT added — run-and-fix stays the prioritizer. ---
+# --- Appended so op numbers stay stable. ---
+rev32.x | 1101101011000000000010nnnnnddddd | - | rd,rn | src1 rev
+
+# --- byte/halfword load/store-exclusive + acquire/release family ---
+# --- (M5b zig calibration): the wall word 0x08dffd08 = ldarb w8,[x8] ---
+# --- (zig file offset 0x53d552c). The existing excl rows cover only ---
+# --- the W (size=10) and X (size=11) forms; the byte (size=00) and ---
+# --- halfword (size=01) forms had no rows. Each pattern is the ---
+# --- corresponding .w row with the size bits 31:30 replaced by ---
+# --- 00/01 — verified bit-for-bit against clang+llvm-objdump over ---
+# --- 12 probe words (rn=1, rd=0, rs=3): ldxrb 0x085f7c20, ldxrh ---
+# --- 0x485f7c20, ldaxrb 0x085ffc20, ldaxrh 0x485ffc20, stxrb ---
+# --- 0x08037c20, stxrh 0x48037c20, stlxrb 0x0803fc20, stlxrh ---
+# --- 0x4803fc20, stlrb 0x089ffc20, stlrh 0x489ffc20, ldarb ---
+# --- 0x08dffc20, ldarh 0x48dffc20. Collision-checked against all ---
+# --- 329 pre-existing rows: no probe word matches any existing ---
+# --- row. Semantics: byte/half loads zero-extend into the W ---
+# --- destination; stores write the low byte/halfword; stxr/stlxr ---
+# --- write status 0 to the rs register (single-copy atomic, our ---
+# --- model has no contention). Executor ex_excl arms + dispatcher ---
+# --- line; directed guest tests/guests/exclbh.s. Appended so op ---
+# --- numbers stay stable. ---
+ldxrb  | 0000100001011111011111nnnnnddddd | - | rt,mem | load 1 u excl
+ldxrh  | 0100100001011111011111nnnnnddddd | - | rt,mem | load 2 u excl
+ldaxrb | 0000100001011111111111nnnnnddddd | - | rt,mem | load 1 u excl
+ldaxrh | 0100100001011111111111nnnnnddddd | - | rt,mem | load 2 u excl
+stxrb  | 00001000000mmmmm011111nnnnnddddd | - | rs,rt,mem | store 1 excl
+stxrh  | 01001000000mmmmm011111nnnnnddddd | - | rs,rt,mem | store 2 excl
+stlxrb | 00001000000mmmmm111111nnnnnddddd | - | rs,rt,mem | store 1 excl
+stlxrh | 01001000000mmmmm111111nnnnnddddd | - | rs,rt,mem | store 2 excl
+stlrb  | 0000100010011111111111nnnnnddddd | - | rt,mem | store 1 excl
+stlrh  | 0100100010011111111111nnnnnddddd | - | rt,mem | store 2 excl
+ldarb  | 0000100011011111111111nnnnnddddd | - | rt,mem | load 1 u excl
+ldarh  | 0100100011011111111111nnnnnddddd | - | rt,mem | load 2 u excl
+
+# --- rotate-right by register (RORV), M5b zig calibration wall #2: ---
+# --- 0x9ac12d4a = ror x10, x10, x1 (zig file offset 0x53e42cc). ---
+# --- The table had lslv/lsrv/asrv (variable shifts) but no rorv. ---
+# --- Patterns are the lslv rows with the 2-source opcode field ---
+# --- 001000 replaced by 001011 — verified bit-for-bit against ---
+# --- clang+llvm-objdump: ror x10,x10,x1 = 0x9ac12d4a, ror w10,w10,w1 ---
+# --- = 0x1ac12d4a (rn=10, rd=10, rm=1). Collision-checked: no ---
+# --- existing row matches either probe word, and the new patterns ---
+# --- do not match the lslv/lsrv/asrv probe words. Semantics: ---
+# --- rotate right by (rm & 63) for X, (rm & 31) for W; helpers ---
+# --- ror64/ror32 in interp.nu, arms in ex_misc2 (X) and ex_src2 ---
+# --- (W) plus explicit dispatcher lines (the ?? defaults would ---
+# --- silently no-op). Directed guest tests/guests/rorv.s. ---
+# --- Appended so op numbers stay stable. ---
+rorv   | 10011010110mmmmm001011nnnnnddddd | - | rd,rn,rm | misc rorv
+rorv.w | 00011010110mmmmm001011nnnnnddddd | - | rd,rn,rm | misc rorv
+
+# --- scalar FP precision converts (FCVT between S and D), M5b zig ---
+# --- calibration wall #3: 0x1e624000 = fcvt s0, d0 (zig file offsets ---
+# --- 0x54012b4, 0x579250c, 0x5d73c28, 0x5d73e54, 0x5d7b760). The ---
+# --- table had fmov register copies but no precision converts. ---
+# --- Patterns = probe word bits 31:10 fixed, rn = bits 9:5, rd = ---
+# --- bits 4:0 — verified bit-for-bit against clang+llvm-objdump: ---
+# --- fcvt s0,d0 = 0x1e624000, fcvt s1,d1 = 0x1e624021 (rn=1, rd=1 ---
+# --- round-trip extracts rn=1 rd=1), fcvt d0,s0 = 0x1e22c000, ---
+# --- fcvt d1,s1 = 0x1e22c021. Collision-checked against all 343 ---
+# --- existing pattern rows: no existing row matches either probe ---
+# --- word, and no existing row's fixed bits are compatible with ---
+# --- the new patterns (no shadowing in either decode direction). ---
+# --- Half-precision forms (fcvt s,h / h,s / d,h / h,d: probes ---
+# --- 0x1ee24000 / 0x1e23c000 / 0x1ee2c000 / 0x1e63c000, also ---
+# --- collision-free) are deliberately NOT added yet: NURL has no ---
+# --- f16 type, so their semantics need integer bit manipulation; ---
+# --- add only if an executed word walls on them. Semantics: ---
+# --- fcvt.s.d truncates D to S (round-to-nearest-even, host FPU ---
+# --- via NURL f->f32 coercion); fcvt.d.s extends S to D exactly. ---
+# --- Bit casts at the register-file boundary go through the ---
+# --- allowlisted stdlib floatbits surface (see safety.sh). ---
+# --- Executor arms in interp.nu (ex_fp) plus explicit dispatcher ---
+# --- lines (the ?? defaults would silently no-op). Directed guest ---
+# --- tests/guests/fcvt.s. Appended so op numbers stay stable. ---
+fcvt.s.d | 0001111001100010010000nnnnnddddd | - | sd,dn | fcvt sd
+fcvt.d.s | 0001111000100010110000nnnnnddddd | - | dd,sn | fcvt ds
+
+# --- signed/unsigned integer -> scalar FP converts (SCVTF/UCVTF),
+# --- M5b zig calibration wall #4: 0x1e620100 = scvtf d0, w8 (zig
+# --- file offsets 0x59f7e90, 0x59f7ec0, 0x5e2b640, 0xafe0094,
+# --- 0xafe01b4). All 8 forms (scvtf/ucvtf x S/D dest x W/X source)
+# --- probed with clang+llvm-objdump: scvtf s0,w1 = 0x1e220020,
+# --- scvtf d0,w1 = 0x1e620020, scvtf s0,x1 = 0x9e220020, scvtf
+# --- d0,x1 = 0x9e620020, ucvtf s0,w1 = 0x1e230020, ucvtf d0,w1 =
+# --- 0x1e630020, ucvtf s0,x1 = 0x9e230020, ucvtf d0,x1 = 0x9e630020;
+# --- rn=3/rd=2 siblings assembled for 4 forms (0x1e220062,
+# --- 0x9e620062, 0x1e230062, 0x9e630062) confirm rn = bits 9:5,
+# --- rd = bits 4:0; the wall word 0x1e620100 (rn=8) confirms too.
+# --- Patterns = probe bits 31:10 fixed + nnnnn + ddddd.
+# --- Collision-checked against all 345 existing pattern rows: no
+# --- probe word matches an existing row, no fixed-bit compatibility
+# --- (no shadowing either direction), and the 8 new patterns are
+# --- pairwise disjoint. Semantics: signed (scvtf) / unsigned
+# --- (ucvtf) integer -> FP, round-to-nearest-even (FPCR default);
+# --- W sources sign-extend (scvtf) / zero-extend (ucvtf) from
+# --- 32 bits. NURL `# f32` / `# f` casts from i / u64 are exactly
+# --- sitofp / uitofp with RNE (verified empirically with a scratch
+# --- program: 2^24+1 -> 2^24 tie-to-even, i64 max -> 2^63, u64
+# --- all-ones -> 2^64 not -1.0). Executor arms in interp.nu
+# --- (ex_icvt) plus explicit dispatcher lines. Directed guest
+# --- tests/guests/scvtf.s. Appended so op numbers stay stable.
+scvtf.s.w | 0001111000100010000000nnnnnddddd | - | sd,wn | icvt sw
+scvtf.d.w | 0001111001100010000000nnnnnddddd | - | dd,wn | icvt dw
+scvtf.s.x | 1001111000100010000000nnnnnddddd | - | sd,xn | icvt sx
+scvtf.d.x | 1001111001100010000000nnnnnddddd | - | dd,xn | icvt dx
+ucvtf.s.w | 0001111000100011000000nnnnnddddd | - | sd,wn | icvt sw
+ucvtf.d.w | 0001111001100011000000nnnnnddddd | - | dd,wn | icvt dw
+ucvtf.s.x | 1001111000100011000000nnnnnddddd | - | sd,xn | icvt sx
+ucvtf.d.x | 1001111001100011000000nnnnnddddd | - | dd,xn | icvt dx
+
+# --- ASIMD scalar-lane integer -> FP converts (scvtf/ucvtf s/d forms),
+# --- M5b zig calibration wall #5: 0x5e21d800 = scvtf s0, s0 (zig file
+# --- offsets 0x5d7e52c, 0x6312c08, 0x63c9904, 0x6d40438). These are
+# --- the ASIMD *scalar* forms: they convert only the LOW lane of the
+# --- source vector (signed/unsigned int -> float, RNE) and ZERO the
+# --- upper bits of the destination — verified by executing the words
+# --- under qemu-aarch64 with .inst probes: 0x5e21d800 on lanes
+# --- {3,-1,2^31-1,-2^31} gives {3.0f,0,0,0}; 0x5e61d800 (scvtf d0,d0)
+# --- on low64=-3 gives -3.0 with upper 64 zeroed; 0x7e61d800 (ucvtf
+# --- d0,d0) on low64=2^64-1 gives 2^64; 0x7e21d800 (ucvtf s0,s0) on
+# --- low32=2^32-1 gives 2^32. clang assembles the mnemonics scvtf
+# --- s0,s1 = 0x5e21d820, scvtf d0,d1 = 0x5e61d820, ucvtf s0,s1 =
+# --- 0x7e21d820, ucvtf d0,d1 = 0x7e61d820 (rn=1 probes; the wall
+# --- word is the rn=0 form). The size=00/10 siblings (0x5e01d820,
+# --- 0x5e41d820, 0x7e01d820, 0x7e41d820) are UNALLOCATED — all four
+# --- SIGILL under qemu — so only size 01 (S) and 11 (D) get rows.
+# --- Patterns = probe bits 31:10 fixed + nnnnn + ddddd; collision-
+# --- checked against all 353 existing rows (no probe hits, no
+# --- fixed-bit compatibility, pairwise disjoint). The VECTOR forms
+# --- (scvtf v0.4s,v1.4s = 0x4e21d820 etc., b28=0) are deliberately
+# --- not added yet: run-and-fix adds executed words only. Executor
+# --- arms in ex_icvt (interp.nu) + dispatcher line. Directed guest
+# --- tests/guests/scvtf2.s. Appended so op numbers stay stable.
+scvtf.s.s | 0101111000100001110110nnnnnddddd | - | sd,sn | icvt ss
+scvtf.d.d | 0101111001100001110110nnnnnddddd | - | dd,dn | icvt dd
+ucvtf.s.s | 0111111000100001110110nnnnnddddd | - | sd,sn | icvt ss
+ucvtf.d.d | 0111111001100001110110nnnnnddddd | - | dd,dn | icvt dd
+
+# --- mrs MIDR_EL1 (M5b zig cc wall: zig's CPU detection reads it; ---
+# --- qemu-user 8.2 answers 0x000f0510 in user mode without SIGILL —
+# --- probed with a directed guest on both sides. Real hardware traps
+# --- MIDR_EL1 at EL0; the fidelity target is the qemu-user reference
+# --- machine profile (same justification class as AT_HWCAP=0), so the
+# --- emulator returns the probed reference value 0x000f0510. ---
+# --- Encoding probed with clang+llvm-objdump: mrs x0, midr_el1 = ---
+# --- 0xd5380000; sibling mrs x5 = 0xd5380005 confirms rd = b4:0. ---
+# --- Collision-checked against all 357 existing rows: no probe hit, ---
+# --- no fixed-bit overlap. Executor arm in ex_sys (interp.nu) plus ---
+# --- an explicit dispatcher line (appended op numbers sit above the ---
+# --- ex_sys range check). Appended so op numbers stay stable. ---
+mrs.midr_el1 | 110101010011100000000000000ddddd | - | rd | sys mrs MIDR_EL1
+
+# --- ASIMD load/store single structure to one lane (ld1/ld2/ld3/ld4/ ---
+# --- st1/st2/st3/st4 lane forms; M5b zig cc wall: 0x0d400640 = ---
+# --- ld1 { v0.b }[1], [x18]). Three rows split by the element-class ---
+# --- bits b15:b14 (00=.b, 01=.h, 10=.s/.d; 11 is unallocated and ---
+# --- decodes to nothing). All 35 probe words (clang+llvm-objdump) ---
+# --- match exactly their class row; collision-checked against all ---
+# --- 357 existing rows (no overlap, pairwise disjoint). Field map ---
+# --- (empirical, from the probes): Q=b30, post=b23, L=b22 (1=load), ---
+# --- count = 1 + b21 + 2*b13, Rm=b20:16 (post-index register; 31 = ---
+# --- immediate step esize*count; must be 0 when post=0), S=b12, ---
+# --- size=b11:10, Rn=b9:5, Rt=b4:0. Lane index per class: .b = ---
+# --- Q:S:size, .h = Q:S:b11 (b10 must be 0), .s = Q:S (size must be ---
+# --- 00), .d = Q (size must be 01 and S must be 0). Semantics ---
+# --- proven with qemu .inst probes: memory address = Rn + k*esize ---
+# --- (the lane index selects only the register lane), other lanes ---
+# --- and the Q=0 upper 64 bits are PRESERVED (true read-modify- ---
+# --- write, unlike full-vector writes), post-index advances Rn by ---
+# --- esize*count (Rm=31) or X[Rm]. Unallocated combinations stop ---
+# --- the machine (executor validation). Executor: ex_lane1 in ---
+# --- interp.nu + dispatcher lines. Directed guest: tests/guests/ ---
+# --- lane1.s. Appended so op numbers stay stable. ---
+ldst1.lane.b  | 0i001101iiiiiiii00iiiinnnnnddddd | - | rt,rn | ls1lane b
+ldst1.lane.h  | 0i001101iiiiiiii01iiiinnnnnddddd | - | rt,rn | ls1lane h
+ldst1.lane.sd | 0i001101iiiiiiii10iiiinnnnnddddd | - | rt,rn | ls1lane sd
+
+# --- ASIMD scalar pairwise add (addp d, v.2d; M5b zig cc wall: ---
+# --- 0x5ef1b800 = addp d0, v0.2d). Exists ONLY in the scalar .2d ---
+# --- form (clang rejects .b/.h/.s and .1d). Fixed-bit pattern ---
+# --- 0101111011110001101110 + rn=b9:5 + rd=b4:0; probes ---
+# --- 0x5ef1b800/0x5ef1b821/0x5ef1bbe5 all match; collision-checked ---
+# --- against all 361 existing rows (ALL CLEAN). The vector addp ---
+# --- forms decode to the existing neon.3same row (opc5 10111) and ---
+# --- the across-lane family requires b28=0, so this row is ---
+# --- disjoint from both. Semantics proven with qemu .inst probes ---
+# --- (guest /tmp/addp3.s): result = WRAPPING u64 lane0 + lane1 of ---
+# --- V[rn], written to the LOW 64 of V[rd] with the upper 64 ---
+# --- ZEROED (scalar write rule); lanes are snapshotted before the ---
+# --- write so rd == rn is safe; rn = 31 reads V31. Executor: ---
+# --- ex_sys arm + explicit dispatcher line. Directed guest: ---
+# --- tests/guests/addp.s. Appended so op numbers stay stable. ---
+addp.scalar | 0101111011110001101110nnnnnddddd | - | rd,rn | sys addp scalar
+
+# ── floating point: classes by their encoding, taken apart by the engine ──
+fp.three     | 000111110iimmmmmiaaaaannnnnddddd | - | rd,rn,rm,ra | fp
+fp.two       | 000111100i1mmmmmiiii10nnnnnddddd | - | rd,rn,rm | fp
+fcsel        | 000111100i1mmmmmcccc11nnnnnddddd | - | rd,rn,rm,c | fp
+fccmp        | 000111100i1mmmmmcccc01nnnnniiiii | - | rn,rm | fp
+fcmp         | 000111100i1mmmmm001000nnnnniiiii | - | rn,rm | fp
+fmov.imm     | 000111100i1iiiiiiii10000000ddddd | - | rd | fp
+fabs         | 000111100i100000110000nnnnnddddd | - | rd,rn | fp
+fneg.fsqrt   | 000111100i100001i10000nnnnnddddd | - | rd,rn | fp
+frint        | 000111100i1001iii10000nnnnnddddd | - | rd,rn | fp
+fcvt.int     | i00111100i1ii00i000000nnnnnddddd | - | rd,rn | fp
+fcvta.int    | i00111100i10010i000000nnnnnddddd | - | rd,rn | fp
+fcvt.fixed   | i00111100i0ii0iiiiiiiinnnnnddddd | - | rd,rn | fp
+
+# ── vectors: operations by element, and the scalar forms ──
+neon.element | 0ii01111iiiiiiiiiiiii0nnnnnddddd | - | vd,vn,vm | vector
+one.element  | 01i11111iiiiiiiiiiiii0nnnnnddddd | - | vd,vn,vm | vector
+one.3same    | 01i11110ii1mmmmmiiiii1nnnnnddddd | - | vd,vn,vm | vector
+one.3diff    | 01i11110ii1mmmmmiiii00nnnnnddddd | - | vd,vn,vm | vector
+one.2misc    | 01i11110ii100000iiii10nnnnnddddd | - | vd,vn | vector
+one.2misc.10 | 01i11110ii1000010iii10nnnnnddddd | - | vd,vn | vector
+one.2misc.18 | 01i11110ii10000110ii10nnnnnddddd | - | vd,vn | vector
+one.2misc.1c | 01i11110ii100001110010nnnnnddddd | - | vd,vn | vector
+one.2misc.1d | 01i111101i100001110110nnnnnddddd | - | vd,vn | vector
+one.2misc.1e | 01i11110ii100001111i10nnnnnddddd | - | vd,vn | vector
+one.pair     | 01111110ii11000iiiii10nnnnnddddd | - | vd,vn | vector
+one.dup      | 01011110000iiiii000001nnnnnddddd | - | vd,vn | vector
+
+# the control register takes rounding to nearest-even only; the status
+# register is not kept
+msr.fpcr     | 110101010001101101000100000ddddd | - | rd | sys msr FPCR
+msr.fpsr     | 110101010001101101000100001ddddd | - | rd | sys msr FPSR
+
+# exclusive pairs, and giving up the mark
+clrex        | 11010101000000110011iiii01011111 | - | - | sys clrex
+ldxp         | 1i00100001111111iaaaaannnnnddddd | - | rd,ra,mem | excl pair
+stxp         | 1i001000001mmmmmiaaaaannnnnddddd | - | rs,rd,ra,mem | excl pair
+
+# ── what else Armv8.0 has: classes again ──
+adds.reg.lsr | i0101011010mmmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+adds.reg.asr | i0101011100mmmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+and.ror      | i000101011immmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+orr.ror      | i010101011immmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+eon.ror      | i1001010111mmmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+ands.ror     | i110101011immmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted
+ldst.np      | i01010000iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.w.pre   | 001010011iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldpsw.post   | 0110100011iiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldpsw.pre    | 0110100111iiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.v.np    | ii1011000iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.s       | 001011010iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.s.post  | 001011001iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.s.pre   | 001011011iiiiiiiiaaaaannnnnddddd | - | rd,ra | pair
+ldst.user    | ii111000ii0iiiiiiiii10nnnnnddddd | - | rd | single
+ldursb       | 001110001i0iiiiiiiii00nnnnnddddd | - | rd | single
+prfum        | 11111000100iiiiiiiii00nnnnniiiii | - | - | nothing
+dc.cvac      | 110101010000101101111010001ddddd | - | rd | nothing
+dc.cvau      | 110101010000101101111011001ddddd | - | rd | nothing
+dc.civac     | 110101010000101101111110001ddddd | - | rd | nothing
+ic.ivau      | 110101010000101101110101001ddddd | - | rd | nothing
+rev16        | 1101101011000000000001nnnnnddddd | - | rd,rn | src1 rev
+fmov.x.top   | 1001111010101110000000nnnnnddddd | - | rd,rn | fmov top
+fmov.top.x   | 1001111010101111000000nnnnnddddd | - | rd,rn | fmov top
+fcvt.from.h  | 0001111011100010i10000nnnnnddddd | - | rd,rn | fcvt half
+fcvt.to.h    | 000111100i100011110000nnnnnddddd | - | rd,rn | fcvt half
+brk          | 11010100001iiiiiiiiiiiiiiii00000 | - | - | brk

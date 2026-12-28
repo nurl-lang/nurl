@@ -1,0 +1,28 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_call_named_order_moves.nu:12:28: error: argument 'x' is named out of the order 'take' declares, and 'take' takes an argument over ('sink') or changes one in place ('inout'): what such a call moves and changes is followed in declared order only. Give the arguments in the order: x y.
+@ a → v { ( take y : `b` x : `a` ) }
+                         ^
+compiler/tests/diag_call_named_order_moves.nu:16:19: error: argument 'x' is named out of the order 'put' declares, and 'put' takes an argument over ('sink') or changes one in place ('inout'): what such a call moves and changes is followed in declared order only. Give the arguments in the order: x y.
+    ( put y : `b` x : n )
+                  ^
+compiler/tests/diag_call_named_order_moves.nu:19:28: error: call to 'take' has no parameter named 'z'. Named arguments must match the declared parameter names exactly — check the declaration, or pass them positionally in declaration order.
+@ c → v { ( take x : `b` z : `a` ) }
+                         ^
+compiler/tests/diag_call_named_order_moves.nu:21:28: error: argument 'x' of 'take' is given twice: here by name, and before it. Drop one of them.
+@ d → v { ( take x : `b` x : `a` ) }
+                         ^
+compiler/tests/diag_call_named_order_moves.nu:23:28: error: a positional argument cannot follow a named one — once you write 'name: value', every later argument must be named too. Either name them all from that point, or pass them all positionally in declaration order.
+@ e → v { ( take x : `b` `a` ) }
+                         ^
+compiler/tests/diag_call_named_order_moves.nu:25:13: error: call to 'take' is missing required argument 'x', and that parameter declares no default. A parameter is optional only when its declaration gives it one ('@ f i width = 10 → v'); every other parameter must be supplied, and there is no overloading to fall back on. Pass it positionally in declaration order, name it ('name : value'), or give it a default at the declaration.
+@ f → v { ( take y : `b` ) }
+          ^
+compiler/tests/diag_call_named_order_moves.nu:29:20: error: 'v:' names an argument of 'vec_push', and only the arguments of an ordinary function can be named: not those of a generic or foreign function, a method or a closure. Drop the name and give the arguments in the order they are declared in.
+    ( vec_push [i] v : w x : 3 )
+                   ^
+compiler/tests/diag_call_named_order_moves.nu:34:11: error: 'x:' names an argument of 'k', and only the arguments of an ordinary function can be named: not those of a generic or foreign function, a method or a closure. Drop the name and give the arguments in the order they are declared in.
+    ^ ( k x : 3 )
+          ^
+error: aborting due to 8 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

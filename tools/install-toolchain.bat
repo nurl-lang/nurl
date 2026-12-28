@@ -54,11 +54,11 @@ REM source tree look like another directory, and the source tree may be
 REM read-only.
 if exist "!PREFIX!\" (
   set "PROBE=.nurl-install-probe-!RANDOM!!RANDOM!"
-  type nul > "!PREFIX!\!PROBE!" || ( echo ERROR: cannot write in !PREFIX! 1>&2 & exit /b 1 )
+  type nul > "!PREFIX!\!PROBE!" || ( echo ERROR: cannot write in !PREFIX! 1>&2 & goto exit_1 )
   set "SAME=0"
   if exist "!ROOT!\!PROBE!" set "SAME=1"
   del /q "!PREFIX!\!PROBE!"
-  if "!SAME!"=="1" ( echo ERROR: NURL_HOME is this source tree - install to another directory 1>&2 & exit /b 1 )
+  if "!SAME!"=="1" ( echo ERROR: NURL_HOME is this source tree - install to another directory 1>&2 & goto exit_1 )
 )
 
 REM The installer owns build\, stdlib\, docs\, zig\, formal\ and the driver in the
@@ -359,3 +359,8 @@ if exist "!PREFIX!\env.bat"  del /q "!PREFIX!\env.bat"
 if exist "!MARK!"            del /q "!MARK!"
 echo Removed NURL toolchain from !PREFIX!
 exit /b 0
+
+REM `exit /b 1` in a block inside another one loses its code under `cmd /c`
+REM where the outer block goes on after it: the caller reads 0. So it is done here.
+:exit_1
+exit /b 1

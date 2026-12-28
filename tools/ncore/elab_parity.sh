@@ -105,6 +105,7 @@ EXPECT_CERTIFY="host_answers_a_batch_of_datagrams host_answers_from_a_moved_vec_
     view_handed_to_a_raw_text_parameter view_handed_to_a_raw_text_parameter_after_its_string_moved_refused
     buffers_beside_a_view view_beside_a_buffer_read_after_its_source_moved_refused
     view_of_a_buffer_beside_a_view_kept_across_its_push_refused values_handed_on
+    reader_of_its_own_over_a_parameters_view reader_of_its_own_read_after_its_source_moved_refused
     literal_handed_straight_to_a_sink"
 
 # (the list is copied aside first: it may be the work directory's own

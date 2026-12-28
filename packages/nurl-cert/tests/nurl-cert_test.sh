@@ -238,7 +238,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     host_answers_a_batch_of_datagrams \
-    buffers_beside_a_view values_handed_on \
+    buffers_beside_a_view values_handed_on reader_of_its_own_over_a_parameters_view \
     | sort | tr '\n' ' ')
 # (their number is the list's: written out, two changes that each add a
 # program merge cleanly into a wrong one)
@@ -1698,9 +1698,9 @@ EOF3
 # A construct N.cap does not reach yet fails closed (AGORA-1038): a foreign
 # call reached through a `dyn` method (its `virt` call, and the `%dyn.T` type,
 # are not translated): `announce` has no term, `main` is an open stub, and the
-# claim still names standard output, by the method's body (AGORA-1644). Where
-# the program has no term (what makes its global has none), it is
-# `unsupported`, N.cap stays open, and the bundle claims no capabilities and
+# claim still names standard output, by the method's body (AGORA-1644); so
+# it does where that runs while a global is made that has no term (`dynu`).
+# Where nothing of the program has a term (`none`), it is `unsupported`, N.cap stays open, and the bundle claims no capabilities and
 # holds no Caps.lean. (AGORA-1639) One in a
 # module global's initialiser is N.cap's: `main` does nothing, `mk` prints,
 # and the claim names standard output, by `mk`.
@@ -1749,18 +1749,33 @@ sys.exit(0 if nc["status"] == "assumed" and any("speak__Dog" in x for x in cl["s
 EOF3
 then ok "dynp: what a dyn method prints is N.cap's, though its caller has no term (AGORA-1644)"
 else bad "dynp: N.cap of a dyn method (rc $crc, $vrc)"; tail -3 "$NC/dynp.out"; fi
-for n in dynu; do
-    "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1 || true
-    if [ ! -e "$NC/$n.cert/Caps.lean" ] && python3 - "$NC/$n.cert/manifest.json" <<'EOF3'
+"$C" certify "$NC/dynu.nu" "${CA[@]}" > "$NC/dynu.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && python3 - "$NC/dynu.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1]))
+cl = {c["class"]: c["chain"] for c in m["capabilities"]["classes"]}
+sys.exit(0 if any("speak__Dog" in x for x in cl["stdio.out"]) else 1)
+EOF3
+then ok "dynu: what a dyn method prints while a global with no term is made is N.cap's (AGORA-1644)"
+else bad "dynu: N.cap of a global's maker with no term (rc $crc)"; tail -3 "$NC/dynu.out"; fi
+cat > "$NC/none.nu" <<'EOF3'
+unsafe @ raw_of * u p → *u { ( nurl_println `raw` ) ^ p }
+
+unsafe @ main → i {
+    : *u p ( raw_of # *u `a` )
+    ^ # i . p 0
+}
+EOF3
+"$C" certify "$NC/none.nu" "${CA[@]}" > "$NC/none.out" 2>&1 || true
+if [ ! -e "$NC/none.cert/Caps.lean" ] && python3 - "$NC/none.cert/manifest.json" <<'EOF3'
 import json, sys
 m = json.load(open(sys.argv[1]))
 nc = [c for c in m["claims"] if c["id"] == "N.cap"]
 sys.exit(0 if m["program"]["verdict"] == "unsupported" and len(nc) == 1 and nc[0]["status"] == "open"
          and "capabilities" not in m else 1)
 EOF3
-    then ok "$n: N.cap fails closed (unsupported, open, no capabilities)"
-    else bad "$n: N.cap fails closed"; tail -3 "$NC/$n.out"; fi
-done
+then ok "a program of which nothing has a term: N.cap fails closed (unsupported, open, no capabilities)"
+else bad "a program of which nothing has a term: N.cap fails closed"; tail -3 "$NC/none.out"; fi
 "$C" certify "$NC/globp.nu" "${CA[@]}" > "$NC/globp.out" 2>&1; crc=$?
 "$C" verify "$NC/globp.cert" --formal "$ROOT/formal" > "$NC/globp.vout" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$NC/globp.cert/manifest.json" "$NC/globp.cert/Caps.lean" <<'EOF3'
@@ -2859,9 +2874,9 @@ sys.exit(0 if st["shelf"] == st["main"] == "conditional" and st["sort_in_place"]
 EOF3
 then ok "a function that calls one the program does not hold is assumed, the closure it hands on among its callees (AGORA-1644)"
 else bad "a call of a function the program does not hold (AGORA-1644, rc $crc, $vrc)"; head -3 "$NC/cnh.out"; fi
-if grep -q "^unsupported: .*: not translated (.*), and it can not be assumed either (" "$NC/dynu.out"; then
+if grep -q "^unsupported: .*: not translated (.*), and it can not be assumed either (" "$NC/none.out"; then
     ok "a program with no term: the reason names the function that is neither translated nor assumed (AGORA-1644)"
-else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynu.out"; fi
+else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/none.out"; fi
 # (AGORA-1678) A stub of a program's own function says all its summary says,
 # or is not made: a closure it hands back that will grow what it was handed,
 # a view it stores beside the value viewed, a buffer moved through another
@@ -6539,8 +6554,8 @@ for nm in raw_internal internal; do
     else bad "a function with no term named $nm"; head -3 "$UR/ni.out" | sed 's/^/        /'; fi
 done
 # (each tampered with alone, its hash made again, so that verify fails for it)
-ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
-    rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
+ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean), of which program's bundle
+    rm -rf "$UR/w"; cp -r "$UR/${4:-function_with_no_term}.cert" "$UR/w"
     python3 - "$UR/w" "$3" <<'EOF' || { bad "verify: $1: the bundle could not be edited"; return; }
 import hashlib, json, sys
 d = sys.argv[1]; m = json.load(open(d + "/manifest.json", encoding="utf-8")); t = open(d + "/Program.lean", encoding="utf-8").read()
@@ -6611,9 +6626,81 @@ EOF
 then ok "numbers, text and an option's payload read out of what is lent and handed on: every function checked; verifies"
 else bad "values read out of what is lent (certify rc $crc, verify rc $vrc)"; tail -8 "$UR/vr.out" | sed 's/^/        /'; grep FAIL "$UR/vr.vout" | sed 's/^/        /'; fi
 
+for n in a_reader_handed_on what_a_literal_keeps numbers_of_an_element_pushed_into_another_vec; do
+    cp "packages/nurl-cert/tests/$n.nu" "$UR/"
+    "$C" certify "$UR/$n.nu" "${CA[@]}" > "$UR/$n.out" 2>&1; crc=$?
+    "$C" verify "$UR/$n.cert" --formal "$ROOT/formal" > "$UR/$n.vout" 2>&1; vrc=$?
+    if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/$n.out" && python3 - "$UR/$n.cert/manifest.json" <<'EOF'
+import json, sys
+st = {f["name"]: f["status"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+# (back_to gives an `inout` struct a value whole: assumed)
+assert {n for n, s in st.items() if s != "conditional"} == ({"back_to"} if "back_to" in st else set()), st
+EOF
+    then ok "$n: checked, the term the kernel's; verifies"
+    else bad "$n (certify rc $crc, verify rc $vrc)"; tail -8 "$UR/$n.out" | sed 's/^/        /'; grep FAIL "$UR/$n.vout" | sed 's/^/        /'; fi
+done
+
+echo "== 3x. a global whose maker has no term is a hole, and costs the program what reads it (AGORA-1644)"
+cp packages/nurl-cert/tests/global_with_no_term.nu "$UR/"
+nt="$UR/global_with_no_term"
+"$C" certify "$nt.nu" "${CA[@]}" > "$UR/gh.out" 2>&1; crc=$?
+"$C" verify "$nt.cert" --rebuild --nurlc "$NURLC" --formal "$ROOT/formal" > "$UR/gh.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/gh.out" \
+    && grep -q '^def globals : List (Nat × Ty) := \[(0, (.lk .int)), (0, .rv)\]$' "$nt.cert/Program.lean" && grep -q '^def holes : List Nat := \[1\]$' "$nt.cert/Program.lean" \
+    && grep -q "C.Fills holes (C.decls globals) D →" "$nt.cert/Claims.lean" && grep -q "C.HolesOK P' (spawns ++ ex) holes M D →" "$nt.cert/Claims.lean" \
+    && python3 - "$nt.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+st = {f["name"]: f for f in m["coverage"]["functions"]}
+assert st["count_blank"]["status"] == st["total"]["status"] == "conditional", st
+assert st["raw_blank"]["status"] == st["raw_n"]["status"] == st["main"]["status"] == "unsupported", st
+assert "as raw_blank, whose global it reads, is none" in st["raw_n"]["reason"], st["raw_n"]
+row = [r for r in m["ledger"] if r["id"] == "left-out-globals"]
+assert len(row) == 1 and "makes at start: g_raw (def holes" in json.dumps(row[0]), row
+cited = sorted(c["id"] for c in m["claims"] if "left-out-globals" in c.get("premises", []) and c["id"] != "M.unsafe")
+assert all(c in json.dumps(row[0]) for c in cited), (cited, row)
+assert all("left-out-globals" in c["premises"] for c in m["claims"] if c["id"].startswith("M.") and c["id"] != "M.unsafe"), m["claims"]
+EOF
+then ok "a global no term makes: its place is a hole, what reads it is left out, the rest and the other global are checked; verifies"
+else bad "a global whose maker has no term (certify rc $crc, verify rc $vrc)"; tail -9 "$UR/gh.out" | sed 's/^/        /'; grep FAIL "$UR/gh.vout" | sed 's/^/        /'; fi
+# …but a global made by what can start a thread is no hole: certify says so, as
+# verify would.
+sed 's/^unsafe @ raw_blank → ( Locked Raw ) {/@ starts → v { ?? ( thread_spawn_owned \\ → v { ( nurl_print `t` ) } ) { T t → ( thread_join t ) F _ → {} } }\n\nunsafe @ raw_blank → ( Locked Raw ) { ( starts )/' \
+    packages/nurl-cert/tests/global_with_no_term.nu > "$UR/gt.nu"
+"$NURLC" "$UR/gt.nu" > /dev/null 2>&1; nrc=$?
+"$C" certify "$UR/gt.nu" "${CA[@]}" > "$UR/gt.out" 2>&1; crc=$?
+if [ "$nrc" = 0 ] && [ "$crc" = 2 ] && grep -q "unsupported: the global g_raw is set at start by raw_blank, which can start a thread" "$UR/gt.out"; then
+    ok "a global with no term made by what can start a thread: unsupported, no hole"
+else bad "a global with no term made by what can start a thread (nurlc $nrc, certify $crc)"; tail -3 "$UR/gt.out" | sed 's/^/        /'; fi
+ntamper "the row of the hole naming another global" "the trust ledger is the one certify writes" 'r = [r for r in m["ledger"] if r["id"] == "left-out-globals"][0]; k = [k for k in r if isinstance(r[k], str) and "g_raw" in r[k]][0]; r[k] = r[k].replace("g_raw", "g_count")' global_with_no_term
+ntamper "a hole's place given as another global's" "Lean proves Cert.elab .*error: Tactic" 't = t.replace("def holes : List Nat := [1]", "def holes : List Nat := [0]")' global_with_no_term
+ntamper "a hole given a maker and a type" "Lean proves Cert.elab .*error: Tactic" 't = t.replace("(0, .rv)]", "(1, .int)]")' global_with_no_term
+ntamper "the holes left unsaid" "Claims.lean is the claims' template, byte for byte" 't = t.replace("def holes : List Nat := [1]\n", "")' global_with_no_term
+ntamper "a place that no global has" "Lean proves Cert.elab .*error: Tactic" 't = t.replace("def holes : List Nat := [1]", "def holes : List Nat := [1, 7]")' global_with_no_term
+
+echo "== 3y. a function of many bindings, however shallow (AGORA-1644)"
+# (Lean's code of a definition recurses once a binding: 1,600 of them, in
+# blocks side by side, are past the bound that the nesting alone asks for)
+python3 - "$UR/many_bindings.nu" <<'EOF'
+import sys
+o = ["@ next i n → i { ^ + n 1 }", "", "@ many i n → i {", "    : ~ i got 0"]
+for b in range(40):
+    o.append(f"    ? > n {b} {{")
+    for k in range(40):
+        o.append(f"        : i a{k} ( next {'n' if k == 0 else f'a{k - 1}'} )")
+    o.append("        = got + got a39")
+    o.append("    } {}")
+o += ["    ^ got", "}", "", "@ main → i { ^ ( many 3 ) }"]
+open(sys.argv[1], "w").write("\n".join(o) + "\n")
+EOF
+"$C" certify "$UR/many_bindings.nu" "${CA[@]}" > "$UR/mb.out" 2>&1; crc=$?
+"$C" verify "$UR/many_bindings.cert" --formal "$ROOT/formal" > "$UR/mb.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$UR/mb.out"; then ok "a function of 1,600 bindings side by side: proved, verifies"
+else bad "a function of many bindings (certify rc $crc, verify rc $vrc)"; tail -3 "$UR/mb.out" | sed 's/^/        /'; grep FAIL "$UR/mb.vout" | sed 's/^/        /'; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0
@@ -6768,6 +6855,50 @@ if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$MK/stub.out" && grep -q '^def a
     && grep -A2 '^def fn1 ' "$MK/stub.cert/Program.lean" | grep -q '(.edit true 0 (.trunc (.lit 0)))'; then
     ok "a left-out function that pushes into a payload: its stub says so, Cert.elab proved (AGORA-1351)"
 else bad "a left-out function that pushes into a payload (AGORA-1351, certify $crc)"; tail -5 "$MK/stub.out" | sed 's/^/        /'; fi
+# (AGORA-1644) …and one that changes a field, of a struct of its own (no change
+# through a borrow, as its body has none) or of one lent to it (one).
+cat > "$MK/sf.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+// Functions the translation leaves out (each reads `t`, a slice held in a
+// struct), which change a field of a struct: of their own, or one lent them.
+: Log { ( Vec i ) at String text }
+: Tab { [i t i n }
+
+@ own_push Tab k i n → i {
+    : Log l @ Log { ( vec_new [i] ) ( string_new ) }
+    ( vec_push [i] . l at n )
+    ^ + ( vec_len [i] . l at ) . . k t length
+}
+
+@ own_text Tab k → i {
+    : Log l @ Log { ( vec_new [i] ) ( string_new ) }
+    ( string_push_int . l text 7 )
+    ^ + ( string_len . l text ) . . k t length
+}
+
+@ lent_push Tab k Log l i n → i {
+    ( vec_push [i] . l at n )
+    ^ + ( vec_len [i] . l at ) . . k t length
+}
+
+@ main → i {
+    : Tab k @ Tab { [i | 1 2] 1 }
+    : Log l @ Log { ( vec_new [i] ) ( string_new ) }
+    : i a ( own_push k 4 )
+    : i b ( own_text k )
+    : i c ( lent_push k l 5 )
+    ^ - + + a b c 9
+}
+EOF
+"$C" certify "$MK/sf.nu" "${CA[@]}" --out "$MK/sf.cert" > "$MK/sf.out" 2>&1; crc=$?
+"$C" verify "$MK/sf.cert" --formal "$ROOT/formal" > "$MK/sf.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$MK/sf.out" && grep -q '^def assumed : List Nat := \[0, 1, 2\]' "$MK/sf.cert/Program.lean" \
+    && [ "$(grep -c '(.edit true 0 (.trunc (.lit 0)))' "$MK/sf.cert/Program.lean")" = 1 ] \
+    && grep -A2 '^def fn2 ' "$MK/sf.cert/Program.lean" | grep -q '(.edit true 0 (.trunc (.lit 0)))'; then
+    ok "left-out functions that change a field: the stub says so of a lent struct's alone, Cert.elab proved, verifies (AGORA-1644)"
+else bad "left-out functions that change a field (AGORA-1644, certify $crc, verify $vrc)"; tail -5 "$MK/sf.out" | sed 's/^/        /'; grep FAIL "$MK/sf.vout" | sed 's/^/        /'; fi
 # …and the value layer, which has no change through a borrow, refuses one by
 # name, as it does whatever else it has no term for.
 "$NURLC" --emit-core=values tools/ncore/certify/payload_pushed_into_where_it_is_matched.nu > "$MK/pv.core" 2> /dev/null; erc=$?
@@ -6775,6 +6906,33 @@ else bad "a left-out function that pushes into a payload (AGORA-1351, certify $c
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
     ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
 else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (AGORA-1644: nor a struct of buffers copied into a literal, whose copy is
+# declared before it has a value)
+printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair { Name a i n }' \
+    '@ keep Name x → i { : Pair p @ Pair { x 1 } ^ . p n }' '@ main → i { ^ 0 }' > "$MK/cv.nu"
+"$NURLC" --emit-core=values "$MK/cv.nu" > "$MK/cv.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/cv.core" > "$MK/cv.out" 2>&1; vrc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "copied into a literal (values)" "$MK/cv.out"; then
+    ok "a struct of buffers copied into a literal is no term of the value layer: vterm says so (AGORA-1644)"
+else bad "a struct of buffers copied into a literal in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/cv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (a struct of numbers pushed, or put into a literal: the values term erases to
+# the plain one, and the checker accepts it; a borrow is refused by name)
+cat > "$MK/vn.nu" <<'EOF'
+$ `stdlib/core/vec.nu`
+: P { i x i y }
+: W { P a i n }
+@ put inout ( Vec P ) v P p → v { ( vec_push [P] v p ) }
+@ f P p → i { : W w @ W { p 3 } ^ . w n }
+@ main → i { : ~ ( Vec P ) v ( vec_new [P] ) ( put v @ P { 1 2 } ) ^ - + ( vec_len [P] v ) ( f @ P { 1 2 } ) 4 }
+EOF
+"$NURLC" --emit-core=values "$MK/vn.nu" > "$MK/vn.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/vn.core" > "$MK/vn.lean" 2>&1; vrc=$?
+(cd formal && lake env lean "$MK/vn.lean") > "$MK/vn.out" 2>&1; lrc=$?
+"$NURLC" --emit-core=values tools/ncore/certify/reader_of_its_own_read_after_its_source_moved_refused.nu > "$MK/vb.core" 2> /dev/null
+"$C" vterm "$MK/vb.core" > "$MK/vb.out" 2>&1; brc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 0 ] && [ "$lrc" = 0 ] && grep -qx "true" "$MK/vn.out" && [ "$brc" = 2 ] && grep -q "no form for (values)" "$MK/vb.out"; then
+    ok "a struct of numbers handed on in the value layer: its term erases to the plain one, accepted (AGORA-1644)"
+else bad "a struct of numbers handed on in values mode (emit $erc, vterm $vrc, Lean $lrc, a borrow $brc)"; grep -v warning "$MK/vn.out" | head -3 | cut -c1-200 | sed 's/^/        /'; fi
 # (nor has it a loop over a Vec, whose elements it would read by a view)
 "$NURLC" --emit-core=values tools/ncore/certify/foreach_summing_a_vec.nu > "$MK/fv.core" 2> /dev/null; erc=$?
 "$C" vterm "$MK/fv.core" > "$MK/fv.out" 2>&1; vrc=$?

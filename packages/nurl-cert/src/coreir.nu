@@ -579,10 +579,11 @@ $ `stdlib/std/hashmap.nu`
     ^ o
 }
 
-// Is the line t[a, z) an `endfn` line (1), a `fn` line (2)? 0: neither.
+// Is the line t[a, z) an `endfn` line (1), a `fn` line (2), an `init` line (7)?
+// 0: none of them.
 @ core_line_fn ( Slice u ) t i a i z → i {
     : i h ( __cr_head t a z )
-    ^ ? <= h 2 h 0
+    ^ ? | <= h 2 == h 7 h 0
 }
 
 // The kind of line t[a, z) by its first tab-separated column, read in

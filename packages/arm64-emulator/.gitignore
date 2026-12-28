@@ -1,0 +1,13 @@
+*.o
+*.ll
+/arm64-emulator
+tests/*.bin
+tests/*.out
+tests/guests/*.elf
+tests/guests/baremetal/*.bin
+deps/
+nurl.lock
+# third-party fixtures, fetched by hand (docs/DESIGN.md, tests/bin/README.md)
+tests/rootfs-arm64
+tests/alpine
+tests/bin/proot

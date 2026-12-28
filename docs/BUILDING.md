@@ -146,6 +146,45 @@ clang myprogram.ll stdlib/runtime.native.o -lm -lpthread -o myprogram
 > plain `clang` link rejects it with *"file format not recognized"*. The
 > `-lm -lpthread` libraries are required.
 
+### C functions of your own
+
+A program that calls C code of its own declares the functions under `c`, calls
+them from an `unsafe` function that vouches for them, and names their object or
+library files in `NURL_EXTRA_OBJS` when it is built:
+
+```nurl
+& `c` @ add2 i a → i
+
+// SAFETY: add2 takes a number and gives one; it is handed no memory.
+unsafe @ plus_two i a → i { ^ ( add2 a ) }
+
+@ main → i { ( nurl_println_int ( plus_two 40 ) ) ^ 0 }
+```
+
+```bash
+cc -O2 -c mine.c && NURL_EXTRA_OBJS=mine.o ./nurl.sh main.nu
+```
+
+```bat
+clang -O2 -c mine.c -o mine.obj
+set NURL_EXTRA_OBJS=mine.obj
+nurl.bat main.nu
+```
+
+The variable takes several names, and linker flags (`-Llibs -lfoo`), with a space
+between them. On Windows one that has a space, a comma, `;`, `=` or a parenthesis in
+it is quoted (`"C:\my libs\foo.lib"`); on Linux and macOS a name has no space in it.
+On Windows the link runs in a directory of its own. The driver finds an object, a library
+and the directory of a `-L` from yours; a path inside another flag is written whole
+(`-Xlinker /DEF:C:\src\exports.def`).
+`--certify` is refused together with the variable on Windows: a certificate does not
+name what was linked in this way.
+
+Another library name than `c` in the declaration (`` & `sqlite3` ``) is one that the
+toolchain knows: nurlc refuses any other. The driver links the library when the
+program calls one of the functions it looks for. Where the link still misses one,
+name the library in the variable too (`-lopus`).
+
 ## What ends up in the `.ll`
 
 `nurlc` emits only the functions `main` can reach. An import brings in a
