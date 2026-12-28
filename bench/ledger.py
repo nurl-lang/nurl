@@ -187,7 +187,7 @@ class Bench:
         return [out] + [os.path.join(self.work, "out.txt") if p == "OUT" else p for p in args]
 
     def run(self):
-        res = {"label": self.a.label, "tree": sh(["git", "-C", self.tree, "rev-parse", "HEAD"]).decode().strip(),
+        res = {"label": self.a.label, "tree": commit(self.tree),
                "rows": {}}
         outtxt = os.path.join(self.work, "out.txt")
         stdout = os.path.join(self.work, "stdout")
@@ -252,6 +252,10 @@ def human(n):
     return str(n)
 
 
+def commit(tree):
+    return sh(["git", "-C", tree, "rev-parse", "HEAD"]).decode().strip()
+
+
 def turns(a):
     a.no_insns, a.label = True, "turns"
     sides = []
@@ -259,7 +263,7 @@ def turns(a):
         side = argparse.Namespace(**vars(a))
         side.tree, side.work = tree, tempfile.mkdtemp(prefix="ledger-")
         sides.append(Bench(side))
-    res = {"rows": {}}
+    res = {"trees": [commit(a.tree), commit(a.cand)], "rows": {}}
     for name, kind, src, args in sides[0].rows():
         argv = [s.command(name, kind, src, args) for s in sides]
         walls = ([], [])
@@ -279,8 +283,12 @@ def turns(a):
 
 
 def compare(base, cand, timed):
-    b, c = json.load(open(base))["rows"], json.load(open(cand))["rows"]
-    for n, (x, y) in (json.load(open(timed))["rows"] if timed else {}).items():
+    b, c = json.load(open(base)), json.load(open(cand))
+    t = json.load(open(timed)) if timed else {"rows": {}}
+    if timed and t["trees"] != [b["tree"], c["tree"]]:
+        sys.exit("ledger.py: %s is about %s and %s, in this order" % (timed, *t["trees"]))
+    b, c = b["rows"], c["rows"]
+    for n, (x, y) in t["rows"].items():
         if n in b and n in c:
             b[n].update(x)
             c[n].update(y)

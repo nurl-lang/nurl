@@ -7,8 +7,8 @@ not 2500×.
 
 | Geometric mean, baseline / now | self | real (10) | micro (25) | wasm (25) | all 61 rows |
 |---|--:|--:|--:|--:|--:|
-| instructions | 1.11 | 1.64 | 1.02 | 1.03 | 1.11 |
-| wall time | 1.09 | 1.53 | 1.04 | 1.02 | 1.10 |
+| instructions | 1.12 | 1.64 | 1.02 | 1.03 | 1.11 |
+| wall time | 1.16 | 1.51 | 1.05 | 1.01 | 1.10 |
 
 Twenty-five of the sixty-one rows are small loops that already ran as fast as
 the same program in C, and twenty-five more are those programs on our wasm
@@ -19,77 +19,78 @@ that nobody needed.
 ## Every row
 
 The baseline is commit 26715876, frozen before the first change. "Now" is main at
-0a160d2e, ten commits later, with the twelve changes of the next table. The floor is
+c67f8414, 22 commits later, with the twelve changes of the next table and the
+repairs named under it. The floor is
 [measured](#floors), not guessed.
 
 | Row | instructions | × | ms | × | allocations | peak RSS, MiB | system calls | floor ms | ms / floor before | now |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| `self` | 28.64 G → 25.77 G | 1.11 | 7675.1 → 7071.6 | 1.09 | 45.4 M → 43.3 M | 205.2 → 217.6 | 11116 → 11711 | 87.1 | 88.1 | 81.2 |
-| `real/etl_csv` | 1.21 G → 703.4 M | 1.72 | 185.9 → 116.6 | 1.59 | 5.6 M → 2.8 M | 79.7 → 79.8 | 77 → 90 | 19.8 | 9.4 | 5.9 |
-| `real/etl_log` | 3.65 G → 1.37 G | 2.66 | 337.5 → 131.3 | 2.57 | 18.6 M → 9.6 M | 3.9 → 1.7 | 1843 → 1824 | 27.4 | 12.3 | 4.8 |
-| `real/hello` | 270 k → 270 k | 1.00 | 1.1 → 1.1 | 0.99 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 0.8 | 1.4 | 1.4 |
-| `real/http_loop` | 354.6 M → 301.0 M | 1.18 | 376.9 → 377.6 | 1.00 | 530 k → 400 k | 3.6 → 2.4 | 82259 → 84465 | 479.2 | 0.8 | 0.8 |
-| `real/json_events` | 2.44 G → 1.08 G | 2.25 | 403.6 → 200.8 | 2.01 | 3.8 M → 3.0 M | 227.8 → 220.7 | 1465 → 3734 | 39.6 | 10.2 | 5.1 |
-| `real/maps` | 1.76 G → 862.8 M | 2.04 | 616.5 → 361.2 | 1.71 | 4.6 M → 991 k | 76.5 → 72.0 | 265 → 640 | 60.2 | 10.2 | 6.0 |
-| `real/pipeline` | 304.6 M → 284.6 M | 1.07 | 33.1 → 30.0 | 1.11 | 516 → 516 | 16.9 → 16.8 | 53 → 54 | 14.7 | 2.3 | 2.0 |
-| `real/sorting` | 979.0 M → 614.2 M | 1.59 | 153.7 → 110.6 | 1.39 | 1.2 M → 400 k | 39.5 → 36.6 | 246 → 512 | 79.3 | 1.9 | 1.4 |
-| `real/strings` | 2.60 G → 1.20 G | 2.17 | 236.0 → 111.3 | 2.12 | 10.5 M → 4.2 M | 23.5 → 23.7 | 65 → 57 | 32.9 | 7.2 | 3.4 |
-| `real/wordfreq` | 3.30 G → 2.11 G | 1.56 | 480.5 → 303.2 | 1.59 | 8.4 M → 4.2 M | 80.0 → 74.7 | 229 → 422 | 110.8 | 4.3 | 2.7 |
-| `micro/lcg` | 108.3 M → 108.3 M | 1.00 | 40.3 → 40.4 | 1.00 | 1 → 1 | 1.4 → 1.5 | 36 → 36 | 38.1 | 1.1 | 1.1 |
-| `micro/packet_classifier` | 237.8 M → 237.8 M | 1.00 | 70.9 → 68.5 | 1.04 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 66.1 | 1.1 | 1.0 |
-| `micro/ring_write` | 200.3 M → 200.3 M | 1.00 | 44.6 → 44.0 | 1.01 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 40.5 | 1.1 | 1.1 |
-| `micro/histogram_bins` | 170.3 M → 170.3 M | 1.00 | 41.1 → 41.3 | 0.99 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 38.2 | 1.1 | 1.1 |
-| `micro/prefix_scan` | 82.3 M → 82.3 M | 1.00 | 21.9 → 22.4 | 0.98 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 21.1 | 1.0 | 1.1 |
-| `micro/binary_search` | 376.0 M → 376.0 M | 1.00 | 39.6 → 37.8 | 1.05 | 3 → 3 | 1.4 → 1.4 | 36 → 37 | 29.4 | 1.3 | 1.3 |
-| `micro/sort_window` | 234.3 M → 234.3 M | 1.00 | 41.0 → 40.7 | 1.01 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 38.4 | 1.1 | 1.1 |
-| `micro/bloom_filter` | 136.6 M → 136.6 M | 1.00 | 14.5 → 14.4 | 1.01 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 12.8 | 1.1 | 1.1 |
-| `micro/hash_join` | 320.5 M → 337.9 M | 0.95 | 25.6 → 23.7 | 1.08 | 8 → 8 | 1.5 → 1.6 | 36 → 37 | 23.4 | 1.1 | 1.0 |
-| `micro/sieve` | 139.2 M → 139.2 M | 1.00 | 41.8 → 38.6 | 1.08 | 3 → 3 | 10.9 → 10.9 | 38 → 40 | 36.3 | 1.2 | 1.1 |
-| `micro/fib` | 302.4 M → 302.4 M | 1.00 | 28.8 → 26.2 | 1.10 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 22.5 | 1.3 | 1.2 |
-| `micro/collatz` | 98.3 M → 98.3 M | 1.00 | 14.4 → 14.6 | 0.98 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 13.7 | 1.0 | 1.1 |
-| `micro/matmul` | 69.5 M → 69.5 M | 1.00 | 20.6 → 20.5 | 1.01 | 5 → 5 | 2.9 → 2.9 | 42 → 43 | 18.4 | 1.1 | 1.1 |
-| `micro/json_parse` | 52.7 M → 42.9 M | 1.23 | 5.3 → 4.5 | 1.17 | 180 k → 180 k | 2.1 → 2.3 | 48 → 53 | 7.8 | 0.7 | 0.6 |
-| `micro/nbody` | 184.3 M → 184.3 M | 1.00 | 22.1 → 21.8 | 1.01 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 21.6 | 1.0 | 1.0 |
-| `micro/safe_record_array` | 545.4 M → 460.4 M | 1.18 | 71.6 → 64.1 | 1.12 | 4 → 4 | 1.5 → 1.6 | 38 → 39 | 58.8 | 1.2 | 1.1 |
-| `micro/payload_state_machine` | 239.0 M → 212.3 M | 1.13 | 87.4 → 83.4 | 1.05 | 295 k → 147 k | 1.4 → 1.5 | 37 → 37 | 72.2 | 1.2 | 1.2 |
-| `micro/captured_closure_queue` | 317.9 M → 313.3 M | 1.01 | 96.9 → 98.4 | 0.99 | 109 k → 102 k | 1.4 → 1.5 | 37 → 37 | 81.3 | 1.2 | 1.2 |
-| `micro/dynamic_method_mix` | 390.8 M → 390.7 M | 1.00 | 124.8 → 121.7 | 1.03 | 102 → 102 | 1.5 → 1.5 | 37 → 37 | 113.8 | 1.1 | 1.1 |
-| `micro/csv_table_pipeline` | 456.0 M → 464.9 M | 0.98 | 91.4 → 78.6 | 1.16 | 194 → 170 | 20.5 → 23.3 | 57 → 66 | 82.7 | 1.1 | 1.0 |
-| `micro/chacha20` | 20.4 M → 20.3 M | 1.00 | 4.3 → 4.7 | 0.91 | 2056 → 2056 | 1.6 → 1.6 | 37 → 37 | 28.9 | 0.1 | 0.2 |
-| `micro/poly1305` | 57.4 M → 57.3 M | 1.00 | 11.7 → 10.7 | 1.10 | 8200 → 8200 | 1.6 → 1.6 | 37 → 37 | 21.0 | 0.6 | 0.5 |
-| `micro/blake2b` | 461.2 M → 461.1 M | 1.00 | 43.9 → 42.3 | 1.04 | 8198 → 8198 | 1.6 → 1.6 | 37 → 37 | 45.0 | 1.0 | 0.9 |
-| `micro/sha512` | 603.3 M → 602.4 M | 1.00 | 44.8 → 44.4 | 1.01 | 10 k → 10 k | 1.5 → 1.6 | 37 → 37 | 43.1 | 1.0 | 1.0 |
-| `micro/x25519` | 280.3 M → 277.7 M | 1.01 | 29.5 → 28.8 | 1.02 | 4006 → 4006 | 1.4 → 1.5 | 37 → 37 | 38.6 | 0.8 | 0.7 |
-| `wasm/lcg` | 110.5 M → 110.0 M | 1.00 | 41.8 → 42.3 | 0.99 | 3528 → 3488 | 3.3 → 3.3 | 72 → 73 | 38.1 | 1.1 | 1.1 |
-| `wasm/packet_classifier` | 177.5 M → 177.0 M | 1.00 | 52.0 → 51.8 | 1.00 | 3520 → 3480 | 3.3 → 3.3 | 72 → 73 | 66.1 | 0.8 | 0.8 |
-| `wasm/ring_write` | 243.4 M → 242.7 M | 1.00 | 45.4 → 45.0 | 1.01 | 4750 → 4697 | 3.3 → 3.3 | 76 → 79 | 40.5 | 1.1 | 1.1 |
-| `wasm/histogram_bins` | 263.7 M → 262.9 M | 1.00 | 43.1 → 43.4 | 0.99 | 4807 → 4754 | 3.3 → 3.3 | 76 → 78 | 38.2 | 1.1 | 1.1 |
-| `wasm/prefix_scan` | 70.0 M → 69.3 M | 1.01 | 9.0 → 8.4 | 1.06 | 3581 → 3541 | 3.4 → 3.3 | 72 → 73 | 21.1 | 0.4 | 0.4 |
-| `wasm/binary_search` | 422.3 M → 421.5 M | 1.00 | 40.9 → 39.8 | 1.03 | 4825 → 4772 | 3.4 → 3.4 | 76 → 79 | 29.4 | 1.4 | 1.4 |
-| `wasm/sort_window` | 302.0 M → 301.0 M | 1.00 | 33.7 → 35.0 | 0.96 | 3655 → 3615 | 3.4 → 3.4 | 74 → 74 | 38.4 | 0.9 | 0.9 |
-| `wasm/bloom_filter` | 176.6 M → 175.6 M | 1.01 | 12.5 → 12.4 | 1.01 | 4850 → 4797 | 3.4 → 3.3 | 77 → 78 | 12.8 | 1.0 | 1.0 |
-| `wasm/hash_join` | 442.7 M → 441.1 M | 1.00 | 34.4 → 33.5 | 1.03 | 6447 → 6396 | 3.8 → 3.7 | 80 → 82 | 23.4 | 1.5 | 1.4 |
-| `wasm/sieve` | 188.0 M → 187.1 M | 1.00 | 45.1 → 44.6 | 1.01 | 4824 → 4766 | 12.7 → 12.7 | 77 → 80 | 36.3 | 1.2 | 1.2 |
-| `wasm/fib` | 442.6 M → 442.1 M | 1.00 | 28.4 → 28.0 | 1.01 | 3642 → 3601 | 3.3 → 3.4 | 72 → 73 | 22.5 | 1.3 | 1.2 |
-| `wasm/collatz` | 111.2 M → 110.7 M | 1.00 | 15.6 → 16.0 | 0.98 | 3557 → 3517 | 3.2 → 3.3 | 72 → 73 | 13.7 | 1.1 | 1.2 |
-| `wasm/matmul` | 121.1 M → 116.6 M | 1.04 | 20.5 → 19.4 | 1.06 | 5030 → 4977 | 4.7 → 4.8 | 80 → 81 | 18.4 | 1.1 | 1.1 |
-| `wasm/json_parse` | 111.6 M → 104.9 M | 1.06 | 12.5 → 12.1 | 1.03 | 16 k → 17 k | 4.8 → 5.0 | 216 → 238 | 7.8 | 1.6 | 1.5 |
-| `wasm/nbody` | 414.9 M → 402.8 M | 1.03 | 38.4 → 34.0 | 1.13 | 5405 → 5326 | 3.5 → 3.5 | 78 → 80 | 21.6 | 1.8 | 1.6 |
-| `wasm/safe_record_array` | 495.5 M → 454.0 M | 1.09 | 77.9 → 73.0 | 1.07 | 5682 → 5382 | 3.6 → 3.4 | 80 → 79 | 58.8 | 1.3 | 1.2 |
-| `wasm/payload_state_machine` | 306.4 M → 275.0 M | 1.11 | 125.1 → 115.4 | 1.08 | 6806 → 6083 | 3.5 → 3.5 | 119 → 106 | 72.2 | 1.7 | 1.6 |
-| `wasm/captured_closure_queue` | 480.4 M → 474.3 M | 1.01 | 133.1 → 132.7 | 1.00 | 9196 → 8866 | 3.6 → 3.6 | 158 → 152 | 81.3 | 1.6 | 1.6 |
-| `wasm/dynamic_method_mix` | 644.1 M → 640.0 M | 1.01 | 161.4 → 158.2 | 1.02 | 7772 → 8197 | 3.6 → 3.6 | 95 → 113 | 113.8 | 1.4 | 1.4 |
-| `wasm/csv_table_pipeline` | 818.6 M → 771.5 M | 1.06 | 109.4 → 111.5 | 0.98 | 17 k → 16 k | 25.8 → 25.4 | 139 → 218 | 82.7 | 1.3 | 1.3 |
-| `wasm/chacha20` | 470.4 M → 461.9 M | 1.02 | 34.2 → 35.1 | 0.98 | 8110 → 7922 | 4.4 → 4.4 | 144 → 146 | 28.9 | 1.2 | 1.2 |
-| `wasm/poly1305` | 381.1 M → 372.0 M | 1.02 | 41.8 → 39.5 | 1.06 | 7523 → 7393 | 3.8 → 3.7 | 150 → 149 | 21.0 | 2.0 | 1.9 |
-| `wasm/blake2b` | 582.4 M → 573.5 M | 1.02 | 48.2 → 48.1 | 1.00 | 7550 → 7174 | 4.6 → 4.3 | 134 → 138 | 45.0 | 1.1 | 1.1 |
-| `wasm/sha512` | 606.7 M → 593.2 M | 1.02 | 54.8 → 54.4 | 1.01 | 8992 → 8533 | 4.3 → 4.0 | 157 → 163 | 43.1 | 1.3 | 1.3 |
-| `wasm/x25519` | 1.10 G → 952.6 M | 1.15 | 98.0 → 87.8 | 1.12 | 8208 → 7802 | 6.2 → 6.3 | 137 → 165 | 38.6 | 2.5 | 2.3 |
+| `self` | 28.64 G → 25.65 G | 1.12 | 7255.4 → 6260.4 | 1.16 | 45.4 M → 43.2 M | 205.2 → 218.0 | 11116 → 11706 | 87.1 | 83.3 | 71.9 |
+| `real/etl_csv` | 1.21 G → 704.4 M | 1.72 | 171.9 → 113.7 | 1.51 | 5.6 M → 2.8 M | 79.7 → 79.9 | 77 → 90 | 19.8 | 8.7 | 5.7 |
+| `real/etl_log` | 3.65 G → 1.37 G | 2.66 | 337.6 → 129.0 | 2.62 | 18.6 M → 9.6 M | 3.9 → 1.7 | 1843 → 1824 | 27.4 | 12.3 | 4.7 |
+| `real/hello` | 270 k → 270 k | 1.00 | 1.2 → 1.1 | 1.02 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 0.8 | 1.4 | 1.4 |
+| `real/http_loop` | 354.6 M → 300.4 M | 1.18 | 377.9 → 361.7 | 1.04 | 530 k → 400 k | 3.6 → 2.3 | 82259 → 84497 | 479.2 | 0.8 | 0.8 |
+| `real/json_events` | 2.44 G → 1.09 G | 2.25 | 376.5 → 180.9 | 2.08 | 3.8 M → 3.0 M | 227.8 → 220.8 | 1465 → 3734 | 39.6 | 9.5 | 4.6 |
+| `real/maps` | 1.76 G → 901.3 M | 1.95 | 513.4 → 331.3 | 1.55 | 4.6 M → 991 k | 76.5 → 72.1 | 265 → 640 | 60.2 | 8.5 | 5.5 |
+| `real/pipeline` | 304.6 M → 284.6 M | 1.07 | 27.9 → 28.4 | 0.98 | 516 → 516 | 16.9 → 17.0 | 53 → 54 | 14.7 | 1.9 | 1.9 |
+| `real/sorting` | 979.0 M → 614.3 M | 1.59 | 138.7 → 101.2 | 1.37 | 1.2 M → 400 k | 39.5 → 36.8 | 246 → 512 | 79.3 | 1.7 | 1.3 |
+| `real/strings` | 2.60 G → 1.20 G | 2.17 | 230.6 → 108.6 | 2.12 | 10.5 M → 4.2 M | 23.5 → 23.8 | 65 → 57 | 32.9 | 7.0 | 3.3 |
+| `real/wordfreq` | 3.30 G → 2.11 G | 1.56 | 451.4 → 286.3 | 1.58 | 8.4 M → 4.2 M | 80.0 → 74.7 | 229 → 422 | 110.8 | 4.1 | 2.6 |
+| `micro/lcg` | 108.3 M → 108.3 M | 1.00 | 40.4 → 40.5 | 1.00 | 1 → 1 | 1.4 → 1.5 | 36 → 36 | 38.1 | 1.1 | 1.1 |
+| `micro/packet_classifier` | 237.8 M → 237.8 M | 1.00 | 71.1 → 72.3 | 0.98 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 66.1 | 1.1 | 1.1 |
+| `micro/ring_write` | 200.3 M → 200.3 M | 1.00 | 44.8 → 44.5 | 1.01 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 40.5 | 1.1 | 1.1 |
+| `micro/histogram_bins` | 170.3 M → 170.3 M | 1.00 | 41.5 → 40.8 | 1.02 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 38.2 | 1.1 | 1.1 |
+| `micro/prefix_scan` | 82.3 M → 82.3 M | 1.00 | 21.6 → 22.2 | 0.97 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 21.1 | 1.0 | 1.1 |
+| `micro/binary_search` | 376.0 M → 376.0 M | 1.00 | 40.0 → 41.1 | 0.97 | 3 → 3 | 1.4 → 1.4 | 36 → 37 | 29.4 | 1.4 | 1.4 |
+| `micro/sort_window` | 234.3 M → 234.3 M | 1.00 | 41.6 → 39.5 | 1.05 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 38.4 | 1.1 | 1.0 |
+| `micro/bloom_filter` | 136.6 M → 136.6 M | 1.00 | 14.7 → 14.7 | 1.00 | 3 → 3 | 1.4 → 1.5 | 36 → 37 | 12.8 | 1.2 | 1.1 |
+| `micro/hash_join` | 320.5 M → 337.9 M | 0.95 | 28.1 → 27.9 | 1.01 | 8 → 8 | 1.5 → 1.6 | 36 → 37 | 23.4 | 1.2 | 1.2 |
+| `micro/sieve` | 139.2 M → 139.2 M | 1.00 | 41.0 → 38.9 | 1.06 | 3 → 3 | 10.9 → 11.0 | 38 → 40 | 36.3 | 1.1 | 1.1 |
+| `micro/fib` | 302.4 M → 302.4 M | 1.00 | 32.8 → 30.6 | 1.07 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 22.5 | 1.5 | 1.4 |
+| `micro/collatz` | 98.3 M → 98.3 M | 1.00 | 15.0 → 14.2 | 1.06 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 13.7 | 1.1 | 1.0 |
+| `micro/matmul` | 69.5 M → 69.5 M | 1.00 | 19.9 → 19.6 | 1.01 | 5 → 5 | 2.9 → 2.9 | 42 → 43 | 18.4 | 1.1 | 1.1 |
+| `micro/json_parse` | 52.7 M → 42.9 M | 1.23 | 6.8 → 4.5 | 1.52 | 180 k → 180 k | 2.1 → 2.3 | 48 → 53 | 7.8 | 0.9 | 0.6 |
+| `micro/nbody` | 184.3 M → 184.3 M | 1.00 | 23.4 → 23.7 | 0.98 | 1 → 1 | 1.4 → 1.4 | 36 → 36 | 21.6 | 1.1 | 1.1 |
+| `micro/safe_record_array` | 545.4 M → 460.4 M | 1.18 | 81.9 → 64.4 | 1.27 | 4 → 4 | 1.5 → 1.6 | 38 → 39 | 58.8 | 1.4 | 1.1 |
+| `micro/payload_state_machine` | 239.0 M → 212.3 M | 1.13 | 91.4 → 88.6 | 1.03 | 295 k → 147 k | 1.4 → 1.5 | 37 → 37 | 72.2 | 1.3 | 1.2 |
+| `micro/captured_closure_queue` | 317.9 M → 313.3 M | 1.01 | 98.3 → 100.1 | 0.98 | 109 k → 102 k | 1.4 → 1.5 | 37 → 37 | 81.3 | 1.2 | 1.2 |
+| `micro/dynamic_method_mix` | 390.8 M → 390.7 M | 1.00 | 130.7 → 126.5 | 1.03 | 102 → 102 | 1.5 → 1.5 | 37 → 37 | 113.8 | 1.1 | 1.1 |
+| `micro/csv_table_pipeline` | 456.0 M → 464.9 M | 0.98 | 89.0 → 81.3 | 1.09 | 194 → 170 | 20.5 → 23.7 | 57 → 66 | 82.7 | 1.1 | 1.0 |
+| `micro/chacha20` | 20.4 M → 20.3 M | 1.00 | 4.3 → 5.0 | 0.87 | 2056 → 2056 | 1.6 → 1.6 | 37 → 37 | 28.9 | 0.1 | 0.2 |
+| `micro/poly1305` | 57.4 M → 57.3 M | 1.00 | 11.3 → 10.4 | 1.09 | 8200 → 8200 | 1.6 → 1.6 | 37 → 37 | 21.0 | 0.5 | 0.5 |
+| `micro/blake2b` | 461.2 M → 461.1 M | 1.00 | 51.9 → 41.8 | 1.24 | 8198 → 8198 | 1.6 → 1.6 | 37 → 37 | 45.0 | 1.2 | 0.9 |
+| `micro/sha512` | 603.3 M → 602.4 M | 1.00 | 46.1 → 44.1 | 1.04 | 10 k → 10 k | 1.5 → 1.6 | 37 → 37 | 43.1 | 1.1 | 1.0 |
+| `micro/x25519` | 280.3 M → 277.7 M | 1.01 | 32.8 → 29.7 | 1.10 | 4006 → 4006 | 1.4 → 1.5 | 37 → 37 | 38.6 | 0.9 | 0.8 |
+| `wasm/lcg` | 110.5 M → 110.0 M | 1.00 | 41.1 → 41.2 | 1.00 | 3528 → 3488 | 3.3 → 3.4 | 72 → 73 | 38.1 | 1.1 | 1.1 |
+| `wasm/packet_classifier` | 177.5 M → 177.0 M | 1.00 | 52.5 → 53.4 | 0.98 | 3520 → 3480 | 3.3 → 3.2 | 72 → 73 | 66.1 | 0.8 | 0.8 |
+| `wasm/ring_write` | 243.4 M → 242.8 M | 1.00 | 47.0 → 46.2 | 1.02 | 4750 → 4673 | 3.3 → 3.2 | 76 → 79 | 40.5 | 1.2 | 1.1 |
+| `wasm/histogram_bins` | 263.7 M → 262.9 M | 1.00 | 43.5 → 43.8 | 0.99 | 4807 → 4730 | 3.3 → 3.3 | 76 → 78 | 38.2 | 1.1 | 1.1 |
+| `wasm/prefix_scan` | 70.0 M → 69.4 M | 1.01 | 9.2 → 8.9 | 1.03 | 3581 → 3541 | 3.4 → 3.4 | 72 → 73 | 21.1 | 0.4 | 0.4 |
+| `wasm/binary_search` | 422.3 M → 421.5 M | 1.00 | 40.2 → 39.9 | 1.01 | 4825 → 4748 | 3.4 → 3.3 | 76 → 79 | 29.4 | 1.4 | 1.4 |
+| `wasm/sort_window` | 302.0 M → 301.0 M | 1.00 | 35.7 → 35.0 | 1.02 | 3655 → 3615 | 3.4 → 3.3 | 74 → 74 | 38.4 | 0.9 | 0.9 |
+| `wasm/bloom_filter` | 176.6 M → 175.6 M | 1.01 | 12.4 → 13.2 | 0.94 | 4850 → 4773 | 3.4 → 3.3 | 77 → 78 | 12.8 | 1.0 | 1.0 |
+| `wasm/hash_join` | 442.7 M → 441.1 M | 1.00 | 35.2 → 38.5 | 0.91 | 6447 → 6372 | 3.8 → 3.6 | 80 → 82 | 23.4 | 1.5 | 1.6 |
+| `wasm/sieve` | 188.0 M → 187.1 M | 1.00 | 42.1 → 43.3 | 0.97 | 4824 → 4742 | 12.7 → 12.6 | 77 → 80 | 36.3 | 1.2 | 1.2 |
+| `wasm/fib` | 442.6 M → 442.1 M | 1.00 | 30.6 → 31.5 | 0.97 | 3642 → 3601 | 3.3 → 3.3 | 72 → 73 | 22.5 | 1.4 | 1.4 |
+| `wasm/collatz` | 111.2 M → 110.7 M | 1.00 | 16.8 → 16.1 | 1.04 | 3557 → 3517 | 3.2 → 3.3 | 72 → 73 | 13.7 | 1.2 | 1.2 |
+| `wasm/matmul` | 121.1 M → 116.6 M | 1.04 | 19.3 → 20.8 | 0.93 | 5030 → 4953 | 4.7 → 4.6 | 80 → 81 | 18.4 | 1.0 | 1.1 |
+| `wasm/json_parse` | 111.6 M → 104.9 M | 1.06 | 12.0 → 11.6 | 1.04 | 16 k → 17 k | 4.8 → 5.0 | 216 → 238 | 7.8 | 1.5 | 1.5 |
+| `wasm/nbody` | 414.9 M → 402.8 M | 1.03 | 34.4 → 33.8 | 1.02 | 5405 → 5302 | 3.5 → 3.3 | 78 → 80 | 21.6 | 1.6 | 1.6 |
+| `wasm/safe_record_array` | 495.5 M → 454.0 M | 1.09 | 74.6 → 71.6 | 1.04 | 5682 → 5350 | 3.6 → 3.4 | 80 → 79 | 58.8 | 1.3 | 1.2 |
+| `wasm/payload_state_machine` | 306.4 M → 274.5 M | 1.12 | 119.2 → 115.9 | 1.03 | 6806 → 6058 | 3.5 → 3.4 | 119 → 106 | 72.2 | 1.7 | 1.6 |
+| `wasm/captured_closure_queue` | 480.4 M → 474.0 M | 1.01 | 129.2 → 130.3 | 0.99 | 9196 → 8803 | 3.6 → 3.6 | 158 → 152 | 81.3 | 1.6 | 1.6 |
+| `wasm/dynamic_method_mix` | 644.1 M → 640.0 M | 1.01 | 163.1 → 161.9 | 1.01 | 7772 → 8163 | 3.6 → 3.6 | 95 → 113 | 113.8 | 1.4 | 1.4 |
+| `wasm/csv_table_pipeline` | 818.6 M → 769.6 M | 1.06 | 104.2 → 100.4 | 1.04 | 17 k → 16 k | 25.8 → 25.4 | 139 → 218 | 82.7 | 1.3 | 1.2 |
+| `wasm/chacha20` | 470.4 M → 461.9 M | 1.02 | 33.0 → 31.6 | 1.05 | 8110 → 7890 | 4.4 → 4.3 | 144 → 145 | 28.9 | 1.1 | 1.1 |
+| `wasm/poly1305` | 381.1 M → 371.7 M | 1.03 | 37.4 → 37.3 | 1.00 | 7523 → 7345 | 3.8 → 3.7 | 150 → 149 | 21.0 | 1.8 | 1.8 |
+| `wasm/blake2b` | 582.4 M → 573.5 M | 1.02 | 49.7 → 48.3 | 1.03 | 7550 → 7142 | 4.6 → 4.5 | 134 → 138 | 45.0 | 1.1 | 1.1 |
+| `wasm/sha512` | 606.7 M → 593.2 M | 1.02 | 55.7 → 52.6 | 1.06 | 8992 → 8501 | 4.3 → 3.9 | 157 → 163 | 43.1 | 1.3 | 1.2 |
+| `wasm/x25519` | 1.10 G → 952.5 M | 1.15 | 95.8 → 85.9 | 1.12 | 8208 → 7770 | 6.2 → 6.3 | 137 → 165 | 38.6 | 2.5 | 2.2 |
 
 ## What went in
 
 One commit each, in this order. Each was measured on main at 2943f425, and the twelve
-then moved to 0a160d2e. A number is instructions before / after for that change
+then moved to c67f8414. A number is instructions before / after for that change
 alone, so above 1 is a gain. The names link to a table with every row's
 instructions, time, allocations, memory and system calls on both sides of the
 change.
@@ -117,7 +118,8 @@ each change are in the linked tables.
    a miss asked `malloc` for one block. They are now glibc's own sizes, sixteen
    bytes apart, and a miss cuts sixteen blocks off a region it got from one
    `malloc`, writing the size words `malloc` would write. A freed block is still
-   a libc block.
+   a libc block. Only while the process has one thread: once another may free, a
+   miss asks `malloc` for its block.
 2. **Pages in bulk.** Huge pages for buffers of 4 MiB and more that are made at
    their full size, and one `MADV_POPULATE_WRITE` for each full region of small
    blocks. Kernel time, so no instruction moves. Timed in turns with the change before
@@ -142,6 +144,19 @@ each change are in the linked tables.
     address.
 11. **Closure types.** One byte tells that a type is none.
 12. **nwasm** compiles a function after 64 passes, not 256.
+
+Two of them were wrong in ways that no gate here saw, and were repaired in review
+after these numbers were taken. The table of every row above is of the repaired code:
+
+- Change 1 cut regions with several threads too, and a block that another thread gave
+  back at that moment left libc's chunks at odds, which ends the program. Only a process
+  of one thread cuts them now. No row moved by it, http_loop with its two threads
+  included.
+- Change 9 passed over the destructor of a Vec's element that writes to memory other than
+  its own, and stayed on after `main` had returned. A drop that does so runs in full now.
+  `Box`, and so every map, empties its block before it frees it and is one of those:
+  maps takes 4.5 % more instructions than with the change as it was, and no other row
+  moved.
 
 ## What it costs
 
@@ -213,7 +228,7 @@ Rows still more than twice their floor, and why:
 Shares are of the row's instructions under `callgrind`, or of its time where it
 says so.
 
-- **self, 81.2×.** The floor reads 8.9 MB, cuts it into tokens, looks each name
+- **self, 71.9×.** The floor reads 8.9 MB, cuts it into tokens, looks each name
   up once and writes a module of the same size: 84 M instructions. `nurlc` takes
   25.7 G, and no place holds them: the hottest function has 6 %, the next eight 6
   to 2 %. They are the work of a compiler that keeps everything it knows as text
@@ -221,38 +236,38 @@ says so.
   symbol tables, 105 M `strlen`, 82 M small copies. Asking faster is what changes 10
   and 11 did (6 %). Asking less often means symbols that are numbers, a rewrite of
   the compiler's data model.
-- **json_events, 5.1×.** The floor writes the document back as it
+- **json_events, 4.6×.** The floor writes the document back as it
   reads it. The program asks for a tree: 1.8 M Strings and 1.6 M entries, 220 MB,
   and 45 % of its time is the kernel handing out and clearing those pages. Of the
   instructions, 39 % read the text, 35 % write it again, 5 % look keys up. A
   smaller tree needs keys that are shared between objects, which a `Dict` that owns
   its keys cannot have.
-- **etl_csv, 5.9×.** The floor hashes no key and copies no field: its
+- **etl_csv, 5.7×.** The floor hashes no key and copies no field: its
   keys are numbers behind a fixed prefix. The program makes a String of each of 1.2 M
   fields and keeps two maps under them. 35 % is its own loop, 18 % the maps, 24 %
   fields copied, 9 % releases, 7 % decimal fractions read. The copies could be views
   of the file's text, which outlives them. The compiler can prove that today and does
   not act on it (see [what is left](#the-three-boldest-ideas-not-tried)).
-- **etl_log, 4.8×.** The same: two calls of `string_split` make
+- **etl_log, 4.7×.** The same: two calls of `string_split` make
   eighteen Strings of each of 400 000 lines (39 % of the instructions, 73 a piece),
   29 % releases them, and four of the eighteen are read.
-- **maps, 6.0×.** The floor knows that its keys are 24-bit numbers and uses
+- **maps, 5.5×.** The floor knows that its keys are 24-bit numbers and uses
   arrays. A map that must take any key cannot: 53 % is the program's loop with the
   probes inlined in it, 15 % the B-tree, 12 % keys built as text, 11 % growth. Most
   of the time is cache misses on tables of 10 to 30 MB. Interleaving keys and values
   and a faster hash were tried and gave nothing (above).
-- **strings, 3.4×.** The floor makes only the text that is printed and
+- **strings, 3.3×.** The floor makes only the text that is printed and
   takes the lengths of the rest from digit counts. The program builds, cuts, trims
   and joins what it then only measures, and releases 4.2 M blocks. That is what it
   was written to do.
-- **wordfreq, 2.7×.** 78 % is the program's own loop: a byte read,
+- **wordfreq, 2.6×.** 78 % is the program's own loop: a byte read,
   lower-cased, tested and pushed, then a probe in the map. The floor folds case eight
   bytes at a time, which a compiler does not find in a loop that also decides where a
   word ends.
-- **pipeline, 2.0×.** The floor fuses the stages into one loop each.
+- **pipeline, 1.9×.** The floor fuses the stages into one loop each.
   Here 55 % of the instructions are the stages' closures, 9 M calls through a
   pointer. LLVM inlines the adaptors and not what they were given.
-- **wasm/x25519, 2.3×.** The peer is native code with a 128-bit
+- **wasm/x25519, 2.2×.** The peer is native code with a 128-bit
   multiply. The same module takes `wasmtime` 40.0.0 231 ms and nwasm 86.
 
 ## How it is measured
@@ -272,7 +287,9 @@ itself to itself is the bootstrap's fixed point.)
   http_loop's depend on how its threads meet and vary by about 1 %.
 - Time: in the first two tables the least of fifteen runs of each side, taken in
   turns (`ledger.py turns`), because the machine's speed drifts by up to 10 % in an
-  hour. A difference under 3 % is not one. In the tables of single changes the least
+  hour. A single row's time is no better than that: the whole table was taken three
+  times, and its geometric mean came out at 1.09 to 1.10, that of the ten at 1.51 to
+  1.53 and `self` at 1.09 to 1.16. In the tables of single changes the least
   of seven, one side after the other: there the instructions tell.
 - Allocations: calls to `malloc`, `calloc` and `realloc` with the small-block cache
   off (`NURL_ALLOC_CACHE=0`), so a block the program asks for is one.
