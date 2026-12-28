@@ -425,6 +425,33 @@ def hfrom(loans, path=()):
 HELD_WIDEN = 8
 
 
+# (a value with more entries than this is kept without what they say twice)
+HELD_TIDY = 2
+
+
+def held_tidy(held):
+    """`held` without what it says twice.  Some of what a parameter came with
+    (ph_moved), held at a path, may be in every part below it: `hsub` gives a
+    part the same, so an entry for the part adds nothing.  Nor does an entry
+    for one part of what the parameter came with where some of all of it is
+    held (`*`).  (nurlc's held_tidy)"""
+    if len(held) <= HELD_TIDY:
+        return held
+
+    def said(hp, l):
+        if not (isinstance(l, tuple) and len(l) == 3 and l[2] == "held" and isinstance(l[1], tuple)
+                and l[1][0] < 0 and l[1][1]):
+            return False
+        # (what a closure moved is said to no caller: neither one stands for
+        # the other)
+        star = None if l[1][1] in (("*",), BY_CLO) else (l[0], (l[1][0], ("*",)), l[2])
+        return ((hp, star) in held
+                or any((hp[:n], l) in held or (hp[:n], star) in held for n in range(len(hp))))
+
+    out = frozenset(e for e in held if not said(*e))
+    return held if len(out) == len(held) else out
+
+
 def widen_held(held):
     if len(held) <= HELD_WIDEN:
         return held
@@ -452,7 +479,7 @@ class AV:
     __slots__ = ("own", "loans", "alias", "held", "call")
 
     def __init__(self, own, loans=frozenset(), alias=frozenset(), held=frozenset(), call=False):
-        self.own, self.loans, self.alias, self.held = own, frozenset(loans), frozenset(alias), widen_held(frozenset(held))
+        self.own, self.loans, self.alias, self.held = own, frozenset(loans), frozenset(alias), widen_held(held_tidy(frozenset(held)))
         # a lend a call handed back: a copy of the handle in its owner, not
         # the owner's part read in place
         self.call = call
