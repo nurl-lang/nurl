@@ -16,6 +16,8 @@
 //                                              order they are read, to stream so
 //                                              that `need` bytes come free:
 //                                              evenly among them, n slots paid
+//   ( ws_next w u )              → i           the unit that follows u in its slot
+//
 // The bus does not take all the memory gives. For a few positions (a reply's
 // step, a draft's verification) the CPU multiplies the last rows of each q8_0
 // matrix in RAM (wscpu.nu) while the others cross the bus: `cpu` sixteenths of
@@ -23,12 +25,12 @@
 //
 //   ( ws_gpu_rows w u )          → i           the rows of unit u that go to the
 //                                              device then
-//   ( ws_next w u )              → i           the unit that follows u in its slot
 
 $ `stdlib/core/vec.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/sysinfo.nu`
 $ `wscpu.nu`
@@ -286,9 +288,9 @@ $ `wscpu.nu`
     ( wc_zero hx )
     // (rows of units none of which is copied here, once a pass: what the
     // caches hold would flatter the threads)
-    : ~ i best 0
+    : ~ ( Vec i ) shares ( vec_new [i] )
     : ~ i turn 0
-    ~ < turn 3 {
+    ~ < turn 5 {
         : ~ i cb 0
         : i t0 ( monotonic_ns )
         : ~ ( Vec GkXfer ) xf ( vec_new [GkXfer] )
@@ -317,9 +319,13 @@ $ `wscpu.nu`
         // (bytes a microsecond, each)
         : i rc / * cb 1000 ? > tc 0 tc 1
         : i rb / * bb 1000 ? > tb 0 tb 1
-        : i sh ? > + rc rb 0 / * 16 rc + rc rb 0
-        ? | == turn 0 < sh best { = best sh } {}
+        // (to the nearest: a floor would leave the bus the longer part)
+        : i sh ? > + rc rb 0 / + * 32 rc + rc rb * 2 + rc rb 0
+        ( vec_push [i] shares sh )
         = turn + turn 1
     }
-    = . w cpu ? > best 12 12 best
+    // (the middle one: other work on the machine makes single turns slower)
+    ( sort_by [i] shares \ i a i b → i { ^ - a b } )
+    : i mid ( vec_at [i] shares 2 )
+    = . w cpu ? > mid 12 12 mid
 }
