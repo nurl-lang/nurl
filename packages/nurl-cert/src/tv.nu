@@ -2909,7 +2909,7 @@ $ `tv_glue.nu`
     // (AGORA-1946: nor does the drop that does nothing but call this function)
     ? & == at 17 == 3 ( ll_map_get . m def_fns fname ) {
         : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) )
-        ? & >= fi 0 ( nc_is ( __ll_drop_method ( vec_at [LlFn] . m fns fi ) ) fname ) { ^ F } {}
+        ? & >= fi 0 ( nc_is ( _ll_drop_method ( vec_at [LlFn] . m fns fi ) ) fname ) { ^ F } {}
     } {}
     ^ ( string_eq ty ( ll_first_word ( string_data ( vec_at [String] . pc raw_args 0 ) ) ) )
 }

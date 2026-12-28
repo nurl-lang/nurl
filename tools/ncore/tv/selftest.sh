@@ -1225,15 +1225,16 @@ ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 
 # part's own: elements no one releases, or another type's, have no answer.
 DES="$D/destructors_nurlc_writes.nu"
 OK1="validated 1, unsupported 0, mismatch 0"; NOA="validated 0, unsupported 1, mismatch 0"
+GP=__nurl_fn.
 gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start> <sed on the first>
   "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
-  sed "/^define .*@__nurl_fn.$2(/,/^}/{ $5 }" "$TMP/gl.ll" > "$TMP/gl_e.ll"
+  sed "/^define .*@${GP}$2(/,/^}/{ $5 }" "$TMP/gl.ll" > "$TMP/gl_e.ll"
   if [ -n "$5" ] && cmp -s "$TMP/gl.ll" "$TMP/gl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   if [ "$4" = "$OK1" ]; then
-    if vok "__nurl_fn.$3" "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "__nurl_fn.$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    if vok "${GP}$3" "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "${GP}$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
     return
   fi
-  case "$("$NURL_CERT" tv "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "__nurl_fn.$3" | tail -1)" in
+  case "$("$NURL_CERT" tv "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "${GP}$3" | tail -1)" in
     "$4"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
   esac
@@ -1278,6 +1279,23 @@ gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "
 gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
 gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
 gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
+# (the helpers beside them: the frame nurlc writes, word for word, around such a body)
+GP=
+for f in __dropif_Pair __dropif_Slices __dropif___opt.Pair __dropifv_String __dropifv_sl..String __slice_drop__String __jglue_Bomb nurl_closure_drop; do gl1 "helper_${f}" "$f" "$f" "$OK1" ""; done
+gl1 a_loop_that_skips_the_first_element __slice_drop__String __slice_drop__String "$NOA" 's/\[ 0, %entry \]/[ 1, %entry ]/'
+gl1 a_loop_that_releases_every_other_element __slice_drop__String __slice_drop__String "$NOA" 's/add i64 %i, 1/add i64 %i, 2/'
+gl1 a_loop_that_releases_one_element_over_and_over __slice_drop__String __slice_drop__String "$NOA" 's/%ep = getelementptr %String, %String\* %b, i64 %i/%ep = getelementptr %String, %String* %b, i64 0/'
+gl1 a_loop_that_releases_none __slice_drop__String __slice_drop__String "validated 0," "/$VD/d"
+gl1 a_loop_that_releases_each_twice __slice_drop__String __slice_drop__String "validated 0," "s/^  $VD.*/&\n&/"
+gl1 a_drop_flag_read_the_other_way_round __dropif_Pair __dropif_Pair "$NOA" 's/label %d, label %x/label %x, label %d/'
+gl1 a_drop_flag_not_asked __dropif_Pair __dropif_Pair "$NOA" 's/br i1 %c, label %d, label %x/br label %d/'
+gl1 a_flagged_drop_that_releases_nothing __dropif_Pair __dropif_Pair "validated 0," '/drop__Pair(/d'
+gl1 a_flagged_drop_that_releases_twice __dropif_Pair __dropif_Pair "validated 0," 's/^  call void @__nurl_fn.drop__Pair(.*/&\n&/'
+gl1 a_flagged_drop_of_another_type __dropif_Pair __dropif_Pair "validated 0," 's/@__nurl_fn.drop__Pair(/@__nurl_fn.drop__Slices(/'
+gl1 the_elements_of_a_released_slice_left __dropifv_sl..String __dropifv_sl..String "validated 0," '/@__slice_drop__String(/d'
+gl1 the_glue_of_another_type_in_the_journal __jglue_Bomb __jglue_Bomb "$NOA" 's/@__nurl_fn.drop_glue__Bomb(/@__nurl_fn.drop_glue__Pair(/'
+gl1 a_closure_drop_that_drops_nothing nurl_closure_drop nurl_closure_drop "$NOA" '/@nurl_closure_drop_nonnull(/d'
+GP=__nurl_fn.
 # (a part taken out of a result a second time, once the first is released)
 # (`made` takes a payload of its own; the edits, one out of another result)
 AGN='s/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zc = call { i1, %String } @__nurl_fn.mk(i64 1)\n  %zq = extractvalue { i1, %String } %zc, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\nMORE&/'

@@ -1077,7 +1077,7 @@ $ `util.nu`
     // (`declare ... @name`) in this module, without leading `@`
     // (AGORA-1943: 2 for the drop glue of a type that owns nothing,
     // __ll_idle_glue; AGORA-1946: 3 for a method that is its type's
-    // destructor, __ll_drop_method; else 1)
+    // destructor, _ll_drop_method; else 1)
     ( HashMap String i ) def_fns
     ( HashMap String i ) decl_fns
 }
@@ -1849,7 +1849,7 @@ $ `util.nu`
 // (AGORA-1946) The method that is the destructor of a type of the library
 // (`Mutex_drop`, `Shared_drop__T`), read off the `drop__T` nurlc writes for it, whose
 // body does nothing but call it: its name, `` for any other function.
-@ __ll_drop_method LlFn f → String {
+@ _ll_drop_method LlFn f → String {
     ? | | | ! ( string_starts_with . f name `__nurl_fn.drop__` ) . f unread != ( vec_len [String] . f params ) 1 != ( vec_len [LlBlock] . f blocks ) 1 { ^ ( string_new ) } {}
     ? ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) { ^ ( string_new ) } {}
     : LlBlock bk ( vec_at [LlBlock] . f blocks 0 )
@@ -1892,7 +1892,7 @@ $ `util.nu`
     ~ < fi nf {
         : LlFn f ( vec_at [LlFn] fns fi )
         ? ! ( ll_map_has def_fns ( string_data . f name ) ) { ( ll_map_set def_fns ( string_data . f name ) ? ( __ll_idle_glue f named_idx named_vals ) 2 1 ) } {}
-        : String dm ( __ll_drop_method f )
+        : String dm ( _ll_drop_method f )
         ? > ( string_len dm ) 0 { ( ll_map_set def_fns ( string_data dm ) 3 ) } {}
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {

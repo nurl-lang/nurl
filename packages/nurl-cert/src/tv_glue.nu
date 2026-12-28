@@ -28,6 +28,7 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
+$ `tv_help.nu`
 
 // What a register holds: `u` the part it is of (from 0; TG_ALL the whole value,
 // TG_TAG its tag, TG_LEN
@@ -547,7 +548,18 @@ $ `tv_core.nu`
 @ tg_check LlFn f LlMod m TvCtx ctx b journal ( @ b String ) panics → TgRes {
     : TgMemo memo @ TgMemo { ( map_new [String i] ) ( vec_new [( Vec i )] ) ( map_new [String i] ) }
     ( ll_map_set . memo right ( string_data . f name ) 1 )
-    ^ ( __tg_check_in f m ctx memo journal panics )
+    // (AGORA-1946) a helper nurlc writes: the destructor's body in its frame. Read only
+    // where the core IR says what owns something, and then in no other way.
+    : TvHelp h ( tv_help f )
+    ? & != . h status 0 > ( map_len [String i] . ctx part_ix ) 0 {
+        : ~ TgRes no ( __tg_none ( string_data . f name ) )
+        ? == . h status 2 { ^ no } {}
+        = . no status 3
+        ? == . h status 3 { ^ no } {}
+        : TgRes r ( __tg_check_in . h body . h nm m ctx memo journal panics )
+        ^ ? == . r status 0 no r
+    } {}
+    ^ ( __tg_check_in f . f name m ctx memo journal panics )
 }
 
 // Is stage `name` right itself? What calls it, or has it in the journal, is no better.
@@ -557,25 +569,27 @@ $ `tv_core.nu`
     ( ll_map_set . memo right name 1 )
     : i fi ( ll_map_get . ctx fn_ix name )
     ? < fi 0 { ^ F } {}
-    : TgRes r ( __tg_check_in ( vec_at [LlFn] . m fns fi ) m ctx memo journal panics )
+    : LlFn g ( vec_at [LlFn] . m fns fi )
+    : TgRes r ( __tg_check_in g . g name m ctx memo journal panics )
     // (0: one that releases nothing, of no type it says)
     : b ok | == . r status 1 == . r status 0
     ( ll_map_set . memo right name ? ok 1 0 )
     ^ ok
 }
 
-@ __tg_check_in LlFn f LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
+// Function `f`, read as the destructor named `as`.
+@ __tg_check_in LlFn f String as LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
     : s fname ( string_data . f name )
     : ~ TgRes none ( __tg_none fname )
-    ? ! ( string_starts_with . f name `__nurl_fn.drop_` ) { ^ none } {}
+    ? ! ( string_starts_with as `__nurl_fn.drop_` ) { ^ none } {}
     : i nb ( vec_len [LlBlock] . f blocks )
     ? | | . f unread != 1 ( vec_len [String] . f params ) == nb 0 { ^ none } {}
     : b by_addr ( nc_is ( vec_at [String] . f params 0 ) `%p` )
     ? & ! by_addr ! ( nc_is ( vec_at [String] . f params 0 ) `%v` ) { ^ none } {}
     ? & by_addr ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ none } {}
-    : b is_ptr ( string_starts_with . f name `__nurl_fn.drop_ptr__` )
-    : b is_glue ( string_starts_with . f name `__nurl_fn.drop_glue__` )
-    ? ! | | is_ptr is_glue ( string_starts_with . f name `__nurl_fn.drop__` ) { ^ none } {}
+    : b is_ptr ( string_starts_with as `__nurl_fn.drop_ptr__` )
+    : b is_glue ( string_starts_with as `__nurl_fn.drop_glue__` )
+    ? ! | | is_ptr is_glue ( string_starts_with as `__nurl_fn.drop__` ) { ^ none } {}
     : i pre ? is_ptr 20 ? is_glue 21 16
     : ~ String root_s ? by_addr ( tg_ptr_type m f ) ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) )
     // (one that loads nothing: of the type it is named by. Only a type that owns
@@ -583,13 +597,13 @@ $ `tv_core.nu`
     ? & is_ptr == 0 ( string_len root_s ) {
         = . none status 3
         = root_s ( string_from `%` )
-        ( string_push_str root_s ( string_data ( string_substr . f name pre - ( string_len . f name ) pre ) ) )
+        ( string_push_str root_s ( string_data ( string_substr as pre - ( string_len as ) pre ) ) )
     } {}
     : s root ( string_data root_s )
     ? ! ( __tg_owns ctx root ) { ^ none } {}
     = . none status 3
     // what the name says is released: all of it, all but one part, or a stage's share
-    : ~ String nm ( string_substr . f name pre - ( string_len . f name ) pre )
+    : ~ String nm ( string_substr as pre - ( string_len as ) pre )
     : b stage & by_addr ! is_ptr
     : ~ i skip -1
     : i bat ( nurl_str_find ( string_data nm ) `.but` )
