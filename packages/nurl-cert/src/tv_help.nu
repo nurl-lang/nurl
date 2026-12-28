@@ -159,6 +159,15 @@ $ `llvm_ir.nu`
     } {}
     : i pre ? | dif gi 9 ? difv 10 14
     : String mg ( string_substr . f name pre - ( string_len . f name ) pre )
+    // (or the runtime's loop, where an element's destructor may panic)
+    ? & sl == nb 1 {
+        : String w ( string_from `%sz = getelementptr %` )
+        ( string_push_str w ( string_data mg ) )
+        ( string_push_str w `, ptr null, i32 1\n%szi = ptrtoint ptr %sz to i64\ncall void @nurl_slice_drop_dtor(ptr %p, i64 %n, ptr @__elem_drop__` )
+        ( string_push_str w ( string_data mg ) )
+        ( string_push_str w `, i64 %szi)\nret void` )
+        ^ ( __th_none f ? & & ( __th_param f 0 `%p` `i8*` ) ( __th_param f 1 `%n` `i64` ) ( __th_is f 0 `entry` ( string_data w ) ) 2 3 )
+    } {}
     ? sl {
         ? ! & & == nb 4 ( __th_param f 0 `%p` `i8*` ) ( __th_param f 1 `%n` `i64` ) { ^ odd } {}
         : ( Vec String ) l0 ( __th_lines f 0 )

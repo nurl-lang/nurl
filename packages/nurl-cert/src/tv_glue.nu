@@ -235,6 +235,12 @@ $ `tv_help.nu`
     ^ ( string_substr t k - n k )
 }
 
+// Is `nm` what nurlc calls type `ty` in a function's name (`drop__<nm>`)?
+@ __tg_named LlMod m String nm s ty → b {
+    : String mg ( __tg_mangle ty )
+    ^ ? > ( string_len mg ) 0 ( string_eq mg nm ) ( __tg_names m nm ty )
+}
+
 // Is `p` the function a Vec of type `vt` releases its elements by: none where they own
 // nothing, their type's `drop_ptr__` where they do?
 @ __tg_elem_ok TvCtx ctx LlMod m s vt String p → b {
@@ -243,7 +249,9 @@ $ `tv_help.nu`
     : String el ( tg_norm ( string_data ( vec_at [String] . ctx vec_elems k ) ) )
     ? ! ( __tg_owns ctx ( string_data el ) ) { ^ ( nc_is p `null` ) } {}
     ? ! ( string_starts_with p `@__nurl_fn.drop_ptr__` ) { ^ F } {}
-    // (it releases an element of that type: read off the function)
+    // (its type's own, by its name…)
+    ? ! ( __tg_named m ( string_substr p 21 - ( string_len p ) 21 ) ( string_data el ) ) { ^ F } {}
+    // (…and it releases an element of that type: read off the function)
     : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr p 1 - ( string_len p ) 1 ) ) )
     ? < fi 0 { ^ F } {}
     ^ ( nc_is ( tg_ptr_type m ( vec_at [LlFn] . m fns fi ) ) ( string_data el ) )
@@ -661,6 +669,17 @@ $ `tv_help.nu`
     ^ no
 }
 
+// Does the journal hold a part that is no longer there?
+@ __tg_stale TvAbs abs → b {
+    : ~ i k 0
+    ~ < k ( vec_len [i] . abs jr ) {
+        // (one being released right now is the graph's to refuse)
+        ? == SS_CLEARED ( vec_at [i] . abs sk ( vec_at [i] . abs jr k ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Does `f` do nothing but return?
 @ __tg_empty LlFn f → b {
     ? | . f unread != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
@@ -676,6 +695,21 @@ $ `tv_help.nu`
     : i fi ( ll_map_get . ctx fn_ix name )
     ? < fi 0 { ^ F } {}
     : LlFn g ( vec_at [LlFn] . m fns fi )
+    // (a slice's elements are released by a helper, read in its frame; what a panic in
+    // it leaves is its caller's to ask)
+    ? | ( string_starts_with . g name `__slice_drop__` ) ( string_starts_with . g name `__elem_drop__` ) {
+        : TvHelp h ( tv_help g )
+        // (the runtime's loop, given the function that releases one)
+        : ~ b fits F
+        ? == . h status 2 {
+            : String en ( string_from `__elem_drop__` )
+            ( string_push_str en ( string_data ( string_substr . g name 14 - ( string_len . g name ) 14 ) ) )
+            = fits && ( string_starts_with . g name `__slice_drop__` ) ( __tg_right m ctx memo journal panics ( string_data en ) )
+        } {}
+        ? == . h status 1 { = fits == 1 . ( __tg_check_in . h body . h nm m ctx memo journal panics ) status } {}
+        ( ll_map_set . memo right name ? fits 1 0 )
+        ^ fits
+    } {}
     : TgRes r ( __tg_check_in g . g name m ctx memo journal panics )
     // (0: not read. Right only where there is nothing to read, a stage past the last part)
     : b ok | == . r status 1 & == . r status 0 ( __tg_empty g )
@@ -770,11 +804,18 @@ $ `tv_help.nu`
         ( string_push_str root_s ( string_data ( string_substr as pre - ( string_len as ) pre ) ) )
     } {}
     : s root ( string_data root_s )
-    ? ! ( __tg_owns ctx root ) { ^ none } {}
+    ? ! ( __tg_owns ctx root ) {
+        // (another type's value than the name says is not what its callers give it)
+        : String nn ( string_substr as pre - ( string_len as ) pre )
+        ? & is_ptr ! ( __tg_named m nn root ) { = . none status 3 } {}
+        ^ none
+    } {}
     = . none status 3
     // what the name says is released: all of it, all but one part, or a stage's share
     : ~ String nm ( string_substr as pre - ( string_len as ) pre )
     : b stage & by_addr ! is_ptr
+    // (only a stage of a destructor is given an address: all else releases the whole)
+    ? & stage == 0 ( string_len ( __tg_stage_of ctx . f name ) ) { ^ none } {}
     : ~ i skip -1
     : i bat ( nurl_str_find ( string_data nm ) `.but` )
     ? & >= bat 0 ! stage {
@@ -934,6 +975,9 @@ $ `tv_help.nu`
                 : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
                 ? == kd TG_READ {
+                    // (by a helper that releases each of them once)
+                    : String hn ( string_clone . ( ll_parse_call ( string_data . x b ) ) callee )
+                    ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ none } {}
                     // (the memory is there still; the elements go)
                     ( vec_push [TvOp] ops @ TvOp { OP_READ sl 0 } )
                     ( vec_push [TvOp] ops @ TvOp { OP_SINK el 0 } )
@@ -1014,6 +1058,14 @@ $ `tv_help.nu`
         ~ < k ( vec_len [TvOp] ops ) {
             : TvOp op ( vec_at [TvOp] ops k )
             ( vec_push [TvOp] done op )
+            // (the journal's entry has no flag that a release could put down: it names no
+            // part released before, and at a panic none released since. One this function
+            // was never given - the field `.but1` leaves its caller - it may)
+            ? == . op kind OP_JPUSH {
+                : i st ( vec_at [i] . abs sk . op a )
+                ? | == st SS_CLEARED == st SS_REL { ^ none } {}
+            } {}
+            ? & == . op kind OP_PANICPT ( __tg_stale abs ) { ^ none } {}
             ? ! ( tv_step_abs abs op ) {
                 ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a part of the value lost if its destructor's call panics` ? == . op kind OP_READ `a slice's elements released once its memory is gone` `a part of the value released twice` bi done bops bsuccs bret F }
             } {}

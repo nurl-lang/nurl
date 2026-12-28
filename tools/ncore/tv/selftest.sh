@@ -1298,6 +1298,15 @@ gl1 a_vec_field_whose_elements_drop_may_panic_released_plainly drop__Bombs.from0
 gl1 a_stage_emptied_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" '/^  [%c]/d'
 gl1 a_large_value_with_another_parameter_name_emptied drop__Wide drop__Wide "$NOA" 's/%v\.bv)/%q)/;/^  [%c]/d'
 gl1 a_vec_of_elements_whose_drop_may_panic_emptied drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/ %v)/ %p)/;/^  [%c]/d'
+gl1 a_part_released_while_the_journal_holds_it drop__Held.from0 drop__Held.from0 "$NOA" 's/^  call void @__nurl_fn.drop__Bomb(.*/  %z1 = extractvalue %Held %d0, 1\n  %z2 = extractvalue %String %z1, 0\n  call void @nurl_vec_drop(i8* %z2, ptr null, i64 1)\n&/;/drop__Held.from1(i8/d;s/^  call void @nurl_journal_forget_slot(.*/&\n  %y1 = extractvalue %Held %d0, 2\n  %y2 = extractvalue %Vec__i64 %y1, 0\n  call void @nurl_vec_drop(i8* %y2, ptr null, i64 1)/'
+gl1 a_released_part_put_in_the_journal drop__Held.from0 drop__Held.from0 "$NOA" '/@nurl_journal_push_drop2(/{h;d};/^  %d0 = load /{s/$/\n  %z1 = extractvalue %Held %d0, 1\n  %z2 = extractvalue %String %z1, 0\n  call void @nurl_vec_drop(i8* %z2, ptr null, i64 1)/;G};/drop__Held.from1(i8/d;s/^  call void @nurl_journal_forget_slot(.*/&\n  %y1 = extractvalue %Held %d0, 2\n  %y2 = extractvalue %Vec__i64 %y1, 0\n  call void @nurl_vec_drop(i8* %y2, ptr null, i64 1)/'
+gl1 an_element_s_destructor_that_loads_another_type drop_ptr__Pair drop_ptr__Pair "$NOA" 's/%Pair/%Bomb/g;s/drop__Pair(/drop__Bomb(/'
+GP=
+gl1 a_slice_whose_helper_skips_an_element __slice_drop__String __nurl_fn.drop____opt.sl..String "$NOA" 's/\[ 0, %entry \]/[ 1, %entry ]/'
+GP=__nurl_fn.
+gl1 an_element_s_destructor_that_loads_a_number drop_ptr__Pair drop_ptr__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  %q = bitcast i8* %p to i64*\n  %r = load i64, i64* %q\n&/'
+gl1 a_destructor_of_the_whole_given_an_address drop__Pair drop__Pair "$NOA" 's/%Pair %v)/i8* %p)/;s/^  %d0 = /  %v = load %Pair, ptr %p\n&/;/^  %d[2-5] = /d;/i64 %d5)/d'
+gl1 a_vec_s_elements_given_to_another_s_destructor drop__Pair drop__Pair "$NOA" 's/@__nurl_fn.drop_ptr__String/@__nurl_fn.drop_ptr__Decoy/'
 gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
 gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
 gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
@@ -1322,7 +1331,9 @@ gl1 a_flagged_drop_that_releases_twice __dropif_Pair __dropif_Pair "validated 0,
 gl1 a_flagged_drop_of_another_type __dropif_Pair __dropif_Pair "validated 0," 's/@__nurl_fn.drop__Pair(/@__nurl_fn.drop__Slices(/'
 gl1 a_flagged_drop_that_reads_a_slice_as_one_of_numbers __dropifv_sl..String __dropifv_sl..String "$NOA" 's/%String\*/i64*/g; /@__slice_drop__String(/d'
 gl1 a_flagged_drop_that_reads_an_option_as_another __dropif___opt.Pair __dropif___opt.Pair "$NOA" 's/%__opt.Pair/%__opt.String/g; s/drop____opt.Pair/drop____opt.String/'
-gl1 a_loop_over_elements_whose_drop_may_panic __slice_drop__Bomb __slice_drop__Bomb "$NOA" ""
+gl1 a_loop_over_elements_whose_drop_may_panic __slice_drop__Bomb __slice_drop__Bomb "$NOA" '/^  [%cr]/d;s/^entry:/&\n  %b = bitcast i8* %p to %Bomb*\n  br label %h\nh:\n  %i = phi i64 [ 0, %entry ], [ %i2, %l ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %l, label %x\nl:\n  %ep = getelementptr %Bomb, %Bomb* %b, i64 %i\n  %ev = load %Bomb, %Bomb* %ep\n  call void @__nurl_fn.drop__Bomb(%Bomb %ev)\n  %i2 = add i64 %i, 1\n  br label %h\nx:\n  ret void/'
+gl1 a_runtime_loop_given_another_type_s_release __slice_drop__Bomb __slice_drop__Bomb "$NOA" 's/@__elem_drop__Bomb/@__elem_drop__Held/'
+gl1 a_runtime_loop_with_another_type_s_size __slice_drop__Bomb __slice_drop__Bomb "$NOA" 's/getelementptr %Bomb,/getelementptr %Held,/'
 gl1 the_elements_of_a_released_slice_left __dropifv_sl..String __dropifv_sl..String "validated 0," '/@__slice_drop__String(/d'
 gl1 the_glue_of_another_type_in_the_journal __jglue_Bomb __jglue_Bomb "$NOA" 's/@__nurl_fn.drop_glue__Bomb(/@__nurl_fn.drop_glue__Pair(/'
 gl1 a_closure_drop_that_drops_nothing nurl_closure_drop nurl_closure_drop "$NOA" '/@nurl_closure_drop_nonnull(/d'
