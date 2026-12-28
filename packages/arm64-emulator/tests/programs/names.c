@@ -66,6 +66,25 @@ int main(int n, char **v) {
   close(log);
   close(same);
   show("log");
+  // set by a child, seen by the parent
+  put("log", "abc");
+  log = open("log", O_RDWR);
+  if (!fork()) {
+    fcntl(log, F_SETFL, O_APPEND);
+    _exit(0);
+  }
+  wait(0);
+  write(log, "Z", 1);
+  close(log);
+  show("log");
+  // a directory that is open keeps to itself under a new name
+  mkdir("before", 0755);
+  int dir = open("before", O_RDONLY | O_DIRECTORY);
+  rename("before", "after");
+  say("sync renamed", fsync(dir));
+  say("in renamed", mkdirat(dir, "inner", 0755));
+  say("there", access("after/inner", F_OK));
+  close(dir);
   int ends[2];
   pipe(ends);
   printf("ends %d %d\n", fcntl(ends[0], F_GETFL) & O_ACCMODE, fcntl(ends[1], F_GETFL) & O_ACCMODE);

@@ -1999,11 +1999,16 @@ $ `linux.nu`
     : i plain & word ~ | << 1 28 << 1 30
     : i asvec ? low plain | plain << 1 30
     ? same { ( ex_3same m asvec ) } {
-        ? | == op OP_ONE_ELEMENT == op OP_ONE_3DIFF { ( known_or_stop m word ( vec_int . m cpu asvec ) ) } {
+        ? | == op OP_ONE_ELEMENT == op OP_ONE_3DIFF {
+            ? ! ( vec_int . m cpu asvec ) { ( stop_unknown m word ) ^ v } {}
+        } {
             ? < opc 16 { ( ex_2misc m asvec ) } { ( ex_2misc_hi m asvec ) }
         }
     }
+    // what ran as a vector operation may have been refused there
+    ? ! ( machine_running m ) { ^ v } {}
     : i bits * 8 << ? long 2 1 size
+    ? > bits 64 { ( stop_unknown m word ) ^ v } {}
     : i rd ( a64_rd word )
     ( fp_set128 . m cpu rd & ( fp_lo . m cpu rd ) ( bitmask bits ) 0 )
 }

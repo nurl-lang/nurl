@@ -486,10 +486,12 @@ $ `interp.nu`
                 ? ( system_idle rest ) {
                     // someone was resumed or woken — pick again
                 } {
+                    ( system_settle rest )
                     ?? ( vec_remove [Machine] rest 0 ) {
                         F → {}
                         T dmoved → {
                             : ~ Machine dead dmoved
+                            : b lost ( system_lost dead )
                             = . dead stop `all threads blocked`
                             ( system_report dead stats total )
                             = failed T

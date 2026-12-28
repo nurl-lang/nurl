@@ -110,16 +110,19 @@ host is asked about names. `fsync` also waits for the storage.
 
 When the host does not take a change, `write`, `close` or `fsync` answers `EIO`
 and the content is kept and tried again; only an append or a change of length
-that is refused on the spot is undone, since the guest will repeat it. What still cannot be written when the
-program ends is reported, and the exit status is then not 0.
+that is refused on the spot is undone, since the guest will repeat it. What still
+cannot be written when the program ends is reported, and the exit status is then
+not 0. A change that is not an append writes the file again from its start, as an
+editor does: when the host fails in the middle of that, the file there is in
+pieces until a later attempt succeeds.
 
 Memory mapped shared is a copy, too. At those same moments, and around every
 `write`, it is compared with what it held the last time: the bytes that differ go
 to the file, and what is new in the file comes to every mapping of it. A byte
 written with the value it had cannot be told from one that was not written, so when
 two mappings of one place are written between two calls, the write that changed the
-byte wins, not the last. Two
-processes see each other's writes when each of them makes such a call, not before.
+byte wins, not the last. Two processes see each other's writes when each of them
+makes such a call, not before.
 
 Standard input is read a line at a time, for a program at a terminal.
 

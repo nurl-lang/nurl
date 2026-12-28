@@ -1457,6 +1457,21 @@ $ `../src/stack.nu`
                 F e → { ( check `two names content` F ) }
                 T text → { ( check `two names content` == ( nurl_str_eq ( string_data text ) `ONE filO` ) 1 ) }
             }
+            // a name nobody has opened carries on as well
+            : b linked2 ?? ( fs_link ( string_data z ) ( string_data a ) ) { T _ → T F e → F }
+            : i only ( open_rw m `/tmp/z` 0 )
+            ( mem_write_strz . m mem 0x2000 ( string_from `/tmp/z` ) )
+            ( cpu_wz . m cpu 0 -100 )
+            ( cpu_wz . m cpu 1 0x2000 )
+            ( cpu_wz . m cpu 2 0 )
+            ( sys_unlinkat m )
+            : i w ( file_write_at m only 0x2100 2 3 )
+            : i r3 ( fd_close m only )
+            ?? ( read_file ( string_data a ) ) {
+                F e → { ( check `unopened name content` F ) }
+                T text → { ( check `unopened name content` == ( nurl_str_eq ( string_data text ) `ONEONilO` ) 1 ) }
+            }
+            : b moved ?? ( fs_rename ( string_data a ) ( string_data z ) ) { T _ → T F e → F }
             : i end ( open_rw m `/tmp/z` 1024 )
             : b gone ?? ( file_delete ( string_data z ) ) { T _ → T F e → F }
             : b gone2 ?? ( dir_remove ( string_data dir ) ) { T _ → T F e → F }
@@ -1488,12 +1503,50 @@ $ `../src/stack.nu`
     ( vec_push [i] bad 0x0ec01800 )  // uzp1 .1d
     ( vec_push [i] bad 0x4e100400 )  // dup of 16-byte elements
     ( vec_push [i] bad 0x6e100400 )  // ins of 16-byte elements
+    ( vec_push [i] bad 0x5ee03000 )  // sqdmlsl of 64-bit elements
     ~ word bad {
         : ( Vec i ) p ( mkprog )
         ( emit p word )
         : ~ Machine m ( run_prog p 10 )
         ( check `reserved word is unknown` == ( nurl_str_eq . m stop `unknown instruction` ) 1 )
     }
+}
+
+// Whatever word it is given, the machine goes on or says why it stopped: 200
+// words of every row, with the bits the row leaves open set at random. A panic
+// would end this program.
+@ t_any_word → v {
+    : ~ Machine m ( machine_new 1048576 1000 F )
+    : ~ i r 88172645463325252
+    : ~ i op 0
+    : ~ i run 0
+    ~ < op OP_COUNT {
+        : i open & ^^ ( a64_op_mask op ) 0xFFFFFFFF 0xFFFFFFFF
+        : ~ i k 0
+        ~ & < k 200 != op OP_SVC {
+            = r ^^ r << r 13
+            = r ^^ r & >> r 7 0x1FFFFFFFFFFFFFF
+            = r ^^ r << r 17
+            : ~ i j 0
+            // addresses in the window, at its end and far from it
+            ~ < j 31 {
+                ( vec_set [i] . . m cpu x j ?? & + r * j 7 3 { 0 → 0x8000 1 → 0xFFFFC 2 → r _ → -8 } )
+                = j + j 1
+            }
+            = . . m cpu sp 0x8000
+            = . . m cpu pc 4096
+            = . . m cpu tstate 0
+            = . m fuel 10
+            = . m stop ``
+            = . . m mem fault ``
+            ( mem_w32 . m mem 4096 | ( a64_op_match op ) & >> r 9 open )
+            ( machine_step m )
+            = run + run 1
+            = k + k 1
+        }
+        = op + op 1
+    }
+    ( check `any word` == run * 200 - OP_COUNT 1 )
 }
 
 // machine_run by itself: a sleeper wakes, whoever runs it
@@ -1542,6 +1595,7 @@ $ `../src/stack.nu`
     ( t_two_names )
     ( t_edges )
     ( t_reserved )
+    ( t_any_word )
     ( t_sleep_alone )
     ( t_no_mkdir_83 )
     ( t_linked_root )

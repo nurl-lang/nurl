@@ -94,6 +94,7 @@ $ `mem.nu`
     i lock
     i pos  // of a regular file
     i body  // its FileBody
+    b append  // O_APPEND, which F_SETFL can change for all that share this
 }
 
 // A pipe: both ends are GuestFds holding a share of the same
@@ -150,11 +151,11 @@ $ `mem.nu`
 // Locks live on the OFD, so two independent opens of the same file
 // conflict while a dup'd descriptor does not (flock(2) semantics).
 
-@ sys_ofd_new Machine m String key i body → i {
+@ sys_ofd_new Machine m String key i body b append → i {
     ^ ( locked_apply [SysState i] . m sys \ inout SysState s → i {
         : i id . s next_ofd
         = . s next_ofd + . s next_ofd 1
-        ( vec_push [OfdEnt] . s ofds @ OfdEnt { id key 1 0 0 body } )
+        ( vec_push [OfdEnt] . s ofds @ OfdEnt { id key 1 0 0 body append } )
         ^ id
     } )
 }
@@ -222,13 +223,12 @@ $ `mem.nu`
             ^ 0
         } {}
         : ~ OfdEnt me ( vec_at [OfdEnt] . s ofds idx )
-        : String key ( string_clone . me key )
         : ~ b conflict F
         : ~ i j 0
         ~ < j ( vec_len [OfdEnt] . s ofds ) {
             ? != j idx {
                 : ~ OfdEnt o ( vec_at [OfdEnt] . s ofds j )
-                ? & == ( nurl_str_eq ( string_data . o key ) ( string_data key ) ) 1 != . o lock 0 {
+                ? & == . o body . me body != . o lock 0 {
                     ? | == . o lock 2 == want 2 { = conflict T } {}
                 } {}
             } {}
@@ -313,6 +313,8 @@ $ `mem.nu`
         F
         . m precise
         ( vec_new [i] )
+        0
+        0
         0
         . m multi
     }
@@ -469,6 +471,8 @@ $ `mem.nu`
     b yielded  // sched_yield: the slice ends here
     b precise  // a handler of SIGSEGV is there: see regs_keep in interp.nu
     ( Vec i ) kept
+    i links  // symbolic links a path has gone through already, for the next walk
+    i links_seen  // and after the last one
     i unwritten  // files the host had not taken when machine_run ended
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
 }
@@ -551,6 +555,8 @@ $ `mem.nu`
         F
         F
         ( vec_new [i] )
+        0
+        0
         0
         F
     }

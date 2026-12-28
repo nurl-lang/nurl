@@ -184,7 +184,10 @@ $ `machine.nu`
 @ gf_resolve_area inout Machine m String hostroot String abspath b follow_final b allow_missing → !GFPath GFErr {
     ? == ( string_len hostroot ) 0 { ^ @ !GFPath GFErr { F GNoRoot } } {}
     : ~ String pending ( string_clone abspath )
-    : ~ i links 0
+    // a path has one allowance, also when gf_clean has walked a part of it
+    : ~ i links . m links
+    = . m links 0
+    = . m links_seen links
     : ~ b going T
     ~ going {
         : ( Vec String ) segs ( gf_segments pending )
@@ -216,6 +219,7 @@ $ `machine.nu`
                     T st → {
                         ? & ( stat_is_symlink st ) | | ! last follow_final wantdir {
                             = links + links 1
+                            = . m links_seen links
                             ? > links 40 { ^ @ !GFPath GFErr { F GLoop } } {}
                             ?? ( fs_readlink ( string_data host_try ) ) {
                                 F e → { ^ @ !GFPath GFErr { F GIo } }
@@ -344,6 +348,12 @@ $ `machine.nu`
     ^ out
 }
 
+// the writable area's directory a host path of it lies in
+@ gf_host_area Machine m String host → String {
+    ? & > ( string_len . m tmp ) 0 ( string_starts_with host ( string_data . m tmp ) ) { ^ ( string_clone . m tmp ) } {}
+    ^ ( string_clone . m home )
+}
+
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest
 // $HOME /home/guest (when --home is set) resolve under their host
 // dirs, everything else under .m root. The returned GFPath's guest
@@ -400,6 +410,7 @@ $ `machine.nu`
 // refuses to leave.
 @ gf_clean inout Machine m String abs → String {
     : ( Vec String ) segs ( gf_segments abs )
+    : ~ i links 0
     : i n ( vec_len [String] segs )
     : ~ String out ( string_new )
     : ~ i k 0
@@ -407,9 +418,11 @@ $ `machine.nu`
         : String seg ( vec_at [String] segs k )
         : ~ b back & == ( nurl_str_eq ( string_data seg ) `..` ) 1 > ( string_len out ) 0
         ? & back ! ( gf_in_writable m out ) {
+            = . m links links
             ?? ( gf_resolve_any m out T ) {
                 F e → { = back F }
                 T g → {
+                    = links . m links_seen
                     : String inner ( string_from ( nurl_str_slice ( string_data . g guest ) 1 - ( string_len . g guest ) 1 ) )
                     : String up ( gf_parent inner )
                     = out ( string_new )
@@ -419,6 +432,8 @@ $ `machine.nu`
                     } {}
                     // only a directory has a parent
                     ? ! ( host_is_dir . g host ) { = back F = out ( string_clone . g guest ) } {}
+                    // and the root has none
+                    ? == ( string_len inner ) 0 { = back F } {}
                 }
             }
         } { = back F }
@@ -429,6 +444,7 @@ $ `machine.nu`
         = k + k 1
     }
     ? | == ( string_len out ) 0 ( gf_wants_dir abs ) { ( string_push_char out 47 ) } {}
+    = . m links links
     ^ out
 }
 

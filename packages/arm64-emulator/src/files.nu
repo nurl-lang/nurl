@@ -280,6 +280,58 @@ $ `guestfs.nu`
     } )
 }
 
+// `host` is about to lose its name, and `left` others remain. If the file is
+// open and none of them is known, look for one in the area below `area`: what
+// is written from now on goes there.
+@ body_other_name Machine m String host String area → v {
+    : i id ( locked_apply [SysState i] . m sys \ inout SysState s → i {
+        : i at ( body_named s host 0 0 )
+        ? < at 0 { ^ -1 } {}
+        : FileBody b ( vec_at [FileBody] . s bodies at )
+        ^ ? > ( vec_len [String] . b others ) 0 -1 . b id
+    } )
+    ? < id 0 { ^ v } {}
+    ?? ( fs_lstat ( string_data host ) ) {
+        F e → { ^ v }
+        T st → {
+            : GStat g ( gstat_from st )
+            ? < . g nlink 2 { ^ v } {}
+            : String found ( name_of_inode area . g dev . g ino host )
+            ? == ( string_len found ) 0 { ^ v } {}
+            : i r ( body_change m id \ inout FileBody b → i {
+                ( vec_push [String] . b others ( string_clone found ) )
+                ^ 0
+            } )
+        }
+    }
+}
+
+// a name of the file (dev, ino) in dir or below it that is not `but`
+@ name_of_inode String dir i dev i ino String but → String {
+    ?? ( dir_list ( string_data dir ) ) {
+        F e → {}
+        T names → {
+            ~ n names {
+                : String at ( string_clone dir )
+                ( string_push_char at 47 )
+                ( string_push_str at ( string_data n ) )
+                ?? ( fs_lstat ( string_data at ) ) {
+                    F e → {}
+                    T st → {
+                        : GStat g ( gstat_from st )
+                        ? & & == . g dev dev == . g ino ino ! ( string_eq at but ) { ^ at } {}
+                        ? ( stat_is_dir st ) {
+                            : String deep ( name_of_inode at dev ino but )
+                            ? > ( string_len deep ) 0 { ^ deep } {}
+                        } {}
+                    }
+                }
+            }
+        }
+    }
+    ^ ( string_new )
+}
+
 // add what `name` is called after the change, unless it is gone
 @ name_after ( Vec String ) names String name String from String to → v {
     ? ( string_eq name to ) { ^ v } {}
@@ -394,6 +446,22 @@ $ `guestfs.nu`
         : i r ( body_close m . s body )
         = k + k 1
     }
+}
+
+@ ofd_append Machine m i ofd → b {
+    ^ ( locked_apply [SysState b] . m sys \ inout SysState s → b {
+        : i at ( ofd_index s ofd )
+        ? < at 0 { ^ F } {}
+        : OfdEnt e ( vec_at [OfdEnt] . s ofds at )
+        ^ . e append
+    } )
+}
+
+@ ofd_set_append Machine m i ofd b append → v {
+    ( locked_update [SysState] . m sys \ inout SysState s → v {
+        : i at ( ofd_index s ofd )
+        ? >= at 0 { ( vec_update [OfdEnt] . s ofds at \ inout OfdEnt e → v { = . e append append } ) } {}
+    } )
 }
 
 // ── positions ───────────────────────────────────────────────────

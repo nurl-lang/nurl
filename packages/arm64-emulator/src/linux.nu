@@ -782,7 +782,7 @@ $ `load.nu`
     = . g body body
     = . g st ( gstat_from st )
     = . g path ( string_clone . gp guest )
-    = . g ofd ( sys_ofd_new m ( string_clone . gp host ) body )
+    = . g ofd ( sys_ofd_new m ( string_clone . gp host ) body != & flags O_APPEND 0 )
     = . g sflags ? != & flags 0x80000 0 2 0
     ( vec_set [GuestFd] . m fds fd g )
     ( cpu_wz . m cpu 0 fd )
@@ -820,18 +820,16 @@ $ `load.nu`
 
 // at the descriptor's position, or with O_APPEND at the end
 @ file_append_vec inout Machine m i fd ( Vec u ) data → i {
-    : ~ i flags 0
     : ~ i body 0
     : ~ i ofd 0
     ?? ( vec_get [GuestFd] . m fds fd ) {
         F → {}
         T f → {
-            = flags . f flags
             = body . f body
             = ofd . f ofd
         }
     }
-    : i pos ? != & flags O_APPEND 0 ( body_size m body ) ( ofd_pos m ofd )
+    : i pos ? ( ofd_append m ofd ) ( body_size m body ) ( ofd_pos m ofd )
     : i r ( file_write_vec m fd data pos )
     ? > r 0 { ( ofd_set_pos m ofd + pos r ) } {}
     ^ r
@@ -871,6 +869,7 @@ $ `load.nu`
             // it may have another name, by which it is read later
             ( shared_sync m )
             : i failed ( bodies_sync m )
+            ( body_other_name m . gp host ( gf_host_area m . gp host ) )
             ?? ( file_delete host ) {
                 F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
                 T _ → {
@@ -1172,7 +1171,10 @@ $ `load.nu`
                         T gp → {
                             // the directory the guest was given is not its to change
                             ? ( string_eq . gp host ( gf_writable_root m abs ) ) { ^ @ !GFPath i { F - 0 LINUX_EBUSY } } {}
-                            ^ @ !GFPath i { T gp }
+                            // the whole name, not the one inside the area
+                            : ~ GFPath whole gp
+                            = . whole guest ( gf_in_area ? ( gf_in_tmp m abs ) `/tmp` `/home/guest` . gp guest )
+                            ^ @ !GFPath i { T whole }
                         }
                     }
                 }
@@ -1210,6 +1212,41 @@ $ `load.nu`
     }
 }
 
+@ same_file String a String z → b {
+    ?? ( fs_lstat ( string_data a ) ) {
+        F e → { ^ F }
+        T sa → {
+            ?? ( fs_lstat ( string_data z ) ) {
+                F e → { ^ F }
+                T sz → {
+                    : GStat ga ( gstat_from sa )
+                    : GStat gz ( gstat_from sz )
+                    ^ & == . ga dev . gz dev == . ga ino . gz ino
+                }
+            }
+        }
+    }
+}
+
+// Open directories and the working directory of this process keep to the
+// directory when it, or one above it, gets another name.
+@ dirs_renamed inout Machine m String from String to → v {
+    = . m cwd ( dir_after . m cwd from to )
+    : ~ i k 0
+    ~ < k ( vec_len [GuestFd] . m fds ) {
+        ( vec_update [GuestFd] . m fds k \ inout GuestFd g → v {
+            ? == . g kind 2 { = . g path ( dir_after . g path from to ) } {}
+        } )
+        = k + k 1
+    }
+}
+
+@ dir_after String name String from String to → String {
+    : ( Vec String ) now ( vec_new [String] )
+    ( name_after now name from to )
+    ^ ? > ( vec_len [String] now ) 0 ( string_clone ( vec_at [String] now 0 ) ) ( string_clone name )
+}
+
 // renameat and renameat2 without flags
 @ sys_renameat inout Machine m i flags → v {
     ? != flags 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
@@ -1221,10 +1258,14 @@ $ `load.nu`
                 T to → {
                     ( shared_sync m )
                     : i failed ( bodies_sync m )
+                    // two names of one file: Linux leaves both
+                    ? ( same_file . from host . to host ) { ( cpu_wz . m cpu 0 0 ) ^ v } {}
+                    ( body_other_name m . to host ( gf_host_area m . to host ) )
                     ?? ( fs_rename ( string_data . from host ) ( string_data . to host ) ) {
                         F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
                         T _ → {
                             ( body_renamed m . from host . to host )
+                            ( dirs_renamed m . from guest . to guest )
                             ( cpu_wz . m cpu 0 0 )
                         }
                     }
@@ -1618,7 +1659,8 @@ $ `load.nu`
                             // pipes: O_LARGEFILE always, plus O_NONBLOCK
                             ( cpu_wz . m cpu 0 | | 32768 ? != & . f sflags 1 0 2048 0 . f pdir )
                         } {
-                            ( cpu_wz . m cpu 0 . f flags )
+                            : i shared ? & | == . f kind 1 == . f kind 11 ( ofd_append m . f ofd ) O_APPEND 0
+                            ( cpu_wz . m cpu 0 | & . f flags ~ O_APPEND shared )
                         }
                     }
                 }
@@ -1641,18 +1683,13 @@ $ `load.nu`
                 } {}
                 ? | == kind 1 == kind 11 {
                     // O_APPEND belongs to the open file, whatever descriptor
+                    // of whatever process it is reached by
                     : ~ i ofd 0
                     ?? ( vec_get [GuestFd] . m fds fd ) {
                         F → {}
                         T f → { = ofd . f ofd }
                     }
-                    : ~ i k 0
-                    ~ < k ( vec_len [GuestFd] . m fds ) {
-                        ( vec_update [GuestFd] . m fds k \ inout GuestFd g → v {
-                            ? == . g ofd ofd { = . g flags | & . g flags ~ O_APPEND & arg O_APPEND } {}
-                        } )
-                        = k + k 1
-                    }
+                    ( ofd_set_append m ofd != & arg O_APPEND 0 )
                 } {}
                 ( cpu_wz . m cpu 0 0 )
             }
@@ -3107,6 +3144,13 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ? | peek != & how 0x40 0 {
         ? & != & how 0x40 0 == ( sock_probe m fd 1 ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
     } {}
+    // reported once, after what came before it
+    : i failure ( sock_failure m fd )
+    ? & != failure 0 == ( sock_queued ahead ) 0 {
+        ( sock_failed m fd 0 )
+        ( cpu_wz . m cpu 0 - 0 failure )
+        ^ v
+    } {}
     ? & peek == ( sock_queued ahead ) 0 {
         ?? ( tcp_read_chunk conn 65536 ) {
             F e → {
@@ -3270,6 +3314,15 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
 : i POLLHUP 16
 : i POLLNVAL 32
 
+// a failure of the connection that a look has met, for the next call to report
+@ sock_failed inout Machine m i fd i err → v {
+    ( vec_update [GuestFd] . m fds fd \ inout GuestFd g → v { = . g soerror err } )
+}
+
+@ sock_failure Machine m i fd → i {
+    ?? ( vec_get [GuestFd] . m fds fd ) { F → { ^ 0 } T f → { ^ ? == . f sstate 1 . f soerror 0 } }
+}
+
 // Probe-read one fd for POLLIN readiness; buffers any data (see
 // above). Returns 1 when readable (data buffered or EOF), 0 else.
 @ sock_probe inout Machine m i fd i slice_ms → i {
@@ -3290,13 +3343,17 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     }
     ? | != kind 6 != state 1 { ^ 0 } {}
     ? > ( locked_apply [PipeState i] ahead \ inout PipeState p → i { ^ - ( vec_len [u] . p buf ) . p head } ) 0 { ^ 1 } {}
+    ? != ( sock_failure m fd ) 0 { ^ 1 } {}
     ( tcp_set_timeout conn slice_ms )
     : ~ i res 0
     ?? ( tcp_read_chunk conn 65536 ) {
         F e → {
             ?? e {
                 NetClosed → { = res 1 }  // EOF is readable
-                _ → { = res 0 }
+                NetTimeout → { = res 0 }
+                // readable in that the next read answers at once
+                // ALLOWLIST CALL (via sock_errno): only after this FAILED call.
+                _ → { ( sock_failed m fd ( sock_errno e ) ) = res 1 }
             }
         }
         T data → {
@@ -3378,6 +3435,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ? & ev 3 {  // POLLIN|POLLPRI
         ? == ( sock_probe m fd probe_ms ) 1 { = r | r POLLIN } {}
     } {}
+    ? != ( sock_failure m fd ) 0 { = r | r | POLLERR POLLHUP } {}
     ^ r
 }
 

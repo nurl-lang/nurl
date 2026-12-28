@@ -128,8 +128,10 @@ int main(int n, char **v) {
   printf("%ld %d %d %d\n", r, usr, sigismember(&now, SIGUSR1), blocked_inside);
   // an alarm ends a sleep
   signal(SIGALRM, on_usr);
-  ualarm(50000, 0);
+  // again and again: the first may come before the sleep has begun
+  ualarm(50000, 50000);
   struct timespec long_time = {20, 0}, left;
   r = nanosleep(&long_time, &left);
-  printf("%ld %d\n", r, left.tv_sec >= 18);
+  ualarm(0, 0);
+  printf("%ld %d\n", r, r == -1 && left.tv_sec >= 15);
 }
