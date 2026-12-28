@@ -50,6 +50,8 @@ $ `lproc.nu`
     i accepted
     i cut  // llm_draft_cut: the token ids a cut draft head covers
     i since_hi  // tokens handed out since the last one past `cut`
+    i least  // the tokens a reply has at least: none of the first ends it
+    i drawn  // tokens drawn so far
     // the request's logits adjustments (src/lproc.nu): when on, every token
     // is drawn on the host from its adjusted row — greedy too
     LProc p
@@ -112,15 +114,36 @@ $ `lproc.nu`
     ? > kk most { = kk most } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk > bk 0 pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
+    ^ @ Dec { m rng temp topk topp kk > bk 0 pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET 0 0 ( lproc_off ) }
 }
 
 // The request's logits adjustments, before the first dec_next.
 @ dec_set_proc inout Dec d LProc p → v { = . d p p }
 
+// At least `n` tokens before the turn may end, before the first dec_next.
+@ dec_set_least inout Dec d i n → v { = . d least n }
+
+// The next token of the reply: `x`, or, where that ends a reply too short to
+// end, one drawn from its row without the tokens that do. (So the draws the
+// device makes stay the device's, and a draft is verified as ever: it is the
+// distribution without those tokens either way.) `host`: the row is in host
+// memory.
+@ __dec_kept inout Dec d i x i row b host → i {
+    : i at . d drawn
+    = . d drawn + at 1
+    ? | >= at . d least ! ( llm_is_eog . d m x ) { ^ x } {}
+    : ~ ( Vec f ) lg ? host ( llm_logits_row . d m row ) ( llm_logits_row_dl . d m row )
+    ( lproc_no_end lg ( llm_eog_ids . d m ) )
+    ^ ( sample_logits lg . d rng . d temp . d topk . d topp )
+}
+
 @ __dec_draw inout Dec d i row → i {
-    ? . . d p on { ^ ( lproc_draw . d p . d m . d rng . d temp . d topk . d topp row ) } {}
-    ^ ( sample_row . d m . d rng . d temp . d topk . d topp row )
+    ? . . d p on {
+        = . . d p hold < . d drawn . d least
+        = . d drawn + . d drawn 1
+        ^ ( lproc_draw . d p . d m . d rng . d temp . d topk . d topp row )
+    } {}
+    ^ ( __dec_kept d ( sample_row . d m . d rng . d temp . d topk . d topp row ) row T )
 }
 
 // The device's argmax serves a greedy step unless the logits are adjusted.
@@ -174,7 +197,7 @@ $ `lproc.nu`
             : ( Vec i ) one1 ( vec_new [i] )
             ( vec_push [i] one1 . d nxt )
             ( llm_eval_argmax m one1 0 1 . d pos )
-            = t1 ( llm_win_id m 0 )
+            = t1 ( __dec_kept d ( llm_win_id m 0 ) 0 F )
         } {
             ? ( __dec_topkok d ) {
                 // (sampled: the device reduces the row to its top-k
@@ -186,9 +209,9 @@ $ `lproc.nu`
                     // (a NaN row: the host's insertion keeps NaN candidates
                     // in its own order — sample the row on the host,
                     // downloaded off the device)
-                    = t1 ( sample_logits ( llm_logits_row_dl m 0 ) . d rng . d temp . d topk . d topp )
+                    = t1 ( __dec_kept d ( sample_logits ( llm_logits_row_dl m 0 ) . d rng . d temp . d topk . d topp ) 0 F )
                 } {
-                    = t1 ( sample_topk_row m . d rng . d temp . d topp 0 )
+                    = t1 ( __dec_kept d ( sample_topk_row m . d rng . d temp . d topp 0 ) 0 F )
                 }
             } {
                 ( llm_eval m . d nxt . d pos )
@@ -230,13 +253,13 @@ $ `lproc.nu`
     : ~ i bonus -1
     ~ < bonus 0 {
         : ~ i x 0
-        ? greedy { = x ( llm_win_id m acc ) } {
+        ? greedy { = x ( __dec_kept d ( llm_win_id m acc ) acc F ) } {
             ? tok {
                 ? ( llm_topk_nan m acc ) {
                     // (a NaN row: the host path samples it, downloaded)
-                    = x ( sample_logits ( llm_logits_row_dl m acc ) . d rng . d temp . d topk . d topp )
+                    = x ( __dec_kept d ( sample_logits ( llm_logits_row_dl m acc ) . d rng . d temp . d topk . d topp ) acc F )
                 } {
-                    = x ( sample_topk_row m . d rng . d temp . d topp acc )
+                    = x ( __dec_kept d ( sample_topk_row m . d rng . d temp . d topp acc ) acc F )
                 }
             } { = x ( __dec_draw d acc ) }
         }
