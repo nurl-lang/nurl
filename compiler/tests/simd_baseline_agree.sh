@@ -113,8 +113,11 @@ bad()  { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 # p256_comb_agree: the comb against the variable-base ladder. X25519's
 # fixed-base row scan (__xe_pick_w, v256 in its x86-64-v3 clone) is
 # driven by x25519_base_agree: keygen against the variable-base ladder
-# on random scalars.
-DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree)
+# on random scalars. BLAKE3's eight lanes, BLAKE2b's rows, SHA-512's four
+# schedules and base64's sixteen digits a step are driven by hash_widths
+# and crc_base64_widths at every length where they change over; so are the
+# CRC folds, whose `off` leg walks the table.
+DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths)
 
 # ── 0. What this host will actually dispatch to ─────────────────────
 # Without this the whole script is theatre on an AVX2-less machine: the

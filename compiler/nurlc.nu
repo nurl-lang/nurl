@@ -216,6 +216,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_use_ownstr 0  // a return went through __nurl_ownstr (gen_ret)
 : ~ i g_use_ownstr_if 0  // …or through __nurl_ownstr_if, its copy decided at module end (gen_ret, AGORA-867)
 : ~ i g_use_sltmask8 0  // a call of nurl_v128_sltmask8 (defined at module end, only then)
+: ~ i g_use_shuffle8 0  // …of nurl_v128_shuffle8
 : ~ s g_bck_own_params ``  // the parameters the function being walked owns (a safe `sink s`)
 : ~ i g_call_cp 0  // `res` / `own`: the call just emitted copied its result `res`, owned by bit `own` (mem_own_lendback); `bind`: a let binds that copy (__mem_udrop_bind_flag) — agora #477
 : ~ i g_bck_end_views 0  // 1 while bck_root_end ends a field path's borrows: only its views (agora #309)
@@ -50992,6 +50993,7 @@ unsafe @ origin_guard_retained i root s key → b {
 
 @ mem_propagate_call_ret_markers i syms s cn → v {
     ? ( seq cn `nurl_v128_sltmask8` ) { = g_use_sltmask8 1 } {}
+    ? ( seq cn `nurl_v128_shuffle8` ) { = g_use_shuffle8 1 } {}
     ( nurl_sym_def syms `__last_vec_get__` `` )
     // Returned-closure ownership: cleared here, set by the call paths
     // that take the callee's published owner (mem_retclo_take).
@@ -131591,8 +131593,8 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // generic instance or a vtable all demand it alike. The root file's own
 // functions compile as always — their diagnostics are the user's. The
 // hooks the late emitters call (`X_drop` / `_clone` / `_share` / `_trace`)
-// compile where their type is reached. The `--keep` exports, `simd`
-// functions and everything in a file without `main` stay eager. A
+// compile where their type is reached. The `--keep` exports and everything
+// in a file without `main` stay eager. A
 // reference to a function never compiled is reported as an internal
 // error, never left to the linker.
 
@@ -131600,6 +131602,8 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 : ~ s g_lazy_root ``  // the root file's current-src-file spelling
 : ~ i g_lazy_force 0  // compiling one now: no laziness inside
 : ~ i g_lazy_scan 0  // module bytes already scanned for references
+: ~ i g_lazy_scan_simd 0  // …and held-back bodies: of g_simd_defer
+: ~ i g_lazy_scan_tier 0  // …of g_crypto_defer
 : ~ s g_lazy_queue ``  // demanded, not yet compiled
 : ~ i g_lazy_trace 0  // NURL_LAZY_TRACE: report a late compile (a gap in lazy_reach)
 
@@ -131708,10 +131712,10 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 }
 
 // A function every compilation emits whatever references it: a project
-// file's, the `simd` ones and `main`.
-@ __lazy_is_root s fname b eager → b {
+// file's and `main`.
+@ __lazy_is_root s fname → b {
     ? == g_lazy_edges 0 { ^ F } {}
-    ? | eager ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ T } {}
+    ? ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ T } {}
     ^ ( seq fname `main` )
 }
 
@@ -131731,9 +131735,9 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 // signature names. Besides by its name, a root is reached always, and a
 // type's hook wherever its type is: a value is made by code that names its
 // type, so where nothing reached names it there is none to drop or copy.
-@ __lazy_hang s fname b eager s sig → v {
+@ __lazy_hang s fname s sig → v {
     ? == g_lazy_edges 0 { ^ } {}
-    ? ( __lazy_is_root fname eager ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {
+    ? ( __lazy_is_root fname ) { ( nurl_sym_append_word g_lazy_edges `__roots__` fname ) } {
         : s ty ( __hook_type fname )
         ? != 0 ( nurl_str_len ty ) { ( nurl_sym_append_word g_lazy_edges ty fname ) } {}
     }
@@ -131941,7 +131945,6 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
 
 @ __lazy_eligible s fname → b {
     ? | == g_lazy 0 != g_lazy_force 0 { ^ F } {}
-    ? != g_pending_simd 0 { ^ F } {}
     ? ( seq fname `main` ) { ^ F } {}
     ? ! ( __lazy_lib_file ( vis_current_src_file ) ) { ^ F } {}
     ? != 0 ( nurl_sym_len g_fn_link_exports fname ) { ^ F } {}
@@ -131964,48 +131967,65 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__line` ) ( nurl_str_int line ) )
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__file` ) ( vis_current_src_file ) )
     ( nurl_sym_def g_lazy ( nurl_str_cat fname `__lexfile` ) ( nurl_lex_filename lex ) )
-    // (`inline` is read where the function compiles: kept for then, and
-    // not left pending for the next declaration)
+    // (`inline` and `simd` are read where the function compiles: kept for
+    // then, and not left pending for the next declaration)
     ? != g_pending_inline 0 { ( nurl_sym_def g_lazy ( nurl_str_cat fname `__inl` ) `1` ) } {}
     = g_pending_inline 0
+    ? != g_pending_simd 0 { ( nurl_sym_def g_lazy ( nurl_str_cat fname `__simd` ) ( nurl_str_int g_pending_simd ) ) } {}
+    = g_pending_simd 0
 }
 
-// Queue every lazy function the module text emitted since the last scan
-// refers to.
+// Queue every lazy function that what was generated since the last scan
+// refers to: the module's text, then the bodies held back until every
+// function is generated (`simd` functions and those of a crypto tier,
+// flush_simd_deferred).
 unsafe @ __lazy_scan → v {
-    : i n ( nurl_print_buf_len )
-    ? >= g_lazy_scan n { ^ } {}
-    : i base ( nurl_print_buf_at 0 )
-    : *u p # *u base
     : s pre `__nurl_fn.`
     : *u q # *u pre
+    : ~ i base ( nurl_print_buf_at 0 )
     : ~ i k g_lazy_scan
-    ~ < k n {
-        // (memchr to the next `@`: the text is tens of megabytes, scanned
-        // again after every round of instances; a byte loop over it was
-        // the scan's whole cost)
-        : i hit # i ( memchr # *u + base k 64 - n k )
-        = k ? == hit 0 n - hit base
-        ? & & < k n == # i . p k 64 < + k 11 n {
-            : ~ b m T
-            : ~ i j 0
-            ~ & m < j 10 { ? != # i . p + + k 1 j # i . q j { = m F } {} = j + j 1 }
-            ? m {
-                : i st + k 11
-                : ~ i e st
-                ~ & < e n ( __dce_ident_byte # i . p e ) { = e + e 1 }
-                // Sliced from the name's own address: from `base` the clamp's
-                // strnlen would walk the whole buffer up to `st` per name.
-                : s nm ( nurl_str_slice # s + base st 0 - e st )
-                ? & != 0 ( nurl_sym_len2 g_lazy nm `__src` ) == 0 ( nurl_sym_len2 g_lazy nm `__q` ) {
-                    ( nurl_sym_def g_lazy ( nurl_str_cat nm `__q` ) `1` )
-                    = g_lazy_queue ? == 0 ( nurl_str_len g_lazy_queue ) ( nurl_str_cat nm `` ) ( nurl_str_cat3 g_lazy_queue ` ` nm )
-                } {}
-                = k e
-            } { = k + k 1 }
-        } { = k + k 1 }
-    }
+    : ~ i n ( nurl_print_buf_len )
     = g_lazy_scan n
+    ~ T {
+        : *u p # *u base
+        ~ < k n {
+            // (memchr to the next `@`: the text is tens of megabytes, scanned
+            // again after every round of instances; a byte loop over it was
+            // the scan's whole cost)
+            : i hit # i ( memchr # *u + base k 64 - n k )
+            = k ? == hit 0 n - hit base
+            ? & & < k n == # i . p k 64 < + k 11 n {
+                : ~ b m T
+                : ~ i j 0
+                ~ & m < j 10 { ? != # i . p + + k 1 j # i . q j { = m F } {} = j + j 1 }
+                ? m {
+                    : i st + k 11
+                    : ~ i e st
+                    ~ & < e n ( __dce_ident_byte # i . p e ) { = e + e 1 }
+                    // Sliced from the name's own address: from `base` the clamp's
+                    // strnlen would walk the whole buffer up to `st` per name.
+                    : s nm ( nurl_str_slice # s + base st 0 - e st )
+                    ? & != 0 ( nurl_sym_len2 g_lazy nm `__src` ) == 0 ( nurl_sym_len2 g_lazy nm `__q` ) {
+                        ( nurl_sym_def g_lazy ( nurl_str_cat nm `__q` ) `1` )
+                        = g_lazy_queue ? == 0 ( nurl_str_len g_lazy_queue ) ( nurl_str_cat nm `` ) ( nurl_str_cat3 g_lazy_queue ` ` nm )
+                    } {}
+                    = k e
+                } { = k + k 1 }
+            } { = k + k 1 }
+        }
+        : ~ s ir ``
+        ? < g_lazy_scan_simd g_simd_defer_n {
+            = ir ( nurl_sym_get g_simd_defer ( nurl_str_cat ( nurl_str_int g_lazy_scan_simd ) `.ir` ) )
+            = g_lazy_scan_simd + g_lazy_scan_simd 1
+        } {
+            ? >= g_lazy_scan_tier g_crypto_defer_n { ^ } {}
+            = ir ( nurl_sym_get g_crypto_defer ( nurl_str_int g_lazy_scan_tier ) )
+            = g_lazy_scan_tier + g_lazy_scan_tier 1
+        }
+        = base # i ir
+        = k 0
+        = n ( nurl_str_len ir )
+    }
 }
 
 // Compile one stored function, in the file and on the lines it was
@@ -132028,6 +132048,7 @@ unsafe @ __lazy_emit s fname i syms i cg → v {
     = g_lazy_force 1
     : i lx ( nurl_lex_new_at full lexfile line )
     = g_pending_inline ? != 0 ( nurl_sym_len2 g_lazy fname `__inl` ) 1 0
+    = g_pending_simd ? != 0 ( nurl_sym_len2 g_lazy fname `__simd` ) ( nurl_str_to_int ( nurl_sym_get2 g_lazy fname `__simd` ) ) 0
     ( gen_fn_decl lx syms cg )
     ( nurl_lex_free lx )
     = g_lazy_force saved_force
@@ -138419,6 +138440,28 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
 }
 
+// nurl_v128_shuffle8: byte k of the result is byte (n[k] & 15) of a. Sixteen
+// reads at a place known only at run time, which LLVM knows as one byte
+// shuffle where there is one (pshufb from x86-64-v2 on, tbl on AArch64) and
+// as a shufflevector where n is a constant.
+@ __emit_shuffle8 → v {
+    ( nurl_print `define linkonce_odr <4 x i32> @nurl_v128_shuffle8(<4 x i32> %a, <4 x i32> %n) alwaysinline {\nentry:\n  %y4.a = bitcast <4 x i32> %a to <16 x i8>\n  %y4.b = bitcast <4 x i32> %n to <16 x i8>\n  %y4.n = and <16 x i8> %y4.b, <i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15, i8 15>\n` )
+    : ~ s so_far `poison`
+    : ~ i k 0
+    ~ < k 16 {
+        : s ks ( nurl_str_int k )
+        ( nurl_print ( nurl_str_cat4 `  %y4.i` ks ` = extractelement <16 x i8> %y4.n, i32 ` ks ) )
+        ( nurl_print ( nurl_str_cat4 `\n  %y4.z` ks ` = zext i8 %y4.i` ks ) )
+        ( nurl_print ( nurl_str_cat4 ` to i64\n  %y4.e` ks ` = extractelement <16 x i8> %y4.a, i64 %y4.z` ks ) )
+        ( nurl_print ( nurl_str_cat4 `\n  %y4.r` ks ` = insertelement <16 x i8> ` so_far ) )
+        ( nurl_print ( nurl_str_cat4 `, i8 %y4.e` ks `, i32 ` ks ) )
+        ( nurl_print `\n` )
+        = so_far ( nurl_str_cat `%y4.r` ks )
+        = k + k 1
+    }
+    ( nurl_print `  %y4.r = bitcast <16 x i8> %y4.r15 to <4 x i32>\n  ret <4 x i32> %y4.r\n}\n` )
+}
+
 @ emit_pending_drop_graphs i syms → v {
     : s rest ( nurl_sym_get g_impl_name_syms `__pending_drop_types__` )
     : i rest_n ( nurl_str_len rest )
@@ -138609,6 +138652,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // it, so a module that does not (nurlc itself) emits what it did.
     ? != 0 g_use_sltmask8
     { ( nurl_print `define linkonce_odr i64 @nurl_v128_sltmask8(<4 x i32> %a, <4 x i32> %b) alwaysinline {\nentry:\n  %y3.a = bitcast <4 x i32> %a to <16 x i8>\n  %y3.b = bitcast <4 x i32> %b to <16 x i8>\n  %y3.c = icmp slt <16 x i8> %y3.a, %y3.b\n  %y3.m = bitcast <16 x i1> %y3.c to i16\n  %y3.r = zext i16 %y3.m to i64\n  ret i64 %y3.r\n}\n` ) } {}
+    ? != 0 g_use_shuffle8 { ( __emit_shuffle8 ) } {}
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
 }
@@ -152608,6 +152652,7 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( nurl_sym_def syms `nurl_v128_packs32` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpacklo8` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpackhi8` `v128` )
+    ( nurl_sym_def syms `nurl_v128_shuffle8` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpacklo16` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpackhi16` `v128` )
     ( nurl_sym_def syms `nurl_v128_shl16` `v128` )
@@ -156908,11 +156953,6 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                     // Read-and-clear here, where the prefix was parsed,
                     // and hand the answer to the one arm that wants it.
                     : b decl_pub ( vis_take_pending_pub )
-                    // (A `simd` function compiles eagerly: a root of the
-                    // lazy-compilation reach, lazy_reach. An `inline` one is
-                    // like any other — compiled where something reaches it,
-                    // its prefix kept for a late compile (gen_fn_decl_or_lazy).)
-                    : b decl_eager != 0 g_pending_simd
                     // Same read-and-clear discipline for `simd`. This pass
                     // only collects signatures — codegen re-lexes and sets
                     // the flag again — but a prefix left pending here would
@@ -157092,7 +157132,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                     // (A generic hook — `Set_drop [A]` — is instantiated by
                                     // the late emitters: where the type is reached, so
                                     // must be what the hook calls.)
-                                    ( __lazy_hang fname F ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
+                                    ( __lazy_hang fname ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                     ? ! ( __lazy_collect_past lex fname ) { ( skip_balanced lex ) } {}
                                     ? >= __psrc 0 { ( __priv_src_note fname lex __psrc __pline ) } {} }
                                 { ( die_pos lex template_line template_col ( nurl_str_cat3
@@ -157234,7 +157274,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                 }
                                 {}
                                 ( scan_note_empty_body lex syms fname )
-                                ( __lazy_hang fname decl_eager ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
+                                ( __lazy_hang fname ( nurl_lex_src_slice lex __lzs - ( nurl_lex_cur_start lex ) __lzs ) )
                                 ? & != 0 g_lazy_edges != 0 ( nurl_str_len fname_raw_scan ) { ( nurl_sym_append_word g_lazy_edges ( nurl_str_cat `~` fname_raw_scan ) fname ) } {}
                                 // A drop body is read again below, so its walk puts the lexer back.
                                 ? | != 0 ( nurl_str_ends fname `_drop` ) != 0 ( nurl_str_ends fname `_share` ) {

@@ -95,6 +95,8 @@ $ `stdlib/std/panic.nu`
     ( same8 t `eq8` ( nurl_v128_eq8 a b ) ( each 16 \ i k → i { ^ ? == ( u8_of s k ) ( u8_of s + 16 k ) 255 0 } ) )
     ( same8 t `unpacklo8` ( nurl_v128_unpacklo8 a b ) ( each 16 \ i k → i { ^ ( u8_of s + / k 2 * 16 & k 1 ) } ) )
     ( same8 t `unpackhi8` ( nurl_v128_unpackhi8 a b ) ( each 16 \ i k → i { ^ ( u8_of s + + 8 / k 2 * 16 & k 1 ) } ) )
+    ( same8 t `shuffle8` ( nurl_v128_shuffle8 a b ) ( each 16 \ i k → i { ^ ( u8_of s & ( u8_of s + 16 k ) 15 ) } ) )
+    ( same8 t `shuffle8, a constant order` ( nurl_v128_shuffle8 a ( nurl_v128_set64 0x08090a0b0c0d0e0f 0x0001020304050607 ) ) ( each 16 \ i k → i { ^ ( u8_of s - 15 k ) } ) )
     ( same8 t `packus16` ( nurl_v128_packus16 a b ) ( each 16 \ i k → i { ^ ( hold ( s16_of s k ) 0 255 ) } ) )
 }
 
