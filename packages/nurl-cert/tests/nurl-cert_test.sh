@@ -88,6 +88,8 @@
 #     function is not proved, whichever function it is.
 # ============================================================
 set -u
+# (python reads and writes UTF-8 whatever the host's own encoding is)
+export PYTHONUTF8=1
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 export NURL_STDLIB="$ROOT"
@@ -6442,10 +6444,10 @@ else bad "one that starts a thread (certify rc $crc, verify rc $vrc)"; tail -9 "
 # (a fault in a function that is checked: refused, open main or not)
 python3 - "$UR" <<'EOF'
 import sys
-d = sys.argv[1]; s = open(d + "/function_with_no_term.nu").read()
+d = sys.argv[1]; s = open(d + "/function_with_no_term.nu", encoding="utf-8").read()
 s = s.replace("@ total ( Vec i ) v → i {", "@ stale → i {\n    : ~ ( Vec i ) v ( filled 3 )\n    : ( Slice i ) w ( slice_from_vec [i] v )\n    ( vec_push [i] v 9 )\n    ^ ( slice_at [i] w 0 )\n}\n\n@ total ( Vec i ) v → i {")
 s = s.replace("$ `stdlib/core/vec.nu`", "$ `stdlib/core/vec.nu`\n$ `stdlib/core/slice.nu`").replace("( total v )", "+ ( total v ) ( stale )")
-open(d + "/no_term_stale.nu", "w").write(s)
+open(d + "/no_term_stale.nu", "wb").write(s.encode())
 EOF
 "$C" certify "$UR/no_term_stale.nu" "${CA[@]}" > "$UR/st.out" 2>&1; crc=$?
 if [ "$crc" = 3 ] && head -1 "$UR/st.out" | grep -q "^refused"; then ok "a view read after its Vec grew, in a function that is checked: refused all the same"
@@ -6469,17 +6471,20 @@ case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed "s/ call \$MALFORM 1 / c
 exec "$NURLC" "\$@"
 EOF
 chmod +x "$UR/nurlc_malformed"
-# (total: in main's own body; nurl_print: in an unsafe function, which is not
-# translated, so that its stub is what meets it)
-for f in total:main nurl_print:shown; do
-MALFORM="${f%:*}" "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
-if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "${f#*:}" <<'EOF'
+# (total: in main's own body; nurl_print and nurl_eprint: in unsafe functions,
+# which are not translated: one whose stub meets it, one with no stub)
+cp packages/nurl-cert/tests/function_with_no_term_keeps_raw_text.nu "$UR/"
+"$C" certify "$UR/function_with_no_term_keeps_raw_text.nu" "${CA[@]}" > "$UR/kr.out" 2>&1; krc=$?
+for f in total:main: nurl_print:shown: nurl_eprint:kept:_keeps_raw_text; do
+    fn="${f#*:}"; fn="${fn%:*}"
+    MALFORM="${f%%:*}" "$C" certify "$UR/function_with_no_term${f##*:}.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+    if [ "$krc" = 0 ] && [ "$crc" != 0 ] && grep -q "internal: malformed operands: $fn, " "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "$fn" <<'EOF'
 import json, sys
 m = json.load(open(sys.argv[1])); f = {f["name"]: f for f in m["coverage"]["functions"]}[sys.argv[2]]
 assert m["program"]["verdict"] == "unsupported" and (f["name"] != "main" or f["status"] == "error"), (m["program"], f)
 EOF
-then ok "a core IR its reader cannot read in ${f#*:}, beside a function with no term: said so"
-else bad "a malformed core IR in ${f#*:} beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+    then ok "a core IR its reader cannot read in $fn, beside a function with no term: said so"
+    else bad "a malformed core IR in $fn beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
 done
 # (…but a function whose own name ends in `internal` is one like any other)
 sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
@@ -6491,13 +6496,13 @@ ntamper() {  # what it is, the check that must fail, then the edit (python: d th
     rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
     python3 - "$UR/w" "$3" <<'EOF' || { bad "verify: $1: the bundle could not be edited"; return; }
 import hashlib, json, sys
-d = sys.argv[1]; m = json.load(open(d + "/manifest.json")); t = open(d + "/Program.lean").read()
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json", encoding="utf-8")); t = open(d + "/Program.lean", encoding="utf-8").read()
 was = (json.dumps(m), t); ns = {"m": m, "t": t}
 exec(sys.argv[2], ns)
 assert (json.dumps(ns["m"]), ns["t"]) != was
 open(d + "/Program.lean", "wb").write(ns["t"].encode())
 ns["m"]["hashes"]["program_lean"] = hashlib.sha256(ns["t"].encode()).hexdigest()
-open(d + "/manifest.json", "w").write(json.dumps(ns["m"], indent=2, ensure_ascii=False) + "\n")
+open(d + "/manifest.json", "wb").write((json.dumps(ns["m"], indent=2, ensure_ascii=False) + "\n").encode())
 EOF
     if "$C" verify "$UR/w" --formal "$ROOT/formal" > "$UR/w.out" 2>&1; then bad "verify: $1: accepted"
     elif grep -q "FAIL  .*$2" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: $1: refused"

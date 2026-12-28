@@ -65,13 +65,12 @@ if [ -n "${COV_OUT:-}" ]; then mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 fi
 
-# What made the bundles there: another nurlc, nurl-cert or formal/ may say
-# something else of the same program, so theirs are made again.
-made="$( { sha256sum < "$NURLC"; sha256sum < "$CERT"; find formal -name '*.lean' -not -path '*/.lake/*' | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)"
-if [ "$(cat "$OUT/made-by" 2>/dev/null)" != "$made" ]; then
-    find "$OUT" -mindepth 2 -maxdepth 2 -name '*.cert' -exec rm -rf {} +
-    printf '%s\n' "$made" > "$OUT/made-by"
-fi
+# What makes the bundles: another nurlc, nurl-cert or formal/ (its sources and
+# its build's pins, as nurl-cert hashes it) may say something else of the same
+# program. Each bundle has it beside it, in <name>.made, and one of another is
+# made again: by certify, which holds the bundle's lock while it replaces it.
+export MADE
+MADE="$( { sha256sum < "$NURLC"; sha256sum < "$CERT"; { find formal -name '*.lean' -not -path '*/.lake/*'; echo formal/lean-toolchain; echo formal/lakefile.toml; echo formal/lake-manifest.json; } | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)"
 
 # The programs of a corpus, one per line: `<bundle name> <source>`.
 programs() {
@@ -112,7 +111,7 @@ for c in "${corpora[@]}"; do
     # given (a package's own root), else from the checkout, $4. The
     # directories are fixed arguments, so a space in them stays in one.)
     programs "$c" | xargs -P "$(jobs_for "$gb")" -L 1 sh -c \
-        '[ -f "$1/$6.cert/manifest.json" ] || { if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; } > "$1/$6.log" 2>&1; :' \
+        '[ -f "$1/$6.cert/manifest.json" ] && [ "$(cat "$1/$6.made" 2>/dev/null)" = "$MADE" ] || { rm -f "$1/$6.made"; if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && { "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; echo "$MADE" > "$1/$6.made"; }; } > "$1/$6.log" 2>&1; :' \
         "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" "$ROOT" "$roots" 2>/dev/null || true
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"
     # A program with no bundle is counted and named, not left out: nurl-cert

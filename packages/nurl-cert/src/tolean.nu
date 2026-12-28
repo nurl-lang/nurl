@@ -14380,6 +14380,15 @@ $ `marks.nu`
                         }
                         F se → {
                             = nst ( __after_name se ( __name mm p ) )
+                            // (it may be left out: its body is read for that
+                            // first, which neither the refusal of an unsafe
+                            // function nor a stub's earliest ones did)
+                            ? ! ( __sw ( __file mm p ) `stdlib/` ) {
+                                ?? ( __wellformed mm p ) {
+                                    T _v → {}
+                                    F we → { = nst ( __after_name we ( __name mm p ) ) }
+                                }
+                            } {}
                             // (AGORA-1644: the first own function that is
                             // neither translated nor assumed is why the
                             // program has no term: it is named, with both
