@@ -6823,7 +6823,10 @@ unsafe @ nurl_cg_lbl i h s hint → s {
     // value, `^ ( f … )` hands over a fresh one) make the function answer
     // per call — taken for a lender throughout, its fresh results leaked,
     // and a caller returning one over its own local dropped what it lent.
-    ? | ( seq bit `false` ) != 0 ( nurl_sym_len syms `__ret_path_lends__` ) { ( nurl_sym_set_deep syms `__hown_saw_false__` `1` ) } {
+    // (`told` says "lent" where the engine was asked after it, mem_ret_settle, and
+    // `bit` is its answer, known at the module's end: `: String w p  ^ @ ?String {
+    // T w }`, AGORA-1945.)
+    ? || || ( seq bit `false` ) ( seq told `false` ) != 0 ( nurl_sym_len syms `__ret_path_lends__` ) { ( nurl_sym_set_deep syms `__hown_saw_false__` `1` ) } {
         ( nurl_sym_set_deep syms `__hown_saw_owned__` `1` ) }
     ? & != 0 ( nurl_sym_len syms `__hown_saw_false__` ) != 0 ( nurl_sym_len syms `__hown_saw_owned__` ) { ( mem_hown_mark_dyn syms ) } {}
     // (…and a path that hands over a value of its own outright — a literal,
@@ -34689,6 +34692,11 @@ unsafe @ eng_byte s w i k → i {
             ( fx_set vid FX_CALL_MIXED )
         } {}
     }
+    // (…and so is a binding of a join that selects a parameter's value on some
+    // runs and one of its own on others, `: String w ? c p ( mk )`: AGORA-1945)
+    ? && && && >= src 0 && == kind VK_LOCAL ( fx_has src FX_JOIN_TEMP ) && == ( av_own new ) OW_O ( __loans_of_param ( av_loans new ) ) && != vty ET_NONE && ! ( et_is_view vty ) && ( et_owning vty ) ( et_copyable vty ) {
+        ( fx_set vid FX_CALL_MIXED )
+    } {}
     ? & & & & == ( av_own new ) OW_L != ( av_loans new ) 0 != kind VK_TEMP & != vty ET_NONE ! ( et_is_view vty ) ( et_copyable vty ) {
         : i loans ( av_loans new )
         : ~ b all T
@@ -35213,15 +35221,19 @@ unsafe @ eng_byte s w i k → i {
             // released it on the runs it did not hand it back - AGORA-1234)
             // (…or a call's lend of one, `= r ( pick a )`: the same value,
             // handed through a call - read as the parameter kept, the result
-            // held it and the function released it on every run, AGORA-1238)
-            // (the call itself on the right, its result's temporary, lending
-            // the parameter whole: a binding of such a call given on, `=
-            // found ev`, and a part of one, `( vec_get [S] v 0 )`, are lends
+            // held it and the function released it on every run, AGORA-1238;
+            // and so is another name of one, `: String w a  = r w`, a name a block
+            // or a join gave it, AGORA-1945)
+            // (a part of one, `= found ev`, `( vec_get [S] v 0 )`, is a lend
             // the binding only ever holds - a find loop lends, as before)
             // (Of a type with no copy, what takes r or a name of it over takes a
             // with it: eng_params_given.)
-            ? & & & & & & ( fv_mut vid ) == kind VK_LOCAL == cown OW_O == ( av_own new ) OW_L >= msrc 0 != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
-                ? || >= ( fv_pidx msrc ) g_f_ncap && ( av_call new ) ( __loans_of_param ( av_loans new ) ) { ( fx_set vid FX_CALL_MIXED ) } {}
+            // (Another name than those two, and a name that owns on some runs, only of
+            // a type with a copy.)
+            ? & & & & & ( fv_mut vid ) == kind VK_LOCAL == cown OW_O >= msrc 0 != vty ET_NONE & ! ( et_is_view vty ) ( et_owning vty ) {
+                : b whose ( __loans_of_param ( av_loans new ) )
+                : b lent == ( av_own new ) OW_L
+                ? || && lent || >= ( fv_pidx msrc ) g_f_ncap && ( av_call new ) whose && && whose ( et_copyable vty ) || lent == ( av_own new ) OW_O { ( fx_set vid FX_CALL_MIXED ) } {}
             } {}
             // (…and so, the other way round, is one that held such a lend and
             // is given a value of its own, `: ~ String s ( pick a )  ? e { = s
@@ -72718,7 +72730,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ? == 0 ( nurl_str_len al ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        ( mem_udrop_link_alias syms ptr w )
+        // (Not over a name of such a name, `: String x w`: what that is a cursor over
+        // is in this list as well. AGORA-1945)
+        ? ! ( __plp_of syms w ) { ( mem_udrop_link_alias syms ptr w ) } {}
     }
 }
 
@@ -75754,6 +75768,12 @@ unsafe @ __src_has_raw_ptr s text → b {
         // <this>` released it under it — agora #792.)
         : b __self & != 0 ( nurl_str_len g_let_self_src ) ( seq ( nurl_sym_get2 syms rhs_val `__ptr` ) ptr )
         : ~ s src ? __self ( mem_udrop_reg_of syms g_let_self_src ) ( mem_udrop_ptr_of syms rhs_val )
+        // (…and another name of a parameter's value, `: String w p`, as a binding of
+        // a call that lends it: AGORA-1945.)
+        ? && && && == 0 ( nurl_sym_len syms `__assign_name__` ) ! ( seq src ptr ) ( __clone_supported ty syms ) ( __src_lends_param syms src ) {
+            ( nurl_sym_def syms ( nurl_str_cat ptr `__plp` ) `1` )
+            = g_plp_n + g_plp_n 1
+        } {}
         // (An `inout` parameter whose place in the caller is emptied where its value
         // goes: that place, __ioplace_note.)
         ? && && && && == 0 ( nurl_str_len src ) ! __self ( seq ( nurl_sym_get2 syms rhs_val `__inout` ) `1` ) ( __nc_held_ty ty ) ( __place_empties ty ) {
@@ -112301,6 +112321,14 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     ~ != ( nurl_lex_type lex ) TT_RBRACE {
         : i __ao_n0 g_ao_names
         : i __mx_f0 ? agg_moves_fields ( nurl_sym_len syms `__agg_lends__` ) 0
+        // (…and all that is said of what the literal lends, before this field: a
+        // payload copied into its box lends nothing after all. AGORA-1945)
+        : b __mx_en & agg_moves_fields != enum_paycount -1
+        : i __mx_fc0 ? __mx_en ( nurl_sym_len syms `__agg_lends_call__` ) 0
+        : i __mx_fp0 ? __mx_en ( nurl_sym_len syms `__agg_lends_part__` ) 0
+        : s __mx_fw0 ? __mx_en ( nurl_str_cat ( nurl_sym_get syms `__agg_whole__` ) `` ) ``
+        : s __mx_fr0 ? __mx_en ( nurl_str_cat ( nurl_sym_get syms `__fn_retpart__` ) `` ) ``
+        : i __mx_fl0 g_agg_lit_lends
         ? != 0 g_borrowck {
             = __lm_tab ( nurl_str_cat4 __lm_tab ( nurl_str_int ( bck_list_len 0 ) ) ` ` ( nurl_str_cat ( nurl_str_int ( bck_list_len 1 ) ) ` ` ) )
             = __lm_ct ( nurl_str_cat3 __lm_ct ( nurl_str_int ( nurl_str_len g_lm_calls ) ) ` ` )
@@ -113176,15 +113204,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 = fval ( mem_emit_cloneif cg fty fval ? == 0 ( nurl_str_len __bx_own ) ( nurl_str_cat `1` `` ) ( __not_i1 cg __bx_own ) )
                 = fld_lent ``
                 ? agg_boxed { = g_agg_lit_copied 2 } {}
-                ? __bx_lit {
-                    = g_agg_lit_last 0
-                    ( nurl_sym_set_deep syms `__agg_dyn_own__` `` )
-                    ( nurl_sym_set_deep syms `__agg_whole__` __mx_aw0 )
-                    ? == __mx_al0 0 { ( nurl_sym_set_deep syms `__agg_lends__` `` ) } {}
-                    ? == __mx_alc0 0 { ( nurl_sym_set_deep syms `__agg_lends_call__` `` ) } {}
-                    ? == __mx_alp0 0 { ( nurl_sym_set_deep syms `__agg_lends_part__` `` ) } {}
-                    ? ! ( __ty_holds_view_p fty ) { ( nurl_sym_set_deep syms `__fn_retpart__` __mx_rp0 ) } {}
-                } {}
+                ? __bx_lit { = g_agg_lit_last 0 ( nurl_sym_set_deep syms `__agg_dyn_own__` `` ) } {}
+                = g_agg_lit_lends __mx_fl0
+                ( nurl_sym_set_deep syms `__agg_whole__` __mx_fw0 )
+                ? == __mx_f0 0 { ( nurl_sym_set_deep syms `__agg_lends__` `` ) } {}
+                ? == __mx_fc0 0 { ( nurl_sym_set_deep syms `__agg_lends_call__` `` ) } {}
+                ? == __mx_fp0 0 { ( nurl_sym_set_deep syms `__agg_lends_part__` `` ) } {}
+                ? ! ( __ty_holds_view_p fty ) { ( nurl_sym_set_deep syms `__fn_retpart__` __mx_fr0 ) } {}
             } {}
         } {}
         // …and a payload with no copy of an enum that a match keeps in a temporary

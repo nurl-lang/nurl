@@ -88,9 +88,9 @@ class CompilerCleanupTest(unittest.TestCase):
         # nurl_lex_free clears g_stmt_lex and g_try_lex, and g_try_out is read
         # beside g_try_lex only.
         source = (ROOT / 'compiler/nurlc.nu').read_text()
-        kept = set(re.findall(r'(?<![=!<>])= (g_\w+) (?:lex|lx)\b', source))
+        kept = set(re.findall(r'(?<![=!<>])=\s+(g_\w+)\s+(?:lex|lx)\b', source))
         self.assertEqual(kept, {'g_stmt_lex', 'g_try_out'})
-        asked = set(re.findall(r'[=!]= (?:lex|lx) (g_\w+)|[=!]= (g_\w+) (?:lex|lx)\b', source))
+        asked = set(re.findall(r'[=!]=\s+(?:lex|lx)\s+(g_\w+)|[=!]=\s+(g_\w+)\s+(?:lex|lx)\b', source))
         self.assertEqual({a or b for a, b in asked}, {'g_try_lex'})
 
     def test_compiler_key_isolation_table_is_complete(self):
