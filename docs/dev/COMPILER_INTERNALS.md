@@ -323,7 +323,11 @@ below is the compiler's own scoped string→string map (`nurl_sym_new`,
 `nurl_sym_def`, `nurl_sym_get`, `nurl_sym_push` / `nurl_sym_pop` for
 scopes). Keys and values are interned: `nurl_sym_get` returns the interned
 copy, a view that lives for the compile, or the empty string on a miss;
-the caller releases nothing.
+the caller releases nothing. Most keys are literals of the compiler's own
+text. A literal's hash, length and interned copy are kept by its address
+("Literal cells"), so a table asked for one compares an address instead of
+bytes, and `__sym_lit_head` answers where the entry is the first of its
+bucket. A key built at run time takes the general path.
 
 | family | key globals | role and lifetime |
 |---|---|---|
