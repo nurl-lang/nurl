@@ -1521,6 +1521,46 @@ $ `chatmuse.nu`
     = . r content content
 }
 
+// Is a function `name` among the request's tools?
+@ chat_tool_offered Json tools s name → b {
+    : ~ i k 0
+    ~ < k ( json_arr_len tools ) {
+        ?? ( json_arr_get tools k ) {
+            T t → {
+                : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
+                ?? ( json_obj_get f `name` ) {
+                    T nv → { ? & ( json_is_str nv ) != 0 ( nurl_str_eq ( json_str_data nv ) name ) { ^ T } {} }
+                    F → {}
+                }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+// A reply's calls to the request's functions; a call to another becomes text
+// behind the rest, its name and its arguments.
+@ chat_calls_offered ToolParse tp Json tools → ToolParse {
+    : ~ String said ( string_clone . tp content )
+    : ~ ( Vec ToolCall ) known ( vec_new [ToolCall] )
+    : ~ i k 0
+    ~ < k ( vec_len [ToolCall] . tp calls ) {
+        : ToolCall c ( vec_at [ToolCall] . tp calls k )
+        ? ( chat_tool_offered tools ( string_data . c name ) ) {
+            ( vec_push [ToolCall] known @ ToolCall { ( string_clone . c id ) ( string_clone . c name ) ( string_clone . c args ) } )
+        } {
+            ? > ( string_len said ) 0 { ( string_push_str said `\n\n` ) } {}
+            ( string_push_str said ( string_data . c name ) )
+            ( string_push_char said 32 )
+            ( string_push_str said ( string_data . c args ) )
+        }
+        = k + k 1
+    }
+    ^ @ ToolParse { said known }
+}
+
 // Which calls of a reply the request asked for: with one function chosen
 // (`only`, else ``) the calls to it, with `parallel` F the first.
 @ chat_calls_asked ( Vec ToolCall ) calls s only b parallel → ( Vec ToolCall ) {

@@ -51,6 +51,7 @@ café naïve ë combining
 emoji 😀🎉 ok — 𝔘𝔫𝔦𝔠𝔬𝔡𝔢
 x = f(42) + 3.14159;
 We'll y'all'd've HTTPServer's DON'T isn'T 'tis 's x'sy éclair's 漢字's
+a'ſ b'ſt 'ſ
 camelCase HTTPServer iPhone XMLHttpRequest ABC aBC Ab A b
 中A文 中ABC, 日本Go言語 ЖизньМОЯ ǅungla Ǆ ʰʱ
 path/to/file.txt // comment /* x */ a/b

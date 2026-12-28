@@ -150,6 +150,7 @@ C='</atem:parameter>'; P='<atem:parameter name="x">'; PJ='<atem:parameter name=\
 O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><atem:parameter name="n">4</atem:parameter></atem:invoke>'
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
+[ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
 [ "$(parse "$B$O</atem:invoke>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$G$E")" = "$W4" ] && [ "$(parse "$B$O</atem:parameter>$E$B$G$E")" = "$W4" ] && [ "$(parse "$B$O
 $G$E")" = "$W4" ] && [ "$(parse "$B$O
 <atem:parameter name=\"city\">x</atem:parameter></atem:invoke>$E")" = '["", [["w", {"n": 3, "city": "x"}]]]' ] && ok "a value or a call left open takes nothing from the next" || bad "left open: $(parse "$B$O</atem:invoke>$E$B$G$E") $(parse "$B$O</atem:parameter>$G$E") $(parse "$B$O</atem:parameter>$E$B$G$E")"

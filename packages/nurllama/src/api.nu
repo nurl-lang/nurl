@@ -1029,6 +1029,9 @@ $ `deps/hub/src/hub.nu`
     ? . rq tools_on {} { ^ @ ToolParse { ( string_clone answer ) ( vec_new [ToolCall] ) } }
     // (the answer already starts with a forced call's prefill: `full` does)
     : ~ ToolParse tp ( chat_parse_tools . rq style answer . rq tools )
+    // (OpenAI's clients look a call's name up among the functions they sent;
+    // the web chat answers a call to another itself)
+    ? ( __api_is_oai . rq proto ) { = tp ( chat_calls_offered tp . rq tools ) } {}
     : ( Vec ToolCall ) asked ( chat_calls_asked . tp calls ( string_data . rq only ) . rq parallel )
     : ~ ( Vec ToolCall ) out ( vec_new [ToolCall] )
     : ~ i k 0

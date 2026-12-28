@@ -11,6 +11,11 @@ Requires NURL 0.106.0.
   contraction right after it (`don't` is one pre-token), and digits up to
   three at a time from the left.
 
+### Fixed
+
+- A contraction with a long s (`a'ſ`) is one, as in the regexes, which fold
+  case.
+
 ## [0.7.1] — 2026-12-23
 
 Requires NURL 0.106.0.

@@ -488,11 +488,13 @@ $ `chat.nu`
             : b text | | == ( string_len who ) 0 != 0 ( nurl_str_eq ( string_data who ) `user` ) != 0 ( nurl_str_eq ( string_data who ) `commentary` )
             ? & . f said text { ( string_push_str out `\n\n` ) } {}
         }
-        = . f said T
         ^ out
     } {}
     ? ( nurl_str_eq raw `<|eom|>` ) { = . f at CF_HEADER ^ ( string_new ) } {}
-    ^ ? == . f at CF_HIDDEN ( string_new ) ( string_clone piece )
+    ? == . f at CF_HIDDEN { ^ ( string_new ) } {}
+    // (a message with nothing in it is not text the reader has)
+    ? & == . f at CF_TEXT > ( string_len piece ) 0 { = . f said T } {}
+    ^ ( string_clone piece )
 }
 
 // Is what the flow gave for a token the token's own text? (Else no record of

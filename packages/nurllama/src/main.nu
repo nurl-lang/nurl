@@ -899,7 +899,7 @@ $ `stdlib/core/slice.nu`
     // `tool-parse TOOLS.json TEXT [mistral|muse [NAME]]`: a reply's text through the OpenAI
     // tools parser (chat_parse_tools) — printed as {content, calls:[[name,
     // arguments]…]}; TOOLS.json the request's tools array (for the
-    // parameters' schema types), NAME the function its caller chose.
+    // parameters' schema types), NAME the function its caller chose (+: any it offered).
     ? ( nurl_str_eq cmd `tool-parse` ) {
         : ~ Json tools ( json_arr_new )
         ?? ( vec_get [String] pos 1 ) {
@@ -921,8 +921,9 @@ $ `stdlib/core/slice.nu`
         : String text ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
         : String pdial ?? ( vec_get [String] pos 3 ) { T c → ( string_clone c ) F → ( string_new ) }
         : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL ? != 0 ( nurl_str_eq ( string_data pdial ) `muse` ) CHAT_MUSE CHAT_CHATML
-        : ToolParse tp ( chat_parse_tools pstyle text tools )
-        : String only ?? ( vec_get [String] pos 4 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : ~ ToolParse tp ( chat_parse_tools pstyle text tools )
+        : ~ String only ?? ( vec_get [String] pos 4 ) { T c → ( string_clone c ) F → ( string_new ) }
+        ? ( string_eq_raw only `+` ) { = tp ( chat_calls_offered tp tools ) = only ( string_new ) } {}
         : ( Vec ToolCall ) asked ( chat_calls_asked . tp calls ( string_data only ) T )
         : Json o ( json_obj_new )
         : b _1 ( json_obj_set o `content` ( json_str_lit ( string_data . tp content ) ) )

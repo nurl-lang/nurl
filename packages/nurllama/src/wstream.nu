@@ -9,7 +9,8 @@
 // is what an evaluation waits for, so it never rests: a slot takes its next
 // matrix as soon as the kernels that read the last one are over, while those
 // of the layers between run, and past the end of an evaluation the first ones
-// of the next. The device waits for a copy, the host for none.
+// of the next. The device waits for a copy; the
+// host only when it is two copies ahead of the bus, which has the next one then.
 //
 //   ( ws_pick sizes need n )     → ( Vec i )   which of the matrices, in the
 //                                              order they are read, to stream so
@@ -156,7 +157,8 @@ $ `deps/gpukit/src/dev.nu`
     : WsUnit x ( vec_at [WsUnit] . w units u )
     : ~ ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
     ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot s ) 0 ( ws_words . x nb ) ) ( gpu_pinned_share . x mem ) 0 } )
-    // (the copy it replaces is over: this waits for it, and for nothing else)
+    // (the handle it replaces waits for its copy: the slot's last one, two
+    // or more before this one — the bus has those between to go on with)
     ( vec_set [GkXfer] . w way s ( gk_xfer_after kit m ups ( vec_new [GkPinCopy] ) ) )
     ( vec_set [i] . w held s u )
     = . w sent + . w sent . x nb

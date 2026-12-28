@@ -900,6 +900,8 @@ $ `stdlib/std/unicat.nu`
     ? | | == c1 115 == c1 116 | == c1 109 == c1 100 { ^ 2 } {}
     ? >= + p 2 n { ^ 0 } {}
     : i c2 ( __tk_lower ( slice_byte text_v + p 2 ) )
+    // (ſ, U+017F, is an s to a regex that folds case)
+    ? & == c1 197 == c2 191 { ^ 3 } {}
     ? & == c1 114 == c2 101 { ^ 3 } {}
     ? & == c1 118 == c2 101 { ^ 3 } {}
     ? & == c1 108 == c2 108 { ^ 3 } {}

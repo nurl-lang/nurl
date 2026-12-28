@@ -3286,7 +3286,11 @@ $ `stdlib/core/slice.nu`
     }
     = . . m ws want ( vec_new [i] )
     = . . m ws units stay
-    ? == ( vec_len [WsUnit] . . m ws units ) 0 { = . m ws ( ws_none ) ^ } {}
+    ? == ( vec_len [WsUnit] . . m ws units ) 0 {
+        = . m dev_bytes - . m dev_bytes * cap ( vec_len [GkBuf] . . m ws slot )
+        = . m ws ( ws_none )
+        ^
+    } {}
     = j 0
     ~ < j ( vec_len [GkBuf] . . m ws slot ) {
         ( vec_push [i] . . m ws held -1 )
@@ -8319,7 +8323,13 @@ $ `stdlib/core/slice.nu`
     // (NURLLAMA_STREAM=MiB: a dense model streams at least so much of itself,
     // whether it has to or not — on the best device alone)
     : i ask * 1048576 ( __lm_env_int `NURLLAMA_STREAM` 0 )
-    ? & | auto one > ask 0 { ^ ( __lm_ws_plan m gg total pctx ctx_max ask ) } {}
+    ? & | auto one > ask 0 {
+        ?? ( __lm_ws_plan m gg total pctx ctx_max ask ) {
+            // (a model that streams nothing is placed like any other)
+            T _ → { ? | one . . m ws on { ^ @ !v String { T 0 } } {} }
+            F e → { ^ @ !v String { F e } }
+        }
+    } {}
     ? & | auto one <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
     ? one { ^ ( __lm_ws_plan m gg total pctx ctx_max 0 ) } {}
     // (an expert cache asked for streams a MoE's experts through the best
