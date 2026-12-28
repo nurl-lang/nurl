@@ -827,6 +827,10 @@ structure CloTab where
       the model does not know (`.any`, `fieldTemp`), so a store of one
       changes nothing A2 sees (`fstoreS`). -/
   nst : Bool := false
+  /-- (AGORA-1644) The parameters taken `inout` that change as a whole, or may
+      (`keepsInout`), by function: A2's `inout`, whatever the summary says of
+      the numbers in their fields. -/
+  kio : List (W × Nat) := []
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -1531,18 +1535,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).mapK (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1552,14 +1556,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -2830,11 +2834,6 @@ def idBit (i : Nat) : Nat := if i ≤ maskB then 2 ^ i else 0
 /-- A line's variables up to `maskB`, as bits. -/
 def lineMask (l : List W) : Nat := (lineIds l).foldlK (fun m i => m ||| idBit i) 0
 
-/-- May line `l` name variable `k`? No where its mask says so, which the
-    kernel works out once a line, whoever asks: a cheap test ahead of one that
-    reads the line's words. -/
-def mayNameB (k : Nat) (l : List W) : Bool := k > maskB || (lineMask l &&& idBit k) != 0
-
 /-- The variables up to `maskB` the lines name, as bits. -/
 def maskAfter : List (List W) → Nat
   | [] => 0
@@ -3655,6 +3654,17 @@ def numsFlatB : Ty → Bool
   | .prod a b => numsFlatB a && numsFlatB b
   | _ => false
 
+/-- (AGORA-1644, the translator's `__nums_views`) Numbers and views of
+    numbers alone, at any depth, and no choice: a reader over bytes. -/
+def numsViewsB : Ty → Bool
+  | .int => true
+  | .slice .int => true
+  | .prod a b => numsViewsB a && numsViewsB b
+  | _ => false
+
+example : numsViewsB (.prod (.slice .int) (.prod .int .int)) = true ∧
+    numsViewsB (.prod (.vec .int) .int) = false ∧ numsViewsB (.slice (.slice .int)) = false := by decide
+
 /-- (AGORA-1644, the translator's `__nums_prod`) A struct of numbers alone. -/
 def numsProdB : Ty → Bool
   | .prod a b => numsFlatB a && numsFlatB b
@@ -3739,9 +3749,9 @@ def fieldAt (c : CloTab) (vs : VTab) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, []⟩
       (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, []⟩
       (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -4486,6 +4496,81 @@ def mvOperandS (c : Ctx) (dest y : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :
     | [] => pure (x, [])
   | _, _, _ => pure (x, [])
 
+/-- (AGORA-1644, the translator's `__view_copy`) A copy of `y`, a value of a
+    type of numbers and views alone: the bindings that make it and its
+    variable. -/
+def viewCopyS : Ty → Nat → M (List (Nat × Rhs) × Nat)
+  | .prod a b, y => do
+    let fa ← M.fresh
+    let fb ← M.fresh
+    let (pa, va) ← viewCopyS a fa
+    let (pb, vb) ← viewCopyS b fb
+    let v ← M.fresh
+    pure ((fa, .fst y) :: pa ++ (fb, .snd y) :: pb ++ [(v, .pair va vb)], v)
+  | .int, y => do
+    let v ← M.fresh
+    pure ([(v, .expr (.var y))], v)
+  | _, y => do
+    let v ← M.fresh
+    pure ([(v, .var y)], v)
+
+/-- (AGORA-1644) A struct of numbers and views alone, a view among them. -/
+def viewStructB : Ty → Bool
+  | .prod a b => numsViewsB (.prod a b) && !numsProdB (.prod a b)
+  | _ => false
+
+/-- (AGORA-1674, the translator's `__any_nums`) A value of type `t`, of numbers
+    alone and no sum, whose numbers are any numbers: the bindings that make it
+    and its variable. -/
+def anyNumsS : Ty → M (List (Nat × Rhs) × Nat)
+  | .int => do
+    let v ← M.fresh
+    pure ([(v, .expr .any)], v)
+  | .prod a b => do
+    let (pa, va) ← anyNumsS a
+    let (pb, vb) ← anyNumsS b
+    let v ← M.fresh
+    pure (pa ++ pb ++ [(v, .pair va vb)], v)
+  | _ => M.fail
+
+/-- (AGORA-1644, the translator's `__nums_field`) Is `y` a parameter or a named
+    binding of a struct of numbers alone? -/
+def numsFieldB (c : Ctx) (y : Nat) : Bool :=
+  (match c.kind y with | some 0 | some 1 => true | _ => false) && ((c.vl y).mapK numsProdB) == some true
+
+/-- AGORA-1257: a type an owner declared before its value may have here: of
+    numbers, `Vec`s, structs and enums alone, so it holds no view and no
+    destructor value (what `StmtT.letu` asks); any other join stays a
+    translation failure, which leaves the function to a stub. -/
+def undefTy : Ty → Bool
+  | .int => true
+  | .vec t => undefTy t
+  | .prod a b => undefTy a && undefTy b
+  | .sum a b => undefTy a && undefTy b
+  -- (AGORA-1187) a recursive type of such parts (`__undef_ty`)
+  | .mus a b => undefTy a && undefTy b
+  | .mup a b => undefTy a && undefTy b
+  | .rv => true
+  | _ => false
+
+/-- (AGORA-1644, the translator's `__copied_field`) Is `y`, a field of the
+    literal bound to `dest`, a parameter the function does not take, of a
+    struct or an enum that nurlc's clone graph copies (`c` on its `ty` line)
+    and that holds no view and no handle? The literal is not handed back, nor
+    lent it: `copyNeed`'s conditions of a `Vec`. -/
+def fieldCopyB (c : Ctx) (dest y : Nat) : Bool :=
+  match lastVar c.rvars y with
+  | some (_, ky, fl, irty) =>
+    ky == 0 && !bitB (flagsOf c y fl) 2 &&
+    (match dropsOf c.cl.tyls irty with | some d => byteInB 99 (wordOf d) | none => false) &&
+    !aggRet c.body (c.body.length + 1) dest && !(bitB (c.flags dest) 10 && !aggTaken dest c.body) &&
+    (match tyOf c.cl irty with
+     | some .int => false
+     | some (.vec _) => false
+     | some t => undefTy t
+     | none => false)
+  | none => false
+
 /-- An operand of a literal bound to `dest` (`__field_var`): its variable,
     or, where nurlc copies it into the literal, a fresh variable and the
     copy that gives it its value (bound around the statement, `wrapCopies`).
@@ -4515,8 +4600,22 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
     let cv ← M.fresh
     let lp ← copyLoop cv (c.var y) .int
     return (cv, [(cv, .new .int, lp)])
+  -- (AGORA-1644) a binding's struct of numbers alone: copied, and the binding
+  -- keeps its own
+  if numsFieldB c y then do
+    let r ← M.fresh
+    let (pre, x) ← anyNumsS ((c.vl y).getD .int)
+    return (x, ((r, .fst (c.var y)) :: pre).mapK fun e => (e.1, e.2, .skip))
   if !copyNeed c dest y then
-    if mvGate c dest y then mvOperandS c dest y else pure (c.var y, [])
+    -- (AGORA-1644) a struct or an enum the parameter lends: copied whole
+    if fieldCopyB c dest y then (match c.ty y with
+      | some t => do
+        let cv ← M.fresh
+        let d ← M.fresh
+        let st ← deepCopy d (c.var y) t (.assign cv (.var d))
+        pure (cv, [(cv, .undef t, st)])
+      | none => M.fail)
+    else if mvGate c dest y then mvOperandS c dest y else pure (c.var y, [])
   else match c.ty y with
     | some (.vec el) => do
       let cv ← M.fresh
@@ -4524,21 +4623,6 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
       pure (cv, [(cv, .new el, lp)])
     | some _ => pure (c.var y, [])
     | none => M.fail
-
-/-- AGORA-1257: a type an owner declared before its value may have here: of
-    numbers, `Vec`s, structs and enums alone, so it holds no view and no
-    destructor value (what `StmtT.letu` asks); any other join stays a
-    translation failure, which leaves the function to a stub. -/
-def undefTy : Ty → Bool
-  | .int => true
-  | .vec t => undefTy t
-  | .prod a b => undefTy a && undefTy b
-  | .sum a b => undefTy a && undefTy b
-  -- (AGORA-1187) a recursive type of such parts (`__undef_ty`)
-  | .mus a b => undefTy a && undefTy b
-  | .mup a b => undefTy a && undefTy b
-  | .rv => true
-  | _ => false
 
 -- (a join of text, a `Vec` of numbers, is one; a join that holds a view, a
 -- `Vec` of raw texts, is not: its function is left to a stub)
@@ -4573,6 +4657,18 @@ def rootOf (w : W) : Option Nat :=
     if ds.isEmpty then none else digitsN ds 0
   | _ => none
 
+/-- The variables up to `maskB` that are the root of a word of line `l`
+    (`rootOf`), as bits. -/
+def rootMask (l : List W) : Nat :=
+  l.foldlK (fun m w => match rootOf w with | some i => m ||| idBit i | none => m) 0
+
+/-- May a word of line `l` have variable `k` as its root (`rootOf`)? No where
+    its mask says so, which the kernel works out once a line, whoever asks: a
+    cheap test ahead of one that reads the line's words. -/
+def mayNameB (k : Nat) (l : List W) : Bool := k > maskB || (rootMask l &&& idBit k) != 0
+
+example : (strs [["eval", "scalar", "1", "v01/a"]]).all (mayNameB 1) = true := by decide +kernel
+
 /-- (AGORA-1644, the translator's `__moved_on`) Does the binding `let k use
     vY` of a mutable name hand `vY` over: a local that owns (its drop flag,
     4096), which no other line of the body names but its own binding and
@@ -4590,20 +4686,6 @@ def movedOnB (c : Ctx) (k y : Nat) : Bool :=
   c.body.foldlK (fun n l =>
     if l.head? == some kDrop then n
     else n + ((l.drop (if l.head? == some kLet then 2 else 1)).filterK (fun w => rootOf w == some y)).length) 0 == 1
-
-/-- (AGORA-1674, the translator's `__any_nums`) A value of type `t`, of numbers
-    alone and no sum, whose numbers are any numbers: the bindings that make it
-    and its variable. -/
-def anyNumsS : Ty → M (List (Nat × Rhs) × Nat)
-  | .int => do
-    let v ← M.fresh
-    pure ([(v, .expr .any)], v)
-  | .prod a b => do
-    let (pa, va) ← anyNumsS a
-    let (pb, vb) ← anyNumsS b
-    let v ← M.fresh
-    pure (pa ++ pb ++ [(v, .pair va vb)], v)
-  | _ => M.fail
 
 /-- `use w …` (`rhsS`). -/
 def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × Rhs) × Rhs) :=
@@ -4664,9 +4746,12 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
       -- `sliceLits`)
       else if !c.slo.containsK y && (tyOf c.cl ty0).isNone then M.fail
       else
+        let dr := dest.bind (lastVar c.rvars)
+        -- (AGORA-1644) a value of another type cast to a number (`# i x` of a
+        -- handle, of a text): its address, which A2 has nothing of
+        if (dr.mapK fun d => intTy d.2.2.2).getD false then pure ([], .expr .any) else
         let ky := some ky0
         let fy := flagsOf c y fl0
-        let dr := dest.bind (lastVar c.rvars)
         let kd := dr.mapK (·.2.1)
         let fd := match dest with
           | some d => flagsOf c d (match dr with
@@ -4677,6 +4762,15 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         let fy6 := !bitB fy 1 && !bitB fy 2
         -- (AGORA-1103) an `inout` parameter: no drop flag to hand over from
         let yio := ky == some 0 && bitB fy 1 && !bitB fy 2
+        -- (AGORA-1644) a cursor over a struct of numbers and views alone is a
+        -- value of its own: the views copied, and nothing of the source's
+        -- changed by a store into it; so is a name's value read into a
+        -- temporary: the name keeps its own
+        if !asg && (kd == some 2 || kd == some 1 && bitB fd 0) && (ky == some 0 || ky == some 1) &&
+            ((c.vl y).mapK viewStructB) == some true then do
+          let (pre, x) ← viewCopyS ((c.vl y).getD .int) (c.var y)
+          pure (pre, .var x)
+        else
         -- (AGORA-1253: a cursor over a binding that holds a view is a copy
         -- of the view: there is no buffer of the binding's own to borrow)
         if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) &&
@@ -4693,8 +4787,9 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         -- (given by `=` to an owner: the owner turned into a lend)
         else if asg && kd == some 1 && yio then M.fail
         -- (AGORA-1644) a struct of numbers alone given to one: numbers of the
-        -- target's own, after a read of the value, whoever holds it
-        else if asg && !c.slo.containsK y && ((c.vl y).mapK numsProdB) == some true then do
+        -- target's own, after a read of the value, whoever holds it; so is a
+        -- name's value read into a temporary: the name keeps its own
+        else if (asg || (kd == some 2 && (ky == some 0 || ky == some 1))) && !c.slo.containsK y && ((c.vl y).mapK numsProdB) == some true then do
           let r ← M.fresh
           let (pre, x) ← anyNumsS ((c.vl y).getD .int)
           pure ((r, .fst (c.var y)) :: pre, .var x)
@@ -4855,9 +4950,10 @@ def callLendsB (sm : Summary) : Bool :=
 
 /-- (AGORA-1644, the translator's `__enum_lent`) Does variable `k`, an option
     or a result, hold what a call lends, through bindings? Its payload is not
-    the function's to move out. -/
+    the function's to move out. (A chain longer than the steps left: yes, so
+    that nothing is moved out undecided.) -/
 def enumLentB (tops : List (List W)) (body : List (List W)) : Nat → Nat → Bool
-  | 0, _ => false
+  | 0, _ => true
   | n + 1, k =>
     -- (its `let` by the word nurlc writes for `k`, a comparison a line; by
     -- the number each parses to only where there is none)
@@ -6096,14 +6192,17 @@ def aggLet (body : List (List W)) (k : Nat) : Option (Option Nat) :=
     frame's own: a `sink` or `inout` parameter, or a local that its one `let`
     binds to a literal of the body (or to a temporary so bound) and nothing
     assigns whole? -/
-def ownRootB (c : Ctx) (k : Nat) : Bool :=
-  match c.kind k with
+def ownRootCore (np : Nat) (sum : Summary) (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
+  match (lastVar rvars k).mapK (·.2.1) with
   | none => false
-  | some 0 => bitB (c.flags k) 1 || bitB (c.flags k) 2
-  | some _ => match aggLet c.body k with
+  | some 0 => bitB (flagsCore np sum rvars k) 1 || bitB (flagsCore np sum rvars k) 2
+  | some _ => match aggLet body k with
     | some none => true
-    | some (some j) => c.kind j == some 2 && aggLet c.body j == some none
+    | some (some j) => (lastVar rvars j).mapK (·.2.1) == some 2 && aggLet body j == some none
     | none => false
+
+/-- `ownRootCore` of a function's context. -/
+def ownRootB (c : Ctx) (k : Nat) : Bool := ownRootCore c.np c.sum c.rvars c.body k
 
 /-- (AGORA-1644, the translator's `__own_place`) Is the place `op` the frame's
     own: a buffer that `ownFreshB` takes, or what a field of a struct of its
@@ -6127,6 +6226,17 @@ def cursorLetB (c : Ctx) (k : Nat) : Bool :=
       | some ky => ky == 0 || ky == 1
       | none => false
     | _ => false
+
+/-- The value a push keeps. (AGORA-1644) A struct of numbers alone that a name
+    is given is copied, whoever lends it, and the name keeps its own. -/
+def pushedS (c : Ctx) (op : W) : M (List (Nat × Rhs) × Nat) := do
+  let y ← argvarS c op
+  match vref op with
+  | some k => if numsFieldB c k then (do
+      let r ← M.fresh
+      let (pre, z) ← anyNumsS ((c.vl k).getD .int)
+      pure ((r, .fst y) :: pre, z)) else pure ([], y)
+  | none => pure ([], y)
 
 /-- (AGORA-1677, the translator's `__push_field`) A push of `y` into the Vec
     `v`: `v` itself, or (`fld`) what a struct's field holds, read into `v`:
@@ -6316,7 +6426,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       -- a number a field holds, read out the same way
       let fld := hasSlash o0
       let (fpv, v) ← (if fld then fieldTemp c o0 else do pure ([], ← argvarS c o0))
-      let (fpy, y) ← (if hasSlash o1 && intTyB (fb.drop 10) then numFieldS c o1 else do pure ([], ← argvarS c o1))
+      let (fpy, y) ← (if hasSlash o1 && intTyB (fb.drop 10) then numFieldS c o1 else pushedS c o1)
       let fp0 := fpv ++ fpy
       -- (AGORA-1187) an element of another type: the type its name names
       -- (`__vec_elem`: a `String`, a struct), pushed as it is; where the
@@ -8637,19 +8747,32 @@ def cursorOfB (vs : VTab) (views : List Nat) (body : List (List W)) (y : Nat) : 
         | none => false)
     | _ => false
 
+/-- (AGORA-1644, the translator's `__kept_view`) Is `fn`'s parameter `j` a
+    slice that the walk saw it keep, in a struct of its own say, and nothing
+    says it takes over? -/
+def keptViewB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
+  prefixN sliceTyB (wordOf (tyD fn.rvars j kEmpty)) && sumHasWord sm kKeeps j && !sumHasWord sm kSink j &&
+    !bitB (baseFlags fn.rvars j) 2
+
 /-- Parameter `j`'s mode (`__mode`, `__vflags`): `sink` if the flags say so
     or the walk inferred it taken over (and it is not `inout`), unless
     (AGORA-1293) it is a number, which owns nothing and is read; `inout`, a
     buffer the function changes through as its summary says (AGORA-994),
     else read only. -/
-def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Nat) (stub : Bool := false) : PMode :=
+def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Nat) : PMode :=
   let base := match lastVar fn.rvars j with
     | some (_, _, fl, _) => fl
     | none => 0
   -- (AGORA-1319) a closure of class `lent` the result keeps: taken over
   if lentParamB cl sm fn j then .sink
   else if bitB base 2 || (sinkP sm j && !bitB base 1) then
-    (match vlOf cl fn.rvars views [] j with | some .int => .inp | _ => .sink)
+    (match vlOf cl fn.rvars views [] j with
+      | some .int => .inp
+      -- (AGORA-1644: nor does a struct of numbers alone own anything)
+      | some (.prod x y) => if numsProdB (.prod x y) then .inp else .sink
+      -- (AGORA-1644) a slice kept (`keptViewB`): a view, which nothing moves
+      | some (.slice _) => if keptViewB sm fn j then .inp else .sink
+      | _ => .sink)
   -- (AGORA-1674) a value of numbers alone taken `inout` owns nothing A2 has a
   -- place for: it is read, the body changes a copy of its own (`Ctx.nio`),
   -- and the caller's is any number after the call (`numsAfterS`)
@@ -8658,9 +8781,11 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
       | some t => if numsOnlyB t then .inp
         -- (AGORA-1676) a struct in which only numbers change, none of them
         -- tracked: nothing A2 sees changes, so it is read. The checker proves
-        -- that of the body; a stub (`stub`) has none, and the summary leaves
-        -- out some values given whole, so an assumed function keeps `inout`
-        else if cl.nst && !stub && numsChangedB sm j then .inp else .inout .replace
+        -- that of a body; what the summary leaves out, a value given whole
+        -- and the parameter handed on to what changes it so, is read off the
+        -- lines (`keepsInout`, AGORA-1644), an assumed function's too
+        else if cl.nst && numsChangedB sm j && !cl.kio.anyK (fun e => e.1 == fn.name && e.2 == j) then .inp
+        else .inout .replace
       | none => .inout .replace)
   -- (AGORA-1187) raw text is a view no code of the program changes
   -- through: a change the summary names there is read only (`__mode`)
@@ -9675,6 +9800,12 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
         some (callees, thru)
       else none
 
+/-- The `Rc` module's file, and its share's name. -/
+def kRcFile : W := 0x1756e2e63722f6474732f62696c647473
+example : kRcFile = enc "stdlib/std/rc.nu" := by decide +kernel
+def rcCloneB : List Nat := [114, 99, 95, 99, 108, 111, 110, 101, 95, 95]
+example : rcCloneB = bytesOf "rc_clone__" := by decide +kernel
+
 /-- (AGORA-1298, the translator's `__lib_nothru`) Does library function `fn`
     change nothing through a borrow: its summary finished its body, no
     element's buffer moves (no `ireallocs`), and every parameter it changes,
@@ -9682,7 +9813,10 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
     `drops`, `inout`) is a `String` or a `Vec` of numbers - a buffer whose
     elements hold none, which a body changes as its own (`edit false` of a
     fresh borrow of it, AGORA-1298), with no change inside an element? -/
-def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
+def libNoThruB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
+  -- (AGORA-1644) one more share of an `Rc`: what changes is the count, which
+  -- A2 keeps (`cellClone`) and no body does
+  (fn.file == kRcFile && startsW fn.name rcCloneB) ||
   sm.val kBodyDone == some [49] && (sm.val kThruP).isNone &&
     -- (AGORA-1187: an inner buffer moved only of raw text is no change)
     (match sm.val kIreallocs with
@@ -9697,7 +9831,10 @@ def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
             (let t := tyD fn.rvars j kEmpty
              -- (AGORA-1187: or raw text, which no code changes through: what
              -- the summary names changed is what holds the view, `modeOf`)
-             t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)))
+             t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)) ||
+             -- (AGORA-1644: or, taken `inout` and no more, numbers and views
+             -- of numbers: nothing of its own to change through)
+             (key == kInout && ((tyOf cl t).mapK numsViewsB).getD false))
         | none => false
 
 /-- (AGORA-1351) Is the variable `o` given a value by an `assign`? -/
@@ -9715,7 +9852,9 @@ def assignedB (body : List (List W)) (o : W) : Bool :=
 def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn)
     (views : List Nat) : Nat → W → Bool
   | d, o =>
-    if hasSlash o then true else
+    -- (AGORA-1644: into a field of a struct of the frame's own, `pushAt`'s
+    -- `own`, it is none)
+    if hasSlash o then !((rootOf o).mapK (ownRootCore fn.np (sumOf tops fn.name) fn.rvars fn.body)).getD false else
     match vref o with
     | none => false
     | some k =>
@@ -9769,7 +9908,8 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
           | [] => false
           | ch => ch.allK fun o => match vref o with
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
-            | none => false
+            -- (AGORA-1644: a field, as `ownPlaceB`)
+            | none => hasSlash o && ((rootOf o).mapK (ownRootCore fn.np (sumOf tops fn.name) fn.rvars fn.body)).getD false
         let r := match stubCall tops names f callees thru own with
           | some q => some q
           -- (AGORA-1644) one outside the program that calls it back through
@@ -10056,6 +10196,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let sk := sumOf tops fn.name
   if (List.range fn.np).anyK (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
       !sumHasWord sk kSink j && !svrKeepB sk j) then none
+  -- (AGORA-1644: nor a slice's)
+  if (List.range fn.np).anyK (fun j => keptViewB sk fn j && !svrKeepB sk j) then none
   -- (AGORA-1738) what an `Arc` shares, changed in place: A2's payload is
   -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
   -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
@@ -10121,7 +10263,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       let slp := (sliceParams cl fn).filterK (sliceParamOkB cl sm fn)
       let params ← (List.range fn.np).mapM fun j =>
         (if slp.containsK j then some (.slice .int) else if slo.containsK j then some (.vec .int)
-        else vlOf cl fn.rvars views [] j).mapK (modeOf cl sm fn views j true, ·)
+        else vlOf cl fn.rvars views [] j).mapK (modeOf cl sm fn views j, ·)
       -- (AGORA-1644) a stub says all its summary says of what the caller is
       -- left with: a view left in a parameter that the signature does not
       -- name, or a closure handed back that changes what the function was
@@ -10186,7 +10328,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- caller would keep it past the parameter's end
   if (sm.val kRlend).isSome then none
   -- (AGORA-1830: or as nurlc says of it, whatever its statements show)
-  let thru := (sm.val kThruP).isSome || (if startsB fn.file stdlibB then !libNoThruB sm fn else thru0)
+  let thru := (sm.val kThruP).isSome || (if startsB fn.file stdlibB then !libNoThruB cl sm fn else thru0)
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
   let s := callees.foldrK (fun g acc =>
     match acc with
@@ -11088,6 +11230,57 @@ def fieldStoredB (prog : List CoreFn) : Bool :=
           | [] => false)
     | _ => false
 
+/-- (AGORA-1644) Which of `cand`, the parameters `(function, number)` taken
+    `inout`, `ops`, a call's operands from number `a` on, hand the parameter
+    `j` or a place under it to: those of the callee `f`. -/
+def handedTo (cand : List (W × Nat)) (f : W) (j : Nat) : Nat → List W → List (W × Nat)
+  | _, [] => []
+  | a, o :: ops =>
+    if rootId (wordOf o) == some j && cand.anyK (fun e => e.1 == f && e.2 == a) then (f, a) :: handedTo cand f j (a + 1) ops
+    else handedTo cand f j (a + 1) ops
+
+/-- (AGORA-1644) One pass of `keepsInout`: the parameters of `edges` handed
+    on to one in `kio` join it, `n` times at most. -/
+def keepsStep (edges : List ((W × Nat) × List (W × Nat))) : Nat → List (W × Nat) → List (W × Nat)
+  | 0, kio => kio
+  | n + 1, kio =>
+    let has := fun (l : List (W × Nat)) (e : W × Nat) => l.anyK fun x => x.1 == e.1 && x.2 == e.2
+    let more := edges.foldlK (fun acc e => if has acc e.1 || !e.2.anyK (has kio) then acc else acc ++ [e.1]) kio
+    if more.length == kio.length then kio else keepsStep edges n more
+
+/-- (AGORA-1644, the translator's `__keeps_inout`) The parameters taken
+    `inout`, of a type that is not numbers alone, that change as a whole or
+    may: a library function's, whose lines the term has not read; one of
+    which the summary says more than that numbers in its fields change
+    (`numsChangedB`); one an assignment gives a value whole; and one handed
+    on, whole or a place under it, to such a parameter. Any other is read
+    (`modeOf`). Asked only where a program's own function stores into a
+    field (`CloTab.nst`). -/
+def keepsInout (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : List (W × Nat) :=
+  let cand := prog.foldlK (fun acc f => (List.range f.np).foldlK (fun a j =>
+    if bitB (baseFlags f.rvars j) 1 && !((tyOf cl (tyD f.rvars j kEmpty)).mapK numsOnlyB).getD false
+    then a ++ [(f.name, j)] else a) acc) []
+  if cand.isEmpty then [] else
+  let own := prog.filterK fun f => !startsB f.file stdlibB && cand.anyK (·.1 == f.name)
+  let base := cand.filterK fun e => match own.findK? (·.name == e.1) with
+    | none => true
+    | some f => !numsChangedB (sumOf tops f.name) e.2 || f.body.anyK fun
+      | w :: h :: _ => w == kAssign && vref h == some e.2
+      | _ => false
+  let edges := own.foldlK (fun acc f => (cand.filterK (·.1 == f.name)).foldlK (fun a e =>
+    if base.anyK (fun x => x.1 == e.1 && x.2 == e.2) then a else
+    a ++ [(e, f.body.foldlK (fun hs l => match l with
+      | w :: h :: r =>
+        if w == kEval && h == kCall then (match r with
+          | g :: _ :: ops => handedTo cand g e.2 0 ops ++ hs
+          | _ => hs)
+        else if w == kLet || w == kAssign then (match r with
+          | c :: g :: _ :: ops => if c == kCall then handedTo cand g e.2 0 ops ++ hs else hs
+          | _ => hs)
+        else hs
+      | _ => hs) [])]) acc) []
+  keepsStep edges (edges.length + 1) base
+
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
     function's spawned closure values and run-once closure values, and the
@@ -11131,9 +11324,11 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
   let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
-    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false⟩
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
-  let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := fieldStoredB prog }
+  let nst := fieldStoredB prog
+  let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := nst,
+                                kio := if nst then headNF (keepsInout tops cl0 prog) else [] }
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)
@@ -11306,10 +11501,23 @@ def declsOf (names : List W) (cl : CloTab) : List (List W) → Option (List (Nat
   | [] => some []
   | l :: ls => match l with
     | [kInit, _, f, ty] =>
+      -- (AGORA-1644) a hole: nothing of it but that it is there (`holesOf`)
+      if f == kDash then (declsOf names cl ls).mapK ((0, .rv) :: ·) else
       match indexOf names f, tyOf cl ty, declsOf names cl ls with
       | some i, some t, some ds => some ((i, t) :: ds)
       | _, _, _ => none
     | _ => declsOf names cl ls
+
+/-- (AGORA-1644) The places among them of the globals the term has nothing of
+    (an `init` line with no function): what makes each has no term. -/
+def holesOf (g : Nat) : List (List W) → List Nat
+  | [] => []
+  | l :: ls => match l with
+    | [kInit, _, f, _] => if f == kDash then g :: holesOf (g + 1) ls else holesOf (g + 1) ls
+    | _ => holesOf g ls
+
+example : holesOf 0 [[kInit, enc "a", enc "mk", enc "%Locked__i64"], [kSum, enc "f", kZero],
+    [kInit, enc "b", kDash, kDash], [kInit, enc "c", kDash, kDash]] = [1, 2] := by decide +kernel
 
 /-- (AGORA-1752) What makes a global that is a number, `mk` its function: A3.6's
     `make` hands back a value that synchronises itself, so it calls `mk` and

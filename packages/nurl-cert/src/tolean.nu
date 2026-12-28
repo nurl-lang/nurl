@@ -473,6 +473,9 @@ $ `marks.nu`
     // nothing A2 sees, and ends no view of the struct's other fields.
     // (C.Elab's CloTab.nst.)
     b nst
+    // (AGORA-1644) The parameters taken `inout` that change as a whole, or may
+    // (`__keeps_inout`), by `<function> <number>`. (C.Elab's CloTab.kio.)
+    ( HashMap String i ) kio
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -1401,9 +1404,6 @@ $ `marks.nu`
 // it only binds, hands on, lends or drops is A2's (`.fn` inside a struct,
 // an enum or a Vec, `Ty.ok`), each closure the one package it is.
 : ~ b g_tl_cloval F
-// (AGORA-1676) The signature made is a stub's: no body answers for what it
-// says, the summary alone.
-: ~ b g_tl_stub F
 // (AGORA-1187) T once __fn_sig_init has made the function's result a view
 // of the parameters its raw text points into (__rptr_lends): a stub's, which
 // __fn_stub takes
@@ -1948,9 +1948,10 @@ $ `marks.nu`
 // many are followed)? Its payload is not the function's to move out:
 // `?? o { T x → x F → ( string_new ) }` answers a lend on some runs and a
 // value of its own on others, which nurlc's join tells apart at run time and
-// A2's bindings do not. (C.Elab's enumLentB.)
+// A2's bindings do not. (A chain longer than `d`: yes, so that nothing is
+// moved out undecided.) (C.Elab's enumLentB.)
 @ __enum_lent TlMod m i p i k i d → b {
-    ? <= d 0 { ^ F } {}
+    ? <= d 0 { ^ T } {}
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
@@ -2864,6 +2865,14 @@ $ `marks.nu`
     ^ & & ( __sw ty `(.prod ` ) ( __nums_only ty ) ! ( __has ty `.sum` )
 }
 
+// (AGORA-1644) Is A2 type `ty` numbers and views of numbers alone, at any
+// depth, and no choice: a reader over bytes? (C.Elab's numsViewsB.)
+@ __nums_views s ty → b {
+    : String flat ( string_replace ( string_from ty ) `(.slice .int)` `.int` )
+    : s ft ( string_data flat )
+    ^ & ( __nums_only ft ) ! ( __has ft `.sum` )
+}
+
 // (AGORA-1644) The type of variable `k` where it is a struct of numbers
 // alone, or "": handed back, it is a value of the function's own, whoever
 // the numbers were read from (an element `vec_get` lent, a parameter). The
@@ -3386,7 +3395,9 @@ $ `marks.nu`
 // stub's `hasThru` must be the body's (formal/C/Complete.lean). (C.Elab's
 // stubPushB.)
 @ __push_lent TlMod m TlSt t s op i d → b {
-    ? ( __has op `/` ) { ^ T } {}
+    // (AGORA-1644: into a field of a struct of the frame's own, as
+    // __push_field has it, it is none)
+    ? ( __has op `/` ) { ^ ! ( __own_root m . t p ( __root_id op ) ) } {}
     ? ! ( __vref op ) { ^ F } {}
     : i p . t p
     : i k ( __pint_from op 1 )
@@ -4474,6 +4485,9 @@ $ `marks.nu`
             : String vt \ ( __vty_place m t op )
             = scalar ( __int_ty ( string_data vt ) )
         } {}
+        // (AGORA-1644) a value of another type cast to a number (`# i x` of a
+        // handle, of a text): its address, which A2 has nothing of
+        ? & & & ! scalar ! g_tl_vals != dest ( __nil ) & ( __vhas m p dest ) ( __int_ty ( string_data ( __lstrip_pct ( __vtyd m p dest `` ) ) ) ) { ^ @ !String String { T ( string_from `.expr .any` ) } } {}
         ? ! scalar {
             : i y ( __pint_from op 1 )
             : i ky ( __vkind m p y )
@@ -4488,6 +4502,23 @@ $ `marks.nu`
             // (AGORA-1253: a cursor over a binding that holds a view is a
             // copy of the view, as a view's binding is: there is no buffer
             // of the binding's own to borrow)
+            // (AGORA-1644) of a struct of numbers and views alone, a value of
+            // its own: the views copied, and nothing of the source's changed by
+            // a store into it; so is a name's value read into a temporary: the
+            // name keeps its own
+            ? & & & ! assign ! g_tl_vals has_pre & | == kd 2 & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 {
+                ?? ( __vlean m t y ) {
+                    T vty → {
+                        ? & ( __nums_views ( string_data vty ) ) ( __has ( string_data vty ) `.slice` ) {
+                            ? ( __sw ( string_data vty ) `(.prod ` ) {
+                                : i nx \ ( __view_copy m t ( string_data vty ) ( __var t y ) pre )
+                                ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns nx ) ) ) }
+                            } {}
+                        } {}
+                    }
+                    F _ → {}
+                }
+            } {}
             // (AGORA-1644: one handed over for good is a move, __moved_on)
             ? & & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 & ! ( __in . t views y ) ! ( __moved_on m t dest y ) {
                 ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
@@ -4513,8 +4544,9 @@ $ `marks.nu`
                 ^ @ !String String { F ( __u m p `an owner given an inout parameter's value` ) }
             } {}
             // (AGORA-1644) a struct of numbers alone given to one: numbers of
-            // the target's own, after a read of the value, whoever holds it
-            ? & & & assign ! g_tl_vals has_pre ! ( __in . t slo y ) {
+            // the target's own, after a read of the value, whoever holds it;
+            // so is a name's value read into a temporary: the name keeps its own
+            ? & & & | assign & & != dest ( __nil ) == kd 2 | == ky 0 == ky 1 ! g_tl_vals has_pre ! ( __in . t slo y ) {
                 ?? ( __vlean m t y ) {
                     T yty → {
                         ? ( __nums_prod ( string_data yty ) ) {
@@ -5814,7 +5846,30 @@ $ `marks.nu`
         ( __cp_add t c ( string_from `.new .int` ) lp )
         ^ @ !i String { T c }
     } {}
-    ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
+    // (AGORA-1644) a binding's struct of numbers alone: copied, and the
+    // binding keeps its own
+    ? ( __nums_field m t y ) {
+        : String nty \ ( __vlean m t y )
+        : Pre np ( __pre_new )
+        ( __pre_add np ( __fresh t ) ( string_data ( __f1 `.fst %` ( string_data ( __ns x ) ) ) ) )
+        : i nx \ ( __any_nums m t ( string_data nty ) np )
+        : ~ i q 0
+        ~ < q ( vec_len [i] . np t ) {
+            ( __cp_add t ( vec_at [i] . np t q ) ( string_clone ( vec_at [String] . np r q ) ) ( string_new ) )
+            = q + q 1
+        }
+        ^ @ !i String { T nx }
+    } {}
+    ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) {
+        // (AGORA-1644) a struct or an enum the parameter lends: copied whole
+        ? ! ( __copied_field m t y dest ) { ^ @ !i String { T x } } {}
+        : String dty \ ( __lean_ty m t irty )
+        : i c ( __fresh t )
+        : i d ( __fresh t )
+        : String st \ ( __deep_copy m t d x ( string_data dty ) ( string_data ( __f2 `(.assign % (.var %))` ( string_data ( __ns c ) ) ( string_data ( __ns d ) ) ) ) )
+        ( __cp_add t c ( __f1 `.undef %` ( string_data dty ) ) st )
+        ^ @ !i String { T c }
+    } {}
     : i ky ( __vkind m p y )
     ? ! | & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
     ? ( __agg_ret m t dest ) { ^ @ !i String { T x } } {}
@@ -5838,6 +5893,33 @@ $ `marks.nu`
     ( vec_push [String] . t cpr ( __f1 `.new %` ( string_data el ) ) )
     ( vec_push [String] . t cps lp )
     ^ @ !i String { T c }
+}
+
+// (AGORA-1644) Is `y`, a field of the literal bound to `dest`, a parameter the
+// function does not take, of a struct or an enum that nurlc's clone graph
+// copies (`c` on its `ty` line) and that holds no view and no handle? The
+// literal is not handed back, nor lent it: `__field_var`'s conditions of a
+// `Vec`. (C.Elab's fieldCopyB.)
+@ __copied_field TlMod m inout TlSt t i y i dest → b {
+    : i p . t p
+    ? | != ( __vkind m p y ) 0 != 0 & ( __vflags m p y ) 4 { ^ F } {}
+    : i k ( core_ty_index . m ir ( __vtyd m p y `` ) )
+    ? < k 0 { ^ F } {}
+    ? ! ( __has ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) `c` ) { ^ F } {}
+    ? ( __agg_ret m t dest ) { ^ F } {}
+    ? & != 0 & ( __vflags m p dest ) 1024 ! ( __agg_taken_by_call m t dest ) { ^ F } {}
+    ^ ?? ( __lean_ty m t ( __vtyd m p y `` ) ) {
+        T ty → & ( __undef_ty ( string_data ty ) ) ! | ( __eq ( string_data ty ) `.int` ) ( __sw ( string_data ty ) `(.vec ` )
+        F _ → F
+    }
+}
+
+// (AGORA-1644) Is `y` a parameter or a named binding of a struct of numbers
+// alone? (C.Elab's numsFieldB.)
+@ __nums_field TlMod m inout TlSt t i y → b {
+    : i ky ( __vkind m . t p y )
+    ? | g_tl_vals & != ky 0 != ky 1 { ^ F } {}
+    ^ ?? ( __vlean m t y ) { T ty → ( __nums_prod ( string_data ty ) ) F _ → F }
 }
 
 // (AGORA-1639) The read of a module global set at start (`g:<name>` of an
@@ -6826,6 +6908,15 @@ $ `marks.nu`
         : b numf & & ( __has yop `/` ) ! g_tl_vals ( __int_ty ( string_data ( __from f 10 ) ) )
         ? numf { = y \ ( __num_field m t yop fpre ) } {
             ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
+            // (AGORA-1644: a struct of numbers alone that a name is given:
+            // copied, whoever lends it, and the name keeps its own)
+            : ~ i yk -1
+            ? ( __vref yop ) { = yk ( __pint_from yop 1 ) } {}
+            ? & >= yk 0 ( __nums_field m t yk ) {
+                : String nty \ ( __vlean m t yk )
+                ( __pre_add fpre ( __fresh t ) ( string_data ( __f1 `.fst %` ( string_data ( __ns y ) ) ) ) )
+                = y \ ( __any_nums m t ( string_data nty ) fpre )
+            } {}
         }
         ? fld { ^ ( __push_field m t f ( __root_id vop ) v y yop rest ) } {}
         : String vs ( __ns v )
@@ -10446,7 +10537,6 @@ $ `marks.nu`
     // (AGORA-1293) a value holding closures, where the function copies none
     // (a stub's signature: its body, not read, is the premise's)
     = g_tl_cloval | ! check_locals ! ( __clo_copy_site m p )
-    = g_tl_stub ! check_locals
     = g_tl_rptr F
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
@@ -10965,6 +11055,15 @@ $ `marks.nu`
     ^ ( __payload_fresh m p )
 }
 
+// (AGORA-1644) Is function `p`'s parameter `j` a slice that the walk saw it
+// keep, in a struct of its own say, and nothing says it takes over? (C.Elab's
+// keptViewB.)
+@ __kept_view TlMod m i p i j → b {
+    : s f ( __name m p )
+    ? ! ( __sw ( __vtyd m p j `` ) `%Slice__` ) { ^ F } {}
+    ^ & & ( __sum_has_word m f `keeps` j ) ! ( __sum_has_word m f `sink` j ) == 0 & ( __vflags_raw m p j ) 4
+}
+
 // mode: parameter `i`'s A2 mode: `sink`, `inout`, a handle the function
 // changes through as its summary says (AGORA-994), or read only.
 @ __mode TlMod m inout TlSt t i i → !String String {
@@ -10979,6 +11078,10 @@ $ `marks.nu`
         // call's argument at one no owner it moves; C.Elab's modeOf)
         : String vs \ ( __vlean m t i )
         ? ( __eq ( string_data vs ) `.int` ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        // (AGORA-1644: nor does a struct of numbers alone own anything)
+        ? ( __nums_prod ( string_data vs ) ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        // (AGORA-1644) a slice kept (__kept_view): a view, which nothing moves
+        ? & ( __sw ( string_data vs ) `(.slice ` ) ( __kept_view m . t p i ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         ^ ( __ok ( string_from `.sink` ) )
     } {}
     ? != 0 & fl 2 {
@@ -10991,10 +11094,11 @@ $ `marks.nu`
         ? ( __nums_only ( string_data vn ) ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         // (AGORA-1676) a struct in which only numbers change, none of them
         // tracked: nothing A2 sees changes, so it is read. The checker proves
-        // that of the body; a stub has none, and the summary leaves out some
-        // values given whole (`= m …` at the end of a value block), so an
-        // assumed function keeps `inout`
-        ? & & . m nst ! g_tl_stub ( __nums_changed m ( __name m . t p ) i ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        // that of a body; what the summary leaves out, a value given whole
+        // (`= m …` at the end of a value block) and the parameter handed on to
+        // what changes it so, is read off the lines (`__keeps_inout`,
+        // AGORA-1644), an assumed function's too
+        ? & & . m nst ( __nums_changed m ( __name m . t p ) i ) < ( __mget . m kio ( string_data ( __kio_key . t p i ) ) ) 0 { ^ ( __ok ( string_from `.inp` ) ) } {}
         ^ ( __ok ( string_from `(.inout .replace)` ) )
     } {}
     : ~ String ch ( __summary_change m ( __name m . t p ) i )
@@ -11532,6 +11636,28 @@ $ `marks.nu`
     : String b ( __sl ty k - ( nurl_str_len ty ) 1 )
     : i va \ ( __any_nums m t ( string_data a ) pre )
     : i vb \ ( __any_nums m t ( string_data b ) pre )
+    : i v ( __fresh t )
+    ( __pre_add pre v ( string_data ( __f2 `.pair % %` ( string_data ( __ns va ) ) ( string_data ( __ns vb ) ) ) ) )
+    ^ @ !i String { T v }
+}
+
+// (AGORA-1644) A copy of `y`, a value of A2 type `ty`, of numbers and views
+// alone: the bindings that make it (`pre`) and its variable. (C.Elab's
+// viewCopyS.)
+@ __view_copy TlMod m inout TlSt t s ty i y Pre pre → !i String {
+    : i v0 ( __fresh t )
+    ? ! ( __sw ty `(.prod ` ) {
+        ( __pre_add pre v0 ( string_data ( __f1 ? ( __eq ty `.int` ) `.expr (.var %)` `.var %` ( string_data ( __ns y ) ) ) ) )
+        ^ @ !i String { T v0 }
+    } {}
+    : i fb ( __fresh t )
+    : String a ( __sl ty 7 ( __ty_end ty 7 ) )
+    : i k + 8 ( string_len a )
+    : String b ( __sl ty k - ( nurl_str_len ty ) 1 )
+    ( __pre_add pre v0 ( string_data ( __f1 `.fst %` ( string_data ( __ns y ) ) ) ) )
+    : i va \ ( __view_copy m t ( string_data a ) v0 pre )
+    ( __pre_add pre fb ( string_data ( __f1 `.snd %` ( string_data ( __ns y ) ) ) ) )
+    : i vb \ ( __view_copy m t ( string_data b ) fb pre )
     : i v ( __fresh t )
     ( __pre_add pre v ( string_data ( __f2 `.pair % %` ( string_data ( __ns va ) ) ( string_data ( __ns vb ) ) ) ) )
     ^ @ !i String { T v }
@@ -12974,19 +13100,19 @@ $ `marks.nu`
 @ tolean_lib_call s f → b { ^ ( __lib_call_name f ) }
 
 // Is every operand that library call `f` (its operands from word `off` on)
-// changes through a borrow the frame's own buffer (`__own_fresh`)? Of a
+// changes through a borrow the frame's own (`__own_place`)? Of a
 // host call those are the Vecs it writes over, of another its first
 // operand. (C.Elab's `stubChanged`.)
 @ __stub_changes_own TlMod m i p i l i off s f → b {
     : i nw ( __nw m p l )
     : s hk ( __host_call f )
-    ? == ( nurl_str_len hk ) 0 { ^ & < off nw ( __own_fresh m p ( __wd m p l off ) ) } {}
+    ? == ( nurl_str_len hk ) 0 { ^ & < off nw ( __own_place m p ( __wd m p l off ) ) } {}
     : ( Slice u ) kv ( slice_of_str hk )
     : ~ b own T
     : ~ i j 1
     ~ < j ( slice_len [u] kv ) {
         : i at - + off j 1
-        ? == ( slice_byte kv j ) 119 { = own & own & < at nw ( __own_fresh m p ( __wd m p l at ) ) } {}
+        ? == ( slice_byte kv j ) 119 { = own & own & < at nw ( __own_place m p ( __wd m p l at ) ) } {}
         = j + j 1
     }
     ^ own
@@ -13191,8 +13317,11 @@ $ `marks.nu`
 // `String` or a `Vec` of numbers: a buffer whose elements hold none, which
 // a body changes as its own (`edit false` of a fresh borrow of it), with no
 // change inside an element. (C.Elab's libNoThruB.)
-@ __lib_nothru TlMod m i p → b {
+@ __lib_nothru TlMod m inout TlSt t i p → b {
     : s ln ( __name m p )
+    // (AGORA-1644) one more share of an `Rc`: what changes is the count, which
+    // A2 keeps (`cellClone`) and no body does
+    ? & ( __eq ( __file m p ) `stdlib/std/rc.nu` ) ( __sw ln `rc_clone__` ) { ^ T } {}
     : i si ( core_sum_index . m ir ln )
     ? | | < si 0 ! ( __eq ( __sval m ln `body_done` `` ) `1` ) ( __shas m ln `thru` ) { ^ F } {}
     // (AGORA-1187: an inner buffer moved only of raw text, which no code
@@ -13230,7 +13359,12 @@ $ `marks.nu`
             // (…or a recursive data enum, taken `inout` (__mode): changed as
             // the caller's owner)
             ? ! | | ( __eq ty `%String` ) ( __eq ty `i8*` ) & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) ) {
-                ? ! ( __rec_enum m ty ) { ^ F } {}
+                // (AGORA-1644: or, taken `inout` and no more, numbers and
+                // views of numbers: nothing of its own to change through)
+                : b plain ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] keys q ) ) `inout` ) {
+                    ?? ( __lean_ty m t ty ) { T pty → ( __nums_views ( string_data pty ) ) F _ → F }
+                } F
+                ? & ! plain ! ( __rec_enum m ty ) { ^ F } {}
             } {}
             = k + k 1
         }
@@ -13406,6 +13540,10 @@ $ `marks.nu`
     ~ < sj snp {
         ? & & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) ! ( __svr_keep_m m snm sj ) {
             ^ @ !String String { F ( __u m p `stub: a raw-text parameter the function keeps` ) }
+        } {}
+        // (AGORA-1644: nor a slice's)
+        ? & ( __kept_view m p sj ) ! ( __svr_keep_m m snm sj ) {
+            ^ @ !String String { F ( __u m p `stub: a slice parameter the function keeps` ) }
         } {}
         // (AGORA-1738) what an `Arc` shares, changed in place (`arc_set`, in
         // an `unsafe` function): A2's payload is frozen, so no body that
@@ -13600,7 +13738,7 @@ $ `marks.nu`
         } {}
         = sq + sq 1
     }
-    ? ( __sw ( __file m p ) `stdlib/` ) { = has_thru ! ( __lib_nothru m p ) } {}
+    ? ( __sw ( __file m p ) `stdlib/` ) { = has_thru ! ( __lib_nothru m t p ) } {}
     // (AGORA-1830) the result views a parameter, or holds a view of one, and
     // no word the signature is made of says so (`rlend`, nurlc's own answer):
     // the caller would keep it past the parameter's end
@@ -14309,7 +14447,7 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     // (not in the values mode, whose term carries the numbers)
     : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -14342,7 +14480,101 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) cellv ( __cell_scan mm )
     = . mm cellv cellv
     = . mm lentty ( __lent_scan mm )
+    ? . mm nst {
+        : ( HashMap String i ) kio ( __keeps_inout mm )
+        = . mm kio kio
+    } {}
     ( __clo_unions mm )
+}
+
+@ __kio_key i p i j → String { ^ ( __f2 `% %` ( string_data ( __ns p ) ) ( string_data ( __ns j ) ) ) }
+
+// (AGORA-1644) The parameters taken `inout`, of a type that is not numbers
+// alone, that change as a whole or may: a library function's, whose lines the
+// term has not read; one of which the summary says more than that numbers in
+// its fields change (`__nums_changed`); one an assignment gives a value whole;
+// and one handed on, whole or a place under it, to such a parameter. Any other
+// is read (`__mode`). (C.Elab's keepsInout.)
+@ __keeps_inout TlMod m → ( HashMap String i ) {
+    : ( HashMap String i ) kio ( map_new [String i] )
+    // the ones not yet in `kio`, as (function, parameter)
+    : ( Vec i ) left ( vec_new [i] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        : ~ TlSt t ( __st_new m )
+        = . t p p
+        : i np ( __np m p )
+        : ~ i j 0
+        ~ < j np {
+            ? != 0 & ( __vflags m p j ) 2 {
+                : b nums ?? ( __lean_ty m t ( __vtyd m p j `` ) ) { T ty → ( __nums_only ( string_data ty ) ) F _ → F }
+                ? ! nums {
+                    ? | | ( __sw ( __file m p ) `stdlib/` ) ! ( __nums_changed m ( __name m p ) j ) ( __given_whole m p j ) {
+                        ( __mset kio ( string_data ( __kio_key p j ) ) 1 )
+                    } {
+                        ( vec_push [i] left p )
+                        ( vec_push [i] left j )
+                    }
+                } {}
+            } {}
+            = j + j 1
+        }
+        = p + p 1
+    }
+    : ~ b more > ( map_len [String i] kio ) 0
+    ~ more {
+        = more F
+        : ~ i k 0
+        ~ < k ( vec_len [i] left ) {
+            : i f ( vec_at [i] left k )
+            : i j ( vec_at [i] left + k 1 )
+            ? & < ( __mget kio ( string_data ( __kio_key f j ) ) ) 0 ( __handed_on m f j kio ) {
+                ( __mset kio ( string_data ( __kio_key f j ) ) 1 )
+                = more T
+            } {}
+            = k + k 2
+        }
+    }
+    ^ kio
+}
+
+// Is variable `j` of function `p` given a value whole by an `assign`?
+@ __given_whole TlMod m i p i j → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) {
+            : s o ( __wd m p l 1 )
+            ? & ( __vref o ) == ( __root_id o ) j { ^ T } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// Does function `p` hand its variable `j`, or a place under it, to a
+// parameter in `kio`?
+@ __handed_on TlMod m i p i j ( HashMap String i ) kio → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w ? > nw 1 ( __wd m p l 0 ) ``
+        : i at ? ( __eq w `eval` ) 1 ? | ( __eq w `let` ) ( __eq w `assign` ) 2 nw
+        ? & < + at 2 nw ( __eq ( __wd m p l at ) `call` ) {
+            : i g ( __mget . m names ( __wd m p l + at 1 ) )
+            : ~ i k + at 3
+            ~ & >= g 0 < k nw {
+                ? == ( __root_id ( __wd m p l k ) ) j {
+                    ? >= ( __mget kio ( string_data ( __kio_key g - k + at 3 ) ) ) 0 { ^ T } {}
+                } {}
+                = k + k 1
+            }
+        } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // (AGORA-1319) The closure types (a literal's binding's LLVM type) the
@@ -15103,10 +15335,19 @@ $ `marks.nu`
     : i ngl ( vec_len [CoreInit] . . mm ir inits )
     ? > ngl 0 {
         ( string_push_str out ` [] .skip\ndef globals : List (Nat × Ty) := [` )
+        : ( Vec i ) holes ( vec_new [i] )
         : ~ i gk 0
         ~ < gk ngl {
             : CoreInit gi ( vec_at [CoreInit] . . mm ir inits gk )
             : i gf ( __mget . mm names ( string_data . gi func ) )
+            // (AGORA-1644) a hole: what makes it has no term, nor has it
+            ? ( __eq ( string_data . gi func ) `-` ) {
+                ? > gk 0 { ( string_push_str out `, ` ) } {}
+                ( string_push_str out `(0, .rv)` )
+                ( vec_push [i] holes gk )
+                = gk + gk 1
+                continue
+            } {}
             ? < gf 0 {
                 ^ @ !String String { F ( __f2 `the global % is set at start by %, which is not translated` ( string_data . gi global ) ( string_data . gi func ) ) }
             } {}
@@ -15117,6 +15358,17 @@ $ `marks.nu`
             = gk + gk 1
         }
         ( string_push_str out `]` )
+        // (their places: C.Elab's holesOf)
+        ? > ( vec_len [i] holes ) 0 {
+            ( string_push_str out `\ndef holes : List Nat := [` )
+            = gk 0
+            ~ < gk ( vec_len [i] holes ) {
+                ? > gk 0 { ( string_push_str out `, ` ) } {}
+                ( string_push_int out ( vec_at [i] holes gk ) )
+                = gk + gk 1
+            }
+            ( string_push_str out `]` )
+        } {}
         // (a program that spawns nothing has none, and A3's claims)
         ? ! . mm threaded { ( string_push_str out `\ndef spawns : List Nat := []` ) } {}
     } { ( string_push_str out ` [] .skip` ) }

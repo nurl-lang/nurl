@@ -244,8 +244,7 @@ only when nurlc compiled no LLVM IR.
 
 A program with functions the translation does not cover still gets claims,
 conditional on those functions. A program gets a conditional certificate
-when at least one of its own functions is translated, and what makes each
-module global set at start is translated or assumed; otherwise it is
+when at least one of its own functions is translated; otherwise it is
 `unsupported`, and the reason names the first of its own functions that is
 neither translated nor assumed, with why. Let `A` be the indices of the assumed
 functions: the program's own functions the translation does not cover
@@ -357,6 +356,19 @@ functions are spawned (`spawns ++ ex`).
 - `N.cap` still counts what they do: the capabilities are read off the whole
   of `Program.core`.
 - A fault in a function that is checked is refused as in any program.
+
+A module global that such a function makes at start is a **hole** among the
+term's `globals`: `(0, .rv)`, which says nothing, and its place in `def
+holes` (`C.Elab.holesOf`, checked by the kernel as `Cert.holes_elab`).
+`reach_open` writes its `init` line with `-` for the function and the type,
+and leaves out every function that reads it, since the term has no type to
+read it at; the checker refuses one that does (`C.declTyH`). The claims are
+then `C.certOKGHA_open`'s (`formal/C/CertG.lean`): over every list of
+declarations `D` that is the term's but at the holes (`C.Fills`), each hole
+filled by one as A3.6 takes it, of a type that synchronises itself, whose
+`make` enters no function that is spawned (`C.HolesOK`). The ledger's row
+`left-out-globals` names those globals. A `make` that can start a thread is
+refused as before, read off the whole core IR.
 
 A certificate with no open stub has the statement above this section, as
 before.
@@ -889,6 +901,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `caps-table`, `caps-attribution`, `caps-binary` | (`N.cap` claimed) the capability table and the machine's resources not running out, the core IR's calls as what a function does, and the binary doing only what its model does |
 | `unsafe-report` | `M.unsafe` is what `nurlc --unsafe-report` says |
 | `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it; a premise of the M claims and `N.cap` |
+| `left-out-globals` | (with a hole) the module globals that such a function makes, by name: assumed made as the rules say, of a type that synchronises itself |
 | `left-out-functions` | (with an open `main`) the functions the term has no place for: assumed well-typed, nothing of them checked |
 | `assumed-fn:<name>` | (a conditional certificate) one row per assumed function, with its obligations |
 
