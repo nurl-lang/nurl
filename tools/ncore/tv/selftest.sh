@@ -43,12 +43,13 @@ cat > "$TMP/nurl-cert-ref" <<WRAP
 if [ "\$1" = tv ]; then
   f="$REF_DIR/r\$\$.\$RANDOM.lean"
   out="\$("$NURL_CERT" "\$@" --refute-lean "\$f")"; rc=\$?
-  printf '%s\n' "\$out"
   # every refusal of this run must come with a theorem: its count, recorded
   n=\$(printf '%s\n' "\$out" | tail -1 | sed -n 's/^validated [0-9]*, unsupported [0-9]*, mismatch \([0-9][0-9]*\).*/\1/p')
   # no summary (the refutation not written, a crash): a sentinel the gate checks
   [ -n "\$n" ] || { printf '%s\n' "\$*" > "\$f.broken"; n=0; }
   if [ "\$n" -gt 0 ]; then echo "\$n" > "\$f.expect"; else rm -f "\$f"; fi
+  # (last: a reader that has seen enough closes the pipe, which ends this)
+  printf '%s\n' "\$out"
   exit \$rc
 fi
 exec "$NURL_CERT" "\$@"
@@ -1217,7 +1218,13 @@ ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "va
 ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
 ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
 # (a part taken out of a result a second time, once the first is released)
-ed1 a_payload_of_a_result_released_then_taken_again "$PAY" __nurl_fn.made "validated 0," 's/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zq = extractvalue { i1, %String } %r0, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\n  %zu = extractvalue { i1, %String } %r0, 1\n  store %String %zu, %String* %zt\n  call void @__dropif_String(i1 true, ptr %zt)\n&/'
+# (`made` takes a payload of its own; the edits, one out of another result)
+AGN='s/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zc = call { i1, %String } @__nurl_fn.mk(i64 1)\n  %zq = extractvalue { i1, %String } %zc, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\nMORE&/'
+ed1 a_payload_of_a_result_released_once "$PAY" __nurl_fn.made "validated 1, unsupported 0, mismatch 0" "${AGN/MORE/}"
+TWI='  %zu = extractvalue { i1, %String } %zc, 1\n  store %String %zu, %String* %zt\n  call void @__dropif_String(i1 true, ptr %zt)\n'
+ed1 a_payload_of_a_result_released_then_taken_again "$PAY" __nurl_fn.made "validated 0," "${AGN/MORE/$TWI}"
+# (…nor one part of two that own something, the other left with nobody)
+ed1 a_part_of_a_result_with_another_owning_part "$PAY" __nurl_fn.made "validated 0," 's/^entry:/&\n  %zs = alloca %String/;s/^  ret i64 %r11/  %zc = call %Two @__nurl_fn.two(i64 1)\n  %zq = extractvalue %Two %zc, 0\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\n&/'
 # (AGORA-1943) A field read in place is a view of the value it is read out of, and so
 # is a part of that field, or of the whole: used past the value's release, or written
 # over by a constant, there is no answer
@@ -1228,7 +1235,10 @@ ed1 a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^
 ed1 a_field_used_past_the_hand_over_of_its_value "$FLD" __nurl_fn.g "validated 0," 's/^  %r23 = add/  %zz = '"$LK"' %r11)\n&/'
 ed1 a_part_of_a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %ze = extractvalue %String %r11, 0\n&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
 ed1 a_part_of_the_whole_used_past_its_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zw = load %W, ptr %r8\n  %zf = extractvalue %W %zw, 0\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
-ed1 a_field_s_block_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+# (…a word made of it beside, or not)
+for w in '' '  %zi = ptrtoint i8* %ze to i64\n'; do
+  ed1 "a_field_s_block_used_past_its_value_s_release${w:+_and_made_a_word}" "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n'"$w"'&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+done
 for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_fn.${f%:*}" "validated 0," 's/^  '"${f#*:}"' = /  store %String zeroinitializer, ptr %r10\n&/'; done
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or

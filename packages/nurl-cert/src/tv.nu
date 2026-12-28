@@ -2943,6 +2943,51 @@ $ `tv_env.nu`
     ^ ( string_from `?` )
 }
 
+// (AGORA-1943) Is part `r`, read out of a call's result (`__tv_part_of`), all of it
+// that owns something? One given up beside another owning part of its struct, or
+// another payload of its variant, leaves that one with nobody.
+@ __tv_sole_part TvCtx ctx LlMod m TvPtrInfo pi s r → b {
+    : ~ String cur ( string_from r )
+    : ~ i steps 0
+    ~ < steps 12 {
+        : i di ( ll_map_get . pi def_idx ( string_data cur ) )
+        ? < di 0 { ^ F } {}
+        : s rhs ( string_data ( vec_at [String] . pi def_rhs di ) )
+        : String fw ( ll_first_word rhs )
+        ? | ( nc_is fw `call` ) ( nc_is fw `tail` ) { ^ T } {}
+        ? ( nc_is fw `extractvalue` ) {
+            : ~ i e 0
+            : ~ String ty ?? ( ll_take_type ( slice_of_str rhs ) 13 e ) { T t → t F → ( string_new ) }
+            : i ni ( ll_map_get . m type_idx ( string_data ty ) )
+            ? >= ni 0 { = ty ( string_clone ( vec_at [String] . m type_body ni ) ) } {}
+            ? ! ( string_starts_with ty `{` ) { ^ F } {}
+            : ( Vec String ) fs ( ll_split_top ( slice_of_str ( string_data ty ) ) 1 - ( string_len ty ) 1 )
+            : ~ i own 0
+            : ~ i words 0
+            : ~ i k 0
+            ~ < k ( vec_len [String] fs ) {
+                : String ft ( vec_at [String] fs k )
+                // (a type with no name - an option, a slice, a closure - may own)
+                ? | ( string_starts_with ft `{` ) ( tv_owns ctx m ( string_data ft ) ) { = own + own 1 } {}
+                ? ( nc_is ft `i64` ) { = words + words 1 } {}
+                = k + k 1
+            }
+            // (an enum: its tag and its payloads, each a word)
+            : b enum == words ( vec_len [String] fs )
+            ? ? enum > words 2 > own 1 { ^ F } {}
+        } {}
+        : ( Vec String ) regs ( vec_new [String] )
+        ( ll_find_regs rhs regs )
+        : i nr ( vec_len [String] regs )
+        ? == nr 0 { ^ F } {}
+        : String next ( string_clone ( vec_at [String] regs ? ( nc_is fw `inttoptr` ) 0 - nr 1 ) )
+        ? ( string_eq next cur ) { ^ F } {}
+        = cur next
+        = steps + steps 1
+    }
+    ^ F
+}
+
 // Is register `r` named by `extractvalue`s alone?
 @ __tv_only_read_apart TvPtrInfo pi s r → b {
     : i nl ( vec_len [String] . pi all_lines )
@@ -3140,18 +3185,25 @@ $ `tv_env.nu`
     ^ ty
 }
 
-// …and is what such a load gives, `r` of type `ty`, no view to follow?
+// …and is what such a load gives, `r` of type `ty`, no view to follow? (A raw pointer is
+// none where all the body does with it is make a word of it.)
 @ __tv_field_plain String ty s r ( Vec String ) lines → b {
     ? ( __tv_num_field ty ( string_from r ) lines ) { ^ T } {}
     ? ! | ( string_ends_with ty `*` ) ( nc_is ty `ptr` ) { ^ F } {}
+    : String def ( string_from r )
+    ( string_push_str def ` = ` )
+    : ~ b word F
     : i n ( vec_len [String] lines )
     : ~ i k 0
     ~ < k n {
         : s ls ( string_data ( vec_at [String] lines k ) )
-        ? && ( ll_has_reg_tok ls r ) || >= ( nurl_str_find ls `ptrtoint ` ) 0 >= ( nurl_str_find ls `store ` ) 0 { ^ T } {}
+        ? && ( ll_has_reg_tok ls r ) ! ( string_starts_with ( string_trim ( string_from ls ) ) ( string_data def ) ) {
+            ? < ( nurl_str_find ls ` = ptrtoint ` ) 0 { ^ F } {}
+            = word T
+        } {}
         = k + k 1
     }
-    ^ F
+    ^ word
 }
 
 // Is `v`, of type `ty`, a number, and no address in the form of one (an enum's
@@ -7867,7 +7919,8 @@ $ `tv_env.nu`
                             // is the function's own gives it up, once; no other does here
                             : ~ b part_unk F
                             ? & & & & sv_reg < vs 0 ! ( ll_map_has . meta agg_of sv ) ! ( ll_map_has env_caps sv ) ( tv_owns ctx m ( string_data . ms ty ) ) {
-                                : String whole ( __tv_part_of ctx pinfo sv )
+                                : ~ String whole ( __tv_part_of ctx pinfo sv )
+                                ? & > ( string_len whole ) 1 ! ( __tv_sole_part ctx m pinfo sv ) { = whole ( string_from `?` ) } {}
                                 ? ( nc_is whole `?` ) { = part_unk T } {
                                     ? > ( string_len whole ) 0 {
                                         : i wv ( __tv_get_vslot vslot_map total_slots ( string_data whole ) abs )

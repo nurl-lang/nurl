@@ -2,7 +2,7 @@
 // and `on_the_spot` hand a copy of a lent option's on, `reads` reads an enum's. It is
 // the function's own where the value was, and gave it up: `made`, a call's result.
 // `% Drop W`'s body reads a field of the value it releases; the closure's parameter
-// is stored back into its own slot. selftest.sh takes the copies out, takes a payload twice,
+// is stored back into its own slot. `two`'s result has two owning parts. selftest.sh takes the copies out, takes a payload twice,
 // and so on: each is a value released twice.
 $ `stdlib/core/string.nu`
 
@@ -18,6 +18,11 @@ $ `stdlib/core/string.nu`
     ? > n 0 { ^ @ ?String { T ( string_from `a text` ) } } {}
     ^ @ ?String { F }
 }
+
+// (nurlc has no part of it alone to release: selftest.sh writes that)
+: Two { String a String b }
+
+@ two i n → Two { ^ @ Two { ( string_from `one` ) ( string_from `two` ) } }
 
 @ named ? String o → i {
     ?? o {
@@ -58,5 +63,6 @@ $ `stdlib/core/string.nu`
     : ~ i n + ( named a ) ( on_the_spot a )
     = n + n ( reads @ E { Text ( string_from `text` ) } )
     = n + n + ( made 1 ) ( run \ E e → i { ^ ( reads e ) } )
-    ^ - n 26
+    : Two p ( two 1 )
+    ^ - + n ( string_len . p a ) 29
 }
