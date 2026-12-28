@@ -1478,6 +1478,30 @@ $ `stdlib/core/slice.nu`
         ^ 0
     } {}
 
+    // drafts MODEL PROMPT (--mtp FILE): what its DFlash model drafts behind the
+    // prompt's last token, the ones before it read by the main model — ids, for
+    // a check against a reference (tests/muse_test.sh).
+    ? ( nurl_str_eq cmd `drafts` ) {
+        : String dm ?? ( vec_get [String] pos 1 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : String dp ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
+        : String dres ?? ( __nl_resolve_or_fetch ( nl_store_root ) ( string_data dm ) ) { T pth → pth F → ( string_new ) }
+        ? > ( string_len dres ) 0 {} { ^ 1 }
+        ( __nl_mtp_set ( string_data dm ) ( string_data dres ) T )
+        ?? ( llm_open ( string_data dres ) 0 ) {
+            T m → {
+                : ( Vec i ) ids ( tok_encode ( Tok_share ( llm_tok m ) ) ( string_data dp ) T )
+                : i last - ( vec_len [i] ids ) 1
+                ? & > ( llm_df_block m ) 0 > last 0 {} { ( nurl_eprintln `drafts: no draft model, or a prompt of one token` ) ^ 1 }
+                ( llm_prefill_range m ids 0 last 0 )
+                : ( Vec i ) dr ( llm_df_draft m ( vec_at [i] ids last ) last )
+                : ~ i k 0
+                ~ < k ( vec_len [i] dr ) { ? > k 0 { ( nurl_print ` ` ) } {} ( nurl_print_int ( vec_at [i] dr k ) ) = k + k 1 }
+                ( nurl_print `\n` )
+                ^ 0
+            }
+            F e → { ( nurl_eprintln ( string_data e ) ) ^ 1 }
+        }
+    } {}
     // spec MODEL PROMPT [-n N] [--draft K]: greedy decoding with the model's
     // MTP block drafting K tokens a step and the main model verifying them
     // in one batch; prints the text, the acceptance and the speed.
