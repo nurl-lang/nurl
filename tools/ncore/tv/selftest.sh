@@ -1228,6 +1228,25 @@ capm a_taken_mark_the_destructor_tests_for_the_other_capture_has_no_answer "vali
 capm a_taken_mark_the_destructor_tests_in_another_field_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/\(%tkp1 = getelementptr .*, ptr %t, i32 0, i32\) 2, i32 0$/\1 3, i32 0/'
 capm a_capture_read_under_its_flag_and_released_past_it_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/{/^  call void @__nurl_fn.drop__G(/d;s/^  ret void/  call void @__nurl_fn.drop__G(%G %vo2)\n&/}'
 capm a_capture_past_its_mark_released_past_the_join_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/{/^  call void @__nurl_fn.drop__Vec__i64(/d;s/^  ret void/  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v1)\n&/}'
+# (…nor one reached by a second name of the environment, nor one that the other
+# destructor, of an environment that owns a copy, releases untested)
+capm a_capture_released_by_a_second_name_of_the_environment_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 '/^define void @__cenv_drop.__closure_1(/,/^}/s/^  ret void/  %za = bitcast i8* %env to { i64, %Vec__i64, [1 x i1] }*\n  %zp = getelementptr { i64, %Vec__i64, [1 x i1] }, { i64, %Vec__i64, [1 x i1] }* %za, i32 0, i32 1\n  %zv = load %Vec__i64, %Vec__i64* %zp\n  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %zv)\n&/'
+capm a_capture_the_other_destructor_releases_untested_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/{i\
+define void @__cenv_odrop.__closure_15(i8* %env) {\
+entry:\
+  %t = bitcast i8* %env to { i64, %G, i1, i8* }*\
+  %q = getelementptr { i64, %G, i1, i8* }, { i64, %G, i1, i8* }* %t, i32 0, i32 1\
+  %v = load %G, %G* %q\
+  call void @__nurl_fn.drop__G(%G %v)\
+  ret void\
+}
+}'
+# (…nor one released by a later link of the destructor, which nurlc writes as a
+# chain, `….from1`, where that tests no mark; one that hands the environment on to a
+# link that releases nothing is as good as without it)
+LINK='/^define void @__cenv_drop.__closure_1(/,/^}/{s/^  ret void/  musttail call void @__cenv_drop.__closure_1.from1(i8* %env)\n&/;s/^}/&\ndefine void @__cenv_drop.__closure_1.from1(i8* %env) {\nentry:\n  %t = bitcast i8* %env to { i64, %Vec__i64, [1 x i1] }*\nREL  ret void\n}/}'
+capm a_destructor_in_two_links_is_read "validated 1, unsupported 0, mismatch 0" __closure_1 "${LINK/REL/}"
+capm a_capture_a_later_link_releases_untested_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_1 "${LINK/REL/  %p = getelementptr { i64, %Vec__i64, [1 x i1] \}, { i64, %Vec__i64, [1 x i1] \}* %t, i32 0, i32 1\\n  %v = load %Vec__i64, %Vec__i64* %p\\n  call void @__nurl_fn.drop__Vec__i64(%Vec__i64 %v)\\n}"
 capm a_capture_released_whatever_its_flag_says_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo2, label %yo2, label %zo2/  br i1 %lo2, label %yo2, label %yo2/'
 capm an_environment_s_flag_its_destructor_does_not_test_has_no_answer "validated 0, unsupported 1, mismatch 0" __closure_15 '/^define void @__cenv_drop.__closure_15(/,/^}/s/^  br i1 %lo[0-9]*, label/  br i1 true, label/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in

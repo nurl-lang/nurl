@@ -381,22 +381,45 @@ $ `tv_core.nu`
 
 // Does the destructor `<kind><name>` take field `field` only under the flag that
 // is element `j` of field `ff` (-1: the field itself), where that is `val`? T
-// where there is no such destructor.
+// where there is no such destructor; F where it uses its environment for
+// anything but the addresses of fields, by which it could reach the capture.
 @ __env_guarded TvCtx ctx LlMod m s kind s name i field i ff i j b val → b {
     : String dn ( string_from kind )
     ( string_push_str dn name )
-    : i fi ( ll_map_get . ctx fn_ix ( string_data dn ) )
-    ? < fi 0 { ^ T } {}
+    ^ | ! ( ll_map_has . ctx fn_ix ( string_data dn ) ) ( __env_guarded_in ctx m ( string_data dn ) field ff j val 0 )
+}
+
+// …of function `dn`. (nurlc writes a destructor of many captures as several, each
+// handing the environment on to the next, `….from1`: `link` counts them.)
+@ __env_guarded_in TvCtx ctx LlMod m s dn i field i ff i j b val i link → b {
+    : i fi ( ll_map_get . ctx fn_ix dn )
+    ? | < fi 0 > link 64 { ^ F } {}
     : LlFn g ( vec_at [LlFn] . m fns fi )
     ? != ( vec_len [String] . g params ) 1 { ^ F } {}
     : TvEnvLines x ( __env_lines g )
-    : String e ( __env_base x ( string_data ( vec_at [String] . g params 0 ) ) )
-    ? == 0 ( string_len e ) { ^ F } {}
+    : s env ( string_data ( vec_at [String] . g params 0 ) )
+    : String e ( __env_base x env )
+    : ( Vec i ) pu ( __env_uses x env )
     : ~ i k 0
-    ~ < k ( vec_len [String] . x ls ) {
-        : TvEnvAddr a ( __env_addr ( __env_line x k ) ( string_data e ) )
+    ~ < k ( vec_len [i] pu ) {
+        : s l ( __env_line x ( vec_at [i] pu k ) )
+        : LlCall c ( ll_parse_call l )
+        : b next & & . c has_args == 1 ( vec_len [String] . c raw_args ) | ( string_starts_with . c callee `@__cenv_drop.` ) ( string_starts_with . c callee `@__cenv_odrop.` )
+        ? next {
+            ? ! ( __env_guarded_in ctx m ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) field ff j val + link 1 ) { ^ F } {}
+        } {
+            ? | == 0 ( string_len e ) ! ( nc_is ( ll_first_word l ) ( string_data e ) ) { ^ F } {}
+        }
+        = k + k 1
+    }
+    : ( Vec i ) eu ( __env_uses x ( string_data e ) )
+    = k 0
+    ~ < k ( vec_len [i] eu ) {
+        : i at ( vec_at [i] eu k )
+        : TvEnvAddr a ( __env_addr ( __env_line x at ) ( string_data e ) )
+        ? < . a field 0 { ^ F } {}
         ? & == . a field field < . a elem 0 {
-            : i bl ( vec_at [i] . x bl k )
+            : i bl ( vec_at [i] . x bl at )
             ? ! & ( __env_under x ( string_data . ( vec_at [LlBlock] . g blocks bl ) label ) ( string_data e ) ff j val ) ( __env_stays x ( string_data . a reg ) bl ) { ^ F } {}
         } {}
         = k + k 1
@@ -435,6 +458,9 @@ $ `tv_core.nu`
 @ __env_stays TvEnvLines x s r i bl → b {
     : ( Vec String ) todo ( vec_new [String] )
     ( vec_push [String] todo ( string_from r ) )
+    // (each register once, however many operands name it)
+    : ( HashMap String i ) seen ( map_new [String i] )
+    ( ll_map_set seen r 1 )
     : ~ i t 0
     ~ < t ( vec_len [String] todo ) {
         : ( Vec i ) us ( __env_uses x ( string_data ( vec_at [String] todo t ) ) )
@@ -443,7 +469,10 @@ $ `tv_core.nu`
             : i u ( vec_at [i] us k )
             ? != ( vec_at [i] . x bl u ) bl { ^ F } {}
             : String d ( ll_first_word ( __env_line x u ) )
-            ? == ( ll_map_get . x def ( string_data d ) ) u { ( vec_push [String] todo d ) } {}
+            ? & == ( ll_map_get . x def ( string_data d ) ) u ! ( ll_map_has seen ( string_data d ) ) {
+                ( ll_map_set seen ( string_data d ) 1 )
+                ( vec_push [String] todo d )
+            } {}
             // (put somewhere else in memory: read from there no one knows where)
             ? != . ( ll_parse_store ( __env_line x u ) ) status 0 { ^ F } {}
             = k + k 1
@@ -475,7 +504,7 @@ $ `tv_core.nu`
         } {}
         = k + k 1
     }
-    ^ ? & >= got 0 ( __env_guarded ctx m `__cenv_drop.` name got ff -1 T ) got -1
+    ^ ? & & >= got 0 ( __env_guarded ctx m `__cenv_drop.` name got ff -1 T ) ( __env_guarded ctx m `__cenv_odrop.` name got ff -1 T ) got -1
 }
 
 // An owning capture: its field, its slot, the lines its value is loaded and
