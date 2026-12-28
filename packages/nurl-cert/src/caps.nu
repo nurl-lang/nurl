@@ -533,6 +533,11 @@ $ `coreir.nu`
         ? ! ( __cp_all_below ( vec_at [( Vec i )] names d ) nf ) { ^ @ ?( Vec i ) { F } } {}
         = d + d 1
     }
+    // (AGORA-1644) `main` an open stub: its body may enter any function
+    ? ( cert_open lean ) {
+        = d 0
+        ~ < d nf { ( vec_push [i] entry d ) = d + d 1 }
+    } {}
     // the closure, from the entry's names
     : ( Vec b ) seen ( vec_new [b] )
     : ~ i z 0
@@ -983,7 +988,7 @@ $ `coreir.nu`
 // calls, and its callees', the library's and the program's alike, as far
 // as the calls go), the program's functions by their term index, and the
 // union over `runs` with one shortest chain each.
-@ cert_caps_fns String text ( Vec CapRow ) tab ( Vec i ) runs ( Vec String ) libs → !CapsRes String {
+@ cert_caps_fns String text ( Vec CapRow ) tab ( Vec i ) runs ( Vec String ) libs ( Vec String ) cut → !CapsRes String {
     : CapIR ir ( __cp_scan ( string_data text ) )
     : i nf ( vec_len [String] . ir names )
     // every `fn` closed by its `endfn`, or the core IR is refused
@@ -1094,7 +1099,8 @@ $ `coreir.nu`
         : b islib ( __cp_is_lib ( vec_at [String] . ir files k ) )
         : b takelib & & islib ( _cp_lib_in libs ( vec_at [String] . ir names k ) ) ! ( _cp_lib_in libseen ( vec_at [String] . ir names k ) )
         ? takelib { ( vec_push [String] libseen ( string_clone ( vec_at [String] . ir names k ) ) ) } {}
-        ? | ! islib takelib {
+        // (AGORA-1644: nor is one with no term, `cut`)
+        ? & | ! islib takelib ! ( _cp_lib_in cut ( vec_at [String] . ir names k ) ) {
             ( vec_push [i] prog k )
             ( vec_push [String] names ( string_clone ( vec_at [String] . ir names k ) ) )
             ( vec_push [( Vec String )] pcls ( __cp_sort_doors ( vec_at [( Vec String )] all k ) ) )
@@ -1306,10 +1312,12 @@ $ `manifest.nu`
     Json json
 }
 
-@ cert_caps_make String lean String core String table ( Vec String ) libs → !CapsMade String {
+// (AGORA-1644) `cut`: the functions with no term. The table's classes follow
+// the program's calls through them, but they have no index in the term.
+@ cert_caps_make String lean String core String table ( Vec String ) libs ( Vec String ) cut → !CapsMade String {
     : ( Vec i ) runs ?? ( cert_runs lean ) { T r → r F → { ^ @ !CapsMade String { F ( string_from `the term has no entry statement, declares its functions out of order, or names one it does not declare` ) } } }
     : ( Vec CapRow ) tab \ ( cert_caps_table table )
-    : CapsRes res \ ( cert_caps_fns core tab runs libs )
+    : CapsRes res \ ( cert_caps_fns core tab runs libs cut )
     : Json j ( cert_caps_json runs res )
     ^ @ !CapsMade String { T @ CapsMade { runs res j } }
 }

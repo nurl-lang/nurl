@@ -404,7 +404,9 @@ $ `marks.nu`
     ? ! & have_p have_entry { ^ ( __sh_bad `P or entry is missing` line ) } {}
     ? & have_globs ! have_spawns { ^ ( __sh_bad `globals without spawns` line ) } {}
     ? & > need 0 ! have_depth { ^ ( __sh_bad `a term this deep has no set_option maxRecDepth line` 3 ) } {}
-    ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | some_spawns ! have_globs assumed have_globs }
+    // (AGORA-1644: with an open `main`, the code past the program's own may
+    // spawn whatever the term does, and the claims are over all of it)
+    ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | | some_spawns ! have_globs ( string_contains text `body := (.seq .panic .panic)` ) assumed have_globs }
 }
 
 : StubRead {

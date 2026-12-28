@@ -258,6 +258,46 @@ $ `parts.nu`
 // `text`: Program.lean, of which the verdict takes `part` bytes at a time
 // (`cert_verdict_part`).
 @ cert_claims_lean s prof i nv b threads b cond b globs String text i part → String {
+    : String o ( __cl_claims_of prof nv threads cond globs text part )
+    ^ ? ( cert_open text ) ( __cl_open o ) o
+}
+
+// (AGORA-1644) Is the term of Program.lean `text` one whose `main` is an open
+// stub (tolean.nu's `__fn_stub`): functions of the program have no place in it?
+@ cert_open String text → b { ^ ( string_contains text `body := (.seq .panic .panic)` ) }
+
+// (AGORA-1644) The conditional template `text` as a term with an open stub
+// has it: over every completion that may hold more functions past the
+// program's own (`C.CompletesOpen`), each assumed as the listed ones are
+// (`C.openA`), and, where threads are modelled, over whatever functions `ex`
+// of those the code past the program's own spawns. Its sentences say so.
+@ __cl_open String text → String {
+    : ~ String o ( string_replace text `C.Completes assumed` `C.CompletesOpen assumed` )
+    = o ( string_replace o `C.AssumedOK assumed P'` `C.AssumedOK (C.openA assumed P P') P'` )
+    = o ( string_replace o `C.AssumedOK3 assumed P' →` `C.AssumedOK3 (C.openA assumed P P') P' →\n      A3.SpawnOK P' (fun f => decide (f ∈ ex)) →` )
+    = o ( string_replace o `C.AssumedOKG assumed P (C.decls globals) P' →` `C.AssumedOKG (C.openA assumed P P') P (C.decls globals) P' →\n      A3.SpawnOK P' (fun f => decide (f ∈ ex)) → (∀ f ∈ ex, f ∉ C.makeFns P (C.decls globals)) →` )
+    ? ( string_contains o `(f ∈ ex)` ) {
+        = o ( string_replace o `∀ P', C.Comp` `∀ P' ex, C.Comp` )
+        = o ( string_replace o `(f ∈ spawns)` `(f ∈ spawns ++ ex)` )
+    } {}
+    = o ( string_replace o `fun _ hc ha => (C.certOKGBA_claim verdict hc ha).` `fun _ _ hc ha hs hm => (C.certOKGBA_open verdict hc ha hs hm).` )
+    = o ( string_replace o `_cond verdict` `_open verdict` )
+    ^ ( __cl_open_sentence o )
+}
+
+@ __cl_open_sentence String t → String {
+    : String en ( string_replace t `Assuming the listed functions follow their summaries,` `Assuming the listed functions follow their summaries and the ones left out keep the language's rules,` )
+    ^ ( string_replace en `Olettaen että luetellut funktiot noudattavat yhteenvetojaan,` `Olettaen että luetellut funktiot noudattavat yhteenvetojaan ja pois jätetyt kielen sääntöjä,` )
+}
+
+// Claim k's sentence as the manifest holds it: English, or Finnish (`fi`);
+// `open`: of a term with an open stub.
+@ cert_sentence_of b threads b cond b globs b open i k b fi → String {
+    : String t ( string_from ? fi ( cert_claim_sentence_fi threads cond globs k ) ( cert_claim_sentence threads cond globs k ) )
+    ^ ? open ( __cl_open_sentence t ) t
+}
+
+@ __cl_claims_of s prof i nv b threads b cond b globs String text i part → String {
     : ( Vec i ) ends ( __cl_parts prof text part )
     ? globs { ^ ( __cl_claims_globs prof nv threads cond ends ) } {}
     ? & threads cond { ^ ( __cl_claims3_cond prof nv ends ) } {}
@@ -646,7 +686,10 @@ $ `parts.nu`
         ( string_push_str o `/-- The term is C.Elab.elabIRG's of those words (formal/C/Elab.lean): the globals set at start, whether\n` )
         ( string_push_str o `    it spawns, P, its spawn wrappers and entry, with the lent parameters P says it changes in place marked. -/\n` )
         ( string_push_str o `theorem «elab» : C.Elab.elabIRG ir ` ) ( string_push_str o aname )
-        ( string_push_str o ? keep ` true` ` false` ) ( string_push_str o ` (C.Elab.marksOf P) = some (globals, !spawns.isEmpty, P, spawns, entry) :=\n` )
+        ( string_push_str o ? keep ` true` ` false` ) ( string_push_str o ` (C.Elab.marksOf P) = some (globals, ` )
+        // (AGORA-1644: with an open `main`, `open threads` in its place says it)
+        ( string_push_str o ? ( string_contains core `\nopen threads\n` ) `true` `!spawns.isEmpty` )
+        ( string_push_str o `, P, spawns, entry) :=\n` )
         ? parts { ( __el_joined o `elabIRG_of` - ( vec_len [i] ends ) 1 ) } {
             ( string_push_str o `  C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
         }

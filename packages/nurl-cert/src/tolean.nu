@@ -12185,6 +12185,9 @@ $ `marks.nu`
 : TlMiss {
     String name
     String why
+    // why it can not be assumed either (AGORA-1644); empty where a stub
+    // stands for it
+    String nostub
 }
 
 // A stub emitted for an assumed function (AGORA-1033, formal/C/Complete.lean):
@@ -12971,6 +12974,10 @@ $ `marks.nu`
 }
 
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    ? ( __is_open m p ) {
+        ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) ( string_new ) ( string_new ) F ( string_from why ) } )
+        ^ ( __ok ( string_from `{ params := [], resTy := .int, resOwn := false, lends := [], rholds := [],\n    outHolds := [], body := (.seq .panic .panic), nvars := 0 }` ) )
+    } {}
     ? ( __box_unvalued ( __name m p ) ) { ^ @ !String String { F ( __u m p `stub: a null or zeroed Box` ) } } {}
     // (AGORA-1091) a raw-text parameter the function keeps (its summary's
     // `keeps`, not taken as a `sink`): the translation reads it as a `sink`,
@@ -13275,7 +13282,13 @@ $ `marks.nu`
 // translated, whatever its body: a body the rules were not asked of is not
 // one the certificate may call proved (AGORA-1068). It is refused with
 // this reason, and a conditional certificate assumes it by a stub.
+// (AGORA-1644) Is `p` a `main` whose program holds functions with no term:
+// `open`, in the place of its statements (`reach_open`)? Its stub is an open
+// one (`C.CompletesOpen`): nothing is said of its body. (C.Elab's openFnB.)
+@ __is_open TlMod m i p → b { ^ & > ( __nl m p ) 0 ( __eq ( __wd m p 0 0 ) `open` ) }
+
 @ __fn_lean_safe TlMod m inout TlSt t i p → !String String {
+    ? ( __is_open m p ) { ^ @ !String String { F ( __f1 `%: it calls functions that have no term` ( __name m p ) ) } } {}
     ? != 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 {
         ^ @ !String String { F ( __f1 `%: an unsafe function, vouched for by the program and not proved` ( __name m p ) ) }
     } {}
@@ -13886,7 +13899,10 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) sendc ( vec_new [( Vec i )] )
     : ( Vec i ) spawned ( vec_new [i] )
     : ( Vec String ) serr ( vec_new [String] )
-    : b threaded ( __spawn_scan mm sendv sendc spawned serr )
+    // (AGORA-1644: …or what has no term may start one)
+    : b spawns ( __spawn_scan mm sendv sendc spawned serr )
+    : i mix ( __mget . mm names `main` )
+    : b threaded | spawns & & >= mix 0 ( __is_open mm mix ) == ( __nw mm mix 0 ) 2
     = . mm threaded threaded
     = . mm sendv sendv
     = . mm sendc sendc
@@ -14342,7 +14358,7 @@ $ `marks.nu`
                 : b _b ( vec_truncate [String] . t expanding nexp0 )
                 : b _r ( vec_truncate [b] . t rvhit nrv0 )
                 = . t mch ( vec_new [( Vec i )] )
-                ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) } )
+                : ~ String nst ( string_new )
                 ? ! failed {
                     = first ( string_clone e )
                     = failed T
@@ -14350,7 +14366,7 @@ $ `marks.nu`
                 // (a library function taken in is assumed by design: the
                 // reason the program is refused for is an own function's)
                 ? & == 0 ( string_len first_own ) ! ( __sw ( __file mm p ) `stdlib/` ) { = first_own ( string_clone e ) } {}
-                ? & & stub_ok ! g_tl_bodies ! ( string_starts_with e `internal: ` ) {
+                ? & & all ! g_tl_bodies ! ( string_starts_with e `internal: ` ) {
                     ( __clo_meet mm t p )
                     ?? ( __fn_stub mm t p ( string_data e ) stubs ) {
                         T sl → {
@@ -14358,6 +14374,7 @@ $ `marks.nu`
                             ( vec_push [i] assumed p )
                         }
                         F se → {
+                            = nst ( __after_name se ( __name mm p ) )
                             // (AGORA-1644: the first own function that is
                             // neither translated nor assumed is why the
                             // program has no term: it is named, with both
@@ -14379,6 +14396,7 @@ $ `marks.nu`
                 } {
                     = stub_ok F
                 }
+                ( vec_push [TlMiss] miss @ TlMiss { ( string_from ( __name mm p ) ) ( string_clone e ) nst } )
             }
         }
         = p + p 1
@@ -14767,8 +14785,8 @@ $ `marks.nu`
                     ? == nm 0 { = why ( string_clone iw ) } {
                         = why ( string_clone . ( vec_at [TlMiss] miss 0 ) why )
                     }
-                    ( vec_push [TlMiss] miss @ TlMiss { ( string_clone fname ) ( string_clone iw ) } )
-                    ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( __f1 `internal: the translation stopped in %` ( string_data fname ) ) } )
+                    ( vec_push [TlMiss] miss @ TlMiss { ( string_clone fname ) ( string_clone iw ) ( string_new ) } )
+                    ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( __f1 `internal: the translation stopped in %` ( string_data fname ) ) ( string_new ) } )
                 }
                 F _ → { = why ( string_clone iw ) }
             }
@@ -14778,6 +14796,6 @@ $ `marks.nu`
     ? ok { ^ @ !String String { T res } } {}
     // (refused before any function was translated: an entry with an empty
     // name, and no function named before it, says that none was reached)
-    ? == ( vec_len [i] reached ) 0 { ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( string_clone why ) } ) } {}
+    ? == ( vec_len [i] reached ) 0 { ( vec_push [TlMiss] miss @ TlMiss { ( string_new ) ( string_clone why ) ( string_new ) } ) } {}
     ^ @ !String String { F why }
 }

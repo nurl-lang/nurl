@@ -201,6 +201,8 @@ def kEmpty : W := 0x1
 def kI8p : W := 0x12a3869
 def kString : W := 0x1676e6972745325
 def kMain : W := 0x16e69616d
+def kOpen : W := 0x16e65706f
+def kThreads : W := 0x173646165726874
 def kSink : List Nat := [115, 105, 110, 107]
 def kKeeps : List Nat := [107, 101, 101, 112, 115]
 def kRetOwned : List Nat := [114, 101, 116, 95, 111, 119, 110, 101, 100]
@@ -9735,6 +9737,25 @@ def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn 
       | none => false
     | _ => false
 
+/-- (AGORA-1644) A `main` whose program holds functions with no term: its
+    body is the one statement `open`, in the place of all the core IR shows
+    of it (the translator's `reach_open`). -/
+def openFnB (fn : CoreFn) : Bool := match fn.body with
+  | (w :: _) :: _ => w == kOpen
+  | _ => false
+
+/-- (AGORA-1644) …and one of whose functions with no term can start a
+    thread: `open threads`. -/
+def openThrB (fn : CoreFn) : Bool := match fn.body with
+  | [w, t] :: _ => w == kOpen && t == kThreads
+  | _ => false
+
+/-- (AGORA-1644) Its stub, an open one (`C.CompletesOpen`): nothing is said
+    of its body, not even whom it calls. -/
+def openStub : Fn :=
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
+    body := .seq .panic .panic, nvars := 0 }
+
 /-- Build a stub `Fn` for an assumed function (AGORA-1036): its signature
     from `fn`/`v`/`sum` (without requiring local variable types to be in the
     subset), and a body `.seq s .panic` whose `Stmt.calls` and `Stmt.hasThru`
@@ -9742,6 +9763,8 @@ def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn 
 def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (tv : List Nat := []) :
     Option (Fn × List (Nat × Nat)) := do
   let fn := fn.nf
+  -- (AGORA-1644) `main`, which alone may be open: nothing calls it
+  if openFnB fn then return ← if fn.np == 0 && fn.name == kMain then some (openStub, []) else none
   -- (AGORA-1299) a null or zeroed Box: no stub (`boxUnvaluedB`)
   if boxUnvaluedB fn.name then none
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
@@ -10804,7 +10827,7 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- lowers to an A2 construct, called or not
   if names.anyK intrinsicName then none
   -- (step 10) a program that spawns: its spawned closure values and codes
-  let thr := prog.anyK fun f => f.body.anyK fun l => (spawnOp l).isSome
+  let thr := prog.anyK (fun f => f.body.anyK fun l => (spawnOp l).isSome) || prog.anyK openThrB
   let svs ← prog.mapM fun f => if thr then spawnsGo names f.body (idxFrom 0 f.body) else some []
   -- (a function's spawned closures of one closure type, stricter)
   if !(prog.zip svs).allK (fun e => match e.2 with

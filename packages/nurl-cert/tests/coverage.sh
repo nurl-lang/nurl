@@ -171,7 +171,8 @@ for f in sorted(os.listdir(src)):
     # (AGORA-1664: or accepted with every function of its own translated: only
     # library functions are assumed, so one of their stubs says too much - a
     # lent result as the caller's own, say)
-    fns = man.get('coverage', {}).get('functions', [])
+    # (AGORA-1870: one no run enters is no part of what is claimed)
+    fns = [x for x in man.get('coverage', {}).get('functions', []) if x['status'] != 'unreached']
     if not hit and man['program']['verdict'] == 'accepted' and fns \
             and all(x['status'] in ('proved', 'conditional') for x in fns):
         hit = ['accepted, only library functions assumed']

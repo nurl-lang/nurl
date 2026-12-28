@@ -194,36 +194,53 @@ $ `coreir.nu`
     : ( Vec String ) names ( vec_new [String] )
     : ( HashMap String i ) left ( __rc_left ( string_data core ) )
     ? == 0 ( map_len [String i] left ) { ^ @ Reached { ( string_clone core ) names } } {}
+    : String o ( __rc_cut core left names )
+    ^ @ Reached { o names }
+}
+
+// `core` without the functions that `what` holds with 1 (their names go onto
+// `cut`), and with `open` for the statements of one it holds with 2, `open
+// threads` with 3.
+@ __rc_cut String core ( HashMap String i ) what ( Vec String ) cut → String {
     : ( Slice u ) t ( slice_of_str ( string_data core ) )
     : i n ( slice_len [u] t )
     : String o ( string_with_cap n )
-    // (the text from `st` on is not written yet)
+    // (the text from `st` on is not written yet; `in`: what is done with the
+    // function the line is in)
     : ~ i st 0
-    : ~ b cut F
+    : ~ i in 0
     : ~ i a 0
     ~ < a n {
         : ~ i z a
         ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
         : i nxt ? < z n + z 1 z
-        ? cut {
-            ? & == - z a 5 ( __rc_at t a `endfn` ) { = cut F = st nxt } {}
+        ? != in 0 {
+            ? & == - z a 5 ( __rc_at t a `endfn` ) {
+                = st ? == in 1 nxt a
+                = in 0
+            } {}
         } {
             ? & > - z a 3 ( __rc_at t a `fn	` ) {
                 : ~ i e + a 3
                 ~ & < e z != ( slice_byte t e ) 9 { = e + e 1 }
                 : String nm ( string_new )
                 ( string_push_window nm t + a 3 - e + a 3 )
-                ? == 1 ( reach_get left ( string_data nm ) 0 ) {
+                = in ( reach_get what ( string_data nm ) 0 )
+                ? == in 1 {
                     ( string_push_window o t st - a st )
-                    ( vec_push [String] names nm )
-                    = cut T
-                } {}
+                    ( vec_push [String] cut nm )
+                } {
+                    ? > in 1 {
+                        ( string_push_window o t st - nxt st )
+                        ( string_push_str o ? == in 2 `open\n` `open threads\n` )
+                    } {}
+                }
             } {}
         }
         = a nxt
     }
-    ? ! cut { ( string_push_window o t st - n st ) } {}
-    ^ @ Reached { o names }
+    ? == in 0 { ( string_push_window o t st - n st ) } {}
+    ^ o
 }
 
 // Does t[a …) start with `w`, which the caller knows fits?
@@ -242,6 +259,130 @@ $ `coreir.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] left ) {
         ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] left k ) ) name ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// What `reach_open` answers: the core IR, and the functions it cut.
+: Opened {
+    String core
+    ( Vec String ) cut
+    // beside each of `cut`, the function it calls or hands on that is cut
+    // too; empty for one of `left`
+    ( Vec String ) via
+}
+
+// Core IR `core` without the functions `left`, which have no term and no
+// stub, and without what is above them (AGORA-1644): every function that
+// calls one, makes a closure of one or can dispatch to one. What is above a
+// function with no term has none either. `main` stays, with `open` in the
+// place of its statements (`open threads` where `main`, a function that is
+// cut, or what they call can start a thread): its stub says nothing of what it calls. None
+// where there is no `main`.
+@ reach_open String core ( Vec String ) left → ?Opened {
+    : CoreIR ir ?? ( core_read_strict ( string_data core ) ) { T x → x F _ → { ^ @ ?Opened { F } } }
+    : ReachIx ix ( reach_index ir )
+    : i nf ( vec_len [CoreFn] . ir fns )
+    : i mi ( reach_get . ix fns `main` -1 )
+    ? < mi 0 { ^ @ ?Opened { F } } {}
+    // who can enter each function: the edges turned round
+    : ( Vec ( Vec i ) ) from ( vec_new [( Vec i )] )
+    : ~ i k 0
+    ~ < k nf { ( vec_push [( Vec i )] from ( vec_new [i] ) ) = k + k 1 }
+    = k 0
+    ~ < k nf {
+        : ( Vec i ) out ( vec_new [i] )
+        ( reach_edges ir ( vec_at [CoreFn] . ir fns k ) ix out )
+        : ~ i q 0
+        ~ < q ( vec_len [i] out ) {
+            ( vec_push [i] ( vec_at [( Vec i )] from ( vec_at [i] out q ) ) k )
+            = q + q 1
+        }
+        = k + k 1
+    }
+    : ( Vec b ) gone ( vec_new [b] )
+    : ( Vec i ) to ( vec_new [i] )
+    : ( Vec i ) work ( vec_new [i] )
+    = k 0
+    ~ < k nf {
+        : b l ( reach_left left ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) )
+        ( vec_push [b] gone l )
+        ( vec_push [i] to -1 )
+        ? l { ( vec_push [i] work k ) } {}
+        = k + k 1
+    }
+    : ~ i h 0
+    ~ < h ( vec_len [i] work ) {
+        : ( Vec i ) fr ( vec_clone [i] ( vec_at [( Vec i )] from ( vec_at [i] work h ) ) )
+        : ~ i q 0
+        ~ < q ( vec_len [i] fr ) {
+            : i g ( vec_at [i] fr q )
+            ? ! ( vec_at [b] gone g ) {
+                ( vec_put [b] gone g T )
+                ( vec_put [i] to g ( vec_at [i] work h ) )
+                ( vec_push [i] work g )
+            } {}
+            = q + q 1
+        }
+        = h + h 1
+    }
+    : ( HashMap String i ) what ( map_new [String i] )
+    = k 0
+    ~ < k nf {
+        ? & ( vec_at [b] gone k ) != k mi { ( reach_put what ( string_data . ( vec_at [CoreFn] . ir fns k ) name ) 1 ) } {}
+        = k + k 1
+    }
+    : b threads ( __rc_threads ir ix gone mi )
+    ( reach_put what `main` ? threads 3 2 )
+    : ( Vec String ) cut ( vec_new [String] )
+    : String o ( __rc_cut core what cut )
+    : ( Vec String ) via ( vec_new [String] )
+    = k 0
+    ~ < k ( vec_len [String] cut ) {
+        : i t ( vec_at [i] to ( reach_get . ix fns ( string_data ( vec_at [String] cut k ) ) 0 ) )
+        ( vec_push [String] via ? < t 0 ( string_new ) ( string_clone . ( vec_at [CoreFn] . ir fns t ) name ) )
+        = k + k 1
+    }
+    ^ @ ?Opened { T @ Opened { o cut via } }
+}
+
+// Can `main` (index `mi`), a function of `gone`, or what one of them enters
+// start a thread?
+@ __rc_threads CoreIR ir ReachIx ix ( Vec b ) gone i mi → b {
+    : ( Vec b ) seen ( vec_clone [b] gone )
+    ( vec_put [b] seen mi T )
+    : ( Vec i ) work ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [b] seen ) {
+        ? ( vec_at [b] seen k ) { ( vec_push [i] work k ) } {}
+        = k + k 1
+    }
+    : ~ i h 0
+    ~ < h ( vec_len [i] work ) {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns ( vec_at [i] work h ) )
+        ? ( __rc_spawns fn ) { ^ T } {}
+        : ( Vec i ) out ( vec_new [i] )
+        ( reach_edges ir fn ix out )
+        = k 0
+        ~ < k ( vec_len [i] out ) {
+            : i g ( vec_at [i] out k )
+            ? ! ( vec_at [b] seen g ) { ( vec_put [b] seen g T ) ( vec_push [i] work g ) } {}
+            = k + k 1
+        }
+        = h + h 1
+    }
+    ^ F
+}
+
+// Does `fn` start a thread, or stand for one that does (`open threads`)?
+@ __rc_spawns CoreFn fn → b {
+    : i nw ( vec_len [String] . fn words )
+    : ~ i k 0
+    ~ < k nw {
+        : s w ( string_data ( vec_at [String] . fn words k ) )
+        ? != 0 ( nurl_str_eq w `thread_spawn_owned` ) { ^ T } {}
+        ? & & == k 0 > nw 1 != 0 ( nurl_str_eq w `open` ) { ^ != 0 ( nurl_str_eq ( string_data ( vec_at [String] . fn words 1 ) ) `threads` ) } {}
         = k + k 1
     }
     ^ F
