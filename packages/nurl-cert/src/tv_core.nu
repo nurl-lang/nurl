@@ -410,7 +410,7 @@ $ `shape.nu`
 }
 
 // A type as the core IR writes it (`{ i1, u8 }`) in the LLVM's words and without
-// blanks: `{i1,i8}`.
+// blanks: `{i1,i8}`. (An unsigned number is a word of its own: `%u8Box` keeps its name.)
 @ tg_norm s ty → String {
     : ( Slice u ) t ( slice_of_str ty )
     : i n ( slice_len [u] t )
@@ -420,7 +420,12 @@ $ `shape.nu`
     ~ < k n {
         : i c ( slice_byte t k )
         ? != c 32 {
-            : b num & & == c 117 ! ( ll_is_id_ch before ) & < + k 1 n ( ll_is_digit ( slice_byte t + k 1 ) )
+            : ~ b num & & == c 117 != before 37 ! ( ll_is_id_ch before )
+            ? num {
+                : ~ i z + k 1
+                ~ & < z n ( ll_is_digit ( slice_byte t z ) ) { = z + z 1 }
+                = num & > z + k 1 | >= z n ! ( ll_is_id_ch ( slice_byte t z ) )
+            } {}
             ( string_push_char o ? num 105 c )
         } {}
         = before c

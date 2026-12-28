@@ -37,6 +37,7 @@ $ `tv_core.nu`
 : i TG_ALL -1
 : i TG_TAG -2
 : i TG_LEN -3
+: i TG_MOST 4096
 
 : TgVal {
     i u
@@ -54,6 +55,8 @@ $ `tv_core.nu`
     ( Vec String ) tys
     // the memory of slices whose elements are released
     ( HashMap String i ) emptied
+    // a slice's length -> the part that slice is (counted from TG_ALL: 0)
+    ( HashMap String i ) len_of
 }
 
 @ __tg_is_closure s ty → b { ^ && && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `)*,i8*}` ) > ( nurl_str_find ty `(i8*` ) 0 }
@@ -253,7 +256,8 @@ $ `tv_core.nu`
                     ? & & == na 2 ( string_eq cn dn ) ( __tg_owns ctx ( string_data el ) ) {
                         ^ ?? ( __tg_get st ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) {
                             T w → {
-                                ? != . w u TG_LEN { ^ odd } {}
+                                // (the length of that very slice)
+                                ? | != . w u TG_LEN != ( ll_map_get . st len_of ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) - . v u TG_ALL { ^ odd } {}
                                 ( ll_map_set . st emptied ( string_data r0 ) 1 )
                                 ^ ( __tg_line TG_READ . v u )
                             }
@@ -328,6 +332,7 @@ $ `tv_core.nu`
                         ? ( __tg_is_closure vt ) { ( __tg_set st ( string_data d ) . v u vt T ) ^ ? == k 1 none odd } {}
                         ? ( __tg_is_slice vt ) {
                             ( __tg_set st ( string_data d ) ? == k 0 . v u TG_LEN vt T )
+                            ? == k 1 { ( ll_map_set . st len_of ( string_data d ) - . v u TG_ALL ) } {}
                             ^ ? | == k 0 == k 1 none odd
                         } {}
                         ? | != . v u TG_ALL ! ( __tg_in_parts ctx vt ) { ^ odd } {}
@@ -401,7 +406,7 @@ $ `tv_core.nu`
 }
 
 @ __tg_state LlFn f s root b by_addr → TgSt {
-    : TgSt st @ TgSt { ( map_new [String i] ) ( vec_new [TgVal] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] ) }
+    : TgSt st @ TgSt { ( map_new [String i] ) ( vec_new [TgVal] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] ) ( map_new [String i] ) }
     ? by_addr { ( ll_map_set . st mem ( string_data ( vec_at [String] . f params 0 ) ) 1 ) } {
         ( __tg_set st ( string_data ( vec_at [String] . f params 0 ) ) TG_ALL root F )
     }
@@ -444,6 +449,9 @@ $ `tv_core.nu`
                 F → { ^ @ ?( Vec i ) { F } }
             }
         } {}
+        // (a stage run twice by each before it doubles the list every time: no value
+        // has so many parts)
+        ? > ( vec_len [i] out ) TG_MOST { ^ @ ?( Vec i ) { F } } {}
         = k + k 1
     }
     ( ll_map_set . memo ix name ( vec_len [( Vec i )] . memo parts ) )
@@ -609,6 +617,30 @@ $ `tv_core.nu`
         ( vec_push [TvAbs] invs ( tv_abs_init ns ) )
         = bi + bi 1
     }
+    // (an option's tag never asked: one of the parts it may name is given, and nothing
+    // of it is released)
+    ? & opt ! whole {
+        : ~ b asks F
+        = bi 0
+        ~ < bi nb {
+            : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] bl bi )
+            : i nx ( vec_len [TgLine] xs )
+            ? > nx 0 { ? == . ( vec_at [TgLine] xs - nx 1 ) kind TG_CBR { = asks T } {} } {}
+            = bi + bi 1
+        }
+        ? ! asks {
+            = k 1
+            ~ < k np {
+                ? >= ( vec_at [i] slot k ) 0 {
+                    : ( Vec TvOp ) lost ( vec_new [TvOp] )
+                    ( vec_push [TvOp] lost @ TvOp { OP_NEW ( vec_at [i] slot k ) 0 } )
+                    ^ @ TgRes { 2 . none r `a part of the value never released` 0 lost bops bsuccs bret T }
+                } {}
+                = k + k 1
+            }
+            ^ none
+        } {}
+    } {}
     : ~ b tested F
     = bi 0
     ~ < bi nb {
@@ -681,7 +713,7 @@ $ `tv_core.nu`
                 }
                 ( vec_clear [i] pushed )
             } {}
-            ? >= kd TG_RET {
+            ? & >= kd TG_RET <= kd TG_CBR {
                 ? != + k 1 ( vec_len [TgLine] xs ) { ^ none } {}
                 ? == kd TG_RET { = ret T } {
                     ( vec_push [i] succs ( ll_map_get lab ( string_data . x a ) ) )
@@ -708,7 +740,6 @@ $ `tv_core.nu`
             = k + k 1
         }
         ? & ret ! ( tv_ret_ok abs ) {
-            ? & & opt ! whole ! tested { ^ none } {}
             ^ @ TgRes { 2 . none r `a part of the value never released` bi done bops bsuccs bret T }
         } {}
         ( vec_set [( Vec TvOp )] bops bi ops )

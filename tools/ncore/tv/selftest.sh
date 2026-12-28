@@ -1229,13 +1229,17 @@ gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start>
   "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
   sed "/^define .*@__nurl_fn.$2(/,/^}/{ $5 }" "$TMP/gl.ll" > "$TMP/gl_e.ll"
   if [ -n "$5" ] && cmp -s "$TMP/gl.ll" "$TMP/gl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  if [ "$4" = "$OK1" ]; then
+    if vok "__nurl_fn.$3" "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "__nurl_fn.$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
   case "$("$NURL_CERT" tv "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "__nurl_fn.$3" | tail -1)" in
     "$4"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
   esac
 }
 VD='call void @nurl_vec_drop(i8\* '
-for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop____opt.Pair drop____opt.String.Pair drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
 gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
 gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
 gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
@@ -1249,6 +1253,11 @@ gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%
 gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
 gl1 an_arm_that_releases_nothing drop____opt.String.Pair drop____opt.String.Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
 gl1 an_arm_that_releases_the_other_arm_s_part drop____opt.String.Pair drop____opt.String.Pair "$MIS" "s/%q = extractvalue \(%[^ ]*\) %v, 2/%q0 = extractvalue \1 %v, 1/;s/^  call void @__nurl_fn.drop__Pair(.*/  %q1 = extractvalue %String %q0, 0\n  ${VD}%q1, ptr null, i64 1)/"
+gl1 an_option_whose_tag_is_never_asked drop____opt.String.Pair drop____opt.String.Pair "$MIS" '/^entry:/,/^x:/{/^x:/!{/^entry:/!d}};s/^x:/  br label %x\n&/'
+gl1 an_option_s_destructor_emptied drop____opt.Pair drop____opt.Pair "$MIS" '/^entry:/!{/^define/!{/^  ret void/!{/^}/!d}}}'
+gl1 a_slice_whose_elements_nobody_releases drop____opt.sl..String drop____opt.sl..String "$NOA" "/@__slice_drop__String(/d"
+gl1 a_slice_released_by_another_length drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  %d2 = extractvalue .*/  %d2 = add i64 0, 1/'
+gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl..String "$MIS" "/@nurl_free(/d"
 gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
 gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
 gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"

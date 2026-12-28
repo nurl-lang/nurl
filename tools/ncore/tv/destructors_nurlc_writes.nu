@@ -1,7 +1,7 @@
 // (AGORA-1946) The destructors nurlc writes for the types of a program: a struct
 // released field by field (`Pair`), one with a field whose destructor may panic, in
 // stages that the journal holds the rest of (`Held`), an element of a Vec
-// (`drop_ptr__Pair`), an option and a result. selftest.sh takes a release out, writes
+// (`drop_ptr__Pair`), an option, a result and a slice. selftest.sh takes a release out, writes
 // one twice, exchanges two fields, and takes the rest of a value out of the journal.
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -27,7 +27,12 @@ $ `stdlib/std/panic.nu`
 
 @ tried b y → !String Pair { ? y { ^ @ !String Pair { T ( string_from `a text` ) } } {} ^ @ !String Pair { F ( pair 2 ) } }
 
+@ words → [String { ^ [String | ( string_from `one` ) ( string_from `two` )] }
+
+@ some b y → ?[String { ? y { ^ @ ?[String { T ( words ) } } {} ^ @ ?[String { F } }
+
 @ main → i {
+    : ?[String ws ( some T )
     : ( Vec Pair ) ps ( vec_new [Pair] )
     ( vec_push [Pair] ps ( pair 1 ) )
     : Held h ( held 3 )
