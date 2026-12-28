@@ -4633,6 +4633,16 @@ $ `stdlib/core/slice.nu`
     ^ & ok ( _lk_rec kit j `nl_ws_join` `if (gid < rows * count) { long long r = gid % rows; long long q = gid / rows; ST(y, gid, r < g ? LD(a, q * g + r) : LD(b, (r - g) * 16 + q)); }` ( gk_grid * rows count 256 ) 256 p )
 }
 
+// y ← W · x, W layer L's matrix k: from the stream, shared with the CPU or
+// not, or from the device.
+@ __lm_ws_mul inout LlmImpl m inout ( Vec GkLaunch ) p i L i k LmW w GkBuf x GkBuf y i rows i cols i count → b {
+    ? ( __lm_ws_shares m L k count ) { ^ ( __lm_ws_mv m p L k w x y rows cols count ) } {}
+    ( __lm_ws_mark m p L k F )
+    : b ok ( __lm_mv m w 0 x 0 y rows cols count p )
+    ( __lm_ws_mark m p L k T )
+    ^ ok
+}
+
 // Host's turns of a recorded plan: the layer input `k` a drafter reads goes to
 // it.
 : i LM_TAP_CUT 2199023255552
@@ -11371,33 +11381,31 @@ $ `stdlib/core/slice.nu`
             // dense FFN (SwiGLU for llama/qwen2/llada2 layer 0, GeGLU for gemma)
             // (a matrix that streams: the host's turns around its launches)
             = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
-            ? ( __lm_ws_shares m L WS_GATE count ) { = ok & ok ( __lm_ws_mv m p L WS_GATE ( vec_at [LmW] . m w_gate L ) . m xnd . m gd . m n_ff ne count ) } {
-                ( __lm_ws_mark m p L WS_GATE F )
-                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-                ( __lm_ws_mark m p L WS_GATE T )
-            }
-            : b upsh ( __lm_ws_shares m L WS_UP count )
-            ? upsh {} { ( __lm_ws_mark m p L WS_UP F ) }
-            ? upsh {
-                = ok & ok ( __lm_ws_mv m p L WS_UP ( vec_at [LmW] . m w_up L ) . m xnd . m ud . m n_ff ne count )
-                = ok & ok ? . m ffn_gelu ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p )
-            } ? . m ffn_gelu {
-                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
-                = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p )
-            } { = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p ) }
-            ? upsh {} { ( __lm_ws_mark m p L WS_UP T ) }
+            = ok & ok ( __lm_ws_mul m p L WS_GATE ( vec_at [LmW] . m w_gate L ) . m xnd . m gd . m n_ff ne count )
+            // (the CPU reads the products of the two as floats, which the
+            // launches made for the int8 products leave out)
             : b dnsh ( __lm_ws_shares m L WS_DOWN count )
-            ? dnsh { = ok & ok ( __lm_ws_mv m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count ) } { ( __lm_ws_mark m p L WS_DOWN F ) }
+            : b upsh | dnsh ( __lm_ws_shares m L WS_UP count )
+            ? | . m ffn_gelu upsh {
+                = ok & ok ( __lm_ws_mul m p L WS_UP ( vec_at [LmW] . m w_up L ) . m xnd . m ud . m n_ff ne count )
+                ? . m ffn_gelu { = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) } ? dnsh { = ok & ok ( lk_silumul kit . m gd . m ud * . m n_ff count p ) }
+                { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p ) }
+            } {
+                ( __lm_ws_mark m p L WS_UP F )
+                = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p )
+                ( __lm_ws_mark m p L WS_UP T )
+            }
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
-                ? dnsh {} {
-                    = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-                    ( __lm_ws_mark m p L WS_DOWN T )
-                }
+                = ok & ok ( __lm_ws_mul m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count )
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m post_eps count p )
                 = ok & ok ( __lm_resid m . m tn2d count p )
             } {
-                : b apart | dnsh ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
-                ? dnsh {} { ( __lm_ws_mark m p L WS_DOWN T ) }
+                : ~ b apart T
+                ? dnsh { = ok & ok ( __lm_ws_mul m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count ) } {
+                    ( __lm_ws_mark m p L WS_DOWN F )
+                    = apart ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
+                    ( __lm_ws_mark m p L WS_DOWN T )
+                }
                 ? apart { = ok & ok ( __lm_res_tmp m T count p ) } {}
             }
         }
