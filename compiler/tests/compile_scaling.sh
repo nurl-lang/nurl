@@ -13,14 +13,18 @@
 #  declared first, with a function for each level; a match over n numbers, whose
 #  arms are numbers or calls, a function with n early returns, and one of n
 #  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
-#  n blocks that each move what they bind, a chain of n / 25 names of one value.
+#  n blocks that each move what they bind, a chain of n / 25 names of one value;
+#  a String given a new value in each arm of n `?`, a String field stored to the
+#  same way, and n pushes to a Vec, an element read after each.
 #
-#  Four counts, so the gate depends on no clock and no machine. Three are taken
+#  Five counts, so the gate depends on no clock and no machine. Three are taken
 #  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
-#  for, the strings it compares, and the bytes it reads to measure a string. The
-#  fourth is the compiler's own: the state words its ownership engine walks
-#  (NURL_ENGOPS), which grow with the square where each way out of a function
-#  visits every value before it (AGORA-1431). A list
+#  for, the strings it compares, and the bytes it reads to measure a string. Two
+#  are the compiler's own (NURL_ENGOPS): the state words its ownership engine
+#  walks, which grow with the square where each way out of a function
+#  visits every value before it (AGORA-1431), and the loans its effects are
+#  asked about, which do where an effect visits every loan ever made on its
+#  variable (AGORA-1956). A list
 #  walked by copying what is left of it, or rebuilt at every item, shows in the
 #  first (AGORA-1444), and so does a type walked to its bottom at each of its
 #  levels (AGORA-1432); a symbol table whose keys share a hash in the second
@@ -30,8 +34,8 @@
 #
 #  Linux with a C compiler; elsewhere, and where the counts do not reach
 #  the compiler (a sanitizer's own malloc), it says so and passes.
-#  Exit 0 iff every count of every shape stays under 4.4x, the engine's under 5x
-#  (the loop with n exits: under 10x, the engine's under 16x).
+#  Exit 0 iff every count of every shape stays under 4.4x, the state words under 5x
+#  (of the loop with n exits: under 7x).
 # ============================================================
 set -u
 
@@ -129,6 +133,9 @@ gen() {
             echo ': H { i n String t } % Drop H { @ drop sink H h → v { } }'
             echo '@ mk i n → H { ^ @ H { n ( string_from `a` ) } }'
             echo '@ f → i { : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    { : H a ( mk $k ) : ~ H b a = b a : H z b = r + r . z n }"; done; echo '    ^ r }' ;;
+        assigns) echo '@ f i x → i { : ~ String t ( string_new )'; for ((k = 1; k <= n; k++)); do echo "    ? > x $k { = t ( string_from \`a\` ) } { = t ( string_from \`b\` ) }"; done; echo '    ^ ( string_len t ) }' ;;
+        stores) echo ': S { String a i c }'; echo '@ f inout S s i x → v {'; for ((k = 1; k <= n; k++)); do echo "    ? > x $k { = . s a ( string_from \`a\` ) } { = . s c + . s c 1 }"; done; echo '}' ;;
+        pushes) echo '$ `stdlib/core/vec.nu`'; echo '@ f i x → i { : ~ ( Vec String ) t ( vec_new [String] ) : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    ( vec_push [String] t ( string_from \`a\` ) ) = r + r ( string_len ( vec_at [String] t $k ) )"; done; echo '    ^ r }' ;;
         names)
             # (a name of a name of …, n / 25 of them, given to an owner by `=`:
             # each is a second name of all before it, AGORA-1945)
@@ -168,32 +175,30 @@ gen() {
     echo '@ main → i { ^ 0 }'
 }
 
-# counts KIND N: "<bytes> <strings compared> <bytes measured> <state words>",
-# nothing when it does not compile. (`timeout` runs without the library: its own
-# count, written last, would take the place of the compiler's.)
+# counts KIND N: "<bytes> <strings compared> <bytes measured> <state words>
+# <loans asked>", nothing when it does not compile. (`timeout` runs without the
+# library: its own count, written last, would take the place of the compiler's.)
 counts() {
     gen "$1" "$2" > "$WORK/$1_$2.nu"
     rm -f "$WORK/count"
     (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout 60 env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
         echo "compile failed:" >&2; head -5 "$WORK/err" >&2; return
     }
-    echo "$(cat "$WORK/count") $(sed -n 's/^engops: state words \([0-9]*\)$/\1/p' "$WORK/err")"
+    echo "$(cat "$WORK/count") $(sed -n 's/^engops: state words \([0-9]*\)$/\1/p' "$WORK/err") $(sed -n 's/^engops: loans asked \([0-9]*\)$/\1/p' "$WORK/err")"
 }
 
 N=250
 LINEAR=440   # ratio × 100
 LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk n log n
-# (Of n exits, each carries the state of the path that leaves, which knows of
-# up to n loans: n^2, a small constant. 4n: up to 16x, and that is what the
-# engine's own count, the state words, comes near.)
-SQUARE=1000
-SQUARE_STATE=1600
-for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names; do
+# (The states of n exits are joined one after another: each join looks at the
+# nodes that the two do not share, one more of them a level of the tree.)
+EXITS_STATE=700
+for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names assigns stores pushes; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
-    [ "$kind" != exits ] || { LIMIT=$SQUARE; LIMIT_STATE=$SQUARE_STATE; }
-    read -r b1 c1 m1 e1 <<< "$(counts "$kind" "$N")"
-    read -r b4 c4 m4 e4 <<< "$(counts "$kind" $((4 * N)))"
-    if ! [[ "${b1:-} ${c1:-} ${m1:-} ${e1:-} ${b4:-} ${c4:-} ${m4:-} ${e4:-}" =~ ^[0-9]+(\ [0-9]+){7}$ ]]; then
+    [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
+    read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"
+    read -r b4 c4 m4 e4 l4 <<< "$(counts "$kind" $((4 * N)))"
+    if ! [[ "${b1:-} ${c1:-} ${m1:-} ${e1:-} ${l1:-} ${b4:-} ${c4:-} ${m4:-} ${e4:-} ${l4:-}" =~ ^[0-9]+(\ [0-9]+){9}$ ]]; then
         bad "$kind: n=$N and 4n" "no count"
         continue
     fi
@@ -204,7 +209,7 @@ for kind in functions generics vecs lends impls drops objects arms exits nested 
         [ "$fails" -eq 0 ] || break
         echo "compile_scaling: skipped"; exit 0
     fi
-    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4" "bytes measured:$m1:$m4" "state words:$((e1 + 1000)):$((e4 + 1000))"; do
+    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4" "bytes measured:$m1:$m4" "state words:$((e1 + 1000)):$((e4 + 1000))" "loans asked:$((l1 + 100)):$((l4 + 100))"; do
         IFS=: read -r name a b <<< "$what"
         r=$(( b * 100 / a ))
         x="×$((r / 100)).$(printf '%02d' $((r % 100)))"
