@@ -267,6 +267,15 @@ load from a freelist. A raw block's (`raw_block`, `nurl_block_alloc`) stays a
 call for that reason: LLVM leaves such a block out, call and all, where
 everything written to it is read back from registers.
 
+What the runtime's allocator and the empty string are is said once, in the
+module's header (`emit_header`): an allocation is never null (`nonnull` on
+`nurl_alloc` and `nurl_zalloc`; the runtime aborts first), and
+`@nurl_empty_blk` is the block of the one string every empty copy is, its
+text 64 bytes in. The module's own `nurl_strdup` and `nurl_free` are short
+inline definitions over `nurl_strdup_nonempty` and `nurl_free_nonnull` that
+answer for null and for that string in place, so a slot that starts as a
+copy of an empty literal and is never given another value costs nothing.
+
 Three returns keep a `ret` of their own: a tail call's result
 (`g_tail_reg`), which has to stand beside the call for the recursion to
 become a loop; the body's last statement when no return before it took

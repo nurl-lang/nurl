@@ -428,8 +428,9 @@ static void *nurl__xcalloc(size_t a, size_t b) {
  * leaves it as it was. */
 /* The word before it reads as a chunk size no freelist class has, so that a
  * release looks at one word and sends it to the path that tells it apart
- * (nurl_free_nonnull). */
-static _Alignas(64) struct { size_t pad[64 / sizeof(size_t) - 1], size; char text[64]; } nurl_empty_blk = { .size = ~(size_t)0 };
+ * (nurl_free_nonnull). A module names it too: its nurl_strdup and nurl_free
+ * answer for the empty string in place (emit_header in compiler/nurlc.nu). */
+_Alignas(64) struct { size_t pad[64 / sizeof(size_t) - 1], size; char text[64]; } nurl_empty_blk = { .size = ~(size_t)0 };
 #define nurl__empty_str (nurl_empty_blk.text)
 static void *nurl__xrealloc(void *q, size_t n) {
     if (q == (void *)nurl__empty_str) {
@@ -5491,13 +5492,16 @@ NURL_TLS_FN void* nurl_zalloc(long long bytes) {
  * NUL-terminated string and to be released through nurl_free (grown
  * through nurl_realloc): the shared block meets both, and nurl_free,
  * nurl_realloc, the libc wrappers and the panic journal pass over it. */
-char *nurl_strdup(const char *s) {
-    if (!s) return NULL;
-    if (!*s) return nurl__empty_str;
+char *nurl_strdup_nonempty(const char *s) {
     size_t n = strlen(s) + 1;
     char *p = (char *)nurl_alloc((long long)n);
     memcpy(p, s, n);
     return p;
+}
+char *nurl_strdup(const char *s) {
+    if (!s) return NULL;
+    if (!*s) return nurl__empty_str;
+    return nurl_strdup_nonempty(s);
 }
 /* nurl_strdup for a source whose length the caller already holds: no
  * strlen. A symbol table caches every value's length, and its reads copy

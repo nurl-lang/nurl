@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.25.1] — 2026-12-28
+
+A bundle made with a `nurlc` that defines `nurl_strdup` in the module (from the next NURL release on) is checked by 0.25.1 or later: an older `verify` finds no owner for the copy a `sink` parameter is handed.
+
+### Changed
+
+- **`tv` knows `nurl_strdup` as `nurlc` now writes it**: a short function of the module's own that answers null and the shared empty string in place and calls the runtime (`nurl_strdup_nonempty`) for every other copy. Its result is fresh text where the definition is that one to the letter, or where the runtime's is only declared, as before. Any other definition gives no fresh text, and a slot that would release what it handed back stays `unsupported`.
+
 ## [0.25.0] — 2026-12-28
 
 A bundle with a hole among its globals is checked by 0.25.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` translates the sources again and compares the terms, so it needs the version that made the bundle. The exception is a bundle that says `unsupported` for a module global: 0.25.0 has a term for that program, so it refuses the old record. Certify the program again.

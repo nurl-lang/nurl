@@ -153004,7 +153004,11 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // which parks the block in the runtime's small-allocation cache;
     // taking the copy from libc instead meant nothing was ever handed
     // back out of that cache. Same block, same lifetime.
-    ( __emit_rt_decl syms `declare i8*  @nurl_strdup(i8* nocapture nofree)` )
+    // (Defined here as nurl_free is: a null or empty source is answered in
+    // place, and a copy of the literal `` folds to the empty string's address.)
+    ( emit `declare i8* @nurl_strdup_nonempty(i8* nocapture nofree)` )
+    ( __emit_rt_decl_as syms `declare i8*  @nurl_strdup(i8* nocapture nofree)`
+    `define linkonce_odr i8* @nurl_strdup(i8* nocapture nofree %s) alwaysinline {\nentry:\n  %sd.n = icmp eq i8* %s, null\n  br i1 %sd.n, label %sd.done, label %sd.look\nsd.look:\n  %sd.c = load i8, i8* %s\n  %sd.e = icmp eq i8 %sd.c, 0\n  br i1 %sd.e, label %sd.done, label %sd.go\nsd.go:\n  %sd.p = call i8* @nurl_strdup_nonempty(i8* %s)\n  br label %sd.done\nsd.done:\n  %sd.r = phi i8* [ null, %entry ], [ getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64), %sd.look ], [ %sd.p, %sd.go ]\n  ret i8* %sd.r\n}` )
     ( __emit_rt_decl syms `declare i8*  @nurl_strdup_n(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
     // libc stdio primitives — declared here so the pure-NURL
     // `nurl_file_*` helpers in stdlib/std/fs.nu can call them
@@ -153143,7 +153147,10 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // and _set_last_type are pure-NURL @-fns (see top of this file).
     ( __emit_rt_decl syms `declare i8*  @nurl_malloc(i64) "nurl.value-only"="0" "nurl.raw"="1"` )
     // The runtime's allocator, described to LLVM: what these return is fresh
-    // memory no other pointer reaches (noalias), of the size asked for. A
+    // memory no other pointer reaches (noalias), of the size asked for, and
+    // there (nonnull: running out of memory ends the program, and a size of
+    // 0 is a block too) - so a Vec made where it is used is read without the
+    // test for a null handle in front of every access. A
     // loop over several blocks keeps their pointers apart, as it would for
     // malloc's. A block the program clears right away becomes one
     // nurl_zalloc ("alloc-variant-zeroed", LLVM 21 on; before that the
@@ -153160,8 +153167,8 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // which is outside of what the size describes. An allocation's common case
     // is inlined when the program is linked, and is then no allocation LLVM
     // knows: nurl_block_alloc below is one it keeps knowing.
-    ( __emit_rt_decl syms `declare noalias i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
-    ( __emit_rt_decl syms `declare noalias i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias nonnull i8*  @nurl_alloc(i64) allockind("alloc") allocsize(0) "alloc-family"="nurl" "alloc-variant-zeroed"="nurl_zalloc" "nurl.value-only"="0" "nurl.raw"="1"` )
+    ( __emit_rt_decl syms `declare noalias nonnull i8*  @nurl_zalloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl" "nurl.value-only"="0" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare noalias i8*  @nurl_realloc(i8* allocptr nocapture, i64) allockind("realloc") allocsize(1) "alloc-family"="nurl" "nurl.value-only"="1" "nurl.raw"="1"` )
     // nurl_free is DEFINED here, like nurl_peek below, as its NULL test
     // in front of the runtime's release (nurl_free_nonnull). Most
@@ -153174,6 +153181,11 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // module, and the paths without LTO (zig, wasm, the portable release
     // link) never inline a runtime function at all.
     ( emit `declare void @nurl_free_nonnull(i8* nocapture)` )
+    // The one empty string every empty copy is (runtime_core.c §9a): its
+    // text, 64 bytes into its block. Known here, a copy of `` is no call, and
+    // neither is its release: most string variables start as it, and many end
+    // as it.
+    ( emit `@nurl_empty_blk = external global [128 x i8], align 64` )
     // A named function's publish of its proof, made only where a caller
     // asks it (`%need`, its `@.__nurl_rosneed.N`; mem_publish_return_proof).
     // A direct call, inlined, so the panic graph (__mp_callee) still sees
@@ -153181,7 +153193,7 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( emit `define linkonce_odr void @__nurl_ret_owned_pub(i1 %need, i64 %p) alwaysinline {\nentry:\n  br i1 %need, label %pub, label %done\npub:\n  call void @nurl_ret_owned_set(i64 %p)\n  br label %done\ndone:\n  ret void\n}` )
     ( emit `define linkonce_odr i64 @__nurl_ret_owned_ask(i1 %ask) alwaysinline {\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n}` )
     ( __emit_rt_decl_as syms `declare void @nurl_free(i8*) "nurl.raw"="1"`
-    `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.n = icmp eq i8* %p, null\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
+    `define linkonce_odr void @nurl_free(i8* %p) alwaysinline {\nentry:\n  %fr.z = icmp eq i8* %p, null\n  %fr.e = icmp eq i8* %p, getelementptr inbounds ([128 x i8], [128 x i8]* @nurl_empty_blk, i64 0, i64 64)\n  %fr.n = or i1 %fr.z, %fr.e\n  br i1 %fr.n, label %fr.done, label %fr.go\nfr.go:\n  call void @nurl_free_nonnull(i8* %p)\n  br label %fr.done\nfr.done:\n  ret void\n}` )
     // …and the release of a block whose contents end with it (RawBlock's
     // drop): LLVM may leave out what was written to it last and nothing
     // read, and a block nothing reads at all. A loop that works in a scratch
@@ -153197,9 +153209,9 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     // program and runtime are made one module, as for wasm, nurl_zalloc is
     // there without what LLVM asks of a function that attribute names.)
     ( __emit_rt_decl_as syms `declare i8* @nurl_block_alloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
-    `define linkonce_odr i8* @nurl_block_alloc(i64 %n) alwaysinline {\nentry:\n  %ba.p = call noalias i8* @nurl_alloc(i64 %n) noinline allockind("alloc") allocsize(0) "alloc-family"="nurl"\n  ret i8* %ba.p\n}` )
+    `define linkonce_odr i8* @nurl_block_alloc(i64 %n) alwaysinline {\nentry:\n  %ba.p = call noalias nonnull i8* @nurl_alloc(i64 %n) noinline allockind("alloc") allocsize(0) "alloc-family"="nurl"\n  ret i8* %ba.p\n}` )
     ( __emit_rt_decl_as syms `declare i8* @nurl_block_zalloc(i64) "nurl.value-only"="0" "nurl.raw"="1"`
-    `define linkonce_odr i8* @nurl_block_zalloc(i64 %n) alwaysinline {\nentry:\n  %bz.p = call noalias i8* @nurl_zalloc(i64 %n) noinline allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl"\n  ret i8* %bz.p\n}` )
+    `define linkonce_odr i8* @nurl_block_zalloc(i64 %n) alwaysinline {\nentry:\n  %bz.p = call noalias nonnull i8* @nurl_zalloc(i64 %n) noinline allockind("alloc,zeroed") allocsize(0) "alloc-family"="nurl"\n  ret i8* %bz.p\n}` )
     // CPU dispatch for the `simd` prefix (grammar v2.6). Cached in the
     // runtime and answered from a constructor, so the dispatcher a
     // marked function grows is a load, a test and a branch the predictor
