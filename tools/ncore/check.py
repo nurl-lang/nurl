@@ -728,6 +728,7 @@ class FnCheck:
         self.fe_outside = frozenset()   # …while that block runs
         self.ret_changed = False
         self.walking = set()
+        self.kept = []           # the loans of the values that a statement keeps aside while others run inside it (nurlc's ip_keep)
         # (the call being applied: its consumed arguments that held views
         # of their own parts, (argument, binding, those loans), and where
         # its result holds each whole, (argument, path): call_mo)
@@ -1703,6 +1704,16 @@ class FnCheck:
         for v in st.vals.values():
             live |= v.loans | hloans(v.held)
         return live
+
+    def settle(self, st):
+        """A loan that ended and that nothing holds any more is no fact about
+        a later round or a later use of its site, nor about what another path
+        holds: it leaves the ended ones where its statement does.  (A join
+        that met it here gave its twin to what holds it on the other path;
+        one that met the twin itself would have that end too.  nurlc's
+        ip_settle.)"""
+        if st.dead and not st.bottom:
+            st.dead = st.dead & self.all_loans(st).union(self.walking, *self.kept)
 
     def effect(self, st, place, eff, line, depth=0, weak=False, here=False):
         """`weak`: the effect may not have happened (a callee that gives its
@@ -8555,6 +8566,7 @@ class FnCheck:
             if st.bottom:
                 break
             st = self.stmt(st, s)
+            self.settle(st)
         return st
 
     def defer_reads(self, st):
@@ -8807,9 +8819,7 @@ class FnCheck:
             self.effect(st, (vid, ()), "end", line)
             if av.own != "M":
                 st.vals[vid] = AV("D")
-        # a loan nothing holds any more is no fact about a later round or a
-        # later use of its site: only what some value still needs stays ended
-        st.dead = st.dead & (self.all_loans(st) | self.walking)
+        self.settle(st)
         if st.gone:
             st.gone = frozenset(g for g in st.gone if g[0] not in declared)
         return st
@@ -9903,6 +9913,7 @@ class FnCheck:
                 # (D4c, AGORA-995; before, it was taken as by a `sink`, h408-
                 # h415, agora #887).)
                 gone = st.vals.get(op[1]) if before is not None else None
+                self.kept.append({l for v in (av, gone) if v is not None for l in v.loans | hloans(v.held)})
                 if st.defers and before is not None and gone is not None and gone.own == "M":
                     # the `;` blocks run after the result is made and before
                     # it leaves the frame: they still read the binding it
@@ -9922,6 +9933,7 @@ class FnCheck:
                         st.vals[op[1]] = gone
                 else:
                     st = self.run_defers(st, ln)
+                self.kept.pop()
                 self.check_live(st, av, ln, "the returned value", held=True)
                 self.params_hold_locals(st, ln)
                 self.pb_check(st)
@@ -10028,6 +10040,7 @@ class FnCheck:
         self.final = False
         outer = set(self.walking)
         self.walking |= walk
+        self.kept.append(src.loans | hloans(src.held))
         carry = []
         while True:
             nxt, _ = self._fe_round(head, s, vid, walk, elem_alias, src, body, ln, carry)
@@ -10046,6 +10059,7 @@ class FnCheck:
         self.end_apply(ec)
         self.end_apply(eb)
         self.walking = outer
+        self.kept.pop()
         if took is not None and not out.bottom:
             # the value the loop took over is moved - into the loop, which is
             # gone: dead until it is given a new value; a part of a struct is

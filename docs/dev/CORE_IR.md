@@ -569,6 +569,7 @@ IR builder's tables and `core_fn_begin`; its globals are in the
 | maps, the functions kept | `im_*`; `eng_keep_fn` keeps a function's IR until the module is done; `eng_link` links its blocks |
 | types | `et_of` reads a type once from the walk's own tables; the questions the rules ask of it (`et_scalar`, `et_copyable`, `et_owning`, …) |
 | paths, places, loans, values, states | a place is a variable and an interned path; a value (AV) is four words (ownership, the loans it is, the places it names, what it holds). A state is a few words of its own and a persistent tree of its variables' values (`st_*`): a node is shared by every state copied from it and copied only by the one that changes it, so a copy costs no word per variable, a join walks only the nodes two states do not share, and a walk over the values passes a node of empty ones at a step |
+| loans in play | what an effect is asked about (`loans_in_play`): the loans a value of the state is or holds, those the statements being run made or took out of it, and those a `~` loop walks its container by. Each variable has a bit for every variable that was ever given a value with a loan on it (`g_ip_holders`), met with the bits of the values that hold anything in the state's tree. A loan that ended and that nothing has any more leaves the state's set of ended loans at the statement's end (`ip_settle`) |
 | summaries | `tp2`…`tp5` (tuples kept for the module), `sm_*`; `eng_prims`, the declared summaries of raw library functions (the one table, printed as `prim` lines); `eng_derive`, the walk's own tables for the other raw functions ([ADR 0004](../adr/0004-ownership-engine-over-core-ir.md), D2) |
 | the rules | `eng_read`, `eng_effect`, `eng_transfer`, `eng_apply_call`, `call_closure`, `eng_rvalue`, `eng_stmt` …: each the function of `check.py` it is named after |
 | the driver | `eng_select` (which functions are walked: a function of the program is walked and reported on, a library function it reaches is trusted), `eng_check_module`, `eng_main` |
@@ -600,8 +601,13 @@ once, a callee before its callers; it is checked again only if a summary
 it read has changed since (recursion, a closure's body reached through a
 value). A loop is run until what holds at its head stops changing, and a
 loop met again in the same state is not run again. What a function's last
-check found is its findings. In a default compile the module-end text that
-carries ownership answers (`emit_sink_flags`, `mem_emit_arg_flags`,
+check found is its findings. Where and why a loan ended or a variable
+lost its value is recorded only by a run made again for a finding that
+says so (`g_fc_explain`): a function without findings keeps no such
+record. Only the end of a share (`LK_SHARE`) is recorded by every run:
+whether a run of a closure gave the value away is a question of the rules
+(`__given_by_a_run`). In a default compile the module-end text that carries ownership
+answers (`emit_sink_flags`, `mem_emit_arg_flags`,
 `mem_emit_view_flags`) is held back with markers; `eng_print_answered`
 writes the engine's answer at each marker where it gives one, and the
 walk's where it does not: the engine answers for every callee whose body
