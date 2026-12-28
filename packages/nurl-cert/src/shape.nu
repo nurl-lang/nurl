@@ -269,7 +269,67 @@ $ `util.nu`
 // what a term needs costs nothing.
 // 0 when Lean's default, 512, covers it, and the file has no `set_option`
 // line.
+// (AGORA-1644) Lean also makes code of each definition, and that recurses once
+// a binding, however shallow it is: a function of 2,004 bindings, 190 deep,
+// needed 10456, one of 1,740 needed 9436, 5.4 a binding. So the bound is 8 a
+// binding of the definition that has most, where that is more.
 @ cert_rec_depth String text → i {
+    : i deep ( __sh_deep_bound text )
+    : i need * 8 ( __sh_most_bindings text )
+    ^ ? & > need deep > need 512 need deep
+}
+
+// The bound that Program.lean `text` sets itself: what its term asks for, or
+// what 0.24.0 and before took it to (the nesting alone), of a bundle one of
+// them made; -1 for any other.
+@ cert_rec_depth_set String text → i {
+    : i need ( cert_rec_depth text )
+    : i deep ( __sh_deep_bound text )
+    ? ( __sh_sets text need ) { ^ need } {}
+    ^ ? ( __sh_sets text deep ) deep -1
+}
+
+// Is the third line of `text` the one that sets the bound `need` (0: no line
+// that sets one)?
+@ __sh_sets String text i need → b {
+    : ( Slice u ) t ( string_bytes text )
+    : i n ( slice_len [u] t )
+    : ~ i a 0
+    : ~ i line 1
+    ~ & < a n < line 3 {
+        ? == ( slice_byte t a ) 10 { = line + line 1 } {}
+        = a + a 1
+    }
+    : ~ i z a
+    ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+    ? == need 0 { ^ ! ( __sh_starts t a z `set_option maxRecDepth ` ) } {}
+    : String want ( string_from `set_option maxRecDepth ` )
+    ( string_push_int want need )
+    ^ ( __sh_line_is t a z ( string_data want ) )
+}
+
+// The most `.letv` and `.letcall` of a definition (its lines up to the next
+// line that starts with `def `).
+@ __sh_most_bindings String text → i {
+    : ( Slice u ) t ( string_bytes text )
+    : i n ( slice_len [u] t )
+    : ~ i m 0
+    : ~ i c 0
+    : ~ i k 0
+    ~ < k n {
+        : i ch ( slice_byte t k )
+        ? & == ch 46 ( __sh_starts t k n `.let` ) {
+            = c + c 1
+            ? > c m { = m c } {}
+        } {
+            ? & == ch 10 ( __sh_starts t + k 1 n `def ` ) { = c 0 } {}
+        }
+        = k + k 1
+    }
+    ^ m
+}
+
+@ __sh_deep_bound String text → i {
     : ( Slice u ) t ( string_bytes text )
     : i n ( slice_len [u] t )
     : ~ i d 0
@@ -299,12 +359,13 @@ $ `util.nu`
     : ~ b have_entry F
     : ~ b have_spawns F
     : ~ b have_globs F
+    : ~ b have_holes F
     // (a program with globals names its spawns also where it has none)
     : ~ b some_spawns F
     : ~ b have_assumed F
     : ( Vec i ) assumed ( vec_new [i] )
     : ~ b in_def F
-    : i need ( cert_rec_depth text )
+    : i need ( cert_rec_depth_set text )
     : ~ b have_depth F
     ~ < a n {
         : ~ i z a
@@ -361,6 +422,18 @@ $ `util.nu`
                                     = line + line 1
                                     continue
                                 } {}
+                                ? ( __sh_starts t a z `def holes : List Nat := [` ) {
+                                    // (AGORA-1644) the places among them of the globals
+                                    // the term has nothing of: numbers, right after globals
+                                    ? | | | have_holes have_spawns have_assumed ! have_globs { ^ ( __sh_bad `holes not right after globals` line ) } {}
+                                    : ( Vec i ) hs ( vec_new [i] )
+                                    ? ! ( __sh_nat_list_parse t + a 25 z hs ) { ^ ( __sh_bad `holes is not a non-empty list of distinct numbers` line ) } {}
+                                    = have_holes T
+                                    = in_def F
+                                    = a + z 1
+                                    = line + line 1
+                                    continue
+                                } {}
                                 ? ( __sh_starts t a z `def spawns : List Nat := [` ) {
                                     // A threaded program: the functions it spawns (A3),
                                     // a list of numbers and nothing else, right after entry.
@@ -412,7 +485,7 @@ $ `util.nu`
     }
     ? ! & have_p have_entry { ^ ( __sh_bad `P or entry is missing` line ) } {}
     ? & have_globs ! have_spawns { ^ ( __sh_bad `globals without spawns` line ) } {}
-    ? & > need 0 ! have_depth { ^ ( __sh_bad `a term this deep has no set_option maxRecDepth line` 3 ) } {}
+    ? & != need 0 ! have_depth { ^ ( __sh_bad `a term this deep has no set_option maxRecDepth line` 3 ) } {}
     // (AGORA-1644: with an open `main`, the code past the program's own may
     // spawn whatever the term does, and the claims are over all of it)
     ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | | some_spawns ! have_globs ( cert_open text ) assumed have_globs }

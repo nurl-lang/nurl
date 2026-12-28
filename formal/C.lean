@@ -36,6 +36,7 @@ public import C.Complete3
 public import C.CertG
 public import C.CapsG
 public import C.CompleteWitness
+public import C.HoleWitness
 public import C.ThruWitness
 public import C.Caps
 public import C.CapsWitness
@@ -92,7 +93,11 @@ C17, module globals set at start (`C/CertG.lean`, AGORA-1639): `certOKGB`
 takes the program's declarations (A3.6) into the verdict, and `ClaimG` is
 A3's claim from every start the make phase can end in, each `make` safe on
 the store the earlier ones left, and what is left at the end what the
-globals reach; `certOKGBA` the same with functions assumed.
+globals reach; `certOKGBA` the same with functions assumed. With no place in
+the term for the function that makes a global (AGORA-1644), its declaration is
+a hole: `certOKGHA_open` gives the claims for every filling of the holes
+(`Fills`, `HolesOK`), and no body that is checked reads one (`declTyH`);
+`hole_witness_claims` is a real program with one filled.
 C16, what a program can run (`C/Caps.lean`, AGORA-1013): `capsOKB P s L`
 checks that the entry and every function of `L` name only functions of `L`
 (`A2/Reach.lean`, `A3/Reach.lean`: such a set holds every function a run

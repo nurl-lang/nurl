@@ -225,6 +225,170 @@ theorem certOKGBA_claim {P P' : Prog} {sp A : List Nat} {D : List A3.Decl} {s : 
     (fun f hf => by simp at hf)
   simpa using this
 
+/-! ### A global with no place in the term (AGORA-1644)
+
+Where the function that makes a global has no term (it can be neither
+translated nor assumed), nor has the global a type A2 has a picture of, its
+declaration is a **hole**: the term says that there is a global there and
+nothing else of it. A function that reads it has no term either, so none that
+is checked does (`declTyH`: a hole has no type to read at). The claims are
+then over every filling of the holes (`Fills`): whatever declaration stands
+there, made by a function of the code past the program's own, well-typed like
+the rest of it, whose `make` spawns no thread (`HolesOK`). -/
+
+-- (more names, and more globals, than a body uses)
+
+theorem _root_.A2.Rhs.fnsIn.mono {A B : Nat → Prop} (h : ∀ f, A f → B f) {r : Rhs} (hr : r.fnsIn A) : r.fnsIn B := by
+  cases r <;> first
+    | trivial
+    | exact fun f hf => h f (hr f hf)
+    | exact fun f u hf => h f (hr f u hf)
+
+theorem _root_.A2.Stmt.fnsIn.mono {A B : Nat → Prop} (h : ∀ f, A f → B f) {s : Stmt} (hs : s.fnsIn A) : s.fnsIn B := by
+  induction s with
+  | seq a b iha ihb => exact ⟨iha hs.1, ihb hs.2⟩
+  | ite _ a b iha ihb => exact ⟨iha hs.1, ihb hs.2⟩
+  | letv _ r s ih => exact ⟨Rhs.fnsIn.mono h hs.1, ih hs.2⟩
+  | assign _ r => exact Rhs.fnsIn.mono h hs
+  | _ => first
+    | trivial
+    | (rename_i ih; first
+        | exact ih hs
+        | exact ⟨h _ hs.1, ih hs.2⟩
+        | exact ⟨h _ hs.1, Rhs.fnsIn.mono h hs.2.1, ih hs.2.2⟩
+        | exact ⟨fun f u hf => h f (hs.1 f u hf), ih hs.2⟩)
+
+theorem _root_.A2.Fn.fnsIn.mono {A B : Nat → Prop} (h : ∀ f, A f → B f) {fn : Fn} (hf : fn.fnsIn A) : fn.fnsIn B :=
+  ⟨hf.1.mono h, fun g hg => h g (hf.2 g hg)⟩
+
+theorem _root_.A2.Rhs.globAt.mono {G G' : GTy} (h : ∀ g t, G g = some t → G' g = some t) {r : Rhs} (hr : r.globAt G) :
+    r.globAt G' := by
+  cases r <;> first | exact h _ _ hr | trivial
+
+theorem _root_.A2.Stmt.globsAt.mono {G G' : GTy} (h : ∀ g t, G g = some t → G' g = some t) {s : Stmt}
+    (hs : s.globsAt G) : s.globsAt G' := by
+  induction s <;> simp_all [Stmt.globsAt] <;> (try constructor) <;>
+    first | exact Rhs.globAt.mono h (by assumption) | exact Rhs.globAt.mono h (And.left (by assumption)) | simp_all
+
+/-- The global type environment of `D` with holes at `H`: a hole has no
+    type, so no body that is checked reads it. -/
+def declTyH (H : List Nat) (D : List A3.Decl) : GTy := fun g => if H.contains g then none else A3.declTy D g
+
+/-- The declarations that are no holes. -/
+def filled (H : List Nat) (D : List A3.Decl) : List A3.Decl :=
+  (D.zipIdx.filter fun d => !H.contains d.2).map (·.1)
+
+theorem mem_filled {H : List Nat} {D : List A3.Decl} {g : Nat} {d : A3.Decl} (hd : D[g]? = some d)
+    (hg : g ∉ H) : d ∈ filled H D := by
+  refine List.mem_map.mpr ⟨(d, g), List.mem_filter.mpr ⟨List.mem_zipIdx_iff_getElem?.mpr hd, ?_⟩, rfl⟩
+  simpa using hg
+
+/-- **`D'` fills the holes `H` of `D`**: as many declarations, the same ones
+    but at the holes. -/
+structure Fills (H : List Nat) (D D' : List A3.Decl) : Prop where
+  len  : D'.length = D.length
+  keep : ∀ g, g ∉ H → D'[g]? = D[g]?
+
+/-- What the claims assume of what fills the holes: each declaration there is
+    one A3.6 takes (its `make` a function of `P'` with no parameter that hands
+    back an owned value of the declared type, one that synchronises itself),
+    and the functions `M` that such a `make` can enter are none that is
+    spawned. -/
+structure HolesOK (P' : Prog) (sp H M : List Nat) (D' : List A3.Decl) : Prop where
+  decl  : ∀ g ∈ H, ∀ d, D'[g]? = some d → d.make ∈ M ∧ d.ty.sync = true ∧
+    ∃ fn, P'[d.make]? = some fn ∧ fn.params = [] ∧ fn.resTy = d.ty ∧ fn.resOwn = true
+  names : ProgFns (· ∈ M) P'
+  alone : ∀ f ∈ sp, f ∉ M
+
+/-- `AssumedOKG` with holes at `H`, filled as in `D'`: a function that is
+    assumed may read what fills them, at its type. -/
+def AssumedOKGH (A : List Nat) (P : Prog) (H : List Nat) (D D' : List A3.Decl) (P' : Prog) : Prop :=
+  ∀ i ∈ A, ∃ fn, P'[i]? = some fn ∧ FnOK P' fn ∧ fn.body.codesOK P' ∧
+    fn.body.globsAt (A3.declTy D') ∧
+    (i ∈ makeFns P (filled H D) → fn.fnsIn (· ∈ makeFns P (filled H D)))
+
+/-- `certOKGBA` with holes at `H`. -/
+def certOKGHA (P : Prog) (sp A H : List Nat) (D : List A3.Decl) (s : Stmt) (nv : Nat) : Bool :=
+  certOK2BA P A s nv && spawnOKB P sp && declsOKB P (filled H D) && progGlobsB P (declTyH H D) &&
+    stmtGlobsB (declTyH H D) s && makesOKB P sp (filled H D) (makeFns P (filled H D))
+
+theorem declTyH_fills {H : List Nat} {D D' : List A3.Decl} (hf : Fills H D D') {g : Nat} {t : Ty}
+    (h : declTyH H D g = some t) : A3.declTy D' g = some t := by
+  unfold declTyH at h
+  split at h
+  · cases h
+  · rename_i hg
+    unfold A3.declTy at h ⊢
+    rw [hf.keep g (by simpa using hg)]; exact h
+
+/-- **The claims of a program with holes among its globals**: for every
+    completion with more functions (`CompletesOpen`), and every filling of the
+    holes, what is checked keeps each `make` and the program after them
+    memory-safe, race-free and leak-free. -/
+theorem certOKGHA_open {P P' : Prog} {sp ex A H M : List Nat} {D D' : List A3.Decl} {s : Stmt} {nv : Nat}
+    (h : certOKGHA P sp A H D s nv = true) (hc : CompletesOpen A P P') (hfl : Fills H D D')
+    (ha : AssumedOKGH (openA A P P') P H D D' P')
+    (hh : HolesOK P' (sp ++ ex) H M D')
+    (hex : A3.SpawnOK P' (fun f => decide (f ∈ ex))) (hxm : ∀ f ∈ ex, f ∉ makeFns P (filled H D)) :
+    ClaimG P' (sp ++ ex) D' s nv := by
+  simp only [certOKGHA, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨h2, hsp⟩, hD⟩, hpg⟩, hsg⟩, hmk⟩ := h
+  obtain ⟨hmD, hmP, hms⟩ := makesOKB_parts hmk
+  obtain ⟨hc, hok, hcodes, ⟨Δ, ht⟩, hs, hsc, hv⟩ := certOK2BA_open h2 hc
+    (fun i hi => let ⟨fn, hf, hok, hcd, _⟩ := ha i hi; ⟨fn, hf, hok, hcd⟩)
+  have hty : ∀ g t, declTyH H D g = some t → A3.declTy D' g = some t := fun _ _ => declTyH_fills hfl
+  -- what the `make`s can enter: the program's own list, and `M`
+  let L := makeFns P (filled H D) ++ M
+  have hL : ProgFns (· ∈ L) P' := by
+    intro f fn hf hfL
+    rcases List.mem_append.mp hfL with hfl' | hfM
+    · refine Fn.fnsIn.mono (A := (· ∈ makeFns P (filled H D))) (fun g hg => List.mem_append_left _ hg) ?_
+      by_cases hA : f ∈ openA A P P'
+      · obtain ⟨fn', hf', _, _, _, hn⟩ := ha f hA
+        rw [hf] at hf'; cases hf'; exact hn hfl'
+      · obtain ⟨hA, hlt⟩ := not_openA hA (List.getElem?_eq_some_iff.mp hf).1
+        exact hmP f fn (hc.keep f hA hlt ▸ hf) hfl'
+    · exact Fn.fnsIn.mono (A := (· ∈ M)) (fun g hg => List.mem_append_right _ hg) (hh.names f fn hf hfM)
+  have hms' : ∀ f ∈ sp ++ ex, f ∉ L := fun f hf hfL => by
+    rcases List.mem_append.mp hfL with h1 | h1
+    · exact (List.mem_append.mp hf).elim (fun h => hms f h h1) (fun h => hxm f h h1)
+    · exact hh.alone f hf h1
+  have hdecl : ∀ (g : Nat) (d : A3.Decl), D'[g]? = some d → d.make ∈ L ∧ d.ty.sync = true ∧
+      ∃ fn, P'[d.make]? = some fn ∧ fn.params = [] ∧ fn.resTy = d.ty ∧ fn.resOwn = true := by
+    intro g d hd
+    by_cases hg : g ∈ H
+    · obtain ⟨h1, h2⟩ := hh.decl g hg d hd; exact ⟨List.mem_append_right _ h1, h2⟩
+    · have hmem := mem_filled (hfl.keep g hg ▸ hd) hg
+      obtain ⟨j, hj⟩ := List.getElem?_of_mem hmem
+      exact ⟨List.mem_append_left _ (hmD d hmem), DeclsOK.complete hc (declsOKB_sound hD) j d hj⟩
+  have hSp' : A3.SpawnOK P' (fun f => decide (f ∈ sp ++ ex)) :=
+    SpawnOK.append (SpawnOK.complete hc (spawnOKB_sound hsp)) hex
+  have hPG' : ProgGlobs P' (A3.declTy D') := by
+    intro fn hfn
+    obtain ⟨i, hlt, hget⟩ := List.mem_iff_getElem.mp hfn
+    have hi : P'[i]? = some fn := by rw [List.getElem?_eq_getElem hlt, hget]
+    by_cases hA : i ∈ openA A P P'
+    · obtain ⟨fn', hf', _, _, hg', _⟩ := ha i hA
+      rw [hi] at hf'; cases hf'; exact hg'
+    · obtain ⟨hA, hlt'⟩ := not_openA hA hlt
+      have hk := hc.keep i hA hlt'
+      rw [hi] at hk
+      exact (progGlobsB_sound hpg fn (List.mem_of_getElem? hk.symm)).mono hty
+  obtain ⟨hm, hrun⟩ := A3.claim_made_full P' _ D' s Δ nv hok hcodes hSp'
+    (fun g d hd => (hdecl g d hd).2) hPG' ht hs hsc ((stmtGlobsB_sound hsg).mono hty) hv
+  exact ⟨fun i G d h1 h2 => ⟨(hm i G d h1 h2).1, (hm i G d h1 h2).2.1, makes_single hL
+      (fun d hd => let ⟨g, hg⟩ := List.getElem?_of_mem hd; (hdecl g d hg).1) hms' h1 h2⟩,
+    fun G hG => (hrun G hG).1, fun G hG => (hrun G hG).2.1, fun G hG => (hrun G hG).2.2.1⟩
+
+/-- With no hole it is the verdict without. -/
+theorem certOKGHA_nil (P : Prog) (sp A : List Nat) (D : List A3.Decl) (s : Stmt) (nv : Nat) :
+    certOKGHA P sp A [] D s nv = certOKGBA P sp A D s nv := by
+  have hf : filled [] D = D := by
+    have : (D.zipIdx.filter fun d => !([] : List Nat).contains d.2) = D.zipIdx := List.filter_eq_self.mpr (by simp)
+    unfold filled; rw [this]; exact List.zipIdx_map_fst 0 D
+  have ht : declTyH [] D = A3.declTy D := by funext g; simp [declTyH]
+  simp only [certOKGHA, certOKGBA, hf, ht]
+
 /-- With no global it is the threaded verdict. -/
 theorem certOKGB_nil (P : Prog) (sp : List Nat) (s : Stmt) (nv : Nat) :
     certOKGB P sp [] s nv = certOK3B P sp s nv := by
