@@ -7377,19 +7377,25 @@ class FnCheck:
                 self.store_into(st, p, frozenset(add))
             st.left = st.left | left
 
-    def closure_ends_it(self, sm, k, f, src, path, ops, avs):
+    def closure_ends_it(self, sm, k, f, src, path, ops, avs, ncap=0):
         """The callee, of summary `sm`, runs `f`, the closure in its argument
         `k`, which leaves a view of `path` in its argument `src`: does a
         closure the callee runs, this one again or another, end what that view
-        is of?  `ops`, `avs`: the call's arguments (None: not known here, and
-        then neither is another closure's body).  What one changes through its
-        captures is held against the call's arguments where it is run.
+        is of?  `ops`, `avs`: the call's arguments, those of the callee's
+        parameters from `ncap` on.  What the callee captured is not known here,
+        and with `ops` None nothing is: then two of them may be one value, and
+        another closure's body is any.  What one changes through its captures
+        is held against the call's arguments where it is run.
         (nurlc's __eng_clo_ends_it)"""
         ran = sm.get("cloargs", ())
 
-        def reach(j):
-            own = {ops[j][1]} if ops[j][0] == "v" else set()
-            return own | {a[0] for a in avs[j].alias}
+        def known(j):
+            return ops is not None and 0 <= j - ncap < len(avs)
+
+        def reach(j, sub):
+            op, av = ops[j - ncap], avs[j - ncap]
+            return [(p[0], (tuple(p[1]) + sub)[:PATH_MAX])
+                    for p in {(a[0], tuple(a[1])) for a in av.alias} | ({(op[1], tuple(op[2]))} if op[0] == "v" else set())]
 
         def changes(h, p, path):
             nc = getattr(self.prog.fns[h], "ncap", 0)
@@ -7406,7 +7412,7 @@ class FnCheck:
             if c == k:
                 bodies = [f]
             else:
-                bodies = [h for _, h in self.closures_in(avs[c])] if ops is not None and c < len(avs) else []
+                bodies = [h for _, h in self.closures_in(avs[c - ncap])] if known(c) else []
                 if not bodies:
                     return True
             for (c0, pi0, j0, p0) in ran:
@@ -7416,7 +7422,9 @@ class FnCheck:
                 if j == j0:
                     meet = prefix(p0, p1) or prefix(p1, p0)
                 else:
-                    meet = ops is not None and max(j, j0) < len(avs) and bool(reach(j) & reach(j0))
+                    meet = not (known(j) and known(j0)) or any(
+                        p[0] == q[0] and (prefix(p[1], q[1]) or prefix(q[1], p[1]))
+                        for p in reach(j, p1) for q in reach(j0, p0))
                 if meet and any(self.summ.get(h) is None or self.prog.fns.get(h) is None
                                 or c != k and self.summ[h]["invokes"]
                                 or changes(h, pi, tuple(path) if (j, p1) == (j0, p0) else None) for h in bodies):
@@ -7448,7 +7456,7 @@ class FnCheck:
                     if (kind not in ("view", "handle") or j - nc != i or k2 - nc != src
                             or not (prefix(tuple(path), tuple(end)) or prefix(tuple(end), tuple(path)))):
                         continue
-                    if again and not self.closure_ends_it(sm, k, f, src, path, ops, avs):
+                    if again and not self.closure_ends_it(sm, k, f, src, path, ops, avs, ncap):
                         # (…by a run of a closure only, and none changes
                         # anything that the view is of)
                         continue
@@ -7599,7 +7607,7 @@ class FnCheck:
                                 for r in roots:
                                     self.s_cloargs.add((r, pi, self.pidx[a[0]], (a[1] + tuple(path))[:3]))
             for i in range(len(avs)):
-                self.closure_ends(st, "the closure", sm, i + ncap, avs[i], ops[1 + i], line, ncap)
+                self.closure_ends(st, "the closure", sm, i + ncap, avs[i], ops[1 + i], line, ncap, ops[1:], avs)
             for (k, pi, j, path) in sm.get("cloargs", ()):
                 i, src = k - ncap, j - ncap
                 if 0 <= i < len(avs) and 0 <= src < len(avs) and ops[1 + src][0] == "v":
