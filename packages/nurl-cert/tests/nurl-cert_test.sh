@@ -6477,6 +6477,11 @@ assert f["status"] == "error" and "internal: malformed" in f["reason"], f
 EOF
 then ok "a core IR its reader cannot read, beside a function with no term: said so"
 else bad "a malformed core IR beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+# (…but a function whose own name ends in `internal` is one like any other)
+sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
+if "$C" certify "$UR/named_internal.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then
+    ok "a function with no term named raw_internal: left out, as any other"
+else bad "a function with no term named raw_internal"; head -3 "$UR/ni.out" | sed 's/^/        /'; fi
 # (each tampered with alone, its hash made again, so that verify fails for it)
 ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
     rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"

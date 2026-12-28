@@ -260,14 +260,18 @@ open A2 C
     ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut }
 }
 
+// Is the reason `why` that the core IR could not be read: `internal: …`, or
+// `<function>: internal: …`? (A function's own name may end in `internal`.)
+@ __ct_unread String why → b { ^ | ( string_starts_with why `internal: ` ) ( string_contains why ` internal: ` ) }
+
 // Where the translation `tr` met a core IR it cannot read (`internal: …`), or
 // "".
 @ __ct_internal Translated tr → String {
-    ? ( string_contains . tr why `internal: ` ) { ^ ( string_clone . tr why ) } {}
+    ? ( __ct_unread . tr why ) { ^ ( string_clone . tr why ) } {}
     : ~ i k 0
     ~ < k ( vec_len [TlMiss] . tr miss ) {
         : TlMiss m ( vec_at [TlMiss] . tr miss k )
-        ? ( string_contains . m why `internal: ` ) { ^ ( string_clone . m why ) } {}
+        ? ( __ct_unread . m why ) { ^ ( string_clone . m why ) } {}
         = k + k 1
     }
     ^ ( string_new )
@@ -282,7 +286,7 @@ open A2 C
         : ~ i k 0
         ~ < k ( vec_len [TlMiss] miss ) {
             : TlMiss m ( vec_at [TlMiss] miss k )
-            : b unread ( string_contains . m why `internal: ` )
+            : b unread ( __ct_unread . m why )
             ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) } ) } {}
             = k + k 1
         }
