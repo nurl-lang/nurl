@@ -109,14 +109,26 @@ class WindowsProcess(unittest.TestCase):
             'unsafe @ both i a → i { ^ ( times3 ( add2 a ) ) }\n'
             '@ main → i { ( nurl_println_int ( both 40 ) ) ^ 0 }\n', encoding='utf-8')
 
-        def build(objects):
-            return subprocess.run(['cmd', '/d', '/c', str(ROOT / 'nurl.bat'), 'main.nu', 'main'],
+        def build(objects, *flags):
+            return subprocess.run(['cmd', '/d', '/c', str(ROOT / 'nurl.bat'), *flags, 'main.nu', 'main'],
                                   cwd=work, env={**self.env, 'NURL_EXTRA_OBJS': objects},
                                   capture_output=True, timeout=180)
 
         done = build(f'"add2 obj.obj" "{work / "times3! obj.obj"}" "-Lno,such" -lgdi32')
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
         self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
+        # …and so is a directory of -L.
+        (work / 'libs').mkdir()
+        ar = checked([clang, '-print-prog-name=llvm-ar']).stdout.decode().strip()
+        checked([ar, 'rcs', str(work / 'libs' / 'times3.lib'), str(work / 'times3! obj.obj')])
+        (work / 'main.exe').unlink()
+        done = build('"add2 obj.obj" -Llibs -ltimes3')
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode(errors='replace'))
+        self.assertEqual(checked([str(work / 'main.exe')]).stdout.strip(), b'126')
+        # A certificate cannot name them, so there is none.
+        certified = build('"add2 obj.obj"', '--certify')
+        self.assertNotEqual(certified.returncode, 0)
+        self.assertIn(b'--certify does not see the objects', certified.stdout + certified.stderr)
         absent = build('"no such.obj"')
         self.assertNotEqual(absent.returncode, 0)
         self.assertIn(b'NURL_EXTRA_OBJS names "no such.obj"', absent.stdout + absent.stderr)

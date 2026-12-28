@@ -109,6 +109,12 @@ REM `--stdin NAME`: the program arrives on stdin and nurlc knows it as NAME
 REM (its diagnostics read NAME:6:12, not a temp file's path). The one
 REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
+REM (A certificate says what it rests on; of an object linked in it would say
+REM nothing.)
+if "%CERTIFY%"=="1" if defined NURL_EXTRA_OBJS (
+    echo ERROR: --certify does not see the objects and libraries in NURL_EXTRA_OBJS, so the certificate could not say that the program rests on them. Build without one of the two. 1>&2
+    exit /b 1
+)
 if "%CERTIFY%"=="1" if defined STDIN_NAME (
     echo ERROR: --certify needs the source as a file ^(a certificate hashes the files it rests on^). 1>&2
     exit /b 1
@@ -808,6 +814,9 @@ exit /b %ERRORLEVEL%
 REM One name of NURL_EXTRA_OBJS, XOBJ (whole: XFULL), goes to EXTRA_OBJS; the first
 REM that is no file is XGONE.
 :extra_obj
+REM (A directory of -L is relative to the caller too. The dot: a last \ would
+REM take the quote after it.)
+if "%XOBJ:~0,2%"=="-L" if not "%XOBJ:~2%"=="" for %%D in ("%XOBJ:~2%") do set "XOBJ=-L%%~fD\."
 if "%XOBJ:~0,1%"=="-" (
     set EXTRA_OBJS=%EXTRA_OBJS% "%XOBJ%"
     exit /b 0

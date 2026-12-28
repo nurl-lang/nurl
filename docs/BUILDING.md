@@ -171,10 +171,16 @@ set NURL_EXTRA_OBJS=mine.obj
 nurl.bat main.nu
 ```
 
-The variable takes several names, and linker flags (`-lfoo`). One with a space in it
-is quoted; on Windows one with a comma, `;`, `=` or a parenthesis is too (`"-Wl,--subsystem,console"`). Another library
-name than `c` in the declaration (`` & `sqlite3` ``) is one that the toolchain
-itself finds and links: nurlc refuses a name it does not know.
+The variable takes several names, and linker flags (`-Llibs -lfoo`), with a space
+between them. On Windows one that has a space, a comma, `;`, `=` or a parenthesis in
+it is quoted (`"C:\my libs\foo.lib"`); on Linux and macOS a name has no space in it.
+`--certify` is refused together with the variable on Windows: a certificate does not
+name what was linked in this way.
+
+Another library name than `c` in the declaration (`` & `sqlite3` ``) is one that the
+toolchain knows: nurlc refuses any other. The driver links the library when the
+program calls one of the functions it looks for. Where the link still misses one,
+name the library in the variable too (`-lopus`).
 
 ## What ends up in the `.ll`
 
