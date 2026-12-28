@@ -1426,7 +1426,7 @@ $ `load.nu`
 @ sys_getdents64 inout Machine m → v {
     : i fd ( arg_int m 0 )
     : i buf ( cpu_rz . m cpu 1 )
-    : i count ( arg_uint m 2 )
+    : i count ( arg_int m 2 )  // unsigned by name, but Linux keeps it in an int
     : ~ i kind -1
     : ~ i pos 0
     : ~ i off 0
