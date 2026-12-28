@@ -431,6 +431,17 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 # writes it when asked. Linked into a program it was most of it: `@ main →
 # i { ^ 0 }` came out at 57 kB, and is 9 kB without. (A `-g` build of a
 # program links a runtime of its own, runtime_debug.o.)
+#
+# `-target <arch>-linux-gnu.$GLIBC_FLOOR`: without it zig compiles against
+# this machine's glibc headers, and they put that glibc's newest names in
+# the object — `__isoc23_strtoll` for strtoll since 2.38. The runtime is
+# linked on the USER's machine, against the glibc found there, so one built
+# on the release runner (2.39) made every program fail to link on anything
+# older than 2.38: Debian 12, Ubuntu 22.04, Raspberry Pi OS bookworm. An
+# object compiled against the floor links with the floor and with every
+# newer glibc. A host with another libc, an older glibc or another CPU
+# makes no such archive and keeps the native target.
+GLIBC_FLOOR=2.28   # as tools/relink-toolchain-portable.sh; RELEASING.md, "glibc floor"
 printf '%s\n' "$CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS" > stdlib/runtime.cflags
 "$CLANG" --version 2>/dev/null | head -1 > stdlib/runtime.cc
 rm -f stdlib/runtime.[0-9]*.o
@@ -443,16 +454,37 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
     _zig_cc_id="$("$ZIG_RT" cc --version 2>/dev/null | head -1)"
     if [ "$_zig_cc_id" != "$(cat stdlib/runtime.cc)" ]; then
         _zig_rt="stdlib/runtime.$(printf '%s' "$_zig_cc_id" | cksum | cut -d' ' -f1).o"
-        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
-        log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt"
+        _zig_floor=""
+        _host_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)"
+        case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64|Linux-aarch64)
+                if [ -n "$_host_glibc" ] && [ "$(printf '%s\n' "$GLIBC_FLOOR" "$_host_glibc" | sort -V | head -1)" = "$GLIBC_FLOOR" ]; then
+                    _zig_floor="-target $(uname -m)-linux-gnu.$GLIBC_FLOOR"
+                fi ;;
+        esac
+        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 $_zig_floor -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
+        log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt${_zig_floor:+ ($_zig_floor)}"
+        if [ -n "$_zig_floor" ] || [ "$(uname -m)" = "x86_64" ]; then
+            cp "$_zig_rt" build/runtime-zig-gate.bc
+            step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
+        fi
+        # The gate for the -target above: the whole runtime links with the
+        # floor's glibc and with this machine's. Lowered to an ELF object
+        # first — a ThinLTO link of the bitcode drops what the program does
+        # not reach, and with it the names that would be missing.
+        if [ -n "$_zig_floor" ]; then
+            printf 'int main(void) { return 0; }\n' > build/runtime-zig-gate.c
+            for _t in "$_zig_floor" ""; do
+                # shellcheck disable=SC2086
+                step "runtime-zig-glibc${_t:+-$GLIBC_FLOOR}" "$ZIG_RT" cc $_t build/runtime-zig-gate.c build/runtime-zig-gate.o -o build/runtime-zig-gate -lm -lpthread -ldl
+            done
+        fi
         # The gate for the -mcpu above: lowered, a generic x86-64 runtime
         # has no ymm/zmm register at all (runtime.c asks for no wider
         # target anywhere), while one built for an AVX2 or AVX-512 host
         # has hundreds — the function attributes in the bitcode decide,
         # not the CPU this lowering runs on.
         if [ "$(uname -m)" = "x86_64" ]; then
-            cp "$_zig_rt" build/runtime-zig-gate.bc
-            step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
             # (disassembled first, as a step of its own: a disassembler that
             # fails stops the build. objdump, else llvm-objdump; with
             # neither on the host the gate is skipped with a notice — the
@@ -467,8 +499,8 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
             else
                 log "[info] runtime-zig-portable: no objdump / llvm-objdump on this host; the baseline-CPU check is skipped"
             fi
-            rm -f build/runtime-zig-gate.bc build/runtime-zig-gate.o build/runtime-zig-gate.s
         fi
+        rm -f build/runtime-zig-gate build/runtime-zig-gate.*
     fi
 fi
 

@@ -66,7 +66,8 @@ device, build with a system clang.
 The shipped `nurlc` / `nurlpkg` binaries link **libc only**, and so does a
 program that uses no optional FFI library (they are linked `--as-needed`).
 The `nurl.sh` wrapper is POSIX `sh`. Linux archives are relinked against a
-glibc 2.28 floor (`tools/relink-toolchain-portable.sh`).
+glibc 2.28 floor (`tools/relink-toolchain-portable.sh`), and the runtime they
+link into your programs is compiled against it (`build.sh`).
 
 ## Codegen targets (where compiled programs run)
 

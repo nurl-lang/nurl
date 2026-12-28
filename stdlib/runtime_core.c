@@ -686,6 +686,18 @@ void nurl_println_int(long long n) {
  * to the capture buffer and NURL_IO_LOCK. Everything else formats with
  * `nurl_str_*` and prints with this family. */
 
+/* Has this process only ever had one thread? glibc answers from 2.32 on,
+ * in __libc_single_threaded. The reference is weak because the runtime a
+ * release ships is compiled once, against the oldest glibc it supports
+ * (build.sh, GLIBC_FLOOR), and linked on the user's machine: a program
+ * linked with a newer glibc gets the answer, one linked with an older
+ * gets no variable, and takes the locks. Declared here and not by
+ * <sys/single_threaded.h>, which that older glibc does not have. */
+#if defined(__GLIBC__)
+extern char __libc_single_threaded __attribute__((weak));
+#  define NURL_SINGLE_THREADED() (&__libc_single_threaded && __libc_single_threaded)
+#endif
+
 /* One print is one critical section: nurl_println writes its text and
  * its newline under one hold, and the capture buffer (g_outbuf) is only
  * touched under it. libc's own stream locks cover one call each, so two
@@ -707,16 +719,14 @@ void nurl__io_release(void);
 #elif defined(_WIN32)
 #  define NURL_IO_LOCK()   _lock_file(stdout)
 #  define NURL_IO_UNLOCK() _unlock_file(stdout)
-#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 32)) && \
-      defined(__has_include) && __has_include(<sys/single_threaded.h>)
+#elif defined(__GLIBC__)
 /* glibc says when the process has only ever had one thread, and its own
  * stdio skips the lock then; so does this — a print loop would otherwise
  * pay two atomics a line (+20 % on a println loop). The answer taken at
  * the lock is the one the unlock uses: a thread started in between
  * cannot be, since this thread is the one printing. */
-#  include <sys/single_threaded.h>
 static inline int nurl__io_lock(void) {
-    if (__libc_single_threaded) return 0;
+    if (NURL_SINGLE_THREADED()) return 0;
     flockfile(stdout);
     return 1;
 }
