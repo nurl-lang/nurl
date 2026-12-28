@@ -1196,6 +1196,21 @@ ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __c
 # (AGORA-1884: a type of the program's with the name of a register that holds a
 # value of the body's own: the call's argument has that type, and is another value)
 ed1 a_value_named_as_the_type_of_an_argument_is_not_given_away "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zq = load %String, ptr %zo\\n  %zc = call i1 ${GC}(i8* ${GE}, %zq undef)\\n  br i1 %r0, label %zd, label %zx}"
+# (AGORA-1937, AGORA-1943) A payload read out of a value is a view of it, and its
+# own only where a call's result that is the function's gives it up. Handed on with
+# no copy, released, taken twice, or beside a release of the whole: not validated,
+# nor a value released by a destructor's body twice, or read after that
+PAY="$D/payload_read_out_of_a_value.nu"
+PCL=$("$NURLC" "$PAY" | sed -n 's/^define i64 @\(__closure_[0-9]*\)(i8\* %__env, %E .*/\1/p')
+for f in named on_the_spot reads made drop__W; do ed1 "payload_program_${f}" "$PAY" "__nurl_fn.$f" "validated 1, unsupported 0, mismatch 0" ""; done
+ed1 a_parameter_stored_back_into_its_own_slot "$PAY" "$PCL" "validated 1, unsupported 0, mismatch 0" ""
+for f in named on_the_spot; do ed1 "a_lent_payload_handed_on_with_no_copy_in_${f}" "$PAY" "__nurl_fn.$f" "validated 0," 's/^\(  %r[0-9]* = \)call %String @__nurl_clone_String(%String \(%r[0-9]*\))/\1insertvalue %String \2, i8* null, 7/;s/insertvalue %String \(%r[0-9]*\), i8\* null, 7/load %String, %String* %r10/'; done
+ed1 a_lent_payload_released "$PAY" __nurl_fn.reads "validated 0," 's/^  ret i64 %r15/  call void @__nurl_fn.drop__String(%String %r13)\n&/'
+ed1 a_payload_of_a_result_taken_twice "$PAY" __nurl_fn.made "validated 0," 's/^  ret i64 %r11/  %zq = extractvalue { i1, %String } %r0, 1\n  %zr = call i64 @__nurl_fn.eat(%String %zq)\n&/'
+ed1 a_payload_of_a_result_taken_beside_a_release_of_the_whole "$PAY" __nurl_fn.made "validated 0," 's/^  ret i64 %r11/  call void @__dropifv___opt.String(i1 true, { i1, %String } %r0)\n&/'
+ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," 's/^  ret void/  call void @__nurl_fn.drop_glue__W(%W %r4)\n&/'
+ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
+ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
