@@ -6448,6 +6448,28 @@ EOF
 "$C" certify "$UR/no_term_stale.nu" "${CA[@]}" > "$UR/st.out" 2>&1; crc=$?
 if [ "$crc" = 3 ] && head -1 "$UR/st.out" | grep -q "^refused"; then ok "a view read after its Vec grew, in a function that is checked: refused all the same"
 else bad "a fault in a checked function beside one with no term (rc $crc)"; head -3 "$UR/st.out" | sed 's/^/        /'; fi
+cp packages/nurl-cert/tests/function_with_no_term_and_a_destructor.nu "$UR/"
+nt="$UR/function_with_no_term_and_a_destructor"
+"$C" certify "$nt.nu" "${CA[@]}" > "$UR/ntd.out" 2>&1; crc=$?
+"$C" verify "$nt.cert" --formal "$ROOT/formal" > "$UR/ntd.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$nt.cert/manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert "stdio.out" in [c["class"] for c in m["capabilities"]["classes"]], m["capabilities"]
+EOF
+then ok "a destructor only main's open body runs: what it does is in N.cap; verifies"
+else bad "a destructor beside an open main (certify rc $crc, verify rc $vrc)"; tail -9 "$UR/ntd.out" | sed 's/^/        /'; grep FAIL "$UR/ntd.vout" | sed 's/^/        /'; fi
+# (a statement the core IR's reader cannot read, in main, beside a function
+# with no term: said, and not left out with main's body)
+cat > "$UR/nurlc_malformed" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed 's/ call total 1 / call total 7 /'; exit "\${PIPESTATUS[0]}" ;; esac
+exec "$NURLC" "\$@"
+EOF
+chmod +x "$UR/nurlc_malformed"
+"$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out"; then ok "a core IR its reader cannot read, beside a function with no term: said so"
+else bad "a malformed core IR beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
 # (each tampered with alone, its hash made again, so that verify fails for it)
 ntamper() {  # what it is, the check that must fail, then the edit (python: d the bundle, m its manifest, t Program.lean)
     rm -rf "$UR/w"; cp -r "$UR/function_with_no_term.cert" "$UR/w"
@@ -6457,7 +6479,7 @@ d = sys.argv[1]; m = json.load(open(d + "/manifest.json")); t = open(d + "/Progr
 was = (json.dumps(m), t); ns = {"m": m, "t": t}
 exec(sys.argv[2], ns)
 assert (json.dumps(ns["m"]), ns["t"]) != was
-open(d + "/Program.lean", "w").write(ns["t"])
+open(d + "/Program.lean", "wb").write(ns["t"].encode())
 ns["m"]["hashes"]["program_lean"] = hashlib.sha256(ns["t"].encode()).hexdigest()
 open(d + "/manifest.json", "w").write(json.dumps(ns["m"], indent=2, ensure_ascii=False) + "\n")
 EOF
@@ -6467,6 +6489,7 @@ EOF
 }
 ntamper "main's stub closed again in the term" "Claims.lean is the claims' template, byte for byte" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq .skip .panic)")'
 ntamper "the row of the functions left out dropped" "the trust ledger is the one certify writes" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+ntamper "that row dropped, main's stub written with other spaces" "the trust ledger is the one certify writes" 't = t.replace("body := (.seq .panic .panic)", "body := ( .seq  (.panic)\n      .panic )"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
 ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
 ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
 

@@ -1124,6 +1124,22 @@ $ `coreir.nu`
         } {}
         = r + r 1
     }
+    // (AGORA-1644) each function left out is one that a run can enter
+    // (`reach_cut`), and one that no call shows, a destructor or a clone, is
+    // on no chain from the list: each counts
+    ? > ( vec_len [String] cut ) 0 {
+        = k 0
+        ~ < k nf {
+            ? ( _cp_lib_in cut ( vec_at [String] . ir names k ) ) {
+                ( vec_push [i] roots k )
+                : ( Vec String ) c ( vec_at [( Vec String )] all k )
+                : i nc ( vec_len [String] c )
+                : ~ i z 0
+                ~ < z nc { ( __cp_add_s uni ( string_clone ( vec_at [String] c z ) ) ) = z + z 1 }
+            } {}
+            = k + k 1
+        }
+    } {}
     : ( Vec String ) doors ( __cp_sort_doors uni )
     // one shortest chain per class: breadth first from the roots, in their
     // order, over the call edges, to a function that reaches the class itself

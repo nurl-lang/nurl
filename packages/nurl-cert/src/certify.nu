@@ -210,6 +210,10 @@ open A2 C
     : ~ String mwhy ( string_new )
     : ~ b more T
     ~ & more ! . tr ok {
+        // (a core IR the reader cannot read is no program: that is said, and
+        // no function of it left out to hide it)
+        : String iw ( __ct_internal tr )
+        ? > ( string_len iw ) 0 { ^ @ Translated { F ( string_new ) iw ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) } } {}
         : ( Vec String ) left ( vec_new [String] )
         : ~ i k 0
         ~ < k ( vec_len [TlMiss] . tr miss ) {
@@ -252,6 +256,19 @@ open A2 C
     } {}
     ( vec_append [TlMiss] . tr miss gone )
     ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut }
+}
+
+// Where the translation `tr` met a core IR it cannot read (`internal: …`), or
+// "".
+@ __ct_internal Translated tr → String {
+    ? ( string_contains . tr why `internal: ` ) { ^ ( string_clone . tr why ) } {}
+    : ~ i k 0
+    ~ < k ( vec_len [TlMiss] . tr miss ) {
+        : TlMiss m ( vec_at [TlMiss] . tr miss k )
+        ? ( string_contains . m why `internal: ` ) { ^ ( string_clone . m why ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
 }
 
 // Why function `m` is neither translated nor assumed.
