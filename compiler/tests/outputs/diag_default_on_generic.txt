@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_default_on_generic.nu:3:5: error: a parameter of the generic function 'pick' cannot carry a default value. Drop the '= …' and pass the argument in every call.
+i n = 3 → T { ^ a }
+    ^

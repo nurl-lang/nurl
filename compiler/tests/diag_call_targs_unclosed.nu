@@ -12,6 +12,4 @@
 $ `stdlib/core/vec.nu`
 
 @ main → i {
-    : ( Vec i ) v ( vec_new [i )
-    ^ 0
-}
+    : ( Vec i ) v ( vec_new [i
