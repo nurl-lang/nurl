@@ -48484,7 +48484,11 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 }
 
 @ __is_closure_ty s ty → b {
-    ? == 0 ( nurl_str_len ty ) { ^ F } {}
+    // (A closure's type starts with a brace, as written and as lowered; a
+    // slice's one-word name, `%sl.`, is read as its type. Asked of every type
+    // a call meets, and nearly none is one.)
+    : i c ( nurl_str_get ty 0 )
+    ? & != c 123 ! & == c 37 != 0 ( nurl_str_starts ty `%sl.` ) { ^ F } {}
     ^ ( __is_closure_ll ( nurl_llty ty ) )
 }
 
