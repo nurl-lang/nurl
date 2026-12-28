@@ -214,7 +214,8 @@ Kept with its numbers, so that nobody digs there twice.
 
 Real rows: a C program for each (`real/floor/*.c`) that gives the same bytes with
 one pass, no copy the answer does not need and a data structure made for this
-input. Micro and wasm rows: the faster of the C and Rust peers in this directory,
+input. (`sorting`'s first number is another: it leaves records of equal weight in
+another order.) Micro and wasm rows: the faster of the C and Rust peers in this directory,
 native, by the same clock (nwasm needs 1.5 ms more to start). `self`: the source
 read and cut into tokens, each name looked up, and a module of the size nurlc
 writes put out (`real/floor/self.c`).

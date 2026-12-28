@@ -338,8 +338,9 @@ are live, the model's heap and A2's allocation map are related by
 
 The leak claims are about the drops a program runs. The binary runs them all
 but one kind: when `main` returns, a drop that can do nothing but release
-memory leaves the elements of a `Vec` for the process to give back, and the
-`Vec`'s buffer and control block with them
+memory leaves the elements of a `Vec` for the process to give back, where they
+own something, and the `Vec`'s buffer and control block with them (a `Vec` whose
+elements own nothing gives both back; under a sanitizer, `-g` and Valgrind all do)
 ([`docs/MEMORY.md`](../docs/MEMORY.md), "Where values are dropped"). `B.exitDrop_ok`,
 `B.exitDrop_load` and `B.exitDrop_later` say that such a drop goes through where
 the whole one does, that what can be read after the whole one is read the same,

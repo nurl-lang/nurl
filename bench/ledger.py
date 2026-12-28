@@ -187,8 +187,7 @@ class Bench:
         return [out] + [os.path.join(self.work, "out.txt") if p == "OUT" else p for p in args]
 
     def run(self):
-        res = {"label": self.a.label, "tree": commit(self.tree),
-               "rows": {}}
+        res = {"label": self.a.label, "tree": commit(self.tree), "inputs": inputs(self.a), "rows": {}}
         outtxt = os.path.join(self.work, "out.txt")
         stdout = os.path.join(self.work, "stdout")
         env = dict(os.environ, NURL_STDLIB=self.tree)
@@ -235,7 +234,8 @@ class Bench:
             res["rows"][name] = row
             sys.stderr.write("%-34s %s\n" % (name, json.dumps(row)))
             sys.stderr.flush()
-            json.dump(res, open(self.a.out, "w"), indent=1)
+            keep(res, self.a.out + ".part")
+        os.replace(self.a.out + ".part", self.a.out)
 
 
 def ended_well(name, how, r):
@@ -252,6 +252,22 @@ def human(n):
     return str(n)
 
 
+# What both sides are given: the source `self` compiles and the files of the real rows.
+def inputs(a):
+    h = hashlib.sha256()
+    for p in [a.self_src or os.path.join(ROOT, "compiler", "nurlc.nu")] + sorted(
+            os.path.join(a.data, f) for f in os.listdir(a.data)):
+        with open(p, "rb") as f:
+            h.update(hashlib.file_digest(f, "sha256").digest())
+    return h.hexdigest()[:16]
+
+
+# (A record is called by its name only when every row of it was measured.)
+def keep(res, path):
+    with open(path, "w") as f:
+        json.dump(res, f, indent=1)
+
+
 def commit(tree):
     return sh(["git", "-C", tree, "rev-parse", "HEAD"]).decode().strip()
 
@@ -263,7 +279,7 @@ def turns(a):
         side = argparse.Namespace(**vars(a))
         side.tree, side.work = tree, tempfile.mkdtemp(prefix="ledger-")
         sides.append(Bench(side))
-    res = {"trees": [commit(a.tree), commit(a.cand)], "rows": {}}
+    res = {"trees": [commit(a.tree), commit(a.cand)], "inputs": inputs(a), "rows": {}}
     for name, kind, src, args in sides[0].rows():
         argv = [s.command(name, kind, src, args) for s in sides]
         walls = ([], [])
@@ -277,7 +293,8 @@ def turns(a):
                     walls[i].append(int(line[2]) / 1e6)
         res["rows"][name] = [{"wall_min_ms": min(w), "wall_med_ms": statistics.median(w)} for w in walls]
         sys.stderr.write("%-34s %s\n" % (name, json.dumps(res["rows"][name])))
-        json.dump(res, open(a.out, "w"), indent=1)
+        keep(res, a.out + ".part")
+    os.replace(a.out + ".part", a.out)
     for s in sides:
         shutil.rmtree(s.work, ignore_errors=True)
 
@@ -287,6 +304,8 @@ def compare(base, cand, timed):
     t = json.load(open(timed)) if timed else {"rows": {}}
     if timed and t["trees"] != [b["tree"], c["tree"]]:
         sys.exit("ledger.py: %s is about %s and %s, in this order" % (timed, *t["trees"]))
+    if len({r.get("inputs", "unknown") for r in (b, c, t) if r["rows"]} | {b.get("inputs")}) != 1:
+        sys.exit("ledger.py: the records are not of the same inputs")
     b, c = b["rows"], c["rows"]
     for n, (x, y) in t["rows"].items():
         if n in b and n in c:
