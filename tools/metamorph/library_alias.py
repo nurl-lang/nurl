@@ -42,6 +42,7 @@ DECL_TYPE = re.compile(r"(?:pub )?: (?:\| )?([A-Z]\w*)\s*[\[{]")
 OWN = re.compile(r"(?:^|\n)\s*(?:(?:pub|unsafe|inline) )*(?:@|: \||:) ([A-Za-z_]\w*)")
 IMPORT = re.compile(r"^(\s*\$ `stdlib/[^`]*`)[ \t]*$", re.M)
 ALIASED = re.compile(r"^\s*\$ `[^`]*`[ \t]+[A-Za-z_]", re.M)
+BESIDE = re.compile(r"^\s*\$ `([^`/\n]+)`", re.M)
 TOKEN = re.compile(r"`[^`]*`|//[^\n]*|::|[A-Za-z_]\w*|\s+|.", re.S)
 TEXT = re.compile(r'^(@\S+) = .*? c"(.*)"', re.M)
 
@@ -77,7 +78,7 @@ def compile_one(path):
 
 def errors(text, path):
     """The diagnostics, whole, by text: the columns are what an alias moves."""
-    found = re.findall(r"error: (.*)", re.sub(re.escape(path) + r":\d+:\d+", "HERE", text))
+    found = re.findall(r"error: (.*)", re.sub(re.escape(path) + r"(?::\d+:\d+)?", "HERE", text))
     return sorted(e.replace(ALIAS + "::", "") for e in found
                   if not re.match(r"(aborting due to|compilation aborted)", e))
 
@@ -90,7 +91,9 @@ def module(text, path):
     text = place.sub("HERE", text).replace(path, "HERE")
 
     def lengths(line):
-        if not any(name in moved for name in re.findall(r"@[\w.$]+", line)):
+        # (a name inside a text is part of the program, not a use of one)
+        code = re.sub(r'"[^"]*"', '""', line)
+        if not any(name in moved for name in re.findall(r"@[\w.$]+", code)):
             return line
         return re.sub(r"\[\d+ x i8\]", "[N x i8]", line)
 
@@ -109,6 +112,11 @@ def compare(path, names):
             f = pathlib.Path(tmp, which, os.path.basename(path))
             f.parent.mkdir()
             f.write_text(text)
+            # (what it imports from beside itself is found there)
+            for name in set(BESIDE.findall(src)):
+                beside = pathlib.Path(path).resolve().parent / name
+                if beside.is_file() and name != f.name:
+                    (f.parent / name).symlink_to(beside)
             try:
                 rc, out, err = compile_one(str(f))
             except subprocess.TimeoutExpired:
