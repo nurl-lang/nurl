@@ -999,6 +999,8 @@ $ `tv_help.nu`
         : ( Vec TgLine ) xs ( vec_new [TgLine] )
         : ~ i k 0
         ~ < k ( vec_len [String] . bk lines ) {
+            // (the value is spilled where every path has it: tg_check)
+            ? & > bi 0 ( string_starts_with ( string_trim ( vec_at [String] . bk lines k ) ) `store ` ) { ^ r } {}
             : ~ TgLine x ( __tge_read ctx m st e ( string_data ( vec_at [String] . bk lines k ) ) root vk )
             : b rel | == . x kind TG_DROP == . x kind TG_SFREE
             // (a stage's caller is told what it releases: a slice with its elements,
@@ -1160,6 +1162,9 @@ $ `tv_help.nu`
                 : i sl ( vec_at [i] . e vs . x u )
                 : i el ( vec_at [i] . e es . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
+                ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
+                // (as of a struct's Vec: tg_check)
+                ? & & & journal == kd TG_DROP ( panics . x b ) ( nc_is . ( ll_parse_call ( string_data . x b ) ) callee `@nurl_vec_drop` ) { ^ none } {}
                 ? == kd TG_DROP {
                     ( __tg_both ops sl el OP_SINK )
                     ? & journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
@@ -1250,6 +1255,8 @@ $ `tv_help.nu`
         ~ < k ( vec_len [TvOp] ops ) {
             : TvOp op ( vec_at [TvOp] ops k )
             ( vec_push [TvOp] done op )
+            // (as of a struct's parts, tg_check: an entry names no payload released)
+            ? ( __tg_jr_gone abs op ) { ^ none } {}
             ? ! ( tv_step_abs abs op ) {
                 ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a payload lost if its destructor's call panics` ? == . op kind OP_READ `a payload read out of memory that is gone` `a payload released twice` bi done bops bsuccs bret F }
             } {}
@@ -1409,6 +1416,29 @@ $ `tv_help.nu`
     : b ok | == . r status 1 & == . r status 0 ( __tg_empty g )
     ( ll_map_set . memo right name ? ok 1 0 )
     ^ ok
+}
+
+// Do the elements that release line `l` lets go go right: by a slice's helper that
+// releases each of them once, or by the function given for one of a Vec's?
+@ __tg_elems_right LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics String l → b {
+    ? == 0 ( string_len l ) { ^ T } {}
+    : String hn ( string_clone . ( ll_parse_call ( string_data l ) ) callee )
+    ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ F } {}
+    : i pat ( nurl_str_find ( string_data l ) `ptr @__nurl_fn.drop_ptr__` )
+    ? < pat 0 { ^ T } {}
+    : String rest ( string_substr l + pat 5 - - ( string_len l ) pat 5 )
+    : i cut ?? ( string_index_of rest `,` ) { T q → q F → ( string_len rest ) }
+    ^ ( __tg_right m ctx memo journal panics ( string_data ( string_substr rest 0 cut ) ) )
+}
+
+// Does `op` journal a part released already, or may it panic with one released since its
+// entry was made? A run would release it again.
+@ __tg_jr_gone TvAbs abs TvOp op → b {
+    ? == . op kind OP_JPUSH {
+        : i st ( vec_at [i] . abs sk . op a )
+        ^ | == st SS_CLEARED == st SS_REL
+    } {}
+    ^ & == . op kind OP_PANICPT ( __tg_stale abs )
 }
 
 // `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
@@ -1674,10 +1704,8 @@ $ `tv_help.nu`
                 : i sl ? == . x u TG_ALL 0 ? | whole >= . x u np -1 ( vec_at [i] slot . x u )
                 : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
+                ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
                 ? == kd TG_READ {
-                    // (by a helper that releases each of them once)
-                    : String hn ( string_clone . ( ll_parse_call ( string_data . x b ) ) callee )
-                    ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ none } {}
                     // (the memory is there still; the elements go)
                     ( vec_push [TvOp] ops @ TvOp { OP_READ sl 0 } )
                     ( vec_push [TvOp] ops @ TvOp { OP_SINK el 0 } )
@@ -1692,15 +1720,6 @@ $ `tv_help.nu`
                 // release it again)
                 ? & & == kd TG_DROP journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
                 ? == kd TG_DROP { ( __tg_both ops sl el OP_OFF ) } {}
-            } {}
-            // (a Vec's elements are released where the function given for one is right)
-            ? == kd TG_DROP {
-                : i pat ( nurl_str_find ( string_data . x b ) `ptr @__nurl_fn.drop_ptr__` )
-                ? >= pat 0 {
-                    : String rest ( string_substr . x b + pat 5 - - ( string_len . x b ) pat 5 )
-                    : i cut ?? ( string_index_of rest `,` ) { T q → q F → ( string_len rest ) }
-                    ? ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr rest 0 cut ) ) ) { ^ none } {}
-                } {}
             } {}
             // (nor is it by the plain release of a Vec: only `nurl_vec_drop_dtor` goes on
             // with the rest where an element's destructor panics)
@@ -1770,11 +1789,7 @@ $ `tv_help.nu`
             // (the journal's entry has no flag that a release could put down: it names no
             // part released before, and at a panic none released since. One this function
             // was never given - the field `.but1` leaves its caller - it may)
-            ? == . op kind OP_JPUSH {
-                : i st ( vec_at [i] . abs sk . op a )
-                ? | == st SS_CLEARED == st SS_REL { ^ none } {}
-            } {}
-            ? & == . op kind OP_PANICPT ( __tg_stale abs ) { ^ none } {}
+            ? ( __tg_jr_gone abs op ) { ^ none } {}
             ? ! ( tv_step_abs abs op ) {
                 ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a part of the value lost if its destructor's call panics` ? == . op kind OP_READ `a slice's elements released once its memory is gone` `a part of the value released twice` bi done bops bsuccs bret F }
             } {}

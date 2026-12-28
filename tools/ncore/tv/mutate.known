@@ -1,60 +1,51 @@
 # Changes to the compiled functions of the selftest's programs that `nurl-cert tv` still
 # calls `validated` (mutate.py, selftest.sh). A new one is a gap to close, or an edit that
-# means the same: say which.
+# means the same: say which. (Registers are numbered as they come in their function.)
 
 # The same value read again, or a type's destructor by its other name.
-register __nurl_fn.drop__Held.from1 | %d = extractvalue %Held %d, 2 => %d = extractvalue %Held %d, 2
 callee __dropif_Rc__i64 | call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %v) => call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %v)
-
-# A flag nothing reads (`lent`), a release under a flag that is down, the flag's own
-# register in the place of a load of it, a literal without its last number, another view
-# of a value that lives as long.
-del __nurl_fn.each | store i1 %r, ptr %r =>
-del __nurl_fn.given_another | call void @__dropif_String(i1 %r, ptr %r) =>
-del __nurl_fn.joined | store i1 %r, ptr %r =>
-del __nurl_fn.once | store i1 %r, ptr %r =>
-del __nurl_fn.out_of_its_own | store i1 %r, ptr %r =>
-del __nurl_fn.second_name | call void @__dropif_Row(i1 %r, ptr %r) =>
-dup __nurl_fn.given_another | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r) /   call void @__dropif_String(i1 %r, ptr %r)
-dup __nurl_fn.second_name | call void @__dropif_Row(i1 %r, ptr %r) => call void @__dropif_Row(i1 %r, ptr %r) /   call void @__dropif_Row(i1 %r, ptr %r)
-register __nurl_fn.each | store i1 %r, ptr %r => store i1 %r, ptr %r
-register __nurl_fn.given_another #2 | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
-register __nurl_fn.joined | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
-register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %.more, ptr %r
-register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %.own, ptr %r
-register __nurl_fn.joined | store i1 %r, ptr %r => store i1 %r, ptr %r
-register __nurl_fn.once | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
-register __nurl_fn.once | store i1 %r, ptr %r => store i1 %.own, ptr %r
-register __nurl_fn.once | store i1 %r, ptr %r => store i1 %r, ptr %r
-register __nurl_fn.out_of_its_own | call void @__dropif_String(i1 %r, ptr %r) => call void @__dropif_String(i1 %r, ptr %r)
-register __nurl_fn.out_of_its_own | store i1 %r, ptr %r => store i1 %.own, ptr %r
-register __nurl_fn.out_of_its_own | store i1 %r, ptr %r => store i1 %r, ptr %r
-register __nurl_fn.chosen #2 | store %String %r, %String* %r => store %String %r, %String* %r
-register __nurl_fn.chosen | store %Row %r, %Row* %r => store %Row %r, %Row* %r
-
-# not seen yet (AGORA-1974): a view's slot read with nothing stored in it
-del __nurl_fn.given_another | store %String %r, %String* %r =>
-del __nurl_fn.second_name #2 | store %Row %r, %Row* %r =>
-del __nurl_fn.chosen #2 | store %String %r, %String* %r =>
-del __nurl_fn.chosen | store %String %r, %String* %r =>
-del __nurl_fn.element | store %String %r, %String* %r =>
-del __nurl_fn.field | store %String %r, %String* %r =>
-register __nurl_fn.second_name #2 | store %Row %r, %Row* %r => store %Row %r, %Row* %r
-
-# A view of a lent value: a line printed or not, another part of it read, or its slot read
-# with nothing in it (AGORA-1974). Nothing is released.
-del __nurl_fn.Pair_drop | call void @nurl_println(i8* %r) =>
-del __nurl_fn.Pair_drop | store %Pair %.p, %Pair* %r =>
-dup __nurl_fn.Pair_drop | call void @nurl_println(i8* %r) => call void @nurl_println(i8* %r) /   call void @nurl_println(i8* %r)
-number __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %r, i32 0, i32 1
-number __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %r, i32 1, i32 0
-register __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %Pair, ptr %Pair, i32 0, i32 0
-register __nurl_fn.Pair_drop | %r = getelementptr %Pair, ptr %r, i32 0, i32 0 => %r = getelementptr %r, ptr %r, i32 0, i32 0
-register __nurl_fn.Pair_drop | %r = load %String, ptr %r => %r = load %String, ptr %Pair
-register __nurl_fn.Pair_drop | %r = load %String, ptr %r => %r = load %String, ptr %r
+register __nurl_fn.drop__Held.from1 | %d5 = extractvalue %Held %d4, 2 => %d5 = extractvalue %Held %d1, 2
 
 # An alignment that is no power of two: LLVM does not read it.
 number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align 8 %p) => call void @__nurl_fn.drop__Large(ptr byval(%Large) align 7 %p)
 number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align 8 %p) => call void @__nurl_fn.drop__Large(ptr byval(%Large) align 9 %p)
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 7 %p)
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 9 %p)
+
+# A view of a lent value: a line printed or not, or another part of it read. Nothing is
+# released. (`%Pair` for a register is no LLVM.)
+del __nurl_fn.Pair_drop | call void @nurl_println(i8* %r4) =>
+dup __nurl_fn.Pair_drop | call void @nurl_println(i8* %r4) => call void @nurl_println(i8* %r4) /   call void @nurl_println(i8* %r4)
+number __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 1
+register __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Pair, ptr %Pair, i32 0, i32 0
+register __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %r1, ptr %r1, i32 0, i32 0
+register __nurl_fn.Pair_drop | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %Pair
+register __nurl_fn.Pair_drop | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %r1
+
+# A view in the place of another whose owner lives as long, or a value without its last
+# number.
+register __nurl_fn.chosen | store %Row %r15, %Row* %r2 => store %Row %r14, %Row* %r2
+register __nurl_fn.chosen | store %String %r23, %String* %r4 => store %String %r21, %String* %r4
+
+# A release under a flag that is down.
+del __nurl_fn.given_another | call void @__dropif_String(i1 %r12, ptr %r2) =>
+del __nurl_fn.second_name | call void @__dropif_Row(i1 %r13, ptr %r2) =>
+dup __nurl_fn.given_another | call void @__dropif_String(i1 %r12, ptr %r2) => call void @__dropif_String(i1 %r12, ptr %r2) /   call void @__dropif_String(i1 %r12, ptr %r2)
+dup __nurl_fn.second_name | call void @__dropif_Row(i1 %r13, ptr %r2) => call void @__dropif_Row(i1 %r13, ptr %r2) /   call void @__dropif_Row(i1 %r13, ptr %r2)
+
+# A flag nothing reads (`lent`), or the flag's own register, or another load of it, in the
+# place of a load of it.
+register __nurl_fn.each | store i1 %r14, ptr %r6 => store i1 %r11, ptr %r6
+register __nurl_fn.each | store i1 %r14, ptr %r6 => store i1 %r13, ptr %r6
+register __nurl_fn.each | store i1 %r14, ptr %r6 => store i1 %r8, ptr %r6
+register __nurl_fn.given_another | call void @__dropif_String(i1 %r19, ptr %r2) => call void @__dropif_String(i1 %r15, ptr %r2)
+register __nurl_fn.joined | call void @__dropif_String(i1 %r26, ptr %r2) => call void @__dropif_String(i1 %r8, ptr %r2)
+register __nurl_fn.joined | store i1 %r9, ptr %r4 => store i1 %.more, ptr %r4
+register __nurl_fn.joined | store i1 %r9, ptr %r4 => store i1 %.own, ptr %r4
+register __nurl_fn.joined | store i1 %r9, ptr %r4 => store i1 %r8, ptr %r4
+register __nurl_fn.once | call void @__dropif_String(i1 %r13, ptr %r2) => call void @__dropif_String(i1 %r7, ptr %r2)
+register __nurl_fn.once | store i1 %r8, ptr %r4 => store i1 %.own, ptr %r4
+register __nurl_fn.once | store i1 %r8, ptr %r4 => store i1 %r7, ptr %r4
+register __nurl_fn.out_of_its_own | call void @__dropif_String(i1 %r17, ptr %r2) => call void @__dropif_String(i1 %r11, ptr %r2)
+register __nurl_fn.out_of_its_own | store i1 %r12, ptr %r4 => store i1 %.own, ptr %r4
+register __nurl_fn.out_of_its_own | store i1 %r12, ptr %r4 => store i1 %r11, ptr %r4

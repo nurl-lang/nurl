@@ -6,10 +6,10 @@
 FUNCTIONS and RE are regular expressions: which functions to change, and which of their
 lines (all of them if left out). A line is deleted, doubled, given another number, another
 register of the same type or another destructor to call, or its branch is swapped or taken
-always. A change `tv` still calls `validated` is printed with its registers' numbers left
-out: it means the same as the line it stands for, or `tv` does not see what it breaks.
-With --known, only those that FILE does not list are printed, and the exit status is 1 if
-there are any. Only functions that are `validated` unchanged are changed.
+always. A change `tv` still calls `validated` is printed, its registers numbered as they
+come in the function: it means the same as the line it stands for, or `tv` does not see
+what it breaks. With --known, only those that FILE does not list are printed, and those it
+lists of these functions that are refused; the exit status is 1 if there are any. Only functions that are `validated` unchanged are changed.
 """
 import argparse, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -89,7 +89,10 @@ def main():
         def ok(path, f):
             r = subprocess.run([o.cert, 'tv', path, '--sums', o.core, '--fn', f, '--journal'],
                                capture_output=True, text=True).stdout
-            return 'validated 1' in r
+            m = re.search(r'^validated (\d+), unsupported \d+, mismatch \d+', r, re.M)
+            if not m:
+                sys.exit(f'mutate.py: no answer about {f}')
+            return m[1] == '1'
 
         def ask(q):
             n, (f, k, new, _) = q
@@ -107,24 +110,37 @@ def main():
 
     if not todo:
         sys.exit('mutate.py: nothing to change')
-    plain = lambda s: re.sub(r'%([a-z]+)\d+\b', r'%\1', s.strip().replace('\n', ' / '))
+    # a register by its place among the function's own, so that the list outlives a change
+    # of the compiler's that numbers them otherwise
+    regs = {}
+
+    def plain(f, s):
+        def nm(m):
+            own = regs[f].setdefault(m[1], {})
+            return f'%{m[1]}{own.setdefault(m[2], len(own) + 1)}'
+        return re.sub(r'%([a-z]+)(\d+)\b', nm, s.strip().replace('\n', ' / '))
+
     # (which of the function's lines of that text: `#2`, the second)
     nth = {}
     for f, a, b in functions(lines, o.fns):
-        seen = {}
+        seen, regs[f] = {}, {}
         for k in range(a, b):
-            t = plain(lines[k])
+            t = plain(f, lines[k])
             seen[t] = seen.get(t, 0) + 1
             nth[f, k] = f' #{seen[t]}' if seen[t] > 1 else ''
-    out = sorted({f'{why} {f}{nth[f, k]} | {plain(lines[k])} => {plain(new or "")}'.rstrip() for f, k, new, why in left})
+    out = sorted({f'{why} {f}{nth[f, k]} | {plain(f, lines[k])} => {plain(f, new or "")}'.rstrip() for f, k, new, why in left})
     known = set()
     if o.known:
         known = {l.rstrip('\n') for l in open(o.known) if l.strip() and l[0] != '#'}
     new = [s for s in out if s not in known]
+    # (one listed that is refused now is no longer one)
+    gone = sorted(s for s in known - set(out) if s.split(' ')[1] in regs)
     for s in new:
         print(s)
+    for s in gone:
+        print('refused now:', s)
     print(f'{len(todo)} changes, {len(todo) - len(left)} refused, {len(new)} not known', file=sys.stderr)
-    sys.exit(1 if o.known and new else 0)
+    sys.exit(1 if o.known and (new or gone) else 0)
 
 
 main()

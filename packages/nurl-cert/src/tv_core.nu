@@ -709,6 +709,7 @@ $ `shape.nu`
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
                         ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) fkind ) } {}
+                        ? & != pmask 0 ! rdyn { ( ll_map_set . ctx ret_in ( string_data tn ) pmask ) } {}
                         ? h_rstr { ( ll_map_set . ctx raw_fresh ( string_data tn ) 1 ) } {}
                         = ti + ti 1
                     }

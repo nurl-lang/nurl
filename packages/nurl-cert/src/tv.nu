@@ -17,6 +17,7 @@ $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_glue.nu`
 $ `tv_own.nu`
+$ `tv_init.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -4032,12 +4033,20 @@ $ `tv_own.nu`
     ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
 }
 
+@ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+    : TvFnRes r ( __tv_check_cases f00 m ctx journal )
+    // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
+    ? != . r status 0 { ^ r } {}
+    : s why ( ti_unset f00 )
+    ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
+}
+
 // (AGORA-1969) A function that calls one whose result is its caller's on some calls only
 // is read with its paths parted there (tv_own.nu): the walk of the function as it is
 // takes such a result for owned, on every call, so its `validated` says nothing here.
 // Only what it finds wrong is asked, where the parted function is found wrong or cannot
 // be made.
-@ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+@ __tv_check_cases LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
     ? ! ( tow_must f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
     // (what is not read with each such result the caller's is not with two paths)
     ?? ( tow_owned f00 m ctx ) {
@@ -7156,7 +7165,9 @@ $ `tv_own.nu`
                             // (a parameter's, lent or changed through its handle, is the
                             // caller's as long as the function runs)
                             : b par & >= fbv 0 | == ( vec_at [i] . abs sk fbv ) SS_LENT ( tv_chg abs fbv )
-                            ? par { ( ll_map_set lent_rd r + fbv 1 ) } {}
+                            // (told anew each time the line is walked: with another
+                            // path joined it may be of several)
+                            ? par { ( ll_map_set lent_rd r + fbv 1 ) } { ( ll_map_del lent_rd r ) }
                             ? & & ! par != fbv -1 ! ( __tv_field_plain . pl ty r . pinfo all_lines ) {
                                 : i mvb ( map_len [String i] . pinfo mv_slot )
                                 : b first ! ( ll_map_has . pinfo mv_n r )
@@ -9260,7 +9271,9 @@ $ `tv_own.nu`
                                 : ~ i mq 0
                                 ~ < mq ( vec_len [String] mla ) {
                                     : s ma ( string_data ( vec_at [String] mla mq ) )
-                                    ? ! ( ll_map_has lent_rd ma ) { ( __tv_mv_add_of pinfo meta cres ma ) } {}
+                                    // (a field of a parameter's: of that parameter)
+                                    : i mrd - ( ll_map_get lent_rd ma ) 1
+                                    ? >= mrd 0 { ( __tv_mv_add pinfo cres mrd ) } { ( __tv_mv_add_of pinfo meta cres ma ) }
                                     = mq + mq 1
                                 }
                             } {
@@ -9606,6 +9619,7 @@ $ `tv_own.nu`
                                             // blocks handed back: each must be a parameter the
                                             // function borrows and its summary says the result
                                             // lends (as for one, above); each is read
+                                            ? <= ( ll_map_get . pinfo mv_n rr ) 0 { ^ ( __tv_res_unsup fname `returns a view of nothing the walk knows` ) } {}
                                             : ~ i mq 0
                                             ~ < mq ( ll_map_get . pinfo mv_n rr ) {
                                                 : i mvs ( __tv_mv_slot pinfo rr mq )
