@@ -16,12 +16,22 @@
 //                                              order they are read, to stream so
 //                                              that `need` bytes come free:
 //                                              evenly among them, n slots paid
+// The bus does not take all the memory gives. For a few positions (a reply's
+// step, a draft's verification) the CPU multiplies the last rows of each q8_0
+// matrix in RAM (wscpu.nu) while the others cross the bus: `cpu` sixteenths of
+// them, as many as makes both end together, measured at the end of the load.
+//
+//   ( ws_gpu_rows w u )          → i           the rows of unit u that go to the
+//                                              device then
 //   ( ws_next w u )              → i           the unit that follows u in its slot
 
 $ `stdlib/core/vec.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/std/sysinfo.nu`
+$ `wscpu.nu`
 
 // One is read while the next arrives.
 : i WS_SLOTS 2
@@ -51,7 +61,7 @@ $ `deps/gpukit/src/dev.nu`
 
 // A matrix that streams: its layer, which of the three, its bytes and type
 // on the device, and its copy in RAM.
-: WsUnit { i L i k i nb i gt GpuPinned mem }
+: WsUnit { i L i k i nb i gt i rows GpuPinned mem }
 
 : WStream {
     b on
@@ -64,12 +74,17 @@ $ `deps/gpukit/src/dev.nu`
     ( Vec GkXfer ) way  // … and its copy
     b asked  // the caller said how much: none of it comes back to the device
     b hold  // a prompt's pass reads the layer again: its matrices stay
+    ( Vec i ) whole  // 1: all rows of the slot's unit are there
+    i cpu  // the CPU's sixteenths of a matrix's rows (0: it takes no part)
+    ( Vec WcPool ) pool  // its threads
+    ( Vec GpuPinned ) host  // … their input and their answers …
+    ( Vec GkBuf ) dev  // … on the device: the input by columns, the two parts
     b graphs  // what reads them next is a graph (gk_graph_behind)
     i sent  // bytes copied so far
 }
 
 @ ws_none → WStream {
-    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F F 0 }
+    ^ @ WStream { F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [WsUnit] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [GkXfer] ) F F ( vec_new [i] ) 0 ( vec_new [WcPool] ) ( vec_new [GpuPinned] ) ( vec_new [GkBuf] ) F 0 }
 }
 
 // A matrix's bytes in the words it is copied by.
@@ -151,27 +166,36 @@ $ `deps/gpukit/src/dev.nu`
     ^ ? < + u n ( vec_len [WsUnit] . w units ) + u n % u n
 }
 
-// Unit u on its way to its slot, behind the mark `m`.
-@ __ws_load GpuKit kit inout WStream w i u GpuMark m → b {
+@ ws_gpu_rows WStream w i u → i {
+    : WsUnit x ( vec_at [WsUnit] . w units u )
+    // (whole tiles of the kernels')
+    ^ ? != . x gt 8 . x rows - . x rows * 64 / * . x rows . w cpu 1024
+}
+
+// Unit u on its way to its slot, behind the mark `m`: all of it, or (`part`)
+// the device's rows.
+@ __ws_load GpuKit kit inout WStream w i u GpuMark m b part → b {
     : i s % u ( vec_len [GkBuf] . w slot )
     : WsUnit x ( vec_at [WsUnit] . w units u )
+    : i nb ? part * ( ws_gpu_rows w u ) / . x nb . x rows . x nb
     : ~ ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
-    ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot s ) 0 ( ws_words . x nb ) ) ( gpu_pinned_share . x mem ) 0 } )
+    ( vec_push [GkPinCopy] ups @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot s ) 0 ( ws_words nb ) ) ( gpu_pinned_share . x mem ) 0 } )
     // (the handle it replaces waits for its copy: the slot's last one, two
     // or more before this one — the bus has those between to go on with)
     ( vec_set [GkXfer] . w way s ( gk_xfer_after kit m ups ( vec_new [GkPinCopy] ) ) )
     ( vec_set [i] . w held s u )
-    = . w sent + . w sent . x nb
+    ( vec_set [i] . w whole s ? == nb . x nb 1 0 )
+    = . w sent + . w sent nb
     ^ T
 }
 
 // The launches from here on read unit u: they begin when it is there. (Not on
 // its way — the first evaluation, or one after another that stopped: it and
 // what follows it leave now.)
-@ ws_use GpuKit kit inout WStream w i u → b {
+@ ws_use GpuKit kit inout WStream w i u b part → b {
     : i ns ( vec_len [GkBuf] . w slot )
     : i s % u ns
-    ? == ( vec_at [i] . w held s ) u {} {
+    ? & == ( vec_at [i] . w held s ) u | part == 1 ( vec_at [i] . w whole s ) {} {
         : GpuMark m ( gk_mark kit )
         : i n ( vec_len [WsUnit] . w units )
         // (a slot takes one: the units after the last begin again at slot 0)
@@ -180,7 +204,7 @@ $ `deps/gpukit/src/dev.nu`
         ~ & < j ns < j n {
             : i v ? < + u j n + u j - + u j n
             : i bit << 1 % v ns
-            ? != 0 & taken bit {} { ? ( __ws_load kit w v m ) {} { ^ F } }
+            ? != 0 & taken bit {} { ? ( __ws_load kit w v m part ) {} { ^ F } }
             = taken | taken bit
             = j + j 1
         }
@@ -192,9 +216,110 @@ $ `deps/gpukit/src/dev.nu`
 }
 
 // The launches that read unit u are out: its slot's next one follows them.
-@ ws_done GpuKit kit inout WStream w i u → b {
+@ ws_done GpuKit kit inout WStream w i u b part → b {
     ? . w hold { ^ T } {}
     : i v ( ws_next w u )
     ? == v u { ^ T } {}
-    ^ ( __ws_load kit w v ( gk_mark kit ) )
+    ^ ( __ws_load kit w v ( gk_mark kit ) part )
+}
+
+// ── the CPU's part ──────────────────────────────────────────────────────
+
+// The CPU's rows of unit u, sent to its threads: their input is what the
+// launches so far leave in dev[0] (by columns, WC_POS positions each), `cols`
+// of them.
+@ ws_ask GpuKit kit inout WStream w i u → b {
+    : WsUnit x ( vec_at [WsUnit] . w units u )
+    : i cols * 32 / / . x nb . x rows 34
+    : i g ( ws_gpu_rows w u )
+    : GpuPinned hx ( vec_at [GpuPinned] . w host 0 )
+    : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
+    ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w dev 0 ) 0 * cols WC_POS ) ( gpu_pinned_share hx ) 0 } )
+    ? ( gk_xfer_wait ( gk_xfer kit ( vec_new [GkPinCopy] ) dn ) ) {} { ^ F }
+    ( wc_send ( vec_at [WcPool] . w pool 0 ) . x mem hx g - . x rows g cols )
+    ^ T
+}
+
+// … and their products on their way to dev[2], which the launches from here on
+// read.
+@ ws_get GpuKit kit inout WStream w i u → b {
+    : WsUnit x ( vec_at [WsUnit] . w units u )
+    : i g ( ws_gpu_rows w u )
+    : GpuPinned ho ( vec_at [GpuPinned] . w host 1 )
+    ? ( wc_wait ( vec_at [WcPool] . w pool 0 ) ho g ) {} { ^ F }
+    : ~ ( Vec GkPinCopy ) up ( vec_new [GkPinCopy] )
+    ( vec_push [GkPinCopy] up @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w dev 2 ) 0 * - . x rows g WC_POS ) ( gpu_pinned_share ho ) 0 } )
+    ^ ( gk_xfer_wait ( gk_xfer_after kit ( gk_mark kit ) up ( vec_new [GkPinCopy] ) ) )
+}
+
+// The CPU's share, by a trial: some units over the bus while the threads
+// multiply rows of others. `ask`: sixteenths, not to be tried (-1: try).
+@ ws_trial GpuKit kit inout WStream w i ask → v {
+    : i n ( vec_len [WsUnit] . w units )
+    : ~ i rows 0
+    : ~ i cols 0
+    : ~ i k 0
+    : ~ i q8 0
+    ~ < k n {
+        : WsUnit x ( vec_at [WsUnit] . w units k )
+        ? == . x gt 8 {
+            : i c * 32 / / . x nb . x rows 34
+            ? > c cols { = cols c } {}
+            ? > . x rows rows { = rows . x rows } {}
+            = q8 + q8 1
+        } {}
+        = k + k 1
+    }
+    ? | == ask 0 | == q8 0 != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) { ^ } {}
+    ( vec_push [GpuPinned] . w host ( gk_pinned kit * * cols WC_POS 4 ) )
+    ( vec_push [GpuPinned] . w host ( gk_pinned kit * * rows WC_POS 4 ) )
+    ( vec_push [GkBuf] . w dev ( gk_dbuf_new kit * cols WC_POS GK_F32 ) )
+    ( vec_push [GkBuf] . w dev ( gk_dbuf_new kit * rows WC_POS GK_F32 ) )
+    ( vec_push [GkBuf] . w dev ( gk_dbuf_new kit * rows WC_POS GK_F32 ) )
+    ? & & & & ( gpu_pinned_ok ( vec_at [GpuPinned] . w host 0 ) ) ( gpu_pinned_ok ( vec_at [GpuPinned] . w host 1 ) )
+    ( gk_buf_ok ( vec_at [GkBuf] . w dev 0 ) ) ( gk_buf_ok ( vec_at [GkBuf] . w dev 1 ) ) ( gk_buf_ok ( vec_at [GkBuf] . w dev 2 ) ) {} { ^ }
+    : i cores ( sys_cpu_count )
+    ( vec_push [WcPool] . w pool ( wc_pool ? > cores 3 - cores 2 1 ) )
+    ? >= ask 0 { = . w cpu ? > ask 12 12 ask ^ } {}
+    // (zeros: the arithmetic takes as long over them)
+    : GpuPinned hx ( vec_at [GpuPinned] . w host 0 )
+    ( wc_zero hx )
+    // (rows of units none of which is copied here, once a pass: what the
+    // caches hold would flatter the threads)
+    : ~ i best 0
+    : ~ i turn 0
+    ~ < turn 3 {
+        : ~ i cb 0
+        : i t0 ( monotonic_ns )
+        : ~ ( Vec GkXfer ) xf ( vec_new [GkXfer] )
+        : ~ i bb 0
+        = k 0
+        ~ < k 4 {
+            : i u % + * turn 8 k n
+            : WsUnit x ( vec_at [WsUnit] . w units u )
+            : ~ ( Vec GkPinCopy ) up ( vec_new [GkPinCopy] )
+            ( vec_push [GkPinCopy] up @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w slot 0 ) 0 ( ws_words . x nb ) ) ( gpu_pinned_share . x mem ) 0 } )
+            ( vec_push [GkXfer] xf ( gk_xfer kit up ( vec_new [GkPinCopy] ) ) )
+            = bb + bb . x nb
+            : WsUnit y ( vec_at [WsUnit] . w units % + + * turn 8 k 4 n )
+            ? == . y gt 8 {
+                : i r / . y rows 3
+                ( wc_send ( vec_at [WcPool] . w pool 0 ) . y mem hx 0 r * 32 / / . y nb . y rows 34 )
+                = cb + cb * r / . y nb . y rows
+            } {}
+            = k + k 1
+        }
+        : b _w ( wc_wait ( vec_at [WcPool] . w pool 0 ) ( vec_at [GpuPinned] . w host 1 ) 0 )
+        : i tc - ( monotonic_ns ) t0
+        = k 0
+        ~ < k 4 { : b _x ( gk_xfer_wait ( vec_at [GkXfer] xf k ) ) = k + k 1 }
+        : i tb - ( monotonic_ns ) t0
+        // (bytes a microsecond, each)
+        : i rc / * cb 1000 ? > tc 0 tc 1
+        : i rb / * bb 1000 ? > tb 0 tb 1
+        : i sh ? > + rc rb 0 / * 16 rc + rc rb 0
+        ? | == turn 0 < sh best { = best sh } {}
+        = turn + turn 1
+    }
+    = . w cpu ? > best 12 12 best
 }
