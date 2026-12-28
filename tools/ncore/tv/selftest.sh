@@ -1272,6 +1272,9 @@ gl1 a_staged_slice_whose_memory_is_never_released drop__Staged.from1 drop__Stage
 gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
 gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"
 gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$MIS" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
+gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
+gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
 gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
 # (a part taken out of a result a second time, once the first is released)
 # (`made` takes a payload of its own; the edits, one out of another result)

@@ -5,7 +5,7 @@
 //
 //   drop__T(T %v), drop_glue__T(T %v)   the parts of %v, each by its type's own
 //   drop__T.butK(T %v)                  …every part but the K-th
-//   F.fromK(i8* %p)                     a stage of F: the parts from some one on, of
+//   F.fromK(i8* %p), F.unwK(i8* %p)     a stage of F: the parts from some one on, of
 //                                       the value F spilled to %p
 //   drop_ptr__T(i8* %p)                 the value at %p, a Vec's element
 //
@@ -48,8 +48,9 @@ $ `tv_core.nu`
 : TgSt {
     ( HashMap String i ) ix
     ( Vec TgVal ) vals
-    // registers that hold the address of the value, and the type sizes read off a
-    // null pointer: `[p]` -> 1, the size's register -> its type (index into tys)
+    // registers that hold the address of the value -> which place that is, from 1 (the
+    // journal goes by the address, and a value may be spilled twice), and the type
+    // sizes read off a null pointer: the size's register -> its type (index into tys)
     ( HashMap String i ) mem
     ( HashMap String i ) size
     ( Vec String ) tys
@@ -224,9 +225,9 @@ $ `tv_core.nu`
         ? | | != na 3 ! at_val ! ( nc_is ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) `null` ) { ^ odd } {}
         : String g ( __tg_reg_of ( vec_at [String] . pc raw_args 2 ) )
         ? ! ( string_starts_with g `@` ) { ^ odd } {}
-        ^ @ TgLine { TG_JPUSH 0 ( string_substr g 1 - ( string_len g ) 1 ) ( string_new ) }
+        ^ @ TgLine { TG_JPUSH ( ll_map_get . st mem ( string_data r0 ) ) ( string_substr g 1 - ( string_len g ) 1 ) ( string_new ) }
     } {}
-    ? ( nc_is cn `nurl_journal_forget_slot` ) { ^ ? & == na 1 at_val ( __tg_line TG_JFORGET 0 ) odd } {}
+    ? ( nc_is cn `nurl_journal_forget_slot` ) { ^ ? & == na 1 at_val ( __tg_line TG_JFORGET ( ll_map_get . st mem ( string_data r0 ) ) ) odd } {}
     // a stage, given the address of the value
     ? & == na 1 at_val { ^ @ TgLine { TG_STAGE 0 cn ( string_new ) } } {}
     ?? ( __tg_get st ( string_data r0 ) ) {
@@ -304,7 +305,9 @@ $ `tv_core.nu`
         ^ ?? ( __tg_get st ( string_data ( __tg_reg_of ( vec_at [String] ws 0 ) ) ) ) {
             T v → {
                 ? | != . v u TG_ALL . v in { ^ odd } {}
-                ( ll_map_set . st mem ( string_data ( __tg_reg_of ( vec_at [String] ws 1 ) ) ) 1 )
+                : String to ( __tg_reg_of ( vec_at [String] ws 1 ) )
+                ? ( ll_map_has . st mem ( string_data to ) ) { ^ odd } {}
+                ( ll_map_set . st mem ( string_data to ) + 2 ( map_len [String i] . st mem ) )
                 ^ none
             }
             F → odd
@@ -363,7 +366,7 @@ $ `tv_core.nu`
         ^ ?? ( ll_take_type t + a 8 e ) {
             T ty → {
                 : String r ( ll_first_word ( nurl_str_slice l e n ) )
-                ? ( ll_map_has . st mem ( string_data r ) ) { ( ll_map_set . st mem ( string_data d ) 1 ) ^ none } {}
+                ? ( ll_map_has . st mem ( string_data r ) ) { ( ll_map_set . st mem ( string_data d ) ( ll_map_get . st mem ( string_data r ) ) ) ^ none } {}
                 ^ ?? ( __tg_get st ( string_data r ) ) {
                     T v → {
                         ? ! . v in { ^ odd } {}
@@ -414,6 +417,10 @@ $ `tv_core.nu`
 : TgMemo {
     ( HashMap String i ) ix
     ( Vec ( Vec i ) ) parts
+    // the stages checked themselves: 1 where one is right, or is being checked (one that
+    // stands for itself is its own graph's to refuse), 0 where it has no answer or a
+    // wrong one
+    ( HashMap String i ) right
 }
 
 // The parts that stage `name` of a value of type `root` releases, those of the stage
@@ -534,6 +541,26 @@ $ `tv_core.nu`
 // Function `f` read as a destructor nurlc writes. `panics`: may the call on a line
 // panic (tv.nu)?
 @ tg_check LlFn f LlMod m TvCtx ctx b journal ( @ b String ) panics → TgRes {
+    : TgMemo memo @ TgMemo { ( map_new [String i] ) ( vec_new [( Vec i )] ) ( map_new [String i] ) }
+    ( ll_map_set . memo right ( string_data . f name ) 1 )
+    ^ ( __tg_check_in f m ctx memo journal panics )
+}
+
+// Is stage `name` right itself? What calls it, or has it in the journal, is no better.
+@ __tg_right LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics s name → b {
+    : i known ( ll_map_get . memo right name )
+    ? >= known 0 { ^ == known 1 } {}
+    ( ll_map_set . memo right name 1 )
+    : i fi ( ll_map_get . ctx fn_ix name )
+    ? < fi 0 { ^ F } {}
+    : TgRes r ( __tg_check_in ( vec_at [LlFn] . m fns fi ) m ctx memo journal panics )
+    // (0: one that releases nothing, of no type it says)
+    : b ok | == . r status 1 == . r status 0
+    ( ll_map_set . memo right name ? ok 1 0 )
+    ^ ok
+}
+
+@ __tg_check_in LlFn f LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
     : s fname ( string_data . f name )
     : ~ TgRes none ( __tg_none fname )
     ? ! ( string_starts_with . f name `__nurl_fn.drop_` ) { ^ none } {}
@@ -560,7 +587,6 @@ $ `tv_core.nu`
     // what the name says is released: all of it, all but one part, or a stage's share
     : ~ String nm ( string_substr . f name pre - ( string_len . f name ) pre )
     : b stage & by_addr ! is_ptr
-    ? ( string_contains nm `.unw` ) { ^ none } {}
     : ~ i skip -1
     : i bat ( nurl_str_find ( string_data nm ) `.but` )
     ? & >= bat 0 ! stage {
@@ -627,7 +653,6 @@ $ `tv_core.nu`
         }
         ? >= skip np { ^ none } {}
     }
-    : TgMemo memo @ TgMemo { ( map_new [String i] ) ( vec_new [( Vec i )] ) }
     : ( Vec b ) mine ( vec_new [b] )
     = k 0
     ~ < k np { ( vec_push [b] mine & & ! opt ! stage != k skip ) = k + k 1 }
@@ -707,6 +732,7 @@ $ `tv_core.nu`
         : i ak ( vec_at [i] arm bi )
         ? & > ak 0 < ak np { ? >= ( vec_at [i] slot ak ) 0 { ( __tg_both ops ( vec_at [i] slot ak ) ( vec_at [i] els ak ) OP_NEW ) } {} } {}
         : ( Vec i ) pushed ( vec_new [i] )
+        : ~ i at 0
         : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] bl bi )
         = k 0
         ~ < k ( vec_len [TgLine] xs ) {
@@ -736,7 +762,9 @@ $ `tv_core.nu`
             // of them, and the memory, is not read here)
             ? & & journal == kd TG_READ ( panics . x b ) { ^ none } {}
             ? | == kd TG_STAGE == kd TG_JPUSH {
-                ? | whole opt { ^ none } {}
+                ? | | whole opt ! ( __tg_right m ctx memo journal panics ( string_data . x a ) ) { ^ none } {}
+                // (one entry at a time, and one address)
+                ? == kd TG_JPUSH { ? != at 0 { ^ none } {} = at . x u } {}
                 ?? ( __tg_stage ctx m memo ( string_data . x a ) root 0 ) {
                     T us → {
                         : ~ i j 0
@@ -760,6 +788,8 @@ $ `tv_core.nu`
                 }
             } {}
             ? == kd TG_JFORGET {
+                ? | == at 0 != at . x u { ^ none } {}
+                = at 0
                 : ~ i j 0
                 ~ < j ( vec_len [i] pushed ) {
                     ? journal { ( __tg_both ops ( vec_at [i] slot ( vec_at [i] pushed j ) ) ( vec_at [i] els ( vec_at [i] pushed j ) ) OP_JFORGET ) } {}
@@ -782,6 +812,8 @@ $ `tv_core.nu`
             = k + k 1
         }
         ? & ! ret == 0 ( vec_len [i] succs ) { ^ none } {}
+        // (an entry nothing ends outlives the frame it is of)
+        ? != at 0 { ^ none } {}
         // the walk
         : ( Vec TvOp ) done ( vec_new [TvOp] )
         = k 0
