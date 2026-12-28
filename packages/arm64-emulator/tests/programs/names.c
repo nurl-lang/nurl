@@ -130,6 +130,20 @@ int main(int n, char **v) {
   pr = poll(pf, 1, 0);
   printf("poll %d %x\n", pr, pf[0].revents);
   close(q[1]);
+  // the reading end of a pipe nobody writes to: to read, not to write
+  pipe(q);
+  close(q[1]);
+  fd_set rd, wr;
+  FD_ZERO(&rd);
+  FD_ZERO(&wr);
+  FD_SET(q[0], &wr);
+  struct timeval now = {0, 0};
+  int sw = select(q[0] + 1, 0, &wr, 0, &now);
+  FD_SET(q[0], &rd);
+  now = (struct timeval){0, 0};
+  int sr = select(q[0] + 1, &rd, 0, 0, &now);
+  printf("select %d %d\n", sw, sr);
+  close(q[0]);
   fd_set odd;
   FD_ZERO(&odd);
   FD_SET(40, &odd);

@@ -440,10 +440,13 @@ $ `machine.nu`
 
 // What a host path is called in the read-only root, empty when it is not there:
 // the root may hold a directory that can be written, which has two names then.
-@ gf_in_root Machine m String host → String {
+@ gf_in_root inout Machine m String host → String {
     ? ! ( gf_host_below host . m root ) { ^ ( string_new ) } {}
     : i n ? ( nurl_str_eq ( string_data . m root ) `/` ) 0 ( string_len . m root )
-    ^ ( string_from ( nurl_str_slice ( string_data host ) n - ( string_len host ) n ) )
+    : String name ( string_from ( nurl_str_slice ( string_data host ) n - ( string_len host ) n ) )
+    // a writable area lies over that name: it means another directory
+    ? ( gf_in_writable m name ) { ^ ( string_new ) } {}
+    ^ name
 }
 
 // The area-aware resolver: guest /tmp (when --tmp is set) and guest

@@ -104,7 +104,7 @@ int main(void) {
   puts("looked");
 }
 EOF
-"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/look.c" -o "$W/look" 2> /dev/null
+"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/look.c" -o "$W/look" 2> "$W/log" || { cat "$W/log"; exit 1; }
 
 want='key none, given yes, term dumb
 connect -1 1
@@ -148,27 +148,42 @@ if unshare -Urm true 2> /dev/null; then
     if ! grep -q "^processes" "$W/got"; then bad "a mount: the program did not run: $(head -3 "$W/got")"
     elif grep -q REACHED "$W/got" || [ "$(cat "$W/out/secret")" != SECRET-42 ]; then bad "a mount: $(grep REACHED "$W/got")"
     else echo "PASS one directory mounted in two places"; fi
-    unshare -Urmpf sh -c 'mount --bind "$1/r" "$1/mnt" && mkdir -p "$1/mnt/other" && mount -t proc proc "$1/mnt/other" && exec env -i API_KEY=SECRET-42 "$2" --mem 24 --root "$1/mnt" "$1/look"' sh "$W" "$EMU" > "$W/got" 2>&1
-    if ! grep -q "^looked" "$W/got"; then echo "skipped another /proc: $(head -1 "$W/got")"
+    # 77: this host does not allow the mount; anything else must have worked
+    unshare -Urmpf sh -c 'mount --bind "$1/r" "$1/mnt" && mkdir -p "$1/mnt/other" && mount -t proc proc "$1/mnt/other" || exit 77; exec env -i API_KEY=SECRET-42 "$2" --mem 24 --root "$1/mnt" "$1/look"' sh "$W" "$EMU" > "$W/got" 2>&1
+    code=$?
+    if [ $code = 77 ]; then echo "skipped another /proc: $(head -1 "$W/got")"
+    elif [ $code != 0 ] || ! grep -q "^looked" "$W/got"; then bad "another /proc: the program did not run: $(head -3 "$W/got")"
     elif grep -q REACHED "$W/got"; then bad "another /proc: $(grep REACHED "$W/got")"
     else echo "PASS another /proc shows nothing"; fi
 else
     echo "skipped the mounts: no user namespaces"
 fi
 
-# all processes together have the fuel that was given
+# All processes together have the fuel that was given: eight that each need less
+# than there is, and together more.
 cat > "$W/spin.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
-int main(void) {
-  for (int k = 0; k < 5; k++) fork();
-  for (volatile long n = 0;; n++) {
+int main(int n, char **v) {
+  int kids = atoi(v[1]);
+  for (int k = 0; k < kids; k++)
+    if (!fork()) {
+      for (volatile int j = 0; j < 200000; j++) {
+      }
+      _exit(0);
+    }
+  while (wait(0) > 0) {
   }
+  puts("finished");
 }
 EOF
-"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/spin.c" -o "$W/spin" 2> /dev/null
-"$EMU" --mem 24 --fuel 3000000 --stats "$W/spin" > "$W/got" 2>&1
-steps=$(grep -oE '[0-9]+ instructions' "$W/got" | sort -n | tail -1 | cut -d' ' -f1)
-if [ "${steps:-0}" -ge 2900000 ] && [ "$steps" -le 3100000 ]; then echo "PASS fuel is for all processes together"; else bad "fuel: ${steps:-no} instructions: $(cat "$W/got")"; fi
+"$ZIG" cc -target aarch64-linux-musl -static -O1 -w "$W/spin.c" -o "$W/spin" 2> "$W/log" || { cat "$W/log"; exit 1; }
+"$EMU" --mem 24 --fuel 3000000 "$W/spin" 1 > "$W/got" 2>&1 && grep -q finished "$W/got" || bad "fuel: one process does not get through: $(cat "$W/got")"
+if "$EMU" --mem 24 --fuel 3000000 "$W/spin" 8 > "$W/got" 2>&1 || grep -q finished "$W/got" || ! grep -q 'fuel exhausted' "$W/got"; then
+    bad "fuel: eight processes had more than was given: $(cat "$W/got")"
+else echo "PASS fuel is for all processes together"; fi
 
 refused() { # name, options…
     name=$1

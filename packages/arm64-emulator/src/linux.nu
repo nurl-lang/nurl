@@ -3673,7 +3673,9 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
                 ? != & >> ( mem_r64 . m mem + set * at 8 ) % fd 64 1 0 {
                     ? == ( fd_kind m fd ) 0 { ( poll_answer m - 0 LINUX_EBADF ) ^ v } {}
                     // the end of what is read counts as something to read
-                    ? & != which 3 != ( ppoll_one m fd ev 1 ) 0 {
+                    // an error too, as something to read or to write
+                    : i counts ? == which 1 | | POLLIN POLLHUP POLLERR ? == which 2 | POLLOUT POLLERR 0
+                    ? & != counts 0 != & ( ppoll_one m fd ev 1 ) counts 0 {
                         : i w + * - which 1 words at
                         ( vec_set [i] out w | ( vec_at [i] out w ) << 1 % fd 64 )
                         = ready + ready 1

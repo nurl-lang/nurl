@@ -1525,6 +1525,13 @@ $ `../src/stack.nu`
             : b c6 ?? ( dir_remove ( string_data dir ) ) { T _ → T F e → F }
         }
     }
+    // a name of the root that a writable directory lies over means another one
+    : ~ Machine o ( machine_new 65536 10 F )
+    = . o root ( string_from `/r` )
+    = . o tmp ( string_from `/r/tmp/sub` )
+    ( check `shadowed name` == ( string_len ( gf_in_root o ( string_from `/r/tmp/sub/a` ) ) ) 0 )
+    = . o tmp ( string_from `/r/var` )
+    ( check `name in the root` == ( nurl_str_eq ( string_data ( gf_in_root o ( string_from `/r/var/a` ) ) ) `/var/a` ) 1 )
     // the kernel's own filesystems, where there are such
     ? ( file_exists `/sys/kernel` ) {
         : ~ Machine s ( machine_new 65536 10 F )
