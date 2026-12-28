@@ -1217,6 +1217,139 @@ ed1 a_payload_of_a_result_taken_beside_a_release_of_the_whole "$PAY" __nurl_fn.m
 ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," 's/^  ret void/  call void @__nurl_fn.drop_glue__W(%W %r4)\n&/'
 ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
 ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
+# (AGORA-1946) A destructor nurlc writes owns each part of its value that owns
+# something, and releases each once: a release left out, written twice, or of
+# another part in its place, an arm that releases nothing, a stage with a part
+# missing, one more or run twice, the parts after a destructor that may panic in no
+# journal, or in it beside the one released. What it releases a part by is that
+# part's own: elements no one releases, or another type's, have no answer.
+DES="$D/destructors_nurlc_writes.nu"
+OK1="validated 1, unsupported 0, mismatch 0"; NOA="validated 0, unsupported 1, mismatch 0"
+GP=__nurl_fn.
+gl1() {  # gl1 <what> <function edited> <function asked> <the last line's start> <sed on the first>
+  "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "/^define .*@${GP}$2(/,/^}/{ $5 }" "$TMP/gl.ll" > "$TMP/gl_e.ll"
+  if [ -n "$5" ] && cmp -s "$TMP/gl.ll" "$TMP/gl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  if [ "$4" = "$OK1" ]; then
+    if vok "${GP}$3" "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "${GP}$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
+  case "$("$NURL_CERT" tv "$TMP/gl_e.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn "${GP}$3" | tail -1)" in
+    "$4"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+VD='call void @nurl_vec_drop(i8\* '
+for f in drop__Pair drop_ptr__Pair drop__Held drop__Held.from0 drop__Held.from1 drop__Staged drop__Staged.from1 drop____opt.Pair drop____opt.String.Pair drop____opt.sl..String drop__Vec__Pair drop__String drop__Large drop__Large.from0 drop__Wide drop__Vec__Bomb drop__Bombs.from0; do gl1 "destructor_${f}" "$f" "$f" "$OK1" ""; done
+gl1 a_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d1,/d"
+gl1 a_vec_field_never_released drop__Pair drop__Pair "$MIS" "/$VD%d3,/d"
+gl1 a_destructor_emptied drop__Pair drop__Pair "$MIS" '/^  [%c]/d'
+gl1 a_field_released_twice drop__Pair drop__Pair "$MIS" "s/^  $VD%d1,.*/&\n&/"
+gl1 a_field_released_in_place_of_another drop__Pair drop__Pair "$MIS" "s/^  $VD%d3,.*/  ${VD}%d1, ptr null, i64 1)/"
+gl1 a_vec_whose_elements_nobody_releases drop__Pair drop__Pair "$NOA" "s/ptr @__nurl_fn.drop_ptr__String, i64 %d5/ptr null, i64 1/"
+gl1 a_vec_whose_elements_go_to_another_type_s_destructor drop__Pair drop__Pair "$NOA" "s/drop_ptr__String/drop_ptr__Pair/"
+gl1 a_vec_whose_elements_have_another_size drop__Pair drop__Pair "$NOA" "s/getelementptr %String, %String\*/getelementptr %Pair, %Pair*/"
+gl1 a_destructor_that_calls_itself drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.drop__Pair(%Pair %v)\n&/'
+gl1 an_option_element_s_destructor_emptied drop_ptr__w__opt.String drop_ptr__w__opt.String "$NOA" '/^  [%c]/d'
+gl1 a_destructor_that_hands_on_to_a_function_that_borrows drop__Pair drop__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/'
+gl1 a_destructor_with_another_parameter_name_emptied drop__Pair drop__Pair "$NOA" 's/%Pair %v)/%Pair %q)/;/^  [%c]/d'
+gl1 a_destructor_with_the_name_of_an_address_emptied drop__Pair drop__Pair "$NOA" 's/%Pair %v)/%Pair %p)/;/^  [%c]/d'
+gl1 a_text_s_destructor_with_another_parameter_name_emptied drop__String drop__String "$NOA" 's/%String %v)/%String %q)/;/^  [%c]/d'
+gl1 a_stage_with_another_parameter_name_emptied drop__Held.from1 drop__Held.from1 "$NOA" 's/%p)/%q)/;/^  [%c]/d'
+gl1 an_arm_that_reads_what_the_other_stored drop____opt.String.Pair drop____opt.String.Pair "$NOA" 's/^entry:/&\n  %zp = alloca %__opt.String.Pair/;s/^d:/&\n  store %__opt.String.Pair %v, ptr %zp/;s/^  %q = extractvalue \(%[^ ]*\) %v, 2/  %zv = load \1, ptr %zp\n  %q = extractvalue \1 %zv, 2/'
+# …nor does the shape of `drop__Pair` make a borrowing `Pair_drop` take what a caller owes
+if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core"; then
+  sed '/^define .*@__nurl_fn.drop__Pair(/,/^}/{/^  [%c]/d;s/^  ret void/  call void @__nurl_fn.Pair_drop(%Pair %v)\n&/};/^define .*@__nurl_fn.shown(/,/^}/{/@__dropif_Pair(/d}' "$TMP/gl.ll" > "$TMP/gl_h.ll"
+  vok __nurl_fn.shown "$TMP/gl.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.shown || { echo "FAIL: shown, as compiled"; fail=1; }
+  case "$("$NURL_CERT" tv "$TMP/gl_h.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.shown | tail -1)" in
+    "validated 0, unsupported 1, mismatch 0"*|"validated 0, unsupported 0, mismatch 1"*) echo "ok: a_caller_whose_value_a_borrowing_method_is_given" ;;
+    *) echo "FAIL: a_caller_whose_value_a_borrowing_method_is_given"; fail=1 ;;
+  esac
+fi
+# …nor is another type's destructor an element's own because it loads one first: `drop__Pair`
+# hands the texts of its Vec to `drop_ptr__Pair`, which reads a text and then a Pair
+if "$NURLC" "$DES" > "$TMP/gl.ll" && "$NURLC" --emit-core "$DES" > "$TMP/gl.core"; then
+  sed '/^define .*@__nurl_fn.drop__Pair(/,/^}/s/@__nurl_fn.drop_ptr__String/@__nurl_fn.drop_ptr__Pair/;/^define .*@__nurl_fn.drop_ptr__Pair(/,/^}/s/^entry:/&\n  %z = load %String, ptr %p/' "$TMP/gl.ll" > "$TMP/gl_h.ll"
+  case "$("$NURL_CERT" tv "$TMP/gl_h.ll" --sums "$TMP/gl.core" --journal --core "$TMP/gl.core" --nurlc "$NURLC" --fn __nurl_fn.drop__Pair | tail -1)" in
+    "$NOA"*) echo "ok: a_vec_s_elements_given_to_another_type_s_destructor" ;;
+    *) echo "FAIL: a_vec_s_elements_given_to_another_type_s_destructor"; fail=1 ;;
+  esac
+fi
+gl1 an_element_never_released drop_ptr__Pair drop_ptr__Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
+gl1 an_element_s_destructor_emptied drop_ptr__Pair drop_ptr__Pair "$MIS" "/^  [%c]/d"
+gl1 an_element_released_twice drop_ptr__Pair drop_ptr__Pair "$MIS" "s/^  call void @__nurl_fn.drop__Pair(.*/&\n&/"
+gl1 an_arm_that_releases_nothing drop____opt.String.Pair drop____opt.String.Pair "$MIS" "/@__nurl_fn.drop__Pair(/d"
+gl1 an_arm_that_releases_the_other_arm_s_part drop____opt.String.Pair drop____opt.String.Pair "$MIS" "s/%q = extractvalue \(%[^ ]*\) %v, 2/%q0 = extractvalue \1 %v, 1/;s/^  call void @__nurl_fn.drop__Pair(.*/  %q1 = extractvalue %String %q0, 0\n  ${VD}%q1, ptr null, i64 1)/"
+gl1 an_option_whose_tag_is_never_asked drop____opt.String.Pair drop____opt.String.Pair "$MIS" '/^entry:/,/^x:/{/^x:/!{/^entry:/!d}};s/^x:/  br label %x\n&/'
+gl1 an_option_s_destructor_emptied drop____opt.Pair drop____opt.Pair "$MIS" '/^entry:/!{/^define/!{/^  ret void/!{/^}/!d}}}'
+gl1 a_slice_whose_elements_nobody_releases drop____opt.sl..String drop____opt.sl..String "$MIS" "/@__slice_drop__String(/d"
+gl1 a_slice_whose_elements_are_released_twice drop____opt.sl..String drop____opt.sl..String "$MIS" 's/^  call void @__slice_drop__String(.*/&\n  %zd = bitcast %String* %d0 to i8*\n  call void @__slice_drop__String(i8* %zd, i64 %d2)/'
+gl1 a_slice_whose_elements_are_released_once_its_memory_is_gone drop____opt.sl..String drop____opt.sl..String "$MIS" '/@__slice_drop__String(/{h;d};/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_are_released_before_and_after_its_memory drop____opt.sl..String drop____opt.sl..String "$MIS" '/@__slice_drop__String(/h;/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_are_released_on_one_arm_only drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  call void @__slice_drop__String(.*/  br i1 %t, label %za, label %zb\nza:\n&\n  br label %zb\nzb:/'
+gl1 an_element_s_slice_walked_once_the_element_is_gone drop_ptr__Slices drop_ptr__Slices "$NOA" 's/^  call void @__nurl_fn.drop__Slices(.*/&\n  %z0 = extractvalue %Slices %d1, 1\n  %z1 = extractvalue { %String*, i64 } %z0, 0\n  %z2 = bitcast %String* %z1 to i8*\n  %z3 = extractvalue { %String*, i64 } %z0, 1\n  call void @__slice_drop__String(i8* %z2, i64 %z3)/'
+gl1 a_slice_read_by_its_own_length drop__Slices drop__Slices "$OK1" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/'
+gl1 a_slice_released_by_another_slice_s_length drop__Slices drop__Slices "$NOA" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/;s/i64 %d6)/i64 %zl)/'
+gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl..String "$MIS" "/@nurl_free(/d"
+gl1 a_stage_that_leaves_a_part_out drop__Held.from1 drop__Held "$MIS" "/$VD%d2,/d"
+gl1 a_staged_slice_whose_elements_nobody_releases drop__Staged.from1 drop__Staged "$NOA" "/@__slice_drop__String(/d"
+gl1 a_staged_slice_whose_memory_is_never_released drop__Staged.from1 drop__Staged "$NOA" "/@nurl_free(/d"
+gl1 another_type_s_stage_called drop__Held drop__Held "$NOA" "s/drop__Held.from0(i8/drop__Staged.from0(i8/"
+gl1 another_type_s_stage_in_the_journal drop__Held.from0 drop__Held.from0 "$NOA" "/@nurl_journal_push_drop2(/s/drop__Held.from1/drop__Staged.from1/"
+gl1 a_stage_that_runs_twice drop__Held drop__Held "$MIS" "s/^  call void @__nurl_fn.drop__Held.from0.*/&\n&/"
+gl1 a_stage_entered_past_its_first_part drop__Held drop__Held "$MIS" "s/drop__Held.from0/drop__Held.from1/"
+gl1 the_parts_left_in_no_journal_at_a_panic drop__Held.from0 drop__Held.from0 "$MIS" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_journal_entry_ended_at_another_address drop__Held.from0 drop__Held.from0 "$NOA" 's/^  %d0 = load .*/&\n  %z0 = alloca %Held\n  store %Held %d0, ptr %z0/;s/@nurl_journal_forget_slot(ptr %p)/@nurl_journal_forget_slot(ptr %z0)/'
+gl1 a_journal_entry_never_ended drop__Held.from0 drop__Held.from0 "validated 0," "/@nurl_journal_forget_slot(/d"
+gl1 a_stage_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d"
+gl1 a_vec_whose_elements_drop_may_panic_released_plainly drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
+gl1 a_vec_field_whose_elements_drop_may_panic_released_plainly drop__Bombs.from0 drop__Bombs.from0 "$NOA" 's/@nurl_vec_drop_dtor(/@nurl_vec_drop(/'
+gl1 a_stage_emptied_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" '/^  [%c]/d'
+gl1 a_large_value_with_another_parameter_name_emptied drop__Wide drop__Wide "$NOA" 's/%v\.bv)/%q)/;/^  [%c]/d'
+gl1 a_vec_of_elements_whose_drop_may_panic_emptied drop__Vec__Bomb drop__Vec__Bomb "$NOA" 's/ %v)/ %p)/;/^  [%c]/d'
+gl1 a_part_released_while_the_journal_holds_it drop__Held.from0 drop__Held.from0 "$NOA" 's/^  call void @__nurl_fn.drop__Bomb(.*/  %z1 = extractvalue %Held %d0, 1\n  %z2 = extractvalue %String %z1, 0\n  call void @nurl_vec_drop(i8* %z2, ptr null, i64 1)\n&/;/drop__Held.from1(i8/d;s/^  call void @nurl_journal_forget_slot(.*/&\n  %y1 = extractvalue %Held %d0, 2\n  %y2 = extractvalue %Vec__i64 %y1, 0\n  call void @nurl_vec_drop(i8* %y2, ptr null, i64 1)/'
+gl1 a_released_part_put_in_the_journal drop__Held.from0 drop__Held.from0 "$NOA" '/@nurl_journal_push_drop2(/{h;d};/^  %d0 = load /{s/$/\n  %z1 = extractvalue %Held %d0, 1\n  %z2 = extractvalue %String %z1, 0\n  call void @nurl_vec_drop(i8* %z2, ptr null, i64 1)/;G};/drop__Held.from1(i8/d;s/^  call void @nurl_journal_forget_slot(.*/&\n  %y1 = extractvalue %Held %d0, 2\n  %y2 = extractvalue %Vec__i64 %y1, 0\n  call void @nurl_vec_drop(i8* %y2, ptr null, i64 1)/'
+gl1 an_element_s_destructor_that_loads_another_type drop_ptr__Pair drop_ptr__Pair "$NOA" 's/%Pair/%Bomb/g;s/drop__Pair(/drop__Bomb(/'
+GP=
+gl1 a_slice_whose_helper_skips_an_element __slice_drop__String __nurl_fn.drop____opt.sl..String "$NOA" 's/\[ 0, %entry \]/[ 1, %entry ]/'
+GP=__nurl_fn.
+gl1 an_element_s_destructor_that_loads_a_number drop_ptr__Pair drop_ptr__Pair "$NOA" '/^  [%c]/d;s/^  ret void/  %q = bitcast i8* %p to i64*\n  %r = load i64, i64* %q\n&/'
+gl1 a_destructor_of_the_whole_given_an_address drop__Pair drop__Pair "$NOA" 's/%Pair %v)/i8* %p)/;s/^  %d0 = /  %v = load %Pair, ptr %p\n&/;/^  %d[2-5] = /d;/i64 %d5)/d'
+gl1 a_vec_whose_elements_function_releases_nothing drop_ptr__Pair drop__Vec__Pair "$NOA" '/@__nurl_fn.drop__Pair(/d'
+gl1 a_vec_whose_elements_function_takes_a_value drop_ptr__Pair drop__Vec__Pair "$NOA" 's/(i8\* %p)/(%Pair %v)/;s/^entry:/&\n  %p = alloca %Pair\n  store %Pair %v, ptr %p/;s/^  %d0 = bitcast i8\* %p to %Pair\*$//;s/%Pair\* %d0/ptr %p/'
+gl1 an_element_s_function_that_takes_a_value drop_ptr__Pair drop_ptr__Pair "$NOA" 's/(i8\* %p)/(%Pair %v)/;s/^entry:/&\n  %p = alloca %Pair\n  store %Pair %v, ptr %p/;s/^  %d0 = bitcast i8\* %p to %Pair\*$//;s/%Pair\* %d0/ptr %p/'
+gl1 a_part_s_destructor_that_takes_an_address drop__Pair drop_ptr__Pair "$NOA" 's/(%Pair %v)/(i8* %v)/'
+gl1 a_large_value_whose_stages_start_past_its_first_part drop__Large drop__Large "$MIS" "s/drop__Large.from0(i8/drop__Large.from1(i8/"
+gl1 a_large_value_never_released drop__Large drop__Large "$MIS" "/drop__Large.from0(/d"
+gl1 a_large_value_read_from_past_its_start drop__Large drop__Large "$NOA" "s/%v.bv, i64 0/%v.bv, i64 8/"
+gl1 a_large_value_whose_text_is_never_released drop__Wide drop__Wide "$MIS" "/$VD/d"
+gl1 a_large_value_whose_text_is_released_twice drop__Wide drop__Wide "$MIS" "s/^  $VD.*/&\n&/"
+gl1 a_stage_of_a_large_value_left_out drop__Large.from1 drop__Large "$MIS" "/$VD/d"
+gl1 a_stage_not_read_whose_own_panic_loses_a_part drop__Held.from0 drop__Held "$NOA" "/@nurl_journal_push_drop2(/d;/@nurl_journal_forget_slot(/d;s/%p\\b/%q/g"
+gl1 a_stage_that_leaves_its_part_out_asked_by_itself drop__Held.from1 drop__Held.from1 "$NOA" "0,/$VD/{/$VD/d}"
+gl1 the_part_released_in_the_journal_at_its_panic drop__Held.from0 drop__Held.from0 "$MIS" "s/\(@nurl_journal_push_drop2(.*\)from1/\1from0/"
+# (the helpers beside them: the frame nurlc writes, word for word, around such a body)
+GP=
+for f in __dropif_Pair __dropif_Slices __dropif___opt.Pair __dropifv_String __dropifv_sl..String __slice_drop__String __slice_drop__Vec__event __jglue_Bomb nurl_closure_drop; do gl1 "helper_${f}" "$f" "$f" "$OK1" ""; done
+gl1 a_loop_that_skips_the_first_element __slice_drop__String __slice_drop__String "$NOA" 's/\[ 0, %entry \]/[ 1, %entry ]/'
+gl1 a_loop_that_releases_every_other_element __slice_drop__String __slice_drop__String "$NOA" 's/add i64 %i, 1/add i64 %i, 2/'
+gl1 a_loop_that_releases_one_element_over_and_over __slice_drop__String __slice_drop__String "$NOA" 's/%ep = getelementptr %String, %String\* %b, i64 %i/%ep = getelementptr %String, %String* %b, i64 0/'
+gl1 a_loop_that_releases_none __slice_drop__String __slice_drop__String "validated 0," "/$VD/d"
+gl1 a_loop_that_releases_each_twice __slice_drop__String __slice_drop__String "validated 0," "s/^  $VD.*/&\n&/"
+gl1 a_drop_flag_read_the_other_way_round __dropif_Pair __dropif_Pair "$NOA" 's/label %d, label %x/label %x, label %d/'
+gl1 a_drop_flag_not_asked __dropif_Pair __dropif_Pair "$NOA" 's/br i1 %c, label %d, label %x/br label %d/'
+gl1 a_flagged_drop_that_releases_nothing __dropif_Pair __dropif_Pair "validated 0," '/drop__Pair(/d'
+gl1 a_flagged_drop_that_releases_twice __dropif_Pair __dropif_Pair "validated 0," 's/^  call void @__nurl_fn.drop__Pair(.*/&\n&/'
+gl1 a_flagged_drop_of_another_type __dropif_Pair __dropif_Pair "validated 0," 's/@__nurl_fn.drop__Pair(/@__nurl_fn.drop__Slices(/'
+gl1 a_flagged_drop_that_reads_a_slice_as_one_of_numbers __dropifv_sl..String __dropifv_sl..String "$NOA" 's/%String\*/i64*/g; /@__slice_drop__String(/d'
+gl1 a_flagged_drop_that_reads_an_option_as_another __dropif___opt.Pair __dropif___opt.Pair "$NOA" 's/%__opt.Pair/%__opt.String/g; s/drop____opt.Pair/drop____opt.String/'
+gl1 a_loop_over_elements_whose_drop_may_panic __slice_drop__Bomb __slice_drop__Bomb "$NOA" '/^  [%cr]/d;s/^entry:/&\n  %b = bitcast i8* %p to %Bomb*\n  br label %h\nh:\n  %i = phi i64 [ 0, %entry ], [ %i2, %l ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %l, label %x\nl:\n  %ep = getelementptr %Bomb, %Bomb* %b, i64 %i\n  %ev = load %Bomb, %Bomb* %ep\n  call void @__nurl_fn.drop__Bomb(%Bomb %ev)\n  %i2 = add i64 %i, 1\n  br label %h\nx:\n  ret void/'
+gl1 a_runtime_loop_given_another_type_s_release __slice_drop__Bomb __slice_drop__Bomb "$NOA" 's/@__elem_drop__Bomb/@__elem_drop__Held/'
+gl1 a_runtime_loop_with_another_type_s_size __slice_drop__Bomb __slice_drop__Bomb "$NOA" 's/getelementptr %Bomb,/getelementptr %Held,/'
+gl1 the_elements_of_a_released_slice_left __dropifv_sl..String __dropifv_sl..String "validated 0," '/@__slice_drop__String(/d'
+gl1 the_glue_of_another_type_in_the_journal __jglue_Bomb __jglue_Bomb "$NOA" 's/@__nurl_fn.drop_glue__Bomb(/@__nurl_fn.drop_glue__Pair(/'
+gl1 a_closure_drop_that_drops_nothing nurl_closure_drop nurl_closure_drop "$NOA" '/@nurl_closure_drop_nonnull(/d'
+GP=__nurl_fn.
 # (a part taken out of a result a second time, once the first is released)
 # (`made` takes a payload of its own; the edits, one out of another result)
 AGN='s/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zc = call { i1, %String } @__nurl_fn.mk(i64 1)\n  %zq = extractvalue { i1, %String } %zc, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\nMORE&/'
@@ -1730,7 +1863,7 @@ else echo "FAIL: a_view_of_the_environment_given_a_drop_flag not refused"; fail=
 # 2m. (AGORA-1106) a runtime call that cannot panic by its arguments:
 # `nurl_closure_drop` of a null environment returns at once
 # (runtime_core.c), so an owner no journal entry covers stays sound across
-# it. The environment made non-null (its destructor may panic): caught
+# it. The environment made non-null, its destructor one that may panic: caught
 RF="$ROOT/compiler/tests/recover_fiber_interleave.nu"
 "$NURLC" "$RF" > "$TMP/rf.ll" || exit 1
 "$NURLC" --emit-core "$RF" > "$TMP/rf.core" || exit 1
@@ -1739,6 +1872,10 @@ RFJ=(--sums "$TMP/rf.core" --journal --core "$TMP/rf.core" --nurlc "$NURLC" --fn
 vok "$RFF" "$TMP/rf.ll" "${RFJ[@]}" || { echo "FAIL: a closure drop of a null environment counted as one that may panic"; fail=1; }
 awk -v F="$RFF" 'index($0, "define void @" F "(") == 1 {m=1} { if (m && $0 ~ /call void @nurl_closure_drop\(i8\* null\)/) sub(/i8\* null/, "i8* %__env"); print } m && /^}/ { m = 0 }' "$TMP/rf.ll" > "$TMP/rf_env.ll"
 cmp -s "$TMP/rf.ll" "$TMP/rf_env.ll" && { echo "FAIL: rf's edit did not apply"; fail=1; }
+# (AGORA-1946: as nurlc has it, a release runs an env destructor of the module: one
+# that panics is put beside them. Without it nothing panics)
+vok "$RFF" "$TMP/rf_env.ll" "${RFJ[@]}" || { echo "FAIL: an environment's release counted as one that may panic in a module with no env destructor that does"; fail=1; }
+printf 'define void @__cenv_drop.zz(i8* %%env) {\nentry:\n  call void @nurl_panic(i8* null)\n  ret void\n}\n' >> "$TMP/rf_env.ll"
 case "$("$NURL_CERT" tv "$TMP/rf_env.ll" "${RFJ[@]}" | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_closure_environment_dropped_past_an_unjournaled_owner caught" ;;
   *) echo "FAIL: a_closure_environment_dropped_past_an_unjournaled_owner not caught"; fail=1 ;;

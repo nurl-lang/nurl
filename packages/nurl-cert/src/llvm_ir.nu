@@ -446,18 +446,22 @@ $ `util.nu`
     ? ( ll_at t p `volatile ` ) { = p + p 9 } {
         ? ( ll_at t p `atomic ` ) { = p + p 7 } {}
     }
-    : ( Vec String ) ops ( ll_split_top t p n )
-    ? < ( vec_len [String] ops ) 2 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    : String op0 ( string_clone ( vec_at [String] ops 0 ) )
-    : String op1 ( string_trim ( vec_at [String] ops 1 ) )
-    : ( Slice u ) t0 ( slice_of_str ( string_data op0 ) )
-    : ~ i e0 0
-    : String ty ?? ( ll_take_type t0 0 e0 ) {
+    // (the type, a comma, then the pointer up to the next comma: read in place)
+    : ~ i e0 p
+    : String ty ?? ( ll_take_type t p e0 ) {
         T s0 → s0
         F → { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } }
     }
-    : String tail0 ( ll_trim_window t0 e0 ( slice_len [u] t0 ) )
-    ? > ( string_len tail0 ) 0 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : i cm ( ll_skip_ws t e0 n )
+    ? | >= cm n != ( slice_byte t cm ) 44 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    : ~ i z + cm 1
+    : ~ i depth 0
+    ~ & < z n | > depth 0 != ( slice_byte t z ) 44 {
+        : i c ( slice_byte t z )
+        ? ( ll_is_open c ) { = depth + depth 1 } { ? ( ll_is_close c ) { = depth - depth 1 } {} }
+        = z + z 1
+    }
+    : String op1 ( ll_trim_window t + cm 1 z )
     : LlOp po ( ll_operand ( string_data op1 ) T )
     ? ! . po ok { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     ^ @ LlLoad { 1 reg ty . po val }
@@ -1141,7 +1145,10 @@ $ `util.nu`
                 : String pn ( ll_last_word ( string_data pa ) )
                 ? ( ll_is_reg ( string_data pn ) ) {
                     ( vec_push [String] params pn )
-                    ( vec_push [String] ptypes pty )
+                    // (AGORA-1946: a destructor's large value, `ptr byval(%T) align 8
+                    // %v.bv`: the type it points at with it. tv_glue.nu reads it.)
+                    : i bv ? ( nc_is ( vec_at [String] params - ( vec_len [String] params ) 1 ) `%v.bv` ) ( nurl_str_find ( string_data pa ) `) align ` ) -1
+                    ( vec_push [String] ptypes ? && > bv 0 ( string_starts_with pa `ptr byval(` ) ( string_substr pa 0 + bv 1 ) pty )
                 } {
                     = unread T
                 }
@@ -1872,7 +1879,7 @@ $ `util.nu`
     : ~ i fi 0
     ~ < fi nf {
         : LlFn f ( vec_at [LlFn] fns fi )
-        ( ll_map_set def_fns ( string_data . f name ) ? ( __ll_idle_glue f named_idx named_vals ) 2 1 )
+        ? ! ( ll_map_has def_fns ( string_data . f name ) ) { ( ll_map_set def_fns ( string_data . f name ) ? ( __ll_idle_glue f named_idx named_vals ) 2 1 ) } {}
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
             = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )

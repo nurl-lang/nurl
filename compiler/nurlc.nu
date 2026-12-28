@@ -2677,6 +2677,7 @@ unsafe @ agg_field_count i syms s ot → i {
     // (The name a call's type argument comes down to - under any `?` /
     // `??` / `*` - is judged here, where it is written: AGORA-861.)
     ? ( is_ident_tok tt ) { ( __vis_check_targ lex ( nurl_lex_val lex ) ) } {}
+    ? ! ( __type_starts tt ) { ( die lex ( nurl_str_cat3 `a '[' right after a function's name opens type arguments, up to a ']', and this is ` ( tok_here lex ) `. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.` ) ) } {}
     ^ ( capture_type_arg_src lex )
 }
 
@@ -126844,6 +126845,7 @@ unsafe @ __tb_pad i lex i nl → v {
     : i __gc_sig_start ( nurl_lex_cur_start lex )
     ~ & & != ( nurl_lex_type lex ) TT_ARROW != ( nurl_lex_type lex ) TT_LBRACE
     != ( nurl_lex_type lex ) TT_EOF {
+        ? == ( nurl_lex_type lex ) TT_EQ { ( die lex ( nurl_str_cat3 `a parameter of the generic function '` fname `' cannot carry a default value. Drop the '= …' and pass the argument in every call.` ) ) } {}
         ( nurl_lex_advance lex )
     }
     ? == ( nurl_lex_type lex ) TT_ARROW
