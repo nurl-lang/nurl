@@ -6465,18 +6465,22 @@ else bad "a destructor beside an open main (certify rc $crc, verify rc $vrc)"; t
 # with no term: said, and not left out with main's body)
 cat > "$UR/nurlc_malformed" <<EOF
 #!/usr/bin/env bash
-case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed 's/ call total 1 / call total 7 /'; exit "\${PIPESTATUS[0]}" ;; esac
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | sed "s/ call \$MALFORM 1 / call \$MALFORM 7 /"; exit "\${PIPESTATUS[0]}" ;; esac
 exec "$NURLC" "\$@"
 EOF
 chmod +x "$UR/nurlc_malformed"
-"$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
-if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" <<'EOF'
+# (total: in main's own body; nurl_print: in an unsafe function, which is not
+# translated, so that its stub is what meets it)
+for f in total:main nurl_print:shown; do
+MALFORM="${f%:*}" "$C" certify "$UR/function_with_no_term.nu" --nurlc "$UR/nurlc_malformed" --formal "$ROOT/formal" --out "$UR/mf.cert" > "$UR/mf.out" 2>&1; crc=$?
+if [ "$crc" != 0 ] && grep -q "internal: malformed" "$UR/mf.out" && python3 - "$UR/mf.cert/manifest.json" "${f#*:}" <<'EOF'
 import json, sys
-f = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}["main"]
-assert f["status"] == "error" and "internal: malformed" in f["reason"], f
+m = json.load(open(sys.argv[1])); f = {f["name"]: f for f in m["coverage"]["functions"]}[sys.argv[2]]
+assert m["program"]["verdict"] == "unsupported" and (f["name"] != "main" or f["status"] == "error"), (m["program"], f)
 EOF
-then ok "a core IR its reader cannot read, beside a function with no term: said so"
-else bad "a malformed core IR beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+then ok "a core IR its reader cannot read in ${f#*:}, beside a function with no term: said so"
+else bad "a malformed core IR in ${f#*:} beside a function with no term (rc $crc)"; head -3 "$UR/mf.out" | sed 's/^/        /'; fi
+done
 # (…but a function whose own name ends in `internal` is one like any other)
 sed 's/raw_of/raw_internal/g' "$UR/function_with_no_term.nu" > "$UR/named_internal.nu"
 if "$C" certify "$UR/named_internal.nu" "${CA[@]}" > "$UR/ni.out" 2>&1 && grep -q "left out: 3 function" "$UR/ni.out"; then
@@ -6503,6 +6507,42 @@ ntamper "main's stub closed again in the term" "Claims.lean is the claims' templ
 ntamper "the row of the functions left out dropped" "the trust ledger is the one certify writes" 'm["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
 ntamper "that row dropped, main's stub written with other spaces" "the trust ledger is the one certify writes" 't = t.replace("body := (.seq .panic .panic)", "body := ( .seq  (.panic)\n      .panic )"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
 ntamper "that row dropped, main's stub written with a type said of a part" "Program.lean only defines the program" 't = t.replace("body := (.seq .panic .panic)", "body := (.seq (.panic : Stmt) .panic)"); m["ledger"] = [r for r in m["ledger"] if r["id"] != "left-out-functions"]'
+# (a whole bundle forged: main's stub written as a constructor, which no
+# reader of the text looks for, the claims the closed template's, and nothing
+# that names the functions left out)
+python3 - "$UR/function_with_no_term.cert" "$UR/forged.cert" <<'EOF'
+import json,hashlib,sys,shutil
+src,dst=sys.argv[1:3]; shutil.rmtree(dst,ignore_errors=True); shutil.copytree(src,dst)
+rd=lambda f: open(dst+'/'+f,encoding='utf-8').read()
+def wr(f,t): open(dst+'/'+f,'wb').write(t.encode())
+t=rd('Program.lean'); a='''  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
+    outHolds := [], body := (.seq .panic .panic), nvars := 0 }'''
+assert t.count(a)==1; t=t.replace(a,'  .mk [] .int false [] [] [] (.seq .panic .panic) 0 [] false [] []'); wr('Program.lean',t)
+c=rd('Claims.lean')
+for a,b in (("C.CompletesOpen assumed","C.Completes assumed"),("C.AssumedOK (C.openA assumed P P') P'","C.AssumedOK assumed P'"),("_open verdict","_cond verdict")): c=c.replace(a,b)
+E1,E2=" and the ones left out keep the language's rules,",","; F1,F2=" ja pois jätetyt kielen sääntöjä,",","
+c=c.replace(E1,E2).replace(F1,F2); wr('Claims.lean',c)
+m=json.loads(rd('manifest.json'))
+m['ledger']=[r for r in m['ledger'] if r['id']!='left-out-functions']
+for q in m['claims']:
+    q['premises']=[p for p in q['premises'] if p!='left-out-functions']
+    q['sentence']={k:v.replace(E1,E2).replace(F1,F2) for k,v in q['sentence'].items()}
+m['hashes']['program_lean']=hashlib.sha256(t.encode()).hexdigest(); m['hashes']['claims_lean']=hashlib.sha256(c.encode()).hexdigest()
+wr('manifest.json',json.dumps(m,indent=2,ensure_ascii=False)+'\n')
+EOF
+if "$C" verify "$UR/forged.cert" --formal "$ROOT/formal" > "$UR/w.out" 2>&1; then bad "verify: a bundle that hides its open main: accepted"
+elif grep -q "FAIL  assumed functions in Program.lean match" "$UR/w.out" && ! grep -q "FAIL  .*hashes as recorded" "$UR/w.out"; then ok "verify: a bundle that hides its open main: refused"
+else bad "verify: a bundle that hides its open main: refused, but not for it"; grep FAIL "$UR/w.out" | head -5 | sed 's/^/        /'; fi
+cp packages/nurl-cert/tests/function_with_no_term_calls_main.nu "$UR/"
+if "$C" certify "$UR/function_with_no_term_calls_main.nu" "${CA[@]}" > "$UR/cm.out" 2>&1 && python3 - "$UR/function_with_no_term_calls_main.cert/manifest.json" <<'EOF'
+import json, sys
+st = {f["name"]: f for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+assert st["total"]["status"] == "conditional" and st["again"]["status"] == "unsupported", st
+assert "as main, which it calls" in st["again"]["reason"], st["again"]
+EOF
+then ok "a function that calls an open main has no term either: left out, the rest checked"
+else bad "a function that calls an open main"; head -4 "$UR/cm.out" | sed 's/^/        /'; fi
+ntamper "why main is open, there and in the ledger" "coverage.functions statuses, reasons and counts" 'import json; f = next(f for f in m["coverage"]["functions"] if f["name"] == "main"); m = json.loads(json.dumps(m).replace(json.dumps(f["reason"])[1:-1], "nothing of note"))'
 ntamper "a claim that does not name that row" "the claims are the template's" 'm["claims"][0]["premises"].remove("left-out-functions")'
 ntamper "a function left out for no reason" "coverage.functions statuses, reasons and counts" 'next(f for f in m["coverage"]["functions"] if f["name"] == "shown")["reason"] = ""'
 

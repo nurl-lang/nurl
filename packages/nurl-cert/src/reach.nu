@@ -312,6 +312,9 @@ $ `coreir.nu`
         ? l { ( vec_push [i] work k ) } {}
         = k + k 1
     }
+    // (`main` stays, but as a stub that says nothing: what calls it has no
+    // more of a term than what calls one that is cut)
+    ? ! ( vec_at [b] gone mi ) { ( vec_put [b] gone mi T ) ( vec_push [i] work mi ) } {}
     : ~ i h 0
     ~ < h ( vec_len [i] work ) {
         : ( Vec i ) fr ( vec_clone [i] ( vec_at [( Vec i )] from ( vec_at [i] work h ) ) )

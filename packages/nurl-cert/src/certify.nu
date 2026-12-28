@@ -272,6 +272,8 @@ open A2 C
     ~ < k ( vec_len [TlMiss] . tr miss ) {
         : TlMiss m ( vec_at [TlMiss] . tr miss k )
         ? ( __ct_unread . m why ) { ^ ( string_clone . m why ) } {}
+        // (or the attempt to assume it met one)
+        ? ( __ct_unread . m nostub ) { ^ ( string_clone . m nostub ) } {}
         = k + k 1
     }
     ^ ( string_new )
@@ -286,7 +288,7 @@ open A2 C
         : ~ i k 0
         ~ < k ( vec_len [TlMiss] miss ) {
             : TlMiss m ( vec_at [TlMiss] miss k )
-            : b unread ( __ct_unread . m why )
+            : b unread | ( __ct_unread . m why ) ( __ct_unread . m nostub )
             ? ? == round 0 unread ! unread { ( vec_push [TlMiss] out @ TlMiss { ( string_clone . m name ) ( string_clone . m why ) ( string_clone . m nostub ) } ) } {}
             = k + k 1
         }

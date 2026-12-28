@@ -783,7 +783,11 @@ $ `summaries.nu`
                 // for the reason the translation gives now)
                 ? ( reach_left . tr0 cut ( string_data . ( vec_at [FnRow] fns_d fk ) name ) ) {
                     = good & ( nc_is hst `unsupported` ) ( string_eq hwhy ( cert_miss_why . tr0 miss ( string_data . ( vec_at [FnRow] fns_d fk ) name ) ) )
-                } { ? assumed_f { = good ( nc_is hst `unsupported` ) } {
+                } { ? assumed_f {
+                        // (…so is an open `main`: the row of what is assumed
+                        // of it is made from this one)
+                        = good & ( nc_is hst `unsupported` ) | ! & ( cert_open ptext0 ) ( nc_is . ( vec_at [FnRow] fns_d fk ) name `main` ) ( string_eq hwhy ( cert_miss_why . tr0 miss `main` ) )
+                    } {
                         = good & ( string_eq hst fst_c ) ( string_eq hwhy preason )
                     } }
             } {

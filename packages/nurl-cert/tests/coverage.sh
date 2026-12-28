@@ -27,7 +27,8 @@
 #                    3 GB of available memory, 10 GB for tests)
 #         COV_OUT    keep the bundles here (default: a temporary directory);
 #                    a program whose bundle is there already is not certified
-#                    again, so a corpus can be run in parts and resumed
+#                    again, so a corpus can be run in parts and resumed; one
+#                    that another nurlc, nurl-cert or formal/ made is
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
@@ -62,6 +63,14 @@ done
 [ -x "$CERT" ] || { echo "coverage.sh: no nurl-cert at $CERT" >&2; exit 2; }
 if [ -n "${COV_OUT:-}" ]; then mkdir -p "$COV_OUT"; OUT="$(cd "$COV_OUT" && pwd)"; else
     OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
+fi
+
+# What made the bundles there: another nurlc, nurl-cert or formal/ may say
+# something else of the same program, so theirs are made again.
+made="$( { sha256sum < "$NURLC"; sha256sum < "$CERT"; find formal -name '*.lean' -not -path '*/.lake/*' | LC_ALL=C sort | xargs sha256sum; } | sha256sum | cut -d' ' -f1)"
+if [ "$(cat "$OUT/made-by" 2>/dev/null)" != "$made" ]; then
+    find "$OUT" -mindepth 2 -maxdepth 2 -name '*.cert' -exec rm -rf {} +
+    printf '%s\n' "$made" > "$OUT/made-by"
 fi
 
 # The programs of a corpus, one per line: `<bundle name> <source>`.
