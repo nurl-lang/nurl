@@ -207,6 +207,9 @@ theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
   `main` from every start they can leave. The binary never releases what
   such a global holds, nor does the model, and the leak claim says so ("but
   what its module globals hold"). A use of the global is a share of its own.
+  A global that is a number, a `FiberLocal`'s key, owns nothing to share: the
+  term declares a lock over it, made by a function of the term's own that calls
+  the program's `make`, and a use of it is any number (`C.Elab.numMakes`).
   Not certified: a global whose type does not synchronise itself in the
   model, and one made by a function that can start a thread or a fiber
   (`cert_make_starts_thread`, asked again by `verify`): the model makes the

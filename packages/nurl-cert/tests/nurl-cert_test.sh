@@ -5093,6 +5093,48 @@ if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$RB/init.out" &&
     && grep -q '"enc-globals"' "$RB/init.cert/manifest.json"; then
     ok "a global set at start by a function: the term declares it with what makes it, the kernel builds that term itself, and the leak claim says what the global keeps (AGORA-1639)"
 else bad "a global set at start by a function (AGORA-1639, rc=$irc, verify $vrc)"; head -5 "$RB/init.out" "$RB/init.vout"; fi
+# (AGORA-1752) A global that is a number, a `FiberLocal`'s key, owns nothing: a
+# function of the term's own calls what makes it and hands back a lock over it.
+# Three globals, the one between them a Mutex, made in the binary's order, and
+# read by `main`: the number from nowhere.
+cat > "$RB/numinit.nu" <<'EOF3'
+$ `stdlib/std/fiber_local.nu`
+$ `stdlib/std/thread.nu`
+
+: Num { i n }
+
+@ key → ( FiberLocal Num ) { ^ ( fiber_local_new [Num] ) }
+
+@ gate → Mutex { ^ ( mutex_new ) }
+
+: ( FiberLocal Num ) g_n ( key )
+
+: Mutex g_lock ( gate )
+
+: ( FiberLocal Num ) g_m ( key )
+
+@ main → i {
+    ( mutex_lock g_lock )
+    : ?Num _n ( fiber_local_set [Num] g_n @ ?Num { T @ Num { 7 } } )
+    : ?Num _m ( fiber_local_set [Num] g_m @ ?Num { F } )
+    ( mutex_unlock g_lock )
+    ?? ( fiber_local_get [Num] g_n ) { T x → { ( nurl_print ( nurl_str_int . x n ) ) } F → {} }
+    ^ 0
+}
+EOF3
+"$C" certify "$RB/numinit.nu" "${CA[@]}" --out "$RB/numinit.cert" > "$RB/numinit.out" 2>&1; irc=$?
+"$C" verify "$RB/numinit.cert" --formal "$ROOT/formal" > "$RB/numinit.vout" 2>&1; vrc=$?
+if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^accepted" "$RB/numinit.out" && grep -q "term: Cert.elab" "$RB/numinit.out" \
+    && python3 - "$RB/numinit.cert/Program.lean" <<'EOF3'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+g = re.findall(r"\((\d+), \(\.lk \.int\)\)", re.search(r"^def globals .*$", t, re.M).group(0))
+calls = lambda k: re.search(r"def fn%s : Fn :=.*?\.block \(\.letcall 1 (\d+) \[\] \(\.seq \(\.assign 0 \(\.lockNew \.int 1\)\)" % k, t, re.S)
+a, c = calls(g[0]), calls(g[2])
+sys.exit(0 if len(g) == 3 and len(set(g)) == 3 and a and c and a.group(1) == c.group(1) and ".glob 0" not in t and ".glob 2" not in t else 1)
+EOF3
+then ok "a global that is a number is made behind a lock, in its place among the others, and its use is a number from nowhere (AGORA-1752)"
+else bad "a global that is a number (AGORA-1752, rc=$irc, verify $vrc)"; head -5 "$RB/numinit.out" "$RB/numinit.vout"; fi
 # The declaration made another function's, or taken out, the manifest's hash
 # made to agree: it is no term of the words.
 gone=0

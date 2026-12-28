@@ -2,6 +2,10 @@
 
 ## [0.21.3] — 2026-12-27
 
+### Added
+
+- **A program with a global `FiberLocal` is certified** (AGORA-1752): `: ( FiberLocal Num ) g ( make )` was `refused`, for the key such a global holds is a number, which owns nothing that A3.6's declaration could share. The term declares a lock over the number, by a function of its own that calls the program's `make`, so the `make` runs in its place among the others; a use of the global is any number. The kernel builds the same term from the core IR.
+
 ### Fixed
 
 - **`tv` accepted a closure that gave a capture away without telling its owner** (AGORA-1874). The body of a closure marks a captured value it gives away, in the environment or by the drop flag of the frame that made it, and whoever owns the value releases it only where the mark is absent. `tv` did not read the marks: with one left out, a double release, the body was `validated`. Each capture's mark is now read as its drop flag, and a capture with no mark as lent, so a mark left out, written for another capture, or written with the value given to nobody is not validated. Which mark is which capture's is read off the function that makes the environment and off its destructor.
