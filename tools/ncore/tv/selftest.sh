@@ -43,12 +43,13 @@ cat > "$TMP/nurl-cert-ref" <<WRAP
 if [ "\$1" = tv ]; then
   f="$REF_DIR/r\$\$.\$RANDOM.lean"
   out="\$("$NURL_CERT" "\$@" --refute-lean "\$f")"; rc=\$?
-  printf '%s\n' "\$out"
   # every refusal of this run must come with a theorem: its count, recorded
   n=\$(printf '%s\n' "\$out" | tail -1 | sed -n 's/^validated [0-9]*, unsupported [0-9]*, mismatch \([0-9][0-9]*\).*/\1/p')
   # no summary (the refutation not written, a crash): a sentinel the gate checks
   [ -n "\$n" ] || { printf '%s\n' "\$*" > "\$f.broken"; n=0; }
   if [ "\$n" -gt 0 ]; then echo "\$n" > "\$f.expect"; else rm -f "\$f"; fi
+  # (last: a reader that has seen enough closes the pipe, which ends this)
+  printf '%s\n' "\$out"
   exit \$rc
 fi
 exec "$NURL_CERT" "\$@"
@@ -1157,6 +1158,11 @@ ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
   "$NURLC" "$2" > "$TMP/lw.ll" && "$NURLC" --emit-core "$2" > "$TMP/lw.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
   sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
   if [ -n "$5" ] && cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  # (a positive control: its graph checked by the kernel too)
+  if [ "$4" = "validated 1, unsupported 0, mismatch 0" ]; then
+    if vok "$3" "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
   case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3" | tail -1)" in
     "$4"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
@@ -1196,6 +1202,50 @@ ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __c
 # (AGORA-1884: a type of the program's with the name of a register that holds a
 # value of the body's own: the call's argument has that type, and is another value)
 ed1 a_value_named_as_the_type_of_an_argument_is_not_given_away "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zq = load %String, ptr %zo\\n  %zc = call i1 ${GC}(i8* ${GE}, %zq undef)\\n  br i1 %r0, label %zd, label %zx}"
+# (AGORA-1937, AGORA-1943) A payload read out of a value is a view of it, and its
+# own only where a call's result that is the function's gives it up. Handed on with
+# no copy, released, taken twice, or beside a release of the whole: not validated,
+# nor a value released by a destructor's body twice, or read after that
+PAY="$D/payload_read_out_of_a_value.nu"
+PCL=$("$NURLC" "$PAY" | sed -n 's/^define i64 @\(__closure_[0-9]*\)(i8\* %__env, %E .*/\1/p')
+for f in named on_the_spot reads made drop__W; do ed1 "payload_program_${f}" "$PAY" "__nurl_fn.$f" "validated 1, unsupported 0, mismatch 0" ""; done
+ed1 a_parameter_stored_back_into_its_own_slot "$PAY" "$PCL" "validated 1, unsupported 0, mismatch 0" ""
+for f in named on_the_spot; do ed1 "a_lent_payload_handed_on_with_no_copy_in_${f}" "$PAY" "__nurl_fn.$f" "validated 0," 's/^\(  %r[0-9]* = \)call %String @__nurl_clone_String(%String \(%r[0-9]*\))/\1insertvalue %String \2, i8* null, 7/;s/insertvalue %String \(%r[0-9]*\), i8\* null, 7/load %String, %String* %r10/'; done
+ed1 a_lent_payload_released "$PAY" __nurl_fn.reads "validated 0," 's/^  ret i64 %r15/  call void @__nurl_fn.drop__String(%String %r13)\n&/'
+ed1 a_payload_of_a_result_taken_twice "$PAY" __nurl_fn.made "validated 0," 's/^  ret i64 %r11/  %zq = extractvalue { i1, %String } %r0, 1\n  %zr = call i64 @__nurl_fn.eat(%String %zq)\n&/'
+ed1 a_payload_of_a_result_taken_beside_a_release_of_the_whole "$PAY" __nurl_fn.made "validated 0," 's/^  ret i64 %r11/  call void @__dropifv___opt.String(i1 true, { i1, %String } %r0)\n&/'
+ed1 a_value_released_twice_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," 's/^  ret void/  call void @__nurl_fn.drop_glue__W(%W %r4)\n&/'
+ed1 a_value_not_released_by_its_destructor_s_body "$PAY" __nurl_fn.drop__W "validated 0," '/@__nurl_fn.drop_glue__W(/d'
+ed1 a_parameter_s_slot_given_a_fresh_value_between "$PAY" "$PCL" "validated 0," 's/^  \(%r[0-9]*\) = load %E, ptr \(%r[0-9]*\)$/&\n  %zs = call %String @__nurl_fn.string_new()\n  %zp = extractvalue %String %zs, 0\n  %zi = ptrtoint ptr %zp to i64\n  %ze = insertvalue %E zeroinitializer, i64 %zi, 1\n  store %E %ze, %E* \2/'
+# (a part taken out of a result a second time, once the first is released)
+# (`made` takes a payload of its own; the edits, one out of another result)
+AGN='s/^entry:/&\n  %zs = alloca %String\n  %zt = alloca %String/;s/^  ret i64 %r11/  %zc = call { i1, %String } @__nurl_fn.mk(i64 1)\n  %zq = extractvalue { i1, %String } %zc, 1\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\nMORE&/'
+ed1 a_payload_of_a_result_released_once "$PAY" __nurl_fn.made "validated 1, unsupported 0, mismatch 0" "${AGN/MORE/}"
+TWI='  %zu = extractvalue { i1, %String } %zc, 1\n  store %String %zu, %String* %zt\n  call void @__dropif_String(i1 true, ptr %zt)\n'
+ed1 a_payload_of_a_result_released_then_taken_again "$PAY" __nurl_fn.made "validated 0," "${AGN/MORE/$TWI}"
+# (…nor one part of two that own something, the other left with nobody)
+ed1 a_part_of_a_result_with_another_owning_part "$PAY" __nurl_fn.made "validated 0," 's/^entry:/&\n  %zs = alloca %String/;s/^  ret i64 %r11/  %zc = call %Two @__nurl_fn.two(i64 1)\n  %zq = extractvalue %Two %zc, 0\n  store %String %zq, %String* %zs\n  call void @__dropif_String(i1 true, ptr %zs)\n&/'
+# (AGORA-1943) A field read in place is a view of the value it is read out of, and so
+# is a part of that field, or of the whole: used past the value's release, or written
+# over by a constant, there is no answer
+FLD="$D/field_read_in_place.nu"
+for f in f g; do ed1 "a_field_read_in_place_in_${f}" "$FLD" "__nurl_fn.$f" "validated 1, unsupported 0, mismatch 0" ""; done
+LK='call i64 @__nurl_fn.look(%String'
+ed1 a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  ret i64 %r28/  %zz = '"$LK"' %r11)\n&/'
+ed1 a_field_used_past_the_hand_over_of_its_value "$FLD" __nurl_fn.g "validated 0," 's/^  %r23 = add/  %zz = '"$LK"' %r11)\n&/'
+ed1 a_part_of_a_field_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %ze = extractvalue %String %r11, 0\n&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+ed1 a_part_of_the_whole_used_past_its_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zw = load %W, ptr %r8\n  %zf = extractvalue %W %zw, 0\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+# (…a word made of it beside, or not)
+for w in '' '  %zi = ptrtoint i8* %ze to i64\n'; do
+  ed1 "a_field_s_block_used_past_its_value_s_release${w:+_and_made_a_word}" "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n'"$w"'&/;s/^  ret i64 %r28/  %zz = call i64 @nurl_vec_len(i8* %ze)\n&/'
+done
+# (…or used through the word alone)
+ed1 a_field_s_block_used_through_a_word_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = getelementptr %W, ptr %r8, i32 0, i32 0, i32 0\n  %ze = load i8*, ptr %zp\n  %zi = ptrtoint i8* %ze to i64\n&/;s/^  ret i64 %r28/  %zq = inttoptr i64 %zi to i8*\n  %zz = call i64 @nurl_vec_len(i8* %zq)\n&/'
+# (…read by the slot's address as another type's, through a join, or bound to a name)
+ed1 a_field_read_through_a_cast_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zp = bitcast %W* %r8 to %String*\n  %zf = load %String, %String* %zp\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+ed1 a_field_chosen_at_run_time_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^  %r18 = call/  %zi = icmp sgt i64 %.n, 9\n  %zf = select i1 %zi, %String %r11, %String zeroinitializer\n&/;s/^  ret i64 %r28/  %zz = '"$LK"' %zf)\n&/'
+ed1 a_field_s_name_used_past_its_value_s_release "$FLD" __nurl_fn.f "validated 0," 's/^entry:/&\n  %zs = alloca %String/;s/^  %r18 = call/  store %String %r11, %String* %zs\n&/;s/^  ret i64 %r28/  %zf = load %String, %String* %zs\n  %zz = '"$LK"' %zf)\n&/'
+for f in f:%r20 g:%r21; do ed1 "a_field_written_over_in_${f%:*}" "$FLD" "__nurl_fn.${f%:*}" "validated 0," 's/^  '"${f#*:}"' = /  store %String zeroinitializer, ptr %r10\n&/'; done
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.2] — 2026-12-28
+
+`verify` reads the compiled code again, and 0.22.2 reads some functions otherwise than an older one: certify again a bundle whose program matches on an option, a result or an enum that owns something, or has a `% Drop` of its own.
+
+### Fixed
+
+- **`tv` took a part of another value for a value of its own** (AGORA-1943). `?? o { T s → { ^ ( eat ( mem_dup s ) ) } … }`, `o` a parameter: with the copy left out of the compiled code, which releases the payload twice, the function was `validated`, and as nurlc compiles it, it was `unsupported`. A part is a view of the value it is read out of now. It is the function's own only where a call's result that is the caller's gives it up, once. A function that owns a part of anything else is `unsupported`.
+- **`tv` read the call of a destructor as one that only borrows** (AGORA-1943). `drop__T` and `drop_glue__T` take what they are given, so a lent value released is a mismatch, and a `% Drop` body that releases its value's fields twice, or never, is too. The value of a type that owns nothing stays lent to its `% Drop`. The glue's own bodies are `unsupported`: they were `validated` with nothing said of what they release. So were the library destructors that hand a part of their value, or raw memory, on to another one. In all 8,403 functions are no longer `validated` over the programs below, 125 of them the programs' own, and none is a mismatch.
+- **`tv` lost sight of a field read in place** (AGORA-1943). A field loaded through its address, or a part taken out of a loaded value, was tied to no owner: with the compiled code changed to use it after the value's release, the function was `validated`. Such a part is a view of the value it was read out of now, whatever its slot holds later. An owning field written over by a constant has no answer.
+- **`tv` has an answer for functions it had none for** (AGORA-1937): a closure's owning parameter, an enum's payload read out of a parameter, a second name of a value its first name keeps, a library handle's destructor. Over the hole probes, the compiler's tests, the certify corpus and the examples (4,300 programs), 5,263 more functions are `validated`, 550 of them the programs' own.
+
 ## [0.22.1] — 2026-12-28
 
 A bundle whose program has a closure that captures an owning value is checked by 0.22.1 or later: `verify` reads the compiled code again, and an older one reads such a closure otherwise. A bundle made before 0.22.1 for a program with a module global set at start, or with such a closure, no longer verifies: the ledger's row on globals says more, and the closure's graph is another. Certify it again.
