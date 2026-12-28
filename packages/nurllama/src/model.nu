@@ -4045,7 +4045,7 @@ $ `stdlib/core/slice.nu`
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
     ( gguf_tensor_dontneed gg t 0 . t nbytes )
-    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem ( mem_dup . lists aux ) ( mem_dup . lists f ) } )
+    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt . t d1 mem ( mem_dup . lists aux ) ( mem_dup . lists f ) } )
     : ~ LkW kw ( __lm_w_of s0 gt nb )
     ? == gt LK_PBF { = . kw aux ( mem_dup . lists aux ) = . kw f ( mem_dup . lists f ) } {}
     ^ @ LmW { kw 0 }
@@ -4103,7 +4103,7 @@ $ `stdlib/core/slice.nu`
             ( vec_set [i] . . m ws at + * . x L 3 . x k u )
             ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u ( vec_len [GkBuf] . . m ws slot ) ) 0 ( ws_words . x nb ) ) . x gt . x nb ) )
             = total + total . x nb
-            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) ( mem_dup . x starts ) } )
+            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt . x rows ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) ( mem_dup . x starts ) } )
         }
         = j + j 1
     }
@@ -4117,6 +4117,7 @@ $ `stdlib/core/slice.nu`
     = j 0
     ~ < j ( vec_len [GkBuf] . . m ws slot ) {
         ( vec_push [i] . . m ws held -1 )
+        ( vec_push [i] . . m ws whole 0 )
         ( vec_push [GkXfer] . . m ws way ( gk_xfer . m kit ( vec_new [GkPinCopy] ) ( vec_new [GkPinCopy] ) ) )
         = j + j 1
     }
@@ -4125,6 +4126,13 @@ $ `stdlib/core/slice.nu`
     ( string_push_str sm ` of its FFN matrices (` )
     ( string_push_int sm / total 1048576 )
     ( string_push_str sm ` MiB) stay in RAM and pass through it at every step` )
+    // (NURLLAMA_STREAM_CPU=N: the CPU's sixteenths, 0 none)
+    ( ws_trial . m kit . m ws ( __lm_env_int0 `NURLLAMA_STREAM_CPU` ) )
+    ? > . . m ws cpu 0 {
+        ( string_push_str sm `, but the ` )
+        ( string_push_int sm . . m ws cpu )
+        ( string_push_str sm ` sixteenths of their rows that the CPU multiplies there` )
+    } {}
     ( nurl_eprintln ( string_data sm ) )
 }
 
@@ -4132,12 +4140,24 @@ $ `stdlib/core/slice.nu`
 // matrix k, if it streams, and behind them.
 : i LM_WS_CUT 1099511627776
 
+: i WS_USE 0
+: i WS_DONE 1
+: i WS_PART 2  // … of the device's rows only
+: i WS_ASK 4
+: i WS_GET 5
+
 @ __lm_ws_mark inout LlmImpl m ( Vec GkLaunch ) p i L i k b over → v {
-    ? . . m ws on {} { ^ }
-    : i u ( __lm_l_i . . m ws at + * L 3 k -1 )
+    : i u ( __lm_ws_unit m L k )
     ? < u 0 { ^ } {}
+    ( __lm_ws_turn m p u ? over WS_DONE WS_USE )
+}
+
+// Layer L's matrix k as a unit of the stream (-1: it stays on the device).
+@ __lm_ws_unit LlmImpl m i L i k → i { ^ ? . . m ws on ( __lm_l_i . . m ws at + * L 3 k -1 ) -1 }
+
+@ __lm_ws_turn inout LlmImpl m ( Vec GkLaunch ) p i u i what → v {
     ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
-    ( vec_push [i] . m pl_cdev - 0 + LM_WS_CUT + * 2 u ? over 1 0 )
+    ( vec_push [i] . m pl_cdev - 0 + LM_WS_CUT + * 8 u what )
     ( vec_push [GkBuf] . m pl_csrc ( gk_buf_none GK_F32 ) )
     ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
 }
@@ -4579,6 +4599,38 @@ $ `stdlib/core/slice.nu`
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
     ? & & ( __lm_mv m . m w_output 0 . m xnd 0 . m logitsd . m n_vocab ne n p ) ( lk_topk . m kit . m warp . m logitsd . m topk_id_d . m topk_val_d . m n_vocab n k p ) ( lk_run p ) {} { ^ F }
     ^ & ( gk_dbuf_download_i . m kit ( gk_buf_view . m topk_id_d 0 * n k ) ids ) ( gk_dbuf_download . m kit ( gk_buf_view . m topk_val_d 0 * n k ) vals )
+}
+
+// Does the CPU take rows of layer L's matrix k in an evaluation of `count`
+// positions? In a reply's step, and in a verification: a prompt's chunk keeps
+// the device busy as it is.
+@ __lm_ws_shares LlmImpl m i L i k i count → b {
+    ? & > . . m ws cpu 0 <= count WC_POS {} { ^ F }
+    : i u ( __lm_ws_unit m L k )
+    ^ & >= u 0 == 8 . ( vec_at [WsUnit] . . m ws units u ) gt
+}
+
+// y ← W · x for it: the CPU's rows and the device's at the same time, then
+// both in y.
+@ __lm_ws_mv inout LlmImpl m inout ( Vec GkLaunch ) p i L i k LmW w GkBuf x GkBuf y i rows i cols i count → b {
+    : GpuKit kit . m kit
+    : i u ( __lm_ws_unit m L k )
+    : i g ( ws_gpu_rows . m ws u )
+    : GkBuf xt ( mem_dup ( vec_at [GkBuf] . . m ws dev 0 ) )
+    : GkBuf y1 ( mem_dup ( vec_at [GkBuf] . . m ws dev 1 ) )
+    : GkBuf y2 ( mem_dup ( vec_at [GkBuf] . . m ws dev 2 ) )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `xt` xt ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `count` count )
+    : ~ b ok ( _lk_rec kit c `nl_ws_columns` `if (gid < cols * 16) { long long q = gid % 16; ST(xt, gid, q < count ? LD(x, q * cols + gid / 16) : 0.0f); }` ( gk_grid * cols WC_POS 256 ) 256 p )
+    ( __lm_ws_turn m p u WS_ASK )
+    ( __lm_ws_turn m p u + WS_PART WS_USE )
+    = ok & ok ( __lm_mv m w 0 x 0 y1 g cols count p )
+    ( __lm_ws_turn m p u + WS_PART WS_DONE )
+    ( __lm_ws_turn m p u WS_GET )
+    : ~ GkCall j ( gk_call_new )
+    ( gk_call_dev_in j `a` y1 ) ( gk_call_dev_in j `b` y2 ) ( gk_call_dev j `y` y )
+    ( gk_call_i64 j `g` g ) ( gk_call_i64 j `rows` rows ) ( gk_call_i64 j `count` count )
+    ^ & ok ( _lk_rec kit j `nl_ws_join` `if (gid < rows * count) { long long r = gid % rows; long long q = gid / rows; ST(y, gid, r < g ? LD(a, q * g + r) : LD(b, (r - g) * 16 + q)); }` ( gk_grid * rows count 256 ) 256 p )
 }
 
 // Host's turns of a recorded plan: the layer input `k` a drafter reads goes to
@@ -9885,7 +9937,12 @@ $ `stdlib/core/slice.nu`
     ? <= cd - 0 LM_TAP_CUT { ^ ( __lm_tap_take m - - 0 cd LM_TAP_CUT src ) } {}
     ? <= cd - 0 LM_WS_CUT {
         : i v - - 0 cd LM_WS_CUT
-        ^ ? == % v 2 0 ( ws_use . m kit . m ws / v 2 ) ( ws_done . m kit . m ws / v 2 )
+        : i u / v 8
+        : i what % v 8
+        ? == what WS_ASK { ^ ( ws_ask . m kit . m ws u ) } {}
+        ? == what WS_GET { ^ ( ws_get . m kit . m ws u ) } {}
+        : b part >= what WS_PART
+        ^ ? == % what 2 WS_USE ( ws_use . m kit . m ws u part ) ( ws_done . m kit . m ws u part )
     } {}
     ? < cd 0 {
         : i v - -1 cd
@@ -11314,24 +11371,33 @@ $ `stdlib/core/slice.nu`
             // dense FFN (SwiGLU for llama/qwen2/llada2 layer 0, GeGLU for gemma)
             // (a matrix that streams: the host's turns around its launches)
             = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
-            ( __lm_ws_mark m p L WS_GATE F )
-            = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-            ( __lm_ws_mark m p L WS_GATE T )
-            ( __lm_ws_mark m p L WS_UP F )
-            ? . m ffn_gelu {
+            ? ( __lm_ws_shares m L WS_GATE count ) { = ok & ok ( __lm_ws_mv m p L WS_GATE ( vec_at [LmW] . m w_gate L ) . m xnd . m gd . m n_ff ne count ) } {
+                ( __lm_ws_mark m p L WS_GATE F )
+                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
+                ( __lm_ws_mark m p L WS_GATE T )
+            }
+            : b upsh ( __lm_ws_shares m L WS_UP count )
+            ? upsh {} { ( __lm_ws_mark m p L WS_UP F ) }
+            ? upsh {
+                = ok & ok ( __lm_ws_mv m p L WS_UP ( vec_at [LmW] . m w_up L ) . m xnd . m ud . m n_ff ne count )
+                = ok & ok ? . m ffn_gelu ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p )
+            } ? . m ffn_gelu {
                 = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
                 = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p )
             } { = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p ) }
-            ( __lm_ws_mark m p L WS_UP T )
-            ( __lm_ws_mark m p L WS_DOWN F )
+            ? upsh {} { ( __lm_ws_mark m p L WS_UP T ) }
+            : b dnsh ( __lm_ws_shares m L WS_DOWN count )
+            ? dnsh { = ok & ok ( __lm_ws_mv m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count ) } { ( __lm_ws_mark m p L WS_DOWN F ) }
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
-                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-                ( __lm_ws_mark m p L WS_DOWN T )
+                ? dnsh {} {
+                    = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
+                    ( __lm_ws_mark m p L WS_DOWN T )
+                }
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m post_eps count p )
                 = ok & ok ( __lm_resid m . m tn2d count p )
             } {
-                : b apart ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
-                ( __lm_ws_mark m p L WS_DOWN T )
+                : b apart | dnsh ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
+                ? dnsh {} { ( __lm_ws_mark m p L WS_DOWN T ) }
                 ? apart { = ok & ok ( __lm_res_tmp m T count p ) } {}
             }
         }
