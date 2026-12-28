@@ -15,6 +15,7 @@ $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
+$ `tv_glue.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -2897,6 +2898,7 @@ $ `tv_env.nu`
     ? ! | | != 0 ( nurl_str_starts fname `__nurl_fn.` ) != 0 ( nurl_str_starts fname `__closure_` ) != 0 ( nurl_str_eq fname `_nurl_main` ) { ^ F } {}
     ? | ! . pc has_args != 1 ( vec_len [String] . pc raw_args ) { ^ F } {}
     : i at ? ( string_starts_with . pc callee `@__nurl_fn.drop__` ) 17 ? ( string_starts_with . pc callee `@__nurl_fn.drop_glue__` ) 22 0
+    // (a library type's method, `Mutex_drop`, takes its value where its summary says so)
     ? == at 0 { ^ F } {}
     ? & == at 22 == 2 ( ll_map_get . m def_fns ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) ) {
         : i si ( ll_map_get . ctx sink_of fname )
@@ -2904,14 +2906,12 @@ $ `tv_env.nu`
     } {}
     : String ty ( string_from `%` )
     ( string_push_str ty ( string_data ( string_substr . pc callee at - ( string_len . pc callee ) at ) ) )
+    // (AGORA-1946: nor does the drop that does nothing but call this function)
+    ? & == at 17 >= ( nurl_str_find fname `_drop` ) 0 {
+        : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 ) ) )
+        ? & >= fi 0 ( nc_is ( _tg_drop_method ( vec_at [LlFn] . m fns fi ) ) fname ) { ^ F } {}
+    } {}
     ^ ( string_eq ty ( ll_first_word ( string_data ( vec_at [String] . pc raw_args 0 ) ) ) )
-}
-
-// `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
-@ __tv_glue_name String fn → String {
-    : String g ( string_from `__nurl_fn.drop_glue__` )
-    ( string_push_str g ( string_data ( string_substr fn 16 - ( string_len fn ) 16 ) ) )
-    ^ g
 }
 
 // (AGORA-1943) What register `r`, an owning value, is a part of, where it is read
@@ -3909,7 +3909,28 @@ $ `tv_env.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
 }
 
+// (AGORA-1946) May the call on line `l` of a destructor nurlc wrote stop with a panic?
+// Of a release of elements one by one that is what their destructor may do.
+@ __tv_dtor_panics TvCtx ctx s l → b {
+    : LlCall pc ( ll_parse_call l )
+    ? | ! . pc is_call ! . pc has_callee { ^ F } {}
+    ? | ( nc_is . pc callee `@nurl_vec_drop` ) ( nc_is . pc callee `@nurl_vec_drop_dtor` ) {
+        ? < ( vec_len [String] . pc raw_args ) 2 { ^ T } {}
+        : String a ( string_trim ( vec_at [String] . pc raw_args 1 ) )
+        : i at ( nurl_str_find ( string_data a ) `@` )
+        ^ ? < at 0 ! ( string_ends_with a ` null` ) ( __tv_can_panic ctx ( string_data ( string_substr a at - ( string_len a ) at ) ) )
+    } {}
+    ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
+}
+
 @ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+    // (AGORA-1946) a destructor nurlc wrote, read part by part
+    : TgRes tg ( tg_check f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } )
+    ? == . tg status 1 { ^ . tg r } {}
+    ? == . tg status 3 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a destructor nurlc writes in a form that is not read part by part` ) } {}
+    ? == . tg status 2 {
+        ^ ( __tv_res_mis_at ( string_data . f00 name ) . tg why . tg cur . tg ops . tg bops . tg bsuccs . tg bret . tg at_ret ( vec_new [i] ) ( vec_new [( Vec i )] ) . ctx want_ref )
+    } {}
     // (AGORA-1874) a closure's captures, read with their marks as drop flags
     : TvEnv env ( tv_env_norm f00 m ctx journal )
     ? < . env status 0 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a use of the closure's environment not as nurlc writes it` ) } {}
@@ -5579,7 +5600,7 @@ $ `tv_env.nu`
             // through a value reads no summary of it, and lends)
             // (AGORA-1943: a destructor's own is, where the type has parts to
             // release after its body: `drop_glue__T`)
-            ? & & == pi 0 & == np_ir 1 ( string_starts_with fkey_s `__nurl_fn.drop__` ) == 1 ( ll_map_get . m def_fns ( string_data ( __tv_glue_name fkey_s ) ) ) {} {
+            ? & & == pi 0 & == np_ir 1 ( string_starts_with fkey_s `__nurl_fn.drop__` ) == 1 ( ll_map_get . m def_fns ( string_data ( __tg_glue_of fkey_s ) ) ) {} {
                 ? | ! ( tv_vec_has_i fn_sidxs cpi ) & == env_off 1 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) cpi ) {
                     ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
                 } {
