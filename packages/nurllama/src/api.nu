@@ -1432,11 +1432,12 @@ $ `deps/hub/src/hub.nu`
     : Json offs ( json_arr_new )
     : ~ i k k0
     ~ & < k k1 < k ( vec_len [LpTok] lps ) {
-        // the token's span in `full` (a token starts where the last one
-        // ended; the first where the reply began, past a forced prefill),
+        // the token's span in `full` (it ends with the token's text; between
+        // two records there may be text that is no token's: a dialect's),
         // kept where it overlaps (from, upto] and cut to the overlap
         : i e ( vec_at [i] tends k )
-        : i st ? > k 0 ( vec_at [i] tends - k 1 ) base
+        : i back - e ( vec_len [u] ( tok_piece t . ( vec_at [LpTok] lps k ) id ) )
+        : i st ? < back base base back
         ? & > e from < st upto {
             : LpTok x ( vec_at [LpTok] lps k )
             : i lo - ? > from st from st st
@@ -1453,7 +1454,7 @@ $ `deps/hub/src/hub.nu`
                     = q + q 1
                 }
                 : b _5 ( json_arr_push tops tm )
-                : b _6 ( json_arr_push offs ( json_int ? > k 0 ( vec_at [i] tends - k 1 ) 0 ) )
+                : b _6 ( json_arr_push offs ( json_int ? > k 0 st 0 ) )
             }
         } {}
         = k + k 1

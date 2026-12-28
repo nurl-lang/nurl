@@ -20,6 +20,7 @@
 $ `stdlib/core/vec.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
+$ `deps/gpukit/src/dev.nu`
 
 // One is read while the next arrives.
 : i WS_SLOTS 2
