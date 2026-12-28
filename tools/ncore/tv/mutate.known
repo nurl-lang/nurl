@@ -12,15 +12,12 @@ number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 7 %p)
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 9 %p)
 
-# A view of a lent value: a line printed or not, or another part of it read. Nothing is
-# released. (`%Pair` for a register is no LLVM.)
+# A text printed once more, or not at all. And `%Pair`, a type, in a register's place: that
+# is no LLVM.
 del __nurl_fn.Pair_drop | call void @nurl_println(i8* %r4) =>
 dup __nurl_fn.Pair_drop | call void @nurl_println(i8* %r4) => call void @nurl_println(i8* %r4) /   call void @nurl_println(i8* %r4)
-number __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 1
 register __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Pair, ptr %Pair, i32 0, i32 0
-register __nurl_fn.Pair_drop | %r2 = getelementptr %Pair, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %r1, ptr %r1, i32 0, i32 0
 register __nurl_fn.Pair_drop | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %Pair
-register __nurl_fn.Pair_drop | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %r1
 
 # A view in the place of another whose owner lives as long, or a value without its last
 # number.

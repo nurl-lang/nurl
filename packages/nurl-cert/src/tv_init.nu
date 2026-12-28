@@ -5,9 +5,11 @@
 // stack held, and no release goes wrong by it. So that is asked here, of every `alloca` of
 // the function: does some path from the entry come to a load of it (or of a part of it)
 // with no store to it before? Any other use of its address, a call it is handed to, say,
-// counts as a store: what is done there is not followed. Nor is a part of a slot reached
-// for past it, by a `getelementptr` that steps over the slot itself. What is done with the
-// address of one part of a slot stores nothing for the whole: the others may be unset.
+// counts as a store: what is done there is not followed. What is stored by the address of
+// one part of a slot, or by another type than the slot's, stores nothing for the whole: the
+// rest may be unset. And an address is of the slot where it is made with the slot's own
+// type and by numbers written there, each within it; a load by any other address made of a
+// slot's, or by another type than its, may read past it.
 //
 // A load whose slot is stored in its own block, or in the entry, is answered as the lines
 // are read. For any other the blocks are gone through from the load backwards, up to the
@@ -63,36 +65,142 @@ $ `llvm_ir.nu`
     ^ z
 }
 
-// The slots line `t` names, as TiRegs has them, into `hits`, which is emptied
-// first: 1 for a load, 0 for any other, -1 for an address past the slot. What `rhs`, the
-// place past its ` = ` or -1, makes an address of a slot's is the slot's from here on.
-@ __ti_line TiRegs rs ( Slice u ) t i a i rhs ( Vec i ) hits → i {
+// The types a slot's address is read by: each slot's, as its `alloca` has it, and that of
+// each address of a part, by its register.
+: TiTypes {
+    ( Vec String ) slot
+    ( HashMap String i ) part_ix
+    ( Vec String ) part
+}
+
+@ __ti_pointer String ty → b { ^ | ( string_ends_with ty `*` ) ( nc_is ty `ptr` ) }
+
+// `ty` as the module's own line has it, where it is a name for something.
+@ __ti_body LlMod m String ty → String {
+    : i k ? ( string_starts_with ty `%` ) ( ll_map_get . m type_idx ( string_data ty ) ) -1
+    ^ ? < k 0 ( string_clone ty ) ( string_clone ( vec_at [String] . m type_body k ) )
+}
+
+// Is one written where the other is: the same type, by either's name, or both a pointer's?
+@ __ti_same LlMod m String a String b → b {
+    ? | ( string_eq a b ) & ( __ti_pointer a ) ( __ti_pointer b ) { ^ T } {}
+    ^ & > ( string_len a ) 0 ( string_eq ( __ti_body m a ) ( __ti_body m b ) )
+}
+
+// The type of the part of a `ty` that the numbers `ops`, from the `from`-th, name; none
+// where one is not written there, or names no part of it.
+@ __ti_part LlMod m String ty ( Vec String ) ops i from → ?String {
+    : ~ String cur ( string_clone ty )
+    : ~ i k from
+    ~ < k ( vec_len [String] ops ) {
+        : String num ( ll_last_word ( string_data ( vec_at [String] ops k ) ) )
+        ? | == 0 ( string_len num ) ! ( ll_is_digit ( string_get num 0 ) ) { ^ @ ?String { F } } {}
+        : i at ( nurl_str_to_int ( string_data num ) )
+        = cur ( __ti_body m cur )
+        : i n ( string_len cur )
+        ? & ( string_starts_with cur `{` ) ( string_ends_with cur `}` ) {
+            : ( Vec String ) fs ( ll_split_top ( slice_of_str ( string_data cur ) ) 1 - n 1 )
+            ? >= at ( vec_len [String] fs ) { ^ @ ?String { F } } {}
+            = cur ( string_trim ( vec_at [String] fs at ) )
+        } {
+            // (a type's spaces are gone: `[21xi8]`)
+            : i x ( nurl_str_find ( string_data cur ) `x` )
+            ? | | ! ( string_starts_with cur `[` ) ! ( string_ends_with cur `]` ) < x 0 { ^ @ ?String { F } } {}
+            ? >= at ( nurl_str_to_int ( nurl_str_slice ( string_data cur ) 1 x ) ) { ^ @ ?String { F } } {}
+            = cur ( string_substr cur + x 1 - n + x 2 )
+        }
+        = k + k 1
+    }
+    ^ @ ?String { T cur }
+}
+
+// The type the address in register `r` (`got`: what TiRegs has for it) is of; empty where
+// it is not known, made by a `bitcast`.
+@ __ti_type TiTypes ty s r i got → String {
+    ? == % got 2 0 { ^ ( string_clone ( vec_at [String] . ty slot - / got 2 1 ) ) } {}
+    : i k ( ll_map_get . ty part_ix r )
+    ^ ? < k 0 ( string_new ) ( string_clone ( vec_at [String] . ty part k ) )
+}
+
+// The address line `t` makes at `rhs` of the one in `r`: F for one past the slot, or that
+// is not known to be in it. nurlc writes a slot's address with the slot's own type, a 0
+// and the numbers of the part.
+@ __ti_make LlMod m TiRegs rs TiTypes ty ( Slice u ) t i a i rhs s r i got → b {
+    : i n ( slice_len [u] t )
+    : i de ( __ti_end t a n )
+    ? ( ll_at t rhs `bitcast ` ) { ( __ti_put rs t a de | got 1 ) ^ T } {}
+    : i from + + rhs 14 ? ( ll_at t + rhs 14 `inbounds ` ) 9 0
+    : ( Vec String ) ops ( ll_split_top t from n )
+    : i no ( vec_len [String] ops )
+    ? | | < no 3 ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ops 1 ) ) ) r ) ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ops 2 ) ) ) `0` ) { ^ F } {}
+    : String of ( __ti_type ty r got )
+    : ~ i te 0
+    : String by ?? ( ll_take_type t from te ) { T q → q F → ( string_new ) }
+    ? ! ( __ti_same m by of ) { ^ F } {}
+    ? == no 3 {
+        ( __ti_put rs t a de got )
+        ^ T
+    } {}
+    ?? ( __ti_part m of ops 3 ) {
+        T pt → {
+            ( ll_map_set . ty part_ix ( string_data ( ll_cut t a - de a ) ) ( vec_len [String] . ty part ) )
+            ( vec_push [String] . ty part pt )
+            ( __ti_put rs t a de | got 1 )
+            ^ T
+        }
+        F → { ^ F }
+    }
+}
+
+// The slots line `t` names, as TiRegs has them, into `hits`, which is emptied first: 1 for
+// a load, 0 for any other, -1 for an address past the slot, or a load by another type than
+// the slot's. A store by another type is one to a part. What `rhs`, the place past its
+// ` = ` or -1, makes an address of a slot's is the slot's from here on.
+@ __ti_line LlMod m TiRegs rs TiTypes ty ( Slice u ) t i a i rhs ( Vec i ) hits → i {
     ( vec_clear [i] hits )
     : i n ( slice_len [u] t )
     : b made & >= rhs 0 | ( ll_at t rhs `getelementptr ` ) ( ll_at t rhs `bitcast ` )
+    : b load & >= rhs 0 ( ll_at t rhs `load ` )
+    : b store & < rhs 0 ( ll_at t a `store ` )
+    : ~ i ks -1
+    : ~ i ke -1
     : ~ i k ? < rhs 0 a rhs
     ~ < k n {
         ? == ( slice_byte t k ) 37 {
             : i z ( __ti_end t k n )
             : i s ( __ti_get rs t k z )
             ? > s 0 {
-                ? made {
-                    // (`…, i32 0, …`: the first number steps over whole slots, and one
-                    // not written there may)
-                    ? & | ( ll_at t z `, i32 ` ) ( ll_at t z `, i64 ` ) ! | ( ll_at t + z 6 `0,` ) & ( ll_at t + z 6 `0` ) == n + z 7 { ^ -1 } {}
-                    // (a second number names a part)
-                    : ~ i q + z 6
-                    ~ & < q n != ( slice_byte t q ) 44 { = q + q 1 }
-                    : b part & & ( ll_at t rhs `getelementptr ` ) < + z 6 n < q n
-                    ( __ti_put rs t a ( __ti_end t a n ) ? & part == % s 2 0 + s 1 s )
-                    ^ 0
-                } {}
+                ? made { ^ ? ( __ti_make m rs ty t a rhs ( string_data ( ll_cut t k - z k ) ) s ) 0 -1 } {}
                 ( vec_push [i] hits s )
+                = ks k
+                = ke z
             } {}
             = k z
         } { = k + k 1 }
     }
-    ^ ? & >= rhs 0 ( ll_at t rhs `load ` ) 1 0
+    ? | < ks 0 ! | load store { ^ 0 } {}
+    // (the address is the last register; a store's value, before it, may be another's)
+    ? & store ! | == ke n | ( ll_at t ke `, align ` ) ( ll_at t ke `, !` ) { ^ 0 } {}
+    : ~ i at ? load + rhs 5 + a 6
+    ? ( ll_at t at `volatile ` ) { = at + at 9 } {}
+    : i nh - ( vec_len [i] hits ) 1
+    : i got ( vec_at [i] hits nh )
+    : ~ b same F
+    ? == % got 2 0 {
+        // (as nearly every line has it)
+        : String want ( vec_at [String] . ty slot - / got 2 1 )
+        : i e + at ( string_len want )
+        = same & ( ll_at t at ( string_data want ) ) & < e n == ( slice_byte t e ) ? load 44 32
+    } {}
+    ? ! same {
+        : ~ i e 0
+        : String by ?? ( ll_take_type t at e ) { T q → q F → ( string_new ) }
+        = same ( __ti_same m by ( __ti_type ty ( string_data ( ll_cut t ks - ke ks ) ) got ) )
+    } {}
+    ? same { ^ ? load 1 0 } {}
+    ? load { ^ -1 } {}
+    ( vec_set [i] hits nh | got 1 )
+    ^ 0
 }
 
 // The branch `b` ends in where it asks for one bit of a value: which value, against what,
@@ -189,11 +297,12 @@ $ `llvm_ir.nu`
 
 // What is wrong with how `f` reads its slots: one that nothing is stored in before, on
 // some path, or past one's end; empty for nothing.
-@ ti_unset LlFn f → s {
+@ ti_unset LlFn f LlMod m → s {
     : i nb ( vec_len [LlBlock] . f blocks )
     ? == nb 0 { ^ `` } {}
     : s unset `a slot read with nothing stored in it on some path`
     : TiRegs rs @ TiRegs { ( vec_new [i] ) ( map_new [String i] ) }
+    : TiTypes ty @ TiTypes { ( vec_new [String] ) ( map_new [String i] ) ( vec_new [String] ) }
     // of each slot, the last block seen to store it; -1 for none
     : ( Vec i ) last ( vec_new [i] )
     // the stores and the loads left to answer, as slot and block
@@ -216,12 +325,16 @@ $ `llvm_ir.nu`
                 ? & >= rhs 0 ( ll_at t rhs `alloca ` ) {
                     // (the journal's own array of addresses is none of the frame's values)
                     ? ! ( ll_at t a `%__jc` ) {
+                        // (a register named as a type is would be read where the type is)
+                        ? ( ll_map_has . m type_idx ( string_data ( ll_cut t a - ( __ti_end t a rhs ) a ) ) ) { ^ `a slot that has the name of a type` } {}
+                        : ~ i te 0
+                        ( vec_push [String] . ty slot ?? ( ll_take_type t + rhs 7 te ) { T q → q F → ( string_new ) } )
                         ( vec_push [i] last -1 )
                         ( __ti_put rs t a ( __ti_end t a rhs ) * 2 ( vec_len [i] last ) )
                     } {}
                 } {
-                    : i what ( __ti_line rs t a rhs hits )
-                    ? < what 0 { ^ `an address past the slot it is made of` } {}
+                    : i what ( __ti_line m rs ty t a rhs hits )
+                    ? < what 0 { ^ `a slot read by an address or a type that is not known to stay in it` } {}
                     : b load == what 1
                     : ~ i h 0
                     ~ < h ( vec_len [i] hits ) {

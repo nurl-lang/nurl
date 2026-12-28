@@ -1101,6 +1101,48 @@ $ `tv_help.nu`
     ? >= x 0 { ( vec_push [TvOp] ops @ TvOp { kind x ? == kind OP_JPUSH x 0 } ) } {}
 }
 
+// Does each way through a variant's blocks meet each test of a payload in them? (`succs`,
+// `ret`: where each block goes, each to one after it.)
+@ __tge_tests_met TgeBody r ( Vec ( Vec i ) ) succs ( Vec b ) ret → b {
+    : i nb ( vec_len [( Vec TgLine )] . r bl )
+    : ~ i x 0
+    ~ < x nb {
+        : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] . r bl x )
+        : i n ( vec_len [TgLine] xs )
+        ? & > n 0 == . ( vec_at [TgLine] xs - n 1 ) kind TG_CBR {
+            ? == / . ( vec_at [TgLine] xs - n 1 ) u 65536 TGE_TEST {
+                : i vk ( vec_at [i] . r vk x )
+                // the variant's blocks some way comes to without the test
+                : ( Vec i ) at ( vec_zeroed [i] nb )
+                : ~ i bi 0
+                ~ < bi nb {
+                    ? & != bi x == ( vec_at [i] . r vk bi ) vk {
+                        // (its first: the first block of a stage, and of a variant the
+                        // one its tag's test goes to)
+                        ? | == bi 0 != ( vec_at [i] . r vk - bi 1 ) vk { ( vec_set [i] at bi 1 ) } {}
+                        ? == 1 ( vec_at [i] at bi ) {
+                            ? ( vec_at [b] ret bi ) { ^ F } {}
+                            : ( Vec i ) ss ( vec_at [( Vec i )] succs bi )
+                            : ~ i k 0
+                            ~ < k ( vec_len [i] ss ) {
+                                : i to ( vec_at [i] ss k )
+                                ? != to x {
+                                    ? != ( vec_at [i] . r vk to ) vk { ^ F } {}
+                                    ( vec_set [i] at to 1 )
+                                } {}
+                                = k + k 1
+                            }
+                        } {}
+                    } {}
+                    = bi + bi 1
+                }
+            } {}
+        } {}
+        = x + x 1
+    }
+    ^ T
+}
+
 @ __tge_check LlFn f LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics s root b by_addr TgRes none → TgRes {
     : s fname ( string_data . f name )
     : TgEn e ( __tge_state ctx m root )
@@ -1291,6 +1333,9 @@ $ `tv_help.nu`
         }
         = bi + bi 1
     }
+    // a payload's test is met on each way through its variant's blocks: past it, nothing
+    // says that the payload is there, and it would be lost with no word of it
+    ? ! ( __tge_tests_met r bsuccs bret ) { ^ none } {}
     : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
     = bi 0
     ~ < bi nb {

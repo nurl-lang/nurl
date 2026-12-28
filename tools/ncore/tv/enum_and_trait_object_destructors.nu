@@ -1,7 +1,8 @@
 // (AGORA-1952) The destructors nurlc writes for an enum, whose payloads are a handle's
 // memory (`Text`), a handle under a test (`Kept`), a boxed struct (`Both`) and, in
 // stages, a value whose destructor may panic with another after it (`Trio`); one of a
-// boxed value of one pointer that has a destructor of its own (`Mine`); and for a trait
+// boxed value of one pointer that has a destructor of its own (`Mine`); two handles, each
+// under a test (`Duo`); and for a trait
 // object. selftest.sh takes a variant's test out, a payload's release, a box's,
 // writes one twice, and takes a payload or a box out of the journal.
 $ `stdlib/core/string.nu`
@@ -22,6 +23,8 @@ $ `stdlib/std/rc.nu`
 % Drop Own { @ drop Own o → v { ( nurl_println ( string_data . o t ) ) } }
 
 : | Seal { Open i Mine Own }
+
+: | Twin { Lone i Duo ( Rc i ) ( Rc i ) }
 
 % Show [T] { @ show T x → i }
 
@@ -45,6 +48,7 @@ $ `stdlib/std/rc.nu`
         ?? ( recover \ → v { : Ev e ( ev k ) ( nurl_println `made` ) } ) { T _ → {} F _ → { ( nurl_println `caught` ) } }
         = k + k 1
     }
+    { : Twin t @ Twin { Duo ( rc_new [i] 1 ) ( rc_new [i] 2 ) } }
     { : Seal l @ Seal { Mine @ Own { ( string_from `sealed` ) } } }
     : %Show s ( dyn Show @ Card { ( string_from `a card` ) } )
     ^ - ( show s ) 6

@@ -1883,6 +1883,26 @@ $ `tv_init.nu`
     ^ | | ( _tv_raw_release callee ) ( __tv_raw_drop callee ) ( __tv_is_word `@nurl_closure_drop @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release` callee )
 }
 
+// Is `d` nurlc's `select i1 %own, i8* %r, i8* null`, where `%r` is a call's result and
+// `%own` what the call that follows it says of whose it is?
+@ __tv_own_told TvPtrInfo pi String d → b {
+    ? ! & ( string_starts_with d `select i1 %` ) ( string_ends_with d ` null` ) { ^ F } {}
+    : ( Vec String ) rs ( vec_new [String] )
+    ( ll_find_regs ( string_data d ) rs )
+    ? != 2 ( vec_len [String] rs ) { ^ F } {}
+    : ~ i q ( ll_map_get . pi def_idx ( string_data ( vec_at [String] rs 0 ) ) )
+    : i r ( ll_map_get . pi def_idx ( string_data ( vec_at [String] rs 1 ) ) )
+    ? | < q 0 < r 0 { ^ F } {}
+    : String c ( string_trim ( vec_at [String] . pi def_rhs q ) )
+    ? & ( string_starts_with c `icmp ne i64 %` ) ( string_ends_with c `, 0` ) {
+        = q ( ll_map_get . pi def_idx ( string_data ( string_substr c 12 - ( string_len c ) 15 ) ) )
+        ? < q 0 { ^ F } {}
+    } {}
+    : String a ( string_trim ( vec_at [String] . pi def_rhs q ) )
+    ^ & & == q + r 1 ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs r ) )
+    | | ( string_starts_with a `call i64 @nurl_ret_owned_get(` ) ( string_starts_with a `call i64 @__nurl_ret_owned_ask(` ) ( string_starts_with a `call i1 @__nurl_ret_own(` )
+}
+
 // (AGORA-1973) The registers that hold what a function's caller owns: a parameter it is
 // lent and does not change through its handle, the slot nurlc stores it in, and each slot
 // something out of one is stored in (a second name of it, a field, an element), but for one
@@ -1903,9 +1923,9 @@ $ `tv_init.nu`
                 ? & == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
                     : i di ( ll_map_get . pi def_idx ( string_data . st val ) )
                     : String d ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . pi def_rhs di ) )
-                    : i pd ( ll_map_get . pi def_idx ( string_data . st ptr ) )
-                    : b frame & >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `alloca ` )
-                    ? & frame ! & ( string_starts_with d `select ` ) ( string_ends_with d ` null` ) { ( vec_push [LlStore] left st ) } {}
+                    // (by whatever address of the slot; `?`: any slot's)
+                    : String to ( __tv_local_base pi ( string_data . st ptr ) )
+                    ? & > ( string_len to ) 0 ! ( __tv_own_told pi d ) { ( vec_push [LlStore] left @ LlStore { . st status ( string_clone . st val ) to ( string_clone . st ty ) } ) } {}
                 } {}
             }
         } {}
@@ -4068,7 +4088,7 @@ $ `tv_init.nu`
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ r } {}
-    : s why ( ti_unset f00 )
+    : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
 

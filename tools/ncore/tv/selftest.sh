@@ -1440,6 +1440,11 @@ esac
 GP=
 gl1 a_payload_s_slice_whose_helper_releases_nothing __slice_drop__String __nurl_fn.drop__Ev "$NOA" "/$VD/d"
 GP=__nurl_fn.
+# (two payloads each under a test of its own in one function, as nurlc writes them in two:
+# the way past the first's goes to the second's, or it is not told that this one is there)
+TWO='s/^  call void @__nurl_fn.drop__Twin.v1.from1(i8.*/  %q2 = extractvalue %Twin %d1, 2\n  %q3 = inttoptr i64 %q2 to i8*\n  %q4 = icmp ne i64 %q2, 0\n  br i1 %q4, label %ql, label %qd\nql:\n  %q5 = insertvalue %Rc__i64 zeroinitializer, i8* %q3, 0\n  call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %q5)\n  br label %qd\nqd:/'
+gl1 two_payloads_each_under_a_test drop__Twin drop__Twin "$OK1" "$TWO"
+gl1 a_payload_s_test_that_one_way_goes_past drop__Twin drop__Twin "$NOA" "$TWO"';s/^  br i1 %d4, label %drop_hlive_5, label %drop_hdone_5/  br i1 %d4, label %drop_hlive_5, label %qd/'
 gl1 a_one_pointer_payload_s_box_never_freed drop__Seal drop__Seal "$MIS" '/@nurl_free(/d'
 gl1 a_one_pointer_payload_never_released drop__Seal drop__Seal "$MIS" '/@__nurl_fn.drop__Own(/d'
 # (a stage's registers are its own: here one has the name of its caller's test, made before
@@ -1493,6 +1498,10 @@ for f in renamed twice; do ed1 "a_parameter_named_again_in_${f}" "$VWS" "__nurl_
 for f in field element renamed twice; do
   ed1 "a_parameter_s_bytes_freed_by_another_name_in_${f}" "$VWS" "__nurl_fn.$f" "$NOV" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zb = call i8* @__nurl_fn.string_data(%String \2)\n  call void @nurl_free(i8* %zb)/'
 done
+# …through a choice that says nothing of whose they are, or a slot named by another address
+LNT='s/^entry:/&\n  %zs = alloca i8*/;s/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zb = call i8* @__nurl_fn.string_data(%String \2)\n'
+ed1 a_parameter_s_bytes_chosen_over_nothing_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zq = select i1 true, i8* %zb, i8* null\n  store i8* %zq, i8** %zs\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)/'
+ed1 a_parameter_s_bytes_stored_by_another_address_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %za = getelementptr i8*, i8** %zs, i64 0\n  store i8* %zb, i8** %za\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)/'
 ed1 a_view_s_slot_read_with_nothing_stored_in_it "$VWS" __nurl_fn.field "$NOV" '/^  store %String /d'
 ed1 a_view_s_slot_read_before_it_is_stored "$VWS" __nurl_fn.field "$NOV" '/^  store %String /{h;d};/^  %r10 = load/{G}'
 ed1 a_part_read_past_the_slot "$VWS" __nurl_fn.field "$NOV" 's/^\(  %r6 = getelementptr %Row, ptr %r0, i32\) 0/\1 1/'
@@ -1501,6 +1510,13 @@ ed1 a_slot_stored_on_one_way_alone "$VWS" __nurl_fn.of_chosen "$NOV" '/^  store 
 ed1 a_slot_stored_in_one_arm_alone "$VWS" __nurl_fn.more "$NOV" '/^  store { i1, i64 } %r11,/d'
 ed1 a_match_whose_second_test_is_the_first_again "$VWS" __nurl_fn.more "$NOV" 's/icmp eq i1 %r9, 0/icmp eq i1 %r9, 1/'
 ed1 a_slot_stored_in_part_alone "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zs = alloca { i64, i64 }\n  %zp = getelementptr { i64, i64 }, ptr %zs, i32 0, i32 0\n  store i64 0, ptr %zp\n  %zq = getelementptr { i64, i64 }, ptr %zs, i32 0, i32 1\n  %zv = load i64, ptr %zq/'
+# (a part by its numbers, each within the slot, and by the slot's own type)
+slot1() { ed1 "$1" "$VWS" __nurl_fn.more "$2" 's/^entry:/&\n  %zs = alloca '"$3"'\n  store '"$4"', ptr %zs\n'"$5"'/'; }
+slot1 a_part_of_an_array "$ONE" '[2 x i64]' '[2 x i64] zeroinitializer' '  %zp = getelementptr [2 x i64], ptr %zs, i64 0, i64 1\n  %zv = load i64, ptr %zp'
+slot1 a_part_past_an_array_s_end "$NOV" '[2 x i64]' '[2 x i64] zeroinitializer' '  %zp = getelementptr [2 x i64], ptr %zs, i64 0, i64 2\n  %zv = load i64, ptr %zp'
+slot1 a_number_s_slot_named_an_array "$NOV" i64 'i64 7' '  %zp = getelementptr [1 x i64], ptr %zs, i64 0, i64 1\n  %zv = load i64, ptr %zp'
+slot1 a_slot_read_by_a_wider_type "$NOV" i64 'i64 7' '  %zv = load { i64, i64 }, ptr %zs'
+slot1 a_slot_stored_by_a_narrower_type "$NOV" i64 'i8 7' '  %zv = load i64, ptr %zs'
 ed1 a_match_whose_tests_are_of_a_bit_read_twice "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %zb = alloca i1\n  store i1 0, ptr %zb/;s/^  %r[09] = extractvalue .*/XX&/;s/^XX  \(%r[09]\) = .*/  \1 = load i1, ptr %zb/;s/^  br i1 %r1, .*/  store i1 1, ptr %zb\n&/'
 ed1 a_match_whose_second_test_is_of_another_value "$VWS" __nurl_fn.more "$NOV" 's/^  %r9 = .*/  %r9 = load i1, ptr @g_other/'
 # (AGORA-1969) A result owned on some calls and lent on others, read as two paths: its
