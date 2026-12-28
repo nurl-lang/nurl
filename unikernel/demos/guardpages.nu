@@ -67,6 +67,11 @@ unsafe @ touch_pages i blocks i bytes → i {
     ( nurl_print `every page the coroutines gave back was writable: ` )
     ( nurl_print ? == pages more `yes` `no` )
     ( nurl_print `\n` )
+    // Giving ordinary memory back takes nothing from the page-table pool
+    // the guards live on: 192 MiB is more 2 MiB pages than it has tables.
+    ( nurl_print `then 192 MiB came and went, pages: ` )
+    ( nurl_print ( nurl_str_int ( touch_pages 1 201326592 ) ) )
+    ( nurl_print `\n` )
     ( runtime_shutdown )
     ^ 0
 }
