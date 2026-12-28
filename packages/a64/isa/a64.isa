@@ -940,8 +940,8 @@ rorv.w | 00011010110mmmmm001011nnnnnddddd | - | rd,rn,rm | misc rorv
 # --- Executor arms in interp.nu (ex_fp) plus explicit dispatcher ---
 # --- lines (the ?? defaults would silently no-op). Directed guest ---
 # --- tests/guests/fcvt.s. Appended so op numbers stay stable. ---
-fcvt.s.d | 0001111001100010010000nnnnnddddd | - | rd,rn | fcvt sd
-fcvt.d.s | 0001111000100010110000nnnnnddddd | - | rd,rn | fcvt ds
+fcvt.s.d | 0001111001100010010000nnnnnddddd | - | sd,dn | fcvt sd
+fcvt.d.s | 0001111000100010110000nnnnnddddd | - | dd,sn | fcvt ds
 
 # --- signed/unsigned integer -> scalar FP converts (SCVTF/UCVTF),
 # --- M5b zig calibration wall #4: 0x1e620100 = scvtf d0, w8 (zig
@@ -967,14 +967,14 @@ fcvt.d.s | 0001111000100010110000nnnnnddddd | - | rd,rn | fcvt ds
 # --- all-ones -> 2^64 not -1.0). Executor arms in interp.nu
 # --- (ex_icvt) plus explicit dispatcher lines. Directed guest
 # --- tests/guests/scvtf.s. Appended so op numbers stay stable.
-scvtf.s.w | 0001111000100010000000nnnnnddddd | - | rd,rn | icvt sw
-scvtf.d.w | 0001111001100010000000nnnnnddddd | - | rd,rn | icvt dw
-scvtf.s.x | 1001111000100010000000nnnnnddddd | - | rd,rn | icvt sx
-scvtf.d.x | 1001111001100010000000nnnnnddddd | - | rd,rn | icvt dx
-ucvtf.s.w | 0001111000100011000000nnnnnddddd | - | rd,rn | icvt sw
-ucvtf.d.w | 0001111001100011000000nnnnnddddd | - | rd,rn | icvt dw
-ucvtf.s.x | 1001111000100011000000nnnnnddddd | - | rd,rn | icvt sx
-ucvtf.d.x | 1001111001100011000000nnnnnddddd | - | rd,rn | icvt dx
+scvtf.s.w | 0001111000100010000000nnnnnddddd | - | sd,wn | icvt sw
+scvtf.d.w | 0001111001100010000000nnnnnddddd | - | dd,wn | icvt dw
+scvtf.s.x | 1001111000100010000000nnnnnddddd | - | sd,xn | icvt sx
+scvtf.d.x | 1001111001100010000000nnnnnddddd | - | dd,xn | icvt dx
+ucvtf.s.w | 0001111000100011000000nnnnnddddd | - | sd,wn | icvt sw
+ucvtf.d.w | 0001111001100011000000nnnnnddddd | - | dd,wn | icvt dw
+ucvtf.s.x | 1001111000100011000000nnnnnddddd | - | sd,xn | icvt sx
+ucvtf.d.x | 1001111001100011000000nnnnnddddd | - | dd,xn | icvt dx
 
 # --- ASIMD scalar-lane integer -> FP converts (scvtf/ucvtf s/d forms),
 # --- M5b zig calibration wall #5: 0x5e21d800 = scvtf s0, s0 (zig file
@@ -999,10 +999,10 @@ ucvtf.d.x | 1001111001100011000000nnnnnddddd | - | rd,rn | icvt dx
 # --- not added yet: run-and-fix adds executed words only. Executor
 # --- arms in ex_icvt (interp.nu) + dispatcher line. Directed guest
 # --- tests/guests/scvtf2.s. Appended so op numbers stay stable.
-scvtf.s.s | 0101111000100001110110nnnnnddddd | - | rd,rn | icvt ss
-scvtf.d.d | 0101111001100001110110nnnnnddddd | - | rd,rn | icvt dd
-ucvtf.s.s | 0111111000100001110110nnnnnddddd | - | rd,rn | icvt ss
-ucvtf.d.d | 0111111001100001110110nnnnnddddd | - | rd,rn | icvt dd
+scvtf.s.s | 0101111000100001110110nnnnnddddd | - | sd,sn | icvt ss
+scvtf.d.d | 0101111001100001110110nnnnnddddd | - | dd,dn | icvt dd
+ucvtf.s.s | 0111111000100001110110nnnnnddddd | - | sd,sn | icvt ss
+ucvtf.d.d | 0111111001100001110110nnnnnddddd | - | dd,dn | icvt dd
 
 # --- mrs MIDR_EL1 (M5b zig cc wall: zig's CPU detection reads it; ---
 # --- qemu-user 8.2 answers 0x000f0510 in user mode without SIGILL —
@@ -1095,8 +1095,8 @@ msr.fpsr     | 110101010001101101000100001ddddd | - | rd | sys msr FPSR
 
 # exclusive pairs, and giving up the mark
 clrex        | 11010101000000110011iiii01011111 | - | - | sys clrex
-ldxp         | 1i00100001111111iaaaaannnnnddddd | - | rd,ra | excl pair
-stxp         | 1i001000001mmmmmiaaaaannnnnddddd | - | rm,rd,ra | excl pair
+ldxp         | 1i00100001111111iaaaaannnnnddddd | - | rd,ra,mem | excl pair
+stxp         | 1i001000001mmmmmiaaaaannnnnddddd | - | rs,rd,ra,mem | excl pair
 
 # ── what else Armv8.0 has: classes again ──
 adds.reg.lsr | i0101011010mmmmmiiiiiinnnnnddddd | - | rd,rn,rm | shifted

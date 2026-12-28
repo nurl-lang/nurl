@@ -759,7 +759,7 @@ $ `../src/stack.nu`
     ( vec_push [u] four 3 )
     ( vec_push [u] four 4 )
     ( locked_update [SysState] . m sys \ inout SysState s → v {
-        ( vec_push [FileBody] . s bodies @ FileBody { 9 1 ( string_new ) ( vec_clone [u] four ) 4 F } )
+        ( vec_push [FileBody] . s bodies @ FileBody { 9 1 ( string_new ) ( vec_new [String] ) 0 0 ( vec_clone [u] four ) 4 F } )
     } )
     : ~ GuestFd g ( guest_fd_new )
     = . g kind 1
@@ -1415,6 +1415,59 @@ $ `../src/stack.nu`
     }
 }
 
+// open a file for reading and writing, by its name in the guest
+@ open_rw inout Machine m s name i flags → i {
+    ( mem_write_strz . m mem 0x2000 ( string_from name ) )
+    ( cpu_wz . m cpu 0 -100 )
+    ( cpu_wz . m cpu 1 0x2000 )
+    ( cpu_wz . m cpu 2 | 2 flags )
+    ( sys_openat m )
+    ^ ( cpu_rz . m cpu 0 )
+}
+
+// Two names of one file, and an append the host refuses: that one is not kept
+// for later, since the guest was told that it did not happen.
+@ t_two_names → v {
+    : ~ Machine m ( machine_new 1048576 1000 F )
+    ?? ( fs_tempdir `/tmp` `emutest-names` ) {
+        F e → { ( check `two names tempdir` F ) }
+        T dir → {
+            : String a ( string_from ( nurl_str_cat ( string_data dir ) `/a` ) )
+            : String z ( string_from ( nurl_str_cat ( string_data dir ) `/z` ) )
+            : b made ?? ( write_file ( string_data a ) `one file` ) { T _ → T F e → F }
+            : b linked ?? ( fs_link ( string_data a ) ( string_data z ) ) { T _ → T F e → F }
+            ( check `two names set up` & made linked )
+            ( machine_set_tmp m ( string_clone dir ) )
+            : i fa ( open_rw m `/tmp/a` 0 )
+            : i fz ( open_rw m `/tmp/z` 0 )
+            ( mem_write_strz . m mem 0x2100 ( string_from `ONE` ) )
+            ( cpu_wz . m cpu 0 ( file_write_at m fa 0x2100 3 0 ) )
+            ( check `two names write` == ( cpu_rz . m cpu 0 ) 3 )
+            ( check `two names read` & == ( read_fd_at m fz 0x2200 8 0 ) 8 == ( mem_r32 . m mem 0x2200 ) 0x20454e4f )
+            // the first name goes; the content goes on under the other
+            ( mem_write_strz . m mem 0x2000 ( string_from `/tmp/a` ) )
+            ( cpu_wz . m cpu 0 -100 )
+            ( cpu_wz . m cpu 1 0x2000 )
+            ( cpu_wz . m cpu 2 0 )
+            ( sys_unlinkat m )
+            : i more ( file_write_at m fa 0x2100 1 7 )
+            : i r1 ( fd_close m fa )
+            : i r2 ( fd_close m fz )
+            ?? ( read_file ( string_data z ) ) {
+                F e → { ( check `two names content` F ) }
+                T text → { ( check `two names content` == ( nurl_str_eq ( string_data text ) `ONE filO` ) 1 ) }
+            }
+            : i end ( open_rw m `/tmp/z` 1024 )
+            : b gone ?? ( file_delete ( string_data z ) ) { T _ → T F e → F }
+            : b gone2 ?? ( dir_remove ( string_data dir ) ) { T _ → T F e → F }
+            ( check `refused append` == ( file_append_vec m end ( mem_read_vec . m mem 0x2100 3 ) ) - 0 5 )
+            : ~ i body 0
+            ?? ( vec_get [GuestFd] . m fds end ) { F → {} T f → { = body . f body } }
+            ( check `refused append is not kept` == ( body_size m body ) 8 )
+        }
+    }
+}
+
 // Values at the edge of what 64 bits hold.
 @ t_edges → v {
     : ~ Mem w ( mem_new 65536 )
@@ -1486,6 +1539,7 @@ $ `../src/stack.nu`
     ( t_fork_wait )
     ( t_execve )
     ( t_lost_write )
+    ( t_two_names )
     ( t_edges )
     ( t_reserved )
     ( t_sleep_alone )

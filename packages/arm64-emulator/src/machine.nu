@@ -71,6 +71,9 @@ $ `mem.nu`
     i id
     i users  // open file descriptions
     String host  // empty once it has no name
+    ( Vec String ) others  // more names, by which it was opened as well
+    i dev  // which file of the host it is
+    i ino
     ( Vec u ) data
     i synced  // how many bytes from the start the host has
     b dirty  // something among those has changed
@@ -310,6 +313,7 @@ $ `mem.nu`
         F
         . m precise
         ( vec_new [i] )
+        0
         . m multi
     }
 }
@@ -465,6 +469,7 @@ $ `mem.nu`
     b yielded  // sched_yield: the slice ends here
     b precise  // a handler of SIGSEGV is there: see regs_keep in interp.nu
     ( Vec i ) kept
+    i unwritten  // files the host had not taken when machine_run ended
     b multi  // T under the multi-process run loop (system-wide deadlock detection)
 }
 
@@ -546,6 +551,7 @@ $ `mem.nu`
         F
         F
         ( vec_new [i] )
+        0
         F
     }
     ( vec_push [GuestFd] . m fds ( guest_fd_stdio 3 ) )
@@ -858,7 +864,8 @@ $ `mem.nu`
         } {}
         // Only timed waiters remain: idle like the OS would — sleep until
         // the earliest deadline, then wake that thread with -ETIMEDOUT.
-        : i dl ( machine_earliest_deadline m )
+        // Among several processes, and with an alarm, system_idle does that.
+        : i dl ? . m multi 0 ( machine_earliest_deadline m )
         ? != dl 0 {
             : i now ( now_ms )
             ? > dl now { ( sleep_ms - dl now ) } {}

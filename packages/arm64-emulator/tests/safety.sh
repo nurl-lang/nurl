@@ -36,8 +36,25 @@ cd "$(dirname "$0")/.."
 STDLIB=${NURL_STDLIB:-$HOME/.nurl}/stdlib
 fail=0
 
+# The code of a directory without its comments, all white space one space, so
+# that it does not matter how it is laid out. What stands in backticks is text,
+# over several lines too, and goes as well.
+code() {
+    find "$1" -name '*.nu' -exec awk '
+        FNR == 1 { text = 0 }
+        { out = ""
+          for (i = 1; i <= length($0); i++) {
+              c = substr($0, i, 1)
+              if (c == "`") text = !text
+              if (!text && substr($0, i, 2) == "//") break
+              if (!text) out = out c
+          }
+          print out }' {} + | tr -s ' \t\r\n' ' '
+}
+
 echo "safety: checking zero unsafe declarations..."
-if grep -rnE '(^|[^A-Za-z0-9_])unsafe[[:space:]]+[@%&]' --include='*.nu' src/ tests/ 2>/dev/null; then
+# other words may stand between it and the declaration: `unsafe inline @`
+if { code src; code tests; } | grep -oE '(^|[^A-Za-z0-9_])unsafe( [a-z]+)* ?[@%&]( [^ ]+)?'; then
     echo "FAIL safety: unsafe declaration found (above)" >&2
     fail=1
 else
@@ -56,19 +73,7 @@ fi
 # exception + the pre-existing baseline
 allow=" nurl_errno_get nurl_f64_to_bits nurl_bits_to_f64 nurl_f32_to_bits nurl_bits_to_f32 nurl_eprintln nurl_eprint nurl_println nurl_str_int "
 
-# The code without its comments, all white space one space: a call is `(`, then
-# the name, however they are laid out. What stands in
-# backticks is text and goes too.
-code=$(find src -name '*.nu' -exec awk '
-    { out = ""; text = 0
-      for (i = 1; i <= length($0); i++) {
-          c = substr($0, i, 1)
-          if (c == "`") text = !text
-          if (!text && substr($0, i, 2) == "//") break
-          if (!text) out = out c
-      }
-      print out }' {} + | tr -s ' \t\r\n' ' ')
-called=$(printf '%s' "$code" | grep -oE '\( ?[A-Za-z_][A-Za-z0-9_]*' | tr -d '( ' | sort -u)
+called=$(code src | grep -oE '\( ?[A-Za-z_][A-Za-z0-9_]*' | tr -d '( ' | sort -u)
 bad=0
 for n in $names; do
     case "$allow" in

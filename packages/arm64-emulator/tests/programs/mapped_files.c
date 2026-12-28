@@ -27,7 +27,8 @@ int main(int n_args, char **args) {
   puts(b);
   rename("m", "n");
   struct stat s;
-  printf("%d %d %ld\n", stat("m", &s), stat("n", &s), (long)s.st_size);
+  int m = stat("m", &s), n2 = stat("n", &s);
+  printf("%d %d %ld\n", m, n2, n2 ? -1 : (long)s.st_size);
   unlink("n");
   long sum = 0;
   for (int i = 0; i < 2000; i++) {

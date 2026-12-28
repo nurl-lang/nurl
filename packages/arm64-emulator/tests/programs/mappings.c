@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 #define P 4096
@@ -20,7 +21,13 @@ static void fault(int s, siginfo_t *i, void *u) {
   target = c->uc_mcontext.regs[10];
   siglongjmp(back, 1);
 }
-static void on_usr(int s) { usr++; }
+static int blocked_inside = -1;
+static void on_usr(int s) {
+  sigset_t now;
+  sigprocmask(SIG_BLOCK, 0, &now);
+  blocked_inside = sigismember(&now, SIGUSR2);
+  usr++;
+}
 static void show(int fd, int n) {
   char b[3] = {0};
   for (int k = 0; k < n; k++) {
@@ -63,6 +70,28 @@ int main(int n, char **v) {
   wait(0);
   show(fd, 4);
   close(fd);
+  // the tail of the last page: written after the file has grown over it
+  fd = open("t", O_RDWR | O_CREAT | O_TRUNC, 0644);
+  write(fd, "A", 1);
+  char *t = mmap(0, P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  ftruncate(fd, 2);
+  t[1] = 'B';
+  printf("sync %d ", fsync(fd));
+  show(fd, 1);
+  // one byte unmapped is a page unmapped, and what comes there is not the file's
+  munmap(t, 1);
+  t = mmap(t, P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+  memset(t, 'Z', P);
+  fsync(fd);
+  show(fd, 1);
+  munmap(t, P);
+  // a short mapping has a whole clean page
+  t = mmap(0, 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  printf("tail %d\n", t[P - 1]);
+  close(fd);
+  fd = open("t", O_RDONLY);
+  printf("read-only %d\n", mmap(0, P, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED);
+  close(fd);
   // a fixed mapping is not handed out again
   char *low = mmap(0, P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   char *fixed = mmap(low - 8 * P, P, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
@@ -90,10 +119,17 @@ int main(int n, char **v) {
   sigemptyset(&none);
   sigemptyset(&block);
   sigaddset(&block, SIGUSR1);
+  sigaddset(&block, SIGUSR2);
   sigprocmask(SIG_BLOCK, &block, 0);
   raise(SIGUSR1);
   printf("%d ", usr);
   r = ppoll(0, 0, 0, &none);
   sigprocmask(SIG_BLOCK, 0, &now);
-  printf("%ld %d %d\n", r, usr, sigismember(&now, SIGUSR1));
+  printf("%ld %d %d %d\n", r, usr, sigismember(&now, SIGUSR1), blocked_inside);
+  // an alarm ends a sleep
+  signal(SIGALRM, on_usr);
+  ualarm(50000, 0);
+  struct timespec long_time = {20, 0}, left;
+  r = nanosleep(&long_time, &left);
+  printf("%ld %d\n", r, left.tv_sec >= 18);
 }

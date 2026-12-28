@@ -22,6 +22,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/thread.nu`
 $ `mem.nu`
 $ `machine.nu`
+$ `guestfs.nu`
 
 @ body_index SysState s i id → i {
     : ~ i k 0
@@ -33,11 +34,14 @@ $ `machine.nu`
     ^ -1
 }
 
-@ body_named SysState s String host → i {
+@ body_named SysState s String host i dev i ino → i {
     : ~ i k 0
     ~ < k ( vec_len [FileBody] . s bodies ) {
         : FileBody b ( vec_at [FileBody] . s bodies k )
         ? ( string_eq . b host host ) { ^ k } {}
+        // another name of the same file; a file without one is not looked at,
+        // for the host may have given its number to a new file
+        ? & & != . b ino 0 == . b ino ino & == . b dev dev > ( string_len . b host ) 0 { ^ k } {}
         = k + k 1
     }
     ^ -1
@@ -79,13 +83,28 @@ $ `machine.nu`
 
 // The content of a host file, one user more; -1 when it cannot be read.
 @ body_open Machine m String host → i {
+    : ~ i dev 0
+    : ~ i ino 0
+    ?? ( fs_lstat ( string_data host ) ) {
+        F e → { ^ -1 }
+        T st → {
+            : GStat g ( gstat_from st )
+            = dev . g dev
+            = ino . g ino
+        }
+    }
     : i known ( locked_apply [SysState i] . m sys \ inout SysState s → i {
-        : i at ( body_named s host )
+        : i at ( body_named s host dev ino )
         ? < at 0 { ^ -1 } {}
         : ~ i id 0
         ( vec_update [FileBody] . s bodies at \ inout FileBody b → v {
             = . b users + . b users 1
             = id . b id
+            ? ! ( string_eq . b host host ) {
+                : ~ b known F
+                ~ o . b others { ? ( string_eq o host ) { = known T } {} }
+                ? ! known { ( vec_push [String] . b others ( string_clone host ) ) } {}
+            } {}
         } )
         ^ id
     } )
@@ -98,7 +117,7 @@ $ `machine.nu`
                 : i id . s next_ofd
                 = . s next_ofd + id 1
                 : i n ( vec_len [u] data )
-                ( vec_push [FileBody] . s bodies @ FileBody { id 1 ( string_clone name ) ( vec_clone [u] data ) n F } )
+                ( vec_push [FileBody] . s bodies @ FileBody { id 1 ( string_clone name ) ( vec_new [String] ) dev ino ( vec_clone [u] data ) n F } )
                 ^ id
             } )
         }
@@ -170,19 +189,25 @@ $ `machine.nu`
             = k + k 1
         }
         ? . b dirty { ^ 0 } {}
-        ^ ? ( body_put b ) 0 -1
+        ? ( body_put b ) { ^ 0 } {}
+        // refused, and said to be: what it added is not there
+        ( vec_truncate [u] . b data size )
+        ^ -1
     } )
 }
 
 @ body_truncate Machine m i id i len → i {
     ^ ( body_change m id \ inout FileBody b → i {
+        : ( Vec u ) before ( vec_clone [u] . b data )
         ? < len ( vec_len [u] . b data ) {
             ( vec_truncate [u] . b data len )
             ? < len . b synced { = . b dirty T } {}
         } {
             ~ < ( vec_len [u] . b data ) len { ( vec_push [u] . b data 0 ) }
         }
-        ^ ? ( body_put b ) 0 -1
+        ? ( body_put b ) { ^ 0 } {}
+        = . b data before
+        ^ -1
     } )
 }
 
@@ -191,7 +216,8 @@ $ `machine.nu`
     ^ ( body_change m id \ inout FileBody b → i {
         ? ! ( body_put b ) { ^ -1 } {}
         ? == ( string_len . b host ) 0 { ^ 0 } {}
-        ?? ( file_append ( string_data . b host ) ) {
+        // for reading: the file may be one that cannot be written
+        ?? ( file_open ( string_data . b host ) ) {
             F e → { ^ -1 }
             T f → {
                 : b ok ?? ( file_sync f ) { T _ → T F e → F }
@@ -237,18 +263,16 @@ $ `machine.nu`
         : ~ i k 0
         ~ < k ( vec_len [FileBody] . s bodies ) {
             ( vec_update [FileBody] . s bodies k \ inout FileBody b → v {
-                ? == ( string_len . b host ) 0 {} {
-                    ? ( string_eq . b host to ) { = . b host ( string_new ) } {
-                        ? ( string_eq . b host from ) { = . b host ( string_clone to ) } {
-                            : String rest ( name_below . b host from )
-                            ? & > ( string_len rest ) 0 > ( string_len to ) 0 {
-                                : String moved ( string_clone to )
-                                ( string_push_char moved 47 )
-                                ( string_push_str moved ( string_data rest ) )
-                                = . b host moved
-                            } {}
-                        }
-                    }
+                // the names it has afterwards; the first is the one it is written by
+                : ( Vec String ) names ( vec_new [String] )
+                ? > ( string_len . b host ) 0 { ( name_after names . b host from to ) } {}
+                ~ o . b others { ( name_after names o from to ) }
+                = . b host ? > ( vec_len [String] names ) 0 ( string_clone ( vec_at [String] names 0 ) ) ( string_new )
+                = . b others ( vec_new [String] )
+                : ~ i j 1
+                ~ < j ( vec_len [String] names ) {
+                    ( vec_push [String] . b others ( string_clone ( vec_at [String] names j ) ) )
+                    = j + j 1
                 }
             } )
             = k + k 1
@@ -256,11 +280,28 @@ $ `machine.nu`
     } )
 }
 
+// add what `name` is called after the change, unless it is gone
+@ name_after ( Vec String ) names String name String from String to → v {
+    ? ( string_eq name to ) { ^ v } {}
+    ? ( string_eq name from ) {
+        ? > ( string_len to ) 0 { ( vec_push [String] names ( string_clone to ) ) } {}
+        ^ v
+    } {}
+    : String rest ( name_below name from )
+    ? | == ( string_len rest ) 0 == ( string_len to ) 0 { ( vec_push [String] names ( string_clone name ) ) ^ v } {}
+    : String moved ( string_clone to )
+    ( string_push_char moved 47 )
+    ( string_push_str moved ( string_data rest ) )
+    ( vec_push [String] names moved )
+}
+
 // ── mapped files ────────────────────────────────────────────────
 //
 // The memory of a mapping is a copy. `seen` is what it held when it was last
 // compared: a byte that differs from it was written through this mapping, and
-// one of the file that differs from the memory was written some other way.
+// one of the file that differs from the memory was written some other way. A
+// byte written with the value it had cannot be seen: when two mappings of one
+// place are written between two calls, the one that changed it wins.
 
 @ shared_add inout Machine m i addr i len i body i off → v {
     // the mapping keeps the file open
@@ -268,7 +309,7 @@ $ `machine.nu`
         = . b users + . b users 1
         ^ . b users
     } )
-    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off ( body_read m body off len ) } )
+    ( vec_push [SharedMap] . m shared @ SharedMap { addr len body off ( mem_read_vec . m mem addr len ) } )
 }
 
 // Bring what was written through the mappings to the files, and then what is
@@ -310,7 +351,8 @@ $ `machine.nu`
             ? != ( vec_at [u] have j ) ( vec_at [u] now j ) { ( mem_w8 . m mem + addr j # i ( vec_at [u] have j ) ) } {}
             = j + j 1
         }
-        ( vec_update [SharedMap] . m shared k \ inout SharedMap x → v { = . x seen ( vec_clone [u] have ) } )
+        : ( Vec u ) held ( mem_read_vec . m mem addr . s len )
+        ( vec_update [SharedMap] . m shared k \ inout SharedMap x → v { = . x seen ( vec_clone [u] held ) } )
         = k + k 1
     }
 }
@@ -370,4 +412,11 @@ $ `machine.nu`
         : i at ( ofd_index s ofd )
         ? >= at 0 { ( vec_update [OfdEnt] . s ofds at \ inout OfdEnt e → v { = . e pos pos } ) } {}
     } )
+}
+
+// The end of a process that runs alone, or of all: what was written goes to the
+// host. How many files it did not take.
+@ files_settle inout Machine m → i {
+    ( shared_sync m )
+    ^ ( bodies_sync m )
 }

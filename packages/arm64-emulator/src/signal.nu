@@ -132,6 +132,13 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
     : b again & >= op 4 <= op 7
     ? & restart again {} {
         ? ( cpu_rewindable op ) { = . . m cpu pc + . . m cpu pc 4 } {}
+        : i left . . m cpu pend_buf
+        ? & & == op PEND_SLEEP != left 0 ( mem_ok . m mem left 16 ) {
+            : i ms - . . m cpu wait_deadline ( now_ms )
+            : i rest ? < ms 0 0 ms
+            ( mem_w64 . m mem left / rest 1000 )
+            ( mem_w64 . m mem + left 8 * % rest 1000 1000000 )
+        } {}
         ( cpu_wz . m cpu 0 -4 )
     }
     = . . m cpu tstate 0
@@ -161,7 +168,10 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
     ( mem_w64 . m mem + uc UC_STACK alt )
     ( mem_w32 . m mem + + uc UC_STACK 8 ? == altsize 0 2 ? onalt 1 0 )
     ( mem_w64 . m mem + + uc UC_STACK 16 altsize )
-    ( mem_w64 . m mem + uc UC_MASK . . m cpu sigmask )
+    // a call that waited with a mask of its own: the frame keeps the one before,
+    // and the handler runs with the call's
+    ( mem_w64 . m mem + uc UC_MASK ? != . . m cpu mask_kept -1 . . m cpu mask_kept . . m cpu sigmask )
+    = . . m cpu mask_kept -1
     ( mem_w64 . m mem - + uc UC_REGS 8 fault_addr )
     : ~ i k 0
     ~ < k 31 {
@@ -261,11 +271,6 @@ inline @ sig_bit i sig → i { ^ << 1 - sig 1 }
             ? | == sig SIGKILL & == handler 0 ( sig_deadly sig ) { ( signal_kill m sig ) } {
                 ? > handler 1 {
                     ( signal_wake m != & ( vec_at [i] . . m signals flags sig ) SA_RESTART 0 )
-                    // rt_sigsuspend: the old mask is what the frame keeps
-                    ? != . . m cpu mask_kept -1 {
-                        = . . m cpu sigmask . . m cpu mask_kept
-                        = . . m cpu mask_kept -1
-                    } {}
                     ? ! ( signal_enter m sig 0 0 ) { ( signal_kill m SIGSEGV ) } {}
                 } {}
             }

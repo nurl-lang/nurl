@@ -62,6 +62,7 @@ $ `load.nu`
 : i LINUX_ENOSYS 38
 : i LINUX_EBADF 9
 : i LINUX_EMFILE 24
+: i LINUX_EBUSY 16
 : i LINUX_EFAULT 14
 : i LINUX_EINVAL 22
 : i LINUX_ENOTTY 25
@@ -253,10 +254,7 @@ $ `load.nu`
         215 → { ( sys_munmap m ) }
         222 → { ( sys_mmap m ) }
         226 → { ( sys_mprotect m ) }
-        227 → {
-            ( shared_sync m )
-            ( cpu_wz . m cpu 0 0 )
-        }
+        227 → { ( sys_msync m ) }
         261 → { ( sys_prlimit64 m ) }
         278 → { ( sys_getrandom m ) }
         293 → { ( sys_enosys_silent m ) }
@@ -714,6 +712,8 @@ $ `load.nu`
     : b nofollow != & flags O_NOFOLLOW 0
     : b follow ? nofollow F T
     : b create != & flags O_CREAT 0
+    // before anything is made or emptied
+    ? < ( gf_fd_alloc m ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EMFILE ) ^ v } {}
     ?? ( gf_resolve_area m area rel follow create ) {
         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
         T gp → {
@@ -868,6 +868,9 @@ $ `load.nu`
                 }
                 ^ v
             } {}
+            // it may have another name, by which it is read later
+            ( shared_sync m )
+            : i failed ( bodies_sync m )
             ?? ( file_delete host ) {
                 F e → { ( cpu_wz . m cpu 0 - 0 ( io_errno e ) ) }
                 T _ → {
@@ -1070,7 +1073,43 @@ $ `load.nu`
         T f → { = body . f body }
     }
     ( shared_sync m )
+    ? == kind 2 {
+        // the names in it, which the host has already
+        : ~ String dir ( string_new )
+        ?? ( vec_get [GuestFd] . m fds fd ) {
+            F → {}
+            T f → { = dir ( string_clone . f path ) }
+        }
+        ? ! ( gf_in_writable m dir ) { ( cpu_wz . m cpu 0 0 ) ^ v } {}
+        ?? ( gf_resolve_any m dir T ) {
+            F e → { ( cpu_wz . m cpu 0 - 0 LINUX_EIO ) }
+            T gp → { ( cpu_wz . m cpu 0 ?? ( dir_sync ( string_data . gp host ) ) { T _ → 0 F e → - 0 LINUX_EIO } ) }
+        }
+        ^ v
+    } {}
     ( cpu_wz . m cpu 0 ? & == kind 11 < ( body_sync m body ) 0 - 0 LINUX_EIO 0 )
+}
+
+// msync: with MS_SYNC (4) all the way to the storage
+@ sys_msync inout Machine m → v {
+    : i addr ( cpu_rz . m cpu 0 )
+    : i len ( cpu_rz . m cpu 1 )
+    : i flags ( cpu_rz . m cpu 2 )
+    ? | | != & addr 4095 0 != & flags ~ 7 0 == & flags 5 5 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
+    ? ! ( mem_ok . m mem addr len ) { ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v } {}
+    ( shared_sync m )
+    : ~ i r 0
+    ? != & flags 4 0 {
+        : ~ i k 0
+        ~ < k ( vec_len [SharedMap] . m shared ) {
+            : SharedMap s ( vec_at [SharedMap] . m shared k )
+            ? & < . s addr + addr len > + . s addr . s len addr {
+                ? < ( body_sync m . s body ) 0 { = r - 0 LINUX_EIO } {}
+            } {}
+            = k + k 1
+        }
+    } {}
+    ( cpu_wz . m cpu 0 r )
 }
 
 // nanosleep and clock_nanosleep: the thread waits for a deadline and nothing
@@ -1088,6 +1127,8 @@ $ `load.nu`
     ? <= ms 0 { ^ v } {}
     = . . m cpu tstate 1
     = . . m cpu pend_op PEND_SLEEP
+    // where a signal that ends it writes what was left; not for a point in time
+    = . . m cpu pend_buf ? absolute 0 remp
     = . . m cpu wait_addr -1
     = . . m cpu wait_fd -1
     = . . m cpu wait_deadline + now ms
@@ -1110,7 +1151,10 @@ $ `load.nu`
     // no file of a guest is larger than a gigabyte: it lies in memory
     ? | | != kind 11 == & flags O_ACCMODE 0 < len 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     ? > len 1073741824 { ( cpu_wz . m cpu 0 - 0 27 ) ^ v } {}
-    ( cpu_wz . m cpu 0 ? < ( body_truncate m body len ) 0 - 0 LINUX_EIO 0 )
+    ( shared_sync m )
+    : i r ( body_truncate m body len )
+    ( shared_sync m )
+    ( cpu_wz . m cpu 0 ? < r 0 - 0 LINUX_EIO 0 )
 }
 
 // A name in a writable area, for the calls that change names: the host's path,
@@ -1125,7 +1169,11 @@ $ `load.nu`
                     ? ! ( gf_in_writable m abs ) { ^ @ !GFPath i { F - 0 LINUX_EROFS } } {}
                     ?? ( gf_resolve_area m ( gf_writable_root m abs ) ( gf_writable_rel m abs ) F missing_ok ) {
                         F e → { ^ @ !GFPath i { F - 0 ( gf_errno e ) } }
-                        T gp → { ^ @ !GFPath i { T gp } }
+                        T gp → {
+                            // the directory the guest was given is not its to change
+                            ? ( string_eq . gp host ( gf_writable_root m abs ) ) { ^ @ !GFPath i { F - 0 LINUX_EBUSY } } {}
+                            ^ @ !GFPath i { T gp }
+                        }
                     }
                 }
             }
@@ -1459,12 +1507,16 @@ $ `load.nu`
                     ?? ( gf_resolve_any m abs T ) {
                         F e → { ( cpu_wz . m cpu 0 - 0 ( gf_errno e ) ) }
                         T gp → {
-                            ? == & mode 2 0 { ( cpu_wz . m cpu 0 0 ) ^ v } {}
-                            // only the writable areas can be written
-                            ? ! ( gf_in_writable m abs ) { ( cpu_wz . m cpu 0 - 0 LINUX_EROFS ) ^ v } {}
                             ?? ( fs_lstat ( string_data . gp host ) ) {
                                 F e → { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) }
-                                T st → { ( cpu_wz . m cpu 0 ? == & ( gf_mode st ) 128 0 - 0 LINUX_EACCES 0 ) }
+                                T st → {
+                                    // only the writable areas can be written
+                                    ? & != & mode 2 0 ! ( gf_in_writable m abs ) { ( cpu_wz . m cpu 0 - 0 LINUX_EROFS ) ^ v } {}
+                                    // the guest may do what somebody may: its user is not looked at
+                                    : i perm ( gf_mode st )
+                                    : i can & | | perm >> perm 3 >> perm 6 7
+                                    ( cpu_wz . m cpu 0 ? == & mode ~ can 0 0 - 0 LINUX_EACCES )
+                                }
                             }
                         }
                     }
@@ -1564,7 +1616,7 @@ $ `load.nu`
                     } {
                         ? == . f kind 9 {
                             // pipes: O_LARGEFILE always, plus O_NONBLOCK
-                            ( cpu_wz . m cpu 0 | 32768 ? != & . f sflags 1 0 2048 0 )
+                            ( cpu_wz . m cpu 0 | | 32768 ? != & . f sflags 1 0 2048 0 . f pdir )
                         } {
                             ( cpu_wz . m cpu 0 . f flags )
                         }
@@ -1586,6 +1638,21 @@ $ `load.nu`
                     ( vec_update [GuestFd] . m fds fd \ inout GuestFd g → v {
                         = . g sflags | & . g sflags ~ 1 ? != & arg 2048 0 1 0
                     } )
+                } {}
+                ? | == kind 1 == kind 11 {
+                    // O_APPEND belongs to the open file, whatever descriptor
+                    : ~ i ofd 0
+                    ?? ( vec_get [GuestFd] . m fds fd ) {
+                        F → {}
+                        T f → { = ofd . f ofd }
+                    }
+                    : ~ i k 0
+                    ~ < k ( vec_len [GuestFd] . m fds ) {
+                        ( vec_update [GuestFd] . m fds k \ inout GuestFd g → v {
+                            ? == . g ofd ofd { = . g flags | & . g flags ~ O_APPEND & arg O_APPEND } {}
+                        } )
+                        = k + k 1
+                    }
                 } {}
                 ( cpu_wz . m cpu 0 0 )
             }
@@ -1636,12 +1703,19 @@ $ `load.nu`
     ? file {
         : i kind ( fd_kind m fd )
         ? & != kind 1 != kind 11 { ( cpu_wz . m cpu 0 - 0 ? == kind 0 LINUX_EBADF LINUX_EACCES ) ^ v } {}
+        : ~ i mode 0
+        ?? ( vec_get [GuestFd] . m fds fd ) {
+            F → {}
+            T f → { = mode & . f flags O_ACCMODE }
+        }
+        // read always, and to write into the file for both
+        ? | == mode 1 & & != & flags 1 0 != & ( cpu_rz . m cpu 2 ) 2 0 != mode 2 { ( cpu_wz . m cpu 0 - 0 LINUX_EACCES ) ^ v } {}
         ? | < offset 0 != & offset 4095 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
     } {}
     : i need & + length 4095 ~ 4095
     : ~ i base 0
     ? != & flags MAP_FIXED 0 {
-        ? | < addr 0 ! ( mem_ok . m mem addr length ) {
+        ? | < addr 0 ! ( mem_ok . m mem addr need ) {
             ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v
         } {}
         ? != & addr 4095 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v } {}
@@ -1660,19 +1734,19 @@ $ `load.nu`
     // segment filesz, e.g. the build-id note) and then clears the bss
     // range with an anonymous MAP_FIXED mmap. Zero the whole range
     // first, then lay the file bytes on top.
-    ? ! ( mem_zero . m mem base length ) {
+    ? ! ( mem_zero . m mem base need ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_ENOMEM ) ^ v
     } {}
     ? file {
         ( shared_sync m )
-        ( mmap_file_copy m fd offset base length )
+        ( mmap_file_copy m fd offset base need )
         : ~ i body 0
         ?? ( vec_get [GuestFd] . m fds fd ) {
             F → {}
             T f → { = body . f body }
         }
         // MAP_SHARED and PROT_WRITE on a file open for writing
-        ? & & != & flags 1 0 != & ( cpu_rz . m cpu 2 ) 2 0 == ( fd_kind m fd ) 11 { ( shared_add m base length body offset ) } {}
+        ? & & != & flags 1 0 != & ( cpu_rz . m cpu 2 ) 2 0 == ( fd_kind m fd ) 11 { ( shared_add m base need body offset ) } {}
     } {}
     ( cpu_wz . m cpu 0 base )
 }
@@ -1683,7 +1757,7 @@ $ `load.nu`
     ? | | <= length 0 != & addr 4095 0 ! ( mem_ok . m mem addr length ) {
         ( cpu_wz . m cpu 0 - 0 LINUX_EINVAL ) ^ v
     } {}
-    ( shared_drop m addr length )
+    ( shared_drop m addr & + length 4095 ~ 4095 )
     // Only what lies in the part for mappings can be used again. What was
     // there stays readable until it is.
     : i from ? < addr . m mmap_cur . m mmap_cur addr
@@ -2387,6 +2461,8 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
         ( cpu_wz . m cpu 0 - 0 LINUX_EBADF ) ^ v
     } {}
     ? == r 0 {
+        // it may have been exclusive before
+        ( sys_bump m )
         ( cpu_wz . m cpu 0 0 ) ^ v
     } {}
     ? != & op 4 0 {
@@ -2959,14 +3035,21 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     }
 }
 
-// Up to n bytes of what a poll has read from the host already.
-@ sock_ahead ( Locked PipeState ) ahead i n → ( Vec u ) {
+@ sock_queued ( Locked PipeState ) ahead → i {
+    ^ ( locked_apply [PipeState i] ahead \ inout PipeState p → i { ^ - ( vec_len [u] . p buf ) . p head } )
+}
+
+// Up to n bytes of what a poll has read from the host already; with `leave`
+// they stay to be read again.
+@ sock_ahead ( Locked PipeState ) ahead i n b leave → ( Vec u ) {
     ^ ( locked_apply [PipeState ( Vec u )] ahead \ inout PipeState p → ( Vec u ) {
         : ( Vec u ) out ( vec_new [u] )
+        : i start . p head
         ~ & < ( vec_len [u] out ) n < . p head ( vec_len [u] . p buf ) {
             ( vec_push [u] out ( vec_at [u] . p buf . p head ) )
             = . p head + . p head 1
         }
+        ? leave { = . p head start ^ out } {}
         ? >= . p head ( vec_len [u] . p buf ) {
             = . p buf ( vec_new [u] )
             = . p head 0
@@ -3017,7 +3100,28 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     } {}
     // ppoll read-ahead: drain the probe buffer first — poll must not
     // consume, so recv returns the buffered bytes before new host reads
-    : ( Vec u ) early ( sock_ahead ahead len )
+    // MSG_PEEK (2) leaves what it reads; MSG_DONTWAIT (0x40) does not wait, and
+    // neither does a look at what is there. Both read into the queue first.
+    : i how ( cpu_rz . m cpu 3 )
+    : b peek != & how 2 0
+    ? | peek != & how 0x40 0 {
+        ? & != & how 0x40 0 == ( sock_probe m fd 1 ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) ^ v } {}
+    } {}
+    ? & peek == ( sock_queued ahead ) 0 {
+        ?? ( tcp_read_chunk conn 65536 ) {
+            F e → {
+                ?? e {
+                    NetClosed → { ( cpu_wz . m cpu 0 0 ) }
+                    NetTimeout → { ( cpu_wz . m cpu 0 - 0 LINUX_EAGAIN ) }
+                    // ALLOWLIST CALL (via sock_errno): only after this FAILED call.
+                    _ → { ( cpu_wz . m cpu 0 - 0 ( sock_errno e ) ) }
+                }
+                ^ v
+            }
+            T data → { ( locked_update [PipeState] ahead \ inout PipeState p → v { ( vec_extend [u] . p buf data ) } ) }
+        }
+    } {}
+    : ( Vec u ) early ( sock_ahead ahead len peek )
     : i n ( vec_len [u] early )
     ? > n 0 {
         : b ok ( mem_write_bytes . m mem buf early 0 n )
@@ -3028,6 +3132,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
         } {}
         ^ v
     } {}
+    ? peek { ( cpu_wz . m cpu 0 0 ) ^ v } {}
     ?? ( tcp_read_chunk conn len ) {
         F e → {
             ?? e {
@@ -3579,7 +3684,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
     ( shared_sync m )
     ? != ( bodies_sync m ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_EIO ) ^ v } {}
     ? == ( string_len path ) 0 { ( cpu_wz . m cpu 0 - 0 LINUX_ENOENT ) ^ v } {}
-    : String abs ( gf_absolute m path )
+    : String abs ( gf_clean m ( gf_absolute m path ) )
     : ~ String cur abs
     : ~ ( Vec String ) curargv ( str_vec_clone argv )
     : ~ i depth 0
@@ -3615,7 +3720,7 @@ inline @ u64_less i a i b → b { ^ < ^^ a << 1 63 ^^ b << 1 63 }
                             ( cpu_wz . m cpu 0 - 0 LINUX_ELOOP ) ^ v
                         } {}
                         = depth + depth 1
-                        : String iabs ( gf_absolute m . sb interp )
+                        : String iabs ( gf_clean m ( gf_absolute m . sb interp ) )
                         = curargv ( shebang_argv . sb interp . sb arg cur curargv )
                         = cur iabs
                         = going T

@@ -186,7 +186,7 @@ $ `mem.nu`
     }
 
     // base+entry must lie inside the window, wrap-safe
-    ? | < entry 0 > entry - . m size base { ^ ( elf_err EEntry ) } {}
+    ? | < entry 0 > entry - - . m size base 4 { ^ ( elf_err EEntry ) } {}
     = . info entry + base entry
     = . info phdr phdr
     = . info phnum phnum

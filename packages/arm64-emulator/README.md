@@ -104,7 +104,7 @@ $ `deps/arm64-emulator/src/interp.nu`
 | `( machine_new bytes fuel trace )` → `Machine` | a machine with a zeroed window of that many bytes and fuel for that many instructions |
 | `( machine_set_root m dir prog )`, `( machine_set_tmp m dir )`, `( machine_set_home m dir )` | the directories of the guest; `prog` is what the program is told it is called |
 | `( machine_load_program m image argv env prog )` → `String` | load an ELF file and its interpreter and build the stack; empty when it went well, or why not, and then the machine is as it was |
-| `( machine_run m )` | run one process until it stops |
+| `( machine_run m )` | run one process until it stops; `. m unwritten` is then how many files the host did not take |
 | `( system_run m stats )` → `i` | run a process and those it starts, and return the exit status; in `src/system.nu` |
 
 `. m stop` then says why it stopped (`` `exit` ``, `` `fuel exhausted` ``, …),

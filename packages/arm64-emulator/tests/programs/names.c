@@ -44,7 +44,7 @@ int main(int n, char **v) {
   say("empty", open("", O_RDONLY));
   say("chdir empty", chdir(""));
   say("stat empty", stat("", &s));
-  say("nofollow", open("link", O_RDONLY | O_NOFOLLOW) < 0);
+  say("nofollow", open("link", O_RDONLY | O_NOFOLLOW));
   say("w ok", access("file", W_OK));
   // stat by descriptor
   int fd = open("file", O_RDWR);
@@ -56,6 +56,24 @@ int main(int n, char **v) {
   fstat(fd, &s);
   printf("size %ld read %zd\n", (long)s.st_size, read(fd, b, 9));
   close(other);
+  // appending asked for afterwards
+  put("log", "one ");
+  int log = open("log", O_RDWR);
+  int same = dup(log);
+  say("setfl", fcntl(log, F_SETFL, O_APPEND));
+  write(same, "two", 3);
+  printf("append %d\n", !!(fcntl(same, F_GETFL) & O_APPEND));
+  close(log);
+  close(same);
+  show("log");
+  int ends[2];
+  pipe(ends);
+  printf("ends %d %d\n", fcntl(ends[0], F_GETFL) & O_ACCMODE, fcntl(ends[1], F_GETFL) & O_ACCMODE);
+  // the other permissions
+  chdir(".//./");
+  say("x of data", access("file", X_OK));
+  say("rw", access("file", R_OK | W_OK));
+  say("x of dir", access("a", R_OK | X_OK));
   // renames, of itself and of the directory above
   say("rename self", rename("file", "file"));
   write(fd, "kept", 4);
@@ -85,6 +103,9 @@ int main(int n, char **v) {
   struct iovec one[2] = {{b, 1}, {b + 1, 1}};
   say("pipe readv", readv(p[0], one, 2));
   // descriptors
+  d = opendir(".");
+  say("sync names", fsync(dirfd(d)));
+  closedir(d);
   say("dupfd", fcntl(1, F_DUPFD, 1 << 30));
   int e = eventfd(3, EFD_NONBLOCK), f = dup(e);
   unsigned long long x = 4;

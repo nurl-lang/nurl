@@ -388,6 +388,55 @@ $ `machine.nu`
 // paths pass through, AT_FDCWD (-100) uses the cwd, any other dirfd
 // must be an open directory whose guest path is the base.
 @ gf_dir_base inout Machine m i dirfd String path → !String GFErr {
+    ?? ( gf_dir_base_raw m dirfd path ) {
+        F e → { ^ @ !String GFErr { F e } }
+        T abs → { ^ @ !String GFErr { T ( gf_clean m abs ) } }
+    }
+}
+
+// The same path without empty and `.` parts, so that its beginning tells which
+// area it lies in. Where `..` goes back to in the root area is looked up, for
+// it may lead to another; inside a writable one it is left to the walk, which
+// refuses to leave.
+@ gf_clean inout Machine m String abs → String {
+    : ( Vec String ) segs ( gf_segments abs )
+    : i n ( vec_len [String] segs )
+    : ~ String out ( string_new )
+    : ~ i k 0
+    ~ < k n {
+        : String seg ( vec_at [String] segs k )
+        : ~ b back & == ( nurl_str_eq ( string_data seg ) `..` ) 1 > ( string_len out ) 0
+        ? & back ! ( gf_in_writable m out ) {
+            ?? ( gf_resolve_any m out T ) {
+                F e → { = back F }
+                T g → {
+                    : String inner ( string_from ( nurl_str_slice ( string_data . g guest ) 1 - ( string_len . g guest ) 1 ) )
+                    : String up ( gf_parent inner )
+                    = out ( string_new )
+                    ? > ( string_len up ) 0 {
+                        ( string_push_char out 47 )
+                        ( string_push_str out ( string_data up ) )
+                    } {}
+                    // only a directory has a parent
+                    ? ! ( host_is_dir . g host ) { = back F = out ( string_clone . g guest ) } {}
+                }
+            }
+        } { = back F }
+        ? ! back {
+            ( string_push_char out 47 )
+            ( string_push_str out ( string_data seg ) )
+        } {}
+        = k + k 1
+    }
+    ? | == ( string_len out ) 0 ( gf_wants_dir abs ) { ( string_push_char out 47 ) } {}
+    ^ out
+}
+
+@ host_is_dir String host → b {
+    ^ ?? ( fs_lstat ( string_data host ) ) { T st → ( stat_is_dir st ) F e → F }
+}
+
+@ gf_dir_base_raw inout Machine m i dirfd String path → !String GFErr {
     // no name is no file; AT_EMPTY_PATH is for the callers that know it
     ? == ( string_len path ) 0 { ^ @ !String GFErr { F GNotFound } } {}
     ? ( gf_is_abs path ) { ^ @ !String GFErr { T ( string_clone path ) } } {}

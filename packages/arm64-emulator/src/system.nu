@@ -317,6 +317,15 @@ $ `interp.nu`
     }
 }
 
+// what the processes that still live have written through mapped files
+@ system_settle inout ( Vec Machine ) rest → v {
+    : ~ i k 0
+    ~ < k ( vec_len [Machine] rest ) {
+        ( vec_update [Machine] rest k \ inout Machine p → v { ( shared_sync p ) } )
+        = k + k 1
+    }
+}
+
 // The last chance for what the host has not taken yet. T, and a line about it,
 // when it does not take it now either.
 @ system_lost Machine m → b {
@@ -451,12 +460,16 @@ $ `interp.nu`
                     ( system_record_exit cur )
                     ? == . cur pid 1 {
                         = exit_code ? >= . cur exit_code 256 - . cur exit_code 128 . cur exit_code
+                        // the others end with it, and what they wrote counts
+                        ( system_settle rest )
                         ? & ( system_lost cur ) == exit_code 0 { = exit_code 1 } {}
                         = done T
                     } {
                         ( system_merge_output rest cur )
                     }
                 } {
+                    ( shared_sync cur )
+                    ( system_settle rest )
                     : b lost ( system_lost cur )
                     ( system_report cur stats total )
                     = failed T

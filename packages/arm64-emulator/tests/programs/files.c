@@ -51,7 +51,8 @@ int main(int n_args, char **args) {
   int st;
   waitpid(p, &st, 0);
   printf("%d\n", WEXITSTATUS(st));
-  printf("acc %d %d\n", access("none", 0), errno);
+  int none = access("none", 0);
+  printf("acc %d %d\n", none, errno);
   char c[99];
   printf("%s\n", getcwd(c, 99) ? "cwd" : "no");
   printf("tty %d\n", isatty(1));

@@ -106,6 +106,8 @@ $ `linux.nu`
         // (only while still running — never overwrite a stop reason)
         ? ( machine_running m ) { ( machine_schedule m ) } {}
     }
+    // `unwritten` says how many files the host did not take
+    = . m unwritten ( files_settle m )
 }
 
 // ── system mode: MMIO side effects ───────────────────────────────
@@ -3137,6 +3139,7 @@ $ `linux.nu`
     : i rd ( a64_rd word )
     : i rn ( a64_rn word )
     : i rm ( a64_rm word )
+    ? & == q 0 >= imm4 8 { ( stop_unknown m word ) ^ v } {}
     : i n ? == q 1 16 8
     : ~ i lo 0
     : ~ i hi 0

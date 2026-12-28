@@ -131,7 +131,7 @@ def show(state):
 
 def batch(job):
     number, cases, work = job
-    unknown, wrong, crashed = [], [], []
+    unknown, wrong, crashed, refused = [], [], [], []
     while cases:
         base = os.path.join(work, f"p{number}")
         with open(base + ".s", "w") as f:
@@ -141,12 +141,13 @@ def batch(job):
         code, want, _ = run(["qemu-aarch64", base])
         if code != 0:
             if len(cases) == 1:  # QEMU refuses it: nothing to compare with
-                return unknown, wrong, crashed
+                refused.append(cases[0][0])
+                return unknown, wrong, crashed, refused
             half = len(cases) // 2
             for part in (cases[:half], cases[half:]):
-                for mine, more in zip((unknown, wrong, crashed), batch((number, part, work))):
+                for mine, more in zip((unknown, wrong, crashed, refused), batch((number, part, work))):
                     mine += more
-            return unknown, wrong, crashed
+            return unknown, wrong, crashed, refused
         code, got, err = run([EMU, "--mem", "64", base])
         stopped = re.search(r"unknown instruction \(word (0x[0-9a-f]+)\)", err)
         if stopped:
@@ -162,7 +163,7 @@ def batch(job):
                 break
             half = len(cases) // 2
             for part in (cases[:half], cases[half:]):
-                for mine, more in zip((unknown, wrong, crashed), batch((number, part, work))):
+                for mine, more in zip((unknown, wrong, crashed, refused), batch((number, part, work))):
                     mine += more
             break
         for i, (word, state) in enumerate(cases):
@@ -170,7 +171,7 @@ def batch(job):
             if a != b:
                 wrong.append((word, state, a, b))
         break
-    return unknown, wrong, crashed
+    return unknown, wrong, crashed, refused
 
 
 def main():
@@ -210,8 +211,10 @@ def main():
         jobs = [(i, cases[at:at + 200], work) for i, at in enumerate(range(0, len(cases), 200))]
         with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
             done = list(pool.map(batch, jobs))
-    unknown, wrong, crashed = ([w for d in done for w in d[k]] for k in range(3))
-    print(f"fuzz: seed {args.seed}, {len(cases)} instructions: {len(wrong)} wrong, {len(unknown)} not known, {len(crashed)} fatal")
+    unknown, wrong, crashed, refused = ([w for d in done for w in d[k]] for k in range(4))
+    print(f"fuzz: seed {args.seed}, {len(cases)} instructions: {len(wrong)} wrong, {len(unknown)} not known, {len(crashed)} fatal, {len(refused)} refused by QEMU")
+    if len(refused) + len(unknown) + len(crashed) >= len(cases):
+        sys.exit("fuzz: nothing was compared")
     for word, why in crashed:
         print(f"FATAL {names[word]}: {word:#010x} {texts[word]}: {why}")
     seen = collections.Counter()

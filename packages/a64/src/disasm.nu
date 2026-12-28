@@ -120,6 +120,14 @@ $ `gen/decode.nu`
     ( string_push_int o r )
 }
 
+// a register of the bank the token's first letter names
+@ push_bank String o String ts i r → v {
+    : i bank ( string_get ts 0 )
+    ? & == r 31 | == bank 119 == bank 120 { ( push_reg o r == bank 119 F ) ^ v } {}
+    ( string_push_char o bank )
+    ( string_push_int o r )
+}
+
 // a memory base register: always x-form, 31 is sp
 @ push_basereg String o i r → v {
     ? == r 31 { ( string_push_str o `sp` ) ^ v } {}
@@ -299,6 +307,9 @@ $ `gen/decode.nu`
     ? ( nurl_str_eq ts `ext` ) { ^ 13 } {}
     ? ( nurl_str_eq ts `bit` ) { ^ 14 } {}
     ? ( nurl_str_eq ts `nzcv` ) { ^ 15 } {}
+    // s, d, w or x, and which field
+    ? & == ( nurl_str_len ts ) 2 >= ( nurl_str_find `sd dd wd xd` ts ) 0 { ^ 21 } {}
+    ? & == ( nurl_str_len ts ) 2 >= ( nurl_str_find `sn dn wn xn` ts ) 0 { ^ 22 } {}
     ? ( nurl_str_eq ts `ft` ) { ^ 19 } {}
     ? ( nurl_str_eq ts `ft2` ) { ^ 20 } {}
     ? | ( nurl_str_eq ts `vd` ) ( nurl_str_eq ts `vt` ) { ^ 16 } {}
@@ -314,9 +325,18 @@ $ `gen/decode.nu`
 @ disas_bitfield String o i op i rd i rn i imm i isw → v {
     : i immr >> imm 6
     : i imms & imm 63
-    : b isub == op OP_SBFM
+    : b isub | == op OP_SBFM == op OP_SBFM_W
+    : i width ? isw 32 64
+    : i top - width 1
+    ? | == op OP_BFM == op OP_BFM_W {
+        : b low >= imms immr
+        ( string_push_str o ? low `bfxil ` `bfi ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o ? low immr & - width immr top )
+        ( string_push_str o `, #` ) ( string_push_int o ? low - + imms 1 immr + imms 1 )
+        ^ v
+    } {}
     ? isub {
-        ? == imms 63 {
+        ? == imms top {
             ( string_push_str o `asr ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
             ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
             ^ v
@@ -328,18 +348,18 @@ $ `gen/decode.nu`
             ^ v
         } {}
         ( string_push_str o `sbfiz ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
-        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - 64 immr 63 )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - width immr top )
         ( string_push_str o `, #` ) ( string_push_int o + imms 1 )
         ^ v
     } {}
-    ? == imms 63 {
+    ? == imms top {
         ( string_push_str o `lsr ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
         ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
         ^ v
     } {}
-    ? == immr & + imms 1 63 {
+    ? == immr & + imms 1 top {
         ( string_push_str o `lsl ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
-        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o - 63 imms )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o - top imms )
         ^ v
     } {}
     ? >= imms immr {
@@ -349,7 +369,7 @@ $ `gen/decode.nu`
         ^ v
     } {}
     ( string_push_str o `ubfiz ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
-    ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - 64 immr 63 )
+    ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - width immr top )
     ( string_push_str o `, #` ) ( string_push_int o + imms 1 )
 }
 
@@ -360,7 +380,7 @@ $ `gen/decode.nu`
     : i isw ? == & >> word 31 1 0 1 0
     : b logic == & >> word 24 31 10
     : b inverted & logic != & >> word 21 1 0
-    ( string_push_str o ? ! inverted base ? ( nurl_str_eq base `and` ) `bic` ? ( nurl_str_eq base `orr` ) `orn` ? ( nurl_str_eq base `eor` ) `eon` `bics` )
+    ( string_push_str o ? ! inverted base ? ( nurl_str_eq base `and` ) `bic` ? ( nurl_str_eq base `orr` ) `orn` ? ( nurl_str_eq base `ands` ) `bics` `eon` )
     ( string_push_char o 32 )
     ( push_reg o rd isw F )
     ( string_push_str o `, ` )
@@ -511,6 +531,21 @@ $ `gen/decode.nu`
         ^ out
     } {}
 
+    ? ( nurl_str_eq kind `excl` ) {
+        // bit 30 is the width, bit 15 the ordering
+        : i narrow ? == & >> word 30 1 0 1 0
+        : b ordered != & >> word 15 1 0
+        : b loads ( nurl_str_eq name `ldxp` )
+        ( string_push_str out ? loads ? ordered `ldaxp ` `ldxp ` ? ordered `stlxp ` `stxp ` )
+        ? ! loads { ( push_reg out rm T F ) ( string_push_str out `, ` ) } {}
+        ( push_reg out rd narrow F )
+        ( string_push_str out `, ` )
+        ( push_reg out ra narrow F )
+        ( string_push_str out `, [` )
+        ( push_basereg out rn )
+        ( string_push_char out 93 )
+        ^ out
+    } {}
     ? ( nurl_str_eq kind `shifted` ) {
         ( disas_shifted out nc word rd rn rm )
         ^ out
@@ -524,7 +559,7 @@ $ `gen/decode.nu`
         ( push_shex out + pc imm )
         ^ out
     } {}
-    ? | == op OP_UBFM == op OP_SBFM {
+    ? | | == op OP_BFM == op OP_BFM_W | | == op OP_UBFM == op OP_SBFM | == op OP_UBFM_W == op OP_SBFM_W {
         ( disas_bitfield out op rd rn imm isw )
         ^ out
     } {}
@@ -632,6 +667,8 @@ $ `gen/decode.nu`
             15 → { ( string_push_char piece 35 ) ( push_hex piece & imm 15 ) }
             16 → { ( string_push_char piece 118 ) ( string_push_int piece rd ) }
             17 → { ( string_push_char piece 118 ) ( string_push_int piece rn ) }
+            21 → { ( push_bank piece t rd ) }
+            22 → { ( push_bank piece t rn ) }
             // b, h, s, d or q: the third word of the class
             19 → { ( string_append piece ( string_clone ( vec_at [String] cw 2 ) ) ) ( string_push_int piece rd ) }
             20 → { ( string_append piece ( string_clone ( vec_at [String] cw 2 ) ) ) ( string_push_int piece ra ) }

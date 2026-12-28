@@ -27,7 +27,7 @@ timeout 120 env -i "$EMU" --fuel 20000000000 --mem 256 --tmp "$d/tmp" ./program 
 a=$?
 timeout 120 env -i "$(command -v qemu-aarch64)" ./program ${dir:+"$d/theirs.tmp"} > theirs 2> /dev/null < /dev/null
 b=$?
-if [ $a = $b ] && cmp -s ours theirs; then echo "PASS $name"; else
+if [ $a != 124 ] && [ $b != 124 ] && [ $a = $b ] && cmp -s ours theirs; then echo "PASS $name"; else
     echo "FAIL $name: exit status $a, QEMU $b"; diff ours theirs | head -5; head -5 err; exit 1
 fi
 EOF
