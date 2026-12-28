@@ -22639,6 +22639,50 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// Is the value `av`, a second name of the place `pl`, read out of a struct cursor's own
+// part alone there - `( id . y g )`, `: W c y … . c g`, y given its `g` on every path?
+// Then it reads nothing that the owner has at `pl`: no loan of it is of another read, as
+// a join's other arm `. x g` has. (check.py's of_own_part_alone.)
+@ __eng_of_own_part_alone i st i av i pl → b {
+    : i cop ( wv_at st ST_COP )
+    ? == cop 0 { ^ F } {}
+    : i ls ( av_loans av )
+    : ~ i own 0
+    : ~ b any F
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && ( el_is_loan l ) ( __eng_own_part_at cop ( pl_var ( el_place l ) ) ( pl_path ( el_place l ) ) ) {
+            : i c ( pl_var ( el_place l ) )
+            : i cav ( st_av st c )
+            : i al ? && != cav 0 == ( av_own cav ) OW_L ( av_alias cav ) 0
+            : ~ i a 0
+            ~ < a ( sq_len al ) {
+                : i pa ( sq_at al a )
+                ? && == ( pl_var pa ) ( pl_var pl ) ( ep_prefix ( pl_path pa ) ( pl_path pl ) ) {
+                    : i rel ( ep_drop ( pl_path pl ) ( ep_len ( pl_path pa ) ) )
+                    ? && ( ep_prefix ( pl_path ( el_place l ) ) rel ) ( __eng_own_here st c rel ) {
+                        = own ( sq_union own ( av_loans cav ) )
+                        = any T
+                    } {}
+                } {}
+                = a + a 1
+            }
+        } {}
+        = k + k 1
+    }
+    ? ! any { ^ F } {}
+    = k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && && ( el_is_loan l ) == ( pl_var ( el_place l ) ) ( pl_var pl ) ! ( sq_has own l ) {
+            ? || ( ep_prefix ( pl_path ( el_place l ) ) ( pl_path pl ) ) ( ep_prefix ( pl_path pl ) ( pl_path ( el_place l ) ) ) { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // The parts `went` of struct cursors over the owner `vid`, their own, are given to it: the
 // ones it had there are released, and what reads them ends. (What reads the cursor's part
 // reads it on: the owner has it now.)
@@ -22647,21 +22691,10 @@ unsafe @ eng_byte s w i k → i {
     ~ < q ( sq_len went ) {
         : i c ( pl_var ( sq_at went q ) )
         : i p ( pl_path ( sq_at went q ) )
-        : ~ i spare 0
-        : ~ i r 0
-        ~ < r g_f_nv {
-            : i av ( st_av st r )
-            : i loans ? == av 0 0 ( av_loans av )
-            : ~ b reads F
-            : ~ i k 0
-            ~ && ! reads < k ( sq_len loans ) {
-                : i l ( sq_at loans k )
-                ? && && ( el_is_loan l ) == ( pl_var ( el_place l ) ) c != 0 ( pl_path ( el_place l ) ) { = reads || ( ep_prefix p ( pl_path ( el_place l ) ) ) ( ep_prefix ( pl_path ( el_place l ) ) p ) } {}
-                = k + k 1
-            }
-            ? reads { = spare ( sq_union spare loans ) } {}
-            = r + r 1
-        }
+        // (Such a reader has the cursor's own loans beside that of the part. What else it
+        // may hold, a join's other arm `. x g`, reads what the owner had: that ends.)
+        : i cav ( st_av st c )
+        : i spare ? == cav 0 0 ( av_loans cav )
         : i dead ( st_dead st )
         : ~ i x ( wv_at g_el_first + + vid g_f_nv 1 )
         ~ != x 0 {
@@ -22931,7 +22964,7 @@ unsafe @ eng_byte s w i k → i {
             = alias ( sq_add alias a2 )
             // (Not out of what it is a second name of, a part that is its own on every
             // path here.)
-            ? ! owned { ( el_key2 ktag ka ) = loans ( sq_add loans ( eng_loan_al st av a path LK_HANDLE ) ) } {}
+            ? ! || owned ( __eng_of_own_part_alone st av a2 ) { ( el_key2 ktag ka ) = loans ( sq_add loans ( eng_loan_al st av a path LK_HANDLE ) ) } {}
             // (…and what that part of the value it is a second name of
             // holds - a view pushed in through another name of it: read,
             // what the view points into must still be there, MEMORY.md
@@ -31448,8 +31481,10 @@ unsafe @ eng_byte s w i k → i {
                                 : i plty ? & == lkind LK_HANDLE != lpath 0 ( eng_ty_of pl ) ET_NONE
                                 ? & ! skip_ill | | != lkind LK_HANDLE == lpath 0 | == plty ET_NONE != ( et_kind plty ) EK_SCALAR {
                                     = alias ( sq_add alias pl )
-                                    ( el_key3 TG_L site lk )
-                                    = loans ( sq_add loans ( eng_loan_sm_ix st av pa lpath lkind sm lk pix ) )
+                                    ? ! ( __eng_of_own_part_alone st av pl ) {
+                                        ( el_key3 TG_L site lk )
+                                        = loans ( sq_add loans ( eng_loan_sm_ix st av pa lpath lkind sm lk pix ) )
+                                    } {}
                                     ? & != 0 g_eng_rawwalk != pl pa { = covered ( sq_add covered pa ) } {}
                                 } {}
                                 = a + a 1

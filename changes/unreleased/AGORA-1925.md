@@ -9,5 +9,6 @@
   copy read after the part is replaced (`= z y  = . y g ( mk )`), a part of `x`
   read after the copy is stored back (`: ( Vec i ) z . x g  = . y g ( mk )
   = x y`), and `y`'s part read after `x`'s was handed away.
+  The same where a join chose the part, `: ( Vec i ) z ? c . y g . x g  = x y`.
 - `: ( Vec i ) z . y g  = . y g ( mk )  = x y` leaked the part `x` had.
 - `= . y g . y g`, `y` such a copy, is no longer refused.

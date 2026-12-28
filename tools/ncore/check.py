@@ -2443,7 +2443,7 @@ class FnCheck:
                 a = (a0[0], a0[1] + path)
                 # (Not out of what it is a second name of, a part that is its
                 # own on every path here.)
-                if not owned:
+                if not owned and not self.of_own_part_alone(st, av, a):
                     loans.add(self.loan_al(st, site, av, a0, path, "handle"))
                 # (…and what that part of the value it is a second name of
                 # holds - a view pushed in through another name of it: read,
@@ -2487,11 +2487,10 @@ class FnCheck:
         them ends. (What reads the cursor's part reads it on: the owner has
         it now. nurlc's __eng_old_parts_go.)"""
         for c, p in sorted(went):
-            spare = set()
-            for av in st.vals.values():
-                if any(x in self.loans and self.loans[x][0][0] == c and self.loans[x][0][1]
-                       and (prefix(self.loans[x][0][1], p) or prefix(p, self.loans[x][0][1])) for x in av.loans):
-                    spare |= set(av.loans)
+            # (such a reader has the cursor's own loans beside that of the
+            # part; what else it may hold, a join's other arm `. x g`, reads
+            # what the owner had: that ends)
+            spare = set(st.vals[c].loans) if c in st.vals else set()
             ends = {x for x, (q, k) in self.loans.items() if q[0] == vid and prefix(tuple(p), tuple(q[1]))
                     and x not in st.dead and x not in spare and k in ("handle", "view", "pself")}
             if ends:
@@ -2543,6 +2542,32 @@ class FnCheck:
             av = st.vals[r]
             if any(a[0] == vid for a in av.alias):
                 st.vals[r] = AV(av.own, av.loans, frozenset(a for a in av.alias if a[0] != vid), av.held, av.call)
+
+    def of_own_part_alone(self, st, av, pl):
+        """Is the value `av`, a second name of the place `pl`, read out of a
+        struct cursor's own part alone there - `( id . y g )`, `: W c y …
+        . c g`, y given its `g` on every path?  Then it reads nothing that the
+        owner has at `pl`: no loan of it is of another read, as a join's other
+        arm `. x g` has.  (nurlc's __eng_of_own_part_alone.)"""
+        if not st.cop:
+            return False
+        own, found = set(), False
+        for l in av.loans:
+            if l not in self.loans or not self.of_own_part(st, l):
+                continue
+            c, cp = self.loans[l][0]
+            cav = st.vals.get(c)
+            for a in cav.alias if cav is not None and cav.own == "L" else ():
+                if a[0] != pl[0] or not prefix(a[1], pl[1]):
+                    continue
+                rel = tuple(pl[1][len(a[1]):])
+                if (prefix(cp, rel) and any(v == c and prefix(p, rel) for v, p in st.did)
+                        and any(v == c and prefix(p, rel) for v, p in st.cop)):
+                    own |= set(cav.loans)
+                    found = True
+        return found and not any(
+            l in self.loans and self.loans[l][0][0] == pl[0] and l not in own
+            and (prefix(self.loans[l][0][1], pl[1]) or prefix(pl[1], self.loans[l][0][1])) for l in av.loans)
 
     def of_own_part(self, st, lid):
         """Is loan `lid` one of a part a cursor has of its own?"""
@@ -5407,7 +5432,8 @@ class FnCheck:
                         # `view` beside it - and nothing else)
                         continue
                     alias.add(pl)
-                    loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k, ix=pix))
+                    if not self.of_own_part_alone(st, av, pl):
+                        loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k, ix=pix))
                 lheld = hsub(av.held, tuple(path))
                 if dest_vid is not None and lheld and av.alias:
                     a0 = min(av.alias)
