@@ -654,13 +654,19 @@ $ `util.nu`
     String b
 }
 
+// Does `line` name a drop-if? Asked first where every line of a function is read
+// (`ll_dropif` makes a record of empty texts to say no).
+@ ll_names_drop s line → b {
+    ^ | >= ( nurl_str_find line `@__dropif_` ) 0 >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
+}
+
 @ ll_dropif s line → LlPair {
     // (no `@__dropif_` in the line: not this call; skip the parse - nor
     // `@__nurl_rawstr_release`, a raw text's release by the same protocol, named
     // outside `__dropif_` where a struct's mangle could take it: AGORA-1206)
     // (the text search is a pre-screen; the parsed callee decides which
     // release this is, so a name in an operand bundle selects nothing)
-    ? & < ( nurl_str_find line `@__dropif_` ) 0 < ( nurl_str_find line `@__nurl_rawstr_release(` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
+    ? ! ( ll_names_drop line ) { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlCall c ( ll_parse_call line )
     ? ! . c has_callee { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : b rawd ( nc_is . c callee `@__nurl_rawstr_release` )
@@ -1017,12 +1023,15 @@ $ `util.nu`
 
 // Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?
 @ ll_has_reg_tok s text s reg → b {
+    // (most lines do not hold it at all)
+    : i at ( nurl_str_find text reg )
+    ? < at 0 { ^ F } {}
     : ( Slice u ) t ( slice_of_str text )
     : ( Slice u ) r ( slice_of_str reg )
     : i n ( slice_len [u] t )
     : i m ( slice_len [u] r )
     ? == m 0 { ^ F } {}
-    : ~ i k 0
+    : ~ i k at
     ~ <= + k m n {
         ? ( ll_at t k reg ) {
             : i after + k m
@@ -1062,6 +1071,8 @@ $ `util.nu`
     ( Vec String ) type_body
     // (AGORA-1218) functions defined (`define ... @name`) and declared
     // (`declare ... @name`) in this module, without leading `@`
+    // (AGORA-1943: 2 for the drop glue of a type that owns nothing,
+    // __ll_idle_glue; else 1)
     ( HashMap String i ) def_fns
     ( HashMap String i ) decl_fns
 }
@@ -1830,6 +1841,22 @@ $ `util.nu`
     }
 }
 
+// (AGORA-1943) Is `f` the drop glue of a type that owns nothing: a body that only
+// returns, of a type with neither a named nor an unnamed struct among its fields? An
+// owner is one of those (a `String`, a `Vec`, a closure), so glue emptied of its
+// releases is not taken for one with none to make.
+@ __ll_idle_glue LlFn f ( HashMap String i ) named_idx ( Vec String ) named_vals → b {
+    ? | | | ! ( string_starts_with . f name `__nurl_fn.drop_glue__` ) . f unread != ( vec_len [String] . f ptypes ) 1 != ( vec_len [LlBlock] . f blocks ) 1 { ^ F } {}
+    : LlBlock bk ( vec_at [LlBlock] . f blocks 0 )
+    ? | != ( vec_len [String] . bk lines ) 1 ! ( nc_is ( ll_first_word ( string_data ( vec_at [String] . bk lines 0 ) ) ) `ret` ) { ^ F } {}
+    : i ni ( ll_map_get named_idx ( string_data ( vec_at [String] . f ptypes 0 ) ) )
+    ? < ni 0 { ^ F } {}
+    : String ty ( vec_at [String] named_vals ni )
+    ? ! ( string_starts_with ty `{` ) { ^ F } {}
+    : String fs ( string_substr ty 1 - ( string_len ty ) 1 )
+    ^ & ! ( string_contains fs `%` ) ! ( string_contains fs `{` )
+}
+
 @ __ll_parse_finish sink LlParse st → LlMod {
     : ( Vec LlFn ) fns . st fns
     : ( HashMap String i ) consts . st consts
@@ -1845,7 +1872,7 @@ $ `util.nu`
     : ~ i fi 0
     ~ < fi nf {
         : LlFn f ( vec_at [LlFn] fns fi )
-        ( ll_map_set def_fns ( string_data . f name ) 1 )
+        ( ll_map_set def_fns ( string_data . f name ) ? ( __ll_idle_glue f named_idx named_vals ) 2 1 )
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
             = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )

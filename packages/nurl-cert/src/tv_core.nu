@@ -1826,18 +1826,22 @@ $ `shape.nu`
         }
         = fi + fi 1
     }
-    // Scan ll_text for `@nurl_\w+(` on call lines (a line at a time: the
-    // module's text is not split up front)
+    // Scan ll_text for `@nurl_\w+(` on call lines (from one such name to the
+    // next: the module's text is not split up front)
     : ( Slice u ) lt ( slice_of_str ll_text )
     : i ltn ( slice_len [u] lt )
-    : ~ i la 0
-    ~ < la ltn {
+    : ( Slice u ) at_nurl ( slice_of_str `@nurl_` )
+    : ~ i la ( slice_find_bytes lt 0 at_nurl )
+    ~ >= la 0 {
+        // the line that holds it
+        : ~ i ls la
+        ~ & > ls 0 != ( slice_byte lt - ls 1 ) 10 { = ls - ls 1 }
         : ~ i lz la
         ~ & < lz ltn != ( slice_byte lt lz ) 10 { = lz + lz 1 }
         : String l ( string_new )
-        ( string_push_window l lt la - lz la )
-        = la + lz 1
-        ? & ( string_contains l `call ` ) ( string_contains l `@nurl_` ) {
+        ( string_push_window l lt ls - lz ls )
+        = la ? >= lz ltn -1 ( slice_find_bytes lt lz at_nurl )
+        ? ( string_contains l `call ` ) {
             : LlCall pc ( ll_parse_call ( string_data l ) )
             ? & . pc has_callee ( string_starts_with . pc callee `@nurl_` ) {
                 : String nm ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
