@@ -771,6 +771,7 @@ $ `stdlib/core/slice.nu`
                                     ( llm_mtp_fill m > dk 0 )
                                     ( llm_prefill m ids )
                                     : String reply ( string_new )
+                                    : ~ ChatFlow flow ( chat_flow style prompt )
                                     : ~ Dec dc ( dec_new ( Llm_share m ) nprompt ( Rng_share rng ) temp topk topp dk )
                                     : ~ i produced 0
                                     : ~ b stop F
@@ -778,7 +779,7 @@ $ `stdlib/core/slice.nu`
                                         : i nt ( dec_next dc )
                                         ? ( llm_is_eog m nt ) { = stop T } {
                                             : ( Vec u ) pb ( tok_piece t nt )
-                                            : String piece ( bytes_to_str pb )
+                                            : String piece ( chat_flow_take flow ( bytes_to_str pb ) ( tok_piece_str t nt ) )
                                             ? ( chat_stop_matches style ( string_data piece ) ) { = stop T } {
                                                 ( nurl_print ( string_data piece ) )
                                                 ( flush )
@@ -891,7 +892,7 @@ $ `stdlib/core/slice.nu`
     // (["R", reasoning piece] / ["C", answer piece]) and then what one
     // non-streamed reply gives (["END", has reasoning, reasoning, answer,
     // stopped]).
-    // `tool-parse TOOLS.json TEXT [mistral]`: a reply's text through the OpenAI
+    // `tool-parse TOOLS.json TEXT [mistral|muse]`: a reply's text through the OpenAI
     // tools parser (chat_parse_tools) — printed as {content, calls:[[name,
     // arguments]…]}; TOOLS.json the request's tools array (for the
     // parameters' schema types).
@@ -915,7 +916,7 @@ $ `stdlib/core/slice.nu`
         }
         : String text ?? ( vec_get [String] pos 2 ) { T c → ( string_clone c ) F → ( string_new ) }
         : String pdial ?? ( vec_get [String] pos 3 ) { T c → ( string_clone c ) F → ( string_new ) }
-        : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL CHAT_CHATML
+        : i pstyle ? != 0 ( nurl_str_eq ( string_data pdial ) `mistral` ) CHAT_MISTRAL ? != 0 ( nurl_str_eq ( string_data pdial ) `muse` ) CHAT_MUSE CHAT_CHATML
         : ToolParse tp ( chat_parse_tools pstyle text tools )
         : Json o ( json_obj_new )
         : b _1 ( json_obj_set o `content` ( json_str_lit ( string_data . tp content ) ) )
@@ -1025,6 +1026,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `glm53` ) { = style CHAT_GLM53 } {}
         ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
         ? ( nurl_str_eq which `mistral` ) { = style CHAT_MISTRAL = tfmt TOOLS_MISTRAL } {}
+        ? ( nurl_str_eq which `muse` ) { = style CHAT_MUSE = tfmt TOOLS_ATEM } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {

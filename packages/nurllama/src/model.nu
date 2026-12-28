@@ -86,6 +86,7 @@ $ `gemm8.nu`
 $ `nckern.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
+$ `wstream.nu`
 $ `ple.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
@@ -767,6 +768,14 @@ $ `stdlib/core/slice.nu`
     i moe_d
     i xp_np
     LmNc nc
+    // ── muse-glimmer (Muse Glimmer): llama's frame, and
+    b muse  // the token rows RMS-normed, with no weight, before the first layer
+    GkBuf emb_ones  // … by this weight of ones
+    ( Vec LmW ) w_agate  // a layer's output gate: aod ⊙ σ(W · the attention's input)
+    f post_eps  // the eps of the norms after the attention and the FFN (eps elsewhere)
+    f logit_scale  // the logits times this, before the soft cap (1: not scaled)
+    // the FFN matrices of a dense model that do not fit the device (wstream.nu)
+    WStream ws
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -921,7 +930,8 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none ) } )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none )
+        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) } )
 }
 
 // A handle on the engine in `lk`, which has loaded.
@@ -2192,6 +2202,8 @@ $ `stdlib/core/slice.nu`
 // One layer's tensor `suffix`, uploaded (none when it is missing or failed).
 @ __lm_upload_layer inout LlmImpl m Gguf gg i layer s suffix → LmW {
     : String nm ( __lm_tname layer suffix )
+    : i w ( __lm_ws_idx nm )
+    ? ( __lm_ws_wants m w ) { ^ ( __lm_ws_take m gg w ( string_data nm ) ) } {}
     ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 }
 }
 
@@ -3104,6 +3116,195 @@ $ `stdlib/core/slice.nu`
     = g_lm_reserve_lent lent
 }
 
+// ── weights streamed from RAM (wstream.nu) ──────────────────────────────
+
+// Which FFN matrix a tensor is — its layer · 3 + WS_*; -1: none.
+@ __lm_ws_idx String name → i {
+    : i L ( __lm_tensor_layer name )
+    ? < L 0 { ^ -1 } {}
+    ? ( string_ends_with name `.ffn_gate.weight` ) { ^ + * L 3 WS_GATE } {}
+    ? ( string_ends_with name `.ffn_up.weight` ) { ^ + * L 3 WS_UP } {}
+    ^ ? ( string_ends_with name `.ffn_down.weight` ) + * L 3 WS_DOWN -1
+}
+
+@ __lm_ws_wants LlmImpl m i w → b { ^ & >= w 0 == 1 ( __lm_l_i . . m ws want w 0 ) }
+
+// A model of `total` bytes (weights, caches at `pctx` positions, scratch) on
+// a device with less: which of its FFN matrices stream, and their slots. With
+// `ctx_max` the context gets 32 768 positions' room, if the model has them:
+// what it takes more is streamed at every step.
+@ __lm_ws_plan inout LlmImpl m Gguf gg i total i pctx b ctx_max i ask → !v String {
+    // (experts have a cache of their own, a checkpoint's tensors go up as f32)
+    ? | > . m n_expert 0 ( __lm_has_st m ) { ^ @ !v String { T 0 } } {}
+    : i nl . m n_layer
+    : ~ i need - total ( gk_mem_free . m kit )
+    = need + need * * * WS_CHUNKS LM_CHUNK . m xw 4
+    ? ctx_max {
+        : i mctx ( __lm_kv_i gg ( gguf_kv_str_or gg `general.architecture` `` ) `context_length` 2048 )
+        : i more - ? < mctx 32768 mctx 32768 pctx
+        : ~ i L 0
+        ~ & > more 0 < L nl {
+            ? ( __lm_lin m L ) {} { = need + need * * 4 more ( __lm_l_kvd m L ) }
+            = L + L 1
+        }
+    } {}
+    ? > ask 0 { = . . m ws asked T = need ? > ask need ask need } {}
+    : ( Vec i ) sizes ( vec_zeroed [i] * 3 nl )
+    : ( Vec GgufTensor ) tts ( gguf_tensors gg )
+    : ~ i ti 0
+    ~ < ti ( vec_len [GgufTensor] tts ) {
+        : GgufTensor tt ( vec_at [GgufTensor] tts ti )
+        : i w ( __lm_ws_idx . tt name )
+        // (gate and up apart: phi3's one tensor of both is read by rows)
+        : i cols ? == % w 3 WS_DOWN . m n_ff . m n_embd
+        : i rows ? == % w 3 WS_DOWN . m n_embd . m n_ff
+        ? & & & & >= w 0 < w * 3 nl == . tt d0 cols == . tt d1 rows ( _lm_native . tt gtype cols ) { ( vec_set [i] sizes w . tt nbytes ) } {}
+        = ti + ti 1
+    }
+    : ( Vec i ) pick ( ws_pick sizes need )
+    ? == ( vec_len [i] pick ) 0 { ^ @ !v String { T 0 } } {}
+    : ~ i cap 0
+    : ~ i ram 0
+    : ~ i k 0
+    = . . m ws want ( vec_zeroed [i] * 3 nl )
+    ~ < k ( vec_len [i] pick ) {
+        : i w ( vec_at [i] pick k )
+        : i z ( vec_at [i] sizes w )
+        ? > z cap { = cap z } {}
+        = ram + ram z
+        ( vec_set [i] . . m ws want w 1 )
+        = k + k 1
+    }
+    : i have ?? ( sys_mem_available ) { T a → a F → ram }
+    ? > ram - have / ( __lm_ram_reserve ) 2 {
+        : String em ( string_from `nurllama: the model does not fit the device, and what it lacks (` )
+        ( string_push_int em / ram 1048576 )
+        ( string_push_str em ` MiB) does not fit into free memory either (` )
+        ( string_push_int em / have 1048576 )
+        ( string_push_str em ` MiB) — free some, use a smaller quantisation or a smaller --ctx` )
+        ^ @ !v String { F em }
+    } {}
+    = . . m ws cap cap
+    = k 0
+    ~ < k WS_SLOTS {
+        : GkBuf b ( gk_dbuf_new . m kit / + cap 3 4 GK_F32 )
+        ? ( gk_buf_ok b ) {} { ^ ( __lm_err `nurllama: out of device memory for the slots of streamed weights` ) }
+        ( vec_push [GkBuf] . . m ws slot b )
+        = . m dev_bytes + . m dev_bytes cap
+        = k + k 1
+    }
+    = . . m ws on T
+    ^ @ !v String { T 0 }
+}
+
+// Matrix `w` of the plan: to the device once, into its kernels' layout, and
+// from there to RAM. Its place among the units it gets at the end of the load
+// (__lm_ws_open).
+@ __lm_ws_take inout LlmImpl m Gguf gg i w s name → LmW {
+    : LkW none ( lk_w_none )
+    : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg name ) )
+    : i nb . t nbytes
+    : i gt . t gtype
+    : GkBuf s0 ( gk_buf_view ( vec_at [GkBuf] . . m ws slot 0 ) 0 / nb 4 )
+    : b rpk & ( lk_repacked gt ) == % . t d0 32 0
+    : GkBuf raw ? rpk ( gk_dbuf_new . m kit / nb 4 GK_F32 ) ( mem_dup s0 )
+    : ~ b ok & ( gk_buf_ok raw ) ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    ? & ok rpk {
+        : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+        = ok & ( lk_repack . m kit gt ( gk_bbuf_of raw 0 nb ) ( gk_bbuf_of s0 0 nb ) / . t d0 32 / nb ( gguf_type_size gt ) rp ) ( lk_run rp )
+    } {}
+    : GpuPinned mem ( gk_pinned . m kit nb )
+    = ok & ok ( gpu_pinned_ok mem )
+    ? ok {
+        : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
+        ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view s0 0 / nb 4 ) ( gpu_pinned_share mem ) 0 } )
+        = ok ( gk_xfer_wait ( gk_xfer . m kit ( vec_new [GkPinCopy] ) dn ) )
+    } {}
+    ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
+    ( gguf_tensor_dontneed gg t 0 nb )
+    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem } )
+    ^ @ LmW { ( __lm_w_of s0 gt nb ) 0 }
+}
+
+@ __lm_ws_put inout LlmImpl m WsUnit x LkW w → v {
+    ? == . x k WS_GATE { ( vec_set [LmW] . m w_gate . x L @ LmW { w 0 } ) }
+    ? == . x k WS_UP { ( vec_set [LmW] . m w_up . x L @ LmW { w 0 } ) } { ( vec_set [LmW] . m w_down . x L @ LmW { w 0 } ) }
+}
+
+// The end of a load: the plan allowed for what nobody could know before —
+// with the memory that is left, matrices come back to the device for good,
+// evenly — and the rest are numbered in the order they are read.
+@ __lm_ws_open inout LlmImpl m → v {
+    ? . . m ws on {} { ^ }
+    ( sort_by [WsUnit] . . m ws units \ WsUnit a WsUnit b → i { ^ - + * . a L 3 . a k + * . b L 3 . b k } )
+    : i cap . . m ws cap
+    : i nu ( vec_len [WsUnit] . . m ws units )
+    : ~ ( Vec WsUnit ) stay ( vec_new [WsUnit] )
+    // (left free: a prompt's store, what the caller asked for, and slack for
+    // the pool)
+    : i spare - - - ( __lm_mem_free m ) * * * WS_CHUNKS LM_CHUNK . m xw 4 g_lm_reserve 268435456
+    : ~ i nb ? | . . m ws asked < spare cap 0 / spare cap
+    ? > nb nu { = nb nu } {}
+    : ( Vec i ) back ( vec_zeroed [i] nu )
+    : ~ i j 0
+    ~ < j nb { ( vec_set [i] back ( ws_even j nb nu ) 1 ) = j + j 1 }
+    = . . m ws at ( vec_new [i] )
+    = j 0
+    ~ < j * 3 . m n_layer { ( vec_push [i] . . m ws at -1 ) = j + j 1 }
+    : ~ i total 0
+    = j 0
+    ~ < j nu {
+        : WsUnit x ( vec_at [WsUnit] . . m ws units j )
+        : ~ b home F
+        ? == ( vec_at [i] back j ) 1 {
+            : GkBuf b ( gk_dbuf_new . m kit / . x nb 4 GK_F32 )
+            ? ( gk_buf_ok b ) {
+                : ~ ( Vec GkPinCopy ) up ( vec_new [GkPinCopy] )
+                ( vec_push [GkPinCopy] up @ GkPinCopy { ( gk_buf_view b 0 / . x nb 4 ) ( gpu_pinned_share . x mem ) 0 } )
+                = home ( gk_xfer_wait ( gk_xfer . m kit up ( vec_new [GkPinCopy] ) ) )
+                ? home { ( __lm_ws_put m x ( __lm_w_of b . x gt . x nb ) ) = . m dev_bytes + . m dev_bytes . x nb } {}
+            } {}
+        } {}
+        ? home {} {
+            : i u ( vec_len [WsUnit] stay )
+            ( vec_set [i] . . m ws at + * . x L 3 . x k u )
+            ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u WS_SLOTS ) 0 / . x nb 4 ) . x gt . x nb ) )
+            = total + total . x nb
+            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) } )
+        }
+        = j + j 1
+    }
+    = . . m ws want ( vec_new [i] )
+    = . . m ws units stay
+    ? == ( vec_len [WsUnit] . . m ws units ) 0 { = . m ws ( ws_none ) ^ } {}
+    = j 0
+    ~ < j WS_SLOTS {
+        ( vec_push [i] . . m ws held -1 )
+        ( vec_push [GkXfer] . . m ws way ( gk_xfer . m kit ( vec_new [GkPinCopy] ) ( vec_new [GkPinCopy] ) ) )
+        = j + j 1
+    }
+    : String sm ( string_from `[nurllama] the model does not fit the device: ` )
+    ( string_push_int sm ( vec_len [WsUnit] . . m ws units ) )
+    ( string_push_str sm ` of its FFN matrices (` )
+    ( string_push_int sm / total 1048576 )
+    ( string_push_str sm ` MiB) stay in RAM and pass through it at every step` )
+    ( nurl_eprintln ( string_data sm ) )
+}
+
+// Host's turns of a recorded plan: before the launches that read layer L's
+// matrix k, if it streams, and behind them.
+: i LM_WS_CUT 1099511627776
+
+@ __lm_ws_mark inout LlmImpl m ( Vec GkLaunch ) p i L i k b over → v {
+    ? . . m ws on {} { ^ }
+    : i u ( __lm_l_i . . m ws at + * L 3 k -1 )
+    ? < u 0 { ^ } {}
+    ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
+    ( vec_push [i] . m pl_cdev - 0 + LM_WS_CUT + * 2 u ? over 1 0 )
+    ( vec_push [GkBuf] . m pl_csrc ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
+}
+
 // The MTP file the next llm_open of a qwen4exp model drafts with ("" none):
 // the converter's mtp-<name>-<quant>.gguf, which the main file (converted
 // --no-mtp) does not hold. The caller finds it (a flag, the config, the
@@ -3423,14 +3624,15 @@ $ `stdlib/core/slice.nu`
     : b is_gemma4 != 0 ( nurl_str_eq arch `gemma4` )
     : b is_q4 != 0 ( nurl_str_eq arch `qwen4exp` )
     : b is_nc != 0 ( nurl_str_eq arch `nemochonk` )
-    ? | | | | | | | | | | is_nc != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
+    : b is_muse != 0 ( nurl_str_eq arch `muse-glimmer` )
+    ? | is_muse | | | | | | | | | | is_nc != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
     is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_glm is_gemma4 is_q4 {} {
         // `arch` BORROWS the Gguf's kv string, so the message has to be
         // built while the file is still open — closing first left this
         // printing freed bytes.
         : String msg ( string_from `nurllama: unsupported architecture '` )
         ( string_push_str msg arch )
-        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen35moe, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa, nemochonk)` )
+        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen35moe, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa, nemochonk, muse-glimmer)` )
         ^ @ !v String { F msg }
     }
 
@@ -3452,6 +3654,11 @@ $ `stdlib/core/slice.nu`
     = . m n_ff ( __lm_kv_i gg arch `feed_forward_length` 0 )
     = . m eps ( __lm_kv_f gg arch `attention.layer_norm_rms_epsilon` 0.00001 )
     = . m rope_base ( __lm_kv_f gg arch `rope.freq_base` 10000.0 )
+    // (muse-glimmer's post-norms have an eps of their own, which the file
+    // does not state)
+    = . m muse is_muse
+    = . m post_eps ? is_muse 0.00000001 . m eps
+    = . m logit_scale ( __lm_kv_f gg arch `logit_scale` 1.0 )
     // (nemochonk's widths are listed a layer: 0 where it has no dense FFN)
     ? is_nc {
         : ~ i Lf 0
@@ -3755,7 +3962,8 @@ $ `stdlib/core/slice.nu`
     = . m logit_cap ( __lm_kv_f gg arch `final_logit_softcapping` 0.0 )
 
     // ── the attention's shape, layer by layer (LlmImpl's l_* columns) ───
-    // Which layers slide: gemma4 says so per layer (sliding_window_pattern);
+    // Which layers slide: gemma4 and muse-glimmer say so per layer
+    // (sliding_window_pattern);
     // gemma3 / phi3 by the period above. gemma4's sliding layers also have
     // their own head width and rotary span (key_length_swa,
     // rope.dimension_count_swa) and KV head count (head_count_kv is an
@@ -3768,14 +3976,15 @@ $ `stdlib/core/slice.nu`
     : ~ i nkv_full -1
     : ~ i Ls 0
     ~ < Ls . m n_layer {
-        : b full ? is_gemma4 == 0 ( __lm_kv_at gg arch `attention.sliding_window_pattern` Ls 0 )
+        : b full ? | is_gemma4 is_muse == 0 ( __lm_kv_at gg arch `attention.sliding_window_pattern` Ls 0 )
         ? == . m swa_window 0 T & > . m swa_period 0 == 0 % + Ls 1 . m swa_period
         : i hdl ? full . m head_dim hd_swa
         // (nemochonk lists 0 KV heads for a recurrent layer, which keeps none)
         : i nkvl ? is_nc . m n_kv ( __lm_kv_at gg arch `attention.head_count_kv` Ls . m n_kv )
         ( vec_push [i] . m l_hd hdl )
         ( vec_push [i] . m l_nkv nkvl )
-        ( vec_push [i] . m l_rd ? full . m rope_dim rd_swa )
+        // (muse-glimmer's full layers do not rotate: 0)
+        ( vec_push [i] . m l_rd ? full ? is_muse 0 . m rope_dim rd_swa )
         ( vec_push [f] . m l_rbase ? full . m rope_base . m rope_base_swa )
         ( vec_push [i] . m l_window ? full 0 . m swa_window )
         ? > * nkvl hdl kvmax { = kvmax * nkvl hdl } {}
@@ -3921,7 +4130,7 @@ $ `stdlib/core/slice.nu`
     // every device's set starts with it)
     // (an MTP file's block is left off where the context takes the whole
     // device, below: nothing to plan for)
-    ?? ( __lm_devplan m gg | mtp_off & | is_q4 is_nc ctx_max tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx gords ) {
+    ?? ( __lm_devplan m gg | mtp_off & | is_q4 is_nc ctx_max tied ? ctx_max ? < model_ctx 4096 model_ctx 4096 . m n_ctx & ctx_max > model_ctx 4096 gords ) {
         T _ → {}
         F e → { ^ @ !v String { F e } }
     }
@@ -3936,7 +4145,7 @@ $ `stdlib/core/slice.nu`
         ~ < ti2 ( vec_len [GgufTensor] tts ) {
             : GgufTensor tt ( vec_at [GgufTensor] tts ti2 )
             : b skip | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) ( string_eq_raw . tt name `per_layer_token_embd.weight` )
-            ? | skip < . tt nbytes 0 {} {
+            ? | | skip < . tt nbytes 0 ( __lm_ws_wants m ( __lm_ws_idx . tt name ) ) {} {
                 : i rb * / + . tt nbytes 255 256 256
                 : i tl ( __lm_tensor_layer . tt name )
                 : i td ? & >= tl 0 < tl . m n_layer ( __lm_ldev m tl ) 0
@@ -4040,6 +4249,7 @@ $ `stdlib/core/slice.nu`
                 }
             }
             ? ( __lm_put ( __lm_upload_layer m gg L `attn_output.weight` ) . m wo ) {} { = ok F }
+            ? is_muse { ? ( __lm_put ( __lm_upload_layer m gg L `attn_gate.weight` ) . m w_agate ) {} { = ok F } } {}
             // qwen2 carries Q/K/V biases; llama does not. Absent = none = skip.
             ( vec_push [GkBuf] . m bq ( __lm_upload_opt m gg L `attn_q.bias` ) )
             ( vec_push [GkBuf] . m bk ( __lm_upload_opt m gg L `attn_k.bias` ) )
@@ -4642,6 +4852,7 @@ $ `stdlib/core/slice.nu`
     // the pool's idle blocks (the interleaved q8_0 copies)
     ( gpu_staging_free )
     ( gk_pool_release . m kit )
+    ( __lm_ws_open m )
     ( __lm_lp `scratch+bias` )
     ?? ( env_get `NURLLAMA_VERBOSE` ) {
         T v → {
@@ -4661,6 +4872,17 @@ $ `stdlib/core/slice.nu`
 // One device's activation scratch (sized for a whole prefill chunk; decode
 // uses the first row of each), its per-replay scalars, the integer paths'
 // quantised x and the batched MoE's tables — into the current device's set.
+// n ones on the device.
+@ __lm_ones inout LlmImpl m i n → GkBuf {
+    : ~ ( Vec u ) ob ( vec_with_cap [u] * 4 n )
+    : ~ i j 0
+    ~ < j n {
+        ( bytes_push_u32_le ob # u32 ( f32_to_bits # f32 1.0 ) )
+        = j + j 1
+    }
+    ^ ( __lm_scratch_from m n ob )
+}
+
 @ __lm_dev_scratch inout LlmImpl m b is_gemma4 i hd_swa i kvdim → v {
     : i ssm_cdim ( __lm_ssm_cdim m )
     // (M-RoPE: every cache row's three rotary positions)
@@ -4789,15 +5011,11 @@ $ `stdlib/core/slice.nu`
     } {}
     = . m fpart ( __lm_scratch m fplm )
     // gemma4 RMSNorms each value head with no weight: a weight of ones
-    ? is_gemma4 {
-        : i nones * 4 ? > hd_swa . m head_dim hd_swa . m head_dim
-        : ~ ( Vec u ) ob ( vec_with_cap [u] nones )
-        : ~ i oj 0
-        ~ < oj / nones 4 {
-            ( bytes_push_u32_le ob # u32 ( f32_to_bits # f32 1.0 ) )
-            = oj + oj 1
-        }
-        = . m ones ( __lm_scratch_from m / nones 4 ob )
+    ? is_gemma4 { = . m ones ( __lm_ones m ? > hd_swa . m head_dim hd_swa . m head_dim ) } {}
+    // … muse-glimmer the token rows; and its attention's gate
+    ? . m muse {
+        ? == . m cur_dev 0 { = . m emb_ones ( __lm_ones m . m n_embd ) } {}
+        = . m gated ( __lm_scratch m * LM_CHUNK . m q_dim )
     } {}
     // A diffusion model needs logits for EVERY window position, not just
     // the last — the denoise step samples all of them at once.
@@ -7992,7 +8210,7 @@ $ `stdlib/core/slice.nu`
 // to the next device, and back for the output), so the default splits only
 // a model that does not fit on the best device alone. `pctx`: the context
 // to plan the KV caches for. F, with why, for a setting it cannot honour.
-@ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx ( Vec i ) gords → !v String {
+@ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx b ctx_max ( Vec i ) gords → !v String {
     ? . m warp {} { ^ @ !v String { T 0 } }
     // (`gords`: the --gpus list, checked and its first device m.kit
     // already — __lm_gpu_list; empty for the default)
@@ -8005,7 +8223,7 @@ $ `stdlib/core/slice.nu`
         : ~ i o 0
         ~ < o ndev { ? != o best { ( vec_push [i] ords o ) } {} = o + o 1 }
     } {}
-    ? < ( vec_len [i] ords ) 2 { ^ @ !v String { T 0 } } {}
+    : b one < ( vec_len [i] ords ) 2
 
     // what each layer takes on a device: its weights as the arena lays them
     // out, its KV cache at pctx positions (f16 rows: a bound for q8 / q4) and
@@ -8056,11 +8274,11 @@ $ `stdlib/core/slice.nu`
         }
         = ti + ti 1
     }
-    : String ss ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
+    : String ss ? one ( string_new ) ( __lm_setting g_lm_split `NURLLAMA_SPLIT` )
     // (weights of no known size are not planned as weightless: the
     // default keeps the best device alone, a list asks for the shares)
     ? & == wsum 0 == 0 ( string_len ss ) {
-        ? auto { ^ @ !v String { T 0 } } {}
+        ? | auto one { ^ @ !v String { T 0 } } {}
         ^ @ !v String { F ( string_from `nurllama: the weights' sizes are not known here — give --split / NURLLAMA_SPLIT shares for --gpus` ) }
     } {}
     // (rows of f16 — a bound for q8 / q4 — or f32, as the load will keep)
@@ -8088,7 +8306,12 @@ $ `stdlib/core/slice.nu`
     : ~ i total + + + rest reserve xmargin0 g_lm_reserve
     = L 0
     ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
-    ? & auto <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
+    // (NURLLAMA_STREAM=MiB: a dense model streams at least so much of itself,
+    // whether it has to or not — on the best device alone)
+    : i ask * 1048576 ( __lm_env_int `NURLLAMA_STREAM` 0 )
+    ? & | auto one > ask 0 { ^ ( __lm_ws_plan m gg total pctx ctx_max ask ) } {}
+    ? & | auto one <= total ( gk_mem_free . m kit ) { ^ @ !v String { T 0 } } {}
+    ? one { ^ ( __lm_ws_plan m gg total pctx ctx_max 0 ) } {}
     // (an expert cache asked for streams a MoE's experts through the best
     // device alone, and so do EXL3 experts, always — a split keeps whole
     // stacks, __lm_experts: the automatic plan does not split either)
@@ -8187,6 +8410,8 @@ $ `stdlib/core/slice.nu`
         // best device alone streams them through its expert cache — so an
         // automatic plan whose last device overflows keeps that device)
         ? & & auto > . m n_expert 0 > used room { ^ @ !v String { T 0 } } {}
+        // (nor a dense one: the best device streams what it has no room for)
+        ? & auto > used room { ^ ( __lm_ws_plan m gg total pctx ctx_max 0 ) } {}
     }
     // (a device left without a layer is not used: the others renumber)
     : ~ ( Vec i ) keep ( vec_zeroed [i] nd )
@@ -8487,6 +8712,10 @@ $ `stdlib/core/slice.nu`
 // What happens at a plan's cut: the host's turn (cd < 0), or the copy of a
 // device change.
 @ __lm_cut_take inout LlmImpl m i cd GkBuf dst GkBuf src → b {
+    ? <= cd - 0 LM_WS_CUT {
+        : i v - - 0 cd LM_WS_CUT
+        ^ ? == % v 2 0 ( ws_use . m kit . m ws / v 2 ) ( ws_done . m kit . m ws / v 2 )
+    } {}
     ? < cd 0 {
         : i v - -1 cd
         : i kind % v 4
@@ -9369,6 +9598,8 @@ $ `stdlib/core/slice.nu`
     ? == . m lm_L0 0 {
         // gemma scales the embedding row by sqrt(n_embd) before the first block.
         ? != . m embd_scale 1.0 { = ok & ok ( lk_scale kit . m xd . m embd_scale * ne count p ) } {}
+        // muse-glimmer: its token rows are in xnd (__lm_embt), normed into xd
+        ? . m muse { = ok & ok ( lk_rmsnorm kit . m xnd . m emb_ones . m xd ne . m eps count p ) } {}
         // qwen4exp, nemochonk: the streams start as hc copies of the token rows
         ? ( __lm_strm m ) { = ok & ok ( lk_hc_init kit . . m q4s embin . m xd ne . m hc count p ) } {}
     } {}
@@ -9418,6 +9649,8 @@ $ `stdlib/core/slice.nu`
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wq L ) 0 . m xnd 0 . m qd qdl ne count p )
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wk L ) 0 . m xnd 0 . m kd kvdl ne count p )
             ? has_v { = ok & ok ( __lm_mv m ( vec_at [LmW] . m wv L ) 0 . m xnd 0 vraw kvdl ne count p ) } {}
+            // muse-glimmer: the output gate's logits, off the same input
+            ? . m muse { = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_agate L ) 0 . m xnd 0 . m gated qdl ne count p ) } {}
             // qwen2: Q/K/V biases, broadcast over the batch (llama has none)
             ? ( gk_buf_ok ( vec_at [GkBuf] . m bq L ) ) { = ok & ok ( lk_addrow kit . m qd ( vec_at [GkBuf] . m bq L ) qdl count p ) } {}
             ? ( gk_buf_ok ( vec_at [GkBuf] . m bk L ) ) { = ok & ok ( lk_addrow kit . m kd ( vec_at [GkBuf] . m bk L ) kvdl count p ) } {}
@@ -9436,10 +9669,12 @@ $ `stdlib/core/slice.nu`
                 = ok & ok ( lk_rmsnorm kit . m kd ( vec_at [GkBuf] . m k_norm L ) . m kn2d hdl . m eps * nkvl count p )
                 = kbuf . m kn2d
             } {}
-            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-            = ok & ok ( lk_rope_ff kit qbuf nh hdl 0 rdl pos0 rbase . m rope_style rff count p )
-            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-            = ok & ok ( lk_rope_ff kit kbuf nkvl hdl 0 rdl pos0 rbase . m rope_style rff count p )
+            ? > rdl 0 {
+                ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+                = ok & ok ( lk_rope_ff kit qbuf nh hdl 0 rdl pos0 rbase . m rope_style rff count p )
+                ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+                = ok & ok ( lk_rope_ff kit kbuf nkvl hdl 0 rdl pos0 rbase . m rope_style rff count p )
+            } {}
             // the whole batch's K/V rows land in the cache before any position
             // attends, so a position can see every earlier one in this chunk
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
@@ -9450,11 +9685,12 @@ $ `stdlib/core/slice.nu`
             = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdl * count kvdl kvdl p )
             ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
             = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkvl hdl ? causal + pos0 1 kvlen count window ? causal 1 0 p )
+            ? . m muse { = ok & ok ( lk_sigmul kit . m aod . m gated * qdl count p ) } {}
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qdl count p )
             // gemma3 norms the block's OUTPUT as well, before the residual add.
             : ~ GkBuf abuf . m tmpd
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_attn_norm L ) ) {
-                = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_attn_norm L ) . m tn2d ne . m eps count p )
+                = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_attn_norm L ) . m tn2d ne . m post_eps count p )
                 = abuf . m tn2d
             } {}
             = ok & ok ( lk_addv kit . m xd abuf * ne count p )
@@ -9519,18 +9755,27 @@ $ `stdlib/core/slice.nu`
             } {}
         } {
             // dense FFN (SwiGLU for llama/qwen2/llada2 layer 0, GeGLU for gemma)
+            // (a matrix that streams: the host's turns around its launches)
             = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
+            ( __lm_ws_mark m p L WS_GATE F )
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
+            ( __lm_ws_mark m p L WS_GATE T )
+            ( __lm_ws_mark m p L WS_UP F )
             ? . m ffn_gelu {
                 = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
                 = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p )
             } { = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p ) }
+            ( __lm_ws_mark m p L WS_UP T )
+            ( __lm_ws_mark m p L WS_DOWN F )
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
                 = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-                = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m eps count p )
+                ( __lm_ws_mark m p L WS_DOWN T )
+                = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m post_eps count p )
                 = ok & ok ( __lm_resid m . m tn2d count p )
             } {
-                ? ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p ) { = ok & ok ( __lm_res_tmp m T count p ) } {}
+                : b apart ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
+                ( __lm_ws_mark m p L WS_DOWN T )
+                ? apart { = ok & ok ( __lm_res_tmp m T count p ) } {}
             }
         }
         // gemma4: the layer's output scaled as a whole (layer_output_scale)
@@ -9581,7 +9826,9 @@ $ `stdlib/core/slice.nu`
         } {
             = ok & ok ( __lm_mv m . m w_output 0 hx 0 . m logitsd . m n_vocab ne count p )
         }
-        // gemma2 / gemma4: soft-capped logits
+        // muse-glimmer: scaled logits
+        ? != . m logit_scale 1.0 { = ok & ok ( lk_scale kit . m logitsd . m logit_scale * ? == logits_mode 1 1 count . m n_vocab p ) } {}
+        // gemma2, gemma4, muse-glimmer: soft-capped logits
         ? > . m logit_cap 0.0 {
             = ok & ok ( lk_softcap kit . m logitsd . m logit_cap * ? == logits_mode 1 1 count . m n_vocab p )
         } {}
@@ -9602,8 +9849,9 @@ $ `stdlib/core/slice.nu`
 }
 
 // Where an evaluation's token rows go: xd, or qwen4exp's embin (its xd
-// holds the hc streams they become).
+// holds the hc streams they become), or muse-glimmer's xnd (normed into xd).
 @ __lm_embt LlmImpl m → GkBuf {
+    ? . m muse { ^ ( gk_buf_view . m xnd 0 ( gk_buf_len . m xnd ) ) } {}
     ? ( __lm_strm m ) { ^ ( gk_buf_view . . m q4s embin 0 ( gk_buf_len . . m q4s embin ) ) } {}
     ^ ( gk_buf_view . m xd 0 ( gk_buf_len . m xd ) )
 }
@@ -10247,6 +10495,12 @@ $ `stdlib/core/slice.nu`
 // the device's free memory holds — 0 when not even two chunks fit
 // (chunk-major then).
 @ __lm_lm_cap inout LlmImpl m i count → i {
+    // (streamed matrices of a dense model: the pass saves their copies, and a
+    // few chunks take longer to run than those)
+    ? . . m ws on {
+        : i most * WS_CHUNKS LM_CHUNK
+        ^ ? < count most count most
+    } {}
     : i most ( __lm_store_most m )
     : ~ i nc / + count - LM_CHUNK 1 LM_CHUNK
     ? > ( __lm_store_slots m nc ) most {
@@ -10272,8 +10526,8 @@ $ `stdlib/core/slice.nu`
 @ __lm_store_take inout LlmImpl m i count → b {
     ( __lm_store_drop m )
     : i nc / + count - LM_CHUNK 1 LM_CHUNK
-    : i r ( __lm_store_slots m nc )
-    ? <= r ( __lm_store_most m ) {
+    : i r ? . . m xc on ( __lm_store_slots m nc ) 1
+    ? & . . m xc on <= r ( __lm_store_most m ) {
         : i n . . m xc slots
         // (what they hold goes to RAM: the level has the room for it, or a
         // later prompt's will)
@@ -10417,7 +10671,7 @@ $ `stdlib/core/slice.nu`
 
 // Does a prefill of `count` positions go layer-major?
 @ __lm_lm_on inout LlmImpl m i count → b {
-    ? | | . m mla ( __lm_split m ) ! . . m xc on { ^ F } {}
+    ? | | . m mla ( __lm_split m ) ! | . . m xc on . . m ws on { ^ F } {}
     // (NURLLAMA_LAYER_MAJOR=0: chunk after chunk, as any other model)
     ?? ( env_get `NURLLAMA_LAYER_MAJOR` ) { T v → { ? ( nurl_str_eq ( string_data v ) `0` ) { ^ F } {} } F → {} }
     ? <= count LM_CHUNK { ^ F } {}
@@ -11110,10 +11364,13 @@ $ `stdlib/core/slice.nu`
         = . m lm_L0 L
         = . m lm_L1 + L 1
         = . . . m xc flow chunk / c LM_CHUNK
+        // (the layer's last chunk lets its streamed matrices go)
+        = . . m ws hold < + c n count
         : GkBuf xv ( mem_dup . m xd )
         = . m xd ( __lm_store_at m c n )
         ( __lm_eval_core m ids + first c n + pos0 c 0 T 0 )
         = . m xd xv
+        = . . m ws hold F
         ? ( __lm_failing ) { ^ F } {}
         = c + c n
     }

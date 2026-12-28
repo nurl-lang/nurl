@@ -2181,11 +2181,13 @@ $ `deps/hub/src/hub.nu`
             ( dec_set_proc dc ( lproc_new . rq presence . rq frequency ( vec_clone [i] . rq bias_id ) ( vec_clone [f] . rq bias_v ) . rq json . rq obj_only ? . rq think_open ( chat_think_close . rq style ) `` . rq ntop ) )
         } {}
         ( llm_stage_set LM_WRITING limit `` )
+        // (a raw completion's text is its own: no dialect)
+        : ~ ChatFlow flow ( chat_flow ? . rq split . rq style CHAT_PLAIN . rq prompt )
         ~ & & & ! ended ! broken ! ( llm_aborted ) ? diffusion < produced ( vec_len [i] gen ) < produced limit {
             : ~ i nt 0
             ? diffusion { = nt ( vec_at [i] gen produced ) } { = nt ( dec_next dc ) = drawn + drawn 1 }
             ? & ! diffusion ( llm_is_eog m nt ) { = ended T } {
-                : String piece ( bytes_to_str ( tok_piece t nt ) )
+                : String piece ( chat_flow_take flow ( bytes_to_str ( tok_piece t nt ) ) ( tok_piece_str t nt ) )
                 // a chat dialect's terminator may arrive as plain text
                 ? & ! diffusion ( chat_stop_matches g_api_style ( string_data piece ) ) { = ended T } {
                     = produced + produced 1
@@ -3144,7 +3146,9 @@ $ `deps/hub/src/hub.nu`
             ? . rq tools_on {
                 = . rq prefill ( chat_tool_prefill opts . rq prompt )
                 ( string_push_str . rq prompt ( string_data . rq prefill ) )
+                = . rq prefill ( chat_flow_prefill g_api_style . rq prefill )
             } {}
+            ? & & == g_api_style CHAT_MUSE . rq json == 0 ( string_len . rq prefill ) { ( string_push_str . rq prompt ( chat_muse_answer ) ) } {}
         } {}
     } {
         : String operr ( __ollama_parse j rq )
@@ -3397,7 +3401,7 @@ $ `deps/hub/src/hub.nu`
 // Synchronous full-reply generation: run the model over `ids` and
 // return the decoded text (no streaming — the web UI wants one reply).
 // Diffusion models denoise a block; others sample autoregressively.
-@ __web_gen_reply Llm m ( Vec i ) ids i npredict f temp i seed → String {
+@ __web_gen_reply Llm m String prompt ( Vec i ) ids i npredict f temp i seed → String {
     ( __api_prefix_clear )
     // (no image of an earlier request stays on the shared model: a text
     // prompt over its positions would read its rows)
@@ -3434,11 +3438,12 @@ $ `deps/hub/src/hub.nu`
     : ~ i pos nprompt
     : ~ i produced 0
     : ~ b stop F
+    : ~ ChatFlow flow ( chat_flow g_api_style prompt )
     ~ & & < produced npredict < pos ( llm_n_ctx m ) ! stop {
         : i nt ( dec_next dc )
         ? ( llm_is_eog m nt ) { = stop T } {
             : ( Vec u ) pb ( tok_piece t nt )
-            : String piece ( bytes_to_str pb )
+            : String piece ( chat_flow_take flow ( bytes_to_str pb ) ( tok_piece_str t nt ) )
             ? ( chat_stop_matches g_api_style ( string_data piece ) ) { = stop T } {
                 ( string_push_str out ( string_data piece ) )
                 = pos + pos 1
@@ -3471,7 +3476,7 @@ $ `deps/hub/src/hub.nu`
     ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) {
         ^ @ !String String { F ( string_from `the conversation (with your system prompt) is longer than the model's context — shorten or clear the system prompt, or start a new chat` ) }
     } {}
-    : String reply ( __web_gen_reply m ids 512 0.0 42 )
+    : String reply ( __web_gen_reply m prompt ids 512 0.0 42 )
     // the conversation keeps the answer; a reasoning model's reasoning is
     // cut off as the APIs cut it (__api_think_split)
     : b open ( chat_think_opened g_api_style prompt )
@@ -4765,6 +4770,12 @@ $ `deps/hub/src/hub.nu`
             F → {}
         }
     }
+    ? == style CHAT_MUSE {
+        : b _0 ( json_arr_push arr ( json_str_lit `low` ) )
+        : b _1 ( json_arr_push arr ( json_str_lit `medium` ) )
+        : b _2 ( json_arr_push arr ( json_str_lit `high` ) )
+        : b _3 ( json_arr_push arr ( json_str_lit `xhigh` ) )
+    } {}
     ? | | == style CHAT_QWEN4 == style CHAT_GLM53 == style CHAT_MISTRAL {
         : b _1 ( json_arr_push arr ( json_str_lit `low` ) )
         : b _2 ( json_arr_push arr ( json_str_lit `high` ) )

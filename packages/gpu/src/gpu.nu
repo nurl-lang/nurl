@@ -1292,6 +1292,16 @@ unsafe @ gpu_graph_behind Gpu g GpuXfer x → b {
     ^ & ( cuda_ctx_bind . g ctx ) ( cuda_graphs_after . p up )
 }
 
+// The same for everything launched on `g` from here on — kernels one by one
+// as well as graphs —, so that a program whose launches read what transfers
+// bring can hand the device all of it at once. F as above.
+unsafe @ gpu_launch_behind Gpu g GpuXfer x → b {
+    : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . x a )
+    ? ( gpu_graph_behind g x ) {} { ^ F }
+    ? | != __gpu_backend 0 == . p up 0 { ^ T } {}
+    ^ == ( cuda_stream_wait 0 . p up ) 0
+}
+
 // (after: the event they begin behind; 0: the launch streams' work so far)
 unsafe @ __gpu_xfer_start Gpu g i after sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
     : ~ b ok & ( __gpu_xfer_fits g ups ) ( __gpu_xfer_fits g dns )

@@ -584,6 +584,11 @@ unsafe @ gk_xfer_behind GpuKit kit GkXfer first sink ( Vec GkPinCopy ) ups sink 
 // over: dropping it waits for it.
 unsafe @ gk_graph_behind GpuKit kit GkXfer x → b { ^ ( gpu_graph_behind ( gk_gpu kit ) . x x ) }
 
+// Every launch on the kit from here on, graphs or not, begins once `x`'s
+// uploads are there (gpu.nu: gpu_launch_behind); the host does not wait. Keep
+// `x` until they are over: dropping it waits for it, not for them.
+unsafe @ gk_launch_behind GpuKit kit GkXfer x → b { ^ ( gpu_launch_behind ( gk_gpu kit ) . x x ) }
+
 unsafe @ __gk_pin_copies GpuKit kit ( Vec GkPinCopy ) cs → ( Vec GpuPinCopy ) {
     : ~ ( Vec GpuPinCopy ) q ( vec_new [GpuPinCopy] )
     : ~ i k 0
