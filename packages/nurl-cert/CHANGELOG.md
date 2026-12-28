@@ -7,6 +7,7 @@ A bundle made with a `nurlc` that defines `nurl_strdup` in the module (from the 
 ### Changed
 
 - **`tv` knows `nurl_strdup` as `nurlc` now writes it**: a short function of the module's own that answers null and the shared empty string in place and calls the runtime (`nurl_strdup_nonempty`) for every other copy. Its result is fresh text where the definition is that one to the letter, or where the runtime's is only declared, as before. Any other definition gives no fresh text, and a slot that would release what it handed back stays `unsupported`.
+- **The interpreter has a model of `string_push_int`**, which writes a number's digits into the String's own buffer now: without it seven of the compiler's tests were no longer run.
 
 ## [0.25.0] — 2026-12-28
 

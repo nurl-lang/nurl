@@ -4305,65 +4305,118 @@ theorem string_eq_refines : Refines (fun a => .letv a.x (.expr .any) a.rest) str
 
 /-! ### `string_push_int` (AGORA-1306)
 
-`nurl_str_int` writes the number's decimal text into a fresh block, which
-`string_push_str` appends to the string (in place, or with one reallocation
-to the heap's next fresh block, past the text's), and the text is released.
-The model's heap ends with one block more that is not live, and A2's
-allocation map with none: the map from A2's addresses to the model's blocks
-(`Sim`) asks nothing of a block that is not live. -/
+The number's decimal text is written where it goes: room for the longest one
+(twenty bytes) and a NUL is made at the string's end first, in place or with
+one reallocation, then the digits, the length and the NUL. No text of its own
+is made on the way. -/
 
-/-- `Sim.congr` for a heap whose next fresh id moved on past blocks that are
-    not live (a temporary allocated and released). -/
-theorem Sim.congrLe {α β : Type} {ψ : Nat → Option Nat} {alloc : Nat → Bool} {nid : Nat}
-    {h : Heap α} (hs : Sim ψ alloc nid h) {h' : Heap β} (hl : h'.live = h.live)
-    (hn : h.nid ≤ h'.nid) : Sim ψ alloc nid h' :=
-  ⟨hs.inj, fun a b e => by rw [hl]; exact hs.live a b e, fun b hb => hs.onto b (hl ▸ hb),
-   fun a b e => ⟨(hs.low a b e).1, Nat.lt_of_lt_of_le (hs.low a b e).2 hn⟩, hs.below⟩
+/-- `__string_room_at str room`, the text `t` written there, `string_commit`:
+    when fewer than `room + 1` cells are left past the length, the buffer
+    grows until they are (`_vec_reserve_more`, `growTo`); then the text's
+    cells from the length on and the NUL after them, and the length. -/
+def writeText (h : Heap Nat) (v : RVec) (room : Nat) (t : List Nat) : Option (Heap Nat × RVec) :=
+  match growTo h v (v.len + (room + 1)) with
+  | none => none
+  | some (h1, v1) =>
+    match v1.data with
+    | none => none
+    | some d => (putAll h1 d v1.len (t ++ [0])).map fun h2 => (h2, { v1 with len := v1.len + t.length })
 
-/-- A string's representation depends on its buffer's block alone. -/
-theorem srep_congr {h h' : Heap Nat} {v : RVec} {bs : List Nat} {d : Nat} (hr : SRep h v bs)
-    (hd : v.data = some d) (hl : h'.live d = h.live d) (hsz : h'.size d = h.size d)
-    (hc : h'.cell d = h.cell d) : SRep h' v bs := by
-  obtain ⟨⟨hlen, hlc, hrep⟩, hroom, d', hd', hnul⟩ := hr
-  have e : d' = d := by rw [hd] at hd'; injection hd' with e; exact e.symm
-  rw [e] at hnul
-  simp only [hd] at hrep
-  obtain ⟨hlive, hsize, hcell⟩ := hrep
-  refine ⟨⟨hlen, hlc, ?_⟩, hroom, d, hd, by rw [hc]; exact hnul⟩
-  simp only [hd]
-  exact ⟨by rw [hl]; exact hlive, by rw [hsz]; exact hsize, fun i hi => by rw [hc]; exact hcell i hi⟩
+/-- A text of at most `room` bytes written so is appended whole and the string
+    stays terminated, every store inside its buffer: in place, or in the
+    heap's next fresh block after one reallocation. -/
+theorem string_write_text_agree {m : A2.Mem} {h : Heap Nat} {v : RVec} {bs t : List Nat}
+    {d0 room : Nat} (ha : Agree2 m h) (hw : h.WF) (hr : SRep h v bs) (hd0 : v.data = some d0)
+    (ht : t.length ≤ room) :
+    ∃ h' v', writeText h v room t = some (h', v') ∧ SRep h' v' (bs ++ t) ∧ h'.WF ∧
+      ((v'.data = some d0 ∧ Agree2 m h') ∨
+       (v'.data = some m.nid ∧
+        Agree2 { m with alloc := A2.upd (A2.upd m.alloc d0 false) m.nid true, nid := m.nid + 1 } h')) := by
+  obtain ⟨hr0, _, _⟩ := hr
+  obtain ⟨h1, v1, he1, hr1, hw1, hroom1, hlen1, hbuf1⟩ :=
+    growTo_ok (need := v.len + (room + 1)) hw hr0
+  have hl1 : v1.len = bs.length := hr1.1
+  obtain ⟨d, hd1⟩ : ∃ d, v1.data = some d := by
+    cases hd1 : v1.data with
+    | none => have := rep_none hr1 hd1; omega
+    | some d => exact ⟨d, rfl⟩
+  obtain ⟨hld1, hsz1, hcell1⟩ := rep_some hr1 hd1
+  obtain ⟨h2, he2, hlv2, hsz2, hn2, _, hcell2⟩ :=
+    putAll_ok (t ++ [0]) h1 v1.len hld1 (by simp; omega)
+  refine ⟨h2, { v1 with len := v1.len + t.length }, ?_, ?_, ?_, ?_⟩
+  · simp only [writeText, he1, hd1, he2, Option.map_some]
+  · refine ⟨⟨by simp; omega, by show v1.len + t.length ≤ v1.cap; omega, ?_⟩,
+      by show v1.len + t.length < v1.cap; omega, d, hd1, ?_⟩
+    · simp only [hd1]
+      refine ⟨by rw [hlv2]; exact hld1, by rw [hsz2]; exact hsz1, fun i hi => ?_⟩
+      simp at hi
+      rw [hcell2 i]
+      by_cases hi1 : i < bs.length
+      · rw [ite_eq_right (by omega), hcell1 i hi1, List.getElem_append_left hi1]
+      · rw [ite_eq_left (by simp; omega), List.getElem?_append_left (by omega),
+          List.getElem?_eq_getElem (by omega), List.getElem_append_right (by omega)]
+        simp only [hl1]
+    · show h2.cell d (v1.len + t.length) = some 0
+      rw [hcell2 _, ite_eq_left (by simp), List.getElem?_append_right (by omega)]
+      simp
+  · intro b hb; rw [hlv2]; exact hw1 b (by rw [← hn2]; exact hb)
+  · rcases hbuf1 with ⟨rfl, rfl⟩ | ⟨hdn, hn1, hlv1, _⟩
+    · exact Or.inl ⟨hd0, by rw [hlv2, ha.1], by rw [hn2, ha.2]⟩
+    · refine Or.inr ⟨by show v1.data = some m.nid; rw [hdn, ha.2], ?_, ?_⟩
+      · show A2.upd (A2.upd m.alloc d0 false) m.nid true = h2.live
+        rw [hlv2, hlv1, hd0, ha.1, ha.2]; rfl
+      · show m.nid + 1 = h2.nid
+        rw [hn2, hn1, ha.2]
+
+/-- A number below `10 ^ k` has at most `k` digits. -/
+theorem decDigits_length : ∀ (k n : Nat), 0 < k → n < 10 ^ k → (decDigits n).length ≤ k
+  | 0, _, h, _ => absurd h (by omega)
+  | 1, n, _, hn => by rw [decDigits, ite_eq_left (by omega)]; simp
+  | k + 2, n, _, hn => by
+    rw [decDigits]
+    split
+    · simp
+    · have := decDigits_length (k + 1) (n / 10) (by omega) (by
+        rw [Nat.pow_succ] at hn; exact Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hn))
+      simp only [List.length_append, List.length_cons, List.length_nil]; omega
+
+/-- An `i64`'s decimal text is twenty bytes at the longest, its sign among
+    them. -/
+theorem decText_i64 (z : Int64) : (decText z.toInt).length ≤ 20 := by
+  have h1 := z.toInt_lt
+  have h2 := z.le_toInt
+  have hd := decDigits_length 19 z.toInt.natAbs (by omega) (by
+    have : z.toInt.natAbs ≤ 9223372036854775808 := by omega
+    exact Nat.lt_of_le_of_lt this (by decide))
+  unfold decText
+  split
+  · simp only [List.length_cons]; omega
+  · omega
 
 def stringPushIntForm (a : Operands) : A2.Stmt := editForm (.push a.c) a
 
 /-- As `string_push_char`'s: `b` is fresh and the borrow of `v` is a handle
     to the string's node, which lies in a tree a slot owns; the operand `c`
     holds a number (the A2 node gains it: A2 does not hold the bytes). The
-    state's `Int` is the number whose text is appended. -/
-def stringPushIntPre (a : Operands) (m : A2.Mem) (s : StrSt × Int × Nat) : Prop :=
+    state's `Int64` is the number whose text is appended, an `i` as the
+    function's parameter is: the room it makes is an `i`'s longest text's. -/
+def stringPushIntPre (a : Operands) (m : A2.Mem) (s : StrSt × Int64 × Nat) : Prop :=
   m.st a.b = none ∧ A2.EvalR m (.borrow a.v) (.ok (.href s.1.c) false m) ∧
   m.st a.c = some ⟨false, some (.int s.2.2)⟩ ∧
   m.alloc s.1.c = true ∧ m.alloc s.1.d = true ∧
   (∃ o T, m.st o = some ⟨true, some T⟩ ∧ A2.Sub (.node s.1.t s.1.c s.1.d s.1.es) T) ∧
   SimS s.1.ψ m.alloc m.nid s.1.h s.1.st ∧ SRel s.1.ψ s.1.h s.1.rv s.1.c s.1.d s.1.bs
 
-/-- `string_push_int` (`stdlib/core/string.nu`): `nurl_str_int`'s fresh
-    block of the number's decimal text and its NUL (`intStrM`), then
-    `string_push_str` of it (`pushBytes` of the text's bytes, the count its
-    `nurl_str_len`), then the text's release (`nurl_free`, at the end of its
-    binding's scope). -/
-def stringPushIntOp (_ : Operands) (s : StrSt × Int × Nat) : Option (Heap Nat × RVec) :=
-  match intStrM s.1.h s.2.1 with
-  | none => none
-  | some (h1, t) =>
-    match pushBytes h1 s.1.rv t 0 (decText s.2.1).length with
-    | none => none
-    | some (h2, v2) => (h2.free t).map fun h3 => (h3, v2)
+/-- `string_push_int` (`stdlib/core/string.nu`): room for twenty bytes and the
+    NUL at the string's end, the number's decimal text put there
+    (`nurl_put_int`), the length and the NUL (`string_commit`). -/
+def stringPushIntOp (_ : Operands) (s : StrSt × Int64 × Nat) : Option (Heap Nat × RVec) :=
+  writeText s.1.h s.1.rv 20 (decText s.2.1.toInt)
 
 /-- After it: the node gains a number where it lies in its owner's tree;
     the string holds its bytes and the number's text, its buffer kept or
-    moved once (to the block past the text's), A2 reallocating exactly when
-    the model does. -/
-def stringPushIntPost (a : Operands) (m : A2.Mem) (s : StrSt × Int × Nat)
+    moved once, A2 reallocating exactly when the model does. -/
+def stringPushIntPost (a : Operands) (m : A2.Mem) (s : StrSt × Int64 × Nat)
     (r : Heap Nat × RVec) (res : A2.Res) : Prop :=
   ∃ o T T' d' M ψ', m.st o = some ⟨true, some T⟩ ∧
     A2.Repl (.node s.1.t s.1.c s.1.d s.1.es) (.node s.1.t s.1.c d' (s.1.es ++ [.int s.2.2])) T T' ∧
@@ -4371,12 +4424,12 @@ def stringPushIntPost (a : Operands) (m : A2.Mem) (s : StrSt × Int × Nat)
     ((d' = s.1.d ∧ M = m ∧ r.2.data = s.1.rv.data) ∨
      (d' = m.nid ∧
       M = { m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 } ∧
-      r.2.data = some (s.1.h.nid + 1))) ∧
-    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ decText s.2.1)
+      r.2.data = some s.1.h.nid)) ∧
+    SimS ψ' M.alloc M.nid r.1 s.1.st ∧ SRel ψ' r.1 r.2 s.1.c d' (s.1.bs ++ decText s.2.1.toInt)
 
-/-- `string_push_int`, against A2's steps (AGORA-1306): `nurl_str_int`'s
-    text, `string_push_str_agree`'s append of it, and its release; the A2
-    form, through a borrow of the string, appends a number to the node,
+/-- `string_push_int`, against A2's steps (AGORA-1306): the number's text
+    written at the string's end (`string_write_text_agree`); the A2 form,
+    through a borrow of the string, appends a number to the node,
     reallocating exactly when the model does, and the borrow's scope ends. -/
 theorem string_push_int_refines :
     Refines stringPushIntForm stringPushIntPre stringPushIntOp stringPushIntPost := by
@@ -4384,89 +4437,35 @@ theorem string_push_int_refines :
   have hob : o ≠ a.b := fun e => by rw [e, hb] at ho; cases ho
   have hcb : a.c ≠ a.b := fun e => by rw [e, hb] at hc; cases hc
   obtain ⟨d0, hd0, _⟩ := hr.2.2
-  have hw := simS_wf hs
   have hpsi : s.1.ψ s.1.d = some d0 := hdat.symm.trans hd0
-  have hd0n : d0 < s.1.h.nid := (hs.1.low s.1.d d0 hpsi).2
-  have hd0t : d0 ≠ s.1.h.nid := by omega
-  have hlt0 : s.1.h.live s.1.h.nid = false := hw _ (Nat.le_refl _)
-  -- `nurl_str_int`'s block of the digits, the heap's next fresh one
-  obtain ⟨⟨h1, t⟩, hi, ht, hl1, hn1, _, hoth1, htext⟩ := intStrM_ok s.1.h s.2.1
-  simp only at ht hl1 hn1 hoth1 htext
-  subst ht
-  have hw1 : h1.WF := fun b hb => by
-    rw [hl1]; simp only [upd]; rw [ite_eq_right (by omega)]; exact hw b (by omega)
-  have hr1 : SRep h1 s.1.rv s.1.bs :=
-    srep_congr hr hd0 (by rw [hl1]; simp [upd, hd0t]) (hoth1 d0 hd0t).2 (hoth1 d0 hd0t).1
-  obtain ⟨hlt, hszt, hct, _, _⟩ := htext
-  -- `string_push_str`'s append of the text
-  obtain ⟨h2, v2, hpb, hr2, _, hl2t, _, _, hcase⟩ :=
-    string_push_str_agree (m := { m with alloc := h1.live, nid := h1.nid }) (so := 0) ⟨rfl, rfl⟩
-      hw1 hr1 hd0 hlt (by rw [hd0]; intro e; injection e with e; exact hd0t e)
-      (by simp only [Nat.zero_add] at hszt ⊢; omega) (fun i hi => hct i hi)
-  -- the text's release
-  let h3 : Heap Nat := { h2 with live := upd h2.live s.1.h.nid false }
-  have hop : stringPushIntOp a s = some (h3, v2) := by
-    simp only [stringPushIntOp, hi, hpb, Heap.free, hl2t, ↓reduceIte, Option.map_some]; rfl
+  obtain ⟨h', v', he, hr', _, hcase⟩ :=
+    string_write_text_agree (m := { m with alloc := s.1.h.live, nid := s.1.h.nid }) ⟨rfl, rfl⟩
+      (simS_wf hs) hr hd0 (decText_i64 s.2.1)
   have hc1 : (m.set a.b ⟨false, some (.href s.1.c)⟩).st a.c = some ⟨false, some (.int s.2.2)⟩ := by
     simp [A2.Mem.set, A2.upd, hcb, hc]
   have htake := A2.TakeVal.bor hc1 (fun k hk => by cases hk)
   have hno : A2.NodeOf (m.set a.b ⟨false, some (.href s.1.c)⟩) a.b o T s.1.t s.1.c s.1.d s.1.es :=
     ⟨hac, had, by simp [A2.Mem.set, A2.upd, hob, ho], Or.inr ⟨by simp [A2.Mem.set, A2.upd], hsub⟩⟩
-  rcases hcase with ⟨hd', hl2, hn2⟩ | ⟨hd', hl2, hn2⟩
-  · -- in place: the heap's live blocks as they were
-    have hl3 : h3.live = s.1.h.live := by
-      funext b
-      show upd h2.live s.1.h.nid false b = s.1.h.live b
-      rw [← hl2, hl1]; simp only [upd]
-      by_cases e : b = s.1.h.nid
-      · rw [ite_eq_left e, e, hlt0]
-      · rw [ite_eq_right e, ite_eq_right e]
-    have hn3 : h3.nid = s.1.h.nid + 1 := by show h2.nid = _; rw [← hn2, hn1]
-    have hr3 : SRep h3 v2 (s.1.bs ++ decText s.2.1) :=
-      srep_congr hr2 hd' (by show upd h2.live s.1.h.nid false d0 = _; simp [upd, hd0t]) rfl rfl
+  rcases hcase with ⟨hd', hl0, hn0⟩ | ⟨hd', hl0, hn0⟩
+  · -- in place
+    have hl : h'.live = s.1.h.live := hl0.symm
+    have hn : h'.nid = s.1.h.nid := hn0.symm
     obtain ⟨T', hrepl⟩ := repl_exists hsub (.node s.1.t s.1.c s.1.d (s.1.es ++ [.int s.2.2]))
     have hrun : Run P m (stringPushIntForm a) (.ok (m.set o ⟨true, some T'⟩) a.rest) :=
       edit_borrow_run (Ma := m.set a.b ⟨false, some (.href s.1.c)⟩) hb hob hbor rfl
         (.editPush htake hno hrepl)
-    refine ⟨(h3, v2), _, hop, hrun, o, T, T', s.1.d, m, s.1.ψ, ho, hrepl, rfl,
+    refine ⟨(h', v'), _, he, hrun, o, T, T', s.1.d, m, s.1.ψ, ho, hrepl, rfl,
       Or.inl ⟨rfl, rfl, hd'.trans hd0.symm⟩,
-      ⟨hs.1.congrLe (mask_same hl3) (by show s.1.h.nid ≤ h3.nid; omega), fun b hb => ?_⟩,
-      ⟨hr3, hd'.trans hpsi.symm, hpc, hcd⟩⟩
-    show b < h3.nid
-    have := hs.2 b hb; omega
-  · -- both reallocate: the string's new block is the one past the text's
-    have hd'' : v2.data = some (s.1.h.nid + 1) := by rw [hd']; simp [hn1]
-    have hfst := st_fresh hs.2
-    have hst1 : s.1.st (s.1.h.nid + 1) = false := by
-      cases e : s.1.st (s.1.h.nid + 1) with
-      | false => rfl
-      | true => have := hs.2 _ e; omega
-    have hl3 : h3.live = upd (upd s.1.h.live d0 false) (s.1.h.nid + 1) true := by
-      funext b
-      show upd h2.live s.1.h.nid false b = _
-      rw [← hl2, hl1, hn1]; simp only [upd]
-      by_cases e : b = s.1.h.nid
-      · rw [ite_eq_left e, ite_eq_right (by omega), ite_eq_right (show ¬ b = d0 by omega), e, hlt0]
-      · simp only [A2.upd, upd, e, ↓reduceIte]
-    have hn3 : h3.nid = s.1.h.nid + 2 := by show h2.nid = _; rw [← hn2, hn1]
-    have hr3 : SRep h3 v2 (s.1.bs ++ decText s.2.1) :=
-      srep_congr hr2 hd'' (by show upd h2.live s.1.h.nid false _ = _; simp [upd]) rfl rfl
-    -- the model's heap with the text's block counted and not live, then `Sim.realloc`
-    let h0 : Heap Nat := { s.1.h.mask s.1.st with nid := s.1.h.nid + 1 }
-    have hs0 : Sim s.1.ψ m.alloc m.nid h0 := hs.1.congrLe rfl (by show s.1.h.nid ≤ s.1.h.nid + 1; omega)
-    have hml : (h3.mask s.1.st).live = upd (upd h0.live d0 false) h0.nid true := by
-      funext b
-      show (h3.live b && !s.1.st b) = upd (upd (fun b => s.1.h.live b && !s.1.st b) d0 false) (s.1.h.nid + 1) true b
-      rw [hl3]; simp only [upd]
-      by_cases e : b = s.1.h.nid + 1
-      · rw [ite_eq_left e, ite_eq_left e, e, hst1]; rfl
-      · rw [ite_eq_right e, ite_eq_right e]
-        by_cases e0 : b = d0
-        · rw [ite_eq_left e0, ite_eq_left e0]; rfl
-        · rw [ite_eq_right e0, ite_eq_right e0]
-    have hsim := hs0.realloc (h' := h3.mask s.1.st) hpsi hml (by show h3.nid = _; rw [hn3])
+      ⟨hs.1.congr (mask_same hl) hn, fun b hb => ?_⟩, ⟨hr', hd'.trans hpsi.symm, hpc, hcd⟩⟩
+    show b < h'.nid
+    rw [hn]; exact hs.2 b hb
+  · -- both reallocate
+    have hd'' : v'.data = some s.1.h.nid := hd'
+    have hl : h'.live = upd (upd s.1.h.live d0 false) s.1.h.nid true := hl0.symm
+    have hn : h'.nid = s.1.h.nid + 1 := hn0.symm
     obtain ⟨T', hrepl⟩ := repl_exists hsub (.node s.1.t s.1.c m.nid (s.1.es ++ [.int s.2.2]))
     have hcn : s.1.c ≠ m.nid := by have := hs.1.below _ hac; omega
+    have hsim := hs.1.realloc (h' := h'.mask s.1.st) hpsi (mask_realloc (st_fresh hs.2) hl) hn
     have hrun : Run P m (stringPushIntForm a)
         (.ok (({ m with alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true,
                          nid := m.nid + 1 } : A2.Mem).set o ⟨true, some T'⟩) a.rest) :=
@@ -4474,9 +4473,9 @@ theorem string_push_int_refines :
         (Ma := { m.set a.b ⟨false, some (.href s.1.c)⟩ with
                   alloc := A2.upd (A2.upd m.alloc s.1.d false) m.nid true, nid := m.nid + 1 })
         hb hob hbor rfl (.editPushRealloc htake hno hrepl)
-    refine ⟨(h3, v2), _, hop, hrun, o, T, T', m.nid, _, upd s.1.ψ m.nid (some (s.1.h.nid + 1)), ho,
-      hrepl, rfl, Or.inr ⟨rfl, rfl, hd''⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr3, ?_, ?_, hcn⟩⟩
-    · show b < h3.nid
+    refine ⟨(h', v'), _, he, hrun, o, T, T', m.nid, _, upd s.1.ψ m.nid (some s.1.h.nid), ho, hrepl,
+      rfl, Or.inr ⟨rfl, rfl, hd''⟩, ⟨hsim, fun b hb => ?_⟩, ⟨hr', ?_, ?_, hcn⟩⟩
+    · show b < h'.nid
       have := hs.2 b hb; omega
     · rw [hd'']; simp [upd]
     · simp only [upd]; rw [ite_eq_right hcn]; exact hpc
@@ -5047,7 +5046,7 @@ def summaryTable : List SummaryRow := [
   ⟨"string_eq", false, "(.letv x (.expr .any) rest)", "B.string_eq_refines", .proved,
     "stdlib/core/string.nu over libc memcmp: 1 exactly when both strings hold the same bytes (NULs among them), every read inside their buffers, heap unchanged (each argument is read by a statement before this one)", .proved (.of string_eq_refines)⟩,
   ⟨"string_push_int", false, "(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)", "B.string_push_int_refines", .proved,
-    "stdlib/core/string.nu: nurl_str_int's fresh block of the number's decimal text, string_push_str of it (in place or with one realloc), the text released", .proved (.of string_push_int_refines)⟩,
+    "stdlib/core/string.nu: room for twenty bytes and the NUL at the string's end (in place or with one realloc), the i64's decimal text written there, the length and the NUL", .proved (.of string_push_int_refines)⟩,
   -- (AGORA-1187) a string's bytes mapped into a fresh one
   ⟨"string_to_lower", false, "(.letv x (.new .int) rest)", "B.string_to_lower_refines", .proved,
     "stdlib/core/string.nu: a fresh buffer of sbufCap (n + 1) cells, each byte of the string's buffer (every read inside its length) written with A..Z mapped to a..z, then the length and the NUL; the string as it was (the string is read by a statement before this one)", .proved (.of string_to_lower_refines)⟩,

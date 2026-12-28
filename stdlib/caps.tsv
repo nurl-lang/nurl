@@ -412,6 +412,8 @@ nurl_stdin_eof	stdio.in	reads the process's standard input or controls its termi
 nurl_stdin_read	stdio.in	reads the process's standard input or controls its terminal
 nurl_str_float	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_str_int	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_put_float	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_put_int	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_strdup	mem	allocates, shares or releases memory of the process
 nurl_strdup_n	mem	allocates, shares or releases memory of the process
 nurl_stream_read	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)

@@ -845,18 +845,24 @@ inline @ string_push_bytes String str * u src i n → v {
     ( string_push_bytes str ( slice_data [u] w ) n )
 }
 
-// The number's decimal text appended: string_push_str of nurl_str_int's
-// text, one reserve for the digits and the NUL (B.string_push_int_refines
-// is of this code).
+// Room for `n` more bytes and the NUL, and where they go. (string_reserve_at
+// for a small constant: nothing to check, no panic - _vec_reserve_more.)
+inline @ __string_room_at String str i n → *u {
+    : s ctl . str ctl
+    ? <= ( nurl_peek ctl 2 ) + ( nurl_peek ctl 1 ) n { ( _vec_reserve_more [u] ( __sbuf str ) + n 1 ) } {}
+    ^ # *u + ( nurl_peek ctl 0 ) ( nurl_peek ctl 1 )
+}
+
+// The number's decimal text appended: nurl_str_int's text, written into the
+// buffer itself.
 @ string_push_int String str i n → v {
-    : s raw ( nurl_str_int n )
-    ( string_push_str str raw )
+    : *u p ( __string_room_at str 20 )
+    ( string_commit str ( nurl_put_int # s p n ) )
 }
 
 @ string_push_float String str f x → v {
-    : s raw ( nurl_str_float x )
-    ( __string_append_raw str raw )
-    ( _string_seal str )
+    : *u p ( __string_room_at str 32 )
+    ( string_commit str ( nurl_put_float # s p x ) )
 }
 
 // Replace str's bytes with exactly `n` bytes from `src` — string_clear
@@ -954,6 +960,18 @@ inline @ string_push_bytes String str * u src i n → v {
     : b negative == first 45
     : ~ i index ? | negative == first 43 1 0
     ? == index length { ^ @ !i ParseErr { F Empty } } {}
+    // Eighteen digits or fewer cannot leave i64: most numbers are read here,
+    // with nothing asked of a digit but that it is one.
+    ? <= - length index 18 {
+        : ~ i n 0
+        ~ < index length {
+            : i digit - # i . bytes index 48
+            ? >= # u64 digit 10 { ^ @ !i ParseErr { F BadFormat } } {}
+            = n + * n 10 digit
+            = index + index 1
+        }
+        ^ @ !i ParseErr { T ? negative - 0 n n }
+    } {}
     : i last ? negative 8 7
     : ~ i value 0
     : ~ b overflow F

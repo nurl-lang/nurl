@@ -97,6 +97,15 @@
 // round-trips back to the same double. Owned result.
 & `c` @ nurl_str_float f x → s
 
+// The same two texts written at `p`, which has room for 20 bytes (32 for the
+// float), with no NUL: the answer is how many bytes there are. What appends a
+// number to a buffer (string_push_int, string_push_float) writes it where it
+// goes.
+// (Raw memory: only an `unsafe` function may call them.)
+& `c` @ nurl_put_int s p i n → i
+
+& `c` @ nurl_put_float s p f x → i
+
 // Parse a float from the first `len` bytes at `p`. Correctly rounded
 // (the same double `strtod` returns, ties to even), no locale, no
 // leading space, no hex. Recognises `inf` / `infinity` / `nan`

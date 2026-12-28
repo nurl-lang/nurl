@@ -1616,31 +1616,43 @@ static const unsigned long long nurl__pow10[19] = {
     1000000000000ULL, 10000000000000ULL, 100000000000000ULL,
     1000000000000000ULL, 10000000000000000ULL, 100000000000000000ULL,
     1000000000000000000ULL, 10000000000000000000ULL };
-const char* nurl_str_int(long long n) {
-    unsigned long long u = n < 0 ? 0ULL - (unsigned long long)n
-                                 : (unsigned long long)n;
-    size_t digits = 1;
-    while (digits < 20 && u >= nurl__pow10[digits - 1]) digits++;
-    size_t neg = n < 0 ? 1 : 0;
-    char *r = (char *)nurl_alloc((long long)(neg + digits + 1));
-    char *p = r + neg + digits;
-    *p = '\0';
+/* How many decimal digits u has: its bit length gives the count or one more
+ * (1233 / 4096 is log10 2), and one compare says which. */
+static inline size_t nurl__ndigits(unsigned long long u) {
+    unsigned t = (unsigned)(64 - __builtin_clzll(u | 1)) * 1233 >> 12;
+    return t + (t == 0 || u >= nurl__pow10[t - 1]);
+}
+/* u's `digits` digits, ending before `end`. */
+static inline void nurl__put_digits(char *end, unsigned long long u) {
     while (u >= 100ULL) {
         unsigned q = (unsigned)(u % 100ULL);
         u /= 100ULL;
-        p -= 2;
-        p[0] = nurl__dig2[2 * q];
-        p[1] = nurl__dig2[2 * q + 1];
+        end -= 2;
+        memcpy(end, nurl__dig2 + 2 * q, 2);
     }
-    if (u >= 10ULL) {
-        p -= 2;
-        p[0] = nurl__dig2[2 * u];
-        p[1] = nurl__dig2[2 * u + 1];
-    } else {
-        *--p = (char)('0' + u);
-    }
-    if (neg) r[0] = '-';
+    if (u >= 10ULL) memcpy(end - 2, nurl__dig2 + 2 * u, 2);
+    else end[-1] = (char)('0' + u);
+}
+const char* nurl_str_int(long long n) {
+    unsigned long long u = n < 0 ? 0ULL - (unsigned long long)n
+                                 : (unsigned long long)n;
+    size_t len = nurl__ndigits(u) + (n < 0);
+    char *r = (char *)nurl_alloc((long long)(len + 1));
+    r[len] = '\0';
+    nurl__put_digits(r + len, u);
+    if (n < 0) r[0] = '-';
     return r;
+}
+/* The same text at p, which has room for 20 bytes, with no NUL: how many
+ * bytes it is. What appends a number to a buffer (string_push_int) writes it
+ * where it goes. */
+long long nurl_put_int(char *p, long long n) {
+    unsigned long long u = n < 0 ? 0ULL - (unsigned long long)n
+                                 : (unsigned long long)n;
+    size_t len = nurl__ndigits(u) + (n < 0);
+    nurl__put_digits(p + len, u);
+    if (n < 0) p[0] = '-';
+    return (long long)len;
 }
 
 void nurl_panic(const char *msg);
@@ -1958,25 +1970,40 @@ static nurl_dec64 nurl__shortest_decimal(uint64_t mant, uint32_t biased_exp) {
  * anything needing more — 41943040 -> "4.1943e+07" = 41943000 — which is
  * the bug this replaced (PR #563) and the reason the goldens are pinned.
  * Non-finite values get stable spellings. */
+static int nurl__put_float(char *buf, double d);
 const char* nurl_str_float(double d) {
+    char buf[32];
+    int n = nurl__put_float(buf, d);
+    /* (through nurl_alloc as every other spelling here: the block the
+     * caller releases with nurl_free, and the one formal/B's model of this
+     * call allocates, B.nurl_str_float_refines) */
+    char *r = (char *)nurl_alloc(n + 1);
+    memcpy(r, buf, (size_t)n);
+    r[n] = '\0';
+    return r;
+}
+/* The same text at p, which has room for 32 bytes, with no NUL: how many
+ * bytes it is (nurl_put_int's kind). */
+long long nurl_put_float(char *p, double d) { return nurl__put_float(p, d); }
+static int nurl__put_float(char *buf, double d) {
     uint64_t bits, mant, umag;
     uint32_t biased_exp;
     int neg, len, digit_count, sci_exp, style_e, ei;
     int32_t e2;
     nurl_dec64 dec;
-    char digits[24], buf[32];
-    char *r;
+    char digits[24];
 
     memcpy(&bits, &d, 8);
     neg = (int)(bits >> 63);
     biased_exp = (uint32_t)((bits >> 52) & 0x7ff);
     mant = bits & 0xfffffffffffffULL;
 
-    /* (through nurl_alloc as every other spelling here: the block the
-     * caller releases with nurl_free, and the one formal/B's model of this
-     * call allocates, B.nurl_str_float_refines) */
-    if (biased_exp == 0x7ff)
-        return nurl_strdup(mant ? "nan" : (neg ? "-inf" : "inf"));
+    if (biased_exp == 0x7ff) {
+        const char *w = mant ? "nan" : (neg ? "-inf" : "inf");
+        len = (int)strlen(w);
+        memcpy(buf, w, (size_t)len);
+        return len;
+    }
 
     /* Integer fast path, decided on the bits rather than on floor()/fabs().
      * The value is m·2^e2 with m < 2^53; it is integral exactly when its
@@ -1991,21 +2018,16 @@ const char* nurl_str_float(double d) {
     if (e2 <= 0 && (-e2 >= 64 ? mant == 0
                               : (mant & ((1ULL << -e2) - 1)) == 0)) {
         umag = -e2 >= 64 ? 0 : (mant >> -e2);
-        len = 0;
-        do { digits[len++] = (char)('0' + (int)(umag % 10)); umag /= 10; } while (umag);
-        r = (char *)nurl_alloc(len + 2);
-        ei = 0;
-        if (neg) r[ei++] = '-';
-        while (len > 0) r[ei++] = digits[--len];
-        r[ei] = '\0';
-        return r;
+        len = (int)nurl__ndigits(umag) + neg;
+        nurl__put_digits(buf + len, umag);
+        if (neg) buf[0] = '-';
+        return len;
     }
 
     dec = nurl__shortest_decimal(bits & 0xfffffffffffffULL, biased_exp);
-    len = 0;
     umag = dec.digits;
-    do { digits[len++] = (char)('0' + (int)(umag % 10)); umag /= 10; } while (umag);
-    digit_count = len;
+    digit_count = (int)nurl__ndigits(umag);
+    nurl__put_digits(digits + digit_count, umag);   /* most significant first */
     sci_exp = dec.exp + digit_count - 1;       /* value = d.ddd · 10^sci_exp */
     style_e = (sci_exp < -4 || sci_exp >= digit_count);
 
@@ -2013,11 +2035,11 @@ const char* nurl_str_float(double d) {
     if (neg) buf[ei++] = '-';
     if (style_e) {
         int aexp = sci_exp < 0 ? -sci_exp : sci_exp;
-        buf[ei++] = digits[len - 1];
+        buf[ei++] = digits[0];
         if (digit_count > 1) {
-            int p;
             buf[ei++] = '.';
-            for (p = len - 2; p >= 0; p--) buf[ei++] = digits[p];
+            memcpy(buf + ei, digits + 1, (size_t)digit_count - 1);
+            ei += digit_count - 1;
         }
         buf[ei++] = 'e';
         buf[ei++] = sci_exp < 0 ? '-' : '+';
@@ -2025,23 +2047,23 @@ const char* nurl_str_float(double d) {
         buf[ei++] = (char)('0' + (aexp / 10) % 10);   /* %g pads to 2 */
         buf[ei++] = (char)('0' + aexp % 10);
     } else if (sci_exp >= 0) {
-        int p, ip = sci_exp + 1;                /* digits before the point */
-        for (p = 0; p < ip; p++) buf[ei++] = digits[len - 1 - p];
+        int ip = sci_exp + 1;                   /* digits before the point */
+        memcpy(buf + ei, digits, (size_t)ip);
+        ei += ip;
         if (digit_count > ip) {
             buf[ei++] = '.';
-            for (; p < digit_count; p++) buf[ei++] = digits[len - 1 - p];
+            memcpy(buf + ei, digits + ip, (size_t)(digit_count - ip));
+            ei += digit_count - ip;
         }
     } else {
-        int p, zeros = -sci_exp - 1;
+        int zeros = -sci_exp - 1;
         buf[ei++] = '0';
         buf[ei++] = '.';
         while (zeros-- > 0) buf[ei++] = '0';
-        for (p = 0; p < digit_count; p++) buf[ei++] = digits[len - 1 - p];
+        memcpy(buf + ei, digits, (size_t)digit_count);
+        ei += digit_count;
     }
-    buf[ei] = '\0';
-    r = (char *)nurl_alloc(ei + 1);
-    memcpy(r, buf, (size_t)ei + 1);
-    return r;
+    return ei;
 }
 
 /* IEEE-754 bit reinterpretation (memcpy = strict-aliasing-safe, zero-alloc).
