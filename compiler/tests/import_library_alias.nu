@@ -2,11 +2,14 @@
 // names under an alias (`x::Rc` is `Rc`): a global set at start may be a
 // `( th::Locked i )`, a file may import plainly what another one aliased, an
 // alias may be the name of the library's type, and one alias may stand for a
-// library module and a module of the program's (AGORA-1606).
+// library module, a module of the program's, and one that has the names of
+// another alias (AGORA-1606).
 
 $ `stdlib/std/thread.nu` th
 $ `stdlib/std/rc.nu` x
 $ `compiler/tests/import_library_alias_mod.nu` x
+$ `compiler/tests/alias_rewrite_types_mod.nu` m
+$ `compiler/tests/alias_rewrite_types_mod.nu` x
 $ `stdlib/std/rc.nu`
 $ `stdlib/std/arc.nu` Arc
 
@@ -24,5 +27,8 @@ $ `stdlib/std/arc.nu` Arc
     ( nurl_println_int ( rc_get [i] c ) )
     ( nurl_println_int ( x::rc_strong [i] c ) )
     ( nurl_println_int ( Arc::arc_get [i] a ) )
+    : x::Point p ( x::make_point 7 8 )
+    : m::Point q p
+    ( nurl_println_int . q x )
     ^ 0
 }

@@ -247,7 +247,7 @@ rewrite; internal cross-calls inside the imported file are rewritten to
 match. The renamed names are reached from the importer via `alias::name`,
 which the lexer fuses into the same single identifier:
 
-```nurl
+```nurl ignore="shapes.nu is a file of the reader's"
 $ `shapes.nu` geo                 // declares `Point` and `make_point`
 
 @ main → i {
