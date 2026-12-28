@@ -3072,13 +3072,13 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_hand_base 0
 : ~ i g_hand_tab 0
 // What the literals being compiled have put together so far, an entry each in
-// g_lit_tab: the values of a slice literal's elements (`val##k`), and the
+// g_agg_tab: the values of a slice literal's elements (`val##k`), and the
 // registrations of fields and elements that wait to end (`reg##k`,
 // __agg_field_journal_flush). A literal's are those from where the count stood when
 // it began; it sets the count back.
-: ~ i g_lit_vals 0
-: ~ i g_lit_regs 0
-: ~ i g_lit_tab 0
+: ~ i g_agg_vals 0
+: ~ i g_agg_regs 0
+: ~ i g_agg_tab 0
 // Where no way out was found last, nor anything that may panic: from this position
 // of that lexer to this.
 : ~ i g_xa_lex 0
@@ -81255,21 +81255,21 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s fc ? < t2 0 ( nurl_str_cat `true` `` ) ( nurl_str_slice fv0 + t2 1 - - ( nurl_str_len fv0 ) t2 1 )
         : s w ( __agg_field_journal cg ( nurl_str_slice e 0 t ) fv fc )
         ? != 0 ( nurl_str_len w ) {
-            ( __lit_note `reg##` g_lit_regs w )
-            = g_lit_regs + g_lit_regs 1
+            ( __agg_note `reg##` g_agg_regs w )
+            = g_agg_regs + g_agg_regs 1
             = out ? == 0 ( nurl_str_len out ) w ( nurl_str_cat3 out ` ` w )
         } {}
     }
     ^ out
 }
 
-// Entry `k` of the list `list` of the literals being compiled (g_lit_tab) is `text`.
-@ __lit_note s list i k s text → v {
-    ? == 0 g_lit_tab { = g_lit_tab ( nurl_sym_new ) } {}
-    ( nurl_sym_def g_lit_tab ( nurl_str_cat list ( nurl_str_int k ) ) text )
+// Entry `k` of the list `list` of the literals being compiled (g_agg_tab) is `text`.
+@ __agg_note s list i k s text → v {
+    ? == 0 g_agg_tab { = g_agg_tab ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_agg_tab ( nurl_str_cat list ( nurl_str_int k ) ) text )
 }
 
-@ __lit_noted s list i k → s { ^ ( nurl_sym_get g_lit_tab ( nurl_str_cat list ( nurl_str_int k ) ) ) }
+@ __agg_noted s list i k → s { ^ ( nurl_sym_get g_agg_tab ( nurl_str_cat list ( nurl_str_int k ) ) ) }
 
 // A field expression that cannot panic, from its first tokens: a name, a
 // number, a truth value, a field read of a name (`. h f`, `. h 0`). Not a
@@ -81311,9 +81311,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // (nurl_journal_forget_slot); oldest first, every one but the last took the
 // search for it.
 @ __agg_field_journal_end i from → v {
-    ~ > g_lit_regs from {
-        = g_lit_regs - g_lit_regs 1
-        ( __agg_journal_word_end ( __lit_noted `reg##` g_lit_regs ) )
+    ~ > g_agg_regs from {
+        = g_agg_regs - g_agg_regs 1
+        ( __agg_journal_word_end ( __agg_noted `reg##` g_agg_regs ) )
     }
 }
 
@@ -113771,7 +113771,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : ~ b __lit_drops F
     : ~ b __mx_foreign F
     : ~ b __mx_others F  // …does it lend anything but parameters named whole
-    : i __fj_regs g_lit_regs
+    : i __fj_regs g_agg_regs
     : ~ s __fj_pend ``
     : ~ s __fj_kept ``
     : i __hand0 g_hand_n
@@ -116185,8 +116185,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // read after w's source was given a new value read freed memory.
     : i __sx_me ( __sx_enter )
     : ~ s lit_sx ``
-    // (Its elements' values, `val##k` of g_lit_tab.)
-    : i __vals0 g_lit_vals
+    // (Its elements' values, `val##k` of g_agg_tab.)
+    : i __vals0 g_agg_vals
     : ~ i count 0
     // The elements made so far, as a struct literal's fields are
     // (__agg_field_journal_flush): the literal is in no journal entry until
@@ -116195,7 +116195,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // wait in `__se_pend` for an element that may panic, are journaled from
     // there, and their registrations end once the buffer takes them.
     : ~ s __se_pend ``
-    : i __se_regs g_lit_regs
+    : i __se_regs g_agg_regs
     : i __hand0 g_hand_n
     ~ != ( nurl_lex_type lex ) TT_RBRACK {
         ? != 0 ( nurl_str_len __se_pend ) {
@@ -116336,8 +116336,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                 ? ( __exit_ahead lex syms F ) { ( __hand_push ( __hand_fields syms cg ( nurl_str_cat3 ( nurl_llty elem_ty ) `|true|` v ) `true` ) ) } {}
             } {}
         } {}
-        ( __lit_note `val##` g_lit_vals v )
-        = g_lit_vals + g_lit_vals 1
+        ( __agg_note `val##` g_agg_vals v )
+        = g_agg_vals + g_agg_vals 1
         = count + count 1
     }
     ( expect lex TT_RBRACK )
@@ -116365,7 +116365,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // Store each value at successive GEP indices
     : ~ i idx 0
     ~ < idx count {
-        : s v ( __lit_noted `val##` + __vals0 idx )
+        : s v ( __agg_noted `val##` + __vals0 idx )
         : s gep ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print gep )
         ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty elem_ty ) )
@@ -116377,7 +116377,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ( nurl_print ( nurl_llty elem_ty ) ) ( nurl_print `* ` ) ( nurl_print gep ) ( nurl_print `\n` )
         = idx + idx 1
     }
-    = g_lit_vals __vals0
+    = g_agg_vals __vals0
     // (The buffer holds the elements: their registrations end.)
     ( __agg_field_journal_end __se_regs )
     = g_hand_n __hand0
@@ -132757,8 +132757,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_pmove_n 0
     = g_hand_n 0
     = g_hand_base 0
-    = g_lit_vals 0
-    = g_lit_regs 0
+    = g_agg_vals 0
+    = g_agg_regs 0
     = g_ncl_n 0
     = g_lview_n 0
     = g_psrc_n 0
