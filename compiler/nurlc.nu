@@ -30631,9 +30631,9 @@ unsafe @ eng_byte s w i k → i {
                     // copy, the binding keeps its own
                     = copied ( sq_add copied ck ) = done T
                 } {}
-                ? & & & & & ! done == cown OW_O != ckind VK_TEMP != cty ET_NONE ! & == ( et_kind cty ) EK_S ( eng_cg_takes name ck ) | == ( et_kind cty ) EK_S & == ( et_kind cty ) EK_OPT == ( et_kind ( et_at cty ET_E1 ) ) EK_S {
-                    // an owned raw string in a binding (or an option of one):
-                    // a keeper copies it, the binding keeps its buffer - but
+                ? & & & & & ! done ownop != ckind VK_TEMP != cty ET_NONE ! & == ( et_kind cty ) EK_S ( eng_cg_takes name ck ) | == ( et_kind cty ) EK_S & == ( et_kind cty ) EK_OPT == ( et_kind ( et_at cty ET_E1 ) ) EK_S {
+                    // a raw string in a binding that owns it, or a parameter's (or an
+                    // option of one): a keeper copies it, the binding keeps its buffer - but
                     // a parameter codegen hands it over to (eng_cg_takes)
                     // takes the binding's own buffer, and the binding is
                     // emptied: it moves, as any owner handed to a `sink` does.
@@ -138844,8 +138844,8 @@ unsafe @ __cc_walk_r s ty i syms → s {
 }
 
 // Can a value of type `ty` hold a handle on a value that others share (an Rc, a
-// Shared, a Weak)? A closure, an interface's value, a pointer and a library's handle
-// that names no type of its own may.
+// Shared, a Weak)? A closure, an interface's value, a pointer - but a raw text - and a
+// library's handle that names no type of its own may.
 @ __may_hold_share s ty i syms → b {
     = g_share_gen + g_share_gen 1
     ^ ( __may_hold_share_r ty syms )
@@ -138853,7 +138853,7 @@ unsafe @ __cc_walk_r s ty i syms → s {
 
 @ __may_hold_share_r s ty i syms → b {
     : i n ( nurl_str_len ty )
-    ? || < n 2 ( __scalar_ty ty ) { ^ F } {}
+    ? || || < n 2 ( __scalar_ty ty ) ( seq ty `i8*` ) { ^ F } {}
     // (each is asked once in a question, as in __share_in)
     ? == ( nurl_sym_int2 g_impl_name_syms `mhsq##` ty ) g_share_gen { ^ F } {}
     ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `mhsq##` ty ) ( nurl_str_int g_share_gen ) )
