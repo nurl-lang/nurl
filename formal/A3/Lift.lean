@@ -148,6 +148,7 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | copy hy => exact EvalR.copy hy
   | borrowOwn hy => exact EvalR.borrowOwn hy
   | borrowBor hy => exact EvalR.borrowBor hy
+  | lent hy hz => exact EvalR.lent hy hz
   | «at» hn hv he => exact EvalR.at hn (VecOf.lift hv a2) (Eval.lift he a2)
   | view hv => exact EvalR.view (VecOf.lift hv a2)
   | sat hn hy he hl hd hda => exact EvalR.sat hn hy (Eval.lift he a2) hl (union_true a2 hd) hda

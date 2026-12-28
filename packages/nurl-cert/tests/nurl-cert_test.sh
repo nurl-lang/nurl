@@ -238,7 +238,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     host_answers_a_batch_of_datagrams \
-    buffers_beside_a_view values_handed_on reader_of_its_own_over_a_parameters_view \
+    buffers_beside_a_view values_handed_on a_literal_that_lends reader_of_its_own_over_a_parameters_view \
     | sort | tr '\n' ' ')
 # (their number is the list's: written out, two changes that each add a
 # program merge cleanly into a wrong one)
@@ -6700,6 +6700,27 @@ EOF
 "$C" verify "$UR/many_bindings.cert" --formal "$ROOT/formal" > "$UR/mb.vout" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$UR/mb.out"; then ok "a function of 1,600 bindings side by side: proved, verifies"
 else bad "a function of many bindings (certify rc $crc, verify rc $vrc)"; tail -3 "$UR/mb.out" | sed 's/^/        /'; grep FAIL "$UR/mb.vout" | sed 's/^/        /'; fi
+
+echo "== 3z. an answer that lends, read after what it lends was released (AGORA-1644)"
+# (nurlc refuses such a program itself; here its core IR is made to say so:
+# `last` reads what `some` lent it, then `eat` takes the Vec; the edit puts the
+# call of `eat` first)
+cp tools/ncore/certify/a_literal_that_lends.nu "$UR/"
+cat > "$UR/nurlc_early" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --emit-core "*) "$NURLC" "\$@" | python3 -c '
+import sys
+t = sys.stdin.buffer.read(); i = t.index(b"\\nfn\\tlast\\t"); j = t.index(b"\\nendfn", i); b = t[i:j]
+eat, m = b"\\neval call eat 1 v1", b"\\nmatch v3"
+assert b.count(eat) == 1 and b.count(m) == 1
+sys.stdout.buffer.write(t[:i] + b.replace(eat, b"").replace(m, eat + m) + t[j:])'
+    exit "\${PIPESTATUS[0]}" ;; esac
+exec "$NURLC" "\$@"
+EOF
+chmod +x "$UR/nurlc_early"
+"$C" certify "$UR/a_literal_that_lends.nu" --nurlc "$UR/nurlc_early" --formal "$ROOT/formal" --out "$UR/early.cert" > "$UR/early.out" 2>&1; crc=$?
+if [ "$crc" = 3 ] && grep -q "^refused" "$UR/early.out"; then ok "an answer read after what it lends was released: refused"
+else bad "an answer read after what it lends was released (certify rc $crc)"; tail -3 "$UR/early.out" | sed 's/^/        /'; fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then

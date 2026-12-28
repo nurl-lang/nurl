@@ -329,6 +329,17 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
   | dup hv => exact ⟨h.slot hv, h⟩
   | borrowOwn hv => exact ⟨pkgFns_lend (h.slot hv), h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
+  | @lent k _ _ _ _ hv hw =>
+    refine ⟨?_, h⟩
+    cases k with
+    | roll _ => exact h.slot hv
+    | pair =>
+      refine pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+      cases hc
+      · exact h.slot hv
+      · exact h.slot hw
+    | inl _ => exact pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
+    | inr _ => exact pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
   | «at» hn hv _ => exact ⟨pkgFns_lend (pkgFns_elem (h.vecOf hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgFns_view A _ _ _, h⟩
   | @slit bs _ =>
