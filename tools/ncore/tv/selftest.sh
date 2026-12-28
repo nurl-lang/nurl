@@ -1255,10 +1255,12 @@ gl1 an_arm_that_releases_nothing drop____opt.String.Pair drop____opt.String.Pair
 gl1 an_arm_that_releases_the_other_arm_s_part drop____opt.String.Pair drop____opt.String.Pair "$MIS" "s/%q = extractvalue \(%[^ ]*\) %v, 2/%q0 = extractvalue \1 %v, 1/;s/^  call void @__nurl_fn.drop__Pair(.*/  %q1 = extractvalue %String %q0, 0\n  ${VD}%q1, ptr null, i64 1)/"
 gl1 an_option_whose_tag_is_never_asked drop____opt.String.Pair drop____opt.String.Pair "$MIS" '/^entry:/,/^x:/{/^x:/!{/^entry:/!d}};s/^x:/  br label %x\n&/'
 gl1 an_option_s_destructor_emptied drop____opt.Pair drop____opt.Pair "$MIS" '/^entry:/!{/^define/!{/^  ret void/!{/^}/!d}}}'
-gl1 a_slice_whose_elements_nobody_releases drop____opt.sl..String drop____opt.sl..String "$NOA" "/@__slice_drop__String(/d"
-gl1 a_slice_whose_elements_are_released_twice drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  call void @__slice_drop__String(.*/&\n  %zd = bitcast %String* %d0 to i8*\n  call void @__slice_drop__String(i8* %zd, i64 %d2)/'
-gl1 a_slice_whose_elements_are_released_once_its_memory_is_gone drop____opt.sl..String drop____opt.sl..String "$NOA" '/@__slice_drop__String(/{h;d};/@nurl_free(/{G}'
-gl1 a_slice_whose_elements_are_released_before_and_after_its_memory drop____opt.sl..String drop____opt.sl..String "$NOA" '/@__slice_drop__String(/h;/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_nobody_releases drop____opt.sl..String drop____opt.sl..String "$MIS" "/@__slice_drop__String(/d"
+gl1 a_slice_whose_elements_are_released_twice drop____opt.sl..String drop____opt.sl..String "$MIS" 's/^  call void @__slice_drop__String(.*/&\n  %zd = bitcast %String* %d0 to i8*\n  call void @__slice_drop__String(i8* %zd, i64 %d2)/'
+gl1 a_slice_whose_elements_are_released_once_its_memory_is_gone drop____opt.sl..String drop____opt.sl..String "$MIS" '/@__slice_drop__String(/{h;d};/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_are_released_before_and_after_its_memory drop____opt.sl..String drop____opt.sl..String "$MIS" '/@__slice_drop__String(/h;/@nurl_free(/{G}'
+gl1 a_slice_whose_elements_are_released_on_one_arm_only drop____opt.sl..String drop____opt.sl..String "$NOA" 's/^  call void @__slice_drop__String(.*/  br i1 %t, label %za, label %zb\nza:\n&\n  br label %zb\nzb:/'
+gl1 an_element_s_slice_walked_once_the_element_is_gone drop_ptr__Slices drop_ptr__Slices "$NOA" 's/^  call void @__nurl_fn.drop__Slices(.*/&\n  %z0 = extractvalue %Slices %d1, 1\n  %z1 = extractvalue { %String*, i64 } %z0, 0\n  %z2 = bitcast %String* %z1 to i8*\n  %z3 = extractvalue { %String*, i64 } %z0, 1\n  call void @__slice_drop__String(i8* %z2, i64 %z3)/'
 gl1 a_slice_read_by_its_own_length drop__Slices drop__Slices "$OK1" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/'
 gl1 a_slice_released_by_another_slice_s_length drop__Slices drop__Slices "$NOA" 's/^  %d6 = /  %zl = extractvalue { i64*, i64 } %d0, 1\n&/;s/i64 %d6)/i64 %zl)/'
 gl1 a_slice_whose_memory_is_never_released drop____opt.sl..String drop____opt.sl..String "$MIS" "/@nurl_free(/d"

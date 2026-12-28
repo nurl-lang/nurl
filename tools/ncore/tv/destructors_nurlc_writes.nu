@@ -38,6 +38,8 @@ $ `stdlib/std/panic.nu`
     : ?[String ws ( some T )
     : ( Vec Pair ) ps ( vec_new [Pair] )
     ( vec_push [Pair] ps ( pair 1 ) )
+    : ~ ( Vec Slices ) ss ( vec_new [Slices] )
+    ( vec_push [Slices] ss @ Slices { [i | 4] ( words ) } )
     : Held h ( held 3 )
     : ?Pair m ( maybe T )
     : !String Pair r ( tried F )

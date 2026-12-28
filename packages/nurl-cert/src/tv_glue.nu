@@ -53,8 +53,6 @@ $ `tv_core.nu`
     ( HashMap String i ) mem
     ( HashMap String i ) size
     ( Vec String ) tys
-    // the slices whose elements are released, by the part each is
-    ( HashMap String i ) emptied
     // a slice's length -> the part that slice is (counted from TG_ALL: 0)
     ( HashMap String i ) len_of
 }
@@ -152,6 +150,8 @@ $ `tv_core.nu`
 : i TG_BR 7
 : i TG_CBR 8
 : i TG_READ 9
+// a slice's elements released (TG_READ), and its memory (TG_SFREE)
+: i TG_SFREE 13
 
 : TgLine {
     i kind
@@ -248,10 +248,8 @@ $ `tv_core.nu`
                 } {}
                 ? ( __tg_is_closure ty ) { ^ ? & == na 1 ( nc_is cn `nurl_closure_drop` ) ( __tg_line TG_DROP . v u ) odd } {}
                 ? ( __tg_is_slice ty ) {
-                    : String uk ( string_new )
-                    ( string_push_int uk . v u )
-                    // (elements that own something are released first, all of
-                    // them, and by their type's own)
+                    // (elements that own something are released by their type's
+                    // own, all of them)
                     : String el ( string_substr ( string_from ty ) 1 - ( string_len ( string_from ty ) ) 7 )
                     : String dn ( string_from ? ( __tg_is_closure ( string_data el ) ) `nurl_closure_slice_drop` `__slice_drop__` )
                     ? ! ( __tg_is_closure ( string_data el ) ) { ( string_push_str dn ( string_data ( __tg_mangle ( string_data el ) ) ) ) } {}
@@ -260,16 +258,12 @@ $ `tv_core.nu`
                             T w → {
                                 // (the length of that very slice)
                                 ? | != . w u TG_LEN != ( ll_map_get . st len_of ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) - . v u TG_ALL { ^ odd } {}
-                                // (once)
-                                ? ( ll_map_has . st emptied ( string_data uk ) ) { ^ odd } {}
-                                ( ll_map_set . st emptied ( string_data uk ) 1 )
                                 ^ ( __tg_line TG_READ . v u )
                             }
                             F → odd
                         }
                     } {}
-                    ? & ( __tg_owns ctx ( string_data el ) ) ! ( ll_map_has . st emptied ( string_data uk ) ) { ^ odd } {}
-                    ^ ? & == na 1 ( nc_is cn `nurl_free` ) ( __tg_line TG_DROP . v u ) odd
+                    ^ ? & == na 1 ( nc_is cn `nurl_free` ) ( __tg_line TG_SFREE . v u ) odd
                 } {}
                 ^ odd
             } {}
@@ -410,7 +404,7 @@ $ `tv_core.nu`
 }
 
 @ __tg_state LlFn f s root b by_addr → TgSt {
-    : TgSt st @ TgSt { ( map_new [String i] ) ( vec_new [TgVal] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] ) ( map_new [String i] ) }
+    : TgSt st @ TgSt { ( map_new [String i] ) ( vec_new [TgVal] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( map_new [String i] ) }
     ? by_addr { ( ll_map_set . st mem ( string_data ( vec_at [String] . f params 0 ) ) 1 ) } {
         ( __tg_set st ( string_data ( vec_at [String] . f params 0 ) ) TG_ALL root F )
     }
@@ -440,7 +434,7 @@ $ `tv_core.nu`
     ~ < k ( vec_len [String] . bk lines ) {
         : TgLine x ( __tg_read ctx m st ( string_data ( vec_at [String] . bk lines k ) ) root )
         ? == . x kind TG_ODD { ^ @ ?( Vec i ) { F } } {}
-        ? == . x kind TG_DROP {
+        ? | == . x kind TG_DROP == . x kind TG_SFREE {
             ? < . x u 0 { ^ @ ?( Vec i ) { F } } {}
             ( vec_push [i] out . x u )
         } {}
@@ -461,6 +455,20 @@ $ `tv_core.nu`
     ( ll_map_set . memo ix name ( vec_len [( Vec i )] . memo parts ) )
     ( vec_push [( Vec i )] . memo parts ( vec_clone [i] out ) )
     ^ @ ?( Vec i ) { T out }
+}
+
+// Is a value of type `ty` a slice whose elements own something? They are a slot of
+// their own, beside its memory's: released while the memory is there, and it after them.
+@ __tg_has_elems TvCtx ctx s ty → b {
+    ? ! ( __tg_is_slice ty ) { ^ F } {}
+    : String t ( string_from ty )
+    ^ ( __tg_owns ctx ( string_data ( string_substr t 1 - ( string_len t ) 7 ) ) )
+}
+
+// `kind` for a part: its slot `sl`, and its elements' `el` (-1: none).
+@ __tg_both ( Vec TvOp ) ops i sl i el i kind → v {
+    ? >= el 0 { ( vec_push [TvOp] ops @ TvOp { kind el ? == kind OP_JPUSH el 0 } ) } {}
+    ( vec_push [TvOp] ops @ TvOp { kind sl ? == kind OP_JPUSH sl 0 } )
 }
 
 // Has the type named `mg` a destructor method of its own (`Mutex_drop`), which its
@@ -551,8 +559,8 @@ $ `tv_core.nu`
         ~ < k ( vec_len [String] . bk lines ) {
             : TgLine x ( __tg_read ctx m st ( string_data ( vec_at [String] . bk lines k ) ) root )
             ? == . x kind TG_ODD { ^ none } {}
-            ? & == . x kind TG_DROP == . x u TG_ALL { = whole T } {}
-            ? & == . x kind TG_DROP >= . x u 0 { = parted T } {}
+            ? & | == . x kind TG_DROP == . x kind TG_SFREE == . x u TG_ALL { = whole T } {}
+            ? & | == . x kind TG_DROP == . x kind TG_SFREE >= . x u 0 { = parted T } {}
             ? | == . x kind TG_DROP | == . x kind TG_READ | == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}
             ( vec_push [TgLine] xs x )
             = k + k 1
@@ -566,6 +574,8 @@ $ `tv_core.nu`
     : b opt ( string_starts_with root_s `{i1,` )
     // the slots: the whole value, or its owning parts
     : ( Vec i ) slot ( vec_new [i] )
+    : ( Vec i ) els ( vec_new [i] )
+    : ~ i wel -1
     : ( Vec String ) keys ( vec_new [String] )
     : ~ i ns 0
     : ~ i k 0
@@ -575,6 +585,7 @@ $ `tv_core.nu`
         ? | | | is_glue >= skip 0 stage & opt ! is_ptr { ^ none } {}
         = ns 1
         ( vec_push [String] keys ( string_from `p` ) )
+        ? ( __tg_has_elems ctx root ) { = wel 1 = ns 2 ( vec_push [String] keys ( string_from `r%elems` ) ) } {}
     } {
         // (a value's drop runs the method its type has)
         ? & ! is_glue | is_ptr & & < skip 0 ! stage ( __tg_has_method ctx mg ) { ^ none } {}
@@ -582,6 +593,9 @@ $ `tv_core.nu`
             : b own ( __tg_owns ctx ( string_data ( vec_at [String] ps k ) ) )
             ( vec_push [i] slot ? own ns -1 )
             ? own { : String ky ( string_from `r%part.` ) ( string_push_int ky k ) ( vec_push [String] keys ky ) = ns + ns 1 } {}
+            : b el & own ( __tg_has_elems ctx ( string_data ( vec_at [String] ps k ) ) )
+            ( vec_push [i] els ? el ns -1 )
+            ? el { : String ky ( string_from `r%elems.` ) ( string_push_int ky k ) ( vec_push [String] keys ky ) = ns + ns 1 } {}
             = k + k 1
         }
         ? >= skip np { ^ none } {}
@@ -637,7 +651,7 @@ $ `tv_core.nu`
             ~ < k np {
                 ? >= ( vec_at [i] slot k ) 0 {
                     : ( Vec TvOp ) lost ( vec_new [TvOp] )
-                    ( vec_push [TvOp] lost @ TvOp { OP_NEW ( vec_at [i] slot k ) 0 } )
+                    ( __tg_both lost ( vec_at [i] slot k ) ( vec_at [i] els k ) OP_NEW )
                     ^ @ TgRes { 2 . none r `a part of the value never released` 0 lost bops bsuccs bret T }
                 } {}
                 = k + k 1
@@ -655,30 +669,41 @@ $ `tv_core.nu`
         : ~ b ret F
         // what comes into the body's hands here
         ? == bi 0 {
-            ? whole { ( vec_push [TvOp] ops @ TvOp { OP_NEW 0 0 } ) } {
+            ? whole { ( __tg_both ops 0 wel OP_NEW ) } {
                 = k 0
                 ~ < k np {
-                    ? & ( vec_at [b] mine k ) >= ( vec_at [i] slot k ) 0 { ( vec_push [TvOp] ops @ TvOp { OP_NEW ( vec_at [i] slot k ) 0 } ) } {}
+                    ? & ( vec_at [b] mine k ) >= ( vec_at [i] slot k ) 0 { ( __tg_both ops ( vec_at [i] slot k ) ( vec_at [i] els k ) OP_NEW ) } {}
                     = k + k 1
                 }
             }
         } {}
         : i ak ( vec_at [i] arm bi )
-        ? & > ak 0 < ak np { ? >= ( vec_at [i] slot ak ) 0 { ( vec_push [TvOp] ops @ TvOp { OP_NEW ( vec_at [i] slot ak ) 0 } ) } {} } {}
+        ? & > ak 0 < ak np { ? >= ( vec_at [i] slot ak ) 0 { ( __tg_both ops ( vec_at [i] slot ak ) ( vec_at [i] els ak ) OP_NEW ) } {} } {}
         : ( Vec i ) pushed ( vec_new [i] )
         : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] bl bi )
         = k 0
         ~ < k ( vec_len [TgLine] xs ) {
             : TgLine x ( vec_at [TgLine] xs k )
             : i kd . x kind
-            ? == kd TG_DROP {
+            ? | | == kd TG_DROP == kd TG_READ == kd TG_SFREE {
                 : i sl ? == . x u TG_ALL 0 ? | whole >= . x u np -1 ( vec_at [i] slot . x u )
-                ? < sl 0 { ^ none } {}
-                ( vec_push [TvOp] ops @ TvOp { OP_SINK sl 0 } )
+                : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
+                ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
+                ? == kd TG_READ {
+                    // (the memory is there still; the elements go)
+                    ( vec_push [TvOp] ops @ TvOp { OP_READ sl 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_SINK el 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_OFF el 0 } )
+                } {}
+                ? == kd TG_SFREE {
+                    ( vec_push [TvOp] ops @ TvOp { OP_SINK sl 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_OFF sl 0 } )
+                } {}
+                ? == kd TG_DROP { ( __tg_both ops sl el OP_SINK ) } {}
                 // (its flag still up at a panic: a stage journaled for it would
                 // release it again)
-                ? & journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
-                ( vec_push [TvOp] ops @ TvOp { OP_OFF sl 0 } )
+                ? & & == kd TG_DROP journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
+                ? == kd TG_DROP { ( __tg_both ops sl el OP_OFF ) } {}
             } {}
             // (a panic while a slice's elements are released: who releases the rest
             // of them, and the memory, is not read here)
@@ -693,17 +718,15 @@ $ `tv_core.nu`
                             : i sl ? >= u np -1 ( vec_at [i] slot u )
                             ? < sl 0 { ^ none } {}
                             ? == kd TG_JPUSH {
-                                ? journal { ( vec_push [TvOp] ops @ TvOp { OP_JPUSH sl sl } ) } {}
-                                ( vec_push [i] pushed sl )
-                            } {
-                                ( vec_push [TvOp] ops @ TvOp { OP_SINK sl 0 } )
-                            }
+                                ? journal { ( __tg_both ops sl ( vec_at [i] els u ) OP_JPUSH ) } {}
+                                ( vec_push [i] pushed u )
+                            } { ( __tg_both ops sl ( vec_at [i] els u ) OP_SINK ) }
                             = j + j 1
                         }
                         ? == kd TG_STAGE {
                             ? & journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
                             = j 0
-                            ~ < j ( vec_len [i] us ) { ( vec_push [TvOp] ops @ TvOp { OP_OFF ( vec_at [i] slot ( vec_at [i] us j ) ) 0 } ) = j + j 1 }
+                            ~ < j ( vec_len [i] us ) { ( __tg_both ops ( vec_at [i] slot ( vec_at [i] us j ) ) ( vec_at [i] els ( vec_at [i] us j ) ) OP_OFF ) = j + j 1 }
                         } {}
                     }
                     F → { ^ none }
@@ -712,7 +735,7 @@ $ `tv_core.nu`
             ? == kd TG_JFORGET {
                 : ~ i j 0
                 ~ < j ( vec_len [i] pushed ) {
-                    ? journal { ( vec_push [TvOp] ops @ TvOp { OP_JFORGET ( vec_at [i] pushed j ) 0 } ) } {}
+                    ? journal { ( __tg_both ops ( vec_at [i] slot ( vec_at [i] pushed j ) ) ( vec_at [i] els ( vec_at [i] pushed j ) ) OP_JFORGET ) } {}
                     = j + j 1
                 }
                 ( vec_clear [i] pushed )
@@ -739,7 +762,7 @@ $ `tv_core.nu`
             : TvOp op ( vec_at [TvOp] ops k )
             ( vec_push [TvOp] done op )
             ? ! ( tv_step_abs abs op ) {
-                ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a part of the value lost if its destructor's call panics` `a part of the value released twice` bi done bops bsuccs bret F }
+                ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a part of the value lost if its destructor's call panics` ? == . op kind OP_READ `a slice's elements released once its memory is gone` `a part of the value released twice` bi done bops bsuccs bret F }
             } {}
             = k + k 1
         }
