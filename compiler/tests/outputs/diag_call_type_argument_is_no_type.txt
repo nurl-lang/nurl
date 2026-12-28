@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_call_type_argument_is_no_type.nu:12:30: error: a '[' right after a function's name opens type arguments, up to a ']', and this is '|'. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
+@ calls → i { ^ ( total [E | ( mk 7 ) ( mk 70 )] ) }
+                           ^
+compiler/tests/diag_call_type_argument_is_no_type.nu:13:30: error: a '[' right after a function's name opens type arguments, up to a ']', and this is '|'. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
+@ numbers → i { ^ ( sum [i | 4 5 6] ) }
+                           ^
+compiler/tests/diag_call_type_argument_is_no_type.nu:14:54: error: a '[' right after a function's name opens type arguments, up to a ']', and this is '}' (the enclosing block ends here). If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
+@ behind_a_mark → v { : ( Vec ? i ) v ( vec_new [? }] ) }
+                                                   ^
+compiler/tests/diag_call_type_argument_is_no_type.nu:16:41: error: a '[' right after a function's name opens type arguments, up to a ']', and this is '}' (the enclosing block ends here). If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
+@ main → i { : ( Vec i ) v ( vec_new [}] ) ^ + ( calls ) ( numbers ) }
+                                      ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
