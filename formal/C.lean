@@ -113,7 +113,8 @@ lock share of its queue and closed flag, its calls `.lockNew`,
 
 What the kernel is spared (AGORA-1632). The reader looks a function's
 summary and a type's line up in a tree by name (`C/Names.lean`), and walks
-lists with functions written on `List.rec` (`C/Fast.lean`); the checkers'
+lists with functions written on `List.rec` (`C/Fast.lean`); the functions that change something through a borrow are
+found from one number a body (`Stmt.thruMask`, `C/A2Stmt.lean`); the checkers'
 context tree is read and changed on its own recursor (`C/Dedup.lean`:
 `CtxT.get`, `CtxT.set`). Each is proved equal to the plain definition,
 which compiled code runs (the reader's lookups: `C/ElabReaders.lean`). A
