@@ -451,7 +451,7 @@ $ `chat.nu`
 
 : ChatFlow {
     i at
-    String head  // the header so far
+    String head  // the header so far; in the reasoning, the end of it
     b think  // the <think> block is open
     b said  // there is text outside it
     b shut  // the block is closed: a reply has one
@@ -491,11 +491,33 @@ $ `chat.nu`
         }
         ^ out
     } {}
-    ? ( nurl_str_eq raw `<|eom|>` ) { = . f at CF_HEADER ^ ( string_new ) } {}
+    ? ( nurl_str_eq raw `<|eom|>` ) { = . f at CF_HEADER ( string_clear . f head ) ^ ( string_new ) } {}
+    ? == . f at CF_SELF { ^ ( __cm_reasoned f piece ) } {}
     ? == . f at CF_HIDDEN { ^ ( string_new ) } {}
     // (a message with nothing in it is not text the reader has)
     ? & == . f at CF_TEXT > ( string_len piece ) 0 { = . f said T } {}
     ^ ( string_clone piece )
+}
+
+// A piece of the reasoning, as it goes out: the readers of the flow end the
+// block at the first </think>, so one the model writes of gets a zero-width
+// space before its last character. (`head`: the end of what went out, for a
+// tag that comes in several pieces.)
+@ __cm_reasoned inout ChatFlow f String piece → String {
+    : ~ String out ( string_new )
+    : ( Slice u ) pv ( slice_of_str ( string_data piece ) )
+    : i n ( slice_len [u] pv )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte pv k )
+        ? & == c 62 ( string_ends_with . f head `</think` ) { ( string_push_str out `​` ) } {}
+        ( string_push_char out c )
+        ( string_push_char . f head c )
+        = k + k 1
+    }
+    : i h ( string_len . f head )
+    ? > h 16 { = . f head ( string_substr . f head - h 16 16 ) } {}
+    ^ out
 }
 
 // Is what the flow gave for a token the token's own text? (Else no record of

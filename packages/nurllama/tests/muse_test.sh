@@ -152,6 +152,8 @@ O='<atem:invoke name="w"><atem:parameter name="n">3'; G='<atem:invoke name="g"><
 flow() { local a=(); while [ $# -gt 1 ]; do a+=("<|start|>" "assistant" " to=$1" "<|message|>"); [ -n "$2" ] && a+=("$2"); a+=("<|eom|>"); shift 2; done; "$NL" chat-flow "${a[@]}"; }
 [ "$(flow self r user A)" = "<think>r</think>A" ] && [ "$(flow self r self s user A)" = "<think>r"$'\n\n'"s</think>A" ] && [ "$(flow commentary "" self r user A)" = "<think>r</think>A" ] \
     && [ "$(flow self r commentary "" self s user A)" = "<think>r</think>A" ] && [ "$(flow user A self s user B)" = "A"$'\n\n'"B" ] && ok "one block of reasoning, before the text" || bad "messages: $(flow self r self s user A) $(flow commentary "" self r user A) $(flow self r commentary "" self s user A) $(flow user A self s user B)"
+Z=$'\xe2\x80\x8b'
+[ "$("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")" = "<think>a </think$Z> b </think$Z></think>A" ] && ok "a </think> in the reasoning does not end it" || bad "a </think> in the reasoning: $("$NL" chat-flow "<|start|>" "assistant to=self" "<|message|>" "a </" "think" "> b </think>" "<|eom|>" "<|start|>" "assistant to=user" "<|message|>" "A")"
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"
