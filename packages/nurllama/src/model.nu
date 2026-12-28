@@ -4602,10 +4602,11 @@ $ `stdlib/core/slice.nu`
 }
 
 // Does the CPU take rows of layer L's matrix k in an evaluation of `count`
-// positions? In a reply's step, and in a verification: a prompt's chunk keeps
-// the device busy as it is.
+// positions? In a reply's step, and in a verification. Not in a prompt's
+// chunk, however short: the layer's other chunks read all the rows, and those
+// left out would have to follow.
 @ __lm_ws_shares LlmImpl m i L i k i count → b {
-    ? & > . . m ws cpu 0 <= count WC_POS {} { ^ F }
+    ? & & > . . m ws cpu 0 <= count WC_POS < . m lm_L1 0 {} { ^ F }
     : i u ( __lm_ws_unit m L k )
     ^ & >= u 0 == 8 . ( vec_at [WsUnit] . . m ws units u ) gt
 }
@@ -13276,6 +13277,7 @@ $ `stdlib/core/slice.nu`
     : i pt0 ( monotonic_ns )
     : ~ i cap 0
     : ~ i ld0 0
+    : ~ i bus0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
         = . . m ple_step waited 0
@@ -13284,6 +13286,7 @@ $ `stdlib/core/slice.nu`
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
+        = bus0 . . m ws sent
         ? roomy {} { ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` ) }
     } )
     ? roomy {} { ^ T } {}
@@ -13332,9 +13335,11 @@ $ `stdlib/core/slice.nu`
     ? ( _lm_verbose ) {
         : ~ i ld1 0
         : ~ i stood 0
+        : ~ i bus1 0
         ( __lm_with h \ inout LlmImpl m → v {
             = ld1 . . m xc loads
             = stood . . m ple_step waited
+            = bus1 . . m ws sent
         } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
         ( string_push_int vm count )
@@ -13343,6 +13348,10 @@ $ `stdlib/core/slice.nu`
         ( string_push_str vm ` at a time; ` )
         ( string_push_int vm - ld1 ld0 )
         ( string_push_str vm ` experts loaded; ` )
+        ? > bus1 bus0 {
+            ( string_push_int vm / - bus1 bus0 1024 )
+            ( string_push_str vm ` KiB of streamed matrices; ` )
+        } {}
         ( string_push_int vm / - ( monotonic_ns ) pt0 1000000 )
         ( string_push_str vm ` ms` )
         ? > stood 0 {
