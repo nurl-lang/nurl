@@ -28122,6 +28122,27 @@ unsafe @ eng_byte s w i k → i {
         ? & & >= p 0 == ( sm_mode f + e ncap ) PM_INOUT | ( sm_releases_in f + e ncap p ) ( __sm_may_empty f + e ncap p ) { ( eng_inout_lent st f + e ncap p `the closure` line takes ) } {}
         = e + e 1
     }
+    // (what one argument holds that the body leaves in another, `= . q b . q a`, is read
+    // before the body's effects: `= . q a …` after it ends what `. q a` held. As
+    // run_cap_stores reads a capture's)
+    : i ns ( sm_n f SM_STORES )
+    : i was ( wv_new )
+    = e 0
+    ~ < e ns {
+        : i t ( sm_at f SM_STORES e )
+        : i a - ( tp_at t 5 0 ) ncap
+        : i b - ( tp_at t 5 2 ) ncap
+        : i kind ( tp_at t 5 4 )
+        : ~ i add 0
+        ? && && && != kind LK_VIEW != kind LK_HANDLE && >= a 0 < a np && && >= b 0 < b np && >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
+            : i pb ( wv_at places b )
+            : i sav ( st_av st ( pl_var pb ) )
+            : i dpath ( tp_at t 5 1 )
+            ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) dpath ) } {}
+        } {}
+        ( wv_push was add )
+        = e + e 1
+    }
     = e 0
     ~ < e ne {
         : i t ( sm_at f SM_EFFECTS e )
@@ -28139,7 +28160,6 @@ unsafe @ eng_byte s w i k → i {
     // …and what it leaves one argument holding of another, or of what a
     // capture taken by value holds, where the call that runs it is seen:
     // the holder holds it here
-    : i ns ( sm_n f SM_STORES )
     = e 0
     ~ < e ns {
         : i t ( sm_at f SM_STORES e )
@@ -28155,20 +28175,18 @@ unsafe @ eng_byte s w i k → i {
             : i src ( pl_make ( pl_var pb ) ( ep_cat ( pl_path pb ) ( tp_at t 5 3 ) ) )
             : i kind ( tp_at t 5 4 )
             : i dpath ( tp_at t 5 1 )
-            : ~ i add 0
+            : ~ i add ( wv_at was e )
             ? | == kind LK_VIEW == kind LK_HANDLE {
                 ( el_key4 TG_CS f ( tp_at t 5 0 ) ( tp_at t 5 2 ) )
                 = add ( sq_add 0 ( he_make dpath ( eng_loan st src kind ) ) )
-            } {
-                : i sav ( st_av st ( pl_var src ) )
-                ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) dpath ) } {}
-            }
+            } {}
             ( store_into st ( wv_at places a ) add 0 F 0 )
         } {}
         = e + e 1
     }
     ( eng_inout_taken st takes 0 line )
     ( wv_drop takes )
+    ( wv_drop was )
 }
 
 // ── Ownership engine: a call ─────────────────────────────────────────
@@ -77423,12 +77441,13 @@ unsafe @ __ff_stores_ahead i lex → v {
     : i n ( slice_len [u] b )
     : ~ i k 0
     ~ < k n {
-        // (a line: the position, a space, the path)
+        // (a line: the position, and a space and the path where the store is into a
+        // binding, not into what a call hands back, `= . ( mk ) 0 9`)
         : ~ i at 0
-        ~ != ( slice_byte b k ) 32 { = at + * at 10 - ( slice_byte b k ) 48 = k + k 1 }
+        ~ && < k n > ( slice_byte b k ) 32 { = at + * at 10 - ( slice_byte b k ) 48 = k + k 1 }
         : i from + k 1
-        ~ != ( slice_byte b k ) 10 { = k + k 1 }
-        ? >= at here { ( __ff_slot_ahead syms cg ( nurl_str_slice all from - k from ) ) } {}
+        ~ && < k n != ( slice_byte b k ) 10 { = k + k 1 }
+        ? && < from k >= at here { ( __ff_slot_ahead syms cg ( nurl_str_slice all from - k from ) ) } {}
         = k + k 1
     }
 }

@@ -7572,6 +7572,17 @@ class FnCheck:
         ncap = getattr(fn, "ncap", 0)
         takes = self.inout_lent(st, sm, ncap, [None if p is None else ("v", p[0], tuple(p[1])) for p in places],
                                 "the closure", line)
+        # (what one argument holds that the body leaves in another, `= . q b
+        # . q a`, is read before the body's effects: `= . q a …` after it ends
+        # what `. q a` held. As run_closures reads a capture's)
+        was = {}
+        for (j, dpath, k, path, kind) in sm["stores"]:
+            a, b = j - ncap, k - ncap
+            if kind not in ("view", "handle") and 0 <= a < len(places) and 0 <= b < len(places) and None not in (places[a], places[b]):
+                av = st.vals.get(places[b][0])
+                was[j, dpath, k, path, kind] = (
+                    hroot(held_stored(hsub(av.held, tuple(places[b][1])), tuple(path), a, b, dpath), tuple(dpath))
+                    if av is not None else frozenset())
         for (k, path, eff) in sm["effects"]:
             i = k - ncap
             if 0 <= i < len(places) and places[i] is not None:
@@ -7586,9 +7597,7 @@ class FnCheck:
             if kind in ("view", "handle"):
                 add = {(tuple(dpath), self.loan(st, ("cs", fname, j, k), src, kind))}
             else:
-                av = st.vals.get(src[0])
-                add = (hroot(held_stored(hsub(av.held, tuple(places[b][1])), tuple(path), a, b, dpath), tuple(dpath))
-                       if av is not None else frozenset())
+                add = was[j, dpath, k, path, kind]
             self.store_into(st, places[a], add)
         self.inout_taken(st, takes)
 
