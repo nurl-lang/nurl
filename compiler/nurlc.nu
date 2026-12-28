@@ -3173,6 +3173,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_ffx_n 0  // registers the late field-owner drops (`;ffx` markers) take
 : ~ i g_ptr_own_n 0  // 1 once this function recorded a pointer's owner (the pointer-owner scope check)
 : ~ i g_member_obj 0  // 1 while gen_member reads its object (an ident there is not a whole value leaving)
+: ~ b g_member_len F  // the member read last is a slice's own length, a number (__len_member)
 // A field read or written in place (__gen_member_body, __gen_field_store_body):
 // set just before the object is generated, taken by the gen_ident that
 // generates it. A struct binding with storage then hands back its address
@@ -60044,8 +60045,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // A FIELD of a parameter reaching an escaping slot makes the
             // parameter itself escape: the callee keeps a pointer into
             // the struct the caller passed. Nothing else about the
-            // situation differs from the bare-parameter spelling.
-            ? & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root )
+            // situation differs from the bare-parameter spelling. A
+            // slice's length is a number: what keeps it keeps no pointer.
+            ? & & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root ) ! g_member_len
             { ( bck_record_inferred_escape syms bck_arg_root ) }
             {}
             ? ( is_ident_tok bck_arg_tt )
@@ -112520,6 +112522,15 @@ inline unsafe @ __gen_member_any i lex i syms i cg → s {
     ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat ( nurl_str_cat4 ` Bind it as one first: ': i ` ix ` ` code ) ( nurl_str_cat4 `', then read '. ` xs ` ` ( nurl_str_cat ix `'.` ) ) ) ) ) )
 }
 
+// Is the field `f` of a value of type `ot` the length of a slice (`[ T`, or the
+// library's `Slice`)? It counts elements and points at none: who is handed it
+// has nothing of what the slice views. (Any other number read out of a
+// struct may be an address its library keeps in it.)
+@ __len_member s ot s f → b {
+    ? ! | ( seq f `len` ) ( seq f `length` ) { ^ F } {}
+    ^ | ( mem_is_slice_ty ot ) != 0 ( nurl_str_starts ot `%Slice__` )
+}
+
 unsafe @ __gen_member_body i lex i syms i cg → s {
     ( nurl_lex_advance lex )
     : i __mb_at ( nurl_lex_cur_start lex )
@@ -112540,6 +112551,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     : s __mb_place ( nurl_str_cat g_place_got `` )
     = g_place_got ``
     : s ot ( nurl_get_last_type )
+    = g_member_len & ( is_ident_tok ( nurl_lex_type lex ) ) ( __len_member ot ( nurl_lex_val lex ) )
     ? == 1 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
     // chain (`. . k cn m`), or out of a binding that views one: a callee

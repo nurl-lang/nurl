@@ -956,8 +956,9 @@ $ `stdlib/std/thread.nu`
                //        by pointer to 'detach' - it escapes …
 ```
 
-Passing a field of a stack reference counts the same. A parameter the
-callee only reads or invokes does not escape. Summaries are final only
+Passing a field of a stack reference counts the same, a slice's length
+excepted: it is a number and points nowhere. A parameter the callee only
+reads or invokes does not escape. Summaries are final only
 after the whole module is compiled, so forward and generic callees are
 judged the same as functions defined above the call.
 
