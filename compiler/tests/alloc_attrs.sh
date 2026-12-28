@@ -15,6 +15,14 @@
 #  calls apart, so the case is known to reach the late one. (An LLVM before
 #  21 does not know the attribute and never makes the call.)
 #
+#  LLVM (21 on) refuses a module where the function "alloc-variant-zeroed"
+#  names does not say that it is of the allocator's family. A program's
+#  declaration of nurl_zalloc says it, the runtime's definition cannot. So the
+#  definition must never be brought into a program's module in the link (it is
+#  noinline, which keeps it out), and the attribute is a declaration's alone: a
+#  call that carries it keeps it where program and runtime are linked as one
+#  module (wasm).
+#
 #  What is written to a block just before its release is written: a secret
 #  is wiped, though nothing in the program reads the zeros. The case brings
 #  a release of its own, which looks at what it is handed. LLVM drops the
@@ -126,6 +134,28 @@ int left(void) { return seen; }
 C
 
 cc() { "$CLANG" -O2 -Wno-override-module "$@" 2> "$WORK/err"; }
+
+cat > "$WORK/block.nu" <<'NU'
+$ `stdlib/core/mem.nu`
+unsafe @ last i n → i {
+    : RawBlock b ( raw_block n )
+    : *u p ( raw_block_ptr b )
+    = . p - n 1 # u 7
+    ^ # i . p - n 1
+}
+@ main → i { ^ - ( last 64 ) 7 }
+NU
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/block.nu") > "$WORK/block.ll" 2> "$WORK/err" \
+    || { cat "$WORK/err"; fail "a program with a raw block does not compile"; }
+grep -q '^define .*@nurl_block_alloc(' "$WORK/block.ll" || fail "the module does not define nurl_block_alloc"
+grep -v '^declare ' "$WORK/block.ll" | grep -q 'alloc-variant-zeroed' \
+    && fail "a call says \"alloc-variant-zeroed\""
+read -r -a rtflags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
+cc "${rtflags[@]}" -S -emit-llvm -c "$ROOT/stdlib/runtime.c" -o "$WORK/rt.ll" \
+    || { cat "$WORK/err"; fail "the runtime does not compile to IR"; }
+group="$(sed -nE 's/^define .*@nurl_zalloc\(.* #([0-9]+).*/\1/p' "$WORK/rt.ll")"
+grep -E "^attributes #${group:-none} = " "$WORK/rt.ll" | grep -qw noinline \
+    || fail "nurl_zalloc may be inlined into a program, where it stands for a declaration LLVM reads"
 major="$(echo __clang_major__ | "$CLANG" -E -P -x c - 2>/dev/null | tr -d '[:space:]')"
 libs=(-lm -lpthread)
 [ "$(uname -s)" = Linux ] && libs+=(-ldl)

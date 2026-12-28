@@ -261,7 +261,7 @@ def expected(samples, edits, movie, scale, inside):
     out, shown = [], 0
     for i, (length, media, held) in enumerate(edits):
         ticks = nearest(length * scale, movie)
-        endless = length == 0 and i == len(edits) - 1
+        endless = length == 0 and i == len(edits) - 1 and not held  # (held for no time shows nothing)
         if media >= 0 and (ticks > 0 or endless):
             end = 1 << 60 if endless else media + 1 if held else media + ticks
             keys = [k for k, s in enumerate(samples) if s.key]
@@ -299,8 +299,10 @@ def main():
         return edited(sys.argv[2])
     dump, files, seed, where = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
     bad = places = 0
-    for i in range(files):
-        r = random.Random(seed * 1000003 + i)
+    # files that were read wrong once: a picture shown before it is decoded, at an edit's end
+    again = [40000231, 59000346, 75000361]
+    for i, at in enumerate(again + [seed * 1000003 + i for i in range(files)], -len(again)):
+        r = random.Random(at)
         data, *rest = make(r)
         path = "%s/made.mp4" % where
         with open(path, "wb") as f:
@@ -324,7 +326,7 @@ def main():
                     if a != b:
                         print("  wanted %s\n  got    %s" % (a, b))
                         break
-    print("%d files, %d places looked up, %d differ" % (files, places, bad))
+    print("%d files, %d places looked up, %d differ" % (files + len(again), places, bad))
     return bad != 0
 
 

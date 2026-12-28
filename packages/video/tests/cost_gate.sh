@@ -14,15 +14,17 @@ set -u
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(cd ../.. && pwd)"
 
-if [ -n "${NURL:-}" ]; then :;
+# (An installed NURL compiles with the zig it brings, whose LLVM is another: this
+# is 0.106.0's number.)
+EXPECT=11850
+if [ -n "${NURL:-}" ]; then [ "$NURL" = "$REPO_ROOT/nurl.sh" ] || EXPECT=12450;
 elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
-else NURL="nurl"; fi
+else NURL="nurl"; EXPECT=12450; fi
 
 # 24 pictures of 320 x 240: 300 macroblocks each, I, P and B, CABAC, 8 x 8
 # transform.
 CLIP=tests/data/h264_cost.mp4
 MACROBLOCKS=7200
-EXPECT=11850
 SLACK=4 # percent
 
 command -v valgrind >/dev/null 2>&1 || { echo "cost gate: needs valgrind"; exit 0; }

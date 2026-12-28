@@ -82,7 +82,10 @@ $ `stdlib/core/char.nu`
     ^ ( strlen str )
 }
 
+// (Most texts asked about differ in their first byte, and a program that asks
+// after one literal after another gets there with no call.)
 @ nurl_str_eq s a s b → i {
+    ? != ( nurl_str_get a 0 ) ( nurl_str_get b 0 ) { ^ 0 } {}
     : i c # i ( strcmp a b )
     ^ ? == c 0 1 0
 }
@@ -378,6 +381,53 @@ $ `stdlib/core/char.nu`
     ^ @ ( Vec u ) { . str ctl }
 }
 
+// An empty byte buffer with room for `n` bytes that exist (a copy's source
+// and its NUL), as _vec_with_room makes one. A short one lies in its
+// handle's own block, the packed layout of string_from_bytes_packed: one
+// allocation, not two, and its bytes beside the length that is read before
+// them. The block is one of the allocator's sizes (sixteen bytes apart, 8
+// past a multiple of them), and what the bytes leave of it is capacity.
+// Past 488 bytes the copy outweighs the second block, and a buffer of its
+// own can still be grown in place.
+inline @ __sbuf_with_room i n → ( Vec u ) {
+    ? > n 488 { ^ ( _vec_with_room [u] n ) } {}
+    : i cap & + ? > n 1 n 1 15 -16
+    : s ctl ( nurl_alloc + 24 cap )
+    ( nurl_vctl_set ctl 0 + # i ctl 24 )
+    ( nurl_vctl_set ctl 1 0 )
+    ( nurl_vctl_set ctl 2 cap )
+    ^ @ ( Vec u ) { ctl }
+}
+
+// src[0..n) copied to dst, where at least `room` bytes from src on may be
+// read and dst has room for n rounded up to sixteen (any String's buffer of
+// __sbuf_with_room): a short copy is one or two moves of sixteen bytes and
+// no call.
+inline @ __sbuf_fill * u dst * u src i n i room → v {
+    ? <= # u64 n 16 {
+        ? >= room 16 {
+            ( nurl_v128_st # s dst ( nurl_v128_ld # s src ) )
+            ^
+        } {}
+    } {}
+    ( nurl_memcpy dst src n )
+}
+
+// src[0..n) and a NUL in a block of their own, for 0 <= n < 16: most words,
+// fields and keys. The block's size is known here and the bytes are one move
+// of sixteen: read as they are where `room` bytes from src on may be read,
+// else a load of the length that is there.
+inline @ __string_short * u src i n i room → String {
+    : s ctl ( nurl_alloc 40 )
+    : *u dst # *u + # i ctl 24
+    ( nurl_vctl_set ctl 0 # i dst )
+    ( nurl_vctl_set ctl 1 n )
+    ( nurl_vctl_set ctl 2 16 )
+    ? >= room 16 { ( nurl_v128_st # s dst ( nurl_v128_ld # s src ) ) } { ( nurl_v128_st # s dst ( nurl_v128_ldn # s src n ) ) }
+    = . dst n # u 0
+    ^ @ String { ctl }
+}
+
 // Append the raw NUL-terminated bytes of `raw` onto str's buffer. Caller
 // is responsible for the post-mutation `_string_seal`.
 @ __string_append_raw String str s raw → v {
@@ -422,7 +472,7 @@ $ `stdlib/core/char.nu`
 // ── Constructors ────────────────────────────────────────────────────
 
 @ string_new → String {
-    : ( Vec u ) tmp ( _vec_with_room [u] 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room 32 )
     : *u p ( vec_data [u] tmp )
     : u zero # u 0
     = . p 0 zero
@@ -469,7 +519,7 @@ raw @ string_stash i kind sink String str i max → v {
 // that exist elsewhere (a copy's source, the parts of a concatenation),
 // or a small constant. No check, no panic (_vec_with_room).
 @ _string_with_room i n → String {
-    : ( Vec u ) tmp ( _vec_with_room [u] + ? > n 0 n 0 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + ? > n 0 n 0 1 )
     : *u p ( vec_data [u] tmp )
     : u zero # u 0
     = . p 0 zero
@@ -478,7 +528,7 @@ raw @ string_stash i kind sink String str i max → v {
 
 @ string_from s raw → String {
     : i n ( nurl_str_len raw )
-    : ( Vec u ) tmp ( _vec_with_room [u] + n 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room ? < n 31 32 + n 1 )
     : *u src # *u raw
     : *u dst ( vec_data [u] tmp )
     ( nurl_memcpy dst src n )
@@ -542,8 +592,9 @@ raw @ string_stash i kind sink String str i max → v {
 // raw `s` and calling `string_from`, because it avoids a strlen scan
 // and an extra malloc/free pair.
 @ string_from_bytes * u src i n → String {
+    ? < # u64 n 16 { ^ ( __string_short src n 0 ) } {}
     : i len ? > n 0 n 0
-    : ( Vec u ) tmp ( _vec_with_room [u] + len 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + len 1 )
     : *u dst ( vec_data [u] tmp )
     ? > len 0 {
         ( nurl_memcpy dst src len )
@@ -567,6 +618,7 @@ raw @ string_stash i kind sink String str i max → v {
 // pays for an unpacking copy. Mutate-heavy paths should keep using
 // `string_from_bytes`.
 @ string_from_bytes_packed * u src i n → String {
+    ? < # u64 n 16 { ^ ( __string_short src n 0 ) } {}
     : i len ? > n 0 n 0
     : i cap + len 1
     : i total + 24 cap
@@ -649,7 +701,7 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
 }
 
 // Content equality over the FULL byte range [0, len). The lengths are
-// compared first, then the bytes with `memcmp` — not `strcmp`, which
+// compared first, then the bytes — not with `strcmp`, which
 // stops at the first embedded NUL and would report two strings equal
 // when they differ only after it. `String` stores inner NULs verbatim
 // (see the module header), so the comparison has to honour them.
@@ -659,10 +711,7 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
     : i la ( vec_len [u] ba )
     : i lb ( vec_len [u] bb )
     ? != la lb { ^ F } {}
-    ? == la 0 { ^ T } {}
-    : *u pa ( vec_data [u] ba )
-    : *u pb ( vec_data [u] bb )
-    ^ == 0 # i ( memcmp # s pa # s pb la )
+    ^ != 0 ( nurl_bytes_same # s ( vec_data [u] ba ) # s ( vec_data [u] bb ) la )
 }
 
 // ── Bulk emission cursor ────────────────────────────────────────────
@@ -717,23 +766,23 @@ raw @ string_commit String str i n → v {
 
 // ── Mutators ────────────────────────────────────────────────────────
 
-@ string_push_char String str i c → v {
+// A push that finds room - for what it adds and the NUL behind it - is a few
+// loads and stores where it is written; one that does not grows the buffer out
+// of line.
+inline @ string_push_char String str i c → v {
     : s ctl . str ctl
     : i len ( nurl_peek ctl 1 )
-    : i cap ( nurl_peek ctl 2 )
-    // Fast path: room for the byte AND the trailing NUL already exists,
-    // so no grow-check and no _string_seal re-reserve is needed.
-    ? >= cap + len 2 {
+    ? >= ( nurl_peek ctl 2 ) + len 2 {
         : *u p # *u ( nurl_peek ctl 0 )
-        : u zero # u 0
         = . p len # u c
-        = . p + len 1 zero
+        = . p + len 1 # u 0
         ( nurl_poke ctl 1 + len 1 )
-    } {
-        : ( Vec u ) b ( __sbuf str )
-        ( vec_push [u] b # u c )
-        ( _string_seal str )
-    }
+    } { ( __string_push_char_grown str c ) }
+}
+
+@ __string_push_char_grown String str i c → v {
+    ( vec_push [u] ( __sbuf str ) # u c )
+    ( _string_seal str )
 }
 
 @ string_push_str String str s raw → v {
@@ -745,10 +794,7 @@ raw @ string_commit String str i n → v {
 // bytes verbatim — the range-append a streaming reader wants when it
 // already knows the line length. `src` is borrowed; the bytes are
 // copied, str keeps no reference.
-@ string_push_bytes String str * u src i n → v {
-    // Fast path — the buffer already holds the bytes and the NUL: a copy
-    // and two stores through the control block, no view binding, no
-    // reserve call and no separate seal.
+inline @ string_push_bytes String str * u src i n → v {
     : s ctl . str ctl
     : i len ( nurl_peek ctl 1 )
     ? & > n 0 > ( nurl_peek ctl 2 ) + len n {
@@ -756,8 +802,10 @@ raw @ string_commit String str i n → v {
         ( nurl_memcpy # *u + # i p len src n )
         ( nurl_poke ctl 1 + len n )
         = . p + len n # u 0
-        ^
-    } {}
+    } { ( __string_push_bytes_grown str src n ) }
+}
+
+@ __string_push_bytes_grown String str * u src i n → v {
     ? > n 0 {
         : ( Vec u ) b ( __sbuf str )
         : i len ( vec_len [u] b )
@@ -797,18 +845,24 @@ raw @ string_commit String str i n → v {
     ( string_push_bytes str ( slice_data [u] w ) n )
 }
 
-// The number's decimal text appended: string_push_str of nurl_str_int's
-// text, one reserve for the digits and the NUL (B.string_push_int_refines
-// is of this code).
+// Room for `n` more bytes and the NUL, and where they go. (string_reserve_at
+// for a small constant: nothing to check, no panic - _vec_reserve_more.)
+inline @ __string_room_at String str i n → *u {
+    : s ctl . str ctl
+    ? <= ( nurl_peek ctl 2 ) + ( nurl_peek ctl 1 ) n { ( _vec_reserve_more [u] ( __sbuf str ) + n 1 ) } {}
+    ^ # *u + ( nurl_peek ctl 0 ) ( nurl_peek ctl 1 )
+}
+
+// The number's decimal text appended: nurl_str_int's text, written into the
+// buffer itself.
 @ string_push_int String str i n → v {
-    : s raw ( nurl_str_int n )
-    ( string_push_str str raw )
+    : *u p ( __string_room_at str 20 )
+    ( string_commit str ( nurl_put_int # s p n ) )
 }
 
 @ string_push_float String str f x → v {
-    : s raw ( nurl_str_float x )
-    ( __string_append_raw str raw )
-    ( _string_seal str )
+    : *u p ( __string_room_at str 32 )
+    ( string_commit str ( nurl_put_float # s p x ) )
 }
 
 // Replace str's bytes with exactly `n` bytes from `src` — string_clear
@@ -867,12 +921,18 @@ raw @ string_commit String str i n → v {
 // ── Concat ──────────────────────────────────────────────────────────
 
 @ string_concat String a String b → String {
-    : i la ( string_len a )
-    : i lb ( string_len b )
-    : String out ( _string_with_room + la lb )
-    ( string_push_str out ( string_data a ) )
-    ( string_push_str out ( string_data b ) )
-    ^ out
+    // (each up to its first NUL, as string_push_str appends)
+    : s pa ( string_data a )
+    : s pb ( string_data b )
+    : i la ( strlen pa )
+    : i lb ( strlen pb )
+    : ( Vec u ) tmp ( __sbuf_with_room + + la lb 1 )
+    : *u dst ( vec_data [u] tmp )
+    ( nurl_memcpy dst # *u pa la )
+    ( nurl_memcpy # *u + # i dst la # *u pb lb )
+    ( nurl_vctl_set . tmp ctl 1 + la lb )
+    = . dst + la lb # u 0
+    ^ @ String { . tmp ctl }
 }
 
 // ── Predicates / search (delegate to nurl_str_* on string_data) ────
@@ -900,6 +960,18 @@ raw @ string_commit String str i n → v {
     : b negative == first 45
     : ~ i index ? | negative == first 43 1 0
     ? == index length { ^ @ !i ParseErr { F Empty } } {}
+    // Eighteen digits or fewer cannot leave i64: most numbers are read here,
+    // with nothing asked of a digit but that it is one.
+    ? <= - length index 18 {
+        : ~ i n 0
+        ~ < index length {
+            : i digit - # i . bytes index 48
+            ? >= # u64 digit 10 { ^ @ !i ParseErr { F BadFormat } } {}
+            = n + * n 10 digit
+            = index + index 1
+        }
+        ^ @ !i ParseErr { T ? negative - 0 n n }
+    } {}
     : i last ? negative 8 7
     : ~ i value 0
     : ~ b overflow F
@@ -1024,8 +1096,9 @@ raw @ string_commit String str i n → v {
     ? < n 0 { = n 0 } {}
     // Against the room left: `start + n` wraps for a length near i64 max.
     ? > n - slen start { = n - slen start } {}
+    ? < n 16 { ^ ( __string_short # *u + # i ( string_data str ) start n - ( nurl_vctl_get . str ctl 2 ) start ) } {}
 
-    : ( Vec u ) tmp ( _vec_with_room [u] + n 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + n 1 )
     : *u dst ( vec_data [u] tmp )
     ? > n 0 {
         : *u src # *u ( string_data str )
@@ -1163,15 +1236,107 @@ raw @ string_commit String str i n → v {
     ^ ( string_substr str start - end start )
 }
 
+& `c` @ nurl_simd128_native → i
+
+// Which of the eight bytes at `p` are the byte `each` repeats, a bit for each:
+// a zero byte of the difference has no low bits to carry into its high one, and
+// the multiplication brings the eight high bits together.
+@ __sbuf_marks8 * u p u64 each → i {
+    : u64 low 0x7f7f7f7f7f7f7f7f
+    : ~ u64 w 0
+    : ~ i k 0
+    ~ < k 8 { = w | w << & # u64 . p k 255 * k 8 = k + k 1 }
+    : u64 x ^^ w each
+    : u64 none | | + & x low low x low
+    ^ # i & >> * >> ^^ none -1 7 0x0102040810204080 56 255
+}
+
+// `str` cut at every byte `c`: the separators are found sixteen bytes at a
+// time and kept as the bits of a word for 64 bytes of text. The word's count
+// says how many pieces are coming, so the Vec grows once for them, and each
+// separator is a bit taken off it, where a search for the next one from each
+// piece's start was a call. `lim` is where the text ends for a search (its first
+// NUL): what lies past it belongs to the last piece.
+@ __string_split_byte String str i c → ( Vec String ) {
+    : i n ( string_len str )
+    : *u p # *u ( string_data str )
+    : i lim ( strnlen # s p n )
+    // (What the buffer holds past the text may be read, and is masked off.)
+    : i room ( nurl_vctl_get . str ctl 2 )
+    // (Where a v128 is no register, wasm without simd128, in two words.)
+    : b wide != 0 ( nurl_simd128_native )
+    : v128 want ( nurl_v128_bcast8 c )
+    : u64 each * 0x0101010101010101 # u64 & c 255
+    : ( Vec String ) out ( vec_new [String] )
+    : ~ i have 0
+    : ~ i start 0
+    : ~ i k 0
+    ~ T {
+        : ~ i m 0
+        : ~ i j 0
+        ~ & < j 64 < + k j lim {
+            : i at + k j
+            ? | <= + at 16 lim <= + at 16 room {
+                : *u q # *u + # i p at
+                : i marks ? wide ( nurl_v128_eqmask8 ( nurl_v128_ld # s q ) want ) | ( __sbuf_marks8 q each ) << ( __sbuf_marks8 # *u + # i q 8 each ) 8
+                = m | m << marks j
+                = j + j 16
+            } {
+                ? == & # i . p at 255 c { = m | m << 1 j } {}
+                = j + j 1
+            }
+        }
+        ? < - lim k 64 { = m & m - << 1 - lim k 1 } {}
+        : i base k
+        = k + k 64
+        : b last >= k lim
+        // (More text: as many again for as much of it, up to a KiB.)
+        : i found # i ( nurl_popcnt m )
+        : i rest ? last 0 ? < - lim k 1024 - lim k 1024
+        ( _vec_reserve_more [String] out + + found >> * found rest 6 ? last 1 2 )
+        : *s slots # *s ( vec_data [String] out )
+        ~ != m 0 {
+            : i at + base # i ( nurl_ctz # u64 m )
+            ( __string_piece slots have # *u + # i p start - at start - room start )
+            = have + have 1
+            = start + at 1
+            = m & m - m 1
+        }
+        ? last { ( __string_piece slots have # *u + # i p start - n start - room start ) } {}
+        ( vec_set_len [String] out ? last + have 1 have )
+        ? last { ^ out } {}
+    }
+}
+
+// src[0..n) as a String, for a source that `room` bytes from src on may be
+// read of (n or more; less is taken for unknown), at element `at` of a buffer
+// that holds nothing there yet.
+inline @ __string_piece * s slots i at * u src i n i room → v {
+    ? < n 16 {
+        : String few ( __string_short src n room )
+        = . slots at . few ctl
+        ( mem_forget few )
+        ^
+    } {}
+    : ( Vec u ) tmp ( __sbuf_with_room + n 1 )
+    : *u dst ( vec_data [u] tmp )
+    ( __sbuf_fill dst src n room )
+    ( nurl_vctl_set . tmp ctl 1 n )
+    = . dst n # u 0
+    = . slots at . tmp ctl
+    ( mem_forget tmp )
+}
+
 // Split `str` on every non-overlapping occurrence of `sep` (raw `s`).
 // Always returns at least one element. Empty separator → single-element
 // Vec containing a copy of the whole string. Adjacent separators and
 // separators at the boundaries produce empty String elements, mirroring
 // Rust's `str::split` semantics.
 @ string_split String str s sep → ( Vec String ) {
+    : i slen ( nurl_str_len sep )
+    ? == slen 1 { ^ ( __string_split_byte str & # i . # *u sep 0 255 ) } {}
     : ( Vec String ) out ( vec_new [String] )
     : i n ( string_len str )
-    : i slen ( nurl_str_len sep )
     ? == slen 0 {
         ( vec_push [String] out ( string_clone str ) )
         ^ out
@@ -1201,6 +1366,7 @@ raw @ string_commit String str i n → v {
     ? == flen 0 { ^ ( string_clone str ) } {}
 
     : i n ( string_len str )
+    : i tlen ( nurl_str_len to )
     : String out ( _string_with_room n )
     : ~ i start 0
     : ~ b going T
@@ -1211,11 +1377,8 @@ raw @ string_commit String str i n → v {
             ( string_push_str out cur )
             = going F
         } {
-            ? > found 0 {
-                : s chunk ( nurl_str_slice cur 0 found )
-                ( string_push_str out chunk )
-            } {}
-            ( string_push_str out to )
+            ( string_push_bytes out # *u cur found )
+            ( string_push_bytes out # *u to tlen )
             = start + start + found flen
         }
     }
@@ -1230,17 +1393,18 @@ raw @ string_commit String str i n → v {
 @ string_join ( Vec String ) parts s sep → String {
     : i n ( vec_len [String] parts )
     : i slen ( nurl_str_len sep )
-    : String out ( string_new )
+    // (Room for all of it at once: no buffer outgrown on the way.)
+    : ~ i total 0
     : ~ i k 0
     ~ < k n {
-        ? > k 0 {
-            ? > slen 0 { ( string_push_str out sep ) } {}
-        } {}
-        : ?String elem ( vec_get [String] parts k )
-        ?? elem {
-            T part → { ( string_push_str out ( string_data part ) ) }
-            F → {}
-        }
+        = total + + total ? > k 0 slen 0 ( string_len ( vec_at [String] parts k ) )
+        = k + k 1
+    }
+    : String out ( _string_with_room total )
+    = k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_bytes out # *u sep slen ) } {}
+        ( string_push_str out ( string_data ( vec_at [String] parts k ) ) )
         = k + k 1
     }
     ^ out

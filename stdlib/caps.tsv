@@ -150,7 +150,9 @@ nurl_blk_flush	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_read	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_sector_count	device	reads or writes a block device (the unikernel's disk)
 nurl_blk_write	device	reads or writes a block device (the unikernel's disk)
+nurl_block_alloc	mem	allocates, shares or releases memory of the process
 nurl_block_free	mem	allocates, shares or releases memory of the process
+nurl_block_zalloc	mem	allocates, shares or releases memory of the process
 nurl_byte_substr	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_cc_buffered	mem	allocates, shares or releases memory of the process
 nurl_cc_collect	mem	allocates, shares or releases memory of the process
@@ -296,6 +298,7 @@ nurl_lk_try_take	thread	starts, joins, schedules or synchronises threads and fib
 nurl_lstat_into	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_malloc	mem	allocates, shares or releases memory of the process
 nurl_memcpy	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_bytes_same	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_memmove	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_memset	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_monotonic_ns	clock	reads a clock or sleeps
@@ -410,6 +413,8 @@ nurl_stdin_eof	stdio.in	reads the process's standard input or controls its termi
 nurl_stdin_read	stdio.in	reads the process's standard input or controls its terminal
 nurl_str_float	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_str_int	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_put_float	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_put_int	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_strdup	mem	allocates, shares or releases memory of the process
 nurl_strdup_n	mem	allocates, shares or releases memory of the process
 nurl_stream_read	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
