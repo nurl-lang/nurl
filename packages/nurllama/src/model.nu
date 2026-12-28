@@ -862,7 +862,7 @@ $ `stdlib/core/slice.nu`
     PleStep ple_step  // a decode step's PLE rows, …
     PleAsker ple_ak  // … and who reads them
     // A layer that attends a window of W positions keeps its last rows only
-    // (__lm_slide): `kwin` of them, 2 · W + LM_CHUNK (0: every layer has a row
+    // (__lm_slide): `kwin` of them, __lm_kwin_of (0: every layer has a row
     // a position), from position kbase[L] on.
     i kwin
     ( Vec i ) kbase
@@ -13494,7 +13494,14 @@ $ `stdlib/core/slice.nu`
 
 // ── layers that keep their window's rows ────────────────────────────────
 
-@ __lm_kwin_of i w → i { ^ + * 2 w LM_CHUNK }
+// Its rows, for a window of w: those a chunk reads and writes, and half a
+// chunk more, so that a reply's steps move them once in 256 — of a short
+// window no more than twice the window, which moves in one piece.
+@ __lm_kwin_of i w → i {
+    : i two + * 2 w LM_CHUNK
+    : i one + w / * 3 LM_CHUNK 2
+    ^ ? < one two one two
+}
 
 // The rows layer L's cache has for a context of n positions, where the cache
 // is compact (kv16).
@@ -13502,6 +13509,11 @@ $ `stdlib/core/slice.nu`
     : i w ( __lm_l_i . m l_window L 0 )
     ^ ? & & . m warp > w 0 < ( __lm_kwin_of . m swa_window ) n ( __lm_kwin_of . m swa_window ) n
 }
+
+// The first position whose row a sliding layer keeps for those from pos0 on:
+// the window's, or up to 31 before it. (The attention kernels sum their keys
+// 32 at a time: so the sums are the same whenever the rows moved.)
+@ __lm_kfrom i w i pos0 → i { ^ ? < pos0 w 0 & + - pos0 w 1 -32 }
 
 @ __lm_slides LlmImpl m i L → b { ^ & > . m kwin 0 > ( __lm_l_i . m l_window L 0 ) 0 }
 
@@ -13516,8 +13528,8 @@ $ `stdlib/core/slice.nu`
 
 // Room for positions pos0 … pos0 + count − 1 in the layers this evaluation
 // runs: where a sliding layer's rows have come to their end, those the window
-// still reads move to the front (there are twice as many: they do not
-// overlap). F, and the evaluation fails, for a step back past the rows there
+// still reads move to the front, in pieces as long as the way they go: none
+// is written over before it has moved. F, and the evaluation fails, for a step back past the rows there
 // are — llm_snap_restore is how a sequence goes back.
 @ __lm_slide inout LlmImpl m i pos0 i count → b {
     ? > . m kwin 0 {} { ^ T }
@@ -13526,7 +13538,7 @@ $ `stdlib/core/slice.nu`
     ~ < L hi {
         ? ( __lm_slides m L ) {
             : i w ( __lm_l_i . m l_window L 0 )
-            : i from ? < pos0 w 0 + - pos0 w 1
+            : i from ( __lm_kfrom w pos0 )
             ? == pos0 0 { ( vec_set [i] . m kbase L 0 ) } {}
             : i base ( vec_at [i] . m kbase L )
             ? < from base {
@@ -13536,8 +13548,15 @@ $ `stdlib/core/slice.nu`
             ? > - + pos0 count base . m kwin {
                 : i n - pos0 from
                 : GpuKit kit ( __lm_lkit m L )
-                : b ok & ( gk_dbuf_copy kit ( __lm_kv_view m L 0 0 n ) ( __lm_kv_view m L 0 - from base n ) )
-                ( gk_dbuf_copy kit ( __lm_kv_view m L 1 0 n ) ( __lm_kv_view m L 1 - from base n ) )
+                : i way - from base
+                : ~ b ok T
+                : ~ i at 0
+                ~ & ok < at n {
+                    : i some ? < - n at way - n at way
+                    = ok & ( gk_dbuf_copy kit ( __lm_kv_view m L 0 at some ) ( __lm_kv_view m L 0 + at way some ) )
+                    ( gk_dbuf_copy kit ( __lm_kv_view m L 1 at some ) ( __lm_kv_view m L 1 + at way some ) )
+                    = at + at some
+                }
                 ? ok {} { ( __lm_fail `nurllama: the device failed moving a sliding window's rows` ) ^ F }
                 ( vec_set [i] . m kbase L from )
             } {}
@@ -13556,14 +13575,14 @@ $ `stdlib/core/slice.nu`
     ~ & ok < L . m n_layer {
         ? ( __lm_slides m L ) {
             : i w ( __lm_l_i . m l_window L 0 )
-            : i from ? < pos w 0 + - pos w 1
+            : i from ( __lm_kfrom w pos )
             : i n - pos from
             : i rb ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) )
-            ? <= ( vec_len [GpuPinned] . m ksnap ) k { ( vec_push [GpuPinned] . m ksnap ( gk_pinned ( __lm_lkit m L ) * * 2 w rb ) ) } {}
+            ? <= ( vec_len [GpuPinned] . m ksnap ) k { ( vec_push [GpuPinned] . m ksnap ( gk_pinned ( __lm_lkit m L ) * * 2 + w 32 rb ) ) } {}
             : ~ ( Vec GkPinCopy ) cs ( vec_new [GkPinCopy] )
             : i at ? save - from ( vec_at [i] . m kbase L ) 0
             ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 0 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) 0 } )
-            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 1 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) * w rb } )
+            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 1 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) * + w 32 rb } )
             : ( Vec GkPinCopy ) none ( vec_new [GkPinCopy] )
             = ok ( gk_xfer_wait ? save ( gk_xfer ( __lm_lkit m L ) none cs ) ( gk_xfer ( __lm_lkit m L ) cs none ) )
             ? & ok ! save { ( vec_set [i] . m kbase L from ) } {}
