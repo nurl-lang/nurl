@@ -512,10 +512,10 @@ def join_own(a, b):
 
 
 class State:
-    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop", "did")
+    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop", "did", "left")
 
     def __init__(self, vals=None, dead=frozenset(), bottom=False, defers=(), gone=frozenset(), pb=frozenset(),
-                 pbd=frozenset(), cop=frozenset(), did=frozenset()):
+                 pbd=frozenset(), cop=frozenset(), did=frozenset(), left=frozenset()):
         self.vals = dict(vals or {})
         self.dead = frozenset(dead)
         self.bottom = bottom
@@ -535,12 +535,17 @@ class State:
         # (variable, path): …on every path here: that part is not the one the
         # variable was a second name of
         self.did = frozenset(did)
+        # (loan, closure parameter, i, j, path): that closure has run, and may
+        # have left its argument `i` holding a view of what is at `path` in its
+        # argument `j` (opaque_lends)
+        self.left = frozenset(left)
 
     def copy(self):
-        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did)
+        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did,
+                     self.left)
 
     def key(self):
-        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did,
+        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did, self.left,
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
@@ -598,7 +603,7 @@ def join(a, b, fc=None, head=False):
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
     return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
-                 cop=a.cop | b.cop, did=did_both(a.did, b.did))
+                 cop=a.cop | b.cop, did=did_both(a.did, b.did), left=a.left | b.left)
 
 
 VIEW_TYPES = ("s", "slice")
@@ -901,6 +906,8 @@ class FnCheck:
         self.s_cloargs = set()
         self.s_retparams = set()
         self.s_regions = set()
+        self.s_cloends = set()
+        self.told = False     # …one this function was handed: its callers know it
         self.opaque = False   # the effect applied is of a closure whose body nothing here knows
         self.s_deep = set()      # (parameter, path, handle type, path below its `*`): the summary's `deep`
         self.s_selfholds = set()
@@ -1470,6 +1477,14 @@ class FnCheck:
                 break
         return path[:keep], "drop" if eff == "realloc" and keep < len(path) else eff
 
+    def left_ended(self, st):
+        """What a closure this function was handed may have left a view of has
+        ended: the summary's `cloends` says so (nurlc's __eng_left_ended)."""
+        gone = {x for x in st.left if x[0] in st.dead}
+        if gone:
+            st.left = st.left - gone
+            self.s_cloends |= {x[1:] + (1 if self.told else 0,) for x in gone}
+
     def region_effect(self, st, ty, tail, eff):
         """An effect at `tail` inside some payload of shared handle type
         `ty`: ends what was lent out of any payload of that type."""
@@ -1495,6 +1510,7 @@ class FnCheck:
             st.dead = st.dead | killed
             for l in killed:
                 self.end_set(l, None)
+            self.left_ended(st)
 
     def shared_tails(self, place):
         """(handle type, path below its payload) for every shared handle the
@@ -1831,6 +1847,7 @@ class FnCheck:
             st.dead = st.dead | killed
             for l in killed:
                 self.end_set(l, (self.ek_line or line, eff))
+            self.left_ended(st)
         if self.loan_ix and eff in ("realloc", "permute"):
             self.ix_shift(st, vid, path, eff, eix, line)
         # what the place held is gone with what the effect released
@@ -2455,6 +2472,7 @@ class FnCheck:
                 st.dead = frozenset(st.dead) | ends
                 for x in ends:
                     self.end_set(x, (line, "replace"))
+                self.left_ended(st)
 
     def parts_home(self, st, vid, src, line):
         """The owner `vid` is given back its own value by `src`, a struct
@@ -4971,6 +4989,7 @@ class FnCheck:
                 self.closure_arg_effects(st, fname, pl, line)
             if not bodies:
                 self.opaque_handed(st, ops[k], avs[k], pl, line)
+            self.closure_ends(st, name, sm, k, avs[k], ops[k], line)
         # stores into arguments
         for (j, dpath, k, path, kind) in sm["stores"]:
             if j >= len(ops) or k >= len(ops) or ops[j][0] != "v":
@@ -7047,7 +7066,7 @@ class FnCheck:
                 self.err(line, f"{self.vname(vid)} is the caller's and views a value of this frame "
                                f"while {name} runs, which may unwind")
 
-    def opaque_changes(self, st, place, line, depth=3):
+    def opaque_changes(self, st, place, line, told=False, depth=3):
         """What a closure whose body nothing here knows - its caller chose
         it - may do to the argument at `place`: grow it or give its elements
         new values. A view of its buffer, or an element lent out of it, ends
@@ -7063,17 +7082,17 @@ class FnCheck:
                   and ty[1] not in getattr(self.prog, "shared", ()))
         if ty[0] in ("String", "vec") or handle:
             effects, regions = set(self.s_effects), set(self.s_regions)
-            self.opaque = True
+            self.opaque, self.told = True, told
             if ty[0] != "String":
                 self.effect(st, (place[0], tuple(place[1]) + ("*",)), "replace", line)
             self.effect(st, place, "realloc", line)
-            self.opaque = False
+            self.opaque = self.told = False
             self.s_effects, self.s_regions = effects, regions
             return
         if ty[0] == "named":
             for _, fname in self.prog.structs.get(ty[1]) or ():
                 if fname:
-                    self.opaque_changes(st, (place[0], tuple(place[1]) + (fname,)), line, depth - 1)
+                    self.opaque_changes(st, (place[0], tuple(place[1]) + (fname,)), line, told, depth - 1)
 
     def opaque_moves(self, st, place, told):
         """…and it may move what the argument holds about in it, one field's
@@ -7087,6 +7106,119 @@ class FnCheck:
         held = hsub(av.held, place[1])
         if held:
             self.store_into(st, place, held_mixed(held, BY_CLO if told else ()))
+
+    def view_rooms(self, ty, behind=False, depth=PATH_MAX):
+        """The types of the views that a value of type `ty` has room for behind
+        a handle of its own - an element of a Vec, what an Rc shares: a copy of
+        the value reaches those too.  (nurlc's et_view_rooms)"""
+        if ty is None or depth < 0:
+            return frozenset()
+        if ty[0] in VIEW_TYPES or ty[0] == "closure":
+            return frozenset((ty,)) if behind else frozenset()
+        out = frozenset()
+        for sub, sty in self.dtor_parts(ty):
+            out |= self.view_rooms(sty, behind or sub[-1] == "*", depth - 1)
+        return out
+
+    def viewed_as(self, ty, rooms, path=()):
+        """Where a value of type `ty` has text or elements that a view of one of
+        the types `rooms` may be of: a path to each.  (nurlc's et_viewed_as)"""
+        out = []
+        if ty is None or len(path) > PATH_MAX:
+            return out
+        # (a closure's type does not say what it captured: any view)
+        clo = any(w[0] == "closure" for w in rooms)
+        if (ty[0] == "String" and (clo or ("s",) in rooms)
+                or ty[0] in ("vec", "slice") and (clo or ("slice", ty[1]) in rooms)):
+            out.append(tuple(path))
+        for sub, sty in self.dtor_parts(ty):
+            out += self.viewed_as(sty, rooms, tuple(path) + tuple(sub))
+        return out
+
+    def callers_place(self, st, place):
+        """Is `place` a part of what this function's caller holds on to: of a
+        parameter that is not a `sink`, or of a local that is a second name of
+        one?"""
+        def param(v):
+            return v in self.pidx and self.fn.modes[self.pidx[v]] != "sink"
+        av = st.vals.get(place[0])
+        return param(place[0]) or (av is not None and av.own == "L" and bool(av.alias)
+                                   and all(param(a[0]) for a in av.alias))
+
+    def opaque_lends(self, st, site, places, roots):
+        """…and it may leave one argument holding a view of another, or of a
+        part of its own, where a copy of the argument reaches: a raw string
+        pushed into a `Vec s` it was handed.  `roots`: the closure is one of
+        these parameters of this function's, and what it leaves between two
+        places the caller holds is the caller's to follow, who knows the
+        closure: this function says only where it ends what such a view is of
+        (`State.left`, the summary's `cloends`).  (nurlc's eng_opaque_lends,
+        AGORA-1936)"""
+        for i, p in enumerate(places):
+            rooms = self.view_rooms(self.ty_of_place(p)) if p is not None else None
+            if not rooms:
+                continue
+            mine = not (roots and self.callers_place(st, p))
+            add, left = set(), set()
+            for j, q in enumerate(places):
+                if q is None:
+                    continue
+                qty, qav = self.ty_of_place(q), st.vals.get(q[0])
+                if qty is None or qav is None or self.T.is_scalar(qty):
+                    continue
+                own = mine or not self.callers_place(st, q)
+                at = {(q[0], tuple(q[1]))}
+                if qav.own == "L":
+                    at |= {(a[0], (tuple(a[1]) + tuple(q[1]))[:PATH_MAX]) for a in qav.alias if a[0] >= 0}
+                for a in at:
+                    for sub in self.viewed_as(qty, rooms):
+                        l = self.loan(st, ("cb" if own else "cbt", site, i, j), (a[0], (a[1] + sub)[:PATH_MAX]), "view")
+                        if own:
+                            add.add(((), l))
+                        else:
+                            left |= {(l, r, i, j, sub[:3]) for r in roots}
+                if own and j != i and self.T.view_capable(qty):
+                    # (…or one of the views that argument holds)
+                    add |= held_mixed(hsub(qav.held, tuple(q[1])), BY_CLO if roots else ())
+                    if qty[0] in VIEW_TYPES:
+                        add |= {((), l) for l in qav.loans}
+            if add:
+                self.store_into(st, p, frozenset(add))
+            st.left = st.left | left
+
+    def closure_ends(self, st, name, sm, k, av, op, line, ncap=0):
+        """The callee `name` (its summary `sm`) runs the closure `op`, of value
+        `av`, its parameter `k`, and ends after that what the closure may have
+        left a view of (`cloends`): refused where the closure does leave one
+        there.  (nurlc's eng_closure_ends)"""
+        ends = [x[1:] for x in sm.get("cloends", ()) if x[0] == k]
+        if not ends:
+            return
+        one = all(x[0] == k for x in sm.get("cloargs", ()))
+        bodies = self.closures_in(av)
+        if not bodies:
+            roots = {self.pidx[a[0]] for a in av.alias if a[0] in self.pidx}
+            if op is not None and op[0] == "v" and op[1] in self.pidx:
+                roots.add(self.pidx[op[1]])
+            self.s_cloends |= {(r,) + x for r in roots for x in ends}
+        for _, f in bodies:
+            csm, fn = self.summ.get(f), self.prog.fns.get(f)
+            if csm is None or fn is None:
+                continue
+            nc = getattr(fn, "ncap", 0)
+            for (j, _, k2, path, kind) in csm["stores"]:
+                for (i, src, end, again) in ends:
+                    if (kind not in ("view", "handle") or j - nc != i or k2 - nc != src
+                            or not (prefix(tuple(path), tuple(end)) or prefix(tuple(end), tuple(path)))):
+                        continue
+                    if again and one and not any(e[0] - nc == src and e[2] in ("replace", "realloc", "drop", "take")
+                                                 for e in csm["effects"]):
+                        # (…by another run of the closure only, which changes
+                        # nothing there)
+                        continue
+                    self.err(line, f"{name}: the closure in argument {k - ncap + 1} leaves in its argument {i + 1} a view "
+                                   f"of its argument {src + 1}, which the call ends")
+                    return
 
     def opaque_handed(self, st, op, cav, pl, line):
         """A callee runs the closure `op` (its value `cav`), whose body
@@ -7104,8 +7236,9 @@ class FnCheck:
             for q in places:
                 if q[0] in self.pidx:
                     self.s_cloargs |= {(r, i, self.pidx[q[0]], tuple(q[1])[:3]) for r in roots}
-            self.opaque_changes(st, (p[0], tuple(p[1])), line)
+            self.opaque_changes(st, (p[0], tuple(p[1])), line, bool(roots))
             self.opaque_moves(st, (p[0], tuple(p[1])), bool(roots))
+        self.opaque_lends(st, ("oh", line), [p and (p[0], tuple(p[1])) for p in pl], roots)
 
     def call_closure(self, st, rv, line, dest_ty=None):
         """A call through a closure value: its arguments are lent, its result
@@ -7229,6 +7362,8 @@ class FnCheck:
                             if a[0] in self.pidx:
                                 for r in roots:
                                     self.s_cloargs.add((r, pi, self.pidx[a[0]], (a[1] + tuple(path))[:3]))
+            for i in range(len(avs)):
+                self.closure_ends(st, "the closure", sm, i + ncap, avs[i], ops[1 + i], line, ncap)
             for (k, pi, j, path) in sm.get("cloargs", ()):
                 i, src = k - ncap, j - ncap
                 if 0 <= i < len(avs) and 0 <= src < len(avs) and ops[1 + src][0] == "v":
@@ -7271,8 +7406,10 @@ class FnCheck:
                             self.s_cloargs.add((k, i, self.pidx[a[0]], a[1][:3]))
             for op in ops[1:]:
                 if op[0] == "v":
-                    self.opaque_changes(st, (op[1], tuple(op[2])), line)
+                    self.opaque_changes(st, (op[1], tuple(op[2])), line, bool(roots))
                     self.opaque_moves(st, (op[1], tuple(op[2])), bool(roots))
+            self.opaque_lends(st, site, [(op[1], tuple(op[2])) if op[0] == "v" else None for op in ops[1:]],
+                              roots)
             # what a closure the caller chose hands back is its caller's
             # own, and may hold what the closure holds: the views its
             # captures hold (an iterator's elements) - and views of what it
@@ -7528,6 +7665,8 @@ class FnCheck:
                     # (none known here: inside a closure, it may re-enter
                     # this one, as a closure parameter run here may)
                     self.clo_opaque_run(st, [None], [], line)
+                self.closure_ends(st, what, sm, ik, inner, None, line)
+                self.s_cloends |= {(r,) + tuple(x[1:]) for x in sm.get("cloends", ()) if x[0] == ik for r in roots}
                 # …on what the body hands it of its captures
                 for (k2, pi, src, path) in sm.get("cloargs", ()):
                     if k2 != ik or src >= ncap:
@@ -10350,7 +10489,7 @@ class FnCheck:
                 "twice": sorted(self.s_twice),
                 "effects": sorted(self.s_effects), "stores": sorted(stores),
                 "consumes": sorted(consumes), "elems": sorted(self.s_elems),
-                "invokes": sorted(self.s_invokes), "cloargs": sorted(self.s_cloargs),
+                "invokes": sorted(self.s_invokes), "cloargs": sorted(self.s_cloargs), "cloends": sorted(self.s_cloends),
                 "detaches": sorted(self.s_detaches), "shares": sorted(self.s_shares),
                 "regions": sorted(self.s_regions), "selfholds": sorted(self.s_selfholds),
                 "deep": sorted(self.s_deep, key=repr),
@@ -10370,7 +10509,7 @@ def initial_summary(prog, fn):
     return {"modes": list(fn.modes), "res": "none" if fn.ret is None or T.is_scalar(fn.ret) or fn.ret[0] in VIEW_TYPES else "own",
             "lends": [], "rholds": [], "effects": [], "stores": [],
             "consumes": [k for k, m in enumerate(fn.modes) if m == "sink"], "elems": [], "invokes": [],
-            "cloargs": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": []}
+            "cloargs": [], "cloends": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": []}
 
 
 def check_program(prog):
@@ -10535,6 +10674,6 @@ def merge_summary(a, b):
     """Summaries only grow, so the fixpoint terminates."""
     order = {"none": 0, "own": 1, "lent": 2}
     out = {"modes": a["modes"], "res": a["res"] if order[a["res"]] >= order[b["res"]] else b["res"]}
-    for key in ("lends", "rholds", "effects", "stores", "consumes", "elems", "invokes", "cloargs", "regions", "selfholds", "rclos", "sclos", "calllends", "detaches", "shares", "gone", "mixed", "stale", "credits", "keeps", "catches", "putback", "twice", "deep", "rmoves", "gives"):
+    for key in ("lends", "rholds", "effects", "stores", "consumes", "elems", "invokes", "cloargs", "cloends", "regions", "selfholds", "rclos", "sclos", "calllends", "detaches", "shares", "gone", "mixed", "stale", "credits", "keeps", "catches", "putback", "twice", "deep", "rmoves", "gives"):
         out[key] = sorted(set(map(tuple_ify, a.get(key, ()))) | set(map(tuple_ify, b.get(key, ()))), key=repr)
     return out
