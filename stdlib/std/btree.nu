@@ -846,7 +846,7 @@ $ `stdlib/core/box.nu`
             : ( BtRelease K V ) rest @ ( BtRelease K V ) { c }
             ( __bt_release_all [K V] c )
             ( mem_forget rest )
-        } { ? == 0 ( nurl_exiting ) { ( __bt_drop_rec [K V] root ) } {} }
+        } { ( __bt_drop_rec [K V] root ) }
     }
 }
 

@@ -564,11 +564,3 @@
 
 // libc: print a string + newline to stdout.
 & `c` @ puts s text → i32
-
-// ── The end of a program ───────────────────────────────────────────
-
-// 1 while `main`, on its way out, drops what it still holds and the drop
-// can do nothing but release memory (nurlc marks those drops, "The drops main
-// ends with"). A container that walks its own entries to drop them asks this
-// first and leaves them: the process gives the memory back itself.
-& `c` @ nurl_exiting → i

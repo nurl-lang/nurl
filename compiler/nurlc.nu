@@ -153307,7 +153307,6 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( __emit_rt_decl syms `declare i64    @nurl_put_float(i8* nocapture nofree, double) "nurl.raw"="1"` )
     // Is the program on its way out (__xd_main)? What a container asks before
     // it walks its entries to drop them.
-    ( __emit_rt_decl syms `declare i64    @nurl_exiting()` )
     ( __emit_rt_decl syms `declare i64    @nurl_byte_substr(i8* nocapture nofree, i64, i8* nocapture nofree, i64) "nurl.value-only"="1 3" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare i64    @nurl_count_byte(i8* nocapture nofree, i64, i64) "nurl.value-only"="1 2" "nurl.raw"="1"` )
     ( __emit_rt_decl syms `declare double @nurl_fast_atof(i8* nocapture nofree, i64) "nurl.value-only"="1" "nurl.raw"="1"` )
@@ -154212,7 +154211,6 @@ unsafe @ __canon_key_ask s path → s {
     ( nurl_sym_def syms `nurl_bytes_same` `i64` )
     ( nurl_sym_def syms `nurl_put_int` `i64` )
     ( nurl_sym_def syms `nurl_put_float` `i64` )
-    ( nurl_sym_def syms `nurl_exiting` `i64` )
     ( nurl_sym_def syms `nurl_byte_substr` `i64` )
     ( nurl_sym_def syms `nurl_count_byte` `i64` )
     ( nurl_sym_def syms `nurl_fast_atof` `double` )
@@ -164345,12 +164343,11 @@ unsafe @ __ir_fold_range i st i en i part → v {
 //
 // So the drops at a return of `main` that release memory and do nothing else
 // are written between two calls, nurl_exit_begin and nurl_exit_end, and
-// between them the runtime does not go through a container's elements
-// (nurl__vec_drop_elems, and `( nurl_exiting )` where a container of the
-// library walks its own). The drops are there as before, each owner's on
+// between them the runtime does not go through a Vec's elements
+// (nurl__vec_drop_elems). The drops are there as before, each owner's on
 // every path, and one that may do anything a program could see - a `% Drop`,
-// a file closed, a lock, a reference count - is outside the calls and does
-// it. Which is which is read off the finished module, from everything the
+// a write to memory another value may read, a file closed, a lock, a reference
+// count - is outside the calls and does it. Which is which is read off the finished module, from everything the
 // drop can reach (__xd_frees_only): no knowledge of a type is asked for, and
 // what is not known is not skipped.
 //
@@ -164363,17 +164360,21 @@ unsafe @ __ir_fold_range i st i en i part → v {
 // define as a function, still be one that only releases memory?
 @ __xd_harmless s nm → b {
     ? == 0 ( nurl_str_len nm ) { ^ F } {}
-    // constants of the module's own (`@.str.N`, `@.__nurl_k.N`), intrinsics
+    // constants of the module's own (`@.str.N`, `@.__nurl_k.N`)
     ? == 46 ( nurl_str_get nm 0 ) { ^ T } {}
-    ? != 0 ( nurl_str_starts nm `llvm.` ) { ^ T } {}
-    ^ | | | ( seq nm `nurl_free_nonnull` ) ( seq nm `nurl_vec_drop` ) | ( seq nm `nurl_vec_drop_dtor` ) ( seq nm `nurl_empty_blk` ) | ( seq nm `nurl_journal_forget_slot` ) | ( seq nm `nurl_journal_forget` ) ( seq nm `nurl_exiting` )
+    // intrinsics that compute or tell LLVM something, not those that write
+    ? != 0 ( nurl_str_starts nm `llvm.` ) {
+        ? | | | != 0 ( nurl_str_starts nm `llvm.lifetime.` ) != 0 ( nurl_str_starts nm `llvm.dbg.` ) ( seq nm `llvm.assume` ) != 0 ( nurl_str_starts nm `llvm.expect.` ) { ^ T } {}
+        ^ | | != 0 ( nurl_str_starts nm `llvm.smin.` ) != 0 ( nurl_str_starts nm `llvm.smax.` ) | != 0 ( nurl_str_starts nm `llvm.umin.` ) != 0 ( nurl_str_starts nm `llvm.umax.` )
+    } {}
+    ^ | | | ( seq nm `nurl_free_nonnull` ) ( seq nm `nurl_vec_drop` ) | ( seq nm `nurl_vec_drop_dtor` ) ( seq nm `nurl_empty_blk` ) | ( seq nm `nurl_journal_forget_slot` ) ( seq nm `nurl_journal_forget` )
 }
 
 // Is there a call through a pointer in the module's line [p, le), or an
-// instruction other threads can see? (A direct call names an `@` before its
+// instruction someone else can see, another thread or a device (`volatile`)? (A direct call names an `@` before its
 // arguments; a `%name(` is a pointer called.)
 @ __xd_line_opaque i p i le → b {
-    ? | >= ( __fold_find p le `atomic` 6 0 ) 0 | >= ( __fold_find p le `fence ` 6 0 ) 0 >= ( __fold_find p le ` asm ` 5 2 ) 0 { ^ T } {}
+    ? | | >= ( __fold_find p le `atomic` 6 0 ) 0 >= ( __fold_find p le ` volatile ` 10 0 ) 0 | >= ( __fold_find p le `fence ` 6 0 ) 0 >= ( __fold_find p le ` asm ` 5 2 ) 0 { ^ T } {}
     : i c ( __fold_find p le `call ` 5 0 )
     ? < c 0 { ^ >= ( __fold_find p le `invoke ` 7 2 ) 0 } {}
     : ~ i q + + p c 5
@@ -164389,10 +164390,61 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ T
 }
 
+// The `%name` at q, or `` where there is none.
+@ __xd_reg_at i q i le → s {
+    ? | >= q le != 37 ( __fold_byte q ) { ^ `` } {}
+    : ~ i e + q 1
+    ~ & < e le ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
+    ^ ( __bsv_text q e )
+}
+
+// The place of the first operand `%name` of a pointer type from p on, or -1.
+@ __xd_ptr_operand i p i le → i {
+    : i t ( __fold_find p le `* %` 3 0 )
+    : i o ( __fold_find p le `ptr %` 5 0 )
+    ? < t 0 { ^ ? < o 0 -1 + + p o 4 } {}
+    ^ ? < o 0 + + p t 2 ( __min_i + + p t 2 + + p o 4 )
+}
+
+// The module's line [p, le) of a function: does it write to memory that is not
+// a variable of the function's own? `own` holds the names the lines before it gave
+// to addresses in those: an `alloca`, and a part or another type of one. What
+// is stored anywhere else, through a parameter or an address read from memory,
+// may be read after the drop.
+@ __xd_writes_elsewhere i own i p i le → b {
+    ? ( __fold_at p `  store ` 8 ) {
+        // `  store T V, T* %dst[, align N]`: the last pointer operand, with
+        // nothing but the alignment after it
+        : ~ i d -1
+        : ~ i k ( __xd_ptr_operand p le )
+        ~ >= k 0 {
+            = d k
+            = k ( __xd_ptr_operand k le )
+        }
+        ? < d 0 { ^ T } {}
+        : s dst ( __xd_reg_at d le )
+        : i after + d ( nurl_str_len dst )
+        ? & < after le ! ( __fold_at after `, align ` 8 ) { ^ T } {}
+        ^ == 0 ( nurl_str_len ( nurl_sym_get own dst ) )
+    } {}
+    ? >= ( __fold_find p le ` store ` 7 0 ) 0 { ^ T } {}
+    : s r ( __xd_reg_at + p 2 le )
+    : i n ( nurl_str_len r )
+    ? == n 0 { ^ F } {}
+    : i v + + p 2 n
+    ? ( __fold_at v ` = alloca ` 10 ) { ( nurl_sym_def own r `1` ) ^ F } {}
+    ? | ( __fold_at v ` = getelementptr ` 17 ) ( __fold_at v ` = bitcast ` 11 ) {
+        : i b ( __xd_ptr_operand v le )
+        ? & >= b 0 != 0 ( nurl_str_len ( nurl_sym_get own ( __xd_reg_at b le ) ) ) { ( nurl_sym_def own r `1` ) } {}
+    } {}
+    ^ F
+}
+
 // Does the function `root` release memory and nothing else? Everything it
 // reaches - by a call or by its address, a container's element thunk - is a
-// function of this module that calls through no pointer and touches nothing
-// other threads see, and all that is not of this module is in __xd_harmless.
+// function of this module that calls through no pointer, writes to its own
+// variables alone and touches nothing other threads see, and all that is not of
+// this module is in __xd_harmless.
 // (`starts` and `ends`: where each function of the module lies in its text.)
 @ __xd_frees_only s root ( Slice i ) starts ( Slice i ) ends → b {
     : i r ( __dce_index_of root )
@@ -164405,19 +164457,20 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ~ < qh ( vec_len [i] todo ) {
         : i f ( vec_at [i] todo qh )
         : i en ( slice_at [i] ends f )
+        : i own ( nurl_sym_new )
         // (past the `define` line, whose first `@` is the function itself)
         : ~ i p + ( __mp_eol ( slice_at [i] starts f ) en ) 1
         ~ < p en {
             : i le ( __mp_eol p en )
             ? & < p le != 59 ( __fold_byte p ) {
-                ? ( __xd_line_opaque p le ) { ^ F } {}
+                ? | ( __xd_line_opaque p le ) ( __xd_writes_elsewhere own p le ) { ( nurl_sym_free own ) ^ F } {}
                 : ~ i a ( __fold_next p le 64 )
                 ~ < a le {
                     : ~ i q + a 1
                     ~ & < q le ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
                     : s nm ( __bsv_text + a 1 q )
                     : i fi ( __dce_index_of nm )
-                    ? < fi 0 { ? ! ( __xd_harmless nm ) { ^ F } {} } {
+                    ? < fi 0 { ? ! ( __xd_harmless nm ) { ( nurl_sym_free own ) ^ F } {} } {
                         ? == 0 ( vec_at [i] seen fi ) { ( vec_put [i] seen fi 1 ) ( vec_push [i] todo fi ) } {}
                     }
                     = a ( __fold_next q le 64 )
@@ -164425,6 +164478,7 @@ unsafe @ __ir_fold_range i st i en i part → v {
             } {}
             = p + le 1
         }
+        ( nurl_sym_free own )
         = qh + qh 1
     }
     ^ T

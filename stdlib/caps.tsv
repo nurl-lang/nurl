@@ -247,7 +247,6 @@ nurl_pid	sys.info	reads facts about the host, the user or other processes
 nurl_rand_id	random+panic	reads the operating system's randomness; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_stdout_ok	stdio.out	writes to the process's standard output
 nurl_free	mem	allocates, shares or releases memory of the process
-nurl_exiting	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_fs_rename	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_fs_tempdir	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_fstat_into	fs.meta	reads names and metadata of files and directories, or watches them

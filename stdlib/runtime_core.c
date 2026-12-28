@@ -11772,9 +11772,6 @@ NURL_TLS_FN void nurl_exit_begin(void) {
 #endif
 }
 NURL_TLS_FN void nurl_exit_end(void) { nurl__exit_drops = 0; }
-/* 1 between them: what a container of the library asks before it walks its
- * own entries to drop them. */
-NURL_TLS_FN long long nurl_exiting(void) { return nurl__exit_drops; }
 __attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*elem_drop)(void*), long long elem_size) {
     if (nurl__exit_drops) return;
     long long *c = (long long*)ctl;

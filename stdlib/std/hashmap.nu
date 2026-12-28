@@ -333,8 +333,6 @@ $ `stdlib/std/slots.nu`
             ( __map_release [K V] c . rest next )
             ( mem_forget rest )
         } {
-            // (Nothing a program could see the lack of, when it is ending.)
-            ? != 0 ( nurl_exiting ) { ^ } {}
             : *K keys # *K ( raw_block_ptr . t keys )
             : *V vals # *V ( raw_block_ptr . c vals )
             : *u states # *u ( raw_block_ptr . t states )

@@ -8,10 +8,11 @@ public import B.Vec
 # The drops `main` ends with
 
 When `main` returns, the process gives all its memory back. A drop there that
-can do nothing but release memory leaves a container's elements to that
-(`nurl_exiting`, asked by the runtime's `Vec` drop, `HashMap`, `Set` and
-`BTreeMap`; nurlc marks the drops, "The drops main ends with"): the blocks the
-elements own are not freed, the container's own are.
+can do nothing but release memory leaves the elements of a `Vec` to that (the
+runtime's `nurl__vec_drop_elems`; nurlc marks the drops, "The drops main ends
+with"): the blocks the elements own are not freed, nor are the buffer and the
+control block of a `Vec` whose elements own any. Below, `elems` are the
+blocks a drop leaves and `own` those it frees.
 
 So the binary of an accepted program can end with blocks live that the
 program's drops, as A2 runs them, release (`A2.no_leak_end`). What this file
@@ -20,7 +21,7 @@ does the one that leaves the elements (`exitDrop_ok`), and after it every
 block that is live after the full one is live, with the same cells: what is
 left of the run, the other drops of `main` among them, reads the same and can
 free and store all it could (`exitDrop_load`, `exitDrop_later`). The blocks
-left are exactly the elements' (`exitDrop_left`).
+left are exactly `elems` (`exitDrop_left`).
 
 That a drop is one of those (that it releases memory and does nothing else a
 program can see) is nurlc's reading of the module it wrote. It is not proved
@@ -40,11 +41,12 @@ def releaseAll (h : Heap α) : List Nat → Option (Heap α)
   | [] => some h
   | b :: bs => (h.free b).bind fun h1 => releaseAll h1 bs
 
-/-- A container's drop: the blocks its elements own, then its own. -/
+/-- A container's drop: the blocks `elems`, which `main`'s last drop leaves, then
+    the others. -/
 def fullDrop (h : Heap α) (elems own : List Nat) : Option (Heap α) :=
   releaseAll h (elems ++ own)
 
-/-- The drop `main` ends with: its own only. -/
+/-- The drop `main` ends with: the others only. -/
 def exitDrop (h : Heap α) (own : List Nat) : Option (Heap α) := releaseAll h own
 
 /-- `h2` is `h1` with, maybe, more blocks live: the same cells, sizes and

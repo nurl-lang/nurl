@@ -27,6 +27,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CLANG="${CLANG:-clang}"
+TIMEOUT="$(command -v timeout || command -v gtimeout)" || { echo "alloc_threads: needs timeout (on macOS: brew install coreutils)"; exit 1; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail() { echo "alloc_threads: FAIL — $1"; exit 1; }
@@ -79,7 +80,7 @@ read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
 "$CLANG" -O2 "${flags[@]}" "$WORK/t.c" "$ROOT/stdlib/runtime.c" -o "$WORK/t" "${libs[@]}" 2> "$WORK/err" \
     || { cat "$WORK/err"; fail "the program does not build"; }
 for run in 1 2 3; do
-    out="$(timeout 120 "$WORK/t" 2>&1)"; rc=$?
+    out="$("$TIMEOUT" 120 "$WORK/t" 2>&1)"; rc=$?
     { [ $rc = 0 ] && [ "$out" = ok ]; } || fail "run $run: exit $rc: $(tail -1 <<< "$out")"
 done
 echo "alloc_threads: ok"

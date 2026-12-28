@@ -338,11 +338,13 @@ are live, the model's heap and A2's allocation map are related by
 
 The leak claims are about the drops a program runs. The binary runs them all
 but one kind: when `main` returns, a drop that can do nothing but release
-memory leaves a container's elements for the process to give back
+memory leaves the elements of a `Vec` for the process to give back, and the
+`Vec`'s buffer and control block with them
 ([`docs/MEMORY.md`](../docs/MEMORY.md), "Where values are dropped"). `B.exitDrop_ok`,
 `B.exitDrop_load` and `B.exitDrop_later` say that the rest of the run is the
-same with and without it, and `B.exitDrop_left` that the blocks left live are
-the elements' and no other.
+same with and without it, whichever of its blocks it leaves, and
+`B.exitDrop_left` that the blocks left live are those and no other. That the
+runtime leaves these blocks is read off its C, not proved.
 
 Leaves out: that the models are the library's code (they follow it by
 inspection); that a drop nurlc marks as one `main` ends with only releases
