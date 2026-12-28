@@ -5173,6 +5173,36 @@ static int nurl__cache_push(void *p);
  * The three the inlined paths touch go through one-instruction accesses
  * (NURL_TLS_LD / _ST), so a fiber that moved to another thread between two
  * allocations uses that thread's. */
+/* A large buffer - a file read whole, a table, the text of a document - is
+ * written from end to end, and asked for in huge pages: a fault then brings
+ * in 2 MiB where it brought 4 KiB, and one translation serves the 512 pages
+ * that took one each. Most systems hand them only to memory that asks
+ * (`madvise` in /sys/kernel/mm/transparent_hugepage/enabled); where there are
+ * none the call fails and nothing changes. Not for a buffer that grows: its
+ * end is not written yet, and a copy of it in the next size soon is (measured:
+ * 4 to 7 % slower on a text built by appending). And zeroed memory may be a
+ * table written here and there: past 256 MiB it stays in the pages the system
+ * hands out unasked. */
+#if defined(__linux__) && !defined(__wasi__)
+#  include <sys/mman.h>
+#endif
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+#  define NURL__HUGE        ((size_t)1 << 22)
+#  define NURL__HUGE_ZEROED ((size_t)1 << 28)
+__attribute__((noinline))
+static void *nurl__huge(void *p, size_t n) {
+    uintptr_t from = ((uintptr_t)p + 4095) & ~(uintptr_t)4095, to = ((uintptr_t)p + n) & ~(uintptr_t)4095;
+    int e = errno;
+    madvise((void *)from, to - from, MADV_HUGEPAGE);
+    errno = e;
+    return p;
+}
+#else
+#  define NURL__HUGE        (~(size_t)0)
+#  define NURL__HUGE_ZEROED (~(size_t)0)
+static inline void *nurl__huge(void *p, size_t n) { (void)n; return p; }
+#endif
+
 #ifdef NURL__TILED
 enum {
     NURL__TL_CLASSES = 32,                     /* blocks of 24, 40, … 520 bytes */
@@ -5245,6 +5275,23 @@ static void *nurl__tl_cut(size_t c) {
     if (link) { *link = NULL; nurl__tl_room[c] -= (unsigned)(k - 1); }
     return p;
 }
+/* The pages of a region of full size, asked for at once: it is cut from its
+ * first byte to its last, so each of its sixteen pages is about to be written
+ * and would be a fault of its own (a program that builds a large document
+ * spent two fifths of its time in them). Pages that are there already cost the
+ * look; a kernel without the request (Linux 5.14 has it) is asked once. */
+static void nurl__tl_populate(char *p, size_t n) {
+#if defined(__linux__)
+    static int no = 0;
+    uintptr_t from = ((uintptr_t)p + 4095) & ~(uintptr_t)4095, to = ((uintptr_t)p + n) & ~(uintptr_t)4095;
+    if (to <= from || __atomic_load_n(&no, __ATOMIC_RELAXED)) return;
+    int e = errno;
+    if (madvise((void *)from, to - from, 23 /* MADV_POPULATE_WRITE */) != 0) __atomic_store_n(&no, 1, __ATOMIC_RELAXED);
+    errno = e;
+#else
+    (void)p; (void)n;
+#endif
+}
 /* The thread's cache opened: its exit hook put in place, then its budgets
  * handed out. (The caller has asked whether the cache is on and the size
  * word vouched for.) */
@@ -5259,7 +5306,10 @@ static void nurl__tl_open(void) {
 __attribute__((noinline))
 static void *nurl__tl_miss(size_t n) {
     size_t c = nurl__tl_class(n);
-    if (c >= NURL__TL_CLASSES || !nurl__sc_live() || !__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) return malloc(n);
+    if (c >= NURL__TL_CLASSES || !nurl__sc_live() || !__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) {
+        void *p = malloc(n);
+        return n < NURL__HUGE ? p : nurl__huge(p, n);
+    }
     if (!nurl__tl_ctr) nurl__tl_open();
     if (!nurl__tl_rest[c].left) {
         size_t size = 32 + 16 * c;
@@ -5270,6 +5320,7 @@ static void *nurl__tl_miss(size_t n) {
         if (NURL__SC_HDR_ODD(h)) return p;     /* a mapping of its own: one block */
         nurl__tl_rest[c].at = p;
         nurl__tl_rest[c].left = h & ~(size_t)15;
+        if (nurl__tl_rest[c].left >= NURL__TL_REGION - size) nurl__tl_populate(p, nurl__tl_rest[c].left);
         /* What is cut for a class the class may keep: a program that builds
          * and drops the same things again and again finds them all in its
          * freelists. Up to a bound, past which a release is libc's to merge
@@ -5360,7 +5411,8 @@ static void *nurl__zalloc_miss(long long bytes) {
      * need no clearing.) */
     if (nurl__tl_class((size_t)bytes) >= NURL__TL_CLASSES) {
         nurl__actr_bump(&nurl__actr_slot()->alloc);
-        return calloc(1, (size_t)bytes);
+        void *p = calloc(1, (size_t)bytes);
+        return (size_t)bytes < NURL__HUGE || (size_t)bytes > NURL__HUGE_ZEROED ? p : nurl__huge(p, (size_t)bytes);
     }
     return memset(nurl__alloc_miss(bytes), 0, (size_t)bytes);
 }
