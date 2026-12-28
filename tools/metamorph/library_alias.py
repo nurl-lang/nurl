@@ -77,7 +77,10 @@ def compile_one(path):
 
 
 def errors(text, path):
-    """The diagnostics, whole, by text: the columns are what an alias moves."""
+    """The diagnostics, whole, by text: the columns are what an alias moves, and
+    the directory is the comparison's own (a sibling module stands there too)."""
+    text = text.replace(os.path.dirname(path) + os.sep, "")
+    path = os.path.basename(path)
     found = re.findall(r"error: (.*)", re.sub(re.escape(path) + r"(?::\d+:\d+)?", "HERE", text))
     return sorted(e.replace(ALIAS + "::", "") for e in found
                   if not re.match(r"(aborting due to|compilation aborted)", e))

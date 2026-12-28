@@ -71722,8 +71722,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ? == 0 ( nurl_str_len al ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        // (…through a name of such a name, `: String x w`: AGORA-1945)
-        ? && ! ( seq w src ) ( __plp_of syms w ) { ( __link_owner_cursor syms ptr w ) } { ( mem_udrop_link_alias syms ptr w ) }
+        // (Not over a name of such a name, `: String x w`: what that is a cursor over
+        // is in this list as well. AGORA-1945)
+        ? ! ( __plp_of syms w ) { ( mem_udrop_link_alias syms ptr w ) } {}
     }
 }
 
