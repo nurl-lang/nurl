@@ -378,6 +378,39 @@ $ `stdlib/core/char.nu`
     ^ @ ( Vec u ) { . str ctl }
 }
 
+// An empty byte buffer with room for `n` bytes that exist (a copy's source
+// and its NUL), as _vec_with_room makes one. A short one lies in its
+// handle's own block, the packed layout of string_from_bytes_packed: one
+// allocation, not two, and its bytes beside the length that is read before
+// them. The block is one of the allocator's sizes (sixteen bytes apart, 8
+// past a multiple of them), and what the bytes leave of it is capacity.
+// Past 488 bytes the copy outweighs the second block, and a buffer of its
+// own can still be grown in place.
+inline @ __sbuf_with_room i n → ( Vec u ) {
+    ? > n 488 { ^ ( _vec_with_room [u] n ) } {}
+    : i cap & + ? > n 1 n 1 15 -16
+    : s ctl ( nurl_alloc + 24 cap )
+    ( nurl_vctl_set ctl 0 + # i ctl 24 )
+    ( nurl_vctl_set ctl 1 0 )
+    ( nurl_vctl_set ctl 2 cap )
+    ^ @ ( Vec u ) { ctl }
+}
+
+// src[0..n) and a NUL in a block of their own, for 0 <= n < 16: most words,
+// fields and keys. The block's size is known here and the bytes are one move
+// of sixteen: read as they are where `room` bytes from src on may be read,
+// else a load of the length that is there.
+inline @ __string_short * u src i n i room → String {
+    : s ctl ( nurl_alloc 40 )
+    : *u dst # *u + # i ctl 24
+    ( nurl_vctl_set ctl 0 # i dst )
+    ( nurl_vctl_set ctl 1 n )
+    ( nurl_vctl_set ctl 2 16 )
+    ? >= room 16 { ( nurl_v128_st # s dst ( nurl_v128_ld # s src ) ) } { ( nurl_v128_st # s dst ( nurl_v128_ldn # s src n ) ) }
+    = . dst n # u 0
+    ^ @ String { ctl }
+}
+
 // Append the raw NUL-terminated bytes of `raw` onto str's buffer. Caller
 // is responsible for the post-mutation `_string_seal`.
 @ __string_append_raw String str s raw → v {
@@ -422,7 +455,7 @@ $ `stdlib/core/char.nu`
 // ── Constructors ────────────────────────────────────────────────────
 
 @ string_new → String {
-    : ( Vec u ) tmp ( _vec_with_room [u] 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room 32 )
     : *u p ( vec_data [u] tmp )
     : u zero # u 0
     = . p 0 zero
@@ -469,7 +502,7 @@ raw @ string_stash i kind sink String str i max → v {
 // that exist elsewhere (a copy's source, the parts of a concatenation),
 // or a small constant. No check, no panic (_vec_with_room).
 @ _string_with_room i n → String {
-    : ( Vec u ) tmp ( _vec_with_room [u] + ? > n 0 n 0 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + ? > n 0 n 0 1 )
     : *u p ( vec_data [u] tmp )
     : u zero # u 0
     = . p 0 zero
@@ -478,7 +511,7 @@ raw @ string_stash i kind sink String str i max → v {
 
 @ string_from s raw → String {
     : i n ( nurl_str_len raw )
-    : ( Vec u ) tmp ( _vec_with_room [u] + n 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room ? < n 31 32 + n 1 )
     : *u src # *u raw
     : *u dst ( vec_data [u] tmp )
     ( nurl_memcpy dst src n )
@@ -542,8 +575,9 @@ raw @ string_stash i kind sink String str i max → v {
 // raw `s` and calling `string_from`, because it avoids a strlen scan
 // and an extra malloc/free pair.
 @ string_from_bytes * u src i n → String {
+    ? < # u64 n 16 { ^ ( __string_short src n 0 ) } {}
     : i len ? > n 0 n 0
-    : ( Vec u ) tmp ( _vec_with_room [u] + len 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + len 1 )
     : *u dst ( vec_data [u] tmp )
     ? > len 0 {
         ( nurl_memcpy dst src len )
@@ -567,6 +601,7 @@ raw @ string_stash i kind sink String str i max → v {
 // pays for an unpacking copy. Mutate-heavy paths should keep using
 // `string_from_bytes`.
 @ string_from_bytes_packed * u src i n → String {
+    ? < # u64 n 16 { ^ ( __string_short src n 0 ) } {}
     : i len ? > n 0 n 0
     : i cap + len 1
     : i total + 24 cap
@@ -1024,8 +1059,9 @@ raw @ string_commit String str i n → v {
     ? < n 0 { = n 0 } {}
     // Against the room left: `start + n` wraps for a length near i64 max.
     ? > n - slen start { = n - slen start } {}
+    ? < n 16 { ^ ( __string_short # *u + # i ( string_data str ) start n - ( nurl_vctl_get . str ctl 2 ) start ) } {}
 
-    : ( Vec u ) tmp ( _vec_with_room [u] + n 1 )
+    : ( Vec u ) tmp ( __sbuf_with_room + n 1 )
     : *u dst ( vec_data [u] tmp )
     ? > n 0 {
         : *u src # *u ( string_data str )

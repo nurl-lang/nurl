@@ -11805,8 +11805,19 @@ void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) 
     long long *c = (long long*)ctl;
     long long len = c[1] > 0 ? c[1] : 0;
     long long bytes = len * elem_size;
-    long long *n = (long long*)nurl_zalloc(24);
-    char *data = (char*)nurl_alloc(bytes + 1);
+    long long *n;
+    char *data;
+    /* A short copy lies in its handle's own block, the packed layout
+     * (core/string.nu, __sbuf_with_room: a buffer up to 488 bytes there,
+     * and here). An element of 16 bytes or more may ask for more than the
+     * 8-byte alignment of that place, and has a buffer of its own. */
+    if (elem_size < 16 && bytes < 488) {
+        n = (long long*)nurl_alloc(24 + bytes + 1);
+        data = (char*)(n + 3);
+    } else {
+        n = (long long*)nurl_alloc(24);
+        data = (char*)nurl_alloc(bytes + 1);
+    }
     if (bytes > 0) memcpy(data, (void*)(intptr_t)c[0], (size_t)bytes);
     data[bytes] = 0;
     n[0] = (long long)(intptr_t)data;

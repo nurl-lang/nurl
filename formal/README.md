@@ -272,7 +272,7 @@ run of the proof in CI has it in its summary.
 | Module | Library code | Main theorems |
 |---|---|---|
 | `B/Vec.lean` | `Vec`: push with growth, get, store, pop, insert, remove, truncate, swap, reserve, append, free; a borrowed view's push; the packed layout | `B.push_refines`, `B.vpush_ok`, `B.releaseFrom_ok`, `B.packedPush_ok` |
-| `B/String.lean` | `String`: the NUL discipline over `Vec u` | `B.pushBytes_ok`, `B.data_ok` |
+| `B/String.lean` | `String`: the NUL discipline over `Vec u`; the packed layout every short one has | `B.pushBytes_ok`, `B.packedPushBytes_ok`, `B.packedPushBytes_release`, `B.data_ok` |
 | `B/Rc.lean` | `rcbox`, behind `Shared` and every library handle | `B.rcRelease_ok` |
 | `B/Map.lean` | `HashMap`: probing, growth, release | `B.set_probe_answers`, `B.grow_ok`, `B.release_ok` |
 | `B/Arc.lean` | `Arc` and `Weak` | `B.arcDrop_ok`, `B.upgrade_ok` |
