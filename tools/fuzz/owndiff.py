@@ -37,6 +37,7 @@ import hashlib
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -297,32 +298,40 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count())
     ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'owndiff'))
     a = ap.parse_args()
+    if a.n < 1:
+        ap.error('--n: at least one program')
     if a.show:
         seed, _, i = a.show.rpartition('.')
         print(source(seed, int(i)), end='')
         return 0
     mine = os.path.abspath(os.environ.get('NURLC', os.path.join(ROOT, 'build', 'nurlc')))
-    # (the compilers run from the checkout's root)
     a.out = os.path.abspath(a.out)
     os.makedirs(a.out, exist_ok=True)
     count = collections.Counter()
     with tempfile.TemporaryDirectory() as tmp:
         try:
             theirs = os.path.abspath(a.other) if a.other else os.path.join(base_root(a.base, tmp), 'build', 'nurlc')
+            # (copies: a build may put another compiler in the place of either meanwhile)
+            theirs = shutil.copy2(theirs, os.path.join(tmp, 'theirs'))
+            mine = shutil.copy2(mine, os.path.join(tmp, 'mine'))
 
             def one(i):
-                path = os.path.join(a.out, f'{a.seed}.{i}.nu')
+                path = os.path.join(tmp, f'{a.seed}.{i}.nu')
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write(source(a.seed, i))
                 x, y = say(theirs, path), say(mine, path)
                 found = x[2].count(b': error: ')
                 if {x[0], y[0]} - {0, 1}:
-                    return 'crash', x[0], found, path
-                if x == y:
+                    how = 'crash'
+                elif x == y:
+                    how = 'same'
+                else:
+                    how = 'words' if x[:2] == y[:2] and findings(x[2]) == findings(y[2]) else 'verdict'
+                if how == 'same':
                     os.unlink(path)
-                    return 'same', x[0], found, path
-                alike = x[:2] == y[:2] and findings(x[2]) == findings(y[2])
-                return 'words' if alike else 'verdict', x[0], found, path
+                else:
+                    path = shutil.move(path, os.path.join(a.out, os.path.basename(path)))
+                return how, x[0], found, path
             with cf.ThreadPoolExecutor(a.jobs) as ex:
                 for how, code, found, path in ex.map(one, range(a.n)):
                     count[how] += 1

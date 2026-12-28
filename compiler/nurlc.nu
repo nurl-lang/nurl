@@ -3084,11 +3084,15 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_xa_lex 0
 : ~ i g_xa_from 0
 : ~ i g_xa_to 0
-// The stretches of the source where no way out was found for a literal, the nearest
-// last: the lexer, where one begins, where it ends (__exit_ahead).
-: ~ i g_xe_clear -1
+// The stretches of the source where it is known for a literal whether a way out
+// follows, the nearest last: the lexer, where one begins, where it ends, and 1 if
+// none follows, 2 if one does (__exit_ahead).
+: ~ i g_xe_known -1
 // The closures that such a walk passed over, where each begins and ends.
 : ~ i g_xe_cuts -1
+// The brackets it went into and the closures, where each begins and ends, but for
+// what is inside one that was closed: -1 for the end of one still open.
+: ~ i g_xe_groups -1
 // The payload with no copy last read out of what a `?` or a `??` picked by name
 // (eng_picks): its line, the names, and the value matched.
 : ~ i g_pick_line -1
@@ -47410,9 +47414,11 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     : ~ i clear from
     ? && && == g_xa_lex ( nurl_lex_id lex ) >= from g_xa_from < from g_xa_to { ^ F } {}
     ? ! panics {
-        ? < g_xe_cuts 0 { = g_xe_cuts ( wv_new ) = g_xe_clear ( wv_new ) } {}
-        ? ( __ahead_known ( nurl_lex_id lex ) from ) { ^ F } {}
+        ? < g_xe_cuts 0 { = g_xe_cuts ( wv_new ) = g_xe_groups ( wv_new ) = g_xe_known ( wv_new ) } {}
+        : i known ( __ahead_known ( nurl_lex_id lex ) from )
+        ? != known 0 { ^ == known 2 } {}
         ( wv_trunc g_xe_cuts 0 )
+        ( wv_trunc g_xe_groups 0 )
     } {}
     : ~ i depth 0
     : ~ b found F
@@ -47424,22 +47430,25 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
         ? == tt TT_COLON { = binds T } {}
         ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK {
             = depth + depth 1
-            ? && panics == tt TT_LPAREN { = found T = done T } {}
+            ? panics { ? == tt TT_LPAREN { = found T = done T } {} } { ( wv_push g_xe_groups ( nurl_lex_cur_start lex ) ) ( wv_push g_xe_groups -1 ) }
         } {
             ? | | == tt TT_RPAREN == tt TT_RBRACE == tt TT_RBRACK {
                 = depth - depth 1
-                ? < depth 0 { = done T } {}
+                ? < depth 0 { = done T } { ? ! panics { ( __ahead_closed + ( nurl_lex_cur_start lex ) 1 ) } {} }
             } {
                 ? && panics | | | == tt TT_SLASH == tt TT_PERCENT == tt TT_EQ && == tt TT_DOT || binds ( __dot_may_panic lex syms ) { = found T = done T } {}
                 ? | | == tt TT_CARET == tt TT_BREAK == tt TT_CONTINUE { = found T = done T } {
                     ? == tt TT_EOF { = done T } {
                         ? == tt TT_BACKSLASH {
                             ? == ( __value_tt lex syms ) TT_BACKSLASH {
-                                ? ! panics { ( wv_push g_xe_cuts ( nurl_lex_cur_start lex ) ) } {}
+                                : i at ( nurl_lex_cur_start lex )
                                 ~ && != ( nurl_lex_type lex ) TT_LBRACE != ( nurl_lex_type lex ) TT_EOF { ( nurl_lex_advance lex ) }
                                 ( skip_balanced lex )
                                 = clear ( nurl_lex_cur_start lex )
-                                ? ! panics { ( wv_push g_xe_cuts clear ) } {}
+                                ? ! panics {
+                                    ( wv_push g_xe_cuts at ) ( wv_push g_xe_cuts clear )
+                                    ( wv_push g_xe_groups at ) ( wv_push g_xe_groups clear )
+                                } {}
                                 continue
                             } { = found T = done T }
                         } {}
@@ -47452,40 +47461,55 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     // (What may panic goes by the names known by now, and more of them are further
     // on: only what follows the last closure is kept. A `^` or a try is one whatever
     // is known: a literal keeps all that was walked.)
-    ? ! found {
-        ? panics { = g_xa_lex ( nurl_lex_id lex ) = g_xa_from clear = g_xa_to ( nurl_lex_cur_start lex ) } { ( __ahead_learn ( nurl_lex_id lex ) from ( nurl_lex_cur_start lex ) ) }
-    } {}
+    : i to ( nurl_lex_cur_start lex )
+    ? panics {
+        ? ! found { = g_xa_lex ( nurl_lex_id lex ) = g_xa_from clear = g_xa_to to } {}
+    } { ? found { ( __ahead_learn ( nurl_lex_id lex ) from + to 1 g_xe_groups 2 ) } { ( __ahead_learn ( nurl_lex_id lex ) from to g_xe_cuts 1 ) } }
     ( nurl_lex_set_pos lex from )
     ^ found
 }
 
-// Is `from` in one of the stretches of the source of lexer `id` kept for literals
-// (g_xe_clear)? The fields of a literal ask one after another, each about the rest
-// of it: the first walk answers for all. The stretches behind are let go of.
-@ __ahead_known i id i from → b {
-    : ~ i n ( wv_len g_xe_clear )
-    ? == n 0 { ^ F } {}
-    ? != ( wv_at g_xe_clear - n 3 ) id { ( wv_trunc g_xe_clear 0 ) ^ F } {}
-    ~ && > n 0 <= ( wv_at g_xe_clear - n 1 ) from { = n - n 3 }
-    ( wv_trunc g_xe_clear n )
-    ^ && > n 0 <= ( wv_at g_xe_clear - n 2 ) from
+// The last bracket that a walk for a literal went into (g_xe_groups) closed before
+// `end`. What was in it is no longer asked for by itself.
+@ __ahead_closed i end → v {
+    : ~ i n ( wv_len g_xe_groups )
+    ~ && > n 0 != ( wv_at g_xe_groups - n 1 ) -1 { = n - n 2 }
+    ? == n 0 { ^ v } {}
+    ( wv_trunc g_xe_groups n )
+    ( wv_put g_xe_groups - n 1 end )
 }
 
-// No way out was found from `from` to `to`, but for what is in the closures passed
-// over (g_xe_cuts): the calls of a closure's body ask for themselves. (Where a
-// closure begins is still the stretch before it: what is asked there is what
+// What is known (g_xe_known) of a way out after `from` in the source of lexer `id`: 0
+// nothing, 1 there is none, 2 there is one. The fields of a literal ask one after
+// another, each about the rest of it: the first walk answers for all. The stretches
+// behind are let go of.
+@ __ahead_known i id i from → i {
+    : ~ i n ( wv_len g_xe_known )
+    ? == n 0 { ^ 0 } {}
+    ? != ( wv_at g_xe_known - n 4 ) id { ( wv_trunc g_xe_known 0 ) ^ 0 } {}
+    ~ && > n 0 <= ( wv_at g_xe_known - n 2 ) from { = n - n 4 }
+    ( wv_trunc g_xe_known n )
+    ^ ? && > n 0 <= ( wv_at g_xe_known - n 3 ) from ( wv_at g_xe_known - n 1 ) 0
+}
+
+// `what` is known from `from` to `to`, but for what is in `cuts`. With none found
+// (1), those are the closures passed over: the calls of a closure's body ask for
+// themselves. With one found (2), at the end, they are the brackets closed before
+// it too: what is asked in one is about the rest of that one, where there is none.
+// (Where a cut begins is still the stretch before it: what is asked there is what
 // follows it.)
-@ __ahead_learn i id i from i to → v {
-    : ~ i n ( wv_len g_xe_clear )
-    ~ && > n 0 < ( wv_at g_xe_clear - n 2 ) to { = n - n 3 }
-    ( wv_trunc g_xe_clear n )
+@ __ahead_learn i id i from i to i cuts i what → v {
+    : ~ i n ( wv_len g_xe_known )
+    ~ && > n 0 < ( wv_at g_xe_known - n 3 ) to { = n - n 4 }
+    ( wv_trunc g_xe_known n )
     : ~ i end to
-    : ~ i k ( wv_len g_xe_cuts )
+    : ~ i k ( wv_len cuts )
     ~ >= k 0 {
         = k - k 2
-        : i at ? < k 0 from ( wv_at g_xe_cuts + k 1 )
-        ? < at end { ( wv_push g_xe_clear id ) ( wv_push g_xe_clear at ) ( wv_push g_xe_clear end ) } {}
-        ? >= k 0 { = end + ( wv_at g_xe_cuts k ) 1 } {}
+        ? && >= k 0 == ( wv_at cuts + k 1 ) -1 { continue } {}
+        : i at ? < k 0 from ( wv_at cuts + k 1 )
+        ? < at end { ( wv_push g_xe_known id ) ( wv_push g_xe_known at ) ( wv_push g_xe_known end ) ( wv_push g_xe_known what ) } {}
+        ? >= k 0 { = end + ( wv_at cuts k ) 1 } {}
     }
 }
 
