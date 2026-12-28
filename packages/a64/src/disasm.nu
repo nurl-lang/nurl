@@ -1,0 +1,526 @@
+// src/disasm.nu — the disassembler: instruction word + pc → text.
+//
+//   a64_disasm word pc → String
+//
+// The operand text is driven by the table: each row's operands column is a
+// comma list of tokens — rd/rn/rm/ra/rt (pattern fields; rt is the d field
+// of a load/store/cbz row), imm (the row's immediate), c (condition name),
+// mem (memory operand, index mode from the class parameter), memreg
+// (register-offset memory operand, [rn, rm, lsl #shift] with the shift from
+// the class's byte count), target (pc + imm as an absolute hex address;
+// adrp uses the pc's page), and lsl#imm / lsr#imm / asr#imm (a
+// shifted-register row's shift, printed when the shift is not zero, and
+// always for lsr/asr — llvm omits only lsl #0). Row-name suffixes (.w .reg
+// .lsl12 .pre .post .lsl .lsr) are table-only and are not printed; .w rows
+// print w registers.
+//
+// Register 31 follows LLVM's conventions per class: add/sub immediate
+// (alui) prints sp/wsp for both Rd and Rn; every other class prints
+// xzr/wzr, except a memory base, which is always sp (x-form) for 31.
+//
+// Aliases LLVM prints are reproduced: cmp/cmn (adds/subs with Rd=31, immediate
+// and shifted-register forms), mov (movz/movn with the shifted resp. inverted
+// value; orr.reg with Rn=31 and shift 0), movk (with lsl #shift from the class
+// parameter), mul (madd with Ra=31), mneg (msub with Ra=31), cset (csinc with
+// Rm=Rn=31, condition inverted), ret (Rn=30 prints no operand), b.<cond>,
+// and the bitfield aliases lsl/lsr/asr/ubfx/ubfiz/sbfx/sbfiz over
+// ubfm/sbfm. lslv/lsrv print as lsl/lsr.
+//
+// Where the text differs from llvm-objdump's (the README's Limits has more):
+//  - Branch/adr/adrp targets print as bare absolute hex; llvm appends a
+//    symbol annotation (`<_start+0x90>`) when it has a symbol table.
+//  - llvm's `// =…` value comments are not printed.
+//  - A word that no row matches prints as `.word 0x…`.
+//  - Bitfield aliases not listed above (bfi/bfxil and the like) print as
+//    the raw ubfm/sbfm form llvm would also use for unaliased encodings.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `gen/ops.nu`
+$ `gen/imm.nu`
+$ `gen/decode.nu`
+
+// ── small helpers ───────────────────────────────────────────────
+
+@ words String t → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec String ) parts ( string_split t ` ` )
+    ~ w parts { ? > ( string_len w ) 0 { ( vec_push [String] out ( string_clone w ) ) } {} }
+    ^ out
+}
+
+@ num String t → i {
+    ?? ( string_to_int t ) {
+        T n → { ^ n }
+        F e → { ^ 0 }
+    }
+}
+
+// 0x… in lowercase, minimal digits; v must be non-negative
+@ push_hex String o i v → v {
+    ( string_push_str o `0x` )
+    : ~ i k 15
+    : ~ b started F
+    ~ >= k 0 {
+        : i d & >> v * k 4 15
+        ? | started != d 0 {
+            ( string_push_char o ? < d 10 + 48 d + 87 d )
+            = started T
+        } {}
+        = k - k 1
+    }
+    ? ! started { ( string_push_char o 48 ) } {}
+}
+
+// signed: -0x… for negative values
+@ push_shex String o i v → v {
+    ? < v 0 { ( string_push_char o 45 ) ( push_hex o - 0 v ) } { ( push_hex o v ) }
+}
+
+// 0x followed by exactly eight digits (llvm's .word form)
+@ push_hex8 String o i v → v {
+    ( string_push_str o `0x` )
+    : ~ i k 7
+    ~ >= k 0 {
+        : i d & >> v * k 4 15
+        ( string_push_char o ? < d 10 + 48 d + 87 d )
+        = k - k 1
+    }
+}
+
+// eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv
+@ cond_name i c → s {
+    ^ ?? c {
+        0 → `eq`
+        1 → `ne`
+        2 → `cs`
+        3 → `cc`
+        4 → `mi`
+        5 → `pl`
+        6 → `vs`
+        7 → `vc`
+        8 → `hi`
+        9 → `ls`
+        10 → `ge`
+        11 → `lt`
+        12 → `gt`
+        13 → `le`
+        14 → `al`
+        _ → `nv`
+    }
+}
+
+// a register name; sp31 selects what 31 prints as (sp/wsp vs xzr/wzr)
+@ push_reg String o i r i isw b sp31 → v {
+    ? == r 31 {
+        ? sp31 { ( string_push_str o ? isw `wsp` `sp` ) } { ( string_push_str o ? isw `wzr` `xzr` ) }
+        ^ v
+    } {}
+    ( string_push_str o ? isw `w` `x` )
+    ( string_push_int o r )
+}
+
+// a memory base register: always x-form, 31 is sp
+@ push_basereg String o i r → v {
+    ? == r 31 { ( string_push_str o `sp` ) ^ v } {}
+    ( string_push_str o `x` )
+    ( string_push_int o r )
+}
+
+// ── per-op shape, from the row's name and class ─────────────────
+
+// 32-bit form? A `.w` name component, or a load/store class whose width
+// says so (stores: under 8 bytes; loads: unsigned under 8 bytes — the
+// sign-extending loads are x-form unless the name says .w).
+@ op_isw ( Vec String ) nc ( Vec String ) cw → b {
+    ~ c nc { ? ( nurl_str_eq ( string_data c ) `w` ) { ^ T } {} }
+    : s kind ( string_data ( vec_at [String] cw 0 ) )
+    ? | ( nurl_str_eq kind `load` ) ( nurl_str_eq kind `store` ) {
+        ? ( nurl_str_eq kind `store` ) { ^ != ( num ( vec_at [String] cw 1 ) ) 8 } {
+            ? ( nurl_str_eq ( string_data ( vec_at [String] cw 2 ) ) `s` ) { ^ F } {}
+            ^ != ( num ( vec_at [String] cw 1 ) ) 8
+        }
+    } {}
+    ^ F
+}
+
+// ── operand tokens ──────────────────────────────────────────────
+
+// the immediate token: hex but for svc (decimal 0 only) and the lsl #12
+// rows (raw field, then the shift)
+@ push_imm String o i op i fmt i imm → v {
+    ( string_push_char o 35 )
+    ? == op OP_SVC {
+        ? == imm 0 { ( string_push_char o 48 ) ^ v } {}
+        ( push_hex o imm )
+        ^ v
+    } {}
+    ? == fmt IMMF_IMM12S {
+        ( push_hex o >> imm 12 )
+        ( string_push_str o `, lsl #12` )
+        ^ v
+    } {}
+    ( push_shex o imm )
+}
+
+// the memory token; the index mode is the class's last parameter
+@ push_mem String o ( Vec String ) cw i rn i imm → v {
+    ( string_push_char o 91 )
+    ( push_basereg o rn )
+    : s mode ( string_data ( vec_at [String] cw - ( vec_len [String] cw ) 1 ) )
+    ? ( nurl_str_eq mode `pre` ) {
+        ( string_push_str o `, #` ) ( push_shex o imm ) ( string_push_str o `]!` )
+        ^ v
+    } {}
+    ? ( nurl_str_eq mode `post` ) {
+        ( string_push_str o `], #` ) ( push_shex o imm )
+        ^ v
+    } {}
+    ? == imm 0 { ( string_push_char o 93 ) ^ v } {}
+    ( string_push_str o `, #` ) ( push_shex o imm ) ( string_push_char o 93 )
+}
+
+// the target token: pc + imm, on the pc's page for adrp
+@ push_target String o i op i pc i imm → v {
+    ? == op OP_ADRP { ( push_shex o + & pc ~ 4095 imm ) ^ v } {}
+    ( push_shex o + pc imm )
+}
+
+// log2 of a byte count (1/2/4/8), for the register-offset shift
+@ log2_bytes i bytes → i {
+    ?? bytes {
+        1 → { ^ 0 }
+        2 → { ^ 1 }
+        4 → { ^ 2 }
+        _ → { ^ 3 }
+    }
+}
+
+// the register-offset memory token: [rn, rm, lsl #shift], the shift being
+// log2 of the class's byte count (option LSL scaled — the only reg row)
+@ push_memreg String o ( Vec String ) cw i rn i rm → v {
+    ( string_push_char o 91 )
+    ( push_basereg o rn )
+    ( string_push_str o `, ` )
+    ( push_reg o rm F F )
+    ( string_push_str o `, lsl #` )
+    ( string_push_int o ( log2_bytes ( num ( vec_at [String] cw 1 ) ) ) )
+    ( string_push_char o 93 )
+}
+
+// a shift token (`lsl#imm` etc): the name before the #, decimal amount.
+// llvm omits only lsl #0 — lsr and asr print even at zero — so the token
+// prints when the amount is not zero or the shift is not lsl
+@ push_shift String o String ts i imm → v {
+    : i h ( nurl_str_find ( string_data ts ) `#` )
+    : String kstr ( string_substr ts 0 h )
+    : b isl == ( nurl_str_eq ( string_data kstr ) `lsl` ) 1
+    ? & == imm 0 isl { ^ v } {}
+    ( string_append o kstr )
+    ( string_push_str o ` #` )
+    ( string_push_int o imm )
+}
+
+// which token is this?
+@ token_kind s ts → i {
+    ? ( nurl_str_eq ts `rd` ) { ^ 1 } {}
+    ? ( nurl_str_eq ts `rn` ) { ^ 2 } {}
+    ? ( nurl_str_eq ts `rm` ) { ^ 3 } {}
+    ? ( nurl_str_eq ts `ra` ) { ^ 4 } {}
+    ? ( nurl_str_eq ts `rt` ) { ^ 5 } {}
+    ? ( nurl_str_eq ts `imm` ) { ^ 6 } {}
+    ? ( nurl_str_eq ts `c` ) { ^ 7 } {}
+    ? ( nurl_str_eq ts `mem` ) { ^ 8 } {}
+    ? ( nurl_str_eq ts `target` ) { ^ 9 } {}
+    ? ( nurl_str_eq ts `memreg` ) { ^ 11 } {}
+    ? >= ( nurl_str_find ts `#` ) 0 { ^ 10 } {}
+    ^ 0
+}
+
+// ── the alias paths ─────────────────────────────────────────────
+
+// ubfm/sbfm and the bitfield aliases LLVM prints over them
+@ disas_bitfield String o i op i rd i rn i imm i isw → v {
+    : i immr >> imm 6
+    : i imms & imm 63
+    : b isub == op OP_SBFM
+    ? isub {
+        ? == imms 63 {
+            ( string_push_str o `asr ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+            ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
+            ^ v
+        } {}
+        ? >= imms immr {
+            ( string_push_str o `sbfx ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+            ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
+            ( string_push_str o `, #` ) ( string_push_int o - + imms 1 immr )
+            ^ v
+        } {}
+        ( string_push_str o `sbfiz ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - 64 immr 63 )
+        ( string_push_str o `, #` ) ( string_push_int o + imms 1 )
+        ^ v
+    } {}
+    ? == imms 63 {
+        ( string_push_str o `lsr ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
+        ^ v
+    } {}
+    ? == immr & + imms 1 63 {
+        ( string_push_str o `lsl ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o - 63 imms )
+        ^ v
+    } {}
+    ? >= imms immr {
+        ( string_push_str o `ubfx ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+        ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o immr )
+        ( string_push_str o `, #` ) ( string_push_int o - + imms 1 immr )
+        ^ v
+    } {}
+    ( string_push_str o `ubfiz ` ) ( push_reg o rd isw F ) ( string_push_str o `, ` )
+    ( push_reg o rn isw F ) ( string_push_str o `, #` ) ( string_push_int o & - 64 immr 63 )
+    ( string_push_str o `, #` ) ( string_push_int o + imms 1 )
+}
+
+// movz/movn/movk: the mov alias (shifted value, resp. inverted value
+// masked to the register width), or movk with its lsl #shift
+@ disas_movw String o i rd i imm i isw ( Vec String ) cw → v {
+    : s wc ( string_data ( vec_at [String] cw 1 ) )
+    : i shift ( num ( vec_at [String] cw 2 ) )
+    : i field >> imm shift
+    ? ( nurl_str_eq wc `movk` ) {
+        ( string_push_str o `movk ` )
+        ( push_reg o rd isw F )
+        ( string_push_str o `, #` )
+        ( push_hex o field )
+        ? != shift 0 { ( string_push_str o `, lsl #` ) ( string_push_int o shift ) } {}
+        ^ v
+    } {}
+    ? ( nurl_str_eq wc `movn` ) {
+        : ~ i val ~ << field shift
+        ? isw { = val & val 0xFFFFFFFF = val >> << val 32 32 } {}
+        ( string_push_str o `mov ` )
+        ( push_reg o rd isw F )
+        ( string_push_str o `, #` )
+        ( push_shex o val )
+        ^
+    } {}
+    ( string_push_str o `mov ` )
+    ( push_reg o rd isw F )
+    ( string_push_str o `, #` )
+    ( push_hex o imm )
+}
+
+// ── system instructions (class "sys …") ─────────────────────────
+// The class words carry the print text: "sys mrs TPIDR_EL0" prints
+// `mrs x0, TPIDR_EL0`, "sys msr TPIDR_EL0" prints `msr TPIDR_EL0, x0`,
+// "sys dc zva" prints `dc zva, x0`, "sys dmb" prints `dmb sy` (the
+// option name comes from the BARR immediate), "sys bti c" prints
+// `bti c`, and "sys hint" prints the row name (yield, paciasp, …).
+
+@ push_barr String o i imm → v {
+    : s name ?? imm {
+        15 → `sy`
+        14 → `st`
+        11 → `ish`
+        10 → `ishst`
+        9 → `ishld`
+        7 → `nsh`
+        6 → `nshst`
+        5 → `nshld`
+        3 → `osh`
+        2 → `oshst`
+        1 → `oshld`
+        _ → `?`
+    }
+    ( string_push_str o name )
+}
+
+@ disas_sys String o ( Vec String ) cw i word i op i rd i imm → v {
+    : s kind ( string_data ( vec_at [String] cw 1 ) )
+    ? ( nurl_str_eq kind `mrs` ) {
+        ( string_push_str o `mrs ` )
+        ( push_reg o rd 0 F )
+        ( string_push_str o `, ` )
+        ( string_push_str o ( string_data ( vec_at [String] cw 2 ) ) )
+        ^ v
+    } {}
+    ? ( nurl_str_eq kind `msr` ) {
+        ( string_push_str o `msr ` )
+        ( string_push_str o ( string_data ( vec_at [String] cw 2 ) ) )
+        ( string_push_str o `, ` )
+        ( push_reg o rd 0 F )
+        ^ v
+    } {}
+    ? ( nurl_str_eq kind `dc` ) {
+        ( string_push_str o `dc ` )
+        ( string_push_str o ( string_data ( vec_at [String] cw 2 ) ) )
+        ( string_push_str o `, ` )
+        ( push_reg o rd 0 F )
+        ^ v
+    } {}
+    ? | ( nurl_str_eq kind `dmb` ) ( nurl_str_eq kind `dsb` ) {
+        ( string_push_str o kind )
+        ( string_push_char o 32 )
+        ( push_barr o imm )
+        ^ v
+    } {}
+    ? ( nurl_str_eq kind `isb` ) { ( string_push_str o `isb` ) ^ v } {}
+    ? ( nurl_str_eq kind `ic` ) {
+        ( string_push_str o `ic ` )
+        ( string_push_str o ( string_data ( vec_at [String] cw 2 ) ) )
+        ^ v
+    } {}
+    ? ( nurl_str_eq kind `bti` ) {
+        ( string_push_str o `bti` )
+        ? > ( vec_len [String] cw ) 2 {
+            ( string_push_char o 32 )
+            ( string_push_str o ( string_data ( vec_at [String] cw 2 ) ) )
+        } {}
+        ^ v
+    } {}
+    // hint: the row name is the mnemonic (yield, wfe, paciasp, …)
+    : ( Vec String ) nc ( string_split ( string_from ( a64_op_name op ) ) `.` )
+    ( string_push_str o ( string_data ( vec_at [String] nc 0 ) ) )
+}
+
+// ── the entry point ─────────────────────────────────────────────
+
+@ a64_disasm i word i pc → String {
+    : String out ( string_new )
+    : i op ( a64_decode word )
+    ? == op -1 {
+        ( string_push_str out `.word ` )
+        ( push_hex8 out & word 0xFFFFFFFF )
+        ^ out
+    } {}
+    : s name ( a64_op_name op )
+    : s cls ( a64_op_class op )
+    : s ops ( a64_op_operands op )
+    : ( Vec String ) nc ( string_split ( string_from name ) `.` )
+    : ( Vec String ) cw ( words ( string_from cls ) )
+    : b isw ( op_isw nc cw )
+    : s kind ( string_data ( vec_at [String] cw 0 ) )
+    : i rd ( a64_rd word )
+    : i rn ( a64_rn word )
+    : i rm ( a64_rm word )
+    : i ra ( a64_ra word )
+    : i csh ( a64_op_cshift op )
+    : ~ i c 0
+    ? >= csh 0 { = c & >> word csh 15 } {}
+    : i fmt ( a64_op_immfmt op )
+    : ~ i imm 0
+    ? != fmt 0 { = imm ( a64_imm_extract fmt word ) } {}
+    : b alui ( nurl_str_eq kind `alui` )
+
+    // ── system instructions: the class words carry the print text ──
+    ? ( nurl_str_eq kind `sys` ) {
+        ( disas_sys out cw word op rd imm )
+        ^ out
+    } {}
+
+    // ── the alias paths ──
+    ? == op OP_B_COND {
+        ( string_push_str out `b.` )
+        ( string_push_str out ( cond_name c ) )
+        ( string_push_char out 32 )
+        ( push_shex out + pc imm )
+        ^ out
+    } {}
+    ? | == op OP_UBFM == op OP_SBFM {
+        ( disas_bitfield out op rd rn imm isw )
+        ^ out
+    } {}
+    ? ( nurl_str_eq kind `movw` ) {
+        ( disas_movw out rd imm isw cw )
+        ^ out
+    } {}
+    ? & | == op OP_ADDS == op OP_ADDS_W == rd 31 {
+        ( string_push_str out `cmn ` )
+        ( push_reg out rn isw T )
+        ( string_push_str out `, ` )
+        ( push_imm out op fmt imm )
+        ^ out
+    } {}
+    ? & | == op OP_SUBS == op OP_SUBS_W == rd 31 {
+        ( string_push_str out `cmp ` )
+        ( push_reg out rn isw T )
+        ( string_push_str out `, ` )
+        ( push_imm out op fmt imm )
+        ^ out
+    } {}
+    ? & == op OP_SUBS_REG == rd 31 {
+        ( string_push_str out `cmp ` )
+        ( push_reg out rn isw F )
+        ( string_push_str out `, ` )
+        ( push_reg out rm isw F )
+        ? != imm 0 {
+            ( string_push_str out `, lsl #` )
+            ( string_push_int out imm )
+        } {}
+        ^ out
+    } {}
+    ? & & | == op OP_ORR_REG == op OP_ORR_REG_W == rn 31 == imm 0 {
+        ( string_push_str out `mov ` )
+        ( push_reg out rd isw F )
+        ( string_push_str out `, ` )
+        ( push_reg out rm isw F )
+        ^ out
+    } {}
+    ? & == op OP_MADD == ra 31 {
+        ( string_push_str out `mul ` )
+        ( push_reg out rd isw F ) ( string_push_str out `, ` )
+        ( push_reg out rn isw F ) ( string_push_str out `, ` )
+        ( push_reg out rm isw F )
+        ^ out
+    } {}
+    ? & == op OP_MSUB == ra 31 {
+        ( string_push_str out `mneg ` )
+        ( push_reg out rd isw F ) ( string_push_str out `, ` )
+        ( push_reg out rn isw F ) ( string_push_str out `, ` )
+        ( push_reg out rm isw F )
+        ^ out
+    } {}
+    ? & & == op OP_CSINC == rn 31 == rm 31 {
+        ( string_push_str out `cset ` )
+        ( push_reg out rd isw F )
+        ( string_push_str out `, ` )
+        ( string_push_str out ( cond_name ^^ c 1 ) )
+        ^ out
+    } {}
+    ? & == op OP_RET == rn 30 {
+        ( string_push_str out `ret` )
+        ^ out
+    } {}
+
+    // ── the generic path: mnemonic, then the operands tokens ──
+    : s base ( string_data ( vec_at [String] nc 0 ) )
+    : s mn ? ( nurl_str_eq base `lslv` ) `lsl` ? ( nurl_str_eq base `lsrv` ) `lsr` base
+    ( string_push_str out mn )
+    ? == ( nurl_str_len ops ) 0 { ^ out } {}
+    ( string_push_char out 32 )
+    : ( Vec String ) toks ( string_split ( string_from ops ) `,` )
+    : ~ b first T
+    ~ t toks {
+        : String piece ( string_new )
+        ?? ( token_kind ( string_data t ) ) {
+            1 → { ( push_reg piece rd isw alui ) }
+            2 → { ( push_reg piece rn isw alui ) }
+            3 → { ( push_reg piece rm isw F ) }
+            4 → { ( push_reg piece ra isw F ) }
+            5 → { ( push_reg piece rd isw F ) }
+            6 → { ( push_imm piece op fmt imm ) }
+            7 → { ( string_push_str piece ( cond_name c ) ) }
+            8 → { ( push_mem piece cw rn imm ) }
+            9 → { ( push_target piece op pc imm ) }
+            10 → { ( push_shift piece t imm ) }
+            11 → { ( push_memreg piece cw rn rm ) }
+        }
+        ? > ( string_len piece ) 0 {
+            ? ! first { ( string_push_str out `, ` ) } {}
+            = first F
+            ( string_append out piece )
+        } {}
+    }
+    ^ out
+}
