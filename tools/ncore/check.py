@@ -8508,6 +8508,8 @@ class FnCheck:
                 if av.own == "L":
                     if (fty is not None and self.T.owning(fty) and fty[0] not in VIEW_TYPES and not av.call
                             and av.alias and op[0] == "v" and not op[2]
+                            # (one read by its number is copied: num_name)
+                            and not (self.T.copyable(fty) and self.num_name(op[1]))
                             and all(a[1] and all(e.startswith("#") for e in a[1])
                                     and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
                                     and self.fn.vars[a[0]].kind == "local" for a in av.alias)

@@ -13097,6 +13097,8 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // over, __aw_sinkbit: what it hands back is still the caller's value.)
     ? & ! ( seq hbit `false` ) ! __aw_sinkbit { ( nurl_sym_set_deep syms `__fn_ret_fresh__` `1` ) } {}
     : b __rs_done | | | | ret_name_copied ret_field_copy ret_call_copied ret_pl_copied | != 0 ( nurl_str_len ret_pl_taken ) != 0 __ret_bcopy
+    // (A literal's own in a closure: what it takes in there was copied into it.)
+    ? && != 0 g_bck_closure_depth == ret_first_tt TT_AT { = hbit ( nurl_str_cat `true` `` ) } {}
     : s __rs_told ( nurl_str_cat hbit `` )
     = val ( mem_ret_settle syms cg lt val hbit __rs_done )
     = g_ret_ffw 0
@@ -36196,7 +36198,9 @@ unsafe @ eng_byte s w i k → i {
         // instead - a struct is dropped whole: the caller's arguments move
         // into the result, as into a `sink`. Bound, pushed or assigned
         // first, it holds copies of them.
-        : ~ i lp ( wv_at g_fx_litp ov )
+        // (…but not a closure's: what a literal takes in there is copied, and its
+        // caller owns the result.)
+        : ~ i lp ? ( ef_is_closure g_ec_f ) 0 ( wv_at g_fx_litp ov )
         // (…and one of several parameters, some of which this function
         // takes over on another path, takes them all over, as a declared
         // `sink` beside them makes it - nurlc's __mixlit_take_all; the
@@ -40176,11 +40180,10 @@ unsafe @ eng_print_types → v {
             // the body only lends is copied, always or on the runs codegen's
             // own answer says it is lent. AGORA-1955.)
             ? && ! text && ( ef_is_closure f ) ( __eng_answers_for f ) {
-                : i lent & bits | RS_LENT RS_MIXED
-                : b some | != 0 & bits | RS_OWN RS_COPYIF != 0 & bits RS_MIXED
-                ? | != 0 & bits RS_COPY & != lent 0 ! some { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` ( nurl_str_int n ) ) `1` ) } {
-                    ? | != lent 0 != 0 & bits RS_COPYIF { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#cm` ( nurl_str_int n ) ) `1` ) } {}
-                }
+                // (…and where it is the body's own by the engine's word too: a
+                // module global a call hands back is none of its places.)
+                : b always | != 0 & bits RS_COPY == & bits - RS_FRAME 1 RS_LENT
+                ? | always != bits RS_NONE { ( nurl_sym_def g_pending_impl ( nurl_str_cat3 `eans#vw#c` ? always `a` `m` ( nurl_str_int n ) ) `1` ) } {}
             } {}
             ? && ! text != 0 ( eng_ret_whose f ( eng_summary_of ( ef_at f EF_NAME ) ) ) {
                 : s num ( nurl_str_int n )
