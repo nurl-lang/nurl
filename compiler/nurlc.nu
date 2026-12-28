@@ -755,6 +755,8 @@ $ `stdlib/std/source.nu`
 : i FX_CALL_GIVEN 137438953472  // a variable given, under any name, the result of a call that may lend it (check.py's call_given)
 : i FX_TURNED 4398046511104  // a `: ~` binding an `=` gave a borrow since it was bound, or a second name of one: what takes its value over is handed a copy (check.py's turned, AGORA-1842)
 : i FX_NUM_PAY 17592186044416  // a value block's temporary given a payload read by its number, `{ . q 1 }` (__eng_num_pay)
+: i FX_NUM_NAME 35184372088832  // given a part of a value read in place, `. o 1`, or such a name: what takes it is handed a copy (check.py's num_names)
+: i FX_OWN_NAME 70368744177664  // …given, on some path, any other borrow (check.py's own_names)
 : i FX_READ_CLO 549755813888  // a temporary that is a closure read for an argument or a field, `let t use f`: a lend of f, and stored a copy (check.py's read_clos, AGORA-1926)
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
@@ -23872,6 +23874,49 @@ unsafe @ eng_byte s w i k → i {
     ^ && && == ( fv_kind ( pl_var a ) ) VK_LOCAL != rv 0 && == ( av_own rv ) OW_O == ( av_loans rv ) 0
 }
 
+// The owners whose value goes with `vid`, lent one that has a copy, into the environment
+// of a closure that gives it away: a local, or a `sink` parameter, that `vid` names whole
+// or whose payload of an option or a result it names. Codegen copies what is a part of
+// anything else, and an `in` or an `inout` parameter's (gen_env_allocation).
+@ __eng_env_takes i st i vid → i {
+    : b by_num ( __eng_num_name vid )
+    : i av ( st_av st vid )
+    ? || || == av 0 != ( av_own av ) OW_L ( av_call av ) { ^ 0 } {}
+    : i al ( av_alias av )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        : i pi ( fv_pidx ( pl_var a ) )
+        : i own ( st_own st ( pl_var a ) )
+        ? && && | == own OW_O == own OW_P | < pi 0 && >= pi g_f_ncap == ( fp_mode pi ) PM_SINK && ( __ep_wrapped a ) ! && by_num != ( pl_path a ) 0 { = out ( sq_add out a ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// Does `vid` name a payload that was read by its number, `: String a . o 1`, on every
+// path that gave it one? Codegen hands a copy of such a payload on, by whatever name, and
+// the option keeps its own: it empties an option only where a match named the payload.
+@ __eng_num_name i vid → b { ^ && ( fx_has vid FX_NUM_NAME ) ! ( fx_has vid FX_OWN_NAME ) }
+
+@ __num_name_given i vid i rv → v {
+    : i src ( rv_use_var rv )
+    ( fx_set vid ? && == ( ec rv ) RV_USE || < src 0 ( __eng_num_name src ) FX_NUM_NAME FX_OWN_NAME )
+}
+
+// Is place `pl` a binding, or the payload of an option or a result it is?
+@ __ep_wrapped i pl → b {
+    : ~ i q ( pl_path pl )
+    ~ != q 0 {
+        ? ! ( ee_is_pay ( ep_last q ) ) { ^ F } {}
+        = q ( ep_parent q )
+        : i pk ( et_kind ( eng_ty_of ( pl_make ( pl_var pl ) q ) ) )
+        ? & != pk EK_OPT != pk EK_RES { ^ F } {}
+    }
+    ^ T
+}
+
 @ __eng_lent_part i st i vid b all → b {
     : i av ( st_av st vid )
     ? | == av 0 != ( fv_kind vid ) VK_LOCAL { ^ F } {}
@@ -24512,6 +24557,40 @@ unsafe @ eng_byte s w i k → i {
 @ eng_owners_given i st i vid i line → i { ^ ( __owners_given st vid line F ) }
 
 @ __owners_given i st i vid i line b is_ret → i {
+    : i pays ( __eng_pays_given st vid line )
+    ^ ( sq_union pays ( __owners_given_whole st vid line is_ret ) )
+}
+
+// …and on the runs a `: ~` binding holds the payload of an option or a result this
+// function has to give, `: ~ String b ( mk )  ?? o { T a → { ? c { = b a } {} … } … }`,
+// that goes with it: codegen takes it out of the option where the two are one value
+// (__owner_gives), for a type with a copy too. Which payloads went. (AGORA-1949)
+@ __eng_pays_given i st i vid i line → i {
+    : i av ( st_av st vid )
+    ? || || == av 0 != ( av_own av ) OW_O == ( av_loans av ) 0 { ^ 0 } {}
+    ? || || != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) || == ( fv_ty vid ) ET_NONE ! ( et_copyable ( fv_ty vid ) ) { ^ 0 } {}
+    ? ( __eng_num_name vid ) { ^ 0 } {}
+    : i loans ( av_loans av )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && != ( el_tag l ) TG_L ! ( sq_has ( st_dead st ) l ) {
+            : i a ( el_place l )
+            ? && && != ( pl_path a ) 0 ( __ep_wrapped a ) || ( eng_own_payload_at st a ) ( eng_sink_pay st a F ) { = out ( sq_add out a ) } {}
+        } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( sq_len out ) {
+        ( take_payload st ( av_make OW_L 0 ( sq_add 0 ( sq_at out k ) ) ( av_held av ) F ) line T )
+        = k + k 1
+    }
+    ? != out 0 { ( st_put st vid ( eng_without av out ) ) } {}
+    ^ out
+}
+
+@ __owners_given_whole i st i vid i line b is_ret → i {
     : b bound | ( fx_has vid FX_JOIN_BOUND ) ( __eng_nc_local vid )
     ? && ! bound ! ( fx_has vid FX_JOIN_LENT ) { ^ 0 } {}
     : i av ( st_av st vid )
@@ -24858,7 +24937,7 @@ unsafe @ eng_byte s w i k → i {
     ? || ( fx_has vid FX_JOIN_BOUND ) ( fx_has vid FX_JOIN_LENT ) {
         ( eng_lent_given st vid 0 line )
         ( eng_owners_given st vid line )
-    } { ? && == ( st_own st vid ) OW_O ( __eng_nc_local vid ) { ( eng_owners_given st vid line ) } {} }
+    } { ? && == ( st_own st vid ) OW_O ( __eng_nc_local vid ) { ( eng_owners_given st vid line ) } { ( __eng_pays_given st vid line ) } }
     ? != g_fx_tmp_pays 0 { ( eng_pays_go st vid line ) } {}
     ^ ( move_out st vid line )
 }
@@ -25938,6 +26017,7 @@ unsafe @ eng_byte s w i k → i {
 // it (AGORA-1897). (A field a block ends in is refused where it is taken. An arm's
 // value is told by the join's flag, `: H z ? c . q 1 ( mk )`: `z` lends it on those runs.)
 @ part_lent i st i vid i vty i rv i new → i {
+    ( __num_name_given vid rv )
     : b tail && && && == ( fv_kind vid ) VK_TEMP || ! ( fx_has vid FX_JOIN_TEMP ) ( fx_has vid FX_BLOCK_TEMP ) == ( ec rv ) RV_USE < ( rv_use_var rv ) 0
     ? || == vty ET_NONE || && && ! tail != ( fv_kind vid ) VK_LOCAL ! ( fx_has vid FX_BLOCK_TEMP ) || ( et_is_view vty ) || == ( et_kind vty ) EK_CLOSURE || ! ( et_owning vty ) ( et_copyable vty ) { ^ new } {}
     : i src ( rv_use_var rv )
@@ -27489,6 +27569,9 @@ unsafe @ eng_byte s w i k → i {
         : i t ( sm_at f SM_STALE s )
         ? == ( tp_at t 2 0 ) i {
             ? lost { ( eng_capture_lost_err vid own line ) ^ } {}
+            // (…and what the binding itself borrows, `: ~ H b . w h`, as where
+            // its name is read. AGORA-1950)
+            ? && runs ! ( check_live st ( av_loans cur ) 0 WK_VAR vid line ) { ^ } {}
             : i at ( ep_cat ( pl_path place ) ( tp_at t 2 1 ) )
             ? && runs != gone 0 {
                 : ~ i g 0
@@ -30447,12 +30530,17 @@ unsafe @ eng_byte s w i k → i {
                                                         // viewer, whole, its to hand over where what it
                                                         // views is a borrow itself
                                                         ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_pname op ) ) `, read out of a field, which is a borrow` ) ( eng_pname op ) ( eng_fname name ) )
-                                                    } { ? & & & & != ( pl_path op ) 0 sinkmode >= ( fv_pidx ov ) 0 < ( fv_pidx ov ) g_f_ncap ! ( fv_byref ov ) {
+                                                    } { ? & & & != ( pl_path op ) 0 sinkmode >= ( fv_pidx ov ) 0 < ( fv_pidx ov ) g_f_ncap {
                                                             // a field of a capture the closure holds by
                                                             // value: the body's copy, made at each call -
                                                             // the binding outside still holds the field,
-                                                            // and releases it again (the walk's `pendfc`)
-                                                            ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes a field of ` ( eng_vname ov ) ) `, a capture this closure holds by value` ) ( eng_vname ov ) ( eng_fname name ) )
+                                                            // and releases it again (the walk's `pendfc`).
+                                                            // Held by reference, that binding may itself
+                                                            // be a borrow, which the body cannot tell, so
+                                                            // codegen leaves the field where it is there
+                                                            // too (AGORA-1948)
+                                                            : b bref ( fv_byref ov )
+                                                            ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes a field of ` ( eng_vname ov ) ) ? bref `, a capture this closure holds by reference` `, a capture this closure holds by value` ) ? bref ( eng_pname op ) ( eng_vname ov ) ( eng_fname name ) )
                                                         } { ? & sinkmode & != g_fe_outside 0 ( sq_has g_fe_outside ov ) {
                                                                 // a loop's element, or a field of it, in a
                                                                 // `;` block armed in a round, which runs
@@ -31687,7 +31775,29 @@ unsafe @ eng_byte s w i k → i {
                         ? >= g_io_took 0 { ( wv_push g_io_took vid ) } {}
                     } {}
                 }
-            } {}
+            } {
+                // (…and a value that has a copy, one this function has to give:
+                // codegen moves it into the env out of the binding, the option or
+                // the result that owns it, as where the name itself is handed on.
+                // AGORA-1947)
+                ? && && ( op_is_place op ) == ( pl_path op ) 0 && && == 0 & ( efp_flags f i ) 8 != 0 & ( efp_flags f i ) CORE_VF_TAKEN ( sm_has f SM_CONSUMES i ) {
+                    : i vid ( pl_var op )
+                    : i from ( __eng_env_takes st vid )
+                    ? != from 0 {
+                        : i lav ( st_av st vid )
+                        ? ( take_payload st ( av_make OW_L ( av_loans lav ) from ( av_held lav ) F ) line T ) {
+                            : ~ i k 0
+                            // (one of several it may name: moved on some paths)
+                            ~ && > ( sq_len ( av_alias lav ) ) 1 < k ( sq_len from ) {
+                                : i a ( sq_at from k )
+                                ? == ( pl_path a ) 0 { ( st_put st ( pl_var a ) ( av_make OW_X 0 0 0 F ) ) } {}
+                                = k + k 1
+                            }
+                            ( st_put st vid ( av_make OW_O 0 0 ( av_held ( st_av st vid ) ) F ) )
+                        } {}
+                    } {}
+                } {}
+            }
             = i + i 1
         }
         // (…which ends every other name of it, as any move does)
@@ -31860,14 +31970,18 @@ unsafe @ eng_byte s w i k → i {
                                 ( el_cap_add lid )
                                 = held ( sq_add held ( he_make fp lid ) )
                                 = held ( sq_union held ( held_root ( av_held av ) fp ) )
-                            } { ? && && && gives have == own OW_L && && ( sm_has f SM_CONSUMES i ) ( et_copyable cty ) ( __names_inouts av ) {
-                                    // (a second name of an `inout` parameter's value that
-                                    // the body gives away: the env has a copy, and what the
-                                    // body does with it is nothing to the caller's. Any
-                                    // other owner's goes with the closure. AGORA-1918)
+                            } { ? && && == own OW_L ( op_is_place op ) && && != cty ET_NONE ( et_copyable cty ) || && gives && have ( sm_has f SM_CONSUMES i ) && && walked != 0 & ( efp_flags f i ) CORE_VF_ENVOWN == okind VK_LOCAL {
+                                    // (a lend of what another binding, an element or the
+                                    // caller owns, which the body gives away: the env has
+                                    // a copy, so the closure depends on nothing of the
+                                    // owner's, and what the body does with it is nothing
+                                    // to that. It holds the views the value holds. So it
+                                    // does of any name a closure handed back where it is
+                                    // made captures, whatever the body does: CORE_VF_ENVOWN.
+                                    // AGORA-1614, 1918)
                                     ( el_key2 TG_ARG + * site 256 i )
                                     = held ( sq_add held ( he_make fp ( eng_loan st op LK_SHARE ) ) )
-                                    = held ( sq_union held ( held_root ( av_held av ) fp ) )
+                                    = held ( sq_union held ( sq_union ( held_from ( __no_handles ( av_loans av ) ) fp ) ( held_root ( av_held av ) fp ) ) )
                                 } {
                                     // (a captured view, or a lend: the closure reaches
                                     // what it borrows)
@@ -31884,16 +31998,16 @@ unsafe @ eng_byte s w i k → i {
     ^ ( av_make OW_O 0 0 held F )
 }
 
-// Is what `av` lends the value of `inout` parameters alone?
-@ __names_inouts i av → b {
-    : i al ( av_alias av )
+// The loans `ls` but the handles among them: what a copy still borrows.
+@ __no_handles i ls → i {
+    : ~ i out ls
     : ~ i k 0
-    ~ < k ( sq_len al ) {
-        : i v ( pl_var ( sq_at al k ) )
-        ? || || != ( fv_kind v ) VK_PARAM < ( fv_pidx v ) 0 != ( fp_mode ( fv_pidx v ) ) PM_INOUT { ^ F } {}
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE { = out ( sq_del out l ) } {}
         = k + k 1
     }
-    ^ > k 0
+    ^ out
 }
 
 // The value of `vid` (`av`) may be given away by a closure of this frame: the
@@ -34269,6 +34383,14 @@ unsafe @ eng_byte s w i k → i {
                                 }
                             }
                         }
+                    } {}
+                    // (the payload of an option or a result that a local of this
+                    // function owns, named in the literal: codegen hands it over,
+                    // and the option with it, no copy - agora #840. A `: ~` cursor
+                    // of one is taken above; AGORA-1949)
+                    ? && && && ! next fown && whole ( et_copyable fty ) && && ! ( __eng_num_name ov ) ( __eng_own_wrapped st av ) ( take_payload st av line T ) {
+                        = held ( sq_union held ( held_root ( eng_held_of_own st av ( pl_make dest fp ) ( st_dead st ) ) fp ) )
+                        = next T
                     } {}
                     ? & & ! next fown ( et_copyable fty ) {
                         ? | param_parts agglend {
@@ -38394,6 +38516,18 @@ unsafe @ eng_byte s w i k → i {
     : ~ i a 0
     ~ < a ( sq_len al ) {
         ? ! ( eng_own_payload_at st ( sq_at al a ) ) { ^ F } {}
+        = a + a 1
+    }
+    ^ T
+}
+
+// …and of the locals themselves, not of a field of one: codegen copies that payload.
+@ __eng_own_wrapped i st i av → b {
+    ? ! ( eng_own_payload st av ) { ^ F } {}
+    : i al ( av_alias av )
+    : ~ i a 0
+    ~ < a ( sq_len al ) {
+        ? ! ( __ep_wrapped ( sq_at al a ) ) { ^ F } {}
         = a + a 1
     }
     ^ T

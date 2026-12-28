@@ -780,6 +780,7 @@ class FnCheck:
         # the `: T x` bindings of a part of a value read in place, `. o 1`, and
         # their second names (FX_PART_NAME, AGORA-1496)
         self.part_names = set()
+        self.num_names, self.own_names = set(), set()
         self.asg_part = set()    # bindings an `=` gave a part of what another value keeps (AGORA-1508)
         self.enum_lent = set()  # …those that are a program enum's payload, lent to the arm
         self.chain_scopes = None    # while the `;` chain runs: its blocks' scopes (their bindings outlive them)
@@ -2770,6 +2771,31 @@ class FnCheck:
                 return False
         return True
 
+    def num_name(self, vid):
+        """Does `vid` name a payload that was read by its number, `: String a
+        . o 1`, on every path that gave it one?  Codegen hands a copy of such a
+        payload on, by whatever name, and the option keeps its own: it empties
+        an option only where a match named the payload."""
+        return vid in self.num_names and vid not in self.own_names
+
+    def env_takes(self, st, vid):
+        """The owners whose value goes with `vid`, lent one that has a copy, into
+        the environment of a closure that gives it away: a local, or a `sink`
+        parameter, that `vid` names whole or whose payload of an option or a
+        result it names.  Codegen copies what is a part of anything else, and
+        an `in` or an `inout` parameter's."""
+        av = st.vals.get(vid)
+        if av is None or av.own != "L" or av.call:
+            return frozenset()
+        return frozenset(
+            a for a in av.alias
+            if st.vals.get(a[0]) is not None and st.vals[a[0]].own in ("O", "P")
+            and not (a[1] and self.num_name(vid))
+            and (a[0] not in self.pidx
+                 or self.pidx[a[0]] >= self.ncap and self.fn.modes[self.pidx[a[0]]] == "sink")
+            and all(e.startswith("#") and (self.ty_of_place((a[0], tuple(a[1][:n]))) or ("?",))[0] in ("opt", "res")
+                    for n, e in enumerate(a[1])))
+
     def param_given(self, st, vid, what=0):
         """Parameter `vid` gives away the value it had on entry: the function
         takes that over. A closure's capture held by pointer may be given
@@ -3002,10 +3028,11 @@ class FnCheck:
         included.  (…and so it does with a `: ~` name of a value with no
         copy, given another on some runs: on the others it goes on with the
         one it is a name of.)"""
+        pays = self.pays_given(st, vid, line)
         av = st.vals.get(vid)
         bound = vid in self.join_bound or self.nc_local(vid)
         if av is None or av.own != "O" or not bound and vid not in self.join_lent:
-            return set()
+            return pays
         self.params_given(st, vid, av, line, is_ret)
         gone = set()
         for a in self.selected(av) if bound else ():
@@ -3022,7 +3049,29 @@ class FnCheck:
         gone |= sinks
         if gone:
             st.vals[vid] = self.without(av, gone)
-        return gone
+        return gone | pays
+
+    def pays_given(self, st, vid, line):
+        """…and on the runs a `: ~` binding holds the payload of an option or a
+        result this function has to give, `: ~ String b ( mk )  ?? o { T a → {
+        ? c { = b a } {} … } … }`, that goes with it: codegen takes it out of
+        the option where the two are one value, for a type with a copy too.
+        Answers which payloads went.  (AGORA-1949)"""
+        av = st.vals.get(vid)
+        v = self.fn.vars[vid]
+        if (av is None or av.own != "O" or not av.loans or v.kind != "local" or not v.mut
+                or v.ty is None or not self.T.copyable(v.ty) or self.num_name(vid)):
+            return set()
+        out = {self.loans[l][0] for l in av.loans
+               if l in self.loans and self.loans[l][1] == "handle" and l not in st.dead
+               and not (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")
+               and self.loans[l][0][1] and all(e.startswith("#") for e in self.loans[l][0][1])
+               and (self.own_payload(st, AV("L", (), {self.loans[l][0]})) or self.sink_pay(st, self.loans[l][0], False))}
+        for a in sorted(out):
+            self.take_payload(st, AV("L", (), {a}, av.held), line)
+        if out:
+            st.vals[vid] = self.without(av, out)
+        return out
 
     def without(self, av, gone):
         """`av` borrowing nothing of the owners `gone`: it holds their value."""
@@ -4753,13 +4802,16 @@ class FnCheck:
                         # itself (a field of a `vec_at` copy)
                         self.err(line, f"{name} takes {self.pname((op[1], op[2]))}, read out of a field, which is a borrow")
                     elif (op[2] and op[1] in self.pidx and self.pidx[op[1]] < self.ncap
-                          and not getattr(self.fn.vars[op[1]], "byref", False)
                           and k < len(sm["modes"]) and sm["modes"][k] == "sink"):
                         # a field of a capture the closure holds by value:
                         # the body's copy, made at each call - the binding
                         # outside still holds the field, and releases it
-                        # again (nurlc's `pendfc` row)
-                        self.err(line, f"{name} takes a field of {self.vname(op[1])}, a capture this closure holds by value")
+                        # again (nurlc's `pendfc` row). Held by reference,
+                        # that binding may itself be a borrow, which the body
+                        # cannot tell: codegen leaves the field where it is
+                        # there too (AGORA-1948)
+                        how = "reference" if getattr(self.fn.vars[op[1]], "byref", False) else "value"
+                        self.err(line, f"{name} takes a field of {self.vname(op[1])}, a capture this closure holds by {how}")
                     elif (op[1] in self.fe_outside
                           and k < len(sm["modes"]) and sm["modes"][k] == "sink"):
                         # a loop's element, or a field of it, in a `;` block
@@ -5156,6 +5208,7 @@ class FnCheck:
                         add = hroot(self.held_of_own(st, src, *self.store_target(st, ops[j][1], ops[j][2] + dpath)), dpath)
                     elif (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias
+                          and not (op[0] == "v" and self.T.copyable(ty) and self.num_name(op[1]))
                           and all(a[1] and all(e.startswith("#") for e in a[1])
                                   and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
                                   and self.fn.vars[a[0]].kind == "local" for a in src.alias)
@@ -5740,6 +5793,10 @@ class FnCheck:
         its number, `{ . q 1 }`: nothing tells the option that it went
         (AGORA-1897)."""
         v = self.fn.vars[vid]
+        # (…a payload read by its number, or a second name of one: num_name)
+        by_num = rv[0] == "use" and rv[1][0] == "v" and (rv[1][2] or self.num_name(rv[1][1]))
+        if new.alias:
+            (self.num_names if by_num else self.own_names).add(vid)
         tail = v.kind == "temp" and rv[0] == "use" and rv[1][0] == "v" and bool(rv[1][2])
         if (v.kind != "local" and not tail and vid not in self.block_temps or not new.alias or v.ty is None or v.ty[0] in VIEW_TYPES or v.ty[0] == "closure"
                 or not self.T.owning(v.ty) or self.T.copyable(v.ty)):
@@ -6259,6 +6316,20 @@ class FnCheck:
                         # option or a result, which goes with it, as where
                         # that name is handed on)
                         st.vals[op[1]] = AV("O", (), (), st.vals[op[1]].held)
+                elif not getattr(cv, "byref", False) and getattr(cv, "given", False) and i in sm.get("consumes", ()):
+                    # (…and a value that has a copy, one this function has to
+                    # give: codegen moves it into the env out of the binding, the
+                    # option or the result that owns it, as where the name itself
+                    # is handed on. AGORA-1947)
+                    lav = st.vals[op[1]]
+                    src = self.env_takes(st, op[1])
+                    if src and self.take_payload(st, AV("L", lav.loans, src, lav.held), line):
+                        if len(lav.alias) > 1:
+                            # (one of several it may name: moved on some paths)
+                            for a in src:
+                                if not a[1]:
+                                    st.vals[a[0]] = AV("X")
+                        st.vals[op[1]] = AV("O", (), (), st.vals[op[1]].held)
             for _, src in takes:
                 # (...which ends every other name of it, as any move does)
                 own = st.vals[src].own
@@ -6407,14 +6478,19 @@ class FnCheck:
                 self.cap_loans.add(lid)
                 held.add((fp, lid))
                 held |= hroot(av.held, fp)
-            elif (gives and av.own == "L" and i in sm.get("consumes", ()) and cty is not None and self.T.copyable(cty)
-                  and av.alias and all(self.fn.vars[a[0]].kind == "param" and a[0] in self.pidx
-                                       and self.fn.modes[self.pidx[a[0]]] == "inout" for a in av.alias)):
-                # (a second name of an `inout` parameter's value that the body
-                # gives away: the env has a copy, and what the body does with
-                # it is nothing to the caller's)
+            elif (av.own == "L" and cty is not None and self.T.copyable(cty)
+                  and (gives and i in sm.get("consumes", ())
+                       or body is not None and i < len(body.params) and getattr(body.vars[body.params[i]], "envown", False)
+                       and not op[2] and self.fn.vars[op[1]].kind == "local")):
+                # (a lend of what another binding, an element or the caller
+                # owns, which the body gives away: the env has a copy, so the
+                # closure depends on nothing of the owner's, and what the body
+                # does with it is nothing to that. It holds the views the value
+                # holds. So it does of any name a closure handed back where it
+                # is made captures, whatever the body does. AGORA-1614, 1918)
                 held.add((fp, self.loan(st, (site, i, "take"), (op[1], op[2]), "share")))
-                held |= hroot(av.held, fp)
+                rest = {l for l in av.loans if l not in self.loans or self.loans[l][1] != "handle"}
+                held |= hfrom(rest, fp) | hroot(av.held, fp)
             else:
                 # (a captured view, or a lend: the closure reaches what it
                 # borrows)
@@ -6736,6 +6812,10 @@ class FnCheck:
                 return
             if place[0] in self.stale_caps:
                 self.param_given(st, place[0])
+        # (…and what the binding itself borrows, `: ~ H b . w h`, as where its
+        # name is read. AGORA-1950)
+        if runs and reads and not self.check_live(st, cur, line, self.vname(place[0])):
+            return
         for sp in reads:
             at = place[1] + tuple(sp)
             # (…gone from it, a part the body reads)
