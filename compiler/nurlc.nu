@@ -21538,15 +21538,16 @@ unsafe @ eng_byte s w i k → i {
 @ eng_changed_in_views i sm i k i ok i av → i {
     : ~ i out 0
     : i hd ( av_held av )
-    // (the views below its top: most values hold none)
-    : ~ b views F
+    // (the views below its top, and what a parameter came with: most values hold
+    // neither)
+    : ~ b some ( held_from_caller hd )
     : ~ i h 0
-    ~ & ! views < h ( sq_len hd ) {
+    ~ & ! some < h ( sq_len hd ) {
         : i he ( sq_at hd h )
-        = views & != ( he_path he ) 0 == ( el_kind ( he_loan he ) ) LK_VIEW
+        = some & != ( he_path he ) 0 == ( el_kind ( he_loan he ) ) LK_VIEW
         = h + h 1
     }
-    ? ! views { ^ 0 } {}
+    ? ! some { ^ 0 } {}
     : i w ( sm_word sm SM_EFFECTS )
     : ~ i e 0
     ~ < e ( smw_n w ) {
