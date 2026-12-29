@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+88209 cases, 11526 match, 0 wrong
+no match
+no match
+-1
+3

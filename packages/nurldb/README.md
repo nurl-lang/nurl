@@ -112,7 +112,7 @@ done
 | `sql_test` | the SQL above, statement by statement |
 | `conc_test` | 8 SQL sessions moving money while 2 total it; a 200 000-row GROUP BY on 4 threads and on 1 |
 | `ovf_test` | TEXT of every size edge up to 300 KB, by key, by scan and LIKE, through UPDATEs, a rollback, four threads, a clean close and a crash; the directory lock against this process and another |
-| `dead_test` | the size of a table through 5 000 updates of a row, a queue, rollbacks and with an old snapshot open; 8 threads moving rows between unique keys while TIDs are given out again; the log of such a run cut off at 60 places: heap and indexes name each other exactly |
+| `dead_test` | the size of a table through 5 000 updates of a row, as many in one transaction, a queue, rollbacks and with an old snapshot open; 8 threads moving rows between unique keys while TIDs are given out again; the log of such a run cut off at 60 places: heap and indexes name each other exactly |
 | `server_test` | lines out of a TCP stream in pieces of any length |
 | `crash_test` | a child with 4 threads is killed with SIGKILL mid-flight, twice; every acknowledged commit survives and the money adds up; a transaction running at the crash stays undone once new ones commit |
 

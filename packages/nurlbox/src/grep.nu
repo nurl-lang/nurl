@@ -232,8 +232,7 @@ $ `stdlib/core/slice.nu`
     ^ F
 }
 
-@ __grep_emit String out s name s line i lineno i flags b with_name b only i mstart i mlen → v {
-    : ( Slice u ) line_v ( slice_of_str line )
+@ __grep_emit String out s name ( Slice u ) line i lineno i flags b with_name b only i mstart i mlen → v {
     ? with_name {
         ( string_push_str out name )
         ( string_push_char out 58 )
@@ -243,13 +242,9 @@ $ `stdlib/core/slice.nu`
         ( string_push_char out 58 )
     } {}
     ? only {
-        : ~ i k 0
-        ~ < k mlen {
-            ( string_push_char out ( slice_byte line_v + mstart k ) )
-            = k + k 1
-        }
+        ( string_push_window out line mstart mlen )
     } {
-        ( string_push_str out line )
+        ( string_push_window out line 0 ( slice_len [u] line ) )
     }
     ( string_push_char out 10 )
 }
@@ -284,12 +279,12 @@ $ `stdlib/core/slice.nu`
                         = total + total 1
                         ? == 0 & flags | | GREP_COUNT GREP_QUIET | GREP_FILES GREP_NOMATCH_FILES {
                             ? | == 0 & flags GREP_ONLY != 0 & flags GREP_INVERT {
-                                ( __grep_emit out label ( string_data line ) lineno flags with_name F 0 0 )
+                                ( __grep_emit out label ( string_bytes line ) lineno flags with_name F 0 0 )
                             } {
                                 // Each match on a line of its own, an empty one on none.
                                 : ~ b another T
                                 ~ another {
-                                    ? > mlen 0 { ( __grep_emit out label ( string_data line ) lineno flags with_name T mstart mlen ) } {}
+                                    ? > mlen 0 { ( __grep_emit out label ( string_bytes line ) lineno flags with_name T mstart mlen ) } {}
                                     = another ( __grep_again want probe mstart mlen )
                                 }
                             }

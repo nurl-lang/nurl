@@ -110,26 +110,36 @@ $ `sql.nu`
     ^ ( __vb >= c 0 )
 }
 
-// SQL LIKE: % any run, _ any one character (bytewise).
-@ __like ( Slice u ) s i si ( Slice u ) p i pi → b {
-    : ~ i a si
-    : ~ i k pi
-    ~ < k ( slice_len [u] p ) {
-        : i c ( slice_byte p k )
-        ? == c 37 {
-            : ~ i t a
-            ~ <= t ( slice_len [u] s ) {
-                ? ( __like s t p + k 1 ) { ^ T } {}
-                = t + t 1
+// SQL LIKE: % any run, _ any one character (bytewise). Between two % stands
+// a run of bytes, and of all the places it fits, the first leaves the most to
+// what follows: a mismatch goes back to the last %, never to one before it.
+@ __like ( Slice u ) s ( Slice u ) p → b {
+    : i sn ( slice_len [u] s )
+    : i pn ( slice_len [u] p )
+    : ~ i a 0
+    : ~ i k 0
+    : ~ i any -1  // past the last %
+    : ~ i from 0  // where what follows it is tried
+    ~ T {
+        ? & < k pn == ( slice_byte p k ) 37 {
+            = k + k 1
+            ? == k pn { ^ T } {}
+            = any k
+            = from a
+        } {
+            ? & & < k pn < a sn | == ( slice_byte p k ) 95 == ( slice_byte p k ) ( slice_byte s a ) {
+                = a + a 1
+                = k + k 1
+            } {
+                ? >= a sn { ^ >= k pn } {}
+                ? < any 0 { ^ F } {}
+                = from + from 1
+                = a from
+                = k any
             }
-            ^ F
-        } {}
-        ? >= a ( slice_len [u] s ) { ^ F } {}
-        ? & != c 95 != c ( slice_byte s a ) { ^ F } {}
-        = a + a 1
-        = k + k 1
+        }
     }
-    ^ == a ( slice_len [u] s )
+    ^ F
 }
 
 @ __not3 Value v → Value { ^ ?? v { VBool y → @ Value { VBool ! y } _ → @ Value { VNull } } }
@@ -187,7 +197,7 @@ $ `sql.nu`
         ? | ( val_is_null s ) ( val_is_null p ) { ^ @ Value { VNull } } {}
         : String ss ( val_text s )
         : String ps ( val_text p )
-        : b m ( __like ( string_bytes ss ) 0 ( string_bytes ps ) 0 )
+        : b m ( __like ( string_bytes ss ) ( string_bytes ps ) )
         ^ ( __vb ? . n neg ! m m )
     } {}
     ? == k EX_BETWEEN {
@@ -1339,7 +1349,7 @@ $ `sql.nu`
     : i we . st where_e
     : Access acc ( __pick_access m . st ex we )
     // The dead versions met on the way are taken out.
-    : i horizon ( txn_horizon ( db_txnmgr d ) )
+    : Horizon horizon ( txn_horizon ( db_txnmgr d ) . x xid . x cid )
     : ~ ( Vec i ) dead ( vec_new [i] )
     ? >= . acc index 0 {
         : IndexDef idef ( vec_at [IndexDef] . m indexes . acc index )
@@ -1361,7 +1371,7 @@ $ `sql.nu`
             ^ T
         } )
     }
-    ( db_prune d m dead )
+    ( db_prune d x m dead )
     ^ @ Targets { tids rows }
 }
 

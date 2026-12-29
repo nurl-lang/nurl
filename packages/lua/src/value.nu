@@ -153,13 +153,21 @@ $ `natives.nu`
 
 @ truthy Value v → b { ?? v { Nil → F Bool x → x _ → T } }
 
-@ __hash_int i k → i { ^ ^^ k >> k 21 }
+// Integers in a row fall into buckets in a row. What has bits above the low 32
+// is mixed whole: keys that are all multiples of a large power of two, as
+// `x << 32 | y` and the bits of short fractions are, differ there alone.
+@ __hash_int i k → i { ^ ? == 0 >> k 32 ^^ k >> k 21 ( __mix k ) }
+
+@ __mix i k → i {
+    : i h * ^^ k >> k 32 0x9E3779B97F4A7C15
+    ^ ^^ h >> h 32
+}
 
 @ __hash_of Value k → i {
     ?? k {
         Str x → . ( rc_get [LStr] x ) hash
         Int x → ( __hash_int x )
-        Num x → ( __hash_int * ( f64_to_bits x ) 0x9E3779B97F4A7C15 )
+        Num x → ( __mix ( f64_to_bits x ) )
         Bool x → ? x 1 2
         Tab x → >> # i x 4
         Fun x → >> # i x 4
@@ -291,6 +299,29 @@ $ `natives.nu`
         ^
     } {}
     ( __set_hash t @ Value { Int k } v )
+}
+
+// The value at key `from` goes to key `to`, and each between them one key on:
+// F, and nothing done, where the array part does not hold them all.
+// (Taken out and put back in, everything behind it moves twice, as one block:
+// eight times as fast an element as a swap. So a few in front of many are swapped.)
+@ tab_shift Table t i from i to → b {
+    : i n ( vec_len [Value] . t arr )
+    ? | | < from 1 > from n | < to 1 > to n { ^ F } {}
+    : i way ? < from to - to from - from to
+    ? < * way 8 - n ? < from to from to {
+        : i step ? < from to 1 -1
+        : ~ i k - from 1
+        ~ != k - to 1 {
+            ( vec_swap [Value] . t arr k + k step )
+            = k + k step
+        }
+        ^ T
+    } {}
+    ?? ( vec_remove [Value] . t arr - from 1 ) {
+        T x → { ^ ( vec_insert [Value] . t arr - to 1 x ) }
+        F → { ^ F }
+    }
 }
 
 @ tab_set_str Table t ( Rc LStr ) k Value v → v {

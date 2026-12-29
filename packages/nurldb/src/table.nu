@@ -170,12 +170,15 @@ $ `value.nu`
 // The next page of the chain comes back (NO_PAGE at its end).
 @ tbl_page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids → i {
     : ~ ( Vec i ) dead ( vec_new [i] )
-    ^ ( __page_rows st tm snap tb pid rows tids 0 dead )
+    ^ ( __page_rows st tm snap tb pid rows tids ( __no_horizon ) dead )
 }
 
-// The same, and with a `horizon` other than 0 the TIDs of the versions no
+// (Dead versions are not looked for.)
+@ __no_horizon → Horizon { ^ @ Horizon { 0 0 0 } }
+
+// The same, and with a `horizon` that looks the TIDs of the versions no
 // snapshot sees, appended to `dead`.
-@ __page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids i horizon inout ( Vec i ) dead → i {
+@ __page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids Horizon horizon inout ( Vec i ) dead → i {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     : PageRead pr ( pool_read . st pool pid )
     : ( Slice u ) p ( page_bytes pr )
@@ -187,7 +190,7 @@ $ `value.nu`
             ? ( tuple_visible tm snap tup ) {
                 ( vec_push [i] tids ( tid_of pid k ) )
                 ( vec_push [( Vec Value )] rows ( tuple_row_full st tup . t types ) )
-            } { ? & != horizon 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {} }
+            } { ? & != . horizon below 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {} }
         } {}
         = k + k 1
     }
@@ -201,7 +204,7 @@ $ `value.nu`
     i next
 }
 
-@ tbl_look Store st TxnMgr tm i pid i horizon → PageLook {
+@ tbl_look Store st TxnMgr tm i pid Horizon horizon → PageLook {
     : ( Vec i ) dead ( vec_new [i] )
     : ~ b dying F
     : PageRead pr ( pool_read . st pool pid )
@@ -224,7 +227,7 @@ $ `value.nu`
 
 // The dead versions of the next SWEEP_PAGES pages of the round, none when the
 // last round left nothing to look for.
-@ tbl_sweep Store st TxnMgr tm Table tb i horizon → ( Vec i ) {
+@ tbl_sweep Store st TxnMgr tm Table tb Horizon horizon → ( Vec i ) {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     ^ ( locked_apply [Sweep ( Vec i )] . t sweep \ inout Sweep s → ( Vec i ) {
         : ( Vec i ) out ( vec_new [i] )
@@ -265,12 +268,12 @@ $ `value.nu`
 // Call `f` with each version of `t` that `snap` sees, page by page.
 @ tbl_scan Store st TxnMgr tm Snapshot snap Table tb ( @ b i ( Vec Value ) ) f → v {
     : ~ ( Vec i ) dead ( vec_new [i] )
-    ( tbl_scan_dead st tm snap tb 0 dead f )
+    ( tbl_scan_dead st tm snap tb ( __no_horizon ) dead f )
 }
 
-// The same, with the TIDs of the versions no snapshot sees (`horizon`, 0: do
+// The same, with the TIDs of the versions no snapshot sees (`horizon`, below 0: do
 // not look) appended to `dead`.
-@ tbl_scan_dead Store st TxnMgr tm Snapshot snap Table tb i horizon inout ( Vec i ) dead ( @ b i ( Vec Value ) ) f → v {
+@ tbl_scan_dead Store st TxnMgr tm Snapshot snap Table tb Horizon horizon inout ( Vec i ) dead ( @ b i ( Vec Value ) ) f → v {
     : ~ i pid ( table_root tb )
     ~ != pid NO_PAGE {
         : ~ ( Vec i ) tids ( vec_new [i] )
@@ -322,18 +325,18 @@ $ `value.nu`
 // The row at `tid` if `snap` sees that version.
 @ tbl_fetch Store st TxnMgr tm Snapshot snap Table tb i tid → ?( Vec Value ) {
     : ~ ( Vec i ) dead ( vec_new [i] )
-    ^ ( tbl_fetch_dead st tm snap tb tid 0 dead )
+    ^ ( tbl_fetch_dead st tm snap tb tid ( __no_horizon ) dead )
 }
 
 // The same; `tid` goes on `dead` when no snapshot sees the version (`horizon`,
 // 0: do not look).
-@ tbl_fetch_dead Store st TxnMgr tm Snapshot snap Table tb i tid i horizon inout ( Vec i ) dead → ?( Vec Value ) {
+@ tbl_fetch_dead Store st TxnMgr tm Snapshot snap Table tb i tid Horizon horizon inout ( Vec i ) dead → ?( Vec Value ) {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     : PageRead pr ( pool_read . st pool ( tid_pid tid ) )
     : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
     ? == ( slice_len [u] tup ) 0 { ^ @ ?( Vec Value ) { F } } {}
     ? ( tuple_visible tm snap tup ) { ^ @ ?( Vec Value ) { T ( tuple_row_full st tup . t types ) } } {}
-    ? & != horizon 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead tid ) } {}
+    ? & != . horizon below 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead tid ) } {}
     ^ @ ?( Vec Value ) { F }
 }
 

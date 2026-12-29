@@ -215,6 +215,19 @@ expect() {
 
 . "$PKG/tests/cases.sh"
 
+echo "[sh: random words]"
+if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1));
+elif OUT=$(python3 "$PKG/tests/sh_fuzz.py" "$NB" --count 1000); then
+    case "$OUT" in *skipped*) SKIP=$((SKIP+1));; *) ok;; esac
+else bad "sh_fuzz.py"; echo "$OUT" | sed 's/^/    /'; fi
+
+echo "[what grows]"
+# (The counter runs no sanitized program.)
+if [ -n "${NURL_SAN:-}" ]; then SKIP=$((SKIP+1))
+elif OUT=$("$PKG/tests/scaling.sh" "$NB"); then
+    case "$OUT" in *skipped*) SKIP=$((SKIP+1));; *) ok;; esac
+else bad "scaling.sh"; echo "$OUT" | grep FAIL | sed 's/^/    /'; fi
+
 echo
 echo "== nurlbox: PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
 [ "$FAIL" = 0 ]

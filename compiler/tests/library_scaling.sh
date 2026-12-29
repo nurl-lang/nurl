@@ -18,7 +18,7 @@
 #  n UDP sockets, each sent to, closed and opened again; n tasks of an MCP
 #  server, each found by its id; n jobs of a cluster node, submitted and then
 #  their results taken; n connections made one after another to a listener n
-#  fibers accept on.
+#  fibers accept on; a text of n bytes against a pattern of four stars.
 #
 #  Four counts, and random numbers that are the same in every run, so the gate
 #  depends on no clock, no machine and no chance: the steps the
@@ -494,6 +494,16 @@ $ `stdlib/std/atomic.nu`
     ^ ? && == right * 5 n == ( sock_open_count st ) n 1 0
 }
 
+// A name against a pattern of four stars that it does not match, and how much
+// of a text a pattern takes from its front and its end.
+@ globs i n → i {
+    : String t ( many `` `a` n `` )
+    : s d ( string_data t )
+    ? ( fs_match `*a*a*a*b` d ) { ^ 0 } {}
+    ? | != n ( fs_match_prefix `a*a` d T ) != 2 ( fs_match_prefix `a*a` d F ) { ^ 0 } {}
+    ^ ? | != n ( fs_match_suffix `a*a` d T ) != 2 ( fs_match_suffix `a*a` d F ) 0 1
+}
+
 @ main → i {
     : s op ( nurl_argv 1 )
     : i n ( nurl_str_to_int ( nurl_argv 2 ) )
@@ -518,6 +528,7 @@ $ `stdlib/std/atomic.nu`
     ? != 0 ( nurl_str_eq op `mcp_polls` ) { = ok ( mcp_polls n ) } {}
     ? != 0 ( nurl_str_eq op `job_rounds` ) { = ok ( job_rounds n ) } {}
     ? != 0 ( nurl_str_eq op `accepts` ) { = ok ( accepts n ) } {}
+    ? != 0 ( nurl_str_eq op `globs` ) { = ok ( globs n ) } {}
     ? ( string_starts_with ( string_from op ) `fat_` ) { = ok ( fat_files n op ) } {}
     ^ ? == ok 1 0 1
 }
@@ -553,7 +564,7 @@ for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 
             tcp_connections:400:440 sets_merged:500:560 set_history:500:440 ring_members:300:560 \
             cluster:500:440 open_sockets:500:440 \
             fat_creates:500:440 fat_lookups:500:440 fat_renames:500:440 \
-            fat_listing:500:440 mcp_polls:500:440 job_rounds:500:440 accepts:100:440; do
+            fat_listing:500:440 mcp_polls:500:440 job_rounds:500:440 accepts:100:440 globs:150:440; do
     IFS=: read -r op n limit <<< "$spec"
     read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
     read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"

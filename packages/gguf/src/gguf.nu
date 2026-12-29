@@ -65,7 +65,7 @@ $ `stdlib/std/mmap.nu`
 $ `stdlib/std/pfile.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
-$ `stdlib/std/set.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 // ── GGUF metadata value types (spec) ────────────────────────────────
 : i GGUF_VT_U8 0
@@ -195,6 +195,9 @@ $ `stdlib/std/set.nu`
     i align
     ( Vec GgufKv ) kvs
     ( Vec GgufTensor ) tensors
+    // where each key and each tensor's name stands in those
+    ( HashMap String i ) kv_at
+    ( HashMap String i ) tensor_at
     i data_off
     i data_size
     MappedFile file  // the bytes: a mapping, or a buffer read whole
@@ -221,7 +224,7 @@ $ `stdlib/std/set.nu`
 // A container with nothing in it: no metadata, no tensors, no bytes. What
 // an engine record holds before its model file is opened.
 @ gguf_empty → Gguf {
-    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) ( vec_new [Gguf] ) ( vec_new [GgufSrc] ) } ) }
+    ^ @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { 0 0 ( vec_new [GgufKv] ) ( vec_new [GgufTensor] ) ( map_new [String i] ) ( map_new [String i] ) 0 0 ( mapped_of_bytes ( vec_new [u] ) ) ( vec_new [Gguf] ) ( vec_new [GgufSrc] ) } ) }
 }
 
 // ── bounded little-endian cursor over the mapping ───────────────────
@@ -457,6 +460,19 @@ $ `stdlib/std/set.nu`
     ^ @ GgufTensor { name gt nd d0 d1 d2 d3 ne rel nb 0 }
 }
 
+// Name `name` stands at `k`: F, and nothing changed, where the table has it
+// already. (Names of a file that anyone may have written: the hash is keyed.)
+@ __gg_name ( HashMap String i ) at_ String name i k → b {
+    ? >= ( __gg_find at_ ( string_data name ) ) 0 { ^ F } {}
+    : ?i _none ( map_set [String i] at_ ( string_clone name ) k \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } )
+    ^ T
+}
+
+// Where `name` stands, -1 when the table has it not.
+@ __gg_find ( HashMap String i ) at_ s name → i {
+    ^ ?? ( map_get_with [String i s] at_ name \ s x → i { ^ ( hash_untrusted x ) } \ String x s y → b { ^ != 0 ( nurl_str_eq ( string_data x ) y ) } ) { T k → k F → -1 }
+}
+
 @ __g_errs s msg → !Gguf String {
     ^ @ !Gguf String { F ( string_from msg ) }
 }
@@ -513,34 +529,15 @@ $ `stdlib/std/set.nu`
     } {}
 
     // unique keys (spec requirement; duplicates would make lookups lie)
-    : ~ i dupk -1
+    : ( HashMap String i ) kv_at ( map_new [String i] )
     = k 0
     ~ < k ( vec_len [GgufKv] kvs ) {
-        : ~ i j + k 1
-        ~ < j ( vec_len [GgufKv] kvs ) {
-            ?? ( vec_get [GgufKv] kvs k ) {
-                T a → {
-                    ?? ( vec_get [GgufKv] kvs j ) {
-                        T b2 → {
-                            ? ( string_eq . a key . b2 key ) { = dupk k } {}
-                        }
-                        F → {}
-                    }
-                }
-                F → {}
-            }
-            = j + j 1
-        }
+        : String key . ( vec_at [GgufKv] kvs k ) key
+        ? ! ( __gg_name kv_at key k ) {
+            ^ @ !Gguf String { F ( string_concat ( string_from `gguf: duplicate metadata key ` ) ( string_clone key ) ) }
+        } {}
         = k + k 1
     }
-    ? >= dupk 0 {
-        : ~ String m ( string_from `gguf: duplicate metadata key ` )
-        ?? ( vec_get [GgufKv] kvs dupk ) {
-            T a → { ( string_push_str m ( string_data . a key ) ) }
-            F → {}
-        }
-        ^ @ !Gguf String { F m }
-    } {}
 
     // alignment (general.alignment, any integer type; default 32)
     : ~ i align 32
@@ -577,34 +574,15 @@ $ `stdlib/std/set.nu`
     } {}
 
     // unique tensor names
-    : ~ i dupt -1
+    : ( HashMap String i ) tensor_at ( map_new [String i] )
     = k 0
     ~ < k ( vec_len [GgufTensor] ts ) {
-        : ~ i j + k 1
-        ~ < j ( vec_len [GgufTensor] ts ) {
-            ?? ( vec_get [GgufTensor] ts k ) {
-                T a → {
-                    ?? ( vec_get [GgufTensor] ts j ) {
-                        T b2 → {
-                            ? ( string_eq . a name . b2 name ) { = dupt k } {}
-                        }
-                        F → {}
-                    }
-                }
-                F → {}
-            }
-            = j + j 1
-        }
+        : String name . ( vec_at [GgufTensor] ts k ) name
+        ? ! ( __gg_name tensor_at name k ) {
+            ^ @ !Gguf String { F ( string_concat ( string_from `gguf: duplicate tensor name ` ) ( string_clone name ) ) }
+        } {}
         = k + k 1
     }
-    ? >= dupt 0 {
-        : ~ String m ( string_from `gguf: duplicate tensor name ` )
-        ?? ( vec_get [GgufTensor] ts dupt ) {
-            T a → { ( string_push_str m ( string_data . a name ) ) }
-            F → {}
-        }
-        ^ @ !Gguf String { F m }
-    } {}
 
     // data section start: metadata end rounded up to the alignment
     : i meta_end . c off
@@ -651,7 +629,7 @@ $ `stdlib/std/set.nu`
         ^ @ !Gguf String { F m }
     } {}
 
-    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts doff dsize file ( vec_new [Gguf] ) src } ) }
+    : Gguf h @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { ver align kvs ts kv_at tensor_at doff dsize file ( vec_new [Gguf] ) src } ) }
     ^ @ !Gguf String { T h }
 }
 
@@ -713,20 +691,7 @@ $ `stdlib/std/set.nu`
     ^ n
 }
 
-@ gguf_find_kv Gguf g__h s key → i {
-    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
-    : ~ i k 0
-    : ~ i found -1
-    ~ < k ( vec_len [GgufKv] . g kvs ) {
-        ?? ( vec_get [GgufKv] . g kvs k ) {
-            T a → {
-                ? ( nurl_str_eq ( string_data . a key ) key ) { = found k = k ( vec_len [GgufKv] . g kvs ) } { = k + k 1 }
-            }
-            F → { = k + k 1 }
-        }
-    }
-    ^ found
-}
+@ gguf_find_kv Gguf g__h s key → i { ^ ( __gg_find . ( arc_get [GgufImpl] . g__h a ) kv_at key ) }
 
 // Metadata entry `idx` (as gguf_find_kv numbers them), none past the end:
 // a copy of that entry alone.
@@ -791,20 +756,7 @@ $ `stdlib/std/set.nu`
     }
 }
 
-@ gguf_find_tensor Gguf g__h s name → i {
-    : GgufImpl g ( arc_get [GgufImpl] . g__h a )
-    : ~ i k 0
-    : ~ i found -1
-    ~ < k ( vec_len [GgufTensor] . g tensors ) {
-        ?? ( vec_get [GgufTensor] . g tensors k ) {
-            T t → {
-                ? ( nurl_str_eq ( string_data . t name ) name ) { = found k = k ( vec_len [GgufTensor] . g tensors ) } { = k + k 1 }
-            }
-            F → { = k + k 1 }
-        }
-    }
-    ^ found
-}
+@ gguf_find_tensor Gguf g__h s name → i { ^ ( __gg_find . ( arc_get [GgufImpl] . g__h a ) tensor_at name ) }
 
 // A tensor's bytes inside the mapping of the file that holds them —
 // t.nbytes of them, or everything to the end of that file's data section
@@ -1045,15 +997,16 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
         ^ @ !Gguf String { F m }
     } {}
     // (names unique across the files, as within each)
-    ?? ( __gg_dup_name ts ) {
-        T dup → {
-            : String m ( string_from `gguf: duplicate tensor name across the split files: ` )
-            ( string_push_str m ( string_data dup ) )
-            ^ @ !Gguf String { F m }
-        }
-        F → {}
+    : ( HashMap String i ) tensor_at ( map_new [String i] )
+    : ~ i k 0
+    ~ < k ( vec_len [GgufTensor] ts ) {
+        : String name . ( vec_at [GgufTensor] ts k ) name
+        ? ! ( __gg_name tensor_at name k ) {
+            ^ @ !Gguf String { F ( string_concat ( string_from `gguf: duplicate tensor name across the split files: ` ) ( string_clone name ) ) }
+        } {}
+        = k + k 1
     }
-    ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts . i0 data_off . i0 data_size . i0 file more . i0 src } ) } }
+    ^ @ !Gguf String { T @ Gguf { ( arc_new [GgufImpl] @ GgufImpl { . i0 version . i0 align ( gguf_kvs g0 ) ts ( map_clone [String i] . i0 kv_at ) tensor_at . i0 data_off . i0 data_size . i0 file more . i0 src } ) } }
 }
 
 // Every tensor record of part `k`'s file `g`, copied onto `ts` with its
@@ -1071,18 +1024,4 @@ raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
         }
         = j + j 1
     }
-}
-
-// The first name two tensors share (none: every name once — an empty name
-// is a name too), through a set of the names seen — linear in the table,
-// which a split model makes thousands long.
-@ __gg_dup_name ( Vec GgufTensor ) ts → ?String {
-    : ( Set s ) seen ( set_new [s] )
-    : ~ i k 0
-    ~ < k ( vec_len [GgufTensor] ts ) {
-        : s nm ( string_data . ( vec_at [GgufTensor] ts k ) name )
-        ? ( set_add [s] seen nm \ s x → i { ^ ( hash_string x ) } \ s x s y → b { ^ != 0 ( nurl_str_eq x y ) } ) {} { ^ @ ?String { T ( string_from nm ) } }
-        = k + k 1
-    }
-    ^ @ ?String { F }
 }

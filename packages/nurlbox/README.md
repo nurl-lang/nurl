@@ -67,7 +67,9 @@ permission bits — because that is a `cp`'s real output, not what it
 printed.
 
 ```sh
-./tests/nurlbox_test.sh          # ~260 differential cases
+./tests/nurlbox_test.sh          # ~520 differential cases
+./tests/sh_fuzz.py NURLBOX       # random words, against dash and busybox
+./tests/scaling.sh NURLBOX       # what an applet costs on 4n against n
 BUSYBOX=/path/to/busybox ./tests/nurlbox_test.sh
 ```
 
@@ -101,7 +103,7 @@ fixed where they actually were, not worked around here:
 | Time was UTC-only | `tz_offset` / `tz_name` / `time_local` — `stdlib/std/time.nu`, plus a dozen more `strftime` directives |
 | `bufio` could not read a line verbatim | `bufreader_read_line_raw`, which keeps the terminator |
 | Regular expressions had no capture groups | a Pike VM with capture slots in `stdlib/ext/regex.nu`; `regex_find_caps`, `regex_ngroups`, `regex_expand` — `sed`'s `\1` is why |
-| The wildcard matcher was private to `fs_glob` | `fs_match` / `fs_match_glob` |
+| The wildcard matcher was private to `fs_glob` | `fs_match` / `fs_match_glob`, and `fs_match_prefix` / `fs_match_suffix` for `${x#p}` and `${x%p}` |
 | `path_dirname "foo"` answered `""`, `path_basename "/a/b/"` answered `""`, `path_join "/" "x"` answered `"//x"` | POSIX semantics in `stdlib/std/path.nu` |
 | `file_delete` could not delete a dangling symlink | it stopped probing with `access(2)` first |
 | `mkdir` ignored the umask | `nurl_dir_create` passes 0777 and lets the kernel subtract |

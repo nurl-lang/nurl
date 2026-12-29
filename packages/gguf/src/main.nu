@@ -18,6 +18,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/posix.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/args.nu`
@@ -210,31 +211,37 @@ $ `write.nu`
         }
         = k + k 1
     }
+    // In the order of their offsets a tensor shares bytes with one before it
+    // exactly when it does with the one of those that reaches furthest.
+    : ( Vec GgufTensor ) ts ( gguf_tensors g )
+    : ( Vec i ) order ( vec_new [i] )
     = k 0
+    ~ < k nt {
+        ? >= . ( vec_at [GgufTensor] ts k ) nbytes 0 { ( vec_push [i] order k ) } {}
+        = k + k 1
+    }
+    ( sort_by [i] order \ i x i y → i {
+        : i ox . ( vec_at [GgufTensor] ts x ) offset
+        : i oy . ( vec_at [GgufTensor] ts y ) offset
+        ^ ? < ox oy -1 ? > ox oy 1 - x y
+    } )
     : ~ i ova -1
     : ~ i ovb -1
-    ~ < k nt {
-        ?? ( vec_get [GgufTensor] ( gguf_tensors g ) k ) {
-            T a → {
-                ? < . a nbytes 0 {} {
-                    : ~ i j + k 1
-                    ~ < j nt {
-                        ?? ( vec_get [GgufTensor] ( gguf_tensors g ) j ) {
-                            T b2 → {
-                                ? < . b2 nbytes 0 {} {
-                                    ? & < . a offset + . b2 offset . b2 nbytes < . b2 offset + . a offset . a nbytes {
-                                        = ova k
-                                        = ovb j
-                                    } {}
-                                }
-                            }
-                            F → {}
-                        }
-                        = j + j 1
-                    }
-                }
-            }
-            F → {}
+    : ~ i far -1
+    = k 0
+    ~ < k ( vec_len [i] order ) {
+        : i at_ ( vec_at [i] order k )
+        : i from . ( vec_at [GgufTensor] ts at_ ) offset
+        : i to + from . ( vec_at [GgufTensor] ts at_ ) nbytes
+        ? < far 0 { = far at_ } {
+            : i ffrom . ( vec_at [GgufTensor] ts far ) offset
+            : i fto + ffrom . ( vec_at [GgufTensor] ts far ) nbytes
+            ? & < from fto < ffrom to {
+                = ova far
+                = ovb at_
+                = k ( vec_len [i] order )
+            } {}
+            ? > to fto { = far at_ } {}
         }
         = k + k 1
     }
