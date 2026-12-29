@@ -203,7 +203,7 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
     # (a conversation goes on: as much of it is still there after a reply whose
     # last drafts were refused as after one without drafts, the reply included)
     for d in off "$WORK/dflash.gguf"; do
-        PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" --mtp "$d" serve "$WORK/f32.gguf" --port $PORT --ctx 4096 >/dev/null 2>&1 & SRV=$!
+        PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" --mtp "$d" serve "$WORK/f32.gguf" --port $PORT --ctx 4096 >"$WORK/srv.${d##*.}" 2>&1 & SRV=$!
         for i in $(seq 100); do curl -s -m 1 "localhost:$PORT/api/tags" >/dev/null && break; sleep 0.1; done
         "$PY" - $PORT "$P3" <<'PYEOF'
 import json, sys, urllib.request
@@ -219,7 +219,7 @@ PYEOF
         kill -9 $SRV; wait $SRV 2>/dev/null
     done > "$WORK/turns"
     cat "$WORK/turns" | sed 's/^/    (prompt, still there): /'
-    [ "$(sort -u "$WORK/turns" | wc -l)" = 1 ] && [ "$(wc -l < "$WORK/turns")" = 2 ] && ok "a conversation's turns with drafts: as much still there as without" || bad "a conversation's turns with drafts"
+    [ "$(sort -u "$WORK/turns" | wc -l)" = 1 ] && [ "$(wc -l < "$WORK/turns")" = 2 ] && grep -q 'draft model .* on ' "$WORK/srv.gguf" && ok "a conversation's turns with drafts: as much still there as without" || bad "a conversation's turns with drafts"
 fi
 
 echo "[5/5] the chat dialect"
