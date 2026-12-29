@@ -2,6 +2,34 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.57.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Added
+
+- DFlash draft models (AGORA-1940): a `dflash-*.gguf` beside a model proposes 15
+  tokens at once, which the model verifies in one step. It runs on a second card
+  where there is one with the memory, a GTX 970 included.
+- `NURLLAMA_STREAM_CPU=N`: the sixteenths of the streamed rows that the CPU
+  multiplies (0: none; by default measured at the load).
+
+### Performance
+
+- While a q8_0 matrix that does not fit crosses the bus, the CPU multiplies its
+  last rows where they lie, in RAM (AGORA-1941).
+- A layer that attends a sliding window keeps the window's KV rows and a chunk
+  and a half more, not one for every position of the context (AGORA-1939): what
+  that frees holds more of the model on the device.
+- A load pages the file in and locks the memory beside the uploads (AGORA-1959).
+- A prompt's short last chunk goes with the one before it: its matrices do not
+  cross the bus twice.
+
+### Fixed
+
+- Muse Glimmer: a message begun before the last one ended is a message of its
+  own.
+
 ## [0.56.0] — 2026-12-29
 
 Requires NURL 0.106.0.
