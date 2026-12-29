@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+stdlib/std/soa.nu:49:5: error: 'Soa' takes records of up to 55 fields, and 'Wide' has 56. Split it in two.
+    : i fields & ( mem_field_kinds [P] Soa ) 255
+    ^
+compiler/tests/diag_mem_field_too_many.nu:6:35: note: in 'soa_new [P = Wide]', instantiated here — the error may depend on these type arguments

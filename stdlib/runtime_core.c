@@ -5720,6 +5720,61 @@ static inline void *nurl__huge(void *p, size_t n) { (void)n; return p; }
 #endif
 
 #ifdef NURL__TILED
+/* glibc's heap, between the rounds of a loop.
+ *
+ * A large block comes from the system by itself, until one is freed: then glibc
+ * gives blocks of up to that size, 32 MiB at most, out of its heap, and gives the
+ * heap's end back to the system as soon as twice as much is free there. A
+ * program that builds and drops a few such blocks in a loop bought them all again
+ * each time, a fault for each 4 KiB. Here the first is done as glibc does it
+ * (mallopt ends its own way of doing it), and of the end sixteen times as much
+ * stays, up to 128 MiB.
+ *
+ * It is memory that the program has had, and it never comes on top: before a
+ * block is taken from the system by itself, what is free goes back
+ * (nurl__heap_yield). So a program has no more at its highest than it had. */
+#include <malloc.h>
+#define NURL__HEAP_LARGE ((size_t)1 << 17)
+#define NURL__HEAP_FIRST ((size_t)1 << 12)
+/* Blocks from this size on come from the system by themselves (~0: glibc says
+ * from where on); NURL__HEAP_FIRST until a program asks for one of that size. */
+static size_t nurl__heap_own = NURL__HEAP_FIRST;
+static unsigned char nurl__heap_free;           /* has a large one been freed since the last yield? */
+__attribute__((noinline))
+static void nurl__heap_freed(size_t h) {
+    const size_t most = (size_t)1 << 25;
+    size_t size = h & ~(size_t)7, own = __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED);
+    __atomic_store_n(&nurl__heap_free, 1, __ATOMIC_RELAXED);
+    /* (bit 1 of the size word: the system's, by itself) */
+    if (!(h & 2) || size > most || (own != ~(size_t)0 && size <= own)) return;
+    __atomic_store_n(&nurl__heap_own, size, __ATOMIC_RELAXED);
+    size_t keep = size > most / 4 ? most * 4 : size * 16;
+    mallopt(M_MMAP_THRESHOLD, (int)size);
+    mallopt(M_TRIM_THRESHOLD, (int)keep);
+    mallopt(M_TOP_PAD, (int)keep);
+}
+__attribute__((noinline, cold))
+static void nurl__heap_yield_now(void) {
+    if (__atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED) == NURL__HEAP_FIRST) {
+        /* glibc gives the end of its heap back as soon as 128 KiB of it are
+         * free, and takes a block of 128 KiB or more from the system by itself -
+         * until such a block is freed: then both limits follow its size. A
+         * program whose Vecs grow and go, none of them so large, never frees
+         * one, and bought its memory again each round, page by page (eight
+         * columns of 4,096 numbers built and dropped: half of the time). So one
+         * is freed here, before the first block of any size. Nothing touches
+         * it: it costs two system calls, and no memory. */
+        __atomic_store_n(&nurl__heap_own, ~(size_t)0, __ATOMIC_RELAXED);
+        void *volatile block = (malloc)((size_t)1 << 18);
+        (free)(block);
+        return;
+    }
+    if (__atomic_exchange_n(&nurl__heap_free, 0, __ATOMIC_RELAXED)) malloc_trim(0);
+}
+static inline void nurl__heap_yield(size_t n) {
+    if (__builtin_expect(n >= __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED), 0)) nurl__heap_yield_now();
+}
+
 static __thread struct { char *at; size_t left; unsigned next, kept; } nurl__tl_rest[NURL__TL_CLASSES];
 /* The class a chunk of size word h is of (its low four bits are flags). */
 static inline size_t nurl__tl_of(size_t h) { return (h >> 4) - 2; }
@@ -5800,6 +5855,7 @@ __attribute__((noinline))
 static void *nurl__tl_miss(size_t n) {
     size_t c = nurl__tl_class(n);
     if (c >= NURL__TL_CLASSES || !nurl__sc_live() || !__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) {
+        nurl__heap_yield(n);
         void *p = malloc(n);
         return n < NURL__HUGE ? p : nurl__huge(p, n);
     }
@@ -5887,6 +5943,7 @@ static void *nurl__zalloc_miss(long long bytes) {
      * need no clearing.) */
     if (nurl__tl_class((size_t)bytes) >= NURL__TL_CLASSES) {
         nurl__actr_bump(&nurl__actr_slot()->alloc);
+        nurl__heap_yield((size_t)bytes);
         void *p = calloc(1, (size_t)bytes);
         return (size_t)bytes < NURL__HUGE || (size_t)bytes > NURL__HUGE_ZEROED ? p : nurl__huge(p, (size_t)bytes);
     }
@@ -6010,6 +6067,7 @@ NURL_TLS_FN static void *nurl__tl_realloc(void *ptr, size_t n) {
             return q;
         }
     }
+    nurl__heap_yield(n);
     return realloc(ptr, n);
 }
 #endif
@@ -6881,6 +6939,8 @@ __attribute__((noinline))
 static void nurl__free_big(void *ptr) {
     if (ptr == (void *)nurl__empty_str) return;
     nurl__actr_bump(&nurl__tl_ctr->freed);
+    size_t h = *(volatile size_t *)nurl__tl_word(ptr);
+    if (h >= NURL__HEAP_LARGE) nurl__heap_freed(h);
     free(ptr);
 }
 /* The common free: the class from the size word, a push, a count. */

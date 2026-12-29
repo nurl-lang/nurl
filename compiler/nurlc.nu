@@ -58322,6 +58322,22 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? ( seq fname `mem_offset_of` )
         { ^ ( gen_mem_offset_of lex syms cg ) }
         {}
+        // The fields of a record of numbers, one by one (AGORA-2003).
+        ? ( seq fname `mem_field_bits` )
+        { ^ ( gen_mem_word lex syms cg F ) }
+        {}
+        ? ( seq fname `mem_with_field_bits` )
+        { ^ ( gen_mem_word lex syms cg T ) }
+        {}
+        ? ( seq fname `mem_field_kinds` )
+        { ^ ( gen_mem_field_kinds lex syms cg ) }
+        {}
+        ? ( seq fname `mem_field` )
+        { ^ ( gen_mem_field lex syms cg ) }
+        {}
+        ? ( seq fname `mem_zero_fields` )
+        { ^ ( gen_mem_zero_fields lex syms cg ) }
+        {}
     } {}
     // Dynamic trait object construction `( dyn Trait v )` (docs/spec.md §4.9).
     // Intercepted only when `dyn` is followed by a known trait name, so a
@@ -132086,6 +132102,50 @@ unsafe @ __ir_simd_calls s ir s wide b four → s {
     ^ ( nurl_str_cat out ( nurl_str_slice ir done - n done ) )
 }
 
+// What a `simd` function's Slice parameters are, said to LLVM ahead of its body
+// (AGORA-2003): the length is not negative, and all of the elements can be read.
+// Both hold of every slice there is: safe code makes one of memory that is
+// there, and whoever calls `slice_from_raw` vouches for it. With the first, LLVM
+// takes a loop up to the shorter of two lengths for one within both, and drops
+// its bounds checks; with the second, it may read an element ahead of a test
+// that the source has before it (`& > ( slice_at a k ) x < ( slice_at b k ) y`),
+// and so vectorises the loop. Said only in a `simd` function with a loop: an
+// assumption costs each pass that asks what is known of a value a little, and
+// this is where the vectoriser is asked for.
+@ __simd_slice_facts s params s body → s {
+    ? & < ( nurl_str_find body `\nloop_check_` ) 0 < ( nurl_str_find body `\nforeach_check_` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat params `` )
+    : ~ i k 0
+    : ~ i at ( nurl_str_find rest `%Slice__` )
+    ~ >= at 0 {
+        : s from ( nurl_str_slice rest at - ( nurl_str_len rest ) at )
+        : i sp ( nurl_str_find from ` ` )
+        ? < sp 0 { break } {}
+        : s ty ( nurl_str_slice from 0 sp )
+        : s after ( nurl_str_slice from + sp 1 - - ( nurl_str_len from ) sp 1 )
+        : i comma ( nurl_str_find after `,` )
+        : s name ? < comma 0 ( nurl_str_cat after `` ) ( nurl_str_slice after 0 comma )
+        = rest ? < comma 0 ( nurl_str_cat `` `` ) ( nurl_str_slice after comma - ( nurl_str_len after ) comma )
+        = at ( nurl_str_find rest `%Slice__` )
+        // (a pointer to one is an `inout`, whose length may change)
+        : s ptr ( nurl_llty ( nurl_sym_get2 g_root_syms ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 ) `__idx_0__type` ) )
+        ? & & < ( nurl_str_find ty `*` ) 0 == ( nurl_str_get name 0 ) 37 != 0 ( nurl_str_ends ptr `*` ) {
+            : s r ( nurl_str_cat3 `%sf` ( nurl_str_int k ) `.` )
+            = k + k 1
+            : s el ( nurl_str_slice ptr 0 - ( nurl_str_len ptr ) 1 )
+            : i align ( str_word_index `i16 i32 float i64 double` el )
+            : s len ( nurl_str_cat r `l` )
+            : s data ( nurl_str_cat r `p` )
+            : s of ( nurl_str_cat4 ` = extractvalue ` ty ` ` name )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` len of `, 1\n` ) ( nurl_str_cat4 `  ` r `c = icmp sge i64 ` ( nurl_str_cat len `, 0\n` ) ) ( nurl_str_cat3 `  call void @llvm.assume(i1 ` r `c)\n` ) )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` data of `, 0\n` ) ( nurl_str_cat4 `  ` r `b = mul nuw nsw i64 ` len ) ( nurl_str_cat4 `, ptrtoint (` ptr ( nurl_str_cat4 ` getelementptr (` el `, ` ptr ) ` null, i64 1) to i64)\n` ) )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "dereferenceable"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` r `b)` ) ? < align 0 ` ]\n` ( nurl_str_cat4 ( nurl_str_cat4 `, "align"(` ptr ` ` data ) `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) )
+        } {}
+    }
+    ^ out
+}
+
 // ── CPU dispatch: the `simd` prefix (grammar v2.6) ─────────────────
 //
 // A `simd @ f …` is emitted three times: the body under `@f.base`,
@@ -132125,7 +132185,9 @@ unsafe @ emit_multiversion s fn_ir0 s lname s ret_ll s params i crypto i slvl �
     // three pieces it was printed from, so there is nothing to parse.
     : i bi ( nurl_str_find fn_ir `\nentry:\n` )
     ? < bi 0 { ( emit_hoisted fn_ir ) ^ v } {}
-    : s body0 ( nurl_str_slice fn_ir bi - ( strlen fn_ir ) bi )
+    : s body00 ( nurl_str_slice fn_ir bi - ( strlen fn_ir ) bi )
+    : s facts ( __simd_slice_facts params body00 )
+    : s body0 ? == 0 ( nurl_str_len facts ) ( nurl_str_cat body00 `` ) ( nurl_str_cat3 `\nentry:\n` facts ( nurl_str_slice body00 8 - ( strlen body00 ) 8 ) )
     = g_simd_fns ? == 0 ( nurl_str_len g_simd_fns ) ( nurl_str_cat lname `` ) ( nurl_str_cat3 g_simd_fns ` ` lname )
     // No x86 dispatch (an AArch64 module, the only kind deferred without
     // it): one body, compiled for the crypto tier and gated when it uses
@@ -139525,6 +139587,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // (__clo_taken_check); `@.__clotk_no`, the mark read where the closure
     // takes nothing.
     ( __emit_late_prims )
+    ( emit_mem_fields syms )
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
 }
@@ -140262,6 +140325,124 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     ( nurl_print `* ` ) ( nurl_print r0 ) ( nurl_print ` to i64\n` )
     ( nurl_set_last_type `i64` )
     ^ r1
+}
+
+// ── Records of numbers, field by field (AGORA-2003) ─────────────────
+//
+// `( mem_field_bits [P] x k )` is field `k` of the record `x`, its 64 bits as they
+// are, and `( mem_with_field_bits [P] x k w )` is `x` with field `k` of the bits `w`;
+// a `k` that is no field reads 0 and changes nothing. `P` has to be a struct all
+// of whose fields are numbers of eight bytes, `i`, `i64`, `u64` or `f`: then
+// every pattern of bits is a value of it, nothing in it is owned, and no memory
+// is reached but the value's own, so both are safe. `( mem_zero_fields [P] )` is the
+// record of zeros, and `( mem_field [P] f )` the number of its field `f`.
+// `( mem_field_kinds [P] Op )` is their count, plus 256 for a first field that is an
+// `f`, 512 for a second, and so on; `Op` names the container in the message for a
+// `P` that is no such record. A container that keeps records by columns
+// (stdlib/std/soa.nu) is written with them once for all.
+
+// How many fields `ty` has, plus `256 << k` for each field `k` that is an `f`, when
+// they are all numbers of eight bytes; else a compile error that names the first
+// that is not. (No more than 55: a bit for each behind the count of them.)
+@ __mem_field_kinds i lex i syms s ty s op → i {
+    : s st ( nurl_llty ty )
+    : s name ? & > ( nurl_str_len st ) 1 == ( nurl_str_get st 0 ) 37 ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ``
+    : s count ? > ( nurl_str_len name ) 0 ( nurl_sym_get2 syms name `__field_count` ) ``
+    ? == 0 ( nurl_str_len count ) {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart field by field, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' is no struct. Use a struct whose fields are all 'i', 'u64' or 'f'.` ) ) )
+    } {}
+    : i n ( nurl_str_to_int count )
+    ? > n 55 { ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes records of up to 55 fields, and '` ( nurl_str_cat4 ( llvm_to_nurl ty ) `' has ` count `. Split it in two.` ) ) ) } {}
+    : ~ i out n
+    : ~ i k 0
+    ~ < k n {
+        : s ft ( nurl_sym_get2 syms name ( nurl_str_cat3 `__idx_` ( nurl_str_int k ) `__type` ) )
+        : s ll ( nurl_llty ft )
+        : b real ( seq ll `double` )
+        ? & ! real ! ( seq ll `i64` ) {
+            ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 ( nurl_str_cat3 `'` op `' takes records whose fields are all numbers of eight bytes, and field ` ) ( nurl_str_int k ) ( nurl_str_cat4 ` of '` ( llvm_to_nurl ty ) `' is a '` ( llvm_to_nurl ft ) ) `'. Make every field an 'i', a 'u64' or an 'f', or keep the records whole, in a Vec.` ) )
+        } {}
+        ? real { = out | out << 256 k } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ gen_mem_field_kinds i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : s op ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    : i kinds ( __mem_field_kinds lex syms ty op )
+    ( nurl_set_last_type `i64` )
+    ^ ( nurl_str_int kinds )
+}
+
+@ gen_mem_field i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : i _kinds ( __mem_field_kinds lex syms ty `mem_field` )
+    : s st ( nurl_llty ty )
+    : s field ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    : s idx ( nurl_sym_get2 syms ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ( nurl_str_cat3 `__` field `__idx` ) )
+    ? | ! ( is_ident_tok ( nurl_lex_type lex ) ) == 0 ( nurl_str_len idx ) {
+        ( die lex ( nurl_str_cat4 `mem_field takes a record type and one of its fields, '( mem_field [P] f )': '` ( llvm_to_nurl ty ) ( nurl_str_cat3 `' has no field '` field `'. Name a field its declaration lists.` ) `` ) )
+    } {}
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type `i64` )
+    ^ ( nurl_str_cat idx `` )
+}
+
+@ gen_mem_zero_fields i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : i _kinds ( __mem_field_kinds lex syms ty `mem_zero_fields` )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type ty )
+    ^ ( nurl_str_cat `zeroinitializer` `` )
+}
+
+@ gen_mem_word i lex i syms i cg b with → s {
+    : s ty ( __cc_parse_targ lex )
+    : s op ? with `mem_with_field_bits` `mem_field_bits`
+    : i _kinds ( __mem_field_kinds lex syms ty op )
+    : s x ( nurl_str_cat ( gen_operand lex syms cg ) `` )
+    : s k ( nurl_str_cat ( gen_operand lex syms cg ) `` )
+    : s w ? with ( nurl_str_cat ( gen_operand lex syms cg ) `` ) ``
+    ( expect lex TT_RPAREN )
+    : s ll ( nurl_llty ty )
+    : s m ( __drop_mangle ty )
+    // (Their functions are written once per type, at the module's end.)
+    : s key ( nurl_str_cat `memfield##` m )
+    ? == 0 ( nurl_sym_len g_impl_name_syms key ) {
+        ( nurl_sym_def g_impl_name_syms key `1` )
+        ( __park_append g_impl_name_syms `__pending_memfields__` ( __park_ty ty ) )
+    } {}
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call ` )
+    ( nurl_print ? with ( nurl_str_cat4 ll ` @__nurl_with_field__` m `(` ) ( nurl_str_cat3 `i64 @__nurl_field__` m `(` ) )
+    ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print x ) ( nurl_print `, i64 ` ) ( nurl_print k )
+    ? with { ( nurl_print `, i64 ` ) ( nurl_print w ) } {}
+    ( nurl_print `)\n` )
+    ( nurl_set_last_type ? with ty `u64` )
+    ^ r
+}
+
+// The functions behind them, for each type asked for.
+@ emit_mem_fields i syms → v {
+    : s rest ( nurl_sym_get g_impl_name_syms `__pending_memfields__` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s ty ( __unpark_ty ( __next_word rest rest_n rest_p ) )
+        : s ll ( nurl_llty ty )
+        : s m ( __drop_mangle ty )
+        : s n ( nurl_sym_get2 syms ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 ) `__field_count` )
+        : s head ( nurl_str_cat4 `  %s = alloca ` ll `\n  store ` ( nurl_str_cat4 ll ` %x, ptr %s\n  %o = icmp ult i64 %k, ` n `\n  br i1 %o, label %in, label %no\nin:\n  %p = getelementptr i64, ptr %s, i64 %k\n` ) )
+        ( nurl_print ( nurl_str_cat4 `define linkonce_odr i64 @__nurl_field__` m `(` ll ) ) ( nurl_print ` %x, i64 %k) alwaysinline {\nentry:\n` )
+        ( nurl_print head ) ( nurl_print `  %v = load i64, ptr %p\n  ret i64 %v\nno:\n  ret i64 0\n}\n` )
+        ( nurl_print ( nurl_str_cat4 `define linkonce_odr ` ll ` @__nurl_with_field__` m ) ) ( nurl_print ( nurl_str_cat3 `(` ll ` %x, i64 %k, i64 %w) alwaysinline {\nentry:\n` ) )
+        ( nurl_print head ) ( nurl_print ( nurl_str_cat4 `  store i64 %w, ptr %p\n  %v = load ` ll `, ptr %s\n  ret ` ( nurl_str_cat4 ll ` %v\nno:\n  ret ` ll ` %x\n}\n` ) ) )
+    }
 }
 
 // `( mem_ts_frozen_only [( Arc T )] `op` )` — a compile error when this

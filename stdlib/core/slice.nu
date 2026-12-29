@@ -513,6 +513,14 @@ inline @ slice_v128x4 ( Slice u ) s i off i stride → V128x4 {
     ^ @ V128x4 { ( nurl_v128_ld # *u p ) ( nurl_v128_ld # *u + p stride ) ( nurl_v128_ld # *u + p * 2 stride ) ( nurl_v128_ld # *u + p * 3 stride ) }
 }
 
+// (…of elements of eight bytes, two a row: `idx` and `stride` count those.)
+inline @ slice_v128x4_u64 ( Slice u64 ) s i idx i stride → V128x4 {
+    ? ! ( __slice_rows_fit idx stride 2 . s len ) { ( __slice_rows_panic idx stride 2 . s len ) } {}
+    : i p + # i . s data * 8 idx
+    : i step * 8 stride
+    ^ @ V128x4 { ( nurl_v128_ld # *u p ) ( nurl_v128_ld # *u + p step ) ( nurl_v128_ld # *u + p * 2 step ) ( nurl_v128_ld # *u + p * 3 step ) }
+}
+
 inline @ slice_v128x4_low8 ( Slice u ) s i off i stride → V128x4 {
     ? ! ( __slice_rows_fit off stride 8 . s len ) { ( __slice_rows_panic off stride 8 . s len ) } {}
     : i p + # i . s data off
