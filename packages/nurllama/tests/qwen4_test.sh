@@ -317,7 +317,8 @@ if turns > 1:
 r = urllib.request.Request("http://127.0.0.1:%s/v1/chat/completions" % port, json.dumps(dict(messages=m, max_tokens=40, temperature=0)).encode(), {"Content-Type": "application/json"})
 d = json.load(urllib.request.urlopen(r, timeout=60))
 c = d["choices"][0]["message"]
-print(d["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0), json.dumps([c.get("reasoning_content"), c.get("content")]))
+said = [c.get("reasoning_content") or "", c.get("content") or ""]
+print(d["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0), json.dumps(said) if any(said) else "")
 PYEOF
     }
     for mtp in off "$WORK/mtp/mtp-tiny-Q8_0.gguf"; do
@@ -333,7 +334,7 @@ PYEOF
             done
             read -r c a < "$WORK/turn2.1"; read -r c0 b < "$WORK/turn2.0"
             [ "${c:-0}" -gt 100 ] && [ "${c0:-1}" = 0 ] && reused=$((reused + 1))
-            [ -n "$a" ] && [ "$a" != "[null, null]" ] && [ "$a" = "$b" ] && same=$((same + 1))
+            [ -n "$a" ] && [ "$a" = "$b" ] && same=$((same + 1))
         done
         [ $same = 4 ] && [ $reused = 4 ] && ok "a chat goes on from its history, four lengths, drafts $([ "$mtp" = off ] && echo off || echo on): a fresh server's replies" || bad "a chat goes on from its history, drafts $([ "$mtp" = off ] && echo off || echo on): $same of 4 replies the same, $reused of 4 reused"
     done

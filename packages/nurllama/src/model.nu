@@ -693,7 +693,7 @@ $ `stdlib/core/slice.nu`
     ( Vec GkBuf ) qidx_qn
     ( Vec GkBuf ) qidx_kn
     ( Vec GkBuf ) qraw
-    ( Vec GkBuf ) qsnap  // QSA's qraw (the last raw keys: QSA_RING) as it was at snap_pos
+    ( Vec GkBuf ) qsnap  // QSA's qraw (the last raw keys: lk_qsa_ring) as it was at snap_pos
     ( Vec GkBuf ) qpool
     i ple_L
     i ple_hd
@@ -4774,8 +4774,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b qsa & ! lin ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
-            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_scratch m * QSA_RING . m idx_hd ) ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] . m qsnap ? qsa ( __lm_scratch m * QSA_RING . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
             ? == L . m ple_L {
                 : i ph * * - . m ple_ck 1 . . m ple ng . m xw
@@ -4824,8 +4824,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b mqsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q . m mtp_L ) )
-            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_scratch m * QSA_RING . m idx_hd ) ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] . m qsnap ? mqsa ( __lm_scratch m * QSA_RING . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
         } {}
         : i hw ? . m q4 . m xw . m n_embd
@@ -9272,7 +9272,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) . m ikd ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
         dhi kp . m rope_dim . m rope_base . m eps pos0 . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_keep kit ( vec_at [GkBuf] . m qraw L ) . m ikd dhi pos0 count p )
+        = ok & ok ( lk_qsa_keep kit ( vec_at [GkBuf] . m qraw L ) . m ikd dhi kp pos0 count p )
     } {}
     ? & qsa . m q4sp {
         // past the budget: the indexer's queries score the pooled blocks,
