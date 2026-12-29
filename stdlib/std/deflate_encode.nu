@@ -1054,8 +1054,9 @@ simd @ __defl_walk inout Defl d inout DeflPlan p ( Slice u ) src i from i count 
 
 // src from `start` on as blocks, the last one marked so if `last`; what lies
 // before `start` can be reached back to.
-@ _defl_run inout Defl d ( Slice u ) src i start i level b last → v {
+@ _defl_run inout Defl d ( Slice u ) src i start i asked b last → v {
     : i size ( slice_len [u] src )
+    : i level ? > asked 9 9 asked
     ? <= level 0 { ( __defl_stored d src start size last ) ^ } {}
     // (Below a KiB the last bytes, which the fast parser leaves as they are,
     // are too many.)

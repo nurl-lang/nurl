@@ -3010,12 +3010,12 @@ int nurl_cpu_x86_v3(void);
 __attribute__((noinline, target("avx2,bmi,bmi2,lzcnt")))
 static double nurl__float_plain_v3(const char *p, long long n) {
     double v;
-    return n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
+    return p && n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
 }
 __attribute__((noinline))
 static double nurl__float_plain_v1(const char *p, long long n) {
     double v;
-    return n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
+    return p && n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
 }
 static inline double nurl__float_plain(const char *p, long long n) {
     return nurl_cpu_x86_v3() > 0 ? nurl__float_plain_v3(p, n) : nurl__float_plain_v1(p, n);

@@ -133,17 +133,21 @@ $ `stdlib/std/deflate.nu`
     ~ > k 106300 {
         ( vec_truncate [u] limited k )
         : ( Vec u ) z ( deflate limited )
+        : i ends ( vec_len [u] z )
         ( bytes_extend_str z `and what comes after the stream` )
         ?? ( inflate_prefix_max z 0 - k 1 ) {
             T _ → ( nurl_println `past the limit` )
-            F _ → {}
+            F e → { ? == 0 ( nurl_str_eq ( deflate_err_name e ) ( deflate_err_name @ DeflateErr { DeflateLimit } ) ) { ( nurl_println ( deflate_err_name e ) ) } {} }
         }
         ?? ( inflate_prefix_max z 0 k ) {
-            T whole → { ? ! ( same . whole bytes limited ) { ( nurl_println `WRONG at the limit` ) } {} }
+            T whole → { ? | ! ( same . whole bytes limited ) != . whole consumed ends { ( nurl_println `WRONG at the limit` ) } {} }
             F e → ( nurl_println ( deflate_err_name e ) )
         }
         = k - k 19
     }
+    // A level past the last one is the last one.
+    : ( Vec u ) prose ( text 0 40000 )
+    ? ! ( same ( deflate_at prose 9 ) ( deflate_at prose 30 ) ) { ( nurl_println `level 30 is not level 9` ) } {}
     // A damaged stream: an error or other bytes, never more than asked for.
     : ( Vec u ) plain ( text 0 70000 )
     : ( Vec u ) z ( deflate plain )
