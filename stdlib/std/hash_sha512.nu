@@ -112,70 +112,34 @@ inline @ __sha512_be4 ( Slice u ) d i at → v256 {
     ^ ( nurl_v256_set64 ( __sha512_be d at ) ( __sha512_be d + at 128 ) ( __sha512_be d + at 256 ) ( __sha512_be d + at 384 ) )
 }
 
-inline @ __sha512_sched ( Slice u ) d i off ( Slice u64 ) k ( Slice u64 ) w → v {
-    : ~ u64 m0 ( __sha512_be d + off 0 )
-    : ~ u64 m1 ( __sha512_be d + off 8 )
-    : ~ u64 m2 ( __sha512_be d + off 16 )
-    : ~ u64 m3 ( __sha512_be d + off 24 )
-    : ~ u64 m4 ( __sha512_be d + off 32 )
-    : ~ u64 m5 ( __sha512_be d + off 40 )
-    : ~ u64 m6 ( __sha512_be d + off 48 )
-    : ~ u64 m7 ( __sha512_be d + off 56 )
-    : ~ u64 m8 ( __sha512_be d + off 64 )
-    : ~ u64 m9 ( __sha512_be d + off 72 )
-    : ~ u64 m10 ( __sha512_be d + off 80 )
-    : ~ u64 m11 ( __sha512_be d + off 88 )
-    : ~ u64 m12 ( __sha512_be d + off 96 )
-    : ~ u64 m13 ( __sha512_be d + off 104 )
-    : ~ u64 m14 ( __sha512_be d + off 112 )
-    : ~ u64 m15 ( __sha512_be d + off 120 )
+// A block's schedule, and what its rounds add.
+@ __sha512_sched ( Slice u ) d i off ( Slice u64 ) k0 ( Slice u64 ) w0 → v {
+    : ( Slice u64 ) k ( slice_window [u64] k0 0 80 )
+    : ( Slice u64 ) w ( slice_window [u64] w0 0 80 )
+    : ( Slice u ) block ( slice_window [u] d off 128 )
     : ~ i t 0
+    ~ < t 16 { ( slice_put [u64] w t ( __sha512_be block * t 8 ) ) = t + t 1 }
     ~ < t 80 {
-        ( slice_put [u64] w + t 0 + m0 ( slice_at [u64] k + t 0 ) )
-        ( slice_put [u64] w + t 1 + m1 ( slice_at [u64] k + t 1 ) )
-        ( slice_put [u64] w + t 2 + m2 ( slice_at [u64] k + t 2 ) )
-        ( slice_put [u64] w + t 3 + m3 ( slice_at [u64] k + t 3 ) )
-        ( slice_put [u64] w + t 4 + m4 ( slice_at [u64] k + t 4 ) )
-        ( slice_put [u64] w + t 5 + m5 ( slice_at [u64] k + t 5 ) )
-        ( slice_put [u64] w + t 6 + m6 ( slice_at [u64] k + t 6 ) )
-        ( slice_put [u64] w + t 7 + m7 ( slice_at [u64] k + t 7 ) )
-        ( slice_put [u64] w + t 8 + m8 ( slice_at [u64] k + t 8 ) )
-        ( slice_put [u64] w + t 9 + m9 ( slice_at [u64] k + t 9 ) )
-        ( slice_put [u64] w + t 10 + m10 ( slice_at [u64] k + t 10 ) )
-        ( slice_put [u64] w + t 11 + m11 ( slice_at [u64] k + t 11 ) )
-        ( slice_put [u64] w + t 12 + m12 ( slice_at [u64] k + t 12 ) )
-        ( slice_put [u64] w + t 13 + m13 ( slice_at [u64] k + t 13 ) )
-        ( slice_put [u64] w + t 14 + m14 ( slice_at [u64] k + t 14 ) )
-        ( slice_put [u64] w + t 15 + m15 ( slice_at [u64] k + t 15 ) )
-        = m0 ( __sha512_next m0 m1 m9 m14 )
-        = m1 ( __sha512_next m1 m2 m10 m15 )
-        = m2 ( __sha512_next m2 m3 m11 m0 )
-        = m3 ( __sha512_next m3 m4 m12 m1 )
-        = m4 ( __sha512_next m4 m5 m13 m2 )
-        = m5 ( __sha512_next m5 m6 m14 m3 )
-        = m6 ( __sha512_next m6 m7 m15 m4 )
-        = m7 ( __sha512_next m7 m8 m0 m5 )
-        = m8 ( __sha512_next m8 m9 m1 m6 )
-        = m9 ( __sha512_next m9 m10 m2 m7 )
-        = m10 ( __sha512_next m10 m11 m3 m8 )
-        = m11 ( __sha512_next m11 m12 m4 m9 )
-        = m12 ( __sha512_next m12 m13 m5 m10 )
-        = m13 ( __sha512_next m13 m14 m6 m11 )
-        = m14 ( __sha512_next m14 m15 m7 m12 )
-        = m15 ( __sha512_next m15 m0 m8 m13 )
-        = t + t 16
+        // (Two words a pass, out of the eighteen from the oldest that they need.)
+        : ( Slice u64 ) x ( slice_window [u64] w - t 16 18 )
+        ( slice_put [u64] x 16 ( __sha512_next ( slice_at [u64] x 0 ) ( slice_at [u64] x 1 ) ( slice_at [u64] x 9 ) ( slice_at [u64] x 14 ) ) )
+        ( slice_put [u64] x 17 ( __sha512_next ( slice_at [u64] x 1 ) ( slice_at [u64] x 2 ) ( slice_at [u64] x 10 ) ( slice_at [u64] x 15 ) ) )
+        = t + t 2
     }
+    = t 0
+    ~ < t 80 { ( slice_put [u64] w t + ( slice_at [u64] w t ) ( slice_at [u64] k t ) ) = t + t 1 }
 }
 
 inline @ __sha512_kw4 ( Slice u64 ) w ( Slice u64 ) k i t v256 m → v {
-    : v256 x ( nurl_v256_add64 m ( nurl_v256_bcast64 ( slice_at [u64] k t ) ) )
-    ( slice_put [u64] w * 4 t ( nurl_v256_get64 x 0 ) )
-    ( slice_put [u64] w + * 4 t 1 ( nurl_v256_get64 x 1 ) )
-    ( slice_put [u64] w + * 4 t 2 ( nurl_v256_get64 x 2 ) )
-    ( slice_put [u64] w + * 4 t 3 ( nurl_v256_get64 x 3 ) )
+    ( slice_put_v256_u64 w * 4 t ( nurl_v256_add64 m ( nurl_v256_bcast64 ( slice_at [u64] k t ) ) ) )
 }
 
-inline @ __sha512_sched4 ( Slice u ) d i off ( Slice u64 ) k ( Slice u64 ) w → v {
+// The schedules of the four blocks from `off` on, where the CPU has registers of
+// four words.
+simd @ __sha512_sched4 ( Slice u ) d i off ( Slice u64 ) k0 ( Slice u64 ) w0 → v {
+    ? == ( nurl_cpu_x86_v3 ) 0 { ^ } {}
+    : ( Slice u64 ) k ( slice_window [u64] k0 0 80 )
+    : ( Slice u64 ) w ( slice_window [u64] w0 0 320 )
     : ~ v256 m0 ( __sha512_be4 d + off 0 )
     : ~ v256 m1 ( __sha512_be4 d + off 8 )
     : ~ v256 m2 ( __sha512_be4 d + off 16 )
@@ -231,32 +195,32 @@ inline @ __sha512_sched4 ( Slice u ) d i off ( Slice u64 ) k ( Slice u64 ) w →
 }
 
 // One round: T1 = h + Σ1(e) + Ch(e, f, g) + kw, T2 = Σ0(a) + Maj(a, b, c);
-// d += T1, h = T1 + T2 — the next round sees h as a, d as e. The two sums are
-// apart, each with the Σ it waits longest for added last. Maj(a, b, c) =
+// d += T1, h = T1 + T2 — the next round sees h as a, d as e. Maj(a, b, c) =
 // ((a ^ b) & (b ^ c)) ^ b, and this round's a ^ b is the next one's b ^ c:
 // `bc` carries it over.
 inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 h u64 kw inout u64 bc → v {
     : u64 s1 ^^ ^^ ( __sha512_rotr e 14 ) ( __sha512_rotr e 18 ) ( __sha512_rotr e 41 )
-    : u64 t + + h kw ^^ g & e ^^ f g
+    : u64 t1 + + + h s1 ^^ g & e ^^ f g kw
     : u64 s0 ^^ ^^ ( __sha512_rotr a 28 ) ( __sha512_rotr a 34 ) ( __sha512_rotr a 39 )
     : u64 ab ^^ a b
     : u64 mj ^^ b & ab bc
     = bc ab
-    = d + + d t s1
-    = h + + + t s1 mj s0
+    = d + d t1
+    = h + t1 + s0 mj
 }
 
 // The eighty rounds of one block, what they add at `kw[step t]`, and the sum
 // with the state they started from.
-inline @ __sha512_rounds inout u64 s0 inout u64 s1 inout u64 s2 inout u64 s3 inout u64 s4 inout u64 s5 inout u64 s6 inout u64 s7 ( Slice u64 ) kw i step → v {
-    : ~ u64 a s0
-    : ~ u64 b s1
-    : ~ u64 c s2
-    : ~ u64 d s3
-    : ~ u64 e s4
-    : ~ u64 f s5
-    : ~ u64 g s6
-    : ~ u64 h s7
+@ __sha512_rounds ( Slice u64 ) state ( Slice u64 ) kw i step → v {
+    : ( Slice u64 ) st ( slice_window [u64] state 0 8 )
+    : ~ u64 a ( slice_at [u64] st 0 )
+    : ~ u64 b ( slice_at [u64] st 1 )
+    : ~ u64 c ( slice_at [u64] st 2 )
+    : ~ u64 d ( slice_at [u64] st 3 )
+    : ~ u64 e ( slice_at [u64] st 4 )
+    : ~ u64 f ( slice_at [u64] st 5 )
+    : ~ u64 g ( slice_at [u64] st 6 )
+    : ~ u64 h ( slice_at [u64] st 7 )
     : ~ u64 bc ^^ b c
     : ~ i t 0
     ~ < t 80 {
@@ -270,56 +234,35 @@ inline @ __sha512_rounds inout u64 s0 inout u64 s1 inout u64 s2 inout u64 s3 ino
         ( __sha512_rnd b c d e f g h a ( slice_at [u64] kw * step + t 7 ) bc )
         = t + t 8
     }
-    = s0 + s0 a
-    = s1 + s1 b
-    = s2 + s2 c
-    = s3 + s3 d
-    = s4 + s4 e
-    = s5 + s5 f
-    = s6 + s6 g
-    = s7 + s7 h
+    ( slice_put [u64] st 0 + ( slice_at [u64] st 0 ) a )
+    ( slice_put [u64] st 1 + ( slice_at [u64] st 1 ) b )
+    ( slice_put [u64] st 2 + ( slice_at [u64] st 2 ) c )
+    ( slice_put [u64] st 3 + ( slice_at [u64] st 3 ) d )
+    ( slice_put [u64] st 4 + ( slice_at [u64] st 4 ) e )
+    ( slice_put [u64] st 5 + ( slice_at [u64] st 5 ) f )
+    ( slice_put [u64] st 6 + ( slice_at [u64] st 6 ) g )
+    ( slice_put [u64] st 7 + ( slice_at [u64] st 7 ) h )
 }
 
 // The `blocks` blocks of `d` from `off` on into the state. `scratch` holds 80
 // words, or 320 for four blocks and more.
-simd v4 @ __sha512_run ( Slice u64 ) state ( Slice u ) d i off i blocks ( Slice u64 ) k0 ( Slice u64 ) scratch → v {
-    : ( Slice u64 ) st ( slice_window [u64] state 0 8 )
-    : ( Slice u64 ) k ( slice_window [u64] k0 0 80 )
-    : ~ u64 s0 ( slice_at [u64] st 0 )
-    : ~ u64 s1 ( slice_at [u64] st 1 )
-    : ~ u64 s2 ( slice_at [u64] st 2 )
-    : ~ u64 s3 ( slice_at [u64] st 3 )
-    : ~ u64 s4 ( slice_at [u64] st 4 )
-    : ~ u64 s5 ( slice_at [u64] st 5 )
-    : ~ u64 s6 ( slice_at [u64] st 6 )
-    : ~ u64 s7 ( slice_at [u64] st 7 )
+@ __sha512_run ( Slice u64 ) state ( Slice u ) d i off i blocks ( Slice u64 ) k ( Slice u64 ) scratch → v {
+    : b fours != 0 # i ( nurl_cpu_x86_v3 )
     : ~ i n 0
-    ? & != ( nurl_cpu_x86_v3 ) 0 >= blocks 4 {
-        : ( Slice u64 ) w ( slice_window [u64] scratch 0 320 )
-        ~ <= n - blocks 4 {
-            ( __sha512_sched4 d + off * n 128 k w )
-            : ~ i b 0
-            ~ < b 4 {
-                ( __sha512_rounds s0 s1 s2 s3 s4 s5 s6 s7 ( slice_window [u64] w b 317 ) 4 )
-                = b + b 1
-            }
-            = n + n 4
+    ~ & fours <= n - blocks 4 {
+        ( __sha512_sched4 d + off * n 128 k ( slice_window [u64] scratch 0 320 ) )
+        : ~ i b 0
+        ~ < b 4 {
+            ( __sha512_rounds state ( slice_window [u64] scratch b 317 ) 4 )
+            = b + b 1
         }
-    } {}
-    : ( Slice u64 ) w ( slice_window [u64] scratch 0 80 )
+        = n + n 4
+    }
     ~ < n blocks {
-        ( __sha512_sched d + off * n 128 k w )
-        ( __sha512_rounds s0 s1 s2 s3 s4 s5 s6 s7 w 1 )
+        ( __sha512_sched d + off * n 128 k scratch )
+        ( __sha512_rounds state scratch 1 )
         = n + n 1
     }
-    ( slice_put [u64] st 0 s0 )
-    ( slice_put [u64] st 1 s1 )
-    ( slice_put [u64] st 2 s2 )
-    ( slice_put [u64] st 3 s3 )
-    ( slice_put [u64] st 4 s4 )
-    ( slice_put [u64] st 5 s5 )
-    ( slice_put [u64] st 6 s6 )
-    ( slice_put [u64] st 7 s7 )
 }
 
 // ── Public entry — bytes-in, 64-byte digest out. ──────────────────

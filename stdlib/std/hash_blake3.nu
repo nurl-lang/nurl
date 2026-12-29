@@ -287,7 +287,7 @@ inline @ __b3_store8 ( Slice u ) out i at v256 h0 v256 h1 v256 h2 v256 h3 v256 h
 // Eight chaining values at once, none of them the root's: 32 bytes each to `out`
 // at `at`. Of the eight whole chunks from `off` on, the first of them chunk
 // `counter`; or, for a `counter` below 0, of eight parents, whose sixteen chaining
-// values lie there. (One body for both: it is long, and there are three of it.)
+// values lie there. (One body for both: it is long.)
 simd v4 @ __b3_eight ( Slice u ) data i off i counter ( Slice u ) out i at → v {
     : b chunks >= counter 0
     : i stride ? chunks 1024 64
