@@ -17,6 +17,13 @@
 // taken back from the step's per-position slots (llm_spec_rollback); the
 // KV rows past it are overwritten later.
 //
+// A looped model drafts for itself: its layers at one loop, a chain with states
+// of its own (llm_self_draft), guess what more loops will say. The chain has
+// to read the prompt first, which takes as long as some tokens do; so it does
+// that only once the reply has gone on for DEC_SELF_SHARE of the positions to
+// read (and DEC_SELF_MIN): a short reply never waits for it, and a long one
+// has it back soon.
+//
 // Without an MTP block (or K = 0) a step is one token, as ever. The prefill
 // must have run with llm_mtp_fill on for the block's KV cache to hold the
 // prompt.
@@ -27,6 +34,9 @@ $ `stdlib/ext/env.nu`
 $ `model.nu`
 $ `sample.nu`
 $ `lproc.nu`
+
+: i DEC_SELF_SHARE 32
+: i DEC_SELF_MIN 24
 
 : Dec {
     Llm m
@@ -49,6 +59,11 @@ $ `lproc.nu`
     // the request's logits adjustments (src/lproc.nu): when on, every token
     // is drawn on the host from its adjusted row — greedy too
     LProc p
+    b own  // drafts are the model's own at one loop …
+    b up  // … and its chain has read the prompt
+    f cost  // one such draft, in steps
+    f tried  // of late: the drafts looked at …
+    f took  // … and those that were right
 }
 
 // The MTP block's head runs cut (the first `cut` ids) while the text has
@@ -101,11 +116,12 @@ $ `lproc.nu`
 // After the prefill of `pos` tokens: the logits row 0 holds the next
 // token's distribution, the last evaluation's last h row its hidden state.
 @ dec_new Llm m i pos Rng rng f temp i topk f topp i k → Dec {
-    : ~ i kk ? ( llm_mtp_on m ) k 0
+    : b own ( llm_self_on m )
+    : ~ i kk ? | own ( llm_mtp_on m ) k 0
     ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) }
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET ( lproc_off ) own F ? own ( llm_self_cost m ) 1.0 40.0 36.0 }
 }
 
 // The request's logits adjustments, before the first dec_next.
@@ -133,6 +149,56 @@ $ `lproc.nu`
     ^ & & & & & & & ( llm_topk_on_device . d m ) > . d temp 0.0 >= . d temp 2.0e-270 <= . d temp 2.0e278 > . d topk 0 <= . d topk ( llm_topk_max ) < . d topk ( llm_n_vocab . d m ) ! . . d p on
 }
 
+// How many drafts of its own a step is worth: with `a` of them right, d drafts
+// give 1 + a + … + a^d tokens for d drafts and a verification, which costs
+// DEC_SELF_VERIFY steps. 0: they gain less than DEC_SELF_GAIN over a step
+// alone. (NURLLAMA_DRAFT holds.)
+: f DEC_SELF_VERIFY 1.2
+: f DEC_SELF_GAIN 1.02
+// … and what they have to promise, at nine of ten right, for the chain to read
+// the prompt at all: at two loops a draft costs two thirds of a step, and they
+// are not worth it.
+: f DEC_SELF_START 1.1
+
+@ __dec_self_k Dec d f least → i {
+    ? >= ( __dec_k_env ) 0 { ^ . d k } {}
+    : f a / . d took . d tried
+    : ~ i best 0
+    : ~ f rate least
+    : ~ f given 1.0
+    : ~ f p 1.0
+    : ~ i n 1
+    ~ <= n . d k {
+        = p * p a
+        = given + given p
+        : f x / given + DEC_SELF_VERIFY * # f n . d cost
+        ? > x rate { = rate x = best n } {}
+        = n + n 1
+    }
+    ^ best
+}
+
+// A step looked at `n` drafts and `ok` of them were right.
+@ __dec_self_saw inout Dec d i n i ok → v {
+    ? > . d tried 128.0 { = . d tried * . d tried 0.5 = . d took * . d took 0.5 } {}
+    = . d tried + . d tried # f n
+    = . d took + . d took # f ok
+}
+
+// The model's own chain, once the reply is long enough for it: it reads what
+// there is up to `nxt`, then `nxt`. One that cannot leaves the drafts off.
+@ __dec_self inout Dec d → v {
+    ? & & . d own ! . d up > . d k 0 {} { ^ }
+    ? == ( __dec_self_k d DEC_SELF_START ) 0 { = . d k 0 ^ } {}
+    ? | < . d steps DEC_SELF_MIN < * . d steps DEC_SELF_SHARE . d pos { ^ } {}
+    : ( Vec i ) one ( vec_new [i] )
+    ( vec_push [i] one . d nxt )
+    ? ( llm_self_fill . d m . d pos ) { = . d d1 ( llm_self_draft . d m one 0 1 . d pos ) } { = . d d1 -1 }
+    ? < . d d1 0 { = . d k 0 ^ } {}
+    = . d p1 ( llm_win_prob . d m 0 )
+    = . d up T
+}
+
 @ dec_next inout Dec d → i {
     ? < . d qi ( vec_len [i] . d q ) {
         : i t ( vec_at [i] . d q . d qi )
@@ -146,7 +212,7 @@ $ `lproc.nu`
         // prompt's last h row with it for the first draft
         : i t0 ( __dec_draw d 0 )
         = . d nxt t0
-        ? > . d k 0 {
+        ? & > . d k 0 ! . d own {
             : ( Vec i ) one ( vec_new [i] )
             ( vec_push [i] one t0 )
             = . d d1 ( llm_mtp_draft_c m one 0 1 - . d pos 1 - ( llm_last_count m ) 1 ( __dec_cut d ) )
@@ -155,8 +221,11 @@ $ `lproc.nu`
         ( __dec_saw d t0 )
         ^ t0
     } {}
+    ( __dec_self d )
     // drafts this step: K, fewer at the end of the context
-    : ~ i kk . d k
+    : ~ i kk ? . d own ? . d up ( __dec_self_k d DEC_SELF_GAIN ) 0 . d k
+    // (drafts that do not pay: none for the rest of the reply)
+    ? & & . d own . d up == kk 0 { = . d k 0 } {}
     : i room - - ( llm_n_ctx m ) . d pos 1
     ? > kk room { = kk room } {}
     ? <= kk 0 {
@@ -204,7 +273,7 @@ $ `lproc.nu`
         ? < pl . d pmin { = kk j } {
             : ( Vec i ) prev ( vec_new [i] )
             ( vec_push [i] prev ( vec_at [i] seq j ) )
-            ( vec_push [i] seq ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
+            ( vec_push [i] seq ? . d own ( llm_self_draft m prev 0 1 + . d pos j ) ( llm_mtp_draft_c m prev 0 1 - + . d pos j 1 -1 ( __dec_cut d ) ) )
             = pl ( llm_win_prob m 0 )
             = j + j 1
         }
@@ -236,13 +305,17 @@ $ `lproc.nu`
     ? < acc kk {
         ? ( llm_spec_rollback m . d pos acc + kk 1 ) {} { ( nurl_panic `nurllama: the device failed taking back a rejected draft's states` ) }
     } {}
+    ? . d own { ( __dec_self_saw d ? < acc kk + acc 1 kk acc ) } {}
     // the MTP block catches up on the kept positions with their true h; its
     // last row drafts the next step's d1
     : ~ ( Vec i ) cu ( vec_with_cap [i] + acc 1 )
     = j 1
     ~ <= j acc { ( vec_push [i] cu ( vec_at [i] seq j ) ) = j + j 1 }
     ( vec_push [i] cu bonus )
-    = . d d1 ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
+    // (the model's own chain has read the drafts but the last already)
+    : i had ? < acc kk acc - kk 1
+    = . d d1 ? . d own ( llm_self_draft m cu had - + acc 1 had + + . d pos 1 had ) ( llm_mtp_draft_c m cu 0 + acc 1 . d pos 0 ( __dec_cut d ) )
+    ? & . d own < . d d1 0 { = . d k 0 } {}
     = . d p1 ( llm_win_prob m 0 )
     = . d pos + + . d pos acc 1
     = . d nxt bonus
