@@ -1049,6 +1049,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq which `qwen4` ) { = style CHAT_QWEN4 = tfmt TOOLS_XML } {}
         ? ( nurl_str_eq which `mistral` ) { = style CHAT_MISTRAL = tfmt TOOLS_MISTRAL } {}
         ? ( nurl_str_eq which `muse` ) { = style CHAT_MUSE = tfmt TOOLS_ATEM } {}
+        ? ( nurl_str_eq which `nemotron` ) { = style CHAT_NEMO = tfmt TOOLS_XML } {}
         // a model (a GGUF file or a checkpoint directory): the style its
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {

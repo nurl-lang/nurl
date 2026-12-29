@@ -43,7 +43,7 @@ for dev in 0 1; do
         if [ -z "${CUDA_VISIBLE_DEVICES+x}" ] && [ "${NURL_GPU:-}" != cpu ] && command -v nvidia-smi >/dev/null && [ "$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')" -gt $dev ]; then echo "  FAIL device $dev is there and did not open"; FAIL=$((FAIL+1)); fi
         continue
     fi
-    if [ $rc -eq 0 ] && [ "$(grep -c PASS <<<"$out")" = 14 ]; then echo "  PASS device $dev"; PASS=$((PASS+1)); else echo "  FAIL device $dev (exit $rc)"; FAIL=$((FAIL+1)); fi
+    if [ $rc -eq 0 ] && [ "$(grep -c PASS <<<"$out")" = 26 ]; then echo "  PASS device $dev"; PASS=$((PASS+1)); else echo "  FAIL device $dev (exit $rc)"; FAIL=$((FAIL+1)); fi
 done
 echo "== pbf tests: PASS=$PASS FAIL=$FAIL"
 [ $FAIL -eq 0 ]
