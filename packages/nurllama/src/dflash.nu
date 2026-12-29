@@ -131,7 +131,8 @@ $ `kernels.nu`
 }
 
 // Why it does not draft for the model `gg` ("": it does).
-@ df_misfit Gguf gg Gguf g2 → String {
+// (`most`: the candidates a position that the model's head can give it)
+@ df_misfit Gguf gg Gguf g2 i most → String {
     ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) {} { ^ ( string_from `not a DFlash model` ) }
     : ~ String ek ( string_from ( gguf_kv_str_or gg `general.architecture` `` ) )
     : ~ String bk ( string_clone ek )
@@ -147,9 +148,18 @@ $ `kernels.nu`
         = k + k 1
     }
     // (the selector's: the variant run here)
-    ? < ( gguf_find_tensor g2 `selector_hidden.weight` ) 0 { ^ ( string_from `a DFlash model without a selector` ) } {}
+    ? | | < ( gguf_find_tensor g2 `selector_hidden.weight` ) 0 < ( gguf_find_tensor g2 `selector_predecessor.weight` ) 0 < ( gguf_find_tensor g2 `selector_successor.weight` ) 0 {
+        ^ ( string_from `a DFlash model without a selector, or without one of its tables` )
+    } {}
+    : i top ( __df_i g2 `selector_top_k` 0 )
+    ? | < top 1 > top most { ^ ( string_from `its selector takes more candidates than nurllama gives, or none` ) } {}
+    : i block ( __df_i g2 `block_size` 0 )
+    ? | < block 2 > block DF_BLOCK_MAX { ^ ( string_from `it drafts blocks of a size nurllama does not run` ) } {}
     ^ ( string_new )
 }
+
+// The longest block it may draft.
+: i DF_BLOCK_MAX 64
 
 // The rows of keys and values it keeps: two windows and a chunk.
 @ __df_cap i win → i { ^ + * 2 win DF_CHUNK }
@@ -265,7 +275,7 @@ $ `kernels.nu`
             ? | | | | | | | < ne 1 < nh 1 < nkv 1 < hd 64 < block 2 < rank 1 < topk 1 | | < ck 1 < cg 1 < mask 0 {
                 ^ @ !Dfl String { F ( string_from `the draft model is missing its dflash.* hyperparameters` ) }
             } {}
-            ? | | != 0 % ne cg != 0 % hd 64 > block 64 { ^ @ !Dfl String { F ( string_from `the draft model has a shape nurllama does not run` ) } } {}
+            ? | | != 0 % ne cg != 0 % hd 64 > block DF_BLOCK_MAX { ^ @ !Dfl String { F ( string_from `the draft model has a shape nurllama does not run` ) } } {}
             : i qd * nh hd
             : i kvd * nkv hd
             : i cap ( __df_cap win )

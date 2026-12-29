@@ -104,6 +104,19 @@ if [ "$BACKENDS" != cpu ]; then for m in "f32 2e-3" "q 3e-2"; do for w in 1 2 3;
     close "$WORK/o" "$WORK/$1.$w" $2 && ok "$1, prompt $w, the default kernels" || bad "$1, prompt $w, the default kernels"
 done; done; fi
 
+# (a second turn: its first chunk begins behind 49 positions, twice the window
+# and one, where the sliding layers' rows can only move by whole groups of 32)
+if [ "$BACKENDS" != cpu ]; then
+    T1="1a$(printf ' z%.0s' $(seq 23))"; T2="$T1$(printf ' z%.0s' $(seq 290))"
+    PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" serve "$WORK/q.gguf" --port $PORT --ctx 4096 >/dev/null 2>&1 & SRV=$!
+    for i in $(seq 100); do curl -s -m 1 "localhost:$PORT/api/tags" >/dev/null && break; sleep 0.1; done
+    turn() { curl -s -m 60 "localhost:$PORT/v1/completions" -d "{\"prompt\":\"$1\",\"max_tokens\":$2,\"temperature\":0}" | "$PY" -c 'import json,sys; o=json.load(sys.stdin); u=o["usage"]; print(u["prompt_tokens"], u["prompt_tokens_details"]["cached_tokens"], ascii(o["choices"][0]["text"]))' 2>/dev/null; }
+    n1=$(turn "$T1" 1 | cut -d' ' -f1); again=$(turn "$T2" 12)
+    kill -9 $SRV; wait $SRV 2>/dev/null
+    whole=$("$NL" run "$WORK/q.gguf" "$T2" -n 12 --temp 0 --ctx 4096 2>/dev/null | "$PY" -c 'import sys; print(ascii(sys.stdin.buffer.read().decode("utf-8", "replace")[:-1]))')
+    [ "$n1" = 49 ] && [ -n "$whole" ] && [ "$(cut -d' ' -f2 <<<"$again")" = 49 ] && [ "${again#* * }" = "$whole" ] && ok "a chunk behind 49 positions: the text of the whole prompt" || bad "a chunk behind $n1 positions: $again, not $whole"
+fi
+
 echo "[2/5] greedy text"
 for be in $BACKENDS; do for m in f32 q; do
     want=$("$NL" detok "$WORK/$m.gguf" $(cat "$WORK/$m.greedy"))
@@ -134,11 +147,15 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
         done
     done
     # (what a prompt's last chunk is short of, down to one position, crosses no
-    # more of the bus: every matrix once, whether the CPU multiplies too or not)
+    # more of the bus: every matrix once — and the first few again, sent ahead
+    # for the next evaluation: less than half of them all —, whether the CPU
+    # multiplies too or not)
     kib() { NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 NURLLAMA_STREAM_CPU=$1 "$NL" logits "$WORK/q.gguf" "$2" --ctx 2048 2>&1 >/dev/null | sed -n 's/.*layer-major prefill: \([0-9]*\) positions.* \([0-9]*\) KiB of streamed.*/\1 \2/p'; }
     base=$(printf ' z%.0s' $(seq 256)); W="a"; got=""  # (514 positions and on)
     for k in $(seq 4); do got="$got$(kib 0 "$W$base") $(kib 5 "$W$base")|"; W="$W z"; done
-    [ -n "$(kib 0 "$W$base")" ] && [ "$(echo "$got" | tr '|' '\n' | awk 'NF==4 && $2==$4 && $2>0' | wc -l)" = 4 ] && ok "a prompt crosses the bus once, whatever its last chunk" || bad "a prompt's streamed KiB: $got"
+    # (the sizes are in whole MiB: one more at most)
+    once=$(NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 NURLLAMA_STREAM_CPU=0 "$NL" logits "$WORK/q.gguf" "$P1" --ctx 2048 2>&1 >/dev/null | sed -n 's/.*FFN matrices (\([0-9]*\) MiB).*/\1/p'); once=$((${once:-0} * 1024))
+    [ -n "$(kib 0 "$W$base")" ] && [ "$(echo "$got" | tr '|' '\n' | awk -v once="$once" 'NF==4 && $2==$4 && once>0 && $2>=once && $2<once*3/2' | wc -l)" = 4 ] && ok "a prompt crosses the bus once, whatever its last chunk" || bad "a prompt's streamed KiB: $got"
     # (the CPU's rows: every count of positions it takes, 16 among them, which
     # goes to other kernels than fewer do; and one more, which it does not take)
     far=0; tried=" "; P=a

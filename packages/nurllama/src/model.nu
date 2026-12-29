@@ -3721,7 +3721,7 @@ $ `stdlib/core/slice.nu`
 // question.
 @ llm_mtp_misfit Gguf gg Gguf g2 b stacked → String {
     : s arch ( gguf_kv_str_or gg `general.architecture` `` )
-    ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) { ^ ( df_misfit gg g2 ) } {}
+    ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) { ^ ( df_misfit gg g2 LM_TOPK_MAX ) } {}
     ? ( llm_mtp_apart arch ) {} { ^ ( string_from `the model has no MTP file of its own` ) }
     ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) arch ) {} { ^ ( string_from `another architecture than the model's` ) }
     // (the model's own layers: a file with its MTP block inside counts it)
@@ -4476,14 +4476,14 @@ $ `stdlib/core/slice.nu`
 
 // Is the file given for drafts (llm_set_mtp_file) a DFlash model for this
 // one? Where it goes is settled here, before the devices are planned.
-@ __lm_df_find inout LlmImpl m Gguf gg b plain → v {
+@ __lm_df_find inout LlmImpl m Gguf gg b off → v {
     : String f ( locked_get [String] g_lm_mtp_file )
-    ? | | | plain == 0 ( string_len f ) != 0 ( nurl_str_eq ( string_data f ) `off` ) ! . m warp { ^ } {}
+    ? | | | off == 0 ( string_len f ) != 0 ( nurl_str_eq ( string_data f ) `off` ) ! . m warp { ^ } {}
     ? | | . m hybrid . m bidir ( __lm_has_st m ) { ^ } {}
     ?? ( gguf_open ( string_data f ) ) {
         T g2 → {
             ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) {} { ^ }
-            : String why ( df_misfit gg g2 )
+            : String why ( df_misfit gg g2 LM_TOPK_MAX )
             ? > ( string_len why ) 0 { ( __lm_draft_note ( string_data f ) ( string_data why ) ) ^ } {}
             = . m df_path ( string_clone f )
             = . m spec_rows ( gguf_kv_int_or g2 `dflash.block_size` 1 )
@@ -5242,7 +5242,7 @@ $ `stdlib/core/slice.nu`
         T ss → { ? | >= ( stset_find ss `lm_head.weight` ) 0 >= ( stset_find ss `lm_head.trellis` ) 0 { = tied F } {} }
         F → {}
     }
-    ( __lm_df_find m gg plain )
+    ( __lm_df_find m gg mtp_off )
     // the devices, and across several each layer's (after the chunk mode:
     // every device's set starts with it)
     // (an MTP file's block is left off where the context takes the whole
@@ -5680,7 +5680,7 @@ $ `stdlib/core/slice.nu`
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd ( __lm_ssm_cdim m )
             : i st_bytes ? . m hybrid * * + 8 ? ( __lm_drafts m ) * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-            : i reserve + + + * 576 1048576 st_bytes wins ? == cd 0 g_lm_reserve 0
+            : i reserve + + + * 576 1048576 st_bytes wins ? == cd 0 + g_lm_reserve . m df_bytes 0
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
             // context may not take; a tenth of them more for __lm_experts'
@@ -13509,11 +13509,15 @@ $ `stdlib/core/slice.nu`
 
 // Its rows, for a window of w: those a chunk reads and writes, and half a
 // chunk more, so that a reply's steps move them once in 256 — of a short
-// window no more than twice the window, which moves in one piece.
+// window no more than twice the window, which moves in one piece, but always
+// the up to 31 rows before the window that __lm_kfrom keeps: with fewer a
+// chunk would find no room, however the rows moved.
 @ __lm_kwin_of i w → i {
     : i two + * 2 w LM_CHUNK
     : i one + w / * 3 LM_CHUNK 2
-    ^ ? < one two one two
+    : i least + + w 32 LM_CHUNK
+    : i best ? < one two one two
+    ^ ? < best least least best
 }
 
 // The rows layer L's cache has for a context of n positions, where the cache
@@ -13562,7 +13566,8 @@ $ `stdlib/core/slice.nu`
                 : i n - pos0 from
                 : GpuKit kit ( __lm_lkit m L )
                 : i way - from base
-                : ~ b ok T
+                // (nowhere to go: there is no room for so many positions)
+                : ~ b ok > way 0
                 : ~ i at 0
                 ~ & ok < at n {
                     : i some ? < - n at way - n at way

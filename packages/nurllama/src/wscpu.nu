@@ -407,6 +407,15 @@ simd @ __wc_floats ( Slice u ) sc ( Slice u ) q i n ( Slice f32 ) out → v {
     }
 }
 
+// Every piece still out back, its rows not used: after an evaluation that
+// stopped between a unit's ask and its get, nobody reads the input any more.
+@ wc_drain WcPool p → v {
+    ~ > ( vec_at [i] . p sent 0 ) 0 {
+        ?? ( chan_recv [WcDone] . p done ) { T _d → {} F → {} }
+        ( vec_set [i] . p sent 0 - ( vec_at [i] . p sent 0 ) 1 )
+    }
+}
+
 // Every piece sent, back: row r of them at row r − r0 of `out`.
 @ wc_wait WcPool p GpuPinned out i r0 → b {
     : i room / ( gpu_pinned_bytes out ) 4

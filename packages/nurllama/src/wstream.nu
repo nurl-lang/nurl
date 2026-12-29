@@ -236,6 +236,7 @@ $ `wscpu.nu`
     : i cols * 32 / / . x nb . x rows 34
     : i g ( ws_gpu_rows w u )
     : GpuPinned hx ( vec_at [GpuPinned] . w host 0 )
+    ( wc_drain ( vec_at [WcPool] . w pool 0 ) )
     : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
     ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . w dev 0 ) 0 * cols WC_POS ) ( gpu_pinned_share hx ) 0 } )
     ? ( gk_xfer_wait ( gk_xfer kit ( vec_new [GkPinCopy] ) dn ) ) {} { ^ F }
@@ -282,7 +283,10 @@ $ `wscpu.nu`
     ? & & & & ( gpu_pinned_ok ( vec_at [GpuPinned] . w host 0 ) ) ( gpu_pinned_ok ( vec_at [GpuPinned] . w host 1 ) )
     ( gk_buf_ok ( vec_at [GkBuf] . w dev 0 ) ) ( gk_buf_ok ( vec_at [GkBuf] . w dev 1 ) ) ( gk_buf_ok ( vec_at [GkBuf] . w dev 2 ) ) {} { ^ }
     : i cores ( sys_cpu_count )
-    ( vec_push [WcPool] . w pool ( wc_pool ? > cores 3 - cores 2 1 ) )
+    : WcPool pool ( wc_pool ? > cores 3 - cores 2 1 )
+    // (no thread started: the bus takes all the rows)
+    ? == . pool nt 0 { ^ } {}
+    ( vec_push [WcPool] . w pool pool )
     ? >= ask 0 { = . w cpu ? > ask 12 12 ask ^ } {}
     // (zeros: the arithmetic takes as long over them)
     : GpuPinned hx ( vec_at [GpuPinned] . w host 0 )

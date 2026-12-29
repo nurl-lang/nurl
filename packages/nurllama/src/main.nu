@@ -1492,6 +1492,7 @@ $ `stdlib/core/slice.nu`
                 : ( Vec i ) ids ( tok_encode ( Tok_share ( llm_tok m ) ) ( string_data dp ) T )
                 : i last - ( vec_len [i] ids ) 1
                 ? & > ( llm_df_block m ) 0 > last 0 {} { ( nurl_eprintln `drafts: no draft model, or a prompt of one token` ) ^ 1 }
+                ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) { ( nurl_eprintln `drafts: the prompt is longer than the context` ) ^ 1 } {}
                 ( llm_prefill_range m ids 0 last 0 )
                 : ( Vec i ) dr ( llm_df_draft m ( vec_at [i] ids last ) last )
                 : ~ i k 0
