@@ -553,7 +553,7 @@ generated from.
 | `g_bck_bvr_any` | :5226 | `__bck_enders_note`, `bck_analyze` | 1 once a call's row of the function walked ended a binding (`bvr_`, __bck_enders_note): only then is there … |
 | `g_bck_bxf_any` | :5168 | `bck_analyze`, `bck_borrow_transfer`, `bck_walk_seq` | …and whether it has moved a borrow onto a field path (`bxf_`, bck_borrow_transfer's direct mode): its owner's … |
 | `g_bck_cap_names` | :2936 | `__gen_closure_expr`, `bck_add_cap_name`, `bck_fn_begin` | Names of `:`-bound closures in the CURRENT function whose capture list is non-empty — the allocation-free … |
-| `g_bck_cap_via` | :2947 | `__bck_walk_one`, `__gen_closure_expr`, `bck_fn_begin`, `bck_note_closure_caps` | `<handle> <closure>` pairs for the current function: which closure binding made a captured handle reachable … |
+| `g_bck_cap_via` | :2968 | `__bck_walk_one`, `__cap_via_note`, `__gen_closure_expr`, `bck_fn_begin` | For the current function, which closure binding made a captured handle reachable at a use site: a map from … |
 | `g_bck_close` | :85465 | `bck_index_closes` | i64[n]: close index + 1; 0 = unmatched |
 | `g_bck_closure_depth` | :3226 | `__gen_closure_expr`, `parse_program` | >0 while parsing a closure body — the bck |
 | `g_bck_cuo_any` | :5714 | `bck_analyze`, `bck_handle_match` | 1 once this walk recorded the owner of a `??` payload cursor (`cuo_`): bck_sx_name asks a name past its arm … |
@@ -726,6 +726,7 @@ generated from.
 | `g_call_roots` | :5042 | `gen_call_body`, `gen_mem_dup` | The call just generated, when one of its arguments was a field path (`. b items`): its arguments with that … |
 | `g_calls_total` | :3725 | `gen_call` | …and every call completed so far, never reset: a call completed while a lent binding's own arguments were … |
 | `g_canon_memo` | :149405 | `__canon_import_key` | path as written → its key |
+| `g_cap_clos` | :2970 | `__cap_via_note` | (the names, interned, of the closures the maps of the compile name) |
 | `g_cap_outer` | :5535 | `__pderiv_alias`, `gen_fn_decl_concrete`, `walk_release` | The enclosing binding's slot of each closure body capture slot made in the function compiling now … |
 | `g_capty_f` | :987 | `eng_dtor_release`, `self_view_order` | While a closure's by-value captures are released (eng_dtor_release): the closure body whose captures `^k` are … |
 | `g_capty_stk` | :991 | `eng_dtor_release`, `self_view_order` | …and, for nested environments, every closure being released: pairs of the path its captures sit under and its … |

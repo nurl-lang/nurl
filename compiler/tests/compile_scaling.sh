@@ -13,7 +13,9 @@
 #  declared first, with a function for each level; a match over n numbers, whose
 #  arms are numbers or calls, a function with n early returns, and one of n
 #  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
-#  n blocks that each move what they bind, a chain of n / 25 names of one value;
+#  n blocks that each move what they bind, a chain of n / 2 names of one value,
+#  a chain of n traits that each require the one before, and n / 2 closures of a
+#  function that each hold a value of its own;
 #  a String given a new value in each arm of n `?`, a String field stored to the
 #  same way, and n pushes to a Vec, an element read after each; a slice literal of
 #  n structs that each own a String, and the same with a way out of the function
@@ -107,6 +109,7 @@ gen() {
         exits) echo '$ `stdlib/core/vec.nu`'; echo ': | Value { Nil Int i Str String }'; echo '@ slow inout i vm Value a → i { ^ 0 }' ;;
         levels) echo '$ `stdlib/core/vec.nu`'; echo ': S0 { String a }' ;;
         impls) echo '% Tr [T] { @ m T self i x → i }' ;;
+        supers) echo ': S { i a } % Tr0 [T] { @ m0 T x → i } % Tr0 S { @ m0 S x → i { ^ . x a } }' ;;
         drops) echo '% Drop [T] { @ drop sink T x → v }' ;;
         nested) echo ': S0 { String a }' ;;
         arms)
@@ -139,11 +142,15 @@ gen() {
         stores) echo ': S { String a i c }'; echo '@ f inout S s i x → v {'; for ((k = 1; k <= n; k++)); do echo "    ? > x $k { = . s a ( string_from \`a\` ) } { = . s c + . s c 1 }"; done; echo '}' ;;
         pushes) echo '$ `stdlib/core/vec.nu`'; echo '@ f i x → i { : ~ ( Vec String ) t ( vec_new [String] ) : ~ i r 0'; for ((k = 1; k <= n; k++)); do echo "    ( vec_push [String] t ( string_from \`a\` ) ) = r + r ( string_len ( vec_at [String] t $k ) )"; done; echo '    ^ r }' ;;
         names)
-            # (a name of a name of …, n / 25 of them, given to an owner by `=`:
-            # each is a second name of all before it, AGORA-1945)
+            # (a name of a name of …, n / 2 of them, given to an owner by `=`:
+            # each is a second name of all before it, AGORA-1945, 1965)
             echo '@ f i k String h → ?String { : ~ String r ( string_new )'; echo '    : String w0 h'
-            for ((k = 1; k <= n / 25; k++)); do echo "    : String w$k w$((k - 1))"; done
-            echo "    ? > k 0 { = r w$((n / 25)) } {} ^ @ ?String { T r } }" ;;
+            for ((k = 1; k <= n / 2; k++)); do echo "    : String w$k w$((k - 1))"; done
+            echo "    ? > k 0 { = r w$((n / 2)) } {} ^ @ ?String { T r } }" ;;
+        closures)
+            echo '@ f i x → i { : ~ i t 0'
+            for ((k = 1; k <= n / 2; k++)); do echo "    : String s$k ( string_from \`a\` ) : ( @ i i ) g$k \\ i y → i { ^ + y ( string_len s$k ) } = t + t ( g$k x )"; done
+            echo '    ^ t }' ;;
         literal) echo '$ `stdlib/core/string.nu`'; echo ': P { String a i b }'; echo '@ f → i { : [ P a [ P'; echo -n '|'; for ((k = 1; k <= n; k++)); do echo " @ P { ( string_from \`a\` ) $k }"; done; echo '    ] ^ 0 }' ;;
         leaves)
             # (six n of them: what one reads of the rest is little beside what it takes itself)
@@ -159,6 +166,7 @@ gen() {
             generics) echo ": S$k { i a } @ f$k S$k s → S$k { ^ ( id [S$k] s ) }" ;;
             vecs) echo ": S$k { String a i b } @ f$k i x → i { : ( Vec S$k ) v ( vec_new [S$k] ) ( vec_push [S$k] v @ S$k { ( string_from \`a\` ) x } ) ^ ( vec_len [S$k] v ) }" ;;
             lends) echo ": S$k { String a i b } @ g$k S$k x → s { ^ ( string_data . x a ) } @ f$k S$k x → i { : s q ( g$k x ) ^ ( nurl_str_len q ) }" ;;
+            supers) echo "% Tr$k [T] : Tr$((k - 1)) { @ m$k T x → i } % Tr$k S { @ m$k S x → i { ^ + . x a $k } }" ;;
             impls) echo ": S$k { String a i b } % Tr S$k { @ m S$k d i x → i { ^ + . d b x } }" ;;
             drops) echo ": S$k { i a } % Drop S$k { @ drop sink S$k x → v { } }" ;;
             nested) echo ": S$k { S$((k - 1)) a i b }" ;;
@@ -188,6 +196,8 @@ gen() {
 # library: its own count, written last, would take the place of the compiler's.)
 counts() {
     gen "$1" "$2" > "$WORK/$1_$2.nu"
+    # (a kind that `gen` does not know is an empty program, and linear)
+    [ "$(wc -c < "$WORK/$1_$2.nu")" -ge 500 ] || { echo "no such shape: $1" >&2; return; }
     rm -f "$WORK/count"
     (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout 60 env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
         echo "compile failed:" >&2; head -5 "$WORK/err" >&2; return
@@ -201,7 +211,7 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # (The states of n exits are joined one after another: each join looks at the
 # nodes that the two do not share, one more of them a level of the tree.)
 EXITS_STATE=700
-for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names assigns stores pushes literal leaves; do
+for kind in functions generics vecs lends impls supers drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names closures assigns stores pushes literal leaves; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
     read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"
