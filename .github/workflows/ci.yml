@@ -721,6 +721,13 @@ jobs:
         # known for (no other fault of it passes). A minute on four cores.
         run: python3 tools/fuzz/lend_forms.py
 
+      - name: A struct that several names own field by field, handed on in every way
+        # tools/fuzz/split_owner.py: how the names come about, by what is given
+        # to which field, by what takes the value on, in functions and closures:
+        # clean under ASan/LSan with the text it has where one name owns it
+        # all, or refused and listed. A quarter of a minute on four cores.
+        run: python3 tools/fuzz/split_owner.py
+
       - name: Who owns a value, against the base commit (the ownership matrix)
         # tools/fuzz/ownmatrix.py: small safe functions over how a value is
         # reached, handed on, and left behind, twelve million of them. Some are

@@ -303,6 +303,41 @@ if [ "$("$PY" -c 'import ctypes;ctypes.CDLL("libcuda.so.1").cuInit(0) and exit(1
         case $e in *RAM=64*) g=$([ "$early" -gt 0 ] && echo 1) ;; *RAM=0) g=$([ "$early" = 0 ] && echo 1) ;; *) g=$([ "$early" -ge 0 ] && echo 1) ;; esac
         [ -n "$want" ] && [ "$want" = "$got" ] && [ -n "$g" ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "four prompts through one server, $e: the resident server's texts ($early experts sent for early)" || { bad "four prompts through one server, $e ($early experts sent for early)"; tail -2 "$WORK/srv"; }
     done
+    # a chat that goes on where its history was left: the indexer keeps the raw
+    # keys of an unfinished block of four and a few more, no longer all of them,
+    # so the reply has to be a fresh server's for a history that ends anywhere in
+    # a block — with the MTP block's drafts, whose indexer keeps its own, too.
+    chat() { # PORT K TURNS: the reply to a conversation of TURNS user turns whose first has K letters more
+        "$PY" - "$@" "$LETTERS" <<'PYEOF'
+import json, sys, urllib.request
+port, k, turns, letters = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+m = [dict(role="user", content=letters[:300 + 2 * k])]
+if turns > 1:
+    m += [dict(role="assistant", content="so it is"), dict(role="user", content=letters[2000:2120])]
+r = urllib.request.Request("http://127.0.0.1:%s/v1/chat/completions" % port, json.dumps(dict(messages=m, max_tokens=40, temperature=0)).encode(), {"Content-Type": "application/json"})
+d = json.load(urllib.request.urlopen(r, timeout=60))
+c = d["choices"][0]["message"]
+said = [c.get("reasoning_content") or "", c.get("content") or ""]
+print(d["usage"].get("prompt_tokens_details", {}).get("cached_tokens", 0), json.dumps(said) if any(said) else "")
+PYEOF
+    }
+    for mtp in off "$WORK/mtp/mtp-tiny-Q8_0.gguf"; do
+        same=0; whole=0; reused=0
+        for k in 0 1 2 3; do
+            for keep in 1 0; do
+                port=$((20000 + RANDOM % 20000))
+                env HOME="$WORK" NURLLAMA_HOME="$WORK/srvhome" "$NL" --mtp "$mtp" serve "$Q" --port $port --ctx 4096 > "$WORK/srv" 2>&1 & pid=$!
+                for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+                [ $keep = 1 ] && chat $port $k 1 > /dev/null
+                chat $port $k 2 > "$WORK/turn2.$keep"
+                kill $pid; wait $pid 2>/dev/null
+            done
+            read -r c a < "$WORK/turn2.1"; read -r c0 b < "$WORK/turn2.0"
+            [ "${c:-0}" -gt 100 ] && [ "${c0:-1}" = 0 ] && reused=$((reused + 1))
+            [ -n "$a" ] && [ "$a" = "$b" ] && same=$((same + 1))
+        done
+        [ $same = 4 ] && [ $reused = 4 ] && ok "a chat goes on from its history, four lengths, drafts $([ "$mtp" = off ] && echo off || echo on): a fresh server's replies" || bad "a chat goes on from its history, drafts $([ "$mtp" = off ] && echo off || echo on): $same of 4 replies the same, $reused of 4 reused"
+    done
 else
     echo "  SKIP (no CUDA device: prompts go chunk after chunk)"
 fi

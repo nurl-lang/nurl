@@ -1789,8 +1789,8 @@ $ `tolean.nu`
     : String plain \ ( tolean_translate_erased text )
     : String vals \ ( tolean_translate_values text )
     // (forms of A2's that `F.VRhs` lacks: a term with one is none of its)
-    ? | >= ( nurl_str_find ( string_data vals ) `(.borrow ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.undef ` ) 0 {
-        ^ @ !String String { F ( string_from `a borrow, or a place given its value later, which the value layer has no form for (values)` ) }
+    ? | | >= ( nurl_str_find ( string_data vals ) `(.borrow ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.undef ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.sat ` ) 0 {
+        ^ @ !String String { F ( string_from `a borrow, an element read through a view, or a place given its value later, which the value layer has no form for (values)` ) }
     } {}
     : ~ String v ( string_replace vals `def fn` `def vfn` )
     = v ( string_replace v `: Fn :=` `: F.VFn :=` )
