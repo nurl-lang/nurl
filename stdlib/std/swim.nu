@@ -638,7 +638,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ SwimNode_drop sink SwimNode h → v {}
 
-@ __SwimNode_ptr SwimNode h → *SwimNodeImpl { ^ ( shared_ptr [SwimNodeImpl] . h ctl ) }
+@ _SwimNode_ptr SwimNode h → *SwimNodeImpl { ^ ( shared_ptr [SwimNodeImpl] . h ctl ) }
 
 // The node bound its socket itself: its last owner closes it (the table,
 // the locks and the lists are the compiler's, dropped after this).
@@ -675,7 +675,7 @@ $ `stdlib/core/rcbox.nu`
 
 // The node's membership table: another owner of the same table.
 @ swim_table SwimNode n__h → MemberTable {
-    : *SwimNodeImpl n ( __SwimNode_ptr n__h )
+    : *SwimNodeImpl n ( _SwimNode_ptr n__h )
     ^ ( MemberTable_share . n table )
 }
 
@@ -691,7 +691,7 @@ $ `stdlib/core/rcbox.nu`
 // Build a message of `ty` carrying a fresh gossip sample.
 // Members come from anyone's gossip, their hosts as long as a host may be,
 // so what is told is what fits a datagram.
-@ __mk_msg * SwimNodeImpl n SwimMsgType ty i seq s th i tp → SwimMsg {
+@ _swim_msg_make * SwimNodeImpl n SwimMsgType ty i seq s th i tp → SwimMsg {
     : ( Vec Member ) all ( mtable_gossip . n table 6 )
     : ( Vec Member ) g ( vec_new [Member] )
     : ~ i left - - SWIM_MAX_DATAGRAM 15 + ( string_len . n host ) ( nurl_str_len th )
@@ -722,7 +722,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // The seq of a probe of our own, whose ACK is waited for from now on.
-@ __await_seq * SwimNodeImpl n → i {
+@ _swim_await_seq * SwimNodeImpl n → i {
     : i seq ( __next_seq n )
     ( mutex_lock . n ack_m )
     ( vec_push [i] . n awaited seq )
@@ -730,11 +730,11 @@ $ `stdlib/core/rcbox.nu`
     ^ seq
 }
 
-@ __handle * SwimNodeImpl n SwimMsg m → v {
+@ _swim_handle * SwimNodeImpl n SwimMsg m → v {
     ( __apply_gossip n . m gossip )
     : i ty ( _mtype_code . m mtype )
     ? == ty 1 {  // PING → ACK (echo seq)
-        : SwimMsg ack ( __mk_msg n @ SwimMsgType { MtAck } . m seq `` 0 )
+        : SwimMsg ack ( _swim_msg_make n @ SwimMsgType { MtAck } . m seq `` 0 )
         ( __node_send n ( string_data . m from_host ) . m from_port ack )
     } {}
     ? == ty 2 {  // ACK → record seq
@@ -758,11 +758,11 @@ $ `stdlib/core/rcbox.nu`
         } {}
         ( mutex_unlock . n fwd_m )
         ? ! room { ^ } {}
-        : SwimMsg ping ( __mk_msg n @ SwimMsgType { MtPing } probe_seq `` 0 )
+        : SwimMsg ping ( _swim_msg_make n @ SwimMsgType { MtPing } probe_seq `` 0 )
         ( __node_send n ( string_data . m target_host ) . m target_port ping )
     } {}
     ? == ty 4 {  // JOIN → reply with our view
-        : SwimMsg ja ( __mk_msg n @ SwimMsgType { MtJoinAck } . m seq `` 0 )
+        : SwimMsg ja ( _swim_msg_make n @ SwimMsgType { MtJoinAck } . m seq `` 0 )
         ( __node_send n ( string_data . m from_host ) . m from_port ja )
     } {}
     // MtJoinAck (5): gossip already merged.
@@ -793,7 +793,7 @@ $ `stdlib/core/rcbox.nu`
                 // The removed entry is dropped here, req_host with it.
                 ( vec_remove [FwdEntry] . n fwd idx )
                 ( mutex_unlock . n fwd_m )
-                : SwimMsg ack ( __mk_msg n @ SwimMsgType { MtAck } oseq `` 0 )
+                : SwimMsg ack ( _swim_msg_make n @ SwimMsgType { MtAck } oseq `` 0 )
                 ( __node_send n ( string_data rh ) rp ack )
             }
             F → ( mutex_unlock . n fwd_m )
@@ -822,7 +822,7 @@ $ `stdlib/core/rcbox.nu`
             T pkt → {
                 : !SwimMsg SwimErr d ( swim_msg_decode . pkt data )
                 ?? d {
-                    T m → { ( __handle n m ) }
+                    T m → { ( _swim_handle n m ) }
                     F _ → {}
                 }
             }
@@ -831,7 +831,7 @@ $ `stdlib/core/rcbox.nu`
     }
 }
 
-@ __got_ack * SwimNodeImpl n i seq → b {
+@ _swim_got_ack * SwimNodeImpl n i seq → b {
     ( mutex_lock . n ack_m )
     : b found ( __has_seq . n acked seq )
     ( mutex_unlock . n ack_m )
@@ -843,14 +843,14 @@ $ `stdlib/core/rcbox.nu`
 // target is alive via some path). F when no relay answers — or when there
 // are no relays to ask.
 @ __indirect_probe * SwimNodeImpl n String thost i tport → b {
-    : i iseq ( __await_seq n )
+    : i iseq ( _swim_await_seq n )
     : ( Vec Member ) relays ( mtable_pick_relays . n table . n indirect_k ( string_data thost ) tport )
     : i rn ( vec_len [Member] relays )
     : ~ i ri 0
     ~ < ri rn {
         ?? ( vec_get [Member] relays ri ) {
             T rly → {
-                : SwimMsg pr ( __mk_msg n @ SwimMsgType { MtPingReq } iseq ( string_data thost ) tport )
+                : SwimMsg pr ( _swim_msg_make n @ SwimMsgType { MtPingReq } iseq ( string_data thost ) tport )
                 ( __node_send n ( string_data . rly host ) . rly port pr )
             }
             F → {}
@@ -863,7 +863,7 @@ $ `stdlib/core/rcbox.nu`
     ~ & ! iok < iwaited . n ping_timeout_ms {
         ( sleep_ms 10 )
         = iwaited + iwaited 10
-        ? ( __got_ack n iseq ) { = iok T } {}
+        ? ( _swim_got_ack n iseq ) { = iok T } {}
     }
     ^ iok
 }
@@ -874,15 +874,15 @@ $ `stdlib/core/rcbox.nu`
         : ?Member tgt ( mtable_pick_probe . n table )
         ?? tgt {
             T mm → {
-                : i seq ( __await_seq n )
-                : SwimMsg ping ( __mk_msg n @ SwimMsgType { MtPing } seq `` 0 )
+                : i seq ( _swim_await_seq n )
+                : SwimMsg ping ( _swim_msg_make n @ SwimMsgType { MtPing } seq `` 0 )
                 ( __node_send n ( string_data . mm host ) . mm port ping )
                 : ~ b ok F
                 : ~ i waited 0
                 ~ & ! ok < waited . n ping_timeout_ms {
                     ( sleep_ms 10 )
                     = waited + waited 10
-                    ? ( __got_ack n seq ) { = ok T } {}
+                    ? ( _swim_got_ack n seq ) { = ok T } {}
                 }
                 ? ! ok {
                     // Direct PING timed out — don't suspect yet. Ask k
@@ -909,8 +909,8 @@ $ `stdlib/core/rcbox.nu`
 // Announce ourselves to a seed node (it learns us via the JOIN's gossip
 // and replies with its own membership).
 @ swim_join SwimNode n__h s seed_host i seed_port → v {
-    : *SwimNodeImpl n ( __SwimNode_ptr n__h )
-    : SwimMsg j ( __mk_msg n @ SwimMsgType { MtJoin } 0 `` 0 )
+    : *SwimNodeImpl n ( _SwimNode_ptr n__h )
+    : SwimMsg j ( _swim_msg_make n @ SwimMsgType { MtJoin } 0 `` 0 )
     ( __node_send n seed_host seed_port j )
 }
 
@@ -921,12 +921,12 @@ $ `stdlib/core/rcbox.nu`
     // ends (a closure that releases a capture takes it over), so the
     // caller's handle may go at any time: the node outlives both loops.
     : SwimNode rn ( SwimNode_share n )
-    ( spawn \ → v { ( __recv_loop ( __SwimNode_ptr rn ) ) } )
+    ( spawn \ → v { ( __recv_loop ( _SwimNode_ptr rn ) ) } )
     : SwimNode fn ( SwimNode_share n )
-    ( spawn \ → v { ( __fd_loop ( __SwimNode_ptr fn ) ) } )
+    ( spawn \ → v { ( __fd_loop ( _SwimNode_ptr fn ) ) } )
 }
 
 @ swim_stop SwimNode n__h → v {
-    : *SwimNodeImpl n ( __SwimNode_ptr n__h )
+    : *SwimNodeImpl n ( _SwimNode_ptr n__h )
     = . n running 0
 }

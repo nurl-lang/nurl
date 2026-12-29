@@ -29,8 +29,8 @@
 #    OUTPUT
 #    <stdout+stderr>
 #
-#    should_warn_* additionally carry a WARNINGS block between
-#    COMPILE OK and LINK OK.
+#    A program that compiles prints nothing: anything nurlc has to say
+#    about one fails its test. (lint_* asks for warnings and keeps them.)
 #
 #  Regression safety net (kept in exact bijection with the test set):
 #    * a non-skipped test whose golden is MISSING fails the run.
@@ -643,9 +643,8 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
 
     $nargs = @()
     if ($name -like 'borrow_strict_*') { $nargs += '--strict-borrowck' }
-    elseif ($name -like 'nobck_*') { $nargs += '--no-borrowck' }
+    elseif ($name -like 'nobck_*') { $nargs += '--debug-no-borrowck' }
     elseif ($name -like 'lint_*') { $nargs += '--lint' }
-    elseif ($name -like 'arity_strict_*') { $nargs += '--strict-arity' }
     $r = Run-Proc $Nurlc ($nargs + @($src)) $RootDir
     $cc = $r.Code
     $cerr = Normalize $r.Err
@@ -663,12 +662,14 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
             $act += "ERRORS`n" + (Cap-Lines (Strip-Root $cerr))
         }
     }
+    elseif ($cerr.Length -gt 0 -and $name -notlike 'lint_*') {
+        return [pscustomobject]@{ Name = $name; Verdict = 'FAIL'; Diff = "The compiler accepts the program and says something about it: $cerr" }
+    }
     elseif ($mode -eq 'compile') {
         $act = "COMPILE OK`n"
         if ($cerr.Length -gt 0) { $act += "WARNINGS`n" + (Cap-Lines (Strip-Root $cerr)) }
     }
     else {
-        $isWarn = $name -like 'should_warn_*'
         # IR must hit disk for clang to consume it.
         [System.IO.File]::WriteAllText($ll, $r.Out, $enc0)
         $linkArgs = @('-O2', $ll, $Runtime, '-lwinhttp') + $WinLibs + @('-o', $bin)
@@ -694,9 +695,6 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
 
             if ($r.Code -eq 124) { throw "Runtime timed out: $name" }
             $act = "COMPILE OK`n"
-            if ($isWarn -and $cerr.Length -gt 0) {
-                $act += "WARNINGS`n" + (Cap-Lines (Strip-Root $cerr))
-            }
             # Strip the repo root from output too: the full-path launch
             # means argv[0] (and any path a program echoes) is absolute;
             # rewriting to repo-relative keeps goldens checkout-portable.

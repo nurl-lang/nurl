@@ -109,7 +109,7 @@ double special(long long which) { return which == 0 ? NAN : which == 1 ? INFINIT
                 prefix = self.directory / 'part'
                 flags = ['--sanitize-address'] if sanitized else []
                 if split:
-                    flags += ['--no-borrowck', '--split=3', '--split-min=1', f'--split-out={prefix}']
+                    flags += ['--split=3', '--split-min=1', f'--split-out={prefix}']
                 compile_run = subprocess.run([str(self.compiler), *flags, str(source)],
                     env=self.env, capture_output=True, timeout=120)
                 self.assertEqual(compile_run.returncode, 0, compile_run.stderr.decode(errors='replace'))

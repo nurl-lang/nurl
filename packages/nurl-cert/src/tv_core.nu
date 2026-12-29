@@ -1078,7 +1078,7 @@ $ `shape.nu`
 }
 
 // Is `w` one of `words`, which one space parts?
-@ __tv_is_word s words s w → b {
+@ _tv_is_word s words s w → b {
     : ( Slice u ) t ( slice_of_str words )
     : i n ( slice_len [u] t )
     : i m ( nurl_str_len w )
@@ -1097,14 +1097,14 @@ $ `shape.nu`
 // declare or define a function of its own whose literal name begins like
 // one of them, and what that one does its summary says.
 @ _tv_nopanic_runtime s callee → b {
-    ^ | | ( __tv_is_word `@nurl_journal_push @nurl_journal_push_drop @nurl_journal_push_drop2 @nurl_journal_push_slice` callee )
-    ( __tv_is_word `@nurl_journal_forget @nurl_journal_forget_slot @nurl_journal_disown` callee )
-    ( __tv_is_word `@nurl_vctl_get @nurl_vctl_data @nurl_vctl_set @nurl_free @nurl_free_nonnull @nurl_block_free` callee )
+    ^ | | ( _tv_is_word `@nurl_journal_push @nurl_journal_push_drop @nurl_journal_push_drop2 @nurl_journal_push_slice` callee )
+    ( _tv_is_word `@nurl_journal_forget @nurl_journal_forget_slot @nurl_journal_disown` callee )
+    ( _tv_is_word `@nurl_vctl_get @nurl_vctl_data @nurl_vctl_set @nurl_free @nurl_free_nonnull @nurl_block_free` callee )
 }
 
 // A raw release: nurl_free, or nurl_block_free, which differs in what the
 // optimiser may do with the block's last contents and in nothing here.
-@ _tv_raw_release s callee → b { ^ ( __tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
+@ _tv_raw_release s callee → b { ^ ( _tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
 
 // For a helper's body (the callee is bytes [q, e) of `t`, its `@` first): a
 // runtime callee that never starts a panic. Not the drop-if and clone-if

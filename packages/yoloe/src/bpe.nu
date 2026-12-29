@@ -366,8 +366,7 @@ $ `stdlib/core/slice.nu`
 
 // ── word splitting (CLIP regex) ──────────────────────────────────
 // Returns the regex tokens of `text` as byte substrings. The text is
-// measured once; every helper reads the view (utf8_decode / nurl_str_get
-// on the string measured it again from its start on every call).
+// measured once, and every helper reads the view.
 @ __split_words s text → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : ( Slice u ) tv ( slice_of_str text )

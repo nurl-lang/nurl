@@ -61,7 +61,7 @@ class StringArgumentOwnershipTest(unittest.TestCase):
         self.assertEqual(run.stdout, expected.encode())
 
     def test_argv_owned_copies_and_conditional_adoption(self):
-        for flags in [(), ('--no-borrowck',)]:
+        for flags in [(), ('--debug-no-borrowck',)]:
             with self.subTest(flags=flags):
                 self.run_source(
                     (ROOT / 'compiler/tests/argv_owned.nu').read_text(),
@@ -149,7 +149,7 @@ void ffi_keep(const char *p) { saved = p; }
 const char *ffi_recall(void) { return saved; }
 '''
         for named in [False, True]:
-            for flags in [(), ('--no-borrowck',)]:
+            for flags in [(), ('--debug-no-borrowck',)]:
                 with self.subTest(named=named, flags=flags):
                     argument = 'value : ' if named else ''
                     self.run_source('''$ `stdlib/core/string.nu`
@@ -341,7 +341,7 @@ int main(void) {
 """, 'live value\n' if fresh == 'T' else '42\n')
 
     def test_guarded_store_in_inner_block_survives_function_exit(self):
-        for flags in [(), ('--no-borrowck',)]:
+        for flags in [(), ('--debug-no-borrowck',)]:
             with self.subTest(flags=flags):
                 self.run_source("""$ `stdlib/core/string.nu`
 @ store *i slot → v {
@@ -440,7 +440,7 @@ int main(void) {
                      ': ~ i address 0 = address # i value ^ address']:
             helper = f'@ address_of s value → i {{ {body} }}\n'
             for forward in [False, True]:
-                for flags in [(), ('--no-borrowck',)]:
+                for flags in [(), ('--debug-no-borrowck',)]:
                     with self.subTest(body=body, forward=forward, flags=flags):
                         source = '$ `stdlib/core/string.nu`\n'
                         source += main + helper if forward else helper + main
@@ -536,7 +536,7 @@ int main(void) {
 
     def test_nonfirst_argument_and_large_arity_preserve_only_its_address(self):
         for position in (1, 69):
-            for flags in ((), ('--no-borrowck',)):
+            for flags in ((), ('--debug-no-borrowck',)):
                 with self.subTest(position=position, flags=flags):
                     params = ' '.join(f'i p{k}' for k in range(position))
                     zeros = ' '.join('0' for _ in range(position))
@@ -566,7 +566,7 @@ int main(void) {
 ''' + functions, 'still alive\n')
 
     def test_consumption_through_alias_and_cast(self):
-        for flags in ((), ('--no-borrowck',)):
+        for flags in ((), ('--debug-no-borrowck',)):
             with self.subTest(flags=flags):
                 self.run_source('''$ `stdlib/core/string.nu`
 @ main → i {
@@ -632,7 +632,7 @@ int main(void) {
         for store in ('= . slot 0 value',
                       '( nurl_poke # s slot 0 # i value )'):
             for forward in (False, True):
-                for flags in ((), ('--no-borrowck',)):
+                for flags in ((), ('--debug-no-borrowck',)):
                     with self.subTest(store=store, forward=forward, flags=flags):
                         helper = f'@ keep *s slot s value → v {{ {store} }}\n'
                         main = '''@ main → i {

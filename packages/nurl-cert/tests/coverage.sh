@@ -11,7 +11,7 @@
 # CORPUS: certify (tools/ncore/certify), holes (the hole sweep,
 # tools/fuzz/holes), examples (examples/*.nu and examples/*/main.nu), tests
 # (compiler/tests' programs that compile and run: no should_fail_, diag_,
-# borrow_, should_warn_ or lint_ prefix, no `// fixture: module`), packages
+# borrow_ or lint_ prefix, no `// fixture: module`), packages
 # (packages/*/src/main.nu), or all (the last four).
 #
 # Prints the Markdown tables. --readme also writes them into
@@ -97,7 +97,7 @@ programs() {
         tests)
             for f in compiler/tests/*.nu; do
                 b="$(basename "$f" .nu)"
-                case "$b" in should_fail_*|diag_*|borrow_*|should_warn_*|lint_*) continue ;; esac
+                case "$b" in should_fail_*|diag_*|borrow_*|lint_*) continue ;; esac
                 grep -q '^// fixture: module' "$f" && continue
                 echo "$b $f"
             done ;;

@@ -80,12 +80,8 @@ $ `stdlib/core/slice.nu`
 
 // ── Caller-selectable nurlc flags ────────────────────────────────────
 //
-// The build endpoints ran nurlc with a fixed argv, and that made two of
-// 0.55.0's headline features unreachable through the API: `--lint` (the
-// report on an allocation nothing owns) and the `--no-borrowck` panic fix
-// have no other entry point here. An agent driving this server could read
-// the changelog entry for the lint and had no way to make the lint speak
-// — which is precisely the audience the lint was written for.
+// What a caller may add to nurlc's argv: `--lint`, say (the report on an
+// allocation nothing owns), has no other entry point here.
 //
 // An ALLOW-LIST, not a passthrough. `nurlc` also takes `--keep=a,b`,
 // `--split-out=PREFIX` and a file argument, so a free-form flag string
@@ -93,23 +89,19 @@ $ `stdlib/core/slice.nu`
 // Every flag below changes only how the compiler CHECKS the one source
 // it was handed; none of them names a path or writes a file.
 //
-// `--no-borrowck` is deprecated and not offered: a program the checker
-// rejects wrongly is a compiler bug to report, not a build to force.
-//
 // The match returns the STATIC literal rather than the caller's bytes,
 // so what lands in argv outlives the request's split parts and cannot be
 // a substring the allow-list read differently than the compiler will.
 @ nurlc_flag_literal s f → s {
     ? != 0 ( nurl_str_eq f `--lint` ) { ^ `--lint` } {}
     ? != 0 ( nurl_str_eq f `--strict-borrowck` ) { ^ `--strict-borrowck` } {}
-    ? != 0 ( nurl_str_eq f `--no-strict-arity` ) { ^ `--no-strict-arity` } {}
     ? != 0 ( nurl_str_eq f `--no-cpu-dispatch` ) { ^ `--no-cpu-dispatch` } {}
     ^ ``
 }
 
 // The same list as prose, for the schema and the rejection message.
 @ nurlc_flags_allowed_list → s {
-    ^ `--lint --strict-borrowck --no-strict-arity --no-cpu-dispatch`
+    ^ `--lint --strict-borrowck --no-cpu-dispatch`
 }
 
 // The FIRST word of `flags` that is not on the list, or an empty String
@@ -4437,7 +4429,7 @@ unsafe @ __uk_exit_code s log → i {
     : Json sc ( mcp_schema_obj )
     ( mcp_schema_prop sc `source` `string` `NURL source code (full file contents)` T )
     ( mcp_schema_prop sc `filename` `string` `The name diagnostics give the program (main.nu:6:12: …) and the stem of the built artifacts: one plain file name, [A-Za-z0-9._-]. Default main.nu.` F )
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 
@@ -4453,7 +4445,7 @@ unsafe @ __uk_exit_code s log → i {
     ( json_arr_push __target_vals ( json_str_lit `macos-arm64` ) )
     ( mcp_schema_prop_enum sc `target` `string` `Cross-compile target id` __target_vals T )
     ( mcp_schema_prop sc `filename` `string` `The name diagnostics give the program (main.nu:6:12: …) and the stem of the built artifacts: one plain file name, [A-Za-z0-9._-]. Default main.nu.` F )
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 
@@ -4565,7 +4557,7 @@ unsafe @ __uk_exit_code s log → i {
     ? ( run_allowed ) {
         ( mcp_schema_prop sc `run` `boolean` `Also run the compiled binary; its exit code, stdout and stderr come back under run. Unsandboxed code execution: nurl_build_unikernel is the sandboxed alternative.` F )
     } {}
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 

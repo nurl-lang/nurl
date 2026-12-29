@@ -15,7 +15,8 @@ $ `stdlib/std/panic.nu`
         = . c s ( mk )
         ? & stop == j 1 { ( nurl_panic `stop` ) } {}
         = . c s ( mk )
-        = j + j 1
+        = . c k ( string_len . c s )
+        = j + + j 1 * 0 . c k
     }
 }
 

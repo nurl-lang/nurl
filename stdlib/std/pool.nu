@@ -130,7 +130,7 @@ $ `stdlib/std/time.nu`
 }
 
 // Join the line: the ticket.
-@ __pool_line_join inout PoolLine l i fiber → i {
+@ _pool_line_join inout PoolLine l i fiber → i {
     : i ticket . l next
     = . l next + ticket 1
     ( vec_push [i] . l tickets ticket )
@@ -140,7 +140,7 @@ $ `stdlib/std/time.nu`
 }
 
 // Leave the line, if nobody has taken the place yet.
-@ __pool_line_leave inout PoolLine l i ticket → v {
+@ _pool_line_leave inout PoolLine l i ticket → v {
     : ~ i lo . l head
     : ~ i hi ( vec_len [i] . l tickets )
     ~ < lo hi {
@@ -173,7 +173,7 @@ $ `stdlib/std/time.nu`
 }
 
 // Take the oldest fiber out of the line, 0 when nobody waits.
-@ __pool_line_next inout PoolLine l → i {
+@ _pool_line_next inout PoolLine l → i {
     : ~ i fiber 0
     ~ && == fiber 0 < . l head ( vec_len [i] . l places ) {
         = fiber ( vec_at [i] . l places . l head )
@@ -305,7 +305,7 @@ $ `stdlib/std/time.nu`
 // new one opened. A fiber whose deadline beat the wake is already on its
 // way back to look for itself, so nothing is lost. Lock held.
 @ __pool_wake_one [A E] * ( PoolImpl A E ) p → v {
-    : i fiber ( __pool_line_next . p fibers )
+    : i fiber ( _pool_line_next . p fibers )
     ? != fiber 0 { : i _w ( nurl_fiber_wake fiber ) ^ } {}
     ? > . p threads 0 { ( cond_signal . p c ) } {}
 }
@@ -347,16 +347,16 @@ $ `stdlib/std/time.nu`
     : i fcur ( nurl_fiber_current )
     : ~ b parked F
     ? != fcur 0 {
-        : i ticket ( __pool_line_join . p fibers fcur )
+        : i ticket ( _pool_line_join . p fibers fcur )
         : i rc ( nurl_fiber_park_io_with_mutex_ms # i ( mutex_raw . p m ) -1 0 left )
         ? >= rc 0 {
             = parked T
             ( mutex_lock . p m )
             // (Timed out: still in line.)
-            ( __pool_line_leave . p fibers ticket )
+            ( _pool_line_leave . p fibers ticket )
         } {
             // No fiber backend after all: the mutex is still held.
-            ( __pool_line_leave . p fibers ticket )
+            ( _pool_line_leave . p fibers ticket )
         }
     } {}
     ? ! parked {

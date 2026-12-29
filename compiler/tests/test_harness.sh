@@ -81,9 +81,8 @@ compile_test() {
 test_compiler_flag() {
     case "$1" in
         borrow_strict_*) echo --strict-borrowck ;;
-        nobck_*) echo --no-borrowck ;;
+        nobck_*) echo --debug-no-borrowck ;;
         lint_*) echo --lint ;;
-        arity_strict_*) echo --strict-arity ;;
     esac
 }
 

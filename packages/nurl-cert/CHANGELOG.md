@@ -6,16 +6,24 @@ A bundle an older version made is not this version's: Claims.lean and Elab.lean 
 
 ### Changed
 
-- **A certificate is checked in 60 % of the time, and of the memory** (AGORA-1407). What Lean takes for the whole bundle, before and after:
+- **A certificate is checked in about 60 % of the time, and two thirds of the memory** (AGORA-1407). What Lean takes for the whole bundle, before and after:
 
   | program | time | memory |
   |---|---|---|
-  | `examples/find.nu` | 16.9 s → 11.0 s | 1.96 GB → 1.21 GB |
-  | `examples/chaotic-showcase.nu` | 17.8 s → 10.3 s | 1.74 GB → 1.07 GB |
-  | `examples/csv_demo.nu` | 5.2 s → 2.8 s | 0.87 GB → 0.64 GB |
+  | `examples/find.nu` | 17.5 s → 10.2 s | 1.97 GB → 1.26 GB |
+  | `examples/chaotic-showcase.nu` | 19.1 s → 11.1 s | 1.75 GB → 1.11 GB |
+  | `examples/csv_demo.nu` | 5.5 s → 2.8 s | 0.88 GB → 0.66 GB |
+  | `packages/dnsd`, the server | 196 s → 123 s | 5.19 GB → 3.67 GB |
 
   The kernel decides the verdict and the term with its own evaluator, which copies a function's whole body to run one branch of it, and goes through a fold's steps again whenever one of them asks for the value so far. It now runs a second form of the checker that has neither, written from the first and proved equal to it (`formal/K/`). The claims say what they said, of the same checker, and rest on the same axioms.
-- **Elab.lean writes the program's words in half the terms**: a line is `K.l3 a b c` where it was `[a, b, c]`, and 32 lines are one definition.
+- **Elab.lean writes the program's words in fewer terms**: a line is `K.l3 a b c` where it was `[a, b, c]`, and 32 lines are one definition.
+
+## [0.27.1] — 2026-12-29
+
+### Changed
+
+- It compiles without a warning: helpers its files share are named with one
+  underscore, as the next NURL release asks.
 
 ## [0.27.0] — 2026-12-29
 

@@ -1,8 +1,8 @@
-// nobck_closure.nu — `--no-borrowck` on a program full of closures.
+// nobck_closure.nu — `--debug-no-borrowck` on a program full of closures.
 //
-// The borrow checker is a DIAGNOSTIC pass: `--no-borrowck` is the escape
-// hatch for a false positive, and switching it off must change nothing but
-// the diagnostics. It did not. A closure body saved and restored the
+// The borrow checker is a DIAGNOSTIC pass: `--debug-no-borrowck`, for the
+// compiler's own tests, leaves it out, and that must change nothing but the
+// diagnostics. It did not. A closure body saved and restored the
 // checker's own per-function state (`g_bck`) without the gate every other
 // site uses, and `g_bck` only EXISTS when the checker is on — so with the
 // flag the handle was 0 and `nurl_sym_get` hashed a key modulo a

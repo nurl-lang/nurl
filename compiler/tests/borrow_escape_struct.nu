@@ -12,8 +12,7 @@
 // reference closure is itself a stack reference and the `^`-return
 // check fires exactly as it does for a bare closure.
 //
-// One positive case (warns) + one negative control (no escape warning; a store
-// into a by-value capture is warned as lost, agora #643).
+// One positive case (warns) + one negative control (no escape warning).
 
 : Counter { i n i max }
 : Slot { ( @ v ) cb }
@@ -31,12 +30,13 @@
 
 // CONTROL — the closure captures the Counter BY VALUE (immutable `:`,
 // snapshotted into the env). Wrapping it in a Slot and returning that
-// is safe; no escape warning must fire. (The store into the by-value
-// capture is warned as lost to `c` — agora #643.)
+// is safe; no escape warning must fire. (The body reads its
+// own copy again, so the store is not lost.)
 @ make_safe_slot → Slot {
     : Counter c @ Counter { 0 10 }
     : ( @ v ) bump \ → v {
         = . c n + . c n 1
+        ( nurl_println_int . c n )
     }
     : Slot s @ Slot { bump }
     ^ s

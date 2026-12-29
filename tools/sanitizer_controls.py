@@ -47,7 +47,7 @@ def main():
                 continue
             stem = name + opt
             exe = OUT / stem
-            result = run([ROOT / 'nurl.sh', opt, '--no-borrowck', FIXTURES / f'{name}.nu', exe], stem + '-build')
+            result = run([ROOT / 'nurl.sh', opt, FIXTURES / f'{name}.nu', exe], stem + '-build')
             if result.returncode:
                 raise RuntimeError(f'{stem}: driver failed; see {OUT}')
             result = run([exe], stem)
@@ -65,7 +65,7 @@ def main():
     # no-main library path and the replicated inline definitions in parts.
     for flags, name in [([], 'default'), (['--no-dce'], 'no-dce'), (['--g'], 'debug'),
                         (['--no-dce', '--split=3', '--split-min=1', f'--split-out={OUT}/part'], 'split')]:
-        result = run([ROOT / 'build/nurlc', '--sanitize-address', '--no-borrowck', *flags,
+        result = run([ROOT / 'build/nurlc', '--sanitize-address', *flags,
                       FIXTURES / 'valid.nu'], 'ir-' + name)
         if result.returncode:
             raise RuntimeError(f'{name}: IR emission failed')
@@ -93,7 +93,7 @@ def main():
         libs += shlex.split(pkg.stdout) if pkg.returncode == 0 else ['-lsqlite3']
     for name, expected in [('heap_oob', 'heap-buffer-overflow'), ('valid', None)]:
         prefix = OUT / ('split-' + name)
-        result = run([ROOT / 'build/nurlc', '--sanitize-address', '--no-borrowck', '--no-dce',
+        result = run([ROOT / 'build/nurlc', '--sanitize-address', '--no-dce',
                       '--split=3', '--split-min=1', f'--split-out={prefix}', FIXTURES / f'{name}.nu'],
                      'split-' + name + '-emit')
         parts = sorted(OUT.glob(prefix.name + '.[0-9]*.ll'))

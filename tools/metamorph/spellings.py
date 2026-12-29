@@ -26,7 +26,7 @@
 # HOW A FINDING IS JUDGED. A disagreement alone is not proof of a
 # compiler bug: the template may simply not express the same situation.
 # So a spelling that is ACCEPTED where its class says REJECT is escalated
-# — rebuilt with --no-borrowck and run under AddressSanitizer. If it
+# — rebuilt with --debug-no-borrowck and run under AddressSanitizer. If it
 # crashes or leaks, the program really is broken and the checker really
 # missed it. If it runs clean, the finding is reported as UNCONFIRMED and
 # the template is the thing to look at. That step is what keeps this from
@@ -2444,10 +2444,10 @@ def runtime_is_broken(src_path, tmpdir):
     not the template's."""
     ll = tmpdir / "m.ll"
     exe = tmpdir / "m.bin"
-    r = subprocess.run([str(NURLC), "--sanitize-address", "--no-borrowck", str(src_path)],
+    r = subprocess.run([str(NURLC), "--sanitize-address", "--debug-no-borrowck", str(src_path)],
                        stdout=open(ll, "wb"), stderr=subprocess.DEVNULL, cwd=ROOT)
     if r.returncode != 0:
-        return None, "did not compile with --no-borrowck"
+        return None, "did not compile with --debug-no-borrowck"
     # Prefer the runtime `./build.sh --san` just produced; the standalone
     # runtime_san.o can be an older artifact, and linking IR against a
     # stale ABI produces confusing hangs that look like findings.

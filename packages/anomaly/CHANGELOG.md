@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.15] — 2026-12-29
+
+### Changed
+
+- Helpers the tests call too are named with one underscore, as the next NURL
+  release asks. No behaviour changed.
+
 ## [0.36.14] — 2026-12-25
 
 ### Fixed

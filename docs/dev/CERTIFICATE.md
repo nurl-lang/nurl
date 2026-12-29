@@ -173,7 +173,7 @@ for its evaluator: a branch that does not run is one name and not its whole
 text, and a fold's value is reduced once. `K.certOK2B_eq` says that the two
 are equal, on the standard axioms, and `K.certOK2B_of` takes the second's
 answer to the first. Every check of Claims.lean and Elab.lean under the
-profile `kernel` is decided so; it takes about half the time and half the
+profile `kernel` is decided so; it takes about 60 % of the time and two thirds of the
 memory (`formal/K/Pass.lean` says how the forms are made, and why nothing
 there is trusted).
 

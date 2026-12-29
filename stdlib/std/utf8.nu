@@ -9,9 +9,8 @@
 //
 // Bytes are read through a raw pointer with a `& 255` mask, so the high
 // bytes of a multi-byte sequence arrive unsigned — and each access is
-// O(1). `utf8_decode` runs strlen once per call; a scan loop should
-// measure the string once (`slice_of_str`) and decode with `utf8_decode_at`
-// (`utf8_decode_n` takes a raw pointer and is for `unsafe` code).
+// O(1). `utf8_decode_at` reads a view (`slice_of_str` measures the string
+// once); `utf8_decode_n` takes a raw pointer and is for `unsafe` code.
 //
 // Design: the decoder is total. On malformed input it yields the Unicode
 // replacement scalar U+FFFD with width 1 and ok=0, so a caller may either
@@ -34,21 +33,11 @@ $ `stdlib/core/slice.nu`
     ^ & >= b 128 < b 192
 }
 
-// Decode the scalar starting at byte offset `pos`. `pos` must be a code-
-// point boundary; if it lands inside a sequence the byte is reported as a
-// 1-byte error so the caller can resynchronise.
-//
-// This wrapper runs strlen once per call, so a loop that walks a long
-// string with it is quadratic in the string's length. Measure once —
-// `: ( Slice u ) v ( slice_of_str str )` — and decode with
-// `( utf8_decode_at v pos )`; `utf8_decode_n` is the raw form, for
-// `unsafe` code that already holds the pointer and its length.
-@ utf8_decode s str i pos → Utf8Dec {
-    ^ ( utf8_decode_n str ( nurl_str_len str ) pos )
-}
-
-// The code point at byte `pos` of a view (slice_of_str, slice_from_vec):
-// O(1) per position against a length that cannot lie — the loop form.
+// The scalar that starts at byte offset `pos` of a view: a string's is
+// `( slice_of_str str )`, measured once, a Vec's `( slice_from_vec v )`; O(1)
+// per position against a length that cannot lie. `pos` must be a code-point
+// boundary; if it lands inside a sequence the byte is reported as a 1-byte
+// error so the caller can resynchronise.
 @ utf8_decode_at ( Slice u ) b i pos → Utf8Dec {
     ^ ( utf8_decode_n ( slice_data [u] b ) ( slice_len [u] b ) pos )
 }
@@ -176,7 +165,7 @@ $ `stdlib/core/slice.nu`
     ? < off 0 { ^ @ ?i { F 0 } } {}
     : i blen ( nurl_str_len str )
     ? >= off blen { ^ @ ?i { F 0 } } {}
-    : Utf8Dec d ( utf8_decode str off )
+    : Utf8Dec d ( utf8_decode_n str blen off )
     ? == . d ok 0 { ^ @ ?i { F 0 } } {}
     ^ @ ?i { T . d cp }
 }
