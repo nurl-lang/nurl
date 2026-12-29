@@ -44,6 +44,10 @@ def main():
             for head in re.findall(r"[@\\]([^{}→]*)→", decl):
                 local |= set(re.findall(r"(?<!\()(?<!\(\s)\b(__\w+)", head))
             local |= set(re.findall(r":\s*~?\s*(?:\((?:[^()]|\([^()]*\))*\)|[^\s()]+)\s+(__\w+)", decl))
+            # (`~ __f fs { … }`, and the names a match arm gives its payload)
+            local |= set(re.findall(r"~\s+(__\w+)\s", decl))
+            for arm in re.findall(r"((?:\b\w+\s+)+)→", decl):
+                local |= set(re.findall(r"\b(__\w+)", arm))
             calls |= {(f, name) for name in set(re.findall(r"\(\s*(__\w+)", decl)) - own - local}
     found = sorted((f, name) for f, name in calls if name in owners)
     for f, name in found:

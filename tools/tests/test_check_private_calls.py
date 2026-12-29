@@ -37,6 +37,15 @@ class PrivateCalls(unittest.TestCase):
     def test_a_bound_closure(self):
         self.assertFalse(self.found("@ f → i {\n    : ( @ i i ) __helper \\ i q → i { ^ q }\n    ^ ( __helper 2 )\n}\n"))
 
+    def test_a_loop_element(self):
+        self.assertFalse(self.found("@ f ( Vec ( @ i i ) ) fs → v { ~ __helper fs { ( __helper 1 ) } }\n"))
+
+    def test_a_match_payload(self):
+        self.assertFalse(self.found("@ f ?( @ i i ) o → i { ^ ?? o { T __helper → ( __helper 1 ) F _ → 0 } }\n"))
+
+    def test_a_foreign_call_in_a_match_arm(self):
+        self.assertTrue(self.found("@ f ?i o → i { ^ ?? o { T x → ( __helper x ) F _ → 0 } }\n"))
+
     def test_a_parameter_excuses_its_own_function_only(self):
         self.assertTrue(self.found("@ f ( @ i i ) __helper → i { ^ ( __helper 1 ) }\n@ main → i { ^ ( __helper 3 ) }\n"))
 

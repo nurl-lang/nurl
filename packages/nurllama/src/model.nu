@@ -282,6 +282,15 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_w_ok LmW w → b { ^ ( lk_w_ok . w w ) }
 
+// A decode step's PLE rows: the kernels read them in the host's memory. A
+// thread reads them from the moment the token is known; the step starts without
+// them, and waits for them where the layer that reads them is launched
+// (__lm_ple_late).
+: PleStep {
+    GpuPinned mem  // LM_MTP_MAX + 1 positions' rows, as the file has them
+    GkBuf buf  // … as the kernels read them (none: they go up before the step)
+}
+
 : LlmImpl {
     GpuKit kit
     b warp  // the CUDA kernel shapes (warp shuffles): F on the CPU backend
@@ -776,6 +785,8 @@ $ `stdlib/core/slice.nu`
     f logit_scale  // the logits times this, before the soft cap (1: not scaled)
     // the FFN matrices of a dense model that do not fit the device (wstream.nu)
     WStream ws
+    PleStep ple_step  // a decode step's PLE rows, …
+    PleAsker ple_ak  // … and who reads them
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -931,7 +942,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none )
-        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) } )
+        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) } )
 }
 
 // A handle on the engine in `lk`, which has loaded.
@@ -4778,6 +4789,14 @@ $ `stdlib/core/slice.nu`
                     }
                     F → {}
                 }
+                ? & ( gk_buf_ok . m ple_raw ) ! ( __lm_split m ) {
+                    : i sb * 8 / + * * + LM_MTP_MAX 1 ( ple_heads . m ple ) ( __lm_ple_rb m ) 7 8
+                    : GpuPinned mem ( gk_pinned . m kit sb )
+                    : PleAsker rd ( ple_asker . m gg . m ple_tab ( __lm_ple_rb m ) )
+                    ? . rd on { = . . m ple_step buf ( gk_pinned_buf . m kit mem 0 / sb 4 GK_F32 ) } {}
+                    = . . m ple_step mem mem
+                    = . m ple_ak rd
+                } {}
                 = . m ple_emb ( __lm_scratch m * * LM_CHUNK ( ple_heads . m ple ) . m ple_hd )
             } {}
         } {}
@@ -7396,6 +7415,9 @@ $ `stdlib/core/slice.nu`
 
 : i XC_SERVE 2
 
+// … and one for a decode step's PLE rows (__lm_ple_late).
+: i XC_PLE 3
+
 // A decode step's routed experts through the cache with no host turn
 // unless one is missing: the router and the slot mapping on the device
 // (lk_moe_slotmap), then the host's turn — a cut of the plan, taken between
@@ -8744,6 +8766,7 @@ $ `stdlib/core/slice.nu`
         : i v - -1 cd
         : i kind % v 4
         : i L / v 1024
+        ? == kind XC_PLE { ^ ( __lm_ple_pick m ) } {}
         : i nasn * % / v 4 256 . m n_expert_used
         ? == kind XC_SERVE {} { ( __lm_xc_ask m ) }
         ^ | == kind XC_ASK ( __lm_xc_step m L nasn == kind XC_SERVE )
@@ -9127,6 +9150,47 @@ $ `stdlib/core/slice.nu`
     ^ & ok ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
 }
 
+// Do the PLE rows of an evaluation of `count` positions come while it runs?
+@ __lm_ple_late LlmImpl m i count → b {
+    ^ & & & ( gk_buf_ok . . m ple_step buf ) <= count + LM_MTP_MAX 1 == . m lm_L0 0 < . m lm_L1 0
+}
+
+// Such an evaluation begins: its rows are those of the sequence's positions
+// pos0 …
+@ __lm_ple_step inout LlmImpl m i pos0 i count → b {
+    ? < ( vec_len [i] . m seq_tok ) + pos0 count { ^ F } {}
+    ( ple_asker_want . m ple_ak ( ple_row_ids . m ple . m seq_tok pos0 count ) )
+    ^ . . m ple_ak on
+}
+
+// The next evaluation will most likely be of `toks` at position `at`: their
+// rows are asked for. (Wrong, it costs the reads.)
+@ __lm_ple_soon inout LlmImpl m ( Vec i ) toks i at → v {
+    ? & & ( gk_buf_ok . . m ple_step buf ) >= at 0 >= ( vec_len [i] . m seq_tok ) at {} { ^ }
+    : i lo ? > at . . m ple ng - at . . m ple ng 0
+    : ( Vec i ) tk ( vec_new [i] )
+    ( vec_extend_range [i] tk . m seq_tok lo - at lo )
+    ( vec_extend [i] tk toks )
+    ( ple_asker_want . m ple_ak ( ple_row_ids . m ple tk - at lo ( vec_len [i] toks ) ) )
+}
+
+// The bytes of a row of the table.
+@ __lm_ple_rb LlmImpl m → i { ^ ( __lm_row_bytes . ( __lm_tensor . m gg . m ple_tab ) gtype . m ple_hd ) }
+
+// The launches that read them come next: into the memory they read.
+@ __lm_ple_pick inout LlmImpl m → b {
+    : ~ ( Vec u ) raw ?? ( ple_asker_get . m ple_ak ) { T x → x F → ( vec_new [u] ) }
+    ~ != % ( vec_len [u] raw ) 8 0 { ( vec_push [u] raw 0 ) }
+    : i n ( vec_len [u] raw )
+    ? | == n 0 > n ( gpu_pinned_bytes . . m ple_step mem ) { ^ F } {}
+    : ( Slice u ) sl ( slice_from_vec [u] raw )
+    : ~ i at 0
+    ~ < at n { ( gpu_pinned_put_i64 . . m ple_step mem at ( slice_u64_le sl at ) ) = at + at 8 }
+    ^ T
+}
+
+@ __lm_ple_step_none → PleStep { ^ @ PleStep { ( gpu_pinned_none ) ( gk_buf_none GK_F32 ) } }
+
 // PLE: the gathered n-gram rows (ple_emb, uploaded for this call) gate a
 // value into every stream, and the dilated conv adds its local context.
 @ __lm_q4_ple inout LlmImpl m inout ( Vec GkLaunch ) p i count → b {
@@ -9321,7 +9385,14 @@ $ `stdlib/core/slice.nu`
         = ok ( __lm_q4_moe m p L count keep )
         ^ & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
     } {}
-    ? == L . m ple_L { = ok & ok ( __lm_q4_ple m p count ) } {}
+    ? == L . m ple_L {
+        ? ( __lm_ple_late m count ) {
+            ( __lm_hcut m p L count XC_PLE )
+            : i nr * count ( ple_heads . m ple )
+            = ok ( lk_embd_dequant kit . . m ple_step buf . ( __lm_tensor . m gg . m ple_tab ) gtype ( __lm_ple_rb m ) . m ple_hd nr . m ple_emb p )
+        } {}
+        = ok & ok ( __lm_q4_ple m p count )
+    } {}
     = ok & ok ( __lm_hc_mix m p ( vec_at [GkBuf] . m hca_norm L ) ( vec_at [LmW] . m hca_di L ) ( vec_at [LmW] . m hca_up L ) T count )
     ? ! ( __lm_lin m L ) {
         = ok & ok ( __lm_q4_attn m p L count pos0 kvlen causal )
@@ -10188,7 +10259,9 @@ $ `stdlib/core/slice.nu`
     } {}
     // qwen4exp: PLE's n-gram rows for these tokens (the MTP block reads none)
     ? & & emb_ok . m q4 < logits_mode 13 {
-        ? ( __lm_ple_rows m ids first count pos0 lhead & ! lrest ( __lm_lrange_has m . m ple_L ) ) {} { = emb_ok F }
+        : b late ( __lm_ple_late m count )
+        ? ( __lm_ple_rows m ids first count pos0 lhead & & ! lrest ! late ( __lm_lrange_has m . m ple_L ) ) {} { = emb_ok F }
+        ? & & emb_ok late ! ( __lm_ple_step m pos0 count ) { = emb_ok F } {}
     } {}
     // images: their rows in place of their tokens' embeddings (the main
     // model's evaluations — the MTP block drafts from the placeholder's),
@@ -10331,6 +10404,14 @@ $ `stdlib/core/slice.nu`
     } {}
     ? | == logits_mode 3 >= logits_mode 13 {
         : b _d1 ( gk_dbuf_download_i . m kit . m amid_d . m amid_v )
+        // (a greedy step's token, and the draft behind the one it was drafted
+        // from — a position of the block's is the main model's one before)
+        ? & _d1 | == count 1 >= logits_mode 13 {
+            : ( Vec i ) next ( vec_new [i] )
+            ? >= logits_mode 13 { ( vec_push [i] next ( _lm_geti ids - + first count 1 ) ) } {}
+            ( vec_push [i] next ( vec_at [i] . m amid_v 0 ) )
+            ( __lm_ple_soon m next + pos0 count )
+        } {}
         : b _d2 ( gk_dbuf_download_host . m kit . m amprob_d . m amprob_h )
         ? . m prof_on { = . m prof_out_ns + . m prof_out_ns - ( __lm_prof_now m ) _po } {}
     } {}
@@ -11956,6 +12037,10 @@ $ `stdlib/core/slice.nu`
         : b _c2 ( lk_copyat ( __lm_okit m ) . m mtp_hin . m mtp_hout 0 ne cp )
     }
     : b _r ( lk_run cp )
+    // (the last of them is what the main model reads next)
+    : ( Vec i ) next ( vec_new [i] )
+    ( vec_push [i] next ( _lm_geti ids - + first count 1 ) )
+    ( __lm_ple_soon m next + pos0 count )
     ( __lm_eval_core m ids first count pos0 0 T ? cut 14 13 )
     : i r ?? ( vec_get [i] . m amid_v 0 ) { T x → x F → -1 }
     ^ r
