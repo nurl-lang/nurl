@@ -1847,6 +1847,12 @@ CPY="$D/a_copy_that_may_stop_with_a_part_made.nu"
 pnc1 a_copy_whose_first_part_alone_may_panic "$ONE" '' __nurl_clone_Oud
 pnc1 a_copy_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
 pnc1 a_copy_with_its_parts_made_before_one_is_put_in "validated 0," '{/^  %d2 = /d; s/^\(  %d3 = extractvalue %Oud\) %d2,/\1 %v,/; s/^  %d4 = .*/&\n  %d2 = insertvalue %Oud %v, %Num %d1, 0/}' __nurl_clone_Oud
+CPC="$D/a_copy_made_through_a_closure.nu"
+"$NURLC" "$CPC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPC" > "$TMP/pnc.core"
+pnc1 a_copy_the_runtime_makes_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
+pnc1 a_part_in_the_journal_where_the_next_one_may_panic "$ONE" '' __nurl_fn.pair
+pnc1 a_part_in_the_journal_before_it_is_put_in "$ONE" '{/^  %r[0-9]* = insertvalue %Duo zeroinitializer, /{h;d}; /@nurl_journal_push_drop2(/G}' __nurl_fn.pair
+pnc1 a_part_in_no_journal_where_the_next_one_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.pair
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

@@ -2104,8 +2104,10 @@ $ `tv_init.nu`
     : ~ b more T
     ~ more {
         = more F
-        : ~ i t 0
-        ~ < t n {
+        // (from the last: a way leads on to later blocks, but for a loop's)
+        : ~ i t n
+        ~ > t 0 {
+            = t - t 1
             ? == 1 ( vec_at [i] st t ) {
                 : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks t ) lines
                 : ( Vec String ) ss ( __td_succs ( string_data ( vec_at [String] ls - ( vec_len [String] ls ) 1 ) ) )
@@ -2115,7 +2117,6 @@ $ `tv_init.nu`
                     = u + u 1
                 }
             } {}
-            = t + t 1
         }
     }
     : ~ i t 0
@@ -5335,9 +5336,12 @@ $ `tv_init.nu`
 @ __tv_lit_loose TvAbs abs TvPtrInfo pi ( HashMap String i ) tmp_roots ( HashMap String i ) lit_held i cur s r → b {
     : ~ ( Vec String ) work ( vec_new [String] )
     ( vec_push [String] work ( string_from r ) )
+    // (a register put into two fields is asked about once)
+    : ( HashMap String i ) met ( map_new [String i] )
     ~ T {
         : String at ?? ( vec_pop [String] work ) { T x → x F → { ^ F } }
-        : i di ( ll_map_get . pi def_idx ( string_data at ) )
+        : i di ? ( ll_map_has met ( string_data at ) ) -1 ( ll_map_get . pi def_idx ( string_data at ) )
+        ( ll_map_set met ( string_data at ) 1 )
         : i hs ( ll_map_get lit_held ( string_data at ) )
         ? && && && >= di 0 != hs 1000000 != hs + 1000001 cur ! && >= hs 0 ( tv_vec_has_i . abs jr hs ) {
             : String ln ( string_clone at )
@@ -8839,7 +8843,6 @@ $ `tv_init.nu`
                                         ^ ( __tv_res_unsup fname `a fresh value put into an aggregate twice` )
                                     } {}
                                     ( ll_map_set tmp_roots ( string_data eroot ) 2 )
-                                    ( ll_map_del lit_held ( string_data eroot ) )
                                     = ntmp + ntmp 1
                                     ? | != emark 3 ( ll_map_has lit_fresh ( string_data eroot ) ) { ( ll_map_set lit_fresh r 1 ) } {}
                                     // (an owned field: replacing it is refused, as for a
@@ -10098,7 +10101,9 @@ $ `tv_init.nu`
                     } {}
                     // The call defines a temporary the model tracks again (a
                     // loop): its slot starts over, holding nothing yet.
-                    // (one an aggregate carried: the new result is no part of it)
+                    // (one an aggregate carried: the new result is no part of it, and
+                    // in no slot yet)
+                    ( ll_map_del lit_held ( string_data . line_call res ) )
                     ? & > ( string_len . line_call res ) 0 == ( ll_map_get tmp_roots ( string_data . line_call res ) ) 2 {
                         ( ll_map_del tmp_roots ( string_data . line_call res ) )
                     } {}

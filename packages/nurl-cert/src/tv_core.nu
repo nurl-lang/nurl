@@ -930,6 +930,9 @@ $ `shape.nu`
                                 = callee_core & >= kid 0 ( ll_map_has fn_idx ( string_data ( vec_at [String] . g name ? >= kid 0 kid 0 ) ) )
                             } {}
                             ? & >= cur_i 0 >= kid 0 { ( __tv_lg_edge g cur_i kid ) } {}
+                            // (the runtime's copy or release of an environment, which runs
+                            // the module's methods: no function of the module's, but reached)
+                            ? && && >= cur_i 0 < kid 0 || ( __tv_env_copies ( string_data nm ) ) ( __tv_env_drops ( string_data nm ) ) { ( __tv_lg_edge g cur_i ( __tv_lg_id g nm ) ) } {}
                         } {
                             ? >= kid 0 {
                                 ? ! ( vec_at [b] in_refs kid ) {
