@@ -5,7 +5,7 @@
 ### Fixed
 
 - **`env CMD` in a script no longer ends the script**, and `env -i` and `env X=1` leave the script's own environment as it is (AGORA-2052). `env` and a nested `sh` get a process of their own. On a machine without processes what they did to the environment and the directory is undone behind them (the directory by its name).
-- **`kill` sends the signal**: it took no process for one. A program that a signal ended gives 128 and the signal as its status, which was -1.
+- **`kill` sends the signal**: it took no process for one. A process or a signal that is no number, or that has something behind it (`-9x`), is refused, in `killall` too. A program that a signal ended gives 128 and the signal as its status, which was -1.
 - **`read` takes its line and no byte more**: what a script ran next, `(cat)` or another `sh`, missed what `read` had read ahead, or read it twice. The commands of a script on stdin are read the same way. A last line without a newline is read, with status 1.
 - **`env` and `xargs` leave the command's options to the command**: `env X=4 sh -c …`, `xargs echo -n` were refused.
 

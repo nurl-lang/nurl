@@ -664,7 +664,7 @@ rm -f "$FX/read.in"
 got=$(printf 'read x\nhello\necho "$x"\nsh -c "read y; echo child:\$y"\nthere\necho end' | "$NB" sh 2>/dev/null | tr -d '$ ' | tr '\n' '~')
 [ "$got" = "hello~child:there~end~" ] && ok || bad "a script on stdin, and what it reads: got '$got'"
 # `kill` sends to the processes it is given, and to none where that is no number (0 is the whole group).
-for c in 'kill -9 abc 2>/dev/null; echo "$? still here"' 'kill 99999999 2>/dev/null; echo $?' 'sh -c "kill -- \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
+for c in 'kill -9 abc 2>/dev/null; echo "$? still here"' 'kill 99999999 2>/dev/null; echo $?' 'kill -9oops $$ 2>/dev/null; echo "$? still here"' 'kill -0 0000000$$; echo $?' 'kill -0 99999999999999999999 2>/dev/null; echo $?' 'sh -c "kill -- \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
 # A child that a signal ends: 128 and the signal.
 for c in 'sh -c "kill -9 \$\$" 2>/dev/null; echo $?' 'env sh -c "kill -15 \$\$" 2>/dev/null; echo $?' '/bin/sh -c "kill -15 \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
 # (a class that holds no byte does not hold the last one either)
