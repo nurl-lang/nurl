@@ -1328,7 +1328,8 @@ $ `chatnemo.nu`
 // the schema does not say).
 // The type a parameter's schema gives its value: of several — a list of types,
 // anyOf, oneOf — `string` where it is one of them (a value stays the text it
-// is), else the first that is not null. Empty when it says none.
+// is), else `boolean` (Python's words for it are no JSON), else the first that
+// is not null. Empty when it says none.
 @ __chat_schema_type Json sc → String {
     ?? ( json_obj_get sc `type` ) {
         T ty → {
@@ -1352,7 +1353,7 @@ $ `chatnemo.nu`
             T x → {
                 : String n ? ( json_is_str x ) ( string_from ( json_str_data x ) ) ? ( json_is_obj x ) ( __chat_schema_type x ) ( string_new )
                 ? != 0 ( nurl_str_eq ( string_data n ) `string` ) { ^ n } {}
-                ? & == 0 ( string_len one ) == 0 ( nurl_str_eq ( string_data n ) `null` ) { = one n } {}
+                ? | != 0 ( nurl_str_eq ( string_data n ) `boolean` ) & == 0 ( string_len one ) == 0 ( nurl_str_eq ( string_data n ) `null` ) { = one n } {}
             }
             F → {}
         }

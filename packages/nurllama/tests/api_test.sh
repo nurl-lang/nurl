@@ -180,7 +180,7 @@ case "$TFO" in
 *) bad "tools: a forced function"; printf '%s\n' "$TFO" ;;
 esac
 TT="$WORK/tools.json"
-printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"},"b":{"type":"boolean"},"o":{"type":["boolean","null"]},"p":{"anyOf":[{"type":"null"},{"type":"boolean"}]},"w":{"type":["null","string"]}}}}}]' > "$TT"
+printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"},"b":{"type":"boolean"},"o":{"type":["number","boolean","null"]},"p":{"anyOf":[{"type":"null"},{"type":"boolean"}]},"w":{"type":["null","string"]}}}}}]' > "$TT"
 tp_case() {   # <label> <expected> <text>
     local got; got=$("$NL" tool-parse "$TT" "$3")
     [ "$got" = "$2" ] && ok "tool parse: $1" || { bad "tool parse: $1"; printf '    got:  %s\n    want: %s\n' "$got" "$2"; }

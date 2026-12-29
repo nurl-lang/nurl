@@ -29,6 +29,9 @@ Requires NURL 0.106.0.
 
 - Muse Glimmer: a message begun before the last one ended is a message of its
   own.
+- A call's argument whose schema allows a number and a boolean: Python's `True`
+  and `False` are the boolean.
+- `tests/gemma4_test.sh` can be run: it was no executable file.
 
 ## [0.56.0] — 2026-12-29
 
