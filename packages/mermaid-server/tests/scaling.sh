@@ -57,6 +57,7 @@ for kind in nodes chain cycle star tree pairs same skips; do
     shape "$kind" "$N" > "$WORK/n"; shape "$kind" $((4 * N)) > "$WORK/4n"
     if ! { a=$(count "$WORK/n") && b=$(count "$WORK/4n"); }; then echo "FAIL $kind: not drawn"; fails=$((fails + 1)); continue; fi
     if ! [[ "${base:-} ${a:-} ${b:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then echo "FAIL $kind: no count"; fails=$((fails + 1)); continue; fi
+    if [ "$a" -le "$base" ]; then echo "FAIL $kind: $N of them take no more than one link ($a, $base instructions)"; fails=$((fails + 1)); continue; fi
     r=$(((b - base) * 100 / (a - base)))
     if [ "$r" -le "$LIMIT" ]; then echo "ok   $kind: ×$((r / 100)).$(printf %02d $((r % 100)))"
     else echo "FAIL $kind: ×$((r / 100)).$(printf %02d $((r % 100))) from n=$N to 4n ($a → $b instructions)"; fails=$((fails + 1)); fi
