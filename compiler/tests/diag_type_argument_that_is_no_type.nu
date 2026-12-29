@@ -8,4 +8,6 @@
 
 @ of_an_arrow ( Wrap → ) w → i { ^ 0 }
 
+@ of_a_text ( Wrap `a\r\nb` ) w → i { ^ 0 }
+
 @ main → i { ^ 0 }

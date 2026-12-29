@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_enum_payload_not_closed.nu:6:11: error: this '(' has no ')' before the statement on line 8. Close it where its last argument ends.
+    Round (
+          ^

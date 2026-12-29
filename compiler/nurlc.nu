@@ -13538,7 +13538,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : ~ i a 0
     ~ && < a len <= ( slice_byte v a ) 32 { = a + a 1 }
     : ~ i n a
-    ~ && < n len != ( slice_byte v n ) 10 { = n + n 1 }
+    ~ && < n len ! | == ( slice_byte v n ) 10 == ( slice_byte v n ) 13 { = n + n 1 }
     : i cut ? > - n a 60 60 - n a
     ^ ? == cut len ( nurl_str_cat t `` ) ( nurl_str_cat ( nurl_str_slice t a cut ) `…` )
 }
@@ -44754,12 +44754,15 @@ unsafe @ core_flush i syms → v {
 
 // An error at byte `at` of the source.
 @ __die_byte i lex i at s msg → v {
-    : s src ( nurl_lex_src_slice lex 0 at )
+    // (The lines are counted back from here: the lexer of a declaration's part
+    // starts at a line of its own.)
+    : i here ( nurl_lex_cur_start lex )
+    : s src ( nurl_lex_src_slice lex 0 here )
     : ( Slice u ) v ( slice_of_str src )
-    : ~ i line 1
+    : ~ i line ( nurl_lex_line lex )
     : ~ i start 0
     : ~ i k 0
-    ~ < k at { ? == ( slice_byte v k ) 10 { = line + line 1 = start + k 1 } {} = k + k 1 }
+    ~ < k here { ? == ( slice_byte v k ) 10 { ? < k at { = start + k 1 } { = line - line 1 } } {} = k + k 1 }
     ( __diag_pos_emit `error` ( nurl_lex_filename lex ) line + - at start 1 ( nurl_lex_line_text_at lex line ) msg )
     ( __diag_abort )
 }
@@ -57993,7 +57996,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     : i __sx_me ( __sx_enter )
     ? != 0 g_rawlit_n { = g_member_obj 0 } {}
     ( nurl_lex_advance lex )
-    ? | | == ( nurl_lex_type lex ) TT_STR == ( nurl_lex_type lex ) TT_INT == ( nurl_lex_type lex ) TT_FLOAT {
+    : i __head_tt ( nurl_lex_type lex )
+    ? | | | == __head_tt TT_STR == __head_tt TT_INT == __head_tt TT_FLOAT | | | == __head_tt TT_LPAREN == __head_tt TT_AT == __head_tt TT_LBRACK == __head_tt TT_BACKSLASH {
         ( die lex ( nurl_str_cat3 `a call has its function's name first, '( f a b )', and this one starts with ` ( tok_here lex ) `. No parentheses group a value: where it is one, leave them out.` ) )
     } {}
     : ~ s fname ( nurl_lex_val lex )
@@ -135391,7 +135395,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
     // The name slot holds something that is not an identifier. A struct
     // declaration reaches exactly this point when its '{' body is missing,
     // so the message offers both readings rather than skipping the token.
-    { : s __tys ? == ( nurl_str_get ty_tok 0 ) 37 ( llvm_to_nurl ty_tok ) ( nurl_str_cat ty_tok `` )
+    { : s __tys ? __ct_parsed ( llvm_to_nurl ty_tok ) ( nurl_str_cat ty_tok `` )
         ( die_pos lex ty_line ty_col ( nurl_str_cat
         ( nurl_str_cat3 `': ` __tys ` …' is incomplete — found ` )
         ( nurl_str_cat ( __tok_label ( nurl_lex_type lex ) ( nurl_lex_val lex ) )
@@ -156166,22 +156170,22 @@ unsafe @ dyn_method_decltrait s tname s m → s {
 //     trait_assoc_import regression).
 //   * `%Trait` at brace depth > 0 (a struct field type, or a binding / param
 //     type inside a body) is a real object type → collect it.
+//   * `%Trait` between a function's `@` and its `{` is one too: a module may
+//     take an object that only its importer makes.
 //   * `( dyn Trait … )` is collected at ANY depth (parens don't change brace
-//     depth). This is the authoritative anchor: a dyn object cannot exist
-//     without being constructed, so ignoring depth-0 `%Trait` type annotations
-//     (function signatures, top-level consts) never misses a reachable trait —
-//     its construction site is caught here regardless.
+//     depth).
 @ scan_dyn_types i lex → v {
     : ~ i bdepth 0
+    : ~ b sig F  // between a function's `@` and its `{`
     ~ != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
         ? == tt TT_LBRACE
-        { = bdepth + bdepth 1 ( nurl_lex_advance lex ) }
+        { = bdepth + bdepth 1 = sig F ( nurl_lex_advance lex ) }
         { ? == tt TT_RBRACE
             { = bdepth - bdepth 1 ( nurl_lex_advance lex ) }
             { ? == tt TT_PERCENT
                 { ( nurl_lex_advance lex )  // consume '%'
-                    ? & > bdepth 0 ( is_ident_tok ( nurl_lex_type lex ) )
+                    ? & | sig > bdepth 0 ( is_ident_tok ( nurl_lex_type lex ) )
                     { : s nm ( nurl_lex_val lex )
                         ? != 0 ( nurl_sym_len2 g_trait_syms nm `__istrait` )
                         { ( dyn_note_needed nm ) } {}
@@ -156195,7 +156199,12 @@ unsafe @ dyn_method_decltrait s tname s m → s {
                             ? != 0 ( nurl_sym_len2 g_trait_syms nm `__istrait` )
                             { ( dyn_note_needed nm ) } {} }
                         {} }
-                    { ( nurl_lex_advance lex ) } } } }
+                    // (`( @ i i )` is a type, and a `&` function has no '{'.)
+                    { ? | == tt TT_LPAREN == tt TT_AMP
+                        { ( nurl_lex_advance lex )
+                            ? & == tt TT_AMP == ( nurl_lex_type lex ) TT_STR { ( nurl_lex_advance lex ) } {}
+                            ? == ( nurl_lex_type lex ) TT_AT { ( nurl_lex_advance lex ) } {} }
+                        { = sig | sig & == tt TT_AT == 0 bdepth ( nurl_lex_advance lex ) } } } } }
     }
 }
 

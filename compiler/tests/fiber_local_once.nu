@@ -27,7 +27,7 @@ unsafe @ num → ( FiberLocal Num ) { ^ ( fiber_local_once [Num] # *u ( mem_addr
         : i n k
         ?? ( thread_spawn \ → v {
             : i _r ( atomic_add ready 1 )
-            ~ < ( atomic_load ready ) 100 { ( sleep_ms 0 ) }
+            ~ < ( atomic_load ready ) 100 { ( sleep_ms 1 ) }
             : ?Num _was ( fiber_local_set [Num] ( num ) @ ?Num { T @ Num { n } } )
             ? == n ( mine ) { : i _a ( atomic_add right 1 ) } {}
         } ) { T t → { ( vec_push [Thread] all t ) } F _ → { ( nurl_println `no thread` ) } }
