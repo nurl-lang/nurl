@@ -3522,9 +3522,7 @@ unsafe @ __check_pathdep_drift Manifest m s reg → i {
     }
     : s cwd_s ( string_data cwd )
     // Ensure deps/ exists. Skip the mkdir entirely if it already
-    // exists to dodge the AlreadyExists/IoErr nested-match path
-    // (nested enum match-on-enum-value codegen has a known issue —
-    // see compiler/tests/should_warn_*; refactor when fixed).
+    // exists.
     ? ! ( file_exists `deps` ) {
         : !v IoErr dr ( dir_create `deps` )
         ?? dr {

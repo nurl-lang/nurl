@@ -1,5 +1,5 @@
 // nurllama/tests/st_supplies_test.nu — the split planner's question "does
-// the safetensors source supply this GGUF tensor?" (__lm_st_supplies)
+// the safetensors source supply this GGUF tensor?" (_lm_st_supplies)
 // answered as the load answers it (__lm_st_experts): a routed experts'
 // stack is the source's when every expert's tensor is there, or, with no
 // expert 0, the fused one. An expert 0 with a later expert missing is not:
@@ -29,10 +29,10 @@ $ `deps/gpukit/src/dev.nu`
     ( string_push_str path file )
     ?? ( stset_open ( string_data path ) ) {
         T ss → {
-            : ( Locked LlmImpl ) lk ( __lm_blank )
+            : ( Locked LlmImpl ) lk ( _lm_blank )
             : ~ LlmImpl m ( locked_take [LlmImpl] lk )
             = . m n_expert 4
-            : b got ( __lm_st_supplies m ss tensor )
+            : b got ( _lm_st_supplies m ss tensor )
             ( locked_restore [LlmImpl] lk m )
             ( nurl_print ? == got want `  ok    ` `  FAIL  ` )
             ( nurl_print file )

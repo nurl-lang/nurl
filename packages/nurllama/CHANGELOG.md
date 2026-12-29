@@ -2,6 +2,13 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.52.1] — 2026-12-29
+
+### Changed
+
+- Helpers the tests call too are named with one underscore, as the next NURL
+  release asks. No behaviour changed.
+
 ## [0.52.0] — 2026-12-29
 
 Requires NURL 0.106.0.

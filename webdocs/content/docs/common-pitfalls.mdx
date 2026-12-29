@@ -40,15 +40,15 @@ Write ``( nurl_print `hello` )``.
 
 ## A struct parameter is a copy
 
-A struct parameter arrives by value. A write to one of its fields changes the function's own copy, not the caller's struct, and the compiler warns:
+A struct parameter arrives by value. A write to one of its fields changes the function's own copy, not the caller's struct, and the compiler rejects one that nothing reads after it:
 
-```nurl expect-warning="is not visible to the caller"
+```nurl expect-error="is a parameter passed by value"
 : Point { i x  i y }
 
 @ move_right Point p → v { = . p x + . p x 1 }      // the caller's Point is unchanged
 ```
 
-A field write whose new value owns memory (a `String`, a `Vec`) is rejected instead, since nothing would release that value.
+A field write whose new value owns memory (a `String`, a `Vec`) is always rejected, since nothing would release that value.
 
 Declare the parameter `inout` to change the caller's value, or `sink` when the function takes the struct over (and hands it back with `^`). To change a copy, copy it into a mutable local (`: ~ Point q p`). See [Memory and ownership](./memory-and-ownership.mdx#parameter-conventions).
 

@@ -13,11 +13,8 @@
 #  and the compiler still emits a working binary — nothing
 #  downstream can tell, which is what makes it worth a gate.
 #
-#  nurlc errors on this by default (--no-strict-arity demotes it to
-#  a warning for trees that need to keep building). This script runs
-#  the compiler over every first-party .nu file; it predates the
-#  strict default and stays as a belt-and-braces gate — it still
-#  passes --strict-arity explicitly, which is now a no-op.
+#  nurlc errors on this. This script runs the compiler over every
+#  first-party .nu file, those no other gate compiles included.
 #
 #  It found the shape it was written for on its first run:
 #  examples/audio_sparcles2.nu culled EVERY particle on every frame
@@ -111,7 +108,7 @@ HITS="$(mktemp)"
 trap 'rm -f "$HITS"' EXIT
 if (( ${#CHECK[@]} > 0 )); then
     printf '%s\n' "${CHECK[@]}" | NURLC_BIN="$NURLC" xargs -P "$JOBS" -I{} bash -c '
-        out="$("$NURLC_BIN" --strict-arity "$1" 2>&1 >/dev/null \
+        out="$("$NURLC_BIN" "$1" 2>&1 >/dev/null \
               | grep -E ": error: the condition (is .* is no part of it|of this .\?. ends before)")"
         [[ -n "$out" ]] && printf "%s\n" "$out"
         exit 0

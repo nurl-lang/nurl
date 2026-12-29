@@ -193,7 +193,7 @@ $ `stdlib/ext/websocket.nu`
 : i MQTT_CTL_NEXT_PID 1
 : i MQTT_CTL_RX_AT 2
 
-@ __mqtt_ctl_new i deadline → ( Vec i ) {
+@ _mqtt_ctl_new i deadline → ( Vec i ) {
     : ( Vec i ) c ( vec_with_cap [i] 3 )
     ( vec_push [i] c deadline )
     ( vec_push [i] c 1 )
@@ -211,9 +211,9 @@ $ `stdlib/ext/websocket.nu`
 
 // The keep-alive deadline, pushed out every time a packet that
 // satisfies the broker goes on the wire.
-@ __mqtt_deadline MqttClient cl → i { ^ ( __mqtt_ctl_get cl MQTT_CTL_DEADLINE ) }
+@ _mqtt_deadline MqttClient cl → i { ^ ( __mqtt_ctl_get cl MQTT_CTL_DEADLINE ) }
 
-@ __mqtt_deadline_bump MqttClient cl → v {
+@ _mqtt_deadline_bump MqttClient cl → v {
     ( __mqtt_ctl_set cl MQTT_CTL_DEADLINE + ( now_ms ) . cl keepalive_ms )
 }
 
@@ -260,7 +260,7 @@ $ `stdlib/ext/websocket.nu`
 // advances the rotating 1..65535 counter (0 is reserved). One in flight
 // at a time today (the calls are synchronous), but the wire carries a
 // fresh id per QoS 1/2 publish, SUBSCRIBE and UNSUBSCRIBE.
-@ __mqtt_next_pid MqttClient cl → i {
+@ _mqtt_next_pid MqttClient cl → i {
     : i pid ( __mqtt_ctl_get cl MQTT_CTL_NEXT_PID )
     : ~ i nxt + pid 1
     ? > nxt 65535 { = nxt 1 } {}
@@ -600,7 +600,7 @@ $ `stdlib/ext/websocket.nu`
         T conn → {
             ( tcp_set_timeout conn 15000 )
             : i kams * . cfg keepalive 1000
-            : MqttClient cl @ MqttClient { conn ( vec_new [u] ) ( __mqtt_ctl_new + ( now_ms ) kams ) kams ( vec_new [i] ) F }
+            : MqttClient cl @ MqttClient { conn ( vec_new [u] ) ( _mqtt_ctl_new + ( now_ms ) kams ) kams ( vec_new [i] ) F }
             ^ ( __mqtt_finish_connect cl cfg )
         }
         F e → { ^ @ !MqttClient MqttErr { F e } }
@@ -642,7 +642,7 @@ $ `stdlib/ext/websocket.nu`
             : TcpConn conn ( ws_client_conn wc )
             ( tcp_set_timeout conn 15000 )
             : i kams * . cfg keepalive 1000
-            : MqttClient cl @ MqttClient { conn ( vec_new [u] ) ( __mqtt_ctl_new + ( now_ms ) kams ) kams ( vec_new [i] ) T }
+            : MqttClient cl @ MqttClient { conn ( vec_new [u] ) ( _mqtt_ctl_new + ( now_ms ) kams ) kams ( vec_new [i] ) T }
             ^ ( __mqtt_finish_connect cl cfg )
         }
         F e → { ^ @ !MqttClient MqttErr { F ( __mqtt_ws_connect_err e ) } }
@@ -713,7 +713,7 @@ $ `stdlib/ext/websocket.nu`
 }
 
 // Core PUBLISH — any QoS (0/1/2) and the retain flag. A QoS 1/2 publish
-// allocates a fresh packet id via __mqtt_next_pid (the synchronous client
+// allocates a fresh packet id via _mqtt_next_pid (the synchronous client
 // keeps one in flight, but each carries its own wire id). QoS 1 blocks for
 // PUBACK, QoS 2 for the full PUBREC/PUBREL/PUBCOMP exchange.
 @ __mqtt_do_publish MqttClient cl s topic s payload i qos b retain ( Vec ( Pair String String ) ) uprops → !v MqttErr {
@@ -722,7 +722,7 @@ $ `stdlib/ext/websocket.nu`
     ? == qos 2 { = b0 | b0 4 } {}
     ? retain { = b0 | b0 1 } {}
     : ~ i pid 0
-    ? > qos 0 { = pid ( __mqtt_next_pid cl ) } {}
+    ? > qos 0 { = pid ( _mqtt_next_pid cl ) } {}
 
     : ( Vec u ) vh ( vec_with_cap [u] 40 )
     ( _mqtt_put_str vh topic )
@@ -818,7 +818,7 @@ $ `stdlib/ext/websocket.nu`
 // check the SUBACK. The subscription-options byte's low 2 bits are the
 // maximum QoS the broker may deliver on this filter.
 @ mqtt_subscribe_qos MqttClient cl s topic i qos → !v MqttErr {
-    : i pid ( __mqtt_next_pid cl )
+    : i pid ( _mqtt_next_pid cl )
     : ( Vec u ) vh ( vec_with_cap [u] 8 )
     ( bytes_push_u16_be vh pid )
     ( vec_push [u] vh # u 0 )
@@ -859,7 +859,7 @@ $ `stdlib/ext/websocket.nu`
 @ mqtt_subscribe_many MqttClient cl ( Vec String ) topics i qos → !v MqttErr {
     : i nt ( vec_len [String] topics )
     ? == nt 0 { ^ @ !v MqttErr { T 0 } } {}
-    : i pid ( __mqtt_next_pid cl )
+    : i pid ( _mqtt_next_pid cl )
     : ( Vec u ) vh ( vec_with_cap [u] 8 )
     ( bytes_push_u16_be vh pid )
     ( vec_push [u] vh # u 0 )
@@ -899,7 +899,7 @@ $ `stdlib/ext/websocket.nu`
 
 // UNSUBSCRIBE from one topic filter, then read + check the UNSUBACK.
 @ mqtt_unsubscribe MqttClient cl s topic → !v MqttErr {
-    : i pid ( __mqtt_next_pid cl )
+    : i pid ( _mqtt_next_pid cl )
     : ( Vec u ) vh ( vec_with_cap [u] 8 )
     ( bytes_push_u16_be vh pid )
     ( vec_push [u] vh # u 0 )
@@ -952,7 +952,7 @@ $ `stdlib/ext/websocket.nu`
             T resp → {
                 : i pt & >> ( _mqtt_byte resp 0 ) 4 15
                 ? == pt 13 {
-                    ( __mqtt_deadline_bump cl )
+                    ( _mqtt_deadline_bump cl )
                     ^ @ !v MqttErr { T 0 }
                 } {}
             }
@@ -971,7 +971,7 @@ $ `stdlib/ext/websocket.nu`
     ( vec_push [u] pkt # u 0 )
     : !v NetErr w ( __mqtt_write_pkt cl pkt )
     ?? w { T → {} F _ → {} }
-    ( __mqtt_deadline_bump cl )
+    ( _mqtt_deadline_bump cl )
 }
 
 // Send PINGREQ only if the keep-alive deadline has passed. Call this
@@ -980,7 +980,7 @@ $ `stdlib/ext/websocket.nu`
 // reached.
 @ mqtt_keepalive_tick MqttClient cl → !v MqttErr {
     ? <= . cl keepalive_ms 0 { ^ @ !v MqttErr { T 0 } } {}
-    ? >= ( now_ms ) ( __mqtt_deadline cl ) {
+    ? >= ( now_ms ) ( _mqtt_deadline cl ) {
         ^ ( mqtt_ping cl )
     } {}
     ^ @ !v MqttErr { T 0 }
@@ -1027,7 +1027,7 @@ $ `stdlib/ext/websocket.nu`
                 T resp → {
                     : i reason ( mqtt_connack_reason resp )
                     ? == reason 0 {
-                        ( __mqtt_deadline_bump cl )
+                        ( _mqtt_deadline_bump cl )
                         ^ @ !v MqttErr { T 0 }
                     } {
                         ^ @ !v MqttErr { F ( __mqtt_connack_err reason ) }
@@ -1473,7 +1473,7 @@ $ `stdlib/ext/websocket.nu`
                                 = running F
                             } {
                                 ? > . cl keepalive_ms 0 {
-                                    ? >= ( now_ms ) ( __mqtt_deadline cl ) {
+                                    ? >= ( now_ms ) ( _mqtt_deadline cl ) {
                                         ( __mqtt_send_pingreq cl )
                                     } {}
                                 } {}

@@ -11,10 +11,10 @@ $ `src/build.nu`
 // source a diagnostic echoes after its header never reads as it.
 @ flag_rejection_ok → b {
     : ~ b ok T
-    ? ( __wb_flag_rejected ( string_from `nurlc: cannot open '--ffi-host-imports'\n` ) ) {} { = ok F }
-    ? ( __wb_flag_rejected ( string_from `usage: nurlc [options] file.nu\n` ) ) {} { = ok F }
-    ? ( __wb_flag_rejected ( string_from `kernel.nu:2:5: error: value of type 's' cannot initialise / assign a binding of type 'i'\n    : i x nurlc: cannot open '--ffi-host-imports'\n    ^\n` ) ) { = ok F } {}
-    ? ( __wb_flag_rejected ( string_from `kernel.nu:1:1: error: x\nusage: nurlc\n^\n` ) ) { = ok F } {}
+    ? ( _wb_flag_rejected ( string_from `nurlc: cannot open '--ffi-host-imports'\n` ) ) {} { = ok F }
+    ? ( _wb_flag_rejected ( string_from `usage: nurlc [options] file.nu\n` ) ) {} { = ok F }
+    ? ( _wb_flag_rejected ( string_from `kernel.nu:2:5: error: value of type 's' cannot initialise / assign a binding of type 'i'\n    : i x nurlc: cannot open '--ffi-host-imports'\n    ^\n` ) ) { = ok F } {}
+    ? ( _wb_flag_rejected ( string_from `kernel.nu:1:1: error: x\nusage: nurlc\n^\n` ) ) { = ok F } {}
     ^ ok
 }
 

@@ -327,6 +327,14 @@ jobs:
       # that adds it, not the release (github#1520 did).
       - name: open-hole files are well formed (the LIMITATIONS list is written at release)
         run: python3 tools/fuzz/holes/open_list.py --known-issues > /dev/null
+      - name: no file calls another's private function
+        run: |
+          python3 tools/tests/test_check_private_calls.py
+          python3 tools/check_private_calls.py
+      - name: every action runs on a Node that GitHub has not deprecated
+        run: |
+          python3 tools/tests/test_check_action_versions.py
+          python3 tools/check_action_versions.py
       - name: formal/BLUEPRINT.md's counts, module DAG and index are the sources'
         run: node webdocs/scripts/gen-formal-data.mjs --check
       # The gpu package's CPU kernels carry stdlib/nurl_detmath.h as text, so
@@ -1190,9 +1198,8 @@ jobs:
         # not one: `&` is BINARY, so `c` and `d` become the bare
         # then/else values and the two blocks run as plain statements.
         # The conditional logic is wrong and the compiler still emits a
-        # working binary, so nothing downstream can notice. nurlc warns
-        # by default and errors under --strict-arity; this runs the
-        # strict compiler over the whole first-party tree. Its first run
+        # working binary, so nothing downstream can notice. nurlc
+        # refuses it; this runs it over the whole first-party tree. Its first run
         # found examples/audio_sparcles2.nu culling every particle on
         # every frame, which is the class of bug it exists to stop.
         run: ./tools/check_strict_arity.sh

@@ -776,7 +776,7 @@ inline @ __dec_poly * u src i srcoff i d * i16 r i off → v {
     ~ < g 32 { ( __dec8 src + srcoff * g d d r + off * g 8 ) = g + g 1 }
 }
 
-@ __byte_encode * i16 a i off i d ( Vec u ) out → v {
+@ _mlkem_byte_encode * i16 a i off i d ( Vec u ) out → v {
     // Exactly 32·d bytes per polynomial: reserve once, write raw. See
     // __bitpack in std/mldsa.nu for why — the same per-byte vec_push
     // cursor was the hot scalar loop of K-PKE encryption here.
@@ -796,7 +796,7 @@ inline @ __dec_poly * u src i srcoff i d * i16 r i off → v {
     // caller that recovers from the panic must not find them as
     // elements (formal B24, B.MLK.encPoly_cover).
     : b _r ( vec_set_len [u] out base )
-    ( nurl_panic `__byte_encode: d must be 1, 4, 5, 10, 11 or 12` )
+    ( nurl_panic `_mlkem_byte_encode: d must be 1, 4, 5, 10, 11 or 12` )
 }
 
 @ __byte_decode ( Vec u ) src i srcoff i d * i16 r i off → v {
@@ -926,10 +926,10 @@ simd @ __kpke_keygen MlkemParams prm ( Vec u ) d ( Vec u ) ekout ( Vec u ) dkout
 
     // ek ← ByteEncode12(t̂) ‖ ρ ; dk ← ByteEncode12(ŝ)
     = i 0
-    ~ < i k { ( __poly_canon tp * 256 i ) ( __byte_encode tp * 256 i 12 ekout ) = i + i 1 }
+    ~ < i k { ( __poly_canon tp * 256 i ) ( _mlkem_byte_encode tp * 256 i 12 ekout ) = i + i 1 }
     ( bytes_extend_bytes ekout rho )
     = i 0
-    ~ < i k { ( __poly_canon sp * 256 i ) ( __byte_encode sp * 256 i 12 dkout ) = i + i 1 }
+    ~ < i k { ( __poly_canon sp * 256 i ) ( _mlkem_byte_encode sp * 256 i 12 dkout ) = i + i 1 }
 
 }
 
@@ -990,11 +990,11 @@ simd @ __kpke_encrypt MlkemParams prm ( Vec u ) ek ( Vec u ) m ( Vec u ) r ( Vec
     = i 0
     ~ < i k {
         ( __poly_compress up * 256 i . prm du )
-        ( __byte_encode up * 256 i . prm du ctout )
+        ( _mlkem_byte_encode up * 256 i . prm du ctout )
         = i + i 1
     }
     ( __poly_compress vp 0 . prm dv )
-    ( __byte_encode vp 0 . prm dv ctout )
+    ( _mlkem_byte_encode vp 0 . prm dv ctout )
 
 }
 
@@ -1034,7 +1034,7 @@ simd @ __kpke_decrypt MlkemParams prm ( Vec u ) dk ( Vec u ) ct → ( Vec u ) {
 
     ( __poly_compress wp 0 1 )
     : ( Vec u ) m ( vec_new [u] )
-    ( __byte_encode wp 0 1 m )
+    ( _mlkem_byte_encode wp 0 1 m )
 
     ^ m
 }

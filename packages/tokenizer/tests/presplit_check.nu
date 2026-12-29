@@ -16,7 +16,7 @@ $ `src/tokenizer.nu`
 @ split String out ( Slice u ) d_v i ls i le b marks i maxdig → v {
     : ~ i p ls
     ~ < p le {
-        : i k ( __tk_pretoken_len_qwen2 d_v p le marks maxdig )
+        : i k ( _tk_pretoken_len_qwen2 d_v p le marks maxdig )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k
@@ -27,7 +27,7 @@ $ `src/tokenizer.nu`
     : ~ i p ls
     : ~ i digits 0
     ~ < p le {
-        : i k ( __tk_pretoken_len_tekken d_v p le num3 gpt4o digits )
+        : i k ( _tk_pretoken_len_tekken d_v p le num3 gpt4o digits )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k
@@ -37,7 +37,7 @@ $ `src/tokenizer.nu`
 @ split_gpt2 String out ( Slice u ) d_v i ls i le → v {
     : ~ i p ls
     ~ < p le {
-        : i k ( __tk_pretoken_len d_v p le )
+        : i k ( _tk_pretoken_len d_v p le )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k

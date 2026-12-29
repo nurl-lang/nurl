@@ -100,7 +100,7 @@ $ `stdlib/core/slice.nu`
 
 ## The borrow checker
 
-The borrow checker runs on every compile; `--no-borrowck` turns it off, is deprecated, and leaves the program without the guarantee below. It rejects, among others:
+The borrow checker runs on every compile. It rejects, among others:
 
 - **use after move** — reading a binding after its value was moved or released;
 - **two owners** — a value released twice through two names;

@@ -38,6 +38,7 @@ $ `stdlib/std/thread.nu`
     : Counter c @ Counter { 0 10 }
     : ( @ v ) bump \ → v {
         = . c n + . c n 1
+        ( nurl_println_int . c n )
     }
     : !Thread ThreadErr t ( thread_spawn bump )
     ?? t {

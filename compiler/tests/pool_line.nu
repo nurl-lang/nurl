@@ -36,7 +36,7 @@ $ `stdlib/std/pool.nu`
         // (a stretch where most join, one where most leave)
         : i joins ? == 0 % / step 400 2 5 3
         ? < what joins {
-            : i ticket ( __pool_line_join l + 1000 step )
+            : i ticket ( _pool_line_join l + 1000 step )
             = right && right ! ( vec_any [i] all \ i t → b { ^ == t ticket } )
             ( vec_push [i] waiting ticket )
             ? < ( vec_len [i] all ) 3000 { ( vec_push [i] all ticket ) } {}
@@ -48,11 +48,11 @@ $ `stdlib/std/pool.nu`
                     // any ticket ever given: often one that waits no more
                     : i near % / r 10 ? < ( vec_len [i] all ) 40 ( vec_len [i] all ) 40
                     : i ticket ( vec_at [i] all - - ( vec_len [i] all ) 1 near )
-                    ( __pool_line_leave l ticket )
+                    ( _pool_line_leave l ticket )
                     ( out_of waiting ticket )
                 } {}
             } {
-                : i got ( __pool_line_next l )
+                : i got ( _pool_line_next l )
                 ? == 0 ( vec_len [i] waiting ) { = right && right == got 0 } {
                     = right && right == got + 1 ( vec_at [i] waiting 0 )
                     ( out_of waiting ( vec_at [i] waiting 0 ) )
@@ -70,17 +70,17 @@ $ `stdlib/std/pool.nu`
 
     // One waits on, and all who come after it give up.
     : ~ PoolLine l ( line )
-    : i first ( __pool_line_join l 7 )
+    : i first ( _pool_line_join l 7 )
     : ~ i most 0
     : ~ i k 0
     ~ < k 5000 {
-        ( __pool_line_leave l ( __pool_line_join l 8 ) )
+        ( _pool_line_leave l ( _pool_line_join l 8 ) )
         ? > ( vec_len [i] . l places ) most { = most ( vec_len [i] . l places ) } {}
         = k + k 1
     }
     ( nurl_print `places kept for one who waits: ` ) ( nurl_println_int most )
-    ( nurl_print `it is served: ` ) ( nurl_println ? == ( __pool_line_next l ) 7 `yes` `NO` )
-    ( __pool_line_leave l first )
-    ( nurl_print `then nobody waits: ` ) ( nurl_println ? && == . l n 0 == ( __pool_line_next l ) 0 `yes` `NO` )
+    ( nurl_print `it is served: ` ) ( nurl_println ? == ( _pool_line_next l ) 7 `yes` `NO` )
+    ( _pool_line_leave l first )
+    ( nurl_print `then nobody waits: ` ) ( nurl_println ? && == . l n 0 == ( _pool_line_next l ) 0 `yes` `NO` )
     ^ 0
 }

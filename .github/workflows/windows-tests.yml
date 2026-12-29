@@ -12,8 +12,8 @@ name: windows-tests
 # gated by the Linux+FreeBSD corpus and "a main breakage surfaces here
 # within one push". That rationale was falsified: run_tests.ps1 is a
 # separate implementation of "how do I run this test", so two corpus
-# additions that carry a compiler flag (arity_strict_* → --strict-arity,
-# lint_* → --lint) passed every PR gate and turned main red the moment
+# additions that carry a compiler flag (borrow_strict_* →
+# --strict-borrowck, lint_* → --lint) passed every PR gate and turned main red the moment
 # they merged. Surfacing within one push is not the same as being
 # caught, and it cost a second PR to undo each time.
 #

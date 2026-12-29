@@ -15,15 +15,10 @@
 #    --emit-ir | --emit=ir     Stop after stage 1, leave only the .ll
 #    --emit-asm | --emit=asm   Emit .s (native assembly), skip link
 #    -O0 | -O1 | -O2 | -O3     Clang optimisation level (default -O2)
-#    --no-borrowck             Deprecated, forwarded to nurlc (which warns):
-#                              bypass the borrow checker. Report a false
-#                              positive as a bug instead.
 #    --strict-borrowck         Forwarded to nurlc: the three opt-in
 #                              checks (aliased mutation through fields,
 #                              raw-pointer escape, consuming a
 #                              maybe-moved binding)
-#    --strict-arity |          Forwarded to nurlc: the n-ary `&`/`|`
-#    --no-strict-arity         arity trap as error (default) / warning
 #    --no-dce                  Forwarded to nurlc: emit unreachable
 #                              functions too. Pair it with --coverage:
 #                              otherwise a function nothing calls is
@@ -224,10 +219,7 @@ DEBUG_INFO=0
 COVERAGE=0
 CLI_OPT=""
 # Flags this driver forwards verbatim to nurlc. Without the pass-through,
-# `--no-borrowck` — which the compiler's own borrow-checker error tells the
-# user to re-run with — was read as the source file name ("Source file not
-# found: --no-borrowck"), and `--strict-borrowck` was unreachable through
-# the driver entirely.
+# `--strict-borrowck` was read as the source file's name.
 #
 # `--no-dce` and `--keep=` are here for the same reason, and coverage is
 # why they matter: dead-code elimination drops functions nothing calls,
@@ -249,7 +241,7 @@ while [ $# -gt 0 ]; do
         # GCOV notes survive — so it implies --debug.
         --coverage)            COVERAGE=1; DEBUG_INFO=1; shift ;;
         -O0|-O1|-O2|-O3)       CLI_OPT="$1"; shift ;;
-        --no-borrowck|--strict-borrowck|--strict-arity|--no-strict-arity|--no-dce)
+        --strict-borrowck|--no-dce)
                                NURLC_DIAG="$NURLC_DIAG $1"; shift ;;
         --keep=*)              NURLC_DIAG="$NURLC_DIAG $1"; shift ;;
         # The program on stdin, known as NAME (forwarded as nurlc's
@@ -267,6 +259,7 @@ while [ $# -gt 0 ]; do
         # certificate's (0 accepted: its claims say what is proved and
         # what assumed; 2 unsupported, 3 refused).
         --certify|--certify=m) CERTIFY=1; shift ;;
+        --*)                   echo "ERROR: unknown flag: $1 ($0 without arguments lists them)" >&2; exit 1 ;;
         *) break ;;
     esac
 done
@@ -286,7 +279,7 @@ if [ $# -eq 0 ]; then
     echo "Usage: $0 [flags] <file.nu> [output_name]" >&2
     echo "" >&2
     echo "  Flags: --emit-ir | --emit-asm | -O0..-O3 | -g | --debug | --coverage" >&2
-    echo "         --no-borrowck | --strict-borrowck | --strict-arity | --no-strict-arity" >&2
+    echo "         --strict-borrowck" >&2
     echo "         --no-dce | --keep=a,b | --stdin NAME (source on stdin, known as NAME)" >&2
     echo "         --sim (a deterministic simulation: run it with NURL_SIM=<seed>)" >&2
     echo "         --certify (a memory-safety certificate, <output>.cert/, beside the binary)" >&2

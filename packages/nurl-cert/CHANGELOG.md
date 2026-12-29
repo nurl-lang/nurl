@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.27.1] — 2026-12-29
+## [0.27.2] — 2026-12-29
 
 ### Fixed
 
@@ -12,6 +12,13 @@ An address is asked for by the type that stands there, and a call gives one argu
 ### Changed
 
 - `tv` does about 0.3% less work: what is asked of every line of a function, and is nearly always no, stops at the first answer.
+
+## [0.27.1] — 2026-12-29
+
+### Changed
+
+- It compiles without a warning: helpers its files share are named with one
+  underscore, as the next NURL release asks.
 
 ## [0.27.0] — 2026-12-29
 

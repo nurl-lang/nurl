@@ -99,8 +99,8 @@ USES = {n + "-" + u: (NAMES[n] + t).replace("N ", n + " ") for n in NAMES for u,
 Y = ": W l @ W { y 3 } ( keep out . l e )"
 CHANGED = "( string_from `changed later on, long enough for the heap` )"
 USES.update({
-    "first-later": ": E y x = . x under %s %s" % (CHANGED, Y),
-    "second-later": ": E y x = . x other %s %s" % (CHANGED, Y),
+    "first-later": ": E y x = . x under %s ( show x ) %s" % (CHANGED, Y),
+    "second-later": ": E y x = . x other %s ( show x ) %s" % (CHANGED, Y),
     "own-field": ": ~ E y x = . y other %s %s" % (CHANGED, Y),
     "own-field-sink": ": ~ E y x = . y other %s ( keep out y )" % CHANGED,
     "back": ": E y x = x y ( keep out x )",

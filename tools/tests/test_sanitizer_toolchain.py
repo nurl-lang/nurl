@@ -103,7 +103,7 @@ class SanitizerToolchainTest(unittest.TestCase):
         env = {**os.environ, 'NURL_STDLIB': str(ROOT), 'NURL_SAN': '1',
                'NURL_CACHE': '0', 'DEBUGINFOD_URLS': '', **env}
         result = subprocess.run(
-            [str(prefix / 'nurl.sh'), '-O0', '--no-borrowck', str(source), str(output)],
+            [str(prefix / 'nurl.sh'), '-O0', str(source), str(output)],
             cwd=prefix, env=env, capture_output=True, timeout=600)
         return result, output
 

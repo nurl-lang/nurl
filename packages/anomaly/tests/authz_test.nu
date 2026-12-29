@@ -87,13 +87,13 @@ $ `stdlib/core/slice.nu`
 
 @ test_orgkey → v {
     // A tenant GUID survives as itself, lowercased.
-    : String a ( __az_org_key `A1B2C3D4-0000-4000-8000-ABCDEF123456` )
+    : String a ( _az_org_key `A1B2C3D4-0000-4000-8000-ABCDEF123456` )
     ( check ( streq a `a1b2c3d4-0000-4000-8000-abcdef123456` ) `orgkey: a GUID passes through, lowercased` )
 
     // Anything that could name a path is replaced by a digest of it. The
     // point is not that the digest is secret; it is that no input can
     // produce a separator, a dot-dot, or an empty name.
-    : String b ( __az_org_key `../../etc/passwd` )
+    : String b ( _az_org_key `../../etc/passwd` )
     ( check == ( string_len b ) 32 `orgkey: a path-shaped id becomes a 32-char digest` )
     ( check ! ( streq b `../../etc/passwd` ) `orgkey: it is not the input` )
     : ~ b clean T
@@ -106,14 +106,14 @@ $ `stdlib/core/slice.nu`
     }
     ( check clean `orgkey: the digest is hex only` )
 
-    : String c ( __az_org_key `https://login.microsoftonline.com/x/v2.0` )
+    : String c ( _az_org_key `https://login.microsoftonline.com/x/v2.0` )
     ( check == ( string_len c ) 32 `orgkey: an issuer URL digests too` )
-    : String d ( __az_org_key `` )
+    : String d ( _az_org_key `` )
     ( check == ( string_len d ) 32 `orgkey: an empty id still yields a name` )
 
     // Distinct inputs must not share a database.
-    : String e1 ( __az_org_key `../a` )
-    : String e2 ( __az_org_key `../b` )
+    : String e1 ( _az_org_key `../a` )
+    : String e2 ( _az_org_key `../b` )
     ( check ! ( streq e1 ( string_data e2 ) ) `orgkey: different inputs, different keys` )
 }
 
@@ -129,43 +129,43 @@ $ `stdlib/core/slice.nu`
 
     // With no template learned from a provider yet, there is no issuer to
     // demand — and that is a refusal, not a wildcard.
-    : String none ( __az_issuer_for `aaaa-bbbb` )
+    : String none ( _az_issuer_for `aaaa-bbbb` )
     ( check == ( string_len none ) 0 `tenancy: no template yields no issuer` )
 
     // The provider's own template, with the token's tenant substituted.
     ( anomaly_authz_set_iss_tmpl `https://login.example.com/{tenantid}/v2.0` )
-    : String iss ( __az_issuer_for `1111-2222` )
+    : String iss ( _az_issuer_for `1111-2222` )
     ( check ( streq iss `https://login.example.com/1111-2222/v2.0` )
     `tenancy: the tenant is substituted into the template` )
 
     // A token that names no tenant cannot name an issuer either.
-    : String empty ( __az_issuer_for `` )
+    : String empty ( _az_issuer_for `` )
     ( check == ( string_len empty ) 0 `tenancy: no tenant yields no issuer` )
 
     // A template with no placeholder is a fixed string somebody wrote by
     // mistake; substituting nothing into it would silently accept every
     // tenant under one issuer, so it is refused.
     ( anomaly_authz_set_iss_tmpl `https://login.example.com/fixed/v2.0` )
-    : String noph ( __az_issuer_for `1111-2222` )
+    : String noph ( _az_issuer_for `1111-2222` )
     ( check == ( string_len noph ) 0 `tenancy: a template without the placeholder is refused` )
     ( anomaly_authz_set_iss_tmpl `https://login.example.com/{tenantid}/v2.0` )
 
     // The allowlist. Empty admits everyone — that is what multi-tenant
     // asks for — and a list admits exactly what it names.
-    ( check ( __az_tenant_allowed `anything-at-all` ) `tenancy: an empty allowlist admits any tenant` )
+    ( check ( _az_tenant_allowed `anything-at-all` ) `tenancy: an empty allowlist admits any tenant` )
     ( anomaly_authz_configure_tenancy T `1111-2222,3333-4444` )
-    ( check ( __az_tenant_allowed `1111-2222` ) `tenancy: a listed tenant is admitted` )
-    ( check ( __az_tenant_allowed `3333-4444` ) `tenancy: the second entry too` )
-    ( check ! ( __az_tenant_allowed `9999-0000` ) `tenancy: an unlisted tenant is refused` )
-    ( check ! ( __az_tenant_allowed `` ) `tenancy: a token with no tenant is refused` )
+    ( check ( _az_tenant_allowed `1111-2222` ) `tenancy: a listed tenant is admitted` )
+    ( check ( _az_tenant_allowed `3333-4444` ) `tenancy: the second entry too` )
+    ( check ! ( _az_tenant_allowed `9999-0000` ) `tenancy: an unlisted tenant is refused` )
+    ( check ! ( _az_tenant_allowed `` ) `tenancy: a token with no tenant is refused` )
     // Tenant ids are GUIDs and case is not meaningful in them, so a list
     // written in either case has to match either case.
-    ( check ( __az_tenant_allowed `1111-2222` ) `tenancy: matching is case-insensitive` )
+    ( check ( _az_tenant_allowed `1111-2222` ) `tenancy: matching is case-insensitive` )
 
     // A near-miss must not pass: prefix and substring matches are how an
     // allowlist quietly stops being one.
-    ( check ! ( __az_tenant_allowed `1111` ) `tenancy: a prefix of a listed tenant is refused` )
-    ( check ! ( __az_tenant_allowed `1111-2222-5555` ) `tenancy: an extension of one is refused` )
+    ( check ! ( _az_tenant_allowed `1111` ) `tenancy: a prefix of a listed tenant is refused` )
+    ( check ! ( _az_tenant_allowed `1111-2222-5555` ) `tenancy: an extension of one is refused` )
 
     ( anomaly_authz_configure_tenancy F `` )
     ( check ! ( anomaly_authz_multi_tenant ) `tenancy: it can be switched back off` )
@@ -189,7 +189,7 @@ $ `stdlib/core/slice.nu`
     ( anomaly_authz_configure T T `https://id.example/organizations/v2.0` `cid` `api://cid` )
     ( anomaly_authz_configure_tenancy T `` )
     ( anomaly_authz_set_iss_tmpl `https://id.example/{tenantid}/v2.0` )
-    : Principal p1 ( __az_token_principal ( string_data tok ) 1700000000 )
+    : Principal p1 ( _az_token_principal ( string_data tok ) 1700000000 )
     ( check ! . p1 authed `wiring: an unapproved organisation is refused` )
     ( check ( __has ( string_data ( anomaly_authz_last_error ) ) `not approved` )
     `wiring: and the reason says it is not approved` )
@@ -206,9 +206,9 @@ $ `stdlib/core/slice.nu`
     ( az_seed_allowed `aaaaaaaa-1111-2222-3333-444444444444` T0 )
     : OidcProvider fake ( oidc_provider_new `https://id.example/organizations/v2.0` )
     : b _j ( oidc_provider_set_jwks fake `{"keys":[]}` )
-    ( __az_keep_provider fake )
+    ( _az_keep_provider fake )
     ( anomaly_authz_set_iss_tmpl `https://id.example/{tenantid}/v2.0` )
-    : Principal p2 ( __az_token_principal ( string_data tok ) 1700000000 )
+    : Principal p2 ( _az_token_principal ( string_data tok ) 1700000000 )
     ( check ! . p2 authed `wiring: an unsigned token is still refused` )
     ( check ! ( __has ( string_data ( anomaly_authz_last_error ) ) `not approved` )
     `wiring: but no longer for its tenant — the issuer was derived` )
@@ -218,7 +218,7 @@ $ `stdlib/core/slice.nu`
     ( check > ( nurl_str_len ( string_data ( anomaly_authz_last_error ) ) ) 0
     `wiring: a refusal always carries a reason` )
 
-    ( __az_forget_provider )
+    ( _az_forget_provider )
     ( anomaly_authz_configure_tenancy F `` )
     ( anomaly_authz_configure F T `` `` `` )
 }
@@ -373,7 +373,7 @@ $ `stdlib/core/slice.nu`
 // The public organisation: where a point that named no owner waits.
 @ test_public_org → v {
     // Creating it must not claim the home marker, whatever the order.
-    : String marker ( __az_home_marker )
+    : String marker ( _az_home_marker )
     : !v IoErr rm ( file_delete ( string_data marker ) )
     ?? rm { T _ → {} F _ → {} }
     ?? ( az_db_open AZ_PUBLIC_ORG ) {
@@ -452,7 +452,7 @@ $ `stdlib/core/slice.nu`
             : String r2 ( az_user_touch db `zviewer` `v@z` `V` T0 )
             ( check ( az_model_claim db `zmodel` `zviewer` T0 F ) `leave: the org holds a model` )
             : KeyIssue k ( az_key_create db `zviewer` `feed` AZ_ROLE_INGEST T0 )
-            : KeyParts kp ( __az_key_split ( string_data . k secret ) )
+            : KeyParts kp ( _az_key_split ( string_data . k secret ) )
 
             // The person goes. The organisation's credential does not: a
             // colleague leaving must not stop the data arriving.
@@ -551,7 +551,7 @@ $ `stdlib/core/slice.nu`
 
             : KeyIssue k1 ( az_key_create db `carol` `node-red` AZ_ROLE_INGEST T0 )
             ( check > ( string_len . k1 secret ) 40 `keys: the issued token is long` )
-            : KeyParts p1 ( __az_key_split ( string_data . k1 secret ) )
+            : KeyParts p1 ( _az_key_split ( string_data . k1 secret ) )
             ( check . p1 ok `keys: the token parses` )
             ( check ( streq . p1 kp_id ( string_data . k1 key_id ) ) `keys: it carries its own id` )
 
@@ -599,13 +599,13 @@ $ `stdlib/core/slice.nu`
 
     // Malformed tokens are rejected by shape, which is also how the
     // resolver tells an API key from a JWT.
-    : KeyParts n1 ( __az_key_split `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.x.y` )
+    : KeyParts n1 ( _az_key_split `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.x.y` )
     ( check ! . n1 ok `keys: a JWT is not mistaken for a key` )
-    : KeyParts n2 ( __az_key_split `anok_noseparator` )
+    : KeyParts n2 ( _az_key_split `anok_noseparator` )
     ( check ! . n2 ok `keys: a token with no separator is refused` )
-    : KeyParts n3 ( __az_key_split `anok__abc` )
+    : KeyParts n3 ( _az_key_split `anok__abc` )
     ( check ! . n3 ok `keys: an empty id is refused` )
-    : KeyParts n4 ( __az_key_split `anok_abc_` )
+    : KeyParts n4 ( _az_key_split `anok_abc_` )
     ( check ! . n4 ok `keys: an empty secret is refused` )
 }
 

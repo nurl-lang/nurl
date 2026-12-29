@@ -688,7 +688,7 @@ $ `stdlib/fs/fserr.nu`
     ~ < k n { ( string_clear ( vec_at [String] . v pc_key k ) ) = k + k 1 }
 }
 
-@ __e4_dcache_init * Ext4Vol v → v {
+@ _e4_dcache_init * Ext4Vol v → v {
     = . v pc_key ( vec_new [String] )
     = . v miss ( vec_new [u] )
     = . v pc_val ( vec_zeroed [i] * 32 3 )
