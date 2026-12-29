@@ -1881,7 +1881,9 @@ static int nurl__fd_reclaim(void) {
 
 typedef struct NurlTcp {
     nurl_sockfd_t fd;
-    long long     err_kind;
+    long long     err_kind;      /* of the last call but a write */
+    long long     wr_err_kind;   /* of the last write, and whose it was (atomic): */
+    void        **wr_by;         /* its fiber or thread, NULL once that one read */
     int           kind;
     char         *peer;     /* owned "ip:port" or "" */
     /* Listener-only accept wakeup. close(fd) from another thread does NOT
@@ -3329,16 +3331,30 @@ static int nurl__win_read_shut_eof(NurlTcp *h, int we) {
 }
 #endif
 
+/* What went wrong is asked for after the call (nurl_tcp_err_kind), by the
+ * fiber or thread that made it, while another one may write to the same
+ * connection: a caller is told of its own call, as errno is a thread's. */
+void **nurl__locals_home(void);
+static void nurl__tcp_rd_err(NurlTcp *h, long long kind) {
+    void **by = __atomic_load_n(&h->wr_by, __ATOMIC_RELAXED);
+    h->err_kind = kind;
+    if (by && by == nurl__locals_home()) __atomic_store_n(&h->wr_by, NULL, __ATOMIC_RELAXED);
+}
+static void nurl__tcp_wr_err(NurlTcp *h, long long kind) {
+    h->wr_err_kind = kind;
+    __atomic_store_n(&h->wr_by, nurl__locals_home(), __ATOMIC_RELAXED);
+}
+
 long long nurl_tcp_read(long long handle, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
     if (h->fd == NURL_INVALID_SOCK) {
-        h->err_kind = NURL_NET_ERR_CLOSED;
+        nurl__tcp_rd_err(h, NURL_NET_ERR_CLOSED);
         return -1;
     }
     if (n <= 0) return 0;
     if (!buf) {
-        h->err_kind = NURL_NET_ERR_READ;
+        nurl__tcp_rd_err(h, NURL_NET_ERR_READ);
         return -1;
     }
     if (h->timeo_dirty && !NURL_NONBLOCK(h)) nurl__tcp_apply_timeo(h);
@@ -3351,16 +3367,16 @@ long long nurl_tcp_read(long long handle, const char *buf, long long n) {
     } while (rd < 0 && errno == EINTR);
 #endif
     if (rd > 0) {
-        h->err_kind = NURL_NET_ERR_OK;
+        nurl__tcp_rd_err(h, NURL_NET_ERR_OK);
         return (long long)rd;
     }
     if (rd == 0) return 0;   /* clean EOF — not an error */
 #ifdef _WIN32
     int we = WSAGetLastError();
     if (nurl__win_read_shut_eof(h, we)) return 0;
-    h->err_kind = nurl__net_map_wsa(we, NURL_NET_ERR_READ);
+    nurl__tcp_rd_err(h, nurl__net_map_wsa(we, NURL_NET_ERR_READ));
 #else
-    h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_READ);
+    nurl__tcp_rd_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_READ));
 #endif
     return -1;
 }
@@ -3392,7 +3408,7 @@ long long nurl_tcp_write_wait_ms(long long handle) {
     if (h->write_deadline_ns > 0) {
         long long now = nurl_monotonic_ns();
         if (now <= 0 || now >= h->write_deadline_ns) {
-            h->err_kind = NURL_NET_ERR_TIMEOUT;
+            nurl__tcp_wr_err(h, NURL_NET_ERR_TIMEOUT);
             return 0;
         }
         long long left = (h->write_deadline_ns - now - 1) / 1000000 + 1;
@@ -3412,7 +3428,7 @@ static int nurl__tcp_prepare_write(NurlTcp *h) {
     DWORD timeout = (DWORD)(ms > 2147483647 ? 2147483647 : ms);
     if (setsockopt(h->fd, SOL_SOCKET, SO_SNDTIMEO,
                    (const char*)&timeout, (int)sizeof(timeout)) != 0) {
-        h->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_WRITE);
+        nurl__tcp_wr_err(h, nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_WRITE));
         return 0;
     }
 #else
@@ -3421,7 +3437,7 @@ static int nurl__tcp_prepare_write(NurlTcp *h) {
     timeout.tv_usec = (suseconds_t)((ms % 1000) * 1000);
     if (setsockopt(h->fd, SOL_SOCKET, SO_SNDTIMEO,
                    &timeout, (socklen_t)sizeof(timeout)) != 0) {
-        h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_WRITE);
+        nurl__tcp_wr_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_WRITE));
         return 0;
     }
 #endif
@@ -3432,11 +3448,11 @@ static int nurl__tcp_prepare_write(NurlTcp *h) {
 /* No repeated SO_SNDTIMEO windows. Return every byte already sent; a
  * caller continuing a short write rechecks the same absolute deadline. */
 static long long nurl__tcp_short_send(NurlTcp *h, long long wn, long long total) {
-    if (wn == 0) h->err_kind = NURL_NET_ERR_WRITE;
+    if (wn == 0) nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE);
 #ifdef _WIN32
-    else h->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_WRITE);
+    else nurl__tcp_wr_err(h, nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_WRITE));
 #else
-    else h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_WRITE);
+    else nurl__tcp_wr_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_WRITE));
 #endif
     return total > 0 ? total : -1;
 }
@@ -3446,20 +3462,20 @@ static long long nurl__tcp_short_send(NurlTcp *h, long long wn, long long total)
 long long nurl_tcp_write_nowait(long long handle, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
+    if (h->fd == NURL_INVALID_SOCK) { nurl__tcp_wr_err(h, NURL_NET_ERR_CLOSED); return -1; }
     if (n <= 0) return 0;
-    if (!buf) { h->err_kind = NURL_NET_ERR_WRITE; return -1; }
+    if (!buf) { nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return -1; }
     for (;;) {
         if (nurl_tcp_write_wait_ms(handle) == 0) return -1;
 #ifdef _WIN32
         u_long on = 1, restore = NURL_NONBLOCK(h) ? 1 : 0;
         if (!restore && ioctlsocket(h->fd, FIONBIO, &on) != 0) {
-            h->err_kind = NURL_NET_ERR_WRITE; return -1;
+            nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return -1;
         }
         int wn = send(h->fd, buf, (int)(n > 0x40000000 ? 0x40000000 : n), 0);
         int saved = WSAGetLastError();
         if (!restore && ioctlsocket(h->fd, FIONBIO, &restore) != 0) {
-            h->err_kind = NURL_NET_ERR_WRITE; return wn > 0 ? wn : -1;
+            nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return wn > 0 ? wn : -1;
         }
         WSASetLastError(saved);
         if (wn < 0 && saved == WSAEINTR) continue;
@@ -3487,19 +3503,19 @@ long long nurl_tcp_write_nowait(long long handle, const char *buf, long long n) 
         if (toggle) {
             original = fcntl(h->fd, F_GETFL, 0);
             if (original < 0 || fcntl(h->fd, F_SETFL, original | O_NONBLOCK) != 0) {
-                h->err_kind = NURL_NET_ERR_WRITE; return -1;
+                nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return -1;
             }
         }
         ssize_t wn = send(h->fd, buf, (size_t)n, flags);
         int saved = errno;
         if (toggle && fcntl(h->fd, F_SETFL, original) != 0) {
-            h->err_kind = NURL_NET_ERR_WRITE; return wn > 0 ? wn : -1;
+            nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return wn > 0 ? wn : -1;
         }
         errno = saved;
         if (wn < 0 && saved == EINTR) continue;
 #endif
         if (wn <= 0) return nurl__tcp_short_send(h, (long long)wn, 0);
-        h->err_kind = NURL_NET_ERR_OK;
+        nurl__tcp_wr_err(h, NURL_NET_ERR_OK);
         return (long long)wn;
     }
 }
@@ -3509,16 +3525,16 @@ long long nurl_tcp_write_nowait(long long handle, const char *buf, long long n) 
 long long nurl_tcp_read_nowait(long long handle, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
+    if (h->fd == NURL_INVALID_SOCK) { nurl__tcp_rd_err(h, NURL_NET_ERR_CLOSED); return -1; }
     if (n <= 0) return 0;
-    if (!buf) { h->err_kind = NURL_NET_ERR_READ; return -1; }
+    if (!buf) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return -1; }
     for (;;) {
 #ifdef _WIN32
         u_long on = 1, restore = NURL_NONBLOCK(h) ? 1 : 0;
-        if (!restore && ioctlsocket(h->fd, FIONBIO, &on) != 0) { h->err_kind = NURL_NET_ERR_READ; return -1; }
+        if (!restore && ioctlsocket(h->fd, FIONBIO, &on) != 0) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return -1; }
         int got = recv(h->fd, (char*)buf, (int)(n > 0x40000000 ? 0x40000000 : n), 0);
         int saved = WSAGetLastError();
-        if (!restore && ioctlsocket(h->fd, FIONBIO, &restore) != 0) { h->err_kind = NURL_NET_ERR_READ; return got > 0 ? got : -1; }
+        if (!restore && ioctlsocket(h->fd, FIONBIO, &restore) != 0) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return got > 0 ? got : -1; }
         WSASetLastError(saved);
         if (got < 0 && saved == WSAEINTR) continue;
 #else
@@ -3527,22 +3543,22 @@ long long nurl_tcp_read_nowait(long long handle, const char *buf, long long n) {
         flags = MSG_DONTWAIT;
 # else
         int original = fcntl(h->fd, F_GETFL, 0);
-        if (original < 0 || fcntl(h->fd, F_SETFL, original | O_NONBLOCK) != 0) { h->err_kind = NURL_NET_ERR_READ; return -1; }
+        if (original < 0 || fcntl(h->fd, F_SETFL, original | O_NONBLOCK) != 0) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return -1; }
 # endif
         ssize_t got = recv(h->fd, (void*)buf, (size_t)n, flags);
         int saved = errno;
 # ifndef MSG_DONTWAIT
-        if (fcntl(h->fd, F_SETFL, original) != 0) { h->err_kind = NURL_NET_ERR_READ; return got > 0 ? got : -1; }
+        if (fcntl(h->fd, F_SETFL, original) != 0) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return got > 0 ? got : -1; }
 # endif
         errno = saved;
         if (got < 0 && saved == EINTR) continue;
 #endif
-        if (got >= 0) { h->err_kind = NURL_NET_ERR_OK; return (long long)got; }
+        if (got >= 0) { nurl__tcp_rd_err(h, NURL_NET_ERR_OK); return (long long)got; }
 #ifdef _WIN32
         if (nurl__win_read_shut_eof(h, saved)) return 0;
-        h->err_kind = nurl__net_map_wsa(saved, NURL_NET_ERR_READ);
+        nurl__tcp_rd_err(h, nurl__net_map_wsa(saved, NURL_NET_ERR_READ));
 #else
-        h->err_kind = nurl__net_map_errno(saved, NURL_NET_ERR_READ);
+        nurl__tcp_rd_err(h, nurl__net_map_errno(saved, NURL_NET_ERR_READ));
 #endif
         return -1;
     }
@@ -3621,12 +3637,12 @@ long long nurl_tcp_write(long long handle, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
     if (h->fd == NURL_INVALID_SOCK) {
-        h->err_kind = NURL_NET_ERR_CLOSED;
+        nurl__tcp_wr_err(h, NURL_NET_ERR_CLOSED);
         return -1;
     }
     if (n <= 0) return 0;
     if (!buf) {
-        h->err_kind = NURL_NET_ERR_WRITE;
+        nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE);
         return -1;
     }
     long long total = 0;
@@ -3648,7 +3664,7 @@ long long nurl_tcp_write(long long handle, const char *buf, long long n) {
         if (wn <= 0) return nurl__tcp_short_send(h, (long long)wn, total);
         total += (long long)wn;
     }
-    h->err_kind = NURL_NET_ERR_OK;
+    nurl__tcp_wr_err(h, NURL_NET_ERR_OK);
     return total;
 }
 
@@ -3674,11 +3690,11 @@ long long nurl_tcp_write2(long long handle, const char *b1, long long n1,
     if (n1 == 0) return nurl_tcp_write(handle, b2, n2);
     if (n2 == 0) return nurl_tcp_write(handle, b1, n1);
     if (h->fd == NURL_INVALID_SOCK) {
-        h->err_kind = NURL_NET_ERR_CLOSED;
+        nurl__tcp_wr_err(h, NURL_NET_ERR_CLOSED);
         return -1;
     }
     if (!b1 || !b2) {
-        h->err_kind = NURL_NET_ERR_WRITE;
+        nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE);
         return -1;
     }
     long long n = n1 + n2;
@@ -3735,7 +3751,7 @@ long long nurl_tcp_write2(long long handle, const char *b1, long long n1,
         if (wn <= 0) return nurl__tcp_short_send(h, (long long)wn, total);
         total += (long long)wn;
     }
-    h->err_kind = NURL_NET_ERR_OK;
+    nurl__tcp_wr_err(h, NURL_NET_ERR_OK);
     return total;
 }
 
@@ -3853,8 +3869,8 @@ long long nurl_ktls_set(long long handle, long long dir, long long cipher,
 long long nurl_ktls_send(long long handle, long long rtype, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
-    if (n < 0 || (n > 0 && !buf)) { h->err_kind = NURL_NET_ERR_WRITE; return -1; }
+    if (h->fd == NURL_INVALID_SOCK) { nurl__tcp_wr_err(h, NURL_NET_ERR_CLOSED); return -1; }
+    if (n < 0 || (n > 0 && !buf)) { nurl__tcp_wr_err(h, NURL_NET_ERR_WRITE); return -1; }
     char cbuf[CMSG_SPACE(sizeof(unsigned char))];
     memset(cbuf, 0, sizeof cbuf);
     struct iovec iov;
@@ -3880,8 +3896,8 @@ long long nurl_ktls_send(long long handle, long long rtype, const char *buf, lon
                      0);
 #  endif
     } while (wn < 0 && errno == EINTR);
-    if (wn < 0) { h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_WRITE); return -1; }
-    h->err_kind = NURL_NET_ERR_OK;
+    if (wn < 0) { nurl__tcp_wr_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_WRITE)); return -1; }
+    nurl__tcp_wr_err(h, NURL_NET_ERR_OK);
     return (long long)wn;
 }
 
@@ -3893,9 +3909,9 @@ long long nurl_ktls_send(long long handle, long long rtype, const char *buf, lon
 long long nurl_ktls_recv(long long handle, const char *buf, long long n, long long nowait) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
+    if (h->fd == NURL_INVALID_SOCK) { nurl__tcp_rd_err(h, NURL_NET_ERR_CLOSED); return -1; }
     if (n <= 0) return 0;
-    if (!buf) { h->err_kind = NURL_NET_ERR_READ; return -1; }
+    if (!buf) { nurl__tcp_rd_err(h, NURL_NET_ERR_READ); return -1; }
     if (h->timeo_dirty && !NURL_NONBLOCK(h)) nurl__tcp_apply_timeo(h);
     char cbuf[CMSG_SPACE(sizeof(unsigned char))];
     struct iovec iov;
@@ -3911,12 +3927,12 @@ long long nurl_ktls_recv(long long handle, const char *buf, long long n, long lo
     do {
         rd = recvmsg(h->fd, &msg, nowait ? MSG_DONTWAIT : 0);
     } while (rd < 0 && errno == EINTR);
-    if (rd < 0) { h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_READ); return -1; }
+    if (rd < 0) { nurl__tcp_rd_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_READ)); return -1; }
     h->ktls_rtype = 23;
     for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm; cm = CMSG_NXTHDR(&msg, cm))
         if (cm->cmsg_level == SOL_TLS && cm->cmsg_type == TLS_GET_RECORD_TYPE)
             h->ktls_rtype = *CMSG_DATA(cm);
-    h->err_kind = NURL_NET_ERR_OK;
+    nurl__tcp_rd_err(h, NURL_NET_ERR_OK);
     return (long long)rd;
 }
 #else
@@ -3945,7 +3961,7 @@ long long nurl_ktls_recv(long long handle, const char *buf, long long n, long lo
 long long nurl_tcp_sendfile(long long handle, long long fd, long long off, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    if (h->fd == NURL_INVALID_SOCK) { h->err_kind = NURL_NET_ERR_CLOSED; return -1; }
+    if (h->fd == NURL_INVALID_SOCK) { nurl__tcp_wr_err(h, NURL_NET_ERR_CLOSED); return -1; }
     if (n <= 0) return 0;
     if (!nurl__tcp_prepare_write(h)) return -1;
     off_t o = (off_t)off;
@@ -3980,10 +3996,10 @@ long long nurl_tcp_sendfile(long long handle, long long fd, long long off, long 
     errno = saved;
     if (wn < 0) {
         if (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP) return -2;
-        h->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_WRITE);
+        nurl__tcp_wr_err(h, nurl__net_map_errno(errno, NURL_NET_ERR_WRITE));
         return -1;
     }
-    h->err_kind = NURL_NET_ERR_OK;
+    nurl__tcp_wr_err(h, NURL_NET_ERR_OK);
     return (long long)wn;
 }
 #else
@@ -4186,7 +4202,9 @@ void nurl_tcp_conn_shutdown(long long handle, long long both) {
 
 long long nurl_tcp_err_kind(long long handle) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
-    return h ? h->err_kind : NURL_NET_ERR_OTHER;
+    if (!h) return NURL_NET_ERR_OTHER;
+    void **by = __atomic_load_n(&h->wr_by, __ATOMIC_RELAXED);
+    return by && by == nurl__locals_home() ? h->wr_err_kind : h->err_kind;
 }
 
 const char *nurl_tcp_peer_addr(long long handle) {
