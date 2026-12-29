@@ -1937,9 +1937,11 @@ $ `tv_init.nu`
 // lent and does not change through its handle, the slot nurlc stores it in, and each slot
 // something out of one is stored in (a second name of it, a field, an element), but for one
 // that takes it where its callee says at run time that it is the function's own
-// (`__tv_own_told`). Other memory one is put in is the function's, and what is read out of
-// it is not: TV_HELD (no slot's index, which the map holds for others).
-: i TV_HELD 1000000007
+// (`__tv_own_told`). Other memory one is put in is the function's own; but from then on what
+// is read out of any memory that is no slot of the frame may be the caller's, by whatever
+// address: TV_HELD is there then. TV_HOMES says that this is such a map.
+: s TV_HOMES `*homes`
+: s TV_HELD `*held`
 
 @ __tv_lent_homes TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) lent → ( HashMap String i ) {
     : ( HashMap String i ) o ( map_new [String i] )
@@ -1964,17 +1966,19 @@ $ `tv_init.nu`
         = k + k 1
     }
     : ~ b more > ( map_len [String i] o ) 0
+    ( ll_map_set o TV_HOMES 1 )
     ~ more {
         = more F
         = k 0
         ~ < k ( vec_len [LlStore] left ) {
             : LlStore st ( vec_at [LlStore] left k )
-            ? ! ( ll_map_has o ( string_data . st ptr ) ) {
+            : i pd ( ll_map_get . pi def_idx ( string_data . st ptr ) )
+            : b frame & >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `alloca ` )
+            : s home ? frame ( string_data . st ptr ) TV_HELD
+            ? ! ( ll_map_has o home ) {
                 : ( HashMap String i ) seen ( map_new [String i] )
                 ? ( __tv_derives_tracked ctx pi meta slot_idx o T ( string_data . st val ) seen 0 ) {
-                    : i pd ( ll_map_get . pi def_idx ( string_data . st ptr ) )
-                    : b frame & >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `alloca ` )
-                    ( ll_map_set o ( string_data . st ptr ) ? frame 1 TV_HELD )
+                    ( ll_map_set o home 1 )
                     = more T
                 } {}
             } {}
@@ -1996,7 +2000,7 @@ $ `tv_init.nu`
     ( ll_map_set seen reg 1 )
     // (a register gone dead, or stored into a tracked slot: `dead_slot`)
     // (`only`: nothing but `dead_slot` is a source)
-    ? & ( ll_map_has dead_slot reg ) != TV_HELD ( ll_map_get dead_slot reg ) { ^ T } {}
+    ? ( ll_map_has dead_slot reg ) { ^ T } {}
     ? & ! only | | ( ll_map_has . meta reg_slot reg ) ( ll_map_has . meta agg_of reg ) | ( ll_map_has slot_idx reg ) ( ll_map_has . pi mv_n reg ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx reg )
     ? < di 0 { ^ F } {}
@@ -2031,9 +2035,13 @@ $ `tv_init.nu`
     | | ( nc_is fw `load` ) ( nc_is fw `phi` ) | ( nc_is fw `select` ) | ( nc_is fw `inttoptr` ) ( nc_is fw `ptrtoint` )
     // (what a function's caller owns, wherever it goes but into a comparison: and out of
     // memory it was put in, `__tv_lent_homes`)
-    ? only {
+    ? ( ll_map_has dead_slot TV_HOMES ) {
         ? | ( nc_is fw `icmp` ) ( nc_is fw `fcmp` ) { ^ F } {}
-        ? & ( nc_is fw `load` ) == TV_HELD ( ll_map_get dead_slot ( string_data ( __tv_addr_root pi ( string_data . ( ll_parse_load ( string_data ( __tv_as_line d ) ) ) ptr ) ) ) ) { ^ T } {}
+        ? & ( nc_is fw `load` ) ( ll_map_has dead_slot TV_HELD ) {
+            : String at ( __tv_addr_root pi ( string_data . ( ll_parse_load ( string_data ( __tv_as_line d ) ) ) ptr ) )
+            : i ad ( ll_map_get . pi def_idx ( string_data at ) )
+            ? | < ad 0 ! ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs ad ) ) `alloca ` ) { ^ T } {}
+        } {}
     } { ? ! through { ^ F } {} }
     : ( Vec String ) rgs ( vec_new [String] )
     ( ll_find_regs ( string_data d ) rgs )

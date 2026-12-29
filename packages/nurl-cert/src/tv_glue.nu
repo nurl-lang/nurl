@@ -756,6 +756,8 @@ $ `tv_help.nu`
     : i ni ( ll_map_get . m type_idx ty )
     : String b ? >= ni 0 ( string_clone ( vec_at [String] . m type_body ni ) ) ( string_from ty )
     ? ! ( string_starts_with b `{` ) {
+        // (a vector, wider than a word)
+        ? ( string_starts_with b `<` ) { ^ T } {}
         // (a number that is a struct's one field)
         ^ & > depth 0 ! | ( string_ends_with b `*` ) ( nc_is b `ptr` )
     } {}
@@ -1022,6 +1024,12 @@ $ `tv_help.nu`
                 } {}
             } {}
             ? | == . x kind TG_ODD & | rel == . x kind TG_READ < . x u 0 { ^ r } {}
+            // (a box is read past its test alone: one taken out of the enum leaves a 0)
+            ? == . x kind TG_BOXREAD {
+                : String pk ( string_new )
+                ( string_push_int pk . x u )
+                ? ! ( ll_map_has . r tested ( string_data pk ) ) { ^ r } {}
+            } {}
             // (one that owns nothing is released with its box)
             ? | rel & == . x kind TG_FREE < ( vec_at [i] . e vs . x u ) 0 { ( vec_push [i] . r gone . x u ) } {}
             ? | | | == . x kind TG_DROP == . x kind TG_READ == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}

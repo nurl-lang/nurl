@@ -104,7 +104,8 @@ def main():
             os.unlink(path)
             return r
 
-        todo = [(f, *m) for f, a, b in functions(lines, o.fns) if ok(o.ll, f)
+        tried = {f for f, a, b in functions(lines, o.fns) if ok(o.ll, f)}
+        todo = [(f, *m) for f, a, b in functions(lines, o.fns) if f in tried
                 for m in mutants(lines, f, a, b, o.lines, dtors)]
         with ThreadPoolExecutor(os.cpu_count()) as ex:
             left = [q for q, r in zip(todo, ex.map(ask, enumerate(todo))) if r]
@@ -136,10 +137,10 @@ def main():
     new = [s for s in out if s not in known]
     # (one listed that is refused now is no longer one)
     # (of the lines asked for: a function's text is its own, registers renamed)
-    asked = {(f, plain(f, lines[k])) for f, a, b in functions(lines, o.fns) for k in range(a, b)
-             if re.search(o.lines, lines[k])}
+    asked = {(f + nth[f, k], plain(f, lines[k])) for f, a, b in functions(lines, o.fns) for k in range(a, b)
+             if f in tried and re.search(o.lines, lines[k])}
     gone = sorted(s for s in known - set(out)
-                  if (s.split(' ')[1], s.split(' | ')[1].split(' => ')[0].removesuffix(' =>')) in asked)
+                  if (s.split(' | ')[0].split(' ', 1)[1], s.split(' | ')[1].split(' => ')[0].removesuffix(' =>')) in asked)
     for s in new:
         print(s)
     for s in gone:

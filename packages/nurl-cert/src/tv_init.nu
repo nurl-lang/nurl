@@ -145,8 +145,9 @@ $ `llvm_ir.nu`
     : i dn ( __ti_num t a de )
     ? ( ll_map_has . m type_idx ( string_data ( ll_cut t a - de a ) ) ) { ^ F } {}
     ? & & >= dn 0 < dn ( vec_len [i] . rs num ) < ( vec_at [i] . rs num ? < dn 0 0 dn ) 0 { ^ F } {}
-    ? ( ll_at t rhs `bitcast ` ) { ( __ti_put rs t a de | got 1 ) ^ T } {}
-    : i from + + rhs 14 ? ( ll_at t + rhs 14 `inbounds ` ) 9 0
+    ? ( ll_at_tok t rhs `bitcast` ) { ( __ti_put rs t a de | got 1 ) ^ T } {}
+    : ~ i from ( ll_skip_ws t + rhs 13 n )
+    ? ( ll_at_tok t from `inbounds` ) { = from ( ll_skip_ws t + from 8 n ) } {}
     : ( Vec String ) ops ( ll_split_top t from n )
     : i no ( vec_len [String] ops )
     ? | | < no 3 ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ops 1 ) ) ) r ) ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ops 2 ) ) ) `0` ) { ^ F } {}
@@ -173,7 +174,7 @@ $ `llvm_ir.nu`
 }
 
 @ __ti_calls ( Slice u ) t i k → b {
-    ^ | | ( ll_at t k `call ` ) ( ll_at t k `invoke ` ) | ( ll_at t k `tail ` ) | ( ll_at t k `musttail ` ) ( ll_at t k `notail ` )
+    ^ | | ( ll_at_tok t k `call` ) ( ll_at_tok t k `invoke` ) | ( ll_at_tok t k `tail` ) | ( ll_at_tok t k `musttail` ) ( ll_at_tok t k `notail` )
 }
 
 // The slots line `t` names, as TiRegs has them, into `hits`, which is emptied first: 1 for
@@ -183,9 +184,9 @@ $ `llvm_ir.nu`
 @ __ti_line LlMod m TiRegs rs TiTypes ty ( Slice u ) t i a i rhs ( Vec i ) hits → i {
     ( vec_clear [i] hits )
     : i n ( slice_len [u] t )
-    : b made & >= rhs 0 | ( ll_at t rhs `getelementptr ` ) ( ll_at t rhs `bitcast ` )
-    : b load & >= rhs 0 ( ll_at t rhs `load ` )
-    : b store & < rhs 0 ( ll_at t a `store ` )
+    : b made & >= rhs 0 | ( ll_at_tok t rhs `getelementptr` ) ( ll_at_tok t rhs `bitcast` )
+    : b load & >= rhs 0 ( ll_at_tok t rhs `load` )
+    : b store & < rhs 0 ( ll_at_tok t a `store` )
     : ~ i ks -1
     : ~ i ke -1
     : ~ i k ? < rhs 0 a rhs
@@ -206,13 +207,13 @@ $ `llvm_ir.nu`
     ? ! | load store {
         ? | < rhs 0 ( __ti_calls t rhs ) { ^ 0 } {}
         // (compared, or gone on by other means)
-        ? ( ll_at t rhs `icmp ` ) { ( vec_clear [i] hits ) ^ 0 } {}
+        ? ( ll_at_tok t rhs `icmp` ) { ( vec_clear [i] hits ) ^ 0 } {}
         ^ -1
     } {}
     // (the address is the last register; a store's value, before it, may be another's)
     ? & store ! | == ke n | ( ll_at t ke `, align ` ) ( ll_at t ke `, !` ) { ^ 0 } {}
-    : ~ i at ? load + rhs 5 + a 6
-    ? ( ll_at t at `volatile ` ) { = at + at 9 } {}
+    : ~ i at ( ll_skip_ws t ? load + rhs 4 + a 5 n )
+    ? ( ll_at_tok t at `volatile` ) { = at ( ll_skip_ws t + at 8 n ) } {}
     : i nh - ( vec_len [i] hits ) 1
     : i got ( vec_at [i] hits nh )
     : ~ b same F
@@ -369,11 +370,14 @@ $ `llvm_ir.nu`
             : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] . b lines k ) ) )
             : i ln ( slice_len [u] t )
             : i a ( ll_skip_ws t 0 ln )
-            : i rhs ? | | >= a ln == ( slice_byte t a ) 59 ( ll_at t a `br ` ) -2 ( ll_rhs_pos t )
+            : i rhs ? | | >= a ln == ( slice_byte t a ) 59 ( ll_at_tok t a `br` ) -2 ( ll_rhs_pos t )
             ? == rhs -2 {} {
-                ? & >= rhs 0 ( ll_at t rhs `alloca ` ) {
+                ? & >= rhs 0 ( ll_at_tok t rhs `alloca` ) {
                     // (the journal's own array of addresses is none of the frame's values)
-                    ? ! ( ll_at t a `%__jc` ) {
+                    ? ! ( ll_at t a `%__jc = ` ) {
+                        // (one made in a later block might be read by in one written before it;
+                        // nurlc makes them all in the entry)
+                        ? > bi 0 { ^ `a slot made past the entry` } {}
                         // (a register named as a type is would be read where the type is)
                         ? ( ll_map_has . m type_idx ( string_data ( ll_cut t a - ( __ti_end t a rhs ) a ) ) ) { ^ `a slot that has the name of a type` } {}
                         : ~ i te 0

@@ -2,7 +2,8 @@
 // memory (`Text`), a handle under a test (`Kept`), a boxed struct (`Both`) and, in
 // stages, a value whose destructor may panic with another after it (`Trio`); one of a
 // boxed value of one pointer that has a destructor of its own (`Mine`); two handles, each
-// under a test (`Duo`); a box of plain words after one that may panic (`Plain`); and for a trait
+// under a test (`Duo`); a box of plain words after one that may panic (`Plain`);
+// a boxed vector (`Wide`); and for a trait
 // object. selftest.sh takes a variant's test out, a payload's release, a box's,
 // writes one twice, and takes a payload or a box out of the journal.
 $ `stdlib/core/string.nu`
@@ -30,6 +31,8 @@ $ `stdlib/std/rc.nu`
 
 : | Mix { None i Plain Bomb W }
 
+: | Lane { Nil i Wide v256 String }
+
 % Show [T] { @ show T x → i }
 
 : Card { String name }
@@ -52,6 +55,7 @@ $ `stdlib/std/rc.nu`
         ?? ( recover \ → v { : Ev e ( ev k ) ( nurl_println `made` ) } ) { T _ → {} F _ → { ( nurl_println `caught` ) } }
         = k + k 1
     }
+    { : Lane w @ Lane { Nil 3 } }
     { : Mix m @ Mix { Plain @ Bomb { 1 ( string_from `a` ) } @ W { 1 2 } } }
     { : Twin t @ Twin { Duo ( rc_new [i] 1 ) ( rc_new [i] 2 ) } }
     { : Seal l @ Seal { Mine @ Own { ( string_from `sealed` ) } } }

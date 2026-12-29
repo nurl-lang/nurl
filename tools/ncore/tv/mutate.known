@@ -11,6 +11,14 @@ number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align
 number __dropif_Large | call void @__nurl_fn.drop__Large(ptr byval(%Large) align 8 %p) => call void @__nurl_fn.drop__Large(ptr byval(%Large) align 9 %p)
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 7 %p)
 number __dropif_Wide | call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 8 %p) => call void @__nurl_fn.drop__Wide(ptr byval(%Wide) align 9 %p)
+number __nurl_fn.drop__Lane | %d6 = load <4 x i64>, <4 x i64>* %d5, align 16 => %d6 = load <4 x i64>, <4 x i64>* %d5, align 15
+number __nurl_fn.drop__Lane | %d6 = load <4 x i64>, <4 x i64>* %d5, align 16 => %d6 = load <4 x i64>, <4 x i64>* %d5, align 17
+
+# A pointer of one type read as another's: LLVM does not read it either.
+number __nurl_fn.drop__Lane | %d5 = bitcast i8* %d3 to <4 x i64>* => %d5 = bitcast i8* %d3 to <3 x i64>*
+number __nurl_fn.drop__Lane | %d5 = bitcast i8* %d3 to <4 x i64>* => %d5 = bitcast i8* %d3 to <5 x i64>*
+number __nurl_fn.drop__Lane | %d6 = load <4 x i64>, <4 x i64>* %d5, align 16 => %d6 = load <4 x i64>, <3 x i64>* %d5, align 16
+number __nurl_fn.drop__Lane | %d6 = load <4 x i64>, <4 x i64>* %d5, align 16 => %d6 = load <4 x i64>, <5 x i64>* %d5, align 16
 
 # A text printed once more, or not at all. And `%Pair`, a type, in a register's place: that
 # is no LLVM.
