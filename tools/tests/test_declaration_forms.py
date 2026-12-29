@@ -582,6 +582,14 @@ class DeclarationForms(unittest.TestCase):
             with self.subTest(form=name):
                 self.check(name, decl + "\n" + MAIN, expectation)
 
+    def test_object_taken_and_never_made(self):
+        # A module without a main: whoever imports it makes the object.
+        r = self.compile_source("% Src [T] { @ first T self → i }\n"
+                                "@ viaobj %Src o → i { ^ ( first o ) }\n")
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[:400])
+        self.assertIn(b"define i64 @viaobj(", r.stdout)
+        self.assertIsNone(self.clang_verdict(r.stdout))
+
     def test_statement_forms(self):
         for name, stmt, expectation in STATEMENTS:
             with self.subTest(form=name):

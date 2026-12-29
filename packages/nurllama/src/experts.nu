@@ -114,6 +114,7 @@ $ `kernels.nu`
     i loads
     i hits
     i asks  // how often the host waited for a routing
+    i early  // experts a prompt sent for before a routing asked for them (__lm_flow_early)
     i tiles  // the grouped GEMM's tiles of a prompt's rounds (XcFlow): how often it decoded an expert
     i load_ns
     i load_bytes
@@ -703,6 +704,28 @@ $ `kernels.nu`
     }
 }
 
+// Layer L's experts that `n` positions to come will most likely want and only
+// RAM has: those the prompts so far picked so often that they can expect
+// XC_SURE picks at least, the most wanted first.
+: i XC_SURE 3
+
+@ xc_expected LmExp c i L i n → ( Vec i ) {
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i e 0
+    ~ < e . c nexp {
+        : i k + * L . c nexp e
+        // (`cnt` settles at 2 · 1024 times the picks in 512 positions)
+        : i want / * ( vec_at [i] . c cnt k ) n 1048576
+        ? & & >= want XC_SURE < ( vec_at [i] . c at k ) 0 >= ( xc_ram_at c k ) 0 { ( vec_push [i] ord + * want . c nexp e ) } {}
+        = e + e 1
+    }
+    ( sort_by [i] ord \ i a i b → i { ^ ? > a b -1 ? < a b 1 0 } )
+    : ( Vec i ) out ( vec_new [i] )
+    = e 0
+    ~ < e ( vec_len [i] ord ) { ( vec_push [i] out % ( vec_at [i] ord e ) . c nexp ) = e + e 1 }
+    ^ out
+}
+
 // A layer-major prefill is over. It went through the layers in turn, and
 // the order of their last uses says nothing to the decode after it: the
 // experts on the device and in RAM get theirs by how much the prompt used
@@ -936,7 +959,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F ( xc_late_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F ( xc_late_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.

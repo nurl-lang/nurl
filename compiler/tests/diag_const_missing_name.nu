@@ -8,3 +8,6 @@
     : Point p @ Point { 1 2 }
     ^ . p x
 }
+
+// …and a struct's body behind a type that has no name of its own.
+: ?Point { i x }
