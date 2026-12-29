@@ -81,7 +81,10 @@ simd @ soa_filter ( Slice f ) mass ( Slice f ) x f lim → u64 {
     : ~ u64 c 0
     : ~ i k 0
     ~ < k n {
-        ? & > ( slice_at [f] mass k ) lim < ( slice_at [f] x k ) 0.75 { = c + c 1 } {}
+        // (Both are read before either is looked at, as in `aos_filter`.)
+        : f m ( slice_at [f] mass k )
+        : f at ( slice_at [f] x k )
+        ? & > m lim < at 0.75 { = c + c 1 } {}
         = k + k 1
     }
     ^ c
