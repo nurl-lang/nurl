@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Lifecycle, MAX_RECOVERIES, READY_MS, type ContainerApi } from "./src/lifecycle.ts";
+import { FOUND_MS, Lifecycle, MAX_RECOVERIES, READY_MS, type ContainerApi } from "./src/lifecycle.ts";
 
 const WEDGE = "The container is not listening in the TCP address 10.0.0.1:8000";
 
@@ -58,7 +58,7 @@ function setup(change: Partial<Fake> = {}) {
   const c = Object.assign(new Fake(), change);
   let t = 0;
   const life = new Lifecycle(c, {}, { now: () => t, sleep: async (ms) => void (t += ms) });
-  return { c, life, make: () => new Request("http://play/build") };
+  return { c, life, make: () => new Request("http://play/build"), now: () => t };
 }
 
 test("a cold start waits for the port, and is not repeated", async () => {
@@ -143,4 +143,52 @@ test("a recycled instance is started anew by the next request", async () => {
   assert.deepEqual([c.destroys, c.running], [1, false]);
   await life.fetchRecovering(make);
   assert.equal(c.starts, 2);
+});
+
+test("a failure of an instance already replaced leaves the new one alone", async () => {
+  const { c, life, make } = setup();
+  await life.fetchRecovering(make);
+  let fail = (_: Error): void => {};
+  const slow = new Promise<Response>((_, reject) => (fail = reject));
+  let calls = 0;
+  c.answer = (() => (calls++ === 0 ? slow : new Response("new"))) as typeof c.answer;
+  const old = life.fetchRecovering(make);
+  await new Promise((r) => setTimeout(r));
+  await life.recycle("new image");
+  assert.equal(await (await life.fetchRecovering(make)).text(), "new");
+  fail(new Error(WEDGE));
+  assert.equal(await (await old).text(), "new");
+  assert.deepEqual([c.starts, c.destroys], [2, 1]);
+});
+
+test("a wedge found by the probe is recycled without the time a boot gets", async () => {
+  // The connection is lost, and from then on nothing listens.
+  const { c, life, make, now } = setup();
+  await life.fetchRecovering(make);
+  const port = c.getTcpPort.bind(c);
+  let lost = false;
+  c.getTcpPort = (n) => ({
+    fetch: async (r) => {
+      if (c.starts > 1) return port(n).fetch(r);
+      if (lost) throw new Error(WEDGE);
+      lost = true;
+      throw new Error("Network connection lost.");
+    },
+  });
+  assert.equal((await life.fetchRecovering(make)).status, 200);
+  assert.deepEqual([c.starts, c.destroys], [2, 1]);
+  assert.ok(now() <= FOUND_MS + 1000, `${now()} ms`);
+});
+
+test("one that starts but never listens is recycled after a boot's time, once for all", async () => {
+  const { c, life, make, now } = setup();
+  const start = c.start.bind(c);
+  c.start = (o) => {
+    c.bootProbes = c.starts === 0 ? Infinity : 0;
+    start(o);
+  };
+  const all = await Promise.all([1, 2, 3].map(() => life.fetchRecovering(make)));
+  assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
+  assert.deepEqual([c.starts, c.destroys], [2, 1]);
+  assert.ok(now() < READY_MS + 5000, `${now()} ms`);
 });

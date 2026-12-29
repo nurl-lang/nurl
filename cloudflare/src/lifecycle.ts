@@ -33,6 +33,8 @@ export const IDLE_MS = 10 * 60_000;
 // From start() to the first answer: the image is pulled, the VM boots, and
 // nurlapi binds its port.
 export const READY_MS = 90_000;
+// The same for a container that ran already: its port is open, or it is stuck.
+export const FOUND_MS = 10_000;
 const PROBE_MS = 1_000;
 const PAUSE_MS = 250;
 // How many times one request recycles or retries before it gives up.
@@ -46,6 +48,8 @@ export class Lifecycle {
   private readonly clock: Clock;
   // The port has answered since the container was last started or found.
   private ready = false;
+  // Counts the instances: what failed on one says nothing of the next.
+  private generation = 0;
   private starting: Promise<void> | undefined;
   private recycling: Promise<void> | undefined;
 
@@ -66,14 +70,19 @@ export class Lifecycle {
   // `make` builds the request anew for each attempt.
   async fetchRecovering(make: () => Request): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
+      let generation: number | undefined; // the instance that was asked
       try {
-        return await this.fetch(make());
+        await this.ensureReady();
+        generation = this.generation;
+        return await this.container.getTcpPort(PORT).fetch(make());
       } catch (e) {
         const reason = text(e);
-        this.ready = false;
         if (attempt >= MAX_RECOVERIES) {
           return new Response(`container unavailable after recovery: ${reason}\n`, { status: 502 });
         }
+        // (An instance that was replaced meanwhile: the retry goes to the new one.)
+        if (generation !== undefined && generation !== this.generation) continue;
+        this.ready = false;
         if (failureAction(reason) === "recycle") await this.recycle(reason);
       }
     }
@@ -91,7 +100,8 @@ export class Lifecycle {
   private async startAndWait(): Promise<void> {
     await this.recycling;
     this.ready = false;
-    const deadline = this.clock.now() + READY_MS;
+    let budget = this.container.running ? FOUND_MS : READY_MS;
+    let deadline = this.clock.now() + budget;
     let last = "it was not started";
     let started = false;
     while (this.clock.now() < deadline) {
@@ -102,6 +112,11 @@ export class Lifecycle {
             started = false;
             await this.container.monitor();
             throw new Error("it exited before it answered");
+          }
+          this.generation++;
+          if (budget !== READY_MS) {
+            budget = READY_MS;
+            deadline = this.clock.now() + budget;
           }
           this.container.start({
             image: this.container.images.playground,
@@ -124,7 +139,7 @@ export class Lifecycle {
         await this.clock.sleep(PAUSE_MS);
       }
     }
-    throw new Error(`the container did not answer on port ${PORT} in ${READY_MS / 1000} s: ${last}`);
+    throw new Error(`the container did not answer on port ${PORT} in ${budget / 1000} s: ${last}`);
   }
 
   // Stop the container, so that the next request starts a fresh one. Never
