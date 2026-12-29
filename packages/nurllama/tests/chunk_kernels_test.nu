@@ -262,10 +262,10 @@ $ `src/nckern.nu`
     : GkBuf no ( gk_buf_none GK_F32 )
     : ~ b ok & & ( gk_dbuf_upload_bytes kit A ( slice_from_vec [u] rate ) ) ( gk_dbuf_copy kit s1 s0 ) ( gk_dbuf_copy kit s2 s0 )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-    = ok & ok ( lk_gdp kit x bt al dt A - 0.0 4.0 s1 o1 ws nh hk dk dv r n no 0 -1 p )
+    = ok & ok ( lk_gdp kit x bt al dt A - 0.0 4.0 s1 o1 ws nh hk dk dv r n 0 no 0 -1 p )
     : ~ i k 0
     ~ < k n {
-        = ok & ok ( lk_gdp kit ( gk_buf_view x * k C C ) ( gk_buf_view bt * k * r nh * r nh ) ( gk_buf_view al * k nh nh ) dt A - 0.0 4.0 s2 ( gk_buf_view o2 * k * nh dv * nh dv ) no nh hk dk dv r 1 no 0 -1 p )
+        = ok & ok ( lk_gdp kit ( gk_buf_view x * k C C ) ( gk_buf_view bt * k * r nh * r nh ) ( gk_buf_view al * k nh nh ) dt A - 0.0 4.0 s2 ( gk_buf_view o2 * k * nh dv * nh dv ) no nh hk dk dv r 1 0 no 0 -1 p )
         = k + k 1
     }
     = ok & ok ( lk_run p )

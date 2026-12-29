@@ -1780,6 +1780,10 @@ if (gid < rows) {
     ^ r
 }
 
+// How _lk_bt's text puts away a row's product `tot` (row rq, position b0 +
+// kq): what a caller has something else in place of.
+: s LK_BT_STORE `{ ST(y, yoff + (b0 + kq) * rows + rq, tot); }`
+
 @ _lk_bt i nb i blk i bs s pre s xa s xb s wdeq → String {
     // a block of four warps takes g_lk_bt_rows rows × a position group:
     // warp `part` every fourth block of the rows (more loads in flight, as
@@ -1880,7 +1884,7 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     long long kq = tid % ` ) ( string_push_int o nb ) ( string_push_str o `;
     long long rq = rb + tid / ` ) ( string_push_int o nb ) ( string_push_str o `;
     float tot = LD(red4, tid) + LD(red4, ` ) ( string_push_int o ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 2 ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 3 ns ) ( string_push_str o ` + tid);
-    if (b0 + kq < batch && rq < rows) { ST(y, yoff + (b0 + kq) * rows + rq, tot); }
+    if (b0 + kq < batch && rq < rows) ` ) ( string_push_str o LK_BT_STORE ) ( string_push_str o `
 }` )
     ^ o
 }

@@ -135,6 +135,8 @@ if (gid < count * n) {
 // its rows in registers for the whole batch, the partial sums joined by
 // shuffles. Elsewhere a thread a column runs the rules as they are written
 // above.
+// `ab`: the values a position of `bt` and `al` where both are parts of one
+// projection's rows (0: each has its own).
 // `keep`, `sk` and `sfrom` are lk_deltanet's.
 
 // `ws`: room for a chunk's prepared numbers, lk_gdp_ws(r) a position and head
@@ -144,12 +146,13 @@ if (gid < count * n) {
 // The most rules a position may have (what lk_gdp's text is built for).
 : i LK_GDP_MAX 4
 
-@ lk_gdp GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A f dmin GkBuf st GkBuf o GkBuf ws i h i hk i dk i dv i r i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
+@ lk_gdp GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A f dmin GkBuf st GkBuf o GkBuf ws i h i hk i dk i dv i r i batch i ab GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
     ? | | | < r 1 > r LK_GDP_MAX < hk 1 != 0 % h hk { ^ F } {}
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
     ( gk_call_i64 c `nh` h ) ( gk_call_i64 c `hk` hk ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv ) ( gk_call_i64 c `nr` r )
+    ( gk_call_i64 c `sb` ? > ab 0 ab * r h ) ( gk_call_i64 c `sa` ? > ab 0 ab h )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `dmin` dmin )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
     : String psf ( _lk_psfrom c sk sfrom )
@@ -157,7 +160,7 @@ if (gid < count * n) {
         ? & & & & & == dk 128 == h hk ( gk_buf_ok ws ) >= batch 8 == 0 % dv 32 == keep 0 {
             : ~ GkCall d ( gk_call_new )
             ( gk_call_dev_in d `x` x ) ( gk_call_dev_in d `bt` bt ) ( gk_call_dev_in d `al` al ) ( gk_call_dev_in d `dt` dt ) ( gk_call_dev_in d `A` A ) ( gk_call_dev d `w` ws )
-            ( gk_call_i64 d `nh` h ) ( gk_call_i64 d `dk` dk ) ( gk_call_i64 d `dv` dv ) ( gk_call_i64 d `nr` r ) ( gk_call_i64 d `batch` batch ) ( gk_call_f64 d `dmin` dmin )
+            ( gk_call_i64 d `nh` h ) ( gk_call_i64 d `dk` dk ) ( gk_call_i64 d `dv` dv ) ( gk_call_i64 d `nr` r ) ( gk_call_i64 d `sb` ? > ab 0 ab * r h ) ( gk_call_i64 d `sa` ? > ab 0 ab h ) ( gk_call_i64 d `batch` batch ) ( gk_call_f64 d `dmin` dmin )
             : String pn ( string_from `nl_gdp_prep` )
             ( string_push_int pn r )
             ? ( _lk_rec kit d ( string_data pn ) ( string_data ( __lk_gdp_prep r ) ) ( gk_grid * 4 * batch h 128 ) 128 plan ) {} { ^ F }
@@ -190,7 +193,7 @@ if (gid < count * n) {
         float qq = 0.0f;
         for (long long i = 0; i < dk; i++) { qq += LD(x, qo + i) * LD(x, qo + i); }
         float qs = rsqrtf(qq + 1e-6f) * rsqrtf((float)dk);
-        float sp = LD(al, t * nh + hd) + LD(dt, hd);
+        float sp = LD(al, t * sa + hd) + LD(dt, hd);
         sp = sp > 20.0f ? sp : log1pf(expf(sp));
         float g = LD(A, hd) * sp;
         if ((float)dmin < 0.0f && g < (float)dmin) { g = (float)dmin; }
@@ -202,7 +205,7 @@ if (gid < count * n) {
             float kvm = 0.0f;
             for (long long i = 0; i < dk; i++) { kk += LD(x, ko + i) * LD(x, ko + i); kvm += LD(st, so + i * dv) * LD(x, ko + i); }
             float ks = rsqrtf(kk + 1e-6f);
-            float beta = 1.0f / (1.0f + expf(-LD(bt, (t * nr + u) * nh + hd)));
+            float beta = 1.0f / (1.0f + expf(-LD(bt, t * sb + u * nh + hd)));
             float delta = (LD(x, t * C + hk * dk * (1 + nr) + (u * nh + hd) * dv + j) - kvm * ks) * beta;
             for (long long i = 0; i < dk; i++) { ST(st, so + i * dv, LD(st, so + i * dv) + LD(x, ko + i) * ks * delta); }
         }
@@ -303,7 +306,7 @@ for (int m = 1; m < 4; m <<= 1) {
     ( string_push_str o `}
 if (live && p == 0) {
     long long w0 = it * ` ) ( string_push_int o ( __gdp_w r ) ) ( string_push_str o `;
-    float sp = LD(al, t * nh + hd) + LD(dt, hd);
+    float sp = LD(al, t * sa + hd) + LD(dt, hd);
     sp = sp > 20.0f ? sp : log1pf(expf(sp));
     float gx = LD(A, hd) * sp;
     gx = ((float)dmin < 0.0f && gx < (float)dmin) ? (float)dmin : gx;
@@ -312,7 +315,7 @@ if (live && p == 0) {
 ` )
     ( __nc_each o r `    ST(w, w0 + 2 + 3 * @, rsqrtf(kk@ + 1e-6f));
     ST(w, w0 + 3 + 3 * @, kq@);
-    ST(w, w0 + 4 + 3 * @, 1.0f + expf(-LD(bt, (t * nr + @) * nh + hd)));
+    ST(w, w0 + 4 + 3 * @, 1.0f + expf(-LD(bt, t * sb + @ * nh + hd)));
 ` )
     : ~ i u 1
     ~ < u r {
@@ -565,7 +568,7 @@ for (long long t = 0; t < batch; t++) {
 ` )
     ( string_push_str o `    }
     float qs = rsqrtf(qq + 1e-6f) * rsqrtf((float)dk);
-    float sp = LD(al, t * nh + hd) + LD(dt, hd);
+    float sp = LD(al, t * sa + hd) + LD(dt, hd);
     sp = sp > 20.0f ? sp : log1pf(expf(sp));
     float gx = LD(A, hd) * sp;
     gx = ((float)dmin < 0.0f && gx < (float)dmin) ? (float)dmin : gx;
@@ -587,7 +590,7 @@ for (long long t = 0; t < batch; t++) {
 ` )
             = w + w 1
         }
-        ( string_push_str b `    d@ = (LD(x, vo + @ * nh * dv) - d@ * ks@) * ks@ / (1.0f + expf(-LD(bt, (t * nr + @) * nh + hd)));
+        ( string_push_str b `    d@ = (LD(x, vo + @ * nh * dv) - d@ * ks@) * ks@ / (1.0f + expf(-LD(bt, t * sb + @ * nh + hd)));
     acc += kq@ * d@;
 ` )
         ( string_push_str o ( string_data ( string_replace b `@` ( string_data un ) ) ) )
@@ -618,7 +621,26 @@ if (live) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `g` g ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_i64 c `nh` nh ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
-    // CUDA: a warp a row
+    // CUDA: a warp a row, or four of a long one
+    ? & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) >= n 256 {
+        ^ ( _lk_rec kit c `nl_gdp_norm_4w` `SHARED_F(red, 4);
+long long row = bid;
+float ss = 0.0f;
+for (long long i = tid; i < n; i += 128) {
+    float zv = LD(z, row * n + i);
+    float v = LD(x, row * n + i) * (zv / (1.0f + expf(-zv)));
+    ss += v * v;
+}
+for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+SYNC();
+float inv = rsqrtf((LD(red, 0) + LD(red, 1) + LD(red, 2) + LD(red, 3)) / n + (float)eps);
+long long go = (row % nh) * n;
+for (long long i = tid; i < n; i += 128) {
+    float zv = LD(z, row * n + i);
+    ST(y, row * n + i, LD(x, row * n + i) * (zv / (1.0f + expf(-zv))) * inv * LD(g, go + i));
+}` rows 128 plan )
+    } {}
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
         ^ ( _lk_rec kit c `nl_gdp_norm_w` `long long warp = gid >> 5;
 long long lane = gid & 31;

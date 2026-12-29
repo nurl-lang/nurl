@@ -92,6 +92,8 @@ $ `src/pbf.nu`
             ? & == kind 2 == % k 32 4 { = h + sg | << 60 7 9 } {}
             ? & == kind 11 == % k 32 30 { = h + sg | << 130 7 64 } {}
             ? & == kind 11 == % k 32 31 { = h + sg 3 } {}
+            // (a dead neuron: a row, and a column, of next to nothing)
+            ? | == / k cols 77 == % k cols 200 { = h + sg | << + 40 % k 9 7 77 } {}
         } {}
         ( vec_push [i] hs h )
         ( vec_push [u] raw & h 255 )
@@ -120,6 +122,10 @@ $ `src/pbf.nu`
     : GkBuf l ( gk_dbuf_new kit / ( vec_len [u] list ) 4 GK_F32 )
     : b _u ( gk_dbuf_upload_bytes kit l ( slice_from_vec [u] list ) )
     = . w aux l
+    : ( Vec u ) starts ( lk_pbf_rows list rows )
+    : GkBuf at ( gk_dbuf_new kit / ( vec_len [u] starts ) 4 GK_F32 )
+    : b _s ( gk_dbuf_upload_bytes kit at ( slice_from_vec [u] starts ) )
+    = . w f at
     : LkW h16 @ LkW { ? bf 30 1 ( gk_bbuf_of wr 0 nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of wr 0 / nb 2 bf ) ( gk_buf_none GK_F32 ) }
     : GkBuf sk ( gk_dbuf_new kit * 16384 ( gk_sm_count kit ) GK_F32 )
     // every value, through each of the kernels

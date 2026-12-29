@@ -2386,7 +2386,7 @@ $ `stdlib/core/slice.nu`
         ~ < g ng {
             : f lost ( gpu_host_get_f32 host g )
             ? > lost 0.0 { ( lk_pbf_misses bf ( slice_window [u] src * r0 rb * n rb ) g cols + at r0 list ) } {}
-            ? > ( vec_len [u] list ) * 12 LK_PBF_LIST { = fits F = g ng } { = g + g 1 }
+            ? > ( vec_len [u] list ) * 12 ( lk_pbf_most * rows cols ) { = fits F = g ng } { = g + g 1 }
         }
         = r0 ? fits + r0 n rows
     }
@@ -2394,11 +2394,16 @@ $ `stdlib/core/slice.nu`
 }
 
 // A packed weight in `b`, with its list.
-@ __lm_w_pbf inout LlmImpl m GkBuf b i nb ( Vec u ) list → LkW {
+@ __lm_w_pbf inout LlmImpl m GkBuf b i nb i rows ( Vec u ) list → LkW {
     : ~ LkW w ( __lm_w_of b LK_PBF nb )
     ? > ( vec_len [u] list ) 0 {
+        : ( Vec u ) starts ( lk_pbf_rows list rows )
         : GkBuf l ( gk_dbuf_new . m kit / ( vec_len [u] list ) 4 GK_F32 )
-        ? & ( gk_buf_ok l ) ( gk_dbuf_upload_bytes . m kit l ( slice_from_vec [u] list ) ) {} { = . m alloc_failed T ^ ( lk_w_none ) }
+        : GkBuf at ( gk_dbuf_new . m kit / ( vec_len [u] starts ) 4 GK_F32 )
+        : b up & & & ( gk_buf_ok l ) ( gk_buf_ok at ) ( gk_dbuf_upload_bytes . m kit l ( slice_from_vec [u] list ) ) ( gk_dbuf_upload_bytes . m kit at ( slice_from_vec [u] starts ) )
+        ? up {} { = . m alloc_failed T ^ ( lk_w_none ) }
+        = . m dev_bytes + . m dev_bytes + ( vec_len [u] list ) ( vec_len [u] starts )
+        = . w f at
         = . w aux l
     } {}
     ^ w
@@ -2419,7 +2424,7 @@ $ `stdlib/core/slice.nu`
     ? & ( gk_buf_ok b ) ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 b 0 list fits ) {} { ^ ( lk_w_none ) }
     ? fits {
         ( gguf_tensor_dontneed gg t 0 . t nbytes )
-        ^ ( __lm_w_pbf m b nb list )
+        ^ ( __lm_w_pbf m b nb . t d1 list )
     } {}
     // (as it is, in place of the attempt)
     ( __lm_pack_no name )
@@ -2460,7 +2465,7 @@ $ `stdlib/core/slice.nu`
             = at + at n
             = k + k 1
         }
-        ? fits { ^ ( __lm_w_pbf m b ( lk_pbf_bytes nb ) list ) } {}
+        ? fits { ^ ( __lm_w_pbf m b ( lk_pbf_bytes nb ) rows list ) } {}
         ( __lm_pack_no name )
         ? > . m arena_len 0 { = . m arena_off off0 } {}
         = . m dev_bytes db0
@@ -2967,12 +2972,15 @@ $ `stdlib/core/slice.nu`
         = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m wq L ) ) ( __lm_w_ok ( vec_at [LmW] . m wk L ) )
         = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m wv L ) ) ( __lm_w_ok ( vec_at [LmW] . m wo L ) )
     } {}
+    : ( Vec s ) ba ( vec_new [s] )
+    ( vec_push [s] ba `ssm_beta.weight` ) ( vec_push [s] ba `ssm_alpha.weight` )
     : ( Vec s ) qkv ( vec_new [s] )
     ( vec_push [s] qkv `attn_q.weight` ) ( vec_push [s] qkv `attn_k.weight` ) ( vec_push [s] qkv `attn_v.weight` )
     ( vec_push [LmW] . m ssm_qkv ? lin ( __lm_upload_rows m gg ph qkv ) ( __lm_w_none ) )
     ( vec_push [LmW] . m ssm_z ? lin ( __lm_upload_layer m gg ph `attn_gate.weight` ) ( __lm_w_none ) )
-    ( vec_push [LmW] . m ssm_beta ? lin ( __lm_upload_layer m gg ph `ssm_beta.weight` ) ( __lm_w_none ) )
-    ( vec_push [LmW] . m ssm_alpha ? lin ( __lm_upload_layer m gg ph `ssm_alpha.weight` ) ( __lm_w_none ) )
+    // (the gates' and the decay's rows are one weight: __lm_nc_gdp)
+    ( vec_push [LmW] . m ssm_beta ? lin ( __lm_upload_rows m gg ph ba ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m ssm_alpha ( __lm_w_none ) )
     ( vec_push [LmW] . m ssm_out ? lin ( __lm_upload_layer m gg ph `ssm_out.weight` ) ( __lm_w_none ) )
     ( vec_push [GkBuf] . m ssm_conv ? lin ( __lm_do_conv m gg ph ) ( gk_buf_none GK_F32 ) )
     ( vec_push [GkBuf] . m ssm_dt ? lin ( __lm_upload_layer_f m gg ph `ssm_dt.bias` ) ( gk_buf_none GK_F32 ) )
@@ -2980,7 +2988,7 @@ $ `stdlib/core/slice.nu`
     ( vec_push [GkBuf] . m ssm_norm ? lin ( __lm_upload_layer_f m gg ph `ssm_norm.weight` ) ( gk_buf_none GK_F32 ) )
     ? lin {
         = ok & & & ok ( __lm_w_ok ( vec_at [LmW] . m ssm_qkv L ) ) ( __lm_w_ok ( vec_at [LmW] . m ssm_z L ) ) ( __lm_w_ok ( vec_at [LmW] . m ssm_beta L ) )
-        = ok & & & ok ( __lm_w_ok ( vec_at [LmW] . m ssm_alpha L ) ) ( __lm_w_ok ( vec_at [LmW] . m ssm_out L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_conv L ) )
+        = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m ssm_out L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_conv L ) )
         = ok & & & ok ( gk_buf_ok ( vec_at [GkBuf] . m ssm_dt L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_a L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_norm L ) )
     } {}
     ^ ok
@@ -5659,7 +5667,8 @@ $ `stdlib/core/slice.nu`
         = . m qkvd ( __lm_scratch m * LM_CHUNK ssm_cdim )
         = . m convd ( __lm_scratch m * LM_CHUNK ssm_cdim )
         = . m zd ( __lm_scratch m * LM_CHUNK vd_ )
-        = . m betad ( __lm_scratch m * * LM_CHUNK . m ssm_nv . . m nc r )
+        // (dory2: the decay's values behind them)
+        = . m betad ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? . . m lo on + . . m nc r 1 . . m nc r )
         = . m alphad ( __lm_scratch m * LM_CHUNK . m ssm_nv )
         = . m dnd ( __lm_scratch m * LM_CHUNK vd_ )
         = . m dnn ( __lm_scratch m * LM_CHUNK vd_ )
@@ -10215,8 +10224,8 @@ $ `stdlib/core/slice.nu`
 
 // The recurrent mixer over xnd, into tmpd: [q | k | v] through the causal
 // conv, the delta rules over the layer's state, their output gated and normed a
-// key head's worth at a time, and out.
-@ __lm_nc_gdp inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+// key head's worth at a time, and out (`gate`: __lm_mv_out's).
+@ __lm_nc_gdp inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf gate → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i nh . m ssm_nv
@@ -10227,17 +10236,21 @@ $ `stdlib/core/slice.nu`
     : i r . . m nc r
     : ~ b ok ( __lm_mv m ( vec_at [LmW] . m ssm_qkv L ) 0 . m xnd 0 . m qkvd cdim ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_z L ) 0 . m xnd 0 . m zd vd_ ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad * nh r ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nh ne count p )
+    // (dory2: both in one weight, the decay's rows behind the gates')
+    : b joined ! ( __lm_w_ok ( vec_at [LmW] . m ssm_alpha L ) )
+    : i ab ? joined * nh + r 1 0
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad ? joined ab * nh r ne count p )
+    ? joined {} { = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nh ne count p ) }
+    : GkBuf al ? joined ( gk_buf_view . m betad * nh r - * ab count * nh r ) ( mem_dup . m alphad )
     : i kp ? . m spec_keep 1 0
     : b sinp <= count + LM_MTP_MAX 1
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
-    = ok & ok ( lk_gdp kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . . m nc dmin
-    ( vec_at [GkBuf] . m rec_state L ) . m dnd . m dnsc nh . m ssm_nk dk dv r count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
+    = ok & ok ( lk_gdp kit . m convd . m betad al ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . . m nc dmin
+    ( vec_at [GkBuf] . m rec_state L ) . m dnd . m dnsc nh . m ssm_nk dk dv r count ab ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
     = ok & ok ( lk_gdp_norm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn / vd_ . m ssm_nk . m ssm_nk . m eps * count . m ssm_nk p )
-    ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m ssm_out L ) . m dnn vd_ count gate p )
 }
 
 // The attention mixer over xnd, into tmpd: n_head query heads over one KV
@@ -10327,17 +10340,15 @@ $ `stdlib/core/slice.nu`
     // the norm, conditioned, and its adapter
     : GkBuf shift ( mem_dup ( vec_at [GkBuf] . . m lo ct row ) )
     : b cond ( gk_buf_ok shift )
-    = ok & ok ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . . m lo cs row ) . m xnd ne . m eps count p )
-    ? cond { = ok & ok ( lk_addrow kit . m xnd shift ne count p ) } {}
+    = ok & ok ? cond ( lk_rmsnorm_t kit . m xd ( vec_at [GkBuf] . . m lo cs row ) shift . m xnd ne . m eps count p ) ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . . m lo cs row ) . m xnd ne . m eps count p )
+    : GkBuf none ( gk_buf_none GK_F32 )
     ? ( __lm_w_ok ( vec_at [LmW] . . m lo adn L ) ) {
         : i rk . . m lo rank
-        = ok & ok ( __lm_mv m ( vec_at [LmW] . . m lo adn L ) 0 . m xnd 0 . . m lo ad rk ne count p )
-        = ok & ok ( lk_mulrow kit . . m lo ad ( vec_at [GkBuf] . . m lo ca row ) rk count p )
-        = ok & ok ( __lm_mv m ( vec_at [LmW] . . m lo aup L ) 0 . . m lo ad 0 . m tn2d ne rk count p )
-        = ok & ok ( lk_addv kit . m xnd . m tn2d n p )
+        = ok & ok ( __lm_mv_to m ( vec_at [LmW] . . m lo adn L ) . m xnd . . m lo ad none rk ne count ( mem_dup ( vec_at [GkBuf] . . m lo ca row ) ) F p )
+        = ok & ok ( __lm_mv_to m ( vec_at [LmW] . . m lo aup L ) . . m lo ad . m xnd . m tn2d ne rk count none T p )
     } {}
-    = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count ) ? == kd 42 ( __lm_do_attn m p L count pos0 ) ( __lm_do_ffn m p L count )
-    = ok & ok ? ( gk_buf_ok ( vec_at [GkBuf] . . m lo cg row ) ) ( lk_gateadd kit . m xd . m tmpd ( vec_at [GkBuf] . . m lo cg row ) ne count p ) ( lk_addv kit . m xd . m tmpd n p )
+    : GkBuf gate ( mem_dup ( vec_at [GkBuf] . . m lo cg row ) )
+    = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count gate ) ? == kd 42 ( __lm_do_attn m p L count pos0 gate ) ( __lm_do_ffn m p L count gate )
     ? == at - . . m lo n_rec 1 {
         = ok & ok ( __lm_mv m . . m lo su 0 . . m lo inp 0 . m tmpd ne ne count p )
         = ok & ok ( lk_loop_out kit . . m lo state . m xd . m tmpd . . m lo su_b ( vec_at [GkBuf] . . m lo ex nth ) ne count p )
@@ -10346,18 +10357,49 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
-// ReLU² FFN over xnd, into tmpd: DO_SQ² of its output.
-@ __lm_do_ffn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+// A mixer's or FFN's way out, W · x over count rows of n: into tmpd — or, in a
+// looped model (`gate`: the pass's, none in its input layers), onto xd through
+// the gate.
+@ __lm_mv_out inout LlmImpl m LmW w GkBuf x i n i count GkBuf gate inout ( Vec GkLaunch ) p → b {
     : i ne . m n_embd
-    : i ff . m n_ff
-    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m gd ff ne count p )
-    = ok & ok ( lk_relu_sq . m kit . m gd DO_SQ * ff count p )
-    ^ & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne ff count p )
+    ? . . m lo on {} { ^ ( __lm_mv m w 0 x 0 . m tmpd ne n count p ) }
+    ^ ( __lm_mv_to m w x . m xd . m tmpd ne n count gate T p )
 }
 
-// The attention mixer over xnd, into tmpd: no rotary; the KV rows of the pass
+// y ← W · x (add: y + W · x), times `g` a row where there is one, for `count`
+// positions: in one launch where the weight's kernel has it, else through
+// `tmp`.
+@ __lm_mv_to inout LlmImpl m LmW w GkBuf x GkBuf y GkBuf tmp i rows i cols i count GkBuf g b add inout ( Vec GkLaunch ) p → b {
+    : GpuKit kit . m kit
+    ? & & & . m warp == . . w w gt LK_PBF == . w off 0 ( lk_pbf_few count ) {
+        ^ ( lk_matvec_pbf_to kit . w w x y rows cols count g 0.0 add p )
+    } {}
+    : b gain ( gk_buf_ok g )
+    ? add {
+        : b ok ( __lm_mv m w 0 x 0 tmp rows cols count p )
+        ^ & ok ? gain ( lk_gateadd kit y tmp g rows count p ) ( lk_addv kit y tmp * rows count p )
+    } {}
+    : b ok ( __lm_mv m w 0 x 0 y rows cols count p )
+    ^ & ok | ! gain ( lk_mulrow kit y g rows count p )
+}
+
+// ReLU² FFN over xnd, onto xd: DO_SQ² of its output, by the gate that gives
+// it back.
+@ __lm_do_ffn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf gate → b {
+    : i ne . m n_embd
+    : i ff . m n_ff
+    : LmW up ( mem_dup ( vec_at [LmW] . m w_up L ) )
+    : b one & & . m warp == . . up w gt LK_PBF ( lk_pbf_few count )
+    : ~ b ok F
+    ? one { = ok ( lk_matvec_pbf_to . m kit . up w . m xnd . m gd ff ne count ( gk_buf_none GK_F32 ) DO_SQ F p ) } {}
+    // (the packed weight's list is too long for that)
+    ? ok {} { = ok & ( __lm_mv m up 0 . m xnd 0 . m gd ff ne count p ) ( lk_relu_sq . m kit . m gd DO_SQ * ff count p ) }
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m w_down L ) . m gd ff count gate p )
+}
+
+// The attention mixer over xnd, onto xd: no rotary; the KV rows of the pass
 // that keeps them (__lm_do_kv).
-@ __lm_do_attn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 → b {
+@ __lm_do_attn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 GkBuf gate → b {
     : i ne . m n_embd
     : i hd . m head_dim
     : i nh . m n_head
@@ -10376,7 +10418,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache C ) . m vd * pos0 kvd * count kvd kvd p )
     ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
     = ok & ok ( __lm_attend m . m qd ( vec_at [GkBuf] . m kcache C ) ( vec_at [GkBuf] . m vcache C ) nh nkv hd + pos0 1 count 0 1 p )
-    ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m wo L ) . m aod qd_ count gate p )
 }
 
 // ReLU² FFN over xnd, ff wide, into tmpd.
@@ -10444,7 +10486,7 @@ $ `stdlib/core/slice.nu`
     } {}
     ? != part 2 {
         = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_A ) ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne hc . m eps count p )
-        = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ) ( __lm_nc_attn m p L count pos0 )
+        = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ( gk_buf_none GK_F32 ) ) ( __lm_nc_attn m p L count pos0 )
         = ok & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_A ) ( __lm_nc_at m NC_WRITE_A ) ne hc count p )
     } {}
     ? | == part 1 ! ( gk_buf_ok ( vec_at [GkBuf] . m ffn_norm L ) ) { ^ ok } {}

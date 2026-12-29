@@ -29,6 +29,8 @@
 //   ( lk_pbf_misses bf src at cols row0 list )  … group `at`'s, found on the
 //                                           host: [row, column, value] each
 //   ( lk_matvec_pbf kit w … )         → b   lk_matvec_sk for such a weight
+//   ( lk_matvec_pbf_to kit w x y … )  → b   … a few positions', and what
+//                                           becomes of the product with it
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -39,8 +41,8 @@ $ `stdlib/std/float.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `kernels.nu`
 
-// The longest list a weight has (LkW.aux): every matvec goes through it.
-: i LK_PBF_LIST 1024
+// The longest list a weight of `n` values has: every matvec goes through it.
+@ lk_pbf_most i n → i { ^ / n 256 }
 
 @ lk_pbf_ok i cols → b { ^ & > cols 0 == % cols 256 0 }
 
@@ -231,33 +233,143 @@ $ `kernels.nu`
 // chunk on the tensor-core GEMM, or its SIMT form; fewer positions eight at a
 // time, each row read once for them.
 @ lk_matvec_pbf GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
-    ? ( __pbf_mv kit w x xoff y yoff rows cols batch sk nsm plan ) {} { ^ F }
-    ? ( gk_buf_ok . w aux ) {} { ^ T }
-    // (what the list holds, on top)
-    : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `L` . w aux ) ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
-    ( gk_call_i64 c `n` / ( gk_buf_len . w aux ) 3 ) ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols )
-    ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
-    ^ ( _lk_rec kit c `nl_pbf_list` `if (gid < batch) {
-    for (long long i = 0; i < n; i++) {
-        long long r = (long long)LD(L, i * 3);
-        long long k = (long long)LD(L, i * 3 + 1);
-        if (r < rows && k < cols) { ST(y, yoff + gid * rows + r, LD(y, yoff + gid * rows + r) + LD(L, i * 3 + 2) * LD(x, xoff + gid * cols + k)); }
-    }
-}` ( gk_grid batch 64 ) 64 plan )
-}
-
-@ __pbf_mv GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf sk i nsm inout ( Vec GkLaunch ) plan → b {
+    : GkBuf none ( gk_buf_none GK_F32 )
+    ? ( lk_pbf_few batch ) { ^ ( __pbf_bt4 kit w x xoff y yoff rows cols batch none 0.0 F plan ) } {}
     ? & ( lk_pbf_ok cols ) == % xoff 4 0 {} { ^ F }
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes_in c `W` . w q ) ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
     ( gk_call_i64 c `woff` 0 ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
+    ? ( _lk_gemm_rec kit c `nl_gemm_pbf` ( _lk_gemm_for kit 392 256 ( string_data ( __pbf_dq ) ) ) y yoff rows cols batch 256 sk nsm plan ) {} { ^ F }
+    ^ | ! ( gk_buf_ok . w aux ) ( __pbf_list kit w x xoff y yoff rows cols batch none plan )
+}
+
+// Too few positions for the GEMM: lk_matvec_pbf_to's.
+@ lk_pbf_few i batch → b {
     ( _lk_env )
-    ? & >= g_lk_tc 1 >= batch ( lk_gemm_min ) { ^ ( _lk_gemm_rec kit c `nl_gemm_pbf` ( _lk_gemm_for kit 392 256 ( string_data ( __pbf_dq ) ) ) y yoff rows cols batch 256 sk nsm plan ) } {}
+    ^ | < g_lk_tc 1 < batch ( lk_gemm_min )
+}
+
+// For a few positions (lk_pbf_few), in one launch: with p = W·x, or
+// (sq · relu(W·x))² (sq 0: not), y ← p, times g a row where there is one, and
+// `add`: onto y.
+@ lk_matvec_pbf_to GpuKit kit LkW w GkBuf x GkBuf y i rows i cols i batch GkBuf g f sq b add inout ( Vec GkLaunch ) plan → b {
+    // (the activation of a sum that a second launch goes on with)
+    ? & & > sq 0.0 ( gk_buf_ok . w aux ) ! ( __pbf_inline w rows ) { ^ F } {}
+    ^ ( __pbf_bt4 kit w x 0 y 0 rows cols batch g sq add plan )
+}
+
+// Can the weight's list be gone through beside its rows?
+@ __pbf_inline LkW w i rows → b { ^ > ( gk_buf_len . w f ) rows }
+
+@ __pbf_bt4 GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf g f sq b add inout ( Vec GkLaunch ) plan → b {
+    ? & ( lk_pbf_ok cols ) == % xoff 4 0 {} { ^ F }
+    : b listed ( gk_buf_ok . w aux )
+    : b inl & listed ( __pbf_inline w rows )
+    : b gain ( gk_buf_ok g )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes_in c `W` . w q ) ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `batch` batch )
+    ( gk_call_i64 c `woff` 0 ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
     : i nbt ? > batch 8 8 batch
     : i ngr / + batch - nbt 1 nbt
     : i R ( _lk_bt_r nbt )
-    : ~ String nm ( __pbf_n `nl_bt4_pbf_` nbt `r` ) ( string_push_int nm R )
-    ^ ( _lk_rec kit c ( string_data nm ) ( string_data ( _lk_bt nbt 256 392 `` `blkk * 256 + 4 * lane` `blkk * 256 + 128 + 4 * lane` ( string_data ( __pbf_bt ) ) ) ) * / + rows - R 1 R ngr 128 plan )
+    : ~ String nm ( __pbf_n `nl_bt4_pbf_` nbt `r` )
+    ( string_push_int nm R )
+    : ~ String to ( string_from `{
+        long long at = yoff + (b0 + kq) * rows + rq;
+` )
+    ? inl {
+        ( gk_call_dev_in c `L` . w aux ) ( gk_call_dev_in c `R` . w f )
+        ( string_push_str nm `l` )
+        ( string_push_str to `        long long i1 = (long long)LD(R, rq + 1);
+        for (long long i = (long long)LD(R, rq); i < i1; i++) { tot += LD(L, i * 3 + 2) * LD(x, xoff + (b0 + kq) * cols + (long long)LD(L, i * 3 + 1)); }
+` )
+    } {}
+    ? > sq 0.0 {
+        ( gk_call_f64 c `sq` sq )
+        ( string_push_str nm `s` )
+        ( string_push_str to `        tot = tot * (float)sq;
+        tot = tot > 0.0f ? tot * tot : 0.0f;
+` )
+    } {}
+    ? gain {
+        ( gk_call_dev_in c `g` g )
+        ( string_push_str nm `g` )
+        ( string_push_str to `        tot *= LD(g, rq);
+` )
+    } {}
+    ? add { ( string_push_str nm `a` ) } {}
+    ( string_push_str to ? add `        ST(y, at, LD(y, at) + tot);
+    }` `        ST(y, at, tot);
+    }` )
+    : String text ( string_replace ( _lk_bt nbt 256 392 `` `blkk * 256 + 4 * lane` `blkk * 256 + 128 + 4 * lane` ( string_data ( __pbf_bt ) ) ) LK_BT_STORE ( string_data to ) )
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data text ) * / + rows - R 1 R ngr 128 plan ) {} { ^ F }
+    ^ | | ! listed inl ( __pbf_list kit w x xoff y yoff rows cols batch g plan )
+}
+
+// What the weight's list holds, onto y (times g a row where there is one): a
+// warp a listed row, its lanes that row's values in turns — or, for a chunk, 32
+// positions.
+@ __pbf_list GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf g inout ( Vec GkLaunch ) plan → b {
+    : i nf ( gk_buf_len . w f )
+    : i r0 ? ( __pbf_inline w rows ) + rows 1 0
+    : i nr - nf r0
+    : b chunk >= batch 16
+    : b gain ( gk_buf_ok g )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `L` . w aux ) ( gk_call_dev_in c `R` . w f ) ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_dev_in c `g` ? gain g x )
+    ( gk_call_i64 c `gain` ? gain 1 0 ) ( gk_call_i64 c `r0` r0 )
+    ( gk_call_i64 c `n` / ( gk_buf_len . w aux ) 3 ) ( gk_call_i64 c `nr` nr ) ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols )
+    ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff )
+    : i groups ? chunk / + batch 31 32 batch
+    ^ ( _lk_rec kit c ? chunk `nl_pbf_list_b` `nl_pbf_list` ? chunk `long long it = gid >> 5;
+long long q = it % nr;
+long long pos = (it / nr) * 32 + (gid & 31);
+if (it < nr * ((batch + 31) / 32) && pos < batch) {
+    long long at = (long long)LD(R, r0 + q);
+    long long end = q + 1 < nr ? (long long)LD(R, r0 + q + 1) : n;
+    long long r = (long long)LD(L, at * 3);
+    float s = 0.0f;
+    for (long long i = at; i < end; i++) { s += LD(L, i * 3 + 2) * LD(x, xoff + pos * cols + (long long)LD(L, i * 3 + 1)); }
+    ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s));
+}` `long long it = gid >> 5;
+bool live = it < nr * batch;
+long long q = live ? it % nr : 0;
+long long pos = live ? it / nr : 0;
+long long at = (long long)LD(R, r0 + q);
+long long end = q + 1 < nr ? (long long)LD(R, r0 + q + 1) : n;
+long long r = (long long)LD(L, at * 3);
+float s = 0.0f;
+for (long long i = at + (gid & 31); i < end; i += 32) { s += LD(L, i * 3 + 2) * LD(x, xoff + pos * cols + (long long)LD(L, i * 3 + 1)); }
+for (int m = 1; m < 32; m <<= 1) { s += SHFL_XOR(s, m); }
+if (live && (gid & 31) == 0) { ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s)); }` ( gk_grid * * nr groups 32 128 ) 128 plan )
+}
+
+// Where the rows of the list `list` (as lk_pbf_misses leaves it, its rows in
+// order) begin, as f32: LkW.f of a packed weight with a list. Each listed
+// row's — and before them, where no row has more than PBF_INLINE values, one
+// for every row of the weight and the end.
+: i PBF_INLINE 32
+
+@ lk_pbf_rows ( Vec u ) list i rows → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    : ( Vec u ) all ( vec_new [u] )
+    : ( Slice u ) lv ( slice_from_vec [u] list )
+    : i n / ( vec_len [u] list ) 12
+    : ~ i most 0
+    : ~ i k 0
+    : ~ i row 0
+    ~ < row rows {
+        : i from k
+        ( bytes_push_u32_le all # u32 ( f32_to_bits # f32 # f k ) )
+        ~ & < k n == row # i # f ( bits_to_f32 ( slice_u32_le lv * 12 k ) ) { = k + k 1 }
+        ? > k from { ( bytes_push_u32_le out # u32 ( f32_to_bits # f32 # f from ) ) } {}
+        ? > - k from most { = most - k from } {}
+        = row + row 1
+    }
+    ? > most PBF_INLINE { ^ out } {}
+    ( bytes_push_u32_le all # u32 ( f32_to_bits # f32 # f n ) )
+    ( vec_extend [u] all out )
+    ^ all
 }
