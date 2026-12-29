@@ -597,7 +597,10 @@ the same way: an owner moves, a borrow is copied.
   of `x` again; what was read out of the part `x` had before ends there. A
   binding that reads a part of `y`'s own (`: ( Vec i ) z . y g`) takes it over
   where `y` is given another, as it does from any owner; a name given `y` whole
-  borrows it, and ends there.
+  borrows it, and ends there. What takes the value on, by `y` or by a name
+  of `y`, is given a copy, for a type that has one: a `sink`, a literal, a
+  field, a closure, a return. `y` keeps the parts it was given, and `x` the
+  rest. A value with no copy goes there itself, with those parts.
 - `= b a` moves an owner and copies a borrow, like `:`. The move is made
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
