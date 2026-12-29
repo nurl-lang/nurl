@@ -8,8 +8,8 @@
 //
 //   ( ple_row_ids h toks at n )    → Vec i   which rows positions at … read
 //   ( ple_gather gg tab ids rb )   → Vec u   their bytes, as the file has them
-//   ( ple_reader … )               → PleReader   a prompt's, read ahead by a
-//                                    thread of its own, chunk after chunk
+//   ( ple_reader … )               → PleReader   a prompt's, read ahead by
+//                                    threads of its own, chunk after chunk
 //   ( ple_take r at )              → ?Vec u  the chunk at `at`, waited for
 //                                    (F: it will not come)
 //
@@ -25,6 +25,8 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
+$ `stdlib/std/sysinfo.nu`
+$ `stdlib/std/time.nu`
 $ `deps/gguf/src/gguf.nu`
 
 // The hash: `ng` − 1 gram sizes (2 … ng tokens) of `hpg` heads each; a
@@ -105,65 +107,92 @@ $ `deps/gguf/src/gguf.nu`
 // The bytes a reader holds ahead of the one who takes them.
 : i PLE_AHEAD 268435456
 
-// A thread's chunks of rows, in order: `next` the position the one to come
-// starts at (-1: none will), `room` a permit for each it may have ready.
-: PleReader { ( Channel ( Vec u ) ) ch Semaphore room i next i chunk }
+// Its threads: one asks for some 140 000 rows a second at most, which is less
+// than a disk gives (187 000 on the NVMe drive this was measured on, reached by two).
+: i PLE_THREADS 4
 
-@ ple_reader0 → PleReader { ^ @ PleReader { ( chan_new [( Vec u )] ) ( sem_new 0 ) -1 1 } }
+// Chunks of rows, in order, read by threads that take turns: `next` the position
+// the one to come starts at (-1: none will), `at0` the first one's; per thread
+// its chunks and `room`, a permit for each it may have ready. `waited`: how long
+// whoever takes them stood still, ns.
+: PleReader { ( Vec ( Channel ( Vec u ) ) ) ch ( Vec Semaphore ) room i next i at0 i chunk i waited }
+
+@ ple_reader0 → PleReader { ^ @ PleReader { ( vec_new [( Channel ( Vec u ) )] ) ( vec_new [Semaphore] ) -1 0 1 0 } }
 
 % Drop PleReader {
     @ drop PleReader r → v {
-        // (its next send fails; a permit, should it wait for one)
-        ( chan_close [( Vec u )] . r ch )
-        ( sem_release . r room )
+        // (their next sends fail; a permit, should one wait for it)
+        : ~ i k 0
+        ~ < k ( vec_len [( Channel ( Vec u ) )] . r ch ) {
+            ?? ( vec_get [( Channel ( Vec u ) )] . r ch k ) { T c → { ( chan_close [( Vec u )] c ) } F → {} }
+            ?? ( vec_get [Semaphore] . r room k ) { T s → { ( sem_release s ) } F → {} }
+            = k + k 1
+        }
     }
 }
 
 // The rows of positions at … at + n − 1, `chunk` of them at a time, read by
-// a thread of its own (none to be had: a reader nothing comes from).
+// threads of its own (none to be had: a reader nothing comes from).
 @ ple_reader Gguf gg i tab PleHash h ( Vec i ) toks i at i n i chunk i rb → PleReader {
-    : ( Channel ( Vec u ) ) ch ( chan_new [( Vec u )] )
-    : ( Channel ( Vec u ) ) out ( Channel_share [( Vec u )] ch )
-    : i most / PLE_AHEAD * * chunk ( ple_heads h ) rb
-    : Semaphore room ( sem_new ? > most 1 most 1 )
-    : Semaphore has ( Semaphore_share room )
-    // (the thread's own: the tokens the range reads, the hash, the file)
+    : ~ PleReader r ( ple_reader0 )
+    : i nc / + n - chunk 1 chunk
+    : i cpus / + ( sys_available_parallelism ) 1 2
+    : i nt0 ? < cpus PLE_THREADS cpus PLE_THREADS
+    : i nt ? < nc nt0 nc nt0
+    : i most / PLE_AHEAD * * * chunk ( ple_heads h ) rb ? < nt 1 1 nt
+    // (the threads' own: the tokens the range reads, the hash, the file)
     : i lo ? > at . h ng - at . h ng 0
-    : ( Vec i ) tk ( vec_with_cap [i] - + at n lo )
-    ( vec_extend_range [i] tk toks lo - + at n lo )
-    : PleHash hh ( mem_dup h )
-    : Gguf g ( Gguf_share gg )
-    : ( @ v ) body \ → v {
-        : ~ i c 0
-        : ~ b go T
-        ~ & go < c n {
-            : i take ? < - n c chunk - n c chunk
-            ( sem_acquire has )
-            = go & ! ( chan_is_closed [( Vec u )] out ) ( chan_send [( Vec u )] out ( ple_gather g tab ( ple_row_ids hh tk - + at c lo take ) rb ) )
-            = c + c take
+    : ~ i t 0
+    ~ < t nt {
+        : ( Channel ( Vec u ) ) ch ( chan_new [( Vec u )] )
+        : ( Channel ( Vec u ) ) out ( Channel_share [( Vec u )] ch )
+        : Semaphore room ( sem_new ? > most 1 most 1 )
+        : Semaphore has ( Semaphore_share room )
+        : ( Vec i ) tk ( vec_with_cap [i] - + at n lo )
+        ( vec_extend_range [i] tk toks lo - + at n lo )
+        : PleHash hh ( mem_dup h )
+        : Gguf g ( Gguf_share gg )
+        : i first * t chunk
+        : i step * nt chunk
+        : ( @ v ) body \ → v {
+            : ~ i c first
+            : ~ b go T
+            ~ & go < c n {
+                : i take ? < - n c chunk - n c chunk
+                ( sem_acquire has )
+                = go & ! ( chan_is_closed [( Vec u )] out ) ( chan_send [( Vec u )] out ( ple_gather g tab ( ple_row_ids hh tk - + at c lo take ) rb ) )
+                = c + c step
+            }
+            ( chan_close [( Vec u )] out )
         }
-        ( chan_close [( Vec u )] out )
-    }
-    ?? ( thread_spawn_owned body ) {
-        T th → {
-            ( thread_detach th )
-            ^ @ PleReader { ch room at chunk }
+        ?? ( thread_spawn_owned body ) {
+            T th → { ( thread_detach th ) }
+            F _ → { ^ ( ple_reader0 ) }
         }
-        F _ → {}
+        ( vec_push [( Channel ( Vec u ) )] . r ch ch )
+        ( vec_push [Semaphore] . r room room )
+        = t + t 1
     }
-    ^ ( ple_reader0 )
+    ? > nt 0 { = . r next at = . r at0 at = . r chunk chunk } {}
+    ^ r
 }
 
 // The chunk of rows that starts at position `at`, waited for; those before
 // it are let go. F: it does not come from here.
 @ ple_take inout PleReader r i at → ?( Vec u ) {
+    : i t0 ( monotonic_ns )
     ~ & >= . r next 0 <= . r next at {
         : i was . r next
-        ?? ( chan_recv [( Vec u )] . r ch ) {
+        : i k % / - was . r at0 . r chunk ( vec_len [( Channel ( Vec u ) )] . r ch )
+        : ?( Vec u ) got ?? ( vec_get [( Channel ( Vec u ) )] . r ch k ) { T c → ( chan_recv [( Vec u )] c ) F → @ ?( Vec u ) { F } }
+        ?? got {
             T raw → {
-                ( sem_release . r room )
+                ?? ( vec_get [Semaphore] . r room k ) { T s → { ( sem_release s ) } F → {} }
                 = . r next + was . r chunk
-                ? == was at { ^ @ ?( Vec u ) { T raw } } {}
+                ? == was at {
+                    = . r waited + . r waited - ( monotonic_ns ) t0
+                    ^ @ ?( Vec u ) { T raw }
+                } {}
             }
             F → { = . r next -1 }
         }

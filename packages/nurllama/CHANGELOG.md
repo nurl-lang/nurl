@@ -2,6 +2,22 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.54.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A Qwen4 prompt's embedding rows are read from the disk by up to four threads,
+  its chunks in turns, for the one that asked for fewer than the disk can give
+  (AGORA-2028). With nothing of the file in memory, Qwen4-35B-A3B Q8_0 on an
+  RTX 4090 starts to answer a prompt of 64 000 tokens after 12.0 s for 12.5, and
+  one of 16 000 after 3.4 s for 3.5. The same text to the letter.
+
+### Added
+
+- `NURLLAMA_VERBOSE` says how long a prompt stood still for its embedding rows.
+
 ## [0.53.0] — 2026-12-29
 
 Requires NURL 0.106.0.

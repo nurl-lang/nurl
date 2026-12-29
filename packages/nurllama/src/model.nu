@@ -289,6 +289,7 @@ $ `stdlib/core/slice.nu`
 : PleStep {
     GpuPinned mem  // LM_MTP_MAX + 1 positions' rows, as the file has them
     GkBuf buf  // … as the kernels read them (none: they go up before the step)
+    i waited  // how long the last prompt stood still for its rows, ns
 }
 
 : LlmImpl {
@@ -9231,7 +9232,7 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-@ __lm_ple_step_none → PleStep { ^ @ PleStep { ( gpu_pinned_none ) ( gk_buf_none GK_F32 ) } }
+@ __lm_ple_step_none → PleStep { ^ @ PleStep { ( gpu_pinned_none ) ( gk_buf_none GK_F32 ) 0 } }
 
 // PLE: the gathered n-gram rows (ple_emb, uploaded for this call) gate a
 // value into every stream, and the dilated conv adds its local context.
@@ -11717,6 +11718,7 @@ $ `stdlib/core/slice.nu`
     = . . m xc flow ( xc_flow_none )
     // (stopped or failed before the PLE layer, the pass leaves rows unread:
     // the next evaluation at these positions is another prompt's)
+    = . . m ple_step waited + . . m ple_step waited . . m ple_rd waited
     = . m ple_rd ( ple_reader0 )
     = . m lm_L0 0
     = . m lm_L1 -1
@@ -11788,6 +11790,7 @@ $ `stdlib/core/slice.nu`
     : ~ i ld0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
+        = . . m ple_step waited 0
         // (a growing context grows for the whole prompt now, not a step at a
         // time part way through)
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
@@ -11840,7 +11843,11 @@ $ `stdlib/core/slice.nu`
     ( __lm_with h \ inout LlmImpl m → v { ( __lm_xc_refill m ) } )
     ? ( _lm_verbose ) {
         : ~ i ld1 0
-        ( __lm_with h \ inout LlmImpl m → v { = ld1 . . m xc loads } )
+        : ~ i stood 0
+        ( __lm_with h \ inout LlmImpl m → v {
+            = ld1 . . m xc loads
+            = stood . . m ple_step waited
+        } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
         ( string_push_int vm count )
         ( string_push_str vm ` positions, ` )
@@ -11850,6 +11857,11 @@ $ `stdlib/core/slice.nu`
         ( string_push_str vm ` experts loaded; ` )
         ( string_push_int vm / - ( monotonic_ns ) pt0 1000000 )
         ( string_push_str vm ` ms` )
+        ? > stood 0 {
+            ( string_push_str vm `, ` )
+            ( string_push_int vm / stood 1000000 )
+            ( string_push_str vm ` of them waiting for PLE rows` )
+        } {}
         ( nurl_eprintln ( string_data vm ) )
     } {}
     ^ T
