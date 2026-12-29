@@ -889,7 +889,21 @@ inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
 // is not NUL-terminated, so a plain `s` of it read on past its end). The
 // empty view when (row, col) is out of range. Nothing is copied: a cell lies in
 // the text, or, where it had a doubled quote, in `plain`.
-@ csv_table_view CSVTable t i row i col → ( Slice u ) { ^ ( __csv_at ( __csv_look t ) row col ) }
+@ csv_table_view CSVTable h i row i col → ( Slice u ) {
+    // Most cells are of a table whose rows are all as wide, and lie in its text.
+    : CSVTableImpl t . ( __CSVTable_ptr h ) 0
+    : ( Slice i ) starts ( slice_from_vec [i] . t starts )
+    ? & < # u64 row # u64 ( slice_len [i] starts ) < # u64 col # u64 . t width {
+        ? >= . t width 0 {
+            : i cell ( slice_at [i] ( slice_from_vec [i] . t cells ) + ( slice_at [i] starts row ) col )
+            : i len & cell CSV_LONG
+            ? & >= cell 0 != len CSV_LONG { ^ ( slice_window [u] ( string_bytes . t content ) >> cell 24 len ) } {}
+        } {}
+    } {}
+    ^ ( __csv_view_odd h row col )
+}
+
+@ __csv_view_odd CSVTable h i row i col → ( Slice u ) { ^ ( __csv_at ( __csv_look h ) row col ) }
 
 @ csv_table_view_len CSVTable t i row i col → i { ^ ( slice_len [u] ( csv_table_view t row col ) ) }
 
