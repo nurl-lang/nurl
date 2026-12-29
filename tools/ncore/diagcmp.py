@@ -99,7 +99,7 @@ CRASH = "internal error in the ownership engine"
 
 def flag_of(name):
     """The flag the test runner adds for a test (test_harness.sh's test_compiler_flag)."""
-    for prefix, flag in (("borrow_strict_", "--strict-borrowck"), ("nobck_", "--no-borrowck"),
+    for prefix, flag in (("borrow_strict_", "--strict-borrowck"), ("nobck_", "--debug-no-borrowck"),
                          ("lint_", "--lint"), ("arity_strict_", "--strict-arity")):
         if name.startswith(prefix):
             return [flag]

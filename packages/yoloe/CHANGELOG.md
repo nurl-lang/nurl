@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.1] — 2026-12-29
+
+### Changed
+
+- A comment no longer names a function the standard library is without.
+
 ## [0.10.0] — 2026-12-28
 
 ### Added

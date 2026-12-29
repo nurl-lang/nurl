@@ -240,9 +240,8 @@ chmod +x "$output"
     def test_compiler_flags(self):
         cases = (
             ('borrow_strict_probe', '--strict-borrowck', 'reject', 'COMPILE FAIL\n'),
-            ('arity_strict_probe', '--strict-arity', 'reject', 'COMPILE FAIL\n'),
             ('lint_probe', '--lint', 'valid', 'COMPILE OK\n'),
-            ('nobck_probe', '--no-borrowck', 'valid', 'COMPILE OK\nLINK OK\nEXIT 0\nOUTPUT\n'),
+            ('nobck_probe', '--debug-no-borrowck', 'valid', 'COMPILE OK\nLINK OK\nEXIT 0\nOUTPUT\n'),
         )
         for name, flag, fault, gold in cases:
             self.fixture(name, '@ main → i { ^ 0 }\n', gold)

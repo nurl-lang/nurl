@@ -376,9 +376,11 @@ rules that keep both:
   through a pointer hoisted once and a length measured once
   (`: *u txt_p # *u txt`, then the compiler-local
   `( nurl_str_at txt_p n i )`, in an `unsafe` function; `__norm_int_lit`
-  is the pattern) instead of re-slicing remainders. `nurl_str_get` in a
-  loop measures the string as far as the index on every call; nurlc warns
-  when that string is a binding made outside the loop. Build outputs in
+  is the pattern) instead of re-slicing remainders. `nurl_str_get`
+  measures the string as far as the index on every call, except in a loop
+  that walks a binding made outside it: there the call reads through a
+  frame word that says how much of the string holds no NUL (`;swk`,
+  `__swk_lower`). Build outputs in
   one exact-size buffer instead of concatenating in a loop.
 - A helper's result is collected because of its ownership summary. Three
   ways to lose it: returning `^ # s ( strdup … )`, where the cast hides
@@ -695,7 +697,7 @@ generated from.
 | `g_blk_tail_lit_line` | :13279 | `__gen_match`, `gen_block_expr`, `gen_block_ret`, `gen_block_stmts` +1 | g_blk_tail_lit_line/col — the dangling-literal exemption's escape hatch, closed. A bare literal as a value … |
 | `g_blk_val_depth` | :3927 | `__blk_enter`, `__blk_leave`, `parse_program` |  |
 | `g_body_ends` | :50402 | `body_ends_reset` | Where each brace block ends: "<text identity> <offset of a '{'>" → the offset just past its matching '}'. … |
-| `g_borrowck` | :2962 | `main` | 0 when --no-borrowck passed on the CLI |
+| `g_borrowck` | :2962 | `main` | 0 when --debug-no-borrowck passed on the CLI (the compiler's own tests) |
 | `g_bsv_big` | :125533 | `__bsv_prepare` | the large types, name (no `%`) → `1` |
 | `g_bsv_ext` | :125532 | `__bsv_prepare` | the module's declared functions |
 | `g_bsv_hash` | :125535 | `__bsv_prepare` | the large types' name hashes (as text) → `1` |
@@ -1633,7 +1635,6 @@ generated from.
 | `g_priv_file_ids` | :2791 | `main`, `walk_release` | src-file path → private-scope id ("1", "2", …) |
 | `g_priv_owner_files` | :2794 | `main`, `walk_release` | bare __name → `', '`-joined owner paths (messages) |
 | `g_priv_owner_ids` | :2793 | `main`, `walk_release` | bare __name → space-separated owner file ids |
-| `g_priv_warned` | :2795 | `main`, `walk_release` | bare __name → "1" once the obsolete-path warning fired |
 | `g_privglob` | :4992 | `scan_fn_sigs` | a trusted file's mutable globals, by name, as the signature scan meets them: __lib_body_raw takes one not … |
 | `g_privsafe_assumed` | :4989 | `__priv_helper_safe` | …1 once one of them took a helper still being read for safe (`2` in g_libraw_memo) |
 | `g_privsafe_depth` | :4988 | `__priv_helper_safe` | __priv_helper_safe's reads under way, one inside another |
@@ -1857,7 +1858,6 @@ generated from.
 | `g_snv_ep` | :677 | `__st_nextv`, `st_nextv` | …g_st_ep then |
 | `g_snv_st` | :674 | `__st_nextv`, `__st_set`, `st_nextv` | the state st_nextv answered last (st_nav): -1 none, or a value of it given since |
 | `g_snv_v` | :675 | `__st_nextv`, `st_nextv` | …the variable it answered |
-| `g_sound` | :84190 | `bck_sound` | The ownership rules (docs/MEMORY.md §2): moves and borrows. Under development they run when NURL_SOUND is … |
 | `g_source_snapshots` | :153828 | `__source_snapshots`, `main` | Every source read (including deferred diagnostic excerpts and import replay) sees one snapshot of each file … |
 | `g_sp_bsvh` | :160393 | `__sp_declare_fn`, `split_emit_module` | symtab: a function's index → its declaration's header as the byval pass writes it |
 | `g_sp_bsvk` | :160392 | `split_emit_module` | i64[n]: 0 not yet asked, 1 declared as its `define` line, 2 from g_sp_bsvh (__sp_declare_fn) |
@@ -1912,7 +1912,6 @@ generated from.
 | `g_stn_zero` | :667 | `__stn_init` | a node of zeros, for the tests of a node's words against none |
 | `g_str_idx` | :2686 | `emit_deferred_cstr`, `emit_str_global`, `gen_str_lit` |  |
 | `g_str_syms` | :2687 | `main`, `walk_release` | sym handle for string-literal metadata (never pushed/popped) |
-| `g_strict_arity` | :2991 | `main` | 0 when --no-strict-arity passed on the CLI |
 | `g_strict_borrowck` | :2979 | `main` | 1 when --strict-borrowck passed on the CLI |
 | `g_struct_inst_syms` | :2738 | `main` | dedupe marker — <mangled>__done → "1" once emitted |
 | `g_struct_ll` | :5824 | `main` | Every struct's LLVM field types, by IR name (`%` dropped), as its body lists them: what __ty_has_wide asks … |

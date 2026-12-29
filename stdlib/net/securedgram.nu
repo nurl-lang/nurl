@@ -104,7 +104,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ PeerState_drop sink PeerState h → v {}
 
-@ __PeerState_ptr PeerState h → *PeerStateImpl { ^ ( shared_ptr [PeerStateImpl] . h ctl ) }
+@ _PeerState_ptr PeerState h → *PeerStateImpl { ^ ( shared_ptr [PeerStateImpl] . h ctl ) }
 
 // One message mid-reassembly. Every chunk but the last is exactly
 // securedgram_chunk_bytes long, so chunk `idx` has its place at
@@ -155,7 +155,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // A peer at `host:port` with no handshake or session yet.
-@ __peer_new ( Vec u ) pubkey s host i port i local_index → PeerState {
+@ _sdg_peer_new ( Vec u ) pubkey s host i port i local_index → PeerState {
     : ( Shared PeerStateImpl ) p__box ( shared_zero [PeerStateImpl] )
     : *PeerStateImpl p ( shared_ptr [PeerStateImpl] p__box )
     = . p pubkey ( __cpy pubkey )
@@ -187,7 +187,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ SecureNode_drop sink SecureNode h → v {}
 
-@ __SecureNode_ptr SecureNode h → *SecureNodeImpl { ^ ( shared_ptr [SecureNodeImpl] . h ctl ) }
+@ _SecureNode_ptr SecureNode h → *SecureNodeImpl { ^ ( shared_ptr [SecureNodeImpl] . h ctl ) }
 
 // A node nobody closed is closed by its last owner, the socket stopped
 // with it (the socket itself, a handle, closes with its own last owner;
@@ -216,7 +216,7 @@ $ `stdlib/core/rcbox.nu`
 // state survive; the peer learns our new source on the next datagram via
 // its own roaming rule.
 @ securedgram_rebind SecureNode n__h s host i port → !v NetErr {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
     : !UdpSocket NetErr sr ( udp_bind host port )
     ^ ?? sr {
         T sock → {
@@ -231,14 +231,14 @@ $ `stdlib/core/rcbox.nu`
 
 // Local endpoint ("host:port") — for telling a peer where to reach us.
 @ securedgram_local_addr SecureNode n__h → String {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
     ^ ( udp_local_addr . n sock )
 }
 
 @ securedgram_add_peer SecureNode n__h ( Vec u ) pubkey s host i port → v {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
     : i at ( vec_len [PeerState] . n peers )
-    ( vec_push [PeerState] . n peers ( __peer_new pubkey host port + at 1 ) )
+    ( vec_push [PeerState] . n peers ( _sdg_peer_new pubkey host port + at 1 ) )
     // (added twice, the first one is found)
     ? < ( __place_of n pubkey ) 0 {
         : ?i _none ( map_set [( Vec u ) i] . n places ( __cpy pubkey ) at \ ( Vec u ) k → i { ^ ( __sdg_pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
@@ -258,15 +258,15 @@ $ `stdlib/core/rcbox.nu`
 // The peer in place `at` (its state, borrowed from the node's list), or 0.
 @ __peer_at * SecureNodeImpl n i at → s {
     ^ ?? ( vec_get [PeerState] . n peers at ) {
-        T ps → # s ( __PeerState_ptr ps )
+        T ps → # s ( _PeerState_ptr ps )
         F _ → # s 0
     }
 }
 
-@ __find_pk * SecureNodeImpl n ( Vec u ) pk → s { ^ ( __peer_at n ( __place_of n pk ) ) }
+@ _sdg_find_pk * SecureNodeImpl n ( Vec u ) pk → s { ^ ( __peer_at n ( __place_of n pk ) ) }
 
 // The peer that assigned local index `idx` (borrowed), or 0.
-@ __find_idx * SecureNodeImpl n i idx → s { ^ ( __peer_at n - idx 1 ) }
+@ _sdg_find_idx * SecureNodeImpl n i idx → s { ^ ( __peer_at n - idx 1 ) }
 
 // Update a peer's endpoint from a "host:port" source string (last ':' is
 // the port separator — fine for IPv4 and "[v6]:port"). The roaming rule.
@@ -299,8 +299,8 @@ $ `stdlib/core/rcbox.nu`
 
 // Initiate a handshake to a known peer (send msg1).
 @ securedgram_connect SecureNode n__h ( Vec u ) peer_pk → !v NetErr {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
-    : s pp ( __find_pk n peer_pk )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
+    : s pp ( _sdg_find_pk n peer_pk )
     ? == # i pp 0 { ^ @ !v NetErr { F @ NetErr { NetOther } } } {}
     : ~ * PeerStateImpl p # *PeerStateImpl pp
     : Handshake hs ( noise_init T ( __node_kp n ) . p pubkey . n psk )
@@ -329,8 +329,8 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ securedgram_send SecureNode n__h ( Vec u ) peer_pk ( Vec u ) data → !v NetErr {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
-    : s pp ( __find_pk n peer_pk )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
+    : s pp ( _sdg_find_pk n peer_pk )
     ? == # i pp 0 { ^ @ !v NetErr { F @ NetErr { NetOther } } } {}
     : ~ * PeerStateImpl p # *PeerStateImpl pp
     ? == . p established 0 { ^ @ !v NetErr { F @ NetErr { NetOther } } } {}
@@ -373,7 +373,7 @@ $ `stdlib/core/rcbox.nu`
     : !v NoiseErr r1 ( noise_read_msg1 hs msg1 )
     ?? r1 {
         T _ → {
-            : s pp ( __find_pk n ( noise_remote_static hs ) )
+            : s pp ( _sdg_find_pk n ( noise_remote_static hs ) )
             ? == # i pp 0 { ^ v } {}
             : ~ * PeerStateImpl p # *PeerStateImpl pp
             ( __roam . p 0 src )
@@ -399,7 +399,7 @@ $ `stdlib/core/rcbox.nu`
     : i resp_index ( __sdg_u32 buf 1 )
     : i our_index ( __sdg_u32 buf 5 )
     : ( Vec u ) msg2 ( __slc buf 9 48 )
-    : s pp ( __find_idx n our_index )
+    : s pp ( _sdg_find_idx n our_index )
     ? == # i pp 0 { ^ v } {}
     : ~ * PeerStateImpl p # *PeerStateImpl pp
     ? == 0 # i . . p hs ctl { ^ v } {}
@@ -431,7 +431,7 @@ $ `stdlib/core/rcbox.nu`
     : i recv_index ( __sdg_u32 buf 1 )
     : i counter ( __u64 buf 5 )
     : ( Vec u ) ct ( __slc buf 13 - ( vec_len [u] buf ) 13 )
-    : s pp ( __find_idx n recv_index )
+    : s pp ( _sdg_find_idx n recv_index )
     : ~ * PeerStateImpl p # *PeerStateImpl pp
     ? | == # i pp 0 == . p established 0 {
         ^ @ ?RecvData { F # RecvData 0 }
@@ -462,7 +462,7 @@ $ `stdlib/core/rcbox.nu`
     : i idx ?? ( bytes_read_u16_be pt 5 ) { T x → # i x F → 0 }
     : i cnt ?? ( bytes_read_u16_be pt 7 ) { T x → # i x F → 0 }
     : ( Vec u ) body ( __slc pt 9 - len 9 )
-    : ?( Vec u ) whole ( __sdg_reasm p msg_id idx cnt body )
+    : ?( Vec u ) whole ( _sdg_reasm p msg_id idx cnt body )
     ^ ?? whole {
         T w → @ ?RecvData { T @ RecvData { ( __cpy . p pubkey ) w } }
         F → @ ?RecvData { F # RecvData 0 }
@@ -475,7 +475,7 @@ $ `stdlib/core/rcbox.nu`
 // worst case, never a crash: a chunk that disagrees with its own
 // header is dropped, and the partial table cannot grow past
 // __sdg_max_partials in-flight messages (oldest evicted).
-@ __sdg_reasm inout PeerStateImpl p i msg_id i idx i cnt ( Vec u ) body → ?( Vec u ) {
+@ _sdg_reasm inout PeerStateImpl p i msg_id i idx i cnt ( Vec u ) body → ?( Vec u ) {
     : i cb ( securedgram_chunk_bytes )
     : i blen ( vec_len [u] body )
     : i max_cnt / + ( securedgram_max_msg ) - cb 1 cb
@@ -529,7 +529,7 @@ $ `stdlib/core/rcbox.nu`
 // pubkey) for a transport packet; None for a handshake packet, a dropped
 // packet, or a recv timeout — callers loop.
 @ securedgram_recv SecureNode n__h i max → ?RecvData {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
     : !UdpPacket NetErr rr ( udp_recv_from . n sock max )
     ^ ?? rr {
         T pkt → {
@@ -547,6 +547,6 @@ $ `stdlib/core/rcbox.nu`
 
 // Close the node's socket now; its keys and peers go with its last owner.
 @ securedgram_close SecureNode n__h → v {
-    : *SecureNodeImpl n ( __SecureNode_ptr n__h )
+    : *SecureNodeImpl n ( _SecureNode_ptr n__h )
     ? != . n open 0 { ( udp_close . n sock ) = . n open 0 } {}
 }

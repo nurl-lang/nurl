@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.3] — 2026-12-29
+
+### Changed
+
+- `_tk_pretoken_len*`, which the tests call too, are named with one underscore,
+  and a character is decoded with `utf8_decode_at`, as the next NURL release
+  asks. No behaviour changed.
+
 ## [0.7.2] — 2026-12-28
 
 Requires NURL 0.106.0.

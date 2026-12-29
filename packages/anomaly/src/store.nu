@@ -539,7 +539,7 @@ $ `stdlib/core/slice.nu`
 // checkpoint rather than at every commit: a power cut can cost the last
 // commits, never the database — and the file store this replaces did not
 // fsync at all.
-@ __st_conn Store st → !Database SqliteErr {
+@ _st_conn Store st → !Database SqliteErr {
     : String path ( __st_db_path st )
     ?? ( sqlite_open ( string_data path ) ) {
         F e → { ^ @ !Database SqliteErr { F e } }
@@ -563,7 +563,7 @@ $ `stdlib/core/slice.nu`
     ?? mk { T _ → {} F _ → {} }
     : Store st @ Store { ( string_from root ) ( string_from org ) T }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_exec db `PRAGMA journal_mode=WAL` ) { T _ → {} F _ → {} }
@@ -598,7 +598,7 @@ $ `stdlib/core/slice.nu`
 
 // Bind a String (sqlite_bind_text copies it); a bind that fails shows up
 // as a failed step.
-@ __st_bind_str Statement q i idx String v → v {
+@ _st_bind_str Statement q i idx String v → v {
     ?? ( sqlite_bind_text q idx v ) { T _ → {} F _ → {} }
 }
 
@@ -625,7 +625,7 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db sql ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 1 ( string_from name ) )
             = ok ( __st_run q )
         }
     }
@@ -661,8 +661,8 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `INSERT OR REPLACE INTO blobs (model, kind, data) VALUES (?1, ?2, ?3)` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
-            ( __st_bind_str q 2 ( string_from kind ) )
+            ( _st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 2 ( string_from kind ) )
             ?? ( sqlite_bind_blob q 3 data ) { T _ → {} F _ → {} }
             = ok ( __st_run q )
         }
@@ -670,10 +670,10 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
-@ __st_blob_put Store st s name s kind ( Vec u ) data → b {
+@ _st_blob_put Store st s name s kind ( Vec u ) data → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { = ok ( __st_blob_put_on db name kind data ) }
     }
@@ -681,18 +681,18 @@ $ `stdlib/core/slice.nu`
 }
 
 // The bytes of one blob, or None when the model has no such row.
-@ __st_blob_get Store st s name s kind → ?( Vec u ) {
+@ _st_blob_get Store st s name s kind → ?( Vec u ) {
     ? . st ok {} { ^ @ ?( Vec u ) { F } }
     : ~ b found F
     : ~ ( Vec u ) out ( vec_new [u] )
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT data FROM blobs WHERE model = ?1 AND kind = ?2` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
-                    ( __st_bind_str q 2 ( string_from kind ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 2 ( string_from kind ) )
                     ?? ( sqlite_step q ) {
                         F _ → {}
                         T has → {
@@ -712,14 +712,14 @@ $ `stdlib/core/slice.nu`
 
 @ __st_blob_del Store st s name s kind → v {
     ? . st ok {} { ^ v }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `DELETE FROM blobs WHERE model = ?1 AND kind = ?2` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
-                    ( __st_bind_str q 2 ( string_from kind ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 2 ( string_from kind ) )
                     : b _r ( __st_run q )
                 }
             }
@@ -734,7 +734,7 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `SELECT 1 FROM models_meta WHERE name = ?1` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 1 ( string_from name ) )
             ?? ( sqlite_step q ) { T has → { = there has } F _ → {} }
         }
     }
@@ -745,7 +745,7 @@ $ `stdlib/core/slice.nu`
 @ store_exists Store st s name → b {
     ? . st ok {} { ^ F }
     : ~ b there F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { = there ( __st_exists_on db name ) }
     }
@@ -756,7 +756,7 @@ $ `stdlib/core/slice.nu`
 @ store_list Store st → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     ? . st ok {} { ^ out }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT name FROM models_meta ORDER BY name` ) {
@@ -780,13 +780,13 @@ $ `stdlib/core/slice.nu`
 
 // ── Metadata ──────────────────────────────────────────────────────────
 
-@ __st_meta_put_on Database db s name String txt → b {
+@ _st_meta_put_on Database db s name String txt → b {
     : ~ b ok F
     ?? ( sqlite_prepare db `INSERT OR REPLACE INTO models_meta (name, meta) VALUES (?1, ?2)` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
-            ( __st_bind_str q 2 txt )
+            ( _st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 2 txt )
             = ok ( __st_run q )
         }
     }
@@ -797,9 +797,9 @@ $ `stdlib/core/slice.nu`
     ? . st ok {} { ^ F }
     : String txt ( meta_to_json_str m )
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
-        T db → { = ok ( __st_meta_put_on db name ( string_clone txt ) ) }
+        T db → { = ok ( _st_meta_put_on db name ( string_clone txt ) ) }
     }
     ^ ok
 }
@@ -808,13 +808,13 @@ $ `stdlib/core/slice.nu`
     ? . st ok {} { ^ @ ?Meta { F } }
     : ~ b found F
     : ~ String txt ( string_new )
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT meta FROM models_meta WHERE name = ?1` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ?? ( sqlite_step q ) {
                         F _ → {}
                         T has → {
@@ -839,7 +839,7 @@ $ `stdlib/core/slice.nu`
 @ store_quarantine_meta Store st s name i now → String {
     ? . st ok {} { ^ ( string_new ) }
     : ~ b moved F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ? ( __st_begin db ) {} {}
@@ -847,7 +847,7 @@ $ `stdlib/core/slice.nu`
                  SELECT name, ?2, meta FROM models_meta WHERE name = ?1` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ( __st_bind_i q 2 now )
                     ? ( __st_run q ) { = moved > ( sqlite_changes db ) 0 } {}
                 }
@@ -870,7 +870,7 @@ $ `stdlib/core/slice.nu`
 @ store_save_forest Store st s name VerModel vm → b {
     : ( Vec u ) blob ( vermodel_to_bytes vm )
     : String kind ( __st_forest_kind ( string_data . vm vname ) )
-    : b ok ( __st_blob_put st name ( string_data kind ) blob )
+    : b ok ( _st_blob_put st name ( string_data kind ) blob )
     ^ ok
 }
 
@@ -879,7 +879,7 @@ $ `stdlib/core/slice.nu`
 // content-tampered blob is treated as corrupt, not trusted.
 @ store_load_forest Store st s name s vname → ?VerModel {
     : String kind ( __st_forest_kind vname )
-    : ?( Vec u ) got ( __st_blob_get st name ( string_data kind ) )
+    : ?( Vec u ) got ( _st_blob_get st name ( string_data kind ) )
     ?? got {
         F _ → { ^ @ ?VerModel { F } }
         T blob → {
@@ -908,12 +908,12 @@ $ `stdlib/core/slice.nu`
 @ store_save_ae Store st s name AeModel ae → b {
     : String txt ( ae_to_json_str ae )
     : ( Vec u ) data ( bytes_from_str ( string_data txt ) )
-    : b ok ( __st_blob_put st name ANOM_KIND_AE data )
+    : b ok ( _st_blob_put st name ANOM_KIND_AE data )
     ^ ok
 }
 
 @ store_load_ae Store st s name → ?AeModel {
-    ?? ( __st_blob_get st name ANOM_KIND_AE ) {
+    ?? ( _st_blob_get st name ANOM_KIND_AE ) {
         F _ → { ^ @ ?AeModel { F } }
         T data → {
             : String txt ( bytes_to_str data )
@@ -926,12 +926,12 @@ $ `stdlib/core/slice.nu`
 @ store_save_fc Store st s name FcModel fc → b {
     : String txt ( fc_to_json_str fc )
     : ( Vec u ) data ( bytes_from_str ( string_data txt ) )
-    : b ok ( __st_blob_put st name ANOM_KIND_FC data )
+    : b ok ( _st_blob_put st name ANOM_KIND_FC data )
     ^ ok
 }
 
 @ store_load_fc Store st s name → ?FcModel {
-    ?? ( __st_blob_get st name ANOM_KIND_FC ) {
+    ?? ( _st_blob_get st name ANOM_KIND_FC ) {
         F _ → { ^ @ ?FcModel { F } }
         T data → {
             : String txt ( bytes_to_str data )
@@ -952,7 +952,7 @@ $ `stdlib/core/slice.nu`
 @ store_delete Store st s name → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             : b own ( __st_begin db )
@@ -1009,14 +1009,14 @@ $ `stdlib/core/slice.nu`
         ( bytes_push_u64_le out # u64 ( slice_at [i] flp k ) )
         = k + k 1
     }
-    : b ok ( __st_blob_put st name ANOM_KIND_SCORES out )
+    : b ok ( _st_blob_put st name ANOM_KIND_SCORES out )
     ^ ok
 }
 
 // Load the cache; None when absent, truncated or structurally impossible.
 // A rejected cache costs a rescan, never a wrong verdict.
 @ store_load_scores Store st s name → ?ScoreCache {
-    ?? ( __st_blob_get st name ANOM_KIND_SCORES ) {
+    ?? ( _st_blob_get st name ANOM_KIND_SCORES ) {
         T buf → {
             // ANOMSCR1 aggregated by minimum decision value; 2 by the
             // most severe version. An old cache is a miss, never a
@@ -1091,9 +1091,9 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `INSERT OR REPLACE INTO points (model, seq, line) VALUES (?1, ?2, ?3)` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 1 ( string_from name ) )
             ( __st_bind_i q 2 seq )
-            ( __st_bind_str q 3 ( string_from line ) )
+            ( _st_bind_str q 3 ( string_from line ) )
             = ok ( __st_run q )
         }
     }
@@ -1105,7 +1105,7 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `DELETE FROM points WHERE model = ?1 AND seq < ?2` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 1 ( string_from name ) )
             ( __st_bind_i q 2 from_seq )
             = ok ( __st_run q )
         }
@@ -1122,7 +1122,7 @@ $ `stdlib/core/slice.nu`
     ? . st ok {} { ^ F }
     : String txt ( meta_to_json_str m )
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             : b own ( __st_begin db )
@@ -1130,7 +1130,7 @@ $ `stdlib/core/slice.nu`
             ? & good > evict_before 0 {
                 ? ( __st_evict_on db name evict_before ) {} { = good F }
             } {}
-            ? good { ? ( __st_meta_put_on db name ( string_clone txt ) ) {} { = good F } } {}
+            ? good { ? ( _st_meta_put_on db name ( string_clone txt ) ) {} { = good F } } {}
             ? own {
                 ? good { ? ( __st_commit db ) {} { = good F } } { ( __st_rollback db ) }
             } {}
@@ -1144,7 +1144,7 @@ $ `stdlib/core/slice.nu`
 @ store_evict_points Store st s name i from_seq → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { = ok ( __st_evict_on db name from_seq ) }
     }
@@ -1157,7 +1157,7 @@ $ `stdlib/core/slice.nu`
 @ store_write_points Store st s name ( Vec String ) lines i base_seq → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             : b own ( __st_begin db )
@@ -1186,13 +1186,13 @@ $ `stdlib/core/slice.nu`
 @ store_load_points Store st s name → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     ? . st ok {} { ^ out }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT line FROM points WHERE model = ?1 ORDER BY seq` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     : ~ b done F
                     ~ ! done {
                         ?? ( sqlite_step q ) {
@@ -1214,7 +1214,7 @@ $ `stdlib/core/slice.nu`
 @ store_load_points_tail Store st s name i n → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     ? & . st ok > n 0 {} { ^ out }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT line FROM (
@@ -1222,7 +1222,7 @@ $ `stdlib/core/slice.nu`
                  ) ORDER BY seq` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ( __st_bind_i q 2 n )
                     : ~ b done F
                     ~ ! done {
@@ -1244,13 +1244,13 @@ $ `stdlib/core/slice.nu`
 @ store_points_count Store st s name → i {
     ? . st ok {} { ^ 0 }
     : ~ i n 0
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT COUNT(*) FROM points WHERE model = ?1` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ?? ( sqlite_step q ) { T has → { ? has { = n ( sqlite_column_int q 0 ) } {} } F _ → {} }
                 }
             }
@@ -1272,7 +1272,7 @@ $ `stdlib/core/slice.nu`
         ?? ( sqlite_prepare db `DELETE FROM labels WHERE model = ?1 AND seq = ?2` ) {
             F _ → {}
             T q → {
-                ( __st_bind_str q 1 ( string_from name ) )
+                ( _st_bind_str q 1 ( string_from name ) )
                 ( __st_bind_i q 2 . l seq )
                 = okd ( __st_run q )
             }
@@ -1285,9 +1285,9 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `INSERT OR REPLACE INTO labels (model, seq, rec) VALUES (?1, ?2, ?3)` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 1 ( string_from name ) )
             ( __st_bind_i q 2 . l seq )
-            ( __st_bind_str q 3 ( string_clone txt ) )
+            ( _st_bind_str q 3 ( string_clone txt ) )
             = ok ( __st_run q )
         }
     }
@@ -1297,7 +1297,7 @@ $ `stdlib/core/slice.nu`
 @ store_append_label Store st s name Label l → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { = ok ( __st_label_put_on db name l ) }
     }
@@ -1309,13 +1309,13 @@ $ `stdlib/core/slice.nu`
 @ store_load_labels Store st s name → ( Vec Label ) {
     : ( Vec Label ) out ( vec_new [Label] )
     ? . st ok {} { ^ out }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT rec FROM labels WHERE model = ?1 ORDER BY seq` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     : ~ b done F
                     ~ ! done {
                         ?? ( sqlite_step q ) {
@@ -1355,7 +1355,7 @@ $ `stdlib/core/slice.nu`
 
 @ store_delete_labels Store st s name → v {
     ? . st ok {} { ^ v }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { : b _r ( __st_name_on db `DELETE FROM labels WHERE model = ?1` name ) }
     }
@@ -1369,8 +1369,8 @@ $ `stdlib/core/slice.nu`
     ?? ( sqlite_prepare db `INSERT INTO audit (model, rec) VALUES (?1, ?2)` ) {
         F _ → {}
         T q → {
-            ( __st_bind_str q 1 ( string_from name ) )
-            ( __st_bind_str q 2 ( string_clone txt ) )
+            ( _st_bind_str q 1 ( string_from name ) )
+            ( _st_bind_str q 2 ( string_clone txt ) )
             = ok ( __st_run q )
         }
     }
@@ -1380,7 +1380,7 @@ $ `stdlib/core/slice.nu`
 @ store_append_audit Store st s name Json ent → b {
     ? . st ok {} { ^ F }
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → { = ok ( __st_audit_put_on db name ent ) }
     }
@@ -1395,13 +1395,13 @@ $ `stdlib/core/slice.nu`
     : ~ i lim -1
     ? > limit 0 { = lim limit } {}
     : ( Vec String ) rows ( vec_new [String] )
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT rec FROM audit WHERE model = ?1 ORDER BY id DESC LIMIT ?2` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ( __st_bind_i q 2 lim )
                     : ~ b done F
                     ~ ! done {
@@ -1487,7 +1487,7 @@ $ `stdlib/core/slice.nu`
     : !( Vec u ) IoErr r ( read_file_bytes ( string_data p ) )
     ?? r {
         T data → {
-            : b ok ( __st_blob_put st name kind data )
+            : b ok ( _st_blob_put st name kind data )
             ^ ok
         }
         F _ → { ^ T }
@@ -1530,17 +1530,17 @@ $ `stdlib/core/slice.nu`
     // member who has left; the INSERT is ignored when that table is not
     // there yet, which only happens before anyone has signed in.
     : ~ b ok F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             : b own ( __st_begin db )
-            ? ( __st_meta_put_on db name ( string_clone meta ) ) { = ok T } {}
+            ? ( _st_meta_put_on db name ( string_clone meta ) ) { = ok T } {}
             ? ok {
                 ?? ( sqlite_prepare db `INSERT OR IGNORE INTO models (name, owner_sub, created_at) VALUES (?1, ?2, ?3)` ) {
                     F _ → {}
                     T q → {
-                        ( __st_bind_str q 1 ( string_from name ) )
-                        ( __st_bind_str q 2 ( string_new ) )
+                        ( _st_bind_str q 1 ( string_from name ) )
+                        ( _st_bind_str q 2 ( string_new ) )
                         ( __st_bind_i q 3 now )
                         : b _w ( __st_run q )
                     }
@@ -1675,13 +1675,13 @@ $ `stdlib/core/slice.nu`
                             ? ( __st_org_ok ( string_data org ) ) {
                                 : Store probe ( store_open_org root ( string_data org ) )
                                 ? . probe ok {
-                                    ?? ( __st_conn probe ) {
+                                    ?? ( _st_conn probe ) {
                                         F _ → {}
                                         T pdb → {
                                             ?? ( sqlite_prepare pdb `SELECT 1 FROM models WHERE name = ?1` ) {
                                                 F _ → {}
                                                 T q → {
-                                                    ( __st_bind_str q 1 ( string_from name ) )
+                                                    ( _st_bind_str q 1 ( string_from name ) )
                                                     ?? ( sqlite_step q ) {
                                                         T has → {
                                                             ? has {
@@ -1771,13 +1771,13 @@ $ `stdlib/core/slice.nu`
 @ __st_blob_kinds Store st s name → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     ? . st ok {} { ^ out }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT kind FROM blobs WHERE model = ?1 ORDER BY kind` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     : ~ b done F
                     ~ ! done {
                         ?? ( sqlite_step q ) {
@@ -1798,13 +1798,13 @@ $ `stdlib/core/slice.nu`
 @ __st_meta_text Store st s name → String {
     : ~ String txt ( string_new )
     ? . st ok {} { ^ txt }
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT meta FROM models_meta WHERE name = ?1` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ?? ( sqlite_step q ) {
                         F _ → {}
                         T has → {
@@ -1839,11 +1839,11 @@ $ `stdlib/core/slice.nu`
     ? < base 0 { = base 0 } {}
 
     : ~ b ok F
-    ?? ( __st_conn dst ) {
+    ?? ( _st_conn dst ) {
         F _ → {}
         T db → {
             : b own ( __st_begin db )
-            : ~ b good ( __st_meta_put_on db name ( string_clone meta ) )
+            : ~ b good ( _st_meta_put_on db name ( string_clone meta ) )
             : i n ( vec_len [String] lines )
             : ~ i k 0
             ~ & good < k n {
@@ -1857,8 +1857,8 @@ $ `stdlib/core/slice.nu`
                 ?? ( sqlite_prepare db `INSERT OR IGNORE INTO models (name, owner_sub, created_at) VALUES (?1, ?2, ?3)` ) {
                     F _ → {}
                     T q → {
-                        ( __st_bind_str q 1 ( string_from name ) )
-                        ( __st_bind_str q 2 ( string_new ) )
+                        ( _st_bind_str q 1 ( string_from name ) )
+                        ( _st_bind_str q 2 ( string_new ) )
                         ( __st_bind_i q 3 now )
                         : b _w ( __st_run q )
                     }
@@ -1880,9 +1880,9 @@ $ `stdlib/core/slice.nu`
     ~ < j nk {
         ?? ( vec_get [String] kinds j ) {
             T kd → {
-                ?? ( __st_blob_get src name ( string_data kd ) ) {
+                ?? ( _st_blob_get src name ( string_data kd ) ) {
                     T data → {
-                        ? ( __st_blob_put dst name ( string_data kd ) data ) {} { = ok F }
+                        ? ( _st_blob_put dst name ( string_data kd ) data ) {} { = ok F }
                     }
                     F _ → {}
                 }
@@ -1910,7 +1910,7 @@ $ `stdlib/core/slice.nu`
 
     ? ok { ? ( store_delete src name ) {} { = ok F } } {}
     ? ok {
-        ?? ( __st_conn src ) {
+        ?? ( _st_conn src ) {
             F _ → {}
             T db → { : b _d ( __st_name_on db `DELETE FROM models WHERE name = ?1` name ) }
         }

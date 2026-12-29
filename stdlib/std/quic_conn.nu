@@ -135,7 +135,7 @@ $ `stdlib/std/thread.nu`
 // P-256 (ec_priv = scalar), 1 = RSA (the plain private exponent), 2 =
 // ML-DSA (ec_priv = the FIPS 204 secret key, ml_level its parameter set).
 @ quic_creds_new ( Vec u ) cert_chain i keytype ( Vec u ) ec_priv ( Vec u ) rsa_n ( Vec u ) rsa_e ( Vec u ) rsa_d i ml_level → QuicCreds {
-    ^ ( quic_creds_ident ( __srv_ident_of cert_chain keytype ec_priv rsa_n rsa_e rsa_d ml_level ) )
+    ^ ( quic_creds_ident ( _tls_srv_ident_of cert_chain keytype ec_priv rsa_n rsa_e rsa_d ml_level ) )
 }
 
 // Park an ML-DSA identity beside the default classical one.

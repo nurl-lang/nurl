@@ -10,7 +10,8 @@ golden file** in `outputs/<name>.txt`.
 ./compiler/tests/run_tests.sh   # just the suite (nurlc must be built)
 ```
 
-A run is green only when **every** test matches its golden, no golden
+A program that compiles prints nothing: a test whose compile says anything
+fails, except `lint_*`, which asks for it. A run is green only when **every** test matches its golden, no golden
 is missing, and no golden is orphaned. Tests run in parallel; wall-clock time
 depends on the host, selected capabilities and worker count.
 
@@ -22,7 +23,6 @@ depends on the host, selected capabilities and worker count.
 | `should_fail_*`     | compile **fails** (golden: `COMPILE FAIL` — the text is *not* kept) |
 | `diag_*`            | compile fails and the **diagnostic text is baselined** — use this whenever the wording is the point |
 | `borrow_*`          | borrow-checker rejects it; the diagnostic is baselined. `borrow_strict_*` only fire under `--strict-borrowck` |
-| `should_warn_*`     | compiles, but the warning text is baselined        |
 | `lint_*` | compiles with `--lint`; warnings are baselined without linking |
 
 Imported helper modules declare `// fixture: module` in their leading comment

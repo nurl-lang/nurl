@@ -1526,7 +1526,7 @@ $ `tv_help.nu`
 }
 
 // `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
-@ __tg_glue_of String fn → String {
+@ _tg_glue_of String fn → String {
     : String g ( string_from `__nurl_fn.drop_glue__` )
     ( string_push_str g ( string_data ( string_substr fn 16 - ( string_len fn ) 16 ) ) )
     ^ g
@@ -1597,7 +1597,7 @@ $ `tv_help.nu`
     ? | ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ! ( nc_is ( vec_at [String] . f params 0 ) ? ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) `%p` `%v` ) {
         // (nurlc names it so in one it writes; the program's own has its names, `%.x`,
         // and its type the parts to release in a `drop_glue__T`)
-        ? & & & ( string_starts_with ( vec_at [String] . f params 0 ) `%.` ) ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) { ^ none } {}
+        ? & & & ( string_starts_with ( vec_at [String] . f params 0 ) `%.` ) ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( _tg_glue_of as ) ) ) { ^ none } {}
         // (an address, `byval` or not, is some value's to release)
         ? | | ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ( __tg_owns ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
         ^ none

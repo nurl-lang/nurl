@@ -547,8 +547,7 @@ expr = literal
        | | | a b c d        — (a || b || c || d)
 
    The compiler rejects the most common foot-gun shape — `? & a b c d
-   { ... } { ... }` — as a hard error by default (`--no-strict-arity`
-   demotes it to a warning), where the bare `c`/`d` would otherwise be
+   { ... } { ... }` — as an error, where the bare `c`/`d` would otherwise be
    consumed as the ternary's then/else and the `{ ... }` blocks become
    side-effect statements. Other contexts (function args, while conditions)
    still need user awareness — count operands left-to-right.

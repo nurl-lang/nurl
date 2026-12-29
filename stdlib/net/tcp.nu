@@ -183,7 +183,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ Tcb_drop sink Tcb h → v {}
 
-@ __Tcb_ptr Tcb h → *TcbImpl { ^ ( shared_ptr [TcbImpl] . h ctl ) }
+@ _Tcb_ptr Tcb h → *TcbImpl { ^ ( shared_ptr [TcbImpl] . h ctl ) }
 
 @ tcb_new → Tcb {
     : ( Shared TcbImpl ) c__box ( shared_zero [TcbImpl] )
@@ -241,7 +241,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ tcb_send_queue_len Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ ( __queued c )
 }
 
@@ -254,18 +254,18 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ tcb_recv_queue_len Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ ( vec_len [u] . c rcvbuf )
 }
 
 @ tcb_is_established Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ == . c state ( tcp_established )
 }
 
 // A connection is "done" when it can be reaped by the owner.
 @ tcb_is_closed Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ || == . c state ( tcp_closed ) . c reset
 }
 
@@ -274,83 +274,83 @@ $ `stdlib/core/rcbox.nu`
 // tcpstack.nu), the socket layer, and tests. Sequence numbers are the
 // raw 32-bit values; deadlines are absolute ms, 0 when disarmed.
 @ tcb_state Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c state
 }
 
 @ tcb_snd_nxt Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c snd_nxt
 }
 
 @ tcb_rcv_nxt Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rcv_nxt
 }
 
 @ tcb_snd_wnd Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c snd_wnd
 }
 
 @ tcb_rcv_wnd Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rcv_wnd
 }
 
 @ tcb_mss Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c mss
 }
 
 @ tcb_srtt Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c srtt
 }
 
 @ tcb_rto_ms Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rto_ms
 }
 
 @ tcb_rtt_seq Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rtt_seq
 }
 
 @ tcb_rtx_count Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rtx_count
 }
 
 @ tcb_rtx_deadline Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c rtx_deadline
 }
 
 @ tcb_probe_deadline Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c probe_deadline
 }
 
 @ tcb_fin_sent Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c fin_sent
 }
 
 // Will tcb_write take no more, because the end of what it took has been said?
 @ tcb_write_ended Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ | . c finish_requested . c fin_sent
 }
 
 @ tcb_fin_rcvd Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c fin_rcvd
 }
 
 @ tcb_was_reset Tcb c__h → b {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ^ . c reset
 }
 
@@ -358,29 +358,29 @@ $ `stdlib/core/rcbox.nu`
 // owner gives it here (tcb_connect takes both as arguments; a passive
 // open has nowhere else to learn them — a TcpSeg carries no addresses).
 @ tcb_set_iss Tcb c__h i x → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c iss x
 }
 
 @ tcb_set_remote_ip Tcb c__h i x → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c remote_ip x
 }
 
 @ tcb_set_remote_port Tcb c__h i x → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c remote_port x
 }
 
 // Force the peer's window or the persist deadline — how a scripted test
 // reaches the zero-window paths without a peer that misbehaves on cue.
 @ tcb_set_snd_wnd Tcb c__h i x → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c snd_wnd x
 }
 
 @ tcb_set_probe_deadline Tcb c__h i x → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c probe_deadline x
 }
 
@@ -460,7 +460,7 @@ $ `stdlib/core/rcbox.nu`
 // ── open ────────────────────────────────────────────────────────
 
 @ tcb_listen Tcb c__h i local_ip i local_port → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c local_ip local_ip
     = . c local_port local_port
     = . c state ( tcp_listen_st )
@@ -470,7 +470,7 @@ $ `stdlib/core/rcbox.nu`
 // supplies it because a good ISS needs entropy this layer must not
 // invent (RFC 6528); a predictable ISS is a connection-hijack vector.
 @ tcb_connect Tcb c__h i local_ip i local_port i remote_ip i remote_port i iss i now PktBuf out → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c local_ip local_ip
     = . c local_port local_port
     = . c remote_ip remote_ip
@@ -493,7 +493,7 @@ $ `stdlib/core/rcbox.nu`
 // back-pressure reaches the application instead of the heap. None are after
 // tcb_finish.
 @ tcb_write Tcb c__h ( Vec u ) data i off i len i max_queue → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ? . c finish_requested { ^ 0 } {}
     ? || . c reset ! || == . c state ( tcp_established ) == . c state ( tcp_close_wait ) { ^ 0 } {}
     : i have ( __queued c )
@@ -509,7 +509,7 @@ $ `stdlib/core/rcbox.nu`
 // The space this frees reaches the peer only on a segment: see
 // tcb_window_update.
 @ tcb_read Tcb c__h ( Vec u ) dst i n → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     : i have ( vec_len [u] . c rcvbuf )
     : i take ? < n have n have
     ( vec_extend_range [u] dst . c rcvbuf 0 take )
@@ -525,7 +525,7 @@ $ `stdlib/core/rcbox.nu`
 // probe. Only ESTABLISHED: after our close, data is answered with RST,
 // and after the peer's FIN no more is coming. Cheap, so a caller can
 // test it before it builds an output buffer.
-@ tcb_window_update_due Tcb c__h → b { ^ ( __window_update_due ( __Tcb_ptr c__h ) ) }
+@ tcb_window_update_due Tcb c__h → b { ^ ( __window_update_due ( _Tcb_ptr c__h ) ) }
 
 @ __window_update_due * TcbImpl c → b {
     // The peer sends for as long as its own end has not come, ours or not.
@@ -535,7 +535,7 @@ $ `stdlib/core/rcbox.nu`
 
 // Emit the window-update ACK when one is due. Returns bytes emitted.
 @ tcb_window_update Tcb c__h PktBuf out → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ? ! ( __window_update_due c ) { ^ 0 } {}
     : i before ( vec_len [u] ( pktbuf_bytes out ) )
     ( __emit_empty c out ( tcp_ack ) . c snd_nxt . c rcv_nxt )
@@ -546,7 +546,7 @@ $ `stdlib/core/rcbox.nu`
 
 // Emit whatever may legally be sent right now: new data within the
 // peer's window, and a FIN once the queue has drained.
-@ tcb_pump Tcb c__h i now PktBuf out → i { ^ ( __tcb_pump ( __Tcb_ptr c__h ) now out ) }
+@ tcb_pump Tcb c__h i now PktBuf out → i { ^ ( __tcb_pump ( _Tcb_ptr c__h ) now out ) }
 
 // tcb_pump's body, for the paths that already hold the state open
 // (tcb_input, tcb_close): one open per public call.
@@ -611,7 +611,7 @@ $ `stdlib/core/rcbox.nu`
 // the peer was entitled to believe it delivered, so RFC 9293 CLOSE sends
 // RST instead of falsely acknowledging an orderly end of stream.
 @ tcb_close Tcb c__h i now PktBuf out → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ? > ( vec_len [u] . c rcvbuf ) 0 { ( __tcb_abort c out ) ^ } {}
     = . c close_requested T
     ? == . c state ( tcp_listen_st ) { = . c state ( tcp_closed ) ^ } {}
@@ -625,14 +625,14 @@ $ `stdlib/core/rcbox.nu`
 // sends is accepted until its own FIN. The owner calls tcb_close or tcb_abort
 // when it is done with the connection.
 @ tcb_finish Tcb c__h i now PktBuf out → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     = . c finish_requested T
     : i _n ( __tcb_pump c now out )
 }
 
 // Abort: send RST and drop the connection.
 @ tcb_abort Tcb c__h PktBuf out → v {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ( __tcb_abort c out )
 }
 
@@ -657,7 +657,7 @@ $ `stdlib/core/rcbox.nu`
 // The earliest of the three, 0 when none is armed: before it `tcb_tick` has
 // nothing to do.
 @ tcb_deadline Tcb c__h → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     : ~ i d . c rtx_deadline
     ? && != . c probe_deadline 0 || == d 0 < . c probe_deadline d { = d . c probe_deadline } {}
     ? && != . c tw_deadline 0 || == d 0 < . c tw_deadline d { = d . c tw_deadline } {}
@@ -665,7 +665,7 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ tcb_tick Tcb c__h i now PktBuf out → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     : i before ( vec_len [u] ( pktbuf_bytes out ) )
     // TIME_WAIT expiry
     ? && == . c state ( tcp_time_wait ) && != . c tw_deadline 0 >= now . c tw_deadline {
@@ -804,7 +804,7 @@ $ `stdlib/core/rcbox.nu`
 // Feed one parsed segment. `buf` is the buffer it was parsed from.
 // Returns bytes emitted into `out`.
 @ tcb_input Tcb c__h TcpSeg s ( Vec u ) buf i now PktBuf out → i {
-    : *TcbImpl c ( __Tcb_ptr c__h )
+    : *TcbImpl c ( _Tcb_ptr c__h )
     ? ! . s valid { ^ 0 } {}
     : i before ( vec_len [u] ( pktbuf_bytes out ) )
     : b has_rst == & . s flags 4 4

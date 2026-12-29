@@ -892,7 +892,7 @@ $ `stdlib/core/slice.nu`
     ?? pr { T _ → {} F pi → { ( nurl_panic ( string_data . pi msg ) ) } }
 }
 
-@ __lm_blank → ( Locked LlmImpl ) {
+@ _lm_blank → ( Locked LlmImpl ) {
     ^ ( locked_new [LlmImpl] @ LlmImpl { ( gk_none ) F ( tok_empty ) 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0 0.0 0.0 F 0 0 0.0
         F 0 0 0 0 0 0 0 0 0.0 F
         ( vec_new [LmW] ) ( vec_new [f] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] )
@@ -1933,7 +1933,7 @@ $ `stdlib/core/slice.nu`
 // EXL3 group, the routed experts' stack (per expert, fused, or EXL3 groups
 // the expert cache reads), MLA's kv_b_proj, or the one HF tensor. A tensor
 // it does not supply is the GGUF's (__lm_upload, __lm_upload_f).
-@ __lm_st_supplies inout LlmImpl m StSet ss s name → b {
+@ _lm_st_supplies inout LlmImpl m StSet ss s name → b {
     : String hf ( __lm_hf_name name . m st_norm_add1 )
     ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
         : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
@@ -3594,7 +3594,7 @@ $ `stdlib/core/slice.nu`
 @ __llm_open_st1 s path s weights i want_ctx b plain → !Llm String {
     // (its fields start at their empty values, so a load that stops half way
     // drops a half-built model cleanly)
-    : ( Locked LlmImpl ) lk ( __lm_blank )
+    : ( Locked LlmImpl ) lk ( _lm_blank )
     : String why ( locked_apply [LlmImpl String] lk \ inout LlmImpl m → String {
         ^ ?? ( __llm_load m path weights want_ctx plain ) { T _ → ( string_new ) F e → e }
     } )
@@ -8280,7 +8280,7 @@ $ `stdlib/core/slice.nu`
     ~ < ti ( vec_len [GgufTensor] tts ) {
         : GgufTensor tt ( vec_at [GgufTensor] tts ti )
         : ~ b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
-        ?? . m st { T sset → { ? skip {} { = skip ( __lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
+        ?? . m st { T sset → { ? skip {} { = skip ( _lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
         ? skip {} {
             : i rb ( __lm_block_bytes . tt nbytes )
             : i tl ( __lm_tensor_layer . tt name )

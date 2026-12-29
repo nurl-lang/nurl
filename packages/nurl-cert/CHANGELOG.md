@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.2] — 2026-12-29
+
+### Changed
+
+- It compiles without a warning: helpers its files share are named with one
+  underscore, as the next NURL release asks.
+
 ## [0.26.1] — 2026-12-29
 
 `verify` reads the compiled code again, and 0.26.1 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.

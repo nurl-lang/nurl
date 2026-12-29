@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+newlines 3
+around 2739277718
+around, empty 0
+rounds 1657214
+given another 67203
+given on an arm 970
+given by a closure 525
+walked in a closure 63469
+of a String 4155
+returned 118
+code points 4
+long text 0

@@ -2,6 +2,13 @@
 
 All notable changes to this package are documented here.
 
+## [0.4.2] — 2026-12-29
+
+### Changed
+
+- `_wb_flag_rejected`, which the tests call too, is named with one underscore,
+  as the next NURL release asks. No behaviour changed.
+
 ## [0.4.1] — 2026-12-28
 
 ### Fixed

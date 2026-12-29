@@ -1,4 +1,4 @@
-// mlkem_byte_encode_bad_d.nu — __byte_encode with a `d` FIPS 203 has
+// mlkem_byte_encode_bad_d.nu — _mlkem_byte_encode with a `d` FIPS 203 has
 // no parameter set for panics, and a caller that recovers finds `out`
 // as it was: the 32·d bytes the length took first are given back, so no
 // element that was never written becomes readable (formal B24,
@@ -9,9 +9,9 @@ $ `stdlib/std/panic.nu`
 $ `stdlib/core/string.nu`
 
 // The library's raw entry, as its callers in mlkem.nu use it.
-// why raw: __byte_encode takes a raw pointer to the coefficients, which only vec_data gives;
+// why raw: _mlkem_byte_encode takes a raw pointer to the coefficients, which only vec_data gives;
 // the test drives that entry with a d no public function can pass, to check the panic path.
-unsafe @ enc ( Vec i16 ) a i d ( Vec u ) out → v { ( __byte_encode ( vec_data [i16] a ) 0 d out ) }
+unsafe @ enc ( Vec i16 ) a i d ( Vec u ) out → v { ( _mlkem_byte_encode ( vec_data [i16] a ) 0 d out ) }
 
 @ main → i {
     : ~ i fails 0

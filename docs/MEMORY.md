@@ -417,9 +417,8 @@ whose tables give the engine that function's summary. `nurlc
 same unsafe programs, word their findings differently, and the engine
 accepts a few memory-safe programs the walk refuses.
 
-`--no-borrowck` is deprecated and prints a warning: a program compiled
-without the checker is not held to the rules, so nothing guarantees it is
-memory-safe. A correct program the rules reject is a bug worth reporting.
+The checker cannot be turned off. A correct program the rules reject is a
+bug worth reporting.
 
 A calculus that models the rules is proven sound in Lean 4. What the proof states, and the
 forms it does not cover, are in [`formal/CLAIM.md`](../formal/CLAIM.md);

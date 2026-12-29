@@ -58,6 +58,6 @@ $ `stdlib/core/vec.nu`
         = . p name ( string_from `the body local renamed, long enough for heap` )
         ( nurl_println ( string_data . p name ) )
     }
-    ~ q ps { = . q n 9 }
+    ~ q ps { = . q n 9 ( nurl_println_int . q n ) }
     ^ - + k . ( vec_at [App] ps 0 ) n 3
 }

@@ -11,8 +11,7 @@
 // (the scope frame it points into) and rejects `^`-returning it past
 // that frame.
 //
-// Two positive cases (both warn) + two negative controls (no escape warning; a store
-// into a by-value capture is warned as lost, agora #643).
+// Two positive cases (both warn) + two negative controls (no escape warning).
 
 : Counter { i n i max }
 
@@ -35,7 +34,7 @@
 // The Counter is snapshotted into the env; no dangling pointer.
 @ make_safe_value → ( @ v ) {
     : Counter c @ Counter { 0 10 }
-    ^ \ → v { = . c n + . c n 1 }
+    ^ \ → v { = . c n + . c n 1 ( nurl_println_int . c n ) }
 }
 
 // CONTROL B — closure used locally and not returned. No escape.
