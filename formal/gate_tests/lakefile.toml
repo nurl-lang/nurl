@@ -1,5 +1,5 @@
 name = "GateTests"
-defaultTargets = ["GPos", "GNative", "GLong", "GSorry", "GLoose", "GForeign", "GBogus", "GUnsafe", "GDup", "GDeep"]
+defaultTargets = ["GPos", "GNative", "GLong", "GSorry", "GLoose", "GForeign", "GBogus", "GUnsafe", "GDup", "GDeep", "GForms", "GFormsLoose", "GFormsSorry", "GUses"]
 
 # The gate's own tests (AGORA-1070; run.sh): scratch libraries the gate must
 # pass (GPos) or refuse (every other one). Not part of the proof: nothing
@@ -39,3 +39,15 @@ name = "GDup"
 
 [[lean_lib]]
 name = "GDeep"
+
+[[lean_lib]]
+name = "GForms"
+
+[[lean_lib]]
+name = "GFormsLoose"
+
+[[lean_lib]]
+name = "GFormsSorry"
+
+[[lean_lib]]
+name = "GUses"

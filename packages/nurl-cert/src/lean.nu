@@ -148,6 +148,30 @@ $ `stdlib/std/time.nu`
     ^ @ ?String { T o }
 }
 
+// `text` without its import lines, which are `import Program` and one of the
+// modules `mods` names (`|` between them; an empty name: none besides
+// Program), that one first where `first`, else second. `mod`: which.
+@ __lt_body String text b first String mods inout String mod → ?String {
+    : ( Vec String ) ms ( string_split mods `|` )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ms ) {
+        : String m ( string_clone ( vec_at [String] ms k ) )
+        : String l ( string_from `import ` )
+        ( string_push_str l ( string_data m ) )
+        : ( Vec String ) want ? == ( string_len m ) 0 ( __lt_v1 `import Program` )
+        ? first ( __lt_v2 ( string_data l ) `import Program` ) ( __lt_v2 `import Program` ( string_data l ) )
+        ?? ( __lt_unimport text want ) {
+            T b → {
+                = mod m
+                ^ @ ?String { T b }
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ @ ?String { F }
+}
+
 // `--root=<work>`: the work directory is the root of Lean's module names,
 // so the combined file is the module `All` wherever the bundle is (Lean
 // otherwise names it by its path from the current directory, and a
@@ -186,8 +210,9 @@ $ `stdlib/std/time.nu`
 // them one by one (`lake build`, the module way: Program.lean, then Claims.lean
 // and Elab.lean against its olean):
 //   import C.Cert                  (Program.lean's first line)
-//   import C.Cert3                 (a threaded Claims.lean's own import)
-//   import C.Elab                  (Elab.lean's own import; C.ElabParts, in parts)
+//   import K.Cert                  (Claims.lean's own import: the checker as the kernel
+//                                   runs it, formal/K/; K.Cert3, with threads or globals)
+//   import K.Elab                  (Elab.lean's own import)
 //   section
 //   open A2 C                      (Program.lean's second line)
 //   <the rest of Program.lean>
@@ -209,140 +234,60 @@ $ `stdlib/std/time.nu`
         ^ @ ?String { F }
     } {}
     : String pbody ( string_substr prog ( nurl_str_len head ) - ( string_len prog ) ( nurl_str_len head ) )
-    : ~ b threads F
-    : ~ b cond F
-    : ~ b cond3 F
-    // (AGORA-1639: a program with globals set at start)
-    : ~ b globs F
-    : ~ String cbody ( string_new )
-    ?? ( __lt_unimport claims ( __lt_v1 `import Program` ) ) {
-        T c → { = cbody c }
+    // (each file's one import besides Program.lean's: what its template
+    // names for the program's kind; a claims file for compiled code names
+    // the checker's module, one for the kernel formal/K/'s, AGORA-1407)
+    : ~ String cmod ( string_new )
+    : String cbody ?? ( __lt_body claims T ( string_from `|K.Cert|K.Cert3|C.Cert3|C.Complete|C.Complete3|C.CertG` ) cmod ) {
+        T c → c
         F → {
-            ?? ( __lt_unimport claims ( __lt_v2 `import C.Cert3` `import Program` ) ) {
-                T c → {
-                    = cbody c
-                    = threads T
-                }
-                F → {
-                    ?? ( __lt_unimport claims ( __lt_v2 `import C.Complete` `import Program` ) ) {
-                        T c → {
-                            = cbody c
-                            = cond T
-                        }
-                        F → {
-                            // (a threaded conditional program's: C.Complete3,
-                            // which loads A3; a single-threaded one loads none)
-                            ?? ( __lt_unimport claims ( __lt_v2 `import C.Complete3` `import Program` ) ) {
-                                T c → {
-                                    = cbody c
-                                    = cond T
-                                    = cond3 T
-                                }
-                                F → {
-                                    ?? ( __lt_unimport claims ( __lt_v2 `import C.CertG` `import Program` ) ) {
-                                        T c → {
-                                            = cbody c
-                                            = globs T
-                                        }
-                                        F → {
-                                            = why ( string_from `Claims.lean's imports are not the template's` )
-                                            ^ @ ?String { F }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            = why ( string_from `Claims.lean's imports are not the template's` )
+            ^ @ ?String { F }
         }
     }
+    : ~ String emod ( string_new )
     : ~ String ebody ( string_new )
-    : ~ b has_elab F
-    // (a large program's Elab.lean, in parts, imports C.ElabParts, another's
-    // C.Elab)
-    : ~ b eparts F
     ?? elab {
         T e → {
-            ?? ( __lt_unimport e ( __lt_v2 `import Program` `import C.Elab` ) ) {
-                T x → {
-                    = ebody x
-                    = has_elab T
-                }
+            ?? ( __lt_body e F ( string_from `K.Elab` ) emod ) {
+                T x → { = ebody x }
                 F → {
-                    ?? ( __lt_unimport e ( __lt_v2 `import Program` `import C.ElabParts` ) ) {
-                        T x → {
-                            = ebody x
-                            = has_elab T
-                            = eparts T
-                        }
-                        F → {
-                            = why ( string_from `Elab.lean's imports are not the template's` )
-                            ^ @ ?String { F }
-                        }
-                    }
+                    = why ( string_from `Elab.lean's imports are not the template's` )
+                    ^ @ ?String { F }
                 }
             }
         }
         F → {}
     }
+    : ~ String kmod ( string_new )
     : ~ String kbody ( string_new )
-    : ~ b has_caps F
-    // (a threaded program's Caps.lean imports C.Caps3, another's C.Caps)
-    : ~ b caps3 F
-    : ~ b capsg F
     ?? caps {
         T c → {
-            ?? ( __lt_unimport c ( __lt_v2 `import Program` `import C.Caps` ) ) {
-                T x → {
-                    = kbody x
-                    = has_caps T
-                }
+            ?? ( __lt_body c F ( string_from `C.Caps|C.Caps3|C.CapsG` ) kmod ) {
+                T x → { = kbody x }
                 F → {
-                    ?? ( __lt_unimport c ( __lt_v2 `import Program` `import C.Caps3` ) ) {
-                        T x → {
-                            = kbody x
-                            = has_caps T
-                            = caps3 T
-                        }
-                        F → {
-                            ?? ( __lt_unimport c ( __lt_v2 `import Program` `import C.CapsG` ) ) {
-                                T x → {
-                                    = kbody x
-                                    = has_caps T
-                                    = capsg T
-                                }
-                                F → {
-                                    = why ( string_from `Caps.lean's imports are not the template's` )
-                                    ^ @ ?String { F }
-                                }
-                            }
-                        }
-                    }
+                    = why ( string_from `Caps.lean's imports are not the template's` )
+                    ^ @ ?String { F }
                 }
             }
         }
         F → {}
     }
+    : ~ String dmod ( string_new )
     : ~ String dbody ( string_new )
-    : ~ b has_drops F
-    // (Drops.lean that states its functions' embeddings reads Program.lean's
-    // term, AGORA-1127)
-    : ~ b drops_emb F
     ?? drops {
         T d → {
+            // (Drops.lean that states its functions' embeddings reads
+            // Program.lean's term, AGORA-1127; one that does not, D.Rename's
+            // alone)
             ?? ( __lt_unimport d ( __lt_v1 `import D.Rename` ) ) {
                 T x → {
                     = dbody x
-                    = has_drops T
+                    = dmod ( string_from `D.Rename` )
                 }
                 F → {
-                    ?? ( __lt_unimport d ( __lt_v2 `import Program` `import D.EmbCert` ) ) {
-                        T x → {
-                            = dbody x
-                            = has_drops T
-                            = drops_emb T
-                        }
+                    ?? ( __lt_body d F ( string_from `D.EmbCert` ) dmod ) {
+                        T x → { = dbody x }
                         F → {
                             = why ( string_from `Drops.lean's imports are not the template's` )
                             ^ @ ?String { F }
@@ -353,6 +298,9 @@ $ `stdlib/std/time.nu`
         }
         F → {}
     }
+    : b has_elab > ( string_len emod ) 0
+    : b has_caps > ( string_len kmod ) 0
+    : b has_drops > ( string_len dmod ) 0
     : String o ( string_with_cap + + + + + ( string_len prog ) ( string_len cbody ) ( string_len ebody ) ( string_len kbody ) ( string_len dbody ) 256 )
     // (a module, AGORA-1043: it loads only what formal/'s modules make
     // public, not their proofs or Lean's own private parts; the fast
@@ -361,12 +309,11 @@ $ `stdlib/std/time.nu`
     : b fast | | ( string_contains claims `native_decide` ) ?? caps { T c → ( string_contains c `native_decide` ) F → F } ?? drops { T d → ( string_contains d `native_decide` ) F → F }
     ( string_push_str o `module\n` )
     ( __lt_imp o `C.Cert` fast )
-    ? threads { ( __lt_imp o `C.Cert3` fast ) } {}
-    ? globs { ( __lt_imp o `C.CertG` fast ) } {}
-    ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
-    ? has_elab { ( __lt_imp o ? eparts `C.ElabParts` `C.Elab` F ) } {}
-    ? has_caps { ( __lt_imp o ? capsg `C.CapsG` ? caps3 `C.Caps3` `C.Caps` fast ) } {}
-    ? has_drops { ( __lt_imp o ? drops_emb `D.EmbCert` `D.Rename` fast ) } {}
+    // (formal/K/ is for the kernel; compiled code has nothing of it to run)
+    ? > ( string_len cmod ) 0 { ( __lt_imp o ( string_data cmod ) & fast ! ( string_starts_with cmod `K.` ) ) } {}
+    ? has_elab { ( __lt_imp o ( string_data emod ) F ) } {}
+    ? has_caps { ( __lt_imp o ( string_data kmod ) fast ) } {}
+    ? has_drops { ( __lt_imp o ( string_data dmod ) fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
     ( string_push_str o ( string_data pbody ) )
     ( string_push_str o `\nend\n\n` )
@@ -652,8 +599,9 @@ $ `stdlib/std/time.nu`
     ( vec_push [String] v ( string_from `C.Cert3` ) )
     ( vec_push [String] v ( string_from `C.Complete` ) )
     ( vec_push [String] v ( string_from `C.Complete3` ) )
-    ( vec_push [String] v ( string_from `C.Elab` ) )
-    ( vec_push [String] v ( string_from `C.ElabParts` ) )
+    ( vec_push [String] v ( string_from `K.Cert` ) )
+    ( vec_push [String] v ( string_from `K.Cert3` ) )
+    ( vec_push [String] v ( string_from `K.Elab` ) )
     ( vec_push [String] v ( string_from `C.Caps` ) )
     ( vec_push [String] v ( string_from `C.Caps3` ) )
     ( vec_push [String] v ( string_from `C.CertG` ) )
@@ -1036,44 +984,14 @@ $ `stdlib/std/time.nu`
 @ cert_lean_refutes s lean s formal s bundle s work b threads b cond b globs → b {
     : String ptext ?? ( nc_read ( string_data ( nc_join bundle `Program.lean` ) ) ) { T x → x F → { ^ F } }
     : String o ( string_from `module\n` )
-    ? globs { ( string_push_str o `import C.CertG\n` ) } {}
-    ? & cond ! globs {
-        ( string_push_str o ? threads `import C.Complete3
-` `import C.Complete
-` )
-    } {
-        ? & threads ! globs { ( string_push_str o `import C.Cert3
-` ) } {}
-    }
+    ( string_push_str o ? | threads globs `import K.Cert3\n` `import K.Cert\n` )
     ( string_push_str o ( string_data ptext ) )
-    ? globs {
-        ( string_push_str o ? cond `
-theorem refuted : C.certOKGBA P spawns assumed (C.decls globals) entry 1 = false := by decide +kernel
-` `
-theorem refuted : C.certOKGB P spawns (C.decls globals) entry 1 = false := by decide +kernel
-` )
-    } {}
-    ? globs {} { ? & threads cond {
-            ( string_push_str o `
-theorem refuted : C.certOK3BA P spawns assumed entry 1 = false := by decide +kernel
-` )
-        } {
-            ? threads {
-                ( string_push_str o `
-theorem refuted : C.certOK3B P spawns entry 1 = false := by decide +kernel
-` )
-            } {
-                ? cond {
-                    ( string_push_str o `
-theorem refuted : C.certOK2BA P assumed entry 1 = false := by decide +kernel
-` )
-                } {
-                    ( string_push_str o `
-theorem refuted : C.certOK2B P entry 1 = false := by decide +kernel
-` )
-                }
-            }
-        } }
+    // (the checker, its form for the kernel, and what it is asked)
+    : s name ? globs ? cond `certOKGBA` `certOKGB` ? threads ? cond `certOK3BA` `certOK3B` ? cond `certOK2BA` `certOK2B`
+    ( string_push_str o `\ntheorem refuted : C.` ) ( string_push_str o name )
+    ( string_push_str o ` P` ) ( string_push_str o ? | threads globs ` spawns` `` ) ( string_push_str o ? cond ` assumed` `` )
+    ( string_push_str o ? globs ` (C.decls globals)` `` )
+    ( string_push_str o ` entry 1 = false := K.` ) ( string_push_str o name ) ( string_push_str o `_of (by decide +kernel)\n` )
     : String file ( nc_join work `Refute.lean` )
     ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ F } {}
     : b set ( cert_lean_env formal )

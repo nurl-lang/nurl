@@ -544,9 +544,12 @@ formal gate: <n> constants of <m> modules of [A1 A2 A3 B C D F], and the <k> the
 
 No `sorry`, no axiom of the proof's own, no `native_decide`, and no
 `unsafe`, `partial` or `opaque` declaration. A certificate bundle's
-theorems are discharged by `decide +kernel` and print their axioms; under
-the bundle profile `fast` a verdict computed by `native_decide` is
-`validated`, not `proved`.
+theorems are discharged by `decide +kernel` and print their axioms. What
+the kernel decides there is a second form of the checker, which `formal/K/`
+writes for the kernel's evaluator with a theorem that it equals the first;
+the library is replayed and walked like the seven, and rests on `propext`
+and `Quot.sound`. Under the bundle profile `fast` a verdict computed by
+`native_decide` is `validated`, not `proved`.
 
 ## Trusted base
 

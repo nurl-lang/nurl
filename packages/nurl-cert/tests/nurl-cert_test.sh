@@ -251,7 +251,7 @@ if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted c
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
 # The two long programs of part 2f run in the background from here, one
-# after the other (the first takes about 7 GB of Lean: not beside part 1's
+# after the other (the first takes about 3 GB of Lean: not beside part 1's
 # JOBS certify runs, nor beside each other), while the parts between run;
 # part 2f waits for them and reads their results.
 L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
@@ -456,7 +456,7 @@ if [ "$WIN" = 1 ]; then
 @echo off
 for %%a in (%*) do (
   if /I "%%~xa"==".lean" (
-    findstr /B /C:"import C.Elab" "%%~fa" > nul 2>&1 && exit /b 137
+    findstr /B /C:"import K.Elab" "%%~fa" > nul 2>&1 && exit /b 137
   )
 )
 lean %*
@@ -464,7 +464,7 @@ EOF2
 else
     KL="$TMP/killlean"; cat > "$KL" <<'EOF2'
 #!/usr/bin/env bash
-for a in "$@"; do case "$a" in *.lean) grep -q '^import C.Elab$' "$a" && exit 137;; esac; done
+for a in "$@"; do case "$a" in *.lean) grep -q '^import K.Elab$' "$a" && exit 137;; esac; done
 exec lean "$@"
 EOF2
     chmod +x "$KL"
@@ -523,7 +523,8 @@ fresh; sed -i "s/→ ¬ A2.Stuck P m' s' :=/→ True :=/" "$P/w/Claims.lean"
 grep -q "→ True :=" "$P/w/Claims.lean" || bad "the weakening edit applied"
 expect_fail "a theorem's statement weakened in Claims.lean" "Claims.lean is the claims' template"
 
-fresh; sed -i 's/:= by decide +kernel/:= by sorry/' "$P/w/Claims.lean"
+fresh; sed -i 's/(by decide +kernel)/(by sorry)/' "$P/w/Claims.lean"
+grep -q '(by sorry)' "$P/w/Claims.lean" || bad "the sorry edit applied"
 expect_fail "sorry put in Claims.lean" "Claims.lean is the claims' template"
 fresh; printf '\naxiom cheat : False\n' >> "$P/w/Program.lean"
 expect_fail "an axiom added to Program.lean" "Program.lean only defines the program"
@@ -735,8 +736,8 @@ efresh; rm "$P/w/Elab.lean"
 expect_fail "Elab.lean deleted, the manifest kept" "Elab.lean is there"
 # (a word put after the first `scope`: its number is `scope`'s bytes, last
 # to first, after `nat_lit 0x1`; `x` is 0x178)
-efresh; sed -i '0,/nat_lit 0x165706f6373\]/s//nat_lit 0x165706f6373, nat_lit 0x178]/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
-grep -q 'nat_lit 0x165706f6373, nat_lit 0x178' "$P/w/Elab.lean" || bad "the edit of Elab.lean's words applied"
+efresh; sed -i '0,/K\.l1 (nat_lit 0x165706f6373)/s//K.l2 (nat_lit 0x165706f6373) (nat_lit 0x178)/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
+grep -q 'K\.l2 (nat_lit 0x165706f6373) (nat_lit 0x178)' "$P/w/Elab.lean" || bad "the edit of Elab.lean's words applied"
 expect_only_fail "Elab.lean's words edited, its hash updated" "Elab.lean is Program.core's words and the template"
 efresh; sed -i 's/= some (P, entry) :=/= some (P, entry) ∨ True :=/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
 grep -q '∨ True' "$P/w/Elab.lean" || bad "the Elab.lean edit applied"
@@ -953,7 +954,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run
+# depth asks for (8d + 128). About a minute and 3 GB of Lean, one run
 # (started in the background after part 1, with the next one).
 wait "$long_pid"
 long_pid=""; trap 'rm -rf "$TMP"' EXIT
@@ -3305,7 +3306,7 @@ $ `stdlib/std/heap.nu`
 }
 EOF3
 "$C" certify "$NC/vmap.nu" "${CA[@]}" > "$NC/vmap.out" 2>&1
-fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
+fnline() { python3 -c 'import sys; print(" (nat_lit 0x16e66) (nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ")")' "$1"; }
 if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
     && grep -q "^fn	heap_free_with__i64	" "$NC/vmap.cert/Program.core" \
     && [ -f "$NC/vmap.cert/Elab.lean" ] && grep -qF "$(fnline heap_free_with__i64)" "$NC/vmap.cert/Elab.lean"; then
