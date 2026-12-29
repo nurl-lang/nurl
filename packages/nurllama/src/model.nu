@@ -8180,6 +8180,24 @@ $ `stdlib/core/slice.nu`
     = . m x8_plen ( vec_len [GkLaunch] p )
 }
 
+// Where a producer leaves `count` rows of n quantised for the matvec that reads
+// them next: 0 nowhere, 1 lk_matvec_x8's buffers, 2 the int8 GEMM's.
+@ __lm_xq_kind LlmImpl m i n i count → i {
+    ? ( __lm_g8_shape m n count ) { ^ 2 } {}
+    ^ ? ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) 1 0
+}
+
+@ __lm_xq_q LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8q ) ( mem_dup . m x8q ) }
+
+@ __lm_xq_d LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8d ) ( mem_dup . m x8d ) }
+
+@ __lm_xq_s LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8s ) ( gk_buf_none GK_F32 ) }
+
+@ __lm_xq_mark inout LlmImpl m i kind GkBuf x i n i count inout ( Vec GkLaunch ) p → v {
+    ? == kind 1 { ( __lm_x8_mark m x n count p ) } {}
+    ? == kind 2 { ( __lm_g8_mark m x n count p ) } {}
+}
+
 @ __lm_mv inout LlmImpl m LmW w i extra GkBuf x i xoff GkBuf y i rows i cols i batch inout ( Vec GkLaunch ) p → b {
     : i gt . . w w gt
     : i boff + . w off extra
@@ -8908,7 +8926,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
     ? & & & ! ( __lm_g8_shape m vd_ count ) ( lk_x8_shape_ok kit . m warp vd_ count . m x8q ) == % dv 32 0 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv . m x8q . m x8d p )
+        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv F . m x8q . m x8d p )
         ( __lm_x8_mark m . m dnn vd_ count p )
     } { = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p ) }
     ? ( __lm_mv_res m ( vec_at [LmW] . m ssm_out L ) . m dnn ne vd_ count ok p ) { = ok & ok ( __lm_res_tmp m defer count p ) } {}
@@ -9154,11 +9172,22 @@ $ `stdlib/core/slice.nu`
     : i hw . m xw
     : i ni ? inj hc 0
     : LmQ4S q . m q4s
-    : ~ b ok ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
+    : i q1 ( __lm_xq_kind m hw count )
+    : i q2 ( __lm_xq_kind m lr count )
+    : i q3 ? == . . . m xc flow part 3 0 ( __lm_xq_kind m ne count )
+    : ~ b ok ? | == q1 0 < ne 1024 ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
+    ( lk_rmsnorm_g_x8 kit . m xd wn . q hcn ne hc . m eps * count hc ( __lm_xq_q m q1 ) ( __lm_xq_d m q1 ) ( __lm_xq_s m q1 ) p )
+    ? >= ne 1024 { ( __lm_xq_mark m q1 . q hcn hw count p ) } {}
     = ok & ok ( __lm_mv m wdi 0 . q hcn 0 . q hcli + lr ni hw count p )
-    = ok & ok ( lk_hc_act kit . q hcli . q hclo . q hcinj lr ni hc count p )
+    = ok & ok ? == q2 0 ( lk_hc_act kit . q hcli . q hclo . q hcinj lr ni hc count p )
+    ( lk_hc_act_x8 kit . q hcli . q hclo . q hcinj lr ni hc count ( __lm_xq_q m q2 ) ( __lm_xq_d m q2 ) ( __lm_xq_s m q2 ) p )
+    ( __lm_xq_mark m q2 . q hclo lr count p )
     = ok & ok ( __lm_mv m wup 0 . q hclo 0 . q hcg hw lr count p )
-    ^ & ok ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
+    // (what a window's router reads alone is not quantised: XcFlow.part)
+    = ok & ok ? == q3 0 ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
+    ( lk_hc_pre_x8 kit . q hcn . q hcg . m xnd ne hc count ( __lm_xq_q m q3 ) ( __lm_xq_d m q3 ) ( __lm_xq_s m q3 ) p )
+    ( __lm_xq_mark m q3 . m xnd ne count p )
+    ^ ok
 }
 
 // Do the PLE rows of an evaluation of `count` positions come while it runs?
@@ -9314,7 +9343,10 @@ $ `stdlib/core/slice.nu`
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
         = ok & ok ( __lm_attend m . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count 0 ? causal 1 0 p )
     }
-    = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
+    ? == ( __lm_xq_kind m qd_ count ) 1 {
+        = ok & ok ( lk_sigmul_x8 kit . m aod . m gated * qd_ count . m x8q . m x8d p )
+        ( __lm_x8_mark m . m aod qd_ count p )
+    } { = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p ) }
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
 }
 
@@ -9353,7 +9385,10 @@ $ `stdlib/core/slice.nu`
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
-    = ok & ok ( lk_gnorm_sig kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
+    ? & == ( __lm_xq_kind m vd_ count ) 1 == % dv 32 0 {
+        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv T . m x8q . m x8d p )
+        ( __lm_x8_mark m . m dnn vd_ count p )
+    } { = ok & ok ( lk_gnorm_sig kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p ) }
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
 }
 
@@ -9374,7 +9409,8 @@ $ `stdlib/core/slice.nu`
     : LmQ4S q . m q4s
     : ~ b ok ( __lm_mv m ( vec_at [LmW] . m gate_shexp L ) 0 . m xnd 0 . m gd shf ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m up_shexp L ) 0 . m xnd 0 . m ud shf ne count p )
-    = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
+    // (a chunk's: lk_silumul_x8 rounds its scales otherwise than lk_quant_g8)
+    = ok & ok ? == ( __lm_xq_kind m shf count ) 1 ( __lm_silumul m . m gd . m ud shf count ( vec_at [LmW] . m down_shexp L ) p ) ( lk_silumul kit . m gd . m ud * shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . q sgd 1 ne count p )
     ^ & ok ( lk_rowsig kit . m tmpd . q sgd ne count p )

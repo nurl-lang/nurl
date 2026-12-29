@@ -6786,9 +6786,9 @@ if (live) {
 }` rows plan )
 }
 
-// lk_gnorm (CUDA, n a multiple of 32) that also leaves y quantised for
+// lk_gnorm — `sig`: lk_gnorm_sig — (CUDA, n a multiple of 32) that also leaves y quantised for
 // lk_matvec_x8 (rows · n contiguous: a warp's 32 lanes hold one group).
-@ lk_gnorm_x8 GpuKit kit GkBuf x GkBuf z GkBuf w GkBuf y i n f eps i rows GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
+@ lk_gnorm_x8 GpuKit kit GkBuf x GkBuf z GkBuf w GkBuf y i n f eps i rows b sig GkBuf xq GkBuf xd inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `z` z ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
     ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
@@ -6803,13 +6803,15 @@ for (int m = 16; m > 0; m >>= 1) { ss += SHFL_XOR(ss, m); }
 float inv = rsqrtf(ss / n + (float)eps);
 for (long long k = 0; k < n; k += 32) {
     long long i = k + lane;
-    float g = LD(z, row * n + i);
-    float v = live ? LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))) : 0.0f;
+    ` )
+    ( string_push_str o ? sig `float v = live ? LD(x, row * n + i) * inv * LD(w, i) / (1.0f + expf(-LD(z, row * n + i))) : 0.0f;` `float g = LD(z, row * n + i);
+    float v = live ? LD(x, row * n + i) * inv * LD(w, i) * (g / (1.0f + expf(-g))) : 0.0f;` )
+    ( string_push_str o `
     if (live) { ST(y, row * n + i, v); }
 ` )
     ( string_push_str o ( string_data ( _lk_q8_tail `v` `row * n + i` `live` F ) ) )
     ( string_push_str o `}` )
-    ^ ( _lk_rec kit c `nl_gnorm_w8` ( string_data o ) ( gk_grid * rows 32 128 ) 128 plan )
+    ^ ( _lk_rec kit c ? sig `nl_gnorm_sw8` `nl_gnorm_w8` ( string_data o ) ( gk_grid * rows 32 128 ) 128 plan )
 }
 
 // lk_sigmul (n a multiple of 32) that also leaves a quantised for
@@ -7025,6 +7027,99 @@ if (live) {
     float w = 2.0f / (1.0f + expf(-LD(inj, ps)));
     ST(x, gid, LD(x, gid) + LD(o, p * n + gid % n) * w);
 }` * * count hc n plan )
+}
+
+// The same three — a stream's norm (rows of n ≥ 1024, `g` gains), a mixer's
+// activation (lr a multiple of 256) and its read — where what they write is
+// the x of an int8 matvec next: they leave it quantised too, as the producers
+// beside lk_rmsnorm_x8 do (`xsm`: for lk_gemm8). CUDA; the same values, and
+// lk_quant_x8's. A step has 240 of them: a launch of 1 µs saved each.
+//
+// (lk_quant_g8 forms its scale by other divisions than lk_quant_x8, which can
+// tip a value to the next integer: for lk_gemm8, its own)
+@ __lk_x8_tail s v s e s ok b sums → String {
+    : String t ( _lk_q8_tail v e ok sums )
+    ? sums {} { ^ t }
+    ^ ( string_replace ( string_replace t `am * (1.0f / 127.0f)` `am / 127.0f` ) `am > 0.0f ? 127.0f / am : 0.0f` `d8 > 0.0f ? 1.0f / d8 : 0.0f` )
+}
+
+@ __lk_x8_out inout GkCall c GkBuf xq GkBuf xd GkBuf xsm → v {
+    ( gk_call_bytes c `XQ` ( gk_bbuf_of xq 0 * 4 ( gk_buf_len xq ) ) ) ( gk_call_dev c `XD` xd )
+    ? ( gk_buf_ok xsm ) { ( gk_call_dev c `XS` xsm ) } {}
+}
+
+// (a row is n / 256 blocks, each adding up the whole row's squares and scaling
+// its own 256: a block a row took 4.9 µs where the norm and lk_quant_x8 took 3.1)
+@ lk_rmsnorm_g_x8 GpuKit kit GkBuf x GkBuf w GkBuf y i n i g f eps i rows GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `y` y )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `g` g ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `rows` rows )
+    ( __lk_x8_out c xq xd xsm )
+    : b sums ( gk_buf_ok xsm )
+    : ~ String o ( string_from `SHARED_F(red, 8);
+long long ns = (n + 255) / 256;
+long long row = bid / ns;
+long long i0 = (bid % ns) * 256 + tid;
+bool ok = i0 < n;
+long long wo = (row % g) * n;
+float xv = ok ? LD(x, row * n + i0) : 0.0f;
+float wv = ok ? LD(w, wo + i0) : 0.0f;
+float ss = 0.0f;
+for (long long i = tid; i < n; i += 256) { float v = LD(x, row * n + i); ss += v * v; }
+for (int off = 16; off > 0; off >>= 1) { ss += SHFL_DOWN(ss, off); }
+if ((tid & 31) == 0) { ST(red, tid >> 5, ss); }
+SYNC();
+float tot = 0.0f;
+for (int k = 0; k < 8; k++) { tot += LD(red, k); }
+float inv = rsqrtf(tot / n + (float)eps);
+float v = xv * inv * wv;
+if (ok) { ST(y, row * n + i0, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_x8_tail `v` `row * n + i0` `ok` sums ) ) )
+    ^ ( _lk_rec kit c ? sums `nl_rmsnorm_gb8s` `nl_rmsnorm_gb8` ( string_data o ) * rows / + n 255 256 256 plan )
+}
+
+@ lk_hc_act_x8 GpuKit kit GkBuf li GkBuf lo GkBuf inj i lr i ni i hc i count GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `li` li ) ( gk_call_dev c `lo` lo ) ( gk_call_dev c `inj` inj )
+    ( gk_call_i64 c `lr` lr ) ( gk_call_i64 c `ni` ni ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ( __lk_x8_out c xq xd xsm )
+    : b sums ( gk_buf_ok xsm )
+    : ~ String o ( string_from `long long ns = lr / 256;
+long long p = bid / ns;
+long long j = (bid % ns) * 256 + tid;
+bool ok = p < count;
+float v = ok ? LD(li, p * (lr + ni) + j) / (float)hc : 0.0f;
+v = v / (1.0f + expf(-v));
+if (ok) { ST(lo, p * lr + j, v); }
+if (ok && j < ni) { ST(inj, p * ni + j, LD(li, p * (lr + ni) + lr + j) / (float)hc); }
+` )
+    ( string_push_str o ( string_data ( __lk_x8_tail `v` `p * lr + j` `ok` sums ) ) )
+    ^ ( _lk_rec kit c ? sums `nl_hc_act8s` `nl_hc_act8` ( string_data o ) * count / lr 256 256 plan )
+}
+
+@ lk_hc_pre_x8 GpuKit kit GkBuf xn GkBuf gate GkBuf out i n i hc i count GkBuf xq GkBuf xd GkBuf xsm inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `xn` xn ) ( gk_call_dev_in c `gate` gate ) ( gk_call_dev c `out` out )
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
+    ( __lk_x8_out c xq xd xsm )
+    : b sums ( gk_buf_ok xsm )
+    : ~ String o ( string_from `long long q = bid * 256 + tid;
+bool ok = q < count * n;
+long long p = q / n;
+long long e = q % n;
+float s = 0.0f;
+if (ok) {
+    for (long long k = 0; k < hc; k++) {
+        long long i = (p * hc + k) * n + e;
+        s += LD(xn, i) / (1.0f + expf(-LD(gate, i)));
+    }
+}
+float v = s / (float)hc;
+if (ok) { ST(out, q, v); }
+` )
+    ( string_push_str o ( string_data ( __lk_x8_tail `v` `q` `ok` sums ) ) )
+    ^ ( _lk_rec kit c ? sums `nl_hc_pre8s` `nl_hc_pre8` ( string_data o ) / + * count n 255 256 256 plan )
 }
 
 // The streams start as hc copies of the token's embedding row.
