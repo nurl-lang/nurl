@@ -2,7 +2,17 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.55.0] — 2026-12-29
 
+Requires NURL 0.106.0.
+
+### Performance
+
+- A dense model's f16 matrices are packed on their way to the device where
+  their values came from bf16 (AGORA-1938): 12¼ bits a value for 16, and every
+  value the same to the bit. They run a prompt on the tensor cores, where an
+  f16 matrix ran one position at a time. A tensor whose values do not pack
+  stays as it is. `NURLLAMA_PACK=0` packs none.
 
 ## [0.54.0] — 2026-12-29
 
@@ -90,7 +100,6 @@ Requires NURL 0.106.0.
 
 ### Performance
 
-<<<<<<< HEAD
 - A long Qwen4 prompt reads and decodes each of its streamed experts once for
   eight chunks of 512 positions, not once a chunk (AGORA-2011). Its router reads
   what the layer's mixer leaves, so the mixers of up to 32 chunks run first, and
@@ -100,13 +109,6 @@ Requires NURL 0.106.0.
   first token, the same text to the letter: 64 000 tokens in 13.7 s for 23.6,
   16 000 in 4.3 for 7.0, 2000 in 1.56 for 1.99, 989 000 in 342 for 512. Decode
   is as fast as before.
-=======
-- A dense model's f16 matrices are packed on their way to the device where
-  their values came from bf16 (AGORA-1938): 12¼ bits a value for 16, and every
-  value the same to the bit. They run a prompt on the tensor cores, where an
-  f16 matrix ran one position at a time. A tensor whose values do not pack
-  stays as it is. `NURLLAMA_PACK=0` packs none.
->>>>>>> e030547e3 (nurllama: a dense model's f16 matrices made from bf16 packed without loss (AGORA-1938) [wip])
 
 ## [0.48.0] — 2026-12-28
 
