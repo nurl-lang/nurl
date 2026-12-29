@@ -14,21 +14,11 @@
 // of bounds.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/deflate.nu`
 $ `core.nu`
-
-@ __abs i x → i { ? < x 0 { ^ - 0 x } {} ^ x }
-
-@ __paeth i a i b i c → i {
-    : i p - + a b c
-    : i pa ( __abs - p a )
-    : i pb ( __abs - p b )
-    : i pc ( __abs - p c )
-    ? & <= pa pb <= pa pc { ^ a } {}
-    ? <= pb pc { ^ b } {}
-    ^ c
-}
+$ `png_filter.nu`
 
 // Raw samples-per-pixel for a PNG colour type (palette = 1 index byte).
 @ __png_raw_ch i color → i {
@@ -60,107 +50,113 @@ $ `core.nu`
     ^ s
 }
 
-// Raw sample `si` (sample index within the row) from a reconstructed row.
-@ __png_sample ( Vec u ) recon i rowbase i si i depth → i {
-    ? == depth 8 { ^ ( _byte recon + rowbase si ) } {}
-    ? == depth 16 {
-        : i o + rowbase * si 2
-        ^ + * ( _byte recon o ) 256 ( _byte recon + o 1 )
-    } {}
+// Raw sample `si` of a row.
+inline @ __png_sample ( Slice u ) row i si i depth → i {
+    ? == depth 8 { ^ ( slice_byte row si ) } {}
+    ? == depth 16 { ^ | << ( slice_byte row * si 2 ) 8 ( slice_byte row + * si 2 1 ) } {}
     : i bitpos * si depth
-    : i byte ( _byte recon + rowbase / bitpos 8 )
-    : i shift - - 8 depth % bitpos 8
-    ^ & >> byte shift - << 1 depth 1
+    ^ & >> ( slice_byte row >> bitpos 3 ) & - - 8 depth & bitpos 7 63 - << 1 depth 1
 }
 
-// Decode one (sub-)image pass: unfilter `ph` rows of `pw` pixels starting
-// at raw[offset], then scatter the pixels into `out` on the (x0,y0,dx,dy)
-// lattice. Returns the number of raw bytes consumed, or -1 on error.
-// trns: palette-alpha bytes (colour 3) or 16-bit colour-key samples
-// (colour 0/2); tn = entry count.
-@ __png_pass ( Vec u ) raw i offset i W i H i x0 i y0 i dx i dy i color i depth ( Vec u ) plte ( Vec i ) trns i tn ( Vec u ) out i outch → i {
-    : i rch ( __png_raw_ch color )
-    ? || <= W x0 <= H y0 { ^ 0 } {}
-    : i pw / + - W x0 - dx 1 dx
-    : i ph / + - H y0 - dy 1 dy
-    ? || <= pw 0 <= ph 0 { ^ 0 } {}
-    : i sbytes / + * * pw rch depth 7 8
-    : i bpp / + * rch depth 7 8
+// How many pixels of a pass (or of the whole image) lie across `size`, from
+// `first` on, `step` apart.
+inline @ __png_across i size i first i step → i { ^ ? <= size first 0 / + - size first - step 1 step }
+
+// The bytes of a row of `pw` pixels.
+inline @ __png_row_bytes i pw i color i depth → i { ^ / + * * pw ( __png_raw_ch color ) depth 7 8 }
+
+// The filters of one (sub-)image pass undone: its rows lie one after the other
+// from raw[offset] on, then. Returns the number of raw bytes consumed, or -1 on
+// error.
+@ __png_undo ( Slice u ) raw i offset i pw i ph i color i depth → i {
+    ? | <= pw 0 <= ph 0 { ^ 0 } {}
+    : i sbytes ( __png_row_bytes pw color depth )
     : i need * ph + sbytes 1
-    ? > + offset need ( vec_len [u] raw ) { ^ -1 } {}
+    ? > + offset need ( slice_len [u] raw ) { ^ -1 } {}
+    : i bits * ( __png_raw_ch color ) depth
+    ^ ? ( _png_unfilter raw offset ph sbytes >> + bits 7 3 ) need -1
+}
 
-    // unfilter this pass's rows into a compact buffer
-    : ( Vec u ) recon ( vec_with_cap [u] * ph sbytes )
-    : ~ i y 0
-    ~ < y ph {
-        : i rowpos + offset * y + sbytes 1
-        : i ft ( _byte raw rowpos )
-        ? > ft 4 { ^ -1 } {}
-        : i base + rowpos 1
-        : ~ i x 0
-        ~ < x sbytes {
-            : i fv ( _byte raw + base x )
-            : i left ? >= x bpp { ( _byte recon - + * y sbytes x bpp ) } { 0 }
-            : i up ? > y 0 { ( _byte recon - + * y sbytes x sbytes ) } { 0 }
-            : i ul ? & > y 0 >= x bpp { ( _byte recon - - + * y sbytes x bpp sbytes ) } { 0 }
-            : ~ i rv 0
-            ? == ft 0 { = rv fv } {}
-            ? == ft 1 { = rv + fv left } {}
-            ? == ft 2 { = rv + fv up } {}
-            ? == ft 3 { = rv + fv / + left up 2 } {}
-            ? == ft 4 { = rv + fv ( __paeth left up ul ) } {}
-            ( vec_push [u] recon & rv 255 )
-            = x + x 1
-        }
-        = y + y 1
-    }
-
-    // scatter pixels into the full-size output raster
+// The colours of a palette's indices, four bytes each: red, green, blue and
+// alpha; black for those it does not have.
+@ __png_colours ( Vec u ) plte ( Vec i ) trns → ( Vec u ) {
+    : ( Vec u ) all ( vec_zeroed [u] 1024 )
     : i plen ( vec_len [u] plte )
+    : i tn ( vec_len [i] trns )
+    : ~ i k 0
+    ~ < k 256 {
+        ? < * k 3 plen {
+            ( vec_put [u] all * k 4 # u ( _byte plte * k 3 ) )
+            ( vec_put [u] all + * k 4 1 # u ( _byte plte + * k 3 1 ) )
+            ( vec_put [u] all + * k 4 2 # u ( _byte plte + * k 3 2 ) )
+        } {}
+        ( vec_put [u] all + * k 4 3 # u ? < k tn ( vec_at [i] trns k ) 255 )
+        = k + k 1
+    }
+    ^ all
+}
+
+// One pass's rows, their filters undone, from raw[offset] on: every pixel to
+// its place in `out`, at (x0, y0) and `dx` and `dy` apart.
+@ __png_scatter ( Slice u ) raw i offset i W i H i x0 i y0 i dx i dy i color i depth ( Vec u ) plte ( Vec i ) trns ( Slice u ) out i outch → v {
+    : i rch ( __png_raw_ch color )
+    : i pw ( __png_across W x0 dx )
+    : i ph ( __png_across H y0 dy )
+    ? | <= pw 0 <= ph 0 { ^ } {}
+    : i sbytes ( __png_row_bytes pw color depth )
+    : ( Vec u ) colours ( __png_colours plte trns )
+    : ( Slice u ) lut ( slice_window [u] ( slice_from_vec [u] colours ) 0 1024 )
+    // (A key has one sample for each channel; what is missing is 0.)
+    : i k0 ( __b_it trns 0 )
+    : i k1 ( __b_it trns 1 )
+    : i k2 ( __b_it trns 2 )
+    : i across * W outch
+    : i step * dx outch
     : ~ i j 0
     ~ < j ph {
-        : i rowbase * j sbytes
-        : i Y + y0 * j dy
+        : ( Slice u ) row ( slice_window [u] raw + offset * j sbytes sbytes )
+        : ( Slice u ) to ( slice_window [u] out * + y0 * j dy across across )
+        : ~ i pos * x0 outch
         : ~ i i2 0
-        ~ < i2 pw {
-            : i X + x0 * i2 dx
-            : i pos * + * Y W X outch
-            ? == color 3 {
-                : i idx ( __png_sample recon rowbase i2 depth )
-                : i pi * idx 3
-                ? < pi plen {
-                    ( vec_set [u] out pos ( _byte plte pi ) )
-                    ( vec_set [u] out + pos 1 ( _byte plte + pi 1 ) )
-                    ( vec_set [u] out + pos 2 ( _byte plte + pi 2 ) )
-                } {}
-                ? == outch 4 {
-                    : i a ? < idx tn { ( __b_it trns idx ) } { 255 }
-                    ( vec_set [u] out + pos 3 a )
-                } {}
-            } {
-                // grey / RGB / grey+alpha / RGBA: emit scaled channels, then
-                // a colour-key alpha when tRNS asks for one
+        ? == color 3 {
+            ~ < i2 pw {
+                : ( Slice u ) c ( slice_window [u] lut << ( __png_sample row i2 depth ) 2 4 )
+                ( slice_put [u] to pos # u ( slice_byte c 0 ) )
+                ( slice_put [u] to + pos 1 # u ( slice_byte c 1 ) )
+                ( slice_put [u] to + pos 2 # u ( slice_byte c 2 ) )
+                ? == outch 4 { ( slice_put [u] to + pos 3 # u ( slice_byte c 3 ) ) } {}
+                = pos + pos step
+                = i2 + i2 1
+            }
+        } {
+            // Grey, RGB, grey and alpha, RGBA: every channel scaled, then an
+            // alpha of 0 for the pixels of the key's colour.
+            : b keyed > outch rch
+            ~ < i2 pw {
+                : ~ b opaque F
                 : ~ i c 0
                 ~ < c rch {
-                    : i s ( __png_sample recon rowbase + * i2 rch c depth )
-                    ( vec_set [u] out + pos c ( __png_scale8 s depth ) )
+                    : i s ( __png_sample row + * i2 rch c depth )
+                    ( slice_put [u] to + pos c # u ( __png_scale8 s depth ) )
+                    ? != s ? == c 0 k0 ? == c 1 k1 k2 { = opaque T } {}
                     = c + c 1
                 }
-                ? > outch rch {
-                    : ~ b opaque F
-                    : ~ i c2 0
-                    ~ < c2 rch {
-                        ? == ( __png_sample recon rowbase + * i2 rch c2 depth ) ( __b_it trns c2 ) {} { = opaque T }
-                        = c2 + c2 1
-                    }
-                    ( vec_set [u] out + pos rch ? opaque { 255 } { 0 } )
-                } {}
+                ? keyed { ( slice_put [u] to + pos rch # u ? opaque 255 0 ) } {}
+                = pos + pos step
+                = i2 + i2 1
             }
-            = i2 + i2 1
         }
         = j + j 1
     }
-    ^ need
+}
+
+// The seven passes of an interlaced image (Adam7): where each begins, and how
+// far its pixels are apart.
+: PngPass { i x i y i dx i dy }
+
+@ __png_adam7 i k → PngPass {
+    ^ ? == k 0 @ PngPass { 0 0 8 8 } ? == k 1 @ PngPass { 4 0 8 8 } ? == k 2 @ PngPass { 0 4 4 8 }
+    ? == k 3 @ PngPass { 2 0 4 4 } ? == k 4 @ PngPass { 0 2 2 4 } ? == k 5 @ PngPass { 1 0 2 2 } @ PngPass { 0 1 1 2 }
 }
 
 // int-vector read for tRNS (0 out of range)
@@ -220,8 +216,9 @@ $ `core.nu`
             } {}
             // IDAT
             ? & == t0 73 & == t1 68 & == t2 65 == t3 84 {
-                : ~ i k 0
-                ~ < k clen { ( vec_push [u] zdata ( _byte buf + dpos k ) ) = k + k 1 }
+                // (All of them come to no more than what is left of the file.)
+                ? == ( vec_len [u] zdata ) 0 { ( vec_reserve [u] zdata - n dpos ) } {}
+                ( bytes_extend_slice zdata ( slice_window [u] ( slice_from_vec [u] buf ) dpos clen ) )
             } {}
             // IEND
             ? & == t0 73 & == t1 69 & == t2 78 == t3 68 { = going F } {}
@@ -281,69 +278,47 @@ $ `core.nu`
     // output raster is allocated — a 12-byte IDAT must not cost a 1 GB
     // zero-fill just because the IHDR claims huge dimensions.
     : i rawlen ( vec_len [u] raw )
+    : i passes ? == interlace 0 1 7
     : ~ i want 0
-    ? == interlace 0 {
-        = want * height + / + * * width rch depth 7 8 1
-    } {
-        : ~ i pi0 0
-        : ( Vec i ) ax ( vec_new [i] )
-        ( vec_push [i] ax 0 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 0 ) ( vec_push [i] ax 2 ) ( vec_push [i] ax 0 ) ( vec_push [i] ax 1 ) ( vec_push [i] ax 0 )
-        ( vec_push [i] ax 0 ) ( vec_push [i] ax 0 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 0 ) ( vec_push [i] ax 2 ) ( vec_push [i] ax 0 ) ( vec_push [i] ax 1 )
-        ( vec_push [i] ax 8 ) ( vec_push [i] ax 8 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 2 ) ( vec_push [i] ax 2 ) ( vec_push [i] ax 1 )
-        ( vec_push [i] ax 8 ) ( vec_push [i] ax 8 ) ( vec_push [i] ax 8 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 4 ) ( vec_push [i] ax 2 ) ( vec_push [i] ax 2 )
-        ~ < pi0 7 {
-            : i x0 ( __b_it ax pi0 )
-            : i y0 ( __b_it ax + 7 pi0 )
-            : i dxx ( __b_it ax + 14 pi0 )
-            : i dyy ( __b_it ax + 21 pi0 )
-            ? & > width x0 > height y0 {
-                : i pw / + - width x0 - dxx 1 dxx
-                : i ph / + - height y0 - dyy 1 dyy
-                ? & > pw 0 > ph 0 {
-                    = want + want * ph + / + * * pw rch depth 7 8 1
-                } {}
-            } {}
-            = pi0 + pi0 1
-        }
+    : ~ i k 0
+    ~ < k passes {
+        : PngPass a ? == interlace 0 @ PngPass { 0 0 1 1 } ( __png_adam7 k )
+        : i pw ( __png_across width . a x . a dx )
+        : i ph ( __png_across height . a y . a dy )
+        ? & > pw 0 > ph 0 { = want + want * ph + 1 ( __png_row_bytes pw color depth ) } {}
+        = k + k 1
     }
     ? < rawlen want {
         = __img_err `PNG: truncated pixel data`
         ^ @ ?Image { F }
     } {}
 
-    // zero-filled output raster
-    : i total * * width height outch
-    : ( Vec u ) out ( vec_with_cap [u] total )
-    : ~ i z 0
-    ~ < z total { ( vec_push [u] out 0 ) = z + z 1 }
+    // Rows of eight bits a sample are the image, once their filters are undone.
+    ? & & == interlace 0 == depth 8 & != color 3 == outch rch {
+        ? < ( __png_undo ( slice_from_vec [u] raw ) 0 width height color depth ) 0 {
+            = __img_err `PNG: malformed pixel data`
+            ^ @ ?Image { F }
+        } {}
+        ( vec_truncate [u] raw * * width height outch )
+        // (A file may inflate to more than its picture; that is not kept with it.)
+        ? > ( vec_cap [u] raw ) + 65536 * 2 ( vec_len [u] raw ) { ( vec_shrink_to_fit [u] raw ) } {}
+        ^ @ ?Image { T ( image_of width height outch raw ) }
+    } {}
 
-    : ~ b ok T
-    ? == interlace 0 {
-        : i used ( __png_pass raw 0 width height 0 0 1 1 color depth plte trns tn out outch )
-        ? < used 0 { = ok F } {}
-    } {
-        // Adam7: x0 y0 dx dy per pass
-        : ( Vec i ) a7 ( vec_new [i] )
-        ( vec_push [i] a7 0 ) ( vec_push [i] a7 0 ) ( vec_push [i] a7 8 ) ( vec_push [i] a7 8 )
-        ( vec_push [i] a7 4 ) ( vec_push [i] a7 0 ) ( vec_push [i] a7 8 ) ( vec_push [i] a7 8 )
-        ( vec_push [i] a7 0 ) ( vec_push [i] a7 4 ) ( vec_push [i] a7 4 ) ( vec_push [i] a7 8 )
-        ( vec_push [i] a7 2 ) ( vec_push [i] a7 0 ) ( vec_push [i] a7 4 ) ( vec_push [i] a7 4 )
-        ( vec_push [i] a7 0 ) ( vec_push [i] a7 2 ) ( vec_push [i] a7 2 ) ( vec_push [i] a7 4 )
-        ( vec_push [i] a7 1 ) ( vec_push [i] a7 0 ) ( vec_push [i] a7 2 ) ( vec_push [i] a7 2 )
-        ( vec_push [i] a7 0 ) ( vec_push [i] a7 1 ) ( vec_push [i] a7 1 ) ( vec_push [i] a7 2 )
-        : ~ i off 0
-        : ~ i pi 0
-        ~ & ok < pi 7 {
-            : i base * pi 4
-            : i used ( __png_pass raw off width height ( __b_it a7 base ) ( __b_it a7 + base 1 ) ( __b_it a7 + base 2 ) ( __b_it a7 + base 3 ) color depth plte trns tn out outch )
-            ? < used 0 { = ok F } { = off + off used }
-            = pi + pi 1
-        }
-    }
-
-    ? ok {} {
-        = __img_err `PNG: malformed pixel data`
-        ^ @ ?Image { F }
+    : ( Vec u ) out ( vec_zeroed [u] * * width height outch )
+    : ~ i off 0
+    = k 0
+    ~ < k passes {
+        : PngPass a ? == interlace 0 @ PngPass { 0 0 1 1 } ( __png_adam7 k )
+        : ( Slice u ) rows ( slice_from_vec [u] raw )
+        : i used ( __png_undo rows off ( __png_across width . a x . a dx ) ( __png_across height . a y . a dy ) color depth )
+        ? < used 0 {
+            = __img_err `PNG: malformed pixel data`
+            ^ @ ?Image { F }
+        } {}
+        ( __png_scatter rows off width height . a x . a y . a dx . a dy color depth plte trns ( slice_from_vec [u] out ) outch )
+        = off + off used
+        = k + k 1
     }
     ^ @ ?Image { T ( image_of width height outch out ) }
 }
@@ -388,12 +363,12 @@ $ `core.nu`
     ( vec_push [u] ihdr 0 )
     ( __png_chunk out `IHDR` ihdr )
     // filtered scanlines (filter 0), then zlib-wrap
-    : ( Vec u ) filt ( vec_with_cap [u] * h + stride 1 )
+    : ( Vec u ) filt ( vec_zeroed [u] * h + stride 1 )
+    : ( Slice u ) rows ( slice_from_vec [u] filt )
+    : ( Slice u ) pixels ( slice_from_vec [u] . im data )
     : ~ i y 0
     ~ < y h {
-        ( vec_push [u] filt 0 )
-        : ~ i x 0
-        ~ < x stride { ( vec_push [u] filt ( _byte . im data + * y stride x ) ) = x + x 1 }
+        : i _n ( slice_copy [u] ( slice_window [u] rows + 1 * y + stride 1 stride ) ( slice_window [u] pixels * y stride stride ) )
         = y + y 1
     }
     : ( Vec u ) comp ( deflate filt )

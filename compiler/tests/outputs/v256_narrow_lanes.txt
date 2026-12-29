@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+unpacklo8 wrong: 0
+unpackhi8 wrong: 0
+unpacklo16 wrong: 0
+unpackhi16 wrong: 0
+madd16 wrong: 0
+packs32 wrong: 0
+packus16 wrong: 0
+sub32 wrong: 0
+sra32 wrong: 0
+bcast8 wrong: 0
+eqmask8 wrong: 0
+ltmask8 wrong: 0
+sltmask8 wrong: 0
+madd16 and packs32 wrong: 0
