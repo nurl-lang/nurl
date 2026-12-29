@@ -88,7 +88,7 @@ jobs:
       - name: Install oha (load generator)
         # Pinned to the version the report header records; its --http2 /
         # -p (streams per connection) flags drive the HTTP/2 cells.
-        run: cargo install oha --version 1.8.0 --locked
+        run: tools/install-oha.sh
 
       - name: Record toolchain versions
         run: |

@@ -6,6 +6,7 @@ import B
 import C
 import D
 import F
+import K
 /-! Run by `check.sh`: what the proof rests on, asked of Lean itself
 (AGORA-1070; `Gate.lean` says how).
 
@@ -19,6 +20,11 @@ module of the proof imports anything but the proof (Lean's elaborator, say).
 There is no list of theorems to keep here: a new theorem is checked because
 it is in the environment, not because a line was added for it. -/
 #formal_gate A1 A2 A3 B C D F
+
+/-! The library a certificate's checks run on (AGORA-1407): `K/Pass.lean`
+writes the declarations of its other modules, which are held to the same.
+None of the seven above imports it. -/
+#formal_forms K by K.Pass over A1 A2 A3 B C D F
 
 /-! What the documents say of the proof is checked too. Every name they cite
 with a library's prefix (`A2.memory_safe`) is a constant, a namespace or a

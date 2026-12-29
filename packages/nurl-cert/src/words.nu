@@ -1037,3 +1037,98 @@ $ `util.nu`
     }
     ^ T
 }
+
+// The words `w` (`cert_words`'s text) as a bundle's Elab.lean has them
+// (AGORA-1407): each line by the function of its length (`K.l3 a b c` is
+// `[a, b, c]`, formal/K/Words.lean), 32 lines a definition, the last ones
+// first, `ir` the whole. The same list; written with brackets, Lean spent as
+// long again on a term and a type for every word as on the numbers.
+@ cert_words_blocks String w → String {
+    : ( Slice u ) t ( slice_of_str ( string_data w ) )
+    : i n ( slice_len [u] t )
+    : String o ( string_with_cap + n 1024 )
+    ( string_push_str o `/-! Program.core as words (nurl-cert words), 32 lines a definition and the last\n` )
+    ( string_push_str o `    ones first; l3 a b c is [a, b, c] (formal/K/Words.lean). -/\n` )
+    // the lines of `w`, each the text between its brackets
+    : ( Vec i ) rows ( vec_new [i] )
+    : ~ i k ( nurl_str_find ( string_data w ) `:= [` )
+    = k + k 4
+    ~ < k n {
+        ? == ( slice_byte t k ) 91 {
+            : ~ i e + k 1
+            ~ != ( slice_byte t e ) 93 { = e + e 1 }
+            ( vec_push [i] rows + k 1 )
+            ( vec_push [i] rows e )
+            = k e
+        } {}
+        = k + k 1
+    }
+    : i nr / ( vec_len [i] rows ) 2
+    // (one definition at least)
+    : ~ i b ? == nr 0 0 / - nr 1 32
+    ~ >= b 0 {
+        ( string_push_str o `noncomputable def ir` )
+        ? > b 0 { ( string_push_int o b ) } {}
+        ( string_push_str o ` : C.Elab.IR := ` )
+        : i from * b 32
+        : i to ? < + from 32 nr + from 32 nr
+        : b whole == - to from 32
+        ( string_push_str o ? whole `K.b32` `[` )
+        : ~ i r from
+        ~ < r to {
+            ? whole { ( string_push_str o `\n  (` ) } { ( string_push_str o ? > r from `,\n  ` `\n  ` ) }
+            ( __wd_block_line t ( vec_at [i] rows * r 2 ) ( vec_at [i] rows + * r 2 1 ) o )
+            ? whole { ( string_push_char o 41 ) } {}
+            = r + r 1
+        }
+        ? whole {
+            ? == to nr { ( string_push_str o ` []` ) } {
+                ( string_push_str o ` ir` )
+                ( string_push_int o + b 1 )
+            }
+        } { ( string_push_char o 93 ) }
+        ( string_push_str o `\n` )
+        = b - b 1
+    }
+    ( string_push_char o 10 )
+    ^ o
+}
+
+// The words t[a, z) of one line (`nat_lit 0x1…, nat_lit 0x1…`) as the
+// function of their number, eight at a time.
+@ __wd_block_line ( Slice u ) t i a i z String o → v {
+    // (a word is `nat_lit ` and its digits, two characters between two)
+    : ( Vec i ) ws ( vec_new [i] )
+    : ~ i k a
+    ~ < k z {
+        : ~ i e k
+        ~ & < e z != ( slice_byte t e ) 44 { = e + e 1 }
+        ( vec_push [i] ws k )
+        ( vec_push [i] ws e )
+        = k + e 2
+    }
+    : i n / ( vec_len [i] ws ) 2
+    ? == n 0 { ( string_push_str o `[]` ) ^ } {}
+    : ~ i open 0
+    : ~ i i0 0
+    ~ < i0 n {
+        : i left - n i0
+        : i m ? > left 8 8 left
+        ? > i0 0 {
+            ( string_push_str o ` (` )
+            = open + open 1
+        } {}
+        ( string_push_str o `K.l` )
+        ( string_push_int o ? > left 8 9 left )
+        : ~ i j i0
+        ~ < j + i0 m {
+            ( string_push_str o ` (` )
+            : i p ( vec_at [i] ws * j 2 )
+            ( string_push_window o t p - ( vec_at [i] ws + * j 2 1 ) p )
+            ( string_push_char o 41 )
+            = j + j 1
+        }
+        = i0 + i0 m
+    }
+    ~ > open 0 { ( string_push_char o 41 ) = open - open 1 }
+}

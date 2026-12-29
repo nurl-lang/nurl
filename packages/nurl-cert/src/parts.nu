@@ -13,11 +13,12 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
 // A part's size, in bytes of the functions' text in Program.lean. A part of
-// the verdict takes the kernel about 1 GB. A part of the elaboration reads
-// the program's words again, so it is four times as large.
+// the verdict takes the kernel about half a GB. A part of the elaboration
+// reads the program's words again (of dnsd's server, 333 KB: 8 s of the 23 a
+// part takes), so it is six times as large, and takes 2.7 GB.
 @ cert_verdict_part → i { ^ 32768 }
 
-@ cert_elab_part → i { ^ 131072 }
+@ cert_elab_part → i { ^ 196608 }
 
 @ __pt_starts ( Slice u ) t i a i z s w → b {
     : i n ( nurl_str_len w )

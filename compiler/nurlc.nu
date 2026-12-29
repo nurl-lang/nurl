@@ -64159,6 +64159,10 @@ unsafe @ __ty_no_address s ty0 i depth → b {
         ( nurl_sym_set g_fn_escapes hkey `` )
         ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_result` ) `` )
         ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_rawstr` ) `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_viewed` ) `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_viewids` ) `` )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_viewhere` ) `` )
     }
 }
 
@@ -64234,7 +64238,6 @@ unsafe @ __ty_no_address s ty0 i depth → b {
 @ __arm_hold_begin i syms i cg s lbl s sf s ud s viewed → s {
     : s hold ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) )
     ? == 0 ( nurl_str_len hold ) { ^ hold } {}
-    ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_hold` ) `` )
     ? ! || ( __arm_exit_runs_code sf ud ) ( __temps_run_code viewed `` ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __arm_hold_push syms cg hold )
 }
