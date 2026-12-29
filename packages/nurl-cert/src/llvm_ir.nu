@@ -667,7 +667,7 @@ $ `util.nu`
 // Does `line` name a drop-if? Asked first where every line of a function is read
 // (`ll_dropif` makes a record of empty texts to say no).
 @ ll_names_drop s line → b {
-    ^ | >= ( nurl_str_find line `@__dropif_` ) 0 >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
+    ^ || >= ( nurl_str_find line `@__dropif_` ) 0 >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
 }
 
 @ ll_dropif s line → LlPair {

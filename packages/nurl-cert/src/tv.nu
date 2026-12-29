@@ -88,9 +88,9 @@ $ `tv_init.nu`
 }
 
 @ __tv_has_untracked String l → b {
-    ^ | | | ( string_contains l `__nurl_clear_if` ) ( string_contains l `__nurl_hown` )
-    | ( string_contains l `__nurl_set_if` ) ( string_contains l `invoke ` )
-    | ( string_contains l `indirectbr` ) ( string_contains l `resume ` )
+    // (asked of every line, and nearly always no: the helpers by what they share, first)
+    ? && ( string_contains l `__nurl_` ) || || ( string_contains l `__nurl_clear_if` ) ( string_contains l `__nurl_hown` ) ( string_contains l `__nurl_set_if` ) { ^ T } {}
+    ^ || || ( string_contains l `invoke ` ) ( string_contains l `indirectbr` ) ( string_contains l `resume ` )
 }
 
 // A call's result released but for the field read out of it, whose value has
@@ -98,7 +98,7 @@ $ `tv_init.nu`
 // a value released in part, which the model has no word for. Read as a call that
 // only reads its argument, a second release of the rest would go unseen.
 @ __tv_is_drop_but String l → b {
-    ^ & ( string_contains l `.but` ) & ( string_contains l `drop__` ) ( string_contains l `.if(i1 ` )
+    ^ && ( string_contains l `.but` ) && ( string_contains l `drop__` ) ( string_contains l `.if(i1 ` )
 }
 
 @ __tv_is_switch s line → b {
@@ -1976,10 +1976,62 @@ $ `tv_init.nu`
     = k 0
     ~ < k ( vec_len [String] rs ) {
         : s rn ( string_data ( vec_at [String] rs k ) )
-        ? & ( __tv_call_fresh ctx pi rn ) ( __tv_call_ret_aggr ( string_data ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx rn ) ) ) ) { ( ll_map_set o rn 1 ) } {}
+        ? && ( __tv_call_ret_aggr ( string_data ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx rn ) ) ) ) ( __tv_call_fresh ctx pi rn ) { ( ll_map_set o rn 1 ) } {}
         = k + k 1
     }
     ^ o
+}
+
+// Does the function store a register's value into memory that is no slot of its frame?
+@ __tv_stores_out TvPtrInfo pi → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pi all_lines ) {
+        : s l ( string_data ( vec_at [String] . pi all_lines k ) )
+        ? >= ( nurl_str_find l `store ` ) 0 {
+            : LlStore st ( ll_parse_store l )
+            ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( __tv_is_slot pi ( __tv_addr_root pi ( string_data . st ptr ) ) ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does the function call one that hands back an address in an argument of its own?
+@ __tv_has_part_call TvCtx ctx TvPtrInfo pi → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pi def_rhs ) {
+        : String d ( vec_at [String] . pi def_rhs k )
+        ? && ( __tv_is_call_rhs d ) ! ( __tv_call_ret_aggr ( string_data d ) ) {
+            : LlCall dc ( ll_parse_call ( string_data d ) )
+            ? & . dc has_callee ( string_starts_with . dc callee `@` ) {
+                : String dn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+                ? | ( ll_map_has . ctx ret_in ( string_data dn ) ) ( ll_map_has . ctx lend_of ( string_data dn ) ) { ^ T } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// (AGORA-2021) The results of calls that hand back an address in one of their arguments
+// (`string_data`), of a value of `own`, each put in `out`: is there one?
+@ __tv_lent_parts TvCtx ctx TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx ( HashMap String i ) own ( HashMap String i ) out → b {
+    : ( Vec String ) rs ( map_keys [String i] . pi def_idx )
+    : ~ b any F
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : s rn ( string_data ( vec_at [String] rs k ) )
+        : String d ( string_trim ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx rn ) ) )
+        ? && ( __tv_is_call_rhs d ) ! ( __tv_call_ret_aggr ( string_data d ) ) {
+            : ( HashMap String i ) seen ( map_new [String i] )
+            ? ( __tv_derives_tracked ctx pi meta slot_idx own T rn seen 0 ) {
+                ( ll_map_set out rn 1 )
+                = any T
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ any
 }
 
 // Is `r` a slot of the frame?
@@ -2288,6 +2340,53 @@ $ `tv_init.nu`
     }
     ^ ( string_new )
 }
+
+// (AGORA-2021) Is each argument of call `pc` of the type the module's own definition of its
+// callee has there, where either owns something?
+@ __tv_args_fit TvCtx ctx LlMod m LlCall pc → b {
+    // (a call through a register is of no function by name)
+    ? | | ! . pc has_callee ! . pc has_args ! ( string_starts_with . pc callee `@` ) { ^ T } {}
+    : i fi ( ll_map_get . ctx fn_ix ( nurl_str_slice ( string_data . pc callee ) 1 ( string_len . pc callee ) ) )
+    ? < fi 0 { ^ T } {}
+    : LlFn g ( vec_at [LlFn] . m fns fi )
+    : i n ( vec_len [String] . g ptypes )
+    ? . g unread { ^ T } {}
+    ? != n ( vec_len [String] . pc raw_args ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : String a ( vec_at [String] . pc raw_args k )
+        : String p ( vec_at [String] . g ptypes k )
+        : i ca ? == 0 ( string_len a ) 0 ( string_get a 0 )
+        : i cp ? == 0 ( string_len p ) 0 ( string_get p 0 )
+        ? | | == ca 37 == ca 123 | == cp 37 == cp 123 {
+            // (as nearly every call has it: the very words)
+            : i e ( string_len p )
+            ? ! & & ( string_starts_with a ( string_data p ) ) > ( string_len a ) e == 32 ( string_get a ? > ( string_len a ) e e 0 ) {
+                : String at ( tg_norm ( string_data ( __tv_typed_ty ( string_data a ) ) ) )
+                : String pt ( tg_norm ( string_data p ) )
+                // (what owns nothing is nobody's to release: nurlc gives an enum with no
+                // payload as its number. An address is asked for by what stands there, where
+                // both say: `ptr` and `i8*` do not)
+                ? ! ( string_eq at pt ) {
+                    : b addr & ( __tv_is_address at ) ( __tv_is_address pt )
+                    ? & addr ! & ( __tv_names_pointee at ) ( __tv_names_pointee pt ) {} {
+                        ? | ( tv_owns ctx m ( string_data ( __tv_pointee at addr ) ) ) ( tv_owns ctx m ( string_data ( __tv_pointee pt addr ) ) ) { ^ F } {}
+                    }
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Is it the address of a struct or an enum, by name or by its parts?
+@ __tv_names_pointee String ty → b { ^ & ( string_ends_with ty `*` ) | ( string_starts_with ty `%` ) ( string_starts_with ty `{` ) }
+
+// What stands at an address of type `ty`, or `ty` itself where it is none.
+@ __tv_pointee String ty b addr → String { ^ ? addr ( string_substr ty 0 - ( string_len ty ) 1 ) ( string_clone ty ) }
+
+@ __tv_is_address String ty → b { ^ | ( string_ends_with ty `*` ) ( string_starts_with ty `ptr` ) }
 
 // A temporary (AGORA-1017 review): the result of a call whose summary says it
 // is a fresh owned value, never stored into a slot. The model takes it up at
@@ -5636,8 +5735,8 @@ $ `tv_init.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
-            ? & == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
-            ? & journal ( __tv_has_jraw l ) {
+            ? && && ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
+            ? && journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
             ? && journal == . ( ll_jpush2 ls ) status -1 {
@@ -5645,7 +5744,7 @@ $ `tv_init.nu`
             } {}
             : LlPair mcif ( ll_clearif ls )
             : b const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
-            ? & ! const_cif ( __tv_has_untracked l ) {
+            ? && ! const_cif ( __tv_has_untracked l ) {
                 ^ ( __tv_res_unsup fname `a drop decided at run time` )
             } {}
             ? ( __tv_is_switch ls ) {
@@ -5679,8 +5778,8 @@ $ `tv_init.nu`
                 : LlStore ps ( ll_parse_store ls )
                 ? == . ps status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
             } {}
-            ? & ! rel_read | | ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
-            | ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
+            ? && ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
+            && ( string_contains l `@__nurl_cloneif` ) || ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
                 ^ ( __tv_res_unsup fname `a release or clone not read` )
             } {}
             ? == plk 0 {
@@ -5768,7 +5867,7 @@ $ `tv_init.nu`
     : ~ i li 0
     ~ < li nall {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        ? & ! has_ret_own_get >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
+        ? && ! has_ret_own_get >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
         // (one parse of the line: a flag load is a load of an `i1` through a
         // register, `ll_load_flag`'s answer; a load or a store parsed only
         // where the line is one, as above)
@@ -5809,12 +5908,13 @@ $ `tv_init.nu`
     = li 0
     ~ < li nall {
         : String al ( vec_at [String] . pinfo all_lines li )
-        ? ( string_contains al `= alloca i1` ) {
+        : b slot ( string_contains al `= alloca ` )
+        ? && slot ( string_contains al `= alloca i1` ) {
             : LlAlloca pa1 ( ll_parse_alloca ( string_data al ) )
             ? & == . pa1 status 1 ( nc_is . pa1 ty `i1` ) { ( ll_map_set i1_alloca ( string_data . pa1 reg ) 1 ) } {}
         } {}
         // (AGORA-1254: in every function, for an immutable raw alias too)
-        ? | ( string_contains al `= alloca i8*` ) ( string_contains al `= alloca ptr` ) {
+        ? && slot || ( string_contains al `= alloca i8*` ) ( string_contains al `= alloca ptr` ) {
             : LlAlloca par ( ll_parse_alloca ( string_data al ) )
             ? & == . par status 1 | ( nc_is . par ty `i8*` ) ( nc_is . par ty `ptr` ) {
                 ( ll_map_set i1_alloca ( string_data . par reg ) 1 )
@@ -9278,6 +9378,9 @@ $ `tv_init.nu`
                 } {}
             } {}
 
+            // (AGORA-2021: and of a call read above, as of one read below)
+            ? && && handled == lk 3 ! ( __tv_args_fit ctx m ( ll_parse_call ls ) ) { ^ ( __tv_res_unsup fname `an argument of another type than its callee takes` ) } {}
+
             // 11. General `call` (sink handovers)
             ? & ! handled == lk 3 {
                 : LlCall pc ( ll_parse_call ls )
@@ -9289,6 +9392,8 @@ $ `tv_init.nu`
                     // destructor called outside `__dropif` is a release.
                     : b raw_mem | | ( _tv_raw_release ( string_data . pc callee ) ) ( string_starts_with . pc callee `@llvm.memcpy` )
                     | ( string_starts_with . pc callee `@llvm.memmove` ) ( string_starts_with . pc callee `@__drop_` )
+                    // (AGORA-2021) an aggregate is given as what its callee takes
+                    ? ! ( __tv_args_fit ctx m pc ) { ^ ( __tv_res_unsup fname `an argument of another type than its callee takes` ) } {}
                     // (AGORA-1973) so is a release of what a parameter lends, by any
                     // name; the parameters' slots are looked for at the first one
                     ? & ( __tv_of_program fkey ) ( __tv_raw_gives ( string_data . pc callee ) ) {
@@ -9297,7 +9402,10 @@ $ `tv_init.nu`
                             // (AGORA-2006) what the function owns it releases itself, out of
                             // the slot it is in; but once a part of it was put in memory that
                             // is no slot, what is read out of such memory may be that part
-                            : ( HashMap String i ) mine ( __tv_lent_homes ctx pinfo meta slot_idx ( __tv_own_seeds ctx m pinfo f slot_idx raw_slots ) )
+                            // (AGORA-2021) and what a call lends out of it is the value's
+                            : ( HashMap String i ) own ( __tv_own_seeds ctx m pinfo f slot_idx raw_slots )
+                            ? && ( __tv_has_part_call ctx pinfo ) ( __tv_lent_parts ctx pinfo meta slot_idx own lent_same ) { = homes ( __tv_lent_homes ctx pinfo meta slot_idx lent_same ) } {}
+                            : ( HashMap String i ) mine ? ( __tv_stores_out pinfo ) ( __tv_lent_homes ctx pinfo meta slot_idx own ) ( map_new [String i] )
                             ? ( ll_map_has mine TV_HELD ) {
                                 ? ( __tv_read_back ctx m pinfo meta slot_idx mine f lent_same ) { = homes ( __tv_lent_homes ctx pinfo meta slot_idx lent_same ) } {}
                             } {}

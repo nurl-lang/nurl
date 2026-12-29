@@ -101,7 +101,6 @@ dup __nurl_fn.drop__Own | call void @nurl_println(i8* %r4) => call void @nurl_pr
 # A type's name where a register should stand: LLVM does not read it.
 register __nurl_fn.drop__Own | %r2 = getelementptr %Own, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Own, ptr %Own, i32 0, i32 0
 register __nurl_fn.drop__Own | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %Own
-# Gaps in the reading of a program's own function: AGORA-2021.
-callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.Rc_drop__i64(%Own %r5)
+# A destructor that calls itself in place of its glue: it comes to no end, so there is no
+# return at which something is still owned (AGORA-2021).
 callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.drop__Own(%Own %r5)
-callee __nurl_fn.drop__Own | call void @nurl_println(i8* %r4) => call void @nurl_closure_drop(i8* %r4)

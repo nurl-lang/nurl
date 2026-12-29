@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.2] — 2026-12-29
+
+### Fixed
+
+- **A value given to a function that takes another type** (AGORA-2021), another type's destructor say, has no answer where either type owns something. It was `validated`: `tv` read that the callee takes the value over, and not what it takes it for.
+- **The bytes a call lends out of a value the function owns, released by `nurl_closure_drop`** or the release of a counted handle (AGORA-2021), have no answer. They were `validated`, with the value released as well; for `nurl_free`, and for a value the function is only lent, that was refused already.
+
+An address is asked for by the type that stands there, and a call gives one argument for each parameter. No function of over 4,300 programs loses its answer.
+
+### Changed
+
+- `tv` does about 0.3% less work: what is asked of every line of a function, and is nearly always no, stops at the first answer.
+
 ## [0.27.1] — 2026-12-29
 
 ### Changed
