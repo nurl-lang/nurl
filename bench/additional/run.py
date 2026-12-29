@@ -63,14 +63,22 @@ def sh(cmd, **kw):
 
 
 def build(tree, program, out):
-    """`program` made by the tree's own toolchain, as nurl.sh makes a release: one module, ThinLTO at O3."""
-    ll = out.with_suffix(".ll")
-    ll.write_text(sh([tree / "build/nurlc", program], cwd=tree, env=dict(os.environ, NURL_STDLIB=str(tree))))
-    sh([CLANG, "-O2", "-flto=thin", "-c", ll, "-o", out.with_suffix(".o")])
+    """`program` made by the tree's own toolchain, as its nurl.sh makes a release: one module, in one pass or,
+    in a tree from before that, through ThinLTO at O3."""
+    ll, o = out.with_suffix(".ll"), out.with_suffix(".o")
+    hot = tree / "stdlib/runtime.hot.bc"
+    whole = ["--whole-program"] if hot.exists() else []
+    ll.write_text(sh([tree / "build/nurlc", *whole, program], cwd=tree, env=dict(os.environ, NURL_STDLIB=str(tree))))
     # (The runtime names SQLite where build.sh found it, and says so in this file.)
-    sqlite = ["-lsqlite3"] if (tree / "stdlib/runtime.sqlite3").exists() else []
-    sh([CLANG, "-O2", "-flto=thin", "-fuse-ld=lld", "-Wl,--lto-O3", "-Wl,--as-needed", out.with_suffix(".o"),
-        tree / "stdlib/runtime.o", "-lm", "-lpthread", "-ldl", *sqlite, "-o", out])
+    libs = ["-lm", "-lpthread", "-ldl"] + (["-lsqlite3"] if (tree / "stdlib/runtime.sqlite3").exists() else [])
+    if whole:
+        sh([CLANG, "-O3", "-ffunction-sections", "-mllvm", "-align-all-functions=6",
+            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", hot, "-c", ll, "-o", o])
+        sh([CLANG, "-Wl,--as-needed", "-Wl,--gc-sections", o, tree / "stdlib/runtime.native.o", *libs, "-o", out])
+    else:
+        sh([CLANG, "-O2", "-flto=thin", "-c", ll, "-o", o])
+        sh([CLANG, "-O2", "-flto=thin", "-fuse-ld=lld", "-Wl,--lto-O3", "-Wl,--as-needed", o,
+            tree / "stdlib/runtime.o", *libs, "-o", out])
     return out
 
 

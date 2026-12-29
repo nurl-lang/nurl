@@ -1396,6 +1396,22 @@ $ `stdlib/core/string.nu`
                                            // which keeps it
 ```
 
+The same holds for a closure whose result a library function keeps:
+`vec_map`, `iter_map`, `par_map_index`, `res_map_err` and the `_clone_with`
+functions store what the closure hands back. One that hands back a view
+(`\ P p → s { ^ ( string_data . p name ) }`) is right there, and one that
+makes a string is an error at the closure:
+
+<!-- doctest-prelude
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+: ( Vec i ) ks ( vec_new [i] )
+-->
+```nurl expect-error="this closure hands back a string it makes"
+: ( Vec s ) t ( vec_map [i s] ks \ i k → s { ^ ( nurl_str_int k ) } )
+// error: … 'vec_map' keeps what it hands back as a raw string
+```
+
 Hold a `String` instead, or bind the string first — `: s x ( nurl_str_cat
 a b )` — and store the binding: the value then holds a view of `x`, which
 the walk keeps from outliving it (§2.10). A string binding that owns its

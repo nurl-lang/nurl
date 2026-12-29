@@ -1905,6 +1905,9 @@ $ `util.nu`
         : ~ String ot ( string_new )
         ? & ( string_starts_with . f name `__dropifv_` ) == ( vec_len [String] . f ptypes ) 2 {
             = ot ( string_clone ( vec_at [String] . f ptypes 1 ) )
+            // (AGORA-2036) raw text's, where nothing calls it: nurlc asks for it before it
+            // knows that a call needs one, and what nothing calls is in no run
+            ? & ( nc_is ot `i8*` ) ! ( __ll_named fns ( string_data . f name ) ) { = ot ( string_new ) } {}
         } {
             ? ( string_starts_with . f name `__dropif_` ) {
                 : i nb ( vec_len [LlBlock] . f blocks )
@@ -1971,6 +1974,29 @@ $ `util.nu`
     // a read that failed ended the input early: no module of a prefix
     ? ( bufreader_error br ) { ^ @ ?LlMod { F } } {}
     ^ @ ?LlMod { T ( __ll_parse_finish st ) }
+}
+
+// Does a line of one of the functions name function `fnm`, to call it or to hand its
+// address on? (One whose name only starts so is taken for it.)
+@ __ll_named ( Vec LlFn ) fns s fnm → b {
+    : String w ( string_from `@` )
+    ( string_push_str w fnm )
+    : ~ i fi 0
+    ~ < fi ( vec_len [LlFn] fns ) {
+        : LlFn f ( vec_at [LlFn] fns fi )
+        : ~ i bi 0
+        ~ < bi ( vec_len [LlBlock] . f blocks ) {
+            : LlBlock b ( vec_at [LlBlock] . f blocks bi )
+            : ~ i li 0
+            ~ < li ( vec_len [String] . b lines ) {
+                ? ( string_contains ( vec_at [String] . b lines li ) ( string_data w ) ) { ^ T } {}
+                = li + li 1
+            }
+            = bi + bi 1
+        }
+        = fi + fi 1
+    }
+    ^ F
 }
 
 // Does LLVM type `ty` own (named type in owning_names, or type in owning_types)?

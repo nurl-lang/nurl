@@ -1724,6 +1724,44 @@ adt1 one_argument_too_many 's/\(call void @__nurl_fn\.set_one([^)]*\))/\1, i64 1
 REG="$(sed -n '/^define i64 @__nurl_fn\.through(/,/^}/s/.* call i64 %\([A-Za-z0-9_.]*\)(.*/\1/p' "$TMP/adt.ll")"
 sed "/^define i64 @__nurl_fn\.through(/,/^}/s/%$REG\b/%__nurl_fn.set_one/g" "$TMP/adt.ll" > "$TMP/adtr.ll"
 ! cmp -s "$TMP/adt.ll" "$TMP/adtr.ll" && vok __nurl_fn.through "$TMP/adtr.ll" --sums "$TMP/adt.core" --fn __nurl_fn.through && echo "ok: a_register_named_as_a_function" || { echo "FAIL: a_register_named_as_a_function"; fail=1; }
+# (AGORA-2036) A raw text's slot with no drop flag, in a module that has a release of raw text
+# by value which nothing calls: a view, and a text handed back. What is owned there is still
+# asked for: lost under a `null`, released and handed back, made and kept by nobody; and with
+# the release called, a raw slot is an owner's again.
+RAW="$D/a_raw_slot_cleared_before_it_is_given.nu"
+"$NURLC" "$RAW" > "$TMP/raw.ll" && "$NURLC" --emit-core "$RAW" > "$TMP/raw.core"
+raw1() {  # raw1 <name> <function> <the last line's start> <sed program>
+  sed "$4" "$TMP/raw.ll" > "$TMP/raw_e.ll"
+  if [ -n "$4" ] && cmp -s "$TMP/raw.ll" "$TMP/raw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  if [ "$3" = "$ONE" ]; then
+    if vok "$2" "$TMP/raw_e.ll" --sums "$TMP/raw.core" --fn "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
+  case "$("$NURL_CERT" tv "$TMP/raw_e.ll" --sums "$TMP/raw.core" --fn "$2" | tail -1)" in "$3"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+}
+grep -q '^define .*@__dropifv_rawstr(' "$TMP/raw.ll" || { echo "FAIL: no release of raw text by value in the module"; fail=1; }
+raw1 a_view_in_a_raw_slot __nurl_fn.first "$ONE" ''
+raw1 a_text_handed_back_out_of_a_raw_slot __nurl_fn.twice "$ONE" ''
+raw1 a_text_lost_under_a_null __nurl_fn.twice "validated 0," '/@__nurl_fn\.twice(/,/^}/s/^  store i8\* %r4, i8\*\* %r5$/&\n  store i8* null, i8** %r5/'
+raw1 a_text_released_and_handed_back __nurl_fn.twice "validated 0," '/@__nurl_fn\.twice(/,/^}/s/^  ret i8\* %r6$/  call void @nurl_free(i8* %r6)\n&/'
+raw1 a_text_made_in_a_raw_slot_and_kept_by_nobody __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/  %r2x = load i8*, ptr %r1\n  %r2 = call i8* @__nurl_fn.nurl_str_cat(i8* %r2x, i8* %r2x)/'
+raw1 a_text_made_by_a_call_written_otherwise_and_kept_by_nobody __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/  %r2x = load i8*, ptr %r1\n  %r2 = call noundef i8* @__nurl_fn.nurl_str_cat(i8* %r2x, i8* %r2x)/'
+raw1 a_text_made_and_read_by_nothing __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/&\n  %rx = call i8* @__nurl_fn.nurl_str_cat(i8* %r2, i8* %r2)/'
+raw1 a_text_taken_over_and_released __nurl_fn.take "$ONE" ''
+raw1 a_text_taken_over_and_kept_by_nobody __nurl_fn.take "validated 0," '/@__nurl_fn\.take(/,/^}/{/@__nurl_rawstr_release/d}'
+raw1 a_release_of_raw_text_by_value_that_is_called __nurl_fn.first "validated 0," '/@__nurl_fn\.seen(/,/^}/s/^  ret /  call void @__dropifv_rawstr(i1 false, i8* %.a)\n&/'
+
+# (AGORA-2044) A text that a closure hands back and the library keeps: nurlc's constant says that
+# no closure which gets there makes one, and tv takes it where every closure of the type says so.
+CTX="$D/a_closures_text_kept_by_the_library.nu"
+"$NURLC" "$CTX" > "$TMP/raw.ll" && "$NURLC" --emit-core "$CTX" > "$TMP/raw.core"
+CTC="$(sed -n 's/^define i8\* @\(__closure_[0-9]*\)(.*/\1/p' "$TMP/raw.ll" | head -1)"  # one of the two closures: the other hands back a view all along
+CTF="$(sed -n 's/^define .*@\([^(]*res_map_err[^(]*\)(.*/\1/p' "$TMP/raw.ll")"
+raw1 a_closures_view_kept_by_the_library "$CTF" "$ONE" ''
+raw1 a_closures_text_asked_for_and_kept_by_nobody "$CTF" "validated 0," 's/ret_owned_ask(i1 false)/ret_owned_ask(i1 true)/'
+raw1 a_closures_text_asked_for_by_another_helper "$CTF" "validated 0," '/^define .*@__nurl_ret_owned_ask(/,/^}/s/phi i64 \[ 0,/phi i64 [ 1,/'
+raw1 a_closures_text_that_only_nurlc_says_is_a_view "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/s/^  store i64 0, i64\\*/  store i64 1, i64*/"
+raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/{s/^  store i64 0, i64\\*/  store i64 1, i64*/; s/^  ret i8\\* /  ret   i8* /}"
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

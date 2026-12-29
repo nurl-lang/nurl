@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.29.2] — 2026-12-29
+
+### Fixed
+
+- **A raw text made for a function and released by nobody** (AGORA-2036) has no answer: one that a call says is its caller's (`ret_owned=str`), put into a slot that nothing releases, or read by nothing; and one that a function takes over (`sink`) and puts into such a slot. They were `validated`, and they leak. No function of 323 programs has one.
+
+### Added
+
+- **15,826 more functions of 323 programs with a `recover` are `validated`, and none fewer** (AGORA-2036): 193,870 → 209,696.
+  - A release of raw text by value (`__dropifv_rawstr`) that nothing calls makes raw text no owner. nurlc asks for that helper before it knows that a call needs one, and in the 57 programs that had it every raw pointer was read as one that may own.
+  - A raw text's slot, which nurlc clears with `null` before its first value, is read as empty until then, and as one that borrows where all it is given after is borrowed.
+- **A raw text that a closure hands back, kept where nothing owns it** (AGORA-2044), as `vec_map`, `iter_map` and the `_clone_with` functions keep one. nurlc now writes a constant that says no closure which gets there makes its text, and `tv` takes it where the code of every closure of that type says the same. Elsewhere the function has no answer; one that asks at run time and drops the answer is a mismatch. The view given to `iter_map`, `res_map_err`, `box_clone_with` or `par_map_index`, which is right, was one.
+- `tv` says what it does not read of a slot with no drop flag. It named the slot alone, whatever stood in the way.
+
+### Changed
+
+- `tv` takes 0 to 3% less time over those programs, and the same memory: a slot with no drop flag is taken into the graph in the one walk and not in a second, a call's line is parsed once, and a block's last successor takes its state over.
+
 ## [0.29.1] — 2026-12-29
 
 ### Fixed
