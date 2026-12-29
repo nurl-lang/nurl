@@ -42,6 +42,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   changes:
     name: classify changed paths
@@ -50,13 +56,13 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       # Same shape as ci.yml, and for the same reason recorded there: the
       # skip is an `if:` on the job rather than workflow-level
       # `paths-ignore`, because a skipped job still satisfies a branch
       # -protection required check while a path-filtered workflow that
       # never starts would leave a docs-only PR blocked forever.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           # git, not the REST API (ci.yml's `filter` step says why).
@@ -81,7 +87,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Package files are LF in this checkout (core.autocrlf=true)
         # A tarball nurlpkg publish packs here holds what a Linux
@@ -287,7 +293,7 @@ jobs:
 
       - name: Upload regenerated goldens
         if: ${{ inputs.update_goldens }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: outputs-windows
           path: compiler/tests/outputs-windows/

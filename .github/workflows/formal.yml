@@ -41,6 +41,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   changes:
     name: does the change touch the proof
@@ -52,7 +58,7 @@ jobs:
     outputs:
       proof: ${{ steps.touches.outputs.proof }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: controls (inside the paths, outside them, an unreadable diff answers true)
         run: python3 tools/tests/test_ci_touches.py
       - name: Does the proof run?
@@ -106,7 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
         # The proof is only as trusted as the Lean that checks it, so the
         # toolchain is the release archive itself, checked against the digest

@@ -103,12 +103,18 @@ concurrency:
 permissions:
   contents: write              # to publish FUZZRESULTS.md to the bench-data branch
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install build deps (clang + optional FFI libs)
         run: |
@@ -312,7 +318,7 @@ jobs:
 
       - name: Upload reproducers on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-failures
           path: tools/fuzz/failures/

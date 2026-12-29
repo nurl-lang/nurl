@@ -301,8 +301,8 @@ REM current nurlc.nu). The .ll carries no `target triple` directive
 REM so clang on Windows picks the host triple automatically.
 set "LABEL=stage0 link"
 >>"%LOG%" echo.
->>"%LOG%" echo [%LABEL%] "%CLANG%" %BOOT_OPT% %STACK_OPT% compiler/nurlc_lastgood.ll stdlib/runtime.o -lwinhttp -o build/nurlc_lastgood.bin.exe
-"%CLANG%" %BOOT_OPT% %STACK_OPT% compiler/nurlc_lastgood.ll stdlib/runtime.o -lwinhttp -o build/nurlc_lastgood.bin.exe >>"%LOG%" 2>&1
+>>"%LOG%" echo [%LABEL%] "%CLANG%" %BOOT_OPT% %STACK_OPT% -Wno-override-module compiler/nurlc_lastgood.ll stdlib/runtime.o -lwinhttp -o build/nurlc_lastgood.bin.exe
+"%CLANG%" %BOOT_OPT% %STACK_OPT% -Wno-override-module compiler/nurlc_lastgood.ll stdlib/runtime.o -lwinhttp -o build/nurlc_lastgood.bin.exe >>"%LOG%" 2>&1
 if errorlevel 1 goto :failed
 
 REM ── stage1 ir ────────────────────────────────────────────────
@@ -315,8 +315,8 @@ if errorlevel 1 goto :failed
 REM ── stage1 link ──────────────────────────────────────────────
 set "LABEL=stage1 link"
 >>"%LOG%" echo.
->>"%LOG%" echo [%LABEL%] "%CLANG%" %BOOT_OPT% %STACK_OPT% build/nurlc_self.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self.exe
-"%CLANG%" %BOOT_OPT% %STACK_OPT% build/nurlc_self.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self.exe >>"%LOG%" 2>&1
+>>"%LOG%" echo [%LABEL%] "%CLANG%" %BOOT_OPT% %STACK_OPT% -Wno-override-module build/nurlc_self.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self.exe
+"%CLANG%" %BOOT_OPT% %STACK_OPT% -Wno-override-module build/nurlc_self.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self.exe >>"%LOG%" 2>&1
 if errorlevel 1 goto :failed
 
 REM ── stage2 ir ────────────────────────────────────────────────
@@ -336,8 +336,8 @@ if not errorlevel 1 goto :selfwarn
 REM ── stage2 link ──────────────────────────────────────────────
 set "LABEL=stage2 link"
 >>"%LOG%" echo.
->>"%LOG%" echo [%LABEL%] "%CLANG%" -O2 %STACK_OPT% build/nurlc_self2.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self2.exe
-"%CLANG%" -O2 %STACK_OPT% build/nurlc_self2.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self2.exe >>"%LOG%" 2>&1
+>>"%LOG%" echo [%LABEL%] "%CLANG%" -O2 %STACK_OPT% -Wno-override-module build/nurlc_self2.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self2.exe
+"%CLANG%" -O2 %STACK_OPT% -Wno-override-module build/nurlc_self2.ll stdlib/runtime.o -lwinhttp -o build/nurlc_self2.exe >>"%LOG%" 2>&1
 if errorlevel 1 goto :failed
 
 REM ── Fixed-point check ────────────────────────────────────────

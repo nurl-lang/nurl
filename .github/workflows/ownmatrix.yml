@@ -34,6 +34,12 @@ concurrency:
   group: ownmatrix-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   ownmatrix:
     name: ownership matrix against the last release
@@ -45,7 +51,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: 60,000 programs with this compiler and the last release's
@@ -63,7 +69,7 @@ jobs:
           python3 tools/fuzz/ownmatrix.py --count "$COUNT" --seed "$SEED" --base "$(git rev-parse FETCH_HEAD)" --tsv ownmatrix.tsv
       - name: Upload every program's verdict
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ownmatrix-verdicts
           path: ownmatrix.tsv

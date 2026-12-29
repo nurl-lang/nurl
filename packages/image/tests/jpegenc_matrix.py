@@ -41,7 +41,7 @@ def main():
         a += rng.normal(0, rnd.choice([0, 2, 20, 90]), a.shape)
         a = np.clip(a, 0, 255).astype(np.uint8)
         mode = rnd.choice(["RGB", "RGB", "RGBA", "L"])
-        im = Image.fromarray(a[:, :, 0] if mode == "L" else a[:, :, :4 if mode == "RGBA" else 3], mode)
+        im = Image.fromarray(a[:, :, 0] if mode == "L" else a[:, :, :4 if mode == "RGBA" else 3])
         q, sub = rnd.choice([1, 10, 49, 50, 75, 90, 95, 100, rnd.randint(1, 100)]), rnd.randint(0, 2)
         im.save(where + "/one.png")
         (im if mode == "L" else im.convert("RGB")).save(where + "/theirs.jpg", quality=q, subsampling=sub)

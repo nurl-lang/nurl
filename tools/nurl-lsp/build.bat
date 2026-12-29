@@ -61,7 +61,7 @@ if errorlevel 1 (
 )
 
 echo [2/2] build\nurl-lsp.ll -^> build\nurl-lsp.exe
-"%CLANG%" -O2 "%ROOT_DIR%\build\nurl-lsp.ll" "%RUNTIME%" -lwinhttp -o "%ROOT_DIR%\build\nurl-lsp.exe"
+"%CLANG%" -O2 -Wno-override-module "%ROOT_DIR%\build\nurl-lsp.ll" "%RUNTIME%" -lwinhttp -o "%ROOT_DIR%\build\nurl-lsp.exe"
 if errorlevel 1 (
     echo ERROR: clang linking failed 1>&2
     exit /b 1

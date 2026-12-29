@@ -150,7 +150,7 @@ NURL_TLS_FN void *nurl_local_place(long long key) {
             && !__atomic_exchange_n(&at_exit, 1, __ATOMIC_RELAXED)) atexit(nurl_context_end);
         l = (NurlLocals *)nurl_realloc(l, (long long)sizeof *l + need);
         if (fresh) l->has = 0;
-        __builtin_memset(l->at + had, 0, (unsigned long)(need - had));
+        __builtin_memset((char *)(l + 1) + had, 0, (unsigned long)(need - had));
         l->room = need;
         *home = l;
     }

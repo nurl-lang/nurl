@@ -49,6 +49,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   plan:
     name: plan the rows
@@ -56,7 +62,7 @@ jobs:
     outputs:
       rows: ${{ steps.plan.outputs.rows }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Validate the inputs and list the rows
         id: plan
@@ -104,7 +110,7 @@ jobs:
         bench: ${{ fromJSON(needs.plan.outputs.rows) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0   # `git describe` for the NURL version
 
@@ -173,7 +179,7 @@ jobs:
 
       - name: Upload the part file
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wasmraw-part-${{ matrix.bench }}
           path: parts/part-${{ matrix.bench }}.json
@@ -188,10 +194,10 @@ jobs:
     permissions:
       contents: write      # to publish the report to the bench-data branch
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download the part files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: wasmraw-part-*
           path: parts
@@ -228,7 +234,7 @@ jobs:
 
       - name: Upload the report as a workflow artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wasmraw-report-${{ github.run_id }}
           path: |

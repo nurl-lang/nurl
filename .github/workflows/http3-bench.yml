@@ -34,6 +34,12 @@ concurrency:
 permissions:
   contents: write          # to publish the report to the bench-data branch
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   http3-bench:
     name: NURL / Rust quinn+h3 — HTTP/3 (QUIC)
@@ -42,7 +48,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history and tags: the report header's NURL version is
           # `git describe` (tools/version.sh).
@@ -89,7 +95,9 @@ jobs:
         # (h2load --h3). Pinned to a release tag on both the clone and the
         # build argument so the generator is the same binary every run.
         run: |
-          git clone --depth 1 -b v1.70.0 https://github.com/nghttp2/nghttp2.git /tmp/nghttp2
+          git init -q /tmp/nghttp2
+          git -C /tmp/nghttp2 fetch -q --depth 1 https://github.com/nghttp2/nghttp2.git refs/tags/v1.70.0
+          git -C /tmp/nghttp2 checkout -q FETCH_HEAD
           docker build -t nghttp2-h3 -f /tmp/nghttp2/docker/Dockerfile \
             --build-arg NGHTTP2_BRANCH=v1.70.0 /tmp/nghttp2
           docker run --rm nghttp2-h3 h2load --version
@@ -122,7 +130,7 @@ jobs:
 
       - name: Upload the report as a workflow artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: http3-bench-results-${{ github.run_id }}
           path: bench/HTTP3_RESULTS.md
