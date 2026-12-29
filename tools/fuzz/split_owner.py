@@ -210,12 +210,16 @@ def program(source, write, where, uses, out):
         said = dict(zip(parts[1::2], parts[2::2]))
         got.update((u, "text " + said[u] if u in said and "end" in said else "FAIL it ran, and printed nothing of this form") for u in todo)
     else:
-        # (One of them at least: each alone.)
+        # (Which of them: each alone. None, and they fail together: then all of them do.)
+        def fault(r):
+            m = re.search(r"ERROR: \w+Sanitizer: (detected memory leaks|[\w-]+)", r.stderr)
+            return "FAIL " + (m.group(1) if m else "exit status %d" % r.returncode)
+        whole = fault(r) + ", run after the others of its program"
         for k, u in enumerate(todo):
             r = run(str(k))
-            m = re.search(r"ERROR: \w+Sanitizer: (detected memory leaks|[\w-]+)", r.stderr)
-            got[u] = "text " + r.stdout.split("\n", 1)[1].replace("== end\n", "") if r.returncode == 0 else \
-                "FAIL " + (m.group(1) if m else "exit status %d" % r.returncode)
+            got[u] = "text " + r.stdout.split("\n", 1)[1].replace("== end\n", "") if r.returncode == 0 and "\n== end\n" in r.stdout else fault(r)
+        if all(got[u].startswith("text") for u in todo):
+            got.update((u, whole) for u in todo)
     os.unlink(base + ".x")
     return got
 
