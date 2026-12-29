@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_shown_as_written.nu:4:94: error: 'r' names a value of type 'v256', not a function, so '( r … )' has nothing to call. Only a closure or function-pointer binding can be called through — a '( @ ret params )'-typed local, parameter or field. If the name was meant as an ARGUMENT, the callee is missing: a call is '( name args )', and the first word inside the parentheses is always the thing being called.
+unsafe @ a_register → i { : v256 r ( nurl_v256_set64 # u64 1 # u64 2 # u64 3 # u64 4 ) ^ ( r 1 ) }
+                                                                                           ^
+compiler/tests/diag_shown_as_written.nu:6:41: error: value of type '( @ v inout ?i )' (a closure) cannot initialise / assign a binding of type '( @ v inout f )' (a closure). Nothing converts '( @ v inout ?i )' into '( @ v inout f )'. '( @ v inout f )' is written '\ inout f a → v { … }'.
+@ a_closure → i { : ( @ v inout f ) g \ inout ? i p → v {} ^ 0 }
+                                      ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
