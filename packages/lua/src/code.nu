@@ -8,6 +8,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`
+$ `value.nu`
 
 : | Op {
     Move  // R[a] = R[b]

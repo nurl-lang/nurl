@@ -693,6 +693,7 @@ $ `stdlib/core/slice.nu`
     ( Vec GkBuf ) qidx_qn
     ( Vec GkBuf ) qidx_kn
     ( Vec GkBuf ) qraw
+    ( Vec GkBuf ) qsnap  // QSA's qraw (the last raw keys: lk_qsa_ring) as it was at snap_pos
     ( Vec GkBuf ) qpool
     i ple_L
     i ple_hd
@@ -937,7 +938,7 @@ $ `stdlib/core/slice.nu`
         ( vec_new [LmDev] ) 0 ( vec_new [i] ) 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_F32 )
         F 0 0 0 ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 ( ple_hash0 ) -1 ( __lm_w_none ) ( __lm_w_none )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 ( ple_hash0 ) -1 ( __lm_w_none ) ( __lm_w_none )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
@@ -1090,9 +1091,9 @@ $ `stdlib/core/slice.nu`
 // block of one?
 @ __lm_picks LlmImpl m → b { ^ & ( __lm_strm m ) > . m qkp 0 }
 
-// The bytes a position of such a layer's index keys takes: its own key and
+// The bytes a position of such a layer's index keys takes: its own key, or
 // (QSA) its part of its block's pooled one.
-@ __lm_pick_bytes LlmImpl m → i { ^ ? . m q4 / * * 4 . m idx_hd + . m qkp 1 . m qkp * 4 . m idx_hd }
+@ __lm_pick_bytes LlmImpl m → i { ^ ? . m q4 / * 4 . m idx_hd . m qkp * 4 . m idx_hd }
 
 // The values a position a recurrent mixer's conv takes: [q | k | v], a key
 // and a value for each of its delta rules.
@@ -4773,7 +4774,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b qsa & ! lin ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
-            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
             ? == L . m ple_L {
                 : i ph * * - . m ple_ck 1 . . m ple ng . m xw
@@ -4822,7 +4824,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b mqsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q . m mtp_L ) )
-            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
         } {}
         : i hw ? . m q4 . m xw . m n_embd
@@ -9262,15 +9265,14 @@ $ `stdlib/core/slice.nu`
     : i nhi . m idx_nh
     : i kp . m qkp
     ? qsa {
-        // the indexer's keys: raw into the cache, then the blocks this
-        // batch completes pooled
+        // the indexer's keys: the blocks this batch completes pooled, and its
+        // last raw ones kept for the block it leaves unfinished
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_k L ) 0 . m xnd 0 . m ikd dhi ne count p )
-        ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
-        ( vec_push [i] . m pl_copyw dhi )
-        = ok & ok ( lk_copyat_pos kit ( vec_at [GkBuf] . m qraw L ) . m ikd * pos0 dhi dhi * count dhi p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
+        = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) . m ikd ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
         dhi kp . m rope_dim . m rope_base . m eps pos0 . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( lk_qsa_keep kit ( vec_at [GkBuf] . m qraw L ) . m ikd dhi kp pos0 count p )
     } {}
     ? & qsa . m q4sp {
         // past the budget: the indexer's queries score the pooled blocks,
@@ -11908,6 +11910,24 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// The indexers' last raw keys, those of the MTP block's too, to their copy or
+// (`back`) from it: the block a sequence goes on in may have begun before the
+// snapshot.
+@ __lm_qsa_snap LlmImpl m b back inout ( Vec GkLaunch ) p → b {
+    : ~ b ok T
+    : ~ i L 0
+    ~ < L ( vec_len [GkBuf] . m qsnap ) {
+        : GkBuf sn ( vec_at [GkBuf] . m qsnap L )
+        ? ( gk_buf_ok sn ) {
+            : GkBuf ring ( vec_at [GkBuf] . m qraw L )
+            : GpuKit kit ? < L . m n_layer ( __lm_lkit m L ) ( __lm_okit m )
+            = ok & ok ? back ( lk_copyat kit ring sn 0 ( gk_buf_len sn ) p ) ( lk_copyat kit sn ring 0 ( gk_buf_len ring ) p )
+        } {}
+        = L + L 1
+    }
+    ^ ok
+}
+
 @ __lm_snap_save inout LlmImpl m → i {
     // (a pending rollback first; a failed one publishes no snapshot, nor
     // does a sequence whose rows a failed growth lost)
@@ -11930,6 +11950,7 @@ $ `stdlib/core/slice.nu`
             = L + L 1
         }
         // (and qwen4exp's PLE conv history: state the sequence carries too)
+        = ok & ok ( __lm_qsa_snap m F p )
         ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_snap . m ple_st 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         = . m snap_pos ? ok . m ssm_pos -1
@@ -11966,6 +11987,7 @@ $ `stdlib/core/slice.nu`
             } {}
             = L + L 1
         }
+        = ok & ok ( __lm_qsa_snap m T p )
         ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_st . m ple_snap 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         // (the snapshot replaces the states: a pending rollback is moot —

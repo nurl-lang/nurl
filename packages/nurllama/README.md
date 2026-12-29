@@ -355,9 +355,8 @@ nurllama reads them from the file rather than guessing:
     scaled by `2σ` of its injection. The output's own mixer stands in for
     the final norm.
   - The full-attention layers are **Qwen Sparse Attention**: an indexer
-    keeps every position's key and a pooled key a block of four; past its
-    budget a position attends only the blocks the indexer ranks highest,
-    plus its own tail.
+    keeps a pooled key a block of four positions; past its budget a position
+    attends only the blocks the indexer ranks highest, plus its own tail.
   - The FFN is a softmax-routed MoE (256 experts, 8 a token, renormalised)
     with a sigmoid-gated shared expert.
   - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent

@@ -1845,6 +1845,8 @@ unsafe @ __norm_int_lit s txt → s {
         : s st ( __slug_word_type ty )
         ? != 0 ( nurl_str_len st ) { ^ st } {}
     } {}
+    // (…and no other word below is longer than four bytes.)
+    ? > ( nurl_str_len ty ) 4 { ^ ( nurl_str_cat `%` ty ) } {}
     ? ( seq ty `i` ) `i64`
     ? ( seq ty `u` ) `u8`  // unsigned 8-bit byte
     ? ( seq ty `f` ) `double`
@@ -2317,25 +2319,6 @@ unsafe @ __item_end s list i n i sep i pos → i {
     ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no generic declares a type parameter of that name` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
 }
 
-// (AGORA-1371) Each named type `%X` in the LLVM type `lty` that is
-// spelled like a type parameter, declared as no type and as no generic's
-// parameter: an unknown type, refused as a bare one is.
-@ __check_lty_tparams i lex s lty i tline i tcol → v {
-    ? | g_layout_reading == 0 g_layouts_final { ^ } {}
-    : ( Slice u ) bv ( slice_of_str lty )
-    : i n ( slice_len [u] bv )
-    : ~ i k 0
-    ~ < k n {
-        ? == ( slice_byte bv k ) 37 {
-            : ~ i e + k 1
-            ~ & < e n ( __is_ident_char ( slice_byte bv e ) ) { = e + e 1 }
-            : s nm ( nurl_str_slice lty + k 1 - - e k 1 )
-            ? & ( __ta_unbound nm ) ! ( __tparam_declared_somewhere nm ) { ( __die_unknown_tparam_like lex nm tline tcol ) } {}
-            = k e
-        } { = k + k 1 }
-    }
-}
-
 // (AGORA-1371) Note each word of a generic's type-parameter list.
 @ __note_tparams s list → v {
     ? == 0 ( nurl_str_len list ) { ^ } {}
@@ -2354,6 +2337,10 @@ unsafe @ __item_end s list i n i sep i pos → i {
     ? == 0 g_layouts_final { ^ T } {}
     ? == g_all_tparams 0 { ^ F } {}
     ^ != 0 ( nurl_sym_len g_all_tparams name )
+}
+
+@ __type_head_msg i lex → s {
+    ^ ( nurl_str_cat3 `a parenthesised type must open with '@' or a type name, found ` ( tok_here lex ) `. There are exactly two parenthesised forms: a closure type '( @ ret params )' — the RETURN type first, as in '( @ i i )' for a closure taking an i and returning one — and a generic instantiation '( Name T )', as in '( Vec i )' or '( Channel String )'. Parentheses are not grouping here; a plain type needs none.` )
 }
 
 @ parse_type_paren i lex → s {
@@ -2442,34 +2429,26 @@ unsafe @ __item_end s list i n i sep i pos → i {
                 // (A closure or a trait object mangles to its slug, see
                 // __clo_slug.)
                 ? | | | | == ta_tt TT_LPAREN == ta_tt TT_PERCENT == ta_tt TT_QUEST == ta_tt TT_BANG | == ta_tt TT_QUESTQUEST == ta_tt TT_STAR
-                { : s ta_lty ( parse_type lex )
+                { : i ta_line ( nurl_lex_line lex )
+                    : i ta_col ( nurl_lex_col lex )
+                    : s ta_lty ( parse_type lex )
                     // (AGORA-1371: the parameter-shaped names inside a
                     // compound argument - `*Q`, `?Q`, `( Box Q )` - are judged
                     // as a bare one is)
-                    ( __check_lty_tparams lex ta_lty __pt_line __pt_col )
+                    ( __check_targ_known lex ta_lty ta_line ta_col )
                     = ta_count + ta_count 1
-                    = mangle_sfx ( nurl_str_cat mangle_sfx
-                    ( nurl_str_cat `__` ( mangle_type ta_lty ) ) ) }
+                    = mangle_sfx ( nurl_str_cat3 mangle_sfx `__` ( mangle_type ta_lty ) ) }
                 { ? ! | ( is_ident_tok ta_tt ) == ta_tt TT_BOOL { ( die lex ( nurl_str_cat ( nurl_str_cat4 `a type stands here, an argument of '( ` sname ` … )', and this is ` ( tok_here lex ) ) `.` ) ) } {}
                     : s ta ( nurl_lex_val lex )
                     ( lint_note_used ta )
-                    ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) } {}
+                    ? ( is_ident_tok ta_tt ) { ( __vis_check_targ lex ta ) ( __check_targ_word lex ta ) } {}
                     ( nurl_lex_advance lex )
-                    ? ( is_tparam_like ta ) {
-                        // (still a type parameter, or a declared type
-                        // spelled like one — `: P { … }`: the names in scope
-                        // tell, as ensure_struct_instantiated asks them)
-                        ? ( __ta_unbound ta ) {
-                            = unbound_arg T
-                            // (AGORA-1371: …and outside a template's own text a
-                            // name no generic declares as a parameter binds
-                            // nothing: an unknown type, not an abstract one)
-                            ? & ! g_layout_reading ! ( __tparam_declared_somewhere ta ) { ( __die_unknown_tparam_like lex ta __pt_line __pt_col ) } {}
-                        } {}
-                    } {}
+                    // (still a type parameter, or a declared type
+                    // spelled like one — `: P { … }`: the names in scope
+                    // tell, as ensure_struct_instantiated asks them)
+                    ? ( __ta_unbound ta ) { = unbound_arg T } {}
                     = ta_count + ta_count 1
-                    = mangle_sfx ( nurl_str_cat mangle_sfx
-                    ( nurl_str_cat `__` ( mangle_src_word ta ) ) ) }
+                    = mangle_sfx ( nurl_str_cat3 mangle_sfx `__` ( mangle_src_word ta ) ) }
             }
             ( expect lex TT_RPAREN )
             // Arity first: a wrong COUNT makes every later question
@@ -2509,7 +2488,7 @@ unsafe @ __item_end s list i n i sep i pos → i {
             ? ! unbound_arg { ( __inst_on_demand lex __pt_at sname __pt_mg ) } {}
             ^ ( nurl_str_cat `%` __pt_mg )
         }
-        { ( die lex ( nurl_str_cat3 `a parenthesised type must open with '@' or a type name, found ` ( tok_here lex ) `. There are exactly two parenthesised forms: a closure type '( @ ret params )' — the RETURN type first, as in '( @ i i )' for a closure taking an i and returning one — and a generic instantiation '( Name T )', as in '( Vec i )' or '( Channel String )'. Parentheses are not grouping here; a plain type needs none.` ) ) ^ ( nurl_str_cat `i64` `` ) }
+        { ( die lex ( __type_head_msg lex ) ) ^ ( nurl_str_cat `i64` `` ) }
     }
 }
 
@@ -2690,7 +2669,11 @@ unsafe @ agg_field_count i syms s ot → i {
     ? == tt TT_BANG { ^ ( mangle_type ( parse_type lex ) ) } {}
     // (The name a call's type argument comes down to - under any `?` /
     // `??` / `*` - is judged here, where it is written: AGORA-861.)
-    ? ( is_ident_tok tt ) { ( __vis_check_targ lex ( nurl_lex_val lex ) ) } {}
+    ? ( is_ident_tok tt ) {
+        : s w ( nurl_lex_val lex )
+        ( __vis_check_targ lex w )
+        ( __check_targ_word lex w )
+    } {}
     ? ! ( __type_starts tt ) { ( die lex ( nurl_str_cat3 `a '[' right after a function's name opens type arguments, up to a ']', and this is ` ( tok_here lex ) `. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.` ) ) } {}
     ^ ( capture_type_arg_src lex )
 }
@@ -54184,7 +54167,8 @@ unsafe @ __lex_one i lex i base → v {
             = . bp blen # u 0
             = line scan_line
             = pos + scan 1  // skip the closing `
-            ( __tok_write lex base TT_STR buf 0 line start )
+            // (on the line it starts on, as its column is of that line)
+            ( __tok_write lex base TT_STR buf 0 ( nurl_peek p LX_LINE ) start )
             = done T
         } {}
     } {}
@@ -58250,7 +58234,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             }
             = type_args ? == 0 ( nurl_str_len type_args ) ( nurl_str_cat ta `` )
             ( nurl_str_cat type_args ( nurl_str_cat ` ` ta ) )
-            = mangle_sfx ( nurl_str_cat mangle_sfx ( nurl_str_cat `__` ( mangle_src_word ta ) ) )
+            = mangle_sfx ( nurl_str_cat3 mangle_sfx `__` ( mangle_src_word ta ) )
         }
         ( expect lex TT_RBRACK )
         : s mangled ( __ident_mark_str ( nurl_str_cat ( __ident_unmark fname ) mangle_sfx ) )
@@ -113704,6 +113688,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : b __arg_box != 0 g_arg_boxed
     = g_arg_boxed 0
     : s agg_ty ( parse_type lex )  // parse the aggregate type
+    ? == ( nurl_lex_type lex ) TT_LBRACE { ( check_type_known lex syms agg_ty `a literal` agg_line agg_col ) } {}
     // (One whose type has a copy is copied whole into the box instead.)
     : b agg_boxed & __agg_in_box ! ( __clone_supported agg_ty syms )
     ? == 1 g_core_live { = g_core_agg_ty ( __core_in agg_ty ) } {}
@@ -116689,7 +116674,8 @@ unsafe @ __l2n_closure s lt → s {
     ? != 0 ( nurl_str_len __un ) { ^ ( nurl_str_cat __un `` ) } {}
     // A trait object: `dyn.Speak` is what `%Speak` names in a type.
     ? != 0 ( nurl_str_starts nm `dyn.` ) { ^ ( nurl_str_cat `%` ( nurl_str_slice nm 4 - ( nurl_str_len nm ) 4 ) ) } {}
-    : ~ i us ( nurl_str_find nm `__` )
+    // (…behind the first character: `( _ T )` is `___T`.)
+    : ~ i us + 1 ( nurl_str_find ( nurl_str_slice nm 1 ( nurl_str_len nm ) ) `__` )
     ? & > us 0 != 0 g_generic_struct_syms {
         // (`fl__Pair__i64`, Pair imported under the alias fl)
         : i us2 ( nurl_str_find ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) `__` )
@@ -116697,7 +116683,7 @@ unsafe @ __l2n_closure s lt → s {
         : s base ( nurl_str_slice nm 0 us )
         // (…or of a generic that is declared nowhere: `( Vce i )`.)
         ? ( __is_import_alias base ) { ^ ( nurl_str_cat3 base `::` ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) ) } {}
-        ? | != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) & != 0 g_root_syms == 0 ( nurl_sym_len g_root_syms nm ) {
+        ? | != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) & != 0 g_root_syms ! ( __names_a_type g_root_syms nm ) {
             // (All that is there: a name cut short reads as what is left.)
             : s args ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 )
             : ~ i at 0
@@ -128439,18 +128425,16 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                     {} }
                 {} }
             { ? != 0 ( nurl_str_len name )
-                { ? ( is_tparam_like name ) {
+                // (…not a generic of one letter, `( D D )`, with no parameter of that name)
+                { ? && ( is_tparam_like name ) || == 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) ( __tparam_declared_somewhere name ) {
                         ? & & ! g_layout_reading ! ( __tparam_declared_somewhere name ) ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
                     }
                     { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
                         {  // A declared struct/enum maps to `%Name` in syms (set by
-                            // the pre-scan + gen_struct/enum_decl). A bare non-empty
-                            // value that does NOT start with '%' means the name is in
-                            // scope as something else — an @-fn / FFI symbol / const
-                            // whose value is its return/value type — and is NOT a
-                            // type. Require the `%`-type form so `@ f rand x → i`
-                            // (using the FFI symbol `rand` as a parameter type) is
-                            // rejected too, not just a wholly-unknown name.
+                            // the pre-scan + gen_struct/enum_decl). Any other value
+                            // means the name is in scope as something else — an @-fn /
+                            // FFI symbol / const whose value is its return/value type,
+                            // `%String` for `string_from` — and is NOT a type.
                             // A GENERIC TEMPLATE name is not a type — it
                             // names a family of them. `Vec data` /
                             // `Pair p` as a field or binding type used
@@ -128471,8 +128455,7 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                                 ( nurl_str_cat4 `generic struct '` name `' used without type arguments in ` ctx )
                                 ( nurl_str_cat3 ` — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( ` name ` i )' — the parenthesised form, one argument per type parameter.` ) ) ) }
                             {}
-                            : s sv ( nurl_sym_get syms name )
-                            ? & != 0 ( nurl_str_len sv ) == ( nurl_str_get sv 0 ) 37
+                            ? || != 0 ( nurl_sym_len2 syms name `__is_type` ) ( seq ( nurl_sym_get syms name ) ( nurl_str_cat `%` name ) )
                             {}
                             { ( __pair_swapped_check lex syms name ctx tline tcol )
                                 : s __hint ( __import_hint name T )
@@ -128575,6 +128558,20 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
 // Is the bare type argument `ta` a type parameter no name in scope binds
 // (a template's `A`), not a declared type spelled like one (`: P { … }`)?
 @ __ta_unbound s ta → b { ^ ( is_abstract_tparam g_root_syms ta ) }
+
+// Each named type `%X` in the type argument `lty` is a type (AGORA-1371):
+// asked once every declaration's header is read.
+@ __check_targ_known i lex s lty i tline i tcol → v {
+    ? | g_layout_reading == 0 g_layouts_final { ^ } {}
+    ( check_type_known lex g_root_syms lty `a type argument` tline tcol )
+}
+
+// …and the one word `ta` at the lexer.
+@ __check_targ_word i lex s ta → v {
+    ? || | g_layout_reading == 0 g_layouts_final != 0 ( nurl_sym_len2 g_root_syms ta `__is_type` ) { ^ } {}
+    : s lty ( llvm_type ta )
+    ? == ( nurl_str_get lty 0 ) 37 { ( __check_targ_known lex lty ( nurl_lex_line lex ) ( nurl_lex_col lex ) ) } {}
+}
 
 // Make the instance the type application at `at` (up to the lexer's place)
 // names, as the pre-scan would have, from where a function's code names it
@@ -156715,6 +156712,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
 
 @ scan_compound_ta_inner i lex i syms → s {
     ( nurl_lex_advance lex )  // consume '('
+    ? ! ( is_ident_tok ( nurl_lex_type lex ) ) { ( die lex ( __type_head_msg lex ) ) } {}
     : s sname ( nurl_lex_val lex )
     ( nurl_lex_advance lex )  // consume Name
     : ~ s ta_list ``
@@ -156724,8 +156722,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
         = ta_list ? == 0 ( nurl_str_len ta_list )
         ( nurl_str_cat ta_word `` )
         ( nurl_str_cat3 ta_list ` ` ta_word )
-        = mangle_sfx ( nurl_str_cat mangle_sfx
-        ( nurl_str_cat `__` ( mangle_src_word ta_word ) ) )
+        = mangle_sfx ( nurl_str_cat3 mangle_sfx `__` ( mangle_src_word ta_word ) )
     }
     ? == ( nurl_lex_type lex ) TT_RPAREN { ( nurl_lex_advance lex ) } {}
     : s tparams ( nurl_sym_get2 g_generic_struct_syms sname `__stparams` )
