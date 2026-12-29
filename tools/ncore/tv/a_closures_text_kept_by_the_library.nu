@@ -6,8 +6,14 @@ $ `stdlib/core/result.nu`
 
 @ main → i {
     : !i s q @ !i s { F `ab` }
-    ^ ?? ( res_map_err [i s s] q \ s x → s { ^ x } ) {
+    : i a ?? ( res_map_err [i s s] q \ s x → s { ^ x } ) {
         T g → g
-        F e → - ( nurl_str_len e ) 2
+        F e → ( nurl_str_len e )
     }
+    : !i s r @ !i s { F `cd` }
+    : i b ?? ( res_map_err [i s s] r \ s x → s { ^ x } ) {
+        T g → g
+        F e → ( nurl_str_len e )
+    }
+    ^ - + a b 4
 }

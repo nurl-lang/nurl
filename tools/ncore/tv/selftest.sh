@@ -1755,12 +1755,13 @@ raw1 a_release_of_raw_text_by_value_that_is_called __nurl_fn.first "validated 0,
 # no closure which gets there makes one, and tv takes it where every closure of the type says so.
 CTX="$D/a_closures_text_kept_by_the_library.nu"
 "$NURLC" "$CTX" > "$TMP/raw.ll" && "$NURLC" --emit-core "$CTX" > "$TMP/raw.core"
+CTC="$(sed -n 's/^define i8\* @\(__closure_[0-9]*\)(.*/\1/p' "$TMP/raw.ll" | head -1)"  # one of the two closures: the other hands back a view all along
 CTF="$(sed -n 's/^define .*@\([^(]*res_map_err[^(]*\)(.*/\1/p' "$TMP/raw.ll")"
 raw1 a_closures_view_kept_by_the_library "$CTF" "$ONE" ''
 raw1 a_closures_text_asked_for_and_kept_by_nobody "$CTF" "validated 0," 's/ret_owned_ask(i1 false)/ret_owned_ask(i1 true)/'
 raw1 a_closures_text_asked_for_by_another_helper "$CTF" "validated 0," '/^define .*@__nurl_ret_owned_ask(/,/^}/s/phi i64 \[ 0,/phi i64 [ 1,/'
-raw1 a_closures_text_that_only_nurlc_says_is_a_view "$CTF" "validated 0," '/^define i8\* @__closure_/,/^}/s/^  store i64 0, i64\*/  store i64 1, i64*/'
-raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," '/^define i8\* @__closure_/,/^}/s/^  store i64 0, i64\*/  store i64 1, i64*/; /^define i8\* @__closure_/,/^}/s/^  ret i8\* /  ret   i8* /'
+raw1 a_closures_text_that_only_nurlc_says_is_a_view "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/s/^  store i64 0, i64\\*/  store i64 1, i64*/"
+raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/{s/^  store i64 0, i64\\*/  store i64 1, i64*/; s/^  ret i8\\* /  ret   i8* /}"
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

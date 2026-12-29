@@ -53,11 +53,24 @@ $ `stdlib/std/iter.nu`
     ( nurl_print ( vec_at [s] a 0 ) ) ( nurl_print ( vec_at [s] b 0 ) ) ( nurl_print ( vec_at [s] c 0 ) )
 }
 
+// (and by a `?` or a `??`)
+@ five → v {
+    : ( Vec P ) v ( vec_new [P] )
+    ( vec_push [P] v @ P { ( string_from `ab` ) 1 } )
+    : ( Vec s ) a ( vec_map [P s] v \ P p → s { : s t ? == . p n 1 ( later `x` ) `one` ( nurl_print t ) ^ ( after p ) } )
+    : ( Vec s ) b ( vec_map [P s] v \ P p → s { : s t ? == . p n 1 ( after p ) ( after p ) ^ t } )
+    : ( Vec s ) c ( vec_map [P s] v \ P p → s { : s t ?? ( vec_get [P] v 0 ) { T q → ( after p ) F → `z` } ^ t } )
+    : ( Vec s ) d ( vec_map [P s] v \ P p → s { : ~ s t ( after p ) = t ? == . p n 1 ( after p ) `w` ^ t } )
+    : ( Vec s ) e ( vec_map [P s] v \ P p → s { ^ ? == . p n 1 { : s q ? == . p n 1 ( later `x` ) `u` ( nurl_print q ) ( after p ) } `r` } )
+    ( nurl_print ( vec_at [s] a 0 ) ) ( nurl_print ( vec_at [s] b 0 ) ) ( nurl_print ( vec_at [s] c 0 ) ) ( nurl_print ( vec_at [s] d 0 ) ) ( nurl_print ( vec_at [s] e 0 ) )
+}
+
 @ main → i {
     ( one )
     ( two )
     ( three )
     ( four )
+    ( five )
     ^ 0
 }
 
