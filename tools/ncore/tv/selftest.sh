@@ -1661,6 +1661,19 @@ mut1 "$TWO" '^__cenv_o?drop'
 # …a stage no destructor goes on to; and one kept in no journal while what may panic goes
 cenv1 a_stage_of_an_environment_s_destructor_that_nothing_runs "$TWO" "validated 2, unsupported 1," '/^define void @__cenv_drop\.CLO\.from1(/,/^}/H;$!b;G;s/\(.*\)\.from1(/\1.from99(/'
 cenv1 a_stage_of_an_environment_s_destructor_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/nurl_journal_push_drop2(ptr %env/d;/nurl_journal_forget_slot(ptr %env)/d}'
+# (AGORA-2021) an argument is of the type its callee takes, by address too, and one is
+# given for each parameter
+ADT=tools/ncore/tv/an_address_of_another_type.nu
+"$NURLC" "$ADT" > "$TMP/adt.ll" && "$NURLC" --emit-core "$ADT" > "$TMP/adt.core"
+vok __nurl_fn.both "$TMP/adt.ll" --sums "$TMP/adt.core" --fn __nurl_fn.both && echo "ok: an_address_of_its_own_type" || { echo "FAIL: an_address_of_its_own_type"; fail=1; }
+adt1() {  # adt1 <name> <sed program>
+  sed "$2" "$TMP/adt.ll" > "$TMP/$1.ll"
+  ! cmp -s "$TMP/adt.ll" "$TMP/$1.ll" || { echo "FAIL: $1 changes nothing"; fail=1; return; }
+  case "$("$NURL_CERT" tv "$TMP/$1.ll" --sums "$TMP/adt.core" --fn __nurl_fn.both -v)" in
+    *"an argument of another type than its callee takes"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+}
+adt1 an_address_of_another_type 's/call void @__nurl_fn\.set_one(/call void @__nurl_fn.set_two(/'
+adt1 one_argument_too_many 's/\(call void @__nurl_fn\.set_one([^)]*\))/\1, i64 1)/'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
