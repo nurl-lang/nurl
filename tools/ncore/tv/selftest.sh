@@ -1750,6 +1750,16 @@ raw1 a_text_made_and_read_by_nothing __nurl_fn.first "validated 0," '/@__nurl_fn
 raw1 a_text_taken_over_and_released __nurl_fn.take "$ONE" ''
 raw1 a_text_taken_over_and_kept_by_nobody __nurl_fn.take "validated 0," '/@__nurl_fn\.take(/,/^}/{/@__nurl_rawstr_release/d}'
 raw1 a_release_of_raw_text_by_value_that_is_called __nurl_fn.first "validated 0," '/@__nurl_fn\.seen(/,/^}/s/^  ret /  call void @__dropifv_rawstr(i1 false, i8* %.a)\n&/'
+
+# (AGORA-2044) A text that a closure hands back and the library keeps: nurlc's constant says that
+# no closure which gets there makes one, and tv takes it where every closure of the type says so.
+CTX="$D/a_closures_text_kept_by_the_library.nu"
+"$NURLC" "$CTX" > "$TMP/raw.ll" && "$NURLC" --emit-core "$CTX" > "$TMP/raw.core"
+CTF="$(sed -n 's/^define .*@\([^(]*res_map_err[^(]*\)(.*/\1/p' "$TMP/raw.ll")"
+raw1 a_closures_view_kept_by_the_library "$CTF" "$ONE" ''
+raw1 a_closures_text_asked_for_and_kept_by_nobody "$CTF" "validated 0," 's/ret_owned_ask(i1 false)/ret_owned_ask(i1 true)/'
+raw1 a_closures_text_asked_for_by_another_helper "$CTF" "validated 0," '/^define .*@__nurl_ret_owned_ask(/,/^}/s/phi i64 \[ 0,/phi i64 [ 1,/'
+raw1 a_closures_text_that_only_nurlc_says_is_a_view "$CTF" "validated 0," '/^define i8\* @__closure_/,/^}/s/^  store i64 0, i64\*/  store i64 1, i64*/'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

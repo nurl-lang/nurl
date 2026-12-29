@@ -48191,6 +48191,44 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ^ ( nurl_str_cat `@.__nurl_argdrop.` ( nurl_str_int number ) )
 }
 
+// The guard of the raw text that a call of closure node `node` hands back, in the library's raw
+// code: asked for where `@.__nurl_cloask.N` says that a closure which `node` may be hands
+// over a text of its own. That is known at module end (mem_emit_clo_asks), and where none
+// does the ask folds away, as a direct call's does.
+@ __ctext_guard_of i syms i cg s node s res s rlt → s {
+    ? || || || != 0 g_in_unsafe == 0 ( nurl_str_len node ) ! ( bck_unsafe_ctx ) ! ( seq ( nurl_llty rlt ) `i8*` ) { ^ ( mem_capture_return_guard cg res rlt ) } {}
+    : s k ( nurl_str_cat `cloask##` node )
+    ? == 0 ( nurl_sym_len g_pending_impl k ) {
+        : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `cloask_count` ) )
+        ( nurl_sym_def g_pending_impl k ( nurl_str_int n ) )
+        ( nurl_sym_def g_pending_impl `cloask_count` ( nurl_str_int + n 1 ) )
+        ( nurl_sym_def g_pending_impl ( nurl_str_cat `cloask#` ( nurl_str_int n ) ) node )
+    } {}
+    : s ask ( nurl_cg_reg cg )
+    ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_cloask.` ( nurl_sym_get g_pending_impl k ) ) ask )
+    ^ ( mem_ask_return_guard cg res rlt ask )
+}
+
+// (A module without `main` may be handed closures this compile does not see.)
+@ mem_emit_clo_asks i syms → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `cloask_count` ) )
+    : b all == 0 ( nurl_sym_len g_fn_link_sources `main` )
+    : ~ i j 0
+    ~ < j n {
+        : s lits ( __clo_lits_of ( nurl_sym_get g_pending_impl ( nurl_str_cat `cloask#` ( nurl_str_int j ) ) ) )
+        : i lits_n ( nurl_str_len lits )
+        : ~ b own | all == 0 lits_n
+        : ~ i p 0
+        ~ & ! own < p lits_n {
+            : i e ( __word_end lits lits_n p ) : s lit ( __span_dup lits p e ) = p + e 1
+            ? ( __ctext_own syms ( nurl_sym_get g_clo_nodes ( nurl_str_cat `mk#` lit ) ) ) { = own T } {}
+        }
+        ( nurl_print `@.__nurl_cloask.` ) ( nurl_print ( nurl_str_int j ) ) ( nurl_print ` = private constant i1 ` )
+        ( nurl_print ? own `true` `false` ) ( nurl_print `\n` )
+        = j + j 1
+    }
+}
+
 // Raw text a closure hands back in the library's raw code. Whose it is, only the closure
 // knows: a new text is the caller's, and a view someone else's. The guard slot says it
 // per run, and where the text goes into an option, a container or a field - which own no raw
@@ -50354,6 +50392,7 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         ( nurl_print `@.__nurl_rosneed.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? read `true` `false` ) ( nurl_print `\n` )
     }
+    ( mem_emit_clo_asks syms )
     : s rosasks ( nurl_sym_get g_pending_impl `rosasks` )
     : i rosasks_n ( nurl_str_len rosasks )
     : ~ i rosasks_p 0
@@ -63079,7 +63118,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             } {
                 ( nurl_sym_def syms `__last_call_ret_owned__` `` )
                 ( nurl_sym_def syms `__last_call_guard__`
-                ( mem_capture_return_guard cg final_result ( nurl_get_last_type ) ) )
+                ( __ctext_guard_of syms cg __clo_node final_result ( nurl_get_last_type ) ) )
                 ( __ctext_call syms __clo_node )
             }
         }
@@ -63117,7 +63156,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 } {
                     ( nurl_sym_def syms `__last_call_ret_owned__` `` )
                     ( nurl_sym_def syms `__last_call_guard__`
-                    ( mem_capture_return_guard cg final_result ( nurl_get_last_type ) ) )
+                    ( __ctext_guard_of syms cg __clo_node final_result ( nurl_get_last_type ) ) )
                     ( __ctext_call syms __clo_node )
                 }
             }
@@ -141517,7 +141556,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     ~ < p n {
         : i e ( __word_end makers n p ) : s w ( __span_dup makers p e ) = p + e 1
         : i bar ( nurl_str_find w `|` )
-        ? > bar 0 { ? ( __result_may_be_own syms ( nurl_str_slice w 0 bar ) ( nurl_str_slice w + bar 1 - - ( nurl_str_len w ) bar 1 ) ) { ^ T } {} } {}
+        ? > bar 0 { ? ( __pair_may_own syms ( nurl_str_slice w 0 bar ) ( nurl_str_slice w + bar 1 - - ( nurl_str_len w ) bar 1 ) ) { ^ T } {} } {}
     }
     ^ F
 }

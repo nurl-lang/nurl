@@ -1698,7 +1698,60 @@ $ `tv_init.nu`
         = fi + fi 1
     }
     ? < hit 0 { ^ F } {}
-    : LlFn f ( vec_at [LlFn] . m fns hit )
+    ^ ( __tv_fn_pub0 ( vec_at [LlFn] . m fns hit ) )
+}
+
+// (AGORA-2044) Does every closure of module `m` that a call through `reg` may run publish so?
+// `reg` is the code of a closure value (`extractvalue { R (P…)*, i8* } %v, 0`), and the
+// closures are those whose code is of its type: which of them get there, the module does
+// not say.
+@ __tv_closures_pub0 LlMod m TvPtrInfo pinfo s reg → b {
+    : i di ( ll_map_get . pinfo def_idx reg )
+    ? || < di 0 ! ( __tv_ret_pub_canonical m ) { ^ F } {}
+    : String d ( __tv_sp_line ( vec_at [String] . pinfo def_rhs di ) )
+    : i e ( nurl_str_find ( string_data d ) `)*, i8* } ` )
+    ? || || ! ( string_starts_with d `extractvalue { i8* (` ) < e 0 ! ( string_ends_with d `, 0` ) { ^ F } {}
+    : String want ( string_substr d 20 - e 20 )
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k ( vec_len [LlFn] . m fns ) {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        ? >= ( nurl_str_find ( string_data . f name ) `__closure_` ) 0 {
+            : ~ String pt ( string_new )
+            : ~ i q 0
+            ~ < q ( vec_len [String] . f ptypes ) {
+                ? > q 0 { ( string_push_str pt `, ` ) } {}
+                ( string_push_str pt ( string_data ( vec_at [String] . f ptypes q ) ) )
+                = q + q 1
+            }
+            ? ( string_eq pt want ) {
+                ? . f unread { ^ F } {}
+                // (one of another result type publishes nothing a caller of this one reads)
+                ? ( __tv_rets_raw f ) { ? ! ( __tv_fn_pub0 f ) { ^ F } {} = n + n 1 } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ > n 0
+}
+
+// Does a `ret` of `f` hand back a raw pointer?
+@ __tv_rets_raw LlFn f → b {
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ~ i k 0
+        ~ < k ( vec_len [String] . blk lines ) {
+            : String l ( __tv_sp_line ( vec_at [String] . blk lines k ) )
+            ? || ( string_starts_with l `ret i8* ` ) ( string_starts_with l `ret ptr ` ) { ^ T } {}
+            = k + k 1
+        }
+        = bi + bi 1
+    }
+    ^ F
+}
+
+@ __tv_fn_pub0 LlFn f → b {
     : i nb ( vec_len [LlBlock] . f blocks )
     : ~ i nret 0
     : ~ i bi 0
@@ -1844,6 +1897,22 @@ $ `tv_init.nu`
         ? | ( nc_is . f name `__nurl_ret_owned_pub` ) ( nc_is . f name `@__nurl_ret_owned_pub` ) {
             : String t ( __tv_sinkstr_text f )
             ^ != 0 ( nurl_str_eq ( string_data t ) `%need i1\n%p i64\nentry:\n  br i1 %need, label %pub, label %done\npub:\n  call void @nurl_ret_owned_set(i64 %p)\n  br label %done\ndone:\n  ret void\n` )
+        } {}
+        = k + k 1
+    }
+    // (not in the module at all: nothing in it calls it)
+    ^ ! ( ll_map_has . m decl_fns `__nurl_ret_owned_pub` )
+}
+
+// (AGORA-2044) …and `__nurl_ret_owned_ask` nurlc's: the runtime's answer where its flag is
+// true, and 0 where it is not?
+@ __tv_ret_ask_canonical LlMod m → b {
+    : ~ i k 0
+    ~ < k ( vec_len [LlFn] . m fns ) {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        ? | ( nc_is . f name `__nurl_ret_owned_ask` ) ( nc_is . f name `@__nurl_ret_owned_ask` ) {
+            : String t ( __tv_sinkstr_text f )
+            ^ != 0 ( nurl_str_eq ( string_data t ) `%ask i1\nentry:\n  br i1 %ask, label %get, label %done\nget:\n  %p = call i64 @nurl_ret_owned_get()\n  br label %done\ndone:\n  %r = phi i64 [ 0, %entry ], [ %p, %get ]\n  ret i64 %r\n` )
         } {}
         = k + k 1
     }
@@ -5755,6 +5824,8 @@ $ `tv_init.nu`
     : ( Vec String ) st_val ( vec_new [String] )
     // (AGORA-1209) whether this function calls `nurl_ret_owned_get()`
     : ~ b has_ret_own_get F
+    // whether it calls through a closure for raw text (AGORA-2044)
+    : ~ b ind_raw F
     // whether a call of it hands back raw text (or an address)
     : ~ b raw_made F
     : ( Vec String ) pti_srcs ( vec_new [String] )
@@ -5811,6 +5882,10 @@ $ `tv_init.nu`
             // would answer `status 0`, each with empty texts made and freed)
             : i plk ( __tv_line_kind ls )
             ? && && ! has_ret_own_get == plk 3 >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
+            ? && == plk 3 ! has_ret_own_get {
+                ? >= ( nurl_str_find ls `= call i8* %` ) 0 { = ind_raw T } {}
+                ? && ind_raw >= ( nurl_str_find ls `@__nurl_ret_owned_ask(` ) 0 { = has_ret_own_get T } {}
+            } {}
             : ~ b rel_read F
             ? && == plk 3 || || ( ll_names_drop ls ) ( string_contains l `@__dropifv_` ) ( string_contains l `@__nurl_cloneif` ) {
                 : LlPair pd ( ll_dropif ls )
@@ -6055,6 +6130,7 @@ $ `tv_init.nu`
     // (AGORA-1209) per-block state tying `nurl_ret_owned_get()` and its `icmp`
     // to the immediately preceding raw-pointer call in the same block
     : ~ String last_raw_call ( string_new )
+    : ~ String last_raw_ind ( string_new )  // …the code it called, where that is a register
     : ~ ( Vec String ) ret_own_names ( vec_new [String] )
     : ~ ( HashMap String i ) ret_own_get ( map_new [String i] )
     // (AGORA-1251) the `nurl_ret_owned_get()` registers whose call's callee
@@ -7155,6 +7231,7 @@ $ `tv_init.nu`
         = raw_pend_v ( vec_new [String] )
         ? has_ret_own_get {
             ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
+            ? > ( string_len last_raw_ind ) 0 { = last_raw_ind ( string_new ) } {}
             ? > ( vec_len [String] ret_own_names ) 0 { = ret_own_names ( vec_new [String] ) } {}
             ? > ( map_len [String i] ret_own_get ) 0 { = ret_own_get ( map_new [String i] ) } {}
             ? > ( map_len [String i] ret_own_zero ) 0 { = ret_own_zero ( map_new [String i] ) } {}
@@ -7430,7 +7507,26 @@ $ `tv_init.nu`
                         = handled T
                     } {}
                 } {}
+                // (AGORA-2044) …and the ask of a call through a closure: `i1 true` reads the
+                // same answer, and `i1 false` is nurlc's word that no closure which gets here
+                // hands over a text of its own. It is taken where each closure of that type
+                // says so in its code.
+                ? && && > ( string_len last_raw_ind ) 0 >= ( nurl_str_find ls `@__nurl_ret_owned_ask(` ) 0 && ( nc_is . line_call callee `@__nurl_ret_owned_ask` ) > ( string_len . line_call res ) 0 {
+                    = is_rog T
+                    : s gres ( string_data . line_call res )
+                    : b off ( string_contains l `(i1 false)` )
+                    ? ! ( __tv_ret_ask_canonical m ) { ^ ( __tv_res_unsup fname `an ask whose a text is, by a helper that is not nurlc's` ) } {}
+                    ? && off ! ( __tv_closures_pub0 m pinfo ( string_data last_raw_ind ) ) {
+                        ^ ( __tv_res_unsup fname `a text that a closure hands back, and whose it is only nurlc says` )
+                    } {}
+                    : i rni ( vec_len [String] ret_own_names )
+                    ( vec_push [String] ret_own_names ( string_clone last_raw_call ) )
+                    ( ll_map_set ret_own_get gres rni )
+                    ? off { ( ll_map_set ret_own_zero gres 1 ) } { ( ll_map_del ret_own_zero gres ) }
+                    = handled T
+                } {}
                 ? ! is_rog {
+                    ? > ( string_len last_raw_ind ) 0 { = last_raw_ind ( string_new ) } {}
                     : ~ String cres_raw ( string_new )
                     ? & ( ll_call_ret_raw ls cres_raw ) > ( string_len cres_raw ) 0 {
                         : s cr_s ( string_data cres_raw )
@@ -7456,6 +7552,11 @@ $ `tv_init.nu`
                             } {}
                         } {}
                         = last_raw_call cres_raw
+                        // (a closure value's code: not a `dyn` method's, read out of its table)
+                        ? && . line_call has_callee ( string_starts_with . line_call callee `%` ) {
+                            : i cdi ( ll_map_get . pinfo def_idx ( string_data . line_call callee ) )
+                            ? && >= cdi 0 ( string_starts_with ( string_trim ( vec_at [String] . pinfo def_rhs cdi ) ) `extractvalue { i8* (` ) { = last_raw_ind ( string_clone . line_call callee ) } {}
+                        } {}
                         = last_raw_zero & . line_call has_callee ( __tv_pub0 m ( string_data . line_call callee ) )
                     } {
                         ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
