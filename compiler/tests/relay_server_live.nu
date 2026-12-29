@@ -263,10 +263,10 @@ $ `stdlib/net/relay.nu`
                     ( thread_join th )
                     ( nurl_println `stopped` )
                 }
-                F _ → ( nurl_println `no thread` )
+                F _ → { ( nurl_println `no thread` ) ^ 1 }
             }
         }
-        F _ → ( nurl_println `cannot listen` )
+        F _ → { ( nurl_println `cannot listen` ) ^ 1 }
     }
     ^ 0
 }
