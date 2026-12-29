@@ -46,9 +46,33 @@ $ `src/pbf.nu`
     ^ out
 }
 
+// What is no number at all is on the list as it is; and a look at a tensor
+// tells values that came from bf16 from those that did not.
+@ odd_ones → v {
+    : ( Vec u ) raw ( vec_new [u] )
+    : ( Vec u ) own ( vec_new [u] )
+    : ~ Rng r ( rng_seed 7 )
+    : ~ i j 0
+    ~ < j 8192 {
+        : i e << + 6 ( rng_below r 7 ) 10
+        : i h ? == j 3 31744 ? == j 9 64513 | e << ( rng_below r 128 ) 3
+        : i o | e ( rng_below r 1024 )
+        ( vec_push [u] raw & h 255 ) ( vec_push [u] raw >> h 8 )
+        ( vec_push [u] own & o 255 ) ( vec_push [u] own >> o 8 )
+        = j + j 1
+    }
+    : ~ ( Vec u ) list ( vec_new [u] )
+    ( lk_pbf_misses ( slice_from_vec [u] raw ) 0 512 0 list )
+    : ( Slice u ) lv ( slice_from_vec [u] list )
+    : b two == ( vec_len [u] list ) 24
+    ( expect & & two == ( slice_u32_le lv ? two 8 0 ) 2139095040 == ( slice_u32_le lv ? two 20 0 ) ( f16_bits_to_f32_bits 64513 ) `an infinity and a NaN are on the list as they are` )
+    ( expect & ( lk_pbf_likely ( slice_from_vec [u] raw ) ) ! ( lk_pbf_likely ( slice_from_vec [u] own ) ) `values from bf16 are told from f16's own` )
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? & ( gk_ok kit ) != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {} { ( nurl_println `  SKIP no CUDA device` ) ^ 0 }
+    ( odd_ones )
     : i rows 300
     : i cols 512
     : ~ Rng r ( rng_seed 1941 )

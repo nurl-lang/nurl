@@ -27,6 +27,7 @@
 //   ( lk_pbf_pack kit src dst doff bad cols rows plan )
 //                                     → b   f16 rows into packed ones; bad[g]:
 //                                           the values of group g for the list
+//   ( lk_pbf_likely src )            → b   … will they, by a look at some?
 //   ( lk_pbf_misses src at cols row0 list )     … group `at`'s, found on the
 //                                           host: [row, column, value] each
 //   ( lk_matvec_pbf kit w … )         → b   lk_matvec_sk for such a weight
@@ -105,6 +106,27 @@ $ `kernels.nu`
 }` ( gk_grid / * rows cols 32 64 ) 64 plan )
 }
 
+// Do f16 values `src` look as if they came from bf16? 64 groups of 32 from all
+// over them: a value that did ends in three zero bits, unless it is a small
+// one; one that did not does so once in eight.
+@ lk_pbf_likely ( Slice u ) src → b {
+    : i n / ( slice_len [u] src ) 64
+    : i groups ? < n 64 n 64
+    : ~ i odd 0
+    : ~ i g 0
+    ~ < g groups {
+        : i at * 64 / * g n groups
+        : ~ i j 0
+        ~ < j 32 {
+            : i h | ( slice_byte src + at * 2 j ) << ( slice_byte src + at + * 2 j 1 ) 8
+            ? & > & >> h 10 31 0 != 0 & h 7 { = odd + odd 1 } {}
+            = j + j 1
+        }
+        = g + g 1
+    }
+    ^ <= odd / * groups 32 64
+}
+
 // `src`: f16 rows of cols, the first of them row0 of the tensor.
 @ lk_pbf_misses ( Slice u ) src i at i cols i row0 inout ( Vec u ) list → v {
     : ~ ( Vec i ) es ( vec_new [i] )
@@ -137,10 +159,10 @@ $ `kernels.nu`
         ? > e 0 {
             ? fits {} {
                 : i o * 2 + * at 32 j
-                : f v * # f ( vec_at [i] ms j ) ( pow 2.0 # f - e 137 )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 # f + row0 / * at 32 cols ) )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 # f + % * at 32 cols j ) )
-                ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 ? >= ( slice_byte src + o 1 ) 128 - 0.0 v v ) )
+                // (an infinity or a NaN too, as what it is)
+                ( bytes_push_u32_le list # u32 ( f16_bits_to_f32_bits | ( slice_byte src o ) << ( slice_byte src + o 1 ) 8 ) )
             }
         } {}
         = j + j 1
