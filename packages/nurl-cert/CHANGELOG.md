@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.25.2] — 2026-12-28
+## [0.26.1] — 2026-12-29
 
-`verify` reads the compiled code again, and 0.25.2 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
+`verify` reads the compiled code again, and 0.26.1 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
 
 ### Added
 
@@ -27,6 +27,14 @@ Over 4,300 programs 3,109 more functions are `validated`, 340 of them the progra
 - **A lent text's bytes freed by a function that gets them from a `simd` tier** of the one that hands them back were not seen.
 
 253 functions that were `validated` over those programs have no answer now.
+
+## [0.26.0] — 2026-12-28
+
+A bundle whose term has a literal of lent parts is checked by 0.26.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` needs the version that made it.
+
+### Added
+
+- **A literal that lends what it names** (AGORA-1644). `@ answer ( Vec i ) body → Answer { ^ @ Answer { 200 body } }` lends its caller `body` under a struct, an option or an enum. The calculus had no value of lent parts, and refused every program with such a function. It has one now (`Rhs.lent`), a borrow of all that its parts borrow: the function is proved, and a caller that reads the answer after what it lends was released is refused, at that caller.
 
 ## [0.25.1] — 2026-12-28
 

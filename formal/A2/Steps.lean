@@ -3596,6 +3596,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | slit =>
     cases he with
     | slit hfr => exact rhs_slit hi hfr
+  | lent hy hly hmy hz hlz hmz hfl hk =>
+    cases he with
+    | lent hv hw => exact ⟨RhsPost.same hi, out_lent hi hy hly hmy hz hlz hmz hfl hk hv hw⟩
   | view hy hl ht hhv =>
     cases he with
     | view hvec => exact ⟨RhsPost.same hi, ((out_view hi hy hl ht hhv hvec).setFresh _).setHeldFresh _⟩

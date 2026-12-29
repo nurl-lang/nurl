@@ -44,6 +44,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   tests:
     name: nwasm tests
@@ -52,7 +58,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the toolchain
         uses: ./.github/actions/nwasm-tools
       - name: Build the toolchain
@@ -63,7 +69,7 @@ jobs:
         run: packages/nwasm/tests/run.sh
       - name: Keep the programs that diverged
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nwasm-diverged
           path: |
@@ -80,7 +86,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install LLVM/clang
         shell: pwsh
         run: ./tools/install-llvm.ps1
@@ -104,7 +110,7 @@ jobs:
       matrix:
         host: ${{ fromJSON(inputs.hosts || '[1]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Install the toolchain

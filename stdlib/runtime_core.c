@@ -14941,12 +14941,9 @@ void nurl_code_arena_free(void *w, long long rx, long long n) { (void)w; (void)r
  * the check can only ever fault or false-positive here. These five
  * wrappers are the only indirect calls into generated code; exempting
  * exactly them keeps the sanitizer armed everywhere else. */
-#if defined(__has_attribute)
-#if __has_attribute(no_sanitize)
+#if defined(__clang__)  /* the function sanitizer is clang's alone */
 #define NURL__CALL_JIT __attribute__((no_sanitize("function")))
-#endif
-#endif
-#ifndef NURL__CALL_JIT
+#else
 #define NURL__CALL_JIT
 #endif
 NURL__CALL_JIT

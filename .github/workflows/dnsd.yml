@@ -15,16 +15,22 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   engine:
     name: the answers, the sockets, the certificates
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # (main's build of the proofs, as certify.yml saves it; lake builds what changed)
       - name: Restore formal/'s Lake build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: formal/.lake
           key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
@@ -84,7 +90,7 @@ jobs:
         run: tar -C build/dnsd -czf dnsd-certificate.tar.gz engine engine.cert server server.cert
       - name: Ship them
         if: ${{ !cancelled() && hashFiles('dnsd-certificate.tar.gz') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dnsd-certificate
           path: dnsd-certificate.tar.gz
@@ -99,10 +105,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # (main's build of the proofs, as certify.yml saves it; lake builds what changed)
       - name: Restore formal/'s Lake build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: formal/.lake
           key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
@@ -110,7 +116,7 @@ jobs:
             formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
       - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
         run: packages/dnsd/tests/ci_setup.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dnsd-certificate
           path: shipped

@@ -47,6 +47,12 @@ concurrency:
 permissions:
   contents: write          # to publish the report to the bench-data branch
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   wasm-bench:
     name: 20 benchmarks × NURL / C / Rust × native / JIT / interpreter
@@ -60,7 +66,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history and tags: the report header's NURL version is
           # `git describe` (tools/version.sh).
@@ -223,7 +229,7 @@ jobs:
 
       - name: Upload the report as a workflow artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wasm-bench-results-${{ github.run_id }}
           path: |

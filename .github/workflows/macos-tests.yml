@@ -70,6 +70,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:macos' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   changes:
     name: classify changed paths
@@ -80,14 +86,14 @@ jobs:
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci:macos' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       # Same shape as ci.yml and windows-tests.yml, and for the same
       # reason recorded there: the skip is an `if:` on the job rather
       # than a workflow-level `paths-ignore`, because a skipped job still
       # satisfies a branch-protection required check while a
       # path-filtered workflow that never starts would leave a docs-only
       # PR blocked forever.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           # git, not the REST API (ci.yml's `filter` step says why).
@@ -103,7 +109,7 @@ jobs:
               - '!changes/**'
       # A second filter, because the one above needs 'every' and this
       # one needs 'some' (any listed path).
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: darwin
         if: ${{ github.event_name == 'pull_request' }}
         with:
@@ -159,7 +165,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build deps
         # Homebrew LLVM, not Xcode's clang — the configuration

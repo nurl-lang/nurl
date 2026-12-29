@@ -66,7 +66,7 @@ REM runtime.o on Windows is built without optional sentinels (build.bat
 REM links only WinHTTP). Match build.bat's link line: no -flto, no
 REM -lm/-lpthread (winsock + WinHTTP are folded into runtime.c).
 echo [2/2] build\nurlfmt.ll -^> build\nurlfmt.exe
-"%CLANG%" -O2 "%ROOT_DIR%\build\nurlfmt.ll" "%RUNTIME%" -lwinhttp -o "%ROOT_DIR%\build\nurlfmt.exe"
+"%CLANG%" -O2 -Wno-override-module "%ROOT_DIR%\build\nurlfmt.ll" "%RUNTIME%" -lwinhttp -o "%ROOT_DIR%\build\nurlfmt.exe"
 if errorlevel 1 (
     echo ERROR: clang linking failed 1>&2
     exit /b 1

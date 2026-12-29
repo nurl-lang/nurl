@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1] — 2026-12-28
+
+### Changed
+
+- The tests close every connection, pipe and log file they open. The library is the same.
+
 ## [0.4.0] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/std/baggage.nu`).

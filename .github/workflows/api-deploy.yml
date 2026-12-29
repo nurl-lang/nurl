@@ -29,6 +29,13 @@ on:
     tags: ["v*"]
   workflow_dispatch: {}
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  WRANGLER_HIDE_BANNER: true
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -39,7 +46,7 @@ jobs:
       ROMS_ENABLED: ${{ secrets.C64_ROMS_TGZ_B64 != '' }}
     steps:
       - if: env.DEPLOY_ENABLED == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Tag pushes give v1.2.3; a manual run on a branch has no tag, so fall
       # back to a short-sha label for the image version tag.
@@ -52,11 +59,11 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - if: env.DEPLOY_ENABLED == 'true'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Docker Hub
         if: env.DEPLOY_ENABLED == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -76,7 +83,7 @@ jobs:
 
       - name: Build & push API image
         if: env.DEPLOY_ENABLED == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: nurlapi/Dockerfile
@@ -89,7 +96,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - if: env.DEPLOY_ENABLED == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 

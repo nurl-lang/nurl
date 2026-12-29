@@ -261,6 +261,13 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
   | copy hy => exact ⟨hk, hk.st _ _ _ hy⟩
   | borrowOwn hy => exact ⟨hk, (hk.st _ _ _ hy).lendOf⟩
   | borrowBor hy => exact ⟨hk, hk.st _ _ _ hy⟩
+  | @lent c _ _ _ _ hy hz =>
+    refine ⟨hk, ?_⟩
+    cases c with
+    | pair => exact .pair (hk.st _ _ _ hy) (hk.st _ _ _ hz)
+    | roll _ => exact hk.st _ _ _ hy
+    | inl _ => exact .inl (hk.st _ _ _ hy)
+    | inr _ => exact .inr (hk.st _ _ _ hy)
   | «at» h hv _ => exact ⟨hk, ((hk.vecOf hv).node_elem (List.getElem_mem h)).lendOf⟩
   | view _ => exact ⟨hk, .view⟩
   | slit _ =>
