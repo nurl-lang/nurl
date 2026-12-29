@@ -1787,8 +1787,8 @@ $ `tv_help.nu`
             : TgLine x ( vec_at [TgLine] xs k )
             : i kd . x kind
             ? | | == kd TG_DROP == kd TG_READ == kd TG_SFREE {
-                : i sl ? == . x u TG_ALL 0 ? | whole >= . x u np -1 ( vec_at [i] slot . x u )
-                : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
+                : i sl ? == . x u TG_ALL 0 ? | | whole < . x u 0 >= . x u np -1 ( vec_at [i] slot . x u )
+                : i el ? == . x u TG_ALL wel ? | | whole < . x u 0 >= . x u np -1 ( vec_at [i] els . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
                 ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
                 ? == kd TG_READ {

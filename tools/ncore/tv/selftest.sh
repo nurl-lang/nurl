@@ -1524,6 +1524,7 @@ ed1 a_value_in_a_word_its_variant_has_not "$EWD" __nurl_fn.fresh "validated 0," 
 ed1 a_value_in_another_word_than_its_variant_s "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %r9, 2/'
 ed1 a_number_in_the_word_of_a_value "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %.k, 1/'
 ed1 a_struct_s_first_pointer_in_the_place_of_its_box "$EWD" __nurl_fn.boxed "validated 0," '/@nurl_alloc(/d;/ = bitcast i8\* /d;/^  store %Duo %r[0-9]*, %Duo\* %r23$/d;s/^  \(%r[0-9]*\) = ptrtoint %Duo\* %r23 to i64/  %zp = extractvalue %Duo %r19, 0, 0\n  \1 = ptrtoint ptr %zp to i64/'
+ed1 an_enum_s_variant_changed_over_its_payload "$EWD" __nurl_fn.fresh "validated 0," 's/^  ret %Txt \(%r[0-9]*\)/  %zt = insertvalue %Txt \1, i64 0, 0\n  ret %Txt %zt/'
 ed1 an_enum_with_a_value_in_its_word_never_dropped "$EWD" __nurl_fn.temp "$MIS" '/@__dropifv_Txt(/d'
 ed1 an_enum_with_a_value_in_its_word_dropped_twice "$EWD" __nurl_fn.temp "validated 0," 's/^  call void @__dropifv_Txt.*/&\n&/'
 # (AGORA-1974) A slot read with nothing stored in it, on every path or on one alone (the
@@ -1626,6 +1627,24 @@ mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
 mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
+# (AGORA-1972) A closure environment's destructors with their stages, and the drops known by
+# a number, of a dictionary's key, of a counted block and of a journal's record
+for p in "$D/captures_given_away_by_a_closure.nu" "$GIV" "$D/value_cloned_under_a_read_guard.nu" "$ROOT"/compiler/tests/{raw_field_store_replaces,defer_in_a_loop_body,write_back_panicking_destructor,closure_type_args}.nu; do
+  mut1 "$p" '^__cenv_o?drop|^__nurl_(rawdrop|ccdrop|ffjdrop)|^__dkdrop'
+done
+# (its copy says what an environment owns: one that copies less than is released, or more)
+cenv1() {  # cenv1 <what> <the last line's start> <sed on the copy>
+  "$NURLC" "$D/captures_given_away_by_a_closure.nu" > "$TMP/ce.ll" && "$NURLC" --emit-core "$D/captures_given_away_by_a_closure.nu" > "$TMP/ce.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  local c; c=$(sed -n 's/^define void @__cenv_drop\.\(__closure_[0-9]*\)(.*/\1/p' "$TMP/ce.ll" | head -1)
+  sed "/^define void @__cenv_clone\.$c(/,/^}/{ $3 }" "$TMP/ce.ll" > "$TMP/ce_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/ce.ll" "$TMP/ce_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c" | tail -1)" in
+    "$2"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+cenv1 an_environment_s_destructor_and_its_copy "$ONE" ''
+cenv1 an_environment_whose_copy_copies_less "validated 0," '/^  store /d'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
