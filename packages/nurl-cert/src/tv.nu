@@ -4662,7 +4662,9 @@ $ `tv_init.nu`
     ( string_push_str drop ( string_data t ) )
     ( string_push_str drop `%v)` )
     ? || || ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls 0 ) ) ) cast ) ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls - n 2 ) ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
-    ^ == - n 2 ( __tv_whole_load m ls 1 `%v` ty `%t` 0 )
+    ? != - n 2 ( __tv_whole_load m ls 1 `%v` ty `%t` 0 ) { ^ F } {}
+    // (all of a `ty`: not a part of it, `drop__T.but0`)
+    ^ ( _tg_is_dtor ctx m ( string_data ( __tv_cn_cat3 `__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `` ) ) ( string_data t ) )
 }
 
 // The line past those, from `at`, that load all of the `ty` at the address `from` into `res`, as
@@ -4812,6 +4814,9 @@ $ `tv_init.nu`
 @ __tv_copy_stops LlFn f LlMod m TvCtx ctx → b {
     : b env ( tv_env_copier ( string_data . f name ) )
     ? && ! env ! ( string_starts_with . f name `__nurl_clone_` ) { ^ F } {}
+    // (nurlc writes such a method with a journal in one block: the order of its lines is that of
+    // a run, and what is in the journal at its one `ret` is known)
+    ? && && env ( __tv_copy_journals f ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ T } {}
     // (the places of the captures copied and in no slot of the journal, and their types)
     : ~ ( Vec String ) loose ( vec_new [String] )
     : ~ ( Vec String ) types ( vec_new [String] )
@@ -4864,7 +4869,8 @@ $ `tv_init.nu`
                         : ?String _t ( vec_pop [String] types )
                         // (a place with no address made in the method: none that it takes out)
                         : i pl ( ll_map_get place ( string_data at ) )
-                        ? < pl 0 { ^ T } {}
+                        // (…nor one held already: the runtime takes out one of the two)
+                        ? || < pl 0 ( tv_vec_has_i held pl ) { ^ T } {}
                         ( vec_push [i] held pl )
                     } {
                         // (any other: a release of what is no new copy, or of one held already)
