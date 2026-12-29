@@ -580,7 +580,7 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       · rw [hzk.mem hw]; simp [Stmt.killVars]
     exact (CtxRel.keepPre hanch hys').trans (CtxRel.setE (Ex := Ex.moveAllL (y :: zs) x)
       (by simp [A2.keepPre, hxys, hx]) (by simp [keepE, hxm]) (by simp [keepE, hxt]) (by simp [hxm])
-      fun hd => absurd hd (by simp [keepE, Ty.dtorViews_prod]))
+      fun hd => absurd hd (by simp [keepE]))
   | @assignm _ Γ F x y Ex Ey hx hxl hxm hxF hxt _ hxb hxn _ hy hys hH =>
     intro _ hanch _
     obtain ⟨_, hxys, _⟩ := assignm_ne hx hxl hxn hy hys

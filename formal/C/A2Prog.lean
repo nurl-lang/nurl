@@ -283,7 +283,7 @@ theorem dtorParamsB_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) 
   · rcases hr with (hr | hr) | hr
     · rw [ho] at hr; cases hr
     · rw [hd] at hr; cases hr
-    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hr
+    · simp only [decide_eq_true_eq] at hr
       obtain ⟨ha, hm⟩ := hr
       split at hm
       · rename_i g t ht
@@ -439,7 +439,7 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     · rw [e] at h0; cases h0
     · exact h0
   · have := hps pt hpt
-    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
+    simp only [decide_eq_false_iff_not] at this
     obtain ⟨⟨hok, hsk⟩, hio⟩ := this
     refine ⟨hok, fun hs => ?_, fun b hb => ?_⟩
     · rcases hsk with h0 | h0

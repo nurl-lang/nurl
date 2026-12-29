@@ -8,6 +8,8 @@
 //   F.fromK(i8* %p), F.unwK(i8* %p)     a stage of F: the parts from some one on, of
 //                                       the value F spilled to %p
 //   drop_ptr__T(i8* %p)                 the value at %p, a Vec's element
+//   drop__E(E %v)                       an enum's: the payloads of the variant its tag
+//                                       names, read further down
 //
 // Such a function is given a value and owns every part of it. What a part is and
 // which of them own something is read off the core IR's `ty` lines (--sums), not off
@@ -17,8 +19,8 @@
 // part's destructor hands it over. A stage is called with the slots its own body
 // releases, and one journaled for the unwind stands for them.
 //
-// A function nurlc wrote that is none of these has no answer: an enum's drop, a trait
-// object's. tv.nu's walk would find nothing wrong with one that releases nothing. A
+// A function nurlc wrote that is none of these has no answer: a trait object's drop.
+// tv.nu's walk would find nothing wrong with one that releases nothing. A
 // destructor of the program's own is read by that walk, as any function is.
 
 $ `stdlib/core/string.nu`
@@ -161,7 +163,10 @@ $ `tv_help.nu`
         : LlFn cf ( vec_at [LlFn] . m fns ci )
         ? != 1 ( vec_len [String] . cf ptypes ) { ^ F } {}
         : String pt ( vec_at [String] . cf ptypes 0 )
-        ? ! | ( string_starts_with pt `ptr` ) ( nc_is ( __tg_ll m ( string_clone pt ) ) ty ) { ^ F } {}
+        // (a large value's copy by its address: of this type, where the line says of which)
+        : ~ i pe 0
+        : String at ? ( string_starts_with pt `ptr byval(` ) ?? ( ll_take_type ( slice_of_str ( string_data pt ) ) 10 pe ) { T t → t F → ( string_new ) } ( string_clone pt )
+        ? ! | ( nc_is pt `ptr` ) ( nc_is ( __tg_ll m at ) ty ) { ^ F } {}
     } {}
     ? ( string_starts_with nm `drop__` ) { ^ ( nc_is mg ( string_data ( string_substr nm 6 - ( string_len nm ) 6 ) ) ) } {}
     // (…a method: one the core IR says takes its value, and the one that type's
@@ -263,6 +268,33 @@ $ `tv_help.nu`
     : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr p 1 - ( string_len p ) 1 ) ) )
     ? < fi 0 { ^ F } {}
     ^ ( nc_is ( tg_ptr_type m ( vec_at [LlFn] . m fns fi ) ) ( string_data el ) )
+}
+
+@ tg_layout LlMod m String ty → String { ^ ( __tg_ll m ty ) }
+
+// The type a helper of a type (`__dropif_T`) loads its value as, or hands on by address;
+// empty where it does neither.
+@ tg_helper_type LlMod m LlFn f → String {
+    : ~ i k 0
+    ~ < k ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock bk ( vec_at [LlBlock] . f blocks k )
+        : ~ i j 0
+        ~ < j ( vec_len [String] . bk lines ) {
+            : s l ( string_data ( vec_at [String] . bk lines j ) )
+            // (a value put together field by field, for a type aligned past its loads)
+            : i ld ? >= ( nurl_str_find l ` %v = insertvalue ` ) 0 ( nurl_str_find l `insertvalue ` ) -1
+            : i bv ( nurl_str_find l `(ptr byval(` )
+            : LlLoad v ( ll_parse_load l )
+            ? & == . v status 1 | ( nc_is . v ptr `%p` ) ( nc_is . v ptr `%t` ) { ^ ( __tg_ll m ( string_clone . v ty ) ) } {}
+            ? | > ld 0 > bv 0 {
+                : ~ i e 0
+                ^ ?? ( ll_take_type ( slice_of_str l ) ? > ld 0 + ld 12 + bv 11 e ) { T t → ( __tg_ll m t ) F → ( string_new ) }
+            } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ ( string_new )
 }
 
 // The type `drop_ptr__T` loads its value as.
@@ -614,6 +646,738 @@ $ `tv_help.nu`
     ^ @ TgRes { 0 @ TvFnRes { ( string_from name ) 1 ( string_new ) F 0 ( vec_new [TvBlock] ) ( vec_new [TvAbs] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) } `` 0 ( vec_new [TvOp] ) ( vec_new [( Vec TvOp )] ) ( vec_new [( Vec i )] ) ( vec_new [b] ) F }
 }
 
+// ── A trait object's drop ────────────────────────────────────────────
+//
+// `drop__dyn.T(%dyn.T %v)`: where its vtable is not null the object's box is this
+// function's; its value is released by the destructor the vtable names, if any, the box
+// in the journal while that runs, and the box is freed. One form, read as it is
+// written; `call void @nurl_journal_push(i8* %data)` may be left out.
+: s TGD_BODY `%data = extractvalue T %v, 0;%vt = extractvalue T %v, 1;%vtnull = icmp eq i8* %vt, null;br i1 %vtnull, label %done, label %hasvt;hasvt:;%slotpp = bitcast i8* %vt to i8**;%dropfn = load i8*, i8** %slotpp;%dnull = icmp eq i8* %dropfn, null;br i1 %dnull, label %freebox, label %rundrop;rundrop:;%f = bitcast i8* %dropfn to void(i8*)*;P;call void %f(i8* %data);br label %freebox;freebox:;call void @nurl_free(i8* %data);br label %done;done:;ret void;`
+
+@ __tgd_check LlFn f s root b journal TgRes none → TgRes {
+    : String body ( string_new )
+    : ~ b pushed F
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock bk ( vec_at [LlBlock] . f blocks bi )
+        ? > bi 0 { ( string_push_str body ( string_data . bk label ) ) ( string_push_str body `:;` ) } {}
+        : ~ i k 0
+        ~ < k ( vec_len [String] . bk lines ) {
+            : String l ( string_trim ( vec_at [String] . bk lines k ) )
+            ? & > ( string_len l ) 0 ! ( string_starts_with l `;` ) {
+                // (once, and where it is written: right before the call)
+                ? & ! pushed ( nc_is l `call void @nurl_journal_push(i8* %data)` ) {
+                    = pushed T
+                    ( string_push_str body `P;` )
+                } {
+                    ? & ! pushed ( nc_is l `call void %f(i8* %data)` ) { ( string_push_str body `P;` ) } {}
+                    : s ls ( string_data l )
+                    : i at ( nurl_str_find ls root )
+                    ? < at 0 { ( string_push_str body ls ) } {
+                        ( string_push_str body ( nurl_str_slice ls 0 at ) )
+                        ( string_push_char body 84 )
+                        ( string_push_str body ( nurl_str_slice ls + at ( nurl_str_len root ) ( nurl_str_len ls ) ) )
+                    }
+                    ( string_push_char body 59 )
+                }
+            } {}
+            = k + k 1
+        }
+        = bi + bi 1
+    }
+    // (what the destructor may do is not known here: with no entry for the box a panic
+    // in it, where one may be caught, would lose the box)
+    ? | ! ( nc_is body TGD_BODY ) & journal ! pushed { ^ none } {}
+    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
+    : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
+    : TvAbs a0 ( tv_abs_init 1 )
+    : ~ TvAbs a1 ( tv_abs_init 1 )
+    : ( Vec TvOp ) o1 ( vec_new [TvOp] )
+    ( vec_push [TvOp] o1 @ TvOp { OP_NEW 0 0 } )
+    ? ! ( tv_step_abs a1 @ TvOp { OP_NEW 0 0 } ) { ^ none } {}
+    : ( Vec TvOp ) o2 ( vec_new [TvOp] )
+    ? journal {
+        ( vec_push [TvOp] o2 @ TvOp { OP_JPUSH 0 0 } )
+        ( vec_push [TvOp] o2 @ TvOp { OP_PANICPT 0 0 } )
+        ( vec_push [TvOp] o2 @ TvOp { OP_JFORGET 0 0 } )
+    } {}
+    : ( Vec TvOp ) o3 ( vec_new [TvOp] )
+    ( vec_push [TvOp] o3 @ TvOp { OP_SINK 0 0 } )
+    ( vec_push [TvOp] o3 @ TvOp { OP_OFF 0 0 } )
+    : ~ TvAbs a4 ( tv_abs_clone a1 )
+    ? ! & ( tv_step_abs a4 @ TvOp { OP_SINK 0 0 } ) ( tv_step_abs a4 @ TvOp { OP_OFF 0 0 } ) { ^ none } {}
+    ( vec_push [TvBlock] cfg @ TvBlock { ( vec_new [TvOp] ) ( __tgd_two 4 1 ) F } )
+    ( vec_push [TvBlock] cfg @ TvBlock { o1 ( __tgd_two 3 2 ) F } )
+    ( vec_push [TvBlock] cfg @ TvBlock { o2 ( __tgd_two 3 -1 ) F } )
+    ( vec_push [TvBlock] cfg @ TvBlock { o3 ( __tgd_two 4 -1 ) F } )
+    ( vec_push [TvBlock] cfg @ TvBlock { ( vec_new [TvOp] ) ( vec_new [i] ) T } )
+    ( vec_push [TvAbs] invs a0 )
+    ( vec_push [TvAbs] invs ( tv_abs_init 1 ) )
+    ( vec_push [TvAbs] invs ( tv_abs_clone a1 ) )
+    ( vec_push [TvAbs] invs ( tv_abs_clone a1 ) )
+    ( vec_push [TvAbs] invs a4 )
+    ? ! ( tv_check_cfg 1 cfg invs ) { ^ none } {}
+    : ( Vec String ) keys ( vec_new [String] )
+    ( vec_push [String] keys ( string_from `r%data` ) )
+    ^ @ TgRes { 1 @ TvFnRes { ( string_clone . f name ) 0 ( string_new ) journal 1 cfg invs ( vec_new [i] ) ( vec_new [( Vec i )] ) keys } `` 0 ( vec_new [TvOp] ) ( vec_new [( Vec TvOp )] ) ( vec_new [( Vec i )] ) ( vec_new [b] ) F }
+}
+
+@ __tgd_two i a i b → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v a )
+    ? >= b 0 { ( vec_push [i] v b ) } {}
+    ^ v
+}
+
+// ── An enum's drop ───────────────────────────────────────────────────
+//
+//     %dtag = extractvalue E %v, 0
+//     %c = icmp eq i64 %dtag, K          the variant's number, tested once
+//     br i1 %c, label %LdK, label %LnK
+//   LdK:
+//     %w = extractvalue E %v, P + 1      a payload, a word
+//     %q = inttoptr i64 %w to i8*
+//
+// and then the payload is released by one of
+//
+//     a handle's memory (`nurl_vec_drop(i8* %q, …)`);
+//     %h = insertvalue H zeroinitializer, i8* %q, …  and H's destructor, under a test
+//     that %w is not 0;
+//     %b = bitcast i8* %q to T*, %x = load T, T* %b, T's destructor on %x, and
+//     `nurl_free(i8* %q)`: a payload of more than one word, in a box of its own, under
+//     the same test.
+//
+// A payload that owns something is a slot, taken up at the head of its variant's
+// blocks, or past its test; its box is another.
+
+// Has a payload of type `ty` a box of its own? One that is a word has not: a number, a
+// pointer, a struct of one pointer (a handle), an enum with no payload.
+@ __tge_boxed TvCtx ctx LlMod m s ty i depth → b {
+    : i ni ( ll_map_get . m type_idx ty )
+    : String b ? >= ni 0 ( string_clone ( vec_at [String] . m type_body ni ) ) ( string_from ty )
+    ? ! ( string_starts_with b `{` ) {
+        // (a vector, wider than a word)
+        ? ( string_starts_with b `<` ) { ^ T } {}
+        // (a number that is a struct's one field)
+        ^ & > depth 0 ! | ( string_ends_with b `*` ) ( nc_is b `ptr` )
+    } {}
+    ? | > depth 8 ! ( string_ends_with b `}` ) { ^ T } {}
+    : ( Vec String ) fs ( ll_split_top ( slice_of_str ( string_data b ) ) 1 - ( string_len b ) 1 )
+    ? != 1 ( vec_len [String] fs ) { ^ T } {}
+    ? ( ll_map_has . ctx enum_ty ty ) { ^ F } {}
+    // (one with a `% Drop` of the program's own is: the destructor runs for a null pointer
+    // too. The core IR has a summary of what the program wrote, and none of a destructor
+    // nurlc did)
+    : String ud ( string_from `__nurl_fn.drop__` )
+    ( string_push_str ud ( string_data ( __tg_mangle ty ) ) )
+    ? ( ll_map_has . ctx sink_of ( string_data ud ) ) { ^ T } {}
+    ^ ( __tge_boxed ctx m ( string_data ( vec_at [String] fs 0 ) ) + depth 1 )
+}
+
+// What a register of an enum's drop holds of payload `p` (an index into the type's
+// payloads), beside its value (TgVal): the word it is, the pointer that word is, its
+// box's address by the payload's type, a test that it is not 0.
+: i TGE_WORD 1
+: i TGE_PTR 2
+: i TGE_BOX 3
+: i TGE_TEST 4
+: i TGE_TAGIS 5
+
+: TgEn {
+    // the registers above: kind * 65536 + payload (TGE_TAGIS: the variant)
+    ( HashMap String i ) w
+    ( Vec TvPay ) pays
+    // each payload's slot, its elements' (a slice's, __tg_has_elems), and its box's;
+    // -1 for one that owns nothing, or has none
+    ( Vec i ) vs
+    ( Vec i ) es
+    ( Vec i ) bs
+    i n_slots
+}
+
+@ __tge_state TvCtx ctx LlMod m s root → TgEn {
+    : i k ( ll_map_get . ctx part_ix root )
+    : ( Vec TvPay ) pays ? < k 0 ( vec_new [TvPay] ) ( vec_clone [TvPay] ( vec_at [( Vec TvPay )] . ctx pays k ) )
+    : ( Vec i ) vs ( vec_new [i] )
+    : ( Vec i ) es ( vec_new [i] )
+    : ( Vec i ) bs ( vec_new [i] )
+    : ~ i n 0
+    : ~ i j 0
+    ~ < j ( vec_len [TvPay] pays ) {
+        : s ty ( string_data . ( vec_at [TvPay] pays j ) ty )
+        : b own ( __tg_owns ctx ty )
+        ( vec_push [i] vs ? own n -1 )
+        ? own { = n + n 1 } {}
+        : b el & own ( __tg_has_elems ctx ty )
+        ( vec_push [i] es ? el n -1 )
+        ? el { = n + n 1 } {}
+        : b box ( __tge_boxed ctx m ty 0 )
+        ( vec_push [i] bs ? box n -1 )
+        ? box { = n + n 1 } {}
+        = j + j 1
+    }
+    ^ @ TgEn { ( map_new [String i] ) pays vs es bs n }
+}
+
+@ __tge_kind TgEn e s r i kind → i {
+    : i x ( ll_map_get . e w r )
+    ^ ? | < x 0 != kind / x 65536 -1 % x 65536
+}
+
+@ __tge_put TgEn e s r i kind i p → v { ( ll_map_set . e w r + * kind 65536 p ) }
+
+@ __tge_pay TgEn e i vk i pi → i {
+    : ~ i j 0
+    ~ < j ( vec_len [TvPay] . e pays ) {
+        : TvPay p ( vec_at [TvPay] . e pays j )
+        ? & == . p vk vk == . p pi pi { ^ j } {}
+        = j + j 1
+    }
+    ^ -1
+}
+
+// What line `l` does in an enum's drop, in the blocks of variant `vk` (-1: in none).
+// A payload released is TG_DROP with its index, its box TG_FREE; a value of a payload
+// is a TgVal of part `index`, read by __tg_read as a struct's part is.
+: i TG_FREE 10
+: i TG_BOXPUSH 11
+: i TG_BOXREAD 12
+
+@ __tge_read TvCtx ctx LlMod m TgSt st TgEn e s l0 s root i vk → TgLine {
+    : TgLine odd ( __tg_line TG_ODD 0 )
+    : TgLine none ( __tg_line TG_NONE 0 )
+    : String l_s ( string_trim ( string_from l0 ) )
+    : s l ( string_data l_s )
+    : ( Slice u ) t ( slice_of_str l )
+    : i n ( slice_len [u] t )
+    ? | == n 0 == ( slice_byte t 0 ) 59 { ^ none } {}
+    ? != 0 ( nurl_str_starts l `br i1 ` ) {
+        : LlBrCond bc ( ll_br_cond l )
+        ? ! . bc ok { ^ odd } {}
+        : ( Vec String ) ws ( ll_split_top t 6 n )
+        : String c ( string_trim ( vec_at [String] ws 0 ) )
+        : i x ( ll_map_get . e w ( string_data c ) )
+        ? ! | == / x 65536 TGE_TEST == / x 65536 TGE_TAGIS { ^ odd } {}
+        ^ @ TgLine { TG_CBR x ( string_clone . bc t_lab ) ( string_clone . bc e_lab ) }
+    } {}
+    : i eq ( nurl_str_find l ` = ` )
+    ? < eq 0 {
+        : LlCall pc ( ll_parse_call l )
+        ? & & & . pc is_call . pc has_callee . pc has_args == 1 ( vec_len [String] . pc raw_args ) {
+            : i p ( __tge_kind e ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 0 ) ) ) TGE_PTR )
+            ? >= p 0 {
+                ? & ( nc_is . pc callee `@nurl_free` ) >= ( vec_at [i] . e bs p ) 0 { ^ ( __tg_line TG_FREE p ) } {}
+                ? & ( nc_is . pc callee `@nurl_journal_push` ) >= ( vec_at [i] . e bs p ) 0 { ^ ( __tg_line TG_BOXPUSH p ) } {}
+            } {}
+        } {}
+        ^ ( __tg_read ctx m st l root )
+    } {}
+    : String d ( string_from ( nurl_str_slice l 0 eq ) )
+    : i a + eq 3
+    : ( Vec String ) ops ( ll_split_top t a n )
+    : i no ( vec_len [String] ops )
+    ? ( ll_at t a `extractvalue ` ) {
+        : ~ i z 0
+        : b of_root ?? ( ll_take_type t + a 13 z ) { T ty → ( nc_is ty root ) F → F }
+        ? & of_root == no 2 {
+            : i k ( nurl_str_to_int ( string_data ( string_trim ( vec_at [String] ops 1 ) ) ) )
+            : b whole ?? ( __tg_get st ( string_data ( __tg_reg_of ( vec_at [String] ops 0 ) ) ) ) { T v → == . v u TG_ALL F → F }
+            ? ! whole { ^ odd } {}
+            ? == k 0 { ( __tg_set st ( string_data d ) TG_TAG root F ) ^ none } {}
+            : i p ( __tge_pay e vk - k 1 )
+            ? < p 0 { ^ odd } {}
+            ( __tge_put e ( string_data d ) TGE_WORD p )
+            ^ none
+        } {}
+    } {}
+    ? ( ll_at t a `icmp ` ) {
+        ? != no 2 { ^ odd } {}
+        : String w ( __tg_reg_of ( vec_at [String] ops 0 ) )
+        : String c ( string_trim ( vec_at [String] ops 1 ) )
+        ? ( ll_at t a `icmp ne i64 ` ) {
+            : i p ( __tge_kind e ( string_data w ) TGE_WORD )
+            ? | < p 0 ! ( nc_is c `0` ) { ^ odd } {}
+            ( __tge_put e ( string_data d ) TGE_TEST p )
+            ^ none
+        } {}
+        ? ! ( ll_at t a `icmp eq i64 ` ) { ^ odd } {}
+        : b tag ?? ( __tg_get st ( string_data w ) ) { T v → == . v u TG_TAG F → F }
+        : i k ( nurl_str_to_int ( string_data c ) )
+        ? | | ! tag < k 0 > k 60000 { ^ odd } {}
+        ( __tge_put e ( string_data d ) TGE_TAGIS k )
+        ^ none
+    } {}
+    ? ( ll_at t a `inttoptr i64 ` ) {
+        : ( Vec String ) rs ( vec_new [String] )
+        ( ll_find_regs ( nurl_str_slice l a n ) rs )
+        ? | == 0 ( vec_len [String] rs ) ! ( string_ends_with l_s ` to i8*` ) { ^ odd } {}
+        : i p ( __tge_kind e ( string_data ( vec_at [String] rs 0 ) ) TGE_WORD )
+        ? < p 0 { ^ odd } {}
+        ( __tge_put e ( string_data d ) TGE_PTR p )
+        // (a handle's memory, as an `extractvalue` of the handle would give it)
+        : s ty ( string_data . ( vec_at [TvPay] . e pays p ) ty )
+        ? ( __tg_is_ctl ctx ty ) { ( __tg_set st ( string_data d ) p ty T ) } {}
+        ^ none
+    } {}
+    ? ( ll_at t a `insertvalue ` ) {
+        : ~ i z 0
+        ^ ?? ( ll_take_type t + a 12 z ) {
+            T ty → {
+                ? | < no 3 < ( nurl_str_find l ` zeroinitializer, ` ) 0 { ^ odd } {}
+                : i p ( __tge_kind e ( string_data ( __tg_reg_of ( vec_at [String] ops 1 ) ) ) TGE_PTR )
+                ? | < p 0 >= ( vec_at [i] . e bs p ) 0 { ^ odd } {}
+                ? ! ( nc_is ty ( string_data . ( vec_at [TvPay] . e pays p ) ty ) ) { ^ odd } {}
+                // (its one pointer, however deep: the first field of the first)
+                : ~ i q 2
+                ~ < q no { ? ! ( nc_is ( string_trim ( vec_at [String] ops q ) ) `0` ) { ^ odd } {} = q + q 1 }
+                ( __tg_set st ( string_data d ) p ( string_data ty ) F )
+                ^ none
+            }
+            F → odd
+        }
+    } {}
+    ? ( ll_at t a `bitcast ` ) {
+        : ( Vec String ) rs ( vec_new [String] )
+        ( ll_find_regs ( nurl_str_slice l a n ) rs )
+        ? == 0 ( vec_len [String] rs ) { ^ odd } {}
+        : i p ( __tge_kind e ( string_data ( vec_at [String] rs 0 ) ) TGE_PTR )
+        ? >= p 0 { ( __tge_put e ( string_data d ) TGE_BOX p ) ^ none } {}
+    } {}
+    ? ( ll_at t a `load ` ) {
+        : ~ i z 0
+        : String ty ?? ( ll_take_type t + a 5 z ) { T x → ( __tg_ll m x ) F → ( string_new ) }
+        ? >= no 2 {
+            : ( Vec String ) rs ( vec_new [String] )
+            ( ll_find_regs ( string_data ( vec_at [String] ops 1 ) ) rs )
+            : i nr ( vec_len [String] rs )
+            // (the pointer: the last register named, past its type's)
+            : i p ? == nr 0 -1 ( __tge_kind e ( string_data ( vec_at [String] rs - nr 1 ) ) TGE_BOX )
+            ? >= p 0 {
+                ? | < ( vec_at [i] . e bs p ) 0 ! ( nc_is ty ( string_data . ( vec_at [TvPay] . e pays p ) ty ) ) { ^ odd } {}
+                ( __tg_set st ( string_data d ) p ( string_data ty ) F )
+                ^ ( __tg_line TG_BOXREAD p )
+            } {}
+        } {}
+    } {}
+    ^ ( __tg_read ctx m st l root )
+}
+
+// The number after `.v` in a stage's name, `F.vK.fromN`: its variant; -1 for none.
+@ __tge_variant s name → i {
+    : i at ( nurl_str_find name `.from` )
+    ? < at 0 { ^ -1 } {}
+    : ~ i k at
+    ~ & > k 0 ( ll_is_digit ( nurl_str_get name - k 1 ) ) { = k - k 1 }
+    ? | == k at | < k 2 | != 118 ( nurl_str_get name - k 1 ) != 46 ( nurl_str_get name - k 2 ) { ^ -1 } {}
+    ^ ( nurl_str_to_int ( nurl_str_slice name k at ) )
+}
+
+: TgeBody {
+    b ok
+    ( Vec ( Vec TgLine ) ) bl
+    ( HashMap String i ) lab
+    // the variant whose blocks each block is one of, -1 for none
+    ( Vec i ) vk
+    // the payloads released, those of the stages called with them, and the ones
+    // tested for 0 (by number, and by the block a value that is none leads to)
+    ( Vec i ) gone
+    ( HashMap String i ) tested
+    ( Vec i ) variants
+}
+
+// The key of TgeBody's `tested` for the block at `label`.
+@ __tge_past String label → String {
+    : String k ( string_from `@` )
+    ( string_push_str k ( string_data label ) )
+    ^ k
+}
+
+// The body of an enum's drop, or of a stage of one (`vk0` its variant).
+@ __tge_body TvCtx ctx LlMod m TgMemo memo TgEn e LlFn f s root b by_addr i vk0 i depth → TgeBody {
+    : ~ TgeBody r @ TgeBody { F ( vec_new [( Vec TgLine )] ) ( map_new [String i] ) ( vec_new [i] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [i] ) }
+    : TgSt st ( __tg_state f root by_addr )
+    : ~ i vk vk0
+    : ~ String into ( string_new )
+    : ~ String past ( string_new )
+    // (where the next test of the tag stands: the first in the entry block, each after
+    // it where the one before goes for another variant, so that no value misses one)
+    : ~ String next ( string_new )
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock bk ( vec_at [LlBlock] . f blocks bi )
+        ( ll_map_set . r lab ( string_data . bk label ) bi )
+        // (past a test of the tag: the variant's blocks begin; where the test goes
+        // otherwise, they are over)
+        ? & > ( string_len past ) 0 ( string_eq . bk label past ) { = vk vk0 = past ( string_new ) } {}
+        ( vec_push [i] . r vk vk )
+        : ( Vec i ) walked ( vec_new [i] )
+        : ( Vec TgLine ) xs ( vec_new [TgLine] )
+        : ~ i k 0
+        ~ < k ( vec_len [String] . bk lines ) {
+            // (the value is spilled where every path has it: tg_check)
+            ? & > bi 0 ( string_starts_with ( string_trim ( vec_at [String] . bk lines k ) ) `store ` ) { ^ r } {}
+            : ~ TgLine x ( __tge_read ctx m st e ( string_data ( vec_at [String] . bk lines k ) ) root vk )
+            : b rel | == . x kind TG_DROP == . x kind TG_SFREE
+            // (a stage's caller is told what it releases: a slice with its elements,
+            // in one block, as tg's stages)
+            ? & by_addr >= . x u 0 {
+                ? == . x kind TG_READ {
+                    ? | ( tv_vec_has_i walked . x u ) ( tv_vec_has_i . r gone . x u ) { ^ r } {}
+                    ( vec_push [i] walked . x u )
+                } {}
+                ? & == . x kind TG_SFREE >= ( vec_at [i] . e es . x u ) 0 {
+                    ? ! ( tv_vec_has_i walked . x u ) { ^ r } {}
+                    ( __tg_drop_i walked . x u )
+                } {}
+            } {}
+            ? | == . x kind TG_ODD & | rel == . x kind TG_READ < . x u 0 { ^ r } {}
+            // (a box is read where its test leads for a word that is no 0, and nowhere
+            // else: one taken out of the enum leaves a 0)
+            ? & == . x kind TG_BOXREAD != . x u ( ll_map_get . r tested ( string_data ( __tge_past . bk label ) ) ) { ^ r } {}
+            // (one that owns nothing is released with its box)
+            ? | rel & == . x kind TG_FREE < ( vec_at [i] . e vs . x u ) 0 { ( vec_push [i] . r gone . x u ) } {}
+            ? | | | == . x kind TG_DROP == . x kind TG_READ == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}
+            ? == . x kind TG_STAGE {
+                ?? ( __tge_stage ctx m memo e ( string_data . x a ) root + depth 1 ) {
+                    T us → {
+                        : ~ i j 0
+                        ~ < j ( vec_len [i] us ) { ( vec_push [i] . r gone ( vec_at [i] us j ) ) = j + j 1 }
+                    }
+                    F → { ^ r }
+                }
+            } {}
+            ? == . x kind TG_CBR {
+                : i p % . x u 65536
+                ? == / . x u 65536 TGE_TEST {
+                    : String pk ( string_new )
+                    ( string_push_int pk p )
+                    ? ( ll_map_has . r tested ( string_data pk ) ) { ^ r } {}
+                    ( ll_map_set . r tested ( string_data pk ) 1 )
+                    // (one block for each)
+                    : String to ( __tge_past . x a )
+                    ? ( ll_map_has . r tested ( string_data to ) ) { ^ r } {}
+                    ( ll_map_set . r tested ( string_data to ) p )
+                } {
+                    // (each variant once, and none inside another's blocks)
+                    ? | != vk -1 ( tv_vec_has_i . r variants p ) { ^ r } {}
+                    ? & > bi 0 ! ( string_eq . bk label next ) { ^ r } {}
+                    = next ( string_clone . x b )
+                    ( vec_push [i] . r variants p )
+                    = vk p
+                    = into ( string_clone . x a )
+                    = past ( string_clone . x b )
+                }
+            } {}
+            // (one that goes on with no test: the next stands where it leads)
+            ? & & == . x kind TG_BR == vk -1 | == bi 0 ( string_eq . bk label next ) { = next ( string_clone . x a ) } {}
+            ? > ( vec_len [i] . r gone ) TG_MOST { ^ r } {}
+            ( vec_push [TgLine] xs x )
+            = k + k 1
+        }
+        ? > ( vec_len [i] walked ) 0 { ^ r } {}
+        ( vec_push [( Vec TgLine )] . r bl xs )
+        ? & > ( string_len into ) 0 < + bi 1 ( vec_len [LlBlock] . f blocks ) {
+            // (its blocks follow at once)
+            ? ! ( string_eq . ( vec_at [LlBlock] . f blocks + bi 1 ) label into ) { ^ r } {}
+            = into ( string_new )
+        } {}
+        = bi + bi 1
+    }
+    // (…to which no other block goes)
+    = bi 0
+    ~ < bi ( vec_len [( Vec TgLine )] . r bl ) {
+        : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] . r bl bi )
+        : i nx ( vec_len [TgLine] xs )
+        ? > nx 0 {
+            : TgLine x ( vec_at [TgLine] xs - nx 1 )
+            : b test & == . x kind TG_CBR == / . x u 65536 TGE_TEST
+            ? & | == . x kind TG_BR & == . x kind TG_CBR ! test ( ll_map_has . r tested ( string_data ( __tge_past . x a ) ) ) { ^ r } {}
+            ? & == . x kind TG_CBR ( ll_map_has . r tested ( string_data ( __tge_past . x b ) ) ) { ^ r } {}
+        } {}
+        = bi + bi 1
+    }
+    = . r ok & == 0 ( string_len into ) == 0 ( string_len past )
+    ^ r
+}
+
+// The payloads stage `name` releases, those of the stages it goes on to with them.
+@ __tge_stage TvCtx ctx LlMod m TgMemo memo TgEn e s name s root i depth → ?( Vec i ) {
+    // (of a value of this type: a stage is one of its own type's)
+    : String key ( string_from name )
+    ( string_push_char key 9 )
+    ( string_push_str key root )
+    : i mk ( ll_map_get . memo ix ( string_data key ) )
+    ? >= mk 0 { ^ @ ?( Vec i ) { T ( vec_clone [i] ( vec_at [( Vec i )] . memo parts mk ) ) } } {}
+    : i fi ( ll_map_get . ctx fn_ix name )
+    : i vk ( __tge_variant name )
+    ? | | < fi 0 < vk 0 > depth 400 { ^ @ ?( Vec i ) { F } } {}
+    : LlFn f ( vec_at [LlFn] . m fns fi )
+    ? | . f unread != 1 ( vec_len [String] . f params ) { ^ @ ?( Vec i ) { F } } {}
+    ? ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) { ^ @ ?( Vec i ) { F } } {}
+    // (its registers are its own)
+    : TgEn se @ TgEn { ( map_new [String i] ) ( vec_clone [TvPay] . e pays ) ( vec_clone [i] . e vs ) ( vec_clone [i] . e es ) ( vec_clone [i] . e bs ) . e n_slots }
+    : TgeBody r ( __tge_body ctx m memo se f root T vk depth )
+    ? ! . r ok { ^ @ ?( Vec i ) { F } } {}
+    ( ll_map_set . memo ix ( string_data key ) ( vec_len [( Vec i )] . memo parts ) )
+    ( vec_push [( Vec i )] . memo parts ( vec_clone [i] . r gone ) )
+    ^ @ ?( Vec i ) { T ( vec_clone [i] . r gone ) }
+}
+
+// Slots of payload `p` pushed with `kind`: its elements', its value's, then its box's.
+@ __tge_ops ( Vec TvOp ) ops TgEn e i p i kind → v {
+    : i v ( vec_at [i] . e vs p )
+    : i x ( vec_at [i] . e bs p )
+    ? >= v 0 { ( __tg_both ops v ( vec_at [i] . e es p ) kind ) } {}
+    ? >= x 0 { ( vec_push [TvOp] ops @ TvOp { kind x ? == kind OP_JPUSH x 0 } ) } {}
+}
+
+// Does each way through a variant's blocks meet each test of a payload in them? (`succs`,
+// `ret`: where each block goes, each to one after it.)
+@ __tge_tests_met TgeBody r ( Vec ( Vec i ) ) succs ( Vec b ) ret → b {
+    : i nb ( vec_len [( Vec TgLine )] . r bl )
+    : ~ i x 0
+    ~ < x nb {
+        : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] . r bl x )
+        : i n ( vec_len [TgLine] xs )
+        ? & > n 0 == . ( vec_at [TgLine] xs - n 1 ) kind TG_CBR {
+            ? == / . ( vec_at [TgLine] xs - n 1 ) u 65536 TGE_TEST {
+                : i vk ( vec_at [i] . r vk x )
+                // the variant's blocks some way comes to without the test
+                : ( Vec i ) at ( vec_zeroed [i] nb )
+                : ~ i bi 0
+                ~ < bi nb {
+                    ? & != bi x == ( vec_at [i] . r vk bi ) vk {
+                        // (its first: the first block of a stage, and of a variant the
+                        // one its tag's test goes to)
+                        ? | == bi 0 != ( vec_at [i] . r vk - bi 1 ) vk { ( vec_set [i] at bi 1 ) } {}
+                        ? == 1 ( vec_at [i] at bi ) {
+                            ? ( vec_at [b] ret bi ) { ^ F } {}
+                            : ( Vec i ) ss ( vec_at [( Vec i )] succs bi )
+                            : ~ i k 0
+                            ~ < k ( vec_len [i] ss ) {
+                                : i to ( vec_at [i] ss k )
+                                ? != to x {
+                                    ? != ( vec_at [i] . r vk to ) vk { ^ F } {}
+                                    ( vec_set [i] at to 1 )
+                                } {}
+                                = k + k 1
+                            }
+                        } {}
+                    } {}
+                    = bi + bi 1
+                }
+            } {}
+        } {}
+        = x + x 1
+    }
+    ^ T
+}
+
+@ __tge_check LlFn f LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics s root b by_addr TgRes none → TgRes {
+    : s fname ( string_data . f name )
+    : TgEn e ( __tge_state ctx m root )
+    : i ns . e n_slots
+    : i vk0 ? by_addr ( __tge_variant fname ) -1
+    ? & by_addr < vk0 0 { ^ none } {}
+    : TgeBody r ( __tge_body ctx m memo e f root by_addr vk0 0 )
+    ? ! . r ok { ^ none } {}
+    : i np ( vec_len [TvPay] . e pays )
+    : ( Vec ( Vec TvOp ) ) bops ( vec_new [( Vec TvOp )] )
+    : ( Vec ( Vec i ) ) bsuccs ( vec_new [( Vec i )] )
+    : ( Vec b ) bret ( vec_new [b] )
+    : ( Vec i ) seen ( vec_new [i] )
+    : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
+    // the payloads that come into the body's hands at each block's head
+    : ( Vec ( Vec i ) ) born ( vec_new [( Vec i )] )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i bi 0
+    ~ < bi nb {
+        ( vec_push [( Vec TvOp )] bops ( vec_new [TvOp] ) )
+        ( vec_push [( Vec i )] bsuccs ( vec_new [i] ) )
+        ( vec_push [b] bret F )
+        ( vec_push [i] seen ? == bi 0 1 0 )
+        ( vec_push [TvAbs] invs ( tv_abs_init ns ) )
+        ( vec_push [( Vec i )] born ( vec_new [i] ) )
+        = bi + bi 1
+    }
+    : ~ i p 0
+    ~ < p np {
+        : TvPay y ( vec_at [TvPay] . e pays p )
+        : b holds | >= ( vec_at [i] . e vs p ) 0 >= ( vec_at [i] . e bs p ) 0
+        ? by_addr {
+            // (a stage has the payloads it releases)
+            : String pk ( string_new )
+            ( string_push_int pk p )
+            ? & & holds ( tv_vec_has_i . r gone p ) ! ( ll_map_has . r tested ( string_data pk ) ) { ( vec_push [i] ( vec_at [( Vec i )] born 0 ) p ) } {}
+        } {
+            // a variant that owns something and is never asked about: one of its
+            // values is given, and nothing of it is released
+            ? & holds ! ( tv_vec_has_i . r variants . y vk ) {
+                : ( Vec TvOp ) lost ( vec_new [TvOp] )
+                ( __tge_ops lost e p OP_NEW )
+                ^ @ TgRes { 2 . none r `a variant's payload never released` 0 lost bops bsuccs bret T }
+            } {}
+        }
+        = p + p 1
+    }
+    // (the address an entry of the journal stands at, 0 for none: pushed and forgotten
+    // in the blocks of one variant, which follow each other)
+    : ~ i at 0
+    = bi 0
+    ~ < bi nb {
+        ? == 0 ( vec_at [i] seen bi ) { ^ none } {}
+        : ~ TvAbs abs ( tv_abs_clone ( vec_at [TvAbs] invs bi ) )
+        : ( Vec TvOp ) ops ( vec_new [TvOp] )
+        : ( Vec i ) succs ( vec_new [i] )
+        : ~ b ret F
+        : ( Vec i ) bn ( vec_at [( Vec i )] born bi )
+        : ~ i k 0
+        ~ < k ( vec_len [i] bn ) { ( __tge_ops ops e ( vec_at [i] bn k ) OP_NEW ) = k + k 1 }
+        : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] . r bl bi )
+        = k 0
+        ~ < k ( vec_len [TgLine] xs ) {
+            : TgLine x ( vec_at [TgLine] xs k )
+            : i kd . x kind
+            ? | | == kd TG_DROP == kd TG_READ == kd TG_SFREE {
+                : i sl ( vec_at [i] . e vs . x u )
+                : i el ( vec_at [i] . e es . x u )
+                ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
+                ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
+                // (as of a struct's Vec: tg_check)
+                ? & & & journal == kd TG_DROP ( panics . x b ) ( nc_is . ( ll_parse_call ( string_data . x b ) ) callee `@nurl_vec_drop` ) { ^ none } {}
+                ? == kd TG_DROP {
+                    ( __tg_both ops sl el OP_SINK )
+                    ? & journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
+                    ( __tg_both ops sl el OP_OFF )
+                } {}
+                ? == kd TG_READ {
+                    // (as of a struct's slice: tg_check)
+                    ? & journal ( panics . x b ) { ^ none } {}
+                    ( vec_push [TvOp] ops @ TvOp { OP_READ sl 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_SINK el 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_OFF el 0 } )
+                } {}
+                ? == kd TG_SFREE {
+                    ( vec_push [TvOp] ops @ TvOp { OP_SINK sl 0 } )
+                    ( vec_push [TvOp] ops @ TvOp { OP_OFF sl 0 } )
+                } {}
+            } {}
+            ? & == kd TG_BOXPUSH journal {
+                : i sl ( vec_at [i] . e bs . x u )
+                ( vec_push [TvOp] ops @ TvOp { OP_JPUSH sl sl } )
+            } {}
+            ? == kd TG_BOXREAD { ( vec_push [TvOp] ops @ TvOp { OP_READ ( vec_at [i] . e bs . x u ) 0 } ) } {}
+            ? == kd TG_FREE {
+                // (nurl_free takes the box out of the journal)
+                : i sl ( vec_at [i] . e bs . x u )
+                ? journal { ( vec_push [TvOp] ops @ TvOp { OP_JFORGET sl 0 } ) } {}
+                ( vec_push [TvOp] ops @ TvOp { OP_SINK sl 0 } )
+                ( vec_push [TvOp] ops @ TvOp { OP_OFF sl 0 } )
+            } {}
+            ? | == kd TG_STAGE == kd TG_JPUSH {
+                ?? ( __tge_stage ctx m memo e ( string_data . x a ) root 0 ) {
+                    T us → {
+                        // (of the variant these blocks are)
+                        ? | != ( __tge_variant ( string_data . x a ) ) ( vec_at [i] . r vk bi ) ! ( __tg_right m ctx memo journal panics ( string_data . x a ) ) { ^ none } {}
+                        ? == kd TG_JPUSH { ? != at 0 { ^ none } {} = at . x u } {}
+                        : ~ i j 0
+                        ~ < j ( vec_len [i] us ) {
+                            ? == kd TG_JPUSH { ? journal { ( __tge_ops ops e ( vec_at [i] us j ) OP_JPUSH ) } {} } { ( __tge_ops ops e ( vec_at [i] us j ) OP_SINK ) }
+                            = j + j 1
+                        }
+                        ? == kd TG_STAGE {
+                            ? & journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
+                            = j 0
+                            ~ < j ( vec_len [i] us ) { ( __tge_ops ops e ( vec_at [i] us j ) OP_OFF ) = j + j 1 }
+                        } {}
+                    }
+                    F → { ^ none }
+                }
+            } {}
+            ? == kd TG_JFORGET { ? | == at 0 != at . x u { ^ none } {} = at 0 } {}
+            ? & == kd TG_JFORGET journal {
+                // (the slot of the value: every payload its entry stood for)
+                : ~ i j 0
+                ~ < j np {
+                    ? == . ( vec_at [TvPay] . e pays j ) vk ( vec_at [i] . r vk bi ) { ( __tge_ops ops e j OP_JFORGET ) } {}
+                    = j + j 1
+                }
+            } {}
+            ? & >= kd TG_RET <= kd TG_CBR {
+                ? != + k 1 ( vec_len [TgLine] xs ) { ^ none } {}
+                ? == kd TG_RET { = ret T } {
+                    ( vec_push [i] succs ( ll_map_get . r lab ( string_data . x a ) ) )
+                    ? == kd TG_CBR {
+                        ( vec_push [i] succs ( ll_map_get . r lab ( string_data . x b ) ) )
+                        : i to ( vec_at [i] succs 0 )
+                        ? | <= to bi == to ( vec_at [i] succs 1 ) { ^ none } {}
+                        : i q % . x u 65536
+                        ? == / . x u 65536 TGE_TEST { ( vec_push [i] ( vec_at [( Vec i )] born to ) q ) } {
+                            // the variant's payloads that no test guards
+                            : ~ i j 0
+                            ~ < j np {
+                                : String pk ( string_new )
+                                ( string_push_int pk j )
+                                ? & == . ( vec_at [TvPay] . e pays j ) vk q ! ( ll_map_has . r tested ( string_data pk ) ) { ( vec_push [i] ( vec_at [( Vec i )] born to ) j ) } {}
+                                = j + j 1
+                            }
+                        }
+                    } {}
+                }
+            } {}
+            = k + k 1
+        }
+        ? & ! ret == 0 ( vec_len [i] succs ) { ^ none } {}
+        // (an entry nothing ends outlives the frame it is of)
+        ? & ret != at 0 { ^ none } {}
+        : ( Vec TvOp ) done ( vec_new [TvOp] )
+        = k 0
+        ~ < k ( vec_len [TvOp] ops ) {
+            : TvOp op ( vec_at [TvOp] ops k )
+            ( vec_push [TvOp] done op )
+            // (as of a struct's parts, tg_check: an entry names no payload released)
+            ? ( __tg_jr_gone abs op ) { ^ none } {}
+            ? ! ( tv_step_abs abs op ) {
+                ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a payload lost if its destructor's call panics` ? == . op kind OP_READ `a payload read out of memory that is gone` `a payload released twice` bi done bops bsuccs bret F }
+            } {}
+            = k + k 1
+        }
+        ? & ret ! ( tv_ret_ok abs ) { ^ @ TgRes { 2 . none r `a payload never released` bi done bops bsuccs bret T } } {}
+        ( vec_set [( Vec TvOp )] bops bi ops )
+        ( vec_set [( Vec i )] bsuccs bi ( vec_clone [i] succs ) )
+        ( vec_set [b] bret bi ret )
+        = k 0
+        ~ < k ( vec_len [i] succs ) {
+            : i j ( vec_at [i] succs k )
+            ? <= j bi { ^ none } {}
+            // (a block something comes to hand in is entered by its test alone)
+            ? & != 0 ( vec_at [i] seen j ) > ( vec_len [i] ( vec_at [( Vec i )] born j ) ) 0 { ^ none } {}
+            ? == 0 ( vec_at [i] seen j ) { ( vec_set [TvAbs] invs j ( tv_abs_clone abs ) ) } {
+                ?? ( tv_join_abs ( vec_at [TvAbs] invs j ) abs ) {
+                    T a → { ( vec_set [TvAbs] invs j a ) }
+                    F → { ^ none }
+                }
+            }
+            ( vec_set [i] seen j 1 )
+            = k + k 1
+        }
+        = bi + bi 1
+    }
+    // a payload's test is met on each way through its variant's blocks: past it, nothing
+    // says that the payload is there, and it would be lost with no word of it
+    ? ! ( __tge_tests_met r bsuccs bret ) { ^ none } {}
+    : ( Vec TvBlock ) cfg ( vec_new [TvBlock] )
+    = bi 0
+    ~ < bi nb {
+        ( vec_push [TvBlock] cfg @ TvBlock { ( vec_clone [TvOp] ( vec_at [( Vec TvOp )] bops bi ) ) ( vec_clone [i] ( vec_at [( Vec i )] bsuccs bi ) ) ( vec_at [b] bret bi ) } )
+        = bi + bi 1
+    }
+    ? ! ( tv_check_cfg ns cfg invs ) { ^ none } {}
+    : ( Vec String ) keys ( vec_new [String] )
+    ~ < ( vec_len [String] keys ) ns { : String ky ( string_from `r%pay.` ) ( string_push_int ky ( vec_len [String] keys ) ) ( vec_push [String] keys ky ) }
+    ^ @ TgRes { 1 @ TvFnRes { ( string_from fname ) 0 ( string_new ) journal ns cfg invs ( vec_new [i] ) ( vec_new [( Vec i )] ) keys } `` 0 ( vec_new [TvOp] ) ( vec_new [( Vec TvOp )] ) ( vec_new [( Vec i )] ) ( vec_new [b] ) F }
+}
+
 // The destructor function `name` is a stage of (`drop__T.from1`, of `drop__T`): the
 // longest name of a function before one of its dots; empty where it is none.
 @ __tg_stage_of TvCtx ctx String name → String {
@@ -737,6 +1501,30 @@ $ `tv_help.nu`
     ^ ok
 }
 
+// Do the elements that release line `l` lets go go right: by a slice's helper that
+// releases each of them once, or by the function given for one of a Vec's?
+@ __tg_elems_right LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics String l → b {
+    ? == 0 ( string_len l ) { ^ T } {}
+    : String hn ( string_clone . ( ll_parse_call ( string_data l ) ) callee )
+    ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ F } {}
+    : i pat ( nurl_str_find ( string_data l ) `@__nurl_fn.drop_ptr__` )
+    ? < pat 0 { ^ T } {}
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : ~ i z + pat 1
+    ~ & < z ( slice_len [u] t ) ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+    ^ ( __tg_right m ctx memo journal panics ( string_data ( ll_cut t + pat 1 - - z pat 1 ) ) )
+}
+
+// Does `op` journal a part released already, or may it panic with one released since its
+// entry was made? A run would release it again.
+@ __tg_jr_gone TvAbs abs TvOp op → b {
+    ? == . op kind OP_JPUSH {
+        : i st ( vec_at [i] . abs sk . op a )
+        ^ | == st SS_CLEARED == st SS_REL
+    } {}
+    ^ & == . op kind OP_PANICPT ( __tg_stale abs )
+}
+
 // `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
 @ __tg_glue_of String fn → String {
     : String g ( string_from `__nurl_fn.drop_glue__` )
@@ -844,6 +1632,12 @@ $ `tv_help.nu`
     } {}
     : String mg ( __tg_mangle root )
     ? & & ! stage > ( string_len mg ) 0 ! ( string_eq mg nm ) { ^ none } {}
+    ? & & & ! by_addr ! is_ptr ! is_glue ( string_starts_with root_s `%dyn.` ) { ^ ( __tgd_check f root journal none ) } {}
+    // (an enum's; an element of one is released whole)
+    : i ek ( ll_map_get . ctx part_ix root )
+    ? & & ! is_ptr >= ek 0 > ( vec_len [TvPay] ( vec_at [( Vec TvPay )] . ctx pays ek ) ) 0 {
+        ^ ? >= skip 0 none ( __tge_check f m ctx memo journal panics root by_addr none )
+    } {}
     ? & & ! stage == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
     // the lines
     : TgSt st ( __tg_state f root by_addr )
@@ -994,10 +1788,8 @@ $ `tv_help.nu`
                 : i sl ? == . x u TG_ALL 0 ? | whole >= . x u np -1 ( vec_at [i] slot . x u )
                 : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
+                ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
                 ? == kd TG_READ {
-                    // (by a helper that releases each of them once)
-                    : String hn ( string_clone . ( ll_parse_call ( string_data . x b ) ) callee )
-                    ? & ( string_starts_with hn `@__slice_drop__` ) ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr hn 1 - ( string_len hn ) 1 ) ) ) { ^ none } {}
                     // (the memory is there still; the elements go)
                     ( vec_push [TvOp] ops @ TvOp { OP_READ sl 0 } )
                     ( vec_push [TvOp] ops @ TvOp { OP_SINK el 0 } )
@@ -1012,15 +1804,6 @@ $ `tv_help.nu`
                 // release it again)
                 ? & & == kd TG_DROP journal ( panics . x b ) { ( vec_push [TvOp] ops @ TvOp { OP_PANICPT 0 0 } ) } {}
                 ? == kd TG_DROP { ( __tg_both ops sl el OP_OFF ) } {}
-            } {}
-            // (a Vec's elements are released where the function given for one is right)
-            ? == kd TG_DROP {
-                : i pat ( nurl_str_find ( string_data . x b ) `ptr @__nurl_fn.drop_ptr__` )
-                ? >= pat 0 {
-                    : String rest ( string_substr . x b + pat 5 - - ( string_len . x b ) pat 5 )
-                    : i cut ?? ( string_index_of rest `,` ) { T q → q F → ( string_len rest ) }
-                    ? ! ( __tg_right m ctx memo journal panics ( string_data ( string_substr rest 0 cut ) ) ) { ^ none } {}
-                } {}
             } {}
             // (nor is it by the plain release of a Vec: only `nurl_vec_drop_dtor` goes on
             // with the rest where an element's destructor panics)
@@ -1090,11 +1873,7 @@ $ `tv_help.nu`
             // (the journal's entry has no flag that a release could put down: it names no
             // part released before, and at a panic none released since. One this function
             // was never given - the field `.but1` leaves its caller - it may)
-            ? == . op kind OP_JPUSH {
-                : i st ( vec_at [i] . abs sk . op a )
-                ? | == st SS_CLEARED == st SS_REL { ^ none } {}
-            } {}
-            ? & == . op kind OP_PANICPT ( __tg_stale abs ) { ^ none } {}
+            ? ( __tg_jr_gone abs op ) { ^ none } {}
             ? ! ( tv_step_abs abs op ) {
                 ^ @ TgRes { 2 . none r ? == . op kind OP_PANICPT `a part of the value lost if its destructor's call panics` ? == . op kind OP_READ `a slice's elements released once its memory is gone` `a part of the value released twice` bi done bops bsuccs bret F }
             } {}

@@ -113,12 +113,12 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
       (by show setE K7 7 intE 5 = _; rw [setE, upd_ne _ _ (by decide)]; exact views_kept_by_letk.2.2.1) rfl rfl ExprT.lit
       (fun h => by cases h)
   have h8 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 8) (s := .skip) rfl
-    (by simp [K7, keepCtx, keepPre, moveCtx, setE, upd, K6, K5, K4, K3, K2, K1]) (by simp) hsat8 StmtT.skip
+    (by simp [K7, keepCtx, keepPre, setE, upd, K6, K5, K4, K3, K2, K1]) (by simp) hsat8 StmtT.skip
     (hK9.endOK _) (fun h => by simp [intE] at h)
   have hsat7 : RhsT K7 [] (.sat 4 (.lit 0)) intE K7 :=
     RhsT.sat (f := false) views_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)
   have h7 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 7) rfl
-    (by simp [K7, keepCtx, keepPre, moveCtx, setE, upd, K6, K5, K4, K3, K2, K1]) (by simp) hsat7 h8.ofNone
+    (by simp [K7, keepCtx, keepPre, setE, upd, K6, K5, K4, K3, K2, K1]) (by simp) hsat7 h8.ofNone
     ((hK9.exitScope 8).endOK _) (fun h => by simp [intE] at h)
   -- the literal `@ W { a t }`, keeping `s`
   have hyn : ∀ v E, K6 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 := by

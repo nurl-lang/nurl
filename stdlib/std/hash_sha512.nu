@@ -13,17 +13,8 @@
 // reinterpretation of the i64 bit pattern as u64.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
-
-@ __sha512_vu64 ( Vec u64 ) v i idx → u64 {
-    : ?u64 o ( vec_get [u64] v idx )
-    ?? o { T x → { ^ x } F → { ^ # u64 0 } }
-}
-
-@ __sha512_vu8 ( Vec u ) v i idx → i {
-    : ?u o ( vec_get [u] v idx )
-    ?? o { T x → { ^ # i x } F → { ^ 0 } }
-}
 
 // Right-rotate u64 by c bits (0 < c < 64).
 @ __sha512_rotr u64 x i c → u64 {
@@ -36,133 +27,299 @@ $ `stdlib/std/bytes.nu`
 
 // ── 80-entry K table (FIPS 180-4 §4.2.3) ──────────────────────────
 
+// One copy a process, built on first use (publish-once slot 18, the
+// registry is in stdlib/std/tls_server.nu). The winner lives for the rest of
+// the program.
+@ __sha512_k_shared → ( Vec u64 ) {
+    : ~ i w ( once_published 18 )
+    ? == w 0 { = w ( vec_publish_once [u64] 18 ( __sha512_K ) ) } {}
+    ^ # ( Vec u64 ) w
+}
+
 @ __sha512_K → ( Vec u64 ) {
-    // Filled by index through a raw `*u64` — see hash_sha256.nu's K for why
-    // eighty capacity-checked pushes per hash are eighty too many.
     : ( Vec u64 ) k ( vec_with_cap [u64] 80 )
-    : b _l ( vec_set_len [u64] k 80 )
-    : *u64 kp ( vec_data [u64] k )
-    = . kp 0 # u64 4794697086780616226 = . kp 1 # u64 8158064640168781261
-    = . kp 2 # u64 -5349999486874862801 = . kp 3 # u64 -1606136188198331460
-    = . kp 4 # u64 4131703408338449720 = . kp 5 # u64 6480981068601479193
-    = . kp 6 # u64 -7908458776815382629 = . kp 7 # u64 -6116909921290321640
-    = . kp 8 # u64 -2880145864133508542 = . kp 9 # u64 1334009975649890238
-    = . kp 10 # u64 2608012711638119052 = . kp 11 # u64 6128411473006802146
-    = . kp 12 # u64 8268148722764581231 = . kp 13 # u64 -9160688886553864527
-    = . kp 14 # u64 -7215885187991268811 = . kp 15 # u64 -4495734319001033068
-    = . kp 16 # u64 -1973867731355612462 = . kp 17 # u64 -1171420211273849373
-    = . kp 18 # u64 1135362057144423861 = . kp 19 # u64 2597628984639134821
-    = . kp 20 # u64 3308224258029322869 = . kp 21 # u64 5365058923640841347
-    = . kp 22 # u64 6679025012923562964 = . kp 23 # u64 8573033837759648693
-    = . kp 24 # u64 -7476448914759557205 = . kp 25 # u64 -6327057829258317296
-    = . kp 26 # u64 -5763719355590565569 = . kp 27 # u64 -4658551843659510044
-    = . kp 28 # u64 -4116276920077217854 = . kp 29 # u64 -3051310485924567259
-    = . kp 30 # u64 489312712824947311 = . kp 31 # u64 1452737877330783856
-    = . kp 32 # u64 2861767655752347644 = . kp 33 # u64 3322285676063803686
-    = . kp 34 # u64 5560940570517711597 = . kp 35 # u64 5996557281743188959
-    = . kp 36 # u64 7280758554555802590 = . kp 37 # u64 8532644243296465576
-    = . kp 38 # u64 -9096487096722542874 = . kp 39 # u64 -7894198246740708037
-    = . kp 40 # u64 -6719396339535248540 = . kp 41 # u64 -6333637450476146687
-    = . kp 42 # u64 -4446306890439682159 = . kp 43 # u64 -4076793802049405392
-    = . kp 44 # u64 -3345356375505022440 = . kp 45 # u64 -2983346525034927856
-    = . kp 46 # u64 -860691631967231958 = . kp 47 # u64 1182934255886127544
-    = . kp 48 # u64 1847814050463011016 = . kp 49 # u64 2177327727835720531
-    = . kp 50 # u64 2830643537854262169 = . kp 51 # u64 3796741975233480872
-    = . kp 52 # u64 4115178125766777443 = . kp 53 # u64 5681478168544905931
-    = . kp 54 # u64 6601373596472566643 = . kp 55 # u64 7507060721942968483
-    = . kp 56 # u64 8399075790359081724 = . kp 57 # u64 8693463985226723168
-    = . kp 58 # u64 -8878714635349349518 = . kp 59 # u64 -8302665154208450068
-    = . kp 60 # u64 -8016688836872298968 = . kp 61 # u64 -6606660893046293015
-    = . kp 62 # u64 -4685533653050689259 = . kp 63 # u64 -4147400797238176981
-    = . kp 64 # u64 -3880063495543823972 = . kp 65 # u64 -3348786107499101689
-    = . kp 66 # u64 -1523767162380948706 = . kp 67 # u64 -757361751448694408
-    = . kp 68 # u64 500013540394364858 = . kp 69 # u64 748580250866718886
-    = . kp 70 # u64 1242879168328830382 = . kp 71 # u64 1977374033974150939
-    = . kp 72 # u64 2944078676154940804 = . kp 73 # u64 3659926193048069267
-    = . kp 74 # u64 4368137639120453308 = . kp 75 # u64 4836135668995329356
-    = . kp 76 # u64 5532061633213252278 = . kp 77 # u64 6448918945643986474
-    = . kp 78 # u64 6902733635092675308 = . kp 79 # u64 7801388544844847127
+    ( vec_push [u64] k # u64 4794697086780616226 ) ( vec_push [u64] k # u64 8158064640168781261 )
+    ( vec_push [u64] k # u64 -5349999486874862801 ) ( vec_push [u64] k # u64 -1606136188198331460 )
+    ( vec_push [u64] k # u64 4131703408338449720 ) ( vec_push [u64] k # u64 6480981068601479193 )
+    ( vec_push [u64] k # u64 -7908458776815382629 ) ( vec_push [u64] k # u64 -6116909921290321640 )
+    ( vec_push [u64] k # u64 -2880145864133508542 ) ( vec_push [u64] k # u64 1334009975649890238 )
+    ( vec_push [u64] k # u64 2608012711638119052 ) ( vec_push [u64] k # u64 6128411473006802146 )
+    ( vec_push [u64] k # u64 8268148722764581231 ) ( vec_push [u64] k # u64 -9160688886553864527 )
+    ( vec_push [u64] k # u64 -7215885187991268811 ) ( vec_push [u64] k # u64 -4495734319001033068 )
+    ( vec_push [u64] k # u64 -1973867731355612462 ) ( vec_push [u64] k # u64 -1171420211273849373 )
+    ( vec_push [u64] k # u64 1135362057144423861 ) ( vec_push [u64] k # u64 2597628984639134821 )
+    ( vec_push [u64] k # u64 3308224258029322869 ) ( vec_push [u64] k # u64 5365058923640841347 )
+    ( vec_push [u64] k # u64 6679025012923562964 ) ( vec_push [u64] k # u64 8573033837759648693 )
+    ( vec_push [u64] k # u64 -7476448914759557205 ) ( vec_push [u64] k # u64 -6327057829258317296 )
+    ( vec_push [u64] k # u64 -5763719355590565569 ) ( vec_push [u64] k # u64 -4658551843659510044 )
+    ( vec_push [u64] k # u64 -4116276920077217854 ) ( vec_push [u64] k # u64 -3051310485924567259 )
+    ( vec_push [u64] k # u64 489312712824947311 ) ( vec_push [u64] k # u64 1452737877330783856 )
+    ( vec_push [u64] k # u64 2861767655752347644 ) ( vec_push [u64] k # u64 3322285676063803686 )
+    ( vec_push [u64] k # u64 5560940570517711597 ) ( vec_push [u64] k # u64 5996557281743188959 )
+    ( vec_push [u64] k # u64 7280758554555802590 ) ( vec_push [u64] k # u64 8532644243296465576 )
+    ( vec_push [u64] k # u64 -9096487096722542874 ) ( vec_push [u64] k # u64 -7894198246740708037 )
+    ( vec_push [u64] k # u64 -6719396339535248540 ) ( vec_push [u64] k # u64 -6333637450476146687 )
+    ( vec_push [u64] k # u64 -4446306890439682159 ) ( vec_push [u64] k # u64 -4076793802049405392 )
+    ( vec_push [u64] k # u64 -3345356375505022440 ) ( vec_push [u64] k # u64 -2983346525034927856 )
+    ( vec_push [u64] k # u64 -860691631967231958 ) ( vec_push [u64] k # u64 1182934255886127544 )
+    ( vec_push [u64] k # u64 1847814050463011016 ) ( vec_push [u64] k # u64 2177327727835720531 )
+    ( vec_push [u64] k # u64 2830643537854262169 ) ( vec_push [u64] k # u64 3796741975233480872 )
+    ( vec_push [u64] k # u64 4115178125766777443 ) ( vec_push [u64] k # u64 5681478168544905931 )
+    ( vec_push [u64] k # u64 6601373596472566643 ) ( vec_push [u64] k # u64 7507060721942968483 )
+    ( vec_push [u64] k # u64 8399075790359081724 ) ( vec_push [u64] k # u64 8693463985226723168 )
+    ( vec_push [u64] k # u64 -8878714635349349518 ) ( vec_push [u64] k # u64 -8302665154208450068 )
+    ( vec_push [u64] k # u64 -8016688836872298968 ) ( vec_push [u64] k # u64 -6606660893046293015 )
+    ( vec_push [u64] k # u64 -4685533653050689259 ) ( vec_push [u64] k # u64 -4147400797238176981 )
+    ( vec_push [u64] k # u64 -3880063495543823972 ) ( vec_push [u64] k # u64 -3348786107499101689 )
+    ( vec_push [u64] k # u64 -1523767162380948706 ) ( vec_push [u64] k # u64 -757361751448694408 )
+    ( vec_push [u64] k # u64 500013540394364858 ) ( vec_push [u64] k # u64 748580250866718886 )
+    ( vec_push [u64] k # u64 1242879168328830382 ) ( vec_push [u64] k # u64 1977374033974150939 )
+    ( vec_push [u64] k # u64 2944078676154940804 ) ( vec_push [u64] k # u64 3659926193048069267 )
+    ( vec_push [u64] k # u64 4368137639120453308 ) ( vec_push [u64] k # u64 4836135668995329356 )
+    ( vec_push [u64] k # u64 5532061633213252278 ) ( vec_push [u64] k # u64 6448918945643986474 )
+    ( vec_push [u64] k # u64 6902733635092675308 ) ( vec_push [u64] k # u64 7801388544844847127 )
     ^ k
 }
 
-// ── Transform: one 128-byte block. Mutates state (8 × u64) in place.
+// ── The compression function ───────────────────────────────────────
 //
-// Limbs go through raw `*u64` / `*u` rather than the bounds-checked Vec
-// accessors, and the 80-word message schedule `w` is the caller's scratch
-// — allocated once per hash instead of once per block. The rounds run
-// eight to a pass with no word moved, as in hash_sha256.nu — same change,
-// same reasoning.
+// A block's message schedule depends on the block alone, so where there are
+// registers of four words the schedules of four blocks are worked out side
+// by side, before the rounds of the first. What a round adds, K[t] + W[t],
+// lies in `w`, the caller's scratch: at `w[t]` for a block by itself, at
+// `w[4 t + b]` for block b of four.
+//
+// The rounds run eight to a pass, each one `inline` call updating the two
+// words a round changes with the variables written already rotated into
+// their roles, so no round moves a word (as in hash_sha256.nu).
 
-@ __sha512_be64 * u p i o → u64 {
-    ^ | | | | | | | << # u64 . p o # u64 56 << # u64 . p + o 1 # u64 48
-    << # u64 . p + o 2 # u64 40 << # u64 . p + o 3 # u64 32
-    << # u64 . p + o 4 # u64 24 << # u64 . p + o 5 # u64 16
-    << # u64 . p + o 6 # u64 8 # u64 . p + o 7
+inline @ __sha512_next u64 w16 u64 w15 u64 w7 u64 w2 → u64 {
+    : u64 s0 ^^ ^^ ( __sha512_rotr w15 1 ) ( __sha512_rotr w15 8 ) >> w15 7
+    : u64 s1 ^^ ^^ ( __sha512_rotr w2 19 ) ( __sha512_rotr w2 61 ) >> w2 6
+    ^ + + + w16 s0 w7 s1
 }
 
-// One round: T1 = h + Σ1(e) + Ch(e, f, g) + k + w, T2 = Σ0(a) + Maj(a, b, c);
-// d += T1, h = T1 + T2 — the next round sees h as a, d as e.
-inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 h u64 k u64 w → v {
+inline @ __sha512_next4 v256 w16 v256 w15 v256 w7 v256 w2 → v256 {
+    : v256 s0 ( nurl_v256_xor ( nurl_v256_xor ( nurl_v256_rotl64 w15 63 ) ( nurl_v256_rotl64 w15 56 ) ) ( nurl_v256_shr64 w15 7 ) )
+    : v256 s1 ( nurl_v256_xor ( nurl_v256_xor ( nurl_v256_rotl64 w2 45 ) ( nurl_v256_rotl64 w2 3 ) ) ( nurl_v256_shr64 w2 6 ) )
+    ^ ( nurl_v256_add64 ( nurl_v256_add64 w16 s0 ) ( nurl_v256_add64 w7 s1 ) )
+}
+
+inline @ __sha512_be ( Slice u ) d i at → u64 { ^ ( nurl_bswap64 # u64 ( slice_u64_le d at ) ) }
+
+// Word `at` of four blocks that follow one another.
+inline @ __sha512_be4 ( Slice u ) d i at → v256 {
+    ^ ( nurl_v256_set64 ( __sha512_be d at ) ( __sha512_be d + at 128 ) ( __sha512_be d + at 256 ) ( __sha512_be d + at 384 ) )
+}
+
+inline @ __sha512_sched ( Slice u ) d i off ( Slice u64 ) k ( Slice u64 ) w → v {
+    : ~ u64 m0 ( __sha512_be d + off 0 )
+    : ~ u64 m1 ( __sha512_be d + off 8 )
+    : ~ u64 m2 ( __sha512_be d + off 16 )
+    : ~ u64 m3 ( __sha512_be d + off 24 )
+    : ~ u64 m4 ( __sha512_be d + off 32 )
+    : ~ u64 m5 ( __sha512_be d + off 40 )
+    : ~ u64 m6 ( __sha512_be d + off 48 )
+    : ~ u64 m7 ( __sha512_be d + off 56 )
+    : ~ u64 m8 ( __sha512_be d + off 64 )
+    : ~ u64 m9 ( __sha512_be d + off 72 )
+    : ~ u64 m10 ( __sha512_be d + off 80 )
+    : ~ u64 m11 ( __sha512_be d + off 88 )
+    : ~ u64 m12 ( __sha512_be d + off 96 )
+    : ~ u64 m13 ( __sha512_be d + off 104 )
+    : ~ u64 m14 ( __sha512_be d + off 112 )
+    : ~ u64 m15 ( __sha512_be d + off 120 )
+    : ~ i t 0
+    ~ < t 80 {
+        ( slice_put [u64] w + t 0 + m0 ( slice_at [u64] k + t 0 ) )
+        ( slice_put [u64] w + t 1 + m1 ( slice_at [u64] k + t 1 ) )
+        ( slice_put [u64] w + t 2 + m2 ( slice_at [u64] k + t 2 ) )
+        ( slice_put [u64] w + t 3 + m3 ( slice_at [u64] k + t 3 ) )
+        ( slice_put [u64] w + t 4 + m4 ( slice_at [u64] k + t 4 ) )
+        ( slice_put [u64] w + t 5 + m5 ( slice_at [u64] k + t 5 ) )
+        ( slice_put [u64] w + t 6 + m6 ( slice_at [u64] k + t 6 ) )
+        ( slice_put [u64] w + t 7 + m7 ( slice_at [u64] k + t 7 ) )
+        ( slice_put [u64] w + t 8 + m8 ( slice_at [u64] k + t 8 ) )
+        ( slice_put [u64] w + t 9 + m9 ( slice_at [u64] k + t 9 ) )
+        ( slice_put [u64] w + t 10 + m10 ( slice_at [u64] k + t 10 ) )
+        ( slice_put [u64] w + t 11 + m11 ( slice_at [u64] k + t 11 ) )
+        ( slice_put [u64] w + t 12 + m12 ( slice_at [u64] k + t 12 ) )
+        ( slice_put [u64] w + t 13 + m13 ( slice_at [u64] k + t 13 ) )
+        ( slice_put [u64] w + t 14 + m14 ( slice_at [u64] k + t 14 ) )
+        ( slice_put [u64] w + t 15 + m15 ( slice_at [u64] k + t 15 ) )
+        = m0 ( __sha512_next m0 m1 m9 m14 )
+        = m1 ( __sha512_next m1 m2 m10 m15 )
+        = m2 ( __sha512_next m2 m3 m11 m0 )
+        = m3 ( __sha512_next m3 m4 m12 m1 )
+        = m4 ( __sha512_next m4 m5 m13 m2 )
+        = m5 ( __sha512_next m5 m6 m14 m3 )
+        = m6 ( __sha512_next m6 m7 m15 m4 )
+        = m7 ( __sha512_next m7 m8 m0 m5 )
+        = m8 ( __sha512_next m8 m9 m1 m6 )
+        = m9 ( __sha512_next m9 m10 m2 m7 )
+        = m10 ( __sha512_next m10 m11 m3 m8 )
+        = m11 ( __sha512_next m11 m12 m4 m9 )
+        = m12 ( __sha512_next m12 m13 m5 m10 )
+        = m13 ( __sha512_next m13 m14 m6 m11 )
+        = m14 ( __sha512_next m14 m15 m7 m12 )
+        = m15 ( __sha512_next m15 m0 m8 m13 )
+        = t + t 16
+    }
+}
+
+inline @ __sha512_kw4 ( Slice u64 ) w ( Slice u64 ) k i t v256 m → v {
+    : v256 x ( nurl_v256_add64 m ( nurl_v256_bcast64 ( slice_at [u64] k t ) ) )
+    ( slice_put [u64] w * 4 t ( nurl_v256_get64 x 0 ) )
+    ( slice_put [u64] w + * 4 t 1 ( nurl_v256_get64 x 1 ) )
+    ( slice_put [u64] w + * 4 t 2 ( nurl_v256_get64 x 2 ) )
+    ( slice_put [u64] w + * 4 t 3 ( nurl_v256_get64 x 3 ) )
+}
+
+inline @ __sha512_sched4 ( Slice u ) d i off ( Slice u64 ) k ( Slice u64 ) w → v {
+    : ~ v256 m0 ( __sha512_be4 d + off 0 )
+    : ~ v256 m1 ( __sha512_be4 d + off 8 )
+    : ~ v256 m2 ( __sha512_be4 d + off 16 )
+    : ~ v256 m3 ( __sha512_be4 d + off 24 )
+    : ~ v256 m4 ( __sha512_be4 d + off 32 )
+    : ~ v256 m5 ( __sha512_be4 d + off 40 )
+    : ~ v256 m6 ( __sha512_be4 d + off 48 )
+    : ~ v256 m7 ( __sha512_be4 d + off 56 )
+    : ~ v256 m8 ( __sha512_be4 d + off 64 )
+    : ~ v256 m9 ( __sha512_be4 d + off 72 )
+    : ~ v256 m10 ( __sha512_be4 d + off 80 )
+    : ~ v256 m11 ( __sha512_be4 d + off 88 )
+    : ~ v256 m12 ( __sha512_be4 d + off 96 )
+    : ~ v256 m13 ( __sha512_be4 d + off 104 )
+    : ~ v256 m14 ( __sha512_be4 d + off 112 )
+    : ~ v256 m15 ( __sha512_be4 d + off 120 )
+    : ~ i t 0
+    ~ < t 80 {
+        ( __sha512_kw4 w k + t 0 m0 )
+        ( __sha512_kw4 w k + t 1 m1 )
+        ( __sha512_kw4 w k + t 2 m2 )
+        ( __sha512_kw4 w k + t 3 m3 )
+        ( __sha512_kw4 w k + t 4 m4 )
+        ( __sha512_kw4 w k + t 5 m5 )
+        ( __sha512_kw4 w k + t 6 m6 )
+        ( __sha512_kw4 w k + t 7 m7 )
+        ( __sha512_kw4 w k + t 8 m8 )
+        ( __sha512_kw4 w k + t 9 m9 )
+        ( __sha512_kw4 w k + t 10 m10 )
+        ( __sha512_kw4 w k + t 11 m11 )
+        ( __sha512_kw4 w k + t 12 m12 )
+        ( __sha512_kw4 w k + t 13 m13 )
+        ( __sha512_kw4 w k + t 14 m14 )
+        ( __sha512_kw4 w k + t 15 m15 )
+        = m0 ( __sha512_next4 m0 m1 m9 m14 )
+        = m1 ( __sha512_next4 m1 m2 m10 m15 )
+        = m2 ( __sha512_next4 m2 m3 m11 m0 )
+        = m3 ( __sha512_next4 m3 m4 m12 m1 )
+        = m4 ( __sha512_next4 m4 m5 m13 m2 )
+        = m5 ( __sha512_next4 m5 m6 m14 m3 )
+        = m6 ( __sha512_next4 m6 m7 m15 m4 )
+        = m7 ( __sha512_next4 m7 m8 m0 m5 )
+        = m8 ( __sha512_next4 m8 m9 m1 m6 )
+        = m9 ( __sha512_next4 m9 m10 m2 m7 )
+        = m10 ( __sha512_next4 m10 m11 m3 m8 )
+        = m11 ( __sha512_next4 m11 m12 m4 m9 )
+        = m12 ( __sha512_next4 m12 m13 m5 m10 )
+        = m13 ( __sha512_next4 m13 m14 m6 m11 )
+        = m14 ( __sha512_next4 m14 m15 m7 m12 )
+        = m15 ( __sha512_next4 m15 m0 m8 m13 )
+        = t + t 16
+    }
+}
+
+// One round: T1 = h + Σ1(e) + Ch(e, f, g) + kw, T2 = Σ0(a) + Maj(a, b, c);
+// d += T1, h = T1 + T2 — the next round sees h as a, d as e. The two sums are
+// apart, each with the Σ it waits longest for added last. Maj(a, b, c) =
+// ((a ^ b) & (b ^ c)) ^ b, and this round's a ^ b is the next one's b ^ c:
+// `bc` carries it over.
+inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 h u64 kw inout u64 bc → v {
     : u64 s1 ^^ ^^ ( __sha512_rotr e 14 ) ( __sha512_rotr e 18 ) ( __sha512_rotr e 41 )
-    : u64 ch ^^ g & e ^^ f g
-    : u64 t1 + + + + h s1 ch k w
+    : u64 t + + h kw ^^ g & e ^^ f g
     : u64 s0 ^^ ^^ ( __sha512_rotr a 28 ) ( __sha512_rotr a 34 ) ( __sha512_rotr a 39 )
-    : u64 mj ^^ & a b & c ^^ a b
-    = d + d t1
-    = h + t1 + s0 mj
+    : u64 ab ^^ a b
+    : u64 mj ^^ b & ab bc
+    = bc ab
+    = d + + d t s1
+    = h + + + t s1 mj s0
 }
 
-@ __sha512_transform ( Vec u64 ) state ( Vec u ) block i offset ( Vec u64 ) K ( Vec u64 ) w → v {
-    : *u64 wp ( vec_data [u64] w )
-    : *u64 kp ( vec_data [u64] K )
-    : *u64 sp ( vec_data [u64] state )
-    : *u bp ( vec_data [u] block )
-    : ~ i wi 0
-    ~ < wi 16 {
-        = . wp wi ( __sha512_be64 bp + offset * wi 8 )
-        = wi + wi 1
+// The eighty rounds of one block, what they add at `kw[step t]`, and the sum
+// with the state they started from.
+inline @ __sha512_rounds inout u64 s0 inout u64 s1 inout u64 s2 inout u64 s3 inout u64 s4 inout u64 s5 inout u64 s6 inout u64 s7 ( Slice u64 ) kw i step → v {
+    : ~ u64 a s0
+    : ~ u64 b s1
+    : ~ u64 c s2
+    : ~ u64 d s3
+    : ~ u64 e s4
+    : ~ u64 f s5
+    : ~ u64 g s6
+    : ~ u64 h s7
+    : ~ u64 bc ^^ b c
+    : ~ i t 0
+    ~ < t 80 {
+        ( __sha512_rnd a b c d e f g h ( slice_at [u64] kw * step + t 0 ) bc )
+        ( __sha512_rnd h a b c d e f g ( slice_at [u64] kw * step + t 1 ) bc )
+        ( __sha512_rnd g h a b c d e f ( slice_at [u64] kw * step + t 2 ) bc )
+        ( __sha512_rnd f g h a b c d e ( slice_at [u64] kw * step + t 3 ) bc )
+        ( __sha512_rnd e f g h a b c d ( slice_at [u64] kw * step + t 4 ) bc )
+        ( __sha512_rnd d e f g h a b c ( slice_at [u64] kw * step + t 5 ) bc )
+        ( __sha512_rnd c d e f g h a b ( slice_at [u64] kw * step + t 6 ) bc )
+        ( __sha512_rnd b c d e f g h a ( slice_at [u64] kw * step + t 7 ) bc )
+        = t + t 8
     }
-    ~ < wi 80 {
-        : u64 w15 . wp - wi 15
-        : u64 w2 . wp - wi 2
-        : u64 s0 ^^ ^^ ( __sha512_rotr w15 1 ) ( __sha512_rotr w15 8 ) >> w15 # u64 7
-        : u64 s1 ^^ ^^ ( __sha512_rotr w2 19 ) ( __sha512_rotr w2 61 ) >> w2 # u64 6
-        = . wp wi + + + . wp - wi 16 s0 . wp - wi 7 s1
-        = wi + wi 1
+    = s0 + s0 a
+    = s1 + s1 b
+    = s2 + s2 c
+    = s3 + s3 d
+    = s4 + s4 e
+    = s5 + s5 f
+    = s6 + s6 g
+    = s7 + s7 h
+}
+
+// The `blocks` blocks of `d` from `off` on into the state. `scratch` holds 80
+// words, or 320 for four blocks and more.
+simd v4 @ __sha512_run ( Slice u64 ) state ( Slice u ) d i off i blocks ( Slice u64 ) k0 ( Slice u64 ) scratch → v {
+    : ( Slice u64 ) st ( slice_window [u64] state 0 8 )
+    : ( Slice u64 ) k ( slice_window [u64] k0 0 80 )
+    : ~ u64 s0 ( slice_at [u64] st 0 )
+    : ~ u64 s1 ( slice_at [u64] st 1 )
+    : ~ u64 s2 ( slice_at [u64] st 2 )
+    : ~ u64 s3 ( slice_at [u64] st 3 )
+    : ~ u64 s4 ( slice_at [u64] st 4 )
+    : ~ u64 s5 ( slice_at [u64] st 5 )
+    : ~ u64 s6 ( slice_at [u64] st 6 )
+    : ~ u64 s7 ( slice_at [u64] st 7 )
+    : ~ i n 0
+    ? & != ( nurl_cpu_x86_v3 ) 0 >= blocks 4 {
+        : ( Slice u64 ) w ( slice_window [u64] scratch 0 320 )
+        ~ <= n - blocks 4 {
+            ( __sha512_sched4 d + off * n 128 k w )
+            : ~ i b 0
+            ~ < b 4 {
+                ( __sha512_rounds s0 s1 s2 s3 s4 s5 s6 s7 ( slice_window [u64] w b 317 ) 4 )
+                = b + b 1
+            }
+            = n + n 4
+        }
+    } {}
+    : ( Slice u64 ) w ( slice_window [u64] scratch 0 80 )
+    ~ < n blocks {
+        ( __sha512_sched d + off * n 128 k w )
+        ( __sha512_rounds s0 s1 s2 s3 s4 s5 s6 s7 w 1 )
+        = n + n 1
     }
-
-    : ~ u64 a . sp 0
-    : ~ u64 b . sp 1
-    : ~ u64 c . sp 2
-    : ~ u64 d . sp 3
-    : ~ u64 e . sp 4
-    : ~ u64 f . sp 5
-    : ~ u64 g . sp 6
-    : ~ u64 h . sp 7
-
-    // Eight rounds a pass: eight rounds rotate a..h back to their own
-    // names, so no round moves a word.
-    : ~ i ri 0
-    ~ < ri 80 {
-        ( __sha512_rnd a b c d e f g h . kp ri . wp ri )
-        ( __sha512_rnd h a b c d e f g . kp + ri 1 . wp + ri 1 )
-        ( __sha512_rnd g h a b c d e f . kp + ri 2 . wp + ri 2 )
-        ( __sha512_rnd f g h a b c d e . kp + ri 3 . wp + ri 3 )
-        ( __sha512_rnd e f g h a b c d . kp + ri 4 . wp + ri 4 )
-        ( __sha512_rnd d e f g h a b c . kp + ri 5 . wp + ri 5 )
-        ( __sha512_rnd c d e f g h a b . kp + ri 6 . wp + ri 6 )
-        ( __sha512_rnd b c d e f g h a . kp + ri 7 . wp + ri 7 )
-        = ri + ri 8
-    }
-
-    = . sp 0 + . sp 0 a
-    = . sp 1 + . sp 1 b
-    = . sp 2 + . sp 2 c
-    = . sp 3 + . sp 3 d
-    = . sp 4 + . sp 4 e
-    = . sp 5 + . sp 5 f
-    = . sp 6 + . sp 6 g
-    = . sp 7 + . sp 7 h
+    ( slice_put [u64] st 0 s0 )
+    ( slice_put [u64] st 1 s1 )
+    ( slice_put [u64] st 2 s2 )
+    ( slice_put [u64] st 3 s3 )
+    ( slice_put [u64] st 4 s4 )
+    ( slice_put [u64] st 5 s5 )
+    ( slice_put [u64] st 6 s6 )
+    ( slice_put [u64] st 7 s7 )
 }
 
 // ── Public entry — bytes-in, 64-byte digest out. ──────────────────
@@ -195,147 +352,63 @@ inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 
 }
 
 // Shared SHA-512/384 finaliser: pad, transform, and serialise the state
-// to `outlen` bytes. Consumes `state`.
+// to `outlen` bytes.
 @ __sha512_finish ( Vec u ) data ( Vec u64 ) state i outlen → ( Vec u ) {
-    : ( Vec u64 ) K ( __sha512_K )
-    : ( Vec u64 ) sched ( vec_with_cap [u64] 80 )
-    : b _w ( vec_set_len [u64] sched 80 )
-    : i n ( vec_len [u] data )
+    : ( Vec u64 ) kv ( __sha512_k_shared )
+    : ( Slice u64 ) k ( slice_from_vec [u64] kv )
+    : ( Slice u64 ) st ( slice_from_vec [u64] state )
+    : ( Slice u ) d ( slice_from_vec [u] data )
+    : i n ( slice_len [u] d )
 
-    // Process complete 128-byte blocks straight from the input.
-    : ~ i off 0
-    ~ <= + off 128 n {
-        ( __sha512_transform state data off K sched )
-        = off + off 128
-    }
+    // Complete 128-byte blocks straight from the input.
+    : i whole >> n 7
+    : ( Vec u64 ) sched ( vec_zeroed [u64] ? >= whole 4 320 80 )
+    : ( Slice u64 ) w ( slice_from_vec [u64] sched )
+    ( __sha512_run st d 0 whole k w )
 
     // Tail: leftover bytes + 0x80 + zero pad + 128-bit BIG-endian
-    // length (high 64 bits always zero — max input 2^61 bytes
-    // matches the same i64-bit-counter bound the C version held).
-    : ( Vec u ) tail ( vec_with_cap [u] 256 )
-    : ~ i ti off
-    ~ < ti n {
-        : i bv ( __sha512_vu8 data ti )
-        ( vec_push [u] tail # u & bv 255 )
-        = ti + ti 1
-    }
-    ( vec_push [u] tail # u 128 )
-    : i leftover - n off
-    : i after_one + leftover 1
-    : i need_zeros ? <= after_one 112 - 112 after_one - 240 after_one
-    : ~ i zi 0
-    ~ < zi need_zeros {
-        ( vec_push [u] tail # u 0 )
-        = zi + zi 1
-    }
-    : i bitlen * n 8
-    // Upper 64 bits of the 128-bit length are always zero.
-    : ~ i zh 0
-    ~ < zh 8 {
-        ( vec_push [u] tail # u 0 )
-        = zh + zh 1
-    }
-    // Lower 64 bits — big-endian.
-    ( vec_push [u] tail # u & >> bitlen 56 255 )
-    ( vec_push [u] tail # u & >> bitlen 48 255 )
-    ( vec_push [u] tail # u & >> bitlen 40 255 )
-    ( vec_push [u] tail # u & >> bitlen 32 255 )
-    ( vec_push [u] tail # u & >> bitlen 24 255 )
-    ( vec_push [u] tail # u & >> bitlen 16 255 )
-    ( vec_push [u] tail # u & >> bitlen 8 255 )
-    ( vec_push [u] tail # u & bitlen 255 )
+    // length (its high 64 bits always zero: an i64 count of bytes).
+    : ( Vec u ) tail ( vec_zeroed [u] 256 )
+    : ( Slice u ) t ( slice_from_vec [u] tail )
+    : i left & n 127
+    ( slice_copy [u] t ( slice_window [u] d - n left left ) )
+    ( slice_put [u] t left # u 128 )
+    : i blocks ? < left 112 1 2
+    ( slice_put_u64_le t - * blocks 128 8 # i ( nurl_bswap64 # u64 * n 8 ) )
+    ( __sha512_run st t 0 blocks k w )
 
-    : i tail_len ( vec_len [u] tail )
-    : ~ i toff 0
-    ~ < toff tail_len {
-        ( __sha512_transform state tail toff K sched )
-        = toff + toff 128
+    // The state as big-endian bytes.
+    : ( Vec u ) out ( vec_zeroed [u] 64 )
+    : ~ i j 0
+    ~ < j 8 {
+        ( slice_put_u64_le ( slice_from_vec [u] out ) * j 8 # i ( nurl_bswap64 ( slice_at [u64] st j ) ) )
+        = j + j 1
     }
-
-    // Serialise state[0..8] as 64 big-endian bytes.
-    : ( Vec u ) out ( vec_with_cap [u] 64 )
-    : ~ i si 0
-    ~ < si 8 {
-        : u64 sv ( __sha512_vu64 state si )
-        : i siv # i sv
-        ( vec_push [u] out # u & >> siv 56 255 )
-        ( vec_push [u] out # u & >> siv 48 255 )
-        ( vec_push [u] out # u & >> siv 40 255 )
-        ( vec_push [u] out # u & >> siv 32 255 )
-        ( vec_push [u] out # u & >> siv 24 255 )
-        ( vec_push [u] out # u & >> siv 16 255 )
-        ( vec_push [u] out # u & >> siv 8 255 )
-        ( vec_push [u] out # u & siv 255 )
-        = si + si 1
-    }
-
-    : b _t ( vec_set_len [u] out outlen )
+    ( vec_truncate [u] out outlen )
     ^ out
 }
 
 // ── HMAC-SHA-512 (RFC 2104; block size B = 128 bytes). ────────────
 
 @ hmac_sha512_pure ( Vec u ) key ( Vec u ) msg → ( Vec u ) {
-    : i klen ( vec_len [u] key )
-    : ( Vec u ) kbuf ( vec_with_cap [u] 128 )
-
-    ? > klen 128 {
-        : ( Vec u ) khash ( sha512_pure key )
-        : ~ i ki 0
-        ~ < ki 64 {
-            ( vec_push [u] kbuf # u & ( __sha512_vu8 khash ki ) 255 )
-            = ki + ki 1
-        }
-    } {
-        : ~ i ki 0
-        ~ < ki klen {
-            ( vec_push [u] kbuf # u & ( __sha512_vu8 key ki ) 255 )
-            = ki + ki 1
-        }
+    // The key, or its digest where it is longer than a block, padded with
+    // zeros and XORed with the two pads.
+    : ( Vec u ) inner ( vec_with_cap [u] + 128 ( vec_len [u] msg ) )
+    ( vec_extend [u] inner ? > ( vec_len [u] key ) 128 ( sha512_pure key ) ( vec_clone [u] key ) )
+    ( vec_resize_zeroed [u] inner 128 )
+    : ( Vec u ) outer ( vec_with_cap [u] 192 )
+    ( vec_extend [u] outer inner )
+    : ( Slice u ) ip ( slice_from_vec [u] inner )
+    : ( Slice u ) op ( slice_from_vec [u] outer )
+    : ~ i j 0
+    ~ < j 128 {
+        ( slice_put [u] ip j ^^ ( slice_at [u] ip j ) # u 54 )
+        ( slice_put [u] op j ^^ ( slice_at [u] op j ) # u 92 )
+        = j + j 1
     }
-    : ~ i pi ( vec_len [u] kbuf )
-    ~ < pi 128 {
-        ( vec_push [u] kbuf # u 0 )
-        = pi + pi 1
-    }
-
-    : ( Vec u ) ipad ( vec_with_cap [u] 128 )
-    : ( Vec u ) opad ( vec_with_cap [u] 128 )
-    : ~ i xi 0
-    ~ < xi 128 {
-        : i kb ( __sha512_vu8 kbuf xi )
-        ( vec_push [u] ipad # u & ^^ kb 54 255 )
-        ( vec_push [u] opad # u & ^^ kb 92 255 )
-        = xi + xi 1
-    }
-
-    : i mlen ( vec_len [u] msg )
-    : ( Vec u ) inner_input ( vec_with_cap [u] + 128 mlen )
-    : ~ i ii 0
-    ~ < ii 128 {
-        ( vec_push [u] inner_input # u & ( __sha512_vu8 ipad ii ) 255 )
-        = ii + ii 1
-    }
-    : ~ i mi 0
-    ~ < mi mlen {
-        ( vec_push [u] inner_input # u & ( __sha512_vu8 msg mi ) 255 )
-        = mi + mi 1
-    }
-    : ( Vec u ) inner ( sha512_pure inner_input )
-
-    : ( Vec u ) outer_input ( vec_with_cap [u] 192 )
-    : ~ i oi 0
-    ~ < oi 128 {
-        ( vec_push [u] outer_input # u & ( __sha512_vu8 opad oi ) 255 )
-        = oi + oi 1
-    }
-    : ~ i ni 0
-    ~ < ni 64 {
-        ( vec_push [u] outer_input # u & ( __sha512_vu8 inner ni ) 255 )
-        = ni + ni 1
-    }
-    : ( Vec u ) mac ( sha512_pure outer_input )
-    ^ mac
+    ( vec_extend [u] inner msg )
+    ( vec_extend [u] outer ( sha512_pure inner ) )
+    ^ ( sha512_pure outer )
 }
 
 // ── SHA-512/224 and SHA-512/256 (FIPS 180-4 §6.7) ──────────────────

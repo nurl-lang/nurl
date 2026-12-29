@@ -787,7 +787,7 @@ theorem midCall_end {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.J
     (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' :=
-  frameR_of_ko hr hxS hnx (fun y hy hyx => hmc.end_owns hy hyx)
+  frameR_of_ko hr hxS hnx (fun _y hy hyx => hmc.end_owns hy hyx)
     (midCall_end_heapless hr hmc hownF) hh
 
 /-! ## The call's first step with the extractor's registers

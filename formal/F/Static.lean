@@ -328,8 +328,8 @@ theorem sweepF_eq_sweep {m : Mem} (h : SInv m) : m.sweep = sweepF m := by
     funext k
     simp only [sweepBlk]
     by_cases hr : Reached m.vals m.blk k
-    · rw [if_pos hr, if_pos ((reachedS_iff h).mpr hr)]
-    · rw [if_neg hr, if_neg (fun h' => hr ((reachedS_iff h).mp h'))]
+    · rw [ite_eq_left hr, ite_eq_left ((reachedS_iff h).mpr hr)]
+    · rw [ite_eq_right hr, ite_eq_right (fun h' => hr ((reachedS_iff h).mp h'))]
   simp only [Mem.sweep, sweepF, ha, hb]
 
 /-- No block of this cut is an orphan to be, or marked. -/
@@ -374,9 +374,9 @@ theorem sweepF_eq_sweepD {m : Mem} (h : SInv m) : m.sweepD = sweepF m := by
     funext k
     simp only [sweepBlkD]
     by_cases hr : Reached m.vals m.blk k
-    · rw [if_pos ((reachedD_iff h).mpr hr), if_pos ((reachedS_iff h).mpr hr)]
-    · rw [if_neg (fun h' => hr ((reachedD_iff h).mp h')), if_neg (not_pinned h.blk),
-        if_neg (fun h' => hr ((reachedS_iff h).mp h'))]
+    · rw [ite_eq_left ((reachedD_iff h).mpr hr), ite_eq_left ((reachedS_iff h).mpr hr)]
+    · rw [ite_eq_right (fun h' => hr ((reachedD_iff h).mp h')), ite_eq_right (not_pinned h.blk),
+        ite_eq_right (fun h' => hr ((reachedS_iff h).mp h'))]
   simp only [Mem.sweepD, sweepF, ha, hb]
 
 /-- No orphan awaits its destructor in a store of this cut. -/
@@ -449,7 +449,7 @@ theorem anyS_mono {p q : Val → Bool} (hpq : ∀ u, p u = true → q u = true) 
 
 theorem partRefers_mono {k : Nat} {ids ids' : List Nat} (hs : ∀ d, d ∈ ids' → d ∈ ids) {u : Val}
     (h : partRefers k ids' u = true) : partRefers k ids u = true := by
-  cases u <;> simp_all [partRefers, List.contains_iff_mem]
+  cases u <;> simp_all [partRefers]
 
 theorem slotRefers_mono {B B' : Nat → Option Blk} {k : Nat}
     (hs : ∀ d, d ∈ staticIds B' k → d ∈ staticIds B k) {sl : Option Slot}

@@ -618,7 +618,7 @@ theorem thru_arg (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {k : Nat} {t
     have hr := RhsT.copyBor (F := F) hEa hla hmb
     obtain ⟨_, hout⟩ := rhs_pres hi (h.anch.toS hi.noRegion).toH hr (EvalR.copy hv)
       (fun y hy hyF => NoHeld.of_anchS (h.anch.toS hi.noRegion) (by
-        simp only [Rhs.vars, Expr.vars, List.mem_singleton] at hy
+        simp only [Rhs.vars, List.mem_singleton] at hy
         rw [hy]; exact RSetup.getD_mem' (h.len ▸ hkl)) hyF)
     exact ⟨Ea, v, hEa, hla, hmb, hok, hmd, hmh, hv, hok ▸ hout.valBor hmb⟩
 
@@ -714,14 +714,14 @@ theorem slot_inp (h : CallH P Γ F x fn args m.nv) (hi : MInv m Γ) {m1 : Mem}
       have hr := RhsT.copyRoot (F := F) hEa hl hm
       obtain ⟨_, hout⟩ := rhs_pres hi (h.anch.toS hi.noRegion).toH hr (EvalR.copy hv)
         (fun y hy hyF => NoHeld.of_anchS (h.anch.toS hi.noRegion) (by
-          simp only [Rhs.vars, Expr.vars, List.mem_singleton] at hy
+          simp only [Rhs.vars, List.mem_singleton] at hy
           rw [hy]; exact RSetup.getD_mem' (h.len ▸ (List.getElem?_eq_some_iff.mp hk).1)) hyF)
       exact ⟨v, by rw [hv]; rfl, hout.valBor rfl⟩
     · obtain ⟨v, hv, _⟩ := hi.bor_val hEa hl (by rw [hm]; rfl) (by rw [hm]; decide)
       have hr := RhsT.copyBor (F := F) hEa hl hm
       obtain ⟨_, hout⟩ := rhs_pres hi (h.anch.toS hi.noRegion).toH hr (EvalR.copy hv)
         (fun y hy hyF => NoHeld.of_anchS (h.anch.toS hi.noRegion) (by
-          simp only [Rhs.vars, Expr.vars, List.mem_singleton] at hy
+          simp only [Rhs.vars, List.mem_singleton] at hy
           rw [hy]; exact RSetup.getD_mem' (h.len ▸ (List.getElem?_eq_some_iff.mp hk).1)) hyF)
       have hd : derive (args.getD k 0) Ea .self = Ea.path := by
         simp [derive, hm, Mode.isRoot, comp_self_r]

@@ -109,13 +109,13 @@ theorem Reaches.ofArcKeep (hwf : CtxWF Γ) (hx : Γ x = none) {a b : Var}
       have hd' : d ∈ Ea.vdeps := by simpa [Entry.vdeps] using hd
       obtain ⟨Er, hr, _⟩ := hwf.live _ Ea h0 hal han d.root (List.mem_map_of_mem hd')
       have hrx : d.root ≠ x := fun h => by rw [h, hx] at hr; cases hr
-      exact ⟨d.root, .dir h0 hd' hnm ho, by rw [if_neg hrx]⟩
+      exact ⟨d.root, .dir h0 hd' hnm ho, by rw [ite_eq_right hrx]⟩
     · rw [h0] at hEa; cases hEa
       rw [Entry.arcTo_vdeps] at hd
       rcases arcTo_mem_cases hd with ⟨hd, _⟩ | ⟨rfl, e, he, her, hen⟩
       · obtain ⟨Er, hr, _⟩ := hwf.live _ _ h0 hal han d.root (List.mem_map_of_mem hd)
         have hrx : d.root ≠ x := fun h => by rw [h, hx] at hr; cases hr
-        exact ⟨d.root, .dir h0 hd hnm ho, by rw [if_neg hrx]⟩
+        exact ⟨d.root, .dir h0 hd hnm ho, by rw [ite_eq_right hrx]⟩
       · exact ⟨y, her ▸ .dir h0 he hen (fun _ h => hay (h ▸ her)), by simp⟩
   | @thru a p b Ep h1 hp hm hl h2 ih1 ih2 =>
     have hpx : p ≠ x := fun h => by rw [h, arcKeepCtx_x] at hp; cases hp; simp [arcOwnE] at hm
@@ -123,7 +123,7 @@ theorem Reaches.ofArcKeep (hwf : CtxWF Γ) (hx : Γ x = none) {a b : Var}
     · exact absurd h hpx
     · simp at hl
     · obtain ⟨b1, i1, hb1⟩ := ih1 ha hax
-      rw [if_neg hpx] at hb1; subst hb1
+      rw [ite_eq_right hpx] at hb1; subst hb1
       simp only [Entry.arcTo_mode, Entry.arcTo_live] at hm hl
       obtain ⟨b2, i2, hb2⟩ := ih2 ⟨E0, h0, hl, Or.inr hm⟩ hpx
       exact ⟨b2, .thru i1 h0 hm hl i2, hb2⟩
@@ -138,7 +138,7 @@ theorem Reaches.not_arcKeepX {a b : Var} (h : Reaches (arcKeepCtx y x Γ t) a b)
 
 /-- No live binding reaches itself after the move: `x` reaches nothing,
     and any other reach is one in `Γ`. -/
-theorem NoSelf.arcKeep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hx : Γ x = none) (hy : ∃ Ey, Γ y = some Ey) :
+theorem NoSelf.arcKeep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hx : Γ x = none) (_hy : ∃ Ey, Γ y = some Ey) :
     NoSelf (arcKeepCtx y x Γ t) := by
   intro v E hv hl hn hr
   rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
@@ -146,10 +146,10 @@ theorem NoSelf.arcKeep (hns : NoSelf Γ) (hwf : CtxWF Γ) (hx : Γ x = none) (hy
   · simp at hl
   · simp only [Entry.arcTo_live, Entry.arcTo_ty, Entry.arcTo_mode] at hl hn
     obtain ⟨b', h, hb⟩ := Reaches.ofArcKeep hwf hx hr ⟨E0, h0, hl, hn⟩ hvx
-    rw [if_neg hvx] at hb; subst hb
+    rw [ite_eq_right hvx] at hb; subst hb
     exact hns _ E0 h0 hl hn h
 
-theorem NoSelfDep.arcKeep (hns : NoSelfDep Γ) (hy : ∃ Ey, Γ y = some Ey) :
+theorem NoSelfDep.arcKeep (hns : NoSelfDep Γ) (_hy : ∃ Ey, Γ y = some Ey) :
     NoSelfDep (arcKeepCtx y x Γ t) := by
   intro v E hv hl hn d hd hnm hko
   rcases arcKeepCtx_get hv with ⟨rfl, rfl⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨hvx, hvy, E0, h0, rfl⟩
@@ -295,15 +295,15 @@ theorem shReach (h : ArcMoved m m' y w k V t) {r : Var} {j : Nat} (hk : ShReach 
   induction hk with
   | @node n0 j hn hs =>
     by_cases hry : r = y
-    · subst hry; rw [if_pos rfl]; exact h.reachV (hs.sub (h.rootNode_y hn).sub)
-    · rw [if_neg hry]; exact .node (h.rootNode_ne hn hry) hs
+    · subst hry; rw [ite_eq_left rfl]; exact h.reachV (hs.sub (h.rootNode_y hn).sub)
+    · rw [ite_eq_right hry]; exact .node (h.rootNode_ne hn hry) hs
   | pay _ hb hs ih => exact .pay ih (h.blk _ _ hb) hs
 
 theorem rootMem (h : ArcMoved m m' y w k V t) {r : Var} (hr : RootMem m r) :
     RootMem m' (if r = y then w else r) := by
   by_cases hry : r = y
-  · rw [if_pos hry]; exact Or.inl ⟨_, h.wval⟩
-  · rw [if_neg hry]
+  · rw [ite_eq_left hry]; exact Or.inl ⟨_, h.wval⟩
+  · rw [ite_eq_right hry]
     rcases hr with ⟨o, ho⟩ | ⟨n0, hn⟩
     · have hrw : r ≠ w := by intro hrw; subst hrw; rw [h.wnone] at ho; cases ho
       exact Or.inl ⟨o, by rw [h.other r hry hrw]; exact ho⟩
@@ -320,32 +320,32 @@ theorem landed (h : ArcMoved m m' y w k V t) {d : Dep} {n : Val} (hl : Landed m 
     Landed m' (d.arcTo y w) n := by
   have hnm := hl.notName
   by_cases hry : d.root = y
-  · rw [show d.arcTo y w = ⟨w, .share⟩ from if_pos ⟨hry, hnm⟩]
+  · rw [show d.arcTo y w = ⟨w, .share⟩ from ite_eq_left ⟨hry, hnm⟩]
     refine .inr ⟨rfl, Or.inl ⟨_, h.wval⟩, ?_⟩
     rcases hl with ⟨n0, hn, hla⟩ | ⟨_, _, hp⟩
     · rw [hry] at hn; exact h.inPayV (hla.sub.trans (h.rootNode_y hn).sub)
-    · have := h.inPayOf hp; rw [hry, if_pos rfl] at this; exact this
+    · have := h.inPayOf hp; rw [hry, ite_eq_left rfl] at this; exact this
   · rw [Dep.arcTo_root_ne hry]
     rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
     · exact .inl ⟨n0, h.rootNode_ne hn hry, hla⟩
     · have h1 := h.rootMem hr; have h2 := h.inPayOf hp
-      rw [if_neg hry] at h1 h2; exact .inr ⟨hk, h1, h2⟩
+      rw [ite_eq_right hry] at h1 h2; exact .inr ⟨hk, h1, h2⟩
 
 theorem arcLanded (h : ArcMoved m m' y w k V t) {d : Dep} {n : Val} (hl : ArcLanded m d n) :
     ArcLanded m' (d.arcTo y w) n := by
   have hnm := hl.notName
   by_cases hry : d.root = y
-  · rw [show d.arcTo y w = ⟨w, .share⟩ from if_pos ⟨hry, hnm⟩]
+  · rw [show d.arcTo y w = ⟨w, .share⟩ from ite_eq_left ⟨hry, hnm⟩]
     refine .inr ⟨rfl, Or.inl ⟨_, h.wval⟩, fun j hs => ?_⟩
     rcases hl with ⟨n0, hn, hla⟩ | ⟨_, _, hp⟩
     · rw [hry] at hn; exact h.reachV (hs.sub (hla.sub.trans (h.rootNode_y hn).sub))
-    · have := h.shReach (hp j hs); rw [hry, if_pos rfl] at this; exact this
+    · have := h.shReach (hp j hs); rw [hry, ite_eq_left rfl] at this; exact this
   · rw [Dep.arcTo_root_ne hry]
     rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
     · exact .inl ⟨n0, h.rootNode_ne hn hry, hla⟩
     · have h1 := h.rootMem hr
-      rw [if_neg hry] at h1
-      exact .inr ⟨hk, h1, fun j hs => by have := h.shReach (hp j hs); rwa [if_neg hry] at this⟩
+      rw [ite_eq_right hry] at h1
+      exact .inr ⟨hk, h1, fun j hs => by have := h.shReach (hp j hs); rwa [ite_eq_right hry] at this⟩
 
 theorem cellLanded (h : ArcMoved m m' y w k V t) {d : Dep} {c : Nat} (hl : CellLanded m d c) :
     CellLanded m' (d.arcTo y w) c := by
@@ -466,7 +466,7 @@ theorem CleanDeps.arcUnroot {Γ' : Ctx} {Ex : Entry} (hx : Γ' x = some Ex) (hxm
   obtain ⟨hd1, hd2⟩ := List.mem_filter.mp hd
   rcases Dep.arcTo_cases y x d with ⟨he, _⟩ | ⟨_, hnm, he⟩
   · exact h d (List.mem_filter.mpr ⟨he ▸ mem_arcTo_of hd1, hd2⟩)
-  · obtain ⟨hs, _⟩ := h _ (List.mem_filter.mpr ⟨he ▸ mem_arcTo_of hd1, by simp [he, Kind.isName]⟩)
+  · obtain ⟨hs, _⟩ := h _ (List.mem_filter.mpr ⟨he ▸ mem_arcTo_of hd1, by simp [Kind.isName]⟩)
     rcases hs with hs | hs
     · exact absurd rfl hs
     · exact absurd hs (keep_hollow_x hx hxm)
@@ -715,7 +715,7 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
             obtain ⟨Er, hEr, _⟩ := hi.wf.live v E0 h0 hl0 hnt d.root (List.mem_map_of_mem (hsub hd1))
             have hrx : d.root ≠ x := fun h => by rw [h, hx] at hEr; cases hEr
             exact ⟨hs.imp id (Hollow.ofArcKeep hown hrb), Clean.ofArcKeep hi.wf hi.rootbLive hx hown hrb hcl hrx⟩
-          · obtain ⟨hs, _⟩ := hc _ (List.mem_filter.mpr ⟨he ▸ mem_arcTo_of hd1, by simp [he, Kind.isName]⟩)
+          · obtain ⟨hs, _⟩ := hc _ (List.mem_filter.mpr ⟨he ▸ mem_arcTo_of hd1, by simp [Kind.isName]⟩)
             rcases hs with hs | hs
             · exact absurd rfl hs
             · exact absurd hs (keep_hollow_x arcKeepCtx_x rfl)
@@ -752,7 +752,7 @@ theorem MInv.arcKeep {m m' : Mem} {Γ K : Ctx} {y x : Var} {k : Nat} {V : Val} {
       rcases ho with ⟨hl, hof⟩ | hdb
       · refine Or.inl ⟨hl, fun d hd hk' hr => hof d ?_ hk' hr⟩
         unfold Entry.arcTo; split
-        · exact List.mem_map.mpr ⟨d, hd, by unfold Dep.arcTo; rw [if_neg (fun h => hvy (hr ▸ h.1))]⟩
+        · exact List.mem_map.mpr ⟨d, hd, by unfold Dep.arcTo; rw [ite_eq_right (fun h => hvy (hr ▸ h.1))]⟩
         · exact hd
       · exact Or.inr hdb
 
@@ -833,10 +833,10 @@ theorem DKeep.arcPre (hds : DbindSafe Γ y) : DKeep Γ (arcPre y x Γ) [] := by
   intro v E' hv hdb hos hn _
   unfold A2.arcPre at hv
   by_cases hvy : v = y
-  · rw [if_pos hvy] at hv
+  · rw [ite_eq_left hvy] at hv
     obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv
     exact ⟨E0, h0, hdb, hos, hn, fun d hd _ => by simpa [Entry.vdeps] using hd⟩
-  · rw [if_neg hvy] at hv
+  · rw [ite_eq_right hvy] at hv
     obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hv
     simp only [Entry.arcTo_dbind, Entry.arcTo_mode, Entry.arcTo_ty] at hdb hos hn
     refine ⟨E0, h0, hdb, hos, hn, fun d hd hnm => ?_⟩
@@ -851,10 +851,10 @@ theorem DStay.arcPre : DStay Γ (arcPre y x Γ) [] := by
   by_cases hvy : v = y
   · refine ⟨{ E with live := false, dtor := false }, ?_, hd, hos⟩
     show (if v = y then _ else _) = _
-    rw [if_pos hvy, hv]; rfl
+    rw [ite_eq_left hvy, hv]; rfl
   · refine ⟨E.arcTo y x, ?_, by simpa using hd, by simpa using hos⟩
     show (if v = y then _ else _) = _
-    rw [if_neg hvy, hv]; rfl
+    rw [ite_eq_right hvy, hv]; rfl
 
 end
 

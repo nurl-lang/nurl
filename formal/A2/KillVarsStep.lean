@@ -63,7 +63,7 @@ theorem callRen_mem (ps : List (PMode × Ty)) (args : List Var) (base v : Var) :
       · exact h'
       · rw [List.getElem?_eq_none h'] at h; cases h
     have he : ps[v] = (.inout b, t) := by simpa [List.getElem?_eq_getElem hlt] using h
-    simp [List.mem_filter, List.mem_range, hlt, List.getElem?_eq_getElem hlt, he]
+    simp [List.mem_filter, List.mem_range, hlt, he]
   · exact Or.inl (Nat.le_add_right _ _)
 
 /-- What it changes: what `s` does, the arguments and their slots. -/
@@ -72,7 +72,7 @@ theorem killVars_backS : ∀ (l : List (Var × Var)) (s : Stmt),
   | [], _, _, h => Or.inl h
   | (a, p) :: l, s, v, h => by
     rcases killVars_backS l _ v h with h | ⟨q, hq, h⟩
-    · simp only [Stmt.killVars, Rhs.vars, Expr.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
+    · simp only [Stmt.killVars, Rhs.vars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at h
       rcases h with h | rfl | rfl
       · exact Or.inl h
       · exact Or.inr ⟨_, List.mem_cons_self, Or.inl rfl⟩

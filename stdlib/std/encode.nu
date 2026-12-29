@@ -25,6 +25,7 @@
 //                                                     case-insensitive (TOTP)
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/errors.nu`
 
@@ -100,108 +101,92 @@ $ `stdlib/core/errors.nu`
     ^ 47  // '/'
 }
 
-// Binary-safe emitter. Processes exactly n_in bytes from str.
-//
-// The output length is a pure function of n_in, so the whole result is
-// reserved once and written through a raw cursor. The previous version
-// paid a `string_push_char` per output character — a call plus three
-// control-block reads each — which dominated base64 entirely (measured
-// 3.8 ns per input byte).
-@ __b64_emit String out s str i n_in b url b pad → v {
-    ? <= n_in 0 { ^ } {}
-    : i groups / n_in 3
-    : i rem_in - n_in * groups 3
-    : i tail ? == rem_in 0 0 ? pad 4 ? == rem_in 1 2 3
-    : i out_n + * groups 4 tail
-    : *u data # *u str
-    : *u w ( string_reserve_at out out_n )
-    : ~ i i 0
+// Twelve bytes into sixteen digits a step, over the front of `d`; how many
+// bytes it took. (After Muła and Lemire, "Faster Base64 Encoding and Decoding
+// Using AVX2 Instructions", ACM Trans. Web 12(3), 2018.) Each group of three
+// bytes a b c is spread to b a c b, where the four fields of six bits lie
+// inside one 32-bit lane and three shifts away from a byte each; a digit is
+// its field plus an offset that depends on the range it lies in.
+simd @ __b64_blocks ( Slice u ) d ( Slice u ) w b url → i {
+    : i n ( slice_len [u] d )
+    : v128 spread ( nurl_v128_set64 0x0405030401020001 0x0a0b090a07080607 )
+    : v128 f0 ( nurl_v128_bcast32 0x0000fc00 )
+    : v128 f1 ( nurl_v128_bcast32 0x000003f0 )
+    : v128 f2 ( nurl_v128_bcast32 0x0fc00000 )
+    : v128 f3 ( nurl_v128_bcast32 0x003f0000 )
+    // Entry 0 is for the fields 26 to 51, 1 to 10 for 52 to 61, 11 and 12 for
+    // 62 and 63, 13 for 0 to 25.
+    : v128 offsets ? url
+    ( nurl_v128_set64 0xfcfcfcfcfcfcfc47 0x00004120effcfcfc )
+    ( nurl_v128_set64 0xfcfcfcfcfcfcfc47 0x000041f0edfcfcfc )
+    : v128 c51 ( nurl_v128_bcast8 51 )
+    : v128 c26 ( nurl_v128_bcast8 26 )
+    : v128 c13 ( nurl_v128_bcast8 13 )
+    : ~ i at 0
     : ~ i o 0
-    ~ <= + i 3 n_in {
-        : i b0 & 255 # i . data i
-        : i b1 & 255 # i . data + i 1
-        : i b2 & 255 # i . data + i 2
-        : i n + + * b0 65536 * b1 256 b2
-        = . w o # u ( __b64_digit & 63 / n 262144 url )
-        = . w + o 1 # u ( __b64_digit & 63 / n 4096 url )
-        = . w + o 2 # u ( __b64_digit & 63 / n 64 url )
-        = . w + o 3 # u ( __b64_digit & 63 n url )
-        = i + i 3
+    ~ <= at - n 16 {
+        : v128 x ( nurl_v128_shuffle8 ( slice_v128 d at ) spread )
+        : v128 hi ( nurl_v128_or ( nurl_v128_shr32 ( nurl_v128_and x f0 ) 10 ) ( nurl_v128_shl32 ( nurl_v128_and x f1 ) 4 ) )
+        : v128 lo ( nurl_v128_or ( nurl_v128_shr32 ( nurl_v128_and x f2 ) 6 ) ( nurl_v128_shl32 ( nurl_v128_and x f3 ) 8 ) )
+        : v128 fields ( nurl_v128_or hi lo )
+        // Below 26: the field is not its own maximum with 26.
+        : v128 letters ( nurl_v128_andnot ( nurl_v128_eq8 ( nurl_v128_max8u fields c26 ) fields ) c13 )
+        : v128 range ( nurl_v128_or ( nurl_v128_subs8u fields c51 ) letters )
+        ( slice_put_v128 w o ( nurl_v128_add8 fields ( nurl_v128_shuffle8 offsets range ) ) )
+        = at + at 12
+        = o + o 16
+    }
+    ^ at
+}
+
+// The base64 text of `d`, `pad`ded or not.
+@ __b64_text ( Slice u ) d b url b pad → String {
+    : i n ( slice_len [u] d )
+    : i groups / n 3
+    : i rem - n * groups 3
+    : i size + * groups 4 ? == rem 0 0 ? pad 4 + rem 1
+    // One byte more than the text: the NUL behind a String's bytes.
+    : ( Vec u ) out ( vec_zeroed [u] + size 1 )
+    : ( Slice u ) w ( slice_from_vec [u] out )
+    : ~ i at ( __b64_blocks d w url )
+    : ~ i o * / at 3 4
+    ~ <= at - n 3 {
+        : i x + + * # i ( slice_at [u] d at ) 65536 * # i ( slice_at [u] d + at 1 ) 256 # i ( slice_at [u] d + at 2 )
+        ( slice_put_u32_le w o
+        | | ( __b64_digit >> x 18 url ) << ( __b64_digit & 63 >> x 12 url ) 8
+        | << ( __b64_digit & 63 >> x 6 url ) 16 << ( __b64_digit & 63 x url ) 24 )
+        = at + at 3
         = o + o 4
     }
-    : i rem - n_in i
-    ? == rem 1 {
-        : i b0 & 255 # i . data i
-        : i n * b0 65536
-        = . w o # u ( __b64_digit & 63 / n 262144 url )
-        = . w + o 1 # u ( __b64_digit & 63 / n 4096 url )
-        = o + o 2
-        ? pad {
-            : u eq # u 61  // '='
-            = . w o eq
-            = . w + o 1 eq
-            = o + o 2
-        } {}
+    ? > rem 0 {
+        : i x + * # i ( slice_at [u] d at ) 65536 * ( slice_byte d + at 1 ) 256
+        ( slice_put [u] w o # u ( __b64_digit >> x 18 url ) )
+        ( slice_put [u] w + o 1 # u ( __b64_digit & 63 >> x 12 url ) )
+        ? == rem 2 { ( slice_put [u] w + o 2 # u ( __b64_digit & 63 >> x 6 url ) ) } {}
+        : ~ i k ? pad + rem 1 4
+        ~ < k 4 { ( slice_put [u] w + o k # u 61 ) = k + k 1 }  // '='
     } {}
-    ? == rem 2 {
-        : i b0 & 255 # i . data i
-        : i b1 & 255 # i . data + i 1
-        : i n + * b0 65536 * b1 256
-        = . w o # u ( __b64_digit & 63 / n 262144 url )
-        = . w + o 1 # u ( __b64_digit & 63 / n 4096 url )
-        = . w + o 2 # u ( __b64_digit & 63 / n 64 url )
-        = o + o 3
-        ? pad {
-            = . w o # u 61  // '='
-            = o + o 1
-        } {}
-    } {}
-    ( string_commit out o )
+    ( vec_truncate [u] out size )
+    ^ ( string_from_vec out )
 }
 
-@ b64_encode s str → String {
-    : i len ( nurl_str_len str )
-    ^ ( b64_encode_len str len )
-}
+@ b64_encode s str → String { ^ ( __b64_text ( slice_of_str str ) F T ) }
 
-@ b64_encode_len * u str i len → String {
-    : String out ( string_with_cap * 4 + 1 / len 3 )
-    ( __b64_emit out str len F T )
-    ^ out
-}
+@ b64_encode_len * u str i len → String { ^ ( __b64_text ( slice_from_raw [u] str len ) F T ) }
 
 // A String's bytes, every one of them (an interior NUL included): the
 // String's own length, not one its caller could get wrong.
-@ b64_encode_string String str → String {
-    ^ ( b64_encode_len # *u ( string_data str ) ( string_len str ) )
-}
+@ b64_encode_string String str → String { ^ ( __b64_text ( string_bytes str ) F T ) }
 
-@ b64_encode_vec ( Vec u ) v → String {
-    : i len ( vec_len [u] v )
-    : s data # s ( vec_data [u] v )
-    ^ ( b64_encode_len data len )
-}
+@ b64_encode_vec ( Vec u ) v → String { ^ ( __b64_text ( slice_from_vec [u] v ) F T ) }
 
-@ b64_url_encode s str → String {
-    : i len ( nurl_str_len str )
-    : String out ( string_with_cap * 4 + 1 / len 3 )
-    ( __b64_emit out str len T F )
-    ^ out
-}
+@ b64_url_encode s str → String { ^ ( __b64_text ( slice_of_str str ) T F ) }
 
 // URL-safe, UN-padded base64 over a binary Vec[u]. Unlike
 // `b64_url_encode`, the length comes from `vec_len`, not `strlen`, so
 // material with embedded 0x00 bytes (a raw HMAC tag or Ed25519
 // signature — exactly what JWT base64url-encodes) is encoded whole.
-// `__b64_emit` reads through a `*u` pointer, so the binary input is
-// never truncated.
-@ b64_url_encode_vec ( Vec u ) v → String {
-    : i len ( vec_len [u] v )
-    : s data # s ( vec_data [u] v )
-    : String out ( string_with_cap * 4 + 1 / len 3 )
-    ( __b64_emit out data len T F )
-    ^ out
-}
+@ b64_url_encode_vec ( Vec u ) v → String { ^ ( __b64_text ( slice_from_vec [u] v ) T F ) }
 
 // URL-safe base64 decode to a binary Vec[u] (tolerates missing padding,
 // as JWT segments are unpadded). The decoded bytes may contain 0x00, so

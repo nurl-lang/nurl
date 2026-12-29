@@ -305,7 +305,7 @@ theorem pick_ok : FnOK P pick := by
       by simp [pick]⟩, ?_⟩
   · intro pt hpt
     simp only [pick, List.mem_cons, List.mem_nil_iff, or_false] at hpt
-    rcases hpt with rfl | rfl | rfl <;> simp [opt, str, Ty.ok, Ty.owning, Ty.viewsFlat]
+    rcases hpt with rfl | rfl | rfl <;> simp [opt, str, Ty.ok, Ty.owning]
   · intro jk hjk
     simp only [pick, List.mem_cons, List.mem_nil_iff, or_false] at hjk
     rcases hjk with rfl | rfl

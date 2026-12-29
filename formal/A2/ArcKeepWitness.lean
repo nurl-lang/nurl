@@ -90,7 +90,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
       (fun h => by cases h)
   have hK8 := hK7.setE (x := 6) (E := intE) (by simp [intE])
   have h6 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 6) (s := .skip) rfl
-    (by simp [K7, arcKeepCtx, arcPre, K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp)
+    (by simp [K7, arcKeepCtx, arcPre, K6, keepCtx, keepPre, setE, upd, K5, K4, K2, K1]) (by simp)
     hsat StmtT.skip (hK8.endOK _) (fun h => by simp [intE] at h)
   -- `arc_new` of the literal, keeping `p` as a share of `a`
   have hy4 : K6 4 = some (keepE Ea T []) := keepCtx_x
@@ -108,7 +108,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     rw [List.mem_singleton] at hw; subst hw
     exact ⟨_, hy4, rfl, rfl, rfl, rfl, by simp, hK6.endOK 4, hyn, by own_free⟩
   have h5 := StmtT.letak (P := P) (ξ := .none) (F := []) (x := 5) (y := 4) (Ey := keepE Ea T []) (t := T)
-    (Γ := K6) rfl (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hy4 hys.s rfl
+    (Γ := K6) rfl (by simp [K6, keepCtx, keepPre, setE, upd, K5, K4, K2, K1]) (by simp) hy4 hys.s rfl
     ⟨by decide, Or.inl ⟨by decide, by own_free⟩⟩ (by decide) (by decide) h6.ofNone ((hK8.exitScope 6).endOK _)
   -- the literal `@ Impl { 3 buf }`, keeping `p`: the owner second (`SwapOK`)
   have hyn0 : ∀ v E, K5 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 :=

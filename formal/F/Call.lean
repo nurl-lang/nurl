@@ -74,7 +74,7 @@ def EndsAs {α : Type} (r : Option α) (v : α) : Prop := r = none ∨ r = some 
     store's `nv` is known only from below (the callee's frame), so a
     generated proof's simp takes the branch by this rewrite, its bound
     discharged by `omega`, where an equation for `nv` let it decide. -/
-theorem ite_lt_pos {α : Sort _} {a n : Nat} (x y : α) (h : a < n) : (if a < n then x else y) = x := if_pos h
+theorem ite_lt_pos {α : Sort _} {a n : Nat} (x y : α) (h : a < n) : (if a < n then x else y) = x := ite_eq_left h
 
 theorem Frame.refl (b np : Nat) (m : Mem) : Frame b np m m :=
   ⟨fun _ _ => rfl, fun _ _ => rfl, Nat.le_refl _, fun _ _ => rfl, Nat.le_refl _, BlkFrom.refl _ _, fun h1 h2 => ⟨h1, h2⟩⟩

@@ -854,7 +854,7 @@ theorem open_noRepl {Γ : Ctx} {e c : Var} {Ec : Entry} {te : Ty} {zs : List Var
         rw [hae] at hda hnt
         have hd' : d ∈ argNames (cleanC Γ) zs := by
           simp only [argNames, List.mem_flatMap]
-          exact ⟨a, hz, by rw [if_neg hnt]; exact hda⟩
+          exact ⟨a, hz, by rw [ite_eq_right hnt]; exact hda⟩
         exact hnr d (List.mem_filter.mpr ⟨argNames_clean Γ zs hd', hb⟩)
       · obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hcp
         have hae : argE (setE (cleanC Γ) e (envE c Ec te cs)) ci.1 = (argE Γ ci.1).clean := by
@@ -894,7 +894,7 @@ theorem argRootOf_cleanC {Γ : Ctx} {a : Var}
       have hkeep : (argE Γ a).clean = argE Γ a := by
         unfold Entry.clean at hmd ⊢
         split
-        · rename_i hc; rw [if_pos hc] at hmd; simp [memDeps] at hmd
+        · rename_i hc; rw [ite_eq_left hc] at hmd; simp [memDeps] at hmd
         · rfl
       exact ⟨argRootOf_congr ((argE_clean Γ a).trans hkeep), argKindOf_congr ((argE_clean Γ a).trans hkeep)⟩
   · have hae : argE Γ a = Eb := by unfold argE; rw [hEb]; rfl
@@ -1185,10 +1185,10 @@ theorem post_rel {Γe Γ : Ctx} {fn sig : Fn} {A C : List Var} {e : Var} (hft : 
       | inp =>
         simp only [callPostAux, hft, List.contains_nil, Bool.false_eq_true, false_and, ↓reduceIte]
         by_cases hc : sig.thruOn.contains i = true ∧ sig.thruPart.contains i = true
-        · rw [if_pos hc]
+        · rw [ite_eq_left hc]
           refine ih as (i + 1) _ _ (by omega) has' hrb' hio' (hfk' _ (hsrcK _ _ _)) (h.killR fun v Es hv hfx => ?_)
           exact hfk v Es hv hfx 0 a rfl (by simpa using hc.1) (by simpa using hc.2)
-        · rw [if_neg hc]
+        · rw [ite_eq_right hc]
           exact ih as (i + 1) Γd Γs (by omega) has' hrb' hio'
             (hfk' Γs (fun v Es hv hfx => ⟨Es, hv, hfx, Or.inl rfl⟩)) h
       | sink =>
@@ -3851,7 +3851,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
     have hZc := h.heldZ' hton hk hIe hb hcapsE hA0 (by rw [Fn.ownArgs_nil hton]; exact hkvE) hbdE
     have hZs := hZc.frozenRbind (H0 := H0) (e := m.nv)
       (by show (if (envMem m env).nv ≤ m.nv then _ else Z1 m.nv) = []
-          rw [if_neg (by simp [envMem])]; simp [Z1])
+          rw [ite_eq_right (by simp [envMem])]; simp [Z1])
       (fun h' => by have := hcin _ h'; omega)
       (fun p E hp hm hpb hpz => by
         rcases (h.rootb_cases hton) p E hp hm with ⟨hpl, h0⟩ | ⟨k', t, hk', rfl, _⟩
@@ -3873,7 +3873,7 @@ theorem cloCase {P : Prog} (hP : ProgOK P) : CloCase P := by
         have hne : p ≠ m.nv := fun e => by rw [e] at hpl; exact Nat.lt_irrefl _ hpl
         have hnl : ¬ (envMem m env).nv ≤ p := fun h' =>
           Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hpl) h')
-        rw [if_neg hnl]
+        rw [ite_eq_right hnl]
         simp [Z1, hne]⟩
     · have hnd : (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine.Nodup := hI.spineNd
       have hdom : ∀ v ∈ (callStmt fn (m.nv :: zs ++ cs.map (·.1)) (m.nv + 1) x k).spine, ∃ E,

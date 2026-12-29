@@ -557,6 +557,34 @@ inline @ slice_put_v128x4_low4 ( Slice u ) s i off i stride V128x4 x → v {
     ( nurl_v128_stn # *u + p * 3 stride 4 . x d )
 }
 
+// Thirty-two bytes, and four rows of them.
+: V256x4 { v256 a v256 b v256 c v256 d }
+
+inline @ slice_v256 ( Slice u ) s i off → v256 {
+    ? | < off 0 > off - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
+    ^ ( nurl_v256_ld # *u + # i . s data off )
+}
+
+inline @ slice_put_v256 ( Slice u ) s i off v256 x → v {
+    ? | < off 0 > off - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
+    ( nurl_v256_st # *u + # i . s data off x )
+}
+
+inline @ slice_v256x4 ( Slice u ) s i off i stride → V256x4 {
+    ? ! ( __slice_rows_fit off stride 32 . s len ) { ( __slice_rows_panic off stride 32 . s len ) } {}
+    : i p + # i . s data off
+    ^ @ V256x4 { ( nurl_v256_ld # *u p ) ( nurl_v256_ld # *u + p stride ) ( nurl_v256_ld # *u + p * 2 stride ) ( nurl_v256_ld # *u + p * 3 stride ) }
+}
+
+inline @ slice_put_v256x4 ( Slice u ) s i off i stride V256x4 x → v {
+    ? ! ( __slice_rows_fit off stride 32 . s len ) { ( __slice_rows_panic off stride 32 . s len ) } {}
+    : i p + # i . s data off
+    ( nurl_v256_st # *u p . x a )
+    ( nurl_v256_st # *u + p stride . x b )
+    ( nurl_v256_st # *u + p * 2 stride . x c )
+    ( nurl_v256_st # *u + p * 3 stride . x d )
+}
+
 // First / last element — convenience wrappers, same None-on-empty
 // semantics as `slice_get`.
 @ slice_first [A] ( Slice A ) s → ?A {

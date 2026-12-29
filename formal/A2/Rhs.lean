@@ -1527,7 +1527,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1536,7 +1536,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1545,7 +1545,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -1557,7 +1557,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
           rw [hty] at hok
           cases hok with
           | arc h1 h2 h3 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .arc h1 h2 h3 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1571,7 +1571,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
           rw [hty] at hok
           cases hok with
           | rguard h1 h2 h3 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .rguard h1 h2 h3 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, some _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1584,7 +1584,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         · rw [slot_val_eq hv hw]; rw [hty] at hok
           cases hok with
           | lk h1 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .lk h1 ⟨_, List.mem_singleton_self _,
               Or.inl ⟨_, Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, none, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩⟩
@@ -1597,7 +1597,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
         · rw [slot_val_eq hv hw]; rw [hty] at hok
           cases hok with
           | cell h1 _ =>
-            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+            have hd : derive y E .self = [⟨y, .self⟩] := by simp [derive, hisroot, hty, rootKind]
             rw [hd]
             exact .cell h1 ⟨_, List.mem_singleton_self _, _,
               Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, hw, Top.refl _, rfl⟩))), Or.inl ⟨rfl, rfl⟩⟩
@@ -1608,7 +1608,7 @@ theorem out_borrowWhole {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Ent
       · obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl (by rw [h]; rfl) (by rw [h]; decide)
         rcases hv with hv | ⟨_, _, _, _, hv, _⟩
         · rw [slot_val_eq hv hw]
-          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hnd, hty, rootKind]
+          have hd : derive y E .self = [⟨y, .view⟩] := by simp [derive, hisroot, hty, rootKind]
           rw [hd, ← hty]; exact valOK_via hw hok (Top.refl _) (by simp)
         · rw [hv] at hw; cases hw
       · rw [ht] at hty; cases hty
@@ -2440,7 +2440,7 @@ theorem out_borrowOwn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry
   have hnd : E.mode ≠ .dyn := Mode.ne_dyn_of_ownSlot hos
   obtain ⟨T', hT', hw, hvs⟩ := hi.own_val hy hl hos
   rw [hT] at hT'; cases hT'
-  have hder : derive y E .self = [⟨y, rootKind E.ty .self⟩] := by simp [derive, hrt, hnd]
+  have hder : derive y E .self = [⟨y, rootKind E.ty .self⟩] := by simp [derive, hrt]
   have hland : ∀ n, Top n T → Landed m ⟨y, rootKind E.ty .self⟩ n := fun n ht =>
     Or.inl ⟨n, Or.inl ⟨T, hT, ht⟩, lands_rootKind_self _ _⟩
   refine ⟨rfl, Or.inr rfl, rfl, hi.tyok (E := E) hy, fun hn => ?_, fun h => (by cases h), fun _ => ?_, fun hn => ?_,
@@ -3321,7 +3321,7 @@ theorem rhs_move_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       (fun k hk => by cases k <;> simp [Eff.kills] at hk) ?_ hds (fun h => by cases h) (by simp)
       (fun h => absurd rfl h) (PkgKeep.noval hi hst (by simp)) (fun T h => by simp at h)
     refine ⟨⟨true, none⟩, by simp, hok, ⟨by simp [hos], fun _ => ⟨hvec, fun T h => by simp at h,
-      fun h => by simp at h⟩, fun h => by simp [hos] at h⟩, rfl, fun h => by simp at h, rfl,
+      fun h => by simp at h⟩, fun h => by simp at h⟩, rfl, fun h => by simp at h, rfl,
       fun h => by simp at h, fun h => by simp at h, fun T h => by simp at h, fun hd _ hn dep hdd hnm => ?_,
       fun h => by simp at h, fun hd => hi.wf.view y E hy hd, ArmOK.of_none rfl, fun _ T h => by simp at h,
       FreshE.of_ownSlot hos, fun _ T h => by simp at h, fun h => by simp at h⟩
@@ -3897,7 +3897,7 @@ theorem node_prefix_suffix_disjoint {t : Ty} {c d : Nat} {es : List Val} {n : Na
   rw [← hpartition] at hnes
   have hnodup := List.nodup_append.mp hnes
   intro i hiDrop hiPrefix
-  simp only [ids_node, List.mem_cons] at hiPrefix
+  simp only [List.mem_cons] at hiPrefix
   rcases hiPrefix with (hiEq | hiEq | hiTake)
   · -- hiEq : i = c
     have hiEs : i ∈ idsL es := by
@@ -3943,7 +3943,7 @@ theorem out_views_pkgFree {m m1 : Mem} {Γ Γ1 : Ctx} (hi : MInv m Γ) {y : Var}
     (hcl : CleanLe Γ1 Γ) (hfr : ∀ i, PkgFreeId m i → PkgFreeId m1 i)
     {E' : Entry} (hp : E'.mode.ownSlot = true ∨ E'.path = E'.held) (hh : E'.held = E.held) :
     ∀ i, PkgNames m1 Γ1 E' e i → PkgFreeId m1 i :=
-  out_views_pkgFree_lift hi hy hl hos hT (fun i o l hv => hv.trans hse) hwe hnv hcl hfr hp hh
+  out_views_pkgFree_lift hi hy hl hos hT (fun _i _o _l hv => hv.trans hse) hwe hnv hcl hfr hp hh
 
 /-- AGORA-1365: **the source half of a split-off**: truncate `y`'s node from
     `pre ++ suf` to `pre`, killing the `.drop` context. Generalizes
@@ -4153,7 +4153,7 @@ theorem rhs_truncate_post {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     fun x => kill_dom .., fun x E1 h => kill_cmode h, (DKeep.refl Γ []).kill _ _ _, BlkLe.refl _⟩,
     hwsuf, hsufNodup, hsep⟩
   · by_cases hxy : x = y
-    · subst hxy; simp [hT, m1]
+    · subst hxy; simp [hT]
     · rw [hst x hxy]
   · intro p Ep hp hpm
     simp only [kill, hp, Option.map_some]
@@ -4201,7 +4201,7 @@ suffix element, lift both Sub proofs into the old full node and apply the old
 `SelfFree`. -/
 theorem selfFree_fresh_suffix {m : Mem} {Γ : Ctx} {t : Ty} {c d : Nat} {es : List Val} {n : Nat}
     {H : List Dep}
-    (hi : MInv m Γ) {y : Var} (hT : m.st y = some ⟨true, some (.node t c d es)⟩)
+    (hi : MInv m Γ) {y : Var} (_hT : m.st y = some ⟨true, some (.node t c d es)⟩)
     (hwOld : WFv (.vec t) (.node t c d es))
     (hvsOld : ViewsOK m (.vec t) (.node t c d es) H)
     (hsfOld : SelfFree (.node t c d es)) :

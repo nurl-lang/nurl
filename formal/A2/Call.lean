@@ -702,7 +702,7 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
       | inp =>
         simp only [callPostAux] at hE
         by_cases hc : fn.thruOn.contains i = true ∧ fn.thruPart.contains i = true
-        · rw [if_pos hc] at hE
+        · rw [ite_eq_left hc] at hE
           obtain ⟨E1, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) _ hy' E hE
           simp only [A2.kill] at h0
           cases hE0 : Γ y with
@@ -718,7 +718,7 @@ theorem callPostAux_frame {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} :
               ⟨fun pa hpa => by have := hs.1 pa hpa; simpa only [killE_hits_eq] using this,
                fun k a' t' h1' h2' h3' h4' => by
                  have := hs.2 k a' t' h1' h2' h3' h4'; simpa only [killE_hits_eq] using this⟩⟩
-        · rw [if_neg hc] at hE
+        · rw [ite_eq_right hc] at hE
           obtain ⟨E0, h0, h1, h2, h3, h4, h5⟩ := ih as (i + 1) Γ hy' E hE
           exact ⟨E0, h0, h1, h2, h3, h4, fun hl => ⟨(h5 hl).1,
             hsurv E0 (fun h => by cases h) (fun _ h => by cases h) (fun _ h1' h2' => absurd ⟨h1', h2'⟩ hc)
@@ -784,12 +784,12 @@ theorem callPostAux_frame_live {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var}
       | inp =>
         simp only [callPostAux]
         by_cases hc : fn.thruOn.contains i = true ∧ fn.thruPart.contains i = true
-        · rw [if_pos hc]
+        · rw [ite_eq_left hc]
           have hk := hs.2 0 a t rfl rfl (by simpa using hc.1) (by simpa using hc.2)
           have h0' : (kill (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) Γ) y = some E0 := by
             simp only [A2.kill, h0, Option.map_some, Option.some.injEq]; unfold killE; rw [hk]; rfl
           exact ih as (i + 1) _ hy' E0 h0' hl hs'
-        · rw [if_neg hc]; exact ih as (i + 1) Γ hy' E0 h0 hl hs'
+        · rw [ite_eq_right hc]; exact ih as (i + 1) Γ hy' E0 h0 hl hs'
       | sink =>
         have hay : a ≠ y := hy ((.sink, t), a) (by simp) rfl
         have hk : killE .replace false a E0 = E0 := by unfold killE; rw [hsk rfl]; rfl
@@ -1804,7 +1804,7 @@ theorem thruArgs (h : CallH P Γ F x fn args base kv) (p : Nat) (hp : p ∈ fn.t
   obtain ⟨Ea, hEa, hl, hc, hF, hdb, hds, hno, h8, h9, hsv, hmut, hsh, hsp, hshape, hpart, _⟩ := h.thruCall.2 p hp
   have hnr := h.noRegion _ _ hEa
   have hte : thruEff Γ (argRootOf Γ (args.getD p 0)) .drop = .drop := by
-    unfold thruEff; rw [if_neg]; intro ⟨hm, _⟩
+    unfold thruEff; rw [ite_eq_right]; intro ⟨hm, _⟩
     have : argE Γ (argRootOf Γ (args.getD p 0)) = Ea := by unfold argE; rw [hEa]; rfl
     rw [this] at hm; exact hnr hm
   rw [hte] at hds hno
@@ -1816,7 +1816,7 @@ theorem thruEff_root (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ 
     thruEff Γ (argRootOf Γ (args.getD p 0)) e = e := by
   obtain ⟨Ea, hEa, _⟩ := h.thruCall.2 p hp
   have hnr := h.noRegion _ _ hEa
-  unfold thruEff; rw [if_neg]; intro ⟨hm, _⟩
+  unfold thruEff; rw [ite_eq_right]; intro ⟨hm, _⟩
   have : argE Γ (argRootOf Γ (args.getD p 0)) = Ea := by unfold argE; rw [hEa]; rfl
   rw [this] at hm; exact hnr hm
 
@@ -1829,7 +1829,7 @@ theorem thruRoot_held (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈
 
 /-- AGORA-1316 (stage 4b): the way a `thru` argument reaches its root is no
     name ... -/
-theorem thruKind_notName (h : CallH P Γ F x fn args base kv) {p : Nat} (_hp : p ∈ fn.thruOn) :
+theorem thruKind_notName (_h : CallH P Γ F x fn args base kv) {p : Nat} (_hp : p ∈ fn.thruOn) :
     (argKindOf Γ (args.getD p 0)).isName = false := by
   rcases argRootOf_cases Γ (args.getD p 0) with ⟨_, hk⟩ | ⟨_, hmd⟩
   · rw [hk]; rfl
@@ -1924,12 +1924,12 @@ theorem part_dead (h : CallH P Γ F x fn args base kv) {p : Nat} (hp : p ∈ fn.
     `thru` one ... -/
 theorem pe_not (_h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.contains v = false) :
     (callS Γ F fn args base x kv).pe v = callPe Γ fn.params args v := by
-  show thruPe Γ fn args v = _; unfold thruPe; rw [if_neg (by rw [hc]; simp)]
+  show thruPe Γ fn args v = _; unfold thruPe; rw [ite_eq_right (by rw [hc]; simp)]
 
 /-- ... and at a `thru` one, the view of nothing. -/
 theorem pe_thru (_h : CallH P Γ F x fn args base kv) {v : Var} (hc : fn.thruOn.contains v = true) :
     (callS Γ F fn args base x kv).pe v = ⟨.int, .rootb, true, [], [], false, false, false, false⟩ := by
-  show thruPe Γ fn args v = _; unfold thruPe; rw [if_pos hc]
+  show thruPe Γ fn args v = _; unfold thruPe; rw [ite_eq_left hc]
 
 /-- The borrowed parameters' views, where no parameter is a `thru` one. -/
 theorem pe_eq (_h : CallH P Γ F x fn args base kv) (ht : fn.thruOn = []) :
@@ -1942,7 +1942,7 @@ theorem σ_param (_h : CallH P Γ F x fn args base kv) {j : Nat} (hj : j < fn.pa
     (callS Γ F fn args base x kv).σ (fn.nvars + j) =
       if (argE Γ (args.getD j 0)).ty = .int then [] else coarseMem (argE Γ (args.getD j 0)).held := by
   simp only [callS]
-  rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩]
+  rw [ite_eq_left ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hj _⟩]
   simp [hnt, Nat.add_sub_cancel_left]
 
 /-- The roots the call changes through `thru` regions. -/
@@ -2581,11 +2581,11 @@ theorem allKinds_append_right {rs ts : List Var} {d : Dep} (h : d ∈ allKinds t
 
 theorem thruPe_thru {v : Var} (hc : fn.thruOn.contains v = true) :
     thruPe Γ fn args v = ⟨.int, .rootb, true, [], [], false, false, false, false⟩ := by
-  unfold thruPe; rw [if_pos hc]
+  unfold thruPe; rw [ite_eq_left hc]
 
 theorem thruPe_not {v : Var} (hc : fn.thruOn.contains v = false) :
     thruPe Γ fn args v = callPe Γ fn.params args v := by
-  unfold thruPe; rw [if_neg (by rw [hc]; simp)]
+  unfold thruPe; rw [ite_eq_right (by rw [hc]; simp)]
 
 namespace CallH
 
@@ -2658,7 +2658,7 @@ theorem thruσ_T (h : CallH P Γ F x fn args base kv) {v : Var} {d : Dep}
     have hc : fn.nvars ≤ v ∧ v < fn.nvars + fn.params.length :=
       ⟨hv, by have h2 := Nat.add_lt_add_left hlt fn.nvars; rwa [Nat.add_sub_cancel' hv] at h2⟩
     simp only [thruσ, callS]
-    rw [if_pos hc, if_pos (by simpa using hp)]
+    rw [ite_eq_left hc, ite_eq_left (by simpa using hp)]
   · exact absurd (mem_callR.mpr ⟨a, ha, by assumption, coarseMem_roots hd⟩) (fun hr => h.thru_notR hT hr)
 
 /-- What a borrowed parameter that is no `thru` parameter sees of its
@@ -2967,7 +2967,7 @@ theorem thru_ent (h : CallH P Γ F x fn args base kv) (hthr : thruOK fn) {r : Va
     unfold callPost at h1; rw [RSetup.killNames_eq, h2] at h1
     simp only [Option.map_some, Option.some.injEq] at h1; subst h1
     unfold RSetup.killAll
-    rw [if_neg]
+    rw [ite_eq_right]
     · exact hl2
     · simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
       intro d hd
@@ -3337,7 +3337,7 @@ theorem sOK (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base x kv
       unfold Entry.clean at hd; rw [ite_eq_left ⟨hnf, Or.inr hl⟩] at hd
       unfold Entry.vdeps at hd
       split at hd
-      all_goals (simp only [List.nil_append] at hd; split at hd)
+      all_goals (simp only at hd; split at hd)
       all_goals first | (simp [memDeps] at hd; simp [hd.2]) | cases hd
   Φclean y E hy hnf hc hnd := by
     obtain ⟨_, E1, _, rfl⟩ := h.frame_some hy
@@ -3704,7 +3704,7 @@ theorem PathEq.upd {Γ Γ' : Ctx} (h : PathEq Γ Γ') (y : Var) (o : Option Entr
     PathEq (A2.upd Γ y o) (A2.upd Γ' y o) := fun v => by
   by_cases hv : v = y
   · subst hv; simp [A2.upd]
-  · simp only [A2.upd, if_neg hv]; exact h v
+  · simp only [A2.upd, ite_eq_right hv]; exact h v
 
 /-- A weaker entry than an owner's is one whatever its path. -/
 theorem EntryWeaker.normE {E E' ET : Entry} (h : EntryWeaker E ET) (hn : normE E = normE E')
@@ -4884,7 +4884,7 @@ theorem sigCtxT_param {fn : Fn} {w : Nat} (hw : w < fn.params.length) (hnt : w �
   unfold sigCtxT
   split
   · rfl
-  · dsimp only; rw [dif_pos hw, if_neg (by simpa using hnt)]
+  · dsimp only; rw [dite_eq_left hw, ite_eq_right (by simpa using hnt)]
 
 /-- ... and at the region of one: ordinary, and sealed beside a `thru`
     parameter. -/
@@ -4898,15 +4898,15 @@ theorem sigCtxT_region {fn : Fn} {v : Nat} (hn : fn.params.length < fn.nvars) (h
   · dsimp only
     have hge : ¬ (fn.nvars + v < fn.params.length) :=
       Nat.not_lt.mpr (Nat.le_of_lt (Nat.lt_of_lt_of_le hn (Nat.le_add_right _ _)))
-    rw [dif_neg hge, dif_pos ⟨Nat.le_add_right _ _, by simpa using hvl⟩, if_neg (by simpa using hnt)]
+    rw [dite_eq_right hge, dite_eq_left ⟨Nat.le_add_right _ _, by simpa using hvl⟩, ite_eq_right (by simpa using hnt)]
 
 /-- A `thru` parameter: a borrow of its region. -/
 theorem sigCtxT_thru {fn : Fn} {v : Nat} (hvl : v < fn.params.length) (hv : v ∈ fn.thruOn) :
     sigCtxT fn v = some ⟨fn.params[v].2, .bor, true, [⟨fn.nvars + v, .self⟩], [], false, false, false, false⟩ := by
   unfold sigCtxT
   have hne : fn.thruOn ≠ [] := fun h => by rw [h] at hv; cases hv
-  rw [if_neg hne]
-  rw [dif_pos hvl, if_pos (by simpa using hv)]
+  rw [ite_eq_right hne]
+  rw [dite_eq_left hvl, ite_eq_left (by simpa using hv)]
 
 /-- Off the `thru` parameters and the regions, `sigCtxT` is `sigCtx`. -/
 theorem sigCtxT_off {fn : Fn} {v : Nat} (hv : v < fn.params.length → v ∉ fn.thruOn)
@@ -4917,15 +4917,15 @@ theorem sigCtxT_off {fn : Fn} {v : Nat} (hv : v < fn.params.length → v ∉ fn.
   · rfl
   · dsimp only
     by_cases hvl : v < fn.params.length
-    · rw [dif_pos hvl, if_neg (by simpa using hv hvl)]
-    · rw [dif_neg hvl]
+    · rw [dite_eq_left hvl, ite_eq_right (by simpa using hv hvl)]
+    · rw [dite_eq_right hvl]
       split
       · rename_i h'
         have hnt : v - fn.nvars ∉ fn.thruOn := fun hm => by
           have := isRegionIdx_iff.mpr ⟨h'.1, h'.2, Or.inr hm⟩; rw [hr] at this; cases this
         have hne : v ≠ fn.params.length := fun he =>
           Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hn (he ▸ h'.1))
-        rw [if_neg (by simpa using hnt), if_neg (by simp [hr])]
+        rw [ite_eq_right (by simpa using hnt), ite_eq_right (by simp [hr])]
         simp [sigCtx, hvl, hne, hr]
       · rfl
 
@@ -4939,9 +4939,9 @@ theorem sigCtxT_thruRegion {fn : Fn} {v : Nat} (hn : fn.params.length < fn.nvars
     Nat.not_lt.mpr (Nat.le_of_lt (Nat.lt_of_lt_of_le hn (Nat.le_add_right _ _)))
   have hin : fn.nvars ≤ fn.nvars + v ∧ fn.nvars + v - fn.nvars < fn.params.length :=
     ⟨Nat.le_add_right _ _, by rw [Nat.add_sub_cancel_left]; exact hvl⟩
-  rw [if_neg hne]
-  simp only [dif_neg hge, Nat.add_sub_cancel_left]
-  rw [dif_pos ⟨Nat.le_add_right _ _, hvl⟩, if_pos (by simpa using hv)]
+  rw [ite_eq_right hne]
+  simp only [dite_eq_right hge, Nat.add_sub_cancel_left]
+  rw [dite_eq_left ⟨Nat.le_add_right _ _, hvl⟩, ite_eq_left (by simpa using hv)]
 
 /-- What a `sigCtxT` binding sets is never a destructor's. -/
 theorem sigCtxT_flags {fn : Fn} {v : Nat} {E : Entry} (hv : sigCtxT fn v = some E) :
@@ -4975,7 +4975,7 @@ theorem sigCtxT_wf (fn : Fn) (hn : fn.params.length < fn.nvars) : CtxWF (sigCtxT
         · exact ⟨_, sigCtxT_thruRegion hn hvl ht, rfl⟩
         · refine ⟨if fn.thruOn = [] then regionE else regionS, ?_, by split <;> rfl⟩
           rw [sigCtxT_region hn hvl ht]
-          exact if_pos (by simp [isRegionIdx, Fn.thruOn, hvl, hrg])
+          exact ite_eq_left (by simp [isRegionIdx, Fn.thruOn, hvl, hrg])
     · simp [Entry.vdeps] at hd
     · simp [regionE, Entry.vdeps, Mode.ownSlot] at hd
   · simp only [Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.append_nil,
@@ -5072,7 +5072,7 @@ theorem sigCtxT_anch (fn : Fn) (hn : fn.params.length < fn.nvars) : RootbAnchR (
       refine ⟨rfl, if fn.thruOn = [] then regionE else regionS, ?_, by split <;> rfl, by split <;> rfl⟩
       have hreg' : isRegionIdx fn (fn.nvars + p) = true :=
         isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpv, Or.inl (by simpa using hreg)⟩
-      rw [sigCtxT_region hn h (hpt h)]; exact if_pos hreg'
+      rw [sigCtxT_region hn h (hpt h)]; exact ite_eq_left hreg'
   · unfold resMode at hm; split at hm <;> cases hm
   · simp [regionE] at hm
 
@@ -5285,7 +5285,7 @@ theorem callS_σ_Rd (h : CallH P Γ F x fn args base kv) (v : Var)
   · exact mem_argMem.mpr ⟨a, ha, hint, hd'⟩
 
 /-- AGORA-1316 (stage 4c): ... what its own argument holds. -/
-theorem callS_σ_arg (h : CallH P Γ F x fn args base kv) (v : Var)
+theorem callS_σ_arg (_h : CallH P Γ F x fn args base kv) (v : Var)
     (hv : ¬ (fn.nvars ≤ v ∧ v - fn.nvars ∈ fn.thruOn)) {d : Dep} (hd : d ∈ (callS Γ F fn args base x kv).σ v) :
     (argE Γ (args.getD (v - fn.nvars) 0)).ty ≠ .int ∧ d ∈ coarseMem (argE Γ (args.getD (v - fn.nvars) 0)).held := by
   simp only [callS] at hd
@@ -5422,7 +5422,7 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
       exact ⟨_, this, rfl⟩
     · have := sigCtxT_region hn hvl hvt
       rw [Nat.add_sub_cancel' hle] at this
-      exact ⟨_, by rw [this]; exact if_pos (by rwa [callS_isPi] at hp), by split <;> rfl⟩
+      exact ⟨_, by rw [this]; exact ite_eq_left (by rwa [callS_isPi] at hp), by split <;> rfl⟩
   refine ⟨fun v E hv hm => ?_, fun v E b hv hm => ?_, fun v bh hb => ?_, fun v E hv => ?_,
     fun v hp => hreg v hp, fun v => by simp [callS]⟩
   · rcases sigCtxT_cases hv with ⟨hv, hp1, _⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, rfl⟩
@@ -5535,7 +5535,7 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
         have hnt := h2 (Nat.le_of_lt hgt) hle
         have h0 : fn.thruOn = [] := Classical.byContradiction fun hne => by
           have := sigCtxT_region hn hvl hnt
-          rw [Nat.add_sub_cancel' hle, hv, if_neg hne] at this
+          rw [Nat.add_sub_cancel' hle, hv, ite_eq_right hne] at this
           split at this
           · cases this
           · cases this
@@ -5558,8 +5558,8 @@ theorem sigT_abs (h : CallH P Γ F x fn args base kv) : (callS Γ F fn args base
         thruArgsL_of hvt, ?_, fun hk => ?_⟩
       · show (callS Γ F fn args base x kv).σ v = _
         simp only [callS]
-        rw [if_pos ⟨h'.1, by have := Nat.add_lt_add_left h'.2 fn.nvars; rwa [Nat.add_sub_cancel' h'.1] at this⟩,
-          if_pos (by simpa using hvt)]
+        rw [ite_eq_left ⟨h'.1, by have := Nat.add_lt_add_left h'.2 fn.nvars; rwa [Nat.add_sub_cancel' h'.1] at this⟩,
+          ite_eq_left (by simpa using hvt)]
       · show (fn.params[v - fn.nvars]'h'.2).2.owning = true
         rw [hte]; exact hown
       · -- (the whole of its argument's root: of its type)
@@ -5597,7 +5597,7 @@ theorem canonT_thru (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (hp 
     rw [callS_isPi]; exact isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpl, Or.inr (by simpa using hp)⟩
   have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
     simp only [callS]
-    rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, if_pos (by simpa using hp)]
+    rw [ite_eq_left ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, ite_eq_left (by simpa using hp)]
     simp
   have hd : (⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ : Dep) ∈
       ((callS Γ F fn args base x kv).liftE p
@@ -5626,7 +5626,7 @@ theorem canonT_thru_eq (h : CallH P Γ F x fn args base kv) {p : Nat} {t : Ty} (
     rw [callS_isPi]; exact isRegionIdx_iff.mpr ⟨Nat.le_add_right _ _, by simpa using hpl, Or.inr (by simpa using hp)⟩
   have hσ : (callS Γ F fn args base x kv).σ (fn.nvars + p) = [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
     simp only [callS]
-    rw [if_pos ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, if_pos (by simpa using hp)]
+    rw [ite_eq_left ⟨Nat.le_add_right _ _, Nat.add_lt_add_left hpl _⟩, ite_eq_left (by simpa using hp)]
     simp
   have hreg : (callS Γ F fn args base x kv).subD ⟨(callS Γ F fn args base x kv).ρ (fn.nvars + p), .self⟩ =
       [⟨argRootOf Γ (args.getD p 0), (argKindOf Γ (args.getD p 0)).coarse⟩] := by
@@ -6287,9 +6287,9 @@ theorem rrL_wps (h : CallH P Γ F x fn args base kv) {L : List Dep}
   obtain ⟨pm, t⟩ := p
   cases hc : fn.thruOn.contains j
   · left
-    refine ⟨by cases pm <;> simp [hc], fun t' _ => by rw [Nat.zero_add]; exact h.pe_not hc⟩
+    refine ⟨by cases pm <;> simp, fun t' _ => by rw [Nat.zero_add]; exact h.pe_not hc⟩
   · cases pm with
-    | inp => exact Or.inr ⟨t, rfl, by simp [hc], by simpa [List.contains_eq_mem] using hc⟩
+    | inp => exact Or.inr ⟨t, rfl, by simp, by simpa [List.contains_eq_mem] using hc⟩
     | sink => exact Or.inl ⟨rfl, fun _ h => by cases h⟩
     | inout b => exact Or.inl ⟨rfl, fun _ h => by cases h⟩
 
@@ -6393,7 +6393,7 @@ theorem inout_held (h : CallH P Γ F x fn args base kv) {i : Nat} {Ei : Entry} (
     · obtain ⟨⟨r, k0⟩, hrk, rfl⟩ := List.mem_map.mp hd0
       rcases hheld _ hrk with hreg | hout
       · have hnp' := RSetup.subD_kept h.sOK hdd rfl
-        simp only [callS, keptRen_none] at hnp'
+        simp only [callS] at hnp'
         have hreg' := isOutRegion.reg hreg; simp only at hreg'; rw [hnp'] at hreg'; cases hreg'
       · obtain ⟨⟨hrl, hrm⟩, _⟩ := (h.fnok.2.2.2.2.2.2.2.2.2.1 _ hout)
         simp only [Dep.ren, callS]
@@ -8337,7 +8337,7 @@ theorem σ_nil_of_thru (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = 
 
 /-- AGORA-937 (3d, route U): a call that passes views of memory its callee
     changes strictly inside the elements sets the body up ready for it. -/
-theorem thruReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (ht : fn.body.Thru P) (hc : CallThruOK P Γ F fn args) :
+theorem thruReady (h : CallH P Γ F x fn args base kv) (_hton : fn.thruOn = []) (ht : fn.body.Thru P) (hc : CallThruOK P Γ F fn args) :
     (callS Γ F fn args base x kv).ThruReady := by
   obtain ⟨hcalls, -, hnr, hreg, hio, hw, hton⟩ := hc
   have has : ∀ a ∈ args, ∃ E0, Γ a = some E0 := fun a ha => by
@@ -8367,7 +8367,7 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (
     have hul : u < fn.nvars + fn.params.length := by
       have := Nat.add_lt_add_left hlt fn.nvars; rwa [← hu'] at this
     simp only [callS]
-    rw [ite_cond_eq_true _ _ (eq_true ⟨hle, hul⟩)]
+    rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨hle, hul⟩)]
     simp only [hton, List.contains_nil, Bool.false_eq_true, ↓reduceIte]
     -- (AGORA-374: a region stands for views and handles, which name no index)
     split
@@ -8495,7 +8495,7 @@ theorem thruReady (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = []) (
   · -- the root: a live owned `Vec` of the frame
     refine ⟨Er.clean, ?_, by rw [clean_live]; exact hl, by rw [clean_mode]; exact hmo, ?_⟩
     · simp only [callS]
-      rw [if_neg (fun ⟨v, hv⟩ => hnρ v hv)]
+      rw [ite_eq_right (fun ⟨v, hv⟩ => hnρ v hv)]
       simp [setE, upd_ne _ _ hxw, hEr]
     · refine ⟨by simp [Entry.rvec, clean_ty, hty, Ty.isVec], fun d hd hk => hofE d ?_ hk⟩
       unfold Entry.clean at hd; split at hd
@@ -8803,7 +8803,7 @@ theorem typedInT (h : CallH P Γ F x fn args base none) (hsr : SrcRel P) :
             have hos : ((callS Γ F fn args base x none).subE ((callS Γ F fn args base x none).liftE w Ew)).mode.ownSlot = true := by
               rw [RSetup.subE_mode, RSetup.liftE_mode _ hrb, hm0]; rfl
             have hdh : d ∈ ((callS Γ F fn args base x none).subE ((callS Γ F fn args base x none).liftE w Ew)).held := by
-              rw [Entry.vdeps, if_pos hos, List.nil_append] at hd; exact hd
+              rw [Entry.vdeps, ite_eq_left hos, List.nil_append] at hd; exact hd
             rcases h.inout_held hrb hEih d hdh with hl | ⟨r, hr, hri, hrt, hre⟩
             · intro he; rw [he] at hl; exact absurd hl (Nat.not_lt.mpr (Nat.le_add_right _ _))
             · intro he

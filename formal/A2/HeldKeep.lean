@@ -236,7 +236,7 @@ def K4 : Ctx := setE K2 2 (ghostE .int 0)
 def Eb : Entry := Ea .int
 
 theorem callRes_eq : callRes K4 (heldFn .int) [0] = Eb := by
-  simp [callRes, heldFn, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
+  simp [callRes, heldFn, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
     argNames, nameDeps, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, Eb, Ea]
 
 theorem K4_noRootb : NoRootb K4 :=

@@ -97,7 +97,9 @@ fi
 printf '@ main → i { ^ 0 }\n' > "$tmp/alone.nu"
 "$NURLC" "$tmp/alone.nu" > "$tmp/alone.ll" || { echo "dcegate: nurlc failed" >&2; exit 1; }
 n_alone=$(grep -c '^@.*private' "$tmp/alone.ll" || true)
-for lib in core/vec core/string std/hashmap std/set ext/regex; do
+# (`simd` functions are compiled where something reaches them, too: the four
+#    modules at the end of the list hold some.)
+for lib in core/vec core/string std/hashmap std/set ext/regex std/encode std/hash_sha512 std/chacha20poly1305 std/mlkem; do
     printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
     "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
     n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)

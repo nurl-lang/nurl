@@ -122,7 +122,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     (Ex := Ea) (Ey := Ed) (Ex1 := Ea) (t := DT) (D := Ed.held)
     (by simp [K4, K3, K2, K1, setE, upd]) rfl rfl (by simp [canDo, Ea]) (by simp) (by simp [K4, setE, upd]) rfl rfl
     (by decide) hmove (by simp [Ed, roots])
-    (by simp [K4, K3, K2, K1, setE, upd, A2.kill, killE, hits, Ed, Ea, Entry.vdeps, Mode.ownSlot])
+    (by simp [K4, K3, K2, K1, setE, upd, A2.kill, killE, hits, Ea, Entry.vdeps, Mode.ownSlot])
     rfl (DtorSafe.of_none (fun v E h => (hK5' v E h).2.1) _ _ _) (fun h => by cases h)
   have hpush2 : StmtT P .none K4 [] (.push 0 3) K5 := by
     refine (fun Γ' (h : StmtT P .none K4 [] (.push 0 3) Γ') (e : Γ' = K5) => e ▸ h) _ hpush ?_
@@ -140,8 +140,8 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
   have hseq := StmtT.seq (P := P) (ξ := .none) rfl hpush2 h4
   -- `@ D { 5 6 }`, bound by `letd` under `D`'s destructor
   have hpair : RhsT K3 [] (.pair 1 2) EP K3 :=
-    RhsT.pair (Ey := intE) (Ez := intE) (by simp [K3, K2, K1, setE, upd]) rfl PushArg.int
-      (by simp [K3, K2, K1, setE, upd]) rfl PushArg.int (by simp [intE, Mode.ownSlot])
+    RhsT.pair (Ey := intE) (Ez := intE) (by simp [K3, K2, setE, upd]) rfl PushArg.int
+      (by simp [K3, setE, upd]) rfl PushArg.int (by simp [intE, Mode.ownSlot])
   have hEd : Entry.arm { EP with ty := .dtor 0 A2.DtorWitness.T, held := [] } = Ed := by
     simp [EP, Ed, Entry.arm, DT, A2.DtorWitness.T, Ty.dtorViews, Ty.holdsView]
   have hE3 := (((hE.exitScope 5).exitScope 4))

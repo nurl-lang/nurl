@@ -110,7 +110,7 @@ theorem Val.simple_of_flat_or_view {v : Val} (h : (Val.flat v || Val.isView v) =
 theorem Val.all_flat_map_int (l : List Nat) : (l.map Val.int).all Val.flat = true := by
   induction l with
   | nil => rfl
-  | cons a l ih => simpa [Val.flat] using ih
+  | cons a l ih => simp [Val.flat]
 
 theorem Val.simple_of_flat {v : Val} (h : Val.flat v = true) : Val.simple v = true := by
   cases v <;> simp_all [Val.simple, Val.flat]

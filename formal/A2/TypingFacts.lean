@@ -61,7 +61,7 @@ theorem KillsOnly.setE_ne {y : Var} {E0 : Entry} {Γ : Ctx} (h : KillsOnly y E0 
 theorem KillsOnly.killNames {y : Var} {E0 : Entry} {Γ : Ctx} (h : KillsOnly y E0 Γ) :
     ∀ ds, KillsOnly y E0 (A2.killNames ds Γ)
   | [] => h
-  | d :: ds => (KillsOnly.killNames h ds).kill _ _ _
+  | _d :: ds => (KillsOnly.killNames h ds).kill _ _ _
 
 theorem KillsOnly.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {E0 : Entry} :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx), y ∉ as → KillsOnly y E0 Γ →

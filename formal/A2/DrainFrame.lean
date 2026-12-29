@@ -210,12 +210,12 @@ theorem Step.panic_spine {P : Prog} {m m1 : Mem} {s : Stmt} (h : Step P m s (.pa
   | scopeP _ _ _ ih | rbindP _ _ ih | scopeDPMoved _ _ ih =>
     cases hr; intro w hw
     simp only [Stmt.spine, List.mem_cons, not_or] at hw
-    simp only [Mem.remove, upd, if_neg hw.1]; exact ih rfl w hw.2
+    simp only [Mem.remove, upd, ite_eq_right hw.1]; exact ih rfl w hw.2
   | frozenP _ ih | giveP _ ih | blockP _ ih => cases hr; exact fun w hw => ih rfl w hw
   | scopeLP _ hR ih =>
     cases hr; intro w hw
     simp only [Stmt.spine, List.mem_cons, not_or] at hw
-    cases hR <;> (simp only [Mem.remove, upd, if_neg hw.1]; exact ih rfl w hw.2)
+    cases hR <;> (simp only [Mem.remove, upd, ite_eq_right hw.1]; exact ih rfl w hw.2)
   | _ => first | (cases hr; exact fun _ _ => rfl) | cases hr
 
 /-- The frozen list a typing holds may grow by a name the statement does
@@ -336,7 +336,7 @@ theorem elem_good {m : Mem} (hh : HeapOK m) {x : Var} {T0 T' e : Val}
   · rw [hM u hu] at hT
     by_cases hux : u = x
     · subst hux
-      unfold upd at hT; rw [if_pos rfl] at hT; cases hT
+      unfold upd at hT; rw [ite_eq_left rfl] at hT; cases hT
       exact hdis i hie hiu
     · rw [upd_ne _ _ hux] at hT
       exact hh.disj x u _ T (Ne.symm hux) hx hT i (hsub.ids i hie) hiu
@@ -410,7 +410,7 @@ theorem drain_elem_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
   rw [← hMdef] at hse' hst
   have hMst : ∀ u, ¬ m.nv ≤ u → M.st u = upd m.st x (some ⟨true, some (.node t c d es)⟩) u := by
     intro u hu
-    simp only [hMdef, Mem.set, upd, if_neg (Nat.ne_of_lt (Nat.lt_of_not_le hu))]
+    simp only [hMdef, Mem.set, upd, ite_eq_right (Nat.ne_of_lt (Nat.lt_of_not_le hu))]
     rfl
   have hge : Good M (m.nv ≤ ·) e := elem_good hi.heap hx hp (.child (List.mem_cons_self ..) (.refl e))
     (ids_head_disj (hi.heap.nodup x _ hx)) hMst
@@ -427,10 +427,10 @@ theorem drain_elem_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : Stm
         simp only [hMdef, Mem.set, upd] at hs
         obtain ⟨-, rfl⟩ := hs; exact hge
       · exfalso
-        simp only [hMdef, Mem.set, upd, if_neg hwn] at hs
+        simp only [hMdef, Mem.set, upd, ite_eq_right hwn] at hs
         by_cases hwx : w = x
         · exact absurd (hwx ▸ hw) (Nat.not_le.mpr hxn)
-        · simp only [if_neg hwx] at hs
+        · simp only [ite_eq_right hwx] at hs
           have := hi.nvSt w (by
             show (m.st w).isSome = true
             rw [show m.st w = { m with nv := m.nv + 1 }.sweepD.st w from rfl, hs]; rfl)
@@ -880,7 +880,7 @@ theorem TruncRun'.truncRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : S
     have hMnv : M.nv = m.nv := by rw [hMdef]; rfl
     have hMst : ∀ u, u ≠ y → M.st u = upd m.st x (some ⟨true, some (.node t c d (es.eraseIdx k))⟩) u := by
       intro u hu
-      simp only [hMdef, bindOut, Mem.set, upd, if_neg hu]
+      simp only [hMdef, bindOut, Mem.set, upd, ite_eq_right hu]
       rfl
     have hxo : ¬ (x = y ∨ m.nv ≤ x) := fun h => h.elim hxy (Nat.not_le.mpr hxn)
     have hge : Good M (fun v => v = y ∨ m.nv ≤ v) es[k] :=
@@ -894,7 +894,7 @@ theorem TruncRun'.truncRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : S
         · cases hv
       · by_cases hwy : w = y
         · subst hwy
-          simp only [hMdef, bindOut, Mem.set, upd, if_pos rfl, Option.some.injEq, Slot.mk.injEq] at hs
+          simp only [hMdef, bindOut, Mem.set, upd] at hs
           obtain ⟨-, rfl⟩ := hs; exact hge
         · exfalso
           rcases hw with hw | hw
@@ -902,7 +902,7 @@ theorem TruncRun'.truncRun {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : S
           rw [hMst w hwy] at hs
           by_cases hwx : w = x
           · exact absurd (hwx ▸ hw) (Nat.not_le.mpr hxn)
-          · simp only [upd, if_neg hwx] at hs
+          · simp only [upd, ite_eq_right hwx] at hs
             exact absurd hw (Nat.not_le.mpr (hi.nvSt w (by rw [hs]; rfl)))
     obtain ⟨hT4, hf4, he4⟩ := Settle.runFrame hP hPc hK' hse hT3 hf0.sweepD
     obtain ⟨hT5, _, he5⟩ := Steps.runFrame hP hPc hK' hrun hT4 hf4
@@ -958,7 +958,7 @@ theorem TruncRun'.truncRunT {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {K : 
     rw [← hMdef] at hse hT3
     have hMnv : M.nv = m.nv := by rw [hMdef]; rfl
     have hMx : M.st x = some ⟨true, some (.node t c d (es.eraseIdx k))⟩ := by
-      simp only [hMdef, bindOut, Mem.set, upd, if_neg hxy]; simp
+      simp only [hMdef, bindOut, Mem.set, upd, ite_eq_right hxy]; simp
     -- the element's frame, typed with `x` frozen
     obtain ⟨F, hF⟩ := hKin hT3
     have hin := hF.seqIn.addSkipD (x := x) (by rw [Mem.sweepD_nv, hMnv]; exact hxn) (Ne.symm hxy)

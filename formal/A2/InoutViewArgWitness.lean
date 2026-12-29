@@ -208,7 +208,7 @@ theorem g_ok : FnOK P g := by
       by simp [intE], by simp [intE], by simp [g]⟩, ?_⟩
   · intro pt hpt
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
-    rcases hpt with rfl | rfl <;> simp [vvi, vi, sl, Ty.ok, Ty.owning, Ty.holdsView, Ty.hasFn]
+    rcases hpt with rfl | rfl <;> simp [vvi, vi, sl, Ty.ok, Ty.owning, Ty.hasFn]
   · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     rcases i with _ | i
     · exact ⟨Ep, hΔ0, rfl, by simp [Ep], by simp [Ep]⟩
@@ -315,7 +315,7 @@ theorem main_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main Δ := by
     (by simp [K3, K2a, K2, K1c, K1, A2.setE, upd]) (by simp) call_ok.back h4.ofNone ((hL4.exitScope 4).endOK _)
     (fun fn hf ho _ => by simp [P] at hf; subst hf; simp [g] at ho)
     (NoRepl.of_noNames fun a ha d hd => by
-      simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at ha
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
       rcases ha with rfl | rfl <;>
         simp [argE, K3, K2a, K2, K1c, K1, A2.setE, upd, Evv, Esv, Entry.vdeps, Mode.ownSlot] at hd <;>
         (subst hd; rfl))

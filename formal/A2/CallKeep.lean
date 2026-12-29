@@ -23,8 +23,7 @@ theorem Expr.rename_congr {f g : Var → Var} (e : Expr) (h : ∀ v ∈ e.vars, 
   induction e <;> simp_all [Expr.rename, Expr.vars]
 
 theorem Rhs.rename_congr {f g : Var → Var} (r : Rhs) (h : ∀ v ∈ r.vars, f v = g v) : r.rename f = r.rename g := by
-  cases r <;> simp only [Rhs.rename, Rhs.vars, List.mem_cons, List.mem_append, List.mem_singleton,
-    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h ⊢
+  cases r <;> simp only [Rhs.rename, Rhs.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h ⊢
   all_goals first
     | (simp only [h]; done)
     | (rw [Expr.rename_congr _ h])
@@ -36,8 +35,7 @@ theorem Rhs.rename_congr {f g : Var → Var} (r : Rhs) (h : ∀ v ∈ r.vars, f 
         Expr.rename_congr e2 (fun v hv => h v (Or.inr hv))])
 
 theorem Edit.rename_congr {f g : Var → Var} (op : Edit) (h : ∀ v ∈ op.vars, f v = g v) : op.rename f = op.rename g := by
-  cases op <;> simp only [Edit.rename, Edit.vars, List.mem_cons, List.mem_append, List.mem_singleton,
-    List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h ⊢
+  cases op <;> simp only [Edit.rename, Edit.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false, forall_eq] at h ⊢
   all_goals first
     | (simp only [h]; done)
     | (rw [Expr.rename_congr _ h])
@@ -340,7 +338,7 @@ theorem fin_weakerK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
     (hΔf : ∀ v E, Δa v = some E → E.dtor = false ∧ E.dbind = false)
     {Γb : Ctx} (hΓb : exitsP fn.params base 0 (callPe Γ fn.params args)
       ((callS Γ F fn args base x (some (j, u, sv))).canon Δa) = Γb)
-    {Er' : Entry} (hl' : Er'.live = true) (hm' : Er'.mode = .own) (ht' : Er'.ty = fn.resTy)
+    {Er' : Entry} (_hl' : Er'.live = true) (_hm' : Er'.mode = .own) (ht' : Er'.ty = fn.resTy)
     (hh' : ∀ d ∈ Er'.held, (Γ d.root).isSome ∧ d ∈ (callRes Γ fn args).held)
     (hro : fn.resOwn = true) (hdv : Er'.ty.dtorViews = false)
     (hg : Γb sv = some (ghostE u (base + fn.params.length))) :

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.26.1] — 2026-12-29
+
+`verify` reads the compiled code again, and 0.26.1 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
+
+### Added
+
+- **`tv` answers for an enum's destructor and a trait object's** (AGORA-1952). An enum's tag must be asked once for each variant that owns something, each payload of it released once by its type's own destructor, and a boxed payload's box freed beside it: a variant never asked, a payload or a box never released or released twice, and one in no journal while a destructor that may panic runs are mismatches. A payload of one pointer whose type has a `% Drop` of the program's own has a box too, and so has a vector; a box is read past the test of its word alone. A trait object's drop has one form, and is read as it is written.
+- **`tv` knows a slot that holds a view for one** (AGORA-1962): a field read in place out of a borrowed value (`: String n . r name`, `r` a parameter), and an element a call lends out of a field. It was `an owning slot with no drop flag`. The slot names the value it is a view of, so a use past that value's release is refused, and so is one of a field read out of a borrowed slot, which was tied to nothing.
+- **`tv` answers for a caller of a function whose result is the caller's on some calls and lent on others** (AGORA-1969). The caller asks at run time which it is, and is read as two paths from there on, one for each answer; the kernel checks both. Where the answer is one for every call, no path is parted, and a getter that hands back a field of its parameter is known to lend it.
+
+Over 4,300 programs 3,109 more functions are `validated`, 340 of them the programs' own, and none is a mismatch. It takes no more time than 0.24.1.
+
+### Fixed
+
+- **`tv` took such a result for the caller's own on every call** (AGORA-1969): with its drop flag always up in the compiled code, which releases a lent value, or always down, which leaks an owned one, the caller was `validated`.
+- **`tv` let go of a view kept in a slot with a drop flag** (AGORA-1969). `: ~ String p ( name_of r ) ? c { = p … } {}`: `p`'s flag is down while it holds a part of `r`, and nothing tied it to `r`, so a use of `p` past `r`'s release was `validated`. The slot is a view of its owner now, on each path it may be one.
+- **A value of a function's own put in a slot whose drop flag is down**, or never set, is `unsupported`: nobody releases it, and the function was `validated`.
+
+- **Four more changes of the compiled code that release wrongly were `validated`** (AGORA-1973), found by changing every line of a function in turn: a slot released, or named in the journal, by the helper of another type; a drop flag that nothing sets; a flag put up over a slot that still holds a view; a literal of fresh values whose flag stays down. Each is `unsupported` now. `tools/ncore/tv/mutate.py` makes those changes, and the selftest runs it over its programs.
+
+- **A function lent a value could release its memory** (AGORA-1973): a field's, or the bytes `string_data` hands back, by `nurl_free` or `nurl_vec_drop` in the compiled code, whatever name of its own the function had given it since, or had put it in and read it out of. What a call does with it is not followed. Such a function was `validated`; it has no answer now.
+
+- **A slot read with nothing stored in it was `validated`** (AGORA-1974) where it owns nothing, a view's: a load that some path from the entry reaches with no store before it is `unsupported` now (`tv_init.nu`; a call the slot's address is handed to counts as a store, whether it stores there or not), and so is one read past its end, or by another type than its own. The slot's own address put into other memory, the panic journal's table included, stores nothing in it. Nine functions whose `defer` or match reads such a slot under a test the reader does not follow lose their answer.
+
+- **A lent text's bytes freed by a function that gets them from a `simd` tier** of the one that hands them back were not seen.
+
+253 functions that were `validated` over those programs have no answer now.
+
 ## [0.26.0] — 2026-12-28
 
 A bundle whose term has a literal of lent parts is checked by 0.26.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` needs the version that made it.

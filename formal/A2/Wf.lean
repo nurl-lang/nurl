@@ -264,7 +264,7 @@ theorem RhsT.wf_takeS {Γ : Ctx} {y : Var} {Ey : Entry} {b : Ty} (h : CtxWF Γ) 
     to `y`'s): the context stays well formed, and what the value holds is
     rooted where the context has roots. -/
 theorem RhsT.wf_move {Γ : Ctx} {y : Var} {Ey : Entry} {τ : Ty} (h : CtxWF Γ)
-    (hy : Γ y = some Ey) (hl : Ey.live = true) (hm : canDo Ey.mode .replace)
+    (hy : Γ y = some Ey) (_hl : Ey.live = true) (hm : canDo Ey.mode .replace)
     (hτ : τ ≠ .int → Ey.ty ≠ .int)
     (hheld : (Ey.ty ≠ .int ∨ Ey.mode = .rootb) → ∀ r ∈ roots Ey.held, ∃ Er, Γ r = some Er ∧ Er.mode.isRoot = true) :
     CtxWF (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) ∧

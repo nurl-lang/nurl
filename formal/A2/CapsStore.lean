@@ -79,7 +79,7 @@ theorem CapsInpAt.remove {m : Mem} {w : Var} (h : CapsInpAt m w) (x : Var) : Cap
 /-- The slots of one store, blocks that are some of the other's. -/
 theorem CapsInpAt.withBlk {m m' : Mem} {w : Var} (h : CapsInpAt m w) (hst : m'.st = m.st)
     (hb : ∀ k bl V, m'.blk k = some bl → bl.pay = some V → ValCapsInp V w) : CapsInpAt m' w :=
-  ⟨fun x o V hx => h.slot (hst ▸ hx), hb⟩
+  ⟨fun _x _o _V hx => h.slot (hst ▸ hx), hb⟩
 
 /-- A block updated to a payload whose packages are clean. -/
 theorem CapsInpAt.updBlk {m : Mem} {w : Var} (h : CapsInpAt m w) {k : Nat} {bl : Blk}

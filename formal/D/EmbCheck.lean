@@ -1338,9 +1338,9 @@ theorem embBX_sound {J : Bool} {P : Prog} {cfg : D.CFG} {own : Var → Bool}
       else embBX J P cfg own rv n (Γ.map XT.toM) a e A KA.toM C KC.toM) = true := h
     by_cases hk : k = 0
     · subst hk
-      rw [if_pos rfl] at h
+      rw [ite_eq_left rfl] at h
       exact .iteL0 (ih h)
-    · rw [if_neg hk] at h
+    · rw [ite_eq_right hk] at h
       exact .iteL hk (ih h)
   | «while» B H e ih =>
     intro Γ s A C KA KC h
