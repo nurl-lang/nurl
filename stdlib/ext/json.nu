@@ -625,26 +625,27 @@ inline @ __json_letter i c → i {
     ^ ? == c 102 12 -1
 }
 
-// The string whose body begins at `body` and has its first backslash at
-// `first`; none where there is a fault in it.
-@ __jp_escaped inout JsonParser p i body i first → ?String {
-    : ( Slice u ) src . p src
-    : i len ( slice_len [u] src )
-    // Where it ends. (What a backslash takes with it does not end it.)
+// Where the string ends whose first backslash is at `first`: at its closing
+// quote; -1 where a control byte or the text's end comes before that. (What a
+// backslash takes with it does not end it.)
+@ _json_body_end ( Slice u ) src i first → i {
     : ~ i end first
     ~ != 34 ( slice_byte src end ) {
-        ? != 92 ( slice_byte src end ) { ^ @ ?String { F ( string_new ) } } {}
+        ? != 92 ( slice_byte src end ) { ^ -1 } {}
         = end ( slice_index_unquoted src + end 2 34 )
-        ? < end 0 { ^ @ ?String { F ( string_new ) } } {}
+        ? < end 0 { ^ -1 } {}
     }
-    // No escape is shorter than what it stands for. (Copies are of whole
-    // registers.)
-    : ( Vec u ) out ( vec_with_cap [u] + - end body 17 )
-    ( vec_set_len [u] out + - end body 16 )
-    : ( Slice u ) w ( slice_from_vec [u] out )
+    ^ end
+}
+
+// The string body from `body` to `end`, its escapes decoded, to place `o0` of
+// `w`: where it ends there, or -1 where an escape is none. It is no longer than
+// it was; sixteen bytes more than that are to be there, as copies are of whole
+// registers.
+@ _json_decode ( Slice u ) src i body i end ( Slice u ) w i o0 → i {
     : i last - end 16
     : ~ i from body
-    : ~ i o 0
+    : ~ i o o0
     ~ T {
         // Up to the next backslash or the end.
         ~ <= from last {
@@ -664,7 +665,7 @@ inline @ __json_letter i c → i {
             = from + from 1
             = o + o 1
         }
-        ? >= from end { break } {}
+        ? >= from end { ^ o } {}
         : i c ( slice_byte src + from 1 )
         : i plain ( __json_letter c )
         ? >= plain 0 {
@@ -673,12 +674,23 @@ inline @ __json_letter i c → i {
             = from + from 2
         } {
             : i u ? == c 117 ( __json_unicode src from ) -1
-            ? < u 0 { ^ @ ?String { F ( string_new ) } } {}
+            ? < u 0 { ^ -1 } {}
             = o ( __json_put_utf8 w o & u 0xFFFFFF )
             = from >> u 24
         }
     }
-    ( vec_truncate [u] out o )
+}
+
+// The string whose body begins at `body` and has its first backslash at
+// `first`; none where there is a fault in it.
+@ __jp_escaped inout JsonParser p i body i first → ?String {
+    : i end ( _json_body_end . p src first )
+    ? < end 0 { ^ @ ?String { F ( string_new ) } } {}
+    // (Room for a register past the text's end.)
+    : ( Vec u ) out ( vec_zeroed [u] + - end body 17 )
+    : i n ( _json_decode . p src body end ( slice_from_vec [u] out ) 0 )
+    ? < n 0 { ^ @ ?String { F ( string_new ) } } {}
+    ( vec_truncate [u] out n )
     = . p pos + end 1
     ^ @ ?String { T ( string_from_vec out ) }
 }

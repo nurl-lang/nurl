@@ -18,6 +18,7 @@ $ `stdlib/std/hash_xxh64.nu`
 $ `stdlib/ext/compress.nu`
 $ `stdlib/ext/csv.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/ext/json_doc.nu`
 $ `stdlib/ext/regex.nu`
 $ `packages/image/src/image.nu`
 
@@ -59,6 +60,36 @@ $ `packages/image/src/image.nu`
     : ~ Walk w @ Walk { 0.0 0 0 }
     ( walk j w )
     ^ ^^ ( f64_to_bits . w sum ) + * . w nodes 1000003 . w bytes
+}
+
+@ walk_doc JsonDoc d JsonAt v inout Walk w → v {
+    = . w nodes + . w nodes 1
+    ?? ( json_at_kind v ) {
+        JkNum → { = . w sum + . w sum ?? ( json_doc_num d v ) { T x → x F → 0.0 } }
+        JkStr → { = . w bytes + . w bytes ( slice_len [u] ( json_doc_str d v ) ) }
+        JkArr → {
+            : i n ( json_at_len v )
+            : ~ JsonAt m ( json_doc_first d v )
+            : ~ i k 0
+            ~ < k n {
+                ( walk_doc d m w )
+                = m ( json_doc_next d m )
+                = k + k 1
+            }
+        }
+        JkObj → {
+            : i n ( json_at_len v )
+            : ~ JsonAt m ( json_doc_first d v )
+            : ~ i k 0
+            ~ < k n {
+                = . w bytes + . w bytes ( slice_len [u] ( json_doc_key d m ) )
+                ( walk_doc d m w )
+                = m ( json_doc_next d m )
+                = k + k 1
+            }
+        }
+        _ → {}
+    }
 }
 
 @ le8 ( Vec u ) d → i {
@@ -144,6 +175,14 @@ $ `packages/image/src/image.nu`
         }
         ^ @ Shot { - ( monotonic_ns ) t0 sum 0 }
     } {}
+    ? != 0 ( nurl_str_eq name `json_doc` ) {
+        : ~ Walk w @ Walk { 0.0 0 0 }
+        ?? ( json_doc ( slice_from_vec [u] data ) ) {
+            T doc → { ( walk_doc doc ( json_doc_root doc ) w ) }
+            F _ → { ( die `json` ) }
+        }
+        ^ @ Shot { - ( monotonic_ns ) t0 ^^ ( f64_to_bits . w sum ) + * . w nodes 1000003 . w bytes 0 }
+    } {}
     ? != 0 ( nurl_str_eq name `json_filter` ) {
         : ( Vec u ) out ( vec_new [u] )
         {
@@ -173,6 +212,18 @@ $ `packages/image/src/image.nu`
     } {}
     ? != 0 ( nurl_str_eq name `deflate` ) {
         : ( Vec u ) z ( deflate data )
+        : i ns - ( monotonic_ns ) t0
+        : ( Vec u ) back ?? ( inflate z ) { T b → b F _ → { ( die `inflate` ) ^ @ Shot { 0 0 0 } } }
+        ^ @ Shot { ns ( crc32 back ) ( vec_len [u] z ) }
+    } {}
+    ? != 0 ( nurl_str_eq name `deflate1` ) {
+        : ( Vec u ) z ( deflate_at data 1 )
+        : i ns - ( monotonic_ns ) t0
+        : ( Vec u ) back ?? ( inflate z ) { T b → b F _ → { ( die `inflate` ) ^ @ Shot { 0 0 0 } } }
+        ^ @ Shot { ns ( crc32 back ) ( vec_len [u] z ) }
+    } {}
+    ? != 0 ( nurl_str_eq name `deflate9` ) {
+        : ( Vec u ) z ( deflate_at data 9 )
         : i ns - ( monotonic_ns ) t0
         : ( Vec u ) back ?? ( inflate z ) { T b → b F _ → { ( die `inflate` ) ^ @ Shot { 0 0 0 } } }
         ^ @ Shot { ns ( crc32 back ) ( vec_len [u] z ) }
