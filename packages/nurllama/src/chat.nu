@@ -1745,10 +1745,11 @@ $ `chatnemo.nu`
     ? == 0 ( nurl_str_len mk ) { ^ -1 } {}
     : ~ i last -1
     : ~ i from 0
-    : s ps ( string_data prompt )
+    : ( Slice u ) pv ( string_bytes prompt )
+    : ( Slice u ) mv ( slice_of_str mk )
     : ~ b more T
     ~ more {
-        : i at ( nurl_str_find_from ps from mk )
+        : i at ( slice_find_bytes pv from mv )
         ? < at 0 { = more F } { = last at = from + at 1 }
     }
     ^ last

@@ -970,16 +970,17 @@ $ `stdlib/core/slice.nu`
         : ~ String full ( string_new )
         : ~ i rsent -1
         : ~ i csent -1
+        : ~ CutScan scan ( _cut_scan_new )
         : ~ b ended F
         : ~ i k 3
         ~ & ! ended < k ( vec_len [String] pos ) {
-            = ended ( _api_take full ( string_data ( vec_at [String] pos k ) ) T open tstyle stops )
-            : Ready r ( _api_ready full T open tstyle stops ended rsent csent )
+            = ended ( _api_take full ( string_data ( vec_at [String] pos k ) ) T open tstyle stops scan )
+            : Ready r ( _api_ready full T open tstyle stops ended rsent csent scan )
             ( __nl_ts_event `R` full . r rfrom . r rupto )
             ( __nl_ts_event `C` full . r cfrom . r cupto )
             = k + k 1
         }
-        : Ready r2 ( _api_ready full T open tstyle stops T rsent csent )
+        : Ready r2 ( _api_ready full T open tstyle stops T rsent csent scan )
         ( __nl_ts_event `R` full . r2 rfrom . r2 rupto )
         ( __nl_ts_event `C` full . r2 cfrom . r2 cupto )
         : Parts pt ( _api_parts full T open tstyle )

@@ -1155,11 +1155,12 @@ $ `stdlib/core/slice.nu`
     : i m ( nurl_str_len pat )
     ? | == m 0 > m n { ^ 0 } {}
     : ( Slice u ) hv ( slice_of_str hay )
+    : ( Slice u ) pv ( slice_of_str pat )
     : ~ i cnt 0
     : ~ i k 0
-    // libc's strstr finds each candidate; only the boundary test is ours.
+    // libc's memmem finds each candidate; only the boundary test is ours.
     ~ <= k - n m {
-        : i at ( nurl_str_find_from hay k pat )
+        : i at ( slice_find_bytes hv k pv )
         ? < at 0 { ^ cnt } {}
         : ~ b lb T
         ? > at 0 { = lb ! ( __ms_grep_alpha ( slice_byte hv - at 1 ) ) } {}

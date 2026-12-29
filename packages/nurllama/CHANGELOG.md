@@ -2,6 +2,23 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.57.1] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **A token of a reply costs the same however long the reply before it**
+  (AGORA-2070). Where the reasoning ends, whether a stop sequence has come and
+  where a call begins was looked for from the start of the reply after every
+  token, on copies of it: 15 seconds in all for a reply of 128,000 tokens, on
+  the thread that feeds the GPU. Now it is a fiftieth of a second.
+
+### Fixed
+
+- With gemma4, the start of a stop sequence is held back from the first byte
+  behind the thought channel; it was looked for from inside the closing tag.
+
 ## [0.57.0] — 2026-12-29
 
 Requires NURL 0.106.0.
