@@ -10276,11 +10276,13 @@ $ `tv_init.nu`
                     // its callers bind the result as a view (__tv_lent_call_view)
                     : ~ b ret_lent F
                     // (AGORA-2051) a clone helper is to make a new value: one that hands back
-                    // what it is given to copy has no answer
-                    ? && && ( string_starts_with . f name `__nurl_clone_` ) > np 0 ( ll_has_reg_tok ls ( string_data ( vec_at [String] . f params 0 ) ) ) {
+                    // what it is given to copy has no answer, but where it is none of an
+                    // option, which owns nothing (tv_clone_fresh_scan has seen it is)
+                    : b back && && ( string_starts_with . f name `__nurl_clone_` ) > np 0 ( nc_is . mr val_reg ( string_data ( vec_at [String] . f params 0 ) ) )
+                    ? & back ! ( ll_map_has . ctx clone_ok fname ) {
                         ^ ( __tv_res_unsup fname `a clone helper that hands back what it is given` )
                     } {}
-                    ? > ( string_len . mr val_reg ) 0 {
+                    ? & ! back > ( string_len . mr val_reg ) 0 {
                         : s rr ( string_data . mr val_reg )
                         ? ( ll_map_has . meta reg_maybe rr ) {
                             // Returning a possible clone: if it carries an owed value, unsupported
@@ -11417,11 +11419,10 @@ $ `tv_init.nu`
     ^ ( nc_is l4 `ret void` )
 }
 
-@ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
-    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+@ __tv_clone_blk LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f LlBlock blk i skip → b {
     : String v ( string_clone ( vec_at [String] . f params 0 ) )
     : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
-    : ( Vec String ) flds ( __tv_named_fields m ( string_data ty ) )
+    : ( Vec String ) flds ? >= skip 0 ( __tv_struct_fields ty ) ( __tv_named_fields m ( string_data ty ) )
     : ( HashMap String i ) ext ( map_new [String i] )
     : ( HashMap String i ) frs ( map_new [String i] )
     // (the results of a fresh clone of the whole value: a map of their own,
@@ -11436,7 +11437,6 @@ $ `tv_init.nu`
     : ( Vec String ) szt ( vec_new [String] )
     : ~ String cur ( string_clone v )
     : ( Vec i ) done ( vec_new [i] )
-    : LlBlock blk ( vec_at [LlBlock] . f blocks 0 )
     : i nl ( vec_len [String] . blk lines )
     : ~ i li 0
     ~ < li nl {
@@ -11455,7 +11455,7 @@ $ `tv_init.nu`
                 // (the one fresh result made is the one handed back)
                 ^ & & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) ) == 1 ( vec_len [String] made )
             } {}
-            ? | ! ( nc_is cur ( string_data rv ) ) == 0 ( vec_len [i] done ) { ^ F } {}
+            ? | ! ( nc_is cur ( string_data rv ) ) & < skip 0 == 0 ( vec_len [i] done ) { ^ F } {}
             : ~ i mi 0
             ~ < mi ( vec_len [String] made ) {
                 ? != 1 ( ll_map_get uses ( string_data ( vec_at [String] made mi ) ) ) { ^ F } {}
@@ -11468,7 +11468,7 @@ $ `tv_init.nu`
             } {}
             : ~ i k 0
             ~ < k nfl {
-                ? & ! ( tv_vec_has_i done k ) ! ( __tv_scalar_only m ( string_data ( vec_at [String] flds k ) ) 0 ) { ^ F } {}
+                ? && && != k skip ! ( tv_vec_has_i done k ) ! ( __tv_scalar_only m ( string_data ( vec_at [String] flds k ) ) 0 ) { ^ F } {}
                 = k + k 1
             }
             ^ T
@@ -11600,6 +11600,44 @@ $ `tv_init.nu`
         = li + li 1
     }
     ^ F
+}
+
+// (AGORA-2051) …of a value there may be none of, `{ i1, A }`, or one or the other, `{ i1, A, E }`:
+// the first field says which is there, and a body of three blocks asks it of `%v` and copies
+// in each way what is there. What is not (`A` where it is false, `E` where it is true) owns
+// nothing, as the type's destructor has it; so a way with nothing to copy hands `%v` back.
+@ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
+    ? != 1 ( vec_len [String] . f params ) { ^ F } {}
+    ? == 1 ( vec_len [LlBlock] . f blocks ) { ^ ( __tv_clone_blk m ctx fidx f ( vec_at [LlBlock] . f blocks 0 ) -1 ) } {}
+    ? != 3 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
+    : ( Vec String ) flds ( __tv_struct_fields ty )
+    : i nfl ( vec_len [String] flds )
+    ? | | < nfl 2 > nfl 3 ! ( nc_is ( string_trim ( vec_at [String] flds 0 ) ) `i1` ) { ^ F } {}
+    : LlBlock hd ( vec_at [LlBlock] . f blocks 0 )
+    ? != 2 ( vec_len [String] . hd lines ) { ^ F } {}
+    // `%t = extractvalue T %v, 0`, and a branch on it
+    : String l0 ( string_trim ( vec_at [String] . hd lines 0 ) )
+    : ~ i rs 0
+    : String tag ?? ( ll_lhs_reg ( slice_of_str ( string_data l0 ) ) rs ) { T r → r F → ( string_new ) }
+    : String rhs ( string_trim ( string_substr l0 rs - ( string_len l0 ) rs ) )
+    ? | == 0 ( string_len tag ) ! ( string_starts_with rhs `extractvalue ` ) { ^ F } {}
+    : ( Vec String ) ps ( __tv_op_parts ( string_data rhs ) 13 )
+    ? != 2 ( vec_len [String] ps ) { ^ F } {}
+    ? | ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) ) ( string_data ( vec_at [String] . f params 0 ) ) ) != 0 ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) ) { ^ F } {}
+    : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . hd lines 1 ) ) )
+    ? | | ! . bc ok ! ( string_eq . bc cond tag ) ( string_eq . bc t_lab . bc e_lab ) { ^ F } {}
+    : ~ i seen 0
+    : ~ i k 1
+    ~ < k 3 {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks k )
+        : b yes ( string_eq . blk label . bc t_lab )
+        ? & ! yes ! ( string_eq . blk label . bc e_lab ) { ^ F } {}
+        ? ! ( __tv_clone_blk m ctx fidx f blk ? yes 2 1 ) { ^ F } {}
+        = seen | seen ? yes 1 2
+        = k + k 1
+    }
+    ^ == seen 3
 }
 
 // Every clone helper of the module proved fresh, to a fixpoint, into the

@@ -1792,6 +1792,24 @@ raw1 a_clone_that_leaves_a_part_as_it_was __nurl_clone_Two "validated 0," '/@__n
 raw1 a_clone_that_puts_the_part_itself_back __nurl_clone_Two "validated 0," '/@__nurl_clone_Two(/,/^}/s/%String %d4, 2/%String %d3, 2/'
 raw1 a_clone_that_puts_one_copy_in_twice __nurl_clone_Two "validated 0," '/@__nurl_clone_Two(/,/^}/s/%String %d4, 2/%String %d1, 2/'
 raw1 a_clone_of_a_vec_with_no_clone_of_its_elements __nurl_clone_Vec__Two "validated 0," '/@__nurl_clone_Vec__Two(/,/^}/s/ptr @__nurl_cloneptr_Two/ptr null/'
+OPC="$D/a_clone_of_what_may_be_none.nu"
+"$NURLC" "$OPC" > "$TMP/raw.ll" && "$NURLC" --emit-core "$OPC" > "$TMP/raw.core"
+OPT=__nurl_clone_w__opt.String; RES=__nurl_clone_w__opt.String.String
+# (by the last line for these: `--fn` of the first name takes the second in too)
+opt1() {  # opt1 <name> <how many are validated, of the two> <sed program>
+  sed "$3" "$TMP/raw.ll" > "$TMP/raw_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/raw.ll" "$TMP/raw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  local n=0 f
+  for f in "$OPT" "$RES"; do
+    "$NURL_CERT" tv "$TMP/raw_e.ll" --sums "$TMP/raw.core" --verbose | grep -q "^unsupported: $f: \|^mismatch: $f " || n=$((n + 1))
+  done
+  if [ "$n" = "$2" ]; then echo "ok: $1"; else echo "FAIL: $1 ($n)"; fail=1; fi
+}
+opt1 a_clone_of_an_option_and_of_one_or_the_other 2 ''
+opt1 a_clone_that_asks_the_wrong_way_round 0 '/@__nurl_clone_w__opt/,/^}/s/label %s, label %n$/label %n, label %s/'
+opt1 a_clone_of_an_option_that_hands_back_what_is_there 0 '/@__nurl_clone_w__opt/,/^}/s/^\(  ret .*\) %ps$/\1 %v/'
+opt1 a_clone_of_one_or_the_other_that_copies_the_first_alone 1 '/@__nurl_clone_w__opt\.String\.String(/,/^}/s/^\(  ret .*\) %es$/\1 %v/'
+opt1 a_clone_that_copies_what_is_not_there 1 '/@__nurl_clone_w__opt\.String\.String(/,/^}/{s/ %v, 2$/ %v, 1/; s/ %ec, 2$/ %ec, 1/}'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

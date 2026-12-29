@@ -9,7 +9,7 @@
 
 ### Added
 
-- **3,338 more functions of 323 programs are `validated`, and none fewer** (AGORA-2051): 209,696 → 213,034. They are the clones nurlc writes, `__nurl_clone_String`, of a `Vec`, of a struct. Their bodies were read already, for their callers; the walk of the helper itself did not know what that found.
+- **5,073 more functions of 323 programs are `validated`, and none fewer** (AGORA-2051): 209,696 → 214,769. They are the clones nurlc writes, `__nurl_clone_String`, of a `Vec`, of a struct. Their bodies were read already, for their callers; the walk of the helper itself did not know what that found. A clone of an option, or of a value that is one thing or another, is read now too: what is there is copied, and what is not owns nothing.
 
 ## [0.29.2] — 2026-12-29
 
