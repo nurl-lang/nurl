@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.10] — 2026-12-29
+
+### Added
+
+- `gpu_pinned_bytes_at` and `gpu_pinned_f32_at`: a part of page-locked memory as
+  the host reads and writes it, as bytes or as f32, so that the CPU can compute
+  over what the device copies from.
+
 ## [0.19.9] — 2026-12-28
 
 ### Changed

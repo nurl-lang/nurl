@@ -13,8 +13,15 @@
 #    2. text       24 greedy tokens, the reference's
 #    3. streaming  FFN matrices kept in RAM (NURLLAMA_STREAM), for a prompt
 #                  longer than one pass over the layers takes: the resident
-#                  model's logits and text to the bit
-#    4. chat       the conversations of tests/muse_chats.json, byte for byte as
+#                  model's logits and text to the bit; and with a part of
+#                  the rows multiplied by the CPU, numpy's logits
+#                  … and the KV cache of a layer that attends a window,
+#                  which keeps its last rows only: a prompt far past them
+#                  against numpy
+#    4. drafts     a random DFlash model beside it: the block it drafts is
+#                  numpy's token for token, and the text with drafts is the
+#                  text without
+#    5. chat       the conversations of tests/muse_chats.json, byte for byte as
 #                  the model's own Jinja template renders them (their `want`;
 #                  held to the template itself given
 #                  MUSE_TEMPLATE=<chat_template.jinja> and python3 with
@@ -45,7 +52,7 @@ if ! "$PY" -c 'import numpy' >/dev/null 2>&1; then echo "  SKIP (python3 with nu
 # (the user's own settings are not the test's: each case names its own)
 unset ${!NURLLAMA_@}
 
-echo "[1/4] build nurllama, make the model; logits against numpy"
+echo "[1/5] build nurllama, make the model; logits against numpy"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
@@ -97,20 +104,37 @@ if [ "$BACKENDS" != cpu ]; then for m in "f32 2e-3" "q 3e-2"; do for w in 1 2 3;
     close "$WORK/o" "$WORK/$1.$w" $2 && ok "$1, prompt $w, the default kernels" || bad "$1, prompt $w, the default kernels"
 done; done; fi
 
-echo "[2/4] greedy text"
+# (a second turn: its first chunk begins behind 49 positions, twice the window
+# and one, where the sliding layers' rows can only move by whole groups of 32)
+if [ "$BACKENDS" != cpu ]; then
+    T1="1a$(printf ' z%.0s' $(seq 23))"; T2="$T1$(printf ' z%.0s' $(seq 290))"
+    PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" serve "$WORK/q.gguf" --port $PORT --ctx 4096 >/dev/null 2>&1 & SRV=$!
+    for i in $(seq 100); do curl -s -m 1 "localhost:$PORT/api/tags" >/dev/null && break; sleep 0.1; done
+    turn() { curl -s -m 60 "localhost:$PORT/v1/completions" -d "{\"prompt\":\"$1\",\"max_tokens\":$2,\"temperature\":0}" | "$PY" -c 'import json,sys; o=json.load(sys.stdin); u=o["usage"]; print(u["prompt_tokens"], u["prompt_tokens_details"]["cached_tokens"], ascii(o["choices"][0]["text"]))' 2>/dev/null; }
+    n1=$(turn "$T1" 1 | cut -d' ' -f1); again=$(turn "$T2" 12)
+    kill -9 $SRV; wait $SRV 2>/dev/null
+    whole=$("$NL" run "$WORK/q.gguf" "$T2" -n 12 --temp 0 --ctx 4096 2>/dev/null | "$PY" -c 'import sys; print(ascii(sys.stdin.buffer.read().decode("utf-8", "replace")[:-1]))')
+    [ "$n1" = 49 ] && [ -n "$whole" ] && [ "$(cut -d' ' -f2 <<<"$again")" = 49 ] && [ "${again#* * }" = "$whole" ] && ok "a chunk behind 49 positions: the text of the whole prompt" || bad "a chunk behind $n1 positions: $again, not $whole"
+fi
+
+echo "[2/5] greedy text"
 for be in $BACKENDS; do for m in f32 q; do
     want=$("$NL" detok "$WORK/$m.gguf" $(cat "$WORK/$m.greedy"))
     got=$(env "$(on $be)" "${F32X[@]}" "$NL" run "$WORK/$m.gguf" "$P1" -n 24 --temp 0 --ctx 1024 2>/dev/null)
     [ -n "$want" ] && [ "$got" = "$want" ] && ok "$m, 24 tokens, $be" || bad "$m, 24 tokens, $be"
 done; done
 
-echo "[3/4] weights streamed from RAM"
+echo "[3/5] weights streamed from RAM"
 if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
     LONG="$P3$P3$P3$P3$P3$P3$P3"
+    export NURLLAMA_STREAM_CPU=0
     for m in f32 q; do
         "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/s1" 2>/dev/null || bad "$m, resident: failed"
         "$NL" logits "$WORK/$m.gguf" "$LONG" --ctx 6000 > "$WORK/s2" 2>/dev/null || bad "$m, resident: failed"
         "$NL" run "$WORK/$m.gguf" "$P1" -n 40 --temp 0 --ctx 1024 > "$WORK/s3" 2>/dev/null || bad "$m, resident: failed"
+        "$PY" $REF logits "$WORK/$m.gguf" "$("$NL" tokenize "$WORK/$m.gguf" "$P3$P3$P3")" > "$WORK/$m.4"
+        env NURLLAMA_G8=0 NURLLAMA_X8=0 "$NL" logits "$WORK/$m.gguf" "$P3$P3$P3" --ctx 6000 > "$WORK/o" 2>/dev/null
+        close "$WORK/o" "$WORK/$m.4" 2e-3 && ok "$m, a prompt its sliding layers keep a third of" || bad "$m, a prompt its sliding layers keep a third of"
         for mb in 1 3 8 $([ $m = f32 ] && echo 11); do
             ran=1
             NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb "$NL" logits "$WORK/$m.gguf" "$P1" --ctx 6000 > "$WORK/t1" 2>"$WORK/err" || ran=0
@@ -122,6 +146,35 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
+    # (what a prompt's last chunk is short of, down to one position, crosses no
+    # more of the bus: every matrix once — and the first few again, sent ahead
+    # for the next evaluation: less than half of them all —, whether the CPU
+    # multiplies too or not)
+    kib() { NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 NURLLAMA_STREAM_CPU=$1 "$NL" logits "$WORK/q.gguf" "$2" --ctx 2048 2>&1 >/dev/null | sed -n 's/.*layer-major prefill: \([0-9]*\) positions.* \([0-9]*\) KiB of streamed.*/\1 \2/p'; }
+    base=$(printf ' z%.0s' $(seq 256)); W="a"; got=""  # (514 positions and on)
+    for k in $(seq 4); do got="$got$(kib 0 "$W$base") $(kib 5 "$W$base")|"; W="$W z"; done
+    # (the sizes are in whole MiB: one more at most)
+    once=$(NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 NURLLAMA_STREAM_CPU=0 "$NL" logits "$WORK/q.gguf" "$P1" --ctx 2048 2>&1 >/dev/null | sed -n 's/.*FFN matrices (\([0-9]*\) MiB).*/\1/p'); once=$((${once:-0} * 1024))
+    [ -n "$(kib 0 "$W$base")" ] && [ "$(echo "$got" | tr '|' '\n' | awk -v once="$once" 'NF==4 && $2==$4 && once>0 && $2>=once && $2<once*3/2' | wc -l)" = 4 ] && ok "a prompt crosses the bus once, whatever its last chunk" || bad "a prompt's streamed KiB: $got"
+    # (the CPU's rows: every count of positions it takes, 16 among them, which
+    # goes to other kernels than fewer do; and one more, which it does not take)
+    far=0; tried=" "; P=a
+    for k in $(seq 40); do
+        I=$("$NL" tokenize "$WORK/q.gguf" "$P"); np=$(echo $I | wc -w); P="$P z"
+        case "$tried" in *" $np "*) continue ;; esac
+        [ "$np" -gt 18 ] && break
+        tried="$tried$np "
+        "$PY" $REF logits "$WORK/q.gguf" "$I" > "$WORK/c.ref"; Q=${P% z}
+        "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.own" 2>/dev/null
+        for c in 3 5 12; do for mb in 3 8; do
+            env "${F32X[@]}" NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=$mb NURLLAMA_STREAM_CPU=$c "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.x" 2>"$WORK/err"
+            NURLLAMA_STREAM=$mb NURLLAMA_STREAM_CPU=$c "$NL" logits "$WORK/q.gguf" "$Q" --ctx 1024 > "$WORK/c.d" 2>/dev/null
+            grep -q "the $c sixteenths" "$WORK/err" && close "$WORK/c.x" "$WORK/c.ref" 5e-6 && close "$WORK/c.d" "$WORK/c.own" 3e-2 || { far=$((far+1)); echo "    $np positions, $c sixteenths, $mb MiB"; }
+        done; done
+    done
+    case "$tried" in *" 16 "*) ;; *) far=$((far+1)); echo "    no prompt of 16 positions" ;; esac
+    [ $far = 0 ] && ok "the CPU multiplies a part of the rows:$tried positions" || bad "the CPU's part of the rows: $far wrong"
+    unset NURLLAMA_STREAM_CPU
     # (planned packed by the look at some of their values, and then not: the
     # load is made again, and they stream as they are)
     "$PY" $REF make "$WORK/odd.gguf" odd || bad "could not make the odd model"
@@ -132,7 +185,44 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
     [ $ran = 1 ] && [ -s "$WORK/t1" ] && cmp -s "$WORK/t1" "$WORK/t2" && [ "${n:-0}" -ge 2 ] && grep -q 'loaded again with none packed' "$WORK/err" && ok "matrices that do not pack as planned: ${n:-0} stream as they are" || { bad "matrices that do not pack as planned (${n:-0} streamed)"; tail -3 "$WORK/err"; }
 fi
 
-echo "[4/4] the chat dialect"
+echo "[4/5] a draft model"
+if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
+    "$PY" $REF draft "$WORK/dflash.gguf"
+    for w in 1 2 3; do
+        P=P$w; I=$("$NL" tokenize "$WORK/q.gguf" "${!P}")
+        want=$("$PY" $REF drafts "$WORK/q.gguf" "$WORK/dflash.gguf" "$I")
+        got=$(env "${F32X[@]}" "$NL" --mtp "$WORK/dflash.gguf" drafts "$WORK/q.gguf" "${!P}" 2>"$WORK/err")
+        [ -n "$want" ] && [ "$got" = "$want" ] && ok "prompt $w: numpy's 15 drafts" || { bad "prompt $w: drafts $got"; echo "    numpy: $want"; tail -1 "$WORK/err"; }
+    done
+    for w in 1 3; do
+        P=P$w
+        "$NL" --mtp off run "$WORK/f32.gguf" "${!P}" -n 400 --temp 0 --ctx 2048 > "$WORK/a" 2>/dev/null; ra=$?
+        "$NL" --mtp "$WORK/dflash.gguf" run "$WORK/f32.gguf" "${!P}" -n 400 --temp 0 --ctx 2048 > "$WORK/b" 2>"$WORK/err"; rb=$?
+        [ "$ra$rb" = 00 ] && [ -s "$WORK/a" ] && cmp -s "$WORK/a" "$WORK/b" && grep -q 'draft model .* on ' "$WORK/err" && ok "prompt $w: 400 tokens with drafts, the same text" || bad "prompt $w: another text with drafts"
+    done
+    # (a conversation goes on: as much of it is still there after a reply whose
+    # last drafts were refused as after one without drafts, the reply included)
+    for d in off "$WORK/dflash.gguf"; do
+        PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" --mtp "$d" serve "$WORK/f32.gguf" --port $PORT --ctx 4096 >"$WORK/srv.${d##*.}" 2>&1 & SRV=$!
+        for i in $(seq 100); do curl -s -m 1 "localhost:$PORT/api/tags" >/dev/null && break; sleep 0.1; done
+        "$PY" - $PORT "$P3" <<'PYEOF'
+import json, sys, urllib.request
+ms = [dict(role="user", content=sys.argv[2])]
+out = []
+for t in range(4):
+    r = urllib.request.Request("http://localhost:%s/v1/chat/completions" % sys.argv[1], json.dumps(dict(messages=ms, max_tokens=37 + t, temperature=0)).encode(), {"content-type": "application/json"})
+    o = json.load(urllib.request.urlopen(r, timeout=60))
+    ms += [o["choices"][0]["message"], dict(role="user", content="Go on, turn %d." % t)]
+    out.append((o["usage"]["prompt_tokens"], o["usage"]["prompt_tokens_details"]["cached_tokens"]))
+print(out)
+PYEOF
+        kill -9 $SRV; wait $SRV 2>/dev/null
+    done > "$WORK/turns"
+    cat "$WORK/turns" | sed 's/^/    (prompt, still there): /'
+    [ "$(sort -u "$WORK/turns" | wc -l)" = 1 ] && [ "$(wc -l < "$WORK/turns")" = 2 ] && grep -q 'draft model .* on ' "$WORK/srv.gguf" && ok "a conversation's turns with drafts: as much still there as without" || bad "a conversation's turns with drafts"
+fi
+
+echo "[5/5] the chat dialect"
 NC=$("$PY" -c 'import json;print(len(json.load(open("tests/muse_chats.json"))))')
 same=0
 for n in $(seq 0 $((NC-1))); do
@@ -167,6 +257,8 @@ K="$B<atem:invoke name=\"w\"><atem:parameter name=\"city\">{$C<atem:parameter na
 [ "$(parse "$K")" = '["", [["w", {"city": "{", "b": "}"}]]]' ] && ok "a string that begins like an object" || bad "a string that begins like an object: $(parse "$K")"
 K="$(V city "{\"s\":\"$C\"}$C")"
 [ "$(parse "$K")" = "[\"\", [[\"w\", {\"city\": \"{\\\"s\\\":\\\"$C\\\"}\"}]]]" ] && ok "a string that is an object's text, a closing tag in it" || bad "a string that is an object's text: $(parse "$K")"
+M=("<|start|>" "assistant to=user" "<|message|>")
+[ "$("$NL" chat-flow "${M[@]}" A "${M[@]}" B)" = "A"$'\n\n'"B" ] && ok "a message begun before the last one ended" || bad "a message begun early: $("$NL" chat-flow "${M[@]}" A "${M[@]}" B)"
 W4='["", [["w", {"n": 3}], ["g", {"n": 4}]]]'
 [ "$(parse "$B$O</atem:invoke>$G$E" g)" = '["", [["g", {"n": 4}]]]' ] && ok "of two calls, the one to the function the caller chose" || bad "a chosen function: $(parse "$B$O</atem:invoke>$G$E" g)"
 [ "$(parse "Hm. $B$O</atem:invoke>$G$E" +)" = '["Hm.\n\ng {\"n\":4}", [["w", {"n": 3}]]]' ] && ok "a call to a function that was not offered is text" || bad "a function not offered: $(parse "Hm. $B$O</atem:invoke>$G$E" +)"

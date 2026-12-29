@@ -45,7 +45,7 @@ $ `model.nu`
     : b bf | >= ( nurl_str_find nm `BF16` ) 0 >= ( nurl_str_find nm `bf16` ) 0
     : b f16 | >= ( nurl_str_find nm `F16` ) 0 >= ( nurl_str_find nm `f16` ) 0
     : b f32 | >= ( nurl_str_find nm `F32` ) 0 >= ( nurl_str_find nm `f32` ) 0
-    ? != 0 ( nurl_str_starts prefix `mtp` ) {
+    ? | != 0 ( nurl_str_starts prefix `mtp` ) != 0 ( nurl_str_starts prefix `dflash` ) {
         ? | >= ( nurl_str_find nm `Q8_0` ) 0 >= ( nurl_str_find nm `q8_0` ) 0 { ^ 0 } {}
         ? | | bf f16 f32 { ^ 1 } {}
         ^ 2
@@ -74,7 +74,7 @@ $ `model.nu`
 // must be the model's own (when the model's file can be read); the experts'
 // layout is the loader's to check (llm_mtp_misfit's stacked).
 @ __sc_fits s prefix String path inout ScModel mg s cand → b {
-    ? == 0 ( nurl_str_starts prefix `mtp` ) { ^ T } {}
+    ? != 0 ( nurl_str_starts prefix `mmproj` ) { ^ T } {}
     ? ( __sc_open path mg ) {} { ^ T }
     ?? ( gguf_open cand ) {
         T g2 → { ^ == 0 ( string_len ( llm_mtp_misfit . mg gg g2 F ) ) }
@@ -209,7 +209,9 @@ $ `model.nu`
         ? ( file_exists ( string_data sb ) ) { = disp pd ^ sb } {}
         ? ( file_exists ( string_data hb ) ) { = disp pd ^ hb } {}
     } {}
-    ?? ( __sc_find name path `mtp-` mg disp ) {
+    ?? ( __sc_find name path `mtp-` mg disp ) { T f → { ^ f } F → {} }
+    // (a DFlash draft model of its repository)
+    ?? ( __sc_find name path `dflash-` mg disp ) {
         T f → { ^ f }
         F → { ^ ( string_new ) }
     }

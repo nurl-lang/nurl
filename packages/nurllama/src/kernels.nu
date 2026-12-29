@@ -53,6 +53,17 @@ $ `siftkern.nu`
 
 @ lk_w_ok LkW w → b { ^ >= . w gt 0 }
 
+// A weight of type gt, nb bytes at byte `off` of `blk` (as bytes, and for
+// f32 / f16 as floats / halves too).
+// The weight of type `gt` in `nb` bytes of `blk` from byte `off`: its bytes,
+// and the view its kernels read — f32 words, or halves (F16; BF16, read as
+// bfloat16 — its GEMM reads the bytes).
+@ lk_w_at GkBuf blk i off i gt i nb → LkW {
+    ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_view blk / off 4 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
+    ? | == gt 1 == gt 30 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 == gt 30 ) ( gk_buf_none GK_F32 ) } } {}
+    ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
+}
+
 // Record `body` over `c`, append it to `plan`. F (and why, on stderr — a
 // refused kernel is a bug in this file) when it is refused.
 @ _lk_rec GpuKit kit inout GkCall c s name s body i nblocks i block inout ( Vec GkLaunch ) plan → b {
@@ -3364,12 +3375,15 @@ if (tid == 0) {
         // (a q8_0 chunk the tensor-core GEMM takes goes there: at 512
         // positions a 17408-row FFN weight took 64 ms here, ~3 ms there;
         // the same test as that GEMM's, below)
-        : b gemm_q8 & & & & & & == which 2 warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0
+        : b gemm_q8 & & & & & & == which 2 warp >= g_lk_tc 1 ( __lk_gemm_pays kit batch ) >= rows 128 == % xoff 4 0 == % cols 32 0
         // (up to 8 positions the batched warp forms read a row once for
         // all of them: a speculative step's 4-position output projection,
         // 248320 × 5120, took 3.2 ms here and ~1.6 there)
-        : b use_b & ! gemm_q8 | ! warp & >= rows 16384 > batch 8
-        : b use_sp & warp < cols 1024
+        // (a block of 16 on a card without tensor cores: below, eight at a
+        // time, whatever its rows — 3 ms there for 19 here)
+        : b block & & & == which 2 warp > batch 8 ! ( __lk_gemm_pays kit batch )
+        : b use_b & & ! block ! gemm_q8 | ! warp & >= rows 16384 > batch 8
+        : b use_sp & & ! block warp < cols 1024
         ? use_b {
             ? == which 0 {
                 ? warp { ^ ( _lk_rec kit c `nl_mv_f32_b` ( __lk_mv_f32_b ) ( gk_grid rows 64 ) 64 plan ) } {}
@@ -3386,7 +3400,7 @@ if (tid == 0) {
     // a prefill chunk: the tensor-core GEMM (CUDA)
     // (from 128 rows: below one tile, a few blocks on a long K run alone —
     // qwen35's 48-row beta / alpha took 136 µs a chunk as one block)
-    ? & & & & & & warp >= g_lk_tc 1 >= batch g_lk_gemm_min >= rows 128 == % xoff 4 0 == % cols 32 0 | | | | == which 13 == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
+    ? & & & & & & warp >= g_lk_tc 1 ( __lk_gemm_pays kit batch ) >= rows 128 == % xoff 4 0 == % cols 32 0 | | | | == which 13 == which 10 == which 2 == which 9 & == % cols 256 0 | | | == which 3 == which 8 == which 4 == which 11 {
         ? == which 13 { ^ ( _lk_gemm_rec kit c `nl_gemm_mxfp4` ( _lk_gemm_for kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
         : i ggrid * / + rows 127 128 / + batch - g_lk_gemm_n 1 g_lk_gemm_n
         ? == which 10 { ^ ( _lk_gemm_rec kit c `nl_gemm_iq4_nl` ( _lk_gemm_for kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) y yoff rows cols batch 32 sk nsm plan ) } {}
@@ -3411,7 +3425,7 @@ if (tid == 0) {
     } {}
     // several positions: the batched word-wide forms (CUDA), up to 8
     // positions a warp
-    ? & & & & warp | > batch 1 == which 9 == % xoff 4 0 == % cols 256 0 | | | | | | == which 9 == which 3 == which 8 == which 4 == which 11 == which 10 & == which 2 >= rows 2048 {
+    ? & & & & warp | > batch 1 == which 9 == % xoff 4 0 == % cols 256 0 | | | | | | == which 9 == which 3 == which 8 == which 4 == which 11 == which 10 & == which 2 | >= rows 2048 & > batch 8 ! ( __lk_gemm_pays kit batch ) {
         : i nbt ? > batch 8 8 batch
         : i ngr / + batch - nbt 1 nbt
         : i btr ( _lk_bt_r nbt )
@@ -8525,6 +8539,12 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
     ? ( gk_tensor_cores kit ) { ^ ( __lk_gemm bs blkel dq ) } {}
     ^ ( __lk_sgemm g_lk_gemm_n bs blkel dq )
 }
+
+// Does a product over `batch` positions go to the prefill GEMM? The SIMT
+// form's tile is made for a chunk: a draft model's block of 16 on a card
+// without tensor cores took three times what two passes of the batched matvec
+// take.
+@ __lk_gemm_pays GpuKit kit i batch → b { ^ & >= batch g_lk_gemm_min | ( gk_tensor_cores kit ) > batch 16 }
 
 // The positions a grouped experts' GEMM tile takes (lk_moe_sort's tn): a
 // prefill chunk routes ~count·K / n_expert positions to an expert — 16 for
