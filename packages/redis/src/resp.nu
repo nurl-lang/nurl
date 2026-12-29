@@ -263,7 +263,7 @@ $ `stdlib/std/bytes.nu`
                 = next + + next n 2
             } {}
             // (more elements than can be counted never come)
-            ? & == tb 42 >= n 0 { ? > n - 9223372036854775807 . s left { ^ 2 } {} = more - n 1 } {}
+            ? & == tb 42 >= n 0 { = more - n 1 ? > more - 9223372036854775807 . s left { ^ 2 } {} } {}
         } {
             ? == tb 58 { ?? ( __resp_parse_int buf + . s at 1 le ) { T _ → {} F → { ^ 2 } } } {
                 ? & != tb 43 != tb 45 { ^ 2 } {}

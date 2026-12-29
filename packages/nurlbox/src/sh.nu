@@ -32,6 +32,7 @@ $ `stdlib/std/bufio.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
 $ `stdlib/std/hashmap.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/rc.nu`
 $ `stdlib/ext/env.nu`
 $ `bx.nu`
@@ -970,9 +971,7 @@ $ `stdlib/std/process.nu`
     : ?i _old ( map_set [String i] exported ( string_from name ) ? yes 1 0 \ String k → i { ^ ( __sh_hash k ) } \ String a String b → b { ^ ( __sh_same a b ) } )
 }
 
-// Is `name` marked so? What is said of it: 1, 0, or -1 for nothing.
-@ __sh_mark_of ( HashMap String i ) exported s name → b { ^ == 1 ( __sh_said exported name ) }
-
+// What is said of `name`: 1 it is exported, 0 it is not, -1 nothing yet.
 @ __sh_said ( HashMap String i ) exported s name → i {
     ^ ?? ( map_get_with [String i s] exported name \ s q → i { ^ ( hash_string q ) } \ String k s q → b { ^ ( eq_string ( string_data k ) q ) } ) { T v → v F _ → -1 }
 }
@@ -2051,8 +2050,8 @@ $ `stdlib/std/process.nu`
         : ~ b more T
         ~ more {
             = more F
-            : String l ( read_line )
-            = eof & == ( string_len l ) 0 ( stdin_eof )
+            : String l ( string_new )
+            = eof ! ( __sh_read_line l )
             : ( Slice u ) lv ( string_bytes l )
             : i ln ( string_len l )
             : ~ i k 0
@@ -2798,74 +2797,44 @@ $ `stdlib/std/process.nu`
 
 // ── The applet ────────────────────────────────────────────────────
 
+// The next line of stdin goes onto `line`; F when stdin ended before its
+// newline. Not a byte behind the line is taken, as whatever reads next, in this
+// process or another, begins there: a file is read ahead and set back, and
+// anything else is read byte by byte.
+@ __sh_read_line String line → b {
+    : b file >= ( lseek # i32 0 0 # i32 1 ) 0
+    : ( Vec u ) got ( vec_new [u] )
+    : ~ i ask 128
+    ~ T {
+        ( vec_clear [u] got )
+        : i n ( posix_read_append 0 got ? file ask 1 )
+        ? <= n 0 { ^ F } {}
+        : i nl ?? ( bytes_find_byte got # u 10 ) { T at → at F → -1 }
+        : i take ? < nl 0 n nl
+        ( string_push_window line ( slice_from_vec [u] got ) 0 take )
+        ? >= nl 0 {
+            ? < + nl 1 n { : i _at ( lseek # i32 0 - + nl 1 n # i32 1 ) } {}
+            ^ T
+        } {}
+        ? < ask 65536 { = ask * ask 2 } {}
+    }
+}
+
 @ __sh_interactive inout ShStateImpl st → i {
-    : ~ String line ( string_new )
     ~ == 0 . st exiting {
         ( nurl_print `$ ` )
         ( flush )
-        = line ( read_line )
-        ? & == ( string_len line ) 0 ( stdin_eof ) { = . st exiting 1 } {
-            ? > ( string_len line ) 0 {
-                : i _r ( __sh_run_string st ( string_data line ) )
-            } {}
-        }
+        : String line ( string_new )
+        : b whole ( __sh_read_line line )
+        ? > ( string_len line ) 0 {
+            : i _r ( __sh_run_string st ( string_data line ) )
+        } {}
+        ? ! whole { = . st exiting 1 } {}
     }
     ^ . st exit_code
 }
 
-// How many shells run in this process, one in the other.
-: ~ i g_sh_running 0
-
-// A shell in a shell runs in a process of its own (bx_dispatch), except on a
-// machine that has none. There what it did to the environment and the
-// directory is undone behind it.
 @ ap_sh ( Vec String ) argv → i {
-    ? == g_sh_running 0 {
-        = g_sh_running 1
-        : i rc ( __sh_main argv )
-        = g_sh_running 0
-        ^ rc
-    } {}
-    : ( Vec String ) found ( env_list )
-    : ?String dir ?? ( env_cwd ) { T d → @ ?String { T d } F _ → @ ?String { F } }
-    = g_sh_running + g_sh_running 1
-    : i rc ( __sh_main argv )
-    = g_sh_running - g_sh_running 1
-    ( __sh_env_back found )
-    ?? dir { T d → { ?? ( env_chdir ( string_data d ) ) { T _ → {} F _ → {} } } F → {} }
-    ^ rc
-}
-
-// The environment as `found` has it, every entry `NAME=value`.
-@ __sh_env_back ( Vec String ) found → v {
-    : ( HashMap String i ) had ( map_new [String i] )
-    : ~ i k 0
-    ~ < k ( vec_len [String] found ) {
-        ( __sh_mark had ( string_data ( vec_at [String] found k ) ) T )
-        = k + k 1
-    }
-    // What is there now and was not so before goes, and what was is set again.
-    : ( Vec String ) now ( env_list )
-    = k 0
-    ~ < k ( vec_len [String] now ) {
-        : String e ( vec_at [String] now k )
-        ? ! ( __sh_mark_of had ( string_data e ) ) {
-            ?? ( env_unset ( nurl_str_slice ( string_data e ) 0 ( nurl_str_find ( string_data e ) `=` ) ) ) { T _ → {} F _ → {} }
-        } { ( __sh_mark had ( string_data e ) F ) }
-        = k + k 1
-    }
-    = k 0
-    ~ < k ( vec_len [String] found ) {
-        : s e ( string_data ( vec_at [String] found k ) )
-        : i eq ( nurl_str_find e `=` )
-        ? & > eq 0 ( __sh_mark_of had e ) {
-            ?? ( env_set ( nurl_str_slice e 0 eq ) ( nurl_str_slice e + eq 1 - ( nurl_str_len e ) + eq 1 ) ) { T _ → {} F _ → {} }
-        } {}
-        = k + k 1
-    }
-}
-
-@ __sh_main ( Vec String ) argv → i {
     : ~ ShStateImpl st ( __sh_state_new )
     : i n ( vec_len [String] argv )
     : ~ i rc 0

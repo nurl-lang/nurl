@@ -648,6 +648,25 @@ for c in 'env X=1 echo hi; echo after' 'env -i; echo "${HOME:+home}"' 'env X=2 >
 # The options behind the command are the command's.
 for c in 'env X=4 sh -c "echo \$X"' 'env X=1 ls -d /' 'env -u HOME ls -d /' 'xargs echo -n </dev/null; echo after' 'echo a b | xargs -n 1 echo -n; echo' \
     'cd /usr; echo a b | xargs -n 1 sh -c "cd /; echo \$0"; pwd'; do dtsh "$c"; done
+# `read` takes its line and not a byte more: what runs next reads on behind it.
+for i in 'a\nb\nc\n' 'a\nb\nc' 'a\n' ''; do
+    [ "$HAVE_BB" = 1 ] || { SKIP=$((SKIP+1)); break; }
+    for c in 'read x; sh -c "read y; echo child:\$y"; read z; echo "$x:$z"' 'read x; (read y; echo "$y"); read z; echo "$? $x:$z"' 'read x; read y; read z; echo "$? $x:$y:$z"' \
+        'while read l; do echo "<$l>"; done' 'read x; cat | cat' 'read x; env cat'; do
+        want=$(printf "$i" | "$BUSYBOX" sh -c "$c" 2>/dev/null; echo "$?"); got=$(printf "$i" | "$NB" sh -c "$c" 2>/dev/null; echo "$?")
+        [ "$got" = "$want" ] && ok || bad "stdin [$i] $c: got '$got', want '$want'"
+        printf "$i" > "$FX/read.in"
+        got=$("$NB" sh -c "$c" < "$FX/read.in" 2>/dev/null; echo "$?")
+        [ "$got" = "$want" ] && ok || bad "stdin from a file [$i] $c: got '$got', want '$want'"
+    done
+done
+rm -f "$FX/read.in"
+got=$(printf 'read x\nhello\necho "$x"\nsh -c "read y; echo child:\$y"\nthere\necho end' | "$NB" sh 2>/dev/null | tr -d '$ ' | tr '\n' '~')
+[ "$got" = "hello~child:there~end~" ] && ok || bad "a script on stdin, and what it reads: got '$got'"
+# `kill` sends to the processes it is given, and to none where that is no number (0 is the whole group).
+for c in 'kill -9 abc 2>/dev/null; echo "$? still here"' 'kill 99999999 2>/dev/null; echo $?' 'sh -c "kill -- \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
+# A child that a signal ends: 128 and the signal.
+for c in 'sh -c "kill -9 \$\$" 2>/dev/null; echo $?' 'env sh -c "kill -15 \$\$" 2>/dev/null; echo $?' '/bin/sh -c "kill -15 \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
 # (a class that holds no byte does not hold the last one either)
 for c in 'case "$(printf "\377")" in [z-a]) echo yes;; *) echo no;; esac' 'case "$(printf "\377")" in ["!^"]) echo yes;; *) echo no;; esac'; do dtsh "$c"; done
 # An empty word in quotes is an argument, whatever gave it.

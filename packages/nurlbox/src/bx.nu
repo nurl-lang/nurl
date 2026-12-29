@@ -31,6 +31,7 @@ $ `stdlib/std/bufio.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/posix.nu`
 $ `stdlib/std/process.nu`
+$ `stdlib/ext/env.nu`
 
 // The name diagnostics carry. Set by the dispatcher, so every message
 // reads `rm: cannot remove 'x'` and not `nurlbox: ...`. A `Locked` value
@@ -497,13 +498,15 @@ $ `stdlib/std/process.nu`
 
 // Applets that change the process they run in: a shell its environment and its
 // directory, `env` its environment, or it becomes the program it is given. Run
-// from another applet they get a process of their own.
+// from another applet they get a process of their own, or, on a machine that has
+// none, what they did to the two is undone behind them.
 @ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) ( bx_streq name `env` ) }
 
 // -1 when nobody installed one, which is every caller that is not the
 // multiplexer — a library used on its own has no applet table.
 @ bx_dispatch s name ( Vec String ) argv → i {
-    ? & ( __bx_own_process name ) ( bx_can_fork ) {
+    ? ! ( __bx_own_process name ) { ^ ( __bx_dispatch_here name argv ) } {}
+    ? ( bx_can_fork ) {
         ( flush )
         : i32 pid ( fork )
         ? == # i pid 0 {
@@ -513,7 +516,32 @@ $ `stdlib/std/process.nu`
         } {}
         ? > # i pid 0 { ^ ( posix_wait_exit # i pid ) } {}
     } {}
-    ^ ( __bx_dispatch_here name argv )
+    : ( Vec String ) found ( env_list )
+    : ?String dir ?? ( env_cwd ) { T d → @ ?String { T d } F _ → @ ?String { F } }
+    : i rc ( __bx_dispatch_here name argv )
+    ( __bx_env_back found )
+    ?? dir { T d → { ?? ( env_chdir ( string_data d ) ) { T _ → {} F _ → {} } } F → {} }
+    ^ rc
+}
+
+// The environment as `found` has it, every entry `NAME=value`.
+@ __bx_env_back ( Vec String ) found → v {
+    : ( Vec String ) now ( env_list )
+    : ~ i k 0
+    ~ < k ( vec_len [String] now ) {
+        : s e ( string_data ( vec_at [String] now k ) )
+        ?? ( env_unset ( nurl_str_slice e 0 ( nurl_str_find e `=` ) ) ) { T _ → {} F _ → {} }
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( vec_len [String] found ) {
+        : s e ( string_data ( vec_at [String] found k ) )
+        : i eq ( nurl_str_find e `=` )
+        ? > eq 0 {
+            ?? ( env_set ( nurl_str_slice e 0 eq ) ( nurl_str_slice e + eq 1 - ( nurl_str_len e ) + eq 1 ) ) { T _ → {} F _ → {} }
+        } {}
+        = k + k 1
+    }
 }
 
 @ __bx_dispatch_here s name ( Vec String ) argv → i {

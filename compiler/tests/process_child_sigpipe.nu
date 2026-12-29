@@ -30,5 +30,12 @@ unsafe @ ignore_sigpipe → v { ( signal ( posix_const `SIGPIPE` ) # *u ( posix_
         }
         F e → ( nurl_println ( process_err_name e ) )
     }
+    : ( Vec String ) argv ( vec_new [String] )
+    ( vec_push [String] argv ( string_from `sh` ) )
+    ( vec_push [String] argv ( string_from `-c` ) )
+    ( vec_push [String] argv ( string_from `kill -PIPE $$; echo ignored` ) )
+    : i rc ( process_run_inherit argv 0 )
+    ( nurl_print `inherit: ` )
+    ( say_exit rc )
     ^ 0
 }

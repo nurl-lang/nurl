@@ -4,3 +4,4 @@ EXIT 0
 OUTPUT
 run: ended by the signal
 spawn: ended by the signal
+inherit: ended by the signal

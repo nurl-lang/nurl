@@ -12,6 +12,7 @@
 # ============================================================
 set -u
 COV="${1:?usage: tests/scaling.sh NURL_COV}"
+case "$COV" in /*) ;; */*) COV="$PWD/$COV" ;; esac
 NURL="${NURL:-nurl}"
 command -v valgrind >/dev/null 2>&1 || { echo "scaling: needs valgrind, skipped"; exit 0; }
 WORK="$(mktemp -d -t nurl-cov-scaling.XXXXXX)"

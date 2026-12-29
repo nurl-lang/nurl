@@ -1511,7 +1511,8 @@ raw : ProcChildImpl {
 @ posix_wait_exit i pid → i {
     : ( Vec i32 ) status ( vec_zeroed [i32] 2 )
     ? < # i ( nurl_waitpid # i32 pid # *u ( vec_data [i32] status ) # i32 0 ) 0 { ^ -1 } {}
-    ^ ( nurl_wait_exit_status & # i ( vec_at [i32] status 0 ) 65535 )
+    : i st & # i ( vec_at [i32] status 0 ) 65535
+    ^ ? != 0 ( nurl_wait_is_signaled st ) + 128 ( nurl_wait_term_sig st ) ( nurl_wait_exit_status st )
 }
 
 // execvp(3) of `argv[from]` (looked up in PATH) with arguments

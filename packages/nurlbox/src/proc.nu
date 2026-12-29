@@ -258,28 +258,43 @@ $ `stdlib/core/slice.nu`
     ^ found
 }
 
+// A process as `kill` takes one: a number, or `-` and a process group's.
+@ __is_pid s a → b {
+    : ( Slice u ) t ( slice_of_str a )
+    : i first ? == ( slice_byte t 0 ) 45 1 0
+    : i n ( slice_len [u] t )
+    ? | >= first n > - n first 9 { ^ F } {}
+    : ~ i k first
+    ~ < k n { ? ! ( bx_is_digit ( slice_byte t k ) ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
 @ ap_kill ( Vec String ) argv → i {
     : i n ( vec_len [String] argv )
     : ~ i sig 15
     : ~ i i 1
     : ~ b list F
-    ~ & < i n T {
+    : ~ b opts T
+    ~ & opts < i n {
         : s a ( bx_at argv i )
         : i al ( nurl_str_len a )
         ? & > al 1 == 45 ( nurl_str_get a 0 ) {
             ? ( bx_streq a `-l` ) {
                 = list T
                 = i + i 1
-            } {
-                : i s2 ( __sig_number ( nurl_str_slice a 1 - al 1 ) )
-                ? < s2 0 {
-                    ( bx_err_at a `unknown signal` )
-                    ^ 1
-                } {}
-                = sig s2
-                = i + i 1
-            }
-        } { = i n }
+            } { ? ( bx_streq a `--` ) {
+                    = opts F
+                    = i + i 1
+                } {
+                    : i s2 ( __sig_number ( nurl_str_slice a 1 - al 1 ) )
+                    ? < s2 0 {
+                        ( bx_err_at a `unknown signal` )
+                        ^ 1
+                    } {}
+                    = sig s2
+                    = i + i 1
+                } }
+        } { = opts F }
     }
     ? list {
         : String out ( string_new )
@@ -302,12 +317,17 @@ $ `stdlib/core/slice.nu`
     : ~ i rc 0
     ~ < i n {
         : s a ( bx_at argv i )
-        : i pid ( nurl_str_to_int a )
-        : i32 r ( kill # i32 pid # i32 sig )
-        ? != # i r 0 {
-            ( bx_err_at a `No such process` )
+        // (0 is the whole process group: what is no number must not become it)
+        ? ( __is_pid a ) {
+            : i32 r ( kill # i32 ( nurl_str_to_int a ) # i32 sig )
+            ? != # i r 0 {
+                ( bx_err_at a `No such process` )
+                = rc 1
+            } {}
+        } {
+            ( bx_err_at a `not a process number` )
             = rc 1
-        } {}
+        }
         = i + i 1
     }
     ^ rc
