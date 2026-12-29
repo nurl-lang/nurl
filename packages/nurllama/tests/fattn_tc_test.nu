@@ -34,7 +34,7 @@ $ `src/fattn_tc.nu`
     : ~ i k 0
     ~ < k n { ( vec_set [f] v k ( rnd ) ) = k + k 1 }
     : GkBuf b ( gk_dbuf_new kit n GK_F32 )
-    : b _u ( gk_dbuf_upload kit b v )
+    ? ( gk_dbuf_upload kit b v ) {} { ^ ( gk_buf_none GK_F32 ) }
     ^ b
 }
 
@@ -55,8 +55,10 @@ $ `src/fattn_tc.nu`
     : GkBuf b ( gk_dbuf_new kit * * batch nh hd GK_F32 )
     : GkBuf part ( gk_dbuf_new kit ( lk_fattn_part_len batch nh nkv hd ) GK_F32 )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : b filled & & ( gk_buf_ok q ) ( gk_buf_ok kf ) ( gk_buf_ok vf )
     : ~ b ok ? == kvt 16 & ( lk_kv_put16 kit kc kf 0 kvd * keys kvd p ) ( lk_kv_put16 kit vc vf 0 kvd * keys kvd p )
     & ( lk_kv_putq kit kvt kc kf 0 * keys kvd kvd p ) ( lk_kv_putq kit kvt vc vf 0 * keys kvd kvd p )
+    = ok & ok filled
     : f scale / 4.0 # f hd
     // (causal: the count takes in the first position's own key)
     : i n0 ? == causal 1 + npos0 1 npos0
@@ -79,8 +81,9 @@ $ `src/fattn_tc.nu`
         : f m ? < u 0.0 - 0.0 u u
         : f e ? < u w - w u - u w
         ? > m top { = top m } {}
-        // (a NaN is no number at most the bound)
-        ? <= e far {} { = far e }
+        ? > e far { = far e } {}
+        // (a NaN fails the case, whatever comes after it)
+        ? == e e {} { = ok F }
         = k + k 1
     }
     : f rel ? > top 0.0 / far top 1.0
@@ -112,7 +115,8 @@ $ `src/fattn_tc.nu`
     ( nurl_print `text f16 ` ) ( nurl_println ( string_data ( sha256_hex ( string_data ( _fa_tc_body 16 256 1 ) ) ) ) )
     ( nurl_print `text q4 ` ) ( nurl_println ( string_data ( sha256_hex ( string_data ( _fa_tc_body 4 256 1 ) ) ) ) )
     : GpuKit kit ( gk_open_best )
-    ? & ( gk_tensor_cores kit ) ( lk_fattn_tc_ok kit 16 8 2 128 64 ) {} { ( nurl_println `no tensor cores` ) ^ 0 }
+    // (only the card may be a reason to skip: shapes the kernel refuses fail)
+    ? ( gk_tensor_cores kit ) {} { ( nurl_println `no tensor cores` ) ^ 0 }
     : ~ i t 0
     ~ < t 2 {
         : i kvt ? == t 0 16 4
@@ -130,6 +134,10 @@ $ `src/fattn_tc.nu`
         }
         = t + t 1
     }
+    // (not eight a block: 3 of 3, 2 of 6, 2 of 5)
+    ( one kit 16 128 18 2 777 100 0 1 0 )
+    ( one kit 4 256 12 1 777 100 200 1 0 )
+    ( one kit 16 64 20 2 0 64 0 1 0 )
     ( one kit 16 128 32 2 32768 4096 0 1 1 )
     ( one kit 16 128 32 8 32768 4096 0 1 1 )
     ( nurl_print_int - g_ran g_bad ) ( nurl_print ` of ` ) ( nurl_print_int g_ran ) ( nurl_println ` within the bound` )

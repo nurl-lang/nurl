@@ -24,8 +24,8 @@ Requires NURL 0.106.0.
 ### Performance
 
 - A prompt's attention runs on the tensor cores for heads of 64 and 128 values
-  too, and for any number of query heads a KV head (AGORA-1951); it did for
-  heads of 256 and up to eight. 4096 positions behind 32 768 f16 rows, 32 heads
+  too, and for more than eight query heads a KV head that divide into blocks
+  of eight or fewer (AGORA-1951); it did for heads of 256 and up to eight. 4096 positions behind 32 768 f16 rows, 32 heads
   of 128 over 8 KV heads, take 29 ms a layer on an RTX 4090 for 254.
 - A verification of drafts goes through the KV rows once for up to four
   positions, not once each: 0.56 ms for 1.40 behind 65 536 rows of a layer of

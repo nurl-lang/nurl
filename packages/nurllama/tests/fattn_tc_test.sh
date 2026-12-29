@@ -33,11 +33,11 @@ if ! env -u LD_LIBRARY_PATH $NURL tests/fattn_tc_test.nu "$WORK/fa" >/dev/null 2
 fi
 ok() { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
-out=$(env -u LD_LIBRARY_PATH "$WORK/fa" 2>&1); rc=$?
+out=$(env -u LD_LIBRARY_PATH -u NURLLAMA_FA_TC -u NURLLAMA_TC "$WORK/fa" 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'
 grep -q '^text f16 8bc7ca8b3eebba33b91774c885aee9057a77211af0dff97329da800c20c11d65$' <<<"$out" && ok "heads of 256, f16 rows: the same text" || bad "heads of 256, f16 rows: another text"
 grep -q '^text q4 2070b115a3adc979eeea933b7e3830c630328ec67dd69d418a7b795fae9d2bf4$' <<<"$out" && ok "heads of 256, q4 rows: the same text" || bad "heads of 256, q4 rows: another text"
 if grep -q '^no tensor cores' <<<"$out"; then echo "  SKIP the comparison (no tensor cores)"
-elif [ $rc -eq 0 ] && grep -q '^102 of 102 within the bound' <<<"$out"; then ok "102 cases as lk_fattn"; else bad "cases that differ (exit $rc)"; fi
+elif [ $rc -eq 0 ] && grep -q '^105 of 105 within the bound' <<<"$out"; then ok "105 cases as lk_fattn"; else bad "cases that differ (exit $rc)"; fi
 echo "== fattn_tc tests: PASS=$PASS FAIL=$FAIL"
 [ $FAIL -eq 0 ]

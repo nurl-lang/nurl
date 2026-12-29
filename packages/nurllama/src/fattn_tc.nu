@@ -296,7 +296,7 @@ if (lb) { ST(out, ob + #0 + 2 * t4, o#1_2 * ib); ST(out, ob + #0 + 2 * t4 + 1, o
     : ~ String o ( string_new )
     ( __fa_say o FT_HEAD [i | * row 32 * hd 12 hd] 0 )
     ? > split 1 {
-        = o ( string_replace ( string_replace o `long long kh = bid / nqt;` `long long kh = bid / nqt / split;` ) `long long j = warp;` `long long j = warp + 8 * (bid / nqt % split);` )
+        = o ( string_replace ( string_replace o `long long kh = bid / nqt;` `long long kh = bid / nqt / split;` ) `long long j = warp;` `long long j = warp + nh / nkv / split * (bid / nqt % split);` )
     } {}
     : ~ i k 0
     ~ < k / hd 16 {
@@ -343,9 +343,17 @@ if (lb) { ST(out, ob + #0 + 2 * t4, o#1_2 * ib); ST(out, ob + #0 + 2 * t4 + 1, o
     ^ o
 }
 
-// The blocks a kv head's query heads take: 8 a block (more warps' registers
-// than that a device does not have).
-@ __fa_tc_split i g → i { ^ ? <= g 8 1 ? == % g 8 0 / g 8 0 }
+// The blocks a kv head's `g` query heads take, as many heads in each: 8 at
+// most (more warps' registers than that a device does not have). 0 when they
+// do not divide so: 11, 13, 17 …
+@ __fa_tc_split i g → i {
+    : ~ i s 1
+    ~ <= s g {
+        ? & == % g s 0 <= / g s 8 { ^ s } {}
+        = s + s 1
+    }
+    ^ 0
+}
 
 // Can lk_fattn_tc take this attention? (CUDA, heads of 128 or 256
 // over q4 or f16 rows, of 64 over f16, a prefill chunk; NURLLAMA_FA_TC=0 or NURLLAMA_TC=0
