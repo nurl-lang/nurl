@@ -7093,6 +7093,8 @@ $ `tv_init.nu`
     : ( HashMap String i ) lit_held ( map_new [String i] )
     // (…and the block that makes each such literal)
     : ( HashMap String i ) lit_made ( map_new [String i] )
+    // (…and one of them loose at a panic point: said at the end, after what is a mismatch)
+    : ~ b loose_new F
     // (a literal no tracked member of which the walk holds, `tmp_roots` 3,
     // that carries no fresh value either: scalars only; as a base it adds
     // no fresh value to what is built on it, review of github#2533)
@@ -7796,7 +7798,7 @@ $ `tv_init.nu`
                             = defer_pp T
                         } {
                             ? ( __tv_args_taken ctx m abs . meta reg_slot line_call ( vec_new [String] ) ) { ^ ( __tv_res_unsup fname `an owed value passed to a callee that releases a parameter its summary lends` ) } {}
-                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
+                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                             : TvOp pop @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops pop )
                             ? ! ( tv_step_abs abs pop ) {
@@ -9578,7 +9580,7 @@ $ `tv_init.nu`
                     ? & & journal != on 0 ( __tv_dropif_can_panic ctx ls ) {
                         : String vpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                         ? > ( string_len vpe ) 0 { ^ ( __tv_res_unsup fname ( string_data vpe ) ) } {}
-                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
+                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                         : TvOp vpp @ TvOp { OP_PANICPT 0 0 }
                         ( vec_push [TvOp] ops vpp )
                         ? ! ( tv_step_abs abs vpp ) {
@@ -9696,7 +9698,7 @@ $ `tv_init.nu`
                         ? & & journal != ( __tv_bool_of meta fv ) 0 ( __tv_dropif_can_panic ctx ls ) {
                             : String dpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                             ? > ( string_len dpe ) 0 { ^ ( __tv_res_unsup fname ( string_data dpe ) ) } {}
-                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
+                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                             : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops dpp )
                             ? ! ( tv_step_abs abs dpp ) {
@@ -10085,7 +10087,7 @@ $ `tv_init.nu`
                     } {}
                     // the deferred panic check, after the sink arguments went over
                     ? defer_pp {
-                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
+                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                         : TvOp dpop @ TvOp { OP_PANICPT 0 0 }
                         ( vec_push [TvOp] ops dpop )
                         ? ! ( tv_step_abs abs dpop ) {
@@ -11135,6 +11137,7 @@ $ `tv_init.nu`
     ? > ( string_len lax_mis ) 0 {
         ^ ( __tv_res_mis_at fname ( string_data lax_mis ) -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
     } {}
+    ? loose_new { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
     ? > ( string_len lax_val ) 0 { ^ ( __tv_res_unsup fname ( string_data lax_val ) ) } {}
 
     // Compact reachable blocks into `0 .. n_reach - 1` and pad all `invs` to `total_slots`
