@@ -2223,8 +2223,9 @@ $ `stdlib/core/slice.nu`
 
 // ── f16 matrices packed without loss (pbf.nu) ───────────────────────────
 
-// A tensor that was planned packed went up as it is; and a load that then ran
-// out of memory is made again with none packed (llm_open_st).
+// A tensor that was planned packed did not pack; and a load that failed then,
+// of memory or because that tensor was to stream, is made again with none
+// packed (llm_open_st).
 : ~ b g_lm_pack_fell F
 
 : ~ b g_lm_pack_off F
@@ -3370,9 +3371,10 @@ $ `stdlib/core/slice.nu`
             ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok aux ) { ^ @ LmW { none 0 } } {}
             ^ ( __lm_ws_keep m gg t w s0 gt nb aux )
         } {}
-        // (it does not pack: a slot has no room for it as it is)
+        // (it does not pack, and a slot has no room for it as it is: the load
+        // is planned anew with none packed — llm_open_st)
         = g_lm_pack_fell T
-        ^ @ LmW { ( __lm_upload m gg name ) 0 }
+        ^ @ LmW { none 0 }
     } {}
     : b rpk & ( lk_repacked gt ) == % . t d0 32 0
     : GkBuf raw ? rpk ( gk_dbuf_new . m kit nw GK_F32 ) ( mem_dup s0 )
@@ -3764,7 +3766,7 @@ $ `stdlib/core/slice.nu`
     ? g_lm_pack_fell {
         = g_lm_pack_off T
         = g_lm_mtp_up F
-        ( nurl_eprintln `[nurllama] the model does not fit with some matrices not packed as planned: loaded again with none` )
+        ( nurl_eprintln `[nurllama] some matrices did not pack as planned: the model is loaded again with none packed` )
         ?? ( __llm_open_st1 path weights want_ctx F ) {
             T h → { ^ @ !Llm String { T h } }
             F e → { = why e }
@@ -4385,8 +4387,10 @@ $ `stdlib/core/slice.nu`
     }
     = . m w_output @ LmW { ( __lm_upload_pk m gg `output.weight` ) 0 }
     ? ( __lm_w_ok . m w_output ) {} {
-        // tied embeddings: reuse token_embd as the output projection
-        = . m w_output @ LmW { ( __lm_upload m gg `token_embd.weight` ) 0 }
+        // tied embeddings: reuse token_embd as the output projection — of a
+        // model that has none of its own, not of one whose own did not load
+        : b own | >= ( gguf_find_tensor gg `output.weight` ) 0 ?? . m st { T ss → ( _lm_st_supplies m ss `output.weight` ) F → F }
+        ? own {} { = . m w_output @ LmW { ( __lm_upload m gg `token_embd.weight` ) 0 } }
         ? ( __lm_w_ok . m w_output ) {} { = ok F }
     }
     // RoPE frequency factors (rope_freqs.weight, rope.dimension_count / 2

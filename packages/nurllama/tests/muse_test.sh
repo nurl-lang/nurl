@@ -122,6 +122,14 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
+    # (planned packed by the look at some of their values, and then not: the
+    # load is made again, and they stream as they are)
+    "$PY" $REF make "$WORK/odd.gguf" odd || bad "could not make the odd model"
+    ran=1
+    NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 "$NL" logits "$WORK/odd.gguf" "$P1" --ctx 1024 > "$WORK/t1" 2>"$WORK/err" || ran=0
+    NURLLAMA_PACK=0 NURLLAMA_STREAM=8 "$NL" logits "$WORK/odd.gguf" "$P1" --ctx 1024 > "$WORK/t2" 2>/dev/null || ran=0
+    n=$(sed -n 's/.*device: \([0-9]*\) of its FFN matrices.*/\1/p' "$WORK/err" | tail -1)
+    [ $ran = 1 ] && [ -s "$WORK/t1" ] && cmp -s "$WORK/t1" "$WORK/t2" && [ "${n:-0}" -ge 2 ] && grep -q 'loaded again with none packed' "$WORK/err" && ok "matrices that do not pack as planned: ${n:-0} stream as they are" || { bad "matrices that do not pack as planned (${n:-0} streamed)"; tail -3 "$WORK/err"; }
 fi
 
 echo "[4/4] the chat dialect"
