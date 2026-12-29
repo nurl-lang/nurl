@@ -2,6 +2,20 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.53.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A Qwen4 step's kernels take about 14 % less time, their results the same to
+  the bit (AGORA-2010): its q8_0 experts run in two launches for four, its
+  softmax router picks by warp shuffles, what the int8 products read is
+  quantised by the kernel that writes it, and several small kernels no longer
+  wait for one read after another. `nurllama bench` on Qwen4-35B-A3B Q8_0 and an
+  RTX 4090 decodes at 113 tok/s for 99. A step of any model with q8_0 experts
+  and a SwiGLU, or a softmax router of up to 256, gets its part of it.
+
 ## [0.52.1] — 2026-12-29
 
 ### Changed
