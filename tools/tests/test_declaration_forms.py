@@ -587,6 +587,7 @@ class DeclarationForms(unittest.TestCase):
         r = self.compile_source("% Src [T] { @ first T self → i }\n"
                                 "@ viaobj %Src o → i { ^ ( first o ) }\n")
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[:400])
+        self.assertIn(b"@viaobj(", r.stdout)
         self.assertIsNone(self.clang_verdict(r.stdout))
 
     def test_statement_forms(self):
