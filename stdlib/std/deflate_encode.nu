@@ -24,6 +24,7 @@ $ `stdlib/core/slice.nu`
 // or two literals, the second in bits 23-30 and with bit 31 set.
 
 : i DEFL_TOKENS 32768  // a block's, at the most
+: i DEFL_LAST 48  // so many bytes at the input's end the fast parser leaves
 
 // The symbol of a distance less 1.
 inline @ __defl_dist_sym i x → i {
@@ -58,10 +59,11 @@ inline @ __defl_match i length i dist → i {
     ( Vec i ) seen  // the tokens' counts: by bits 0-8, then by bits 24-28
 }
 
-// (`n`: how long the input is.)
+// (`n`: how long the input is.) A block that is full when the fast parser comes
+// to the input's last DEFL_LAST bytes takes those too.
 @ _defl_new i n → Defl {
     : i tokens ? < n DEFL_TOKENS n DEFL_TOKENS
-    ^ @ Defl { ( vec_zeroed [u] + / n 3 64 ) 0 0 0 ( vec_zeroed [u32] + tokens 8 ) 0 ( vec_zeroed [i] 544 ) }
+    ^ @ Defl { ( vec_zeroed [u] + / n 3 64 ) 0 0 0 ( vec_zeroed [u32] + + tokens DEFL_LAST 8 ) 0 ( vec_zeroed [i] 544 ) }
 }
 
 // ── Codes ────────────────────────────────────────────────────────────
@@ -594,7 +596,7 @@ simd @ __defl_fast inout Defl d ( Slice u ) src ( Slice u32 ) all i from i to �
     : ( Slice i ) seen ( slice_window [i] ( slice_from_vec [i] . d seen ) 0 544 )
     : i size ( slice_len [u] src )
     ? < size 64 { ^ from } {}  // (never: known here, so that no read has to ask)
-    : i last ? < to - size 48 to - size 48
+    : i last ? < to - size DEFL_LAST to - size DEFL_LAST
     : ~ i at from
     ? >= at last { ^ at } {}
     : ~ i n . d n
@@ -1068,7 +1070,7 @@ simd @ __defl_walk inout Defl d inout DeflPlan p ( Slice u ) src i from i count 
     ~ T {
         : i from at
         = at ( __defl_fast d src ( slice_from_vec [u32] heads ) at size )
-        : b end <= - size at 48
+        : b end <= - size at DEFL_LAST
         ? end { = at ( __defl_tail d src at size ) } {}
         ( __defl_block d src from at & last end )
         ? end { ^ } {}

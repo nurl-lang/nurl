@@ -113,6 +113,37 @@ $ `stdlib/std/deflate.nu`
         ? ! ( same here there ) { ( nurl_println `windows differ` ) } {}
         = k + k 1
     }
+    // Random bytes: as many tokens as there can be, and a block that is nearly
+    // full where the fast parser comes to the last bytes.
+    : ( Vec u ) noise ( text 1 65600 )
+    = k 65600
+    ~ > k 65500 {
+        ( vec_truncate [u] noise k )
+        ?? ( inflate ( deflate_at noise 1 ) ) {
+            T back → { ? ! ( same back noise ) { ( nurl_println `WRONG in noise` ) } {} }
+            F e → ( nurl_println ( deflate_err_name e ) )
+        }
+        = k - k 7
+    }
+    // A limit a little below what the stream holds, wherever the decoder's
+    // chunks happen to end; with other bytes behind the stream.
+    : ( Vec u ) limited ( text 1 50000 )
+    ~ < ( vec_len [u] limited ) 108000 { ( vec_push [u] limited # u ? == 0 % ( vec_len [u] limited ) 1499 66 65 ) }
+    = k 108000
+    ~ > k 106300 {
+        ( vec_truncate [u] limited k )
+        : ( Vec u ) z ( deflate limited )
+        ( bytes_extend_str z `and what comes after the stream` )
+        ?? ( inflate_prefix_max z 0 - k 1 ) {
+            T _ → ( nurl_println `past the limit` )
+            F _ → {}
+        }
+        ?? ( inflate_prefix_max z 0 k ) {
+            T whole → { ? ! ( same . whole bytes limited ) { ( nurl_println `WRONG at the limit` ) } {} }
+            F e → ( nurl_println ( deflate_err_name e ) )
+        }
+        = k - k 19
+    }
     // A damaged stream: an error or other bytes, never more than asked for.
     : ( Vec u ) plain ( text 0 70000 )
     : ( Vec u ) z ( deflate plain )

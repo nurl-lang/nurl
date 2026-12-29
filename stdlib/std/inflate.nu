@@ -757,7 +757,8 @@ inline @ __infl_rare inout InflAt a ( Slice u ) w ( Slice i ) code ( Slice u32 )
 }
 
 // Symbols by the third table, a chunk of output at the most: INFL_KEEP bytes
-// have gone before, a chunk and INFL_SLOP are free, and no limit lies there. T
+// have gone before, a chunk and INFL_SLOP are free, and no limit lies in either
+// (the last step may go past the chunk by a match and what comes before it). T
 // at the end of the block.
 simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) dists ( Slice u ) wides → b {
     : ( Slice i ) code ( slice_window [i] codes 0 INFL_CODE_SIZE )
@@ -812,7 +813,7 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     : ~ b wide F
     : ~ b plain == about 0
     ~ == . s err 0 {
-        ? & & & long < . s pos near >= . s at INFL_KEEP | < . s limit 0 <= INFL_CHUNK - . s limit - . s at . s base {
+        ? & & & long < . s pos near >= . s at INFL_KEEP | < . s limit 0 <= + INFL_CHUNK INFL_SLOP - . s limit - . s at . s base {
             : ( Slice i ) code ( slice_window [i] codes 0 INFL_CODE_SIZE )
             ? ! wide {
                 ( __infl_widen x code ( slice_window [i] codes INFL_CODE_SIZE INFL_CODE_SIZE ) ? > about INFL_WIDE_BITS INFL_WIDE_BITS about )
