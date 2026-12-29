@@ -293,8 +293,11 @@ $ `kernels.nu`
     b ok
     i why  // what failed first, when not ok: XC_BAD_…
     i L
-    i part  // of the layer: 1 its mixer, 2 its experts and the FFN beside them; 0: all of it
-    i chunk  // the one being run
+    i part  // of the layer: 1 its mixer, 2 its experts and the FFN beside them; 0: all of it.
+    // Where the router reads what the mixer leaves (__lm_flow_behind), 3 the mixer and the
+    // router, 4 the experts and the FFN beside them
+    i chunk  // the one being run, …
+    i base  // … counted from this one of the pass's: the first the picks are of
     ( Vec i ) es  // from RAM: the experts, …
     ( Vec i ) ss  // … their slots, …
     ( Vec i ) sv  // … and how many batches of copies out must be over before each slot is written
@@ -315,6 +318,7 @@ $ `kernels.nu`
     GkBuf ids  // the picks of the pass's positions, …
     GkBuf wts  // … and their weights
     GkBuf lat  // the experts' input of `win` chunks, a chunk's at its number mod `win`
+    GkBuf inj  // the weights their output goes back into the streams with, the same (qwen4exp)
     i win
     GkBuf map  // a short chunk's picks as slots
     ( Vec GkBuf ) mem  // what these are views of, when not of lent slots
@@ -340,8 +344,8 @@ $ `kernels.nu`
 : i XC_RND 7
 
 @ xc_flow_none → XcFlow {
-    ^ @ XcFlow { F T 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
-        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 )
+    ^ @ XcFlow { F T 0 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
+        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 )
         ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
