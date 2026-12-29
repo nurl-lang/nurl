@@ -103,7 +103,7 @@ if [ "$BACKENDS" != cpu ]; then echo "  the default kernels:"; for m in bf16 las
 
 echo "[3/6] as a checkpoint directory"
 IH=$("$NL" tokenize "$WORK/hf" "$LONG")
-[ "1 $IH" = "$IL" ] && ok "its tokenizer.json: the GGUF's tokens, with no <s> before them, as it says" || bad "the checkpoint's tokens"
+[ "1 $IH" = "$IL" ] && ok "its tokenizer.json: the GGUF's tokens, with no <s> before them, where nothing puts one" || bad "the checkpoint's tokens"
 "$PY" $REF logits "$WORK/bf16.gguf" "$IH" 4 > "$WORK/hf.ref"
 for be in $BACKENDS; do
     env "$(on $be)" "${F32X[@]}" "$NL" logits "$WORK/hf" "$LONG" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"

@@ -180,7 +180,7 @@ def hf(path, out):
     tok = dict(added_tokens=[dict(id=i, content=t, special=True) for i, t in enumerate(toks[:ns])],
                pre_tokenizer=dict(type='Sequence', pretokenizers=[dict(type='Split', pattern=dict(Regex=rx)), dict(type='ByteLevel')]),
                model=dict(type='BPE', vocab={t: i for i, t in enumerate(toks)}, merges=kv['tokenizer.ggml.merges']))
-    for n, x in (('config', cfg), ('tokenizer', tok), ('tokenizer_config', dict(add_bos_token=False))):
+    for n, x in (('config', cfg), ('tokenizer', tok), ('tokenizer_config', dict())):
         with open(os.path.join(out, n + '.json'), 'w') as f:
             json.dump(x, f)
 

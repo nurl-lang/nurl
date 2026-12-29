@@ -362,6 +362,34 @@ $ `deps/safetensor/src/safetensor.nu`
     ^ vv
 }
 
+// Does tokenizer.json put a special token before a text (a post-processor
+// whose template begins with one, alone or in a sequence)?
+@ __hf_begins Json tokj → b { ^ ?? ( json_obj_get tokj `post_processor` ) { T p → ( __hf_begins1 p ) F → F } }
+
+@ __hf_begins1 Json p → b {
+    ? ( json_is_obj p ) {} { ^ F }
+    ?? ( json_obj_get p `single` ) {
+        T s → {
+            ? & ( json_is_arr s ) > ( json_arr_len s ) 0 {
+                ^ ?? ( json_arr_get s 0 ) { T x → ?? ( json_obj_get x `SpecialToken` ) { T _t → T F → F } F → F }
+            } {}
+        }
+        F → {}
+    }
+    ?? ( json_obj_get p `processors` ) {
+        T ps → {
+            ? ( json_is_arr ps ) {} { ^ F }
+            : ~ i k 0
+            ~ < k ( json_arr_len ps ) {
+                ? ?? ( json_arr_get ps k ) { T x → ( __hf_begins1 x ) F → F } { ^ T } {}
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ F
+}
+
 // The id of piece `name` in the vocabulary, or -1.
 @ __hf_id_of HfVocab vv String name → i {
     ? == ( string_len name ) 0 { ^ -1 } {}
@@ -553,8 +581,10 @@ $ `deps/safetensor/src/safetensor.nu`
     ? >= bos 0 { ( gw_kv_u32 w `tokenizer.ggml.bos_token_id` bos ) } {}
     : i pad ( __hf_i cfg `pad_token_id` ( __hf_id_of vv ( __hf_tok_name tc `pad_token` ) ) )
     ? >= pad 0 { ( gw_kv_u32 w `tokenizer.ggml.padding_token_id` pad ) } {}
-    // (one that says nothing leaves it to the split's own rule: tokenizer.nu)
-    ?? ( json_obj_get tc `add_bos_token` ) { T _b → { ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) ) } F → {} }
+    // (where it does not say: none, unless tokenizer.json puts one — then the
+    // split's own rule, tokenizer.nu)
+    : b says ?? ( json_obj_get tc `add_bos_token` ) { T _b → T F → F }
+    ? | says ! ( __hf_begins tokj ) { ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) ) } {}
     ( gw_kv_bool w `tokenizer.ggml.add_eos_token` ( __hf_b tc `add_eos_token` F ) )
     // the chat template: chat_template.jinja, else tokenizer_config.json's
     : String tplp ( __hf_path dir `chat_template.jinja` )

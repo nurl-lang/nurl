@@ -1326,6 +1326,28 @@ $ `chatnemo.nu`
 
 // The JSON-schema type of `fname`'s parameter `pname` in `tools` ("" when
 // the schema does not say).
+// Of a list of types: `string` where it is one of them (a value stays the
+// text it is), else the first that is not null.
+@ __chat_one_type Json ty → String {
+    : ~ String one ( string_new )
+    ? ( json_is_arr ty ) {} { ^ one }
+    : ~ i k 0
+    ~ < k ( json_arr_len ty ) {
+        ?? ( json_arr_get ty k ) {
+            T x → {
+                ? ( json_is_str x ) {
+                    : s n ( json_str_data x )
+                    ? != 0 ( nurl_str_eq n `string` ) { ^ ( string_from n ) } {}
+                    ? & == 0 ( string_len one ) == 0 ( nurl_str_eq n `null` ) { = one ( string_from n ) } {}
+                } {}
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ one
+}
+
 @ _chat_param_type Json tools s fname s pname → String {
     : ~ i k 0
     ~ < k ( json_arr_len tools ) {
@@ -1342,7 +1364,10 @@ $ `chatnemo.nu`
                                             ?? ( json_obj_get pr pname ) {
                                                 T pd → {
                                                     ?? ( json_obj_get pd `type` ) {
-                                                        T ty → { ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {} }
+                                                        T ty → {
+                                                            ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {}
+                                                            ^ ( __chat_one_type ty )
+                                                        }
                                                         F → {}
                                                     }
                                                 }
