@@ -4660,24 +4660,79 @@ $ `tv_init.nu`
     ( string_push_str drop ty )
     ( string_push_str drop ` %v)` )
     ? || || ! ( string_eq ( string_trim ( vec_at [String] ls 0 ) ) cast ) ! ( string_eq ( string_trim ( vec_at [String] ls - n 2 ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
-    : String whole ( __tv_cn_cat3 `%v = load ` ty `, ` )
-    ( string_push_str whole ty )
-    ( string_push_str whole `* %t` )
-    ? == n 4 { ^ ( string_starts_with ( string_trim ( vec_at [String] ls 1 ) ) ( string_data whole ) ) } {}
-    // (as many loads as parts put in, and `%v` the last of those)
-    : ~ i loads 0
-    : ~ i puts 0
-    : ~ b last F
-    : ~ i k 1
-    ~ < k - n 2 {
-        : String l ( string_trim ( vec_at [String] ls k ) )
-        : LlInsert ins ( ll_insertvalue ( string_data l ) )
-        ? . ins ok { = puts + puts 1 = last ( nc_is . ins res `%v` ) } {
-            ? ( __tv_is_load ( string_data l ) ) { = loads + loads 1 } { ? < ( nurl_str_find ( string_data l ) ` = getelementptr ` ) 0 { ^ F } {} }
-        }
+    ^ == - n 2 ( __tv_whole_load m ls 1 `%v` ty `%t` 0 )
+}
+
+// The line past those, from `at`, that load all of the `ty` at the address `from` into `res`, as
+// nurlc writes a load; -1 where they do not. At once; or, of a wide value (__wide_load_ir), each
+// field in its turn from its own place, put into the value at its own index. (Read without
+// blanks: a type's fields are kept so.)
+@ __tv_whole_load LlMod m ( Vec String ) ls i at s res s ty0 s from i deep → i {
+    ? | >= at ( vec_len [String] ls ) > deep 32 { ^ -1 } {}
+    : String l ( __tv_no_blanks ( string_data ( vec_at [String] ls at ) ) )
+    : String tys ( __tv_no_blanks ty0 )
+    : s ty ( string_data tys )
+    : String one ( __tv_cn_cat3 res `=load` ty )
+    ( string_push_str one `,` )
+    ? ( string_starts_with l ( string_data one ) ) {
+        : String typed ( __tv_cn_cat3 ( string_data one ) ty `*` )
+        ( string_push_str typed from )
+        ( string_push_str one `ptr` )
+        ( string_push_str one from )
+        : i n ? ( string_starts_with l ( string_data typed ) ) ( string_len typed ) ? ( string_starts_with l ( string_data one ) ) ( string_len one ) -1
+        // (all of the name, and an alignment at most)
+        ? < n 0 { ^ -1 } {}
+        : String rest ( string_substr l n - ( string_len l ) n )
+        ^ ? | == 0 ( string_len rest ) ( string_starts_with rest `,align` ) + at 1 -1
+    } {}
+    : ( Vec String ) fs ? != 0 ( nurl_str_starts ty0 `{` ) ( __tv_struct_fields ( string_from ty0 ) ) ( __tv_named_fields m ty0 )
+    : i nf ( vec_len [String] fs )
+    ? == nf 0 { ^ -1 } {}
+    : ~ i k at
+    : ~ String acc ( string_from `undef` )
+    : ~ i f 0
+    ~ < f nf {
+        : String ix ( string_new )
+        ( string_push_int ix f )
+        : s fty ( string_data ( vec_at [String] fs f ) )
+        : String place ( __tv_cn_cat3 res `.p` ( string_data ix ) )
+        : String part ( __tv_cn_cat3 res `.f` ( string_data ix ) )
+        // `%res.p<f> = getelementptr inbounds T, ptr %from, i32 0, i32 <f>`
+        : String gep ( __tv_cn_cat3 ( string_data place ) `=getelementptrinbounds` ty )
+        ( string_push_str gep `,ptr` )
+        ( string_push_str gep from )
+        ( string_push_str gep `,i320,i32` )
+        ( string_push_str gep ( string_data ix ) )
+        ? || >= k ( vec_len [String] ls ) ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls k ) ) ) gep ) { ^ -1 } {}
+        = k ( __tv_whole_load m ls + k 1 ( string_data part ) fty ( string_data place ) + deep 1 )
+        ? | < k 0 >= k ( vec_len [String] ls ) { ^ -1 } {}
+        // `%res[.v<f>] = insertvalue T <acc>, F %res.f<f>, <f>`
+        : String to ? == f - nf 1 ( string_from res ) ( __tv_cn_cat3 res `.v` ( string_data ix ) )
+        : String put ( __tv_cn_cat3 ( string_data to ) `=insertvalue` ty )
+        ( string_push_str put ( string_data acc ) )
+        ( string_push_str put `,` )
+        ( string_push_str put ( string_data ( __tv_no_blanks fty ) ) )
+        ( string_push_str put ( string_data part ) )
+        ( string_push_str put `,` )
+        ( string_push_str put ( string_data ix ) )
+        ? ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls k ) ) ) put ) { ^ -1 } {}
+        = acc to
+        = k + k 1
+        = f + f 1
+    }
+    ^ k
+}
+
+@ __tv_no_blanks s t → String {
+    : String o ( string_new )
+    : i n ( nurl_str_len t )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( nurl_str_get t k )
+        ? & != c 32 != c 9 { ( string_push_char o c ) } {}
         = k + k 1
     }
-    ^ && && last > loads 0 == loads puts
+    ^ o
 }
 
 // (AGORA-2055) Is `f` a copy nurlc wrote with a registration in the panic journal? It holds
@@ -4718,6 +4773,21 @@ $ `tv_init.nu`
     ^ @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) }
 }
 
+// What the line `l`, a `getelementptr`, makes the address of: the type, the base and every index.
+// (The base's own type, `T*` or `ptr`, says nothing more.)
+@ __tv_address_of s l → String {
+    : ( Vec String ) ps ( __tv_op_parts l + ( nurl_str_find l ` = getelementptr ` ) 17 )
+    : ~ String o ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ps ) {
+        : String p ( vec_at [String] ps k )
+        ( string_push_str o ( string_data ? == k 1 ( ll_last_word ( string_data p ) ) ( __tv_no_blanks ( string_data p ) ) ) )
+        ( string_push_char o 124 )
+        = k + k 1
+    }
+    ^ o
+}
+
 // (AGORA-2051) Does `f` copy part by part what the runtime has made: the captures of a new
 // environment (a method that copies them), or the elements of a new `Vec` (`nurl_vec_clone`, by
 // a clone helper), and leave what is made so far to nobody where one copy panics? (AGORA-2055:
@@ -4729,8 +4799,10 @@ $ `tv_init.nu`
     // (the places of the captures copied and in no slot of the journal, and their types)
     : ~ ( Vec String ) loose ( vec_new [String] )
     : ~ ( Vec String ) types ( vec_new [String] )
-    // (…the index in the environment of each place, by its register, and those in the journal)
+    // (…the address each register names, as a number, the same for the same one made again; and
+    // the addresses in the journal)
     : ( HashMap String i ) place ( map_new [String i] )
+    : ( HashMap String i ) known ( map_new [String i] )
     : ~ ( Vec i ) held ( vec_new [i] )
     : ~ b over F
     : ~ i k 0
@@ -4748,7 +4820,14 @@ $ `tv_init.nu`
                 } {}
                 : ~ i lse 0
                 ? >= ( nurl_str_find l ` = getelementptr ` ) 0 {
-                    ?? ( ll_lhs_reg ( slice_of_str l ) lse ) { T d → { ( ll_map_set place ( string_data d ) ( _tv_parse_uint ( string_data ( ll_last_word l ) ) ) ) } F → {} }
+                    ?? ( ll_lhs_reg ( slice_of_str l ) lse ) {
+                        T d → {
+                            : String key ( __tv_address_of l )
+                            ? ! ( ll_map_has known ( string_data key ) ) { ( ll_map_set known ( string_data key ) ( map_len [String i] known ) ) } {}
+                            ( ll_map_set place ( string_data d ) ( ll_map_get known ( string_data key ) ) )
+                        }
+                        F → {}
+                    }
                 } {}
                 ? && ( nc_is . c callee `@nurl_journal_forget_slot` ) == 1 ( vec_len [String] . c raw_args ) {
                     = over T
@@ -4767,7 +4846,10 @@ $ `tv_init.nu`
                     ? && && > n 0 ( nc_is ( vec_at [String] loose - n 1 ) ( string_data at ) ) && ( string_ends_with ( vec_at [String] . c raw_args 1 ) ` null` ) ( __tv_jdrop_of m ctx ( vec_at [String] . c raw_args 2 ) ( string_data ( vec_at [String] types - n 1 ) ) ) {
                         : ?String _a ( vec_pop [String] loose )
                         : ?String _t ( vec_pop [String] types )
-                        ( vec_push [i] held ( ll_map_get place ( string_data at ) ) )
+                        // (a place with no address made in the method: none that it takes out)
+                        : i pl ( ll_map_get place ( string_data at ) )
+                        ? < pl 0 { ^ T } {}
+                        ( vec_push [i] held pl )
                     } {}
                 } {}
             } {}

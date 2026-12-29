@@ -1877,9 +1877,13 @@ pnc1 an_environment_with_its_first_capture_in_the_journal "$ONE" '' "$CEN"
 pnc1 an_environment_with_its_first_capture_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(/d}' "$CEN"
 pnc1 an_environment_with_its_first_capture_released_as_another_type "validated 0," '{s/@__jdrop_String/@__jdrop_Num/}' "$CEN"
 pnc1 an_environment_with_its_first_capture_in_the_journal_for_good "validated 0," '{/@nurl_journal_forget_slot(/d}' "$CEN"
+pnc1 an_environment_with_another_address_taken_out_of_the_journal "validated 0," '{s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  %h1 = getelementptr { i64, %String, %Num }, ptr %t, i32 1, i32 1\n  call void @nurl_journal_forget_slot(ptr %h1)/}' "$CEN"
+pnc1 an_environment_with_the_same_address_named_again "$ONE" '{s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  %h1 = getelementptr { i64, %String, %Num }, ptr %t, i32 0, i32 1\n  call void @nurl_journal_forget_slot(ptr %h1)/}' "$CEN"
 # (…and with a release that is given nothing of what is in the slot)
 sed -i '/^define void @__jdrop_String(/,/^}/s/(%String %v)$/(%String zeroinitializer)/' "$TMP/pnc.ll"
 pnc1 an_environment_with_its_first_capture_released_by_name_alone "validated 0," '' "$CEN"
+sed -i '/^define void @__jdrop_String(/,/^}/{s/^  %v = load /  %x = load /; s/(%String zeroinitializer)$/(%String %v)/; s/^  call void @__nurl_fn.drop__String(/  %v = insertvalue %String zeroinitializer, i8* null, 0\n&/}' "$TMP/pnc.ll"
+pnc1 an_environment_with_its_first_capture_loaded_and_not_released "validated 0," '' "$CEN"
 CPF="$D/a_copy_made_for_a_fiber.nu"
 "$NURLC" "$CPF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPF" > "$TMP/pnc.core"
 pnc1 a_copy_a_spawn_makes "$ONE" '' __nurl_clone_Duo
