@@ -1769,6 +1769,8 @@ raw1 a_text_read_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE$RE
 raw1 a_text_read_after_its_release_on_both_ways __nurl_fn.first "validated 0," "$MADE$FORK$FREE\n  br label %w3\nw2:$FREE\n  br label %w3\nw3:$READ/"
 raw1 a_text_loaded_through_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE\n  %ry = load i8, i8* %rx/"
 raw1 a_text_nothing_takes_on_a_way_that_ends_in_no_ret __nurl_fn.first "validated 0," "$MADE$FORK\n  unreachable\nw2:$FREE/"
+raw1 a_text_released_past_a_loop __nurl_fn.first "$ONE" "$MADE\n  %rc = icmp eq i8* %rx, %r2\n  br label %w1\nw1:\n  br i1 %rc, label %w1, label %w2\nw2:$FREE/"
+raw1 a_text_that_goes_round_for_ever __nurl_fn.first "validated 0," "$MADE\n  br label %w1\nw1:\n  br label %w1\nw2:/"
 raw1 a_text_released_on_the_one_way_there_is __nurl_fn.first "$ONE" "${MADE/&/&\\n  %rc = xor i1 true, false}\n  br i1 %rc, label %w1, label %w2\nw1:$FREE\n  br label %w3\nw2:\n  br label %w3\nw3:/"
 raw1 a_text_not_released_on_the_one_way_there_is __nurl_fn.first "validated 0," "${MADE/&/&\\n  %rc = xor i1 true, true}\n  br i1 %rc, label %w1, label %w2\nw1:$FREE\n  br label %w3\nw2:\n  br label %w3\nw3:/"
 
@@ -1788,9 +1790,9 @@ raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," "/^defi
 PNC="$D/a_text_in_hand_where_a_call_may_panic.nu"
 "$NURLC" "$PNC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PNC" > "$TMP/pnc.core"
 pnc1() {  # pnc1 <name> <the last line's start> <sed program> [<function>]
-  local fn="__nurl_fn.${4:-run}"
-  sed "/@__nurl_fn\.${4:-run}(/,/^}/$3" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
-  if cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  local fn="${4:-__nurl_fn.run}"
+  sed "/@${fn//./\\.}(/,/^}/${3:-s/^//}" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   if [ "$2" = "$ONE" ]; then
     if vok "$fn" "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --journal --fn "$fn"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
     return
@@ -1800,8 +1802,8 @@ pnc1() {  # pnc1 <name> <the last line's start> <sed program> [<function>]
 PMADE='%rx = call i8* @__nurl_fn.nurl_str_cat(i8* %.a, i8* %.a)'
 pnc1 a_text_made_and_released_after_the_call_that_may_panic "$ONE" "s/^  %r2 = /  $PMADE$FREE\n&/"
 pnc1 a_text_in_hand_over_a_call_that_may_panic "validated 0," "{s/^  %r0 = /  $PMADE\n&/; s/^  %r2 = /${FREE#\\n}\n&/}"
-pnc1 a_text_released_before_a_release_that_may_panic "$ONE" "s/^  call void @__dropif_Loud(/  $PMADE$FREE\n&/" own
-pnc1 a_text_in_hand_over_a_release_that_may_panic "validated 0," "s/^  call void @__dropif_Loud(.*/  $PMADE\n&$FREE/" own
+pnc1 a_text_released_before_a_release_that_may_panic "$ONE" "s/^  call void @__dropif_Loud(/  $PMADE$FREE\n&/" __nurl_fn.own
+pnc1 a_text_in_hand_over_a_release_that_may_panic "validated 0," "s/^  call void @__dropif_Loud(.*/  $PMADE\n&$FREE/" __nurl_fn.own
 
 # (AGORA-2051) A clone helper makes a new value, and hands it back.
 CLN="$D/a_clone_makes_a_value_of_its_own.nu"
@@ -1839,6 +1841,12 @@ opt1 a_clone_of_an_option_that_hands_back_what_is_there "" '/@__nurl_clone_w__op
 opt1 a_clone_of_one_or_the_other_that_copies_the_first_alone "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/s/^\(  ret .*\) %es$/\1 %v/'
 opt1 a_clone_that_copies_what_is_not_there_in_place_of_what_is "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/{s/ %v, 2$/ %v, 1/; s/ %ec, 2$/ %ec, 1/}'
 opt1 a_clone_of_an_option_that_copies_where_there_is_none "$RES" '/@__nurl_clone_w__opt\.String(/,/^}/{/^n:$/,/^}/s/^  ret \(.*\) %v$/  %np = extractvalue \1 %v, 1\n  %nc = call %String @__nurl_clone_String(%String %np)\n  %ns = insertvalue \1 %v, %String %nc, 1\n  ret \1 %ns/}'
+# …and a part it has made is held by nothing where the copy of the next one panics.
+CPY="$D/a_copy_that_may_stop_with_a_part_made.nu"
+"$NURLC" "$CPY" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPY" > "$TMP/pnc.core"
+pnc1 a_copy_whose_first_part_alone_may_panic "$ONE" '' __nurl_clone_Oud
+pnc1 a_copy_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
+pnc1 a_copy_with_its_parts_made_before_one_is_put_in "validated 0," '{/^  %d2 = /d; s/^\(  %d3 = extractvalue %Oud\) %d2,/\1 %v,/; s/^  %d4 = .*/&\n  %d2 = insertvalue %Oud %v, %Num %d1, 0/}' __nurl_clone_Oud
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

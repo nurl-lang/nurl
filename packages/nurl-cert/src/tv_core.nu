@@ -2290,8 +2290,9 @@ $ `shape.nu`
             ? & hdef ! ( ll_map_has helper_seen cw ) {
                 ( ll_map_set helper_seen cw 1 )
                 // (AGORA-1946: but a destructor nurlc wrote journals the parts it
-                // has still to release: read under the journal where it is reached)
-                ? | | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) | ( string_starts_with cur_w `__cenv_drop.` ) ( string_starts_with cur_w `__cenv_odrop.` ) {
+                // has still to release: read under the journal where it is reached. AGORA-2051: and
+                // a copy of a value has the parts it has made in hand where the next one's stops)
+                ? | | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) | | ( string_starts_with cur_w `__cenv_drop.` ) ( string_starts_with cur_w `__cenv_odrop.` ) ( string_starts_with cur_w `__nurl_clone_` ) {
                     ( ll_map_set . ctx under_recover cw 1 )
                     ( ll_map_set . ctx under_recover ( string_data ( tv_ll_name cw ) ) 1 )
                 } {}
