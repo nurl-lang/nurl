@@ -10,6 +10,13 @@ $ `stdlib/core/vec.nu`
 
 : Held { string_from o }
 
+// (A generic's parameters are names inside it, not beside it: AGORA-2027.)
+: Two [A B] { A a B b }
+
+: Beside { A x }
+
+@ beside B x → i { ^ 0 }
+
 @ mk → String { ^ ( string_from `a` ) }
 
 @ in_a_literal → i { : r @ mk { 1 } ^ 0 }

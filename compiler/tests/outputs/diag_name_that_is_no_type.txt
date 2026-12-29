@@ -3,32 +3,38 @@ ERRORS
 compiler/tests/diag_name_that_is_no_type.nu:11:10: error: unknown type 'string_from' in a struct field type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 : Held { string_from o }
          ^
-compiler/tests/diag_name_that_is_no_type.nu:15:28: error: unknown type 'mk' in a literal — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:16:12: error: unknown type 'A' — no struct or enum named 'A' is declared, and no type parameter of that name is in scope (a typo, or a missing '$' import?)
+: Beside { A x }
+           ^
+compiler/tests/diag_name_that_is_no_type.nu:18:10: error: unknown type 'B' — no struct or enum named 'B' is declared, and no type parameter of that name is in scope (a typo, or a missing '$' import?)
+@ beside B x → i { ^ 0 }
+         ^
+compiler/tests/diag_name_that_is_no_type.nu:22:28: error: unknown type 'mk' in a literal — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ in_a_literal → i { : r @ mk { 1 } ^ 0 }
                          ^
-compiler/tests/diag_name_that_is_no_type.nu:17:39: error: unknown type 'Bxo' in a literal — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:24:39: error: unknown type 'Bxo' in a literal — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ undeclared_in_a_literal → i { : r @ Bxo { 1 } ^ 0 }
                                     ^
-compiler/tests/diag_name_that_is_no_type.nu:19:21: error: unknown type 'mk' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:26:21: error: unknown type 'mk' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ an_argument ( Box mk ) b → i { ^ 0 }
                     ^
-compiler/tests/diag_name_that_is_no_type.nu:21:34: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:28:34: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ an_argument_of_one ( Box ( Vec Strnig ) ) b → i { ^ 0 }
                                  ^
-compiler/tests/diag_name_that_is_no_type.nu:23:23: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:30:23: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ behind_a_mark ( Box ? Strnig ) b → i { ^ 0 }
                       ^
-compiler/tests/diag_name_that_is_no_type.nu:25:24: error: generic struct 'Vec' used without type arguments in a type argument — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( Vec i )' — the parenthesised form, one argument per type parameter.
+compiler/tests/diag_name_that_is_no_type.nu:32:24: error: generic struct 'Vec' used without type arguments in a type argument — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( Vec i )' — the parenthesised form, one argument per type parameter.
 @ a_bare_generic ( Box Vec ) b → i { ^ 0 }
                        ^
-compiler/tests/diag_name_that_is_no_type.nu:27:36: error: generic struct 'D' used without type arguments in a type argument — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( D i )' — the parenthesised form, one argument per type parameter.
+compiler/tests/diag_name_that_is_no_type.nu:34:36: error: generic struct 'D' used without type arguments in a type argument — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( D i )' — the parenthesised form, one argument per type parameter.
 @ a_bare_generic_of_one_letter ( D D ) b → i { ^ 0 }
                                    ^
-compiler/tests/diag_name_that_is_no_type.nu:29:37: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:36:37: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ of_a_call → i { : xs ( vec_new [Strnig] ) ^ 0 }
                                   ^
-compiler/tests/diag_name_that_is_no_type.nu:35:16: error: argument 1 ('x') to 'f64_of' is 's' (a raw string), and the parameter is 'f'. Write '( nurl_str_to_float <value> )' (0 where the text starts with no number).
+compiler/tests/diag_name_that_is_no_type.nu:42:16: error: argument 1 ('x') to 'f64_of' is 's' (a raw string), and the parameter is 'f'. Write '( nurl_str_to_float <value> )' (0 where the text starts with no number).
     ^ ( f64_of `one
                ^
-error: aborting due to 10 previous errors
+error: aborting due to 12 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

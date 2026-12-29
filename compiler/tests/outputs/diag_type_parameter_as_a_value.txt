@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_parameter_as_a_value.nu:6:20: error: '( Vec i )' is a type, not a value. '( Vec i )' is made by '( vec_new [i] )' and filled with 'vec_push'.
+@ keep [A] A x → A { ^ A }
+                 ^
+compiler/tests/diag_type_parameter_as_a_value.nu:9:19: note: in 'keep [A = ( Vec i )]', instantiated here — the error may depend on these type arguments

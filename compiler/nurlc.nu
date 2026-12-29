@@ -283,12 +283,6 @@ $ `stdlib/std/source.nu`
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
-// (AGORA-1371) Every name a generic declares as a type parameter - a
-// generic function's, a generic struct's or enum's, a trait's - as each
-// is read: outside the template text that declares one, a name spelled
-// like a type parameter that no declaration binds is an unknown type
-// (__tparam_declared_somewhere).
-: ~ i g_all_tparams 0
 : i CT_CODE 0  // the function's statements, as words (CO_* / RV_*)
 : i CT_VARS 1  // its variables, CORE_VW words each: name, type, kind, depth, flags, line, value block
 : i CT_PL 2  // its places, 3 words each: variable (-1: a global), parent place (-1: a root), path element
@@ -2303,32 +2297,13 @@ unsafe @ __item_end s list i n i sep i pos → i {
 }
 
 // (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
-// struct or enum declares and no generic declares as a parameter: an
-// unknown type. Taken for a still-abstract parameter, `( Vec Q )` was never
-// checked or made, and the module referenced a type nothing defines.
+// struct or enum declares, outside a template's own text: an unknown type,
+// whatever another generic calls its parameters. Taken for a still-abstract
+// parameter, `( Vec Q )` was never checked or made, and the module referenced
+// a type nothing defines.
 @ __die_unknown_tparam_like i lex s name i tline i tcol → v {
     : s hint ( __import_hint name T )
-    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no generic declares a type parameter of that name` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
-}
-
-// (AGORA-1371) Note each word of a generic's type-parameter list.
-@ __note_tparams s list → v {
-    ? == 0 ( nurl_str_len list ) { ^ } {}
-    ? == g_all_tparams 0 { = g_all_tparams ( nurl_sym_new ) } {}
-    : ~ s rest ( nurl_str_cat list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        ( nurl_sym_def g_all_tparams w `1` )
-    }
-}
-
-// Is `name` a type parameter some generic of the program declares? Asked
-// once every declaration's header is read (g_layouts_final): before
-// that, a template's own text may come first.
-@ __tparam_declared_somewhere s name → b {
-    ? == 0 g_layouts_final { ^ T } {}
-    ? == g_all_tparams 0 { ^ F } {}
-    ^ != 0 ( nurl_sym_len g_all_tparams name )
+    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no type parameter of that name is in scope` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
 }
 
 @ __type_head_msg i lex → s {
@@ -45384,6 +45359,11 @@ unsafe @ gen_ident i lex i syms i cg → s {
                 `the initialiser of '` name `' is one operand short and swallowed the statement on line ` ( nurl_str_int __id_line ) )
                 ( nurl_str_cat3 ` (which uses '` name `' — not yet bound while its own initialiser is still open). Every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows: count the operands of each operator in this line.` ) ) ) }
             {}
+            // (`A` as a value, in a template made for `( Rc i )`)
+            ? != 0 ( nurl_sym_len2 syms name `__is_type` ) {
+                : s shown ( __l2n_named name )
+                ( die_pos lex __id_line __id_col ( nurl_str_cat4 `'` shown `' is a type, not a value.` ( __made_how syms name shown ) ) )
+            } {}
             : s __sugg ( __suggest_ident syms name )
             // `true` / `false` are not near-misses of anything, so the
             // suggester has nothing to offer and the generic message
@@ -117372,7 +117352,8 @@ unsafe @ __l2n_list s lst → s {
     // matched above). Recursion peels one star per level (`i64**` → `**i`).
     : i __l2n_n ( nurl_str_len lt )
     ? & > __l2n_n 1 == ( nurl_str_get lt - __l2n_n 1 ) 42
-    { ^ ( nurl_str_cat `*` ( llvm_to_nurl ( nurl_str_slice lt 0 - __l2n_n 1 ) ) ) }
+    { ? ( __is_clo_inout_ty lt ) { ^ ( nurl_str_cat `inout ` ( llvm_to_nurl ( __clo_inout_base lt ) ) ) } {}
+        ^ ( nurl_str_cat `*` ( llvm_to_nurl ( nurl_str_slice lt 0 - __l2n_n 1 ) ) ) }
     {}
     // struct/enum: strip leading '%' — and spell a generic instance the
     // way the source does: `%Vec__u` is `( Vec u )`.
@@ -117389,7 +117370,7 @@ unsafe @ __l2n_list s lst → s {
         ? != 0 ( nurl_str_len __agg ) { ^ __agg } {} }
     {}
     // A vector register `<4 x i32>` is `v128`.
-    ? == ( nurl_str_get lt 0 ) 60 { ^ ( nurl_str_cat ? ( seq lt `<4 x i32>` ) `v128` ? ( seq lt `<8 x i32>` ) `v256` ? ( seq lt `<16 x i32>` ) `v512` lt `` ) } {}
+    ? == ( nurl_str_get lt 0 ) 60 { ^ ( nurl_str_cat ? ( seq lt `<4 x i32>` ) `v128` ? ( seq lt `<4 x i64>` ) `v256` ? ( seq lt `<8 x i64>` ) `v512` lt `` ) } {}
     ( nurl_str_cat ? ( seq lt `void` ) `v` lt `` )
 }
 
@@ -127573,13 +127554,14 @@ unsafe @ __tok_src_text i lex → s {
 // identical token stream — safe for generic template bodies.
 @ collect_fn_body i lex → s {
     : i mark ( __tb_mark )
-    ( __tb_body lex )
+    ( __tb_body lex F )
     ^ ( __tb_take mark )
 }
 
 // collect_fn_body's walk: from the current '{' through its matching '}',
-// appended to the open piece of template text.
-@ __tb_body i lex → v {
+// appended to the open piece of template text. `fn`: it is a function's, in
+// which no declaration stands (a trait's holds its methods').
+@ __tb_body i lex b fn → v {
     // Anchor for the unclosed-brace diagnostic: the opening '{' itself.
     // Reported there, not at EOF — EOF has no useful source line, and
     // the brace that never closed is the thing the user must find.
@@ -127596,8 +127578,20 @@ unsafe @ __tok_src_text i lex → s {
     : ~ i prev_ln ( nurl_lex_line lex )
     ( nurl_lex_advance lex )
     : ~ i depth 1
+    : ~ i prev TT_LBRACE
+    : ~ i at 0  // 1 behind an '@' that is no type's, `( @ i i )`; 2 behind its name
     ~ != depth 0 {
         : i tt2 ( nurl_lex_type lex )
+        // (`@ name` and no '{': a declaration, and this body is still open.)
+        ? == tt2 TT_AT { = at ? | ! fn == prev TT_LPAREN 0 1 } {
+            ? != at 0 {
+                ? == at 1 { = at ? ( is_ident_tok tt2 ) 2 0 } {
+                    ? != tt2 TT_LBRACE { ( __die_unclosed lex ) } {}
+                    = at 0
+                }
+            } {}
+        }
+        = prev tt2
         // Unbalanced braces used to spin this loop at EOF forever — the
         // compiler HUNG on `nurlc file.nu` with a missing '}' in any
         // generic template. EOF inside the body is a hard error at the
@@ -127937,7 +127931,6 @@ unsafe @ __tb_pad i lex i nl → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
-        ( __note_tparams tp )
         // Optional trait bound `A: Ord`. Recorded per-tparam; checked at
         // each instantiation (the dispatch itself already works through
         // monomorphisation — the bound turns a missing impl from a
@@ -128004,7 +127997,7 @@ unsafe @ __tb_pad i lex i nl → v {
         { ( __tb_pad lex - __gc_bln __gc_prev_ln )
             = __gc_prev_ln __gc_bln }
         {}
-        ( __tb_body lex ) }
+        ( __tb_body lex T ) }
     {}
     : s src ( __tb_take __gc_mark )
     ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__tparams` ) tparams )
@@ -128423,9 +128416,9 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                     {} }
                 {} }
             { ? != 0 ( nurl_str_len name )
-                // (…not a generic of one letter, `( D D )`, with no parameter of that name)
-                { ? && ( is_tparam_like name ) || == 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) ( __tparam_declared_somewhere name ) {
-                        ? & & ! g_layout_reading ! ( __tparam_declared_somewhere name ) ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
+                // (…not a generic of one letter, `( D D )`)
+                { ? && ( is_tparam_like name ) || == 0 g_layouts_final == 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) {
+                        ? & & ! g_layout_reading != 0 g_layouts_final ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
                     }
                     { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
                         {  // A declared struct/enum maps to `%Name` in syms (set by
@@ -155702,7 +155695,6 @@ unsafe @ scan_impl_decl i lex i syms → v {
         // `%dyn.Peek`: the same reading, the same rule.)
         ( __type_name_guard lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) tname `a trait's` )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__tparam` ) tparam )
-        ( __note_tparams tparam )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__istrait` ) `1` )
         ? != 0 ( nurl_str_len supers )
         { ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__supers` ) supers )
@@ -157081,7 +157073,6 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
-        ( __note_tparams tp )
     }
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
@@ -158393,6 +158384,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
     // Grammar v2.6 adds the `simd` CPU-dispatch prefix alongside `pub`;
     // both are optional and order-independent, so consume whatever run
     // of them precedes the declaration token.
+    = g_pending_rawrep 0  // (left by a 'raw :' that was refused)
     : ~ b raw_prefix F
     : ~ i raw_line 0
     : ~ i raw_col 0
