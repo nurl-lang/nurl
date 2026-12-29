@@ -19,6 +19,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/crc.nu`
 
 : | DeflateErr {
     DeflateBadBlock
@@ -44,117 +45,49 @@ $ `stdlib/core/slice.nu`
 
 // ── checksums ───────────────────────────────────────────────────────
 
-// Sarwate's byte table: entry b is the CRC of the single byte b, which
-// is exactly the 8-iteration inner loop run once per possible byte. 256
-// entries × 8 shifts = 2048 steps to build, after which a byte costs one
-// lookup instead of eight shift-mask-xor rounds.
-@ __crc32_table → ( Vec i ) {
-    : ( Vec i ) t ( vec_with_cap [i] 256 )
-    : b _l ( vec_set_len [i] t 256 )
-    : *i tp ( vec_data [i] t )
-    : ~ i b 0
-    ~ < b 256 {
-        : ~ i c b
-        : ~ i k 0
-        ~ < k 8 {
-            : i mask - 0 & c 1  // -(c & 1) → all-ones when low bit set
-            = c ^^ >> c 1 & 3988292384 mask  // 0xEDB88320
-            = k + k 1
-        }
-        = . tp b c
-        = b + b 1
+// CRC-32 (IEEE, reflected, polynomial 0xEDB88320) over std/crc.nu.
+@ __crc32_poly → CrcPoly {
+    ^ @ CrcPoly {
+        0x1e88ef372 0x14a7fe880 0x154442bd4 0x1c6e41596 0x1751997d0 0x0ccaa009e
+        0x163cd6124 0x1f7011641 0x1db710641
     }
-    ^ t
 }
 
-// Slicing-by-8 (Kounavis & Berry): T0 is Sarwate's table above and
-// Tk[b] = (Tk-1[b] >> 8) ^ T0[Tk-1[b] & 255] — the CRC of byte b followed by
-// k zero bytes — so eight input bytes fold into the CRC through eight
-// independent lookups instead of eight dependent ones. 8 × 256 u32 entries,
-// 8 KiB, built once per process and shared (publish-once slot 7, the
-// registry is in stdlib/std/tls_server.nu).
-@ __crc32_tab8_build → ( Vec u32 ) {
-    : ( Vec i ) t0 ( __crc32_table )
-    : *i t0p ( vec_data [i] t0 )
-    : ( Vec u32 ) t ( vec_with_cap [u32] 2048 )
-    : b _l ( vec_set_len [u32] t 2048 )
-    : *u32 tp ( vec_data [u32] t )
-    : ~ i j 0
-    ~ < j 256 { = . tp j # u32 . t0p j = j + j 1 }
-    ~ < j 2048 {
-        : i prev # i . tp - j 256
-        = . tp j # u32 ^^ >> prev 8 . t0p & prev 255
-        = j + j 1
-    }
-    ^ t
-}
-
-@ __crc32_tab8 → ( Vec u32 ) {
+// The word table, built once per process and shared (publish-once slot 7,
+// the registry is in stdlib/std/tls_server.nu). The winner lives for the
+// rest of the program.
+@ __crc32_tab → ( Vec u32 ) {
     : ~ i w ( once_published 7 )
-    // The winner lives for the rest of the program.
-    ? == w 0 { = w ( vec_publish_once [u32] 7 ( __crc32_tab8_build ) ) } {}
+    ? == w 0 { = w ( vec_publish_once [u32] 7 ( crc_table 3988292384 ) ) } {}
     ^ # ( Vec u32 ) w
 }
 
-// CRC-32 (IEEE, reflected, poly 0xEDB88320).
-//
-// Two implementations of the same function, chosen by input size. The
-// bitwise loop runs eight shift-mask-xor rounds per byte and needs no
-// table; slicing-by-8 then takes eight bytes per step through the shared
-// tables. The tables are built once per process, so the cut-over only
-// keeps a short input (a gzip header, a 4-byte trailer) from touching
-// 8 KiB of table for a few bytes. Both paths are the same function and
-// produce identical output for every input; std/deflate's own tests and
-// tools/crc32_gate.sh check that against an independent implementation.
-@ crc32_update i crc0 ( Vec u ) data → i {
-    ^ ( __crc32_run crc0 ( vec_data [u] data ) ( vec_len [u] data ) )
-}
+@ crc32_update i crc0 ( Vec u ) data → i { ^ ( crc32_update_slice crc0 ( slice_from_vec [u] data ) ) }
 
 // The same over a byte view (a page in a buffer pool, a window of a
-// larger buffer), with nothing copied.
+// larger buffer), with nothing copied. A short input (a gzip header, an
+// 8-byte trailer) goes bit by bit and touches no table.
 @ crc32_update_slice i crc0 ( Slice u ) data → i {
-    ^ ( __crc32_run crc0 ( slice_data [u] data ) ( slice_len [u] data ) )
-}
-
-@ crc32_slice ( Slice u ) data → i { ^ ( __crc32_run 0 ( slice_data [u] data ) ( slice_len [u] data ) ) }
-
-@ __crc32_run i crc0 * u d i n → i {
-    : ~ i crc ^^ crc0 4294967295  // crc ^ 0xFFFFFFFF
-    : ~ i i 0
-    ? >= n 64 {
-        : ( Vec u32 ) tab ( __crc32_tab8 )
-        : *u32 t ( vec_data [u32] tab )
-        ~ <= + i 8 n {
-            // The low word folds the running CRC in; the high word rides
-            // along. Byte k of the eight is followed by 7 − k more, so it
-            // goes through T(7 − k).
-            : i lo ^^ crc | | | # i . d i << # i . d + i 1 8 << # i . d + i 2 16 << # i . d + i 3 24
-            : i hi | | | # i . d + i 4 << # i . d + i 5 8 << # i . d + i 6 16 << # i . d + i 7 24
-            : i x0 ^^ # i . t + 1792 & lo 255 # i . t + 1536 & >> lo 8 255
-            : i x1 ^^ # i . t + 1280 & >> lo 16 255 # i . t + 1024 >> lo 24
-            : i x2 ^^ # i . t + 768 & hi 255 # i . t + 512 & >> hi 8 255
-            : i x3 ^^ # i . t + 256 & >> hi 16 255 # i . t >> hi 24
-            = crc ^^ ^^ x0 x1 ^^ x2 x3
-            = i + i 8
+    : i n ( slice_len [u] data )
+    : ~ i crc ^^ & crc0 4294967295 4294967295
+    ? >= n 16 {
+        : ( Vec u32 ) tab ( __crc32_tab )
+        ^ ^^ ( crc_run data crc ( __crc32_poly ) ( slice_from_vec [u32] tab ) ) 4294967295
+    } {}
+    : ~ i k 0
+    ~ < k n {
+        = crc ^^ crc # i ( slice_at [u] data k )
+        : ~ i bit 0
+        ~ < bit 8 {
+            = crc ^^ >> crc 1 & 3988292384 - 0 & crc 1  // -(crc & 1): all ones when the low bit is set
+            = bit + bit 1
         }
-        ~ < i n {
-            = crc ^^ # i . t & 255 ^^ crc # i . d i >> crc 8
-            = i + i 1
-        }
-    } {
-        ~ < i n {
-            = crc ^^ crc # i . d i
-            : ~ i k 0
-            ~ < k 8 {
-                : i mask - 0 & crc 1  // -(crc & 1) → all-ones when low bit set
-                = crc ^^ >> crc 1 & 3988292384 mask  // 0xEDB88320
-                = k + k 1
-            }
-            = i + i 1
-        }
+        = k + k 1
     }
-    ^ & ^^ crc 4294967295 4294967295  // (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF
+    ^ ^^ crc 4294967295
 }
+
+@ crc32_slice ( Slice u ) data → i { ^ ( crc32_update_slice 0 data ) }
 
 @ crc32 ( Vec u ) data → i {
     ^ ( crc32_update 0 data )
@@ -164,7 +97,7 @@ $ `stdlib/core/slice.nu`
 //
 // Kept for its callers: a context once carried the byte table a caller
 // checksumming thousands of blocks did not want rebuilt per call. The
-// tables are process-wide now (__crc32_tab8), so a context holds nothing
+// table is process-wide (__crc32_tab), so a context holds nothing
 // a call needs and an update is crc32_update.
 //
 // The table goes with `c` (a struct holding a Vec, dropped by its owner).
