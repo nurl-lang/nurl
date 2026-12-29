@@ -466,7 +466,7 @@ inline @ __csv_marks16 v128 x v128 delim v128 quote → u64 {
 }
 
 // The marks of the 64 bytes from `at` on; none past the end.
-inline @ __csv_marks ( Slice u ) text i at i delim i quote → u64 {
+@ __csv_marks ( Slice u ) text i at i delim i quote → u64 {
     : v128 d ( nurl_v128_bcast8 delim )
     : v128 q ( nurl_v128_bcast8 ? < quote 0 10 quote )
     ? <= at - ( slice_len [u] text ) 64 {
@@ -479,7 +479,7 @@ inline @ __csv_marks ( Slice u ) text i at i delim i quote → u64 {
 
 // Where the next mark is, passed with that; the text's length where there is
 // none.
-inline @ __csv_mark inout CSVScan r → i {
+@ __csv_mark inout CSVScan r → i {
     : i n ( slice_len [u] . r text )
     ~ == . r marks 0 {
         = . r block + . r block 64
@@ -525,7 +525,8 @@ inline @ __csv_parity u64 q → u64 {
 
 // …its cells from `first` on.
 simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
-    ? . r by_mark { ^ ( __csv_row_by_mark r index plain ) } {}
+    // (Where there are no registers of 32 bytes, by mark is the faster way.)
+    ? | . r by_mark == ( nurl_cpu_x86_v3 ) 0 { ^ ( __csv_row_by_mark r index plain ) } {}
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
     : i delim . r delim
@@ -647,7 +648,7 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
     }
 }
 
-simd @ __csv_row_by_mark inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
+@ __csv_row_by_mark inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
     : ~ i cell 0
