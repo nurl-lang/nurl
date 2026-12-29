@@ -3,18 +3,18 @@ LINK OK
 EXIT 0
 OUTPUT
 one search, no match
-a*b on a: 2 2
-[a-z ]+@example on lorem ipsum : 2 2
-(a|aa|aaa)*c on a: 2 2
-(\w+\s?)*$x on ab : 2 2
-^a*b on a: 2 2
+a*b on a: linear
+[a-z ]+@example on lorem ipsum : linear
+(a|aa|aaa)*c on a: linear
+(\w+\s?)*$x on ab : linear
+^a*b on a: linear
 one scan, each search reading past its match
-a|a+b on a: 4 4
-a|[ab]*c[ab]*d on ab: 3 3
-(a|ab|abc)*d|a on a: 4 4
-(ab)*c|a|b on ab: 3 3
-a|(aaa)*b|(aaaaa)*c on a: 7 7
-x* on ab: 2 2
+a|a+b on a: linear
+a|[ab]*c[ab]*d on ab: linear
+(a|ab|abc)*d|a on a: linear
+(ab)*c|a|b on ab: linear
+a|(aaa)*b|(aaaaa)*c on a: linear
+x* on ab: linear
 one scan, plain
-[a-z]+ on hello, : 1 1
-dolor on lorem ipsum dolor : 1 1
+[a-z]+ on hello, : linear
+dolor on lorem ipsum dolor : linear

@@ -53,10 +53,11 @@ $ `stdlib/ext/regex.nu`
 // from round `from` on.
 @ spans Regex r ( Slice u ) t i mode i from → String {
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     = . run dfa_at from
     : String out ( string_new )
     : ~ i at 0
-    ~ ( _rx_search r t at mode run ) {
+    ~ ( _rx_search r t at mode run h ) {
         ? != mode 1 {
             ( string_push_int out . run start )
             ( string_push_char out 45 )
