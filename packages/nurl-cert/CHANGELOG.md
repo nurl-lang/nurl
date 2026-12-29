@@ -18,7 +18,7 @@ A bundle of 0.29.0 to 0.29.3 verifies against the `formal/` it was made with. To
 - **Two shapes of correct programs were refused** (AGORA-2030), `packages/agora` for both. A function as above: the core IR did not say that it answers per call, which the compiled code does. And raw text out of a temporary made in an arm, `( string_from ? c ( string_data ( name n ) ) `` )`: the term ended the temporary with the arm, nurlc with the statement.
 - **A literal handed back by a function that answers per call** (AGORA-2030) is a lend where nurlc marks its parts lent, `^ @ Pair { a b }` of two parameters, and the function's own where it is not marked, `^ @ Pair { ( mk ) ( mk ) }`; such a function had no term.
 - **The numbers of a `[u64` or an `[i32` that a struct holds** (AGORA-1625) have their own type in the values layer: `> . . o items 0 k` had no term there. The core IR names an unsigned element in a field's slice type now, as in a variable's.
-- **A slice handed on many times over** took the translator time that grew with every path: four functions of forty calls each, 94 seconds. Each function is asked once: under 10 milliseconds.
+- **A slice handed on many times over** took the translator time that grew with every path: four functions of forty calls each, 94 seconds. Each function is asked once: under 10 milliseconds. The same for what a call lends, handed to a call again and again.
 - **A slice of `i8` in a result** (AGORA-1625) was read as raw text there, and its function had no term; in an option it had one.
 
 ### Changed

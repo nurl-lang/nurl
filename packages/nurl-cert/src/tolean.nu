@@ -13323,13 +13323,13 @@ $ `marks.nu`
 // (AGORA-2030) Is each variable, no number, that the call on line `l` is given
 // and may lend (`lkind`, a digit each, 0 never) one the function is lent
 // itself? (C.Elab's lkArgs.)
-@ __lk_args TlMod m i p i np i l → b {
+@ __lk_args TlMod m i p i np i l inout ( Vec i ) done → b {
     : ( Slice u ) lk ( slice_of_str ( __sval m ( __wd m p l 3 ) `lkind` `` ) )
     : i n ( __pint ( __wd m p l 4 ) )
     : ~ i j 0
     ~ & & < j n < j ( slice_len [u] lk ) < + j 5 ( __nw m p l ) {
         : i y ( __root_id ( __wd m p l + j 5 ) )
-        ? & & & != ( slice_byte lk j ) 48 >= y 0 ! ( __int_ty ( __vtyd m p y `` ) ) ! ( __dc_lent m p np y ) { ^ F } {}
+        ? & & & != ( slice_byte lk j ) 48 >= y 0 ! ( __int_ty ( __vtyd m p y `` ) ) ! ( __dc_lent_d m p np y done ) { ^ F } {}
         = j + j 1
     }
     ^ T
@@ -13341,14 +13341,14 @@ $ `marks.nu`
 
 // (AGORA-2030) Is each part of the literal on line `l`, but a number or a
 // constant, one the function lends (`lent`), or is none of them?
-@ __agg_parts TlMod m i p i np i l b lent → b {
+@ __agg_parts TlMod m i p i np i l b lent inout ( Vec i ) done → b {
     : i n ( __pint ( __wd m p l 4 ) )
     : ~ i j 0
     ~ & < j n < + j 5 ( __nw m p l ) {
         : s o ( __wd m p l + j 5 )
         ? ( __vref o ) {
             : i y ( __pint_from o 1 )
-            ? & ! ( __int_ty ( __vtyd m p y `` ) ) != lent ( __dc_lent m p np y ) { ^ F } {}
+            ? & ! ( __int_ty ( __vtyd m p y `` ) ) != lent ( __dc_lent_d m p np y done ) { ^ F } {}
         } { ? & lent ( __sw o `v` ) { ^ F } {} }
         = j + j 1
     }
@@ -13360,6 +13360,7 @@ $ `marks.nu`
 // on every call (no lend key, not borrowed, not answered per call), or by
 // a literal of its own (`agg`), its parts taken over?
 @ __dc_fresh TlMod m i p i np i k → b {
+    : ~ ( Vec i ) done ( vec_new [i] )
     : String ks ( __ns k )
     : i nl ( __nl m p )
     : ~ i nb 0
@@ -13370,7 +13371,7 @@ $ `marks.nu`
         ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ks ) ) {
             = nb + nb 1
             : s rv ( __wd m p l 2 )
-            ? ( __eq rv `agg` ) { = ok & ! ( __agg_lend m p k ) ( __agg_parts m p np l F ) } {}
+            ? ( __eq rv `agg` ) { = ok & ! ( __agg_lend m p k ) ( __agg_parts m p np l F done ) } {}
             // (AGORA-1625: or a name that such a temporary moves into)
             ? & & ( __eq rv `use` ) == nw 4 ( __vref ( __wd m p l 3 ) ) {
                 : i y ( __var_id ( __wd m p l 3 ) )
@@ -13403,6 +13404,7 @@ $ `marks.nu`
 // back at once? The call gets `p`'s own cell then, and the answer is `p`'s.
 @ __dc_passed TlMod m i p i x → b {
     ? | ! ( __dyncell_fn m p ( __name m p ) ) != ( __vkind m p x ) 2 { ^ F } {}
+    : ~ ( Vec i ) done ( vec_new [i] )
     : i nl ( __nl m p )
     : ~ i nr 0
     : ~ i l 0
@@ -13410,7 +13412,7 @@ $ `marks.nu`
         : i nw ( __nw m p l )
         // (AGORA-2030: it lends nothing but what the function is lent itself)
         ? & & > nw 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __is_id ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `call` ) {
-            ? ! ( __lk_args m p ( __np m p ) l ) { ^ F } {}
+            ? ! ( __lk_args m p ( __np m p ) l done ) { ^ F } {}
         } {}
         : ~ i q 1
         ~ < q nw {
@@ -13497,6 +13499,20 @@ $ `marks.nu`
 // parameter, or a binding a `let … use` chain gives one's value: an answer
 // the function lends, not a fresh one for its owner cell?
 @ __dc_lent TlMod m i p i np i k → b {
+    : ~ ( Vec i ) done ( vec_new [i] )
+    ^ ( __dc_lent_d m p np k done )
+}
+
+// (`done`: the variables found so, `k` among them if it is one; each is asked
+// once, however many calls it is handed to)
+@ __dc_lent_d TlMod m i p i np i k inout ( Vec i ) done → b {
+    ? ( __in done k ) { ^ T } {}
+    : b r ( __dc_lent_ m p np k done )
+    ? r { ( vec_push [i] done k ) } {}
+    ^ r
+}
+
+@ __dc_lent_ TlMod m i p i np i k inout ( Vec i ) done → b {
     : i nl ( __nl m p )
     : ~ i x k
     : ~ i hops 0
@@ -13519,7 +13535,7 @@ $ `marks.nu`
             } {}
             // (a literal of such values, marked as holding its parts lent)
             ? & & & >= ( __nw m p l ) 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) ( __is_id ( __wd m p l 1 ) x ) {
-                ^ & ( __agg_lend m p x ) ( __agg_parts m p np l T )
+                ^ & ( __agg_lend m p x ) ( __agg_parts m p np l T done )
             } {}
             // (AGORA-2030: a payload a `match` lends out of such a value; and what
             // a call lends on every call, or on the calls that it hands back
@@ -13527,7 +13543,7 @@ $ `marks.nu`
             ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `payload` ) ( __is_id ( __wd m p l 1 ) x ) { = y ( __var_id ( __wd m p l 3 ) ) } {}
             ? & & > ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `call` ) ( __is_id ( __wd m p l 1 ) x ) {
                 : s g ( __wd m p l 3 )
-                ^ & & & ( __shas m g `lkind` ) ! ( __shas m g `retost` ) | | ( __eq ( __sval m g `retdyn` `` ) `1` ) ( __eq ( __sval m g `ret_borrow` `` ) `1` ) ( __shas m g `retlend` ) ( __lk_args m p np l )
+                ^ & & & ( __shas m g `lkind` ) ! ( __shas m g `retost` ) | | ( __eq ( __sval m g `retdyn` `` ) `1` ) ( __eq ( __sval m g `ret_borrow` `` ) `1` ) ( __shas m g `retlend` ) ( __lk_args m p np l done )
             } {}
             = l + l 1
         }
@@ -14828,6 +14844,7 @@ $ `marks.nu`
     : CoreFn qo ( __lib_hdr m p )
     : !String String r ( __fn_stub m t p why stubs )
     : b _qb ( vec_set [CoreFn] . . m ir fns ( __cf m p ) qo )
+    = . m slpd ( map_new [i i] )
     ^ r
 }
 
@@ -14839,6 +14856,8 @@ $ `marks.nu`
     : i cf ( __cf m p )
     : CoreFn h ( __lib_calls ( vec_at [CoreFn] . . m ir fns cf ) . m names )
     : ?CoreFn r ( vec_replace [CoreFn] . . m ir fns cf h )
+    // (what `__slice_param_d` keeps was read off the other body)
+    = . m slpd ( map_new [i i] )
     ^ ?? r { T o → o F → ( __fn_header ( vec_at [CoreFn] . . m ir fns cf ) ) }
 }
 

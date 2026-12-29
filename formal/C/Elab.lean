@@ -5154,14 +5154,16 @@ def lkArgs (vs : VTab) (sm : Summary) (ops : List W) : List W :=
     chain gives one's value, a payload a `match` lends out of such a value, or
     what a call lends of such values (AGORA-2030), or a literal of such values that nurlc marks
     as holding its parts lent (`CORE_VF_AGGLEND`, 1024): an answer the function
-    lends? -/
-def dcLent (tops : List (List W)) (vs : VTab) (np : Nat) (body : List (List W)) : Nat → Nat → Bool
-  | 0, _ => false
-  | f + 1, k =>
-    !(body.anyK fun l => match l with
+    lends? `ds`: the variables found so, `k` among them if it is one; each is
+    asked once, however many calls it is handed to. -/
+def dcLentGo (tops : List (List W)) (vs : VTab) (np : Nat) (body : List (List W)) : Nat → Nat → List Nat → Option (List Nat)
+  | 0, _, _ => none
+  | f + 1, k, ds =>
+    if ds.containsK k then some ds else
+    if body.anyK fun l => match l with
       | w0 :: w1 :: _ => w0 == kAssign && w1 == varW k
-      | _ => false) &&
-    (decide (k < np) || match (body.filterMap fun l => match l with
+      | _ => false then none else
+    if k < np then some (k :: ds) else (match (body.filterMap fun l => match l with
         | w0 :: w1 :: w2 :: w3 :: rest =>
           if !(w0 == kLet && w1 == idW k) then none
           else if w2 == kUse || (w2 == kPayload && rest.length == 2) then (vref w3).mapK fun y => .inl [varW y]
@@ -5175,11 +5177,17 @@ def dcLent (tops : List (List W)) (vs : VTab) (np : Nat) (body : List (List W)) 
             then some (.inl (lkArgs vs sm (aggOps rest))) else some (.inr false)
           else none
         | _ => none : List (List W ⊕ Bool)).getLast? with
-      | some (.inl os) => os.allK fun o => match vref o with
-        | some y => dcLent tops vs np body f y
-        | none => (rootOf o).isNone
-      | some (.inr b) => b
-      | none => false)
+      | some (.inl os) => os.foldlK (fun (acc : Option (List Nat)) o => match acc with
+        | none => none
+        | some ds => match vref o with
+          | some y => dcLentGo tops vs np body f y ds
+          | none => if (rootOf o).isNone then some ds else none) (some ds)
+      | some (.inr b) => if b then some ds else none
+      | none => none).mapK (k :: ·)
+
+/-- `dcLentGo` of one variable. -/
+def dcLent (tops : List (List W)) (vs : VTab) (np : Nat) (body : List (List W)) (f k : Nat) : Bool :=
+  (dcLentGo tops vs np body f k []).isSome
 
 /-- (the translator's `__dc_fresh`) Is variable `k` a fresh owned value, the one
     an owner cell takes: bound once and given no other value, by a call owned on
