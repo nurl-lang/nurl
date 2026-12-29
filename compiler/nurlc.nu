@@ -140332,7 +140332,8 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
 // `( mem_field_bits [P] x k )` is field `k` of the record `x`, its 64 bits as they
 // are, and `( mem_with_field_bits [P] x k w )` is `x` with field `k` of the bits `w`;
 // a `k` that is no field reads 0 and changes nothing. `P` has to be a struct all
-// of whose fields are numbers of eight bytes, `i`, `i64`, `u64` or `f`: then
+// of whose fields are numbers of eight bytes, `i`, `i64`, `u64` or `f`, and that has no
+// `% Drop`: then
 // every pattern of bits is a value of it, nothing in it is owned, and no memory
 // is reached but the value's own, so both are safe. `( mem_zero_fields [P] )` is the
 // record of zeros, and `( mem_field [P] f )` the number of its field `f`.
@@ -140351,7 +140352,13 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     ? == 0 ( nurl_str_len count ) {
         ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart field by field, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' is no struct. Use a struct whose fields are all 'i', 'u64' or 'f'.` ) ) )
     } {}
+    // (A record is made again from the bits of its fields, so what a `% Drop` lets
+    // go of would be let go of for each.)
+    ? | ( __has_user_drop st ) ( __is_libh st ) {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart and makes others of its fields, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' has a '% Drop', which would run for each of them. Keep such values whole, in a Vec.` ) ) )
+    } {}
     : i n ( nurl_str_to_int count )
+    ? == n 0 { ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart field by field, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' has no field. Give it one, or count the records and keep none.` ) ) ) } {}
     ? > n 55 { ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes records of up to 55 fields, and '` ( nurl_str_cat4 ( llvm_to_nurl ty ) `' has ` count `. Split it in two.` ) ) ) } {}
     : ~ i out n
     : ~ i k 0

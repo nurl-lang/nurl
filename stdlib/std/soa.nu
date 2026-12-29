@@ -13,8 +13,8 @@
 //   : ( Soa Point ) ps ( soa_made [Point] m )
 //   : ( Slice f ) x ( soa_f [Point] ps ( mem_field [Point] x ) )
 //
-// `P` is a struct whose fields are all numbers of eight bytes (`i`, `u64`, `f`),
-// which the compiler checks. `( mem_field [P] x )` is the number of its field
+// `P` is a struct of 1 to 55 fields that are all numbers of eight bytes (`i`,
+// `u64`, `f`), with no `% Drop`, which the compiler checks. `( mem_field [P] x )` is the number of its field
 // `x`, a constant. A column is a view of the list, to read and to write, for as
 // long as nothing is pushed.
 //

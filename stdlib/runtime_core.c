@@ -5741,16 +5741,25 @@ static size_t nurl__heap_own = NURL__HEAP_FIRST;
 static unsigned char nurl__heap_free;           /* has a large one been freed since the last yield? */
 __attribute__((noinline))
 static void nurl__heap_freed(size_t h) {
+    static char busy;
     const size_t most = (size_t)1 << 25;
-    size_t size = h & ~(size_t)7, own = __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED);
+    size_t size = h & ~(size_t)7, own;
     __atomic_store_n(&nurl__heap_free, 1, __ATOMIC_RELAXED);
     /* (bit 1 of the size word: the system's, by itself) */
-    if (!(h & 2) || size > most || (own != ~(size_t)0 && size <= own)) return;
-    __atomic_store_n(&nurl__heap_own, size, __ATOMIC_RELAXED);
-    size_t keep = size > most / 4 ? most * 4 : size * 16;
-    mallopt(M_MMAP_THRESHOLD, (int)size);
-    mallopt(M_TRIM_THRESHOLD, (int)keep);
-    mallopt(M_TOP_PAD, (int)keep);
+    if (!(h & 2) || size > most) return;
+    /* One thread at a time, so that the four agree and only grow. Another one
+     * does not wait - a fork may have left no one to wait for - and the next
+     * such block it frees says the same again. */
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) return;
+    own = __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED);
+    if (own == ~(size_t)0 || size > own) {
+        size_t keep = size > most / 4 ? most * 4 : size * 16;
+        mallopt(M_MMAP_THRESHOLD, (int)size);
+        mallopt(M_TRIM_THRESHOLD, (int)keep);
+        mallopt(M_TOP_PAD, (int)keep);
+        __atomic_store_n(&nurl__heap_own, size, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
 }
 __attribute__((noinline, cold))
 static void nurl__heap_yield_now(void) {

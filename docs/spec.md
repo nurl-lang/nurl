@@ -2777,9 +2777,9 @@ whichever way it leaves:
   as for `mem_drop_range`; for a `T` that owns nothing only the count is
   written.
 - `( mem_field [P] f )` is the number of the field `f` in the struct `P`,
-  counted from 0, for a `P` whose fields are all numbers of eight bytes
-  (`i`, `i64`, `u64`, `f`; anything else is a compile error that names the
-  field). A constant, and safe code: a list of records kept by columns takes
+  counted from 0, for a `P` of 1 to 55 fields that are all numbers of eight
+  bytes (`i`, `i64`, `u64`, `f`) and with no `% Drop`; anything else is a
+  compile error that says which it is. A constant, and safe code: a list of records kept by columns takes
   its column by it (`( soa_f [Point] ps ( mem_field [Point] x ) )`,
   stdlib/std/soa.nu). Such a container is written once for every `P` with
   three more, all of them safe, since every pattern of bits is a value of
