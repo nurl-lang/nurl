@@ -14,6 +14,11 @@
 // The frame is compared word for word here, and what is in it is handed to tv_glue.nu,
 // which reads it as `drop_ptr__T` past its load. `__glueif_T` and `__jglue_T` are those
 // around a call of `drop_glue__T`, and nothing else.
+//
+// (AGORA-1972) `__nurl_rawdrop.<n>(i1 %c, ptr %p)` is `__dropif_T` by a number, `__dkdrop_T`
+// `__jdrop_T` for a dictionary's key; `__nurl_ccdrop_T(ptr %impl)` drops the T behind a
+// counted block's three words, and `__nurl_ffjdrop.<n>(ptr %r)` what the record `{ flag,
+// field }` says, by `__nurl_rawdrop.<n>`, unless its flag is up.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -32,7 +37,7 @@ $ `llvm_ir.nu`
 }
 
 // The lines of block `k` of `f`, without comments, each trimmed.
-@ __th_lines LlFn f i k → ( Vec String ) {
+@ _th_lines LlFn f i k → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : LlBlock b ( vec_at [LlBlock] . f blocks k )
     : ~ i j 0
@@ -47,7 +52,7 @@ $ `llvm_ir.nu`
 // Is block `k` of `f` labelled `label`, and are its lines `want`, one after another?
 @ __th_is LlFn f i k s label s want → b {
     ? ! ( nc_is . ( vec_at [LlBlock] . f blocks k ) label label ) { ^ F } {}
-    : ( Vec String ) ls ( __th_lines f k )
+    : ( Vec String ) ls ( _th_lines f k )
     : String all ( string_new )
     : ~ i j 0
     ~ < j ( vec_len [String] ls ) {
@@ -137,7 +142,69 @@ $ `llvm_ir.nu`
     ^ ( __th_none f ? & & == z + a 2 ( string_eq . ld ty ty ) ( string_eq ( vec_at [String] ls + a 1 ) call ) 2 3 )
 }
 
+// The name of the type a helper that has it not in its own releases: `%T`'s, or, for a type
+// written out, that of the destructor in `ls` (which tv_glue.nu holds against the type).
+@ __th_ty_name String ty ( Vec String ) ls → String {
+    ? ( string_starts_with ty `%` ) { ^ ( string_substr ty 1 - ( string_len ty ) 1 ) } {}
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls k )
+        : i a ( nurl_str_find ( string_data l ) `@__nurl_fn.drop__` )
+        : i z ? < a 0 -1 ( nurl_str_find ( string_data l ) `(` )
+        ? > z + a 17 { ^ ( string_substr l + a 17 - - z a 17 ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// The helpers of a frame of their own (AGORA-1972): `__nurl_rawdrop.`, `__dkdrop_`,
+// `__nurl_ccdrop_`, `__nurl_ffjdrop.`.
+@ __th_other LlFn f → TvHelp {
+    : TvHelp odd ( __th_none f 3 )
+    : i np ( vec_len [String] . f params )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    ? ( string_starts_with . f name `__nurl_rawdrop.` ) {
+        ? | | . f unread != np 2 != nb 3 { ^ odd } {}
+        : ( Vec String ) ls ( _th_lines f 1 )
+        : i n ( vec_len [String] ls )
+        ? ! & & & ( __th_param f 0 `%c` `i1` ) ( __th_param f 1 `%p` `ptr` ) & ( __th_is f 0 `entry` `br i1 %c, label %go, label %out` ) ( __th_is f 2 `out` `ret void` ) & & > n 2 ( nc_is . ( vec_at [LlBlock] . f blocks 1 ) label `go` ) ( nc_is ( vec_at [String] ls - n 1 ) `br label %out` ) { ^ odd } {}
+        : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls 0 ) ) )
+        ? != . ld status 1 { ^ odd } {}
+        ^ ( __th_loaded f ( __th_ty_name . ld ty ls ) F ( string_data . ld reg ) `%p` ls 0 - n 1 )
+    } {}
+    ? | . f unread != np 1 { ^ odd } {}
+    ? ( string_starts_with . f name `__dkdrop_` ) {
+        : ( Vec String ) ls ? == nb 1 ( _th_lines f 0 ) ( vec_new [String] )
+        : i n ( vec_len [String] ls )
+        ? ! & & > n 2 ( __th_param f 0 `%p` `ptr` ) ( nc_is ( vec_at [String] ls - n 1 ) `ret void` ) { ^ odd } {}
+        ^ ( __th_loaded f ( string_substr . f name 9 - ( string_len . f name ) 9 ) F `%v` `%p` ls 0 - n 1 )
+    } {}
+    ? ( string_starts_with . f name `__nurl_ccdrop_` ) {
+        : ( Vec String ) ls ? == nb 1 ( _th_lines f 0 ) ( vec_new [String] )
+        ? ! & & == 3 ( vec_len [String] ls ) ( __th_param f 0 `%impl` `ptr` ) ( nc_is ( vec_at [String] ls 2 ) `ret void` ) { ^ odd } {}
+        : String want ( string_from `call void @__dropif_` )
+        ( string_push_str want ( string_data ( string_substr . f name 14 - ( string_len . f name ) 14 ) ) )
+        ( string_push_str want `(i1 true, ptr %p)` )
+        : String at ( vec_at [String] ls 0 )
+        // (its value past three words, of the type the helper is named by: one written out,
+        // a closure, has no name to hold it against)
+        : i vz - - ( string_len at ) 36 27
+        : b place & & > vz 0 ( string_starts_with at `%p = getelementptr { i64, i64, i64, ` ) ( string_ends_with at ` }, ptr %impl, i32 0, i32 3` )
+        ? ! & place ( string_eq ( vec_at [String] ls 1 ) want ) { ^ odd } {}
+        : String vt ( string_substr at 36 vz )
+        : String own ( string_from `%` )
+        ( string_push_str own ( string_data ( string_substr . f name 14 - ( string_len . f name ) 14 ) ) )
+        ^ ( __th_none f ? | ( string_eq vt own ) & ( string_starts_with vt `{` ) ( string_starts_with . f name `__nurl_ccdrop_fn` ) 2 3 )
+    } {}
+    : String go ( string_from `%a = getelementptr [2 x ptr], ptr %r, i32 0, i32 1\n%f = load ptr, ptr %a\ncall void @__nurl_rawdrop.` )
+    ( string_push_str go ( string_data ( string_substr . f name 15 - ( string_len . f name ) 15 ) ) )
+    ( string_push_str go `(i1 true, ptr %f)\nbr label %out` )
+    : b ok & & == nb 4 ( __th_param f 0 `%r` `ptr` ) & & & ( __th_is f 0 `entry` `%o = load ptr, ptr %r\n%z = icmp eq ptr %o, null\nbr i1 %z, label %go, label %ask` ) ( __th_is f 1 `ask` `%w = load i1, ptr %o\nbr i1 %w, label %out, label %go` ) ( __th_is f 2 `go` ( string_data go ) ) ( __th_is f 3 `out` `ret void` )
+    ^ ( __th_none f ? ok 2 3 )
+}
+
 @ tv_help LlFn f → TvHelp {
+    ? | | ( string_starts_with . f name `__nurl_rawdrop.` ) ( string_starts_with . f name `__dkdrop_` ) | ( string_starts_with . f name `__nurl_ccdrop_` ) ( string_starts_with . f name `__nurl_ffjdrop.` ) { ^ ( __th_other f ) } {}
     : b jd ( string_starts_with . f name `__jdrop_` )
     : b el ( string_starts_with . f name `__elem_drop__` )
     : b jg ( string_starts_with . f name `__jglue_` )
@@ -170,8 +237,8 @@ $ `llvm_ir.nu`
     } {}
     ? sl {
         ? ! & & == nb 4 ( __th_param f 0 `%p` `i8*` ) ( __th_param f 1 `%n` `i64` ) { ^ odd } {}
-        : ( Vec String ) l0 ( __th_lines f 0 )
-        : ( Vec String ) ls ( __th_lines f 2 )
+        : ( Vec String ) l0 ( _th_lines f 0 )
+        : ( Vec String ) ls ( _th_lines f 2 )
         : i n ( vec_len [String] ls )
         ? | != 2 ( vec_len [String] l0 ) < n 5 { ^ odd } {}
         // (the element's type: what the loop loads)
@@ -191,7 +258,7 @@ $ `llvm_ir.nu`
         ^ ( __th_body f mg t `%ev` ls 2 - n 2 )
     } {}
     ? | != nb 3 ! & & ( __th_param f 0 `%c` `i1` ) ( nc_is ( vec_at [String] . f params 1 ) ? | difv but `%v` `%p` ) & ( __th_is f 0 `entry` `br i1 %c, label %d, label %x` ) ( __th_is f 2 `x` `ret void` ) { ^ odd } {}
-    : ( Vec String ) ls ( __th_lines f 1 )
+    : ( Vec String ) ls ( _th_lines f 1 )
     : i n ( vec_len [String] ls )
     ? | | < n 1 ! ( nc_is . ( vec_at [LlBlock] . f blocks 1 ) label `d` ) ! ( nc_is ( vec_at [String] ls - n 1 ) `br label %x` ) { ^ odd } {}
     ? but {
@@ -235,7 +302,7 @@ $ `llvm_ir.nu`
     : TvHelp odd ( __th_none f 3 )
     : String mg ( string_substr . f name pre - ( string_len . f name ) pre )
     ? | | . f unread != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ odd } {}
-    : ( Vec String ) ls ( __th_lines f 0 )
+    : ( Vec String ) ls ( _th_lines f 0 )
     : i n ( vec_len [String] ls )
     ? ! & & >= n 2 ( nc_is ( vec_at [String] . f params 0 ) `%p` ) ( nc_is ( vec_at [String] ls - n 1 ) `ret void` ) { ^ odd } {}
     // (a raw text has no destructor: it is given back, and its place forgets it)

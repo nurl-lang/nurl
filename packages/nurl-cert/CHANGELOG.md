@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.3] — 2026-12-29
+
+### Added
+
+- **`tv` reads the last destructors nurlc writes that it said nothing of** (AGORA-1972): a closure environment's (`__cenv_drop.`, `__cenv_odrop.`) with its stages, and the drops nurlc knows by a number, of a dictionary's key, of a counted block and of a journal's record. An environment's must release each capture the environment owns once, by its type's own destructor, under the mark or flag of that capture where it has one, and have the rest in the journal while one that may panic runs; what an environment owns is read off its copy, which nurlc writes apart. A release left out of one of these, doubled, or of another capture was `validated`; it has no answer now. The numbered drops had no answer at all and are `validated`: 787 more functions over 4,300 programs, and none fewer.
+
+### Fixed
+
+- **An enum's variant written over the one its payloads were put in under** has no answer; it was `validated`, and nobody releases such a payload.
+- **`tv` stopped with an index out of bounds** at a slice's destructor that takes the slice's length for its memory, where the core IR's panic sets are given. It has no answer for it now.
+
 ## [0.26.2] — 2026-12-29
 
 ### Fixed
