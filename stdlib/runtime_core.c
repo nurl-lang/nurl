@@ -2225,11 +2225,7 @@ static void nurl__mul_wide(uint64_t w, const uint64_t mul[2],
     *lo = bl;
 }
 
-static int nurl__clz64(uint64_t x) {
-    int n = 0;
-    while (!(x >> 63)) { x <<= 1; n++; }
-    return n;
-}
+static int nurl__clz64(uint64_t x) { return __builtin_clzll(x); }
 
 /* Round V*2^e2 (V a normalized 128-bit significand, bit 127 set) to a
  * double, nearest-even, and return the bit pattern of the magnitude.
@@ -2443,6 +2439,411 @@ static int nurl__ci_prefix(const char *p, long long len, const char *word,
     return 1;
 }
 
+#ifdef NURL_HAVE_U128
+/* w * 10^q from one 64x64 multiply, w nonzero: 1 and the bits of the double,
+ * or 0 where the product's upper word does not settle the rounding (one text
+ * in some fifty) or the answer is not a normal double.
+ *
+ * With W = w << lz and T1 the upper word of the 125-bit power, W * T1 is short
+ * of the true product by less than W * (T0 + 1) < 2^128, one unit of its upper
+ * word `h`, and past it by less than one (the inverse powers are rounded up):
+ * the true value lies in (h - 1, h + 2). `h` has 60 bits or 61, 53 of them the
+ * mantissa, so what is cut off is far from the halfway point nearly always. */
+static inline int nurl__pow10_once(uint64_t w, long long q, uint64_t *bits) {
+    int lz, e2;
+    unsigned past;
+    uint64_t t1, h, m, top;
+    if (q >= 0) {
+        if (q >= NURL_POW5_N) return 0;
+        t1 = NURL_POW5[q][1];
+        e2 = nurl__pow5_bits((int32_t)q) - 125 + (int)q;
+    } else {
+        if (-q >= NURL_POW5_INV_N) return 0;
+        t1 = NURL_POW5_INV[-q][1];
+        e2 = -(124 + nurl__pow5_bits((int32_t)-q)) + (int)q;
+    }
+    lz = __builtin_clzll(w);
+    h = (uint64_t)(((nurl_u128)(w << lz) * t1) >> 64);
+    top = h >> 60;
+    h <<= top ^ 1;                                /* 61 bits */
+    past = (unsigned)h & 255;                     /* those behind the 53rd */
+    if (past - 126 <= 2) return 0;                /* half, or half less one unit */
+    m = (h >> 8) + (past >> 7);
+    e2 += (int)top + 7 - lz + 128 + 52 + 1023;    /* the biased exponent */
+    if (e2 < 1 || e2 > 2045) return 0;
+    *bits = ((uint64_t)e2 << 52) + (m - ((uint64_t)1 << 52));  /* a carry goes on into the exponent */
+    return 1;
+}
+
+/* The eight bytes at `p` as a word, the first of them lowest; past `end` they
+ * are zero, no byte of which is read. `lo` is where the text starts: near its
+ * end the last eight bytes are read and moved down. */
+static inline uint64_t nurl__word8_in(const char *p, const char *end, const char *lo) {
+    uint64_t v = 0;
+    long long left = end - p;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (left >= 8) { memcpy(&v, p, 8); return v; }
+    if (left <= 0) return 0;
+    if (end - lo >= 8) { memcpy(&v, end - 8, 8); return v >> (64 - 8 * left); }
+#endif
+    (void)lo;
+    for (long long k = 0; k < left && k < 8; k++) v |= (uint64_t)(unsigned char)p[k] << (8 * k);
+    return v;
+}
+/* How many of them, from the first on, are digits. */
+static inline int nurl__digits_in(uint64_t v) {
+    uint64_t t = ((v & 0xf0f0f0f0f0f0f0f0ULL) |
+                  (((v + 0x0606060606060606ULL) & 0xf0f0f0f0f0f0f0f0ULL) >> 4)) ^ 0x3333333333333333ULL;
+    return t ? __builtin_ctzll(t) >> 3 : 8;
+}
+/* The number eight digits spell. */
+static inline uint64_t nurl__number8(uint64_t v) {
+    v = (v & 0x0f0f0f0f0f0f0f0fULL) * 2561 >> 8;
+    v = (v & 0x00ff00ff00ff00ffULL) * 6553601 >> 16;
+    return (v & 0x0000ffff0000ffffULL) * 42949672960001ULL >> 32;
+}
+static const uint64_t nurl__ten[9] = { 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000 };
+
+/* Past the digits at [p, end). */
+static inline const char *nurl__skip_digits(const char *p, const char *end, const char *lo) {
+    for (;;) {
+        int k = nurl__digits_in(nurl__word8_in(p, end, lo));
+        p += k;
+        if (k < 8) return p;
+    }
+}
+/* The `n` digits at p onto *w. */
+static inline void nurl__take_digits(const char *p, long long n, const char *end, const char *lo, uint64_t *w) {
+    for (; n >= 8; n -= 8, p += 8) *w = *w * 100000000 + nurl__number8(nurl__word8_in(p, end, lo));
+    if (n > 0) *w = *w * nurl__ten[n] + nurl__number8(nurl__word8_in(p, end, lo) << (64 - 8 * n));
+}
+
+#if defined(__SSE2__)
+/* The `n` bytes at p, 1 to 16 of them, against the end of a register, with
+ * '0' before them. No byte outside is read. */
+static inline __m128i nurl__right16(const char *p, long long n) {
+    static const unsigned char fill[32] = "0000000000000000\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    __m128i x;
+    uint64_t v = 0;
+    if (n >= 8) {
+        x = _mm_sll_epi64(_mm_loadl_epi64((const __m128i *)p), _mm_cvtsi32_si128((int)(8 * (16 - n))));
+        x = _mm_unpacklo_epi64(x, _mm_loadl_epi64((const __m128i *)(p + n - 8)));
+    } else {
+        if (n >= 4) {
+            uint32_t a, b;
+            memcpy(&a, p, 4);
+            memcpy(&b, p + n - 4, 4);
+            v = a | (uint64_t)b << (8 * (n - 4));
+        } else {
+            v = (uint64_t)(unsigned char)p[0] | (uint64_t)(unsigned char)p[n >> 1] << (8 * (n >> 1)) |
+                (uint64_t)(unsigned char)p[n - 1] << (8 * (n - 1));
+        }
+        x = _mm_slli_si128(_mm_cvtsi64_si128((long long)(v << (8 * (8 - n)))), 8);
+    }
+    return _mm_or_si128(x, _mm_loadu_si128((const __m128i *)(fill + n)));
+}
+/* 1/10^r for r up to 35: the upper word of NURL_POW5_INV[r], and the double's
+ * exponent as nurl__pow10_once has it, for a w with no zero in front of it and
+ * the mantissa's own highest bit taken off. */
+static const uint64_t nurl__tenth[36][2] = {
+    { 0x2000000000000000ULL, 1084ULL << 52 },    { 0x1999999999999999ULL, 1081ULL << 52 },
+    { 0x147ae147ae147ae1ULL, 1078ULL << 52 },    { 0x10624dd2f1a9fbe7ULL, 1075ULL << 52 },
+    { 0x1a36e2eb1c432ca5ULL, 1071ULL << 52 },    { 0x14f8b588e368f084ULL, 1068ULL << 52 },
+    { 0x10c6f7a0b5ed8d36ULL, 1065ULL << 52 },    { 0x1ad7f29abcaf4857ULL, 1061ULL << 52 },
+    { 0x15798ee2308c39dfULL, 1058ULL << 52 },    { 0x112e0be826d694b2ULL, 1055ULL << 52 },
+    { 0x1b7cdfd9d7bdbab7ULL, 1051ULL << 52 },    { 0x15fd7fe17964955fULL, 1048ULL << 52 },
+    { 0x119799812dea1119ULL, 1045ULL << 52 },    { 0x1c25c268497681c2ULL, 1041ULL << 52 },
+    { 0x16849b86a12b9b01ULL, 1038ULL << 52 },    { 0x1203af9ee756159bULL, 1035ULL << 52 },
+    { 0x1cd2b297d889bc2bULL, 1031ULL << 52 },    { 0x170ef54646d49689ULL, 1028ULL << 52 },
+    { 0x12725dd1d243aba0ULL, 1025ULL << 52 },    { 0x1d83c94fb6d2ac34ULL, 1021ULL << 52 },
+    { 0x179ca10c9242235dULL, 1018ULL << 52 },    { 0x12e3b40a0e9b4f7dULL, 1015ULL << 52 },
+    { 0x1e392010175ee596ULL, 1011ULL << 52 },    { 0x182db34012b25144ULL, 1008ULL << 52 },
+    { 0x1357c299a88ea76aULL, 1005ULL << 52 },    { 0x1ef2d0f5da7dd8aaULL, 1001ULL << 52 },
+    { 0x18c240c4aecb13bbULL, 998ULL << 52 },    { 0x13ce9a36f23c0fc9ULL, 995ULL << 52 },
+    { 0x1fb0f6be50601941ULL, 991ULL << 52 },    { 0x195a5efea6b34767ULL, 988ULL << 52 },
+    { 0x14484bfeebc29f86ULL, 985ULL << 52 },    { 0x1039d66589687f9eULL, 982ULL << 52 },
+    { 0x19f623d5a8a73297ULL, 978ULL << 52 },    { 0x14c4e977ba1f5bacULL, 975ULL << 52 },
+    { 0x109d8792fb4c4956ULL, 972ULL << 52 },    { 0x1a95a5b7f87a0ef0ULL, 968ULL << 52 }
+};
+/* w / 10^r, w nonzero, as nurl__pow10_once. Its answer is a normal double. */
+static inline __attribute__((always_inline)) int nurl__tenth_once(uint64_t w, int r, uint64_t *bits) {
+    int lz = __builtin_clzll(w);
+    uint64_t h = (uint64_t)(((nurl_u128)(w << lz) * nurl__tenth[r][0]) >> 64), top = h >> 60;
+    unsigned past;
+    h <<= top ^ 1;
+    past = (unsigned)h & 255;
+    if (past - 126 <= 2) return 0;
+    *bits = nurl__tenth[r][1] + ((top - (uint64_t)lz) << 52) + (h >> 8) + (past >> 7);
+    return 1;
+}
+/* The number that sixteen digits, less '0' each, spell. */
+static inline __attribute__((always_inline)) uint64_t nurl__number16(__m128i z) {
+    uint64_t v;
+    z = _mm_srli_epi16(_mm_mullo_epi16(z, _mm_set1_epi16(2561)), 8);
+    z = _mm_madd_epi16(z, _mm_set1_epi32(65636));       /* 100 and 1 */
+    z = _mm_packs_epi32(z, z);
+    z = _mm_madd_epi16(z, _mm_set1_epi32(75536));       /* 10000 and 1 */
+    v = (uint64_t)_mm_cvtsi128_si64(z);
+    return (v & 0xffffffffU) * 100000000U + (v >> 32);
+}
+/* The bytes at p, less '0' each, and in *bad which of them were no digits. */
+static inline __attribute__((always_inline)) __m128i nurl__digits16(const char *p, int *bad) {
+    __m128i z = _mm_sub_epi8(_mm_loadu_si128((const __m128i *)p), _mm_set1_epi8('0'));
+    *bad |= _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(z, _mm_set1_epi8(10)), z));
+    return z;
+}
+/* A decimal longer than a double can tell apart, 20 bytes or more behind its
+ * sign: up to three digits, a point, digits to the end. The first nineteen
+ * digits that count make w, and the value lies between w and w + 1; where the
+ * multiply shows both to round alike, that is the answer. 0 for any other
+ * text or answer. */
+static __attribute__((noinline))
+int nurl__atof_long(const char *at, long long n, double *out) {
+    static const uint64_t ten[4] = { 1, 10, 100, 1000 };
+    const uint64_t neg = *at == '-';
+    const char *part;
+    uint64_t whole = 0, w, h, top, bits;
+    long long m, j;
+    int k = 0, bad = 0, lz, r;
+    unsigned past;
+    __m128i z;
+    at += neg;
+    n -= (long long)neg;
+    if (n < 20) return 0;
+    for (; at[k] != '.'; k++) {
+        if (k == 3 || (unsigned char)(at[k] - '0') > 9) return 0;
+        whole = whole * 10 + (uint64_t)(at[k] - '0');
+    }
+    part = at + k + 1;
+    m = n - k - 1;                               /* 16 or more */
+    z = nurl__digits16(part, &bad);
+    for (j = 16; j + 16 <= m; j += 16) nurl__digits16(part + j, &bad);
+    nurl__digits16(part + m - 16, &bad);
+    if (bad) return 0;
+    if (whole == 0) {
+        /* The digits that count begin behind the zeros. */
+        int zeros = _mm_movemask_epi8(_mm_cmpeq_epi8(z, _mm_setzero_si128())) ^ 0xffff;
+        if (zeros == 0) return 0;
+        k = 0;
+        lz = __builtin_ctz((unsigned)zeros);
+        r = lz + 19;
+        if (r > m) return 0;
+        if (lz) z = nurl__digits16(part + lz, &bad);
+        w = nurl__number16(z) * 1000;
+        part += lz + 16;
+        w += (uint64_t)((part[0] - '0') * 100 + (part[1] - '0') * 10 + (part[2] - '0'));
+    } else {
+        r = 19 - k;
+        if (r > m) return 0;
+        w = (whole * 10000000000000000U + nurl__number16(z)) * ten[3 - k];
+        for (j = 16; j < r; j++) w += (uint64_t)(part[j] - '0') * ten[r - 1 - j];
+    }
+    lz = __builtin_clzll(w);
+    if (lz > 4) return 0;
+    h = (uint64_t)(((nurl_u128)(w << lz) * nurl__tenth[r][0]) >> 64);
+    top = h >> 60;
+    h <<= top ^ 1;
+    past = (unsigned)h & 255;
+    /* (h - 1 to h + 2 for w, and 3 more for w + 1, of which this may be
+     * twice) */
+    if (past - 116 <= 14) return 0;
+    bits = nurl__tenth[r][1] + ((top - (uint64_t)lz) << 52) + (h >> 8) + (past >> 7);
+    bits |= neg << 63;
+    memcpy(out, &bits, 8);
+    return 1;
+}
+/* The usual shape of a measured number, whole in at most nineteen bytes
+ * behind its sign: digits, and a point somewhere or none. 1 and the double, or
+ * 0 for any other text. The last sixteen bytes are read at once, the point is
+ * closed up, and all their digits become a number in five steps; up to three
+ * bytes before them, one. */
+static inline __attribute__((always_inline))
+int nurl__atof_plain(const char *at, long long n, double *out) {
+    static const unsigned char upto[32] = {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+    uint64_t neg = *at == '-', v, bits, unit = 10000000000000000U;
+    __m128i x, z;
+    int c = 0, r = 0, dots;
+    uint32_t lead = 0;
+    n -= (long long)neg;
+    at += neg;
+    if ((unsigned long long)n - 1 > 18) return 0;
+    if (n >= 16) {
+        x = _mm_loadu_si128((const __m128i *)(at + n - 16));
+        c = (int)n - 16;
+    } else x = nurl__right16(at, n);
+    dots = _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8('.')));
+    if (dots) {
+        /* (a second point stays, and is no digit) */
+        __m128i m;
+        r = 15 - __builtin_ctz((unsigned)dots);
+        m = _mm_loadu_si128((const __m128i *)(upto + r));
+        x = _mm_or_si128(_mm_andnot_si128(m, x),
+                         _mm_and_si128(m, _mm_or_si128(_mm_slli_si128(x, 1), _mm_cvtsi32_si128('0'))));
+        unit = 1000000000000000U;
+        if (n == 1) return 0;
+    }
+    z = _mm_sub_epi8(x, _mm_set1_epi8('0'));
+    if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(z, _mm_set1_epi8(10)), z))) return 0;
+    if (c) {
+        uint32_t u;
+        memcpy(&u, at, 4);
+        if (!dots) {
+            /* The point is among these, or nowhere. */
+            int k = 0;
+            while (k < c && at[k] != '.') k++;
+            if (k < c) {
+                r = 15 + c - k;
+                u = (u & ((1U << (8 * k)) - 1)) << 8 | (u & ~((2U << (8 * k + 7)) - 1)) | '0';
+            }
+        }
+        /* (a byte that is no digit borrows from the next one, but shows itself) */
+        u = (u - 0x30303030U) << (8 * (4 - c));
+        if (((u + 0x76767676U) | u) & 0x80808080U) return 0;
+        u = (u * 10 + (u >> 8)) & 0x00ff00ffU;
+        lead = (u * 100 + (u >> 16)) & 0xffffU;
+    }
+    v = nurl__number16(z) + lead * unit;
+    if (__builtin_expect(v == 0 || !nurl__tenth_once(v, r, &bits), 0)) return 0;
+    bits |= neg << 63;
+    memcpy(out, &bits, 8);
+    return 1;
+}
+#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+/* Zero where the eight bytes are all digits. */
+static inline uint64_t nurl__not_digits(uint64_t v) {
+    return ((v & 0xf0f0f0f0f0f0f0f0ULL) |
+            (((v + 0x0606060606060606ULL) & 0xf0f0f0f0f0f0f0f0ULL) >> 4)) ^ 0x3333333333333333ULL;
+}
+/* The usual shape of a measured number, whole in nine to twenty bytes with no
+ * sign: digits, a point among the first eight bytes, digits. *w and *E as
+ * nurl__atof_fast has them; 0 for any other text. The point is closed up in
+ * the first word, and the last word is read back from the end. */
+static inline int nurl__atof_plain(const char *at, long long n, uint64_t *w, long long *E) {
+    uint64_t a, b, m, gap, bad;
+    int d, r;
+    if ((unsigned long long)n - 9 > 11) return 0;
+    memcpy(&a, at, 8);
+    gap = nurl__not_digits(a);
+    if (!gap) return 0;
+    d = __builtin_ctzll(gap) & 56;                 /* the point's place, in bits */
+    if ((unsigned char)(a >> d) != '.') return 0;
+    m = ((uint64_t)1 << d) - 1;
+    a = (a & m) | ((a >> 8) & ~m) | (uint64_t)'0' << 56;
+    *E = (d >> 3) + 1 - n;
+    r = (int)n - 8;                                /* digits behind the first word: 1 to 12 */
+    bad = nurl__not_digits(a);
+    a = nurl__number8(a << 8);
+    memcpy(&b, at + n - 8, 8);
+    if (r > 8) {
+        memcpy(&m, at + 8, 8);
+        bad |= nurl__not_digits(m);
+        a = a * 100000000 + nurl__number8(m);
+        r -= 8;
+    }
+    /* (its first 8 - r bytes were read before: made zeros) */
+    m = ~(uint64_t)0 << (64 - 8 * r);
+    b = (b & m) | (0x3030303030303030ULL & ~m);
+    if (bad | nurl__not_digits(b)) return 0;
+    *w = a * nurl__ten[r] + nurl__number8(b);
+    return 1;
+}
+#endif
+
+/* w * 10^E, `more` where the value lies between w and w + 1 of them: 1 and
+ * the double, or 0. */
+static inline int nurl__atof_scaled(uint64_t w, long long E, int more, uint64_t neg, double *out) {
+    uint64_t bits, above;
+    if (w == 0) { *out = neg ? -0.0 : 0.0; return 1; }
+    if (nurl__pow10_once(w, E, &bits)) {
+        if (more && (!nurl__pow10_once(w + 1, E, &above) || above != bits)) return 0;
+        bits |= neg << 63;
+        memcpy(out, &bits, 8);
+        return 1;
+    }
+    /* Too near halfway, or on it: a short number's product or quotient is
+     * rounded once by the machine. */
+    if (!more && w <= (1ULL << 53) && E >= -22 && E <= 22) {
+        static const double p10[23] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6,
+            1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17,
+            1e18, 1e19, 1e20, 1e21, 1e22 };
+        double d = E >= 0 ? (double)w * p10[E] : (double)w / p10[-E];
+        *out = neg ? -d : d;
+        return 1;
+    }
+    return 0;
+}
+
+/* A plain decimal answered without collecting its digits: 1, the double and
+ * the bytes it took. 0 for everything the caller has to look at more closely:
+ * no digit, an exponent of many digits, a value that is not a normal double or
+ * whose rounding one multiply does not settle.
+ *
+ * Of a text of more than 19 significant digits the first 19 make `w`, and the
+ * value lies between w and w + 1 (times the power): where both round to one
+ * double, so does it. */
+__attribute__((noinline))
+static int nurl__atof_any(const char *p, long long len, double *out, long long *used) {
+    const char *end = p + len, *at = p, *from, *dot = 0, *stop;
+    int more = 0;
+    uint64_t w = 0, neg = *at == '-';
+    long long E = 0, nd, whole;
+
+    at += neg | (*at == '+');
+    from = at;
+    at = nurl__skip_digits(at, end, p);
+    nd = whole = at - from;
+    if (at < end && *at == '.') {
+        dot = at;
+        at = nurl__skip_digits(at + 1, end, p);
+        E = -(at - dot - 1);
+        nd -= E;
+    }
+    if (nd == 0) return 0;
+    stop = at;
+    if (at < end && (*at | 32) == 'e') {
+        const char *j = at + 1;
+        int eneg = 0, ev = 0, n = 0;
+        if (j < end && (*j == '-' || *j == '+')) eneg = *j++ == '-';
+        for (; j < end && (unsigned char)(*j - '0') < 10; j++, n++) {
+            if (n == 4) return 0;
+            ev = ev * 10 + (*j - '0');
+        }
+        if (n) { E += eneg ? -ev : ev; stop = j; }
+    }
+    if (nd > 19) {
+        /* Zeros in front are no part of the number: the first nineteen
+         * digits from the first that is not one. */
+        while (from < at && (*from == '0' || *from == '.')) {
+            if (from != dot) { nd--; whole--; }
+            from++;
+        }
+        if (nd > 19) { E += nd - 19; nd = 19; more = 1; }
+    }
+    /* (whole < 0: they began behind the point) */
+    if (whole > nd) whole = nd;
+    if (whole > 0) { nurl__take_digits(from, whole, end, p, &w); nd -= whole; from += whole + 1; }
+    else if (from == dot) from++;
+    nurl__take_digits(from, nd, end, p, &w);
+    *used = stop - p;
+    return nurl__atof_scaled(w, E, more, neg, out);
+}
+
+static inline int nurl__atof_fast(const char *p, long long len, double *out, long long *used) {
+#if defined(__SSE2__)
+    if (nurl__atof_plain(p, len, out) || nurl__atof_long(p, len, out)) { *used = len; return 1; }
+#elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    uint64_t w, neg = *p == '-', sign = neg | (*p == '+');
+    long long E;
+    if (nurl__atof_plain(p + sign, len - (long long)sign, &w, &E)) {
+        *used = len;
+        return nurl__atof_scaled(w, E, 0, neg, out);
+    }
+#endif
+    return nurl__atof_any(p, len, out, used);
+}
+#endif
+
 /* The parser proper. `consumed` (optional) receives the number of bytes
  * that belong to the number — 0 when there was no number at all, which
  * is how a caller tells "0.0" from "banana". `range` (optional) is set
@@ -2453,8 +2854,9 @@ static int nurl__ci_prefix(const char *p, long long len, const char *word,
  * matching formatter emits them, `[+-]?(inf|infinity|nan)`
  * case-insensitively. No locale, no leading space, no hex, no
  * `nan(chars)` payload syntax. Correctly rounded, ties to even. */
-static double nurl__atof_core(const char *p, long long len,
-                              long long *consumed, int *range) {
+static __attribute__((noinline))
+double nurl__atof_exact(const char *p, long long len,
+                        long long *consumed, int *range) {
     unsigned char sig[NURL_ATOF_MAXSIG];
     int nsig = 0, truncated = 0, sawdot = 0, neg = 0, certain = 0, nw;
     int sawdigit = 0, nonzero = 0;
@@ -2462,9 +2864,6 @@ static double nurl__atof_core(const char *p, long long len,
     uint64_t w = 0, bits, seed = 0;
     double out;
 
-    if (consumed) *consumed = 0;
-    if (range)    *range    = 0;
-    if (!p || len <= 0) return 0.0;
     if (p[0] == '-')      { neg = 1; i = 1; }
     else if (p[0] == '+') {          i = 1; }
 
@@ -2586,8 +2985,51 @@ done:
     return neg ? -out : out;
 }
 
+static inline double nurl__atof_core(const char *p, long long len,
+                                     long long *consumed, int *range) {
+    if (consumed) *consumed = 0;
+    if (range)    *range    = 0;
+    if (!p || len <= 0) return 0.0;
+#ifdef NURL_HAVE_U128
+    {
+        double out;
+        long long used;
+        if (nurl__atof_fast(p, len, &out, &used)) {
+            if (consumed) *consumed = used;
+            return out;
+        }
+    }
+#endif
+    return nurl__atof_exact(p, len, consumed, range);
+}
+
+/* The value of a text that is a plain decimal and nothing else, or a NaN: the
+ * same code twice, once for the processors that have shorter ways to say it. */
+int nurl_cpu_x86_v3(void);
+#if defined(NURL_HAVE_U128) && defined(__SSE2__)
+__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt")))
+static double nurl__float_plain_v3(const char *p, long long n) {
+    double v;
+    return n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
+}
+__attribute__((noinline))
+static double nurl__float_plain_v1(const char *p, long long n) {
+    double v;
+    return n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
+}
+static inline double nurl__float_plain(const char *p, long long n) {
+    return nurl_cpu_x86_v3() > 0 ? nurl__float_plain_v3(p, n) : nurl__float_plain_v1(p, n);
+}
+#else
+static inline double nurl__float_plain(const char *p, long long n) {
+    (void)p; (void)n;
+    return nurl__qnan();
+}
+#endif
+
 double nurl_fast_atof(const char *p, long long len) {
-    return nurl__atof_core(p, len, 0, 0);
+    double v = nurl__float_plain(p, len);
+    return v == v ? v : nurl__atof_core(p, len, NULL, NULL);
 }
 
 /* Same parser, with the two answers a strict caller needs:
@@ -2615,21 +3057,40 @@ double nurl_fast_atof_ex(const char *p, long long len, long long *out) {
  * text and numbers alone, an `assumed` row of B.summaryTable). */
 static __thread double nurl__float_scanned = 0.0;
 
-long long nurl_float_parse_strict(const char *p) {
-    nurl__float_scanned = 0.0;
-    if (!p) return 1;
-    long long pre = 0;
-    while (p[pre] == ' ' || p[pre] == '\t') pre++;
-    if (!p[pre]) return 1;
-    long long n = pre + (long long)strlen(p + pre);
-    long long used = 0;
+static long long nurl__float_strict(const char *p, long long n, double *out) {
+    long long pre = 0, used = 0;
     int range = 0;
-    double v = nurl__atof_core(p + pre, n - pre, &used, &range);
+    if (!p) return 1;
+    while (pre < n && (p[pre] == ' ' || p[pre] == '\t')) pre++;
+    if (pre >= n) return 1;
+    *out = nurl__atof_core(p + pre, n - pre, &used, &range);
     if (used <= 0 || range) return 2;
-    for (long long k = pre + used; k < n; k++)
-        if (p[k] != ' ' && p[k] != '\t') return 2;
-    nurl__float_scanned = v;
+    for (pre += used; pre < n; pre++)
+        if (p[pre] != ' ' && p[pre] != '\t') return 2;
     return 0;
+}
+
+long long nurl_float_parse_strict(const char *p) {
+    double v = 0.0;
+    long long st = nurl__float_strict(p, p ? (long long)strlen(p) : 0, &v);
+    nurl__float_scanned = st ? 0.0 : v;
+    return st;
+}
+
+/* The same of the `n` bytes at p: the value, a NaN where there is none; and
+ * what `nurl_float_parse_strict` would answer, for who got a NaN (which may
+ * be the value). */
+static __attribute__((noinline)) double nurl__float_read_any(const char *p, long long n) {
+    double v = 0.0;
+    return nurl__float_strict(p, n, &v) ? nurl__qnan() : v;
+}
+double nurl_float_read(const char *p, long long n) {
+    double v = nurl__float_plain(p, n);
+    return v == v ? v : nurl__float_read_any(p, n);
+}
+long long nurl_float_read_state(const char *p, long long n) {
+    double v = 0.0;
+    return nurl__float_strict(p, n, &v);
 }
 
 double nurl_float_scanned(void) { return nurl__float_scanned; }
