@@ -477,7 +477,7 @@ inline @ __csv_mark inout CSVRows r → i {
 }
 
 // On to the next row; F where there is none.
-simd @ csv_rows_next inout CSVRows r → b {
+@ csv_rows_next inout CSVRows r → b {
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
     ( vec_clear [u] . r plain )

@@ -87,6 +87,7 @@ PROGRAMS=(
     examples/fizzbuzz.nu
     examples/wordcount.nu
     compiler/tests/simd_dispatch.nu       # `simd` clones + an unmarked callee
+    compiler/tests/mask_extent_ir.nu      # a primitive that the writer changes, in its part
     compiler/tests/chacha20_simd_agree.nu # the stdlib's wide kernels
     compiler/tests/split_small_accessor.nu # small accessors, every part a copy
     compiler/tests/closure_gives_away_captured_struct.nu # what tells that a closure gave its capture away

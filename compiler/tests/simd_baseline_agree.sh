@@ -117,9 +117,9 @@ bad()  { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 # schedules and base64's sixteen digits a step are driven by hash_widths
 # and crc_base64_widths at every length where they change over; so are the
 # CRC folds, whose `off` leg walks the table; deflate_levels drives the parsers
-# and the loops of DEFLATE, csv_rows the rows of a CSV text, zstd_levels the
+# and the loops of DEFLATE, zstd_levels the
 # loops of Zstandard, both ways, regex_long the finders of ext/regex_table.nu.
-DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels csv_rows zstd_levels regex_long)
+DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels zstd_levels regex_long)
 
 # ── 0. What this host will actually dispatch to ─────────────────────
 # Without this the whole script is theatre on an AVX2-less machine: the
