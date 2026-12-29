@@ -150,7 +150,7 @@ $ `packages/image/src/image.nu`
         : i ns - ( monotonic_ns ) t0
         ^ @ Shot { ns ( walk_sum j ) 0 }
     } {}
-    ? | != 0 ( nurl_str_eq name `json_walk` ) != 0 ( nurl_str_eq name `json_doc` ) {
+    ? != 0 ( nurl_str_eq name `json_walk` ) {
         : ~ i sum 0
         {
             : Json j ( json_of text )
@@ -160,7 +160,6 @@ $ `packages/image/src/image.nu`
     } {}
     ? != 0 ( nurl_str_eq name `json_filter` ) {
         : ( Vec u ) out ( vec_new [u] )
-        : ~ i sum 0
         {
             : Json j ( json_of text )
             : i n ( json_arr_len j )
@@ -182,9 +181,9 @@ $ `packages/image/src/image.nu`
                 }
                 = k + k 1
             }
-            = sum ( crc32 out )
         }
-        ^ @ Shot { - ( monotonic_ns ) t0 sum ( vec_len [u] out ) }
+        : i ns - ( monotonic_ns ) t0
+        ^ @ Shot { ns ( crc32 out ) ( vec_len [u] out ) }
     } {}
     // The encoder has one mode: the level rows all run it.
     ? != 0 ( nurl_str_starts name `deflate` ) {
@@ -236,21 +235,27 @@ $ `packages/image/src/image.nu`
     ? != 0 ( nurl_str_eq name `image` ) {
         : Image im ?? ( image_decode data ) { T p → p F → { ( die `image` ) ^ @ Shot { 0 0 0 } } }
         : i ns - ( monotonic_ns ) t0
-        ^ @ Shot { ns + * ( image_width im ) 65536 ( image_height im ) ( vec_len [u] . im data ) }
+        : i size + * ( image_width im ) 65536 ( image_height im )
+        ^ @ Shot { ns ^^ << ( crc32 . im data ) 30 size ( vec_len [u] . im data ) }
     } {}
     : ~ i sum 0
     ? != 0 ( nurl_str_eq name `sha256` ) { = sum ( le8 ( sha256_pure data ) ) } {}
     ? != 0 ( nurl_str_eq name `blake3` ) { = sum ( le8 ( blake3_pure data ) ) } {}
     ? != 0 ( nurl_str_eq name `crc32` ) { = sum ( crc32 data ) } {}
     ? != 0 ( nurl_str_eq name `xxh64` ) { = sum ( xxh64 data ) } {}
-    ? != 0 ( nurl_str_eq name `base64` ) { = sum ( string_len ( b64_encode_vec data ) ) } {}
+    ? != 0 ( nurl_str_eq name `base64` ) {
+        : String t ( b64_encode_vec data )
+        : i ns - ( monotonic_ns ) t0
+        ^ @ Shot { ns ( crc32 ( slice_to_vec [u] ( string_bytes t ) ) ) ( string_len t ) }
+    } {}
     ? != 0 ( nurl_str_eq name `wordfreq` ) { = sum ( word_freq data ) } {}
     ? != 0 ( nurl_str_starts name `sort_` ) {
         ( sort_by [i] ints \ i a i b → i { ^ ? < a b -1 ? > a b 1 0 } )
+        : i ns - ( monotonic_ns ) t0
         : ~ u64 h 0
         : ~ i k 0
         ~ < k 1000000 { = h * ^^ h # u64 ( vec_at [i] ints k ) 1099511628211 = k + k 100 }
-        = sum # i h
+        ^ @ Shot { ns # i h 0 }
     } {}
     ? != 0 ( nurl_str_eq name `map_int` ) {
         : ( @ i i ) hi \ i x → i { ^ ( hash_int x ) }

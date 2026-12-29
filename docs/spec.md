@@ -994,7 +994,7 @@ bounds check for each call however much it loads:
 | `( slice_v128 s off )`, `_low8`, `_low4` | sixteen bytes from byte `off` on, or eight or four in the low lanes and zeros above |
 | `( slice_v128_i16 s i )`, `( slice_v128_i32 s i )` | eight or four elements from element `i` on |
 | `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix |
-| `( slice_v256 s off )`, `( slice_v256x4 s off stride )` → `V256x4` | thirty-two bytes (§4.1c), and four rows of them |
+| `( slice_v256 s off )` → `v256`, `( slice_v256x4 s off stride )` → `V256x4` | thirty-two bytes (§4.1c), and four rows of them |
 | `( slice_put_v128 s off x )` and so on | the stores |
 | `( slice_prefetch s off )` | the hint; no check, for an offset outside the view does no harm |
 

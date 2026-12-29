@@ -5,7 +5,7 @@ not part of the published suite: nothing here is in `../manifest.tsv`, and no CI
 
 | Program | What it times |
 |---|---|
-| [`lib.nu`](lib.nu) | 39 rows of the standard library's own work: JSON, deflate and inflate, zstd, text to `f`, regular expressions, CSV, images, hashes and checksums, base64, sorting, maps |
+| [`lib.nu`](lib.nu) | 36 rows of the standard library's own work: JSON, deflate and inflate, zstd, text to `f`, regular expressions, CSV, images, hashes and checksums, base64, sorting, maps |
 | [`layout.nu`](layout.nu) | the same 64-byte record as an array of structs and as a struct of arrays: 5 operations, 4,096 and 1,048,576 records |
 
 ```sh

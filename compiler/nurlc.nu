@@ -131986,6 +131986,9 @@ unsafe @ __lazy_scan → v {
     : ~ i k g_lazy_scan
     : ~ i n ( nurl_print_buf_len )
     = g_lazy_scan n
+    // (The body being read, which `base` points into: outside the loop, whose
+    // every round would end by letting go of it.)
+    : ~ s ir ``
     ~ T {
         : *u p # *u base
         ~ < k n {
@@ -132013,7 +132016,6 @@ unsafe @ __lazy_scan → v {
                 } { = k + k 1 }
             } { = k + k 1 }
         }
-        : ~ s ir ``
         ? < g_lazy_scan_simd g_simd_defer_n {
             = ir ( nurl_sym_get g_simd_defer ( nurl_str_cat ( nurl_str_int g_lazy_scan_simd ) `.ir` ) )
             = g_lazy_scan_simd + g_lazy_scan_simd 1

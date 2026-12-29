@@ -18,9 +18,6 @@ LIB = [  # row, input, what it does
     ("json_walk", "geo.json", "the tree made, every value read, dropped"),
     ("json_walk", "catalog.json", "the tree made, every value read, dropped"),
     ("json_walk", "gsoc.json", "the tree made, every value read, dropped"),
-    ("json_doc", "geo.json", "a flat document made, every value read"),
-    ("json_doc", "catalog.json", "a flat document made, every value read"),
-    ("json_doc", "gsoc.json", "a flat document made, every value read"),
     ("json_filter", "events.json", "13 MB parsed, filtered, written back"),
     ("deflate1", "source.txt", "deflate, level 1"),
     ("deflate6", "source.txt", "deflate, level 6"),
@@ -69,8 +66,10 @@ def build(tree, program, out):
     ll = out.with_suffix(".ll")
     ll.write_text(sh([tree / "build/nurlc", program], cwd=tree, env=dict(os.environ, NURL_STDLIB=str(tree))))
     sh(["clang", "-O2", "-flto=thin", "-c", ll, "-o", out.with_suffix(".o")])
+    # (The runtime names SQLite where build.sh found it, and says so in this file.)
+    sqlite = ["-lsqlite3"] if (tree / "stdlib/runtime.sqlite3").exists() else []
     sh(["clang", "-O2", "-flto=thin", "-fuse-ld=lld", "-Wl,--lto-O3", "-Wl,--as-needed", out.with_suffix(".o"),
-        tree / "stdlib/runtime.o", "-lm", "-lpthread", "-ldl", "-lsqlite3", "-o", out])
+        tree / "stdlib/runtime.o", "-lm", "-lpthread", "-ldl", *sqlite, "-o", out])
     return out
 
 
@@ -101,14 +100,15 @@ def main():
     print("|---|---|---|" + "---:|" * (len(trees) + (len(trees) > 1)))
     ratios = []
     for prog, row, inp, what, args in jobs:
-        ms, sums = [[] for _ in trees], [None] * len(trees)
+        ms, want_sum = [[] for _ in trees], None
         for r in range(a.runs):
             for k in range(len(trees)):
                 k = (k + r) % len(trees)
-                sums[k], t, _ = once([bins[prog, k], *args], a.core)
+                got, t, _ = once([bins[prog, k], *args], a.core)
+                want_sum = want_sum or got
+                if got != want_sum:
+                    sys.exit(f"run.py: {row} {inp}: {trees[k].name} gives {got}, the first run gave {want_sum}")
                 ms[k].append(t)
-        if len(set(sums)) != 1:
-            sys.exit(f"run.py: {row} {inp}: checksums differ: {sums}")
         med = [statistics.median(m) for m in ms]
         cells = [f"{m:.3f}" if m < 10 else f"{m:.1f}" for m in med]
         if len(trees) > 1:
