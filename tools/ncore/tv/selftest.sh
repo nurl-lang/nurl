@@ -1658,6 +1658,9 @@ cenv1 an_environment_whose_copy_copies_another_place "$CGA" "validated 0," '/^de
 cenv1 an_environment_of_two_captures_under_flags "$TWO" "$ONE" ''
 cenv1 two_captures_each_under_the_other_s_flag "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/s/^\(  %qo3 = .* i32\) 1$/\1 2/;/^define void @__cenv_drop\.CLO\.from1(/,/^}/s/^\(  %qo4 = .* i32\) 2$/\1 1/'
 mut1 "$TWO" '^__cenv_o?drop'
+# …a stage no destructor goes on to; and one kept in no journal while what may panic goes
+cenv1 a_stage_of_an_environment_s_destructor_that_nothing_runs "$TWO" "validated 2, unsupported 1," '/^define void @__cenv_drop\.CLO\.from1(/,/^}/H;$!b;G;s/\(.*\)\.from1(/\1.from99(/'
+cenv1 a_stage_of_an_environment_s_destructor_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/nurl_journal_push_drop2(ptr %env/d;/nurl_journal_forget_slot(ptr %env)/d}'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

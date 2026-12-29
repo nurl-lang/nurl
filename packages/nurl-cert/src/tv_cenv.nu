@@ -325,6 +325,13 @@ $ `tv_glue.nu`
     ^ T
 }
 
+// The key of `takes` that says that stage `name` is one its destructor goes on to.
+@ __tc_seen_key String name → String {
+    : String k ( string_clone name )
+    ( string_push_str k `\tenv, a stage` )
+    ^ k
+}
+
 // Destructor `name` of the environment of closure `clo`, with its stages: does it release
 // what it must, once?
 @ __tc_right LlMod m TvCtx ctx b journal ( @ b String ) panics String name String clo → b {
@@ -333,6 +340,7 @@ $ `tv_glue.nu`
     : ~ ? TcEnv env @ ?TcEnv { F }
     : ~ b pushed F
     : ~ b regs F
+    : ~ b bare F
     : ~ b more T
     ~ more {
         = more F
@@ -371,6 +379,8 @@ $ `tv_glue.nu`
                 ? | staged & ! journal ( string_eq ( __tc_at ls at ) go ) {
                     // (the rest is the stage the journal had while this one went)
                     ? ! & & == staged on ( string_eq ( __tc_at ls at ) go ) & ( nc_is ( __tc_at ls + at 1 ) `ret void` ) == + at 2 ( vec_len [String] ls ) { ^ F } {}
+                    ? & may ! staged { = bare T } {}
+                    ( ll_map_set . ctx takes ( string_data ( __tc_seen_key next ) ) 1 )
                     = cur next
                     = more T
                     = over T
@@ -382,8 +392,9 @@ $ `tv_glue.nu`
         }
     }
     // (the environment's own block: the runtime frees it past the return)
-    // (…where one may be caught here, as far as is seen: AGORA-2024)
-    ? & | regs & . sn panics journal ! pushed { ^ F } {}
+    // (…where one may be caught here, as far as is seen: AGORA-2024. Where any
+    // of a destructor's journal stands one may be, and all that is needed must stand)
+    ? | & | regs & . sn panics journal ! pushed & | regs pushed bare { ^ F } {}
     ?? env {
         T e → {
             : TcSeen has ?? ( __tc_copied m ctx `__cenv_clone.` clo e ) { T x → x F → { ^ F } }
@@ -410,5 +421,6 @@ $ `tv_glue.nu`
         = known ? ( __tc_right m ctx journal panics name ( string_substr name pre - ( string_len name ) pre ) ) 1 0
         ( ll_map_set . ctx takes ( string_data key ) known )
     } {}
-    ^ == known 1
+    // (a stage nothing goes on to is none of nurlc's)
+    ^ & == known 1 | < st 0 ( ll_map_has . ctx takes ( string_data ( __tc_seen_key . f name ) ) )
 }
