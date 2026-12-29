@@ -1903,6 +1903,15 @@ CPF="$D/a_copy_made_for_a_fiber.nu"
 "$NURLC" "$CPF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPF" > "$TMP/pnc.core"
 pnc1 a_copy_a_spawn_makes "$ONE" '' __nurl_clone_Duo
 pnc1 a_copy_a_spawn_makes_of_an_environment "$ONE" '' "$(cenv_of adopt 1)"
+# (AGORA-2059) A slice literal is a value of its function's from where it is made.
+SLJ="$D/a_slice_literal_before_a_join.nu"
+"$NURLC" "$SLJ" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLJ" > "$TMP/pnc.core"
+pnc1 a_slice_literal_in_the_journal_over_a_join "$ONE" '' __nurl_fn.joined
+pnc1 two_slice_literals_one_after_the_other "$ONE" '' __nurl_fn.two
+pnc1 a_slice_literal_released_by_nobody "validated 0," '{/@__dropifv_sl\.i64(/d}' __nurl_fn.joined
+pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/&\n&/}' __nurl_fn.joined
+pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
+pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

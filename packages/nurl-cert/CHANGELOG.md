@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.30.3] — 2026-12-30
+
+### Fixed
+
+- **An owned slice literal is followed from where it is made** (AGORA-2059). `[i | a b]` made for a call was met at its release alone: with no release, or one on one way of two, the function was `validated` though the block leaked. And with the literal in the panic journal over the join of a later argument's two ways, a right release was a mismatch, as in packages/nurllama. It is read as the result of a call that makes one now. Of 323 programs no function loses its answer.
+
 ## [0.30.2] — 2026-12-30
 
 ### Changed
