@@ -7271,6 +7271,14 @@ $ `stdlib/core/slice.nu`
     : i nw . m xp_np
     : LmW wu ( vec_at [LmW] w - nw 2 )
     : LmW wd ( vec_at [LmW] w - nw 1 )
+    // (a decode step's in q8_0: two launches)
+    ? & == nw 3 ! . m ffn_gelu {
+        : LmW g0 ( vec_at [LmW] w 0 )
+        ? ( lk_experts_glu kit . g0 w . g0 off . wu w . wu off x . m moe_gate ids ff rst d K nasn p ) {
+            ? & == . wd off 0 ( lk_experts_down kit . wd w . m moe_gate . m moe_downb ids d ff nasn p ) { ^ T } {}
+            ^ ( lk_matvec_experts kit . wd w . m moe_gate ff . m moe_downb d ids d ff 1 nasn p )
+        } {}
+    } {}
     : ~ b ok T
     ? == nw 3 {
         : LmW wg ( vec_at [LmW] w 0 )
