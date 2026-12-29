@@ -6798,10 +6798,23 @@ unsafe @ nurl_cg_lbl i h s hint → s {
         ( nurl_print `  ` ) ( nurl_print owner ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print guard ) ( nurl_print `\n` )
         ( nurl_print `  ` ) ( nurl_print cond ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print owner ) ( nurl_print `, null\n` )
         ( nurl_print `  ` ) ( nurl_print bit ) ( nurl_print ` = zext i1 ` ) ( nurl_print cond ) ( nurl_print ` to i64\n` )
+        ? direct { ( __ctext_maker syms ( __last_call_pair syms ) ) } {}
         ( mem_store_return_proof syms bit )
         ^
     } {}
+    ? ! ( seq proof `0` ) { ( __ctext_maker syms `+ +` ) } {}
     ( mem_store_return_proof syms proof )
+}
+
+// The body of a closure may hand back the text that the call `mk` makes (`callee
+// generic`; `+ +`, one that is new for certain): by a `^`, a binding or an arm of a `?`.
+// Whether that call hands over a text of its own is known at module end: a function
+// may be written after the closure (resolve_closure_texts).
+@ __ctext_maker i syms s mk → v {
+    ? || == g_bck_closure_depth 0 == 0 ( nurl_sym_len syms `__ctext_makers__` ) { ^ v } {}
+    : s w ( nurl_str_cat3 ( str_first_word mk ) `|` ( str_first_word ( str_skip_word mk ) ) )
+    : s ms ( nurl_sym_get syms `__ctext_makers__` )
+    ? ! ( str_contains_word ms w ) { ( nurl_sym_set_deep syms `__ctext_makers__` ( nurl_str_cat3 ms ` ` w ) ) } {}
 }
 
 @ mem_store_return_proof i syms s proof → v {
@@ -40266,7 +40279,7 @@ unsafe @ eng_print_types → v {
     ? != 0 g_eng_ans {
         ( eng_sites_by_fn )
         ( resolve_nocopy_lends syms ) ( resolve_clo_nc_rets syms ) ( resolve_nc_lent_stores syms ) ( resolve_nc_later_lends )
-        ( resolve_nc_local_lends syms ) ( resolve_owned_strings_kept syms ) ( resolve_view_temps syms ) ( resolve_nc_words )
+        ( resolve_nc_local_lends syms ) ( resolve_owned_strings_kept syms ) ( resolve_closure_texts syms ) ( resolve_view_temps syms ) ( resolve_nc_words )
     } {}
     ( eng_dump_ops )
     ? != 0 g_eng_dbg { ( eng_dump_summaries ) } {}
@@ -48178,6 +48191,42 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ^ ( nurl_str_cat `@.__nurl_argdrop.` ( nurl_str_int number ) )
 }
 
+// Raw text a closure hands back in the library's raw code. Whose it is, only the closure
+// knows: a new text is the caller's, and a view someone else's. The guard slot says it
+// per run, and where the text goes into an option, a container or a field - which own no raw
+// text (docs/MEMORY.md §2.13) - nothing asks the slot, and a new one was lost (AGORA-2044:
+// `iter_map`, `vec_map`, a `_clone_with`). So the call's guard and the closure's node are kept
+// here, and each place that takes the text is recorded with them, to be settled when what
+// every closure hands back is known (resolve_closure_texts). Safe code copies what a
+// closure lends (mem_clo_ret_copies) and refuses such a place on its own; an `unsafe`
+// function releases by hand.
+@ __ctext_call i syms s node → v {
+    ? || || != 0 g_in_unsafe == 0 ( nurl_str_len node ) ! ( bck_unsafe_ctx ) { ^ v } {}
+    ( nurl_sym_def syms `__ctext_guard__` ( nurl_sym_get syms `__last_call_guard__` ) )
+    ( nurl_sym_def syms `__ctext_node__` node )
+}
+
+// …handed on as an argument (before mem_argument_value takes the guard).
+@ __ctext_arg i syms s callee s generic i index i tt → v {
+    ? != tt TT_LPAREN { ^ v } {}
+    : s slot ( nurl_sym_get syms `__last_call_guard__` )
+    ? && != 0 ( nurl_str_len slot ) ( seq slot ( nurl_sym_get syms `__ctext_guard__` ) ) { ( __ctext_note syms slot ( nurl_str_cat4 callee ` ` generic ( nurl_str_cat ` ` ( nurl_str_int index ) ) ) ) } {}
+}
+
+// The text of guard slot `slot`, where it is that call's, goes to `to`: `callee generic
+// index`, an argument; `guard## guard## id`, a binding with that guard; `- - 0`, a place
+// that keeps it.
+@ __ctext_note i syms s slot s to → v {
+    ? || == 0 ( nurl_str_len slot ) ! ( seq slot ( nurl_sym_get syms `__ctext_guard__` ) ) { ^ v } {}
+    : s rec ( nurl_str_cat4 ( nurl_sym_get syms `__ctext_node__` ) ` ` to ( nurl_str_cat ` ` ? != 0 ( nurl_str_len g_inst_tmpl ) g_inst_tmpl ( nurl_sym_get syms `__fn_self_name__` ) ) )
+    : s dk ( nurl_str_cat `ctextd#` rec )
+    ? != 0 ( nurl_sym_len g_pending_impl dk ) { ^ v } {}
+    ( nurl_sym_def g_pending_impl dk `1` )
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ctext_n` ) )
+    ( nurl_sym_def g_pending_impl `ctext_n` ( nurl_str_int + n 1 ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `ctext#` ( nurl_str_int n ) ) rec )
+}
+
 // A raw string a call made right in an argument (`( keep_it ( nurl_str_cat
 // a b ) )`), handed to a parameter the callee keeps — stores where it
 // outlives the call — without taking it over (`sink`): nothing releases it,
@@ -50665,8 +50714,10 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 @ mem_arm_string_owner i syms i cg s ty i tt s value b copied → s {
     ? | | == 0 g_auto_drop_strings != 0 g_did_ret ! ( seq ( nurl_llty ty ) `i8*` )
     { ^ ( nurl_str_cat `null` `` ) } {}
-    ? copied { ^ ( nurl_str_cat value `` ) } {}
+    ? copied { ( __ctext_maker syms `+ +` ) ^ ( nurl_str_cat value `` ) } {}
+    : b made ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` )
     : s owner ( mem_argument_value syms cg ty tt value )
+    ? != 0 ( nurl_str_len owner ) { ( __ctext_maker syms ? made `+ +` ( __last_call_pair syms ) ) } {}
     ^ ? == 0 ( nurl_str_len owner ) ( nurl_str_cat `null` `` ) ( nurl_str_cat owner `` )
 }
 
@@ -50752,6 +50803,8 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
 
 @ mem_bind_guard i syms i cg s name s slot → v {
     : i id ( nurl_str_to_int ( nurl_sym_get g_pending_impl `guard_count` ) )
+    ( __ctext_note syms slot ( nurl_str_cat `guard## guard## ` ( nurl_str_int id ) ) )
+    ( __ctext_maker syms ( __last_call_pair syms ) )
     ( nurl_sym_def g_pending_impl `guard_count` ( nurl_str_int + id 1 ) )
     : s key ( nurl_str_cat `guard##` ( nurl_str_int id ) )
     ( nurl_sym_def syms ( nurl_str_cat slot `__guardkey` ) key )
@@ -56532,6 +56585,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         // emitted call's argument list, and a signedness-carrying internal
         // spelling (`u8`, from a `: u x` argument) is not an LLVM type.
         ( nurl_sym_def syms ( __kw_slot_key kwseq slot ) ( nurl_str_cat3 ( nurl_llty at ) ` ` av ) )
+        ( __ctext_arg syms fname fname slot origin_tt )
         : s argument_owner ( mem_argument_value syms cg at origin_tt av )
         : ~ s __kept ``
         ? & != 0 g_auto_drop_strings != 0 ( nurl_str_len argument_owner )
@@ -62040,6 +62094,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         } {}
         // Both positional and named calls use the same argument lifetime
         // proof. Local callbacks cannot inherit a same-named global's facts.
+        ? ! __callee_shadowed { ( __ctext_arg syms call_name fname arg_idx bck_arg_tt ) } {}
         : s argument_owner ( mem_argument_value syms cg at bck_arg_tt av )
         : ~ s __kept ``
         ? & & != 0 g_auto_drop_strings != 0 ( nurl_str_len argument_owner ) ! __callee_shadowed
@@ -63025,6 +63080,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ( nurl_sym_def syms `__last_call_ret_owned__` `` )
                 ( nurl_sym_def syms `__last_call_guard__`
                 ( mem_capture_return_guard cg final_result ( nurl_get_last_type ) ) )
+                ( __ctext_call syms __clo_node )
             }
         }
         {
@@ -63062,6 +63118,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ( nurl_sym_def syms `__last_call_ret_owned__` `` )
                     ( nurl_sym_def syms `__last_call_guard__`
                     ( mem_capture_return_guard cg final_result ( nurl_get_last_type ) ) )
+                    ( __ctext_call syms __clo_node )
                 }
             }
             {  // Simple function pointer parameter - call directly
@@ -107930,6 +107987,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                     : s __a_gag ( nurl_sym_get syms `__last_call_guard__` )
                     : b __a_gown ? != 0 ( nurl_str_len __a_gag ) == 0 ( nurl_sym_len2 syms __a_gag `__nullguard` ) F
                     = g_bck_bind_sown ? | | __a_ocall __a_rtr __a_gown 1 0
+                    ? != 0 g_bck_bind_sown { ( __ctext_maker syms ? | __a_ocall __a_rtr `+ +` ( __last_call_pair syms ) ) } {}
                 } {}
             }
             ? __a_ocall { = __asn_fresh T } {}
@@ -111200,6 +111258,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                 : b __fs_sreg ? ( seq ( nurl_llty ftype ) `i8*` ) ( mem_struct_field_owned syms alloca_ptr ( nurl_str_int fidx ) `str` ) F
                 // One it does not own is a view (docs/MEMORY.md §2.13): a
                 // fresh string stored there is owned by nothing (h134, h135).
+                ? != 0 ( nurl_str_len __fs_guard ) { ( __ctext_note syms __fs_guard `- - 0` ) } {}
                 ? & & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) ! __fs_sreg ! ( bck_unsafe_ctx ) {
                     ? __fs_fresh { ( own_die_pos lex __fs_l1 __fs_c1 ( __owned_s_field_msg F `` ) ) } {}
                     ? & ! __fs_fresh != 0 ( nurl_str_len __fs_guard ) { ( mem_note_owned_string_field lex syms __fs_l1 ) } {}
@@ -115143,6 +115202,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? & & & & != 0 g_auto_drop_strings ! is_str_fresh ( seq ( nurl_llty fty ) `i8*` ) == fld_first_tt TT_LPAREN ! ( bck_unsafe_ctx ) {
             ? != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __fld_line ) } {}
         } {}
+        ? == fld_first_tt TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
         : s idx_str ( nurl_str_int idx )
         ? & != 0 g_auto_drop_strings is_str_fresh
         { : s tag ( nurl_str_cat3 idx_str `:str:` ( nurl_str_cat3 cur_sname `:` idx_str ) )
@@ -116276,6 +116336,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // owns its buffer, not what the strings in it point at, so a fresh
         // one there is owned by nothing (h140) — and one a call may hand
         // over, once that call's summaries are final.
+        ? == __setok TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
         ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty vt ) `i8*` ) ! ( bck_unsafe_ctx ) {
             ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) { ( own_die_pos lex __sel __sec ( __owned_s_field_msg F `` ) ) } {}
             ? & == __setok TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __sel ) } {}
@@ -120526,6 +120587,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ( nurl_sym_def body_syms `__fn_ret_str_mixed__` `` )
     // (…and its slice returns answer for it, not for the enclosing function.)
     ( nurl_sym_def body_syms `__fn_ret_proof_live__` `` )
+    ( nurl_sym_def body_syms `__ctext_makers__` `-` )
 
     : i __cc_h g_core_os_n
     ? != 0 g_core_live {
@@ -121501,6 +121563,8 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     = g_agg_ret_n __cl_agg_n_saved
     = g_did_ret outer_did_ret
 
+    : s __cl_makers ? != 0 ( nurl_sym_len body_syms `__fn_ret_str_owned__` ) ( nurl_str_cat `+|+` `` )
+    ? != 0 ( nurl_sym_len body_syms `__fn_ret_proof_live__` ) ( nurl_str_cat ( nurl_sym_get body_syms `__ctext_makers__` ) `` ) ( nurl_str_cat `` `` )
     ( __clo_merge_summaries syms closure_fn_name )
     // …with what running it changes of a capture that does not synchronise
     // itself: several threads running it at once would change it together.
@@ -121825,6 +121889,13 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         ? ( str_contains_word captured_vars __clf ) { = __cl_fr ? == 0 ( nurl_str_len __cl_fr ) ( nurl_str_cat __clf `` ) ( nurl_str_cat3 __cl_fr ` ` __clf ) } {}
     }
     ( nurl_sym_def syms `__last_closure_fldroots__` __cl_fr )
+    // (Where it is, for one that may hand back a raw text of its own:
+    // resolve_closure_texts.)
+    ? && && != 0 g_borrowck ( seq ( nurl_llty ret_type ) `i8*` ) != 0 ( nurl_str_len __cl_makers ) {
+        ? == 0 g_clo_nodes { = g_clo_nodes ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_clo_nodes ( nurl_str_cat `mk#` closure_fn_name ) __cl_makers )
+        ( nurl_sym_def g_clo_nodes ( nurl_str_cat `at#` closure_fn_name ) ( nurl_str_cat4 ( nurl_str_int clo_line ) ` ` ( nurl_str_int clo_col ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    } {}
     // (…and all four under the literal itself, for a run through a binding
     // that may be it under another name — an alias, a `?` / `??` / block
     // value, an assignment in an arm: __clo_run_attr, agora #686.)
@@ -141437,6 +141508,60 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     : i whose ( eng_result_whose ic ig )
     ? != 0 whose { ^ != whose 2 } {}
     ^ ( __pair_may_own syms ic ig )
+}
+
+// May one of `makers` (__ctext_maker) hand over a text of its own?
+@ __ctext_own i syms s makers → b {
+    : i n ( nurl_str_len makers )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end makers n p ) : s w ( __span_dup makers p e ) = p + e 1
+        : i bar ( nurl_str_find w `|` )
+        ? > bar 0 { ? ( __result_may_be_own syms ( nurl_str_slice w 0 bar ) ( nurl_str_slice w + bar 1 - - ( nurl_str_len w ) bar 1 ) ) { ^ T } {} } {}
+    }
+    ^ F
+}
+
+// The texts of closures that the library's raw code puts where nothing owns them
+// (__ctext_note): an error at each closure that may hand back a new one.
+@ resolve_closure_texts i syms → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ctext_n` ) )
+    : ~ i j 0
+    ~ < j n {
+        : ~ s r ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `ctext#` ( nurl_str_int j ) ) ) `` )
+        : s node ( str_first_word r ) = r ( str_skip_word r )
+        : s callee ( str_first_word r ) = r ( str_skip_word r )
+        : s generic ( str_first_word r ) = r ( str_skip_word r )
+        : s index ( str_first_word r ) = r ( str_skip_word r )
+        : ~ b kept T
+        ? ( seq callee `guard##` ) {
+            : s key ( nurl_str_cat callee index )
+            = kept ( origin_guard_retained ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl key `__origin` ) ) key )
+        } {
+            ? ! ( seq callee `-` ) {
+                : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
+                = kept & | ( nurl_sym_has_word g_fn_keeps who index ) ( nurl_sym_has_word g_fn_escapes who index ) ! ( nurl_sym_has_word g_fn_sink who index )
+            } {}
+        }
+        ? kept {
+            : s lits ( __clo_lits_of node )
+            : i lits_n ( nurl_str_len lits )
+            : ~ i lits_p 0
+            ~ < lits_p lits_n {
+                : i e ( __word_end lits lits_n lits_p ) : s lit ( __span_dup lits lits_p e ) = lits_p + e 1
+                : ~ s at ( nurl_str_cat ( nurl_sym_get g_clo_nodes ( nurl_str_cat `at#` lit ) ) `` )
+                : s dk ( nurl_str_cat `ctexte#` lit )
+                ? && && != 0 ( nurl_str_len at ) == 0 ( nurl_sym_len g_pending_impl dk ) ( __ctext_own syms ( nurl_sym_get g_clo_nodes ( nurl_str_cat `mk#` lit ) ) ) {
+                    ( nurl_sym_def g_pending_impl dk `1` )
+                    : s line ( str_first_word at ) = at ( str_skip_word at )
+                    : s col ( str_first_word at ) = at ( str_skip_word at )
+                    ( bck_emit_error_at at ( nurl_str_to_int line ) ( nurl_str_to_int col ) ( nurl_str_cat3 `this closure hands back a string it makes, and '` ( bck_fn_show r )
+                    `' keeps what it hands back as a raw string ('s'), a view that owns nothing (docs/MEMORY.md §2.13), so nothing would ever release it. Let it hand back a String (string_from, string_adopt), or a view of a string that something else owns.` ) )
+                } {}
+            }
+        } {}
+        = j + j 1
+    }
 }
 
 // …may it be lent, on some run at least?
@@ -166682,7 +166807,7 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         : s __eans1 ? != 0 g_eng_ans ( nurl_print_buf_stop ) ``
         // (…what hangs on whose a function's result is waits for the engine's
         // answer: eng_main)
-        ? == 0 g_eng_ans { ( resolve_nocopy_lends syms ) ( resolve_clo_nc_rets syms ) ( resolve_nc_lent_stores syms ) ( resolve_nc_later_lends ) ( resolve_nc_local_lends syms ) ( resolve_owned_strings_kept syms ) } {}
+        ? == 0 g_eng_ans { ( resolve_nocopy_lends syms ) ( resolve_clo_nc_rets syms ) ( resolve_nc_lent_stores syms ) ( resolve_nc_later_lends ) ( resolve_nc_local_lends syms ) ( resolve_owned_strings_kept syms ) ( resolve_closure_texts syms ) } {}
         ( resolve_cap_nc_lends syms )
         ( resolve_opt_pick_lends syms )
         ( resolve_pfo_lends syms )
