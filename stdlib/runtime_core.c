@@ -6041,6 +6041,10 @@ void nurl_closure_drop(void *env) {
     nurl_closure_drop_nonnull(env);
 }
 
+void nurl_journal_push_drop2(void *slot, void *flag, void (*fn)(void*));  /* below */
+void nurl_journal_forget_slot(void *slot);
+void nurl_jdrop_cloenv(void *slot);
+
 /* A closure stored into an owning place — a struct field, a slice, a
  * value that may outlive the frame it was made in — owns its captures
  * (docs/MEMORY.md §7.5): the env copies in what it only viewed and becomes
@@ -6179,7 +6183,11 @@ void *nurl_closure_own_copy(void *env) {
         return env;
     }
     void *copy = nurl_closure_clone(env);
-    nurl_closure_adopt(copy);
+    if (copy) {
+        nurl_journal_push_drop2(&copy, NULL, nurl_jdrop_cloenv);
+        nurl_closure_adopt(copy);
+        nurl_journal_forget_slot(&copy);
+    }
     return copy;
 }
 
@@ -12046,7 +12054,10 @@ void nurl_vec_slot_take_parts_if(_Bool cond, void *ctl, long long idx, long long
  * each copied element in place with its own deep copy. One spare zero byte
  * keeps a String's data NUL-terminated. A borrowed view (cap < 0) copies
  * into an ordinary owned Vec. */
-void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) {
+/* `held`: the elements' copies run a program's own code, which may panic. The
+ * new Vec, with as many elements as are copied, is in the panic journal
+ * meanwhile, released by `held` (AGORA-2055). */
+void *nurl_vec_clone_held(void *ctl, void (*elem_clone)(void*), long long elem_size, void (*held)(void*)) {
     if (!ctl) return NULL;
     long long *c = (long long*)ctl;
     long long len = c[1] > 0 ? c[1] : 0;
@@ -12069,9 +12080,22 @@ void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) 
     n[0] = (long long)(intptr_t)data;
     n[1] = len;
     n[2] = len;
-    if (elem_clone && elem_size > 0)
-        for (long long i = 0; i < len; i++) elem_clone(data + i*elem_size);
+    if (elem_clone && elem_size > 0) {
+        if (held) {
+            n[1] = 0;
+            nurl_journal_push_drop2(&n, NULL, held);
+        }
+        for (long long i = 0; i < len; i++) {
+            elem_clone(data + i*elem_size);
+            if (held) n[1] = i + 1;
+        }
+        if (held) nurl_journal_forget_slot(&n);
+    }
     return n;
+}
+
+void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) {
+    return nurl_vec_clone_held(ctl, elem_clone, elem_size, NULL);
 }
 
 /* Platform-opaque sizeof bridge.

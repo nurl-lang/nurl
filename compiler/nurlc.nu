@@ -3370,6 +3370,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_use_hown 0
 // A vec_get payload taken out by its own bytes (nurl_vec_slot_take_if): its
 // declaration, emitted at module end only where used.
+: ~ i g_use_clone_held 0  // `nurl_vec_clone_held` called: its declaration (gen_clone_for_type)
 : ~ i g_use_slot_take 0
 // A module that drops a range of elements (`mem_drop_range`), or a Vec
 // whose elements may run a destructor of the program's own (__vec_drop_fn),
@@ -53873,7 +53874,7 @@ unsafe @ __suggest_ident i syms s name → s {
 // Kept complete by tools/tests/test_compiler_cleanup.py.
 : ~ i g_comp_keys 0
 : s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
-: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
+: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_capdrops__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
 : s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
 
 @ __ident_keys_add i t s list s tag → v {
@@ -118694,6 +118695,35 @@ unsafe @ __bck_made_from s name → s {
     ^ ( nurl_str_cat out `  ret void\n}\n` )
 }
 
+// (AGORA-2055) Does an environment of these captures copy more than one, and one by a
+// program's own code (__clone_runs_code)?
+@ __caps_run_code s captured_vars i syms → b {
+    : ~ s vars ( nurl_str_cat captured_vars `` )
+    : ~ i copied 0
+    : ~ b runs F
+    ~ != 0 ( nurl_str_len vars ) {
+        : s var ( str_first_word vars )
+        : s vty ( nurl_sym_get syms var )
+        ? & ! ( __is_capture_byref var syms ) | ( __is_closure_ty vty ) ( __env_handle_ty vty syms ) {
+            = copied + copied 1
+            ? ( __clone_runs_code vty syms ) { = runs T } {}
+        } {}
+        = vars ( str_skip_word vars )
+    }
+    ^ & runs > copied 1
+}
+
+// The lines that put capture `k`, a `vty` copied into its place `%p<k>`, in the panic
+// journal, and that take it out.
+@ __cap_hold s k s vty → s {
+    ( __park_append g_impl_name_syms `__pending_capdrops__` ( __park_ty vty ) )
+    ^ ( nurl_str_cat4 `  call void @nurl_journal_push_drop2(ptr %p` k ( nurl_str_cat `, ptr null, ptr @__jdrop_` ( __drop_mangle vty ) ) `)\n` )
+}
+
+@ __cap_forget s struct_name s k → s {
+    ^ ( nurl_str_cat4 `  %h` k ( nurl_str_cat4 ` = getelementptr ` struct_name `, ptr %t, i32 0, i32 ` k ) ( nurl_str_cat3 `\n  call void @nurl_journal_forget_slot(ptr %h` k `)\n` ) )
+}
+
 @ gen_env_vtable s fname s struct_name s captured_vars i syms → s {
     : s ll_desc `{ i64, void (i8*)*, void (i8*)*, void (i8*, i8*)*, i8*, void (i8*)*, void (i8*, i8*)* }`
     : ~ s drop_body ``
@@ -118702,6 +118732,14 @@ unsafe @ __bck_made_from s name → s {
     // owned alike, so one thunk serves both descriptors.
     : ~ s sendck_body ``
     : ~ s clone_body ``
+    // (AGORA-2055) Where the copy of a capture may run a program's own code, those made are in
+    // the panic journal, each in its place in the new environment: `clone_fgt` takes them out
+    // once the last is made, `adopt_fgt` those of the captures an adopted one copies in.
+    // `moved`: what the copy takes over from the env it is made of, last.
+    : b holds ( __caps_run_code captured_vars syms )
+    : ~ s clone_fgt ``
+    : ~ s adopt_fgt ``
+    : ~ s moved ``
     // What the env only views (a String, a Vec, a handle the frame still
     // owns): copied in when the closure is stored into an owner
     // (nurl_closure_adopt), after which the owning descriptor's thunks
@@ -118742,6 +118780,10 @@ unsafe @ __bck_made_from s name → s {
             ( nurl_str_cat4 k `)\n  %w` k ( nurl_str_cat4 ` = insertvalue ` ct ` %v` k ) ) )
             = clone_body ( nurl_str_cat4 clone_body `, i8* %n` k
             ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) ) )
+            ? holds {
+                = clone_body ( nurl_str_cat clone_body ( __cap_hold k vty ) )
+                = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k ) clone_fgt )
+            } {}
             // A captured closure is this env's own (gen_env_allocation
             // stored a clone, or moved one in), but what IT views stays a
             // view of the frame it was made in. An env adopted — spawned,
@@ -118777,8 +118819,10 @@ unsafe @ __bck_made_from s name → s {
             : s head ( nurl_str_cat4 gep k `\n` ld )
             : s cl ( nurl_str_cat3 head ( nurl_str_cat4 `  %n` k ` = call ` ( nurl_str_cat4 ht ` @__nurl_clone_` hm `(` ) )
             ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) )
-            = adopt_body ( nurl_str_cat adopt_body cl )
-            = oclone_extra ( nurl_str_cat oclone_extra cl )
+            : s hl ? holds ( __cap_hold k vty ) ``
+            = adopt_body ( nurl_str_cat3 adopt_body cl hl )
+            = oclone_extra ( nurl_str_cat3 oclone_extra cl hl )
+            ? holds { = adopt_fgt ( nurl_str_cat ( __cap_forget struct_name k ) adopt_fgt ) } {}
             = odrop_extra ( nurl_str_cat4 ( nurl_str_cat odrop_extra ( __cenv_part_mark vty ) ) head ( nurl_str_cat4 `  call void @` ( llvm_source_fn ( nurl_str_cat `drop__` hm ) ) `(` ht )
             ( nurl_str_cat3 ` %v` k `)\n` ) )
             ? ( __cc_traces vty syms ) {
@@ -118808,7 +118852,8 @@ unsafe @ __bck_made_from s name → s {
                 = trace_body ( nurl_str_cat4 trace_body dgo gep ( nurl_str_cat3 k ( nurl_str_cat4 `\n  call void @__nurl_trace_` ( __cc_mangle vty ) `(ptr %p` ( nurl_str_cat k `, ptr %vis)\n` ) ) dend ) )
             } {}
             = clone_body ( nurl_str_cat4 clone_body dgo head ( nurl_str_cat3 ( nurl_str_cat4 `  %n` k ` = call ` ( nurl_str_cat4 ht ` @__nurl_clone_` hm `(` ) )
-            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) dend ) ) }
+            ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) ( nurl_str_cat ? holds ( __cap_hold k vty ) `` dend ) ) )
+            ? holds { = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k ) clone_fgt ) } {} }
         {}
         = vars ( str_skip_word vars )
         = field_idx + field_idx 1
@@ -118856,7 +118901,7 @@ unsafe @ __bck_made_from s name → s {
             = cb ( nurl_str_cat4 cb ( nurl_str_cat4 `  %nsf` ck ` = getelementptr ` struct_name ) ( nurl_str_cat4 `, ` struct_name `* %nsr, i32 0, i32 ` ck ) ( nurl_str_cat3 `\n  store i1 0, i1* %nsf` ck `\n` ) )
             = cfi + cfi 1
         }
-        = clone_body ( nurl_str_cat3 clone_body cb `  store i8* %env, i8** %nsp\n` )
+        = moved ( nurl_str_cat cb `  store i8* %env, i8** %nsp\n` )
         : s m1 `a closure that moved out a value it cannot copy was run again\00`
         = msgs ( nurl_str_cat ( nurl_str_cat4 `\n@__cmoved.` fname ` = private constant [` ( nurl_str_int - ( nurl_str_len m1 ) 2 ) )
         ( nurl_str_cat3 ` x i8] c"` ( nurl_str_slice m1 0 - ( nurl_str_len m1 ) 3 ) `\00"\n` ) )
@@ -118882,9 +118927,9 @@ unsafe @ __bck_made_from s name → s {
         = out ( nurl_str_cat4 out ` { ` size_c ( nurl_str_cat4 `, void (i8*)* @__cenv_odrop.` fname `, void (i8*)* @__cenv_oclone.` fname ) )
         = out ( nurl_str_cat4 out `, void (i8*, i8*)* ` otr ( nurl_str_cat3 `, i8* null, void (i8*)* null, void (i8*, i8*)* ` sendck_ref ` }\n` ) )
         : s oentry ( nurl_str_cat4 `(i8* %env) {\nentry:\n  %t = bitcast i8* %env to ` struct_name `*\n` `` )
-        = out ( nurl_str_cat4 out `\ndefine void @__cenv_adopt.` fname ( nurl_str_cat4 oentry adopt_body `  ret void\n}\n` `` ) )
+        = out ( nurl_str_cat4 out `\ndefine void @__cenv_adopt.` fname ( nurl_str_cat4 oentry adopt_body adopt_fgt `  ret void\n}\n` ) )
         = out ( nurl_str_cat out ( __cenv_drop_fns ( nurl_str_cat `__cenv_odrop.` fname ) oentry ( nurl_str_cat drop_body odrop_extra ) ) )
-        = out ( nurl_str_cat4 out `\ndefine void @__cenv_oclone.` fname ( nurl_str_cat4 oentry ( nurl_str_cat clone_body oclone_extra ) `  ret void\n}\n` `` ) )
+        = out ( nurl_str_cat4 out `\ndefine void @__cenv_oclone.` fname ( nurl_str_cat4 oentry ( nurl_str_cat clone_body oclone_extra ) ( nurl_str_cat3 adopt_fgt clone_fgt moved ) `  ret void\n}\n` ) )
         ? | traced != 0 ( nurl_str_len otrace_extra ) {
             : s otentry ( nurl_str_cat4 `(i8* %env, i8* %vis) {\nentry:\n  %t = bitcast i8* %env to ` struct_name `*\n` `` )
             = out ( nurl_str_cat4 out `\ndefine void @__cenv_otrace.` fname ( nurl_str_cat4 otentry ( nurl_str_cat trace_body otrace_extra ) `  ret void\n}\n` `` ) )
@@ -118893,7 +118938,7 @@ unsafe @ __bck_made_from s name → s {
     ? nested
     { : s entry ( nurl_str_cat4 `(i8* %env) {\nentry:\n  %t = bitcast i8* %env to ` struct_name `*\n` `` )
         = out ( nurl_str_cat out ( __cenv_drop_fns ( nurl_str_cat `__cenv_drop.` fname ) entry drop_body ) )
-        = out ( nurl_str_cat4 out `\ndefine void @__cenv_clone.` fname ( nurl_str_cat4 entry clone_body `  ret void\n}\n` `` ) ) }
+        = out ( nurl_str_cat4 out `\ndefine void @__cenv_clone.` fname ( nurl_str_cat4 entry clone_body ( nurl_str_cat clone_fgt moved ) `  ret void\n}\n` ) ) }
     {}
     ? traced
     { : s tentry ( nurl_str_cat4 `(i8* %env, i8* %vis) {\nentry:\n  %t = bitcast i8* %env to ` struct_name `*\n` `` )
@@ -139476,6 +139521,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // (`cond` is the runtime's `_Bool`: `zeroext` makes its byte 0 or 1;
     // an i1 alone defines bit 0, and the runtime read garbage above it as
     // a true condition and took a slot it was told to keep)
+    ? != 0 g_use_clone_held { ( nurl_print `declare i8* @nurl_vec_clone_held(i8*, ptr, i64, ptr) "nurl.raw"="1"\n` ) } {}
     ? != 0 g_use_slot_take { ( nurl_print `declare void @nurl_vec_slot_take_if(i1 zeroext, i8*, i64, i64, i64, i64, ptr)\n` ) } {}
     ? != 0 & g_use_drop_range 1 { ( nurl_print `declare void @nurl_vec_drop_range(i8*, i64, i64, ptr, i64)\n` ) } {}
     ? != 0 & g_use_drop_range 2 { ( nurl_print `declare void @nurl_vec_drop_range_dtor(i8*, i64, i64, ptr, i64)\n` ) } {}
@@ -149800,6 +149846,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 @ emit_pending_clones i syms → v {
+    // (the journal's releases of captures: __cap_hold)
+    : s caps ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_capdrops__` ) `` )
+    : i caps_n ( nurl_str_len caps )
+    : ~ i caps_p 0
+    ~ < caps_p caps_n { ( __clone_part_thunk ( __unpark_ty ( __next_word caps caps_n caps_p ) ) syms ) }
     : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_clones__` ) `` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p 0
@@ -149824,6 +149875,108 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 // Emit `__nurl_clone_<m>` (and what it needs) once per type.
+// (AGORA-2055) May a copy of a `ty` run code a program wrote: a handle's own `_share` or
+// `_clone`, or the copy of what a closure captured? Such a copy may panic. (Whether that one
+// does, the journal's elision knows: __mp_compute.)
+@ __clone_runs_code s ty i syms → b {
+    : i n ( nurl_str_len ty )
+    ? | == 0 n == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
+    ? | ( __is_closure_llty ty ) ( __is_libh ty ) { ^ T } {}
+    ? ( __owned_slice_ty ty ) { ^ ( __clone_runs_code ( __owned_slice_elem ( nurl_llty ty ) ) syms ) } {}
+    ? | ! ( __type_needs_drop ty syms ) ( __str_sp ty ) { ^ F } {}
+    ? != 0 ( __vec_sp ty ) { ^ ( __clone_runs_code ( __vec_elem_llvm ty ) syms ) } {}
+    // (a type that reaches itself: asked about again on the way, it may)
+    : s key ( nurl_str_cat `cloneruns##` ty )
+    : s had ( nurl_sym_get g_impl_name_syms key )
+    ? != 0 ( nurl_str_len had ) { ^ ! ( seq had `0` ) } {}
+    ( nurl_sym_def g_impl_name_syms key `1` )
+    : b runs ( __clone_parts_run ty syms )
+    ( nurl_sym_def g_impl_name_syms key ? runs `1` `0` )
+    ^ runs
+}
+
+@ __clone_parts_run s ty i syms → b {
+    ? ( __is_handle_enum ty ) {
+        : ~ s vs ( nurl_str_cat ( nurl_sym_get2 syms ( __drop_mangle ty ) `__variants` ) `` )
+        ~ != 0 ( nurl_str_len vs ) {
+            : s v ( str_first_word vs )
+            : i pc ( nurl_str_to_int ( nurl_sym_get2 syms v `__paycount` ) )
+            : ~ i k 0
+            ~ < k pc {
+                ? ( __clone_runs_code ( nurl_sym_get syms ( nurl_str_cat3 v `__payload__` ( nurl_str_int k ) ) ) syms ) { ^ T } {}
+                = k + k 1
+            }
+            = vs ( str_skip_word vs )
+        }
+        ^ F
+    } {}
+    ? | != 0 ( nurl_str_starts ty `%__opt.` ) != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        : s tw ? != 0 ( nurl_str_starts ty `%__opt.` ) ( nurl_str_cat ty `` ) ( __wrap_twin ty )
+        ^ | ( __clone_runs_code ( nurl_sym_get2 g_impl_name_syms `optof##` tw ) syms ) ( __clone_runs_code ( nurl_sym_get2 g_impl_name_syms `opterr##` tw ) syms )
+    } {}
+    ? ! ( __is_owned_struct_ty ty ) { ^ T } {}
+    : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
+    : i fc ( nurl_str_to_int ( nurl_sym_get2 syms sname `__field_count` ) )
+    : ~ i k 0
+    ~ < k fc {
+        ? ( __clone_runs_code ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__type` ) ) ) syms ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The journal's release of a part of type `ty`, written before the copy that holds one.
+@ __clone_part_thunk s ty i syms → v {
+    ( gen_drop_for_type ty syms )
+    ( emit_jdrop_thunk ( nurl_llty ty ) ( __drop_mangle ty ) )
+}
+
+// Puts the copy `c`, a `fl`, in the slot `j` of the panic journal, which releases it by
+// `@__jdrop_<drop>`; and takes out all of `held`, the newest first.
+@ __clone_hold s fl s c s j s drop → v {
+    // (its flag beside it, as a literal's fields have: mem_journal_push_temp. The two stores
+    // stand right above the registration, which takes them with it: __jrnl_blank_jt_stores)
+    : s k ( nurl_str_cat `%k` ( nurl_str_slice j 2 - ( nurl_str_len j ) 2 ) )
+    ( nurl_print `  ` ) ( nurl_print j ) ( nurl_print ` = alloca ` ) ( nurl_print fl ) ( nurl_print `\n  ` ) ( nurl_print k ) ( nurl_print ` = alloca i1\n  store ` )
+    ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print j ) ( nurl_print `\n  store i1 true, ptr ` ) ( nurl_print k )
+    ( nurl_print `\n  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print j ) ( nurl_print `, ptr ` ) ( nurl_print k ) ( nurl_print `, ptr @__jdrop_` ) ( nurl_print drop ) ( nurl_print `)\n` )
+}
+
+@ __clone_held_done s held → v {
+    : ~ s rest ( nurl_str_cat held `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( str_first_word rest ) ) ( nurl_print `)\n` )
+        = rest ( str_skip_word rest )
+    }
+}
+
+// Copies field `ix`, a `ft`, of the value `cur`, and puts the copy in its place: the value
+// after that. `held`: the copy goes into the panic journal, in the slot `%j<ix>`.
+@ __clone_field s ll s ft i ix s cur b held inout i ctr → s {
+    : s fl ( nurl_llty ft )
+    : s f ( __dr ctr )
+    ( nurl_print `  ` ) ( nurl_print f ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
+    ( nurl_print `, ` ) ( nurl_print ( nurl_str_int ix ) ) ( nurl_print `\n` )
+    : ~ s c ( __dr ctr )
+    // (a closure field: the copy owns a copy of the env)
+    ? ( __is_closure_llty ft ) {
+        ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = extractvalue ` ) ( nurl_print ft ) ( nurl_print ` ` ) ( nurl_print f ) ( nurl_print `, 1\n` )
+        : s ne ( __dr ctr )
+        ( nurl_print `  ` ) ( nurl_print ne ) ( nurl_print ` = call i8* @nurl_closure_clone(i8* ` ) ( nurl_print c ) ( nurl_print `)\n` )
+        = c ( __dr ctr )
+        ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = insertvalue ` ) ( nurl_print ft ) ( nurl_print ` ` ) ( nurl_print f )
+        ( nurl_print `, i8* ` ) ( nurl_print ne ) ( nurl_print `, 1\n` )
+    } {
+        ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = call ` ) ( nurl_print fl ) ( nurl_print ` @__nurl_clone_` )
+        ( nurl_print ( __drop_mangle ft ) ) ( nurl_print `(` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print f ) ( nurl_print `)\n` )
+    }
+    : s nx ( __dr ctr )
+    ( nurl_print `  ` ) ( nurl_print nx ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
+    ( nurl_print `, ` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ( nurl_str_int ix ) ) ( nurl_print `\n` )
+    ? held { ( __clone_hold fl c ( nurl_str_cat `%j` ( nurl_str_int ix ) ) ( __drop_mangle ft ) ) } {}
+    ^ nx
+}
+
 @ gen_clone_for_type s ty i syms → v {
     ? | == 0 ( nurl_str_len ty ) == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ v } {}
     : s m ( __drop_mangle ty )
@@ -149846,17 +149999,25 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? ( __owned_slice_ty ty ) {
         : s et ( __owned_slice_elem ll )
         : b deep ( __elem_owns et syms )
+        // (AGORA-2055: a copy with as many elements as are made is in the panic journal)
+        : b held & deep ( __clone_runs_code et syms )
         ? deep { ( gen_clone_for_type et syms ) } {}
+        ? held { ( __clone_part_thunk ty syms ) } {}
         ( nurl_print `define linkonce_odr ` ) ( nurl_print ll ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print m )
         ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v) {\nentry:\n  %dp = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` %v, 0\n  %n = extractvalue ` )
         ( nurl_print ll ) ( nurl_print ` %v, 1\n  %g = getelementptr ` ) ( nurl_print et ) ( nurl_print `, ptr null, i64 %n\n  %sz = ptrtoint ptr %g to i64\n` )
         ( nurl_print `  %raw = call i8* @nurl_malloc(i64 %sz)\n` )
+        ? held {
+            ( nurl_print `  %j0 = alloca ` ) ( nurl_print ll ) ( nurl_print `\n  store ptr %raw, ptr %j0\n  %jn = getelementptr ` ) ( nurl_print ll )
+            ( nurl_print `, ptr %j0, i32 0, i32 1\n  store i64 0, ptr %jn\n  call void @nurl_journal_push_drop2(ptr %j0, ptr null, ptr @__jdrop_` ) ( nurl_print m ) ( nurl_print `)\n` )
+        } {}
         ? deep {
             ( nurl_print `  br label %h\nh:\n  %i = phi i64 [ 0, %entry ], [ %i2, %l ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %l, label %x\nl:\n` )
             ( nurl_print `  %ep = getelementptr ` ) ( nurl_print et ) ( nurl_print `, ptr %dp, i64 %i\n  %ev = load ` ) ( nurl_print et ) ( nurl_print `, ptr %ep\n` )
             ( nurl_print `  %cv = call ` ) ( nurl_print et ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print ( __drop_mangle et ) ) ( nurl_print `(` ) ( nurl_print et ) ( nurl_print ` %ev)\n` )
             ( nurl_print `  %tq = getelementptr ` ) ( nurl_print et ) ( nurl_print `, ptr %raw, i64 %i\n  store ` ) ( nurl_print et ) ( nurl_print ` %cv, ptr %tq\n` )
-            ( nurl_print `  %i2 = add i64 %i, 1\n  br label %h\nx:\n` )
+            ( nurl_print `  %i2 = add i64 %i, 1\n` ) ( nurl_print ? held `  store i64 %i2, ptr %jn\n` `` ) ( nurl_print `  br label %h\nx:\n` )
+            ? held { ( __clone_held_done `%j0` ) } {}
         } {
             ( nurl_print `  %cp = call i8* @memcpy(i8* %raw, ptr %dp, i64 %sz)\n` )
         }
@@ -149874,11 +150035,15 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? | ( __str_sp ty ) != 0 ( __vec_sp ty ) {
         : ~ s hook `null`
         : ~ s esz `1`
+        // (AGORA-2055: the runtime holds the new Vec where an element's copy may panic)
+        : ~ b held F
         ? != 0 ( __vec_sp ty ) {
             : s elem ( __vec_elem_llvm ty )
             = esz ``
             ? ( __elem_owns elem syms ) {
                 ( gen_clone_for_type elem syms )
+                = held ( __clone_runs_code elem syms )
+                ? held { = g_use_clone_held 1 ( __clone_part_thunk ty syms ) } {}
                 ( emit_clone_ptr_thunk elem )
                 = hook ( nurl_str_cat `@__nurl_cloneptr_` ( __drop_mangle elem ) )
             } {}
@@ -149895,8 +150060,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : s c ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` %v, 0\n` )
         : s n ( __dr ctr )
-        ( nurl_print `  ` ) ( nurl_print n ) ( nurl_print ` = call i8* @nurl_vec_clone(i8* ` ) ( nurl_print c )
-        ( nurl_print `, ptr ` ) ( nurl_print hook ) ( nurl_print `, i64 ` ) ( nurl_print esz ) ( nurl_print `)\n` )
+        ( nurl_print `  ` ) ( nurl_print n ) ( nurl_print ? held ` = call i8* @nurl_vec_clone_held(i8* ` ` = call i8* @nurl_vec_clone(i8* ` ) ( nurl_print c )
+        ( nurl_print `, ptr ` ) ( nurl_print hook ) ( nurl_print `, i64 ` ) ( nurl_print esz )
+        ? held { ( nurl_print `, ptr @__jdrop_` ) ( nurl_print m ) } {}
+        ( nurl_print `)\n` )
         : s r ( __dr ctr )
         ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` %v, i8* ` ) ( nurl_print n ) ( nurl_print `, 0\n` )
         ( nurl_print `  ret ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print r ) ( nurl_print `\n}\n` )
@@ -149939,45 +150106,37 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ~ < i fc {
             : s ft ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
             ? | ( __type_needs_drop ft syms ) ( __owned_slice_ty ft ) { ( gen_clone_for_type ft syms ) } {}
+            ? ( __clone_runs_code ft syms ) { ( __clone_part_thunk ft syms ) } {}
             = i + i 1
         }
         ( nurl_print `define linkonce_odr ` ) ( nurl_print ll ) ( nurl_print ` @__nurl_clone_` ) ( nurl_print m )
         ( nurl_print `(` ) ( nurl_print ll ) ( nurl_print ` %v) {\nentry:\n` )
+        // (AGORA-2055) The fields whose copy may run a program's own code come first: where
+        // that panics, no copy of another field is in hand. With more than one such, each
+        // copy made is in the panic journal until the last of them is.
         : ~ s cur `%v`
+        : ~ i left 0
         = i 0
         ~ < i fc {
-            : s ft ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
-            ? | ( __type_needs_drop ft syms ) ( __owned_slice_ty ft ) {
-                : s fl ( nurl_llty ft )
-                : s f ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print f ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
-                ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `\n` )
-                : s c ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = call ` ) ( nurl_print fl ) ( nurl_print ` @__nurl_clone_` )
-                ( nurl_print ( __drop_mangle ft ) ) ( nurl_print `(` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print f ) ( nurl_print `)\n` )
-                : s nx ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print nx ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
-                ( nurl_print `, ` ) ( nurl_print fl ) ( nurl_print ` ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `\n` )
-                = cur nx
-            } {}
-            // A closure field: the copy owns a copy of the env.
-            ? ( __is_closure_llty ft ) {
-                : s f ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print f ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
-                ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `\n` )
-                : s e ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print e ) ( nurl_print ` = extractvalue ` ) ( nurl_print ft ) ( nurl_print ` ` ) ( nurl_print f ) ( nurl_print `, 1\n` )
-                : s ne ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print ne ) ( nurl_print ` = call i8* @nurl_closure_clone(i8* ` ) ( nurl_print e ) ( nurl_print `)\n` )
-                : s nf ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print nf ) ( nurl_print ` = insertvalue ` ) ( nurl_print ft ) ( nurl_print ` ` ) ( nurl_print f )
-                ( nurl_print `, i8* ` ) ( nurl_print ne ) ( nurl_print `, 1\n` )
-                : s nx ( __dr ctr )
-                ( nurl_print `  ` ) ( nurl_print nx ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur )
-                ( nurl_print `, ` ) ( nurl_print ft ) ( nurl_print ` ` ) ( nurl_print nf ) ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `\n` )
-                = cur nx
-            } {}
+            ? ( __clone_runs_code ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) syms ) { = left + left 1 } {}
             = i + i 1
+        }
+        : ~ s held ``
+        : ~ i pass 0
+        ~ < pass 2 {
+            = i 0
+            ~ < i fc {
+                : s ft ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
+                ? && | | ( __type_needs_drop ft syms ) ( __owned_slice_ty ft ) ( __is_closure_llty ft ) == pass ? ( __clone_runs_code ft syms ) 0 1 {
+                    = left - left 1
+                    = cur ( __clone_field ll ft i cur & == pass 0 > left 0 ctr )
+                    ? == pass 0 {
+                        ? > left 0 { = held ( nurl_str_cat4 `%j` ( nurl_str_int i ) ` ` held ) } { ( __clone_held_done held ) }
+                    } {}
+                } {}
+                = i + i 1
+            }
+            = pass + pass 1
         }
         ( nurl_print `  ret ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `\n}\n` )
         ^ v
@@ -150004,7 +150163,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : ~ i pi 0
         ~ < pi pc {
             : s pt ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) )
-            ? ( __payload_needs_drop pt syms ) { ( gen_clone_slot pt syms ) } {}
+            ? ( __payload_needs_drop pt syms ) {
+                ( gen_clone_slot pt syms )
+                ? ( __clone_runs_code pt syms ) { ( __clone_slot_thunk pt syms ) } {}
+            } {}
             = pi + pi 1
         }
     }
@@ -150031,18 +150193,38 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( nurl_print `  br i1 %c` ) ( nurl_print k ) ( nurl_print `, label %L` ) ( nurl_print k ) ( nurl_print `, label %N` ) ( nurl_print k ) ( nurl_print `\nL` )
             ( nurl_print k ) ( nurl_print `:\n` )
             : ~ s cur `%v`
+            // (AGORA-2055: as a struct's fields, gen_clone_for_type)
+            : ~ i left 0
             = pi 0
             ~ < pi pc {
                 : s pt ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) )
-                ? ( __payload_needs_drop pt syms ) {
-                    : s idx ( nurl_str_int + pi 1 )
-                    : s a ( __dr ctr ) : s b ( __dr ctr ) : s c ( __dr ctr )
-                    ( nurl_print `  ` ) ( nurl_print a ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `, ` ) ( nurl_print idx ) ( nurl_print `\n` )
-                    ( nurl_print `  ` ) ( nurl_print b ) ( nurl_print ` = call i64 @__nurl_cloneslot_` ) ( nurl_print ( __drop_mangle pt ) ) ( nurl_print `(i64 ` ) ( nurl_print a ) ( nurl_print `)\n` )
-                    ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `, i64 ` ) ( nurl_print b ) ( nurl_print `, ` ) ( nurl_print idx ) ( nurl_print `\n` )
-                    = cur c
-                } {}
+                ? & ( __payload_needs_drop pt syms ) ( __clone_runs_code pt syms ) { = left + left 1 } {}
                 = pi + pi 1
+            }
+            : ~ s held ``
+            : ~ i pass 0
+            ~ < pass 2 {
+                = pi 0
+                ~ < pi pc {
+                    : s pt ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int pi ) ) )
+                    ? && ( __payload_needs_drop pt syms ) == pass ? ( __clone_runs_code pt syms ) 0 1 {
+                        : s idx ( nurl_str_int + pi 1 )
+                        : s a ( __dr ctr ) : s b ( __dr ctr ) : s c ( __dr ctr )
+                        ( nurl_print `  ` ) ( nurl_print a ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `, ` ) ( nurl_print idx ) ( nurl_print `\n` )
+                        ( nurl_print `  ` ) ( nurl_print b ) ( nurl_print ` = call i64 @__nurl_cloneslot_` ) ( nurl_print ( __drop_mangle pt ) ) ( nurl_print `(i64 ` ) ( nurl_print a ) ( nurl_print `)\n` )
+                        ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = insertvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `, i64 ` ) ( nurl_print b ) ( nurl_print `, ` ) ( nurl_print idx ) ( nurl_print `\n` )
+                        = cur c
+                        = left - left 1
+                        ? & == pass 0 > left 0 {
+                            : s j ( nurl_str_cat3 `%j` ( nurl_str_cat k `0` ) idx )
+                            ( __clone_hold `i64` b j ( nurl_str_cat `slot_` ( __drop_mangle pt ) ) )
+                            = held ( nurl_str_cat3 j ` ` held )
+                        } {}
+                        ? & == pass 0 == left 0 { ( __clone_held_done held ) } {}
+                    } {}
+                    = pi + pi 1
+                }
+                = pass + pass 1
             }
             ( nurl_print `  ret ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print cur ) ( nurl_print `\nN` ) ( nurl_print k ) ( nurl_print `:\n` )
         } {}
@@ -150077,6 +150259,27 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ( nurl_print `  %b = call i8* @nurl_alloc(i64 %zs)\n  store ` ) ( nurl_print pl ) ( nurl_print ` %n, ptr %b\n  %r = ptrtoint ptr %b to i64\n  ret i64 %r\n` )
     }
     ( nurl_print `x:\n  ret i64 0\n}\n` )
+}
+
+// `@__jdrop_slot_<P>(ptr)`: the release of such a copy, in the slot of the panic journal.
+@ __clone_slot_thunk s pt i syms → v {
+    : s pm ( __drop_mangle pt )
+    : s key ( nurl_str_cat `cslotj##` pm )
+    ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
+    ( nurl_sym_def g_impl_name_syms key `1` )
+    ( gen_drop_for_type pt syms )
+    : s pl ( nurl_llty pt )
+    : s drop ( llvm_source_fn ( nurl_str_cat `drop__` pm ) )
+    ( nurl_print `define linkonce_odr void @__jdrop_slot_` ) ( nurl_print pm )
+    ( nurl_print `(ptr %q) {\nentry:\n  %p = load ptr, ptr %q\n  %z = icmp eq ptr %p, null\n  br i1 %z, label %x, label %c\nc:\n` )
+    ? == ( enum_payload_storage pt syms ) 2 {
+        ( nurl_print `  %h = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `\n  call void @` )
+        ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %h)\n` )
+    } {
+        ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n  call void @` )
+        ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %w)\n  call void @nurl_free(i8* %p)\n` )
+    }
+    ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
 }
 
 @ emit_clone_ptr_thunk s elem → v {
@@ -155476,6 +155679,7 @@ unsafe @ __canon_key_ask s path → s {
     ( nurl_sym_def syms `nurl_memset` `void` )
     ( nurl_sym_def syms `nurl_vec_drop` `void` )
     ( nurl_sym_def syms `nurl_vec_clone` `i8*` )
+    ( nurl_sym_def syms `nurl_vec_clone_held` `i8*` )
     ( nurl_sym_def syms `nurl_argc` `i64` )
     ( nurl_sym_def syms `nurl_argv_count` `i64` )
     ( nurl_sym_def syms `nurl_read_int` `i64` )

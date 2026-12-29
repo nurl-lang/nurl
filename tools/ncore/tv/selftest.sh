@@ -1844,25 +1844,42 @@ opt1 a_clone_of_an_option_that_hands_back_what_is_there "" '/@__nurl_clone_w__op
 opt1 a_clone_of_one_or_the_other_that_copies_the_first_alone "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/s/^\(  ret .*\) %es$/\1 %v/'
 opt1 a_clone_that_copies_what_is_not_there_in_place_of_what_is "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/{s/ %v, 2$/ %v, 1/; s/ %ec, 2$/ %ec, 1/}'
 opt1 a_clone_of_an_option_that_copies_where_there_is_none "$RES" '/@__nurl_clone_w__opt\.String(/,/^}/{/^n:$/,/^}/s/^  ret \(.*\) %v$/  %np = extractvalue \1 %v, 1\n  %nc = call %String @__nurl_clone_String(%String %np)\n  %ns = insertvalue \1 %v, %String %nc, 1\n  ret \1 %ns/}'
-# …and a part it has made is held by nothing where the copy of the next one panics.
+# …and what it has made is in the panic journal where the copy of a later part may panic
+# (AGORA-2055); a part whose copy may is made first. Each edit leaves something to nobody.
 CPY="$D/a_copy_that_may_stop_with_a_part_made.nu"
 "$NURLC" "$CPY" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPY" > "$TMP/pnc.core"
 pnc1 a_copy_whose_first_part_alone_may_panic "$ONE" '' __nurl_clone_Oud
-pnc1 a_copy_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
+pnc1 a_copy_whose_last_part_alone_may_panic "$ONE" '' __nurl_clone_Duo
+pnc1 a_copy_with_a_part_made_where_the_next_one_may_panic "validated 0," '{s/ %Duo %v, 1$/ %Duo %v, 0/; s/%Num/%Str_/g; s/%String/%Num/g; s/%Str_/%String/g; s/clone_Num/clone_Str_/g; s/clone_String/clone_Num/g; s/clone_Str_/clone_String/g; s/ %d1, 1$/ %d1, 0/; s/ %d2, 0$/ %d2, 1/; s/ %d4, 0$/ %d4, 1/}' __nurl_clone_Duo
 pnc1 a_copy_with_its_parts_made_before_one_is_put_in "validated 0," '{/^  %d2 = /d; s/^\(  %d3 = extractvalue %Oud\) %d2,/\1 %v,/; s/^  %d4 = .*/&\n  %d2 = insertvalue %Oud %v, %Num %d1, 0/}' __nurl_clone_Oud
+CPT="$D/a_copy_that_may_stop_twice.nu"
+"$NURLC" "$CPT" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPT" > "$TMP/pnc.core"
+pnc1 a_copy_with_its_first_part_in_the_journal "$ONE" '' __nurl_clone_Trio
+pnc1 a_copy_with_its_first_part_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_clone_Trio
+pnc1 a_copy_with_its_first_part_out_of_the_journal_too_soon "validated 0," '{/@nurl_journal_forget_slot(/d; s/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), .*/&\n  call void @nurl_journal_forget_slot(ptr \1)/}' __nurl_clone_Trio
+pnc1 a_copy_with_its_first_part_in_the_journal_for_good "validated 0," '{/@nurl_journal_forget_slot(/d}' __nurl_clone_Trio
 CPC="$D/a_copy_made_through_a_closure.nu"
 "$NURLC" "$CPC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPC" > "$TMP/pnc.core"
-pnc1 a_copy_the_runtime_makes_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
+pnc1 a_copy_the_runtime_makes_of_a_struct "$ONE" '' __nurl_clone_Duo
 pnc1 a_part_in_the_journal_where_the_next_one_may_panic "$ONE" '' __nurl_fn.pair
 pnc1 a_part_in_the_journal_before_it_is_put_in "$ONE" '{/^  %r[0-9]* = insertvalue %Duo zeroinitializer, /{h;d}; /@nurl_journal_push_drop2(/G}' __nurl_fn.pair
 pnc1 a_part_in_no_journal_where_the_next_one_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.pair
 cenv_of() { sed -n "s/^define .*@\(__cenv_$1\.__closure_[0-9]*\)(.*/\1/p" "$TMP/pnc.ll" | sed -n "$2p"; }
 pnc1 an_environment_copied_with_what_may_not_panic "$ONE" '' "$(cenv_of clone 2)"
-pnc1 an_environment_in_hand_where_the_copy_of_a_capture_may_panic "validated 0," '' "$(cenv_of clone 1)"
-pnc1 a_vec_in_hand_where_the_copy_of_an_element_may_panic "validated 0," '' __nurl_clone_Vec__Num
+pnc1 an_environment_whose_one_capture_may_panic "$ONE" '' "$(cenv_of clone 1)"
+pnc1 a_vec_the_runtime_holds_while_it_copies_the_elements "$ONE" '' __nurl_clone_Vec__Num
+pnc1 a_vec_in_hand_where_the_copy_of_an_element_may_panic "validated 0," '{s/@nurl_vec_clone_held(\(.*\), ptr @__jdrop_Vec__Num)/@nurl_vec_clone(\1)/}' __nurl_clone_Vec__Num
+pnc1 a_vec_the_runtime_holds_for_the_release_of_another_type "validated 0," '{s/ptr @__jdrop_Vec__Num)/ptr @__jdrop_Num)/}' __nurl_clone_Vec__Num
+CPE="$D/an_environment_whose_copy_may_stop.nu"
+"$NURLC" "$CPE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPE" > "$TMP/pnc.core"
+CEN="$(cenv_of clone 1)"
+pnc1 an_environment_with_its_first_capture_in_the_journal "$ONE" '' "$CEN"
+pnc1 an_environment_with_its_first_capture_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(/d}' "$CEN"
+pnc1 an_environment_with_its_first_capture_released_as_another_type "validated 0," '{s/@__jdrop_String/@__jdrop_Num/}' "$CEN"
 CPF="$D/a_copy_made_for_a_fiber.nu"
 "$NURLC" "$CPF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPF" > "$TMP/pnc.core"
-pnc1 a_copy_a_spawn_makes_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
+pnc1 a_copy_a_spawn_makes "$ONE" '' __nurl_clone_Duo
+pnc1 a_copy_a_spawn_makes_of_an_environment "$ONE" '' "$(cenv_of adopt 1)"
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
