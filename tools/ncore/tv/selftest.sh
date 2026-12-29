@@ -1523,6 +1523,7 @@ ed1 a_fresh_value_in_an_enum_s_word_released_twice "$EWD" __nurl_fn.temp "valida
 ed1 a_value_in_a_word_its_variant_has_not "$EWD" __nurl_fn.fresh "validated 0," 's/zeroinitializer, i64 1, 0/zeroinitializer, i64 0, 0/'
 ed1 a_value_in_another_word_than_its_variant_s "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %r9, 2/'
 ed1 a_number_in_the_word_of_a_value "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %.k, 1/'
+ed1 a_struct_s_first_pointer_in_the_place_of_its_box "$EWD" __nurl_fn.boxed "validated 0," '/@nurl_alloc(/d;/ = bitcast i8\* /d;/^  store %Duo %r[0-9]*, %Duo\* %r23$/d;s/^  \(%r[0-9]*\) = ptrtoint %Duo\* %r23 to i64/  %zp = extractvalue %Duo %r19, 0, 0\n  \1 = ptrtoint ptr %zp to i64/'
 ed1 an_enum_with_a_value_in_its_word_never_dropped "$EWD" __nurl_fn.temp "$MIS" '/@__dropifv_Txt(/d'
 ed1 an_enum_with_a_value_in_its_word_dropped_twice "$EWD" __nurl_fn.temp "validated 0," 's/^  call void @__dropifv_Txt.*/&\n&/'
 # (AGORA-1974) A slot read with nothing stored in it, on every path or on one alone (the

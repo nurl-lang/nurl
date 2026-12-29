@@ -2214,7 +2214,7 @@ $ `tv_init.nu`
     ? & ! boxed ! ( tv_owns ctx m ( string_data ty ) ) { ^ T } {}
     // (none there: nothing to release)
     ? ! ( ll_is_reg w ) { ^ ( nc_is ( string_from w ) `0` ) } {}
-    ? > ( string_len ( __tv_word_src pi w ) ) 0 { ^ ( nc_is ( tg_norm ( string_data ( __tv_extract_ty pi w ) ) ) ( string_data ty ) ) } {}
+    ? > ( string_len ( __tv_word_src pi w ) ) 0 { ^ & ! boxed ( nc_is ( tg_norm ( string_data ( __tv_extract_ty pi w ) ) ) ( string_data ty ) ) } {}
     : i wi ( ll_map_get . pi def_idx w )
     ? < wi 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs wi ) )
@@ -2244,7 +2244,8 @@ $ `tv_init.nu`
     : ~ i k 1
     ~ < k no { ? ! ( nc_is ( string_trim ( vec_at [String] ops k ) ) `0` ) { ^ ( string_new ) } {} = k + k 1 }
     : String ty ( __tv_extract_ty pi w )
-    ? ! ( tv_owns ctx m ( string_data ty ) ) { ^ ( string_new ) } {}
+    // (review) of more than that pointer, or in a box, it is no such value
+    ? | ! ( tv_owns ctx m ( string_data ty ) ) ( _tge_boxed ctx m ( string_data ty ) 0 ) { ^ ( string_new ) } {}
     : String v ( ll_arg_value ( string_data ( vec_at [String] ops 0 ) ) )
     : i vs ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot ( string_data v ) ) )
     ? < vs 0 { ^ ? ( __tv_is_fresh ctx pi tmp_alias tmp_src ( string_data v ) ) v ( string_new ) } {}
