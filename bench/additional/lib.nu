@@ -153,7 +153,7 @@ $ `packages/image/src/image.nu`
     }
 }
 
-@ row s name ( Vec u ) data String text ( Vec String ) lines ( Vec i ) ints ( Vec Match ) spans → Shot {
+@ row s name ( Vec u ) data String text ( Vec ( Slice u ) ) lines ( Vec i ) ints ( Vec Match ) spans → Shot {
     ? != 0 ( nurl_str_eq name `re_literal` ) { ^ ( regex_row `ERROR parser` data spans ) } {}
     ? != 0 ( nurl_str_eq name `re_mixed` ) { ^ ( regex_row `took [0-9]+ms user=[a-z]+[0-9]+@` data spans ) } {}
     ? != 0 ( nurl_str_eq name `re_class` ) { ^ ( regex_row `[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+` data spans ) } {}
@@ -246,10 +246,10 @@ $ `packages/image/src/image.nu`
     } {}
     ? != 0 ( nurl_str_eq name `floats` ) {
         : ~ f acc 0.0
-        : i n ( vec_len [String] lines )
+        : i n ( vec_len [( Slice u )] lines )
         : ~ i k 0
         ~ < k n {
-            = acc + acc ( slice_parse_float ( string_bytes ( vec_at [String] lines k ) ) )
+            = acc + acc ( slice_parse_float ( vec_at [( Slice u )] lines k ) )
             = k + k 1
         }
         ^ @ Shot { - ( monotonic_ns ) t0 ( f64_to_bits acc ) 0 }
@@ -341,7 +341,8 @@ $ `packages/image/src/image.nu`
     : String text ? | != 0 ( nurl_str_starts name `json` ) | != 0 ( nurl_str_starts name `csv` ) != 0 ( nurl_str_eq name `floats` )
     ( string_from_vec ( vec_clone [u] data ) )
     ( string_new )
-    : ( Vec String ) lines ? != 0 ( nurl_str_eq name `floats` ) ( string_split ( string_trim text ) `\n` ) ( vec_new [String] )
+    : String trimmed ? != 0 ( nurl_str_eq name `floats` ) ( string_trim text ) ( string_new )
+    : ( Vec ( Slice u ) ) lines ( bytes_split ( string_bytes trimmed ) 10 )
     : ~ Shot best @ Shot { 0 0 0 }
     : ( Vec Match ) spans ( vec_new [Match] )
     : ~ i r 0

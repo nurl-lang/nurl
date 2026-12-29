@@ -195,6 +195,16 @@ $ `stdlib/core/vec.nu`
     ^ != 0 ( nurl_bytes_same # s . a data # s . b data n )
 }
 
+// How many bytes of `s` are `c`.
+@ slice_count_byte ( Slice u ) s i c → i { ^ ( nurl_count_byte # s . s data . s len c ) }
+
+// Where the first byte `c` is in `s` from `from` on, `to` where there is none
+// before that.
+@ _slice_index_byte ( Slice u ) s i from i to i c → i {
+    : ( Slice u ) w ( slice_window [u] s from - to from )
+    ^ + from ( nurl_scan_byte3 # s . w data . w len c c c )
+}
+
 // The first index at or past `from` where the bytes of `needle` occur in
 // the view, or -1 (also for a `from` outside it). An empty needle occurs
 // at `from`. memmem over memory both views own: linear in the view.

@@ -3204,25 +3204,24 @@ static inline unsigned long long nurl__zero_bytes_from_first(unsigned long long 
     return (w - NURL_BYTES(1)) & ~w & NURL_BYTES(0x80);
 }
 
-/* Count occurrences of `target` in p[0..len). A libc has a vector memchr,
- * or, on wasm, one that reads a byte at a time. */
+/* Count occurrences of `target` in p[0..len). */
 long long nurl_count_byte(const char *p, long long len, long long target) {
     if (!p || len <= 0) return 0;
-    unsigned char t = (unsigned char)target;
+    const unsigned char *at = (const unsigned char *)p, t = (unsigned char)target;
     long long n = 0;
-    const char *end = p + len;
-#if defined(__wasm__)
-    for (; end - p >= 8; p += 8) {
-        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8(p) ^ NURL_BYTES(t)));
+#if defined(__wasm__) && !defined(__wasm_simd128__)
+    for (; len >= 8; len -= 8, at += 8) {
+        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8((const char *)at) ^ NURL_BYTES(t)));
     }
-    for (; p < end; p++) n += (unsigned char)*p == t;
 #endif
-    while (p < end) {
-        const void *q = memchr(p, (int)t, (size_t)(end - p));
-        if (!q) break;
-        n++;
-        p = (const char*)q + 1;
+    /* 240 bytes are counted in bytes, sixteen side by side: a lane counts
+     * fifteen of them, and none can run over. */
+    for (; len >= 240; len -= 240, at += 240) {
+        unsigned char c = 0;
+        for (int k = 0; k < 240; k++) c = (unsigned char)(c + (at[k] == t));
+        n += c;
     }
+    for (; len > 0; len--, at++) n += *at == t;
     return n;
 }
 
