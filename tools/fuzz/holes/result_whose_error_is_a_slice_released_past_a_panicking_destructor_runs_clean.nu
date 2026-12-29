@@ -25,7 +25,7 @@ $ `stdlib/core/string.nu`
 @ oks → v { : [! [Bomb i xs [! [Bomb i | ( ok 0 ) ( ok 1 ) ( ok 0 )] ( nurl_println `made` ) }
 
 @ report ! v PanicInfo r i drops → v {
-    ?? r { T _ → { ( nurl_println `no panic` ) } F e → { ( nurl_println ( string_data . e msg ) ) } }
+    ?? r { T _ → { ( nurl_eprintln `probe check failed: no panic` ) } F e → { ( nurl_println ( string_data . e msg ) ) } }
     ( nurl_println_int g_drops )
     ? != g_drops drops { ( nurl_eprintln `probe check failed: wrong drop count` ) } {}
 }
