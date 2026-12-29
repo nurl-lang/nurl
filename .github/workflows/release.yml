@@ -370,6 +370,10 @@ jobs:
         with:
           ref: ${{ env.BUILD_REF }}
 
+      # (each connection to the VM is to a host key made a minute ago)
+      - name: ssh does not announce a new host key
+        run: echo 'LogLevel ERROR' | sudo tee /etc/ssh/ssh_config.d/quiet.conf > /dev/null
+
       - name: Build + assemble + package toolchain on FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
