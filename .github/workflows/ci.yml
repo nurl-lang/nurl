@@ -2136,9 +2136,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11
+      # (pnpm/action-setup installs one version, then another over it, and warns)
+      - name: Install pnpm
+        working-directory: .
+        run: npm install -g pnpm@11.29.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24
