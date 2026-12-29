@@ -1642,10 +1642,10 @@ cenv1() {  # cenv1 <what> <program> <the last line's start> <sed on the module, 
   if [ -n "$4" ] && cmp -s "$TMP/ce.ll" "$TMP/ce_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   # (a positive control: its graph checked by the kernel too)
   if [ "$3" = "$ONE" ]; then
-    if vok "__cenv_drop.$c" "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    if vok "__cenv_drop.$c" "$TMP/ce_e.ll" --sums "$TMP/ce.core" --core "$TMP/ce.core" --journal --nurlc "$NURLC" --fn "__cenv_drop.$c"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
     return
   fi
-  case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c" | tail -1)" in
+  case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --core "$TMP/ce.core" --journal --nurlc "$NURLC" --fn "__cenv_drop.$c" | tail -1)" in
     "$3"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
   esac
@@ -1661,6 +1661,29 @@ mut1 "$TWO" '^__cenv_o?drop'
 # …a stage no destructor goes on to; and one kept in no journal while what may panic goes
 cenv1 a_stage_of_an_environment_s_destructor_that_nothing_runs "$TWO" "validated 2, unsupported 1," '/^define void @__cenv_drop\.CLO\.from1(/,/^}/H;$!b;G;s/\(.*\)\.from1(/\1.from99(/'
 cenv1 a_stage_of_an_environment_s_destructor_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/nurl_journal_push_drop2(ptr %env/d;/nurl_journal_forget_slot(ptr %env)/d}'
+# (AGORA-2024) …nor one with no journal at all, where a closure is let go under a `recover`
+cenv1 an_environment_s_destructor_with_no_journal_at_all "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO\(\.from1\)*(/,/^}/{/call void @nurl_journal_/d}'
+cenv1 an_environment_s_own_block_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/call void @nurl_journal_push(i8\* %env)/d}'
+# …and what only a branch on a constant that never goes there leads to is not asked about: a
+# raw pointer's registration, whose flag nurlc found false. Where the branch does go there,
+# or another block leads to it, it is.
+cat > "$TMP/dead.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+@ f s p i n → i { ? > n 3 { ( panic `more` ) } {} ^ ( nurl_str_len p ) }
+@ main → i { : ~ i n 0 : !v PanicInfo r ( recover \ → v { = n ( f `ab` 2 ) } ) ^ - n 2 }
+NU
+"$NURLC" "$TMP/dead.nu" > "$TMP/dead.ll" && "$NURLC" --emit-core "$TMP/dead.nu" > "$TMP/dead.core"
+dead1() {  # dead1 <name> <the last line's start> <sed program>
+  sed "$3" "$TMP/dead.ll" > "$TMP/dead_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/dead.ll" "$TMP/dead_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/dead_e.ll" --sums "$TMP/dead.core" --core "$TMP/dead.core" --journal --nurlc "$NURLC" --fn __nurl_fn.panic | tail -1)" in
+    "$2"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+}
+dead1 a_registration_no_run_reaches "validated 1," ''
+dead1 a_registration_every_run_reaches "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/br i1 false, /br i1 true, /'
+dead1 a_registration_some_run_reaches "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/^  br i1 false, /  %is0 = icmp eq i8* %.msg, null\n  br i1 %is0, /'
+dead1 a_registration_another_block_leads_to "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/^  unreachable/  br label %jspr1/'
 # (AGORA-2021) an argument is of the type its callee takes, by address too, and one is
 # given for each parameter
 ADT=tools/ncore/tv/an_address_of_another_type.nu

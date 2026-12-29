@@ -334,6 +334,13 @@ $ `stdlib/std/path.nu`
     ( sort_by [String] v \ String a String b → i { ^ ( nurl_str_cmp ( string_data a ) ( string_data b ) ) } )
 }
 
+// Where `what` next stands in `t` from `a` on, or `z` where it does not before it: by the
+// C library's search, and not a byte at a time (a module's text is megabytes).
+@ nc_next ( Slice u ) t i a i z ( Slice u ) what → i {
+    : i at ( slice_find_bytes t a what )
+    ^ ? | < at 0 > at z z at
+}
+
 // Lines of `text`, without their newlines.
 @ nc_lines s text → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
@@ -341,8 +348,7 @@ $ `stdlib/std/path.nu`
     : i n ( slice_len [u] t )
     : ~ i a 0
     ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        : i z ( nc_next t a n ( slice_of_str `\n` ) )
         : String l ( string_new )
         ( string_push_window l t a - z a )
         ( vec_push [String] out l )
