@@ -100,7 +100,7 @@ if [ "$CORPUS" = tests ] || [ "$CORPUS" = all ]; then
         name="$(basename "$gold" .txt)"
         src="compiler/tests/$name.nu"
         [ -f "$src" ] || continue
-        case "$name" in should_fail_*|diag_*|borrow_*|should_warn_*|lint_*) continue ;; esac
+        case "$name" in should_fail_*|diag_*|borrow_*|lint_*) continue ;; esac
         [ "$(sed -n 1p "$gold")" = "COMPILE OK" ] && [ "$(sed -n 2p "$gold")" = "LINK OK" ] || continue
         [ -n "$(sed -n 's/^EXIT //p' "$gold" | head -1)" ] || continue
         echo "tests $src" >> "$TMP/jobs"

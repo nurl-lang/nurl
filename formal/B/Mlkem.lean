@@ -25,7 +25,7 @@ shapes rather than checked per access:
   (`i < 64`, `j < 4`);
 * `__enc_poly` / `__dec_poly`: 32 groups `g` of eight coefficients
   `off + 8 g + c` and `d` bytes `base + d g + b`, for the `d` of
-  `__byte_encode`. `__byte_encode` makes room for `32 d` bytes, takes
+  `_mlkem_byte_encode`. `_mlkem_byte_encode` makes room for `32 d` bytes, takes
   them into the length, and writes them. For a `d` no parameter set has,
   it gives the bytes back before it panics.
 
@@ -40,10 +40,10 @@ Proven:
   `off + 256`, and its stores reach every coefficient (`cbd2_onto`,
   `cbd3_onto`);
 * `encPoly_ok`, `encPoly_cover`: the group stores lie in
-  `[base, base + 32 d)` and reach every byte of it, so `__byte_encode`'s
+  `[base, base + 32 d)` and reach every byte of it, so `_mlkem_byte_encode`'s
   new length exposes only written bytes. Its coefficient reads lie below
   `off + 256`. `decPoly_ok`: the decoder reads only `[srcoff, srcoff + 32 d)`;
-* `byteEncode_ok`: after `__byte_encode`, `out` has `base + 32 d` bytes, every
+* `byteEncode_ok`: after `_mlkem_byte_encode`, `out` has `base + 32 d` bytes, every
   one past `base` written, or, where it panics, its `base` bytes as before.
 
 The arithmetic (the NTT, the samplers' distributions, compression) is
@@ -107,7 +107,7 @@ theorem cbd3_ok {i j k : Nat} (hi : i < 64) (hj : j < 4) (hk : k < 3) :
 theorem cbd3_onto {n : Nat} (h : n < 256) : ∃ i j, i < 64 ∧ j < 4 ∧ 4 * i + j = n :=
   ⟨n / 4, n % 4, by omega, by omega, by omega⟩
 
-/-- FIPS 203's `d`s, the ones `__byte_encode` dispatches on. -/
+/-- FIPS 203's `d`s, the ones `_mlkem_byte_encode` dispatches on. -/
 def okD (d : Nat) : Prop := d = 1 ∨ d = 4 ∨ d = 5 ∨ d = 10 ∨ d = 11 ∨ d = 12
 
 instance (d : Nat) : Decidable (okD d) := by unfold okD; infer_instance
@@ -135,14 +135,14 @@ theorem decPoly_ok {d g b srcoff : Nat} (hg : g < 32) (hb : b < d) :
   have := (encPoly_ok (base := srcoff) (off := 0) (c := 0) hg hb (by omega)).2.1
   exact this
 
-/-- `__byte_encode` on a `Vec` of `base` bytes, every one written: its new
+/-- `_mlkem_byte_encode` on a `Vec` of `base` bytes, every one written: its new
     length, and which cells below it hold a byte. `none` where it panics,
     with the length `base` it hands back first. -/
 def byteEncode (d base : Nat) (written : Nat → Prop) : Nat × (Nat → Prop) :=
   if okD d then (base + 32 * d, fun k => written k ∨ (base ≤ k ∧ k < base + 32 * d))
   else (base, written)
 
-/-- **`__byte_encode`.** From a `Vec` whose `base` elements are written, the
+/-- **`_mlkem_byte_encode`.** From a `Vec` whose `base` elements are written, the
     result's length covers only written cells, with a good `d` (appending
     `32 d`) or a panicking one (unchanged). -/
 theorem byteEncode_ok {d base : Nat} {written : Nat → Prop} (hw : ∀ k, k < base → written k) :

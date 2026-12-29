@@ -251,7 +251,7 @@ if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted c
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
 # The two long programs of part 2f run in the background from here, one
-# after the other (the first takes about 7 GB of Lean: not beside part 1's
+# after the other (the first takes about 3 GB of Lean: not beside part 1's
 # JOBS certify runs, nor beside each other), while the parts between run;
 # part 2f waits for them and reads their results.
 L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
@@ -344,11 +344,11 @@ EOF2
     else bad "$n: the module way agrees with the combined check (lean rc $mrc)"; cat "$W"/*.log | head -5; fi
 done
 # A candidate (every constructor of its term is one elabIR builds) that
-# elabIR refuses (a Vec of Strings): the Elab.lean part of the one file
+# elabIR refuses (outside_elab.nu says why): the Elab.lean part of the one file
 # fails, and that only means no Elab.lean. The program is accepted, its
 # term the translator's, and the bundle verifies.
 P1="$TMP/c1"; mkdir -p "$P1"
-printf '$ `stdlib/core/vec.nu`\n\n@ main → i {\n    : ~ ( Vec String ) v ( vec_new [String] )\n    ^ ( vec_len [String] v )\n}\n' > "$P1/vs.nu"
+cp packages/nurl-cert/tests/outside_elab.nu "$P1/vs.nu"
 "$C" certify "$P1/vs.nu" "${CA[@]}" > "$P1/out" 2>&1; rc=$?
 ctors=$(sed -n 's/^: s ELAB_CTORS `\(.*\)`$/\1/p' packages/nurl-cert/src/claims.nu)
 cand=$(python3 - "$P1/vs.cert/Program.lean" "$ctors" <<'EOF2'
@@ -456,7 +456,7 @@ if [ "$WIN" = 1 ]; then
 @echo off
 for %%a in (%*) do (
   if /I "%%~xa"==".lean" (
-    findstr /B /C:"import C.Elab" "%%~fa" > nul 2>&1 && exit /b 137
+    findstr /B /C:"import K.Elab" "%%~fa" > nul 2>&1 && exit /b 137
   )
 )
 lean %*
@@ -464,7 +464,7 @@ EOF2
 else
     KL="$TMP/killlean"; cat > "$KL" <<'EOF2'
 #!/usr/bin/env bash
-for a in "$@"; do case "$a" in *.lean) grep -q '^import C.Elab$' "$a" && exit 137;; esac; done
+for a in "$@"; do case "$a" in *.lean) grep -q '^import K.Elab$' "$a" && exit 137;; esac; done
 exec lean "$@"
 EOF2
     chmod +x "$KL"
@@ -523,7 +523,8 @@ fresh; sed -i "s/→ ¬ A2.Stuck P m' s' :=/→ True :=/" "$P/w/Claims.lean"
 grep -q "→ True :=" "$P/w/Claims.lean" || bad "the weakening edit applied"
 expect_fail "a theorem's statement weakened in Claims.lean" "Claims.lean is the claims' template"
 
-fresh; sed -i 's/:= by decide +kernel/:= by sorry/' "$P/w/Claims.lean"
+fresh; sed -i 's/(by decide +kernel)/(by sorry)/' "$P/w/Claims.lean"
+grep -q '(by sorry)' "$P/w/Claims.lean" || bad "the sorry edit applied"
 expect_fail "sorry put in Claims.lean" "Claims.lean is the claims' template"
 fresh; printf '\naxiom cheat : False\n' >> "$P/w/Program.lean"
 expect_fail "an axiom added to Program.lean" "Program.lean only defines the program"
@@ -735,8 +736,8 @@ efresh; rm "$P/w/Elab.lean"
 expect_fail "Elab.lean deleted, the manifest kept" "Elab.lean is there"
 # (a word put after the first `scope`: its number is `scope`'s bytes, last
 # to first, after `nat_lit 0x1`; `x` is 0x178)
-efresh; sed -i '0,/nat_lit 0x165706f6373\]/s//nat_lit 0x165706f6373, nat_lit 0x178]/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
-grep -q 'nat_lit 0x165706f6373, nat_lit 0x178' "$P/w/Elab.lean" || bad "the edit of Elab.lean's words applied"
+efresh; sed -i '0,/K\.l1 (nat_lit 0x165706f6373)/s//K.l2 (nat_lit 0x165706f6373) (nat_lit 0x178)/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
+grep -q 'K\.l2 (nat_lit 0x165706f6373) (nat_lit 0x178)' "$P/w/Elab.lean" || bad "the edit of Elab.lean's words applied"
 expect_only_fail "Elab.lean's words edited, its hash updated" "Elab.lean is Program.core's words and the template"
 efresh; sed -i 's/= some (P, entry) :=/= some (P, entry) ∨ True :=/' "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
 grep -q '∨ True' "$P/w/Elab.lean" || bad "the Elab.lean edit applied"
@@ -953,7 +954,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run
+# depth asks for (8d + 128). About a minute and 3 GB of Lean, one run
 # (started in the background after part 1, with the next one).
 wait "$long_pid"
 long_pid=""; trap 'rm -rf "$TMP"' EXIT
@@ -2129,22 +2130,21 @@ else bad "a payload's String field handed to a String builder (AGORA-1298, certi
 # released where its scope ends, on an early return too, and once a pass
 # in a loop; every function proved, the term the kernel's own (Cert.elab).
 # (AGORA-1573) Handed to a function that loops over it, a view of that
-# buffer; to one that hands it back, a slice only lent, which is not
-# translated (`type %{ i64*, i64 }`).
+# buffer; to one that hands it back, a slice only lent, a view of it too
+# (AGORA-1625).
 cp packages/nurl-cert/tests/slice_literal_of_numbers.nu "$NC/"
 "$C" certify "$NC/slice_literal_of_numbers.nu" "${CA[@]}" > "$NC/sln.out" 2>&1; crc=$?
 "$C" verify "$NC/slice_literal_of_numbers.cert" --formal "$ROOT/formal" > "$NC/sln.vout" 2>&1; vrc=$?
 printf '@ total [i xs → i {\n    : ~ i s 0\n    ~ x xs { = s + s x }\n    ^ s\n}\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    ^ - ( total xs ) 6\n}\n' > "$NC/sln_looped.nu"
 "$C" certify "$NC/sln_looped.nu" "${CA[@]}" > "$NC/sln_looped.out" 2>&1; lrc=$?
 printf '@ same [i xs → [i { ^ xs }\n@ main → i {\n    : [i xs [i | 1 2 3 ]\n    : [i ys ( same xs )\n    ^ - . ys length 3\n}\n' > "$NC/sln_handed.nu"
-"$NURLC" --emit-core "$NC/sln_handed.nu" > "$NC/sln_handed.core" 2>/dev/null
-"$C" translate "$NC/sln_handed.core" > "$NC/sln_handed.out" 2>&1; trc=$?
+"$C" certify "$NC/sln_handed.nu" "${CA[@]}" > "$NC/sln_handed.out" 2>&1; trc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/sln.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/sln.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("first_above","pair_sum","main")) else 1)' "$NC/slice_literal_of_numbers.cert/manifest.json" \
     && [ "$lrc" = 0 ] && grep -q "M.safe proved" "$NC/sln_looped.out" && grep -q "M.leak proved" "$NC/sln_looped.out" && grep -q "term: Cert.elab" "$NC/sln_looped.out" \
-    && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/sln_handed.out"
-then ok "a slice literal of numbers: an owned buffer read an element at a time, or looped over by a function, every function proved; handed back by one, not translated (AGORA-1187, AGORA-1573)"
-else bad "a slice literal of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/sln.out"; tail -1 "$NC/sln_handed.out"; fi
+    && [ "$trc" = 0 ] && grep -q "M.safe proved" "$NC/sln_handed.out" && grep -q "term: Cert.elab" "$NC/sln_handed.out"
+then ok "a slice literal of numbers: an owned buffer read an element at a time, looped over by a function, or handed back by one, every function proved (AGORA-1187, AGORA-1573, AGORA-1625)"
+else bad "a slice literal of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, handed back $trc)"; head -3 "$NC/sln.out"; tail -1 "$NC/sln_handed.out"; fi
 # (AGORA-1187) A match on a number, a variable's or one computed, against
 # integer literals, then `_`: its arms a chain of choices (`.ite .any`),
 # every function proved, the term the kernel's own. With no `_` (nurlc then
@@ -2242,19 +2242,19 @@ then ok "libc puts, a proved row: main proved (AGORA-1187)"
 else bad "libc puts (AGORA-1187, certify rc $crc, verify rc $vrc)"; head -3 "$NC/puts.out"; fi
 # (AGORA-1187) A slice parameter of numbers the function only reads (its
 # length, its elements): a view (`.slice .int`), handed a slice literal's
-# buffer viewed; every function proved, the term the kernel's own. A slice
-# parameter handed on to another call stays untranslated.
+# buffer viewed; every function proved, the term the kernel's own. One
+# handed on to another function that only reads it is a view there too
+# (AGORA-1625).
 cp packages/nurl-cert/tests/slice_param_of_numbers.nu "$NC/"
 "$C" certify "$NC/slice_param_of_numbers.nu" "${CA[@]}" > "$NC/spn.out" 2>&1; crc=$?
 "$C" verify "$NC/slice_param_of_numbers.cert" --formal "$ROOT/formal" > "$NC/spn.vout" 2>&1; vrc=$?
 printf '@ inner [i s → i { : i n . s length ^ n }\n@ outer [i s → i { ^ ( inner s ) }\n@ main → i {\n    : [i xs [i | 1 2 ]\n    ^ ( outer xs )\n}\n' > "$NC/spn_on.nu"
-"$NURLC" --emit-core "$NC/spn_on.nu" > "$NC/spn_on.core" 2>/dev/null
-"$C" translate "$NC/spn_on.core" > "$NC/spn_on.out" 2>&1; trc=$?
+"$C" certify "$NC/spn_on.nu" "${CA[@]}" > "$NC/spn_on.out" 2>&1; trc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/spn.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/spn.out" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="proved" for n in ("total","last","main")) else 1)' "$NC/slice_param_of_numbers.cert/manifest.json" \
-    && [ "$trc" = 2 ] && grep -q "type %{ i64\*, i64 }" "$NC/spn_on.out"
-then ok "a slice parameter of numbers only read: a view handed a slice literal's buffer, every function proved; handed on, not translated (AGORA-1187)"
-else bad "a slice parameter of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, translate rc $trc)"; head -3 "$NC/spn.out"; tail -1 "$NC/spn_on.out"; fi
+    && [ "$trc" = 0 ] && grep -q "M.safe proved" "$NC/spn_on.out" && grep -q "term: Cert.elab" "$NC/spn_on.out"
+then ok "a slice parameter of numbers only read: a view handed a slice literal's buffer, handed on too, every function proved (AGORA-1187, AGORA-1625)"
+else bad "a slice parameter of numbers (AGORA-1187, certify rc $crc, verify rc $vrc, handed on $trc)"; head -3 "$NC/spn.out"; tail -1 "$NC/spn_on.out"; fi
 # (AGORA-1187) Closures and raw text: a literal's binding captured by
 # value (a static capture, a view of static text), raw text a closure hands
 # back (its interface's view, which nurlc's caller copies), a closure handed
@@ -3306,7 +3306,7 @@ $ `stdlib/std/heap.nu`
 }
 EOF3
 "$C" certify "$NC/vmap.nu" "${CA[@]}" > "$NC/vmap.out" 2>&1
-fnline() { python3 -c 'import sys; print("[nat_lit 0x16e66, nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ",")' "$1"; }
+fnline() { python3 -c 'import sys; print(" (nat_lit 0x16e66) (nat_lit 0x1" + sys.argv[1].encode()[::-1].hex() + ")")' "$1"; }
 if [ -f "$NC/fwrite.cert/Elab.lean" ] && grep -qF "$(fnline write_file)" "$NC/fwrite.cert/Elab.lean" \
     && grep -q "^fn	heap_free_with__i64	" "$NC/vmap.cert/Program.core" \
     && [ -f "$NC/vmap.cert/Elab.lean" ] && grep -qF "$(fnline heap_free_with__i64)" "$NC/vmap.cert/Elab.lean"; then
@@ -6750,6 +6750,49 @@ deps=$(cd formal && lake env lean "$UR/deep.lean" 2>&1)
 if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/deep.out" && [ "$deps" = 1 ]; then ok "a lent literal 16 deep: proved, its dependencies not doubled at each level"
 else bad "a lent literal 16 deep (certify rc $crc, dependencies $deps)"; tail -3 "$UR/deep.out" | sed 's/^/        /'; fi
 
+echo "== 3z2. a slice of numbers that a function was lent (AGORA-1625)"
+# (nurlc refuses the first and the third itself; the certificate is of the core
+# IR, which says the same without its borrow walk)
+printf '%s\n' '@ id [i a → [i { ^ a }' '@ eat sink [i a → i { ^ . a 0 }' \
+    '@ main → i { : [i x [ i | 1 2 3 ] : [i y ( id x ) : i k ( eat x ) ^ - + k . y 2 4 }' > "$UR/sl_after.nu"
+"$C" certify "$UR/sl_after.nu" "${CA[@]}" > "$UR/sl_after.out" 2>&1; crc=$?
+if [ "$crc" = 3 ] && grep -q "^refused" "$UR/sl_after.out"; then ok "a lent slice read after its owner was taken over: refused"
+else bad "a lent slice read after its owner was taken over (certify rc $crc)"; tail -3 "$UR/sl_after.out" | sed 's/^/        /'; fi
+# a struct of the function's own holds a copy, good after its source went…
+printf '%s\n' ': Own { [ i items i n }' '@ eat sink [i a → i { ^ . a 0 }' \
+    '@ main → i { : [i x [ i | 1 2 3 ] : Own o @ Own { x 1 } : i k ( eat x ) ^ - + k . . o items 2 4 }' > "$UR/sl_copy.nu"
+"$C" certify "$UR/sl_copy.nu" "${CA[@]}" > "$UR/sl_copy.out" 2>&1; crc=$?
+# …and one handed back as it is holds the lender's slice itself (nurlc copies
+# nothing there): never proved
+printf '%s\n' ': Own { [ i items i n }' '@ keep [i a → Own { ^ @ Own { a 1 } }' '@ eat sink [i a → i { ^ . a 0 }' \
+    '@ main → i { : [i x [ i | 1 2 3 ] : Own o ( keep x ) : i k ( eat x ) ^ - + k . . o items 2 4 }' > "$UR/sl_held.nu"
+"$C" certify "$UR/sl_held.nu" "${CA[@]}" > "$UR/sl_held.out" 2>&1; hrc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/sl_copy.out" && ! grep -q "M.safe proved" "$UR/sl_held.out" \
+    && { [ "$hrc" = 0 ] || [ "$hrc" = 2 ] || [ "$hrc" = 3 ]; } \
+    && python3 -c 'import json, sys
+st = {f["name"]: f["status"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+sys.exit(0 if st.get("main") in ("unsupported", "refused") else 1)' "$UR/sl_held.cert/manifest.json"; then
+    ok "a slice copied into a struct outlives its source; one a returned struct borrows is not taken for a copy"
+else bad "a slice copied into a struct (certify rc $crc), and one a returned struct borrows ($hrc)"; tail -3 "$UR/sl_copy.out" "$UR/sl_held.out" | sed 's/^/        /'; fi
+
+# the value layer: a slice in a struct has a model; what reads a view, or a
+# number out of a slice of the function's, is refused by name, never a term that
+# Lean does not take
+printf '%s\n' ': Own { [ i items i n }' '@ made i n → Own { ^ @ Own { [ i | n n 1 ] n } }' '@ at Own o i k → i { ^ . . o items k }' \
+    '@ main → i { : Own o ( made 2 ) ^ - ( at o 1 ) 2 }' > "$UR/vs1.nu"
+printf '%s\n' '@ id [i a → [i { ^ a }' '@ main → i { : [i x [ i | 1 2 3 ] : [i y ( id x ) ^ - . y 2 3 }' > "$UR/vs2.nu"
+printf '%s\n' ': Own { [ i items i n }' '@ last [i a → i { : Own o @ Own { a 1 } ^ . . o items 2 }' \
+    '@ main → i { : [i x [ i | 1 2 3 ] ^ - ( last x ) 3 }' > "$UR/vs3.nu"
+vs=""
+for k in 1 2 3; do
+    "$NURLC" --emit-core=values "$UR/vs$k.nu" > "$UR/vs$k.core" 2> /dev/null
+    "$C" vterm "$UR/vs$k.core" > "$UR/vs$k.lean" 2>&1; vs="$vs $?"
+done
+(cd formal && lake env lean "$UR/vs1.lean") > "$UR/vs1.out" 2>&1; lrc=$?
+if [ "$vs" = " 0 2 2" ] && [ "$lrc" = 0 ] && grep -qx "true" "$UR/vs1.out" && grep -q "(values)" "$UR/vs2.lean" && grep -q "(values)" "$UR/vs3.lean"; then
+    ok "slices of numbers in the value layer: a struct's has a model, a view is refused by name"
+else bad "slices of numbers in the value layer (vterm$vs, Lean $lrc)"; head -2 "$UR/vs2.lean" "$UR/vs3.lean" | cut -c1-200 | sed 's/^/        /'; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
@@ -6913,34 +6956,38 @@ cat > "$MK/sf.nu" <<'EOF'
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 
-// Functions the translation leaves out (each reads `t`, a slice held in a
-// struct), which change a field of a struct: of their own, or one lent them.
+// Functions the translation leaves out (each gives raw text from another
+// binding), which change a field of a struct: of their own, or one lent them.
 : Log { ( Vec i ) at String text }
-: Tab { [i t i n }
 
-@ own_push Tab k i n → i {
+@ own_push s q i n → i {
     : Log l @ Log { ( vec_new [i] ) ( string_new ) }
     ( vec_push [i] . l at n )
-    ^ + ( vec_len [i] . l at ) . . k t length
+    : ~ s r `a`
+    = r q
+    ^ + ( vec_len [i] . l at ) ( nurl_str_len r )
 }
 
-@ own_text Tab k → i {
+@ own_text s q → i {
     : Log l @ Log { ( vec_new [i] ) ( string_new ) }
     ( string_push_int . l text 7 )
-    ^ + ( string_len . l text ) . . k t length
+    : ~ s r `a`
+    = r q
+    ^ + ( string_len . l text ) ( nurl_str_len r )
 }
 
-@ lent_push Tab k Log l i n → i {
+@ lent_push s q Log l i n → i {
     ( vec_push [i] . l at n )
-    ^ + ( vec_len [i] . l at ) . . k t length
+    : ~ s r `a`
+    = r q
+    ^ + ( vec_len [i] . l at ) ( nurl_str_len r )
 }
 
 @ main → i {
-    : Tab k @ Tab { [i | 1 2] 1 }
     : Log l @ Log { ( vec_new [i] ) ( string_new ) }
-    : i a ( own_push k 4 )
-    : i b ( own_text k )
-    : i c ( lent_push k l 5 )
+    : i a ( own_push `xy` 4 )
+    : i b ( own_text `xy` )
+    : i c ( lent_push `xy` l 5 )
     ^ - + + a b c 9
 }
 EOF

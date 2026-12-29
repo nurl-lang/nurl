@@ -333,14 +333,8 @@ with — nor can shadow — the other. Resolution at a call site, in order:
 1. a **local closure binding** of that name;
 2. the **current file's own definition** — always, even when other files
    define the same name;
-3. a definition in exactly **one other file** — resolves, with a
-   deprecation warning (once per name) that asks for the shared helper to
-   be renamed with one underscore (`_name`). A standard-library `__`
-   function resolves this way too, but a call to it from a function that
-   is not `unsafe` is rejected (§3.3d): the library's internals take
-   control blocks and buffers as plain values and trust them;
-4. definitions in **several other files** — a compile error naming every
-   owner.
+3. a definition in **other files** only — a compile error that names them.
+   A helper that files share is named with one underscore (`_name`).
 
 So `__name` is file-private (compiler-enforced), `_name` is
 internal-but-shared (duplicate definitions are diagnosed with both
@@ -1943,8 +1937,7 @@ Counts are not implicitly masked to their low bits.
 Integer `+`, `-` and `*` wrap at the operand width. Integer division and
 remainder by zero panic with `division by zero` / `remainder by zero`.
 Signed `MIN / -1` and `MIN % -1` panic with `division overflow` /
-`remainder overflow`. These checks apply in every build, `--no-borrowck`
-included. Floating division and remainder follow IEEE 754 (infinities,
+`remainder overflow`. These checks apply in every build. Floating division and remainder follow IEEE 754 (infinities,
 NaN).
 
 Comparison operators yield `b` (`i1`). All other binary operators
@@ -1984,8 +1977,7 @@ For an n-ary chain write n-1 operators:
 
 The compiler rejects `? & a b c d { ... } { ... }` (where the bare `c` /
 `d` would be consumed as the ternary's then/else and the `{ ... }` blocks
-would become statements) as an error; `--no-strict-arity` demotes it to
-a warning.
+would become statements) as an error.
 
 #### Unary (1 operand)
 
@@ -2494,8 +2486,9 @@ conventions:
 
 - **`in`** (default) — immutable borrow by value. Struct-typed
   parameters are copied into a fresh `alloca` at function entry;
-  `= . p field val` inside the callee writes that local copy, with a
-  warning. For a struct of one field it is a compile error.
+  `= . p field val` inside the callee writes that local copy. A write
+  nothing reads after it is lost, and a compile error; so is any for a
+  struct of one field.
 - **`inout`** — exclusive mutable borrow. Lowers to a `<T>*` parameter;
   the argument is passed by address, so the callee's writes land on
   the caller's storage. The argument MUST be a mutable (`: ~`) binding,
@@ -2800,8 +2793,7 @@ See [`docs/MEMORY.md` §7.6](MEMORY.md) for the complete rules.
 ## 9. Borrow checker
 
 The borrow checker is a static analysis of the program's core IR. It is
-always on; `--no-borrowck` turns it off with a deprecation warning, and
-without it nothing guarantees memory safety. Its findings are errors: the
+always on. Its findings are errors: the
 compiler walks the whole program, reports every violation, and exits
 non-zero. Each diagnostic names a fix. `--strict-borrowck` adds opt-in
 checks ([docs/MEMORY.md §2.9](MEMORY.md)); `--walk-decides` decides

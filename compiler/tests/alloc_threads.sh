@@ -18,7 +18,9 @@
 #  libc's free, as foreign code does with a text it is given. The sizes are
 #  past libc's fastbins, whose chunks are not merged, and the second thread is
 #  never more than eight blocks behind, so that it frees the block before the
-#  one being cut. Every run ended so, in a few milliseconds.
+#  one being cut. Every run ended so, in a few milliseconds. (Whoever waits long
+#  gives its processor up: where the two have one between them, each block took a
+#  time slice, and the run did not end.)
 #
 #  Exit 0 iff every run ends well.
 # ============================================================
@@ -34,6 +36,7 @@ fail() { echo "alloc_threads: FAIL — $1"; exit 1; }
 
 cat > "$WORK/t.c" <<'C'
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,8 +49,10 @@ static void *gives_back(void *unused) {
     (void)unused;
     for (long i = 0; ; i++) {
         void *p;
-        while (!(p = atomic_exchange(&box[i % N], NULL)))
+        for (int spins = 0; !(p = atomic_exchange(&box[i % N], NULL)); spins++) {
             if (atomic_load(&blocks) == i) return NULL;
+            if (spins > 1000) sched_yield();
+        }
         free(p);
     }
 }
@@ -60,7 +65,8 @@ int main(void) {
     if (pthread_create(&t, NULL, gives_back, NULL) != 0) return 2;
     for (long i = 0; i < n; i++) {
         void *p = nurl_alloc(200 + 16 * (i % 3));
-        while (atomic_load_explicit(&box[i % N], memory_order_relaxed)) { }
+        for (int spins = 0; atomic_load_explicit(&box[i % N], memory_order_relaxed); spins++)
+            if (spins > 1000) sched_yield();
         atomic_store(&box[i % N], p);
     }
     atomic_store(&blocks, n);

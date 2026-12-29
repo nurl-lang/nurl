@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.29.0] — 2026-12-29
+
+A bundle an older version made is not this version's: Claims.lean and Elab.lean are written otherwise, and `verify` compares them byte for byte. Certify again. `formal/` must be of this release too, which has the library `K` the two import.
+
+### Changed
+
+- **A certificate is checked in about 60 % of the time, and two thirds of the memory** (AGORA-1407). What Lean takes for the whole bundle, before and after:
+
+  | program | time | memory |
+  |---|---|---|
+  | `examples/find.nu` | 17.5 s → 10.2 s | 1.97 GB → 1.26 GB |
+  | `examples/chaotic-showcase.nu` | 19.1 s → 11.1 s | 1.75 GB → 1.11 GB |
+  | `examples/csv_demo.nu` | 5.5 s → 2.8 s | 0.88 GB → 0.66 GB |
+  | `packages/dnsd`, the server | 196 s → 123 s | 5.19 GB → 3.67 GB |
+
+  The kernel decides the verdict and the term with its own evaluator, which copies a function's whole body to run one branch of it, and goes through a fold's steps again whenever one of them asks for the value so far. It now runs a second form of the checker that has neither, written from the first and proved equal to it (`formal/K/`). The claims say what they said, of the same checker, and rest on the same axioms.
+- **Elab.lean writes the program's words in fewer terms**: a line is `K.l3 a b c` where it was `[a, b, c]`, and 32 lines are one definition.
+
+## [0.27.2] — 2026-12-29
+
+### Fixed
+
+- **A value given to a function that takes another type** (AGORA-2021), another type's destructor say, has no answer where either type owns something. It was `validated`: `tv` read that the callee takes the value over, and not what it takes it for.
+- **The bytes a call lends out of a value the function owns, released by `nurl_closure_drop`** or the release of a counted handle (AGORA-2021), have no answer. They were `validated`, with the value released as well; for `nurl_free`, and for a value the function is only lent, that was refused already.
+
+An address is asked for by the type that stands there, and a call gives one argument for each parameter. No function of over 4,300 programs loses its answer.
+
+### Changed
+
+- `tv` does about 0.3% less work: what is asked of every line of a function, and is nearly always no, stops at the first answer.
+
+## [0.27.1] — 2026-12-29
+
+### Changed
+
+- It compiles without a warning: helpers its files share are named with one
+  underscore, as the next NURL release asks.
+
+## [0.27.0] — 2026-12-29
+
+A bundle an older version made verifies against the `formal/` it was made with, but its compiled code is read by this version's rules, which 0.26.1 to 0.26.3 changed: certify again one that no longer verifies; `verify --rebuild` needs the version that made it.
+
+### Added
+
+- **A slice of numbers that a function lends** (AGORA-1625). `@ id [i a → [i { ^ a }` had no term, nor had what calls it. Where nurlc marks the result a borrow on every call, it is a view of the argument: it may be bound, read, looped over and handed on.
+- **A slice parameter handed on** (AGORA-1625) to a function that only reads it, itself in a recursion or another, up to four deep, is a view as one that is read in place.
+- **The numbers of a slice that a struct holds** (AGORA-1625): `. . o items length` and `. . o items k` had no term, so the function that reads them was left out and assumed.
+- **A lent slice put into a struct of the function's own** (AGORA-1625) is copied, as nurlc copies it.
+
+### Known remaining
+
+- A slice borrowed by a struct that is handed back, a slice in an option, and one that is owned on some calls and lent on others have no term yet: such a function is named as not translated.
+
+## [0.26.3] — 2026-12-29
+
+### Added
+
+- **`tv` reads the last destructors nurlc writes that it said nothing of** (AGORA-1972): a closure environment's (`__cenv_drop.`, `__cenv_odrop.`) with its stages, and the drops nurlc knows by a number, of a dictionary's key, of a counted block and of a journal's record. An environment's must release each capture the environment owns once, by its type's own destructor, under the mark or flag of that capture where it has one, and have the rest in the journal while one that may panic runs; what an environment owns is read off its copy, which nurlc writes apart. A release left out of one of these, doubled, or of another capture was `validated`; it has no answer now. The numbered drops had no answer at all and are `validated`: 787 more functions over 4,300 programs, and none fewer.
+
+### Fixed
+
+- **An enum's variant written over the one its payloads were put in under** has no answer; it was `validated`, and nobody releases such a payload.
+- **`tv` stopped with an index out of bounds** at a slice's destructor that takes the slice's length for its memory, where the core IR's panic sets are given. It has no answer for it now.
+
 ## [0.26.2] — 2026-12-29
 
 ### Fixed

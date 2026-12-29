@@ -178,7 +178,7 @@ $ `stdlib/core/slice.nu`
                 } {}
                 : String se ( string_from ( output_stderr o ) )
                 // old-toolchain flag rejection → retry once without it.
-                ? & with_flag ( __wb_flag_rejected se ) {
+                ? & with_flag ( _wb_flag_rejected se ) {
                     = with_flag F
                 } {
                     : String msg ( string_from `nurlc failed:\n` )
@@ -199,7 +199,7 @@ $ `stdlib/core/slice.nu`
 // line of stderr. Only the first line counts: a diagnostic's header comes
 // first and the source it echoes after it, so the caller's source (a
 // string that spells the flag) never reads as the refusal.
-@ __wb_flag_rejected String se → b {
+@ _wb_flag_rejected String se → b {
     ^ | ( string_starts_with se `nurlc: cannot open '--ffi-host-imports'` ) ( string_starts_with se `usage: nurlc` )
 }
 

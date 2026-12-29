@@ -249,7 +249,7 @@ $ `tv_help.nu`
 }
 
 // Is `nm` what nurlc calls type `ty` in a function's name (`drop__<nm>`)?
-@ __tg_named LlMod m String nm s ty → b {
+@ _tg_named LlMod m String nm s ty → b {
     : String mg ( __tg_mangle ty )
     ^ ? > ( string_len mg ) 0 ( string_eq mg nm ) ( __tg_names m nm ty )
 }
@@ -263,7 +263,7 @@ $ `tv_help.nu`
     ? ! ( __tg_owns ctx ( string_data el ) ) { ^ ( nc_is p `null` ) } {}
     ? ! ( string_starts_with p `@__nurl_fn.drop_ptr__` ) { ^ F } {}
     // (its type's own, by its name…)
-    ? ! ( __tg_named m ( string_substr p 21 - ( string_len p ) 21 ) ( string_data el ) ) { ^ F } {}
+    ? ! ( _tg_named m ( string_substr p 21 - ( string_len p ) 21 ) ( string_data el ) ) { ^ F } {}
     // (…and it releases an element of that type: read off the function)
     : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr p 1 - ( string_len p ) 1 ) ) )
     ? < fi 0 { ^ F } {}
@@ -1526,7 +1526,7 @@ $ `tv_help.nu`
 }
 
 // `__nurl_fn.drop_glue__T` for `__nurl_fn.drop__T`.
-@ __tg_glue_of String fn → String {
+@ _tg_glue_of String fn → String {
     : String g ( string_from `__nurl_fn.drop_glue__` )
     ( string_push_str g ( string_data ( string_substr fn 16 - ( string_len fn ) 16 ) ) )
     ^ g
@@ -1597,7 +1597,7 @@ $ `tv_help.nu`
     ? | ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ! ( nc_is ( vec_at [String] . f params 0 ) ? ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) `%p` `%v` ) {
         // (nurlc names it so in one it writes; the program's own has its names, `%.x`,
         // and its type the parts to release in a `drop_glue__T`)
-        ? & & & ( string_starts_with ( vec_at [String] . f params 0 ) `%.` ) ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( __tg_glue_of as ) ) ) { ^ none } {}
+        ? & & & ( string_starts_with ( vec_at [String] . f params 0 ) `%.` ) ( string_starts_with as `__nurl_fn.drop__` ) ! ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( ll_map_has . m def_fns ( string_data ( _tg_glue_of as ) ) ) { ^ none } {}
         // (an address, `byval` or not, is some value's to release)
         ? | | ( nc_is ( vec_at [String] . f ptypes 0 ) `i8*` ) ( string_starts_with ( vec_at [String] . f ptypes 0 ) `ptr` ) ( __tg_owns ctx ( string_data ( __tg_ll m ( string_clone ( vec_at [String] . f ptypes 0 ) ) ) ) ) { = . none status 3 } {}
         ^ none
@@ -1615,7 +1615,7 @@ $ `tv_help.nu`
     ? ! ( __tg_owns ctx root ) {
         // (another type's value than the name says is not what its callers give it)
         : String nn ( string_substr as pre - ( string_len as ) pre )
-        ? & is_ptr ! ( __tg_named m nn root ) { = . none status 3 } {}
+        ? & is_ptr ! ( _tg_named m nn root ) { = . none status 3 } {}
         ^ none
     } {}
     = . none status 3
@@ -1638,7 +1638,9 @@ $ `tv_help.nu`
     ? & & ! is_ptr >= ek 0 > ( vec_len [TvPay] ( vec_at [( Vec TvPay )] . ctx pays ek ) ) 0 {
         ^ ? >= skip 0 none ( __tge_check f m ctx memo journal panics root by_addr none )
     } {}
-    ? & & ! stage == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
+    // (AGORA-1972: a helper known by a number says no type's name; what it loads says it)
+    : b nameless & == 0 ( string_len nm ) ( string_starts_with . f name `__nurl_rawdrop.` )
+    ? & & & ! stage ! nameless == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
     // the lines
     : TgSt st ( __tg_state f root by_addr )
     : ( Vec ( Vec TgLine ) ) bl ( vec_new [( Vec TgLine )] )
@@ -1785,8 +1787,8 @@ $ `tv_help.nu`
             : TgLine x ( vec_at [TgLine] xs k )
             : i kd . x kind
             ? | | == kd TG_DROP == kd TG_READ == kd TG_SFREE {
-                : i sl ? == . x u TG_ALL 0 ? | whole >= . x u np -1 ( vec_at [i] slot . x u )
-                : i el ? == . x u TG_ALL wel ? | whole >= . x u np -1 ( vec_at [i] els . x u )
+                : i sl ? == . x u TG_ALL 0 ? | | whole < . x u 0 >= . x u np -1 ( vec_at [i] slot . x u )
+                : i el ? == . x u TG_ALL wel ? | | whole < . x u 0 >= . x u np -1 ( vec_at [i] els . x u )
                 ? | < sl 0 & == kd TG_READ < el 0 { ^ none } {}
                 ? ! ( __tg_elems_right m ctx memo journal panics . x b ) { ^ none } {}
                 ? == kd TG_READ {

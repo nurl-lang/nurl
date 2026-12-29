@@ -38,6 +38,16 @@ switched off by an option, `debug.skipKernelTC`, leaves no axiom behind:
 
 `+here` adds the constants declared in the file itself, before the command:
 the gate's own tests use it (`gate_tests/`), on scratch declarations.
+
+`#formal_forms K by K.Pass over A1 A2 …` asks the same of a library whose
+declarations a program writes (AGORA-1407: `K/Pass.lean`, second forms of the
+proof's definitions for the kernel to run, each with a theorem that it is the
+first). `K.Pass` imports Lean, so it is not of the proof: nothing it declares
+is looked at, only what it wrote into the library's other modules, which are
+walked as the proof's are. Those import the proof, each other and nothing
+else, and `K.Pass` as a tool of their build only (`meta import`). That the
+kernel saw what it wrote is the replay's to say. The proof's own libraries
+import none of it: to them it is a foreign module.
 -/
 
 open Lean Elab Command
@@ -126,11 +136,11 @@ def isRecTwin (kenv : Kernel.Environment) (c : Name) : Bool :=
       ((kenv.find? f).map fun fi => !fi.isUnsafe && !fi.isPartial && fi matches .defnInfo _).getD false
   else false
 
-syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : command
-
-@[command_elab formalGate] def elabFormalGate : CommandElab := fun stx => do
-  let here := !stx[1].isNone
-  let roots := stx[2].getArgs.map (·.getId)
+/-- The gate over the libraries `roots`, whose modules may import `over`'s
+    too. `pass`: a module of theirs that writes the others' declarations.
+    `title` starts the line a passing run prints. -/
+def gate (title : String) (roots over : Array Name) (here : Bool := false) (pass : Option Name := none) :
+    CommandElabM Unit := do
   let env ← getEnv
   let kenv := env.checked.get
   let mods := env.header.moduleNames
@@ -148,11 +158,12 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   let mut foreign : Array (Name × Name) := #[]
   for h : i in [0:mods.size] do
     let m := mods[i]
-    if roots.any (inLib · m) then
+    if roots.any (inLib · m) && some m != pass then
       nmods := nmods + 1
       if let some md := env.header.moduleData[i]? then
         for imp in md.imports do
-          unless roots.any (inLib · imp.module) || imp.module == `Init do
+          let known := if some imp.module == pass then imp.isMeta else (roots ++ over).any (inLib · imp.module)
+          unless known || imp.module == `Init do
             foreign := foreign.push (m, imp.module)
   unless foreign.isEmpty do
     throwError "formal gate: {foreign.size} import(s) of the proof's modules leave the proof:       {foreign.toList.take 20}"
@@ -165,7 +176,7 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   -- would go unread.
   let mut stored : Array ConstantInfo := #[]
   for h : i in [0:mods.size] do
-    if roots.any (inLib · mods[i]) then
+    if roots.any (inLib · mods[i]) && some mods[i] != pass then
       if let some md := env.header.moduleData[i]? then
         stored := stored ++ md.constants
   if here then
@@ -209,8 +220,18 @@ syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : comman
   -- break over lines is what this gate replaced)
   let rootsS := " ".intercalate (roots.toList.map toString)
   let axiomsS := " ".intercalate ((w.axioms.toArray.qsort Name.lt).toList.map toString)
-  logInfo (s!"formal gate: {own.size} constants of {nmods} modules of [{rootsS}], and the " ++
+  logInfo (s!"{title}: {own.size} constants of {nmods} modules of [{rootsS}], and the " ++
     s!"{w.seen.size - own.size} they reach, rest on [{axiomsS}] only")
+
+syntax (name := formalGate) "#formal_gate" (" +here")? (ppSpace ident)+ : command
+
+@[command_elab formalGate] def elabFormalGate : CommandElab := fun stx =>
+  gate "formal gate" (stx[2].getArgs.map (·.getId)) #[] (here := !stx[1].isNone)
+
+syntax (name := formalForms) "#formal_forms " ident " by " ident " over" (ppSpace ident)+ : command
+
+@[command_elab formalForms] def elabFormalForms : CommandElab := fun stx =>
+  gate "formal forms" #[stx[1].getId] (stx[5].getArgs.map (·.getId)) (pass := stx[3].getId)
 
 /-! ## The documents (`#formal_docs`)
 

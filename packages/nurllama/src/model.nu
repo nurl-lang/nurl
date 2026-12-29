@@ -693,6 +693,7 @@ $ `stdlib/core/slice.nu`
     ( Vec GkBuf ) qidx_qn
     ( Vec GkBuf ) qidx_kn
     ( Vec GkBuf ) qraw
+    ( Vec GkBuf ) qsnap  // QSA's qraw (the last raw keys: lk_qsa_ring) as it was at snap_pos
     ( Vec GkBuf ) qpool
     i ple_L
     i ple_hd
@@ -903,7 +904,7 @@ $ `stdlib/core/slice.nu`
     ?? pr { T _ → {} F pi → { ( nurl_panic ( string_data . pi msg ) ) } }
 }
 
-@ __lm_blank → ( Locked LlmImpl ) {
+@ _lm_blank → ( Locked LlmImpl ) {
     ^ ( locked_new [LlmImpl] @ LlmImpl { ( gk_none ) F ( tok_empty ) 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0 0.0 0.0 F 0 0 0.0
         F 0 0 0 0 0 0 0 0 0.0 F
         ( vec_new [LmW] ) ( vec_new [f] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [LmW] )
@@ -937,7 +938,7 @@ $ `stdlib/core/slice.nu`
         ( vec_new [LmDev] ) 0 ( vec_new [i] ) 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_F32 )
         F 0 0 0 ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) ( vec_new [LmW] ) 0 ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
-        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 ( ple_hash0 ) -1 ( __lm_w_none ) ( __lm_w_none )
+        ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1 0 0 ( ple_hash0 ) -1 ( __lm_w_none ) ( __lm_w_none )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
@@ -1090,9 +1091,9 @@ $ `stdlib/core/slice.nu`
 // block of one?
 @ __lm_picks LlmImpl m → b { ^ & ( __lm_strm m ) > . m qkp 0 }
 
-// The bytes a position of such a layer's index keys takes: its own key and
+// The bytes a position of such a layer's index keys takes: its own key, or
 // (QSA) its part of its block's pooled one.
-@ __lm_pick_bytes LlmImpl m → i { ^ ? . m q4 / * * 4 . m idx_hd + . m qkp 1 . m qkp * 4 . m idx_hd }
+@ __lm_pick_bytes LlmImpl m → i { ^ ? . m q4 / * 4 . m idx_hd . m qkp * 4 . m idx_hd }
 
 // The values a position a recurrent mixer's conv takes: [q | k | v], a key
 // and a value for each of its delta rules.
@@ -1944,7 +1945,7 @@ $ `stdlib/core/slice.nu`
 // EXL3 group, the routed experts' stack (per expert, fused, or EXL3 groups
 // the expert cache reads), MLA's kv_b_proj, or the one HF tensor. A tensor
 // it does not supply is the GGUF's (__lm_upload, __lm_upload_f).
-@ __lm_st_supplies inout LlmImpl m StSet ss s name → b {
+@ _lm_st_supplies inout LlmImpl m StSet ss s name → b {
     : String hf ( __lm_hf_name name . m st_norm_add1 )
     ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
         : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
@@ -3605,7 +3606,7 @@ $ `stdlib/core/slice.nu`
 @ __llm_open_st1 s path s weights i want_ctx b plain → !Llm String {
     // (its fields start at their empty values, so a load that stops half way
     // drops a half-built model cleanly)
-    : ( Locked LlmImpl ) lk ( __lm_blank )
+    : ( Locked LlmImpl ) lk ( _lm_blank )
     : String why ( locked_apply [LlmImpl String] lk \ inout LlmImpl m → String {
         ^ ?? ( __llm_load m path weights want_ctx plain ) { T _ → ( string_new ) F e → e }
     } )
@@ -4773,7 +4774,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b qsa & ! lin ( __lm_w_ok ( vec_at [LmW] . m qidx_q L ) )
-            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? qsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? qsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
             ? == L . m ple_L {
                 : i ph * * - . m ple_ck 1 . . m ple ng . m xw
@@ -4822,7 +4824,8 @@ $ `stdlib/core/slice.nu`
         } {}
         ? . m q4 {
             : b mqsa ( __lm_w_ok ( vec_at [LmW] . m qidx_q . m mtp_L ) )
-            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_ctx_buf m * . m n_ctx . m idx_hd * . m idx_hd 4 0 2 ( vec_len [GkBuf] . m qraw ) ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qraw ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m qsnap ? mqsa ( __lm_scratch m * ( lk_qsa_ring . m qkp ) . m idx_hd ) ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m qpool ? mqsa ( __lm_ctx_buf m * + / . m n_ctx . m qkp 1 . m idx_hd * . m idx_hd 4 . m qkp 3 ( vec_len [GkBuf] . m qpool ) ) ( gk_buf_none GK_F32 ) )
         } {}
         : i hw ? . m q4 . m xw . m n_embd
@@ -7268,6 +7271,14 @@ $ `stdlib/core/slice.nu`
     : i nw . m xp_np
     : LmW wu ( vec_at [LmW] w - nw 2 )
     : LmW wd ( vec_at [LmW] w - nw 1 )
+    // (a decode step's in q8_0: two launches)
+    ? & == nw 3 ! . m ffn_gelu {
+        : LmW g0 ( vec_at [LmW] w 0 )
+        ? ( lk_experts_glu kit . g0 w . g0 off . wu w . wu off x . m moe_gate ids ff rst d K nasn p ) {
+            ? & == . wd off 0 ( lk_experts_down kit . wd w . m moe_gate . m moe_downb ids d ff nasn p ) { ^ T } {}
+            ^ ( lk_matvec_experts kit . wd w . m moe_gate ff . m moe_downb d ids d ff 1 nasn p )
+        } {}
+    } {}
     : ~ b ok T
     ? == nw 3 {
         : LmW wg ( vec_at [LmW] w 0 )
@@ -8169,6 +8180,24 @@ $ `stdlib/core/slice.nu`
     = . m x8_plen ( vec_len [GkLaunch] p )
 }
 
+// Where a producer leaves `count` rows of n quantised for the matvec that reads
+// them next: 0 nowhere, 1 lk_matvec_x8's buffers, 2 the int8 GEMM's.
+@ __lm_xq_kind LlmImpl m i n i count → i {
+    ? ( __lm_g8_shape m n count ) { ^ 2 } {}
+    ^ ? ( lk_x8_shape_ok . m kit . m warp n count . m x8q ) 1 0
+}
+
+@ __lm_xq_q LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8q ) ( mem_dup . m x8q ) }
+
+@ __lm_xq_d LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8d ) ( mem_dup . m x8d ) }
+
+@ __lm_xq_s LlmImpl m i kind → GkBuf { ^ ? == kind 2 ( mem_dup . m g8s ) ( gk_buf_none GK_F32 ) }
+
+@ __lm_xq_mark inout LlmImpl m i kind GkBuf x i n i count inout ( Vec GkLaunch ) p → v {
+    ? == kind 1 { ( __lm_x8_mark m x n count p ) } {}
+    ? == kind 2 { ( __lm_g8_mark m x n count p ) } {}
+}
+
 @ __lm_mv inout LlmImpl m LmW w i extra GkBuf x i xoff GkBuf y i rows i cols i batch inout ( Vec GkLaunch ) p → b {
     : i gt . . w w gt
     : i boff + . w off extra
@@ -8304,7 +8333,7 @@ $ `stdlib/core/slice.nu`
     ~ < ti ( vec_len [GgufTensor] tts ) {
         : GgufTensor tt ( vec_at [GgufTensor] tts ti )
         : ~ b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
-        ?? . m st { T sset → { ? skip {} { = skip ( __lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
+        ?? . m st { T sset → { ? skip {} { = skip ( _lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
         ? skip {} {
             : i rb ( __lm_block_bytes . tt nbytes )
             : i tl ( __lm_tensor_layer . tt name )
@@ -8897,7 +8926,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
     ? & & & ! ( __lm_g8_shape m vd_ count ) ( lk_x8_shape_ok kit . m warp vd_ count . m x8q ) == % dv 32 0 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv . m x8q . m x8d p )
+        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv F . m x8q . m x8d p )
         ( __lm_x8_mark m . m dnn vd_ count p )
     } { = ok & ok ( lk_gnorm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p ) }
     ? ( __lm_mv_res m ( vec_at [LmW] . m ssm_out L ) . m dnn ne vd_ count ok p ) { = ok & ok ( __lm_res_tmp m defer count p ) } {}
@@ -9143,11 +9172,24 @@ $ `stdlib/core/slice.nu`
     : i hw . m xw
     : i ni ? inj hc 0
     : LmQ4S q . m q4s
-    : ~ b ok ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
+    // (quantised by the kernel that writes them: a stream's rows whole blocks
+    // of 32, an injection's values no more than the product's beside them)
+    : i q1 ? == 0 % ne 32 ( __lm_xq_kind m hw count ) 0
+    : i q2 ? > ni lr 0 ( __lm_xq_kind m lr count )
+    : i q3 ? == . . . m xc flow part 3 0 ( __lm_xq_kind m ne count )
+    : ~ b ok ? | == q1 0 < ne 1024 ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
+    ( lk_rmsnorm_g_x8 kit . m xd wn . q hcn ne hc . m eps * count hc ( __lm_xq_q m q1 ) ( __lm_xq_d m q1 ) ( __lm_xq_s m q1 ) p )
+    ? >= ne 1024 { ( __lm_xq_mark m q1 . q hcn hw count p ) } {}
     = ok & ok ( __lm_mv m wdi 0 . q hcn 0 . q hcli + lr ni hw count p )
-    = ok & ok ( lk_hc_act kit . q hcli . q hclo . q hcinj lr ni hc count p )
+    = ok & ok ? == q2 0 ( lk_hc_act kit . q hcli . q hclo . q hcinj lr ni hc count p )
+    ( lk_hc_act_x8 kit . q hcli . q hclo . q hcinj lr ni hc count ( __lm_xq_q m q2 ) ( __lm_xq_d m q2 ) ( __lm_xq_s m q2 ) p )
+    ( __lm_xq_mark m q2 . q hclo lr count p )
     = ok & ok ( __lm_mv m wup 0 . q hclo 0 . q hcg hw lr count p )
-    ^ & ok ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
+    // (what a window's router reads alone is not quantised: XcFlow.part)
+    = ok & ok ? == q3 0 ( lk_hc_pre kit . q hcn . q hcg . m xnd ne hc count p )
+    ( lk_hc_pre_x8 kit . q hcn . q hcg . m xnd ne hc count ( __lm_xq_q m q3 ) ( __lm_xq_d m q3 ) ( __lm_xq_s m q3 ) p )
+    ( __lm_xq_mark m q3 . m xnd ne count p )
+    ^ ok
 }
 
 // Do the PLE rows of an evaluation of `count` positions come while it runs?
@@ -9262,15 +9304,14 @@ $ `stdlib/core/slice.nu`
     : i nhi . m idx_nh
     : i kp . m qkp
     ? qsa {
-        // the indexer's keys: raw into the cache, then the blocks this
-        // batch completes pooled
+        // the indexer's keys: the blocks this batch completes pooled, and its
+        // last raw ones kept for the block it leaves unfinished
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m qidx_k L ) 0 . m xnd 0 . m ikd dhi ne count p )
-        ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
-        ( vec_push [i] . m pl_copyw dhi )
-        = ok & ok ( lk_copyat_pos kit ( vec_at [GkBuf] . m qraw L ) . m ikd * pos0 dhi dhi * count dhi p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
+        = ok & ok ( lk_qsa_pool kit ( vec_at [GkBuf] . m qraw L ) . m ikd ( vec_at [GkBuf] . m qidx_kn L ) ( vec_at [GkBuf] . m qpool L )
         dhi kp . m rope_dim . m rope_base . m eps pos0 . m rtab ( __lm_sec m 0 ) ( __lm_sec m 1 ) ( __lm_sec m 2 ) count p )
+        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+        = ok & ok ( lk_qsa_keep kit ( vec_at [GkBuf] . m qraw L ) . m ikd dhi kp pos0 count p )
     } {}
     ? & qsa . m q4sp {
         // past the budget: the indexer's queries score the pooled blocks,
@@ -9304,7 +9345,10 @@ $ `stdlib/core/slice.nu`
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
         = ok & ok ( __lm_attend m . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkv hd ? causal + pos0 1 kvlen count 0 ? causal 1 0 p )
     }
-    = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
+    ? == ( __lm_xq_kind m qd_ count ) 1 {
+        = ok & ok ( lk_sigmul_x8 kit . m aod . m gated * qd_ count . m x8q . m x8d p )
+        ( __lm_x8_mark m . m aod qd_ count p )
+    } { = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p ) }
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
 }
 
@@ -9343,7 +9387,10 @@ $ `stdlib/core/slice.nu`
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_deltanet kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L )
     ( vec_at [GkBuf] . m rec_state L ) . m dnd nk nv dk dv count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin ? dprep . m dnsc ( gk_buf_none GK_F32 ) p )
-    = ok & ok ( lk_gnorm_sig kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p )
+    ? & == ( __lm_xq_kind m vd_ count ) 1 == % dv 32 0 {
+        = ok & ok ( lk_gnorm_x8 kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv T . m x8q . m x8d p )
+        ( __lm_x8_mark m . m dnn vd_ count p )
+    } { = ok & ok ( lk_gnorm_sig kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv . m eps * count nv p ) }
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
 }
 
@@ -9364,7 +9411,8 @@ $ `stdlib/core/slice.nu`
     : LmQ4S q . m q4s
     : ~ b ok ( __lm_mv m ( vec_at [LmW] . m gate_shexp L ) 0 . m xnd 0 . m gd shf ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m up_shexp L ) 0 . m xnd 0 . m ud shf ne count p )
-    = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
+    // (a chunk's: lk_silumul_x8 rounds its scales otherwise than lk_quant_g8)
+    = ok & ok ? == ( __lm_xq_kind m shf count ) 1 ( __lm_silumul m . m gd . m ud shf count ( vec_at [LmW] . m down_shexp L ) p ) ( lk_silumul kit . m gd . m ud * shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . q sgd 1 ne count p )
     ^ & ok ( lk_rowsig kit . m tmpd . q sgd ne count p )
@@ -11908,6 +11956,24 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// The indexers' last raw keys, those of the MTP block's too, to their copy or
+// (`back`) from it: the block a sequence goes on in may have begun before the
+// snapshot.
+@ __lm_qsa_snap LlmImpl m b back inout ( Vec GkLaunch ) p → b {
+    : ~ b ok T
+    : ~ i L 0
+    ~ < L ( vec_len [GkBuf] . m qsnap ) {
+        : GkBuf sn ( vec_at [GkBuf] . m qsnap L )
+        ? ( gk_buf_ok sn ) {
+            : GkBuf ring ( vec_at [GkBuf] . m qraw L )
+            : GpuKit kit ? < L . m n_layer ( __lm_lkit m L ) ( __lm_okit m )
+            = ok & ok ? back ( lk_copyat kit ring sn 0 ( gk_buf_len sn ) p ) ( lk_copyat kit sn ring 0 ( gk_buf_len ring ) p )
+        } {}
+        = L + L 1
+    }
+    ^ ok
+}
+
 @ __lm_snap_save inout LlmImpl m → i {
     // (a pending rollback first; a failed one publishes no snapshot, nor
     // does a sequence whose rows a failed growth lost)
@@ -11930,6 +11996,7 @@ $ `stdlib/core/slice.nu`
             = L + L 1
         }
         // (and qwen4exp's PLE conv history: state the sequence carries too)
+        = ok & ok ( __lm_qsa_snap m F p )
         ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_snap . m ple_st 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         = . m snap_pos ? ok . m ssm_pos -1
@@ -11966,6 +12033,7 @@ $ `stdlib/core/slice.nu`
             } {}
             = L + L 1
         }
+        = ok & ok ( __lm_qsa_snap m T p )
         ? ( gk_buf_ok . m ple_st ) { = ok & ok ( lk_copyat ( __lm_lkit m . m ple_L ) . m ple_st . m ple_snap 0 ( gk_buf_len . m ple_st ) p ) } {}
         = ok & ok ( lk_run p )
         // (the snapshot replaces the states: a pending rollback is moot —

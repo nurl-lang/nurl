@@ -355,9 +355,8 @@ nurllama reads them from the file rather than guessing:
     scaled by `2σ` of its injection. The output's own mixer stands in for
     the final norm.
   - The full-attention layers are **Qwen Sparse Attention**: an indexer
-    keeps every position's key and a pooled key a block of four; past its
-    budget a position attends only the blocks the indexer ranks highest,
-    plus its own tail.
+    keeps a pooled key a block of four positions; past its budget a position
+    attends only the blocks the indexer ranks highest, plus its own tail.
   - The FFN is a softmax-routed MoE (256 experts, 8 a token, renormalised)
     with a sigmoid-gated shared expert.
   - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent
@@ -1276,6 +1275,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
 ./tests/nemochonk_test.sh # nemochonk: a tiny random model and vision projector against numpy (PYTHON=…; NEMOCHONK_TEMPLATE=… or NURL_NET_TESTS=1 adds the chat template)
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
+./tests/exp_step_test.sh # a decode step's q8_0 experts in two launches: the bits of the four they stand in for, on the first two CUDA devices
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ./tests/vision_test.sh   # a vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=… (a Qwen3-VL-style or a Pixtral
                          # projector), PYTHON=… with numpy, torch, Pillow and transformers (and cv2 for a Pixtral), and gguf-py

@@ -19,6 +19,11 @@
 // each such case also scores its positions one launch each and compares the
 // words.
 //
+// And the pooled keys: `n` positions' raw keys fed a few at a time, with the
+// last block in the ring only (lk_qsa_keep) and a part of a batch taken back
+// and fed again as a refused draft is, give the bits of all fed at once — for
+// blocks of 4 and for blocks longer than what a step takes back.
+//
 // Run from the package root:
 //   NURL_STDLIB=<repo> ../../nurl.sh tests/qsa_score_test.nu /tmp/qs && NURL_GPU=cpu /tmp/qs
 
@@ -267,6 +272,61 @@ $ `src/kernels.nu`
     ^ F
 }
 
+// The raw keys `v` of positions at … at + n − 1, pooled.
+@ feed GpuKit kit GkBuf ring GkBuf w GkBuf pool ( Vec u ) v i hd i kp i at i n b wrong → b {
+    : ( Vec u ) part ( vec_new [u] )
+    ( vec_extend_range [u] part v * * 4 hd at * * 4 hd n )
+    // (`wrong`: all but the first position's are not theirs)
+    ? wrong { : ~ i k * 4 hd ~ < k ( vec_len [u] part ) { ( vec_set [u] part k # u ( rnd 100 ) ) = k + k 1 } } {}
+    : GkBuf fresh ( gk_dbuf_new kit * hd n GK_F32 )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : ~ b ok ( gk_dbuf_upload_bytes kit fresh ( slice_from_vec [u] part ) )
+    = ok & ok ( lk_qsa_pool kit ring fresh w pool hd kp / hd 2 10000.0 0.000001 at ( gk_buf_none GK_F32 ) 0 0 0 n p )
+    = ok & ok ( lk_qsa_keep kit ring fresh hd kp at n p )
+    ^ & ok ( lk_run p )
+}
+
+@ pooled GpuKit kit i hd i kp i n → b {
+    : i nb / n kp
+    : ( Vec u ) v ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * n hd { ( bytes_push_u32_le v # u32 ( f32_to_bits # f32 / - # f ( rnd 2001 ) 1000.0 500.0 ) ) = k + k 1 }
+    : ( Vec u ) ones ( vec_new [u] )
+    = k 0
+    ~ < k hd { ( bytes_push_u32_le ones # u32 ( f32_to_bits # f32 + 1.0 / # f k 100.0 ) ) = k + k 1 }
+    : GkBuf w ( gk_dbuf_new kit hd GK_F32 )
+    : GkBuf ra ( gk_dbuf_new kit * hd ( lk_qsa_ring kp ) GK_F32 )
+    : GkBuf rb ( gk_dbuf_new kit * hd ( lk_qsa_ring kp ) GK_F32 )
+    : GkBuf pa ( gk_dbuf_new kit * hd + nb 1 GK_F32 )
+    : GkBuf pb ( gk_dbuf_new kit * hd + nb 1 GK_F32 )
+    : ~ b ok & ( gk_dbuf_upload_bytes kit w ( slice_from_vec [u] ones ) ) ( feed kit ra w pa v hd kp 0 n F )
+    : ~ i at 0
+    : ~ i turn 0
+    ~ & ok < at n {
+        : i want + 1 % * turn 3 5
+        : i take ? < - n at want - n at want
+        // (now and then all but the first of them are refused)
+        : b back & > take 1 == % turn 3 1
+        = ok ( feed kit rb w pb v hd kp at take back )
+        = at + at ? back 1 take
+        = turn + turn 1
+    }
+    : ( Vec u ) a ( vec_zeroed [u] * * 4 hd nb )
+    : ( Vec u ) b2 ( vec_zeroed [u] * * 4 hd nb )
+    = ok & & ok ( gk_dbuf_download_bytes kit ( gk_buf_view pa 0 * hd nb ) ( slice_from_vec [u] a ) ) ( gk_dbuf_download_bytes kit ( gk_buf_view pb 0 * hd nb ) ( slice_from_vec [u] b2 ) )
+    : ~ i bad 0
+    : ~ i live 0
+    = k 0
+    ~ < k ( vec_len [u] a ) {
+        ? != ( vec_at [u] a k ) ( vec_at [u] b2 k ) { = bad + bad 1 } {}
+        ? != # i ( vec_at [u] a k ) 0 { = live + live 1 } {}
+        = k + k 1
+    }
+    ? & & ok == bad 0 > live * hd nb { ^ T } {}
+    ( nurl_print `  pooled keys, blocks of ` ) ( nurl_print_int kp ) ( nurl_print `: other bytes ` ) ( nurl_print_int bad ) ( nurl_print ` of ` ) ( nurl_print_int ( vec_len [u] a ) ) ( nurl_println `` )
+    ^ F
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_eprintln `qsa_score_test: no compute device` ) ^ 2 }
@@ -330,6 +390,10 @@ $ `src/kernels.nu`
     ? ( same_bits_w kit 19900 40 300 4 32 1 20050 T ) {} { = fails + fails 1 }
     ? ( same_bits_w kit 5000 3 5 4 128 1 8 T ) {} { = fails + fails 1 }
     = cases + cases 5
+    ? ( pooled kit 128 4 203 ) {} { = fails + fails 1 }
+    ? ( pooled kit 128 32 203 ) {} { = fails + fails 1 }
+    ? ( pooled kit 96 5 77 ) {} { = fails + fails 1 }
+    = cases + cases 3
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }

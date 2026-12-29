@@ -287,7 +287,11 @@ $ `shape.nu`
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
     ( string_push_str pre `.` )
-    : b glue | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    : b glue | | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    | ( string_starts_with pre `__cenv_drop.` ) ( string_starts_with pre `__cenv_odrop.` )
+    // (AGORA-1972: so is `__cenv_drop.__closure_1.from1`, which is asked for with the
+    // destructor: whether it is a stage of it is seen there)
+    : b env ( string_starts_with pre `__cenv_` )
     : ~ i di -1
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i fi 0
@@ -309,6 +313,7 @@ $ `shape.nu`
                 = ti + ti 1
             }
             ? ! tier {
+                ? env { ( vec_push [String] out ( string_clone . f name ) ) } {}
                 // (AGORA-1946: `drop__T.from1` is a stage of a destructor nurlc
                 // wrote, `drop____opt.A.B` another type's: functions of their own)
                 ? & ! glue == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}
@@ -1073,7 +1078,7 @@ $ `shape.nu`
 }
 
 // Is `w` one of `words`, which one space parts?
-@ __tv_is_word s words s w → b {
+@ _tv_is_word s words s w → b {
     : ( Slice u ) t ( slice_of_str words )
     : i n ( slice_len [u] t )
     : i m ( nurl_str_len w )
@@ -1092,14 +1097,14 @@ $ `shape.nu`
 // declare or define a function of its own whose literal name begins like
 // one of them, and what that one does its summary says.
 @ _tv_nopanic_runtime s callee → b {
-    ^ | | ( __tv_is_word `@nurl_journal_push @nurl_journal_push_drop @nurl_journal_push_drop2 @nurl_journal_push_slice` callee )
-    ( __tv_is_word `@nurl_journal_forget @nurl_journal_forget_slot @nurl_journal_disown` callee )
-    ( __tv_is_word `@nurl_vctl_get @nurl_vctl_data @nurl_vctl_set @nurl_free @nurl_free_nonnull @nurl_block_free` callee )
+    ^ | | ( _tv_is_word `@nurl_journal_push @nurl_journal_push_drop @nurl_journal_push_drop2 @nurl_journal_push_slice` callee )
+    ( _tv_is_word `@nurl_journal_forget @nurl_journal_forget_slot @nurl_journal_disown` callee )
+    ( _tv_is_word `@nurl_vctl_get @nurl_vctl_data @nurl_vctl_set @nurl_free @nurl_free_nonnull @nurl_block_free` callee )
 }
 
 // A raw release: nurl_free, or nurl_block_free, which differs in what the
 // optimiser may do with the block's last contents and in nothing here.
-@ _tv_raw_release s callee → b { ^ ( __tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
+@ _tv_raw_release s callee → b { ^ ( _tv_is_word `@nurl_free @nurl_free_nonnull @nurl_block_free` callee ) }
 
 // For a helper's body (the callee is bytes [q, e) of `t`, its `@` first): a
 // runtime callee that never starts a panic. Not the drop-if and clone-if

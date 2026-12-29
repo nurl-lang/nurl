@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.2] — 2026-12-29
+
+- The server's certificate is checked in 4 GB of memory and two thirds of the
+  time, with nurl-cert 0.29.0 (AGORA-1407). The program is the same.
+
 ## [0.6.1] — 2026-12-24
 
 - `tests/differential.py` compares zones that have a child on the same server,

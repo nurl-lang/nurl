@@ -124,6 +124,7 @@ $ `stdlib/std/arc.nu`
 //   16  the program's metrics (std/metric_data.nu)
 //   17  who takes the program's log records (std/log_record.nu)
 //   18  SHA-512 round constants (std/hash_sha512.nu)
+//   19  DEFLATE's fixed codes as decode tables (std/inflate.nu)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )
@@ -394,7 +395,7 @@ $ `stdlib/std/arc.nu`
 // The identity the byte-vector entry points describe: keytype 0 = EC
 // (`ec_priv`), 1 = RSA (`rsa_n` / `rsa_e` / `rsa_d`, the plain private
 // exponent), 2 = ML-DSA (`ec_priv` the secret key at `ml_level`).
-@ __srv_ident_of ( Vec u ) cert_chain i keytype ( Vec u ) ec_priv ( Vec u ) rsa_n ( Vec u ) rsa_e ( Vec u ) rsa_d i ml_level → ( Arc TlsIdent ) {
+@ _tls_srv_ident_of ( Vec u ) cert_chain i keytype ( Vec u ) ec_priv ( Vec u ) rsa_n ( Vec u ) rsa_e ( Vec u ) rsa_d i ml_level → ( Arc TlsIdent ) {
     ? == keytype 1 { ^ ( tls_ident_rsa cert_chain ( rsa_key_plain rsa_n rsa_e rsa_d ) ) } {}
     ? == keytype 2 { ^ ( tls_ident_mldsa cert_chain ml_level ec_priv ) } {}
     ^ ( tls_ident_ec cert_chain ec_priv )
@@ -1541,7 +1542,7 @@ raw : SrvHsImpl {
 // Both keys are prepared per call (tls_accept_ident_dual takes them
 // prepared).
 @ tls_accept_dual_alpn i raw ( Vec u ) cert_chain i keytype ( Vec u ) ec_priv ( Vec u ) rsa_n ( Vec u ) rsa_e ( Vec u ) rsa_d ( Vec u ) pq_chain i pq_level ( Vec u ) pq_sk ( Vec u ) alpn_prefs → !TlsConn TlsErr {
-    : ( Arc TlsIdent ) id ( __srv_ident_of cert_chain keytype ec_priv rsa_n rsa_e rsa_d 0 )
+    : ( Arc TlsIdent ) id ( _tls_srv_ident_of cert_chain keytype ec_priv rsa_n rsa_e rsa_d 0 )
     ? == ( vec_len [u] pq_chain ) 0 { ^ ( tls_accept_ident raw id alpn_prefs ) } {}
     ^ ( tls_accept_ident_dual raw id ( tls_ident_mldsa pq_chain pq_level pq_sk ) alpn_prefs )
 }

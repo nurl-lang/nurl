@@ -2,6 +2,42 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.53.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A Qwen4 step's kernels take about 14 % less time, their results the same to
+  the bit (AGORA-2010): its q8_0 experts run in two launches for four, its
+  softmax router picks by warp shuffles, what the int8 products read is
+  quantised by the kernel that writes it, and several small kernels no longer
+  wait for one read after another. `nurllama bench` on Qwen4-35B-A3B Q8_0 and an
+  RTX 4090 decodes at 113 tok/s for 99. On CUDA, a step of any model
+  with q8_0 SwiGLU experts read in rows of 1024 and more, or with a softmax
+  router of up to 256 experts in one group, gets its part of it.
+
+## [0.52.1] — 2026-12-29
+
+### Changed
+
+- Helpers the tests call too are named with one underscore, as the next NURL
+  release asks. No behaviour changed.
+
+## [0.52.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A Qwen4 context takes 42 % less memory a position with q4 KV rows
+  (AGORA-2008). The indexer kept each position's raw key, 512 bytes a layer,
+  though nothing reads one once its block of four is pooled; it keeps the last
+  16 now, and a snapshot carries them. The expert cache gets the memory: at
+  989 000 tokens 4154 experts are on an RTX 4090 for 2497, and Qwen4-35B-A3B
+  Q8_0 decodes at 58 tok/s there for 39; at 505 000 at 66 for 60, at 128 000 at
+  82 for 79. The same text to the letter.
+
 ## [0.51.0] — 2026-12-29
 
 Requires NURL 0.106.0.

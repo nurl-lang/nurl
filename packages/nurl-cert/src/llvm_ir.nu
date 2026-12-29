@@ -667,7 +667,7 @@ $ `util.nu`
 // Does `line` name a drop-if? Asked first where every line of a function is read
 // (`ll_dropif` makes a record of empty texts to say no).
 @ ll_names_drop s line → b {
-    ^ | >= ( nurl_str_find line `@__dropif_` ) 0 >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
+    ^ || >= ( nurl_str_find line `@__dropif_` ) 0 >= ( nurl_str_find line `@__nurl_rawstr_release(` ) 0
 }
 
 @ ll_dropif s line → LlPair {
@@ -1326,7 +1326,7 @@ $ `util.nu`
 : i LL_VC_READ 3  // an argument's lines: .e .z .s
 
 // The register a line defines (`%r = …`, trimmed), or ``.
-@ __ll_def_reg String tl → String {
+@ _ll_def_reg String tl → String {
     : ~ String o ( string_new )
     : i at ( nurl_str_find ( string_data tl ) ` = ` )
     ? & > at 1 ( string_starts_with tl `%` ) { = o ( string_substr tl 0 at ) } {}
@@ -1345,7 +1345,7 @@ $ `util.nu`
 }
 
 // Where `w` is in `names`, or -1.
-@ __ll_ix_of ( Vec String ) names s w → i {
+@ _ll_ix_of ( Vec String ) names s w → i {
     : i n ( vec_len [String] names )
     : ~ i j 0
     ~ < j n {
@@ -1358,7 +1358,7 @@ $ `util.nu`
 // `line` read back to the handle form, in place: F when it is dropped.
 @ __ll_vctl_line inout LlParse st inout String line → b {
     : String tl ( string_trim line )
-    : String r ( __ll_def_reg tl )
+    : String r ( _ll_def_reg tl )
     : i rn ( string_len r )
     ? > rn 1 {
         : s rs ( string_data r )
@@ -1369,7 +1369,7 @@ $ `util.nu`
                 : String b ( string_substr r 0 - rn 3 )
                 : s bs ( string_data b )
                 ? & & >= ( __ll_param_ix . st cur_params ( nurl_str_cat bs `.ctl` ) ) 0
-                < ( __ll_ix_of . st cur_vc_ent bs ) 0
+                < ( _ll_ix_of . st cur_vc_ent bs ) 0
                 ( nc_is tl ( nurl_str_cat4 rs ` = icmp eq i8* ` bs ( nurl_str_cat3 `.ctl, ` LL_VCTL_ZERO `` ) ) ) {
                     ( vec_push [String] . st cur_vc_ent b )
                     ( vec_push [i] . st cur_vc_es 1 )
@@ -1379,7 +1379,7 @@ $ `util.nu`
             ? ( string_ends_with r `.vh` ) {
                 : String b ( string_substr r 0 - rn 3 )
                 : s bs ( string_data b )
-                : i ei ( __ll_ix_of . st cur_vc_ent bs )
+                : i ei ( _ll_ix_of . st cur_vc_ent bs )
                 ? & >= ei 0 ( nc_is tl ( nurl_str_cat4 rs ` = select i1 ` bs ( nurl_str_cat3 `.vz, i8* null, i8* ` bs `.ctl` ) ) ) {
                     ? == ( vec_at [i] . st cur_vc_es ei ) 1 {
                         ( vec_set [i] . st cur_vc_es ei 2 )
@@ -1388,7 +1388,7 @@ $ `util.nu`
                 } {}
             } {}
             : i pi ( __ll_param_ix . st cur_params ( nurl_str_cat rs `.ctl` ) )
-            : i ei ( __ll_ix_of . st cur_vc_ent rs )
+            : i ei ( _ll_ix_of . st cur_vc_ent rs )
             ? & >= pi 0 >= ei 0 {
                 : s pre ( nurl_str_cat rs ` = insertvalue ` )
                 : s suf ( nurl_str_cat3 ` undef, i8* ` rs `.vh, 0` )
@@ -1411,7 +1411,7 @@ $ `util.nu`
         ? & > rn 5 ( string_starts_with r `%vc` ) {
             : String b ( string_substr r 0 - rn 2 )
             : s bs ( string_data b )
-            : i ci ? ( __ll_vc_name b ) ( __ll_ix_of . st cur_vc_from bs ) -2
+            : i ci ? ( __ll_vc_name b ) ( _ll_ix_of . st cur_vc_from bs ) -2
             ? & == ci -1 ( string_ends_with r `.e` ) {
                 : s pre ( nurl_str_cat rs ` = extractvalue ` )
                 : i tn ( string_len tl )

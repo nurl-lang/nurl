@@ -29,7 +29,9 @@ flowchart LR
   definitions over the core IR's words. For a program in its subset the
   bundle's `Elab.lean` proves, by `decide +kernel`, that `elabIR` of the
   words is exactly `Program.lean`'s term (`Cert.elab`, through
-  `C.Elab.elabIs_sound`). The claims are then about the term the kernel
+  `C.Elab.elabIs_sound`). What the kernel evaluates is a second form of
+  `elabIR` that `formal/K/` writes for it, proved equal to the first
+  (`K.elabIs_eq`; [`CERTIFICATE.md`](CERTIFICATE.md)). The claims are then about the term the kernel
   built from Program.core, and the translator is out of the trusted path.
   Threads use `C.Elab.elabIR3`, conditional certificates
   `C.Elab.elabIRCond` and `C.Elab.elabIR3Cond`, which build the stubs from
@@ -66,6 +68,11 @@ two hex digits each, so 256^k + Σ bᵢ·256^i for its k bytes.
 `C.Elab.wordOf` reads it back into the bytes (`C.Elab.wordOf_encB`, for
 every list of bytes): there is no escaping, and the file is ASCII. A core
 IR with a NUL byte has no words, and its bundle no Elab.lean.
+
+Elab.lean has the same list written with names for lines of one to eight
+words and for 32 lines (`K.l3 a b c` is `[a, b, c]`, `K.b32`:
+`formal/K/Words.lean`), 32 lines a definition: with a pair of brackets and a
+type for every word, Lean spent as long on the list as on its numbers.
 
 The words leave out lines `elabIR` provably does not read, so that it
 answers the same on the words as on every line:
@@ -184,6 +191,10 @@ says what holds it.
 | `vec_at` of an element that is no number → `.at`, a borrow of the element, where the `Vec` is a variable, a field of one, or a field of an element so read (`__lent_taken` with `unl`, `C.Elab.lentTakenOk`, AGORA-1301, AGORA-1716): read by a callee that neither takes nor changes it, a number field read out of it; not stored, handed back or handed to a `sink`, nor where the function gives that place a new value | nurlc reads the element in place, and a copy would only end later | certify `elements_of_a_fields_vec_read`; nurl-cert_test, `elem_past` |
 | a function that hands back a named struct whose `rviews` names parameters (`k`, or `%k`, what one views) → an owned result that holds a view of each (`rholds`; `__svr_ks`, `C.Elab.svrKs`, AGORA-1187, AGORA-1758); one that aliases, comes per call or is marked owned is not read so | the struct's own value is the caller's, and what it points into is the argument's | certify `cursor_over_a_vec_handed_back`; nurl-cert_test, `cur_grown`, `cur_gone` |
 | a function that hands back a slice of numbers whose `rviews` names parameters only, each one `lkind` or `retptr` names too → a lent slice, a borrow of each (`lentSig`; `__lent_slice_fn`, `C.Elab.lentSliceB`, AGORA-1758) | the slice is a pointer into what the parameter holds, and owns nothing | nurl-cert_test.sh, a slice out of a parameter's field; read after the field changed: refused |
+| a function that hands back a slice of numbers (`{ T*, i64 }`) and lends it on every call (`ret_borrow=1` and `lkind`, no `retdyn`, no `ret_owned`) → `(.slice .int)`, a borrow of the parameters `lkind` names; the local a call of it is bound to, and the one that moves into, a view (`__slice_lend_fn`, `__slice_lent`, `C.Elab.sliceLendB`, `sliceLentOf`, AGORA-1625), where each use reads it, hands it to one that reads it, or hands it back in a function that lends too | the result is the caller's own slice, pointer and length; nurlc releases nothing of it | certify `slices_of_numbers_lent_and_held`; nurl-cert_test, `sl_after` |
+| a slice parameter handed whole to a function that takes it as a view (`__slice_handed_on`, `C.Elab.sliceHands`, four functions deep; the function itself at the same place) → still a view, AGORA-1625 | the callee neither takes, changes, keeps nor stores it | certify `slices_of_numbers_lent_and_held` |
+| the length or an element of a slice of numbers that a struct holds, `v/f/length`, `v/f/*` → `.len`, or `.at` with its bounds check, of the field's buffer (`__slice_num_part`, `C.Elab.sliceFieldNumAt`, AGORA-1625) | the struct owns that buffer, a copy of what its literal was given | certify `slices_of_numbers_lent_and_held` |
+| a lent slice named in a struct literal of the function's own → a copy, read through the view (`__copy_view_loop`, `C.Elab.copyViewLoop`, AGORA-1625); not one that is handed back as it is (CORE flag 1024), where nurlc copies nothing | `__nurl_clone_sl` in the binary | nurl-cert_test, `sl_copy`, `sl_held` |
 | a struct of numbers alone (`__nums_prod`, `C.Elab.numsProdB`) handed back, or given to another with `=` → its value read, then a struct of any numbers of the target's own (`__any_nums`, `C.Elab.anyNumsS`); a function's result of such a type is the caller's own, whatever the summary says it was read from (`lentSig`; AGORA-1644). The values IR keeps the numbers, and the value | numbers are copied, whoever holds the struct they were read from | certify `values_handed_on` |
 | a slice's own length, `. v len`, `. . r text len` → `.slen` of the view, or `.len` of the buffer where the slice is one the function owns (`__field_temp`, `C.Elab.sliceLenAt`); its pointer (`. v data`) → not translated. A slice, a text or a buffer that a field holds, where nurlc computes with it (a bounds check) → its length (`__operand`, `C.Elab.fieldOperand`; AGORA-1644) | nurlc's `Slice` has the fields `data` and `len` | certify `buffers_beside_a_view` |
 | a struct with a field that is a slice of values holding views → no A2 type: a function that names one has no term, nor a stub (`__deep_view`, `Ty.sliceFlat`; AGORA-1644) | A2's views are one level deep in a field (`Ty.ok`) | the checker would refuse it |

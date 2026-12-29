@@ -3,8 +3,8 @@
 // a `sink` parameter (the function owns the copy and hands it back), an
 // `inout` parameter, an owned local, a mutable binding a closure captures
 // by pointer, a local that shadows a parameter's or a loop element's name,
-// and a scalar field of a by-value parameter handed back. Warned: a scalar
-// store into a loop element (lost), as a by-value parameter's is.
+// a scalar field of a by-value parameter handed back, and one of a loop
+// element read after the store.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -58,6 +58,6 @@ $ `stdlib/core/vec.nu`
         = . p name ( string_from `the body local renamed, long enough for heap` )
         ( nurl_println ( string_data . p name ) )
     }
-    ~ q ps { = . q n 9 }
+    ~ q ps { = . q n 9 ( nurl_println_int . q n ) }
     ^ - + k . ( vec_at [App] ps 0 ) n 3
 }

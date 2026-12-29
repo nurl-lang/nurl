@@ -18,6 +18,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `faults.sh` + `faults.c` | [fault injection](#fault-injection-faultssh) into system calls | weekly; a part in CI |
 | `typematrix.py` | [type matrix](#type-matrix-typematrixpy): every construct with every type | weekly; one shard in CI |
 | `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
+| `split_owner.py` | [split owners](#split-owners-split_ownerpy): a struct that several names own field by field, handed on | CI |
 | `own_parts.py` | [own parts](#whose-is-a-part-own_partspy): a part a value was given or is asked for | nightly |
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `owndiff.py` | [two compilers over ownership](#two-compilers-over-ownership-owndiffpy): do they refuse the same programs | by hand, for a change that means to change no verdict |
@@ -111,6 +112,16 @@ listed there as `open`, with its task and the faults it is known for: it passes
 with those and with no other (one with `aborted` among them ended its run at the
 fault, so its leaks are not known). `--only REGEX` runs some of it, and `--keep DIR` keeps
 the programs.
+
+## Split owners (`split_owner.py`)
+
+After `: ~ E x g  = . x under ( mk )` the new field is `x`'s and the others are
+still `g`'s. Each way `x` can come to view a value, by each choice of fields that are
+given a new value, on every run or some, by everything that can take the value on,
+through `x` or through a further name of it, in a function and in a closure: 9936
+forms. Each has to run clean under the sanitizers and print the texts it prints
+where `x` owns its value to begin with, or be refused and listed in the script.
+`--only REGEX` runs some of it, and `--keep DIR` keeps the programs.
 
 ## Token deletion (`mutate_delete.py`)
 

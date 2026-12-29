@@ -206,7 +206,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -245,7 +245,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
         # As formal.yml: the release archive checked against its digest; no
         # elan. Bumping lean-toolchain means bumping both workflows.
@@ -281,7 +281,7 @@ jobs:
       # that share a key build the same modules, so whichever saves it
       # saves the same build.
       - name: Restore formal/'s Lake build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: formal/.lake
           key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
@@ -293,7 +293,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -386,7 +386,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -507,7 +507,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build F (and the checker's modules, as the job above builds them under the same cache key)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -591,7 +591,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build the checker's modules
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -691,7 +691,7 @@ jobs:
       - name: Build the checker's modules
         working-directory: formal
         shell: bash
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
       - name: Certify and verify one program of each kind
         shell: bash
         run: |
@@ -796,7 +796,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build the checker's modules and F
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
 
   # The one check of this workflow that main can require (AGORA-1070). It
   # runs whatever became of the jobs above and passes only when the jobs

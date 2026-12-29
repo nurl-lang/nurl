@@ -52,6 +52,7 @@
     : ( @ v ) snap_bump \ → v {
         // This `=` writes to the local snapshot, not the caller's c2.
         = . c2 n + . c2 n 1
+        ( nurl_print `c2.n (snapshot)=` ) ( nurl_print ( nurl_str_int . c2 n ) ) ( nurl_print `\n` )
     }
     ( snap_bump ) ( snap_bump )
     ( nurl_print `c2.n (caller view)=` )
