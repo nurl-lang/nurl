@@ -363,7 +363,8 @@ nurllama reads them from the file rather than guessing:
   - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent
     tokens picks rows of a table (14 GB at Q4_K_M, 21 GB at Q8_0) that stays
     in the file: a thread reads a prompt's rows ahead of it, page by page,
-    and the device dequantises them. They gate a value into every stream,
+    and a reply's from the moment a token is known, while layer 0 runs; the
+    device dequantises them. They gate a value into every stream,
     and a dilated convolution over the recent history adds local context.
   The tokenizer split is Qwen3.5's. On an RTX 4090 with the last layer on
   a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~2370
