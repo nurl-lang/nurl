@@ -48,8 +48,9 @@
 //     tools.
 //
 // Compression levels:
-//   * zlib: 0 (no compression) … 9 (max). Default 6. The pure encoder
-//     has a single mode, so the level is accepted and ignored.
+//   * zlib, gzip: 0 (no compression) … 9 (smallest). Default 6. 1 and 2
+//     take the last match there is, 3 and up plan the cheapest way. See
+//     `std/deflate_encode.nu`.
 //   * zstd: 1 … 19. Default 3. Levels up to 12 are greedy with lazy
 //     matching; 13 and up run the optimal parser. See `std/zstd.nu`.
 
@@ -107,15 +108,14 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
     ^ ( zlib_compress_at src 6 )
 }
 
-// zlib stream (RFC 1950): 2-byte header (0x78 0x9C) + raw DEFLATE +
-// 4-byte big-endian Adler-32. `level` is accepted for API compatibility;
-// the pure encoder has a single mode.
+// zlib stream (RFC 1950): 2-byte header (0x78 and one that tells the level's
+// class) + raw DEFLATE + 4-byte big-endian Adler-32.
 @ zlib_compress_at ( Vec u ) src i level → !( Vec u ) CompressErr {
-    : i n ( vec_len [u] src )
-    : ( Vec u ) body ( deflate src )
+    : ( Vec u ) body ( deflate_at src level )
     : ( Vec u ) out ( vec_with_cap [u] + ( vec_len [u] body ) 6 )
     ( vec_push [u] out # u 120 )  // CMF 0x78
-    ( vec_push [u] out # u 156 )  // FLG 0x9C
+    // FLG: FLEVEL 0 to 3, and what makes the two bytes a multiple of 31
+    ( vec_push [u] out # u ? < level 2 1 ? < level 6 94 ? == level 6 156 218 )
     ( vec_extend [u] out body )
     ( __df_be32 out ( adler32 src ) )
     ^ @ !( Vec u ) CompressErr { T out }
@@ -173,10 +173,10 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
 }
 
 // gzip stream (RFC 1952): 10-byte header + raw DEFLATE + CRC-32 (LE) +
-// ISIZE (LE, length mod 2^32). `level` accepted for API compatibility.
+// ISIZE (LE, length mod 2^32).
 @ gzip_compress_at ( Vec u ) src i level → !( Vec u ) CompressErr {
     : i n ( vec_len [u] src )
-    : ( Vec u ) body ( deflate src )
+    : ( Vec u ) body ( deflate_at src level )
     : ( Vec u ) out ( vec_with_cap [u] + ( vec_len [u] body ) 18 )
     ( vec_push [u] out # u 31 )  // ID1 0x1f
     ( vec_push [u] out # u 139 )  // ID2 0x8b
@@ -184,7 +184,7 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
     ( vec_push [u] out # u 0 )  // FLG
     ( vec_push [u] out # u 0 ) ( vec_push [u] out # u 0 )
     ( vec_push [u] out # u 0 ) ( vec_push [u] out # u 0 )  // MTIME = 0
-    ( vec_push [u] out # u 0 )  // XFL
+    ( vec_push [u] out # u ? >= level 9 2 ? == level 1 4 0 )  // XFL
     ( vec_push [u] out # u 255 )  // OS = unknown
     ( vec_extend [u] out body )
     ( __df_le32 out ( crc32 src ) )

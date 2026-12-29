@@ -381,9 +381,9 @@ inline @ slice_index_unquoted ( Slice u ) s i from i quote → i {
 // ── Little-endian words in a byte view ───────────────────────────────
 // The u16 / u32 / u64 at byte `off`, and stores of one: a single bounds
 // check for the whole word (panicking, like slice_at, when it does not
-// fit), then the bytes — which LLVM fuses into one unaligned load or
-// store. What a binary-format reader (a tensor container, an audio frame,
-// a header) did through a raw pointer, or paid a check per byte for.
+// fit; as unsigned numbers, a negative place is past every end), then one unaligned load or store, whatever is done with parts of
+// the word next. What a binary-format reader (a tensor container, an audio
+// frame, a header) did through a raw pointer, or paid a check per byte for.
 // A u64 comes back as its i64 bit pattern.
 
 @ __slice_word_panic i off i w i len → v {
@@ -391,49 +391,36 @@ inline @ slice_index_unquoted ( Slice u ) s i from i quote → i {
 }
 
 inline @ slice_u16_le ( Slice u ) s i off → i {
-    ? | < off 0 > off - . s len 2 { ( __slice_word_panic off 2 . s len ) } {}
+    ? | < . s len 2 > # u64 off # u64 - . s len 2 { ( __slice_word_panic off 2 . s len ) } {}
     : *u p . s data
     ^ | # i . p off << # i . p + off 1 8
 }
 
 inline @ slice_u32_le ( Slice u ) s i off → i {
-    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
-    : *u p . s data
-    ^ | | # i . p off << # i . p + off 1 8 | << # i . p + off 2 16 << # i . p + off 3 24
+    ? | < . s len 4 > # u64 off # u64 - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ^ # i ( nurl_v128_get32 ( nurl_v128_ldn # *u + # i . s data off 4 ) 0 )
 }
 
 inline @ slice_u64_le ( Slice u ) s i off → i {
-    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
-    : *u p . s data
-    : i lo | | # i . p off << # i . p + off 1 8 | << # i . p + off 2 16 << # i . p + off 3 24
-    : i hi | | # i . p + off 4 << # i . p + off 5 8 | << # i . p + off 6 16 << # i . p + off 7 24
-    ^ | lo << hi 32
+    ? | < . s len 8 > # u64 off # u64 - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ^ # i ( nurl_v128_get64 ( nurl_v128_ldn # *u + # i . s data off 8 ) 0 )
 }
 
 inline @ slice_put_u16_le ( Slice u ) s i off i x → v {
-    ? | < off 0 > off - . s len 2 { ( __slice_word_panic off 2 . s len ) } {}
+    ? | < . s len 2 > # u64 off # u64 - . s len 2 { ( __slice_word_panic off 2 . s len ) } {}
     : *u p . s data
     = . p off # u & x 255
     = . p + off 1 # u & >> x 8 255
 }
 
 inline @ slice_put_u32_le ( Slice u ) s i off i x → v {
-    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
-    : *u p . s data
-    = . p off # u & x 255
-    = . p + off 1 # u & >> x 8 255
-    = . p + off 2 # u & >> x 16 255
-    = . p + off 3 # u & >> x 24 255
+    ? | < . s len 4 > # u64 off # u64 - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ( nurl_v128_stn # *u + # i . s data off 4 ( nurl_v128_set64 # u64 x # u64 0 ) )
 }
 
 inline @ slice_put_u64_le ( Slice u ) s i off i x → v {
-    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
-    : *u p . s data
-    : ~ i k 0
-    ~ < k 8 {
-        = . p + off k # u & >> x * k 8 255
-        = k + k 1
-    }
+    ? | < . s len 8 > # u64 off # u64 - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ( nurl_v128_stn # *u + # i . s data off 8 ( nurl_v128_set64 # u64 x # u64 0 ) )
 }
 
 // ── Vector registers from and to a view ──────────────────────────────
@@ -447,52 +434,52 @@ inline @ slice_put_u64_le ( Slice u ) s i off i x → v {
 inline @ slice_prefetch ( Slice u ) s i off → v { ( nurl_prefetch # *u + # i . s data off ) }
 
 inline @ slice_v128 ( Slice u ) s i off → v128 {
-    ? | < off 0 > off - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
+    ? | < . s len 16 > # u64 off # u64 - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
     ^ ( nurl_v128_ld # *u + # i . s data off )
 }
 
 inline @ slice_v128_low8 ( Slice u ) s i off → v128 {
-    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ? | < . s len 8 > # u64 off # u64 - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
     ^ ( nurl_v128_ldn # *u + # i . s data off 8 )
 }
 
 inline @ slice_v128_low4 ( Slice u ) s i off → v128 {
-    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ? | < . s len 4 > # u64 off # u64 - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
     ^ ( nurl_v128_ldn # *u + # i . s data off 4 )
 }
 
 inline @ slice_v128_i16 ( Slice i16 ) s i idx → v128 {
-    ? | < idx 0 > idx - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
+    ? | < . s len 8 > # u64 idx # u64 - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
     ^ ( nurl_v128_ld # *u + # i . s data * 2 idx )
 }
 
 inline @ slice_v128_i32 ( Slice i32 ) s i idx → v128 {
-    ? | < idx 0 > idx - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ? | < . s len 4 > # u64 idx # u64 - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
     ^ ( nurl_v128_ld # *u + # i . s data * 4 idx )
 }
 
 inline @ slice_put_v128 ( Slice u ) s i off v128 x → v {
-    ? | < off 0 > off - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
+    ? | < . s len 16 > # u64 off # u64 - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
     ( nurl_v128_st # *u + # i . s data off x )
 }
 
 inline @ slice_put_v128_low8 ( Slice u ) s i off v128 x → v {
-    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ? | < . s len 8 > # u64 off # u64 - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
     ( nurl_v128_stn # *u + # i . s data off 8 x )
 }
 
 inline @ slice_put_v128_low4 ( Slice u ) s i off v128 x → v {
-    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ? | < . s len 4 > # u64 off # u64 - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
     ( nurl_v128_stn # *u + # i . s data off 4 x )
 }
 
 inline @ slice_put_v128_i16 ( Slice i16 ) s i idx v128 x → v {
-    ? | < idx 0 > idx - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
+    ? | < . s len 8 > # u64 idx # u64 - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
     ( nurl_v128_st # *u + # i . s data * 2 idx x )
 }
 
 inline @ slice_put_v128_i32 ( Slice i32 ) s i idx v128 x → v {
-    ? | < idx 0 > idx - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ? | < . s len 4 > # u64 idx # u64 - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
     ( nurl_v128_st # *u + # i . s data * 4 idx x )
 }
 
@@ -561,12 +548,12 @@ inline @ slice_put_v128x4_low4 ( Slice u ) s i off i stride V128x4 x → v {
 : V256x4 { v256 a v256 b v256 c v256 d }
 
 inline @ slice_v256 ( Slice u ) s i off → v256 {
-    ? | < off 0 > off - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
+    ? | < . s len 32 > # u64 off # u64 - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
     ^ ( nurl_v256_ld # *u + # i . s data off )
 }
 
 inline @ slice_put_v256 ( Slice u ) s i off v256 x → v {
-    ? | < off 0 > off - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
+    ? | < . s len 32 > # u64 off # u64 - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
     ( nurl_v256_st # *u + # i . s data off x )
 }
 
