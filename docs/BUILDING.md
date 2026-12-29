@@ -67,7 +67,9 @@ clang -c stdlib\runtime.c -o stdlib\runtime.o      # Windows
 
 > `stdlib/runtime.o` is not checked in. `./build.sh` compiles it with LTO,
 > so after a build it is LLVM bitcode; the build also writes
-> `stdlib/runtime.native.o`, a plain object for non-LTO linking.
+> `stdlib/runtime.native.o`, a plain object for non-LTO linking, and on
+> Linux `stdlib/runtime.hot.bc`, the few functions of it that a program has
+> in its own code ([One pass](#one-pass)).
 
 ## Step 2 — Bootstrap the self-hosting compiler
 
@@ -217,11 +219,53 @@ an undefined symbol at link time, never a wrong binary.
 `nurlc --no-dce <file>` emits everything: for diffing IR between compilers,
 or for linking a NURL object into a C program by hand.
 
+## One pass
+
+On Linux with clang, `nurl.sh` compiles a program once, to machine code, and
+links it with the runtime's machine code. No LLVM runs in the linker, so
+nothing is optimised twice, and the 650 KB of the runtime's bitcode are not
+read for the few functions a program needs of it. What a link-time
+optimisation would add is there without one:
+
+- **The module is the whole program.** `nurlc --whole-program` makes every
+  function and global `internal` but `main` and what is exported: a C
+  function that the program declares with `&` and defines, and the names in
+  `--keep=`. So LLVM takes a function into its last caller, and drops one that
+  nothing calls any more. A function of 200 lines of IR and more
+  that has a loop and is called in none is `noinline`: its call costs nothing
+  beside its body, with all of which its caller would be optimised again.
+- **The runtime's short functions are inlined.** An allocation that a
+  freelist answers, a reference count, the release of a buffer and the
+  questions about the CPU stand in `stdlib/runtime_hot.h`. `build.sh`
+  compiles them into the runtime and once more into `stdlib/runtime.hot.bc`,
+  which has their bodies and no definitions. clang gets that beside the
+  program (`-mlink-builtin-bitcode`). (LLVM up to 16 passes them over when the program
+  is IR; `build.sh` and `nurl.sh` try it, and build as with `NURL_LTO=thin` where
+  it is so.)
+- **The link drops the rest** of the runtime (`--gc-sections`).
+
+By hand:
+
+```sh
+build/nurlc --whole-program myprogram.nu > myprogram.ll
+clang -O3 -ffunction-sections -Xclang -mlink-builtin-bitcode \
+      -Xclang stdlib/runtime.hot.bc -c myprogram.ll -o myprogram.o
+clang -Wl,--gc-sections myprogram.o stdlib/runtime.native.o -lm -lpthread -o myprogram
+```
+
+The object is kept in the cache (`objs/`, below) under the bytes it was made
+of, so building again what did not change is a link. `NURL_LTO=thin` builds as
+a split program is built. A program of a megabyte of IR and more is split
+where there are cores for its parts, and so is any other where `NURL_SPLIT` or
+`NURL_SPLIT_MIN` asks for it. `--debug`,
+`--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
+ways.
+
 ## Parallel lowering (`--split`)
 
 The clang step is the longest part of a build, and over one module LLVM's
-`-O2` pipeline is single-threaded. So `nurl.sh` asks `nurlc` for the module
-*as several independent modules*, lowers them at once, and links them with
+pipeline is single-threaded. So for a large program `nurl.sh` asks `nurlc` for the
+module *as several independent modules*, lowers them at once, and links them with
 ThinLTO, which inlines across modules through its bitcode summaries and runs
 its own backend in parallel. The whole module still reaches stdout as
 `myprogram.ll`; the parts are written beside it and removed after the link.
@@ -230,7 +274,10 @@ ThinLTO does not import every callee across a module boundary, so a split
 program can run slightly slower than an unsplit one. Split what you rebuild
 constantly, not what you ship:
 
-- **`nurl.sh` splits your program**; set `NURL_SPLIT=0` for a release build.
+- **`nurl.sh` splits a program of a megabyte of IR and more** (a smaller one
+  builds faster in [one pass](#one-pass)); set `NURL_SPLIT=0` for a release
+  build: `bench/additional/lib.nu`, 3 MB of IR, is then a tenth faster and a
+  fifth smaller.
 - **`build.sh` splits the throwaway stage-1 compiler**, and links the
   stage-2 one it installs as `build/nurlc` as a single module (`--quick`
   splits that one too).
@@ -240,11 +287,11 @@ Controls:
 | | |
 |---|---|
 | `NURL_SPLIT=0` | Never split. |
-| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
+| `NURL_SPLIT=N` | Split whatever its size, into at most `N` parts (default: one per core, capped at 16). |
 | `NURL_SPLIT_MIN=BYTES` | Smallest a part may be (default 131072). |
 
 `N` is a ceiling: `nurlc` splits only as far as it can keep every part above
-the floor, so a program under about 256 KB of IR is not split. The floor
+the floor, so a program under about 256 KB of IR is never split. The floor
 protects run speed: a small module cut into parts runs measurably slower.
 
 Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,
@@ -276,19 +323,18 @@ every `./build.sh` that runs the tests, and compares the programs.
 
 Windows (`nurl.bat`) links a single module.
 
-## The ThinLTO cache
+## The caches
 
-On native Linux, `nurl.sh` links with ThinLTO and keeps its caches under
-`~/.cache/nurl`, so a rebuild repeats only the work an edit touched:
+On native Linux, `nurl.sh` keeps caches under `~/.cache/nurl`, so a rebuild
+repeats only the work an edit touched:
 
-1. **The link's code generation** (`thinlto-a64/`). ThinLTO keys each
-   module's optimisation and code generation by a hash of the module,
-   everything it imports and the flags. The runtime is thin bitcode, so it is
-   a cache hit for every program after the first. Pruned to 2 GB.
-2. **The pre-link compile** (`objs/`). The object is keyed by the IR bytes
-   and the flags, so a part an edit did not touch is a file copy. Entries
+1. **The compile** (`objs/`). The object is keyed by the IR bytes and the
+   flags, so a program or a part that an edit did not touch is a file copy. Entries
    unused for two weeks go, and the size is capped at `$NURL_OBJ_CACHE_MB`
    (default 2048), least recently used first, checked at most once an hour.
+2. **The code generation of a thin link** (`thinlto-a64/`), for a program that
+   is split. ThinLTO keys each module's optimisation and code generation by a
+   hash of the module, everything it imports and the flags. Pruned to 2 GB.
 3. **The toolchain probes** (`probes3.*`): whether clang parses the IR,
    which feature libraries link, and which spelling of the ThinLTO options
    the linker takes (GNU ld with LLVMgold `-plugin-opt,…`, or lld
@@ -297,9 +343,10 @@ On native Linux, `nurl.sh` links with ThinLTO and keeps its caches under
    stdlib feature sentinels, so installing a library or changing clang
    probes again.
 
-At `-O2` and `-O3` the ThinLTO backend runs at O3 (`-plugin-opt,O3`; the
-pre-link compile stays at your `-O`). This makes up for the second
-optimisation round a full-LTO link gives. `-align-all-functions=6` puts each
+At `-O2` and `-O3` the code of a program is made at O3, in one pass as in the
+backend of a thin link (`-plugin-opt,O3`; the compile before that stays at your
+`-O`). In a thin link this makes up for the second optimisation round a full-LTO
+link gives. `-align-all-functions=6` puts each
 function on its own cache line, so that the size of one function does not
 move another's hot loop.
 
@@ -311,12 +358,13 @@ Controls:
 
 | | |
 |---|---|
+| `NURL_LTO=thin` | A program that is not split goes through a thin link too. |
 | `NURL_LTO=full` | One full-LTO module, nothing cached. On Linux the code is slower than the default's: `runtime.o` is ThinLTO bitcode, which a full-LTO link optimises apart from the program, so no runtime function inlines into it. |
-| `NURL_CACHE=0` | ThinLTO still on, all caches off. |
+| `NURL_CACHE=0` | All caches off. |
 | `NURL_CACHE_DIR=DIR` | Move the caches (default `$XDG_CACHE_HOME/nurl`). |
-| `NURL_OBJ_CACHE_MB=N` | Cap the pre-link object cache at N MB (default 2048). |
+| `NURL_OBJ_CACHE_MB=N` | Cap the object cache at N MB (default 2048). |
 
-The ThinLTO and object caches apply to native Linux builds with clang.
+The caches apply to native Linux builds with clang.
 Builds through `zig cc` and on macOS link with plain `-flto`; Windows builds
 link without LTO.
 

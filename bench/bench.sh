@@ -254,21 +254,39 @@ time_cell() {
 # directory, so every compile and every run happens from $ROOT.
 compile_nurl() {           # <src.nu> <outbase> -> "<frontend_ms> <total_ms> <warm_total_ms>" or FAIL
     local src="$1" ll="$2.ll" obj="$2.nurl.o" bin="$2.nurl.bin"
-    local fe=() tot=() wtot=() r f c l w cachedir="$BUILD/.ltocache"
+    local fe=() tot=() wtot=() r f c l w cachedir="$BUILD/.ltocache" WHOLE=""
+    if [[ "$(uname -s)" == Linux && -f "${RUNTIME%.o}.hot.bc" && -f "${RUNTIME%.o}.native.o" ]]; then WHOLE="--whole-program"; fi
     for ((r = 0; r < COMPILE_REPS; r++)); do
-        f="$(cd "$ROOT" && TIME_STDOUT="$ll" time_ms "$NURLC" "$src")"
+        f="$(cd "$ROOT" && TIME_STDOUT="$ll" time_ms "$NURLC" $WHOLE "$src")"
         [[ "$f" == FAIL || "$f" == TIMEOUT ]] && { echo FAIL; return 1; }
-        if [[ "$(uname -s)" == Linux ]]; then
-            # Driver parity: `nurl.sh` lowers the module to thin bitcode,
-            # then links with a ThinLTO O3 backend and a codegen cache
-            # (docs/BUILDING.md → The ThinLTO cache). Every benchmark
-            # here is below the --split threshold, so it is one module.
-            # COLD is measured against a wiped cache — that is what the
-            # C and Rust columns mean too, so the totals stay
-            # comparable. WARM is the same link again with the cache
-            # populated: what a rebuild costs. Its total is frontend +
-            # link, no -c step — the driver's object cache serves the
-            # unchanged bitcode by content hash on a rebuild.
+        if [[ -n "$WHOLE" ]]; then
+            # Driver parity: `nurl.sh` compiles a program of this size once,
+            # to machine code, and links it with the runtime's
+            # (docs/BUILDING.md → One pass). WARM is the link again: what a
+            # rebuild costs, whose object the driver's cache has.
+            # shellcheck disable=SC2086
+            c="$(cd "$ROOT" && time_ms clang -O3 -ffunction-sections -mllvm -align-all-functions=6 \
+                     -Xclang -mlink-builtin-bitcode -Xclang "${RUNTIME%.o}.hot.bc" -Wno-override-module -c "$ll" -o "$obj")"
+            [[ "$c" == FAIL || "$c" == TIMEOUT ]] && { echo FAIL; return 1; }
+            # shellcheck disable=SC2086
+            l="$(cd "$ROOT" && time_ms clang -Wl,--as-needed -Wl,--gc-sections "$obj" "${RUNTIME%.o}.native.o" \
+                     -lm -lpthread $EXTRA_LIBS -o "$bin")"
+            [[ "$l" == FAIL || "$l" == TIMEOUT ]] && { echo FAIL; return 1; }
+            # shellcheck disable=SC2086
+            w="$(cd "$ROOT" && time_ms clang -Wl,--as-needed -Wl,--gc-sections "$obj" "${RUNTIME%.o}.native.o" \
+                     -lm -lpthread $EXTRA_LIBS -o "$bin")"
+            [[ "$w" == FAIL || "$w" == TIMEOUT ]] && { echo FAIL; return 1; }
+            fe+=("$f")
+            tot+=("$(awk -v a="$f" -v b="$c" -v d="$l" 'BEGIN { printf "%.3f", a + b + d }')")
+            wtot+=("$(awk -v a="$f" -v b="$w" 'BEGIN { printf "%.3f", a + b }')")
+        elif [[ "$(uname -s)" == Linux ]]; then
+            # A tree without what one pass takes: thin bitcode, then a link
+            # with a ThinLTO O3 backend and a codegen cache. COLD is measured
+            # against a wiped cache — that is what the C and Rust columns mean
+            # too, so the totals stay comparable. WARM is the same link again
+            # with the cache populated. Its total is frontend + link, no -c
+            # step — the driver's object cache serves the unchanged bitcode by
+            # content hash on a rebuild.
             rm -rf "$cachedir" && mkdir -p "$cachedir"
             # shellcheck disable=SC2086
             c="$(cd "$ROOT" && time_ms clang $OPT -flto=thin -c "$ll" -o "$obj")"

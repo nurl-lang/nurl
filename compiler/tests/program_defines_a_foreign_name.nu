@@ -12,5 +12,8 @@ $ `stdlib/std/float.nu`
 @ main → i {
     : f r ( float_sqrt 16.0 )
     : f a ( float_abs - 0.0 2.0 )
+    // (With a constant in the program's own call too: the optimiser knows what
+    // libm's gives for one, and this is not libm's.)
+    ( nurl_println_int # i ( sqrt 100.0 ) )
     ^ - + # i r # i a 10
 }

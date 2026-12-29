@@ -21,8 +21,8 @@ compared: `source.txt` is made of the checkout's own `stdlib`, the rest comes fr
 
 With two trees the last column is the first tree's time over the last one's: above 1 is a gain. Each
 tree runs its own copy of the program, so a row is what a caller would write there, and `none` where that
-copy has no such row. A tree from before this folder needs a copy that its library can compile, put in its
-`bench/additional/`.
+copy has no such row. A tree from before this folder needs one of its own: `run.py`, whose list says
+which rows there are, with a `lib.nu` and a `layout.nu` that its library can compile.
 
 A program does one row's work a few times and prints a checksum of the answer, its best time in
 nanoseconds and the size of what it wrote. The timer covers the work alone; reading the input and

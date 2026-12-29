@@ -111,7 +111,7 @@ has   "$WORK/a.ll" 'define i64 @__nurl_fn.inout_sum(%Vec__i64* '            "and
 hasnt "$WORK/a.ll" '@__nurl_fn.inout_sum.ctl('                               "(no body of it takes a block)"
 has   "$WORK/a.ll" 'define i64 @kept_len(%Vec__i64 '                         "a --keep function keeps the handle"
 hasre "$WORK/a.ll" 'call i64 @kept_len\(%Vec__i64 %r[0-9]+\)'                "and so does its call"
-has   "$WORK/a.ll" 'define i64 @kept_sum(%Vec__i64 %.v) {'                    "and a --keep function with a loop"
+has   "$WORK/a.ll" 'define i64 @kept_sum(%Vec__i64 %.v) nobuiltin {'                    "and a --keep function with a loop"
 hasnt "$WORK/a.ll" '@kept_sum.ctl('                                          "(no body of it takes a block)"
 hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %\.x\)' "a closure body (its address taken) keeps the handle"
 hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %\.q\)' "and so does one with a loop"

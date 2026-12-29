@@ -565,6 +565,11 @@ inline @ slice_put_v256 ( Slice u ) s i off v256 x → v {
     ( nurl_v256_st # *u + # i . s data off x )
 }
 
+inline @ slice_put_v256_u64 ( Slice u64 ) s i idx v256 x → v {
+    ? | < . s len 4 > # u64 idx # u64 - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ( nurl_v256_st # *u + # i . s data * 8 idx x )
+}
+
 inline @ slice_v256x4 ( Slice u ) s i off i stride → V256x4 {
     ? ! ( __slice_rows_fit off stride 32 . s len ) { ( __slice_rows_panic off stride 32 . s len ) } {}
     : i p + # i . s data off

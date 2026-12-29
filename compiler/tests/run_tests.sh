@@ -117,6 +117,28 @@ if ! "$CLANG" -c "$_probe_ll" -o /dev/null >/dev/null 2>&1; then
 fi
 rm -f "$_probe_ll"
 
+# A program is built as nurl.sh builds it: in one pass, from a module that keeps
+# its names to itself, with the runtime's machine code (nurl.sh, "One pass"),
+# where build.sh made what that takes and this clang is the one that made it.
+# NURL_LTO=thin, or any other value, has all of them linked with its bitcode.
+ONE_PASS=""
+_rt="${RUNTIME%.o}"
+if [[ -z "${NURL_LTO:-}" && -f "$_rt.hot.bc" && -f "$_rt.native.o" && -f "$_rt.cc" ]] \
+   && [[ "$("$CLANG" --version 2>/dev/null | head -1)" == "$(cat "$_rt.cc")" ]]; then
+    ONE_PASS="--whole-program"
+fi
+build_program() {  # ll bin
+    if [[ -n "$ONE_PASS" ]]; then
+        "$CLANG" -O3 -ffunction-sections -Xclang -mlink-builtin-bitcode -Xclang "${RUNTIME%.o}.hot.bc" \
+            $OPAQUE_FLAGS -c "$1" -o "$2.o" || return 1
+        "$CLANG" -Wl,--as-needed -Wl,--gc-sections "$2.o" "${RUNTIME%.o}.native.o" $LINK_LIBS -o "$2"
+        local rc=$?
+        rm -f "$2.o"
+        return $rc
+    fi
+    "$CLANG" -O2 -flto $OPAQUE_FLAGS "$1" "$RUNTIME" $LINK_LIBS -o "$2"
+}
+
 # Per-feature link flags — resolved once, shared by every worker.
 # Programs that don't pull in the matching stdlib module link fine
 # either way; these just satisfy the symbols when something does.
@@ -235,7 +257,7 @@ run_one() {
     local mode code
     mode=$(test_mode "$name")
     case "$mode" in reject|compile|run) ;; *) echo "Invalid test mode: $mode" > "$WORKDIR/$name.diff"; echo FAIL; return ;; esac
-    compile_test "$name" "$src" > "$ll" 2>"$err"
+    compile_test "$name" "$src" ${ONE_PASS:+"$ONE_PASS"} > "$ll" 2>"$err"
     code=$?
     if [[ "$code" != 0 && "$code" != 1 ]]; then
         printf 'Compiler failed with exit %s (timeout=%ss); see %s\n' "$code" "$NURL_COMPILE_TIMEOUT" "$err" > "$WORKDIR/$name.diff"
@@ -257,7 +279,7 @@ run_one() {
         echo "COMPILE OK" > "$act"
         if [[ -s "$err" ]]; then strip_root "$err"; echo WARNINGS >> "$act"; append_capped "$act" "$err"; fi
     else
-        if ! "$CLANG" -O2 -flto $OPAQUE_FLAGS "$ll" "$RUNTIME" $LINK_LIBS -o "$bin" 2>"$err"; then
+        if ! build_program "$ll" "$bin" 2>"$err"; then
             strip_root "$err"
             { echo "COMPILE OK"; echo "LINK FAIL"; } > "$act"; append_capped "$act" "$err"
         else
@@ -315,8 +337,8 @@ run_one() {
 # is_skipped and its helpers are exported by test_skips.sh itself, so a
 # runner cannot half-export the predicate set and gate differently in
 # the workers than in the parent.
-export -f run_one run_program append_capped strip_root
-export NURLC RUNTIME OUTDIR WORKDIR SCRIPT_DIR ROOT_DIR CLANG LINK_LIBS TIMEOUT_CMD OPAQUE_FLAGS
+export -f run_one build_program run_program append_capped strip_root
+export ONE_PASS NURLC RUNTIME OUTDIR WORKDIR SCRIPT_DIR ROOT_DIR CLANG LINK_LIBS TIMEOUT_CMD OPAQUE_FLAGS
 export MAX_OUT_LINES TIMEOUT UPDATE
 
 # ── collect the test set ────────────────────────────────────────
