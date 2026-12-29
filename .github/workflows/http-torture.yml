@@ -114,19 +114,9 @@ jobs:
           /tmp/rustup-init -y --default-toolchain stable --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      # oha is built from source by `cargo install`, minutes of every run
-      # for the same pinned version: the binary is cached by that version.
-      - name: Restore oha
-        id: oha-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cargo/bin/oha
-          key: oha-1.8.0-${{ runner.os }}-${{ runner.arch }}
-
       - name: Install oha (load generator)
         # Pinned to the version the report header records.
-        if: steps.oha-cache.outputs.cache-hit != 'true'
-        run: cargo install oha --version 1.8.0 --locked
+        run: tools/install-oha.sh
 
       # The Rust peer's dependencies are pinned by its Cargo.lock; cargo
       # rebuilds whatever a newer stable rustc or a changed source needs.
