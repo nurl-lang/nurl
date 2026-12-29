@@ -27,7 +27,9 @@
 #       stores them, on the float path (NURLLAMA_G8=0) and the default one
 #       (CUDA's int8 prefill GEMM rounds x)
 #       … and its experts streamed: a prompt of five chunks whose experts run
-#       for several chunks together, the resident run's logits to the bit
+#       for several chunks together, the resident run's logits to the bit;
+#       and prompt after prompt through one server, whose experts are sent for
+#       before they are asked for
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
 #    5. the MTP block (a sidecar mtp-*.gguf, as the published repositories
 #       carry one): found beside the model (the best file that fits it,
@@ -277,6 +279,29 @@ if [ "$("$PY" -c 'import ctypes;ctypes.CDLL("libcuda.so.1").cuInit(0) and exit(1
             elif grep -q 'loaded one after another' "$WORK/slots.err"; then bad "$TAG, $HN tokens, $S slots, $e: a load failed and was repaired"
             else ok "$TAG, $HN tokens, $S slots, $e: the resident run's logits, $W routings waited for, $T tiles"; fi
         done; done
+    done
+    # prompt after prompt through one server: what the earlier ones picked says
+    # which experts a later one sends for before its layers' mixers have run
+    # (early=), rightly or not. The texts are the resident server's; with a RAM
+    # level that holds few experts, and with none, too.
+    LETTERS=$(awk 'BEGIN { x = 7; for (i = 0; i < 4000; i++) { x = (x * 1103 + 12345) % 65536; printf "%s%c", i ? " " : "", 97 + int(x / 64) % 26 } }')
+    prompts() { # ENV…: four prompts' texts, the server's log in $WORK/srv
+        local port=$((20000 + RANDOM % 20000)) i r
+        env HOME="$WORK" NURLLAMA_HOME="$WORK/srvhome" NURLLAMA_VERBOSE=1 "$@" "$NL" --mtp off serve "$Q" --port $port --ctx 4096 > "$WORK/srv" 2>&1 &
+        local pid=$!
+        for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+        for i in 0 1400 3000 700; do
+            r=$(curl -s -m 60 "http://127.0.0.1:$port/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:3000}\",\"max_tokens\":24,\"temperature\":0}")
+            # (no text, or none to speak of: like nothing else)
+            case $r in *'"text":""'*) echo "empty $(date +%s%N)" ;; *'"text":'*) sed 's/.*"text"://; s/"finish_reason.*//' <<<"$r" ;; *) echo "no text $(date +%s%N)" ;; esac
+        done
+        kill $pid; wait $pid 2>/dev/null
+    }
+    want=$(prompts NURLLAMA_EXPERT_CACHE=0)
+    for e in "NURLLAMA_EXPERT_SLOTS=24 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=40 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=24 NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=1" "NURLLAMA_EXPERT_SLOTS=24 NURLLAMA_EXPERT_RAM=1" "NURLLAMA_EXPERT_SLOTS=24 NURLLAMA_EXPERT_RAM=0"; do
+        got=$(prompts $e); early=$(sed -n 's/.*\[experts\].* early=\([0-9]*\).*/\1/p' "$WORK/srv" | tail -1); early=${early:--1}
+        case $e in *RAM=64*) g=$([ "$early" -gt 0 ] && echo 1) ;; *RAM=0) g=$([ "$early" = 0 ] && echo 1) ;; *) g=$([ "$early" -ge 0 ] && echo 1) ;; esac
+        [ -n "$want" ] && [ "$want" = "$got" ] && [ -n "$g" ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "four prompts through one server, $e: the resident server's texts ($early experts sent for early)" || { bad "four prompts through one server, $e ($early experts sent for early)"; tail -2 "$WORK/srv"; }
     done
 else
     echo "  SKIP (no CUDA device: prompts go chunk after chunk)"

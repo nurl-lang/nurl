@@ -602,15 +602,18 @@ card, reads a 2000-token prompt in 2.4 s, 16 000 tokens in 6 s and 64 000 in
 serves all their positions that picked it. Qwen4's router reads what the
 layer's mixer leaves: there the mixers and routers of a window's chunks run
 first, then the window's experts load, and run for eight chunks at a time.
+The bus does not wait for that router: what the prompts so far picked says
+which experts a window will most likely want, and those of them that have a
+copy in RAM are on their way before its mixers start.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers prompts it has not seen like this over HTTP,
 once warm:
 
 | prompt | time to first token | decode, tok/s | … with drafts |
 |---|---|---|---|
-| 2000 tokens | 1.6 s | 88 | 106 |
-| 16 000 | 4.3 s | 92 | 115 |
-| 64 000 | 14 s | 91 | 117 |
+| 2000 tokens | 1.5 s | 88 | 106 |
+| 16 000 | 3.5 s | 92 | 115 |
+| 64 000 | 13 s | 91 | 117 |
 | 256 000 | 71 s | 74 | |
 | 989 000 | 342 s | 38 | |
 | follow-up question, short | 0.4 s | 91 | |
