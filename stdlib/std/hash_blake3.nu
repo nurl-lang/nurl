@@ -284,9 +284,14 @@ inline @ __b3_store8 ( Slice u ) out i at v256 h0 v256 h1 v256 h2 v256 h3 v256 h
     ( slice_put_v256x4 out + at 128 32 @ V256x4 { x4 x5 x6 x7 } )
 }
 
-// The chaining values of the eight whole chunks from `off` on, the first of
-// them chunk `counter`, none of them the root: 32 bytes each to `out` at `at`.
-simd v4 @ __b3_chunks8 ( Slice u ) data i off i counter ( Slice u ) out i at → v {
+// Eight chaining values at once, none of them the root's: 32 bytes each to `out`
+// at `at`. Of the eight whole chunks from `off` on, the first of them chunk
+// `counter`; or, for a `counter` below 0, of eight parents, whose sixteen chaining
+// values lie there. (One body for both: it is long, and there are three of it.)
+simd v4 @ __b3_eight ( Slice u ) data i off i counter ( Slice u ) out i at → v {
+    : b chunks >= counter 0
+    : i stride ? chunks 1024 64
+    : i blocks ? chunks 16 1
     : ~ v256 h0 ( nurl_v256_bcast32 1779033703 )
     : ~ v256 h1 ( nurl_v256_bcast32 3144134277 )
     : ~ v256 h2 ( nurl_v256_bcast32 1013904242 )
@@ -305,16 +310,18 @@ simd v4 @ __b3_chunks8 ( Slice u ) data i off i counter ( Slice u ) out i at →
     : i c6 + counter 6
     : i c7 + counter 7
     : i lo 4294967295
-    : v256 count_lo ( nurl_v256_set64 | & counter lo << c1 32 | & c2 lo << c3 32 | & c4 lo << c5 32 | & c6 lo << c7 32 )
+    : ~ v256 count_lo ( nurl_v256_set64 | & counter lo << c1 32 | & c2 lo << c3 32 | & c4 lo << c5 32 | & c6 lo << c7 32 )
     : i hi - 0 4294967296
-    : v256 count_hi ( nurl_v256_set64 | >> counter 32 & c1 hi | >> c2 32 & c3 hi | >> c4 32 & c5 hi | >> c6 32 & c7 hi )
+    : ~ v256 count_hi ( nurl_v256_set64 | >> counter 32 & c1 hi | >> c2 32 & c3 hi | >> c4 32 & c5 hi | >> c6 32 & c7 hi )
+    ? ! chunks { = count_lo ( nurl_v256_zero ) = count_hi ( nurl_v256_zero ) } {}
     : ~ i block 0
-    ~ < block 16 {
+    ~ < block blocks {
         : i from + off * block 64
-        : V256x4 p ( slice_v256x4 data from 1024 )
-        : V256x4 q ( slice_v256x4 data + from 4096 1024 )
-        : V256x4 r ( slice_v256x4 data + from 32 1024 )
-        : V256x4 s ( slice_v256x4 data + from 4128 1024 )
+        : i half + from * 4 stride
+        : V256x4 p ( slice_v256x4 data from stride )
+        : V256x4 q ( slice_v256x4 data half stride )
+        : V256x4 r ( slice_v256x4 data + from 32 stride )
+        : V256x4 s ( slice_v256x4 data + half 32 stride )
         : ~ v256 m0 . p a
         : ~ v256 m1 . p b
         : ~ v256 m2 . p c
@@ -333,50 +340,12 @@ simd v4 @ __b3_chunks8 ( Slice u ) data i off i counter ( Slice u ) out i at →
         : ~ v256 m15 . s d
         ( __b3_turn8 m0 m1 m2 m3 m4 m5 m6 m7 )
         ( __b3_turn8 m8 m9 m10 m11 m12 m13 m14 m15 )
-        // CHUNK_START on the first block, CHUNK_END on the last.
-        : v256 flags ( nurl_v256_bcast32 ? == block 0 1 ? == block 15 2 0 )
+        // CHUNK_START on the first block, CHUNK_END on the last; PARENT.
+        : v256 flags ( nurl_v256_bcast32 ? ! chunks 4 ? == block 0 1 ? == block 15 2 0 )
         ( __b3_compress8 h0 h1 h2 h3 h4 h5 h6 h7 m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 count_lo count_hi flags )
         = block + block 1
     }
     ( __b3_store8 out at h0 h1 h2 h3 h4 h5 h6 h7 )
-}
-
-// Eight parents of the sixteen chaining values at `cvs[from ..]`, written
-// from `to` on (`to` not above `from`: a level is folded in place).
-simd v4 @ __b3_parents8 ( Slice u ) cvs i from i to → v {
-    : ~ v256 h0 ( nurl_v256_bcast32 1779033703 )
-    : ~ v256 h1 ( nurl_v256_bcast32 3144134277 )
-    : ~ v256 h2 ( nurl_v256_bcast32 1013904242 )
-    : ~ v256 h3 ( nurl_v256_bcast32 2773480762 )
-    : ~ v256 h4 ( nurl_v256_bcast32 1359893119 )
-    : ~ v256 h5 ( nurl_v256_bcast32 2600822924 )
-    : ~ v256 h6 ( nurl_v256_bcast32 528734635 )
-    : ~ v256 h7 ( nurl_v256_bcast32 1541459225 )
-    : V256x4 p ( slice_v256x4 cvs from 64 )
-    : V256x4 q ( slice_v256x4 cvs + from 256 64 )
-    : V256x4 r ( slice_v256x4 cvs + from 32 64 )
-    : V256x4 s ( slice_v256x4 cvs + from 288 64 )
-    : ~ v256 m0 . p a
-    : ~ v256 m1 . p b
-    : ~ v256 m2 . p c
-    : ~ v256 m3 . p d
-    : ~ v256 m4 . q a
-    : ~ v256 m5 . q b
-    : ~ v256 m6 . q c
-    : ~ v256 m7 . q d
-    : ~ v256 m8 . r a
-    : ~ v256 m9 . r b
-    : ~ v256 m10 . r c
-    : ~ v256 m11 . r d
-    : ~ v256 m12 . s a
-    : ~ v256 m13 . s b
-    : ~ v256 m14 . s c
-    : ~ v256 m15 . s d
-    ( __b3_turn8 m0 m1 m2 m3 m4 m5 m6 m7 )
-    ( __b3_turn8 m8 m9 m10 m11 m12 m13 m14 m15 )
-    : v256 zero ( nurl_v256_zero )
-    ( __b3_compress8 h0 h1 h2 h3 h4 h5 h6 h7 m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 zero zero ( nurl_v256_bcast32 4 ) )
-    ( __b3_store8 cvs to h0 h1 h2 h3 h4 h5 h6 h7 )
 }
 
 // ── Incremental (streaming) hashing ────────────────────────────────
@@ -459,23 +428,28 @@ simd v4 @ __b3_parents8 ( Slice u ) cvs i from i to → v {
 @ __b3_cv_word ( Slice u ) cvs i k → u32 { ^ # u32 ( slice_u32_le cvs * 4 k ) }
 
 // `chunks` completed, non-final chunks from `off` on: 8, 16, 32 or 64, one
-// subtree. `cvs` is scratch for 64 chaining values.
-@ __b3_absorb_chunks * Blake3Impl h ( Slice u ) data i off i chunks ( Slice u ) cvs → v {
+// subtree. `low` and `high` are scratch for 64 chaining values and for 32.
+@ __b3_absorb_chunks * Blake3Impl h ( Slice u ) data i off i chunks ( Slice u ) low ( Slice u ) high → v {
     : ~ i k 0
     ~ < k chunks {
-        ( __b3_chunks8 data + off * k 1024 + . h counter k cvs * k 32 )
+        ( __b3_eight data + off * k 1024 + . h counter k low * k 32 )
         = k + k 8
     }
-    // Level by level, down to two. (Under sixteen values the last lanes
+    // Level by level from the one to the other, down to two. (Under sixteen values the last lanes
     // fold what is left of an earlier level, and nobody reads them.)
+    : ~ ( Slice u ) cvs low
+    : ~ ( Slice u ) up high
     : ~ i level chunks
     ~ > level 2 {
         = k 0
         ~ < k level {
-            ( __b3_parents8 cvs * k 32 * k 16 )
+            ( __b3_eight cvs * k 32 -1 up * k 16 )
             = k + k 16
         }
         = level / level 2
+        : ( Slice u ) done cvs
+        = cvs up
+        = up done
     }
     : ~ u32 c0 ( __b3_cv_word cvs 8 )
     : ~ u32 c1 ( __b3_cv_word cvs 9 )
@@ -514,11 +488,12 @@ simd v4 @ __b3_parents8 ( Slice u ) cvs i from i to → v {
         // With nothing buffered, every chunk a later byte proves
         // non-final is compressed where it lies — no copy.
         ? == ( vec_len [u] . h cbuf ) 0 {
-            : ( Vec u ) cvs ? > - n off 8192 ( vec_zeroed [u] 2048 ) ( vec_new [u] )
+            : ( Vec u ) low ? > - n off 8192 ( vec_zeroed [u] 2048 ) ( vec_new [u] )
+            : ( Vec u ) high ? > - n off 8192 ( vec_zeroed [u] 1024 ) ( vec_new [u] )
             ~ > - n off 1024 {
                 : i run ( __b3_run . h counter - n off )
                 ? > run 0 {
-                    ( __b3_absorb_chunks h ( slice_from_vec [u] data ) off run ( slice_from_vec [u] cvs ) )
+                    ( __b3_absorb_chunks h ( slice_from_vec [u] data ) off run ( slice_from_vec [u] low ) ( slice_from_vec [u] high ) )
                     = off + off * run 1024
                 } {
                     ( __b3_absorb_chunk h data off )
