@@ -114,17 +114,17 @@ $ `stdlib/hal/mmio.nu`
 // to the head of the run queue.
 : Waiter { i fd i wr i coro i adm i prev i next }
 
+// Per fd slot, what its last read and its last write were told (-1: none yet),
+// and the coroutine that write was of (IoNow.who; 0: it has read since) — see
+// nurl_tcp_err_kind.
+: IoSaid { ( Vec i ) r_err ( Vec i ) w_err ( Vec i ) w_by }
+
 : Shim {
     NetStack net
     TcpStack ts
     SockTab st
     ( Vec i ) peer  // cached "ip:port" per fd slot — see nurl_tcp_peer_addr
-    // Per fd slot, what its last read and its last write were told (-1: none
-    // yet), and the coroutine that write was of (__io_who; 0: it has read
-    // since) — see nurl_tcp_err_kind.
-    ( Vec i ) r_err
-    ( Vec i ) w_err
-    ( Vec i ) w_by
+    IoSaid said
     // The waiter registry: who is parked on which fd. The waiters of
     // one fd are a chain, first come first; so are the free places.
     ( Vec Waiter ) waiters
@@ -172,9 +172,7 @@ unsafe @ __shim → *Shim {
     = . sh ts ( tstack_new . sh net & now 4294967295 )
     = . sh st ( sock_new . sh ts ( __lo_ip ) )
     = . sh peer ( vec_new [i] )
-    = . sh r_err ( vec_new [i] )
-    = . sh w_err ( vec_new [i] )
-    = . sh w_by ( vec_new [i] )
+    = . sh said @ IoSaid { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
     = . sh waiters ( vec_new [Waiter] )
     = . sh w_first ( vec_new [i] )
     = . sh w_last ( vec_new [i] )
@@ -716,7 +714,7 @@ unsafe @ __drive i now → i {
 //
 // `admit` 1 is an accept's wait: woken, it runs ahead of everything
 // queued (nurl_reactor_wait_accept).
-unsafe @ __wait i fd i for_write i timeout_ms → i { ^ ( __wait_k fd for_write timeout_ms 0 ) }
+@ __wait i fd i for_write i timeout_ms → i { ^ ( __wait_k fd for_write timeout_ms 0 ) }
 
 unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
     ? == timeout_ms 0 {
@@ -802,52 +800,56 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 
 // ── the ABI ──────────────────────────────────────────────────────
 
+// What the calls were told, and the running coroutine (the main context
+// included; never 0).
+: IoNow { IoSaid said i who }
+
+unsafe @ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_current ) 1 } }
+
 // What went wrong is asked for after the call, by the coroutine that made it,
 // while another may read from or write to the same connection: a caller is told
 // of its own call, as errno is a thread's.
-unsafe @ nurl_tcp_err_kind i handle → i {
-    : *Shim sh ( __shim )
+@ nurl_tcp_err_kind i handle → i {
+    : IoNow io ( __io_now )
     : i slot - handle 3
-    ? && >= slot 0 < slot ( vec_len [i] . sh w_by ) {
-        ? == ( vec_at [i] . sh w_by slot ) ( __io_who ) { ^ ( vec_at [i] . sh w_err slot ) } {}
-        ? >= ( vec_at [i] . sh r_err slot ) 0 { ^ ( vec_at [i] . sh r_err slot ) } {}
+    ? && >= slot 0 < slot ( vec_len [i] . . io said w_by ) {
+        ? == ( vec_at [i] . . io said w_by slot ) . io who { ^ ( vec_at [i] . . io said w_err slot ) } {}
+        ? >= ( vec_at [i] . . io said r_err slot ) 0 { ^ ( vec_at [i] . . io said r_err slot ) } {}
     } {}
-    ^ ( sock_err . sh st handle )
+    ^ ( sock_err ( __tab ) handle )
 }
 
-// The running coroutine, the main context included; never 0.
-unsafe @ __io_who → i { ^ + ( nurl_fiber_current ) 1 }
-
-unsafe @ __io_slot * Shim sh i conn → i {
+// The place of `conn`, made if there is none; -1 for no connection's number.
+@ __io_slot IoSaid said i conn → i {
     : i slot - conn 3
     ? < slot 0 { ^ -1 } {}
-    ~ <= ( vec_len [i] . sh w_by ) slot {
-        ( vec_push [i] . sh r_err -1 )
-        ( vec_push [i] . sh w_err -1 )
-        ( vec_push [i] . sh w_by 0 )
+    ~ <= ( vec_len [i] . said w_by ) slot {
+        ( vec_push [i] . said r_err -1 )
+        ( vec_push [i] . said w_err -1 )
+        ( vec_push [i] . said w_by 0 )
     }
     ^ slot
 }
 
 // A read of `conn` ends with `err` (0: none), and `answer` is what it answers.
-unsafe @ __read_ends i conn i err i answer → i {
-    : *Shim sh ( __shim )
-    : i slot ( __io_slot sh conn )
+@ __read_ends i conn i err i answer → i {
+    : IoNow io ( __io_now )
+    : i slot ( __io_slot . io said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . sh r_err slot err )
+        : b _e ( vec_set [i] . . io said r_err slot err )
         // (only its own: another may write meanwhile)
-        ? == ( vec_at [i] . sh w_by slot ) ( __io_who ) { : b _w ( vec_set [i] . sh w_by slot 0 ) } {}
+        ? == ( vec_at [i] . . io said w_by slot ) . io who { : b _w ( vec_set [i] . . io said w_by slot 0 ) } {}
     } {}
     ^ answer
 }
 
 // … a write.
-unsafe @ __write_ends i conn i err i answer → i {
-    : *Shim sh ( __shim )
-    : i slot ( __io_slot sh conn )
+@ __write_ends i conn i err i answer → i {
+    : IoNow io ( __io_now )
+    : i slot ( __io_slot . io said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . sh w_err slot err )
-        : b _w ( vec_set [i] . sh w_by slot ( __io_who ) )
+        : b _e ( vec_set [i] . . io said w_err slot err )
+        : b _w ( vec_set [i] . . io said w_by slot . io who )
     } {}
     ^ answer
 }
@@ -1274,9 +1276,9 @@ unsafe @ nurl_tcp_peer_addr i conn → s {
 // has read and written nothing yet.
 unsafe @ __peer_forget * Shim sh i conn → v {
     : i slot - conn 3
-    ? && >= slot 0 < slot ( vec_len [i] . sh w_by ) {
-        : b _r ( vec_set [i] . sh r_err slot -1 )
-        : b _w ( vec_set [i] . sh w_by slot 0 )
+    ? && >= slot 0 < slot ( vec_len [i] . . sh said w_by ) {
+        : b _r ( vec_set [i] . . sh said r_err slot -1 )
+        : b _w ( vec_set [i] . . sh said w_by slot 0 )
     } {}
     ? || < slot 0 >= slot ( vec_len [i] . sh peer ) { ^ } {}
     : i cached ?? ( vec_get [i] . sh peer slot ) { T x → x F → 0 }
