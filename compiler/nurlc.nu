@@ -215,8 +215,7 @@ $ `stdlib/std/source.nu`
 : ~ b g_origin_arg_str F  // the argument origin_call_arg records is one whose slot is emptied where it is handed over: a raw string the compiler manages, an `inout` handle parameter (agora #776)
 : ~ i g_use_ownstr 0  // a return went through __nurl_ownstr (gen_ret)
 : ~ i g_use_ownstr_if 0  // …or through __nurl_ownstr_if, its copy decided at module end (gen_ret, AGORA-867)
-: ~ i g_use_sltmask8 0  // a call of nurl_v128_sltmask8 (defined at module end, only then)
-: ~ i g_use_shuffle8 0  // …of nurl_v128_shuffle8
+: ~ i g_late_prims 0  // the vector primitives called that are defined at module end, only then: a bit each (__late_prim)
 : ~ s g_bck_own_params ``  // the parameters the function being walked owns (a safe `sink s`)
 : ~ i g_call_cp 0  // `res` / `own`: the call just emitted copied its result `res`, owned by bit `own` (mem_own_lendback); `bind`: a let binds that copy (__mem_udrop_bind_flag) — agora #477
 : ~ i g_bck_end_views 0  // 1 while bck_root_end ends a field path's borrows: only its views (agora #309)
@@ -45888,12 +45887,11 @@ unsafe @ gen_ident i lex i syms i cg → s {
     : i bits ( nurl_str_to_int ( nurl_str_slice ty 1 3 ) )
     : s pre ( nurl_str_cat3 `( nurl_` ty `_` )
     ? | == tt TT_EQEQ == tt TT_NE {
-        ? > bits 128 {
-            : s half ( nurl_str_int / bits 2 )
-            ^ ( nurl_str_cat ( nurl_str_cat4 `compare its halves, '` pre `lo` half ) ( nurl_str_cat4 ` a )' and '` pre `hi` ( nurl_str_cat half ` a )': a v128 is compared with '( nurl_v128_eqmask8 a b )'` ) ) )
+        ? > bits 256 {
+            ^ ( nurl_str_cat4 `compare its halves, '` pre `lo256 a )' and '` ( nurl_str_cat pre `hi256 a )': a v256 is compared with '( nurl_v256_eqmask8 a b )'` ) )
         } {}
-        ^ ( nurl_str_cat4 `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '` ? == tt TT_NE `!=` `==`
-        ` ( nurl_v128_eqmask8 a b ) 65535'` `` )
+        : s call ( nurl_str_cat pre `eqmask8 a b )` )
+        ^ ( nurl_str_cat ( nurl_str_cat4 `compare two registers byte by byte with '` call `', a ` ? == bits 128 `16-bit mask that is 65535` `32-bit mask that is 4294967295` ) ( nurl_str_cat4 ` when they are equal: '` ? == tt TT_NE `!= ` `== ` call ? == bits 128 ` 65535'` ` 4294967295'` ) )
     } {}
     ? == tt TT_PLUS {
         : s wide ( nurl_str_cat4 `add lanes with '` pre `add32 a b )' or '` ( nurl_str_cat pre `add64 a b )'` ) )
@@ -51249,8 +51247,7 @@ unsafe @ origin_guard_retained i root s key → b {
 }
 
 @ mem_propagate_call_ret_markers i syms s cn → v {
-    ? ( seq cn `nurl_v128_sltmask8` ) { = g_use_sltmask8 1 } {}
-    ? ( seq cn `nurl_v128_shuffle8` ) { = g_use_shuffle8 1 } {}
+    ? == 118 ( nurl_str_get cn 5 ) { = g_late_prims | g_late_prims ( __late_prim cn ) } {}
     ( nurl_sym_def syms `__last_vec_get__` `` )
     // Returned-closure ownership: cleared here, set by the call paths
     // that take the callee's published owner (mem_retclo_take).
@@ -83763,10 +83760,12 @@ unsafe @ bck_core_file_name s path → s {
     : ~ s recent ``
     ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
-        : s tv ? == tt TT_IDENT ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
+        // (A name may be a type's word too: `JsonAt v`, `: Row s …`.)
+        : b named ( is_ident_tok tt )
+        : s tv ? named ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
         ? ! inbody {
             // (`Type name` in the signature: a parameter)
-            ? & == tt TT_IDENT == prev TT_IDENT {
+            ? & named == prev TT_IDENT {
                 ? == vty 0 { = vty ( nurl_sym_new ) } {}
                 ( nurl_sym_def vty tv pv )
             } {}
@@ -83796,7 +83795,7 @@ unsafe @ bck_core_file_name s path → s {
                         } {}
                     } {
                         // (bst 3: the binding's name)
-                        ? == tt TT_IDENT {
+                        ? named {
                             ? & bplain != 0 ( nurl_str_len bty ) {
                                 ? == vty 0 { = vty ( nurl_sym_new ) } {}
                                 ( nurl_sym_def vty tv bty )
@@ -83807,9 +83806,9 @@ unsafe @ bck_core_file_name s path → s {
                 }
             }
             ? != vty 0 {
-                ? & == tt TT_IDENT loopv { ( nurl_sym_def vty tv `` ) } {}
+                ? & named loopv { ( nurl_sym_def vty tv `` ) } {}
                 = loopv & & == tt TT_TILDE == bst 0 != prev TT_COLON
-                ? & == tt TT_IDENT != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
+                ? & named != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
                 ? | == tt TT_LBRACE == tt TT_RBRACE { = recent `` } {}
                 ? == tt TT_ARROW {
                     ~ != 0 ( nurl_str_len recent ) {
@@ -83972,7 +83971,7 @@ unsafe @ bck_core_file_name s path → s {
             // is not yet the name the call resolves to.)
             // (AGORA-1332: unless it is safe code itself, __priv_helper_safe;
             // then it is read as any other call, below.)
-            ? | != 0 ( nurl_str_starts cn `nurl_` ) & != 0 ( nurl_str_starts cn `__` ) ! ( __priv_helper_safe cn syms ) { = raw T } {
+            ? | & != 0 ( nurl_str_starts cn `nurl_` ) ! ( __num_prim cn ) & != 0 ( nurl_str_starts cn `__` ) ! ( __priv_helper_safe cn syms ) { = raw T } {
                 = g_raw_probe 1
                 ( __bck_raw_call_rules lex syms cn )
                 ? == g_raw_probe 2 { = raw T } {}
@@ -84058,6 +84057,20 @@ unsafe @ bck_core_file_name s path → s {
 @ __cstr_coalesce_here → b {
     ? == 0 g_in_unsafe { ^ T } {}
     ^ ( bck_trusted_file ( vis_current_src_file ) )
+}
+
+// Is the primitive `cn`, a `nurl_…`, arithmetic alone: numbers and vector
+// registers in, one of them out, no memory read or written? A library function
+// that calls it is as safe as one that adds two numbers (__lib_body_raw). The
+// vector ones that load and store (`_ld`, `_ldn`, `_st`, `_stn`) take a pointer.
+@ __num_prim s cn → b {
+    // (`nurl_v128_…`; not `nurl_vctl_…`)
+    ? & & == 118 ( nurl_str_get cn 5 ) <= ( nurl_str_get cn 6 ) 57 == 95 ( nurl_str_get cn 9 ) {
+        : i c ( nurl_str_get cn 10 )
+        : i d ( nurl_str_get cn 11 )
+        ^ ! | & == c 108 == d 100 & == c 115 == d 116
+    } {}
+    ^ ( str_contains_word `nurl_ctz nurl_clz nurl_popcnt nurl_bswap32 nurl_bswap64 nurl_rotl32 nurl_rotl64 nurl_rotr32 nurl_rotr64 nurl_umulhi nurl_smulhi nurl_mac_hi nurl_mac_lo nurl_addc_hi nurl_addc_lo nurl_subb_hi nurl_subb_lo nurl_cpu_x86_v3 nurl_cpu_x86_v4 nurl_cpu_has_aes nurl_cpu_has_vaes nurl_cpu_has_sha nurl_cpu_has_adx nurl_cpu_has_ifma nurl_cpu_has_sha_arm nurl_simd128_native` cn )
 }
 
 // The raw-memory primitives: what they hand out or take is memory the
@@ -139162,6 +139175,44 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
 }
 
+// The bit in g_late_prims of the primitive `cn`, 0 for one that every module
+// has. These are defined only in a module that calls them, so that a module
+// which does not (nurlc itself) gives LLVM nothing more to read.
+@ __late_prim s cn → i {
+    ^ ? ( seq cn `nurl_v128_sltmask8` ) 1 ? ( seq cn `nurl_v128_shuffle8` ) 2
+    ? ( seq cn `nurl_v256_sltmask8` ) 4 ? ( seq cn `nurl_v256_eqmask8` ) 8
+    ? ( seq cn `nurl_v256_ltmask8` ) 16 ? ( seq cn `nurl_v256_bcast8` ) 32 0
+}
+
+// A mask of a register's bytes, one bit each, by `how` an `icmp` compares them.
+@ __emit_mask8 s name s ty s bytes s mask s how → v {
+    : s sig ( nurl_str_cat4 ( nurl_str_cat3 `define linkonce_odr i64 @` name `(` ) ty ` %a, ` ( nurl_str_cat ty ` %b) alwaysinline {\nentry:\n` ) )
+    : s to ( nurl_str_cat3 ` to ` bytes `\n` )
+    ( nurl_print sig )
+    ( nurl_print ( nurl_str_cat4 `  %y3.a = bitcast ` ty ` %a` to ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.b = bitcast ` ty ` %b` to ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.c = icmp ` how ( nurl_str_cat ` ` bytes ) ` %y3.a, %y3.b\n` ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.m = bitcast ` ( nurl_str_cat3 `<` ( nurl_str_slice mask 1 - ( nurl_str_len mask ) 1 ) ` x i1> %y3.c to ` ) mask `\n` ) )
+    ( nurl_print ( nurl_str_cat3 `  %y3.r = zext ` mask ` %y3.m to i64\n` ) )
+    ( nurl_print ( __mask_ret `%y3.r` ) )
+    ( nurl_print `}\n` )
+}
+
+// The signed compare is one `pcmpgtb` where the unsigned one is two or three
+// (SSE has no unsigned byte compare). `b < 32` signed is "a control byte, or
+// 0x80 and up": the JSON writer's test for what it cannot copy blind (agora
+// #516).
+@ __emit_late_prims → v {
+    : i all g_late_prims
+    ? == all 0 { ^ } {}
+    ? != 0 & all 1 { ( __emit_mask8 `nurl_v128_sltmask8` `<4 x i32>` `<16 x i8>` `i16` `slt` ) } {}
+    ? != 0 & all 2 { ( __emit_shuffle8 ) } {}
+    ? != 0 & all 4 { ( __emit_mask8 `nurl_v256_sltmask8` `<4 x i64>` `<32 x i8>` `i32` `slt` ) } {}
+    ? != 0 & all 8 { ( __emit_mask8 `nurl_v256_eqmask8` `<4 x i64>` `<32 x i8>` `i32` `eq` ) } {}
+    ? != 0 & all 16 { ( __emit_mask8 `nurl_v256_ltmask8` `<4 x i64>` `<32 x i8>` `i32` `ult` ) } {}
+    ? != 0 & all 32 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_bcast8(i64 %x) alwaysinline {\nentry:\n  %y5.t = trunc i64 %x to i8\n  %y5.0 = insertelement <32 x i8> poison, i8 %y5.t, i32 0\n  %y5.s = shufflevector <32 x i8> %y5.0, <32 x i8> poison, <32 x i32> zeroinitializer\n  %y5.r = bitcast <32 x i8> %y5.s to <4 x i64>\n  ret <4 x i64> %y5.r\n}\n` ) } {}
+}
+
 // nurl_v128_shuffle8: byte k of the result is byte (n[k] & 15) of a. Sixteen
 // reads at a place known only at run time, which LLVM knows as one byte
 // shuffle where there is one (pshufb from x86-64-v2 on, tbl on AArch64) and
@@ -139378,14 +139429,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // A use of a capture an earlier run of its closure gave away stops
     // (__clo_taken_check); `@.__clotk_no`, the mark read where the closure
     // takes nothing.
-    // The SIGNED byte compare: one `pcmpgtb` where the unsigned one is two
-    // or three (SSE has no unsigned byte compare). `b < 32` signed is "a
-    // control byte, or 0x80 and up": the JSON writer's test for what it
-    // cannot copy blind (agora #516). Defined only in a module that calls
-    // it, so a module that does not (nurlc itself) emits what it did.
-    ? != 0 g_use_sltmask8
-    { ( nurl_print `define linkonce_odr i64 @nurl_v128_sltmask8(<4 x i32> %a, <4 x i32> %b) alwaysinline {\nentry:\n  %y3.a = bitcast <4 x i32> %a to <16 x i8>\n  %y3.b = bitcast <4 x i32> %b to <16 x i8>\n  %y3.c = icmp slt <16 x i8> %y3.a, %y3.b\n  %y3.m = bitcast <16 x i1> %y3.c to i16\n  %y3.r = zext i16 %y3.m to i64\n` ) ( nurl_print ( __mask_ret `%y3.r` ) ) ( nurl_print `}\n` ) } {}
-    ? != 0 g_use_shuffle8 { ( __emit_shuffle8 ) } {}
+    ( __emit_late_prims )
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
 }
@@ -153668,6 +153712,10 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( nurl_sym_def syms `nurl_v256_add32` `v256` )
     ( nurl_sym_def syms `nurl_v256_rotl32` `v256` )
     ( nurl_sym_def syms `nurl_v256_bcast32` `v256` )
+    ( nurl_sym_def syms `nurl_v256_bcast8` `v256` )
+    ( nurl_sym_def syms `nurl_v256_eqmask8` `u64` )
+    ( nurl_sym_def syms `nurl_v256_ltmask8` `u64` )
+    ( nurl_sym_def syms `nurl_v256_sltmask8` `u64` )
     ( nurl_sym_def syms `nurl_v256_unpacklo32` `v256` )
     ( nurl_sym_def syms `nurl_v256_unpackhi32` `v256` )
     ( nurl_sym_def syms `nurl_v256_unpacklo64` `v256` )

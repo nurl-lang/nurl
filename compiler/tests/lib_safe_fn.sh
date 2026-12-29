@@ -142,6 +142,31 @@ raw : ZZSealed { i pos i n }
     ?? o { T h → { ^ # i . h Ptr } F → {} }
     ^ . c Ptr
 }
+
+// The same for a name that is a type's word, `v`, `s`, `i`.
+@ zz_cur_word ZZCursor v → i { ^ . v pos }
+@ zz_cur_word_local i k → i {
+    : ZZCursor s @ ZZCursor { k 0 }
+    ^ . s pos
+}
+@ zz_word_shadowed ZZPlain v ?( ZZHold i ) o → i {
+    ?? o { T v → { ^ # i . v Ptr } F → {} }
+    ^ . v Ptr
+}
+EOF
+
+# A primitive that takes and answers numbers or vector registers is
+# arithmetic: a library function that calls it is as safe as one that adds
+# (AGORA-2000). One that reads or writes memory is not.
+cat > "$L/stdlib/ext/zz_lib_numprim.nu" <<'EOF'
+@ zz_num_bits u64 x → i { ^ + # i ( nurl_ctz x ) # i ( nurl_popcnt x ) }
+@ zz_num_vec v128 a v128 b → u64 { ^ ( nurl_v128_eqmask8 ( nurl_v128_add8 a b ) ( nurl_v128_zero ) ) }
+@ zz_num_wide v256 a → u64 { ^ ( nurl_v256_sltmask8 a ( nurl_v256_bcast8 32 ) ) }
+@ __zz_num_helper v128 a → u64 { ^ ( nurl_v128_sltmask8 a ( nurl_v128_zero ) ) }
+@ zz_num_calls v128 a → u64 { ^ ( __zz_num_helper a ) }
+@ zz_mem_load s p → u64 { ^ ( nurl_v128_get64 ( nurl_v128_ld # *u p ) 0 ) }
+@ zz_mem_ctl s p → v { ( nurl_vctl_set p 1 0 ) }
+@ zz_mem_print i x → v { ( nurl_print_int x ) }
 EOF
 
 cat > "$WORK/bad.nu" <<'EOF'
@@ -217,11 +242,20 @@ fi
 
 T="a plain struct's field shares a sealed struct's name: safe; the sealed one's, or a rebound name's: raw"
 if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_fieldnames.nu) > "$WORK/fields.core" 2> "$WORK/fields.err" \
-    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_cur_pos" || $2 == "zz_cur_local") && $7 % 2 == 0' "$WORK/fields.core" | wc -l)" -eq 2 ] \
-    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_sealed_pos" || $2 == "zz_shadowed" || $2 == "zz_fresh") && $7 % 2 == 1' "$WORK/fields.core" | wc -l)" -eq 3 ]; then
+    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_cur_pos" || $2 == "zz_cur_local" || $2 == "zz_cur_word" || $2 == "zz_cur_word_local") && $7 % 2 == 0' "$WORK/fields.core" | wc -l)" -eq 4 ] \
+    && [ "$(awk -F'\t' '$1 == "fn" && ($2 == "zz_sealed_pos" || $2 == "zz_shadowed" || $2 == "zz_fresh" || $2 == "zz_word_shadowed") && $7 % 2 == 1' "$WORK/fields.core" | wc -l)" -eq 4 ]; then
     ok "$T"
 else
     bad "$T" "$(grep '^fn.zz_' "$WORK/fields.core" | tr '\n' ' ') $(head -c 300 "$WORK/fields.err")"
+fi
+
+T="a call of a primitive over numbers and registers is safe; of one over memory raw"
+if (cd "$L" && NURL_STDLIB="$L" "$NURLC" --no-dce --emit-core stdlib/ext/zz_lib_numprim.nu) > "$WORK/num.core" 2> "$WORK/num.err" \
+    && [ "$(awk -F'\t' '$1 == "fn" && $2 ~ /^(__)?zz_num_/ && $7 % 2 == 0' "$WORK/num.core" | wc -l)" -eq 5 ] \
+    && [ "$(awk -F'\t' '$1 == "fn" && $2 ~ /^zz_mem_/ && $7 % 2 == 1' "$WORK/num.core" | wc -l)" -eq 3 ]; then
+    ok "$T"
+else
+    bad "$T" "$(grep '^fn.*zz_' "$WORK/num.core" | tr '\n' ' ') $(head -c 300 "$WORK/num.err")"
 fi
 
 if [ $fails -ne 0 ]; then

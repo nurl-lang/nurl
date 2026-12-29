@@ -534,7 +534,6 @@ inline @ __zse_word inout ZsBits b i e → v {
 // The literals of a block, at `at`: where they end.
 @ __zse_literals inout ZsEnc e → v {
     : i n . e nlit
-    : ( Slice u ) out ( slice_from_vec [u] . e out )
     : ( Slice u ) lit ( slice_window [u] ( slice_from_vec [u] . e lit ) 0 n )
     : ( Slice i ) work ( slice_window [i] ( slice_from_vec [i] . e work ) 0 ZSE_WORK )
     : i at . e at
@@ -556,7 +555,7 @@ inline @ __zse_word inout ZsBits b i e → v {
             // (Bytes that come about as often as one another are not looked at
             // further, nor is a handful of them.)
             ? & > most + >> n 7 4 > n 40 {
-                ? ( __zse_huffman e out lit work last ) { ^ } {}
+                ? ( __zse_huffman e lit work last ) { ^ } {}
             } {}
         }
     } {}
@@ -564,13 +563,14 @@ inline @ __zse_word inout ZsBits b i e → v {
     : i size ? == form 0 1 ? == form 1 2 3
     ( _zse_put e | | kind << form 2 << n ? == form 0 3 4 size )
     ? == kind 1 { ( _zse_put e ( slice_byte lit 0 ) 1 ) } {
-        ( slice_copy [u] ( slice_window [u] out . e at n ) lit )
+        ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . e out ) . e at n ) lit )
         = . e at + . e at n
     }
 }
 
 // The literals in a Huffman code, unless that saves nothing: T when they are.
-@ __zse_huffman inout ZsEnc e ( Slice u ) out ( Slice u ) lit ( Slice i ) work i last → b {
+@ __zse_huffman inout ZsEnc e ( Slice u ) lit ( Slice i ) work i last → b {
+    : ( Slice u ) out ( slice_from_vec [u] . e out )
     : i n ( slice_len [u] lit )
     : i at . e at
     : ( Slice i ) freq ( slice_window [i] work 0 256 )
@@ -693,7 +693,7 @@ inline @ __zse_ml_code i m → i {
 
 // Which table one of the codes gets, made ready in `work`: 0 for the format's
 // own, 2 for a new one, which is written at `at`, 3 for the one before.
-@ __zse_choose inout ZsEnc e ( Slice u ) out i kind → i {
+@ __zse_choose inout ZsEnc e i kind → i {
     : ( Slice i ) work ( slice_window [i] ( slice_from_vec [i] . e work ) 0 ZSE_WORK )
     : ( Slice i ) freq ( slice_window [i] work << kind 6 64 )
     : ( Slice i ) norm ( slice_window [i] work ZSE_NORM 64 )
@@ -716,7 +716,7 @@ inline @ __zse_ml_code i m → i {
         ~ == ( slice_at [i] freq kinds ) 0 { = kinds - kinds 1 }
         : i new_log ( __zse_log_for n + kinds 1 ? == kind ZSE_OF 8 9 )
         : i top ( _zse_normalize freq n new_log norm )
-        : i end ( __zse_dist out . e at norm top new_log )
+        : i end ( __zse_dist ( slice_from_vec [u] . e out ) . e at norm top new_log )
         : i new_cost + ( __zse_cost freq norm new_log ) << - end . e at 11
         ? | < cost 0 < new_cost cost {
             = . e at end
@@ -804,7 +804,6 @@ inline @ __zse_last inout ZsBits b i state i log → v {
     : i start . e at
     // (More than any of it can take.)
     ( __zse_room e + + + 1024 n * 2 . e nlit * 12 . e nseq )
-    : ( Slice u ) out ( slice_from_vec [u] . e out )
     = . e at + start 3
     ( __zse_literals e )
     : i nseq . e nseq
@@ -817,16 +816,17 @@ inline @ __zse_last inout ZsBits b i state i log → v {
         ( __zse_codes e )
         : i modes . e at
         = . e at + modes 1
-        : i lm ( __zse_choose e out ZSE_LL )
-        : i om ( __zse_choose e out ZSE_OF )
-        : i mm ( __zse_choose e out ZSE_ML )
+        : i lm ( __zse_choose e ZSE_LL )
+        : i om ( __zse_choose e ZSE_OF )
+        : i mm ( __zse_choose e ZSE_ML )
+        : ( Slice u ) out ( slice_from_vec [u] . e out )
         ( slice_put [u] out modes # u | | << lm 6 << om 4 << mm 2 )
         = . e at ( __zse_sequences out . e at ( slice_window [i] ( slice_from_vec [i] . e seqs ) 0 nseq ) ( slice_from_vec [u] . e codes ) ( slice_from_vec [i] . e work ) ( slice_from_vec [i] . e logs ) )
     } {}
     : i size - - . e at start 3
     : b less < size n
     ? ! less {
-        ( slice_copy [u] ( slice_window [u] out + start 3 n ) ( slice_window [u] src from n ) )
+        ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . e out ) + start 3 n ) ( slice_window [u] src from n ) )
         // The decoder has seen nothing of what was tried.
         = . e coded F
         : ( Slice i ) logs ( slice_from_vec [i] . e logs )
