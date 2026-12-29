@@ -11,6 +11,7 @@
 //
 //   ( xxh64      ( Vec u ) data )          → i        seed 0
 //   ( xxh64_seed ( Vec u ) data i seed )   → i
+//   ( xxh64_slice ( Slice u ) data i seed ) → i      of a view
 //   ( xxh64_hex  ( Vec u ) data )          → String   16 lowercase hex
 //
 // The digest is 64 bits of payload carried in NURL's signed `i`. Print
@@ -22,6 +23,7 @@
 // XXH64("") = 0xEF46DB3751D8E999, XXH64("abc") = 0x44BC2CF5AD770999.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 
 : i XXH64_P1 0x9E3779B185EBCA87
@@ -29,31 +31,6 @@ $ `stdlib/std/bytes.nu`
 : i XXH64_P3 0x165667B19E3779F9
 : i XXH64_P4 0x85EBCA77C2B2AE63
 : i XXH64_P5 0x27D4EB2F165667C5
-
-// Little-endian 8-byte load from a byte pointer. Assembled from single
-// byte loads: a NURL `*u` is a byte pointer and the language has no
-// unaligned wide load, so this is the portable spelling.
-@ __xxh_ld64 * u p i off → i {
-    : i b0 # i . p off
-    : i b1 # i . p + off 1
-    : i b2 # i . p + off 2
-    : i b3 # i . p + off 3
-    : i b4 # i . p + off 4
-    : i b5 # i . p + off 5
-    : i b6 # i . p + off 6
-    : i b7 # i . p + off 7
-    : i lo | | | b0 << b1 8 << b2 16 << b3 24
-    : i hi | | | b4 << b5 8 << b6 16 << b7 24
-    ^ | lo << hi 32
-}
-
-@ __xxh_ld32 * u p i off → i {
-    : i b0 # i . p off
-    : i b1 # i . p + off 1
-    : i b2 # i . p + off 2
-    : i b3 # i . p + off 3
-    ^ | | | b0 << b1 8 << b2 16 << b3 24
-}
 
 @ __xxh_round i acc i inp → i {
     : i a + acc * inp XXH64_P2
@@ -74,24 +51,23 @@ $ `stdlib/std/bytes.nu`
     ^ h
 }
 
-// The digest over `n` bytes at `p`. `xxh64_seed` is this over a Vec —
-// the pointer form exists because callers like `std/zstd.nu` need the
-// digest of a RANGE of a buffer they are still filling, and copying it
-// out to hash it would be the whole point of a fast hash undone.
-@ xxh64_ptr * u p i n i seed → i {
-    : ~ i h 0
+// The digest of a view: of all of a buffer, or of a part of one still being
+// filled.
+@ xxh64_slice ( Slice u ) data i seed → i {
+    : i n ( slice_len [u] data )
+    : ~ i h + seed XXH64_P5
     : ~ i pos 0
     ? >= n 32 {
         : ~ i v1 + + seed XXH64_P1 XXH64_P2
         : ~ i v2 + seed XXH64_P2
         : ~ i v3 seed
         : ~ i v4 - seed XXH64_P1
-        : i limit - n 32
-        ~ <= pos limit {
-            = v1 ( __xxh_round v1 ( __xxh_ld64 p pos ) )
-            = v2 ( __xxh_round v2 ( __xxh_ld64 p + pos 8 ) )
-            = v3 ( __xxh_round v3 ( __xxh_ld64 p + pos 16 ) )
-            = v4 ( __xxh_round v4 ( __xxh_ld64 p + pos 24 ) )
+        ~ <= pos - n 32 {
+            : ( Slice u ) w ( slice_window [u] data pos 32 )
+            = v1 ( __xxh_round v1 ( slice_u64_le w 0 ) )
+            = v2 ( __xxh_round v2 ( slice_u64_le w 8 ) )
+            = v3 ( __xxh_round v3 ( slice_u64_le w 16 ) )
+            = v4 ( __xxh_round v4 ( slice_u64_le w 24 ) )
             = pos + pos 32
         }
         = h + + + ( nurl_rotl64 # u64 v1 # u64 1 ) ( nurl_rotl64 # u64 v2 # u64 7 )
@@ -100,24 +76,21 @@ $ `stdlib/std/bytes.nu`
         = h ( __xxh_merge h v2 )
         = h ( __xxh_merge h v3 )
         = h ( __xxh_merge h v4 )
-    } {
-        = h + seed XXH64_P5
-    }
+    } {}
     = h + h n
-    // Tail: 8-byte groups, then 4, then single bytes.
-    ~ <= + pos 8 n {
-        : i k ( __xxh_round 0 ( __xxh_ld64 p pos ) )
-        = h ^^ h k
+    // The rest: eight bytes at a time, then four, then one.
+    ~ <= pos - n 8 {
+        = h ^^ h ( __xxh_round 0 ( slice_u64_le data pos ) )
         = h + * ( nurl_rotl64 # u64 h # u64 27 ) XXH64_P1 XXH64_P4
         = pos + pos 8
     }
-    ? <= + pos 4 n {
-        = h ^^ h * ( __xxh_ld32 p pos ) XXH64_P1
+    ? <= pos - n 4 {
+        = h ^^ h * ( slice_u32_le data pos ) XXH64_P1
         = h + * ( nurl_rotl64 # u64 h # u64 23 ) XXH64_P2 XXH64_P3
         = pos + pos 4
     } {}
     ~ < pos n {
-        = h ^^ h * # i . p pos XXH64_P5
+        = h ^^ h * ( slice_byte data pos ) XXH64_P5
         = h * ( nurl_rotl64 # u64 h # u64 11 ) XXH64_P1
         = pos + pos 1
     }
@@ -125,7 +98,7 @@ $ `stdlib/std/bytes.nu`
 }
 
 @ xxh64_seed ( Vec u ) data i seed → i {
-    ^ ( xxh64_ptr ( vec_data [u] data ) ( vec_len [u] data ) seed )
+    ^ ( xxh64_slice ( slice_from_vec [u] data ) seed )
 }
 
 @ xxh64 ( Vec u ) data → i {

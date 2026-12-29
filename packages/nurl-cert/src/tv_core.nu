@@ -117,6 +117,10 @@ $ `shape.nu`
     // answered: `<fn>\t<k>` -> 1 or 0
     ( HashMap String i ) fn_ix
     ( HashMap String i ) takes
+    // the destructors and stages found right, with what they call, by one check of a
+    // destructor for the next: where the journal is asked for, and where it is not (tg_check)
+    ( HashMap String i ) dtor_ok_j
+    ( HashMap String i ) dtor_ok
     // (AGORA-1874) closure name -> the function that makes its environment
     // (-2: more than one), filled at the first question (tv_env.nu)
     ( HashMap String i ) made_in
@@ -172,6 +176,8 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( vec_new [String] )
+        ( map_new [String i] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -520,6 +526,9 @@ $ `shape.nu`
     // a line at a time: the core IR's text is not split up front
     : ( Slice u ) ct ( slice_of_str core_text )
     : i ctn ( slice_len [u] ct )
+    : ( Slice u ) nl ( slice_of_str `\n` )
+    : ( Slice u ) forget ( slice_of_str `call mem_forget` )
+    : ~ i n_forget -1
     : ~ i ca 0
     : ~ String cur ( string_new )
     // (AGORA-1126) each function's result type, and the functions whose
@@ -529,8 +538,7 @@ $ `shape.nu`
     : ~ ( Vec String ) frets ( vec_new [String] )
     : ~ ( Vec String ) lw_cand ( vec_new [String] )
     ~ < ca ctn {
-        : ~ i cz ca
-        ~ & < cz ctn != ( slice_byte ct cz ) 10 { = cz + cz 1 }
+        : i cz ( nc_next ct ca ctn nl )
         // (AGORA-1106) the line's kind read off its first bytes: only a
         // `fn`, `ty` or `sum` line is copied and split into columns; a
         // statement is only searched for `call mem_forget`, in place
@@ -545,13 +553,9 @@ $ `shape.nu`
             ? & ( ll_at ct la `endfn` ) | == - lz la 5 ( ll_at ct + la 5 `\t` ) {
                 = cur ( string_new )
             } {
-                : ~ i q la
-                : ~ b fg F
-                ~ & ! fg <= + q 15 lz {
-                    ? & == ( slice_byte ct q ) 99 ( ll_at ct q `call mem_forget` ) { = fg T } {}
-                    = q + q 1
-                }
-                ? fg { ( ll_map_set . ctx forgets ( string_data cur ) 1 ) } {}
+                // (where the text next has one: most functions have none)
+                ? < n_forget la { = n_forget ( nc_next ct la ctn forget ) } {}
+                ? <= + n_forget 15 lz { ( ll_map_set . ctx forgets ( string_data cur ) 1 ) } {}
             }
         } {}
         : String raw ( string_new )
@@ -863,10 +867,11 @@ $ `shape.nu`
     // the functions the module defines first, by their LLVM names (a name
     // that is none of them, a global's or a declaration's, gets no key)
     : ( HashMap String i ) raw ( map_new [String i] )
+    : ( Slice u ) nl ( slice_of_str `\n` )
+    : ( Slice u ) at_sign ( slice_of_str `@` )
     : ~ i a 0
     ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        : i z ( nc_next t a n nl )
         ? ( ll_at t a `define ` ) {
             : ~ i k a
             ~ & < k z != ( slice_byte t k ) 64 { = k + k 1 }
@@ -895,8 +900,7 @@ $ `shape.nu`
     : ~ i cur_i -1
     = a 0
     ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        : i z ( nc_next t a n nl )
         : b is_def ( ll_at t a `define ` )
         : b is_decl ( ll_at t a `declare ` )
         : ~ b first T
@@ -905,7 +909,7 @@ $ `shape.nu`
         ( vec_clear [i] line_refs )
         : ~ i k a
         ~ & < k z ! is_decl {
-            ? != ( slice_byte t k ) 64 { = k + k 1 } {
+            ? != ( slice_byte t k ) 64 { = k ( nc_next t k z at_sign ) } {
                 : ~ i e + k 1
                 ~ & < e z ( ll_is_id_ch ( slice_byte t e ) ) { = e + e 1 }
                 // `@name(`: a call's callee, or a definition
@@ -1191,6 +1195,12 @@ $ `shape.nu`
 @ __tv_fn_keys s ll_text ( HashMap String i ) fn_idx ( HashMap String i ) gid ( Vec String ) own_keys ( Vec String ) ind_keys ( HashMap String i ) nocall ( HashMap String i ) hdep_ix ( Vec ( Vec String ) ) hdeps ( HashMap String i ) kf ( HashMap String i ) mp → v {
     : ( Slice u ) t ( slice_of_str ll_text )
     : i n ( slice_len [u] t )
+    : ( Slice u ) nl ( slice_of_str `\n` )
+    // (where the text next says `call` or `invoke`: most lines say neither)
+    : ( Slice u ) w_call ( slice_of_str `call` )
+    : ( Slice u ) w_inv ( slice_of_str `invoke` )
+    : ~ i n_call -1
+    : ~ i n_inv -1
     : ~ i a 0
     : ~ String cur ( string_new )
     : ~ String acc ( string_new )
@@ -1207,12 +1217,13 @@ $ `shape.nu`
     // not have: drop glue `__nurl_fn.drop__T` too)
     : ~ String dep_fn ( string_new )
     ~ < a n {
-        : ~ i z a
-        ~ & < z n != ( slice_byte t z ) 10 { = z + z 1 }
+        : i z ( nc_next t a n nl )
         // only a `define`, a `}`, or a line with a call is read
         : b is_def ( ll_at t a `define ` )
         : b is_end & < a n == ( slice_byte t a ) 125
-        : b has_call & ! is_def ( __tv_win_call t a z )
+        ? < n_call a { = n_call ( nc_next t a n w_call ) } {}
+        ? < n_inv a { = n_inv ( nc_next t a n w_inv ) } {}
+        : b has_call && && ! is_def | < n_call z < n_inv z ( __tv_win_call t a z )
         // an indirect call names a register as its callee: `%x(` (a type
         // is never followed by `(` with no space); only such a line is parsed
         : b ind_call & has_call ( __tv_win_reg_call t a z )
@@ -1807,6 +1818,17 @@ $ `shape.nu`
     ^ || || != 0 ( nurl_str_eq nm `nurl_closure_drop` ) != 0 ( nurl_str_eq nm `nurl_closure_drop_nonnull` ) != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
 }
 
+// (AGORA-2024) Every environment's method of one of three kinds, by the name it starts with,
+// that the module defines, to be walked.
+@ __tv_env_methods TvLg lg inout ( Vec String ) work s a s b s c → v {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . lg name ) {
+        : String n ( vec_at [String] . lg name k )
+        ? && ( vec_at [b] . lg defined k ) || || ( string_starts_with n a ) ( string_starts_with n b ) ( string_starts_with n c ) { ( vec_push [String] work ( string_clone n ) ) } {}
+        = k + k 1
+    }
+}
+
 @ __tv_env_dropper s nm → b {
     ^ || != 0 ( nurl_str_starts nm `__cenv_drop.` ) != 0 ( nurl_str_starts nm `__cenv_odrop.` )
 }
@@ -1855,14 +1877,27 @@ $ `shape.nu`
     ? | >= ( nurl_str_find nm `sched` ) 0 >= ( nurl_str_find nm `async` ) 0 { ^ 1 } {}
     ^ 0
 }
+// What the core IR's functions call, for tv_ctx_load_may_panic: kept where the core IR
+// itself, several times as large, is let go.
+: TvCalls {
+    ( Vec String ) names
+    ( HashMap String i ) fn_idx
+    // may the function panic itself, and does it call through a value?
+    ( Vec b ) fn_mp
+    ( Vec b ) fn_ind
+    ( Vec ( Vec String ) ) fn_calls
+    // the closures handed to `recover`, and is there one not traced to its literal?
+    ( Vec String ) roots
+    b all_under
+}
 
-// D1: pure NURL port of tvdrops.py's `may_panic_set`.
-@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text String nurlc → v {
+@ __tv_core_calls s core_text → ?TvCalls {
     : CoreIR ir ?? ( core_read core_text ) {
         T x → x
-        F _ → { ^ }
+        F _ → { ^ @ ?TvCalls { F } }
     }
     : i nf ( vec_len [CoreFn] . ir fns )
+    : ( Vec String ) names ( vec_with_cap [String] nf )
     : ( HashMap String i ) fn_idx ( map_new [String i] )
     : ( Vec b ) fn_mp ( vec_new [b] )
     : ( Vec b ) fn_ind ( vec_new [b] )
@@ -1873,6 +1908,7 @@ $ `shape.nu`
     ~ < fi nf {
         : CoreFn fn ( vec_at [CoreFn] . ir fns fi )
         ( ll_map_set fn_idx ( string_data . fn name ) fi )
+        ( vec_push [String] names ( string_clone . fn name ) )
         ( vec_push [b] fn_mp != 0 % / . fn flags 8 2 )
         ( vec_push [b] fn_ind F )
         ( vec_push [( Vec String )] fn_calls ( vec_new [String] ) )
@@ -1941,17 +1977,28 @@ $ `shape.nu`
         }
         = fi + fi 1
     }
-    // Collect external callees (not in fn_idx), plus `@nurl_\w+(` from ll_text
+    ^ @ ?TvCalls { T @ TvCalls { names fn_idx fn_mp fn_ind fn_calls roots all_under } }
+}
+
+// D1: pure NURL port of tvdrops.py's `may_panic_set`.
+@ tv_ctx_load_may_panic inout TvCtx ctx s core_text s ll_text String nurlc → v {
+    : TvCalls cc ?? ( __tv_core_calls core_text ) {
+        T x → x
+        F → { ^ }
+    }
+    : i nf ( vec_len [String] . cc names )
+    : ~ i fi 0
+    // Collect external callees (not in . cc fn_idx), plus `@nurl_\w+(` from ll_text
     : ( HashMap String i ) ext_seen ( map_new [String i] )
     : ( Vec String ) ext ( vec_new [String] )
     = fi 0
     ~ < fi nf {
-        : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls fi )
+        : ( Vec String ) calls ( vec_at [( Vec String )] . cc fn_calls fi )
         : i nc ( vec_len [String] calls )
         : ~ i ci 0
         ~ < ci nc {
             : s cal ( string_data ( vec_at [String] calls ci ) )
-            ? & ! ( ll_map_has fn_idx cal ) ! ( ll_map_has ext_seen cal ) {
+            ? & ! ( ll_map_has . cc fn_idx cal ) ! ( ll_map_has ext_seen cal ) {
                 ( ll_map_set ext_seen cal 1 )
                 ( vec_push [String] ext ( string_from cal ) )
             } {}
@@ -1977,7 +2024,7 @@ $ `shape.nu`
             : LlCall pc ( ll_parse_call ( string_data l ) )
             ? & . pc has_callee ( string_starts_with . pc callee `@nurl_` ) {
                 : String nm ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
-                ? & ! ( ll_map_has fn_idx ( string_data nm ) ) ! ( ll_map_has ext_seen ( string_data nm ) ) {
+                ? & ! ( ll_map_has . cc fn_idx ( string_data nm ) ) ! ( ll_map_has ext_seen ( string_data nm ) ) {
                     ( ll_map_set ext_seen ( string_data nm ) 1 )
                     ( vec_push [String] ext nm )
                 } {}
@@ -2042,11 +2089,11 @@ $ `shape.nu`
     : ( HashMap String i ) mp ( map_new [String i] )
     = fi 0
     ~ < fi nf {
-        : s fnm ( string_data . ( vec_at [CoreFn] . ir fns fi ) name )
+        : s fnm ( string_data ( vec_at [String] . cc names fi ) )
         ( ll_map_set . ctx known_fn fnm 1 )
         : String lln ( tv_ll_name fnm )
         ( ll_map_set . ctx known_fn ( string_data lln ) 1 )
-        ? ( vec_at [b] fn_mp fi ) {
+        ? ( vec_at [b] . cc fn_mp fi ) {
             ( ll_map_set mp fnm 1 )
         } {}
         = fi + fi 1
@@ -2071,9 +2118,9 @@ $ `shape.nu`
         = changed F
         = fi 0
         ~ < fi nf {
-            : s fnm ( string_data . ( vec_at [CoreFn] . ir fns fi ) name )
+            : s fnm ( string_data ( vec_at [String] . cc names fi ) )
             ? ! ( ll_map_has mp fnm ) {
-                : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls fi )
+                : ( Vec String ) calls ( vec_at [( Vec String )] . cc fn_calls fi )
                 : i nc ( vec_len [String] calls )
                 : ~ i ci 0
                 ~ < ci nc {
@@ -2092,7 +2139,7 @@ $ `shape.nu`
     // Populate ctx.may_panic (both raw and __nurl_fn. names)
     = fi 0
     ~ < fi nf {
-        : s fnm ( string_data . ( vec_at [CoreFn] . ir fns fi ) name )
+        : s fnm ( string_data ( vec_at [String] . cc names fi ) )
         ? ( ll_map_has mp fnm ) {
             ( ll_map_set . ctx may_panic fnm 1 )
             : String lln ( tv_ll_name fnm )
@@ -2127,7 +2174,7 @@ $ `shape.nu`
     // the addresses it hands to code outside the core IR, and for an
     // indirect call the address-taken functions of the call's type.
     : ~ TvLg lg ( __tv_lg_new )
-    : ( Vec String ) taken ( __tv_addr_taken ll_text fn_idx lg )
+    : ( Vec String ) taken ( __tv_addr_taken ll_text . cc fn_idx lg )
     // each defined function's own type key and its indirect calls' keys,
     // by its id in the call graph
     : ( Vec String ) own_keys ( vec_new [String] )
@@ -2141,7 +2188,7 @@ $ `shape.nu`
     : ( HashMap String i ) nocall ( map_new [String i] )
     : ( HashMap String i ) hdep_ix ( map_new [String i] )
     : ( Vec ( Vec String ) ) hdeps ( vec_new [( Vec String )] )
-    ( __tv_fn_keys ll_text fn_idx . lg id own_keys ind_keys nocall hdep_ix hdeps . ctx known_fn . ctx may_panic )
+    ( __tv_fn_keys ll_text . cc fn_idx . lg id own_keys ind_keys nocall hdep_ix hdeps . ctx known_fn . ctx may_panic )
     // (a helper with no call: known, and not one that may panic)
     : ( Vec String ) ncks ( map_keys [String i] nocall )
     : ~ i nci 0
@@ -2204,25 +2251,27 @@ $ `shape.nu`
         ? ! ( ll_map_has hbad hn ) { ( ll_map_set . ctx known_fn hn 1 ) } {}
         = hfi + hfi 1
     }
-    : ( Vec String ) work ( vec_new [String] )
-    ? all_under {
+    : ~ ( Vec String ) work ( vec_new [String] )
+    ? . cc all_under {
         : i nt ( vec_len [String] taken )
         : ~ i ti 0
         ~ < ti nt { ( vec_push [String] work ( string_clone ( vec_at [String] taken ti ) ) ) = ti + ti 1 }
     } {}
-    : i nr ( vec_len [String] roots )
+    : i nr ( vec_len [String] . cc roots )
     : ~ i ri 0
     ~ < ri nr {
-        ( vec_push [String] work ( string_clone ( vec_at [String] roots ri ) ) )
+        ( vec_push [String] work ( string_clone ( vec_at [String] . cc roots ri ) ) )
         = ri + ri 1
     }
     // the helpers reached (they are walked for their calls; their own
     // journal is not the core IR's)
     : ( HashMap String i ) helper_seen ( map_new [String i] )
+    : ~ b env_dropped F
+    : ~ b env_copied F
     ~ > ( vec_len [String] work ) 0 {
         : String cur_w ?? ( vec_pop [String] work ) { T x → x F → ( string_new ) }
         : s cw ( string_data cur_w )
-        : i idx ( ll_map_get fn_idx cw )
+        : i idx ( ll_map_get . cc fn_idx cw )
         : ~ b fresh F
         ? >= idx 0 {
             ? ! ( ll_map_has . ctx under_recover cw ) {
@@ -2239,7 +2288,7 @@ $ `shape.nu`
                 ( ll_map_set helper_seen cw 1 )
                 // (AGORA-1946: but a destructor nurlc wrote journals the parts it
                 // has still to release: read under the journal where it is reached)
-                ? | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) {
+                ? | | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) | ( string_starts_with cur_w `__cenv_drop.` ) ( string_starts_with cur_w `__cenv_odrop.` ) {
                     ( ll_map_set . ctx under_recover cw 1 )
                     ( ll_map_set . ctx under_recover ( string_data ( tv_ll_name cw ) ) 1 )
                 } {}
@@ -2248,12 +2297,12 @@ $ `shape.nu`
         }
         ? fresh {
             ? >= idx 0 {
-                : ( Vec String ) calls ( vec_at [( Vec String )] fn_calls idx )
+                : ( Vec String ) calls ( vec_at [( Vec String )] . cc fn_calls idx )
                 : i nc ( vec_len [String] calls )
                 : ~ i ci 0
                 ~ < ci nc {
                     : s cal ( string_data ( vec_at [String] calls ci ) )
-                    ? ( ll_map_has fn_idx cal ) {
+                    ? ( ll_map_has . cc fn_idx cal ) {
                         ( vec_push [String] work ( string_from cal ) )
                     } {}
                     = ci + ci 1
@@ -2268,6 +2317,11 @@ $ `shape.nu`
                 ~ < lci nlc {
                     : i lc ( vec_at [i] lcs lci )
                     ? ( vec_at [b] . lg defined lc ) { ( vec_push [String] work ( string_clone ( vec_at [String] . lg name lc ) ) ) } {}
+                    // (AGORA-2024) a closure's release, or copy, runs its environment's:
+                    // of any closure, wherever it was made
+                    : s lcn ( string_data ( vec_at [String] . lg name lc ) )
+                    ? && ! env_dropped ( __tv_env_drops lcn ) { = env_dropped T ( __tv_env_methods lg work `__cenv_drop.` `__cenv_odrop.` `__cenv_odrop.` ) } {}
+                    ? && ! env_copied ( __tv_env_copies lcn ) { = env_copied T ( __tv_env_methods lg work `__cenv_clone.` `__cenv_oclone.` `__cenv_adopt.` ) } {}
                     = lci + lci 1
                 }
             } {}
@@ -2277,7 +2331,7 @@ $ `shape.nu`
             : i ii ( ll_map_get . lg id cw )
             : String ik ? >= ii 0 ( string_clone ( vec_at [String] ind_keys ii ) ) ( string_new )
             : ~ b core_ind F
-            ? >= idx 0 { = core_ind ( vec_at [b] fn_ind idx ) } {}
+            ? >= idx 0 { = core_ind ( vec_at [b] . cc fn_ind idx ) } {}
             ? | core_ind > ( string_len ik ) 0 {
                 : b any_ty | | == 0 ( string_len ik ) ( string_contains ik `?` ) < ii 0
                 : ( Vec String ) iks ( string_split ik `;` )

@@ -865,6 +865,15 @@ case "$("$NURL_CERT" tv "$TMP/thand.ll" --protect "$TMP/t.protect" --sums "$TMP/
   *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink caught (D0d)" ;;
   *) echo "FAIL: never_moved_temporary_handed_to_a_sink not caught"; fail=1 ;;
 esac
+# …with one more call of `mk` that no run reaches: the protection knows its call by how many
+# the function has, so the function is read with it (github#4083 review)
+sed '/^define i64 @__nurl_fn\.f(/,/^}/s/^  ret i64 .*/  br i1 false, label %dd1, label %dd2\ndd1:\n  %ddt = call %Vec__i64 @__nurl_fn.mk(i64 %.n)\n  br label %dd2\ndd2:\n&/' "$TMP/thand.ll" > "$TMP/thandd.ll"
+sed 's/^\(__nurl_fn\.f call:mk:1:\)2 /\13 /' "$TMP/t.protect" > "$TMP/td.protect"
+grep -q '^  %ddt = ' "$TMP/thandd.ll" && grep -q '^__nurl_fn\.f call:mk:1:3 ' "$TMP/td.protect" || { echo "FAIL: the call no run reaches was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/thandd.ll" --protect "$TMP/td.protect" --sums "$TMP/t.core" | tail -1)" in
+  *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink_beside_a_call_no_run_reaches caught (D0d)" ;;
+  *) echo "FAIL: never_moved_temporary_handed_to_a_sink_beside_a_call_no_run_reaches not caught"; fail=1 ;;
+esac
 # A temporary (`mk`'s result, fresh by its summary) released twice: the
 # model takes it up at its first release, so the second is seen
 awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} { print; if (m && /call void @__dropifv_Vec__i64\(/) print }' "$TMP/t.ll" > "$TMP/ttwice.ll"
@@ -941,6 +950,21 @@ cmp -s "$TMP/arm.ll" "$TMP/armswap.ll" && { echo "FAIL: the arm-swap edit did no
 case "$("$NURL_CERT" tv "$TMP/armswap.ll" --protect "$TMP/arm.protect" --sums "$TMP/arm.core" | tail -1)" in
   *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm caught (D0d)" ;;
   *) echo "FAIL: one_arm_move_handed_on_the_other_arm not caught"; fail=1 ;;
+esac
+# …with one more `if` whose condition is a constant (github#4083 review)
+sed '/^define i64 @__nurl_fn\.f(/,/^}/s/^  ret i64 .*/  br i1 false, label %then_91, label %else_92\nthen_91:\n  br label %end_93\nelse_92:\n  br label %end_93\nend_93:\n&/' "$TMP/armswap.ll" > "$TMP/armswapd.ll"
+sed 's/ v arm:1:1:t$/ v arm:1:2:t/' "$TMP/arm.protect" > "$TMP/armd.protect"
+grep -q '^then_91:' "$TMP/armswapd.ll" && grep -q ' v arm:1:2:t$' "$TMP/armd.protect" || { echo "FAIL: the constant if was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/armswapd.ll" --protect "$TMP/armd.protect" --sums "$TMP/arm.core" | tail -1)" in
+  *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm_beside_a_constant_if caught (D0d)" ;;
+  *) echo "FAIL: one_arm_move_handed_on_the_other_arm_beside_a_constant_if not caught"; fail=1 ;;
+esac
+# …and the same under the function's bare name, its protection kept under the prefixed one,
+# which is what is known where the panic sets are given (github#4083 review)
+{ sed 's/@__nurl_fn\.f(/@f(/g' "$TMP/armswapd.ll"; printf 'declare i64 @nurl_recover(i8*, i8*)\ndefine void @asks() {\nentry:\n  %%x = call i64 @nurl_recover(i8* null, i8* null)\n  ret void\n}\n'; } > "$TMP/armbare.ll"
+case "$("$NURL_CERT" tv "$TMP/armbare.ll" --protect "$TMP/armd.protect" --sums "$TMP/arm.core" --core "$TMP/arm.core" --journal --nurlc "$NURLC" --fn f -v | head -1)" in
+  "mismatch: f "*) echo "ok: one_arm_move_handed_on_the_other_arm_of_a_function_by_its_bare_name caught (D0d)" ;;
+  *) echo "FAIL: one_arm_move_handed_on_the_other_arm_of_a_function_by_its_bare_name not caught"; fail=1 ;;
 esac
 # Fail-closed extraction (AGORA-1017 review). `done` is set by `setit`
 # through its address: no branch may be pruned on the value stored before
@@ -1642,10 +1666,10 @@ cenv1() {  # cenv1 <what> <program> <the last line's start> <sed on the module, 
   if [ -n "$4" ] && cmp -s "$TMP/ce.ll" "$TMP/ce_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   # (a positive control: its graph checked by the kernel too)
   if [ "$3" = "$ONE" ]; then
-    if vok "__cenv_drop.$c" "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    if vok "__cenv_drop.$c" "$TMP/ce_e.ll" --sums "$TMP/ce.core" --core "$TMP/ce.core" --journal --nurlc "$NURLC" --fn "__cenv_drop.$c"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
     return
   fi
-  case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c" | tail -1)" in
+  case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --core "$TMP/ce.core" --journal --nurlc "$NURLC" --fn "__cenv_drop.$c" | tail -1)" in
     "$3"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
   esac
@@ -1661,6 +1685,29 @@ mut1 "$TWO" '^__cenv_o?drop'
 # …a stage no destructor goes on to; and one kept in no journal while what may panic goes
 cenv1 a_stage_of_an_environment_s_destructor_that_nothing_runs "$TWO" "validated 2, unsupported 1," '/^define void @__cenv_drop\.CLO\.from1(/,/^}/H;$!b;G;s/\(.*\)\.from1(/\1.from99(/'
 cenv1 a_stage_of_an_environment_s_destructor_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/nurl_journal_push_drop2(ptr %env/d;/nurl_journal_forget_slot(ptr %env)/d}'
+# (AGORA-2024) …nor one with no journal at all, where a closure is let go under a `recover`
+cenv1 an_environment_s_destructor_with_no_journal_at_all "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO\(\.from1\)*(/,/^}/{/call void @nurl_journal_/d}'
+cenv1 an_environment_s_own_block_in_no_journal "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/call void @nurl_journal_push(i8\* %env)/d}'
+# …and what only a branch on a constant that never goes there leads to is not asked about: a
+# raw pointer's registration, whose flag nurlc found false. Where the branch does go there,
+# or another block leads to it, it is.
+cat > "$TMP/dead.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+@ f s p i n → i { ? > n 3 { ( panic `more` ) } {} ^ ( nurl_str_len p ) }
+@ main → i { : ~ i n 0 : !v PanicInfo r ( recover \ → v { = n ( f `ab` 2 ) } ) ^ - n 2 }
+NU
+"$NURLC" "$TMP/dead.nu" > "$TMP/dead.ll" && "$NURLC" --emit-core "$TMP/dead.nu" > "$TMP/dead.core"
+dead1() {  # dead1 <name> <the last line's start> <sed program>
+  sed "$3" "$TMP/dead.ll" > "$TMP/dead_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/dead.ll" "$TMP/dead_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/dead_e.ll" --sums "$TMP/dead.core" --core "$TMP/dead.core" --journal --nurlc "$NURLC" --fn __nurl_fn.panic | tail -1)" in
+    "$2"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+}
+dead1 a_registration_no_run_reaches "validated 1," ''
+dead1 a_registration_every_run_reaches "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/br i1 false, /br i1 true, /'
+dead1 a_registration_some_run_reaches "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/^  br i1 false, /  %is0 = icmp eq i8* %.msg, null\n  br i1 %is0, /'
+dead1 a_registration_another_block_leads_to "validated 0," '/^define void @__nurl_fn\.panic(/,/^}/s/^  unreachable/  br label %jspr1/'
 # (AGORA-2021) an argument is of the type its callee takes, by address too, and one is
 # given for each parameter
 ADT=tools/ncore/tv/an_address_of_another_type.nu

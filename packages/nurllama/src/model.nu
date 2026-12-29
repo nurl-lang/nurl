@@ -87,6 +87,7 @@ $ `nckern.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
 $ `wstream.nu`
+$ `pbf.nu`
 $ `ple.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
@@ -289,6 +290,7 @@ $ `stdlib/core/slice.nu`
 : PleStep {
     GpuPinned mem  // LM_MTP_MAX + 1 positions' rows, as the file has them
     GkBuf buf  // … as the kernels read them (none: they go up before the step)
+    i waited  // how long the last prompt stood still for its rows, ns
 }
 
 : LlmImpl {
@@ -2216,7 +2218,139 @@ $ `stdlib/core/slice.nu`
     : String nm ( __lm_tname layer suffix )
     : i w ( __lm_ws_idx nm )
     ? ( __lm_ws_wants m w ) { ^ ( __lm_ws_take m gg w ( string_data nm ) ) } {}
-    ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 }
+    ^ @ LmW { ( __lm_upload_pk m gg ( string_data nm ) ) 0 }
+}
+
+// ── f16 matrices packed without loss (pbf.nu) ───────────────────────────
+
+// A tensor that was planned packed did not pack; and a load that failed then,
+// of memory or because that tensor was to stream, is made again with none
+// packed (llm_open_st).
+: ~ b g_lm_pack_fell F
+
+: ~ b g_lm_pack_off F
+
+// Does this tensor go up packed? A dense model's f16 matrices that only
+// matvecs read (NURLLAMA_PACK=0: none).
+@ __lm_packs LlmImpl m Gguf gg GgufTensor t → b {
+    ? & & & & & . m warp == . t gtype 1 == . m n_expert 0 >= . t d1 128 == . t d2 1 ( lk_pbf_ok . t d0 ) {} { ^ F }
+    ? | ! ( _lm_native 1 . t d0 ) ( __lm_has_st m ) { ^ F } {}
+    : ~ b role ( string_eq_raw . t name `output.weight` )
+    ? role {} {
+        ? < ( __lm_tensor_layer . t name ) 0 { ^ F } {}
+        = role | | ( string_ends_with . t name `.attn_q.weight` ) ( string_ends_with . t name `.attn_k.weight` ) ( string_ends_with . t name `.attn_v.weight` )
+        = role | | role ( string_ends_with . t name `.attn_output.weight` ) ( string_ends_with . t name `.attn_gate.weight` )
+        = role | | role ( string_ends_with . t name `.ffn_gate.weight` ) ( string_ends_with . t name `.ffn_down.weight` )
+        // (phi3's gate and up are one tensor, read by rows)
+        = role | role & ( string_ends_with . t name `.ffn_up.weight` ) == . t d1 . m n_ff
+    }
+    ? & role ! g_lm_pack_off {} { ^ F }
+    ?? ( env_get `NURLLAMA_PACK` ) { T v → { ? ( string_eq_raw v `0` ) { ^ F } {} } F → {} }
+    // (what the load is planned by: a tensor made otherwise would come out a
+    // third larger than planned)
+    ^ ( lk_pbf_likely ( gguf_tensor_bytes gg t ) )
+}
+
+// The bytes a tensor takes on the device.
+@ __lm_tt_bytes LlmImpl m Gguf gg GgufTensor t → i { ^ ? ( __lm_packs m gg t ) ( lk_pbf_bytes . t nbytes ) . t nbytes }
+
+// Tensor t packed into `dst`, a few rows at a time, the values it has a list
+// for in `list`: F when the device failed. `fits` F: it does not pack.
+@ __lm_pack_into inout LlmImpl m Gguf gg GgufTensor t GkBuf dst inout ( Vec u ) list inout b fits → b {
+    : i cols . t d0
+    : i rows . t d1
+    : i rb * 2 cols
+    : ~ i step / 67108864 rb
+    ? < step 1 { = step 1 } {}
+    ? > step rows { = step rows } {}
+    : GkBuf raw ( gk_dbuf_new . m kit / * step rb 4 GK_F32 )
+    : GkBuf cnt ( gk_dbuf_new . m kit / * step cols 32 GK_F32 )
+    ? & ( gk_buf_ok raw ) ( gk_buf_ok cnt ) {} { ^ F }
+    : ( Slice u ) src ( gguf_tensor_bytes gg t )
+    : i packed ( lk_pbf_bytes . t nbytes )
+    : GpuHost host ( gpu_host_alloc * 4 ( gk_buf_len cnt ) )
+    : ~ i r0 0
+    ~ < r0 rows {
+        : i n ? < - rows r0 step - rows r0 step
+        : i ng / * n cols 32
+        ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 * n cols F ) ( slice_window [u] src * r0 rb * n rb ) ) {} { ^ F }
+        : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        ? & ( lk_pbf_pack . m kit ( gk_bbuf_of raw 0 * n rb ) ( gk_bbuf_of dst 0 packed ) * r0 ( lk_pbf_bytes rb ) ( gk_buf_view cnt 0 ng ) cols n p ) ( lk_run p ) {} { ^ F }
+        ? ( gk_dbuf_download_host . m kit ( gk_buf_view cnt 0 ng ) host ) {} { ^ F }
+        : ~ i g 0
+        ~ < g ng {
+            : f lost ( gpu_host_get_f32 host g )
+            ? > lost 0.0 { ( lk_pbf_misses ( slice_window [u] src * r0 rb * n rb ) g cols r0 list ) } {}
+            ? > ( vec_len [u] list ) * 12 LK_PBF_LIST { = fits F = g ng } { = g + g 1 }
+        }
+        = r0 ? fits + r0 n rows
+    }
+    ^ T
+}
+
+// A packed weight in `b`, with its list.
+@ __lm_w_pbf inout LlmImpl m GkBuf b i nb ( Vec u ) list → LkW {
+    : ~ LkW w ( __lm_w_of b LK_PBF nb )
+    = . w aux ( __lm_pbf_aux m list )
+    ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok . w aux ) { ^ ( lk_w_none ) } {}
+    ^ w
+}
+
+// The list of a packed weight on the device (none: an empty one's).
+@ __lm_pbf_aux inout LlmImpl m ( Vec u ) list → GkBuf {
+    ? == ( vec_len [u] list ) 0 { ^ ( gk_buf_none GK_F32 ) } {}
+    : GkBuf l ( gk_dbuf_new . m kit / ( vec_len [u] list ) 4 GK_F32 )
+    ? & ( gk_buf_ok l ) ( gk_dbuf_upload_bytes . m kit l ( slice_from_vec [u] list ) ) {} { = . m alloc_failed T ^ ( gk_buf_none GK_F32 ) }
+    ^ l
+}
+
+// __lm_upload, packed where the tensor is one that is.
+@ __lm_upload_pk inout LlmImpl m Gguf gg s name → LkW {
+    : i ti ( gguf_find_tensor gg name )
+    ? < ti 0 { ^ ( __lm_upload m gg name ) } {}
+    : GgufTensor t ( __lm_tensor gg ti )
+    ? ( __lm_packs m gg t ) {} { ^ ( __lm_upload m gg name ) }
+    : i nb ( lk_pbf_bytes . t nbytes )
+    : i off0 . m arena_off
+    : i db0 . m dev_bytes
+    : GkBuf chunk0 ( mem_dup . m chunk )
+    : i coff0 . m chunk_off
+    : i clen0 . m chunk_len
+    : b full0 . m alloc_failed
+    ?? ( __lm_pack_try m gg t nb ) {
+        T w → {
+            ( gguf_tensor_dontneed gg t 0 . t nbytes )
+            ^ w
+        }
+        F → {}
+    }
+    // (as it is, in place of the attempt — also of one the device failed: a
+    // tensor that is there is never taken for one that is not)
+    = g_lm_pack_fell T
+    ? ( _lm_verbose ) {
+        : String vm ( string_from `[nurllama] ` )
+        ( string_push_str vm name )
+        ( string_push_str vm ` stays f16: its values do not pack` )
+        ( nurl_eprintln ( string_data vm ) )
+    } {}
+    ? > . m arena_len 0 { = . m arena_off off0 } {}
+    = . m chunk chunk0
+    = . m chunk_off coff0
+    = . m chunk_len clen0
+    = . m dev_bytes db0
+    = . m alloc_failed full0
+    ^ ( __lm_upload m gg name )
+}
+
+// Tensor t in `nb` packed bytes, or F: its values do not pack, or the device
+// had no room for it or failed.
+@ __lm_pack_try inout LlmImpl m Gguf gg GgufTensor t i nb → ?LkW {
+    : GkBuf b ( __lm_block m nb )
+    : ~ ( Vec u ) list ( vec_new [u] )
+    : ~ b fits T
+    ? & & ( gk_buf_ok b ) ( __lm_pack_into m gg t b list fits ) fits {} { ^ @ ?LkW { F } }
+    : LkW w ( __lm_w_pbf m b nb list )
+    ^ ? ( lk_w_ok w ) @ ?LkW { T w } @ ?LkW { F }
 }
 
 // A norm or bias, as f32 (none when missing).
@@ -3170,7 +3304,7 @@ $ `stdlib/core/slice.nu`
         // (gate and up apart: phi3's one tensor of both is read by rows)
         : i cols ? == % w 3 WS_DOWN . m n_ff . m n_embd
         : i rows ? == % w 3 WS_DOWN . m n_embd . m n_ff
-        ? & & & & >= w 0 < w * 3 nl == . tt d0 cols == . tt d1 rows ( _lm_native . tt gtype cols ) { ( vec_set [i] sizes w . tt nbytes ) } {}
+        ? & & & & >= w 0 < w * 3 nl == . tt d0 cols == . tt d1 rows ( _lm_native . tt gtype cols ) { ( vec_set [i] sizes w ( __lm_tt_bytes m gg tt ) ) } {}
         = ti + ti 1
     }
     : ~ ( Vec i ) pick ( ws_pick sizes need WS_SLOTS )
@@ -3224,31 +3358,59 @@ $ `stdlib/core/slice.nu`
 @ __lm_ws_take inout LlmImpl m Gguf gg i w s name → LmW {
     : LkW none ( lk_w_none )
     : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg name ) )
-    : i nb . t nbytes
-    : i gt . t gtype
+    : i nb ( __lm_tt_bytes m gg t )
+    : i gt ? ( __lm_packs m gg t ) LK_PBF . t gtype
     : i nw ( ws_words nb )
     : GkBuf s0 ( gk_buf_view ( vec_at [GkBuf] . . m ws slot 0 ) 0 nw )
+    ? == gt LK_PBF {
+        : ~ ( Vec u ) list ( vec_new [u] )
+        : ~ b fits T
+        ? & ( __lm_pack_into m gg t s0 list fits ) fits {
+            // (its list, of 12 KB at most, stays on the device)
+            : GkBuf aux ( __lm_pbf_aux m list )
+            ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok aux ) { = g_lm_pack_fell T ^ @ LmW { none 0 } } {}
+            ^ ( __lm_ws_keep m gg t w s0 gt nb aux )
+        } {}
+        // (it does not pack, and a slot has no room for it as it is: the load
+        // is planned anew with none packed — llm_open_st)
+        = g_lm_pack_fell T
+        ^ @ LmW { none 0 }
+    } {}
     : b rpk & ( lk_repacked gt ) == % . t d0 32 0
     : GkBuf raw ? rpk ( gk_dbuf_new . m kit nw GK_F32 ) ( mem_dup s0 )
-    : ~ b ok & ( gk_buf_ok raw ) ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
+    : b ok & ( gk_buf_ok raw ) ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) )
     ? & ok rpk {
         : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
-        = ok & ( lk_repack . m kit gt ( gk_bbuf_of raw 0 nb ) ( gk_bbuf_of s0 0 nb ) / . t d0 32 / nb ( gguf_type_size gt ) rp ) ( lk_run rp )
+        ? & ( lk_repack . m kit gt ( gk_bbuf_of raw 0 nb ) ( gk_bbuf_of s0 0 nb ) / . t d0 32 / nb ( gguf_type_size gt ) rp ) ( lk_run rp ) {} { = . m alloc_failed T ^ @ LmW { none 0 } }
     } {}
+    ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
+    ^ ( __lm_ws_keep m gg t w s0 gt nb ( gk_buf_none GK_F32 ) )
+}
+
+// What the slot `s0` holds is matrix `w`, as the kernels read it (`nb` bytes
+// of type `gt`, `aux` its list): its copy in RAM.
+@ __lm_ws_keep inout LlmImpl m Gguf gg GgufTensor t i w GkBuf s0 i gt i nb GkBuf aux → LmW {
+    : LkW none ( lk_w_none )
+    : i nw ( ws_words nb )
     : GpuPinned mem ( gk_pinned . m kit * 4 nw )
-    = ok & ok ( gpu_pinned_ok mem )
+    : ~ b ok ( gpu_pinned_ok mem )
     ? ok {
         : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
         ( vec_push [GkPinCopy] dn @ GkPinCopy { ( gk_buf_view s0 0 nw ) ( gpu_pinned_share mem ) 0 } )
         = ok ( gk_xfer_wait ( gk_xfer . m kit ( vec_new [GkPinCopy] ) dn ) )
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
-    ( gguf_tensor_dontneed gg t 0 nb )
-    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem } )
-    ^ @ LmW { ( __lm_w_of s0 gt nb ) 0 }
+    ( gguf_tensor_dontneed gg t 0 . t nbytes )
+    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem ( mem_dup aux ) } )
+    : ~ LkW kw ( __lm_w_of s0 gt nb )
+    = . kw aux aux
+    ^ @ LmW { kw 0 }
 }
 
-@ __lm_ws_put inout LlmImpl m WsUnit x LkW w → v {
+@ __lm_ws_put inout LlmImpl m WsUnit x LkW w0 → v {
+    // (a packed one's list is with it, wherever its rows are)
+    : ~ LkW w ( mem_dup w0 )
+    = . w aux ( mem_dup . x aux )
     ? == . x k WS_GATE { ( vec_set [LmW] . m w_gate . x L @ LmW { w 0 } ) }
     ? == . x k WS_UP { ( vec_set [LmW] . m w_up . x L @ LmW { w 0 } ) } { ( vec_set [LmW] . m w_down . x L @ LmW { w 0 } ) }
 }
@@ -3292,7 +3454,7 @@ $ `stdlib/core/slice.nu`
             ( vec_set [i] . . m ws at + * . x L 3 . x k u )
             ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u ( vec_len [GkBuf] . . m ws slot ) ) 0 ( ws_words . x nb ) ) . x gt . x nb ) )
             = total + total . x nb
-            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) } )
+            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) } )
         }
         = j + j 1
     }
@@ -3593,10 +3755,24 @@ $ `stdlib/core/slice.nu`
     // panic in it gives the lock back too: LmGpuHold)
     : LmGpuHold _g ( __lm_gpu_hold )
     = g_lm_mtp_up F
+    = g_lm_pack_fell F
+    = g_lm_pack_off F
+    : ~ String why ( string_new )
     ?? ( __llm_open_st1 path weights want_ctx F ) {
         T h → { ^ @ !Llm String { T h } }
-        F e → { ? g_lm_mtp_up {} { ^ @ !Llm String { F e } } }
+        F e → { = why e }
     }
+    // (planned as packed, and then not all of it was)
+    ? g_lm_pack_fell {
+        = g_lm_pack_off T
+        = g_lm_mtp_up F
+        ( nurl_eprintln `[nurllama] some matrices did not pack as planned: the model is loaded again with none packed` )
+        ?? ( __llm_open_st1 path weights want_ctx F ) {
+            T h → { ^ @ !Llm String { T h } }
+            F e → { = why e }
+        }
+    } {}
+    ? g_lm_mtp_up {} { ^ @ !Llm String { F why } }
     // (drafts are an extra: a model whose context or experts did not fit
     // beside the block loads without it)
     ( nurl_eprintln `[nurllama] the model does not fit beside its MTP block: loaded again without it` )
@@ -4172,7 +4348,7 @@ $ `stdlib/core/slice.nu`
             : GgufTensor tt ( vec_at [GgufTensor] tts ti2 )
             : b skip | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) ( string_eq_raw . tt name `per_layer_token_embd.weight` )
             ? | | skip < . tt nbytes 0 ( __lm_ws_wants m ( __lm_ws_idx . tt name ) ) {} {
-                : i rb * / + . tt nbytes 255 256 256
+                : i rb ( __lm_block_bytes ( __lm_tt_bytes m gg tt ) )
                 : i tl ( __lm_tensor_layer . tt name )
                 : i td ? & >= tl 0 < tl . m n_layer ( __lm_ldev m tl ) 0
                 ( vec_set [i] est td + ( vec_at [i] est td ) rb )
@@ -4209,10 +4385,12 @@ $ `stdlib/core/slice.nu`
             ? ( gk_buf_ok . . m nc hco ) {} { = ok F }
         } {}
     }
-    = . m w_output @ LmW { ( __lm_upload m gg `output.weight` ) 0 }
+    = . m w_output @ LmW { ( __lm_upload_pk m gg `output.weight` ) 0 }
     ? ( __lm_w_ok . m w_output ) {} {
-        // tied embeddings: reuse token_embd as the output projection
-        = . m w_output @ LmW { ( __lm_upload m gg `token_embd.weight` ) 0 }
+        // tied embeddings: reuse token_embd as the output projection — of a
+        // model that has none of its own, not of one whose own did not load
+        : b own | >= ( gguf_find_tensor gg `output.weight` ) 0 ?? . m st { T ss → ( _lm_st_supplies m ss `output.weight` ) F → F }
+        ? own {} { = . m w_output @ LmW { ( __lm_upload m gg `token_embd.weight` ) 0 } }
         ? ( __lm_w_ok . m w_output ) {} { = ok F }
     }
     // RoPE frequency factors (rope_freqs.weight, rope.dimension_count / 2
@@ -8335,7 +8513,7 @@ $ `stdlib/core/slice.nu`
         : ~ b skip | | | & ! tied ( string_eq_raw . tt name `token_embd.weight` ) & mtp_off ( string_starts_with . tt name ( string_data mpre ) ) < . tt nbytes 0 ( string_eq_raw . tt name `per_layer_token_embd.weight` )
         ?? . m st { T sset → { ? skip {} { = skip ( _lm_st_supplies m sset ( string_data . tt name ) ) } } F → {} }
         ? skip {} {
-            : i rb ( __lm_block_bytes . tt nbytes )
+            : i rb ( __lm_block_bytes ( __lm_tt_bytes m gg tt ) )
             : i tl ( __lm_tensor_layer . tt name )
             ? & >= tl 0 < tl nl { ( vec_set [i] lb tl + ( vec_at [i] lb tl ) rb ) = wsum + wsum rb } { = rest + rest rb }
         }
@@ -9231,7 +9409,7 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-@ __lm_ple_step_none → PleStep { ^ @ PleStep { ( gpu_pinned_none ) ( gk_buf_none GK_F32 ) } }
+@ __lm_ple_step_none → PleStep { ^ @ PleStep { ( gpu_pinned_none ) ( gk_buf_none GK_F32 ) 0 } }
 
 // PLE: the gathered n-gram rows (ple_emb, uploaded for this call) gate a
 // value into every stream, and the dilated conv adds its local context.
@@ -11717,6 +11895,7 @@ $ `stdlib/core/slice.nu`
     = . . m xc flow ( xc_flow_none )
     // (stopped or failed before the PLE layer, the pass leaves rows unread:
     // the next evaluation at these positions is another prompt's)
+    = . . m ple_step waited + . . m ple_step waited . . m ple_rd waited
     = . m ple_rd ( ple_reader0 )
     = . m lm_L0 0
     = . m lm_L1 -1
@@ -11788,6 +11967,7 @@ $ `stdlib/core/slice.nu`
     : ~ i ld0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
+        = . . m ple_step waited 0
         // (a growing context grows for the whole prompt now, not a step at a
         // time part way through)
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
@@ -11840,7 +12020,11 @@ $ `stdlib/core/slice.nu`
     ( __lm_with h \ inout LlmImpl m → v { ( __lm_xc_refill m ) } )
     ? ( _lm_verbose ) {
         : ~ i ld1 0
-        ( __lm_with h \ inout LlmImpl m → v { = ld1 . . m xc loads } )
+        : ~ i stood 0
+        ( __lm_with h \ inout LlmImpl m → v {
+            = ld1 . . m xc loads
+            = stood . . m ple_step waited
+        } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
         ( string_push_int vm count )
         ( string_push_str vm ` positions, ` )
@@ -11850,6 +12034,11 @@ $ `stdlib/core/slice.nu`
         ( string_push_str vm ` experts loaded; ` )
         ( string_push_int vm / - ( monotonic_ns ) pt0 1000000 )
         ( string_push_str vm ` ms` )
+        ? > stood 0 {
+            ( string_push_str vm `, ` )
+            ( string_push_int vm / stood 1000000 )
+            ( string_push_str vm ` of them waiting for PLE rows` )
+        } {}
         ( nurl_eprintln ( string_data vm ) )
     } {}
     ^ T

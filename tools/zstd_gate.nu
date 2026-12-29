@@ -9,6 +9,8 @@
 //   zstd_gate rt <in>            encode then decode in-process, compare
 //   zstd_gate size <in.zst>      print the declared content size, or "-"
 //   zstd_gate leak <in> [iters] [level]  round-trip N times, report RSS
+//   zstd_gate pieces <rounds> <seed>     texts of runs, patterns, repeats and noise,
+//                                        some blocks long, encoded at any level and back
 //
 // Exit status is 0 on success and 1 on a decoder error, with the error
 // name on stderr — a corrupt-input test asserts on that name, so a
@@ -180,35 +182,6 @@ unsafe @ __cmd_leak s inp i iters i level → i {
     }
 }
 
-// Decode and report what the frame's sequences look like:
-// "seqs N lit L match M rep R"
-unsafe @ __cmd_stats s inp → i {
-    ?? ( __read inp ) {
-        T src → {
-            : ~ i rc 0
-            ?? ( zstd_decode src ) {
-                T out → {}
-                F _e → { = rc 1 }
-            }
-            : ( Vec i ) st ( zstd_seq_stats )
-            : *i sp ( vec_data [i] st )
-            : String o ( string_with_cap 96 )
-            ( string_push_str o `seqs ` )
-            ( string_push_int o # i . sp 0 )
-            ( string_push_str o ` lit ` )
-            ( string_push_int o # i . sp 1 )
-            ( string_push_str o ` match ` )
-            ( string_push_int o # i . sp 2 )
-            ( string_push_str o ` rep ` )
-            ( string_push_int o # i . sp 3 )
-            ( string_push_char o 10 )
-            ( nurl_print ( string_data o ) )
-            ^ rc
-        }
-        F _e → { ^ ( __fail `read failed` ) }
-    }
-}
-
 @ __cmd_size s inp → i {
     ?? ( __read inp ) {
         T src → {
@@ -225,19 +198,70 @@ unsafe @ __cmd_stats s inp → i {
     }
 }
 
+@ __next inout u64 state → i {
+    = state + * state 6364136223846793005 1442695040888963407
+    ^ # i >> state 33
+}
+
+// `n` bytes in pieces: a run, a short pattern, one from before, noise.
+@ __pieces inout u64 state i n → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    ~ < ( vec_len [u] v ) n {
+        : i r ( __next state )
+        : i kind % r 7
+        : i long + 1 % ( __next state ) ? == % >> r 4 5 0 90000 400
+        : i before ( vec_len [u] v )
+        : i period + 1 % ( __next state ) 12
+        : i back ? > before 0 + 1 % ( __next state ) ? < before 9000 before 9000 0
+        : ~ i k 0
+        ~ & < k long < + before k n {
+            ( vec_push [u] v ? | < kind 4 == before 0 # u + 97 % * + % r 9 1 % k period 23
+            ? < kind 6 ( vec_at [u] v - + before k back ) # u ( __next state ) )
+            = k + k 1
+        }
+    }
+    ^ v
+}
+
+@ __cmd_pieces i rounds i seed → i {
+    : ~ u64 state # u64 seed
+    : ~ i k 0
+    ~ < k rounds {
+        : i n % ( __next state ) ? == % k 4 0 700000 300000
+        : u64 was state
+        : ( Vec u ) v ( __pieces state n )
+        : i level + 1 % ( __next state ) 22
+        : b same ?? ( zstd_decode ( zstd_encode_at v level ) ) {
+            T b → ( slice_bytes_eq ( slice_from_vec [u] b ) ( slice_from_vec [u] v ) )
+            F _ → F
+        }
+        ? ! same {
+            ( nurl_eprint `not the same bytes: state ` )
+            ( nurl_eprint_int # i was )
+            ( nurl_eprint `, length ` )
+            ( nurl_eprint_int n )
+            ( nurl_eprint `, level ` )
+            ( nurl_eprintln_int level )
+            ^ 1
+        } {}
+        = k + k 1
+    }
+    ^ 0
+}
+
 @ main → i {
     : i argc ( nurl_argv_count )
-    ? < argc 3 { ^ ( __fail `usage: zstd_gate d|e|el|rt|size <in> [out] [level]` ) } {}
+    ? < argc 3 { ^ ( __fail `usage: zstd_gate d|e|el|rt|size|leak|pieces <in> [out] [level]` ) } {}
     : s mode ( nurl_argv_get 1 )
     : s inp ( nurl_argv_get 2 )
     ? ( nurl_str_eq mode `size` ) { ^ ( __cmd_size inp ) } {}
-    ? ( nurl_str_eq mode `st` ) { ^ ( __cmd_stats inp ) } {}
     ? ( nurl_str_eq mode `rt` ) { ^ ( __cmd_roundtrip inp ) } {}
     ? ( nurl_str_eq mode `leak` ) {
         ^ ( __cmd_leak inp ? >= argc 4 ( nurl_str_to_int ( nurl_argv_get 3 ) ) 200
         ? >= argc 5 ( nurl_str_to_int ( nurl_argv_get 4 ) ) 3 )
     } {}
     ? < argc 4 { ^ ( __fail `missing output path` ) } {}
+    ? ( nurl_str_eq mode `pieces` ) { ^ ( __cmd_pieces ( nurl_str_to_int inp ) ( nurl_str_to_int ( nurl_argv_get 3 ) ) ) } {}
     : s outp ( nurl_argv_get 3 )
     ? ( nurl_str_eq mode `d` ) { ^ ( __cmd_decode inp outp ) } {}
     ? ( nurl_str_eq mode `e` ) { ^ ( __cmd_encode inp outp 3 ) } {}

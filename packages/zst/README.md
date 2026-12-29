@@ -20,10 +20,10 @@ works, NUL bytes and all.
 The frames it writes are ordinary Zstandard frames that `unzstd` reads,
 and the frames the `zstd` CLI writes are read here. Both directions are
 checked against that CLI on every build of the compiler repo
-(`tools/zstd_gate.sh`): 1020 reference frames — every level, with and
+(`tools/zstd_gate.sh`): 1128 reference frames — every level, with and
 without checksums and content sizes, concatenated, behind skippable
 frames, in 1 kB blocks and in long-distance mode — decode byte for byte,
-and 1932 frames we produce pass `zstd -t` and decode back through
+and 2520 frames we produce pass `zstd -t` and decode back through
 `zstd -d`. 600 mutated frames are refused without a crash or a hang, and
 resident size stays flat across hundreds of round trips.
 
@@ -75,9 +75,11 @@ It reads any Zstandard file, whoever produced it.
 
 ## Levels
 
-`--level 1` takes the first match its hash chain offers. Levels 2–12
-examine four candidates and consider starting one byte later (lazy
-matching), worth about 4 % on text.
+Levels 1–4 look for a match in two tables, one of the last place of each
+hash of eight bytes and one of five; they differ in how large those are.
+Levels 5–12 also walk back through the earlier places with the same four
+bytes, 4 of them up to level 6, 16 up to level 9 and 48 above, and look
+one byte ahead before they take a match.
 
 From level 13 up the encoder stops choosing matches one at a time and
 runs an **optimal parse**: a priced shortest path over every position in
@@ -91,35 +93,27 @@ round. Level 19 runs that iteration from two different starting-price
 families, because the fixed point it settles into depends on where it
 starts, and which one wins is a property of the data.
 
-Measured against the reference at its own top level:
+Measured against the reference on this repository's `compiler/nurlc.nu`
+(zst's frames have a checksum of four bytes, these of zstd have none):
 
-| corpus | original | `zst -l 3` | `zst -l 19` | `zstd -3` | `zstd -19` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 100 kB dictionary text | 100 000 | 28 629 | 24 903 | 32 377 | **24 781** |
-| 200 kB word salad | 201 306 | 60 851 | **55 837** | 62 111 | 55 938 |
+| level | `zst` | `zstd` 1.5.5 |
+| ---: | ---: | ---: |
+| — | 9 083 255 | 9 083 255 |
+| 1 | 2 439 623 | 2 622 979 |
+| 3 | 2 365 445 | 2 360 232 |
+| 5 | 2 132 058 | 2 189 976 |
+| 9 | 2 077 006 | 1 997 561 |
 
-On the word-salad corpus level 19 now beats `zstd -19` outright; on
-dictionary text it lands 0.5 % short. On multi-megabyte inputs the gap
-is 1–3 % — the reference brings a binary-tree match finder whose deep
-search a hash chain does not reproduce. Time is the price of the parse:
-level 19 runs at a fraction of a megabyte per second, which is the same
-trade the reference's top levels make, only steeper. Level 3 speed is
-unchanged:
+At level 19 the two are within 1–3 % of each other. There the reference
+has a binary-tree match finder whose deep search a hash chain does not
+reproduce, and time is the price of the parse: level 19 runs at a
+fraction of a megabyte per second.
 
 ```
-$ zst b big.bin
-big.bin  11 284 613 → 3 508 958 bytes  (31.0% of original, 3.21x)
-  level 3   compress 32 MB/s   decompress 276 MB/s   (best of 3)
+$ zst b nurlc.nu
+nurlc.nu  9 083 255 → 2 365 445 bytes  (26.0% of original, 3.83x)
+  level 3   compress 193 MB/s   decompress 911 MB/s   (best of 3)
 ```
-
-Decompression started at 137 MB/s and got there by profiling rather than
-by guessing: the backward bit reader was a byte-at-a-time loop (37 % of
-cycles) and the match copy was a byte-at-a-time loop (21 %). The first
-became eight constant-shifted byte loads that LLVM folds into one
-unaligned 64-bit load; the second became `memcpy` in chunks of the
-offset, which never overlaps within a chunk and still reproduces the
-format's run semantics. The cursor then moved out of its heap struct
-into a local.
 
 ## Safety
 

@@ -138928,6 +138928,17 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( nurl_print `  %y4.r = bitcast <16 x i8> %y4.r15 to <4 x i32>\n  ret <4 x i32> %y4.r\n}\n` )
 }
 
+// How a mask of byte comparisons leaves its primitive. On x86-64 through an `asm`
+// of no instruction, which keeps it a number: LLVM (23) takes masks put
+// together with shifts and `|` for one vector of 64 bits of a byte's truth, and
+// where such a vector meets a phi or an `&` with a number it is built a byte at a
+// time, 120 `vpinsrb` for a block of text - a search went at half its speed,
+// and its loop took a third longer to compile (AGORA-2003).
+@ __mask_ret s r → s {
+    ? == g_target_x86 0 { ^ ( nurl_str_cat3 `  ret i64 ` r `\n` ) } {}
+    ^ ( nurl_str_cat3 `  %y.num = call i64 asm "", "=r,0"(i64 ` r `)\n  ret i64 %y.num\n` )
+}
+
 @ emit_pending_drop_graphs i syms → v {
     : s rest ( nurl_sym_get g_impl_name_syms `__pending_drop_types__` )
     : i rest_n ( nurl_str_len rest )
@@ -139117,7 +139128,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // cannot copy blind (agora #516). Defined only in a module that calls
     // it, so a module that does not (nurlc itself) emits what it did.
     ? != 0 g_use_sltmask8
-    { ( nurl_print `define linkonce_odr i64 @nurl_v128_sltmask8(<4 x i32> %a, <4 x i32> %b) alwaysinline {\nentry:\n  %y3.a = bitcast <4 x i32> %a to <16 x i8>\n  %y3.b = bitcast <4 x i32> %b to <16 x i8>\n  %y3.c = icmp slt <16 x i8> %y3.a, %y3.b\n  %y3.m = bitcast <16 x i1> %y3.c to i16\n  %y3.r = zext i16 %y3.m to i64\n  ret i64 %y3.r\n}\n` ) } {}
+    { ( nurl_print `define linkonce_odr i64 @nurl_v128_sltmask8(<4 x i32> %a, <4 x i32> %b) alwaysinline {\nentry:\n  %y3.a = bitcast <4 x i32> %a to <16 x i8>\n  %y3.b = bitcast <4 x i32> %b to <16 x i8>\n  %y3.c = icmp slt <16 x i8> %y3.a, %y3.b\n  %y3.m = bitcast <16 x i1> %y3.c to i16\n  %y3.r = zext i16 %y3.m to i64\n` ) ( nurl_print ( __mask_ret `%y3.r` ) ) ( nurl_print `}\n` ) } {}
     ? != 0 g_use_shuffle8 { ( __emit_shuffle8 ) } {}
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
@@ -162284,13 +162295,15 @@ unsafe @ __mp_call_panics i c → b {
 // Which kind of env method function `fi` is, by its name: 3 a drop
 // (`__cenv_drop.` / `__cenv_odrop.`), 4 a copy (`__cenv_clone.` /
 // `__cenv_oclone.` / `__cenv_adopt.`), 5 a crossing check
-// (`__cenv_sendck.`); 0 any other function.
+// (`__cenv_sendck.`); 0 any other function, and one that is not live.
 unsafe @ __mp_fn_clo_kind i fi → i {
+    ? == 0 ( nurl_peek # s g_dce_live fi ) { ^ 0 } {}
     : i st ( nurl_peek # s g_dce_start fi )
     : i le ( __mp_eol st ( nurl_peek # s g_dce_end fi ) )
-    : i at ( nurl_memmem_range # s + g_dce_mod st - le st ` @__cenv_` 9 )
-    ? < at 0 { ^ 0 } {}
-    : i a + + st at 9
+    // (the line's first `@` opens the function's own name)
+    : i at ( __fold_next st le 64 )
+    ? | >= at le ! ( __fold_at at `@__cenv_` 8 ) { ^ 0 } {}
+    : i a + at 8
     ? | ( __fold_at a `drop.` 5 ) ( __fold_at a `odrop.` 6 ) { ^ 3 } {}
     ? | | ( __fold_at a `clone.` 6 ) ( __fold_at a `oclone.` 7 ) ( __fold_at a `adopt.` 6 ) { ^ 4 } {}
     ? ( __fold_at a `sendck.` 7 ) { ^ 5 } {}
@@ -162314,6 +162327,13 @@ unsafe @ __mp_fn_clo_kind i fi → i {
     }
 }
 
+// Is the call whose `call ` ends at `cp` one of an `asm`, not of a function? (`to`:
+// how far to look, the text of the instructions or of the operands.) What an
+// `asm` of this module does is arithmetic: it calls nothing and cannot panic.
+unsafe @ __mp_asm i cp i to → b {
+    ^ >= ( nurl_memmem_range # s + g_dce_mod - cp 1 - + to 1 cp ` asm ` 5 ) 0
+}
+
 // The callee of the call whose `call ` ends at `cp`, on the line ending at
 // `le`: its function index (>= 0), -1 for an external function that cannot
 // panic, -2 for one that can or one not known (a call through a pointer),
@@ -162330,7 +162350,7 @@ unsafe @ __mp_callee i cp i le → i {
         ? & > p cp != 0 # i . idb & # i . mp - p 1 255 {
             : ~ i ts - p 1
             ~ & > ts cp != 0 # i . idb & # i . mp - ts 1 255 { = ts - ts 1 }
-            ? != ( __fold_byte - ts 1 ) 64 { ^ -2 } {}
+            ? != ( __fold_byte - ts 1 ) 64 { ^ ? ( __mp_asm cp p ) -1 -2 } {}
             : u sv . mp p
             = . mp p # u 0
             : i ent ( nurl_sym_int g_dce_map # s + g_dce_mod ts )
@@ -162365,6 +162385,9 @@ unsafe @ __mp_callee i cp i le → i {
             = . mp p sv
             ^ - 0 rk
         } {}
+        // (No name stands in front: the type of a function called through a
+        // pointer, or an `asm`.)
+        ? ( __mp_asm cp p ) { ^ -1 } {}
         = p + + p 1 ( nurl_scan_byte3 # s + # i mp + p 1 - le + p 1 40 40 40 )
     }
     ^ -2
@@ -162769,6 +162792,11 @@ unsafe @ __ext_by_sig i n s sig → s {
 // a code / kernel launch): what it may run is not in the call graph.
 @ __ext_calls_back s nm → b {
     ? | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` ) { ^ T } {}
+    // (AGORA-2026) A thread's start copies what its closure and the
+    // starter's FiberLocals hold, by their copy hooks; so does code for the
+    // program's end, which runs, and goes, when its scope has run it.
+    ? | | ( seq nm `nurl_pthread_create_owned` ) ( seq nm `nurl_end_add` ) ( seq nm `nurl_end_done` ) { ^ T } {}
+    ? | ( seq nm `nurl_runtime_run` ) ( seq nm `nurl_runtime_shutdown` ) { ^ T } {}
     ^ | | | | >= ( nurl_str_find nm `fiber` ) 0 >= ( nurl_str_find nm `park` ) 0 >= ( nurl_str_find nm `yield` ) 0
     >= ( nurl_str_find nm `sched` ) 0 >= ( nurl_str_find nm `async` ) 0
 }
@@ -162796,6 +162824,32 @@ unsafe @ __ext_by_sig i n s sig → s {
 // are extent roots then: marked once (__ext_scan_fn).
 : ~ b g_ext_cc F
 
+// The kinds of env method (`__mp_fn_clo_kind`) already roots: a bit each.
+: ~ i g_ext_env 0
+
+// (AGORA-2026) A closure's release, copy or crossing check in an extent
+// runs a method of its env (`__mp_clo_family`), wherever the closure was
+// made: `( recover \ → v { ( eat f ) } )` ran the destructor of an `f` made
+// outside, whose journal calls had been blanked as never inside an extent,
+// and a capture's `% Drop` that panicked lost the captures after it. So
+// each live method of that kind is a root, once.
+@ __ext_mark_env i n i kind → v {
+    : i bit << 1 kind
+    ? != 0 & g_ext_env bit { ^ v } {}
+    = g_ext_env | g_ext_env bit
+    : ~ i fi 0
+    ~ < fi n {
+        ? == kind ( __mp_fn_clo_kind fi ) { ( __ext_mark fi ) } {}
+        = fi + fi 1
+    }
+}
+
+// Where ` call ` next stands in the module text's [p, en), or `en`.
+@ __ext_next_call i p i en → i {
+    : i r ( __fold_find p en ` call ` 6 1 )
+    ^ ? < r 0 en + p r
+}
+
 // Walk one extent function's body: its direct callees, the targets of its
 // indirect calls (address-taken functions of the called signature), and
 // the functions and thunks whose addresses it hands on.
@@ -162803,13 +162857,18 @@ unsafe @ __ext_scan_fn i n i cf → v {
     : i st ( nurl_peek # s g_dce_start cf )
     : i en ( nurl_peek # s g_dce_end cf )
     : ~ i p ( __mp_eol st en )
+    // (the next `@` and the next call from `p` on: most lines hold neither)
+    : ~ i na ( __fold_next p en 64 )
+    : ~ i nc ( __ext_next_call p en )
     ~ < p en {
         : i le ( __mp_eol p en )
-        ( __ext_refs p le F )
-        : i cr ( __fold_find p le ` call ` 6 1 )
-        ? >= cr 0 {
+        ? < na le { ( __ext_refs na le F ) = na ( __fold_next le en 64 ) } {}
+        : i cr ? < nc le - nc p -1
+        ? >= cr 0 { = nc ( __ext_next_call le en ) } {}
+        ? & >= cr 0 ! ( __mp_asm + + p cr 6 le ) {
             : i cp + + p cr 6
             : i c ( __mp_callee cp le )
+            ? & <= c -3 >= c -5 { ( __ext_mark_env n - 0 c ) } {}
             ? >= c 0 { ( __ext_mark c ) } {
                 // The callee token: the identifier before the first `(`.
                 : ~ i op cp
@@ -163009,6 +163068,7 @@ unsafe @ __ext_compute i n b lib → v {
     = g_ext_q # i # s ( nurl_zalloc * + n 1 8 )
     = g_ext_qn 0
     = g_ext_cc F
+    = g_ext_env 0
     = g_ext_all F
     = g_ext_sig 0
     = g_ext_glob ( nurl_sym_new )
@@ -165120,7 +165180,32 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ ``
 }
 
+// Where the module has the two masks of byte comparisons that every module has
+// (__mask_ret), if it has loops for registers, a `simd` function; -1 in any other,
+// where LLVM may do with them what it likes. (The compiler's own module is one:
+// it stays what the committed snapshot writes, which the bootstrap compares.)
+: ~ i g_mask_eq -1
+: ~ i g_mask_lt -1
+
+unsafe @ __mask_find → v {
+    : b any & != 0 g_target_x86 != 0 ( nurl_str_len g_simd_fns )
+    : i e ? any ( __dce_index_of `nurl_v128_eqmask8` ) -1
+    : i l ? any ( __dce_index_of `nurl_v128_ltmask8` ) -1
+    = g_mask_eq ? < e 0 -1 ( nurl_peek # s g_dce_start e )
+    = g_mask_lt ? < l 0 -1 ( nurl_peek # s g_dce_start l )
+}
+
+// One of them, as it is written.
+unsafe @ __mask_text i st i en → s {
+    : i at + st ( __fold_find st en `  ret i64 ` 10 0 )
+    : i le ( __mp_eol at en )
+    : s ret ( __mask_ret ( __span_dup # s g_dce_mod + at 10 le ) )
+    ^ ( nurl_str_cat3 ( __span_dup # s g_dce_mod st at ) ret ( __span_dup # s g_dce_mod + le 1 en ) )
+}
+
 unsafe @ __ir_write_function i st i en i part → v {
+    // A mask of byte comparisons, as a number (__mask_ret).
+    ? & > st 0 | == st g_mask_eq == st g_mask_lt { ( __ir_puts ( __mask_text st en ) part ) ^ v } {}
     // main, with the drops it ends with marked (__xd_main): the writer goes on
     // with that text in place of the module's, as below for large types.
     ? & & ! g_xd_in ! g_bsv_in & == 0 g_sanitize_address == 0 g_dbg_enabled {
@@ -165493,6 +165578,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     = g_dce_dotfn F
     : ~ i ri 0
     ~ < ri n { ( __dce_record_name ( nurl_peek # s g_dce_start ri ) ri ) = ri + ri 1 }
+    ( __mask_find )
     // __dce_scan walks every name it looks up, and __mp_callee (the
     // journal's panic graph, below) every callee's: one table read a byte
     // instead of __dce_ident_byte's range tests.

@@ -78,9 +78,10 @@ jobs:
         working-directory: webdocs
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.34.5
+      # (pnpm/action-setup installs one version, then another over it, and warns)
+      - name: Install pnpm
+        working-directory: .
+        run: npm install -g pnpm@11.29.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24

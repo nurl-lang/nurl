@@ -194,10 +194,12 @@ $ `util.nu`
 @ ll_norm_type ( Slice u ) t i a i z → String {
     : String o ( string_with_cap - z a )
     : ~ i k a
+    // (from one space to the next: most types have none)
     ~ < k z {
-        : i c ( slice_byte t k )
-        ? ! ( ll_is_ws c ) { ( string_push_char o c ) } {}
-        = k + k 1
+        : ~ i e k
+        ~ & < e z ! ( ll_is_ws ( slice_byte t e ) ) { = e + e 1 }
+        ? > e k { ( string_push_window o t k - e k ) } {}
+        = k + e 1
     }
     ^ o
 }
@@ -1012,9 +1014,11 @@ $ `util.nu`
 @ ll_find_regs s text ( Vec String ) out → v {
     : ( Slice u ) t ( slice_of_str text )
     : i n ( slice_len [u] t )
+    : ( Slice u ) pct ( slice_of_str `%` )
     : ~ i k 0
     ~ < k n {
-        ? == ( slice_byte t k ) 37 {
+        = k ( nc_next t k n pct )
+        ? < k n {
             : ~ i e + k 1
             ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
             ? > e + k 1 {
@@ -1023,10 +1027,23 @@ $ `util.nu`
             } {
                 = k + k 1
             }
-        } {
-            = k + k 1
-        }
+        } {}
     }
+}
+
+// Does `text` name one of the registers `m` has? (as ll_find_regs reads them)
+@ ll_names_one s text ( HashMap String i ) m → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ( Slice u ) pct ( slice_of_str `%` )
+    : ~ i k ( nc_next t 0 n pct )
+    ~ < k n {
+        : ~ i e + k 1
+        ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+        ? && > e + k 1 ( ll_map_has m ( string_data ( ll_cut t k - e k ) ) ) { ^ T } {}
+        = k ( nc_next t e n pct )
+    }
+    ^ F
 }
 
 // Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?

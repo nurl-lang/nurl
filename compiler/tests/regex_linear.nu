@@ -2,12 +2,13 @@
 // searches of one find_all / replace / split together (stdlib/ext/regex.nu,
 // "Match engine").
 //
-// What is counted is the positions the simulation entered (`round`), the
-// same on every machine: at most m threads are advanced at each. A search
-// that starts over at every position enters n²/2 of them for the patterns
-// below, and a scan that forgets what its earlier searches read past their
-// matches does so for the second group. Each line prints the count per
-// text byte, rounded up, at n and at 4n: equal means linear.
+// What is counted is the positions the simulation entered (`round`), at each of
+// which at most m threads are advanced, and the bytes that the table of
+// ext/regex_table.nu read, where the CPU has what that takes. A search that
+// starts over at every position enters n²/2 of them for the patterns below, and
+// a scan that forgets what its earlier searches read past their matches does so
+// for the second group. Per text byte, rounded up, the count is at most 8, and
+// the same at n and at 4n: which way a CPU goes changes it by one at the most.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/ext/regex.nu`
@@ -23,8 +24,9 @@ $ `stdlib/ext/regex.nu`
 @ per_byte Regex r s text i mode → i {
     : ( Slice u ) t ( slice_of_str text )
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     : ~ i from 0
-    ~ ( _rx_search r t from mode run ) {
+    ~ ( _rx_search r t from mode run h ) {
         ? == mode 0 { break } {}
         = from ( _rx_after run )
     }
@@ -40,9 +42,14 @@ $ `stdlib/ext/regex.nu`
             ( nurl_print ` on ` )
             ( nurl_print unit )
             ( nurl_print `: ` )
-            ( nurl_print ( nurl_str_int ( per_byte r ( string_data small ) mode ) ) )
-            ( nurl_print ` ` )
-            ( nurl_print ( nurl_str_int ( per_byte r ( string_data large ) mode ) ) )
+            : i at_n ( per_byte r ( string_data small ) mode )
+            : i at_4n ( per_byte r ( string_data large ) mode )
+            ? & == at_n at_4n <= at_n 8 { ( nurl_print `linear` ) } {
+                ( nurl_print_int at_n )
+                ( nurl_print ` a byte, and ` )
+                ( nurl_print_int at_4n )
+                ( nurl_print ` in four times the text` )
+            }
             ( nurl_print `\n` )
         }
         F _ → { ( nurl_print `compile failed\n` ) }

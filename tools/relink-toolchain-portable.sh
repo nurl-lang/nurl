@@ -46,9 +46,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 # nurlc is libc-only: recompile runtime.c with no back-end defines, link
 # without LTO straight to the old floor.
+# (-Wno-override-module: the IR names the build host's triple, and another is
+# what the relink is for)
 echo "Relinking nurlc → $TARGET"
 "$ZIG" cc -O2 -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlc.o"
-"$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
+"$ZIG" cc -O2 -target "$TARGET" -Wno-override-module -Wl,--as-needed \
     "$ROOT/build/nurlc_self2.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
     -o "$ROOT/build/nurlc"
 
@@ -74,7 +76,7 @@ for n in libz.a libzstd.a; do
     p="$(find "${search_dirs[@]}" -name "$n" 2>/dev/null | head -1 || true)"
     [[ -n "$p" ]] && ZA+=("$p")
 done
-"$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
+"$ZIG" cc -O2 -target "$TARGET" -Wno-override-module -Wl,--as-needed \
     "$ROOT/build/nurlpkg.ll" "$TMP/rt-nurlpkg.o" -lm -lpthread "${ZA[@]}" \
     -o "$ROOT/build/nurlpkg"
 
@@ -88,7 +90,7 @@ HAVE_NURLFMT=0
 if [[ -f "$ROOT/build/nurlfmt.ll" ]]; then
     echo "Relinking nurlfmt → $TARGET"
     "$ZIG" cc -O2 -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlfmt.o"
-    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
+    "$ZIG" cc -O2 -target "$TARGET" -Wno-override-module -Wl,--as-needed \
         "$ROOT/build/nurlfmt.ll" "$TMP/rt-nurlfmt.o" -lm -lpthread \
         -o "$ROOT/build/nurlfmt"
     HAVE_NURLFMT=1
@@ -102,7 +104,7 @@ fi
 HAVE_NURL_CERT=0
 if [[ -f "$ROOT/build/nurl-cert.ll" ]]; then
     echo "Relinking nurl-cert → $TARGET"
-    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
+    "$ZIG" cc -O2 -target "$TARGET" -Wno-override-module -Wl,--as-needed \
         "$ROOT/build/nurl-cert.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
         -o "$ROOT/build/nurl-cert"
     HAVE_NURL_CERT=1

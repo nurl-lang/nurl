@@ -71,7 +71,7 @@ $ `packages/image/src/image.nu`
 @ is_word u c → b { ^ | & >= c 97 <= c 122 & >= c 48 <= c 57 }
 
 @ word_freq ( Vec u ) data → ( HashMap String i ) {
-    : ( @ i String ) hash \ String k → i { ^ ( hash_string ( string_data k ) ) }
+    : ( @ i String ) hash \ String k → i { ^ ( hash_bytes ( string_bytes k ) ) }
     : ( @ b String String ) eq \ String a String b → b { ^ ( string_eq a b ) }
     : ( HashMap String i ) counts ( map_new [String i] )
     : i n ( vec_len [u] data )
@@ -89,8 +89,7 @@ $ `packages/image/src/image.nu`
         : i from at
         ~ & < at n ( is_word ( vec_at [u] low at ) ) { = at + at 1 }
         ? > at from {
-            : String w ( string_with_cap - at from )
-            ( string_push_window w text from - at from )
+            : String w ( string_from_slice text from - at from )
             : i seen ?? ( map_get [String i] counts w hash eq ) { T k → k F → 0 }
             ( map_set [String i] counts w + seen 1 hash eq )
         } {}
@@ -98,23 +97,12 @@ $ `packages/image/src/image.nu`
     ^ counts
 }
 
-@ regex_row s pattern ( Vec u ) data → Shot {
+// (The matches go into the same Vec every time: its growth is not the regex's.)
+@ regex_row s pattern ( Vec u ) data ( Vec Match ) spans → Shot {
     : Regex re ?? ( regex_compile pattern ) { T r → r F _ → { ( die `regex` ) ^ @ Shot { 0 0 0 } } }
-    : ( Vec Match ) spans ( vec_new [Match] )
+    ( vec_clear [Match] spans )
     : i t0 ( monotonic_ns )
-    : ~ RegexScan scan ( regex_scan re )
-    : ( Slice u ) text ( slice_from_vec [u] data )
-    : ~ ? Match m ( regex_first scan text )
-    : ~ b more T
-    ~ more {
-        ?? m {
-            T x → {
-                ( vec_push [Match] spans x )
-                = m ( regex_next scan text )
-            }
-            F → { = more F }
-        }
-    }
+    ( regex_find_all_in re ( slice_from_vec [u] data ) spans )
     : i ns - ( monotonic_ns ) t0
     : i n ( vec_len [Match] spans )
     : ~ i sum 0
@@ -134,14 +122,14 @@ $ `packages/image/src/image.nu`
     }
 }
 
-@ row s name ( Vec u ) data String text ( Vec String ) lines ( Vec i ) ints → Shot {
-    ? != 0 ( nurl_str_eq name `re_literal` ) { ^ ( regex_row `ERROR parser` data ) } {}
-    ? != 0 ( nurl_str_eq name `re_mixed` ) { ^ ( regex_row `took [0-9]+ms user=[a-z]+[0-9]+@` data ) } {}
-    ? != 0 ( nurl_str_eq name `re_class` ) { ^ ( regex_row `[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+` data ) } {}
+@ row s name ( Vec u ) data String text ( Vec String ) lines ( Vec i ) ints ( Vec Match ) spans → Shot {
+    ? != 0 ( nurl_str_eq name `re_literal` ) { ^ ( regex_row `ERROR parser` data spans ) } {}
+    ? != 0 ( nurl_str_eq name `re_mixed` ) { ^ ( regex_row `took [0-9]+ms user=[a-z]+[0-9]+@` data spans ) } {}
+    ? != 0 ( nurl_str_eq name `re_class` ) { ^ ( regex_row `[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+` data spans ) } {}
     ? != 0 ( nurl_str_eq name `re_alt` ) {
-        ^ ( regex_row `(kernel|compiler|protocol) (cache|thread|index)` data )
+        ^ ( regex_row `(kernel|compiler|protocol) (cache|thread|index)` data spans )
     } {}
-    ? != 0 ( nurl_str_eq name `re_words` ) { ^ ( regex_row `[A-Za-z]+` data ) } {}
+    ? != 0 ( nurl_str_eq name `re_words` ) { ^ ( regex_row `[A-Za-z]+` data spans ) } {}
     : i t0 ( monotonic_ns )
     ? != 0 ( nurl_str_eq name `json_parse` ) {
         : Json j ( json_of text )
@@ -217,6 +205,16 @@ $ `packages/image/src/image.nu`
     } {}
     ? != 0 ( nurl_str_eq name `csv_sum` ) {
         : ~ f acc 0.0
+        : ~ i n -1
+        : ~ CSVRows rows ( csv_rows ( string_bytes text ) ( csv_dialect_default ) )
+        ~ ( csv_rows_next rows ) {
+            ? >= n 0 { = acc + acc ( slice_parse_float ( csv_rows_cell rows 4 ) ) } {}
+            = n + n 1
+        }
+        ^ @ Shot { - ( monotonic_ns ) t0 ^^ ( f64_to_bits acc ) n 0 }
+    } {}
+    ? != 0 ( nurl_str_eq name `csv_table` ) {
+        : ~ f acc 0.0
         : ~ i n 0
         {
             : CSVTable t ( csv_table_from_string ( string_clone text ) )
@@ -289,11 +287,12 @@ $ `packages/image/src/image.nu`
     : s name ( nurl_argv_get 1 )
     : ( Vec u ) data ?? ( read_file_bytes ( nurl_argv_get 2 ) ) { T b → b F _ → { ( die `cannot read` ) ^ 1 } }
     : i reps ( nurl_str_to_int ( nurl_argv_get 3 ) )
-    : String text ? | != 0 ( nurl_str_starts name `json` ) | != 0 ( nurl_str_eq name `csv_sum` ) != 0 ( nurl_str_eq name `floats` )
+    : String text ? | != 0 ( nurl_str_starts name `json` ) | != 0 ( nurl_str_starts name `csv` ) != 0 ( nurl_str_eq name `floats` )
     ( string_from_vec ( vec_clone [u] data ) )
     ( string_new )
     : ( Vec String ) lines ? != 0 ( nurl_str_eq name `floats` ) ( string_split ( string_trim text ) `\n` ) ( vec_new [String] )
     : ~ Shot best @ Shot { 0 0 0 }
+    : ( Vec Match ) spans ( vec_new [Match] )
     : ~ i r 0
     ~ < r reps {
         : ( Vec i ) ints ( vec_new [i] )
@@ -307,7 +306,7 @@ $ `packages/image/src/image.nu`
                 = k + k 1
             }
         } {}
-        : Shot one ( row name data text lines ints )
+        : Shot one ( row name data text lines ints spans )
         ? | == r 0 < . one ns . best ns { = best one } {}
         = r + r 1
     }

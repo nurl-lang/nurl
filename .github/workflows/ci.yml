@@ -1787,6 +1787,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # (each connection to the VM is to a host key made a minute ago)
+      - name: ssh does not announce a new host key
+        run: echo 'LogLevel ERROR' | sudo tee /etc/ssh/ssh_config.d/quiet.conf > /dev/null
+
       - name: Build + bootstrap + test on FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
@@ -2132,9 +2136,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
+      # (pnpm/action-setup installs one version, then another over it, and warns)
+      - name: Install pnpm
+        working-directory: .
+        run: npm install -g pnpm@11.29.1
       - uses: actions/setup-node@v7
         with:
           node-version: 24
