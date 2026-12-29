@@ -528,11 +528,23 @@ fi
 # clang, but zig cc 0.17 rejects `-x ir`, and without it a `.o` input is
 # an object to link, not IR to lower.
 if [ -n "$LTO_FLAG" ]; then
+    # A section per function: a link takes what the program calls and no more
+    # (-Wl,--gc-sections).
     step "runtime-bc"     cp stdlib/runtime.o build/runtime.lto.bc
-    step "runtime-native" "$CLANG" -O2 $OPAQUE_FLAGS -c build/runtime.lto.bc -o stdlib/runtime.native.o
+    step "runtime-native" "$CLANG" -O2 -ffunction-sections -fdata-sections $OPAQUE_FLAGS -c build/runtime.lto.bc -o stdlib/runtime.native.o
     rm -f build/runtime.lto.bc
 else
     step "runtime-native" cp stdlib/runtime.o stdlib/runtime.native.o
+fi
+
+# The runtime's functions that a program has in its own code, as bitcode with
+# bodies and no definitions: what nurl.sh gives clang beside a program that it
+# compiles in one pass and links with runtime.native.o (runtime_hot.h). Of the
+# same source and with the same switches as the runtime. A sanitized runtime has
+# none: nurl.sh links that one's programs in its own way.
+rm -f stdlib/runtime.hot.bc
+if [ -n "$LTO_FLAG" ] && [ "$(uname -s)" = Linux ] && (( SAN == 0 )); then
+    step "runtime-hot" "$CLANG" -O2 -flto=thin -c stdlib/runtime_hot.c -o stdlib/runtime.hot.bc
 fi
 
 # CUDA / NVRTC fallback stubs. Plain ELF objects (no LTO) that nurl.sh links
@@ -935,8 +947,10 @@ if (( RUN_TESTS == 1 )); then
     # objects (AGORA-1424, AGORA-1416).
     # cond_wait_clock: a bounded wait on a condition variable lasts as long as
     # asked when the wall clock is an hour off (AGORA-1960).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock
+    # whole_program_ir: --whole-program makes every function internal, and a
+    # large one that no loop calls is not taken into its caller (AGORA-2032).
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

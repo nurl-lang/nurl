@@ -132927,6 +132927,10 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     : s __vs_ret ( nurl_llty ret_ty )
     : b __fn_vecsig & == __fn_simd 0 | | >= ( nurl_str_find params_str `<` ) 0 == ( nurl_str_get __vs_ret 0 ) 60 ( __vabi_sig __vs_ret params_str )
     ? | != __fn_inline 0 __fn_vecsig { ( nurl_print ` alwaysinline` ) } {}
+    // A function that has a C name (it defines what an `&` declares, or the module
+    // is a library) is what it says and not what C has under that name: LLVM
+    // worked `( sqrt 100.0 )` out as libm's, in a program with a `sqrt` of its own.
+    ? & == 0 ( nurl_str_starts lname `__nurl_fn.` ) ! ( seq fname `main` ) { ( nurl_print ` nobuiltin` ) } {}
     // DWARF: attach `!dbg !N` to the define line (referencing this fn's
     // !DISubprogram) and seed g_dbg_current_loc with a DILocation at
     // fn-entry. emit_dbg_eol then attaches `!dbg` to every call/ret/br
@@ -158782,6 +158786,20 @@ unsafe @ llvm_linkage_init → v {
     }
 }
 
+// --whole-program: the module is compiled by itself to machine code and linked
+// with objects that name nothing of it but `main` (nurl.sh, "One pass"). So
+// every function and global that is not exported is `internal`: what is inlined
+// into its last caller, or never called, is gone without a link that sees the
+// whole program. Not for a module that is split (__sp_parts).
+: ~ b g_whole F
+// A module of so many bytes and more is split all the same, where the caller
+// lets it (--split=): one clang to a processor is then the faster build, though
+// what it makes is not the faster program (bench/additional/lib.nu, 3 MB, in four
+// parts: a tenth slower, and a quarter larger).
+: i WHOLE_MAX 1048576
+: ~ b g_whole_on F  // …and that is how it is being written
+: ~ b g_wp_apart F  // …the function that is being written stays by itself (__wp_find_big)
+
 // Partitioned emission — see "Partitioned emission" below.
 : ~ i g_split_n 0  // parts requested; 0 = one module on stdout
 : ~ i g_split_max 0  // --split=N, the CEILING on the part count
@@ -165221,7 +165239,131 @@ unsafe @ __ir_fold_range i st i en i part → v {
     ^ ``
 }
 
-// Where the module has the two masks of byte comparisons that every module has
+// ── A whole program (--whole-program) ───────────────────────────────
+
+// Is the function with the header `hd` (`n` bytes) one that makes room in a Vec
+// (core/vec.nu)? It is called once in many pushes, and a push has to stay small
+// enough to be inlined: `internal`, with one push in the program, it would be
+// taken into that push whole. (LLVM gives a cold callee no such bonus.)
+unsafe @ __wp_cold s hd i n → b {
+    ^ | >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow__` 23 ) 0 >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow_to__` 26 ) 0
+}
+
+// A function so large (lines of IR), with a loop of its own, that is called and
+// never in a loop, stays by itself: `noinline`. LLVM takes any `internal`
+// function that is called in one place into its caller, whatever its size, and
+// optimises the caller again with all of it: a call chain of five was optimised
+// five times (ext/regex.nu's, whose table is made at its end). One that a loop
+// calls is another matter: there a call costs what the loop does (the `step` of
+// bench/payload_state_machine.nu: 1.4 times as slow by itself).
+: i WHOLE_BIG 200
+: ~ i g_wp_big 0  // i64[n]: 1 for each of those
+
+// Does the text at `p` begin the head of a loop, and the end of one?
+@ __wp_loop_head i p → b { ^ | ( __fold_at p `loop_check_` 11 ) ( __fold_at p `foreach_check_` 14 ) }
+
+@ __wp_loop_end i p → b { ^ | ( __fold_at p `loop_exit_` 10 ) ( __fold_at p `foreach_exit_` 13 ) }
+
+unsafe @ __wp_find_big i n → v {
+    = g_wp_big # i # s ( nurl_zalloc * + n 1 8 )
+    : ~ b any F
+    : ~ i fi 0
+    ~ < fi n {
+        : i st ( nurl_peek # s g_dce_start fi )
+        : i en ( nurl_peek # s g_dce_end fi )
+        // (No line of a call or a store is shorter than eight bytes.)
+        ? & != 0 ( nurl_peek # s g_dce_live fi ) > - en st * 8 WHOLE_BIG {
+            : i hl - ( __mp_eol st en ) st
+            : s hd # s + g_dce_mod st
+            ? & < ( nurl_memmem_range hd hl `alwaysinline` 12 ) 0 < ( nurl_memmem_range hd hl `@_nurl_main(` 12 ) 0 {
+                : ~ i lines 0
+                : ~ b loops F
+                : ~ i p + + st hl 1
+                ~ & < p en ! & loops >= lines WHOLE_BIG {
+                    ? ( __wp_loop_head p ) { = loops T } {}
+                    = lines + lines 1
+                    = p + ( __mp_eol p en ) 1
+                }
+                ? & loops >= lines WHOLE_BIG { ( nurl_poke # s g_wp_big fi 1 ) = any T } {}
+            } {}
+        } {}
+        = fi + fi 1
+    }
+    = fi ? any 0 n
+    ~ < fi n {
+        ? != 0 ( nurl_peek # s g_dce_live fi ) { ( __wp_loop_calls ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) ) } {}
+        = fi + fi 1
+    }
+}
+
+// What the function [st, en) calls in a loop is none of them.
+unsafe @ __wp_loop_calls i st i en → v {
+    : *u mp # *u # s g_dce_mod
+    : ~ i depth 0
+    : ~ i p st
+    ~ < p en {
+        : i le ( __mp_eol p en )
+        ? != ( __fold_byte p ) 32 {
+            ? ( __wp_loop_head p ) { = depth + depth 1 } { ? ( __wp_loop_end p ) { = depth - depth 1 } {} }
+        } {
+            : i cr ? > depth 0 ( __fold_find p le ` call ` 6 1 ) -1
+            ? >= cr 0 {
+                : i at + + p cr 6
+                : i par + at ( __fold_find at le `(` 1 0 )
+                : ~ i nm par
+                ~ & > nm at ( __dce_ident_byte ( __fold_byte - nm 1 ) ) { = nm - nm 1 }
+                ? & < nm par == ( __fold_byte - nm 1 ) 64 {
+                    : u sv . mp par
+                    = . mp par # u 0
+                    : i to ( nurl_sym_int g_dce_map # s + g_dce_mod nm )
+                    = . mp par sv
+                    ? >= to 0 { ( nurl_poke # s g_wp_big to 0 ) } {}
+                } {}
+            } {}
+        }
+        = p + le 1
+    }
+}
+
+// Function [st, en), `internal` unless it is `main` or exported by its name.
+unsafe @ __wp_write_function i st i en → v {
+    : i b + st 7
+    : b odr ( __fold_at b `linkonce_odr ` 13 )
+    : i at + + b ( __fold_find b en ` @` 2 1 ) 2
+    : ~ i e at
+    ~ & < e en ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
+    : s nm ( __span_dup # s g_dce_mod at e )
+    : b own | odr & == 0 ( nurl_sym_len g_fn_link_exports nm ) | != 0 ( nurl_str_starts nm `__` ) ( seq nm `_nurl_main` )
+    ? ! own { ( __ir_write_function st en 0 ) ^ v } {}
+    ( nurl_print `define internal ` )
+    ( __ir_write_function ? odr + b 13 b en 0 )
+}
+
+// What stands between two functions, [from, to): its globals `internal`.
+unsafe @ __wp_print_range i from i to → v {
+    : ~ i done from
+    : ~ i p from
+    ~ < p to {
+        : i le ( __mp_eol p to )
+        ? & == ( __fold_byte p ) 64 ! ( __fold_at p `@llvm.` 6 ) {
+            : i eq ( __fold_find p le ` = ` 3 1 )
+            ? >= eq 0 {
+                : i a + + p eq 3
+                : b odr ( __fold_at a `linkonce_odr ` 13 )
+                // (Anything else that has a linkage keeps it.)
+                ? | odr | | ( __fold_at a `global ` 7 ) ( __fold_at a `constant ` 9 ) | ( __fold_at a `unnamed_addr ` 13 ) ( __fold_at a `thread_local ` 13 ) {
+                    ( __dce_print_range done a )
+                    ( nurl_print `internal ` )
+                    = done ? odr + a 13 a
+                } {}
+            } {}
+        } {}
+        = p + le 1
+    }
+    ( __dce_print_range done to )
+}
+
+// Where in the module the text ends of the two masks of byte comparisons that every module has
 // (__mask_ret), if it has loops for registers, a `simd` function; -1 in any other,
 // where LLVM may do with them what it likes. (The compiler's own module is one:
 // it stays what the committed snapshot writes, which the bootstrap compares.)
@@ -165232,8 +165374,8 @@ unsafe @ __mask_find → v {
     : b any & != 0 g_target_x86 != 0 ( nurl_str_len g_simd_fns )
     : i e ? any ( __dce_index_of `nurl_v128_eqmask8` ) -1
     : i l ? any ( __dce_index_of `nurl_v128_ltmask8` ) -1
-    = g_mask_eq ? < e 0 -1 ( nurl_peek # s g_dce_start e )
-    = g_mask_lt ? < l 0 -1 ( nurl_peek # s g_dce_start l )
+    = g_mask_eq ? < e 0 -1 ( nurl_peek # s g_dce_end e )
+    = g_mask_lt ? < l 0 -1 ( nurl_peek # s g_dce_end l )
 }
 
 // One of them, as it is written.
@@ -165246,7 +165388,7 @@ unsafe @ __mask_text i st i en → s {
 
 unsafe @ __ir_write_function i st i en i part → v {
     // A mask of byte comparisons, as a number (__mask_ret).
-    ? & > st 0 | == st g_mask_eq == st g_mask_lt { ( __ir_puts ( __mask_text st en ) part ) ^ v } {}
+    ? & > st 0 | == en g_mask_eq == en g_mask_lt { ( __ir_puts ( __mask_text st en ) part ) ^ v } {}
     // main, with the drops it ends with marked (__xd_main): the writer goes on
     // with that text in place of the module's, as below for large types.
     ? & & ! g_xd_in ! g_bsv_in & == 0 g_sanitize_address == 0 g_dbg_enabled {
@@ -165324,7 +165466,9 @@ unsafe @ __ir_write_function i st i en i part → v {
             } {}
         } {}
     } {}
-    ? & == 0 g_sanitize_address ! vc { ( __ir_fold_range st en part ) ^ v } {}
+    : s attr ? | ! g_whole_on <= hl 0 `` ? ( __wp_cold ms hl ) ` cold` ? g_wp_apart ` noinline` ``
+    : b same & == 0 g_sanitize_address == 0 ( nurl_str_len attr )  // the header stays as it is
+    ? & same ! vc { ( __ir_fold_range st en part ) ^ v } {}
     : *u mp # *u # s g_dce_mod
     // Return types may contain parentheses (function pointers/closures).
     // The parameter list starts after the function NAME, at the first @.
@@ -165354,9 +165498,10 @@ unsafe @ __ir_write_function i st i en i part → v {
             ( __ir_puts ( __vctl_wrapper hd which == part 0 ) part )
             // (a copy for a split part comes as `linkonce_odr`: its caller
             // wrote that ahead of the header, `st` past `define `)
-            ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts `define linkonce_odr ` part ) } {}
+            ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts ? g_whole_on `define internal ` `define linkonce_odr ` part ) } {}
             ( __ir_puts ( __vctl_body_head hd which ) part )
             ? != 0 g_sanitize_address { ( __ir_puts ( __san_attr ) part ) } {}
+            ( __ir_puts attr part )
             ( __ir_write_range p + q 9 part )
             ( __ir_puts ( __vctl_rebuild hd which ) part )
             = g_vctl_as ( __vctl_assume hd which )
@@ -165364,10 +165509,11 @@ unsafe @ __ir_write_function i st i en i part → v {
             = g_vctl_as ``
             ^ v
         } {}
-        ? == 0 g_sanitize_address { ( __ir_fold_range st en part ) ^ v } {}
+        ? same { ( __ir_fold_range st en part ) ^ v } {}
     } {}
     ( __ir_write_range st p part )
-    ( __ir_puts ( __san_attr ) part )
+    ? != 0 g_sanitize_address { ( __ir_puts ( __san_attr ) part ) } {}
+    ( __ir_puts attr part )
     ( __ir_fold_range p en part )
 }
 
@@ -165574,7 +165720,7 @@ unsafe @ __types_first s mod i mlen → v {
 // it the one-module path is also the FASTER build, because N clang
 // processes cost more to start than they save.
 @ __sp_parts i mlen → i {
-    ? == 0 g_split_max { ^ 0 } {}
+    ? | == 0 g_split_max & g_whole < mlen WHOLE_MAX { ^ 0 } {}
     : i want / mlen g_split_min
     : ~ i n g_split_max
     ? < want n { = n want } {}
@@ -165704,17 +165850,26 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     // (The journal pushes that survived the elision: their thunks.)
     ? != 0 g_dce_defer_jrnl { ( __dce_journal_edges ) = g_dce_defer_jrnl 0 } {}
     // Emit the live sub-sequence.
+    = g_whole_on & & g_whole != 0 ( nurl_str_len mainent ) == 0 ( __sp_parts ( __sp_live_bytes n mlen ) )
+    ? g_whole_on { ( __wp_find_big n ) } {}
     : ~ i pos 0
     : ~ i ei 0
     ~ < ei n {
         : i st ( nurl_peek # s g_dce_start ei )
         : i en ( nurl_peek # s g_dce_end ei )
-        ( __dce_print_range pos st )
-        ? != 0 ( nurl_peek # s g_dce_live ei ) { ( __ir_write_function st en 0 ) } {}
+        ? g_whole_on { ( __wp_print_range pos st ) } { ( __dce_print_range pos st ) }
+        ? != 0 ( nurl_peek # s g_dce_live ei ) {
+            ? g_whole_on {
+                = g_wp_apart != 0 ( nurl_peek # s g_wp_big ei )
+                ( __wp_write_function st en )
+            } { ( __ir_write_function st en 0 ) }
+        } {}
         = pos en
         = ei + ei 1
     }
-    ( __dce_print_range pos mlen )
+    ? g_whole_on { ( __wp_print_range pos mlen ) } { ( __dce_print_range pos mlen ) }
+    ? g_whole_on { ( nurl_free # s g_wp_big ) = g_wp_big 0 = g_wp_apart F } {}
+    = g_whole_on F
     // `--split` is ADDITIVE: stdout still carries the whole module, so
     // the `.ll` artifact and everything that reads it — `--emit-ir`,
     // nurl.sh's FFI-symbol greps that decide which libraries to link —
@@ -166407,13 +166562,11 @@ unsafe @ __sp_compact i n i last i simd_part i pinned → v {
     = g_split_n want
 }
 
-// Partition the indexed module across g_split_n files.
-unsafe @ split_emit_module i n i mlen → v {
-    : *u mp # *u # s g_dce_mod
-    // Size the partition against what will actually reach an object
-    // file. The buffer still holds every function the compile emitted;
-    // the ones the pass above marked dead are about to be dropped, and
-    // on a stdlib-heavy program that is most of it.
+// What of the module will reach an object file, in bytes: what a partition is
+// sized against. The buffer still holds every function the compile emitted;
+// the ones the reachability pass marked dead are about to be dropped, and
+// on a stdlib-heavy program that is most of it.
+unsafe @ __sp_live_bytes i n i mlen → i {
     : ~ i live mlen
     : ~ i li 0
     ~ < li n {
@@ -166422,7 +166575,13 @@ unsafe @ split_emit_module i n i mlen → v {
         {}
         = li + li 1
     }
-    = g_split_n ( __sp_parts live )
+    ^ live
+}
+
+// Partition the indexed module across g_split_n files.
+unsafe @ split_emit_module i n i mlen → v {
+    : *u mp # *u # s g_dce_mod
+    = g_split_n ( __sp_parts ( __sp_live_bytes n mlen ) )
     ? == 0 g_split_n { ^ v } {}
     // A simd function and everything it reaches go to the LAST part,
     // whole (see __sp_pin_simd); the runs below share out the rest.
@@ -166434,7 +166593,7 @@ unsafe @ split_emit_module i n i mlen → v {
     // target too big for the parts to fill, and on a small module left
     // parts with nothing of their own (#235).
     : ~ i shared 0
-    = li 0
+    : ~ i li 0
     ~ < li n {
         : i ls ( nurl_peek # s g_dce_start li )
         ? & != 0 ( nurl_peek # s g_dce_live li ) == 0 ( nurl_str_starts # s + # i mp ls `define linkonce_odr ` ) {
@@ -166639,6 +166798,9 @@ unsafe @ split_emit_module i n i mlen → v {
     ( nurl_print `                      certificate hashes them; TAG: a fresh random one per run)\n` )
     ( nurl_print `  --no-dce            emit unreachable functions too (on by default)\n` )
     ( nurl_print `  --keep=a,b          keep these functions even if nothing in the module calls them\n` )
+    ( nurl_print `  --whole-program     nothing but main and what is exported is seen from outside the\n` )
+    ( nurl_print `                      module: for one compile to machine code, with no link-time\n` )
+    ( nurl_print `                      optimisation behind it. Without effect where --split= splits\n` )
     ( nurl_print `  --ffi-host-imports  emit FFI calls as wasm host imports\n` )
     ( nurl_print `  --no-cpu-dispatch   ignore the 'simd' prefix and emit each marked\n` )
     ( nurl_print `                      function once. The prefix names an x86-64 feature\n` )
@@ -167164,17 +167326,17 @@ unsafe @ main → i {
                                                 { = g_dce 0 }
                                                 { ? != 0 ( nurl_str_starts a `--keep=` )
                                                     { = g_dce_keep ( nurl_str_slice a 7 - ( nurl_str_len a ) 7 ) }
-                                                    { ? != 0 ( nurl_str_starts a `--split=` )
-                                                        { = g_split_max ( nurl_str_to_int ( nurl_str_slice a 8 - ( nurl_str_len a ) 8 ) ) }
-                                                        { ? != 0 ( nurl_str_starts a `--split-out=` )
-                                                            { = g_split_out ( nurl_str_slice a 12 - ( nurl_str_len a ) 12 ) }
-                                                            { ? != 0 ( nurl_str_starts a `--split-min=` )
-                                                                { = g_split_min ( nurl_str_to_int ( nurl_str_slice a 12 - ( nurl_str_len a ) 12 ) ) }
-                                                                { ? != 0 ( nurl_str_starts a `-` ) {
-                                                                        ( nurl_eprintln ( nurl_str_cat `nurlc: unknown option: ` a ) )
-                                                                        ^ 2
-                                                                    } {}
-                                                                    = path a = path_count + path_count 1 } } } } } } } } } } } } } } }
+                                                    { ? ( seq a `--whole-program` ) { = g_whole T } { ? != 0 ( nurl_str_starts a `--split=` )
+                                                            { = g_split_max ( nurl_str_to_int ( nurl_str_slice a 8 - ( nurl_str_len a ) 8 ) ) }
+                                                            { ? != 0 ( nurl_str_starts a `--split-out=` )
+                                                                { = g_split_out ( nurl_str_slice a 12 - ( nurl_str_len a ) 12 ) }
+                                                                { ? != 0 ( nurl_str_starts a `--split-min=` )
+                                                                    { = g_split_min ( nurl_str_to_int ( nurl_str_slice a 12 - ( nurl_str_len a ) 12 ) ) }
+                                                                    { ? != 0 ( nurl_str_starts a `-` ) {
+                                                                            ( nurl_eprintln ( nurl_str_cat `nurlc: unknown option: ` a ) )
+                                                                            ^ 2
+                                                                        } {}
+                                                                        = path a = path_count + path_count 1 } } } } } } } } } } } } } } } }
         = ai + ai 1
     }
     // Mode B is the default: the ownership engine decides and answers

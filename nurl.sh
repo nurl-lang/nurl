@@ -63,13 +63,13 @@
 #                        131072). A program too small for two of them is
 #                        never split — cutting a small module up makes it
 #                        slower, not just cheaper to build.
-#    NURL_LTO=full       Link as ONE full-LTO module instead of the
-#                        default ThinLTO-with-cache (Linux native). Full
-#                        LTO can inline marginally more across the
-#                        runtime boundary on a program too small to be
-#                        split; the trade is that nothing is cached, so
-#                        every build re-lowers everything. Use for a
-#                        release build together with NURL_SPLIT=0.
+#    NURL_LTO=thin|full  Optimise at the link (Linux native). By default
+#                        a program that is not split is compiled once, to
+#                        machine code, and linked with the runtime's
+#                        ("One pass" below). `thin` goes the way that split
+#                        programs go, with the runtime's bitcode in the
+#                        link; `full` is ONE full-LTO module, of which
+#                        nothing is cached.
 #    NURL_CACHE=0        Disable the build caches (default on): the
 #                        ThinLTO codegen cache (Linux native builds —
 #                        an unchanged module's backend codegen becomes
@@ -77,7 +77,7 @@
 #                        and the toolchain probe cache (the trial
 #                        compiles the driver otherwise reruns before
 #                        every build). Details: docs/BUILDING.md →
-#                        The ThinLTO cache.
+#                        The caches.
 #    NURL_CACHE_DIR=DIR  Move the cache (default $XDG_CACHE_HOME/nurl,
 #                        i.e. usually ~/.cache/nurl; the ThinLTO part
 #                        and the object part are each auto-pruned to
@@ -420,6 +420,35 @@ fi
 case "$SPLIT_N" in ''|*[!0-9]*) SPLIT_N=0 ;; esac
 if [ "$SPLIT_N" -lt 2 ]; then SPLIT_N=0; fi
 
+# ── One pass ─────────────────────────────────────────────────
+# A program is compiled by one clang to machine code and linked with the
+# runtime's machine code: no LLVM in the linker, and nothing optimised twice.
+# Small programs build in a third to a half of the time a thin link takes.
+#
+# What a link-time optimisation gave is there without it. The module is the
+# whole program, so nurlc makes its functions `internal` (--whole-program): LLVM
+# takes one into its last caller and drops what is left without one. And the few
+# functions of the runtime that are worth having in place, an allocation that
+# hits, a count, a release, go into the compile as bitcode with bodies and no
+# definitions (stdlib/runtime.hot.bc, made of runtime_hot.h).
+#
+# Not for what needs its own way: a sanitizer, -g, --coverage, a certificate
+# (which records its commands), another -O, NURL_LTO, a split that was asked for
+# (NURL_SPLIT, NURL_SPLIT_MIN), and zig cc. And a large program is split still:
+# nurlc says from what size on (WHOLE_MAX). Asked for here, before nurlc runs;
+# what the runtime has for it is looked at below.
+ONE_PASS=0
+case "${CLI_OPT:-${NURL_OPT:--O2}}" in
+    -O2|-O3)
+        if [ "$(uname -s)" = Linux ] && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
+           && [ "$DEBUG_INFO" -eq 0 ] && [ "$COVERAGE" -eq 0 ] && [ "$CERTIFY" -eq 0 ] \
+           && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ] \
+           && { [ "$SPLIT_N" -eq 0 ] || [ -z "${NURL_SPLIT:-}${NURL_SPLIT_MIN:-}" ]; } \
+           && [ ! -x "${NURL_ZIG:-$SCRIPT_DIR/zig/zig}" ]; then
+            ONE_PASS=1
+        fi ;;
+esac
+
 # ── Step 1: .nu → LLVM IR ────────────────────────────────────
 if [ $EMIT_IR -eq 1 ]; then
     echo "[1/1] $SRCFILE → $LLFILE"
@@ -463,6 +492,7 @@ if [ "$COVERAGE" -eq 1 ]; then
         set -- "$@" "--coverage-notes=$LINK_STAGE/coverage.gcno" "--coverage-link-ir=$LINK_STAGE/module.ll"
     fi
 fi
+if [ "$ONE_PASS" -eq 1 ]; then set -- "$@" --whole-program; fi
 if [ "$SPLIT_N" -gt 0 ]; then
     set -- "$@" "--split=$SPLIT_N" "--split-out=$OUTBASE"
     if [ -n "${NURL_SPLIT_MIN:-}" ]; then
@@ -1171,6 +1201,20 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
                 exit 1
             fi
             mv "$_rt_own.$$" "$_rt_own"
+            rm -f "${_rt_own%.o}.hot.bc"
+        fi
+        if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ] && [ ! -f "${_rt_own%.o}.hot.bc" ]; then
+            # Its machine code and the bodies to inline, as build.sh makes them.
+            _rt_b="${_rt_own%.o}"
+            # shellcheck disable=SC2046
+            if cc_run -O2 -g0 -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
+                    -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_b.native.o.$$" \
+               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
+                mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
+                mv "$_rt_b.hot.bc.$$" "$_rt_b.hot.bc"
+            else
+                rm -f "$_rt_b.native.o.$$" "$_rt_b.hot.bc.$$"
+            fi
         fi
         # (compiled against this machine's own headers: nothing to supply)
         _rt_compat=""
@@ -1180,7 +1224,13 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
     fi
     RUNTIME_TO_LINK="$_rt_own"
 fi
-# ── ThinLTO by default, with a persistent codegen cache ─────────────
+# One pass needs the runtime's machine code and its bodies to inline; a tree
+# whose build.sh made none links its bitcode.
+RUNTIME_HOT="${RUNTIME_TO_LINK%.o}.hot.bc"
+RUNTIME_NATIVE="${RUNTIME_TO_LINK%.o}.native.o"
+if [ "$SPLIT_N" -gt 0 ] || [ ! -f "$RUNTIME_HOT" ] || [ ! -f "$RUNTIME_NATIVE" ]; then ONE_PASS=0; fi
+
+# ── ThinLTO for a split program, with a persistent codegen cache ────
 #
 # The LTO link is what a NURL build waits on (see the timing table in
 # docs/BUILDING.md): the program's IR and runtime.o's bitcode are
@@ -1223,7 +1273,10 @@ fi
 # moves it.
 LTO_TUNE_FLAGS=""
 LTO_CACHED=""
-if [ -n "$LTO_FLAG" ] && [ "$USING_ZIG" != "1" ] && [ "$(uname -s)" = "Linux" ] \
+if [ "$ONE_PASS" -eq 1 ]; then
+    LTO_FLAG=""
+    [ "${NURL_CACHE:-1}" != "0" ] && LTO_CACHED=" cached"
+elif [ -n "$LTO_FLAG" ] && [ "$USING_ZIG" != "1" ] && [ "$(uname -s)" = "Linux" ] \
    && [ "$LTO_PLUGIN_OPT" != "0" ] && [ "${NURL_LTO:-thin}" != "full" ]; then
     LTO_FLAG="-flto=thin"
     # Functions start on a 64-byte line. LLVM's default (16) lets an
@@ -1282,19 +1335,18 @@ zig_stamp() { # <src.ll> <out.ll>
         -e "s/ {\$/ \"target-cpu\"=\"$ZIG_CPU\" \"target-features\"=\"$ZIG_FEATURES\" {/" -e '}' "$1" > "$2"
 }
 
-# ── Object cache for the pre-link compile ────────────────────────────
-# The ThinLTO cache above covers the LINK's backend codegen; the other
-# recurring cost is the `-c` step that turns the emitted .ll into thin
-# bitcode — the full -O2 module pipeline, re-run on every build even
-# when nurlc just emitted byte-identical IR (a rebuild after no edit, a
-# CI re-run, an unchanged split part). Its output is a pure function of
-# the IR bytes and the flags, so it caches the same way: key on
-# cksum(.ll) + the compile flags + the toolchain (the probe-cache key
-# already hashes the compiler binary's path/size/mtime). A hit is a
-# file copy; a miss compiles and populates. Entries untouched for two
-# weeks are pruned on the way in. Active only alongside the ThinLTO
-# cache (Linux native, NURL_CACHE not 0) and never in coverage mode,
-# whose instrumentation flags would otherwise need to join the key.
+# ── Object cache for the compile ─────────────────────────────────────
+# What a build costs beside nurlc is the `-c` step, which optimises the
+# emitted .ll: to machine code in one pass, to thin bitcode for a part of a split
+# program. It ran on every build even when nurlc had just emitted
+# byte-identical IR (a rebuild after no edit, a CI re-run, an unchanged
+# split part). Its output is a pure function of the IR bytes and the flags,
+# so it is cached: the key is cksum(.ll) + the compile flags + the toolchain
+# (the probe-cache key already hashes the compiler binary's
+# path/size/mtime). A hit is a file copy; a miss compiles and populates.
+# Entries untouched for two weeks are pruned on the way in. Only on native
+# Linux, with NURL_CACHE not 0, and never in coverage mode, whose
+# instrumentation flags would otherwise need to join the key.
 OBJ_CACHE_DIR=""
 if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; then
     OBJ_CACHE_DIR="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/objs"
@@ -1320,18 +1372,30 @@ if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; th
         fi
     fi
 fi
-# cc_c_cached <src.ll> <out.o> — compile through the cache. The flag
-# string is fixed (it is part of the key): $OPT $OPAQUE_FLAGS -flto=thin.
+# cc_c <src.ll> <out.o> — one module: to thin bitcode, or in one pass to machine
+# code. (-O3 there, as the thin link's code generation is; each function on a
+# 64-byte line for the reason given above.)
+cc_c() {
+    if [ "$ONE_PASS" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        cc_run -O3 -ffunction-sections -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
+            $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+    else
+        # shellcheck disable=SC2086
+        cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+    fi
+}
+# cc_c_cached <src.ll> <out.o> — the same through the cache. What the flags are
+# is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo one1; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true
             return 0
         fi
-        # shellcheck disable=SC2086
-        cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2" || return 1
+        cc_c "$1" "$2" || return 1
         # Populate via temp-then-rename so a concurrent build never
         # copies a half-written object; failing to populate is not a
         # build failure.
@@ -1343,12 +1407,13 @@ cc_c_cached() {
         _src="$LINK_STAGE/$(basename "$1")"
         zig_stamp "$1" "$_src" || return 1
     fi
-    # shellcheck disable=SC2086
-    cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$_src" -o "$2"
+    cc_c "$_src" "$2"
 }
 
 if [ "$SPLIT_N" -gt 0 ]; then
     echo "[2/2] $LLFILE → $OUTBASE  ($OPT -flto=thin ×$SPLIT_N${LTO_CACHED:-}${EXTRA_LIBS:+ $EXTRA_LIBS})"
+elif [ "$ONE_PASS" -eq 1 ]; then
+    echo "[2/2] $LLFILE → $OUTBASE  (-O3 one pass${LTO_CACHED:-}${EXTRA_LIBS:+ $EXTRA_LIBS})"
 else
     echo "[2/2] $LLFILE → $OUTBASE  ($OPT${LTO_FLAG:+ $LTO_FLAG}${LTO_CACHED:-}${DEBUG_FLAGS:+ $DEBUG_FLAGS}${COVERAGE_FLAGS:+ $COVERAGE_FLAGS}${SAN_LINK_FLAGS:+ $SAN_LINK_FLAGS}${EXTRA_LIBS:+ $EXTRA_LIBS})"
 fi
@@ -1387,6 +1452,11 @@ if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
     cc_run $CERT_CC_FLAGS -c -x ir - -o "$CERT_OBJ" < "$LLFILE"
     # shellcheck disable=SC2086
     cc_run $OPT $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$CERT_OBJ" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+elif [ "$ONE_PASS" -eq 1 ]; then
+    cc_c_cached "$LLFILE" "$OUTBASE.__cc.o" || { rm -f "$OUTBASE.__cc.o"; exit 1; }
+    # shellcheck disable=SC2086
+    cc_run $LINK_LEAN "$OUTBASE.__cc.o" "$RUNTIME_NATIVE" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS || { rm -f "$OUTBASE.__cc.o"; exit 1; }
+    rm -f "$OUTBASE.__cc.o"
 elif [ "$SPLIT_N" -gt 0 ]; then
     # Lower the parts at once, then thin-link them. `-flto=thin` stands
     # in for `-flto`: runtime.o's bitcode still needs an LTO link, and

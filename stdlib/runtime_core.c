@@ -667,6 +667,11 @@ char *realpath(const char *path, char *resolved) {
 }
 #endif
 
+/* (What a program has of the runtime in its own code: the thread-local
+ * macros, the allocation that hits, a count, a release, a question about the
+ * CPU.) */
+#include "runtime_hot.h"
+
 /* ── §1  Basic I/O ─────────────────────────────────────────────── */
 
 void nurl_print(const char *s);   /* §1, below */
@@ -786,15 +791,8 @@ static inline void nurl__io_unlock(int held) { if (held) funlockfile(stdout); }
 #endif
 
 /* A ThreadSanitizer build: the runtime tells it of the locks and the
- * context switches it cannot see, and keeps the allocator cache off. */
-#if defined(__SANITIZE_THREAD__)
-#  define NURL_TSAN 1
-#elif defined(__has_feature)
-#  if __has_feature(thread_sanitizer)
-#    define NURL_TSAN 1
-#  endif
-#endif
-
+ * context switches it cannot see, and keeps the allocator cache off. (Whether
+ * it is one: runtime_hot.h.) */
 #ifdef NURL_TSAN
 /* ThreadSanitizer does not know stdout's FILE lock for a lock: tell it what
  * one holder leaves to the next. */
@@ -1323,6 +1321,9 @@ static char  *g_outbuf      = NULL;
 static size_t g_outbuf_len  = 0;
 static size_t g_outbuf_cap  = 0;
 static int    g_outbuf_mode = 0;   /* 0 = stdout, 1 = buffer */
+/* outbuf_reserve, once there has been a frame. (Not `static`: LLVM would see that
+ * it is never another function, and call that one.) */
+NURL__SHARED void (*nurl__outbuf_grow)(size_t extra);
 static struct OutbufFrame g_outbuf_stack[OUTBUF_STACK_MAX];
 static int    g_outbuf_sp   = 0;   /* 0 = stack empty */
 
@@ -1336,7 +1337,11 @@ static void outbuf_init(void) {
 
 /* Make room for `extra` more bytes plus the NUL. malloc/realloc here are
  * the checked wrappers (see nurl__oom) — growth failure aborts loudly
- * rather than truncating the module. */
+ * rather than truncating the module.
+ *
+ * A print reaches it through nurl__outbuf_grow, which nurl_print_buf_start sets: so
+ * a program that prints and never captures does not carry it, nor what it
+ * takes to run out of memory. */
 static void outbuf_reserve(size_t extra) {
     outbuf_init();
     size_t need = g_outbuf_len + extra + 1;
@@ -1357,6 +1362,7 @@ void nurl_print_buf_start(void) {
         struct OutbufFrame *f = &g_outbuf_stack[g_outbuf_sp++];
         f->mode  = g_outbuf_mode;
         f->start = g_outbuf_len;
+        nurl__outbuf_grow = outbuf_reserve;
         g_outbuf_mode = 1;
     }
     NURL_IO_UNLOCK();
@@ -1499,7 +1505,7 @@ static void nurl__print_locked(const char *s) {
     if (!s) return;
     if (g_outbuf_mode) {
         size_t n = strlen(s);
-        outbuf_reserve(n);
+        if (g_outbuf_len + n + 1 > g_outbuf_cap) nurl__outbuf_grow(n);
         memcpy(g_outbuf + g_outbuf_len, s, n + 1);
         g_outbuf_len += n;
     } else {
@@ -1528,7 +1534,7 @@ void nurl_print_bytes(const char *p, long long n) {
     if (!p || n <= 0) return;
     NURL_IO_LOCK();
     if (g_outbuf_mode) {
-        outbuf_reserve((size_t)n);
+        if (g_outbuf_len + (size_t)n + 1 > g_outbuf_cap) nurl__outbuf_grow((size_t)n);
         memcpy(g_outbuf + g_outbuf_len, p, (size_t)n);
         g_outbuf_len += (size_t)n;
         g_outbuf[g_outbuf_len] = '\0';
@@ -1551,7 +1557,7 @@ void nurl_print_bytes(const char *p, long long n) {
 void nurl_print_n(const char *s, long long n) {
     NURL_IO_LOCK();
     if (g_outbuf_mode) {
-        outbuf_reserve((size_t)n);
+        if (g_outbuf_len + (size_t)n + 1 > g_outbuf_cap) nurl__outbuf_grow((size_t)n);
         memcpy(g_outbuf + g_outbuf_len, s, (size_t)n + 1);
         g_outbuf_len += (size_t)n;
     } else {
@@ -5234,64 +5240,7 @@ void nurl_file_unmap(void *p, long long n) {
  * load/store pair (no lock prefix); readers load relaxed as well. A
  * reader racing a live thread may therefore observe a count one behind,
  * which is exactly the latitude the RELAXED atomic already gave it. */
-/* NURL_TLS_FN marks every exported runtime function that touches a
- * thread-local, directly or through a static helper. A fiber can suspend
- * on one worker thread and resume on another, but the compiler assumes a
- * function never changes threads: once such a function is inlined into a
- * NURL function (the runtime is LTO bitcode), the thread-local's address
- * is computed once at that function's entry and reused after every call —
- * including a yield that moved the fiber. The fiber then read and wrote
- * another thread's journal and return-ownership channel (a double free in
- * a panic drain; `churn` in the recover_fiber_interleave test showed
- * `mov %fs:0x0` hoisted across nurl_fiber_yield). Out of line, the
- * address is computed on the thread the call runs on. The set is the
- * transitive closure over the runtime's call graph; nurl_fiber_yield and
- * its siblings in runtime_ffi.c were already out of line. */
-#define NURL_TLS_FN __attribute__((noinline))
-/* The few thread-locals the tiny, hot wrappers read (the return-ownership
- * channel, the journal's "anything to do?" checks) would pay a call per use
- * that way — +19% instructions per HTTP request. On ELF x86_64 / aarch64
- * they are read and written with one `asm volatile` instead, which the
- * compiler can neither hoist nor merge across a call, so those wrappers
- * stay inline and stay fiber-safe. The variables carry fixed, hidden
- * names (not `static`) so the assembly can name them after ThinLTO. */
-#if !defined(__wasi__) && defined(__ELF__) && defined(__x86_64__)
-#  define NURL_TLS_ASM 1
-#  define NURL_TLS_LD(T, sym) __extension__ ({ T v_; \
-       __asm__ volatile("mov %%fs:" #sym "@tpoff, %0" : "=r"(v_)); v_; })
-#  define NURL_TLS_ST(sym, v) do { __typeof__(sym) v_ = (v); \
-       __asm__ volatile("mov %0, %%fs:" #sym "@tpoff" :: "r"(v_) : "memory"); } while (0)
-#elif !defined(__wasi__) && defined(__ELF__) && defined(__aarch64__)
-#  define NURL_TLS_ASM 1
-#  define NURL__TLS_ADR(sym) "mrs %1, tpidr_el0\n\tadd %1, %1, #:tprel_hi12:" #sym \
-       ", lsl #12\n\tadd %1, %1, #:tprel_lo12_nc:" #sym "\n\t"
-#  define NURL_TLS_LD(T, sym) __extension__ ({ T v_; void *a_; \
-       __asm__ volatile(NURL__TLS_ADR(sym) "ldr %0, [%1]" : "=r"(v_), "=&r"(a_)); v_; })
-#  define NURL_TLS_ST(sym, v) do { __typeof__(sym) v_ = (v); void *a_; \
-       __asm__ volatile(NURL__TLS_ADR(sym) "str %0, [%1]" : "+r"(v_), "=&r"(a_) :: "memory"); } while (0)
-#else
-#  define NURL_TLS_ASM 0
-#  define NURL_TLS_LD(T, sym) ((T)(sym))
-#  define NURL_TLS_ST(sym, v) ((sym) = (v))
-#endif
-/* A wrapper whose thread-local accesses all go through NURL_TLS_LD/ST:
- * inline where those are asm, out of line where they are plain C. */
-#if NURL_TLS_ASM
-#  define NURL_TLS_WRAP
-#else
-#  define NURL_TLS_WRAP NURL_TLS_FN
-#endif
-#if defined(__wasi__) && !defined(__wasm_atomics__)
-#  define NURL_TLS_HOT static
-#else
-#  define NURL_TLS_HOT __thread __attribute__((visibility("hidden"), used))
-#endif
 
-struct nurl__actr {
-    unsigned long long alloc;
-    unsigned long long freed;
-    struct nurl__actr *next;
-};
 static struct nurl__actr        *nurl__actr_list = NULL;  /* push-only */
 static __thread struct nurl__actr *nurl__actr_self = NULL;
 
@@ -5312,9 +5261,6 @@ static struct nurl__actr *nurl__actr_join(void) {
 static inline struct nurl__actr *nurl__actr_slot(void) {
     struct nurl__actr *c = nurl__actr_self;
     return __builtin_expect(c != NULL, 1) ? c : nurl__actr_join();
-}
-static inline void nurl__actr_bump(unsigned long long *slot) {
-    __atomic_store_n(slot, __atomic_load_n(slot, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
 }
 /* A libc block the runtime hands to NURL code as its own (the print
  * buffer, nurl_print_buf_stop): counted as an allocation, as a copy from
@@ -5365,13 +5311,6 @@ static unsigned long long nurl__actr_total(int freed) {
  * probe, and which would take a block's next user for its last one), and
  * on libcs with no usable-size query; NURL_ALLOC_CACHE=0 disables it at
  * run time. */
-#if defined(__SANITIZE_ADDRESS__)
-#  define NURL__SC_ASAN 1
-#elif defined(__has_feature)
-#  if __has_feature(address_sanitizer)
-#    define NURL__SC_ASAN 1
-#  endif
-#endif
 #if !defined(NURL__SC_ASAN) && !defined(NURL_TSAN) && !defined(__wasi__) && \
     (defined(__GLIBC__) || defined(__APPLE__) || defined(_WIN32) || defined(__linux__))
 #  define NURL__SC_ENABLED 1
@@ -5408,11 +5347,6 @@ static unsigned long long nurl__actr_total(int freed) {
 #  define NURL__SC_ONE_THREAD 1
 #  include <malloc.h>
 #  define nurl__sc_usable(p) malloc_usable_size(p)
-#endif
-
-/* The cache's finer form, on glibc's own chunks (see §9a″). */
-#if defined(NURL__SC_ENABLED) && !defined(NURL__SC_ONE_THREAD) && defined(__GLIBC__) && NURL_TLS_ASM
-#  define NURL__TILED 1
 #endif
 
 #ifdef NURL__SC_ENABLED
@@ -5716,39 +5650,7 @@ static inline void *nurl__huge(void *p, size_t n) { (void)n; return p; }
 #endif
 
 #ifdef NURL__TILED
-enum {
-    NURL__TL_CLASSES = 32,                     /* blocks of 24, 40, … 520 bytes */
-    NURL__TL_BUDGET  = 1 << 20,                /* bytes of free blocks any class keeps */
-    NURL__TL_KEEP    = 1 << 23,                /* … and of those cut for it, on top */
-    NURL__TL_REGION  = 1 << 16,                /* the most one region holds */
-};
-NURL_TLS_HOT void              *nurl__tl_head[NURL__TL_CLASSES];
-NURL_TLS_HOT unsigned           nurl__tl_room[NURL__TL_CLASSES];
-NURL_TLS_HOT struct nurl__actr *nurl__tl_ctr;
 static __thread struct { char *at; size_t left; unsigned next, kept; } nurl__tl_rest[NURL__TL_CLASSES];
-#  if defined(__x86_64__)
-#    define NURL__TL_LDX(T, sym, i, sz) __extension__ ({ T v_; \
-         if (__builtin_constant_p(i)) __asm__ volatile("mov %%fs:" #sym "@tpoff+%c1, %0" : "=r"(v_) : "i"((i) * sz)); \
-         else __asm__ volatile("mov %%fs:" #sym "@tpoff(,%1," #sz "), %0" : "=r"(v_) : "r"((size_t)(i))); v_; })
-#    define NURL__TL_STX(sym, i, v, sz) do { __typeof__(v) v_ = (v); \
-         if (__builtin_constant_p(i)) __asm__ volatile("mov %0, %%fs:" #sym "@tpoff+%c1" :: "r"(v_), "i"((i) * sz) : "memory"); \
-         else __asm__ volatile("mov %0, %%fs:" #sym "@tpoff(,%1," #sz ")" :: "r"(v_), "r"((size_t)(i)) : "memory"); } while (0)
-#    define NURL__TL_INCX(sym, i) do { \
-         if (__builtin_constant_p(i)) __asm__ volatile("incl %%fs:" #sym "@tpoff+%c0" :: "i"((i) * 4) : "memory", "cc"); \
-         else __asm__ volatile("incl %%fs:" #sym "@tpoff(,%0,4)" :: "r"((size_t)(i)) : "memory", "cc"); } while (0)
-#  else
-#    define NURL__TL_LDX(T, sym, i, sz) __extension__ ({ T v_; void *a_; \
-         __asm__ volatile(NURL__TLS_ADR(sym) : "=&r"(v_), "=&r"(a_)); \
-         __asm__ volatile("ldr %" NURL__TL_W##sz "0, [%1, %2]" : "=r"(v_) : "r"(a_), "r"((size_t)(i) * sz)); v_; })
-#    define NURL__TL_STX(sym, i, v, sz) do { __typeof__(v) v_ = (v), t_; void *a_; \
-         __asm__ volatile(NURL__TLS_ADR(sym) : "=&r"(t_), "=&r"(a_)); \
-         __asm__ volatile("str %" NURL__TL_W##sz "0, [%1, %2]" :: "r"(v_), "r"(a_), "r"((size_t)(i) * sz) : "memory"); } while (0)
-#    define NURL__TL_W8 "x"
-#    define NURL__TL_W4 "w"
-#    define NURL__TL_INCX(sym, i) NURL__TL_STX(sym, i, NURL__TL_LDX(unsigned, sym, i, 4) + 1, 4)
-#  endif
-/* The class whose blocks hold n bytes; NURL__TL_CLASSES or more: none. */
-static inline size_t nurl__tl_class(size_t n) { return n <= 24 ? 0 : ((n + 7) >> 4) - 1; }
 /* The class a chunk of size word h is of (its low four bits are flags). */
 static inline size_t nurl__tl_of(size_t h) { return (h >> 4) - 2; }
 static inline size_t *nurl__tl_word(void *p) { return (size_t *)p - 1; }
@@ -5860,14 +5762,6 @@ static void *nurl__tl_miss(size_t n) {
     }
     return nurl__tl_cut(c);
 }
-static inline void *nurl__tl_take(size_t c) {
-    void *p = NURL__TL_LDX(void *, nurl__tl_head, c, 8);
-    if (p) {
-        NURL__TL_STX(nurl__tl_head, c, *(void **)p, 8);
-        NURL__TL_INCX(nurl__tl_room, c);
-    }
-    return p;
-}
 /* A block of n bytes, uncounted: for a buffer that moves. */
 static inline void *nurl__tl_get(size_t n) {
     size_t c = nurl__tl_class(n);
@@ -5907,8 +5801,8 @@ __attribute__((used)) void *nurl_zalloc(long long bytes);
 /* A miss in the tiled classes, counted. A class with a region goes straight
  * to the cut, in a process of one thread: that there is one says that the cache
  * is on and open. */
-__attribute__((noinline))
-static void *nurl__alloc_miss(long long bytes) {
+NURL__SHARED __attribute__((noinline))
+void *nurl__alloc_miss(long long bytes) {
     size_t c = nurl__tl_class((size_t)bytes);
     if (__builtin_expect(c < NURL__TL_CLASSES && nurl__tl_rest[c].left && nurl__tl_alone(), 1)) {
         nurl__actr_bump(&nurl__tl_ctr->alloc);
@@ -5916,23 +5810,6 @@ static void *nurl__alloc_miss(long long bytes) {
     }
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     return nurl__tl_miss((size_t)bytes);
-}
-/* A hit: a head that is not null means that the thread's counters are there
- * (nurl__tl_open comes before the first release that parks a block). Inline
- * in the program: for a size known there the class is a constant and the
- * whole is nine instructions. */
-static inline void *nurl__tl_hit(size_t c) {
-    void *p = nurl__tl_take(c);
-    if (__builtin_expect(p != NULL, 1)) {
-        struct nurl__actr *a = NURL_TLS_LD(struct nurl__actr *, nurl__tl_ctr);
-        nurl__actr_bump(&a->alloc);
-    }
-    return p;
-}
-NURL_TLS_WRAP void* nurl_alloc(long long bytes) {
-    size_t c = nurl__tl_class((size_t)bytes);
-    void *p = __builtin_expect(c < NURL__TL_CLASSES, 1) ? nurl__tl_hit(c) : NULL;
-    return __builtin_expect(p != NULL, 1) ? p : nurl__alloc_miss(bytes);
 }
 __attribute__((noinline))
 static void *nurl__zalloc_miss(long long bytes) {
@@ -6085,91 +5962,13 @@ void* nurl_realloc(void *ptr, long long bytes) {
 #endif
 }
 
-/* Dynamic string-return proof belongs to the executing thread. The compiler
- * captures it immediately after a call, before any destructor or defer can
- * publish another result. WASI without threads has one execution context. */
-NURL_TLS_HOT long long nurl__ret_owned;
-NURL_TLS_WRAP long long nurl_ret_owned_get(void) { return NURL_TLS_LD(long long, nurl__ret_owned); }
-NURL_TLS_WRAP void nurl_ret_owned_set(long long proof) { NURL_TLS_ST(nurl__ret_owned, proof); }
-
-/* Per-call ownership of a returned handle (String / Vec / owning struct or
- * enum, or an option of one), published by a callee whose paths differ
- * (docs/MEMORY.md §7.6). Kept apart from the string proof above: a caller
- * reads that one for callees that never publish it. */
-NURL_TLS_HOT long long nurl__ret_hown;
-NURL_TLS_WRAP long long nurl_ret_hown_get(void) { return NURL_TLS_LD(long long, nurl__ret_hown); }
-NURL_TLS_WRAP void nurl_ret_hown_set(long long own) { NURL_TLS_ST(nurl__ret_hown, own); }
-
-/* Closure environments (docs/MEMORY.md §7.4). A capturing closure's env is
- * one heap block whose first word points at a compiler-emitted descriptor:
- * the block's size, and two optional thunks over the captures that are
- * themselves closures — `drop` releases their envs, `clone` replaces each
- * with a fresh copy. Every owner of an env releases it through
- * nurl_closure_drop, so an env owning other envs frees the whole tree, and
- * a borrowed closure stored into an owning place (a struct field, another
- * closure's captures, a spawned fiber) is copied with nurl_closure_clone.
- * A closure that captures nothing has a null env; both calls accept it. */
-typedef struct NurlCenvVt {
-    long long size;
-    void (*drop)(void *env);
-    void (*clone)(void *env);
-    void (*trace)(void *env, void *vis);   /* the owned handles, for the cycle collector */
-    /* An env that only views some of its captures (a String, a Vec, a handle
-     * the enclosing frame still owns and drops): `own` describes the same
-     * env owning every one of them, and `adopt` copies the viewed ones in.
-     * Both null when the env owns all it captures. */
-    const struct NurlCenvVt *own;
-    void (*adopt)(void *env);
-    /* The crossing check (docs/MEMORY.md §6.5): panics unless every handle
-     * whose copies are one state that the captures reach has no owner but
-     * the env (or, in an env that views it, the binding it lends). Null
-     * when no capture reaches one. */
-    void (*sendck)(void *env, const char *what);
-} NurlCenvVt;
-
-/* An env its maker hands over: a closure literal (or a closure a call
- * returned) written as the argument of a spawn, which the caller does not
- * drop after the call (the compiler's gen_call). The low bit of its
- * descriptor word says so — descriptors are aligned — set by
- * nurl_closure_handover and taken off by the nurl_closure_own_copy that
- * adopts the env in place instead of copying it. Every reader of the
- * descriptor masks it, so a panic before the spawn (the journal drops the
- * env) or the crossing check sees the env as it was. */
-#define NURL__CENV_HANDED ((uintptr_t)1)
-static inline NurlCenvVt *nurl__cenv_vt(void *env) {
-    return (NurlCenvVt *)(*(uintptr_t *)env & ~NURL__CENV_HANDED);
-}
-
 void nurl_closure_handover(void *env) {
     if (env) *(uintptr_t *)env |= NURL__CENV_HANDED;
-}
-
-/* nurl_closure_drop past its NULL test. A module carries
- * nurl_closure_drop as an inline NULL test that calls this (emit_header in
- * compiler/nurlc.nu), as it does nurl_free: the most common release is of
- * NULL, a closure binding lent its value (a closure read out of a
- * container and only called) whose owner slot stays empty, and as a call
- * each such release reached the runtime's test (bench/
- * captured_closure_queue: 10M calls, 13 % of its instructions). */
-void nurl_closure_drop_nonnull(void *env) {
-    NurlCenvVt *vt = nurl__cenv_vt(env);
-    if (vt && vt->drop) vt->drop(env);
-    nurl_free((char *)env);
 }
 
 void nurl_closure_drop(void *env) {
     if (!env) return;
     nurl_closure_drop_nonnull(env);
-}
-
-void *nurl_closure_clone(void *env) {
-    if (!env) return NULL;
-    NurlCenvVt *vt = nurl__cenv_vt(env);
-    void *copy = nurl_alloc(vt->size);
-    memcpy(copy, env, (size_t)vt->size);
-    *(uintptr_t *)copy &= ~NURL__CENV_HANDED;
-    if (vt->clone) vt->clone(copy);
-    return copy;
 }
 
 /* A closure stored into an owning place — a struct field, a slice, a
@@ -6392,7 +6191,6 @@ typedef struct {
 static void nurl__cc_batch_end(void);
 NURL_TLS_HOT size_t nurl__jrnl_len = 0;
 NURL_TLS_HOT size_t nurl__jrnl_live = 0;
-NURL_TLS_HOT long long nurl__jrnl_active = 0;
 /* Handle-binding slot registrations (see nurl_journal_push_drop2). */
 typedef struct {
     void *slot;
@@ -7219,21 +7017,12 @@ NURL_TLS_FN long long nurl_stash_push(long long kind, void *ctl) {
 void *nurl_stash_pop(long long kind) { (void)kind; return NULL; }
 long long nurl_stash_push(long long kind, void *ctl) { (void)kind; (void)ctl; return 0; }
 #endif
-void  nurl_memcpy(void *dst, const void *src, long long bytes) {
-    /* Zero bytes touch nothing — not even a null source (an empty or
-     * null string's bytes), which C's memcpy may not be handed. */
-    if (bytes <= 0) return;
-    memcpy(dst, src, (size_t)bytes);
-}
 /* Overlap-safe sibling of nurl_memcpy — use when dst/src can alias
  * (e.g. shifting the tail of a buffer over its head after consuming a
  * prefix). nurl_memcpy stays strict so ASan keeps flagging accidents. */
 void  nurl_memmove(void *dst, const void *src, long long bytes) {
     if (bytes <= 0) return;
     memmove(dst, src, (size_t)bytes);
-}
-void  nurl_memset(void *dst, long long byte, long long bytes) {
-    memset(dst, (int)byte, (size_t)bytes);
 }
 
 /* Read/write i64 at slot idx in a raw byte buffer (8-byte stride).
@@ -7304,11 +7093,10 @@ long long nurl_umulhi(long long a, long long b) {
  * per call, against binaries that stay runnable everywhere — the reason
  * this exists instead of handing clang -march=native.
  *
- * Resolved once from a constructor so the common path never re-runs
- * cpuid. The lazy re-check covers the targets where constructors do not
- * run (freestanding, the unikernel): -1 means "never resolved", and the
- * first caller resolves it. Reads and writes of an int are atomic enough
- * for this — two threads racing both compute the same answer.
+ * Resolved by the first that asks: -1 means "never resolved". Two threads
+ * that ask at once both find the same answers, and each answer is stored once,
+ * final. (A constructor asked before main until it was in the way: it was half
+ * of a small program's code, and cpuid stops a virtual machine each time.)
  *
  * Non-x86 answers 0, so a marked function's wide clone is simply never
  * reached; those targets are also expected to pass --no-cpu-dispatch, so
@@ -7362,14 +7150,15 @@ long long nurl_umulhi(long long a, long long b) {
  * has — the baseline clone, the AES clone without AVX2, the software
  * path a program takes on a CPU with no AES-NI at all — rather than
  * only the one its own CPUID picks. */
-static int nurl__cpu_v3 = -1;
-static int nurl__cpu_aes = -1;
-static int nurl__cpu_vaes = -1;
-static int nurl__cpu_vaes512 = -1;
-static int nurl__cpu_sha = -1;
-static int nurl__cpu_adx = -1;
+NURL__SHARED int nurl__cpu_v3 = -1;
+NURL__SHARED int nurl__cpu_aes = -1;
+NURL__SHARED int nurl__cpu_vaes = -1;
+NURL__SHARED int nurl__cpu_vaes512 = -1;
+NURL__SHARED int nurl__cpu_sha = -1;
+NURL__SHARED int nurl__cpu_adx = -1;
 static int nurl__cpu_ifma = -1;
-static int nurl__cpu_v4 = -1;
+NURL__SHARED int nurl__cpu_v4 = -1;
+static void nurl__cpu_put(int *flag, int v) { __atomic_store_n(flag, v, __ATOMIC_RELAXED); }
 
 #if (defined(__x86_64__) || defined(_M_X64)) && \
     (defined(__GNUC__) || defined(__clang__))
@@ -7389,146 +7178,79 @@ static unsigned long long nurl__xcr0(void) {
     return ((unsigned long long)hi << 32) | lo;
 }
 
-/* x86-64-v2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CMPXCHG16B — the
- * leaf-1 ECX bits 0, 9, 19, 20, 23, 13) plus AES-NI (25) and PCLMULQDQ
- * (1). All of it is SSE-state, which every x86-64 OS saves, so unlike
- * the v3 answer there is no XCR0 promise to check. */
-static int nurl__cpu_aes_detect(void) {
-    unsigned r[4];
-    nurl__cpuid(0, 0, r);
-    if (r[0] < 1) return 0;
-    nurl__cpuid(1, 0, r);
-    const unsigned need = (1u << 0) | (1u << 1) | (1u << 9) | (1u << 13) |
-                          (1u << 19) | (1u << 20) | (1u << 23) | (1u << 25);
-    return (r[2] & need) == need;
-}
-
-static void nurl__cpu_v3_detect(void) {
-    unsigned r[4];
-    nurl__cpuid(0, 0, r);
-    if (r[0] < 7) { nurl__cpu_v3 = 0; return; }
-
-    nurl__cpuid(1, 0, r);
-    const unsigned ecx1 = r[2];
-    /* OSXSAVE (bit 27) gates xgetbv itself — reading XCR0 without it is
-     * a #UD, not a zero. All else that x86-64-v3 is, the wide clones are
-     * compiled for: AVX (28), FMA (12), MOVBE (22) and F16C (29) from the
-     * same word, and POPCNT (23) and SSE4.2 (20) of what comes before it. */
-    const unsigned need1 = (1u << 12) | (1u << 20) | (1u << 22) | (1u << 23) |
-                           (1u << 27) | (1u << 28) | (1u << 29);
-    if ((ecx1 & need1) != need1) { nurl__cpu_v3 = 0; return; }
-
-    /* The CPU having AVX2 is not enough: the OS must also be saving the
-     * upper halves of the YMM registers across a context switch, or the
-     * wide clone corrupts state instead of running faster. XCR0 bits 1
-     * (SSE) and 2 (AVX) are that promise. This is the check
-     * __builtin_cpu_supports was doing for us. */
-    if ((nurl__xcr0() & 0x6) != 0x6) { nurl__cpu_v3 = 0; return; }
-
-    /* LZCNT, which a CPU without it runs as BSR and answers wrongly instead
-     * of trapping: a virtual machine may leave it out of what it shows. */
-    nurl__cpuid(0x80000000u, 0, r);
-    if (r[0] < 0x80000001u) { nurl__cpu_v3 = 0; return; }
-    nurl__cpuid(0x80000001u, 0, r);
-    if (!(r[2] & (1u << 5))) { nurl__cpu_v3 = 0; return; }
-
-    /* BMI1 (3), AVX2 (5), BMI2 (8). */
-    nurl__cpuid(7, 0, r);
-    const unsigned need7 = (1u << 3) | (1u << 5) | (1u << 8);
-    nurl__cpu_v3 = (r[1] & need7) == need7;
-}
-
-/* The VAES tier's own bits: leaf-7 ECX VAES (9) and VPCLMULQDQ (10).
- * Their 256-bit forms are VEX-encoded and need nothing past AVX2 — the
- * ZMM forms would need AVX-512 and its XCR0 bits, which this tier does
- * not use — so the rest of the tier is the v3 answer (YMM state saved
- * by the OS included) and the AES tier's. */
-static int nurl__cpu_vaes_bits(void) {
-    unsigned r[4];
-    nurl__cpuid(0, 0, r);
-    if (r[0] < 7) return 0;
-    nurl__cpuid(7, 0, r);
-    const unsigned need = (1u << 9) | (1u << 10);
-    return (r[2] & need) == need;
-}
-
-/* The AVX-512 VAES tier: x86-64-v4 — leaf-7 EBX AVX512F (16), DQ (17),
- * CD (28), BW (30), VL (31) — on top of the VAES tier, and the OS saving
- * the opmask and the full ZMM state: XCR0 bits 5, 6, 7 beside SSE (1)
- * and AVX (2). The XCR0 read is safe here: the caller only asks after
- * the v3 answer, which checked OSXSAVE. */
-static int nurl__cpu_avx512_bits(void) {
-    unsigned r[4];
-    nurl__cpuid(0, 0, r);
-    if (r[0] < 7) return 0;
-    nurl__cpuid(7, 0, r);
-    const unsigned need = (1u << 16) | (1u << 17) | (1u << 28) | (1u << 30) | (1u << 31);
-    if ((r[1] & need) != need) return 0;
-    return (nurl__xcr0() & 0xe6) == 0xe6;
-}
-
 static int nurl__cpu_env_off(const char *name) {
     const char *e = getenv(name);
     return e && e[0] == '0' && e[1] == '\0';
 }
 
-/* The SHA tier: x86-64-v2 (the leaf-1 ECX bits the AES tier also needs,
- * minus AES-NI and PCLMULQDQ) and leaf-7 EBX SHA (29). SSE state only,
- * so there is no XCR0 promise to check. */
-static int nurl__cpu_sha_detect(void) {
-    unsigned r[4];
+NURL__SHARED void nurl__cpu_detect(void) {
+    /* The words that say it, zero where the CPU has no such leaf: leaf 1's
+     * ECX, leaf 7's EBX and ECX, and the ECX of 0x80000001. */
+    unsigned r[4], ecx1 = 0, ebx7 = 0, ecx7 = 0, ext = 0;
     nurl__cpuid(0, 0, r);
-    if (r[0] < 7) return 0;
-    nurl__cpuid(1, 0, r);
-    const unsigned v2 = (1u << 0) | (1u << 9) | (1u << 13) | (1u << 19) |
-                        (1u << 20) | (1u << 23);
-    if ((r[2] & v2) != v2) return 0;
-    nurl__cpuid(7, 0, r);
-    return (r[1] & (1u << 29)) != 0;
-}
+    unsigned most = r[0];
+    if (most >= 1) { nurl__cpuid(1, 0, r); ecx1 = r[2]; }
+    if (most >= 7) { nurl__cpuid(7, 0, r); ebx7 = r[1]; ecx7 = r[2]; }
+    nurl__cpuid(0x80000000u, 0, r);
+    if (r[0] >= 0x80000001u) { nurl__cpuid(0x80000001u, 0, r); ext = r[2]; }
+    /* Which registers the OS saves across a context switch. OSXSAVE (bit
+     * 27) gates xgetbv itself — reading XCR0 without it is a #UD, not a
+     * zero. */
+    unsigned long long saved = ecx1 & (1u << 27) ? nurl__xcr0() : 0;
+#define NURL__HAS(word, bits) (((word) & (bits)) == (bits))
 
-/* The ADX tier: leaf-7 EBX BMI2 (8) and ADX (19). */
-static int nurl__cpu_adx_detect(void) {
-    unsigned r[4];
-    nurl__cpuid(0, 0, r);
-    if (r[0] < 7) return 0;
-    nurl__cpuid(7, 0, r);
-    const unsigned need = (1u << 8) | (1u << 19);
-    return (r[1] & need) == need;
-}
+    /* x86-64-v2: SSE3 (0), SSSE3 (9), CMPXCHG16B (13), SSE4.1 (19), SSE4.2
+     * (20), POPCNT (23). The AES tier is that plus PCLMULQDQ (1) and AES-NI
+     * (25), the SHA tier that plus leaf-7 EBX SHA (29). All of it is
+     * SSE-state, which every x86-64 OS saves, so unlike the v3 answer there
+     * is no XCR0 promise to check. The ADX tier: leaf-7 EBX BMI2 (8) and ADX
+     * (19), general-purpose registers alone. */
+    const unsigned v2 = (1u << 0) | (1u << 9) | (1u << 13) | (1u << 19) | (1u << 20) | (1u << 23);
+    int aes = NURL__HAS(ecx1, v2 | (1u << 1) | (1u << 25)) && !nurl__cpu_env_off("NURL_CPU_AES");
+    int sha = NURL__HAS(ecx1, v2) && NURL__HAS(ebx7, 1u << 29) && !nurl__cpu_env_off("NURL_CPU_SHA");
+    int adx = NURL__HAS(ebx7, (1u << 8) | (1u << 19)) && !nurl__cpu_env_off("NURL_CPU_ADX");
 
-static void nurl__cpu_detect(void) {
-    nurl__cpu_sha = nurl__cpu_sha_detect() && !nurl__cpu_env_off("NURL_CPU_SHA");
-    nurl__cpu_adx = nurl__cpu_adx_detect() && !nurl__cpu_env_off("NURL_CPU_ADX");
-    nurl__cpu_v3_detect();
-    int aes = nurl__cpu_aes_detect();
-    if (nurl__cpu_env_off("NURL_CPU_V3")) nurl__cpu_v3 = 0;
-    if (nurl__cpu_env_off("NURL_CPU_AES")) aes = 0;
-    /* After the two above: taking v3 or AES away takes the VAES tier
-     * with it, since it contains both. */
-    int vaes = nurl__cpu_v3 && aes && nurl__cpu_vaes_bits();
-    if (nurl__cpu_env_off("NURL_CPU_VAES")) vaes = 0;
-    int vaes512 = vaes && nurl__cpu_avx512_bits();
-    if (nurl__cpu_env_off("NURL_CPU_VAES512")) vaes512 = 0;
-    /* IFMA: x86-64-v4 (the same AVX-512 and XCR0 bits, asked only
-     * after v3 — as above) plus leaf-7 EBX AVX512_IFMA (21). */
-    int ifma = 0;
-    if (nurl__cpu_v3 && nurl__cpu_avx512_bits()) {
-        unsigned r[4];
-        nurl__cpuid(7, 0, r);
-        ifma = (r[1] & (1u << 21)) != 0;
-    }
-    if (nurl__cpu_env_off("NURL_CPU_IFMA")) ifma = 0;
-    nurl__cpu_ifma = ifma;
-    /* x86-64-v4 for `simd v4` clones: the AVX-512 bits and their XCR0
-     * state on top of v3 (asked only after it, as above), so taking v3
-     * away takes v4 with it. */
-    int v4 = nurl__cpu_v3 && nurl__cpu_avx512_bits();
-    if (nurl__cpu_env_off("NURL_CPU_V4")) v4 = 0;
-    nurl__cpu_v4 = v4;
-    nurl__cpu_aes = aes;
-    nurl__cpu_vaes = vaes;
-    nurl__cpu_vaes512 = vaes512;
+    /* x86-64-v3. All that it is, the wide clones are compiled for: FMA (12),
+     * SSE4.2 (20), MOVBE (22), POPCNT (23), AVX (28) and F16C (29) of leaf
+     * 1, BMI1 (3), AVX2 (5) and BMI2 (8) of leaf 7, and LZCNT (5 of
+     * 0x80000001), which a CPU without it runs as BSR and answers wrongly
+     * instead of trapping: a virtual machine may leave it out of what it
+     * shows.
+     *
+     * The CPU having AVX2 is not enough: the OS must also be saving the
+     * upper halves of the YMM registers across a context switch, or the
+     * wide clone corrupts state instead of running faster. XCR0 bits 1
+     * (SSE) and 2 (AVX) are that promise. This is the check
+     * __builtin_cpu_supports was doing for us. */
+    int v3 = NURL__HAS(ecx1, (1u << 12) | (1u << 20) | (1u << 22) | (1u << 23) | (1u << 28) | (1u << 29)) &&
+             NURL__HAS(ebx7, (1u << 3) | (1u << 5) | (1u << 8)) && NURL__HAS(ext, 1u << 5) &&
+             NURL__HAS(saved, 0x6u) && !nurl__cpu_env_off("NURL_CPU_V3");
+
+    /* x86-64-v4: leaf-7 EBX AVX512F (16), DQ (17), CD (28), BW (30), VL
+     * (31) on top of v3, and the OS saving the opmask and the full ZMM
+     * state: XCR0 bits 5, 6, 7 beside SSE (1) and AVX (2). `simd v4` clones
+     * are compiled for it, and the IFMA tier is it plus leaf-7 EBX
+     * AVX512_IFMA (21). */
+    int wide = v3 && NURL__HAS(ebx7, (1u << 16) | (1u << 17) | (1u << 28) | (1u << 30) | (1u << 31)) && NURL__HAS(saved, 0xe6u);
+    int v4 = wide && !nurl__cpu_env_off("NURL_CPU_V4");
+    int ifma = wide && NURL__HAS(ebx7, 1u << 21) && !nurl__cpu_env_off("NURL_CPU_IFMA");
+
+    /* The VAES tier: leaf-7 ECX VAES (9) and VPCLMULQDQ (10) with v3 and the
+     * AES tier. Their 256-bit forms are VEX-encoded and need nothing past
+     * AVX2; the AVX-512 VAES tier is for the ZMM forms. (Taking v3 or AES
+     * away takes both.) */
+    int vaes = v3 && aes && NURL__HAS(ecx7, (1u << 9) | (1u << 10)) && !nurl__cpu_env_off("NURL_CPU_VAES");
+    int vaes512 = vaes && wide && !nurl__cpu_env_off("NURL_CPU_VAES512");
+#undef NURL__HAS
+
+    nurl__cpu_put(&nurl__cpu_v3, v3);
+    nurl__cpu_put(&nurl__cpu_v4, v4);
+    nurl__cpu_put(&nurl__cpu_aes, aes);
+    nurl__cpu_put(&nurl__cpu_vaes, vaes);
+    nurl__cpu_put(&nurl__cpu_vaes512, vaes512);
+    nurl__cpu_put(&nurl__cpu_sha, sha);
+    nurl__cpu_put(&nurl__cpu_adx, adx);
+    nurl__cpu_put(&nurl__cpu_ifma, ifma);
 }
 
 #elif defined(__aarch64__) || defined(_M_ARM64)
@@ -7618,66 +7340,32 @@ static int nurl__cpu_env_off(const char *name) {
     return e && e[0] == '0' && e[1] == '\0';
 }
 
-static void nurl__cpu_detect(void) {
-    nurl__cpu_v3 = 0;
-    nurl__cpu_vaes = 0;
-    nurl__cpu_vaes512 = 0;
-    nurl__cpu_aes = nurl__cpu_arm_aes_detect() && !nurl__cpu_env_off("NURL_CPU_AES");
-    nurl__cpu_sha = nurl__cpu_arm_sha2_detect() && !nurl__cpu_env_off("NURL_CPU_SHA");
-    nurl__cpu_adx = 0;
-    nurl__cpu_ifma = 0;
-    nurl__cpu_v4 = 0;
+NURL__SHARED void nurl__cpu_detect(void) {
+    nurl__cpu_put(&nurl__cpu_v3, 0);
+    nurl__cpu_put(&nurl__cpu_v4, 0);
+    nurl__cpu_put(&nurl__cpu_aes, nurl__cpu_arm_aes_detect() && !nurl__cpu_env_off("NURL_CPU_AES"));
+    nurl__cpu_put(&nurl__cpu_vaes, 0);
+    nurl__cpu_put(&nurl__cpu_vaes512, 0);
+    nurl__cpu_put(&nurl__cpu_sha, nurl__cpu_arm_sha2_detect() && !nurl__cpu_env_off("NURL_CPU_SHA"));
+    nurl__cpu_put(&nurl__cpu_adx, 0);
+    nurl__cpu_put(&nurl__cpu_ifma, 0);
 }
 
 #else
 
-static void nurl__cpu_detect(void) { nurl__cpu_v3 = 0; nurl__cpu_aes = 0; nurl__cpu_vaes = 0; nurl__cpu_vaes512 = 0; nurl__cpu_sha = 0; nurl__cpu_adx = 0; nurl__cpu_ifma = 0; nurl__cpu_v4 = 0; }
+NURL__SHARED void nurl__cpu_detect(void) {
+    int *all[] = { &nurl__cpu_v3, &nurl__cpu_v4, &nurl__cpu_aes, &nurl__cpu_vaes, &nurl__cpu_vaes512, &nurl__cpu_sha, &nurl__cpu_adx, &nurl__cpu_ifma };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) nurl__cpu_put(all[i], 0);
+}
 
 #endif
-
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((constructor)) static void nurl__cpu_ctor(void) {
-    nurl__cpu_detect();
-}
-#endif
-
-int nurl_cpu_x86_v3(void) {
-    if (nurl__cpu_v3 < 0) nurl__cpu_detect();
-    return nurl__cpu_v3;
-}
-
-/* Does this CPU have x86-64-v4 — x86-64-v3 plus AVX-512 F/BW/CD/DQ/VL,
- * with the OS saving the opmask and ZMM state? The dispatcher of a
- * `simd v4 @` function asks it before the v3 answer and picks the
- * `.x86v4` clone on 1: Skylake-SP, Ice Lake and later Intel server
- * parts, Zen 4 and later AMD. NURL_CPU_V4=0 takes it away, and so does
- * NURL_CPU_V3=0. */
-int nurl_cpu_x86_v4(void) {
-    if (nurl__cpu_v4 < 0) nurl__cpu_detect();
-    return nurl__cpu_v4;
-}
-
-/* Does this CPU have the crypto tier — x86-64-v2 + AES-NI + PCLMULQDQ?
- *
- * The predicate behind the hardware crypto primitives (nurl_v128_aes*,
- * nurl_v128_clmul_*): nurlc compiles every function that uses one with
- * exactly this feature set, gates each such function's entry on this
- * answer, and lets a `simd` function's dispatcher pick its AES clones
- * with it. nurlc declares it `readnone`: it always returns the same
- * value, so the optimiser may merge and hoist the gate — the cache
- * write on a first, lazy call is invisible to the module. */
-int nurl_cpu_x86_aes(void) {
-    if (nurl__cpu_aes < 0) nurl__cpu_detect();
-    return nurl__cpu_aes;
-}
 
 /* Does this CPU have the AArch64 crypto tier — FEAT_AES and FEAT_PMULL
  * (above)? The gate and nurl_cpu_has_aes of a module nurlc built for
  * AArch64 ask this, as an x86-64 module's ask nurl_cpu_x86_aes; the
  * same cache answers both, so NURL_CPU_AES=0 takes either away. */
 int nurl_cpu_arm_aes(void) {
-    if (nurl__cpu_aes < 0) nurl__cpu_detect();
-    return nurl__cpu_aes;
+    return nurl__cpu_answer(&nurl__cpu_aes);
 }
 
 /* Does this CPU have the AArch64 SHA tier — FEAT_SHA256 (above)? The
@@ -7685,50 +7373,7 @@ int nurl_cpu_arm_aes(void) {
  * this, as an x86-64 module's nurl_cpu_has_sha asks nurl_cpu_x86_sha;
  * the same cache answers both, so NURL_CPU_SHA=0 takes either away. */
 int nurl_cpu_arm_sha2(void) {
-    if (nurl__cpu_sha < 0) nurl__cpu_detect();
-    return nurl__cpu_sha;
-}
-
-/* Does this CPU have the VAES tier — x86-64-v3 + AES-NI + PCLMULQDQ +
- * VAES + VPCLMULQDQ, the feature set nurlc compiles every function that
- * uses a v256 crypto primitive (nurl_v256_aes*, nurl_v256_clmul_*) with?
- * Ice Lake, Tiger Lake, Alder Lake and later Intel, Zen 3 and later AMD.
- * `readnone` to nurlc, like the AES answer. NURL_CPU_VAES=0 takes it
- * away (and NURL_CPU_V3=0 or NURL_CPU_AES=0 does too). */
-int nurl_cpu_x86_vaes(void) {
-    if (nurl__cpu_vaes < 0) nurl__cpu_detect();
-    return nurl__cpu_vaes;
-}
-
-/* Does this CPU have the AVX-512 VAES tier — the VAES tier plus
- * x86-64-v4 (AVX-512 F/BW/CD/DQ/VL, with the OS saving ZMM state) — the
- * feature set of every function that uses a v512 crypto primitive
- * (nurl_v512_aes*, nurl_v512_clmul_*)? Ice Lake server, Sapphire Rapids
- * and later Intel, Zen 4 and later AMD. NURL_CPU_VAES512=0 takes it
- * away, and so does anything that takes the VAES tier away. */
-int nurl_cpu_x86_vaes512(void) {
-    if (nurl__cpu_vaes512 < 0) nurl__cpu_detect();
-    return nurl__cpu_vaes512;
-}
-
-/* Does this CPU have the SHA tier — x86-64-v2 + the SHA extensions, the
- * feature set nurlc compiles every function that uses a nurl_v128_sha256*
- * primitive with? Goldmont, Ice Lake and later Intel, every Zen. Not on
- * the AES chain (above). `readnone` to nurlc, like the AES answer.
- * NURL_CPU_SHA=0 takes it away. */
-int nurl_cpu_x86_sha(void) {
-    if (nurl__cpu_sha < 0) nurl__cpu_detect();
-    return nurl__cpu_sha;
-}
-
-/* Does this CPU have the ADX tier — BMI2 (MULX) and ADX (ADCX / ADOX)?
- * Broadwell and later Intel, Zen and later AMD. Unlike the crypto tiers
- * it has no gate: nurl_mac_row asks it itself and takes its portable
- * loop on a CPU without it. `readnone` to nurlc, like the AES answer.
- * NURL_CPU_ADX=0 takes it away. */
-int nurl_cpu_x86_adx(void) {
-    if (nurl__cpu_adx < 0) nurl__cpu_detect();
-    return nurl__cpu_adx;
+    return nurl__cpu_answer(&nurl__cpu_sha);
 }
 
 /* ── generated by tools/gen_rsa_adx16.py — do not edit by hand ── */
@@ -12063,8 +11708,7 @@ int nurl_rsa16_mulm_adx(unsigned long long *t, const unsigned long long *a,
  * nurlc, like the AES answer. NURL_CPU_IFMA=0 takes it away, and so does
  * NURL_CPU_V3=0. */
 int nurl_cpu_x86_ifma(void) {
-    if (nurl__cpu_ifma < 0) nurl__cpu_detect();
-    return nurl__cpu_ifma;
+    return nurl__cpu_answer(&nurl__cpu_ifma);
 }
 
 /* The IFMA tier's gate failure. */
@@ -12144,20 +11788,6 @@ long long nurl_host_arch(void) {
     return 2;
 #else
     return 0;
-#endif
-}
-
-/* 1 when a NURL v128 lowers to real 128-bit vector registers — SSE2 on
- * x86-64, NEON on AArch64, simd128 on wasm — and 0 when it is scalarised,
- * as on a wasm32 module built without simd128. A kernel that only pays
- * off in registers (ChaCha20's four-blocks-a-lane layout keeps sixteen
- * vectors live: sixty-four scalars once scalarised) asks before it runs.
- * A link-time constant, so natively the question folds away. */
-long long nurl_simd128_native(void) {
-#if defined(__wasm__) && !defined(__wasm_simd128__)
-    return 0;
-#else
-    return 1;
 #endif
 }
 
@@ -12244,7 +11874,7 @@ NURL_TLS_FN void nurl_exit_begin(void) {
 #endif
 }
 NURL_TLS_FN void nurl_exit_end(void) { nurl__exit_drops = 0; }
-__attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*elem_drop)(void*), long long elem_size) {
+NURL__SHARED __attribute__((noinline)) void nurl__vec_drop_elems(void *ctl, void (*elem_drop)(void*), long long elem_size) {
     if (nurl__exit_drops) return;
     long long *c = (long long*)ctl;
     void *data = (void*)(intptr_t)c[0];
@@ -12256,16 +11886,6 @@ __attribute__((noinline)) static void nurl__vec_drop_elems(void *ctl, void (*ele
     if (c[2] < 0) { nurl_free(ctl); return; }
     if (data && elem_size > 0 && len > 0) { nurl__vec_drop_run(ctl, (char*)data, len, elem_drop, elem_size); return; }
     if (data && data != (void*)((char*)ctl + 24)) nurl_free(data);
-    nurl_free(ctl);
-}
-void nurl_vec_drop(void *ctl, void (*elem_drop)(void*), long long elem_size) {
-    if (!ctl) return;
-    if (elem_drop) { nurl__vec_drop_elems(ctl, elem_drop, elem_size); return; }
-    long long *c = (long long*)ctl;
-    void *data = (void*)(intptr_t)c[0];
-    /* The buffer goes unless the handle is a view (cap < 0: it owns only
-     * the control block) or a packed String (data at ctl+24, inside it). */
-    if (c[2] >= 0 && data && data != (void*)((char*)ctl + 24)) nurl_free(data);
     nurl_free(ctl);
 }
 
@@ -12383,9 +12003,6 @@ void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) 
         for (long long i = 0; i < len; i++) elem_clone(data + i*elem_size);
     return n;
 }
-
-/* Back-compat alias. */
-void* nurl_malloc(long long bytes) { return nurl_alloc(bytes); }
 
 /* Platform-opaque sizeof bridge.
  *
@@ -13241,44 +12858,6 @@ long long nurl_atomic_i64_dec_fetch(void *p) {
 #endif
 }
 
-/* Owner counts of library handles (stdlib/core/rcbox.nu, Cell): a count
- * of 1 read by an owner that RELEASES means it is the ONLY owner — nobody
- * else holds a reference that could share or release concurrently — so the
- * release may skip the locked read-modify-write. _share returns p's count
- * before the share; _release returns 1 when the caller was the last owner
- * and must free. The load is seq_cst, as every access to a count is, so the
- * runs of this code are the interleavings of its instructions, and for
- * every one of them an owner that reads 1 is the only holder
- * (formal/B/ArcSteps.lean, `rc_sole`).
- *
- * A share takes no such shortcut: it is asked of a borrow as often as of
- * an owner (a handle cloned out of a shared Arc's payload, a Mutex a struct
- * every thread reads holds), and several threads can borrow the one owner's
- * handle at once. Each would read 1 and store 2, and the count would lose
- * all but one of their shares (h211). */
-long long nurl_rc_share(void *p) {
-    if (!p) return 0;
-    long long *c = (long long *)p;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, 1);
-#else
-    return __atomic_fetch_add(c, 1, __ATOMIC_SEQ_CST);
-#endif
-}
-
-long long nurl_rc_release(void *p) {
-    if (!p) return 0;
-    long long *c = (long long *)p;
-    /* (the builtin on every target, Windows too: a seq_cst load is a plain
-     * load instruction, where a volatile read is ordered by nothing) */
-    if (__atomic_load_n(c, __ATOMIC_SEQ_CST) == 1) return 1;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
-#else
-    return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
-#endif
-}
-
 /* Arc's two words (stdlib/std/arc.nu: [count][weak][value]).
  *
  * `count` is the strong handles. `weak` is the Weak handles plus one held
@@ -13391,8 +12970,7 @@ long long nurl_arc_weak_release(void *p) {
  * its globals for a compare-and-swap, which is why the slots live here.
  * SEQ_CST CAS; `id` is a small stable constant chosen by the module
  * (see stdlib/std/tls_server.nu for the registry of ids in use). */
-#define NURL_ONCE_SLOTS 64
-static long long nurl__once_slots[NURL_ONCE_SLOTS];
+NURL__SHARED long long nurl__once_slots[NURL_ONCE_SLOTS];
 long long nurl_once_slot(long long id, long long candidate) {
     if (id < 0 || id >= NURL_ONCE_SLOTS) return 0;
     long long *p = &nurl__once_slots[id];
@@ -13405,14 +12983,6 @@ long long nurl_once_slot(long long id, long long candidate) {
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return candidate;
     return expect;   /* the value already published */
 #endif
-}
-/* The value published in slot `id`, 0 while there is none: what a user asks
- * first, on every use. Acquire, so that what the value points at is seen as
- * it was when it was published; a copy of the value kept in a NURL global,
- * whose accesses are relaxed, does not give that on a weakly ordered CPU. */
-long long nurl_once_get(long long id) {
-    if (id < 0 || id >= NURL_ONCE_SLOTS) return 0;
-    return __atomic_load_n(&nurl__once_slots[id], __ATOMIC_ACQUIRE);
 }
 
 /* A Weak's upgrade (stdlib/std/arc.nu): one more strong owner, but only
@@ -13480,28 +13050,6 @@ void nurl_atomic_f64_max(void *p, double x) {
     long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
     while (x > nurl__f64_of(was) &&
            !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-}
-
-/* a[0..n) == b[0..n)? What two Strings, keys or slices of one length ask:
- * most are short, and those are two overlapping loads of each side with no
- * call. */
-long long nurl_bytes_same(const void *a, const void *b, long long n) {
-    const char *p = (const char *)a, *q = (const char *)b;
-    if (n >= 8) {
-        uint64_t x, y, z, w;
-        if (n > 16) return memcmp(p, q, (size_t)n) == 0;
-        memcpy(&x, p, 8); memcpy(&y, q, 8);
-        memcpy(&z, p + n - 8, 8); memcpy(&w, q + n - 8, 8);
-        return ((x ^ y) | (z ^ w)) == 0;
-    }
-    if (n >= 4) {
-        uint32_t x, y, z, w;
-        memcpy(&x, p, 4); memcpy(&y, q, 4);
-        memcpy(&z, p + n - 4, 4); memcpy(&w, q + n - 4, 4);
-        return ((x ^ y) | (z ^ w)) == 0;
-    }
-    if (n <= 0) return 1;
-    return ((p[0] ^ q[0]) | (p[n >> 1] ^ q[n >> 1]) | (p[n - 1] ^ q[n - 1])) == 0;
 }
 
 /* The `bytes` bytes at `p` will be written soon (core/vec.nu:
@@ -14458,7 +14006,7 @@ static void nurl__vec_drain_resume(void *rec) {
 #if defined(__has_attribute) && __has_attribute(no_sanitize)
 __attribute__((no_sanitize("address", "undefined")))
 #endif
-NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long from, long long to,
+NURL_TLS_FN NURL__SHARED void nurl__vec_drain_run(void *ctl, char *base, long long from, long long to,
                                             void (*elem_drop)(void*), long long elem_size, void *own,
                                             void *blk) {
     /* (The record first: nothing is then held in a register across the
@@ -14483,17 +14031,6 @@ NURL_TLS_FN static void nurl__vec_drain_run(void *ctl, char *base, long long fro
     }
     nurl_journal_forget_slot(&d);
     nurl__vec_drain_end(&d);
-}
-
-/* nurl_vec_drop for a Vec whose elements may run a destructor of the
- * program's own when they are dropped. */
-NURL_TLS_WRAP void nurl_vec_drop_dtor(void *ctl, void (*elem_drop)(void*), long long elem_size) {
-    if (!ctl) return;
-    if (__builtin_expect(NURL_TLS_LD(long long, nurl__jrnl_active) != 0, 0) && elem_drop) {
-        nurl__vec_drain_run(ctl, NULL, 0, 0, elem_drop, elem_size, NULL, NULL);
-        return;
-    }
-    nurl_vec_drop(ctl, elem_drop, elem_size);
 }
 
 /* nurl_vec_drop_range for such elements: a panic in one goes on with the
