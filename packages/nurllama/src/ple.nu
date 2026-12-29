@@ -136,7 +136,7 @@ $ `deps/gguf/src/gguf.nu`
 @ ple_reader Gguf gg i tab PleHash h ( Vec i ) toks i at i n i chunk i rb → PleReader {
     : ~ PleReader r ( ple_reader0 )
     : i nc / + n - chunk 1 chunk
-    : i cpus / + ( sys_cpu_count ) 1 2
+    : i cpus / + ( sys_available_parallelism ) 1 2
     : i nt0 ? < cpus PLE_THREADS cpus PLE_THREADS
     : i nt ? < nc nt0 nc nt0
     : i most / PLE_AHEAD * * * chunk ( ple_heads h ) rb ? < nt 1 1 nt

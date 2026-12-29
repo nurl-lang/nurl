@@ -11790,6 +11790,7 @@ $ `stdlib/core/slice.nu`
     : ~ i ld0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
+        = . . m ple_step waited 0
         // (a growing context grows for the whole prompt now, not a step at a
         // time part way through)
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
@@ -11846,7 +11847,6 @@ $ `stdlib/core/slice.nu`
         ( __lm_with h \ inout LlmImpl m → v {
             = ld1 . . m xc loads
             = stood . . m ple_step waited
-            = . . m ple_step waited 0
         } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
         ( string_push_int vm count )
