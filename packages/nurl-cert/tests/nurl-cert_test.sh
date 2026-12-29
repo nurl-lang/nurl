@@ -344,11 +344,11 @@ EOF2
     else bad "$n: the module way agrees with the combined check (lean rc $mrc)"; cat "$W"/*.log | head -5; fi
 done
 # A candidate (every constructor of its term is one elabIR builds) that
-# elabIR refuses (a Vec of Strings): the Elab.lean part of the one file
+# elabIR refuses (outside_elab.nu says why): the Elab.lean part of the one file
 # fails, and that only means no Elab.lean. The program is accepted, its
 # term the translator's, and the bundle verifies.
 P1="$TMP/c1"; mkdir -p "$P1"
-printf '$ `stdlib/core/vec.nu`\n\n@ main → i {\n    : ~ ( Vec String ) v ( vec_new [String] )\n    ^ ( vec_len [String] v )\n}\n' > "$P1/vs.nu"
+cp packages/nurl-cert/tests/outside_elab.nu "$P1/vs.nu"
 "$C" certify "$P1/vs.nu" "${CA[@]}" > "$P1/out" 2>&1; rc=$?
 ctors=$(sed -n 's/^: s ELAB_CTORS `\(.*\)`$/\1/p' packages/nurl-cert/src/claims.nu)
 cand=$(python3 - "$P1/vs.cert/Program.lean" "$ctors" <<'EOF2'
