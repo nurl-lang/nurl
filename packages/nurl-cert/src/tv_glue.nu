@@ -1638,7 +1638,9 @@ $ `tv_help.nu`
     ? & & ! is_ptr >= ek 0 > ( vec_len [TvPay] ( vec_at [( Vec TvPay )] . ctx pays ek ) ) 0 {
         ^ ? >= skip 0 none ( __tge_check f m ctx memo journal panics root by_addr none )
     } {}
-    ? & & ! stage == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
+    // (AGORA-1972: a helper known by a number says no type's name; what it loads says it)
+    : b nameless & == 0 ( string_len nm ) ( string_starts_with . f name `__nurl_rawdrop.` )
+    ? & & & ! stage ! nameless == 0 ( string_len mg ) ! ( __tg_names m nm root ) { ^ none } {}
     // the lines
     : TgSt st ( __tg_state f root by_addr )
     : ( Vec ( Vec TgLine ) ) bl ( vec_new [( Vec TgLine )] )
