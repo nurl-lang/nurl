@@ -119,6 +119,12 @@ $ `stdlib/hal/mmio.nu`
     TcpStack ts
     SockTab st
     ( Vec i ) peer  // cached "ip:port" per fd slot — see nurl_tcp_peer_addr
+    // Per fd slot, what its last read and its last write were told (-1: none
+    // yet), and the coroutine that write was of (__io_who; 0: it has read
+    // since) — see nurl_tcp_err_kind.
+    ( Vec i ) r_err
+    ( Vec i ) w_err
+    ( Vec i ) w_by
     // The waiter registry: who is parked on which fd. The waiters of
     // one fd are a chain, first come first; so are the free places.
     ( Vec Waiter ) waiters
@@ -166,6 +172,9 @@ unsafe @ __shim → *Shim {
     = . sh ts ( tstack_new . sh net & now 4294967295 )
     = . sh st ( sock_new . sh ts ( __lo_ip ) )
     = . sh peer ( vec_new [i] )
+    = . sh r_err ( vec_new [i] )
+    = . sh w_err ( vec_new [i] )
+    = . sh w_by ( vec_new [i] )
     = . sh waiters ( vec_new [Waiter] )
     = . sh w_first ( vec_new [i] )
     = . sh w_last ( vec_new [i] )
@@ -793,7 +802,55 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 
 // ── the ABI ──────────────────────────────────────────────────────
 
-@ nurl_tcp_err_kind i handle → i { ^ ( sock_err ( __tab ) handle ) }
+// What went wrong is asked for after the call, by the coroutine that made it,
+// while another may read from or write to the same connection: a caller is told
+// of its own call, as errno is a thread's.
+unsafe @ nurl_tcp_err_kind i handle → i {
+    : *Shim sh ( __shim )
+    : i slot - handle 3
+    ? && >= slot 0 < slot ( vec_len [i] . sh w_by ) {
+        ? == ( vec_at [i] . sh w_by slot ) ( __io_who ) { ^ ( vec_at [i] . sh w_err slot ) } {}
+        ? >= ( vec_at [i] . sh r_err slot ) 0 { ^ ( vec_at [i] . sh r_err slot ) } {}
+    } {}
+    ^ ( sock_err . sh st handle )
+}
+
+// The running coroutine, the main context included; never 0.
+unsafe @ __io_who → i { ^ + ( nurl_fiber_current ) 1 }
+
+unsafe @ __io_slot * Shim sh i conn → i {
+    : i slot - conn 3
+    ? < slot 0 { ^ -1 } {}
+    ~ <= ( vec_len [i] . sh w_by ) slot {
+        ( vec_push [i] . sh r_err -1 )
+        ( vec_push [i] . sh w_err -1 )
+        ( vec_push [i] . sh w_by 0 )
+    }
+    ^ slot
+}
+
+// A read of `conn` ends with `err` (0: none), and `answer` is what it answers.
+unsafe @ __read_ends i conn i err i answer → i {
+    : *Shim sh ( __shim )
+    : i slot ( __io_slot sh conn )
+    ? >= slot 0 {
+        : b _e ( vec_set [i] . sh r_err slot err )
+        // (only its own: another may write meanwhile)
+        ? == ( vec_at [i] . sh w_by slot ) ( __io_who ) { : b _w ( vec_set [i] . sh w_by slot 0 ) } {}
+    } {}
+    ^ answer
+}
+
+// … a write.
+unsafe @ __write_ends i conn i err i answer → i {
+    : *Shim sh ( __shim )
+    : i slot ( __io_slot sh conn )
+    ? >= slot 0 {
+        : b _e ( vec_set [i] . sh w_err slot err )
+        : b _w ( vec_set [i] . sh w_by slot ( __io_who ) )
+    } {}
+    ^ answer
+}
 
 @ nurl_tcp_get_fd i handle → i { ^ handle }
 
@@ -1017,12 +1074,12 @@ unsafe @ nurl_tcp_read i conn s buf i cap → i {
         : i n ( sock_read st conn tmp cap ( __ms ) )
         ? > n 0 {
             ( nurl_memcpy buf # s ( vec_data [u] tmp ) n )
-            ^ n
+            ^ ( __read_ends conn 0 n )
         } {}
-        ? == n 0 { ^ 0 } {}
+        ? == n 0 { ^ ( __read_ends conn 0 0 ) } {}
         : i err - 0 n
-        ? != err ( sock_err_again ) { ^ -1 } {}
-        ? == ( __should_retry conn 0 ) 0 { ^ -1 } {}
+        ? != err ( sock_err_again ) { ^ ( __read_ends conn err -1 ) } {}
+        ? == ( __should_retry conn 0 ) 0 { ^ ( __read_ends conn err -1 ) } {}
     }
     ^ -1
 }
@@ -1044,9 +1101,11 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
     // and one release, and NURL has no `break` to jump to it from.
     : ~ i sent 0
     : ~ i rc -1
+    : ~ i told 0
     : ~ b again T
     ~ again {
         ? == ( sock_write_wait_ms st conn ( monotonic_ns ) ) 0 {
+            = told ( sock_err_again )
             = rc ? > sent 0 sent -1
             = again F
         } {
@@ -1063,10 +1122,12 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
             } {
                 : i err - 0 n
                 ? != err ( sock_err_again ) {
+                    = told err
                     = rc ? > sent 0 sent -1
                     = again F
                 } {
                     ? == ( __should_retry conn 1 ) 0 {
+                        = told err
                         = rc ? > sent 0 sent -1
                         = again F
                     } {}
@@ -1074,7 +1135,7 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
             }
         }
     }
-    ^ rc
+    ^ ( __write_ends conn told rc )
 }
 
 unsafe @ nurl_tcp_read_nowait i conn * u buf i len → i {
@@ -1088,7 +1149,7 @@ unsafe @ nurl_tcp_read_nowait i conn * u buf i len → i {
 
 unsafe @ nurl_tcp_write_nowait i conn * u buf i len → i {
     : SockTab st ( __tab )
-    ? == ( sock_write_wait_ms st conn ( monotonic_ns ) ) 0 { ^ -1 } {}
+    ? == ( sock_write_wait_ms st conn ( monotonic_ns ) ) 0 { ^ ( __write_ends conn ( sock_err_again ) -1 ) } {}
     : b previous ( sock_is_nonblock st conn )
     ( sock_set_nonblock st conn T )
     : i written ( nurl_tcp_write conn buf len )
@@ -1209,8 +1270,14 @@ unsafe @ nurl_tcp_peer_addr i conn → s {
     ^ # s a
 }
 
+// What is kept beside a number whose socket closes: the next one of that number
+// has read and written nothing yet.
 unsafe @ __peer_forget * Shim sh i conn → v {
     : i slot - conn 3
+    ? && >= slot 0 < slot ( vec_len [i] . sh w_by ) {
+        : b _r ( vec_set [i] . sh r_err slot -1 )
+        : b _w ( vec_set [i] . sh w_by slot 0 )
+    } {}
     ? || < slot 0 >= slot ( vec_len [i] . sh peer ) { ^ } {}
     : i cached ?? ( vec_get [i] . sh peer slot ) { T x → x F → 0 }
     ? == cached 0 { ^ } {}
