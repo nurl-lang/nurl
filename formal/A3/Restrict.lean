@@ -173,6 +173,7 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
   | copy hy => exact ⟨_, .copy hy, rfl, rfl, rfl⟩
   | borrowOwn hy => exact ⟨_, .borrowOwn hy, rfl, rfl, rfl⟩
   | borrowBor hy => exact ⟨_, .borrowBor hy, rfl, rfl, rfl⟩
+  | lent hy hz => exact ⟨_, .lent hy hz, rfl, rfl, rfl⟩
   | «at» hn hv he => exact ⟨_, .at hn (VecOf.restrict hv hav hp) (Eval.restrict he hav hp), rfl, rfl, rfl⟩
   | atOOB hv he hn => exact ⟨_, .atOOB (VecOf.restrict hv hav hp) (Eval.restrict he hav hp) hn, trivial⟩
   | view hv => exact ⟨_, .view (VecOf.restrict hv hav hp), rfl, rfl, rfl⟩

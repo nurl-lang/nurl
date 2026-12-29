@@ -4135,7 +4135,49 @@ $ `marks.nu`
     ^ body
 }
 
+// (AGORA-1644) Is the literal bound to `dest` one of lent parts? Handed back
+// as it is by a function whose result is a lend on every call
+// (`resOwn := false`): what it names is its caller's, so nothing moves into
+// it, and it is a borrow of all that they are (A2's `Rhs.lent`). (Not a
+// struct with a destructor, which has an owner. C.Elab's lentLitB.)
+@ __lent_lit TlMod m inout TlSt t i dest → b {
+    ? | | . t res_own g_tl_vals == dest ( __nil ) { ^ F } {}
+    ? ( __is_dtor m ( __vty m . t p dest ) ) { ^ F } {}
+    ^ ( __agg_ret m t dest )
+}
+
+// (AGORA-1644) A literal's right-hand side `r` as one of lent parts: `pair`,
+// and `inl`, `inr` and `fold` of the one variable they name. (C.Elab's
+// lentRhs.)
+@ __lent_rhs s r → String {
+    ? ( __sw r `.pair ` ) { ^ ( __f1 `.lent %` r ) } {}
+    : b l ( __sw r `.inl ` )
+    : b f ( __sw r `.fold ` )
+    ? ! | | l f ( __sw r `.inr ` ) { ^ ( string_from r ) } {}
+    : ( Slice u ) b ( slice_of_str r )
+    : i n ( slice_len [u] b )
+    // `.inl <v> <type>`, `.fold <v> <type>`; `.inr <type> <v>`
+    : ~ i k ? l 5 ? f 6 - n 1
+    ? | l f { ~ & < k n != ( slice_byte b k ) 32 { = k + k 1 } } { ~ & > k 0 != ( slice_byte b k ) 32 { = k - k 1 } }
+    : String v ? | l f ( __sl r ? l 5 6 k ) ( __from r + k 1 )
+    : String ty ? | l f ( __from r + k 1 ) ( __sl r 5 k )
+    ^ ( __f4 `.lent (% %) % %` ? l `.inl` ? f `.roll` `.inr` ( string_data ty ) ( string_data v ) ( string_data v ) )
+}
+
+// A right-hand side (`__rhs_in`), a literal of lent parts as one.
 @ __rhs TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
+    ? | ! ( __eq ( __rw m t r off 0 ) `agg` ) ! ( __lent_lit m t dest ) { ^ ( __rhs_in m t r off dest has_pre pre assign ) } {}
+    : i n0 ( vec_len [i] . pre t )
+    : String rv \ ( __rhs_in m t r off dest has_pre pre assign )
+    : ~ i k n0
+    ~ < k ( vec_len [i] . pre t ) {
+        ( vec_put [String] . pre r k ( __lent_rhs ( string_data ( vec_at [String] . pre r k ) ) ) )
+        = k + k 1
+    }
+    ^ ( __ok ( __lent_rhs ( string_data rv ) ) )
+}
+
+@ __rhs_in TlMod m inout TlSt t i r i off i dest b has_pre Pre pre b assign → !String String {
     = g_tl_chk F
     : i p . t p
     : s k ( __rw m t r off 0 )
@@ -5843,6 +5885,12 @@ $ `marks.nu`
     : i p . t p
     : i y ( __pint_from op 1 )
     : s irty ( __vtyd m p y `` )
+    // (AGORA-1644) a literal of lent parts: a borrow of what it names
+    ? ( __lent_lit m t dest ) {
+        : i c ( __fresh t )
+        ( __cp_add t c ( __f1 `.var %` ( string_data ( __ns x ) ) ) ( string_new ) )
+        ^ @ !i String { T c }
+    } {}
     // (AGORA-1187) a slice literal's binding given to a struct literal's
     // field of a slice of numbers: nurlc copies it in (__nurl_clone_sl),
     // and the binding keeps its own buffer (__slice_lit_bind's `agg` use)
@@ -7920,6 +7968,23 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-1644) Is what holds the result `x` of a call a binding that codegen
+// linked to no owner (CORE_VF_UNLINKED), `x` itself or the one that takes it
+// on by `use`? (C.Elab's unlinkedB.)
+@ __unlinked TlMod m i p i x → b {
+    ? < x 0 { ^ F } {}
+    ? != 0 & ( __vflags_raw m p x ) 4096 { ^ T } {}
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
+            ? == ( __pint_from ( __wd m p l 3 ) 1 ) x { ^ != 0 & ( __vflags_raw m p ( __nid ( __wd m p l 1 ) ) ) 4096 } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
 // (AGORA-1105) A call of a function whose result lends an argument whole
 // (__lends_whole), at line r, binding core variable `x` (-1: none): is it
 // one where A2's reading, a view of the arguments held as long as the
@@ -7939,8 +8004,18 @@ $ `marks.nu`
 //   nurlc copies it or hands it over. With `unl` (`vec_at`'s element,
 //   AGORA-1301) a binding codegen linked to no owner is a view, not owned,
 //   and the element is not handed back.
+// - (AGORA-1644) so is the result of a function that lends on every call
+//   (`ret_borrow=1`, no `ret_alias`, no `retdyn`: a literal of lent parts,
+//   a part of an argument), whatever its binding's flag: that says only that
+//   a store replacing the owner hands the binding nothing; the binding asks at run time whether the value is its own,
+//   and the callee answers no. A field of it is read where the callee reads
+//   it, and what a `match` binds of it as it is.
 @ __lent_taken TlMod m inout TlSt t i r i off s f i x b unl → String {
     : i p . t p
+    : b lit & & ! unl ( __eq ( __sval m f `ret_borrow` `` ) `1` ) & ! ( __shas m f `ret_alias` ) ! ( __eq ( __sval m f `retdyn` `` ) `1` )
+    // (what binds it is linked to no owner: a store replacing one hands it
+    // nothing, and ends the borrow, as A2's `assign` does)
+    : b loose & lit ( __unlinked m p x )
     : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
     : i n ( __pcount ( __rw m t r off 2 ) )
     : i nw ( __lnw m p r )
@@ -7960,7 +8035,7 @@ $ `marks.nu`
             ? & ! unl ! ( __vref op ) { ^ ( __f2 `a field of a struct (%) lent back by %` op f ) } {}
             : ~ i l 0
             ~ < l nl {
-                ? & >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) ( __within op ( __wd m p l 1 ) ) {
+                ? & & ! loose >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) ( __within op ( __wd m p l 1 ) ) {
                     ^ ( __f1 `an argument lent by % given a new value, which hands its old one over` f )
                 } {}
                 = l + l 1
@@ -7975,7 +8050,7 @@ $ `marks.nu`
     // `vec_at`'s element, which codegen neither copies into it nor releases
     // through it; a store replacing the Vec, which would hand such a binding
     // nothing, is refused above)
-    ? & ! unl != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
+    ? & & ! unl ! lit != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
     // the variables holding the result: `x`, and what binds it by `use`
     : ( Vec i ) hold ( vec_new [i] )
     ( vec_push [i] hold x )
@@ -7988,8 +8063,17 @@ $ `marks.nu`
                 : s op ( __wd m p l 3 )
                 ? & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) {
                     : i y ( __pint ( __wd m p l 1 ) )
-                    ? & ! unl != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
+                    ? & & ! unl ! lit != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
                     ? ! ( __in hold y ) { ( vec_push [i] hold y ) = changed T } {}
+                } {}
+            } {}
+            // (what a `match` binds of a literal of lent parts, but a number)
+            ? & & lit >= ( __nw m p l ) 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `payload` ) {
+                : s op ( __wd m p l 3 )
+                : i y ( __nid ( __wd m p l 1 ) )
+                ? & & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) & ! ( __in hold y ) ! ( __int_ty ( __vtyd m p y `` ) ) {
+                    ( vec_push [i] hold y )
+                    = changed T
                 } {}
             } {}
             = l + l 1
@@ -8014,7 +8098,8 @@ $ `marks.nu`
                     = ok | | ! unl < sl 0 ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
                 } {}
                 // (…or read by an operator)
-                ? & & unl >= sl 0 | & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `scalar` ) & ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `scalar` ) { = ok T } {}
+                ? & & lit < sl 0 | & == k 1 ( __eq w0 `match` ) & & == k 3 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `payload` ) { = ok T } {}
+                ? & & | unl lit >= sl 0 | & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `scalar` ) & ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `scalar` ) { = ok T } {}
                 ? & == k 1 ( __eq w0 `drop` ) { = ok T } {}
                 // (`vec_at`'s element handed back, `unl`: the function's
                 // result lends its parameter's handle and buffer, `.view` and
@@ -8036,7 +8121,7 @@ $ `marks.nu`
                 : ~ i ci -1
                 ? & ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `call` ) { = ci 3 } {}
                 ? & ( __eq w0 `eval` ) & >= lw 3 ( __eq ( __wd m p l 1 ) `call` ) { = ci 2 } {}
-                ? & >= ci 0 & | unl < sl 0 >= k + ci 2 {
+                ? & >= ci 0 & | | unl lit < sl 0 >= k + ci 2 {
                     : s cf ( __wd m p l ci )
                     : i aj - k + ci 2
                     : i cfi ( __mget . m names cf )

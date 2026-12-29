@@ -1280,9 +1280,6 @@ theorem wf_append {Γ : Ctx} {a b : List Dep}
   · exact ha r hr
   · exact hb r hr
 
-theorem bor_vdeps (E : Entry) (h : E.mode = .bor) : E.vdeps = E.path ++ E.held := by
-  simp [Entry.vdeps, h, Mode.ownSlot]
-
 theorem slot_val_eq {m : Mem} {y : Var} {o : Bool} {v w : Val}
     (h1 : m.st y = some ⟨o, some v⟩) (h2 : m.st y = some ⟨o, some w⟩) : v = w := by
   rw [h1] at h2; cases h2; rfl
@@ -1304,6 +1301,168 @@ theorem out_copyBor {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} 
   held := hi.held y E _ v hy hl hv rfl
   pkgs := hi.pkgs y _ v hv rfl
   pkgFree i hn := hi.pkgFree y E _ _ hy (Or.inl hl) hv i hn
+
+/-! AGORA-1644: a literal of lent parts (`RhsT.lent`). -/
+
+theorem ValOK.lends {m : Mem} {E : Entry} {v : Val} (h : ValOK m E.ty v E.path E.held) :
+    ValOK m E.ty v (E.lends E.path) (E.lends E.held) := by
+  by_cases ht : E.ty = .int
+  · rw [ht] at h ⊢; obtain ⟨n, rfl⟩ := valOK_int.mp h; exact .int
+  · rw [Entry.lends_eq ht, Entry.lends_eq ht]; exact h
+
+theorem Shape.bare {k : Shape} {v w x : Val} (h : Bare x (k.val v w))
+    (h1 : ∀ a b, x ≠ .pair a b) (h2 : ∀ a, x ≠ .inl a) (h3 : ∀ a, x ≠ .inr a) :
+    Bare x v ∨ (k = .pair ∧ Bare x w) := by
+  cases k with
+  | roll σ => exact Or.inl h
+  | pair =>
+    cases h
+    · exact absurd rfl (h1 _ _)
+    · exact Or.inl ‹_›
+    · exact Or.inr ⟨rfl, ‹_›⟩
+  | inl b =>
+    cases h
+    · exact absurd rfl (h2 _)
+    · exact Or.inl ‹_›
+  | inr a =>
+    cases h
+    · exact absurd rfl (h3 _)
+    · exact Or.inl ‹_›
+
+theorem out_lent {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Shape} {y z : Var} {Ey Ez : Entry} {v w : Val}
+    (hy : Γ y = some Ey) (hly : Ey.live = true) (hmy : Ey.mode = .bor)
+    (hz : Γ z = some Ez) (hlz : Ez.live = true) (hmz : Ez.mode = .bor)
+    (hfl : Ey.ty.sliceFlat = true ∧ Ez.ty.sliceFlat = true) (hk : k.okB Ey.ty = true)
+    (hv : m.st y = some ⟨false, some v⟩) (hw : m.st z = some ⟨false, some w⟩) :
+    RhsOut m Γ (lentE k Ey Ez) (k.val v w) false := by
+  have oy := out_copyBor hi hy hly hmy hv
+  have oz := out_copyBor hi hz hlz hmz hw
+  have vy := (oy.valBor hmy).lends
+  have vz := (oz.valBor hmz).lends
+  -- a part with something in it that no number is, is of no number's type
+  have ny : ∀ x, Sub x v → (∀ n, x ≠ .int n) → Ey.ty ≠ .int := by
+    intro x hx hn ht
+    have h := oy.valBor hmy; rw [ht] at h; obtain ⟨n, rfl⟩ := valOK_int.mp h
+    cases hx; exact hn _ rfl
+  have nz : ∀ x, Sub x w → (∀ n, x ≠ .int n) → Ez.ty ≠ .int := by
+    intro x hx hn ht
+    have h := oz.valBor hmz; rw [ht] at h; obtain ⟨n, rfl⟩ := valOK_int.mp h
+    cases hx; exact hn _ rfl
+  constructor
+  case own => rfl
+  case mode => exact Or.inr rfl
+  case live => rfl
+  case valOwn => intro h; cases h
+  case shares => intro h; cases h
+  case tyok => cases k <;> simp_all [lentE, Ty.ok, oy.tyok, oz.tyok]
+  case wf =>
+    intro _ r hr
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+    rcases mem_lentE_vdeps hmy hmz hd with ⟨hn, h⟩ | ⟨hn, h⟩
+    · exact oy.wf hn _ (List.mem_map_of_mem h)
+    · exact oz.wf hn _ (List.mem_map_of_mem h)
+  case valBor =>
+    intro _
+    have sy : ∀ Z X : List Dep, Ey.lends Ey.path ⊆ (Ey.lends Ey.path ++ Z) ++ X :=
+      fun _ X d h => List.mem_append_left _ (List.mem_append_left _ h)
+    have sz : ∀ X : List Dep, Ez.lends Ez.path ⊆ (Ey.lends Ey.path ++ Ez.lends Ez.path) ++ X :=
+      fun X d h => List.mem_append_left _ (List.mem_append_right _ h)
+    have hyl : ∀ Z : List Dep, Ey.lends Ey.held ⊆ Ey.lends Ey.held ++ Z := fun _ => List.subset_append_left _ _
+    have hzl : Ez.lends Ez.held ⊆ Ey.lends Ey.held ++ Ez.lends Ez.held := List.subset_append_right _ _
+    cases k with
+    | pair => exact .pair (vy.mono (sy _ _) (hyl _)) (vz.mono (sz _) hzl)
+    | roll σ =>
+      simp only [Shape.okB, Bool.and_eq_true, decide_eq_true_eq] at hk
+      have := vy.mono (List.subset_append_left _ []) (hyl [])
+      rw [← hk.2] at this; exact valOK_undtor.mp this
+    | inl b => exact .inl (vy.mono (sy _ _) (hyl _))
+    | inr a => exact .inr (vy.mono (sy _ _) (hyl _))
+  case names =>
+    intro _ d hd b t hdk
+    rcases mem_lentE_vdeps hmy hmz hd with ⟨hn, h⟩ | ⟨hn, h⟩
+    · exact oy.names (Or.inl hn) d h b t hdk
+    · exact oz.names (Or.inl hn) d h b t hdk
+  case held =>
+    have hly' : NamesIn v (Ey.lends Ey.held) := by
+      intro c hc
+      by_cases ht : Ey.ty = .int
+      · have h := oy.valBor hmy; rw [ht] at h; obtain ⟨n, rfl⟩ := valOK_int.mp h
+        simp [Val.names] at hc
+      · rw [Entry.lends_eq ht]; exact oy.held c hc
+    have hlz' : NamesIn w (Ez.lends Ez.held) := by
+      intro c hc
+      by_cases ht : Ez.ty = .int
+      · have h := oz.valBor hmz; rw [ht] at h; obtain ⟨n, rfl⟩ := valOK_int.mp h
+        simp [Val.names] at hc
+      · rw [Entry.lends_eq ht]; exact oz.held c hc
+    intro c hc
+    cases k with
+    | pair =>
+      rcases List.mem_append.mp (by simpa [Val.names] using hc : c ∈ v.names ++ w.names) with h | h
+      · exact List.mem_append_left _ (hly' c h)
+      · exact List.mem_append_right _ (hlz' c h)
+    | roll σ => exact List.mem_append_left _ (hly' c hc)
+    | inl b => exact List.mem_append_left _ (hly' c (by simpa [Val.names] using hc))
+    | inr a => exact List.mem_append_left _ (hly' c (by simpa [Val.names] using hc))
+  case pkgs =>
+    intro fs te ms e cs hs
+    cases k with
+    | roll σ => exact oy.pkgs _ _ _ _ _ hs
+    | pair =>
+      cases hs
+      · exact oy.pkgs _ _ _ _ _ ‹_›
+      · exact oz.pkgs _ _ _ _ _ ‹_›
+    | inl b => cases hs; exact oy.pkgs _ _ _ _ _ ‹_›
+    | inr a => cases hs; exact oy.pkgs _ _ _ _ _ ‹_›
+  case pkgFree =>
+    intro i hn
+    -- an address the literal names is named by a part of it that is no number,
+    -- and is reached there through no more than through the literal
+    have cy : ∀ {D : List Dep}, Ey.ty ≠ .int → (Ey.lends D) = D := Entry.lends_eq
+    have cz : ∀ {D : List Dep}, Ez.ty ≠ .int → (Ez.lends D) = D := Entry.lends_eq
+    have clean : ∀ {A B C D : List Dep}, CleanDeps Γ ((A ++ B) ++ (C ++ D)) → CleanDeps Γ (A ++ C) ∧ CleanDeps Γ (B ++ D) := by
+      intro A B C D h
+      exact ⟨h.sub (List.append_subset.mpr ⟨fun _ h => List.mem_append_left _ (List.mem_append_left _ h),
+          fun _ h => List.mem_append_right _ (List.mem_append_left _ h)⟩),
+        h.sub (List.append_subset.mpr ⟨fun _ h => List.mem_append_left _ (List.mem_append_right _ h),
+          fun _ h => List.mem_append_right _ (List.mem_append_right _ h)⟩)⟩
+    have noView : ∀ i o l, k.val v w ≠ .view i o l := by
+      intro i o l
+      cases k with
+      | roll σ =>
+        -- (what a recursive type unfolds to is a struct or an enum)
+        intro he
+        simp only [Shape.okB, Bool.and_eq_true, decide_eq_true_eq] at hk
+        have hok := oy.valBor hmy
+        rw [← hk.2, show v = .view i o l from he] at hok
+        cases σ with
+        | mus a b => simp only [Ty.undtor] at hok; cases hok
+        | mup a b => simp only [Ty.undtor] at hok; cases hok
+        | _ => simp [Ty.isMu] at hk
+      | _ => simp
+    rcases hn with ⟨_, hc, h⟩ | ⟨_, hc, o, l, h⟩ | ⟨_, hc, c, r, T, t, d, es, h, hr, hs, hvw⟩ | ⟨h, _⟩
+    · rcases h with ⟨c, h0, rfl⟩ | ⟨o, l, h⟩
+      · rcases Shape.bare h0 (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
+        · have ht := ny _ hb.sub (by simp)
+          exact oy.pkgFree _ (Or.inl ⟨Or.inl hmy, by have := hc.left; rwa [cy ht] at this, Or.inl ⟨_, hb, rfl⟩⟩)
+        · have ht := nz _ hb.sub (by simp)
+          exact oz.pkgFree _ (Or.inl ⟨Or.inl hmz, by have := hc.right; simp only [Shape.snd] at this; rwa [cz ht] at this, Or.inl ⟨_, hb, rfl⟩⟩)
+      · exact absurd h (noView _ _ _)
+    · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
+      · have ht := ny _ hb.sub (by simp)
+        exact oy.pkgFree _ (Or.inr (Or.inl ⟨Or.inl hmy, by have := (clean hc).1; rwa [cy ht, cy ht] at this, o, l, hb⟩))
+      · have ht := nz _ hb.sub (by simp)
+        exact oz.pkgFree _ (Or.inr (Or.inl ⟨Or.inl hmz, by have := (clean hc).2; simp only [Shape.snd] at this; rwa [cz ht, cz ht] at this, o, l, hb⟩))
+    · rcases h with h | ⟨o', l', h⟩
+      · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
+        · have ht := ny _ hb.sub (by simp)
+          exact oy.pkgFree _ (Or.inr (Or.inr (Or.inl ⟨Or.inl hmy, by have := hc.left; rwa [cy ht] at this,
+            c, r, T, t, d, es, Or.inl hb, hr, hs, hvw⟩)))
+        · have ht := nz _ hb.sub (by simp)
+          exact oz.pkgFree _ (Or.inr (Or.inr (Or.inl ⟨Or.inl hmz, by have := hc.right; simp only [Shape.snd] at this; rwa [cz ht] at this,
+            c, r, T, t, d, es, Or.inl hb, hr, hs, hvw⟩)))
+      · exact absurd h (noView _ _ _)
+    · cases h
 
 /-- A borrow of a whole binding `y` (`var` of a borrowed parameter, or
     `borrow`): its handle, or its view if it is a slice. -/

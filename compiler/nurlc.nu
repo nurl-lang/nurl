@@ -5443,7 +5443,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // The token a value is judged by: its own (__value_tt), or — for a block —
 // what its tail began with (g_blk_tail_eff): a call's, a join's (agora #189).
 @ __val_eff_tt i tt → i {
-    ? == tt TT_LBRACE { ? | | == g_blk_tail_eff TT_LPAREN == g_blk_tail_eff TT_QUEST == g_blk_tail_eff TT_QUESTQUEST { ^ g_blk_tail_eff } {} } {}
+    ? == tt TT_LBRACE { ? || || || == g_blk_tail_eff TT_LPAREN == g_blk_tail_eff TT_QUEST == g_blk_tail_eff TT_QUESTQUEST == g_blk_tail_eff TT_LBRACK { ^ g_blk_tail_eff } {} } {}
     ^ tt
 }
 // The scope depth of the binding the next `?` / `??` hands its value to,
@@ -47528,7 +47528,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     // (A block's value is its last statement's; a literal there is no call's
     // argument, and owns all that it holds.)
     : ~ i et ( __val_eff_tt tt )
-    ? == et TT_LBRACE { = et ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ? == et TT_AT { ^ ( nurl_str_cat `true` `` ) } {} } {}
+    ? == et TT_LBRACE { = et ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ? ( __tt_makes et ) { ^ ( nurl_str_cat `true` `` ) } {} } {}
     : ~ s own ``
     ? == et TT_LPAREN {
         ? || == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms et ) { = own ( mem_call_retown syms cg ) } {}
@@ -56314,6 +56314,39 @@ unsafe @ __kw_trim s raw → s {
     ^ ( nurl_str_slice raw 0 n )
 }
 
+// What a call that names its arguments out of order publishes of itself, for whoever
+// takes its result: its callee, and the bindings `phi` that a join in an argument may
+// select. (No argument is a name there: that is refused.) The rest is cleared. Left as
+// it was, it spoke of the call before this one, and a binding of `( same k: 1 x: ? c a
+// ( mk ) )` asked that one whether it lends. AGORA-1979.
+@ __kw_call_facts i syms s cn s phi → v {
+    ( nurl_sym_def syms `__last_call_ret_param_idents__` `` )
+    ( nurl_sym_def syms `__last_phi_idents__` `` )
+    ( nurl_sym_def syms `__last_call_part_idents__` `` )
+    ( nurl_sym_def syms `__last_call_lend_idents__` `` )
+    ( nurl_sym_def syms `__last_call_args__` `` )
+    ( nurl_sym_def syms `__last_call_argcalls__` `` )
+    ( nurl_sym_def syms `__last_call_ref_args__` `` )
+    ( nurl_sym_def syms `__last_call_param_args__` `` )
+    ( nurl_sym_def syms `__last_call_lend_key__` ( nurl_str_cat3 cn ` ` cn ) )
+    ( nurl_sym_def syms `__last_call_forward__` ? && == 0 ( nurl_sym_len g_fn_compiled cn ) ( __summarised_callee syms cn cn ) ( nurl_str_cat3 cn ` ` cn ) `` )
+    ? | != 0 ( nurl_str_len phi ) != 0 g_call_jphi_set {
+        ( nurl_sym_set_deep syms `__last_call_join_phi__` phi )
+        = g_call_jphi_set ? == 0 ( nurl_str_len phi ) 0 1
+    } {}
+    = g_call_lend_unnamed F
+    = g_call_lend_unk == 0 ( nurl_sym_len g_fn_compiled cn )
+    = g_call_may_lend T
+    = g_call_plain F
+    ? != 0 g_call_hold_set { ( nurl_sym_set syms `__last_call_hold_ms__` `` ) = g_call_hold_set 0 } {}
+    = g_call_roots `` = g_call_lend_roots `` = g_call_lroots `` = g_call_proots ``
+    ? != 0 g_clo_lend_set { ( nurl_sym_def syms `__last_call_clo_lend_idents__` `` ) = g_clo_lend_set 0 } {}
+    ? != 0 g_clo_eff_set { ( nurl_sym_def syms `__last_call_clo_effects__` `` ) = g_clo_eff_set 0 } {}
+    ? != 0 g_clo_cap_set { ( nurl_sym_def syms `__last_call_clo_cap_idents__` `` ) = g_clo_cap_set 0 } {}
+    ? != 0 g_call_retms_set { ( nurl_sym_def syms `__last_call_ret_ms__` `` ) = g_call_retms_set 0 } {}
+    ? != 0 g_udargs_set { ( nurl_sym_def syms `__last_call_udargs__` `` ) = g_udargs_set 0 } {}
+}
+
 // argstr piece for parameter k that was not supplied: its default, or a
 // missing-argument error.
 @ __kw_default_or_die i lex i syms i cg s fname i k → s {
@@ -56382,6 +56415,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     : ~ s raw_lends ``
     : ~ s lend_one ``
     : ~ s lend_part ``
+    : ~ s kw_phi ``
     : ~ s lend_idx ``
     : ~ s string_transfers ``
     : i origin_result ( origin_new )
@@ -56454,6 +56488,17 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
             ( nurl_sym_def syms `__agg_blk_call__` ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) )
         } {}
         : ~ s av ( gen_operand lex syms cg )
+        // (What the argument is judged by for what it leaves to drop, as a positional
+        // one is: the call or the slice's literal its block ends in, and whose a
+        // join's value is. AGORA-1979.)
+        : i __kw_eff ( __val_eff_tt origin_tt )
+        : i __kw_tmp ? ! __kw_blk origin_tt ? | == __kw_eff TT_LPAREN == __kw_eff TT_LBRACK __kw_eff
+        ? && && == g_blk_tail_eff TT_DOT == 0 ( nurl_str_len g_blk_froot ) != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) TT_DOT origin_tt
+        : s __kw_join ? | == __kw_eff TT_QUEST == __kw_eff TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_own__` ) `` ) ``
+        // (…and the bindings that it may select, or that its block ends in.)
+        ? | == __kw_eff TT_QUEST == __kw_eff TT_QUESTQUEST { = kw_phi ( __word_union kw_phi ( nurl_sym_get syms `__last_phi_idents__` ) ) } {
+            ? && __kw_blk ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { = kw_phi ( __word_union kw_phi ( nurl_sym_get syms `__tail_first_val__` ) ) } {}
+        }
         ? g_ab_lit { = origin_tt TT_AT } {}
         : b __kw_lit == origin_tt TT_AT
         = g_ab_at __ab_at0
@@ -56567,7 +56612,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         // A String / Vec / struct temporary: the same rule as a positional
         // argument's.
         ? != 0 ( nurl_str_len __kw_own ) { ( nurl_sym_def syms `__argtmp_litown__` __kw_own ) = g_arg_litown_set 1 } {}
-        ( mem_arg_temps lex syms cg fname fname slot origin_tt at av F __kwn )
+        ? != 0 ( nurl_str_len __kw_join ) { ( nurl_sym_def syms `__argtmp_joinown__` __kw_join ) = g_arg_join_set 1 } {}
+        ( mem_arg_temps lex syms cg fname fname slot ? __kw_lit origin_tt __kw_tmp at av F __kwn )
         : s __at_o ? != 0 & g_argtmp_set 4 ( nurl_sym_get syms `__argtmp_owned__` ) ``
         ? != 0 ( nurl_str_len __at_o ) { = owned_temps ? == 0 ( nurl_str_len owned_temps ) ( nurl_str_cat __at_o `` ) ( nurl_str_cat3 owned_temps ` ` __at_o ) } {}
         : s __at_1 ? != 0 & g_argtmp_set 1 ( nurl_sym_get syms `__argtmp_one__` ) ``
@@ -56615,7 +56661,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     // Result metadata: the same side-channels every other call path
     // publishes (one helper, so none can omit a marker).
     ( mem_propagate_call_ret_markers syms fname )
-    ( nurl_sym_def syms `__last_call_ret_param_idents__` `` )
+    ( __kw_call_facts syms fname kw_phi )
     ( origin_set syms `__last_call_ret_param_idents__` origin_result )
     : s rl ( nurl_sym_get syms fname )
     : s rlt ? == 0 ( nurl_str_len rl ) `i64` rl
@@ -56635,6 +56681,9 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     ( mem_capture_hown syms cg fname `` rlt )
     ( mem_raw_lendback syms cg fname raw_lends res rlt )
     = res ( mem_own_lendback syms cg fname res rlt lend_one lend_part lend_idx )
+    // (A closure it hands back is the caller's, as after a call in declared order:
+    // `( mk b: 1 a: 2 )` left its environment to no one. AGORA-1979.)
+    ? ( __is_closure_ty rlt ) { = res ( mem_retclo_take_call syms cg res rlt fname argstr F ) } {}
     ( mem_call_temps_end syms cg owned_temps closure_envs_free res rlt F )
     ( nurl_set_last_type rlt )
     ^ res
@@ -62098,7 +62147,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // string_concat s s ) } )` released the concatenation nowhere —
         // agora #628. What the block bound lives on to the end of the
         // enclosing scope, so a lend out of it is good for the call.)
-        ( mem_arg_temps lex syms cg call_name fname arg_idx ? & == bck_arg_tt TT_LBRACE == arg_eff_tt TT_LPAREN TT_LPAREN bck_arg_tt at av __callee_shadowed == arg_wrap_named 1 )
+        ( mem_arg_temps lex syms cg call_name fname arg_idx ? & == bck_arg_tt TT_LBRACE | == arg_eff_tt TT_LPAREN == arg_eff_tt TT_LBRACK arg_eff_tt bck_arg_tt at av __callee_shadowed == arg_wrap_named 1 )
         : s __at_o ? != 0 & g_argtmp_set 4 ( nurl_sym_get syms `__argtmp_owned__` ) ``
         // …and an owner made right in the argument, released after the call
         // (a temporary: `__argtmp_owned__`), handed beside a container to a
@@ -77876,7 +77925,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     // every arm lends. And a value block that ends in a call which answers for
     // its result, mem_blk_tail_call_own, next, or in a field of something that
     // keeps it.)
-    ? | & ( __is_handle_ty ty ) ! | | == rhs_tt TT_LPAREN ( __tt_makes rhs_tt ) ( is_ident_tok rhs_tt )
+    ? | & ( __is_handle_ty ty ) ! | | == rhs_tt TT_LPAREN ( __tt_makes ( __arm_eff_tt syms rhs_tt ) ) ( is_ident_tok rhs_tt )
     | & | == rhs_tt TT_QUEST == rhs_tt TT_QUESTQUEST | ( __is_handle_ty ( __udrop_regty ty ) ) ( __nc_drop_ty ty )
     & & == rhs_tt TT_LBRACE ( __blk_tail_lends syms cg ) | ( __is_handle_ty ( __udrop_regty ty ) ) ( __nc_drop_ty ty )
     { ( mem_udrop_flag_set syms cg ptr `0` ) ( __sb syms ptr `1` ) }
@@ -112537,6 +112586,19 @@ unsafe @ gen_cast i lex i syms i cg → s {
     ^ ( nurl_str_cat inner_tfo `` )
 }
 
+// Does token `tt` start an expression whose value is made elsewhere than in a call:
+// a block, a `?`, a `??`, a `\` or a slice's literal?
+@ __mb_tt_value i tt → b {
+    ^ || || || || == tt TT_LBRACE == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_BACKSLASH == tt TT_LBRACK
+}
+
+// …and whether that value, `ov` of type `ot`, is the read's own: an i1, or `` where
+// it is another's or owns nothing.
+@ __mb_value_own i syms i cg s ov i tt s ot → s {
+    ? ! || ( __type_needs_drop ot syms ) ( __owned_slice_ty ( nurl_llty ot ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( mem_value_own syms cg ov tt ot )
+}
+
 // …and for an owned slice read for a field (`. ( mk ) 1`, `. ( mk )
 // length`, `. ( mk ) i`): the call's answer, `true` or its per-run bit, or ``
 // where it is never the caller's or the object is no temporary (agora #925).
@@ -112902,9 +112964,12 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     // when that read's flag says so: this read releases it as a read
     // straight off the call releases the call's result. Seen only as a
     // field of something, nothing released it (agora #474).
-    : s __mb_inner_tfo ? == __mb_tt TT_DOT ( nurl_sym_get syms `__last_tmp_field_own__` ) ``
+    // (…and so is the value of a block, a `?`, a `??` or a `\`, and a slice's
+    // literal, by whose that value is: `. { ( mk k ) } n` left it to no one.
+    // AGORA-1979.)
+    : s __mb_inner_tfo ? == __mb_tt TT_DOT ( nurl_sym_get syms `__last_tmp_field_own__` ) ? ( __mb_tt_value __mb_tt ) ( __mb_value_own syms cg ov __mb_tt ot ) ``
     : s __mb_inner_rk ? == __mb_tt TT_DOT ( nurl_sym_get syms `__last_tmp_field_rk__` ) ``
-    : b __mb_tobj | | == __mb_tt TT_LPAREN & == __mb_tt TT_DOT != 0 ( nurl_str_len __mb_inner_tfo ) & == __mb_tt TT_AT ( __type_needs_drop ot syms )
+    : b __mb_tobj | | == __mb_tt TT_LPAREN != 0 ( nurl_str_len __mb_inner_tfo ) & == __mb_tt TT_AT ( __type_needs_drop ot syms )
     ( nurl_sym_def syms `__last_field_read__` `` )
     ( nurl_sym_def syms `__last_tmp_field_own__` `` )
     // Where the object itself was loaded from, when it was read through a
@@ -145538,8 +145603,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         } {}
         ^ ( nurl_str_cat `` `` )
     }
-    // (A block that ends in a literal hands over a value of its own.)
-    ? && == tt TT_LBRACE == ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) TT_AT { ^ ( nurl_str_cat `` `` ) } {}
+    // (A block that ends in a literal hands over a value of its own - a slice's too:
+    // taken for a lend, `: [i z { [i | 1 2] }` left it to no one. AGORA-1979.)
+    ? && == tt TT_LBRACE ( __tt_makes ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
     ? ( is_ident_tok tt ) {
         : s up ( mem_udrop_ptr_of syms val )
         // A closure's own parameter: its caller keeps it (gen_closure_expr).

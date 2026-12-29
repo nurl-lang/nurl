@@ -1637,6 +1637,34 @@ def AOp.run : AOp → Nat → Nat → Nat → Nat × Nat
   | .max, n, x, _ => (n, Nat.max n x)
   | .cas, n, e, d => if n = e then (1, d) else (0, n)
 
+/-- AGORA-1644: the shape of a literal of lent parts (`Rhs.lent`): a struct of
+    two, or, around the first alone (which its syntax names twice), an enum's
+    variant or a recursive type rolled up (`Rhs.fold`'s). -/
+inductive Shape where
+  | pair
+  | roll (σ : Ty)
+  | inl (b : Ty)
+  | inr (a : Ty)
+deriving DecidableEq, Repr
+
+/-- The type of a literal of this shape. -/
+@[simp] def Shape.ty : Shape → Ty → Ty → Ty
+  | .pair, a, b => .prod a b
+  | .roll σ, _, _ => σ
+  | .inl b, a, _ => .sum a b
+  | .inr a, b, _ => .sum a b
+
+/-- What the second part a literal of this shape names brings into it, of `D`:
+    all of it into a struct of two, nothing into a shape around the first part
+    alone, whose syntax names that part twice (its dependencies would double
+    with each literal around another). -/
+@[simp] def Shape.snd {α : Type} : Shape → List α → List α
+  | .pair, D => D
+  | _, _ => []
+
+theorem Shape.snd_sub {α : Type} (k : Shape) (D : List α) : k.snd D ⊆ D := by
+  cases k <;> simp
+
 /-- Right-hand sides of a binding or an assignment. -/
 inductive Rhs where
   | expr (e : Expr)
@@ -1736,6 +1764,10 @@ inductive Rhs where
   | slit (bs : List Nat)      -- AGORA-980, AGORA-1117: a string literal of bytes bs, handed out as a
                                -- view of the program's static text (a block of kind `static`, kept while a
                                -- slot reaches it)
+  | lent (k : Shape) (y z : Var) -- AGORA-1644: a literal of parts that are lent (nurlc's
+                               -- `^ @ Res { 200 body }` of a parameter it does not take): the
+                               -- values of the borrows `y` and `z` under a struct or a variant,
+                               -- itself a borrow of what they borrow; nothing moves
   | undef (t : Ty)            -- AGORA-1257: an owner declared before its value (nurlc's `let x none` of an
                                -- owned type at the join of a value-producing `?`/`??`): its slot owns
                                -- nothing and holds nothing (`Step.letvU`), its entry is dead, and the first
@@ -1766,6 +1798,13 @@ inductive Val where
                                                -- (`lendOf`), a borrow the library changes the
                                                -- state through (A3.5's third cut)
 deriving Inhabited
+
+/-- AGORA-1644: the value of a literal of this shape (`Rhs.lent`). -/
+@[simp] def Shape.val : Shape → Val → Val → Val
+  | .pair, v, w => .pair v w
+  | .roll _, v, _ => v
+  | .inl _, v, _ => .inl v
+  | .inr _, v, _ => .inr v
 
 /-- Is the value a `Vec`'s node?  (A2-drop.3b: a destructor frame's end
     drains a node element by element; any other value runs the frame's
