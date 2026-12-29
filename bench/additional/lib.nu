@@ -70,7 +70,7 @@ $ `packages/image/src/image.nu`
 
 @ is_word u c → b { ^ | & >= c 97 <= c 122 & >= c 48 <= c 57 }
 
-@ word_freq ( Vec u ) data → i {
+@ word_freq ( Vec u ) data → ( HashMap String i ) {
     : ( @ i String ) hash \ String k → i { ^ ( hash_string ( string_data k ) ) }
     : ( @ b String String ) eq \ String a String b → b { ^ ( string_eq a b ) }
     : ( HashMap String i ) counts ( map_new [String i] )
@@ -95,9 +95,7 @@ $ `packages/image/src/image.nu`
             ( map_set [String i] counts w + seen 1 hash eq )
         } {}
     }
-    ^ ( map_fold [String i i] counts ( map_len [String i] counts ) \ i acc String k i v → i {
-        ^ + acc * * v v ( string_len k )
-    } )
+    ^ counts
 }
 
 @ regex_row s pattern ( Vec u ) data → Shot {
@@ -185,8 +183,7 @@ $ `packages/image/src/image.nu`
         : i ns - ( monotonic_ns ) t0
         ^ @ Shot { ns ( crc32 out ) ( vec_len [u] out ) }
     } {}
-    // The encoder has one mode: the level rows all run it.
-    ? != 0 ( nurl_str_starts name `deflate` ) {
+    ? != 0 ( nurl_str_eq name `deflate` ) {
         : ( Vec u ) z ( deflate data )
         : i ns - ( monotonic_ns ) t0
         : ( Vec u ) back ?? ( inflate z ) { T b → b F _ → { ( die `inflate` ) ^ @ Shot { 0 0 0 } } }
@@ -248,7 +245,14 @@ $ `packages/image/src/image.nu`
         : i ns - ( monotonic_ns ) t0
         ^ @ Shot { ns ( crc32 ( slice_to_vec [u] ( string_bytes t ) ) ) ( string_len t ) }
     } {}
-    ? != 0 ( nurl_str_eq name `wordfreq` ) { = sum ( word_freq data ) } {}
+    ? != 0 ( nurl_str_eq name `wordfreq` ) {
+        : ( HashMap String i ) counts ( word_freq data )
+        : i ns - ( monotonic_ns ) t0
+        = sum ( map_fold [String i i] counts ( map_len [String i] counts ) \ i acc String k i v → i {
+            ^ + acc * * v v ( string_len k )
+        } )
+        ^ @ Shot { ns sum 0 }
+    } {}
     ? != 0 ( nurl_str_starts name `sort_` ) {
         ( sort_by [i] ints \ i a i b → i { ^ ? < a b -1 ? > a b 1 0 } )
         : i ns - ( monotonic_ns ) t0

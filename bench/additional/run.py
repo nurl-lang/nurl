@@ -19,10 +19,8 @@ LIB = [  # row, input, what it does
     ("json_walk", "catalog.json", "the tree made, every value read, dropped"),
     ("json_walk", "gsoc.json", "the tree made, every value read, dropped"),
     ("json_filter", "events.json", "13 MB parsed, filtered, written back"),
-    ("deflate1", "source.txt", "deflate, level 1"),
-    ("deflate6", "source.txt", "deflate, level 6"),
-    ("deflate9", "source.txt", "deflate, level 9"),
-    ("deflate6", "log16.txt", "deflate, level 6"),
+    ("deflate", "source.txt", "deflate, its one mode"),
+    ("deflate", "log16.txt", "deflate, its one mode"),
     ("inflate", "source.txt.deflate", "inflate"),
     ("inflate", "log16.txt.deflate", "inflate"),
     ("zstd_c", "source.txt", "zstd, default level"),
@@ -92,6 +90,9 @@ def main():
     jobs = [("lib", r, f, w, [r, a.corpora / f, 3]) for r, f, w in LIB]
     jobs += [("layout", f"{lay}_{r}", str(n), w, [f"{lay}_{r}", n, 9])
              for n in (4096, 1048576) for r, w in LAYOUT for lay in ("aos", "soa")]
+    unknown = set(want or []) - {j[1] for j in jobs}
+    if unknown:
+        sys.exit(f"run.py: no such row: {', '.join(sorted(unknown))}")
     jobs = [j for j in jobs if not want or j[1] in want]
     tmp = Path(tempfile.mkdtemp(prefix="nurl-additional-"))
     bins = {(p, k): build(t, HERE / f"{p}.nu", tmp / f"{p}.{k}")

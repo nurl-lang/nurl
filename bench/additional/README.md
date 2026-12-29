@@ -5,15 +5,19 @@ not part of the published suite: nothing here is in `../manifest.tsv`, and no CI
 
 | Program | What it times |
 |---|---|
-| [`lib.nu`](lib.nu) | 36 rows of the standard library's own work: JSON, deflate and inflate, zstd, text to `f`, regular expressions, CSV, images, hashes and checksums, base64, sorting, maps |
+| [`lib.nu`](lib.nu) | 34 rows of the standard library's own work: JSON, deflate and inflate, zstd, text to `f`, regular expressions, CSV, images, hashes and checksums, base64, sorting, maps |
 | [`layout.nu`](layout.nu) | the same 64-byte record as an array of structs and as a struct of arrays: 5 operations, 4,096 and 1,048,576 records |
 
 ```sh
 pip install pillow numpy zstandard
-python3 bench/additional/gen_corpora.py /tmp/corpora          # 160 MB, the same bytes every time
+python3 bench/additional/gen_corpora.py /tmp/corpora          # 160 MB
 python3 bench/additional/run.py --corpora /tmp/corpora        # this tree
 python3 bench/additional/run.py --corpora /tmp/corpora --tree ../before --tree . --rows crc32,inflate
 ```
+
+`run.py` needs `clang`, `lld` and `taskset`, and each tree built (`./build.sh --no-tests`): it takes
+`build/nurlc` and `stdlib/runtime.o` from it. Make the inputs once and use them for every run that is
+compared: `source.txt` is made of the checkout's own `stdlib`, the rest comes from fixed seeds.
 
 With two trees the last column is the first tree's time over the last one's: above 1 is a gain.
 
@@ -22,5 +26,5 @@ nanoseconds and the size of what it wrote. The timer covers the work alone; read
 checking the answer lie outside it. `run.py` pins each process to one core, takes the trees in turns,
 reports the median over the runs and stops at a row whose checksums differ between the trees.
 
-The inputs are generated from fixed seeds and have the shape of files that library benchmarks like to
+The inputs have the shape of files that library benchmarks like to
 use (coordinates, a ticket catalogue, records of long strings, a server log, a 4K photo).
