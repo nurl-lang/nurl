@@ -186,8 +186,15 @@ $ `llvm_ir.nu`
         ( string_push_str want ( string_data ( string_substr . f name 14 - ( string_len . f name ) 14 ) ) )
         ( string_push_str want `(i1 true, ptr %p)` )
         : String at ( vec_at [String] ls 0 )
-        : b place & ( string_starts_with at `%p = getelementptr { i64, i64, i64, ` ) ( string_ends_with at ` }, ptr %impl, i32 0, i32 3` )
-        ^ ( __th_none f ? & place ( string_eq ( vec_at [String] ls 1 ) want ) 2 3 )
+        // (its value past three words, of the type the helper is named by: one written out,
+        // a closure, has no name to hold it against)
+        : i vz - - ( string_len at ) 36 27
+        : b place & & > vz 0 ( string_starts_with at `%p = getelementptr { i64, i64, i64, ` ) ( string_ends_with at ` }, ptr %impl, i32 0, i32 3` )
+        ? ! & place ( string_eq ( vec_at [String] ls 1 ) want ) { ^ odd } {}
+        : String vt ( string_substr at 36 vz )
+        : String own ( string_from `%` )
+        ( string_push_str own ( string_data ( string_substr . f name 14 - ( string_len . f name ) 14 ) ) )
+        ^ ( __th_none f ? | ( string_eq vt own ) & ( string_starts_with vt `{` ) ( string_starts_with . f name `__nurl_ccdrop_fn` ) 2 3 )
     } {}
     : String go ( string_from `%a = getelementptr [2 x ptr], ptr %r, i32 0, i32 1\n%f = load ptr, ptr %a\ncall void @__nurl_rawdrop.` )
     ( string_push_str go ( string_data ( string_substr . f name 15 - ( string_len . f name ) 15 ) ) )

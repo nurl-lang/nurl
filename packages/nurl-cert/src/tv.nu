@@ -4361,7 +4361,11 @@ $ `tv_init.nu`
     ^ r
 }
 
-@ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+@ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal0 → TvFnRes {
+    // (AGORA-1972) an environment's destructor: what it has in the journal is asked with
+    // what it releases (tv_cenv.nu), and of an address the walk has nothing to say
+    : b cenv | ( string_starts_with . f00 name `__cenv_drop.` ) ( string_starts_with . f00 name `__cenv_odrop.` )
+    : b journal & journal0 ! cenv
     // (AGORA-1946) a destructor nurlc wrote, read part by part
     : TgRes tg ( tg_check f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } )
     ? == . tg status 1 { ^ . tg r } {}
@@ -4370,7 +4374,7 @@ $ `tv_init.nu`
         ^ ( __tv_res_mis_at ( string_data . f00 name ) . tg why . tg cur . tg ops . tg bops . tg bsuccs . tg bret . tg at_ret ( vec_new [i] ) ( vec_new [( Vec i )] ) . ctx want_ref )
     } {}
     // (AGORA-1972) an environment's destructor, which is given an address alone
-    ? ! ( tc_right f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } ) {
+    ? & cenv ! ( tc_right f00 m ctx journal0 \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } ) {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `an environment's destructor not as nurlc writes it, or not of what the environment owns` )
     } {}
     // (AGORA-1874) a closure's captures, read with their marks as drop flags

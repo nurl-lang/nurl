@@ -85,6 +85,21 @@ $ `tv_glue.nu`
     ^ o
 }
 
+// `%tkpK = getelementptr ENV, ptr %t, i32 0, i32 <marks>, i32 <K - 1>`: the marks stand past
+// the captures, one bit for each. Empty where ENV has none.
+@ __tc_mark TcEnv e i k → String {
+    : ~ i g 1
+    ~ & < g ( vec_len [String] . e fields ) ! & ( string_starts_with ( vec_at [String] . e fields g ) `[` ) ( string_ends_with ( vec_at [String] . e fields g ) ` x i1]` ) { = g + g 1 }
+    ? >= g ( vec_len [String] . e fields ) { ^ ( string_new ) } {}
+    : String pl ( __tc_reg `%tkp` k ` = getelementptr ` )
+    ( string_push_str pl ( string_data . e ty ) )
+    ( string_push_str pl `, ptr %t, i32 0, i32 ` )
+    ( string_push_int pl g )
+    ( string_push_str pl `, i32 ` )
+    ( string_push_int pl - k 1 )
+    ^ pl
+}
+
 // Is `l` `<reg> = load T, T* <at>`, T field `k`'s type (`, align 16` past it, or not)?
 @ __tc_load TcEnv e String l String reg String at i k → b {
     : s ty ( string_data ( vec_at [String] . e fields k ) )
@@ -115,11 +130,18 @@ $ `tv_glue.nu`
 // released under, and how many parts there were.
 : TcSeen {
     ( HashMap String i ) plain
+    // those of them under a mark that the body may have taken them over
+    ( HashMap String i ) marked
     ( HashMap String i ) flags
     ( HashMap String i ) under
+    // the last flag, and the capture under it
+    i lf
+    i lu
     i n
     b panics
 }
+
+@ __tc_nothing → TcSeen { ^ @ TcSeen { ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) 0 0 0 F } }
 
 @ __tc_key i k → String { : String o ( string_new ) ( string_push_int o k ) ^ o }
 
@@ -143,7 +165,7 @@ $ `tv_glue.nu`
         : String call ( string_from `call void @nurl_closure_drop(i8* ` )
         ( string_push_str call ( string_data ( __tc_reg x reg `)` ) ) )
         ? ! & ( string_eq ( __tc_at ls q ) ex ) ( string_eq ( __tc_at ls + q 1 ) call ) { ^ -1 } {}
-        = may T
+        ? ( panics ( string_clone call ) ) { = may T } {}
         ^ + q 2
     } {}
     : String l ( __tc_at ls q )
@@ -171,16 +193,8 @@ $ `tv_glue.nu`
     } {}
     = k ( __tc_num l `%tkp` )
     ? >= k 1 {
-        // (the marks stand past the captures, one bit for each)
-        : ~ i g 1
-        ~ & < g ( vec_len [String] . e fields ) ! & ( string_starts_with ( vec_at [String] . e fields g ) `[` ) ( string_ends_with ( vec_at [String] . e fields g ) ` x i1]` ) { = g + g 1 }
-        ? >= g ( vec_len [String] . e fields ) { ^ -1 } {}
-        : String pl ( __tc_reg `%tkp` k ` = getelementptr ` )
-        ( string_push_str pl ( string_data . e ty ) )
-        ( string_push_str pl `, ptr %t, i32 0, i32 ` )
-        ( string_push_int pl g )
-        ( string_push_str pl `, i32 ` )
-        ( string_push_int pl - k 1 )
+        : String pl ( __tc_mark e k )
+        ? == 0 ( string_len pl ) { ^ -1 } {}
         : String ld ( __tc_reg `%tk` k ` = load i1, ptr ` )
         ( string_push_str ld ( string_data ( __tc_reg `%tkp` k `` ) ) )
         : String br ( __tc_reg `br i1 %tk` k `, label %tkz` )
@@ -190,6 +204,7 @@ $ `tv_glue.nu`
         ? ! & & ( string_eq l pl ) ( string_eq ( __tc_at ls + at 1 ) ld ) & ( string_eq ( __tc_at ls + at 2 ) br ) ( string_eq ( __tc_at ls + at 3 ) ( __tc_reg `tky` k `:` ) ) { ^ -1 } {}
         ? ( ll_map_has . sn plain ( string_data ( __tc_key k ) ) ) { ^ -1 } {}
         ( ll_map_set . sn plain ( string_data ( __tc_key k ) ) 1 )
+        ( ll_map_set . sn marked ( string_data ( __tc_key k ) ) 1 )
         = . sn n + . sn n 1
         : i z ( __tc_value m e ls + at 4 `%p` `%v` `%e` k k panics may )
         ? | < z 0 ! & ( string_eq ( __tc_at ls z ) ( __tc_reg `br label %tkz` k `` ) ) ( string_eq ( __tc_at ls + z 1 ) ( __tc_reg `tkz` k `:` ) ) { ^ -1 } {}
@@ -207,6 +222,10 @@ $ `tv_glue.nu`
     : String at_l ( __tc_at ls + at 4 )
     : i of ( nurl_str_to_int ( string_data ( ll_last_word ( string_data at_l ) ) ) )
     ? | | ( ll_map_has . sn flags ( string_data ( __tc_key k ) ) ) ( ll_map_has . sn under ( string_data ( __tc_key of ) ) ) ( ll_map_has . sn plain ( string_data ( __tc_key of ) ) ) { ^ -1 } {}
+    // (nurlc numbers the flags in the order of the captures they are of)
+    ? | <= k . sn lf <= of . sn lu { ^ -1 } {}
+    = . sn lf k
+    = . sn lu of
     ( ll_map_set . sn flags ( string_data ( __tc_key k ) ) 1 )
     ( ll_map_set . sn under ( string_data ( __tc_key of ) ) 1 )
     = . sn n + . sn n 1
@@ -228,7 +247,7 @@ $ `tv_glue.nu`
 // the flags it takes down in the one it was copied from. None where it is no copy of one
 // of these.
 @ __tc_copied LlMod m TvCtx ctx s kind String clo TcEnv e → ?TcSeen {
-    : TcSeen sn @ TcSeen { ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) 0 F }
+    : TcSeen sn ( __tc_nothing )
     : String nm ( string_from kind )
     ( string_push_str nm ( string_data clo ) )
     ? < ( ll_map_get . ctx fn_ix ( string_data nm ) ) 0 { ^ @ ?TcSeen { T sn } } {}
@@ -242,6 +261,17 @@ $ `tv_glue.nu`
             : ~ i k 1
             ~ < k ( vec_len [String] ls ) {
                 : String l ( vec_at [String] ls k )
+                : i mk ( __tc_num l `%tkp` )
+                ? & >= mk 0 ! ( string_eq l ( __tc_mark e mk ) ) { ^ @ ?TcSeen { F } } {}
+                // (review: a capture by the place its register is made of, not by its name)
+                : i pk ( __tc_num l `%p` )
+                ? & >= pk 0 ! ( string_eq l ( __tc_place e ( __tc_reg `%p` pk `` ) pk ) ) { ^ @ ?TcSeen { F } } {}
+                : i fk ( __tc_num l `%nsf` )
+                ? >= fk 0 {
+                    : String from ( string_replace ( __tc_place e ( __tc_reg `%nsf` fk `` ) fk ) `* %t, ` `* %nsr, ` )
+                    ? ! ( string_eq l from ) { ^ @ ?TcSeen { F } } {}
+                } {}
+                ? >= mk 0 { ( ll_map_set . sn marked ( string_data ( __tc_key mk ) ) 1 ) } {}
                 ? ( string_starts_with l `store ` ) {
                     : LlStore st ( ll_parse_store ( string_data l ) )
                     ? != . st status 1 { ^ @ ?TcSeen { F } } {}
@@ -270,13 +300,39 @@ $ `tv_glue.nu`
     ^ T
 }
 
+// Is each capture under a flag of the environment's own one that no copy or adoption takes,
+// and is no other of its type left out of both, which the flag might be of?
+@ __tc_alone TcEnv e TcSeen sn TcSeen has TcSeen lent → b {
+    ? == 0 ( map_len [String i] . sn under ) { ^ T } {}
+    : ~ i k 1
+    ~ < k ( vec_len [String] . e fields ) {
+        : String ky_s ( __tc_key k )
+        : s ky ( string_data ky_s )
+        : b known | ( ll_map_has . has plain ky ) ( ll_map_has . lent plain ky )
+        ? ( ll_map_has . sn under ky ) {
+            ? known { ^ F } {}
+            : String ty ( tg_norm ( string_data ( vec_at [String] . e fields k ) ) )
+            : ~ i j 1
+            ~ < j ( vec_len [String] . e fields ) {
+                : String jy_s ( __tc_key j )
+                : s jy ( string_data jy_s )
+                ? & & ( string_eq ( tg_norm ( string_data ( vec_at [String] . e fields j ) ) ) ty ) ! ( ll_map_has . sn under jy ) ! | ( ll_map_has . has plain jy ) ( ll_map_has . lent plain jy ) { ^ F } {}
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // Destructor `name` of the environment of closure `clo`, with its stages: does it release
 // what it must, once?
 @ __tc_right LlMod m TvCtx ctx b journal ( @ b String ) panics String name String clo → b {
-    : ~ TcSeen sn @ TcSeen { ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) 0 F }
+    : ~ TcSeen sn ( __tc_nothing )
     : ~ String cur ( string_clone name )
     : ~ ? TcEnv env @ ?TcEnv { F }
     : ~ b pushed F
+    : ~ b regs F
     : ~ b more T
     ~ more {
         = more F
@@ -301,7 +357,7 @@ $ `tv_glue.nu`
                 ( string_push_str reg ( string_data next ) )
                 ( string_push_str reg `)` )
                 : b staged ( string_eq l reg )
-                ? staged { = at + at 1 } {}
+                ? staged { = at + at 1 = regs T } {}
                 : ~ b may F
                 = at ( __tc_part m e ls at panics sn may )
                 ? < at 0 { ^ F } {}
@@ -326,11 +382,14 @@ $ `tv_glue.nu`
         }
     }
     // (the environment's own block: the runtime frees it past the return)
-    ? & & . sn panics journal ! pushed { ^ F } {}
+    // (…where one may be caught here, as far as is seen: AGORA-2024)
+    ? & | regs & . sn panics journal ! pushed { ^ F } {}
     ?? env {
         T e → {
             : TcSeen has ?? ( __tc_copied m ctx `__cenv_clone.` clo e ) { T x → x F → { ^ F } }
-            : TcSeen lent ? ( string_starts_with name `__cenv_odrop.` ) ?? ( __tc_copied m ctx `__cenv_adopt.` clo e ) { T x → x F → { ^ F } } @ TcSeen { ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) 0 F }
+            : TcSeen lent ? ( string_starts_with name `__cenv_odrop.` ) ?? ( __tc_copied m ctx `__cenv_adopt.` clo e ) { T x → x F → { ^ F } } ( __tc_nothing )
+            ? ! & ( __tc_within . sn marked . has marked . has marked ) ( __tc_within . has marked . sn marked . sn marked ) { ^ F } {}
+            ? ! ( __tc_alone e sn has lent ) { ^ F } {}
             ^ & & & ( __tc_within . sn plain . has plain . lent plain ) ( __tc_within . has plain . sn plain . sn plain ) ( __tc_within . lent plain . sn plain . sn plain ) & ( __tc_within . sn flags . has flags . has flags ) ( __tc_within . has flags . sn flags . sn flags )
         }
         F → { ^ F }

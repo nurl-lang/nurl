@@ -1632,19 +1632,32 @@ mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif
 for p in "$D/captures_given_away_by_a_closure.nu" "$GIV" "$D/value_cloned_under_a_read_guard.nu" "$ROOT"/compiler/tests/{raw_field_store_replaces,defer_in_a_loop_body,write_back_panicking_destructor,closure_type_args}.nu; do
   mut1 "$p" '^__cenv_o?drop|^__nurl_(rawdrop|ccdrop|ffjdrop)|^__dkdrop'
 done
-# (its copy says what an environment owns: one that copies less than is released, or more)
-cenv1() {  # cenv1 <what> <the last line's start> <sed on the copy>
-  "$NURLC" "$D/captures_given_away_by_a_closure.nu" > "$TMP/ce.ll" && "$NURLC" --emit-core "$D/captures_given_away_by_a_closure.nu" > "$TMP/ce.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+# (its copy says what an environment owns, and what is under a mark that the body may have
+# taken it over: one that copies less; a release of it with its mark left out; and two
+# captures of one type, each released under the other's flag)
+cenv1() {  # cenv1 <what> <program> <the last line's start> <sed on the module, C its closure>
+  "$NURLC" "$2" > "$TMP/ce.ll" && "$NURLC" --emit-core "$2" > "$TMP/ce.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
   local c; c=$(sed -n 's/^define void @__cenv_drop\.\(__closure_[0-9]*\)(.*/\1/p' "$TMP/ce.ll" | head -1)
-  sed "/^define void @__cenv_clone\.$c(/,/^}/{ $3 }" "$TMP/ce.ll" > "$TMP/ce_e.ll"
-  if [ -n "$3" ] && cmp -s "$TMP/ce.ll" "$TMP/ce_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  sed "${4//CLO/$c}" "$TMP/ce.ll" > "$TMP/ce_e.ll"
+  if [ -n "$4" ] && cmp -s "$TMP/ce.ll" "$TMP/ce_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  # (a positive control: its graph checked by the kernel too)
+  if [ "$3" = "$ONE" ]; then
+    if vok "__cenv_drop.$c" "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    return
+  fi
   case "$("$NURL_CERT" tv "$TMP/ce_e.ll" --sums "$TMP/ce.core" --fn "__cenv_drop.$c" | tail -1)" in
-    "$2"*) echo "ok: $1" ;;
+    "$3"*) echo "ok: $1" ;;
     *) echo "FAIL: $1"; fail=1 ;;
   esac
 }
-cenv1 an_environment_s_destructor_and_its_copy "$ONE" ''
-cenv1 an_environment_whose_copy_copies_less "validated 0," '/^  store /d'
+CGA="$D/captures_given_away_by_a_closure.nu"; TWO="$D/two_captures_an_environment_owns.nu"
+cenv1 an_environment_s_destructor_and_its_copy "$CGA" "$ONE" ''
+cenv1 an_environment_whose_copy_copies_less "$CGA" "validated 0," '/^define void @__cenv_clone\.CLO(/,/^}/{/^  store /d}'
+cenv1 an_environment_s_capture_released_with_its_mark_left_out "$CGA" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/{/^  %tkp1 = /d;/^  %tk1 = /d;/^  br i1 %tk1,/d;/^tky1:/d;/^  br label %tkz1/d;/^tkz1:/d}'
+cenv1 an_environment_whose_copy_copies_another_place "$CGA" "validated 0," '/^define void @__cenv_clone\.CLO(/,/^}/s/^\(  %p1 = .* i32\) 1$/\1 2/'
+cenv1 an_environment_of_two_captures_under_flags "$TWO" "$ONE" ''
+cenv1 two_captures_each_under_the_other_s_flag "$TWO" "validated 0," '/^define void @__cenv_drop\.CLO(/,/^}/s/^\(  %qo3 = .* i32\) 1$/\1 2/;/^define void @__cenv_drop\.CLO\.from1(/,/^}/s/^\(  %qo4 = .* i32\) 2$/\1 1/'
+mut1 "$TWO" '^__cenv_o?drop'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

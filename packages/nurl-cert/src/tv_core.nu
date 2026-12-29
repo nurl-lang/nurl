@@ -287,7 +287,9 @@ $ `shape.nu`
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
     ( string_push_str pre `.` )
-    : b glue | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    : b glue | | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    // (AGORA-1972: so is `__cenv_drop.__closure_1.from1`)
+    | ( string_starts_with pre `__cenv_drop.` ) ( string_starts_with pre `__cenv_odrop.` )
     : ~ i di -1
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i fi 0
