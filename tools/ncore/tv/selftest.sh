@@ -1780,6 +1780,18 @@ raw1 a_closures_text_asked_for_and_kept_by_nobody "$CTF" "validated 0," 's/ret_o
 raw1 a_closures_text_asked_for_by_another_helper "$CTF" "validated 0," '/^define .*@__nurl_ret_owned_ask(/,/^}/s/phi i64 \[ 0,/phi i64 [ 1,/'
 raw1 a_closures_text_that_only_nurlc_says_is_a_view "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/s/^  store i64 0, i64\\*/  store i64 1, i64*/"
 raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," "/^define i8\\* @$CTC(/,/^}/{s/^  store i64 0, i64\\*/  store i64 1, i64*/; s/^  ret i8\\* /  ret   i8* /}"
+
+# (AGORA-2051) A clone helper makes a new value, and hands it back.
+CLN="$D/a_clone_makes_a_value_of_its_own.nu"
+"$NURLC" "$CLN" > "$TMP/raw.ll" && "$NURLC" --emit-core "$CLN" > "$TMP/raw.core"
+raw1 a_clone_of_a_string __nurl_clone_String "$ONE" ''
+raw1 a_clone_of_a_struct __nurl_clone_Two "$ONE" ''
+raw1 a_clone_of_a_vec_of_structs __nurl_clone_Vec__Two "$ONE" ''
+raw1 a_clone_that_hands_back_what_it_is_given __nurl_clone_String "validated 0," '/@__nurl_clone_String(/,/^}/s/ret %String %d2/ret %String %v/'
+raw1 a_clone_that_leaves_a_part_as_it_was __nurl_clone_Two "validated 0," '/@__nurl_clone_Two(/,/^}/{/^  %d5 = /d; s/ret %Two %d5/ret %Two %d2/}'
+raw1 a_clone_that_puts_the_part_itself_back __nurl_clone_Two "validated 0," '/@__nurl_clone_Two(/,/^}/s/%String %d4, 2/%String %d3, 2/'
+raw1 a_clone_that_puts_one_copy_in_twice __nurl_clone_Two "validated 0," '/@__nurl_clone_Two(/,/^}/s/%String %d4, 2/%String %d1, 2/'
+raw1 a_clone_of_a_vec_with_no_clone_of_its_elements __nurl_clone_Vec__Two "validated 0," '/@__nurl_clone_Vec__Two(/,/^}/s/ptr @__nurl_cloneptr_Two/ptr null/'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

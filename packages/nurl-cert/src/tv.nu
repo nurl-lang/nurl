@@ -8847,7 +8847,10 @@ $ `tv_init.nu`
                         // walk takes up at its first release or hand-on
                         // (`tmp_roots` 3, __tv_tmp_slot). Where the chain runs
                         // again (a loop), the temporary starts over.
-                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) base_lit {
+                        // (AGORA-2051: or, in a clone helper whose body is proved to make a
+                        // fresh value (tv_clone_fresh_scan), on the value it copies: each
+                        // part that owns something is a new one's there by its `ret`)
+                        ? & == 0 ( string_len lax_mis ) | | ! ( ll_is_reg base ) base_lit ( ll_map_has . ctx clone_ok fname ) {
                             ? == ( ll_map_get tmp_roots r ) 1 {
                                 : i tvs ( ll_map_get vslot_map r )
                                 : TvOp tput @ TvOp { OP_PUT tvs 0 }
@@ -10272,6 +10275,11 @@ $ `tv_init.nu`
                     // whole hands back, on every return, a block it borrows:
                     // its callers bind the result as a view (__tv_lent_call_view)
                     : ~ b ret_lent F
+                    // (AGORA-2051) a clone helper is to make a new value: one that hands back
+                    // what it is given to copy has no answer
+                    ? && && ( string_starts_with . f name `__nurl_clone_` ) > np 0 ( ll_has_reg_tok ls ( string_data ( vec_at [String] . f params 0 ) ) ) {
+                        ^ ( __tv_res_unsup fname `a clone helper that hands back what it is given` )
+                    } {}
                     ? > ( string_len . mr val_reg ) 0 {
                         : s rr ( string_data . mr val_reg )
                         ? ( ll_map_has . meta reg_maybe rr ) {
