@@ -77222,7 +77222,9 @@ unsafe @ __src_has_raw_ptr s text → b {
     // value, and where the function takes it over the parameter's own slot releases
     // it, as the engine has it. With the flag moved to `b`, `^ @ E { Yes a }` gave
     // away what `b` released on the way out. AGORA-2005)
-    ? && && != 0 ( nurl_sym_len2 syms src `__pname` ) ! ( __param_owned_slot syms src ) == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ T } {}
+    // (Not an `inout` one, whose value a name takes over.)
+    : s par ( nurl_sym_get2 syms src `__pname` )
+    ? && && != 0 ( nurl_str_len par ) ! ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) && ! ( __param_owned_slot syms src ) == 0 ( nurl_sym_len syms `__assign_name__` ) { ^ T } {}
     // (Bound so, `: ~ H v a`. Given by `=`, the value moves into the name: what a
     // owns of it, below, and what a only names, __cursor_asn_takes.)
     // (And a name of a block that ends in the owner's, `: H z { a }`: it only
@@ -148802,7 +148804,8 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // with nothing to tell it by, `: N { i n }`, was given away and kept. AGORA-2005)
         ? g_nparam_any {
             : s par ( __nc_param_named syms retid )
-            ? ! ( seq par retid ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
+            // (Not of an `inout` one, whose value the name took over.)
+            ? ! || ( seq par retid ) ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
         } {}
         : s up ( mem_udrop_ptr_of syms retid )
         // One whose join selected it among others' values: that one moves,
