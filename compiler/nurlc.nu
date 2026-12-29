@@ -80211,16 +80211,25 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 // …of a type that has no copy, has it one?
 @ __ff_some i syms s ptr → b {
-    ? || || == 0 ( nurl_str_len ptr ) != 0 g_bck_closure_depth ! ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ F } {}
+    ? || == 0 ( nurl_str_len ptr ) ! ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ F } {}
     ^ != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) )
 }
 
 // …asked of a type that has a copy: such a binding holds a value that is no
 // other's on those runs, and what takes it on is handed a copy (gen_call_body).
+// (Or a name it has its value from: `: E y x` reads the part that `x` was given,
+// and `x` releases it. AGORA-2007.)
 @ __ff_parts i syms i cg s ptr → s {
-    ? || || == 0 g_ff_any != 0 g_bck_closure_depth == 0 ( nurl_str_len ptr ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? || == 0 g_ff_any == 0 ( nurl_str_len ptr ) { ^ ( nurl_str_cat `` `` ) } {}
     ? ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( __ff_any_set cg ptr )
+    : ~ s set ( __ff_any_set cg ptr )
+    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s of ( __ff_any_set cg ( str_first_word al ) )
+        = al ( str_skip_word al )
+        ? != 0 ( nurl_str_len of ) { = set ? == 0 ( nurl_str_len set ) of ( __or_i1 cg set of ) } {}
+    }
+    ^ set
 }
 
 // `own`, the runs the cursor `ptr` holds a value of its own (mem_cursor_own0),
