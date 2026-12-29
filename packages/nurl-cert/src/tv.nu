@@ -4403,7 +4403,7 @@ $ `tv_init.nu`
     // temporary or a binding of the function: such a one is known by how many calls, or how
     // many `if`s, the function has, and one gone would switch its protection off)
     : LlFn f00 ?? ( tv_live f000 ) {
-        T g → ? ( __td_retry_ok ctx ( string_data ( tv_def_of ( string_data . f000 name ) ) ) ) g f000
+        T g → ? ( __td_unprotected m ctx ( string_data . f000 name ) ) g f000
         F → f000
     }
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
@@ -4470,7 +4470,7 @@ $ `tv_init.nu`
     // graph is the one certified where it validates; a refusal of it, or
     // no guarded join, leaves the first answer. A function the first walk
     // validates is never copied.
-    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data ( tv_def_of ( string_data . f name ) ) ) ) {
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_unprotected m ctx ( string_data . f name ) ) {
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
@@ -4575,6 +4575,22 @@ $ `tv_init.nu`
 // `phi`, and holds a `br i1` on a bool loaded in the same block; at most
 // 32 rounds, a region of at most 60 blocks, 400 copied blocks a round,
 // and no round once the copy holds 4 x the function's blocks + 256.
+
+// The name the core IR's facts of function `fname` are kept under: its own, or, for one the
+// module defines with no `__nurl_fn.` before it, the prefixed one where that is what is known.
+@ __tv_core_key LlMod m TvCtx ctx s fname → String {
+    : String k ( tv_def_of fname )
+    ? ( string_starts_with k `__nurl_fn.` ) { ^ k } {}
+    : String pk ( string_from `__nurl_fn.` )
+    ( string_push_str pk ( string_data k ) )
+    ^ ? & | ( ll_map_has . ctx known_fn ( string_data pk ) ) ( ll_map_has . ctx forgets ( string_data pk ) ) ! ( ll_map_has . m def_fns ( string_data pk ) ) pk k
+}
+
+// Does the core IR protect no temporary and no binding of function `fname`? A temporary is
+// looked for under the function's own name (__tv_check_temps), an arm under the core IR's.
+@ __td_unprotected LlMod m TvCtx ctx s fname → b {
+    ^ && ( __td_retry_ok ctx ( string_data ( tv_def_of fname ) ) ) ( __td_retry_ok ctx ( string_data ( __tv_core_key m ctx fname ) ) )
+}
 
 // May a refused function be walked again on its copied graph? Not where
 // the core IR protects one of its temporaries (D0d: matched by how many
@@ -5665,12 +5681,7 @@ $ `tv_init.nu`
     // definition of: a `.ctl` body's or a simd tier's is the function's)
     // (AGORA-1637: nor has a module with no `main` the prefix `__nurl_fn.` on
     // a function of its own: what was read of it is under the name with it)
-    : ~ String fkey_s ( tv_def_of fname )
-    {
-        : String pk ( string_from `__nurl_fn.` )
-        ( string_push_str pk ( string_data fkey_s ) )
-        ? & & ! ( string_starts_with fkey_s `__nurl_fn.` ) | ( ll_map_has . ctx known_fn ( string_data pk ) ) ( ll_map_has . ctx forgets ( string_data pk ) ) ! ( ll_map_has . m def_fns ( string_data pk ) ) { = fkey_s pk } {}
-    }
+    : String fkey_s ( __tv_core_key m ctx fname )
     : s fkey ( string_data fkey_s )
     : i nb ( vec_len [LlBlock] . f blocks )
     // (a definition has a block at least: none read is no graph to certify)

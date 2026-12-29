@@ -959,6 +959,13 @@ case "$("$NURL_CERT" tv "$TMP/armswapd.ll" --protect "$TMP/armd.protect" --sums 
   *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm_beside_a_constant_if caught (D0d)" ;;
   *) echo "FAIL: one_arm_move_handed_on_the_other_arm_beside_a_constant_if not caught"; fail=1 ;;
 esac
+# …and the same under the function's bare name, its protection kept under the prefixed one,
+# which is what is known where the panic sets are given (github#4083 review)
+{ sed 's/@__nurl_fn\.f(/@f(/g' "$TMP/armswapd.ll"; printf 'declare i64 @nurl_recover(i8*, i8*)\ndefine void @asks() {\nentry:\n  %%x = call i64 @nurl_recover(i8* null, i8* null)\n  ret void\n}\n'; } > "$TMP/armbare.ll"
+case "$("$NURL_CERT" tv "$TMP/armbare.ll" --protect "$TMP/armd.protect" --sums "$TMP/arm.core" --core "$TMP/arm.core" --journal --nurlc "$NURLC" --fn f -v | head -1)" in
+  "mismatch: f "*) echo "ok: one_arm_move_handed_on_the_other_arm_of_a_function_by_its_bare_name caught (D0d)" ;;
+  *) echo "FAIL: one_arm_move_handed_on_the_other_arm_of_a_function_by_its_bare_name not caught"; fail=1 ;;
+esac
 # Fail-closed extraction (AGORA-1017 review). `done` is set by `setit`
 # through its address: no branch may be pruned on the value stored before
 # the call, and what the extractor cannot read makes the function
