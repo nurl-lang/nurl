@@ -2109,14 +2109,6 @@ static int nurl__put_float(char *buf, double d) {
     return ei;
 }
 
-/* IEEE-754 bit reinterpretation (memcpy = strict-aliasing-safe, zero-alloc).
- * Exposed to NURL via stdlib/std/floatbits.nu. f32 patterns are returned
- * zero-extended into the low 32 bits so they serialise as a plain u32. */
-long long nurl_f64_to_bits(double x) { long long b; memcpy(&b, &x, 8); return b; }
-double    nurl_bits_to_f64(long long b) { double x; memcpy(&x, &b, 8); return x; }
-long long nurl_f32_to_bits(float x) { unsigned int b; memcpy(&b, &x, 4); return (long long)b; }
-float     nurl_bits_to_f32(long long b) { unsigned int u = (unsigned int)b; float x; memcpy(&x, &u, 4); return x; }
-
 /* e^x and ln x with the same bits on every host (AGORA-568), behind
  * std/float.nu's float_exp / float_log. glibc, UCRT, MinGW and macOS round
  * these differently, so a grad tape (and anything built on it) gave other
@@ -13229,11 +13221,6 @@ double nurl_f32_from_bits(long long bits) {
     memcpy(&f, &u, 4);
     return (double)f;
 }
-
-/* isnan/isinf are libm macros, not symbols — wrap for FFI. NURL's
- * `!=` lowers to `fcmp one` (ordered) so `x != x` is false for NaN. */
-long long nurl_is_nan(double x) { return isnan(x) ? 1 : 0; }
-long long nurl_is_inf(double x) { return isinf(x) ? 1 : 0; }
 
 /* ── §13  Directory iterator (opaque DIR* / WIN32_FIND_DATAA) ──── */
 
