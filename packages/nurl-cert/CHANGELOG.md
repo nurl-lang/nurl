@@ -22,11 +22,11 @@ Over 4,300 programs 3,109 more functions are `validated`, 340 of them the progra
 
 - **A function lent a value could release its memory** (AGORA-1973): a field's, or the bytes `string_data` hands back, by `nurl_free` or `nurl_vec_drop` in the compiled code, whatever name of its own the function had given it since, or had put it in and read it out of. What a call does with it is not followed. Such a function was `validated`; it has no answer now.
 
-- **A slot read with nothing stored in it was `validated`** (AGORA-1974) where it owns nothing, a view's: a load that some path from the entry reaches with no store before it is `unsupported` now (`tv_init.nu`; a call the slot's address is handed to counts as a store, whether it stores there or not), and so is one read past its end, or by another type than its own. Six functions whose `defer` or match reads such a slot under a test the reader does not follow lose their answer.
+- **A slot read with nothing stored in it was `validated`** (AGORA-1974) where it owns nothing, a view's: a load that some path from the entry reaches with no store before it is `unsupported` now (`tv_init.nu`; a call the slot's address is handed to counts as a store, whether it stores there or not), and so is one read past its end, or by another type than its own. The slot's own address put into other memory, the panic journal's table included, stores nothing in it. Nine functions whose `defer` or match reads such a slot under a test the reader does not follow lose their answer.
 
 - **A lent text's bytes freed by a function that gets them from a `simd` tier** of the one that hands them back were not seen.
 
-250 functions that were `validated` over those programs have no answer now.
+253 functions that were `validated` over those programs have no answer now.
 
 ## [0.25.1] — 2026-12-28
 

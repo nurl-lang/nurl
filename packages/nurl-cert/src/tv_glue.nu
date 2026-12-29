@@ -979,10 +979,17 @@ $ `tv_help.nu`
     // the variant whose blocks each block is one of, -1 for none
     ( Vec i ) vk
     // the payloads released, those of the stages called with them, and the ones
-    // tested for 0
+    // tested for 0 (by number, and by the block a value that is none leads to)
     ( Vec i ) gone
     ( HashMap String i ) tested
     ( Vec i ) variants
+}
+
+// The key of TgeBody's `tested` for the block at `label`.
+@ __tge_past String label → String {
+    : String k ( string_from `@` )
+    ( string_push_str k ( string_data label ) )
+    ^ k
 }
 
 // The body of an enum's drop, or of a stage of one (`vk0` its variant).
@@ -1024,12 +1031,9 @@ $ `tv_help.nu`
                 } {}
             } {}
             ? | == . x kind TG_ODD & | rel == . x kind TG_READ < . x u 0 { ^ r } {}
-            // (a box is read past its test alone: one taken out of the enum leaves a 0)
-            ? == . x kind TG_BOXREAD {
-                : String pk ( string_new )
-                ( string_push_int pk . x u )
-                ? ! ( ll_map_has . r tested ( string_data pk ) ) { ^ r } {}
-            } {}
+            // (a box is read where its test leads for a word that is no 0, and nowhere
+            // else: one taken out of the enum leaves a 0)
+            ? & == . x kind TG_BOXREAD != . x u ( ll_map_get . r tested ( string_data ( __tge_past . bk label ) ) ) { ^ r } {}
             // (one that owns nothing is released with its box)
             ? | rel & == . x kind TG_FREE < ( vec_at [i] . e vs . x u ) 0 { ( vec_push [i] . r gone . x u ) } {}
             ? | | | == . x kind TG_DROP == . x kind TG_READ == . x kind TG_STAGE == . x kind TG_JPUSH { = . x b ( string_clone ( vec_at [String] . bk lines k ) ) } {}
@@ -1049,6 +1053,10 @@ $ `tv_help.nu`
                     ( string_push_int pk p )
                     ? ( ll_map_has . r tested ( string_data pk ) ) { ^ r } {}
                     ( ll_map_set . r tested ( string_data pk ) 1 )
+                    // (one block for each)
+                    : String to ( __tge_past . x a )
+                    ? ( ll_map_has . r tested ( string_data to ) ) { ^ r } {}
+                    ( ll_map_set . r tested ( string_data to ) p )
                 } {
                     // (each variant once, and none inside another's blocks)
                     ? | != vk -1 ( tv_vec_has_i . r variants p ) { ^ r } {}
@@ -1072,6 +1080,19 @@ $ `tv_help.nu`
             // (its blocks follow at once)
             ? ! ( string_eq . ( vec_at [LlBlock] . f blocks + bi 1 ) label into ) { ^ r } {}
             = into ( string_new )
+        } {}
+        = bi + bi 1
+    }
+    // (…to which no other block goes)
+    = bi 0
+    ~ < bi ( vec_len [( Vec TgLine )] . r bl ) {
+        : ( Vec TgLine ) xs ( vec_at [( Vec TgLine )] . r bl bi )
+        : i nx ( vec_len [TgLine] xs )
+        ? > nx 0 {
+            : TgLine x ( vec_at [TgLine] xs - nx 1 )
+            : b test & == . x kind TG_CBR == / . x u 65536 TGE_TEST
+            ? & | == . x kind TG_BR & == . x kind TG_CBR ! test ( ll_map_has . r tested ( string_data ( __tge_past . x a ) ) ) { ^ r } {}
+            ? & == . x kind TG_CBR ( ll_map_has . r tested ( string_data ( __tge_past . x b ) ) ) { ^ r } {}
         } {}
         = bi + bi 1
     }

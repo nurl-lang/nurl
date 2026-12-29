@@ -32,9 +32,11 @@ $ `llvm_ir.nu`
     ( HashMap String i ) named
 }
 
-// `N` where the register at `k` of `t`, up to `z`, is `%rN`; -1 for any other.
+// `N` where the register at `k` of `t`, up to `z`, is `%rN`; -1 for any other (`%r01` is
+// another than `%r1`).
 @ __ti_num ( Slice u ) t i k i z → i {
     ? | | < - z k 3 > - z k 9 != ( slice_byte t + k 1 ) 114 { ^ -1 } {}
+    ? & > - z k 3 == ( slice_byte t + k 2 ) 48 { ^ -1 } {}
     : ~ i v 0
     : ~ i q + k 2
     ~ < q z {
@@ -210,9 +212,17 @@ $ `llvm_ir.nu`
         ? ( ll_at_tok t rhs `icmp` ) { ( vec_clear [i] hits ) ^ 0 } {}
         ^ -1
     } {}
-    // (the address is the last register; a store's value, before it, may be another's)
-    ? & store ! | == ke n | ( ll_at t ke `, align ` ) ( ll_at t ke `, !` ) { ^ 0 } {}
     : ~ i at ( ll_skip_ws t ? load + rhs 4 + a 5 n )
+    // (review) nurlc writes no atomic access of a slot
+    ? ( ll_at_tok t at `atomic` ) { ^ -1 } {}
+    // (the address is the last register; a store's value, before it, may be another's: a
+    // slot's own address put somewhere is nothing stored in the slot)
+    ? store {
+        ? ! | == ke n | ( ll_at t ke `, align ` ) ( ll_at t ke `, !` ) { ( vec_clear [i] hits ) ^ 0 } {}
+        : i own ( vec_at [i] hits - ( vec_len [i] hits ) 1 )
+        ( vec_clear [i] hits )
+        ( vec_push [i] hits own )
+    } {}
     ? ( ll_at_tok t at `volatile` ) { = at ( ll_skip_ws t + at 8 n ) } {}
     : i nh - ( vec_len [i] hits ) 1
     : i got ( vec_at [i] hits nh )

@@ -1823,6 +1823,9 @@ $ `util.nu`
                     ( vec_push [String] . st cur_slots ( string_substr raw 14 - ( string_len raw ) 14 ) )
                 } {}
                 : ~ String line ( __ll_strip_line rs )
+                // (review) a tab stands where nurlc writes a space: read as one, so that
+                // no reader of a line passes an instruction for something else over it
+                ? >= ( nurl_str_find ( string_data line ) `\t` ) 0 { = line ( string_replace line `\t` ` ` ) } {}
                 ? ! ( __ll_blank ( string_data line ) ) {
                     ?? ( __ll_label ( string_data line ) ) {
                         T lab → {

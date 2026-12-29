@@ -1447,6 +1447,8 @@ gl1 two_payloads_each_under_a_test drop__Twin drop__Twin "$OK1" "$TWO"
 gl1 a_payload_s_test_that_one_way_goes_past drop__Twin drop__Twin "$NOA" "$TWO"';s/^  br i1 %d4, label %drop_hlive_5, label %drop_hdone_5/  br i1 %d4, label %drop_hlive_5, label %qd/'
 for f in drop__Seal drop__Lane drop__Mix.v1.from1; do gl1 "a_box_read_with_no_test_in_${f}" "$f" "$f" "$NOA" 's/^  br i1 %d[0-9]*, \(label %drop_live_[0-9]*\), .*/  br \1/'; done
 gl1 a_vector_s_box_never_freed drop__Lane drop__Lane "$MIS" '/@nurl_free(/d'
+gl1 a_box_read_where_its_word_is_none drop__Lane drop__Lane "$NOA" 's/^  br i1 %d3, .*/  br i1 %d3, label %drop_live_4, label %zn/;s/^drop_done_4:/zn:\n  %zd = bitcast i8* %d2 to <4 x i64>*\n  %ze = load <4 x i64>, <4 x i64>* %zd, align 16\n  br label %drop_done_4\n&/'
+gl1 a_box_s_test_turned_round drop__Lane drop__Lane "$NOA" 's/^  br i1 %d3, .*/  br i1 %d3, label %drop_done_4, label %drop_live_4/'
 gl1 a_box_of_plain_words_never_freed drop__Mix.v1.from1 drop__Mix "validated 0," '/@nurl_free(/d'
 gl1 a_box_of_plain_words_freed_twice drop__Mix drop__Mix "$MIS" 's/^  call void @__nurl_fn.drop__Mix.v1.from1(i8.*/&\n&/'
 gl1 a_one_pointer_payload_s_box_never_freed drop__Seal drop__Seal "$MIS" '/@nurl_free(/d'
@@ -1515,6 +1517,10 @@ ed1 a_parameter_s_bytes_kept_in_a_block_and_freed "$VWS" __nurl_fn.twice "$NOV" 
 ed1 a_parameter_s_bytes_read_out_of_a_block_by_another_address "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zb, ptr %zh\n  store i8* %zh, i8** %zs\n  %zg = load i8*, i8** %zs\n  %zl = load i8*, ptr %zg\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_parameter_s_memory_read_out_of_a_block_and_dropped "$VWS" __nurl_fn.twice "$NOV" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zc = extractvalue %String \2, 0\n  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zc, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_vec_drop(i8* %zl, ptr null, i64 1)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_block_with_a_number_in_it_freed "$VWS" __nurl_fn.twice "$ONE" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zh = call i8* @nurl_alloc(i64 8)\n  store i64 \1, ptr %zh\n  %zl = load i64, ptr %zh\n  call void @nurl_free(i8* %zh)/'
+# …by an instruction with a tab where nurlc has a space, or by an answer that is another
+# call's
+ed1 a_parameter_s_bytes_stored_with_a_tab_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zh = call i8* @nurl_alloc(i64 8)\n  store\ti8* %zb, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
+ed1 a_parameter_s_bytes_said_owned_by_another_call "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  call void @nurl_ret_owned_set(i64 1)\n  %zo = call i64 @nurl_ret_owned_get()\n  %zc = icmp ne i64 %zo, 0\n  %zq = select i1 %zc, i8* %zb, i8* null\n  store i8* %zq, i8** %zs\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)/'
 ed1 a_view_s_slot_read_with_nothing_stored_in_it "$VWS" __nurl_fn.field "$NOV" '/^  store %String /d'
 ed1 a_view_s_slot_read_before_it_is_stored "$VWS" __nurl_fn.field "$NOV" '/^  store %String /{h;d};/^  %r10 = load/{G}'
 ed1 a_part_read_past_the_slot "$VWS" __nurl_fn.field "$NOV" 's/^\(  %r6 = getelementptr %Row, ptr %r0, i32\) 0/\1 1/'
@@ -1537,6 +1543,10 @@ slot0 a_slot_s_address_compared_is_no_store '  %zc = icmp eq ptr %zs, null\n  %z
 slot0 a_slot_read_by_a_choice_of_addresses '  %zp = select i1 true, ptr %zs, ptr %zo\n  %zv = load i64, ptr %zp'
 ed1 a_slot_made_past_the_entry "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  br label %zmake\nzread:\n  %r902 = load i64, ptr %r900\n  br label %zgo\nzmake:\n  %r900 = alloca i64\n  br label %zread\nzgo:/'
 slot0 a_slot_named_much_as_the_journal_s '  %__jc_bad = alloca i64\n  %zv = load i64, ptr %__jc_bad'
+slot0 a_slot_named_as_another_but_for_a_zero '  %r901 = alloca i64\n  %r0901 = alloca i64\n  store i64 0, ptr %r901\n  %zv = load i64, ptr %r0901'
+slot0 a_slot_read_atomically '  %zv = load atomic i64, ptr %zs monotonic, align 8'
+slot0 a_slot_stored_atomically_in_part '  store atomic i8 7, ptr %zs monotonic, align 1\n  %zv = load i64, ptr %zs'
+slot0 a_slot_whose_address_is_put_in_another '  %zp = alloca ptr\n  store ptr %zs, ptr %zp\n  %zv = load i64, ptr %zs'
 ed1 a_slot_read_by_an_address_made_further_down "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %r900 = alloca i64\n  br label %zmake\nzread:\n  %r902 = load i64, ptr %r901\n  br label %zgo\nzmake:\n  %r901 = getelementptr i64, ptr %r900, i64 0\n  br label %zread\nzgo:/'
 ed1 a_slot_read_by_a_name_made_further_down "$VWS" __nurl_fn.more "$NOV" 's/^entry:/&\n  %r900 = alloca i64\n  br label %zmake\nzread:\n  %r902 = load i64, ptr %rlate\n  br label %zgo\nzmake:\n  %rlate = getelementptr i64, ptr %r900, i64 0\n  br label %zread\nzgo:/'
 slot1 a_slot_read_by_a_wider_type "$NOV" i64 'i64 7' '  %zv = load { i64, i64 }, ptr %zs'

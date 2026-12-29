@@ -1883,9 +1883,18 @@ $ `tv_init.nu`
     ^ | | ( _tv_raw_release callee ) ( __tv_raw_drop callee ) ( __tv_is_word `@nurl_closure_drop @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release` callee )
 }
 
+// Is register `r` made on `line`?
+@ __tv_line_makes String line String r → b {
+    : ( Slice u ) t ( slice_of_str ( string_data line ) )
+    : i n ( slice_len [u] t )
+    : i a ( ll_skip_ws t 0 n )
+    ^ & ( ll_at t a ( string_data r ) ) ( ll_at t + a ( string_len r ) ` = ` )
+}
+
 // Is `d` nurlc's `select i1 %own, i8* %r, i8* null`, where `%r` is a call's result and
-// `%own` what the call that follows it says of whose it is?
-@ __tv_own_told TvPtrInfo pi String d → b {
+// `%own` what the call on the very next line says of whose it is? `at`: the line of
+// `all_lines` it is asked for at, below them.
+@ __tv_own_told TvPtrInfo pi String d i at → b {
     ? ! & ( string_starts_with d `select i1 %` ) ( string_ends_with d ` null` ) { ^ F } {}
     : ( Vec String ) rs ( vec_new [String] )
     ( ll_find_regs ( string_data d ) rs )
@@ -1898,8 +1907,15 @@ $ `tv_init.nu`
         = q ( ll_map_get . pi def_idx ( string_data ( string_substr c 12 - ( string_len c ) 15 ) ) )
         ? < q 0 { ^ F } {}
     } {}
+    // (review: a call that makes no register, between the two, answers for itself)
+    : String rn ( vec_at [String] rs 1 )
+    : ~ i k - at 1
+    ~ & >= k 0 ! ( __tv_line_makes ( vec_at [String] . pi all_lines k ) rn ) { = k - k 1 }
+    ? | < k 0 >= + k 1 at { ^ F } {}
+    : String qn ( ll_first_word ( string_data ( vec_at [String] . pi all_lines + k 1 ) ) )
+    ? != q ( ll_map_get . pi def_idx ( string_data qn ) ) { ^ F } {}
     : String a ( string_trim ( vec_at [String] . pi def_rhs q ) )
-    ^ & & == q + r 1 ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs r ) )
+    ^ & ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs r ) )
     | | ( string_starts_with a `call i64 @nurl_ret_owned_get(` ) ( string_starts_with a `call i64 @__nurl_ret_owned_ask(` ) ( string_starts_with a `call i1 @__nurl_ret_own(` )
 }
 
@@ -1954,7 +1970,7 @@ $ `tv_init.nu`
             ? & == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
                 : i di ( ll_map_get . pi def_idx ( string_data . st val ) )
                 : String d ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . pi def_rhs di ) )
-                ? ! ( __tv_own_told pi d ) { ( vec_push [LlStore] left @ LlStore { 1 ( string_clone . st val ) ( __tv_addr_root pi ( string_data . st ptr ) ) ( string_clone . st ty ) } ) } {}
+                ? ! ( __tv_own_told pi d k ) { ( vec_push [LlStore] left @ LlStore { 1 ( string_clone . st val ) ( __tv_addr_root pi ( string_data . st ptr ) ) ( string_clone . st ty ) } ) } {}
             } {}
         } {}
         = k + k 1
@@ -9014,7 +9030,7 @@ $ `tv_init.nu`
                     | ( string_starts_with . pc callee `@llvm.memmove` ) ( string_starts_with . pc callee `@__drop_` )
                     // (AGORA-1973) so is a release of what a parameter lends, by any
                     // name; the parameters' slots are looked for at the first one
-                    ? & ( __tv_of_program fname ) ( __tv_raw_gives ( string_data . pc callee ) ) {
+                    ? & ( __tv_of_program fkey ) ( __tv_raw_gives ( string_data . pc callee ) ) {
                         ? ! homes_done {
                             = homes ( __tv_lent_homes ctx pinfo meta slot_idx lent_same )
                             = homes_done T
