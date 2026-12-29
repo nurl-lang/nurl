@@ -42,7 +42,7 @@ unsafe @ main → i {
     } {}
     ? == # i pid 0 { ( _exit # i32 ? ( __connects port ) 7 1 ) } {}
     : *i status ( zalloc [i] 1 )
-    : i32 _p ( waitpid pid # *u status # i32 0 )
+    : i32 _p ( nurl_waitpid pid # *u status # i32 0 )
     : b answered == ( nurl_wait_exit_status . status 0 ) 7
     ( nurl_free # s status )
     ( nurl_println ? answered `the child connects` `the child does not connect` )

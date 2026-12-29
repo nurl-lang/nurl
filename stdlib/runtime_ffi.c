@@ -3765,16 +3765,17 @@ long long nurl_tcp_write2(long long handle, const char *b1, long long n1,
 
 /* 1 when this kernel can rekey an installed direction (>= 6.14). */
 long long nurl_ktls_supported(void) {
-    static int cached = -1;
-    if (cached >= 0) return cached;
+    static int cached = -1;             /* asked by several handshakes at once */
+    int ok = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+    if (ok >= 0) return ok;
     struct utsname u;
-    int ok = 0;
+    ok = 0;
     if (uname(&u) == 0) {
         int maj = 0, min = 0;
         if (sscanf(u.release, "%d.%d", &maj, &min) == 2)
             ok = maj > 6 || (maj == 6 && min >= 14);
     }
-    cached = ok;
+    __atomic_store_n(&cached, ok, __ATOMIC_RELAXED);
     return ok;
 }
 
