@@ -54,3 +54,28 @@ register __nurl_fn.once | store i1 %r8, ptr %r4 => store i1 %r7, ptr %r4
 register __nurl_fn.out_of_its_own | call void @__dropif_String(i1 %r17, ptr %r2) => call void @__dropif_String(i1 %r11, ptr %r2)
 register __nurl_fn.out_of_its_own | store i1 %r12, ptr %r4 => store i1 %.own, ptr %r4
 register __nurl_fn.out_of_its_own | store i1 %r12, ptr %r4 => store i1 %r11, ptr %r4
+
+# values_in_an_enums_word.nu
+# The drop of a slot whose flag is down on every way there, and what its flag was before.
+del __nurl_fn.words | call void @__dropif_String(i1 %r17, ptr %r1) =>
+del __nurl_fn.words | store i1 1, i1* %r2 =>
+del __nurl_fn.words | store i1 true, i1* %r2 =>
+dup __nurl_fn.words | call void @__dropif_String(i1 %r17, ptr %r1) => call void @__dropif_String(i1 %r17, ptr %r1) /   call void @__dropif_String(i1 %r17, ptr %r1)
+number __nurl_fn.words | store i1 1, i1* %r2 => store i1 2, i1* %r2
+# A variant that keeps nothing in the words left at 0, or a second such: nothing is lost.
+number __nurl_fn.fresh | %r1 = insertvalue %Txt zeroinitializer, i64 1, 0 => %r1 = insertvalue %Txt zeroinitializer, i64 2, 0
+number __nurl_fn.local | %r7 = insertvalue %Txt zeroinitializer, i64 0, 0 => %r7 = insertvalue %Txt zeroinitializer, i64 0, 1
+number __nurl_fn.local | %r7 = insertvalue %Txt zeroinitializer, i64 0, 0 => %r7 = insertvalue %Txt zeroinitializer, i64 1, 0
+number __nurl_fn.local | %r9 = insertvalue %Txt zeroinitializer, i64 1, 0 => %r9 = insertvalue %Txt zeroinitializer, i64 2, 0
+number __nurl_fn.temp | %r1 = insertvalue %Txt zeroinitializer, i64 1, 0 => %r1 = insertvalue %Txt zeroinitializer, i64 2, 0
+# A field the type has not, or a word the enum has not: LLVM does not read it.
+number __nurl_fn.fresh | %r4 = extractvalue %String %r3, 0 => %r4 = extractvalue %String %r3, 1
+number __nurl_fn.temp | %r4 = extractvalue %String %r3, 0 => %r4 = extractvalue %String %r3, 1
+number __nurl_fn.two | %r4 = extractvalue %String %r3, 0 => %r4 = extractvalue %String %r3, 1
+number __nurl_fn.two | %r9 = extractvalue %String %r8, 0 => %r9 = extractvalue %String %r8, 1
+number __nurl_fn.words | %r16 = insertvalue %P %r8, i64 %r15, 2 => %r16 = insertvalue %P %r8, i64 %r15, 3
+# Another text, or an enum that holds nothing lent: what is released is the same.
+register __nurl_fn.temp | %r7 = tail call i64 @__nurl_fn.size(%Txt %r6) => %r7 = tail call i64 @__nurl_fn.size(%Txt %r1)
+register __nurl_fn.two | %r8 = call %String @__nurl_fn.string_from(i8* %r7) => %r8 = call %String @__nurl_fn.string_from(i8* %r2)
+# A block of plain words nurlc made for a payload, never freed: raw memory is not followed.
+register __nurl_fn.words | ret %P %r16 => ret %P %r8
