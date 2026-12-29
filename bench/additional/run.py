@@ -102,7 +102,8 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="nurl-additional-"))
     # (A tree's own copy of a program, where it has one: this tree's may call what that library has not got.)
     progs = {p: [q if (q := t / f"bench/additional/{p}.nu").exists() else HERE / f"{p}.nu" for t in trees] for p in {j[0] for j in jobs}}
-    text = {q: q.read_text() for qs in progs.values() for q in qs}
+    # What rows a copy has, the run.py beside it says.
+    text = {q: (q.parent / "run.py").read_text() for qs in progs.values() for q in qs}
     bins = {(p, k): build(trees[k], q, tmp / f"{p}.{k}") for p, qs in progs.items() for k, q in enumerate(qs)}
     print("| Row | Input | Work | " + " | ".join(f"{t.name}, ms" for t in trees) + (" | × |" if len(trees) > 1 else " |"))
     print("|---|---|---|" + "---:|" * (len(trees) + (len(trees) > 1)))
@@ -110,7 +111,7 @@ def main():
     for prog, row, inp, what, args in jobs:
         ms, want_sum = [[] for _ in trees], None
         # (Not timed in a tree whose copy has no such row.)
-        has = [f"`{row}`" in text[q] for q in progs[prog]]
+        has = [f'("{row.split("_", 1)[1] if prog == "layout" else row}", "' in text[q] for q in progs[prog]]
         for r in range(a.runs):
             for k in range(len(trees)):
                 k = (k + r) % len(trees)
