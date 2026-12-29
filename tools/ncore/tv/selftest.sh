@@ -1747,6 +1747,8 @@ raw1 a_text_released_and_handed_back __nurl_fn.twice "validated 0," '/@__nurl_fn
 raw1 a_text_made_in_a_raw_slot_and_kept_by_nobody __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/  %r2x = load i8*, ptr %r1\n  %r2 = call i8* @__nurl_fn.nurl_str_cat(i8* %r2x, i8* %r2x)/'
 raw1 a_text_made_by_a_call_written_otherwise_and_kept_by_nobody __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/  %r2x = load i8*, ptr %r1\n  %r2 = call noundef i8* @__nurl_fn.nurl_str_cat(i8* %r2x, i8* %r2x)/'
 raw1 a_text_made_and_read_by_nothing __nurl_fn.first "validated 0," '/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/&\n  %rx = call i8* @__nurl_fn.nurl_str_cat(i8* %r2, i8* %r2)/'
+raw1 a_text_taken_over_and_released __nurl_fn.take "$ONE" ''
+raw1 a_text_taken_over_and_kept_by_nobody __nurl_fn.take "validated 0," '/@__nurl_fn\.take(/,/^}/{/@__nurl_rawstr_release/d}'
 raw1 a_release_of_raw_text_by_value_that_is_called __nurl_fn.first "validated 0," '/@__nurl_fn\.seen(/,/^}/s/^  ret /  call void @__dropifv_rawstr(i1 false, i8* %.a)\n&/'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or

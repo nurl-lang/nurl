@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **A raw text made for a function and released by nobody** (AGORA-2036) has no answer: one that a call says is its caller's (`ret_owned=str`), put into a slot that nothing releases, or read by nothing. It was `validated`, and it leaks. No function of 323 programs has one.
+- **A raw text made for a function and released by nobody** (AGORA-2036) has no answer: one that a call says is its caller's (`ret_owned=str`), put into a slot that nothing releases, or read by nothing; and one that a function takes over (`sink`) and puts into such a slot. They were `validated`, and they leak. No function of 323 programs has one.
 
 ### Added
 

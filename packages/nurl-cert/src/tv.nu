@@ -6269,6 +6269,19 @@ $ `tv_init.nu`
                 }
                 = pi + pi 1
             }
+            // (…and a slot of this frame given such a parameter owns it, as one given a text
+            // that a call made does: nothing else would release it)
+            ? && == pass 0 > ( map_len [String i] raw_sink_p ) 0 {
+                : ~ i spi 0
+                ~ < spi ( vec_len [String] st_ptr ) {
+                    : s op ( string_data ( vec_at [String] st_ptr spi ) )
+                    ? && && ( ll_map_has raw_sink_p ( string_data ( vec_at [String] st_val spi ) ) ) ( ll_map_has . pinfo local op ) ! ( ll_map_has own_slots op ) {
+                        ( ll_map_set own_slots op 1 )
+                        ( vec_push [String] own_slot_list ( string_from op ) )
+                    } {}
+                    = spi + spi 1
+                }
+            } {}
             // Fixpoint: owning slots without drop flag that only ever store lent
             // params, loads from borrowed slots, or the result of a call that
             // lends its arguments whole (AGORA-1126, __tv_lent_call_bind: of one
