@@ -251,7 +251,7 @@ if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted c
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
 # The two long programs of part 2f run in the background from here, one
-# after the other (the first takes about 7 GB of Lean: not beside part 1's
+# after the other (the first takes about 3 GB of Lean: not beside part 1's
 # JOBS certify runs, nor beside each other), while the parts between run;
 # part 2f waits for them and reads their results.
 L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
@@ -954,7 +954,7 @@ expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's
 # of its own; the checker's context walks skip subtrees that do not name the
 # variable and ask a source statement's `src` once, so the kernel's verdict
 # grows with the body, not with its square; the term's bound is the one its
-# depth asks for (8d + 128). About 2 minutes and 7 GB of Lean, one run
+# depth asks for (8d + 128). About a minute and 3 GB of Lean, one run
 # (started in the background after part 1, with the next one).
 wait "$long_pid"
 long_pid=""; trap 'rm -rf "$TMP"' EXIT

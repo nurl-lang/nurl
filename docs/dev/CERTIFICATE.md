@@ -647,8 +647,8 @@ spawns, entry)`, a conditional one's about `C.Elab.elabIRCond ir assumed`
 (`C.Elab.elabIR3Cond` with threads). Where the term marks lent parameters
 changed in place (`thru`) it is about `C.Elab.elabIRMarked ir
 assumed cond (C.Elab.marksOf P) = some (threaded, P, spawns, entry)`, in
-all four cases. A program whose functions take more than 192 KB of
-Program.lean has the theorem in parts of about 128 KB
+all four cases. A program whose functions take more than 288 KB of
+Program.lean has the theorem in parts of about 192 KB
 (`formal/C/ElabParts.lean`): `pieces1`, `pieces2`, … say that the words give
 P's functions up to an index, and `elab` makes the rest from the last of
 them. A part reads the whole program's words again, so it is larger than a
