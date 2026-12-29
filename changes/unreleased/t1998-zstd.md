@@ -29,3 +29,7 @@
   that the decoder had not seen, and a later block could then refer to them.
 - Above 128 MiB of input a match could reach back further than the frame's
   window.
+- `zstd_encode_at` made a frame that does not decode where a match went on into the
+  next block with the same offset and no literal between, and from level 13 up
+  also where a later round of the parse came by a place that the first had jumped
+  over: one text in a few hundred of long runs and short patterns.

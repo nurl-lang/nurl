@@ -911,10 +911,11 @@ inline @ __zse_found inout ZseAt a ( Slice u ) src ( Slice u ) lit ( Slice i ) s
     ( __zse_take src . a anchor lit . a nlit ll )
     = . a nlit + . a nlit ll
     // The offsets used last have the numbers 1 and 2, or, right after a match,
-    // the second of them has 1.
+    // the second of them has 1 and the first none: a match that goes on with it,
+    // from one block into the next, gives it in full, and it is then both.
     : ~ i of + back 3
-    ? == back . a rep0 { ? > ll 0 { = of 1 } {} } {
-        ? == back . a rep1 { = of ? > ll 0 2 1 } {}
+    ? & > ll 0 == back . a rep0 { = of 1 } {
+        ? & != back . a rep0 == back . a rep1 { = of ? > ll 0 2 1 } {}
         = . a rep1 . a rep0
         = . a rep0 back
     }

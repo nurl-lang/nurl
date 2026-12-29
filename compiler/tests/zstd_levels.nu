@@ -35,6 +35,26 @@ $ `stdlib/std/zstd.nu`
     ^ v
 }
 
+// `n` bytes in pieces: a run, a short pattern, one from before, noise.
+@ pieces inout u64 state i n → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    ~ < ( vec_len [u] v ) n {
+        : i r ( next state )
+        : i kind % r 7
+        : i long + 1 % ( next state ) ? == % >> r 4 5 0 90000 400
+        : i before ( vec_len [u] v )
+        : i period + 1 % ( next state ) 12
+        : i back ? > before 0 + 1 % ( next state ) ? < before 9000 before 9000 0
+        : ~ i k 0
+        ~ & < k long < + before k n {
+            ( vec_push [u] v ? | < kind 4 == before 0 # u + 97 % * + % r 9 1 % k period 23
+            ? < kind 6 ( vec_at [u] v - + before k back ) # u ( next state ) )
+            = k + k 1
+        }
+    }
+    ^ v
+}
+
 @ through ( Vec u ) v i level → v {
     : ( Vec u ) z ( zstd_encode_at v level )
     ( nurl_print_int ( vec_len [u] v ) )
@@ -68,6 +88,19 @@ $ `stdlib/std/zstd.nu`
     ~ < k 140000 { ( vec_push [u] noise # u ( next state ) ) = k + k 1 }
     ( through noise 3 )
     ( through noise 5 )
+    // A match that goes on with the same offset from one block into the next, and
+    // behind it the offset from before that.
+    : ( Vec u ) on ( vec_zeroed [u] 131136 )
+    = k 0
+    ~ < k 400 { ( vec_push [u] on # u + 97 % k 4 ) = k + k 1 }
+    ( through on 6 )
+    ( through on 13 )
+    // Runs and patterns longer than a parse looks at each place of, over the end
+    // of a block (this one comes by, the second time, where it had jumped).
+    = state 605
+    : ( Vec u ) long ( pieces state 150000 )
+    ( through long 6 )
+    ( through long 13 )
     // One frame after another, and one that is cut short.
     : ( Vec u ) v ( some state 3000 )
     : ( Vec u ) z ( zstd_encode v )

@@ -76,6 +76,22 @@ skew = bytes(random.choices(bytes(range(16)), weights=[2**i for i in range(16)],
 w("skew.bin", skew)
 # Structured binary: 4-byte records, highly regular.
 w("records.bin", b"".join((i % 251).to_bytes(1, "little") * 3 + b"\n" for i in range(50_000)))
+# Runs, short patterns, repeats and noise, some of them longer than a block
+# (131072 bytes): what one block leaves to the next, and what a parse jumps over.
+w("onwards.bin", b"\x00" * 131_136 + b"abcd" * 100)
+for i in range(3):
+    v = bytearray()
+    while len(v) < 150_000 + 60_000 * i:
+        k, n = random.randrange(7), random.randrange(1, random.choice((400, 400, 400, 90_000)))
+        if k < 4 or not v:
+            q = bytes(random.randrange(97, 120) for _ in range(random.randrange(1, 12)))
+            v += (q * (n // len(q) + 1))[:n]
+        elif k < 6:
+            b = random.randrange(1, min(len(v), 9000) + 1)
+            for _ in range(n): v.append(v[-b])
+        else:
+            v += random.randbytes(min(n, 3000))
+    w(f"pieces{i}.bin", bytes(v))
 PY
 
 # Every short length: the size-format branches of the literals header
@@ -290,10 +306,19 @@ for pair in "text.bin 300 3" "zeros.bin 300 3" "random.bin 200 3" "text.bin 25 1
     # by +5.6 MiB in 12 round trips on a CI runner with no leak at all.
 done
 
-total=$((fails + enc_fails + size_fails + fuzz_fails + leak_fails))
+# ── Texts of pieces, at any level, by the hundred ───────────────────
+# (Faults that need a certain match at a certain place in a block, one text in
+# a few hundred: the state of one that is not the same is named.)
+pieces_fails=0
+if [ $QUICK -eq 1 ]; then PIECES_N=60; else PIECES_N=500; fi
+if ! "$GATE" pieces "$PIECES_N" 20261229 2>"$WORK/err.txt"; then
+    pieces_fails=1; echo "  PIECES: $(cat "$WORK/err.txt")"
+fi
+
+total=$((fails + enc_fails + size_fails + fuzz_fails + leak_fails + pieces_fails))
 if [ $total -ne 0 ]; then
-    echo "== zstd gate: $fails/$checked decodes wrong, $enc_fails/$enc_checked encodes wrong, $size_fails size wrong, $fuzz_fails/$fuzz_runs mutations crashed or hung, $leak_fails leak checks failed"
+    echo "== zstd gate: $fails/$checked decodes wrong, $enc_fails/$enc_checked encodes wrong, $size_fails size wrong, $fuzz_fails/$fuzz_runs mutations crashed or hung, $leak_fails leak checks failed, $pieces_fails of the texts of pieces"
     exit 1
 fi
-echo "== zstd gate: $checked reference frames decoded byte-identically, $enc_checked frames round-tripped through the zstd CLI"
+echo "== zstd gate: $checked reference frames decoded byte-identically, $enc_checked frames round-tripped through the zstd CLI, $PIECES_N texts of pieces in-process"
 echo "              $fuzz_runs mutated frames refused without a crash or a hang; RSS growth (1st half/2nd half):$leak_report"

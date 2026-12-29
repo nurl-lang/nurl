@@ -100,7 +100,9 @@ def main():
         sys.exit(f"run.py: no such row: {', '.join(sorted(unknown))}")
     jobs = [j for j in jobs if not want or j[1] in want]
     tmp = Path(tempfile.mkdtemp(prefix="nurl-additional-"))
-    bins = {(p, k): build(t, HERE / f"{p}.nu", tmp / f"{p}.{k}")
+    # (A tree's own copy of a program, where it has one: this tree's may call what that library has not got.)
+    own = lambda t, p: q if (q := t / "bench/additional" / p).exists() else HERE / p
+    bins = {(p, k): build(t, own(t, f"{p}.nu"), tmp / f"{p}.{k}")
             for p in {j[0] for j in jobs} for k, t in enumerate(trees)}
     print("| Row | Input | Work | " + " | ".join(f"{t.name}, ms" for t in trees) + (" | × |" if len(trees) > 1 else " |"))
     print("|---|---|---|" + "---:|" * (len(trees) + (len(trees) > 1)))

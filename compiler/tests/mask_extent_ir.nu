@@ -9,13 +9,14 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/panic.nu`
 
-// How many commas the first 64 bytes have.
+// How many commas the first 64 bytes have: the letters are all above `,`. (By the
+// mask whose text is in the module before anything asks which calls may panic.)
 simd @ commas ( Slice u ) text → i {
-    : v128 comma ( nurl_v128_bcast8 44 )
+    : v128 behind ( nurl_v128_bcast8 45 )
     : ~ i n 0
     : ~ i k 0
     ~ < k 4 {
-        = n + n # i ( nurl_popcnt ( nurl_v128_eqmask8 comma ( slice_v128 text * 16 k ) ) )
+        = n + n # i ( nurl_popcnt ( nurl_v128_sltmask8 ( slice_v128 text * 16 k ) behind ) )
         = k + k 1
     }
     ^ n

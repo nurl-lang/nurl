@@ -10,7 +10,16 @@ scheme is [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The codec under it is new: level 3 writes 4 to 5 times faster and frames are
   read 2.5 to 3 times faster. The levels from 1 to 12 go in steps, where 2 to 12
-  were all the same; the README says what each does.
+  were all the same; the README says what each does. (The codec is the
+  standard library's, so this comes with a toolchain newer than 0.106.0; with that
+  one the package builds, and writes what 0.2.3 did.)
+
+### Fixed
+
+- Two faults of the encoder made a frame that does not decode, one text in a few
+  hundred of long runs and short patterns: at levels 5 to 12 where a match goes
+  on into the next block with the same offset, and at 13 and above there and where
+  a parse came by a place that its first round had jumped over.
 
 ## [0.2.3] — 2026-10-14
 

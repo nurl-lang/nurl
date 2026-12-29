@@ -20,10 +20,10 @@ works, NUL bytes and all.
 The frames it writes are ordinary Zstandard frames that `unzstd` reads,
 and the frames the `zstd` CLI writes are read here. Both directions are
 checked against that CLI on every build of the compiler repo
-(`tools/zstd_gate.sh`): 1020 reference frames — every level, with and
+(`tools/zstd_gate.sh`): 1128 reference frames — every level, with and
 without checksums and content sizes, concatenated, behind skippable
 frames, in 1 kB blocks and in long-distance mode — decode byte for byte,
-and 2484 frames we produce pass `zstd -t` and decode back through
+and 2520 frames we produce pass `zstd -t` and decode back through
 `zstd -d`. 600 mutated frames are refused without a crash or a hang, and
 resident size stays flat across hundreds of round trips.
 

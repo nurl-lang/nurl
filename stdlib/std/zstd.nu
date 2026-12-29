@@ -631,6 +631,14 @@ i nr0 i nr1 i nr2 → v {
     = . br2p 0 . o rep2
     : ~ i k 1
     ~ <= k n { = . costp k ZS_OPT_INF = k + k 1 }
+    // (The candidates of the block before: a place that this first parse jumps
+    // over would keep them, and a later one that comes by there would take them
+    // for this block's.)
+    ? == do_insert 1 {
+        : *i ccnp . o ccn
+        = k 0
+        ~ < k n { = . ccnp k 0 = k + k 1 }
+    } {}
     = . o skipu 0
     = k 0
     ~ < k n {
@@ -733,11 +741,15 @@ i nr0 i nr1 i nr2 → v {
         ( vec_push [i] sll ll )
         ( vec_push [i] sml L )
         ( vec_push [i] soff ob )
+        // (An offset given in full is the last one now, whatever it is: the
+        // same as the last, too, where no literal stands before the match.)
         : ~ i nr0 off
         : ~ i nr1 r0
         : ~ i nr2 r1
-        ? == off r0 { = nr1 r1 = nr2 r2 } {
-            ? == off r1 { = nr2 r2 } {}
+        ? > ob 3 {} {
+            ? == off r0 { = nr1 r1 = nr2 r2 } {
+                ? == off r1 { = nr2 r2 } {}
+            }
         }
         = r0 nr0
         = r1 nr1
