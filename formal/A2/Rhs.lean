@@ -1311,14 +1311,15 @@ theorem ValOK.lends {m : Mem} {E : Entry} {v : Val} (h : ValOK m E.ty v E.path E
   · rw [Entry.lends_eq ht, Entry.lends_eq ht]; exact h
 
 theorem Shape.bare {k : Shape} {v w x : Val} (h : Bare x (k.val v w))
-    (h1 : ∀ a b, x ≠ .pair a b) (h2 : ∀ a, x ≠ .inl a) (h3 : ∀ a, x ≠ .inr a) : Bare x v ∨ Bare x w := by
+    (h1 : ∀ a b, x ≠ .pair a b) (h2 : ∀ a, x ≠ .inl a) (h3 : ∀ a, x ≠ .inr a) :
+    Bare x v ∨ (k = .pair ∧ Bare x w) := by
   cases k with
   | roll σ => exact Or.inl h
   | pair =>
     cases h
     · exact absurd rfl (h1 _ _)
     · exact Or.inl ‹_›
-    · exact Or.inr ‹_›
+    · exact Or.inr ⟨rfl, ‹_›⟩
   | inl b =>
     cases h
     · exact absurd rfl (h2 _)
@@ -1362,20 +1363,20 @@ theorem out_lent {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Shape} {y z : Var} {
     · exact oz.wf hn _ (List.mem_map_of_mem h)
   case valBor =>
     intro _
-    have sy : ∀ X : List Dep, Ey.lends Ey.path ⊆ (Ey.lends Ey.path ++ Ez.lends Ez.path) ++ X :=
-      fun X d h => List.mem_append_left _ (List.mem_append_left _ h)
+    have sy : ∀ Z X : List Dep, Ey.lends Ey.path ⊆ (Ey.lends Ey.path ++ Z) ++ X :=
+      fun _ X d h => List.mem_append_left _ (List.mem_append_left _ h)
     have sz : ∀ X : List Dep, Ez.lends Ez.path ⊆ (Ey.lends Ey.path ++ Ez.lends Ez.path) ++ X :=
       fun X d h => List.mem_append_left _ (List.mem_append_right _ h)
-    have hyl : Ey.lends Ey.held ⊆ Ey.lends Ey.held ++ Ez.lends Ez.held := List.subset_append_left _ _
+    have hyl : ∀ Z : List Dep, Ey.lends Ey.held ⊆ Ey.lends Ey.held ++ Z := fun _ => List.subset_append_left _ _
     have hzl : Ez.lends Ez.held ⊆ Ey.lends Ey.held ++ Ez.lends Ez.held := List.subset_append_right _ _
     cases k with
-    | pair => exact .pair (vy.mono (sy _) hyl) (vz.mono (sz _) hzl)
+    | pair => exact .pair (vy.mono (sy _ _) (hyl _)) (vz.mono (sz _) hzl)
     | roll σ =>
       simp only [Shape.okB, Bool.and_eq_true, decide_eq_true_eq] at hk
-      have := vy.mono (List.subset_append_left _ (Ez.lends Ez.path)) hyl
+      have := vy.mono (List.subset_append_left _ []) (hyl [])
       rw [← hk.2] at this; exact valOK_undtor.mp this
-    | inl b => exact .inl (vy.mono (sy _) hyl)
-    | inr a => exact .inr (vy.mono (sy _) hyl)
+    | inl b => exact .inl (vy.mono (sy _ _) (hyl _))
+    | inr a => exact .inr (vy.mono (sy _ _) (hyl _))
   case names =>
     intro _ d hd b t hdk
     rcases mem_lentE_vdeps hmy hmz hd with ⟨hn, h⟩ | ⟨hn, h⟩
@@ -1440,25 +1441,25 @@ theorem out_lent {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {k : Shape} {y z : Var} {
         | _ => simp [Ty.isMu] at hk
       | _ => simp
     rcases hn with ⟨_, hc, h⟩ | ⟨_, hc, o, l, h⟩ | ⟨_, hc, c, r, T, t, d, es, h, hr, hs, hvw⟩ | ⟨h, _⟩
-    · rcases h with ⟨c, hb, rfl⟩ | ⟨o, l, h⟩
-      · rcases Shape.bare hb (by simp) (by simp) (by simp) with hb | hb
+    · rcases h with ⟨c, h0, rfl⟩ | ⟨o, l, h⟩
+      · rcases Shape.bare h0 (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
         · have ht := ny _ hb.sub (by simp)
           exact oy.pkgFree _ (Or.inl ⟨Or.inl hmy, by have := hc.left; rwa [cy ht] at this, Or.inl ⟨_, hb, rfl⟩⟩)
         · have ht := nz _ hb.sub (by simp)
-          exact oz.pkgFree _ (Or.inl ⟨Or.inl hmz, by have := hc.right; rwa [cz ht] at this, Or.inl ⟨_, hb, rfl⟩⟩)
+          exact oz.pkgFree _ (Or.inl ⟨Or.inl hmz, by have := hc.right; simp only [Shape.snd] at this; rwa [cz ht] at this, Or.inl ⟨_, hb, rfl⟩⟩)
       · exact absurd h (noView _ _ _)
-    · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | hb
+    · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
       · have ht := ny _ hb.sub (by simp)
         exact oy.pkgFree _ (Or.inr (Or.inl ⟨Or.inl hmy, by have := (clean hc).1; rwa [cy ht, cy ht] at this, o, l, hb⟩))
       · have ht := nz _ hb.sub (by simp)
-        exact oz.pkgFree _ (Or.inr (Or.inl ⟨Or.inl hmz, by have := (clean hc).2; rwa [cz ht, cz ht] at this, o, l, hb⟩))
+        exact oz.pkgFree _ (Or.inr (Or.inl ⟨Or.inl hmz, by have := (clean hc).2; simp only [Shape.snd] at this; rwa [cz ht, cz ht] at this, o, l, hb⟩))
     · rcases h with h | ⟨o', l', h⟩
-      · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | hb
+      · rcases Shape.bare h (by simp) (by simp) (by simp) with hb | ⟨rfl, hb⟩
         · have ht := ny _ hb.sub (by simp)
           exact oy.pkgFree _ (Or.inr (Or.inr (Or.inl ⟨Or.inl hmy, by have := hc.left; rwa [cy ht] at this,
             c, r, T, t, d, es, Or.inl hb, hr, hs, hvw⟩)))
         · have ht := nz _ hb.sub (by simp)
-          exact oz.pkgFree _ (Or.inr (Or.inr (Or.inl ⟨Or.inl hmz, by have := hc.right; rwa [cz ht] at this,
+          exact oz.pkgFree _ (Or.inr (Or.inr (Or.inl ⟨Or.inl hmz, by have := hc.right; simp only [Shape.snd] at this; rwa [cz ht] at this,
             c, r, T, t, d, es, Or.inl hb, hr, hs, hvw⟩)))
       · exact absurd h (noView _ _ _)
     · cases h

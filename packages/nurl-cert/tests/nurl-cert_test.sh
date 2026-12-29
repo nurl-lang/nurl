@@ -6722,6 +6722,27 @@ chmod +x "$UR/nurlc_early"
 if [ "$crc" = 3 ] && grep -q "^refused" "$UR/early.out"; then ok "an answer read after what it lends was released: refused"
 else bad "an answer read after what it lends was released (certify rc $crc)"; tail -3 "$UR/early.out" | sed 's/^/        /'; fi
 
+# A lent literal around another brings what it lends once, not once for each
+# time its syntax names it: at 16 deep the checker's state was 2^16 long (64 s
+# and gigabytes).
+python3 - "$UR/deep.nu" <<'EOF'
+import sys
+t, l = "( Vec i )", "a"
+for _ in range(16): t = "? " + t; l = f"@ {t} {{ T {l} }}"
+open(sys.argv[1], "w").write("$ `stdlib/core/vec.nu`\n@ w ( Vec i ) a → %s { ^ %s }\n@ main → i { : ( Vec i ) v ( vec_new [i] ) : %s r ( w v ) ^ ?? r { T x → 0 F → 1 } }\n" % (t, l, t))
+EOF
+"$C" certify "$UR/deep.nu" "${CA[@]}" > "$UR/deep.out" 2>&1; crc=$?
+cat > "$UR/deep.lean" <<'EOF'
+import C.Cert
+open A2
+def e0 : Entry := ⟨.vec .int, .bor, true, [⟨0, .view⟩], [], false, false, false, false⟩
+def up : Nat → Entry | 0 => e0 | n + 1 => lentE (.inr .int) (up n) (up n)
+#eval (up 12).path.length
+EOF
+deps=$(cd formal && lake env lean "$UR/deep.lean" 2>&1)
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/deep.out" && [ "$deps" = 1 ]; then ok "a lent literal 16 deep: proved, its dependencies not doubled at each level"
+else bad "a lent literal 16 deep (certify rc $crc, dependencies $deps)"; tail -3 "$UR/deep.out" | sed 's/^/        /'; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'

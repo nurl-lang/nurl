@@ -1654,6 +1654,17 @@ deriving DecidableEq, Repr
   | .inl b, a, _ => .sum a b
   | .inr a, b, _ => .sum a b
 
+/-- What the second part a literal of this shape names brings into it, of `D`:
+    all of it into a struct of two, nothing into a shape around the first part
+    alone, whose syntax names that part twice (its dependencies would double
+    with each literal around another). -/
+@[simp] def Shape.snd {α : Type} : Shape → List α → List α
+  | .pair, D => D
+  | _, _ => []
+
+theorem Shape.snd_sub {α : Type} (k : Shape) (D : List α) : k.snd D ⊆ D := by
+  cases k <;> simp
+
 /-- Right-hand sides of a binding or an assignment. -/
 inductive Rhs where
   | expr (e : Expr)

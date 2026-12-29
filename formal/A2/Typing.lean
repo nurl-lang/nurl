@@ -1600,7 +1600,8 @@ theorem Entry.lends_sub (E : Entry) (D : List Dep) : E.lends D ⊆ D := by
 
 /-- AGORA-1644: the entry of a literal of lent parts. -/
 def lentE (k : Shape) (Ey Ez : Entry) : Entry :=
-  ⟨k.ty Ey.ty Ez.ty, .bor, true, Ey.lends Ey.path ++ Ez.lends Ez.path, Ey.lends Ey.held ++ Ez.lends Ez.held,
+  ⟨k.ty Ey.ty Ez.ty, .bor, true, Ey.lends Ey.path ++ k.snd (Ez.lends Ez.path),
+    Ey.lends Ey.held ++ k.snd (Ez.lends Ez.held),
     false, false, false, false⟩
 
 inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
@@ -2039,7 +2040,8 @@ theorem bor_vdeps (E : Entry) (h : E.mode = .bor) : E.vdeps = E.path ++ E.held :
 
 theorem lentE_vdeps {k : Shape} {Ey Ez : Entry} :
     (lentE k Ey Ez).vdeps =
-      (Ey.lends Ey.path ++ Ez.lends Ez.path) ++ (Ey.lends Ey.held ++ Ez.lends Ez.held) := bor_vdeps _ rfl
+      (Ey.lends Ey.path ++ k.snd (Ez.lends Ez.path)) ++ (Ey.lends Ey.held ++ k.snd (Ez.lends Ez.held)) :=
+  bor_vdeps _ rfl
 
 /-- What a part lends, of what it depends on, is of a type that is no number. -/
 theorem Entry.mem_lends {E : Entry} {D : List Dep} {d : Dep} (h : d ∈ E.lends D) : E.ty ≠ .int ∧ d ∈ D := by
@@ -2057,9 +2059,11 @@ theorem mem_lentE_vdeps {k : Shape} {Ey Ez : Entry} (hy : Ey.mode = .bor) (hz : 
   rw [lentE_vdeps] at h; rw [bor_vdeps _ hy, bor_vdeps _ hz]
   rcases List.mem_append.mp h with h | h <;> rcases List.mem_append.mp h with h | h
   · exact Or.inl ⟨(Entry.mem_lends h).1, List.mem_append_left _ (Entry.mem_lends h).2⟩
-  · exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_left _ (Entry.mem_lends h).2⟩
+  · have h := k.snd_sub _ h
+    exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_left _ (Entry.mem_lends h).2⟩
   · exact Or.inl ⟨(Entry.mem_lends h).1, List.mem_append_right _ (Entry.mem_lends h).2⟩
-  · exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_right _ (Entry.mem_lends h).2⟩
+  · have h := k.snd_sub _ h
+    exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_right _ (Entry.mem_lends h).2⟩
 
 theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT Γ F r E Γ1) :
     (E.mode = .own ∨ E.mode = .bor) ∧ E.live = true := by

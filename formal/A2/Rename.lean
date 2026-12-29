@@ -3934,7 +3934,7 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     have e : lentE k (S.subE (S.liftE y Ey)) (S.subE (S.liftE z Ez)) =
         S.subE (lentE k (S.liftE y Ey) (S.liftE z Ez)) := by
       simp only [lentE, subE, Entry.lends, ht1, ht2]
-      by_cases h1 : Ey.ty = .int <;> by_cases h2 : Ez.ty = .int <;> simp [h1, h2, ht1, ht2]
+      cases k <;> by_cases h1 : Ey.ty = .int <;> by_cases h2 : Ez.ty = .int <;> simp [h1, h2, ht1, ht2]
     rw [e]
     -- a part's dependencies, lifted, are among the lifted ones of the literal
     have sub : ∀ {E : Entry} {D X : List Dep}, X ⊆ S.A →
@@ -3971,14 +3971,17 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
       have : (S.liftE v E).lends = E.lends := by funext D; simp only [Entry.lends, ht]
       rw [this]; simp only [liftE, hm, reduceCtorEq, ↓reduceIte]
       exact sub (List.Subset.trans (ownHeld_sub _ _ _) (S.heldA_sub _))
+    -- (what a shape around the first part alone takes of the second is nothing)
+    have snd : ∀ {C D : List Dep}, C ⊆ rds S.ρ D ++ S.A → k.snd C ⊆ rds S.ρ (k.snd D) ++ S.A := by
+      intro C D h; cases k <;> first | exact h | exact List.nil_subset _
     refine S.subE_weaker (EntryWeaker.mk' ?_ ?_ ?_ ?_ (fun _ => ?_) ?_ (fun h => by cases h) ?_ ?_ ?_ ?_ ?_)
     · rw [liftE_ty x (by simp [lentE])]; simp [lentE, ht1, ht2]
     · rw [liftE_mode x (by simp [lentE])]; rfl
     · simp [Entry.fixed, lentE]
     · rw [liftE_live]; rfl
-    · have := join (path y hmy ht1) (path z hmz ht2)
+    · have := join (path y hmy ht1) (snd (path z hmz ht2))
       simpa [liftE, lentE, Mode.ownSlot] using this
-    · have := join (held y hmy ht1) (held z hmz ht2)
+    · have := join (held y hmy ht1) (snd (held z hmz ht2))
       simpa [liftE, lentE, Mode.ownSlot, heldA] using this
     · rw [liftE_dbind h x]; simp [lentE]
     · intro h; simp [liftE, lentE] at h
