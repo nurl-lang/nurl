@@ -144846,7 +144846,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // was bound in: as many `}` more than `{` as the store stands deeper than
 // that (`__lcpos`, where the `:` ended or the arm or loop body starts; else
 // the start of the body). Before the store too, where that runs after it:
-// in a loop the binding is outside of, in a closure or a `;` made earlier,
+// in a loop the binding is outside of, in a `;` or a closure made earlier (one
+// that captured `name` by its address: a value it captured is the old one),
 // and through a pointer raw code took. The target of a store (`= . e n 7`,
 // `= . . e in k 1`, `= e …`) is no read: the first name after a `=`, past
 // its dots. Nor is what the store's own right side reads. Lexer position
@@ -144855,6 +144856,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : i here ( nurl_lex_cur_start lex )
     : s lcp ( nurl_sym_get2 syms name `__lcpos` )
     : s sd ( nurl_sym_get syms `__loop_sdepth__` )
+    : b by_ref ( __is_capture_byref name syms )
     : ~ b held F  // in a closure or a `;`
     : ~ i held_at -1  // …and how deep its block stands
     : b later | ( bck_unsafe_ctx ) & != 0 ( nurl_str_len sd ) < ( nurl_sym_depth_of syms name ) ( nurl_str_to_int sd )
@@ -144868,7 +144870,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ? == bt TT_LBRACE { ? & held < held_at 0 { = held_at k } {} = k + k 1 } {}
         ? == bt TT_RBRACE { = k - k 1 ? & >= held_at 0 <= k held_at { = held F = held_at -1 } {} } {}
         // (…from the `\` or `;` to the end of the block after it)
-        ? | == bt TT_BACKSLASH == bt TT_SEMICOL { = held T } {}
+        ? | & by_ref == bt TT_BACKSLASH == bt TT_SEMICOL { = held T } {}
         ? ( is_ident_tok bt ) {
             ? & & & & | later held >= k 0 ! tgt < ( nurl_lex_cur_start lex ) at ( seq ( nurl_lex_val lex ) name ) { = found T } {}
             = tgt F
@@ -145004,7 +145006,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     } {}
     ? == kind 8 {
         : s mhead ( nurl_str_cat4 `assignment to field '` fname `' of '` ( nurl_str_cat obj `' may be lost: '` ) )
-        ^ ( nurl_str_cat4 mhead obj ( nurl_str_cat3 `' may be a copy of the ` ty ` it was bound to — a join or a value block that lends it on some runs: there the store lands in that copy and the value where it lives keeps its old value. ` ) fix )
+        ^ ( nurl_str_cat4 mhead obj ( nurl_str_cat3 `' may be a copy of the ` ty ` it was bound to — a join only one arm of which lends it, or a value block whose last call answers whether it does: where it is lent, the store lands in that copy and the value where it lives keeps its old value. ` ) fix )
     } {}
     ? == kind 6 {
         ^ ( nurl_str_cat4 head obj `' is a payload the matched enum or option lends this '??' arm — the arm binds a copy of it, so the store lands in that copy and the enum or option keeps its old value. ` `Change the value where it lives instead (give the enum or option a new value with the field changed, vec_put / vec_set for a Vec element's), or bind an owned copy with ( mem_dup … ) if it is meant to be a value of its own.` )

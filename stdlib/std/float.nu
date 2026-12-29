@@ -37,6 +37,7 @@
 //     - empty string                → Empty
 //     - leading whitespace ok       → BadFormat only on real malformed input
 //     - trailing garbage / overflow → BadFormat
+//   ( float_parse_slice b ) → ! f ParseErr   the same of a view
 //
 // Constants exported as module-level globals:
 //   PI       = 3.141592653589793
@@ -249,6 +250,22 @@ $ `stdlib/core/errors.nu`
     ? == st 1 { ^ @ !f ParseErr { F @ ParseErr { Empty } } } {}
     ? != st 0 { ^ @ !f ParseErr { F @ ParseErr { BadFormat } } } {}
     ^ @ !f ParseErr { T ( nurl_float_scanned ) }
+}
+
+// The same of a view: a cell, a field, a line, with no copy and no search for
+// its end.
+& `c` @ nurl_float_read *u p i n → f
+
+& `c` @ nurl_float_read_state *u p i n → i
+
+@ float_parse_slice ( Slice u ) text → !f ParseErr {
+    : f v ( nurl_float_read ( slice_data [u] text ) ( slice_len [u] text ) )
+    ? == v v { ^ @ !f ParseErr { T v } } {}
+    // Not a number, or no number.
+    : i st ( nurl_float_read_state ( slice_data [u] text ) ( slice_len [u] text ) )
+    ? == st 1 { ^ @ !f ParseErr { F @ ParseErr { Empty } } } {}
+    ? != st 0 { ^ @ !f ParseErr { F @ ParseErr { BadFormat } } } {}
+    ^ @ !f ParseErr { T v }
 }
 
 // Float → string: the shortest decimal that round-trips back to exactly

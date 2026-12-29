@@ -29,6 +29,13 @@ $ `stdlib/core/io.nu`
     ^ ( f )
 }
 
+// …which a closure made before the store captured by value: it holds the old one.
+@ beside_a_snapshot App a → i {
+    : ( @ i ) f \ → i { ^ . a n }
+    = . a n 5
+    ^ ( f )
+}
+
 // …down a path of fields.
 @ down_a_path ( Vec Box ) bs → v { ~ b bs { = . . b p x 1 } }
 

@@ -332,7 +332,9 @@ jobs:
           python3 tools/tests/test_check_private_calls.py
           python3 tools/check_private_calls.py
       - name: every action runs on a Node that GitHub has not deprecated
-        run: python3 tools/check_action_versions.py
+        run: |
+          python3 tools/tests/test_check_action_versions.py
+          python3 tools/check_action_versions.py
       - name: formal/BLUEPRINT.md's counts, module DAG and index are the sources'
         run: node webdocs/scripts/gen-formal-data.mjs --check
       # The gpu package's CPU kernels carry stdlib/nurl_detmath.h as text, so

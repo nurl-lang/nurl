@@ -52,6 +52,9 @@ class PrivateCalls(unittest.TestCase):
     def test_comments_and_strings(self):
         self.assertFalse(self.found("// ( __helper 1 )\n@ main → i { ( nurl_print `( __helper 1 )` ) ^ 0 }\n"))
 
+    def test_a_string_that_ends_in_a_backslash(self):
+        self.assertTrue(self.found("@ main → i { ( nurl_print `a\\` ) ( __helper 1 ) ( nurl_print `b` ) ^ 0 }\n"))
+
     def test_a_program_that_is_to_be_refused(self):
         self.assertFalse(self.found("@ main → i { ^ ( __helper 1 ) }\n", "compiler/tests/diag_x.nu"))
 

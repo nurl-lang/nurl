@@ -380,7 +380,10 @@ rules that keep both:
   measures the string as far as the index on every call, except in a loop
   that walks a binding made outside it: there the call reads through a
   frame word that says how much of the string holds no NUL (`;swk`,
-  `__swk_lower`). Build outputs in
+  `__swk_lower`). A store to the binding, or a call handed its address,
+  starts the word over; an `inout` parameter, a binding whose address got
+  out (a capture by its address) and `unsafe` code keep the plain call.
+  Build outputs in
   one exact-size buffer instead of concatenating in a loop.
 - A helper's result is collected because of its ownership summary. Three
   ways to lose it: returning `^ # s ( strdup … )`, where the cast hides

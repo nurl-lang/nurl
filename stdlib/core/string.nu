@@ -206,9 +206,11 @@ $ `stdlib/core/char.nu`
 // sign-extension that `# i u` introduces — caller gets 0..255.
 //
 // COST: a loop that walks a binding made outside it measures each byte
-// once. A one-off read measures `str` from its start to `idx`, and so does
-// every read in a loop of a field path, a call's result, or in `unsafe`
-// code: there, measure once and read the view —
+// once; a new value given to the binding, or a call that takes it `inout`,
+// starts the measuring over. A one-off read measures `str` from its start
+// to `idx`, and so does every read in a loop of a field path, a call's
+// result, an `inout` parameter, a binding a closure captured by its
+// address, or in `unsafe` code: there, measure once and read the view —
 // `: ( Slice u ) v ( slice_of_str str )`, then `( slice_byte v i )`
 // (stdlib/core/slice.nu: O(1), safe, 0 outside the string like this).
 @ nurl_str_get s str i idx → i {

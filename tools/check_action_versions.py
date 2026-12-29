@@ -25,7 +25,7 @@ def main():
     for path in sorted(glob.glob(".github/**/*.y*ml", recursive=True)):
         with open(path, encoding="utf-8") as f:
             for n, line in enumerate(f, 1):
-                m = re.search(r"uses:\s*[\"']?([\w-]+/[\w-]+)[\w/-]*@v(\d+)", line)
+                m = re.match(r"\s*(?:-\s+)?uses:\s*[\"']?([\w-]+/[\w-]+)[\w/-]*@v(\d+)", line)
                 if m and int(m[2]) < FIRST.get(m[1], 0):
                     print(f"{path}:{n}: {m[1]}@v{m[2]} runs on a Node that GitHub has deprecated: use v{FIRST[m[1]]} or later")
                     old = 1

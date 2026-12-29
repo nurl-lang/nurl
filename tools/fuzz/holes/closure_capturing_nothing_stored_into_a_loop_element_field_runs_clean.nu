@@ -1,4 +1,4 @@
-// closure_capturing_nothing_stored_into_a_loop_element_field_runs_clean: AGORA-851 guard — `~ c cs { = . c f \ → i { ^ 2 } }` stores a closure with no environment into the loop's copy, which the body reads again: nothing leaks
+// closure_capturing_nothing_stored_into_a_loop_element_field_runs_clean: AGORA-851 guard — `~ c cs { = . c f \ → i { ^ 3 } }` stores a closure with no environment into the loop's copy, which the body reads again: nothing leaks
 // map: §7.6 | A2 | runs-clean | - | AGORA-851 guard: a closure capturing nothing owns no environment to leak
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

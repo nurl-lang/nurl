@@ -36,6 +36,20 @@ $ `stdlib/core/io.nu`
     = . b n 22
 }
 
+// …of a copy of what a call lends.
+@ of_a_lend_by_a_closure ( Vec App ) ps → i {
+    : ~ App b ( vec_at [App] ps 0 )
+    : ( @ i ) f \ → i { ^ . b n }
+    = . b n 23
+    ^ ( f )
+}
+
+@ of_a_lend_by_a_defer ( Vec App ) ps → v {
+    : ~ App b ( vec_at [App] ps 0 )
+    ; { ( nurl_println_int . b n ) }
+    = . b n 24
+}
+
 @ main → i {
     : ( Vec App ) ps ( vec_new [App] )
     ( vec_push [App] ps @ App { ( string_from `the old name, long enough for a heap buffer` ) 1 } )
@@ -69,5 +83,7 @@ $ `stdlib/core/io.nu`
     ( nurl_println_int ( in_the_next_round ( vec_at [App] ps 0 ) ) )
     ( nurl_println_int ( by_a_closure ( vec_at [App] ps 0 ) ) )
     ( by_a_defer ( vec_at [App] ps 0 ) )
+    ( nurl_println_int ( of_a_lend_by_a_closure ps ) )
+    ( of_a_lend_by_a_defer ps )
     ^ 0
 }

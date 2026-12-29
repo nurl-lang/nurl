@@ -20,8 +20,8 @@ ALONE = re.compile(r"^compiler/nurlc(_lastgood)?\.nu$")
 
 
 def code(text):
-    """`text` without its comments and string literals."""
-    return re.sub(r"//[^\n]*|`(?:\\.|[^`\\])*`", " ", text)
+    """`text` without its comments and string literals (a backtick always ends one)."""
+    return re.sub(r"//[^\n]*|`[^`]*`", " ", text)
 
 
 def main():
