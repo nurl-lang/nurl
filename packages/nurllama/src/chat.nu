@@ -1433,12 +1433,12 @@ $ `chatnemo.nu`
                                 // (Python's words for them, as a template
                                 // that writes str(value) has taught the model)
                                 : String w ( string_trim raw )
-                                : b no ( string_eq_raw w `False` )
-                                ? & ( string_eq_raw ty `boolean` ) | no ( string_eq_raw w `True` ) {
+                                : b no != 0 ( nurl_str_eq ( string_data w ) `False` )
+                                ? & != 0 ( nurl_str_eq ( string_data ty ) `boolean` ) | no != 0 ( nurl_str_eq ( string_data w ) `True` ) {
                                     : b _3 ( json_obj_set args ( string_data key ) ( json_bool ! no ) )
                                     = done T
                                 } {}
-                                ? & > ( string_len ty ) 0 ( string_eq_raw w `None` ) {
+                                ? & > ( string_len ty ) 0 != 0 ( nurl_str_eq ( string_data w ) `None` ) {
                                     : b _4 ( json_obj_set args ( string_data key ) ( json_null ) )
                                     = done T
                                 } {}
