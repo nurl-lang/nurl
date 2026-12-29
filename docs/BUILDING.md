@@ -261,6 +261,21 @@ where there are cores for its parts, and so is any other where `NURL_SPLIT` or
 `--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
 ways.
 
+### The compiler that is shipped
+
+The `nurlc` of the Linux archives is compiled in one pass as well, and by a
+profile of its own work: `tools/profile-nurlc.sh` compiles it with counters,
+has it compile itself and two programs, and compiles it again by the counts.
+It takes a quarter of an hour, and the compiler then runs 18 % fewer
+instructions on its own source and 13 to 16 % fewer on other programs. For a
+compiler of your own:
+
+```sh
+./build.sh
+tools/profile-nurlc.sh build/nurlc.o
+clang -Wl,--gc-sections build/nurlc.o stdlib/runtime.native.o -lm -lpthread -o build/nurlc
+```
+
 ## Parallel lowering (`--split`)
 
 The clang step is the longest part of a build, and over one module LLVM's
