@@ -26,7 +26,7 @@ and serves a public **MCP endpoint** at `/mcp`.
   URLs for the `.ll` and the binary.
 - `POST /build_windows` — cross-compile to a Windows **x86_64 `.exe`** via
   mingw-w64. HTTP and TLS are pure NURL, so the `.exe` needs no DLL for them.
-  A program using the canvas (`stdlib/ext/canvas.nu`, SDL2) or the microphone
+  A program using the canvas (`stdlib/ext/canvas.nu`) or the microphone
   (`stdlib/ext/audio.nu`, wasm only) fails at link time.
 - `POST /build_macos` — cross-compile to a macOS **x86_64 Mach-O** via `zig
   cc`. Links only libSystem; unsigned (clear the quarantine attribute before

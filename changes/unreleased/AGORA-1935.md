@@ -1,3 +1,0 @@
-### Fixed
-
-- **A value with no copy that a closure made inside another closure gives away is released once** (AGORA-1935). `: ( @ i ) g \ → i { : ( @ i ) h \ → i { ^ ( eat a ) } ? c { ^ ( h ) } {} ^ 0 }`, `a` an enum or an option whose payload has a `% Drop` and no copy: where `h` never ran, `a` was released by nobody and its destructor did not run; with one more closure around it, it was released twice, a use after free in safe code. The inner closure now holds the value by the same drop flag as the outer one, so whoever owns the value releases it unless a body gave it away. No program needs a change. Probe: `no_copy_value_given_away_by_a_closure_in_a_closure_runs_clean.nu`.
