@@ -303,9 +303,21 @@ $ `natives.nu`
 
 // The value at key `from` goes to key `to`, and each between them one key on:
 // F, and nothing done, where the array part does not hold them all.
+// (Taken out and put back in, everything behind it moves twice, as one block:
+// eight times as fast an element as a swap. So a few in front of many are swapped.)
 @ tab_shift Table t i from i to → b {
     : i n ( vec_len [Value] . t arr )
     ? | | < from 1 > from n | < to 1 > to n { ^ F } {}
+    : i way ? < from to - to from - from to
+    ? < * way 8 - n ? < from to from to {
+        : i step ? < from to 1 -1
+        : ~ i k - from 1
+        ~ != k - to 1 {
+            ( vec_swap [Value] . t arr k + k step )
+            = k + k step
+        }
+        ^ T
+    } {}
     ?? ( vec_remove [Value] . t arr - from 1 ) {
         T x → { ^ ( vec_insert [Value] . t arr - to 1 x ) }
         F → { ^ F }

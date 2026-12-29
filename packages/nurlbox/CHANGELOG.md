@@ -7,7 +7,7 @@ Requires NURL 0.107.0 (`fs_match_prefix`, `fs_match_suffix`).
 ### Fixed
 
 `sh` read many ordinary scripts otherwise than every other shell (AGORA-2037).
-Its answers are now compared with busybox's over 160 more scripts, and with
+Its answers are now compared with busybox's over 200 more scripts, and with
 dash's and busybox's over random words (`tests/sh_fuzz.py`).
 
 - **A function defined by `eval` or in a file read with `.` runs.** It crashed the shell, or ran another function's body: a function kept a number in the syntax tree of a script that was gone.
@@ -16,6 +16,9 @@ dash's and busybox's over random words (`tests/sh_fuzz.py`).
 - **A here document is expanded** (`$x`, `$( … )`, `$(( … ))`), and taken as it stands when its delimiter is quoted.
 - **An unquoted word that expands to nothing is no argument**, `""` is one, and `"$@"` without parameters is none.
 - **`"*"` in a pattern is a star**, in `case`, in `${x#…}` and in a file name; `|` in a value is no alternative of a `case`.
+- **Quoted bytes in a class stand for themselves**, `["*"a]`, `[a"-"c]`, `["]"]`; a `[` that no `]` closes is a byte like any other.
+- What is assigned before `export`, `eval`, `:`, `set` and the other special builtins stays (`X=v export X`).
+- **`cut`** refuses byte 0, a range backwards (`-c3-1`) and takes a number of any length; a `sort` key that ends before it begins is empty.
 - `elif` after `elif`; `!` before a command; `read -r`, and `read a b` by `$IFS`; `IFS=: read a b`, whose assignment is the command's alone and gone after it; `$IFS` with bytes other than blanks; `${x-word}` for a variable that is set to nothing; `${x:-a b}`; `$(( $i * 2 ))`, octal and hexadecimal numbers; `*/`; `**`, which gave an empty name.
 - `set` lists the variables by name, each as a script could read it back.
 
@@ -27,7 +30,7 @@ Instructions, for n = 8 000 unless it says otherwise:
 - **`cut -c` with 2 000 fields**: 1 055 M → 1.1 M. **`sort -n`**: 237 M → 28 M; the number was read again at each comparison.
 - **4 000 variables set**: 680 M → 65 M; **2 000 functions defined and called**: 627 M → 116 M; both were lists read from the start. **`$(( 1+1+… ))`**: 77 M → 4 M.
 - A pattern with several stars in `case` and `find -name` takes at most length times pattern (AGORA-2037, `fs_match`).
-- `tests/scaling.sh` counts what fifteen of these cost at n and at 4n.
+- `tests/scaling.sh` counts what sixteen of these cost at n and at 4n.
 
 ## [0.5.4] — 2026-12-24
 

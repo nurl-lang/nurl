@@ -197,6 +197,20 @@ $ `stdlib/core/slice.nu`
     b ok
 }
 
+// Past the end of any line: what `N-` goes to, and what a longer number is.
+: i CUT_FAR 4611686018427387904
+
+// The number at `i` of `t`, which is left past it; -1 where there is none.
+@ __cut_number ( Slice u ) t inout i i → i {
+    : i n ( slice_len [u] t )
+    : ~ i v -1
+    ~ & < i n ( bx_is_digit ( slice_byte t i ) ) {
+        = v ? < v / CUT_FAR 10 + * ? < v 0 0 v 10 - ( slice_byte t i ) 48 CUT_FAR
+        = i + i 1
+    }
+    ^ v
+}
+
 @ __cut_parse s spec → CutList {
     : ( Slice u ) spec_v ( slice_of_str spec )
     : ( Vec CutRange ) all ( vec_new [CutRange] )
@@ -204,29 +218,20 @@ $ `stdlib/core/slice.nu`
     : i n ( nurl_str_len spec )
     : ~ i i 0
     ~ < i n {
-        : ~ i a 0
-        : ~ b any_a F
-        ~ & < i n ( bx_is_digit ( slice_byte spec_v i ) ) {
-            = a + * a 10 - ( slice_byte spec_v i ) 48
-            = any_a T
-            = i + i 1
-        }
+        : i a ( __cut_number spec_v i )
         : ~ i b a
         ? & < i n == ( slice_byte spec_v i ) 45 {
             = i + i 1
-            : ~ i c 0
-            : ~ b any_c F
-            ~ & < i n ( bx_is_digit ( slice_byte spec_v i ) ) {
-                = c + * c 10 - ( slice_byte spec_v i ) 48
-                = any_c T
-                = i + i 1
-            }
-            = b ? any_c c 1000000000
-            ? ! any_a { = a 1 } {}
+            = b ( __cut_number spec_v i )
+            ? & < a 0 < b 0 { = ok F } {}
+            ? < b 0 { = b CUT_FAR } {}
         } {
-            ? ! any_a { = ok F } {}
+            ? < a 0 { = ok F } {}
         }
-        ( vec_push [CutRange] all @ CutRange { a b } )
+        // (`-3` is from the first on. There is no byte 0, and no range backwards.)
+        : i from ? < a 0 1 a
+        ? | == from 0 < b from { = ok F } {}
+        ( vec_push [CutRange] all @ CutRange { from b } )
         ? & < i n == ( slice_byte spec_v i ) 44 { = i + i 1 } {
             ? < i n { = ok F = i n } {}
         }
@@ -609,7 +614,7 @@ $ `stdlib/core/slice.nu`
     : ~ i r 0
     ? != 0 & g_sort_flags SORT_NUMERIC { = r ( cmp_float . x num . y num ) } {
         ? == 0 & g_sort_flags SORT_FOLD {
-            = r ( slice_bytes_cmp ( slice_window [u] ( string_bytes a ) af - at af ) ( slice_window [u] ( string_bytes b ) bf - bt bf ) )
+            = r ( slice_bytes_cmp ( slice_window [u] ( string_bytes a ) af ? > at af - at af 0 ) ( slice_window [u] ( string_bytes b ) bf ? > bt bf - bt bf 0 ) )
         } {
             : ~ i i af
             : ~ i j bf

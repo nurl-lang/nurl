@@ -33,6 +33,7 @@ script() { # KIND N
         ones)     echo "local s = 1$(chain "$n" ' + 1') assert(s == $n + 1)"; return ;;
         ands)     echo "local a = 1 local s = a$(chain "$n" ' and a') assert(s == 1)"; return ;;
         append)   echo "local t = {} for i = 1, $n do table.insert(t, i) end for i = 1, $n do table.remove(t) end"; return ;;
+        near_end) echo "local t = {} for i = 1, $n do t[i] = i end for k = $n, 2, -1 do table.remove(t, k - 1) end assert(#t == 1)"; return ;;
         gsub)     echo "local s = ('ab '):rep($n) assert(select(2, s:gsub('%a+', 'x')) == $n)"; return ;;
         sort)     echo "local t = {} for i = 1, $n do t[i] = i * 7919 % 100003 end table.sort(t)"; return ;;
     esac
@@ -44,7 +45,7 @@ count() { # FILE: nothing when it fails
 }
 fails=0
 echo 'local a = 1' > "$WORK/one"; base=$(count "$WORK/one") || { echo "FAIL a script of one line does not run"; exit 1; }
-for spec in halves thirds shifted far negative names tables sum sum_ones ones ands append gsub sort:520; do
+for spec in halves thirds shifted far negative names tables sum sum_ones ones ands append near_end gsub sort:520; do
     IFS=: read -r kind limit <<< "$spec"; limit="${limit:-460}"
     script "$kind" 1000 > "$WORK/n"; script "$kind" 4000 > "$WORK/4n"
     if ! { a=$(count "$WORK/n") && b=$(count "$WORK/4n"); }; then echo "FAIL $kind: does not run"; head -3 "$WORK/count"; fails=$((fails + 1)); continue; fi
@@ -55,4 +56,4 @@ for spec in halves thirds shifted far negative names tables sum sum_ones ones an
     else echo "ok   $kind: 1000 to 4000: $a → $b, x$ratio/100"; fi
 done
 [ "$fails" = 0 ] || { echo "scaling: $fails failure(s)"; exit 1; }
-echo "scaling: 14 shapes linear"
+echo "scaling: 15 shapes linear"

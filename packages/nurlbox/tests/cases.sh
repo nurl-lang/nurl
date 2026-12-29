@@ -621,3 +621,27 @@ dtsh 'if ! false; then echo yes; fi'
 dtsh '! false && echo and'
 dtsh 'x=a.b; echo "${x%'\''.b'\''}" "${x%\.b}" "${x:-'\''q'\''}" "${nope:-'\''q'\''}" "${nope:-\q}"'
 dtsh 'x='\''a"b'\''; echo "${x#a\"}" "${x%'\''"b'\''}"'
+
+# Quoted bytes in a class stand for themselves; a `[` that nothing closes is one.
+for c in 'case "*" in [\*]) echo yes;; *) echo no;; esac' 'case a in ["*"a]) echo yes;; esac' 'case "]" in [a"]"]) echo yes;; esac' \
+    'case b in [a"-"c]) echo yes;; *) echo no;; esac' 'case - in [a"-"c]) echo yes;; esac' 'case b in [a-c]) echo yes;; esac' \
+    'case "!" in ["!"a]) echo yes;; esac' 'case x in ["!"a]) echo yes;; *) echo no;; esac' 'case "*" in [!"*"a]) echo yes;; *) echo no;; esac' \
+    'case "]" in []a]) echo yes;; esac' 'case . in [--/]) echo yes;; esac' 'case "[" in [) echo yes;; esac' 'case "a[" in a[) echo yes;; esac' \
+    'case "^" in ["!^"]) echo yes;; esac' 'case x in ["!^"]) echo yes;; *) echo no;; esac' 'x="a*b"; echo "${x%%[\*]*}"' 'x="a]b"; echo "${x%%["]"]*}"'; do dtsh "$c"; done
+# An empty word in quotes is an argument, whatever gave it.
+for c in 'set -- "${x:-}"; echo $#' 'x=1; set -- "${x:+}" b; echo $#' 'set -- "${x-}" a; echo $#' 'set -- "${x:-""}"; echo $#' 'set -- ${x:-}; echo $#' \
+    'set --; set -- "${x:-$@}"; echo $#' 'x=p; echo ${x:-$\{}' 'echo ${x:-$\{}' 'echo "${x:-a\}b}"' 'x="}b"; echo "${x#\}}"' \
+    'echo "${u-"\}c"}"' 'echo ${u-"\}c"}' 'echo "a\}b"'; do dtsh "$c"; done
+# What is assigned before a special builtin stays; before any other command it goes.
+for c in 'unset X; X=v export X; echo "${X-unset}"' 'X=old; X=temp eval "X=new"; echo $X' 'X=old; X=temp eval "echo \$X"; echo $X' 'X=old; X=temp :; echo $X' \
+    'X=old; X=temp true; echo $X' 'X=old; X=temp set -- a b; echo $X $#' 'X=old; X=temp unset Z; echo $X' 'f() { X=t return 0; }; X=o; f; echo $X' \
+    'X=old; f() { echo in $X; X=changed; }; X=temp f; echo $X'; do dtsh "$c"; done
+# A list of `cut` with no byte 0, no range backwards and no number too long; a key of `sort` that ends before it begins.
+printf 'abc\n' > "$FX/abc.txt"; printf 'b:x\na:y\n' > "$FX/keys.txt"
+for c in 0 0-2 3-1 -; do
+    if (cd "$FX" && "$NB" cut -c"$c" abc.txt) > "$WORK/cut.out" 2> "$WORK/cut.err"; then bad "cut -c$c: taken"
+    elif grep -q 'invalid list' "$WORK/cut.err" && [ ! -s "$WORK/cut.out" ]; then ok; else bad "cut -c$c: $(head -1 "$WORK/cut.err")"; fi
+done
+dtg cut -c1-9223372036854775807,2 abc.txt
+dtg cut -c-2 abc.txt
+for k in 2,1 2,2 3,2 1.3,1.1; do dt sort -t: -k"$k" keys.txt; done

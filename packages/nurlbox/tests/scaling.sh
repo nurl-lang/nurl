@@ -40,6 +40,7 @@ args() {
         cut_prefix)  set -- sh -c "x=$(rep "$n" ab); echo \${#x} \${x#*z} \${x##*b} \${x##*a*b*z}" ;;
         cut_suffix)  set -- sh -c "x=$(rep "$n" ab); echo \${#x} \${x%z*} \${x%%a*} \${x%%z*a*b*}" ;;
         case_stars)  set -- sh -c "case $(rep "$n" a) in *a*a*a*a*b) echo yes;; esac" ;;
+        brackets)    set -- sh -c "x=$(rep "$n" '['); case b\$x in \$x) echo yes;; *) echo no;; esac; echo \${x%\$x}" ;;
         variables)   set -- sh -c "$(rep "$n" 'v%d=1' ';'); $(rep "$n" ': $v%d' ';')" ;;
         functions)   set -- sh -c "$(rep "$n" 'f%d() { :; }' ';'); $(rep "$n" 'f%d' ';')" ;;
         arithmetic)  set -- sh -c "echo \$(($(rep "$n" 1 +)))" ;;
@@ -67,7 +68,7 @@ count() { # nothing when the applet fails
 }
 fails=0
 args commands 1; base=$(count) || { echo "FAIL sh does not run"; exit 1; }
-for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 variables:300 functions:300 arithmetic:1000 elif:200 \
+for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 brackets:1000 variables:300 functions:300 arithmetic:1000 elif:200 \
             document:300 commands:500 parameters:1000 fields:1000 cut_list:1000 grep_only:500 \
             sort_number:500:520 sort_alike:300:520; do
     IFS=: read -r kind n limit <<< "$spec"; limit="${limit:-460}"
@@ -79,4 +80,4 @@ for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 variables:300 functi
     else echo "ok   $kind: $n to $((4 * n)): $a → $b, x$ratio/100"; fi
 done
 [ "$fails" = 0 ] || { echo "scaling: $fails failure(s)"; exit 1; }
-echo "scaling: 15 shapes linear"
+echo "scaling: 16 shapes linear"

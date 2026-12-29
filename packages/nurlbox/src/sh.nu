@@ -211,8 +211,9 @@ $ `stdlib/std/process.nu`
 //
 // The word of a `${ … }` in it may be quoted again. In a pattern, after a `#`
 // or a `%`, a backslash and single quotes do that too; elsewhere they are
-// bytes like any others.
-@ __sh_lex_double ( Slice u ) t i at i close ShWord w i q → i {
+// bytes like any others. `inner`: the quotes stand in a `${ … }` themselves,
+// whose `}` a backslash escapes here too.
+@ __sh_lex_double ( Slice u ) t i at i close ShWord w i q b inner → i {
     : i n ( slice_len [u] t )
     : ~ i braces 0
     : ~ i pattern 0  // the depth of braces from which on it is one
@@ -227,14 +228,15 @@ $ `stdlib/std/process.nu`
                 ( __shw_push_bytes w t + i 1 - end 1 SHQ_LIT )
                 = i end
             } {
-                = i ( __sh_lex_double t + i 1 34 w ? == q SHQ_DOUBLE SHQ_DOUBLE2 SHQ_DOUBLE )
+                = i ( __sh_lex_double t + i 1 34 w ? == q SHQ_DOUBLE SHQ_DOUBLE2 SHQ_DOUBLE T )
                 ? < i 0 { ^ -1 } {}
             }
         } {
             ? & == c 92 < + i 1 n {
-                // A backslash escapes these alone, and any byte in a pattern.
+                // A backslash escapes these alone, in a `${ … }` its `}` too, and any
+                // byte in a pattern.
                 : i e ( slice_byte t + i 1 )
-                ? | in_pat | | | == e 92 == e 36 == e 96 | == e 10 == e close {
+                ? | | in_pat & | inner > braces 0 == e 125 | | | == e 92 == e 36 == e 96 | == e 10 == e close {
                     ? != e 10 { ( __shw_push w e SHQ_LIT ) } {}
                     = i + i 2
                 } {
@@ -292,7 +294,7 @@ $ `stdlib/std/process.nu`
         } {
             ? == c 34 {
                 : i before ( __shw_len w )
-                = i ( __sh_lex_double t + i 1 34 w dq )
+                = i ( __sh_lex_double t + i 1 34 w dq > braces 0 )
                 ? == before ( __shw_len w ) { ( __shw_push w 0 dq ) } {}
                 ? < i 0 {
                     ( bx_err `unterminated "` )
@@ -382,7 +384,7 @@ $ `stdlib/std/process.nu`
                     ? & > ( string_len body ) 0 != 0 ( vec_at [i] pending_quoted pi ) {
                         ( __shw_push_bytes bw ( string_bytes body ) 0 ( string_len body ) SHQ_LIT )
                     } {
-                        : i _end ( __sh_lex_double ( string_bytes body ) 0 -1 bw SHQ_DOUBLE )
+                        : i _end ( __sh_lex_double ( string_bytes body ) 0 -1 bw SHQ_DOUBLE F )
                     }
                     ( vec_push [ShWord] bodies bw )
                     = pi + pi 1
@@ -1223,25 +1225,111 @@ $ `stdlib/std/process.nu`
     ^ & | == q SHQ_BARE == q SHQ_WRITTEN ( __sh_is_wild_c ( __shw_at w i ) )
 }
 
-// An expanded word as a pattern: a quoted `*`, `?` or `[` stands for itself,
-// as a class of that one byte.
+// …and any byte of it that nothing quoted.
+@ __shw_is_open ShWord w i i → b {
+    : i q ( __shw_q w i )
+    ^ | == q SHQ_BARE == q SHQ_WRITTEN
+}
+
+// An expanded word as a pattern of `fs_match`: a quoted `*`, `?` or `[` stands
+// for itself, as a class of that one byte, and so does a `[` that no `]` closes.
 @ __sh_pattern ShWord w → String {
     : String out ( string_new )
     : ~ b starred F
     : i n ( __shw_len w )
+    : ~ i unclosed 0
     : ~ i i 0
     ~ < i n {
         : i c ( __shw_at w i )
         : b wild ( __shw_is_wild w i )
-        : b itself & ( __sh_is_wild_c c ) ! wild
-        ? itself { ( string_push_char out 91 ) } {}
-        // (Two stars side by side are one: `**` is no pattern of its own here.)
-        ? | == c 0 & & wild == c 42 starred {} { ( string_push_char out c ) }
-        = starred ? == c 0 starred & wild == c 42
-        ? itself { ( string_push_char out 93 ) } {}
-        = i + i 1
+        : i end ? & wild == c 91 ( __sh_class_end w i unclosed ) -1
+        ? >= end 0 {
+            ( __sh_class w + i 1 end out )
+            = starred F
+            = i + end 1
+        } {
+            : b itself & ( __sh_is_wild_c c ) | ! wild == c 91
+            ? itself { ( string_push_char out 91 ) } {}
+            // (Two stars side by side are one: `**` is no pattern of its own here.)
+            ? | == c 0 & & wild == c 42 starred {} { ( string_push_char out c ) }
+            = starred ? == c 0 starred & wild == c 42
+            ? itself { ( string_push_char out 93 ) } {}
+            = i + i 1
+        }
     }
     ^ out
+}
+
+// The `]` that closes the `[` at `at`, -1 for none: the first that nothing
+// quoted, but for one that stands first in the class. `unclosed`: up to there
+// one `[` has found none, and so does any other (`[[[[…` is read once).
+@ __sh_class_end ShWord w i at inout i unclosed → i {
+    ? < at unclosed { ^ -1 } {}
+    : i n ( __shw_len w )
+    : ~ i i + at 1
+    ? & < i n & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = i + i 1 } {}
+    : i first i
+    ~ < i n {
+        : i c ( __shw_at w i )
+        ? ( __shw_is_open w i ) {
+            ? == c 0 { = unclosed i ^ -1 } {}
+            ? & == c 93 > i first { ^ i } {}
+        } {}
+        = i + i 1
+    }
+    = unclosed n
+    ^ -1
+}
+
+// The class `[ … ]` with the bytes [from, to) of `w` in it, quoted ones
+// standing for themselves. `fs_match` knows no quoting: there a `]` stands for
+// itself first, a `-` last, and a `!` or a `^` anywhere but first.
+@ __sh_class ShWord w i from i to String out → v {
+    : ~ i i from
+    : ~ b neg F
+    ? & < i to & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = neg T = i + i 1 } {}
+    : ~ b bracket F
+    : ~ b dash F
+    : ~ b bang F
+    : ~ b caret F
+    : String ranges ( string_new )
+    : String members ( string_new )
+    ~ < i to {
+        : i c ( __shw_at w i )
+        // A range, of bytes quoted or not round a `-` that is not.
+        ? & & < + i 2 to == ( __shw_at w + i 1 ) 45 ( __shw_is_open w + i 1 ) {
+            : ~ i lo c
+            : ~ i hi ( __shw_at w + i 2 )
+            ? & == lo 93 >= hi 93 { = bracket T = lo 94 } {}
+            ? & == hi 93 <= lo 93 { = bracket T = hi 92 } {}
+            ? & == lo 33 >= hi 33 { = bang T = lo 34 } {}
+            ? & == lo 94 >= hi 94 { = caret T = lo 95 } {}
+            ? & == lo 45 >= hi 45 { = dash T = lo 46 } {}
+            ? <= lo hi { ( string_push_char ranges lo ) ( string_push_char ranges 45 ) ( string_push_char ranges hi ) } {}
+            = i + i 3
+        } {
+            ? == c 93 { = bracket T } {
+                ? == c 45 { = dash T } {
+                    ? == c 33 { = bang T } {
+                        ? == c 94 { = caret T } { ? != c 0 { ( string_push_char members c ) } {} }
+                    }
+                }
+            }
+            = i + i 1
+        }
+    }
+    ( string_push_char out 91 )
+    ? neg { ( string_push_char out 33 ) } {}
+    ? bracket { ( string_push_char out 93 ) } {
+        // (nothing but these: a byte that no text has goes before them)
+        ? & & ! neg | bang caret == 0 + ( string_len ranges ) ( string_len members ) { ( string_push_char out 255 ) } {}
+    }
+    ( string_push_str out ( string_data ranges ) )
+    ( string_push_str out ( string_data members ) )
+    ? bang { ( string_push_char out 33 ) } {}
+    ? caret { ( string_push_char out 94 ) } {}
+    ? dash { ( string_push_char out 45 ) } {}
+    ( string_push_char out 93 )
 }
 
 // How an unquoted byte of a word goes on in the expanded one.
@@ -1349,9 +1437,10 @@ $ `stdlib/std/process.nu`
 }
 
 // An expanded word put where an expansion quoted as `q` says stood: split
-// and globbed where neither quotes it.
+// and globbed where neither quotes it. Of nothing, in quotes, the mark.
 @ __shw_push_word ShWord w ShWord piece i q → v {
     : i n ( __shw_len piece )
+    ? & == n 0 != q SHQ_BARE { ( __shw_push w 0 q ) } {}
     : ~ i i 0
     ~ < i n {
         : i c ( __shw_at piece i )
@@ -1497,9 +1586,11 @@ $ `stdlib/std/process.nu`
     ~ < i n {
         ? != ( __shw_q w i ) q { = i + i 1 } {
             : i c ( __shw_at w i )
-            ? ( __sh_opens t i 40 ) { = i ( __sh_paren_end t + i 1 ) } {
+            // (`$\{` opens nothing: what follows the `$` is quoted as it is)
+            : b joined & < + i 1 n == ( __shw_q w + i 1 ) q
+            ? & joined ( __sh_opens t i 40 ) { = i ( __sh_paren_end t + i 1 ) } {
                 ? == c 96 { = i ( __sh_tick_end t i ) } {
-                    ? ( __sh_opens t i 123 ) { = depth + depth 1 } {}
+                    ? & joined ( __sh_opens t i 123 ) { = depth + depth 1 } {}
                     ? == c 125 {
                         = depth - depth 1
                         ? == depth 0 { ^ i } {}
@@ -1800,6 +1891,11 @@ $ `stdlib/std/process.nu`
 
 @ __sh_is_builtin s name → b {
     ^ | | | | | | | | | | | | | | | ( bx_streq name `cd` ) ( bx_streq name `exit` ) ( bx_streq name `export` ) ( bx_streq name `unset` ) ( bx_streq name `shift` ) ( bx_streq name `set` ) ( bx_streq name `read` ) ( bx_streq name `eval` ) ( bx_streq name `.` ) ( bx_streq name `source` ) ( bx_streq name `return` ) ( bx_streq name `break` ) ( bx_streq name `continue` ) ( bx_streq name `:` ) ( bx_streq name `local` ) ( bx_streq name `type` )
+}
+
+// The builtins whose assignments outlast them (POSIX, 2.14).
+@ __sh_is_special s name → b {
+    ^ | | | | | | | | | | | ( bx_streq name `:` ) ( bx_streq name `.` ) ( bx_streq name `source` ) ( bx_streq name `break` ) ( bx_streq name `continue` ) ( bx_streq name `eval` ) ( bx_streq name `exit` ) ( bx_streq name `export` ) ( bx_streq name `return` ) ( bx_streq name `set` ) ( bx_streq name `shift` ) ( bx_streq name `unset` )
 }
 
 @ __sh_builtin inout ShStateImpl st ( Vec String ) argv → i {
@@ -2154,17 +2250,24 @@ $ `stdlib/std/process.nu`
             ? ( __sh_apply_redirs st . n redirs saved_fd saved_to ) {
                 // A command's assignments are its own: for as long as it runs
                 // they are the shell's variables (`IFS=: read a b`) and in the
-                // environment it sees.
+                // environment it sees. Those of a special builtin stay.
+                : s cmd ( bx_at argv 0 )
+                : b stay & ( __sh_is_special cmd ) ?? ( __sh_func st cmd ) { T _f → F F _ → T }
                 : ( Vec ShLent ) lent ( vec_new [ShLent] )
                 : i an ( vec_len [String] assigns )
                 : ~ i k 0
                 ~ < k an {
                     : s a ( bx_at assigns k )
                     : i eq ( nurl_str_find a `=` )
-                    ? > eq 0 { ( vec_push [ShLent] lent ( __sh_lend st ( nurl_str_slice a 0 eq ) ( nurl_str_slice a + eq 1 - ( nurl_str_len a ) + eq 1 ) ) ) } {}
+                    ? > eq 0 {
+                        : String to ( string_from ( nurl_str_slice a 0 eq ) )
+                        : String val ( string_from ( nurl_str_slice a + eq 1 - ( nurl_str_len a ) + eq 1 ) )
+                        ? stay { ( __sh_set st ( string_data to ) ( string_data val ) ) } {
+                            ( vec_push [ShLent] lent ( __sh_lend st ( string_data to ) ( string_data val ) ) )
+                        }
+                    } {}
                     = k + k 1
                 }
-                : s cmd ( bx_at argv 0 )
                 ?? ( __sh_func st cmd ) {
                     T f → { = rc ( __sh_call_func st . f tree . f body argv ) }
                     F _ → {

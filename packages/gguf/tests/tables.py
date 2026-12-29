@@ -62,7 +62,7 @@ def main():
         p = subprocess.run([exe, "verify", path], capture_output=True, check=False)
         out = (p.stdout + p.stderr).decode()
         found += want
-        ok = ("OVERLAP" in out) == want and (want or "OK" in out)
+        ok = ("OVERLAP" in out) == want and (want or "OK" in out) and p.returncode == int(want)
         if ok and want:
             a, b = (int(x) for x in re.findall(r"\bt(\d+)", out.split("OVERLAP")[1])[:2])
             ok = a != b and share(ts[a], ts[b])

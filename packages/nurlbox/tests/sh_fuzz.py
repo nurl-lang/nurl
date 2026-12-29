@@ -14,13 +14,15 @@ shells is missing.
 
 Left out, because the two answer otherwise than POSIX asks: `.*`, which finds
 `.` and `..` there, and a backslash that an expansion gave, which quotes a
-wildcard there. Seed 1 has one command, `ab"$@"${e%$x}` with an empty last
+wildcard there. Slashes side by side count as one: a name that a wildcard finds
+has one here (`//b*` gives `/bin`). Seed 1 has one command, `ab"$@"${e%$x}` with an empty last
 parameter, where the two lose its field and bash keeps it, as `sh` here does.
 """
 import argparse
 import concurrent.futures
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +31,8 @@ import tempfile
 NAMES = ["x", "y", "z", "u", "e"]
 VALUES = ["'a b'", "'*'", "abab", "a.b.c", "'  a  b '", "/a/b", "''", "'a*b'", "a:b::c", "b"]
 
+INSIDE = ["a", "b", "a-c", '"*"', "\\*", '"]"', "\\]", '"-"', '"!"', '"^"', "'?'", "/"]
+
 
 class Words:
     def __init__(self, seed):
@@ -36,9 +40,13 @@ class Words:
 
     def pattern(self):
         parts = ["a", "b", "*", "?", "[ab]", "[!a]", '"*"', "\\*", "'*'", "$x", '"$y"', "/", "c", '"a b"']
+        # (a class with quoted bytes in it, which stand for themselves)
+        parts += ["[" + self.r.choice(["", "!"]) + "".join(self.r.choice(INSIDE) for _ in range(self.r.randrange(1, 4))) + "]"] * 3
         return "".join(self.r.choice(parts) for _ in range(self.r.randrange(1, 4)))
 
     def word(self, depth, quoted):
+        if depth > 0 and self.r.randrange(8) == 0:
+            return ""
         return "".join(self.part(depth, quoted) for _ in range(self.r.randrange(1, 4)))
 
     def part(self, depth, quoted):
@@ -53,7 +61,7 @@ class Words:
         if kind == 5 and not quoted:
             return "'" + r.choice(["a b", "$x", "*", '"']) + "'"
         if kind == 6:
-            return "\\" + r.choice(["$", '"'] if quoted else ["$", '"', "a", "*"])
+            return "\\" + r.choice((["$", '"'] if quoted else ["$", '"', "a", "*", "{"]) + ["}"] * (depth > 0))
         if kind == 7 and depth < 3:
             return "${" + r.choice(NAMES) + r.choice(["#", "##", "%", "%%"]) + self.pattern() + "}"
         if kind == 8 and depth < 3:
@@ -77,7 +85,11 @@ class Words:
         head = "".join("%s=%s; " % (v, r.choice(VALUES)) for v in "xyz") + "e=; n=%d; " % r.randrange(5)
         head += r.choice(["", "", "", "IFS=:; ", "IFS=' :'; ", "IFS=; "])
         head += "set -- " + " ".join(r.choice(["a", '"b c"', "''", "d"]) for _ in range(r.randrange(4))) + "; "
-        kind = r.randrange(6)
+        kind = r.randrange(7)
+        if kind == 6:
+            # an assignment before a command: a special builtin's stays
+            first = r.choice([":", "true", "export q=1", "eval 'y=$x'", "eval 'x=in'", "set -- p q", "unset q", "echo", "f", "cd ."])
+            return head + "f() { y=$x; x=in; }; x=%s %s; printf '<%%s>' \"$x\" \"$y\" $#" % (self.word(0, False), first)
         if kind < 3:
             return head + "printf '<%s>' " + " ".join(self.word(0, False) for _ in range(r.randrange(1, 3)))
         if kind == 3:
@@ -117,7 +129,8 @@ def main():
             if want[1] != 0 or want != run(["busybox", "sh"], command):
                 return None
             got = run([box, "sh"], command)
-            return got == want, command, want, got
+            one = lambda answer: (re.sub(rb"//+", b"/", answer[0]), answer[1])
+            return one(got) == one(want), command, want, got
 
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
             results = [r for r in pool.map(compare, commands) if r]

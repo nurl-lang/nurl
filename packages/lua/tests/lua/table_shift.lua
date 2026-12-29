@@ -4,6 +4,8 @@ math.randomseed(7)
 local function dump(t) local r={} for k,v in pairs(t) do r[#r+1]=tostring(k)..'='..tostring(v) end table.sort(r) return table.concat(r,',')..'#'..#t end
 for round=1,3000 do
   local a,b={},setmetatable({},{})
+  -- (a long table that has become short: what is left of it stands before much that is empty)
+  if round%3==0 then for i=1,120 do a[i]=i b[i]=i end for i=120,math.random(0,12)+1,-1 do a[i]=nil b[i]=nil end end
   for s=1,math.random(1,25) do
     local op,n=math.random(1,8),#a
     assert(#a==#b, 'len')
