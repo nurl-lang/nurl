@@ -18,6 +18,7 @@
 #      test corpus on every engine, and itself once with the JIT as shipped;
 #      the IR must be the native compiler's
 #   5. the socket imports (net_test.sh)
+#   6. what a module costs by its size (scaling.py, with valgrind)
 #
 # Needs the NURL toolchain (./build.sh). 2 to 4 need wasm-tools, wasmtime
 # and zig on the path, and fail without them.
@@ -121,5 +122,6 @@ if [ "${1:-}" != quick ]; then
     fi
     WASMBUILDER="$OUT/wasmbuilder" tests/net_test.sh > "$OUT/net.out" 2>&1 && pass "sockets" || { fail "sockets"; tail -20 "$OUT/net.out"; }
 fi
+python3 tests/scaling.py "$NW" && pass "cost by size" || fail "cost by size"
 [ $fails = 0 ] && echo "nwasm: all tests pass" || echo "nwasm: $fails failed"
 [ $fails = 0 ]

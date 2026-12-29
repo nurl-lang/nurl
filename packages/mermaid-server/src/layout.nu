@@ -33,6 +33,10 @@ $ `stdlib/core/vec.nu`
 $ `graph.nu`
 $ `theme.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/sort.nu`
+
+// The most bends the routes of a diagram have together.
+: i MMD_MAX_BENDS 100000
 
 : MmdPt {
     i x
@@ -197,45 +201,93 @@ $ `stdlib/core/slice.nu`
     ^ @ MmdSize { + w dx + h dy }
 }
 
-// ── 2. Ranking ───────────────────────────────────────────────────────
+// ── Who touches whom ─────────────────────────────────────────────────
 
-// Depth-first search marking back edges (an edge into a node still on the
-// DFS stack) so the longest-path pass below runs on an acyclic graph.
-@ __mmdl_dfs MmdGraph g ( Vec i ) color ( Vec i ) back i u → v {
-    ( __mmdl_put color u 1 )
-    : i ne ( mmd_edge_count g )
-    : ~ i k 0
-    ~ < k ne {
-        ?? ( vec_get [MmdEdge] . g edges k ) {
-            T e → {
-                ? == . e from u {
-                    : i vtx . e to
-                    : i cv ( __mmdl_get color vtx )
-                    ? == cv 1 { ( __mmdl_put back k 1 ) } {
-                        ? == cv 0 { ( __mmdl_dfs g color back vtx ) } {}
-                    }
-                } {}
-            }
-            F _ → {}
-        }
-        = k + k 1
-    }
-    ( __mmdl_put color u 2 )
+// The edges at each node: those of node `u` are at[from[u] .. from[u + 1]), in
+// the order the edges have.
+: MmdInc {
+    ( Vec i ) from
+    ( Vec i ) at
 }
 
-@ __mmdl_ranks MmdGraph g ( Vec i ) back → ( Vec i ) {
-    : i nn ( mmd_node_count g )
-    : i ne ( mmd_edge_count g )
+// Edge k goes from a[k] to b[k]; it is listed at a[k], and with `both` at b[k]
+// as well.
+@ __mmdl_incidence i nodes ( Vec i ) a ( Vec i ) b b both → MmdInc {
+    : i ne ( vec_len [i] a )
+    : ( Vec i ) from ( __mmdl_filled + nodes 1 0 )
+    : ~ i k 0
+    ~ < k ne {
+        : i u ( __mmdl_get a k )
+        ( __mmdl_put from + u 1 + 1 ( __mmdl_get from + u 1 ) )
+        ? both {
+            : i w ( __mmdl_get b k )
+            ( __mmdl_put from + w 1 + 1 ( __mmdl_get from + w 1 ) )
+        } {}
+        = k + k 1
+    }
+    : ~ i u 0
+    ~ < u nodes {
+        ( __mmdl_put from + u 1 + ( __mmdl_get from u ) ( __mmdl_get from + u 1 ) )
+        = u + u 1
+    }
+    : ( Vec i ) at ( __mmdl_filled ( __mmdl_get from nodes ) 0 )
+    : ( Vec i ) next ( vec_clone [i] from )
+    = k 0
+    ~ < k ne {
+        ( __mmdl_list at next ( __mmdl_get a k ) k )
+        ? both { ( __mmdl_list at next ( __mmdl_get b k ) k ) } {}
+        = k + k 1
+    }
+    ^ @ MmdInc { from at }
+}
+
+@ __mmdl_list ( Vec i ) at ( Vec i ) next i u i k → v {
+    : i p ( __mmdl_get next u )
+    ( __mmdl_put at p k )
+    ( __mmdl_put next u + p 1 )
+}
+
+// ── 2. Ranking ───────────────────────────────────────────────────────
+
+// Depth-first search from `root`, marking back edges (an edge into a node
+// still on the search's path) so the longest-path pass below runs on an acyclic
+// graph. `next` is how far each node's edges have been gone through. The path is a
+// Vec: a chain is as long as the diagram.
+@ __mmdl_dfs MmdInc out ( Vec i ) to ( Vec i ) color ( Vec i ) back ( Vec i ) next i root → v {
+    : ( Vec i ) path ( vec_new [i] )
+    ( __mmdl_put color root 1 )
+    ( vec_push [i] path root )
+    ~ > ( vec_len [i] path ) 0 {
+        : i u ( vec_at [i] path - ( vec_len [i] path ) 1 )
+        : i p ( __mmdl_get next u )
+        ? >= p ( __mmdl_get . out from + u 1 ) {
+            ( __mmdl_put color u 2 )
+            : ?i _done ( vec_pop [i] path )
+        } {
+            ( __mmdl_put next u + p 1 )
+            : i k ( __mmdl_get . out at p )
+            : i w ( __mmdl_get to k )
+            : i cv ( __mmdl_get color w )
+            ? == cv 1 { ( __mmdl_put back k 1 ) } {
+                ? == cv 0 {
+                    ( __mmdl_put color w 1 )
+                    ( vec_push [i] path w )
+                } {}
+            }
+        }
+    }
+}
+
+@ __mmdl_ranks i nn MmdInc out ( Vec i ) to ( Vec i ) back → ( Vec i ) {
+    : i ne ( vec_len [i] to )
     : ( Vec i ) rank ( __mmdl_filled nn 0 )
     : ( Vec i ) indeg ( __mmdl_filled nn 0 )
 
     : ~ i k 0
     ~ < k ne {
         ? == ( __mmdl_get back k ) 0 {
-            ?? ( vec_get [MmdEdge] . g edges k ) {
-                T e → ( __mmdl_put indeg . e to + 1 ( __mmdl_get indeg . e to ) )
-                F _ → {}
-            }
+            : i w ( __mmdl_get to k )
+            ( __mmdl_put indeg w + 1 ( __mmdl_get indeg w ) )
         } {}
         = k + k 1
     }
@@ -250,24 +302,19 @@ $ `stdlib/core/slice.nu`
     : ~ i qi 0
     ~ < qi ( vec_len [i] queue ) {
         : i u ( __mmdl_get queue qi )
-        : ~ i j 0
-        ~ < j ne {
+        : i want + 1 ( __mmdl_get rank u )
+        : i end ( __mmdl_get . out from + u 1 )
+        : ~ i p ( __mmdl_get . out from u )
+        ~ < p end {
+            : i j ( __mmdl_get . out at p )
             ? == ( __mmdl_get back j ) 0 {
-                ?? ( vec_get [MmdEdge] . g edges j ) {
-                    T e → {
-                        ? == . e from u {
-                            : i vtx . e to
-                            : i want + 1 ( __mmdl_get rank u )
-                            ? > want ( __mmdl_get rank vtx ) { ( __mmdl_put rank vtx want ) } {}
-                            : i d - ( __mmdl_get indeg vtx ) 1
-                            ( __mmdl_put indeg vtx d )
-                            ? == d 0 { ( vec_push [i] queue vtx ) } {}
-                        } {}
-                    }
-                    F _ → {}
-                }
+                : i w ( __mmdl_get to j )
+                ? > want ( __mmdl_get rank w ) { ( __mmdl_put rank w want ) } {}
+                : i d - ( __mmdl_get indeg w ) 1
+                ( __mmdl_put indeg w d )
+                ? == d 0 { ( vec_push [i] queue w ) } {}
             } {}
-            = j + j 1
+            = p + p 1
         }
         = qi + qi 1
     }
@@ -279,62 +326,54 @@ $ `stdlib/core/slice.nu`
 // One barycentre sweep over the members of a layer: each node moves to the
 // mean position of its neighbours in the adjacent layer. `dir` = 1 sweeps
 // from the layer above, -1 from the layer below. `sa`/`sb` are the SEGMENT
-// endpoints (post-split), so a long edge pulls through its dummies.
+// endpoints (post-split), so a long edge pulls through its dummies; `segs`
+// lists the segments at each node.
 
-@ __mmdl_bary ( Vec i ) sa ( Vec i ) sb ( Vec i ) rank ( Vec i ) order ( Vec i ) members i from i to i r i dir → v {
-    : i nseg ( vec_len [i] sa )
+// A member of the layer, by where it wants to be and where it was.
+: MmdSeat {
+    i key
+    i was
+    i node
+}
+
+@ __mmdl_seat_cmp MmdSeat a MmdSeat b → i {
+    ? != . a key . b key { ^ ? < . a key . b key -1 1 } {}
+    ^ - . a was . b was
+}
+
+@ __mmdl_bary MmdInc segs ( Vec i ) sa ( Vec i ) sb ( Vec i ) rank ( Vec i ) order ( Vec i ) members i from i to i r i dir → v {
     : i count - to from
     ? <= count 1 { ^ v } {}
-    : ( Vec i ) key ( __mmdl_filled count 0 )
-
+    : ( Vec MmdSeat ) seats ( vec_with_cap [MmdSeat] count )
     : ~ i m 0
     ~ < m count {
         : i u ( __mmdl_get members + from m )
         : ~ i sum 0
         : ~ i cnt 0
-        : ~ i k 0
-        ~ < k nseg {
-            : i a ( __mmdl_get sa k )
-            : i b ( __mmdl_get sb k )
-            : ~ i other - 0 1
-            ? & == b u == dir 1 { = other a } {}
-            ? & == a u == dir - 0 1 { = other b } {}
-            ? >= other 0 {
-                ? == ( __mmdl_get rank other ) - r dir {
-                    = sum + sum * 1000 ( __mmdl_get order other )
-                    = cnt + cnt 1
-                } {}
+        : i end ( __mmdl_get . segs from + u 1 )
+        : ~ i p ( __mmdl_get . segs from u )
+        ~ < p end {
+            : i k ( __mmdl_get . segs at p )
+            : i other ? == dir 1 ( __mmdl_get sa k ) ( __mmdl_get sb k )
+            ? & != other u == ( __mmdl_get rank other ) - r dir {
+                = sum + sum * 1000 ( __mmdl_get order other )
+                = cnt + cnt 1
             } {}
-            = k + k 1
+            = p + p 1
         }
         : i kv ? > cnt 0 / sum cnt * 1000 ( __mmdl_get order u )
-        ( __mmdl_put key m kv )
+        ( vec_push [MmdSeat] seats @ MmdSeat { kv m u } )
         = m + m 1
     }
 
-    // Insertion sort of the member slice by key — stable, so equal
-    // barycentres keep the order the previous sweep produced.
-    : ~ i a 1
-    ~ < a count {
-        : i cur_node ( __mmdl_get members + from a )
-        : i cur_key ( __mmdl_get key a )
-        : ~ i j - a 1
-        : ~ b placed F
-        ~ & ! placed >= j 0 {
-            ? > ( __mmdl_get key j ) cur_key {
-                ( __mmdl_put key + j 1 ( __mmdl_get key j ) )
-                ( __mmdl_put members + from + j 1 ( __mmdl_get members + from j ) )
-                = j - j 1
-            } { = placed T }
-        }
-        ( __mmdl_put key + j 1 cur_key )
-        ( __mmdl_put members + from + j 1 cur_node )
-        = a + a 1
-    }
+    // Equal barycentres keep the order the previous sweep produced.
+    ( sort_by [MmdSeat] seats \ MmdSeat a MmdSeat b → i { ^ ( __mmdl_seat_cmp a b ) } )
 
     : ~ i m2 0
     ~ < m2 count {
-        ( __mmdl_put order ( __mmdl_get members + from m2 ) m2 )
+        : i u . ( vec_at [MmdSeat] seats m2 ) node
+        ( __mmdl_put members + from m2 u )
+        ( __mmdl_put order u m2 )
         = m2 + m2 1
     }
 }
@@ -397,22 +436,30 @@ $ `stdlib/core/slice.nu`
     }
 
     // 2. Ranking.
+    : ( Vec i ) efrom ( vec_with_cap [i] ? > ne 0 ne 1 )
+    : ( Vec i ) eto ( vec_with_cap [i] ? > ne 0 ne 1 )
     : ( Vec i ) back ( __mmdl_filled ne 0 )
     : ( Vec i ) color ( __mmdl_filled nn 0 )
     : ~ i k0 0
     ~ < k0 ne {
         ?? ( vec_get [MmdEdge] . g edges k0 ) {
-            T e → { ? == . e from . e to { ( __mmdl_put back k0 1 ) } {} }
+            T e → {
+                ( vec_push [i] efrom . e from )
+                ( vec_push [i] eto . e to )
+                ? == . e from . e to { ( __mmdl_put back k0 1 ) } {}
+            }
             F _ → {}
         }
         = k0 + k0 1
     }
+    : MmdInc out ( __mmdl_incidence nn efrom eto F )
+    : ( Vec i ) next ( vec_clone [i] . out from )
     : ~ i s0 0
     ~ < s0 nn {
-        ? == ( __mmdl_get color s0 ) 0 { ( __mmdl_dfs g color back s0 ) } {}
+        ? == ( __mmdl_get color s0 ) 0 { ( __mmdl_dfs out eto color back next s0 ) } {}
         = s0 + s0 1
     }
-    : ( Vec i ) rank ( __mmdl_ranks g back )
+    : ( Vec i ) rank ( __mmdl_ranks nn out eto back )
 
     : ~ i nranks 0
     : ~ i r0 0
@@ -442,6 +489,8 @@ $ `stdlib/core/slice.nu`
     : ( Vec i ) route_len ( __mmdl_filled ne 0 )
     : ( Vec i ) route_nodes ( vec_new [i] )
     : ( Vec i ) chain ( vec_new [i] )
+    : ~ i bends 0
+    : ~ b straight F
 
     : ~ i k 0
     ~ < k ne {
@@ -455,10 +504,16 @@ $ `stdlib/core/slice.nu`
                     : i rw ( __mmdl_get rank w )
                     : i lo ? < ru rw ru rw
                     : i hi ? < ru rw rw ru
-                    ? <= - hi lo 1 {
+                    : i need - - hi lo 1
+                    // (n long edges over n layers have n² bends: past the most
+                    // there may be, an edge is drawn straight)
+                    : b routed & > need 0 <= + bends need MMD_MAX_BENDS
+                    ? & > need 0 ! routed { = straight T } {}
+                    ? ! routed {
                         ( vec_push [i] sa u )
                         ( vec_push [i] sb w )
                     } {
+                        = bends + bends need
                         ( vec_clear [i] chain )
                         : ~ i prev ? < ru rw u w
                         : i last ? < ru rw w u
@@ -493,22 +548,15 @@ $ `stdlib/core/slice.nu`
         }
         = k + k 1
     }
+    ? straight { ( mmd_warn g `some links that pass many layers are drawn straight, the diagram is too large to route them all` ) } {}
     : i nv ( vec_len [i] vrank )
+    : MmdInc segs ( __mmdl_incidence nv sa sb T )
 
-    // 4. Ordering.
-    : ( Vec i ) members ( vec_with_cap [i] ? > nv 0 nv 1 )
-    : ( Vec i ) rank_from ( __mmdl_filled + nranks 1 0 )
-    : ~ i r1 0
-    ~ < r1 nranks {
-        ( __mmdl_put rank_from r1 ( vec_len [i] members ) )
-        : ~ i q 0
-        ~ < q nv {
-            ? == ( __mmdl_get vrank q ) r1 { ( vec_push [i] members q ) } {}
-            = q + q 1
-        }
-        = r1 + r1 1
-    }
-    ( __mmdl_put rank_from nranks ( vec_len [i] members ) )
+    // 4. Ordering. (Which nodes a layer has is which edges a node has, with
+    // the layer for the node.)
+    : MmdInc layers ( __mmdl_incidence nranks vrank vrank F )
+    : ( Vec i ) members . layers at
+    : ( Vec i ) rank_from . layers from
 
     : ( Vec i ) order ( __mmdl_filled nv 0 )
     : ~ i r2 0
@@ -527,12 +575,12 @@ $ `stdlib/core/slice.nu`
     ~ < sweep 4 {
         : ~ i rd 1
         ~ < rd nranks {
-            ( __mmdl_bary sa sb vrank order members ( __mmdl_get rank_from rd ) ( __mmdl_get rank_from + rd 1 ) rd 1 )
+            ( __mmdl_bary segs sa sb vrank order members ( __mmdl_get rank_from rd ) ( __mmdl_get rank_from + rd 1 ) rd 1 )
             = rd + rd 1
         }
         : ~ i ru2 - nranks 2
         ~ >= ru2 0 {
-            ( __mmdl_bary sa sb vrank order members ( __mmdl_get rank_from ru2 ) ( __mmdl_get rank_from + ru2 1 ) ru2 - 0 1 )
+            ( __mmdl_bary segs sa sb vrank order members ( __mmdl_get rank_from ru2 ) ( __mmdl_get rank_from + ru2 1 ) ru2 - 0 1 )
             = ru2 - ru2 1
         }
         = sweep + sweep 1
@@ -565,7 +613,6 @@ $ `stdlib/core/slice.nu`
         = r3 + r3 1
     }
 
-    : i nseg ( vec_len [i] sa )
     : ~ i pass 0
     ~ < pass 2 {
         : ~ i r4 0
@@ -577,20 +624,17 @@ $ `stdlib/core/slice.nu`
                 : i u ( __mmdl_get members m )
                 : ~ i sum 0
                 : ~ i cnt 0
-                : ~ i k2 0
-                ~ < k2 nseg {
+                : i end ( __mmdl_get . segs from + u 1 )
+                : ~ i p ( __mmdl_get . segs from u )
+                ~ < p end {
+                    : i k2 ( __mmdl_get . segs at p )
                     : i a ( __mmdl_get sa k2 )
-                    : i b ( __mmdl_get sb k2 )
-                    : ~ i other - 0 1
-                    ? == b u { = other a } {}
-                    ? == a u { = other b } {}
-                    ? & >= other 0 != other u {
-                        ? != ( __mmdl_get vrank other ) r4 {
-                            = sum + sum ( __mmdl_get centre other )
-                            = cnt + cnt 1
-                        } {}
+                    : i other ? == a u ( __mmdl_get sb k2 ) a
+                    ? != ( __mmdl_get vrank other ) r4 {
+                        = sum + sum ( __mmdl_get centre other )
+                        = cnt + cnt 1
                     } {}
-                    = k2 + k2 1
+                    = p + p 1
                 }
                 ? > cnt 0 {
                     : i want / sum cnt

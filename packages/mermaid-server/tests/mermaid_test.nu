@@ -318,6 +318,98 @@ $ `src/service.nu`
 
 }
 
+// `before`, then `n` ids `<name>0 & <name>1 & …`, then `after`.
+@ ids String out s before s name i n s after → v {
+    ( string_push_str out before )
+    : ~ i k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_str out ` & ` ) } {}
+        ( string_push_str out name )
+        ( string_push_int out k )
+        = k + k 1
+    }
+    ( string_push_str out after )
+}
+
+@ refused String src s message s label → v {
+    : MmdParseResult r ( mmd_parse ( string_data src ) )
+    ( check & ! . r ok ( string_eq . r message ( string_from message ) ) label )
+    ( check >= 20000 ( mmd_edge_count . r graph ) label )
+}
+
+@ test_limits → v {
+    : String links ( string_new )
+    ( ids links `graph TD\n` `a` 142 ` --> ` )
+    ( ids links `` `b` 142 `\n` )
+    ( refused links `the diagram has more than 20000 links` `limits: links` )
+
+    : String fits ( string_new )
+    ( ids fits `graph TD\n` `a` 100 ` --> ` )
+    ( ids fits `` `b` 200 `\n` )
+    : MmdParseResult r ( mmd_parse ( string_data fits ) )
+    ( check & . r ok == ( mmd_edge_count . r graph ) 20000 `limits: 20 000 links are drawn` )
+
+    : String nodes ( string_new )
+    ( ids nodes `graph TD\n` `a` 20001 `\n` )
+    ( refused nodes `the diagram has more than 20000 nodes` `limits: nodes` )
+
+    : String label ( string_repeat ( string_from `x` ) 50000 )
+    : String text ( string_new )
+    ( ids text `graph TD\n` `a` 10 ` -->|` )
+    ( string_push_str text ( string_data label ) )
+    ( ids text `| ` `b` 10 `\n` )
+    ( refused text `the diagram has more than 4194304 bytes of link labels` `limits: labels` )
+}
+
+// n0 --> n1 --> … --> n<n>, and a link from n0 to every node of it.
+@ skipping i n → String {
+    : String out ( string_from `graph TD\n` )
+    : ~ i k 0
+    ~ < k n {
+        ( string_push_str out `n` )
+        ( string_push_int out k )
+        ( string_push_str out ` --> n` )
+        ( string_push_int out + k 1 )
+        ( string_push_str out `\nn0 --> n` )
+        ( string_push_int out + k 1 )
+        ( string_push_str out `\n` )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ bends_of i n → i {
+    : MmdParseResult r ( mmd_parse ( string_data ( skipping n ) ) )
+    : MmdLayout l ( mmd_layout . r graph ( mmd_theme_new `t` ) )
+    : i got ( vec_len [MmdPt] . l route )
+    ^ ? > ( vec_len [String] . . r graph warnings ) 0 - 0 got got
+}
+
+@ test_bends → v {
+    // (the link to node k passes k - 1 layers)
+    ( check == ( bends_of 100 ) 4950 `layout: every layer a link passes has a bend` )
+    : i many ( bends_of 600 )
+    ( check & < many 0 >= many - 0 MMD_MAX_BENDS `layout: past the most bends a link is straight, with a warning` )
+}
+
+// A cycle as long as a diagram may be, and back again.
+@ test_deep → v {
+    : String src ( string_from `graph TD\n` )
+    : ~ i k 0
+    ~ < k 19999 {
+        ( string_push_str src `n` )
+        ( string_push_int src k )
+        ( string_push_str src ` --> n` )
+        ( string_push_int src + k 1 )
+        ( string_push_str src `\n` )
+        = k + k 1
+    }
+    ( string_push_str src `n19999 --> n0\n` )
+    : MmdParseResult r ( mmd_parse ( string_data src ) )
+    : MmdLayout l ( mmd_layout . r graph ( mmd_theme_new `t` ) )
+    ( check & . r ok == . l ranks 20000 `layout: a cycle of 20 000 nodes` )
+}
+
 @ main → i {
     ( test_parse_basic )
     ( test_parse_shapes )
@@ -329,6 +421,9 @@ $ `src/service.nu`
     ( test_layout )
     ( test_render )
     ( test_mcp )
+    ( test_limits )
+    ( test_bends )
+    ( test_deep )
     : String sum ( string_with_cap 48 )
     ( string_push_int sum g_pass )
     ( string_push_str sum ` passed, ` )

@@ -856,20 +856,22 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // written, and on the import-call path a by-value copy of it per call
 // showed up as 2 % of the instructions.)
 unsafe @ _module_func_type inout ModuleImpl m i fidx → s {
-    ? < fidx 0 { ^ # s 0 } {}
-    : ~ i ti -1
+    ^ ?? ( vec_get [( Box FuncType )] . m types ( _module_func_typeidx m fidx ) ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
+}
+
+// …and its index, -1 when there is no such function.
+unsafe @ _module_func_typeidx inout ModuleImpl m i fidx → i {
+    ? < fidx 0 { ^ -1 } {}
     ? < fidx . m num_import_funcs {
         : s wp ?? ( vec_get [( Box WImport )] . m imports fidx ) { T x → # s ( box_ptr [WImport] x ) F → # s 0 }
-        ? == # i wp 0 { ^ # s 0 } {}
+        ? == # i wp 0 { ^ -1 } {}
         : *WImport w # *WImport wp
-        = ti . w typeidx
-    } {
-        : s fp ?? ( vec_get [( Box WFunc )] . m funcs - fidx . m num_import_funcs ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
-        ? == # i fp 0 { ^ # s 0 } {}
-        : *WFunc f # *WFunc fp
-        = ti . f typeidx
-    }
-    ^ ?? ( vec_get [( Box FuncType )] . m types ti ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
+        ^ . w typeidx
+    } {}
+    : s fp ?? ( vec_get [( Box WFunc )] . m funcs - fidx . m num_import_funcs ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
+    ? == # i fp 0 { ^ -1 } {}
+    : *WFunc f # *WFunc fp
+    ^ . f typeidx
 }
 
 // The type of function `fidx` (imported or defined), copied out of the

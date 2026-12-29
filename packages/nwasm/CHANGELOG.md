@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.16.2] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **The JIT starts in time proportional to the module.** It compared the type of
+  each function with every type of the module to find equal ones: 4 000 functions
+  of as many types took 334 million instructions, and take 21.
+
 ## [3.16.1] — 2026-12-28
 
 Requires NURL 0.106.0.

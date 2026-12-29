@@ -179,6 +179,10 @@ breaks and the `&lt; &gt; &amp; &quot;` entities; links `--- --> -.- -.->
 (`-->|text|` and `-- text -->`); chains `A --> B --> C`; `&` node groups;
 `;` statement separators and `%%` comments.
 
+A diagram has at most 20 000 nodes, 20 000 links and 4 MB of link labels; more
+is an error. Links that pass many layers have 100 000 bends together at most,
+and the rest are drawn straight, with a warning.
+
 Not supported yet: `subgraph` — a **hard error** rather than a warning,
 because dropping a subgraph changes what the diagram means, not just how it
 looks. Other diagram types (`sequenceDiagram`, `classDiagram`, …) are
@@ -215,7 +219,8 @@ colour under the template's control.
 `./tests/mermaid_test.sh` runs three tiers: the unit suite
 (`tests/mermaid_test.nu` — parser, templates, layout, renderer, MCP
 dispatch), the CLI, and a live server driven over curl including the MCP
-transport on both `/mcp` and `--stdio`.
+transport on both `/mcp` and `--stdio`. `./tests/scaling.sh` counts the
+instructions of diagrams of n and 4n nodes (it needs valgrind).
 
 ## Memory
 

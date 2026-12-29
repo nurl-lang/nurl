@@ -28,6 +28,9 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/lru.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/ext/http_cache.nu`
 $ `stdlib/std/fs.nu`
@@ -59,18 +62,27 @@ $ `config.nu`
     String file  // "" when the body is in `body`
     i boff  // where the body starts in the file
     i blen  // its length
+    String under  // a response's request key, once it is in a tier ("" before)
 }
 
 // A key with a fill under way, since `at` (monotonic ms).
 : CBusy { String key i at i token b dead }  // dead: an invalidation came while the fill ran
 
+// The response keys that are, or were, in a tier under one request key.
+: CKin {
+    ( Vec String ) keys
+    ( Vec i ) live  // how many are there now, one number
+}
+
 : CZone {
     ( LruCache CEntry ) lru
+    ( HashMap String CKin ) kin  // its responses by their request key
     ( Vec CBusy ) busy
     i next_token  // the fills' busy marks are told apart by a token
     i bytes
     // the disk tier's index: an entry per file, its body left in the file
     ( LruCache CEntry ) disk
+    ( HashMap String CKin ) dkin
     i dbytes
     // min_uses: how often each key not stored yet was asked
     ( LruCache i ) uses
@@ -92,7 +104,7 @@ $ `config.nu`
 
 // A zone, its disk tier read back from the files a run before left.
 @ ch_new CacheZone cfg → Cache {
-    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) 0 ( lru_new [i] ? > . cfg min_uses 1 . cfg max_entries 1 ) }
+    : ~ CZone z @ CZone { ( lru_new [CEntry] . cfg max_entries ) ( map_new [String CKin] ) ( vec_new [CBusy] ) 1 0 ( lru_new [CEntry] . cfg max_entries ) ( map_new [String CKin] ) 0 ( lru_new [i] ? > . cfg min_uses 1 . cfg max_entries 1 ) }
     : ~ String path ( string_clone . cfg path )
     ? > ( string_len path ) 0 {
         ?? ( dir_create_all ( string_data path ) ) { T _ → {} F _ → {} }
@@ -125,16 +137,19 @@ $ `config.nu`
 @ ch_empty_entry → CEntry {
     ^ @ CEntry {
         0 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-        ( string_new ) ( string_new ) 0 ( string_new ) 0 ( string_new ) 0 0
+        ( string_new ) ( string_new ) 0 ( string_new ) 0 ( string_new ) 0 0 ( string_new )
     }
 }
 
 // A share of an entry, for use outside the lock.
-@ ch_dup CEntry e → CEntry {
+@ ch_dup CEntry e → CEntry { ^ ( __ch_filed e ( string_from `` ) . e size ) }
+
+// The same as it goes into a tier: under its request key, counting `size` bytes.
+@ __ch_filed CEntry e sink String under i size → CEntry {
     ^ @ CEntry {
         . e kind ( arc_clone [( Vec u )] . e head ) ( arc_clone [( Vec u )] . e body ) . e status . e req_time . e resp_time
-        . e date . e age_value . e lifetime . e rc ( string_clone . e etag ) ( string_clone . e lastmod ) . e size
-        ( string_clone . e vary ) . e gen ( string_clone . e file ) . e boff . e blen
+        . e date . e age_value . e lifetime . e rc ( string_clone . e etag ) ( string_clone . e lastmod ) size
+        ( string_clone . e vary ) . e gen ( string_clone . e file ) . e boff . e blen under
     }
 }
 
@@ -272,10 +287,128 @@ $ `config.nu`
 }
 
 @ __ch_dkey ( Vec u ) key → String {
-    : ( Vec u ) t ( vec_new [u] )
-    ( vec_push [u] t 100 )
-    ( bytes_extend_bytes t key )
-    ^ ( bytes_to_str t )
+    : i n ( vec_len [u] key )
+    : String t ( string_with_cap + n 1 )
+    ( string_push_char t 100 )
+    ( string_push_window t ( slice_from_vec [u] key ) 0 n )
+    ^ t
+}
+
+// ── a tier and its index ──────────────────────────────────────────
+//
+// A change to a URL takes out every response stored under it, however many
+// Vary has made, and must not go through the whole zone for them. So each tier
+// has the response keys by request key. Everything that goes into a tier or
+// leaves it, by itself or to make room, goes through the three functions
+// below. A key that leaves stays on its list until half of the list is such
+// keys, and is then swept off: taking one out costs no walk.
+
+@ _ch_kin_find ( HashMap String CKin ) ix s under → ?CKin {
+    ^ ( map_get_with [String CKin s] ix under \ s x → i { ^ ( hash_untrusted x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } )
+}
+
+@ __ch_kin_add ( LruCache CEntry ) t CKin k s rkey → v {
+    ( vec_push [String] . k keys ( string_from rkey ) )
+    : i _n ( __ch_kin_live t k 1 )
+}
+
+// `by` more of them are in the tier: how many now.
+@ __ch_kin_live ( LruCache CEntry ) t CKin k i by → i {
+    : i live + by ( vec_at [i] . k live 0 )
+    ( vec_put [i] . k live 0 live )
+    ? > ( vec_len [String] . k keys ) + 8 * 2 live { ( __ch_kin_sweep t k ) } {}
+    ^ live
+}
+
+@ __ch_link ( LruCache CEntry ) t ( HashMap String CKin ) ix s under s rkey → v {
+    ?? ( _ch_kin_find ix under ) {
+        T k → ( __ch_kin_add t k rkey )
+        F → {
+            // (most URLs have one response)
+            : CKin k @ CKin { ( vec_with_cap [String] 1 ) ( vec_with_cap [i] 1 ) }
+            ( vec_push [String] . k keys ( string_from rkey ) )
+            ( vec_push [i] . k live 1 )
+            : ?CKin _none ( map_set [String CKin] ix ( string_from under ) k \ String x → i { ^ ( hash_untrusted ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+        }
+    }
+}
+
+// The list keeps the keys that are in the tier, each once.
+@ __ch_kin_sweep ( LruCache CEntry ) t CKin k → v {
+    : ( Dict i ) there ( dict_new [i] )
+    : ~ i j 0
+    ~ < j ( vec_len [String] . k keys ) {
+        : String rk ( vec_at [String] . k keys j )
+        ? ( lru_contains [CEntry] t ( string_data rk ) ) { : b _s ( dict_set [i] there ( string_data rk ) 0 ) } {}
+        = j + j 1
+    }
+    ( vec_clear [String] . k keys )
+    = j 0
+    ~ < j ( dict_len [i] there ) {
+        ( vec_push [String] . k keys ( string_clone ( dict_key_at [i] there j ) ) )
+        = j + j 1
+    }
+}
+
+@ __ch_unlink ( LruCache CEntry ) t ( HashMap String CKin ) ix String under → v {
+    ? == 0 ( string_len under ) { ^ } {}
+    : i live ?? ( _ch_kin_find ix ( string_data under ) ) { T k → ( __ch_kin_live t k -1 ) F → 1 }
+    ? <= live 0 {
+        : ?CKin _gone ( map_remove [String CKin] ix ( string_clone under ) \ String x → i { ^ ( hash_untrusted ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    } {}
+}
+
+// Into a tier: what it replaces, or what goes to make room for it. `under` is
+// the entry's own ("" for a descriptor).
+@ __ch_put ( LruCache CEntry ) t ( HashMap String CKin ) ix s rkey String under sink CEntry e → ?CEntry {
+    // (what a tier with room hands back was under this key; a full one is asked)
+    : b full >= ( lru_len [CEntry] t ) ( lru_cap [CEntry] t )
+    : b there & full ( lru_contains [CEntry] t rkey )
+    : ?CEntry old ( lru_put [CEntry] t rkey e )
+    ? there { ^ old } {}
+    ?? old {
+        T o → {
+            ? ! full { ^ old } {}
+            ( __ch_unlink t ix . o under )
+        }
+        F → {}
+    }
+    ? > ( string_len under ) 0 { ( __ch_link t ix ( string_data under ) rkey ) } {}
+    ^ old
+}
+
+@ __ch_take ( LruCache CEntry ) t ( HashMap String CKin ) ix s rkey → ?CEntry {
+    : ?CEntry old ( lru_remove [CEntry] t rkey )
+    ?? old { T o → ( __ch_unlink t ix . o under ) F → {} }
+    ^ old
+}
+
+@ __ch_take_oldest ( LruCache CEntry ) t ( HashMap String CKin ) ix → ?CEntry {
+    : ?CEntry old ( lru_pop_oldest [CEntry] t )
+    ?? old { T o → ( __ch_unlink t ix . o under ) F → {} }
+    ^ old
+}
+
+// The response keys a tier has under request key `key` (some that left it may
+// be among them), or with `prefix` under every one that `key` begins: that is
+// a walk through the tier.
+@ __ch_under ( LruCache CEntry ) t ( HashMap String CKin ) ix s key b prefix ( Vec String ) out → v {
+    ? prefix {
+        ( lru_each [CEntry] t \ s k CEntry e → v {
+            ? & == . e kind 0 ( _ch_key_under ( slice_of_str ( string_data . e under ) ) key T ) { ( vec_push [String] out ( string_from k ) ) } {}
+        } )
+        ^
+    } {}
+    ?? ( _ch_kin_find ix key ) {
+        T k → {
+            : ~ i j 0
+            ~ < j ( vec_len [String] . k keys ) {
+                ( vec_push [String] out ( string_clone ( vec_at [String] . k keys j ) ) )
+                = j + j 1
+            }
+        }
+        F → {}
+    }
 }
 
 // ── lookup ────────────────────────────────────────────────────────
@@ -406,8 +539,9 @@ $ `config.nu`
     : i max . c max_bytes
     : String dk ( __ch_dkey key )
     // a fill that began before the key's last invalidation is not stored:
-    // it would put back what the invalidation took away
-    ? < gen ( ch_gen c key ) { ^ } {}
+    // it would put back what the invalidation took away (asked here for the
+    // sake of the file; the lock's holder asks again below)
+    ? & > ( string_len . c path ) 0 < gen ( ch_gen c key ) { ^ } {}
     // to the disk tier first, outside the lock: a file per response
     : ( Vec CEntry ) dhold ( vec_new [CEntry] )
     // (written under a temporary name; renamed to its own — published,
@@ -445,8 +579,10 @@ $ `config.nu`
             } {}
             ?? ( vec_pop [CEntry] hold ) {
                 T x → {
-                    : i sz . x size
-                    ?? ( lru_put [CEntry] . z lru ( string_data rkey ) x ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+                    : String under ( bytes_to_str key )
+                    // (with what the index keeps of it)
+                    : i sz + + . x size * 2 ( string_len rkey ) ( string_len under )
+                    ?? ( __ch_put . z lru . z kin ( string_data rkey ) under ( __ch_filed x ( string_clone under ) sz ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
                     = . z bytes + . z bytes sz
                 }
                 F → {}
@@ -455,7 +591,7 @@ $ `config.nu`
             // in the LRU, so it is not the first to go
             ( __ch_put_desc z ( string_data dk ) ( string_clone vary ) gen )
             ~ > . z bytes max {
-                ?? ( lru_pop_oldest [CEntry] . z lru ) {
+                ?? ( __ch_take_oldest . z lru . z kin ) {
                     T old → { = . z bytes - . z bytes . old size }
                     F → { break }
                 }
@@ -479,7 +615,7 @@ $ `config.nu`
             ? published {} {
                 // no new file (its write failed): an older one of the
                 // key's must not answer after memory lets this go
-                ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
+                ?? ( __ch_take . z disk . z dkin ( string_data rkey ) ) {
                     T old → {
                         = . z dbytes - . z dbytes . old size
                         ( vec_push [String] gone ( string_clone . old file ) )
@@ -533,7 +669,7 @@ $ `config.nu`
 
 // The request key of a response key (`r` gen ` ` key, then its Vary part
 // after a newline), or of a descriptor's (`d` key); "" for neither.
-@ __ch_key_of s k → ( Slice u ) {
+@ _ch_key_of s k → ( Slice u ) {
     : ( Slice u ) v ( slice_of_str k )
     : i n ( slice_len [u] v )
     ? == n 0 { ^ ( slice_window [u] v 0 0 ) } {}
@@ -550,7 +686,7 @@ $ `config.nu`
 
 // Does request key `got` fall under `key`: the same key, or (prefix) one
 // it begins?
-@ __ch_key_under ( Slice u ) got s key b prefix → b {
+@ _ch_key_under ( Slice u ) got s key b prefix → b {
     : ( Slice u ) w ( slice_of_str key )
     : i wn ( slice_len [u] w )
     ? prefix {
@@ -560,21 +696,24 @@ $ `config.nu`
     ^ ( slice_bytes_eq got w )
 }
 
-// One pass over each tier: the responses under `key` go (their files into
-// `gone`), the descriptors under it get a new generation, the fills of it
-// are marked dead. The count of request keys that had something stored.
+// The responses under `key` go (their files into `gone`), the descriptors
+// under it get a new generation, the fills of it are marked dead. The count of
+// request keys that had something stored. (With `prefix`, a walk through each
+// tier.)
 @ __ch_invalidate_in inout CZone z s key b prefix ( Vec String ) gone → i {
     : ( Vec String ) resp ( vec_new [String] )
     : ( Vec String ) desc ( vec_new [String] )
-    ( lru_each [CEntry] . z lru \ s k CEntry e → v {
-        ? ( __ch_key_under ( __ch_key_of k ) key prefix ) {
-            ? == . e kind 1 { ( vec_push [String] desc ( string_from k ) ) } { ( vec_push [String] resp ( string_from k ) ) }
-        } {}
-    } )
+    ( __ch_under . z lru . z kin key prefix resp )
+    ? prefix {
+        ( lru_each [CEntry] . z lru \ s k CEntry e → v {
+            ? & == . e kind 1 ( _ch_key_under ( _ch_key_of k ) key T ) { ( vec_push [String] desc ( string_from k ) ) } {}
+        } )
+    } {
+        : String dk ( string_from ( nurl_str_cat `d` key ) )
+        ? ( lru_contains [CEntry] . z lru ( string_data dk ) ) { ( vec_push [String] desc dk ) } {}
+    }
     : ( Vec String ) dresp ( vec_new [String] )
-    ( lru_each [CEntry] . z disk \ s k CEntry e → v {
-        ? ( __ch_key_under ( __ch_key_of k ) key prefix ) { ( vec_push [String] dresp ( string_from k ) ) } {}
-    } )
+    ( __ch_under . z disk . z dkin key prefix dresp )
     // the request keys touched, each once (an LRU of them as a set)
     : i cand + + ( vec_len [String] resp ) ( vec_len [String] desc ) ( vec_len [String] dresp )
     : ( LruCache i ) keys ( lru_new [i] ? > cand 0 cand 1 )
@@ -582,14 +721,14 @@ $ `config.nu`
     ~ < j ( vec_len [String] resp ) {
         : String rk ( vec_at [String] resp j )
         ( __ch_note_key keys ( string_data rk ) )
-        ?? ( lru_remove [CEntry] . z lru ( string_data rk ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+        ?? ( __ch_take . z lru . z kin ( string_data rk ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
         = j + j 1
     }
     = j 0
     ~ < j ( vec_len [String] dresp ) {
         : String rk ( vec_at [String] dresp j )
         ( __ch_note_key keys ( string_data rk ) )
-        ?? ( lru_remove [CEntry] . z disk ( string_data rk ) ) {
+        ?? ( __ch_take . z disk . z dkin ( string_data rk ) ) {
             T old → {
                 = . z dbytes - . z dbytes . old size
                 ( vec_push [String] gone ( string_clone . old file ) )
@@ -617,7 +756,7 @@ $ `config.nu`
     = j 0
     ~ < j nb {
         : CBusy bm ( vec_at [CBusy] . z busy j )
-        ? ( __ch_key_under ( __ch_key_of ( string_data . bm key ) ) key prefix ) {
+        ? ( _ch_key_under ( _ch_key_of ( string_data . bm key ) ) key prefix ) {
             : b _s ( vec_set [CBusy] . z busy j @ CBusy { ( string_clone . bm key ) . bm at . bm token T } )
         } {}
         = j + j 1
@@ -629,21 +768,17 @@ $ `config.nu`
 // files into `gone`); its descriptor stays.
 @ __ch_drop_responses inout CZone z s key ( Vec String ) gone → v {
     : ( Vec String ) mk ( vec_new [String] )
-    ( lru_each [CEntry] . z lru \ s k CEntry e → v {
-        ? & == . e kind 0 ( __ch_key_under ( __ch_key_of k ) key F ) { ( vec_push [String] mk ( string_from k ) ) } {}
-    } )
+    ( __ch_under . z lru . z kin key F mk )
     : ~ i j 0
     ~ < j ( vec_len [String] mk ) {
-        ?? ( lru_remove [CEntry] . z lru ( string_data ( vec_at [String] mk j ) ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+        ?? ( __ch_take . z lru . z kin ( string_data ( vec_at [String] mk j ) ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
         = j + j 1
     }
     : ( Vec String ) dk ( vec_new [String] )
-    ( lru_each [CEntry] . z disk \ s k CEntry e → v {
-        ? ( __ch_key_under ( __ch_key_of k ) key F ) { ( vec_push [String] dk ( string_from k ) ) } {}
-    } )
+    ( __ch_under . z disk . z dkin key F dk )
     = j 0
     ~ < j ( vec_len [String] dk ) {
-        ?? ( lru_remove [CEntry] . z disk ( string_data ( vec_at [String] dk j ) ) ) {
+        ?? ( __ch_take . z disk . z dkin ( string_data ( vec_at [String] dk j ) ) ) {
             T old → {
                 = . z dbytes - . z dbytes . old size
                 ( vec_push [String] gone ( string_clone . old file ) )
@@ -655,7 +790,7 @@ $ `config.nu`
 }
 
 @ __ch_note_key ( LruCache i ) keys s k → v {
-    : ( Slice u ) rq ( __ch_key_of k )
+    : ( Slice u ) rq ( _ch_key_of k )
     : String ks ( bytes_to_str ( slice_to_vec [u] rq ) )
     : ?i _o ( lru_put [i] keys ( string_data ks ) 1 )
 }
@@ -742,7 +877,7 @@ $ `config.nu`
     ( vec_push [CEntry] out @ CEntry {
         0 ( arc_clone [( Vec u )] . e head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . e status . e req_time . e resp_time . e date
         . e age_value . e lifetime . e rc ( string_clone . e etag ) ( string_clone . e lastmod ) ( vec_len [u] f ) ( string_new ) 0
-        name boff ( vec_len [u] body )
+        name boff ( vec_len [u] body ) ( bytes_to_str key )
     } )
 }
 
@@ -782,8 +917,9 @@ $ `config.nu`
 // which a replaced entry of the same key shares).
 @ __ch_disk_put inout CZone z String rkey sink CEntry de i dmax ( Vec String ) gone → v {
     : String keep ( string_clone . de file )
+    : String under ( string_clone . de under )
     : i sz . de size
-    ?? ( lru_put [CEntry] . z disk ( string_data rkey ) de ) {
+    ?? ( __ch_put . z disk . z dkin ( string_data rkey ) under de ) {
         T old → {
             = . z dbytes - . z dbytes . old size
             ? == 0 ( nurl_str_eq ( string_data . old file ) ( string_data keep ) ) { ( vec_push [String] gone ( string_clone . old file ) ) } {}
@@ -794,7 +930,7 @@ $ `config.nu`
     // (an entry the budget drops takes its file with it — the one just
     // written too, when it alone is over the budget)
     ~ > . z dbytes dmax {
-        ?? ( lru_pop_oldest [CEntry] . z disk ) {
+        ?? ( __ch_take_oldest . z disk . z dkin ) {
             T old → {
                 = . z dbytes - . z dbytes . old size
                 ( vec_push [String] gone ( string_clone . old file ) )
@@ -844,7 +980,7 @@ $ `config.nu`
     }
     // the descriptors read back count against max_mem as any do
     ~ > . z bytes max_mem {
-        ?? ( lru_pop_oldest [CEntry] . z lru ) {
+        ?? ( __ch_take_oldest . z lru . z kin ) {
             T old → { = . z bytes - . z bytes . old size }
             F → { break }
         }
@@ -911,7 +1047,7 @@ $ `config.nu`
     : CacheCtl rc ( __ch_rc_of ( vec_at [i] nv 9 ) ( vec_at [i] nv 10 ) ( vec_at [i] nv 11 ) ( vec_at [i] nv 12 ) ( vec_at [i] nv 13 ) )
     : CEntry de @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) ( vec_at [i] nv 3 ) ( vec_at [i] nv 4 ) ( vec_at [i] nv 5 ) ( vec_at [i] nv 6 )
-        ( vec_at [i] nv 7 ) ( vec_at [i] nv 8 ) rc etag lastmod fsize ( string_new ) 0 ( string_clone full ) boff blen
+        ( vec_at [i] nv 7 ) ( vec_at [i] nv 8 ) rc etag lastmod fsize ( string_new ) 0 ( string_clone full ) boff blen ( bytes_to_str key )
     }
     // of two files of one key (a crash between a replacement and the old
     // one's removal), the newer stands, whichever is read first
@@ -941,8 +1077,8 @@ $ `config.nu`
         // fill stored meanwhile)
         : i bi ( ch_busy_index z ( string_data bkey ) )
         ? ! & >= bi 0 & == . ( vec_at [CBusy] . z busy bi ) token token ! . ( vec_at [CBusy] . z busy bi ) dead { ^ } {}
-        ?? ( lru_remove [CEntry] . z lru ( string_data rkey ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
-        ?? ( lru_remove [CEntry] . z disk ( string_data rkey ) ) {
+        ?? ( __ch_take . z lru . z kin ( string_data rkey ) ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+        ?? ( __ch_take . z disk . z dkin ( string_data rkey ) ) {
             T old → {
                 = . z dbytes - . z dbytes . old size
                 ( vec_push [String] gone ( string_clone . old file ) )
@@ -961,9 +1097,9 @@ $ `config.nu`
     : i sz + + ( nurl_str_len dk ) ( string_len vary ) 512
     : CEntry d @ CEntry {
         1 ( arc_new [( Vec u )] ( vec_new [u] ) ) ( arc_new [( Vec u )] ( vec_new [u] ) ) 0 0 0 0 -1 0 ( cc_new )
-        ( string_new ) ( string_new ) sz vary gen ( string_new ) 0 0
+        ( string_new ) ( string_new ) sz vary gen ( string_new ) 0 0 ( string_from `` )
     }
-    ?? ( lru_put [CEntry] . z lru dk d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
+    ?? ( __ch_put . z lru . z kin dk ( string_from `` ) d ) { T old → { = . z bytes - . z bytes . old size } F → {} }
     = . z bytes + . z bytes sz
 }
 
@@ -971,7 +1107,7 @@ $ `config.nu`
 // puts in count too).
 @ __ch_trim_mem inout CZone z i max → v {
     ~ > . z bytes max {
-        ?? ( lru_pop_oldest [CEntry] . z lru ) {
+        ?? ( __ch_take_oldest . z lru . z kin ) {
             T old → { = . z bytes - . z bytes . old size }
             F → { break }
         }
