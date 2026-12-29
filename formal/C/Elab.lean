@@ -5844,7 +5844,8 @@ def argsS (c : Ctx) (callee : CoreFn) :
                (if (match fieldAt c.cl c.rvars op with
                     | some (_, _, _, _, ft) => intTy ft ||
                         (scalarEnumB c.cl.tyls ft && !(c.cl.dts.anyK (·.1 == ft)))
-                    | none => false) then do
+                    -- (AGORA-1625: or a number of a slice that a struct holds)
+                    | none => (sliceFieldNumAt c op).isSome) then do
                   let (fp, y) ← fieldTemp c op
                   pure (⟨y, none, none, false, none, none⟩, [], fp)
                 -- (AGORA-1187) a field that is a buffer of numbers, handed

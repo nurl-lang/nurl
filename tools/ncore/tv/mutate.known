@@ -79,3 +79,29 @@ register __nurl_fn.temp | %r7 = tail call i64 @__nurl_fn.size(%Txt %r6) => %r7 =
 register __nurl_fn.two | %r8 = call %String @__nurl_fn.string_from(i8* %r7) => %r8 = call %String @__nurl_fn.string_from(i8* %r2)
 # A block of plain words nurlc made for a payload, never freed: raw memory is not followed.
 register __nurl_fn.words | ret %P %r16 => ret %P %r8
+
+# enum_and_trait_object_destructors.nu, asked with the panic sets
+# The same value read again, or a destructor by its other name.
+callee __nurl_fn.drop__Ev | call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %d8) => call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %d8)
+callee __nurl_fn.drop__Twin | call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %d6) => call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %d6)
+callee __nurl_fn.drop__Twin.v1.from1 | call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %d5) => call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %d5)
+register __nurl_fn.drop__Ev | %d17 = extractvalue %Ev %d16, 1 => %d17 = extractvalue %Ev %v, 1
+register __nurl_fn.drop__Ev | %d23 = extractvalue %Ev %v, 1 => %d23 = extractvalue %Ev %d16, 1
+register __nurl_fn.drop__Ev | %d28 = extractvalue %Ev %v, 1 => %d28 = extractvalue %Ev %d16, 1
+register __nurl_fn.drop__Mix | %d3 = extractvalue %Mix %d2, 1 => %d3 = extractvalue %Mix %v, 1
+register __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.drop_glue__Own(%Own %.o)
+register __nurl_fn.drop__Twin | %d3 = extractvalue %Twin %d2, 1 => %d3 = extractvalue %Twin %v, 1
+# A null handle released: nothing to release, as with the test of it.
+first __nurl_fn.drop__Ev | br i1 %d7, label %drop_hlive_7, label %drop_hdone_7 => br label %drop_hlive_7
+first __nurl_fn.drop__Twin | br i1 %d5, label %drop_hlive_5, label %drop_hdone_5 => br label %drop_hlive_5
+first __nurl_fn.drop__Twin.v1.from1 | br i1 %d4, label %drop_hlive_4, label %drop_hdone_4 => br label %drop_hlive_4
+# What a program's own `% Drop` prints.
+del __nurl_fn.drop__Own | call void @nurl_println(i8* %r4) =>
+dup __nurl_fn.drop__Own | call void @nurl_println(i8* %r4) => call void @nurl_println(i8* %r4) /   call void @nurl_println(i8* %r4)
+# A type's name where a register should stand: LLVM does not read it.
+register __nurl_fn.drop__Own | %r2 = getelementptr %Own, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Own, ptr %Own, i32 0, i32 0
+register __nurl_fn.drop__Own | %r3 = load %String, ptr %r2 => %r3 = load %String, ptr %Own
+# Gaps in the reading of a program's own function: AGORA-2021.
+callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.Rc_drop__i64(%Own %r5)
+callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.drop__Own(%Own %r5)
+callee __nurl_fn.drop__Own | call void @nurl_println(i8* %r4) => call void @nurl_closure_drop(i8* %r4)

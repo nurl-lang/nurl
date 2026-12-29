@@ -287,7 +287,11 @@ $ `shape.nu`
     : ( Vec String ) out ( vec_new [String] )
     : String pre ( string_from lln )
     ( string_push_str pre `.` )
-    : b glue | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    : b glue | | | ( string_starts_with pre `__nurl_fn.drop__` ) ( string_starts_with pre `__nurl_fn.drop_glue__` ) ( string_starts_with pre `__nurl_fn.drop_ptr__` )
+    | ( string_starts_with pre `__cenv_drop.` ) ( string_starts_with pre `__cenv_odrop.` )
+    // (AGORA-1972: so is `__cenv_drop.__closure_1.from1`, which is asked for with the
+    // destructor: whether it is a stage of it is seen there)
+    : b env ( string_starts_with pre `__cenv_` )
     : ~ i di -1
     : i nf ( vec_len [LlFn] . m fns )
     : ~ i fi 0
@@ -309,6 +313,7 @@ $ `shape.nu`
                 = ti + ti 1
             }
             ? ! tier {
+                ? env { ( vec_push [String] out ( string_clone . f name ) ) } {}
                 // (AGORA-1946: `drop__T.from1` is a stage of a destructor nurlc
                 // wrote, `drop____opt.A.B` another type's: functions of their own)
                 ? & ! glue == 0 ( string_len why ) { = why ( string_from `a definition of it that is no simd tier nor its .ctl body: ` ) ( string_push_str why ( string_data . f name ) ) } {}

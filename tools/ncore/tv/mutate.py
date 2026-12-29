@@ -87,7 +87,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         def ok(path, f):
-            r = subprocess.run([o.cert, 'tv', path, '--sums', o.core, '--fn', f, '--journal'],
+            r = subprocess.run([o.cert, 'tv', path, '--sums', o.core, '--core', o.core, '--fn', f, '--journal'],
                                capture_output=True, text=True).stdout
             m = re.search(r'^validated (\d+), unsupported (\d+), mismatch (\d+)', r, re.M)
             if not m:

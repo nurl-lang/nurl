@@ -16,6 +16,7 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_glue.nu`
+$ `tv_cenv.nu`
 $ `tv_own.nu`
 $ `tv_init.nu`
 
@@ -2206,6 +2207,17 @@ $ `tv_init.nu`
     ^ @ ?String { F }
 }
 
+// Does `insertvalue`, line `ls`, write the number of an enum's variant?
+@ __tv_ins_tag TvCtx ctx s ls → b {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i p ( nurl_str_find ls `insertvalue ` )
+    ? < p 0 { ^ F } {}
+    : ( Vec String ) ops ( ll_split_top t + p 12 ( slice_len [u] t ) )
+    ? | != 3 ( vec_len [String] ops ) ! ( nc_is ( string_trim ( vec_at [String] ops 2 ) ) `0` ) { ^ F } {}
+    : i k ( ll_map_get . ctx part_ix ( string_data ( tg_norm ( string_data ( __tv_typed_ty ( string_data ( vec_at [String] ops 0 ) ) ) ) ) ) )
+    ^ & >= k 0 > ( vec_len [TvPay] ( vec_at [( Vec TvPay )] . ctx pays ? < k 0 0 k ) ) 0
+}
+
 // May the word `w`, which the walk does not follow, stand where an enum keeps a `ty`? One
 // that owns nothing and has no box may be any number; else it is the pointer of a value of
 // that type, or of a block made for it.
@@ -4349,13 +4361,21 @@ $ `tv_init.nu`
     ^ r
 }
 
-@ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+@ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal0 → TvFnRes {
+    // (AGORA-1972) an environment's destructor: what it has in the journal is asked with
+    // what it releases (tv_cenv.nu), and of an address the walk has nothing to say
+    : b cenv | ( string_starts_with . f00 name `__cenv_drop.` ) ( string_starts_with . f00 name `__cenv_odrop.` )
+    : b journal & journal0 ! cenv
     // (AGORA-1946) a destructor nurlc wrote, read part by part
     : TgRes tg ( tg_check f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } )
     ? == . tg status 1 { ^ . tg r } {}
     ? == . tg status 3 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a destructor nurlc writes in a form that is not read part by part` ) } {}
     ? == . tg status 2 {
         ^ ( __tv_res_mis_at ( string_data . f00 name ) . tg why . tg cur . tg ops . tg bops . tg bsuccs . tg bret . tg at_ret ( vec_new [i] ) ( vec_new [( Vec i )] ) . ctx want_ref )
+    } {}
+    // (AGORA-1972) an environment's destructor, which is given an address alone
+    ? & cenv ! ( tc_right f00 m ctx journal0 \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } ) {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `an environment's destructor not as nurlc writes it, or not of what the environment owns` )
     } {}
     // (AGORA-1874) a closure's captures, read with their marks as drop flags
     : TvEnv env ( tv_env_norm f00 m ctx journal )
@@ -8314,6 +8334,8 @@ $ `tv_init.nu`
                         F → == 0 ( string_len word )
                     }
                     ? ! fits { ^ ( __tv_res_unsup fname `a value put into an enum where its type has none such` ) } {}
+                    // (review) nor another variant's number over the one its payloads are of
+                    ? & ( ll_is_reg base ) ( __tv_ins_tag ctx ls ) { ^ ( __tv_res_unsup fname `an enum's variant changed under its payloads` ) } {}
                     : s ikey ( string_data . mi idx_key )
                     // Check base is not an untraced aggregate carrying owned values
                     ? & & > ( nurl_str_len base ) 0 ! ( ll_map_has ins_of base ) ( ll_map_has . meta agg_of base ) {

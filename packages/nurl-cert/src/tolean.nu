@@ -7543,7 +7543,7 @@ $ `marks.nu`
 // view and only reads it: of `q` itself at the same place, or of one that
 // __slice_param_d takes with `d` less? (C.Elab's sliceHandedOn.)
 @ __slice_handed_on TlMod m i q i l i k i j i d → b {
-    ? | <= d 0 ! ( __is_var ( __wd m q l k ) j ) { ^ F } {}
+    ? ! ( __is_var ( __wd m q l k ) j ) { ^ F } {}
     : i nw ( __nw m q l )
     : ~ i c0 -1
     : ~ i g -1
@@ -7552,7 +7552,20 @@ $ `marks.nu`
     ? | | < c0 0 < g 0 < k c0 { ^ F } {}
     : i a - k c0
     ? & == g q == a j { ^ T } {}
+    // (a call of itself is no deeper)
+    ? <= d 0 { ^ F } {}
     ^ & & ! ( __sw ( __file m g ) `stdlib/` ) ( __slice_param_d m g a - d 1 ) ( __view_param_kept m g a a )
+}
+
+// (AGORA-1625) Is the term's variable `v` one of the views of slices of
+// numbers (`t.slp`, core ids: a parameter's is its own, a local's is not)?
+@ __slp_var TlSt t i v → b {
+    : ~ i q 0
+    ~ < q ( vec_len [i] . t slp ) {
+        ? == ( __var t ( vec_at [i] . t slp q ) ) v { ^ T } {}
+        = q + q 1
+    }
+    ^ F
 }
 
 @ __slice_params TlMod m i p → ( Vec i ) {
@@ -10030,7 +10043,7 @@ $ `marks.nu`
         : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns f4 ) ) ( string_data ws ) ( string_data is ) ( string_data step ) ( string_data inner ) )
         : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.slen %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data ws ) ( string_data each ) `` )
         // (AGORA-1573: a slice parameter's is the view it is)
-        : String blk ( __f5 ? ( __in . t slp f7 ) `(.block (.letv % (.expr (.lit 0)) (.letv % (.var %) %)))` `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
+        : String blk ( __f5 ? ( __slp_var t f7 ) `(.block (.letv % (.expr (.lit 0)) (.letv % (.var %) %)))` `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
         ( vec_push [String] . r sv blk )
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )

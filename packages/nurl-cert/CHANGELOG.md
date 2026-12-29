@@ -2,7 +2,7 @@
 
 ## [0.27.0] — 2026-12-29
 
-A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.26.1 says of the compiled code; `verify --rebuild` needs the version that made it.
+A bundle an older version made verifies against the `formal/` it was made with, but its compiled code is read by this version's rules, which 0.26.1 to 0.26.3 changed: certify again one that no longer verifies; `verify --rebuild` needs the version that made it.
 
 ### Added
 
@@ -14,6 +14,17 @@ A bundle an older version made verifies as before, against the `formal/` it was 
 ### Known remaining
 
 - A slice borrowed by a struct that is handed back, a slice in an option, and one that is owned on some calls and lent on others have no term yet: such a function is named as not translated.
+
+## [0.26.3] — 2026-12-29
+
+### Added
+
+- **`tv` reads the last destructors nurlc writes that it said nothing of** (AGORA-1972): a closure environment's (`__cenv_drop.`, `__cenv_odrop.`) with its stages, and the drops nurlc knows by a number, of a dictionary's key, of a counted block and of a journal's record. An environment's must release each capture the environment owns once, by its type's own destructor, under the mark or flag of that capture where it has one, and have the rest in the journal while one that may panic runs; what an environment owns is read off its copy, which nurlc writes apart. A release left out of one of these, doubled, or of another capture was `validated`; it has no answer now. The numbered drops had no answer at all and are `validated`: 787 more functions over 4,300 programs, and none fewer.
+
+### Fixed
+
+- **An enum's variant written over the one its payloads were put in under** has no answer; it was `validated`, and nobody releases such a payload.
+- **`tv` stopped with an index out of bounds** at a slice's destructor that takes the slice's length for its memory, where the core IR's panic sets are given. It has no answer for it now.
 
 ## [0.26.2] — 2026-12-29
 

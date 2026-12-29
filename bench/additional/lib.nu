@@ -210,7 +210,7 @@ $ `packages/image/src/image.nu`
         : i n ( vec_len [String] lines )
         : ~ i k 0
         ~ < k n {
-            = acc + acc ?? ( float_parse ( string_data ( vec_at [String] lines k ) ) ) { T x → x F _ → 0.0 }
+            = acc + acc ( slice_parse_float ( string_bytes ( vec_at [String] lines k ) ) )
             = k + k 1
         }
         ^ @ Shot { - ( monotonic_ns ) t0 ( f64_to_bits acc ) 0 }

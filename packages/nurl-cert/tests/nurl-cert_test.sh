@@ -6767,7 +6767,10 @@ printf '%s\n' ': Own { [ i items i n }' '@ keep [i a → Own { ^ @ Own { a 1 } }
     '@ main → i { : [i x [ i | 1 2 3 ] : Own o ( keep x ) : i k ( eat x ) ^ - + k . . o items 2 4 }' > "$UR/sl_held.nu"
 "$C" certify "$UR/sl_held.nu" "${CA[@]}" > "$UR/sl_held.out" 2>&1; hrc=$?
 if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/sl_copy.out" && ! grep -q "M.safe proved" "$UR/sl_held.out" \
-    && ! grep -q '"name": "main",[^}]*"status": "\(proved\|conditional\)"' "$UR/sl_held.cert/manifest.json" 2> /dev/null; then
+    && { [ "$hrc" = 0 ] || [ "$hrc" = 2 ] || [ "$hrc" = 3 ]; } \
+    && python3 -c 'import json, sys
+st = {f["name"]: f["status"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+sys.exit(0 if st.get("main") in ("unsupported", "refused") else 1)' "$UR/sl_held.cert/manifest.json"; then
     ok "a slice copied into a struct outlives its source; one a returned struct borrows is not taken for a copy"
 else bad "a slice copied into a struct (certify rc $crc), and one a returned struct borrows ($hrc)"; tail -3 "$UR/sl_copy.out" "$UR/sl_held.out" | sed 's/^/        /'; fi
 
