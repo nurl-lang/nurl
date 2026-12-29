@@ -73386,10 +73386,11 @@ unsafe @ mem_path_to_indices s path → s {
     // not select was dropped by no one, agora #628. One source that a `:`
     // binding is over needs no test: mem_cursor_own0's flag answers it - as it
     // does beside the identity for a value with no copy, which a closure may have
-    // given the cursor.)
+    // given the cursor, and for one that several own field by field: its first field
+    // is a source's though the value handed on was a copy, AGORA-2015.)
     ? ( __alias_whole_srcs_many syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
-        : ~ s stay ? || | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) ( __ud_shares syms ptr ) ( nurl_str_cat own0 `` ) ``
+        : ~ s stay ? || | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) ( __ud_shares syms ptr ) ( nurl_str_cat own0 `` ) ? && != 0 g_ff_any ( __ff_shared syms ptr ) ( nurl_str_cat own0 `` ) ``
         : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
         ~ != 0 ( nurl_str_len rest ) {
             : s src ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -73955,7 +73956,14 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // an error that owns nothing: nothing tells them apart, and then neither
 // holds memory to give away — nor where an option's or a result's sides
 // differ, whatever a key would say (agora #459).
+// (The key is the first thing a value owns. In a function that gives a second name of
+// a struct a field of its own, `: ~ E x g  = . x t ( mk )`, x and g share the others,
+// and are one value only where they share them all. AGORA-2015)
 @ __same_value i cg s vt s av s ak s bv s bk → s {
+    ? && && != 0 g_ff_any ( __own_parts_many vt ) ( __clone_supported vt g_root_syms ) {
+        : s q ( __same_parts cg vt av bv F )
+        ? != 0 ( nurl_str_len q ) { ^ ( __and_not cg q ( __icmp_eq cg `i8*` ak `null` ) ) } {}
+    } {}
     : s eq ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print eq ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print ak ) ( nurl_print `, ` ) ( nurl_print bk ) ( nurl_print `\n` )
     : s nn ( nurl_cg_reg cg )
@@ -77302,7 +77310,7 @@ unsafe @ __src_has_raw_ptr s text → b {
             // (…a loop's element, or a payload lent to its arm, by another name.)
             ? ( __names_element syms rhs_val ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `3` ) } {}
         }
-        ? && != 0 g_ff_any && != 0 ( nurl_str_len src ) && ! ( seq src ptr ) ( __nc_slot_ty ty ) { ( __ffof_note syms ptr src ) } {}
+        ? && != 0 g_ff_any && != 0 ( nurl_str_len src ) ! ( seq src ptr ) { ? ( __nc_slot_ty ty ) { ( __ffof_note syms ptr src ) } { ( __ffvia_note syms ptr src ) } } {}
         // A binding that borrowed a field (`: pl . frm payload`) handed to
         // one that outlives that struct: the field moves out, as for a
         // direct `= x . s f` (mem_udrop_field_move).
@@ -80219,19 +80227,52 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 // …asked of a type that has a copy: such a binding holds a value that is no
 // other's on those runs, and what takes it on is handed a copy (gen_call_body).
-// (Or a name it has its value from: `: E y x` reads the part that `x` was given,
-// and `x` releases it. AGORA-2007.)
 @ __ff_parts i syms i cg s ptr → s {
     ? || == 0 g_ff_any == 0 ( nurl_str_len ptr ) { ^ ( nurl_str_cat `` `` ) } {}
     ? ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ ( nurl_str_cat `` `` ) } {}
-    : ~ s set ( __ff_any_set cg ptr )
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s of ( __ff_any_set cg ( str_first_word al ) )
-        = al ( str_skip_word al )
-        ? != 0 ( nurl_str_len of ) { = set ? == 0 ( nurl_str_len set ) of ( __or_i1 cg set of ) } {}
+    : s set ( __ff_any_set cg ptr )
+    : s of ( __ff_of_others syms cg ptr )
+    ^ ? | == 0 ( nurl_str_len set ) ( seq of `1` ) of ? == 0 ( nurl_str_len of ) set ( __or_i1 cg set of )
+}
+
+// Where the binding at `ptr` has its value from a name that may own a field of it on
+// its own (__ff_through), when it has it from there: unless it holds a value of its
+// own by now, as its flag says. `1` for always, `` for never.
+@ __ff_of_others i syms i cg s ptr → s {
+    ? ! ( __ff_through syms ptr ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? == 0 ( nurl_sym_len2 syms ptr `__live` ) { ^ ( nurl_str_cat `1` `` ) } {}
+    ^ ( __not_i1 cg ( mem_udrop_flag_get syms cg ptr ) )
+}
+
+// May the value of the binding at `ptr`, of a type that has a copy, have more owners
+// than one: itself for some fields, or others as in __ff_through?
+@ __ff_shared i syms s ptr → b {
+    ? || == 0 ( nurl_str_len ptr ) ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ F } {}
+    ^ || != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) ) ( __ff_through syms ptr )
+}
+
+// Has the binding at `ptr` its value from a name that may own a field of it on its
+// own: `: E y x` after `= . x t ( mk )`? By `:` or `=` from that name (__ffvia_note),
+// or from a call that lends it. That name releases the field, and the one before it
+// the rest: whatever takes `y` on is handed a copy, on every run. (Not of a type with
+// no copy, __ffof_note.) AGORA-2007, AGORA-2015
+@ __ff_through i syms s ptr → b {
+    ? || == 0 g_ff_any == 0 ( nurl_str_len ptr ) { ^ F } {}
+    ? != 0 ( nurl_sym_len2 syms ptr `__ffvia` ) { ^ T } {}
+    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
+    ? || == 0 ( nurl_str_len rest ) ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ F } {}
+    ~ != 0 ( nurl_str_len rest ) {
+        ? != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 ( str_first_word rest ) `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ T } {}
+        = rest ( str_skip_word rest )
     }
-    ^ set
+    ^ F
+}
+
+// The binding `ptr` is given the value of `src`: noted where `src` owns some fields
+// on its own, or has its value from a name that does.
+@ __ffvia_note i syms s ptr s src → v {
+    ? & == 0 ( nurl_sym_len2 syms src `__ffvia` ) == 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 src `__ff` ( nurl_str_int g_ff_gen ) ) ) { ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ffvia` ) `1` )
 }
 
 // `own`, the runs the cursor `ptr` holds a value of its own (mem_cursor_own0),
@@ -113945,6 +113986,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             = g_lc_want 1
             = fld_lent ( __kept_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
             ? == g_lc_at g_lc_seq { = __fld_rreg ( nurl_sym_get syms `__last_lc_reg__` ) = __fld_rpair ( nurl_sym_get syms `__last_lc_pair__` ) } {}
+            // (…and one that shares its value with others, field by field, in a literal
+            // that is a call's argument, `( eat @ W { x 1 } )` after `= . x t ( mk )`:
+            // the literal takes a copy, and each keeps its own. AGORA-2015)
+            ? && != 0 g_ff_any && != 0 ( nurl_sym_len syms `__agg_arg_sink__` ) ( __ff_shared syms ( mem_udrop_ptr_of syms fld_first_val ) ) { = fld_lent ( nurl_str_cat `1` `` ) } {}
             // (A view that cannot be copied, in a literal built as a call's
             // argument, is shown to the callee with the literal, as the
             // bare argument is: nothing of it is the literal's to drop
@@ -113970,7 +114015,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 = fld_idown ( __own_by_identity syms cg __iup F -1 )
                 // (…and copied nowhere it takes that value over: a second name's
                 // own flag says only whether the first one's call made it one.)
-                ? && != 0 ( nurl_str_len fld_idown ) && != 0 ( nurl_str_len fld_lent ) ! ( seq fld_lent `1` ) { = fld_lent ( __and_not cg fld_lent fld_idown ) } {}
+                // (Lent for certain, `: E y ( same g )`, a function copies it further
+                // down, or answers so; a closure, whose results are its caller's,
+                // copies it here, where it is not one that goes. AGORA-2015)
+                ? && != 0 ( nurl_str_len fld_idown ) != 0 ( nurl_str_len fld_lent ) {
+                    ? ! ( seq fld_lent `1` ) { = fld_lent ( __and_not cg fld_lent fld_idown ) } { ? != 0 g_bck_closure_depth { = fld_lent ( __not_i1 cg fld_idown ) } {} }
+                } {}
             } {
                 // (…and one an `=` gave another binding's value, `= n m`, or a
                 // call lent a local, `: String m ( id n )`: the literal takes
@@ -114492,6 +114542,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // (`: String cn . names cn … ^ @ Csr { … cn … }`, or `. names cn`
         // itself): the field moves out, zeroed at the source.
         : ~ s fld_src ``
+        : ~ s __fupp ``
         ? & agg_moves_fields == fld_first_tt TT_DOT { = fld_src ( nurl_sym_get syms `__last_field_read__` ) } {}
         ? & agg_returned ( is_ident_tok fld_first_tt ) {
             : s __fu ( mem_udrop_ptr_of syms fld_first_val )
@@ -114501,7 +114552,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 // on those runs: the literal takes a copy, which has no identity
                 // the field has, and each keeps its own. AGORA-1692.)
                 ? != 0 ( nurl_str_len fld_src ) {
-                    : s __fupp ( __ff_parts syms cg __fu )
+                    = __fupp ( __ff_parts syms cg __fu )
                     ? != 0 ( nurl_str_len __fupp ) { = fval ( mem_emit_cloneif cg fty fval __fupp ) } {}
                 } {}
             } {}
@@ -114540,6 +114591,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 // has since handed the old value holds one of its own: the
                 // field's new value stays the struct's.)
                 ? & ( is_ident_tok fld_first_tt ) ( __fview_may_own syms ( mem_udrop_ptr_of syms fld_first_val ) ) { = __tk ( __field_holds_cond cg fs_ptr fs_sty fs_idx fs_fty fval __tk fld_lent ) } {}
+                // (…and on the runs the literal took a copy, above.)
+                ? != 0 ( nurl_str_len __fupp ) { = __tk ( __and_not cg __tk __fupp ) } {}
                 ( mem_zero_field cg fs_ptr fs_sty fs_idx fs_fty __tk )
                 // The struct was a cursor over another binding's value (`: E
                 // b a`, or `: E m m0` over a `??` payload): that binding still
@@ -114807,7 +114860,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // agora #184.)
             // (…and one an arm's call, or the scrutinee's, may lend out of
             // a local: agora #198.)
-            : ~ b __dyn_ok & & agg_returned agg_is_wrap == ( nurl_str_get fld_lent 0 ) 37
+            // (Not a closure's: its caller owns each result, so a payload is copied
+            // where it is lent, here. Answered per call, the wrap was copied whole at
+            // the return, and this copy was released by no one. AGORA-2015)
+            : ~ b __dyn_ok & & & == g_bck_closure_depth 0 agg_returned agg_is_wrap == ( nurl_str_get fld_lent 0 ) 37
             // (Where the engine answers for this return, only of a container this
             // frame owns: it knows any other for the caller's under any name, `: ( Vec T ) b . h xs
             // ^ @ ?T { T ( vec_at [T] b k ) }`, and has copied what is not,
@@ -118754,10 +118810,14 @@ unsafe @ __bck_made_from s name → s {
                     ( nurl_print `  ` ) ( nurl_print o ) ( nurl_print ` = or i1 ` ) ( nurl_print f ) ( nurl_print `, ` ) ( nurl_print wf ) ( nurl_print `\n` )
                     = f o
                 }
+                // (One that several own field by field is copied in, and each
+                // keeps its own. AGORA-2015)
+                : s parts ( __ff_parts syms cg up )
+                ? != 0 ( nurl_str_len parts ) { = f ( __and_not cg f parts ) } {}
                 : s lr ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print lr ) ( nurl_print ` = xor i1 ` ) ( nurl_print f ) ( nurl_print `, 1\n` )
                 = loaded ( mem_emit_cloneif cg var_type loaded lr )
-                : s __own0 ( mem_cursor_own0 syms cg up )
+                : s __own0 ( __or_i1 cg ( mem_cursor_own0 syms cg up ) parts )
                 ( mem_udrop_flag_set syms cg up `0` )
                 ( mem_udrop_alias_move_copied syms cg up T __own0 )
             } {
@@ -120973,7 +121033,8 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ( nurl_lex_set_pos lex body_start_pos )
     : i outer_did_ret g_did_ret
     = g_did_ret 0
-    // (Registers restart in the body.)
+    // (The outer code's registers are none of the body's: it is a function of its own,
+    // though its registers are numbered on from there.)
     : i __cl_uncn g_unc_n
     : s __cl_unc0 ? == 0 __cl_uncn `` ( nurl_str_cat ( nurl_sym_get g_fn_escapes `__unc__` ) `` )
     = g_unc_n 0
@@ -145506,6 +145567,12 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     } {}
     ? & & | == tt TT_DOT ( is_ident_tok tt ) != 0 ( nurl_str_starts ty `{ i1, ` ) ( __nc_held_ty ty ) {
         ? || == tt TT_DOT ( __nc_name_lent syms val ) { ^ ( nurl_str_cat `1` `` ) } {}
+    } {}
+    // (…and a name whose value came through one that owns a field of it on its own is
+    // lent the whole of it by them. AGORA-2015)
+    ? && != 0 g_ff_any ( is_ident_tok tt ) {
+        : s of ( __ff_of_others syms cg ( mem_udrop_ptr_of syms val ) )
+        ? != 0 ( nurl_str_len of ) { ^ of } {}
     } {}
     ^ ( mem_lent_cond syms cg ty tt val )
 }
