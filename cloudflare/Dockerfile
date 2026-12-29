@@ -3,7 +3,7 @@
 # tagittaa sen Cloudflaren managed-rekisteriin ja julkaisee sen.
 #
 # nurllang/nurl kuuntelee porttia 8000, joka on määritelty
-# src/index.ts:n NurlContainer.defaultPort-kentässä.
+# src/lifecycle.ts:n PORT-vakiossa.
 #
 # HUOM: api-deploy.yml -workflow ylikirjoittaa alla olevan tägin julkaistuun
 # semveriin (esim. :v0.9.5) ennen deployta — tuotannon deploy ei käytä :latestiä.

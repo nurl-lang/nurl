@@ -1,17 +1,15 @@
 // recovery.ts — pure recovery policy for the container proxy.
 //
-// Deliberately free of any `cloudflare:workers` / `@cloudflare/containers`
-// import so it can be unit-tested under plain Node (the Container subclass in
-// index.ts can't be imported outside the Workers runtime). index.ts owns the
-// I/O (fetch / destroy / request buffering); this module owns the decision.
+// Free of any `cloudflare:workers` import, so it is unit-tested under plain
+// Node. lifecycle.ts owns the I/O; this module owns the decisions.
 //
-// Background: when the nurlapi process is alive but no longer listening on its
-// port, the @cloudflare/containers proxy returns a 500 whose body names the
-// cause but never recycles the instance, so the wedge is permanent. We read
-// that body to tell the recoverable proxy failures apart from a genuine 500
-// emitted by the nurlapi app itself.
+// Background: the nurlapi process can be alive but no longer listening on its
+// port (a heavy compile burst, a soft deadlock). The platform then reports the
+// container as running and fails each request to it, for ever: nothing but a
+// teardown helps. The message of the failure tells that from an instance that
+// is only restarting. An answer of nurlapi's own, a 500 too, is no failure here.
 
-// Substrings (matched case-insensitively) in a 500 body.
+// Substrings (matched case-insensitively) in the message of a failed fetch.
 //   wedged    — the DO's picture of the instance is wrong, so the instance
 //               must be torn down before a retry can help:
 //               * "The container is not listening in the TCP address …" —
@@ -35,34 +33,17 @@ export const TRANSIENT_MARKERS: readonly string[] = [
   "failed to start container",
 ];
 
-export type ProxyVerdict = "wedged" | "transient" | "app";
+export type RecoveryAction = "retry" | "recycle";
 
-// Classify a 500 body. "app" = a real 500 from nurlapi (pass through); the
-// others come from the container proxy layer and are recoverable.
-export function classifyError(body: string): ProxyVerdict {
-  const b = body.toLowerCase();
-  if (WEDGE_MARKERS.some((m) => b.includes(m))) return "wedged";
-  if (TRANSIENT_MARKERS.some((m) => b.includes(m))) return "transient";
-  return "app";
-}
-
-export type RecoveryAction = "return" | "retry" | "recycle";
-
-// Decide what the fetch loop should do after one proxy attempt.
-//   return  — hand `res` back to the caller (success, app 500, or retries spent)
-//   recycle — destroy the wedged instance, then retry on a fresh one
-//   retry   — re-issue the request without a teardown (transient restart)
-export function decideAction(
-  status: number,
-  body: string,
-  attempt: number,
-  maxRecycles: number,
-): RecoveryAction {
-  if (status !== 500 || attempt >= maxRecycles) return "return";
-  const verdict = classifyError(body);
-  if (verdict === "app") return "return";
-  if (verdict === "wedged") return "recycle";
-  return "retry";
+// What to do before the next attempt, after the platform failed one.
+//   recycle — tear the instance down, so that the retry starts a fresh one
+//   retry   — the instance is restarting already; just ask again
+// A failure this module does not know is worth a fresh instance.
+export function failureAction(message: string): RecoveryAction {
+  const m = message.toLowerCase();
+  if (WEDGE_MARKERS.some((w) => m.includes(w))) return "recycle";
+  if (TRANSIENT_MARKERS.some((t) => m.includes(t))) return "retry";
+  return "recycle";
 }
 
 // Deploy-stamp policy. With no NURL_DEPLOY_ID (self-hosted, local dev)

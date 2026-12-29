@@ -19,18 +19,24 @@
       "bucket_name": "nurl-playground-artifacts"
     }
   ],
+  // The Durable Object starts the container itself: src/lifecycle.ts picks the
+  // image, the instance size, the network access and the idle timeout.
   "containers": [
     {
-      "class_name": "NurlContainer",
-      "image": "./Dockerfile",
-      "max_instances": 3,
-      "instance_type": "standard-1"
+      "name": "nurl-playground",
+      "class_name": "PlaygroundContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "playground": {
+          "dockerfile": "./Dockerfile"
+        }
+      }
     }
   ],
   "durable_objects": {
     "bindings": [
       {
-        "class_name": "NurlContainer",
+        "class_name": "PlaygroundContainer",
         "name": "NURL_CONTAINER"
       }
     ]
@@ -39,6 +45,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["NurlContainer"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PlaygroundContainer"]
     }
   ]
 }

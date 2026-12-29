@@ -1,44 +1,13 @@
-import { Container, getContainer } from "@cloudflare/containers";
-import { decideAction, stampAction } from "./recovery";
+import { DurableObject } from "cloudflare:workers";
+import { IDLE_MS, Lifecycle } from "./lifecycle.ts";
+import { stampAction } from "./recovery.ts";
 import {
   ARTIFACT_CONTENT_TYPE,
   artifactResponseHeaders,
   downloadKey,
   extractArtifactTokens,
   shouldScanForArtifacts,
-} from "./artifacts";
-
-// ── Why this file has a custom fetch override ─────────────────────────────
-//
-// The playground container occasionally wedges: the nurlapi server process is
-// still *alive* (so the Durable Object's view stays `running` + `'healthy'`)
-// but is no longer accepting connections on port 8000 — e.g. after a heavy
-// compile burst, an OOM that took a worker rather than PID 1, or a soft
-// deadlock. In that state the @cloudflare/containers runtime never recovers
-// on its own:
-//
-//   • startAndWaitForPorts() early-returns WITHOUT re-checking the port when
-//     `state.status === 'healthy' && container.running` (container.ts), so it
-//     never notices the server stopped listening; and
-//   • containerFetch() catches the proxy failure and returns a 500 whose body
-//     is "Error proxying request to container: The container is not listening
-//     in the TCP address 10.0.0.1:8000" — but it does NOT mark the instance
-//     unhealthy or restart it.
-//
-// So every subsequent request repeats the same failure forever, and since
-// continuous traffic keeps renewActivityTimeout() alive the instance never
-// even sleeps to recycle. A clean crash/OOM of PID 1 *does* self-heal (the DO
-// sees `!running` and cold-starts), which is exactly why the stuck state is a
-// hang, not a crash.
-//
-// The fix: detect that wedged-proxy 500, force-destroy the instance (so the
-// next start spins up a fresh container), and replay the request. This makes
-// any server-side wedge self-heal within a single request instead of becoming
-// a sticky outage.
-
-// How many times to recycle+retry before giving up and surfacing the error.
-// (The classification policy lives in ./recovery, kept pure for unit testing.)
-const MAX_RECYCLES = 2;
+} from "./artifacts.ts";
 
 // How often (at most) to compare the running image's build stamp against
 // the deployed one. A live instance under steady public traffic never
@@ -48,29 +17,37 @@ const MAX_RECYCLES = 2;
 // recycle lands back on the old image, and the next check fires again).
 const STAMP_CHECK_MS = 5 * 60_000;
 
-export class NurlContainer extends Container<Env> {
-  defaultPort = 8000;
-  sleepAfter = "10m";
-  // Forward all env vars the API container needs here if any.
-  envVars = {
-    NURL_API_URL: this.env.NURL_API_URL,
-  };
+export class PlaygroundContainer extends DurableObject<Env> {
+  private readonly life: Lifecycle;
 
-  // The default onError rethrows; rethrowing from a lifecycle callback (e.g.
-  // the one destroy() triggers) can poison the DO. Log and swallow instead.
-  override onError(error: unknown): void {
-    console.error("[nurl-container] lifecycle error:", error);
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const container = ctx.container;
+    if (!container) throw new Error("no container is configured for PlaygroundContainer");
+    this.life = new Lifecycle(
+      container,
+      { NURL_API_URL: env.NURL_API_URL },
+      { now: () => Date.now(), sleep: (ms) => scheduler.wait(ms) },
+    );
+    // A restarted object (after a deploy, say) finds its container running,
+    // but without the timeout it had set.
+    if (container.running) {
+      void ctx.blockConcurrencyWhile(async () => {
+        try {
+          await container.setInactivityTimeout(IDLE_MS);
+        } catch (e) {
+          console.error("[nurl-container] setInactivityTimeout failed:", e);
+        }
+      });
+    }
   }
 
-  // Self-healing proxy — see the file header for the failure it recovers from.
+  // A proxy that heals itself: ./recovery says from what.
   override async fetch(request: Request): Promise<Response> {
     // The container tunnel speaks plain HTTP (it is already secured by the
     // platform), and the runtime REJECTS container connections described as
     // https: "Connecting to a container using HTTPS is not currently
-    // supported". containerFetch only rewrites its URL *string* — the
-    // original Request it passes as fetch init still carries the https URL,
-    // which newer runtime validation trips over. Normalize the scheme here,
-    // before anything reaches the proxy.
+    // supported".
     const httpUrl = request.url.replace(/^https:/, "http:");
 
     // Standard reverse-proxy contract: tell the origin what scheme the
@@ -84,7 +61,7 @@ export class NurlContainer extends Container<Env> {
     // replayed — proxy them straight through with no retry. Upgrades are
     // always GET, so a headers-only rebuild loses nothing.
     if ((request.headers.get("Upgrade") ?? "").toLowerCase() === "websocket") {
-      return super.fetch(new Request(httpUrl, { headers: fwdHeaders }));
+      return this.life.fetch(new Request(httpUrl, { headers: fwdHeaders }));
     }
 
     // Buffer the body once so the request can be replayed after a recycle.
@@ -115,12 +92,12 @@ export class NurlContainer extends Container<Env> {
       if (Date.now() - last > STAMP_CHECK_MS) {
         await this.ctx.storage.put("stampCheckAt", Date.now());
         try {
-          const h = await super.fetch(new Request("http://container/health"));
+          const h = await this.life.fetch(new Request("http://container/health"));
           const j = (await h.json()) as { build_id?: string };
           const recycledFor = await this.ctx.storage.get<string>("stampRecycledFor");
           if (stampAction(this.env.NURL_DEPLOY_ID, j.build_id, recycledFor) === "recycle") {
             await this.ctx.storage.put("stampRecycledFor", this.env.NURL_DEPLOY_ID);
-            await this.recycle(
+            await this.life.recycle(
               `image build ${j.build_id || "?"} != deploy ${this.env.NURL_DEPLOY_ID}`,
             );
           }
@@ -130,49 +107,15 @@ export class NurlContainer extends Container<Env> {
       }
     }
 
-    for (let attempt = 0; ; attempt++) {
-      let res: Response;
-      try {
-        res = await super.fetch(replay());
-      } catch (e) {
-        // The base fetch normally returns a 500 rather than throwing, but a
-        // thrown error is just as much a proxy failure — recycle and retry.
-        if (attempt >= MAX_RECYCLES) {
-          const msg = e instanceof Error ? e.message : String(e);
-          return new Response(`container unavailable after recovery: ${msg}\n`, {
-            status: 502,
-          });
-        }
-        await this.recycle("threw: " + (e instanceof Error ? e.message : String(e)));
-        continue;
-      }
-
-      // Cheap exits first; only read the body for an unresolved 500.
-      if (res.status !== 500 || attempt >= MAX_RECYCLES) return res;
-
-      const action = decideAction(res.status, await res.clone().text(), attempt, MAX_RECYCLES);
-      if (action === "return") return res; // a real 500 from nurlapi — pass through.
-      if (action === "recycle") {
-        // Alive-but-not-listening: the DO won't re-check the port on its own,
-        // so tear the instance down — the retry's start spins a fresh one.
-        await this.recycle("proxy reported container not listening");
-      }
-      // "retry" → the instance is already restarting; just re-issue.
-    }
-  }
-
-  // Force-destroy the current instance so the next containerFetch starts a
-  // fresh one. Never throws (destroy() routes through our swallowing onError,
-  // but guard anyway so a failed teardown can't abort the retry loop).
-  private async recycle(reason: string): Promise<void> {
-    console.warn(`[nurl-container] recycling instance: ${reason}`);
-    try {
-      await this.destroy();
-    } catch (e) {
-      console.error("[nurl-container] destroy() during recycle failed:", e);
-    }
+    return this.life.fetchRecovering(replay);
   }
 }
+
+// The class of the container application that came before (scheduling policy
+// `default`). Nothing routes to it and wrangler.jsonc no longer configures it;
+// the class has to stay until a `deleted_classes` migration removes it, which
+// is after the old application itself was deleted.
+export class NurlContainer extends DurableObject<Env> {}
 
 // Copy a set of build artifacts from the container's disk into R2. Runs in
 // waitUntil, racing the instance's idle recycle — which it wins by minutes.
@@ -202,11 +145,10 @@ async function mirrorArtifacts(
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    // Singleton: one container instance routes all requests. The fetch
-    // override above makes that instance self-heal, so a wedge recovers
-    // within a request instead of becoming a sticky outage. For horizontal
-    // scaling swap to getRandom(env.NURL_CONTAINER, N) (uses max_instances).
-    const container = getContainer(env.NURL_CONTAINER);
+    // Singleton: one container instance serves all requests, so at most one
+    // runs. The class above makes it heal itself, so a wedge recovers within
+    // a request instead of becoming a sticky outage.
+    const container = env.NURL_CONTAINER.getByName("playground");
     const url = new URL(request.url);
 
     // Artifact downloads are served R2-first: the container's build dirs die
