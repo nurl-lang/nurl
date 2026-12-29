@@ -75,8 +75,8 @@ diagnostics, policy and release engineering, not new language surface.
   (`stdlib/ext/cbor.nu`): decode it as `u64` or report an overflow.
 - **X.509** — name constraints and revocation are not checked
   ([`docs/CRYPTO.md`](docs/CRYPTO.md)); without roots of the program's own, trust anchors come from the Unix
-  bundle paths or `$SSL_CERT_FILE`, not from the Windows or macOS trust
-  store.
+  bundle paths, `$SSL_CERT_FILE` or, on Windows, the system's store, not
+  from the macOS trust store.
 
 ### Packages, registry and releases
 
