@@ -12,10 +12,6 @@
 
 Two functions of over 4,300 programs lose their answer. Each puts a value it keeps into a closure's environment or a slice, and then releases a closure it reads out of other memory; the reader does not tell the two places apart.
 
-## [0.25.2] — 2026-12-28
-
-`verify` reads the compiled code again, and 0.25.2 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
-
 ## [0.26.1] — 2026-12-29
 
 `verify` reads the compiled code again, and 0.26.1 reads some functions otherwise than an older one: certify again a bundle whose program calls a function that hands back a part of a parameter, or a value of its own, by the call.
@@ -26,7 +22,7 @@ Two functions of over 4,300 programs lose their answer. Each puts a value it kee
 - **`tv` knows a slot that holds a view for one** (AGORA-1962): a field read in place out of a borrowed value (`: String n . r name`, `r` a parameter), and an element a call lends out of a field. It was `an owning slot with no drop flag`. The slot names the value it is a view of, so a use past that value's release is refused, and so is one of a field read out of a borrowed slot, which was tied to nothing.
 - **`tv` answers for a caller of a function whose result is the caller's on some calls and lent on others** (AGORA-1969). The caller asks at run time which it is, and is read as two paths from there on, one for each answer; the kernel checks both. Where the answer is one for every call, no path is parted, and a getter that hands back a field of its parameter is known to lend it.
 
-Over 4,300 programs 3,109 more functions are `validated`, 340 of them the programs' own, and none is a mismatch. It takes no more time than 0.24.1.
+Over 4,300 programs 3,109 more functions are `validated`, 340 of them the programs' own. It takes no more time than 0.24.1.
 
 ### Fixed
 
