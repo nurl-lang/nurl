@@ -323,13 +323,29 @@ $ `llvm_ir.nu`
     ? >= w 0 { ( vec_push [i] ( vec_at [( Vec i )] out w ) from ) } {}
 }
 
+// The blocks' tags, each worked out where it is first asked for: `at`, its place in `tag`.
+: TiTags {
+    ( Vec TiTag ) tag
+    ( Vec i ) at
+}
+
+@ __ti_tag_of LlFn f TiTags tags i b → TiTag {
+    : ~ i at ( vec_at [i] . tags at b )
+    ? < at 0 {
+        = at ( vec_len [TiTag] . tags tag )
+        ( vec_push [TiTag] . tags tag ( __ti_tag ( vec_at [LlBlock] . f blocks b ) ) )
+        ( vec_set [i] . tags at b at )
+    } {}
+    ^ ( vec_at [TiTag] . tags tag at )
+}
+
 // Does no run go from block `from` of `f` to block `to`?
-@ __ti_never LlFn f ( Vec ( Vec i ) ) preds i from i to → b {
+@ __ti_never LlFn f ( Vec ( Vec i ) ) preds TiTags tags i from i to → b {
     : ( Vec i ) ps ( vec_at [( Vec i )] preds from )
     ? != 1 ( vec_len [i] ps ) { ^ F } {}
-    : TiTag g ( __ti_tag ( vec_at [LlBlock] . f blocks from ) )
+    : TiTag g ( __ti_tag_of f tags from )
     ? ! . g ok { ^ F } {}
-    : TiTag p ( __ti_tag ( vec_at [LlBlock] . f blocks ( vec_at [i] ps 0 ) ) )
+    : TiTag p ( __ti_tag_of f tags ( vec_at [i] ps 0 ) )
     ? | ! . p ok == . p one . g one { ^ F } {}
     : s here ( string_data . ( vec_at [LlBlock] . f blocks from ) label )
     : s there ( string_data . ( vec_at [LlBlock] . f blocks to ) label )
@@ -426,6 +442,9 @@ $ `llvm_ir.nu`
     : i nl ( vec_len [i] ld_s )
     ? == nl 0 { ^ `` } {}
     : ( Vec ( Vec i ) ) preds ( __ti_preds f )
+    : TiTags tags @ TiTags { ( vec_new [TiTag] ) ( vec_new [i] ) }
+    = bi 0
+    ~ < bi nb { ( vec_push [i] . tags at -1 ) = bi + bi 1 }
     // (a block's mark: that of the load it was last seen for)
     : ( Vec i ) seen ( vec_zeroed [i] nb )
     : i ns ( vec_len [i] st_s )
@@ -444,7 +463,7 @@ $ `llvm_ir.nu`
             = k 0
             ~ < k ( vec_len [i] ps ) {
                 : i p ( vec_at [i] ps k )
-                ? & != g ( vec_at [i] seen p ) ! ( __ti_never f preds p w ) {
+                ? & != g ( vec_at [i] seen p ) ! ( __ti_never f preds tags p w ) {
                     ( vec_set [i] seen p g )
                     ( vec_push [i] work p )
                 } {}
