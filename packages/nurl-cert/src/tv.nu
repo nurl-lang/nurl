@@ -4641,33 +4641,43 @@ $ `tv_init.nu`
 }
 
 // (AGORA-2055) Is the argument `a` the address of a function that releases the `ty` in a slot of
-// the panic journal, `@__jdrop_…`: a load of one from its parameter, and a call of its drop?
-@ __tv_jdrop_of LlMod m String a s ty → b {
+// the panic journal, `@__jdrop_<T>` as nurlc writes it: `%v`, all of the `ty` at its parameter
+// and nothing else, handed to `drop__<T>`? (A wide value is loaded field by field.)
+@ __tv_jdrop_of LlMod m TvCtx ctx String a s ty → b {
     : String w ( ll_last_word ( string_data ( string_trim a ) ) )
     ? ! ( string_starts_with w `@__jdrop_` ) { ^ F } {}
-    : String as ( string_from ` to ` )
-    ( string_push_str as ty )
-    ( string_push_str as `*` )
-    : ~ i k 0
-    ~ < k ( vec_len [LlFn] . m fns ) {
-        : LlFn f ( vec_at [LlFn] . m fns k )
-        ? ( nc_is . f name ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) ) {
-            ? != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
-            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
-            : ~ b typed F
-            : ~ b drops F
-            : ~ i j 0
-            ~ < j ( vec_len [String] ls ) {
-                : String l ( string_trim ( vec_at [String] ls j ) )
-                ? ( string_ends_with l ( string_data as ) ) { = typed T } {}
-                ? ( string_starts_with l `call void @` ) { = drops >= ( nurl_str_find ( string_data l ) `drop__` ) 0 } {}
-                = j + j 1
-            }
-            ^ & typed drops
-        } {}
+    : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) )
+    ? < fi 0 { ^ F } {}
+    : LlFn f ( vec_at [LlFn] . m fns fi )
+    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : i n ( vec_len [String] ls )
+    ? < n 4 { ^ F } {}
+    : String cast ( __tv_cn_cat3 `%t = bitcast i8* ` ( string_data ( vec_at [String] . f params 0 ) ) ` to ` )
+    ( string_push_str cast ty )
+    ( string_push_str cast `*` )
+    : String drop ( __tv_cn_cat3 `call void @__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `(` )
+    ( string_push_str drop ty )
+    ( string_push_str drop ` %v)` )
+    ? || || ! ( string_eq ( string_trim ( vec_at [String] ls 0 ) ) cast ) ! ( string_eq ( string_trim ( vec_at [String] ls - n 2 ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
+    : String whole ( __tv_cn_cat3 `%v = load ` ty `, ` )
+    ( string_push_str whole ty )
+    ( string_push_str whole `* %t` )
+    ? == n 4 { ^ ( string_starts_with ( string_trim ( vec_at [String] ls 1 ) ) ( string_data whole ) ) } {}
+    // (as many loads as parts put in, and `%v` the last of those)
+    : ~ i loads 0
+    : ~ i puts 0
+    : ~ b last F
+    : ~ i k 1
+    ~ < k - n 2 {
+        : String l ( string_trim ( vec_at [String] ls k ) )
+        : LlInsert ins ( ll_insertvalue ( string_data l ) )
+        ? . ins ok { = puts + puts 1 = last ( nc_is . ins res `%v` ) } {
+            ? ( __tv_is_load ( string_data l ) ) { = loads + loads 1 } { ? < ( nurl_str_find ( string_data l ) ` = getelementptr ` ) 0 { ^ F } {} }
+        }
         = k + k 1
     }
-    ^ F
+    ^ && && last > loads 0 == loads puts
 }
 
 // (AGORA-2055) Is `f` a copy nurlc wrote with a registration in the panic journal? It holds
@@ -4699,7 +4709,7 @@ $ `tv_init.nu`
         ~ < j ( vec_len [String] . blk lines ) {
             : String l ( vec_at [String] . blk lines j )
             : String t ( string_trim l )
-            ? ! | ( string_starts_with t `call void @nurl_journal_push_drop2(ptr %p` ) ( string_starts_with t `call void @nurl_journal_forget_slot(ptr %h` ) { ( vec_push [String] ls ( string_clone l ) ) } {}
+            ? ! | | ( string_starts_with t `call void @nurl_journal_push_drop2(ptr %p` ) ( string_starts_with t `call void @nurl_journal_forget_slot(ptr %p` ) ( string_starts_with t `call void @nurl_journal_forget_slot(ptr %h` ) { ( vec_push [String] ls ( string_clone l ) ) } {}
             = j + j 1
         }
         ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) ls } )
@@ -4719,6 +4729,9 @@ $ `tv_init.nu`
     // (the places of the captures copied and in no slot of the journal, and their types)
     : ~ ( Vec String ) loose ( vec_new [String] )
     : ~ ( Vec String ) types ( vec_new [String] )
+    // (…the index in the environment of each place, by its register, and those in the journal)
+    : ( HashMap String i ) place ( map_new [String i] )
+    : ~ ( Vec i ) held ( vec_new [i] )
     : ~ b over F
     : ~ i k 0
     ~ < k ( vec_len [LlBlock] . f blocks ) {
@@ -4733,13 +4746,28 @@ $ `tv_init.nu`
                     ( vec_push [String] loose ( string_clone . st ptr ) )
                     ( vec_push [String] types ( string_clone . st ty ) )
                 } {}
-                ? ( nc_is . c callee `@nurl_journal_forget_slot` ) { = over T } {}
+                : ~ i lse 0
+                ? >= ( nurl_str_find l ` = getelementptr ` ) 0 {
+                    ?? ( ll_lhs_reg ( slice_of_str l ) lse ) { T d → { ( ll_map_set place ( string_data d ) ( _tv_parse_uint ( string_data ( ll_last_word l ) ) ) ) } F → {} }
+                } {}
+                ? && ( nc_is . c callee `@nurl_journal_forget_slot` ) == 1 ( vec_len [String] . c raw_args ) {
+                    = over T
+                    // (one that was not registered: nothing to take out)
+                    : i at ( ll_map_get place ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) ) )
+                    : ~ ( Vec i ) rest ( vec_new [i] )
+                    : ~ i hi 0
+                    ~ < hi ( vec_len [i] held ) { ? != at ( vec_at [i] held hi ) { ( vec_push [i] rest ( vec_at [i] held hi ) ) } {} = hi + hi 1 }
+                    = held rest
+                } {}
+                // (nothing of a copy handed back stays in the journal)
+                ? && ( string_starts_with ( string_trim ( vec_at [String] ls j ) ) `ret ` ) > ( vec_len [i] held ) 0 { ^ T } {}
                 ? && ( nc_is . c callee `@nurl_journal_push_drop2` ) == 3 ( vec_len [String] . c raw_args ) {
                     : String at ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) )
                     : i n ( vec_len [String] loose )
-                    ? && && > n 0 ( nc_is ( vec_at [String] loose - n 1 ) ( string_data at ) ) && ( string_ends_with ( vec_at [String] . c raw_args 1 ) ` null` ) ( __tv_jdrop_of m ( vec_at [String] . c raw_args 2 ) ( string_data ( vec_at [String] types - n 1 ) ) ) {
+                    ? && && > n 0 ( nc_is ( vec_at [String] loose - n 1 ) ( string_data at ) ) && ( string_ends_with ( vec_at [String] . c raw_args 1 ) ` null` ) ( __tv_jdrop_of m ctx ( vec_at [String] . c raw_args 2 ) ( string_data ( vec_at [String] types - n 1 ) ) ) {
                         : ?String _a ( vec_pop [String] loose )
                         : ?String _t ( vec_pop [String] types )
+                        ( vec_push [i] held ( ll_map_get place ( string_data at ) ) )
                     } {}
                 } {}
             } {}
@@ -11846,7 +11874,7 @@ $ `tv_init.nu`
                                 // type would have the runtime copy elements the
                                 // cloner was not chosen for.
                                 ? != ( vec_len [String] . pc raw_args ) ? vheld 4 3 { ^ F } {}
-                                ? && vheld ! ( __tv_jdrop_of m ( vec_at [String] . pc raw_args 3 ) ( string_data ty ) ) { ^ F } {}
+                                ? && vheld ! ( __tv_jdrop_of m ctx ( vec_at [String] . pc raw_args 3 ) ( string_data ty ) ) { ^ F } {}
                                 : String c0 ( ll_arg_value ( string_data ( string_trim ( vec_at [String] . pc raw_args 0 ) ) ) )
                                 ? != 0 ( ll_map_get ext ( string_data c0 ) ) { ^ F } {}
                                 : i vk ( ll_map_get . ctx vec_elem ( string_data ty ) )
@@ -12009,9 +12037,9 @@ $ `tv_init.nu`
 }
 
 @ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
-    ( tv_clone_fresh_scan m ctx )
     : ~ i xi 0
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
+    ( tv_clone_fresh_scan m ctx )
     ( __tv_lent_always m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover

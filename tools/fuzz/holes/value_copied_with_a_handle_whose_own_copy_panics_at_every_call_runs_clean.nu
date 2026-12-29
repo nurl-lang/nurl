@@ -84,6 +84,7 @@ $ `stdlib/core/vec.nu`
     ( string_push_int o - k 1 )
     ( string_push_str o ? == bad 0 ` calls, every copy dropped once` ` calls, COPIES LEFT` )
     ( nurl_println ( string_data o ) )
+    ? != bad 0 { ( nurl_eprintln ( nurl_str_cat `probe check failed: copies left of ` what ) ) } {}
 }
 
 @ main → i {
@@ -107,6 +108,6 @@ $ `stdlib/core/vec.nu`
         : All z @ All { @ Pick { Pair ( tok 1 ) ( three 2 ) } ( row ) ( many ) ( may ) ( call 2 ) ( tok 9 ) }
         ( sweep `all` \ → v { : All c ( mem_dup z ) } )
     }
-    ? == g_live 0 { ( nurl_println `every Tok dropped` ) } { ( nurl_println ( nurl_str_cat `live Toks left: ` ( nurl_str_int g_live ) ) ) }
+    ? == g_live 0 { ( nurl_println `every Tok dropped` ) } { ( nurl_eprintln ( nurl_str_cat `probe check failed: live Toks left: ` ( nurl_str_int g_live ) ) ) }
     ^ 0
 }

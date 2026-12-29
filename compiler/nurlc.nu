@@ -118720,7 +118720,11 @@ unsafe @ __bck_made_from s name → s {
     ^ ( nurl_str_cat4 `  call void @nurl_journal_push_drop2(ptr %p` k ( nurl_str_cat `, ptr null, ptr @__jdrop_` ( __drop_mangle vty ) ) `)\n` )
 }
 
-@ __cap_forget s struct_name s k → s {
+// (By the register that registered it: where the elision takes the one out it takes the other.
+// `skips`: the copy stands on one way of two, a capture the body may have taken, and its
+// register with it: the place is named again.)
+@ __cap_forget s struct_name s k b skips → s {
+    ? ! skips { ^ ( nurl_str_cat3 `  call void @nurl_journal_forget_slot(ptr %p` k `)\n` ) } {}
     ^ ( nurl_str_cat4 `  %h` k ( nurl_str_cat4 ` = getelementptr ` struct_name `, ptr %t, i32 0, i32 ` k ) ( nurl_str_cat3 `\n  call void @nurl_journal_forget_slot(ptr %h` k `)\n` ) )
 }
 
@@ -118782,7 +118786,7 @@ unsafe @ __bck_made_from s name → s {
             ( nurl_str_cat4 `, 1\n  store ` ct ` %w` ( nurl_str_cat4 k `, ` ct ( nurl_str_cat4 `* %p` k ( __al16 ct ) `\n` ) ) ) )
             ? holds {
                 = clone_body ( nurl_str_cat clone_body ( __cap_hold k vty ) )
-                = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k ) clone_fgt )
+                = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k F ) clone_fgt )
             } {}
             // A captured closure is this env's own (gen_env_allocation
             // stored a clone, or moved one in), but what IT views stays a
@@ -118822,7 +118826,7 @@ unsafe @ __bck_made_from s name → s {
             : s hl ? holds ( __cap_hold k vty ) ``
             = adopt_body ( nurl_str_cat3 adopt_body cl hl )
             = oclone_extra ( nurl_str_cat3 oclone_extra cl hl )
-            ? holds { = adopt_fgt ( nurl_str_cat ( __cap_forget struct_name k ) adopt_fgt ) } {}
+            ? holds { = adopt_fgt ( nurl_str_cat ( __cap_forget struct_name k F ) adopt_fgt ) } {}
             = odrop_extra ( nurl_str_cat4 ( nurl_str_cat odrop_extra ( __cenv_part_mark vty ) ) head ( nurl_str_cat4 `  call void @` ( llvm_source_fn ( nurl_str_cat `drop__` hm ) ) `(` ht )
             ( nurl_str_cat3 ` %v` k `)\n` ) )
             ? ( __cc_traces vty syms ) {
@@ -118853,7 +118857,7 @@ unsafe @ __bck_made_from s name → s {
             } {}
             = clone_body ( nurl_str_cat4 clone_body dgo head ( nurl_str_cat3 ( nurl_str_cat4 `  %n` k ` = call ` ( nurl_str_cat4 ht ` @__nurl_clone_` hm `(` ) )
             ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) ( nurl_str_cat ? holds ( __cap_hold k vty ) `` dend ) ) )
-            ? holds { = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k ) clone_fgt ) } {} }
+            ? holds { = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k tkg ) clone_fgt ) } {} }
         {}
         = vars ( str_skip_word vars )
         = field_idx + field_idx 1
