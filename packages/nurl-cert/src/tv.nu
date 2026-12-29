@@ -4653,13 +4653,15 @@ $ `tv_init.nu`
     : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
     : i n ( vec_len [String] ls )
     ? < n 4 { ^ F } {}
-    : String cast ( __tv_cn_cat3 `%t = bitcast i8* ` ( string_data ( vec_at [String] . f params 0 ) ) ` to ` )
-    ( string_push_str cast ty )
+    // (without blanks: a store's type is kept so)
+    : String t ( __tv_no_blanks ty )
+    : String cast ( __tv_cn_cat3 `%t=bitcasti8*` ( string_data ( vec_at [String] . f params 0 ) ) `to` )
+    ( string_push_str cast ( string_data t ) )
     ( string_push_str cast `*` )
-    : String drop ( __tv_cn_cat3 `call void @__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `(` )
-    ( string_push_str drop ty )
-    ( string_push_str drop ` %v)` )
-    ? || || ! ( string_eq ( string_trim ( vec_at [String] ls 0 ) ) cast ) ! ( string_eq ( string_trim ( vec_at [String] ls - n 2 ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
+    : String drop ( __tv_cn_cat3 `callvoid@__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `(` )
+    ( string_push_str drop ( string_data t ) )
+    ( string_push_str drop `%v)` )
+    ? || || ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls 0 ) ) ) cast ) ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls - n 2 ) ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
     ^ == - n 2 ( __tv_whole_load m ls 1 `%v` ty `%t` 0 )
 }
 
@@ -4685,7 +4687,8 @@ $ `tv_init.nu`
         : String rest ( string_substr l n - ( string_len l ) n )
         ^ ? | == 0 ( string_len rest ) ( string_starts_with rest `,align` ) + at 1 -1
     } {}
-    : ( Vec String ) fs ? != 0 ( nurl_str_starts ty0 `{` ) ( __tv_struct_fields ( string_from ty0 ) ) ( __tv_named_fields m ty0 )
+    : b arr == ( nurl_str_get ty 0 ) 91
+    : ( Vec String ) fs ? arr ( __tv_array_fields ty ) ? != 0 ( nurl_str_starts ty0 `{` ) ( __tv_struct_fields ( string_from ty0 ) ) ( __tv_named_fields m ty0 )
     : i nf ( vec_len [String] fs )
     ? == nf 0 { ^ -1 } {}
     : ~ i k at
@@ -4697,11 +4700,11 @@ $ `tv_init.nu`
         : s fty ( string_data ( vec_at [String] fs f ) )
         : String place ( __tv_cn_cat3 res `.p` ( string_data ix ) )
         : String part ( __tv_cn_cat3 res `.f` ( string_data ix ) )
-        // `%res.p<f> = getelementptr inbounds T, ptr %from, i32 0, i32 <f>`
+        // `%res.p<f> = getelementptr inbounds T, ptr %from, i32 0, i32 <f>` (`i64`, of an array)
         : String gep ( __tv_cn_cat3 ( string_data place ) `=getelementptrinbounds` ty )
         ( string_push_str gep `,ptr` )
         ( string_push_str gep from )
-        ( string_push_str gep `,i320,i32` )
+        ( string_push_str gep ? arr `,i640,i64` `,i320,i32` )
         ( string_push_str gep ( string_data ix ) )
         ? || >= k ( vec_len [String] ls ) ! ( string_eq ( __tv_no_blanks ( string_data ( vec_at [String] ls k ) ) ) gep ) { ^ -1 } {}
         = k ( __tv_whole_load m ls + k 1 ( string_data part ) fty ( string_data place ) + deep 1 )
@@ -4721,6 +4724,19 @@ $ `tv_init.nu`
         = f + f 1
     }
     ^ k
+}
+
+// The parts of an array `[NxT]` (without blanks): N times `T`. None of one of more than 4,096.
+@ __tv_array_fields s ty → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i x ( nurl_str_find ty `x` )
+    : i n ( nurl_str_len ty )
+    ? | < x 2 != ( nurl_str_get ty - n 1 ) 93 { ^ out } {}
+    : i cnt ( _tv_parse_uint ( nurl_str_slice ty 1 - x 1 ) )
+    ? > cnt 4096 { ^ out } {}
+    : ~ i k 0
+    ~ < k cnt { ( vec_push [String] out ( string_from ( nurl_str_slice ty + x 1 - - n x 2 ) ) ) = k + k 1 }
+    ^ out
 }
 
 @ __tv_no_blanks s t → String {
@@ -4850,7 +4866,10 @@ $ `tv_init.nu`
                         : i pl ( ll_map_get place ( string_data at ) )
                         ? < pl 0 { ^ T } {}
                         ( vec_push [i] held pl )
-                    } {}
+                    } {
+                        // (any other: a release of what is no new copy, or of one held already)
+                        ^ T
+                    }
                 } {}
             } {}
             ? && . c is_call ! ( __tv_call_args_nopanic c ) {
