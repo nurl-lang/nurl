@@ -11,6 +11,7 @@
 //   d = 15, k = 0   ±      m/128  · 2^(B − 14 − 127)      (small ones, zero)
 //   d = 15, k > 0   ± (1 + m/128) · 2^(B − 14 − k − 127)
 //
+// (A value with more bits than that is the list's too.)
 // (k is for the one value in a million whose last bits lie below the second
 // line's. Two such in a group: k is 0, they are stored as zeros, and a list
 // beside the weight says what they are.) B and k are a byte,
@@ -93,7 +94,7 @@ $ `kernels.nu`
             }
             if (pass == 1 && !fits) { k = 0; break; }
             if (pass == 2) {
-                if (!fits) { lost += 1.0f; }
+                if (!fits) { lost += 1.0f; d = 15; v = 0; }
                 ST(wm, j, (unsigned char)(((h >> 8) & 128u) | v));
                 if (j & 1) { ST(wd, j >> 1, (unsigned char)(low | (d << 4))); } else { low = d; }
             }
@@ -129,8 +130,12 @@ $ `kernels.nu`
         : i e ( vec_at [i] es j )
         : i away - B e
         : i sh - away 11
-        ? & > e 0 | >= away 15 < away 0 {
-            ? & & > away 0 < sh 11 == 0 % ( vec_at [i] ms j ) << 1 ? < sh 11 sh 11 {} {
+        : i m ( vec_at [i] ms j )
+        // (three low bits are what bf16 does not have; a small value may keep
+        // fewer of its own)
+        : b fits ? & >= away 0 < away 15 == 0 % m 8 & & > away 0 < sh 11 == 0 % m << 1 ? < sh 11 sh 11
+        ? > e 0 {
+            ? fits {} {
                 : i o * 2 + * at 32 j
                 : f v * # f ( vec_at [i] ms j ) ( pow 2.0 # f - e 137 )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 # f + row0 / * at 32 cols ) )

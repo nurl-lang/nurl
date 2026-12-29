@@ -69,6 +69,9 @@ $ `src/pbf.nu`
         ? & == kind 8 == % k 32 1 { = h + sg << 14 10 } {}
         ? & == kind 8 == % k 32 2 { = h + sg 1 } {}
         ? & == kind 8 == % k 32 3 { = h + sg 5 } {}
+        // (values that no bf16 has)
+        ? & == kind 2 == % k 32 4 { = h + sg | << 9 10 517 } {}
+        ? & == kind 2 == % k 32 5 { = h + sg | << 6 10 1 } {}
         ? & == kind 11 == % k 32 30 { = h + sg | << 17 10 << 77 3 } {}
         ( vec_push [i] hs h )
         ( vec_push [u] raw & h 255 )
