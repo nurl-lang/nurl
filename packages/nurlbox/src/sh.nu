@@ -935,6 +935,9 @@ $ `stdlib/std/process.nu`
 : ShStateImpl {
     ( HashMap String String ) vars
     ( HashMap String ShFunc ) funcs
+    // The names whose value the environment follows, 1, and those it does not, 0.
+    // What it had at the start is exported, which a name is asked for once.
+    ( HashMap String i ) exported
     ( Vec String ) params
     String argv0
     i status
@@ -949,7 +952,7 @@ $ `stdlib/std/process.nu`
 // A fresh state: no variables, no functions, counters zero.
 @ __sh_state_new → ShStateImpl {
     ^ @ ShStateImpl {
-        ( map_new [String String] ) ( map_new [String ShFunc] )
+        ( map_new [String String] ) ( map_new [String ShFunc] ) ( map_new [String i] )
         ( vec_new [String] ) ( string_from `sh` ) 0 0 0 0 0 0 0
     }
 }
@@ -963,8 +966,23 @@ $ `stdlib/std/process.nu`
     ^ ( map_get_with [String String s] . st vars name \ s q → i { ^ ( hash_string q ) } \ String k s q → b { ^ ( eq_string ( string_data k ) q ) } )
 }
 
+@ __sh_mark ( HashMap String i ) exported s name b yes → v {
+    : ?i _old ( map_set [String i] exported ( string_from name ) ? yes 1 0 \ String k → i { ^ ( __sh_hash k ) } \ String a String b → b { ^ ( __sh_same a b ) } )
+}
+
+@ __sh_is_exported inout ShStateImpl st s name → b {
+    ?? ( map_get_with [String i s] . st exported name \ s q → i { ^ ( hash_string q ) } \ String k s q → b { ^ ( eq_string ( string_data k ) q ) } ) {
+        T v → { ^ != v 0 }
+        F _ → {}
+    }
+    : b yes ?? ( env_get name ) { T _v → T F _ → F }
+    ( __sh_mark . st exported name yes )
+    ^ yes
+}
+
 @ __sh_set inout ShStateImpl st s name s value → v {
     : ?String _old ( map_set [String String] . st vars ( string_from name ) ( string_from value ) \ String k → i { ^ ( __sh_hash k ) } \ String a String b → b { ^ ( __sh_same a b ) } )
+    ? ( __sh_is_exported st name ) { ?? ( env_set name value ) { T _ → {} F _ → {} } } {}
 }
 
 // A shell variable, then the environment, then the empty string — the
@@ -991,6 +1009,7 @@ $ `stdlib/std/process.nu`
 @ __sh_unset inout ShStateImpl st s name → v {
     : String k ( string_from name )
     : ?String _old ( map_remove [String String] . st vars k \ String k → i { ^ ( __sh_hash k ) } \ String a String b → b { ^ ( __sh_same a b ) } )
+    : ?i _was ( map_remove [String i] . st exported k \ String k → i { ^ ( __sh_hash k ) } \ String a String b → b { ^ ( __sh_same a b ) } )
     ?? ( env_unset name ) { T _ → {} F _ → {} }
 }
 
@@ -1260,14 +1279,22 @@ $ `stdlib/std/process.nu`
     ^ out
 }
 
+// Past the marks of empty quotes from `i` on, which are nothing in a class.
+@ __shw_past_marks ShWord w i from → i {
+    : i n ( __shw_len w )
+    : ~ i i from
+    ~ & & < i n == 0 ( __shw_at w i ) ! ( __shw_is_open w i ) { = i + i 1 }
+    ^ i
+}
+
 // The `]` that closes the `[` at `at`, -1 for none: the first that nothing
 // quoted, but for one that stands first in the class. `unclosed`: up to there
 // one `[` has found none, and so does any other (`[[[[…` is read once).
 @ __sh_class_end ShWord w i at inout i unclosed → i {
     ? < at unclosed { ^ -1 } {}
     : i n ( __shw_len w )
-    : ~ i i + at 1
-    ? & < i n & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = i + i 1 } {}
+    : ~ i i ( __shw_past_marks w + at 1 )
+    ? & < i n & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = i ( __shw_past_marks w + i 1 ) } {}
     : i first i
     ~ < i n {
         : i c ( __shw_at w i )
@@ -1285,9 +1312,9 @@ $ `stdlib/std/process.nu`
 // standing for themselves. `fs_match` knows no quoting: there a `]` stands for
 // itself first, a `-` last, and a `!` or a `^` anywhere but first.
 @ __sh_class ShWord w i from i to String out → v {
-    : ~ i i from
+    : ~ i i ( __shw_past_marks w from )
     : ~ b neg F
-    ? & < i to & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = neg T = i + i 1 } {}
+    ? & < i to & ( __shw_is_open w i ) | == ( __shw_at w i ) 33 == ( __shw_at w i ) 94 { = neg T = i ( __shw_past_marks w + i 1 ) } {}
     : ~ b bracket F
     : ~ b dash F
     : ~ b bang F
@@ -1297,32 +1324,40 @@ $ `stdlib/std/process.nu`
     ~ < i to {
         : i c ( __shw_at w i )
         // A range, of bytes quoted or not round a `-` that is not.
-        ? & & < + i 2 to == ( __shw_at w + i 1 ) 45 ( __shw_is_open w + i 1 ) {
+        : i mid ( __shw_past_marks w + i 1 )
+        : i up ( __shw_past_marks w + mid 1 )
+        ? & & < up to == ( __shw_at w mid ) 45 ( __shw_is_open w mid ) {
             : ~ i lo c
-            : ~ i hi ( __shw_at w + i 2 )
+            : ~ i hi ( __shw_at w up )
             ? & == lo 93 >= hi 93 { = bracket T = lo 94 } {}
             ? & == hi 93 <= lo 93 { = bracket T = hi 92 } {}
             ? & == lo 33 >= hi 33 { = bang T = lo 34 } {}
             ? & == lo 94 >= hi 94 { = caret T = lo 95 } {}
             ? & == lo 45 >= hi 45 { = dash T = lo 46 } {}
             ? <= lo hi { ( string_push_char ranges lo ) ( string_push_char ranges 45 ) ( string_push_char ranges hi ) } {}
-            = i + i 3
+            = i ( __shw_past_marks w + up 1 )
         } {
             ? == c 93 { = bracket T } {
                 ? == c 45 { = dash T } {
                     ? == c 33 { = bang T } {
-                        ? == c 94 { = caret T } { ? != c 0 { ( string_push_char members c ) } {} }
+                        ? == c 94 { = caret T } { ( string_push_char members c ) }
                     }
                 }
             }
-            = i + i 1
+            = i mid
         }
     }
+    // (Ranges backwards leave nothing in it: no byte is that, and any is not.)
+    : b none & & & ! bracket ! dash & ! bang ! caret == 0 + ( string_len ranges ) ( string_len members )
+    ? & none neg {
+        ( string_push_char out 63 )
+        ^
+    } {}
     ( string_push_char out 91 )
     ? neg { ( string_push_char out 33 ) } {}
     ? bracket { ( string_push_char out 93 ) } {
-        // (nothing but these: a byte that no text has goes before them)
-        ? & & ! neg | bang caret == 0 + ( string_len ranges ) ( string_len members ) { ( string_push_char out 255 ) } {}
+        // (nothing, or a `!` or a `^` alone: a byte that no text has goes first)
+        ? & ! neg | none & | bang caret == 0 + ( string_len ranges ) ( string_len members ) { ( string_push_char out 255 ) } {}
     }
     ( string_push_str out ( string_data ranges ) )
     ( string_push_str out ( string_data members ) )
@@ -1960,11 +1995,12 @@ $ `stdlib/std/process.nu`
             ? > eq 0 {
                 : s nm ( nurl_str_slice a 0 eq )
                 : s val ( nurl_str_slice a + eq 1 - ( nurl_str_len a ) + eq 1 )
+                ( __sh_mark . st exported nm T )
                 ( __sh_set st nm val )
-                ?? ( env_set nm val ) { T _ → {} F _ → {} }
             } {
-                : String v ( __sh_get st a )
-                ?? ( env_set a ( string_data v ) ) { T _ → {} F _ → {} }
+                // (one that is not set yet goes into the environment once it is)
+                ( __sh_mark . st exported a T )
+                ?? ( __sh_look st a ) { T v → { ( __sh_set st a ( string_data v ) ) } F _ → {} }
             }
             = i + i 1
         }
@@ -2183,6 +2219,7 @@ $ `stdlib/std/process.nu`
     String name
     ? String var
     ? String env
+    b exported
 }
 
 @ __sh_lend inout ShStateImpl st s name s value → ShLent {
@@ -2190,9 +2227,10 @@ $ `stdlib/std/process.nu`
         ( string_from name )
         ?? ( __sh_var st name ) { T v → @ ?String { T ( string_clone v ) } F _ → @ ?String { F } }
         ?? ( env_get name ) { T v → @ ?String { T v } F _ → @ ?String { F } }
+        ( __sh_is_exported st name )
     }
+    ( __sh_mark . st exported name T )
     ( __sh_set st name value )
-    ?? ( env_set name value ) { T _ → {} F _ → {} }
     ^ was
 }
 
@@ -2201,6 +2239,7 @@ $ `stdlib/std/process.nu`
     ( __sh_unset st name )
     ?? . was var { T v → { ( __sh_set st name ( string_data v ) ) } F _ → {} }
     ?? . was env { T v → { ?? ( env_set name ( string_data v ) ) { T _ → {} F _ → {} } } F _ → {} }
+    ? . was exported { ( __sh_mark . st exported name T ) } {}
 }
 
 @ __sh_exec_simple inout ShStateImpl st ( Rc ( Vec ShNode ) ) arena i idx → i {
@@ -2250,7 +2289,8 @@ $ `stdlib/std/process.nu`
             ? ( __sh_apply_redirs st . n redirs saved_fd saved_to ) {
                 // A command's assignments are its own: for as long as it runs
                 // they are the shell's variables (`IFS=: read a b`) and in the
-                // environment it sees. Those of a special builtin stay.
+                // environment it sees. Those of a special builtin stay, in the
+                // environment where they are exported.
                 : s cmd ( bx_at argv 0 )
                 : b stay & ( __sh_is_special cmd ) ?? ( __sh_func st cmd ) { T _f → F F _ → T }
                 : ( Vec ShLent ) lent ( vec_new [ShLent] )

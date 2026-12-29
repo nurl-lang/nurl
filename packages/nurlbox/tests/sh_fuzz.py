@@ -14,8 +14,8 @@ shells is missing.
 
 Left out, because the two answer otherwise than POSIX asks: `.*`, which finds
 `.` and `..` there, and a backslash that an expansion gave, which quotes a
-wildcard there. Slashes side by side count as one: a name that a wildcard finds
-has one here (`//b*` gives `/bin`). Seed 1 has one command, `ab"$@"${e%$x}` with an empty last
+wildcard there. Where a command has a wildcard, slashes side by side count as
+one: a name that it finds has one here (`//b*` gives `/bin`). Seed 1 has one command, `ab"$@"${e%$x}` with an empty last
 parameter, where the two lose its field and bash keeps it, as `sh` here does.
 """
 import argparse
@@ -31,7 +31,11 @@ import tempfile
 NAMES = ["x", "y", "z", "u", "e"]
 VALUES = ["'a b'", "'*'", "abab", "a.b.c", "'  a  b '", "/a/b", "''", "'a*b'", "a:b::c", "b"]
 
-INSIDE = ["a", "b", "a-c", '"*"', "\\*", '"]"', "\\]", '"-"', '"!"', '"^"', "'?'", "/"]
+INSIDE = ["a", "b", "a-c", '"*"', "\\*", '"]"', "\\]", '"-"', '"!"', '"^"', "'?'", "/", '""', '""', "-"]
+
+
+def one_slash(answer):
+    return re.sub(rb"//+", b"/", answer[0]), answer[1]
 
 
 class Words:
@@ -89,7 +93,9 @@ class Words:
         if kind == 6:
             # an assignment before a command: a special builtin's stays
             first = r.choice([":", "true", "export q=1", "eval 'y=$x'", "eval 'x=in'", "set -- p q", "unset q", "echo", "f", "cd ."])
-            return head + "f() { y=$x; x=in; }; x=%s %s; printf '<%%s>' \"$x\" \"$y\" $#" % (self.word(0, False), first)
+            head += r.choice(["", "export x; ", "export x=1 y; ", "export u; u=2; "])
+            tail = "sh -c 'printf \"<%s>\" \"$x\" \"$y\" \"$q\" \"$u\"'"
+            return head + "f() { y=$x; x=in; }; x=%s %s; printf '<%%s>' \"$x\" \"$y\" $#; %s" % (self.word(0, False), first, tail)
         if kind < 3:
             return head + "printf '<%s>' " + " ".join(self.word(0, False) for _ in range(r.randrange(1, 3)))
         if kind == 3:
@@ -112,6 +118,8 @@ def main():
     box = os.path.abspath(args.nurlbox)
     words = Words(args.seed)
     commands = [words.command() for _ in range(args.count)]
+    # (what a child sees of the environment is asked too: nothing of ours in it)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/h"}
     with tempfile.TemporaryDirectory() as work:
         for name in ("ab", "a.b"):
             with open(os.path.join(work, name), "w", encoding="utf-8"):
@@ -119,7 +127,7 @@ def main():
 
         def run(shell, command):
             try:
-                p = subprocess.run(shell + ["-c", command], capture_output=True, timeout=20, cwd=work, check=False)
+                p = subprocess.run(shell + ["-c", command], capture_output=True, timeout=20, cwd=work, env=env, check=False)
                 return p.stdout, p.returncode
             except subprocess.TimeoutExpired:
                 return b"", "no end"
@@ -129,8 +137,9 @@ def main():
             if want[1] != 0 or want != run(["busybox", "sh"], command):
                 return None
             got = run([box, "sh"], command)
-            one = lambda answer: (re.sub(rb"//+", b"/", answer[0]), answer[1])
-            return one(got) == one(want), command, want, got
+            if got != want and re.search(r"[*?\[]", command):
+                got, want = one_slash(got), one_slash(want)
+            return got == want, command, want, got
 
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
             results = [r for r in pool.map(compare, commands) if r]

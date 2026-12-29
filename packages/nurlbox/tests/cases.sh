@@ -628,6 +628,14 @@ for c in 'case "*" in [\*]) echo yes;; *) echo no;; esac' 'case a in ["*"a]) ech
     'case "!" in ["!"a]) echo yes;; esac' 'case x in ["!"a]) echo yes;; *) echo no;; esac' 'case "*" in [!"*"a]) echo yes;; *) echo no;; esac' \
     'case "]" in []a]) echo yes;; esac' 'case . in [--/]) echo yes;; esac' 'case "[" in [) echo yes;; esac' 'case "a[" in a[) echo yes;; esac' \
     'case "^" in ["!^"]) echo yes;; esac' 'case x in ["!^"]) echo yes;; *) echo no;; esac' 'x="a*b"; echo "${x%%[\*]*}"' 'x="a]b"; echo "${x%%["]"]*}"'; do dtsh "$c"; done
+# (…empty quotes in one are nothing, and a range backwards holds nothing)
+for c in 'case b in [""!a]) echo yes;; esac' 'case a in [""!a]) echo yes;; *) echo no;; esac' 'case "]" in [""]a]) echo yes;; esac' 'case b in [a""-c]) echo yes;; esac' \
+    'case b in [a-""c]) echo yes;; esac' 'case - in [a-""]) echo yes;; esac' 'case "[]" in [""]) echo yes;; esac' 'case a in [""]) echo yes;; *) echo no;; esac' \
+    'case x in [!b-"-"]) echo yes;; esac' 'case b in [b-"-"]) echo yes;; *) echo no;; esac'; do dtsh "$c"; done
+# The environment follows a variable from its `export` on, set by then or not.
+for c in 'X=old; export X; X=new; sh -c "echo \$X"' 'X=old; export X; X=new :; sh -c "echo \$X"' 'export X; X=new; sh -c "echo a\$X"' "export X; X=new eval 'sh -c \"echo a\\\$X\"'" \
+    'export X=1; f() { X=3; }; f; sh -c "echo a\$X"' 'export X=1; for X in 3; do :; done; sh -c "echo a\$X"' 'export X=1; X=2 true; sh -c "echo a\$X"' \
+    'export X=1; unset X; X=2; sh -c "echo a\$X"' 'X=1; sh -c "echo a\$X"' 'export X; echo "${X-unset}"' 'export X=1; X=2 sh -c "echo a\$X"; sh -c "echo a\$X"'; do dtsh "$c"; done
 # An empty word in quotes is an argument, whatever gave it.
 for c in 'set -- "${x:-}"; echo $#' 'x=1; set -- "${x:+}" b; echo $#' 'set -- "${x-}" a; echo $#' 'set -- "${x:-""}"; echo $#' 'set -- ${x:-}; echo $#' \
     'set --; set -- "${x:-$@}"; echo $#' 'x=p; echo ${x:-$\{}' 'echo ${x:-$\{}' 'echo "${x:-a\}b}"' 'x="}b"; echo "${x#\}}"' \

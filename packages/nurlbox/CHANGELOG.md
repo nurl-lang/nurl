@@ -17,6 +17,7 @@ dash's and busybox's over random words (`tests/sh_fuzz.py`).
 - **An unquoted word that expands to nothing is no argument**, `""` is one, and `"$@"` without parameters is none.
 - **`"*"` in a pattern is a star**, in `case`, in `${x#…}` and in a file name; `|` in a value is no alternative of a `case`.
 - **Quoted bytes in a class stand for themselves**, `["*"a]`, `[a"-"c]`, `["]"]`; a `[` that no `]` closes is a byte like any other.
+- **The environment follows an exported variable**: after `export X; X=new` a command saw the value it had at its `export`.
 - What is assigned before `export`, `eval`, `:`, `set` and the other special builtins stays (`X=v export X`).
 - **`cut`** refuses byte 0, a range backwards (`-c3-1`) and takes a number of any length; a `sort` key that ends before it begins is empty.
 - `elif` after `elif`; `!` before a command; `read -r`, and `read a b` by `$IFS`; `IFS=: read a b`, whose assignment is the command's alone and gone after it; `$IFS` with bytes other than blanks; `${x-word}` for a variable that is set to nothing; `${x:-a b}`; `$(( $i * 2 ))`, octal and hexadecimal numbers; `*/`; `**`, which gave an empty name.
