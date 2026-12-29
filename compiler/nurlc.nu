@@ -2429,11 +2429,13 @@ unsafe @ __item_end s list i n i sep i pos → i {
                 // (A closure or a trait object mangles to its slug, see
                 // __clo_slug.)
                 ? | | | | == ta_tt TT_LPAREN == ta_tt TT_PERCENT == ta_tt TT_QUEST == ta_tt TT_BANG | == ta_tt TT_QUESTQUEST == ta_tt TT_STAR
-                { : s ta_lty ( parse_type lex )
+                { : i ta_line ( nurl_lex_line lex )
+                    : i ta_col ( nurl_lex_col lex )
+                    : s ta_lty ( parse_type lex )
                     // (AGORA-1371: the parameter-shaped names inside a
                     // compound argument - `*Q`, `?Q`, `( Box Q )` - are judged
                     // as a bare one is)
-                    ( __check_targ_known lex ta_lty __pt_line __pt_col )
+                    ( __check_targ_known lex ta_lty ta_line ta_col )
                     = ta_count + ta_count 1
                     = mangle_sfx ( nurl_str_cat3 mangle_sfx `__` ( mangle_type ta_lty ) ) }
                 { ? ! | ( is_ident_tok ta_tt ) == ta_tt TT_BOOL { ( die lex ( nurl_str_cat ( nurl_str_cat4 `a type stands here, an argument of '( ` sname ` … )', and this is ` ( tok_here lex ) ) `.` ) ) } {}

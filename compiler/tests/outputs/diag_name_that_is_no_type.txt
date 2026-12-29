@@ -15,9 +15,9 @@ compiler/tests/diag_name_that_is_no_type.nu:19:21: error: unknown type 'mk' in a
 compiler/tests/diag_name_that_is_no_type.nu:21:34: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ an_argument_of_one ( Box ( Vec Strnig ) ) b → i { ^ 0 }
                                  ^
-compiler/tests/diag_name_that_is_no_type.nu:23:17: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+compiler/tests/diag_name_that_is_no_type.nu:23:23: error: unknown type 'Strnig' in a type argument — no struct or enum with this name is declared (a typo, or a missing '$' import?)
 @ behind_a_mark ( Box ? Strnig ) b → i { ^ 0 }
-                ^
+                      ^
 compiler/tests/diag_name_that_is_no_type.nu:25:24: error: generic struct 'Vec' used without type arguments in a type argument — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( Vec i )' — the parenthesised form, one argument per type parameter.
 @ a_bare_generic ( Box Vec ) b → i { ^ 0 }
                        ^
