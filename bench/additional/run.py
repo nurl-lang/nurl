@@ -11,6 +11,8 @@ import argparse, os, resource, statistics, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# (The one the trees were built with, as build.sh takes it: an older one cannot read their runtime.o.)
+CLANG = os.environ.get("CLANG", "clang")
 LIB = [  # row, input, what it does
     ("json_parse", "geo.json", "JSON to a tree: floats"),
     ("json_parse", "catalog.json", "JSON to a tree: indented records"),
@@ -63,10 +65,10 @@ def build(tree, program, out):
     """`program` made by the tree's own toolchain, as nurl.sh makes a release: one module, ThinLTO at O3."""
     ll = out.with_suffix(".ll")
     ll.write_text(sh([tree / "build/nurlc", program], cwd=tree, env=dict(os.environ, NURL_STDLIB=str(tree))))
-    sh(["clang", "-O2", "-flto=thin", "-c", ll, "-o", out.with_suffix(".o")])
+    sh([CLANG, "-O2", "-flto=thin", "-c", ll, "-o", out.with_suffix(".o")])
     # (The runtime names SQLite where build.sh found it, and says so in this file.)
     sqlite = ["-lsqlite3"] if (tree / "stdlib/runtime.sqlite3").exists() else []
-    sh(["clang", "-O2", "-flto=thin", "-fuse-ld=lld", "-Wl,--lto-O3", "-Wl,--as-needed", out.with_suffix(".o"),
+    sh([CLANG, "-O2", "-flto=thin", "-fuse-ld=lld", "-Wl,--lto-O3", "-Wl,--as-needed", out.with_suffix(".o"),
         tree / "stdlib/runtime.o", "-lm", "-lpthread", "-ldl", *sqlite, "-o", out])
     return out
 
@@ -85,6 +87,8 @@ def main():
     ap.add_argument("--core", type=int, default=1)
     ap.add_argument("--rows", help="only these rows, by name")
     a = ap.parse_args()
+    if a.runs < 1:
+        ap.error("--runs: one at least")
     trees = [t.resolve() for t in a.tree or [HERE.parents[1]]]
     want = a.rows.split(",") if a.rows else None
     jobs = [("lib", r, f, w, [r, a.corpora / f, 3]) for r, f, w in LIB]
