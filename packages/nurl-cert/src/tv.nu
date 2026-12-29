@@ -2120,7 +2120,9 @@ $ `tv_init.nu`
             ? && ( ll_has_reg_tok ls r ) ( __tv_raw_takes ctx ls r ) { = taken T } {
                 ? && journal == 3 ( __tv_line_kind ls ) {
                     : LlCall c ( ll_parse_call ls )
-                    ? && ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c ) { ^ T } {}
+                    // (a release by its flag or by value too, where the destructor it runs may)
+                    : b drops ( string_starts_with . c callee `@__dropif` )
+                    ? && ? drops ( __tv_dropif_can_panic ctx ls ) ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c ) { ^ T } {}
                 } {}
             }
             = j + j 1
@@ -11522,7 +11524,8 @@ $ `tv_init.nu`
                 : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
                 ? ! ( nc_is b0 ( string_data cur ) ) { ^ F } {}
                 : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
-                ? < ix 0 { ^ F } {}
+                // (nor is what is not there copied: nothing would release the copy)
+                ? | < ix 0 == ix skip { ^ F } {}
                 ( ll_map_set ext ( string_data lhs ) ix )
             } {
                 ? ( string_starts_with rhs `insertvalue ` ) {

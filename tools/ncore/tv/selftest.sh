@@ -1787,18 +1787,21 @@ raw1 a_closures_text_behind_a_ret_with_more_blanks "$CTF" "validated 0," "/^defi
 # (AGORA-2043) …and in hand where a call may panic, under a `recover`.
 PNC="$D/a_text_in_hand_where_a_call_may_panic.nu"
 "$NURLC" "$PNC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PNC" > "$TMP/pnc.core"
-pnc1() {  # pnc1 <name> <the last line's start> <sed program>
-  sed "/@__nurl_fn\.run(/,/^}/$3" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
+pnc1() {  # pnc1 <name> <the last line's start> <sed program> [<function>]
+  local fn="__nurl_fn.${4:-run}"
+  sed "/@__nurl_fn\.${4:-run}(/,/^}/$3" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
   if cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   if [ "$2" = "$ONE" ]; then
-    if vok __nurl_fn.run "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --journal --fn __nurl_fn.run; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
+    if vok "$fn" "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --journal --fn "$fn"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi
     return
   fi
-  case "$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --journal --fn __nurl_fn.run | tail -1)" in "$2"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+  case "$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --journal --fn "$fn" | tail -1)" in "$2"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
 }
 PMADE='%rx = call i8* @__nurl_fn.nurl_str_cat(i8* %.a, i8* %.a)'
 pnc1 a_text_made_and_released_after_the_call_that_may_panic "$ONE" "s/^  %r2 = /  $PMADE$FREE\n&/"
 pnc1 a_text_in_hand_over_a_call_that_may_panic "validated 0," "{s/^  %r0 = /  $PMADE\n&/; s/^  %r2 = /${FREE#\\n}\n&/}"
+pnc1 a_text_released_before_a_release_that_may_panic "$ONE" "s/^  call void @__dropif_Loud(/  $PMADE$FREE\n&/" own
+pnc1 a_text_in_hand_over_a_release_that_may_panic "validated 0," "s/^  call void @__dropif_Loud(.*/  $PMADE\n&$FREE/" own
 
 # (AGORA-2051) A clone helper makes a new value, and hands it back.
 CLN="$D/a_clone_makes_a_value_of_its_own.nu"
@@ -1814,21 +1817,28 @@ raw1 a_clone_of_a_vec_with_no_clone_of_its_elements __nurl_clone_Vec__Two "valid
 OPC="$D/a_clone_of_what_may_be_none.nu"
 "$NURLC" "$OPC" > "$TMP/raw.ll" && "$NURLC" --emit-core "$OPC" > "$TMP/raw.core"
 OPT=__nurl_clone_w__opt.String; RES=__nurl_clone_w__opt.String.String
-# (by the last line for these: `--fn` of the first name takes the second in too)
-opt1() {  # opt1 <name> <how many are validated, of the two> <sed program>
+# (`--fn` of the first name takes the second in too: the whole module is asked)
+opt1() {  # opt1 <name> <the ones of the two that are validated> <sed program>
   sed "$3" "$TMP/raw.ll" > "$TMP/raw_e.ll"
   if [ -n "$3" ] && cmp -s "$TMP/raw.ll" "$TMP/raw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
-  local n=0 f
+  local f bad=""
+  "$NURL_CERT" tv "$TMP/raw_e.ll" --sums "$TMP/raw.core" --verbose > "$TMP/opt.txt"
   for f in "$OPT" "$RES"; do
-    "$NURL_CERT" tv "$TMP/raw_e.ll" --sums "$TMP/raw.core" --verbose | grep -q "^unsupported: $f: \|^mismatch: $f " || n=$((n + 1))
+    if [[ " $2 " == *" $f "* ]]; then
+      # (in the module, with a graph the kernel takes, and no word against it)
+      vok "$f" "$TMP/raw_e.ll" --sums "$TMP/raw.core" && grep -qx " *-- $f" "$TMP/vok_drops.lean" || bad="$bad $f"
+    else
+      grep -q "^unsupported: $f: \|^mismatch: $f " "$TMP/opt.txt" || bad="$bad $f"
+    fi
   done
-  if [ "$n" = "$2" ]; then echo "ok: $1"; else echo "FAIL: $1 ($n)"; fail=1; fi
+  if [ -z "$bad" ]; then echo "ok: $1"; else echo "FAIL: $1:$bad"; fail=1; fi
 }
-opt1 a_clone_of_an_option_and_of_one_or_the_other 2 ''
-opt1 a_clone_that_asks_the_wrong_way_round 0 '/@__nurl_clone_w__opt/,/^}/s/label %s, label %n$/label %n, label %s/'
-opt1 a_clone_of_an_option_that_hands_back_what_is_there 0 '/@__nurl_clone_w__opt/,/^}/s/^\(  ret .*\) %ps$/\1 %v/'
-opt1 a_clone_of_one_or_the_other_that_copies_the_first_alone 1 '/@__nurl_clone_w__opt\.String\.String(/,/^}/s/^\(  ret .*\) %es$/\1 %v/'
-opt1 a_clone_that_copies_what_is_not_there 1 '/@__nurl_clone_w__opt\.String\.String(/,/^}/{s/ %v, 2$/ %v, 1/; s/ %ec, 2$/ %ec, 1/}'
+opt1 a_clone_of_an_option_and_of_one_or_the_other "$OPT $RES" ''
+opt1 a_clone_that_asks_the_wrong_way_round "" '/@__nurl_clone_w__opt/,/^}/s/label %s, label %n$/label %n, label %s/'
+opt1 a_clone_of_an_option_that_hands_back_what_is_there "" '/@__nurl_clone_w__opt/,/^}/s/^\(  ret .*\) %ps$/\1 %v/'
+opt1 a_clone_of_one_or_the_other_that_copies_the_first_alone "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/s/^\(  ret .*\) %es$/\1 %v/'
+opt1 a_clone_that_copies_what_is_not_there_in_place_of_what_is "$OPT" '/@__nurl_clone_w__opt\.String\.String(/,/^}/{s/ %v, 2$/ %v, 1/; s/ %ec, 2$/ %ec, 1/}'
+opt1 a_clone_of_an_option_that_copies_where_there_is_none "$RES" '/@__nurl_clone_w__opt\.String(/,/^}/{/^n:$/,/^}/s/^  ret \(.*\) %v$/  %np = extractvalue \1 %v, 1\n  %nc = call %String @__nurl_clone_String(%String %np)\n  %ns = insertvalue \1 %v, %String %nc, 1\n  ret \1 %ns/}'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
