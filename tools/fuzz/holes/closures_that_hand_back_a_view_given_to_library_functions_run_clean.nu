@@ -43,11 +43,24 @@ $ `stdlib/std/iter.nu`
     ( nurl_print ( string_data ( vec_at [String] c 0 ) ) )
 }
 
+// (each makes a text of its own beside, by a function written later)
+@ four → v {
+    : ( Vec P ) v ( vec_new [P] )
+    ( vec_push [P] v @ P { ( string_from `ab` ) 1 } )
+    : ( Vec s ) a ( vec_map [P s] v \ P p → s { : s t ( later `x` ) ( nurl_print t ) ^ ( after p ) } )
+    : ( Vec s ) b ( vec_map [P s] v \ P p → s { : s t ( later `x` ) ( nurl_print t ) : s u ( after p ) ^ u } )
+    : ( Vec s ) c ( vec_map [P s] v \ P p → s { : s t ( later `x` ) ( nurl_print t ) ^ ? == . p n 1 ( after p ) `one` } )
+    ( nurl_print ( vec_at [s] a 0 ) ) ( nurl_print ( vec_at [s] b 0 ) ) ( nurl_print ( vec_at [s] c 0 ) )
+}
+
 @ main → i {
     ( one )
     ( two )
     ( three )
+    ( four )
     ^ 0
 }
 
 @ after P p → s { ^ ( string_data . p name ) }
+
+@ later s x → s { ^ ( nurl_str_cat x `cd` ) }

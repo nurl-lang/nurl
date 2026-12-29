@@ -1742,8 +1742,14 @@ $ `tv_init.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
         : ~ i k 0
         ~ < k ( vec_len [String] . blk lines ) {
-            : String l ( __tv_sp_line ( vec_at [String] . blk lines k ) )
-            ? || ( string_starts_with l `ret i8* ` ) ( string_starts_with l `ret ptr ` ) { ^ T } {}
+            // (however many blanks stand between its words, as ll_parse_ret reads it)
+            : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] . blk lines k ) ) )
+            : i n ( slice_len [u] t )
+            : i a ( ll_skip_ws t 0 n )
+            ? ( ll_at_tok t a `ret` ) {
+                : i y ( ll_skip_ws t + a 3 n )
+                ? || ( ll_at t y `i8*` ) ( ll_at_tok t y `ptr` ) { ^ T } {}
+            } {}
             = k + k 1
         }
         = bi + bi 1
