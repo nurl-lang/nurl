@@ -714,6 +714,14 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
+// The loops a request asks a looped model for: `num_loops`, in ollama's
+// `options`, or as the model's own page has it for vLLM, in `vllm_xargs`. 0
+// not said.
+@ __api_loops Json j → i {
+    : i a ( __api_opt_i j `num_loops` ( __api_num_i j `num_loops` 0 ) )
+    ?? ( json_obj_get j `vllm_xargs` ) { T x → { ^ ( __api_num_i x `num_loops` a ) } F → { ^ a } }
+}
+
 // options.<key>, ollama's nesting
 @ __api_opt_i Json j s key i def → i {
     ?? ( json_obj_get j `options` ) {
@@ -923,6 +931,7 @@ $ `deps/hub/src/hub.nu`
     i round
     String note
     Json steps
+    i loops  // how often a looped model runs its middle layers (0: as it was started)
 }
 
 // An error in the asking protocol's shape — ollama's {"error": msg}, or
@@ -2083,6 +2092,7 @@ $ `deps/hub/src/hub.nu`
     // store as this one's)
     ( __api_set_last `` )
     : Llm m ( __api_llm )
+    ? ( llm_set_loops m . rq loops ) { ( __api_prefix_clear ) } {}
     : Tok t ( Tok_share ( llm_tok m ) )
     : i nimg ( vec_len [( Vec u )] . rq images )
     : ImgPrompt pr ( __api_prompt_ids t . rq prompt nimg )
@@ -3134,7 +3144,7 @@ $ `deps/hub/src/hub.nu`
     : String idp ( string_from ? == proto API_OAI_CHAT `chatcmpl-` `cmpl-` )
     ( string_push_str idp ( string_data ( uuid_v4 ) ) )
     : b chat | == proto API_OAI_CHAT == proto API_OLLAMA_CHAT
-    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { proto ( string_clone model ) ( string_new ) F 0 0.0 0 1.0 0 ( vec_new [String] ) F idp ( now_seconds ) chat F g_api_style -1 0 0 F ( json_arr_new ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 -1 0 0 t_req0 0 0 ( vec_new [( Vec u )] ) F F 0 ( string_new ) ( json_arr_new ) 0 }
     : ~ ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
     : ~ ChatOpts opts ( chat_opts_none )
     ? oai {
@@ -3154,6 +3164,13 @@ $ `deps/hub/src/hub.nu`
     : b adjusts | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
     ? & adjusts ( llm_is_diffusion lm ) {
         ^ ( __api_error_chunked c proto 400 `a diffusion model takes no response_format, logprobs, logit_bias or penalties` `` )
+    } {}
+    = . rq loops ( __api_loops j )
+    : i ml ( llm_loops_max lm )
+    ? | < . rq loops 0 > . rq loops ml {
+        : ~ String e ( string_from `num_loops: ` )
+        ? == ml 0 { ( string_push_str e `this model's layers run once` ) } { ( string_push_str e `this model runs 1 to ` ) ( string_push_int e ml ) ( string_push_str e ` loops here` ) }
+        ^ ( __api_error_chunked c proto 400 ( string_data e ) `` )
     } {}
     ? & . rq json == 0 ( vec_len [i] ( llm_eog_ids lm ) ) {
         ^ ( __api_error_chunked c proto 400 `this model has no end-of-generation token, so a JSON reply could not end: response_format is not available` `` )
@@ -4115,7 +4132,7 @@ $ `deps/hub/src/hub.nu`
     ? < umsg 0 { ^ ( __api_error_chunked c API_WEB 500 `could not store your message — try again` `` ) } {}
     : b open ( chat_think_opened g_api_style prompt )
     // Qwen's own advice for a thinking model: no greedy decoding (it loops)
-    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) }
+    : ~ GenReq rq @ GenReq { API_WEB ( string_clone model ) prompt T npredict ? think 0.6 0.7 20 ? think 0.95 0.8 % ( now_ms ) 1000000 ( vec_new [String] ) F ( string_new ) ( now_seconds ) T open g_api_style conv 0 0 tools_on ( json_clone . opts tools ) ( string_new ) T ( string_new ) 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) F F -1 1 0 -1 umsg 0 0 ( monotonic_ns ) 0 0 imgs tools_on F 0 note ( json_arr_new ) 0 }
     : ~ b r ( __api_generate c rq )
     // a reply that called: each call run, its result sent and given to the
     // model, and the reply goes on — WEB_TOOL_ROUNDS rounds at most (the

@@ -200,8 +200,10 @@ $ `stdlib/core/slice.nu`
 // found at load.
 : LmDo {
     b on
-    i loops
-    i max_loops
+    i loops  // the most the engine keeps states for …
+    i run  // … and what this sequence runs (llm_set_loops)
+    i def  // … unless told otherwise
+    i max_loops  // the most the model was trained for
     i n_in
     i n_rec
     i n_phys
@@ -209,15 +211,18 @@ $ `stdlib/core/slice.nu`
     i rank  // … and of the adapters (0: none)
     b mix  // is the input layers' output mixed in where a loop starts?
     b last  // KV rows are the last loop's alone
+    ( Vec i ) at  // of a layer: where its conditioning's rows begin in cs, ct, cg, ca (__lm_do_row)
     ( Vec i ) kind  // of a pass: 42 `*` attention, 77 `M` the recurrent mixer, 45 `-` an FFN
     ( Vec i ) phys
-    ( Vec GkBuf ) cs  // a pass: its norm's gain · the scale (an input layer's: the gain)
+    // a row a loop of every number of loops there can be (__lm_do_nth), or
+    // one a number for a layer behind them
+    ( Vec GkBuf ) cs  // its norm's gain · the scale (an input layer's one row: the gain)
     ( Vec GkBuf ) ct  // … the shift
     ( Vec GkBuf ) cg  // … the gate on its output
     ( Vec GkBuf ) ca  // … the adapter's gate
     ( Vec LmW ) adn  // the adapter: down to `rank` …
     ( Vec LmW ) aup  // … and up again
-    ( Vec GkBuf ) es  // a loop: its entry norm's gain · scale, …
+    ( Vec GkBuf ) es  // … likewise a loop: its entry norm's gain · scale, …
     ( Vec GkBuf ) et  // … shift, …
     ( Vec GkBuf ) eu  // … the input layers' share, …
     ( Vec GkBuf ) ex  // … and how far its exit goes
@@ -230,7 +235,7 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_do_none → LmDo {
-    ^ @ LmDo { F 0 0 0 0 0 0 0 F F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
+    ^ @ LmDo { F 0 0 0 0 0 0 0 0 0 F F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
         ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( __lm_w_none ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) }
 }
@@ -2612,6 +2617,8 @@ $ `stdlib/core/slice.nu`
         = L + L 1
     }
     = . m n_layer nv
+    = . . m lo run . . m lo loops
+    = . . m lo def . . m lo loops
     = . . m lo on T
     ^ ( string_new )
 }
@@ -2619,6 +2626,16 @@ $ `stdlib/core/slice.nu`
 // The pass whose KV cache pass L, of layer ph, reads and writes.
 @ __lm_do_kv LlmImpl m i L i ph → i {
     ^ ? & & . . m lo last >= ph . . m lo n_in < ph + . . m lo n_in . . m lo n_rec ph L
+}
+
+// The place of loop k of n among those of 1, 2, … loops.
+@ __lm_do_nth i n i k → i { ^ + / * n - n 1 2 k }
+
+// The row of its layer's conditioning that pass L goes by.
+@ __lm_do_row LlmImpl m i L → i {
+    : i ph ( vec_at [i] . . m lo phys L )
+    : i run . . m lo run
+    ^ + ( vec_at [i] . . m lo at ph ) ? < ph . . m lo n_in 0 ? < ph + . . m lo n_in . . m lo n_rec ( __lm_do_nth run ( __lm_do_loop m L ) ) - run 1
 }
 
 // The loop pass L is in (−1: in none).
@@ -2661,18 +2678,21 @@ $ `stdlib/core/slice.nu`
     ^ @ ?( Vec f ) { T out }
 }
 
-// The conditioning vectors of loops 1 … `loops`, one after another: how far
-// the loop is and how many there are, as cosines and sines, through an MLP.
+// The conditioning vectors of every loop of 1, 2, … `loops` loops, one after
+// another (__lm_do_nth): how far the loop is and how many there are, as
+// cosines and sines, through an MLP.
 @ __lm_do_conds inout LlmImpl m Gguf gg → ?( Vec f ) {
-    : i n . . m lo loops
+    : i n ( __lm_do_nth + . . m lo loops 1 0 )
+    : i top . . m lo max_loops
     : i d . . m lo cond
     : i half / d 2
     : ( Vec f ) e ( vec_new [f] )
+    : ~ i of 1
     : ~ i k 0
-    ~ < k n {
+    ~ <= of . . m lo loops {
         : ~ i part 0
         ~ < part 4 {
-            : f at ? < part 2 / # f + k 1 # f n / # f n # f . . m lo max_loops
+            : f at ? < part 2 / # f + k 1 # f of / # f ? < of top of top # f top
             : ~ i j 0
             ~ < j half {
                 : f a * * 100.0 at ( exp / * - 0.0 ( log 100.0 ) # f j # f half )
@@ -2682,6 +2702,7 @@ $ `stdlib/core/slice.nu`
             = part + part 1
         }
         = k + k 1
+        ? == k of { = k 0 = of + of 1 } {}
     }
     : ( Vec f ) h ?? ( __lm_do_head m gg `loop_cond_up` e n d ) { T v → v F → { ^ @ ?( Vec f ) { F } } }
     = k 0
@@ -2722,7 +2743,7 @@ $ `stdlib/core/slice.nu`
 
 // What the loops have in common: their entries and exits.
 @ __lm_do_seam inout LlmImpl m Gguf gg ( Vec f ) c → b {
-    : i n . . m lo loops
+    : i n ( __lm_do_nth + . . m lo loops 1 0 )
     : i ne . m n_embd
     : ( Vec u ) ones ( vec_new [u] )
     : ( Vec u ) en ?? ( __lm_f32_of m gg `loop_entry_norm.weight` ) { T v → v F → { ^ F } }
@@ -2744,8 +2765,13 @@ $ `stdlib/core/slice.nu`
     }
     ?? ( __lm_do_head m gg `loop_exit_gate` c n ne ) {
         T v → {
-            = j 0
-            ~ < j ne { ( vec_set [f] v j + 1.0 ( vec_at [f] v j ) ) = j + j 1 }
+            : ~ i of 1
+            ~ <= of . . m lo loops {
+                : i row * ne ( __lm_do_nth of 0 )
+                = j 0
+                ~ < j ne { ( vec_set [f] v + row j + 1.0 ( vec_at [f] v + row j ) ) = j + j 1 }
+                = of + of 1
+            }
             = . . m lo ex ( __lm_do_rows m v n ne 0.0 sp ) ? == ( vec_len [GkBuf] . . m lo ex ) n {} { ^ F }
         }
         F → { ^ F }
@@ -2785,17 +2811,21 @@ $ `stdlib/core/slice.nu`
     ? ( __lm_do_seam m gg c ) {} { ^ F }
     // (the layers behind the loops: as in the last one)
     : ( Vec f ) c1 ( vec_new [f] )
-    : ~ i j * - nl 1 . . m lo cond
-    ~ < j ( vec_len [f] c ) { ( vec_push [f] c1 ( vec_at [f] c j ) ) = j + j 1 }
-    // a layer's conditioning, a buffer a loop; its passes pick theirs below
+    : ~ i j 0
+    : ~ i of 1
+    ~ <= of nl {
+        : i row * . . m lo cond ( __lm_do_nth of - of 1 )
+        = j 0
+        ~ < j . . m lo cond { ( vec_push [f] c1 ( vec_at [f] c + row j ) ) = j + j 1 }
+        = of + of 1
+    }
     : ~ ( Vec GkBuf ) ps ( vec_new [GkBuf] )
     : ~ ( Vec GkBuf ) pt ( vec_new [GkBuf] )
     : ~ ( Vec GkBuf ) pg ( vec_new [GkBuf] )
     : ~ ( Vec GkBuf ) pa ( vec_new [GkBuf] )
-    : ( Vec i ) at ( vec_new [i] )
     : ~ i ph 0
     ~ < ph . . m lo n_phys {
-        ( vec_push [i] at ( vec_len [GkBuf] ps ) )
+        ( vec_push [i] . . m lo at ( vec_len [GkBuf] ps ) )
         : ( Vec u ) gain ?? ( __lm_f32_of m gg ( string_data ( __lm_tname ph `attn_norm.weight` ) ) ) { T v → v F → { ^ F } }
         ? < ph n_in {
             ? ( __lm_do_more ( __lm_do_rows m ( vec_zeroed [f] ne ) 1 ne 1.0 gain ) ps ) {} { ^ F }
@@ -2804,7 +2834,7 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkBuf] pa ( gk_buf_none GK_F32 ) )
         } {
             : b loops < ph back
-            : i n ? loops nl 1
+            : i n ? loops ( __lm_do_nth + nl 1 0 ) nl
             : ( Vec f ) cv ? loops c c1
             ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gamma` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 gain ) ps ) {} { ^ F } } F → { ^ F } }
             ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_beta` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 0.0 ones ) pt ) {} { ^ F } } F → { ^ F } }
@@ -2816,16 +2846,15 @@ $ `stdlib/core/slice.nu`
         }
         = ph + ph 1
     }
+    = . . m lo cs ps
+    = . . m lo ct pt
+    = . . m lo cg pg
+    = . . m lo ca pa
     : ~ b ok T
     : ~ i L 0
     ~ & ok < L . m n_layer {
         = ph ( vec_at [i] . . m lo phys L )
         : i k ( __lm_do_loop m L )
-        : i row + ( vec_at [i] at ph ) ? > k 0 k 0
-        ( vec_push [GkBuf] . . m lo cs ( mem_dup ( vec_at [GkBuf] ps row ) ) )
-        ( vec_push [GkBuf] . . m lo ct ( mem_dup ( vec_at [GkBuf] pt row ) ) )
-        ( vec_push [GkBuf] . . m lo cg ( mem_dup ( vec_at [GkBuf] pg row ) ) )
-        ( vec_push [GkBuf] . . m lo ca ( mem_dup ( vec_at [GkBuf] pa row ) ) )
         ? > k 0 { ( __lm_do_again m - L . . m lo n_rec ) } { = ok ( __lm_do_layer m gg L ph ) }
         = L + L 1
     }
@@ -5589,7 +5618,7 @@ $ `stdlib/core/slice.nu`
         = . m qgd ( __lm_scratch m * * LM_CHUNK 2 . m q_dim )
         = . m gated ( __lm_scratch m * LM_CHUNK . m q_dim )
         = . m ssm_pos 0
-        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? . . m nc on ( lk_gdp_ws . . m nc r ) 4 )
+        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? | . . m nc on . . m lo on ( lk_gdp_ws . . m nc r ) 4 )
     } {}
     ? . . m lo on {
         = . . m lo first ( __lm_scratch m * LM_CHUNK . m n_embd )
@@ -6104,6 +6133,33 @@ $ `stdlib/core/slice.nu`
 // positions sequentially). Logits for the NEXT token land in
 // logits_host.
 // One decode step: token at position pos.
+// The most loops a looped model (dory2) was loaded to run, 0 for any other.
+@ llm_loops_max Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m lo on { = r . . m lo loops } {} } )
+    ^ r
+}
+
+// How many loops the next sequence runs (0: what the model was loaded with).
+// → whether that is another number than before: the states and rows held are
+// of no use to it then, and it starts at position 0. A number the model was not
+// loaded for, or a model that does not loop, leaves all as it is.
+@ llm_set_loops Llm h i k → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i n ? < k 1 . . m lo def k
+        ? & & . . m lo on <= n . . m lo loops != n . . m lo run {
+            : b _s ( gk_sync . m kit )
+            = . . m lo run n
+            ( vec_clear [LmPlan] . m plans )
+            = . m snap_pos -1
+            = . m ssm_pos -1
+            = r T
+        } {}
+    } )
+    ^ r
+}
+
 @ llm_eval Llm h i token i pos → v {
     : ( Vec i ) one ( vec_new [i] )
     ( vec_push [i] one token )
@@ -10206,6 +10262,8 @@ $ `stdlib/core/slice.nu`
     : i kd ( vec_at [i] . . m lo kind L )
     : i k ( __lm_do_loop m L )
     : i at ? >= k 0 % - L . . m lo n_in . . m lo n_rec -1
+    : i nth ( __lm_do_nth . . m lo run k )
+    : i row ( __lm_do_row m L )
     : ~ b ok T
     ? == at 0 {
         ? == k 0 {
@@ -10214,28 +10272,28 @@ $ `stdlib/core/slice.nu`
         } {}
         = ok & ok ( lk_sumto kit . . m lo inp . . m lo state . . m lo first n p )
         ? == k 0 { = ok & ok ( lk_copyat kit . m xd . . m lo inp 0 n p ) } {
-            = ok & ok ( lk_rmsnorm kit . . m lo inp ( vec_at [GkBuf] . . m lo es k ) . m xd ne . m eps count p )
-            = ok & ok ( lk_loop_in kit . m xd ( vec_at [GkBuf] . . m lo et k ) . . m lo first ( vec_at [GkBuf] . . m lo eu k ) ne count p )
+            = ok & ok ( lk_rmsnorm kit . . m lo inp ( vec_at [GkBuf] . . m lo es nth ) . m xd ne . m eps count p )
+            = ok & ok ( lk_loop_in kit . m xd ( vec_at [GkBuf] . . m lo et nth ) . . m lo first ( vec_at [GkBuf] . . m lo eu nth ) ne count p )
         }
     } {}
     // the norm, conditioned, and its adapter
-    : GkBuf shift ( mem_dup ( vec_at [GkBuf] . . m lo ct L ) )
+    : GkBuf shift ( mem_dup ( vec_at [GkBuf] . . m lo ct row ) )
     : b cond ( gk_buf_ok shift )
-    = ok & ok ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . . m lo cs L ) . m xnd ne . m eps count p )
+    = ok & ok ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . . m lo cs row ) . m xnd ne . m eps count p )
     ? cond { = ok & ok ( lk_addrow kit . m xnd shift ne count p ) } {}
     ? ( __lm_w_ok ( vec_at [LmW] . . m lo adn L ) ) {
         : i rk . . m lo rank
         = ok & ok ( __lm_mv m ( vec_at [LmW] . . m lo adn L ) 0 . m xnd 0 . . m lo ad rk ne count p )
-        = ok & ok ( lk_mulrow kit . . m lo ad ( vec_at [GkBuf] . . m lo ca L ) rk count p )
+        = ok & ok ( lk_mulrow kit . . m lo ad ( vec_at [GkBuf] . . m lo ca row ) rk count p )
         = ok & ok ( __lm_mv m ( vec_at [LmW] . . m lo aup L ) 0 . . m lo ad 0 . m tn2d ne rk count p )
         = ok & ok ( lk_addv kit . m xnd . m tn2d n p )
     } {}
     = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count ) ? == kd 42 ( __lm_do_attn m p L count pos0 ) ( __lm_nc_ffn m p ( vec_at [LmW] . m w_up L ) ( vec_at [LmW] . m w_down L ) . m n_ff count )
-    = ok & ok ? cond ( lk_gateadd kit . m xd . m tmpd ( vec_at [GkBuf] . . m lo cg L ) ne count p ) ( lk_addv kit . m xd . m tmpd n p )
+    = ok & ok ? cond ( lk_gateadd kit . m xd . m tmpd ( vec_at [GkBuf] . . m lo cg row ) ne count p ) ( lk_addv kit . m xd . m tmpd n p )
     ? == at - . . m lo n_rec 1 {
         = ok & ok ( __lm_mv m . . m lo su 0 . . m lo inp 0 . m tmpd ne ne count p )
-        = ok & ok ( lk_loop_out kit . . m lo state . m xd . m tmpd . . m lo su_b ( vec_at [GkBuf] . . m lo ex k ) ne count p )
-        ? == k - . . m lo loops 1 { = ok & ok ( lk_copyat kit . m xd . . m lo state 0 n p ) } {}
+        = ok & ok ( lk_loop_out kit . . m lo state . m xd . m tmpd . . m lo su_b ( vec_at [GkBuf] . . m lo ex nth ) ne count p )
+        ? == k - . . m lo run 1 { = ok & ok ( lk_copyat kit . m xd . . m lo state 0 n p ) } {}
     } {}
     ^ ok
 }
@@ -10475,7 +10533,8 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_seg_enter m p ( __lm_ldev m L ) count )
         = kit . m kit
         ? . . m lo on {
-            = ok & ok ( __lm_do_block m p L count pos0 )
+            // (a loop this sequence does not run)
+            ? < ( __lm_do_loop m L ) . . m lo run { = ok & ok ( __lm_do_block m p L count pos0 ) } {}
             = L + L 1
             continue
         } {}
