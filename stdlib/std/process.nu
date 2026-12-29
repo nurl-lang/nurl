@@ -1555,6 +1555,9 @@ raw : ProcChildImpl {
     : i pid # i ( fork )
     ? < pid 0 { ^ -1 } {}
     ? == pid 0 {
+        // (as process_run and process_spawn: at its default in a child, though
+        // this process ignores it)
+        ( signal ( posix_const `SIGPIPE` ) # *u ( posix_const `SIG_DFL` ) )
         : i _e ( posix_execvp argv from )
         ( _exit # i32 127 )
     } {}
