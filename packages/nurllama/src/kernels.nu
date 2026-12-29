@@ -35,6 +35,9 @@ $ `siftkern.nu`
 // The type of 4-bit weights laid out by columns (LkW.gt; downkern.nu): no ggml type.
 : i LK_MX4_COLS 1039
 
+// f16 packed without loss (pbf.nu).
+: i LK_PBF 1041
+
 // A weight tensor on the device, in its GGUF form: `gt` the ggml type and
 // `q` its bytes (the quantised blocks — or, for the float types, the f32 /
 // f16 elements' bytes), and for the float types the same memory as f32
@@ -8549,3 +8552,6 @@ long long kb1 = ((cols / BLKEL_) * (ks + 1) / SPL) * BLKEL_;` )
     ST(y, yoff + gid, s);
 }` ( gk_grid * rows batch 256 ) 256 plan )
 }
+
+// (behind the switches it reads)
+$ `pbf.nu`
