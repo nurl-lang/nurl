@@ -353,6 +353,20 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
     | @splitOff _ _ _ c d n es hT haC haD hn =>
       have hold := h.val hy hl hT
       exact hold.node_sub (fun e he => List.mem_of_mem_drop he)
+  case lent k y z Ey Ez hy hly hmy hz hlz hmz hfl hk =>
+    cases he with
+    | lent hv hv' =>
+      have oy := h.val hy hly hv
+      have oz := h.val hz hlz hv'
+      cases k with
+      | roll _ => exact oy
+      | pair =>
+        refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+        cases hc
+        · exact oy
+        · exact oz
+      | inl _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact oy)
+      | inr _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact oy)
   all_goals first
     | (cases he <;> first
         | exact h.val (by assumption) (by assumption) (by assumption)
@@ -865,6 +879,17 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
       cases hc with
       | fst hc => exact h.slotTgt hM hy hl hs1 hc
       | snd hc => exact h.slotTgt hM hz0 hl0 hs2' hc
+  case lent k y z Ey Ez hy hly hmy hz hlz hmz hfl hk =>
+    cases he with
+    | lent hv hv' =>
+      cases k with
+      | roll _ => exact h.tgt hM hy hly hv hc
+      | pair =>
+        cases hc
+        · exact h.tgt hM hy hly hv ‹_›
+        · exact h.tgt hM hz hlz hv' ‹_›
+      | inl _ => cases hc; exact h.tgt hM hy hly hv ‹_›
+      | inr _ => cases hc; exact h.tgt hM hy hly hv ‹_›
   all_goals cases he
   all_goals first
     | (cases hc; done)
@@ -1687,6 +1712,20 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     | @splitOff _ _ t_eval c0 d0 k es hT haC haD hn =>
       have hGood := h _ _ _ _ hy hl (by simp [Rhs.vars]) hT
       exact hGood.1.node_sub (fun e he => List.mem_of_mem_drop he)
+  case lent k y z Ey Ez hy hly hmy hz hlz hmz hfl hk =>
+    cases he with
+    | lent hv hv' =>
+      have oy := (h _ _ _ _ hy hly (by simp [Rhs.vars]) hv).1
+      have oz := (h _ _ _ _ hz hlz (by simp [Rhs.vars]) hv').1
+      cases k with
+      | roll _ => exact oy
+      | pair =>
+        refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+        cases hc
+        · exact oy
+        · exact oz
+      | inl _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact oy)
+      | inr _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact oy)
   all_goals first
     | (cases he <;> first
         | exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1
@@ -2017,6 +2056,17 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         have hwsuf : ∀ x ∈ es.drop k, WFv t x := fun x hx => hes x (List.mem_of_mem_drop hx)
         have hWF : WFv (.vec t) (.node t m.nid (m.nid + 1) (es.drop k)) := WFv.node hwsuf
         exact (hWF.noHref hc).elim
+  case lent k y z Ey Ez hy hly hmy hz hlz hmz hfl hk =>
+    cases he with
+    | lent hv hv' =>
+      cases k with
+      | roll _ => exact (h _ _ _ _ hy hly (by simp [Rhs.vars]) hv).2 _ hc
+      | pair =>
+        cases hc
+        · exact (h _ _ _ _ hy hly (by simp [Rhs.vars]) hv).2 _ ‹_›
+        · exact (h _ _ _ _ hz hlz (by simp [Rhs.vars]) hv').2 _ ‹_›
+      | inl _ => cases hc; exact (h _ _ _ _ hy hly (by simp [Rhs.vars]) hv).2 _ ‹_›
+      | inr _ => cases hc; exact (h _ _ _ _ hy hly (by simp [Rhs.vars]) hv).2 _ ‹_›
   all_goals cases he
   all_goals first
     | (cases hc; done)

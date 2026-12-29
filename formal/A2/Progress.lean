@@ -203,6 +203,10 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
   | copyBor hy hl hm =>
     obtain ⟨v, hv, _⟩ := hi.bor_val hy hl (by rw [hm]; rfl) (by rw [hm]; decide)
     exact ⟨_, EvalR.copy hv⟩
+  | lent hy hly hmy hz hlz hmz =>
+    obtain ⟨v, hv, _⟩ := hi.bor_val hy hly (by rw [hmy]; rfl) (by rw [hmy]; decide)
+    obtain ⟨w, hw, _⟩ := hi.bor_val hz hlz (by rw [hmz]; rfl) (by rw [hmz]; decide)
+    exact ⟨_, EvalR.lent hv hw⟩
   | moveUp hy hl hm =>
     obtain ⟨T, hT, _⟩ := hi.own_val hy hl (by rw [hm]; rfl)
     exact ⟨_, EvalR.moveOwn hT⟩

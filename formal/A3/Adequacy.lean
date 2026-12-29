@@ -211,6 +211,7 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
   | copy hy => exact ⟨_, .copy hy, rfl, rfl, rfl⟩
   | borrowOwn hy => exact ⟨_, .borrowOwn hy, rfl, rfl, rfl⟩
   | borrowBor hy => exact ⟨_, .borrowBor hy, rfl, rfl, rfl⟩
+  | lent hy hz => exact ⟨_, .lent hy hz, rfl, rfl, rfl⟩
   | «at» hn hv he =>
     exact ⟨_, .at hn (VecOf.mix hv (hD _ false (.atC hv)) (hD _ false (.atD hv)))
       (Eval.mix he fun i hi => hD i false (.atI hi)), rfl, rfl, rfl⟩

@@ -257,6 +257,17 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
   | dup hv => exact ⟨h.slot hv, h⟩
   | borrowOwn hv => exact ⟨pkgOK_lend (h.slot hv), h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
+  | @lent k _ _ _ _ hv hw =>
+    refine ⟨?_, h⟩
+    cases k with
+    | roll _ => exact h.slot hv
+    | pair =>
+      refine pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+      cases hc
+      · exact h.slot hv
+      · exact h.slot hw
+    | inl _ => exact pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
+    | inr _ => exact pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
   | «at» hn hv _ => exact ⟨pkgOK_lend (pkgOK_elem (h.vecOf hB hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgOK_view P _ _ _, h⟩
   | @slit bs _ =>

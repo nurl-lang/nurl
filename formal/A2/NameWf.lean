@@ -301,6 +301,11 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
       ⟨[], Keeps.refl Γ []⟩⟩
   | copyBor hy hl hm =>
     exact ⟨hn, fun _ h => (hn _ _ hy hl (Or.inl (nonint h (Or.inl hm))) :), ⟨[], Keeps.refl Γ []⟩⟩
+  | lent hy hly hmy hz hlz hmz _ _ =>
+    refine ⟨hn, fun _ _ d hd b t hk => ?_, ⟨[], Keeps.refl Γ []⟩⟩
+    rcases mem_lentE_vdeps hmy hmz hd with ⟨h, hd⟩ | ⟨h, hd⟩
+    · exact hn _ _ hy hly (Or.inl h) d hd b t hk
+    · exact hn _ _ hz hlz (Or.inl h) d hd b t hk
   | moveUp hy hl _ _ _ _ hty _ =>
     refine ⟨hn.moved hy, fun _ _ => own_named (moved_named hn hy hl (by rw [hty]; simp)),
       ⟨_, Keeps.moved Γ hy⟩⟩

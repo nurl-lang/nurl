@@ -3919,6 +3919,75 @@ theorem RhsT.ren (h : S.OK) (hab : S.AbsOK Γa) (hfo : FreshOK Γa) {Fa : List V
     have he : S.liftE x { Ey with dtor := false, dbind := false } =
         { S.liftE y Ey with dtor := false, dbind := false } := by simp [liftE, heldA, hm]
     rw [he]; exact EntryWeaker.refl _
+  | @lent k y z Ey Ez hy hly hmy hz hlz hmz hfl hk =>
+    -- AGORA-1644: two borrows lifted, one after the other: what the lift adds
+    -- to each (what the arguments hold) it adds to the literal, no fresh borrow
+    have hc1 := canon_some h hy (hvs y (by simp [Rhs.vars]))
+    have hc2 := canon_some h hz (hvs z (by simp [Rhs.vars]))
+    have hr1 : Ey.mode ≠ .rootb := by rw [hmy]; simp
+    have hr2 : Ez.mode ≠ .rootb := by rw [hmz]; simp
+    have ht1 : (S.liftE y Ey).ty = Ey.ty := liftE_ty y hr1
+    have ht2 : (S.liftE z Ez).ty = Ez.ty := liftE_ty z hr2
+    refine ⟨_, RhsT.lent hc1 (by rw [subE_live, liftE_live]; exact hly) (by rw [subE_mode, liftE_mode y hr1, hmy]; rfl)
+      hc2 (by rw [subE_live, liftE_live]; exact hlz) (by rw [subE_mode, liftE_mode z hr2, hmz]; rfl)
+      (by rw [subE_ty, subE_ty, ht1, ht2]; exact hfl) (by rw [subE_ty, ht1]; exact hk), fun x => ?_⟩
+    have e : lentE k (S.subE (S.liftE y Ey)) (S.subE (S.liftE z Ez)) =
+        S.subE (lentE k (S.liftE y Ey) (S.liftE z Ez)) := by
+      simp only [lentE, subE, Entry.lends, ht1, ht2]
+      cases k <;> by_cases h1 : Ey.ty = .int <;> by_cases h2 : Ez.ty = .int <;> simp [h1, h2]
+    rw [e]
+    -- a part's dependencies, lifted, are among the lifted ones of the literal
+    have sub : ∀ {E : Entry} {D X : List Dep}, X ⊆ S.A →
+        E.lends (rds S.ρ D ++ X) ⊆ rds S.ρ (E.lends D) ++ S.A := by
+      intro E D X hX d hd
+      obtain ⟨hn, hd⟩ := Entry.mem_lends hd
+      rw [Entry.lends_eq hn]
+      rcases List.mem_append.mp hd with h | h
+      · exact List.mem_append_left _ h
+      · exact List.mem_append_right _ (hX h)
+    have join : ∀ {A B C D : List Dep}, A ⊆ rds S.ρ C ++ S.A → B ⊆ rds S.ρ D ++ S.A →
+        A ++ B ⊆ rds S.ρ (C ++ D) ++ S.A := by
+      intro A B C D hA hB d hd
+      rw [rds, List.map_append]
+      rcases List.mem_append.mp hd with h | h
+      · rcases List.mem_append.mp (hA h) with h | h
+        · exact List.mem_append_left _ (List.mem_append_left _ h)
+        · exact List.mem_append_right _ h
+      · rcases List.mem_append.mp (hB h) with h | h
+        · exact List.mem_append_left _ (List.mem_append_right _ h)
+        · exact List.mem_append_right _ h
+    have path : ∀ {E : Entry} (v : Var), E.mode = .bor → (S.liftE v E).ty = E.ty →
+        (S.liftE v E).lends (S.liftE v E).path ⊆ rds S.ρ (E.lends E.path) ++ S.A := by
+      intro E v hm ht
+      have : (S.liftE v E).lends = E.lends := by funext D; simp only [Entry.lends, ht]
+      rw [this]; simp only [liftE, hm, reduceCtorEq, ↓reduceIte]
+      refine sub ?_
+      split
+      · exact List.nil_subset _
+      · exact List.Subset.refl _
+    have held : ∀ {E : Entry} (v : Var), E.mode = .bor → (S.liftE v E).ty = E.ty →
+        (S.liftE v E).lends (S.liftE v E).held ⊆ rds S.ρ (E.lends E.held) ++ S.A := by
+      intro E v hm ht
+      have : (S.liftE v E).lends = E.lends := by funext D; simp only [Entry.lends, ht]
+      rw [this]; simp only [liftE, hm, reduceCtorEq, ↓reduceIte]
+      exact sub (List.Subset.trans (ownHeld_sub _ _ _) (S.heldA_sub _))
+    -- (what a shape around the first part alone takes of the second is nothing)
+    have snd : ∀ {C D : List Dep}, C ⊆ rds S.ρ D ++ S.A → k.snd C ⊆ rds S.ρ (k.snd D) ++ S.A := by
+      intro C D h; cases k <;> first | exact h | exact List.nil_subset _
+    refine S.subE_weaker (EntryWeaker.mk' ?_ ?_ ?_ ?_ (fun _ => ?_) ?_ (fun h => by cases h) ?_ ?_ ?_ ?_ ?_)
+    · rw [liftE_ty x (by simp [lentE])]; simp [lentE, ht1, ht2]
+    · rw [liftE_mode x (by simp [lentE])]; rfl
+    · simp [Entry.fixed, lentE]
+    · rw [liftE_live]; rfl
+    · have := join (path y hmy ht1) (snd (path z hmz ht2))
+      simpa [liftE, lentE, Mode.ownSlot] using this
+    · have := join (held y hmy ht1) (snd (held z hmz ht2))
+      simpa [liftE, lentE, Mode.ownSlot, heldA] using this
+    · rw [liftE_dbind h x]; simp [lentE]
+    · intro h; simp [liftE, lentE] at h
+    · intro h; cases h
+    · intro _ _ _ h; simp [liftE, lentE] at h
+    · intro _ _ h; simp [liftE, lentE] at h
   | @moveUp y Ey ms q q' hy hl hm hyF _ hds hty hle hof =>
     have hpy : S.isPi y = false := hvs y (by simp [Rhs.vars])
     have hc : S.canon Γa (S.ρ y) = some (S.subE (S.liftE y Ey)) := canon_some h hy hpy

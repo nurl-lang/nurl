@@ -368,6 +368,12 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
     exact app _ _ (hderive y Ey .self hy hl hn') (hheld y Ey hy hl hn')
   | @copyBor y Ey hy hl hm =>
     exact ⟨h, fun _ => rfl, same, fun _ hn r hr => h y _ hy hl hn r hr⟩
+  | @lent k y z Ey Ez hy hly hmy hz hlz hmz _ _ =>
+    refine ⟨h, fun _ => rfl, same, fun _ _ r hr => ?_⟩
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
+    rcases mem_lentE_vdeps hmy hmz hd with ⟨hn, hd⟩ | ⟨hn, hd⟩
+    · exact h y _ hy hly (Or.inl hn) _ (List.mem_map_of_mem hd)
+    · exact h z _ hz hlz (Or.inl hn) _ (List.mem_map_of_mem hd)
   | @moveUp y Ey ms q q' hy hl hm _ _ _ hty _ =>
     have hwf : CtxWF (A2.setE (kill .replace false y Γ) y { Ey with live := false, dtor := false }) :=
       h.moveOut hy .replace false

@@ -131,6 +131,14 @@ theorem inferRhs2_supported {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {
       · cases h
     · cases h
   | slit n => simp only [inferRhs2] at h; cases h; exact hs
+  | lent k y z =>
+    simp only [inferRhs2] at h; split at h
+    · split at h
+      · split at h
+        · cases h; exact hs
+        · cases h
+      · cases h
+    · cases h
   | fold y σ =>
     simp only [inferRhs2] at h; split at h
     · split at h
@@ -968,6 +976,8 @@ def _root_.A2.Rhs.keeps : Rhs → Bool
   | .borrow _ | .at _ _ | .view _ | .sat _ _ | .fst _ | .snd _ | .getl _ | .getr _ => true
   -- (AGORA-1738: an `Arc`'s payload lent, a new share of one)
   | .arcGet _ | .arcClone _ => true
+  -- (AGORA-1644: a literal of lent parts)
+  | .lent _ _ _ => true
   | _ => false
 
 /-- AGORA-1075: such a right-hand side's context after is the context

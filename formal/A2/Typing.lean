@@ -1589,6 +1589,21 @@ def CapsOK (Γ : Ctx) (F : List Var) (D : List Dep) (cs : List (Var × PMode × 
        c.2.2 = .vec s ∧ s.holdsView = false ∧ (∀ d ∈ D, d.root ≠ c.1) ∧
        ∀ c' ∈ cs, ∀ d ∈ (argE Γ c'.1).held, d.root ≠ c.1)
 
+/-- AGORA-1644: what a part of entry `E` brings into a literal of lent parts
+    (`RhsT.lent`), of `D` (its path, or what it holds): a number nothing. -/
+def Entry.lends (E : Entry) (D : List Dep) : List Dep := if E.ty = .int then [] else D
+
+theorem Entry.lends_sub (E : Entry) (D : List Dep) : E.lends D ⊆ D := by
+  unfold Entry.lends; split
+  · exact List.nil_subset _
+  · exact List.Subset.refl _
+
+/-- AGORA-1644: the entry of a literal of lent parts. -/
+def lentE (k : Shape) (Ey Ez : Entry) : Entry :=
+  ⟨k.ty Ey.ty Ez.ty, .bor, true, Ey.lends Ey.path ++ k.snd (Ez.lends Ez.path),
+    Ey.lends Ey.held ++ k.snd (Ez.lends Ez.held),
+    false, false, false, false⟩
+
 inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
   | expr {e : Expr} : ExprT Γ e → RhsT Γ F (.expr e) intE Γ
   | new {t : Ty} : (Ty.vec t).ok = true →  -- (A2-drop.3b: its elements hold no destructor value)
@@ -1662,6 +1677,14 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       -- ... and held-fresh if what `y` holds is
       (hh : h = true → HeldSrc Γ y := by fresh_src) →
       RhsT Γ F (.view y) ⟨.slice t, .bor, true, derive y E .view, E.held, false, false, f, h⟩ Γ
+  /-- AGORA-1644: a literal of lent parts: a borrow of all that its two parts
+      borrow, holding what they hold. A part that owns is borrowed first
+      (`borrow`), so a change of it ends the literal as it ends any borrow. -/
+  | lent {k : Shape} {y z : Var} {Ey Ez : Entry} :
+      Γ y = some Ey → Ey.live = true → Ey.mode = .bor →
+      Γ z = some Ez → Ez.live = true → Ez.mode = .bor →
+      Ey.ty.sliceFlat = true ∧ Ez.ty.sliceFlat = true → k.okB Ey.ty = true →
+      RhsT Γ F (.lent k y z) (lentE k Ey Ez) Γ
   /-- AGORA-980: a literal's text handed back as a view: a fresh static
       block's, valid with no dependency and holding nothing (`ValOK.sview`). -/
   | slit {bs : List Nat} :
@@ -2010,7 +2033,37 @@ theorem RhsT.getr_unfresh {Γ : Ctx} {F : List Var} {y : Var} {E : Entry} {a b :
     yet: it runs no destructor (only `letd` arms a binding). -/
 theorem RhsT.dtor_false {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (h : RhsT Γ F r E Γ1) :
     E.dtor = false ∧ E.dbind = false := by
-  cases h <;> simp
+  cases h <;> simp [lentE]
+
+theorem bor_vdeps (E : Entry) (h : E.mode = .bor) : E.vdeps = E.path ++ E.held := by
+  simp [Entry.vdeps, h, Mode.ownSlot]
+
+theorem lentE_vdeps {k : Shape} {Ey Ez : Entry} :
+    (lentE k Ey Ez).vdeps =
+      (Ey.lends Ey.path ++ k.snd (Ez.lends Ez.path)) ++ (Ey.lends Ey.held ++ k.snd (Ez.lends Ez.held)) :=
+  bor_vdeps _ rfl
+
+/-- What a part lends, of what it depends on, is of a type that is no number. -/
+theorem Entry.mem_lends {E : Entry} {D : List Dep} {d : Dep} (h : d ∈ E.lends D) : E.ty ≠ .int ∧ d ∈ D := by
+  unfold Entry.lends at h
+  by_cases ht : E.ty = .int
+  · rw [ite_eq_left ht] at h; cases h
+  · rw [ite_eq_right ht] at h; exact ⟨ht, h⟩
+
+theorem Entry.lends_eq {E : Entry} {D : List Dep} (ht : E.ty ≠ .int) : E.lends D = D := ite_eq_right ht
+
+/-- A dependency of the literal is one of a part of it that is no number. -/
+theorem mem_lentE_vdeps {k : Shape} {Ey Ez : Entry} (hy : Ey.mode = .bor) (hz : Ez.mode = .bor) {d : Dep}
+    (h : d ∈ (lentE k Ey Ez).vdeps) :
+    (Ey.ty ≠ .int ∧ d ∈ Ey.vdeps) ∨ (Ez.ty ≠ .int ∧ d ∈ Ez.vdeps) := by
+  rw [lentE_vdeps] at h; rw [bor_vdeps _ hy, bor_vdeps _ hz]
+  rcases List.mem_append.mp h with h | h <;> rcases List.mem_append.mp h with h | h
+  · exact Or.inl ⟨(Entry.mem_lends h).1, List.mem_append_left _ (Entry.mem_lends h).2⟩
+  · have h := k.snd_sub _ h
+    exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_left _ (Entry.mem_lends h).2⟩
+  · exact Or.inl ⟨(Entry.mem_lends h).1, List.mem_append_right _ (Entry.mem_lends h).2⟩
+  · have h := k.snd_sub _ h
+    exact Or.inr ⟨(Entry.mem_lends h).1, List.mem_append_right _ (Entry.mem_lends h).2⟩
 
 theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT Γ F r E Γ1) :
     (E.mode = .own ∨ E.mode = .bor) ∧ E.live = true := by
@@ -2028,6 +2081,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | atIdx => exact ⟨Or.inr rfl, rfl⟩
   | view => exact ⟨Or.inr rfl, rfl⟩
   | slit => exact ⟨Or.inr rfl, rfl⟩
+  | lent => exact ⟨Or.inr rfl, rfl⟩
   | @sat _ _ _ t => cases t <;> exact ⟨Or.inr rfl, rfl⟩
   | @pop _ _ t => cases t <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
   | @remove _ _ _ t => cases t <;> first | exact ⟨Or.inl rfl, rfl⟩ | exact ⟨Or.inr rfl, rfl⟩
@@ -5442,6 +5496,7 @@ def Rhs.vars : Rhs → List Var
   | .expr e => e.vars
   | .new _ => []
   | .slit _ => []
+  | .lent _ y z => [y, z]
   | .undef _ => []
   | .var y => [y]
   | .borrow y => [y]

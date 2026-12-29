@@ -88,6 +88,8 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | copy hy => exact ⟨hb, fun _ => hb _ _ hy⟩
   | borrowOwn _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | borrowBor hy => exact ⟨hb, fun _ => hb _ _ hy⟩
+  | @lent k _ _ _ _ hy hz =>
+    exact ⟨hb, fun _ => by cases k <;> simp [hb _ _ hy, hb _ _ hz]⟩
   | «at» _ _ _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | view _ => exact ⟨hb, fun _ => rfl⟩
   | slit _ => exact ⟨hb.of_st rfl, fun _ => rfl⟩

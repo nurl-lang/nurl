@@ -195,6 +195,17 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
   | dup hv => exact ⟨h.slot hv, h⟩
   | borrowOwn hv => exact ⟨(h.slot hv).lend, h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
+  | @lent k _ _ _ _ hv hv' =>
+    refine ⟨?_, h⟩
+    cases k with
+    | roll _ => exact h.slot hv
+    | pair =>
+      refine ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_)
+      cases hc
+      · exact h.slot hv
+      · exact h.slot hv'
+    | inl _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
+    | inr _ => exact ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => by cases hc; exact h.slot hv)
   | «at» hn hv _ => exact ⟨((h.vecOf hM hv).child (Child.elem (List.getElem_mem hn))).lend, h⟩
   | view _ => exact ⟨lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h), h⟩
   | slit _ => exact ⟨lf (fun _ _ _ _ _ h => by cases h) (fun _ h => by cases h), h.of_st rfl⟩

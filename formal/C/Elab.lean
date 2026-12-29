@@ -4571,6 +4571,23 @@ def fieldCopyB (c : Ctx) (dest y : Nat) : Bool :=
      | none => false)
   | none => false
 
+/-- (AGORA-1644, the translator's `__lent_lit`) Is the literal bound to `dest`
+    one of lent parts? Handed back as it is by a function whose result is a
+    lend on every call: what it names is its caller's, so nothing moves into
+    it, and it is a borrow of all that they are (A2's `Rhs.lent`). (Not a
+    struct with a destructor, which has an owner.) -/
+def lentLitB (c : Ctx) (dest : Nat) : Bool :=
+  c.resLent && (c.cl.dtorF (tyD c.rvars dest kEmpty)).isNone && aggRet c.body (c.body.length + 1) dest
+
+/-- (AGORA-1644, the translator's `__lent_rhs`) A literal's right-hand side as
+    one of lent parts. -/
+def lentRhs : Rhs → Rhs
+  | .pair y z => .lent .pair y z
+  | .inl y b => .lent (.inl b) y y
+  | .inr a y => .lent (.inr a) y y
+  | .fold y σ => .lent (.roll σ) y y
+  | r => r
+
 /-- An operand of a literal bound to `dest` (`__field_var`): its variable,
     or, where nurlc copies it into the literal, a fresh variable and the
     copy that gives it its value (bound around the statement, `wrapCopies`).
@@ -4593,6 +4610,10 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
   -- (AGORA-1639: a global set at start, a share of its own)
   | none => do pure (← globTemp c op, [])
   | some y => do
+  -- (AGORA-1644) a literal of lent parts: a borrow of what it names
+  if lentLitB c dest then do
+    let cv ← M.fresh
+    return (cv, [(cv, .var (c.var y), .skip)])
   -- (AGORA-1187) a slice literal's binding given to a struct literal's
   -- field of a slice of numbers: copied in (`__field_var`, nurlc's
   -- __nurl_clone_sl); the binding keeps its own buffer
@@ -5258,7 +5279,7 @@ def scalarPayloadB (rvars : VTab) (n : W) (more : List W) : Bool :=
 /-- A literal given a variable (`__rhs`'s `agg`, step 7): an option's
     (`T`/`F`, of a variable of an option type) or a struct's (`-`), with
     the copies nurlc makes of its operands (`fieldVarS`, AGORA-1009). -/
-def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
+def aggInS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
     M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt)) :=
   -- (step 7) a literal, given a variable: an option's (`T`/`F`, of a
   -- variable of an option type) or a struct's (`-`)
@@ -5440,6 +5461,15 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
         | some .int, n :: more => if scalarPayloadB c.rvars n more then pure ([], .expr .any, []) else M.fail
         | _, _ => M.fail
       else M.fail
+
+/-- (the translator's `__rhs`) A literal, `aggInS`'s; one of lent parts
+    (`lentLitB`) as such. -/
+def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
+    M (List (Nat × Rhs) × Rhs × List (Nat × Rhs × Stmt)) := do
+  let r ← aggInS c w1 rest dest
+  if (dest.mapK (lentLitB c)).getD false then
+    pure (r.1.mapK (fun e => (e.1, lentRhs e.2)), lentRhs r.2.1, r.2.2)
+  else pure r
 
 /-- `rhsS`, a literal by `aggS`: the bindings first (`pre`), the right-hand
     side, and the copies bound around the statement (`wrapCopies`). -/
@@ -7292,6 +7322,20 @@ def elemTempB (body : List (List W)) (k : Nat) : Bool :=
   | some (_ :: _ :: h :: f :: _) => h == kCall && (prefixN vecAtB (wordOf f) || prefixN arcGetB (wordOf f))
   | _ => false
 
+/-- (AGORA-1644, the translator's `__unlinked`) Is what holds the result `x` of
+    a call a binding that codegen linked to no owner, `x` itself or the one
+    that takes it on by `use`? A store replacing an owner hands it nothing, and
+    ends the borrow, as A2's `assign` does. -/
+def unlinkedB (c : Ctx) (x : Option Nat) : Bool :=
+  match x with
+  | none => false
+  | some x => bitB (baseFlags c.rvars x) 12 ||
+    (match c.body.findK? (fun l => match l with
+        | w0 :: _ :: h2 :: op :: _ => w0 == kLet && h2 == kUse && vref op == some x
+        | _ => false) with
+      | some (_ :: y :: _) => ((idOf y).mapK fun y => bitB (baseFlags c.rvars y) 12).getD false
+      | _ => false)
+
 /-- (the translator's `__lent_taken`) A call of `f`, whose result lends an
     argument whole (`lendsWholeB`), with arguments `args`, binding core
     variable `x` (none: an `eval`): is it one where A2's reading - a view of
@@ -7302,9 +7346,15 @@ def elemTempB (body : List (List W)) (k : Nat) : Bool :=
     callee that neither takes nor changes it, dropped, or handed back where
     the function's own result is lent. With `unl` (`vec_at`'s element,
     AGORA-1301) a binding is a view whatever its flag, the element is not
-    handed back (AGORA-1644: but a struct of numbers alone, copied), and (AGORA-1716) an argument may be a field of a variable,
-    or of an element lent so. -/
+    handed back (AGORA-1644: but a struct of numbers alone, copied), and
+    (AGORA-1716) an argument may be a field of a variable, or of an element
+    lent so. (AGORA-1644) The result of a function that lends on every call
+    (`lit`) is a view whatever its binding's flag, too: a field of it is read
+    where the callee reads it, and what a `match` binds of it as it is. -/
 def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool := false) : Bool :=
+  let sm := sumOf c.tops f
+  let lit := !unl && sm.val kRetBorrow == some [49] && (sm.val kRetAlias).isNone && sm.val kRetdyn != some [49]
+  let loose := lit && unlinkedB c x
   let lk := ((sumOf c.tops f).val kLkind).getD []
   let argsOk := (idxFrom 0 args).allK fun (j, op) =>
     match lk[j]? with
@@ -7315,7 +7365,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
         | some src =>
           (c.kind src != some 2 || (unl && elemTempB c.body src)) && c.kind src != some 3 &&
             (unl || (vref op).isSome) &&
-            !(c.body.anyK fun l => match l with
+            (loose || !c.body.anyK fun l => match l with
               | w0 :: w1 :: _ => w0 == kAssign && withinB (wordOf op) (wordOf w1)
               | _ => false)
     | none => true
@@ -7324,7 +7374,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
   | some x0 =>
     -- (bound as a view: a destination with the owning flag takes the result
     -- as its own, which nurlc copies or hands over)
-    if !unl && bitB (baseFlags c.rvars x0) 12 then false else
+    if !unl && !lit && bitB (baseFlags c.rvars x0) 12 then false else
     -- the variables holding the result: `x`, and what binds it by `use`
     let step (hold : List Nat) : Option (List Nat) :=
       c.body.foldlM (fun h l => match l with
@@ -7333,9 +7383,15 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
             match vref op, idOf yw with
             | some src, some y =>
               if h.containsK src then
-                if !unl && bitB (baseFlags c.rvars y) 12 then none
+                if !unl && !lit && bitB (baseFlags c.rvars y) 12 then none
                 else if h.containsK y then some h else some (h ++ [y])
               else some h
+            | _, _ => some h
+          -- (what a `match` binds of a literal of lent parts, but a number)
+          else if lit && w0 == kLet && h2 == kPayload then
+            match vref op, idOf yw with
+            | some src, some y =>
+              if h.containsK src && !h.containsK y && !intTy (tyD c.rvars y kEmpty) then some (h ++ [y]) else some h
             | _, _ => some h
           else some h
         | _ => some h) hold
@@ -7369,7 +7425,8 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 else if k == 3 && w0 == kLet && lw ≥ 4 && w2 == kUse then
                   !unl || !slash || ((idOf w1).mapK fun y => intTy (tyD c.rvars y kEmpty)).getD false
                 -- (…or read by an operator)
-                else if unl && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
+                else if lit && !slash && ((k == 1 && w0 == kMatch) || (k == 3 && w0 == kLet && w2 == kPayload)) then true
+                else if (unl || lit) && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
                 else if k == 1 && w0 == kDrop then true
                 else if k == 1 && w0 == kRet && !unl && c.resLent then true
                 -- (a number field of it, handed back, is a number: AGORA-1738)
@@ -7385,7 +7442,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                     else none
                   match ci with
                   | some ci =>
-                    if (unl || !slash) && k ≥ ci + 2 then
+                    if (unl || lit || !slash) && k ≥ ci + 2 then
                       let cf := l.getD ci 0
                       let aj := k - (ci + 2)
                       let sm := sumOf c.tops cf
@@ -10826,7 +10883,7 @@ def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
     binding is an owner, or no value a marked parameter takes.) -/
 def rhsLent (B : List Var) : Rhs → Bool
   | .var y => B.containsK y
-  | .getl _ | .getr _ | .fst _ | .snd _ | .at _ _ | .sat _ _ | .borrow _ => true
+  | .getl _ | .getr _ | .fst _ | .snd _ | .at _ _ | .sat _ _ | .borrow _ | .lent _ _ _ => true
   | _ => false
 
 /-- AGORA-1528: a call's arguments, from the `i`th on, each one at a marked

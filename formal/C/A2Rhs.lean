@@ -216,6 +216,13 @@ def inferRhs2 (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry �
     | none => none
   -- AGORA-980: a literal's text handed back as a view, valid with no dependency
   | .slit _ => some (⟨.slice .int, .bor, true, [], [], false, false, false, false⟩, Γ)
+  -- AGORA-1644: a literal of lent parts
+  | .lent k y z => match liveE2 Γ y with
+    | some Ey => match liveE2 Γ z with
+      | some Ez => if decide (Ey.mode = .bor) && decide (Ez.mode = .bor) && Ey.ty.sliceFlat && Ez.ty.sliceFlat &&
+          k.okB Ey.ty then some (lentE k Ey Ez, Γ) else none
+      | none => none
+    | none => none
   | .pop y => match liveE2 Γ y with
     | some E => match vecElem2 E.ty with
       | some t => if canDoB2 E.mode .drop && decide (y ∉ F) && dtorSafeB D Γ .drop t.holdsView y && ownFreeB y E then
@@ -266,6 +273,22 @@ theorem inferRhs2_sound {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
     · cases h
   | slit n =>
     simp only [inferRhs2] at h; cases h; exact .slit
+  | lent k y z =>
+    simp only [inferRhs2] at h
+    split at h
+    · rename_i Ey hEy
+      obtain ⟨hy, hly⟩ := liveE2_some hEy
+      split at h
+      · rename_i Ez hEz
+        obtain ⟨hz, hlz⟩ := liveE2_some hEz
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          obtain ⟨⟨⟨⟨hmy, hmz⟩, h1⟩, h2⟩, hk⟩ := hc
+          cases h; exact .lent hy hly hmy hz hlz hmz ⟨h1, h2⟩ hk
+        · cases h
+      · cases h
+    · cases h
   | var y =>
     simp only [inferRhs2] at h
     split at h
