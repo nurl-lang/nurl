@@ -2663,7 +2663,7 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
     uint64_t neg = *at == '-', v, bits, unit = 10000000000000000U;
     __m128i x, z;
     int c = 0, r = 0, dots;
-    uint32_t lead = 0;
+    uint32_t lead, u = 0x30303030U;
     n -= (long long)neg;
     at += neg;
     if ((unsigned long long)n - 1 > 18) return 0;
@@ -2671,6 +2671,7 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
     if (n >= 16) {
         x = _mm_loadu_si128((const __m128i *)(at + n - 16));
         c = (int)n - 16;
+        memcpy(&u, at, 4);
     } else x = nurl__right16(at, n);
     dots = _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8('.')));
     if (dots) {
@@ -2682,30 +2683,29 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
         x = _mm_or_si128(_mm_andnot_si128(m, x),
                          _mm_and_si128(m, _mm_or_si128(_mm_slli_si128(x, 1), _mm_cvtsi32_si128('0'))));
         unit = 1000000000000000U;
-        if (n == 1) return 0;
+    } else if (c) {
+        /* The point is among the bytes before these, or nowhere. */
+        int k = 0;
+        while (k < c && at[k] != '.') k++;
+        if (k < c) {
+            r = 15 + c - k;
+            u = (u & ((1U << (8 * k)) - 1)) << 8 | (u & ~((2U << (8 * k + 7)) - 1)) | '0';
+        }
     }
     z = _mm_sub_epi8(x, _mm_set1_epi8('0'));
     if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(z, _mm_set1_epi8(10)), z))) return 0;
-    if (c) {
-        uint32_t u;
-        memcpy(&u, at, 4);
-        if (!dots) {
-            /* The point is among these, or nowhere. */
-            int k = 0;
-            while (k < c && at[k] != '.') k++;
-            if (k < c) {
-                r = 15 + c - k;
-                u = (u & ((1U << (8 * k)) - 1)) << 8 | (u & ~((2U << (8 * k + 7)) - 1)) | '0';
-            }
-        }
-        /* (a byte that is no digit borrows from the next one, but shows itself) */
-        u = (u - 0x30303030U) << (8 * (4 - c));
-        if (((u + 0x76767676U) | u) & 0x80808080U) return 0;
-        u = (u * 10 + (u >> 8)) & 0x00ff00ffU;
-        lead = (u * 100 + (u >> 16)) & 0xffffU;
-    }
+    /* The `c` bytes before them, none to three: no branch asks how many, since
+     * nothing foretells it. (A byte that is no digit borrows from the next one,
+     * but shows itself.) */
+    u = (uint32_t)((uint64_t)(u - 0x30303030U) << (8 * (4 - c)));
+    if (((u + 0x76767676U) | u) & 0x80808080U) return 0;
+    u = (u * 10 + (u >> 8)) & 0x00ff00ffU;
+    lead = (u * 100 + (u >> 16)) & 0xffffU;
     v = nurl__number16(z) + lead * unit;
-    if (__builtin_expect(v == 0, 0)) bits = 0;
+    if (__builtin_expect(v == 0, 0)) {
+        if (n == 1 && dots) return 0;                /* "." */
+        bits = 0;
+    }
     else if (__builtin_expect(!nurl__tenth_once(v, r, &bits), 0)) return 0;
     bits |= neg << 63;
     memcpy(out, &bits, 8);
@@ -3012,7 +3012,7 @@ int nurl_cpu_x86_v3(void);
 #define NURL__FLOAT_PLAIN(name, json) \
     static double name(const char *p, long long n) { \
         double v; \
-        return p && n > 0 && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
+        return (unsigned long long)n - 1 < 20 && p && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
     }
 __attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_plain_v3, 0)
 __attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_plain_v1, 0)
