@@ -114,8 +114,9 @@ if (gid < count * n) {
 
 // ── the Gated DeltaProduct ──────────────────────────────────────────
 //
-// `x` is the conv's output, C = h·dk·(1 + r) + r·h·dv values a position:
-//   [q (h·dk) | k_1 … k_r (h·dk each) | v_1 … v_r (h·dv each)]
+// `x` is the conv's output, C = hk·dk·(1 + r) + r·h·dv values a position:
+//   [q (hk·dk) | k_1 … k_r (hk·dk each) | v_1 … v_r (h·dv each)]
+// (hk key heads, each read by h / hk value heads next to each other)
 // `bt` the gates' projection, h a delta rule (r·h a position, rule by
 // rule), `al` the decay's (h a position), `dt` its bias and `A` its rate
 // (negative), h each; `st` the state, h matrices of dk × dv. A position,
@@ -130,9 +131,10 @@ if (gid < count * n) {
 //   δ_u = σ(bt_u) · (v_u − a_u − Σ_{w<u} G_uw · δ_w)
 //   o   = decay · Σ s·q + Σ_u (q·k_u) · δ_u
 //   s  ← decay · s + Σ_u k_u · δ_u
-// CUDA with dk = 128: four threads share a column, each with 32 of its rows
-// in registers for the whole batch, the partial sums joined by shuffles. Elsewhere
-// a thread a column runs the rules as they are written above.
+// CUDA with dk = 128 or 64: dk / 32 threads share a column, each with 32 of
+// its rows in registers for the whole batch, the partial sums joined by
+// shuffles. Elsewhere a thread a column runs the rules as they are written
+// above.
 // `keep`, `sk` and `sfrom` are lk_deltanet's.
 
 // `ws`: room for a chunk's prepared numbers, lk_gdp_ws(r) a position and head
@@ -142,17 +144,17 @@ if (gid < count * n) {
 // The most rules a position may have (what lk_gdp's text is built for).
 : i LK_GDP_MAX 4
 
-@ lk_gdp GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A f dmin GkBuf st GkBuf o GkBuf ws i h i dk i dv i r i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
-    ? | < r 1 > r LK_GDP_MAX { ^ F } {}
+@ lk_gdp GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A f dmin GkBuf st GkBuf o GkBuf ws i h i hk i dk i dv i r i batch GkBuf sk i keep i sfrom inout ( Vec GkLaunch ) plan → b {
+    ? | | | < r 1 > r LK_GDP_MAX < hk 1 != 0 % h hk { ^ F } {}
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `bt` bt ) ( gk_call_dev_in c `al` al )
     ( gk_call_dev_in c `dt` dt ) ( gk_call_dev_in c `A` A ) ( gk_call_dev c `st` st ) ( gk_call_dev c `o` o )
-    ( gk_call_i64 c `nh` h ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv ) ( gk_call_i64 c `nr` r )
+    ( gk_call_i64 c `nh` h ) ( gk_call_i64 c `hk` hk ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv ) ( gk_call_i64 c `nr` r )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `dmin` dmin )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
     : String psf ( _lk_psfrom c sk sfrom )
-    ? & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        ? & & & ( gk_buf_ok ws ) >= batch 8 == 0 % dv 32 == keep 0 {
+    ? & | == dk 128 == dk 64 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ? & & & & & == dk 128 == h hk ( gk_buf_ok ws ) >= batch 8 == 0 % dv 32 == keep 0 {
             : ~ GkCall d ( gk_call_new )
             ( gk_call_dev_in d `x` x ) ( gk_call_dev_in d `bt` bt ) ( gk_call_dev_in d `al` al ) ( gk_call_dev_in d `dt` dt ) ( gk_call_dev_in d `A` A ) ( gk_call_dev d `w` ws )
             ( gk_call_i64 d `nh` h ) ( gk_call_i64 d `dk` dk ) ( gk_call_i64 d `dv` dv ) ( gk_call_i64 d `nr` r ) ( gk_call_i64 d `batch` batch ) ( gk_call_f64 d `dmin` dmin )
@@ -167,21 +169,24 @@ if (gid < count * n) {
             ( string_push_int bn r )
             ^ ( _lk_rec kit e ( string_data bn ) ( string_data ( string_concat bsf ( __lk_gdp_block r ) ) ) * h / dv 32 128 plan )
         } {}
-        : String nm ( string_from `nl_gdp4_` )
+        : i parts / dk 32
+        : String nm ( string_from `nl_gdp` )
+        ( string_push_int nm parts )
+        ( string_push_char nm 95 )
         ( string_push_int nm r )
-        ^ ( _lk_rec kit c ( string_data nm ) ( string_data ( string_concat psf ( __lk_gdp_body r ) ) ) ( gk_grid * * h dv 4 128 ) 128 plan )
+        ^ ( _lk_rec kit c ( string_data nm ) ( string_data ( string_concat psf ( __lk_gdp_body r parts ) ) ) ( gk_grid * * h dv parts 128 ) 128 plan )
     } {}
     ^ ( _lk_ew kit c `nl_gdp` ( string_data ( string_concat psf ( string_from `if (gid < nh * dv) {
     long long hd = gid / dv;
     long long j = gid % dv;
-    long long C = nh * dk * (1 + nr) + nr * nh * dv;
+    long long C = hk * dk * (1 + nr) + nr * nh * dv;
     long long so = hd * dk * dv + j;
     // (the thread's column of slot sfrom, read before any slot is written)
     if (sfrom >= 0) {
         for (long long i = 0; i < dk; i++) { ST(st, so + i * dv, LD(sk, sfrom * nh * dk * dv + so + i * dv)); }
     }
     for (long long t = 0; t < batch; t++) {
-        long long qo = t * C + hd * dk;
+        long long qo = t * C + hd / (nh / hk) * dk;
         float qq = 0.0f;
         for (long long i = 0; i < dk; i++) { qq += LD(x, qo + i) * LD(x, qo + i); }
         float qs = rsqrtf(qq + 1e-6f) * rsqrtf((float)dk);
@@ -192,13 +197,13 @@ if (gid < count * n) {
         float decay = expf(g);
         for (long long i = 0; i < dk; i++) { ST(st, so + i * dv, LD(st, so + i * dv) * decay); }
         for (long long u = 0; u < nr; u++) {
-            long long ko = qo + nh * dk * (1 + u);
+            long long ko = qo + hk * dk * (1 + u);
             float kk = 0.0f;
             float kvm = 0.0f;
             for (long long i = 0; i < dk; i++) { kk += LD(x, ko + i) * LD(x, ko + i); kvm += LD(st, so + i * dv) * LD(x, ko + i); }
             float ks = rsqrtf(kk + 1e-6f);
             float beta = 1.0f / (1.0f + expf(-LD(bt, (t * nr + u) * nh + hd)));
-            float delta = (LD(x, t * C + nh * dk * (1 + nr) + (u * nh + hd) * dv + j) - kvm * ks) * beta;
+            float delta = (LD(x, t * C + hk * dk * (1 + nr) + (u * nh + hd) * dv + j) - kvm * ks) * beta;
             for (long long i = 0; i < dk; i++) { ST(st, so + i * dv, LD(st, so + i * dv) + LD(x, ko + i) * ks * delta); }
         }
         float acc = 0.0f;
@@ -500,16 +505,20 @@ if (hasw) { ST(xs, ` ) ( string_push_str o at ) ( string_push_str o ` + ` ) ( st
 ` )
 }
 
-// lk_gdp's CUDA text for r rules: thread gid is quarter `p` of column gid / 4.
-@ __lk_gdp_body i r → String {
+// lk_gdp's CUDA text for r rules and columns of 32 · `parts` rows: thread gid
+// is part `p` of column gid / parts.
+@ __lk_gdp_body i r i parts → String {
     : String o ( string_from `LOCAL_F(sr, 32);
-long long col = gid >> 2;
-int p = (int)(gid & 3);
+const int parts = ` )
+    ( string_push_int o parts )
+    ( string_push_str o `;
+long long col = gid / parts;
+int p = (int)(gid % parts);
 bool live = col < nh * dv;
 long long cc = live ? col : 0;
 long long hd = cc / dv;
 long long j = cc % dv;
-long long C = nh * dk * (1 + nr) + nr * nh * dv;
+long long C = hk * dk * (1 + nr) + nr * nh * dv;
 long long so = hd * dk * dv + j + (long long)(p * 32) * dv;
 // (a thread reads its slot-sfrom column before it writes any slot)
 if (sfrom >= 0) {
@@ -518,11 +527,11 @@ if (sfrom >= 0) {
     for (int i = 0; i < 32; i++) { ST(sr, i, LD(st, so + (long long)i * dv)); }
 }
 for (long long t = 0; t < batch; t++) {
-    long long qo = t * C + hd * dk + p * 32;
+    long long qo = t * C + hd / (nh / hk) * dk + p * 32;
     float qq = 0.0f;
     float sq = 0.0f;
 ` )
-    ( __nc_each o r `    long long ko@ = qo + nh * dk * (1 + @);
+    ( __nc_each o r `    long long ko@ = qo + hk * dk * (1 + @);
     float kk@ = 0.0f;
     float kq@ = 0.0f;
     float sk@ = 0.0f;
@@ -544,7 +553,7 @@ for (long long t = 0; t < batch; t++) {
 ` )
     ( string_push_str o `    }
 ` )
-    ( string_push_str o `    for (int m = 1; m < 4; m <<= 1) {
+    ( string_push_str o `    for (int m = 1; m < parts; m <<= 1) {
         qq += SHFL_XOR(qq, m);
         sq += SHFL_XOR(sq, m);
 ` )
@@ -561,7 +570,7 @@ for (long long t = 0; t < batch; t++) {
     float gx = LD(A, hd) * sp;
     gx = ((float)dmin < 0.0f && gx < (float)dmin) ? (float)dmin : gx;
     float decay = expf(gx);
-    long long vo = t * C + nh * dk * (1 + nr) + hd * dv + j;
+    long long vo = t * C + hk * dk * (1 + nr) + hd * dv + j;
     float acc = decay * sq;
 ` )
     // (d: δ times its key's 1/|k|, what the state and the later rules take)
