@@ -258,6 +258,25 @@ $ `stdlib/core/errors.nu`
 
 & `c` @ nurl_float_read_state *u p i n → i
 
+& `c` @ nurl_float_json *u p i n → f
+
+// The value of a text that is a plain decimal as JSON writes it and nothing
+// else: a sign or none, up to nineteen digits with no zero before another one,
+// a point somewhere between them or none. A NaN for any other text, which
+// float_parse_slice may still know.
+inline @ float_json_slice ( Slice u ) text → f {
+    ^ ( nurl_float_json ( slice_data [u] text ) ( slice_len [u] text ) )
+}
+
+& `c` @ nurl_float_json2 *u p i n i n1 i at → v128
+
+// The bits of two numbers at once: of the first `n1` bytes of `text`, and of
+// those from `at` on, each of 16 digits or more, up to 19, and a point. Two
+// zeros for any others, which float_json_slice may still know.
+inline @ float_json_two ( Slice u ) text i n1 i at → v128 {
+    ^ ( nurl_float_json2 ( slice_data [u] text ) ( slice_len [u] text ) n1 at )
+}
+
 @ float_parse_slice ( Slice u ) text → !f ParseErr {
     : f v ( nurl_float_read ( slice_data [u] text ) ( slice_len [u] text ) )
     ? == v v { ^ @ !f ParseErr { T v } } {}

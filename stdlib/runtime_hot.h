@@ -3,7 +3,7 @@
  *
  * stdlib/runtime_hot.h — the runtime's functions that a program has in its own
  * code: an allocation that a freelist answers, a reference counted, a buffer or
- * a closure released, a question about the CPU. Each is a few instructions, and
+ * a closure released, a number's bits, a question about the CPU. Each is a few instructions, and
  * a call of it would be as many again.
  *
  * runtime_core.c includes this and defines them, as any other function. And
@@ -292,6 +292,20 @@ NURL_HOT long long nurl_bytes_same(const void *a, const void *b, long long n) {
     if (n <= 0) return 1;
     return ((p[0] ^ q[0]) | (p[n >> 1] ^ q[n >> 1]) | (p[n - 1] ^ q[n - 1])) == 0;
 }
+
+/* ── Numbers ── */
+/* IEEE-754 bit reinterpretation (memcpy = strict-aliasing-safe, zero-alloc).
+ * Exposed to NURL via stdlib/std/floatbits.nu. f32 patterns are returned
+ * zero-extended into the low 32 bits so they serialise as a plain u32. */
+NURL_HOT long long nurl_f64_to_bits(double x) { long long b; memcpy(&b, &x, 8); return b; }
+NURL_HOT double    nurl_bits_to_f64(long long b) { double x; memcpy(&x, &b, 8); return x; }
+NURL_HOT long long nurl_f32_to_bits(float x) { unsigned int b; memcpy(&b, &x, 4); return (long long)b; }
+NURL_HOT float     nurl_bits_to_f32(long long b) { unsigned int u = (unsigned int)b; float x; memcpy(&x, &u, 4); return x; }
+
+/* isnan/isinf are libm macros, not symbols — wrap for FFI. NURL's
+ * `!=` lowers to `fcmp one` (ordered) so `x != x` is false for NaN. */
+NURL_HOT long long nurl_is_nan(double x) { return __builtin_isnan(x) ? 1 : 0; }
+NURL_HOT long long nurl_is_inf(double x) { return __builtin_isinf(x) ? 1 : 0; }
 
 /* ── Counts ── */
 /* Owner counts of library handles (stdlib/core/rcbox.nu, Cell): a count
