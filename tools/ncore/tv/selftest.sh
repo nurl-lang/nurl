@@ -1750,6 +1750,24 @@ raw1 a_text_made_and_read_by_nothing __nurl_fn.first "validated 0," '/@__nurl_fn
 raw1 a_text_taken_over_and_released __nurl_fn.take "$ONE" ''
 raw1 a_text_taken_over_and_kept_by_nobody __nurl_fn.take "validated 0," '/@__nurl_fn\.take(/,/^}/{/@__nurl_rawstr_release/d}'
 raw1 a_release_of_raw_text_by_value_that_is_called __nurl_fn.first "validated 0," '/@__nurl_fn\.seen(/,/^}/s/^  ret /  call void @__dropifv_rawstr(i1 false, i8* %.a)\n&/'
+# (AGORA-2043) A text that a call makes and that stays in its register: read, and released there or
+# not; on each way out, once, and read no more.
+MADE='/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/&\n  %rx = call i8* @__nurl_fn.nurl_str_cat(i8* %r2, i8* %r2)'
+AGAIN='/@__nurl_fn\.first(/,/^}/s/^  %r2 = load i8\*, ptr %r1$/&\n  br label %w1\nw1:\n  %rx = call i8* @__nurl_fn.nurl_str_cat(i8* %r2, i8* %r2)\n  %rc = icmp eq i8* %rx, %r2'
+READ='\n  %ry = call i64 @__nurl_fn.nurl_str_len(i8* %rx)'
+FREE='\n  call void @nurl_free(i8* %rx)'
+FORK='\n  %rc = icmp eq i8* %rx, %r2\n  br i1 %rc, label %w1, label %w2\nw1:'
+raw1 a_text_read_and_released_in_its_register __nurl_fn.first "$ONE" "$MADE$READ$FREE/"
+raw1 a_text_released_on_both_ways __nurl_fn.first "$ONE" "$MADE$FORK$FREE\n  br label %w3\nw2:$FREE\n  br label %w3\nw3:/"
+raw1 a_text_released_in_each_round __nurl_fn.first "$ONE" "$AGAIN$FREE\n  br i1 %rc, label %w1, label %w2\nw2:/"
+raw1 a_text_read_and_released_by_nobody __nurl_fn.first "validated 0," "$MADE$READ/"
+raw1 a_text_released_on_one_way_alone __nurl_fn.first "validated 0," "$MADE$FORK$FREE\n  br label %w3\nw2:\n  br label %w3\nw3:/"
+raw1 a_text_of_the_last_round_alone_released __nurl_fn.first "validated 0," "$AGAIN\n  br i1 %rc, label %w1, label %w2\nw2:$FREE/"
+raw1 a_text_released_twice_in_its_register __nurl_fn.first "validated 0," "$MADE$FREE$FREE/"
+raw1 a_text_released_on_one_way_and_after_it __nurl_fn.first "validated 0," "$MADE$FORK$FREE\n  br label %w3\nw2:\n  br label %w3\nw3:$FREE/"
+raw1 a_text_read_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE$READ/"
+raw1 a_text_read_after_its_release_on_both_ways __nurl_fn.first "validated 0," "$MADE$FORK$FREE\n  br label %w3\nw2:$FREE\n  br label %w3\nw3:$READ/"
+raw1 a_text_loaded_through_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE\n  %ry = load i8, i8* %rx/"
 
 # (AGORA-2044) A text that a closure hands back and the library keeps: nurlc's constant says that
 # no closure which gets there makes one, and tv takes it where every closure of the type says so.

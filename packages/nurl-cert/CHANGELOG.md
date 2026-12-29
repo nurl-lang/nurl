@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.29.3] — 2026-12-29
+
+### Fixed
+
+- **A raw text that stays in the register of the call that made it** (AGORA-2043) is released once on each way out, and read no more after that. One that is only read, that one way out alone releases, or that a loop makes again before it is released, leaks; one released twice, or read after its release, is freed memory. All were `validated`: `tv` followed such a text only from where a slot or a callee took it, and a `nurl_free` of the register was neither. No function of 323 programs has one, and none loses its answer.
+
 ## [0.29.2] — 2026-12-29
 
 ### Fixed

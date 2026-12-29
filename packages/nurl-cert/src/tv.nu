@@ -2077,15 +2077,69 @@ $ `tv_init.nu`
     ^ && >= di 0 ( __tv_may_make_raw ( string_data ( vec_at [String] . pi def_rhs di ) ) )
 }
 
-// Does a line other than the one that defines it name register `r`?
-@ __tv_read_somewhere TvPtrInfo pi s r → b {
-    : ~ i n 0
+// (AGORA-2043) May line `ls`, which names the raw text of register `r`, take it over? Not where
+// it only reads it: a compare, a load through it, or a call that neither releases it nor
+// has it for its own by its summary. (A view of it kept by the callee is no owner.)
+@ __tv_raw_takes TvCtx ctx s ls s r → b {
+    : i lk ( __tv_line_kind ls )
+    ? || == lk 1 ( __tv_is_icmp ls ) { ^ F } {}
+    ? != lk 3 { ^ T } {}
+    : LlCall c ( ll_parse_call ls )
+    ? || ! . c has_callee ! ( string_starts_with . c callee `@` ) { ^ F } {}
+    ? | ( _tv_raw_release ( string_data . c callee ) ) ( __tv_raw_gives ( string_data . c callee ) ) { ^ T } {}
+    : i si ( ll_map_get . ctx sink_of ( nurl_str_slice ( string_data . c callee ) 1 - ( string_len . c callee ) 1 ) )
+    ? < si 0 { ^ F } {}
     : ~ i k 0
-    ~ & < n 2 < k ( vec_len [String] . pi all_lines ) {
-        ? ( ll_has_reg_tok ( string_data ( vec_at [String] . pi all_lines k ) ) r ) { = n + n 1 } {}
+    ~ < k ( vec_len [String] . c arg_regs ) {
+        ? && && ( nc_is ( vec_at [String] . c arg_regs k ) r ) ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) k ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs si ) k ) { ^ T } {}
         = k + k 1
     }
-    ^ == n 2
+    ^ F
+}
+
+// …and is there a way from the call that makes it (line `k` of block `b`) to a `ret`, or to
+// that call again, on which no line takes it? It leaks there. (One that nothing takes in the
+// block it is made in, as nurlc writes none, is followed through the blocks after it.)
+@ __tv_raw_untaken TvCtx ctx LlFn f i b i k s r → b {
+    : ~ ( Vec i ) work ( vec_new [i] )
+    : ~ ( Vec b ) seen ( vec_new [b] )
+    : ~ i at b
+    : ~ i from + k 1
+    ~ T {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks at )
+        : i n ( vec_len [String] . blk lines )
+        : ~ b taken F
+        : ~ i j from
+        ~ & ! taken < j n {
+            : s ls ( string_data ( vec_at [String] . blk lines j ) )
+            ? && && == at b == j k == from 0 { ^ T } {}
+            ? ( ll_has_reg_tok ls r ) { ? ( __tv_raw_takes ctx ls r ) { = taken T } {} } {}
+            = j + j 1
+        }
+        ? ! taken {
+            ? && > n 0 . ( ll_parse_ret ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) is_ret { ^ T } {}
+            : ( Vec String ) ss ? > n 0 ( __td_succs ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) ( vec_new [String] )
+            : ~ i q 0
+            ~ < q ( vec_len [String] ss ) {
+                : ~ i t 0
+                ~ < t ( vec_len [LlBlock] . f blocks ) {
+                    ? == t ( vec_len [b] seen ) { ( vec_push [b] seen F ) } {}
+                    ? && ! ( vec_at [b] seen t ) ( string_eq . ( vec_at [LlBlock] . f blocks t ) label ( vec_at [String] ss q ) ) {
+                        ( vec_set [b] seen t T )
+                        ( vec_push [i] work t )
+                    } {}
+                    = t + t 1
+                }
+                = q + q 1
+            }
+        } {}
+        ?? ( vec_pop [i] work ) {
+            T w → { = at w }
+            F → { ^ F }
+        }
+        = from 0
+    }
+    ^ F
 }
 
 // (AGORA-2021) The results of calls that hand back an address in one of their arguments
@@ -9570,9 +9624,10 @@ $ `tv_init.nu`
                     | ( string_starts_with . line_call callee `@llvm.memmove` ) ( string_starts_with . line_call callee `@__drop_` )
                     // (AGORA-2021) an aggregate is given as what its callee takes
                     ? ! ( __tv_args_fit ctx m line_call ) { ^ ( __tv_res_unsup fname `an argument of another type than its callee takes` ) } {}
-                    // (AGORA-2036) a raw text made here that no line reads is released by nobody
-                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ! ( __tv_read_somewhere pinfo ( string_data . line_call res ) ) {
-                        ^ ( __tv_res_unsup fname `a raw text made for the function that nothing in it reads` )
+                    // (AGORA-2036, AGORA-2043) a raw text made here that nothing takes on some way
+                    // out is released by nobody there
+                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ( __tv_raw_untaken ctx f cur k ( string_data . line_call res ) ) {
+                        ^ ( __tv_res_unsup fname `a raw text made for the function that nothing takes on some way out` )
                     } {}
                     // (AGORA-1973) so is a release of what a parameter lends, by any
                     // name; the parameters' slots are looked for at the first one
@@ -9600,7 +9655,26 @@ $ `tv_init.nu`
                             = hk + hk 1
                         }
                     } {}
-                    ? raw_mem {
+                    // (AGORA-2043) A raw text the function owns, released by the register it is in: it
+                    // gets its identity here, where nothing took it before, and is released. A
+                    // second release of it, or a read after it, meets that.
+                    : ~ b raw_rel F
+                    ? && && ( _tv_raw_release ( string_data . line_call callee ) ) . line_call has_args == 1 ( vec_len [String] . line_call arg_regs ) {
+                        : s rr ( string_data ( vec_at [String] . line_call arg_regs 0 ) )
+                        ? && && ( ll_is_reg rr ) ! ( ll_map_has . meta reg_slot rr ) | ( ll_map_has raw_sink_p rr ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache rr ) {
+                            : i gv ( __tv_get_vslot vslot_map total_slots rr abs )
+                            : TvOp gnop @ TvOp { OP_NEW gv 0 }
+                            ( vec_push [TvOp] ops gnop )
+                            ? ! ( tv_step_abs abs gnop ) { ^ ( __tv_res_unsup fname `owned raw text given an identity it already has` ) } {}
+                            : TvOp gdop @ TvOp { OP_DROPFORCE gv 0 }
+                            ( vec_push [TvOp] ops gdop )
+                            : b _gd ( tv_step_abs abs gdop )
+                            ( ll_map_set . meta reg_slot rr gv )
+                            ( ll_map_set raw_bound rr 1 )
+                            = raw_rel T
+                        } {}
+                    } {}
+                    ? && raw_mem ! raw_rel {
                         : ( Vec String ) mrg ( vec_new [String] )
                         ( ll_find_regs ls mrg )
                         : i nmr ( vec_len [String] mrg )
