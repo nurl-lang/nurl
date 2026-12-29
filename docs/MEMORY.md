@@ -1620,8 +1620,8 @@ A panic is not outside the model: what a panic abandons is reclaimed
   and `mapped_bytes` views it as a `Slice u` held to the `MappedFile`;
   binary formats read and write little-endian words in a byte view with
   `slice_u16_le` / `slice_u32_le` / `slice_u64_le` and their
-  `slice_put_*` twins — one check per word, the bytes fused into one
-  load by LLVM. A view that has to outlive its storage becomes a Vec of
+  `slice_put_*` twins — one check per word, and one load or store for a
+  word of 32 or 64 bits. A view that has to outlive its storage becomes a Vec of
   its own with `slice_to_vec`.
 - **Put a contract where it is kept.** A function that only its caller
   can make sound (an address it is handed, a size it trusts, kernel code
