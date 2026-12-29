@@ -1326,20 +1326,33 @@ $ `chatnemo.nu`
 
 // The JSON-schema type of `fname`'s parameter `pname` in `tools` ("" when
 // the schema does not say).
-// Of a list of types: `string` where it is one of them (a value stays the
-// text it is), else the first that is not null.
-@ __chat_one_type Json ty → String {
+// The type a parameter's schema gives its value: of several — a list of types,
+// anyOf, oneOf — `string` where it is one of them (a value stays the text it
+// is), else the first that is not null. Empty when it says none.
+@ __chat_schema_type Json sc → String {
+    ?? ( json_obj_get sc `type` ) {
+        T ty → {
+            ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {}
+            ^ ( __chat_one_type ty )
+        }
+        F → {}
+    }
+    ?? ( json_obj_get sc `anyOf` ) { T a → { ^ ( __chat_one_type a ) } F → {} }
+    ?? ( json_obj_get sc `oneOf` ) { T a → { ^ ( __chat_one_type a ) } F → {} }
+    ^ ( string_new )
+}
+
+// … of the names or the schemas in `list`.
+@ __chat_one_type Json list → String {
     : ~ String one ( string_new )
-    ? ( json_is_arr ty ) {} { ^ one }
+    ? ( json_is_arr list ) {} { ^ one }
     : ~ i k 0
-    ~ < k ( json_arr_len ty ) {
-        ?? ( json_arr_get ty k ) {
+    ~ < k ( json_arr_len list ) {
+        ?? ( json_arr_get list k ) {
             T x → {
-                ? ( json_is_str x ) {
-                    : s n ( json_str_data x )
-                    ? != 0 ( nurl_str_eq n `string` ) { ^ ( string_from n ) } {}
-                    ? & == 0 ( string_len one ) == 0 ( nurl_str_eq n `null` ) { = one ( string_from n ) } {}
-                } {}
+                : String n ? ( json_is_str x ) ( string_from ( json_str_data x ) ) ? ( json_is_obj x ) ( __chat_schema_type x ) ( string_new )
+                ? != 0 ( nurl_str_eq ( string_data n ) `string` ) { ^ n } {}
+                ? & == 0 ( string_len one ) == 0 ( nurl_str_eq ( string_data n ) `null` ) { = one n } {}
             }
             F → {}
         }
@@ -1363,13 +1376,7 @@ $ `chatnemo.nu`
                                         T pr → {
                                             ?? ( json_obj_get pr pname ) {
                                                 T pd → {
-                                                    ?? ( json_obj_get pd `type` ) {
-                                                        T ty → {
-                                                            ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {}
-                                                            ^ ( __chat_one_type ty )
-                                                        }
-                                                        F → {}
-                                                    }
+                                                    ^ ( __chat_schema_type pd )
                                                 }
                                                 F → {}
                                             }

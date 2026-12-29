@@ -180,12 +180,12 @@ case "$TFO" in
 *) bad "tools: a forced function"; printf '%s\n' "$TFO" ;;
 esac
 TT="$WORK/tools.json"
-printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"},"b":{"type":"boolean"},"o":{"type":["boolean","null"]},"w":{"type":["null","string"]}}}}}]' > "$TT"
+printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"},"b":{"type":"boolean"},"o":{"type":["boolean","null"]},"p":{"anyOf":[{"type":"null"},{"type":"boolean"}]},"w":{"type":["null","string"]}}}}}]' > "$TT"
 tp_case() {   # <label> <expected> <text>
     local got; got=$("$NL" tool-parse "$TT" "$3")
     [ "$got" = "$2" ] && ok "tool parse: $1" || { bad "tool parse: $1"; printf '    got:  %s\n    want: %s\n' "$got" "$2"; }
 }
-tp_case "XML: Python's words for a boolean and nothing" '{"content":"","calls":[["f","{\"s\":\"None\",\"b\":false,\"n\":null,\"o\":true,\"w\":\"True\"}"]]}' '<tool_call>
+tp_case "XML: Python's words for a boolean and nothing" '{"content":"","calls":[["f","{\"s\":\"None\",\"b\":false,\"n\":null,\"o\":true,\"p\":false,\"w\":\"True\"}"]]}' '<tool_call>
 <function=f>
 <parameter=s>
 None
@@ -198,6 +198,9 @@ None
 </parameter>
 <parameter=o>
 True
+</parameter>
+<parameter=p>
+False
 </parameter>
 <parameter=w>
 True
