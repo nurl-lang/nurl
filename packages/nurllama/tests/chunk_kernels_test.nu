@@ -8,7 +8,7 @@
 //                    the bits of the same positions one at a time
 //   lk_gdp           a batch (prepared, then 32 columns a block on CUDA)
 //                    gives the outputs and the state of the same positions
-//                    one at a time, to the bit
+//                    one at a time, to the bit, and the host's own
 //   lk_layernorm     the bits of one thread a row that adds it up from the
 //                    first element to the last
 //
@@ -20,6 +20,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/float.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
@@ -162,10 +163,88 @@ $ `src/nckern.nu`
     ^ & ok ( same kit y1 y2 * batch n )
 }
 
-@ delta_product GpuKit kit i nh i r i n → b {
-    : i dk 128
-    : i dv 64
-    : i C + * * nh dk + 1 r * * r nh dv
+// The delta rules written out on the host over what the kernel reads, `ns`
+// values of state from s0 on: the outputs into `o`, positions in turn.
+@ rules_host GpuKit kit GkBuf x GkBuf bt GkBuf al GkBuf dt GkBuf A GkBuf s0 i nh i hk i dk i dv i r i n → ( Vec f ) {
+    : ( Vec f ) xv ( host kit x ) : ( Vec f ) bv ( host kit bt ) : ( Vec f ) av ( host kit al )
+    : ( Vec f ) dv_ ( host kit dt ) : ( Vec f ) rv ( host kit A ) : ( Vec f ) st ( host kit s0 )
+    : ( Vec f ) out ( vec_new [f] )
+    : i C + * * hk dk + 1 r * * r nh dv
+    : ~ i t 0
+    ~ < t n {
+        : ~ i h 0
+        ~ < h nh {
+            : i key * dk / h / nh hk
+            : i S0 * * h dk dv
+            : f decay ( exp * ( vec_at [f] rv h ) ( log + 1.0 ( exp + ( vec_at [f] av + * t nh h ) ( vec_at [f] dv_ h ) ) ) )
+            : ~ i e 0
+            ~ < e * dk dv { ( vec_set [f] st + S0 e * decay ( vec_at [f] st + S0 e ) ) = e + e 1 }
+            : ~ i u 0
+            ~ <= u r {
+                // (rule 1 … r, then the query)
+                : i ko + + * t C key * * hk dk ? == u r 0 + u 1
+                : ~ f kk 0.000001
+                = e 0
+                ~ < e dk { : f k ( vec_at [f] xv + ko e ) = kk + kk * k k = e + e 1 }
+                : f ks / 1.0 ( sqrt kk )
+                : ~ i j 0
+                ~ < j dv {
+                    : ~ f a 0.0
+                    = e 0
+                    ~ < e dk { = a + a * * ks ( vec_at [f] xv + ko e ) ( vec_at [f] st + + S0 * e dv j ) = e + e 1 }
+                    ? == u r { ( vec_push [f] out / a ( sqrt # f dk ) ) } {
+                        : f v ( vec_at [f] xv + + + * t C * * hk dk + 1 r * dv + * u nh h j )
+                        : f d / - v a + 1.0 ( exp - 0.0 ( vec_at [f] bv + * t * r nh + * u nh h ) )
+                        = e 0
+                        ~ < e dk {
+                            : i at + + S0 * e dv j
+                            ( vec_set [f] st at + ( vec_at [f] st at ) * d * ks ( vec_at [f] xv + ko e ) )
+                            = e + e 1
+                        }
+                    }
+                    = j + j 1
+                }
+                = u + u 1
+            }
+            = h + h 1
+        }
+        = t + t 1
+    }
+    ^ out
+}
+
+// A buffer's values.
+@ host GpuKit kit GkBuf b → ( Vec f ) {
+    : i n ( gk_buf_len b )
+    : ( Vec u ) raw ( vec_zeroed [u] * 4 n )
+    ( copied ( gk_dbuf_download_bytes kit b ( slice_from_vec [u] raw ) ) )
+    : ( Vec f ) out ( vec_new [f] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [f] out # f ( bits_to_f32 ( slice_u32_le ( slice_from_vec [u] raw ) * 4 k ) ) ) = k + k 1 }
+    ^ out
+}
+
+// The outputs of n positions in one launch against the host's own.
+@ rules_right GpuKit kit GkBuf o ( Vec f ) want → b {
+    : ( Vec f ) got ( host kit o )
+    : ~ f top 0.0
+    : ~ f off 0.0
+    : ~ i k 0
+    ~ < k ( vec_len [f] want ) {
+        : f w ( vec_at [f] want k )
+        ? > ( fabs w ) top { = top ( fabs w ) } {}
+        : f d ( fabs - w ( vec_at [f] got k ) )
+        ? == d d {} { ^ F }
+        ? > d off { = off d } {}
+        = k + k 1
+    }
+    ^ & > top 0.0 < off * top 0.00002
+}
+
+// nh value heads over hk key heads, r rules, n positions: in one launch,
+// each in its own, and on the host.
+@ delta_product GpuKit kit i nh i hk i dk i dv i r i n → b {
+    : i C + * * hk dk + 1 r * * r nh dv
     : i ns * * nh dk dv
     : GkBuf x ( floats kit * n C )
     : GkBuf bt ( floats kit * * n r nh )
@@ -184,14 +263,14 @@ $ `src/nckern.nu`
     : GkBuf no ( gk_buf_none GK_F32 )
     : ~ b ok & & ( gk_dbuf_upload_bytes kit A ( slice_from_vec [u] rate ) ) ( gk_dbuf_copy kit s1 s0 ) ( gk_dbuf_copy kit s2 s0 )
     : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-    = ok & ok ( lk_gdp kit x bt al dt A - 0.0 4.0 s1 o1 ws nh dk dv r n no 0 -1 p )
+    = ok & ok ( lk_gdp kit x bt al dt A - 0.0 4.0 s1 o1 ws nh hk dk dv r n 0 no 0 -1 p )
     : ~ i k 0
     ~ < k n {
-        = ok & ok ( lk_gdp kit ( gk_buf_view x * k C C ) ( gk_buf_view bt * k * r nh * r nh ) ( gk_buf_view al * k nh nh ) dt A - 0.0 4.0 s2 ( gk_buf_view o2 * k * nh dv * nh dv ) no nh dk dv r 1 no 0 -1 p )
+        = ok & ok ( lk_gdp kit ( gk_buf_view x * k C C ) ( gk_buf_view bt * k * r nh * r nh ) ( gk_buf_view al * k nh nh ) dt A - 0.0 4.0 s2 ( gk_buf_view o2 * k * nh dv * nh dv ) no nh hk dk dv r 1 0 no 0 -1 p )
         = k + k 1
     }
     = ok & ok ( lk_run p )
-    ^ & & ok ( same kit o1 o2 * * n nh dv ) ( same kit s1 s2 ns )
+    ^ & & & ok ( same kit o1 o2 * * n nh dv ) ( same kit s1 s2 ns ) ( rules_right kit o1 ( rules_host kit x bt al dt A s0 nh hk dk dv r n ) )
 }
 
 @ main → i {
@@ -212,9 +291,13 @@ $ `src/nckern.nu`
     = ok & ( said `f32 rows, 9 positions as one at a time:` 5 1024 ( batched kit 5 1024 9 ) ) ok
     = ok & ( said `f32 rows, 8 positions as one at a time:` 4 2048 ( batched kit 4 2048 8 ) ) ok
     = ok & ( said `f32 rows, 27 positions as one at a time:` 130 1056 ( batched kit 130 1056 27 ) ) ok
-    = ok & ( said `delta rules, 64 positions as one at a time:` 24 3 ( delta_product kit 24 3 64 ) ) ok
-    = ok & ( said `delta rules, 9 positions as one at a time:` 5 1 ( delta_product kit 5 1 9 ) ) ok
-    = ok & ( said `delta rules, 33 positions as one at a time:` 2 4 ( delta_product kit 2 4 33 ) ) ok
+    = ok & ( said `delta rules, 64 positions as one at a time:` 24 3 ( delta_product kit 24 24 128 64 3 64 ) ) ok
+    = ok & ( said `delta rules, 9 positions as one at a time:` 5 1 ( delta_product kit 5 5 128 64 1 9 ) ) ok
+    = ok & ( said `delta rules, 33 positions as one at a time:` 2 4 ( delta_product kit 2 2 128 64 4 33 ) ) ok
+    = ok & ( said `… 12 value heads a key head:` 96 3 ( delta_product kit 96 8 64 32 3 40 ) ) ok
+    = ok & ( said `… of 64 columns, a head by itself:` 5 2 ( delta_product kit 5 5 64 64 2 9 ) ) ok
+    = ok & ( said `… two of them, of 128 rows:` 6 2 ( delta_product kit 6 3 128 64 2 11 ) ) ok
+    = ok & ( said `… of 48 rows:` 6 3 ( delta_product kit 6 2 48 16 3 5 ) ) ok
     = ok & ( said `rows normed as from first to last:` 3072 1 ( normed kit 3072 1 ) ) ok
     = ok & ( said `rows normed as from first to last:` 3072 512 ( normed kit 3072 512 ) ) ok
     = ok & ( said `rows normed as from first to last:` 64 5 ( normed kit 64 5 ) ) ok

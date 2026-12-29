@@ -51,6 +51,9 @@
 //   CHAT_MUSE     <|start|>role<|message|>…<|eot|>, the assistant's messages
 //                 addressed (` to=self` its reasoning), calls in
 //                 <atem:function_calls> (Muse Glimmer: chatmuse.nu)
+//   CHAT_NEMO     ChatML with a system turn always there, its tools as XML, an
+//                 assistant's reasoning kept only after the last question
+//                 (NVIDIA's Nemotron models: chatnemo.nu)
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -75,6 +78,7 @@ $ `stdlib/ext/json.nu`
 $ `stdlib/ext/uuid.nu`
 $ `deps/gguf/src/gguf.nu`
 $ `chatmuse.nu`
+$ `chatnemo.nu`
 
 : i CHAT_PLAIN 0
 : i CHAT_LLAMA2 1
@@ -90,6 +94,7 @@ $ `chatmuse.nu`
 : i CHAT_QWEN4 11
 : i CHAT_MISTRAL 12
 : i CHAT_MUSE 13
+: i CHAT_NEMO 14
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
@@ -160,6 +165,7 @@ $ `chatmuse.nu`
             // Qwen4 before the other ChatML dialects: its system turn
             // always states the reasoning effort
             ? >= ( nurl_str_find tpl `Reasoning effort is set to ` ) 0 { ^ CHAT_QWEN4 } {}
+            ? ( chat_nemo_is tpl ) { ^ CHAT_NEMO } {}
             ? >= ( nurl_str_find tpl `enable_thinking is defined and enable_thinking is true` ) 0 { ^ CHAT_CHATML_NT } {}
             ^ CHAT_CHATML
         } {}
@@ -1057,8 +1063,8 @@ $ `chatmuse.nu`
 
 // ── function calls (OpenAI tools) ────────────────────────────────────
 //
-// Every template but Qwen4's and Mistral's (which write tools, calls and
-// results in their own turns: __chat_qwen4, __chat_mistral) gets them the same way: the messages are lowered to plain
+// Every template but Qwen4's, Mistral's, Muse Glimmer's and Nemotron's (which
+// write tools, calls and results themselves) gets them the same way: the messages are lowered to plain
 // system / user / assistant turns first — the tool list into the system
 // turn, an assistant turn's calls into its text, a run of tool results into
 // one user turn of <tool_response> blocks — and the dialect renders those.
@@ -1320,6 +1326,41 @@ $ `chatmuse.nu`
 
 // The JSON-schema type of `fname`'s parameter `pname` in `tools` ("" when
 // the schema does not say).
+// The type a parameter's schema gives its value: of several — a list of types,
+// anyOf, oneOf — `string` where it is one of them (a value stays the text it
+// is), else the first that is not null. Empty when it says none.
+@ __chat_schema_type Json sc → String {
+    ?? ( json_obj_get sc `type` ) {
+        T ty → {
+            ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {}
+            ^ ( __chat_one_type ty )
+        }
+        F → {}
+    }
+    ?? ( json_obj_get sc `anyOf` ) { T a → { ^ ( __chat_one_type a ) } F → {} }
+    ?? ( json_obj_get sc `oneOf` ) { T a → { ^ ( __chat_one_type a ) } F → {} }
+    ^ ( string_new )
+}
+
+// … of the names or the schemas in `list`.
+@ __chat_one_type Json list → String {
+    : ~ String one ( string_new )
+    ? ( json_is_arr list ) {} { ^ one }
+    : ~ i k 0
+    ~ < k ( json_arr_len list ) {
+        ?? ( json_arr_get list k ) {
+            T x → {
+                : String n ? ( json_is_str x ) ( string_from ( json_str_data x ) ) ? ( json_is_obj x ) ( __chat_schema_type x ) ( string_new )
+                ? != 0 ( nurl_str_eq ( string_data n ) `string` ) { ^ n } {}
+                ? & == 0 ( string_len one ) == 0 ( nurl_str_eq ( string_data n ) `null` ) { = one n } {}
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ one
+}
+
 @ _chat_param_type Json tools s fname s pname → String {
     : ~ i k 0
     ~ < k ( json_arr_len tools ) {
@@ -1335,10 +1376,7 @@ $ `chatmuse.nu`
                                         T pr → {
                                             ?? ( json_obj_get pr pname ) {
                                                 T pd → {
-                                                    ?? ( json_obj_get pd `type` ) {
-                                                        T ty → { ? ( json_is_str ty ) { ^ ( string_from ( json_str_data ty ) ) } {} }
-                                                        F → {}
-                                                    }
+                                                    ^ ( __chat_schema_type pd )
                                                 }
                                                 F → {}
                                             }
@@ -1398,7 +1436,20 @@ $ `chatmuse.nu`
                                 : b _1 ( json_obj_set args ( string_data key ) v )
                                 = done T
                             }
-                            F _ → {}
+                            F _ → {
+                                // (Python's words for them, as a template
+                                // that writes str(value) has taught the model)
+                                : String w ( string_trim raw )
+                                : b no != 0 ( nurl_str_eq ( string_data w ) `False` )
+                                ? & != 0 ( nurl_str_eq ( string_data ty ) `boolean` ) | no != 0 ( nurl_str_eq ( string_data w ) `True` ) {
+                                    : b _3 ( json_obj_set args ( string_data key ) ( json_bool ! no ) )
+                                    = done T
+                                } {}
+                                ? & > ( string_len ty ) 0 != 0 ( nurl_str_eq ( string_data w ) `None` ) {
+                                    : b _4 ( json_obj_set args ( string_data key ) ( json_null ) )
+                                    = done T
+                                } {}
+                            }
                         }
                     }
                     ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }
@@ -1647,6 +1698,7 @@ $ `chatmuse.nu`
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? == style CHAT_MUSE { ^ ( chat_muse msgs o ) } {}
+    ? == style CHAT_NEMO { ^ ( chat_nemo msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
@@ -1682,7 +1734,7 @@ $ `chatmuse.nu`
 // its last [/INST] directly).
 @ chat_history_end i style String prompt → i {
     : ~ s mk ``
-    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
+    ? | | | == style CHAT_NEMO == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
     ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
     ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
     ? == style CHAT_GEMMA4 { = mk `<|turn>model` } {}
@@ -1705,7 +1757,7 @@ $ `chatmuse.nu`
 // than the EOS id (a finetune whose eos_token_id was left at the base
 // value). Treat the dialect's terminator as a stop sequence too.
 @ chat_stop_matches i style s piece → b {
-    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
+    ? | | | == style CHAT_NEMO == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
     ? == style CHAT_LLAMA3 { ^ ? >= ( nurl_str_find piece `<|eot_id|>` ) 0 T F } {}
     ? | == style CHAT_LLAMA2 == style CHAT_MISTRAL { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
     ? == style CHAT_GEMMA { ^ ? >= ( nurl_str_find piece `<end_of_turn>` ) 0 T F } {}

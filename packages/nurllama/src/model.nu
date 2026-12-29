@@ -84,6 +84,7 @@ $ `deps/gpukit/src/dev.nu`
 $ `kernels.nu`
 $ `gemm8.nu`
 $ `nckern.nu`
+$ `dorykern.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
 $ `wstream.nu`
@@ -188,6 +189,74 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_nc_none → LmNc {
     ^ @ LmNc { F 0.0 1 0.0 ( vec_new [GkBuf] ) ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [i] ) }
+}
+
+// What a looped model (dory2) has beside the fields it shares: `n_in` layers,
+// `n_rec` that a position passes `loops` times, and the rest. The engine's
+// layers are the passes — n_in + loops · n_rec + the rest of them, states and
+// KV rows each its own — and a pass reads the weights of the layer it is of
+// (`phys`). The layers that loop and those behind them are conditioned on the
+// loop: a scale, a shift and a gate a pass, and a low-rank adapter's gate, all
+// found at load.
+: LmDo {
+    b on
+    i loops  // the most the engine keeps states for …
+    i run  // … and what this sequence runs (llm_set_loops)
+    i def  // … unless told otherwise
+    i max_loops  // the most the model was trained for
+    i n_in
+    i n_rec
+    i n_phys
+    i cond  // the width of the conditioning vector
+    i rank  // … and of the adapters (0: none)
+    b mix  // is the input layers' output mixed in where a loop starts?
+    b last  // KV rows are the last loop's alone
+    ( Vec i ) at  // of a layer: where its conditioning's rows begin in cs, ct, cg, ca (__lm_do_row)
+    // The model drafts for itself: `nd` more passes behind the first `main`,
+    // one through every layer, are the model at one loop. They keep recurrent
+    // states and KV rows of their own, but for the input layers' rows, which
+    // are the same. This chain reads a sequence only when asked to
+    // (llm_self_fill), and goes back to where a draft was refused by a copy of
+    // its states from before each draft.
+    i main
+    i nd
+    GkBuf ds  // its states, a layer after another: conv, then S
+    GkBuf dk  // LM_DO_KEPT copies of them
+    ( Vec i ) dtag  // the position each copy is of (−1: none)
+    i dnext  // the copy to write over next
+    i dpos  // the position it goes on from (−1: its states are nobody's)
+    ( Vec i ) dtok  // the tokens it has read …
+    ( Vec i ) toks  // … and the sequence's
+    ( Vec i ) kind  // of a pass: 42 `*` attention, 77 `M` the recurrent mixer, 45 `-` an FFN
+    ( Vec i ) phys
+    // a row a loop of every number of loops there can be (__lm_do_nth), or
+    // one a number for a layer behind them
+    ( Vec GkBuf ) cs  // its norm's gain · the scale (an input layer's one row: the gain)
+    ( Vec GkBuf ) ct  // … the shift
+    ( Vec GkBuf ) cg  // … the gate on its output
+    ( Vec GkBuf ) ca  // … the adapter's gate
+    ( Vec LmW ) adn  // the adapter: down to `rank` …
+    ( Vec LmW ) aup  // … and up again
+    ( Vec GkBuf ) es  // … likewise a loop: its entry norm's gain · scale, …
+    ( Vec GkBuf ) et  // … shift, …
+    ( Vec GkBuf ) eu  // … the input layers' share, …
+    ( Vec GkBuf ) ex  // … and how far its exit goes
+    LmW su  // the exit's own gate, over what the loop was given
+    GkBuf su_b
+    GkBuf first  // LM_CHUNK × n_embd: the input layers' output …
+    GkBuf state  // … what the loops have made of it …
+    GkBuf inp  // … and what this one was given
+    GkBuf ad  // LM_CHUNK × rank
+}
+
+// The copies a draft chain keeps of its states: before each draft of a step,
+// and (the last) at the main model's snapshot.
+: i LM_DO_KEPT 6
+
+@ __lm_do_none → LmDo {
+    ^ @ LmDo { F 0 0 0 0 0 0 0 0 0 F F ( vec_new [i] ) 0 0 ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) 0 -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] )
+        ( vec_new [LmW] ) ( vec_new [LmW] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) ( __lm_w_none ) ( gk_buf_none GK_F32 )
+        ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) }
 }
 
 // One device's share of a model split across several (llm_open with more
@@ -780,6 +849,7 @@ $ `stdlib/core/slice.nu`
     i moe_d
     i xp_np
     LmNc nc
+    LmDo lo
     // ── muse-glimmer (Muse Glimmer): llama's frame, and
     b muse  // the token rows RMS-normed, with no weight, before the first layer
     GkBuf emb_ones  // … by this weight of ones
@@ -944,7 +1014,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
-        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none )
+        ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none ) ( __lm_do_none )
         F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) } )
 }
 
@@ -1083,6 +1153,9 @@ $ `stdlib/core/slice.nu`
 
 // Has layer L a recurrent mixer — states in place of a KV cache?
 @ __lm_lin LlmImpl m i L → b { ^ == 1 ( __lm_l_i . m l_lin L 0 ) }
+
+// Does the model draft — with a block of its own, or by itself?
+@ __lm_drafts LlmImpl m → b { ^ | >= . m mtp_L 0 > . . m lo nd 0 }
 
 // Has a position several residual streams (xd: xw a position, the token rows
 // apart in q4s.embin until they become the streams)?
@@ -1825,6 +1898,41 @@ $ `stdlib/core/slice.nu`
     ^ out
 }
 
+// Tensor `name`'s name in the checkpoint of the model loaded.
+@ __lm_hf_of LlmImpl m s name → String { ^ ? . . m lo on ( __lm_hf_name_do name ) ( __lm_hf_name name . m st_norm_add1 ) }
+
+// … in a dory2 checkpoint, whose layers call every mixer and FFN `mixer`.
+@ __lm_hf_name_do s name → String {
+    : ( Vec String ) of ( string_split ( string_from `token_embd.weight=embed_tokens.weight output_norm.weight=norm_f.weight loop_cond_up=loop_conditioner.mlp.0 loop_cond_down=loop_conditioner.mlp.2 loop_entry_norm=loop_seam.entry_norm loop_entry_gamma=loop_seam.entry_gamma loop_entry_beta=loop_seam.entry_beta loop_exit_gate=loop_seam.exit_gate loop_input_mix=loop_seam.input_mix state_update=state_update.proj state_alpha.weight=state_update.base_alpha_raw attn_norm=norm attn_q=mixer.q_proj attn_k=mixer.k_proj attn_v=mixer.v_proj attn_gate=mixer.z_proj ffn_up=mixer.up_proj ffn_down=mixer.down_proj ssm_out=mixer.out_proj attn_output=mixer.o_proj ssm_alpha=mixer.a_proj ssm_beta=mixer.b_proj ssm_conv1d=mixer.conv1d ssm_norm=mixer.norm ssm_dt.bias=mixer.dt_bias ssm_a=mixer.A_log loop_gamma=loop_conditioning.gamma_head loop_beta=loop_conditioning.beta_head loop_gate=loop_conditioning.gate_head loop_adapter_gate=loop_conditioning.adapter_gate loop_adapter_up=loop_conditioning.up_proj loop_adapter_down=loop_conditioning.down_proj` ) ` ` )
+    ? ( nurl_str_eq name `output.weight` ) { ^ ( string_from `lm_head.weight` ) } {}
+    : String out ( string_from `model.` )
+    : ~ s suf name
+    ? != 0 ( nurl_str_starts name `blk.` ) {
+        : i dot ( __lm_find_from name 4 46 )
+        ? < dot 0 { ^ ( string_new ) } {}
+        ( string_push_str out `layers.` )
+        ( string_push_str out ( nurl_str_slice name 4 - dot 3 ) )
+        = suf ( nurl_str_slice name + dot 1 - ( nurl_str_len name ) + dot 1 )
+    } {}
+    // (a whole name, or one that `.weight` or `.bias` follows)
+    : i end ? != 0 ( nurl_str_ends suf `.weight` ) - ( nurl_str_len suf ) 7 ? != 0 ( nurl_str_ends suf `.bias` ) - ( nurl_str_len suf ) 5 ( nurl_str_len suf )
+    : ~ i k 0
+    ~ < k ( vec_len [String] of ) {
+        : s e ( string_data ( vec_at [String] of k ) )
+        : i eq ( __lm_find_from e 0 61 )
+        : s from ( nurl_str_slice e 0 eq )
+        : s to ( nurl_str_slice e + eq 1 - ( nurl_str_len e ) + eq 1 )
+        ? ( nurl_str_eq from suf ) { ( string_push_str out to ) ^ out } {}
+        ? ( nurl_str_eq from ( nurl_str_slice suf 0 end ) ) {
+            ( string_push_str out to )
+            ( string_push_str out ( nurl_str_slice suf end - ( nurl_str_len suf ) end ) )
+            ^ out
+        } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
 // Index of byte `ch` at or after `from`, or -1.
 @ __lm_find_from s str i from i ch → i {
     : ( Slice u ) str_v ( slice_of_str str )
@@ -1916,7 +2024,7 @@ $ `stdlib/core/slice.nu`
     : StSet ss ?? . m st { T s0 → s0 F → { ^ ( lk_w_none ) } }
     // an EXL3 linear: the HF name's tensor group (trellis, suh, svh), for
     // any architecture's linear
-    : String hf ( __lm_hf_name name . m st_norm_add1 )
+    : String hf ( __lm_hf_of m name )
     ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
         : String base ( string_substr hf 0 - ( string_len hf ) 7 )
         : String tn ( string_clone base )
@@ -1936,6 +2044,17 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
+    // (a looped model's matrices are read as often as it loops: bf16 as stored)
+    ? . . m lo on {
+        : i h ( stset_find ss ( string_data hf ) )
+        ? < h 0 { ^ ( lk_w_none ) } {}
+        : StTensor t ( stset_tensor ss h )
+        ? & & == . t dtype ( st_dtype_of `BF16` ) == . t nd 2 ( _lm_native 30 . t d1 ) {
+            : ( Vec ( Slice u ) ) one ( vec_new [( Slice u )] )
+            ( vec_push [( Slice u )] one ( st_tensor_bytes ( stset_file ss h ) t ) )
+            ^ ( __lm_up_bf16 m one . t d1 name )
+        } {}
+    } {}
     ?? ( __lm_st_f32 m name ) {
         T raw → { ^ ( __lm_up_f32 m raw ) }
         F → { ^ ( lk_w_none ) }
@@ -1948,7 +2067,7 @@ $ `stdlib/core/slice.nu`
 // the expert cache reads), MLA's kv_b_proj, or the one HF tensor. A tensor
 // it does not supply is the GGUF's (__lm_upload, __lm_upload_f).
 @ _lm_st_supplies inout LlmImpl m StSet ss s name → b {
-    : String hf ( __lm_hf_name name . m st_norm_add1 )
+    : String hf ( __lm_hf_of m name )
     ? & > ( string_len hf ) 7 != 0 ( nurl_str_ends ( string_data hf ) `.weight` ) {
         : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
         ( string_push_str tn `.trellis` )
@@ -2034,19 +2153,36 @@ $ `stdlib/core/slice.nu`
             }
         } {}
     } {}
-    : String hf ( __lm_hf_name name . m st_norm_add1 )
+    : String hf ( __lm_hf_of m name )
     ? == 0 ( string_len hf ) { ^ @ ?( Vec u ) { F } } {}
     : i h ( stset_find ss ( string_data hf ) )
     ? < h 0 { ^ @ ?( Vec u ) { F } } {}
     : b is_norm != 0 ( nurl_str_ends ( string_data hf ) `norm.weight` )
     ?? ( stset_dequant ss h ) {
         T raw → {
+            // (dory2: no rotary; the decay's rate is stored as log −A)
+            ? . . m lo on {
+                ? != 0 ( nurl_str_ends name `.ssm_a` ) { ^ @ ?( Vec u ) { T ( __lm_neg_exp raw ) } } {}
+                ^ @ ?( Vec u ) { T raw }
+            } {}
             ( __lm_st_rope_permute m name raw )
             ? & . m st_norm_add1 is_norm { ( __lm_add1 raw ) } {}
             ^ @ ?( Vec u ) { T raw }
         }
         F _ → { ^ @ ?( Vec u ) { F } }
     }
+}
+
+// −exp of every f32 in `raw`.
+@ __lm_neg_exp ( Vec u ) raw → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] ( vec_len [u] raw ) )
+    : ( Slice u ) rv ( slice_from_vec [u] raw )
+    : ~ i k 0
+    ~ < k / ( vec_len [u] raw ) 4 {
+        ( bytes_push_u32_le out # u32 ( f32_to_bits # f32 - 0.0 ( exp # f ( bits_to_f32 ( slice_u32_le rv * 4 k ) ) ) ) )
+        = k + k 1
+    }
+    ^ out
 }
 
 // The routed experts' stack for projection `proj` of layer prefix `pre`
@@ -2158,7 +2294,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_has inout LlmImpl m Gguf gg s name → b {
     ?? . m st {
         T ss → {
-            : String hf ( __lm_hf_name name . m st_norm_add1 )
+            : String hf ( __lm_hf_of m name )
             ? > ( string_len hf ) 0 {
                 ? >= ( stset_find ss ( string_data hf ) ) 0 { ^ T } {}
                 : String tn ( string_substr hf 0 - ( string_len hf ) 7 )
@@ -2221,7 +2357,7 @@ $ `stdlib/core/slice.nu`
     ^ @ LmW { ( __lm_upload_pk m gg ( string_data nm ) ) 0 }
 }
 
-// ── f16 matrices packed without loss (pbf.nu) ───────────────────────────
+// ── f16 and bf16 matrices packed without loss (pbf.nu) ───────────────────────────
 
 // A tensor that was planned packed did not pack; and a load that failed then,
 // of memory or because that tensor was to stream, is made again with none
@@ -2230,12 +2366,13 @@ $ `stdlib/core/slice.nu`
 
 : ~ b g_lm_pack_off F
 
-// Does this tensor go up packed? A dense model's f16 matrices that only
-// matvecs read (NURLLAMA_PACK=0: none).
+// Does this tensor go up packed? A dense model's f16 and bf16 matrices that
+// only matvecs read (NURLLAMA_PACK=0: none).
 @ __lm_packs LlmImpl m Gguf gg GgufTensor t → b {
-    ? & & & & & . m warp == . t gtype 1 == . m n_expert 0 >= . t d1 128 == . t d2 1 ( lk_pbf_ok . t d0 ) {} { ^ F }
-    ? | ! ( _lm_native 1 . t d0 ) ( __lm_has_st m ) { ^ F } {}
-    : ~ b role ( string_eq_raw . t name `output.weight` )
+    ? & & & & & . m warp | == . t gtype 1 == . t gtype 30 == . m n_expert 0 >= . t d1 128 == . t d2 1 ( lk_pbf_ok . t d0 ) {} { ^ F }
+    ? | ! ( _lm_native . t gtype . t d0 ) ( __lm_has_st m ) { ^ F } {}
+    // (a looped model's all are, but for the tokens' table)
+    : ~ b role | ( string_eq_raw . t name `output.weight` ) & . . m lo on ! ( string_eq_raw . t name `token_embd.weight` )
     ? role {} {
         ? < ( __lm_tensor_layer . t name ) 0 { ^ F } {}
         = role | | ( string_ends_with . t name `.attn_q.weight` ) ( string_ends_with . t name `.attn_k.weight` ) ( string_ends_with . t name `.attn_v.weight` )
@@ -2244,21 +2381,22 @@ $ `stdlib/core/slice.nu`
         // (phi3's gate and up are one tensor, read by rows)
         = role | role & ( string_ends_with . t name `.ffn_up.weight` ) == . t d1 . m n_ff
     }
-    ? & role ! g_lm_pack_off {} { ^ F }
-    ?? ( env_get `NURLLAMA_PACK` ) { T v → { ? ( string_eq_raw v `0` ) { ^ F } {} } F → {} }
+    ? & role ( __lm_pack_on ) {} { ^ F }
     // (what the load is planned by: a tensor made otherwise would come out a
     // third larger than planned)
-    ^ ( lk_pbf_likely ( gguf_tensor_bytes gg t ) )
+    ^ | == . t gtype 30 ( lk_pbf_likely ( gguf_tensor_bytes gg t ) )
 }
+
+@ __lm_pack_on → b { ?? ( env_get `NURLLAMA_PACK` ) { T v → { ^ & ! g_lm_pack_off ! ( string_eq_raw v `0` ) } F → { ^ ! g_lm_pack_off } } }
 
 // The bytes a tensor takes on the device.
 @ __lm_tt_bytes LlmImpl m Gguf gg GgufTensor t → i { ^ ? ( __lm_packs m gg t ) ( lk_pbf_bytes . t nbytes ) . t nbytes }
 
-// Tensor t packed into `dst`, a few rows at a time, the values it has a list
-// for in `list`: F when the device failed. `fits` F: it does not pack.
-@ __lm_pack_into inout LlmImpl m Gguf gg GgufTensor t GkBuf dst inout ( Vec u ) list inout b fits → b {
-    : i cols . t d0
-    : i rows . t d1
+// `rows` rows of f16 (bf: bf16) in `src` packed into `dst` as its rows from
+// `at` on, a few at a time, the values it has a list for in `list`: F when the
+// device failed. `fits` F: it does not pack, the list too long for the weight's
+// `all` rows.
+@ __lm_pack_into inout LlmImpl m ( Slice u ) src b bf i cols i rows i all GkBuf dst i at inout ( Vec u ) list inout b fits → b {
     : i rb * 2 cols
     : ~ i step / 67108864 rb
     ? < step 1 { = step 1 } {}
@@ -2266,8 +2404,7 @@ $ `stdlib/core/slice.nu`
     : GkBuf raw ( gk_dbuf_new . m kit / * step rb 4 GK_F32 )
     : GkBuf cnt ( gk_dbuf_new . m kit / * step cols 32 GK_F32 )
     ? & ( gk_buf_ok raw ) ( gk_buf_ok cnt ) {} { ^ F }
-    : ( Slice u ) src ( gguf_tensor_bytes gg t )
-    : i packed ( lk_pbf_bytes . t nbytes )
+    : i packed ( lk_pbf_bytes * + at rows rb )
     : GpuHost host ( gpu_host_alloc * 4 ( gk_buf_len cnt ) )
     : ~ i r0 0
     ~ < r0 rows {
@@ -2275,13 +2412,13 @@ $ `stdlib/core/slice.nu`
         : i ng / * n cols 32
         ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 * n cols F ) ( slice_window [u] src * r0 rb * n rb ) ) {} { ^ F }
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-        ? & ( lk_pbf_pack . m kit ( gk_bbuf_of raw 0 * n rb ) ( gk_bbuf_of dst 0 packed ) * r0 ( lk_pbf_bytes rb ) ( gk_buf_view cnt 0 ng ) cols n p ) ( lk_run p ) {} { ^ F }
+        ? & ( lk_pbf_pack . m kit bf ( gk_bbuf_of raw 0 * n rb ) ( gk_bbuf_of dst 0 packed ) * + at r0 ( lk_pbf_bytes rb ) ( gk_buf_view cnt 0 ng ) cols n p ) ( lk_run p ) {} { ^ F }
         ? ( gk_dbuf_download_host . m kit ( gk_buf_view cnt 0 ng ) host ) {} { ^ F }
         : ~ i g 0
         ~ < g ng {
             : f lost ( gpu_host_get_f32 host g )
-            ? > lost 0.0 { ( lk_pbf_misses ( slice_window [u] src * r0 rb * n rb ) g cols r0 list ) } {}
-            ? > ( vec_len [u] list ) * 12 LK_PBF_LIST { = fits F = g ng } { = g + g 1 }
+            ? > lost 0.0 { ( lk_pbf_misses bf ( slice_window [u] src * r0 rb * n rb ) g cols + at r0 list ) } {}
+            ? > ( vec_len [u] list ) * 12 ( lk_pbf_most * all cols ) { = fits F = g ng } { = g + g 1 }
         }
         = r0 ? fits + r0 n rows
     }
@@ -2289,19 +2426,19 @@ $ `stdlib/core/slice.nu`
 }
 
 // A packed weight in `b`, with its list.
-@ __lm_w_pbf inout LlmImpl m GkBuf b i nb ( Vec u ) list → LkW {
+@ __lm_w_pbf inout LlmImpl m GkBuf b i nb i rows ( Vec u ) list → LkW {
     : ~ LkW w ( __lm_w_of b LK_PBF nb )
-    = . w aux ( __lm_pbf_aux m list )
-    ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok . w aux ) { ^ ( lk_w_none ) } {}
+    ? > ( vec_len [u] list ) 0 {
+        : ( Vec u ) starts ( lk_pbf_rows list rows )
+        : GkBuf l ( gk_dbuf_new . m kit / ( vec_len [u] list ) 4 GK_F32 )
+        : GkBuf at ( gk_dbuf_new . m kit / ( vec_len [u] starts ) 4 GK_F32 )
+        : b up & & & ( gk_buf_ok l ) ( gk_buf_ok at ) ( gk_dbuf_upload_bytes . m kit l ( slice_from_vec [u] list ) ) ( gk_dbuf_upload_bytes . m kit at ( slice_from_vec [u] starts ) )
+        ? up {} { = . m alloc_failed T ^ ( lk_w_none ) }
+        = . m dev_bytes + . m dev_bytes + ( vec_len [u] list ) ( vec_len [u] starts )
+        = . w f at
+        = . w aux l
+    } {}
     ^ w
-}
-
-// The list of a packed weight on the device (none: an empty one's).
-@ __lm_pbf_aux inout LlmImpl m ( Vec u ) list → GkBuf {
-    ? == ( vec_len [u] list ) 0 { ^ ( gk_buf_none GK_F32 ) } {}
-    : GkBuf l ( gk_dbuf_new . m kit / ( vec_len [u] list ) 4 GK_F32 )
-    ? & ( gk_buf_ok l ) ( gk_dbuf_upload_bytes . m kit l ( slice_from_vec [u] list ) ) {} { = . m alloc_failed T ^ ( gk_buf_none GK_F32 ) }
-    ^ l
 }
 
 // __lm_upload, packed where the tensor is one that is.
@@ -2311,12 +2448,7 @@ $ `stdlib/core/slice.nu`
     : GgufTensor t ( __lm_tensor gg ti )
     ? ( __lm_packs m gg t ) {} { ^ ( __lm_upload m gg name ) }
     : i nb ( lk_pbf_bytes . t nbytes )
-    : i off0 . m arena_off
-    : i db0 . m dev_bytes
-    : GkBuf chunk0 ( mem_dup . m chunk )
-    : i coff0 . m chunk_off
-    : i clen0 . m chunk_len
-    : b full0 . m alloc_failed
+    : LmRoom was ( __lm_room m )
     ?? ( __lm_pack_try m gg t nb ) {
         T w → {
             ( gguf_tensor_dontneed gg t 0 . t nbytes )
@@ -2326,19 +2458,7 @@ $ `stdlib/core/slice.nu`
     }
     // (as it is, in place of the attempt — also of one the device failed: a
     // tensor that is there is never taken for one that is not)
-    = g_lm_pack_fell T
-    ? ( _lm_verbose ) {
-        : String vm ( string_from `[nurllama] ` )
-        ( string_push_str vm name )
-        ( string_push_str vm ` stays f16: its values do not pack` )
-        ( nurl_eprintln ( string_data vm ) )
-    } {}
-    ? > . m arena_len 0 { = . m arena_off off0 } {}
-    = . m chunk chunk0
-    = . m chunk_off coff0
-    = . m chunk_len clen0
-    = . m dev_bytes db0
-    = . m alloc_failed full0
+    ( __lm_pack_no m name was )
     ^ ( __lm_upload m gg name )
 }
 
@@ -2348,9 +2468,72 @@ $ `stdlib/core/slice.nu`
     : GkBuf b ( __lm_block m nb )
     : ~ ( Vec u ) list ( vec_new [u] )
     : ~ b fits T
-    ? & & ( gk_buf_ok b ) ( __lm_pack_into m gg t b list fits ) fits {} { ^ @ ?LkW { F } }
-    : LkW w ( __lm_w_pbf m b nb list )
+    ? & & ( gk_buf_ok b ) ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 . t d1 b 0 list fits ) fits {} { ^ @ ?LkW { F } }
+    : LkW w ( __lm_w_pbf m b nb . t d1 list )
     ^ ? ( lk_w_ok w ) @ ?LkW { T w } @ ?LkW { F }
+}
+
+// Where the next block of weights goes, to give back what an attempt took.
+: LmRoom { i arena_off i dev_bytes GkBuf chunk i chunk_off i chunk_len b failed }
+
+@ __lm_room LlmImpl m → LmRoom { ^ @ LmRoom { . m arena_off . m dev_bytes ( mem_dup . m chunk ) . m chunk_off . m chunk_len . m alloc_failed } }
+
+// Matrix `name` does not pack: what the attempt took since `was` goes back.
+@ __lm_pack_no inout LlmImpl m s name LmRoom was → v {
+    = g_lm_pack_fell T
+    ? ( _lm_verbose ) {
+        : String vm ( string_from `[nurllama] ` )
+        ( string_push_str vm name )
+        ( string_push_str vm ` goes up as it is: its values do not pack` )
+        ( nurl_eprintln ( string_data vm ) )
+    } {}
+    ? > . m arena_len 0 { = . m arena_off . was arena_off } {}
+    = . m chunk ( mem_dup . was chunk )
+    = . m chunk_off . was chunk_off
+    = . m chunk_len . was chunk_len
+    = . m dev_bytes . was dev_bytes
+    = . m alloc_failed . was failed
+}
+
+// The bf16 matrices `parts`, `cols` wide, one after another as one weight,
+// packed where they do; `name` says which it is in the log.
+@ __lm_up_bf16 inout LlmImpl m ( Vec ( Slice u ) ) parts i cols s name → LkW {
+    : ~ i nb 0
+    : ~ i k 0
+    ~ < k ( vec_len [( Slice u )] parts ) { = nb + nb ( slice_len [u] ( vec_at [( Slice u )] parts k ) ) = k + k 1 }
+    : i rows / nb * 2 cols
+    ? & & & . m warp ( __lm_pack_on ) >= rows 128 ( lk_pbf_ok cols ) {
+        : LmRoom was ( __lm_room m )
+        : GkBuf b ( __lm_block m ( lk_pbf_bytes nb ) )
+        : ~ ( Vec u ) list ( vec_new [u] )
+        : ~ b fits ( gk_buf_ok b )
+        : ~ i at 0
+        = k 0
+        ~ & fits < k ( vec_len [( Slice u )] parts ) {
+            : ( Slice u ) src ( vec_at [( Slice u )] parts k )
+            : i n / ( slice_len [u] src ) * 2 cols
+            ? ( __lm_pack_into m src T cols n rows b at list fits ) {} { = fits F }
+            = at + at n
+            = k + k 1
+        }
+        ? fits {
+            : LkW w ( __lm_w_pbf m b ( lk_pbf_bytes nb ) rows list )
+            ? ( lk_w_ok w ) { ^ w } {}
+        } {}
+        ( __lm_pack_no m name was )
+    } {}
+    : GkBuf b ( __lm_block m nb )
+    ? ( gk_buf_ok b ) {} { ^ ( lk_w_none ) }
+    : ~ i off 0
+    = k 0
+    ~ < k ( vec_len [( Slice u )] parts ) {
+        : ( Slice u ) src ( vec_at [( Slice u )] parts k )
+        : i n ( slice_len [u] src )
+        ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of b off / n 2 F ) src ) {} { = . m alloc_failed T ^ ( lk_w_none ) }
+        = off + off n
+        = k + k 1
+    }
+    ^ ( __lm_w_of b 30 nb )
 }
 
 // A norm or bias, as f32 (none when missing).
@@ -2478,6 +2661,399 @@ $ `stdlib/core/slice.nu`
         ^ ( string_from `nurllama: nemochonk model adds its router's bias to the logits — nurllama runs those that add it to the scores` )
     }
     ^ ( string_new )
+}
+
+// dory2's: the passes its layers make, and the shape of its mixers. `ask`:
+// the loops asked for (0: what the file states).
+@ __lm_do_params inout LlmImpl m Gguf gg i ask → String {
+    : s arch `dory2`
+    : i np . m n_layer
+    = . . m lo n_phys np
+    = . . m lo n_in ( __lm_kv_i gg arch `input_layer_count` 0 )
+    = . . m lo n_rec ( __lm_kv_i gg arch `recurrent_layer_count` 0 )
+    = . . m lo max_loops ( __lm_kv_i gg arch `loop_conditioning.max_loops` 0 )
+    = . . m lo cond ( __lm_kv_i gg arch `loop_conditioning.hidden_size` 0 )
+    = . . m lo rank ( __lm_kv_i gg arch `loop_adapter_rank` 0 )
+    = . . m lo mix != 0 ( __lm_kv_i gg arch `loop_input_mixing` 0 )
+    : String mk ( __lm_key arch `recurrent_kv_cache_mode` )
+    : s mode ( gguf_kv_str_or gg ( string_data mk ) `per_loop` )
+    = . . m lo last != 0 ( nurl_str_eq mode `last_loop` )
+    ? & ! . . m lo last == 0 ( nurl_str_eq mode `per_loop` ) { ^ ( string_from `nurllama: dory2 model keeps its loops' KV rows in a way nurllama does not know` ) } {}
+    = . . m lo loops ? > ask 0 ask ( __lm_kv_i gg arch `num_loops` 0 )
+    : i top . . m lo max_loops
+    ? | < . . m lo loops 1 > . . m lo loops top {
+        : String e ( string_from `nurllama: this model runs 1 to ` )
+        ( string_push_int e top ) ( string_push_str e ` loops, not ` ) ( string_push_int e . . m lo loops )
+        ^ e
+    } {}
+    : String pk ( __lm_key arch `layer_pattern` )
+    : s pat ( gguf_kv_str_or gg ( string_data pk ) `` )
+    : i back + . . m lo n_in . . m lo n_rec
+    ? | | | | | != ( nurl_str_len pat ) np < . . m lo n_in 1 < . . m lo n_rec 1 >= back np < . . m lo cond 2 != 0 % . . m lo cond 2 {
+        ^ ( string_from `nurllama: dory2 model is missing its layer pattern or its loops' hyperparameters (or they disagree)` )
+    } {}
+    = . m ssm_kconv ( __lm_kv_i gg arch `ssm.conv_kernel` 0 )
+    = . m ssm_dk ( __lm_kv_i gg arch `ssm.state_size` 0 )
+    = . m ssm_nk ( __lm_kv_i gg arch `ssm.group_count` 0 )
+    = . m ssm_nv ( __lm_kv_i gg arch `ssm.time_step_rank` 0 )
+    = . . m nc r ( __lm_kv_i gg arch `ssm.householder_count` 0 )
+    : i inner ( __lm_kv_i gg arch `ssm.inner_size` 0 )
+    ? | | | | | | | < . m ssm_kconv 2 < . m ssm_dk 1 < . m ssm_nk 1 < . m ssm_nv 1 < inner 1 != 0 % inner . m ssm_nv < . . m nc r 1 > . . m nc r LK_GDP_MAX {
+        ^ ( string_from `nurllama: dory2 model is missing its ssm.* hyperparameters, or has more delta rules a position than nurllama runs` )
+    } {}
+    ? != 0 % . m ssm_nv . m ssm_nk { ^ ( string_from `nurllama: dory2 model has a value head count that is not a multiple of its key head count` ) } {}
+    = . m ssm_dv / inner . m ssm_nv
+    : ( Slice u ) pv ( slice_of_str pat )
+    : i nv + np * . . m lo n_rec - . . m lo loops 1
+    = . . m lo main nv
+    // (with the last loop's rows alone, what a loop reads of its own positions
+    // hangs on how many are read at once: a verification is not the steps)
+    = . . m lo nd ? & & > . . m lo loops 1 ! . . m lo last ! ( __lm_mtp_off ) np 0
+    : ~ i L 0
+    ~ < L + nv . . m lo nd {
+        : i in L
+        : i ph ? >= in nv - in nv ? < in back in ? < in + . . m lo n_in * . . m lo loops . . m lo n_rec + . . m lo n_in % - in . . m lo n_in . . m lo n_rec - in - nv np
+        : i kd ( slice_byte pv ph )
+        ? & & != kd 42 != kd 77 != kd 45 { ^ ( string_from `nurllama: dory2 model has a layer of a kind nurllama does not know` ) } {}
+        ( vec_push [i] . . m lo kind kd )
+        ( vec_push [i] . . m lo phys ph )
+        // (2: no state of its own — an FFN, or attention over the rows
+        // another pass keeps)
+        ( vec_push [i] . m l_lin ? == kd 77 1 ? & == kd 42 == L ( __lm_do_kv m L ph ) 0 2 )
+        ( vec_push [i] . m l_moe 0 )
+        = L + L 1
+    }
+    = . m n_layer + nv . . m lo nd
+    = . . m lo run . . m lo loops
+    = . . m lo def . . m lo loops
+    = . . m lo on T
+    ^ ( string_new )
+}
+
+// The pass whose KV cache pass L, of layer ph, reads and writes.
+@ __lm_do_kv LlmImpl m i L i ph → i {
+    // (a draft chain's input layers have the main ones' rows)
+    ? >= L . . m lo main { ^ ? < ph . . m lo n_in ph L } {}
+    ^ ? & & . . m lo last >= ph . . m lo n_in < ph + . . m lo n_in . . m lo n_rec ph L
+}
+
+// The loops of the chain pass L is in.
+@ __lm_do_run LlmImpl m i L → i { ^ ? >= L . . m lo main 1 . . m lo run }
+
+// The place of loop k of n among those of 1, 2, … loops.
+@ __lm_do_nth i n i k → i { ^ + / * n - n 1 2 k }
+
+// The row of its layer's conditioning that pass L goes by.
+@ __lm_do_row LlmImpl m i L → i {
+    : i ph ( vec_at [i] . . m lo phys L )
+    : i run ( __lm_do_run m L )
+    ^ + ( vec_at [i] . . m lo at ph ) ? < ph . . m lo n_in 0 ? < ph + . . m lo n_in . . m lo n_rec ( __lm_do_nth run ( __lm_do_loop m L ) ) - run 1
+}
+
+// The loop pass L is in (−1: in none).
+@ __lm_do_loop LlmImpl m i L → i {
+    : b own >= L . . m lo main
+    : i k - - L ? own . . m lo main 0 . . m lo n_in
+    ^ ? | < k 0 >= k * ? own 1 . . m lo loops . . m lo n_rec -1 / k . . m lo n_rec
+}
+
+// y = W · x + b on the host, W and b the tensors `name`.weight and .bias, for
+// each of the `n` vectors in x: their y one after another.
+@ __lm_do_head inout LlmImpl m Gguf gg s name ( Vec f ) x i n i rows → ?( Vec f ) {
+    : i cols / ( vec_len [f] x ) n
+    : String wn ( string_from name )
+    ( string_push_str wn `.weight` )
+    : String bn ( string_from name )
+    ( string_push_str bn `.bias` )
+    : ( Vec u ) w ?? ( __lm_f32_of m gg ( string_data wn ) ) { T v → v F → { ^ @ ?( Vec f ) { F } } }
+    : ( Vec u ) bi ?? ( __lm_f32_of m gg ( string_data bn ) ) { T v → v F → { ^ @ ?( Vec f ) { F } } }
+    ? | != ( vec_len [u] w ) * * 4 rows cols != ( vec_len [u] bi ) * 4 rows { ^ @ ?( Vec f ) { F } } {}
+    : ( Slice u ) wv ( slice_from_vec [u] w )
+    : ( Slice u ) bv ( slice_from_vec [u] bi )
+    : ( Vec f ) out ( vec_zeroed [f] * n rows )
+    : ( Vec f ) acc ( vec_zeroed [f] n )
+    : ~ i j 0
+    ~ < j rows {
+        : f b0 # f ( bits_to_f32 ( slice_u32_le bv * 4 j ) )
+        : ~ i k 0
+        ~ < k n { ( vec_set [f] acc k b0 ) = k + k 1 }
+        : ~ i c 0
+        ~ < c cols {
+            : f v # f ( bits_to_f32 ( slice_u32_le wv * 4 + * j cols c ) )
+            = k 0
+            ~ < k n { ( vec_set [f] acc k + ( vec_at [f] acc k ) * v ( vec_at [f] x + * k cols c ) ) = k + k 1 }
+            = c + c 1
+        }
+        = k 0
+        ~ < k n { ( vec_set [f] out + * k rows j ( vec_at [f] acc k ) ) = k + k 1 }
+        = j + j 1
+    }
+    ^ @ ?( Vec f ) { T out }
+}
+
+// The conditioning vectors of every loop of 1, 2, … `loops` loops, one after
+// another (__lm_do_nth): how far the loop is and how many there are, as
+// cosines and sines, through an MLP.
+@ __lm_do_conds inout LlmImpl m Gguf gg → ?( Vec f ) {
+    : i n ( __lm_do_nth + . . m lo loops 1 0 )
+    : i top . . m lo max_loops
+    : i d . . m lo cond
+    : i half / d 2
+    : ( Vec f ) e ( vec_new [f] )
+    : ~ i of 1
+    : ~ i k 0
+    ~ <= of . . m lo loops {
+        : ~ i part 0
+        ~ < part 4 {
+            : f at ? < part 2 / # f + k 1 # f of / # f ? < of top of top # f top
+            : ~ i j 0
+            ~ < j half {
+                : f a * * 100.0 at ( exp / * - 0.0 ( log 100.0 ) # f j # f half )
+                ( vec_push [f] e ? == % part 2 0 ( cos a ) ( sin a ) )
+                = j + j 1
+            }
+            = part + part 1
+        }
+        = k + k 1
+        ? == k of { = k 0 = of + of 1 } {}
+    }
+    : ( Vec f ) h ?? ( __lm_do_head m gg `loop_cond_up` e n d ) { T v → v F → { ^ @ ?( Vec f ) { F } } }
+    = k 0
+    ~ < k ( vec_len [f] h ) {
+        : f v ( vec_at [f] h k )
+        ( vec_set [f] h k / v + 1.0 ( exp - 0.0 v ) )
+        = k + k 1
+    }
+    ^ ( __lm_do_head m gg `loop_cond_down` h n d )
+}
+
+// n vectors of `width`, `add` added to each value and `gain`'s (none: ones)
+// multiplied in, on the device: a buffer each (none at all: it failed).
+@ __lm_do_rows inout LlmImpl m ( Vec f ) v i n i width f add ( Vec u ) gain → ( Vec GkBuf ) {
+    : ( Vec GkBuf ) out ( vec_new [GkBuf] )
+    : b gn > ( vec_len [u] gain ) 0
+    ? & gn != ( vec_len [u] gain ) * 4 width { ^ out } {}
+    : ( Slice u ) gv ( slice_from_vec [u] gain )
+    : ( Vec u ) raw ( vec_with_cap [u] * * 4 n width )
+    : ~ i k 0
+    ~ < k * n width {
+        : f g ? gn # f ( bits_to_f32 ( slice_u32_le gv * 4 % k width ) ) 1.0
+        ( bytes_push_u32_le raw # u32 ( f32_to_bits # f32 * g + add ( vec_at [f] v k ) ) )
+        = k + k 1
+    }
+    : GkBuf all ( __lm_scratch_from m * n width raw )
+    ? ( gk_buf_ok all ) {} { ^ out }
+    = k 0
+    ~ < k n { ( vec_push [GkBuf] out ( gk_buf_view all * k width width ) ) = k + k 1 }
+    ^ out
+}
+
+// What an FFN's activation is scaled by before it is squared (a power of two:
+// nothing is lost).
+: f DO_SQ 0.0625
+
+// n values v, as f32 bytes.
+@ __lm_do_all i n f v → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] * 4 n )
+    : ~ i k 0
+    ~ < k n { ( bytes_push_u32_le out # u32 ( f32_to_bits # f32 v ) ) = k + k 1 }
+    ^ out
+}
+
+// The buffers `got` onto dst; F when there are none.
+@ __lm_do_more ( Vec GkBuf ) got inout ( Vec GkBuf ) dst → b {
+    ( vec_extend [GkBuf] dst got )
+    ^ > ( vec_len [GkBuf] got ) 0
+}
+
+// What the loops have in common: their entries and exits.
+@ __lm_do_seam inout LlmImpl m Gguf gg ( Vec f ) c → b {
+    : i n ( __lm_do_nth + . . m lo loops 1 0 )
+    : i ne . m n_embd
+    : ( Vec u ) ones ( vec_new [u] )
+    : ( Vec u ) en ?? ( __lm_f32_of m gg `loop_entry_norm.weight` ) { T v → v F → { ^ F } }
+    ?? ( __lm_do_head m gg `loop_entry_gamma` c n ne ) { T v → { = . . m lo es ( __lm_do_rows m v n ne 1.0 en ) ? == ( vec_len [GkBuf] . . m lo es ) n {} { ^ F } } F → { ^ F } }
+    ?? ( __lm_do_head m gg `loop_entry_beta` c n ne ) { T v → { = . . m lo et ( __lm_do_rows m v n ne 0.0 ones ) ? == ( vec_len [GkBuf] . . m lo et ) n {} { ^ F } } F → { ^ F } }
+    ? . . m lo mix {
+        ?? ( __lm_do_head m gg `loop_input_mix` c n ne ) { T v → { = . . m lo eu ( __lm_do_rows m v n ne 0.0 ones ) ? == ( vec_len [GkBuf] . . m lo eu ) n {} { ^ F } } F → { ^ F } }
+    } { : ~ i k 0 ~ < k n { ( vec_push [GkBuf] . . m lo eu ( gk_buf_none GK_F32 ) ) = k + k 1 } }
+    // (the exit: softplus of a weight a channel, by the loop's gate — one
+    // more than the head says in the first)
+    : ( Vec u ) al ?? ( __lm_f32_of m gg `state_alpha.weight` ) { T v → v F → { ^ F } }
+    ? != ( vec_len [u] al ) * 4 ne { ^ F } {}
+    : ( Vec u ) sp ( vec_new [u] )
+    : ~ i j 0
+    ~ < j ne {
+        : f a # f ( bits_to_f32 ( slice_u32_le ( slice_from_vec [u] al ) * 4 j ) )
+        ( bytes_push_u32_le sp # u32 ( f32_to_bits # f32 ? > a 30.0 a ( log + 1.0 ( exp a ) ) ) )
+        = j + j 1
+    }
+    ?? ( __lm_do_head m gg `loop_exit_gate` c n ne ) {
+        T v → {
+            : ~ i of 1
+            ~ <= of . . m lo loops {
+                : i row * ne ( __lm_do_nth of 0 )
+                = j 0
+                ~ < j ne { ( vec_set [f] v + row j + 1.0 ( vec_at [f] v + row j ) ) = j + j 1 }
+                = of + of 1
+            }
+            = . . m lo ex ( __lm_do_rows m v n ne 0.0 sp ) ? == ( vec_len [GkBuf] . . m lo ex ) n {} { ^ F }
+        }
+        F → { ^ F }
+    }
+    = . . m lo su @ LmW { ( __lm_upload_pk m gg `state_update.weight` ) 0 }
+    = . . m lo su_b ( __lm_upload_f m gg `state_update.bias` )
+    ^ & ( __lm_w_ok . . m lo su ) ( gk_buf_ok . . m lo su_b )
+}
+
+// The conv's weights with their channels as lk_gdp reads them, [q | k | v]:
+// the file has [v | k | q].
+@ __lm_do_conv inout LlmImpl m Gguf gg i ph → GkBuf {
+    : ( Vec u ) raw ?? ( __lm_f32_of m gg ( string_data ( __lm_tname ph `ssm_conv1d.weight` ) ) ) { T v → v F → { ^ ( gk_buf_none GK_F32 ) } }
+    : i row * 4 . m ssm_kconv
+    : i r . . m nc r
+    : i kd * . m ssm_nk . m ssm_dk
+    : i vb * * * r . m ssm_nv . m ssm_dv row
+    : i kb * * r kd row
+    : i qb * kd row
+    ? != ( vec_len [u] raw ) + + vb kb qb { ^ ( gk_buf_none GK_F32 ) } {}
+    : ( Vec u ) out ( vec_with_cap [u] ( vec_len [u] raw ) )
+    ( vec_extend_range [u] out raw + vb kb qb )
+    ( vec_extend_range [u] out raw vb kb )
+    ( vec_extend_range [u] out raw 0 vb )
+    ^ ( __lm_scratch_from m / ( vec_len [u] raw ) 4 out )
+}
+
+// Every pass's weights: a layer's go up once, and all its passes hold them.
+// Its conditioning goes up for all of them at once.
+@ __lm_do_load inout LlmImpl m Gguf gg → b {
+    : i ne . m n_embd
+    : i nl . . m lo loops
+    : i n_in . . m lo n_in
+    : i back + n_in . . m lo n_rec
+    : ( Vec u ) ones ( vec_new [u] )
+    : ( Vec f ) c ?? ( __lm_do_conds m gg ) { T v → v F → { ^ F } }
+    ? ( __lm_do_seam m gg c ) {} { ^ F }
+    // (the layers behind the loops: as in the last one)
+    : ( Vec f ) c1 ( vec_new [f] )
+    : ~ i j 0
+    : ~ i of 1
+    ~ <= of nl {
+        : i row * . . m lo cond ( __lm_do_nth of - of 1 )
+        = j 0
+        ~ < j . . m lo cond { ( vec_push [f] c1 ( vec_at [f] c + row j ) ) = j + j 1 }
+        = of + of 1
+    }
+    : ~ ( Vec GkBuf ) ps ( vec_new [GkBuf] )
+    : ~ ( Vec GkBuf ) pt ( vec_new [GkBuf] )
+    : ~ ( Vec GkBuf ) pg ( vec_new [GkBuf] )
+    : ~ ( Vec GkBuf ) pa ( vec_new [GkBuf] )
+    : ~ i ph 0
+    ~ < ph . . m lo n_phys {
+        ( vec_push [i] . . m lo at ( vec_len [GkBuf] ps ) )
+        : ( Vec u ) gain ?? ( __lm_f32_of m gg ( string_data ( __lm_tname ph `attn_norm.weight` ) ) ) { T v → v F → { ^ F } }
+        // (an FFN's activation is DO_SQ² of itself, for its rows to be f16:
+        // the gate gives it back)
+        : i pass ? < ph back ph + ph * - nl 1 . . m lo n_rec
+        : b ffn == ( vec_at [i] . . m lo kind pass ) 45
+        : f back2 / 1.0 * DO_SQ DO_SQ
+        ? < ph n_in {
+            ? ( __lm_do_more ( __lm_do_rows m ( vec_zeroed [f] ne ) 1 ne 1.0 gain ) ps ) {} { ^ F }
+            ( vec_push [GkBuf] pt ( gk_buf_none GK_F32 ) )
+            ? ffn { ? ( __lm_do_more ( __lm_do_rows m ( vec_zeroed [f] ne ) 1 ne back2 ones ) pg ) {} { ^ F } } { ( vec_push [GkBuf] pg ( gk_buf_none GK_F32 ) ) }
+            ( vec_push [GkBuf] pa ( gk_buf_none GK_F32 ) )
+        } {
+            : b loops < ph back
+            : i n ? loops ( __lm_do_nth + nl 1 0 ) nl
+            : ( Vec f ) cv ? loops c c1
+            ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gamma` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 gain ) ps ) {} { ^ F } } F → { ^ F } }
+            ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_beta` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 0.0 ones ) pt ) {} { ^ F } } F → { ^ F } }
+            ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gate` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 ? ffn ( __lm_do_all ne back2 ) ones ) pg ) {} { ^ F } } F → { ^ F } }
+            : i rk . . m lo rank
+            ? > rk 0 {
+                ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_adapter_gate` ) ) cv n rk ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n rk 0.0 ones ) pa ) {} { ^ F } } F → { ^ F } }
+            } { = j 0 ~ < j n { ( vec_push [GkBuf] pa ( gk_buf_none GK_F32 ) ) = j + j 1 } }
+        }
+        = ph + ph 1
+    }
+    = . . m lo cs ps
+    = . . m lo ct pt
+    = . . m lo cg pg
+    = . . m lo ca pa
+    : ~ b ok T
+    : ~ i L 0
+    ~ & ok < L . m n_layer {
+        = ph ( vec_at [i] . . m lo phys L )
+        : i k ( __lm_do_loop m L )
+        ? >= L . . m lo main { ( __lm_do_again m ? < ph back ph + ph * - nl 1 . . m lo n_rec ) } ? > k 0 { ( __lm_do_again m - L . . m lo n_rec ) } { = ok ( __lm_do_layer m gg L ph ) }
+        = L + L 1
+    }
+    ^ ok
+}
+
+// A pass that holds the weights of pass L0, of the same layer.
+@ __lm_do_again inout LlmImpl m i L0 → v {
+    ( vec_push [LmW] . . m lo adn ( mem_dup ( vec_at [LmW] . . m lo adn L0 ) ) )
+    ( vec_push [LmW] . . m lo aup ( mem_dup ( vec_at [LmW] . . m lo aup L0 ) ) )
+    ( vec_push [LmW] . m w_up ( mem_dup ( vec_at [LmW] . m w_up L0 ) ) )
+    ( vec_push [LmW] . m w_down ( mem_dup ( vec_at [LmW] . m w_down L0 ) ) )
+    ( vec_push [LmW] . m wq ( mem_dup ( vec_at [LmW] . m wq L0 ) ) )
+    ( vec_push [LmW] . m wk ( mem_dup ( vec_at [LmW] . m wk L0 ) ) )
+    ( vec_push [LmW] . m wv ( mem_dup ( vec_at [LmW] . m wv L0 ) ) )
+    ( vec_push [LmW] . m wo ( mem_dup ( vec_at [LmW] . m wo L0 ) ) )
+    ( vec_push [LmW] . m ssm_qkv ( mem_dup ( vec_at [LmW] . m ssm_qkv L0 ) ) )
+    ( vec_push [LmW] . m ssm_z ( mem_dup ( vec_at [LmW] . m ssm_z L0 ) ) )
+    ( vec_push [LmW] . m ssm_beta ( mem_dup ( vec_at [LmW] . m ssm_beta L0 ) ) )
+    ( vec_push [LmW] . m ssm_alpha ( mem_dup ( vec_at [LmW] . m ssm_alpha L0 ) ) )
+    ( vec_push [LmW] . m ssm_out ( mem_dup ( vec_at [LmW] . m ssm_out L0 ) ) )
+    ( vec_push [GkBuf] . m ssm_conv ( mem_dup ( vec_at [GkBuf] . m ssm_conv L0 ) ) )
+    ( vec_push [GkBuf] . m ssm_dt ( mem_dup ( vec_at [GkBuf] . m ssm_dt L0 ) ) )
+    ( vec_push [GkBuf] . m ssm_a ( mem_dup ( vec_at [GkBuf] . m ssm_a L0 ) ) )
+    ( vec_push [GkBuf] . m ssm_norm ( mem_dup ( vec_at [GkBuf] . m ssm_norm L0 ) ) )
+}
+
+// Pass L's weights, layer ph's, from the file; none of the kinds it is not.
+@ __lm_do_layer inout LlmImpl m Gguf gg i L i ph → b {
+    : i kd ( vec_at [i] . . m lo kind L )
+    : b lin == kd 77
+    : b att == kd 42
+    : b ffn == kd 45
+    : b adp & > . . m lo rank 0 >= ph . . m lo n_in
+    : ~ b ok T
+    ( vec_push [LmW] . . m lo adn ? adp ( __lm_upload_layer m gg ph `loop_adapter_down.weight` ) ( __lm_w_none ) )
+    ( vec_push [LmW] . . m lo aup ? adp ( __lm_upload_layer m gg ph `loop_adapter_up.weight` ) ( __lm_w_none ) )
+    ? adp { = ok & ( __lm_w_ok ( vec_at [LmW] . . m lo adn L ) ) ( __lm_w_ok ( vec_at [LmW] . . m lo aup L ) ) } {}
+    ( vec_push [LmW] . m w_up ? ffn ( __lm_upload_layer m gg ph `ffn_up.weight` ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m w_down ? ffn ( __lm_upload_layer m gg ph `ffn_down.weight` ) ( __lm_w_none ) )
+    ? ffn { = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m w_up L ) ) ( __lm_w_ok ( vec_at [LmW] . m w_down L ) ) } {}
+    ( vec_push [LmW] . m wq ? att ( __lm_upload_layer m gg ph `attn_q.weight` ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m wk ? att ( __lm_upload_layer m gg ph `attn_k.weight` ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m wv ? att ( __lm_upload_layer m gg ph `attn_v.weight` ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m wo ? att ( __lm_upload_layer m gg ph `attn_output.weight` ) ( __lm_w_none ) )
+    ? att {
+        = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m wq L ) ) ( __lm_w_ok ( vec_at [LmW] . m wk L ) )
+        = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m wv L ) ) ( __lm_w_ok ( vec_at [LmW] . m wo L ) )
+    } {}
+    : ( Vec s ) ba ( vec_new [s] )
+    ( vec_push [s] ba `ssm_beta.weight` ) ( vec_push [s] ba `ssm_alpha.weight` )
+    : ( Vec s ) qkv ( vec_new [s] )
+    ( vec_push [s] qkv `attn_q.weight` ) ( vec_push [s] qkv `attn_k.weight` ) ( vec_push [s] qkv `attn_v.weight` )
+    ( vec_push [LmW] . m ssm_qkv ? lin ( __lm_upload_rows m gg ph qkv ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m ssm_z ? lin ( __lm_upload_layer m gg ph `attn_gate.weight` ) ( __lm_w_none ) )
+    // (the gates' and the decay's rows are one weight: __lm_nc_gdp)
+    ( vec_push [LmW] . m ssm_beta ? lin ( __lm_upload_rows m gg ph ba ) ( __lm_w_none ) )
+    ( vec_push [LmW] . m ssm_alpha ( __lm_w_none ) )
+    ( vec_push [LmW] . m ssm_out ? lin ( __lm_upload_layer m gg ph `ssm_out.weight` ) ( __lm_w_none ) )
+    ( vec_push [GkBuf] . m ssm_conv ? lin ( __lm_do_conv m gg ph ) ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m ssm_dt ? lin ( __lm_upload_layer_f m gg ph `ssm_dt.bias` ) ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m ssm_a ? lin ( __lm_upload_layer_f m gg ph `ssm_a` ) ( gk_buf_none GK_F32 ) )
+    ( vec_push [GkBuf] . m ssm_norm ? lin ( __lm_upload_layer_f m gg ph `ssm_norm.weight` ) ( gk_buf_none GK_F32 ) )
+    ? lin {
+        = ok & & & ok ( __lm_w_ok ( vec_at [LmW] . m ssm_qkv L ) ) ( __lm_w_ok ( vec_at [LmW] . m ssm_z L ) ) ( __lm_w_ok ( vec_at [LmW] . m ssm_beta L ) )
+        = ok & & ok ( __lm_w_ok ( vec_at [LmW] . m ssm_out L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_conv L ) )
+        = ok & & & ok ( gk_buf_ok ( vec_at [GkBuf] . m ssm_dt L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_a L ) ) ( gk_buf_ok ( vec_at [GkBuf] . m ssm_norm L ) )
+    } {}
+    ^ ok
 }
 
 @ __lm_put LmW u inout ( Vec LmW ) dst → b {
@@ -2631,8 +3207,10 @@ $ `stdlib/core/slice.nu`
 
 // The rows of layer L's tensors `names` (one column count) one after another
 // as one weight: as the GGUF stores them where all are of one type that the
-// device holds repacked (lk_repacked), else as f32. None when one is missing.
+// device holds repacked (lk_repacked), or are bf16 (a checkpoint's too); else
+// as f32. None when one is missing.
 @ __lm_upload_rows inout LlmImpl m Gguf gg i L ( Vec s ) names → LmW {
+    ?? ( __lm_upload_halves m gg L names ) { T w → { ^ w } F → {} }
     : ~ ( Vec GgufTensor ) ts ( vec_new [GgufTensor] )
     : ~ i gt -1
     : ~ b same T
@@ -2641,7 +3219,13 @@ $ `stdlib/core/slice.nu`
     ~ < k ( vec_len [s] names ) {
         : String nm ( __lm_tname L ( vec_at [s] names k ) )
         : i ti ( gguf_find_tensor gg ( string_data nm ) )
-        ? < ti 0 { ^ ( __lm_w_none ) } {}
+        ? < ti 0 {
+            // (a checkpoint's own: as f32, below)
+            ? ( __lm_has_st m ) {} { ^ ( __lm_w_none ) }
+            = same F
+            = k + k 1
+            continue
+        } {}
         : GgufTensor t ( __lm_tensor gg ti )
         ? | != . t gtype ? == k 0 . t gtype gt != . t d0 . m n_embd { = same F } {}
         = gt . t gtype
@@ -2672,6 +3256,37 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ^ @ LmW { ( __lm_up_f32 m all ) 0 }
+}
+
+// … the bf16 ones: F when the tensors are not all that.
+@ __lm_upload_halves inout LlmImpl m Gguf gg i L ( Vec s ) names → ?LmW {
+    : ( Vec ( Slice u ) ) parts ( vec_new [( Slice u )] )
+    : ~ i cols 0
+    : ~ i k 0
+    ~ < k ( vec_len [s] names ) {
+        : String nm ( __lm_tname L ( vec_at [s] names k ) )
+        ?? . m st {
+            T ss → {
+                : i h ( stset_find ss ( string_data ( __lm_hf_of m ( string_data nm ) ) ) )
+                ? | < h 0 ! . . m lo on { ^ @ ?LmW { F } } {}
+                : StTensor t ( stset_tensor ss h )
+                ? | | != . t dtype ( st_dtype_of `BF16` ) != . t nd 2 ! ( _lm_native 30 . t d1 ) { ^ @ ?LmW { F } } {}
+                = cols . t d1
+                ( vec_push [( Slice u )] parts ( st_tensor_bytes ( stset_file ss h ) t ) )
+            }
+            F → {
+                : i ti ( gguf_find_tensor gg ( string_data nm ) )
+                ? < ti 0 { ^ @ ?LmW { F } } {}
+                : GgufTensor t ( __lm_tensor gg ti )
+                ? | != . t gtype 30 ! ( _lm_native 30 . t d0 ) { ^ @ ?LmW { F } } {}
+                = cols . t d0
+                ( vec_push [( Slice u )] parts ( gguf_tensor_bytes gg t ) )
+            }
+        }
+        = k + k 1
+    }
+    : LkW w ( __lm_up_bf16 m parts cols ( string_data ( __lm_tname L ( vec_at [s] names 0 ) ) ) )
+    ^ @ ?LmW { T @ LmW { w 0 } }
 }
 
 // Tensor `t`, of a type the device holds repacked, into `dst` from byte
@@ -3281,7 +3896,8 @@ $ `stdlib/core/slice.nu`
 // what it takes more is streamed at every step.
 @ __lm_ws_plan inout LlmImpl m Gguf gg i total i pctx b ctx_max i ask → !v String {
     // (experts have a cache of their own, a checkpoint's tensors go up as f32)
-    ? | > . m n_expert 0 ( __lm_has_st m ) { ^ @ !v String { T 0 } } {}
+    // (and a pass's weights are other passes' too)
+    ? | | > . m n_expert 0 ( __lm_has_st m ) . . m lo on { ^ @ !v String { T 0 } } {}
     : i nl . m n_layer
     : ~ i need - total ( gk_mem_free . m kit )
     = need + need * * * WS_CHUNKS LM_CHUNK . m xw 4
@@ -3365,11 +3981,11 @@ $ `stdlib/core/slice.nu`
     ? == gt LK_PBF {
         : ~ ( Vec u ) list ( vec_new [u] )
         : ~ b fits T
-        ? & ( __lm_pack_into m gg t s0 list fits ) fits {
-            // (its list, of 12 KB at most, stays on the device)
-            : GkBuf aux ( __lm_pbf_aux m list )
-            ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok aux ) { = g_lm_pack_fell T ^ @ LmW { none 0 } } {}
-            ^ ( __lm_ws_keep m gg t w s0 gt nb aux )
+        ? & ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 . t d1 s0 0 list fits ) fits {
+            // (its list stays on the device)
+            : LkW kw ( __lm_w_pbf m s0 nb . t d1 list )
+            ? ( lk_w_ok kw ) {} { = g_lm_pack_fell T ^ @ LmW { none 0 } }
+            ^ ( __lm_ws_keep m gg t w s0 gt nb kw )
         } {}
         // (it does not pack, and a slot has no room for it as it is: the load
         // is planned anew with none packed — llm_open_st)
@@ -3384,12 +4000,12 @@ $ `stdlib/core/slice.nu`
         ? & ( lk_repack . m kit gt ( gk_bbuf_of raw 0 nb ) ( gk_bbuf_of s0 0 nb ) / . t d0 32 / nb ( gguf_type_size gt ) rp ) ( lk_run rp ) {} { = . m alloc_failed T ^ @ LmW { none 0 } }
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
-    ^ ( __lm_ws_keep m gg t w s0 gt nb ( gk_buf_none GK_F32 ) )
+    ^ ( __lm_ws_keep m gg t w s0 gt nb none )
 }
 
 // What the slot `s0` holds is matrix `w`, as the kernels read it (`nb` bytes
-// of type `gt`, `aux` its list): its copy in RAM.
-@ __lm_ws_keep inout LlmImpl m Gguf gg GgufTensor t i w GkBuf s0 i gt i nb GkBuf aux → LmW {
+// of type `gt`, `lists` its own if it is packed): its copy in RAM.
+@ __lm_ws_keep inout LlmImpl m Gguf gg GgufTensor t i w GkBuf s0 i gt i nb LkW lists → LmW {
     : LkW none ( lk_w_none )
     : i nw ( ws_words nb )
     : GpuPinned mem ( gk_pinned . m kit * 4 nw )
@@ -3401,16 +4017,16 @@ $ `stdlib/core/slice.nu`
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
     ( gguf_tensor_dontneed gg t 0 . t nbytes )
-    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem ( mem_dup aux ) } )
+    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem ( mem_dup . lists aux ) ( mem_dup . lists f ) } )
     : ~ LkW kw ( __lm_w_of s0 gt nb )
-    = . kw aux aux
+    ? == gt LK_PBF { = . kw aux ( mem_dup . lists aux ) = . kw f ( mem_dup . lists f ) } {}
     ^ @ LmW { kw 0 }
 }
 
 @ __lm_ws_put inout LlmImpl m WsUnit x LkW w0 → v {
     // (a packed one's list is with it, wherever its rows are)
     : ~ LkW w ( mem_dup w0 )
-    = . w aux ( mem_dup . x aux )
+    ? == . x gt LK_PBF { = . w aux ( mem_dup . x aux ) = . w f ( mem_dup . x starts ) } {}
     ? == . x k WS_GATE { ( vec_set [LmW] . m w_gate . x L @ LmW { w 0 } ) }
     ? == . x k WS_UP { ( vec_set [LmW] . m w_up . x L @ LmW { w 0 } ) } { ( vec_set [LmW] . m w_down . x L @ LmW { w 0 } ) }
 }
@@ -3454,7 +4070,7 @@ $ `stdlib/core/slice.nu`
             ( vec_set [i] . . m ws at + * . x L 3 . x k u )
             ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u ( vec_len [GkBuf] . . m ws slot ) ) 0 ( ws_words . x nb ) ) . x gt . x nb ) )
             = total + total . x nb
-            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) } )
+            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) ( mem_dup . x starts ) } )
         }
         = j + j 1
     }
@@ -3827,14 +4443,15 @@ $ `stdlib/core/slice.nu`
     : b is_q4 != 0 ( nurl_str_eq arch `qwen4exp` )
     : b is_nc != 0 ( nurl_str_eq arch `nemochonk` )
     : b is_muse != 0 ( nurl_str_eq arch `muse-glimmer` )
-    ? | is_muse | | | | | | | | | | is_nc != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
+    : b is_dory != 0 ( nurl_str_eq arch `dory2` )
+    ? | is_dory | is_muse | | | | | | | | | | is_nc != 0 ( nurl_str_eq arch `llama` ) != 0 ( nurl_str_eq arch `qwen2` )
     is_qwen3 is_gemma3 is_phi3 is_llada2 is_q35 is_glm is_gemma4 is_q4 {} {
         // `arch` BORROWS the Gguf's kv string, so the message has to be
         // built while the file is still open — closing first left this
         // printing freed bytes.
         : String msg ( string_from `nurllama: unsupported architecture '` )
         ( string_push_str msg arch )
-        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen35moe, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa, nemochonk, muse-glimmer)` )
+        ( string_push_str msg `' (supported: llama, qwen2, qwen3, qwen35, qwen35moe, qwen4exp, gemma3, gemma4, phi3, llada2, glm-dsa, nemochonk, muse-glimmer, dory2)` )
         ^ @ !v String { F msg }
     }
 
@@ -3918,7 +4535,7 @@ $ `stdlib/core/slice.nu`
     // it) and gate their output; the norms carry the `1 + w` already folded
     // in, as gemma's do. The file's last nextn_predict_layers blocks are the
     // multi-token-prediction head: plain decoding does not run them.
-    = . m hybrid | | is_q35 is_q4 is_nc
+    = . m hybrid | | | is_q35 is_q4 is_nc is_dory
     ? | is_q35 is_q4 {
         = . m n_layer - . m n_layer ( __lm_kv_i gg arch `nextn_predict_layers` 0 )
         = . m full_every ( __lm_kv_i gg arch `full_attention_interval` 0 )
@@ -4005,13 +4622,17 @@ $ `stdlib/core/slice.nu`
         : String why ( __lm_nc_params m gg )
         ? > ( string_len why ) 0 { ^ ( __lm_err ( string_data why ) ) } {}
     } {}
+    ? is_dory {
+        : String why ( __lm_do_params m gg ( __lm_env_int `NURLLAMA_LOOPS` 0 ) )
+        ? > ( string_len why ) 0 { ^ ( __lm_err ( string_data why ) ) } {}
+    } {}
     // (the file's last nextn_predict_layers blocks are GLM's
     // multi-token-prediction head, which plain decoding does not run)
     ? is_glm { = . m n_layer - . m n_layer ( __lm_kv_i gg arch `nextn_predict_layers` 0 ) } {}
     // which layers are recurrent (the hybrids' pattern), and which MoE ones
     // (the MTP block, a layer behind the last, attends, and is MoE where
     // the last one is)
-    ? is_nc {} {
+    ? | is_nc is_dory {} {
         : ~ i Lk 0
         ~ <= Lk . m n_layer {
             : b past == Lk . m n_layer
@@ -4182,7 +4803,8 @@ $ `stdlib/core/slice.nu`
         ? == . m swa_window 0 T & > . m swa_period 0 == 0 % + Ls 1 . m swa_period
         : i hdl ? full . m head_dim hd_swa
         // (nemochonk lists 0 KV heads for a recurrent layer, which keeps none)
-        : i nkvl ? is_nc . m n_kv ( __lm_kv_at gg arch `attention.head_count_kv` Ls . m n_kv )
+        // (dory2: none where a pass keeps no rows of its own)
+        : i nkvl ? is_dory ? == ( vec_at [i] . m l_lin Ls ) 0 . m n_kv 0 ? is_nc . m n_kv ( __lm_kv_at gg arch `attention.head_count_kv` Ls . m n_kv )
         ( vec_push [i] . m l_hd hdl )
         ( vec_push [i] . m l_nkv nkvl )
         // (muse-glimmer's full layers do not rotate: 0)
@@ -4399,7 +5021,9 @@ $ `stdlib/core/slice.nu`
     // (across a split every device has its own copy)
     = . m rff ( __lm_upload_f m gg `rope_freqs.weight` )
     : b has_rff ( gk_buf_ok . m rff )
-    : ~ i L 0
+    ? . . m lo on { = ok & ok ( __lm_do_load m gg ) } {}
+    // (dory2's layers are all up)
+    : ~ i L ? . . m lo on . m n_layer 0
     ~ & ok < L . m n_layer {
         // (a layer's weights on its own device)
         ( __lm_dev_use m ( __lm_ldev m L ) )
@@ -4757,7 +5381,7 @@ $ `stdlib/core/slice.nu`
             } {}
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd ( __lm_ssm_cdim m )
-            : i st_bytes ? . m hybrid * * + 8 ? >= . m mtp_L 0 * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
+            : i st_bytes ? . m hybrid * * + 8 ? ( __lm_drafts m ) * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
             : i reserve + + * 576 1048576 st_bytes ? == cd 0 g_lm_reserve 0
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
@@ -4912,15 +5536,25 @@ $ `stdlib/core/slice.nu`
     ~ < L . m n_layer {
         ( __lm_dev_use m ( __lm_ldev m L ) )
         : b lin ( __lm_lin m L )
-        ? lin {
+        // (a draft chain's are in one buffer: __lm_do_chain)
+        ? | == ( __lm_l_i . m l_lin L 0 ) 2 & & lin . . m lo on >= L . . m lo main {
+            ( vec_push [GkBuf] . m kcache ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m rec_state ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m snap_conv ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m snap_rec ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m conv_slots ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m rec_slots ( gk_buf_none GK_F32 ) )
+        } ? lin {
             ( vec_push [GkBuf] . m kcache ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
             ( vec_push [GkBuf] . m conv_state ( __lm_scratch m * - . m ssm_kconv 1 ssm_cdim ) )
             ( vec_push [GkBuf] . m rec_state ( __lm_scratch m * * . m ssm_nv . m ssm_dk . m ssm_dv ) )
             ( vec_push [GkBuf] . m snap_conv ( __lm_scratch m * - . m ssm_kconv 1 ssm_cdim ) )
             ( vec_push [GkBuf] . m snap_rec ( __lm_scratch m * * . m ssm_nv . m ssm_dk . m ssm_dv ) )
-            ( vec_push [GkBuf] . m conv_slots ? >= . m mtp_L 0 ( __lm_scratch m * * LM_MTP_MAX - . m ssm_kconv 1 ssm_cdim ) ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] . m rec_slots ? >= . m mtp_L 0 ( __lm_scratch m * * * LM_MTP_MAX . m ssm_nv . m ssm_dk . m ssm_dv ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m conv_slots ? ( __lm_drafts m ) ( __lm_scratch m * * LM_MTP_MAX - . m ssm_kconv 1 ssm_cdim ) ( gk_buf_none GK_F32 ) )
+            ( vec_push [GkBuf] . m rec_slots ? ( __lm_drafts m ) ( __lm_scratch m * * * LM_MTP_MAX . m ssm_nv . m ssm_dk . m ssm_dv ) ( gk_buf_none GK_F32 ) )
         } {
             : i kvd ( __lm_l_kvd m L )
             : i kvelL ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvd ) 3 4 * . m n_ctx kvd
@@ -5130,14 +5764,22 @@ $ `stdlib/core/slice.nu`
         = . m qkvd ( __lm_scratch m * LM_CHUNK ssm_cdim )
         = . m convd ( __lm_scratch m * LM_CHUNK ssm_cdim )
         = . m zd ( __lm_scratch m * LM_CHUNK vd_ )
-        = . m betad ( __lm_scratch m * * LM_CHUNK . m ssm_nv . . m nc r )
+        // (dory2: the decay's values behind them)
+        = . m betad ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? . . m lo on + . . m nc r 1 . . m nc r )
         = . m alphad ( __lm_scratch m * LM_CHUNK . m ssm_nv )
         = . m dnd ( __lm_scratch m * LM_CHUNK vd_ )
         = . m dnn ( __lm_scratch m * LM_CHUNK vd_ )
         = . m qgd ( __lm_scratch m * * LM_CHUNK 2 . m q_dim )
         = . m gated ( __lm_scratch m * LM_CHUNK . m q_dim )
         = . m ssm_pos 0
-        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? . . m nc on ( lk_gdp_ws . . m nc r ) 4 )
+        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? | . . m nc on . . m lo on ( lk_gdp_ws . . m nc r ) 4 )
+    } {}
+    ? . . m lo on {
+        ? > . . m lo nd 0 { ( __lm_do_chain m ) } {}
+        = . . m lo first ( __lm_scratch m * LM_CHUNK . m n_embd )
+        = . . m lo state ( __lm_scratch m * LM_CHUNK . m n_embd )
+        = . . m lo inp ( __lm_scratch m * LM_CHUNK . m n_embd )
+        = . . m lo ad ( __lm_scratch m * LM_CHUNK ? > . . m lo rank 0 . . m lo rank 1 )
     } {}
     // Activation scratch is sized for a whole prefill chunk; decode uses
     // the first row of each.
@@ -5201,7 +5843,7 @@ $ `stdlib/core/slice.nu`
     = . m tn2d ( __lm_scratch m * LM_CHUNK . m n_embd )
     = . m gd ( __lm_scratch m * LM_CHUNK . m n_ff )
     // (ReLU² has no gate: one projection's rows)
-    = . m ud ( __lm_scratch m ? . . m nc on 1 * LM_CHUNK . m n_ff )
+    = . m ud ( __lm_scratch m ? | . . m nc on . . m lo on 1 * LM_CHUNK . m n_ff )
     = . m scored ( __lm_scratch m ? . m kv16 1 * * LM_CHUNK . m n_head . m n_ctx )
     // (the most any batch size needs: batch × splits peaks between the
     // ends, where the split count's floor division leaves the most)
@@ -5212,7 +5854,7 @@ $ `stdlib/core/slice.nu`
         ~ < fL . m n_layer {
             : i fh ( __lm_l_i . m l_hd fL . m head_dim )
             : i fk ( __lm_l_i . m l_nkv fL . m n_kv )
-            ? | == fL 0 | != fh ( __lm_l_i . m l_hd - fL 1 0 ) != fk ( __lm_l_i . m l_nkv - fL 1 0 ) {
+            ? < fk 1 {} ? | == fL 0 | != fh ( __lm_l_i . m l_hd - fL 1 0 ) != fk ( __lm_l_i . m l_nkv - fL 1 0 ) {
                 : ~ i fb 1
                 ~ <= fb LM_CHUNK {
                     : i fl ( lk_fattn_part_len fb . m n_head fk fh )
@@ -5646,6 +6288,33 @@ $ `stdlib/core/slice.nu`
 // positions sequentially). Logits for the NEXT token land in
 // logits_host.
 // One decode step: token at position pos.
+// The most loops a looped model (dory2) was loaded to run, 0 for any other.
+@ llm_loops_max Llm h → i {
+    : ~ i r 0
+    ( __lm_with h \ inout LlmImpl m → v { ? . . m lo on { = r . . m lo loops } {} } )
+    ^ r
+}
+
+// How many loops the next sequence runs (0: what the model was loaded with).
+// → whether that is another number than before: the states and rows held are
+// of no use to it then, and it starts at position 0. A number the model was not
+// loaded for, or a model that does not loop, leaves all as it is.
+@ llm_set_loops Llm h i k → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i n ? < k 1 . . m lo def k
+        ? & & . . m lo on <= n . . m lo loops != n . . m lo run {
+            : b _s ( gk_sync . m kit )
+            = . . m lo run n
+            ( vec_clear [LmPlan] . m plans )
+            = . m snap_pos -1
+            = . m ssm_pos -1
+            = r T
+        } {}
+    } )
+    ^ r
+}
+
 @ llm_eval Llm h i token i pos → v {
     : ( Vec i ) one ( vec_new [i] )
     ( vec_push [i] one token )
@@ -8162,7 +8831,9 @@ $ `stdlib/core/slice.nu`
     ~ < L . m n_layer {
         : i hd ( __lm_l_i . m l_hd L . m head_dim )
         : i nkv ( __lm_l_i . m l_nkv L . m n_kv )
-        ? | | != 0 % hd 64 < nkv 1 != 0 % . m n_head nkv { ^ F } {}
+        // (a looped model's passes that keep no rows have no say)
+        : b none & . . m lo on == nkv 0
+        ? & ! none | | != 0 % hd 64 < nkv 1 != 0 % . m n_head nkv { ^ F } {}
         = L + L 1
     }
     ^ T
@@ -8198,7 +8869,7 @@ $ `stdlib/core/slice.nu`
 // cache is, lk_attn's score matrix otherwise. Two launches either way, both
 // taking `npos0`.
 @ __lm_attend inout LlmImpl m GkBuf q GkBuf kc GkBuf vc i nh i nkv i hd i npos0 i count i window i causal inout ( Vec GkLaunch ) p → b {
-    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv npos0 count . m attn_scale window causal p ) } {}
+    ? & . m kv16 ( lk_fattn_tc_ok . m kit . m kvt nh nkv hd count ) { ^ ( lk_fattn_tc . m kit . m kvt q kc vc . m aod nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ? . m kv16 { ^ ( lk_fattn . m kit . m kvt q kc vc . m aod . m fpart nh nkv hd npos0 count . m attn_scale window causal p ) } {}
     ^ ( lk_attn . m kit . m warp q kc vc . m aod . m scored . m seld 0 nh nkv hd npos0 count . m n_ctx . m attn_scale window causal p )
 }
@@ -8457,6 +9128,12 @@ $ `stdlib/core/slice.nu`
 // to plan the KV caches for. F, with why, for a setting it cannot honour.
 @ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx b ctx_max ( Vec i ) gords → !v String {
     ? . m warp {} { ^ @ !v String { T 0 } }
+    // (a looped model's passes share their weights, and its loops go back and
+    // forth over the same layers: one device)
+    ? . . m lo on {
+        ? > ( vec_len [i] gords ) 1 { ^ @ !v String { F ( string_from `nurllama: a looped model (dory2) runs on one device — name one with --gpus` ) } } {}
+        ^ @ !v String { T 0 }
+    } {}
     // (`gords`: the --gpus list, checked and its first device m.kit
     // already — __lm_gpu_list; empty for the default)
     : b auto == 0 ( vec_len [i] gords )
@@ -9651,8 +10328,8 @@ $ `stdlib/core/slice.nu`
 
 // The recurrent mixer over xnd, into tmpd: [q | k | v] through the causal
 // conv, the delta rules over the layer's state, their output gated and normed a
-// head, and out.
-@ __lm_nc_gdp inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+// key head's worth at a time, and out (`gate`: __lm_mv_out's).
+@ __lm_nc_gdp inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf gate → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i nh . m ssm_nv
@@ -9663,17 +10340,26 @@ $ `stdlib/core/slice.nu`
     : i r . . m nc r
     : ~ b ok ( __lm_mv m ( vec_at [LmW] . m ssm_qkv L ) 0 . m xnd 0 . m qkvd cdim ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_z L ) 0 . m xnd 0 . m zd vd_ ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad * nh r ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nh ne count p )
-    : i kp ? . m spec_keep 1 0
-    : b sinp <= count + LM_MTP_MAX 1
+    // (dory2: both in one weight, the decay's rows behind the gates')
+    : b joined ! ( __lm_w_ok ( vec_at [LmW] . m ssm_alpha L ) )
+    : i ab ? joined * nh + r 1 0
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_beta L ) 0 . m xnd 0 . m betad ? joined ab * nh r ne count p )
+    ? joined {} { = ok & ok ( __lm_mv m ( vec_at [LmW] . m ssm_alpha L ) 0 . m xnd 0 . m alphad nh ne count p ) }
+    : GkBuf al ? joined ( gk_buf_view . m betad * nh r - * ab count * nh r ) ( mem_dup . m alphad )
+    // (a draft chain's states are its own, and never a slot's)
+    : b own & . . m lo on >= L . . m lo main
+    : GkBuf cst ? own ( __lm_do_state m L F ) ( mem_dup ( vec_at [GkBuf] . m conv_state L ) )
+    : GkBuf rst ? own ( __lm_do_state m L T ) ( mem_dup ( vec_at [GkBuf] . m rec_state L ) )
+    : i kp ? & . m spec_keep ! own 1 0
+    : i sin ? own -1 . m spec_sin
+    : b sinp & ! own <= count + LM_MTP_MAX 1
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
-    = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
+    = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) cst . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp sin p )
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
-    = ok & ok ( lk_gdp kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . . m nc dmin
-    ( vec_at [GkBuf] . m rec_state L ) . m dnd . m dnsc nh dk dv r count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
-    = ok & ok ( lk_gdp_norm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv nh . m eps * count nh p )
-    ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
+    = ok & ok ( lk_gdp kit . m convd . m betad al ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . . m nc dmin
+    rst . m dnd . m dnsc nh . m ssm_nk dk dv r count ab ( vec_at [GkBuf] . m rec_slots L ) kp sin p )
+    = ok & ok ( lk_gdp_norm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn / vd_ . m ssm_nk . m ssm_nk . m eps * count . m ssm_nk p )
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m ssm_out L ) . m dnn vd_ count gate p )
 }
 
 // The attention mixer over xnd, into tmpd: n_head query heads over one KV
@@ -9733,6 +10419,289 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_attend m . m qd ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh 1 hd + pos0 1 count 0 1 p )
     }
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+}
+
+// ── dory2: a pass through a layer ───────────────────────────────────
+
+// Pass L over `count` rows of xd; where it is a loop's first or last, the
+// loop's entry before it and its exit after. `put` F: the KV rows of these
+// positions are there already.
+@ __lm_do_block inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 b put → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i n * ne count
+    : i kd ( vec_at [i] . . m lo kind L )
+    : i k ( __lm_do_loop m L )
+    : i run ( __lm_do_run m L )
+    : i at ? >= k 0 % - - L ? >= L . . m lo main . . m lo main 0 . . m lo n_in . . m lo n_rec -1
+    : i nth ( __lm_do_nth run k )
+    : i row ( __lm_do_row m L )
+    : ~ b ok T
+    ? == at 0 {
+        ? == k 0 {
+            = ok & ok ( lk_copyat kit . . m lo first . m xd 0 n p )
+            = ok & ok ( lk_copyat kit . . m lo state . m xd 0 n p )
+        } {}
+        = ok & ok ( lk_sumto kit . . m lo inp . . m lo state . . m lo first n p )
+        ? == k 0 { = ok & ok ( lk_copyat kit . m xd . . m lo inp 0 n p ) } {
+            = ok & ok ( lk_rmsnorm kit . . m lo inp ( vec_at [GkBuf] . . m lo es nth ) . m xd ne . m eps count p )
+            = ok & ok ( lk_loop_in kit . m xd ( vec_at [GkBuf] . . m lo et nth ) . . m lo first ( vec_at [GkBuf] . . m lo eu nth ) ne count p )
+        }
+    } {}
+    // the norm, conditioned, and its adapter
+    : GkBuf shift ( mem_dup ( vec_at [GkBuf] . . m lo ct row ) )
+    : b cond ( gk_buf_ok shift )
+    = ok & ok ? cond ( lk_rmsnorm_t kit . m xd ( vec_at [GkBuf] . . m lo cs row ) shift . m xnd ne . m eps count p ) ( lk_rmsnorm kit . m xd ( vec_at [GkBuf] . . m lo cs row ) . m xnd ne . m eps count p )
+    : GkBuf none ( gk_buf_none GK_F32 )
+    ? ( __lm_w_ok ( vec_at [LmW] . . m lo adn L ) ) {
+        : i rk . . m lo rank
+        = ok & ok ( __lm_mv_to m ( vec_at [LmW] . . m lo adn L ) . m xnd . . m lo ad none rk ne count ( mem_dup ( vec_at [GkBuf] . . m lo ca row ) ) F p )
+        = ok & ok ( __lm_mv_to m ( vec_at [LmW] . . m lo aup L ) . . m lo ad . m xnd . m tn2d ne rk count none T p )
+    } {}
+    : GkBuf gate ( mem_dup ( vec_at [GkBuf] . . m lo cg row ) )
+    = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count gate ) ? == kd 42 ( __lm_do_attn m p L count pos0 gate put ) ( __lm_do_ffn m p L count gate )
+    ? == at - . . m lo n_rec 1 {
+        = ok & ok ( __lm_mv m . . m lo su 0 . . m lo inp 0 . m tmpd ne ne count p )
+        = ok & ok ( lk_loop_out kit . . m lo state . m xd . m tmpd . . m lo su_b ( vec_at [GkBuf] . . m lo ex nth ) ne count p )
+        ? == k - run 1 { = ok & ok ( lk_copyat kit . m xd . . m lo state 0 n p ) } {}
+    } {}
+    ^ ok
+}
+
+// A mixer's or FFN's way out, W · x over count rows of n: into tmpd — or, in a
+// looped model (`gate`: the pass's, none in its input layers), onto xd through
+// the gate.
+@ __lm_mv_out inout LlmImpl m LmW w GkBuf x i n i count GkBuf gate inout ( Vec GkLaunch ) p → b {
+    : i ne . m n_embd
+    ? . . m lo on {} { ^ ( __lm_mv m w 0 x 0 . m tmpd ne n count p ) }
+    ^ ( __lm_mv_to m w x . m xd . m tmpd ne n count gate T p )
+}
+
+// y ← W · x (add: y + W · x), times `g` a row where there is one, for `count`
+// positions: in one launch where the weight's kernel has it, else through
+// `tmp`.
+@ __lm_mv_to inout LlmImpl m LmW w GkBuf x GkBuf y GkBuf tmp i rows i cols i count GkBuf g b add inout ( Vec GkLaunch ) p → b {
+    : GpuKit kit . m kit
+    ? & & & . m warp == . . w w gt LK_PBF == . w off 0 ( lk_pbf_few count ) {
+        ^ ( lk_matvec_pbf_to kit . w w x y rows cols count g 0.0 add p )
+    } {}
+    : b gain ( gk_buf_ok g )
+    ? add {
+        : b ok ( __lm_mv m w 0 x 0 tmp rows cols count p )
+        ^ & ok ? gain ( lk_gateadd kit y tmp g rows count p ) ( lk_addv kit y tmp * rows count p )
+    } {}
+    : b ok ( __lm_mv m w 0 x 0 y rows cols count p )
+    ^ & ok | ! gain ( lk_mulrow kit y g rows count p )
+}
+
+// ReLU² FFN over xnd, onto xd: DO_SQ² of its output, by the gate that gives
+// it back.
+@ __lm_do_ffn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count GkBuf gate → b {
+    : i ne . m n_embd
+    : i ff . m n_ff
+    : LmW up ( mem_dup ( vec_at [LmW] . m w_up L ) )
+    : b one & & . m warp == . . up w gt LK_PBF ( lk_pbf_few count )
+    : ~ b ok F
+    ? one { = ok ( lk_matvec_pbf_to . m kit . up w . m xnd . m gd ff ne count ( gk_buf_none GK_F32 ) DO_SQ F p ) } {}
+    // (the packed weight's list is too long for that)
+    ? ok {} { = ok & ( __lm_mv m up 0 . m xnd 0 . m gd ff ne count p ) ( lk_relu_sq . m kit . m gd DO_SQ * ff count p ) }
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m w_down L ) . m gd ff count gate p )
+}
+
+// The floats a layer's states take in a draft chain's buffer, and all of them.
+@ __lm_do_state_len LlmImpl m → i { ^ + * - . m ssm_kconv 1 ( __lm_ssm_cdim m ) * * . m ssm_nv . m ssm_dk . m ssm_dv }
+
+// Pass L's conv history (rec: its S) in there.
+@ __lm_do_state LlmImpl m i L b rec → GkBuf {
+    : ~ i at 0
+    : ~ i k . . m lo main
+    ~ < k L { ? ( __lm_lin m k ) { = at + at 1 } {} = k + k 1 }
+    : i one ( __lm_do_state_len m )
+    : i cn * - . m ssm_kconv 1 ( __lm_ssm_cdim m )
+    ^ ? rec ( gk_buf_view . . m lo ds + * at one cn - one cn ) ( gk_buf_view . . m lo ds * at one cn )
+}
+
+// The draft chain's states and the room for their copies.
+@ __lm_do_chain inout LlmImpl m → v {
+    : ~ i n 0
+    : ~ i L . . m lo main
+    ~ < L . m n_layer { ? ( __lm_lin m L ) { = n + n 1 } {} = L + L 1 }
+    : i all * n ( __lm_do_state_len m )
+    = . . m lo ds ( __lm_scratch m all )
+    = . . m lo dk ( __lm_scratch m * LM_DO_KEPT all )
+    : ( Vec i ) tags ( vec_new [i] )
+    : ~ i k 0
+    ~ < k LM_DO_KEPT { ( vec_push [i] tags -1 ) = k + k 1 }
+    = . . m lo dtag tags
+    = . . m lo dpos -1
+}
+
+// The draft chain over `count` positions: `ask`, the token after the last in
+// amid_d — else only its states and rows (positions the main model has read).
+@ __lm_do_draft_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 b ask → b {
+    ( __lm_cut_reset m )
+    ( vec_clear [i] . m pl_rope )
+    ( vec_clear [i] . m pl_copy )
+    ( vec_clear [i] . m pl_copyw )
+    ( vec_clear [i] . m pl_attn )
+    ( vec_clear [i] . m pl_npos )
+    ( vec_clear [i] . m pl_sin )
+    : i ne . m n_embd
+    : ~ b ok T
+    : ~ i L . . m lo main
+    ~ & ok < L . m n_layer {
+        : i ph ( vec_at [i] . . m lo phys L )
+        = ok ( __lm_do_block m p L count pos0 | ask >= ph . . m lo n_in )
+        = L + L 1
+    }
+    ? ask {
+        : GpuKit kit . m kit
+        = ok & ok ( lk_rmsnorm kit ( gk_buf_view . m xd * - count 1 ne ne ) . m out_norm . m xnd ne . m eps 1 p )
+        = ok & ok ( __lm_mv m . m w_output 0 . m xnd 0 . m logitsd . m n_vocab ne 1 p )
+        = ok & ok ( lk_argmax_conf kit . m warp . m logitsd . m amid_d . m amprob_d . m n_vocab 1 p )
+    } {}
+    ^ ok
+}
+
+// Copy k of the chain's states (`back`: into them).
+@ __lm_do_copy inout LlmImpl m i k b back → b {
+    : i n ( gk_buf_len . . m lo ds )
+    : GkBuf kept ( gk_buf_view . . m lo dk * k n n )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    ^ & ? back ( lk_copyat . m kit . . m lo ds kept 0 n p ) ( lk_copyat . m kit kept . . m lo ds 0 n p ) ( lk_run p )
+}
+
+// The chain at position `at`, by its states as they are or by a copy of them.
+@ __lm_do_back inout LlmImpl m i at → b {
+    ? == . . m lo dpos at { ^ T } {}
+    : ~ i k 0
+    ~ < k LM_DO_KEPT {
+        ? == ( vec_at [i] . . m lo dtag k ) at {
+            = . . m lo dpos -1
+            ? ( __lm_do_copy m k T ) {} { ^ F }
+            = . . m lo dpos at
+            ? > ( vec_len [i] . . m lo dtok ) at { ( vec_truncate [i] . . m lo dtok at ) } {}
+            // (what later copies are of was refused)
+            : ~ i j 0
+            ~ < j LM_DO_KEPT { ? > ( vec_at [i] . . m lo dtag j ) at { ( vec_set [i] . . m lo dtag j -1 ) } {} = j + j 1 }
+            ^ T
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The chain reads ids[first .. first + count) at pos0 …; its states before
+// them are kept. → the token it has next, −1 when it is not at pos0.
+@ __lm_self_draft inout LlmImpl m ( Vec i ) ids i first i count i pos0 → i {
+    ? & > . . m lo nd 0 ( __lm_do_back m pos0 ) {} { ^ -1 }
+    : i k . . m lo dnext
+    ? ( __lm_do_copy m k F ) {} { = . . m lo dpos -1 ^ -1 }
+    ( vec_set [i] . . m lo dtag k pos0 )
+    = . . m lo dnext % + k 1 - LM_DO_KEPT 1
+    = . . m lo dpos -1
+    ( __lm_eval_core m ids first count pos0 0 T 13 )
+    ? ( __lm_failing ) { ^ -1 } {}
+    ( vec_truncate [i] . . m lo dtok pos0 )
+    : ~ i j 0
+    ~ < j count { ( vec_push [i] . . m lo dtok ( _lm_geti ids + first j ) ) = j + j 1 }
+    = . . m lo dpos + pos0 count
+    ^ ?? ( vec_get [i] . m amid_v 0 ) { T x → x F → -1 }
+}
+
+// The chain reads the sequence up to position n, which the main model has
+// read: from where it left the same tokens, or from the start. F: it could
+// not.
+@ __lm_self_fill inout LlmImpl m i n → b {
+    ? & > . . m lo nd 0 >= ( vec_len [i] . . m lo toks ) n {} { ^ F }
+    : ~ i same 0
+    : i most ? < ( vec_len [i] . . m lo dtok ) n ( vec_len [i] . . m lo dtok ) n
+    ~ & < same most == ( vec_at [i] . . m lo dtok same ) ( vec_at [i] . . m lo toks same ) { = same + same 1 }
+    : ~ i from ? & >= . . m lo dpos 0 <= . . m lo dpos same . . m lo dpos -1
+    : ~ i k 0
+    ~ < k LM_DO_KEPT { : i t ( vec_at [i] . . m lo dtag k ) ? & <= t same > t from { = from t } {} = k + k 1 }
+    ? | < from 1 ! ( __lm_do_back m from ) {
+        = from 0
+        : ~ ( Vec GkLaunch ) z ( vec_new [GkLaunch] )
+        ? & ( lk_zero . m kit . . m lo ds ( gk_buf_len . . m lo ds ) z ) ( lk_run z ) {} { ^ F }
+        ( vec_clear [i] . . m lo dtok )
+        = k 0
+        ~ < k LM_DO_KEPT { ( vec_set [i] . . m lo dtag k -1 ) = k + k 1 }
+    } {}
+    = . . m lo dpos -1
+    : ( Vec i ) ids ( vec_clone [i] . . m lo toks )
+    : i snap . m snap_pos
+    ~ < from n {
+        // (a copy where the next turn of the conversation begins)
+        : i to ? & > snap from < snap n snap n
+        : i take ? < - to from LM_CHUNK - to from LM_CHUNK
+        ( __lm_eval_core m ids from take from 0 T 14 )
+        ? | ( __lm_failing ) ( llm_aborted ) { ^ F } {}
+        : ~ i j 0
+        ~ < j take { ( vec_push [i] . . m lo dtok ( vec_at [i] ids + from j ) ) = j + j 1 }
+        = from + from take
+        ? == from snap { ? ( __lm_do_copy m - LM_DO_KEPT 1 F ) { ( vec_set [i] . . m lo dtag - LM_DO_KEPT 1 snap ) } {} } {}
+    }
+    = . . m lo dpos n
+    ^ T
+}
+
+// Does the model draft for itself in this sequence?
+@ llm_self_on Llm h → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r & > . . m lo nd 0 > . . m lo run 1 } )
+    ^ r
+}
+
+// What a draft of its own costs such a model, in steps: the layers it passes
+// for those a step does.
+@ llm_self_cost Llm h → f {
+    : ~ f r 1.0
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i once . . m lo n_phys
+        ? > once 0 { = r / # f once # f + once * . . m lo n_rec - . . m lo run 1 } {}
+    } )
+    ^ r
+}
+
+@ llm_self_draft Llm h ( Vec i ) ids i first i count i pos0 → i {
+    : ~ i r -1
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_self_draft m ids first count pos0 ) } )
+    ^ r
+}
+
+@ llm_self_fill Llm h i n → b {
+    : ~ b r F
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_self_fill m n ) } )
+    ^ r
+}
+
+// The attention mixer over xnd, onto xd: no rotary; the KV rows of the pass
+// that keeps them (__lm_do_kv).
+@ __lm_do_attn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 GkBuf gate b put → b {
+    : i ne . m n_embd
+    : i hd . m head_dim
+    : i nh . m n_head
+    : i nkv . m n_kv
+    : i kvd * nkv hd
+    : i qd_ * nh hd
+    : i C ( __lm_do_kv m L ( vec_at [i] . . m lo phys L ) )
+    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m wq L ) 0 . m xnd 0 . m qd qd_ ne count p )
+    ? put {
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m wk L ) 0 . m xnd 0 . m kd kvd ne count p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m wv L ) 0 . m xnd 0 . m vd kvd ne count p )
+    } {}
+    ? put {
+        ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
+        ( vec_push [i] . m pl_copyw kvd )
+        = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache C ) . m kd * pos0 kvd * count kvd kvd p )
+        ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
+        ( vec_push [i] . m pl_copyw kvd )
+        = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache C ) . m vd * pos0 kvd * count kvd kvd p )
+    } {}
+    ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
+    = ok & ok ( __lm_attend m . m qd ( vec_at [GkBuf] . m kcache C ) ( vec_at [GkBuf] . m vcache C ) nh nkv hd + pos0 1 count 0 1 p )
+    ^ & ok ( __lm_mv_out m ( vec_at [LmW] . m wo L ) . m aod qd_ count gate p )
 }
 
 // ReLU² FFN over xnd, ff wide, into tmpd.
@@ -9800,7 +10769,7 @@ $ `stdlib/core/slice.nu`
     } {}
     ? != part 2 {
         = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_A ) ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne hc . m eps count p )
-        = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ) ( __lm_nc_attn m p L count pos0 )
+        = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ( gk_buf_none GK_F32 ) ) ( __lm_nc_attn m p L count pos0 )
         = ok & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_A ) ( __lm_nc_at m NC_WRITE_A ) ne hc count p )
     } {}
     ? | == part 1 ! ( gk_buf_ok ( vec_at [GkBuf] . m ffn_norm L ) ) { ^ ok } {}
@@ -9906,6 +10875,7 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_emit inout LlmImpl m inout ( Vec GkLaunch ) p i count i pos0 i kvlen b causal i logits_mode inout b keep → b {
     ? | == logits_mode 13 == logits_mode 14 {
+        ? . . m lo on { ^ ( __lm_do_draft_emit m p count pos0 == logits_mode 13 ) } {}
         ? . m q4 { ^ ( __lm_q4_mtp_emit m p count pos0 == logits_mode 14 keep ) } {}
         ? . . m nc on { ^ ( __lm_nc_mtp_emit m p count pos0 == logits_mode 14 keep ) } {}
         ^ ( __lm_mtp_emit m p count pos0 == logits_mode 14 keep )
@@ -9930,7 +10900,9 @@ $ `stdlib/core/slice.nu`
     : ~ b ok T
 
     // (a layer-major prefill's pass: its layers only — __lm_prefill_lm)
-    : i Lend ? | < . m lm_L1 0 > . m lm_L1 . m n_layer . m n_layer . m lm_L1
+    // (behind a looped model's main passes come its draft chain's)
+    : i Lall ? . . m lo on . . m lo main . m n_layer
+    : i Lend ? | < . m lm_L1 0 > . m lm_L1 Lall Lall . m lm_L1
     ? & == . m lm_L0 0 != . . . m xc flow part 4 {
         // gemma scales the embedding row by sqrt(n_embd) before the first block.
         ? != . m embd_scale 1.0 { = ok & ok ( lk_scale kit . m xd . m embd_scale * ne count p ) } {}
@@ -9945,6 +10917,12 @@ $ `stdlib/core/slice.nu`
         // (a layer on another device: the residual follows it there)
         = ok & ok ( __lm_seg_enter m p ( __lm_ldev m L ) count )
         = kit . m kit
+        ? . . m lo on {
+            // (a loop this sequence does not run)
+            ? < ( __lm_do_loop m L ) . . m lo run { = ok & ok ( __lm_do_block m p L count pos0 T ) } {}
+            = L + L 1
+            continue
+        } {}
         ? ( __lm_strm m ) {
             = ok & ok ? . m q4 ( __lm_q4_block m p L count pos0 kvlen causal keep ) ( __lm_nc_block m p L count pos0 keep )
             = L + L 1
@@ -10130,7 +11108,7 @@ $ `stdlib/core/slice.nu`
 
     = ok & ok ( __lm_res_flush m p count )
     // (a pass that stops before the last layer: no output)
-    ? < Lend . m n_layer {
+    ? < Lend Lall {
         ( __lm_dev_use m 0 )
         ^ ok
     } {}
@@ -10363,10 +11341,18 @@ $ `stdlib/core/slice.nu`
     // (a pending rollback is consumed by this evaluation's launches — at
     // the end of it)
     : b eat_sin < logits_mode 13
+    // (what a draft chain is to read, or has read: __lm_self_fill)
+    ? & > . . m lo nd 0 < logits_mode 13 {
+        ? > ( vec_len [i] . . m lo toks ) pos0 { ( vec_truncate [i] . . m lo toks pos0 ) } {}
+        ? == ( vec_len [i] . . m lo toks ) pos0 {
+            : ~ i t 0
+            ~ < t count { ( vec_push [i] . . m lo toks ( _lm_geti ids + first t ) ) = t + t 1 }
+        } {}
+    } {}
     = . m x8_ptr 0
     = . m g8_ptr 0
     = . m pend_on F
-    = . m spec_keep & & & & >= . m mtp_L 0 | | == logits_mode 3 == logits_mode 2 == logits_mode 4 causal > count 1 <= count + LM_MTP_MAX 1
+    = . m spec_keep & & & & ( __lm_drafts m ) | | == logits_mode 3 == logits_mode 2 == logits_mode 4 causal > count 1 <= count + LM_MTP_MAX 1
     ? & & . m hybrid < logits_mode 13 ! lpart {
         // a pending rollback: a new sequence drops it; a prefill-sized
         // batch (whose launches take no `sfrom`) has it copied first
@@ -10628,7 +11614,7 @@ $ `stdlib/core/slice.nu`
     ? == logits_mode 2 {
         : b _d ( gk_dbuf_download_host . m kit ( gk_buf_view . m logitsd 0 * count . m n_vocab ) . m logits_host )
     } {}
-    ? | == logits_mode 3 >= logits_mode 13 {
+    ? & == logits_mode 14 . . m lo on {} ? | == logits_mode 3 >= logits_mode 13 {
         : b _d1 ( gk_dbuf_download_i . m kit . m amid_d . m amid_v )
         // (a greedy step's token, and the draft behind the one it was drafted
         // from — a position of the block's is the main model's one before)

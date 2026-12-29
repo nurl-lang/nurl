@@ -17,8 +17,8 @@
 // found by its name too (model.nu), whatever the architecture.
 //
 // Architectures (config.json model_type → GGUF architecture): llama and
-// mistral → llama, qwen2, qwen3, glm_moe_dsa → glm-dsa. Another model_type
-// is refused, naming the ones there are.
+// mistral → llama, qwen2, qwen3, glm_moe_dsa → glm-dsa, dory2. Another
+// model_type is refused, naming the ones there are.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -254,6 +254,8 @@ $ `deps/safetensor/src/safetensor.nu`
     : b digits3 >= ( nurl_str_find r `\\p{N}{1,3}` ) 0
     : b marks >= ( nurl_str_find r `\\p{M}` ) 0
     : b qwen_shape >= ( nurl_str_find r `[^\\r\\n\\p{L}\\p{N}]?` ) 0
+    // (Mistral's: a word is capitals, then small letters)
+    ? & ! digits3 >= ( nurl_str_find r `[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}` ) 0 { ^ `tekken` } {}
     ? & qwen_shape digits3 { ^ `llama-bpe` } {}
     ? & qwen_shape marks { ^ `qwen35` } {}
     ? qwen_shape { ^ `qwen2` } {}
@@ -360,6 +362,34 @@ $ `deps/safetensor/src/safetensor.nu`
     ^ vv
 }
 
+// Does tokenizer.json put a special token before a text (a post-processor
+// whose template begins with one, alone or in a sequence)?
+@ __hf_begins Json tokj → b { ^ ?? ( json_obj_get tokj `post_processor` ) { T p → ( __hf_begins1 p ) F → F } }
+
+@ __hf_begins1 Json p → b {
+    ? ( json_is_obj p ) {} { ^ F }
+    ?? ( json_obj_get p `single` ) {
+        T s → {
+            ? & ( json_is_arr s ) > ( json_arr_len s ) 0 {
+                ^ ?? ( json_arr_get s 0 ) { T x → ?? ( json_obj_get x `SpecialToken` ) { T _t → T F → F } F → F }
+            } {}
+        }
+        F → {}
+    }
+    ?? ( json_obj_get p `processors` ) {
+        T ps → {
+            ? ( json_is_arr ps ) {} { ^ F }
+            : ~ i k 0
+            ~ < k ( json_arr_len ps ) {
+                ? ?? ( json_arr_get ps k ) { T x → ( __hf_begins1 x ) F → F } { ^ T } {}
+                = k + k 1
+            }
+        }
+        F → {}
+    }
+    ^ F
+}
+
 // The id of piece `name` in the vocabulary, or -1.
 @ __hf_id_of HfVocab vv String name → i {
     ? == ( string_len name ) 0 { ^ -1 } {}
@@ -412,6 +442,7 @@ $ `deps/safetensor/src/safetensor.nu`
     ? ( nurl_str_eq model_type `qwen2` ) { ^ `qwen2` } {}
     ? ( nurl_str_eq model_type `qwen3` ) { ^ `qwen3` } {}
     ? ( nurl_str_eq model_type `glm_moe_dsa` ) { ^ `glm-dsa` } {}
+    ? ( nurl_str_eq model_type `dory2` ) { ^ `dory2` } {}
     ^ ``
 }
 
@@ -431,7 +462,7 @@ $ `deps/safetensor/src/safetensor.nu`
     ? == ( nurl_str_len arch ) 0 {
         : String w ( string_from `model_type '` )
         ( string_push_str w ( string_data mt ) )
-        ( string_push_str w `' cannot be opened from its checkpoint (there: llama, mistral, qwen2, qwen3, glm_moe_dsa) — convert it to GGUF` )
+        ( string_push_str w `' cannot be opened from its checkpoint (there: llama, mistral, qwen2, qwen3, glm_moe_dsa, dory2) — convert it to GGUF` )
         ^ ( __hf_err dir ( string_data w ) )
     } {}
     : Json tokj ?? ( __hf_json dir `tokenizer.json` ) { T j → j F → { ^ ( __hf_err dir `cannot read tokenizer.json` ) } }
@@ -484,6 +515,41 @@ $ `deps/safetensor/src/safetensor.nu`
         ( __hf_u32 w arch `attention.value_length` hd )
         ( __hf_u32 w arch `rope.dimension_count` # i * # f hd ( __hf_f cfg `partial_rotary_factor` 1.0 ) )
     }
+    ? ( nurl_str_eq arch `dory2` ) {
+        ( __hf_u32 w arch `input_layer_count` ( __hf_i cfg `n_input_layers` 0 ) )
+        ( __hf_u32 w arch `recurrent_layer_count` ( __hf_i cfg `n_recurrent_layers` 0 ) )
+        ( __hf_u32 w arch `output_layer_count` ( __hf_i cfg `n_output_layers` 0 ) )
+        ( __hf_u32 w arch `num_loops` ( __hf_i cfg `n_recurrent_loops` 0 ) )
+        ( __hf_u32 w arch `loop_conditioning.hidden_size` ( __hf_i cfg `loop_conditioning_hidden_size` 0 ) )
+        ( __hf_u32 w arch `loop_conditioning.max_loops` ( __hf_i cfg `loop_conditioning_max_loops` 0 ) )
+        ( __hf_u32 w arch `loop_adapter_rank` ( __hf_i cfg `loop_adapter_rank` 0 ) )
+        ( __hf_bool w arch `loop_input_mixing` ( __hf_b cfg `loop_input_mixing` F ) )
+        : String mode ( __hf_s cfg `recurrent_kv_cache_mode` )
+        ( gw_kv_str w `dory2.recurrent_kv_cache_mode` ? > ( string_len mode ) 0 ( string_data mode ) `per_loop` )
+        ( __hf_u32 w arch `ssm.conv_kernel` ( __hf_i cfg `linear_conv_kernel_dim` 0 ) )
+        ( __hf_u32 w arch `ssm.inner_size` * ( __hf_i cfg `linear_num_value_heads` 0 ) ( __hf_i cfg `linear_value_head_dim` 0 ) )
+        ( __hf_u32 w arch `ssm.state_size` ( __hf_i cfg `linear_key_head_dim` 0 ) )
+        ( __hf_u32 w arch `ssm.time_step_rank` ( __hf_i cfg `linear_num_value_heads` 0 ) )
+        ( __hf_u32 w arch `ssm.group_count` ( __hf_i cfg `linear_num_key_heads` 0 ) )
+        ( __hf_u32 w arch `ssm.householder_count` ( __hf_i cfg `linear_num_householder` 0 ) )
+        // (its FFNs are ReLU² whatever else it could say)
+        : String act ( __hf_s cfg `hidden_act` )
+        ? ( nurl_str_eq ( string_data act ) `relu2` ) {} { ^ ( __hf_err dir `config.json states an activation nurllama does not run (hidden_act)` ) }
+        : String pat ( string_new )
+        ?? ( json_obj_get cfg `layer_types` ) {
+            T lt → {
+                : ~ i k 0
+                ~ < k ( json_arr_len lt ) {
+                    : String kind ?? ( json_arr_get lt k ) { T e → ( string_from ( json_str_data e ) ) F → ( string_new ) }
+                    : s kn ( string_data kind )
+                    ( string_push_str pat ? ( nurl_str_eq kn `linear_attention` ) `M` ? ( nurl_str_eq kn `full_attention` ) `*` ? ( nurl_str_eq kn `mlp` ) `-` `?` )
+                    = k + k 1
+                }
+            }
+            F → {}
+        }
+        ( gw_kv_str w `dory2.layer_pattern` ( string_data pat ) )
+    } {}
     // a Mixture of Experts (DeepSeek-style keys)
     : i n_exp ( __hf_i cfg `n_routed_experts` ( __hf_i cfg `num_experts` 0 ) )
     ? > n_exp 0 {
@@ -515,7 +581,10 @@ $ `deps/safetensor/src/safetensor.nu`
     ? >= bos 0 { ( gw_kv_u32 w `tokenizer.ggml.bos_token_id` bos ) } {}
     : i pad ( __hf_i cfg `pad_token_id` ( __hf_id_of vv ( __hf_tok_name tc `pad_token` ) ) )
     ? >= pad 0 { ( gw_kv_u32 w `tokenizer.ggml.padding_token_id` pad ) } {}
-    ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) )
+    // (where it does not say: none, unless tokenizer.json puts one — then the
+    // split's own rule, tokenizer.nu)
+    : b says ?? ( json_obj_get tc `add_bos_token` ) { T _b → T F → F }
+    ? | says ! ( __hf_begins tokj ) { ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) ) } {}
     ( gw_kv_bool w `tokenizer.ggml.add_eos_token` ( __hf_b tc `add_eos_token` F ) )
     // the chat template: chat_template.jinja, else tokenizer_config.json's
     : String tplp ( __hf_path dir `chat_template.jinja` )

@@ -50,6 +50,7 @@ $ `jsongram.nu`
 
 : LProc {
     b on
+    b hold  // the token drawn next may not end the turn
     f presence
     f frequency
     ( Vec i ) bias_id
@@ -66,12 +67,12 @@ $ `jsongram.nu`
 }
 
 @ lproc_off → LProc {
-    ^ @ LProc { F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) ( string_new ) ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
+    ^ @ LProc { F F 0.0 0.0 ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) F ( jg_new F ) ( string_new ) ( string_new ) ( vec_new [i] ) -1 ( vec_new [LpTok] ) }
 }
 
 @ lproc_new f presence f frequency ( Vec i ) bias_id ( Vec f ) bias_v b json b obj_only s gate i ntop → LProc {
     : b on | | | | != presence 0.0 != frequency 0.0 > ( vec_len [i] bias_id ) 0 json >= ntop 0
-    ^ @ LProc { on presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) ( string_from ? json gate `` ) ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
+    ^ @ LProc { on F presence frequency bias_id bias_v ( vec_new [i] ) ( vec_new [i] ) json ( jg_new obj_only ) ( string_from ? json gate `` ) ( string_new ) ( vec_new [i] ) ntop ( vec_new [LpTok] ) }
 }
 
 @ __lp_is_eog LProc p i id → b {
@@ -216,6 +217,16 @@ $ `jsongram.nu`
 // The same for one token, its bytes decoded on the spot.
 @ __lp_ok LProc p Tok t i id → b { ^ ( __lp_ok_bytes p id ( tok_piece t id ) ) }
 
+// The tokens `ends` taken out of a row of logits, at any temperature.
+@ lproc_no_end inout ( Vec f ) lg ( Vec i ) ends → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] ends ) {
+        : i e ( vec_at [i] ends k )
+        ? & >= e 0 < e ( vec_len [f] lg ) { : b _s ( vec_set [f] lg e / -1.0 0.0 ) } {}
+        = k + k 1
+    }
+}
+
 // The token after `row`'s logits, the request's adjustments applied; the
 // state moves on with it.
 @ lproc_draw inout LProc p Llm m Rng rng f temp i topk f topp i row → i {
@@ -236,12 +247,14 @@ $ `jsongram.nu`
     }
     : Tok t ( llm_tok m )
     : ~ i pick 0
-    ? . p json {
+    ? | . p json . p hold {
         ? == 0 ( vec_len [i] . p eog ) { = . p eog ( llm_eog_ids m ) } {}
     } {}
     // (a model with no end-of-generation id gets no JSON mask: the server
     // refuses response_format for it; nothing here may index an empty list)
     : b masked & . p json > ( vec_len [i] . p eog ) 0
+    // (a JSON value that is whole has nothing to go on with: it may end)
+    ? & . p hold ! & masked ( jg_complete . p g ) { ( lproc_no_end lg . p eog ) } {}
     ? & & masked == 0 ( string_len . p gate ) ( jg_complete . p g ) {
         // the value is whole: the turn ends now, on its likeliest end
         = pick ( vec_at [i] . p eog 0 )
