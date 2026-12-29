@@ -51,6 +51,9 @@
 //   CHAT_MUSE     <|start|>role<|message|>…<|eot|>, the assistant's messages
 //                 addressed (` to=self` its reasoning), calls in
 //                 <atem:function_calls> (Muse Glimmer: chatmuse.nu)
+//   CHAT_NEMO     ChatML with a system turn always there, its tools as XML, an
+//                 assistant's reasoning kept only after the last question
+//                 (NVIDIA's Nemotron models: chatnemo.nu)
 //   CHAT_PLAIN    no template — the messages are concatenated; a base
 //                 (non-chat) model gets its raw prompt, which is the
 //                 honest thing to do rather than inventing turns.
@@ -75,6 +78,7 @@ $ `stdlib/ext/json.nu`
 $ `stdlib/ext/uuid.nu`
 $ `deps/gguf/src/gguf.nu`
 $ `chatmuse.nu`
+$ `chatnemo.nu`
 
 : i CHAT_PLAIN 0
 : i CHAT_LLAMA2 1
@@ -90,6 +94,7 @@ $ `chatmuse.nu`
 : i CHAT_QWEN4 11
 : i CHAT_MISTRAL 12
 : i CHAT_MUSE 13
+: i CHAT_NEMO 14
 
 : i TOOLS_JSON 1
 : i TOOLS_XML 2
@@ -160,6 +165,7 @@ $ `chatmuse.nu`
             // Qwen4 before the other ChatML dialects: its system turn
             // always states the reasoning effort
             ? >= ( nurl_str_find tpl `Reasoning effort is set to ` ) 0 { ^ CHAT_QWEN4 } {}
+            ? ( chat_nemo_is tpl ) { ^ CHAT_NEMO } {}
             ? >= ( nurl_str_find tpl `enable_thinking is defined and enable_thinking is true` ) 0 { ^ CHAT_CHATML_NT } {}
             ^ CHAT_CHATML
         } {}
@@ -1057,8 +1063,8 @@ $ `chatmuse.nu`
 
 // ── function calls (OpenAI tools) ────────────────────────────────────
 //
-// Every template but Qwen4's and Mistral's (which write tools, calls and
-// results in their own turns: __chat_qwen4, __chat_mistral) gets them the same way: the messages are lowered to plain
+// Every template but Qwen4's, Mistral's, Muse Glimmer's and Nemotron's (which
+// write tools, calls and results themselves) gets them the same way: the messages are lowered to plain
 // system / user / assistant turns first — the tool list into the system
 // turn, an assistant turn's calls into its text, a run of tool results into
 // one user turn of <tool_response> blocks — and the dialect renders those.
@@ -1647,6 +1653,7 @@ $ `chatmuse.nu`
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? == style CHAT_MUSE { ^ ( chat_muse msgs o ) } {}
+    ? == style CHAT_NEMO { ^ ( chat_nemo msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
@@ -1682,7 +1689,7 @@ $ `chatmuse.nu`
 // its last [/INST] directly).
 @ chat_history_end i style String prompt → i {
     : ~ s mk ``
-    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
+    ? | | | == style CHAT_NEMO == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { = mk `<|im_start|>assistant` } {}
     ? == style CHAT_LLAMA3 { = mk `<|start_header_id|>assistant` } {}
     ? == style CHAT_GEMMA { = mk `<start_of_turn>model` } {}
     ? == style CHAT_GEMMA4 { = mk `<|turn>model` } {}
@@ -1705,7 +1712,7 @@ $ `chatmuse.nu`
 // than the EOS id (a finetune whose eos_token_id was left at the base
 // value). Treat the dialect's terminator as a stop sequence too.
 @ chat_stop_matches i style s piece → b {
-    ? | | == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
+    ? | | | == style CHAT_NEMO == style CHAT_CHATML == style CHAT_CHATML_NT == style CHAT_QWEN4 { ^ ? >= ( nurl_str_find piece `<|im_end|>` ) 0 T F } {}
     ? == style CHAT_LLAMA3 { ^ ? >= ( nurl_str_find piece `<|eot_id|>` ) 0 T F } {}
     ? | == style CHAT_LLAMA2 == style CHAT_MISTRAL { ^ ? >= ( nurl_str_find piece `</s>` ) 0 T F } {}
     ? == style CHAT_GEMMA { ^ ? >= ( nurl_str_find piece `<end_of_turn>` ) 0 T F } {}

@@ -2,6 +2,34 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.57.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Added
+
+- The `dory2` architecture (AGORA-2029): NVIDIA's Nemotron Labs Dory 2.0, whose
+  middle layers run one to four times a token, from its GGUF or its bf16
+  checkpoint directory, with its chat dialect and tool calls. `NURLLAMA_LOOPS`
+  and a request's `num_loops` choose the loops. Logits are within 1e-4 of the
+  span of llama.cpp's f32 ones on the real model.
+- A looped model drafts for itself at one loop (AGORA-2031): Dory 2.0 at four
+  loops replies at 75 to 92 tokens a second for 63 on an RTX 4090, the same
+  text. The first token does not wait for it.
+
+### Performance
+
+- A verification of drafts goes through the KV rows once for up to four
+  positions, not once each: 0.56 ms for 1.40 behind 65 536 rows of a layer of
+  24 heads.
+- bf16 matrices of a dense model are packed as its f16 ones are, and a packed
+  product applies its activation and gate as it is stored.
+
+### Fixed
+
+- A tekken tokenizer whose file says that no `<s>` goes before a text got one
+  all the same.
+
 ## [0.56.0] — 2026-12-29
 
 Requires NURL 0.106.0.

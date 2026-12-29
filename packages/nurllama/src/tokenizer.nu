@@ -163,15 +163,15 @@ $ `deps/tokenizer/src/tokenizer.nu`
     : b pre_tk | != 0 ( nurl_str_eq pre `tekken` ) != 0 ( nurl_str_eq pre `pixtral` )
     // GPT-4o's, which Llama 4 and Muse Glimmer share
     : b pre_4o | != 0 ( nurl_str_eq pre `llama4` ) != 0 ( nurl_str_eq pre `gpt-4o` )
-    // (gemma4 and Mistral's always open with <bos>: llama.cpp forces
-    // add_bos, whatever the file says — the models were trained so)
+    // (gemma4 always opens with <bos>, as llama.cpp has it: the model was
+    // trained so. Mistral's split does where the file does not say otherwise)
     : TokSpec spec @ TokSpec {
         mode
         ? g4 PRE_GEMMA4 ? pre_4o PRE_GPT4O ? pre_tk3 PRE_TEKKEN3 ? pre_tk PRE_TEKKEN ? pre_glm PRE_LLAMA3 ? pre_q4 PRE_QWEN4 ? pre_q35 PRE_QWEN35 ? pre_q2 PRE_QWEN2 PRE_DEFAULT
         ( gguf_kv_int_or g `tokenizer.ggml.bos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.eos_token_id` -1 )
         ( gguf_kv_int_or g `tokenizer.ggml.unknown_token_id` -1 )
-        ? | | | g4 pre_tk pre_tk3 != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? == mode TOK_SPM 1 0 ) T F
+        ? | g4 != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_bos_token` ? | | pre_tk pre_tk3 == mode TOK_SPM 1 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_eos_token` 0 ) T F
         ? != 0 ( gguf_kv_int_or g `tokenizer.ggml.add_space_prefix` ? == mode TOK_SPM 1 0 ) T F
     }

@@ -1780,6 +1780,10 @@ if (gid < rows) {
     ^ r
 }
 
+// How _lk_bt's text puts away a row's product `tot` (row rq, position b0 +
+// kq): what a caller has something else in place of.
+: s LK_BT_STORE `{ ST(y, yoff + (b0 + kq) * rows + rq, tot); }`
+
 @ _lk_bt i nb i blk i bs s pre s xa s xb s wdeq → String {
     // a block of four warps takes g_lk_bt_rows rows × a position group:
     // warp `part` every fourth block of the rows (more loads in flight, as
@@ -1880,7 +1884,7 @@ if (tid < ` ) ( string_push_int o ns ) ( string_push_str o `) {
     long long kq = tid % ` ) ( string_push_int o nb ) ( string_push_str o `;
     long long rq = rb + tid / ` ) ( string_push_int o nb ) ( string_push_str o `;
     float tot = LD(red4, tid) + LD(red4, ` ) ( string_push_int o ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 2 ns ) ( string_push_str o ` + tid) + LD(red4, ` ) ( string_push_int o * 3 ns ) ( string_push_str o ` + tid);
-    if (b0 + kq < batch && rq < rows) { ST(y, yoff + (b0 + kq) * rows + rq, tot); }
+    if (b0 + kq < batch && rq < rows) ` ) ( string_push_str o LK_BT_STORE ) ( string_push_str o `
 }` )
     ^ o
 }
@@ -5694,8 +5698,21 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ^ ? & > g 8 == 0 % g 4 / g 4 1
 }
 
+// Do `batch` positions go through the keys together? A few that attend all
+// before them (a verification of drafts) read nearly the same rows: once for
+// all of them, as many more query heads of a warp, while its registers hold
+// them.
+@ __lk_fa_shared i batch i nh i nkv i hd → b {
+    : i heads * batch / nh nkv
+    ^ & & & > batch 1 <= batch 4 == ( __lk_fa_groups nh nkv ) 1 & <= heads 12 <= * heads / hd 32 64
+}
+
 // The partial buffer lk_fattn needs, in floats.
-@ lk_fattn_part_len i batch i nh i nkv i hd → i { ^ * * * batch nh ( lk_fattn_splits batch * nkv ( __lk_fa_groups nh nkv ) ) + hd 2 }
+@ lk_fattn_part_len i batch i nh i nkv i hd → i {
+    : i apart * * * batch nh ( lk_fattn_splits batch * nkv ( __lk_fa_groups nh nkv ) ) + hd 2
+    : i shared ? ( __lk_fa_shared batch nh nkv hd ) * * * batch nh ( lk_fattn_splits 1 nkv ) + hd 2 0
+    ^ ? > shared apart shared apart
+}
 
 // Attention as lk_attn computes it (causal / window / GQA, query scale),
 // without the score matrix: a warp (a block of 32) per (position, kv head,
@@ -5715,16 +5732,51 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ^ ( __lk_fattn_x kit kvt q kc vc out part nh nkv hd npos0 batch qscale 0 1 idx lmax plan )
 }
 
+// Before the turn of a head of position b of several that go together.
+@ __lk_fa_turn i b → String {
+    : String o ( string_from `    TURN` )
+    ( string_push_int o b )
+    ( string_push_str o ` ` )
+    ^ o
+}
+
+// The text up to the end of its loop over the keys, for `batch` positions that
+// go together: the splits are of all the keys any of them attends; the loop
+// runs over those that all do, and once more over the last few, where each
+// position has its turn at the keys before it.
+@ __lk_fa_twice String o i batch → String {
+    : i at ( nurl_str_find ( string_data o ) `for (long long t = t0; t < t1; t++) {` )
+    : ~ String head ( string_replace ( string_substr o 0 at ) `npos = causal != 0 ? npos0 + b : npos0;` `npos = npos0 + batch - 1;` )
+    : ~ String all ( string_replace ( string_substr o at - ( string_len o ) at ) `t < t1;` `t < t1 && t < npos0;` )
+    : ~ String last ( string_replace ( string_substr o at - ( string_len o ) at ) `long long t = t0;` `long long t = t0 > npos0 ? t0 : npos0;` )
+    : ~ i k 0
+    ~ < k batch {
+        : String turn ( __lk_fa_turn k )
+        : String when ( string_from `    if (t < npos0 + ` )
+        ( string_push_int when k )
+        ( string_push_str when `) ` )
+        = all ( string_replace all ( string_data turn ) `    ` )
+        = last ( string_replace last ( string_data turn ) ( string_data when ) )
+        = k + k 1
+    }
+    ( string_push_str head ( string_data all ) )
+    ( string_push_str head ( string_data last ) )
+    ^ head
+}
+
 @ __lk_fattn_x GpuKit kit i kvt GkBuf q GkBuf kc GkBuf vc GkBuf out GkBuf part i nh i nkv i hd i npos0 i batch f qscale i window i causal GkBuf idx i lmax inout ( Vec GkLaunch ) plan → b {
     : b sel ( gk_buf_ok idx )
     // (a warp's query heads: a KV head's, or every hg-th part of them)
     : i hg ( __lk_fa_groups nh nkv )
-    : i g / nh * nkv hg
+    : i g1 / nh * nkv hg
+    // (positions that go together: g1 query heads of each in a warp)
+    : b tog & & & ! sel == window 0 != causal 0 ( __lk_fa_shared batch nh nkv hd )
+    : i g ? tog * g1 batch g1
     : i dpl / hd 32
-    ? | | != * * g nkv hg nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
+    ? | | != * * g1 nkv hg nh != * dpl 32 hd != % dpl 2 0 { ^ F } {}
     // the quantised rows: a lane's dims inside one 32-element group
     ? & != kvt 16 | != % 32 dpl 0 < dpl 4 { ^ F } {}
-    : i ns ( lk_fattn_splits batch * nkv hg )
+    : i ns ( lk_fattn_splits ? tog 1 batch * nkv hg )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `q` q )
     ( gk_call_bytes_in c `K` ( gk_bbuf_of kc 0 * 4 ( gk_buf_len kc ) ) ) ( gk_call_bytes_in c `V` ( gk_bbuf_of vc 0 * 4 ( gk_buf_len vc ) ) )
@@ -5762,7 +5814,7 @@ if (t0 < t1) {
         : ~ i e 0
         ~ < e dpl {
             ( string_push_str o `float q` ) ( string_push_int o j ) ( string_push_str o `_` ) ( string_push_int o e )
-            ( string_push_str o ` = LD(q, (b * nh + kh * ` ) ( string_push_int o g ) ( string_push_str o ` + ` ) ( string_push_int o j ) ( string_push_str o `) * hd + d0 + ` ) ( string_push_int o e ) ( string_push_str o `) * qs;
+            ( string_push_str o ` = LD(q, (b * nh + kh * ` ) ( string_push_int o g1 ) ( string_push_str o ` + ` ) ( string_push_int o + * nh / j g1 % j g1 ) ( string_push_str o `) * hd + d0 + ` ) ( string_push_int o e ) ( string_push_str o `) * qs;
 float a` ) ( string_push_int o j ) ( string_push_str o `_` ) ( string_push_int o e ) ( string_push_str o ` = 0.0f;
 ` )
             = e + e 1
@@ -5843,7 +5895,8 @@ for (long long t = t0; t < t1; t++) {
     ~ < j g {
         : String js ( string_new ) ( string_push_int js j )
         : s jj ( string_data js )
-        ( string_push_str o `    {
+        ( string_push_str o ? tog ( string_data ( __lk_fa_turn / j g1 ) ) `    ` )
+        ( string_push_str o `{
     float sc = ` )
         : ~ i e 0
         ~ < e dpl {
@@ -5872,10 +5925,11 @@ for (long long t = t0; t < t1; t++) {
     }
     ( string_push_str o `}
 ` )
+    ? tog { = o ( __lk_fa_twice o batch ) } {}
     = j 0
     ~ < j g {
         ( string_push_str o `{
-    long long pb = ((b * nh + kh * ` ) ( string_push_int o g ) ( string_push_str o ` + ` ) ( string_push_int o j ) ( string_push_str o `) * nsplit + s) * (hd + 2);
+    long long pb = ((b * nh + kh * ` ) ( string_push_int o g1 ) ( string_push_str o ` + ` ) ( string_push_int o + * nh / j g1 % j g1 ) ( string_push_str o `) * nsplit + s) * (hd + 2);
     if (lane == 0) { ST(part, pb, m` ) ( string_push_int o j ) ( string_push_str o `); ST(part, pb + 1, l` ) ( string_push_int o j ) ( string_push_str o `); }
 ` )
         : ~ i e 0
@@ -5890,7 +5944,9 @@ for (long long t = t0; t < t1; t++) {
     }
     ( string_push_str o `}` )
     : String nm ( string_from `nl_fattn_g` )
-    ( string_push_int nm g ) ( string_push_str nm ? > hg 1 `h` `` ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
+    ( string_push_int nm g1 )
+    ? tog { ( string_push_str nm `x` ) ( string_push_int nm batch ) } {}
+    ( string_push_str nm ? > hg 1 `h` `` ) ( string_push_str nm `_d` ) ( string_push_int nm dpl ) ( string_push_str nm `_kv` ) ( string_push_int nm kvt )
     // (the key list: the splits divide the list, and the loop reads each
     // key's position from it)
     ? sel {
@@ -5910,7 +5966,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     : String hgs ( string_new )
     ( string_push_int hgs hg )
     : String op ( string_concat pnp ( string_replace o `HG` ( string_data hgs ) ) )
-    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * * batch nkv hg ns 32 plan ) {} { ^ F }
+    ? ( _lk_rec kit c ( string_data nm ) ( string_data op ) * * * ? tog 1 batch nkv hg ns 32 plan ) {} { ^ F }
     // join the splits: a thread per (position, head, dim)
     : ~ GkCall c2 ( gk_call_new )
     ( gk_call_dev_in c2 `part` part ) ( gk_call_dev c2 `out` out )
@@ -5988,7 +6044,7 @@ if (d < hd) {
     ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
 }` ) ) ) * * batch nh hd plan )
     } {}
-    ^ ( _lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
+    : String joined ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
     long long b = bh / nh;
@@ -6011,7 +6067,8 @@ if (d < hd) {
         acc += LD(part, ps + 2 + d) * e;
     }
     ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
-}` ) ) ) * * batch nh hd plan )
+}` )
+    ^ ( _lk_ew kit c2 ? tog `nl_fattn_join_x` `nl_fattn_join` ( string_data ( string_concat pnp2 ? tog ( string_replace joined `npos = causal != 0 ? npos0 + b : npos0;` `npos = npos0 + batch - 1;` ) joined ) ) * * batch nh hd plan )
 }
 
 // ── elementwise ─────────────────────────────────────────────────────

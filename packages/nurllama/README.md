@@ -90,10 +90,11 @@ tokenizer and the chat styles take the one path a GGUF takes. A routed
 experts' stack is assembled from the per-expert tensors (or transformers
 5's fused ones), MLA's `kv_b_proj` is split into the per-head `k_b` /
 `v_b`, and any linear stored as an **EXL3** tensor group is run as EXL3.
-Architectures: `llama` / `mistral`, `qwen2`, `qwen3`, `glm_moe_dsa`, with
+Architectures: `llama` / `mistral`, `qwen2`, `qwen3`, `glm_moe_dsa`, `dory2`, with
 a BPE `tokenizer.json`; `tests/hf_dir_test.sh` holds llama, qwen3 and
 glm_moe_dsa checkpoints — with and without EXL3 linears — to HF
-transformers' own logits and greedy text. Another model_type, or a
+transformers' own logits and greedy text, `tests/dory2_test.sh` a dory2 one
+to its reference. Another model_type, or a
 checkpoint you would rather keep as one file, converts:
 
 ```sh
@@ -243,7 +244,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `muse-glimmer`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `muse-glimmer`, `dory2`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -417,6 +418,29 @@ nurllama reads them from the file rather than guessing:
   is `low`, `medium`, `high` or `xhigh` (the default). Checked against
   llama.cpp on the real file: the same token ids and the same 80 tokens of
   greedy text.
+
+* **dory2** — NVIDIA's Nemotron Labs Dory 2.0, a **looped** hybrid. From its
+  GGUF or its bf16 checkpoint directory.
+  - Of its 52 layers the middle 24 run one to four times a token, on the same
+    weights. Every loop has recurrent states and KV rows of its own, starts
+    from the last one's result and the first 14 layers' output, and is told
+    which of how many it is: a scale, a shift, a gate and a low-rank adapter
+    a layer, worked out for every number of loops as the model loads.
+  - More loops are better answers for more time: at one, two and four an
+    RTX 4090 reads a prompt of 2048 tokens at 6900, 4800 and 2990 tokens a
+    second, and a step alone gives 139, 99 and 62. `NURLLAMA_LOOPS=N` loads it
+    for at most N and makes N the default (by default the file's own, 4); a
+    request chooses fewer with `num_loops`, in ollama's `options`, or in
+    `vllm_xargs` as the model's page has it.
+  - Its layers are a recurrent mixer (NemoChonk's delta rules, with one key
+    head for twelve value heads), attention without a rotary, or a ReLU² FFN.
+  - At three loops and more it drafts for itself (*Drafts* below).
+  - It runs on one device. A position of the context takes 60 KB at four loops
+    and f16 rows, and 16 KB more for the drafts.
+  Its chat is the Nemotron models' own (ChatML with the tools as XML, and the
+  reasoning kept only after the last question); `reasoning_effort` `medium` or
+  less asks for shorter reasoning, `none` for none. Checked against llama.cpp's
+  f32 logits on the real model, 1e-4 of their span apart, at one and four loops.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -665,8 +689,8 @@ the layers between run, past the end of a step too, so the bus never waits,
 and the host only when it is two matrices ahead of it. A prompt goes through a layer with up to 4096 positions before
 the next layer, so its matrices cross the bus once for all of them.
 
-f16 matrices of a dense model whose values came from bf16, as those of most
-published quantisations do, are packed on their way to the device
+bf16 matrices of a dense model, and f16 ones whose values came from bf16, as
+those of most published quantisations do, are packed on their way to the device
 (`src/pbf.nu`): 12¼ bits a value for 16, and every value the same to the bit. That
 is about a quarter less memory, and as much less to stream
 (`tests/pbf_test.sh`; `NURLLAMA_PACK=0` leaves them as they are).
@@ -713,7 +737,7 @@ unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
 split to the unsplit model bit for bit. The routed experts of a split MoE
 stay whole on their layers' devices (the expert cache streams through one).
 
-### Drafts: the model's own multi-token-prediction block
+### Drafts: the model's own multi-token-prediction block, or its own loops
 
 Qwen3.5/3.6/3.8, Qwen4 and NemoChonk carry a multi-token-prediction (MTP) block: one more
 layer that reads the trunk's last hidden state and the next token and
@@ -745,6 +769,18 @@ resident: 47 tok/s with drafts, 62 without), and a block that was only found
 is left off; one named by `--mtp FILE` or the config, or asked for with
 `--draft` or `NURLLAMA_DRAFT`, is used all the same. `--mtp off` (or `NURLLAMA_MTP=0`) runs
 without the block.
+
+**A looped model** (dory2) needs no block: the model at one loop guesses what
+it says at three or four, right for 97 of 100 tokens in code and 82 in a story.
+The guesses come from a second chain through the same weights, with states of
+its own, which has to read the prompt first; it does so once the reply has gone
+on for a while (24 tokens, and one for every 32 of the prompt), so the first
+token and short replies never wait for it. How many drafts a step makes follows
+from how many were right of late, and a reply they do not help goes on without
+them. On an RTX 4090 a reply at four loops comes at 75 to 92 tokens a second
+for 63, the same text. At two loops a draft costs two thirds of a step, and
+none are made. `--mtp off` or `NURLLAMA_MTP=0` turns them off and saves their
+memory.
 
 Drafting runs on CUDA only: its verification keeps every drafted
 position's DeltaNet states, which only the CUDA kernels do. On the CPU
@@ -844,7 +880,8 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
 | `NURLLAMA_STREAM=MiB` | stream at least this much of a dense GGUF model's FFN matrices from RAM, on one device (by default: what does not fit) |
-| `NURLLAMA_PACK=0` | keep a dense model's f16 matrices as they are (by default: packed without loss) |
+| `NURLLAMA_PACK=0` | keep a dense model's f16 and bf16 matrices as they are (by default: packed without loss) |
+| `NURLLAMA_LOOPS=N` | the loops a looped model (dory2) is loaded for, and runs unless a request says otherwise (by default the file's) |
 | `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |
 | `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's or Qwen4's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
@@ -1253,6 +1290,13 @@ Not by trusting itself:
   expert slots, on CUDA and the CPU backend, and the MTP block's logits
   (`tests/nemochonk_test.sh`). The real NemoChonk-Nano-95B-A7B gives
   llama.cpp's greedy text.
+- The dory2 path is checked against an independent numpy forward pass
+  (`tests/dory2_ref.py`, itself held to llama.cpp's logits) on tiny random
+  models it writes, as GGUFs and as a checkpoint directory: logits within 2e-5
+  of the span at one to four loops, across a prefill chunk, on CUDA and the
+  CPU backend; the same greedy text, with drafts and without; requests that
+  ask for other loops in turns; and its chat template byte for byte
+  (`tests/dory2_test.sh`).
 - The qwen35moe path is checked against HF transformers' own
   Qwen3_5MoeForCausalLM the same way (`tests/qwen35moe_ref.py`,
   `tests/qwen35moe_test.sh`): f32 logits within 1e-5 of the span and
@@ -1284,8 +1328,10 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/exp_step_test.sh # a decode step's q8_0 experts in two launches: the bits of the four they stand in for, on the first two CUDA devices
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
+./tests/pbf_test.sh     # f16 and bf16 weights packed without loss: every value back to the bit through every kernel, on the first two CUDA devices
+./tests/dory2_test.sh   # dory2: tiny random models against numpy (PYTHON=…; DORY2_TEMPLATE=… adds the chat template)
 ./tests/fattn_tc_test.sh # prefill attention on the tensor cores against the plain kernel, over head shapes and row types
-./tests/pbf_test.sh     # f16 weights packed without loss: every value back to the bit through every kernel, on every CUDA device
+./tests/fattn_few_test.sh # the few positions of a verification together against one at a time
 ./tests/vision_test.sh   # a vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=… (a Qwen3-VL-style or a Pixtral
                          # projector), PYTHON=… with numpy, torch, Pillow and transformers (and cv2 for a Pixtral), and gguf-py
                          # (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
