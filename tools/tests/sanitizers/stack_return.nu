@@ -1,13 +1,16 @@
-// Deliberately return a closure referring to the callee's stack.
+// Deliberately hand back the address of the callee's stack, as a number,
+// which is what raw code can do past the checker.
 : Counter { i n i max }
 
-@ make → ( @ i ) {
-    : ~ Counter c @ Counter { 41 100 }
-    ^ \ → i { = . c n + . c n 1 ^ . c n }
+unsafe @ place inout Counter c → i { ^ # i ( mem_addr c ) }
+
+unsafe @ make i n → i {
+    : ~ Counter c @ Counter { n 100 }
+    ^ ( place c )
 }
 
-@ main → i {
-    : ( @ i ) f ( make )
-    ( nurl_println_int ( f ) )
+unsafe @ main → i {
+    : *Counter p # *Counter ( make 41 )
+    ( nurl_println_int . p n )
     ^ 0
 }

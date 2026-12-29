@@ -1881,13 +1881,13 @@ $ `tv_init.nu`
 // function of a program: a stage of a type's destructor, a closure's environment's, a
 // Vec's, a slice's?
 @ __tv_raw_drop s callee → b {
-    ^ | | ( __tv_is_word `@nurl_closure_drop_nonnull @nurl_vec_drop @nurl_vec_drop_dtor @nurl_slice_drop_dtor` callee ) != 0 ( nurl_str_starts callee `@__slice_drop__` )
+    ^ | | ( _tv_is_word `@nurl_closure_drop_nonnull @nurl_vec_drop @nurl_vec_drop_dtor @nurl_slice_drop_dtor` callee ) != 0 ( nurl_str_starts callee `@__slice_drop__` )
     & != 0 ( nurl_str_starts callee `@__nurl_fn.drop__` ) >= ( nurl_str_find callee `.from` ) 0
 }
 
 // …or one it writes in a function too, of what that function owns?
 @ __tv_raw_gives s callee → b {
-    ^ | | ( _tv_raw_release callee ) ( __tv_raw_drop callee ) ( __tv_is_word `@nurl_closure_drop @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release` callee )
+    ^ | | ( _tv_raw_release callee ) ( __tv_raw_drop callee ) ( _tv_is_word `@nurl_closure_drop @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release` callee )
 }
 
 // Is register `r` made on `line`?
@@ -5297,7 +5297,7 @@ $ `tv_init.nu`
             : s ls ( string_data tl )
             ? && ! ( string_starts_with tl `;` ) ( ll_has_reg_tok ls ( string_data nm ) ) {
                 : i lk ( __tv_line_kind ls )
-                : String d ( __ll_def_reg tl )
+                : String d ( _ll_def_reg tl )
                 : b own ( nc_is d ( string_data nm ) )
                 ? && && && nb ! own != lk 2 != lk 4 { ^ @ ?( Vec String ) { F } } {}
                 // (handed to the caller: the text is not, nor is the struct done with)
@@ -5308,12 +5308,12 @@ $ `tv_init.nu`
                     ? ( ll_has_reg_tok ( string_data . st val ) ( string_data nm ) ) {
                         // (kept in memory that is no slot of the function's)
                         ? ! ( __tv_has_alloca lines ( string_data . st ptr ) ) { ^ @ ?( Vec String ) { F } } {}
-                        ? < ( __ll_ix_of names ( string_data . st ptr ) ) 0 { ( vec_push [String] names ( string_clone . st ptr ) ) } {}
+                        ? < ( _ll_ix_of names ( string_data . st ptr ) ) 0 { ( vec_push [String] names ( string_clone . st ptr ) ) } {}
                     } {}
                 } {}
                 ? && && > ( string_len d ) 0 ! own ! ( __tv_num_result ls ) {
                     ? == lk 4 { ( ll_map_set bare ( string_data d ) 1 ) } {}
-                    ? < ( __ll_ix_of names ( string_data d ) ) 0 { ( vec_push [String] names ( string_clone d ) ) } {}
+                    ? < ( _ll_ix_of names ( string_data d ) ) 0 { ( vec_push [String] names ( string_clone d ) ) } {}
                 } {}
             } {}
             = li + li 1
@@ -5413,7 +5413,7 @@ $ `tv_init.nu`
                 ? == what TV_ON_USED {
                     // (made anew: the register's own line, a phi of itself aside,
                     // or a store of a whole new value into the slot)
-                    : String d ( __ll_def_reg tl )
+                    : String d ( _ll_def_reg tl )
                     : b def && ( nc_is d ( string_data name ) ) ! ( ll_has_reg_tok ( nurl_str_slice ls ( string_len d ) - ( string_len tl ) ( string_len d ) ) ( string_data name ) )
                     ? || def && into ! ( ll_has_reg_tok ( string_data . st val ) ( string_data name ) ) { = anew T } {
                         ( vec_push [i] out q )
@@ -6118,7 +6118,7 @@ $ `tv_init.nu`
             // through a value reads no summary of it, and lends)
             // (AGORA-1943: a destructor's own is, where the type has parts to
             // release after its body: `drop_glue__T`)
-            ? & & == pi 0 & == np_ir 1 ( string_starts_with fkey_s `__nurl_fn.drop__` ) == 1 ( ll_map_get . m def_fns ( string_data ( __tg_glue_of fkey_s ) ) ) {} {
+            ? & & == pi 0 & == np_ir 1 ( string_starts_with fkey_s `__nurl_fn.drop__` ) == 1 ( ll_map_get . m def_fns ( string_data ( _tg_glue_of fkey_s ) ) ) {} {
                 ? | ! ( tv_vec_has_i fn_sidxs cpi ) & == env_off 1 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs fn_si ) cpi ) {
                     ( ll_map_set lent_params ( string_data ( vec_at [String] . f params pi ) ) 1 )
                 } {

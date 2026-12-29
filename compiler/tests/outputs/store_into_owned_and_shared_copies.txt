@@ -8,3 +8,4 @@ renamed by a closure over a mutable binding
 the local renamed, a name long enough for heap
 2
 the body local renamed, long enough for heap
+9

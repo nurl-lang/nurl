@@ -7,7 +7,7 @@
 // client BY VALUE, so `= . cl next_pid nxt` and `= . cl ping_deadline
 // …` wrote to the method's own copy:
 //
-//   * __mqtt_next_pid returned 1 forever, so every QoS 1/2 PUBLISH,
+//   * _mqtt_next_pid returned 1 forever, so every QoS 1/2 PUBLISH,
 //     SUBSCRIBE and UNSUBSCRIBE went on the wire with packet id 1 —
 //     the one thing MQTT 5 §2.2.1 requires to differ between packets
 //     in flight.
@@ -27,7 +27,7 @@ $ `stdlib/std/net.nu`
 // A client over a conn that is never read or written.
 unsafe @ dummy_client i keepalive_ms → MqttClient {
     : TcpConn conn ( tcp_conn_view 0 )
-    ^ @ MqttClient { conn ( vec_new [u] ) ( __mqtt_ctl_new 0 ) keepalive_ms
+    ^ @ MqttClient { conn ( vec_new [u] ) ( _mqtt_ctl_new 0 ) keepalive_ms
         ( vec_new [i] ) F }
 }
 
@@ -41,7 +41,7 @@ unsafe @ dummy_client i keepalive_ms → MqttClient {
 unsafe @ take_ids MqttClient cl i n → v {
     : ~ i k 0
     ~ < k n {
-        ( nurl_print ( nurl_str_int ( __mqtt_next_pid cl ) ) )
+        ( nurl_print ( nurl_str_int ( _mqtt_next_pid cl ) ) )
         ( nurl_print ` ` )
         = k + k 1
     }
@@ -61,9 +61,9 @@ unsafe @ main → i {
     ( take_ids cl 4 )
 
     ( nurl_print `--- keep-alive deadline moves ---\n` )
-    : i d0 ( __mqtt_deadline cl )
-    ( __mqtt_deadline_bump cl )
-    : i d1 ( __mqtt_deadline cl )
+    : i d0 ( _mqtt_deadline cl )
+    ( _mqtt_deadline_bump cl )
+    : i d1 ( _mqtt_deadline cl )
     ( nurl_print `bumped=` )
     ( nurl_print ? > d1 d0 `T` `F` )
     ( nurl_print `\n` )

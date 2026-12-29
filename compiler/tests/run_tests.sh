@@ -16,8 +16,8 @@
 #    OUTPUT
 #    <stdout+stderr>
 #
-#    should_warn_* additionally carry a WARNINGS block between
-#    COMPILE OK and LINK OK.
+#    A program that compiles prints nothing: anything nurlc has to say
+#    about one fails its test. (lint_* asks for warnings and keeps them.)
 #
 #  Why per-test goldens (vs the old monolithic correct.txt):
 #    * a drifting test touches ONE file — diffs are surgical and
@@ -250,12 +250,13 @@ run_one() {
         if [[ "$name" != should_fail_* && -s "$err" ]]; then
             strip_root "$err"; echo ERRORS >> "$act"; append_capped "$act" "$err"
         fi
+    elif [[ -s "$err" && "$name" != lint_* ]]; then
+        { echo "The compiler accepts the program and says something about it:"; cat "$err"; } > "$WORKDIR/$name.diff"
+        echo FAIL; return
     elif [[ "$mode" == compile ]]; then
         echo "COMPILE OK" > "$act"
         if [[ -s "$err" ]]; then strip_root "$err"; echo WARNINGS >> "$act"; append_capped "$act" "$err"; fi
     else
-        local werr=""
-        if [[ "$name" == should_warn_* ]]; then werr="$WORKDIR/$name.werr"; cp "$err" "$werr"; fi
         if ! "$CLANG" -O2 -flto $OPAQUE_FLAGS "$ll" "$RUNTIME" $LINK_LIBS -o "$bin" 2>"$err"; then
             strip_root "$err"
             { echo "COMPILE OK"; echo "LINK FAIL"; } > "$act"; append_capped "$act" "$err"
@@ -267,9 +268,6 @@ run_one() {
                 echo FAIL; return
             fi
             { echo "COMPILE OK"; } > "$act"
-            if [[ -n "$werr" && -s "$werr" ]]; then
-                strip_root "$werr"; echo "WARNINGS" >> "$act"; append_capped "$act" "$werr"
-            fi
             # Runtime output too: an index panic names its caller's
             # file (as compiled — absolute here), and the Windows runner
             # strips the same prefix from its output.

@@ -69,7 +69,7 @@ ownership. This gate runs in Linux CI after the compiler build.
 A disagreement between spellings is **not** proof of a compiler bug — the
 template may simply not express the same situation. So a spelling that is
 accepted where its class says reject is escalated: rebuilt with
-`--no-borrowck` and run under AddressSanitizer.
+`--debug-no-borrowck` and run under AddressSanitizer.
 
 - **confirmed** — it crashed, leaked, or hung. The program really is broken
   and the checker really missed it.

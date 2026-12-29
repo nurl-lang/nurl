@@ -264,11 +264,11 @@ $ `src/store.nu`
     ( check == ( vec_len [String] pts2 ) 1 `store: the whole ring can be replaced` )
 
     // Corrupt the stored forest: load returns None.
-    : ?( Vec u ) fraw ( __st_blob_get st `sensor_a` `forest:short_term` )
+    : ?( Vec u ) fraw ( _st_blob_get st `sensor_a` `forest:short_term` )
     ?? fraw {
         T fb → {
             ( vec_set [u] fb 20 # u 254 )
-            ( __st_blob_put st `sensor_a` `forest:short_term` fb )
+            ( _st_blob_put st `sensor_a` `forest:short_term` fb )
             : ?VerModel cv ( store_load_forest st `sensor_a` `short_term` )
             ?? cv { T bad → { ( check F `store: a corrupt blob is rejected` ) } F _ → { ( check T `store: a corrupt blob is rejected` ) } }
         }

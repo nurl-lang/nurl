@@ -283,22 +283,22 @@ $ `src/dynamic.nu`
 // Write a metadata row directly, to break it the way a truncated write or
 // a value that will not serialise would.
 @ __st_meta_put_on_test Store st s name s txt → v {
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
-        T db → { : b _w ( __st_meta_put_on db name ( string_from txt ) ) }
+        T db → { : b _w ( _st_meta_put_on db name ( string_from txt ) ) }
     }
 }
 
 // Whether anything sits in this model's quarantine table.
 @ __st_corrupt_rows_test Store st s name → b {
     : ~ b there F
-    ?? ( __st_conn st ) {
+    ?? ( _st_conn st ) {
         F _ → {}
         T db → {
             ?? ( sqlite_prepare db `SELECT 1 FROM models_meta_corrupt WHERE name = ?1` ) {
                 F _ → {}
                 T q → {
-                    ( __st_bind_str q 1 ( string_from name ) )
+                    ( _st_bind_str q 1 ( string_from name ) )
                     ?? ( sqlite_step q ) { T has → { = there has } F _ → {} }
                 }
             }

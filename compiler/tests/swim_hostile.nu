@@ -39,7 +39,7 @@ $ `stdlib/std/swim.nu`
 unsafe @ node → v {
     ?? ( swim_node_new `127.0.0.1` 0 1000 100 1000 ) {
         T nd → {
-            : *SwimNodeImpl n ( __SwimNode_ptr nd )
+            : *SwimNodeImpl n ( _SwimNode_ptr nd )
             : MemberTable t ( swim_table nd )
             : ~ i k 0
             ~ < k 50 {
@@ -52,7 +52,7 @@ unsafe @ node → v {
             : String target ( long_host SWIM_MAX_HOST 1 )
             = k 0
             ~ < k 200 {
-                : SwimMsg m ( __mk_msg n @ SwimMsgType { MtPingReq } 7 ( string_data target ) 9000 )
+                : SwimMsg m ( _swim_msg_make n @ SwimMsgType { MtPingReq } 7 ( string_data target ) 9000 )
                 : ( Vec u ) wire ( swim_msg_encode m )
                 ? > ( vec_len [u] wire ) worst { = worst ( vec_len [u] wire ) } {}
                 ?? ( swim_msg_decode wire ) {
@@ -64,13 +64,13 @@ unsafe @ node → v {
             ( nurl_println ? <= worst SWIM_MAX_DATAGRAM `every message fits` `too long to read` )
             ( show `members told, at least: ` least )
 
-            : i seq ( __await_seq n )
+            : i seq ( _swim_await_seq n )
             = k 0
-            ~ < k 5000 { ( __handle n ( ack 0 ) ) = k + k 1 }
+            ~ < k 5000 { ( _swim_handle n ( ack 0 ) ) = k + k 1 }
             ( show `ACKs kept that nobody waits for: ` ( vec_len [i] . n acked ) )
-            ( __handle n ( ack seq ) )
-            ( __handle n ( ack seq ) )
-            ( nurl_println ? ( __got_ack n seq ) `the one that counts came` `the one that counts was lost` )
+            ( _swim_handle n ( ack seq ) )
+            ( _swim_handle n ( ack seq ) )
+            ( nurl_println ? ( _swim_got_ack n seq ) `the one that counts came` `the one that counts was lost` )
             ( show `kept: ` ( vec_len [i] . n acked ) )
         }
         F _ → { ( nurl_println `no socket` ) }

@@ -506,8 +506,7 @@ $ `stdlib/std/unicat.nu`
     }
     : s e ( string_data esc )
     : i en ( string_len esc )
-    // Measured once: utf8_decode would measure the whole text again for
-    // every character.
+    // Measured once, not again for every character.
     : ( Slice u ) e_v ( slice_of_str e )
 
     // split into UTF-8 characters: parallel start/len + doubly-linked
@@ -672,7 +671,7 @@ $ `stdlib/std/unicat.nu`
 // With `marks` (qwen35) the word class of 2 and 4 is [\p{L}\p{M}]: a run of
 // letters goes on through a combining accent, and an accent is not
 // punctuation.
-@ __tk_pretoken_len_qwen2 ( Slice u ) text_v i p i n b marks i maxdig → i {
+@ _tk_pretoken_len_qwen2 ( Slice u ) text_v i p i n b marks i maxdig → i {
     : i b0 ( slice_byte text_v p )
 
     // 1
@@ -794,7 +793,7 @@ $ `stdlib/std/unicat.nu`
 // `digits`: how many digits the run at p has, where a group before p counted
 // them (0: not known) — a caller that walks a text passes the same one on,
 // and a long run is counted once, not once a group.
-@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 b gpt4o inout i digits → i {
+@ _tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 b gpt4o inout i digits → i {
     : i b0 ( slice_byte text_v p )
     : b dig ( __tk_digit_at text_v p n )
     // 1, 2 — each with a lead character first, where the character at p can
@@ -913,7 +912,7 @@ $ `stdlib/std/unicat.nu`
 }
 
 // One GPT-2 pre-token starting at p; returns its byte length (≥ 1).
-@ __tk_pretoken_len ( Slice u ) text_v i p i n → i {
+@ _tk_pretoken_len ( Slice u ) text_v i p i n → i {
     : i b0 ( slice_byte text_v p )
     ? == b0 39 {
         : i cl ( __tk_contraction text_v p n )
@@ -1139,8 +1138,8 @@ $ `stdlib/std/unicat.nu`
     : ~ i digits 0
     : TkWork w ( __tk_work )
     ~ < p n {
-        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 gpt4o digits ) ? q2
-        ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
+        : i len ? tk ( _tk_pretoken_len_tekken text_v p n num3 gpt4o digits ) ? q2
+        ( _tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( _tk_pretoken_len text_v p n )
         ( __tk_bpe_word t text_v p ? < len 1 1 len w out )
         = p + p ? < len 1 1 len
     }
@@ -1366,7 +1365,7 @@ $ `stdlib/std/unicat.nu`
             ~ < bv 256 {
                 ?? ( vec_get [String] . t byte_enc bv ) {
                     T e → {
-                        : Utf8Dec de ( utf8_decode ( string_data e ) 0 )
+                        : Utf8Dec de ( utf8_decode_at ( slice_of_str ( string_data e ) ) 0 )
                         ? == . de cp . d cp { = hit bv = bv 256 } { = bv + bv 1 }
                     }
                     F → { = bv + bv 1 }

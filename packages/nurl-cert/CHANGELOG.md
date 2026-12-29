@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1] — 2026-12-29
+
+### Changed
+
+- It compiles without a warning: helpers its files share are named with one
+  underscore, as the next NURL release asks.
+
 ## [0.27.0] — 2026-12-29
 
 A bundle an older version made verifies against the `formal/` it was made with, but its compiled code is read by this version's rules, which 0.26.1 to 0.26.3 changed: certify again one that no longer verifies; `verify --rebuild` needs the version that made it.

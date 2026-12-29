@@ -227,7 +227,7 @@ $ `stdlib/std/thread.nu`
     ( __az_set_str 3 allowed )
     // A change of tenancy mode changes what the provider must be built
     // from, so the cached one is no longer the right one.
-    ( __az_forget_provider )
+    ( _az_forget_provider )
     ( anomaly_authz_set_iss_tmpl `` )
 }
 
@@ -427,7 +427,7 @@ $ `stdlib/std/thread.nu`
     : String owner_own ( g_az_owner )
     : s owner ( string_data owner_own )
     ? > ( nurl_str_len owner ) 0 {} { ^ F }
-    : String key ( __az_org_key owner )
+    : String key ( _az_org_key owner )
     : b same == ( nurl_str_eq ( string_data key ) ( string_data . p org ) ) 1
     ^ same
 }
@@ -467,7 +467,7 @@ $ `stdlib/std/thread.nu`
 // passes through as itself; anything else is replaced by a digest of it,
 // which is collision-free enough to key a database on and cannot contain a
 // path separator, a dot-dot, or a NUL by construction.
-@ __az_org_key s raw → String {
+@ _az_org_key s raw → String {
     : ( Slice u ) raw_b ( slice_of_str raw )
     : i n ( slice_len [u] raw_b )
     : ~ b plain > n 0
@@ -577,14 +577,14 @@ $ `stdlib/std/thread.nu`
 // it, adopt the operator's data. The first organisation to exist is the one
 // that set the service up, which is the only defensible answer the store
 // can give on its own.
-@ __az_home_marker → String {
+@ _az_home_marker → String {
     : String p ( __az_orgs_dir )
     ( string_push_str p `/.home` )
     ^ p
 }
 
 @ az_home_org → String {
-    : String p ( __az_home_marker )
+    : String p ( _az_home_marker )
     : !String IoErr r ( read_file ( string_data p ) )
     ?? r {
         T txt → {
@@ -615,7 +615,7 @@ $ `stdlib/std/thread.nu`
     // members, permanently: the marker is written once, and the operator
     // who signs in afterwards could then adopt nothing, ever.
     ? == ( nurl_str_eq org AZ_PUBLIC_ORG ) 1 { ^ } {}
-    : String p ( __az_home_marker )
+    : String p ( _az_home_marker )
     ? ( file_exists ( string_data p ) ) {} {
         : !v IoErr w ( write_file ( string_data p ) org )
         ?? w { T _ → {} F _ → {} }
@@ -1405,7 +1405,7 @@ $ `stdlib/std/thread.nu`
 // of that shape, which is also how the resolver tells an API key from a JWT.
 : KeyParts { b ok String kp_id String kp_secret }
 
-@ __az_key_split s token → KeyParts {
+@ _az_key_split s token → KeyParts {
     : ( Slice u ) AZ_KEY_PREFIX_b ( slice_of_str AZ_KEY_PREFIX )
     : i pn ( slice_len [u] AZ_KEY_PREFIX_b )
     : ( Slice u ) token_b ( slice_of_str token )
@@ -1528,7 +1528,7 @@ $ `stdlib/std/thread.nu`
     ? g_az_multi { ^ ( __az_provider_multi ) } {}
     ?? ( oidc_provider_discover ( string_data ( g_az_issuer ) ) ) {
         T p → {
-            ( __az_keep_provider p )
+            ( _az_keep_provider p )
             ^ @ ?OidcProvider { T p }
         }
         F _ → { ^ @ ?OidcProvider { F } }
@@ -1580,25 +1580,25 @@ $ `stdlib/std/thread.nu`
     : OidcProvider p ( oidc_provider_new ( string_data ( g_az_issuer ) ) )
     ( oidc_provider_set_jwks_uri p ( string_data jwks ) )
     ( anomaly_authz_set_iss_tmpl ( string_data tmpl ) )
-    ( __az_keep_provider p )
+    ( _az_keep_provider p )
     ^ @ ?OidcProvider { T p }
 }
 
 // One share of `p` stays in g_az_prov until it is replaced or forgotten;
 // the share kept before is released by the assignment.
-@ __az_keep_provider OidcProvider p → v {
+@ _az_keep_provider OidcProvider p → v {
     ( locked_set [? OidcProvider] g_az_prov @ ?OidcProvider { T ( OidcProvider_share p ) } )
 }
 
 // The cached provider's share goes.
-@ __az_forget_provider → v {
+@ _az_forget_provider → v {
     ( locked_set [? OidcProvider] g_az_prov @ ?OidcProvider { F } )
 }
 
 // The issuer a token from tenant `tid` must carry: the provider's own
 // template with `{tenantid}` replaced. Empty when there is no template or
 // no tenant, which is a refusal rather than a wildcard.
-@ __az_issuer_for s tid → String {
+@ _az_issuer_for s tid → String {
     : String g_az_iss_tmpl_b_own ( g_az_iss_tmpl )
     : ( Slice u ) g_az_iss_tmpl_b ( slice_of_str ( string_data g_az_iss_tmpl_b_own ) )
     : i tn ( slice_len [u] g_az_iss_tmpl_b )
@@ -1634,7 +1634,7 @@ $ `stdlib/std/thread.nu`
 // Is this tenant admitted? An empty allowlist admits every one — what
 // "multi-tenant" asks for, and a deliberate setting rather than a default
 // nobody saw.
-@ __az_tenant_allowed s tid → b {
+@ _az_tenant_allowed s tid → b {
     : i n ( nurl_str_len ( string_data ( g_az_allowed ) ) )
     ? > n 0 {} { ^ T }
     : String list ( string_from ( string_data ( g_az_allowed ) ) )
@@ -1681,7 +1681,7 @@ $ `stdlib/std/thread.nu`
 // produced). A dashboard that sends either is a dashboard that works, and
 // the two are equally ours — the alternative is a 401 whose only clue is
 // which of two GUIDs the token happened to name.
-@ __az_token_principal s token i now → Principal {
+@ _az_token_principal s token i now → Principal {
     // The allowlist first: whether this service admits the token's tenant
     // at all needs no provider, no network and no key set. Asking the
     // identity provider before refusing is a round trip spent on an answer
@@ -1713,7 +1713,7 @@ $ `stdlib/std/thread.nu`
             : ~ String want_iss ( string_from ( string_data ( g_az_issuer ) ) )
             ? g_az_multi {
                 : String tid0 ( __az_unverified_tid token )
-                = want_iss ( __az_issuer_for ( string_data tid0 ) )
+                = want_iss ( _az_issuer_for ( string_data tid0 ) )
             } {}
             ? > ( string_len want_iss ) 0 {} {
                 ( __az_set_last_err `the token names no tenant to derive an issuer from` )
@@ -1771,7 +1771,7 @@ $ `stdlib/std/thread.nu`
                     } {
                         = orgsrc ( string_from ( string_data . id issuer ) )
                     }
-                    : String org ( __az_org_key ( string_data orgsrc ) )
+                    : String org ( _az_org_key ( string_data orgsrc ) )
 
                     : ~ Principal out ( principal_anon )
                     ?? ( az_db_open ( string_data org ) ) {
@@ -1849,7 +1849,7 @@ $ `stdlib/std/thread.nu`
         ( __az_set_last_err `` )
         ^ ( principal_anon )
     }
-    : KeyParts kp ( __az_key_split ( string_data tok ) )
+    : KeyParts kp ( _az_key_split ( string_data tok ) )
     : ~ Principal out ( principal_anon )
     ? . kp ok {
         = out ( __az_key_principal_any kp now )
@@ -1857,7 +1857,7 @@ $ `stdlib/std/thread.nu`
         // its own, and this one is as entitled to be told as those are.
         ( __az_set_last_err ? . out authed `` `the API key is not recognised, or has been revoked` )
     } {
-        = out ( __az_token_principal ( string_data tok ) now )
+        = out ( _az_token_principal ( string_data tok ) now )
     }
     ^ out
 }

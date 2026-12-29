@@ -1,4 +1,4 @@
-// Deliberate raw-memory violation, compiled with --no-borrowck.
+// Deliberate raw-memory violation.
 unsafe @ main → i {
     : *u p # *u ( nurl_alloc 8 )
     = . p 0 # u 42

@@ -89,7 +89,7 @@ $ `stdlib/net/tcpstack.nu`
 }
 
 // What a connection's send buffer takes.
-unsafe @ room TcpStack ts i c → i { ^ ( vec_cap [u] . ( __Tcb_ptr ( tstack_conn_tcb ts c ) ) sndbuf ) }
+unsafe @ room TcpStack ts i c → i { ^ ( vec_cap [u] . ( _Tcb_ptr ( tstack_conn_tcb ts c ) ) sndbuf ) }
 
 @ text i k → ( Vec u ) {
     : String t ( string_from `connection ` )

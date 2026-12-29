@@ -116,8 +116,7 @@ The start of a test's name says what is expected:
 |---|---|
 | `diag_*`, `borrow_*` | the compiler rejects it; the golden holds the diagnostics |
 | `should_fail_*` | the compiler rejects it; the golden does not hold the message |
-| `should_warn_*` | it compiles; the golden also holds the warnings |
-| `lint_*` | it is compiled, not run |
+| `lint_*` | it is compiled with `--lint`, not run; the golden holds the warnings |
 | anything else | it compiles and runs; the golden holds the exit code and the output |
 
 A file that begins with a `// fixture: module` comment is not a test; other tests import it. A `// requires:` comment names what a test needs from the machine, such as a tool, and the test is skipped without it.

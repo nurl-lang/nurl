@@ -23,10 +23,7 @@ REM    --emit-ir            Stop after stage 1, leave only the .ll
 REM    --emit-asm           Emit .s (native assembly) next to the .ll
 REM    -O0 / -O1 / -O2 / -O3   Clang optimisation level (default -O2)
 REM    -g / --debug         Pass -g to clang (DWARF/CodeView line tables)
-REM    --no-borrowck        Deprecated, forwarded to nurlc (which warns)
 REM    --strict-borrowck    Forwarded to nurlc: the opt-in extra checks
-REM    --strict-arity /     Forwarded to nurlc: n-ary `&`/`|` arity trap
-REM    --no-strict-arity      as error (default) / warning
 REM    --no-dce             Forwarded to nurlc: emit unreachable
 REM                           functions too (what a coverage build
 REM                           needs, so that a function nothing
@@ -92,13 +89,8 @@ if /i "%~1"=="-O0"        ( set "CLI_OPT=-O0"   & shift & goto parse_flags )
 if /i "%~1"=="-O1"        ( set "CLI_OPT=-O1"   & shift & goto parse_flags )
 if /i "%~1"=="-O2"        ( set "CLI_OPT=-O2"   & shift & goto parse_flags )
 if /i "%~1"=="-O3"        ( set "CLI_OPT=-O3"   & shift & goto parse_flags )
-REM Diagnostic flags forwarded verbatim — `--no-borrowck` is what the
-REM compiler's own borrow-checker error tells the user to re-run with,
-REM and without this it was read as the source file name.
-if /i "%~1"=="--no-borrowck"     ( set "NURLC_DIAG=%NURLC_DIAG% --no-borrowck"     & shift & goto parse_flags )
+REM Diagnostic flags forwarded verbatim.
 if /i "%~1"=="--strict-borrowck" ( set "NURLC_DIAG=%NURLC_DIAG% --strict-borrowck" & shift & goto parse_flags )
-if /i "%~1"=="--strict-arity"    ( set "NURLC_DIAG=%NURLC_DIAG% --strict-arity"    & shift & goto parse_flags )
-if /i "%~1"=="--no-strict-arity" ( set "NURLC_DIAG=%NURLC_DIAG% --no-strict-arity" & shift & goto parse_flags )
 if /i "%~1"=="--certify"         ( set "CERTIFY=1" & shift & goto parse_flags )
 if /i "%~1"=="--no-dce"          ( set "NURLC_DIAG=%NURLC_DIAG% --no-dce"          & shift & goto parse_flags )
 REM `--keep=a,b` carries a value, so it is matched by prefix. Delayed
@@ -110,6 +102,10 @@ REM `--stdin NAME`: the program arrives on stdin and nurlc knows it as NAME
 REM (its diagnostics read NAME:6:12, not a temp file's path). The one
 REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
+if "%NURLC_ARG:~0,2%"=="--" (
+    echo ERROR: unknown flag: "%~1" ^(nurl.bat without arguments lists them^). 1>&2
+    exit /b 1
+)
 REM (A certificate says what it rests on; of an object linked in it would say
 REM nothing.)
 if "%CERTIFY%%EMIT_IR%%EMIT_ASM%"=="100" if defined NURL_EXTRA_OBJS (
@@ -126,7 +122,7 @@ if "%~1"=="" (
     echo Usage: nurl.bat [flags] ^<file.nu^> [output_name]
     echo.
     echo  Flags: --emit-ir ^| --emit-asm ^| -O0..-O3 ^| -g ^| --debug
-    echo         --no-borrowck ^| --strict-borrowck ^| --strict-arity ^| --no-strict-arity
+    echo         --strict-borrowck
     echo         --no-dce ^| --keep=a,b ^| --stdin NAME ^(source on stdin, known as NAME^)
     echo         --certify ^(a memory-safety certificate, ^<output^>.cert\, beside the binary^)
     echo.
