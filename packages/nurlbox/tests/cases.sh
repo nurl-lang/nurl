@@ -636,6 +636,12 @@ for c in 'case b in [""!a]) echo yes;; esac' 'case a in [""!a]) echo yes;; *) ec
 for c in 'X=old; export X; X=new; sh -c "echo \$X"' 'X=old; export X; X=new :; sh -c "echo \$X"' 'export X; X=new; sh -c "echo a\$X"' "export X; X=new eval 'sh -c \"echo a\\\$X\"'" \
     'export X=1; f() { X=3; }; f; sh -c "echo a\$X"' 'export X=1; for X in 3; do :; done; sh -c "echo a\$X"' 'export X=1; X=2 true; sh -c "echo a\$X"' \
     'export X=1; unset X; X=2; sh -c "echo a\$X"' 'X=1; sh -c "echo a\$X"' 'export X; echo "${X-unset}"' 'export X=1; X=2 sh -c "echo a\$X"; sh -c "echo a\$X"'; do dtsh "$c"; done
+# A shell in a shell runs in the same process, and changes nothing of the outer one's.
+for c in "export X=old; sh -c 'X=new'; printenv X; echo \$X" "export X=old; sh -c 'unset X'; printenv X" "sh -c 'export Y=1'; echo \${Y-unset}; Y=2; printenv Y; echo \$?" \
+    "cd /; sh -c 'cd /usr; exit 3'; echo \$?; pwd" "export X=1; sh -c 'sh -c \"X=3\"; echo \$X; X=2'; echo \$X; printenv X" "export X=1; f() { sh -c 'X=9'; }; f; printenv X" \
+    "X=1; X=5 sh -c 'X=9'; echo \$X; printenv X; echo \$?"; do dtsh "$c"; done
+# (a class that holds no byte does not hold the last one either)
+for c in 'case "$(printf "\377")" in [z-a]) echo yes;; *) echo no;; esac' 'case "$(printf "\377")" in ["!^"]) echo yes;; *) echo no;; esac'; do dtsh "$c"; done
 # An empty word in quotes is an argument, whatever gave it.
 for c in 'set -- "${x:-}"; echo $#' 'x=1; set -- "${x:+}" b; echo $#' 'set -- "${x-}" a; echo $#' 'set -- "${x:-""}"; echo $#' 'set -- ${x:-}; echo $#' \
     'set --; set -- "${x:-$@}"; echo $#' 'x=p; echo ${x:-$\{}' 'echo ${x:-$\{}' 'echo "${x:-a\}b}"' 'x="}b"; echo "${x#\}}"' \

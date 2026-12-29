@@ -15,8 +15,10 @@ shells is missing.
 Left out, because the two answer otherwise than POSIX asks: `.*`, which finds
 `.` and `..` there, and a backslash that an expansion gave, which quotes a
 wildcard there. Where a command has a wildcard, slashes side by side count as
-one: a name that it finds has one here (`//b*` gives `/bin`). Seed 1 has one command, `ab"$@"${e%$x}` with an empty last
-parameter, where the two lose its field and bash keeps it, as `sh` here does.
+one: a name that it finds has one here (`//b*` gives `/bin`). Where
+the last parameter is empty and something unquoted and empty stands behind it,
+`"$@"$2`, the two lose its field and bash keeps it, as `sh` here does: a random
+command has it now and then (seed 3 does).
 """
 import argparse
 import concurrent.futures
@@ -94,7 +96,9 @@ class Words:
             # an assignment before a command: a special builtin's stays
             first = r.choice([":", "true", "export q=1", "eval 'y=$x'", "eval 'x=in'", "set -- p q", "unset q", "echo", "f", "cd ."])
             head += r.choice(["", "export x; ", "export x=1 y; ", "export u; u=2; "])
-            tail = "sh -c 'printf \"<%s>\" \"$x\" \"$y\" \"$q\" \"$u\"'"
+            shown = "printf \"<%s>\" \"$x\" \"$y\" \"$q\" \"$u\""
+            # (and what a shell in it does to its own names)
+            tail = "sh -c '%s; %s'; %s; printenv x y q u; true" % (shown, r.choice(["x=5", "unset x", "export q=5", "y=5; export y", "u=5", "cd /"]), shown)
             return head + "f() { y=$x; x=in; }; x=%s %s; printf '<%%s>' \"$x\" \"$y\" $#; %s" % (self.word(0, False), first, tail)
         if kind < 3:
             return head + "printf '<%s>' " + " ".join(self.word(0, False) for _ in range(r.randrange(1, 3)))
