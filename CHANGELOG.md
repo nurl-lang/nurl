@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.107.1] — 2026-12-30
+
+The first release of what [0.107.0] describes: that version has a tag and no
+archives, because its Linux x86-64 build stopped.
+
+### Fixed
+
+- **The Linux x86-64 archive builds.** A check of the release refused a runtime
+  with any instruction on 32-byte registers, and the runtime has had functions
+  with them since text to `f` got faster. They ask for such a processor
+  themselves and are called only where there is one, so the runtime runs on any
+  x86-64 as before. The check (`tools/runtime_baseline.sh`) looks at each
+  function now, and every build with tests makes it, not the release alone.
+
 ## [0.107.0] — 2026-12-29
 
 ### Added
