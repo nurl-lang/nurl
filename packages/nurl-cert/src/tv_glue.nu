@@ -61,12 +61,12 @@ $ `tv_help.nu`
     ( HashMap String i ) len_of
 }
 
-@ __tg_is_closure s ty → b { ^ && && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `)*,i8*}` ) > ( nurl_str_find ty `(i8*` ) 0 }
+@ _tg_is_closure s ty → b { ^ && && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `)*,i8*}` ) > ( nurl_str_find ty `(i8*` ) 0 }
 
 // Is `ty` ({T*,i64}) a slice that owns its memory? (asked of an owning type)
-@ __tg_is_slice s ty → b { ^ && && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `*,i64}` ) ! ( __tg_is_closure ty ) }
+@ __tg_is_slice s ty → b { ^ && && == ( nurl_str_get ty 0 ) 123 != 0 ( nurl_str_ends ty `*,i64}` ) ! ( _tg_is_closure ty ) }
 
-@ __tg_owns TvCtx ctx s ty → b { ^ | ( ll_map_has . ctx part_ix ty ) ( __tg_is_closure ty ) }
+@ __tg_owns TvCtx ctx s ty → b { ^ | ( ll_map_has . ctx part_ix ty ) ( _tg_is_closure ty ) }
 
 // Is `ty` a handle of one control block, a `Vec` or a `String`?
 @ __tg_is_ctl TvCtx ctx s ty → b { ^ ( ll_map_has . ctx vec_elem ty ) }
@@ -92,7 +92,7 @@ $ `tv_help.nu`
 // the name of its layout (`__opt.String`, or `w__opt.String`), a slice by its element's?
 @ __tg_names LlMod m String nm s ty → b {
     ? ( string_starts_with nm `sl.` ) { ^ ( __tg_slice_name nm ty ) } {}
-    ? ( __tg_is_closure ty ) { ^ ( string_starts_with nm `fn` ) } {}
+    ? ( _tg_is_closure ty ) { ^ ( string_starts_with nm `fn` ) } {}
     : String t ( string_from `%` )
     ( string_push_str t ( string_data ? ( string_starts_with nm `w__opt.` ) ( string_substr nm 1 - ( string_len nm ) 1 ) ( string_clone nm ) ) )
     ^ && ( string_starts_with t `%__opt.` ) ( nc_is ( __tg_ll m t ) ty )
@@ -205,7 +205,7 @@ $ `tv_help.nu`
 @ __tg_in_parts TvCtx ctx s ty → b {
     : i k ( ll_map_get . ctx part_ix ty )
     ? < k 0 { ^ F } {}
-    ^ & & & > ( vec_len [String] ( vec_at [( Vec String )] . ctx parts k ) ) 0 ! ( __tg_is_ctl ctx ty ) ! ( __tg_is_closure ty ) ! ( __tg_is_slice ty )
+    ^ & & & > ( vec_len [String] ( vec_at [( Vec String )] . ctx parts k ) ) 0 ! ( __tg_is_ctl ctx ty ) ! ( _tg_is_closure ty ) ! ( __tg_is_slice ty )
 }
 
 // What a line does, beside giving registers a meaning.
@@ -350,13 +350,13 @@ $ `tv_help.nu`
                     : String el ( tg_norm ( string_data ( vec_at [String] . ctx vec_elems ( ll_map_get . ctx vec_elem ty ) ) ) )
                     ^ ? ( string_eq el ( vec_at [String] . st tys zk ) ) ( __tg_line TG_DROP . v u ) odd
                 } {}
-                ? ( __tg_is_closure ty ) { ^ ? & == na 1 ( nc_is cn `nurl_closure_drop` ) ( __tg_line TG_DROP . v u ) odd } {}
+                ? ( _tg_is_closure ty ) { ^ ? & == na 1 ( nc_is cn `nurl_closure_drop` ) ( __tg_line TG_DROP . v u ) odd } {}
                 ? ( __tg_is_slice ty ) {
                     // (elements that own something are released by their type's
                     // own, all of them)
                     : String el ( string_substr ( string_from ty ) 1 - ( string_len ( string_from ty ) ) 7 )
-                    : String dn ( string_from ? ( __tg_is_closure ( string_data el ) ) `nurl_closure_slice_drop` `__slice_drop__` )
-                    ? ! ( __tg_is_closure ( string_data el ) ) { ( string_push_str dn ( string_data ( __tg_mangle ( string_data el ) ) ) ) } {}
+                    : String dn ( string_from ? ( _tg_is_closure ( string_data el ) ) `nurl_closure_slice_drop` `__slice_drop__` )
+                    ? ! ( _tg_is_closure ( string_data el ) ) { ( string_push_str dn ( string_data ( __tg_mangle ( string_data el ) ) ) ) } {}
                     ? & & == na 2 ( string_eq cn dn ) ( __tg_owns ctx ( string_data el ) ) {
                         ^ ?? ( __tg_get st ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) {
                             T w → {
@@ -433,7 +433,7 @@ $ `tv_help.nu`
                         : s vt ( string_data . v ty )
                         ? | . v in ! ( nc_is ty vt ) { ^ odd } {}
                         ? ( __tg_is_ctl ctx vt ) { ( __tg_set st ( string_data d ) . v u vt T ) ^ ? == k 0 none odd } {}
-                        ? ( __tg_is_closure vt ) { ( __tg_set st ( string_data d ) . v u vt T ) ^ ? == k 1 none odd } {}
+                        ? ( _tg_is_closure vt ) { ( __tg_set st ( string_data d ) . v u vt T ) ^ ? == k 1 none odd } {}
                         ? ( __tg_is_slice vt ) {
                             ( __tg_set st ( string_data d ) ? == k 0 . v u TG_LEN vt T )
                             ? == k 1 { ( ll_map_set . st len_of ( string_data d ) - . v u TG_ALL ) } {}
@@ -752,7 +752,7 @@ $ `tv_help.nu`
 
 // Has a payload of type `ty` a box of its own? One that is a word has not: a number, a
 // pointer, a struct of one pointer (a handle), an enum with no payload.
-@ __tge_boxed TvCtx ctx LlMod m s ty i depth → b {
+@ _tge_boxed TvCtx ctx LlMod m s ty i depth → b {
     : i ni ( ll_map_get . m type_idx ty )
     : String b ? >= ni 0 ( string_clone ( vec_at [String] . m type_body ni ) ) ( string_from ty )
     ? ! ( string_starts_with b `{` ) {
@@ -771,7 +771,7 @@ $ `tv_help.nu`
     : String ud ( string_from `__nurl_fn.drop__` )
     ( string_push_str ud ( string_data ( __tg_mangle ty ) ) )
     ? ( ll_map_has . ctx sink_of ( string_data ud ) ) { ^ T } {}
-    ^ ( __tge_boxed ctx m ( string_data ( vec_at [String] fs 0 ) ) + depth 1 )
+    ^ ( _tge_boxed ctx m ( string_data ( vec_at [String] fs 0 ) ) + depth 1 )
 }
 
 // What a register of an enum's drop holds of payload `p` (an index into the type's
@@ -811,7 +811,7 @@ $ `tv_help.nu`
         : b el & own ( __tg_has_elems ctx ty )
         ( vec_push [i] es ? el n -1 )
         ? el { = n + n 1 } {}
-        : b box ( __tge_boxed ctx m ty 0 )
+        : b box ( _tge_boxed ctx m ty 0 )
         ( vec_push [i] bs ? box n -1 )
         ? box { = n + n 1 } {}
         = j + j 1

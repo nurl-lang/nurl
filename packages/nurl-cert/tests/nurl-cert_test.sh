@@ -6050,10 +6050,17 @@ mkdir -p "$FM/unflagged_json"
 printf '$ `stdlib/ext/json.nu`\n@ main → i {\n    : Json a ( json_int 3 )\n    ^ 0\n}\n' > "$FM/unflagged_json/j.nu"
 if "$NURLC" "$FM/unflagged_json/j.nu" > "$FM/unflagged_json/j.ll" 2> /dev/null \
     && "$NURLC" --emit-core "$FM/unflagged_json/j.nu" > "$FM/unflagged_json/j.core" 2> /dev/null; then
-    out=$("$C" tv "$FM/unflagged_json/j.ll" --sums "$FM/unflagged_json/j.core" --verbose 2>&1)
-    if grep -q "unsupported: __nurl_fn.json_int: an owning slot %r[0-9]* with no drop flag" <<< "$out" && grep -q "mismatch 0$" <<< "$out"; then
-        ok "tv: a slot with no drop flag the model cannot follow (json_int's ptrtoint) stays refused, no mismatch (AGORA-1258)"
-    else bad "tv: a slot with no drop flag the model cannot follow stays refused (AGORA-1258)"; grep -E "json_int|^validated" <<< "$out" | head -3; fi
+    # (AGORA-1990) its String goes into the enum as a word (`ptrtoint`), which the walk
+    # follows: validated, and with the String released too, or left out of the enum, not
+    JI='/^define .*@__nurl_fn.json_int(/,/^}/'
+    js=$(sed -n "$JI p" "$FM/unflagged_json/j.ll" | grep -om1 'store %String %r[0-9]*, %String\* %r[0-9]*' | grep -o '%r[0-9]*$')
+    sed "$JI s/^  ret /  call void @__dropif_String(i1 true, ptr $js)\n&/" "$FM/unflagged_json/j.ll" > "$FM/unflagged_json/twice.ll"
+    sed "$JI s/^  ret %Json .*/  ret %Json zeroinitializer/" "$FM/unflagged_json/j.ll" > "$FM/unflagged_json/lost.ll"
+    jt() { "$C" tv "$FM/unflagged_json/$1.ll" --sums "$FM/unflagged_json/j.core" --fn __nurl_fn.json_int 2>&1 | tail -1; }
+    if [ -n "$js" ] && [ "$(jt j)" = "validated 1, unsupported 0, mismatch 0" ] && [[ "$(jt twice)" == "validated 0, "* ]] && [[ "$(jt lost)" == "validated 0, "* ]] \
+        && ! cmp -s "$FM/unflagged_json/j.ll" "$FM/unflagged_json/twice.ll" && ! cmp -s "$FM/unflagged_json/j.ll" "$FM/unflagged_json/lost.ll"; then
+        ok "tv: a String moved into an enum's word (json_int) is followed; released as well, or lost, it is not validated (AGORA-1258, AGORA-1990)"
+    else bad "tv: a String moved into an enum's word (json_int): $(jt j); released too: $(jt twice); lost: $(jt lost) (AGORA-1258, AGORA-1990)"; fi
 else bad "tv: the json_int program compiles (AGORA-1258)"; fi
 # (AGORA-1256) Result literals with owned payloads, an ok of a String and an
 # error of a struct holding one (`.inr`/`.inl` of the payload, `sum E T`):
