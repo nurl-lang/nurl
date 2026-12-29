@@ -4,6 +4,14 @@ All notable changes to `zst` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the version
 scheme is [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] — 2026-12-29
+
+### Changed
+
+- The codec under it is new: level 3 writes 4 to 5 times faster and frames are
+  read 2.5 to 3 times faster. The levels from 1 to 12 go in steps, where 2 to 12
+  were all the same; the README says what each does.
+
 ## [0.2.3] — 2026-10-14
 
 Requires NURL 0.73.0 (grammar v2.9 `raw`, `slice_window`, `file_is_open`).
