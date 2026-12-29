@@ -39,9 +39,6 @@ $ `stdlib/std/float.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `kernels.nu`
 
-// The type of a packed weight (LkW.gt), beside ggml's.
-: i LK_PBF 1041
-
 // The longest list a weight has (LkW.aux): every matvec goes through it.
 : i LK_PBF_LIST 1024
 
