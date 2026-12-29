@@ -328,7 +328,9 @@ jobs:
       - name: open-hole files are well formed (the LIMITATIONS list is written at release)
         run: python3 tools/fuzz/holes/open_list.py --known-issues > /dev/null
       - name: no file calls another's private function
-        run: python3 tools/check_private_calls.py
+        run: |
+          python3 tools/tests/test_check_private_calls.py
+          python3 tools/check_private_calls.py
       - name: every action runs on a Node that GitHub has not deprecated
         run: python3 tools/check_action_versions.py
       - name: formal/BLUEPRINT.md's counts, module DAG and index are the sources'

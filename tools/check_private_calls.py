@@ -26,7 +26,7 @@ def code(text):
 
 def main():
     files = subprocess.run(["git", "ls-files", "*.nu"], check=True, capture_output=True, text=True).stdout.split("\n")
-    calls, owners = [], {}
+    calls, owners = set(), {}
     for f in filter(None, files):
         if ALONE.match(f):
             continue
@@ -35,12 +35,16 @@ def main():
         own = set(re.findall(r"@\s+(__\w+)", text))
         for name in own:
             owners.setdefault(name, f)
-        # (A parameter or a closure bound to such a name comes first.)
-        for head in re.findall(r"[@\\]([^{}→]*)→", text):
-            own |= set(re.findall(r"(?<!\()(?<!\(\s)\b(__\w+)", head))
-        own |= set(re.findall(r":\s*~?\s*(?:\((?:[^()]|\([^()]*\))*\)|[^\s()]+)\s+(__\w+)", text))
-        if not REFUSED.search(f):
-            calls += [(f, name) for name in set(re.findall(r"\(\s*(__\w+)", text)) - own]
+        if REFUSED.search(f):
+            continue
+        # A declaration at a time: a parameter or a closure bound to such a
+        # name comes first in the function that has it, and only there.
+        for decl in re.split(r"\n(?=[^\s}])", text):
+            local = set()
+            for head in re.findall(r"[@\\]([^{}→]*)→", decl):
+                local |= set(re.findall(r"(?<!\()(?<!\(\s)\b(__\w+)", head))
+            local |= set(re.findall(r":\s*~?\s*(?:\((?:[^()]|\([^()]*\))*\)|[^\s()]+)\s+(__\w+)", decl))
+            calls |= {(f, name) for name in set(re.findall(r"\(\s*(__\w+)", decl)) - own - local}
     found = sorted((f, name) for f, name in calls if name in owners)
     for f, name in found:
         print(f"{f}: calls {name}, which is private to {owners[name]}: name it with one underscore where both use it")
