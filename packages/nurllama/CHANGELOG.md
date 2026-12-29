@@ -2,6 +2,19 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.51.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A Qwen4 step no longer waits for its 16 embedding rows before it starts
+  (AGORA-2019). A thread asks the disk for them as soon as the token is known —
+  with drafts, before the draft is made — and layer 0, which needs none of them,
+  runs meanwhile; the kernels then read them where they lie, with no upload.
+  Qwen4-35B-A3B Q8_0 on an RTX 4090 decodes about 1.5 % faster, the same text
+  to the letter.
+
 ## [0.50.0] — 2026-12-29
 
 Requires NURL 0.106.0.
@@ -10,8 +23,9 @@ Requires NURL 0.106.0.
 
 - A Qwen4 prompt sends for the experts it will most likely want before a
   layer's mixers run, not after its router has named them (AGORA-2018): the
-  counts of what earlier prompts picked foresee nearly all of them, and the bus
-  had stood idle meanwhile. Qwen4-35B-A3B Q8_0 on an RTX 4090, to the first
+  counts of what was picked so far — by earlier prompts and by this one's
+  earlier windows — foresee nearly all of them, and the bus had stood idle
+  meanwhile. Qwen4-35B-A3B Q8_0 on an RTX 4090, to the first
   token, the same text to the letter: 16 000 tokens in 3.5 s for 4.3, 64 000 in
   12.7 for 13.7, 2000 in 1.47 for 1.56. `early=` in the verbose log's
   `[experts]` line counts them.
