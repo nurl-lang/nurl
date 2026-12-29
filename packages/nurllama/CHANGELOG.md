@@ -2,12 +2,28 @@
 
 All notable changes to the `nurllama` package.
 
-## [0.48.1] — 2026-12-29
+## [0.49.1] — 2026-12-29
 
 ### Changed
 
 - Helpers the tests call too are named with one underscore, as the next NURL
   release asks. No behaviour changed.
+
+## [0.49.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- A long Qwen4 prompt reads and decodes each of its streamed experts once for
+  eight chunks of 512 positions, not once a chunk (AGORA-2011). Its router reads
+  what the layer's mixer leaves, so the mixers of up to 32 chunks run first, and
+  then their experts together, as NemoChonk's do. The rotary positions go to the
+  device once a prompt, not once a layer and chunk, where each copy waited for
+  everything the device had to do. Qwen4-35B-A3B Q8_0 on an RTX 4090, to the
+  first token, the same text to the letter: 64 000 tokens in 13.7 s for 23.6,
+  16 000 in 4.3 for 7.0, 2000 in 1.56 for 1.99, 989 000 in 342 for 512. Decode
+  is as fast as before.
 
 ## [0.48.0] — 2026-12-28
 

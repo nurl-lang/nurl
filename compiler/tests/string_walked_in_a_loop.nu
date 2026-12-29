@@ -132,6 +132,17 @@ $ `stdlib/std/utf8.nu`
     ^ 0
 }
 
+// A null string is an empty one.
+unsafe @ none → s { ^ # s 0 }
+
+@ of_a_null s t → i {
+    : ~ i sum 0
+    : ~ i k 0
+    ~ < k 3 { = sum + sum ( nurl_str_get t k ) = k + k 1 }
+    ~ < k ( nurl_str_len t ) { = k + k 100 }
+    ^ + sum k
+}
+
 @ count_cps s src → i {
     : ( Slice u ) src_v ( slice_of_str src )
     : i n ( slice_len [u] src_v )
@@ -165,6 +176,7 @@ $ `stdlib/std/utf8.nu`
     ( show `walked in a closure` ( walked_in_a_closure ) )
     ( show `of a String` ( of_a_string ) )
     ( show `returned` ( first_at_or_after `key=value` 0 61 ) )
+    ( show `of a null` ( of_a_null ( none ) ) )
     ( show `code points` ( count_cps `äö€x` ) )
     ( show `long text` ( long_text ) )
 }

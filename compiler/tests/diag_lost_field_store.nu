@@ -21,6 +21,14 @@ $ `stdlib/core/io.nu`
     ~ < k 3 { = . a n + . a n 1 = k + k 1 }
 }
 
+// …beside a closure that does not read it, and read before the store only.
+@ beside_a_closure App a → i {
+    : ( @ i ) f \ → i { ^ 1 }
+    ( nurl_println_int . a n )
+    = . a n 5
+    ^ ( f )
+}
+
 // …down a path of fields.
 @ down_a_path ( Vec Box ) bs → v { ~ b bs { = . . b p x 1 } }
 

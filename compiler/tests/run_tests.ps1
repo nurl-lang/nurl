@@ -662,14 +662,14 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
             $act += "ERRORS`n" + (Cap-Lines (Strip-Root $cerr))
         }
     }
+    elseif ($cerr.Length -gt 0 -and $name -notlike 'lint_*') {
+        return [pscustomobject]@{ Name = $name; Verdict = 'FAIL'; Diff = "The compiler accepts the program and says something about it: $cerr" }
+    }
     elseif ($mode -eq 'compile') {
         $act = "COMPILE OK`n"
         if ($cerr.Length -gt 0) { $act += "WARNINGS`n" + (Cap-Lines (Strip-Root $cerr)) }
     }
     else {
-        if ($cerr.Length -gt 0) {
-            return [pscustomobject]@{ Name = $name; Verdict = 'FAIL'; Diff = "The compiler accepts the program and says something about it: $cerr" }
-        }
         # IR must hit disk for clang to consume it.
         [System.IO.File]::WriteAllText($ll, $r.Out, $enc0)
         $linkArgs = @('-O2', $ll, $Runtime, '-lwinhttp') + $WinLibs + @('-o', $bin)

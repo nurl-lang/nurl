@@ -36,12 +36,13 @@ $ `stdlib/core/slice.nu`
     String err
     i err_line
     i err_col
+    i labels  // bytes in the labels of the edges made so far
 }
 
 @ __mmd_parser_new s src → MmdParser {
     : ( Slice u ) sb ( slice_of_str src )
     : i n ( slice_len [u] sb )
-    ^ @ MmdParser { sb n 0 n 1 0 F ( string_new ) 0 0 }
+    ^ @ MmdParser { sb n 0 n 1 0 F ( string_new ) 0 0 0 }
 }
 
 // Byte at `p`, or -1 past the end of the current statement window.
@@ -66,6 +67,15 @@ $ `stdlib/core/slice.nu`
     ( string_push_str . ps err msg )
     = . ps err_line . ps line
     = . ps err_col + 1 - at . ps line_start
+}
+
+// The diagram has more than `most` of `what`.
+@ __mmd_fail_max inout MmdParser ps s what i most i at → v {
+    : String m ( string_from `the diagram has more than ` )
+    ( string_push_int m most )
+    ( string_push_str m ` ` )
+    ( string_push_str m what )
+    ( __mmd_fail ps ( string_data m ) at )
 }
 
 @ __mmd_is_space i c → b {
@@ -279,6 +289,10 @@ $ `stdlib/core/slice.nu`
     } {}
     : String id ( __mmd_slice ps start p )
     : i idx ( mmd_node_index g ( string_data id ) )
+    ? >= idx MMD_MAX_NODES {
+        ( __mmd_fail_max ps `nodes` MMD_MAX_NODES start )
+        ^ - 0 1
+    } {}
     = . ps pos p
 
     : MmdShapeRes sh ( __mmd_shape_at ps p )
@@ -458,6 +472,36 @@ $ `stdlib/core/slice.nu`
     ( vec_push [String] . g warnings m )
 }
 
+// An edge from each of `left` to each of `right`, all with the link's label.
+@ __mmd_link_groups inout MmdParser ps MmdGraph g ( Vec i ) left ( Vec i ) right MmdLinkRes lk i at → v {
+    : i nl ( vec_len [i] left )
+    : i nr ( vec_len [i] right )
+    // (either has at most MMD_MAX_NODES different ids, but may name one again and
+    // again: the source's length bounds both, and the product fits an i)
+    : i made * nl nr
+    ? > + ( mmd_edge_count g ) made MMD_MAX_EDGES {
+        ( __mmd_fail_max ps `links` MMD_MAX_EDGES at )
+        ^ v
+    } {}
+    : String lab ? > . lk lab_to . lk lab_from
+    ( __mmd_label_clean ( __mmd_slice_trim ps . lk lab_from . lk lab_to ) )
+    ( string_new )
+    = . ps labels + . ps labels * made ( string_len lab )
+    ? > . ps labels MMD_MAX_LABELS {
+        ( __mmd_fail_max ps `bytes of link labels` MMD_MAX_LABELS at )
+        ^ v
+    } {}
+    : ~ i a 0
+    ~ < a nl {
+        : ~ i b 0
+        ~ < b nr {
+            ( mmd_add_edge g ( vec_at [i] left a ) ( vec_at [i] right b ) ( string_clone lab ) . lk line . lk head . lk tail )
+            = b + b 1
+        }
+        = a + a 1
+    }
+}
+
 // Parse one chain statement: node group, then link + node group, repeating.
 @ __mmd_parse_chain inout MmdParser ps MmdGraph g → v {
     : ~ ( Vec i ) left ( __mmd_parse_node_group ps g )
@@ -472,35 +516,11 @@ $ `stdlib/core/slice.nu`
                 ( __mmd_fail ps `expected a link (--> --- -.-> ==> ...) or the end of the statement` . ps pos )
                 = going F
             } {
+                : i at . ps pos
                 = . ps pos . lk pos
                 : ( Vec i ) right ( __mmd_parse_node_group ps g )
-                ? . ps failed {
-                    = going F
-                } {
-                    : i nl ( vec_len [i] left )
-                    : i nr ( vec_len [i] right )
-                    : ~ i a 0
-                    ~ < a nl {
-                        : ~ i b 0
-                        ~ < b nr {
-                            : String lab ? > . lk lab_to . lk lab_from
-                            ( __mmd_label_clean ( __mmd_slice_trim ps . lk lab_from . lk lab_to ) )
-                            ( string_new )
-                            ?? ( vec_get [i] left a ) {
-                                T u → {
-                                    ?? ( vec_get [i] right b ) {
-                                        T w → ( mmd_add_edge g u w lab . lk line . lk head . lk tail )
-                                        F _ → {}
-                                    }
-                                }
-                                F _ → {}
-                            }
-                            = b + b 1
-                        }
-                        = a + a 1
-                    }
-                    = left right
-                }
+                ? ! . ps failed { ( __mmd_link_groups ps g left right lk at ) } {}
+                ? . ps failed { = going F } { = left right }
             }
         }
     }

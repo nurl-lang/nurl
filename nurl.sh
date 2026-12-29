@@ -259,6 +259,7 @@ while [ $# -gt 0 ]; do
         # certificate's (0 accepted: its claims say what is proved and
         # what assumed; 2 unsupported, 3 refused).
         --certify|--certify=m) CERTIFY=1; shift ;;
+        --*)                   echo "ERROR: unknown flag: $1 ($0 without arguments lists them)" >&2; exit 1 ;;
         *) break ;;
     esac
 done

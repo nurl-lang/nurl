@@ -967,6 +967,7 @@ instruction; a rotate or a byte reversal is several on baseline SSE2):
 | shift / rotate | `nurl_v128_rotl32(v, n)`, `_shl64(v, n)`, `_shr64(v, n)`; `_shl16`, `_shr16`, `_sra16`, `_shl32`, `_shr32`, `_sra32` — one count for all lanes, `sra` keeps the sign |
 | lane permute | `nurl_v128_rotlanes1/2/3(v)`; `nurl_v128_alignr4(hi, lo)` = (lo₁, lo₂, lo₃, hi₀) — the pair shifted down one lane (`palignr` by 4) |
 | lane interleave | `nurl_v128_unpacklo8(a, b)`, `_unpackhi8`, `_unpacklo16`, `_unpackhi16`, `_unpacklo32`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — zip the low or high halves of two vectors at 8-, 16-, 32- or 64-bit granularity; with a zero vector they widen, and four of the 32-bit ones transpose a 4×4 block of words |
+| byte shuffle | `nurl_v128_shuffle8(a, n)` — byte *k* of the result is byte `n[k] & 15` of `a`: any order for a constant `n`, a table of sixteen entries for a computed one. One instruction from x86-64-v2 on (so in the clones of a `simd` function, §3.3b) and on AArch64; on baseline x86-64 a computed `n` goes byte by byte |
 | byte compare | `nurl_v128_eqmask8(a, b) → u64`, `_ltmask8(a, b) → u64` (unsigned), `_sltmask8(a, b) → u64` (signed: bytes 0x80 and up are negative) — 16-bit bitmask |
 | case folding | `nurl_v128_lower8(v)` — ASCII `A`–`Z` only |
 | byte order | `nurl_v128_bswap128(v)` — reverse the sixteen bytes (GHASH's and every big-endian counter's block order); `nurl_v128_bswap32(v)` — reverse each lane's four (SHA-2's big-endian words) |
@@ -987,6 +988,7 @@ bounds check for each call however much it loads:
 | `( slice_v128 s off )`, `_low8`, `_low4` | sixteen bytes from byte `off` on, or eight or four in the low lanes and zeros above |
 | `( slice_v128_i16 s i )`, `( slice_v128_i32 s i )` | eight or four elements from element `i` on |
 | `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix |
+| `( slice_v256 s off )` → `v256`, `( slice_v256x4 s off stride )` → `V256x4` | thirty-two bytes (§4.1c), and four rows of them |
 | `( slice_put_v128 s off x )` and so on | the stores |
 | `( slice_prefetch s off )` | the hint; no check, for an offset outside the view does no harm |
 

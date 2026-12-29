@@ -102,6 +102,10 @@ REM `--stdin NAME`: the program arrives on stdin and nurlc knows it as NAME
 REM (its diagnostics read NAME:6:12, not a temp file's path). The one
 REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
+if "%NURLC_ARG:~0,2%"=="--" (
+    echo ERROR: unknown flag: "%~1" ^(nurl.bat without arguments lists them^). 1>&2
+    exit /b 1
+)
 REM (A certificate says what it rests on; of an object linked in it would say
 REM nothing.)
 if "%CERTIFY%%EMIT_IR%%EMIT_ASM%"=="100" if defined NURL_EXTRA_OBJS (

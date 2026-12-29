@@ -63,6 +63,12 @@ It needs `strace`, clang and [DynamoRIO](https://dynamorio.org) (for the
 instruction counts: `DYNAMORIO_HOME`, or `--no-insns`), and for `--wasm` what
 the wasm suite needs.
 
+## Library work and data layouts — `additional/`
+
+[`additional/`](additional/README.md) times the standard library's own work (JSON, compression, text to
+numbers, regular expressions, images, hashes) and records in two memory layouts. It is not part of the
+roster below or of CI.
+
 ## On Windows — `bench.ps1`
 
 [`bench.ps1`](bench.ps1) is the same suite, same manifest, same protocol,

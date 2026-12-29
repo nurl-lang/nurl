@@ -9284,6 +9284,14 @@ $ `stdlib/core/slice.nu`
 // The MoE block over xnd, into tmpd: the shared expert through its sigmoid
 // gate, and the routed experts' weighted outputs added onto it.
 @ __lm_q4_moe inout LlmImpl m inout ( Vec GkLaunch ) p i L i count inout b keep → b {
+    : ~ b ok ( __lm_q4_shexp m p L count )
+    ? . . . m xc flow on { ^ & ok ( __lm_flow_run m p count ( mem_dup . m tmpd ) ) } {}
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert . m n_embd count p )
+    ^ & ok ( __lm_moe_routed m p L count ( mem_dup . m tmpd ) keep )
+}
+
+// … its shared expert.
+@ __lm_q4_shexp inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i shf . m shexp_ff
@@ -9293,18 +9301,24 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . q sgd 1 ne count p )
-    = ok & ok ( lk_rowsig kit . m tmpd . q sgd ne count p )
-    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
-    ^ & ok ( __lm_moe_routed m p L count ( mem_dup . m tmpd ) keep )
+    ^ & ok ( lk_rowsig kit . m tmpd . q sgd ne count p )
 }
 
 // A qwen4exp layer: PLE (on its layer), the token mixer and the MoE block,
-// each between its stream mixer and the injection back into the streams.
+// each between its stream mixer and the injection back into the streams. In a
+// layer-major prefill the two are run apart (XcFlow.part): the MoE's input
+// and its injection weights wait in the flow's memory, where xnd and hcinj are
+// views of then (__lm_lm_chunks).
 @ __lm_q4_block inout LlmImpl m inout ( Vec GkLaunch ) p i L i count i pos0 i kvlen b causal inout b keep → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i hc . m hc
+    : i part . . . m xc flow part
     : ~ b ok T
+    ? == part 4 {
+        = ok ( __lm_q4_moe m p L count keep )
+        ^ & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
+    } {}
     ? == L . m ple_L { = ok & ok ( __lm_q4_ple m p count ) } {}
     = ok & ok ( __lm_hc_mix m p ( vec_at [GkBuf] . m hca_norm L ) ( vec_at [LmW] . m hca_di L ) ( vec_at [LmW] . m hca_up L ) T count )
     ? ! ( __lm_lin m L ) {
@@ -9312,6 +9326,7 @@ $ `stdlib/core/slice.nu`
     } { = ok & ok ( __lm_q4_gdn m p L count ) }
     = ok & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
     = ok & ok ( __lm_hc_mix m p ( vec_at [GkBuf] . m hcf_norm L ) ( vec_at [LmW] . m hcf_di L ) ( vec_at [LmW] . m hcf_up L ) T count )
+    ? == part 3 { ^ & ok ( __lm_flow_picks m p L count ) } {}
     = ok & ok ( __lm_q4_moe m p L count keep )
     ^ & ok ( lk_hc_post kit . m xd . m tmpd . . m q4s hcinj ne hc count p )
 }
@@ -9617,7 +9632,7 @@ $ `stdlib/core/slice.nu`
 
     // (a layer-major prefill's pass: its layers only — __lm_prefill_lm)
     : i Lend ? | < . m lm_L1 0 > . m lm_L1 . m n_layer . m n_layer . m lm_L1
-    ? == . m lm_L0 0 {
+    ? & == . m lm_L0 0 != . . . m xc flow part 4 {
         // gemma scales the embedding row by sqrt(n_embd) before the first block.
         ? != . m embd_scale 1.0 { = ok & ok ( lk_scale kit . m xd . m embd_scale * ne count p ) } {}
         // muse-glimmer: its token rows are in xnd (__lm_embt), normed into xd
@@ -10024,8 +10039,10 @@ $ `stdlib/core/slice.nu`
     : i ne . m n_embd
     // a layer-major prefill's pass (__lm_prefill_lm): some layers only —
     // the embedding when they start at 0, never a kept plan, and the
-    // recurrent states' bookkeeping the prefill's own
-    : b lhead == . m lm_L0 0
+    // recurrent states' bookkeeping the prefill's own (and the second part of a
+    // layer reads what the first left: no tokens, no positions)
+    : b lrest == . . . m xc flow part 4
+    : b lhead & == . m lm_L0 0 ! lrest
     : b lpart | > . m lm_L0 0 >= . m lm_L1 0
     // (a growing context backed through this call's positions first)
     ? ( __lm_ctx_ensure m ? causal + pos0 count ? > kvlen + pos0 count kvlen + pos0 count ) {} {
@@ -10169,7 +10186,7 @@ $ `stdlib/core/slice.nu`
     } {}
     // qwen4exp: PLE's n-gram rows for these tokens (the MTP block reads none)
     ? & & emb_ok . m q4 < logits_mode 13 {
-        ? ( __lm_ple_rows m ids first count pos0 lhead ( __lm_lrange_has m . m ple_L ) ) {} { = emb_ok F }
+        ? ( __lm_ple_rows m ids first count pos0 lhead & ! lrest ( __lm_lrange_has m . m ple_L ) ) {} { = emb_ok F }
     } {}
     // images: their rows in place of their tokens' embeddings (the main
     // model's evaluations — the MTP block drafts from the placeholder's),
@@ -10177,7 +10194,10 @@ $ `stdlib/core/slice.nu`
     ? & & & lhead emb_ok < logits_mode 13 > ( vec_len [i] . m msp ) 0 {
         ? ( __lm_media_rows m pos0 count dev_embd ) {} { = emb_ok F }
     } {}
-    ? & emb_ok ( gk_buf_ok . m rtab ) {
+    // (the table has a row for every position of the context: a layer-major
+    // prefill's first layer puts its chunks' there for all the others — each
+    // upload waits for all the device was given)
+    ? & & emb_ok lhead ( gk_buf_ok . m rtab ) {
         ? ( __lm_rtab_put m pos0 count ) {} { = emb_ok F }
     } {}
     // (a device that will not take the embeddings would hand back stale
@@ -10721,15 +10741,20 @@ $ `stdlib/core/slice.nu`
 : i LM_FLOW_WIN 32
 
 // Does this model's prefill load a layer's experts so, where there is room?
-// The router reads the residual before the mixer (nemochonk), and the grouped
-// GEMM takes the slots.
+// The router reads the residual before the mixer (nemochonk) or what the mixer
+// leaves of it (__lm_flow_behind), and the grouped GEMM takes the slots.
 @ __lm_flow_ever LlmImpl m → b {
-    ? & & & . . m nc on . . m xc on . . m xc batched > . m xp_np 1 {} { ^ F }
+    ? & & & | . . m nc on ( __lm_flow_behind m ) . . m xc on . . m xc batched > . m xp_np 1 {} { ^ F }
     ^ & ( gk_buf_ok . . m xc esld ) ( __lm_xp_sorted m ( __lm_xp_pools m ) )
 }
 
+// Does the router read what its layer's mixer leaves (qwen4exp)? The picks are known a window of chunks at a time then, once their mixers
+// have run: the window's experts load and run after them, as nemochonk's do
+// for the whole pass.
+@ __lm_flow_behind LlmImpl m → b { ^ . m q4 }
+
 // … and layer L's?
-@ __lm_flow_can LlmImpl m i L → b { ^ & & > L 0 ( __lm_is_moe m L ) > . . . m xc flow grp 0 }
+@ __lm_flow_can LlmImpl m i L → b { ^ & & | > L 0 ( __lm_flow_behind m ) ( __lm_is_moe m L ) > . . . m xc flow grp 0 }
 
 // The chunks that share their rounds in a pass of `nc`: no more than have
 // their mixers run before their experts (__lm_flow_win), nor than K, for a
@@ -10760,14 +10785,16 @@ $ `stdlib/core/slice.nu`
 }
 
 // The floats of these others: the experts' input of a window, the picks'
-// weights, the picks, the rounds' order, their tables, a short chunk's map.
-@ __lm_flow_sizes LlmImpl m i nc i grp → ( Vec i ) {
+// weights, the picks, the rounds' order, their tables, a short chunk's map,
+// the injection weights of a window. The picks are the pass's, or a window's.
+@ __lm_flow_sizes LlmImpl m i nc0 i grp → ( Vec i ) {
     : i pk * LM_CHUNK . m n_expert_used
     : ( Vec i ) sz ( vec_new [i] )
     // (whole groups, the last one not full: never less for more chunks, which
     // __lm_lm_cap's search goes by)
-    : i w ( __lm_flow_win m nc )
-    ( vec_push [i] sz * * * grp / + w - grp 1 grp LM_CHUNK . m moe_d )
+    : i w * grp / + ( __lm_flow_win m nc0 ) - grp 1 grp
+    : i nc ? ( __lm_flow_behind m ) w nc0
+    ( vec_push [i] sz * * w LM_CHUNK . m moe_d )
     ( vec_push [i] sz * nc pk )
     ( vec_push [i] sz * * 2 nc pk )
     ( vec_push [i] sz * * 2 nc pk )
@@ -10775,6 +10802,7 @@ $ `stdlib/core/slice.nu`
     // more picks than one has room for, but where those the device had end)
     ( vec_push [i] sz * * 2 / + nc - grp 1 grp + * 3 . m n_expert * 8 + grp 2 )
     ( vec_push [i] sz * 2 pk )
+    ( vec_push [i] sz ? ( __lm_flow_behind m ) * * w LM_CHUNK . m hc 0 )
     ^ sz
 }
 
@@ -10815,11 +10843,12 @@ $ `stdlib/core/slice.nu`
     // (whole groups: no more than the window has, or the pass's last not full)
     : i w ( __lm_flow_win m nc )
     = . . . m xc flow win * grp ? < w nc / w grp / + w - grp 1 grp
-    = . . . m xc flow wts ( gk_buf_view b ( vec_at [i] at 1 ) * nc pk )
-    = . . . m xc flow ids ( gk_buf_view_as b * 4 ( vec_at [i] at 2 ) * nc pk GK_I64 )
-    = . . . m xc flow perm ( gk_buf_view_as b * 4 ( vec_at [i] at 3 ) * nc pk GK_I64 )
+    = . . . m xc flow wts ( gk_buf_view b ( vec_at [i] at 1 ) ( vec_at [i] sz 1 ) )
+    = . . . m xc flow ids ( gk_buf_view_as b * 4 ( vec_at [i] at 2 ) ( vec_at [i] sz 1 ) GK_I64 )
+    = . . . m xc flow perm ( gk_buf_view_as b * 4 ( vec_at [i] at 3 ) ( vec_at [i] sz 1 ) GK_I64 )
     = . . . m xc flow tab ( gk_buf_view_as b * 4 ( vec_at [i] at 4 ) / ( vec_at [i] sz 4 ) 2 GK_I64 )
     = . . . m xc flow map ( gk_buf_view_as b * 4 ( vec_at [i] at 5 ) pk GK_I64 )
+    ? ( __lm_flow_behind m ) { = . . . m xc flow inj ( gk_buf_view b ( vec_at [i] at 6 ) ( vec_at [i] sz 6 ) ) } {}
     = . . . m xc flow grp grp
     = . . . m xc flow mem mem
 }
@@ -10845,6 +10874,13 @@ $ `stdlib/core/slice.nu`
         = c + c n
     }
     ^ & ok ( lk_run p )
+}
+
+// The router behind a chunk's mixer: its picks and their weights, which
+// moe_expid and moe_wts are views of the flow's own for (__lm_lm_chunks).
+@ __lm_flow_picks inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+    : b ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert . m n_embd count p )
+    ^ & ok ( __lm_route_dev m L count p )
 }
 
 // For each of the slots `ss`: the place in RAM its expert is to be copied to
@@ -10874,13 +10910,14 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
-// Layer L's picks, and what they need on its way. F, and nothing was begun:
-// the chunks load their experts one after another, as they come.
+// Layer L's picks — read off the residuals, or left by the window's routers —
+// and what they need on its way. F, and nothing was begun: the chunks load
+// their experts one after another, as they come.
 @ __lm_flow_begin inout LlmImpl m i L i count → b {
     : GpuKit kit . m kit
     : i nx . m n_expert
     : i K . m n_expert_used
-    ? ( __lm_flow_route m L count ) {} { ^ F }
+    ? | ( __lm_flow_behind m ) ( __lm_flow_route m L count ) {} { ^ F }
     : ( Vec i ) ids ( vec_zeroed [i] * count K )
     ? ( gk_dbuf_download_i kit ( gk_buf_view . . . m xc flow ids 0 * count K ) ids ) {} { ^ F }
     = . . m xc asks + . . m xc asks 1
@@ -11363,14 +11400,16 @@ $ `stdlib/core/slice.nu`
     : i c . . . m xc flow chunk
     : i a0 * * c LM_CHUNK K
     : GkBuf wts ( gk_buf_view . . . m xc flow wts a0 nasn )
-    : ~ b ok ( lk_zero kit . m moe_y * count d p )
+    : b lat . . m nc on
+    // (behind its mixer the sum goes onto the shared expert's output, in dst)
+    : ~ b ok | ! lat ( lk_zero kit dst * count d p )
     ? >= count ( lk_gemm_min ) {
         : i at * * * % c . . . m xc flow grp LM_CHUNK K d
         ^ & ok ( lk_moe_scatter kit ( gk_buf_view . . . m xc flow down at * nasn d ) wts dst K d count p )
     } {}
     = ok & ok ( __lm_flow_until m ( vec_at [i] . . . m xc flow need * 2 c ) ( vec_at [i] . . . m xc flow need + * 2 c 1 ) )
     : ( Vec LmW ) pws ( __lm_xp_pools m )
-    = ok & ok ( lk_copyat kit . m tn2d ( __lm_flow_lat m count ) 0 * count d p )
+    ? lat { = ok & ok ( lk_copyat kit . m tn2d ( __lm_flow_lat m count ) 0 * count d p ) } {}
     = ok & ok ( lk_moe_slotmap kit ( gk_buf_view . . . m xc flow ids a0 nasn ) . . m xc esld 0 . m moe_expid . . . m xc flow map nasn p )
     = ok & ok ( __lm_xp_mlp m pws ( mem_dup . . . m xc flow map ) . m moe_ff nasn p )
     ^ & ok ( lk_moe_scatter kit . m moe_downb wts dst K d count p )
@@ -11385,18 +11424,42 @@ $ `stdlib/core/slice.nu`
         : i n ? < - count c LM_CHUNK - count c LM_CHUNK
         = . m lm_L0 L
         = . m lm_L1 + L 1
-        = . . . m xc flow chunk / c LM_CHUNK
+        = . . . m xc flow chunk - / c LM_CHUNK . . . m xc flow base
         // (the layer's last chunk lets its streamed matrices go)
         = . . m ws hold < + c n count
         : GkBuf xv ( mem_dup . m xd )
         = . m xd ( __lm_store_at m c n )
-        ( __lm_eval_core m ids + first c n + pos0 c 0 T 0 )
+        ? >= part 3 { ( __lm_eval_apart m ids + first c n + pos0 c part ) } { ( __lm_eval_core m ids + first c n + pos0 c 0 T 0 ) }
         = . m xd xv
         = . . m ws hold F
         ? ( __lm_failing ) { ^ F } {}
         = c + c n
     }
     ^ T
+}
+
+// Part 3 or 4 of a layer over one chunk: what the first leaves for the second
+// — the MoE's input, its injection weights, and for the rounds between them the
+// picks and their weights — is written where it stays.
+@ __lm_eval_apart inout LlmImpl m ( Vec i ) ids i first i n i pos0 i part → v {
+    : i K . m n_expert_used
+    : i at * % . . . m xc flow chunk . . . m xc flow win LM_CHUNK
+    : i a0 * * . . . m xc flow chunk LM_CHUNK K
+    : GkBuf xn ( mem_dup . m xnd )
+    : GkBuf hi ( mem_dup . . m q4s hcinj )
+    : GkBuf ei ( mem_dup . m moe_expid )
+    : GkBuf ew ( mem_dup . m moe_wts )
+    = . m xnd ( __lm_flow_lat m n )
+    = . . m q4s hcinj ( gk_buf_view . . . m xc flow inj * at . m hc * n . m hc )
+    ? == part 3 {
+        = . m moe_expid ( gk_buf_view . . . m xc flow ids a0 * n K )
+        = . m moe_wts ( gk_buf_view . . . m xc flow wts a0 * n K )
+    } {}
+    ( __lm_eval_core m ids first n pos0 0 T 0 )
+    = . m xnd xn
+    = . . m q4s hcinj hi
+    = . m moe_expid ei
+    = . m moe_wts ew
 }
 
 // The layers of positions [first, first + count) at pos0…, a pass a
@@ -11444,7 +11507,8 @@ $ `stdlib/core/slice.nu`
         // layers have gone)
         ( llm_stage_at + sbase / * count L . m n_layer + L 1 . m n_layer )
         = . . m xc done * L . m n_expert
-        : b flow & ( __lm_flow_can m L ) ( __lm_flow_begin m L count )
+        : b behind ( __lm_flow_behind m )
+        : b flow & ( __lm_flow_can m L ) | behind ( __lm_flow_begin m L count )
         // (a window of chunks after another: its mixers, then its experts, a
         // group of chunks at a time)
         : i win ? flow * . . . m xc flow win LM_CHUNK count
@@ -11452,13 +11516,19 @@ $ `stdlib/core/slice.nu`
         : ~ i w0 0
         ~ & ok < w0 count {
             : i w1 ? < + w0 win count + w0 win count
-            = ok ( __lm_lm_chunks m ids first count pos0 L w0 w1 ? flow 1 0 )
+            // (picks known a window at a time are numbered from its start)
+            : i wb ? & flow behind w0 0
+            = . . . m xc flow base / wb LM_CHUNK
+            = ok ( __lm_lm_chunks m ids first count pos0 L w0 w1 ? flow ? behind 3 1 0 )
+            // (not begun, its chunks load their experts one after another)
+            : b grouped & & ok flow | ! behind ( __lm_flow_begin m L - w1 w0 )
             : ~ i g0 w0
             ~ & & ok flow < g0 w1 {
                 : i g1 ? < + g0 gp w1 + g0 gp w1
-                = ok & ( __lm_flow_group m / g0 gp ) ( __lm_lm_chunks m ids first count pos0 L g0 g1 2 )
+                = ok & | ! grouped ( __lm_flow_group m / - g0 wb gp ) ( __lm_lm_chunks m ids first count pos0 L g0 g1 ? behind 4 2 )
                 = g0 g1
             }
+            ? behind { ( __lm_flow_end m ) } {}
             = w0 w1
         }
         ( __lm_flow_end m )

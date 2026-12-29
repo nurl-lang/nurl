@@ -123,6 +123,7 @@ $ `stdlib/std/arc.nu`
 //   15  what HTTP servers record of a request (ext/http_telemetry.nu)
 //   16  the program's metrics (std/metric_data.nu)
 //   17  who takes the program's log records (std/log_record.nu)
+//   18  SHA-512 round constants (std/hash_sha512.nu)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )

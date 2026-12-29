@@ -250,14 +250,13 @@ run_one() {
         if [[ "$name" != should_fail_* && -s "$err" ]]; then
             strip_root "$err"; echo ERRORS >> "$act"; append_capped "$act" "$err"
         fi
+    elif [[ -s "$err" && "$name" != lint_* ]]; then
+        { echo "The compiler accepts the program and says something about it:"; cat "$err"; } > "$WORKDIR/$name.diff"
+        echo FAIL; return
     elif [[ "$mode" == compile ]]; then
         echo "COMPILE OK" > "$act"
         if [[ -s "$err" ]]; then strip_root "$err"; echo WARNINGS >> "$act"; append_capped "$act" "$err"; fi
     else
-        if [[ -s "$err" ]]; then
-            { echo "The compiler accepts the program and says something about it:"; cat "$err"; } > "$WORKDIR/$name.diff"
-            echo FAIL; return
-        fi
         if ! "$CLANG" -O2 -flto $OPAQUE_FLAGS "$ll" "$RUNTIME" $LINK_LIBS -o "$bin" 2>"$err"; then
             strip_root "$err"
             { echo "COMPILE OK"; echo "LINK FAIL"; } > "$act"; append_capped "$act" "$err"

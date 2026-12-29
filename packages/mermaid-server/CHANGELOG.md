@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.5.0] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A diagram has at most 20 000 nodes, 20 000 links and 4 MB of link labels.**
+  More is an error with a line and a column, as any other error in a diagram.
+  `a & b --> c & d` makes a link for each pair, so ten kilobytes could ask for
+  640 000 of them. The limits are `MMD_MAX_NODES`, `MMD_MAX_EDGES` and
+  `MMD_MAX_LABELS`.
+- Links that pass many layers have at most 100 000 bends together
+  (`MMD_MAX_BENDS`). The rest are drawn straight, with a warning.
+
+### Performance
+
+- **Parsing and layout take time in proportion to the diagram.** Every id was
+  compared with every node, and every node went through every link, in ranking
+  as in each sweep of the ordering. A chain of 20 000 nodes took 4.9 seconds and
+  takes 0.15; 200 nodes with links that skip along the chain took 16 639 million
+  instructions and take 51. The drawings are the same.
+- The search for cycles takes no stack for the length of a chain.
+
 ## [0.4.1] — 2026-11-11
 
 ### Fixed

@@ -12,5 +12,6 @@ given by a closure 525
 walked in a closure 63469
 of a String 4155
 returned 118
+of a null 3
 code points 4
 long text 0

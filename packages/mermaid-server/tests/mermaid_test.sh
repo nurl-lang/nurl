@@ -73,6 +73,8 @@ MERMAID_TEMPLATES="$WORK/none" "$BIN" templates >/dev/null 2>"$WORK/err3.txt"
 check "a missing template dir exits non-zero" "$?" "1"
 has "and says which directory" "$(cat "$WORK/err3.txt")" "$WORK/none"
 
+if OUT=$(tests/scaling.sh "$BIN"); then ok "scaling.sh ($(echo "$OUT" | tail -1))"; else bad "scaling.sh"; echo "$OUT" | grep FAIL; fi
+
 echo "[3/3] live HTTP + MCP"
 "$BIN" --port "$PORT" --workers 2 --quiet >"$WORK/serve.log" 2>&1 &
 SERVE_PID=$!

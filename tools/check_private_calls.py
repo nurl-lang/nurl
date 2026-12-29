@@ -35,6 +35,10 @@ def main():
         own = set(re.findall(r"@\s+(__\w+)", text))
         for name in own:
             owners.setdefault(name, f)
+        # (A parameter or a closure bound to such a name comes first.)
+        for head in re.findall(r"[@\\]([^{}→]*)→", text):
+            own |= set(re.findall(r"(?<!\()(?<!\(\s)\b(__\w+)", head))
+        own |= set(re.findall(r":\s*~?\s*(?:\((?:[^()]|\([^()]*\))*\)|[^\s()]+)\s+(__\w+)", text))
         if not REFUSED.search(f):
             calls += [(f, name) for name in set(re.findall(r"\(\s*(__\w+)", text)) - own]
     found = sorted((f, name) for f, name in calls if name in owners)

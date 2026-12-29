@@ -169,7 +169,7 @@ $ `stdlib/ext/env.nu`
 // A response cache zone (cache.nu), named by the locations that use it.
 : CacheZone {
     String name
-    i max_mem  // bytes of responses held
+    i max_mem  // bytes of responses held in memory, and of the keys of both tiers' indexes
     i max_entries
     i max_object  // a larger response is passed on, not stored
     i heur_max  // seconds: the most a heuristic freshness lifetime is (RFC 9111 §4.2.2)
