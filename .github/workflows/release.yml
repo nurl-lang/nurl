@@ -613,7 +613,12 @@ jobs:
       - name: Fetch what the build jobs made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: tools/fetch_artifacts.sh artifacts
+        # (this workflow's own copy of the script: the tag that is checked out
+        # may be older than it)
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/tools/fetch_artifacts.sh?ref=$GITHUB_WORKFLOW_SHA" > "$RUNNER_TEMP/fetch_artifacts.sh"
+          bash "$RUNNER_TEMP/fetch_artifacts.sh" artifacts
 
       - name: Sign archives with minisign
         # Detached minisign signatures over every archive, so `minisign -V` (or
