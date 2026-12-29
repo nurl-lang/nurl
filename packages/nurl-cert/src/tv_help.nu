@@ -37,7 +37,7 @@ $ `llvm_ir.nu`
 }
 
 // The lines of block `k` of `f`, without comments, each trimmed.
-@ __th_lines LlFn f i k → ( Vec String ) {
+@ _th_lines LlFn f i k → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : LlBlock b ( vec_at [LlBlock] . f blocks k )
     : ~ i j 0
@@ -52,7 +52,7 @@ $ `llvm_ir.nu`
 // Is block `k` of `f` labelled `label`, and are its lines `want`, one after another?
 @ __th_is LlFn f i k s label s want → b {
     ? ! ( nc_is . ( vec_at [LlBlock] . f blocks k ) label label ) { ^ F } {}
-    : ( Vec String ) ls ( __th_lines f k )
+    : ( Vec String ) ls ( _th_lines f k )
     : String all ( string_new )
     : ~ i j 0
     ~ < j ( vec_len [String] ls ) {
@@ -165,7 +165,7 @@ $ `llvm_ir.nu`
     : i nb ( vec_len [LlBlock] . f blocks )
     ? ( string_starts_with . f name `__nurl_rawdrop.` ) {
         ? | | . f unread != np 2 != nb 3 { ^ odd } {}
-        : ( Vec String ) ls ( __th_lines f 1 )
+        : ( Vec String ) ls ( _th_lines f 1 )
         : i n ( vec_len [String] ls )
         ? ! & & & ( __th_param f 0 `%c` `i1` ) ( __th_param f 1 `%p` `ptr` ) & ( __th_is f 0 `entry` `br i1 %c, label %go, label %out` ) ( __th_is f 2 `out` `ret void` ) & & > n 2 ( nc_is . ( vec_at [LlBlock] . f blocks 1 ) label `go` ) ( nc_is ( vec_at [String] ls - n 1 ) `br label %out` ) { ^ odd } {}
         : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls 0 ) ) )
@@ -174,13 +174,13 @@ $ `llvm_ir.nu`
     } {}
     ? | . f unread != np 1 { ^ odd } {}
     ? ( string_starts_with . f name `__dkdrop_` ) {
-        : ( Vec String ) ls ? == nb 1 ( __th_lines f 0 ) ( vec_new [String] )
+        : ( Vec String ) ls ? == nb 1 ( _th_lines f 0 ) ( vec_new [String] )
         : i n ( vec_len [String] ls )
         ? ! & & > n 2 ( __th_param f 0 `%p` `ptr` ) ( nc_is ( vec_at [String] ls - n 1 ) `ret void` ) { ^ odd } {}
         ^ ( __th_loaded f ( string_substr . f name 9 - ( string_len . f name ) 9 ) F `%v` `%p` ls 0 - n 1 )
     } {}
     ? ( string_starts_with . f name `__nurl_ccdrop_` ) {
-        : ( Vec String ) ls ? == nb 1 ( __th_lines f 0 ) ( vec_new [String] )
+        : ( Vec String ) ls ? == nb 1 ( _th_lines f 0 ) ( vec_new [String] )
         ? ! & & == 3 ( vec_len [String] ls ) ( __th_param f 0 `%impl` `ptr` ) ( nc_is ( vec_at [String] ls 2 ) `ret void` ) { ^ odd } {}
         : String want ( string_from `call void @__dropif_` )
         ( string_push_str want ( string_data ( string_substr . f name 14 - ( string_len . f name ) 14 ) ) )
@@ -230,8 +230,8 @@ $ `llvm_ir.nu`
     } {}
     ? sl {
         ? ! & & == nb 4 ( __th_param f 0 `%p` `i8*` ) ( __th_param f 1 `%n` `i64` ) { ^ odd } {}
-        : ( Vec String ) l0 ( __th_lines f 0 )
-        : ( Vec String ) ls ( __th_lines f 2 )
+        : ( Vec String ) l0 ( _th_lines f 0 )
+        : ( Vec String ) ls ( _th_lines f 2 )
         : i n ( vec_len [String] ls )
         ? | != 2 ( vec_len [String] l0 ) < n 5 { ^ odd } {}
         // (the element's type: what the loop loads)
@@ -251,7 +251,7 @@ $ `llvm_ir.nu`
         ^ ( __th_body f mg t `%ev` ls 2 - n 2 )
     } {}
     ? | != nb 3 ! & & ( __th_param f 0 `%c` `i1` ) ( nc_is ( vec_at [String] . f params 1 ) ? | difv but `%v` `%p` ) & ( __th_is f 0 `entry` `br i1 %c, label %d, label %x` ) ( __th_is f 2 `x` `ret void` ) { ^ odd } {}
-    : ( Vec String ) ls ( __th_lines f 1 )
+    : ( Vec String ) ls ( _th_lines f 1 )
     : i n ( vec_len [String] ls )
     ? | | < n 1 ! ( nc_is . ( vec_at [LlBlock] . f blocks 1 ) label `d` ) ! ( nc_is ( vec_at [String] ls - n 1 ) `br label %x` ) { ^ odd } {}
     ? but {
@@ -295,7 +295,7 @@ $ `llvm_ir.nu`
     : TvHelp odd ( __th_none f 3 )
     : String mg ( string_substr . f name pre - ( string_len . f name ) pre )
     ? | | . f unread != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ odd } {}
-    : ( Vec String ) ls ( __th_lines f 0 )
+    : ( Vec String ) ls ( _th_lines f 0 )
     : i n ( vec_len [String] ls )
     ? ! & & >= n 2 ( nc_is ( vec_at [String] . f params 0 ) `%p` ) ( nc_is ( vec_at [String] ls - n 1 ) `ret void` ) { ^ odd } {}
     // (a raw text has no destructor: it is given back, and its place forgets it)

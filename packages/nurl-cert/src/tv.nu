@@ -16,6 +16,7 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_glue.nu`
+$ `tv_cenv.nu`
 $ `tv_own.nu`
 $ `tv_init.nu`
 
@@ -4356,6 +4357,10 @@ $ `tv_init.nu`
     ? == . tg status 3 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a destructor nurlc writes in a form that is not read part by part` ) } {}
     ? == . tg status 2 {
         ^ ( __tv_res_mis_at ( string_data . f00 name ) . tg why . tg cur . tg ops . tg bops . tg bsuccs . tg bret . tg at_ret ( vec_new [i] ) ( vec_new [( Vec i )] ) . ctx want_ref )
+    } {}
+    // (AGORA-1972) an environment's destructor, which is given an address alone
+    ? ! ( tc_right f00 m ctx journal \ String l → b { ^ ( __tv_dtor_panics ctx ( string_data l ) ) } ) {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `an environment's destructor not as nurlc writes it, or not of what the environment owns` )
     } {}
     // (AGORA-1874) a closure's captures, read with their marks as drop flags
     : TvEnv env ( tv_env_norm f00 m ctx journal )

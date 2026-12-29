@@ -249,7 +249,7 @@ $ `tv_help.nu`
 }
 
 // Is `nm` what nurlc calls type `ty` in a function's name (`drop__<nm>`)?
-@ __tg_named LlMod m String nm s ty → b {
+@ _tg_named LlMod m String nm s ty → b {
     : String mg ( __tg_mangle ty )
     ^ ? > ( string_len mg ) 0 ( string_eq mg nm ) ( __tg_names m nm ty )
 }
@@ -263,7 +263,7 @@ $ `tv_help.nu`
     ? ! ( __tg_owns ctx ( string_data el ) ) { ^ ( nc_is p `null` ) } {}
     ? ! ( string_starts_with p `@__nurl_fn.drop_ptr__` ) { ^ F } {}
     // (its type's own, by its name…)
-    ? ! ( __tg_named m ( string_substr p 21 - ( string_len p ) 21 ) ( string_data el ) ) { ^ F } {}
+    ? ! ( _tg_named m ( string_substr p 21 - ( string_len p ) 21 ) ( string_data el ) ) { ^ F } {}
     // (…and it releases an element of that type: read off the function)
     : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr p 1 - ( string_len p ) 1 ) ) )
     ? < fi 0 { ^ F } {}
@@ -1615,7 +1615,7 @@ $ `tv_help.nu`
     ? ! ( __tg_owns ctx root ) {
         // (another type's value than the name says is not what its callers give it)
         : String nn ( string_substr as pre - ( string_len as ) pre )
-        ? & is_ptr ! ( __tg_named m nn root ) { = . none status 3 } {}
+        ? & is_ptr ! ( _tg_named m nn root ) { = . none status 3 } {}
         ^ none
     } {}
     = . none status 3
