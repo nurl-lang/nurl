@@ -4399,8 +4399,13 @@ $ `tv_init.nu`
 }
 
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
-    // (AGORA-2024: what no run reaches is not asked about)
-    : LlFn f00 ?? ( tv_live f000 ) { T g → g F → f000 }
+    // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
+    // temporary or a binding of the function: such a one is known by how many calls, or how
+    // many `if`s, the function has, and one gone would switch its protection off)
+    : LlFn f00 ?? ( tv_live f000 ) {
+        T g → ? ( __td_retry_ok ctx ( string_data ( tv_def_of ( string_data . f000 name ) ) ) ) g f000
+        F → f000
+    }
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ r } {}

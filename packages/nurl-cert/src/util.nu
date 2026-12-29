@@ -337,8 +337,9 @@ $ `stdlib/std/path.nu`
 // Where `what` next stands in `t` from `a` on, or `z` where it does not before it: by the
 // C library's search, and not a byte at a time (a module's text is megabytes).
 @ nc_next ( Slice u ) t i a i z ( Slice u ) what → i {
-    : i at ( slice_find_bytes t a what )
-    ^ ? | < at 0 > at z z at
+    // (in the window alone: a line with none is not to cost the rest of the text)
+    : i at ( slice_find_bytes ( slice_window [u] t a - z a ) 0 what )
+    ^ ? < at 0 z + a at
 }
 
 // Lines of `text`, without their newlines.

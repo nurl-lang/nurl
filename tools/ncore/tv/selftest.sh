@@ -865,6 +865,15 @@ case "$("$NURL_CERT" tv "$TMP/thand.ll" --protect "$TMP/t.protect" --sums "$TMP/
   *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink caught (D0d)" ;;
   *) echo "FAIL: never_moved_temporary_handed_to_a_sink not caught"; fail=1 ;;
 esac
+# …with one more call of `mk` that no run reaches: the protection knows its call by how many
+# the function has, so the function is read with it (github#4083 review)
+sed '/^define i64 @__nurl_fn\.f(/,/^}/s/^  ret i64 .*/  br i1 false, label %dd1, label %dd2\ndd1:\n  %ddt = call %Vec__i64 @__nurl_fn.mk(i64 %.n)\n  br label %dd2\ndd2:\n&/' "$TMP/thand.ll" > "$TMP/thandd.ll"
+sed 's/^\(__nurl_fn\.f call:mk:1:\)2 /\13 /' "$TMP/t.protect" > "$TMP/td.protect"
+grep -q '^  %ddt = ' "$TMP/thandd.ll" && grep -q '^__nurl_fn\.f call:mk:1:3 ' "$TMP/td.protect" || { echo "FAIL: the call no run reaches was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/thandd.ll" --protect "$TMP/td.protect" --sums "$TMP/t.core" | tail -1)" in
+  *"mismatch 1") echo "ok: never_moved_temporary_handed_to_a_sink_beside_a_call_no_run_reaches caught (D0d)" ;;
+  *) echo "FAIL: never_moved_temporary_handed_to_a_sink_beside_a_call_no_run_reaches not caught"; fail=1 ;;
+esac
 # A temporary (`mk`'s result, fresh by its summary) released twice: the
 # model takes it up at its first release, so the second is seen
 awk '/define i64 @__nurl_fn.f\(/{m=1} m && /^}/{m=0} { print; if (m && /call void @__dropifv_Vec__i64\(/) print }' "$TMP/t.ll" > "$TMP/ttwice.ll"
@@ -941,6 +950,14 @@ cmp -s "$TMP/arm.ll" "$TMP/armswap.ll" && { echo "FAIL: the arm-swap edit did no
 case "$("$NURL_CERT" tv "$TMP/armswap.ll" --protect "$TMP/arm.protect" --sums "$TMP/arm.core" | tail -1)" in
   *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm caught (D0d)" ;;
   *) echo "FAIL: one_arm_move_handed_on_the_other_arm not caught"; fail=1 ;;
+esac
+# …with one more `if` whose condition is a constant (github#4083 review)
+sed '/^define i64 @__nurl_fn\.f(/,/^}/s/^  ret i64 .*/  br i1 false, label %then_91, label %else_92\nthen_91:\n  br label %end_93\nelse_92:\n  br label %end_93\nend_93:\n&/' "$TMP/armswap.ll" > "$TMP/armswapd.ll"
+sed 's/ v arm:1:1:t$/ v arm:1:2:t/' "$TMP/arm.protect" > "$TMP/armd.protect"
+grep -q '^then_91:' "$TMP/armswapd.ll" && grep -q ' v arm:1:2:t$' "$TMP/armd.protect" || { echo "FAIL: the constant if was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/armswapd.ll" --protect "$TMP/armd.protect" --sums "$TMP/arm.core" | tail -1)" in
+  *"mismatch 1") echo "ok: one_arm_move_handed_on_the_other_arm_beside_a_constant_if caught (D0d)" ;;
+  *) echo "FAIL: one_arm_move_handed_on_the_other_arm_beside_a_constant_if not caught"; fail=1 ;;
 esac
 # Fail-closed extraction (AGORA-1017 review). `done` is set by `setit`
 # through its address: no branch may be pruned on the value stored before
