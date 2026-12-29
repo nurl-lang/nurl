@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -116,10 +117,10 @@ jobs:
             formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
       - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
         run: packages/dnsd/tests/ci_setup.sh
-      - uses: actions/download-artifact@v8
-        with:
-          name: dnsd-certificate
-          path: shipped
+      - name: Fetch the certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/fetch_artifacts.sh shipped dnsd-certificate
       - name: nurl verify
         env:
           NURL_STDLIB: ${{ github.workspace }}

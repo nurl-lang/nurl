@@ -18,6 +18,7 @@ $ `tv_env.nu`
 $ `tv_glue.nu`
 $ `tv_cenv.nu`
 $ `tv_own.nu`
+$ `tv_dead.nu`
 $ `tv_init.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
@@ -864,42 +865,14 @@ $ `tv_init.nu`
     ( HashMap String i ) reg_null
 }
 
-@ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) {
-    : ( Vec i ) o ( vec_new [i] )
-    : i n ( vec_len [i] v )
-    : ~ i k 0
-    ~ < k n { ( vec_push [i] o ( vec_at [i] v k ) ) = k + k 1 }
-    ^ o
-}
+@ __tv_clone_i_vec ( Vec i ) v → ( Vec i ) { ^ ( vec_clone [i] v ) }
 
-@ __tv_clone_b_vec ( Vec b ) v → ( Vec b ) {
-    : ( Vec b ) o ( vec_new [b] )
-    : i n ( vec_len [b] v )
-    : ~ i k 0
-    ~ < k n { ( vec_push [b] o ( vec_at [b] v k ) ) = k + k 1 }
-    ^ o
-}
+@ __tv_clone_b_vec ( Vec b ) v → ( Vec b ) { ^ ( vec_clone [b] v ) }
 
-@ __tv_clone_s_vec ( Vec String ) v → ( Vec String ) {
-    : ( Vec String ) o ( vec_new [String] )
-    : i n ( vec_len [String] v )
-    : ~ i k 0
-    ~ < k n { ( vec_push [String] o ( string_clone ( vec_at [String] v k ) ) ) = k + k 1 }
-    ^ o
-}
+@ __tv_clone_s_vec ( Vec String ) v → ( Vec String ) { ^ ( vec_clone [String] v ) }
 
 @ __tv_clone_map ( HashMap String i ) m → ( HashMap String i ) {
-    : ( HashMap String i ) o ( map_new [String i] )
-    ? == 0 ( map_len [String i] m ) { ^ o } {}
-    : ( Vec String ) ks ( map_keys [String i] m )
-    : i n ( vec_len [String] ks )
-    : ~ i k 0
-    ~ < k n {
-        : s key ( string_data ( vec_at [String] ks k ) )
-        ( ll_map_set o key ( ll_map_get m key ) )
-        = k + k 1
-    }
-    ^ o
+    ^ ? == 0 ( map_len [String i] m ) ( map_new [String i] ) ( map_clone [String i] m )
 }
 
 @ __tv_meta_init i n_alloca b has_raw → TvMeta {
@@ -4425,7 +4398,14 @@ $ `tv_init.nu`
     ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
 }
 
-@ tv_check_fn LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
+@ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
+    // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
+    // temporary or a binding of the function: such a one is known by how many calls, or how
+    // many `if`s, the function has, and one gone would switch its protection off)
+    : LlFn f00 ?? ( tv_live f000 ) {
+        T g → ? ( __td_unprotected m ctx ( string_data . f000 name ) ) g f000
+        F → f000
+    }
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ r } {}
@@ -4490,7 +4470,7 @@ $ `tv_init.nu`
     // graph is the one certified where it validates; a refusal of it, or
     // no guarded join, leaves the first answer. A function the first walk
     // validates is never copied.
-    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_retry_ok ctx ( string_data ( tv_def_of ( string_data . f name ) ) ) ) {
+    ? & | == . r status 2 > ( string_len lax ) 0 ( __td_unprotected m ctx ( string_data . f name ) ) {
         ?? ( __tv_tail_dup f ) {
             T g → {
                 : ~ String lax2 ( string_new )
@@ -4595,6 +4575,22 @@ $ `tv_init.nu`
 // `phi`, and holds a `br i1` on a bool loaded in the same block; at most
 // 32 rounds, a region of at most 60 blocks, 400 copied blocks a round,
 // and no round once the copy holds 4 x the function's blocks + 256.
+
+// The name the core IR's facts of function `fname` are kept under: its own, or, for one the
+// module defines with no `__nurl_fn.` before it, the prefixed one where that is what is known.
+@ __tv_core_key LlMod m TvCtx ctx s fname → String {
+    : String k ( tv_def_of fname )
+    ? ( string_starts_with k `__nurl_fn.` ) { ^ k } {}
+    : String pk ( string_from `__nurl_fn.` )
+    ( string_push_str pk ( string_data k ) )
+    ^ ? & | ( ll_map_has . ctx known_fn ( string_data pk ) ) ( ll_map_has . ctx forgets ( string_data pk ) ) ! ( ll_map_has . m def_fns ( string_data pk ) ) pk k
+}
+
+// Does the core IR protect no temporary and no binding of function `fname`? A temporary is
+// looked for under the function's own name (__tv_check_temps), an arm under the core IR's.
+@ __td_unprotected LlMod m TvCtx ctx s fname → b {
+    ^ && ( __td_retry_ok ctx ( string_data ( tv_def_of fname ) ) ) ( __td_retry_ok ctx ( string_data ( __tv_core_key m ctx fname ) ) )
+}
 
 // May a refused function be walked again on its copied graph? Not where
 // the core IR protects one of its temporaries (D0d: matched by how many
@@ -5685,12 +5681,7 @@ $ `tv_init.nu`
     // definition of: a `.ctl` body's or a simd tier's is the function's)
     // (AGORA-1637: nor has a module with no `main` the prefix `__nurl_fn.` on
     // a function of its own: what was read of it is under the name with it)
-    : ~ String fkey_s ( tv_def_of fname )
-    {
-        : String pk ( string_from `__nurl_fn.` )
-        ( string_push_str pk ( string_data fkey_s ) )
-        ? & & ! ( string_starts_with fkey_s `__nurl_fn.` ) | ( ll_map_has . ctx known_fn ( string_data pk ) ) ( ll_map_has . ctx forgets ( string_data pk ) ) ! ( ll_map_has . m def_fns ( string_data pk ) ) { = fkey_s pk } {}
-    }
+    : String fkey_s ( __tv_core_key m ctx fname )
     : s fkey ( string_data fkey_s )
     : i nb ( vec_len [LlBlock] . f blocks )
     // (a definition has a block at least: none read is no graph to certify)
@@ -5711,6 +5702,20 @@ $ `tv_init.nu`
     : ( Vec String ) def_rhs ( vec_new [String] )
     : ( Vec String ) def_op ( vec_new [String] )
     : ( Vec String ) all_lines ( vec_new [String] )
+    // What the lines load and store, taken up as each is read below: the loads of a flag
+    // (%r = load i1, %f), those of any type, and the stores
+    : ( HashMap String i ) load_f_idx ( map_new [String i] )
+    : ( Vec String ) load_f_ptr ( vec_new [String] )
+    : ( HashMap String i ) load_src_idx ( map_new [String i] )
+    : ( Vec String ) load_src_ptr ( vec_new [String] )
+    : ( HashMap String i ) stored ( map_new [String i] )
+    // (AGORA-1110) every store's pointer and value, parsed once here: the
+    // owning-slot fixpoint below reads them on each round, for each slot,
+    // where it parsed every line again)
+    : ( Vec String ) st_ptr ( vec_new [String] )
+    : ( Vec String ) st_val ( vec_new [String] )
+    // (AGORA-1209) whether this function calls `nurl_ret_owned_get()`
+    : ~ b has_ret_own_get F
     : ( Vec String ) pti_srcs ( vec_new [String] )
     : ~ b pti_unk F
     // (AGORA-1106) a closure that takes a captured value out of its
@@ -5739,12 +5744,17 @@ $ `tv_init.nu`
             ? && journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
-            ? && journal == . ( ll_jpush2 ls ) status -1 {
+            ? && && journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
                 ^ ( __tv_res_unsup fname `a journal registration not read` )
             } {}
-            : LlPair mcif ( ll_clearif ls )
-            : b const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
-            ? && ! const_cif ( __tv_has_untracked l ) {
+            // (a clear whose key is a constant is decided; asked of the few lines that name one)
+            : ~ b const_cif F
+            : b untracked ( __tv_has_untracked l )
+            ? untracked {
+                : LlPair mcif ( ll_clearif ls )
+                = const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
+            } {}
+            ? & ! const_cif untracked {
                 ^ ( __tv_res_unsup fname `a drop decided at run time` )
             } {}
             ? ( __tv_is_switch ls ) {
@@ -5759,8 +5769,9 @@ $ `tv_init.nu`
             // a call - so each is asked of such a line alone: the others
             // would answer `status 0`, each with empty texts made and freed)
             : i plk ( __tv_line_kind ls )
+            ? && && ! has_ret_own_get == plk 3 >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
             : ~ b rel_read F
-            ? == plk 3 {
+            ? && == plk 3 || || ( ll_names_drop ls ) ( string_contains l `@__dropifv_` ) ( string_contains l `@__nurl_cloneif` ) {
                 : LlPair pd ( ll_dropif ls )
                 : LlPair pdv ( ll_dropifv ls )
                 : LlClone pc0 ( ll_cloneif ls F )
@@ -5773,10 +5784,24 @@ $ `tv_init.nu`
             ? == plk 1 {
                 : LlLoad pl ( ll_parse_load ls )
                 ? == . pl status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
+                // (a flag load is a load of an `i1` through a register, `ll_load_flag`'s answer)
+                ? ( __tv_is_flag_load pl ) {
+                    ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
+                    ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
+                } {}
+                ? == . pl status 1 {
+                    ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
+                    ( vec_push [String] load_src_ptr . pl ptr )
+                } {}
             } {}
             ? ( __tv_is_store ls ) {
                 : LlStore ps ( ll_parse_store ls )
                 ? == . ps status -1 { ^ ( __tv_res_unsup fname `a line whose types are not read` ) } {}
+                ? == . ps status 1 {
+                    ( ll_map_set stored ( string_data . ps ptr ) 1 )
+                    ( vec_push [String] st_ptr . ps ptr )
+                    ( vec_push [String] st_val . ps val )
+                } {}
             } {}
             ? && ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
             && ( string_contains l `@__nurl_cloneif` ) || ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
@@ -5850,48 +5875,8 @@ $ `tv_init.nu`
     : String tmis ( __tv_check_temps f m ctx pinfo treg )
     ? > ( string_len tmis ) 0 { = lax_mis ( string_clone tmis ) } {}
 
-    // Collect `loads` (%r = load i1, %f), `pairs` (flag -> slot), `stored`, `jonly`
-    : ( HashMap String i ) load_f_idx ( map_new [String i] )
-    : ( Vec String ) load_f_ptr ( vec_new [String] )
-    : ( HashMap String i ) load_src_idx ( map_new [String i] )
-    : ( Vec String ) load_src_ptr ( vec_new [String] )
-    : ( HashMap String i ) stored ( map_new [String i] )
-    // (AGORA-1110) every store's pointer and value, parsed once here: the
-    // owning-slot fixpoint below reads them on each round, for each slot,
-    // where it parsed every line again)
-    : ( Vec String ) st_ptr ( vec_new [String] )
-    : ( Vec String ) st_val ( vec_new [String] )
     : i nall ( vec_len [String] . pinfo all_lines )
-    // (AGORA-1209) whether this function calls `nurl_ret_owned_get()`
-    : ~ b has_ret_own_get F
     : ~ i li 0
-    ~ < li nall {
-        : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        ? && ! has_ret_own_get >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
-        // (one parse of the line: a flag load is a load of an `i1` through a
-        // register, `ll_load_flag`'s answer; a load or a store parsed only
-        // where the line is one, as above)
-        ? == ( __tv_line_kind ls ) 1 {
-            : LlLoad pl ( ll_parse_load ls )
-            ? ( __tv_is_flag_load pl ) {
-                ( ll_map_set load_f_idx ( string_data . pl reg ) ( vec_len [String] load_f_ptr ) )
-                ( vec_push [String] load_f_ptr ( string_clone . pl ptr ) )
-            } {}
-            ? == . pl status 1 {
-                ( ll_map_set load_src_idx ( string_data . pl reg ) ( vec_len [String] load_src_ptr ) )
-                ( vec_push [String] load_src_ptr . pl ptr )
-            } {}
-        } {}
-        ? ( __tv_is_store ls ) {
-            : LlStore ps ( ll_parse_store ls )
-            ? == . ps status 1 {
-                ( ll_map_set stored ( string_data . ps ptr ) 1 )
-                ( vec_push [String] st_ptr ( string_clone . ps ptr ) )
-                ( vec_push [String] st_val ( string_clone . ps val ) )
-            } {}
-        } {}
-        = li + li 1
-    }
 
     // Addresses that leave the function (AGORA-1017 review): a register used
     // other than as the pointer of a load or a store, the slot or flag of a
@@ -5927,16 +5912,7 @@ $ `tv_init.nu`
     ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
         // a line naming no i1 alloca is not read further
-        : ( Vec String ) rgs_q ( vec_new [String] )
-        ( ll_find_regs ls rgs_q )
-        : ~ b names_i1 F
-        : i nq ( vec_len [String] rgs_q )
-        : ~ i qi 0
-        ~ & < qi nq ! names_i1 {
-            ? ( ll_map_has i1_alloca ( string_data ( vec_at [String] rgs_q qi ) ) ) { = names_i1 T } {}
-            = qi + qi 1
-        }
-        ? names_i1 {
+        ? ( ll_names_one ls i1_alloca ) {
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
@@ -6138,7 +6114,9 @@ $ `tv_init.nu`
     ? journal {
         = li 0
         ~ < li nall {
-            : LlPair jp ( ll_jpush2 ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+            // (a record is made only of a line that is one)
+            ~ && < li nall ! ( string_contains ( vec_at [String] . pinfo all_lines li ) `@nurl_journal_push_drop2` ) { = li + li 1 }
+            : LlPair jp ( ll_jpush2 ? < li nall ( string_data ( vec_at [String] . pinfo all_lines li ) ) `` )
             ? == . jp status 1 {
                 : s sl ( string_data . jp a )
                 : s fp ( string_data . jp b )
@@ -6378,7 +6356,8 @@ $ `tv_init.nu`
     } {}
     = li 0
     ~ < li nall {
-        : LlInsert mi ( ll_insertvalue ( string_data ( vec_at [String] . pinfo all_lines li ) ) )
+        ~ && < li nall ! ( string_contains ( vec_at [String] . pinfo all_lines li ) ` = insertvalue ` ) { = li + li 1 }
+        : LlInsert mi ( ll_insertvalue ? < li nall ( string_data ( vec_at [String] . pinfo all_lines li ) ) `` )
         ? . mi ok {
             ( ll_map_set ins_of ( string_data . mi res ) ( vec_len [String] ins_res ) )
             ( vec_push [String] ins_res . mi res )
@@ -6809,7 +6788,7 @@ $ `tv_init.nu`
     : ( Vec b ) visited ( vec_new [b] )
     : ( Vec i ) visit_cnt ( vec_new [i] )
     : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
-    : ( Vec TvMeta ) metas ( vec_new [TvMeta] )
+    : ( Vec TvMeta ) metas ( vec_with_cap [TvMeta] nb )
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
@@ -7400,32 +7379,34 @@ $ `tv_init.nu`
             // the caller's journal is checked after those hand-ons (AGORA-1057)
             : ~ b defer_pp F
             ? & journal == lk 3 {
-                : LlPair jp ( ll_jpush2 ls )
-                // A registration of a slot the model does not track: on a panic
-                // the runtime releases memory the model never saw.
-                ? & == . jp status 1 ! ( ll_map_has slot_idx ( string_data . jp a ) ) {
-                    ^ ( __tv_res_unsup fname `a journal registration of a slot the model does not track` )
-                } {}
-                ? & == . jp status 1 ( ll_map_has slot_idx ( string_data . jp a ) ) {
-                    : i si ( ll_map_get slot_idx ( string_data . jp a ) )
-                    : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
-                    : s got_f ( string_data . jp b )
-                    ? ( tv_vec_has_i . abs jr si ) {
-                        // the second registration is in the graph; it fails as a step
-                        ( vec_push [TvOp] ops @ TvOp { OP_JPUSH si si } )
-                        ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                ? >= ( nurl_str_find ls `@nurl_journal_push_drop2` ) 0 {
+                    : LlPair jp ( ll_jpush2 ls )
+                    // A registration of a slot the model does not track: on a panic
+                    // the runtime releases memory the model never saw.
+                    ? & == . jp status 1 ! ( ll_map_has slot_idx ( string_data . jp a ) ) {
+                        ^ ( __tv_res_unsup fname `a journal registration of a slot the model does not track` )
                     } {}
-                    // (its own flag, or another that is always true where this one is)
-                    : b own_f || != 0 ( nurl_str_eq got_f exp_f ) && ( vec_at [b] slot_jonly si ) == ( ll_map_get flag_idx got_f ) si
-                    ( vec_set [String] . meta jr_flag si ( string_from ? own_f exp_f got_f ) )
-                    // Emit jpush (with a wrong flag index if it is not, so D.checkCFG also fails)
-                    : i farg ? own_f si + total_slots 1
-                    : TvOp jop @ TvOp { OP_JPUSH si farg }
-                    ( vec_push [TvOp] ops jop )
-                    ? ! ( tv_step_abs abs jop ) {
-                        ( __tv_soft_last abs ops lax_mis `slot journaled with wrong flag or twice` )
+                    ? & == . jp status 1 ( ll_map_has slot_idx ( string_data . jp a ) ) {
+                        : i si ( ll_map_get slot_idx ( string_data . jp a ) )
+                        : s exp_f ? ( vec_at [b] slot_uncond si ) `null` ( string_data ( vec_at [String] flag_names si ) )
+                        : s got_f ( string_data . jp b )
+                        ? ( tv_vec_has_i . abs jr si ) {
+                            // the second registration is in the graph; it fails as a step
+                            ( vec_push [TvOp] ops @ TvOp { OP_JPUSH si si } )
+                            ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                        } {}
+                        // (its own flag, or another that is always true where this one is)
+                        : b own_f || != 0 ( nurl_str_eq got_f exp_f ) && ( vec_at [b] slot_jonly si ) == ( ll_map_get flag_idx got_f ) si
+                        ( vec_set [String] . meta jr_flag si ( string_from ? own_f exp_f got_f ) )
+                        // Emit jpush (with a wrong flag index if it is not, so D.checkCFG also fails)
+                        : i farg ? own_f si + total_slots 1
+                        : TvOp jop @ TvOp { OP_JPUSH si farg }
+                        ( vec_push [TvOp] ops jop )
+                        ? ! ( tv_step_abs abs jop ) {
+                            ( __tv_soft_last abs ops lax_mis `slot journaled with wrong flag or twice` )
+                        } {}
+                        = handled T
                     } {}
-                    = handled T
                 } {}
                 ? ! handled {
                     ?? ( ll_jforget ls ) {
@@ -7459,8 +7440,7 @@ $ `tv_init.nu`
                 } {}
                 ? ! handled {
                     : LlCall pc ( ll_parse_call ls )
-                    : LlPair pd_chk ( ll_dropif ls )
-                    ? & & . pc is_call & ( __tv_can_panic ctx ( string_data . pc callee ) ) == . pd_chk status 0 ! ( __tv_call_args_nopanic pc ) {
+                    ? && && && . pc is_call ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc ) || ! ( ll_names_drop ls ) == . ( ll_dropif ls ) status 0 {
                         : String ppe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                         ? > ( string_len ppe ) 0 { ^ ( __tv_res_unsup fname ( string_data ppe ) ) } {}
                         : ~ i psi -1
@@ -7713,7 +7693,7 @@ $ `tv_init.nu`
             } {}
 
             // 4. Constant `__nurl_clear_if(@key, %flag)`
-            ? & ! handled == lk 3 {
+            ? && && ! handled == lk 3 >= ( nurl_str_find ls `@__nurl_clear_if` ) 0 {
                 : LlPair mcif ( ll_clearif ls )
                 ? & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) ) {
                     : i kv ( ll_map_get . m consts ( string_data . mcif a ) )
@@ -7809,7 +7789,7 @@ $ `tv_init.nu`
             } {}
 
             // 5. Keyed & unkeyed `__nurl_cloneif`
-            ? & ! handled == lk 3 {
+            ? && && ! handled == lk 3 >= ( nurl_str_find ls `@__nurl_cloneif` ) 0 {
                 : LlClone mc1 ( ll_cloneif ls T )
                 ? == . mc1 status 1 {
                     : s res ( string_data . mc1 res )
@@ -7851,7 +7831,7 @@ $ `tv_init.nu`
                     = handled T
                 } {}
             } {}
-            ? & ! handled == lk 3 {
+            ? && && ! handled == lk 3 >= ( nurl_str_find ls `@__nurl_cloneif` ) 0 {
                 : LlClone mc0 ( ll_cloneif ls F )
                 ? == . mc0 status 1 {
                     : s res ( string_data . mc0 res )
@@ -9188,7 +9168,7 @@ $ `tv_init.nu`
             } {}
 
             // 9. `__dropifv_T(flag, %r)` (by-value release)
-            ? & ! handled == lk 3 {
+            ? && && ! handled == lk 3 >= ( nurl_str_find ls `@__dropifv_` ) 0 {
                 : LlPair pdv ( ll_dropifv ls )
                 ? == . pdv status 1 {
                     : s fv ( string_data . pdv a )
@@ -9248,7 +9228,7 @@ $ `tv_init.nu`
             } {}
 
             // 10. `__dropif_T(flag, %slot)`
-            ? & ! handled == lk 3 {
+            ? && && ! handled == lk 3 ( ll_names_drop ls ) {
                 : LlPair pd ( ll_dropif ls )
                 ? == . pd status 1 {
                     : s fv ( string_data . pd a )

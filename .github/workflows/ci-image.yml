@@ -33,19 +33,32 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      DST: ghcr.io/${{ github.repository_owner }}/ci
     steps:
-      - name: Copy the image, unless it is there
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          DST: ghcr.io/${{ github.repository_owner }}/ci
+      # (each logs out again when the job ends)
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Is the image there
+        id: there
+        run: |
+          if docker buildx imagetools inspect "$DST:$TAG"; then echo "yes=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: docker/login-action@v4
+        if: steps.there.outputs.yes != 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Copy the image
+        if: steps.there.outputs.yes != 'true'
         run: |
           set -euo pipefail
           src="docker.io/nurllang/ci:$TAG" dst="$DST:$TAG"
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker buildx imagetools inspect "$dst"; then echo "$dst is there"; exit 0; fi
-          echo "$HUB_TOKEN" | docker login -u "$HUB_USER" --password-stdin
           # (Docker Hub may refuse for as long as its six hours take to pass:
           # one try every four minutes)
           for try in $(seq 1 20); do

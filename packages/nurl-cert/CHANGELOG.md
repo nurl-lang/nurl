@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.29.1] — 2026-12-29
+
+### Fixed
+
+- **What a closure's release runs is asked for its journal** (AGORA-2024), where it may run under a `recover`: the environment's destructor and all it calls. `tv` followed calls alone, and a closure is let go by the runtime through its environment's table, so a destructor with every journal entry taken out was `validated`. nurlc itself left them out where the closure is made outside the `recover` (AGORA-2026): a program made by an earlier nurlc has no answer there.
+
+### Added
+
+- **What no run reaches is not asked about**: nurlc settles some drop flags once a function is written, and leaves `br i1 false` in front of what that flag guards. Such a function was refused for a journal entry that is never made. Over 323 programs with a `recover`, 3,279 more functions are `validated`; 40 are not any more: five destructors of the library's (`Fiber`, `TcpConnImpl` and the like), which put their whole value in the journal under a helper of its own, a form `tv` does not read and never did where a call led to one.
+
+### Changed
+
+- `tv` reads those functions in the time it refused them in, and in 5% less memory: the core IR is let go once its calls are taken, what one check of a destructor found right is taken for right by the next, a load or a store is parsed once and not three times, no record is made of a line that is none of its kind, and the texts are searched for their line ends and calls by the C library, not a byte at a time.
+
+## [0.29.0] — 2026-12-29
+
+A bundle an older version made is not this version's: Claims.lean and Elab.lean are written otherwise, and `verify` compares them byte for byte. Certify again. `formal/` must be of this release too, which has the library `K` the two import.
+
+### Changed
+
+- **A certificate is checked in about 60 % of the time, and two thirds of the memory** (AGORA-1407). What Lean takes for the whole bundle, before and after:
+
+  | program | time | memory |
+  |---|---|---|
+  | `examples/find.nu` | 17.5 s → 10.2 s | 1.97 GB → 1.26 GB |
+  | `examples/chaotic-showcase.nu` | 19.1 s → 11.1 s | 1.75 GB → 1.11 GB |
+  | `examples/csv_demo.nu` | 5.5 s → 2.8 s | 0.88 GB → 0.66 GB |
+  | `packages/dnsd`, the server | 196 s → 123 s | 5.19 GB → 3.67 GB |
+
+  The kernel decides the verdict and the term with its own evaluator, which copies a function's whole body to run one branch of it, and goes through a fold's steps again whenever one of them asks for the value so far. It now runs a second form of the checker that has neither, written from the first and proved equal to it (`formal/K/`). The claims say what they said, of the same checker, and rest on the same axioms.
+- **Elab.lean writes the program's words in fewer terms**: a line is `K.l3 a b c` where it was `[a, b, c]`, and 32 lines are one definition.
+
 ## [0.27.2] — 2026-12-29
 
 ### Fixed
@@ -7,7 +39,7 @@
 - **A value given to a function that takes another type** (AGORA-2021), another type's destructor say, has no answer where either type owns something. It was `validated`: `tv` read that the callee takes the value over, and not what it takes it for.
 - **The bytes a call lends out of a value the function owns, released by `nurl_closure_drop`** or the release of a counted handle (AGORA-2021), have no answer. They were `validated`, with the value released as well; for `nurl_free`, and for a value the function is only lent, that was refused already.
 
-An address is asked for by the type that stands there, and a call gives one argument for each parameter. No function of over 4,300 programs loses its answer.
+An address is asked for by the type that stands there, and a call gives one argument for each parameter. That is asked of a call of a function the module defines, by its name: not of one through a closure, or of a foreign function; and of an address, where both sides name its type (`ptr` and `i8*` do not). No function of over 4,300 programs loses its answer.
 
 ### Changed
 

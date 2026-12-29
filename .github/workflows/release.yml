@@ -43,6 +43,7 @@ on:
         default: false
 
 permissions:
+  actions: read      # fetch the build jobs' artifacts
   contents: write    # create releases + upload assets
 
 env:
@@ -369,6 +370,10 @@ jobs:
         with:
           ref: ${{ env.BUILD_REF }}
 
+      # (each connection to the VM is to a host key made a minute ago)
+      - name: ssh does not announce a new host key
+        run: echo 'LogLevel ERROR' | sudo tee /etc/ssh/ssh_config.d/quiet.conf > /dev/null
+
       - name: Build + assemble + package toolchain on FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
@@ -609,10 +614,15 @@ jobs:
         with:
           ref: ${{ env.BUILD_REF }}
 
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
+      - name: Fetch what the build jobs made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # (this workflow's own copy of the script: the tag that is checked out
+        # may be older than it)
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/tools/fetch_artifacts.sh?ref=$GITHUB_WORKFLOW_SHA" > "$RUNNER_TEMP/fetch_artifacts.sh"
+          bash "$RUNNER_TEMP/fetch_artifacts.sh" artifacts
 
       - name: Sign archives with minisign
         # Detached minisign signatures over every archive, so `minisign -V` (or

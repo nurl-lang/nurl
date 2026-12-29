@@ -42,6 +42,10 @@ FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 
+# (these images leave man pages out, and xz-utils' install warns of each of its
+# own that is missing: keep those)
+RUN echo 'path-include=/usr/share/man/man1/*xz*' > /etc/dpkg/dpkg.cfg.d/xz-man
+
 # The union of the three jobs' apt lists, plus what the workflow steps
 # themselves assume from the runner image and a container must provide:
 # git + ca-certificates (actions/checkout), curl + xz-utils (tool

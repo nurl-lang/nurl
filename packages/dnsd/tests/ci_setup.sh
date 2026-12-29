@@ -38,6 +38,6 @@ export PATH="$HOME/leanbin:$PATH"
 [ -z "${GITHUB_PATH:-}" ] || echo "$HOME/leanbin" >> "$GITHUB_PATH"
 
 tools/formal_cache_prune.sh
-(cd formal && lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert)
+(cd formal && lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert)
 ./build.sh --no-tests
 (cd packages/nurl-cert && NURL_STDLIB="$ROOT" ../../nurl.sh src/main.nu ../../build/nurl-cert)

@@ -99,34 +99,11 @@ jobs:
           sudo ./tools/install-llvm.sh --link /usr/local/bin
 
       - name: Install Rust (stable, minimal profile)
-        # rustup-init pinned by version and checksum, from the archive URL —
-        # `curl https://sh.rustup.rs | sh` pipes whatever that endpoint serves
-        # into a shell. The TOOLCHAIN stays `stable` on purpose: the point of
-        # this column is what current stable Rust does, and the version it
-        # resolved to is recorded in the run's toolchain-versions step.
-        run: |
-          RUSTUP_VER=1.29.1
-          RUSTUP_SHA=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/rustup-init \
-            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VER}/x86_64-unknown-linux-gnu/rustup-init"
-          echo "$RUSTUP_SHA  /tmp/rustup-init" | sha256sum -c -
-          chmod +x /tmp/rustup-init
-          /tmp/rustup-init -y --default-toolchain stable --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      # oha is built from source by `cargo install`, minutes of every run
-      # for the same pinned version: the binary is cached by that version.
-      - name: Restore oha
-        id: oha-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cargo/bin/oha
-          key: oha-1.8.0-${{ runner.os }}-${{ runner.arch }}
+        run: tools/install-rust.sh
 
       - name: Install oha (load generator)
         # Pinned to the version the report header records.
-        if: steps.oha-cache.outputs.cache-hit != 'true'
-        run: cargo install oha --version 1.8.0 --locked
+        run: tools/install-oha.sh
 
       # The Rust peer's dependencies are pinned by its Cargo.lock; cargo
       # rebuilds whatever a newer stable rustc or a changed source needs.

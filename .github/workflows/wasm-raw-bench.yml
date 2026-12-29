@@ -123,16 +123,7 @@ jobs:
           sudo ./tools/install-llvm.sh --link /usr/local/bin
 
       - name: Install Rust (stable, minimal profile) + the wasm target
-        run: |
-          RUSTUP_VER=1.29.1
-          RUSTUP_SHA=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/rustup-init \
-            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VER}/x86_64-unknown-linux-gnu/rustup-init"
-          echo "$RUSTUP_SHA  /tmp/rustup-init" | sha256sum -c -
-          chmod +x /tmp/rustup-init
-          /tmp/rustup-init -y --default-toolchain stable --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" target add wasm32-wasip1
+        run: tools/install-rust.sh wasm32-wasip1
 
       - name: Install zig
         run: |
@@ -192,16 +183,15 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     permissions:
+      actions: read        # to fetch the parts
       contents: write      # to publish the report to the bench-data branch
     steps:
       - uses: actions/checkout@v7
 
       - name: Download the part files
-        uses: actions/download-artifact@v8
-        with:
-          pattern: wasmraw-part-*
-          path: parts
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/fetch_artifacts.sh parts 'wasmraw-part-*'
 
       - name: Merge the parts into the report
         id: report

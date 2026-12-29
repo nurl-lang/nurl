@@ -17,6 +17,12 @@
 #             admitted; Lean keeps the clean one             refused
 #   GDeep     a root of two parts (`GDeep.Core`) with a
 #             source file nothing imports                    refused
+#   GForms    a library whose declarations a program of
+#             its own writes (`#formal_forms`)             passes
+#   GFormsLoose  one that imports the program itself,
+#             not as a tool of its build                   refused
+#   GFormsSorry  one with a form that is not proved        refused
+#   GUses     a module of the proof that imports a form    refused
 #   GBogus    a declaration added with the kernel's check
 #             switched off: no axiom to find                 refused by the replay
 # and the documents' check (`#formal_docs`), on docs/:
@@ -62,9 +68,17 @@ refuse GDup "sorryAx"
 refuse GDup "GDup.same"
 refuse GDeep "imported by nothing"
 refuse GDeep "GDeep.Core.Loose"
+out=$(lake env lean CheckGForms.lean 2>&1) && grep -q "^formal forms: .* of \[GForms\], and the .* rest on \[.*\] only$" <<<"$out" \
+    || bad "GForms should pass as a library of forms: $(head -3 <<<"$out")"
+refuse GFormsLoose "leave the proof"
+refuse GFormsLoose "GForms.Pass"
+refuse GFormsSorry "sorryAx"
+refuse GFormsSorry "GFormsSorry.wrong"
+refuse GUses "leave the proof"
+refuse GUses "GForms.Made"
 # the kernel replay: a clean library replays, and a declaration the kernel
 # never saw does not
-lake env leanchecker GPos > /dev/null 2>&1 || bad "leanchecker refuses GPos"
+lake env leanchecker GPos GForms > /dev/null 2>&1 || bad "leanchecker refuses GPos and GForms"
 if out=$(lake env leanchecker GBogus 2>&1); then bad "leanchecker accepts GBogus (a declaration added with the kernel's check off)"
 else grep -q "GBogus.bad" <<<"$out" || bad "leanchecker refused GBogus without naming GBogus.bad: $(head -3 <<<"$out")"; fi
 # the documents: what they cite is there, what they quote is the source's
@@ -76,4 +90,4 @@ else grep -q "stale_name.md:3: GPos.three" <<<"$out" || bad "stale_name.md was r
 if out=$(lake env lean CheckDocsQuote.lean 2>&1); then bad "docs/stale_quote.md passed the documents' check"
 else grep -q "stale_quote.md:4: theorem two : 1 + 1 = 3" <<<"$out" || bad "stale_quote.md was refused without its quote: $(head -3 <<<"$out")"; fi
 [ $fail -eq 0 ] || exit 1
-echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file, a foreign import, an unsafe definition and an admitted body Lean dropped; the replay refuses an unchecked declaration; the documents' check refuses a name and a quote the proof does not hold"
+echo "gate tests: the gate passes a clean library and refuses native_decide, a wrapped axiom list, sorry, an unimported file, a foreign import, an unsafe definition, an admitted body Lean dropped, and a library of forms that loads its program or admits a form; the replay refuses an unchecked declaration; the documents' check refuses a name and a quote the proof does not hold"

@@ -85,6 +85,10 @@ ARG USER_GID=1000
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
+# (these images leave man pages out, and xz-utils' install warns of each of its
+# own that is missing: keep those)
+RUN echo 'path-include=/usr/share/man/man1/*xz*' > /etc/dpkg/dpkg.cfg.d/xz-man
+
 # ── 1. The CI package set ──────────────────────────────────────────────
 # Everything containers/ci installs, so anything that reproduces in CI
 # reproduces here. Two notes carried over from that file because they
