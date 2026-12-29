@@ -241,7 +241,8 @@ fail_timeout_ms = 10000
 
 [[cache]]                                    # a response cache zone (RFC 9111)
 name = "main"
-max_mem = 67108864                           # bytes of responses held
+max_mem = 67108864                           # bytes of responses held in memory, with their keys; the
+                                             #   URLs of the disk tier count too, up to half of it
 max_entries = 65536
 max_object = 8388608                         # a larger response is passed on, not stored
 heuristic_max_s = 86400                      # the longest heuristic freshness (Last-Modified)

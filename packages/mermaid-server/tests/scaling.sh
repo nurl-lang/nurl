@@ -46,14 +46,16 @@ shape() { # KIND n
         if (kind == "cycle") print "n" n " --> n0"
     }'
 }
-count() { # FILE
-    valgrind --tool=callgrind --callgrind-out-file=/dev/null "$BIN" render "$1" 2>&1 >/dev/null | sed -n 's/.*Collected : *//p'
+count() { # FILE: nothing where it is not drawn
+    valgrind --tool=callgrind --callgrind-out-file=/dev/null "$BIN" render "$1" 2>"$WORK/count" >"$WORK/svg" || return 1
+    grep -q '</svg>' "$WORK/svg" || return 1
+    sed -n 's/.*Collected : *//p' "$WORK/count"
 }
 fails=0
-shape chain 1 > "$WORK/one"; base=$(count "$WORK/one")
+shape chain 1 > "$WORK/one"; base=$(count "$WORK/one") || { echo "FAIL a diagram of one link is not drawn"; exit 1; }
 for kind in nodes chain cycle star tree pairs same skips; do
     shape "$kind" "$N" > "$WORK/n"; shape "$kind" $((4 * N)) > "$WORK/4n"
-    a=$(count "$WORK/n"); b=$(count "$WORK/4n")
+    if ! { a=$(count "$WORK/n") && b=$(count "$WORK/4n"); }; then echo "FAIL $kind: not drawn"; fails=$((fails + 1)); continue; fi
     if ! [[ "${base:-} ${a:-} ${b:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]]; then echo "FAIL $kind: no count"; fails=$((fails + 1)); continue; fi
     r=$(((b - base) * 100 / (a - base)))
     if [ "$r" -le "$LIMIT" ]; then echo "ok   $kind: ×$((r / 100)).$(printf %02d $((r % 100)))"

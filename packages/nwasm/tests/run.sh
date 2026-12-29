@@ -121,7 +121,7 @@ if [ "${1:-}" != quick ]; then
             || fail "nurlc.wasm compiling itself: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
     fi
     WASMBUILDER="$OUT/wasmbuilder" tests/net_test.sh > "$OUT/net.out" 2>&1 && pass "sockets" || { fail "sockets"; tail -20 "$OUT/net.out"; }
+    python3 tests/scaling.py "$NW" && pass "cost by size" || fail "cost by size"
 fi
-python3 tests/scaling.py "$NW" && pass "cost by size" || fail "cost by size"
 [ $fails = 0 ] && echo "nwasm: all tests pass" || echo "nwasm: $fails failed"
 [ $fails = 0 ]

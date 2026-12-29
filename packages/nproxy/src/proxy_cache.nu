@@ -463,7 +463,7 @@ $ `cache.nu`
     ( vec_clear [CEntry] . d ne )
     ( vec_push [CEntry] . d ne @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_new [( Vec u )] ( vec_new [u] ) ) . r status . fl req_time now date agev life rc2
-        etag lastmod 0 ( string_new ) 0 ( string_new ) 0 0 ( string_new )
+        etag lastmod 0 ( string_new ) 0 ( string_new ) 0 0
     } )
     = . fl keep T
     = . fl limit . c max_object
@@ -523,7 +523,7 @@ $ `cache.nu`
                     : i size + + ( vec_len [u] body ) ( vec_len [u] ( arc_get [( Vec u )] . ne head ) ) 256
                     : CEntry e @ CEntry {
                         0 ( arc_clone [( Vec u )] . ne head ) ( arc_new [( Vec u )] body ) . ne status . ne req_time . ne resp_time . ne date
-                        . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0 ( string_new ) 0 0 ( string_new )
+                        . ne age_value . ne lifetime . ne rc ( string_clone . ne etag ) ( string_clone . ne lastmod ) size ( string_new ) 0 ( string_new ) 0 0
                     }
                     ( ch_store c . d key . fl gen ( bytes_to_str . d nvary ) rks ( bytes_to_str . d rkey ) . fl token e )
                 }
@@ -606,7 +606,7 @@ $ `cache.nu`
     : i size + + ( vec_len [u] ( arc_get [( Vec u )] . o body ) ) ( vec_len [u] head ) 256
     : CEntry e @ CEntry {
         0 ( arc_new [( Vec u )] head ) ( arc_clone [( Vec u )] . o body ) . o status . fl req_time now date agev life rcx
-        etag lastmod size ( string_new ) 0 ( string_new ) 0 0 ( string_new )
+        etag lastmod size ( string_new ) 0 ( string_new ) 0 0
     }
     // stored again only while it may be (§3): a 304 that makes it
     // private or no-store, sets a cookie, or changes its Vary, takes it out
@@ -632,7 +632,7 @@ $ `cache.nu`
     ? != ( vec_len [u] body ) . o blen { ^ @ ?CEntry { F } } {}
     ^ @ ?CEntry { T @ CEntry {
             0 ( arc_clone [( Vec u )] . o head ) ( arc_new [( Vec u )] body ) . o status . o req_time . o resp_time . o date
-            . o age_value . o lifetime . o rc ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0 ( string_new ) 0 0 ( string_new )
+            . o age_value . o lifetime . o rc ( string_clone . o etag ) ( string_clone . o lastmod ) . o size ( string_new ) 0 ( string_new ) 0 0
         } }
 }
 

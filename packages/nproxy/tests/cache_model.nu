@@ -34,58 +34,56 @@ $ `../src/cache.nu`
     ^ % >> g_rng 8 n
 }
 
-// A tier's index is what its entries say: the count of its responses.
-@ index_holds ( LruCache CEntry ) t ( HashMap String CKin ) ix i op → i {
+// A tier's chains are what a walk through its entries finds: a chain for each
+// request key that has a response, with every one of them on it once, and what is
+// counted for them.
+@ chains_hold CTier t i op → v {
     : ( Dict i ) by ( dict_new [i] )
-    : ( Vec i ) n ( vec_new [i] )
-    ( lru_each [CEntry] t \ s k CEntry e → v {
+    ( lru_each [CEntry] . t lru \ s k CEntry e → v {
         ? == . e kind 0 {
-            : ( Slice u ) kk ( _ch_key_of k )
-            ? ! ( slice_bytes_eq kk ( slice_of_str ( string_data . e under ) ) ) { ( fail `an entry is under another key` op ) } {}
-            : i c ?? ( dict_get [i] by ( string_data . e under ) ) { T x → x F _ → 0 }
-            : b _s ( dict_set [i] by ( string_data . e under ) + c 1 )
-            ( vec_push [i] n 1 )
-            : ~ b listed F
-            ?? ( _ch_kin_find ix ( string_data . e under ) ) {
-                T g → {
-                    : ~ i j 0
-                    ~ < j ( vec_len [String] . g keys ) {
-                        ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . g keys j ) ) k ) { = listed T } {}
-                        = j + j 1
-                    }
-                }
-                F → {}
-            }
-            ? ! listed { ( fail `a response is not in the index` op ) } {}
+            : String kk ( _ch_key_str k )
+            : i c ?? ( dict_get [i] by ( string_data kk ) ) { T x → x F _ → 0 }
+            : b _s ( dict_set [i] by ( string_data kk ) + c 1 )
         } {}
     } )
-    ? != ( map_len [String CKin] ix ) ( dict_len [i] by ) { ( fail `the index has another number of request keys` op ) } {}
+    ? != ( map_len [String i] . t first ) ( dict_len [i] by ) { ( fail `there are more or fewer chains than request keys` op ) } {}
+    : ~ i bytes 0
     : ~ i j 0
     ~ < j ( dict_len [i] by ) {
-        ?? ( _ch_kin_find ix ( string_data ( dict_key_at [i] by j ) ) ) {
-            T g → {
-                : i live ( vec_at [i] . g live 0 )
-                ? != live ( dict_val_at [i] by j ) { ( fail `the index counts another number of responses` op ) } {}
-                ? > ( vec_len [String] . g keys ) + 8 * 2 live { ( fail `the index keeps keys that left` op ) } {}
-            }
-            F → { ( fail `a request key is not in the index` op ) }
+        : String kk ( dict_key_at [i] by j )
+        = bytes + bytes + ( string_len kk ) CH_CHAIN
+        : ( Dict i ) seen ( dict_new [i] )
+        : ~ i slot ( _ch_first t ( string_data kk ) )
+        ~ >= slot 0 {
+            : String rk ( vec_at [String] . . t lru keys slot )
+            ? ! ( lru_contains [CEntry] . t lru ( string_data rk ) ) { ( fail `a chain has a response that left` op ) } {}
+            ? ! ( string_eq ( _ch_key_str ( string_data rk ) ) kk ) { ( fail `a chain has another key's response` op ) } {}
+            ? ! ( dict_set [i] seen ( string_data rk ) 0 ) { ( fail `a chain has a response twice` op ) } {}
+            = slot ( _ch_next t slot )
         }
+        ? != ( dict_len [i] seen ) ( dict_val_at [i] by j ) { ( fail `a response is on no chain` op ) } {}
         = j + j 1
     }
-    ^ ( vec_len [i] n )
+    ? != bytes ( vec_at [i] . t held 0 ) { ( fail `the chains count other bytes` op ) } {}
+}
+
+@ sizes ( LruCache CEntry ) t → i {
+    : ( Vec i ) sum ( vec_new [i] )
+    ( vec_push [i] sum 0 )
+    ( lru_each [CEntry] t \ s k CEntry e → v { ( vec_put [i] sum 0 + ( vec_at [i] sum 0 ) . e size ) } )
+    ^ ( vec_at [i] sum 0 )
 }
 
 @ zone_holds Cache c i op → v {
+    : i max . c max_bytes
+    : i dmax . c max_disk
     ( locked_update [CZone] . c z \ inout CZone z → v {
-        : i _m ( index_holds . z lru . z kin op )
-        : i _d ( index_holds . z disk . z dkin op )
-        : ( Vec i ) sum ( vec_new [i] )
-        ( vec_push [i] sum 0 )
-        ( lru_each [CEntry] . z lru \ s k CEntry e → v { ( vec_put [i] sum 0 + ( vec_at [i] sum 0 ) . e size ) } )
-        ? != ( vec_at [i] sum 0 ) . z bytes { ( fail `the memory tier counts other bytes` op ) } {}
-        ( vec_put [i] sum 0 0 )
-        ( lru_each [CEntry] . z disk \ s k CEntry e → v { ( vec_put [i] sum 0 + ( vec_at [i] sum 0 ) . e size ) } )
-        ? != ( vec_at [i] sum 0 ) . z dbytes { ( fail `the disk tier counts other bytes` op ) } {}
+        ( chains_hold . z mem op )
+        ( chains_hold . z disk op )
+        ? != ( sizes . . z mem lru ) . z bytes { ( fail `the memory tier counts other bytes` op ) } {}
+        ? != ( sizes . . z disk lru ) . z dbytes { ( fail `the disk tier counts other bytes` op ) } {}
+        ? > + ( sizes . . z mem lru ) + ( vec_at [i] . . z mem held 0 ) ( vec_at [i] . . z disk held 0 ) max { ( fail `the zone is over max_mem` op ) } {}
+        ? > . z dbytes dmax { ( fail `the zone is over max_disk` op ) } {}
     } )
 }
 
@@ -103,8 +101,8 @@ $ `../src/cache.nu`
                 ( vec_put [i] n at + 1 ( vec_at [i] n at ) )
             } {}
         }
-        ( lru_each [CEntry] . z lru count )
-        ( lru_each [CEntry] . z disk count )
+        ( lru_each [CEntry] . . z mem lru count )
+        ( lru_each [CEntry] . . z disk lru count )
     } )
     ^ @ Tally { ( vec_at [i] n 0 ) ( vec_at [i] n 1 ) }
 }
@@ -114,7 +112,7 @@ $ `../src/cache.nu`
     : ( Vec String ) got ( vec_new [String] )
     : String dk ( string_from ( nurl_str_cat `d` ( string_data url ) ) )
     ( locked_update [CZone] . c z \ inout CZone z → v {
-        ?? ( lru_peek [CEntry] . z lru ( string_data dk ) ) { T d → ( vec_push [String] got ( string_clone . d vary ) ) F → {} }
+        ?? ( lru_peek [CEntry] . . z mem lru ( string_data dk ) ) { T d → ( vec_push [String] got ( string_clone . d vary ) ) F → {} }
     } )
     ^ ?? ( vec_pop [String] got ) { T v → v F → ( string_from `-` ) }
 }
@@ -123,7 +121,7 @@ $ `../src/cache.nu`
     : ( Vec u ) body ( bytes_from_str ( string_data ( string_repeat ( string_from `x` ) bytes ) ) )
     ^ @ CEntry {
         0 ( arc_new [( Vec u )] ( bytes_from_str `HTTP/1.1 200 OK\r\n` ) ) ( arc_new [( Vec u )] body ) 200 0 0 0 -1 1000000 ( cc_new )
-        ( string_new ) ( string_new ) + bytes 256 ( string_new ) 0 ( string_new ) 0 0 ( string_new )
+        ( string_new ) ( string_new ) + bytes 256 ( string_new ) 0 ( string_new ) 0 0
     }
 }
 
@@ -135,11 +133,12 @@ $ `../src/cache.nu`
     : ~ i purged 0
     : ~ i revaried 0
     : ~ i seed 1
-    ~ <= seed 4 {
+    ~ <= seed 5 {
         = g_rng * seed 7919
-        // (the last two with a disk tier; a zone of few entries, or of few bytes)
+        // (the last three with a disk tier; a zone of few entries, or of few bytes,
+        // and one whose disk tier's keys alone are over half of it)
         : String path ? & > seed 2 > ( string_len dir ) 0 ( string_from ( nurl_str_cat3 ( string_data dir ) `/z` ( nurl_str_int seed ) ) ) ( string_new )
-        : Cache c ( ch_new @ CacheZone { ( string_from `t` ) ? == % seed 2 0 40000 100000000 ? == % seed 2 0 4096 60 100000 60 0 path 60000 F 0 1 } )
+        : Cache c ( ch_new @ CacheZone { ( string_from `t` ) ? == seed 5 1500 ? == % seed 2 0 40000 100000000 ? == % seed 2 0 4096 60 100000 60 0 path 60000 F 0 1 } )
         : ~ i op 0
         ~ < op ? == ( string_len path ) 0 ops / ops 10 {
             : String text ( string_from `GET /` )
@@ -148,6 +147,8 @@ $ `../src/cache.nu`
             ( string_push_int text ? == ( rnd 3 ) 0 0 ( rnd 12 ) )
             ( string_push_str text ` HTTP/1.1\r\nHost: h\r\nX-A: ` )
             ( string_push_int text ( rnd 30 ) )
+            // (now and then a long one, which is in the response's key)
+            ? == ( rnd 40 ) 0 { ( string_append text ( string_repeat ( string_from `v` ) 6000 ) ) } {}
             ( string_push_str text `\r\nX-B: ` )
             ( string_push_int text ( rnd 3 ) )
             ( string_push_str text `\r\n\r\n` )

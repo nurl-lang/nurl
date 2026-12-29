@@ -19,14 +19,17 @@ mkdir "$W/tier"
 
 command -v valgrind > /dev/null 2>&1 || { echo "cache cost: needs valgrind, not counted"; exit 0; }
 build cache_cost
-count() { valgrind --tool=callgrind --callgrind-out-file=/dev/null "$W/cache_cost" "$@" 2>&1 > /dev/null | sed -n 's/.*Collected : *//p'; }
+count() { # (nothing where the program fails)
+    valgrind --error-exitcode=9 --tool=callgrind --callgrind-out-file=/dev/null "$W/cache_cost" "$@" 2> "$W/count" > /dev/null || { cat "$W/count" >&2; return 1; }
+    sed -n 's/.*Collected : *//p' "$W/count"
+}
 change() { # RESPONSES: instructions a change takes
     local none some
-    none=$(count "$1" 0); some=$(count "$1" 200)
-    [ -n "$none" ] && [ -n "$some" ] || { echo "FAIL valgrind counted nothing" >&2; exit 1; }
+    none=$(count "$1" 0) && some=$(count "$1" 200) && [ -n "$none" ] && [ -n "$some" ] || { echo "FAIL no count with $1 responses" >&2; return 1; }
     echo $(((some - none) / 200))
 }
-few=$(change 1000); many=$(change 16000)
+few=$(change 1000) || exit 1
+many=$(change 16000) || exit 1
 if [ "$many" -gt $((few * 3 / 2)) ]; then
     echo "FAIL a change takes $few instructions with 1000 responses stored, $many with 16000"; exit 1
 fi
