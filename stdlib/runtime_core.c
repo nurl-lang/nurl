@@ -7411,9 +7411,12 @@ static void nurl__cpu_v3_detect(void) {
     nurl__cpuid(1, 0, r);
     const unsigned ecx1 = r[2];
     /* OSXSAVE (bit 27) gates xgetbv itself — reading XCR0 without it is
-     * a #UD, not a zero. AVX (28) and FMA (12) come from the same word. */
-    if (!(ecx1 & (1u << 27))) { nurl__cpu_v3 = 0; return; }
-    if (!(ecx1 & (1u << 28)) || !(ecx1 & (1u << 12))) { nurl__cpu_v3 = 0; return; }
+     * a #UD, not a zero. All else that x86-64-v3 is, the wide clones are
+     * compiled for: AVX (28), FMA (12), MOVBE (22) and F16C (29) from the
+     * same word, and POPCNT (23) and SSE4.2 (20) of what comes before it. */
+    const unsigned need1 = (1u << 12) | (1u << 20) | (1u << 22) | (1u << 23) |
+                           (1u << 27) | (1u << 28) | (1u << 29);
+    if ((ecx1 & need1) != need1) { nurl__cpu_v3 = 0; return; }
 
     /* The CPU having AVX2 is not enough: the OS must also be saving the
      * upper halves of the YMM registers across a context switch, or the
@@ -7422,9 +7425,17 @@ static void nurl__cpu_v3_detect(void) {
      * __builtin_cpu_supports was doing for us. */
     if ((nurl__xcr0() & 0x6) != 0x6) { nurl__cpu_v3 = 0; return; }
 
+    /* LZCNT, which a CPU without it runs as BSR and answers wrongly instead
+     * of trapping: a virtual machine may leave it out of what it shows. */
+    nurl__cpuid(0x80000000u, 0, r);
+    if (r[0] < 0x80000001u) { nurl__cpu_v3 = 0; return; }
+    nurl__cpuid(0x80000001u, 0, r);
+    if (!(r[2] & (1u << 5))) { nurl__cpu_v3 = 0; return; }
+
+    /* BMI1 (3), AVX2 (5), BMI2 (8). */
     nurl__cpuid(7, 0, r);
-    const unsigned ebx7 = r[1];
-    nurl__cpu_v3 = ((ebx7 & (1u << 5)) && (ebx7 & (1u << 8))) ? 1 : 0;
+    const unsigned need7 = (1u << 3) | (1u << 5) | (1u << 8);
+    nurl__cpu_v3 = (r[1] & need7) == need7;
 }
 
 /* The VAES tier's own bits: leaf-7 ECX VAES (9) and VPCLMULQDQ (10).
