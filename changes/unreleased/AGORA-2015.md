@@ -1,4 +1,0 @@
-### Fixed
-
-- **A struct that two names own field by field is copied by whatever takes it on** (AGORA-2015). After `: ~ E x g  = . x t ( … )` the new field is `x`'s and the others are still `g`'s. A further name, `: E y x`, put into a struct literal, an option, an enum or a field, captured by a closure, or handed back, took the value over, and the field was released twice: a read of freed memory in safe code. The same held for `x` itself in a literal that is a call's argument, and where `x` views a field of another struct. Which name owns a value is now told by all the fields it owns, not by the first.
-- **A closure that hands back an option or a result around a value that a call lent it no longer leaks it** (AGORA-2015): `^ @ ?String { T y }` after `: String y ( same g )` copied the value and released the original nowhere.
