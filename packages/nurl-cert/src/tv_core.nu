@@ -121,6 +121,8 @@ $ `shape.nu`
     // destructor for the next: where the journal is asked for, and where it is not (tg_check)
     ( HashMap String i ) dtor_ok_j
     ( HashMap String i ) dtor_ok
+    // (AGORA-2036) the slot with no drop flag that the function being walked has
+    ( Vec String ) unflagged
     // (AGORA-1874) closure name -> the function that makes its environment
     // (-2: more than one), filled at the first question (tv_env.nu)
     ( HashMap String i ) made_in
@@ -182,6 +184,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
+        ( vec_new [String] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
