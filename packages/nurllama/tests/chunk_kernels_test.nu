@@ -234,7 +234,8 @@ $ `src/nckern.nu`
         : f w ( vec_at [f] want k )
         ? > ( fabs w ) top { = top ( fabs w ) } {}
         : f d ( fabs - w ( vec_at [f] got k ) )
-        ? <= d off {} { = off d }
+        ? == d d {} { ^ F }
+        ? > d off { = off d } {}
         = k + k 1
     }
     ^ & > top 0.0 < off * top 0.00002

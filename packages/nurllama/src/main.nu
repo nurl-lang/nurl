@@ -332,9 +332,10 @@ $ `stdlib/core/slice.nu`
     ( llm_set_mtp_file ( string_data f ) | asked named )
 }
 
-@ __nl_draft_asked ArgParser p → b {
-    ^ ( dec_k_asked ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T k → k F _ → -1 } )
-}
+// --draft, -1 when it is not given (or no number).
+@ __nl_draft_n ArgParser p → i { ^ ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T k → k F _ → -1 } }
+
+@ __nl_draft_asked ArgParser p → b { ^ ( dec_k_asked ( __nl_draft_n p ) ) }
 
 @ __nl_print_ids ( Vec i ) ids → v {
     : String m ( string_new )
@@ -773,6 +774,7 @@ $ `stdlib/core/slice.nu`
                                     : String reply ( string_new )
                                     : ~ ChatFlow flow ( chat_flow style prompt )
                                     : ~ Dec dc ( dec_new ( Llm_share m ) nprompt ( Rng_share rng ) temp topk topp dk )
+                                    ( dec_set_asked dc ( __nl_draft_n p ) )
                                     : ~ i produced 0
                                     : ~ b stop F
                                     ~ & & < produced npredict < + nprompt produced ( llm_n_ctx m ) ! stop {
@@ -1509,6 +1511,7 @@ $ `stdlib/core/slice.nu`
                 ( llm_prefill m ids )
                 : i t1 ( monotonic_ns )
                 : ~ Dec dc ( dec_new ( Llm_share m ) np ( rng_seed 42 ) 0.0 0 1.0 dk )
+                ( dec_set_asked dc ( __nl_draft_n p ) )
                 : ~ ( Vec i ) out ( vec_new [i] )
                 : ~ b done F
                 ~ & ! done < ( vec_len [i] out ) sn {
@@ -1739,6 +1742,7 @@ $ `stdlib/core/slice.nu`
 
                             : i tg0 ( monotonic_ns )
                             : ~ Dec dc ( dec_new ( Llm_share m ) nprompt rng temp topk topp rk )
+                            ( dec_set_asked dc ( __nl_draft_n p ) )
                             : ~ i produced 0
                             : ~ b stop F
                             ~ & & < produced npredict < + nprompt produced ( llm_n_ctx m ) ! stop {

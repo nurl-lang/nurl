@@ -81,8 +81,9 @@ $ `src/kernels.nu`
         : f m ? < w 0.0 - 0.0 w w
         : f e ? < u w - w u - u w
         ? > m top { = top m } {}
-        // (a NaN is no number at most the bound)
-        ? <= e far {} { = far e }
+        ? > e far { = far e } {}
+        // (a NaN fails the case, whatever comes after it)
+        ? == e e {} { = ok F }
         = k + k 1
     }
     : f rel ? > top 0.0 / far top 1.0

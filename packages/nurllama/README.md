@@ -136,8 +136,8 @@ data: [DONE]
   OpenAI's defaults (temperature 1, top_p 1; a chat runs to the end of its
   turn, a completion to 16 tokens). `top_k` is taken too.
 * `min_tokens` (vLLM's): the turn does not end before the reply has so many
-  tokens, reasoning included; where the model would end it, the next likeliest
-  token takes the end's place. A `stop` sequence ends it all the same.
+  tokens, reasoning included; until then the tokens that end
+  a turn are not among those it draws from. A `stop` sequence ends it all the same.
 * Every response carries `usage`; `finish_reason` is `stop` (end of turn
   or a stop sequence) or `length` (the token budget or the context).
 * A stop sequence is never sent, not even the part of it that arrived

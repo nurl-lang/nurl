@@ -217,12 +217,12 @@ $ `jsongram.nu`
 // The same for one token, its bytes decoded on the spot.
 @ __lp_ok LProc p Tok t i id → b { ^ ( __lp_ok_bytes p id ( tok_piece t id ) ) }
 
-// The tokens `ends` taken out of a row of logits.
+// The tokens `ends` taken out of a row of logits, at any temperature.
 @ lproc_no_end inout ( Vec f ) lg ( Vec i ) ends → v {
     : ~ i k 0
     ~ < k ( vec_len [i] ends ) {
         : i e ( vec_at [i] ends k )
-        ? & >= e 0 < e ( vec_len [f] lg ) { : b _s ( vec_set [f] lg e -1.0e30 ) } {}
+        ? & >= e 0 < e ( vec_len [f] lg ) { : b _s ( vec_set [f] lg e / -1.0 0.0 ) } {}
         = k + k 1
     }
 }

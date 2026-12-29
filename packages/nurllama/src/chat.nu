@@ -1404,7 +1404,20 @@ $ `chatnemo.nu`
                                 : b _1 ( json_obj_set args ( string_data key ) v )
                                 = done T
                             }
-                            F _ → {}
+                            F _ → {
+                                // (Python's words for them, as a template
+                                // that writes str(value) has taught the model)
+                                : String w ( string_trim raw )
+                                : b no ( string_eq_raw w `False` )
+                                ? & ( string_eq_raw ty `boolean` ) | no ( string_eq_raw w `True` ) {
+                                    : b _3 ( json_obj_set args ( string_data key ) ( json_bool ! no ) )
+                                    = done T
+                                } {}
+                                ? & > ( string_len ty ) 0 ( string_eq_raw w `None` ) {
+                                    : b _4 ( json_obj_set args ( string_data key ) ( json_null ) )
+                                    = done T
+                                } {}
+                            }
                         }
                     }
                     ? done {} { : b _2 ( json_obj_set args ( string_data key ) ( json_str_lit ( string_data raw ) ) ) }

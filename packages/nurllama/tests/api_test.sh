@@ -180,11 +180,24 @@ case "$TFO" in
 *) bad "tools: a forced function"; printf '%s\n' "$TFO" ;;
 esac
 TT="$WORK/tools.json"
-printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"}}}}}]' > "$TT"
+printf '%s' '[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"s":{"type":"string"},"n":{"type":"number"},"b":{"type":"boolean"}}}}}]' > "$TT"
 tp_case() {   # <label> <expected> <text>
     local got; got=$("$NL" tool-parse "$TT" "$3")
     [ "$got" = "$2" ] && ok "tool parse: $1" || { bad "tool parse: $1"; printf '    got:  %s\n    want: %s\n' "$got" "$2"; }
 }
+tp_case "XML: Python's words for a boolean and nothing" '{"content":"","calls":[["f","{\"s\":\"None\",\"b\":false,\"n\":null}"]]}' '<tool_call>
+<function=f>
+<parameter=s>
+None
+</parameter>
+<parameter=b>
+False
+</parameter>
+<parameter=n>
+None
+</parameter>
+</function>
+</tool_call>'
 tp_case "XML: schema types, a string stays a string" '{"content":"Let me look.","calls":[["f","{\"s\":\"42\",\"n\":42}"]]}' "Let me look.
 
 <tool_call>
@@ -355,6 +368,7 @@ PYEOF
 # in 300 tokens: a bias makes its end likely.)
 mt() { curl -s "$B/completions" -d "{\"model\":\"stories260K\",\"prompt\":\"Once upon a time\",\"max_tokens\":60,\"temperature\":0,\"logit_bias\":{\"2\":100}$1}" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["usage"]["completion_tokens"], r["choices"][0]["finish_reason"])'; }
 [ "$(mt '')" = "0 stop" ] && [ "$(mt ',"min_tokens":25')" = "25 stop" ] && ok "min_tokens: 25 tokens before the end" || bad "min_tokens: $(mt '') and $(mt ',"min_tokens":25')"
+[ "$(curl -s "$B/completions" -d '{"model":"stories260K","prompt":"Once","max_tokens":200,"min_tokens":200,"temperature":1e30,"seed":7}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["usage"]["completion_tokens"])')" = 200 ] && ok "min_tokens at any temperature" || bad "min_tokens at a temperature of 1e30"
 curl -s "$B/completions" -d '{"model":"stories260K","prompt":"x","max_tokens":4,"min_tokens":5}' | grep -q 'min_tokens is more than max_tokens' && ok "min_tokens above max_tokens is refused" || bad "min_tokens above max_tokens"
 curl -s "$B/chat/completions" -d '{"model":"stories260K","messages":[{"role":"user","content":"x"}],"n":2,"max_tokens":4}' \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if [c["index"] for c in d["choices"]] == [0, 1] else 1)' \

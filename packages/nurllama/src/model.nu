@@ -2049,7 +2049,7 @@ $ `stdlib/core/slice.nu`
         : i h ( stset_find ss ( string_data hf ) )
         ? < h 0 { ^ ( lk_w_none ) } {}
         : StTensor t ( stset_tensor ss h )
-        ? & == . t dtype ( st_dtype_of `BF16` ) == . t nd 2 {
+        ? & & == . t dtype ( st_dtype_of `BF16` ) == . t nd 2 ( _lm_native 30 . t d1 ) {
             : ( Vec ( Slice u ) ) one ( vec_new [( Slice u )] )
             ( vec_push [( Slice u )] one ( st_tensor_bytes ( stset_file ss h ) t ) )
             ^ ( __lm_up_bf16 m one . t d1 name )
@@ -2394,8 +2394,9 @@ $ `stdlib/core/slice.nu`
 
 // `rows` rows of f16 (bf: bf16) in `src` packed into `dst` as its rows from
 // `at` on, a few at a time, the values it has a list for in `list`: F when the
-// device failed. `fits` F: it does not pack.
-@ __lm_pack_into inout LlmImpl m ( Slice u ) src b bf i cols i rows GkBuf dst i at inout ( Vec u ) list inout b fits → b {
+// device failed. `fits` F: it does not pack, the list too long for the weight's
+// `all` rows.
+@ __lm_pack_into inout LlmImpl m ( Slice u ) src b bf i cols i rows i all GkBuf dst i at inout ( Vec u ) list inout b fits → b {
     : i rb * 2 cols
     : ~ i step / 67108864 rb
     ? < step 1 { = step 1 } {}
@@ -2417,7 +2418,7 @@ $ `stdlib/core/slice.nu`
         ~ < g ng {
             : f lost ( gpu_host_get_f32 host g )
             ? > lost 0.0 { ( lk_pbf_misses bf ( slice_window [u] src * r0 rb * n rb ) g cols + at r0 list ) } {}
-            ? > ( vec_len [u] list ) * 12 ( lk_pbf_most * rows cols ) { = fits F = g ng } { = g + g 1 }
+            ? > ( vec_len [u] list ) * 12 ( lk_pbf_most * all cols ) { = fits F = g ng } { = g + g 1 }
         }
         = r0 ? fits + r0 n rows
     }
@@ -2467,7 +2468,7 @@ $ `stdlib/core/slice.nu`
     : GkBuf b ( __lm_block m nb )
     : ~ ( Vec u ) list ( vec_new [u] )
     : ~ b fits T
-    ? & & ( gk_buf_ok b ) ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 b 0 list fits ) fits {} { ^ @ ?LkW { F } }
+    ? & & ( gk_buf_ok b ) ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 . t d1 b 0 list fits ) fits {} { ^ @ ?LkW { F } }
     : LkW w ( __lm_w_pbf m b nb . t d1 list )
     ^ ? ( lk_w_ok w ) @ ?LkW { T w } @ ?LkW { F }
 }
@@ -2511,7 +2512,7 @@ $ `stdlib/core/slice.nu`
         ~ & fits < k ( vec_len [( Slice u )] parts ) {
             : ( Slice u ) src ( vec_at [( Slice u )] parts k )
             : i n / ( slice_len [u] src ) * 2 cols
-            ? ( __lm_pack_into m src T cols n b at list fits ) {} { = fits F }
+            ? ( __lm_pack_into m src T cols n rows b at list fits ) {} { = fits F }
             = at + at n
             = k + k 1
         }
@@ -3218,7 +3219,13 @@ $ `stdlib/core/slice.nu`
     ~ < k ( vec_len [s] names ) {
         : String nm ( __lm_tname L ( vec_at [s] names k ) )
         : i ti ( gguf_find_tensor gg ( string_data nm ) )
-        ? < ti 0 { ^ ( __lm_w_none ) } {}
+        ? < ti 0 {
+            // (a checkpoint's own: as f32, below)
+            ? ( __lm_has_st m ) {} { ^ ( __lm_w_none ) }
+            = same F
+            = k + k 1
+            continue
+        } {}
         : GgufTensor t ( __lm_tensor gg ti )
         ? | != . t gtype ? == k 0 . t gtype gt != . t d0 . m n_embd { = same F } {}
         = gt . t gtype
@@ -3263,7 +3270,7 @@ $ `stdlib/core/slice.nu`
                 : i h ( stset_find ss ( string_data ( __lm_hf_of m ( string_data nm ) ) ) )
                 ? | < h 0 ! . . m lo on { ^ @ ?LmW { F } } {}
                 : StTensor t ( stset_tensor ss h )
-                ? | != . t dtype ( st_dtype_of `BF16` ) != . t nd 2 { ^ @ ?LmW { F } } {}
+                ? | | != . t dtype ( st_dtype_of `BF16` ) != . t nd 2 ! ( _lm_native 30 . t d1 ) { ^ @ ?LmW { F } } {}
                 = cols . t d1
                 ( vec_push [( Slice u )] parts ( st_tensor_bytes ( stset_file ss h ) t ) )
             }
@@ -3974,7 +3981,7 @@ $ `stdlib/core/slice.nu`
     ? == gt LK_PBF {
         : ~ ( Vec u ) list ( vec_new [u] )
         : ~ b fits T
-        ? & ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 s0 0 list fits ) fits {
+        ? & ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 . t d1 s0 0 list fits ) fits {
             // (its list stays on the device)
             : LkW kw ( __lm_w_pbf m s0 nb . t d1 list )
             ? ( lk_w_ok kw ) {} { = g_lm_pack_fell T ^ @ LmW { none 0 } }

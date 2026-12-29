@@ -3165,9 +3165,9 @@ $ `deps/hub/src/hub.nu`
     = . rq load_ns - ( monotonic_ns ) tl
     // what the loaded model's decoder cannot honour is refused, not ignored
     : Llm lm ( __api_llm )
-    : b adjusts | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
+    : b adjusts | > . rq least 0 | | | | != . rq presence 0.0 != . rq frequency 0.0 > ( vec_len [i] . rq bias_id ) 0 . rq json >= . rq ntop 0
     ? & adjusts ( llm_is_diffusion lm ) {
-        ^ ( __api_error_chunked c proto 400 `a diffusion model takes no response_format, logprobs, logit_bias or penalties` `` )
+        ^ ( __api_error_chunked c proto 400 `a diffusion model takes no response_format, logprobs, logit_bias, penalties or min_tokens` `` )
     } {}
     = . rq loops ( __api_loops j )
     : i ml ( llm_loops_max lm )
@@ -3447,6 +3447,8 @@ $ `deps/hub/src/hub.nu`
     // (no image of an earlier request stays on the shared model: a text
     // prompt over its positions would read its rows)
     : b _m ( llm_set_media m ( vec_new [i] ) ( vec_new [u] ) )
+    // (nor the loops an earlier request asked for)
+    : b _l ( llm_set_loops m 0 )
     : Tok t ( Tok_share ( llm_tok m ) )
     : String out ( string_new )
     ? > ( vec_len [i] ids ) ( llm_n_ctx m ) { ^ out } {}
@@ -4037,6 +4039,9 @@ $ `deps/hub/src/hub.nu`
     } {}
     : String lerr ( __api_ensure ( string_data model ) )
     ? > ( string_len lerr ) 0 { ^ ( __api_error_chunked c API_WEB 500 ( string_data lerr ) `` ) } {}
+    ? & > nleast 0 ( llm_is_diffusion ( __api_llm ) ) {
+        ^ ( __api_error_chunked c API_WEB 400 `a diffusion model takes no min tokens — clear the field` `` )
+    } {}
     // (an effort the model does not take — a menu of the model before:
     // another browser switched it — is refused, not mapped to another)
     ? & think > ( nurl_str_len effort ) 0 {

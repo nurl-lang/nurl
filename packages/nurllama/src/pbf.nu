@@ -277,17 +277,20 @@ $ `kernels.nu`
 // `add`: onto y.
 @ lk_matvec_pbf_to GpuKit kit LkW w GkBuf x GkBuf y i rows i cols i batch GkBuf g f sq b add inout ( Vec GkLaunch ) plan → b {
     // (the activation of a sum that a second launch goes on with)
-    ? & & > sq 0.0 ( gk_buf_ok . w aux ) ! ( __pbf_inline w rows ) { ^ F } {}
+    ? & & > sq 0.0 ( gk_buf_ok . w aux ) ! ( __pbf_inline w cols ) { ^ F } {}
     ^ ( __pbf_bt4 kit w x 0 y 0 rows cols batch g sq add plan )
 }
 
+// The rows of the whole weight: a product may take fewer (a cut head's).
+@ __pbf_rows LkW w i cols → i { ^ / ( gk_bbuf_len . w q ) ( lk_pbf_bytes * 2 cols ) }
+
 // Can the weight's list be gone through beside its rows?
-@ __pbf_inline LkW w i rows → b { ^ > ( gk_buf_len . w f ) rows }
+@ __pbf_inline LkW w i cols → b { ^ > ( gk_buf_len . w f ) ( __pbf_rows w cols ) }
 
 @ __pbf_bt4 GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf g f sq b add inout ( Vec GkLaunch ) plan → b {
     ? & ( lk_pbf_ok cols ) == % xoff 4 0 {} { ^ F }
     : b listed ( gk_buf_ok . w aux )
-    : b inl & listed ( __pbf_inline w rows )
+    : b inl & listed ( __pbf_inline w cols )
     : b gain ( gk_buf_ok g )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes_in c `W` . w q ) ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
@@ -335,7 +338,7 @@ $ `kernels.nu`
 // positions.
 @ __pbf_list GpuKit kit LkW w GkBuf x i xoff GkBuf y i yoff i rows i cols i batch GkBuf g inout ( Vec GkLaunch ) plan → b {
     : i nf ( gk_buf_len . w f )
-    : i r0 ? ( __pbf_inline w rows ) + rows 1 0
+    : i r0 ? ( __pbf_inline w cols ) + ( __pbf_rows w cols ) 1 0
     : i nr - nf r0
     : b chunk >= batch 16
     : b gain ( gk_buf_ok g )
@@ -354,7 +357,7 @@ if (it < nr * ((batch + 31) / 32) && pos < batch) {
     long long r = (long long)LD(L, at * 3);
     float s = 0.0f;
     for (long long i = at; i < end; i++) { s += LD(L, i * 3 + 2) * LD(x, xoff + pos * cols + (long long)LD(L, i * 3 + 1)); }
-    ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s));
+    if (r < rows) { ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s)); }
 }` `long long it = gid >> 5;
 bool live = it < nr * batch;
 long long q = live ? it % nr : 0;
@@ -365,7 +368,7 @@ long long r = (long long)LD(L, at * 3);
 float s = 0.0f;
 for (long long i = at + (gid & 31); i < end; i += 32) { s += LD(L, i * 3 + 2) * LD(x, xoff + pos * cols + (long long)LD(L, i * 3 + 1)); }
 for (int m = 1; m < 32; m <<= 1) { s += SHFL_XOR(s, m); }
-if (live && (gid & 31) == 0) { ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s)); }` ( gk_grid * * nr groups 32 128 ) 128 plan )
+if (live && r < rows && (gid & 31) == 0) { ST(y, yoff + pos * rows + r, LD(y, yoff + pos * rows + r) + (gain != 0 ? s * LD(g, r) : s)); }` ( gk_grid * * nr groups 32 128 ) 128 plan )
 }
 
 // Where the rows of the list `list` (as lk_pbf_misses leaves it, its rows in

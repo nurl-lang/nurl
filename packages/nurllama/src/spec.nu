@@ -61,6 +61,7 @@ $ `lproc.nu`
     // the request's logits adjustments (src/lproc.nu): when on, every token
     // is drawn on the host from its adjusted row — greedy too
     LProc p
+    b asked  // how many a step drafts was asked for (NURLLAMA_DRAFT, --draft)
     b own  // drafts are the model's own at one loop …
     b up  // … and its chain has read the prompt
     f cost  // one such draft, in steps
@@ -123,8 +124,12 @@ $ `lproc.nu`
     ? > kk ( llm_mtp_max ) { = kk ( llm_mtp_max ) } {}
     ? < kk 0 { = kk 0 } {}
     : i cut ( llm_draft_cut m )
-    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET 0 0 ( lproc_off ) own F ? own ( llm_self_cost m ) 1.0 40.0 36.0 }
+    ^ @ Dec { m rng temp topk topp kk pos -1 -1 1.0 ( dec_default_pmin ) ( vec_new [i] ) 0 0 0 cut LM_CUT_QUIET 0 0 ( lproc_off ) >= ( __dec_k_env ) 0 own F ? own ( llm_self_cost m ) 1.0 40.0 36.0 }
 }
+
+// The command line's --draft `k` (-1: it says nothing), before the first
+// dec_next: its number holds as NURLLAMA_DRAFT's does.
+@ dec_set_asked inout Dec d i k → v { ? >= k 0 { = . d asked T } {} }
 
 // The request's logits adjustments, before the first dec_next.
 @ dec_set_proc inout Dec d LProc p → v { = . d p p }
@@ -132,27 +137,54 @@ $ `lproc.nu`
 // At least `n` tokens before the turn may end, before the first dec_next.
 @ dec_set_least inout Dec d i n → v { = . d least n }
 
-// The next token of the reply: `x`, or, where that ends a reply too short to
-// end, one drawn from its row without the tokens that do. (So the draws the
-// device makes stay the device's, and a draft is verified as ever: it is the
-// distribution without those tokens either way.) `host`: the row is in host
-// memory.
-@ __dec_kept inout Dec d i x i row b host → i {
-    : i at . d drawn
-    = . d drawn + at 1
-    ? | >= at . d least ! ( llm_is_eog . d m x ) { ^ x } {}
+// Is the reply too short to end with the token drawn next? Then it is drawn
+// from its row without the tokens that end a turn, before top-k and top-p look
+// at it: a row the device reduced serves as long as none of those is in it.
+@ __dec_held inout Dec d → b {
+    = . d drawn + . d drawn 1
+    ^ <= . d drawn . d least
+}
+
+// `host`: the row is in host memory.
+@ __dec_free Dec d i row b host → i {
     : ~ ( Vec f ) lg ? host ( llm_logits_row . d m row ) ( llm_logits_row_dl . d m row )
     ( lproc_no_end lg ( llm_eog_ids . d m ) )
     ^ ( sample_logits lg . d rng . d temp . d topk . d topp )
 }
 
+// The device's argmax of the row.
+@ __dec_won inout Dec d i row → i {
+    : b held ( __dec_held d )
+    : i x ( llm_win_id . d m row )
+    ^ ? & held ( llm_is_eog . d m x ) ( __dec_free d row F ) x
+}
+
+// A draw from the candidates the device kept of the row.
+@ __dec_kept inout Dec d i row → i {
+    : b held ( __dec_held d )
+    // (a NaN row: the host's insertion keeps NaN candidates in its own order —
+    // sample the row on the host, downloaded off the device)
+    ? ( llm_topk_nan . d m row ) {
+        ^ ? held ( __dec_free d row F ) ( sample_logits ( llm_logits_row_dl . d m row ) . d rng . d temp . d topk . d topp )
+    } {}
+    ? held {
+        : ( Vec LmCand ) c ( llm_topk_row . d m row )
+        : ~ i k 0
+        ~ < k ( vec_len [LmCand] c ) {
+            ? ( llm_is_eog . d m . ( vec_at [LmCand] c k ) id ) { ^ ( __dec_free d row F ) } {}
+            = k + k 1
+        }
+    } {}
+    ^ ( sample_topk_row . d m . d rng . d temp . d topp row )
+}
+
 @ __dec_draw inout Dec d i row → i {
+    : b held ( __dec_held d )
     ? . . d p on {
-        = . . d p hold < . d drawn . d least
-        = . d drawn + . d drawn 1
+        = . . d p hold held
         ^ ( lproc_draw . d p . d m . d rng . d temp . d topk . d topp row )
     } {}
-    ^ ( __dec_kept d ( sample_row . d m . d rng . d temp . d topk . d topp row ) row T )
+    ^ ? held ( __dec_free d row T ) ( sample_row . d m . d rng . d temp . d topk . d topp row )
 }
 
 // The device's argmax serves a greedy step unless the logits are adjusted.
@@ -175,7 +207,7 @@ $ `lproc.nu`
 // How many drafts of its own a step is worth: with `a` of them right, d drafts
 // give 1 + a + … + a^d tokens for d drafts and a verification, which costs
 // DEC_SELF_VERIFY steps. 0: they gain less than DEC_SELF_GAIN over a step
-// alone. (NURLLAMA_DRAFT holds.)
+// alone. (A number asked for holds.)
 : f DEC_SELF_VERIFY 1.2
 : f DEC_SELF_GAIN 1.02
 // … and what they have to promise, at nine of ten right, for the chain to read
@@ -184,7 +216,7 @@ $ `lproc.nu`
 : f DEC_SELF_START 1.1
 
 @ __dec_self_k Dec d f least → i {
-    ? >= ( __dec_k_env ) 0 { ^ . d k } {}
+    ? . d asked { ^ . d k } {}
     : f a / . d took . d tried
     : ~ i best 0
     : ~ f rate least
@@ -259,7 +291,7 @@ $ `lproc.nu`
             : ( Vec i ) one1 ( vec_new [i] )
             ( vec_push [i] one1 . d nxt )
             ( llm_eval_argmax m one1 0 1 . d pos )
-            = t1 ( __dec_kept d ( llm_win_id m 0 ) 0 F )
+            = t1 ( __dec_won d 0 )
         } {
             ? ( __dec_topkok d ) {
                 // (sampled: the device reduces the row to its top-k
@@ -267,14 +299,7 @@ $ `lproc.nu`
                 : ( Vec i ) one2 ( vec_new [i] )
                 ( vec_push [i] one2 . d nxt )
                 ( llm_eval_topk m one2 0 1 . d pos . d topk )
-                ? ( llm_topk_nan m 0 ) {
-                    // (a NaN row: the host's insertion keeps NaN candidates
-                    // in its own order — sample the row on the host,
-                    // downloaded off the device)
-                    = t1 ( __dec_kept d ( sample_logits ( llm_logits_row_dl m 0 ) . d rng . d temp . d topk . d topp ) 0 F )
-                } {
-                    = t1 ( __dec_kept d ( sample_topk_row m . d rng . d temp . d topp 0 ) 0 F )
-                }
+                = t1 ( __dec_kept d 0 )
             } {
                 ( llm_eval m . d nxt . d pos )
                 = t1 ( __dec_draw d 0 )
@@ -311,15 +336,8 @@ $ `lproc.nu`
     : ~ i bonus -1
     ~ < bonus 0 {
         : ~ i x 0
-        ? greedy { = x ( __dec_kept d ( llm_win_id m acc ) acc F ) } {
-            ? tok {
-                ? ( llm_topk_nan m acc ) {
-                    // (a NaN row: the host path samples it, downloaded)
-                    = x ( __dec_kept d ( sample_logits ( llm_logits_row_dl m acc ) . d rng . d temp . d topk . d topp ) acc F )
-                } {
-                    = x ( __dec_kept d ( sample_topk_row m . d rng . d temp . d topp acc ) acc F )
-                }
-            } { = x ( __dec_draw d acc ) }
+        ? greedy { = x ( __dec_won d acc ) } {
+            ? tok { = x ( __dec_kept d acc ) } { = x ( __dec_draw d acc ) }
         }
         ? & < acc kk == x ( vec_at [i] seq + acc 1 ) { = acc + acc 1 } { = bonus x }
     }

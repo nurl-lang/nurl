@@ -137,7 +137,10 @@ if [ "$BACKENDS" != cpu ]; then
         done
         [ $ran -ge 2 ] && [ $same = $ran ] && ok "$m, $k loops, $ran replies with its own drafts: the same text" || bad "$m, $k loops, its own drafts: $same of $ran"
     done; done
-    "$NL" logits "$WORK/f32.gguf" x --ctx 256 --gpus 0,1 2>&1 >/dev/null | grep -q 'runs on one device' && ok "two devices: refused" || bad "two devices"
+    # (--draft holds as NURLLAMA_DRAFT does, where the drafts would not pay)
+    NURLLAMA_LOOPS=2 "$NL" run "$WORK/f32.gguf" "Einstein" -n 200 --temp 0 --ctx 2048 --draft 3 2>&1 >/dev/null | grep -q 'drafts kept a step' && ok "--draft 3 at two loops: it drafts" || bad "--draft 3 at two loops"
+    NURLLAMA_DEQUANT=host env "${F32X[@]}" "$NL" logits "$WORK/hf" "$LONG" --ctx 2048 > "$WORK/o" 2>/dev/null; close "$WORK/o" "$WORK/hf.ref" 2e-5 && ok "a checkpoint made f32 on the host" || bad "a checkpoint with NURLLAMA_DEQUANT=host"
+    "$NL" logits "$WORK/f32.gguf" x --ctx 256 --gpus 0,0 2>&1 >/dev/null | grep -q 'runs on one device' && ok "two devices: refused" || bad "two devices"
 fi
 
 echo "[5/6] the loops a request asks for"

@@ -185,6 +185,28 @@ $ `src/pbf.nu`
         = off + off 1
         = k + k 1
     }
+    // the first rows alone, as a cut head's: the list's other rows stay out
+    = k 0
+    ~ < k ( vec_len [i] sizes ) {
+        : i n ( vec_at [i] sizes k )
+        : ( Vec f ) xv ( vec_new [f] )
+        : ~ i j 0
+        ~ < j * n cols { ( vec_push [f] xv - * 2.0 ( rng_u01 r ) 1.0 ) = j + j 1 }
+        : GkBuf x ( up kit xv )
+        : i few 32
+        : ( Vec f ) a ( product kit w x few cols n sk )
+        : ( Vec f ) b ( product kit w x rows cols n sk )
+        : ~ i wrong 0
+        = j 0
+        ~ < j * n few {
+            ? == ( vec_at [f] a j ) ( vec_at [f] b + * / j few rows % j few ) {} { = wrong + wrong 1 }
+            = j + j 1
+        }
+        : String m ( string_from `a few of its rows alone, positions at once: ` )
+        ( string_push_int m n )
+        ( expect == wrong 0 ( string_data m ) )
+        = k + k 1
+    }
     // a product
     = k 0
     ~ < k ( vec_len [i] sizes ) {

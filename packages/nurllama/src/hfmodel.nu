@@ -553,7 +553,8 @@ $ `deps/safetensor/src/safetensor.nu`
     ? >= bos 0 { ( gw_kv_u32 w `tokenizer.ggml.bos_token_id` bos ) } {}
     : i pad ( __hf_i cfg `pad_token_id` ( __hf_id_of vv ( __hf_tok_name tc `pad_token` ) ) )
     ? >= pad 0 { ( gw_kv_u32 w `tokenizer.ggml.padding_token_id` pad ) } {}
-    ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) )
+    // (one that says nothing leaves it to the split's own rule: tokenizer.nu)
+    ?? ( json_obj_get tc `add_bos_token` ) { T _b → { ( gw_kv_bool w `tokenizer.ggml.add_bos_token` ( __hf_b tc `add_bos_token` F ) ) } F → {} }
     ( gw_kv_bool w `tokenizer.ggml.add_eos_token` ( __hf_b tc `add_eos_token` F ) )
     // the chat template: chat_template.jinja, else tokenizer_config.json's
     : String tplp ( __hf_path dir `chat_template.jinja` )
