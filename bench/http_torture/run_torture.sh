@@ -96,7 +96,7 @@ _KIDS=""
 cleanup(){ kill $_KIDS 2>/dev/null; pkill -f "$NB" 2>/dev/null; pkill -f "$RB" 2>/dev/null; }
 trap cleanup EXIT INT TERM
 
-[ -n "$OHA" ] && [ -x "$OHA" ] || die "oha not found (cargo install oha)"
+[ -n "$OHA" ] && [ -x "$OHA" ] || die "oha not found (tools/install-oha.sh)"
 
 # ── build both servers ──────────────────────────────────────────────
 build() {

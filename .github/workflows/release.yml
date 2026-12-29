@@ -43,6 +43,7 @@ on:
         default: false
 
 permissions:
+  actions: read      # fetch the build jobs' artifacts
   contents: write    # create releases + upload assets
 
 env:
@@ -609,10 +610,10 @@ jobs:
         with:
           ref: ${{ env.BUILD_REF }}
 
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
+      - name: Fetch what the build jobs made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/fetch_artifacts.sh artifacts
 
       - name: Sign archives with minisign
         # Detached minisign signatures over every archive, so `minisign -V` (or

@@ -9,6 +9,10 @@ FROM scratch AS llvm
 FROM debian:bookworm-slim AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
+
+# (these images leave man pages out, and xz-utils' install warns of each of its
+# own that is missing: keep those)
+RUN echo 'path-include=/usr/share/man/man1/*xz*' > /etc/dpkg/dpkg.cfg.d/xz-man
 RUN apt-get update && apt-get install -y --no-install-recommends \
         zstd \
         libc6-dev \
@@ -162,7 +166,7 @@ FROM debian:bookworm-slim
 # stock `binutils` objcopy above is built for x86 only and cannot read a
 # foreign ELF, which is why the plain package is not enough. It is ~10 MB
 # against the ~100 MB of a full LLVM's tools for the same one command.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         libc6-dev \
         libgcc-12-dev \
         libsqlite3-dev \

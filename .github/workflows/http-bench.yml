@@ -93,9 +93,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Install oha (load generator)
-        # Pinned to the version the report header records. --locked keeps
-        # its dependency tree reproducible.
-        run: cargo install oha --version 1.8.0 --locked
+        # Pinned to the version the report header records.
+        run: tools/install-oha.sh
 
       - name: Record toolchain versions
         run: |
