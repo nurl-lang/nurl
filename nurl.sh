@@ -1211,17 +1211,20 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             # shellcheck disable=SC2046,SC2086
             if cc_run -O2 -g0 -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
                     -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_b.native.o.$$" \
-               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$" \
-               && cc_run -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
-                    -S "$_rt_b.probe.$$.ll" -o "$_rt_b.probe.$$.s" \
-               && ! grep -q nurl_simd128_native "$_rt_b.probe.$$.s"; then
-                mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
-                mv "$_rt_b.hot.bc.$$" "$_rt_b.hot.bc"
-            else
-                rm -f "$_rt_b.native.o.$$" "$_rt_b.hot.bc.$$"
-                : > "$_rt_b.hot.none"
+               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
+                # (That it passes them over is remembered; that one of the two
+                # did not compile is not, and the next build tries again.)
+                # shellcheck disable=SC2086
+                if cc_run -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
+                        -S "$_rt_b.probe.$$.ll" -o "$_rt_b.probe.$$.s" \
+                   && ! grep -q nurl_simd128_native "$_rt_b.probe.$$.s"; then
+                    mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
+                    mv "$_rt_b.hot.bc.$$" "$_rt_b.hot.bc"
+                else
+                    : > "$_rt_b.hot.none"
+                fi
             fi
-            rm -f "$_rt_b.probe.$$.ll" "$_rt_b.probe.$$.s"
+            rm -f "$_rt_b.native.o.$$" "$_rt_b.hot.bc.$$" "$_rt_b.probe.$$.ll" "$_rt_b.probe.$$.s"
         fi
         # (compiled against this machine's own headers: nothing to supply)
         _rt_compat=""

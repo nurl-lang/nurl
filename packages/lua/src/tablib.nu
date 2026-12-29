@@ -40,6 +40,14 @@ $ `vm.nu`
     ^ ( fail [i] co `object length is not an integer` )
 }
 
+// A table without a metatable: its elements move unseen.
+@ __is_plain Value v → b {
+    ^ ?? v {
+        Tab t → ?? . ( rc_get [Table] t ) meta { T _m → F F → T }
+        _ → F
+    }
+}
+
 @ __geti inout Vm vm Coroutine co Value t i k → !Value Value { ^ ( get_index vm co t @ Value { Int k } ) }
 
 @ __seti inout Vm vm Coroutine co Value t i k Value v → !i Value { ^ ( put_index vm co t @ Value { Int k } v ) }
@@ -57,6 +65,20 @@ $ `vm.nu`
             ? != n 3 { ^ ( fail [Ret] co `wrong number of arguments to 'insert'` ) } {}
             : i pos \ ( arg_int vm co b n 2 )
             ? >= # u64 - pos 1 # u64 e { ^ ( arg_error [Ret] vm co 2 `position out of bounds` ) } {}
+            : Value x ( mem_dup ( arg co b n 3 ) )
+            ? && ! ( is_nil x ) ( __is_plain t ) {
+                // (As one block, where nothing watches the elements move.)
+                ?? t {
+                    Tab r → {
+                        : Table tb ( rc_get [Table] r )
+                        ? <= e + 1 ( vec_len [Value] . tb arr ) {
+                            ( tab_set_int tb e x )
+                            ? ( tab_shift tb e pos ) { ^ ( none ) } {}
+                        } {}
+                    }
+                    _ → {}
+                }
+            } {}
             : ~ i k e
             ~ > k pos {
                 : Value v \ ( __geti vm co t - k 1 )
@@ -76,6 +98,12 @@ $ `vm.nu`
                 ? ! | == pos + size 1 & == size 0 == pos 0 { ^ ( arg_error [Ret] vm co 2 `position out of bounds` ) } {}
             } {}
             : Value old \ ( __geti vm co t pos )
+            ? & < pos size ( __is_plain t ) {
+                ?? t {
+                    Tab r → { ? ( tab_shift ( rc_get [Table] r ) pos size ) { = pos size } {} }
+                    _ → {}
+                }
+            } {}
             ~ < pos size {
                 : Value v \ ( __geti vm co t + pos 1 )
                 : i _x \ ( __seti vm co t pos v )

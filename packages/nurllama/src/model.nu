@@ -87,8 +87,10 @@ $ `nckern.nu`
 $ `dorykern.nu`
 $ `fattn_tc.nu`
 $ `experts.nu`
+$ `lahead.nu`
 $ `wstream.nu`
 $ `pbf.nu`
+$ `dflash.nu`
 $ `ple.nu`
 $ `tokenizer.nu`
 $ `stdlib/std/arc.nu`
@@ -857,9 +859,34 @@ $ `stdlib/core/slice.nu`
     f post_eps  // the eps of the norms after the attention and the FFN (eps elsewhere)
     f logit_scale  // the logits times this, before the soft cap (1: not scaled)
     // the FFN matrices of a dense model that do not fit the device (wstream.nu)
+    LoadAhead la  // a load's: what it takes next, made ready (lahead.nu)
     WStream ws
     PleStep ple_step  // a decode step's PLE rows, …
     PleAsker ple_ak  // … and who reads them
+    // A layer that attends a window of W positions keeps its last rows only
+    // (__lm_slide): `kwin` of them, __lm_kwin_of (0: every layer has a row
+    // a position), from position kbase[L] on.
+    i kwin
+    ( Vec i ) kbase
+    i kpos  // where the last evaluation ended
+    // A DFlash draft model (dflash.nu) beside this one: its file ("" none), the
+    // device that has room for it, or else the bytes it takes of this one's.
+    String df_path
+    GpuKit df_kit
+    i df_bytes
+    i spec_rows  // the positions a speculative step verifies, at most
+    // The layers whose inputs it reads, and where they go, position tap_lo's
+    // in row 0: those of the positions from tap_from on. (tap_hold: a prompt's
+    // pass has set them.)
+    ( Vec i ) tap_at
+    ( Vec GkBuf ) tap_to
+    i tap_from
+    i tap_lo
+    b tap_hold
+    i cur_pos  // the running evaluation's positions
+    i cur_n
+    ( Vec GpuPinned ) ksnap  // the rows a sequence goes on from at ksnap_pos (-1: none)
+    i ksnap_pos
 }
 
 // What a loaded model is and never changes: read without waiting for an
@@ -872,6 +899,7 @@ $ `stdlib/core/slice.nu`
     b bidir
     ( Vec i ) eog
     i serial  // this opening's number in the process: what it loaded is its own
+    ( Locked ? Dfl ) df  // its draft model
 }
 
 @ __lm_serial0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
@@ -1015,14 +1043,15 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( ple_reader0 ) ( vec_new [i] ) ( vec_new [i] ) ( __lm_q4s_none ) F
         ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] )
         ( gk_buf_none GK_F32 ) ( __lm_w_none ) ( __lm_w_none ) 0 -1 ( gk_buf_none GK_F32 ) F 0 F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( gpu_host_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) 0 0 3 ( __lm_nc_none ) ( __lm_do_none )
-        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) } )
+        F ( gk_buf_none GK_F32 ) ( vec_new [LmW] ) 0.0 1.0 ( la_none ) ( ws_none ) ( __lm_ple_step_none ) ( ple_asker0 ) 0 ( vec_new [i] ) 0
+        ( string_new ) ( gk_none ) 0 + LM_MTP_MAX 1 ( vec_new [i] ) ( vec_new [GkBuf] ) 0 0 F 0 0 ( vec_new [GpuPinned] ) -1 } )
 }
 
 // A handle on the engine in `lk`, which has loaded.
 @ __lm_handle ( Locked LlmImpl ) lk → Llm {
     : i sn + ( locked_take [i] g_lm_serial ) 1
     ( locked_restore [i] g_lm_serial sn )
-    : LlmInfo inf ( locked_apply [LlmImpl LlmInfo] lk \ inout LlmImpl m → LlmInfo { ^ @ LlmInfo { ( Tok_share . m tok ) . m n_vocab . m n_ctx . m mask_id . m bidir ( vec_clone [i] . m eog ) sn } } )
+    : LlmInfo inf ( locked_apply [LlmImpl LlmInfo] lk \ inout LlmImpl m → LlmInfo { ^ @ LlmInfo { ( Tok_share . m tok ) . m n_vocab . m n_ctx . m mask_id . m bidir ( vec_clone [i] . m eog ) sn ( locked_new [? Dfl] @ ?Dfl { F } ) } } )
     ^ @ Llm { ( Locked_share [LlmImpl] lk ) ( arc_new [LlmInfo] inf ) }
 }
 
@@ -1290,7 +1319,7 @@ $ `stdlib/core/slice.nu`
 
 // The weight in `blk` (its first `nb` bytes): as bytes, and for f32 / f16
 // as floats / halves too.
-@ __lm_w_of GkBuf blk i gt i nb → LkW { ^ ( __lm_w_at blk 0 gt nb ) }
+@ __lm_w_of GkBuf blk i gt i nb → LkW { ^ ( lk_w_at blk 0 gt nb ) }
 
 // `raw` (host f32 bytes) onto the device, as an f32 weight.
 @ __lm_up_f32 inout LlmImpl m ( Vec u ) raw → LkW {
@@ -1315,6 +1344,7 @@ $ `stdlib/core/slice.nu`
     }
     : i ti ( gguf_find_tensor gg name )
     ? < ti 0 { ^ ( lk_w_none ) } {}
+    ( la_at . m la gg ti )
     : ~ i gt -1
     : ~ i nb -1
     : ~ i ne0 0
@@ -1534,7 +1564,7 @@ $ `stdlib/core/slice.nu`
             : i sb ( vec_at [i] . . m xc stride p )
             : GkBuf pool ( vec_at [GkBuf] . . m xc pool p )
             = ok & ok ( gk_dbuf_copy . m kit ( gk_buf_view pool / * t sb 4 / sb 4 ) ( gk_buf_view pool / * s sb 4 / sb 4 ) )
-            : b _w ( vec_set [LkW] . . m xc slotw + * t 3 p ( __lm_w_at pool * t sb ( vec_at [i] . . m xc pgt p ) sb ) )
+            : b _w ( vec_set [LkW] . . m xc slotw + * t 3 p ( lk_w_at pool * t sb ( vec_at [i] . . m xc pgt p ) sb ) )
             = p + p 1
         }
         ? ok {} {
@@ -2447,6 +2477,7 @@ $ `stdlib/core/slice.nu`
     ? < ti 0 { ^ ( __lm_upload m gg name ) } {}
     : GgufTensor t ( __lm_tensor gg ti )
     ? ( __lm_packs m gg t ) {} { ^ ( __lm_upload m gg name ) }
+    ( la_at . m la gg ti )
     : i nb ( lk_pbf_bytes . t nbytes )
     : LmRoom was ( __lm_room m )
     ?? ( __lm_pack_try m gg t nb ) {
@@ -3690,6 +3721,7 @@ $ `stdlib/core/slice.nu`
 // question.
 @ llm_mtp_misfit Gguf gg Gguf g2 b stacked → String {
     : s arch ( gguf_kv_str_or gg `general.architecture` `` )
+    ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) { ^ ( df_misfit gg g2 LM_TOPK_MAX ) } {}
     ? ( llm_mtp_apart arch ) {} { ^ ( string_from `the model has no MTP file of its own` ) }
     ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) arch ) {} { ^ ( string_from `another architecture than the model's` ) }
     // (the model's own layers: a file with its MTP block inside counts it)
@@ -3888,6 +3920,10 @@ $ `stdlib/core/slice.nu`
     ^ ? ( string_ends_with name `.ffn_down.weight` ) + * L 3 WS_DOWN -1
 }
 
+// The pieces of memory of `cap` bytes the matrices that stream take: one
+// each, or none where they are of several sizes.
+@ __lm_ws_mems LlmImpl m → i { ^ ? . . m ws on . . m ws mems 0 }
+
 @ __lm_ws_wants LlmImpl m i w → b { ^ & >= w 0 == 1 ( __lm_l_i . . m ws want w 0 ) }
 
 // A model of `total` bytes (weights, caches at `pctx` positions, scratch) on
@@ -3903,10 +3939,10 @@ $ `stdlib/core/slice.nu`
     = need + need * * * WS_CHUNKS LM_CHUNK . m xw 4
     ? ctx_max {
         : i mctx ( __lm_kv_i gg ( gguf_kv_str_or gg `general.architecture` `` ) `context_length` 2048 )
-        : i more - ? < mctx 32768 mctx 32768 pctx
+        : i most ? < mctx 32768 mctx 32768
         : ~ i L 0
-        ~ & > more 0 < L nl {
-            ? ( __lm_lin m L ) {} { = need + need * * 4 more ( __lm_l_kvd m L ) }
+        ~ & > most pctx < L nl {
+            ? ( __lm_lin m L ) {} { = need + need * * 4 - ( __lm_kv_rows m L most ) ( __lm_kv_rows m L pctx ) ( __lm_l_kvd m L ) }
             = L + L 1
         }
     } {}
@@ -3956,6 +3992,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F em }
     } {}
     = . . m ws cap cap
+    = . . m ws mems ? == ram * cap ( vec_len [i] pick ) ( vec_len [i] pick ) 0
     = k 0
     ~ < k ( ws_slots pick ) {
         : GkBuf b ( gk_dbuf_new . m kit / + cap 3 4 GK_F32 )
@@ -3973,7 +4010,9 @@ $ `stdlib/core/slice.nu`
 // (__lm_ws_open).
 @ __lm_ws_take inout LlmImpl m Gguf gg i w s name → LmW {
     : LkW none ( lk_w_none )
-    : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg name ) )
+    : i ti ( gguf_find_tensor gg name )
+    ( la_at . m la gg ti )
+    : GgufTensor t ( __lm_tensor gg ti )
     : i nb ( __lm_tt_bytes m gg t )
     : i gt ? ( __lm_packs m gg t ) LK_PBF . t gtype
     : i nw ( ws_words nb )
@@ -4008,7 +4047,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_ws_keep inout LlmImpl m Gguf gg GgufTensor t i w GkBuf s0 i gt i nb LkW lists → LmW {
     : LkW none ( lk_w_none )
     : i nw ( ws_words nb )
-    : GpuPinned mem ( gk_pinned . m kit * 4 nw )
+    : GpuPinned mem ( la_mem . m la . m kit * 4 nw )
     : ~ b ok ( gpu_pinned_ok mem )
     ? ok {
         : ~ ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
@@ -4017,7 +4056,7 @@ $ `stdlib/core/slice.nu`
     } {}
     ? ok {} { = . m alloc_failed T ^ @ LmW { none 0 } }
     ( gguf_tensor_dontneed gg t 0 . t nbytes )
-    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt mem ( mem_dup . lists aux ) ( mem_dup . lists f ) } )
+    ( vec_push [WsUnit] . . m ws units @ WsUnit { / w 3 % w 3 nb gt . t d1 mem ( mem_dup . lists aux ) ( mem_dup . lists f ) } )
     : ~ LkW kw ( __lm_w_of s0 gt nb )
     ? == gt LK_PBF { = . kw aux ( mem_dup . lists aux ) = . kw f ( mem_dup . lists f ) } {}
     ^ @ LmW { kw 0 }
@@ -4042,8 +4081,13 @@ $ `stdlib/core/slice.nu`
     : ~ ( Vec WsUnit ) stay ( vec_new [WsUnit] )
     // (left free: a prompt's store, what the caller asked for, and slack for
     // the pool)
-    : i spare - - - ( __lm_mem_free m ) * * * WS_CHUNKS LM_CHUNK . m xw 4 g_lm_reserve 268435456
+    : i spare - - - ( __lm_mem_free m ) * * * WS_CHUNKS LM_CHUNK . m xw 4 + g_lm_reserve . m df_bytes 134217728
     : ~ i nb ? | . . m ws asked < spare cap 0 / spare cap
+    ? ( _lm_verbose ) {
+        : String fm ( string_from `[nurllama] behind the load: ` )
+        ( string_push_int fm / ( __lm_mem_free m ) 1048576 ) ( string_push_str fm ` MiB free, matrices back on the device: ` ) ( string_push_int fm nb )
+        ( nurl_eprintln ( string_data fm ) )
+    } {}
     ? > nb nu { = nb nu } {}
     : ( Vec i ) back ( vec_zeroed [i] nu )
     : ~ i j 0
@@ -4070,7 +4114,7 @@ $ `stdlib/core/slice.nu`
             ( vec_set [i] . . m ws at + * . x L 3 . x k u )
             ( __lm_ws_put m x ( __lm_w_of ( gk_buf_view ( vec_at [GkBuf] . . m ws slot % u ( vec_len [GkBuf] . . m ws slot ) ) 0 ( ws_words . x nb ) ) . x gt . x nb ) )
             = total + total . x nb
-            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) ( mem_dup . x starts ) } )
+            ( vec_push [WsUnit] stay @ WsUnit { . x L . x k . x nb . x gt . x rows ( gpu_pinned_share . x mem ) ( mem_dup . x aux ) ( mem_dup . x starts ) } )
         }
         = j + j 1
     }
@@ -4084,6 +4128,7 @@ $ `stdlib/core/slice.nu`
     = j 0
     ~ < j ( vec_len [GkBuf] . . m ws slot ) {
         ( vec_push [i] . . m ws held -1 )
+        ( vec_push [i] . . m ws whole 0 )
         ( vec_push [GkXfer] . . m ws way ( gk_xfer . m kit ( vec_new [GkPinCopy] ) ( vec_new [GkPinCopy] ) ) )
         = j + j 1
     }
@@ -4092,6 +4137,13 @@ $ `stdlib/core/slice.nu`
     ( string_push_str sm ` of its FFN matrices (` )
     ( string_push_int sm / total 1048576 )
     ( string_push_str sm ` MiB) stay in RAM and pass through it at every step` )
+    // (NURLLAMA_STREAM_CPU=N: the CPU's sixteenths, 0 none)
+    ( ws_trial . m kit . m ws ( __lm_env_int0 `NURLLAMA_STREAM_CPU` ) )
+    ? > . . m ws cpu 0 {
+        ( string_push_str sm `, but the ` )
+        ( string_push_int sm . . m ws cpu )
+        ( string_push_str sm ` sixteenths of their rows that the CPU multiplies there` )
+    } {}
     ( nurl_eprintln ( string_data sm ) )
 }
 
@@ -4099,12 +4151,24 @@ $ `stdlib/core/slice.nu`
 // matrix k, if it streams, and behind them.
 : i LM_WS_CUT 1099511627776
 
+: i WS_USE 0
+: i WS_DONE 1
+: i WS_PART 2  // … of the device's rows only
+: i WS_ASK 4
+: i WS_GET 5
+
 @ __lm_ws_mark inout LlmImpl m ( Vec GkLaunch ) p i L i k b over → v {
-    ? . . m ws on {} { ^ }
-    : i u ( __lm_l_i . . m ws at + * L 3 k -1 )
+    : i u ( __lm_ws_unit m L k )
     ? < u 0 { ^ } {}
+    ( __lm_ws_turn m p u ? over WS_DONE WS_USE )
+}
+
+// Layer L's matrix k as a unit of the stream (-1: it stays on the device).
+@ __lm_ws_unit LlmImpl m i L i k → i { ^ ? . . m ws on ( __lm_l_i . . m ws at + * L 3 k -1 ) -1 }
+
+@ __lm_ws_turn inout LlmImpl m ( Vec GkLaunch ) p i u i what → v {
     ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
-    ( vec_push [i] . m pl_cdev - 0 + LM_WS_CUT + * 2 u ? over 1 0 )
+    ( vec_push [i] . m pl_cdev - 0 + LM_WS_CUT + * 8 u what )
     ( vec_push [GkBuf] . m pl_csrc ( gk_buf_none GK_F32 ) )
     ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
 }
@@ -4403,7 +4467,235 @@ $ `stdlib/core/slice.nu`
         ^ ?? ( __llm_load m path weights want_ctx plain ) { T _ → ( string_new ) F e → e }
     } )
     ? > ( string_len why ) 0 { ^ @ !Llm String { F why } } {}
-    ^ @ !Llm String { T ( __lm_handle lk ) }
+    : Llm h ( __lm_handle lk )
+    ( __lm_df_attach h )
+    ^ @ !Llm String { T h }
+}
+
+// ── a draft model beside it (dflash.nu) ─────────────────────────────────
+
+// Is the file given for drafts (llm_set_mtp_file) a DFlash model for this
+// one? Where it goes is settled here, before the devices are planned.
+@ __lm_df_find inout LlmImpl m Gguf gg b off → v {
+    : String f ( locked_get [String] g_lm_mtp_file )
+    ? | | | off == 0 ( string_len f ) != 0 ( nurl_str_eq ( string_data f ) `off` ) ! . m warp { ^ } {}
+    ? | | . m hybrid . m bidir ( __lm_has_st m ) { ^ } {}
+    ?? ( gguf_open ( string_data f ) ) {
+        T g2 → {
+            ? != 0 ( nurl_str_eq ( gguf_kv_str_or g2 `general.architecture` `` ) `dflash` ) {} { ^ }
+            : String why ( df_misfit gg g2 LM_TOPK_MAX )
+            ? > ( string_len why ) 0 { ( __lm_draft_note ( string_data f ) ( string_data why ) ) ^ } {}
+            = . m df_path ( string_clone f )
+            = . m spec_rows ( gguf_kv_int_or g2 `dflash.block_size` 1 )
+            : i need ( df_need ( string_data f ) )
+            = . m df_kit ( llm_spare_kit need )
+            = . m df_bytes ? ( gk_ok . m df_kit ) 0 need
+        }
+        F _ → {}
+    }
+}
+
+@ __lm_draft_note s path s what → v {
+    : String n ( string_from `[nurllama] draft model ` )
+    ( string_push_str n ( string_data ( path_basename path ) ) )
+    ( string_push_str n `: ` )
+    ( string_push_str n what )
+    ( nurl_eprintln ( string_data n ) )
+}
+
+// The draft model loaded and wired to `h`, which has loaded with it in mind.
+// One that does not load is left off: drafts are an extra.
+@ __lm_df_attach Llm h → v {
+    : String path ( locked_apply [LlmImpl String] . h l \ inout LlmImpl m → String { ^ ( string_clone . m df_path ) } )
+    : GpuKit kit ( locked_apply [LlmImpl GpuKit] . h l \ inout LlmImpl m → GpuKit { ^ ? ( gk_ok . m df_kit ) ( GpuKit_share . m df_kit ) ( GpuKit_share . m kit ) } )
+    ? == ( string_len path ) 0 { ^ } {}
+    ( __lm_prof_kit kit )
+    ?? ( df_open kit ( string_data path ) ) {
+        T d → {
+            : ( Vec i ) taps ( df_taps . d gg )
+            : ( Vec GkBuf ) to ( vec_new [GkBuf] )
+            : ~ i k 0
+            ~ < k ( vec_len [GkBuf] . d in ) {
+                : GkBuf b ( vec_at [GkBuf] . d in k )
+                ( vec_push [GkBuf] to ( gk_buf_view b 0 ( gk_buf_len b ) ) )
+                = k + k 1
+            }
+            ( gk_async kit T )
+            : ~ String note ( string_from `on ` )
+            ( string_push_str note ( gpu_name ( gk_gpu kit ) ) )
+            ( __lm_draft_note ( string_data path ) ( string_data note ) )
+            ( locked_set [? Dfl] . ( arc_get [LlmInfo] . h info ) df @ ?Dfl { T d } )
+            ( locked_update [LlmImpl] . h l \ inout LlmImpl m → v {
+                = . m tap_at ( vec_clone [i] taps )
+                = . m tap_to ( vec_new [GkBuf] )
+                : ~ i j 0
+                ~ < j ( vec_len [GkBuf] to ) {
+                    : GkBuf b ( vec_at [GkBuf] to j )
+                    ( vec_push [GkBuf] . m tap_to ( gk_buf_view b 0 ( gk_buf_len b ) ) )
+                    = j + j 1
+                }
+            } )
+        }
+        F e → { ( __lm_draft_note ( string_data path ) ( string_data e ) ) }
+    }
+}
+
+// The block a drafter proposes: the token it goes on from and the drafts (0:
+// there is no drafter).
+@ llm_df_block Llm h → i {
+    ^ ( locked_apply [? Dfl i] . ( arc_get [LlmInfo] . h info ) df \ inout ? Dfl o → i { ^ ?? o { T d → . d block F → 0 } } )
+}
+
+// Its context goes on: `rows` positions from `pos`, whose hidden states the
+// last evaluation left.
+@ llm_df_feed Llm h i rows i pos → v {
+    ? < rows 1 { ^ } {}
+    : LmGpuHold _g ( __lm_gpu_hold )
+    : b _ok ( locked_apply [? Dfl b] . ( arc_get [LlmInfo] . h info ) df \ inout ? Dfl o → b {
+        ^ ?? o { T d → ( df_feed d rows pos ) F → T }
+    } )
+}
+
+// The drafts behind `tok`, the token of position `pos`, which nobody has
+// evaluated yet. Fewer than a block's, or none, where the device failed.
+@ llm_df_draft Llm h i tok i pos → ( Vec i ) {
+    : ( Locked ? Dfl ) dl . ( arc_get [LlmInfo] . h info ) df
+    : ~ i n 0
+    : ~ i mask 0
+    : ~ i k 0
+    ( locked_update [? Dfl] dl \ inout ? Dfl o → v { ?? o { T d → { = n . d block = mask . d mask = k . d topk } F → {} } } )
+    : ~ ( Vec i ) out ( vec_new [i] )
+    ? == n 0 { ^ out } {}
+    : ~ ( Vec u ) emb ( vec_new [u] )
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_df_rows m tok mask n emb ) } )
+    : GkBuf rows ( __lm_df_run dl emb pos )
+    ? ( gk_buf_ok rows ) {} { ^ out }
+    : ( Vec i ) ids ( vec_zeroed [i] * n k )
+    : ~ ( Vec f ) vals ( vec_zeroed [f] * n k )
+    ( __lm_with h \ inout LlmImpl m → v { ? ( __lm_df_head m rows n k ids vals ) {} { ( vec_clear [f] vals ) } } )
+    ? == ( vec_len [f] vals ) * n k {} { ^ out }
+    ( locked_update [? Dfl] dl \ inout ? Dfl o → v { ?? o { T d → { = out ( df_walk d tok ids vals k ) } F → {} } } )
+    ^ out
+}
+
+// The block run on its device: its output rows (none: it failed).
+@ __lm_df_run ( Locked ? Dfl ) dl ( Vec u ) emb i pos → GkBuf {
+    : LmGpuHold _g ( __lm_gpu_hold )
+    ^ ( locked_apply [? Dfl GkBuf] dl \ inout ? Dfl o → GkBuf {
+        ?? o {
+            T d → { ? ( df_block d ( slice_from_vec [u] emb ) pos ) { ^ ( gk_buf_view . d xn 0 * . d block . d ne ) } {} }
+            F → {}
+        }
+        ^ ( gk_buf_none GK_F32 )
+    } )
+}
+
+// The embeddings of a block: `tok`'s and n − 1 mask tokens'.
+@ __lm_df_rows inout LlmImpl m i tok i mask i n inout ( Vec u ) out → v {
+    : i ne . m n_embd
+    : ~ ( Vec u ) mr ( vec_new [u] )
+    ?? ( gguf_dequant_range . m gg . m embd_idx * tok ne ne ) { T r → { ( vec_extend [u] out r ) } F _ → {} }
+    ?? ( gguf_dequant_range . m gg . m embd_idx * mask ne ne ) { T r → { = mr r } F _ → {} }
+    : ~ i k 1
+    ~ < k n { ( vec_extend [u] out mr ) = k + k 1 }
+    : b _z ( vec_resize_zeroed [u] out * * n ne 4 )
+}
+
+// The head over a drafter's n output rows: the k best tokens of each.
+@ __lm_df_head inout LlmImpl m GkBuf rows i n i k ( Vec i ) ids inout ( Vec f ) vals → b {
+    : i ne . m n_embd
+    ? ( gk_dbuf_copy . m kit ( gk_buf_view . m xnd 0 * n ne ) rows ) {} { ^ F }
+    = . m x8_ptr 0
+    = . m g8_ptr 0
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    ? & & ( __lm_mv m . m w_output 0 . m xnd 0 . m logitsd . m n_vocab ne n p ) ( lk_topk . m kit . m warp . m logitsd . m topk_id_d . m topk_val_d . m n_vocab n k p ) ( lk_run p ) {} { ^ F }
+    ^ & ( gk_dbuf_download_i . m kit ( gk_buf_view . m topk_id_d 0 * n k ) ids ) ( gk_dbuf_download . m kit ( gk_buf_view . m topk_val_d 0 * n k ) vals )
+}
+
+// Does the CPU take rows of layer L's matrix k in an evaluation of `count`
+// positions? In a reply's step, and in a verification. Not in a prompt's
+// chunk, however short: the layer's other chunks read all the rows, and those
+// left out would have to follow.
+@ __lm_ws_shares LlmImpl m i L i k i count → b {
+    ? & & > . . m ws cpu 0 <= count WC_POS < . m lm_L1 0 {} { ^ F }
+    : i u ( __lm_ws_unit m L k )
+    ^ & >= u 0 == 8 . ( vec_at [WsUnit] . . m ws units u ) gt
+}
+
+// y ← W · x for it: the CPU's rows and the device's at the same time, then
+// both in y.
+@ __lm_ws_mv inout LlmImpl m inout ( Vec GkLaunch ) p i L i k LmW w GkBuf x GkBuf y i rows i cols i count → b {
+    : GpuKit kit . m kit
+    : i u ( __lm_ws_unit m L k )
+    : i g ( ws_gpu_rows . m ws u )
+    : GkBuf xt ( mem_dup ( vec_at [GkBuf] . . m ws dev 0 ) )
+    : GkBuf y1 ( mem_dup ( vec_at [GkBuf] . . m ws dev 1 ) )
+    : GkBuf y2 ( mem_dup ( vec_at [GkBuf] . . m ws dev 2 ) )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `xt` xt ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `count` count )
+    : ~ b ok ( _lk_rec kit c `nl_ws_columns` `if (gid < cols * 16) { long long q = gid % 16; ST(xt, gid, q < count ? LD(x, q * cols + gid / 16) : 0.0f); }` ( gk_grid * cols WC_POS 256 ) 256 p )
+    ( __lm_ws_turn m p u WS_ASK )
+    ( __lm_ws_turn m p u + WS_PART WS_USE )
+    = ok & ok ( __lm_mv m w 0 x 0 y1 g cols count p )
+    ( __lm_ws_turn m p u + WS_PART WS_DONE )
+    ( __lm_ws_turn m p u WS_GET )
+    : ~ GkCall j ( gk_call_new )
+    ( gk_call_dev_in j `a` y1 ) ( gk_call_dev_in j `b` y2 ) ( gk_call_dev j `y` y )
+    ( gk_call_i64 j `g` g ) ( gk_call_i64 j `rows` rows ) ( gk_call_i64 j `count` count )
+    ^ & ok ( _lk_rec kit j `nl_ws_join` `if (gid < rows * count) { long long r = gid % rows; long long q = gid / rows; ST(y, gid, r < g ? LD(a, q * g + r) : LD(b, (r - g) * 16 + q)); }` ( gk_grid * rows count 256 ) 256 p )
+}
+
+// y ← W · x, W layer L's matrix k: from the stream, shared with the CPU or
+// not, or from the device.
+@ __lm_ws_mul inout LlmImpl m inout ( Vec GkLaunch ) p i L i k LmW w GkBuf x GkBuf y i rows i cols i count → b {
+    ? ( __lm_ws_shares m L k count ) { ^ ( __lm_ws_mv m p L k w x y rows cols count ) } {}
+    ( __lm_ws_mark m p L k F )
+    : b ok ( __lm_mv m w 0 x 0 y rows cols count p )
+    ( __lm_ws_mark m p L k T )
+    ^ ok
+}
+
+// Host's turns of a recorded plan: the layer input `k` a drafter reads goes to
+// it.
+: i LM_TAP_CUT 2199023255552
+
+@ __lm_tap_mark inout LlmImpl m ( Vec GkLaunch ) p i L i count → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] . m tap_at ) {
+        ? == ( vec_at [i] . m tap_at k ) L {
+            ( vec_push [i] . m pl_cut ( vec_len [GkLaunch] p ) )
+            ( vec_push [i] . m pl_cdev - 0 + LM_TAP_CUT k )
+            ( vec_push [GkBuf] . m pl_csrc ( gk_buf_view . m xd 0 * count . m n_embd ) )
+            ( vec_push [GkBuf] . m pl_cdst ( gk_buf_none GK_F32 ) )
+        } {}
+        = k + k 1
+    }
+}
+
+// (positions before tap_from, or past the room there is, are nobody's)
+@ __lm_tap_take LlmImpl m i k GkBuf src → b {
+    : i ne . m n_embd
+    : i a ? > . m tap_from . m cur_pos - . m tap_from . m cur_pos 0
+    : i at - + . m cur_pos a . m tap_lo
+    : GkBuf to ( vec_at [GkBuf] . m tap_to k )
+    ? | | >= a . m cur_n < at 0 > * + at - . m cur_n a ne ( gk_buf_len to ) { ^ T } {}
+    ^ ( gk_dbuf_copy . m kit ( gk_buf_view to * at ne * - . m cur_n a ne ) ( gk_buf_view src * a ne * - . m cur_n a ne ) )
+}
+
+// A prompt's pass over `count` positions from pos0: of their hidden states a
+// drafter wants the last `win`. The first of them (-1: no drafter).
+@ __lm_tap_range Llm h i count i pos0 → i {
+    : ~ i from -1
+    ( locked_update [LlmImpl] . h l \ inout LlmImpl m → v {
+        ? > ( vec_len [GkBuf] . m tap_to ) 0 {
+            : i win / ( gk_buf_len ( vec_at [GkBuf] . m tap_to 0 ) ) . m n_embd
+            = from ? > count win - + pos0 count win pos0
+            = . m tap_from from
+            = . m tap_lo from
+            = . m tap_hold T
+        } {}
+    } )
+    ^ from
 }
 
 // The model at `path` into the engine `m`.
@@ -4950,6 +5242,7 @@ $ `stdlib/core/slice.nu`
         T ss → { ? | >= ( stset_find ss `lm_head.weight` ) 0 >= ( stset_find ss `lm_head.trellis` ) 0 { = tied F } {} }
         F → {}
     }
+    ( __lm_df_find m gg mtp_off )
     // the devices, and across several each layer's (after the chunk mode:
     // every device's set starts with it)
     // (an MTP file's block is left off where the context takes the whole
@@ -4958,6 +5251,7 @@ $ `stdlib/core/slice.nu`
         T _ → {}
         F e → { ^ @ !v String { F e } }
     }
+    ? & . m warp ! ( __lm_has_st m ) { = . m la ( la_start . m kit gg ( __lm_ws_mems m ) * 4 ( ws_words . . m ws cap ) ) } {}
     ? & & & . m warp ! ( __lm_has_st m ) == . m n_expert 0 != 0 & arena_mode 1 {
         : String mpre ( __lm_tname . m n_layer `` )
         // (an arena a device: each takes its layers' tensors, the first
@@ -5275,6 +5569,7 @@ $ `stdlib/core/slice.nu`
     }
 
     ( __lm_lp `weights_upload` )
+    = . m la ( la_none )
     // (what the arena did not hand out stays unused; later blocks are
     // their own)
     ? & > . m arena_len 0 ( _lm_verbose ) {
@@ -5348,13 +5643,16 @@ $ `stdlib/core/slice.nu`
             // (qwen4exp's MTP block is a QSA layer: its indexer's rows too)
             ? & & == cd 0 >= . m mtp_L 0 ( __lm_picks m ) { = per_pos + per_pos ( __lm_pick_bytes m ) } {}
             : ~ i nlin 0
+            : ~ i wins 0  // the sliding layers' rows, whatever the context
             : ~ i L2 0
             ~ < L2 . m n_layer {
                 ? == ( __lm_ldev m L2 ) cd {
                     ? ! ( __lm_lin m L2 ) {
                         = nfull + nfull 1
                         : i kvd2 ( __lm_l_kvd m L2 )
-                        = per_pos + per_pos * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        : i rb2 * ? . m mla 1 2 ? . m kv16 ( lk_kv_row_bytes . m kvt kvd2 ) * 4 kvd2
+                        : i rows2 ? . m kv16 ( __lm_kv_rows m L2 model_ctx ) model_ctx
+                        ? < rows2 model_ctx { = wins + wins * rows2 rb2 } { = per_pos + per_pos rb2 }
                         // (qwen4exp's QSA layers: the indexer's raw key a
                         // position and pooled key a block of qkp)
                         ? ( __lm_picks m ) { = per_pos + per_pos ( __lm_pick_bytes m ) } {}
@@ -5382,7 +5680,7 @@ $ `stdlib/core/slice.nu`
             // (+ the DeltaNet states and their snapshot, allocated below)
             : i ssm_cd ( __lm_ssm_cdim m )
             : i st_bytes ? . m hybrid * * + 8 ? ( __lm_drafts m ) * 4 LM_MTP_MAX 0 nlin + * - . m ssm_kconv 1 ssm_cd * * . m ssm_nv . m ssm_dk . m ssm_dv 0
-            : i reserve + + * 576 1048576 st_bytes ? == cd 0 g_lm_reserve 0
+            : i reserve + + + * 576 1048576 st_bytes wins ? == cd 0 + g_lm_reserve . m df_bytes 0
             // (a MoE's routed experts load after this — __lm_experts — and
             // whole they are this device's layers' expert stacks: what the
             // context may not take; a tenth of them more for __lm_experts'
@@ -5528,6 +5826,17 @@ $ `stdlib/core/slice.nu`
         } {}
     } {}
     : i kvel ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvdim ) 3 4 * . m n_ctx kvdim
+    // (rows are moved as words: a row of a compact type that is none keeps
+    // its layer whole)
+    ? & & . m kv16 > . m swa_window 0 < ( __lm_kwin_of . m swa_window ) . m n_ctx {
+        = . m kwin ( __lm_kwin_of . m swa_window )
+        = L 0
+        ~ < L . m n_layer {
+            ( vec_push [i] . m kbase 0 )
+            ? != 0 % ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) ) 4 { = . m kwin 0 } {}
+            = L + L 1
+        }
+    } {}
     // qwen35: a KV cache only for the full-attention layers; a DeltaNet layer
     // keeps its conv inputs and its recurrent state instead (a few hundred
     // KB, whatever the context).
@@ -5557,16 +5866,18 @@ $ `stdlib/core/slice.nu`
             ( vec_push [GkBuf] . m rec_slots ? ( __lm_drafts m ) ( __lm_scratch m * * * LM_MTP_MAX . m ssm_nv . m ssm_dk . m ssm_dv ) ( gk_buf_none GK_F32 ) )
         } {
             : i kvd ( __lm_l_kvd m L )
-            : i kvelL ? . m kv16 / + * . m n_ctx ( lk_kv_row_bytes . m kvt kvd ) 3 4 * . m n_ctx kvd
+            : b slides ( __lm_slides m L )
+            : i rowsL ? slides . m kwin . m n_ctx
+            : i kvelL ? . m kv16 / + * rowsL ( lk_kv_row_bytes . m kvt kvd ) 3 4 * rowsL kvd
             : i kvpbL ? . m kv16 ( lk_kv_row_bytes . m kvt kvd ) * kvd 4
-            ( vec_push [GkBuf] . m kcache ? . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 0 ( vec_len [GkBuf] . m kcache ) ) )
+            ( vec_push [GkBuf] . m kcache ? | slides . m mla ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 0 ( vec_len [GkBuf] . m kcache ) ) )
             // MLA: the latent row is the key AND the value — one cache
             ? . m mla {
                 ( vec_push [GkBuf] . m vcache ( gk_buf_none GK_F32 ) )
                 : b full ( lk_w_ok . ( vec_at [LmW] . m idx_k L ) w )
                 ( vec_push [GkBuf] . m idx_kcache ? full ( __lm_scratch m * . m n_ctx . m idx_hd ) ( gk_buf_none GK_F32 ) )
             } {
-                ( vec_push [GkBuf] . m vcache ( __lm_ctx_buf m kvelL kvpbL 0 1 ( vec_len [GkBuf] . m vcache ) ) )
+                ( vec_push [GkBuf] . m vcache ? slides ( __lm_scratch m kvelL ) ( __lm_ctx_buf m kvelL kvpbL 0 1 ( vec_len [GkBuf] . m vcache ) ) )
             }
             ? . m hybrid {
                 ( vec_push [GkBuf] . m conv_state ( gk_buf_none GK_F32 ) )
@@ -5673,7 +5984,7 @@ $ `stdlib/core/slice.nu`
         }
     } {}
     // (a speculative step verifies up to LM_MTP_MAX drafts + 1 at once)
-    : i logit_rows ? . m bidir LM_CHUNK + LM_MTP_MAX 1
+    : i logit_rows ? . m bidir LM_CHUNK . m spec_rows
     = . m logitsd ( __lm_scratch m * logit_rows . m n_vocab )
     = . m logits_host ( gpu_host_alloc * * logit_rows . m n_vocab 4 )
     // (the device argmax buffers: every model's greedy decode uses them)
@@ -5682,7 +5993,7 @@ $ `stdlib/core/slice.nu`
     = . m amid_v ( vec_zeroed [i] LM_CHUNK )
     = . m amprob_h ( gpu_host_alloc * LM_CHUNK 4 )
     // (the device top-k buffers: a sampled step's candidates, mode 4)
-    : i tkcap * + LM_MTP_MAX 1 LM_TOPK_MAX
+    : i tkcap * . m spec_rows LM_TOPK_MAX
     = . m topk_id_d ( gk_buf_view_as ( __lm_scratch m * tkcap 2 ) 0 tkcap GK_I64 )
     = . m topk_val_d ( __lm_scratch m tkcap )
     = . m topk_id_v ( vec_zeroed [i] tkcap )
@@ -5976,6 +6287,7 @@ $ `stdlib/core/slice.nu`
             ( nurl_eprintln ( string_data pm ) )
             ? ( gk_prof_on ) {
                 ( gk_prof_report . m kit )
+                ? ( gk_ok . m df_kit ) { ( gk_prof_report . m df_kit ) } {}
                 // (a split's other devices: each its own kit, its own report)
                 : ~ i dv 1
                 ~ < dv ( vec_len [LmDev] . m devs ) { ( gk_prof_report . ( vec_at [LmDev] . m devs dv ) kit ) = dv + dv 1 }
@@ -6545,17 +6857,6 @@ $ `stdlib/core/slice.nu`
     ^ nm
 }
 
-// A weight of type gt, nb bytes at byte `off` of `blk` (as bytes, and for
-// f32 / f16 as floats / halves too).
-// The weight of type `gt` in `nb` bytes of `blk` from byte `off`: its bytes,
-// and the view its kernels read — f32 words, or halves (F16; BF16, read as
-// bfloat16 — its GEMM reads the bytes).
-@ __lm_w_at GkBuf blk i off i gt i nb → LkW {
-    ? == gt 0 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_view blk / off 4 / nb 4 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) } } {}
-    ? | == gt 1 == gt 30 { ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_of blk off / nb 2 == gt 30 ) ( gk_buf_none GK_F32 ) } } {}
-    ^ @ LkW { gt ( gk_bbuf_of blk off nb ) ( gk_buf_none GK_F32 ) ( gk_hbuf_none ) ( gk_buf_none GK_F32 ) }
-}
-
 // The device memory free for the model: the device's, or — under
 // NURLLAMA_DEVICE_MIB (tests: a smaller device on a large one) — what that
 // many MiB leave beside what the model holds, whichever is less.
@@ -6957,7 +7258,7 @@ $ `stdlib/core/slice.nu`
                 ? ( lk_cols_ok . m kit gtp . m moe_d . m moe_ff ) { = gtp LK_MX4_COLS } {}
             } {}
         } {}
-        ( vec_push [LkW] . c poolw ( __lm_w_at blk 0 gtp * slots sb ) )
+        ( vec_push [LkW] . c poolw ( lk_w_at blk 0 gtp * slots sb ) )
         ( vec_push [i] . c pgt gtp )
         ( vec_push [GkBuf] . c pool blk )
         = p + p 1
@@ -7142,7 +7443,7 @@ $ `stdlib/core/slice.nu`
     } {
         ? ( gk_hbuf_upload_bytes kit ( gk_hbuf_of pool off / nbe 2 F ) bytes ) {} { ^ F }
     }
-    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( __lm_w_at pool off ( __lm_xc_type m p gt ) nbe ) )
+    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( lk_w_at pool off ( __lm_xc_type m p gt ) nbe ) )
     // (on the device: the expert's pages leave the resident set)
     ( gguf_tensor_dontneed gg t + * e nbx ? & fz == p 1 nbe 0 nbe )
     ^ T
@@ -7820,7 +8121,7 @@ $ `stdlib/core/slice.nu`
             : GkBuf pool ( vec_at [GkBuf] . . m xc pool q )
             : i off * s sb
             ? ( lk_repack kit ( __lm_xc_type m q . t gtype ) ( gk_bbuf_of stg * k sst nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
-            : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
+            : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( lk_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
             = . . m xc load_bytes + . . m xc load_bytes nbx
             = q + q 1
         }
@@ -8030,7 +8331,7 @@ $ `stdlib/core/slice.nu`
                 : GkBuf pool ( vec_at [GkBuf] . . m xc pool q )
                 : i off * s sb
                 ? ( lk_repack kit ( __lm_xc_type m q . t gtype ) ( gk_bbuf_of stg r nbx ) ( gk_bbuf_of pool off nbx ) / ( __lm_xp_cols m q ) 32 / nbx ( gguf_type_size . t gtype ) rp ) {} { ^ F }
-                : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( __lm_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
+                : b _w ( vec_set [LkW] . . m xc slotw + * s 3 q ( lk_w_at pool off ( __lm_xc_type m q . t gtype ) nbx ) )
                 = . . m xc load_bytes + . . m xc load_bytes nbx
                 = q + q 1
             }
@@ -8065,7 +8366,7 @@ $ `stdlib/core/slice.nu`
     : GkBuf pool ( vec_at [GkBuf] . . m xc pool p )
     ? ( gk_dbuf_upload_bytes . m kit ( gk_buf_view pool / * s sb 4 / nb 4 ) ( slice_from_vec [u] raw ) ) {} { ^ F }
     = . . m xc load_bytes + . . m xc load_bytes nb
-    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( __lm_w_at pool * s sb 0 nb ) )
+    : b _w ( vec_set [LkW] . . m xc slotw + * s 3 p ( lk_w_at pool * s sb 0 nb ) )
     ^ T
 }
 
@@ -9209,7 +9510,7 @@ $ `stdlib/core/slice.nu`
     ~ < L nl {
         : b attends ! ( __lm_lin m L )
         : ~ i st 0
-        ? attends { = st * * ? kv32 8 4 pctx ( __lm_l_kvd m L ) } {
+        ? attends { = st * * ? kv32 8 4 ? kv32 pctx ( __lm_kv_rows m L pctx ) ( __lm_l_kvd m L ) } {
             : i cdim ( __lm_ssm_cdim m )
             = st * 8 + * - . m ssm_kconv 1 cdim * * . m ssm_nv . m ssm_dk . m ssm_dv
         }
@@ -9228,6 +9529,15 @@ $ `stdlib/core/slice.nu`
     : ~ i total + + + rest reserve xmargin0 g_lm_reserve
     = L 0
     ~ < L nl { = total + total ( vec_at [i] lb L ) = L + L 1 }
+    // (a draft model that has to go here: not where that alone would make the
+    // model stream)
+    ? > . m df_bytes 0 {
+        ? & <= total ( gk_mem_free . m kit ) > + total . m df_bytes ( gk_mem_free . m kit ) {
+            ( __lm_draft_note ( string_data . m df_path ) `left off: the model needs the device's memory` )
+            = . m df_path ( string_new )
+            = . m df_bytes 0
+        } { = total + total . m df_bytes }
+    } {}
     // (NURLLAMA_STREAM=MiB: a dense model streams at least so much of itself,
     // whether it has to or not — on the best device alone)
     : i ask * 1048576 ( __lm_env_int `NURLLAMA_STREAM` 0 )
@@ -9601,14 +9911,20 @@ $ `stdlib/core/slice.nu`
     : ~ i j 0
     ~ < j ( vec_len [i] . q rope ) { = ok & ok ( lk_set . q l ( vec_at [i] . q rope j ) `pos0` pos0 ) = j + j 1 }
     = j 0
-    ~ < j ( vec_len [i] . q copy ) { = ok & ok ( lk_set . q l ( vec_at [i] . q copy j ) `off` * pos0 ( vec_at [i] . q copyw j ) ) = j + j 1 }
+    ~ < j ( vec_len [i] . q copy ) {
+        // (a sliding layer's rows, two launches a layer, and its attention's
+        // position count from its base on)
+        = ok & ok ( lk_set . q l ( vec_at [i] . q copy j ) `off` * - pos0 ( __lm_kb m / j 2 ) ( vec_at [i] . q copyw j ) )
+        = j + j 1
+    }
     = j 0
     ~ < j ( vec_len [i] . q attn ) {
         : i at ( vec_at [i] . q attn j )
-        = ok & ok ( lk_set . q l at `npos0` npos0 )
+        : i nposb - npos0 ( __lm_kb m j )
+        = ok & ok ( lk_set . q l at `npos0` nposb )
         // (the split kernel's join takes it too; the tensor-core
         // kernel is one launch, and the next has no npos0)
-        : b _j ( lk_set . q l + at 1 `npos0` npos0 )
+        : b _j ( lk_set . q l + at 1 `npos0` nposb )
         = j + j 1
     }
     = j 0
@@ -9642,9 +9958,15 @@ $ `stdlib/core/slice.nu`
 // What happens at a plan's cut: the host's turn (cd < 0), or the copy of a
 // device change.
 @ __lm_cut_take inout LlmImpl m i cd GkBuf dst GkBuf src → b {
+    ? <= cd - 0 LM_TAP_CUT { ^ ( __lm_tap_take m - - 0 cd LM_TAP_CUT src ) } {}
     ? <= cd - 0 LM_WS_CUT {
         : i v - - 0 cd LM_WS_CUT
-        ^ ? == % v 2 0 ( ws_use . m kit . m ws / v 2 ) ( ws_done . m kit . m ws / v 2 )
+        : i u / v 8
+        : i what % v 8
+        ? == what WS_ASK { ^ ( ws_ask . m kit . m ws u ) } {}
+        ? == what WS_GET { ^ ( ws_get . m kit . m ws u ) } {}
+        : b part >= what WS_PART
+        ^ ? == % what 2 WS_USE ( ws_use . m kit . m ws u part ) ( ws_done . m kit . m ws u part )
     } {}
     ? < cd 0 {
         : i v - -1 cd
@@ -10923,6 +11245,7 @@ $ `stdlib/core/slice.nu`
             = L + L 1
             continue
         } {}
+        ? > ( vec_len [i] . m tap_at ) 0 { ( __lm_tap_mark m p L count ) } {}
         ? ( __lm_strm m ) {
             = ok & ok ? . m q4 ( __lm_q4_block m p L count pos0 kvlen causal keep ) ( __lm_nc_block m p L count pos0 keep )
             = L + L 1
@@ -10993,12 +11316,13 @@ $ `stdlib/core/slice.nu`
             // attends, so a position can see every earlier one in this chunk
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdl )
-            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) kbuf * pos0 kvdl * count kvdl kvdl p )
+            : i kb ( __lm_kb m L )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m kcache L ) kbuf * - pos0 kb kvdl * count kvdl kvdl p )
             ( vec_push [i] . m pl_copy ( vec_len [GkLaunch] p ) )
             ( vec_push [i] . m pl_copyw kvdl )
-            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * pos0 kvdl * count kvdl kvdl p )
+            = ok & ok ( __lm_kv_put m ( vec_at [GkBuf] . m vcache L ) . m vd * - pos0 kb kvdl * count kvdl kvdl p )
             ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
-            = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkvl hdl ? causal + pos0 1 kvlen count window ? causal 1 0 p )
+            = ok & ok ( __lm_attend m qbuf ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) nh nkvl hdl - ? causal + pos0 1 kvlen kb count window ? causal 1 0 p )
             ? . m muse { = ok & ok ( lk_sigmul kit . m aod . m gated * qdl count p ) } {}
             = ok & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qdl count p )
             // gemma3 norms the block's OUTPUT as well, before the residual add.
@@ -11071,24 +11395,31 @@ $ `stdlib/core/slice.nu`
             // dense FFN (SwiGLU for llama/qwen2/llada2 layer 0, GeGLU for gemma)
             // (a matrix that streams: the host's turns around its launches)
             = ok & ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
-            ( __lm_ws_mark m p L WS_GATE F )
-            = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_gate L ) 0 . m xnd 0 . m gd . m n_ff ne count p )
-            ( __lm_ws_mark m p L WS_GATE T )
-            ( __lm_ws_mark m p L WS_UP F )
-            ? . m ffn_gelu {
-                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m ud . m n_ff ne count p )
-                = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p )
-            } { = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p ) }
-            ( __lm_ws_mark m p L WS_UP T )
-            ( __lm_ws_mark m p L WS_DOWN F )
+            = ok & ok ( __lm_ws_mul m p L WS_GATE ( vec_at [LmW] . m w_gate L ) . m xnd . m gd . m n_ff ne count )
+            // (the CPU reads the products of the two as floats, which the
+            // launches made for the int8 products leave out)
+            : b dnsh ( __lm_ws_shares m L WS_DOWN count )
+            : b upsh | dnsh ( __lm_ws_shares m L WS_UP count )
+            ? | . m ffn_gelu upsh {
+                = ok & ok ( __lm_ws_mul m p L WS_UP ( vec_at [LmW] . m w_up L ) . m xnd . m ud . m n_ff ne count )
+                ? . m ffn_gelu { = ok & ok ( lk_gelumul kit . m gd . m ud * . m n_ff count p ) } ? dnsh { = ok & ok ( lk_silumul kit . m gd . m ud * . m n_ff count p ) }
+                { = ok & ok ( __lm_silumul m . m gd . m ud . m n_ff count ( vec_at [LmW] . m w_down L ) p ) }
+            } {
+                ( __lm_ws_mark m p L WS_UP F )
+                = ok & ok ( __lm_upglu m ( vec_at [LmW] . m w_up L ) . m xnd . m gd . m ud . m n_ff ne count ( vec_at [LmW] . m w_down L ) p )
+                ( __lm_ws_mark m p L WS_UP T )
+            }
             ? ( gk_buf_ok ( vec_at [GkBuf] . m post_ffn_norm L ) ) {
-                = ok & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne . m n_ff count p )
-                ( __lm_ws_mark m p L WS_DOWN T )
+                = ok & ok ( __lm_ws_mul m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count )
                 = ok & ok ( lk_rmsnorm kit . m tmpd ( vec_at [GkBuf] . m post_ffn_norm L ) . m tn2d ne . m post_eps count p )
                 = ok & ok ( __lm_resid m . m tn2d count p )
             } {
-                : b apart ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
-                ( __lm_ws_mark m p L WS_DOWN T )
+                : ~ b apart T
+                ? dnsh { = ok & ok ( __lm_ws_mul m p L WS_DOWN ( vec_at [LmW] . m w_down L ) . m gd . m tmpd ne . m n_ff count ) } {
+                    ( __lm_ws_mark m p L WS_DOWN F )
+                    = apart ( __lm_mv_res m ( vec_at [LmW] . m w_down L ) . m gd ne . m n_ff count ok p )
+                    ( __lm_ws_mark m p L WS_DOWN T )
+                }
                 ? apart { = ok & ok ( __lm_res_tmp m T count p ) } {}
             }
         }
@@ -11314,6 +11645,11 @@ $ `stdlib/core/slice.nu`
     ? < count 1 { ^ } {}
     ( xc_plan_over . m xc )
     : i ne . m n_embd
+    ? < logits_mode 13 {
+        = . m cur_pos pos0
+        = . m cur_n count
+        ? . m tap_hold {} { = . m tap_from pos0 = . m tap_lo pos0 }
+    } {}
     // a layer-major prefill's pass (__lm_prefill_lm): some layers only —
     // the embedding when they start at 0, never a kept plan, and the
     // recurrent states' bookkeeping the prefill's own (and the second part of a
@@ -11327,6 +11663,7 @@ $ `stdlib/core/slice.nu`
         ^
     }
     ? & ! lpart ( __lm_rows_lost m pos0 ) { ^ } {}
+    ? < logits_mode 13 { ? ( __lm_slide m pos0 count ) {} { ^ } } {}
     // (a layer-major prefill's store outlives it only between its passes —
     // its tails and its MTP block's rows: one that failed part way left it,
     // and any other evaluation of the main model lets it go)
@@ -11603,6 +11940,7 @@ $ `stdlib/core/slice.nu`
     } {}
 
     ? & & == pos0 0 ! lpart < logits_mode 13 { = . m ctx_lost F } {}
+    ? & ! lpart < logits_mode 13 { = . m kpos + pos0 count } {}
 
     // what the mode asks back: the logits (one row or the window), or the
     // window's argmax ids and confidences — count·2 small values instead
@@ -12891,6 +13229,7 @@ $ `stdlib/core/slice.nu`
     : b whole & ok == L . m n_layer
     ? . m hybrid { = . m ssm_pos ? whole + pos0 count -1 } {}
     ? & whole == pos0 0 { = . m ctx_lost F } {}
+    ? whole { = . m kpos + pos0 count } {}
     ( llm_stage_at + sbase count 0 0 )
     ^ ok
 }
@@ -12951,6 +13290,7 @@ $ `stdlib/core/slice.nu`
     : i pt0 ( monotonic_ns )
     : ~ i cap 0
     : ~ i ld0 0
+    : ~ i bus0 0
     : ~ b roomy T
     ( __lm_with h \ inout LlmImpl m → v {
         = . . m ple_step waited 0
@@ -12959,6 +13299,7 @@ $ `stdlib/core/slice.nu`
         = roomy | ( __lm_ctx_ensure m ? < + + pos0 count LM_CTX_HEAD . m n_ctx + + pos0 count LM_CTX_HEAD . m n_ctx ) ( __lm_ctx_ensure m + pos0 count )
         = cap ( __lm_lm_cap m count )
         = ld0 . . m xc loads
+        = bus0 . . m ws sent
         ? roomy {} { ( __lm_fail `nurllama: the context is full — the device has no memory for more positions, even with the expert cache at its fewest` ) }
     } )
     ? roomy {} { ^ T } {}
@@ -13007,9 +13348,11 @@ $ `stdlib/core/slice.nu`
     ? ( _lm_verbose ) {
         : ~ i ld1 0
         : ~ i stood 0
+        : ~ i bus1 0
         ( __lm_with h \ inout LlmImpl m → v {
             = ld1 . . m xc loads
             = stood . . m ple_step waited
+            = bus1 . . m ws sent
         } )
         : String vm ( string_from `[nurllama] layer-major prefill: ` )
         ( string_push_int vm count )
@@ -13018,6 +13361,10 @@ $ `stdlib/core/slice.nu`
         ( string_push_str vm ` at a time; ` )
         ( string_push_int vm - ld1 ld0 )
         ( string_push_str vm ` experts loaded; ` )
+        ? > bus1 bus0 {
+            ( string_push_int vm / - bus1 bus0 1024 )
+            ( string_push_str vm ` KiB of streamed matrices; ` )
+        } {}
         ( string_push_int vm / - ( monotonic_ns ) pt0 1000000 )
         ( string_push_str vm ` ms` )
         ? > stood 0 {
@@ -13036,6 +13383,15 @@ $ `stdlib/core/slice.nu`
 // ids[first .. first+count) at positions pos0.., in prefill chunks — to go on
 // from a restored snapshot (llm_snap_restore) rather than from 0.
 @ llm_prefill_range Llm h ( Vec i ) ids i first i count i pos0 → v {
+    : i from ( __lm_tap_range h count pos0 )
+    ( __lm_prefill_range h ids first count pos0 )
+    ? >= from 0 {
+        ( locked_update [LlmImpl] . h l \ inout LlmImpl m → v { = . m tap_hold F } )
+        ? ( llm_aborted ) {} { ( llm_df_feed h - + pos0 count from from ) }
+    } {}
+}
+
+@ __lm_prefill_range Llm h ( Vec i ) ids i first i count i pos0 → v {
     : b fill ( __lm_mtp_filling h )
     : ~ b lm F
     ( __lm_with h \ inout LlmImpl m → v {
@@ -13149,7 +13505,118 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// ── layers that keep their window's rows ────────────────────────────────
+
+// Its rows, for a window of w: those a chunk reads and writes, and half a
+// chunk more, so that a reply's steps move them once in 256 — of a short
+// window no more than twice the window, which moves in one piece, but always
+// the up to 31 rows before the window that __lm_kfrom keeps: with fewer a
+// chunk would find no room, however the rows moved.
+@ __lm_kwin_of i w → i {
+    : i two + * 2 w LM_CHUNK
+    : i one + w / * 3 LM_CHUNK 2
+    : i least + + w 32 LM_CHUNK
+    : i best ? < one two one two
+    ^ ? < best least least best
+}
+
+// The rows layer L's cache has for a context of n positions, where the cache
+// is compact (kv16).
+@ __lm_kv_rows LlmImpl m i L i n → i {
+    : i w ( __lm_l_i . m l_window L 0 )
+    ^ ? & & . m warp > w 0 < ( __lm_kwin_of . m swa_window ) n ( __lm_kwin_of . m swa_window ) n
+}
+
+// The first position whose row a sliding layer keeps for those from pos0 on:
+// the window's, or up to 31 before it. (The attention kernels sum their keys
+// 32 at a time: so the sums are the same whenever the rows moved.)
+@ __lm_kfrom i w i pos0 → i { ^ ? < pos0 w 0 & + - pos0 w 1 -32 }
+
+@ __lm_slides LlmImpl m i L → b { ^ & > . m kwin 0 > ( __lm_l_i . m l_window L 0 ) 0 }
+
+// The position of layer L's first row.
+@ __lm_kb LlmImpl m i L → i { ^ ? ( __lm_slides m L ) ( vec_at [i] . m kbase L ) 0 }
+
+// Rows [a, a + n) of a sliding layer's cache: k (which 0) or v.
+@ __lm_kv_view LlmImpl m i L i which i a i n → GkBuf {
+    : i rw / ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) ) 4
+    ^ ( gk_buf_view ? == which 0 ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) * a rw * n rw )
+}
+
+// Room for positions pos0 … pos0 + count − 1 in the layers this evaluation
+// runs: where a sliding layer's rows have come to their end, those the window
+// still reads move to the front, in pieces as long as the way they go: none
+// is written over before it has moved. F, and the evaluation fails, for a step back past the rows there
+// are — llm_snap_restore is how a sequence goes back.
+@ __lm_slide inout LlmImpl m i pos0 i count → b {
+    ? > . m kwin 0 {} { ^ T }
+    : i hi ? | < . m lm_L1 0 > . m lm_L1 . m n_layer . m n_layer . m lm_L1
+    : ~ i L . m lm_L0
+    ~ < L hi {
+        ? ( __lm_slides m L ) {
+            : i w ( __lm_l_i . m l_window L 0 )
+            : i from ( __lm_kfrom w pos0 )
+            ? == pos0 0 { ( vec_set [i] . m kbase L 0 ) } {}
+            : i base ( vec_at [i] . m kbase L )
+            ? < from base {
+                ( __lm_fail `nurllama: the sequence cannot go back so far — a layer that attends a window keeps its last rows only: start again` )
+                ^ F
+            } {}
+            ? > - + pos0 count base . m kwin {
+                : i n - pos0 from
+                : GpuKit kit ( __lm_lkit m L )
+                : i way - from base
+                // (nowhere to go: there is no room for so many positions)
+                : ~ b ok > way 0
+                : ~ i at 0
+                ~ & ok < at n {
+                    : i some ? < - n at way - n at way
+                    = ok & ( gk_dbuf_copy kit ( __lm_kv_view m L 0 at some ) ( __lm_kv_view m L 0 + at way some ) )
+                    ( gk_dbuf_copy kit ( __lm_kv_view m L 1 at some ) ( __lm_kv_view m L 1 + at way some ) )
+                    = at + at some
+                }
+                ? ok {} { ( __lm_fail `nurllama: the device failed moving a sliding window's rows` ) ^ F }
+                ( vec_set [i] . m kbase L from )
+            } {}
+        } {}
+        = L + L 1
+    }
+    ^ T
+}
+
+// The rows the sliding layers would read at position `pos`, between the
+// device and `ksnap`: `save` or put back, at the front of each cache.
+@ __lm_kwin_xfer inout LlmImpl m i pos b save → b {
+    : ~ b ok T
+    : ~ i L 0
+    : ~ i k 0
+    ~ & ok < L . m n_layer {
+        ? ( __lm_slides m L ) {
+            : i w ( __lm_l_i . m l_window L 0 )
+            : i from ( __lm_kfrom w pos )
+            : i n - pos from
+            : i rb ( lk_kv_row_bytes . m kvt ( __lm_l_kvd m L ) )
+            ? <= ( vec_len [GpuPinned] . m ksnap ) k { ( vec_push [GpuPinned] . m ksnap ( gk_pinned ( __lm_lkit m L ) * * 2 + w 32 rb ) ) } {}
+            : ~ ( Vec GkPinCopy ) cs ( vec_new [GkPinCopy] )
+            : i at ? save - from ( vec_at [i] . m kbase L ) 0
+            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 0 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) 0 } )
+            ( vec_push [GkPinCopy] cs @ GkPinCopy { ( __lm_kv_view m L 1 at n ) ( gpu_pinned_share ( vec_at [GpuPinned] . m ksnap k ) ) * + w 32 rb } )
+            : ( Vec GkPinCopy ) none ( vec_new [GkPinCopy] )
+            = ok ( gk_xfer_wait ? save ( gk_xfer ( __lm_lkit m L ) none cs ) ( gk_xfer ( __lm_lkit m L ) cs none ) )
+            ? & ok ! save { ( vec_set [i] . m kbase L from ) } {}
+            = k + k 1
+        } {}
+        = L + L 1
+    }
+    ^ ok
+}
+
 @ __lm_snap_save inout LlmImpl m → i {
+    ? > . m kwin 0 {
+        = . m ksnap_pos -1
+        ? & & ! . m ctx_lost > . m kpos 0 ( __lm_kwin_xfer m . m kpos T ) { = . m ksnap_pos . m kpos } {}
+        ^ . m ksnap_pos
+    } {}
     // (a pending rollback first; a failed one publishes no snapshot, nor
     // does a sequence whose rows a failed growth lost)
     : b sin_ok ( __lm_sin_apply m )
@@ -13194,6 +13661,12 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __lm_snap_restore inout LlmImpl m → i {
+    ? > . m kwin 0 {
+        ? >= . m ksnap_pos 0 {} { ^ -1 }
+        ? ( __lm_kwin_xfer m . m ksnap_pos F ) {} { = . m ksnap_pos -1 }
+        ? >= . m ksnap_pos 0 { = . m kpos . m ksnap_pos } {}
+        ^ . m ksnap_pos
+    } {}
     : ~ i r -1
     ? & . m hybrid >= . m snap_pos 0 {
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
@@ -13301,6 +13774,8 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_spec_rollback inout LlmImpl m i pos0 i keep i count → b {
     : ~ b ok T
+    // (the sequence ends at the last position kept: what a snapshot is of)
+    ? & ! . m hybrid < keep - count 1 { = . m kpos + + pos0 keep 1 } {}
     // (where the kernels can start from a slot, the next evaluation does —
     // no 150 MB copy)
     ? & & . m hybrid < keep - count 1 ( __lm_sin_ok m ) {
@@ -13333,11 +13808,16 @@ $ `stdlib/core/slice.nu`
 // and keep every position's logits (llm_logits_row) — a sampled
 // speculative step's verification.
 @ llm_eval_rows Llm h ( Vec i ) ids i first i count i pos0 → v {
-    ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_rows: 1 … llm_mtp_max + 1 positions` ) } {}
-    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 2 ) } )
+    ? < count 1 { ( nurl_panic `llm_eval_rows: no positions` ) } {}
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_spec_fits m count ) ( __lm_eval_core m ids first count pos0 0 T 2 ) } )
 }
 
 @ llm_mtp_max → i { ^ LM_MTP_MAX }
+
+// (the buffers a step's logits go to hold so many rows)
+@ __lm_spec_fits LlmImpl m i count → v {
+    ? > count . m spec_rows { ( nurl_panic `nurllama: more positions at once than a speculative step has` ) } {}
+}
 
 @ llm_topk_max → i { ^ LM_TOPK_MAX }
 
@@ -13354,17 +13834,18 @@ $ `stdlib/core/slice.nu`
 // Evaluate ids[first .. first+count) at pos0.. and keep every position's
 // greedy next token (llm_win_id row) — a speculative step's verification.
 @ llm_eval_argmax Llm h ( Vec i ) ids i first i count i pos0 → v {
-    ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_argmax: 1 … llm_mtp_max + 1 positions` ) } {}
-    ( __lm_with h \ inout LlmImpl m → v { ( __lm_eval_core m ids first count pos0 0 T 3 ) } )
+    ? < count 1 { ( nurl_panic `llm_eval_argmax: no positions` ) } {}
+    ( __lm_with h \ inout LlmImpl m → v { ( __lm_spec_fits m count ) ( __lm_eval_core m ids first count pos0 0 T 3 ) } )
 }
 
 // Evaluate ids[first .. first+count) at pos0.. and keep every position's
 // top-`topk` (id, logit) pairs on the device (llm_topk_row) — a sampled
 // step's candidates without a full-vocabulary download.
 @ llm_eval_topk Llm h ( Vec i ) ids i first i count i pos0 i topk → v {
-    ? | < count 1 > count + LM_MTP_MAX 1 { ( nurl_panic `llm_eval_topk: 1 … llm_mtp_max + 1 positions` ) } {}
+    ? < count 1 { ( nurl_panic `llm_eval_topk: no positions` ) } {}
     ? | < topk 1 > topk LM_TOPK_MAX { ( nurl_panic `llm_eval_topk: 1 … LM_TOPK_MAX candidates` ) } {}
     ( __lm_with h \ inout LlmImpl m → v {
+        ( __lm_spec_fits m count )
         = . m topk_req ? < topk . m n_vocab topk . m n_vocab
         ( __lm_eval_core m ids first count pos0 0 T 4 )
     } )
@@ -13373,27 +13854,8 @@ $ `stdlib/core/slice.nu`
 // Does the model keep state that only a snapshot can take back (qwen35)?
 @ llm_is_recurrent Llm h → b {
     : ~ b r F
-    ( __lm_with h \ inout LlmImpl m → v { = r . m hybrid } )
+    ( __lm_with h \ inout LlmImpl m → v { = r | . m hybrid > . m kwin 0 } )
     ^ r
 }
 
-@ llm_prefill Llm h ( Vec i ) ids → v {
-    : i n ( vec_len [i] ids )
-    : ~ b lm F
-    ( __lm_with h \ inout LlmImpl m → v {
-        ( __lm_ram_tend m )
-        = lm ( __lm_lm_on m n )
-    } )
-    ? lm {
-        ? ( __lm_prefill_lm h ids 0 n 0 ( __lm_mtp_filling h ) ) { ^ } {}
-    } {}
-    : ~ i off 0
-    ~ & < off n ! ( llm_aborted ) {
-        : i left - n off
-        : i take ? < left LM_CHUNK left LM_CHUNK
-        ( llm_eval_n h ids off take off )
-        ? ( __lm_mtp_filling h ) { ( __lm_mtp_prefill h ids off take off ) } {}
-        = off + off take
-        ( llm_stage_at + ( llm_stage_done ) take 0 0 )
-    }
-}
+@ llm_prefill Llm h ( Vec i ) ids → v { ( llm_prefill_range h ids 0 ( vec_len [i] ids ) 0 ) }

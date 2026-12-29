@@ -119,7 +119,7 @@ bad()  { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 # CRC folds, whose `off` leg walks the table; deflate_levels drives the parsers
 # and the loops of DEFLATE, zstd_levels the
 # loops of Zstandard, both ways, regex_long the finders of ext/regex_table.nu.
-DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels zstd_levels regex_long)
+DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels zstd_levels regex_long json_doc)
 
 # ── 0. What this host will actually dispatch to ─────────────────────
 # Without this the whole script is theatre on an AVX2-less machine: the
@@ -189,6 +189,14 @@ ymm_in_wide() {  # ymm_in_wide <binary> <ll>
         grep -cE "$WIDE_RE"
 }
 
+# …outside of the runtime: that is C, compiled once, and has functions of its
+# own (`nurl__…_v3`) which it calls where the CPU has what they need.
+ymm_in_program() {  # ymm_in_program <binary>
+    objdump -d "$1" 2>/dev/null |
+        awk '/^[0-9a-f]+ </ {p = !/ <nurl__[a-z0-9_]*_v3[.>]/} p' |
+        grep -cE "$WIDE_RE"
+}
+
 have_objdump=1
 command -v objdump >/dev/null 2>&1 || have_objdump=0
 
@@ -224,7 +232,7 @@ for name in "${DRIVERS[@]}"; do
     # target triple and clang's default x86-64 has no AVX.
     if (( have_objdump )); then
         w=$(ymm_in_wide "$WORK/$name.on" "$WORK/$name.on.ll")
-        b=$(objdump -d "$WORK/$name.off" 2>/dev/null | grep -cE "$WIDE_RE")
+        b=$(ymm_in_program "$WORK/$name.off")
         n_clone=$(( $(grep -cE '^define .*\.x86v3\(' "$WORK/$name.on.ll") + $(tier_bodies "$WORK/$name.on.ll" | grep -c .) ))
         n_off=$(grep -cE '^define .*(\.base|\.x86v3)\(' "$WORK/$name.off.ll")
         if (( w > 0 && b == 0 && n_clone > 0 && n_off == 0 )); then

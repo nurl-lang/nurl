@@ -411,7 +411,8 @@ nurllama reads them from the file rather than guessing:
     adjacent pairs (NORM). The fourth attends everything and does **not
     rotate at all**.
   - Two KV heads of 128 serve 32 query heads: a position of context takes
-    1 KB a layer at f16.
+    1 KB a layer at f16, and a sliding layer keeps its last 4608 only, so
+    64 000 positions are 1 GB over the whole model.
   - The logits are scaled, then soft-capped.
   The Q8 file is 35 GB; on a 24 GB card part of it streams from RAM (*A
   dense model larger than the device* below). Its chat addresses every
@@ -701,7 +702,16 @@ is about a quarter less memory, and as much less to stream
 The bus sets the speed of a reply: a step takes the streamed bytes over the
 bus's rate, about 80 ms a GB on PCIe 3.0 x16. A smaller `--ctx`, or `q8` KV
 rows, leaves room for more matrices. `nurllama` says at the load how many
-stream. The results are the resident model's to the bit
+stream. The CPU takes a part of that way: while a q8_0 matrix's first rows
+cross the bus, it multiplies the last ones where they lie, in RAM
+(`src/wscpu.nu`), for up to 16 positions at a time. How many is measured at
+the load, in sixteenths of a matrix, so that both end together: 5 on an
+i7-5930K whose RAM reads 19.8 GB/s, where a step of Muse Glimmer's takes 0.51 s
+instead of 0.64, and one that verifies a block of drafts 0.68 instead of 0.73.
+The CPU's rows are rounded otherwise than the device's, as those of
+different kernels are, so where two tokens are as good as equal the text may
+part from that of another share. With `NURLLAMA_STREAM_CPU=0` the CPU takes no
+rows, and the results are the resident model's to the bit
 (`tests/muse_test.sh`). `NURLLAMA_STREAM=MiB` streams at least so much, to
 leave memory for something else; a model whose FFN matrices do not come to
 that streams none, and says so. CUDA, one device, and weights from a GGUF
@@ -739,6 +749,22 @@ all. A device named twice splits on itself: the same arithmetic as
 unsplit, boundaries and all, which is how `tests/split_test.sh` holds a
 split to the unsplit model bit for bit. The routed experts of a split MoE
 stay whole on their layers' devices (the expert cache streams through one).
+
+### Drafts: a DFlash model beside it
+
+A `dflash-*.gguf` in the model's repository (Muse Glimmer has one) drafts for
+it (`src/dflash.nu`): a small model that reads five of the main model's hidden
+states a position and proposes 15 tokens at once, which the main model
+verifies in one step. It is found as an MTP file is, and `--mtp FILE` / `off`
+and `NURLLAMA_DRAFT=N` work on it as below. It goes on a second GPU when one
+has the memory (3 GB for Muse Glimmer's), even one that is no use for the
+model itself: a GTX 970 drafts a block in 0.12 s. Without one it shares the
+model's device, unless that alone would keep the model from fitting.
+
+Where the bus sets the speed, a step that verifies 16 tokens costs what a step
+of one does. How many drafts are kept depends on the text: on an RTX 4090 and
+a GTX 970, about 1.4 a step for a list of facts and 6.8 for a Python function,
+as many as in llama.cpp. The text is the model's own either way.
 
 ### Drafts: the model's own multi-token-prediction block, or its own loops
 
@@ -883,6 +909,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
 | `NURLLAMA_STREAM=MiB` | stream at least this much of a dense GGUF model's FFN matrices from RAM, on one device (by default: what does not fit) |
+| `NURLLAMA_STREAM_CPU=N` | of the rows that stream, the sixteenths the CPU multiplies in RAM, 0–12 (by default: measured at the end of the load; 0: none) |
 | `NURLLAMA_PACK=0` | keep a dense model's f16 and bf16 matrices as they are (by default: packed without loss) |
 | `NURLLAMA_LOOPS=N` | the loops a looped model (dory2) is loaded for, and runs unless a request says otherwise (by default the file's) |
 | `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |

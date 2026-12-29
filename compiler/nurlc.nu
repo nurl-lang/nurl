@@ -215,8 +215,7 @@ $ `stdlib/std/source.nu`
 : ~ b g_origin_arg_str F  // the argument origin_call_arg records is one whose slot is emptied where it is handed over: a raw string the compiler manages, an `inout` handle parameter (agora #776)
 : ~ i g_use_ownstr 0  // a return went through __nurl_ownstr (gen_ret)
 : ~ i g_use_ownstr_if 0  // …or through __nurl_ownstr_if, its copy decided at module end (gen_ret, AGORA-867)
-: ~ i g_use_sltmask8 0  // a call of nurl_v128_sltmask8 (defined at module end, only then)
-: ~ i g_use_shuffle8 0  // …of nurl_v128_shuffle8
+: ~ i g_late_prims 0  // the vector primitives called that are defined at module end, only then: a bit each (__late_prim)
 : ~ s g_bck_own_params ``  // the parameters the function being walked owns (a safe `sink s`)
 : ~ i g_call_cp 0  // `res` / `own`: the call just emitted copied its result `res`, owned by bit `own` (mem_own_lendback); `bind`: a let binds that copy (__mem_udrop_bind_flag) — agora #477
 : ~ i g_bck_end_views 0  // 1 while bck_root_end ends a field path's borrows: only its views (agora #309)
@@ -283,12 +282,6 @@ $ `stdlib/std/source.nu`
 // 1 once every named layout is read (read_type_layouts): an answer about a
 // type's fields may be kept from then on (__type_needs_drop).
 : ~ i g_layouts_final 0
-// (AGORA-1371) Every name a generic declares as a type parameter - a
-// generic function's, a generic struct's or enum's, a trait's - as each
-// is read: outside the template text that declares one, a name spelled
-// like a type parameter that no declaration binds is an unknown type
-// (__tparam_declared_somewhere).
-: ~ i g_all_tparams 0
 : i CT_CODE 0  // the function's statements, as words (CO_* / RV_*)
 : i CT_VARS 1  // its variables, CORE_VW words each: name, type, kind, depth, flags, line, value block
 : i CT_PL 2  // its places, 3 words each: variable (-1: a global), parent place (-1: a root), path element
@@ -2305,32 +2298,13 @@ unsafe @ __item_end s list i n i sep i pos → i {
 }
 
 // (AGORA-1371) A name spelled like a type parameter (`Q`, `T2`) that no
-// struct or enum declares and no generic declares as a parameter: an
-// unknown type. Taken for a still-abstract parameter, `( Vec Q )` was never
-// checked or made, and the module referenced a type nothing defines.
+// struct or enum declares, outside a template's own text: an unknown type,
+// whatever another generic calls its parameters. Taken for a still-abstract
+// parameter, `( Vec Q )` was never checked or made, and the module referenced
+// a type nothing defines.
 @ __die_unknown_tparam_like i lex s name i tline i tcol → v {
     : s hint ( __import_hint name T )
-    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no generic declares a type parameter of that name` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
-}
-
-// (AGORA-1371) Note each word of a generic's type-parameter list.
-@ __note_tparams s list → v {
-    ? == 0 ( nurl_str_len list ) { ^ } {}
-    ? == g_all_tparams 0 { = g_all_tparams ( nurl_sym_new ) } {}
-    : ~ s rest ( nurl_str_cat list `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        ( nurl_sym_def g_all_tparams w `1` )
-    }
-}
-
-// Is `name` a type parameter some generic of the program declares? Asked
-// once every declaration's header is read (g_layouts_final): before
-// that, a template's own text may come first.
-@ __tparam_declared_somewhere s name → b {
-    ? == 0 g_layouts_final { ^ T } {}
-    ? == g_all_tparams 0 { ^ F } {}
-    ^ != 0 ( nurl_sym_len g_all_tparams name )
+    ( die_pos lex tline tcol ( nurl_str_cat4 `unknown type '` name `' — no struct or enum named '` ( nurl_str_cat4 name `' is declared, and no type parameter of that name is in scope` ? != 0 ( nurl_str_len hint ) ( nurl_str_cat `.` hint ) ` (a typo, or a missing '$' import?)` `` ) ) )
 }
 
 @ __type_head_msg i lex → s {
@@ -45553,6 +45527,11 @@ unsafe @ gen_ident i lex i syms i cg → s {
                 `the initialiser of '` name `' is one operand short and swallowed the statement on line ` ( nurl_str_int __id_line ) )
                 ( nurl_str_cat3 ` (which uses '` name `' — not yet bound while its own initialiser is still open). Every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows: count the operands of each operator in this line.` ) ) ) }
             {}
+            // (`A` as a value, in a template made for `( Rc i )`)
+            ? != 0 ( nurl_sym_len2 syms name `__is_type` ) {
+                : s shown ( __l2n_named name )
+                ( die_pos lex __id_line __id_col ( nurl_str_cat4 `'` shown `' is a type, not a value.` ( __made_how syms name shown ) ) )
+            } {}
             : s __sugg ( __suggest_ident syms name )
             // `true` / `false` are not near-misses of anything, so the
             // suggester has nothing to offer and the generic message
@@ -45941,12 +45920,11 @@ unsafe @ gen_ident i lex i syms i cg → s {
     : i bits ( nurl_str_to_int ( nurl_str_slice ty 1 3 ) )
     : s pre ( nurl_str_cat3 `( nurl_` ty `_` )
     ? | == tt TT_EQEQ == tt TT_NE {
-        ? > bits 128 {
-            : s half ( nurl_str_int / bits 2 )
-            ^ ( nurl_str_cat ( nurl_str_cat4 `compare its halves, '` pre `lo` half ) ( nurl_str_cat4 ` a )' and '` pre `hi` ( nurl_str_cat half ` a )': a v128 is compared with '( nurl_v128_eqmask8 a b )'` ) ) )
+        ? > bits 256 {
+            ^ ( nurl_str_cat4 `compare its halves, '` pre `lo256 a )' and '` ( nurl_str_cat pre `hi256 a )': a v256 is compared with '( nurl_v256_eqmask8 a b )'` ) )
         } {}
-        ^ ( nurl_str_cat4 `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '` ? == tt TT_NE `!=` `==`
-        ` ( nurl_v128_eqmask8 a b ) 65535'` `` )
+        : s call ( nurl_str_cat pre `eqmask8 a b )` )
+        ^ ( nurl_str_cat ( nurl_str_cat4 `compare two registers byte by byte with '` call `', a ` ? == bits 128 `16-bit mask that is 65535` `32-bit mask that is 4294967295` ) ( nurl_str_cat4 ` when they are equal: '` ? == tt TT_NE `!= ` `== ` call ? == bits 128 ` 65535'` ` 4294967295'` ) )
     } {}
     ? == tt TT_PLUS {
         : s wide ( nurl_str_cat4 `add lanes with '` pre `add32 a b )' or '` ( nurl_str_cat pre `add64 a b )'` ) )
@@ -51302,8 +51280,7 @@ unsafe @ origin_guard_retained i root s key → b {
 }
 
 @ mem_propagate_call_ret_markers i syms s cn → v {
-    ? ( seq cn `nurl_v128_sltmask8` ) { = g_use_sltmask8 1 } {}
-    ? ( seq cn `nurl_v128_shuffle8` ) { = g_use_shuffle8 1 } {}
+    ? == 118 ( nurl_str_get cn 5 ) { = g_late_prims | g_late_prims ( __late_prim cn ) } {}
     ( nurl_sym_def syms `__last_vec_get__` `` )
     // Returned-closure ownership: cleared here, set by the call paths
     // that take the callee's published owner (mem_retclo_take).
@@ -83845,10 +83822,12 @@ unsafe @ bck_core_file_name s path → s {
     : ~ s recent ``
     ~ & ! raw != ( nurl_lex_type lex ) TT_EOF {
         : i tt ( nurl_lex_type lex )
-        : s tv ? == tt TT_IDENT ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
+        // (A name may be a type's word too: `JsonAt v`, `: Row s …`.)
+        : b named ( is_ident_tok tt )
+        : s tv ? named ( nurl_str_cat ( nurl_lex_val lex ) `` ) ``
         ? ! inbody {
             // (`Type name` in the signature: a parameter)
-            ? & == tt TT_IDENT == prev TT_IDENT {
+            ? & named == prev TT_IDENT {
                 ? == vty 0 { = vty ( nurl_sym_new ) } {}
                 ( nurl_sym_def vty tv pv )
             } {}
@@ -83878,7 +83857,7 @@ unsafe @ bck_core_file_name s path → s {
                         } {}
                     } {
                         // (bst 3: the binding's name)
-                        ? == tt TT_IDENT {
+                        ? named {
                             ? & bplain != 0 ( nurl_str_len bty ) {
                                 ? == vty 0 { = vty ( nurl_sym_new ) } {}
                                 ( nurl_sym_def vty tv bty )
@@ -83889,9 +83868,9 @@ unsafe @ bck_core_file_name s path → s {
                 }
             }
             ? != vty 0 {
-                ? & == tt TT_IDENT loopv { ( nurl_sym_def vty tv `` ) } {}
+                ? & named loopv { ( nurl_sym_def vty tv `` ) } {}
                 = loopv & & == tt TT_TILDE == bst 0 != prev TT_COLON
-                ? & == tt TT_IDENT != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
+                ? & named != 0 ( nurl_str_len ( nurl_sym_get vty tv ) ) { = recent ( nurl_str_cat3 recent ` ` tv ) } {}
                 ? | == tt TT_LBRACE == tt TT_RBRACE { = recent `` } {}
                 ? == tt TT_ARROW {
                     ~ != 0 ( nurl_str_len recent ) {
@@ -84054,7 +84033,7 @@ unsafe @ bck_core_file_name s path → s {
             // is not yet the name the call resolves to.)
             // (AGORA-1332: unless it is safe code itself, __priv_helper_safe;
             // then it is read as any other call, below.)
-            ? | != 0 ( nurl_str_starts cn `nurl_` ) & != 0 ( nurl_str_starts cn `__` ) ! ( __priv_helper_safe cn syms ) { = raw T } {
+            ? | & != 0 ( nurl_str_starts cn `nurl_` ) ! ( __num_prim cn ) & != 0 ( nurl_str_starts cn `__` ) ! ( __priv_helper_safe cn syms ) { = raw T } {
                 = g_raw_probe 1
                 ( __bck_raw_call_rules lex syms cn )
                 ? == g_raw_probe 2 { = raw T } {}
@@ -84140,6 +84119,20 @@ unsafe @ bck_core_file_name s path → s {
 @ __cstr_coalesce_here → b {
     ? == 0 g_in_unsafe { ^ T } {}
     ^ ( bck_trusted_file ( vis_current_src_file ) )
+}
+
+// Is the primitive `cn`, a `nurl_…`, arithmetic alone: numbers and vector
+// registers in, one of them out, no memory read or written? A library function
+// that calls it is as safe as one that adds two numbers (__lib_body_raw). The
+// vector ones that load and store (`_ld`, `_ldn`, `_st`, `_stn`) take a pointer.
+@ __num_prim s cn → b {
+    // (`nurl_v128_…`; not `nurl_vctl_…`)
+    ? & & == 118 ( nurl_str_get cn 5 ) <= ( nurl_str_get cn 6 ) 57 == 95 ( nurl_str_get cn 9 ) {
+        : i c ( nurl_str_get cn 10 )
+        : i d ( nurl_str_get cn 11 )
+        ^ ! | & == c 108 == d 100 & == c 115 == d 116
+    } {}
+    ^ ( str_contains_word `nurl_ctz nurl_clz nurl_popcnt nurl_bswap32 nurl_bswap64 nurl_rotl32 nurl_rotl64 nurl_rotr32 nurl_rotr64 nurl_umulhi nurl_smulhi nurl_mac_hi nurl_mac_lo nurl_addc_hi nurl_addc_lo nurl_subb_hi nurl_subb_lo nurl_cpu_x86_v3 nurl_cpu_x86_v4 nurl_cpu_has_aes nurl_cpu_has_vaes nurl_cpu_has_sha nurl_cpu_has_adx nurl_cpu_has_ifma nurl_cpu_has_sha_arm nurl_simd128_native` cn )
 }
 
 // The raw-memory primitives: what they hand out or take is memory the
@@ -117186,7 +117179,7 @@ unsafe @ __l2n_list s lst → s {
 
 // Field `k` of struct `nm`: its name, its type.
 @ __fld_name i syms s nm i k → s {
-    ^ ( nurl_sym_get syms ( nurl_str_cat3 nm `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__name` ) ) )
+    ^ ( __l2n_named ( nurl_sym_get syms ( nurl_str_cat3 nm `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__name` ) ) ) )
 }
 
 @ __fld_type i syms s nm i k → s {
@@ -117705,7 +117698,8 @@ unsafe @ __l2n_list s lst → s {
     // matched above). Recursion peels one star per level (`i64**` → `**i`).
     : i __l2n_n ( nurl_str_len lt )
     ? & > __l2n_n 1 == ( nurl_str_get lt - __l2n_n 1 ) 42
-    { ^ ( nurl_str_cat `*` ( llvm_to_nurl ( nurl_str_slice lt 0 - __l2n_n 1 ) ) ) }
+    { ? ( __is_clo_inout_ty lt ) { ^ ( nurl_str_cat `inout ` ( llvm_to_nurl ( __clo_inout_base lt ) ) ) } {}
+        ^ ( nurl_str_cat `*` ( llvm_to_nurl ( nurl_str_slice lt 0 - __l2n_n 1 ) ) ) }
     {}
     // struct/enum: strip leading '%' — and spell a generic instance the
     // way the source does: `%Vec__u` is `( Vec u )`.
@@ -117722,7 +117716,7 @@ unsafe @ __l2n_list s lst → s {
         ? != 0 ( nurl_str_len __agg ) { ^ __agg } {} }
     {}
     // A vector register `<4 x i32>` is `v128`.
-    ? == ( nurl_str_get lt 0 ) 60 { ^ ( nurl_str_cat ? ( seq lt `<4 x i32>` ) `v128` ? ( seq lt `<8 x i32>` ) `v256` ? ( seq lt `<16 x i32>` ) `v512` lt `` ) } {}
+    ? == ( nurl_str_get lt 0 ) 60 { ^ ( nurl_str_cat ? ( seq lt `<4 x i32>` ) `v128` ? ( seq lt `<4 x i64>` ) `v256` ? ( seq lt `<8 x i64>` ) `v512` lt `` ) } {}
     ( nurl_str_cat ? ( seq lt `void` ) `v` lt `` )
 }
 
@@ -127940,13 +127934,14 @@ unsafe @ __tok_src_text i lex → s {
 // identical token stream — safe for generic template bodies.
 @ collect_fn_body i lex → s {
     : i mark ( __tb_mark )
-    ( __tb_body lex )
+    ( __tb_body lex F )
     ^ ( __tb_take mark )
 }
 
 // collect_fn_body's walk: from the current '{' through its matching '}',
-// appended to the open piece of template text.
-@ __tb_body i lex → v {
+// appended to the open piece of template text. `fn`: it is a function's, in
+// which no declaration stands (a trait's holds its methods').
+@ __tb_body i lex b fn → v {
     // Anchor for the unclosed-brace diagnostic: the opening '{' itself.
     // Reported there, not at EOF — EOF has no useful source line, and
     // the brace that never closed is the thing the user must find.
@@ -127963,8 +127958,20 @@ unsafe @ __tok_src_text i lex → s {
     : ~ i prev_ln ( nurl_lex_line lex )
     ( nurl_lex_advance lex )
     : ~ i depth 1
+    : ~ i prev TT_LBRACE
+    : ~ i at 0  // 1 behind an '@' that is no type's, `( @ i i )`; 2 behind its name
     ~ != depth 0 {
         : i tt2 ( nurl_lex_type lex )
+        // (`@ name` and no '{': a declaration, and this body is still open.)
+        ? == tt2 TT_AT { = at ? | ! fn == prev TT_LPAREN 0 1 } {
+            ? != at 0 {
+                ? == at 1 { = at ? ( is_ident_tok tt2 ) 2 0 } {
+                    ? != tt2 TT_LBRACE { ( __die_unclosed lex ) } {}
+                    = at 0
+                }
+            } {}
+        }
+        = prev tt2
         // Unbalanced braces used to spin this loop at EOF forever — the
         // compiler HUNG on `nurlc file.nu` with a missing '}' in any
         // generic template. EOF inside the body is a hard error at the
@@ -128304,7 +128311,6 @@ unsafe @ __tb_pad i lex i nl → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
-        ( __note_tparams tp )
         // Optional trait bound `A: Ord`. Recorded per-tparam; checked at
         // each instantiation (the dispatch itself already works through
         // monomorphisation — the bound turns a missing impl from a
@@ -128371,7 +128377,7 @@ unsafe @ __tb_pad i lex i nl → v {
         { ( __tb_pad lex - __gc_bln __gc_prev_ln )
             = __gc_prev_ln __gc_bln }
         {}
-        ( __tb_body lex ) }
+        ( __tb_body lex T ) }
     {}
     : s src ( __tb_take __gc_mark )
     ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__tparams` ) tparams )
@@ -128790,9 +128796,9 @@ unsafe @ check_type_known i lex i syms s llvm_ty s ctx i tline i tcol → v {
                     {} }
                 {} }
             { ? != 0 ( nurl_str_len name )
-                // (…not a generic of one letter, `( D D )`, with no parameter of that name)
-                { ? && ( is_tparam_like name ) || == 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) ( __tparam_declared_somewhere name ) {
-                        ? & & ! g_layout_reading ! ( __tparam_declared_somewhere name ) ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
+                // (…not a generic of one letter, `( D D )`)
+                { ? && ( is_tparam_like name ) || == 0 g_layouts_final == 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) {
+                        ? & & ! g_layout_reading != 0 g_layouts_final ( is_abstract_tparam syms name ) { ( __die_unknown_tparam_like lex name tline tcol ) } {}
                     }
                     { ? & ( __has_dunder name ) ! ( __alias_plain_name name ) {}
                         {  // A declared struct/enum maps to `%Name` in syms (set by
@@ -139275,6 +139281,44 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
 }
 
+// The bit in g_late_prims of the primitive `cn`, 0 for one that every module
+// has. These are defined only in a module that calls them, so that a module
+// which does not (nurlc itself) gives LLVM nothing more to read.
+@ __late_prim s cn → i {
+    ^ ? ( seq cn `nurl_v128_sltmask8` ) 1 ? ( seq cn `nurl_v128_shuffle8` ) 2
+    ? ( seq cn `nurl_v256_sltmask8` ) 4 ? ( seq cn `nurl_v256_eqmask8` ) 8
+    ? ( seq cn `nurl_v256_ltmask8` ) 16 ? ( seq cn `nurl_v256_bcast8` ) 32 0
+}
+
+// A mask of a register's bytes, one bit each, by `how` an `icmp` compares them.
+@ __emit_mask8 s name s ty s bytes s mask s how → v {
+    : s sig ( nurl_str_cat4 ( nurl_str_cat3 `define linkonce_odr i64 @` name `(` ) ty ` %a, ` ( nurl_str_cat ty ` %b) alwaysinline {\nentry:\n` ) )
+    : s to ( nurl_str_cat3 ` to ` bytes `\n` )
+    ( nurl_print sig )
+    ( nurl_print ( nurl_str_cat4 `  %y3.a = bitcast ` ty ` %a` to ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.b = bitcast ` ty ` %b` to ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.c = icmp ` how ( nurl_str_cat ` ` bytes ) ` %y3.a, %y3.b\n` ) )
+    ( nurl_print ( nurl_str_cat4 `  %y3.m = bitcast ` ( nurl_str_cat3 `<` ( nurl_str_slice mask 1 - ( nurl_str_len mask ) 1 ) ` x i1> %y3.c to ` ) mask `\n` ) )
+    ( nurl_print ( nurl_str_cat3 `  %y3.r = zext ` mask ` %y3.m to i64\n` ) )
+    ( nurl_print ( __mask_ret `%y3.r` ) )
+    ( nurl_print `}\n` )
+}
+
+// The signed compare is one `pcmpgtb` where the unsigned one is two or three
+// (SSE has no unsigned byte compare). `b < 32` signed is "a control byte, or
+// 0x80 and up": the JSON writer's test for what it cannot copy blind (agora
+// #516).
+@ __emit_late_prims → v {
+    : i all g_late_prims
+    ? == all 0 { ^ } {}
+    ? != 0 & all 1 { ( __emit_mask8 `nurl_v128_sltmask8` `<4 x i32>` `<16 x i8>` `i16` `slt` ) } {}
+    ? != 0 & all 2 { ( __emit_shuffle8 ) } {}
+    ? != 0 & all 4 { ( __emit_mask8 `nurl_v256_sltmask8` `<4 x i64>` `<32 x i8>` `i32` `slt` ) } {}
+    ? != 0 & all 8 { ( __emit_mask8 `nurl_v256_eqmask8` `<4 x i64>` `<32 x i8>` `i32` `eq` ) } {}
+    ? != 0 & all 16 { ( __emit_mask8 `nurl_v256_ltmask8` `<4 x i64>` `<32 x i8>` `i32` `ult` ) } {}
+    ? != 0 & all 32 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_bcast8(i64 %x) alwaysinline {\nentry:\n  %y5.t = trunc i64 %x to i8\n  %y5.0 = insertelement <32 x i8> poison, i8 %y5.t, i32 0\n  %y5.s = shufflevector <32 x i8> %y5.0, <32 x i8> poison, <32 x i32> zeroinitializer\n  %y5.r = bitcast <32 x i8> %y5.s to <4 x i64>\n  ret <4 x i64> %y5.r\n}\n` ) } {}
+}
+
 // nurl_v128_shuffle8: byte k of the result is byte (n[k] & 15) of a. Sixteen
 // reads at a place known only at run time, which LLVM knows as one byte
 // shuffle where there is one (pshufb from x86-64-v2 on, tbl on AArch64) and
@@ -139491,14 +139535,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // A use of a capture an earlier run of its closure gave away stops
     // (__clo_taken_check); `@.__clotk_no`, the mark read where the closure
     // takes nothing.
-    // The SIGNED byte compare: one `pcmpgtb` where the unsigned one is two
-    // or three (SSE has no unsigned byte compare). `b < 32` signed is "a
-    // control byte, or 0x80 and up": the JSON writer's test for what it
-    // cannot copy blind (agora #516). Defined only in a module that calls
-    // it, so a module that does not (nurlc itself) emits what it did.
-    ? != 0 g_use_sltmask8
-    { ( nurl_print `define linkonce_odr i64 @nurl_v128_sltmask8(<4 x i32> %a, <4 x i32> %b) alwaysinline {\nentry:\n  %y3.a = bitcast <4 x i32> %a to <16 x i8>\n  %y3.b = bitcast <4 x i32> %b to <16 x i8>\n  %y3.c = icmp slt <16 x i8> %y3.a, %y3.b\n  %y3.m = bitcast <16 x i1> %y3.c to i16\n  %y3.r = zext i16 %y3.m to i64\n` ) ( nurl_print ( __mask_ret `%y3.r` ) ) ( nurl_print `}\n` ) } {}
-    ? != 0 g_use_shuffle8 { ( __emit_shuffle8 ) } {}
+    ( __emit_late_prims )
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
 }
@@ -153790,6 +153827,10 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( nurl_sym_def syms `nurl_v256_add32` `v256` )
     ( nurl_sym_def syms `nurl_v256_rotl32` `v256` )
     ( nurl_sym_def syms `nurl_v256_bcast32` `v256` )
+    ( nurl_sym_def syms `nurl_v256_bcast8` `v256` )
+    ( nurl_sym_def syms `nurl_v256_eqmask8` `u64` )
+    ( nurl_sym_def syms `nurl_v256_ltmask8` `u64` )
+    ( nurl_sym_def syms `nurl_v256_sltmask8` `u64` )
     ( nurl_sym_def syms `nurl_v256_unpacklo32` `v256` )
     ( nurl_sym_def syms `nurl_v256_unpackhi32` `v256` )
     ( nurl_sym_def syms `nurl_v256_unpacklo64` `v256` )
@@ -156144,7 +156185,6 @@ unsafe @ scan_impl_decl i lex i syms → v {
         // `%dyn.Peek`: the same reading, the same rule.)
         ( __type_name_guard lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) tname `a trait's` )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__tparam` ) tparam )
-        ( __note_tparams tparam )
         ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__istrait` ) `1` )
         ? != 0 ( nurl_str_len supers )
         { ( nurl_sym_def g_trait_syms ( nurl_str_cat tname `__supers` ) supers )
@@ -157523,11 +157563,11 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
         ( nurl_lex_advance lex )
         = tparams ? == 0 ( nurl_str_len tparams ) ( nurl_str_cat tp `` )
         ( nurl_str_cat tparams ( nurl_str_cat ` ` tp ) )
-        ( __note_tparams tp )
     }
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
     : s body ( collect_fn_body lex )
+    : s tpos ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int sline ) )
     // (The pre-scan reads each declaration once: a second template of the
     // name, from another file or line, is refused as a second plain struct
     // is. Kept, every instance was made from whichever template the walk
@@ -157543,13 +157583,13 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
             : s eg ( nurl_str_cat4 `the generic struct '` sname `' starts with '__': an instance is spelled with '__' before each type argument — '( ` sname )
             ( die_pos lex sline scol ( nurl_str_cat4 eg ` i )' is '` sname `__i' — and the spelling is read up to the first '__', so the instances would not be the struct's own: its drop and copy hooks would never run. Start the name with a letter.` ) )
         } {}
-        : s tpos ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int sline ) )
         : s tprev ( nurl_sym_get2 g_generic_struct_syms sname `__sdecl` )
         ? & != 0 ( nurl_str_len tprev ) ! ( seq tprev tpos ) {
             ( die_pos lex sline scol ( nurl_str_cat4 `duplicate generic struct ': ` sname ( nurl_str_cat3 ` [` tparams `]' — already defined at ` ) ( nurl_str_cat tprev `. NURL has no overloading and no shadowing at file scope: rename one, or delete the duplicate. If the two are in different files, both are visible to the importer, so the names must still differ.` ) ) )
         } {}
-        ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sdecl` ) tpos )
     } {}
+    // (By either pass: an error before it ends the first.)
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sdecl` ) tpos )
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__stparams` ) tparams )
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbody` ) body )
     ? & ! prescan ( bck_trusted_file ( nurl_lex_filename lex ) ) { ( __lib_gen_fields sname tparams body ) } {}
@@ -158835,6 +158875,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
     // Grammar v2.6 adds the `simd` CPU-dispatch prefix alongside `pub`;
     // both are optional and order-independent, so consume whatever run
     // of them precedes the declaration token.
+    = g_pending_rawrep 0  // (left by a 'raw :' that was refused)
     : ~ b raw_prefix F
     : ~ i raw_line 0
     : ~ i raw_col 0

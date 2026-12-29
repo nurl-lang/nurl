@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_generic_fn_holds_the_next.nu:5:34: error: this '{' has no '}' before the next declaration, on line 11. Add the '}' where its block ends.
+@ pick [T] T a T b i which → T {
+                               ^

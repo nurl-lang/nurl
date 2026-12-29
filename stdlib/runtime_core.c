@@ -220,7 +220,7 @@ void *pthread_getspecific(pthread_key_t k) { return FlsGetValue(k); }
 #  endif /* NURL_WIN32_PTHREAD_SHIM */
 #endif
 #if defined(__SSE2__)
-#  include <emmintrin.h>
+#  include <immintrin.h>
 #endif
 /* glibc backtrace — feeds nurl_panic when recover propagates to the top.
  * Source lines need `addr2line` against a --debug binary. */
@@ -2109,14 +2109,6 @@ static int nurl__put_float(char *buf, double d) {
     return ei;
 }
 
-/* IEEE-754 bit reinterpretation (memcpy = strict-aliasing-safe, zero-alloc).
- * Exposed to NURL via stdlib/std/floatbits.nu. f32 patterns are returned
- * zero-extended into the low 32 bits so they serialise as a plain u32. */
-long long nurl_f64_to_bits(double x) { long long b; memcpy(&b, &x, 8); return b; }
-double    nurl_bits_to_f64(long long b) { double x; memcpy(&x, &b, 8); return x; }
-long long nurl_f32_to_bits(float x) { unsigned int b; memcpy(&b, &x, 4); return (long long)b; }
-float     nurl_bits_to_f32(long long b) { unsigned int u = (unsigned int)b; float x; memcpy(&x, &u, 4); return x; }
-
 /* e^x and ln x with the same bits on every host (AGORA-568), behind
  * std/float.nu's float_exp / float_log. glibc, UCRT, MinGW and macOS round
  * these differently, so a grad tape (and anything built on it) gave other
@@ -2662,9 +2654,10 @@ int nurl__atof_long(const char *at, long long n, double *out) {
  * behind its sign: digits, and a point somewhere or none. 1 and the double, or
  * 0 for any other text. The last sixteen bytes are read at once, the point is
  * closed up, and all their digits become a number in five steps; up to three
- * bytes before them, one. */
+ * bytes before them, one. `json`: only as JSON writes a number, a digit first
+ * and last and no zero before another digit. */
 static inline __attribute__((always_inline))
-int nurl__atof_plain(const char *at, long long n, double *out) {
+int nurl__atof_plain(const char *at, long long n, double *out, int json) {
     static const unsigned char upto[32] = {
         255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
     uint64_t neg = *at == '-', v, bits, unit = 10000000000000000U;
@@ -2674,6 +2667,7 @@ int nurl__atof_plain(const char *at, long long n, double *out) {
     n -= (long long)neg;
     at += neg;
     if ((unsigned long long)n - 1 > 18) return 0;
+    if (json && *at <= '0' && (*at != '0' || (n > 1 && at[1] != '.'))) return 0;
     if (n >= 16) {
         x = _mm_loadu_si128((const __m128i *)(at + n - 16));
         c = (int)n - 16;
@@ -2683,6 +2677,7 @@ int nurl__atof_plain(const char *at, long long n, double *out) {
         /* (a second point stays, and is no digit) */
         __m128i m;
         r = 15 - __builtin_ctz((unsigned)dots);
+        if (json && r == 0) return 0;
         m = _mm_loadu_si128((const __m128i *)(upto + r));
         x = _mm_or_si128(_mm_andnot_si128(m, x),
                          _mm_and_si128(m, _mm_or_si128(_mm_slli_si128(x, 1), _mm_cvtsi32_si128('0'))));
@@ -2710,7 +2705,8 @@ int nurl__atof_plain(const char *at, long long n, double *out) {
         lead = (u * 100 + (u >> 16)) & 0xffffU;
     }
     v = nurl__number16(z) + lead * unit;
-    if (__builtin_expect(v == 0 || !nurl__tenth_once(v, r, &bits), 0)) return 0;
+    if (__builtin_expect(v == 0, 0)) bits = 0;
+    else if (__builtin_expect(!nurl__tenth_once(v, r, &bits), 0)) return 0;
     bits |= neg << 63;
     memcpy(out, &bits, 8);
     return 1;
@@ -2837,7 +2833,7 @@ static int nurl__atof_any(const char *p, long long len, double *out, long long *
 
 static inline int nurl__atof_fast(const char *p, long long len, double *out, long long *used) {
 #if defined(__SSE2__)
-    if (nurl__atof_plain(p, len, out) || nurl__atof_long(p, len, out)) { *used = len; return 1; }
+    if (nurl__atof_plain(p, len, out, 0) || nurl__atof_long(p, len, out)) { *used = len; return 1; }
 #elif defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     uint64_t w, neg = *p == '-', sign = neg | (*p == '+');
     long long E;
@@ -3013,23 +3009,97 @@ static inline double nurl__atof_core(const char *p, long long len,
  * same code twice, once for the processors that have shorter ways to say it. */
 int nurl_cpu_x86_v3(void);
 #if defined(NURL_HAVE_U128) && defined(__SSE2__)
-__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt")))
-static double nurl__float_plain_v3(const char *p, long long n) {
-    double v;
-    return p && n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
-}
-__attribute__((noinline))
-static double nurl__float_plain_v1(const char *p, long long n) {
-    double v;
-    return p && n > 0 && nurl__atof_plain(p, n, &v) ? v : nurl__qnan();
-}
+#define NURL__FLOAT_PLAIN(name, json) \
+    static double name(const char *p, long long n) { \
+        double v; \
+        return p && n > 0 && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
+    }
+__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_plain_v3, 0)
+__attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_plain_v1, 0)
+__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_json_v3, 1)
+__attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_json_v1, 1)
 static inline double nurl__float_plain(const char *p, long long n) {
     return nurl_cpu_x86_v3() > 0 ? nurl__float_plain_v3(p, n) : nurl__float_plain_v1(p, n);
+}
+/* …only as JSON writes one, for a caller that has another way with all others. */
+double nurl_float_json(const char *p, long long n) {
+    return nurl_cpu_x86_v3() > 0 ? nurl__float_json_v3(p, n) : nurl__float_json_v1(p, n);
 }
 #else
 static inline double nurl__float_plain(const char *p, long long n) {
     (void)p; (void)n;
     return nurl__qnan();
+}
+double nurl_float_json(const char *p, long long n) { return nurl__float_plain(p, n); }
+#endif
+
+/* Two numbers of a row at once, as coordinates come: the first `n1` of `n`
+ * bytes, and those from `at` on. The bits of both, for numbers of 16 to 19 bytes
+ * behind their signs with a point among the last 16; two zeros for any others,
+ * and where the processor has no registers of 32 bytes. Nothing outside of the
+ * `n` bytes is read, whatever it is handed. */
+typedef long long nurl__pair __attribute__((vector_size(16)));
+#if defined(NURL_HAVE_U128) && defined(__SSE2__)
+__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt")))
+static nurl__pair nurl__float_json2_v3(const char *p, long long n, long long n1, long long at) {
+    static const unsigned char upto[32] = {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+    const nurl__pair none = { 0, 0 };
+    const char *q;
+    long long c, d;
+    uint64_t v, w, bits, other, neg, neg2, lead;
+    uint32_t dots, a, b;
+    int i, j;
+    __m256i x, y;
+    if (!p || n1 < 16 || at < n1 || n - at < 16) return none;
+    q = p + at;
+    neg = *p == '-';
+    neg2 = *q == '-';
+    p += neg;
+    q += neg2;
+    c = n1 - (long long)neg - 16;
+    d = n - at - (long long)neg2 - 16;
+    if ((unsigned long long)c > 3 || (unsigned long long)d > 3) return none;
+    if ((*p <= '0' && (*p != '0' || p[1] != '.')) || (*q <= '0' && (*q != '0' || q[1] != '.'))) return none;
+    x = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(p + c))),
+                                _mm_loadu_si128((const __m128i *)(q + d)), 1);
+    dots = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('.')));
+    /* (a digit behind each point, too) */
+    if (!(dots & 0x7fff) || !(dots & 0x7fff0000U)) return none;
+    i = 15 - __builtin_ctz(dots);
+    j = 31 - __builtin_ctz(dots & 0x7fff0000U);
+    /* What is before a point goes a place on, a zero comes in at the front. */
+    y = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(upto + i))),
+                                _mm_loadu_si128((const __m128i *)(upto + j)), 1);
+    y = _mm256_add_epi8(y, _mm256_set_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+                                           15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
+    x = _mm256_shuffle_epi8(_mm256_sub_epi8(x, _mm256_set1_epi8('0')), y);
+    if (_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(x, _mm256_set1_epi8(10)), x))) return none;
+    x = _mm256_maddubs_epi16(x, _mm256_set1_epi16(0x010a));
+    x = _mm256_madd_epi16(x, _mm256_set1_epi32(0x00010064));
+    x = _mm256_packus_epi32(x, x);
+    x = _mm256_madd_epi16(x, _mm256_set1_epi32(0x00012710));
+    v = (uint64_t)_mm256_extract_epi64(x, 0);
+    w = (uint64_t)_mm256_extract_epi64(x, 2);
+    /* The up to three digits before them, four bytes each of one word. */
+    memcpy(&a, p, 4);
+    memcpy(&b, q, 4);
+    lead = (((uint64_t)(a - 0x30303030U) << (32 - 8 * c)) & 0xffffffffU) | (uint64_t)(b - 0x30303030U) << (32 - 8 * d) << 32;
+    if (((lead + 0x7676767676767676ULL) | lead) & 0x8080808080808080ULL) return none;
+    lead = (lead * 10 + (lead >> 8)) & 0x00ff00ff00ff00ffULL;
+    lead = (lead * 100 + (lead >> 16)) & 0x0000ffff0000ffffULL;
+    v = (uint64_t)(uint32_t)v * 100000000U + (v >> 32) + (uint64_t)(uint32_t)lead * 1000000000000000U;
+    w = (uint64_t)(uint32_t)w * 100000000U + (w >> 32) + (lead >> 32) * 1000000000000000U;
+    if (!v || !w || !nurl__tenth_once(v, i, &bits) || !nurl__tenth_once(w, j, &other)) return none;
+    return (nurl__pair){ (long long)(bits | neg << 63), (long long)(other | neg2 << 63) };
+}
+nurl__pair nurl_float_json2(const char *p, long long n, long long n1, long long at) {
+    return nurl_cpu_x86_v3() > 0 ? nurl__float_json2_v3(p, n, n1, at) : (nurl__pair){ 0, 0 };
+}
+#else
+nurl__pair nurl_float_json2(const char *p, long long n, long long n1, long long at) {
+    (void)p; (void)n; (void)n1; (void)at;
+    return (nurl__pair){ 0, 0 };
 }
 #endif
 
@@ -13151,11 +13221,6 @@ double nurl_f32_from_bits(long long bits) {
     memcpy(&f, &u, 4);
     return (double)f;
 }
-
-/* isnan/isinf are libm macros, not symbols — wrap for FFI. NURL's
- * `!=` lowers to `fcmp one` (ordered) so `x != x` is false for NaN. */
-long long nurl_is_nan(double x) { return isnan(x) ? 1 : 0; }
-long long nurl_is_inf(double x) { return isinf(x) ? 1 : 0; }
 
 /* ── §13  Directory iterator (opaque DIR* / WIN32_FIND_DATAA) ──── */
 

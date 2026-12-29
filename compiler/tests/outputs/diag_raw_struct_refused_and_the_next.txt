@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_struct_refused_and_the_next.nu:4:12: error: unknown type 'Span' in a global declaration's type — no struct or enum with this name is declared (a typo, or a missing '$' import?)
+raw : Span Span { i lo }
+           ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

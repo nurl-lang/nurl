@@ -329,17 +329,38 @@ $ `stdlib/std/dict.nu`
 
 // Move to the first byte that is not whitespace, and answer it: -1 at the
 // end of the text.
-@ __jp_token inout JsonParser p → i {
-    : i n ( slice_len [u] . p src )
+inline @ __jp_token inout JsonParser p → i {
+    // Most calls start on a token (compact JSON has no whitespace at all) or
+    // one space before it.
+    : i c ( __jp_byte_at p . p pos )
+    ? > c 32 { ^ c } {}
+    ^ ( __jp_token_later p )
+}
+
+@ __jp_token_later inout JsonParser p → i {
+    : ( Slice u ) src . p src
+    : i n ( slice_len [u] src )
     : ~ i k . p pos
-    ~ < # u64 k # u64 n {
-        : i c ( slice_byte . p src k )
-        // Most calls start on a token (compact JSON has no whitespace at
-        // all): one compare finds that.
-        ? & <= c 32 | | | == c 32 == c 9 == c 10 == c 13 { = k + k 1 } {
+    ~ < k n {
+        : i c ( slice_byte src k )
+        ? | > c 32 == 0 & 1 >> 0x100002600 & c 63 {  // not one of 9, 10, 13 and 32
             = . p pos k
             ^ c
-        }
+        } {}
+        = k + k 1
+        // After a line's end the byte that indents comes in a run: 64 at a time, for
+        // most runs are shorter, but few are as long as the one before.
+        : i indent ? && == c 10 < k n ( slice_byte src k ) 0
+        ? | == indent 32 == indent 9 {
+            : v128 run ( nurl_v128_bcast8 indent )
+            : ~ u64 other # u64 0
+            ~ & == other # u64 0 <= k - n 64 {
+                : V128x4 x ( slice_v128x4 src k 16 )
+                = other ^^ | | ( nurl_v128_eqmask8 . x a run ) << ( nurl_v128_eqmask8 . x b run ) 16
+                | << ( nurl_v128_eqmask8 . x c run ) 32 << ( nurl_v128_eqmask8 . x d run ) 48 # u64 -1
+                = k + k ? == other # u64 0 64 # i ( nurl_ctz other )
+            }
+        } {}
     }
     = . p pos k
     ^ -1
@@ -563,6 +584,133 @@ $ `stdlib/std/dict.nu`
     ^ @ ?String { F ( string_new ) }
 }
 
+// The character that a \uXXXX escape at `at` (its backslash) begins, a second
+// one that makes a pair with it included: bits 0-23, and where the text goes
+// on above them. -1 where a hex digit is missing. Half a pair is U+FFFD.
+@ __json_unicode ( Slice u ) src i at → i {
+    : i h ( __json_hex4 src + at 2 )
+    ? < h 0 { ^ -1 } {}
+    : i next + at 6
+    ? & >= h 55296 <= h 57343 {
+        ? & & < h 56320 == ( slice_byte src next ) 92 == ( slice_byte src + next 1 ) 117 {
+            : i l ( __json_hex4 src + next 2 )
+            ? < l 0 { ^ -1 } {}
+            ? & >= l 56320 <= l 57343 { ^ | << + next 6 24 + + 65536 << - h 55296 10 - l 56320 } {}
+        } {}
+        ^ | << next 24 65533
+    } {}
+    ^ | << next 24 h
+}
+
+@ __json_hex4 ( Slice u ) src i at → i {
+    ? > at - ( slice_len [u] src ) 4 { ^ -1 } {}
+    : ~ i h 0
+    : ~ i k 0
+    ~ < k 4 {
+        : i d ( __jp_hex_digit ( slice_byte src + at k ) )
+        ? < d 0 { ^ -1 } {}
+        = h | << h 4 d
+        = k + k 1
+    }
+    ^ h
+}
+
+// The byte that a one-letter escape stands for, or -1.
+inline @ __json_letter i c → i {
+    ? == c 110 { ^ 10 } {}
+    ? | | == c 34 == c 92 == c 47 { ^ c } {}
+    ? == c 116 { ^ 9 } {}
+    ? == c 114 { ^ 13 } {}
+    ? == c 98 { ^ 8 } {}
+    ^ ? == c 102 12 -1
+}
+
+// Where the string ends whose first backslash is at `first`: at its closing
+// quote; -1 where a control byte or the text's end comes before that. (What a
+// backslash takes with it does not end it.)
+@ _json_body_end ( Slice u ) src i first → i {
+    : ~ i end first
+    ~ != 34 ( slice_byte src end ) {
+        ? != 92 ( slice_byte src end ) { ^ -1 } {}
+        = end ( slice_index_unquoted src + end 2 34 )
+        ? < end 0 { ^ -1 } {}
+    }
+    ^ end
+}
+
+// The string body from `body` to `end`, its escapes decoded, to place `o0` of
+// `w`: where it ends there, or -1 where an escape is none. It is no longer than
+// it was; sixteen bytes more than that are to be there, as copies are of whole
+// registers.
+@ _json_decode ( Slice u ) src i body i end ( Slice u ) w i o0 → i {
+    : i last - end 16
+    : ~ i from body
+    : ~ i o o0
+    ~ T {
+        // Up to the next backslash or the end.
+        ~ <= from last {
+            : v128 x ( slice_v128 src from )
+            ( slice_put_v128 w o x )
+            : u64 m ( nurl_v128_eqmask8 x ( nurl_v128_bcast8 92 ) )
+            ? != m # u64 0 {
+                = from + from # i ( nurl_ctz m )
+                = o + o # i ( nurl_ctz m )
+                break
+            } {}
+            = from + from 16
+            = o + o 16
+        }
+        ~ & < from end != 92 ( slice_byte src from ) {
+            ( slice_put [u] w o # u ( slice_byte src from ) )
+            = from + from 1
+            = o + o 1
+        }
+        ? >= from end { ^ o } {}
+        : i c ( slice_byte src + from 1 )
+        : i plain ( __json_letter c )
+        ? >= plain 0 {
+            ( slice_put [u] w o # u plain )
+            = o + o 1
+            = from + from 2
+        } {
+            : i u ? == c 117 ( __json_unicode src from ) -1
+            ? < u 0 { ^ -1 } {}
+            = o ( __json_put_utf8 w o & u 0xFFFFFF )
+            = from >> u 24
+        }
+    }
+}
+
+// The string whose body begins at `body` and has its first backslash at
+// `first`; none where there is a fault in it.
+@ __jp_escaped inout JsonParser p i body i first → ?String {
+    : i end ( _json_body_end . p src first )
+    ? < end 0 { ^ @ ?String { F ( string_new ) } } {}
+    // (Room for a register past the text's end.)
+    : ( Vec u ) out ( vec_zeroed [u] + - end body 17 )
+    : i n ( _json_decode . p src body end ( slice_from_vec [u] out ) 0 )
+    ? < n 0 { ^ @ ?String { F ( string_new ) } } {}
+    ( vec_truncate [u] out n )
+    = . p pos + end 1
+    ^ @ ?String { T ( string_from_vec out ) }
+}
+
+// The character `cp` in UTF-8 at place `o`: where the next one goes.
+@ __json_put_utf8 ( Slice u ) w i o i cp → i {
+    ? < cp 128 { ( slice_put [u] w o # u cp ) ^ + o 1 } {}
+    : ~ i lead 192
+    : ~ i n 1
+    ? >= cp 2048 { = lead 224 = n 2 } {}
+    ? >= cp 65536 { = lead 240 = n 3 } {}
+    ( slice_put [u] w o # u | lead >> cp * 6 n )
+    : ~ i k 1
+    ~ <= k n {
+        ( slice_put [u] w + o k # u | 128 & >> cp * 6 - n k 63 )
+        = k + k 1
+    }
+    ^ + + o n 1
+}
+
 // The string whose opening quote is at pos: a value's text, or an object's
 // key.
 @ __jp_string inout JsonParser p → ?String {
@@ -590,9 +738,13 @@ $ `stdlib/std/dict.nu`
             ^ @ ?String { T ( string_from_slice . p src body_start stop ) }
         } {}
     } {}
-    // Else a backslash, a raw control byte or EOF before any close: the
-    // canonical char-by-char loop decodes the escapes, and rejects a
-    // control byte or the missing quote at the same position it always has.
+    // Else a backslash, a raw control byte or EOF before any close. Escapes
+    // are decoded between runs that are copied whole; where that finds a
+    // fault, the loop below goes over the string byte by byte and says which
+    // and where.
+    ? && >= at 0 == 92 ( slice_byte . p src at ) {
+        ?? ( __jp_escaped p body_start at ) { T text → { ^ @ ?String { T text } } F _ → {} }
+    } {}
 
     : String out ( _string_with_room 16 )
     : ~ b done F

@@ -7,6 +7,7 @@ $ `stdlib/std/rc.nu`
 $ `value.nu`
 $ `lex.nu`
 $ `ast.nu`
+$ `fold.nu`
 
 // A function being parsed.
 : FnScope {
@@ -309,7 +310,7 @@ $ `ast.nu`
                     _ → {}
                 }
                 : Expr right \ ( __subexpr p . o right )
-                = left @ Expr { EBin @ BinExpr { . o op left right line } }
+                = left ( expr_bin . o op left right line )
             }
         }
     }
@@ -323,7 +324,7 @@ $ `ast.nu`
             : i line . . p lx tline
             \ ( lex_next . p lx )
             : Expr e \ ( __subexpr p UNARY_PREC )
-            ^ @ !Expr String { T @ Expr { EUn @ UnExpr { o e line } } }
+            ^ @ !Expr String { T ( expr_un o e line ) }
         }
         F → { ^ ( __simple p ) }
     }

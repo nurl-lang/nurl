@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+small: taken 25 refused 55 numbers 30 wrong 0
+deep: taken 3 refused 2 numbers 0 wrong 0
+made: taken 2233 refused 2267 numbers 1758 wrong 0
+long: taken 60 refused 60 numbers 41256 wrong 0
+lines: taken 603 refused 597 numbers 603 wrong 0
+whole: taken 609 refused 1301 numbers 608 wrong 0
+0 0 12 2 F -
+0 3 -1 0 F -
+4 0 -1 0 F -
+1 0 -1 0 F p
+no fifth

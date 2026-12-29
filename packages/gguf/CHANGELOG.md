@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.6] — 2026-12-29
+
+### Fixed
+
+- **A file of n keys or n tensors opens in time proportional to n** (AGORA-2046). Each name was compared with every other: a file of 4 000 keys took 1 021 M instructions and takes 19 M, one of 4 000 tensors 1 173 M and takes 11 M; a small file made for it could have kept a reader busy for hours. `gguf_find_kv` and `gguf_find_tensor` look a name up in a table (its hash is keyed: the names are the file's).
+- `gguf verify` finds tensors that share bytes by their order in the file, not by every pair: 4 000 tensors 1 902 M → 11 M.
+
 ## [0.7.5] — 2026-12-23
 
 Requires NURL 0.106.0.

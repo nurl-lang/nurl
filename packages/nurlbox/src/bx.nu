@@ -485,109 +485,20 @@ $ `stdlib/core/slice.nu`
 // Which applet names this binary answers to, and whether a given name is one
 // of them. They live here rather than in main.nu because the shell applet
 // asks the same question.
-// Every applet, in the order `nurlbox` lists them.
+// Every applet, in the order `nurlbox` lists them, a blank round each.
+@ __applet_list → s {
+    ^ ` [ arch ash base64 basename cat chmod cksum clear cmp comm cp crc32 cut date dd df dirname dos2unix du echo egrep env expand expr factor false fgrep find fold free grep groups gunzip gzip head hexdump hostname id kill killall ln logname ls md5sum mkdir mktemp mount mv nl nproc od paste pidof printenv printf ps pwd readlink realpath rev rm rmdir sed seq sh sha1sum sha256sum sha512sum shuf sleep sort split stat strings sum sync tac tail tar tee test touch tr true truncate tty uname unexpand uniq unix2dos uptime usleep wc which whoami xargs xxd yes zcat `
+}
+
 @ _applet_names → ( Vec String ) {
+    : ( Vec String ) all ( string_split ( string_from ( __applet_list ) ) ` ` )
     : ( Vec String ) v ( vec_new [String] )
-    ( vec_push [String] v ( string_from `[` ) )
-    ( vec_push [String] v ( string_from `arch` ) )
-    ( vec_push [String] v ( string_from `ash` ) )
-    ( vec_push [String] v ( string_from `base64` ) )
-    ( vec_push [String] v ( string_from `basename` ) )
-    ( vec_push [String] v ( string_from `cat` ) )
-    ( vec_push [String] v ( string_from `chmod` ) )
-    ( vec_push [String] v ( string_from `cksum` ) )
-    ( vec_push [String] v ( string_from `clear` ) )
-    ( vec_push [String] v ( string_from `cmp` ) )
-    ( vec_push [String] v ( string_from `comm` ) )
-    ( vec_push [String] v ( string_from `cp` ) )
-    ( vec_push [String] v ( string_from `crc32` ) )
-    ( vec_push [String] v ( string_from `cut` ) )
-    ( vec_push [String] v ( string_from `date` ) )
-    ( vec_push [String] v ( string_from `dd` ) )
-    ( vec_push [String] v ( string_from `df` ) )
-    ( vec_push [String] v ( string_from `dirname` ) )
-    ( vec_push [String] v ( string_from `dos2unix` ) )
-    ( vec_push [String] v ( string_from `du` ) )
-    ( vec_push [String] v ( string_from `echo` ) )
-    ( vec_push [String] v ( string_from `egrep` ) )
-    ( vec_push [String] v ( string_from `env` ) )
-    ( vec_push [String] v ( string_from `expand` ) )
-    ( vec_push [String] v ( string_from `expr` ) )
-    ( vec_push [String] v ( string_from `factor` ) )
-    ( vec_push [String] v ( string_from `false` ) )
-    ( vec_push [String] v ( string_from `fgrep` ) )
-    ( vec_push [String] v ( string_from `find` ) )
-    ( vec_push [String] v ( string_from `fold` ) )
-    ( vec_push [String] v ( string_from `free` ) )
-    ( vec_push [String] v ( string_from `grep` ) )
-    ( vec_push [String] v ( string_from `groups` ) )
-    ( vec_push [String] v ( string_from `gunzip` ) )
-    ( vec_push [String] v ( string_from `gzip` ) )
-    ( vec_push [String] v ( string_from `head` ) )
-    ( vec_push [String] v ( string_from `hexdump` ) )
-    ( vec_push [String] v ( string_from `hostname` ) )
-    ( vec_push [String] v ( string_from `id` ) )
-    ( vec_push [String] v ( string_from `kill` ) )
-    ( vec_push [String] v ( string_from `killall` ) )
-    ( vec_push [String] v ( string_from `ln` ) )
-    ( vec_push [String] v ( string_from `logname` ) )
-    ( vec_push [String] v ( string_from `ls` ) )
-    ( vec_push [String] v ( string_from `md5sum` ) )
-    ( vec_push [String] v ( string_from `mkdir` ) )
-    ( vec_push [String] v ( string_from `mktemp` ) )
-    ( vec_push [String] v ( string_from `mount` ) )
-    ( vec_push [String] v ( string_from `mv` ) )
-    ( vec_push [String] v ( string_from `nl` ) )
-    ( vec_push [String] v ( string_from `nproc` ) )
-    ( vec_push [String] v ( string_from `od` ) )
-    ( vec_push [String] v ( string_from `paste` ) )
-    ( vec_push [String] v ( string_from `pidof` ) )
-    ( vec_push [String] v ( string_from `printenv` ) )
-    ( vec_push [String] v ( string_from `printf` ) )
-    ( vec_push [String] v ( string_from `ps` ) )
-    ( vec_push [String] v ( string_from `pwd` ) )
-    ( vec_push [String] v ( string_from `readlink` ) )
-    ( vec_push [String] v ( string_from `realpath` ) )
-    ( vec_push [String] v ( string_from `rev` ) )
-    ( vec_push [String] v ( string_from `rm` ) )
-    ( vec_push [String] v ( string_from `rmdir` ) )
-    ( vec_push [String] v ( string_from `sed` ) )
-    ( vec_push [String] v ( string_from `seq` ) )
-    ( vec_push [String] v ( string_from `sh` ) )
-    ( vec_push [String] v ( string_from `sha1sum` ) )
-    ( vec_push [String] v ( string_from `sha256sum` ) )
-    ( vec_push [String] v ( string_from `sha512sum` ) )
-    ( vec_push [String] v ( string_from `shuf` ) )
-    ( vec_push [String] v ( string_from `sleep` ) )
-    ( vec_push [String] v ( string_from `sort` ) )
-    ( vec_push [String] v ( string_from `split` ) )
-    ( vec_push [String] v ( string_from `stat` ) )
-    ( vec_push [String] v ( string_from `strings` ) )
-    ( vec_push [String] v ( string_from `sum` ) )
-    ( vec_push [String] v ( string_from `sync` ) )
-    ( vec_push [String] v ( string_from `tac` ) )
-    ( vec_push [String] v ( string_from `tail` ) )
-    ( vec_push [String] v ( string_from `tar` ) )
-    ( vec_push [String] v ( string_from `tee` ) )
-    ( vec_push [String] v ( string_from `test` ) )
-    ( vec_push [String] v ( string_from `touch` ) )
-    ( vec_push [String] v ( string_from `tr` ) )
-    ( vec_push [String] v ( string_from `true` ) )
-    ( vec_push [String] v ( string_from `truncate` ) )
-    ( vec_push [String] v ( string_from `tty` ) )
-    ( vec_push [String] v ( string_from `uname` ) )
-    ( vec_push [String] v ( string_from `unexpand` ) )
-    ( vec_push [String] v ( string_from `uniq` ) )
-    ( vec_push [String] v ( string_from `unix2dos` ) )
-    ( vec_push [String] v ( string_from `uptime` ) )
-    ( vec_push [String] v ( string_from `usleep` ) )
-    ( vec_push [String] v ( string_from `wc` ) )
-    ( vec_push [String] v ( string_from `which` ) )
-    ( vec_push [String] v ( string_from `whoami` ) )
-    ( vec_push [String] v ( string_from `xargs` ) )
-    ( vec_push [String] v ( string_from `xxd` ) )
-    ( vec_push [String] v ( string_from `yes` ) )
-    ( vec_push [String] v ( string_from `zcat` ) )
+    : i n ( vec_len [String] all )
+    : ~ i i 0
+    ~ < i n {
+        ? != 0 ( nurl_str_len ( bx_at all i ) ) { ( vec_push [String] v ( string_from ( bx_at all i ) ) ) } {}
+        = i + i 1
+    }
     ^ v
 }
 
@@ -596,13 +507,7 @@ $ `stdlib/core/slice.nu`
 // unikernel's loader calls it `main`, and how a copy named anything else
 // still works.
 @ bx_is_applet s name → b {
-    : ( Vec String ) names ( _applet_names )
-    : i n ( vec_len [String] names )
-    : ~ b found F
-    : ~ i i 0
-    ~ < i n {
-        ? ( bx_streq ( bx_at names i ) name ) { = found T } {}
-        = i + i 1
-    }
-    ^ found
+    // (The shell asks for every command it runs.)
+    ? | == 0 ( nurl_str_len name ) >= ( nurl_str_find name ` ` ) 0 { ^ F } {}
+    ^ >= ( nurl_str_find ( __applet_list ) ( nurl_str_cat3 ` ` name ` ` ) ) 0
 }

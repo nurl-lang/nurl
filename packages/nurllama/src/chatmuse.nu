@@ -494,6 +494,8 @@ $ `chat.nu`
         }
         ^ out
     } {}
+    // (a message begun where the last was not ended)
+    ? ( nurl_str_eq raw `<|start|>` ) { = . f at CF_HEADER ( string_clear . f head ) ^ ( string_new ) } {}
     ? ( nurl_str_eq raw `<|eom|>` ) { = . f at CF_HEADER ( string_clear . f head ) ^ ( string_new ) } {}
     ? == . f at CF_SELF { ^ ( __cm_reasoned f piece ) } {}
     ? == . f at CF_HIDDEN { ^ ( string_new ) } {}

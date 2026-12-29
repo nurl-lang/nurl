@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_unknown_type_spelled_like_a_type_parameter.nu:8:13: error: unknown type 'Q' — no struct or enum named 'Q' is declared, and no generic declares a type parameter of that name (a typo, or a missing '$' import?)
+compiler/tests/diag_unknown_type_spelled_like_a_type_parameter.nu:8:13: error: unknown type 'Q' — no struct or enum named 'Q' is declared, and no type parameter of that name is in scope (a typo, or a missing '$' import?)
 : B { ( Vec Q ) a }
             ^
 error: aborting due to 1 previous error

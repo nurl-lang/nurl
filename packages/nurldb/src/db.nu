@@ -354,6 +354,10 @@ $ `btree.nu`
             : i xmax ( th_xmax tup )
             : i smin ? == xmin . x xid XS_COMMITTED ( clog_get . dx tm xmin )
             ? == smin XS_ABORTED { ( vec_push [i] dead tid ) ^ T } {}
+            ? & == xmin . x xid == xmax . x xid {
+                ? < ( th_cmax tup ) . x cid { ( vec_push [i] dead tid ) } {}
+                ^ T
+            } {}
             ? & != smin XS_RUNNING == xmax . x xid { ^ T } {}
             : i smax ? | == smin XS_RUNNING == xmax 0 XS_ABORTED ( clog_get . dx tm xmax )
             ? == smax XS_COMMITTED { ( vec_push [i] dead tid ) ^ T } {}
@@ -366,7 +370,7 @@ $ `btree.nu`
         ? dup {
             ( panic_with ( string_concat ( string_from `nurldb: duplicate key in the unique index ` ) ( string_clone . idef name ) ) )
         } {}
-        ? == wait_for 0 { ( db_prune d m dead ) ^ } {}
+        ? == wait_for 0 { ( db_prune d x m dead ) ^ } {}
         ? ! ( txn_wait_for . dx tm . x xid wait_for ) { ( abort_deadlock ) } {}
     }
 }
@@ -378,14 +382,14 @@ $ `btree.nu`
 //
 // One thread at a time per table: a TID freed by one could else be given to
 // a new version, of the same key, whose entry another then took out.
-@ db_prune Db d TableMeta m ( Vec i ) tids → v {
+@ db_prune Db d Txn x TableMeta m ( Vec i ) tids → v {
     ? == ( vec_len [i] tids ) 0 { ^ } {}
-    ( tbl_pruning . m t \ → v { ( __prune d m tids ) } )
+    ( tbl_pruning . m t \ → v { ( __prune d x m tids ) } )
 }
 
-@ __prune Db d TableMeta m ( Vec i ) tids → v {
+@ __prune Db d Txn x TableMeta m ( Vec i ) tids → v {
     : DbImpl dx ( db_impl d )
-    : i horizon ( txn_horizon . dx tm )
+    : Horizon horizon ( txn_horizon . dx tm . x xid . x cid )
     : i n ( vec_len [i] tids )
     : ~ i k 0
     ~ < k n {
@@ -430,11 +434,11 @@ $ `btree.nu`
 
 // Page `pid` of the table is full, and inserts need another: take the dead
 // versions out of it, and out of the next pages of the table's round.
-@ __make_room Db d TableMeta m i pid → v {
+@ __make_room Db d Txn x TableMeta m i pid → v {
     : DbImpl dx ( db_impl d )
-    : i horizon ( txn_horizon . dx tm )
-    ( db_prune d m . ( tbl_look . dx st . dx tm pid horizon ) dead )
-    ( db_prune d m ( tbl_sweep . dx st . dx tm . m t horizon ) )
+    : Horizon horizon ( txn_horizon . dx tm . x xid . x cid )
+    ( db_prune d x m . ( tbl_look . dx st . dx tm pid horizon ) dead )
+    ( db_prune d x m ( tbl_sweep . dx st . dx tm . m t horizon ) )
 }
 
 // Add the entries of the version `row` at `tid` to every index of the
@@ -454,7 +458,7 @@ $ `btree.nu`
     : TableMeta m ( ti_meta ti )
     ( __lock d x + RES_TABLE . m id LK_S )
     = . x wrote T
-    : i tid ( tbl_insert . dx st . m t ( __ctx x ) row \ i pid → v { ( __make_room d m pid ) } )
+    : i tid ( tbl_insert . dx st . m t ( __ctx x ) row \ i pid → v { ( __make_room d x m pid ) } )
     ( __index_row d x m row tid )
     ^ tid
 }
@@ -466,7 +470,7 @@ $ `btree.nu`
     : TableMeta m ( ti_meta ti )
     ( __lock d x + RES_TABLE . m id LK_S )
     = . x wrote T
-    : i nt ( tbl_update . dx st . dx tm ( __ctx x ) . x snap . m t tid row \ i pid → v { ( __make_room d m pid ) } )
+    : i nt ( tbl_update . dx st . dx tm ( __ctx x ) . x snap . m t tid row \ i pid → v { ( __make_room d x m pid ) } )
     ? >= nt 0 { ( __index_row d x m row nt ) } {}
     ^ nt
 }

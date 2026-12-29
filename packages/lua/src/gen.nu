@@ -11,6 +11,7 @@ $ `value.nu`
 $ `code.nu`
 $ `ast.nu`
 $ `arith.nu`
+$ `fold.nu`
 
 : Label { String name i pc i nactive i line }
 
@@ -277,72 +278,13 @@ $ `arith.nu`
 
 // ── Expressions ─────────────────────────────────────────────────────
 
+// The number an expression is, nil for any other. (The parser has folded what
+// is one: a sum of numbers comes as their sum.)
 @ __numeral Expr e → Value {
-    ?? e {
-        EInt n → { ^ @ Value { Int n } }
-        EFlt x → { ^ @ Value { Num x } }
-        EUn x → {
-            : Value v ( __numeral . x e )
-            ?? . x op {
-                UNeg → ?? v {
-                    Int n → { ^ @ Value { Int - 0 n } }
-                    Num y → { ? != y 0.0 { ^ @ Value { Num ~ y } } {} }
-                    _ → {}
-                }
-                UBNot → ?? v {
-                    Int n → { ^ @ Value { Int ~ n } }
-                    _ → {}
-                }
-                _ → {}
-            }
-        }
-        EBin x → {
-            : i op ( __arith_of . x op )
-            ? < op 0 { ^ @ Value { Nil } } {}
-            : Value a ( __numeral . x l )
-            ? ( is_nil a ) { ^ @ Value { Nil } } {}
-            : Value c ( __numeral . x r )
-            ^ ( __fold op a c )
-        }
-        _ → {}
-    }
-    ^ @ Value { Nil }
-}
-
-// Two numerals' result, nil where only the program may compute it.
-@ __fold i op Value a Value c → Value {
-    ?? ( num_pair a c ) {
-        Ints x y → {
-            ? & == y 0 | == op A_MOD == op A_IDIV { ^ @ Value { Nil } } {}
-            : Value r ( arith_int op x y )
-            ?? r { Num z → { ? | ( float_is_nan z ) == z 0.0 { ^ @ Value { Nil } } {} } _ → {} }
-            ^ r
-        }
-        Floats x y → {
-            ? ( is_bitop op ) { ^ @ Value { Nil } } {}
-            : Value r ( arith_flt op x y )
-            ?? r { Num z → { ? | ( float_is_nan z ) == z 0.0 { ^ @ Value { Nil } } {} } _ → {} }
-            ^ r
-        }
-        NotNums → { ^ @ Value { Nil } }
-    }
-}
-
-@ __arith_of BinOp op → i {
-    ^ ?? op {
-        BAdd → A_ADD
-        BSub → A_SUB
-        BMul → A_MUL
-        BMod → A_MOD
-        BPow → A_POW
-        BDiv → A_DIV
-        BIDiv → A_IDIV
-        BBand → A_BAND
-        BBor → A_BOR
-        BBxor → A_BXOR
-        BShl → A_SHL
-        BShr → A_SHR
-        _ → -1
+    ^ ?? e {
+        EInt n → @ Value { Int n }
+        EFlt x → @ Value { Num x }
+        _ → @ Value { Nil }
     }
 }
 
@@ -670,7 +612,7 @@ $ `arith.nu`
         BEq | BNe | BLt | BLe | BGt | BGe → { ( __bool_value g f e dst ) ^ }
         _ → {}
     }
-    : i op ( __arith_of . x op )
+    : i op ( arith_of . x op )
     : Value kr ( __numeral . x r )
     ? ! ( is_nil kr ) {
         : i a ( __first g f . x l dst )
