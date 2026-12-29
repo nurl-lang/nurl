@@ -580,6 +580,35 @@ inline @ slice_put_v256x4 ( Slice u ) s i off i stride V256x4 x → v {
     ( nurl_v256_st # *u + p * 3 stride . x d )
 }
 
+// Copy `n` bytes to `at` from `back` bytes before it, as an LZ match does: the
+// two runs may overlap, and one byte back repeats that byte. Whole registers
+// are copied, so up to 63 bytes past the end are written too, and have to be
+// in the view.
+inline @ slice_copy_back ( Slice u ) w i at i n i back → v {
+    ? | < back 1 > back at { ( __slice_index_panic - at back ( slice_len [u] w ) ) } {}
+    : i stop + at n
+    ? >= back 32 {
+        : ~ i to at
+        ~ < to stop {
+            ( slice_put_v256 w to ( slice_v256 w - to back ) )
+            ( slice_put_v256 w + to 32 ( slice_v256 w - + to 32 back ) )
+            = to + to 64
+        }
+    } {
+        : i from - at back
+        : ~ i period back
+        ~ < period 16 {
+            ( slice_put_v128 w + from period ( slice_v128 w from ) )
+            = period << period 1
+        }
+        : ~ i to + from period
+        ~ < to stop {
+            ( slice_put_v128 w to ( slice_v128 w - to period ) )
+            = to + to 16
+        }
+    }
+}
+
 // First / last element — convenience wrappers, same None-on-empty
 // semantics as `slice_get`.
 @ slice_first [A] ( Slice A ) s → ?A {

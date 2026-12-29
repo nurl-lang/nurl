@@ -180,35 +180,6 @@ unsafe @ __cmd_leak s inp i iters i level → i {
     }
 }
 
-// Decode and report what the frame's sequences look like:
-// "seqs N lit L match M rep R"
-unsafe @ __cmd_stats s inp → i {
-    ?? ( __read inp ) {
-        T src → {
-            : ~ i rc 0
-            ?? ( zstd_decode src ) {
-                T out → {}
-                F _e → { = rc 1 }
-            }
-            : ( Vec i ) st ( zstd_seq_stats )
-            : *i sp ( vec_data [i] st )
-            : String o ( string_with_cap 96 )
-            ( string_push_str o `seqs ` )
-            ( string_push_int o # i . sp 0 )
-            ( string_push_str o ` lit ` )
-            ( string_push_int o # i . sp 1 )
-            ( string_push_str o ` match ` )
-            ( string_push_int o # i . sp 2 )
-            ( string_push_str o ` rep ` )
-            ( string_push_int o # i . sp 3 )
-            ( string_push_char o 10 )
-            ( nurl_print ( string_data o ) )
-            ^ rc
-        }
-        F _e → { ^ ( __fail `read failed` ) }
-    }
-}
-
 @ __cmd_size s inp → i {
     ?? ( __read inp ) {
         T src → {
@@ -231,7 +202,6 @@ unsafe @ __cmd_stats s inp → i {
     : s mode ( nurl_argv_get 1 )
     : s inp ( nurl_argv_get 2 )
     ? ( nurl_str_eq mode `size` ) { ^ ( __cmd_size inp ) } {}
-    ? ( nurl_str_eq mode `st` ) { ^ ( __cmd_stats inp ) } {}
     ? ( nurl_str_eq mode `rt` ) { ^ ( __cmd_roundtrip inp ) } {}
     ? ( nurl_str_eq mode `leak` ) {
         ^ ( __cmd_leak inp ? >= argc 4 ( nurl_str_to_int ( nurl_argv_get 3 ) ) 200

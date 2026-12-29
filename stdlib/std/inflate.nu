@@ -362,33 +362,6 @@ $ `stdlib/std/bytes.nu`
     ^ F
 }
 
-// Copy `length` bytes from `back` bytes before `at`, registers at a time: up
-// to 63 past the end are written too. The runs may overlap: a match that
-// reaches back less than a register doubles its period until it does not.
-inline @ __infl_match ( Slice u ) w i at i length i back → v {
-    : i stop + at length
-    ? >= back 32 {
-        : ~ i to at
-        ~ < to stop {
-            ( slice_put_v256 w to ( slice_v256 w - to back ) )
-            ( slice_put_v256 w + to 32 ( slice_v256 w - + to 32 back ) )
-            = to + to 64
-        }
-    } {
-        : i from - at back
-        : ~ i period back
-        ~ < period 16 {
-            ( slice_put_v128 w + from period ( slice_v128 w from ) )
-            = period << period 1
-        }
-        : ~ i to + from period
-        ~ < to stop {
-            ( slice_put_v128 w to ( slice_v128 w - to period ) )
-            = to + to 16
-        }
-    }
-}
-
 // The reader while no end is near: bits, how many, the next byte of the input
 // and of the output, this one from a place `from` in the buffer. (`bits` may hold more than `cnt` says: a refill reads
 // eight bytes and counts the whole ones that fit; the rest is read again.)
@@ -423,7 +396,7 @@ inline @ __infl_back inout InflAt a ( Slice u ) w ( Slice u32 ) dist i length i 
     : i back + & >> d 16 32767 & # i >> & . a bits - << # u64 1 & d 63 1 & >> d 8 31 8191
     ( __infl_skip a d )
     ? | > back . a at > back window { = . a stop + 1 INFL_DIST ^ } {}
-    ( __infl_match w . a at length back )
+    ( slice_copy_back w . a at length back )
     = . a at + . a at length
 }
 

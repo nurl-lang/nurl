@@ -1,0 +1,81 @@
+// The zstd encoder at each level and the decoder on what it makes: texts of
+// words, runs, repeats a long way back, bytes that do not compress and lengths
+// about where a header or a block changes its shape. The sizes and hashes in
+// the golden are the same on every machine, with and without wide registers;
+// tools/zstd_gate.sh has the reference's word on the frames themselves.
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/zstd.nu`
+
+@ next inout u64 state → i {
+    = state + * state 6364136223846793005 1442695040888963407
+    ^ # i >> state 33
+}
+
+// `n` bytes: words of a small vocabulary, now and then a run, a piece from
+// before or noise.
+@ some inout u64 state i n → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    ~ < ( vec_len [u] v ) n {
+        : i r ( next state )
+        : i kind & r 63
+        : i long + 1 % >> r 6 60
+        : i before ( vec_len [u] v )
+        : ~ i k 0
+        ~ < k long {
+            ( vec_push [u] v ? == kind 0 # u 7
+            ? & < kind 8 > before 100 ( vec_at [u] v - + before k % >> r 12 before )
+            ? < kind 10 # u ( next state )
+            # u + 97 % * + % >> r 20 40 3 + k 5 23 )
+            = k ? & >= kind 10 == k % >> r 20 9 long + k 1
+        }
+        ? >= kind 10 { ( vec_push [u] v # u 32 ) } {}
+    }
+    ( vec_truncate [u] v n )
+    ^ v
+}
+
+@ through ( Vec u ) v i level → v {
+    : ( Vec u ) z ( zstd_encode_at v level )
+    ( nurl_print_int ( vec_len [u] v ) )
+    ( nurl_print ` at ` )
+    ( nurl_print_int level )
+    ( nurl_print `: ` )
+    ( nurl_print_int ( vec_len [u] z ) )
+    ( nurl_print ` ` )
+    ( nurl_print_int & ( xxh64 z ) 0xFFFFFFFF )
+    : b back ?? ( zstd_decode z ) { T b → ( slice_bytes_eq ( slice_from_vec [u] b ) ( slice_from_vec [u] v ) ) F _ → F }
+    ( nurl_println ? back `` ` DIFFERS` )
+}
+
+@ main → i {
+    : ~ u64 state 5
+    : [i sizes [i | 0 1 5 63 255 256 1023 1024 5000 65791 65792 131072 131073 300000]
+    : ~ i k 0
+    ~ < k . sizes length {
+        : ( Vec u ) v ( some state . sizes k )
+        ( through v 1 )
+        ( through v 3 )
+        ( through v 6 )
+        ? < . sizes k 6000 { ( through v 13 ) } {}
+        = k + k 1
+    }
+    : ( Vec u ) same ( vec_zeroed [u] 200000 )
+    ( through same 3 )
+    ( through same 5 )
+    : ( Vec u ) noise ( vec_new [u] )
+    = k 0
+    ~ < k 140000 { ( vec_push [u] noise # u ( next state ) ) = k + k 1 }
+    ( through noise 3 )
+    ( through noise 5 )
+    // One frame after another, and one that is cut short.
+    : ( Vec u ) v ( some state 3000 )
+    : ( Vec u ) z ( zstd_encode v )
+    : ( Vec u ) two ( zstd_encode v )
+    ( vec_extend [u] two z )
+    ?? ( zstd_decode two ) { T b → ( nurl_println_int ( vec_len [u] b ) ) F e → ( nurl_println ( zstd_err_name e ) ) }
+    ?? ( zstd_decode_limit two 5999 ) { T b → ( nurl_println_int ( vec_len [u] b ) ) F e → ( nurl_println ( zstd_err_name e ) ) }
+    ( vec_truncate [u] z - ( vec_len [u] z ) 5 )
+    ?? ( zstd_decode z ) { T b → ( nurl_println_int ( vec_len [u] b ) ) F e → ( nurl_println ( zstd_err_name e ) ) }
+    ^ 0
+}

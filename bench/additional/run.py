@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # (The one the trees were built with, as build.sh takes it: an older one cannot read their runtime.o.)
-CLANG = os.environ.get("CLANG", "clang")
+CLANG = os.environ.get("CLANG") or "clang"
 LIB = [  # row, input, what it does
     ("json_parse", "geo.json", "JSON to a tree: floats"),
     ("json_parse", "catalog.json", "JSON to a tree: indented records"),
