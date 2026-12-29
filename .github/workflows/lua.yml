@@ -42,6 +42,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   tests:
     name: packages/lua
@@ -52,7 +58,7 @@ jobs:
       LUA_ROUNDS: ${{ inputs.rounds || (github.event_name == 'schedule' && '2000') || '200' }}
       LUA_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_number || '1' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install clang and the build's libraries
         run: |

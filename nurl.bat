@@ -332,8 +332,9 @@ if defined CLI_OPT (
 )
 
 REM zig needs the level restated for cc1 (see the CC selection above).
-set "CC_OPT_FIX="
-if "!USING_ZIG!"=="1" set "CC_OPT_FIX=-Xclang !NURL_OPT!"
+REM nurlc names no target triple, so the C compiler says that it fills one in.
+set "CC_OPT_FIX=-Wno-override-module"
+if "!USING_ZIG!"=="1" set "CC_OPT_FIX=-Wno-override-module -Xclang !NURL_OPT!"
 
 REM The frontend emits source locations above; clang preserves them in
 REM the native object when debug information was requested.
@@ -613,7 +614,7 @@ REM bundle's Program.ll, and link that. (Clang writes the time of day into a
 REM Windows object unless told not to: -mno-incremental-linker-compatible.) zig's cc is not a compiler that
 REM verify replays, so a binary it built is certified without this binding.
 set "CERT_OBJ="
-set "CERT_CC_FLAGS=!NURL_OPT! -mno-incremental-linker-compatible"
+set "CERT_CC_FLAGS=!NURL_OPT! -Wno-override-module -mno-incremental-linker-compatible"
 set "LINK_IN=!LLFILE!"
 if "!CERTIFY!"=="1" if "!USING_ZIG!"=="0" if "!DEBUG_INFO!"=="0" if not defined NURLC_DIAG set "CERT_OBJ=!LINK_DIR!\cert.o"
 if defined CERT_OBJ (

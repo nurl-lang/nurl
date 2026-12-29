@@ -4561,11 +4561,11 @@ class FnCheck:
                     # copy, the binding keeps its own (MEMORY.md §7.5)
                     copied.add(k)
                     continue
-                if (cur and cur.own == "O" and cv.kind != "temp" and cv.ty is not None
+                if (cur and cur.own in ("O", "P") and cv.kind != "temp" and cv.ty is not None
                         and (cv.ty[0] == "s" or cv.ty == ("opt", ("s",)))
                         and not (cv.ty[0] == "s" and self.cg_takes(name, k))):
-                    # an owned raw string in a binding (or an option of
-                    # one): a keeper copies it, the binding keeps its buffer
+                    # a raw string in a binding that owns it, or a parameter's
+                    # (or an option of one): a keeper copies it, the binding keeps its buffer
                     # (MEMORY.md §7.6) - but a parameter codegen hands it
                     # over to takes the binding's own buffer and empties the
                     # binding: it moves, as any owner handed to a `sink` (an

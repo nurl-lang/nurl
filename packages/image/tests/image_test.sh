@@ -101,19 +101,19 @@ h,w=48,64
 a=np.zeros((h,w,3),dtype=np.uint8)
 for y in range(h):
     for x in range(w): a[y,x]=[x*255//w, y*255//h, (x+y)*255//(w+h)]
-Image.fromarray(a,"RGB").save(f"{W}/j444.jpg", quality=92, subsampling=0)
-Image.fromarray(a,"RGB").save(f"{W}/j420.jpg", quality=92, subsampling=2)
-Image.fromarray(a,"RGB").save(f"{W}/p444.jpg", quality=92, subsampling=0, progressive=True)
-Image.fromarray(a,"RGB").save(f"{W}/p420.jpg", quality=92, subsampling=2, progressive=True)
+Image.fromarray(a).save(f"{W}/j444.jpg", quality=92, subsampling=0)
+Image.fromarray(a).save(f"{W}/j420.jpg", quality=92, subsampling=2)
+Image.fromarray(a).save(f"{W}/p444.jpg", quality=92, subsampling=0, progressive=True)
+Image.fromarray(a).save(f"{W}/p420.jpg", quality=92, subsampling=2, progressive=True)
 g=np.zeros((h,w),dtype=np.uint8)
 for y in range(h):
     for x in range(w): g[y,x]=(x*4+y*3)%256
-Image.fromarray(g,"L").save(f"{W}/jgray.jpg", quality=92)
-Image.fromarray(g,"L").save(f"{W}/pgray.jpg", quality=92, progressive=True)
+Image.fromarray(g).save(f"{W}/jgray.jpg", quality=92)
+Image.fromarray(g).save(f"{W}/pgray.jpg", quality=92, progressive=True)
 # odd-size progressive with restart markers — exercises non-interleaved AC
 # scans whose block raster is narrower than the padded MCU grid
 rng=np.random.default_rng(3)
-Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(
+Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8)).save(
     f"{W}/pnoise.jpg", quality=85, subsampling=0, progressive=True, restart_marker_blocks=2)
 PY
 
@@ -180,9 +180,9 @@ h,w=48,64
 a=np.zeros((h,w,3),dtype=np.uint8)
 for y in range(h):
     for x in range(w): a[y,x]=[x*255//w, y*255//h, (x+y)*255//(w+h)]
-Image.fromarray(a,"RGB").save(f"{W}/grad.png")
+Image.fromarray(a).save(f"{W}/grad.png")
 rng=np.random.default_rng(7)
-Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(f"{W}/noise.png")
+Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8)).save(f"{W}/noise.png")
 PY
 "$WORK/jpegenc" "$WORK/grad.png" "$WORK/e444.jpg" "$WORK/e420.jpg" "$WORK/e422.jpg" "$WORK/egray.jpg" | sed 's/^/  /'
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then

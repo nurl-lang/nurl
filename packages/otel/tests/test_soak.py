@@ -87,6 +87,7 @@ class Soak(test_otel.OtelTest):
         p.wait(20 * test_otel.SLOW)
         self.assertLess(time.monotonic() - began, 7 * test_otel.SLOW)
         reader.join(5)
+        p.stderr.close()
         third = SECONDS // 3
         middle, last = max(memory[third:2 * third]), max(memory[2 * third:])
         print(f"{b.asked} requests, {b.kept >> 20} MiB kept; resident {memory[0] >> 10} KiB after 1 s, "

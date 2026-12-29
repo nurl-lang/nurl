@@ -37,6 +37,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+  # The jobs in the CI image run as its root user, and install for that job only.
+  PIP_ROOT_USER_ACTION: ignore
+
 jobs:
   changes:
     name: classify changed paths
@@ -144,7 +152,7 @@ jobs:
             echo "tested=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       # Docs-only PRs (webdocs/**) skip the compiler jobs below and run
       # webdocs-build instead. The skip is an `if:` on each job rather than
       # workflow-level `paths-ignore` because skipped jobs still satisfy
@@ -158,7 +166,7 @@ jobs:
       # and a bootstrap refresh (compiler/nurlc_lastgood.ll, ~10^6 lines)
       # is exactly such a diff. The step then failed, and every job after
       # it was skipped. git has no such limit and lists the same files.
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: filter
         if: github.event_name != 'merge_group'
         with:
@@ -207,7 +215,7 @@ jobs:
       # matches when it escapes ANY one exclusion, so every change counted
       # as code — and the quantifier would turn the positive lists above
       # into "matches all of them".
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: code
         if: github.event_name != 'merge_group'
         with:
@@ -226,7 +234,7 @@ jobs:
               - '!CHANGELOG.md'
               - '!changes/**'
               - '!**/*.md'
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         id: md
         if: github.event_name != 'merge_group'
         with:
@@ -300,7 +308,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # formal/corpus/map.tsv is generated where it is read and never
       # committed (Agora #307), so what a PR can get wrong is a probe's
       # `// map:` line. map.sh writes the table for build.sh (which needs no
@@ -352,7 +360,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: blob:none
@@ -382,7 +390,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # An Arc's last drop decides "only owner, no Weak ever made" on a
       # load of each of its two words, with no locked instruction. The
       # decision is proven for every interleaving
@@ -404,8 +412,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Editor launcher controls
@@ -497,7 +505,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The latest tag resolves when the GitHub API answers 403
         run: python3 tools/tests/test_installer_latest.py
       - name: An install never leaves the prefix without a toolchain
@@ -519,12 +527,12 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Reject broken formatter and package-manager builds
         run: python3 tools/tests/test_build_failures.py
       - name: Retain failure-control logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-failure-controls
           path: build/build-failure-controls/
@@ -536,7 +544,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # This C-runtime gate needs no NURL build. Keep package installation
       # outside the compiler container's budget; the dated CI image has no
       # MinGW. Hosted runners may already have it. A missing prerequisite
@@ -556,7 +564,7 @@ jobs:
       # lacks fails here, by name. The miss path installs the same way, so
       # the run that saves the cache has proved it complete.
       - name: Restore the MinGW packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/mingw-debs
           key: mingw-debs-ubuntu-24.04-gcc-mingw-w64-x86-64-v1
@@ -626,7 +634,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         run: clang --version | head -1
@@ -649,7 +657,7 @@ jobs:
 
       - name: Retain complete build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs
           path: build/logs/
@@ -677,7 +685,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         run: clang --version | head -1
@@ -778,7 +786,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         run: clang --version | head -1
@@ -1143,7 +1151,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Toolchain versions
         run: clang --version | head -1
@@ -1475,7 +1483,7 @@ jobs:
 
       - name: Retain template coverage report
         if: ${{ !cancelled() && hashFiles('build/template-coverage.html') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: template-coverage
           path: build/template-coverage.html
@@ -1561,7 +1569,7 @@ jobs:
     # and nothing to keep in sync.
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build the compiler
         run: ./build.sh --no-tests --quick
@@ -1614,7 +1622,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build the compiler
         run: ./build.sh --no-tests --quick
@@ -1693,7 +1701,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build the compiler
         run: ./build.sh --no-tests --quick
@@ -1763,7 +1771,7 @@ jobs:
     # a required check.
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build + bootstrap + test on FreeBSD
         uses: vmactions/freebsd-vm@v1
@@ -1839,7 +1847,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: ./build.sh --san (instrumented bootstrap)
         # --no-tests so the standard runner does not run with the
@@ -1849,7 +1857,7 @@ jobs:
 
       - name: Retain sanitized build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sanitizer-build-logs
           path: build/logs/
@@ -2042,7 +2050,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: ./build.sh --san (instrumented bootstrap)
         run: ./build.sh --san --no-tests
@@ -2109,11 +2117,11 @@ jobs:
         working-directory: webdocs
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+        uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm

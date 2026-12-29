@@ -73,7 +73,7 @@ if exist "%ROOT_DIR%\stdlib\runtime.winlibs" set /p WINLIBS=<"%ROOT_DIR%\stdlib\
 echo [diag] linking with WINLIBS=!WINLIBS!
 
 echo [2/2] build\nurlpkg.ll -^> build\nurlpkg.exe
-"%CLANG%" -O2 "%ROOT_DIR%\build\nurlpkg.ll" "%RUNTIME%" -lwinhttp !WINLIBS! -o "%ROOT_DIR%\build\nurlpkg.exe"
+"%CLANG%" -O2 -Wno-override-module "%ROOT_DIR%\build\nurlpkg.ll" "%RUNTIME%" -lwinhttp !WINLIBS! -o "%ROOT_DIR%\build\nurlpkg.exe"
 if errorlevel 1 (
     echo ERROR: clang linking failed 1>&2
     exit /b 1

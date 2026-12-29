@@ -76,7 +76,7 @@ if exist "%ROOT_DIR%\stdlib\runtime.winlibs" set /p WINLIBS=<"%ROOT_DIR%\stdlib\
 echo [diag] linking with WINLIBS=!WINLIBS!
 
 echo [2/2] build\nurl-cert.ll -^> build\nurl-cert.exe
-"%CLANG%" -O2 "%ROOT_DIR%\build\nurl-cert.ll" "%RUNTIME%" -lwinhttp !WINLIBS! -o "%ROOT_DIR%\build\nurl-cert.exe"
+"%CLANG%" -O2 -Wno-override-module "%ROOT_DIR%\build\nurl-cert.ll" "%RUNTIME%" -lwinhttp !WINLIBS! -o "%ROOT_DIR%\build\nurl-cert.exe"
 if errorlevel 1 (
     echo ERROR: clang linking failed 1>&2
     exit /b 1

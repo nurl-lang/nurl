@@ -29,6 +29,12 @@ concurrency:
   group: psql-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   release:
     name: psql on PostgreSQL ${{ matrix.postgres }}, latest NURL release
@@ -39,7 +45,7 @@ jobs:
       matrix:
         postgres: [15, 16, 17, 18, 19]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: packages/psql
 
@@ -77,13 +83,13 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: packages/psql
 
       # A run by hand may be of another branch: the package is that branch's,
       # the compiler main's.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           path: nurl-main-source

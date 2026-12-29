@@ -11,7 +11,7 @@ and what they must never say.
 NURL_SAN=1 runs the same cases under ASan/UBSan.
 """
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 import os
@@ -121,6 +121,7 @@ class HttpTest(test_otel.OtelTest):
             p.terminate()
             p.wait(30 * test_otel.SLOW)
             reader.join(5)
+            p.stderr.close()
             self.said = "".join(said)
         self.assertNotIn("Sanitizer", self.said)
 
@@ -195,22 +196,22 @@ class AcrossLanguages(HttpTest):
         threads, each = 32, 40 if test_otel.SAN else 80
         sent, lock = {}, threading.Lock()
 
-        with Backend() as b, PythonService(Backend()) as last:
+        with Backend() as b, Backend() as own, PythonService(own) as last:
             with self.service(b, OTEL_BSP_MAX_QUEUE_SIZE="200000") as nurl:
                 host = nurl.removeprefix("http://")
 
                 def client(t):
-                    c = HTTPConnection(host, timeout=60)
-                    for k in range(each):
-                        trace, span = os.urandom(16).hex(), os.urandom(8).hex()
-                        path = "/panic" if k % 8 == 7 else f"/fan?{last.url}/{trace}"
-                        c.request("GET", path, headers={"traceparent": f"00-{trace}-{span}-01"})
-                        r = c.getresponse()
-                        r.read()
-                        with lock:
-                            sent[trace] = (span, r.status)
-                        if r.will_close:
-                            c.close()
+                    with closing(HTTPConnection(host, timeout=60)) as c:
+                        for k in range(each):
+                            trace, span = os.urandom(16).hex(), os.urandom(8).hex()
+                            path = "/panic" if k % 8 == 7 else f"/fan?{last.url}/{trace}"
+                            c.request("GET", path, headers={"traceparent": f"00-{trace}-{span}-01"})
+                            r = c.getresponse()
+                            r.read()
+                            with lock:
+                                sent[trace] = (span, r.status)
+                            if r.will_close:
+                                c.close()
 
                 workers = [threading.Thread(target=client, args=(t,)) for t in range(threads)]
                 for w in workers:
@@ -281,15 +282,15 @@ class Spans(HttpTest):
         with Backend() as b:
             with self.service(b) as nurl:
                 host = nurl.removeprefix("http://")
-                c = HTTPConnection(host, timeout=30)
-                for method, agent, h in (("GET", "one", host), ("GET", "one", host), ("GET", "two", host),
-                                         ("FROB", "two", host), ("BLIM", "two", "example.org"), ("GET", None, "example.org:81")):
-                    c.putrequest(method, "/hello", skip_host=True)
-                    c.putheader("Host", h)
-                    if agent:
-                        c.putheader("User-Agent", agent)
-                    c.endheaders()
-                    c.getresponse().read()
+                with closing(HTTPConnection(host, timeout=30)) as c:
+                    for method, agent, h in (("GET", "one", host), ("GET", "one", host), ("GET", "two", host),
+                                             ("FROB", "two", host), ("BLIM", "two", "example.org"), ("GET", None, "example.org:81")):
+                        c.putrequest(method, "/hello", skip_host=True)
+                        c.putheader("Host", h)
+                        if agent:
+                            c.putheader("User-Agent", agent)
+                        c.endheaders()
+                        c.getresponse().read()
             found = []
             for s in started(b):
                 a = attrs(s.attributes)
@@ -302,7 +303,7 @@ class Spans(HttpTest):
                 ("HTTP", "_OTHER", "BLIM", "two", "example.org", 80), ("GET /hello", "GET", None, None, "example.org", 81)])
 
     def test_client(self):
-        with Backend() as b, PythonService(Backend()) as last:
+        with Backend() as b, Backend() as own, PythonService(own) as last:
             with self.service(b) as nurl:
                 for way in ("relay", "stdlib"):
                     self.get(f"{nurl}/{way}?{last.url.replace('127.0.0.1', 'user:pw@127.0.0.1')}/a/b?key=secret")
@@ -393,7 +394,7 @@ class Baggage(HttpTest):
 
     def asked(self, sent, flags="", **env):
         """What the handler saw, and what went on to the next service."""
-        with Backend() as b, PythonService(Backend()) as last:
+        with Backend() as b, Backend() as own, PythonService(own) as last:
             with self.service(b, flags, **env) as nurl:
                 saw = self.get(f"{nurl}/baggage?{last.url}/next", **sent).decode("utf-8")
                 self.assertEqual(self.get(f"{nurl}/baggage"), b"")
@@ -465,16 +466,16 @@ class Measured(HttpTest):
 
     def test_server_and_client(self):
         for traces in ("otlp", "none"):
-            with self.subTest(traces=traces), Backend() as b, PythonService(Backend()) as last:
+            with self.subTest(traces=traces), Backend() as b, Backend() as own, PythonService(own) as last:
                 with self.service(b, OTEL_TRACES_EXPORTER=traces) as nurl:
                     began = time.monotonic()
                     for path, status in ("/items/7?a=secret", 200), ("/items/8", 200), ("/items/0", 404), ("/fail", 503), \
                             ("/panic", 500), ("/nowhere/9", 404), (f"/relay?{last.url}", 200), (f"/stdlib?{last.url}", 200), \
                             ("/stdlib?http://127.0.0.1:9/", 502):
                         self.get(nurl + path, status)
-                    c = HTTPConnection(nurl.removeprefix("http://"), timeout=30)
-                    c.request("FROB", "/hello")
-                    c.getresponse().read()
+                    with closing(HTTPConnection(nurl.removeprefix("http://"), timeout=30)) as c:
+                        c.request("FROB", "/hello")
+                        c.getresponse().read()
                     took = time.monotonic() - began
                 self.assertEqual(bool(b.spans()), traces == "otlp")
                 server = self.durations(b, "http.server.request.duration")

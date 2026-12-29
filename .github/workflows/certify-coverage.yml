@@ -17,6 +17,12 @@ on:
     - cron: '17 2 * * *'
   workflow_dispatch:
 
+env:
+  # The first branch's name: without it git prints ten lines at every checkout.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   coverage:
     name: certificate coverage (${{ matrix.corpora }})
@@ -36,7 +42,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
         # As certify.yml and formal.yml: bumping lean-toolchain means bumping all three.
         env:
@@ -87,7 +93,7 @@ jobs:
         run: packages/nurl-cert/tests/coverage.sh ${{ matrix.corpora }} | tee build/coverage.md | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the table
         if: ${{ !cancelled() && hashFiles('build/coverage.md') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: certificate-coverage-${{ matrix.part }}
           path: build/coverage.md

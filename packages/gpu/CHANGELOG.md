@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.19.9] — 2026-12-28
+
+### Changed
+
+- The kernels' math header compiles without a warning under GCC. No result changed.
+
 ## [0.19.8] — 2026-12-28
 
 ### Added
