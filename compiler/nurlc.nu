@@ -73930,6 +73930,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int pi ) )
 }
 
+// May `ptr` hold the value of a binding of this frame's, beside a parameter's?
+@ __alias_has_local i syms s ptr → b {
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i n ( nurl_str_len rest )
+    : ~ i p 0
+    ~ < p n {
+        : s w ( __next_word rest n p )
+        ? && == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ T } {}
+    }
+    ^ F
+}
+
 // A cursor stored or returned rather than consumed: a local it borrows
 // goes with it, but a cursor over a PARAMETER (`: cur target … ^ @ R { T
 // cur }` in a tree walk) only lends the caller's value back —
@@ -73985,11 +73997,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ? & & != 0 ( nurl_sym_len2 syms src `__pname` ) ! ( __param_owned_slot syms src ) == 0 g_cur_lent_local
         {
             // (A field that moved it in already said so where it kept the
-            // lend; one that copied it on those runs lends nothing - of a
-            // type that has no copy, none did.)
-            ? || && ! __settled == 0 ( nurl_str_len __cp ) ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) {
-                ( nurl_sym_set_deep syms ? __pcall `__agg_lends_call__` `__agg_lends__` `1` )
-                = g_agg_lit_lends 1
+            // lend; one that copied it, on those runs or on all, lends
+            // nothing - of a type that has no copy, none did.)
+            ? || && && ! __settled ! __copied1 == 0 ( nurl_str_len __cp ) ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) {
+                // (…over a local of this frame too, `: String y ( either p g
+                // c )`: which of them it holds, and so whether the literal
+                // owns it, the literal says per run. AGORA-2023)
+                ( nurl_sym_set_deep syms ? | __pcall ( __alias_has_local syms ptr ) `__agg_lends_call__` `__agg_lends__` `1` )
+                // (…but not in a closure, which copies what its literal takes
+                // in: its caller owns every result. Told it was a lend, the
+                // engine had the whole result copied once more, and the first
+                // copy was released by no one. AGORA-2023)
+                ? | == g_bck_closure_depth 0 ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) { = g_agg_lit_lends 1 } {}
                 = g_alias_lends + g_alias_lends 1
             } {}
             ( __rec_lent_back syms ptr src ( nurl_sym_get2 syms src `__pname` ) )
