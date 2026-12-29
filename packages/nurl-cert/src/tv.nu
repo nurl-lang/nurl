@@ -2097,10 +2097,14 @@ $ `tv_init.nu`
     ^ F
 }
 
-// …and is there a way from the call that makes it (line `k` of block `b`) to a `ret`, or to
-// that call again, on which no line takes it? It leaks there. (One that nothing takes in the
-// block it is made in, as nurlc writes none, is followed through the blocks after it.)
-@ __tv_raw_untaken TvCtx ctx LlFn f i b i k s r → b {
+// …and is there a way from the call that makes it (line `k` of block `b`) out of the function,
+// or to that call again, on which no line takes it? It leaks there: at a `ret`, and where a
+// call panics before anything has the text, since no slot of the journal holds it
+// (`journal`: the function may run under a `recover`; a way that ends in no `ret` ends in
+// such a call). (One that nothing takes in the block it is made in, as nurlc writes none, is
+// followed through the blocks after it. Of a branch of that block whose bool the walk knows,
+// `meta`, the one way.)
+@ __tv_raw_untaken TvCtx ctx LlFn f i b i k s r b journal TvMeta meta → b {
     : ~ ( Vec i ) work ( vec_new [i] )
     : ~ ( Vec b ) seen ( vec_new [b] )
     : ~ i at b
@@ -2113,12 +2117,23 @@ $ `tv_init.nu`
         ~ & ! taken < j n {
             : s ls ( string_data ( vec_at [String] . blk lines j ) )
             ? && && == at b == j k == from 0 { ^ T } {}
-            ? ( ll_has_reg_tok ls r ) { ? ( __tv_raw_takes ctx ls r ) { = taken T } {} } {}
+            ? && ( ll_has_reg_tok ls r ) ( __tv_raw_takes ctx ls r ) { = taken T } {
+                ? && journal == 3 ( __tv_line_kind ls ) {
+                    : LlCall c ( ll_parse_call ls )
+                    ? && ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c ) { ^ T } {}
+                } {}
+            }
             = j + j 1
         }
         ? ! taken {
-            ? && > n 0 . ( ll_parse_ret ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) is_ret { ^ T } {}
-            : ( Vec String ) ss ? > n 0 ( __td_succs ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) ( vec_new [String] )
+            : ~ ( Vec String ) ss ? > n 0 ( __td_succs ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) ( vec_new [String] )
+            // (a `ret`, an `unreachable`, a terminator that is not read)
+            ? == 0 ( vec_len [String] ss ) { ^ T } {}
+            ? && == at b > from 0 {
+                : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines - n 1 ) ) )
+                : i v ? . bc ok ( __tv_bool_of meta ( string_data . bc cond ) ) -1
+                ? >= v 0 { = ss ( vec_new [String] ) ( vec_push [String] ss ( string_clone ? == v 1 . bc t_lab . bc e_lab ) ) } {}
+            } {}
             : ~ i q 0
             ~ < q ( vec_len [String] ss ) {
                 : ~ i t 0
@@ -9629,7 +9644,7 @@ $ `tv_init.nu`
                     ? ! ( __tv_args_fit ctx m line_call ) { ^ ( __tv_res_unsup fname `an argument of another type than its callee takes` ) } {}
                     // (AGORA-2036, AGORA-2043) a raw text made here that nothing takes on some way
                     // out is released by nobody there
-                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ( __tv_raw_untaken ctx f cur k ( string_data . line_call res ) ) {
+                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ( __tv_raw_untaken ctx f cur k ( string_data . line_call res ) journal meta ) {
                         ^ ( __tv_res_unsup fname `a raw text made for the function that nothing takes on some way out` )
                     } {}
                     // (AGORA-1973) so is a release of what a parameter lends, by any
