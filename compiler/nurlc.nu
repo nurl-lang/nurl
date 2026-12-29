@@ -357,6 +357,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_agg_lit_last 0  // does the literal just built keep a field as a lend (g_agg_lit_lends, for the literal it is nested in)
 : ~ i g_agg_lit_copied 0  // the literal being built copied every field it was given lent, beside one of its own (CORE_VF_AGGCOPY, AGORA-1577)
 : ~ i g_alias_lends 0  // how many times a name handed on was a second name of a parameter, lent with it (mem_udrop_alias_lend)
+: ~ b g_ncp_any F  // does the literal of an argument being made name a parameter with no copy (`__agg_arg_ncp__`)?
 : ~ b g_nparam_any F  // has a binding been noted a second name of a parameter with no copy (`__nparam`)?
 : ~ b g_ret_lit_lend F  // is the lend being noted a returned literal's (__ret_call_joins_lend)?
 // The literal parsed next is a payload that a returned enum literal keeps in a box: the box
@@ -10836,6 +10837,22 @@ unsafe @ __sx_top_roots s sx → s {
     : s call ( nurl_sym_get syms `__agg_arg_call__` )
     : s at ( str_skip_word call )
     ^ ( mem_lend_const syms `goes` ( str_first_word call ) ( str_first_word ( str_skip_word at ) ) ( nurl_str_to_int ( str_first_word at ) ) )
+}
+
+// The list of those of the literal around an argument (`__agg_arg_ncp__`), put aside
+// while that argument is made (after a `!`: there is one), and back.
+@ __ncp_open i syms → s {
+    ? ! g_ncp_any { ^ ( nurl_str_cat `` `` ) } {}
+    : s around ( nurl_str_cat `!` ( nurl_sym_get syms `__agg_arg_ncp__` ) )
+    ( nurl_sym_set_deep syms `__agg_arg_ncp__` `` )
+    = g_ncp_any F
+    ^ around
+}
+
+@ __ncp_close i syms s around → v {
+    ? && ! g_ncp_any == 0 ( nurl_str_len around ) { ^ } {}
+    ( nurl_sym_set_deep syms `__agg_arg_ncp__` ? == 0 ( nurl_str_len around ) ( nurl_str_cat `` `` ) ( nurl_str_slice around 1 - ( nurl_str_len around ) 1 ) )
+    = g_ncp_any != 0 ( nurl_str_len around )
 }
 
 // An argument's literal is made, `own` what it made for itself, and it names parameters
@@ -56449,8 +56466,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s __kws_saved ( nurl_sym_get syms `__agg_arg_sink__` )
         : s __kwc_saved ( nurl_sym_get syms `__agg_arg_call__` )
         : s __kwo_saved ( nurl_sym_get syms `__agg_arg_own__` )
-        : s __kwn_saved ( nurl_sym_get syms `__agg_arg_ncp__` )
-        ( nurl_sym_def syms `__agg_arg_ncp__` `` )
+        : s __kwn_saved ( __ncp_open syms )
         ( nurl_sym_def syms `__agg_arg_sink__` ? __kw_at ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag fname fname slot ) ) ) `` )
         ( nurl_sym_def syms `__agg_arg_call__` ? __kw_at ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) `` )
         ( nurl_sym_def syms `__agg_arg_own__` `` )
@@ -56500,8 +56516,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
             ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
         } {}
         : ~ s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
-        ? != 0 ( nurl_sym_len syms `__agg_arg_ncp__` ) { = __kw_own ( __arg_lit_takes syms cg __kw_own ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) ) } {}
-        ( nurl_sym_def syms `__agg_arg_ncp__` __kwn_saved )
+        ? g_ncp_any { = __kw_own ( __arg_lit_takes syms cg __kw_own ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) ) } {}
+        ( __ncp_close syms __kwn_saved )
         // (In hand while the later arguments are made, as a positional one is.)
         : i __xa_t0 ( nurl_str_len owned_temps )
         : ~ b __xa F
@@ -59227,8 +59243,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_sym_def syms `__last_field_read__` `` )
             : s __aao_saved ( nurl_sym_get syms `__agg_arg_own__` )
             ( nurl_sym_def syms `__agg_arg_own__` `` )
-            : s __ancp_saved ( nurl_sym_get syms `__agg_arg_ncp__` )
-            ( nurl_sym_def syms `__agg_arg_ncp__` `` )
+            : s __ancp_saved ( __ncp_open syms )
             // A field-path argument publishes the path it reads (gen_member).
             : i __mp_saved g_member_path_on
             = g_member_path_on ? & == bck_arg_tt TT_DOT | != 0 g_borrowck != 0 __sx_me 1 0
@@ -59368,8 +59383,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 ? ! ( __arg_may_change syms call_name fname arg_idx __clo_node ) { = arg_lend_srcs `` } {}
             } {}
             = arg_lit_own ? == bck_arg_tt TT_AT ( nurl_sym_get syms `__agg_arg_own__` ) ``
-            ? != 0 ( nurl_sym_len syms `__agg_arg_ncp__` ) { = arg_lit_own ( __arg_lit_takes syms cg arg_lit_own ( nurl_str_cat3 call_name ` ` ( nurl_str_cat3 arg_ix ` ` fname ) ) ) } {}
-            ( nurl_sym_def syms `__agg_arg_ncp__` __ancp_saved )
+            ? g_ncp_any { = arg_lit_own ( __arg_lit_takes syms cg arg_lit_own ( nurl_str_cat3 call_name ` ` ( nurl_str_cat3 arg_ix ` ` fname ) ) ) } {}
+            ( __ncp_close syms __ancp_saved )
             ( nurl_sym_def syms `__agg_arg_own__` __aao_saved )
             = arg_had_fread != 0 ( nurl_sym_len syms `__last_field_read__` )
             ( nurl_sym_def syms `__agg_arg_sink__` __aas_saved )
@@ -114290,7 +114305,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // its own as well: known at its end, __arg_lit_takes.)
             ? && && && __nc_fld >= __fpc_i 0 ! || __box_param __sink_param && ! fld_param_copy ! agg_returned {
                 : s __ncp ( nurl_sym_get syms `__agg_arg_ncp__` )
-                ( nurl_sym_set_deep syms `__agg_arg_ncp__` ( __words_join __ncp fld_first_val ) )
+                = g_ncp_any T ( nurl_sym_set_deep syms `__agg_arg_ncp__` ( __words_join __ncp fld_first_val ) )
             } {}
             ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned ! __vg_kept | || __box_param __sink_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
                 ( mem_note_kept_arg syms cg fld_first_val ( __agg_arg_goes syms ) )
@@ -148651,8 +148666,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? & ( is_ident_tok ht ) ( seq hv retid ) {
         // (A second name of a parameter hands on that parameter: told by its value, one
         // with nothing to tell it by, `: N { i n }`, was given away and kept. AGORA-2005)
-        : s par ( __nc_param_named syms retid )
-        ? ! ( seq par retid ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
+        ? g_nparam_any {
+            : s par ( __nc_param_named syms retid )
+            ? ! ( seq par retid ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
+        } {}
         : s up ( mem_udrop_ptr_of syms retid )
         // One whose join selected it among others' values: that one moves,
         // __jsel_attach.
