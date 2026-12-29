@@ -1,8 +1,7 @@
 // packages/nurllama/src/pbf.nu — half-precision weights, packed without loss.
 //
-// A checkpoint in bf16 leaves its marks on the f16 tensors a converter writes
-// from it: 8 significant bits a value and no more, and exponents that keep
-// close to each other. So of the 16 bits a value on the device 12¼ say it
+// A weight in bf16 has 8 significant bits a value, and exponents that keep
+// close to each other; the f16 tensors a converter writes from one still do. So of the 16 bits a value on the device 12¼ say it
 // all. 32 values (a group) share a base, the largest biased exponent B among
 // them (as f32 counts: 127 is 1.0), and a number k; each has 4 bits d and 8
 // bits [sign | m]:
@@ -24,10 +23,10 @@
 //
 //   ( lk_pbf_ok cols )                → b   can rows of cols be packed?
 //   ( lk_pbf_bytes nb )               → i   … f16's nb bytes, packed
-//   ( lk_pbf_pack kit src dst doff bad cols rows plan )
-//                                     → b   f16 rows into packed ones; bad[g]:
+//   ( lk_pbf_pack kit bf src dst doff bad cols rows plan )
+//                                     → b   f16 (bf: bf16) rows into packed ones; bad[g]:
 //                                           the values of group g for the list
-//   ( lk_pbf_misses src at cols row0 list )     … group `at`'s, found on the
+//   ( lk_pbf_misses bf src at cols row0 list )  … group `at`'s, found on the
 //                                           host: [row, column, value] each
 //   ( lk_matvec_pbf kit w … )         → b   lk_matvec_sk for such a weight
 
@@ -47,11 +46,18 @@ $ `kernels.nu`
 
 @ lk_pbf_bytes i nb → i { ^ * / nb 512 392 }
 
-@ lk_pbf_pack GpuKit kit GkBBuf src GkBBuf dst i doff GkBuf bad i cols i rows inout ( Vec GkLaunch ) plan → b {
+// (a value's biased exponent as f32 counts, 0 for zero, and its 11 bits)
+@ __pbf_read b bf → s {
+    ? bf { ^ `unsigned int e = (h >> 7) & 255u; unsigned int m = e == 0u ? 0u : 1024u | ((h & 127u) << 3); bool none = (h & 32767u) == 0u;` } {}
+    ^ `unsigned int e = (h >> 10) & 31u; unsigned int m = h & 1023u; bool none = (h & 32767u) == 0u;
+            if (e == 0u) { if (m != 0u) { e = 113u; while ((m & 1024u) == 0u) { m = m << 1; e = e - 1u; } } } else { e = e + 112u; m = m | 1024u; }`
+}
+
+@ lk_pbf_pack GpuKit kit b bf GkBBuf src GkBBuf dst i doff GkBuf bad i cols i rows inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_bytes_in c `src` src ) ( gk_call_bytes c `dst` dst ) ( gk_call_dev c `bad` bad )
     ( gk_call_i64 c `doff` doff ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `ng` / * rows cols 32 )
-    ^ ( _lk_rec kit c `nl_pbf_pack` `if (gid < ng) {
+    : String body ( string_replace ( string_from `if (gid < ng) {
     long long gr = cols / 32;
     long long row = gid / gr;
     long long g = gid % gr;
@@ -59,10 +65,10 @@ $ `kernels.nu`
     unsigned int B = 103;
     for (int j = 0; j < 32; j++) {
         unsigned int h = LD16(src, (gid * 32 + j) * 2);
-        unsigned int e = (h >> 10) & 31u;
-        unsigned int m = h & 1023u;
-        if (e == 0 && m != 0) { e = 1; while ((m & 1024u) == 0) { m = m << 1; e = e - 1; } e = e + 112u; } else { e = e == 0 ? 0u : e + 112u; }
-        if (e > B && e < 128) { B = e; }
+        {
+            @
+            if (e > B && e < 128u) { B = e; }
+        }
     }
     unsigned int k = 0;
     WIN(wb, dst, r0 + g, 1);
@@ -74,15 +80,12 @@ $ `kernels.nu`
         if (pass == 1 && k == 0) { continue; }
         for (int j = 0; j < 32; j++) {
             unsigned int h = LD16(src, (gid * 32 + j) * 2);
-            unsigned int e = (h >> 10) & 31u;
-            unsigned int m = h & 1023u;
             unsigned int d = 15;
             unsigned int v = 0;
             bool fits = true;
-            if (e > 15) { fits = false; } else if (e == 0 && m == 0) { fits = k == 0; } else {
-                if (e == 0) { e = 1; while ((m & 1024u) == 0) { m = m << 1; e = e - 1; } }
-                m = (m & 1023u) | 1024u;
-                unsigned int away = B - (e + 112u);
+            @
+            if (none) { fits = k == 0; } else if (e > 127u || e == 0u) { fits = false; } else {
+                unsigned int away = B - e;
                 if (away < 15) { d = away; v = (m >> 3) & 127u; fits = (m & 7u) == 0; }
                 else if (k > 0) { v = (m >> 3) & 127u; fits = (m & 7u) == 0 && away == 14 + k; }
                 else {
@@ -102,11 +105,12 @@ $ `kernels.nu`
     }
     ST(wb, 0, (unsigned char)((B - 103) * 10 + k));
     ST(bad, gid, lost);
-}` ( gk_grid / * rows cols 32 64 ) 64 plan )
+}` ) `@` ( __pbf_read bf ) )
+    ^ ( _lk_rec kit c ? bf `nl_pbf_pack_bf` `nl_pbf_pack` ( string_data body ) ( gk_grid / * rows cols 32 64 ) 64 plan )
 }
 
-// `src`: f16 rows of cols, the first of them row0 of the tensor.
-@ lk_pbf_misses ( Slice u ) src i at i cols i row0 inout ( Vec u ) list → v {
+// `src`: f16 or bf16 rows of cols, the first of them row0 of the tensor.
+@ lk_pbf_misses b bf ( Slice u ) src i at i cols i row0 inout ( Vec u ) list → v {
     : ~ ( Vec i ) es ( vec_new [i] )
     : ~ ( Vec i ) ms ( vec_new [i] )
     : ~ i B 103
@@ -114,15 +118,17 @@ $ `kernels.nu`
     ~ < j 32 {
         : i o * 2 + * at 32 j
         : i h | ( slice_byte src o ) << ( slice_byte src + o 1 ) 8
-        : ~ i e & >> h 10 31
-        : ~ i m & h 1023
-        ? & == e 0 > m 0 {
+        : ~ i e ? bf & >> h 7 255 & >> h 10 31
+        : ~ i m ? bf << & h 127 3 & h 1023
+        : b none == 0 & h 32767
+        ? & ! bf & == e 0 > m 0 {
             = e 1
             ~ < m 1024 { = m * m 2 = e - e 1 }
         } {}
-        ( vec_push [i] es ? & == e 0 == m 0 0 + e 112 )
+        ? & ! bf ! none { = e + e 112 } {}
+        ( vec_push [i] es ? none -1 e )
         ( vec_push [i] ms | & m 1023 1024 )
-        ? & & | > m 0 > e 0 > + e 112 B < e 16 { = B + e 112 } {}
+        ? & & ! none > e B < e 128 { = B e } {}
         = j + j 1
     }
     = j 0
@@ -133,11 +139,12 @@ $ `kernels.nu`
         : i m ( vec_at [i] ms j )
         // (three low bits are what bf16 does not have; a small value may keep
         // fewer of its own)
-        : b fits ? & >= away 0 < away 15 == 0 % m 8 & & > away 0 < sh 11 == 0 % m << 1 ? < sh 11 sh 11
-        ? > e 0 {
+        : b fits ? == e 0 F ? & >= away 0 < away 15 == 0 % m 8 & & > away 0 < sh 11 == 0 % m << 1 ? < sh 11 sh 11
+        ? >= e 0 {
             ? fits {} {
                 : i o * 2 + * at 32 j
-                : f v * # f ( vec_at [i] ms j ) ( pow 2.0 # f - e 137 )
+                : i word | ( slice_byte src o ) << ( slice_byte src + o 1 ) 8
+                : f v ? bf # f ( bits_to_f32 << & word 32767 16 ) * # f ( vec_at [i] ms j ) ( pow 2.0 # f - e 137 )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 # f + row0 / * at 32 cols ) )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 # f + % * at 32 cols j ) )
                 ( bytes_push_u32_le list # u32 ( f32_to_bits # f32 ? >= ( slice_byte src + o 1 ) 128 - 0.0 v v ) )

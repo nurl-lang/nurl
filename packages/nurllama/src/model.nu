@@ -2028,10 +2028,9 @@ $ `stdlib/core/slice.nu`
         ? < h 0 { ^ ( lk_w_none ) } {}
         : StTensor t ( stset_tensor ss h )
         ? & == . t dtype ( st_dtype_of `BF16` ) == . t nd 2 {
-            : GkBuf bq ( __lm_block m . t nbytes )
-            ? ( gk_buf_ok bq ) {} { ^ ( lk_w_none ) }
-            ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / . t nbytes 2 F ) ( st_tensor_bytes ( stset_file ss h ) t ) ) {} { = . m alloc_failed T ^ ( lk_w_none ) }
-            ^ ( __lm_w_of bq 30 . t nbytes )
+            : ( Vec ( Slice u ) ) one ( vec_new [( Slice u )] )
+            ( vec_push [( Slice u )] one ( st_tensor_bytes ( stset_file ss h ) t ) )
+            ^ ( __lm_up_bf16 m one . t d1 name )
         } {}
     } {}
     ?? ( __lm_st_f32 m name ) {
@@ -2336,14 +2335,15 @@ $ `stdlib/core/slice.nu`
     ^ @ LmW { ( __lm_upload_pk m gg ( string_data nm ) ) 0 }
 }
 
-// ── f16 matrices packed without loss (pbf.nu) ───────────────────────────
+// ── f16 and bf16 matrices packed without loss (pbf.nu) ───────────────────────────
 
-// Does this tensor go up packed? A dense model's f16 matrices that only
-// matvecs read (NURLLAMA_PACK=0: none).
+// Does this tensor go up packed? A dense model's f16 and bf16 matrices that
+// only matvecs read (NURLLAMA_PACK=0: none).
 @ __lm_packs LlmImpl m GgufTensor t → b {
-    ? & & & & & . m warp == . t gtype 1 == . m n_expert 0 >= . t d1 128 == . t d2 1 ( lk_pbf_ok . t d0 ) {} { ^ F }
-    ? | ! ( _lm_native 1 . t d0 ) ( __lm_has_st m ) { ^ F } {}
-    : ~ b role ( string_eq_raw . t name `output.weight` )
+    ? & & & & & . m warp | == . t gtype 1 == . t gtype 30 == . m n_expert 0 >= . t d1 128 == . t d2 1 ( lk_pbf_ok . t d0 ) {} { ^ F }
+    ? | ! ( _lm_native . t gtype . t d0 ) ( __lm_has_st m ) { ^ F } {}
+    // (a looped model's all are, but for the tokens' table)
+    : ~ b role | ( string_eq_raw . t name `output.weight` ) & . . m lo on ! ( string_eq_raw . t name `token_embd.weight` )
     ? role {} {
         ? < ( __lm_tensor_layer . t name ) 0 { ^ F } {}
         = role | | ( string_ends_with . t name `.attn_q.weight` ) ( string_ends_with . t name `.attn_k.weight` ) ( string_ends_with . t name `.attn_v.weight` )
@@ -2353,17 +2353,18 @@ $ `stdlib/core/slice.nu`
         = role | role & ( string_ends_with . t name `.ffn_up.weight` ) == . t d1 . m n_ff
     }
     ? role {} { ^ F }
-    ?? ( env_get `NURLLAMA_PACK` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } }
+    ^ ( __lm_pack_on )
 }
+
+@ __lm_pack_on → b { ?? ( env_get `NURLLAMA_PACK` ) { T v → { ^ ! ( string_eq_raw v `0` ) } F → { ^ T } } }
 
 // The bytes a tensor takes on the device.
 @ __lm_tt_bytes LlmImpl m GgufTensor t → i { ^ ? ( __lm_packs m t ) ( lk_pbf_bytes . t nbytes ) . t nbytes }
 
-// Tensor t packed into `dst`, a few rows at a time, the values it has a list
-// for in `list`: F when the device failed. `fits` F: it does not pack.
-@ __lm_pack_into inout LlmImpl m Gguf gg GgufTensor t GkBuf dst inout ( Vec u ) list inout b fits → b {
-    : i cols . t d0
-    : i rows . t d1
+// `rows` rows of f16 (bf: bf16) in `src` packed into `dst` as its rows from
+// `at` on, a few at a time, the values it has a list for in `list`: F when the
+// device failed. `fits` F: it does not pack.
+@ __lm_pack_into inout LlmImpl m ( Slice u ) src b bf i cols i rows GkBuf dst i at inout ( Vec u ) list inout b fits → b {
     : i rb * 2 cols
     : ~ i step / 67108864 rb
     ? < step 1 { = step 1 } {}
@@ -2371,8 +2372,7 @@ $ `stdlib/core/slice.nu`
     : GkBuf raw ( gk_dbuf_new . m kit / * step rb 4 GK_F32 )
     : GkBuf cnt ( gk_dbuf_new . m kit / * step cols 32 GK_F32 )
     ? & ( gk_buf_ok raw ) ( gk_buf_ok cnt ) {} { ^ F }
-    : ( Slice u ) src ( gguf_tensor_bytes gg t )
-    : i packed ( lk_pbf_bytes . t nbytes )
+    : i packed ( lk_pbf_bytes * + at rows rb )
     : GpuHost host ( gpu_host_alloc * 4 ( gk_buf_len cnt ) )
     : ~ i r0 0
     ~ < r0 rows {
@@ -2380,12 +2380,12 @@ $ `stdlib/core/slice.nu`
         : i ng / * n cols 32
         ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of raw 0 * n cols F ) ( slice_window [u] src * r0 rb * n rb ) ) {} { ^ F }
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
-        ? & ( lk_pbf_pack . m kit ( gk_bbuf_of raw 0 * n rb ) ( gk_bbuf_of dst 0 packed ) * r0 ( lk_pbf_bytes rb ) ( gk_buf_view cnt 0 ng ) cols n p ) ( lk_run p ) {} { ^ F }
+        ? & ( lk_pbf_pack . m kit bf ( gk_bbuf_of raw 0 * n rb ) ( gk_bbuf_of dst 0 packed ) * + at r0 ( lk_pbf_bytes rb ) ( gk_buf_view cnt 0 ng ) cols n p ) ( lk_run p ) {} { ^ F }
         ? ( gk_dbuf_download_host . m kit ( gk_buf_view cnt 0 ng ) host ) {} { ^ F }
         : ~ i g 0
         ~ < g ng {
             : f lost ( gpu_host_get_f32 host g )
-            ? > lost 0.0 { ( lk_pbf_misses ( slice_window [u] src * r0 rb * n rb ) g cols r0 list ) } {}
+            ? > lost 0.0 { ( lk_pbf_misses bf ( slice_window [u] src * r0 rb * n rb ) g cols + at r0 list ) } {}
             ? > ( vec_len [u] list ) * 12 LK_PBF_LIST { = fits F = g ng } { = g + g 1 }
         }
         = r0 ? fits + r0 n rows
@@ -2416,21 +2416,67 @@ $ `stdlib/core/slice.nu`
     : GkBuf b ( __lm_block m nb )
     : ~ ( Vec u ) list ( vec_new [u] )
     : ~ b fits T
-    ? & ( gk_buf_ok b ) ( __lm_pack_into m gg t b list fits ) {} { ^ ( lk_w_none ) }
+    ? & ( gk_buf_ok b ) ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 b 0 list fits ) {} { ^ ( lk_w_none ) }
     ? fits {
         ( gguf_tensor_dontneed gg t 0 . t nbytes )
         ^ ( __lm_w_pbf m b nb list )
     } {}
     // (as it is, in place of the attempt)
-    ? ( _lm_verbose ) {
-        : String vm ( string_from `[nurllama] ` )
-        ( string_push_str vm name )
-        ( string_push_str vm ` stays f16: its values do not pack` )
-        ( nurl_eprintln ( string_data vm ) )
-    } {}
+    ( __lm_pack_no name )
     ? > . m arena_len 0 { = . m arena_off off0 } {}
     = . m dev_bytes db0
     ^ ( __lm_upload m gg name )
+}
+
+@ __lm_pack_no s name → v {
+    ? ( _lm_verbose ) {
+        : String vm ( string_from `[nurllama] ` )
+        ( string_push_str vm name )
+        ( string_push_str vm ` goes up as it is: its values do not pack` )
+        ( nurl_eprintln ( string_data vm ) )
+    } {}
+}
+
+// The bf16 matrices `parts`, `cols` wide, one after another as one weight,
+// packed where they do; `name` says which it is in the log.
+@ __lm_up_bf16 inout LlmImpl m ( Vec ( Slice u ) ) parts i cols s name → LkW {
+    : ~ i nb 0
+    : ~ i k 0
+    ~ < k ( vec_len [( Slice u )] parts ) { = nb + nb ( slice_len [u] ( vec_at [( Slice u )] parts k ) ) = k + k 1 }
+    : i rows / nb * 2 cols
+    ? & & & . m warp ( __lm_pack_on ) >= rows 128 ( lk_pbf_ok cols ) {
+        : i off0 . m arena_off
+        : i db0 . m dev_bytes
+        : GkBuf b ( __lm_block m ( lk_pbf_bytes nb ) )
+        ? ( gk_buf_ok b ) {} { ^ ( lk_w_none ) }
+        : ~ ( Vec u ) list ( vec_new [u] )
+        : ~ b fits T
+        : ~ i at 0
+        = k 0
+        ~ & fits < k ( vec_len [( Slice u )] parts ) {
+            : ( Slice u ) src ( vec_at [( Slice u )] parts k )
+            : i n / ( slice_len [u] src ) * 2 cols
+            ? ( __lm_pack_into m src T cols n b at list fits ) {} { = . m alloc_failed T ^ ( lk_w_none ) }
+            = at + at n
+            = k + k 1
+        }
+        ? fits { ^ ( __lm_w_pbf m b ( lk_pbf_bytes nb ) list ) } {}
+        ( __lm_pack_no name )
+        ? > . m arena_len 0 { = . m arena_off off0 } {}
+        = . m dev_bytes db0
+    } {}
+    : GkBuf b ( __lm_block m nb )
+    ? ( gk_buf_ok b ) {} { ^ ( lk_w_none ) }
+    : ~ i off 0
+    = k 0
+    ~ < k ( vec_len [( Slice u )] parts ) {
+        : ( Slice u ) src ( vec_at [( Slice u )] parts k )
+        : i n ( slice_len [u] src )
+        ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of b off / n 2 F ) src ) {} { = . m alloc_failed T ^ ( lk_w_none ) }
+        = off + off n
+        = k + k 1
+    }
+    ^ ( __lm_w_of b 30 nb )
 }
 
 // A norm or bias, as f32 (none when missing).
@@ -2735,6 +2781,18 @@ $ `stdlib/core/slice.nu`
     ^ out
 }
 
+// What an FFN's activation is scaled by before it is squared (a power of two:
+// nothing is lost).
+: f DO_SQ 0.0625
+
+// n values v, as f32 bytes.
+@ __lm_do_all i n f v → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] * 4 n )
+    : ~ i k 0
+    ~ < k n { ( bytes_push_u32_le out # u32 ( f32_to_bits # f32 v ) ) = k + k 1 }
+    ^ out
+}
+
 // The buffers `got` onto dst; F when there are none.
 @ __lm_do_more ( Vec GkBuf ) got inout ( Vec GkBuf ) dst → b {
     ( vec_extend [GkBuf] dst got )
@@ -2776,7 +2834,7 @@ $ `stdlib/core/slice.nu`
         }
         F → { ^ F }
     }
-    = . . m lo su @ LmW { ( __lm_upload m gg `state_update.weight` ) 0 }
+    = . . m lo su @ LmW { ( __lm_upload_pk m gg `state_update.weight` ) 0 }
     = . . m lo su_b ( __lm_upload_f m gg `state_update.bias` )
     ^ & ( __lm_w_ok . . m lo su ) ( gk_buf_ok . . m lo su_b )
 }
@@ -2827,10 +2885,15 @@ $ `stdlib/core/slice.nu`
     ~ < ph . . m lo n_phys {
         ( vec_push [i] . . m lo at ( vec_len [GkBuf] ps ) )
         : ( Vec u ) gain ?? ( __lm_f32_of m gg ( string_data ( __lm_tname ph `attn_norm.weight` ) ) ) { T v → v F → { ^ F } }
+        // (an FFN's activation is DO_SQ² of itself, for its rows to be f16:
+        // the gate gives it back)
+        : i pass ? < ph back ph + ph * - nl 1 . . m lo n_rec
+        : b ffn == ( vec_at [i] . . m lo kind pass ) 45
+        : f back2 / 1.0 * DO_SQ DO_SQ
         ? < ph n_in {
             ? ( __lm_do_more ( __lm_do_rows m ( vec_zeroed [f] ne ) 1 ne 1.0 gain ) ps ) {} { ^ F }
             ( vec_push [GkBuf] pt ( gk_buf_none GK_F32 ) )
-            ( vec_push [GkBuf] pg ( gk_buf_none GK_F32 ) )
+            ? ffn { ? ( __lm_do_more ( __lm_do_rows m ( vec_zeroed [f] ne ) 1 ne back2 ones ) pg ) {} { ^ F } } { ( vec_push [GkBuf] pg ( gk_buf_none GK_F32 ) ) }
             ( vec_push [GkBuf] pa ( gk_buf_none GK_F32 ) )
         } {
             : b loops < ph back
@@ -2838,7 +2901,7 @@ $ `stdlib/core/slice.nu`
             : ( Vec f ) cv ? loops c c1
             ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gamma` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 gain ) ps ) {} { ^ F } } F → { ^ F } }
             ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_beta` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 0.0 ones ) pt ) {} { ^ F } } F → { ^ F } }
-            ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gate` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 ones ) pg ) {} { ^ F } } F → { ^ F } }
+            ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_gate` ) ) cv n ne ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n ne 1.0 ? ffn ( __lm_do_all ne back2 ) ones ) pg ) {} { ^ F } } F → { ^ F } }
             : i rk . . m lo rank
             ? > rk 0 {
                 ?? ( __lm_do_head m gg ( string_data ( __lm_tname ph `loop_adapter_gate` ) ) cv n rk ) { T v → { ? ( __lm_do_more ( __lm_do_rows m v n rk 0.0 ones ) pa ) {} { ^ F } } F → { ^ F } }
@@ -3121,48 +3184,33 @@ $ `stdlib/core/slice.nu`
 
 // … the bf16 ones: F when the tensors are not all that.
 @ __lm_upload_halves inout LlmImpl m Gguf gg i L ( Vec s ) names → ?LmW {
-    : ?LmW no @ ?LmW { F }
-    : ~ i total 0
-    : ~ GkBuf dst ( gk_buf_none GK_F32 )
-    : ~ i pass 0
-    ~ < pass 2 {
-        : ~ i off 0
-        : ~ i k 0
-        ~ < k ( vec_len [s] names ) {
-            : String nm ( __lm_tname L ( vec_at [s] names k ) )
-            : ~ i nb 0
-            ?? . m st {
-                T ss → {
-                    : i h ( stset_find ss ( string_data ( __lm_hf_of m ( string_data nm ) ) ) )
-                    ? | < h 0 ! . . m lo on { ^ no } {}
-                    : StTensor t ( stset_tensor ss h )
-                    ? | != . t dtype ( st_dtype_of `BF16` ) != . t nd 2 { ^ no } {}
-                    = nb . t nbytes
-                    ? & == pass 1 ! ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of dst off / nb 2 F ) ( st_tensor_bytes ( stset_file ss h ) t ) ) { = . m alloc_failed T ^ no } {}
-                }
-                F → {
-                    : i ti ( gguf_find_tensor gg ( string_data nm ) )
-                    ? < ti 0 { ^ no } {}
-                    : GgufTensor t ( __lm_tensor gg ti )
-                    ? | != . t gtype 30 ! ( _lm_native 30 . t d0 ) { ^ no } {}
-                    = nb . t nbytes
-                    ? == pass 1 {
-                        ? ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of dst off / nb 2 F ) ( gguf_tensor_bytes gg t ) ) {} { = . m alloc_failed T ^ no }
-                        ( gguf_tensor_dontneed gg t 0 nb )
-                    } {}
-                }
+    : ( Vec ( Slice u ) ) parts ( vec_new [( Slice u )] )
+    : ~ i cols 0
+    : ~ i k 0
+    ~ < k ( vec_len [s] names ) {
+        : String nm ( __lm_tname L ( vec_at [s] names k ) )
+        ?? . m st {
+            T ss → {
+                : i h ( stset_find ss ( string_data ( __lm_hf_of m ( string_data nm ) ) ) )
+                ? | < h 0 ! . . m lo on { ^ @ ?LmW { F } } {}
+                : StTensor t ( stset_tensor ss h )
+                ? | != . t dtype ( st_dtype_of `BF16` ) != . t nd 2 { ^ @ ?LmW { F } } {}
+                = cols . t d1
+                ( vec_push [( Slice u )] parts ( st_tensor_bytes ( stset_file ss h ) t ) )
             }
-            = off + off nb
-            = k + k 1
+            F → {
+                : i ti ( gguf_find_tensor gg ( string_data nm ) )
+                ? < ti 0 { ^ @ ?LmW { F } } {}
+                : GgufTensor t ( __lm_tensor gg ti )
+                ? | != . t gtype 30 ! ( _lm_native 30 . t d0 ) { ^ @ ?LmW { F } } {}
+                = cols . t d0
+                ( vec_push [( Slice u )] parts ( gguf_tensor_bytes gg t ) )
+            }
         }
-        ? == pass 0 {
-            = total off
-            = dst ( __lm_block m total )
-            ? ( gk_buf_ok dst ) {} { ^ no }
-        } {}
-        = pass + pass 1
+        = k + k 1
     }
-    ^ @ ?LmW { T @ LmW { ( __lm_w_of dst 30 total ) 0 } }
+    : LkW w ( __lm_up_bf16 m parts cols ( string_data ( __lm_tname L ( vec_at [s] names 0 ) ) ) )
+    ^ @ ?LmW { T @ LmW { w 0 } }
 }
 
 // Tensor `t`, of a type the device holds repacked, into `dst` from byte
@@ -3857,7 +3905,7 @@ $ `stdlib/core/slice.nu`
     ? == gt LK_PBF {
         : ~ ( Vec u ) list ( vec_new [u] )
         : ~ b fits T
-        ? & & ( __lm_pack_into m gg t s0 list fits ) fits == ( vec_len [u] list ) 0 { ^ ( __lm_ws_keep m gg t w s0 gt nb ) } {}
+        ? & & ( __lm_pack_into m ( gguf_tensor_bytes gg t ) == . t gtype 30 . t d0 . t d1 s0 0 list fits ) fits == ( vec_len [u] list ) 0 { ^ ( __lm_ws_keep m gg t w s0 gt nb ) } {}
         // (it does not pack: a slot has no room for it as it is)
         ^ @ LmW { ( __lm_upload m gg name ) 0 }
     } {}
@@ -10288,14 +10336,23 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_mv m ( vec_at [LmW] . . m lo aup L ) 0 . . m lo ad 0 . m tn2d ne rk count p )
         = ok & ok ( lk_addv kit . m xnd . m tn2d n p )
     } {}
-    = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count ) ? == kd 42 ( __lm_do_attn m p L count pos0 ) ( __lm_nc_ffn m p ( vec_at [LmW] . m w_up L ) ( vec_at [LmW] . m w_down L ) . m n_ff count )
-    = ok & ok ? cond ( lk_gateadd kit . m xd . m tmpd ( vec_at [GkBuf] . . m lo cg row ) ne count p ) ( lk_addv kit . m xd . m tmpd n p )
+    = ok & ok ? == kd 77 ( __lm_nc_gdp m p L count ) ? == kd 42 ( __lm_do_attn m p L count pos0 ) ( __lm_do_ffn m p L count )
+    = ok & ok ? ( gk_buf_ok ( vec_at [GkBuf] . . m lo cg row ) ) ( lk_gateadd kit . m xd . m tmpd ( vec_at [GkBuf] . . m lo cg row ) ne count p ) ( lk_addv kit . m xd . m tmpd n p )
     ? == at - . . m lo n_rec 1 {
         = ok & ok ( __lm_mv m . . m lo su 0 . . m lo inp 0 . m tmpd ne ne count p )
         = ok & ok ( lk_loop_out kit . . m lo state . m xd . m tmpd . . m lo su_b ( vec_at [GkBuf] . . m lo ex nth ) ne count p )
         ? == k - . . m lo run 1 { = ok & ok ( lk_copyat kit . m xd . . m lo state 0 n p ) } {}
     } {}
     ^ ok
+}
+
+// ReLU² FFN over xnd, into tmpd: DO_SQ² of its output.
+@ __lm_do_ffn inout LlmImpl m inout ( Vec GkLaunch ) p i L i count → b {
+    : i ne . m n_embd
+    : i ff . m n_ff
+    : ~ b ok ( __lm_mv m ( vec_at [LmW] . m w_up L ) 0 . m xnd 0 . m gd ff ne count p )
+    = ok & ok ( lk_relu_sq . m kit . m gd DO_SQ * ff count p )
+    ^ & ok ( __lm_mv m ( vec_at [LmW] . m w_down L ) 0 . m gd 0 . m tmpd ne ff count p )
 }
 
 // The attention mixer over xnd, into tmpd: no rotary; the KV rows of the pass

@@ -2,6 +2,7 @@
 // beside its mixers and FFNs: rows scaled and shifted by vectors that hold for
 // every position of a loop.
 //
+//   lk_relu_sq   g ← (s · relu(g))²
 //   lk_mulrow    y ← y · s
 //   lk_gateadd   x ← x + y · s
 //   lk_sumto     z ← x + y
@@ -11,6 +12,12 @@
 // Every vector is n long, the rows `count` · n.
 
 $ `kernels.nu`
+
+@ lk_relu_sq GpuKit kit GkBuf g f by i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `g` g ) ( gk_call_f64 c `by` by ) ( gk_call_i64 c `n` n )
+    ^ ( _lk_ew kit c `nl_relu_sq` `if (gid < n) { float v = LD(g, gid) * (float)by; ST(g, gid, v > 0.0f ? v * v : 0.0f); }` n plan )
+}
 
 @ lk_mulrow GpuKit kit GkBuf y GkBuf s_ i n i count inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
