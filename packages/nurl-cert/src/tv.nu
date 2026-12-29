@@ -2083,6 +2083,11 @@ $ `tv_init.nu`
 @ __tv_raw_takes TvCtx ctx s ls s r → b {
     : i lk ( __tv_line_kind ls )
     ? || == lk 1 ( __tv_is_icmp ls ) { ^ F } {}
+    // (a store takes what it stores, not where)
+    ? == lk 2 {
+        : LlStore st ( ll_parse_store ls )
+        ^ || != . st status 1 ( nc_is . st val r )
+    } {}
     ? != lk 3 { ^ T } {}
     : LlCall c ( ll_parse_call ls )
     ? || ! . c has_callee ! ( string_starts_with . c callee `@` ) { ^ F } {}
@@ -2095,6 +2100,15 @@ $ `tv_init.nu`
         = k + k 1
     }
     ^ F
+}
+
+// Does the line make another name of an address in a text: a place in it, a cast, the one of
+// two ways? It takes nothing over: what is done with that name does, or does not.
+@ __tv_raw_renames s ls → b {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i p ( ll_rhs_pos t )
+    ? < p 0 { ^ F } {}
+    ^ || || || || || ( ll_at t p `getelementptr ` ) ( ll_at t p `bitcast ` ) ( ll_at t p `ptrtoint ` ) ( ll_at t p `inttoptr ` ) ( ll_at t p `phi ` ) ( ll_at t p `select ` )
 }
 
 // Is there a block of those met (`seen` 1) from which no way leads to one marked 2?
@@ -2137,6 +2151,9 @@ $ `tv_init.nu`
     // (by block: 0 not met, 1 met, 2 a line there takes it)
     : ~ ( Vec i ) seen ( vec_new [i] )
     : ~ b joins F
+    // (the register, and those that name an address made from it)
+    : ~ ( Vec String ) names ( vec_new [String] )
+    ( vec_push [String] names ( string_from r ) )
     : ~ i at b
     : ~ i from + k 1
     ~ T {
@@ -2147,7 +2164,20 @@ $ `tv_init.nu`
         ~ & ! taken < j n {
             : s ls ( string_data ( vec_at [String] . blk lines j ) )
             ? && && == at b == j k == from 0 { ^ T } {}
-            ? && ( ll_has_reg_tok ls r ) ( __tv_raw_takes ctx ls r ) { = taken T } {
+            : ~ i ai 0
+            : ~ b read F
+            ~ && ! taken < ai ( vec_len [String] names ) {
+                : s an ( string_data ( vec_at [String] names ai ) )
+                ? ( ll_has_reg_tok ls an ) {
+                    ? ( __tv_raw_renames ls ) { = read T } { ? ( __tv_raw_takes ctx ls an ) { = taken T } {} }
+                } {}
+                = ai + ai 1
+            }
+            ? read {
+                : ~ i lse 0
+                ?? ( ll_lhs_reg ( slice_of_str ls ) lse ) { T d → { ? ! ( tv_vec_has_s names ( string_data d ) ) { ( vec_push [String] names d ) } {} } F → {} }
+            } {}
+            ? taken {} {
                 ? && journal == 3 ( __tv_line_kind ls ) {
                     : LlCall c ( ll_parse_call ls )
                     // (a release by its flag or by value too, where the destructor it runs may)
@@ -4610,6 +4640,32 @@ $ `tv_init.nu`
     ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
 }
 
+// (AGORA-2051) Does `f` copy part by part what the runtime has made and holds in no slot of the
+// journal: the captures of a new environment (a method that copies them), or the elements of a new
+// `Vec` (`nurl_vec_clone`, by a clone helper), where one copy may panic? The new block is lost.
+@ __tv_copy_stops LlFn f TvCtx ctx → b {
+    : b env ( tv_env_copier ( string_data . f name ) )
+    ? && ! env ! ( string_starts_with . f name `__nurl_clone_` ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks k ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls j ) ) )
+            ? && . c is_call ! ( __tv_call_args_nopanic c ) {
+                ? env { ? ( __tv_can_panic ctx ( string_data . c callee ) ) { ^ T } {} } {
+                    ? && ( nc_is . c callee `@nurl_vec_clone` ) > ( vec_len [String] . c raw_args ) 1 {
+                        ? ( __tv_can_panic ctx ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) ) { ^ T } {}
+                    } {}
+                }
+            } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
@@ -4621,6 +4677,7 @@ $ `tv_init.nu`
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ r } {}
+    ? && journal ( __tv_copy_stops f00 ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
@@ -8977,6 +9034,15 @@ $ `tv_init.nu`
                 : LlStore hst ( ll_parse_store ls )
                 ? && == . hst status 1 ( ll_is_reg ( string_data . hst val ) ) {
                     : i hsi ( ll_map_get slot_idx ( string_data . hst ptr ) )
+                    // (what that slot held before, it holds no more)
+                    ? >= hsi 0 {
+                        : ( Vec String ) hks ( map_keys [String i] lit_held )
+                        : ~ i hk 0
+                        ~ < hk ( vec_len [String] hks ) {
+                            ? == hsi ( ll_map_get lit_held ( string_data ( vec_at [String] hks hk ) ) ) { ( ll_map_del lit_held ( string_data ( vec_at [String] hks hk ) ) ) } {}
+                            = hk + hk 1
+                        }
+                    } {}
                     ( ll_map_set lit_held ( string_data ( __tv_tmp_root tmp_alias tmp_src ( string_data . hst val ) ) ) ? && >= hsi 0 ( vec_at [b] slot_jonly hsi ) hsi ? == cur ( ll_map_get lit_made ( string_data . hst val ) ) 1000000 + 1000001 cur )
                 } {}
             } {}

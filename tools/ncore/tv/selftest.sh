@@ -1769,6 +1769,9 @@ raw1 a_text_read_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE$RE
 raw1 a_text_read_after_its_release_on_both_ways __nurl_fn.first "validated 0," "$MADE$FORK$FREE\n  br label %w3\nw2:$FREE\n  br label %w3\nw3:$READ/"
 raw1 a_text_loaded_through_after_its_release __nurl_fn.first "validated 0," "$MADE$FREE\n  %ry = load i8, i8* %rx/"
 raw1 a_text_nothing_takes_on_a_way_that_ends_in_no_ret __nurl_fn.first "validated 0," "$MADE$FORK\n  unreachable\nw2:$FREE/"
+raw1 a_text_written_through_and_released_by_nobody __nurl_fn.first "validated 0," "$MADE\n  store i8 0, i8* %rx/"
+raw1 a_text_written_through_and_released __nurl_fn.first "$ONE" "$MADE\n  store i8 0, i8* %rx$FREE/"
+raw1 a_place_in_a_text_released_by_nobody __nurl_fn.first "validated 0," "$MADE\n  %rg = getelementptr i8, i8* %rx, i64 1\n  store i8 0, i8* %rg/"
 raw1 a_text_released_past_a_loop __nurl_fn.first "$ONE" "$MADE\n  %rc = icmp eq i8* %rx, %r2\n  br label %w1\nw1:\n  br i1 %rc, label %w1, label %w2\nw2:$FREE/"
 raw1 a_text_that_goes_round_for_ever __nurl_fn.first "validated 0," "$MADE\n  br label %w1\nw1:\n  br label %w1\nw2:/"
 raw1 a_text_released_on_the_one_way_there_is __nurl_fn.first "$ONE" "${MADE/&/&\\n  %rc = xor i1 true, false}\n  br i1 %rc, label %w1, label %w2\nw1:$FREE\n  br label %w3\nw2:\n  br label %w3\nw3:/"
@@ -1853,6 +1856,13 @@ pnc1 a_copy_the_runtime_makes_with_a_part_made_where_the_next_one_may_panic "val
 pnc1 a_part_in_the_journal_where_the_next_one_may_panic "$ONE" '' __nurl_fn.pair
 pnc1 a_part_in_the_journal_before_it_is_put_in "$ONE" '{/^  %r[0-9]* = insertvalue %Duo zeroinitializer, /{h;d}; /@nurl_journal_push_drop2(/G}' __nurl_fn.pair
 pnc1 a_part_in_no_journal_where_the_next_one_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.pair
+cenv_of() { sed -n "s/^define .*@\(__cenv_$1\.__closure_[0-9]*\)(.*/\1/p" "$TMP/pnc.ll" | sed -n "$2p"; }
+pnc1 an_environment_copied_with_what_may_not_panic "$ONE" '' "$(cenv_of clone 2)"
+pnc1 an_environment_in_hand_where_the_copy_of_a_capture_may_panic "validated 0," '' "$(cenv_of clone 1)"
+pnc1 a_vec_in_hand_where_the_copy_of_an_element_may_panic "validated 0," '' __nurl_clone_Vec__Num
+CPF="$D/a_copy_made_for_a_fiber.nu"
+"$NURLC" "$CPF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPF" > "$TMP/pnc.core"
+pnc1 a_copy_a_spawn_makes_with_a_part_made_where_the_next_one_may_panic "validated 0," '' __nurl_clone_Duo
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
