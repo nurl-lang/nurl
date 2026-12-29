@@ -22,7 +22,8 @@ archives, because its Linux x86-64 build stopped.
   with them since text to `f` got faster. They ask for such a processor
   themselves and are called only where there is one, so the runtime runs on any
   x86-64 as before. The check (`tools/runtime_baseline.sh`) looks at each
-  function now, and every build with tests makes it, not the release alone.
+  function now, and `build.sh` with tests makes it on an x86-64 machine with a
+  disassembler, not the release alone.
 
 ## [0.107.0] — 2026-12-29
 
