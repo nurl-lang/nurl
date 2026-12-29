@@ -1284,6 +1284,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/exp_step_test.sh # a decode step's q8_0 experts in two launches: the bits of the four they stand in for, on the first two CUDA devices
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
+./tests/fattn_tc_test.sh # prefill attention on the tensor cores against the plain kernel, over head shapes and row types
 ./tests/pbf_test.sh     # f16 weights packed without loss: every value back to the bit through every kernel, on every CUDA device
 ./tests/vision_test.sh   # a vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=… (a Qwen3-VL-style or a Pixtral
                          # projector), PYTHON=… with numpy, torch, Pillow and transformers (and cv2 for a Pixtral), and gguf-py
