@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.4] — 2026-12-29
+
+Requires a toolchain newer than 0.106.0: lanes of 8 and 16 bits in a `v256`.
+
+### Performance
+
+- PNG decode is 4 times as fast and takes 60 % of the memory: a 3840 × 2160 photo of 14.5 MB takes 42 ms where it took 170, and 69 MB where it took 117 (Sapphire Rapids Xeon, one thread). The scanline filters are undone in place, sixteen bytes or a whole pixel at a time, and a picture of eight bits a sample is the inflated data itself.
+- JPEG decode is 2.5 times as fast: the same photo as a baseline JPEG of 1 MB takes 20 ms where it took 50, as a progressive one 40 where it took 105. A code and the value behind it come out of one lookup; the coefficients are stored where the inverse DCT takes them, which works in sixteen bits; a progressive scan goes from one coefficient that is not zero to the next. The pixels are the same.
+- `image_new`, `ppm_decode` and `png_encode` copy rows and clear memory in one go.
+
+### Changed
+
+- The first coefficient of a damaged JPEG that runs past sixteen bits wraps, as in the reference library.
+
 ## [0.8.3] — 2026-12-28
 
 ### Changed

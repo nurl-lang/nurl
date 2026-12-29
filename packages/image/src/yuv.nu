@@ -13,6 +13,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `core.nu`
 
 // One component: rows of `width` samples, `stride` bytes apart, `height` of
@@ -69,36 +70,36 @@ inline @ __yuv_clamp i32 v → u { ^ # u ? < v 0 0 ? > v 255 255 v }
 
 // The weighted column sums of two rows, 3 near + far, each end repeated
 // once so that the filter across needs no test for the edge.
-simd @ __yuv_sums ( Slice u ) near ( Slice u ) far ( Slice i32 ) sums i n → v {
+simd @ __yuv_sums ( Slice u ) near ( Slice u ) far ( Slice i16 ) sums i n → v {
     : ( Slice u ) a ( slice_prefix [u] near n )
     : ( Slice u ) b ( slice_prefix [u] far n )
-    : ( Slice i32 ) s ( slice_window [i32] sums 1 n )
+    : ( Slice i16 ) s ( slice_window [i16] sums 1 n )
     : ~ i x 0
-    ~ < x n { ( slice_put [i32] s x + * # i32 ( slice_at [u] a x ) 3 # i32 ( slice_at [u] b x ) ) = x + x 1 }
-    ( slice_put [i32] sums 0 ( slice_at [i32] sums 1 ) )
-    ( slice_put [i32] sums + n 1 ( slice_at [i32] sums n ) )
+    ~ < x n { ( slice_put [i16] s x + * # i16 ( slice_at [u] a x ) 3 # i16 ( slice_at [u] b x ) ) = x + x 1 }
+    ( slice_put [i16] sums 0 ( slice_at [i16] sums 1 ) )
+    ( slice_put [i16] sums + n 1 ( slice_at [i16] sums n ) )
 }
 
 // One row alone, its ends repeated the same way.
-simd @ __yuv_lift ( Slice u ) near ( Slice i32 ) sums i n → v {
+simd @ __yuv_lift ( Slice u ) near ( Slice i16 ) sums i n → v {
     : ( Slice u ) a ( slice_prefix [u] near n )
-    : ( Slice i32 ) s ( slice_window [i32] sums 1 n )
+    : ( Slice i16 ) s ( slice_window [i16] sums 1 n )
     : ~ i x 0
-    ~ < x n { ( slice_put [i32] s x # i32 ( slice_at [u] a x ) ) = x + x 1 }
-    ( slice_put [i32] sums 0 ( slice_at [i32] sums 1 ) )
-    ( slice_put [i32] sums + n 1 ( slice_at [i32] sums n ) )
+    ~ < x n { ( slice_put [i16] s x # i16 ( slice_at [u] a x ) ) = x + x 1 }
+    ( slice_put [i16] sums 0 ( slice_at [i16] sums 1 ) )
+    ( slice_put [i16] sums + n 1 ( slice_at [i16] sums n ) )
 }
 
 // Each of them becomes two samples, three parts its own and one its left or
 // right neighbour's.
-simd @ __yuv_across ( Slice i32 ) sums ( Slice u ) out i n i32 left i32 right i32 down → v {
-    : ( Slice i32 ) s ( slice_prefix [i32] sums + n 2 )
+simd @ __yuv_across ( Slice i16 ) sums ( Slice u ) out i n i16 left i16 right i16 down → v {
+    : ( Slice i16 ) s ( slice_prefix [i16] sums + n 2 )
     : ( Slice u ) o ( slice_prefix [u] out * n 2 )
     : ~ i x 0
     ~ < x n {
-        : i32 mid * ( slice_at [i32] s + x 1 ) 3
-        ( slice_put [u] o * x 2 # u >> + + mid ( slice_at [i32] s x ) left down )
-        ( slice_put [u] o + * x 2 1 # u >> + + mid ( slice_at [i32] s + x 2 ) right down )
+        : i16 mid * ( slice_at [i16] s + x 1 ) 3
+        ( slice_put [u] o * x 2 # u >> + + mid ( slice_at [i16] s x ) left down )
+        ( slice_put [u] o + * x 2 1 # u >> + + mid ( slice_at [i16] s + x 2 ) right down )
         = x + x 1
     }
 }
@@ -129,7 +130,7 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
 
 // Row `y` of the picture out of plane `p`, at full width, into `out`. `sums`
 // holds the plane's width and two more, `ka` and `kb` its width each.
-@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y ( Slice u ) out ( Slice i32 ) sums ( Slice u ) ka ( Slice u ) kb → v {
+@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y ( Slice u ) out ( Slice i16 ) sums ( Slice u ) ka ( Slice u ) kb → v {
     : i cw . p width
     : b two_across & == * . p h 2 . f hmax > cw 2
     : b two_down == * . p v 2 . f vmax
@@ -186,6 +187,76 @@ simd @ __yuv_rgb ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) out i 
     }
 }
 
+// The same for a JPEG's constants (yuv_jfif), sixteen pixels at a time in lanes
+// of sixteen bits. Each constant past what a lane holds comes apart: 1.402 Cr is
+// Cr + 0.402 Cr, 1.772 Cb is 2 Cb - 0.228 Cb, 0.714 Cr is Cr - 0.286 Cr. Returns
+// how many pixels are done.
+
+// The sixteen bytes of `x` in lanes of sixteen bits.
+inline @ __yuv_wide v128 x → v256 {
+    : v128 zero ( nurl_v128_zero )
+    ^ ( nurl_v256_join128 ( nurl_v128_unpacklo8 x zero ) ( nurl_v128_unpackhi8 x zero ) )
+}
+
+// x · by / 65536, rounded, for an `x` of nine bits.
+inline @ __yuv_part v256 x i by → v256 {
+    : v256 twice ( nurl_v256_mulhi16 ( nurl_v256_add16 x x ) ( nurl_v256_bcast16 & by 65535 ) )
+    ^ ( nurl_v256_sra16 ( nurl_v256_add16 twice ( nurl_v256_bcast16 1 ) ) 1 )
+}
+
+// 0.286 Cr - 0.344 Cb, rounded, for four pixels in each half, `p` their pairs of
+// Cb and Cr.
+inline @ __yuv_green v256 p → v256 {
+    ^ ( nurl_v256_sra32 ( nurl_v256_add32 ( nurl_v256_madd16 p ( nurl_v256_bcast32 | & -22554 65535 << 18734 16 ) ) ( nurl_v256_bcast32 32768 ) ) 16 )
+}
+
+// The bytes of `x` in the order `lo`, `hi`; 128 leaves a zero.
+inline @ __yuv_order v128 x u64 lo u64 hi → v128 {
+    : v128 order ( nurl_v128_set64 lo hi )
+    : v128 none ( nurl_v128_eq8 order ( nurl_v128_bcast8 128 ) )
+    ^ ( nurl_v128_andnot none ( nurl_v128_shuffle8 x order ) )
+}
+
+simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) out i n → i {
+    : ( Slice u ) a ( slice_prefix [u] ly n )
+    : ( Slice u ) b ( slice_prefix [u] lb n )
+    : ( Slice u ) c ( slice_prefix [u] lr n )
+    : v256 middle ( nurl_v256_bcast16 128 )
+    : i last - n 16
+    : ~ i x 0
+    ~ <= x last {
+        : v256 y ( __yuv_wide ( slice_v128 a x ) )
+        : v256 cb ( nurl_v256_sub16 ( __yuv_wide ( slice_v128 b x ) ) middle )
+        : v256 cr ( nurl_v256_sub16 ( __yuv_wide ( slice_v128 c x ) ) middle )
+        : v256 red ( nurl_v256_add16 y ( nurl_v256_add16 cr ( __yuv_part cr 26345 ) ) )
+        : v256 blue ( nurl_v256_add16 y ( nurl_v256_add16 ( nurl_v256_add16 cb cb ) ( __yuv_part cb -14942 ) ) )
+        : v256 part ( nurl_v256_packs32 ( __yuv_green ( nurl_v256_unpacklo16 cb cr ) ) ( __yuv_green ( nurl_v256_unpackhi16 cb cr ) ) )
+        : v256 green ( nurl_v256_sub16 ( nurl_v256_add16 y part ) cr )
+        // Three bytes a pixel: red and green in pairs, blue after each.
+        : v256 rg ( nurl_v256_packus16 red green )
+        : v256 bs ( nurl_v256_packus16 blue blue )
+        : v128 rr ( nurl_v128_unpacklo64 ( nurl_v256_lo128 rg ) ( nurl_v256_hi128 rg ) )
+        : v128 gg ( nurl_v128_unpackhi64 ( nurl_v256_lo128 rg ) ( nurl_v256_hi128 rg ) )
+        : v128 bb ( nurl_v128_unpacklo64 ( nurl_v256_lo128 bs ) ( nurl_v256_hi128 bs ) )
+        : v128 p ( nurl_v128_unpacklo8 rr gg )
+        : v128 q ( nurl_v128_unpackhi8 rr gg )
+        : ( Slice u ) o ( slice_window [u] out * x 3 48 )
+        ( slice_put_v128 o 0 ( nurl_v128_or
+        ( __yuv_order p # u64 0x0504800302800100 # u64 0x0A80090880070680 )
+        ( __yuv_order bb # u64 0x8080018080008080 # u64 0x8004808003808002 ) ) )
+        ( slice_put_v128 o 16 ( nurl_v128_or
+        ( nurl_v128_or
+        ( __yuv_order p # u64 0x800F0E800D0C800B # u64 0x8080808080808080 )
+        ( __yuv_order q # u64 0x8080808080808080 # u64 0x0504800302800100 ) )
+        ( __yuv_order bb # u64 0x0780800680800580 # u64 0x8080098080088080 ) ) )
+        ( slice_put_v128 o 32 ( nurl_v128_or
+        ( __yuv_order q # u64 0x0A80090880070680 # u64 0x800F0E800D0C800B )
+        ( __yuv_order bb # u64 0x800C80800B80800A # u64 0x0F80800E80800D80 ) ) )
+        = x + x 16
+    }
+    ^ x
+}
+
 // Grey over its range to the full one.
 @ __yuv_grey ( Slice u ) ly ( Slice u ) out i n YuvMatrix m → v {
     : ( Slice u ) a ( slice_prefix [u] ly n )
@@ -225,31 +296,36 @@ simd @ __yuv_rgb ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) out i 
     : i h . f height
     : i ch ? == . f planes 1 1 3
     : b turned & turn 1
-    : ( Vec u ) out ( vec_zeroed [u] * * w h ch )
-    : ( Slice u ) o ( slice_from_vec [u] out )
+    : b straight & == & turn 3 0 ! mirror
+    // Rows in their order are put behind one another, others where they belong.
+    : ( Vec u ) out ( vec_with_cap [u] * * w h ch )
+    ? ! straight { : b _all ( vec_resize_zeroed [u] out * * w h ch ) } {}
     // A plane at half size may come out one sample wider than the picture.
     : i room + w 2
     : ( Vec u ) rows ( vec_zeroed [u] * room 5 )
     : ( Vec u ) rgb ( vec_zeroed [u] * w ch )
-    : ( Vec i32 ) sums_v ( vec_zeroed [i32] room )
+    : ( Vec i16 ) sums_v ( vec_zeroed [i16] room )
     : ( Slice u ) all ( slice_from_vec [u] rows )
     : ( Slice u ) ly ( slice_window [u] all 0 room )
     : ( Slice u ) lb ( slice_window [u] all room room )
     : ( Slice u ) lr ( slice_window [u] all * room 2 room )
     : ( Slice u ) ka ( slice_window [u] all * room 3 room )
     : ( Slice u ) kb ( slice_window [u] all * room 4 room )
-    : ( Slice i32 ) sums ( slice_from_vec [i32] sums_v )
-    : b straight & == & turn 3 0 ! mirror
+    : ( Slice i16 ) sums ( slice_from_vec [i16] sums_v )
+    : YuvMatrix usual ( yuv_jfif )
+    : b jfif & & & == . m y0 . usual y0 == . m ys . usual ys == . m rv . usual rv & & == . m gu . usual gu == . m gv . usual gv == . m bu . usual bu
     : ~ i row 0
     ~ < row h {
-        : ( Slice u ) to ? straight ( slice_window [u] o * * row w ch * w ch ) ( slice_from_vec [u] rgb )
+        : ( Slice u ) to ( slice_from_vec [u] rgb )
         ( __yuv_row y f . f p0 row ly sums ka kb )
         ? == ch 1 { ( __yuv_grey ly to w m ) } {
             ( __yuv_row cb f . f p1 row lb sums ka kb )
             ( __yuv_row cr f . f p2 row lr sums ka kb )
-            ( __yuv_rgb ly lb lr to w m )
+            : i done ? jfif ( __yuv_rgb_jfif ly lb lr to w ) 0
+            : i left - w done
+            ( __yuv_rgb ( slice_window [u] ly done left ) ( slice_window [u] lb done left ) ( slice_window [u] lr done left ) ( slice_window [u] to * done 3 * left 3 ) left m )
         }
-        ? ! straight { ( __yuv_place to o ch w h row & turn 3 mirror ) } {}
+        ? straight { ( bytes_extend_slice out to ) } { ( __yuv_place to ( slice_from_vec [u] out ) ch w h row & turn 3 mirror ) }
         = row + row 1
     }
     ^ ( image_of ? turned h w ? turned w h ch out )

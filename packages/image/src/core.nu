@@ -6,6 +6,7 @@
 // into, and encodes from, this one representation.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/bytes.nu`
 
@@ -30,11 +31,7 @@ $ `stdlib/std/bytes.nu`
 
 // A zero-filled image of the given geometry.
 @ image_new i w i h i ch → Image {
-    : i n * * w h ch
-    : ( Vec u ) d ( vec_with_cap [u] n )
-    : ~ i k 0
-    ~ < k n { ( vec_push [u] d 0 ) = k + k 1 }
-    ^ @ Image { w h ch d }
+    ^ @ Image { w h ch ( vec_zeroed [u] * * w h ch ) }
 }
 
 // Adopt an existing byte buffer (moved in; not copied).
@@ -146,9 +143,7 @@ $ `stdlib/std/bytes.nu`
     : i need * * w h ch
     ? > + start need n {} {}  // tolerate exact-or-more
     ? < - n start need { = __img_err `PPM: truncated pixel data` ^ @ ?Image { F } } {}
-    : ( Vec u ) d ( vec_with_cap [u] need )
-    : ~ i k 0
-    ~ < k need { ( vec_push [u] d ( _byte buf + start k ) ) = k + k 1 }
+    : ( Vec u ) d ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] buf ) start need ) )
     ^ @ ?Image { T ( image_of w h ch d ) }
 }
 
