@@ -9526,24 +9526,20 @@ $ `stdlib/core/slice.nu`
 // it; and tmpd onto the residual — xd + (σ(g)·shexp + Σ w·expert). The
 // four projections of xnd go back to back (one quantised x); the gate's
 // logits wait in moe_wts, which the router writes only after they are
-// read. In a layer-major prefill its input and picks (part 3) and the rest
-// (part 4) are run apart, as qwen4exp's (__lm_q4_block).
+// read.
 @ __lm_q35_moe inout LlmImpl m inout ( Vec GkLaunch ) p i L i count inout b keep → b {
     : GpuKit kit . m kit
     : i ne . m n_embd
     : i shf . m shexp_ff
-    : i part . . . m xc flow part
-    : b flow . . . m xc flow on
-    : ~ b ok | == part 4 ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
-    ? == part 3 { ^ & ok ( __lm_flow_picks m p L count ) } {}
+    : ~ b ok ( __lm_norm m . m xd ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_shexp L ) 0 . m xnd 0 . m gd shf ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m up_shexp L ) 0 . m xnd 0 . m ud shf ne count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m shexp_gi L ) 0 . m xnd 0 . m moe_wts 1 ne count p )
-    ? flow {} { = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p ) }
+    = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd . m n_expert ne count p )
     = ok & ok ( lk_silumul kit . m gd . m ud * shf count p )
     = ok & ok ( __lm_mv m ( vec_at [LmW] . m down_shexp L ) 0 . m gd 0 . m tmpd ne shf count p )
     = ok & ok ( lk_rowsig kit . m tmpd . m moe_wts ne count p )
-    = ok & ok ? flow ( __lm_flow_run m p count ( mem_dup . m tmpd ) ) ( __lm_moe_routed m p L count ( mem_dup . m tmpd ) keep )
+    = ok & ok ( __lm_moe_routed m p L count ( mem_dup . m tmpd ) keep )
     ^ & ok ( lk_addv kit . m xd . m tmpd * ne count p )
 }
 
@@ -9672,7 +9668,7 @@ $ `stdlib/core/slice.nu`
         : i _pa ( __lm_prof_mark m p keep )
         ? | . m hybrid . m mla {
             ? . m hybrid
-            { = ok & ok | == . . . m xc flow part 4 ( __lm_q35_mix m p L count pos0 kvlen causal T ) }
+            { = ok & ok ( __lm_q35_mix m p L count pos0 kvlen causal T ) }
             {
                 = ok & ok ( __lm_mla_mix m p L count pos0 kvlen causal )
                 = ok & ok ( __lm_resid m . m tmpd count p )
@@ -10752,11 +10748,10 @@ $ `stdlib/core/slice.nu`
     ^ & ( gk_buf_ok . . m xc esld ) ( __lm_xp_sorted m ( __lm_xp_pools m ) )
 }
 
-// Does the router read what its layer's mixer leaves (qwen4exp, qwen35moe)?
-// The picks are known a window of chunks at a time then, once their mixers
+// Does the router read what its layer's mixer leaves (qwen4exp)? The picks are known a window of chunks at a time then, once their mixers
 // have run: the window's experts load and run after them, as nemochonk's do
 // for the whole pass.
-@ __lm_flow_behind LlmImpl m → b { ^ & . m hybrid ! . . m nc on }
+@ __lm_flow_behind LlmImpl m → b { ^ . m q4 }
 
 // … and layer L's?
 @ __lm_flow_can LlmImpl m i L → b { ^ & & | > L 0 ( __lm_flow_behind m ) ( __lm_is_moe m L ) > . . . m xc flow grp 0 }
@@ -10807,7 +10802,7 @@ $ `stdlib/core/slice.nu`
     // more picks than one has room for, but where those the device had end)
     ( vec_push [i] sz * * 2 / + nc - grp 1 grp + * 3 . m n_expert * 8 + grp 2 )
     ( vec_push [i] sz * 2 pk )
-    ( vec_push [i] sz ? . m q4 * * w LM_CHUNK . m hc 0 )
+    ( vec_push [i] sz ? ( __lm_flow_behind m ) * * w LM_CHUNK . m hc 0 )
     ^ sz
 }
 
@@ -10853,7 +10848,7 @@ $ `stdlib/core/slice.nu`
     = . . . m xc flow perm ( gk_buf_view_as b * 4 ( vec_at [i] at 3 ) ( vec_at [i] sz 1 ) GK_I64 )
     = . . . m xc flow tab ( gk_buf_view_as b * 4 ( vec_at [i] at 4 ) / ( vec_at [i] sz 4 ) 2 GK_I64 )
     = . . . m xc flow map ( gk_buf_view_as b * 4 ( vec_at [i] at 5 ) pk GK_I64 )
-    ? . m q4 { = . . . m xc flow inj ( gk_buf_view b ( vec_at [i] at 6 ) ( vec_at [i] sz 6 ) ) } {}
+    ? ( __lm_flow_behind m ) { = . . . m xc flow inj ( gk_buf_view b ( vec_at [i] at 6 ) ( vec_at [i] sz 6 ) ) } {}
     = . . . m xc flow grp grp
     = . . . m xc flow mem mem
 }
@@ -11455,7 +11450,7 @@ $ `stdlib/core/slice.nu`
     : GkBuf ei ( mem_dup . m moe_expid )
     : GkBuf ew ( mem_dup . m moe_wts )
     = . m xnd ( __lm_flow_lat m n )
-    ? . m q4 { = . . m q4s hcinj ( gk_buf_view . . . m xc flow inj * at . m hc * n . m hc ) } {}
+    = . . m q4s hcinj ( gk_buf_view . . . m xc flow inj * at . m hc * n . m hc )
     ? == part 3 {
         = . m moe_expid ( gk_buf_view . . . m xc flow ids a0 * n K )
         = . m moe_wts ( gk_buf_view . . . m xc flow wts a0 * n K )

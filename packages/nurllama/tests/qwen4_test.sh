@@ -247,6 +247,39 @@ for sl in 6 20; do
     [ -n "$want" ] && [ "$got" = "$want" ] && ok "q8_0 on the CPU, $sl expert slots: the resident run's text" || { bad "q8_0 on the CPU, $sl expert slots"; grep panic "$WORK/q8s.err"; }
 done
 
+# a prompt of several chunks, its experts streamed: the router reads what its
+# layer's mixer leaves, so the mixers of up to 32 chunks run first, and then the
+# experts of up to eight of them together. The logits are the resident run's to
+# the bit (with 6 slots, fewer than a layer has experts, the chunks go one after
+# another, in rounds of products a pick: the chunk-by-chunk run's logits), whatever the RAM level holds and however
+# short the window; the host waits for one routing a layer and window, and an
+# expert is decoded once for all the chunks of a group.
+if [ "$("$PY" -c 'import ctypes;ctypes.CDLL("libcuda.so.1").cuInit(0) and exit(1);print(1)' 2>/dev/null)" = 1 ]; then
+    HUGE="$BIG$BIG And then:"; HN=$(ntok "$HUGE"); CH=$(((HN + 511) / 512))
+    for MX in "$M" "$Q"; do
+        TAG=$(basename "$MX" .gguf)
+        "$NL" logits "$MX" "$HUGE" --ctx 4096 > "$WORK/whole.logits" 2>/dev/null
+        NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_SLOTS=6 "$NL" logits "$MX" "$HUGE" --ctx 4096 > "$WORK/few.logits" 2>/dev/null
+        for e in NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_RAM=0 "NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=3"; do for S in 6 24 40; do
+            env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$S $e "$NL" logits "$MX" "$HUGE" --ctx 4096 > "$WORK/slots.logits" 2>"$WORK/slots.err"
+            W=$(sed -n 's/.*\[experts\].* waits=\([0-9]*\).*/\1/p' "$WORK/slots.err"); T=$(sed -n 's/.*\[experts\].* tiles=\([0-9]*\).*/\1/p' "$WORK/slots.err")
+            # (a group has no more chunks than a position has picks, 2, and a
+            # window is whole groups: one of 3 chunks has 2)
+            G=1; case $e in *WINDOW=1) G=$CH ;; *WINDOW=3) G=$(((CH + 1) / 2)) ;; esac
+            REF="$WORK/whole.logits"; [ $S = 6 ] && REF="$WORK/few.logits"
+            if ! grep -q "routed experts: $S of " "$WORK/slots.err"; then bad "$TAG, $HN tokens, $S slots, $e: not streamed"
+            elif [ ! -s "$REF" ] || ! cmp -s "$REF" "$WORK/slots.logits"; then bad "$TAG, $HN tokens, $S slots, $e: other logits"
+            elif [ "$e" = NURLLAMA_LAYER_MAJOR=0 ] || [ $S = 6 ] || [ "$MX" = "$M" ]; then ok "$TAG, $HN tokens, $S slots, $e: the same logits"  # (f32 has no grouped product)
+            elif [ "$W" != $((8 * G)) ]; then bad "$TAG, $HN tokens, $S slots, $e: $W routings waited for, not one a layer and window ($((8 * G)))"
+            elif [ "${T:-0}" -lt 1 ] || [ "$T" -gt $((HN * 2 * 8 / 64 + 8 * G * 8)) ]; then bad "$TAG, $HN tokens, $S slots, $e: experts decoded $T times"
+            elif grep -q 'loaded one after another' "$WORK/slots.err"; then bad "$TAG, $HN tokens, $S slots, $e: a load failed and was repaired"
+            else ok "$TAG, $HN tokens, $S slots, $e: the resident run's logits, $W routings waited for, $T tiles"; fi
+        done; done
+    done
+else
+    echo "  SKIP (no CUDA device: prompts go chunk after chunk)"
+fi
+
 echo "[5/6] the tokenizer vs HF"
 if "$PY" -c 'import tokenizers' >/dev/null 2>&1; then
     for S in "The capital of France is" "  two  spaces
