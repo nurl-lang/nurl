@@ -239,7 +239,9 @@ optimisation would add is there without one:
   questions about the CPU stand in `stdlib/runtime_hot.h`. `build.sh`
   compiles them into the runtime and once more into `stdlib/runtime.hot.bc`,
   which has their bodies and no definitions. clang gets that beside the
-  program (`-mlink-builtin-bitcode`).
+  program (`-mlink-builtin-bitcode`). (LLVM up to 16 passes them over when the program
+  is IR; `build.sh` and `nurl.sh` try it, and build as with `NURL_LTO=thin` where
+  it is so.)
 - **The link drops the rest** of the runtime (`--gc-sections`).
 
 By hand:

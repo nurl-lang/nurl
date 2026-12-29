@@ -165309,7 +165309,9 @@ unsafe @ __wp_loop_calls i st i en → v {
             : i cr ? > depth 0 ( __fold_find p le ` call ` 6 1 ) -1
             ? >= cr 0 {
                 : i at + + p cr 6
-                : i par + at ( __fold_find at le `(` 1 0 )
+                // (The callee's `(`: the type of what it returns may have some.)
+                : i ga ( __fold_find at le `@` 1 0 )
+                : i par ? < ga 0 at + + at ga ( __fold_find + at ga le `(` 1 0 )
                 : ~ i nm par
                 ~ & > nm at ( __dce_ident_byte ( __fold_byte - nm 1 ) ) { = nm - nm 1 }
                 ? & < nm par == ( __fold_byte - nm 1 ) 64 {

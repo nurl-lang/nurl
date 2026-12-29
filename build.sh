@@ -545,6 +545,14 @@ fi
 rm -f stdlib/runtime.hot.bc
 if [ -n "$LTO_FLAG" ] && [ "$(uname -s)" = Linux ] && (( SAN == 0 )); then
     step "runtime-hot" "$CLANG" -O2 -flto=thin -c stdlib/runtime_hot.c -o stdlib/runtime.hot.bc
+    # (LLVM up to 16 passes them over when the program is IR, and says nothing. Such a
+    # clang gets none, and links programs with the runtime's bitcode.)
+    printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > build/hot_probe.ll
+    if ! "$CLANG" -O3 -Xclang -mlink-builtin-bitcode -Xclang stdlib/runtime.hot.bc $OPAQUE_FLAGS -Wno-override-module \
+            -S build/hot_probe.ll -o build/hot_probe.s 2>/dev/null || grep -q nurl_simd128_native build/hot_probe.s; then
+        rm -f stdlib/runtime.hot.bc
+    fi
+    rm -f build/hot_probe.ll build/hot_probe.s
 fi
 
 # CUDA / NVRTC fallback stubs. Plain ELF objects (no LTO) that nurl.sh links

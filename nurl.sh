@@ -1201,20 +1201,27 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
                 exit 1
             fi
             mv "$_rt_own.$$" "$_rt_own"
-            rm -f "${_rt_own%.o}.hot.bc"
+            rm -f "${_rt_own%.o}.hot.bc" "${_rt_own%.o}.hot.none"
         fi
-        if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ] && [ ! -f "${_rt_own%.o}.hot.bc" ]; then
-            # Its machine code and the bodies to inline, as build.sh makes them.
+        if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ] && [ ! -f "${_rt_own%.o}.hot.bc" ] && [ ! -f "${_rt_own%.o}.hot.none" ]; then
+            # Its machine code and the bodies to inline, as build.sh makes them,
+            # and as there none for a compiler that would pass them over.
             _rt_b="${_rt_own%.o}"
-            # shellcheck disable=SC2046
+            printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > "$_rt_b.probe.$$.ll"
+            # shellcheck disable=SC2046,SC2086
             if cc_run -O2 -g0 -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
                     -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_b.native.o.$$" \
-               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
+               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$" \
+               && cc_run -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
+                    -S "$_rt_b.probe.$$.ll" -o "$_rt_b.probe.$$.s" \
+               && ! grep -q nurl_simd128_native "$_rt_b.probe.$$.s"; then
                 mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
                 mv "$_rt_b.hot.bc.$$" "$_rt_b.hot.bc"
             else
                 rm -f "$_rt_b.native.o.$$" "$_rt_b.hot.bc.$$"
+                : > "$_rt_b.hot.none"
             fi
+            rm -f "$_rt_b.probe.$$.ll" "$_rt_b.probe.$$.s"
         fi
         # (compiled against this machine's own headers: nothing to supply)
         _rt_compat=""
