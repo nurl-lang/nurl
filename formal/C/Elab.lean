@@ -1363,9 +1363,12 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
             | some k =>
               let a := inner.take k
               let e := inner.drop (k + 2)
-              if (findB i8pB a 0).isSome || (findB i8pB e 0).isSome then none
-              else match (if paySliceB tyls dts e then some (.vec .int) else tyR tyls dts f exp (encB e)),
-                  (if paySliceB tyls dts a then some (.vec .int) else tyR tyls dts f exp (encB a)) with
+              -- (a slice of numbers of a byte, `{ i8*, i64 }`, is no raw text)
+              let sa := paySliceB tyls dts a
+              let se := paySliceB tyls dts e
+              if (!sa && (findB i8pB a 0).isSome) || (!se && (findB i8pB e 0).isSome) then none
+              else match (if se then some (.vec .int) else tyR tyls dts f exp (encB e)),
+                  (if sa then some (.vec .int) else tyR tyls dts f exp (encB a)) with
                 | some x, some y => some (.sum x y)
                 | _, _ => none
             | none => none
@@ -10098,11 +10101,33 @@ def dcCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (dc : Boo
       | none => false)
   | _ => true
 
-/-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk:
-    the blocks open, innermost first, each its kind (a `match` of `vY`:
-    `y + 2`; a loop: 1; another block: 0) and whether the arm walked so far
-    named its variable; none once a payload read is refused. -/
-def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat × Bool)) :=
+/-- A block open around a line of `payloadFresh`'s walk: its kind (a `match`
+    of `vY`: `y + 2`; a loop: 1; another block: 0), the statements since the
+    arm walked, or since it opened, and those of the arms before; the ones in
+    blocks closed inside it too. -/
+abbrev PfBlock := Nat × List (List W) × List (List W)
+
+/-- Does one of the statements `ls` name variable `y`? (By its number, as
+    `vref` reads it: `v00` is `v0`, and a place under it, `v00/1`, names it
+    too.) -/
+def pfNames (y : Nat) (ls : List (List W)) : Bool :=
+  ls.anyK fun ws => ws.anyK fun x => match (wordOf x).takeWhile (· != 47) with
+    | 118 :: cs@(_ :: _) => digitsN cs 0 == some y
+    | _ => false
+
+/-- Is a payload read of `vY` refused where the blocks `st` are open, innermost
+    first: the innermost match of `vY` is around a loop that holds the read, or
+    its arm named `vY` before? (`bad`: so far.) The names are looked for here
+    alone, not at each statement. -/
+def pfStale (y : Nat) : List PfBlock → Bool → Bool
+  | [], _ => false
+  | (k, cur, old) :: r, bad =>
+    if k == y + 2 then bad || pfNames y cur
+    else pfStale y r (bad || k == 1 || pfNames y cur || pfNames y old)
+
+/-- (AGORA-1187, the translator's `__payload_fresh`) One line of the walk: the
+    blocks open, innermost first; none once a payload read is refused. -/
+def pfStep (acc : Option (List PfBlock)) (l : List W) : Option (List PfBlock) :=
   match acc with
   | none => none
   | some st =>
@@ -10115,34 +10140,26 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
           | _ :: _ :: h :: c :: _ => if w == kLet && h == kPayload then vref c else none
           | _ => none
         match pay with
-        | some y =>
-          -- (the innermost match of `vY`: a read there after its arm named
-          -- it, or under a loop of the arm, is refused)
-          if (st.findK? (·.1 == y + 2)).isSome &&
-              ((st.takeWhile (·.1 != y + 2)).anyK (·.1 == 1) ||
-               ((st.findK? (·.1 == y + 2)).mapK (·.2)).getD false) then none
-          else if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then
+        | some y => if pfStale y st false then none else some st
+        | none => match st with
+          | (k, cur, old) :: r => some ((k, ws :: cur, old) :: r)
+          | [] => some []
+      else if w == kScope || w == kIf || w == kLoop || w == kMatch || w == kForeach || w == kDefer then
         let k := if w == kLoop || w == kForeach then 1
           else if w == kMatch then
             (match ws with
               | c :: _ => (match vref c with | some y => y + 2 | none => 0)
               | [] => 0)
           else 0
-        some ((k, false) :: st)
-      else if w == kEnd then some st.tail
+        some ((k, [], []) :: st)
+      else if w == kEnd then
+        (match st with
+          | (_, cur, old) :: (k, cur', old') :: r => some ((k, cur ++ (old ++ cur'), old') :: r)
+          | _ => some [])
       else if w == kArm then
         (match st with
-          | (k, _) :: r => some ((k, false) :: r)
+          | (k, cur, old) :: r => some ((k, [], cur ++ old) :: r)
           | [] => some [])
-      else some st
-        | none =>
-          -- (a variable named by its number, as `vref` reads it: `v00` is
-          -- `v0`, and a place under it, `v00/1`, names it too)
-          let named := ws.filterMap fun x =>
-            match (wordOf x).takeWhile (· != 47) with
-            | 118 :: cs@(_ :: _) => digitsN cs 0
-            | _ => none
-          some (st.mapK fun e => if e.1 ≥ 2 && named.containsK (e.1 - 2) then (e.1, true) else e)
       else some st
 
 /-- (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
@@ -10153,6 +10170,19 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
     panic in A2). Such a read is refused, as the translator refuses it. -/
 def payloadFresh (body : List (List W)) : Bool :=
   (body.foldlK pfStep (some [])).isSome
+
+-- (refused: a read after its arm named the matched value, and one in a loop of
+-- the arm; not refused: the first read of an arm, and one in the arm after)
+example :
+    let pay := [kLet, enc "2", kPayload, enc "v1", enc "T", enc "0"]
+    let use := [kEval, enc "scalar", enc "1", enc "v1"]
+    let mt := [kMatch, enc "v1"]
+    let arm := [kArm, enc "T"]
+    payloadFresh [mt, arm, use, pay, [kEnd]] = false ∧
+    payloadFresh [mt, arm, [kLoop], pay, [kEnd], [kEnd]] = false ∧
+    payloadFresh [mt, arm, [kScope], use, [kEnd], pay, [kEnd]] = false ∧
+    payloadFresh [mt, arm, pay, use, arm, pay, [kEnd]] = true ∧
+    payloadFresh [mt, arm, use, [kEnd], mt, arm, pay, [kEnd]] = true := by decide +kernel
 
 /-- (AGORA-1187) What a struct handed back holds of `svrKs`: a view of each
     (the translator's `__rholds`); none for a closure's result. -/

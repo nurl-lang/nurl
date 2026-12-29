@@ -2353,7 +2353,10 @@ $ `marks.nu`
             // text, AGORA-1293)
             : b aclo \ ( __is_clo ( string_data a ) )
             : b eclo \ ( __is_clo ( string_data e ) )
-            ? | & ! aclo ( __has ( string_data a ) `i8*` ) & ! eclo ( __has ( string_data e ) `i8*` ) {
+            // (nor a slice of numbers of a byte, `{ i8*, i64 }`)
+            : b aok | aclo ( __num_slice_ty m ( string_data a ) )
+            : b eok | eclo ( __num_slice_ty m ( string_data e ) )
+            ? | & ! aok ( __has ( string_data a ) `i8*` ) & ! eok ( __has ( string_data e ) `i8*` ) {
                 ^ @ !String String { F ( __f1 `type %: a raw string held in a result` ty ) }
             } {}
             : String le \ ( __payload_ty m t ( string_data e ) )
@@ -10500,17 +10503,18 @@ $ `marks.nu`
                 ^ @ !b String { F ( __u m p `a destructor value a call hands back` ) }
             } {}
             : String rest2 \ ( __we_refill m t r0 2 ( string_data rest ) )
-            : String got \ ( __intrinsic m t r0 2 ( string_data rest2 ) x )
-            ? > ( string_len got ) 0 {
-                ( __rval r got )
-                ^ @ !b String { T T }
-            } {}
             // (AGORA-2030: one that outlives the arm it is made in, declared at
             // the join, `__arm_temps`: its value goes there)
             ? ( __arm_temp m p y ) {
                 : i xa ( __fresh t )
                 : String gv ( __f3 `(.seq (.assign % (.var %)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns xa ) ) ( string_data rest2 ) )
-                ( __rval r \ ( __call m t r0 2 ( string_data gv ) xa ) )
+                : String gi \ ( __intrinsic m t r0 2 ( string_data gv ) xa )
+                ( __rval r ? > ( string_len gi ) 0 gi \ ( __call m t r0 2 ( string_data gv ) xa ) )
+                ^ @ !b String { T T }
+            } {}
+            : String got \ ( __intrinsic m t r0 2 ( string_data rest2 ) x )
+            ? > ( string_len got ) 0 {
+                ( __rval r got )
                 ^ @ !b String { T T }
             } {}
             : String cl \ ( __call m t r0 2 ( string_data rest2 ) x )

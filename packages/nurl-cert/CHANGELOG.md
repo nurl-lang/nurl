@@ -19,10 +19,11 @@ A bundle of 0.29.0 to 0.29.3 verifies against the `formal/` it was made with. To
 - **A literal handed back by a function that answers per call** (AGORA-2030) is a lend where nurlc marks its parts lent, `^ @ Pair { a b }` of two parameters, and the function's own where it is not marked, `^ @ Pair { ( mk ) ( mk ) }`; such a function had no term.
 - **The numbers of a `[u64` or an `[i32` that a struct holds** (AGORA-1625) have their own type in the values layer: `> . . o items 0 k` had no term there. The core IR names an unsigned element in a field's slice type now, as in a variable's.
 - **A slice handed on many times over** took the translator time that grew with every path: four functions of forty calls each, 94 seconds. Each function is asked once: under 10 milliseconds.
+- **A slice of `i8` in a result** (AGORA-1625) was read as raw text there, and its function had no term; in an option it had one.
 
 ### Changed
 
-- **The kernel makes a term with less work** (AGORA-1407): a walk over a function's lines that only a read of a payload can refuse is made where there is one, and asks for the usual lines first. For `examples/find.nu` that is 2 % fewer steps and 16 MB less memory than 0.29.3, the new cases included.
+- **The kernel makes a term with a little less work** (AGORA-1407): the walk that looks for a payload read after its value was named collects no names until there is such a read. For `examples/find.nu`, 1 % fewer steps and 4 MB less memory than 0.29.3, the new cases included.
 
 ### Known remaining
 
