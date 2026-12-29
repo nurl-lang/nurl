@@ -1340,7 +1340,7 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     ? & > nn 0 == ( nurl_str_at name nn 0 ) 46 {
         ? & > pn 0 != ( nurl_str_at pat pn 0 ) 46 { ^ F } {}
     } {}
-    ^ ( __fnmatch_at pat 0 pn name 0 nn )
+    ^ ( __fnmatch pat pn name nn )
 }
 
 // ── Matching a name against a pattern ───────────────────────────────
@@ -1365,74 +1365,177 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 // pattern with no metacharacter is a plain equality test.
 
 @ fs_match s pattern s name → b {
-    ^ ( __fnmatch_at pattern 0 ( nurl_str_len pattern ) name 0 ( nurl_str_len name ) )
+    ^ ( __fnmatch pattern ( nurl_str_len pattern ) name ( nurl_str_len name ) )
 }
 
 @ fs_match_glob s pattern s name → b {
     ^ ( __fnmatch_seg pattern name )
 }
 
-// Recursive matcher over pat[pi..pn) vs name[ni..nn).
-@ __fnmatch_at s pat i pi i pn s name i ni i nn → b {
-    : ~ i p pi
-    : ~ i k ni
-    ~ < p pn {
-        : i pc ( nurl_str_at pat pn p )
-        ? == pc 42 {
-            // '*' — collapse runs, then try every split (no '/' allowed).
+// The whole of `name` against the whole of `pat`. Between two stars stands a
+// run of bytes, and of all the places it fits, the first leaves the most to
+// what follows: a mismatch goes back to the last star, never to one before
+// it. At most a pass over the run for each byte of the name, whatever the
+// number of stars.
+@ __fnmatch s pat i pn s name i nn → b {
+    : ~ i p 0
+    : ~ i k 0
+    : ~ i star -1  // where the last star's run begins in `pat`
+    : ~ i from 0  // …and where it is tried in `name`
+    ~ T {
+        ? & < p pn == ( nurl_str_at pat pn p ) 42 {
             ~ & < p pn == ( nurl_str_at pat pn p ) 42 { = p + p 1 }
             ? >= p pn { ^ T } {}  // trailing '*' matches the rest
-            : ~ i j k
-            ~ <= j nn {
-                ? ( __fnmatch_at pat p pn name j nn ) { ^ T } {}
-                = j + j 1
-            }
-            ^ F
+            = star p
+            = from k
         } {
-            ? >= k nn { ^ F } {}
-            : i nc ( nurl_str_at name nn k )
-            ? == pc 63 {
-                = p + p 1 = k + k 1
+            : i next ? | >= p pn >= k nn -1 ( __fnmatch_one pat p pn ( nurl_str_at name nn k ) )
+            ? >= next 0 {
+                = p next
+                = k + k 1
             } {
-                ? == pc 91 {
-                    : i pe ( __fnmatch_class pat + p 1 pn nc )
-                    ? < pe 0 { ^ F } {}  // no match / malformed
-                    = p pe = k + k 1
-                } {
-                    ? == pc nc { = p + p 1 = k + k 1 } { ^ F }
-                }
+                // (The name used up with some of the run left: from any later
+                // place there is less of it still.)
+                ? >= k nn { ^ >= p pn } {}
+                ? < star 0 { ^ F } {}
+                = from + from 1
+                = p star
+                = k from
             }
         }
     }
-    ^ == k nn
+    ^ F
 }
 
-// Match a '[...]' class beginning at pat[start] (just past '['), against
-// byte `c`. Returns the index just past the closing ']' on a match, or
-// -1 on no-match / malformed (missing ']').
-@ __fnmatch_class s pat i start i pn i c → i {
+// Byte `c` against what stands at pat[p], no star: the index after it on a
+// match, -1 otherwise.
+@ __fnmatch_one s pat i p i pn i c → i {
+    : i pc ( nurl_str_at pat pn p )
+    ? == pc 63 { ^ + p 1 } {}
+    ? == pc 91 {
+        : ~ b hit F
+        : i e ( __fnmatch_class pat + p 1 pn c hit )
+        ^ ? hit e -1
+    } {}
+    ^ ? == pc c + p 1 -1
+}
+
+// A '[...]' class beginning at pat[start] (just past the '['), asked for byte
+// `c`: `hit` says whether it holds. The index just past the closing ']', or
+// -1 where there is none; such a pattern matches nothing.
+@ __fnmatch_class s pat i start i pn i c inout b hit → i {
     : ~ i p start
     : ~ b neg F
     ? & < p pn | == ( nurl_str_at pat pn p ) 33 == ( nurl_str_at pat pn p ) 94 {
         = neg T = p + p 1
     } {}
-    : ~ b hit F
+    : ~ b in_it F
     : ~ i first p
     ~ & < p pn ! & > p first == ( nurl_str_at pat pn p ) 93 {
         : i lo ( nurl_str_at pat pn p )
         // range "a-z" when a '-' with a following non-']' char
         ? & & < + p 2 pn == ( nurl_str_at pat pn + p 1 ) 45 != ( nurl_str_at pat pn + p 2 ) 93 {
             : i hi ( nurl_str_at pat pn + p 2 )
-            ? & >= c lo <= c hi { = hit T } {}
+            ? & >= c lo <= c hi { = in_it T } {}
             = p + p 3
         } {
-            ? == c lo { = hit T } {}
+            ? == c lo { = in_it T } {}
             = p + p 1
         }
     }
     ? & < p pn == ( nurl_str_at pat pn p ) 93 {} { ^ -1 }  // unterminated class
-    : b matched ? neg ! hit hit
-    ? matched { ^ + p 1 } { ^ -1 }
+    = hit ? neg ! in_it in_it
+    ^ + p 1
+}
+
+// ── How much of a text a pattern takes ──────────────────────────────
+//
+// The length of the beginning of `text` that `pattern` matches, by
+// `fs_match`'s rules: the shortest such beginning or the longest, -1 when
+// there is none. A shell's `${x#p}` and `${x##p}` cut that much off.
+@ fs_match_prefix s pattern s text b longest → i {
+    : i pn ( nurl_str_len pattern )
+    : i nn ( nurl_str_len text )
+    : ( Vec i ) runs ( __glob_runs pattern pn )
+    : i last - / ( vec_len [i] runs ) 3 1
+    ? < last 0 { ^ -1 } {}
+    // The first run stands at the beginning; each one between two stars at the
+    // first place it fits after the one before; the last says how far it goes.
+    : ~ i at_ ( vec_at [i] runs 2 )
+    ? | > at_ nn < ( __glob_place pattern pn runs 0 text 0 at_ F ) 0 { ^ -1 } {}
+    : ~ i r 1
+    ~ <= r last {
+        : i j ( __glob_place pattern pn runs r text at_ nn & longest == r last )
+        ? < j 0 { ^ -1 } {}
+        = at_ + j ( vec_at [i] runs + * r 3 2 )
+        = r + r 1
+    }
+    ^ at_
+}
+
+// The same of the end of `text`: `${x%p}` and `${x%%p}`.
+@ fs_match_suffix s pattern s text b longest → i {
+    : i pn ( nurl_str_len pattern )
+    : i nn ( nurl_str_len text )
+    : ( Vec i ) runs ( __glob_runs pattern pn )
+    : i last - / ( vec_len [i] runs ) 3 1
+    ? < last 0 { ^ -1 } {}
+    : ~ i at_ - nn ( vec_at [i] runs + * last 3 2 )
+    ? | < at_ 0 < ( __glob_place pattern pn runs last text at_ nn F ) 0 { ^ -1 } {}
+    : ~ i r - last 1
+    ~ >= r 0 {
+        : i j ( __glob_place pattern pn runs r text 0 at_ ! & longest == r 0 )
+        ? < j 0 { ^ -1 } {}
+        = at_ j
+        = r - r 1
+    }
+    ^ - nn at_
+}
+
+// The runs of `pat` between its stars: for each its beginning, its end and
+// how many bytes it matches. Always one more than there are stars side by
+// side; none for a pattern with a class that does not end.
+@ __glob_runs s pat i pn → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i p 0
+    : ~ i from 0
+    : ~ i n 0
+    : ~ b _hit F
+    ~ < p pn {
+        : i c ( nurl_str_at pat pn p )
+        ? == c 42 {
+            ( vec_push [i] out from ) ( vec_push [i] out p ) ( vec_push [i] out n )
+            ~ & < p pn == ( nurl_str_at pat pn p ) 42 { = p + p 1 }
+            = from p
+            = n 0
+        } {
+            = p ? == c 91 ( __fnmatch_class pat + p 1 pn 0 _hit ) + p 1
+            ? < p 0 { ( vec_clear [i] out ) ^ out } {}
+            = n + n 1
+        }
+    }
+    ( vec_push [i] out from ) ( vec_push [i] out pn ) ( vec_push [i] out n )
+    ^ out
+}
+
+// The first place in text[lo..hi) where run `r` fits, or the last; -1: none.
+@ __glob_place s pat i pn ( Vec i ) runs i r s text i lo i hi b from_end → i {
+    : i a ( vec_at [i] runs * r 3 )
+    : i b_ ( vec_at [i] runs + * r 3 1 )
+    : i top - hi ( vec_at [i] runs + * r 3 2 )
+    : i nn ( nurl_str_len text )
+    : ~ i j ? from_end top lo
+    ~ & >= j lo <= j top {
+        : ~ i p a
+        : ~ i k j
+        ~ & >= p 0 < p b_ {
+            = p ( __fnmatch_one pat p pn ( nurl_str_at text nn k ) )
+            = k + k 1
+        }
+        ? >= p 0 { ^ j } {}
+        = j ? from_end - j 1 + j 1
+    }
+    ^ -1
 }
 
 // True iff `seg` contains a glob metacharacter (* ? [).

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2] — 2026-12-29
+
+### Performance
+
+- **A table with fractions as keys, or with multiples of a large power of two (`x << 32`), finds a key in constant time** (AGORA-2041). All of them shared one bucket: 8 000 keys `i + 0.5` set and read took 3 950 M instructions and take 15 M, where the reference takes 10.5 M.
+- **A chain of n operations compiles in time proportional to n**: `a + a + …` of 8 000 terms 2 706 M → 18 M. Numbers are folded where the parser meets them, as the reference does.
+- **`table.insert` and `table.remove` in the middle** of a table without a metatable move its elements as one block: 2 000 inserts at the front 1 211 M → 17 M, the reference 254 M.
+- `tests/scaling.sh` counts what fourteen such scripts cost at n and at 4n.
+
 ## [0.1.1] — 2026-12-29
 
 ### Fixed

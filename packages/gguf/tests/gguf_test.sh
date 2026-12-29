@@ -138,6 +138,8 @@ expect_reject "NUL in key rejected" "$WORK/key-nul.gguf"
 
 echo "[4/4] python-crafted independence + attack files"
 if command -v python3 >/dev/null 2>&1; then
+    if OUT="$(python3 tests/tables.py "$GGUF")"; then ok "overlaps among 300 random tables, and what 4n entries cost against n"
+    else bad "tables.py"; echo "$OUT"; fi
     python3 - "$WORK" <<'PYEOF'
 import struct, sys, os
 W = sys.argv[1]

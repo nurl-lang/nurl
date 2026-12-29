@@ -4,7 +4,8 @@
 //
 // The table stays the size of what it holds: a counter row updated many
 // times, rows updated without an index, a queue whose rows are deleted long
-// after their page filled up, rows rolled back. A snapshot taken before all
+// after their page filled up, rows rolled back, a row updated many times in one
+// transaction. A snapshot taken before all
 // that still reads what it read. Many threads then move rows between unique
 // keys of their own, so that TIDs are given out again and again: no key is
 // ever refused, and at the end the heap and the indexes name each other
@@ -97,7 +98,7 @@ $ `src/exec.nu`
     : TableMeta m ( ti_meta ti )
     : ~ i wrong 0
     : ~ i lost 0
-    : i horizon ( txn_horizon tm )
+    : Horizon horizon ( txn_horizon tm 0 0 )
     ~ idef . m indexes {
         : ( Vec u ) lo ( vec_new [u] )
         : ( Vec u ) hi ( vec_new [u] )
@@ -175,6 +176,26 @@ $ `src/exec.nu`
     ( check `once it has ended the versions go` <= ( versions d `c` ) 2 )
     ( check `heap and indexes agree` ( matches d `c` ) )
 
+    // The same within one transaction: what it made and replaced itself goes at
+    // once, and what was there before stays, for others and for a rollback.
+    : i was ( pages d )
+    : b _k ( run s `BEGIN` )
+    : ~ i most_own 0
+    = k 0
+    ~ < k 5000 {
+        : b _u ( run s `UPDATE c SET n = n + 1 WHERE id = 1` )
+        ? == % k 500 0 { : i v ( versions d `c` ) ? > v most_own { = most_own v } {} } {}
+        = k + k 1
+    }
+    ( check `5,000 updates of a row in one transaction: its value` == ( scalar s `SELECT n FROM c WHERE id = 1` ) 11001 )
+    ( check `  no page more, four versions at most` & == ( pages d ) was <= most_own 4 )
+    ( check `  another reads the row as it was, by either index and by none`
+    & & == ( scalar old `SELECT n FROM c WHERE id = 1` ) 6001 == ( scalar old `SELECT id FROM c WHERE n = 6001` ) 1 == ( scalar old `SELECT SUM(n) FROM c WHERE t = 'one'` ) 6001 )
+    : b _l ( run s `ROLLBACK` )
+    ( check `  and so do all once it is rolled back` & == ( scalar s `SELECT n FROM c WHERE id = 1` ) 6001 == ( scalar s `SELECT COUNT(*) FROM c` ) 1 )
+    : b _m ( run s `UPDATE c SET n = 7 WHERE id = 1` )
+    ( check `  heap and indexes agree` ( matches d `c` ) )
+
     : b _g ( run s `CREATE TABLE plain (id INT, n INT)` )
     : b _h ( run s `INSERT INTO plain VALUES (1, 0), (2, 0), (3, 0)` )
     : i at ( pages d )
@@ -220,14 +241,20 @@ $ `src/exec.nu`
 : i KEYS 24
 
 // `n` steps of one worker: rows of its own keys (k % 8 is `me`) come, move to
-// another of them, change and go.
-@ worker Db d i me i n Atomic refused → v {
+// another of them, change and go. With `per` other than 0 that many of them are
+// one transaction, and each third is rolled back.
+@ worker Db d i me i n i per Atomic refused → v {
     : ~ Session s ( session_new d )
     : Rng g ( rng_seed + 77 * me 7919 )
-    : ( Vec i ) have ( vec_new [i] )
+    : ~ ( Vec i ) have ( vec_new [i] )
     ~ < ( vec_len [i] have ) KEYS { ( vec_push [i] have 0 ) }
+    : ~ ( Vec i ) kept ( vec_clone [i] have )
     : ~ i k 0
     ~ < k n {
+        ? & > per 0 == % k per 0 {
+            : b _x ( run s `BEGIN` )
+            = kept ( vec_clone [i] have )
+        } {}
         : i a ( rng_below g KEYS )
         : i to ( rng_below g KEYS )
         : i ka + * a 8 me
@@ -250,6 +277,12 @@ $ `src/exec.nu`
         ? > ( string_len e ) 0 {
             ? == ( atomic_add refused 1 ) 0 { ( nurl_print ( nurl_str_cat3 `  (` ( string_data e ) `)\n` ) ) } {}
         } {}
+        ? & > per 0 == % k per - per 1 {
+            ? == % / k per 3 2 {
+                : b _x ( run s `ROLLBACK` )
+                = have ( vec_clone [i] kept )
+            } { : b _x ( run s `COMMIT` ) }
+        } {}
         = k + k 1
     }
     ( session_close s )
@@ -270,7 +303,7 @@ $ `src/exec.nu`
     : ~ i t 0
     ~ < t 8 {
         : i me t
-        ?? ( thread_spawn \ → v { ( worker d me 4000 refused ) } ) { T h → { ( vec_push [Thread] ts h ) } F _ → {} }
+        ?? ( thread_spawn \ → v { ( worker d me 4000 ? == % me 2 0 0 16 refused ) } ) { T h → { ( vec_push [Thread] ts h ) } F _ → {} }
         = t + t 1
     }
     // A reader counts twice in each of its transactions, by the heap and by
@@ -321,8 +354,8 @@ $ `src/exec.nu`
     : b _c ( run s `CHECKPOINT` )
     : i from ?? ( file_size ( nurl_str_cat dir `/log` ) ) { T n → n F _ → 0 }
     : Atomic refused ( atomic_new 0 )
-    ( worker d 0 1500 refused )
-    ( worker d 1 1500 refused )
+    ( worker d 0 1500 0 refused )
+    ( worker d 1 1500 20 refused )
     ( session_close s )
     ( db_crash d )
     : i end ?? ( file_size ( nurl_str_cat dir `/log` ) ) { T n → n F _ → 0 }
@@ -344,7 +377,7 @@ $ `src/exec.nu`
 }
 
 // After a crash nobody knows which rows there are: keys of a worker of its own.
-@ worker2 Db d Atomic refused → v { ( worker d 2 200 refused ) }
+@ worker2 Db d Atomic refused → v { ( worker d 2 200 10 refused ) }
 
 // ── a row inserted while an index is made ──────────────────────────────
 

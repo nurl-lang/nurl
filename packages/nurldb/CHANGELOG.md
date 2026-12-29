@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1] — 2026-12-29
+
+### Fixed
+
+- **`LIKE` with several `%` takes at most length times pattern** (AGORA-2037). A mismatch went back to every `%` in turn: `'aaa…' LIKE '%a%a%a%a%b'` over 200 bytes took billions of steps, and one query could keep a server's thread for good.
+- **A row updated many times in one transaction** (AGORA-2045) takes the same time each time, and the table no page more. Each of its versions stayed until the transaction had ended, and every statement looked at all of them: 2 000 updates of a counter took 6 509 M instructions and take 368 M. A version that a transaction both made and replaced goes with its next statement: no other transaction ever sees it, whether this one commits or not.
+
 ## [0.4.0] — 2026-12-24
 
 Requires NURL 0.105.0. A database is marked version 3 when it is opened, and

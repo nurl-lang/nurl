@@ -184,18 +184,22 @@ $ `stdlib/core/slice.nu`
 
 // ── cut ───────────────────────────────────────────────────────────
 
-// A LIST like `1,3-5,7-` as a membership test. Ranges are 1-based and
-// `N-` means "to the end", which is how every cut spells it.
+// A LIST like `1,3-5,7-`. Ranges are 1-based and `N-` means "to the end",
+// which is how every cut spells it. In order, and none touching another: one
+// walk over them goes along with the walk over a line.
+: CutRange {
+    i lo
+    i hi
+}
+
 : CutList {
-    ( Vec i ) lo
-    ( Vec i ) hi
+    ( Vec CutRange ) ranges
     b ok
 }
 
 @ __cut_parse s spec → CutList {
     : ( Slice u ) spec_v ( slice_of_str spec )
-    : ( Vec i ) lo ( vec_new [i] )
-    : ( Vec i ) hi ( vec_new [i] )
+    : ( Vec CutRange ) all ( vec_new [CutRange] )
     : ~ b ok T
     : i n ( nurl_str_len spec )
     : ~ i i 0
@@ -222,28 +226,34 @@ $ `stdlib/core/slice.nu`
         } {
             ? ! any_a { = ok F } {}
         }
-        ( vec_push [i] lo a )
-        ( vec_push [i] hi b )
+        ( vec_push [CutRange] all @ CutRange { a b } )
         ? & < i n == ( slice_byte spec_v i ) 44 { = i + i 1 } {
             ? < i n { = ok F = i n } {}
         }
     }
-    ? == ( vec_len [i] lo ) 0 { = ok F } {}
-    ^ @ CutList { lo hi ok }
+    ? == ( vec_len [CutRange] all ) 0 { = ok F } {}
+    ( sort_by [CutRange] all \ CutRange x CutRange y → i { ^ - . x lo . y lo } )
+    : ( Vec CutRange ) ranges ( vec_new [CutRange] )
+    : i na ( vec_len [CutRange] all )
+    : ~ i k 0
+    ~ < k na {
+        : CutRange r ( vec_at [CutRange] all k )
+        : i last - ( vec_len [CutRange] ranges ) 1
+        ? & >= last 0 <= . r lo + . ( vec_at [CutRange] ranges ? < last 0 0 last ) hi 1 {
+            : CutRange l ( vec_at [CutRange] ranges last )
+            ? > . r hi . l hi { : b _s ( vec_set [CutRange] ranges last @ CutRange { . l lo . r hi } ) } {}
+        } { ( vec_push [CutRange] ranges r ) }
+        = k + k 1
+    }
+    ^ @ CutList { ranges ok }
 }
 
-@ __cut_has CutList c i k → b {
-    : i n ( vec_len [i] . c lo )
-    : ~ i i 0
-    ~ < i n {
-        : ~ i a 0
-        : ~ i b 0
-        ?? ( vec_get [i] . c lo i ) { T x → { = a x } F _ → {} }
-        ?? ( vec_get [i] . c hi i ) { T x → { = b x } F _ → {} }
-        ? & >= k a <= k b { ^ T } {}
-        = i + i 1
-    }
-    ^ F
+// Is `k` in the list? `at_` is the range the walk has come to: `k` only grows
+// from one question to the next.
+@ __cut_has CutList c i k inout i at_ → b {
+    : i n ( vec_len [CutRange] . c ranges )
+    ~ & < at_ n < . ( vec_at [CutRange] . c ranges at_ ) hi k { = at_ + at_ 1 }
+    ^ & < at_ n >= k . ( vec_at [CutRange] . c ranges at_ ) lo
 }
 
 @ ap_cut ( Vec String ) argv → i {
@@ -286,12 +296,15 @@ $ `stdlib/core/slice.nu`
                                 ? ( bufreader_read_line_into br line ) {
                                     : i ln ( string_len line )
                                     ? == mode 1 {
+                                        : i nr ( vec_len [CutRange] . list ranges )
                                         : ~ i j 0
-                                        ~ < j ln {
-                                            ? ( __cut_has list + j 1 ) {
-                                                ( string_push_char out ( string_get line j ) )
-                                            } {}
-                                            = j + j 1
+                                        ~ < j nr {
+                                            : CutRange r ( vec_at [CutRange] . list ranges j )
+                                            : i to ? < . r hi ln . r hi ln
+                                            ? > . r lo ln { = j nr } {
+                                                ( string_push_window out ( string_bytes line ) - . r lo 1 + - to . r lo 1 )
+                                                = j + j 1
+                                            }
                                         }
                                         ( string_push_char out 10 )
                                     } {
@@ -305,19 +318,16 @@ $ `stdlib/core/slice.nu`
                                                 ( string_push_window out ( string_bytes line ) 0 ln )
                                                 ( string_push_char out 10 )
                                             } {
+                                                : ~ i range 0
                                                 : ~ i field 1
                                                 : ~ i from 0
                                                 : ~ b first T
                                                 : ~ i j 0
                                                 ~ <= j ln {
                                                     ? | == j ln == ( string_get line j ) delim {
-                                                        ? ( __cut_has list field ) {
+                                                        ? ( __cut_has list field range ) {
                                                             ? first { = first F } { ( string_push_char out delim ) }
-                                                            : ~ i q from
-                                                            ~ < q j {
-                                                                ( string_push_char out ( string_get line q ) )
-                                                                = q + q 1
-                                                            }
+                                                            ( string_push_window out ( string_bytes line ) from - j from )
                                                         } {}
                                                         = field + field 1
                                                         = from + j 1
@@ -570,41 +580,45 @@ $ `stdlib/core/slice.nu`
     ^ v
 }
 
-@ __sort_cmp String a String b → i {
-    : ~ i af 0
-    : ~ i at 0
-    : ~ i bf 0
-    : ~ i bt 0
-    ( __sort_field a af at )
-    ( __sort_field b bf bt )
+@ __sort_upper i c → i { ^ ? & >= c 97 <= c 122 - c 32 c }
+
+// A line and what it is compared by, found out once and not at each
+// comparison: where its key stands, and its number under -n.
+: SortLine {
+    String line
+    i from
+    i to
+    f num
+}
+
+@ __sort_line sink String line → SortLine {
+    : ~ i from 0
+    : ~ i to 0
+    ( __sort_field line from to )
+    : f num ? != 0 & g_sort_flags SORT_NUMERIC ( __sort_numeric line from to ) 0.0
+    ^ @ SortLine { line from to num }
+}
+
+@ __sort_cmp SortLine x SortLine y → i {
+    : String a . x line
+    : String b . y line
+    : i af . x from
+    : i at . x to
+    : i bf . y from
+    : i bt . y to
     : ~ i r 0
-    ? != 0 & g_sort_flags SORT_NUMERIC {
-        : f x ( __sort_numeric a af at )
-        : f y ( __sort_numeric b bf bt )
-        = r ( cmp_float x y )
-    } {
-        : ~ i i af
-        : ~ i j bf
-        : ~ b going T
-        ~ going {
-            ? | >= i at >= j bt {
-                = going F
-                = r ( cmp_int - at i - bt j )
-            } {
-                : ~ i ca ( string_get a i )
-                : ~ i cb ( string_get b j )
-                ? != 0 & g_sort_flags SORT_FOLD {
-                    ? & >= ca 97 <= ca 122 { = ca - ca 32 } {}
-                    ? & >= cb 97 <= cb 122 { = cb - cb 32 } {}
-                } {}
-                ? != ca cb {
-                    = r ( cmp_int ca cb )
-                    = going F
-                } {
-                    = i + i 1
-                    = j + j 1
-                }
+    ? != 0 & g_sort_flags SORT_NUMERIC { = r ( cmp_float . x num . y num ) } {
+        ? == 0 & g_sort_flags SORT_FOLD {
+            = r ( slice_bytes_cmp ( slice_window [u] ( string_bytes a ) af - at af ) ( slice_window [u] ( string_bytes b ) bf - bt bf ) )
+        } {
+            : ~ i i af
+            : ~ i j bf
+            ~ & & == r 0 < i at < j bt {
+                = r ( cmp_int ( __sort_upper ( string_get a i ) ) ( __sort_upper ( string_get b j ) ) )
+                = i + i 1
+                = j + j 1
             }
+            ? == r 0 { = r ( cmp_int - at i - bt j ) } {}
         }
     }
     // A tie on the key falls back to the whole line, which is what makes
@@ -633,21 +647,30 @@ $ `stdlib/core/slice.nu`
         } {}
         : ( Vec String ) ins ( vec_new [String] )
         ( bx_inputs o ins )
-        : ( Vec String ) lines ( vec_new [String] )
+        : ( Vec String ) texts ( vec_new [String] )
         : i ni ( vec_len [String] ins )
         : ~ i k 0
         ~ < k ni {
-            ? ( bx_read_lines ( bx_at ins k ) lines ) {} { = rc 1 }
+            ? ( bx_read_lines ( bx_at ins k ) texts ) {} { = rc 1 }
             = k + k 1
         }
+        : ( Vec SortLine ) lines ( vec_with_cap [SortLine] ( vec_len [String] texts ) )
+        ( vec_reverse [String] texts )
+        : ~ b more T
+        ~ more {
+            ?? ( vec_pop [String] texts ) {
+                T t → { ( vec_push [SortLine] lines ( __sort_line t ) ) }
+                F _ → { = more F }
+            }
+        }
         ? ( bx_has o `c` ) {
-            : i n ( vec_len [String] lines )
+            : i n ( vec_len [SortLine] lines )
             : ~ i j 1
             ~ < j n {
                 : ~ i bad -1
-                ?? ( vec_get [String] lines - j 1 ) {
+                ?? ( vec_get [SortLine] lines - j 1 ) {
                     T a → {
-                        ?? ( vec_get [String] lines j ) {
+                        ?? ( vec_get [SortLine] lines j ) {
                             T b → { ? > ( __sort_cmp a b ) 0 { = bad j } {} }
                             F _ → {}
                         }
@@ -661,23 +684,23 @@ $ `stdlib/core/slice.nu`
                 } { = j + j 1 }
             }
         } {
-            ( sort_by [String] lines \ String a String b → i { ^ ( __sort_cmp a b ) } )
+            ( sort_by [SortLine] lines \ SortLine a SortLine b → i { ^ ( __sort_cmp a b ) } )
             : String out ( string_new )
-            : i n ( vec_len [String] lines )
+            : i n ( vec_len [SortLine] lines )
             : ~ i j 0
             : ~ i prev -1
             ~ < j n {
-                ?? ( vec_get [String] lines j ) {
+                ?? ( vec_get [SortLine] lines j ) {
                     T l → {
                         : ~ b emit T
                         ? & ( bx_has o `u` ) > j 0 {
-                            ?? ( vec_get [String] lines - j 1 ) {
+                            ?? ( vec_get [SortLine] lines - j 1 ) {
                                 T p → { ? == ( __sort_cmp p l ) 0 { = emit F } {} }
                                 F _ → {}
                             }
                         } {}
                         ? emit {
-                            ( string_append out l )
+                            ( string_append out . l line )
                             ( string_push_char out ? ( bx_has o `z` ) 0 10 )
                         } {}
                     }

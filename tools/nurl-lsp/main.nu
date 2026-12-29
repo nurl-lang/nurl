@@ -58,7 +58,8 @@ $ `stdlib/core/slice.nu`
 
 // Dual-purpose name-set + TSV iterator. Keys:
 //   name → "1"   — membership marker for O(1) dedup
-//   :list → tab-separated unique names — drives completion enumeration
+//   :n   → how many there are, :0, :1, … → each, in the order they were
+//          first seen — drives completion enumeration (__all_names)
 // Two roles in one handle so iteration and existence both fit in
 // the same sym table without inventing a second one.
 : ~ i g_all_names 0
@@ -640,7 +641,7 @@ unsafe @ __path_to_uri s path → String {
 // LSP SymbolKind values used by this server:
 //   12 = Function   23 = Struct   10 = Enum   22 = EnumMember
 //   14 = Constant
-@ __register_def s name s uri i line i kind → v {
+@ __register_def String outline s name s uri i line i kind → v {
     // g_defs entry: "uri\tline\tkind"
     : String val ( string_with_cap 64 )
     ( string_push_str val uri )
@@ -650,39 +651,38 @@ unsafe @ __path_to_uri s path → String {
     ( string_push_str val ( nurl_str_int kind ) )
     ( lsp_def LtDefs name ( string_data val ) )
 
-    // g_defs_by_uri entry: append "name\tline\tkind" triplet to the
-    // existing TSV (or seed it). Same-line idempotence isn't worth the
-    // bookkeeping — a re-index of an already-indexed URI is gated by
-    // __index_uri clearing g_indexed[path] first, so a fresh listing
-    // starts from an empty slot anyway.
-    : s prev ( lsp_get LtDefsByUri uri )
-    : String acc ( string_with_cap + ( nurl_str_len prev ) 64 )
-    ? > ( nurl_str_len prev ) 0 {
-        ( string_push_str acc prev )
-        ( string_push_char acc 9 )
-    } {}
-    ( string_push_str acc name )
-    ( string_push_char acc 9 )
-    ( string_push_str acc ( nurl_str_int line ) )
-    ( string_push_char acc 9 )
-    ( string_push_str acc ( nurl_str_int kind ) )
-    ( lsp_def LtDefsByUri uri ( string_data acc ) )
+    // The file's outline: a "name\tline\tkind" triplet more. (Grown in place
+    // and stored once, by __index_content: a list joined anew for each
+    // declaration copies the whole of it each time.)
+    ? > ( string_len outline ) 0 { ( string_push_char outline 9 ) } {}
+    ( string_push_str outline name )
+    ( string_push_char outline 9 )
+    ( string_push_int outline line )
+    ( string_push_char outline 9 )
+    ( string_push_int outline kind )
 
-    // First-time-seen → append to the all-names TSV. Skipped on
+    // First-time-seen → one more of the numbered names. Skipped on
     // duplicates so the iterator stays linear-bounded by distinct
     // names rather than register-call count.
-    : s seen ( lsp_get LtAllNames name )
-    ? == 0 ( nurl_str_len seen ) {
+    ? == 0 ( nurl_str_len ( lsp_get LtAllNames name ) ) {
         ( lsp_def LtAllNames name `1` )
-        : s prev_list ( lsp_get LtAllNames `:list` )
-        : String list_acc ( string_with_cap + ( nurl_str_len prev_list ) + 8 ( nurl_str_len name ) )
-        ? > ( nurl_str_len prev_list ) 0 {
-            ( string_push_str list_acc prev_list )
-            ( string_push_char list_acc 9 )
-        } {}
-        ( string_push_str list_acc name )
-        ( lsp_def LtAllNames `:list` ( string_data list_acc ) )
+        : i n ( nurl_str_to_int ( lsp_get LtAllNames `:n` ) )
+        ( lsp_def LtAllNames ( nurl_str_cat `:` ( nurl_str_int n ) ) name )
+        ( lsp_def LtAllNames `:n` ( nurl_str_int + n 1 ) )
     } {}
+}
+
+// Every name declared in the files read so far, tab-separated.
+@ __all_names → String {
+    : String out ( string_new )
+    : i n ( nurl_str_to_int ( lsp_get LtAllNames `:n` ) )
+    : ~ i k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_char out 9 ) } {}
+        ( string_push_str out ( lsp_get LtAllNames ( nurl_str_cat `:` ( nurl_str_int k ) ) ) )
+        = k + k 1
+    }
+    ^ out
 }
 
 // Skip leading whitespace; return new position. `src_v` is the document
@@ -735,6 +735,7 @@ unsafe @ __path_to_uri s path → String {
 // brace-depth tracking + backtick strings + `//` comments interact
 // correctly with decl boundaries.
 @ __index_content s uri s content → v {
+    : String outline ( string_new )
     : ( Slice u ) content_v ( slice_of_str content )
     : i n ( nurl_str_len content )
     : ~ i pos 0
@@ -816,7 +817,7 @@ unsafe @ __path_to_uri s path → String {
                                                     : i ae ( __scan_ident content_v ai n )
                                                     ? > ae ai {
                                                         : String nm ( __substr_v content_v ai ae )
-                                                        ( __register_def ( string_data nm ) uri line 12 )
+                                                        ( __register_def outline ( string_data nm ) uri line 12 )
                                                     } {}
                                                 } {
                                                     ? == c2 58 {
@@ -834,7 +835,7 @@ unsafe @ __path_to_uri s path → String {
                                                                 : i ee ( __scan_ident content_v ep n )
                                                                 ? > ee ep {
                                                                     : String nm ( __substr_v content_v ep ee )
-                                                                    ( __register_def ( string_data nm ) uri line 10 )
+                                                                    ( __register_def outline ( string_data nm ) uri line 10 )
                                                                     // Walk the body for variant names.
                                                                     : i bb ( __skip_ws content_v ee n )
                                                                     ? & < bb n == ( slice_byte content_v bb ) 123 {
@@ -851,7 +852,7 @@ unsafe @ __path_to_uri s path → String {
                                                                                             ? > ve wp {
                                                                                                 : String vn ( __substr_v content_v wp ve )
                                                                                                 // SymbolKind 22 EnumMember
-                                                                                                ( __register_def ( string_data vn ) uri body_line 22 )
+                                                                                                ( __register_def outline ( string_data vn ) uri body_line 22 )
                                                                                                 = wp ve
                                                                                             } { = wp + wp 1 }
                                                                                         }
@@ -872,11 +873,11 @@ unsafe @ __path_to_uri s path → String {
                                                                         : i ke ( __scan_ident content_v np n )
                                                                         ? > ke np {
                                                                             : String nm ( __substr_v content_v np ke )
-                                                                            ( __register_def ( string_data nm ) uri line 14 )
+                                                                            ( __register_def outline ( string_data nm ) uri line 14 )
                                                                         } {}
                                                                     } {
                                                                         // struct: `: Name { ... }` (SymbolKind 23)
-                                                                        ( __register_def ( string_data tok ) uri line 23 )
+                                                                        ( __register_def outline ( string_data tok ) uri line 23 )
                                                                     }
                                                                 } {}
                                                             }
@@ -890,7 +891,7 @@ unsafe @ __path_to_uri s path → String {
                                                                 : i nm_e ( __scan_ident content_v nm_s n )
                                                                 ? > nm_e nm_s {
                                                                     : String nm ( __substr_v content_v nm_s nm_e )
-                                                                    ( __register_def ( string_data nm ) uri line 12 )
+                                                                    ( __register_def outline ( string_data nm ) uri line 12 )
                                                                 } {}
                                                             } {}
                                                         } {}
@@ -911,6 +912,7 @@ unsafe @ __path_to_uri s path → String {
             }
         }
     }
+    ( lsp_def LtDefsByUri uri ( string_data outline ) )
 }
 
 // ── Workspace + transitive import indexing ─────────────────────────
@@ -1683,7 +1685,8 @@ unsafe @ __path_to_uri s path → String {
                                             T cn → {
                                                 : s content ( lsp_get LtDocs uri )
                                                 : String prefix ( __prefix_at content ln cn )
-                                                : s tsv ( lsp_get LtAllNames `:list` )
+                                                : String names ( __all_names )
+                                                : s tsv ( string_data names )
                                                 : i nt ( nurl_str_len tsv )
                                                 : ~ i tpos 0
                                                 ~ < tpos nt {
@@ -1840,7 +1843,8 @@ unsafe @ __path_to_uri s path → String {
         T qj → = query ( json_str_data qj )
         F _ → {}
     }
-    : s tsv ( lsp_get LtAllNames `:list` )
+    : String names ( __all_names )
+    : s tsv ( string_data names )
     : i nt ( nurl_str_len tsv )
     : ~ i tpos 0
     ~ < tpos nt {

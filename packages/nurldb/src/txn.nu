@@ -12,7 +12,7 @@
 //   ( txn_begin m )                     → Txn
 //   ( txn_snapshot m x cid )            → Snapshot
 //   ( tuple_visible m s tuple )         → b
-//   ( txn_horizon m )                   → i
+//   ( txn_horizon m xid cid )           → Horizon   what transaction xid may take out in its statement cid
 //   ( tuple_dead m horizon tuple )      → b    no snapshot sees it any more
 //   ( txn_commit m wal x )              → v    durable before it returns
 //   ( txn_finish_readonly m x )         → v    one that wrote nothing
@@ -207,14 +207,20 @@ $ `heap.nu`
     } )
 }
 
-// Every snapshot in use, and every one still to be taken, counts the
-// transactions below this id as finished.
-@ txn_horizon TxnMgr m → i {
-    ^ ( locked_apply [TxnState i] . ( arc_get [TxnMgrImpl] . m a ) state \ inout TxnState s → i {
+// Which versions nobody sees any more, for the transaction that asks.
+: Horizon {
+    i below  // every snapshot in use, and every one still to be taken, counts the transactions below as finished; 0: do not look
+    i xid  // the one that asks, and the statement it is in
+    i cid
+}
+
+@ txn_horizon TxnMgr m i xid i cid → Horizon {
+    : i below ( locked_apply [TxnState i] . ( arc_get [TxnMgrImpl] . m a ) state \ inout TxnState s → i {
         : ~ i lo . s next
         ~ a . s lows { ? < a lo { = lo a } {} }
         ^ lo
     } )
+    ^ @ Horizon { below xid cid }
 }
 
 // Commit: the commit record durable, then the clog, then the active set
@@ -283,10 +289,12 @@ $ `heap.nu`
 
 // Is the version `t` one that no snapshot sees, now or later? Its maker
 // aborted, or the transaction that deleted it committed and is below `horizon`
-// (txn_horizon).
-@ tuple_dead TxnMgr m i horizon ( Slice u ) t → b {
+// (txn_horizon). Or the transaction that asks made it and deleted it, in an
+// earlier statement: whether it commits or not, no other ever sees it.
+@ tuple_dead TxnMgr m Horizon horizon ( Slice u ) t → b {
     : i xmax ( th_xmax t )
-    ? & != xmax 0 < xmax horizon { ? == ( clog_get m xmax ) XS_COMMITTED { ^ T } {} } {}
+    ? & & != xmax 0 == xmax . horizon xid & == xmax ( th_xmin t ) < ( th_cmax t ) . horizon cid { ^ T } {}
+    ? & != xmax 0 < xmax . horizon below { ? == ( clog_get m xmax ) XS_COMMITTED { ^ T } {} } {}
     ^ == ( clog_get m ( th_xmin t ) ) XS_ABORTED
 }
 
