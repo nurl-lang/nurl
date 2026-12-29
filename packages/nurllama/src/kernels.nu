@@ -7013,18 +7013,24 @@ if (live) {
 }` ) ) ) C plan )
 }
 
+// The rows of the ring that keeps the last raw indexer keys (lk_qsa_pool):
+// nobody reads one once its block is pooled, so all it has to reach over is an
+// unfinished block and the drafts a verification may take back.
+: i QSA_RING 16
+
 // QSA's pooled keys: every block of kp positions that this batch
 // (positions pos0 .. pos0 + batch − 1) completes gets the mean of its raw
-// indexer keys (raw: one hd-row a position), RMS-normed with gains w and
+// indexer keys (`fresh`: one hd-row a position of the batch; those before it
+// in `raw`, position p in row p mod QSA_RING), RMS-normed with gains w and
 // rotated (NEOX, the first rd dims) to the position of its first member —
 // into pool row b. A thread a block. Takes pos0 (lk_set / PRM).
 // `rt` (a buffer: M-RoPE, lk_rope_mt's table and sectors s0 s1 s2) turns
 // a pooled key by its block's first row's three positions, as llama.cpp
 // does; otherwise by that row's index.
-@ lk_qsa_pool GpuKit kit GkBuf raw GkBuf w GkBuf pool i hd i kp i rd f base f eps i pos0 GkBuf rt i s0 i s1 i s2 i batch inout ( Vec GkLaunch ) plan → b {
+@ lk_qsa_pool GpuKit kit GkBuf raw GkBuf fresh GkBuf w GkBuf pool i hd i kp i rd f base f eps i pos0 GkBuf rt i s0 i s1 i s2 i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     : b mt ( gk_buf_ok rt )
-    ( gk_call_dev_in c `raw` raw ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `pool` pool )
+    ( gk_call_dev_in c `raw` raw ) ( gk_call_dev_in c `fresh` fresh ) ( gk_call_dev_in c `w` w ) ( gk_call_i64 c `ring` QSA_RING ) ( gk_call_dev c `pool` pool )
     ? mt { ( gk_call_dev_in c `rt` rt ) ( gk_call_i64 c `s0` s0 ) ( gk_call_i64 c `s1` s1 ) ( gk_call_i64 c `s2` s2 ) } {}
     ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `kp` kp ) ( gk_call_i64 c `rd` rd ) ( gk_call_f64 c `base` base ) ( gk_call_f64 c `eps` eps )
     : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
@@ -7041,7 +7047,10 @@ if (live) {
         float ss = 0.0f;
         for (long long i = 0; i < hd; i++) {
             float v = 0.0f;
-            for (long long j = 0; j < kp; j++) { v += LD(raw, (b * kp + j) * hd + i); }
+            for (long long j = 0; j < kp; j++) {
+                long long p = b * kp + j;
+                v += p < pos0 ? LD(raw, (p % ring) * hd + i) : LD(fresh, (p - pos0) * hd + i);
+            }
             v = v / (float)kp;
             ST(pool, b * hd + i, v);
             ss += v * v;
@@ -7064,6 +7073,21 @@ if (live) {
     }
 }` )
     ^ ( _lk_rec kit c ? mt `nl_qsa_pool_mt` `nl_qsa_pool` ( string_data ( string_concat ppos body ) ) ( gk_grid + / batch kp 1 256 ) 256 plan )
+}
+
+// The batch's last raw keys into the ring, once its blocks are pooled. Takes
+// pos0, as lk_qsa_pool does.
+@ lk_qsa_keep GpuKit kit GkBuf raw GkBuf fresh i hd i pos0 i batch inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `raw` raw ) ( gk_call_dev_in c `fresh` fresh )
+    ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `ring` QSA_RING )
+    : i n ? < batch QSA_RING batch QSA_RING
+    ( gk_call_i64 c `n` n ) ( gk_call_i64 c `from` - batch n )
+    : String ppos ( _lk_pscalar c `pos0` pos0 0 1 )
+    ^ ( _lk_ew kit c `nl_qsa_keep` ( string_data ( string_concat ppos ( string_from `if (gid < n * hd) {
+    long long r = from + gid / hd;
+    ST(raw, ((pos0 + r) % ring) * hd + gid % hd, LD(fresh, r * hd + gid % hd));
+}` ) ) ) * n hd plan )
 }
 
 // The pooled keys one block of a chunk's scores walks (nl_qsa_score_t).
