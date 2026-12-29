@@ -26,6 +26,8 @@
 #       prompts' logits, against transformers running the weights as q8_0
 #       stores them, on the float path (NURLLAMA_G8=0) and the default one
 #       (CUDA's int8 prefill GEMM rounds x)
+#       … and its experts streamed: a prompt of five chunks whose experts run
+#       for several chunks together, the resident run's logits to the bit
 #    4. the tokenizer gives HF's ids (Qwen4's split is Qwen3.5's)
 #    5. the MTP block (a sidecar mtp-*.gguf, as the published repositories
 #       carry one): found beside the model (the best file that fits it,

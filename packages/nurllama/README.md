@@ -599,18 +599,21 @@ them (`NURLLAMA_EXPERT_WINDOW`: another number); then a chunk's experts wait
 for their own weights only. NemoChonk-Nano-95B, 39 % of its experts on that
 card, reads a 2000-token prompt in 2.4 s, 16 000 tokens in 6 s and 64 000 in
 20 s: the experts of up to eight chunks run together, so that decoding one
-serves all their positions that picked it.
+serves all their positions that picked it. Qwen4's router reads what the
+layer's mixer leaves: there the mixers and routers of a window's chunks run
+first, then the window's experts load, and run for eight chunks at a time.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
-experts on the device — answers 2000- and 16 000-token prompts it has not
-seen at 75–85 tok/s over HTTP once warm:
+experts on the device — answers prompts it has not seen like this over HTTP,
+once warm:
 
 | prompt | time to first token | decode, tok/s | … with drafts |
 |---|---|---|---|
-| 2000 tokens | 2.0 s | 82 | 99 |
-| 16 000 | 7.8 s | 79 | 91 |
-| 64 000 | 27 s | 76 | 91 |
-| 128 000 | 53 s | 70 | |
-| follow-up question, short | 0.25 s | 86 | |
+| 2000 tokens | 1.6 s | 88 | 106 |
+| 16 000 | 4.3 s | 92 | 115 |
+| 64 000 | 14 s | 91 | 117 |
+| 256 000 | 71 s | 74 | |
+| 989 000 | 342 s | 38 | |
+| follow-up question, short | 0.4 s | 91 | |
 
 `nurllama bench`, whose tokens repeat, reads 3300 tok/s of prefill at 2048
 tokens and 91 of decode.
@@ -833,7 +836,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
 | `NURLLAMA_STREAM=MiB` | stream at least this much of a dense GGUF model's FFN matrices from RAM, on one device (by default: what does not fit) |
 | `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |
-| `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's streamed experts, the chunks whose mixers run before their experts do (32) |
+| `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's or Qwen4's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
