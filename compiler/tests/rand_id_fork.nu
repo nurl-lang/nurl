@@ -43,7 +43,7 @@ unsafe @ main → i {
     : i ours ( rand_id64 )
     : i n ( all_of id \ * u at i left → i { ^ ( nurl_fd_read from at left ) } )
     : *i status ( zalloc [i] 1 )
-    : i32 _p ( waitpid pid # *u status # i32 0 )
+    : i32 _p ( nurl_waitpid pid # *u status # i32 0 )
     ( nurl_println ? == n 8 `the child answered` `no answer` )
     ( nurl_println ? == ours . id 0 `the same identifier` `two identifiers` )
     ( nurl_free # s fds )
