@@ -117071,7 +117071,7 @@ unsafe @ __l2n_list s lst → s {
 
 // Field `k` of struct `nm`: its name, its type.
 @ __fld_name i syms s nm i k → s {
-    ^ ( nurl_sym_get syms ( nurl_str_cat3 nm `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__name` ) ) )
+    ^ ( __l2n_named ( nurl_sym_get syms ( nurl_str_cat3 nm `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__name` ) ) ) )
 }
 
 @ __fld_type i syms s nm i k → s {
@@ -157397,6 +157397,7 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
     : s body ( collect_fn_body lex )
+    : s tpos ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int sline ) )
     // (The pre-scan reads each declaration once: a second template of the
     // name, from another file or line, is refused as a second plain struct
     // is. Kept, every instance was made from whichever template the walk
@@ -157412,13 +157413,13 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
             : s eg ( nurl_str_cat4 `the generic struct '` sname `' starts with '__': an instance is spelled with '__' before each type argument — '( ` sname )
             ( die_pos lex sline scol ( nurl_str_cat4 eg ` i )' is '` sname `__i' — and the spelling is read up to the first '__', so the instances would not be the struct's own: its drop and copy hooks would never run. Start the name with a letter.` ) )
         } {}
-        : s tpos ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int sline ) )
         : s tprev ( nurl_sym_get2 g_generic_struct_syms sname `__sdecl` )
         ? & != 0 ( nurl_str_len tprev ) ! ( seq tprev tpos ) {
             ( die_pos lex sline scol ( nurl_str_cat4 `duplicate generic struct ': ` sname ( nurl_str_cat3 ` [` tparams `]' — already defined at ` ) ( nurl_str_cat tprev `. NURL has no overloading and no shadowing at file scope: rename one, or delete the duplicate. If the two are in different files, both are visible to the importer, so the names must still differ.` ) ) )
         } {}
-        ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sdecl` ) tpos )
     } {}
+    // (By either pass: an error before it ends the first.)
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sdecl` ) tpos )
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__stparams` ) tparams )
     ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbody` ) body )
     ? & ! prescan ( bck_trusted_file ( nurl_lex_filename lex ) ) { ( __lib_gen_fields sname tparams body ) } {}

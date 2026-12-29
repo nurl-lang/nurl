@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_instance_after_a_refused_template.nu:6:3: error: a generic struct declaration continues with its body — ': Impl [ … ] { <fields> }'. Found 'x' after the type parameters.
+: Impl [T] x T v }
+  ^
+compiler/tests/diag_instance_after_a_refused_template.nu:8:9: error: unknown generic type '( Impl … )' — no generic struct of that name is defined or imported here, so the type cannot be sized. Missing a '$' import?
+: Held [T] { ( Shared ( Impl T ) ) c }
+        ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
