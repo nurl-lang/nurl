@@ -144,6 +144,9 @@ $ `shape.nu`
     // (AGORA-1973, --sums) llvm fn whose result is an address in memory its parameters
     // hold (`retptr=`, `string_data`'s) -> which ones, as lend_of
     ( HashMap String i ) ret_in
+    // (AGORA-1970) llvm fn whose callers ask at run time who owns its result -> 1 + the
+    // number of the key they ask with (`@.__nurl_retdyn.N`)
+    ( HashMap String i ) asked
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -190,6 +193,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -418,6 +422,15 @@ $ `shape.nu`
     : i mk ( ll_map_get . ctx lend_of fname )
     ? <= mk 0 { ^ F } {}
     ^ != 0 & mk << 1 pi
+}
+
+// …or on this call, where the function tells its caller so (`says` 0: tv_says.nu)?
+@ tv_says_lent TvCtx ctx s fname i pi i says → b {
+    ? < says 0 { ^ ( tv_result_lends ctx fname pi ) } {}
+    ? | | == says 1 < pi 0 >= pi 62 { ^ F } {}
+    // (…on some calls, or on every one)
+    : i mk ( ll_map_get . ctx dyn_lend fname )
+    ^ | & > mk 0 != 0 & mk << 1 pi ( tv_result_lends ctx fname pi )
 }
 
 // The parameters a `retptr=` answer names (`kv`, with its key), as a mask.

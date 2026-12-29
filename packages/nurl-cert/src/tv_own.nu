@@ -36,7 +36,7 @@ $ `tv_core.nu`
 // The answer the module gives at compile time to the question on line `l`
 // (`@__nurl_ret_own(ptr @.__nurl_retdyn.N, ptr @.__nurl_retown.N)`: the second, where
 // the first is a constant false), 0 or 1; -1 where it is asked at run time.
-@ __tow_known LlMod m s l → i {
+@ _tow_known LlMod m s l → i {
     : LlCall pc ( ll_parse_call l )
     ? != 2 ( vec_len [String] . pc raw_args ) { ^ -1 } {}
     : String d ( string_trim ( vec_at [String] . pc raw_args 0 ) )
@@ -58,18 +58,18 @@ $ `tv_core.nu`
         ~ < j ( vec_len [String] . b lines ) {
             : String l ( vec_at [String] . b lines j )
             ? | != k . x b != j . x ask {
-                ( vec_push [String] ls ? ( string_contains l ( string_data . x own ) ) ( __tow_line ( string_data l ) none `` ( string_data . x own ) ? val `true` `false` ) ( string_clone l ) )
+                ( vec_push [String] ls ? ( string_contains l ( string_data . x own ) ) ( _tow_line ( string_data l ) none `` ( string_data . x own ) ? val `true` `false` ) ( string_clone l ) )
             } {}
             = j + j 1
         }
-        ( vec_push [LlBlock] out ( __tow_block ( string_data . b label ) ls ) )
+        ( vec_push [LlBlock] out ( _tow_block ( string_data . b label ) ls ) )
         = k + k 1
     }
     ^ @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread out ( vec_clone [String] . f slots ) }
 }
 
 // The labels the block's last line goes to.
-@ __tow_succs LlBlock b → ( Vec String ) {
+@ _tow_succs LlBlock b → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : i n ( vec_len [String] . b lines )
     ? == n 0 { ^ out } {}
@@ -86,7 +86,7 @@ $ `tv_core.nu`
 
 // `l` with each register or label of `names` given `suffix` (as `%name`), and `%own`
 // the constant `val`.
-@ __tow_line s l ( HashMap String i ) names s suffix s own s val → String {
+@ _tow_line s l ( HashMap String i ) names s suffix s own s val → String {
     : ( Slice u ) t ( slice_of_str l )
     : i n ( slice_len [u] t )
     : String o ( string_with_cap + n 16 )
@@ -204,7 +204,7 @@ $ `tv_core.nu`
     ^ T
 }
 
-@ __tow_block s label ( Vec String ) lines → LlBlock { ^ @ LlBlock { ( string_from label ) lines } }
+@ _tow_block s label ( Vec String ) lines → LlBlock { ^ @ LlBlock { ( string_from label ) lines } }
 
 // `f` with its first such call parted.
 @ __tow_part LlFn f TowSite x → ?LlFn {
@@ -298,7 +298,7 @@ $ `tv_core.nu`
             ( string_push_str br ( string_data ( __tow_suffix x F ) ) )
             ( vec_push [String] ls br )
         } {}
-        ? == 1 ( vec_at [i] pre k ) { ( vec_push [LlBlock] out ( __tow_block ( string_data . b label ) ls ) ) } {}
+        ? == 1 ( vec_at [i] pre k ) { ( vec_push [LlBlock] out ( _tow_block ( string_data . b label ) ls ) ) } {}
         = k + k 1
     }
     // and each case's
@@ -315,7 +315,7 @@ $ `tv_core.nu`
                 : ~ i j ? == k . x b . x call 0
                 ~ < j ( vec_len [String] . b lines ) {
                     ? | != k . x b != j . x ask {
-                        : ~ String l ( __tow_line ( string_data ( vec_at [String] . b lines j ) ) names su ( string_data . x own ) ? own `true` `false` )
+                        : ~ String l ( _tow_line ( string_data ( vec_at [String] . b lines j ) ) names su ( string_data . x own ) ? own `true` `false` )
                         // (a join: what came from the call's block comes from its case's)
                         ? ( string_contains l ` = phi ` ) { = l ( __tow_phi_label l ( string_data . b0 label ) su ) } {}
                         ? & == k . x b == j . x call {
@@ -328,7 +328,7 @@ $ `tv_core.nu`
                 }
                 : String lb ( string_clone . b label )
                 ( string_push_str lb su )
-                ( vec_push [LlBlock] out ( __tow_block ( string_data lb ) ls ) )
+                ( vec_push [LlBlock] out ( _tow_block ( string_data lb ) ls ) )
             } {}
             = k + k 1
         }
@@ -374,11 +374,26 @@ $ `tv_core.nu`
         ? ( ll_map_has labels ( string_data lb ) ) {
             ( string_push_str l `, ` )
             // (the value and the block, each with the case's name)
-            : String e ( __tow_line ( string_data p ) names suffix ( string_data own ) val )
+            : String e ( _tow_line ( string_data p ) names suffix ( string_data own ) val )
             ( string_push_str l ( string_data ( __tow_phi_end e ( string_data ( __tow_phi_block p ) ) suffix ) ) )
         } {}
         = k + k 1
     }
+}
+
+// What join `l` takes from block `from`; empty where it takes nothing from there.
+@ _tow_phi_value s l s from → String {
+    : ( Vec String ) ps ( __tow_phi_in l )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ps ) {
+        : String p ( vec_at [String] ps k )
+        ? ( nc_is ( __tow_phi_block p ) from ) {
+            : ( Vec String ) ws ( ll_split_top ( slice_of_str ( string_data p ) ) 1 - ( string_len p ) 1 )
+            ^ ( string_trim ( vec_at [String] ws 0 ) )
+        } {}
+        = k + k 1
+    }
+    ^ ( string_new )
 }
 
 // `[ v, %block ]` with `suffix` behind its block, if it has none.
@@ -479,7 +494,7 @@ $ `tv_core.nu`
         ? on {
             ? ! start { ( vec_set [i] seen w 1 ) } {}
             = start F
-            : ( Vec String ) ss ( __tow_succs ( vec_at [LlBlock] bs w ) )
+            : ( Vec String ) ss ( _tow_succs ( vec_at [LlBlock] bs w ) )
             : ~ i k 0
             ~ < k ( vec_len [String] ss ) { ( vec_push [i] work ( ll_map_get ix ( string_data ( vec_at [String] ss k ) ) ) ) = k + k 1 }
         } {}
@@ -498,7 +513,7 @@ $ `tv_core.nu`
     = k 0
     ~ < k nb {
         : LlBlock b ( vec_at [LlBlock] bs k )
-        : ( Vec String ) ss ( __tow_succs b )
+        : ( Vec String ) ss ( _tow_succs b )
         : ~ i j 0
         ~ < j ( vec_len [String] ss ) {
             : String key ( string_clone . b label )
@@ -536,7 +551,8 @@ $ `tv_core.nu`
     : ~ i k 0
     ~ < k ( vec_len [LlFn] . m fns ) {
         : LlFn f ( vec_at [LlFn] . m fns k )
-        ? & ( ll_map_has . ctx dyn_lend ( string_data . f name ) ) ! ( __tow_answers f ctx ) { ( vec_push [i] out k ) } {}
+        // (…and that no caller asks: one that is asked and does not say is no lender, tv_says.nu)
+        ? & & ( ll_map_has . ctx dyn_lend ( string_data . f name ) ) ! ( ll_map_has . ctx asked ( string_data . f name ) ) ! ( __tow_answers f ctx ) { ( vec_push [i] out k ) } {}
         = k + k 1
     }
     ^ out
@@ -626,7 +642,7 @@ $ `tv_core.nu`
                 : ~ String l ( string_clone ( vec_at [String] . b lines k ) )
                 : TowSite x ( __tow_site_at b bi k ctx )
                 ? >= . x b 0 {
-                    : i known ? < . x ask 0 -1 ( __tow_known m ( string_data ( vec_at [String] . b lines . x ask ) ) )
+                    : i known ? < . x ask 0 -1 ( _tow_known m ( string_data ( vec_at [String] . b lines . x ask ) ) )
                     ? < known 0 {
                         ? ! ( __tow_ctx ctx m . x callee ) { ^ @ ?LlFn { F } } {}
                         = l ( __tow_case_call ( string_data l ) . x callee T )
@@ -640,7 +656,7 @@ $ `tv_core.nu`
             } {}
             = k + k 1
         }
-        ( vec_push [LlBlock] out ( __tow_block ( string_data . b label ) ls ) )
+        ( vec_push [LlBlock] out ( _tow_block ( string_data . b label ) ls ) )
         = bi + bi 1
     }
     // the answers, where they are read
@@ -654,7 +670,7 @@ $ `tv_core.nu`
             ~ < k ( vec_len [String] . b lines ) {
                 : s l ( string_data ( vec_at [String] . b lines k ) )
                 ? >= ( nurl_str_find l own ) 0 {
-                    : String nl ( __tow_line l none `` own ? ( vec_at [b] vals xi ) `true` `false` )
+                    : String nl ( _tow_line l none `` own ? ( vec_at [b] vals xi ) `true` `false` )
                     ( vec_set [String] . b lines k nl )
                 } {}
                 = k + k 1
@@ -675,7 +691,7 @@ $ `tv_core.nu`
     ~ more {
         : TowSite x ( __tow_site cur ctx )
         ? < . x b 0 { = more F } {
-            : i known ? < . x ask 0 -1 ( __tow_known m ( string_data ( vec_at [String] . ( vec_at [LlBlock] . cur blocks . x b ) lines . x ask ) ) )
+            : i known ? < . x ask 0 -1 ( _tow_known m ( string_data ( vec_at [String] . ( vec_at [LlBlock] . cur blocks . x b ) lines . x ask ) ) )
             ? >= known 0 { = cur ( __tow_answer cur x == known 1 ) } {
                 ? | >= parted TOW_CALLS ! ( __tow_ctx ctx m . x callee ) { ^ @ ?LlFn { F } } {}
                 ?? ( __tow_part cur x ) {

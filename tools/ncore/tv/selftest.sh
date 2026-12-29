@@ -1632,6 +1632,27 @@ for f in given_another second_name; do
   ed1 "a_view_in_a_slot_with_a_flag_used_past_its_owners_release_in_${f}" "$SOM" "__nurl_fn.$f" "validated 0," '/^  call void @__dropif_Row(i1 true, ptr %r8)/d; s/^  %r[0-9]* = call i64 @__nurl_fn.len(/  call void @__dropif_Row(i1 true, ptr %r8)\n&/'
 done
 ed1 a_result_of_another_call_asked_about "$SOM" __nurl_fn.once "validated 0," 's/^  %r8 = call i1 @__nurl_ret_own/  %zq = call %String @__nurl_fn.string_new()\n&/'
+# (AGORA-1970) What such a function says itself of who owns its result, at each return:
+# turned round (a lent one said to be the caller's, one of its own said to be lent, which no
+# one releases then), always the same, not said, said under another function's key, said of
+# another value, or said before a call that may say something else
+WFS="$D/what_a_function_says_of_its_result.nu"
+for f in pick whole kept held vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
+for f in pick whole held vec_get__String; do
+  ed1 "a_lent_result_said_to_be_the_caller_s_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
+  ed1 "an_answer_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/@__nurl_hown_pub(/d'
+  ed1 "one_answer_of_two_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/^  store i1 false, ptr %r0/{n;d}'
+  ed1 "an_answer_under_another_key_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/\(@__nurl_hown_pub(ptr @.__nurl_retdyn\.\)[0-9]*/\10/'
+  ed1 "an_answer_before_a_call_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  call void @__nurl_hown_pub(.*/&\n  call void @nurl_ret_hown_set(i64 1)/'
+done
+for f in pick whole held; do ed1 "a_result_of_its_own_said_to_be_lent_in_${f}" "$WFS" "__nurl_fn.$f" "$MIS" 's/^  store i1 true, ptr %r0/  store i1 false, ptr %r0/'; done
+ed1 a_parameter_said_to_be_the_caller_s "$WFS" __nurl_fn.whole "$MIS" 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
+KEP='s/^  store i1 \(%r[0-9]*\), ptr %r0/'
+ed1 a_drop_flag_s_answer_turned_round "$WFS" __nurl_fn.kept "validated 0," "${KEP}  %zi = xor i1 \\1, 1\\n  store i1 %zi, ptr %r0/"
+ed1 a_drop_flag_s_answer_taken_for_owned "$WFS" __nurl_fn.kept "validated 0," "${KEP}  store i1 true, ptr %r0/"
+ed1 a_drop_flag_s_answer_taken_for_lent "$WFS" __nurl_fn.kept "validated 0," "${KEP}  store i1 false, ptr %r0/"
+ed1 a_drop_flag_read_past_a_change_of_its_slot "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  store i1 true, i1* %r9\n&/'
+ed1 an_answer_that_is_another_flag_s "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  %r17 = load i1, i1* %zf/;s/^entry:/&\n  %zf = alloca i1\n  store i1 true, i1* %zf/'
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down
@@ -1649,6 +1670,7 @@ mut1() {  # mut1 <program> <functions> [<lines>]
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
 mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
+mut1 "$WFS" 'fn\.(pick|whole|kept|held|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
 mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1972) A closure environment's destructors with their stages, and the drops known by
