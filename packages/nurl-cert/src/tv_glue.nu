@@ -1409,6 +1409,25 @@ $ `tv_help.nu`
 // panic (tv.nu)?
 @ tg_check LlFn f LlMod m TvCtx ctx b journal ( @ b String ) panics → TgRes {
     : TgMemo memo @ TgMemo { ( map_new [String i] ) ( vec_new [( Vec i )] ) ( map_new [String i] ) }
+    : TgRes r ( __tg_check_of f m ctx memo journal panics )
+    // (what one found right took for right on the way, itself included, is right with it:
+    // each was read, and leant on nothing but the others. Not where any was not: one read
+    // before that was known may lean on it)
+    ? == . r status 1 {
+        : ( Vec String ) ks ( map_keys [String i] . memo right )
+        : ~ b all T
+        : ~ i k 0
+        ~ & all < k ( vec_len [String] ks ) { = all == 1 ( ll_map_get . memo right ( string_data ( vec_at [String] ks k ) ) ) = k + k 1 }
+        = k 0
+        ~ & all < k ( vec_len [String] ks ) {
+            ? journal { ( ll_map_set . ctx dtor_ok_j ( string_data ( vec_at [String] ks k ) ) 1 ) } { ( ll_map_set . ctx dtor_ok ( string_data ( vec_at [String] ks k ) ) 1 ) }
+            = k + k 1
+        }
+    } {}
+    ^ r
+}
+
+@ __tg_check_of LlFn f LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics → TgRes {
     ( ll_map_set . memo right ( string_data . f name ) 1 )
     // (AGORA-1946) a helper nurlc writes: the destructor's body in its frame. Read only
     // where the core IR says what owns something, and then in no other way.
@@ -1474,9 +1493,10 @@ $ `tv_help.nu`
 @ __tg_right LlMod m TvCtx ctx TgMemo memo b journal ( @ b String ) panics s name → b {
     : i known ( ll_map_get . memo right name )
     ? >= known 0 { ^ == known 1 } {}
+    ? ? journal ( ll_map_has . ctx dtor_ok_j name ) ( ll_map_has . ctx dtor_ok name ) { ^ T } {}
     ( ll_map_set . memo right name 1 )
     : i fi ( ll_map_get . ctx fn_ix name )
-    ? < fi 0 { ^ F } {}
+    ? < fi 0 { ( ll_map_set . memo right name 0 ) ^ F } {}
     : LlFn g ( vec_at [LlFn] . m fns fi )
     // (a slice's elements are released by a helper, read in its frame; what a panic in
     // it leaves is its caller's to ask)

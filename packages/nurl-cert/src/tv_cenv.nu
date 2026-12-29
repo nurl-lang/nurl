@@ -373,10 +373,10 @@ $ `tv_glue.nu`
                 : String go ( string_from `musttail call void @` )
                 ( string_push_str go ( string_data next ) )
                 ( string_push_str go `(i8* %env)` )
-                // (in a program that catches no panic nurlc writes the stages with no journal)
+                // (where none is caught, or this one cannot panic, nurlc writes it with no journal)
                 : b on ? staged ( nc_is ( __tc_at ls at ) `call void @nurl_journal_forget_slot(ptr %env)` ) F
                 ? on { = at + at 1 } {}
-                ? | staged & ! journal ( string_eq ( __tc_at ls at ) go ) {
+                ? | staged & | ! may ! journal ( string_eq ( __tc_at ls at ) go ) {
                     // (the rest is the stage the journal had while this one went)
                     ? ! & & == staged on ( string_eq ( __tc_at ls at ) go ) & ( nc_is ( __tc_at ls + at 1 ) `ret void` ) == + at 2 ( vec_len [String] ls ) { ^ F } {}
                     ? & may ! staged { = bare T } {}
@@ -392,8 +392,8 @@ $ `tv_glue.nu`
         }
     }
     // (the environment's own block: the runtime frees it past the return)
-    // (…where one may be caught here, as far as is seen: AGORA-2024. Where any
-    // of a destructor's journal stands one may be, and all that is needed must stand)
+    // (…where one may be caught here (AGORA-2024: tv_ctx_load_may_panic). Where any of a
+    // destructor's journal stands one may be, and all that is needed must stand)
     ? | & | regs & . sn panics journal ! pushed & | regs pushed bare { ^ F } {}
     ?? env {
         T e → {

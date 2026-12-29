@@ -162182,13 +162182,15 @@ unsafe @ __mp_call_panics i c → b {
 // Which kind of env method function `fi` is, by its name: 3 a drop
 // (`__cenv_drop.` / `__cenv_odrop.`), 4 a copy (`__cenv_clone.` /
 // `__cenv_oclone.` / `__cenv_adopt.`), 5 a crossing check
-// (`__cenv_sendck.`); 0 any other function.
+// (`__cenv_sendck.`); 0 any other function, and one that is not live.
 unsafe @ __mp_fn_clo_kind i fi → i {
+    ? == 0 ( nurl_peek # s g_dce_live fi ) { ^ 0 } {}
     : i st ( nurl_peek # s g_dce_start fi )
     : i le ( __mp_eol st ( nurl_peek # s g_dce_end fi ) )
-    : i at ( nurl_memmem_range # s + g_dce_mod st - le st ` @__cenv_` 9 )
-    ? < at 0 { ^ 0 } {}
-    : i a + + st at 9
+    // (the line's first `@` opens the function's own name)
+    : i at ( __fold_next st le 64 )
+    ? | >= at le ! ( __fold_at at `@__cenv_` 8 ) { ^ 0 } {}
+    : i a + at 8
     ? | ( __fold_at a `drop.` 5 ) ( __fold_at a `odrop.` 6 ) { ^ 3 } {}
     ? | | ( __fold_at a `clone.` 6 ) ( __fold_at a `oclone.` 7 ) ( __fold_at a `adopt.` 6 ) { ^ 4 } {}
     ? ( __fold_at a `sendck.` 7 ) { ^ 5 } {}
@@ -162667,6 +162669,11 @@ unsafe @ __ext_by_sig i n s sig → s {
 // a code / kernel launch): what it may run is not in the call graph.
 @ __ext_calls_back s nm → b {
     ? | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` ) { ^ T } {}
+    // (AGORA-2026) A thread's start copies what its closure and the
+    // starter's FiberLocals hold, by their copy hooks; so does code for the
+    // program's end, which runs, and goes, when its scope has run it.
+    ? | | ( seq nm `nurl_pthread_create_owned` ) ( seq nm `nurl_end_add` ) ( seq nm `nurl_end_done` ) { ^ T } {}
+    ? | ( seq nm `nurl_runtime_run` ) ( seq nm `nurl_runtime_shutdown` ) { ^ T } {}
     ^ | | | | >= ( nurl_str_find nm `fiber` ) 0 >= ( nurl_str_find nm `park` ) 0 >= ( nurl_str_find nm `yield` ) 0
     >= ( nurl_str_find nm `sched` ) 0 >= ( nurl_str_find nm `async` ) 0
 }
@@ -162694,6 +162701,32 @@ unsafe @ __ext_by_sig i n s sig → s {
 // are extent roots then: marked once (__ext_scan_fn).
 : ~ b g_ext_cc F
 
+// The kinds of env method (`__mp_fn_clo_kind`) already roots: a bit each.
+: ~ i g_ext_env 0
+
+// (AGORA-2026) A closure's release, copy or crossing check in an extent
+// runs a method of its env (`__mp_clo_family`), wherever the closure was
+// made: `( recover \ → v { ( eat f ) } )` ran the destructor of an `f` made
+// outside, whose journal calls had been blanked as never inside an extent,
+// and a capture's `% Drop` that panicked lost the captures after it. So
+// each live method of that kind is a root, once.
+@ __ext_mark_env i n i kind → v {
+    : i bit << 1 kind
+    ? != 0 & g_ext_env bit { ^ v } {}
+    = g_ext_env | g_ext_env bit
+    : ~ i fi 0
+    ~ < fi n {
+        ? == kind ( __mp_fn_clo_kind fi ) { ( __ext_mark fi ) } {}
+        = fi + fi 1
+    }
+}
+
+// Where ` call ` next stands in the module text's [p, en), or `en`.
+@ __ext_next_call i p i en → i {
+    : i r ( __fold_find p en ` call ` 6 1 )
+    ^ ? < r 0 en + p r
+}
+
 // Walk one extent function's body: its direct callees, the targets of its
 // indirect calls (address-taken functions of the called signature), and
 // the functions and thunks whose addresses it hands on.
@@ -162701,13 +162734,18 @@ unsafe @ __ext_scan_fn i n i cf → v {
     : i st ( nurl_peek # s g_dce_start cf )
     : i en ( nurl_peek # s g_dce_end cf )
     : ~ i p ( __mp_eol st en )
+    // (the next `@` and the next call from `p` on: most lines hold neither)
+    : ~ i na ( __fold_next p en 64 )
+    : ~ i nc ( __ext_next_call p en )
     ~ < p en {
         : i le ( __mp_eol p en )
-        ( __ext_refs p le F )
-        : i cr ( __fold_find p le ` call ` 6 1 )
+        ? < na le { ( __ext_refs na le F ) = na ( __fold_next le en 64 ) } {}
+        : i cr ? < nc le - nc p -1
+        ? >= cr 0 { = nc ( __ext_next_call le en ) } {}
         ? >= cr 0 {
             : i cp + + p cr 6
             : i c ( __mp_callee cp le )
+            ? & <= c -3 >= c -5 { ( __ext_mark_env n - 0 c ) } {}
             ? >= c 0 { ( __ext_mark c ) } {
                 // The callee token: the identifier before the first `(`.
                 : ~ i op cp
@@ -162907,6 +162945,7 @@ unsafe @ __ext_compute i n b lib → v {
     = g_ext_q # i # s ( nurl_zalloc * + n 1 8 )
     = g_ext_qn 0
     = g_ext_cc F
+    = g_ext_env 0
     = g_ext_all F
     = g_ext_sig 0
     = g_ext_glob ( nurl_sym_new )
