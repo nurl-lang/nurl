@@ -74,7 +74,7 @@ simd @ aos_filter ( Slice P ) ps f lim → u64 {
     ^ c
 }
 
-simd @ soa_filter ( Slice f ) mass ( Slice f ) x f lim → u64 {
+simd v4 @ soa_filter ( Slice f ) mass ( Slice f ) x f lim → u64 {
     : i nx ( slice_len [f] x )
     : i nm ( slice_len [f] mass )
     : i n ? < nx nm nx nm
