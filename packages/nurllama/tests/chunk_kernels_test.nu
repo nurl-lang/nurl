@@ -294,6 +294,7 @@ $ `src/nckern.nu`
     = ok & ( said `delta rules, 9 positions as one at a time:` 5 1 ( delta_product kit 5 5 128 64 1 9 ) ) ok
     = ok & ( said `delta rules, 33 positions as one at a time:` 2 4 ( delta_product kit 2 2 128 64 4 33 ) ) ok
     = ok & ( said `… 12 value heads a key head:` 96 3 ( delta_product kit 96 8 64 32 3 40 ) ) ok
+    = ok & ( said `… of 64 columns, a head by itself:` 5 2 ( delta_product kit 5 5 64 64 2 9 ) ) ok
     = ok & ( said `… two of them, of 128 rows:` 6 2 ( delta_product kit 6 3 128 64 2 11 ) ) ok
     = ok & ( said `… of 48 rows:` 6 3 ( delta_product kit 6 2 48 16 3 5 ) ) ok
     = ok & ( said `rows normed as from first to last:` 3072 1 ( normed kit 3072 1 ) ) ok

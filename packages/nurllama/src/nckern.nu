@@ -157,20 +157,24 @@ if (gid < count * n) {
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
     : String psf ( _lk_psfrom c sk sfrom )
     ? & | == dk 128 == dk 64 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
-        ? & & & & & == dk 128 == h hk ( gk_buf_ok ws ) >= batch 8 == 0 % dv 32 == keep 0 {
+        // (a block's columns are read with one key: of a head, or of two that
+        // share theirs)
+        : b two & == dk 64 | == 0 % dv 64 & == dv 32 == 0 % / h hk 2
+        ? & & & & | two & == dk 128 == h hk ( gk_buf_ok ws ) >= batch 8 == 0 % dv 32 == keep 0 {
             : ~ GkCall d ( gk_call_new )
             ( gk_call_dev_in d `x` x ) ( gk_call_dev_in d `bt` bt ) ( gk_call_dev_in d `al` al ) ( gk_call_dev_in d `dt` dt ) ( gk_call_dev_in d `A` A ) ( gk_call_dev d `w` ws )
-            ( gk_call_i64 d `nh` h ) ( gk_call_i64 d `dk` dk ) ( gk_call_i64 d `dv` dv ) ( gk_call_i64 d `nr` r ) ( gk_call_i64 d `sb` ? > ab 0 ab * r h ) ( gk_call_i64 d `sa` ? > ab 0 ab h ) ( gk_call_i64 d `batch` batch ) ( gk_call_f64 d `dmin` dmin )
-            : String pn ( string_from `nl_gdp_prep` )
+            ( gk_call_i64 d `nh` h ) ( gk_call_i64 d `hk` hk ) ( gk_call_i64 d `dk` dk ) ( gk_call_i64 d `dv` dv ) ( gk_call_i64 d `nr` r ) ( gk_call_i64 d `sb` ? > ab 0 ab * r h ) ( gk_call_i64 d `sa` ? > ab 0 ab h ) ( gk_call_i64 d `batch` batch ) ( gk_call_f64 d `dmin` dmin )
+            : i parts / dk 32
+            : String pn ( string_from ? two `nl_gdp_prep2_` `nl_gdp_prep` )
             ( string_push_int pn r )
-            ? ( _lk_rec kit d ( string_data pn ) ( string_data ( __lk_gdp_prep r ) ) ( gk_grid * 4 * batch h 128 ) 128 plan ) {} { ^ F }
+            ? ( _lk_rec kit d ( string_data pn ) ( string_data ( __lk_gdp_prep r parts ) ) ( gk_grid * parts * batch h 128 ) 128 plan ) {} { ^ F }
             : ~ GkCall e ( gk_call_new )
             ( gk_call_dev_in e `x` x ) ( gk_call_dev_in e `w` ws ) ( gk_call_dev e `st` st ) ( gk_call_dev e `o` o ) ( gk_call_dev e `sk` ? ( gk_buf_ok sk ) sk st )
-            ( gk_call_i64 e `nh` h ) ( gk_call_i64 e `dk` dk ) ( gk_call_i64 e `dv` dv ) ( gk_call_i64 e `nr` r ) ( gk_call_i64 e `batch` batch )
+            ( gk_call_i64 e `nh` h ) ( gk_call_i64 e `hk` hk ) ( gk_call_i64 e `dk` dk ) ( gk_call_i64 e `dv` dv ) ( gk_call_i64 e `nr` r ) ( gk_call_i64 e `batch` batch )
             : String bsf ( _lk_psfrom e sk sfrom )
-            : String bn ( string_from `nl_gdp_b` )
+            : String bn ( string_from ? two `nl_gdp_c` `nl_gdp_b` )
             ( string_push_int bn r )
-            ^ ( _lk_rec kit e ( string_data bn ) ( string_data ( string_concat bsf ( __lk_gdp_block r ) ) ) * h / dv 32 128 plan )
+            ^ ( _lk_rec kit e ( string_data bn ) ( string_data ( string_concat bsf ? two ( __lk_gdp_block2 r ) ( __lk_gdp_block r ) ) ) ? two / * h dv 64 * h / dv 32 128 plan )
         } {}
         : i parts / dk 32
         : String nm ( string_from `nl_gdp` )
@@ -266,19 +270,23 @@ if (gid < count * n) {
 
 @ __gdp_g i r i u i w → i { ^ + + + 2 * 3 r / * u - u 1 2 w }
 
-// Lanes of a warp by fours: a (position, head), a quarter of the 128 rows each.
-@ __lk_gdp_prep i r → String {
-    : String o ( string_from `int p = (int)(gid & 3);
-long long it = gid >> 2;
+// Lanes of a warp by fours (`parts`; by twos for 64 rows): a (position, head),
+// 32 of the rows each.
+@ __lk_gdp_prep i r i parts → String {
+    : String o ( string_from `const int parts = ` )
+    ( string_push_int o parts )
+    ( string_push_str o `;
+int p = (int)(gid % parts);
+long long it = gid / parts;
 bool live = it < batch * nh;
 long long ci = live ? it : 0;
 long long t = ci / nh;
 long long hd = ci % nh;
-long long C = nh * dk * (1 + nr) + nr * nh * dv;
-long long qo = t * C + hd * dk + p * 32;
+long long C = hk * dk * (1 + nr) + nr * nh * dv;
+long long qo = t * C + hd / (nh / hk) * dk + p * 32;
 float qq = 0.0f;
 ` )
-    ( __nc_each o r `long long ko@ = qo + nh * dk * (1 + @);
+    ( __nc_each o r `long long ko@ = qo + hk * dk * (1 + @);
 float kk@ = 0.0f;
 float kq@ = 0.0f;
 ` )
@@ -295,7 +303,7 @@ float kq@ = 0.0f;
     ( __nc_pairs o r `    g@_% += kv@ * kv%;
 ` )
     ( string_push_str o `}
-for (int m = 1; m < 4; m <<= 1) {
+for (int m = 1; m < parts; m <<= 1) {
     qq += SHFL_XOR(qq, m);
 ` )
     ( __nc_each o r `    kk@ += SHFL_XOR(kk@, m);
@@ -468,6 +476,194 @@ for (long long t = 0; t < batch; t++) {
         = i + i 1
     }
     ^ o
+}
+
+// The same for 64 rows: a block is 64 columns by two halves of them — of one
+// head, or 32 each of two heads that share their key. What a position brings is
+// 64 values of q and of each key, the columns' values, the W numbers of
+// either head's; each thread stages every 128th.
+@ __lk_gdp_block2 i r → String {
+    : i W ( __gdp_w r )
+    : i vat * 64 + r 1
+    : i wat + vat * 64 r
+    : i all + wat * 2 W
+    : i half * 4 / + all 3 4
+    : i slots / + all 127 128
+    : String o ( string_from `SHARED_F(xs, ` )
+    ( string_push_int o * 2 half ) ( string_push_str o `);
+int p = (int)(tid & 1);
+int col = (int)(tid >> 1);
+int sub = col >> 5;
+long long nb = dv / 32;
+long long g0 = bid * 2;
+long long hd = (g0 + sub) / nb;
+long long j0 = ((g0 + sub) % nb) * 32;
+long long key = (g0 / nb) / (nh / hk);
+long long C = hk * dk * (1 + nr) + nr * nh * dv;
+long long so = hd * dk * dv + j0 + (col & 31) + (long long)(p * 32) * dv;
+` )
+    // where the thread's k-th value is, of x (kind 0) or w (1); 2: it has none
+    : ~ i k 0
+    ~ < k slots {
+        : String t ( string_from `int s@ = (int)tid + 128 * @;
+int kd@ = s@ < WAT ? 0 : s@ < ALL ? 1 : 2;
+long long ad@ = 0;
+if (s@ < VAT) { ad@ = hk * dk * (s@ >> 6) + key * dk + (s@ & 63); }
+else if (s@ < WAT) { long long g = g0 + (((s@ - VAT) >> 5) & 1); ad@ = hk * dk * (1 + nr) + (((s@ - VAT) >> 6) * nh + g / nb) * dv + (g % nb) * 32 + ((s@ - VAT) & 31); }
+else if (s@ < ALL) { ad@ = ((g0 + (s@ - WAT) / WN) / nb) * WN + (s@ - WAT) % WN; }
+` )
+        : String kn ( string_new )
+        ( string_push_int kn k )
+        ( string_push_str o ( string_data ( string_replace t `@` ( string_data kn ) ) ) )
+        = k + k 1
+    }
+    : ~ i i 0
+    ~ < i 32 {
+        ( string_push_str o `float s_` ) ( string_push_int o i ) ( string_push_str o ` = sfrom >= 0 ? LD(sk, sfrom * nh * dk * dv + so + ` ) ( string_push_int o i ) ( string_push_str o ` * dv) : LD(st, so + ` ) ( string_push_int o i ) ( string_push_str o ` * dv);
+` )
+        = i + i 1
+    }
+    ( __gdp_fetch2 o slots `0` `float ` )
+    ( __gdp_stage2 o slots `0` )
+    ( string_push_str o `SYNC();
+for (long long t = 0; t < batch; t++) {
+    int cur = (int)(t & 1) * ` ) ( string_push_int o half ) ( string_push_str o `;
+    int nxt = ` ) ( string_push_int o half ) ( string_push_str o ` - cur;
+    long long tn = t + 1 < batch ? t + 1 : t;
+` )
+    ( __gdp_fetch2 o slots `tn` `` )
+    ( string_push_str o `    float sq = 0.0f;
+` )
+    ( __nc_each o r `    float sk@ = 0.0f;
+` )
+    = i 0
+    ~ < i 32 {
+        : ~ i u 0
+        ~ <= u r {
+            ( string_push_str o `    {
+        float k0; float k1; float k2; float k3;
+        LD4(xs, cur + ` ) ( string_push_int o * 64 u ) ( string_push_str o ` + p * 32 + ` ) ( string_push_int o i ) ( string_push_str o `, k0, k1, k2, k3);
+` )
+            : ~ i e 0
+            ~ < e 4 {
+                ( string_push_str o ? == u 0 `        sq` `        sk` )
+                ? > u 0 { ( string_push_int o - u 1 ) } {}
+                ( string_push_str o ` += s_` ) ( string_push_int o + i e ) ( string_push_str o ` * k` ) ( string_push_int o e ) ( string_push_str o `;
+` )
+                = e + e 1
+            }
+            ( string_push_str o `    }
+` )
+            = u + u 1
+        }
+        = i + i 4
+    }
+    ( string_push_str o `    sq += SHFL_XOR(sq, 1);
+` )
+    ( __nc_each o r `    sk@ += SHFL_XOR(sk@, 1);
+` )
+    ( string_push_str o `    int wc = cur + WAT + sub * WN;
+    float decay = LD(xs, wc + 1);
+    float acc = decay * sq;
+` )
+    : ~ i u 0
+    ~ < u r {
+        : String b ( string_from `    float d@ = decay * sk@;
+` )
+        : ~ i v 0
+        ~ < v u {
+            ( string_push_str b `    d@ += LD(xs, wc + ` ) ( string_push_int b ( __gdp_g r u v ) ) ( string_push_str b `) * d` ) ( string_push_int b v ) ( string_push_str b `;
+` )
+            = v + v 1
+        }
+        ( string_push_str b `    float ks@ = LD(xs, wc + 2 + 3 * @);
+    d@ = (LD(xs, cur + VAT + 64 * @ + col) - d@ * ks@) * ks@ / LD(xs, wc + 4 + 3 * @);
+    acc += LD(xs, wc + 3 + 3 * @) * d@;
+` )
+        : String un ( string_new )
+        ( string_push_int un u )
+        ( string_push_str o ( string_data ( string_replace b `@` ( string_data un ) ) ) )
+        = u + u 1
+    }
+    ( string_push_str o `    if (p == 0) { ST(o, t * nh * dv + hd * dv + j0 + (col & 31), acc * LD(xs, wc)); }
+` )
+    = i 0
+    ~ < i 32 {
+        = u 0
+        ~ < u r {
+            ( string_push_str o `    {
+        float k0; float k1; float k2; float k3;
+        LD4(xs, cur + ` ) ( string_push_int o * 64 + u 1 ) ( string_push_str o ` + p * 32 + ` ) ( string_push_int o i ) ( string_push_str o `, k0, k1, k2, k3);
+` )
+            : ~ i e 0
+            ~ < e 4 {
+                : String t ( string_from ? == u 0 `        s_# = s_# * decay + __fmul_rn(k@, d0);
+` `        s_# += k@ * d%;
+` )
+                : String sn ( string_new )
+                ( string_push_int sn + i e )
+                : String en ( string_new )
+                ( string_push_int en e )
+                : String un ( string_new )
+                ( string_push_int un u )
+                ( string_push_str o ( string_data ( string_replace ( string_replace ( string_replace t `#` ( string_data sn ) ) `@` ( string_data en ) ) `%` ( string_data un ) ) ) )
+                = e + e 1
+            }
+            ( string_push_str o `    }
+` )
+            = u + u 1
+        }
+        = i + i 4
+    }
+    ( __gdp_stage2 o slots `nxt` )
+    ( string_push_str o `    SYNC();
+}
+` )
+    = i 0
+    ~ < i 32 {
+        ( string_push_str o `ST(st, so + ` ) ( string_push_int o i ) ( string_push_str o ` * dv, s_` ) ( string_push_int o i ) ( string_push_str o `);
+` )
+        = i + i 1
+    }
+    : ~ String done o
+    : ( Vec s ) names ( vec_new [s] )
+    ( vec_push [s] names `VAT` ) ( vec_push [s] names `WAT` ) ( vec_push [s] names `ALL` ) ( vec_push [s] names `WN` )
+    : ( Vec i ) vals ( vec_new [i] )
+    ( vec_push [i] vals vat ) ( vec_push [i] vals wat ) ( vec_push [i] vals all ) ( vec_push [i] vals W )
+    = k 0
+    ~ < k 4 {
+        : String v ( string_new )
+        ( string_push_int v ( vec_at [i] vals k ) )
+        = done ( string_replace done ( vec_at [s] names k ) ( string_data v ) )
+        = k + k 1
+    }
+    ^ done
+}
+
+// What the thread stages of position `t`, read into f0 …
+@ __gdp_fetch2 String o i slots s t s decl → v {
+    : ~ i k 0
+    ~ < k slots {
+        : String b ( string_from `    #f@ = kd@ == 0 ? LD(x, (%) * C + ad@) : kd@ == 1 ? LD(w, (%) * nh * WN + ad@) : 0.0f;
+` )
+        : String kn ( string_new )
+        ( string_push_int kn k )
+        ( string_push_str o ( string_data ( string_replace ( string_replace ( string_replace b `#` decl ) `@` ( string_data kn ) ) `%` t ) ) )
+        = k + k 1
+    }
+}
+
+// … and from there to the half of xs at `at`.
+@ __gdp_stage2 String o i slots s at → v {
+    : ~ i k 0
+    ~ < k slots {
+        : String b ( string_from `    if (kd@ < 2) { ST(xs, % + s@, f@); }
+` )
+        : String kn ( string_new )
+        ( string_push_int kn k )
+        ( string_push_str o ( string_data ( string_replace ( string_replace b `@` ( string_data kn ) ) `%` at ) ) )
+        = k + k 1
+    }
 }
 
 // Four values of rule u's key from row i of the thread's quarter on, k0 … k3,
