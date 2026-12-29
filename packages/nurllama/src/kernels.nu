@@ -5016,6 +5016,25 @@ if (t == 0) {
 }` ( gk_grid * count dim 64 ) 64 plan )
 }
 
+// The same where some outputs are a second card's: assignment a's is row
+// far[a] of `yh` when that is no less than 0 (shelf.nu).
+@ lk_moe_scatter_far GpuKit kit GkBuf down GkBuf yh GkBuf far GkBuf wts GkBuf out i K i dim i count inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `down` down ) ( gk_call_dev_in c `yh` yh ) ( gk_call_dev_in c `far` far ) ( gk_call_dev_in c `wts` wts ) ( gk_call_dev c `out` out )
+    ( gk_call_i64 c `K` K ) ( gk_call_i64 c `dim` dim ) ( gk_call_i64 c `count` count )
+    ^ ( _lk_rec kit c `nl_moe_scatter_far` `if (gid < count * dim) {
+    long long pos = gid / dim;
+    long long d = gid % dim;
+    float acc = 0.0f;
+    for (long long j = 0; j < K; j++) {
+        long long a = pos * K + j;
+        long long r = LD(far, a);
+        acc += LD(wts, a) * (r < 0 ? LD(down, a * dim + d) : LD(yh, r * dim + d));
+    }
+    ST(out, pos * dim + d, LD(out, pos * dim + d) + acc);
+}` ( gk_grid * count dim 64 ) 64 plan )
+}
+
 // ── routed experts through the expert cache, on the device ─────────
 //
 // A decode step's (a few positions') assignments mapped to the cache's
@@ -5034,6 +5053,31 @@ if (t == 0) {
     ST(ids, gid, e);
     ST(slot, gid, LD(at, boff + e));
 }` ( gk_grid nasn 32 ) 32 plan )
+}
+
+// … and the experts' input, `nx` values of `x`, into `xh`, memory a second card
+// reads (shelf.nu).
+@ lk_moe_slotmap_x GpuKit kit GkBuf expid GkBuf at i boff GkBuf ids GkBuf slot i nasn GkBuf x GkBuf xh i nx inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev_in c `at` at ) ( gk_call_dev c `ids` ids ) ( gk_call_dev c `slot` slot )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `xh` xh )
+    ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `nasn` nasn ) ( gk_call_i64 c `nx` nx )
+    ^ ( _lk_rec kit c `nl_moe_slotmap_x` `if (gid < nasn) {
+    long long e = LD(expid, gid);
+    ST(ids, gid, e);
+    ST(slot, gid, LD(at, boff + e));
+}
+if (gid < nx) { ST(xh, gid, LD(x, gid)); }` ( gk_grid ? > nasn nx nasn nx 32 ) 32 plan )
+}
+
+// What a second card is asked: for assignment j < n the expert `q[j]` and its
+// row q[qn + j] of `xh`, both to the card.
+@ lk_shelf_in GpuKit kit GkBuf xh GkBuf q GkBuf x GkBuf ex i d i qn i n inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `xh` xh ) ( gk_call_dev_in c `q` q ) ( gk_call_dev c `x` x ) ( gk_call_dev c `ex` ex )
+    ( gk_call_i64 c `d` d ) ( gk_call_i64 c `qn` qn ) ( gk_call_i64 c `n` n )
+    ^ ( _lk_rec kit c `nl_shelf_in` `if (gid < n * d) { ST(x, gid, LD(xh, LD(q, qn + gid / d) * d + gid % d)); }
+if (gid < n) { ST(ex, gid, LD(q, gid)); }` ( gk_grid * n d 64 ) 64 plan )
 }
 
 // … and where each one's down projection is (`down`, a value an expert as `at`

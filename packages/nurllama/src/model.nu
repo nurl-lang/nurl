@@ -82,6 +82,7 @@ $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `kernels.nu`
+$ `shelf.nu`
 $ `gemm8.nu`
 $ `nckern.nu`
 $ `dorykern.nu`
@@ -591,6 +592,7 @@ $ `stdlib/core/slice.nu`
     GkBuf exl3_aux
     // the routed experts' device cache when they are streamed (experts.nu)
     LmExp xc
+    XcShelf sh  // experts on a second card
     // CUDA, a plain (not MLA) KV cache: rows as f16 pairs in byte buffers,
     // attended by lk_fattn — half the cache, and no score matrix (that is
     // chunk · heads · n_ctx floats, 1.6 GB at a 27B model's 262k context)
@@ -1001,7 +1003,7 @@ $ `stdlib/core/slice.nu`
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_I64 )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
+        F @ Exl3Luts { ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) } ( gk_buf_none GK_F32 ) ( xc_none ) ( shelf_none ) F 16 ( gk_buf_none GK_F32 ) ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) -1
         -1 ( __lm_w_none ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 )
         ( vec_new [GkBuf] ) ( vec_new [GkBuf] ) F 0 F ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 0 0 0 0 -1 ( vec_new [i] ) -1 ( vec_new [i] ) ( gk_buf_none GK_F32 ) F F
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) -1 0 ( gk_buf_none GK_F32 ) 0 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) 0 0 0 0 0 0 0 0 ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) F
@@ -6986,6 +6988,7 @@ $ `stdlib/core/slice.nu`
     ( __lm_xd_setup m all )
     ( __lm_ram_setup m all )
     ( __lm_late_setup m all )
+    ( __lm_shelf_setup m )
     ?? ( env_get `NURLLAMA_VERBOSE` ) {
         T v → {
             : String msg ( string_from `[nurllama] routed experts: ` )
@@ -7385,7 +7388,10 @@ $ `stdlib/core/slice.nu`
 @ __lm_ram_pair LlmImpl m i s i p ( Vec GkPinCopy ) q → v { ( __lm_ram_part m s p 0 . m xp_np q ) }
 
 // … of the projections from `j0` up to `j1` alone.
-@ __lm_ram_part LlmImpl m i s i p i j0 i j1 ( Vec GkPinCopy ) q → v {
+@ __lm_ram_part LlmImpl m i s i p i j0 i j1 ( Vec GkPinCopy ) q → v { ( __lm_ram_onto m . . m xc pool s p j0 j1 q ) }
+
+// … and slot `s` of `pool`, a block a projection on either card.
+@ __lm_ram_onto LlmImpl m ( Vec GkBuf ) pool i s i p i j0 i j1 ( Vec GkPinCopy ) q → v {
     : i grain . . . m xc ram grain
     ?? ( vec_get [GpuPinned] . . . m xc ram mem / p grain ) {
         T mem → {
@@ -7393,7 +7399,7 @@ $ `stdlib/core/slice.nu`
             : ~ i j 0
             ~ < j . m xp_np {
                 : i sb ( vec_at [i] . . m xc stride j )
-                ? & >= j j0 < j j1 { ( vec_push [GkPinCopy] q @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] . . m xc pool j ) / * s sb 4 / sb 4 ) ( gpu_pinned_share mem ) off } ) } {}
+                ? & >= j j0 < j j1 { ( vec_push [GkPinCopy] q @ GkPinCopy { ( gk_buf_view ( vec_at [GkBuf] pool j ) / * s sb 4 / sb 4 ) ( gpu_pinned_share mem ) off } ) } {}
                 = off + off sb
                 = j + j 1
             }
@@ -7419,6 +7425,11 @@ $ `stdlib/core/slice.nu`
     ^ ( gk_xfer_after . m kit k ups dns )
 }
 
+// Uploads beside whatever runs, into slots no kernel is told of.
+@ __lm_xfer_beside inout LlmImpl m sink ( Vec GkPinCopy ) ups → GkXfer {
+    ?? ( vec_get [GpuMark] . . m xc ask 0 ) { T k → { ^ ( gk_xfer_after . m kit ( gpu_mark_share k ) ups ( vec_new [GkPinCopy] ) ) } F → { ^ ( gk_xfer . m kit ups ( vec_new [GkPinCopy] ) ) } }
+}
+
 // Before the slots of `ss` are loaded into: those whose expert has no copy
 // are copied out, as far as there are places worth giving them
 // (xc_ram_saves; `spare`: places nobody needs), beside the uploads `ups`.
@@ -7437,6 +7448,7 @@ $ `stdlib/core/slice.nu`
 
 // The copy of slot `s`'s expert to place `p`, onto `dns`.
 @ __lm_ram_out inout LlmImpl m i s i p ( Vec GkPinCopy ) dns → v {
+    ( __lm_shelf_free m p )
     ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
     ( __lm_ram_pair m s p dns )
 }
@@ -7509,6 +7521,7 @@ $ `stdlib/core/slice.nu`
             ? & < p 0 == ( vec_len [i] . . . m xc ram free ) 0 { : b _g ( __lm_ram_grow m ) } {}
             ? < p 0 { = p ?? ( vec_pop [i] . . . m xc ram free ) { T x → x F → -1 } } {}
             ? >= p 0 {
+                ( __lm_shelf_free m p )
                 ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
                 ( __lm_ram_pair m s p dns )
             } {}
@@ -8301,7 +8314,10 @@ $ `stdlib/core/slice.nu`
     ? . . . m xc late on {
         = ok & ok ( lk_moe_slotmap_d . m kit . m moe_expid . . m xc atd . . m xc dtd * L . m n_expert ( gk_buf_view . . m xc idsh * L nsa nasn ) ( gk_buf_view . . m xc sloth at nasn ) ( gk_buf_view . . m xc sloth + at nsa nasn ) nasn p )
     } {
-        = ok & ok ( lk_moe_slotmap . m kit . m moe_expid . . m xc atd * L . m n_expert ( gk_buf_view . . m xc idsh * L nsa nasn ) ( gk_buf_view . . m xc sloth at nasn ) nasn p )
+        ? . . m sh on {
+            : i nx * count . m moe_d
+            = ok & ok ( lk_moe_slotmap_x . m kit . m moe_expid . . m xc atd * L . m n_expert ( gk_buf_view . . m xc idsh * L nsa nasn ) ( gk_buf_view . . m xc sloth at nasn ) nasn ( gk_buf_view ( __lm_xp_in m ) 0 nx ) ( gk_buf_view . . m sh xh 0 nx ) nx p )
+        } { = ok & ok ( lk_moe_slotmap . m kit . m moe_expid . . m xc atd * L . m n_expert ( gk_buf_view . . m xc idsh * L nsa nasn ) ( gk_buf_view . . m xc sloth at nasn ) nasn p ) }
     }
     ( __lm_hcut m p L count kind )
     ^ ok
@@ -8319,6 +8335,13 @@ $ `stdlib/core/slice.nu`
         : ~ b got ( lk_copy_i . m kit ( gk_buf_view . . m xc sloth at + nsa nasn ) ( gk_buf_view . . m xc slotd 0 + nsa nasn ) + nsa nasn p )
         = got & got ( __lm_xp_mlp_far m sl ( gk_buf_view . . m xc slotd nsa nasn ) nasn p )
         ^ & got ( lk_moe_scatter . m kit . m moe_downb . m moe_wts dst K . m moe_d count p )
+    } {}
+    // (outputs of a second card are read where it left them)
+    ? . . m sh on {
+        : GkBuf far ( gk_buf_view . . m xc slotd nsa nasn )
+        : ~ b got ( lk_copy_i . m kit ( gk_buf_view . . m xc sloth at + nsa nasn ) ( gk_buf_view . . m xc slotd 0 + nsa nasn ) + nsa nasn p )
+        = got & got ( __lm_xp_mlp m ( __lm_xp_pools m ) sl . m moe_ff nasn p )
+        ^ & got ( lk_moe_scatter_far . m kit . m moe_downb . . m sh yh far . m moe_wts dst K . m moe_d count p )
     } {}
     : ~ b ok ( lk_copy_i . m kit ( gk_buf_view . . m xc sloth at nasn ) sl nasn p )
     = ok & ok ( __lm_xp_mlp m ( __lm_xp_pools m ) sl . m moe_ff nasn p )
@@ -8451,6 +8474,7 @@ $ `stdlib/core/slice.nu`
 // Every slot whole: what is on its way waited for, what is not sent for. One
 // that does not come leaves its slot empty.
 @ __lm_late_all inout LlmImpl m → v {
+    ( __lm_shelf_join m )
     ? | ! . . . m xc late on == . . . m xc late n 0 { ^ } {}
     : b _a ( __lm_xc_arrived m )
     ~ > ( vec_len [GkXfer] . . . m xc late x ) 0 { : ( Vec i ) _k ( __lm_late_over m ) }
@@ -8498,6 +8522,7 @@ $ `stdlib/core/slice.nu`
 // assignments pointed at them, before the expert matvecs run. `beside`: the
 // device is busy with other work meanwhile (__lm_xc_ask came before it).
 @ __lm_xc_step inout LlmImpl m i L i nasn b beside → b {
+    ( __lm_shelf_idle m )
     = . . m xc beside beside
     : b ok ( __lm_xc_step1 m L nasn )
     = . . m xc beside F
@@ -8517,17 +8542,45 @@ $ `stdlib/core/slice.nu`
     : ( Vec i ) ids ( vec_new [i] )
     : ~ i miss 0
     ( xc_next_pass . m xc )
+    // (assignments whose experts a second card has: their slots there, the
+    // rows of input they read, and which they are)
+    : b shelf . . m sh on
+    : ( Vec i ) hs ( vec_new [i] )
+    : ( Vec i ) hp ( vec_new [i] )
+    : ( Vec i ) ha ( vec_new [i] )
     : ~ i a 0
     ~ < a nasn {
         : i e ( gpu_pinned_i64 . . m xc askh + io * 8 a )
         ? | < e 0 >= e ne { ^ F } {}
         ( vec_push [i] ids e )
         : i s0 ( vec_at [i] . . m xc at + * L ne e )
-        ? >= s0 0 { ( xc_mark . m xc s0 ) = . . m xc hits + . . m xc hits 1 } { = miss + miss 1 }
+        ? >= s0 0 { ( xc_mark . m xc s0 ) = . . m xc hits + . . m xc hits 1 } {
+            : i h ? shelf ( shelf_at . m sh + * L ne e ) -1
+            ? >= h 0 {
+                ( vec_push [i] hs h )
+                ( vec_push [i] hp / a . m n_expert_used )
+                ( vec_push [i] ha a )
+                ( shelf_use . m sh h )
+                ( shelf_rise . m sh + * L ne e )
+            } { = miss + miss 1 }
+        }
         = a + a 1
     }
+    ? > ( vec_len [i] hs ) 0 {
+        // (a card that fails: its experts are missing ones from here on)
+        ? ( shelf_run . m sh hs hp ) {} {
+            ( __lm_shelf_off m )
+            ^ ( __lm_xc_step1 m L nasn )
+        }
+        = . . m sh hits + . . m sh hits ( vec_len [i] hs )
+    } {}
     : b late . . . m xc late on
     ? late { ( __lm_late_turn m == miss 0 ) } {}
+    ? & shelf == miss 0 {
+        ( __lm_shelf_turn m T )
+        ( __lm_xc_sync_at m )
+        ^ ( __lm_shelf_answer m L nasn ha )
+    } {}
     ? == miss 0 {
         ? late {
             ( __lm_late_answer m L ids )
@@ -8551,7 +8604,7 @@ $ `stdlib/core/slice.nu`
         : i e ( vec_at [i] ids a )
         : i key + * L ne e
         : ~ i s ( vec_at [i] . . m xc at key )
-        ? < s 0 {
+        ? & < s 0 | ! shelf < ( shelf_at . m sh key ) 0 {
             // (an expert two assignments pick is loaded once)
             : ~ i dup -1
             : ~ i q 0
@@ -8577,6 +8630,9 @@ $ `stdlib/core/slice.nu`
     }
     = a 0
     ~ < a ( vec_len [i] les ) {
+        // (what the first card gives up is the second's)
+        : i old ( vec_at [i] . . m xc key ( vec_at [i] lss a ) )
+        ? & shelf >= old 0 { ( shelf_want . m sh old ) } {}
         ( xc_bind . m xc ( vec_at [i] lss a ) + * L ne ( vec_at [i] les a ) )
         = a + a 1
     }
@@ -8594,7 +8650,282 @@ $ `stdlib/core/slice.nu`
     ~ < a nasn { ( gpu_pinned_put_i64 . . m xc askh + so * 8 a ( vec_at [i] sl a ) ) = a + a 1 }
     ( __lm_xc_sync_at m )
     ( __lm_late_more m ( vec_len [i] les ) )
+    ? shelf {
+        ( __lm_shelf_turn m F )
+        ( __lm_xc_sync_at m )
+        ^ ( __lm_shelf_answer m L nasn ha )
+    } {}
     ^ T
+}
+
+// ── the second card's experts (shelf.nu) ─────────────────────────────────
+
+// A card with no more than this many slots is not worth its moves.
+: i LM_SHELF_MIN 16
+
+// Its slots, on a card the model does not use: NURLLAMA_EXPERT_GPU names one
+// (`off`: none), else any that computes an expert in less time than one takes
+// over the bus, measured. NURLLAMA_EXPERT_GPU_SLOTS bounds them.
+@ __lm_shelf_setup inout LlmImpl m → v {
+    ? | | | == . . . m xc ram nmax 0 ! ( gk_buf_ok . . m xc atd ) . . . m xc late on . . m nc on { ^ } {}
+    ? | | != . m xp_np 3 . m ffn_gelu ! . . m xc batched { ^ } {}
+    ? & & == ( vec_at [i] . . m xc pgt 0 ) 8 == ( vec_at [i] . . m xc pgt 1 ) 8 == ( vec_at [i] . . m xc pgt 2 ) 8 {} { ^ }
+    ?? ( env_get `NURLLAMA_EXPERT_GPU` ) { T v → { ? ( string_eq_raw v `off` ) { ^ } {} } F → {} }
+    : i who ( __lm_env_int0 `NURLLAMA_EXPERT_GPU` )
+    : b named >= who 0
+    : i per . . . m xc ram per
+    : GpuKit far ? named ( gk_open who ) ( llm_spare_kit * LM_SHELF_MIN per )
+    ? & ( gk_ok far ) != 0 ( nurl_str_eq ( gk_backend far ) `cuda` ) {} { ^ }
+    ( gk_async far T )
+    : i free ( gk_mem_free far )
+    : ~ i n / - free ? > / free 16 134217728 / free 16 134217728 per
+    : i nkeys * . m n_layer . m n_expert
+    : i most ( __lm_env_int `NURLLAMA_EXPERT_GPU_SLOTS` nkeys )
+    ? > n most { = n most } {}
+    ? | < n 1 & ! named < n LM_SHELF_MIN { ^ } {}
+    : i nrow + LM_MTP_MAX 1
+    = . m sh ( shelf_new . m kit far 8 n . . m xc stride . m moe_d . m moe_ff nrow * nrow . m n_expert_used nkeys . m n_layer )
+    ? . . m sh on {} { ^ }
+    // (its launches compiled, and an expert there and back timed)
+    : i there ( __lm_shelf_time m )
+    : i bus ( __lm_bus_time m )
+    : b worth & > there 0 | named < * 5 there * 4 bus
+    ? worth {} { = . m sh ( shelf_none ) }
+    // no answer names a row of the second card's yet
+    : i nsa * + LM_MTP_MAX 1 . m n_expert_used
+    : i at0 + * . m n_layer . m n_expert * . m n_layer nsa
+    : ~ i j 0
+    ~ < j * * 2 . m n_layer nsa { ( gpu_pinned_put_i64 . . m xc askh * 8 + at0 j -1 ) = j + j 1 }
+    ( vec_clear [LmPlan] . m plans )
+    ? ( _lm_verbose ) {
+        : String msg ( string_from `[nurllama] a second card's experts: ` )
+        ? worth {
+            ( string_push_int msg n )
+            ( string_push_str msg ` slots, ` )
+        } { ( string_push_str msg `none, ` ) }
+        ( string_push_int msg / there 1000 )
+        ( string_push_str msg ` us an expert there and back, ` )
+        ( string_push_int msg / bus 1000 )
+        ( string_push_str msg ` over the bus` )
+        ( nurl_eprintln ( string_data msg ) )
+    } {}
+}
+
+// Nanoseconds one expert takes on the second card, the least of a few; 0 when
+// it does not run there.
+@ __lm_shelf_time inout LlmImpl m → i {
+    : ( Vec i ) one ( vec_zeroed [i] 1 )
+    : ~ i best 0
+    : ~ i k 0
+    ~ < k 12 {
+        : i t0 ( monotonic_ns )
+        ? & ( shelf_run . m sh one one ) ( shelf_done . m sh ) {} { ^ 0 }
+        : i t - ( monotonic_ns ) t0
+        ? | == best 0 < t best { = best t } {}
+        = k + k 1
+    }
+    ^ best
+}
+
+// … and over the bus to the first card, into a slot that holds nothing.
+@ __lm_bus_time inout LlmImpl m → i {
+    ? | == ( vec_len [GpuPinned] . . . m xc ram mem ) 0 >= ( vec_at [i] . . m xc key 0 ) 0 { ^ 0 } {}
+    : ~ i best 0
+    : ~ i k 0
+    ~ < k 4 {
+        : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+        ( __lm_ram_pair m 0 0 ups )
+        : i t0 ( monotonic_ns )
+        ? ( gk_xfer_wait ( __lm_xfer m ups ( vec_new [GkPinCopy] ) ) ) {} { ^ 0 }
+        : i t - ( monotonic_ns ) t0
+        ? | == best 0 < t best { = best t } {}
+        = k + k 1
+    }
+    ^ best
+}
+
+// The second card is not used from here on. The plans kept name its rows, but
+// no answer does.
+@ __lm_shelf_off inout LlmImpl m → v {
+    ( __lm_shelf_join m )
+    ( nurl_eprintln `[nurllama] the second card failed: its experts come over the bus from here on` )
+    : ~ i s 0
+    ~ < s . . m sh n { ( shelf_void . m sh s ) = s + s 1 }
+    = . . m sh n 0
+}
+
+// The second card's outputs are there, and layer L's answer says which
+// assignments' they are (`ha`).
+@ __lm_shelf_answer inout LlmImpl m i L i nasn ( Vec i ) ha → b {
+    : i n ( vec_len [i] ha )
+    ? | > n 0 ( vec_at [b] . . m sh told L ) {} { ^ T }
+    : i nsa * + LM_MTP_MAX 1 . m n_expert_used
+    : i at + + + * . m n_layer . m n_expert * . m n_layer nsa * * 2 L nsa nsa
+    : ~ i a 0
+    ~ < a nasn { ( gpu_pinned_put_i64 . . m xc askh * 8 + at a -1 ) = a + a 1 }
+    = a 0
+    ~ < a n { ( gpu_pinned_put_i64 . . m xc askh * 8 + at ( vec_at [i] ha a ) a ) = a + a 1 }
+    : b _t ( vec_set [b] . . m sh told L > n 0 )
+    ? == n 0 { ^ T } {}
+    ? ( shelf_done . m sh ) { ^ T } {}
+    // (its experts are missing after all)
+    ( __lm_shelf_off m )
+    ^ ( __lm_xc_step1 m L nasn )
+}
+
+// In the host's turn, no kernel reading the table of slots: an expert that
+// came to the first card is bound, and the next one a step found on the second
+// gets its slot, the coldest with a copy in RAM, whose expert goes the other
+// way. What takes time is __lm_shelf_idle's.
+@ __lm_shelf_turn inout LlmImpl m b quiet → v {
+    = . . m sh turn + . . m sh turn 1
+    = . . m sh quiet quiet
+    ? ?? ( vec_get [XcMove] . . m sh out 0 ) { T v → . v there F → F } { ( __lm_shelf_bind m ) } {}
+    ? | | ! quiet > ( vec_len [XcMove] . . m sh out ) 0 == ( vec_len [i] . . m sh rise ) 0 { ^ } {}
+    // (the step's queues are made at its first miss)
+    ? != . . m xc qtick . . m xc stick { ^ } {}
+    : ~ i key -1
+    ~ & < key 0 > ( vec_len [i] . . m sh rise ) 0 {
+        : i k ?? ( vec_pop [i] . . m sh rise ) { T x → x F → -1 }
+        ? & & >= k 0 < ( vec_at [i] . . m xc at k ) 0 >= ( xc_ram_at . m xc k ) 0 { = key k } {}
+    }
+    ? < key 0 { ^ } {}
+    : i s ( xc_step_victim . m xc )
+    ? < s 0 { ^ } {}
+    : i old ( vec_at [i] . . m xc key s )
+    ( xc_vacate . m xc s )
+    ( xc_hold . m xc s T )
+    ? >= old 0 { ( shelf_want . m sh old ) } {}
+    ( vec_push [XcMove] . . m sh out @ XcMove { ( vec_new [GkXfer] ) key s -1 . . m sh turn F } )
+}
+
+// While the device runs a layer and the host would wait: transfers that ended
+// are seen to, and the next ones start, one to each card.
+@ __lm_shelf_idle inout LlmImpl m → v {
+    ? | ! . . m sh on == . . m sh n 0 { ^ } {}
+    : i turn . . m sh turn
+    // (begun two turns ago, they have had the time of a layer and more)
+    ? >= - turn ?? ( vec_get [XcMove] . . m sh in 0 ) { T v → . v turn F → turn } 2 { ( __lm_shelf_landed m ) } {}
+    ?? ( vec_get [XcMove] . . m sh out 0 ) {
+        T v → {
+            ? == ( vec_len [GkXfer] . v x ) 0 { ? . v there {} { ( __lm_shelf_send m ) } } {
+                ? & ! . v there >= - turn . v turn 2 { ( __lm_shelf_risen m ) } {}
+            }
+        }
+        F → {}
+    }
+    // (the place of the one that rose goes to the coldest slot without a
+    // copy, as after a load: else the slots with one run out)
+    ? & > ( vec_len [i] . . m sh rose_k ) 0 == . . m xc qtick . . m xc stick {
+        : ( Vec i ) ks . . m sh rose_k
+        = . . m sh rose_k ( vec_new [i] )
+        ( __lm_ram_swap_for m ks )
+    } {}
+    ? | ! . . m sh quiet > ( vec_len [XcMove] . . m sh in ) 0 { ^ } {}
+    ? . . m xc counted {
+        // after a prompt: what it used most and the first card does not hold
+        = . . m xc counted F
+        : ( Vec i ) ab ( xc_absent . m xc . . m sh n )
+        ( vec_reverse [i] ab )
+        = . . m sh want ab
+    } {}
+    ( __lm_shelf_in m )
+}
+
+// The next expert worth having there, on its way to the second card.
+@ __lm_shelf_in inout LlmImpl m → v {
+    : i up ?? ( vec_get [XcMove] . . m sh out 0 ) { T v → . v key F → -1 }
+    : ~ i key -1
+    ~ & < key 0 > ( vec_len [i] . . m sh want ) 0 {
+        : i k ?? ( vec_pop [i] . . m sh want ) { T x → x F → -1 }
+        ? & & & & >= k 0 != k up < ( vec_at [i] . . m xc at k ) 0 < ( shelf_at . m sh k ) 0 >= ( xc_ram_at . m xc k ) 0 { = key k } {}
+    }
+    ? < key 0 { ^ } {}
+    : i s ( shelf_victim . m sh )
+    ? < s 0 { ^ } {}
+    ( shelf_void . m sh s )
+    : i p ( xc_ram_at . m xc key )
+    : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+    ( __lm_ram_onto m . . m sh pool s p 0 . m xp_np ups )
+    : ( Vec GkXfer ) x ( vec_new [GkXfer] )
+    ?? ( vec_get [GpuKit] . . m sh kit 0 ) { T kit → { ( vec_push [GkXfer] x ( gk_xfer kit ups ( vec_new [GkPinCopy] ) ) ) } F → {} }
+    ( vec_push [XcMove] . . m sh in @ XcMove { x key s p . . m sh turn F } )
+}
+
+@ __lm_shelf_landed inout LlmImpl m → v {
+    ?? ( vec_pop [XcMove] . . m sh in ) {
+        T v → {
+            ? ?? ( vec_get [GkXfer] . v x 0 ) { T x → ( gk_xfer_wait x ) F → F } {
+                ( shelf_put . m sh . v slot . v key )
+                = . . m sh came + . . m sh came 1
+            } {}
+        }
+        F → {}
+    }
+}
+
+// The expert the turn chose, on its way to its slot on the first card. With no
+// copy any more it does not go (`there`, and nothing sent).
+@ __lm_shelf_send inout LlmImpl m → v {
+    ?? ( vec_pop [XcMove] . . m sh out ) {
+        T v → {
+            : i p ( xc_ram_at . m xc . v key )
+            : ( Vec GkXfer ) x ( vec_new [GkXfer] )
+            ? >= p 0 {
+                : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+                ( __lm_ram_pair m . v slot p ups )
+                ( vec_push [GkXfer] x ( __lm_xfer_beside m ups ) )
+            } {}
+            ( vec_push [XcMove] . . m sh out @ XcMove { x . v key . v slot p . . m sh turn < p 0 } )
+        }
+        F → {}
+    }
+}
+
+// … is there, as soon as the next turn binds it.
+@ __lm_shelf_risen inout LlmImpl m → v {
+    ?? ( vec_pop [XcMove] . . m sh out ) {
+        T v → {
+            : b ok ?? ( vec_get [GkXfer] . v x 0 ) { T x → ( gk_xfer_wait x ) F → F }
+            ( vec_push [XcMove] . . m sh out @ XcMove { ( vec_new [GkXfer] ) . v key . v slot ? ok . v place -1 . v turn T } )
+        }
+        F → {}
+    }
+}
+
+@ __lm_shelf_bind inout LlmImpl m → v {
+    ?? ( vec_pop [XcMove] . . m sh out ) {
+        T v → {
+            ( xc_hold . m xc . v slot F )
+            // (one that was loaded meanwhile is there twice: this slot stays empty)
+            ? & >= . v place 0 < ( vec_at [i] . . m xc at . v key ) 0 {
+                ( xc_bind . m xc . v slot . v key )
+                = . . m xc loads - . . m xc loads 1
+                = . . m xc load_bytes + . . m xc load_bytes . . . m xc ram per
+                = . . m sh rose + . . m sh rose 1
+                ( shelf_doubled . m sh . v key )
+                ( vec_push [i] . . m sh rose_k . v key )
+            } {}
+        }
+        F → {}
+    }
+}
+
+// Nothing on its way between the cards (outside a decode step).
+@ __lm_shelf_join inout LlmImpl m → v {
+    ? . . m sh on {} { ^ }
+    ( __lm_shelf_landed m )
+    ( vec_clear [i] . . m sh rose_k )
+    ? == ( vec_len [XcMove] . . m sh out ) 0 { ^ } {}
+    ( __lm_shelf_risen m )
+    ( __lm_shelf_bind m )
+    ( __lm_xc_sync_at m )
+}
+
+// Place `p` in RAM is about to be written: nothing on its way still reads it.
+@ __lm_shelf_free inout LlmImpl m i p → v {
+    ? == ?? ( vec_get [XcMove] . . m sh in 0 ) { T v → . v place F → -1 } p { ( __lm_shelf_landed m ) } {}
+    ? == ?? ( vec_get [XcMove] . . m sh out 0 ) { T v → ? . v there -1 . v place F → -1 } p { ( __lm_shelf_risen m ) } {}
 }
 
 // Layer L's routed experts through the cache, the router logits for the

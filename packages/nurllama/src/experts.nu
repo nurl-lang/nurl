@@ -132,6 +132,7 @@ $ `kernels.nu`
     ( Vec i ) todo  // keys the cache is to be filled with, the next at the end (xc_fill_plan)
     b planned
     XcLate late  // slots whose down projection is still to come
+    b counted  // a prompt was counted since a second card's experts were chosen (xc_absent)
 }
 
 // A decode step waits for the up projections of the experts it loads and
@@ -694,6 +695,7 @@ $ `kernels.nu`
 // `picks` of each expert of layer L in a chunk of `n` positions, on the
 // running count of them (. c cnt): 512 positions halve what it had.
 @ xc_count inout LmExp c i L ( Vec i ) picks i n → v {
+    = . c counted T
     : i w ? < n 512 n 512
     : ~ i e 0
     ~ < e ( vec_len [i] picks ) {
@@ -959,7 +961,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F ( xc_late_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F ( xc_late_none ) T }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -1065,6 +1067,9 @@ $ `kernels.nu`
 @ xc_pin inout LmExp c i s → v {
     : b _a ( vec_set [i] . c pin s . c pass )
 }
+
+// Slot `s` is nobody's victim while an expert is on its way to it.
+@ xc_hold inout LmExp c i s b on → v { : b _a ( vec_set [i] . c pin s ? on XC_LENT 0 ) }
 
 // … by the decode step being run: used now, for the LRU too.
 @ xc_mark inout LmExp c i s → v {
