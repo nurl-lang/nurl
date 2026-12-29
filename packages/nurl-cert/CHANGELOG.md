@@ -18,6 +18,19 @@ A bundle an older version made is not this version's: Claims.lean and Elab.lean 
   The kernel decides the verdict and the term with its own evaluator, which copies a function's whole body to run one branch of it, and goes through a fold's steps again whenever one of them asks for the value so far. It now runs a second form of the checker that has neither, written from the first and proved equal to it (`formal/K/`). The claims say what they said, of the same checker, and rest on the same axioms.
 - **Elab.lean writes the program's words in fewer terms**: a line is `K.l3 a b c` where it was `[a, b, c]`, and 32 lines are one definition.
 
+## [0.27.2] — 2026-12-29
+
+### Fixed
+
+- **A value given to a function that takes another type** (AGORA-2021), another type's destructor say, has no answer where either type owns something. It was `validated`: `tv` read that the callee takes the value over, and not what it takes it for.
+- **The bytes a call lends out of a value the function owns, released by `nurl_closure_drop`** or the release of a counted handle (AGORA-2021), have no answer. They were `validated`, with the value released as well; for `nurl_free`, and for a value the function is only lent, that was refused already.
+
+An address is asked for by the type that stands there, and a call gives one argument for each parameter. No function of over 4,300 programs loses its answer.
+
+### Changed
+
+- `tv` does about 0.3% less work: what is asked of every line of a function, and is nearly always no, stops at the first answer.
+
 ## [0.27.1] — 2026-12-29
 
 ### Changed

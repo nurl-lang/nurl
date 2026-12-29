@@ -62,7 +62,7 @@ RUNTIME="$ROOT/stdlib/runtime.o"
 OHA="${OHA:-$HOME/.cargo/bin/oha}"
 [[ -x "$OHA" ]] || OHA="$(command -v oha 2>/dev/null || true)"
 if [[ -z "$OHA" || ! -x "$OHA" ]]; then
-    echo "ERROR: oha not found. Install with: cargo install oha --version 1.8.0 --locked" >&2
+    echo "ERROR: oha not found. Install with: tools/install-oha.sh" >&2
     exit 2
 fi
 OHA_VERSION="$($OHA --version 2>&1 | head -1)"

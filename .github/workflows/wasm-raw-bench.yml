@@ -192,16 +192,15 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     permissions:
+      actions: read        # to fetch the parts
       contents: write      # to publish the report to the bench-data branch
     steps:
       - uses: actions/checkout@v7
 
       - name: Download the part files
-        uses: actions/download-artifact@v8
-        with:
-          pattern: wasmraw-part-*
-          path: parts
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/fetch_artifacts.sh parts 'wasmraw-part-*'
 
       - name: Merge the parts into the report
         id: report
