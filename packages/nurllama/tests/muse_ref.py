@@ -5,8 +5,10 @@ model this script writes itself.
 
     make OUT.gguf TYPE [KEY=N …]    a model with random weights; TYPE f32, or q
                                     (the types a published Q8 file mixes: q8_0
-                                    and f16 made from bf16); KEY=N changes the
-                                    shape (CFG below)
+                                    and f16 made from bf16), or odd (q, its FFN
+                                    f16 that looks made from bf16 where nurllama
+                                    looks, and is not); KEY=N changes the shape
+                                    (CFG below)
     logits MODEL "id id …"          the last position's logits, one a line
     greedy MODEL "id id …" N        N greedy ids
     chat CHATS K OUT.json [TEMPLATE]
@@ -32,6 +34,11 @@ SPECIAL = ['<|begin_of_text|>', '<|end_of_text|>', '<|eom|>', '<|eot|>', '<|star
            '<|image_end|>', '<|patch|>']
 
 
+def bf16_half(a):
+    b = np.frombuffer(bf16(a), '<u2').astype('<u4') << 16
+    return b.view('<f4').reshape(a.shape).astype('<f2')
+
+
 class W16(Writer):
     """… with f16 tensors whose values are bf16's, as a file converted from a
     bf16 checkpoint has them."""
@@ -39,8 +46,17 @@ class W16(Writer):
     def tensor(self, name, a, ty):
         if ty != 1:
             return super().tensor(name, a, ty)
-        b = np.frombuffer(bf16(a), '<u2').astype('<u4') << 16
-        self.half(name, b.view('<f4').reshape(a.shape).astype('<f2'))
+        self.half(name, bf16_half(a))
+
+    def odd(self, name, a):
+        """f16 values no bf16 has, but for the 64 groups of 32 that
+        lk_pbf_likely (pbf.nu) looks at."""
+        h = bf16_half(a).view('<u2').copy()
+        g = np.arange(h.size) // 32
+        seen = np.isin(g, np.arange(64) * (h.size // 32) // 64)
+        flat = h.reshape(-1)
+        flat[~seen] |= 1
+        self.half(name, h.view('<f2'))
 
     def half(self, name, h):
         import struct
@@ -83,12 +99,15 @@ def make(path, kind, over):
     w.u32('tokenizer.ggml.eos_token_id', ns + 1)
     w.u32('tokenizer.ggml.eot_token_id', ns + 3)
     w.bool('tokenizer.ggml.add_bos_token', True)
-    q8, f16 = (8, 1) if kind == 'q' else (0, 0)
+    q8, f16 = (8, 1) if kind in ('q', 'odd') else (0, 0)
     rng = np.random.default_rng(7)
     ne, qd, kd, ff, nv = c['n_embd'], c['n_head'] * c['head_dim'], c['n_kv'] * c['head_dim'], c['n_ff'], len(toks)
 
     def mat(name, rows, cols, ty, s=1.0):
-        w.tensor(name, rng.normal(0, s / np.sqrt(cols), (rows, cols)), ty)
+        a = rng.normal(0, s / np.sqrt(cols), (rows, cols))
+        if kind == 'odd' and '.ffn_' in name:
+            return w.odd(name, a)
+        w.tensor(name, a, ty)
 
     def norm(name, n, at=1.0):
         w.tensor(name, at + rng.normal(0, 0.1, n), 0)

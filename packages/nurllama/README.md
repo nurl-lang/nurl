@@ -665,6 +665,12 @@ the layers between run, past the end of a step too, so the bus never waits,
 and the host only when it is two matrices ahead of it. A prompt goes through a layer with up to 4096 positions before
 the next layer, so its matrices cross the bus once for all of them.
 
+f16 matrices of a dense model whose values came from bf16, as those of most
+published quantisations do, are packed on their way to the device
+(`src/pbf.nu`): 12¼ bits a value for 16, and every value the same to the bit. That
+is about a quarter less memory, and as much less to stream
+(`tests/pbf_test.sh`; `NURLLAMA_PACK=0` leaves them as they are).
+
 The bus sets the speed of a reply: a step takes the streamed bytes over the
 bus's rate, about 80 ms a GB on PCIe 3.0 x16. A smaller `--ctx`, or `q8` KV
 rows, leaves room for more matrices. `nurllama` says at the load how many
@@ -838,6 +844,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
 | `NURLLAMA_STREAM=MiB` | stream at least this much of a dense GGUF model's FFN matrices from RAM, on one device (by default: what does not fit) |
+| `NURLLAMA_PACK=0` | keep a dense model's f16 matrices as they are (by default: packed without loss) |
 | `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |
 | `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's or Qwen4's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
@@ -1277,6 +1284,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/exp_step_test.sh # a decode step's q8_0 experts in two launches: the bits of the four they stand in for, on the first two CUDA devices
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
+./tests/pbf_test.sh     # f16 weights packed without loss: every value back to the bit through every kernel, on every CUDA device
 ./tests/vision_test.sh   # a vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=… (a Qwen3-VL-style or a Pixtral
                          # projector), PYTHON=… with numpy, torch, Pillow and transformers (and cv2 for a Pixtral), and gguf-py
                          # (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)

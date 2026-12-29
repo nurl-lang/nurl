@@ -81,7 +81,8 @@ PYEOF
 F32X=(NURLLAMA_G8=0 NURLLAMA_X8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32)
 BACKENDS=cpu
 NURLLAMA_VERBOSE=1 "$NL" logits "$WORK/q.gguf" x --ctx 256 2>&1 >/dev/null | grep -q 'device: .*\(NVIDIA\|GeForce\|Tesla\|RTX\|GTX\)' && BACKENDS="default cpu"
-[ "$BACKENDS" = cpu ] && echo "  SKIP CUDA (no device)"
+# (a build that dies on the device is no machine without one)
+if [ "$BACKENDS" = cpu ]; then [ "${NURL_GPU:-}" != cpu ] && [ -z "${CUDA_VISIBLE_DEVICES+x}" ] && command -v nvidia-smi >/dev/null && nvidia-smi -L 2>/dev/null | grep -q GPU && bad "there is a CUDA device, and nurllama did not run on it" || echo "  SKIP CUDA (no device)"; fi
 on() { [ "$1" = cpu ] && echo NURL_GPU=cpu || echo NURLLAMA_TEST=1; }
 for be in $BACKENDS; do for m in f32 q; do for w in 1 2 3; do
     P=P$w
@@ -121,6 +122,14 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
             else bad "$m, $n matrices from RAM: other logits or text"; fi
         done
     done
+    # (planned packed by the look at some of their values, and then not: the
+    # load is made again, and they stream as they are)
+    "$PY" $REF make "$WORK/odd.gguf" odd || bad "could not make the odd model"
+    ran=1
+    NURLLAMA_VERBOSE=1 NURLLAMA_STREAM=8 "$NL" logits "$WORK/odd.gguf" "$P1" --ctx 1024 > "$WORK/t1" 2>"$WORK/err" || ran=0
+    NURLLAMA_PACK=0 NURLLAMA_STREAM=8 "$NL" logits "$WORK/odd.gguf" "$P1" --ctx 1024 > "$WORK/t2" 2>/dev/null || ran=0
+    n=$(sed -n 's/.*device: \([0-9]*\) of its FFN matrices.*/\1/p' "$WORK/err" | tail -1)
+    [ $ran = 1 ] && [ -s "$WORK/t1" ] && cmp -s "$WORK/t1" "$WORK/t2" && [ "${n:-0}" -ge 2 ] && grep -q 'loaded again with none packed' "$WORK/err" && ok "matrices that do not pack as planned: ${n:-0} stream as they are" || { bad "matrices that do not pack as planned (${n:-0} streamed)"; tail -3 "$WORK/err"; }
 fi
 
 echo "[4/4] the chat dialect"

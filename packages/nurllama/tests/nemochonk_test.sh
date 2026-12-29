@@ -92,7 +92,8 @@ PYEOF
 F32X=(NURLLAMA_G8=0 NURLLAMA_X8=0 NURLLAMA_TC=0 NURLLAMA_KV=f32)
 BACKENDS="cpu"; "$NL" run "$WORK/f32.gguf" x -n 1 --temp 0 2>/dev/null >/dev/null
 NURLLAMA_VERBOSE=1 "$NL" logits "$WORK/f32.gguf" x --ctx 256 2>&1 >/dev/null | grep -q 'device: .*\(NVIDIA\|GeForce\|Tesla\|RTX\|GTX\)' && BACKENDS="default cpu"
-[ "$BACKENDS" = cpu ] && echo "  SKIP CUDA (no device)"
+# (a build that dies on the device is no machine without one)
+if [ "$BACKENDS" = cpu ]; then [ "${NURL_GPU:-}" != cpu ] && [ -z "${CUDA_VISIBLE_DEVICES+x}" ] && command -v nvidia-smi >/dev/null && nvidia-smi -L 2>/dev/null | grep -q GPU && bad "there is a CUDA device, and nurllama did not run on it" || echo "  SKIP CUDA (no device)"; fi
 on() { [ "$1" = cpu ] && echo NURL_GPU=cpu || echo NURLLAMA_TEST=1; }
 for be in $BACKENDS; do for m in f32 q; do for w in short long; do
     [ $w = short ] && P="$SHORT" || P="$LONG"

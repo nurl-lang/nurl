@@ -51,7 +51,7 @@ $ `deps/gpukit/src/dev.nu`
 
 // A matrix that streams: its layer, which of the three, its bytes and type
 // on the device, and its copy in RAM.
-: WsUnit { i L i k i nb i gt GpuPinned mem }
+: WsUnit { i L i k i nb i gt GpuPinned mem GkBuf aux }
 
 : WStream {
     b on
