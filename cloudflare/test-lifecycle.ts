@@ -19,7 +19,12 @@ class Fake implements ContainerApi {
   answer: (path: string) => Response = () => new Response("ok");
   private left = 0;
 
-  start(options: { image: string; enableInternet: boolean }): void {
+  labels: Record<string, string> = {};
+  async inspect() {
+    return this.running ? { labels: this.labels } : null;
+  }
+  start(options: { image: string; enableInternet: boolean; labels: Record<string, string> }): void {
+    this.labels = options.labels;
     if (this.running) throw new Error("already running");
     assert.equal(options.image, this.images.playground);
     assert.equal(options.enableInternet, true);
@@ -56,9 +61,16 @@ class Fake implements ContainerApi {
 
 function setup(change: Partial<Fake> = {}) {
   const c = Object.assign(new Fake(), change);
-  let t = 0;
-  const life = new Lifecycle(c, {}, { now: () => t, sleep: async (ms) => void (t += ms) });
-  return { c, life, make: () => new Request("http://play/build"), now: () => t };
+  let t = 1_000_000;
+  const clock = { now: () => t, sleep: async (ms: number) => void (t += ms) };
+  const life = new Lifecycle(c, {}, clock);
+  return {
+    c,
+    life,
+    make: () => new Request("http://play/build"),
+    now: () => t,
+    restarted: () => new Lifecycle(c, {}, clock), // the object again, over the same container
+  };
 }
 
 test("a cold start waits for the port, and is not repeated", async () => {
@@ -164,6 +176,7 @@ test("a failure of an instance already replaced leaves the new one alone", async
 test("a wedge found by the probe is recycled without the time a boot gets", async () => {
   // The connection is lost, and from then on nothing listens.
   const { c, life, make, now } = setup();
+  const t0 = now();
   await life.fetchRecovering(make);
   const port = c.getTcpPort.bind(c);
   let lost = false;
@@ -177,11 +190,12 @@ test("a wedge found by the probe is recycled without the time a boot gets", asyn
   });
   assert.equal((await life.fetchRecovering(make)).status, 200);
   assert.deepEqual([c.starts, c.destroys], [2, 1]);
-  assert.ok(now() <= FOUND_MS + 1000, `${now()} ms`);
+  assert.ok(now() - t0 <= FOUND_MS + 1000, `${now() - t0} ms`);
 });
 
 test("one that starts but never listens is recycled after a boot's time, once for all", async () => {
   const { c, life, make, now } = setup();
+  const t0 = now();
   const start = c.start.bind(c);
   c.start = (o) => {
     c.bootProbes = c.starts === 0 ? Infinity : 0;
@@ -190,5 +204,54 @@ test("one that starts but never listens is recycled after a boot's time, once fo
   const all = await Promise.all([1, 2, 3].map(() => life.fetchRecovering(make)));
   assert.deepEqual(all.map((r) => r.status), [200, 200, 200]);
   assert.deepEqual([c.starts, c.destroys], [2, 1]);
-  assert.ok(now() < READY_MS + 5000, `${now()} ms`);
+  assert.ok(now() - t0 < READY_MS + 5000, `${now() - t0} ms`);
+});
+
+test("an object that restarts lets a boot finish", async () => {
+  const { c, make, now, restarted } = setup();
+  // Thirty seconds of the boot are left.
+  c.running = true;
+  c.labels = { started: String(now() - 5_000) };
+  const open = now() + 30_000;
+  const port = c.getTcpPort.bind(c);
+  c.getTcpPort = (n) => ({
+    fetch: async (r) => {
+      if (now() < open) throw new Error(WEDGE);
+      return port(n).fetch(r);
+    },
+  });
+  assert.equal((await restarted().fetchRecovering(make)).status, 200);
+  assert.deepEqual([c.starts, c.destroys], [0, 0]);
+});
+
+test("an old container that does not listen is replaced soon by an object that restarts", async () => {
+  const { c, make, now, restarted } = setup();
+  const t0 = now();
+  c.running = true;
+  c.labels = { started: String(now() - READY_MS * 10) };
+  const port = c.getTcpPort.bind(c);
+  c.getTcpPort = (n) => ({
+    fetch: async (r) => {
+      if (c.starts === 0) throw new Error(WEDGE);
+      return port(n).fetch(r);
+    },
+  });
+  assert.equal((await restarted().fetchRecovering(make)).status, 200);
+  assert.deepEqual([c.starts, c.destroys], [1, 1]);
+  assert.ok(now() - t0 <= FOUND_MS + 1000, `${now() - t0} ms`);
+});
+
+test("instances replaced under a request do not use up its recoveries", async () => {
+  const { c, life, make } = setup();
+  await life.fetchRecovering(make);
+  let left = MAX_RECOVERIES + 1;
+  c.answer = (() => {
+    if (left-- <= 0) return new Response("ok");
+    // Another request has the instance replaced before this one fails.
+    return life
+      .recycle("another request")
+      .then(() => life.fetch(new Request("http://play/health")))
+      .then(() => Promise.reject(new Error(WEDGE)));
+  }) as unknown as typeof c.answer;
+  assert.equal((await life.fetchRecovering(make)).status, 200);
 });
