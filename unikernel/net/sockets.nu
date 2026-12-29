@@ -822,7 +822,8 @@ unsafe @ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_curre
 // The place of `conn`, made if there is none; -1 for no connection's number.
 @ __io_slot IoSaid said i conn → i {
     : i slot - conn 3
-    ? < slot 0 { ^ -1 } {}
+    // (closed while its reader was parked: the number is the next socket's)
+    ? || < slot 0 == ( sock_kind ( __tab ) conn ) ( sock_kind_free ) { ^ -1 } {}
     ~ <= ( vec_len [i] . said w_by ) slot {
         ( vec_push [i] . said r_err -1 )
         ( vec_push [i] . said w_err -1 )
