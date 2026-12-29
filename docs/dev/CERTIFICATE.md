@@ -133,7 +133,7 @@ statement `entry` over the program's slots (`program.slots`, `n` below),
 `Claims.lean` holds:
 
 ```lean
-theorem Cert.verdict : C.certOK2B P entry n = true := by decide +kernel
+theorem Cert.verdict : C.certOK2B P entry n = true := K.certOK2B_of (by decide +kernel)
 
 theorem Cert.m_safe :        -- M.safe
     ∀ m' s', A2.Steps P (A2.emptyMem n) entry (.ok m' s') → ¬ A2.Stuck P m' s'
@@ -167,6 +167,15 @@ bound. The proofs are one line each: `C.cert_safe`, `C.cert_leak_end` and
 `A2.no_leak_end` and `A2.no_leak_panic` for any program whose verdict is
 `true`. The statements use A2's semantics only (`Steps`, `Stuck`,
 `emptyMem`, `Mem.alloc`, `Mem.blk`).
+
+What the kernel runs is `K.certOK2B` (`formal/K/`), the same checker written
+for its evaluator: a branch that does not run is one name and not its whole
+text, and a fold's value is reduced once. `K.certOK2B_eq` says that the two
+are equal, on the standard axioms, and `K.certOK2B_of` takes the second's
+answer to the first. Every check of Claims.lean and Elab.lean under the
+profile `kernel` is decided so; it takes about half the time and half the
+memory (`formal/K/Pass.lean` says how the forms are made, and why nothing
+there is trusted).
 
 **Any run.** The core IR records what a program does with memory, not the
 numbers it computes. The translation writes every number the IR does not
@@ -281,7 +290,7 @@ assumed functions are well-typed (`C.AssumedOK A P'`: each has `FnOK P'`
 and `codesOK P'`):
 
 ```lean
-theorem Cert.verdict : C.certOK2BA P assumed entry n = true := by decide +kernel
+theorem Cert.verdict : C.certOK2BA P assumed entry n = true := K.certOK2BA_of (by decide +kernel)
 
 theorem Cert.m_safe :
     ∀ P', C.Completes assumed P P' → C.AssumedOK assumed P' →
@@ -592,9 +601,10 @@ Claims.lean is a pure function of the profile, the program's slot count,
 whether it spawns, whether it assumes functions, and how long each function
 is in Program.lean (`packages/nurl-cert/src/claims.nu`). `verify` writes it again and compares
 the bundle's copy byte for byte, so a statement weakened, a proof replaced
-by `sorry`, or an axiom added is a difference. It imports `Program` and,
-for a threaded program, `C.Cert3`; for a conditional one, `C.Complete` or
-`C.Complete3`. It ends with `#print axioms` of each claim.
+by `sorry`, or an axiom added is a difference. It imports `Program` and
+`K.Cert`, or `K.Cert3` for a program with threads or globals; under the
+`fast` profile, the module of the checker itself (`C.Cert3`, `C.Complete`,
+`C.Complete3`, `C.CertG`). It ends with `#print axioms` of each claim.
 
 The kernel keeps what it has reduced until a declaration is done, so one
 theorem about a large program takes the memory of all its functions. The
@@ -605,8 +615,8 @@ is therefore stated a range of functions at a time, about 32 KB each
 same:
 
 ```lean
-theorem fns1 : C.AllTo (C.fnAtB P) 36 := C.AllTo.zero.step 36 (by decide +kernel)
-theorem fns2 : C.AllTo (C.fnAtB P) 56 := fns1.step 20 (by decide +kernel)
+theorem fns1 : C.AllTo (C.fnAtB P) 36 := C.AllTo.zero.step 36 (K.fnsB_of (by decide +kernel))
+theorem fns2 : C.AllTo (C.fnAtB P) 56 := fns1.step 20 (K.fnsB_of (by decide +kernel))
 theorem verdict : C.certOK2B P entry 1 = true := by
   rw [C.certOK2B, C.progOK2B_of fns2 (by decide +kernel)]
   decide +kernel
@@ -622,11 +632,12 @@ Program.lean (`cert_elab_lean`, `packages/nurl-cert/src/claims.nu`):
 
 ```lean
 import Program
-import C.Elab
+import K.Elab
 namespace Cert
-noncomputable def ir : C.Elab.IR := [ … ]   -- nurl-cert words of Program.core
+noncomputable def ir1 : C.Elab.IR := [ … ]          -- nurl-cert words of Program.core,
+noncomputable def ir : C.Elab.IR := K.b32 … ir1     -- 32 lines a definition
 theorem «elab» : C.Elab.elabIR ir = some (P, entry) :=
-  C.Elab.elabIs_sound _ _ _ (by decide +kernel)
+  C.Elab.elabIs_sound _ _ _ (K.elabIs_of (by decide +kernel))
 end Cert
 #print axioms Cert.«elab»
 ```

@@ -29,7 +29,9 @@ flowchart LR
   definitions over the core IR's words. For a program in its subset the
   bundle's `Elab.lean` proves, by `decide +kernel`, that `elabIR` of the
   words is exactly `Program.lean`'s term (`Cert.elab`, through
-  `C.Elab.elabIs_sound`). The claims are then about the term the kernel
+  `C.Elab.elabIs_sound`). What the kernel evaluates is a second form of
+  `elabIR` that `formal/K/` writes for it, proved equal to the first
+  (`K.elabIs_eq`; [`CERTIFICATE.md`](CERTIFICATE.md)). The claims are then about the term the kernel
   built from Program.core, and the translator is out of the trusted path.
   Threads use `C.Elab.elabIR3`, conditional certificates
   `C.Elab.elabIRCond` and `C.Elab.elabIR3Cond`, which build the stubs from
@@ -66,6 +68,11 @@ two hex digits each, so 256^k + Σ bᵢ·256^i for its k bytes.
 `C.Elab.wordOf` reads it back into the bytes (`C.Elab.wordOf_encB`, for
 every list of bytes): there is no escaping, and the file is ASCII. A core
 IR with a NUL byte has no words, and its bundle no Elab.lean.
+
+Elab.lean has the same list written with names for lines of one to eight
+words and for 32 lines (`K.l3 a b c` is `[a, b, c]`, `K.b32`:
+`formal/K/Words.lean`), 32 lines a definition: with a pair of brackets and a
+type for every word, Lean spent as long on the list as on its numbers.
 
 The words leave out lines `elabIR` provably does not read, so that it
 answers the same on the words as on every line:
