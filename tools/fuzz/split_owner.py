@@ -59,6 +59,10 @@ SOURCES = {
     "element": ": ( Vec E ) h ( vec_new [E] ) ( vec_push [E] h ( mk ) ) : ~ E x ( vec_at [E] h 0 ) #",
     "payload": ": ( Vec E ) h ( vec_new [E] ) ( vec_push [E] h ( mk ) ) : ?E o ( vec_pop [E] h ) ?? o { T got → { : ~ E x got # } F → {} }",
     "field": ": W w @ W { ( mk ) 2 } : ~ E x . w e #",
+    "cursor": ": E g ( mk ) : ~ E w g : ~ E x w #",
+    "call": ": E g ( mk ) : ~ E x ( same g ) #",
+    "join": ": E g ( mk ) : E h ( mk ) : ~ E x ? > ( vec_len [E] out ) 5 h g #",
+    "param": ": ~ E x p #",
 }
 FIRST = "= . x under ( string_from `the first one changed, long enough for the heap` )"
 SECOND = "= . x other ( string_from `the second one changed, long enough for the heap` )"
@@ -105,49 +109,59 @@ USES.update({
     "by-join": ": E y ? > ( vec_len [E] out ) 5 ( mk ) x " + Y,
     "in-loop": ": ~ i p 0 ~ < p 2 { : E y x %s = . x under %s = p + p 1 }" % (Y, CHANGED),
 })
-# What is handed back: the type, the literal around y, and how to look at it.
-RETURNS = {
-    "ret": ("E", "y", "( show r )"),
-    "ret-literal": ("W", "@ W { y 3 }", "( show . r e )"),
-    "ret-option": ("?E", "@ ?E { T y }", "?? r { T e → ( show e ) F → {} }"),
-    "ret-nested": ("X", "@ X { @ W { y 3 } 4 }", "( show . . r w e )"),
-    "ret-enum": ("V", "@ V { A y }", "?? r { A e → ( show e ) Nil → {} }"),
+# What is handed back: the type, the literal around a name `N` of the value, and how to
+# look at it.
+OF_RETURN = {
+    "ret": ("E", "N", "( show r )"),
+    "ret-literal": ("W", "@ W { N 3 }", "( show . r e )"),
+    "ret-option": ("?E", "@ ?E { T N }", "?? r { T e → ( show e ) F → {} }"),
+    "ret-nested": ("X", "@ X { @ W { N 3 } 4 }", "( show . . r w e )"),
+    "ret-enum": ("V", "@ V { A N }", "?? r { A e → ( show e ) Nil → {} }"),
 }
+RETURNS = {n + "-" + u: (ty, NAMES[n], v, look) for n in NAMES for u, (ty, v, look) in OF_RETURN.items()}
 
 
 # The forms that read a name whose value went, or may have gone, to another: refused.
 ALL = tuple(SOURCES)
+BORROWED = ("element", "call", "param")
 REFUSED = {
     "back": ALL, "y-store": ALL,
-    "x-and-x": ("binding", "element", "literal", "payload"), "z-and-x": ("binding", "element", "literal", "payload"),
-    "y-and-x": ("element", "payload"), "x-store": ("element", "field", "payload"), "z-store": ("element", "field", "payload"),
-    "x-sink": ("element",), "y-sink": ("element",), "z-sink": ("element",), "own-field-sink": ("element",),
+    "x-sink": BORROWED, "y-sink": BORROWED, "z-sink": BORROWED, "own-field-sink": BORROWED,
+    "x-store": ("element", "payload", "field", "call", "join"), "z-store": ("element", "payload", "field", "call", "join"),
+    "x-and-x": tuple(s for s in ALL if s != "field"), "z-and-x": tuple(s for s in ALL if s != "field"),
+    "y-and-x": BORROWED + ("payload",),
+    "x-assign": ("param",), "y-assign": ("param",), "z-assign": ("param",),
     "y-slice": ("payload",), "y-twice": ("payload",), "in-loop": ("payload",),
 }
 
 
-def refused(source, write, use):
+def refused(source, write, use, where):
     # (A name is not read after the field it views was replaced a second time.)
     if use == "first-later" and FIRST in WRITES[write] or use == "second-later" and SECOND in WRITES[write]:
+        return True
+    # (…nor a parameter's value stored where the closure that was lent it ends later.)
+    if source == "param" and where == "closure" and use in ("x-store", "z-store"):
         return True
     return source in REFUSED.get(use, ())
 
 
 def function(source, write, use, where, name):
-    """One line: `@ name ( Vec E ) out → v`, which does it all, or None."""
+    """One line: `@ name ( Vec E ) out → v`, which does it all. `p` is a value of its caller's."""
     body = OWNED if source == "owned" else SOURCES[source]
     if use in RETURNS:
-        ty, value, look = RETURNS[use]
+        ty, named, value, look = RETURNS[use]
+        body = body.replace("#", "%s %s^ %s" % (WRITES[write], named, value.replace("N", use[0])))
         if source == "payload":
-            return None
-        body = body.replace("#", "%s : E y x ^ %s" % (WRITES[write], value))
+            body += " ^ " + value.replace("N", "( mk )")
         if where == "closure":
-            return "@ %s ( Vec E ) out → v { : ( @ %s ) go \\ → %s { %s } : %s r ( go ) %s }\n" % (name, ty, ty, body, ty, look)
-        return "@ %s_of → %s { %s } @ %s ( Vec E ) out → v { : %s r ( %s_of ) %s }\n" % (name, ty, body, name, ty, name, look)
+            return "@ %s ( Vec E ) out → v { : E p ( mk ) : ( @ %s ) go \\ → %s { %s } : %s r ( go ) %s ( show p ) }\n" % (name, ty, ty, body, ty, look)
+        return "@ %s_of ( Vec E ) out E p → %s { %s } @ %s ( Vec E ) out → v { : E p ( mk ) : %s r ( %s_of out p ) %s ( show p ) }\n" % (
+            name, ty, body, name, ty, name, look)
     body = body.replace("#", WRITES[write] + " " + USES[use])
     if where == "closure":
-        body = ": ( @ v ) go \\ → v { %s } ( go )" % body
-    return "@ %s ( Vec E ) out → v { %s }\n" % (name, body)
+        body = ": E p ( mk ) : ( @ v ) go \\ → v { %s } ( go )" % body
+        return "@ %s ( Vec E ) out → v { %s ( show p ) }\n" % (name, body)
+    return "@ %s_of ( Vec E ) out E p → v { %s } @ %s ( Vec E ) out → v { : E p ( mk ) ( %s_of out p ) ( show p ) }\n" % (name, body, name, name)
 
 
 def program(source, write, where, uses, out):
@@ -155,10 +169,8 @@ def program(source, write, where, uses, out):
     got, todo = {}, []
     lines = {}
     for u in uses:
-        f = function(source, write, u, where, "f_" + u.replace("-", "_"))
-        if f:
-            lines[u] = f
-            todo.append(u)
+        lines[u] = function(source, write, u, where, "f_" + u.replace("-", "_"))
+        todo.append(u)
     base = os.path.join(out, "%s.%s.%s" % (source, write, where))
     env = dict(os.environ, NURL_STDLIB=ROOT)
     while todo:
@@ -195,7 +207,8 @@ def program(source, write, where, uses, out):
     r = run()
     if r.returncode == 0:
         parts = re.split(r"^== (.*)\n", r.stdout, flags=re.M)
-        got.update((u, "text " + t) for u, t in zip(parts[1::2], parts[2::2]) if u != "end")
+        said = dict(zip(parts[1::2], parts[2::2]))
+        got.update((u, "text " + said[u] if u in said and "end" in said else "FAIL it ran, and printed nothing of this form") for u in todo)
     else:
         # (One of them at least: each alone.)
         for k, u in enumerate(todo):
@@ -234,7 +247,7 @@ def main():
             got = {(*g, u): v for g, j in jobs.items() for u, v in j.result().items()}
     count, bad = collections.Counter(), 0
     for (s, w, h, u), v in sorted(got.items()):
-        if s == "owned":
+        if s == "owned" and not v.startswith("FAIL"):
             continue
         kind, wrong = v.split(" ", 1)[0], ""
         right = got["owned", w, h, u]
@@ -243,7 +256,7 @@ def main():
             if right.startswith("text") and v != right:
                 wrong = "prints other texts than where x owns its value: %r, not %r" % (v[5:], right[5:])
         elif kind == "refused":
-            if not refused(s, w, u):
+            if not refused(s, w, u, h):
                 wrong = "newly refused: " + v[8:]
         else:
             wrong = v[5:]

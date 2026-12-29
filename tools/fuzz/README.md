@@ -118,7 +118,7 @@ the programs.
 After `: ~ E x g  = . x under ( mk )` the new field is `x`'s and the others are
 still `g`'s. Each way `x` can come to view a value, by each choice of fields that are
 given a new value, on every run or some, by everything that can take the value on,
-through `x` or through a further name of it, in a function and in a closure: 4640
+through `x` or through a further name of it, in a function and in a closure: 9936
 forms. Each has to run clean under the sanitizers and print the texts it prints
 where `x` owns its value to begin with, or be refused and listed in the script.
 `--only REGEX` runs some of it, and `--keep DIR` keeps the programs.
