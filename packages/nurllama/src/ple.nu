@@ -13,6 +13,11 @@
 //   ( ple_take r at )              → ?Vec u  the chunk at `at`, waited for
 //                                    (F: it will not come)
 //
+//   ( ple_asker gg tab rb )        → PleAsker   a decode step's, read by a
+//                                    thread while the step's first layers run
+//   ( ple_asker_want a ids )       these rows next: nobody waits
+//   ( ple_asker_get a )            → Vec u  the last ones wanted, waited for
+//
 // Dropped, a reader stops: the chunk its thread is at is the last.
 
 $ `stdlib/core/vec.nu`
@@ -164,4 +169,55 @@ $ `deps/gguf/src/gguf.nu`
         }
     }
     ^ @ ?( Vec u ) { F }
+}
+
+// A thread that gathers the rows it is asked for. Sixteen rows take some
+// 400 µs, most of it the disk's: who knows a token's rows before the kernels
+// need them asks at once. `ids` the last ones asked for, `due` the answers
+// still to come, theirs the last.
+: PleAsker { ( Channel ( Vec i ) ) ask ( Channel ( Vec u ) ) got ( Vec i ) ids i due b on }
+
+@ ple_asker0 → PleAsker { ^ @ PleAsker { ( chan_new [( Vec i )] ) ( chan_new [( Vec u )] ) ( vec_new [i] ) 0 F } }
+
+% Drop PleAsker {
+    @ drop PleAsker a → v { ( chan_close [( Vec i )] . a ask ) }
+}
+
+@ ple_asker Gguf gg i tab i rb → PleAsker {
+    : ~ PleAsker a ( ple_asker0 )
+    : ( Channel ( Vec i ) ) ask ( Channel_share [( Vec i )] . a ask )
+    : ( Channel ( Vec u ) ) got ( Channel_share [( Vec u )] . a got )
+    : Gguf g ( Gguf_share gg )
+    : ( @ v ) body \ → v {
+        : ~ b more T
+        ~ more {
+            ?? ( chan_recv [( Vec i )] ask ) {
+                T ids → { = more ( chan_send [( Vec u )] got ( ple_gather g tab ids rb ) ) }
+                F → { = more F }
+            }
+        }
+        ( chan_close [( Vec u )] got )
+    }
+    ?? ( thread_spawn_owned body ) {
+        T th → { ( thread_detach th ) = . a on T }
+        F _ → {}
+    }
+    ^ a
+}
+
+// Rows `ids` are wanted next (asked for already: nothing to do).
+@ ple_asker_want inout PleAsker a ( Vec i ) ids → v {
+    ? & > . a due 0 ( vec_eq [i] . a ids ids \ i x i y → b { ^ == x y } ) { ^ } {}
+    = . a ids ( vec_clone [i] ids )
+    ? ( chan_send [( Vec i )] . a ask ( vec_clone [i] ids ) ) { = . a due + . a due 1 } { = . a on F }
+}
+
+// The rows wanted last. F: the thread is gone.
+@ ple_asker_get inout PleAsker a → ?( Vec u ) {
+    : ~ ? ( Vec u ) r @ ?( Vec u ) { F }
+    ~ > . a due 0 {
+        = r ( chan_recv [( Vec u )] . a got )
+        = . a due - . a due 1
+    }
+    ^ r
 }
