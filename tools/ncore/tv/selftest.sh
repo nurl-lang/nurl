@@ -1496,6 +1496,35 @@ for l in 0:200 1:020; do
   lends1 of_chosen "${l%%:*}" "${l#*:}" ""
   lends1 of_chosen "${l%%:*}" "${l#*:}" 's/^  br i1 \(%r[0-9]*\), label %\([a-z_0-9]*\), label %\([a-z_0-9]*\)/  br i1 \1, label %\3, label %\2/'
 done
+# (AGORA-2006) A value the function owns, or its pointer, put in the heap and freed out of it,
+# and released where it was too; a word of the heap freed that was read before is none of it
+OWM="$D/part_of_an_owned_value_in_other_memory.nu"
+for f in eat own; do
+  ed1 "a_value_of_its_own_in_${f}" "$OWM" "__nurl_fn.$f" "$ONE" ""
+  owm1() { ed1 "$1_in_${f}" "$OWM" "__nurl_fn.$f" "${3:-validated 0,}" 's/^  %r[0-9]* = call i64 @__nurl_fn.string_len(%String \(%r[0-9]*\))/&\n  %zh = call i8* @nurl_alloc(i64 8)\n'"$2"'\n  call void @nurl_free(i8* %zh)/'; }
+  owm1 its_pointer_freed_out_of_a_block '  %zb = extractvalue %String \1, 0\n  store i8* %zb, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)'
+  owm1 its_value_freed_out_of_a_block '  store %String \1, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)'
+  owm1 its_value_freed_in_a_part_out_of_a_block '  store %String \1, ptr %zh\n  %zv = load %String, ptr %zh\n  %zl = extractvalue %String %zv, 0\n  call void @nurl_free(i8* %zl)'
+  owm1 an_old_word_freed_out_of_a_block '  %zl = load i8*, ptr %zh\n  %zb = extractvalue %String \1, 0\n  store i8* %zb, ptr %zh\n  call void @nurl_free(i8* %zl)' "$ONE"
+done
+ed1 a_fresh_value_in_a_slot_and_in_a_block "$OWM" __nurl_fn.own "validated 0," 's/^  store %String \(%r[0-9]*\), %String\* .*/&\n  %zh = call i8* @nurl_alloc(i64 8)\n  store %String \1, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
+# (AGORA-1990) A value handed over in an enum's word: its flag left up (released as well),
+# released beside the enum, put into two words, or into none with its flag down
+EWD="$D/values_in_an_enums_word.nu"
+for f in words local fresh two temp; do ed1 "a_value_in_an_enum_s_word_in_${f}" "$EWD" "__nurl_fn.$f" "$ONE" ""; done
+ed1 a_value_in_an_enum_s_word_with_its_flag_up_in_words "$EWD" __nurl_fn.words "$MIS" '/^  store i1 0, i1\* %r2/d'
+ed1 a_value_in_an_enum_s_word_with_its_flag_down_and_no_enum "$EWD" __nurl_fn.words "validated 0," 's/^  ret %P %r20/  ret %P %r7/'
+ed1 a_value_in_an_enum_s_word_released_on_the_way_out "$EWD" __nurl_fn.local "validated 0," 's/^  ret /  call void @__dropif_String(i1 true, ptr %r5)\n&/'
+ed1 a_fresh_value_in_an_enum_s_word_released_too "$EWD" __nurl_fn.fresh "validated 0," 's/^  ret /  call void @__nurl_fn.drop__String(%String %r4)\n&/'
+ed1 a_fresh_value_in_two_words "$EWD" __nurl_fn.two "validated 0," 's/i64 %r18, 2$/i64 %r9, 2/'
+ed1 a_fresh_value_in_an_enum_s_word_released_twice "$EWD" __nurl_fn.temp "validated 0," 's/^  ret /  call void @__dropifv_String(i1 true, %String %r3)\n&/'
+# …put where the variant has no such value, or a number there in its place; and a literal
+# lent to a call and never released, an enum's or a struct's
+ed1 a_value_in_a_word_its_variant_has_not "$EWD" __nurl_fn.fresh "validated 0," 's/zeroinitializer, i64 1, 0/zeroinitializer, i64 0, 0/'
+ed1 a_value_in_another_word_than_its_variant_s "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %r9, 2/'
+ed1 a_number_in_the_word_of_a_value "$EWD" __nurl_fn.fresh "validated 0," 's/i64 %r9, 1$/i64 %.k, 1/'
+ed1 an_enum_with_a_value_in_its_word_never_dropped "$EWD" __nurl_fn.temp "$MIS" '/@__dropifv_Txt(/d'
+ed1 an_enum_with_a_value_in_its_word_dropped_twice "$EWD" __nurl_fn.temp "validated 0," 's/^  call void @__dropifv_Txt.*/&\n&/'
 # (AGORA-1974) A slot read with nothing stored in it, on every path or on one alone (the
 # way past both arms of a match on one bit is none: `more`)
 NOV="validated 0, unsupported 1, mismatch 0"
@@ -1516,6 +1545,7 @@ ed1 a_parameter_s_bytes_made_a_number_and_freed "$VWS" __nurl_fn.twice "$NOV" "$
 ed1 a_parameter_s_bytes_kept_in_a_block_and_freed "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zb, ptr %zh\n  store i8* %zh, i8** %zs\n  %zl = load i8*, ptr %zh\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_parameter_s_bytes_read_out_of_a_block_by_another_address "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zb, ptr %zh\n  store i8* %zh, i8** %zs\n  %zg = load i8*, i8** %zs\n  %zl = load i8*, ptr %zg\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_parameter_s_memory_read_out_of_a_block_and_dropped "$VWS" __nurl_fn.twice "$NOV" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zc = extractvalue %String \2, 0\n  %zh = call i8* @nurl_alloc(i64 8)\n  store i8* %zc, ptr %zh\n  %zl = load i8*, ptr %zh\n  call void @nurl_vec_drop(i8* %zl, ptr null, i64 1)\n  call void @nurl_free(i8* %zh)/'
+ed1 a_parameter_s_bytes_stored_by_a_slot_s_address_read_back "$VWS" __nurl_fn.twice "$NOV" "$LNT"'  store i8* null, i8** %zs\n  %zh = call i8* @nurl_alloc(i64 8)\n  store ptr %zs, ptr %zh\n  %za = load ptr, ptr %zh\n  store i8* %zb, i8** %za\n  %zl = load i8*, i8** %zs\n  call void @nurl_free(i8* %zl)\n  call void @nurl_free(i8* %zh)/'
 ed1 a_block_with_a_number_in_it_freed "$VWS" __nurl_fn.twice "$ONE" 's/^  \(%r[0-9]*\) = call i64 @__nurl_fn.len(%String \(%r[0-9]*\))/&\n  %zh = call i8* @nurl_alloc(i64 8)\n  store i64 \1, ptr %zh\n  %zl = load i64, ptr %zh\n  call void @nurl_free(i8* %zh)/'
 # …by an instruction with a tab where nurlc has a space, or by an answer that is another
 # call's
@@ -1593,6 +1623,7 @@ mut1() {  # mut1 <program> <functions> [<lines>]
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
 mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
+mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
