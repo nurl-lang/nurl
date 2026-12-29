@@ -200,6 +200,26 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (no CUDA device)"; else
         "$NL" --mtp "$WORK/dflash.gguf" run "$WORK/f32.gguf" "${!P}" -n 400 --temp 0 --ctx 2048 > "$WORK/b" 2>"$WORK/err"; rb=$?
         [ "$ra$rb" = 00 ] && [ -s "$WORK/a" ] && cmp -s "$WORK/a" "$WORK/b" && grep -q 'draft model .* on ' "$WORK/err" && ok "prompt $w: 400 tokens with drafts, the same text" || bad "prompt $w: another text with drafts"
     done
+    # (a conversation goes on: as much of it is still there after a reply whose
+    # last drafts were refused as after one without drafts, the reply included)
+    for d in off "$WORK/dflash.gguf"; do
+        PORT=$((20000 + RANDOM % 20000)); NURLLAMA_HOME="$WORK/home" "$NL" --mtp "$d" serve "$WORK/f32.gguf" --port $PORT --ctx 4096 >/dev/null 2>&1 & SRV=$!
+        for i in $(seq 100); do curl -s -m 1 "localhost:$PORT/api/tags" >/dev/null && break; sleep 0.1; done
+        "$PY" - $PORT "$P3" <<'PYEOF'
+import json, sys, urllib.request
+ms = [dict(role="user", content=sys.argv[2])]
+out = []
+for t in range(4):
+    r = urllib.request.Request("http://localhost:%s/v1/chat/completions" % sys.argv[1], json.dumps(dict(messages=ms, max_tokens=37 + t, temperature=0)).encode(), {"content-type": "application/json"})
+    o = json.load(urllib.request.urlopen(r, timeout=60))
+    ms += [o["choices"][0]["message"], dict(role="user", content="Go on, turn %d." % t)]
+    out.append((o["usage"]["prompt_tokens"], o["usage"]["prompt_tokens_details"]["cached_tokens"]))
+print(out)
+PYEOF
+        kill -9 $SRV; wait $SRV 2>/dev/null
+    done > "$WORK/turns"
+    cat "$WORK/turns" | sed 's/^/    (prompt, still there): /'
+    [ "$(sort -u "$WORK/turns" | wc -l)" = 1 ] && [ "$(wc -l < "$WORK/turns")" = 2 ] && ok "a conversation's turns with drafts: as much still there as without" || bad "a conversation's turns with drafts"
 fi
 
 echo "[5/5] the chat dialect"

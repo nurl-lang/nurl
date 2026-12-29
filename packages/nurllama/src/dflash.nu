@@ -155,6 +155,8 @@ $ `kernels.nu`
     ? | < top 1 > top most { ^ ( string_from `its selector takes more candidates than nurllama gives, or none` ) } {}
     : i block ( __df_i g2 `block_size` 0 )
     ? | < block 2 > block DF_BLOCK_MAX { ^ ( string_from `it drafts blocks of a size nurllama does not run` ) } {}
+    // (a verified block's hidden states are handed over at once: `in`)
+    ? < ( __df_i g2 `attention.sliding_window` 2048 ) block { ^ ( string_from `it attends fewer positions than it drafts` ) } {}
     ^ ( string_new )
 }
 
@@ -179,7 +181,7 @@ $ `kernels.nu`
             }
             : i ne ( __df_i g `embedding_length` 0 )
             : i win ( __df_i g `attention.sliding_window` 2048 )
-            : i kvd * ( __df_i g `attention.head_count_kv` 0 ) ( __df_i g `attention.key_length` 0 )
+            : i kvd * ( __df_i g `attention.head_count_kv` ( __df_i g `attention.head_count` 0 ) ) ( __df_i g `attention.key_length` 0 )
             = t + t * * * 4 win ne ( vec_len [i] ( df_taps g ) )
             = t + t * * * 4 ( __df_cap win ) kvd ( __df_i g `block_count` 0 )
             // (rows of a chunk: some eight of the residual's width, two of
@@ -200,6 +202,7 @@ $ `kernels.nu`
             : i bl ( gguf_type_blck gt )
             : i sz ( gguf_type_size gt )
             ? | | < bl 1 != 0 % cols bl != 0 % . t d0 bl { ^ ( lk_w_none ) } {}
+            ? | < c0 0 > + c0 cols . t d0 { ^ ( lk_w_none ) } {}
             : i rb * / . t d0 bl sz
             : i cb * / cols bl sz
             : i nb * cb . t d1

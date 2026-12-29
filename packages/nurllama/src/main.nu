@@ -1495,6 +1495,7 @@ $ `stdlib/core/slice.nu`
                 ? >= ( vec_len [i] ids ) ( llm_n_ctx m ) { ( nurl_eprintln `drafts: the prompt is longer than the context` ) ^ 1 } {}
                 ( llm_prefill_range m ids 0 last 0 )
                 : ( Vec i ) dr ( llm_df_draft m ( vec_at [i] ids last ) last )
+                ? == ( vec_len [i] dr ) 0 { ( nurl_eprintln `drafts: the draft model failed` ) ^ 1 } {}
                 : ~ i k 0
                 ~ < k ( vec_len [i] dr ) { ? > k 0 { ( nurl_print ` ` ) } {} ( nurl_print_int ( vec_at [i] dr k ) ) = k + k 1 }
                 ( nurl_print `\n` )

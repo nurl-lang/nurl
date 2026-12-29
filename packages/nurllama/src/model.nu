@@ -13774,6 +13774,8 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_spec_rollback inout LlmImpl m i pos0 i keep i count → b {
     : ~ b ok T
+    // (the sequence ends at the last position kept: what a snapshot is of)
+    ? & ! . m hybrid < keep - count 1 { = . m kpos + + pos0 keep 1 } {}
     // (where the kernels can start from a slot, the next evaluation does —
     // no 150 MB copy)
     ? & & . m hybrid < keep - count 1 ( __lm_sin_ok m ) {
