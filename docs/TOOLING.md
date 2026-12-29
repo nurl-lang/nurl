@@ -87,7 +87,7 @@ The fence's info string says what the block is:
 |---|---|
 | ```` ```nurl ```` | must compile |
 | ```` ```nurl expect-error="TEXT" ```` | must be rejected, and every error in it must contain one of the TEXTs (repeatable) — the documented diagnostic is pinned, so a reworded message fails the doc that quotes it |
-| ```` ```nurl expect-warning="TEXT" ```` | must compile and warn with TEXT |
+| ```` ```nurl flags="--lint" expect-warning="TEXT" ```` | must compile and warn with TEXT; only `--lint` warns |
 | ```` ```nurl flags="--strict-borrowck" ```` | extra `nurlc` flags |
 | ```` ```nurl params="T a U b" ```` | the statements are the body of a function taking these parameters — the snippet's free names, of any type, with nothing to construct |
 | ```` ```nurl unsafe ```` | the wrapper function is `unsafe` (raw pointers, FFI) |

@@ -187,7 +187,12 @@ one() {
     NURL_COMPILE_QUIET=1 "$ROOT/unikernel/compile_nu.sh" "$src" "$work/$name.ll" "$work"
     case $? in
         0) ;;
-        3) echo "SKIP $name (does not compile standalone)"; return 0 ;;
+        3) # (an error in the socket layer compiled in with it is ours, but for a
+           # function of its that the test declares as C's)
+           if grep "$ROOT/unikernel/.*: error:" "$work/compile.err" | grep -qv 'is the C function declared at'; then
+               echo "FAIL $name (the socket layer does not compile: $(grep -m1 -o 'unikernel/.*: error: .*' "$work/compile.err" | cut -c1-160))"; return 0
+           fi
+           echo "SKIP $name (does not compile standalone)"; return 0 ;;
         *) echo "SKIP $name (IR would not compile)"; return 0 ;;
     esac
     if ! clang -nostdlib -static -o "$work/$name" "$work/$name.o" \
