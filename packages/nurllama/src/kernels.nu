@@ -232,9 +232,36 @@ if (tid == 0) { ST(y, yoff + b * rows + r, LD(red4, 0) + LD(red4, 1) + LD(red4, 
 }
 
 // The body of a __lk_warp kernel (what __lk_warp wraps), recovered from it.
+// (eight products' values are read before the first is added: a lane that read,
+// added and read again waited 64 times in a row of 2048)
 @ __lk_mv_f32_w → String {
-    ^ ( __lk_warp `    long long w0 = woff + r * cols;
-    for (long long c = lane; c < cols; c += 32) { acc += LD(W, w0 + c) * LD(x, x0 + c); }` )
+    : ~ String o ( string_from `    long long w0 = woff + r * cols;
+    long long c = lane;
+    for (; c + 224 < cols; c += 256) {
+` )
+    : ~ i k 0
+    ~ < k 8 {
+        : String t ( string_from `        float a@ = LD(W, w0 + c + #);
+        float b@ = LD(x, x0 + c + #);
+` )
+        : ~ String at ( string_new )
+        ( string_push_int at * 32 k )
+        : ~ String ks ( string_new )
+        ( string_push_int ks k )
+        ( string_push_str o ( string_data ( string_replace ( string_replace t `@` ( string_data ks ) ) `#` ( string_data at ) ) ) )
+        = k + k 1
+    }
+    ( string_push_str o `        acc += a0 * b0;
+        acc += a1 * b1;
+        acc += a2 * b2;
+        acc += a3 * b3;
+        acc += a4 * b4;
+        acc += a5 * b5;
+        acc += a6 * b6;
+        acc += a7 * b7;
+    }
+    for (; c < cols; c += 32) { acc += LD(W, w0 + c) * LD(x, x0 + c); }` )
+    ^ ( __lk_warp ( string_data o ) )
 }
 
 // The same for a chunk of positions: a warp takes four rows by eight of
@@ -2517,11 +2544,12 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
     : i btr ( __lk_bq_r nbt )
     : i wgb * / + rows - btr 1 btr ngr
     // (a row of 64+ superblocks: eight warps share it — 828 -> 888 GB/s on
-    // a 27B model's 5120 × 17408 down projection)
-    : i P ? >= cols 16384 8 4
+    // a 27B model's 5120 × 17408 down projection; one of fewer than four has
+    // no work for four)
+    : i P ? >= cols 16384 8 ? < cols 1024 / cols 256 4
     : i bthr * 32 P
     : String bn ( string_from ? == gt 12 `nl_bq_q4_k_` ? == gt 13 `nl_bq_q5_k_` ? == gt 14 `nl_bq_q6_k_` ? == gt 8 `nl_bq_q8_0_` `nl_bq_iq4_xs_` )
-    ? == P 8 { ( string_push_str bn `w8_` ) } {}
+    ? != P 4 { ( string_push_str bn `w` ) ( string_push_int bn P ) ( string_push_str bn `_` ) } {}
     ? acc { ( string_push_str bn `a_` ) } {}
     ( string_push_int bn nbt ) ( string_push_str bn `r` ) ( string_push_int bn btr )
     ? == gt 12 { ^ ( _lk_rec kit c ( string_data bn ) ( string_data ( __lk_bq_qk P acc F nbt ) ) wgb bthr plan ) } {}
@@ -5886,6 +5914,49 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     : String pnp2 ( _lk_pscalar c2 `npos0` npos0 1 1 )
     ( gk_call_i64 c2 `causal` causal ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `minspan` g_lk_fa_span )
     ? sel { ( gk_call_dev_in c2 `IDX` idx ) ( gk_call_i64 c2 `lmax` lmax ) } {}
+    // (CUDA: a block a head. What the splits weigh is the same for all its
+    // values: worked out once, in shared memory; and each value is read four
+    // splits ahead of its sum, which is added up in the splits' order)
+    ? & & & sel != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) <= hd 256 <= ns 512 {
+        ^ ( _lk_rec kit c2 `nl_fattn_join_sb` ( string_data ( string_concat pnp2 ( string_from `SHARED_F(ms, 512);
+SHARED_F(ls, 512);
+long long d = tid;
+long long bh = bid;
+long long b = bh / nh;
+long long base = bh * nsplit * (hd + 2);
+long long npos = causal != 0 ? npos0 + b : npos0;
+long long lo = (window > 0 && npos - window > 0) ? (npos - window) : 0;
+long long cnt = (long long)LD(IDX, b * (lmax + 1));
+long long nk = cnt > 0 ? cnt : npos - lo;
+long long span = (nk + nsplit - 1) / nsplit;
+span = span < minspan ? minspan : span;
+long long used = (nk + span - 1) / span;
+used = used < 1 ? 1 : (used > nsplit ? nsplit : used);
+for (long long s = tid; s < used; s += 256) {
+    ST(ms, s, LD(part, base + s * (hd + 2)));
+    ST(ls, s, LD(part, base + s * (hd + 2) + 1));
+}
+SYNC();
+if (d < hd) {
+    float mx = -1e30f;
+    for (long long s = 0; s < used; s++) { mx = fmaxf(mx, LD(ms, s)); }
+    float sum = 0.0f;
+    float acc = 0.0f;
+    for (long long s = 0; s < used; s += 4) {
+        float p0 = LD(part, base + s * (hd + 2) + 2 + d);
+        float p1 = s + 1 < used ? LD(part, base + (s + 1) * (hd + 2) + 2 + d) : 0.0f;
+        float p2 = s + 2 < used ? LD(part, base + (s + 2) * (hd + 2) + 2 + d) : 0.0f;
+        float p3 = s + 3 < used ? LD(part, base + (s + 3) * (hd + 2) + 2 + d) : 0.0f;
+        for (int q = 0; q < 4 && s + q < used; q++) {
+            float p = q == 0 ? p0 : (q == 1 ? p1 : (q == 2 ? p2 : p3));
+            float e = LD(ls, s + q) > 0.0f ? expf(LD(ms, s + q) - mx) : 0.0f;
+            sum += LD(ls, s + q) * e;
+            acc += p * e;
+        }
+    }
+    ST(out, bh * hd + d, sum > 0.0f ? acc / sum : 0.0f);
+}` ) ) ) * batch nh 256 plan )
+    } {}
     ? sel {
         ^ ( _lk_ew kit c2 `nl_fattn_join_sel` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
