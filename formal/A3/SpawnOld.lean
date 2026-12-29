@@ -232,7 +232,7 @@ theorem Redex.under_kv_sub {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y
 /-- ... and its catch frames are the old ones, with bodies of the same
     spines, where the hole's statement runs none. -/
 theorem Redex.catchFrames_back {s r : Stmt} {K : Stmt → Stmt} (h : Redex s K r) {y y' : Stmt}
-    (hsp : y.spine = y'.spine) (hcf : y.catchFrames = []) (hcf' : y'.catchFrames = []) :
+    (hsp : y.spine = y'.spine) (hcf : y.catchFrames = []) (_hcf' : y'.catchFrames = []) :
     ∀ x m0 b, (x, m0, b) ∈ (K y).catchFrames →
       ∃ b', (x, m0, b') ∈ (K y').catchFrames ∧ b'.spine = b.spine := by
   induction h with

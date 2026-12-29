@@ -2162,7 +2162,7 @@ theorem Dep.moveTo_cases (y x : Var) (d : Dep) :
   · rename_i h; exact Or.inl ⟨rfl, h⟩
 
 theorem Dep.moveTo_name {y x : Var} {d : Dep} (h : d.kind.isName = true) : d.moveTo y x = d := by
-  unfold Dep.moveTo; rw [if_neg (by rw [h]; simp)]
+  unfold Dep.moveTo; rw [ite_eq_right (by rw [h]; simp)]
 
 theorem mem_rootTo {y x : Var} {ds : List Dep} {d : Dep} :
     d ∈ rootTo y x ds ↔ ∃ d0 ∈ ds, d0.moveTo y x = d := by
@@ -2206,7 +2206,7 @@ theorem rootTo_of_not {y x : Var} {ds : List Dep} (h : ∀ d ∈ ds, d.root ≠ 
   unfold rootTo
   conv => rhs; rw [← List.map_id ds]
   apply List.map_congr_left
-  intro d hd; unfold Dep.moveTo; rw [if_neg (fun hc => h d hd hc.1)]; rfl
+  intro d hd; unfold Dep.moveTo; rw [ite_eq_right (fun hc => h d hd hc.1)]; rfl
 
 /-- ... and where nothing there is a memory dependency on `y`. -/
 theorem rootTo_of_not' {y x : Var} {ds : List Dep} (h : ∀ d ∈ ds, ¬ (d.root = y ∧ d.kind.isName = false)) :
@@ -2214,7 +2214,7 @@ theorem rootTo_of_not' {y x : Var} {ds : List Dep} (h : ∀ d ∈ ds, ¬ (d.root
   unfold rootTo
   conv => rhs; rw [← List.map_id ds]
   apply List.map_congr_left
-  intro d hd; unfold Dep.moveTo; rw [if_neg (h d hd)]; rfl
+  intro d hd; unfold Dep.moveTo; rw [ite_eq_right (h d hd)]; rfl
 
 /-- The roots after a move: those before, or `x`. -/
 theorem roots_rootTo {y x r : Var} {ds : List Dep} (h : r ∈ roots (rootTo y x ds)) : r ∈ roots ds ∨ r = x := by
@@ -2312,7 +2312,7 @@ theorem Dep.moveToL_cases (ys : List Var) (x : Var) (d : Dep) :
   · rename_i h; exact Or.inl ⟨rfl, h⟩
 
 theorem Dep.moveToL_name {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = true) : d.moveToL ys x = d := by
-  unfold Dep.moveToL; rw [if_neg (by rw [h]; simp)]
+  unfold Dep.moveToL; rw [ite_eq_right (by rw [h]; simp)]
 
 theorem Dep.moveToL_of_notName {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = false) :
     d.moveToL ys x = ⟨if d.root ∈ ys then x else d.root, d.kind⟩ := by
@@ -2377,7 +2377,7 @@ theorem rootToL_of_not {ys : List Var} {x : Var} {ds : List Dep} (h : ∀ d ∈ 
   unfold rootToL
   conv => rhs; rw [← List.map_id ds]
   apply List.map_congr_left
-  intro d hd; unfold Dep.moveToL; rw [if_neg (fun hc => h d hd hc.1)]; rfl
+  intro d hd; unfold Dep.moveToL; rw [ite_eq_right (fun hc => h d hd hc.1)]; rfl
 
 /-- ... and where nothing there is a memory dependency on one. -/
 theorem rootToL_of_not' {ys : List Var} {x : Var} {ds : List Dep}
@@ -2385,7 +2385,7 @@ theorem rootToL_of_not' {ys : List Var} {x : Var} {ds : List Dep}
   unfold rootToL
   conv => rhs; rw [← List.map_id ds]
   apply List.map_congr_left
-  intro d hd; unfold Dep.moveToL; rw [if_neg (h d hd)]; rfl
+  intro d hd; unfold Dep.moveToL; rw [ite_eq_right (h d hd)]; rfl
 
 /-- The roots after a move: those before, or `x`. -/
 theorem roots_rootToL {ys : List Var} {x r : Var} {ds : List Dep} (h : r ∈ roots (rootToL ys x ds)) :
@@ -2485,18 +2485,18 @@ def arcKeepCtx (y x : Var) (Γ : Ctx) (t : Ty) : Ctx :=
   setE (arcPre y x Γ) x (arcOwnE t)
 
 @[simp] theorem Dep.arcTo_root_ne {y x : Var} {d : Dep} (h : d.root ≠ y) : d.arcTo y x = d := by
-  unfold Dep.arcTo; exact if_neg (fun h' => h h'.1)
+  unfold Dep.arcTo; exact ite_eq_right (fun h' => h h'.1)
 
 theorem Dep.arcTo_name {y x : Var} {d : Dep} (h : d.kind.isName = true) : d.arcTo y x = d := by
-  unfold Dep.arcTo; exact if_neg (fun h' => by rw [h'.2] at h; cases h)
+  unfold Dep.arcTo; exact ite_eq_right (fun h' => by rw [h'.2] at h; cases h)
 
 theorem Dep.arcTo_cases (y x : Var) (d : Dep) :
     (d.arcTo y x = d ∧ ¬ (d.root = y ∧ d.kind.isName = false)) ∨
       (d.root = y ∧ d.kind.isName = false ∧ d.arcTo y x = ⟨x, .share⟩) := by
   unfold Dep.arcTo
   by_cases h : d.root = y ∧ d.kind.isName = false
-  · exact Or.inr ⟨h.1, h.2, if_pos h⟩
-  · exact Or.inl ⟨if_neg h, h⟩
+  · exact Or.inr ⟨h.1, h.2, ite_eq_left h⟩
+  · exact Or.inl ⟨ite_eq_right h, h⟩
 
 @[simp] theorem Dep.arcTo_isName (y x : Var) (d : Dep) : (d.arcTo y x).kind.isName = d.kind.isName := by
   rcases Dep.arcTo_cases y x d with ⟨h, _⟩ | ⟨_, h2, h⟩ <;> rw [h]; rw [h2]; rfl
@@ -2562,7 +2562,7 @@ theorem Entry.arcTo_path (y x : Var) (E : Entry) : (E.arcTo y x).path = E.path.m
     refine List.map_congr_left fun d hd => ?_
     have := h' d (List.mem_append_left _ hd)
     unfold Dep.arcTo
-    rw [if_neg]; · rfl
+    rw [ite_eq_right]; · rfl
     intro ⟨h1, h2⟩; apply this; simp [h1, h2]
 
 theorem Entry.arcTo_held (y x : Var) (E : Entry) : (E.arcTo y x).held = E.held.map (Dep.arcTo y x) := by
@@ -2577,7 +2577,7 @@ theorem Entry.arcTo_held (y x : Var) (E : Entry) : (E.arcTo y x).held = E.held.m
     refine List.map_congr_left fun d hd => ?_
     have := h' d (List.mem_append_right _ hd)
     unfold Dep.arcTo
-    rw [if_neg]; · rfl
+    rw [ite_eq_right]; · rfl
     intro ⟨h1, h2⟩; apply this; simp [h1, h2]
 
 theorem Entry.arcTo_vdeps (y x : Var) (E : Entry) : (E.arcTo y x).vdeps = E.vdeps.map (Dep.arcTo y x) := by
@@ -2812,37 +2812,37 @@ theorem CtxWF.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : CtxWF (A2.setE Γ x E
       ∃ Er, A2.setE Γ x (E.rootTo y x) q = some Er ∧ Er.mode.isRoot = true := by
     rintro q ⟨Er, hq, hro⟩
     by_cases hqx : q = x
-    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
+    · subst hqx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
       exact ⟨_, rfl, hro⟩
-    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, hro⟩
+    · simp only [A2.setE, upd, ite_eq_right hqx] at hq ⊢; exact ⟨Er, hq, hro⟩
   have hxr : ∃ Er, A2.setE Γ x (E.rootTo y x) x = some Er ∧ Er.mode.isRoot = true :=
     ⟨E.rootTo y x, by simp [A2.setE, upd], by
       rw [Entry.rootTo_mode]; revert hos; cases E.mode <;> simp [Mode.ownSlot, Mode.isRoot]⟩
   have hEx : ∀ v Ev, A2.setE Γ x (E.rootTo y x) v = some Ev → v ≠ x → A2.setE Γ x E v = some Ev :=
-    fun v Ev hv hvx => by simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact hv
+    fun v Ev hv hvx => by simp only [A2.setE, upd, ite_eq_right hvx] at hv ⊢; exact hv
   have hE : A2.setE Γ x E x = some E := by simp [A2.setE, upd]
   refine ⟨fun v Ev hv hl hn q hq => ?_, fun v Ev hv hd hos' hn d hdd hnm => ?_,
     fun v Ev hv ha => ?_, fun v Ev hv hd => ?_⟩
   · by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       rw [Entry.rootTo_vdeps hos] at hq
       rcases roots_rootTo hq with hq | rfl
       · exact hroot _ (h.live v E hE hl hn _ hq)
       · exact hxr
     · exact hroot q (h.live v Ev (hEx v Ev hv hvx) hl hn q hq)
   · by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       rw [Entry.rootTo_vdeps hos] at hdd
       rcases rootTo_mem_cases hdd with ⟨hd', _⟩ | ⟨hdx, _, _⟩
       · exact hroot _ (h.dtor v E hE hd hos' hn d hd' hnm)
       · rw [hdx]; exact hxr
     · exact hroot _ (h.dtor v Ev (hEx v Ev hv hvx) hd hos' hn d hdd hnm)
   · by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       exact h.arm v E hE ha
     · exact h.arm v Ev (hEx v Ev hv hvx) ha
   · by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       exact h.view v E hE hd
     · exact h.view v Ev (hEx v Ev hv hvx) hd
 
@@ -2886,21 +2886,21 @@ theorem NameWF.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : NameWF (A2.setE Γ x
       Er'.live = Er.live ∧ (Er'.held = [] ↔ Er.held = []) ∧ Er'.ty = Er.ty ∧ Er'.mode = Er.mode := by
     intro q Er hq
     by_cases hqx : q = x
-    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
+    · subst hqx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq
       exact ⟨_, rfl, rfl, by simp [rootTo_nil_iff], rfl, rfl⟩
-    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, rfl, Iff.rfl, rfl, rfl⟩
+    · simp only [A2.setE, upd, ite_eq_right hqx] at hq ⊢; exact ⟨Er, hq, rfl, Iff.rfl, rfl, rfl⟩
   intro v Ev hv hl hn d hd b t hk
   have hnm : d.kind.isName = true := by rw [hk]; rfl
   have hd0 : ∃ Ev0, A2.setE Γ x E v = some Ev0 ∧ Ev0.live = true ∧ (Ev0.ty ≠ .int ∨ Ev0.mode = .rootb) ∧
       d ∈ Ev0.vdeps := by
     by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       refine ⟨E, by simp [A2.setE, upd], hl, hn, ?_⟩
       simp only [Entry.vdeps, Entry.rootTo_mode, Entry.rootTo_path, Entry.rootTo_held, List.mem_append] at hd ⊢
       rcases hd with hd | hd
       · exact Or.inl hd
       · exact Or.inr ((rootTo_name_iff hnm).mp hd)
-    · simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact ⟨Ev, hv, hl, hn, hd⟩
+    · simp only [A2.setE, upd, ite_eq_right hvx] at hv ⊢; exact ⟨Ev, hv, hl, hn, hd⟩
   obtain ⟨Ev0, hv0, hl0, hn0, hdd⟩ := hd0
   obtain ⟨Er, hEr, hlr, hhr, htr, hor, hcr, hvr⟩ := h v Ev0 hv0 hl0 hn0 d hdd b t hk
   obtain ⟨Er', hEr', hl', hh', ht', hm'⟩ := hroot _ _ hEr
@@ -2921,15 +2921,15 @@ theorem FreshOK.rootTo {Γ : Ctx} {x : Var} {E : Entry} (h : FreshOK (A2.setE Γ
       Er'.mode = Er.mode := by
     intro q Er hq
     by_cases hqx : q = x
-    · subst hqx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq; exact ⟨_, rfl, rfl⟩
-    · simp only [A2.setE, upd, if_neg hqx] at hq ⊢; exact ⟨Er, hq, rfl⟩
+    · subst hqx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hq ⊢; subst hq; exact ⟨_, rfl, rfl⟩
+    · simp only [A2.setE, upd, ite_eq_right hqx] at hq ⊢; exact ⟨Er, hq, rfl⟩
   intro v Ev hv hl hn hm hf
   have hv0 : ∃ Ev0, A2.setE Γ x E v = some Ev0 ∧ Ev0.live = Ev.live ∧ Ev0.ty = Ev.ty ∧ Ev0.mode = Ev.mode ∧
       Ev0.fresh = Ev.fresh ∧ Ev0.path = Ev.path := by
     by_cases hvx : v = x
-    · subst hvx; simp only [A2.setE, upd, ite_true, ↓reduceIte, Option.some.injEq] at hv; subst hv
+    · subst hvx; simp only [A2.setE, upd, ↓reduceIte, Option.some.injEq] at hv; subst hv
       exact ⟨E, by simp [A2.setE, upd], rfl, rfl, rfl, rfl, rfl⟩
-    · simp only [A2.setE, upd, if_neg hvx] at hv ⊢; exact ⟨Ev, hv, rfl, rfl, rfl, rfl, rfl⟩
+    · simp only [A2.setE, upd, ite_eq_right hvx] at hv ⊢; exact ⟨Ev, hv, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨Ev0, hv0, h1, h2, h3, h4, h5⟩ := hv0
   obtain ⟨hne, hall⟩ := h v Ev0 hv0 (h1 ▸ hl) (h2 ▸ hn) (h3 ▸ hm) (h4 ▸ hf)
   refine ⟨h5 ▸ hne, fun d hd => ?_⟩
@@ -3028,10 +3028,10 @@ theorem pushE_cases (y x : Var) (Ey E : Entry) :
   · exact Or.inl rfl
 
 @[simp] theorem pushE_of_not {y x : Var} {Ey E : Entry} (h : Ey.ty.owning = false) : pushE y x Ey E = E := by
-  unfold pushE; rw [if_neg (by rw [h]; simp)]
+  unfold pushE; rw [ite_eq_right (by rw [h]; simp)]
 
 @[simp] theorem pushE_of_dbind {y x : Var} {Ey E : Entry} (h : E.dbind = true) : pushE y x Ey E = E := by
-  unfold pushE; rw [if_neg (by rw [h]; simp)]
+  unfold pushE; rw [ite_eq_right (by rw [h]; simp)]
 
 /-- Where `y` roots nothing the entry holds, a push moves nothing. -/
 @[simp] theorem pushE_of_noRoot {y x : Var} {Ey E : Entry} (h : ∀ d ∈ E.held, d.root ≠ y) : pushE y x Ey E = E := by
@@ -3085,7 +3085,7 @@ theorem Rhs.bindE_held_of {r : Rhs} {x : Var} {E : Entry} {d : Dep} (h : d ∈ E
   rcases r.bindE_cases x E with he | ⟨y, hy, _, he⟩ <;> rw [he]
   · exact h
   · have := mem_rootTo_of (y := y) (x := x) h
-    unfold Dep.moveTo at this; rwa [if_neg (fun hc => hd y hy hc.1)] at this
+    unfold Dep.moveTo at this; rwa [ite_eq_right (fun hc => hd y hy hc.1)] at this
 
 theorem CtxWF.bindEM {Γ : Ctx} {x : Var} {E : Entry} {M : Mode} (h : CtxWF (A2.setE Γ x { E with mode := M }))
     (hos : E.mode = .own → M.ownSlot = true) (r : Rhs) :
@@ -3647,7 +3647,7 @@ def argKindOf (Γ : Ctx) (a : Var) : Kind :=
   else .self
 
 theorem argKindOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argKindOf Γ a = .self := by
-  unfold argKindOf; rw [if_neg h]
+  unfold argKindOf; rw [ite_eq_right h]
 
 /-- AGORA-1316 stage 4b: an argument at a `thru` parameter that the callee's
     changes may end, where the call places the body: a part-lend, or a
@@ -3681,7 +3681,7 @@ theorem argKindOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : 
 
 /-- An argument that is no borrow is its own root. -/
 theorem argRootOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argRootOf Γ a = a := by
-  unfold argRootOf; rw [if_neg h]
+  unfold argRootOf; rw [ite_eq_right h]
 
 /-- ... it owns no slot: a borrow, or a region. -/
 theorem argPart_mode {Γ : Ctx} {a : Var} (h : argPart Γ a) :
@@ -3708,11 +3708,11 @@ theorem argRootOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : 
 /-- A borrow reaching one binding, in one way, has it as its root. -/
 theorem argRootOf_eq_of {Γ : Ctx} {a r : Var} {k : Kind} (hb : (argE Γ a).mode = .bor)
     (hm : memDeps (argE Γ a).path = [⟨r, k⟩]) : argRootOf Γ a = r := by
-  unfold argRootOf; rw [if_pos hb, hm]
+  unfold argRootOf; rw [ite_eq_left hb, hm]
 
 theorem argKindOf_eq_of {Γ : Ctx} {a r : Var} {k : Kind} (hb : (argE Γ a).mode = .bor)
     (hm : memDeps (argE Γ a).path = [⟨r, k⟩]) : argKindOf Γ a = k := by
-  unfold argKindOf; rw [if_pos hb, hm]
+  unfold argKindOf; rw [ite_eq_left hb, hm]
 
 /-- A borrow's root is its one dependency in memory, reached its way, or
     the argument is its own root. -/
@@ -3721,11 +3721,11 @@ theorem argRootOf_cases (Γ : Ctx) (a : Var) :
       ((argE Γ a).mode = .bor ∧ memDeps (argE Γ a).path = [⟨argRootOf Γ a, argKindOf Γ a⟩]) := by
   unfold argRootOf argKindOf
   by_cases hb : (argE Γ a).mode = .bor
-  · rw [if_pos hb, if_pos hb]
+  · rw [ite_eq_left hb, ite_eq_left hb]
     split
     · rename_i d h; exact Or.inr ⟨hb, by rw [h]⟩
     · exact Or.inl ⟨rfl, rfl⟩
-  · rw [if_neg hb, if_neg hb]; exact Or.inl ⟨rfl, rfl⟩
+  · rw [ite_eq_right hb, ite_eq_right hb]; exact Or.inl ⟨rfl, rfl⟩
 
 /-- AGORA-1316 (stage 4): the effect a change through a borrow has at a
     root: at a `thru` parameter's region (a region of an owning type), every
@@ -3745,12 +3745,12 @@ theorem thruEff_cases (Γ : Ctx) (r : Var) (e : Eff) :
     thruEff Γ r e = e ∨ (thruEff Γ r e = .replace ∧ (argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int) := by
   unfold thruEff
   by_cases h : (argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int
-  · exact Or.inr ⟨by rw [if_pos h], h⟩
-  · exact Or.inl (by rw [if_neg h])
+  · exact Or.inr ⟨by rw [ite_eq_left h], h⟩
+  · exact Or.inl (by rw [ite_eq_right h])
 
 theorem thruEff_of {Γ : Ctx} {r : Var} {e : Eff} (h : ¬ ((argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int)) :
     thruEff Γ r e = e := by
-  unfold thruEff; rw [if_neg h]
+  unfold thruEff; rw [ite_eq_right h]
 
 /-- The context after the call, parameter by parameter (from index `i`):
     a `sink` argument is moved, an `inout` argument is changed as the

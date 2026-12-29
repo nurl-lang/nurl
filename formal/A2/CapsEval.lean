@@ -58,7 +58,7 @@ theorem ValCapsInp.child {e v : Val} {w : Var} (h : ValCapsInp v w) (hc : Child 
   h.sub (hc.sub (Sub.refl _))
 
 theorem SlotsCaps.of_st {m m' : Mem} {w : Var} (h : SlotsCaps m w) (hst : m'.st = m.st) : SlotsCaps m' w :=
-  fun x o V hx => h.slot (hst ▸ hx)
+  fun _x _o _V hx => h.slot (hst ▸ hx)
 
 /-- ... a store whose slots are those, one set to a clean value. -/
 theorem SlotsCaps.set_of {m m' : Mem} {w x : Var} {o : Bool} {v : Val} (h : SlotsCaps m w)

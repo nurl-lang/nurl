@@ -923,7 +923,7 @@ theorem callStmt_under (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : S
   have hpF : p ∈ (Stmt.frozen ((List.range base).filter (fun v => !(fn.ownArgs args).contains v))
       (inoutArgs fn.params args) (wrapParams fn.wps base 0 (fn.inB args base))).spine := hpW
   unfold callStmt callIn resFrame at hv
-  split at hv <;> simp only [Stmt.under, Stmt.spine, List.mem_cons, hpW, hpF, or_true, ↓reduceIte] at hv <;> exact hv
+  split at hv <;> simp only [Stmt.under, Stmt.spine, List.mem_cons, hpW, or_true, ↓reduceIte] at hv <;> exact hv
 
 theorem catchFrames_wrap (s : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : Nat),
     (wrapParams ps base i s).catchFrames = s.catchFrames
@@ -931,7 +931,7 @@ theorem catchFrames_wrap (s : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : Na
   | (pm, _) :: ps, base, i => by
     cases pm <;> simp [wrapParams, Stmt.catchFrames, catchFrames_wrap s ps base (i + 1)]
 
-theorem callStmt_catchFrames {base : Nat} (h : CallH P Γ F x fn args base) (k : Stmt) (hk : k.src = true) :
+theorem callStmt_catchFrames {base : Nat} (h : CallH P Γ F x fn args base) (k : Stmt) (_hk : k.src = true) :
     (callStmt fn args base x k).catchFrames = [] := by
   obtain ⟨hsrc, _⟩ := h.fnok
   have hb : (fn.inB args base).catchFrames = [] := Stmt.catchFrames_src (fn.src_inB _ _ hsrc)
@@ -1012,8 +1012,8 @@ theorem CallH.heldZ' (h : CallH P Γ F x fn args m.nv) (hton : fn.thruOn = []) {
           rw [hk'] at hheld
           simp only at hheld
           by_cases hvt : (argE Γ (args.getD k' 0)).ty = .int
-          · rw [if_pos hvt] at hheld; simp at hheld
-          rw [if_neg hvt] at hheld
+          · rw [ite_eq_left hvt] at hheld; simp at hheld
+          rw [ite_eq_right hvt] at hheld
           -- (AGORA-374: the anchor is the coarse image of one the argument holds,
           -- on the same root, changing nothing by name)
           obtain ⟨d0, hd0, hdd⟩ := typedDeps_coarse hheld
@@ -1161,8 +1161,8 @@ theorem CallH.heldZ'T (h : CallH P Γ F x fn args m.nv) {f : Nat} {k : Stmt} (hk
           rw [hk'] at hheld
           simp only at hheld
           by_cases hvt : (argE Γ (args.getD k' 0)).ty = .int
-          · rw [if_pos hvt] at hheld; simp at hheld
-          rw [if_neg hvt] at hheld
+          · rw [ite_eq_left hvt] at hheld; simp at hheld
+          rw [ite_eq_right hvt] at hheld
           -- (AGORA-374: the anchor is the coarse image of one the argument holds,
           -- on the same root, changing nothing by name)
           obtain ⟨d0, hd0, hdd⟩ := typedDeps_coarse hheld

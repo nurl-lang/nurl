@@ -2115,7 +2115,7 @@ theorem dSelfB_sound {Γ : Ctx} {x : Var} {E : Entry} (hE : Γ x = some E) (h : 
     · simp [hty] at h
     · simp [hty] at h
   · have := h d hd
-    simp only [hn, decide_eq_true_eq] at this
+    simp only [hn] at this
     exact this.resolve_left (by simp)
 
 /-- At the end, `x`, if it holds views, is still a destructor binding. -/

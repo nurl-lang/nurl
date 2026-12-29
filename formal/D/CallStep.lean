@@ -338,7 +338,7 @@ abbrev SK.Calls (P : Prog) (S R : List Var) (own : Var → Bool) (s : SK) : Prop
 
 private theorem contains_eq_false_iff {l : List Var} {x : Var} :
     l.contains x = false ↔ x ∉ l := by
-  simp [List.contains_iff_mem]
+  simp
 
 theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
     ∀ {s : SK} {hl : List Var}, s.callsHlB P S R own hl = true → s.CallsHl P S R own hl := by
@@ -422,14 +422,14 @@ theorem SK.callsHlB_sound {P : Prog} {S R : List Var} {own : Var → Bool} :
       contains_eq_false_iff] at h
     refine ⟨h.1.1.1, h.1.1.2, ih h.1.2, fun hd q hw => ?_⟩
     subst hw
-    simp only [Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
+    simp only [Bool.not_eq_true', contains_eq_false_iff] at h
     exact h.2
   | wrapEnd _ rb b ih =>
     intro hl h
     simp only [SK.callsHlB, Bool.and_eq_true] at h
     refine ⟨fun q hq => ?_, ih h.2⟩
     subst hq
-    simp only [Bool.and_eq_true, Bool.not_eq_true', contains_eq_false_iff] at h
+    simp only [Bool.not_eq_true', contains_eq_false_iff] at h
     exact h.1
   | dtor _ _ k ih => intro hl h; exact ih h
   | block s ih => intro hl h; exact ih h
@@ -603,7 +603,7 @@ theorem SK.CallsHl.weaken {P : Prog} {S R : List Var} {own : Var → Bool} :
         (fun v hv => (List.mem_cons.mp hv).elim (fun e => .inl (e ▸ List.mem_cons_self))
           (fun hm => (hnew v hm).imp (List.mem_cons_of_mem _) (fun hnv hv' =>
             hnv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hv')))))))
-    · simp only [hel, ite_false] at hs ⊢
+    · simp only [hel] at hs ⊢
       exact ih hs hsub (fun v hv => (hnew v hv).imp id fun hnv hv' =>
         hnv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hv')))))
   | letChanSend x a y s ih =>
@@ -1563,7 +1563,7 @@ theorem BlkTyLe.of_eq {m m' : Mem} (hn : m.nid ≤ m'.nid) (hb : m'.blk = m.blk)
 theorem BlkTyLe.fresh {m : Mem} {bl : Blk} {m' : Mem} (hn : m.nid ≤ m'.nid)
     (hb : m'.blk = A2.upd m.blk m.nid (some bl)) : BlkTyLe m m' :=
   ⟨hn, fun k hk bl' h => by
-    rw [hb, A2.upd_apply, if_neg (Nat.ne_of_lt hk)] at h
+    rw [hb, A2.upd_apply, ite_eq_right (Nat.ne_of_lt hk)] at h
     exact ⟨bl', h, rfl⟩⟩
 
 theorem BlkTyLe.upd_ty {m m' : Mem} {k0 : Nat} {bl0 bl1 : Blk} (hn : m.nid ≤ m'.nid)
@@ -1572,8 +1572,8 @@ theorem BlkTyLe.upd_ty {m m' : Mem} {k0 : Nat} {bl0 bl1 : Blk} (hn : m.nid ≤ m
   ⟨hn, fun k _ bl' h => by
     rw [hb, A2.upd_apply] at h
     by_cases hk : k = k0
-    · subst hk; rw [if_pos rfl] at h; cases h; exact ⟨bl0, h0, hty⟩
-    · rw [if_neg hk] at h; exact ⟨bl', h, rfl⟩⟩
+    · subst hk; rw [ite_eq_left rfl] at h; cases h; exact ⟨bl0, h0, hty⟩
+    · rw [ite_eq_right hk] at h; exact ⟨bl', h, rfl⟩⟩
 
 theorem BlkTyLe.sweepD (m : Mem) : BlkTyLe m m.sweepD := by
   refine ⟨Nat.le_refl _, fun k _ bl' h => ?_⟩
@@ -3012,7 +3012,7 @@ theorem Lend.eval {m m1 : Mem} {l : Lend} {v : Val} {o : Bool}
   case slit =>
     exact ⟨rfl, rfl, rfl, fun i hi => by simp only [A2.upd]; split <;> (try split) <;> simp_all,
       ⟨Nat.le_add_right _ _, fun k hk bl' h =>
-        ⟨bl', by simp only [A2.upd] at h; rwa [if_neg (by omega)] at h, rfl⟩⟩⟩
+        ⟨bl', by simp only [A2.upd] at h; rwa [ite_eq_right (by omega)] at h, rfl⟩⟩⟩
   all_goals exact ⟨rfl, rfl, rfl, fun _ hi => hi, BlkTyLe.refl _⟩
 
 /-- `FrameRel` holds of a store that keeps the slots and only adds fresh
@@ -4042,27 +4042,27 @@ theorem tie_letv_own_disj {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
         simp [fr', D.upd, hyx, hr.outside y hy]
       addrLive := fun b hb i hi => by
         rcases List.mem_cons.mp hb with rfl | hb
-        · rw [if_pos rfl] at hi; exact hal i hi
+        · rw [ite_eq_left rfl] at hi; exact hal i hi
         · have hne : b ≠ bNew := fun h => hbNotLive (h ▸ hb)
-          rw [if_neg hne] at hi; exact hr.addrLive b hb i hi
+          rw [ite_eq_right hne] at hi; exact hr.addrLive b hb i hi
       addrDisj := fun b1 hb1 b2 hb2 hne i hi1 hi2 => by
         rcases List.mem_cons.mp hb1 with rfl | hb1 <;> rcases List.mem_cons.mp hb2 with rfl | hb2
         · exact hne rfl
         · have hb2n : b2 ≠ bNew := fun h => hbNotLive (h ▸ hb2)
-          rw [if_pos rfl] at hi1; rw [if_neg hb2n] at hi2
+          rw [ite_eq_left rfl] at hi1; rw [ite_eq_right hb2n] at hi2
           exact hdisj b2 hb2 i hi2 hi1
         · have hb1n : b1 ≠ bNew := fun h => hbNotLive (h ▸ hb1)
-          rw [if_neg hb1n] at hi1; rw [if_pos rfl] at hi2
+          rw [ite_eq_right hb1n] at hi1; rw [ite_eq_left rfl] at hi2
           exact hdisj b1 hb1 i hi1 hi2
         · have hb1n : b1 ≠ bNew := fun h => hbNotLive (h ▸ hb1)
           have hb2n : b2 ≠ bNew := fun h => hbNotLive (h ▸ hb2)
-          rw [if_neg hb1n] at hi1; rw [if_neg hb2n] at hi2
+          rw [ite_eq_right hb1n] at hi1; rw [ite_eq_right hb2n] at hi2
           exact hr.addrDisj b1 hb1 b2 hb2 hne i hi1 hi2
       ownIff := fun y hy => by
         by_cases hyx : y = x
         · subst hyx
           simp only [Mem.set, A2.upd, ↓reduceIte]
-          exact .inr ⟨bNew, List.mem_cons_self, by simp [fr', D.upd], by simp [fr', D.upd], if_pos rfl⟩
+          exact .inr ⟨bNew, List.mem_cons_self, by simp [fr', D.upd], by simp [fr', D.upd], ite_eq_left rfl⟩
         · simp only [Mem.set, A2.upd, hyx, ↓reduceIte]
           have ho := hr.ownIff y hy
           cases hsy : m.st y with
@@ -4081,16 +4081,16 @@ theorem tie_letv_own_disj {S : List Var} {m : Mem} {fr : D.Fr} {live : List Nat}
                   · exact .inl ⟨hw, by simpa [fr', D.upd, hyx] using hf⟩
                   · have hbn : b ≠ bNew := fun h => hbNotLive (h ▸ hb)
                     exact .inr ⟨b, List.mem_cons_of_mem _ hb, by simpa [fr', D.upd, hyx] using hv,
-                      by simpa [fr', D.upd, hyx] using hf, by rw [if_neg hbn]; exact hm⟩
+                      by simpa [fr', D.upd, hyx] using hf, by rw [ite_eq_right hbn]; exact hm⟩
       held := fun b hb => by
         rcases List.mem_cons.mp hb with rfl | hb
-        · exact ⟨x, hx, v, by simp [Mem.set], by simp [fr', D.upd], by simp [fr', D.upd], if_pos rfl⟩
+        · exact ⟨x, hx, v, by simp [Mem.set], by simp [fr', D.upd], by simp [fr', D.upd], ite_eq_left rfl⟩
         · obtain ⟨y, hy, w, hsy, hv, hf, hm⟩ := hr.held b hb
           have hyx : y ≠ x := fun h => by subst h; rw [hnone] at hsy; cases hsy
           have hbn : b ≠ bNew := fun h => hbNotLive (h ▸ hb)
           exact ⟨y, hy, w, by simpa [Mem.set, upd_ne _ _ hyx] using hsy,
             by simpa [fr', D.upd, hyx] using hv, by simpa [fr', D.upd, hyx] using hf,
-            by rw [if_neg hbn]; exact hm⟩
+            by rw [ite_eq_right hbn]; exact hm⟩
       uniqOwner := fun y z b hy hz hb hvy hfy hvz hfz => by
         rcases List.mem_cons.mp hb with rfl | hb
         · have hyx : y = x := by
@@ -4130,7 +4130,7 @@ theorem letChanNew_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv 
     (hS : ∀ z ∈ (SK.letChanNew q k p x el body).ovars P, z ∈ S)
     (hlt : ∀ y ∈ S, y < m.nv)
     (hr : RelK P own S R (SK.letChanNew q k p x el body) m st ownMap)
-    (hch : ChanHl hl m) (hhlS : ∀ a ∈ hl, a ∈ S) :
+    (hch : ChanHl hl m) (_hhlS : ∀ a ∈ hl, a ∈ S) :
     Lost P S m (SK.letChanNew q k p x el body).stmt s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ (∀ m0, Took P m (SK.letChanNew q k p x el body) m0 s2) ∧ s2.CallsHl P S R own hl ∧
       (∀ z ∈ s2.ovars P, z ∈ S) ∧ (∀ v ∈ s2.hlVars, v ∈ (SK.letChanNew q k p x el body).hlVars) ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
@@ -4159,7 +4159,7 @@ theorem letChanNew_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv 
         rfl, ?_, ?_⟩
       · simp only [RelK, SK.call?, SK.dt?, SK.cn?, ChanNewInv]
         exact ⟨hr, hj, ho, hq_none, fun z _ hzq => .inl (by simp [Mem.set, upd_ne _ _ hzq]),
-          ⟨_, by dsimp [Mem.set, A2.upd]; rw [if_pos rfl]⟩⟩
+          ⟨_, by dsimp [Mem.set, A2.upd]; rw [ite_eq_left rfl]⟩⟩
       · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?]
         exact ⟨hch, fun _ => BlkTyLe.of_eq (Nat.le_add_right _ _) rfl⟩
 
@@ -4585,10 +4585,10 @@ theorem chanNewMid_lowK {P : Prog} (hP : ProgOK P) {S R hl : List Var} {own : Va
                           rw [hx'] at hT; cases hT; rfl, fun o k' hst' => ?_⟩
                         change (m2.set x ⟨true, some (.lk m1.nid)⟩).st x = _ at hst'
                         rw [hx'] at hst'; cases hst'
-                        refine ⟨rfl, by simp [m2, m1, Mem.set], el, hel, fun bl hbl => ?_⟩
-                        simp [m2, m1, Mem.set, A2.upd] at hbl; subst hbl; rfl
+                        refine ⟨rfl, by simp [m1, Mem.set], el, hel, fun bl hbl => ?_⟩
+                        simp [m1, Mem.set, A2.upd] at hbl; subst hbl; rfl
                       · exact hch_old a ha
-                    · simp only [hl2, hel, ite_false]
+                    · simp only [hl2, hel]
                       exact hch_old
   cases stg with
   | zero => exact stage3 (fun _ => rfl) (fun _ h => h)
@@ -4688,7 +4688,7 @@ theorem chanNewMid_lowK {P : Prog} (hP : ProgOK P) {S R hl : List Var} {own : Va
                             simp [Mem.set, upd_ne _ _ hzp, upd_ne _ _ hzq]; exact hother z hz hzq hzk,
                           by simp [Mem.set, upd_ne _ _ hqp],
                           by simp [Mem.set, upd_ne _ _ hkp, upd_ne _ _ hqk.symm, hkm],
-                          ⟨_, by dsimp [Mem.set, A2.upd]; rw [if_pos rfl]⟩⟩
+                          ⟨_, by dsimp [Mem.set, A2.upd]; rw [ite_eq_left rfl]⟩⟩
                       · simp only [RelChanHl, SK.call?, SK.dt?, SK.cn?]
                         exact ⟨hchM, hbtM'⟩
       | succ _ => exact stage3 (fun _ => rfl) (fun _ h => h)
@@ -4703,7 +4703,7 @@ theorem letChanSend_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv
     (hS : ∀ z ∈ (SK.letChanSend x a y body).ovars P, z ∈ S)
     (hlt : ∀ z ∈ S, z < m.nv)
     (hr : RelK P own S R (SK.letChanSend x a y body) m st ownMap)
-    (hch : ChanHl hl m) (hhlS : ∀ z ∈ hl, z ∈ S) :
+    (hch : ChanHl hl m) (_hhlS : ∀ z ∈ hl, z ∈ S) :
     Lost P S m (SK.letChanSend x a y body).stmt s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ (∀ m0, Took P m (SK.letChanSend x a y body) m0 s2) ∧ s2.CallsHl P S R own hl ∧
       (∀ z ∈ s2.ovars P, z ∈ S) ∧ (∀ v ∈ s2.hlVars, v ∈ (SK.letChanSend x a y body).hlVars) ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
@@ -4791,7 +4791,7 @@ theorem letChanRecv_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {rv
     (hS : ∀ z ∈ (SK.letChanRecv x w a body).ovars P, z ∈ S)
     (hlt : ∀ z ∈ S, z < m.nv) (ht : TypedAt P m (SK.letChanRecv x w a body).stmt)
     (hr : RelK P own S R (SK.letChanRecv x w a body) m st ownMap)
-    (hch : ChanHl hl m) (hhlS : ∀ z ∈ hl, z ∈ S) :
+    (hch : ChanHl hl m) (_hhlS : ∀ z ∈ hl, z ∈ S) :
     Lost P S m (SK.letChanRecv x w a body).stmt s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ (∀ m0, Took P m (SK.letChanRecv x w a body) m0 s2) ∧ s2.CallsHl P S R own hl ∧
       (∀ z ∈ s2.ovars P, z ∈ S) ∧ (∀ v ∈ s2.hlVars, v ∈ (SK.letChanRecv x w a body).hlVars) ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →
@@ -4933,7 +4933,7 @@ theorem letChanClose_lowK {P : Prog} {S R hl : List Var} {own : Var → Bool} {r
     (hS : ∀ z ∈ (SK.letChanClose x a body).ovars P, z ∈ S)
     (hlt : ∀ z ∈ S, z < m.nv)
     (hr : RelK P own S R (SK.letChanClose x a body) m st ownMap)
-    (hch : ChanHl hl m) (hhlS : ∀ z ∈ hl, z ∈ S) :
+    (hch : ChanHl hl m) (_hhlS : ∀ z ∈ hl, z ∈ S) :
     Lost P S m (SK.letChanClose x a body).stmt s' ∨ ∃ s2 : SK, s2.stmt = s' ∧ s2.WF ∧ (∀ m0, Took P m (SK.letChanClose x a body) m0 s2) ∧ s2.CallsHl P S R own hl ∧
       (∀ z ∈ s2.ovars P, z ∈ S) ∧ (∀ v ∈ s2.hlVars, v ∈ (SK.letChanClose x a body).hlVars) ∧
       ∃ ops st' ownMap', (∀ o p2, LowK P own rv s2 o p2 →

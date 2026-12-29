@@ -54,7 +54,7 @@ abbrev Lines := List (List W)
     a match on `Nat.beq`, then `decide`), several steps a comparison, and
     the reader compares a word with a keyword at nearly every word of the
     program. -/
-def natBeq : BEq Nat := ⟨Nat.beq⟩
+@[instance_reducible] def natBeq : BEq Nat := ⟨Nat.beq⟩
 
 scoped instance (priority := high) : BEq Nat := natBeq
 
@@ -117,7 +117,7 @@ theorem wordGo_encB (bs : List Nat) (f : Nat) (hb : ∀ b ∈ bs, b < 256) (hf :
         | cons c cs ihc => simp only [encB, List.foldrK_eq, List.foldr] at ihc ⊢; omega
       have he : encB (b :: bs) = encB bs * 256 + b := rfl
       have hn : ¬ encB (b :: bs) < 256 := by rw [he]; omega
-      simp only [wordGo, hn, decide_false, cond_false]
+      simp only [wordGo, hn, decide_false]
       rw [he, show (encB bs * 256 + b) / 256 = encB bs by omega,
         show (encB bs * 256 + b) % 256 = b by omega]
       rw [ih f hr (by simp at hf; omega)]
@@ -2033,7 +2033,7 @@ theorem prefixN_wordGo_cons (p : Nat) (ps : List Nat) (f n : Nat)
   | succ f =>
     by_cases hn : n < 256
     · simp [wordGo, hn, prefixN] at h
-    · simp only [wordGo, hn, decide_false, cond_false, prefixN, Bool.and_eq_true, beq_iff_eq] at h
+    · simp only [wordGo, hn, decide_false, prefixN, Bool.and_eq_true, beq_iff_eq] at h
       exact ⟨h.1.symm, by simpa using h.2⟩
 
 /-- A number's four last base-256 digits are its low 32 bits. -/
@@ -2098,7 +2098,7 @@ theorem famOf_mem (k : Nat) : ∀ (l : List (Nat × List (List Nat) × List (Lis
   | cons e es ih =>
     intro x h
     simp only [famOf] at h
-    cases hk : (e.fst == k) <;> simp only [hk, cond_true, cond_false] at h
+    cases hk : (e.fst == k) <;> simp only [hk] at h
     · obtain ⟨e', he', hx⟩ := ih x h
       exact ⟨e', by simp [he'], hx⟩
     · exact ⟨e, by simp, by simpa using h⟩
@@ -2880,7 +2880,7 @@ theorem litAliasStep_lines (body : List (List W)) (s : List Nat) :
   | cons l ls ih =>
     simp only [aliasEdges, List.filterMap_cons, List.foldl_cons] at ih ⊢
     rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try exact ih s
-    cases h : (w0 == kLet && w2 == kUse) <;> simp only [h, Bool.cond_false, Bool.cond_true]
+    cases h : (w0 == kLet && w2 == kUse) <;> simp only [h]
     · exact ih s
     · cases idOf j <;> cases varOf op <;> first | exact ih _ | exact ih s
 
@@ -2919,7 +2919,7 @@ theorem cloLits_any (body : List (List W)) (p : List W → Bool) :
     rcases l with _ | ⟨w0, _ | ⟨x, _ | ⟨w2, _ | ⟨code, _ | ⟨y, caps⟩⟩⟩⟩⟩ <;>
       simp only [List.filterMap_cons, List.any_cons, Bool.false_or] <;> try exact ih
     cases h : (w0 == kLet && w2 == kClosure) <;>
-      simp only [Bool.cond_false, Bool.cond_true, Bool.false_and, Bool.false_or, Bool.true_and, List.any_cons] <;>
+      simp only [Bool.false_and, Bool.false_or, Bool.true_and, List.any_cons] <;>
       rw [ih]
 
 /-- Code `name`'s lending captures (`__lends_cap`). -/
@@ -2956,7 +2956,7 @@ theorem cloLits_all (body : List (List W)) (p : W → List W → Bool) :
     rcases l with _ | ⟨w0, _ | ⟨x, _ | ⟨w2, _ | ⟨code, _ | ⟨y, caps⟩⟩⟩⟩⟩ <;>
       simp only [List.filterMap_cons, List.all_cons, Bool.true_and] <;> try exact ih
     cases h : (w0 == kLet && w2 == kClosure) <;>
-      simp only [Bool.cond_false, Bool.cond_true, Bool.not_false, Bool.not_true, Bool.true_or, Bool.false_or,
+      simp only [Bool.not_false, Bool.not_true, Bool.true_or, Bool.false_or,
         Bool.true_and, List.all_cons] <;>
       rw [ih]
 
@@ -3165,7 +3165,7 @@ theorem vvStep_skip (rvs : VTab) (body : List (List W)) (stat : W → Bool) (scA
     (acc : List Nat) (l : List W) (h : isLet l = false) : vvStep rvs body stat scAt acc l = acc := by
   rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try rfl
   all_goals simp only [isLet] at h
-  all_goals simp only [vvStep, h, bne, Bool.not_false, Bool.false_and, Bool.cond_true, Bool.cond_false]
+  all_goals simp only [vvStep, h, bne, Bool.not_false, Bool.false_and]
 
 /-- One pass of `__view_vars` over the body's `let` lines (`lets`, AGORA-1400:
     `letLines` of the body, the only ones a pass reads; `viewVarStep_lines`). -/
@@ -3296,7 +3296,7 @@ theorem lhStep_skip (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : Lis
     (h : isLet l = false) : lhStep tops vs acc l = acc := by
   rcases l with _ | ⟨w0, _ | ⟨j, _ | ⟨w2, _ | ⟨op, rest⟩⟩⟩⟩ <;> try rfl
   simp only [isLet] at h
-  simp only [lhStep, h, bne, Bool.not_false, Bool.cond_true]
+  simp only [lhStep, h, bne, Bool.not_false]
 
 /-- (the translator's `__lent_holds`, AGORA-1129) The variables holding the
     result of a call that lends an argument whole (`lendsWholeB`), or a
@@ -10534,13 +10534,13 @@ theorem dOnlyOf_topOk (gl : Bool) : ∀ tops : List (List W), (dOnlyOf gl tops).
     unfold dOnlyOf at h
     simp only [topOk, List.allK_eq, List.all_cons, Bool.and_eq_true]
     by_cases hl : topLineOk gl l = true
-    · simp only [hl, Bool.not_true, cond_false] at h
+    · simp only [hl, Bool.not_true] at h
       have ih := dOnlyOf_topOk gl ls
       rw [topOk, List.allK_eq] at ih
       refine ⟨hl, ih ?_⟩
       split at h
       · rename_i name _
-        cases hn : dNameOk name <;> simp only [hn, cond_true, cond_false] at h
+        cases hn : dNameOk name <;> simp only [hn] at h
         · simp at h
         · cases hd : dOnlyOf gl ls <;> simp_all [Option.mapK]
       · exact h

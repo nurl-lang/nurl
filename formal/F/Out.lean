@@ -162,7 +162,7 @@ theorem stepO_fst (VP : VProg) (recO : Mem → List Nat → VStmt → Outcome ×
   | m, o, .ite c a b => by
     simp only [stepO, step]
     cases hc : c.checks
-    · simp only [Bool.false_eq_true, if_false]
+    · simp only [Bool.false_eq_true, ite_false]
       cases h : c.eval m with
       | none => simp
       | some v => cases v with
@@ -170,8 +170,8 @@ theorem stepO_fst (VP : VProg) (recO : Mem → List Nat → VStmt → Outcome ×
         | ok n =>
           simp only
           by_cases hn : n = 0
-          · simp only [hn, if_true]; exact stepO_fst VP recO rec hrec m o b
-          · simp only [hn, if_false]; exact stepO_fst VP recO rec hrec m o a
+          · simp only [hn, ite_true]; exact stepO_fst VP recO rec hrec m o b
+          · simp only [hn, ite_false]; exact stepO_fst VP recO rec hrec m o a
     · simp
   | m, o, .letv x r b => by
     simp only [stepO, step]
@@ -186,7 +186,7 @@ theorem stepO_fst (VP : VProg) (recO : Mem → List Nat → VStmt → Outcome ×
         | ok v ow m1 =>
           simp only
           by_cases hl : x < m1.nv
-          · simp only [hl, if_true]; rw [stepO_fst VP recO rec hrec _ o b]
+          · simp only [hl, ite_true]; rw [stepO_fst VP recO rec hrec _ o b]
           · simp [hl]
   | m, o, .loop s => by
     simp only [stepO, step]
@@ -199,7 +199,7 @@ theorem stepO_fst (VP : VProg) (recO : Mem → List Nat → VStmt → Outcome ×
   | m, o, .while c b => by
     simp only [stepO, step]
     cases hc : c.checks
-    · simp only [Bool.false_eq_true, if_false]
+    · simp only [Bool.false_eq_true, ite_false]
       cases h : c.eval m with
       | none => simp
       | some v => cases v with
@@ -224,7 +224,7 @@ theorem stepO_fst (VP : VProg) (recO : Mem → List Nat → VStmt → Outcome ×
       simp only
       by_cases hg : ((m.st x).isNone && (!fn.resOwn || fn.resTy.dhead.isNone) && decide (x < m.nv) &&
           decide (fn.params.length < fn.nvars)) = true
-      · simp only [hg, if_true]
+      · simp only [hg, ite_true]
         cases hb : bindParams m fn.params args m.nv 0 with
         | none => simp
         | some m' => simp only; exact hrec _ o _

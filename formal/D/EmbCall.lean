@@ -687,7 +687,7 @@ theorem letcall_callR_inj {P : Prog} (hP : ProgOK P) {m : Mem} {x : Var} {f : Na
 
 /-- `callStart_frame`, on the slots of what a direct call runs (`E.run`): an
     argument written back is a borrow. -/
-theorem callStart_frameR {P : Prog} (hP : ProgOK P) {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+theorem callStart_frameR {P : Prog} (_hP : ProgOK P) {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) (hxn : m.st x = none)
     (hb : BindParams m fn.params args m.nv 0 m1) (hx : x < m.nv)
     {E : FnEmb} {J : Bool} {ov : List Var} {as : List (Var × Option Var)}

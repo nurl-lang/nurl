@@ -100,7 +100,7 @@ theorem call_refused (E : Entry) (Γ' : Ctx) : ¬ CallT P K [] 0 [1, 2] E Γ' :=
   rcases CallT.thru h K_noRegion rfl f_thru with hm | hc | hn
   · have := callR_vv_s2; rw [hm] at this; cases this
   · have := (hc.2.2.2.2.2.1 0 callR_vv_s2).2.1 2 (by simp) _ s2_inner rfl
-    simp [Kind.isName] at this
+    simp at this
   · exact hn rfl
 
 /-- `s2` is live after `( f1 vv )` and ends where `w`'s elements change. -/

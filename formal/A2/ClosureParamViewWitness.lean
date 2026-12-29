@@ -139,7 +139,7 @@ theorem storeE_typed {Q : Prog} {Γ : Ctx} (hc : Calm Γ)
     StmtT.push (Ex := Eloc) (Ey := Ein) (Ex1 := Eloc) (t := vsl) (by simp [G4, G3, A2.setE, upd]) rfl rfl
       (Or.inl rfl) (by simp) (by simp [G4, A2.setE]) rfl rfl (by decide)
       (PushArg.move (by simp [vsl, Ty.owning]) rfl (by simp) (hG4.noPin _) (hG4.dtor _ _ _))
-      (by simp [Ein, roots]) (by simp [G4', G4, G3, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
+      (by simp [roots]) (by simp [G4', G4, G3, A2.setE, upd, A2.kill, killE, hits, Eloc, Entry.vdeps,
         Mode.ownSlot]) rfl (hG4'.dtor _ _ _) (fun h => by simp [Eloc] at h)
   let G5 := A2.setE (A2.kill .realloc vsl.holdsView 3 G4') 3 { Eloc with held := Eloc.held ++ ownHeld true vsl Ein.held, heldFresh := Eloc.heldFresh && !vsl.holdsView }
   have hG5 : Calm G5 := (hG4'.kill _ _ _).setE (by simp [Eloc])
@@ -253,7 +253,7 @@ theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
     by simp [code], by simp [code], ?_, Δ, hb, hfl, ?_, ?_⟩
-  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.holdsView, Ty.hasFn]
+  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.hasFn]
   · exact dtorParamsOK_of (by simp [code, sl, Ty.holdsDtor]) (by simp [code])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩

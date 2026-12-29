@@ -134,7 +134,7 @@ theorem code_ok : FnOK P code := by
   obtain ⟨Δ, hb, hfl, hr⟩ := code_body
   refine ⟨rfl, by decide, by decide, rfl, KeepOK.nil rfl, by simp [code], ?_, by simp [code], by simp [code], by simp [code],
     by simp [code], by simp [code], ?_, Δ, hb, hfl, ?_, ?_⟩
-  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.holdsView, Ty.hasFn]
+  · intro pt hpt; simp [code] at hpt; subst hpt; simp [sl, Ty.ok, Ty.hasFn]
   · exact dtorParamsOK_of (by simp [code, sl, Ty.holdsDtor]) (by simp [code])
   · exact ⟨{ intE with mode := R0.mode }, by simpa [code] using hr, rfl, rfl, by simp [R0, resMode, code],
       by simp [intE], by simp [intE], by simp [code]⟩
