@@ -9172,8 +9172,10 @@ $ `stdlib/core/slice.nu`
     : i hw . m xw
     : i ni ? inj hc 0
     : LmQ4S q . m q4s
-    : i q1 ( __lm_xq_kind m hw count )
-    : i q2 ( __lm_xq_kind m lr count )
+    // (quantised by the kernel that writes them: a stream's rows whole blocks
+    // of 32, an injection's values no more than the product's beside them)
+    : i q1 ? == 0 % ne 32 ( __lm_xq_kind m hw count ) 0
+    : i q2 ? > ni lr 0 ( __lm_xq_kind m lr count )
     : i q3 ? == . . . m xc flow part 3 0 ( __lm_xq_kind m ne count )
     : ~ b ok ? | == q1 0 < ne 1024 ( lk_rmsnorm_g kit . m xd wn . q hcn ne hc . m eps * count hc p )
     ( lk_rmsnorm_g_x8 kit . m xd wn . q hcn ne hc . m eps * count hc ( __lm_xq_q m q1 ) ( __lm_xq_d m q1 ) ( __lm_xq_s m q1 ) p )

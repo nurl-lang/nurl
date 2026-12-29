@@ -13,8 +13,9 @@ Requires NURL 0.106.0.
   softmax router picks by warp shuffles, what the int8 products read is
   quantised by the kernel that writes it, and several small kernels no longer
   wait for one read after another. `nurllama bench` on Qwen4-35B-A3B Q8_0 and an
-  RTX 4090 decodes at 113 tok/s for 99. A step of any model with q8_0 experts
-  and a SwiGLU, or a softmax router of up to 256, gets its part of it.
+  RTX 4090 decodes at 113 tok/s for 99. On CUDA, a step of any model
+  with q8_0 SwiGLU experts read in rows of 1024 and more, or with a softmax
+  router of up to 256 experts in one group, gets its part of it.
 
 ## [0.52.1] — 2026-12-29
 
