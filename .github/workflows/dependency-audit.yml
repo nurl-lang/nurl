@@ -42,7 +42,7 @@ jobs:
             checks: npm run typecheck && npm run test:readme && npm run test:publish
             artifact: registry
           - directory: cloudflare
-            checks: npm run typecheck && npm run test:recovery && npm run test:artifacts
+            checks: npm run typecheck && npm run test:recovery && npm run test:lifecycle && npm run test:artifacts
             artifact: cloudflare
           - directory: tooling/vscode-nurl
             checks: node ../../tools/tests/test_vscode_launcher.cjs && npm pack --dry-run

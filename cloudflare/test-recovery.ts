@@ -1,13 +1,12 @@
 // test-recovery.ts — unit tests for the container-proxy recovery policy.
 // Run with: npm run test:recovery  (Node 24 executes .ts natively)
 //
-// Covers the exact 500 body the @cloudflare/containers proxy returns for the
-// production wedge, plus the transient and genuine-app cases, and the
-// per-attempt action decision the fetch loop in src/index.ts is built on.
+// Covers the exact messages the platform gave for the production outages, and
+// the deploy-stamp policy.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyError, decideAction, stampAction } from "./src/recovery.ts";
+import { failureAction, stampAction } from "./src/recovery.ts";
 
 // The literal string the user observed at https://play.nurl-lang.org/.
 const PROD_WEDGE =
@@ -18,53 +17,20 @@ const PROD_WEDGE =
 const PROD_NOT_RUNNING =
   "Error proxying request to container: The container is not running, consider calling start()";
 
-test("classifyError: the production wedge body → 'wedged'", () => {
-  assert.equal(classifyError(PROD_WEDGE), "wedged");
+test("failureAction: a wedged or vanished instance is recycled", () => {
+  assert.equal(failureAction(PROD_WEDGE), "recycle");
+  assert.equal(failureAction(PROD_NOT_RUNNING), "recycle");
+  assert.equal(failureAction("THE CONTAINER IS NOT LISTENING ..."), "recycle");
 });
 
-test("classifyError: the production not-running body → 'wedged'", () => {
-  assert.equal(classifyError(PROD_NOT_RUNNING), "wedged");
+test("failureAction: an instance that restarts is only asked again", () => {
+  assert.equal(failureAction("Container suddenly disconnected, try again"), "retry");
+  assert.equal(failureAction("Network connection lost."), "retry");
+  assert.equal(failureAction("Failed to start container: boom"), "retry");
 });
 
-test("classifyError: case-insensitive marker match", () => {
-  assert.equal(classifyError("THE CONTAINER IS NOT LISTENING ..."), "wedged");
-});
-
-test("classifyError: mid-restart bodies → 'transient'", () => {
-  assert.equal(classifyError("Container suddenly disconnected, try again"), "transient");
-  assert.equal(
-    classifyError("Error proxying request to container: Network connection lost."),
-    "transient",
-  );
-  assert.equal(classifyError("Failed to start container: boom"), "transient");
-});
-
-test("classifyError: a genuine nurlapi 500 → 'app'", () => {
-  assert.equal(classifyError("internal error: handler panicked\n"), "app");
-  assert.equal(classifyError("{\"error\":\"compile failed\"}"), "app");
-});
-
-const MAX = 2;
-
-test("decideAction: success and non-proxy statuses pass through", () => {
-  assert.equal(decideAction(200, "ok", 0, MAX), "return");
-  assert.equal(decideAction(404, "nope", 0, MAX), "return");
-  assert.equal(decideAction(503, "no instance", 0, MAX), "return");
-});
-
-test("decideAction: wedged 500 recycles until retries are spent", () => {
-  assert.equal(decideAction(500, PROD_WEDGE, 0, MAX), "recycle");
-  assert.equal(decideAction(500, PROD_WEDGE, 1, MAX), "recycle");
-  // Out of retries → surface the error instead of looping forever.
-  assert.equal(decideAction(500, PROD_WEDGE, MAX, MAX), "return");
-});
-
-test("decideAction: transient 500 retries without a teardown", () => {
-  assert.equal(decideAction(500, "Network connection lost.", 0, MAX), "retry");
-});
-
-test("decideAction: a genuine app 500 is never recycled", () => {
-  assert.equal(decideAction(500, "internal error: handler panicked\n", 0, MAX), "return");
+test("failureAction: an unknown failure gets a fresh instance", () => {
+  assert.equal(failureAction("something new"), "recycle");
 });
 
 test("stampAction: known differing stamp always recycles; match never", () => {

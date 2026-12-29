@@ -7,12 +7,10 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test:recovery": "node --test test-recovery.ts",
+    "test:lifecycle": "node --test test-lifecycle.ts",
     "test:artifacts": "node --test test-artifacts.ts",
     "cf-typegen": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit"
-  },
-  "dependencies": {
-    "@cloudflare/containers": "^0.0.20"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260911.1",

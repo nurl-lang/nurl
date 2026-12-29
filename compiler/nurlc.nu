@@ -2953,20 +2953,23 @@ unsafe @ agg_field_count i syms s ot → i {
 // perform (two string allocations) for every identifier in the program.
 // Cleared per function by bck_fn_begin and saved/restored across a
 // closure body, which gets its own bck_fn_begin: without the restore the
-// enclosing function's list stayed empty after any later closure literal,
-// and every invocation past that point went unchecked again.
-: ~ s g_bck_cap_names ``
+// enclosing function's set stayed empty after any later closure literal,
+// and every invocation past that point went unchecked again. (A map from the
+// names, interned; -1: there is none yet.)
+: ~ i g_bck_cap_names -1
 
-// `<handle> <closure>` pairs for the current function: which closure
-// binding made a captured handle reachable at a use site. The reported
+// For the current function, which closure binding made a captured handle
+// reachable at a use site: a map from the handle's name to the place of the
+// closure's in g_cap_clos, -1 where there is none yet. The reported
 // line is the INVOCATION (`( f )`), which does not mention the handle at
 // all, so without this the error named a binding the reader cannot see
 // on the line it points at. Same lifetime discipline as g_bck_cap_names
-// — cleared per function, saved/restored across a closure body — so it
-// can never attribute a closure from another function. A deferred walk
-// (parked to the end of the module) finds it empty and falls back to the
-// unattributed wording, which is the safe direction.
-: ~ s g_bck_cap_via ``
+// — cleared per function, saved/restored across a closure body, parked
+// with the rows of a function that is walked later — so it can never
+// attribute a closure from another function.
+: ~ i g_bck_cap_via -1
+// (the names, interned, of the closures the maps of the compile name)
+: ~ i g_cap_clos -1
 : ~ i g_closure_defs 0  // Deferred closure function definitions
 : ~ i g_closure_types 0  // Deferred closure type definitions
 : ~ i g_type_count 0  // Count of closure types stored
@@ -7075,9 +7078,11 @@ unsafe @ nurl_cg_lbl i h s hint → s {
 // (…and of the bindings it is a cursor over, whose values go with it.)
 @ __ost_of_alias i syms s up i depth → s {
     : ~ s acc ( nurl_str_cat `` `` )
-    : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) {
             ? ( __param_owned_slot syms w ) { ^ ( nurl_str_cat `!` `` ) } {}
         } {
@@ -7369,9 +7374,11 @@ unsafe @ nurl_cg_lbl i h s hint → s {
             // (…or, in a returned literal, a second name of one, `: String u o
             // ^ @ ?String { T ( pick c u ) }`: the parameters it is a cursor
             // over. `^ ( pick c u )` has them from its value, gen_ret.)
-            : ~ s al ? || || ! g_ret_lit_lend == 0 ( nurl_str_len up ) != 0 ( nurl_str_starts cn `vec_get` ) `` ( nurl_sym_get2 syms up `__alias` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s w ( str_first_word al ) = al ( str_skip_word al )
+            : s al ? || || ! g_ret_lit_lend == 0 ( nurl_str_len up ) != 0 ( nurl_str_starts cn `vec_get` ) `` ( nurl_sym_get2 syms up `__alias` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s w ( __next_word al al_n al_p )
                 : s wp ( nurl_sym_get2 syms w `__pname` )
                 ? && != 0 ( nurl_str_len wp ) ! ( __param_owned_slot syms w ) { ( __retfwd_note self ( nurl_str_cat4 cn `:` ( nurl_str_int ai ) ( nurl_str_cat `:` ( nurl_str_int ( __param_index syms wp ) ) ) ) ) } {}
             }
@@ -12273,9 +12280,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         : s pty ( nurl_get_last_type )
         ? & & != 0 ( nurl_str_len pup ) != 0 ( nurl_sym_len2 syms pup `__alias_part` ) ( __clone_supported pty syms ) {
             : ~ b plocal F
-            : ~ s al ( nurl_sym_get2 syms pup `__alias` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s w ( str_first_word al ) = al ( str_skip_word al )
+            : s al ( nurl_sym_get2 syms pup `__alias` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s w ( __next_word al al_n al_p )
                 ? & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) { = plocal T } {}
             }
             ? plocal {
@@ -12334,9 +12343,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             // back so, is handed over with it: __bind_hand, AGORA-995.)
             : s __bhc ? ret_pl_copied `` ( __bind_hand syms cg cup ret_first_val acc )
             ? != 0 ( nurl_str_len __bhc ) { = acc ( __or_i1 cg acc __bhc ) } {}
-            : ~ s al ( nurl_sym_get2 syms cup `__alias` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s w ( str_first_word al ) = al ( str_skip_word al )
+            : s al ( nurl_sym_get2 syms cup `__alias` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s w ( __next_word al al_n al_p )
                 // A local owner — or a parameter this function owns (a
                 // `sink ?T` whose payload it hands back: `?? o { T v → { ^ v
                 // } … }`); a parameter it only borrows lends the caller's
@@ -12916,9 +12927,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         ? && == ret_first_tt TT_AT == 0 ( nurl_str_len ( __ioslot_of syms skip_user_ptr ) ) { = g_ret_places T } {}
         ( mem_udrop_alias_lend syms cg skip_user_ptr ? __ret_kept `settled` ( __nc_own_too syms cg skip_user_ptr ? ret_pl_slot ret_pl_own `` ) )
         = g_ret_places __rpl1
-        : ~ s __ra_rest ( nurl_sym_get2 syms skip_user_ptr `__alias` )
-        ~ != 0 ( nurl_str_len __ra_rest ) {
-            : s __ra_src ( str_first_word __ra_rest ) = __ra_rest ( str_skip_word __ra_rest )
+        : s __ra_rest ( nurl_sym_get2 syms skip_user_ptr `__alias` )
+        : i __ra_rest_n ( nurl_str_len __ra_rest )
+        : ~ i __ra_rest_p 0
+        ~ < __ra_rest_p __ra_rest_n {
+            : s __ra_src ( __next_word __ra_rest __ra_rest_n __ra_rest_p )
             : s __ra_pn ( nurl_sym_get2 syms __ra_src `__pname` )
             ? != 0 ( nurl_str_len __ra_pn ) {
                 ( bck_record_ret_alias syms __ra_pn )
@@ -55504,9 +55517,11 @@ unsafe @ nurl_lex_peek3_type i h → i {
     // The struct was a cursor over another binding's value (`: ~ E e e0`, e0 a
     // `??` payload that still drops its own slot): the field goes from that
     // slot too, or the owner frees what x now holds.
-    : ~ s al ( nurl_sym_get2 syms slot `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms slot `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & ! ( seq w slot ) ( seq ( nurl_sym_get2 syms w `__udty` ) sty ) {
             ( mem_zero_field cg w sty idx fty ( __taken_same cg fty x ( __load_of cg fty ( __field_at cg sty w idx ) ) ) )
         } {}
@@ -57777,9 +57792,11 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 { ( __park_append syms `__fn_pending_keep_impl__` ( nurl_str_cat4 ( nurl_str_int __opi ) ` ` call_name
                     ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int arg_idx ) ) ) ) } {}
                 : b __byid && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr sflag __own0 )
-                : ~ s arest ? ( __jsel_has syms bck_arg_val ) ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms uptr `__alias` ) `` )
-                ~ != 0 ( nurl_str_len arest ) {
-                    : s asrc ( str_first_word arest ) = arest ( str_skip_word arest )
+                : s arest ? ( __jsel_has syms bck_arg_val ) ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms uptr `__alias` ) `` )
+                : i arest_n ( nurl_str_len arest )
+                : ~ i arest_p 0
+                ~ < arest_p arest_n {
+                    : s asrc ( __next_word arest arest_n arest_p )
                     // A cursor over a parameter: that parameter is kept
                     // exactly when the callee keeps this argument - not where that is handed a copy, __lent_src.
                     : s apn ( nurl_sym_get2 syms asrc `__pname` )
@@ -61182,9 +61199,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     // Through a cursor (a payload of an option binding, `# T t`
                     // of one): the struct takes over its owner's value, since
                     // only its own copy has the field zeroed.
-                    : ~ s fr_al ( nurl_sym_get2 syms fr_ptr `__alias` )
-                    ~ != 0 ( nurl_str_len fr_al ) {
-                        : s fr_w ( str_first_word fr_al ) = fr_al ( str_skip_word fr_al )
+                    : s fr_al ( nurl_sym_get2 syms fr_ptr `__alias` )
+                    : i fr_al_n ( nurl_str_len fr_al )
+                    : ~ i fr_al_p 0
+                    ~ < fr_al_p fr_al_n {
+                        : s fr_w ( __next_word fr_al fr_al_n fr_al_p )
                         // Only an option / result binding's payload: a value a
                         // call merely handed back from its argument is shared.
                         ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms fr_w `__udty` ) `%__opt.` ) {
@@ -73035,9 +73054,11 @@ unsafe @ mem_path_to_indices s path → s {
 
 // The first of the caller's places the cursor `ptr` borrows from, `` for none.
 @ __ioplace_of i syms s ptr → s {
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? != 0 ( nurl_sym_len2 syms w `__ioplace` ) { ^ ( nurl_str_cat w `` ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -73083,9 +73104,11 @@ unsafe @ mem_path_to_indices s path → s {
 // The places the cursor `src` borrows from are what `ptr`, given its value and living
 // longer, borrows from.
 @ __ioplace_follow i syms s ptr s src → v {
-    : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms src `__alias` ) `` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_str_cat ( nurl_sym_get2 syms src `__alias` ) `` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? != 0 ( nurl_sym_len2 syms w `__ioplace` ) { ( mem_udrop_link_alias syms ptr w ) } {}
     }
 }
@@ -73094,9 +73117,11 @@ unsafe @ mem_path_to_indices s path → s {
 // that holds it is emptied. Whether it was owned or came out of one.
 @ __ioplaces_give i syms i cg s src s own → s {
     : ~ s acc ? ( seq own `false` ) ( nurl_str_cat `` `` ) ( nurl_str_cat own `` )
-    : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms src `__alias` ) `` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_str_cat ( nurl_sym_get2 syms src `__alias` ) `` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? != 0 ( nurl_sym_len2 syms w `__ioplace` ) {
             : s held ( __src_flag_held syms cg src w )
             ( __src_leaves_by_identity syms cg w src `` )
@@ -73373,9 +73398,11 @@ unsafe @ mem_path_to_indices s path → s {
 @ mem_udrop_alias_move i syms i cg s ptr s val → v {
     ? == 0 ( nurl_str_len ptr ) { ^ v } {}
     ( mem_udrop_optparam_taken syms ptr )
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s src ( __next_word rest rest_n rest_p )
         // (Not the whole the cursor's value is part of: __part_src.)
         ? ( __part_src syms ptr src ) {} { ( mem_udrop_flag_set syms cg src val ) ( mem_udrop_param_moved syms src ) }
     }
@@ -73411,18 +73438,22 @@ unsafe @ mem_path_to_indices s path → s {
     ? ( __alias_whole_srcs_many syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
         : ~ s stay ? || | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) ( __ud_shares syms ptr ) ( nurl_str_cat own0 `` ) ? && != 0 g_ff_any ( __ff_shared syms ptr ) ( nurl_str_cat own0 `` ) ``
-        : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_sym_get2 syms ptr `__alias` )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s src ( __next_word rest rest_n rest_p )
             ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { = stay ( __src_leaves_next syms cg src ptr stay ) ( mem_udrop_param_moved syms src ) }
         }
         ^ v
     } {}
     ? == 0 ( nurl_str_len ptr ) { ^ v } {}
     ( mem_udrop_optparam_taken syms ptr )
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s src ( __next_word rest rest_n rest_p )
         ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} {
             // (…nor where the cursor holds a value of neither: __cursor_left.)
             : s stay ( __or_i1 cg ? | ( seq own0 `0` ) ( seq own0 `false` ) `` own0 ( __cursor_left syms cg src ptr ) )
@@ -73447,9 +73478,11 @@ unsafe @ mem_path_to_indices s path → s {
     : s givers ? copied ( __cursor_givers syms ptr ) ``
     ? && && copied || == 0 g_ioplace_n == 0 ( nurl_str_len ( __ioplace_of syms ptr ) ) || || ( __lent_by_bit syms ptr ) != 0 ( nurl_str_len givers ) ( __lent_for_sure syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
-        : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_sym_get2 syms ptr `__alias` )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s src ( __next_word rest rest_n rest_p )
             : s same ? ( str_contains_word givers src ) ( __but_parts syms cg ptr ( __giver_holds syms cg src ptr ) ) ``
             ? != 0 ( nurl_str_len same ) { ( mem_udrop_flag_set syms cg src ( __and_not cg ( mem_udrop_flag_get syms cg src ) same ) ) } {}
             ? ( __part_src syms ptr src ) {} { ( mem_udrop_param_moved syms src ) }
@@ -73474,9 +73507,11 @@ unsafe @ mem_path_to_indices s path → s {
 // May `ptr` be over a parameter that has a drop flag, though it is no `sink`:
 // one this function may turn out to take over?
 @ __alias_param_reg i syms s ptr → b {
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __param_owned_slot syms w ) ( nurl_sym_has_word syms `__user_drops__` w ) { ^ T } {}
     }
     ^ F
@@ -73497,11 +73532,12 @@ unsafe @ mem_path_to_indices s path → s {
 // Whether the cursor `ptr` is over two or more whole sources (a join of
 // bindings), not parts of one.
 @ __alias_whole_srcs_many i syms s ptr → b {
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-    ? == 0 ( nurl_str_len rest ) { ^ F } {}
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ i n 0
-    ~ != 0 ( nurl_str_len rest ) {
-        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ & < rest_p rest_n < n 2 {
+        : s src ( __next_word rest rest_n rest_p )
         ? ( __part_src syms ptr src ) {} { = n + n 1 }
     }
     ^ > n 1
@@ -73510,10 +73546,12 @@ unsafe @ mem_path_to_indices s path → s {
 // …over two or more whole ones that this function owns: no parameter its
 // caller keeps, nor a second name, which stands for one of the others.
 @ __alias_own_srcs_many i syms s ptr → b {
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ i n 0
-    ~ != 0 ( nurl_str_len rest ) {
-        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : s src ( __next_word rest rest_n rest_p )
         : b second && != 0 ( nurl_sym_len2 syms src `__alias` ) ! ( __cursor_turned syms src )
         ? || || || second != 0 ( nurl_sym_len2 syms src `__iogate` ) ( __part_src syms ptr src ) && ( __cursor_word_param syms src `` ) ! ( __param_owned_slot syms src ) {} { = n + n 1 }
     }
@@ -73527,9 +73565,11 @@ unsafe @ mem_path_to_indices s path → s {
     // name — one not declared `sink` is the caller's.)
     : s op ( __recd syms up `__optparam` )
     ? & != 0 ( nurl_str_len op ) == 0 ( nurl_sym_len2 syms op `__sinkp` ) { ^ T } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __param_owned_slot syms w ) { ^ T } {}
     }
     ^ F
@@ -73797,9 +73837,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // __ud_shares.)
     : b __sh && && ! __settled ! __copied1 && != 0 ( nurl_sym_len2 syms ptr `__alias` ) ( __ud_shares syms ptr )
     : ~ s __stay ? __sh ( __or_i1 cg __cp ( mem_cursor_own0 syms cg ptr ) ) ( nurl_str_cat __cp `` )
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s src ( __next_word rest rest_n rest_p )
         // Either way the value leaves with the cursor: a parameter this
         // function owns (kept) must not drop it on the way out either.
         // (A parameter this function owns — a `sink ?T` whose payload is
@@ -74114,11 +74156,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // value with no copy: one that has a copy is copied where it is lent.
 @ __pay_of_lent_opt i syms s ptr → b {
     ? ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) { ^ F } {}
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
     : ~ i opts 0
     : ~ b lent F
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__udty` ) `%__opt.` ) {
             = opts + opts 1
             ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__sborrow` ) `@` ) { = lent T } {}
@@ -74137,9 +74181,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // key to tell.
 @ __own_by_identity i syms i cg s ptr b anyreg i keep → s {
     : ~ s acc ( mem_udrop_flag_get syms cg ptr )
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         // (…or, `anyreg`, any source with a drop registration: a join's
         // arm moving the binding out moves the value of whichever source it
         // holds — a parameter included, whose flag it hands on as it did by
@@ -74379,10 +74425,12 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // their own on some runs (`dyn`): its flag says what it owns itself.)
     ? | == 0 ( nurl_sym_len2 syms ptr `__live` ) ! | | == 0 ( nurl_str_len sb ) ( seq sb `1` ) ( seq sb `dyn` ) { ^ ( nurl_str_cat `` `` ) } {}
     // (The locals it may be a cursor over, parameters aside.)
-    : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : ~ s locs ``
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         ? & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) {
             = locs ? == 0 ( nurl_str_len locs ) ( nurl_str_cat w `` ) ( nurl_str_cat3 locs ` ` w )
         } {}
@@ -74437,9 +74485,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             }
         } {}
     }
-    : ~ s r2 ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len r2 ) {
-        : s w2 ( str_first_word r2 ) = r2 ( str_skip_word r2 )
+    : s r2 ( nurl_sym_get2 syms ptr `__alias` )
+    : i r2_n ( nurl_str_len r2 )
+    : ~ i r2_p 0
+    ~ < r2_p r2_n {
+        : s w2 ( __next_word r2 r2_n r2_p )
         ? & & ! ( seq w2 one ) ! ( str_contains_word oal w2 ) ! ( str_contains_word locs w2 ) { ^ ( nurl_str_cat `` `` ) } {}
     }
     ^ one
@@ -74449,14 +74499,24 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // arm that re-points the cursor does not re-point it on the other path.
 // The owner remembers its borrowers (mem_udrop_hand_over).
 @ mem_udrop_link_alias i syms s ptr s src → v {
-    : ~ s set ( nurl_sym_get2 syms ptr `__alias` )
-    : ~ s add ( nurl_str_cat3 src ` ` ( nurl_sym_get2 syms src `__alias` ) )
-    ~ != 0 ( nurl_str_len add ) {
-        : s w ( str_first_word add ) = add ( str_skip_word add )
-        ? & & != 0 ( nurl_str_len w ) ! ( str_contains_word set w ) ! ( seq w ptr )
-        { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat w `` ) ( nurl_str_cat3 set ` ` w ) } {}
+    : s has ( nurl_sym_get2 syms ptr `__alias` )
+    : s sal ( nurl_sym_get2 syms src `__alias` )
+    // (The first: `src` and what it is over itself. That list has each once, and
+    // neither `src` nor, but where the two are over each other, `ptr`. So a
+    // chain of names costs each the length of its list, not that many searches.
+    // A value given back to its own owner is no second name of it.)
+    ? && == 0 ( nurl_str_len has ) && ! ( seq src ptr ) ! ( str_contains_word sal ptr ) {
+        ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__alias` ) ? == 0 ( nurl_str_len sal ) ( nurl_str_cat src `` ) ( nurl_str_cat3 src ` ` sal ) )
+    } {
+        : ~ s set has
+        : ~ s add ( nurl_str_cat3 src ` ` sal )
+        ~ != 0 ( nurl_str_len add ) {
+            : s w ( str_first_word add ) = add ( str_skip_word add )
+            ? & & != 0 ( nurl_str_len w ) ! ( str_contains_word set w ) ! ( seq w ptr )
+            { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat w `` ) ( nurl_str_cat3 set ` ` w ) } {}
+        }
+        ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__alias` ) set )
     }
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__alias` ) set )
     ( __lentvia_note syms ptr src )
     // (A cursor over a binding whose owners are a join's arms, one per run
     // (`__jalias`), is over one of them too: whoever takes its value over
@@ -75061,12 +75121,14 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // compared against nothing, IR clang rejects (agora #361). An owner with no
 // live borrower hands nothing over: its old value is simply its own to drop.
 @ __ud_hand_over_keyed i syms s ptr s vt → b {
-    : ~ s rest ( nurl_sym_get2 syms ptr `__borrowers` )
+    : s rest ( nurl_sym_get2 syms ptr `__borrowers` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     // (Asked only once a live borrower is found: the list keeps every name
     // ever linked, its scope long over or not.)
     : ~ b own_asked F
-    ~ != 0 ( nurl_str_len rest ) {
-        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : s b ( __next_word rest rest_n rest_p )
         ? & ! ( seq b ptr ) != 0 ( nurl_sym_len2 syms b `__live` ) {
             ? ! own_asked {
                 = own_asked T
@@ -77266,10 +77328,11 @@ unsafe @ __src_has_raw_ptr s text → b {
     : s now ( __and_not cg takes own )
     ? != 0 g_ff_any { ( mem_ff_kept_moved syms cg up ( __not_i1 cg now ) ) ( nurl_sym_def syms ( nurl_str_cat up `__ffleave` ) `` ) } {}
     : ~ s all ( nurl_str_cat own `` )
-    : ~ s rest ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest )
-        = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms up `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         : s f ( mem_udrop_flag_get syms cg w )
         = all ( __or_i1 cg all ( __and_i1 cg now f ) )
         ( mem_udrop_flag_set syms cg w ( __and_not cg f now ) )
@@ -77898,9 +77961,11 @@ unsafe @ __src_has_raw_ptr s text → b {
         : s csrc ( mem_udrop_ptr_of syms ( nurl_sym_get syms `__last_cast_ident__` ) )
         ? & != 0 ( nurl_str_len csrc ) ! ( seq csrc ptr ) {
             ( mem_udrop_link_alias syms ptr csrc )
-            : ~ s __ca ( nurl_sym_get2 syms csrc `__alias` )
-            ~ != 0 ( nurl_str_len __ca ) {
-                : s __cw ( str_first_word __ca ) = __ca ( str_skip_word __ca )
+            : s __ca ( nurl_sym_get2 syms csrc `__alias` )
+            : i __ca_n ( nurl_str_len __ca )
+            : ~ i __ca_p 0
+            ~ < __ca_p __ca_n {
+                : s __cw ( __next_word __ca __ca_n __ca_p )
                 ? ! ( seq __cw ptr ) { ( mem_udrop_link_alias syms ptr __cw ) } {}
             }
             ( mem_udrop_flag_set syms cg ptr `0` )
@@ -78016,9 +78081,11 @@ unsafe @ __src_has_raw_ptr s text → b {
 // the one that drops the rest.
 @ mem_udrop_takeover_opt i syms i cg s fp i line → v {
     ( __jpb_settle_part syms cg fp `` )
-    : ~ s al ( nurl_sym_get2 syms fp `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms fp `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & == 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__udty` ) `%__opt.` ) {
             : s wf ( mem_udrop_flag_get syms cg w )
             : s cf ( mem_udrop_flag_get syms cg fp )
@@ -79419,9 +79486,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // (A cursor over a parameter: `T p → . p s` over an option one.)
     : s up ( mem_udrop_ptr_of syms root )
     ? == 0 ( nurl_str_len up ) { ^ v } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         : s pn ( nurl_sym_get2 syms w `__pname` )
         ? & != 0 ( nurl_str_len pn ) ! ( __param_owned_slot syms w ) { ( __record_param_idx syms `__fn_retpart__` pn ) } {}
     }
@@ -79624,9 +79693,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ? != 0 ( nurl_sym_len2 syms up `__ldepth` ) { = d ( nurl_str_to_int ( nurl_sym_get2 syms up `__ldepth` ) ) } {}
     : s fsp ( str_first_word ( nurl_sym_get2 syms up `__fsrc` ) )
     ? & & != 0 ( nurl_str_len fsp ) ( nurl_sym_has_word syms `__user_drops__` fsp ) != 0 ( nurl_sym_len2 syms fsp `__depth` ) { = d ( nurl_str_to_int ( nurl_sym_get2 syms fsp `__depth` ) ) } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? != 0 ( nurl_sym_len2 syms w `__depth` ) {
             : i wd ( nurl_str_to_int ( nurl_sym_get2 syms w `__depth` ) )
             ? > wd d { = d wd } {}
@@ -80234,9 +80305,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // `__alias` optr itself, or a cursor over optr (`: ~ P q2 q`, q a cursor
 // over o: q2's alias is `q o`)?
 @ __ff_one_source i syms s qp s optr → b {
-    : ~ s rest ( nurl_sym_get2 syms qp `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms qp `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         ? & ! ( seq w optr ) ! ( str_contains_word ( nurl_sym_get2 syms w `__alias` ) optr ) { ^ F } {}
     }
     ^ T
@@ -81084,9 +81157,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // (A cursor — a `??` payload over its option — is its sources':
     // each a binding of this function that owned its value, whose flag
     // the move cleared, mem_note_kept → mem_udrop_alias_lend.)
-    : ~ s al ( nurl_sym_get2 syms p `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s a ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms p `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s a ( __next_word al al_n al_p )
         ? ! ( __ret_own_slot syms a ) { ^ F } {}
     }
     ^ T
@@ -81676,8 +81751,8 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         = g_bck_rcty ``
         = g_bck_rcix_ok 0
         = g_bck_depth 0
-        = g_bck_cap_names ``
-        = g_bck_cap_via ``
+        = g_bck_cap_names -1
+        = g_bck_cap_via -1
     } {}
 }
 
@@ -81693,18 +81768,23 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 }
 
 // The closure binding through which `w` became reachable at a use site,
-// or "" when nothing recorded one. A linear pair-scan: the list holds one
-// entry per captured handle in one function, so it is a handful of words.
+// or "" when nothing recorded one. (Asked for every handle at every use of a
+// closure: over a list of pairs, a function of n closures, as one that sets up
+// a server's routes is, cost O(n²) bytes a handle.)
 @ bck_cap_via_of s w → s {
-    : ~ s rest ( nurl_str_cat g_bck_cap_via `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s k ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        : s cl ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        ? ( seq k w ) { ^ ( nurl_str_cat cl `` ) } {}
-    }
-    ^ ( nurl_str_cat `` `` )
+    : i at_ ? < g_bck_cap_via 0 -1 ( im_get g_bck_cap_via ( word_key w ) -1 )
+    ? < at_ 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat ( word_at g_cap_clos at_ ) `` )
+}
+
+// …recorded, for a handle nothing has been for.
+@ __cap_via_note s w s name → v {
+    ? < g_cap_clos 0 { = g_cap_clos ( wv_new ) } {}
+    ? < g_bck_cap_via 0 { = g_bck_cap_via ( im_new ) } {}
+    : i k ( word_key w )
+    ? >= ( im_get g_bck_cap_via k -1 ) 0 { ^ } {}
+    ( im_put g_bck_cap_via k ( wv_len g_cap_clos ) )
+    ( wv_push g_cap_clos ( word_key name ) )
 }
 
 // A closure binding holds a COPY of every heap handle its body captured,
@@ -82405,7 +82485,7 @@ unsafe @ bck_note_closure_caps i syms s name i line → v {
         ? != 0 ( nurl_str_len __rasg ) { = g_clo_run_asg ( __word_union g_clo_run_asg __rasg ) } {}
     } {}
     : s __caps ( __clo_run_attr syms name `__closure_caps` `lc` )
-    ? & ! ( str_contains_word g_bck_cap_names name ) == 0 ( nurl_str_len __caps ) { ^ v } {}
+    ? & ! ( word_set_has g_bck_cap_names name ) == 0 ( nurl_str_len __caps ) { ^ v } {}
     // Walk a COPY: `caps` borrows the symbol-table entry and the cursor
     // below reassigns itself with owned slices of it (bck_alias_from_phi
     // idiom).
@@ -82414,15 +82494,7 @@ unsafe @ bck_note_closure_caps i syms s name i line → v {
         : s w ( str_first_word rest )
         = rest ( str_skip_word rest )
         ( bck_note_read w )
-        // Bound, not inline: a freshly allocated result handed straight
-        // to a call is not collected as an owned argument temp, and this
-        // runs once per captured handle per invocation.
-        : s seen ( bck_cap_via_of w )
-        ? == 0 ( nurl_str_len seen )
-        { = g_bck_cap_via ? == 0 ( nurl_str_len g_bck_cap_via )
-            ( nurl_str_cat3 w ` ` name )
-            ( nurl_str_cat3 g_bck_cap_via ` ` ( nurl_str_cat3 w ` ` name ) ) }
-        {}
+        ( __cap_via_note w name )
     }
     // A use of the closure may run its body, and the body frees these:
     // after this statement they are maybe-freed (a second invocation, or a
@@ -82581,10 +82653,10 @@ unsafe @ __loop_arg_replay i syms i nest → v {
 // capturing closure, so whatever it used to hold is no longer reachable
 // through it. Shadowing the entry with an empty one is what stops a
 // stale list from turning a correct later use into a false positive.
-// Guarded by the pre-filter, so an ordinary binding costs one word scan
-// and no allocation.
+// Guarded by the pre-filter, so an ordinary binding costs one lookup and no
+// allocation.
 @ bck_clear_cap_name i syms s name → v {
-    ? ! ( str_contains_word g_bck_cap_names name ) { ^ v } {}
+    ? ! ( word_set_has g_bck_cap_names name ) { ^ v } {}
     ( nurl_sym_def syms ( nurl_str_cat name `__closure_caps` ) `` )
     ( nurl_sym_def syms ( nurl_str_cat name `__closure_frees` ) `` )
     ( nurl_sym_def syms ( nurl_str_cat name `__closure_effects` ) `` )
@@ -82592,11 +82664,9 @@ unsafe @ __loop_arg_replay i syms i nest → v {
 
 // Remember that `name` is a closure binding carrying captures, for the
 // pre-filter above. Idempotent — a rebound name is already present.
-unsafe @ bck_add_cap_name s name → v {
-    ? ( str_contains_word g_bck_cap_names name ) { ^ v } {}
-    = g_bck_cap_names ? == 0 ( nurl_str_len g_bck_cap_names )
-    ( nurl_str_cat name `` )
-    ( nurl_str_cat3 g_bck_cap_names ` ` name )
+@ bck_add_cap_name s name → v {
+    ? < g_bck_cap_names 0 { = g_bck_cap_names ( im_new ) } {}
+    ( im_put g_bck_cap_names ( word_key name ) 1 )
 }
 
 // Append one statement record, then clear the read accumulator so the
@@ -97564,9 +97634,11 @@ unsafe @ __drops_reach s cal s aix i sid i wid → b {
     ? == 0 ( nurl_str_len ptr ) { ^ ( nurl_str_cat `` `` ) } {}
     : s key ( nurl_str_cat ptr `=` )
     : ~ s out ``
-    : ~ s rest ( nurl_str_cat g_pderiv `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat g_pderiv `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         ? ( nurl_str_starts w key ) { = out ( __word_union out ( bck_swap_char ( nurl_str_slice w ( nurl_str_len key ) - ( nurl_str_len w ) ( nurl_str_len key ) ) 44 32 ) ) } {}
     }
     ^ out
@@ -97600,9 +97672,11 @@ unsafe @ __pderiv_put i syms s name s ps0 → v {
     // element: what is put into it is put into what it reads, whose name
     // the change may be spelled by; agora #793.)
     // (`__alias` names slots, `__econt` a binding.)
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ! ( seq w ptr ) { ( __pderiv_put_at w ps0 ) } {}
     }
     // (…and a binding a call lent — `: ( Vec T ) x0 ( vec_at xss 0 )`: its
@@ -97771,9 +97845,11 @@ unsafe @ __pderiv_alias s from s to → v {
     ? != 0 ( nurl_str_len g_pderiv ) {
         : s key ( nurl_str_cat from `=` )
         : ~ s add ``
-        : ~ s rest ( nurl_str_cat g_pderiv `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_str_cat g_pderiv `` )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s w ( __next_word rest rest_n rest_p )
             ? != 0 ( nurl_str_starts w key ) { = add ( nurl_str_cat4 add ` ` to ( nurl_str_slice w ( nurl_str_len from ) - ( nurl_str_len w ) ( nurl_str_len from ) ) ) } {}
         }
         ? != 0 ( nurl_str_len add ) { = g_pderiv ( nurl_str_cat g_pderiv add ) = g_deriv_gen + g_deriv_gen 1 } {}
@@ -105441,7 +105517,7 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     // whole module — without this the "which closure holds it" clause
     // was present only for a function that was NOT deferred, i.e. almost
     // never, since any generic call (`vec_get [i]`) defers the caller.
-    ( nurl_sym_def g_deferred_bck ( nurl_str_cat `c` ix ) g_bck_cap_via )
+    ( nurl_sym_def g_deferred_bck ( nurl_str_cat `c` ix ) ( nurl_str_int g_bck_cap_via ) )
     ( nurl_sym_def g_deferred_bck `n` ( nurl_str_int + n 1 ) )
 }
 
@@ -105578,7 +105654,7 @@ unsafe @ __bck_walk_one s ix → v {
     ( bck_put `stmts` `` )
     = g_bck_rows_ix ( nurl_str_cat ix `` )
     ( bck_put `reads` `` )
-    = g_bck_cap_via ( nurl_sym_get g_deferred_bck ( nurl_str_cat `c` ix ) )
+    = g_bck_cap_via ( nurl_str_to_int ( nurl_sym_get g_deferred_bck ( nurl_str_cat `c` ix ) ) )
     = g_bck_own_params ( nurl_sym_get g_deferred_bck ( nurl_str_cat `o` ix ) )
     = g_bck_rcty ( nurl_sym_get g_deferred_bck ( nurl_str_cat `r` ix ) )
     = g_bck_rcix_ok 0
@@ -109701,9 +109777,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // Only a payload of an option / result binding (`T dd → …`),
         // which is taken apart, not kept around and read again.
         : ~ b __fs_payload F
-        : ~ s __fal ( nurl_sym_get2 syms __fsp `__alias` )
-        ~ != 0 ( nurl_str_len __fal ) {
-            : s __fw ( str_first_word __fal ) = __fal ( str_skip_word __fal )
+        : s __fal ( nurl_sym_get2 syms __fsp `__alias` )
+        : i __fal_n ( nurl_str_len __fal )
+        : ~ i __fal_p 0
+        ~ < __fal_p __fal_n {
+            : s __fw ( __next_word __fal __fal_n __fal_p )
             ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms __fw `__udty` ) `%__opt.` ) { = __fs_payload T } {}
         }
         ? & & & & __fs_payload != 0 ( nurl_str_len __fsp ) ( __is_handle_ty __fsf )
@@ -109811,9 +109889,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
                     // (A payload of a call's `? T` carries its ownership per
                     // run: `__sborrow` dyn.)
                     : ~ b __mf_payload ( seq ( nurl_sym_get2 syms __mfp `__sborrow` ) `dyn` )
-                    : ~ s __mfal ( nurl_sym_get2 syms __mfp `__alias` )
-                    ~ != 0 ( nurl_str_len __mfal ) {
-                        : s __mfw ( str_first_word __mfal ) = __mfal ( str_skip_word __mfal )
+                    : s __mfal ( nurl_sym_get2 syms __mfp `__alias` )
+                    : i __mfal_n ( nurl_str_len __mfal )
+                    : ~ i __mfal_p 0
+                    ~ < __mfal_p __mfal_n {
+                        : s __mfw ( __next_word __mfal __mfal_n __mfal_p )
                         ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms __mfw `__udty` ) `%__opt.` ) { = __mf_payload T } {}
                     }
                     ? __mf_payload {
@@ -114617,9 +114697,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 : s __cown ( __cursor_owners syms fs_ptr fs_sty )
                 // (A payload of an option binding answers below, per call.)
                 : ~ b __fs_optpay F
-                : ~ s __fsoa ( nurl_sym_get2 syms fs_ptr `__alias` )
-                ~ != 0 ( nurl_str_len __fsoa ) {
-                    : s __fsow ( str_first_word __fsoa ) = __fsoa ( str_skip_word __fsoa )
+                : s __fsoa ( nurl_sym_get2 syms fs_ptr `__alias` )
+                : i __fsoa_n ( nurl_str_len __fsoa )
+                : ~ i __fsoa_p 0
+                ~ < __fsoa_p __fsoa_n {
+                    : s __fsow ( __next_word __fsoa __fsoa_n __fsoa_p )
                     ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms __fsow `__udty` ) `%__opt.` ) { = __fs_optpay T } {}
                 }
                 : b __fs_mcopy & & ! __fs_optpay ! ( seq __tk `1` ) ( __clone_supported fty syms )
@@ -114655,9 +114737,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 // before: `out . s body` replaced in s and s put back is the
                 // table handing that body over.)
                 : ~ b __tk_payload F
-                : ~ s __tka ( nurl_sym_get2 syms fs_ptr `__alias` )
-                ~ != 0 ( nurl_str_len __tka ) {
-                    : s __tkw ( str_first_word __tka ) = __tka ( str_skip_word __tka )
+                : s __tka ( nurl_sym_get2 syms fs_ptr `__alias` )
+                : i __tka_n ( nurl_str_len __tka )
+                : ~ i __tka_p 0
+                ~ < __tka_p __tka_n {
+                    : s __tkw ( __next_word __tka __tka_n __tka_p )
                     ? & == 0 ( nurl_sym_len2 syms __tkw `__pname` ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms __tkw `__udty` ) `%__opt.` ) { = __tk_payload T } {}
                 }
                 ? __tk_payload {
@@ -118809,9 +118893,11 @@ unsafe @ __bck_made_from s name → s {
                 // module-end answer: moved in then, a copy otherwise.)
                 : s psf ? >= ( __param_index syms var ) 0 ( nurl_sym_get2 syms up `__sinkflag` ) ``
                 ? != 0 ( nurl_str_len psf ) { : s pk ( nurl_cg_reg cg ) ( emit_sink_flag_load psf pk ) = f ( __and_i1 cg f pk ) } {}
-                : ~ s al ? && ! lent == 0 ( nurl_str_len givers ) ( nurl_sym_get2 syms up `__alias` ) ``
-                ~ != 0 ( nurl_str_len al ) {
-                    : s w ( str_first_word al ) = al ( str_skip_word al )
+                : s al ? && ! lent == 0 ( nurl_str_len givers ) ( nurl_sym_get2 syms up `__alias` ) ``
+                : i al_n ( nurl_str_len al )
+                : ~ i al_p 0
+                ~ < al_p al_n {
+                    : s w ( __next_word al al_n al_p )
                     // (Not the whole the cursor's value is part of: __part_src.)
                     : s wf ? ( __src_keeps syms up w ) ( nurl_str_cat `false` `` ) ( __owner_gives syms cg w up )
                     : s o ( nurl_cg_reg cg )
@@ -121109,11 +121195,11 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     = g_closure_effects ``
     // bck_fn_begin below clears the capture-binding pre-filter; the
     // enclosing function's list must survive the body.
-    : s __cl_capnames_saved ( nurl_str_cat g_bck_cap_names `` )
+    : i __cl_capnames_saved g_bck_cap_names
     // (…and the Rc handles it has seen, bck_note_rc_arg: the body's are its
     // own, agora #169.)
     : s __cl_rcty_saved ( nurl_str_cat g_bck_rcty `` )
-    : s __cl_capvia_saved ( nurl_str_cat g_bck_cap_via `` )
+    : i __cl_capvia_saved g_bck_cap_via
     // A closure body is emitted as its OWN function, so it needs its own
     // deferred arm-drop list: the enclosing function's epilogue cannot
     // free slots that live in a different frame. Saving and clearing the
@@ -123880,9 +123966,11 @@ unsafe @ str_has_index s list i k → b {
 @ __names_param i syms s name → b {
     : s up ( mem_udrop_ptr_of syms name )
     ? == 0 ( nurl_str_len up ) { ^ F } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __part_src syms up w ) { ^ T } {}
     }
     ^ F
@@ -123893,9 +123981,11 @@ unsafe @ str_has_index s list i k → b {
     : s up ( mem_udrop_ptr_of syms name )
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     ? >= ( __param_index syms name ) 0 { ^ ( __param_owned_slot syms up ) } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? && != 0 ( nurl_sym_len2 syms w `__pname` ) && ( __param_owned_slot syms w ) ! ( __part_src syms up w ) { ^ T } {}
     }
     ^ F
@@ -123950,9 +124040,11 @@ unsafe @ str_has_index s list i k → b {
         : s givers ( __cursor_givers syms uptr )
         ( __nc_ff_moved_if syms cg uptr kflag )
         ( mem_udrop_flag_clear_if syms cg uptr kflag )
-        : ~ s al ? sel ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms uptr `__alias` ) `` )
-        ~ != 0 ( nurl_str_len al ) {
-            : s w ( str_first_word al ) = al ( str_skip_word al )
+        : s al ? sel ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get2 syms uptr `__alias` ) `` )
+        : i al_n ( nurl_str_len al )
+        : ~ i al_p 0
+        ~ < al_p al_n {
+            : s w ( __next_word al al_n al_p )
             // (…nor from under a second name of a `sink` parameter: its own.)
             ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __param_owned_slot syms w ) { ( mem_udrop_alias_lend syms cg uptr `` ) }
             // (Not the whole the cursor's value is part of: __part_src.)
@@ -138017,9 +138109,11 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // the value `ptr` only copied.
 @ __cursor_owners i syms s ptr s sty → s {
     : ~ s out ``
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & ! ( seq w ptr ) ( seq ( nurl_sym_get2 syms w `__udty` ) sty ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w )
         } {}
@@ -143223,9 +143317,11 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 @ __nc_over_params i syms s up → b {
     : s ty ( nurl_sym_get2 syms up `__udty` )
     ? ! ( __nc_slot_ty ty ) { ^ F } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? || || ! ( __cursor_word_param syms w `` ) ( __param_owned_slot syms w ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ F } {}
     }
     ^ T
@@ -143427,9 +143523,11 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     // `g` bound from one): on a run it lent, the payload is still its
     // owner's — the call's answer as much as `g` is (h311).
     ? != 0 ( nurl_sym_len2 syms up `__alias` ) {
-        : ~ s al ( nurl_sym_get2 syms up `__alias` )
-        ~ != 0 ( nurl_str_len al ) {
-            : s w ( str_first_word al ) = al ( str_skip_word al )
+        : s al ( nurl_sym_get2 syms up `__alias` )
+        : i al_n ( nurl_str_len al )
+        : ~ i al_p 0
+        ~ < al_p al_n {
+            : s w ( __next_word al al_n al_p )
             : s wsb ( nurl_sym_get2 syms w `__sborrow` )
             ? != 0 ( nurl_str_len wsb ) {
                 : i wc ( nurl_str_get wsb 0 )
@@ -145287,9 +145385,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 // Is a parameter this function owns among the sources of the cursor `up`?
 @ __alias_owned_param i syms s up → b {
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ( __param_owned_slot syms w ) { ^ T } {}
     }
     ^ F
@@ -145299,9 +145399,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // whole (`: String s ( ident e )`)? What it shows is released with that owner.
 @ __alias_of_local i syms s up → b {
     ? == 0 ( nurl_str_len up ) { ^ F } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         // (A second name owns nothing itself, `: String b a`: what it names is a
         // source here as well. AGORA-1843)
         : b name && != 0 ( nurl_sym_len2 syms w `__alias` ) && == 0 ( nurl_sym_len2 syms w `__sborrow` ) ! ( __cursor_turned syms w )
@@ -145347,9 +145449,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 @ __bind_part_of_local i syms s up → b {
     ? == 0 g_part_n { ^ F } {}
     ? ! ( seq ( nurl_sym_get2 syms up `__alias_part` ) `1` ) { ^ F } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ( __part_src syms up w ) { ^ T } {}
     }
     ^ F
@@ -145500,9 +145604,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // names), or no key tells the two apart.
 @ __cursor_left i syms i cg s src s ptr → s {
     : ~ b turned ( __cursor_turned syms ptr )
-    : ~ s al ? turned `` ( nurl_sym_get2 syms ptr `__alias` )
-    ~ & ! turned != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ? turned `` ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ & ! turned < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         = turned ( __cursor_turned syms w )
     }
     ? ! turned { ^ ( nurl_str_cat `` `` ) } {}
@@ -145547,9 +145653,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? >= ( __param_index syms name ) 0 { ^ v } {}
     : s up ( mem_udrop_ptr_of syms name )
     ? == 0 ( nurl_str_len up ) { ^ v } {}
-    : ~ s rest ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s rest ( nurl_sym_get2 syms up `__alias` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         : s pn ( nurl_sym_get2 syms w `__pname` )
         ? & != 0 ( nurl_str_len pn ) >= ( __param_index syms pn ) 0 {
             ( mem_record_kept_param syms pn )
@@ -145771,9 +145879,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         = nk ( __not_i1 cg k )
     } {}
     ? != 0 ( nurl_str_len own ) { = nk ? == 0 ( nurl_str_len nk ) ( nurl_str_cat own `` ) ( __or_i1 cg nk own ) } {}
-    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms ptr `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ( __part_src syms ptr w ) {} { = nk ( __src_leaves_next syms cg w ptr nk ) }
     }
     ^ T
@@ -146438,9 +146548,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __borrowed_param_name syms w ) { ( __record_param_idx syms `__fn_retpart__` w ) } {
             : s up ( mem_udrop_ptr_of syms w )
-            : ~ s al ? == 0 ( nurl_str_len up ) `` ( nurl_sym_get2 syms up `__alias` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s src ( str_first_word al ) = al ( str_skip_word al )
+            : s al ? == 0 ( nurl_str_len up ) `` ( nurl_sym_get2 syms up `__alias` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s src ( __next_word al al_n al_p )
                 : s pn ( nurl_sym_get2 syms src `__pname` )
                 ? && != 0 ( nurl_str_len pn ) ! ( __param_owned_slot syms src ) { ( __record_param_idx syms `__fn_retpart__` pn ) } {}
             }
@@ -147110,10 +147222,12 @@ unsafe @ __jpb_begin i syms b mutable i tt → v {
 @ __jpb_lend i syms i cg s up → v {
     ( __jpb_note cg up `true` )
     ? ( __jpb_is_open syms up ) { = g_jpb_open 1 } {}
-    : ~ s rest ( nurl_str_cat3 ( nurl_sym_get2 syms up `__alias` ) ` ` ( nurl_sym_get2 syms up `__jpb` ) )
+    : s rest ( nurl_str_cat3 ( nurl_sym_get2 syms up `__alias` ) ` ` ( nurl_sym_get2 syms up `__jpb` ) )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
     : s ty ( nurl_sym_get2 syms up `__udty` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    ~ < rest_p rest_n {
+        : s w ( __next_word rest rest_n rest_p )
         ? && && != 0 ( nurl_str_len w ) ! ( seq w up ) ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ( __jpb_note cg w `true` ) } {}
     }
 }
@@ -147387,9 +147501,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jpb_settle_of i syms i cg s up b all s cond → v {
     ? || == 0 g_jpb_any == 0 ( nurl_str_len up ) { ^ v } {}
     ( __jpb_settle1 syms cg up cond )
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? || all ( seq ( nurl_sym_get2 syms w `__udty` ) ( nurl_sym_get2 syms up `__udty` ) ) { ( __jpb_settle1 syms cg w cond ) } {}
     }
 }
@@ -147411,9 +147527,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jpb_settle_part i syms i cg s up s cond → v {
     ? || == 0 g_jpb_any == 0 ( nurl_str_len up ) { ^ v } {}
     ( __jpb_settle_of syms cg up F cond )
-    : ~ s ws ( nurl_str_cat3 up ` ` ( nurl_sym_get2 syms up `__alias` ) )
-    ~ != 0 ( nurl_str_len ws ) {
-        : s w ( str_first_word ws ) = ws ( str_skip_word ws )
+    : s ws ( nurl_str_cat3 up ` ` ( nurl_sym_get2 syms up `__alias` ) )
+    : i ws_n ( nurl_str_len ws )
+    : ~ i ws_p 0
+    ~ < ws_p ws_n {
+        : s w ( __next_word ws ws_n ws_p )
         : ~ s rest ? ( seq ( nurl_sym_get2 syms w `__udty` ) ( nurl_sym_get2 syms up `__udty` ) ) ( nurl_sym_get2 syms w `__jpb` ) ``
         ~ != 0 ( nurl_str_len rest ) {
             : s slot ( str_first_word ( str_skip_word rest ) ) = rest ( str_skip_words rest 2 )
@@ -147438,9 +147556,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jpb_shares i syms s up → b {
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     ? | != 0 ( nurl_sym_len2 syms up `__jpbby` ) != 0 ( nurl_sym_len2 syms up `__jpb` ) { ^ T } {}
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? | != 0 ( nurl_sym_len2 syms w `__jpbby` ) != 0 ( nurl_sym_len2 syms w `__jpb` ) { ^ T } {}
     }
     ^ F
@@ -147475,9 +147595,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jpb_took_from i syms s by s src → b {
     ? || == 0 ( nurl_str_len by ) == 0 ( nurl_str_len src ) { ^ F } {}
     ? ( str_contains_word ( nurl_sym_get2 syms by `__jpb` ) src ) { ^ T } {}
-    : ~ s al ( nurl_sym_get2 syms by `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms by `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ( str_contains_word ( nurl_sym_get2 syms w `__jpb` ) src ) { ^ T } {}
     }
     ^ F
@@ -147488,9 +147610,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jpb_settle_name i syms i cg s up → v {
     ? || == 0 g_jpb_any == 0 ( nurl_str_len up ) { ^ v } {}
     ( __jpb_leave_owners syms cg up )
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? ( seq ( nurl_sym_get2 syms w `__udty` ) ( nurl_sym_get2 syms up `__udty` ) ) { ( __jpb_leave_owners syms cg w ) } {}
     }
 }
@@ -147794,9 +147918,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : s x ( __span_dup all at e )
         = at + e 1
         ? < ( __ho_var syms x ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-        : ~ s rest ( nurl_str_cat3 ( nurl_sym_get2 syms x `__borrowers` ) ` ` ( nurl_sym_get2 syms x `__jpbby` ) )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s y ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s rest ( nurl_str_cat3 ( nurl_sym_get2 syms x `__borrowers` ) ` ` ( nurl_sym_get2 syms x `__jpbby` ) )
+        : i rest_n ( nurl_str_len rest )
+        : ~ i rest_p 0
+        ~ < rest_p rest_n {
+            : s y ( __next_word rest rest_n rest_p )
             ? && != 0 ( nurl_sym_len2 syms y `__live` ) ! ( str_contains_word all y ) { = all ( nurl_str_cat3 all y ` ` ) } {}
         }
     }
@@ -147887,9 +148013,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 
 // …and what the joins of the bindings `up` is a cursor over moved into them.
 @ __jpb_hand_on_srcs i syms i cg s up i keep b bind → v {
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & != 0 ( nurl_sym_len2 syms w `__jpb` ) ! | ( __part_src syms up w ) ( __src_stays syms up w keep ) {
             : s f ( __src_flag_held syms cg up w )
             ? != 0 ( nurl_str_len f ) { ( __jpb_hand_on syms cg w w f keep bind ) } {}
@@ -147905,9 +148033,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // does. `owner flag` for each, their flags before the move …
 @ __jpb_srcs_before i syms i cg s up → s {
     : ~ s out ``
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? & ( __jpb_outlived syms w ) ( seq ( nurl_sym_get2 syms w `__udty` ) ( nurl_sym_get2 syms up `__udty` ) ) {
             = out ( nurl_str_cat4 out w ` ` ( nurl_str_cat ( mem_udrop_flag_get syms cg w ) ` ` ) )
         } {}
@@ -148138,9 +148268,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ? && && && ( str_contains_word g_nc_flag_caps z ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
             : s own0 ( nurl_str_cat ( mem_udrop_flag_get syms cg up ) `` )
             : ~ s own ( nurl_str_cat own0 `` )
-            : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s w ( str_first_word al ) = al ( str_skip_word al )
+            : s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s w ( __next_word al al_n al_p )
                 ? ( __part_src syms up w ) {} { = own ( __or_i1 cg own ( __owner_gives syms cg w up ) ) }
             }
             ( mem_udrop_alias_move_own syms cg up own0 -1 )
@@ -148592,9 +148724,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // borrows (registered, but not one it declares or is inferred to take
 // over: __param_owned_slot)? Then what it holds is the caller's.
 @ __alias_borrowed_params_only i syms s up → b {
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
+    : s al ( nurl_sym_get2 syms up `__alias` )
+    : i al_n ( nurl_str_len al )
+    : ~ i al_p 0
+    ~ < al_p al_n {
+        : s w ( __next_word al al_n al_p )
         ? | == 0 ( nurl_sym_len2 syms w `__pname` ) ( __param_owned_slot syms w ) { ^ F } {}
     }
     ^ T
@@ -148729,9 +148863,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
             : s pr ? != 0 ( nurl_str_len aid ) aid ( mem_udrop_flag_get syms cg up )
             ? != 0 ( nurl_str_len aid ) {
                 : ~ s pown ? ( __ud_shares syms up ) ( mem_cursor_own0 syms cg up ) ``
-                : ~ s pal ( nurl_sym_get2 syms up `__alias` )
-                ~ != 0 ( nurl_str_len pal ) {
-                    : s w ( str_first_word pal ) = pal ( str_skip_word pal )
+                : s pal ( nurl_sym_get2 syms up `__alias` )
+                : i pal_n ( nurl_str_len pal )
+                : ~ i pal_p 0
+                ~ < pal_p pal_n {
+                    : s w ( __next_word pal pal_n pal_p )
                     ? ( nurl_sym_has_word syms `__user_drops__` w ) { = pown ( __src_leaves_next syms cg w up pown ) } {}
                 }
             } {}
@@ -148772,9 +148908,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
                 ( mem_udrop_flag_set syms cg up `0` )
                 ? & != 0 g_jpb_on == hjd 0 { ( __jpb_note cg up __aid ) } {}
                 ( mem_udrop_optparam_taken syms up )
-                : ~ s ial ( nurl_sym_get2 syms up `__alias` )
-                ~ != 0 ( nurl_str_len ial ) {
-                    : s iw ( str_first_word ial ) = ial ( str_skip_word ial )
+                : s ial ( nurl_sym_get2 syms up `__alias` )
+                : i ial_n ( nurl_str_len ial )
+                : ~ i ial_p 0
+                ~ < ial_p ial_n {
+                    : s iw ( __next_word ial ial_n ial_p )
                     // (An option this function owns is moved on this path, as
                     // below.)
                     ? ( __src_payload_leaves syms iw ) {
@@ -148798,9 +148936,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
             // is a cursor over leave with it — the option is moved on this
             // path, as one whose field was taken (read again after the
             // value ended, it read freed memory).
-            : ~ s al ( nurl_sym_get2 syms up `__alias` )
-            ~ != 0 ( nurl_str_len al ) {
-                : s w ( str_first_word al ) = al ( str_skip_word al )
+            : s al ( nurl_sym_get2 syms up `__alias` )
+            : i al_n ( nurl_str_len al )
+            : ~ i al_p 0
+            ~ < al_p al_n {
+                : s w ( __next_word al al_n al_p )
                 // (Only an option this function owns: a borrowed one — a cursor
                 // over a parameter — is its owner's, which still drops it.)
                 // (`w` is a drop registration already: a cursor's `__alias`
@@ -156073,16 +156213,19 @@ unsafe @ __impl_sig_check i lex s tname s mname s impl_nurl s impl_llvm s ty s t
 // Base P { … }`, meant to implement `Der` for a type P, was read as a trait
 // that requires P, and its methods as defaults nothing called.)
 @ verify_super_names i syms → v {
-    : ~ s rest ( nurl_str_cat ( __sym_peek g_trait_pending `supers` ) `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s tname ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s file ( str_first_word rest ) = rest ( str_skip_word rest )
-        : i line ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
-        : i col ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
+    : s rest ( nurl_str_cat ( __sym_peek g_trait_pending `supers` ) `` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s tname ( __next_word rest rest_n rest_p )
+        : s file ( __next_word rest rest_n rest_p )
+        : i line ( nurl_str_to_int ( __next_word rest rest_n rest_p ) )
+        : i col ( nurl_str_to_int ( __next_word rest rest_n rest_p ) )
         : s all ( nurl_sym_get2 g_trait_syms tname `__supers` )
-        : ~ s sup ( nurl_str_cat all `` )
-        ~ != 0 ( nurl_str_len sup ) {
-            : s w ( str_first_word sup ) = sup ( str_skip_word sup )
+        : i all_n ( nurl_str_len all )
+        : ~ i all_p 0
+        ~ < all_p all_n {
+            : s w ( __next_word all all_n all_p )
             ? & & == 0 ( nurl_sym_len2 g_trait_syms w `__istrait` ) == 0 ( nurl_sym_len2 g_trait_syms w `__impls` ) < ( __thr_bound_trait w ) 0 {
                 : b ty ( seq ( nurl_sym_get syms w ) ( nurl_str_cat `%` w ) )
                 ( die_file_pos file line col ? ty

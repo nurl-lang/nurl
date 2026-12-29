@@ -9,8 +9,16 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["@cloudflare/workers-types"],
-    "lib": ["es2022"]
+    "types": [
+      "@cloudflare/workers-types"
+    ],
+    "lib": [
+      "es2022"
+    ],
+    "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "worker-configuration.d.ts"]
+  "include": [
+    "src/**/*.ts",
+    "worker-configuration.d.ts"
+  ]
 }
