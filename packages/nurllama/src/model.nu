@@ -3368,7 +3368,7 @@ $ `stdlib/core/slice.nu`
         ? & ( __lm_pack_into m gg t s0 list fits ) fits {
             // (its list, of 12 KB at most, stays on the device)
             : GkBuf aux ( __lm_pbf_aux m list )
-            ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok aux ) { ^ @ LmW { none 0 } } {}
+            ? & > ( vec_len [u] list ) 0 ! ( gk_buf_ok aux ) { = g_lm_pack_fell T ^ @ LmW { none 0 } } {}
             ^ ( __lm_ws_keep m gg t w s0 gt nb aux )
         } {}
         // (it does not pack, and a slot has no room for it as it is: the load
