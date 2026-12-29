@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ERROR parser: 31 sum 1581405 wrong 0
+took [0-9]+ms user=[a-z]+[0-9]+@: 1 sum 88232 wrong 0
+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+: 407 sum 24257947 wrong 0
+(kernel|compiler) (cache|thread|index): 161 sum 10447910 wrong 0
+[A-Za-z]+: 5006 sum 299966846 wrong 0
+[a-z]+[a-k]: 3814 sum 231097313 wrong 0
+[^ \n]+: 5860 sum 350553095 wrong 0
+.(a|b|c|d|e|f|g|h|i|j)x?: 7573 sum 459244820 wrong 0
+x*: 40015 sum 2401741089 wrong 0
+a|a+b: 1910 sum 115351280 wrong 0
+0+0 1+0 2+4 3+0 4+2 

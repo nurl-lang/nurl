@@ -10,10 +10,10 @@ a*b on a: 2 2
 ^a*b on a: 2 2
 one scan, each search reading past its match
 a|a+b on a: 4 4
-a|[ab]*c[ab]*d on ab: 3 3
+a|[ab]*c[ab]*d on ab: 4 4
 (a|ab|abc)*d|a on a: 4 4
-(ab)*c|a|b on ab: 3 3
-a|(aaa)*b|(aaaaa)*c on a: 7 7
+(ab)*c|a|b on ab: 4 4
+a|(aaa)*b|(aaaaa)*c on a: 8 8
 x* on ab: 2 2
 one scan, plain
 [a-z]+ on hello, : 1 1

@@ -43,6 +43,8 @@
 //   ( regex_expand  text slots tmpl ) → String       expand `&` / `\1`
 //   ( regex_expand_into out text slots tmpl ) → v    …onto the end of `out`
 //   ( regex_find_all r text )       → ( Vec Match )  non-overlapping
+//   ( regex_find_all_in r text out ) → v             …of a slice, onto the end
+//                                                    of a ( Vec Match )
 //   ( regex_replace  r text repl )  → String         non-overlapping replace
 //   ( regex_split    r text )       → ( Vec String ) split on matches
 //   ( regex_scan     r )            → RegexScan      searches that share their
@@ -72,6 +74,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/ext/regex_table.nu`
 
 // ── State kinds ─────────────────────────────────────────────────────
 // 0 = Match  (accept; out1/out2 unused)
@@ -180,10 +183,6 @@ $ `stdlib/core/rcbox.nu`
         ( vec_put [i] sets + at k ^^ ( vec_at [i] sets + at k ) -1 )
         = k + k 1
     }
-}
-
-inline @ __rx_set_has ( Slice i ) sets i at i c → b {
-    ^ != 0 & 1 >> ( slice_at [i] sets + at >> c 6 ) & c 63
 }
 
 // The set of \d, \D, \w, \W, \s or \S.
@@ -678,6 +677,14 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
 // memory; a text that makes new ones faster than it uses them goes back to
 // the simulation for good.
 
+// In a long text neither is asked first. ext/regex_table.nu marks the places
+// where a match could begin, 64 bytes at a time, and reads on from those by a
+// table of the pattern alone. What it reads for nothing is counted, and when it
+// is as much as the text it has gone through, the rest of the text is the
+// simulation's: so this costs O(n) at the most, besides. A pattern with an
+// anchor, or of more than 256 states, has no such table; a search for groups
+// goes this way to where its match begins.
+
 // The state of one call's searches, or of a RegexScan. A Regex holds none
 // of it, so any number of searches run over one Regex at once.
 //
@@ -698,6 +705,22 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
     i end
     ? RxDfa dfa
     i dfa_at  // go over to the table from this round on
+}
+
+// What the searches of a long text have besides, and those that follow one
+// another.
+: RxHunt {
+    // The quick way (ext/regex_table.nu), when there is one, and the matches
+    // it has found that nobody has asked for yet: pairs of their ends.
+    ( Vec RxTable ) quick
+    b never  // the pattern has none
+    b not_here  // it was given up in this text
+    i gone  // how far into the text it has been, or -1
+    ( Vec i ) ahead
+    i ahead_at
+    i ahead_n
+    i ahead_from  // the next one is for a search from here
+    i ahead_most  // how many to look for at once
 }
 
 // The table. A state is a row of `next`, one entry per byte class and one
@@ -728,9 +751,17 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
 : i __RX_DFA_AFTER 200
 : i __RX_DFA_WORDS 16384
 
+// They go the quick way when they have entered this many, or, before that,
+// where so many bytes are ahead.
+: i __RX_QUICK_AFTER 200
+: i __RX_QUICK_LONG 16384
+: i __RX_QUICK_LEAST 512  // …and never for less than this, but to go on with it
+
 @ _rx_run_new i nslots → RxRun {
     ^ @ RxRun { ( vec_new [i] ) nslots 0 ( vec_new [i] ) 0 0 0 0 0 @ ?RxDfa { F } ? == nslots 1 __RX_DFA_AFTER 9223372036854775807 }
 }
+
+@ _rx_hunt → RxHunt { ^ @ RxHunt { ( vec_new [RxTable] ) F F -1 ( vec_new [i] ) 0 0 -1 1 } }
 
 // Which anchors hold at `at`: 1 for the text's start, 2 for its end.
 inline @ __rx_place ( Slice u ) text i at → i {
@@ -741,7 +772,7 @@ inline @ __rx_place ( Slice u ) text i at → i {
 inline @ __rx_may_start * RegexImpl re ( Slice i ) sets ( Slice u ) text i at → b {
     : i place ( __rx_place text at )
     ? != 0 & 1 >> . re nullable place { ^ T } {}
-    ^ & < at . text len ( __rx_set_has sets * place 4 ( slice_byte text at ) )
+    ^ & < at . text len ( _rxt_has sets * place 4 ( slice_byte text at ) )
 }
 
 // The first position at or past `from` where a match can begin, or -1.
@@ -756,7 +787,7 @@ inline @ __rx_may_start * RegexImpl re ( Slice i ) sets ( Slice u ) text i at �
             : i hit ( slice_find_bytes text at ( slice_from_vec [u] . re literal ) )
             = at ? < hit 0 len hit
         } {
-            ~ & < at len ! ( __rx_set_has sets 0 ( slice_byte text at ) ) { = at + at 1 }
+            ~ & < at len ! ( _rxt_has sets 0 ( slice_byte text at ) ) { = at + at 1 }
         }
     } {}
     ? & <= at len ( __rx_may_start re sets text at ) { ^ at } {}
@@ -843,66 +874,9 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
 
 // ── The table (lazy DFA) ──
 
-// The bytes no set of the pattern tells apart are one class. How many there
-// are comes back; `class` gets each byte's. Bytes in a row that no set begins
-// or ends between stand or fall together, so one of each such run is asked for.
-@ __rx_classes ( Slice i ) sets ( Vec u ) class → i {
-    // Bit c: some set has just one of the bytes c - 1 and c.
-    : ( Vec i ) edges ( vec_zeroed [i] 4 )
-    // (The first two sets are unions of the others.)
-    : ~ i at 8
-    ~ < at . sets len {
-        : ~ i carry 0
-        : ~ i w 0
-        ~ < w 4 {
-            : i x ( slice_at [i] sets + at w )
-            ( vec_put [i] edges w | ( vec_at [i] edges w ) ^^ x | << x 1 carry )
-            = carry ? < x 0 1 0
-            = w + w 1
-        }
-        = at + at 4
-    }
-    : ( Vec i ) runs ( vec_with_cap [i] 32 )  // where each begins
-    : ~ i c 0
-    ~ < c 256 {
-        ? | == c 0 != 0 & 1 >> ( vec_at [i] edges >> c 6 ) & c 63 { ( vec_push [i] runs c ) } {}
-        = c + c 1
-    }
-    : i nruns ( vec_len [i] runs )
-    : ( Vec i ) ofs ( vec_zeroed [i] nruns )
-    : ( Slice i ) of ( slice_from_vec [i] ofs )
-    : ( Vec i ) name ( vec_new [i] )
-    : ~ i n 1
-    = at 8
-    ~ < at . sets len {
-        ( vec_clear [i] name )
-        : b _r ( vec_resize_zeroed [i] name * 2 n )
-        = n 0
-        : ~ i k 0
-        ~ < k nruns {
-            : i part + * 2 ( slice_at [i] of k ) ? ( __rx_set_has sets at ( vec_at [i] runs k ) ) 1 0
-            ? == 0 ( vec_at [i] name part ) {
-                = n + n 1
-                ( vec_put [i] name part n )
-            } {}
-            ( slice_put [i] of k - ( vec_at [i] name part ) 1 )
-            = k + k 1
-        }
-        = at + at 4
-    }
-    : ~ i k 0
-    ~ < k nruns {
-        : i end ? < + k 1 nruns ( vec_at [i] runs + k 1 ) 256
-        : u byte # u ( slice_at [i] of k )
-        ~ < ( vec_len [u] class ) end { ( vec_push [u] class byte ) }
-        = k + k 1
-    }
-    ^ n
-}
-
 @ __rx_dfa_new * RegexImpl re → RxDfa {
     : ( Vec u ) class ( vec_with_cap [u] 256 )
-    : i width + ( __rx_classes ( slice_from_vec [i] . re sets ) class ) 1
+    : i width + ( _rxt_classes ( slice_from_vec [i] . re sets ) class ) 1
     : RxDfa d @ RxDfa {
         class ( vec_new [i] ) ( vec_new [i] ) ( vec_with_cap [i] 64 ) ( vec_zeroed [i] 64 ) ( vec_with_cap [i] 64 )
         ( vec_zeroed [i] + . re nlive 2 ) width
@@ -1030,7 +1004,7 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
         ? < t threads {
             : i s * 4 ( vec_at [i] . d keys + + from 3 * 2 t )
             : i begun ( vec_at [i] . d keys + + from 4 * 2 t )
-            ? ( __rx_set_has sets ( slice_at [i] states + s 1 ) c ) {
+            ? ( _rxt_has sets ( slice_at [i] states + s 1 ) c ) {
                 ? & >= hit 0 > begun hit { break } {}
                 = q ( slice_at [i] states + s 2 )
                 ( slice_put [i] buf nstates begun )
@@ -1269,7 +1243,102 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
 // `mode`: 0 = one search; 1 = is there a match at all (the span is not
 // settled); 2 = a match beginning at `from` only; 3 = one of a scan's
 // searches, each from where the last match ended.
-@ _rx_search Regex r ( Slice u ) text i from i mode inout RxRun run → b {
+@ _rx_search Regex r ( Slice u ) text i from i mode inout RxRun run inout RxHunt h → b {
+    // A short text, on its own or not, is the simulation's.
+    ? & == . h ahead_n 0 < - . text len from __RX_QUICK_LEAST { ^ ( __rx_walk r text from mode run ) } {}
+    ? ( __rx_ahead run h from mode ) { ^ T } {}
+    : ~ i at0 from
+    ? && != mode 2 ! | . h never . h not_here {
+        : i left - . text len from
+        ? || == from . h ahead_from && >= left __RX_QUICK_LEAST || >= . run round __RX_QUICK_AFTER > left __RX_QUICK_LONG {
+            = at0 ( __rx_quick r text from mode run h )
+            ? < at0 0 { ^ == at0 -2 } {}
+        } {}
+    } {}
+    = . h ahead_n 0
+    = . h ahead_from -1
+    ^ ( __rx_walk r text at0 mode run )
+}
+
+// Where in `ahead` the next match is, now given out, or -1.
+inline @ __rx_given_next inout RxHunt h → i {
+    : i k . h ahead_at
+    ? >= k . h ahead_n { ^ -1 } {}
+    = . h ahead_at + k 2
+    ^ k
+}
+
+// The search goes on somewhere else, or in another text.
+@ __rx_elsewhere inout RxHunt h → v {
+    = . h ahead_n 0
+    = . h ahead_at 0
+    = . h ahead_from -1
+}
+
+@ __rx_new_text inout RxHunt h → v {
+    ( __rx_elsewhere h )
+    = . h not_here F
+    = . h gone -1
+}
+
+// The match for a search from `from`, when it was found with the one before.
+inline @ __rx_ahead inout RxRun run inout RxHunt h i from i mode → b {
+    ? | >= . h ahead_at . h ahead_n | != from . h ahead_from != mode 3 { ^ F } {}
+    : i k . h ahead_at
+    : i start ( vec_at [i] . h ahead k )
+    : i end ( vec_at [i] . h ahead + k 1 )
+    = . run start start
+    = . run end end
+    = . h ahead_from ? > end start end + end 1
+    = . h ahead_at + k 2
+    ^ T
+}
+
+// Search the quick way: -2 with a match in `run`, -1 where there is none, else
+// where the simulation has to begin.
+@ __rx_quick Regex r ( Slice u ) text i from i mode inout RxRun run inout RxHunt h → i {
+    ? > from . text len { = . h ahead_n 0 ^ -1 } {}
+    ? == ( nurl_cpu_x86_v3 ) 0 { = . h never T ^ from } {}
+    : b goes_on & == from . h ahead_from == mode 3
+    ? ! goes_on { = . h ahead_most 1 } {}
+    ? == ( vec_len [RxTable] . h quick ) 0 {
+        : *RegexImpl re ( shared_ptr [RegexImpl] . r ctl )
+        ?? ( _rxt_new ( slice_from_vec [i] . re states ) ( slice_from_vec [i] . re sets ) . re start ( slice_from_vec [u] . re literal ) ) {
+            T t → { ( vec_push [RxTable] . h quick t ) }
+            F → { = . h never T }
+        }
+    } {}
+    : ~ i res from
+    ?? ( vec_pop [RxTable] . h quick ) {
+        T t0 → {
+            : ~ RxTable t t0
+            ? ! goes_on { ? & >= . h gone 0 >= from . h gone { ( _rxt_move t from ) } { ( _rxt_begin t from ) } } {}
+            // Groups are the simulation's: it is told where the match begins.
+            : i most ? && == mode 3 == . run nslots 1 . h ahead_most 1
+            ? < ( vec_len [i] . h ahead ) + RXT_MORE * 2 most { ( vec_resize_zeroed [i] . h ahead + RXT_MORE * 2 most ) } {}
+            : i n ? | . t over . t slow 0 ( _rxt_find t text ( slice_from_vec [i] . h ahead ) most )
+            // (What the table reads counts as places entered.)
+            = . run round + . run round . t read
+            = . t read 0
+            = . h ahead_at 0
+            = . h ahead_n * 2 n
+            ? > n 0 {
+                = . h ahead_from from
+                ? < most 256 { = . h ahead_most * 2 most } {}
+                = res ( vec_at [i] . h ahead 0 )
+                ? == . run nslots 1 { : b _got ( __rx_ahead run h from 3 ) = res -2 } { = . h ahead_n 0 = . h ahead_from -1 }
+            } { = res ? . t slow . t at -1 }
+            ? & . t slow == n 0 { = . h not_here T } {}
+            = . h gone . t at
+            ( vec_push [RxTable] . h quick t )
+        }
+        F → {}
+    }
+    ^ res
+}
+
+// The same by the simulation, and by its table.
+@ __rx_walk Regex r ( Slice u ) text i from i mode inout RxRun run → b {
     : *RegexImpl re ( shared_ptr [RegexImpl] . r ctl )
     : ~ i at ( __rx_next_start re text from )
     ? | < at 0 & == mode 2 != at from { ^ F } {}
@@ -1333,7 +1402,7 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
             ? < t cur_end {
                 // A thread reads the byte before `at`.
                 : i s * 4 ( slice_at [i] buf t )
-                ? ( __rx_set_has sets ( slice_at [i] states + s 1 ) c ) {
+                ? ( _rxt_has sets ( slice_at [i] states + s 1 ) c ) {
                     ? > ( slice_at [i] buf + t 1 ) start { break } {}
                     = q ( slice_at [i] states + s 2 )
                     ( slice_put [i] buf nstates ( slice_at [i] buf + t 1 ) )
@@ -1394,20 +1463,30 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     ^ . re ngroups
 }
 
+// A text's only search is the simulation's, unless the text is long.
+inline @ __rx_once Regex r ( Slice u ) text i mode inout RxRun run → b {
+    ^ ? <= . text len __RX_QUICK_LONG ( __rx_walk r text 0 mode run ) ( __rx_once_long r text mode run )
+}
+
+@ __rx_once_long Regex r ( Slice u ) text i mode inout RxRun run → b {
+    : ~ RxHunt h ( _rx_hunt )
+    ^ ( _rx_search r text 0 mode run h )
+}
+
 @ regex_test Regex r s text → b {
     : ~ RxRun run ( _rx_run_new 1 )
-    ^ ( _rx_search r ( slice_of_str text ) 0 1 run )
+    ^ ( __rx_once r ( slice_of_str text ) 1 run )
 }
 
 @ regex_match Regex r s text → b {
     : ( Slice u ) t ( slice_of_str text )
     : ~ RxRun run ( _rx_run_new 1 )
-    ^ & ( _rx_search r t 0 2 run ) == . run end . t len
+    ^ & ( __rx_walk r t 0 2 run ) == . run end . t len
 }
 
 @ regex_find Regex r s text → ?Match {
     : ~ RxRun run ( _rx_run_new 1 )
-    ? ( _rx_search r ( slice_of_str text ) 0 0 run ) {
+    ? ( __rx_once r ( slice_of_str text ) 0 run ) {
         ^ @ ?Match { T @ Match { . run start - . run end . run start } }
     } {}
     ^ @ ?Match { F @ Match { 0 0 } }
@@ -1431,7 +1510,7 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     : *RegexImpl re ( shared_ptr [RegexImpl] . r ctl )
     : i nslots * 2 + . re ngroups 1
     : ~ RxRun run ( _rx_run_new nslots )
-    : b hit ( _rx_search r ( slice_of_str text ) 0 0 run )
+    : b hit ( __rx_once r ( slice_of_str text ) 0 run )
     ( __rx_slots . re nstates run hit slots )
     ? ! hit { ^ @ ?Match { F @ Match { 0 0 } } } {}
     ^ @ ?Match { T @ Match { . run start - . run end . run start } }
@@ -1461,11 +1540,12 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
 : RegexScan {
     Regex re
     RxRun run
+    RxHunt h
     i from  // where the next search begins; past the text: none is left
     b hit
 }
 
-@ __rx_scan Regex r i nslots → RegexScan { ^ @ RegexScan { ( Regex_share r ) ( _rx_run_new nslots ) 0 F } }
+@ __rx_scan Regex r i nslots → RegexScan { ^ @ RegexScan { ( Regex_share r ) ( _rx_run_new nslots ) ( _rx_hunt ) 0 F } }
 
 @ regex_scan Regex r → RegexScan { ^ ( __rx_scan r 1 ) }
 
@@ -1479,6 +1559,7 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     = . . scan run dead_from 0
     = . . scan run dead_rows 0
     = . . scan run settled 0
+    ( __rx_new_text . scan h )
     = . scan from 0
     ^ ( regex_next scan text )
 }
@@ -1486,13 +1567,23 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
 // …from `from` on in place of the last match's end: for a caller that wants
 // matches that overlap, or none that it has turned down.
 @ regex_next_from inout RegexScan scan ( Slice u ) text i from → ?Match {
+    = . scan from ( __rx_given . scan run . scan h . scan from )
+    ? != from . scan from { ( __rx_elsewhere . scan h ) } {}
     = . scan from ? < from 0 0 from
+    ( __rx_go_back scan )
     ^ ( regex_next scan text )
 }
 
 @ regex_next inout RegexScan scan ( Slice u ) text → ?Match {
+    // Most of the time it was found with the one before.
+    : i k ( __rx_given_next . scan h )
+    ? >= k 0 {
+        : i start ( vec_at [i] . . scan h ahead k )
+        ^ @ ?Match { T @ Match { start - ( vec_at [i] . . scan h ahead + k 1 ) start } }
+    } {}
+    = . scan from ( __rx_given . scan run . scan h . scan from )
     : Regex r ( Regex_share . scan re )
-    = . scan hit ( _rx_search r text . scan from 3 . scan run )
+    = . scan hit ( _rx_search r text . scan from 3 . scan run . scan h )
     ? ! . scan hit {
         = . scan from + . text len 1
         ^ @ ?Match { F @ Match { 0 0 } }
@@ -1502,11 +1593,47 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     ^ @ ?Match { T @ Match { start - . . scan run end start } }
 }
 
+// A search that begins before the end of the last match comes by rows of the bit
+// table that are out of date (`settled`): they are emptied, for they are not
+// told from the others once that match is no longer the last.
+@ __rx_go_back inout RegexScan scan → v {
+    : i settled . . scan run settled
+    ? >= . scan from settled { ^ } {}
+    : *RegexImpl re ( shared_ptr [RegexImpl] . . scan re ctl )
+    : i words >> + . re nstates 63 6
+    : i first . . scan run dead_from
+    : i from ? > . scan from first . scan from first
+    : i to ? < settled + first . . scan run dead_rows settled + first . . scan run dead_rows
+    : ~ i k * words - from first
+    ~ < k * words - to first {
+        ( vec_put [i] . . scan run dead k 0 )
+        = k + k 1
+    }
+    = . . scan run settled . scan from
+}
+
+// What regex_next has given out by itself is written down: the last match and
+// where the search goes on.
+@ __rx_given inout RxRun run inout RxHunt h i from → i {
+    : i k - . h ahead_at 2
+    ? | == . h ahead_n 0 < k 0 { ^ from } {}
+    = . run start ( vec_at [i] . h ahead k )
+    = . run end ( vec_at [i] . h ahead + k 1 )
+    = . h ahead_from ( _rx_after run )
+    ^ . h ahead_from
+}
+
 // The groups of the match a regex_scan_caps found last, as regex_find_caps
 // gives them; of a regex_scan's, group 0 alone: the whole match.
 @ regex_groups RegexScan scan ( Vec i ) slots → v {
     ? == . . scan run nslots 1 {
         ( vec_clear [i] slots )
+        : i k - . . scan h ahead_at 2
+        ? & > . . scan h ahead_n 0 >= k 0 {
+            ( vec_push [i] slots ( vec_at [i] . . scan h ahead k ) )
+            ( vec_push [i] slots ( vec_at [i] . . scan h ahead + k 1 ) )
+            ^
+        } {}
         ( vec_push [i] slots ? . scan hit . . scan run start -1 )
         ( vec_push [i] slots ? . scan hit . . scan run end -1 )
         ^
@@ -1576,30 +1703,57 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     ( string_push_window out text from - end from )
 }
 
-// Where a scan goes on after the match in `run`.
+// Where a scan goes on after the last match.
 @ _rx_after inout RxRun run → i {
     ^ ? > . run end . run start . run end + . run end 1
 }
 
 @ regex_find_all Regex r s text → ( Vec Match ) {
     : ( Vec Match ) out ( vec_new [Match] )
-    : ( Slice u ) t ( slice_of_str text )
+    ( regex_find_all_in r ( slice_of_str text ) out )
+    ^ out
+}
+
+// All matches of a view, behind what `out` holds already.
+@ regex_find_all_in Regex r ( Slice u ) text ( Vec Match ) out → v {
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     : ~ i from 0
-    ~ ( _rx_search r t from 3 run ) {
+    ~ ( _rx_search r text from 3 run h ) {
         ( vec_push [Match] out @ Match { . run start - . run end . run start } )
+        // Those that were found with it, all at once.
+        : i more - . h ahead_n . h ahead_at
+        ? > more 0 {
+            : i n ( vec_len [Match] out )
+            ( vec_reserve [Match] out >> more 1 )
+            ( vec_set_len [Match] out + n >> more 1 )
+            ( __rx_spans ( slice_window [i] ( slice_from_vec [i] . h ahead ) . h ahead_at more ) ( slice_window [Match] ( slice_from_vec [Match] out ) n >> more 1 ) )
+            = . run start ( vec_at [i] . h ahead - . h ahead_n 2 )
+            = . run end ( vec_at [i] . h ahead - . h ahead_n 1 )
+            = . h ahead_at . h ahead_n
+            = . h ahead_from ( _rx_after run )
+        } {}
         = from ( _rx_after run )
     }
-    ^ out
+}
+
+@ __rx_spans ( Slice i ) ends ( Slice Match ) out → v {
+    : ~ i k 0
+    ~ < k ( slice_len [Match] out ) {
+        : i start ( slice_at [i] ends * 2 k )
+        ( slice_put [Match] out k @ Match { start - ( slice_at [i] ends + 1 * 2 k ) start } )
+        = k + k 1
+    }
 }
 
 @ regex_replace Regex r s text s repl → String {
     : ( Slice u ) t ( slice_of_str text )
     : String out ( string_with_cap . t len )
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     : ~ i from 0
     : ~ i copied 0
-    ~ ( _rx_search r t from 3 run ) {
+    ~ ( _rx_search r t from 3 run h ) {
         ( string_push_window out t copied - . run start copied )
         ( string_push_str out repl )
         = copied . run end
@@ -1613,9 +1767,10 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     : ( Vec String ) out ( vec_new [String] )
     : ( Slice u ) t ( slice_of_str text )
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     : ~ i from 0
     : ~ i seg_start 0
-    ~ ( _rx_search r t from 3 run ) {
+    ~ ( _rx_search r t from 3 run h ) {
         ? > . run end . run start {
             ( vec_push [String] out ( string_from_slice t seg_start - . run start seg_start ) )
             = seg_start . run end

@@ -2,8 +2,8 @@
 // searches of one find_all / replace / split together (stdlib/ext/regex.nu,
 // "Match engine").
 //
-// What is counted is the positions the simulation entered (`round`), the
-// same on every machine: at most m threads are advanced at each. A search
+// What is counted is the positions the simulation entered (`round`) and the
+// bytes that the table of ext/regex_table.nu read, the same on every machine: at most m threads are advanced at each. A search
 // that starts over at every position enters n²/2 of them for the patterns
 // below, and a scan that forgets what its earlier searches read past their
 // matches does so for the second group. Each line prints the count per
@@ -23,8 +23,9 @@ $ `stdlib/ext/regex.nu`
 @ per_byte Regex r s text i mode → i {
     : ( Slice u ) t ( slice_of_str text )
     : ~ RxRun run ( _rx_run_new 1 )
+    : ~ RxHunt h ( _rx_hunt )
     : ~ i from 0
-    ~ ( _rx_search r t from mode run ) {
+    ~ ( _rx_search r t from mode run h ) {
         ? == mode 0 { break } {}
         = from ( _rx_after run )
     }
