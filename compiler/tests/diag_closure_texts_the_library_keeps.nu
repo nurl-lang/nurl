@@ -31,6 +31,9 @@ $ `stdlib/core/vec.nu`
     : ( Vec s ) _ ( vec_map [P s] v \ P p → s { : s t ?? ( vec_get [P] v 0 ) { T q → ( after p ) F → `z` } ^ t } )
     : ( Vec s ) _ ( vec_map [P s] v \ P p → s { : ~ s t ( after p ) = t ? == . p n 1 ( after p ) `w` ^ t } )
     : ( Vec s ) _ ( vec_map [P s] v \ P p → s { ^ ? == . p n 1 { : s q ? == . p n 1 ( later `x` ) `u` ( nurl_print q ) ( after p ) } `r` } )
+    : ( Vec s ) _ ( vec_map [P s] v \ P p → s { : s t ( later `x` ) ( nurl_print t ) ( after p ) } )
+    : ( Vec s ) _ ( vec_map [P s] v \ P p → s { : s t ? == . p n 1 { : s u ( later `x` ) `y` } ( after p ) ^ ( id t ) } )
+    : ( Vec s ) _ ( vec_map [P s] v \ P p → s { ? == . p n 2 { : s t ( after p ) ( id t ) } { : s u ( later `x` ) ( after p ) } } )
 }
 
 @ main → i {
@@ -61,6 +64,8 @@ $ `stdlib/core/vec.nu`
     : ( Vec s ) _ ( vec_map [s s] v \ s x → s { ^ ? > ( nurl_str_len x ) 1 { : s q ? > ( nurl_str_len x ) 9 x x ( later q ) } x } )
     : ( Vec s ) _ ( vec_map [s s] v \ s x → s { : s t ?? ( vec_get [s] v 0 ) { T q → ( later q ) F → x } ^ t } )
     : ( Vec s ) _ ( vec_map [s s] v \ s x → s { ^ ? > ( nurl_str_len x ) 1 ( later x ) { : s q ? > ( nurl_str_len x ) 9 x x q } } )
+    : ( Vec s ) _ ( vec_map [s s] v \ s x → s { : s t ( later x ) ( nurl_print x ) t } )
+    : ( Vec s ) _ ( vec_map [s s] v \ s x → s { : s t ( later x ) : s u ? > ( nurl_str_len x ) 1 t x ( id u ) } )
     : ( Vec s ) _ ( through v \ s x → s { ^ ( later x ) } )
     : H k @ H { \ s x → s { ^ ( later x ) } }
     : ( Vec s ) _ ( vec_map [s s] v . k f )

@@ -65,15 +65,30 @@ $ `stdlib/std/iter.nu`
     ( nurl_print ( vec_at [s] a 0 ) ) ( nurl_print ( vec_at [s] b 0 ) ) ( nurl_print ( vec_at [s] c 0 ) ) ( nurl_print ( vec_at [s] d 0 ) ) ( nurl_print ( vec_at [s] e 0 ) )
 }
 
+// (and with no `^`, or by a name beside)
+@ six → v {
+    : ( Vec P ) v ( vec_new [P] )
+    ( vec_push [P] v @ P { ( string_from `ab` ) 1 } )
+    : ( Vec s ) a ( vec_map [P s] v \ P p → s { : s t ( later `x` ) ( nurl_print t ) ( after p ) } )
+    ( nurl_print ( vec_at [s] a 0 ) )
+    : ( Vec s ) b ( vec_map [P s] v \ P p → s { : s t ? == . p n 1 { : s u ( later `x` ) `y` } ( after p ) ^ ( id t ) } )
+    ( nurl_print ( vec_at [s] b 0 ) )
+    : ( Vec s ) c ( vec_map [P s] v \ P p → s { ? == . p n 2 { : s t ( after p ) ( id t ) } { : s u ( later `x` ) ( after p ) } } )
+    ( nurl_print ( vec_at [s] c 0 ) )
+}
+
 @ main → i {
     ( one )
     ( two )
     ( three )
     ( four )
     ( five )
+    ( six )
     ^ 0
 }
 
 @ after P p → s { ^ ( string_data . p name ) }
 
 @ later s x → s { ^ ( nurl_str_cat x `cd` ) }
+
+@ id s x → s { ^ x }
