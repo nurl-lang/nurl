@@ -167122,6 +167122,14 @@ unsafe @ __sp_pin_free → v {
     = g_sp_pqn 0
 }
 
+// Is the function in module bytes [st, en) a marked one's: a clone, or the
+// dispatcher that names the clones? Those stay in their part.
+unsafe @ __sp_marked i st i en → b {
+    : s at # s + # i # *u # s g_dce_mod st
+    : i n - en st
+    ^ | | >= ( nurl_byte_substr at n `.x86v3(` 7 ) 0 >= ( nurl_byte_substr at n `.base(` 6 ) 0 >= ( nurl_byte_substr at n `"target-features"` 17 ) 0
+}
+
 // Mark, for part `k`, every copyable small function an `@name` in module
 // bytes [from, to) names outside its own part.
 unsafe @ __sp_rep_scan i from i to i k → v {
@@ -167311,6 +167319,12 @@ unsafe @ split_emit_module i n i mlen → v {
                 ? != 0 pin {
                     ( nurl_poke # s g_split_part fi simd_part )
                     ( nurl_poke # s g_split_fill simd_part + ( nurl_peek # s g_split_fill simd_part ) - en st )
+                    // (The small helpers that a marked function reaches - slice_at, a
+                    // Vec's length - are every other function's too: copied as any
+                    // small one is. Left to this part alone they stayed calls in all
+                    // the others, and a program over checked slices ran 1.4 times
+                    // slower for a `simd` function anywhere in it, AGORA-2003.)
+                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ? ( __sp_marked st en ) {} { ( nurl_poke # s g_split_rep fi 1 ) } } {}
                 } {
                     : i sz - en st
                     ? & & > acc 0 < cur - run_parts 1 > - + acc sz target - target acc {

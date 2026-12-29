@@ -8,7 +8,9 @@
 // accessors a codec's inner loops are made of (`__at` is the codec's own
 // zero-default read); split_equivalence.sh checks
 // that every part calling one defines it, and that this program prints
-// the same split as whole.
+// the same split as whole. `__peak` is a `simd` function, which is kept in one
+// part with all it reaches: the accessors it reads through are the others' too,
+// and are copied all the same (AGORA-2003).
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/vec.nu`
@@ -60,6 +62,18 @@ $ `stdlib/std/float.nu`
     ~ < i n { ( vec_put [f] v i * k ( __at v i ) ) = i + i 1 }
 }
 
+// The largest, by the same read.
+simd @ __peak ( Vec f ) v i n → f {
+    : ~ f top 0.0
+    : ~ i i 0
+    ~ < i n {
+        : f x ( __at v i )
+        ? > x top { = top x ( vec_put [f] v i x ) } {}
+        = i + i 1
+    }
+    ^ top
+}
+
 @ main → i {
     : ~ ( Vec f ) v ( __fill 512 )
     : f r ( __rows v 512 )
@@ -67,5 +81,6 @@ $ `stdlib/std/float.nu`
     : f c ( __cols v 512 )
     ( puts ( float_to_string r ) )
     ( puts ( float_to_string c ) )
+    ( puts ( float_to_string ( __peak v 512 ) ) )
     ^ 0
 }
