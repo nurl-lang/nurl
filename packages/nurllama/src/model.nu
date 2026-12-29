@@ -9064,6 +9064,12 @@ $ `stdlib/core/slice.nu`
 // to plan the KV caches for. F, with why, for a setting it cannot honour.
 @ __lm_devplan inout LlmImpl m Gguf gg b mtp_off b tied i pctx b ctx_max ( Vec i ) gords → !v String {
     ? . m warp {} { ^ @ !v String { T 0 } }
+    // (a looped model's passes share their weights, and its loops go back and
+    // forth over the same layers: one device)
+    ? . . m lo on {
+        ? > ( vec_len [i] gords ) 1 { ^ @ !v String { F ( string_from `nurllama: a looped model (dory2) runs on one device — name one with --gpus` ) } } {}
+        ^ @ !v String { T 0 }
+    } {}
     // (`gords`: the --gpus list, checked and its first device m.kit
     // already — __lm_gpu_list; empty for the default)
     : b auto == 0 ( vec_len [i] gords )

@@ -123,6 +123,23 @@ for k in 1 4; do
 done
 NURLLAMA_LOOPS=5 "$NL" logits "$WORK/f32.gguf" x --ctx 256 2>&1 >/dev/null | grep -q 'runs 1 to 4 loops, not 5' && ok "more loops than it was trained for: refused" || bad "five loops"
 
+if [ "$BACKENDS" != cpu ]; then
+    # its own drafts: the chain reads the prompt after some 24 tokens of the
+    # reply; the text is that of the steps alone, whatever the drafts (a random
+    # model may end a reply early: of these prompts, the ones it does not)
+    for m in f32 bf16; do for k in 2 4; do
+        same=0; ran=0; [ $m = f32 ] && kv=f16 || kv=f32
+        for P in "$LONG" "$SHORT" "Section 1." "Two and two" "12345" "Einstein" "The sea" "A list:"; do
+            a=$(NURLLAMA_KV=$kv NURLLAMA_MTP=0 NURLLAMA_LOOPS=$k "$NL" run "$WORK/$m.gguf" "$P" -n 200 --temp 0 --ctx 2048 2>/dev/null | od -An -tx1)
+            b=$(NURLLAMA_KV=$kv NURLLAMA_DRAFT=3 NURLLAMA_LOOPS=$k "$NL" run "$WORK/$m.gguf" "$P" -n 200 --temp 0 --ctx 2048 2>"$WORK/err" | od -An -tx1)
+            grep -q 'drafts kept a step' "$WORK/err" || continue
+            ran=$((ran+1)); [ -n "$a" ] && [ "$a" = "$b" ] && same=$((same+1))
+        done
+        [ $ran -ge 2 ] && [ $same = $ran ] && ok "$m, $k loops, $ran replies with its own drafts: the same text" || bad "$m, $k loops, its own drafts: $same of $ran"
+    done; done
+    "$NL" logits "$WORK/f32.gguf" x --ctx 256 --gpus 0,1 2>&1 >/dev/null | grep -q 'runs on one device' && ok "two devices: refused" || bad "two devices"
+fi
+
 echo "[5/6] the loops a request asks for"
 PORT=$((20000 + RANDOM % 20000))
 "$NL" serve "$WORK/f32.gguf" --port $PORT --ctx 2048 > "$WORK/srv.log" 2>&1 & SRV=$!
