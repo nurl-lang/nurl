@@ -1,18 +1,18 @@
 # WebAssembly and native benchmark — raw measurements
 
-Generated `2026-12-23T21:14:30Z` by `bench/wasmraw.py report`. Generated file; the next run
+Generated `2026-12-29T07:10:22Z` by `bench/wasmraw.py report`. Generated file; the next run
 overwrites it. Every number below is in [`results/wasmraw.json`](results/wasmraw.json), with every individual
 sample.
 
 | Item | Value |
 |---|---|
-| Commit | `49017c047556df9b6f02f39a3423cbbb67d2bd69` |
-| CI run | https://github.com/nurl-lang/nurl/actions/runs/51431834202 |
+| Commit | `614fcc637752b6e3e27dad31550ab8c05d616344` |
+| CI run | https://github.com/nurl-lang/nurl/actions/runs/52469234062 |
 | Workload scale | ×1 (`BENCH_SCALE` in every source) |
 | Timed runs per cell | 5 |
 | Timed compiles per artefact | 3 |
 | Per-run timeout | 1800 s |
-| Run-order seed | 2039710298 |
+| Run-order seed | 929626510 |
 | Jobs (one per part file) | 25 |
 | Rows in this report | 25 of 25 in `bench/manifest.tsv` |
 
@@ -72,71 +72,71 @@ exactly as the row cells.
 
 | Part | Rows | CPU | Family | Logical CPUs | Memory KiB | Kernel | Governor |
 |---|---|---|---|---:|---:|---|---|
-| 0 | `binary_search` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 1 | `blake2b` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 2 | `bloom_filter` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 3 | `captured_closure_queue` | INTEL(R) XEON(R) PLATINUM 8573C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16365588 | `Linux 7.0.0-1024-azure x86_64` | schedutil |
-| 4 | `chacha20` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 5 | `collatz` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 6 | `csv_table_pipeline` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366592 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 0 | `binary_search` | Intel(R) Xeon(R) 6975P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16077500 | `Linux 7.0.0-1021-aws x86_64` | — |
+| 1 | `blake2b` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366596 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 2 | `bloom_filter` | Intel(R) Xeon(R) 6973P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16365588 | `Linux 7.0.0-1024-azure x86_64` | schedutil |
+| 3 | `captured_closure_queue` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 4 | `chacha20` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 5 | `collatz` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 6 | `csv_table_pipeline` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
 | 7 | `dynamic_method_mix` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 8 | `fib` | Intel(R) Xeon(R) 6975P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16077500 | `Linux 7.0.0-1021-aws x86_64` | — |
-| 9 | `hash_join` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 10 | `histogram_bins` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 8 | `fib` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366592 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 9 | `hash_join` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 10 | `histogram_bins` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
 | 11 | `json_parse` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 12 | `lcg` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366596 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 13 | `matmul` | Intel(R) Xeon(R) 6975P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16077508 | `Linux 7.0.0-1021-aws x86_64` | — |
-| 14 | `nbody` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 15 | `packet_classifier` | AMD EPYC 9V74 80-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 16 | `payload_state_machine` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 17 | `poly1305` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 18 | `prefix_scan` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 19 | `ring_write` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 20 | `safe_record_array` | INTEL(R) XEON(R) PLATINUM 8573C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16365588 | `Linux 7.0.0-1024-azure x86_64` | schedutil |
-| 21 | `sha512` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 22 | `sieve` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 23 | `sort_window` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
-| 24 | `x25519` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 12 | `lcg` | Intel(R) Xeon(R) 6975P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16077504 | `Linux 7.0.0-1021-aws x86_64` | — |
+| 13 | `matmul` | INTEL(R) XEON(R) PLATINUM 8573C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16365588 | `Linux 7.0.0-1024-azure x86_64` | schedutil |
+| 14 | `nbody` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 15 | `packet_classifier` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 16 | `payload_state_machine` | AMD EPYC 9V74 80-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366604 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 17 | `poly1305` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 18 | `prefix_scan` | INTEL(R) XEON(R) PLATINUM 8573C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16365592 | `Linux 7.0.0-1024-azure x86_64` | schedutil |
+| 19 | `ring_write` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 20 | `safe_record_array` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366600 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 21 | `sha512` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366596 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 22 | `sieve` | AMD EPYC 9V45 96-Core Processor | `amd-avx512ifma-vaes-sha-adx` | 4 | 16366596 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 23 | `sort_window` | AMD EPYC 7763 64-Core Processor | `amd-avx2-vaes-sha-adx` | 4 | 16366596 | `Linux 7.0.0-1024-azure x86_64` | — |
+| 24 | `x25519` | Intel(R) Xeon(R) 6975P-C | `intel-avx512ifma-vaes-sha-adx` | 4 | 16077504 | `Linux 7.0.0-1021-aws x86_64` | — |
 
 CPU flags per part (the dispatch-relevant set `bench/cpu_env.py` reads):
 
-* part 0: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
-* part 1: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 0: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 1: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
 * part 2: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 3: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 4: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 3: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 4: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 5: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 6: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
 * part 7: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 8: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 9: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 10: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 10: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 11: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 12: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 13: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 14: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 14: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
 * part 15: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
 * part 16: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 17: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 18: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
-* part 19: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
-* part 20: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 21: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 17: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 18: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 19: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 20: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
+* part 21: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 * part 22: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
-* part 23: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
+* part 23: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq`
 * part 24: `aes pclmulqdq avx avx2 bmi2 adx sha_ni vaes vpclmulqdq gfni avx512f avx512vl avx512bw avx512ifma avx512vbmi`
 
 ## Toolchains
 
 | Tool | Version |
 |---|---|
-| nurl | `v0.105.0-79-g49017c047` |
+| nurl | `v0.106.0-53-g614fcc637` |
 | clang | `clang version 23.1.5 (https://github.com/llvm/llvm-project 392dfff97d29b59d77e5cac6d4b6ef2585fe7117)` |
-| rustc | `rustc 1.100.1 (20ddd0171 2026-11-25)` |
+| rustc | `rustc 1.101.0 (4fe83d837 2026-12-22)` |
 | zig | `zig 0.17.1` |
 | wasmtime | `wasmtime 48.0.2 (e9f1ea232 2026-09-10)` |
-| wasmbuilder | `wasmbuilder 0.3.11` |
-| nwasm | `nwasm 3.1.7 (pure NURL)` |
+| wasmbuilder | `wasmbuilder 0.4.1` |
+| nwasm | `nwasm 3.16.2 (pure NURL)` |
 | python | `3.14.4` |
 
 ## NURL standard library CPU dispatch
@@ -155,30 +155,30 @@ $ `stdlib/std/x25519.nu`
 
 | Part | Native | Native, `NURL_CPU_*=0` | wasm on wasmtime | wasm on nwasm |
 |---|---|---|---|---|
-| 0 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 1 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 0 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 1 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 2 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 3 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 4 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 3 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 4 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 5 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 6 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 7 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 8 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 9 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 10 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 10 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 11 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 12 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 13 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 14 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 14 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 15 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 16 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 17 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 18 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 19 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 20 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 21 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 17 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 18 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 19 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 20 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 21 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 22 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
-| 23 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
+| 23 | `avx2 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 | 24 | `avx512 adx` | `v128 portable` | `v128-narrow portable` | `v128-narrow portable` |
 
 The two words are `chacha20poly1305_cpu_tier` and `x25519_cpu_tier`
@@ -190,32 +190,32 @@ Median wall-clock ms. Bold: lowest in the table's row.
 
 | Benchmark | NURL | NURL dispatch-off | NURL -march | C | C -march | Rust | Rust -march |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| _(floor, measured in the `lcg` job)_ | _0.580_ | _0.530_ | _0.549_ | _0.605_ | _0.610_ | _0.823_ | _0.803_ |
-| `lcg` | **27.346** | 27.512 | 27.363 | 27.438 | 27.528 | 27.741 | 27.615 |
-| `packet_classifier` | 62.632 | **62.597** | 62.622 | 62.741 | 62.764 | 62.829 | 62.813 |
-| `ring_write` | 41.247 | 41.247 | **39.003** | 41.327 | 39.421 | 41.654 | 39.218 |
-| `histogram_bins` | 38.596 | 38.623 | 38.430 | 38.851 | 38.464 | 40.704 | **38.409** |
-| `prefix_scan` | 20.831 | 21.025 | **20.799** | 20.859 | 21.052 | 21.286 | 21.132 |
-| `binary_search` | 35.314 | 35.177 | **31.832** | 35.275 | 39.156 | 44.270 | 40.551 |
-| `sort_window` | **20.184** | 20.233 | 20.530 | 39.062 | 43.696 | 20.513 | 20.227 |
-| `bloom_filter` | 12.739 | 13.247 | 13.171 | 15.259 | 13.288 | 15.589 | **12.569** |
-| `hash_join` | **15.827** | 15.832 | 19.590 | 18.663 | 18.985 | 18.919 | 18.967 |
-| `sieve` | 17.775 | 18.629 | 16.301 | 17.681 | 15.918 | 18.264 | **15.807** |
-| `fib` | **18.169** | 18.232 | 18.448 | 20.241 | 20.413 | 18.486 | 18.334 |
-| `collatz` | 8.450 | 8.537 | **8.416** | 8.607 | 8.611 | 9.139 | 8.927 |
-| `matmul` | 15.297 | 15.749 | 14.466 | 15.270 | 14.554 | 15.444 | **14.385** |
-| `json_parse` | **4.043** | 4.884 | 5.008 | 9.149 | 9.750 | 13.750 | 12.760 |
-| `nbody` | 23.685 | 23.602 | 24.119 | 25.679 | 27.764 | **22.464** | 24.118 |
-| `safe_record_array` | 60.193 | 59.400 | 60.089 | **55.634** | 57.223 | 60.926 | 61.246 |
-| `payload_state_machine` | 64.212 | 63.919 | 62.766 | 62.103 | 62.407 | 61.985 | **61.978** |
-| `captured_closure_queue` | 94.501 | 94.469 | 95.576 | 91.151 | **87.690** | 104.674 | 104.018 |
-| `dynamic_method_mix` | 99.944 | 99.617 | 122.393 | 106.953 | **97.541** | 100.726 | 100.954 |
-| `csv_table_pipeline` | 85.272 | 84.934 | 84.246 | 99.019 | 96.279 | 85.622 | **84.231** |
-| `chacha20` | **6.870** | 13.276 | 7.392 | 37.001 | 30.937 | 38.173 | 33.989 |
-| `poly1305` | 9.978 | 18.648 | **9.191** | 17.703 | 18.432 | 17.964 | 17.964 |
-| `blake2b` | **35.869** | 35.979 | 36.560 | 56.383 | 53.440 | 60.467 | 58.786 |
-| `sha512` | 46.095 | 45.427 | **39.991** | 48.997 | 40.911 | 48.532 | 41.509 |
-| `x25519` | **18.993** | 24.071 | 20.230 | 33.213 | 31.834 | 32.371 | 31.359 |
+| _(floor, measured in the `lcg` job)_ | _0.667_ | _0.607_ | _0.613_ | _0.673_ | _0.527_ | _0.745_ | _0.749_ |
+| `lcg` | 32.054 | 31.921 | **31.879** | 31.990 | 32.012 | 31.995 | 32.125 |
+| `packet_classifier` | 55.298 | 55.290 | **55.256** | 55.428 | 55.299 | 55.510 | 55.617 |
+| `ring_write` | 29.637 | **29.621** | 29.801 | 29.803 | 29.933 | 30.237 | 30.066 |
+| `histogram_bins` | 33.987 | 33.936 | **33.586** | 34.011 | 33.677 | 34.169 | 33.745 |
+| `prefix_scan` | 22.870 | **22.715** | 22.993 | 22.750 | 23.415 | 23.421 | 23.142 |
+| `binary_search` | 20.589 | **20.452** | 25.366 | 21.267 | 23.136 | 36.030 | 28.437 |
+| `sort_window` | 26.413 | 26.307 | 27.002 | 63.581 | 65.853 | **26.001** | 26.390 |
+| `bloom_filter` | 11.974 | **11.884** | 14.118 | 12.299 | 13.641 | 12.056 | 11.985 |
+| `hash_join` | 20.123 | **20.102** | 24.165 | 24.190 | 23.891 | 23.845 | 23.773 |
+| `sieve` | 12.690 | 12.241 | **11.269** | 15.210 | 12.458 | 14.494 | 12.525 |
+| `fib` | 18.727 | **18.013** | 18.830 | 19.686 | 19.218 | 18.769 | 18.611 |
+| `collatz` | 10.010 | **9.943** | 10.134 | 10.278 | 10.324 | 10.220 | 10.328 |
+| `matmul` | **20.312** | 20.679 | 21.030 | 20.955 | 21.148 | 20.994 | 20.978 |
+| `json_parse` | 4.938 | **4.814** | 4.913 | 13.372 | 11.937 | 17.425 | 18.502 |
+| `nbody` | 39.969 | 39.856 | 43.130 | 45.360 | 43.035 | 38.026 | **37.977** |
+| `safe_record_array` | 54.767 | 54.847 | **51.751** | 54.159 | 53.765 | 65.271 | 66.539 |
+| `payload_state_machine` | 61.374 | 61.558 | **60.474** | 62.121 | 61.569 | 63.702 | 63.964 |
+| `captured_closure_queue` | 88.929 | 88.910 | 88.868 | 84.864 | **79.317** | 94.685 | 94.638 |
+| `dynamic_method_mix` | 100.082 | 99.739 | 98.350 | 106.909 | **97.224** | 100.186 | 103.101 |
+| `csv_table_pipeline` | 71.208 | 71.183 | **69.932** | 99.456 | 94.326 | 83.266 | 83.124 |
+| `chacha20` | 3.908 | 11.580 | **3.872** | 32.003 | 25.859 | 34.814 | 28.141 |
+| `poly1305` | **11.182** | 21.342 | 21.581 | 20.304 | 20.432 | 20.450 | 20.299 |
+| `blake2b` | **36.261** | 38.037 | 37.327 | 65.322 | 60.162 | 69.114 | 66.653 |
+| `sha512` | **16.664** | 23.666 | 19.315 | 31.569 | 26.491 | 30.623 | 24.698 |
+| `x25519` | **22.813** | 27.436 | 23.637 | 36.741 | 35.837 | 35.228 | 34.524 |
 
 ## wasm cells
 
@@ -223,32 +223,32 @@ Median wall-clock ms. Bold: lowest in the table's row.
 
 | Benchmark | NURL wasmtime | NURL nwasm | C wasmtime | C nwasm | Rust wasmtime | Rust nwasm |
 |---|---:|---:|---:|---:|---:|---:|
-| _(floor, measured in the `lcg` job)_ | _18.039_ | _2.259_ | _4.349_ | _1.386_ | _18.781_ | _2.818_ |
-| `lcg` | 46.304 | **30.225** | 44.113 | 32.254 | 47.840 | 32.160 |
-| `packet_classifier` | 89.454 | **58.082** | 85.251 | 60.954 | 93.074 | 61.222 |
-| `ring_write` | 82.291 | **49.749** | 76.866 | 51.593 | 84.103 | 51.984 |
-| `histogram_bins` | 80.712 | **46.129** | 73.178 | 48.673 | 81.946 | 52.242 |
-| `prefix_scan` | 44.544 | **13.605** | 37.759 | 19.908 | 44.060 | 16.019 |
-| `binary_search` | 94.802 | 58.851 | 91.863 | **58.131** | 98.732 | 61.461 |
-| `sort_window` | 51.313 | 32.856 | 40.831 | 25.386 | 42.926 | **25.010** |
-| `bloom_filter` | 42.088 | **16.524** | 36.406 | 23.983 | 39.804 | 23.603 |
-| `hash_join` | 49.927 | **30.426** | 44.890 | 31.847 | 49.362 | 37.550 |
-| `sieve` | 50.555 | 30.768 | 53.648 | **27.339** | 52.074 | 33.925 |
-| `fib` | 55.550 | **26.146** | 49.429 | 28.210 | 59.800 | 27.010 |
-| `collatz` | 31.272 | **16.887** | 29.830 | 19.020 | 33.687 | 19.071 |
-| `matmul` | 37.466 | **17.602** | 37.148 | 19.310 | 41.653 | 19.553 |
-| `json_parse` | 42.781 | 22.036 | 28.961 | **19.173** | 45.411 | 21.925 |
-| `nbody` | 47.197 | **27.400** | 40.347 | 28.567 | 44.896 | 28.814 |
-| `safe_record_array` | 106.361 | 80.303 | 95.420 | **79.143** | 103.633 | 81.849 |
-| `payload_state_machine` | 184.058 | 156.889 | 114.390 | **95.991** | 116.251 | 98.681 |
-| `captured_closure_queue` | 200.560 | 181.576 | 189.594 | **172.573** | 207.325 | 183.428 |
-| `dynamic_method_mix` | 204.750 | 198.565 | **182.597** | 202.145 | 194.632 | 208.173 |
-| `csv_table_pipeline` | 204.638 | 176.294 | 190.668 | 164.338 | 186.895 | **157.863** |
-| `chacha20` | 85.389 | **48.134** | 75.969 | 63.954 | 83.961 | 61.242 |
-| `poly1305` | 122.254 | 56.979 | 111.664 | 55.188 | 140.474 | **54.086** |
-| `blake2b` | 73.712 | **51.031** | 89.749 | 76.447 | 105.968 | 97.087 |
-| `sha512` | 96.390 | 73.353 | 94.269 | 75.306 | 100.451 | **70.384** |
-| `x25519` | 172.502 | 100.158 | 223.141 | **88.683** | 288.184 | 89.721 |
+| _(floor, measured in the `lcg` job)_ | _19.650_ | _1.043_ | _4.265_ | _1.330_ | _25.288_ | _1.967_ |
+| `lcg` | 50.103 | **32.708** | 49.839 | 33.539 | 57.298 | 34.008 |
+| `packet_classifier` | 78.027 | **49.123** | 77.757 | 50.993 | 85.087 | 51.352 |
+| `ring_write` | 56.844 | **32.032** | 54.715 | 32.413 | 57.274 | 32.536 |
+| `histogram_bins` | 67.180 | **36.645** | 62.324 | 37.210 | 70.310 | 38.128 |
+| `prefix_scan` | 35.816 | **9.685** | 37.751 | 11.268 | 42.221 | 10.978 |
+| `binary_search` | 67.832 | **33.061** | 62.420 | 35.669 | 75.316 | 33.962 |
+| `sort_window` | 56.706 | **32.294** | 57.415 | 37.084 | 69.407 | 33.863 |
+| `bloom_filter` | 38.232 | **11.179** | 32.602 | 14.245 | 39.833 | 12.978 |
+| `hash_join` | 59.734 | 37.320 | 57.337 | **34.114** | 63.816 | 34.956 |
+| `sieve` | 36.483 | **18.981** | 41.582 | 19.712 | 40.185 | 22.267 |
+| `fib` | 45.159 | 25.797 | 43.066 | **22.226** | 44.920 | 23.302 |
+| `collatz` | 36.887 | **11.199** | 36.488 | 12.692 | 44.127 | 13.636 |
+| `matmul` | 48.212 | 23.495 | 44.828 | **22.676** | 55.536 | 25.323 |
+| `json_parse` | 52.653 | 16.830 | 39.989 | **14.008** | 62.539 | 24.896 |
+| `nbody` | 78.945 | 53.927 | 76.105 | **43.610** | 79.380 | 45.393 |
+| `safe_record_array` | 98.216 | **68.199** | 101.319 | 71.009 | 106.506 | 71.868 |
+| `payload_state_machine` | 117.358 | 83.889 | 113.287 | **83.504** | 118.934 | 87.726 |
+| `captured_closure_queue` | 184.979 | 117.324 | 172.010 | **114.262** | 191.598 | 131.327 |
+| `dynamic_method_mix` | 198.658 | **136.809** | 181.159 | 141.578 | 195.978 | 149.461 |
+| `csv_table_pipeline` | 146.733 | **95.754** | 186.718 | 120.152 | 183.924 | 131.939 |
+| `chacha20` | 61.292 | **34.046** | 62.224 | 40.522 | 65.401 | 43.394 |
+| `poly1305` | 150.162 | 41.037 | 144.731 | **37.818** | 178.910 | 41.948 |
+| `blake2b` | 92.058 | **51.436** | 111.688 | 72.959 | 129.751 | 82.389 |
+| `sha512` | 51.118 | **32.486** | 54.718 | 38.245 | 57.528 | 38.504 |
+| `x25519` | 193.742 | **66.600** | 258.014 | 84.407 | 301.638 | 82.869 |
 
 ## Wins
 
@@ -260,41 +260,41 @@ among the cells that are.
 
 | Cell | Rows won |
 |---|---:|
-| `nurl.native` | 18 |
-| `c.native` | 5 |
+| `nurl.native` | 19 |
+| `c.native` | 4 |
 | `rust.native` | 2 |
 
 **native, -march=native: NURL / C / Rust** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `nurl.native.march-native` | 12 |
-| `rust.native.march-native` | 10 |
+| `nurl.native.march-native` | 15 |
+| `rust.native.march-native` | 7 |
 | `c.native.march-native` | 3 |
 
 **native, NURL CPU dispatch off vs C / Rust default flags** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `nurl.native.dispatch-off` | 16 |
-| `c.native` | 7 |
+| `nurl.native.dispatch-off` | 20 |
+| `c.native` | 3 |
 | `rust.native` | 2 |
 
 **wasm on wasmtime: NURL / C / Rust module** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `c.wasm.wasmtime` | 21 |
-| `nurl.wasm.wasmtime` | 3 |
-| `rust.wasm.wasmtime` | 1 |
+| `c.wasm.wasmtime` | 16 |
+| `nurl.wasm.wasmtime` | 9 |
+| `rust.wasm.wasmtime` | 0 |
 
 **wasm on nwasm: NURL / C / Rust module** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `nurl.wasm.nwasm` | 14 |
-| `c.wasm.nwasm` | 7 |
-| `rust.wasm.nwasm` | 4 |
+| `nurl.wasm.nwasm` | 17 |
+| `c.wasm.nwasm` | 8 |
+| `rust.wasm.nwasm` | 0 |
 
 **NURL module: wasmtime / nwasm** (25 rows)
 
@@ -307,28 +307,28 @@ among the cells that are.
 
 | Cell | Rows won |
 |---|---:|
-| `c.wasm.nwasm` | 24 |
-| `c.wasm.wasmtime` | 1 |
+| `c.wasm.nwasm` | 25 |
+| `c.wasm.wasmtime` | 0 |
 
 **Rust module: wasmtime / nwasm** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `rust.wasm.nwasm` | 24 |
-| `rust.wasm.wasmtime` | 1 |
+| `rust.wasm.nwasm` | 25 |
+| `rust.wasm.wasmtime` | 0 |
 
 **all thirteen cells** (25 rows)
 
 | Cell | Rows won |
 |---|---:|
-| `nurl.native` | 8 |
-| `rust.native.march-native` | 6 |
-| `nurl.native.march-native` | 5 |
+| `nurl.native.march-native` | 7 |
+| `nurl.native.dispatch-off` | 6 |
+| `nurl.native` | 5 |
+| `nurl.wasm.nwasm` | 3 |
 | `c.native.march-native` | 2 |
-| `nurl.wasm.nwasm` | 2 |
-| `c.native` | 1 |
 | `rust.native` | 1 |
-| `nurl.native.dispatch-off` | 0 |
+| `rust.native.march-native` | 1 |
+| `c.native` | 0 |
 | `nurl.wasm.wasmtime` | 0 |
 | `c.wasm.wasmtime` | 0 |
 | `c.wasm.nwasm` | 0 |
@@ -341,231 +341,231 @@ among the cells that are.
 
 | Benchmark | Comparison | Winner | Median ms | next / winner |
 |---|---|---|---:|---:|
-| `lcg` | native, default flags: NURL / C / Rust | `nurl.native` | 27.346 | 1.0034 |
-| `lcg` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 27.363 | 1.0061 |
-| `lcg` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 27.438 | 1.0027 |
-| `lcg` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 44.113 | 1.0497 |
-| `lcg` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 30.225 | 1.0640 |
-| `lcg` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 30.225 | 1.5320 |
-| `lcg` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 32.254 | 1.3677 |
-| `lcg` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 32.160 | 1.4876 |
-| `lcg` | all thirteen cells | `nurl.native` | 27.346 | 1.0006 |
-| `packet_classifier` | native, default flags: NURL / C / Rust | `nurl.native` | 62.632 | 1.0017 |
-| `packet_classifier` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 62.622 | 1.0023 |
-| `packet_classifier` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 62.597 | 1.0023 |
-| `packet_classifier` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 85.251 | 1.0493 |
-| `packet_classifier` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 58.082 | 1.0494 |
-| `packet_classifier` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 58.082 | 1.5401 |
-| `packet_classifier` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 60.954 | 1.3986 |
-| `packet_classifier` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 61.222 | 1.5203 |
-| `packet_classifier` | all thirteen cells | `nurl.wasm.nwasm` | 58.082 | 1.0494 |
-| `ring_write` | native, default flags: NURL / C / Rust | `nurl.native` | 41.247 | 1.0019 |
-| `ring_write` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 39.003 | 1.0055 |
-| `ring_write` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 41.247 | 1.0019 |
-| `ring_write` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 76.866 | 1.0706 |
-| `ring_write` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 49.749 | 1.0371 |
-| `ring_write` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 49.749 | 1.6541 |
-| `ring_write` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 51.593 | 1.4899 |
-| `ring_write` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 51.984 | 1.6179 |
-| `ring_write` | all thirteen cells | `nurl.native.march-native` | 39.003 | 1.0055 |
-| `histogram_bins` | native, default flags: NURL / C / Rust | `nurl.native` | 38.596 | 1.0066 |
-| `histogram_bins` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 38.409 | 1.0005 |
-| `histogram_bins` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 38.623 | 1.0059 |
-| `histogram_bins` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 73.178 | 1.1030 |
-| `histogram_bins` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 46.129 | 1.0551 |
-| `histogram_bins` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 46.129 | 1.7497 |
-| `histogram_bins` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 48.673 | 1.5035 |
-| `histogram_bins` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 52.242 | 1.5686 |
-| `histogram_bins` | all thirteen cells | `rust.native.march-native` | 38.409 | 1.0005 |
-| `prefix_scan` | native, default flags: NURL / C / Rust | `nurl.native` | 20.831 | 1.0013 |
-| `prefix_scan` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 20.799 | 1.0122 |
-| `prefix_scan` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 20.859 | 1.0080 |
-| `prefix_scan` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 37.759 | 1.1669 |
-| `prefix_scan` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 13.605 | 1.1775 |
-| `prefix_scan` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 13.605 | 3.2741 |
-| `prefix_scan` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 19.908 | 1.8966 |
-| `prefix_scan` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 16.019 | 2.7504 |
-| `prefix_scan` | all thirteen cells | `nurl.wasm.nwasm` | 13.605 | 1.1775 |
-| `binary_search` | native, default flags: NURL / C / Rust | `c.native` | 35.275 | 1.0011 |
-| `binary_search` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 31.832 | 1.2301 |
-| `binary_search` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 35.177 | 1.0028 |
-| `binary_search` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 91.863 | 1.0320 |
-| `binary_search` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 58.131 | 1.0124 |
-| `binary_search` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 58.851 | 1.6109 |
-| `binary_search` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 58.131 | 1.5803 |
-| `binary_search` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 61.461 | 1.6064 |
-| `binary_search` | all thirteen cells | `nurl.native.march-native` | 31.832 | 1.1051 |
-| `sort_window` | native, default flags: NURL / C / Rust | `nurl.native` | 20.184 | 1.0163 |
-| `sort_window` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 20.227 | 1.0150 |
-| `sort_window` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 20.233 | 1.0138 |
-| `sort_window` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 40.831 | 1.0513 |
-| `sort_window` | wasm on nwasm: NURL / C / Rust module | `rust.wasm.nwasm` | 25.010 | 1.0150 |
-| `sort_window` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 32.856 | 1.5618 |
-| `sort_window` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 25.386 | 1.6084 |
-| `sort_window` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 25.010 | 1.7164 |
-| `sort_window` | all thirteen cells | `nurl.native` | 20.184 | 1.0021 |
-| `bloom_filter` | native, default flags: NURL / C / Rust | `nurl.native` | 12.739 | 1.1978 |
-| `bloom_filter` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 12.569 | 1.0479 |
-| `bloom_filter` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 13.247 | 1.1519 |
-| `bloom_filter` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 36.406 | 1.0933 |
-| `bloom_filter` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 16.524 | 1.4284 |
-| `bloom_filter` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 16.524 | 2.5470 |
-| `bloom_filter` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 23.983 | 1.5180 |
-| `bloom_filter` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 23.603 | 1.6864 |
-| `bloom_filter` | all thirteen cells | `rust.native.march-native` | 12.569 | 1.0136 |
-| `hash_join` | native, default flags: NURL / C / Rust | `nurl.native` | 15.827 | 1.1792 |
-| `hash_join` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 18.967 | 1.0009 |
-| `hash_join` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 15.832 | 1.1788 |
-| `hash_join` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 44.890 | 1.0996 |
-| `hash_join` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 30.426 | 1.0467 |
-| `hash_join` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 30.426 | 1.6409 |
-| `hash_join` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 31.847 | 1.4095 |
-| `hash_join` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 37.550 | 1.3145 |
-| `hash_join` | all thirteen cells | `nurl.native` | 15.827 | 1.0003 |
-| `sieve` | native, default flags: NURL / C / Rust | `c.native` | 17.681 | 1.0053 |
-| `sieve` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 15.807 | 1.0070 |
-| `sieve` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 17.681 | 1.0330 |
-| `sieve` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 50.555 | 1.0300 |
-| `sieve` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 27.339 | 1.1254 |
-| `sieve` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 30.768 | 1.6431 |
-| `sieve` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 27.339 | 1.9623 |
-| `sieve` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 33.925 | 1.5350 |
-| `sieve` | all thirteen cells | `rust.native.march-native` | 15.807 | 1.0070 |
-| `fib` | native, default flags: NURL / C / Rust | `nurl.native` | 18.169 | 1.0175 |
-| `fib` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 18.334 | 1.0062 |
-| `fib` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 18.232 | 1.0139 |
-| `fib` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 49.429 | 1.1238 |
-| `fib` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 26.146 | 1.0330 |
-| `fib` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 26.146 | 2.1246 |
-| `fib` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 28.210 | 1.7522 |
-| `fib` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 27.010 | 2.2140 |
-| `fib` | all thirteen cells | `nurl.native` | 18.169 | 1.0035 |
-| `collatz` | native, default flags: NURL / C / Rust | `nurl.native` | 8.450 | 1.0185 |
-| `collatz` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 8.416 | 1.0232 |
-| `collatz` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 8.537 | 1.0081 |
-| `collatz` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 29.830 | 1.0483 |
-| `collatz` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 16.887 | 1.1263 |
-| `collatz` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 16.887 | 1.8519 |
-| `collatz` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 19.020 | 1.5684 |
-| `collatz` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 19.071 | 1.7664 |
-| `collatz` | all thirteen cells | `nurl.native.march-native` | 8.416 | 1.0041 |
-| `matmul` | native, default flags: NURL / C / Rust | `c.native` | 15.270 | 1.0018 |
-| `matmul` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 14.385 | 1.0056 |
-| `matmul` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 15.270 | 1.0114 |
-| `matmul` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 37.148 | 1.0086 |
-| `matmul` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 17.602 | 1.0970 |
-| `matmul` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 17.602 | 2.1285 |
-| `matmul` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 19.310 | 1.9238 |
-| `matmul` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 19.553 | 2.1303 |
-| `matmul` | all thirteen cells | `rust.native.march-native` | 14.385 | 1.0056 |
-| `json_parse` | native, default flags: NURL / C / Rust | `nurl.native` | 4.043 | 2.2627 |
-| `json_parse` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 5.008 | 1.9470 |
-| `json_parse` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 4.884 | 1.8734 |
-| `json_parse` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 28.961 | 1.4772 |
-| `json_parse` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 19.173 | 1.1436 |
-| `json_parse` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 22.036 | 1.9414 |
-| `json_parse` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 19.173 | 1.5105 |
-| `json_parse` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 21.925 | 2.0712 |
-| `json_parse` | all thirteen cells | `nurl.native` | 4.043 | 1.2078 |
-| `nbody` | native, default flags: NURL / C / Rust | `rust.native` | 22.464 | 1.0543 |
-| `nbody` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 24.118 | 1.0000 |
-| `nbody` | native, NURL CPU dispatch off vs C / Rust default flags | `rust.native` | 22.464 | 1.0507 |
-| `nbody` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 40.347 | 1.1128 |
-| `nbody` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 27.400 | 1.0426 |
-| `nbody` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 27.400 | 1.7225 |
-| `nbody` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 28.567 | 1.4123 |
-| `nbody` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 28.814 | 1.5581 |
-| `nbody` | all thirteen cells | `rust.native` | 22.464 | 1.0507 |
-| `safe_record_array` | native, default flags: NURL / C / Rust | `c.native` | 55.634 | 1.0819 |
-| `safe_record_array` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 57.223 | 1.0501 |
-| `safe_record_array` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 55.634 | 1.0677 |
-| `safe_record_array` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 95.420 | 1.0861 |
-| `safe_record_array` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 79.143 | 1.0147 |
-| `safe_record_array` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 80.303 | 1.3245 |
-| `safe_record_array` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 79.143 | 1.2057 |
-| `safe_record_array` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 81.849 | 1.2661 |
-| `safe_record_array` | all thirteen cells | `c.native` | 55.634 | 1.0286 |
-| `payload_state_machine` | native, default flags: NURL / C / Rust | `rust.native` | 61.985 | 1.0019 |
-| `payload_state_machine` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 61.978 | 1.0069 |
-| `payload_state_machine` | native, NURL CPU dispatch off vs C / Rust default flags | `rust.native` | 61.985 | 1.0019 |
-| `payload_state_machine` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 114.390 | 1.0163 |
-| `payload_state_machine` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 95.991 | 1.0280 |
-| `payload_state_machine` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 156.889 | 1.1732 |
-| `payload_state_machine` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 95.991 | 1.1917 |
-| `payload_state_machine` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 98.681 | 1.1780 |
-| `payload_state_machine` | all thirteen cells | `rust.native.march-native` | 61.978 | 1.0001 |
-| `captured_closure_queue` | native, default flags: NURL / C / Rust | `c.native` | 91.151 | 1.0367 |
-| `captured_closure_queue` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 87.690 | 1.0899 |
-| `captured_closure_queue` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 91.151 | 1.0364 |
-| `captured_closure_queue` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 189.594 | 1.0578 |
-| `captured_closure_queue` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 172.573 | 1.0522 |
-| `captured_closure_queue` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 181.576 | 1.1045 |
-| `captured_closure_queue` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 172.573 | 1.0986 |
-| `captured_closure_queue` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 183.428 | 1.1303 |
-| `captured_closure_queue` | all thirteen cells | `c.native.march-native` | 87.690 | 1.0395 |
-| `dynamic_method_mix` | native, default flags: NURL / C / Rust | `nurl.native` | 99.944 | 1.0078 |
-| `dynamic_method_mix` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 97.541 | 1.0350 |
-| `dynamic_method_mix` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 99.617 | 1.0111 |
-| `dynamic_method_mix` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 182.597 | 1.0659 |
-| `dynamic_method_mix` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 198.565 | 1.0180 |
-| `dynamic_method_mix` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 198.565 | 1.0311 |
-| `dynamic_method_mix` | C module: wasmtime / nwasm | `c.wasm.wasmtime` | 182.597 | 1.1071 |
-| `dynamic_method_mix` | Rust module: wasmtime / nwasm | `rust.wasm.wasmtime` | 194.632 | 1.0696 |
-| `dynamic_method_mix` | all thirteen cells | `c.native.march-native` | 97.541 | 1.0213 |
-| `csv_table_pipeline` | native, default flags: NURL / C / Rust | `nurl.native` | 85.272 | 1.0041 |
-| `csv_table_pipeline` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 84.231 | 1.0002 |
-| `csv_table_pipeline` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 84.934 | 1.0081 |
-| `csv_table_pipeline` | wasm on wasmtime: NURL / C / Rust module | `rust.wasm.wasmtime` | 186.895 | 1.0202 |
-| `csv_table_pipeline` | wasm on nwasm: NURL / C / Rust module | `rust.wasm.nwasm` | 157.863 | 1.0410 |
-| `csv_table_pipeline` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 176.294 | 1.1608 |
-| `csv_table_pipeline` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 164.338 | 1.1602 |
-| `csv_table_pipeline` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 157.863 | 1.1839 |
-| `csv_table_pipeline` | all thirteen cells | `rust.native.march-native` | 84.231 | 1.0002 |
-| `chacha20` | native, default flags: NURL / C / Rust | `nurl.native` | 6.870 | 5.3855 |
-| `chacha20` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 7.392 | 4.1853 |
-| `chacha20` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 13.276 | 2.7871 |
-| `chacha20` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 75.969 | 1.1052 |
-| `chacha20` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 48.134 | 1.2723 |
-| `chacha20` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 48.134 | 1.7740 |
-| `chacha20` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 63.954 | 1.1879 |
-| `chacha20` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 61.242 | 1.3710 |
-| `chacha20` | all thirteen cells | `nurl.native` | 6.870 | 1.0759 |
-| `poly1305` | native, default flags: NURL / C / Rust | `nurl.native` | 9.978 | 1.7741 |
-| `poly1305` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 9.191 | 1.9546 |
-| `poly1305` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 17.703 | 1.0148 |
-| `poly1305` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 111.664 | 1.0948 |
-| `poly1305` | wasm on nwasm: NURL / C / Rust module | `rust.wasm.nwasm` | 54.086 | 1.0204 |
-| `poly1305` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 56.979 | 2.1456 |
-| `poly1305` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 55.188 | 2.0233 |
-| `poly1305` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 54.086 | 2.5972 |
-| `poly1305` | all thirteen cells | `nurl.native.march-native` | 9.191 | 1.0857 |
-| `blake2b` | native, default flags: NURL / C / Rust | `nurl.native` | 35.869 | 1.5719 |
-| `blake2b` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 36.560 | 1.4617 |
-| `blake2b` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 35.979 | 1.5671 |
-| `blake2b` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 73.712 | 1.2176 |
-| `blake2b` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 51.031 | 1.4981 |
-| `blake2b` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 51.031 | 1.4445 |
-| `blake2b` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 76.447 | 1.1740 |
-| `blake2b` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 97.087 | 1.0915 |
-| `blake2b` | all thirteen cells | `nurl.native` | 35.869 | 1.0031 |
-| `sha512` | native, default flags: NURL / C / Rust | `nurl.native` | 46.095 | 1.0529 |
-| `sha512` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 39.991 | 1.0230 |
-| `sha512` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 45.427 | 1.0683 |
-| `sha512` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 94.269 | 1.0225 |
-| `sha512` | wasm on nwasm: NURL / C / Rust module | `rust.wasm.nwasm` | 70.384 | 1.0422 |
-| `sha512` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 73.353 | 1.3141 |
-| `sha512` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 75.306 | 1.2518 |
-| `sha512` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 70.384 | 1.4272 |
-| `sha512` | all thirteen cells | `nurl.native.march-native` | 39.991 | 1.0230 |
-| `x25519` | native, default flags: NURL / C / Rust | `nurl.native` | 18.993 | 1.7044 |
-| `x25519` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 20.230 | 1.5501 |
-| `x25519` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 24.071 | 1.3448 |
-| `x25519` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 172.502 | 1.2936 |
-| `x25519` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 88.683 | 1.0117 |
-| `x25519` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 100.158 | 1.7223 |
-| `x25519` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 88.683 | 2.5162 |
-| `x25519` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 89.721 | 3.2120 |
-| `x25519` | all thirteen cells | `nurl.native` | 18.993 | 1.0651 |
+| `lcg` | native, default flags: NURL / C / Rust | `c.native` | 31.990 | 1.0002 |
+| `lcg` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 31.879 | 1.0042 |
+| `lcg` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 31.921 | 1.0022 |
+| `lcg` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 49.839 | 1.0053 |
+| `lcg` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 32.708 | 1.0254 |
+| `lcg` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 32.708 | 1.5318 |
+| `lcg` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 33.539 | 1.4860 |
+| `lcg` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 34.008 | 1.6848 |
+| `lcg` | all thirteen cells | `nurl.native.march-native` | 31.879 | 1.0013 |
+| `packet_classifier` | native, default flags: NURL / C / Rust | `nurl.native` | 55.298 | 1.0024 |
+| `packet_classifier` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 55.256 | 1.0008 |
+| `packet_classifier` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 55.290 | 1.0025 |
+| `packet_classifier` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 77.757 | 1.0035 |
+| `packet_classifier` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 49.123 | 1.0381 |
+| `packet_classifier` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 49.123 | 1.5884 |
+| `packet_classifier` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 50.993 | 1.5248 |
+| `packet_classifier` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 51.352 | 1.6570 |
+| `packet_classifier` | all thirteen cells | `nurl.wasm.nwasm` | 49.123 | 1.0381 |
+| `ring_write` | native, default flags: NURL / C / Rust | `nurl.native` | 29.637 | 1.0056 |
+| `ring_write` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 29.801 | 1.0044 |
+| `ring_write` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 29.621 | 1.0062 |
+| `ring_write` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 54.715 | 1.0389 |
+| `ring_write` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 32.032 | 1.0119 |
+| `ring_write` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 32.032 | 1.7746 |
+| `ring_write` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 32.413 | 1.6880 |
+| `ring_write` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 32.536 | 1.7603 |
+| `ring_write` | all thirteen cells | `nurl.native.dispatch-off` | 29.621 | 1.0005 |
+| `histogram_bins` | native, default flags: NURL / C / Rust | `nurl.native` | 33.987 | 1.0007 |
+| `histogram_bins` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 33.586 | 1.0027 |
+| `histogram_bins` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 33.936 | 1.0022 |
+| `histogram_bins` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 62.324 | 1.0779 |
+| `histogram_bins` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 36.645 | 1.0154 |
+| `histogram_bins` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 36.645 | 1.8333 |
+| `histogram_bins` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 37.210 | 1.6749 |
+| `histogram_bins` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 38.128 | 1.8441 |
+| `histogram_bins` | all thirteen cells | `nurl.native.march-native` | 33.586 | 1.0027 |
+| `prefix_scan` | native, default flags: NURL / C / Rust | `c.native` | 22.750 | 1.0053 |
+| `prefix_scan` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 22.993 | 1.0065 |
+| `prefix_scan` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 22.715 | 1.0016 |
+| `prefix_scan` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 35.816 | 1.0540 |
+| `prefix_scan` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 9.685 | 1.1334 |
+| `prefix_scan` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 9.685 | 3.6979 |
+| `prefix_scan` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 11.268 | 3.3503 |
+| `prefix_scan` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 10.978 | 3.8460 |
+| `prefix_scan` | all thirteen cells | `nurl.wasm.nwasm` | 9.685 | 1.1334 |
+| `binary_search` | native, default flags: NURL / C / Rust | `nurl.native` | 20.589 | 1.0329 |
+| `binary_search` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 23.136 | 1.0964 |
+| `binary_search` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 20.452 | 1.0399 |
+| `binary_search` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 62.420 | 1.0867 |
+| `binary_search` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 33.061 | 1.0273 |
+| `binary_search` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 33.061 | 2.0517 |
+| `binary_search` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 35.669 | 1.7500 |
+| `binary_search` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 33.962 | 2.2176 |
+| `binary_search` | all thirteen cells | `nurl.native.dispatch-off` | 20.452 | 1.0067 |
+| `sort_window` | native, default flags: NURL / C / Rust | `rust.native` | 26.001 | 1.0159 |
+| `sort_window` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 26.390 | 1.0232 |
+| `sort_window` | native, NURL CPU dispatch off vs C / Rust default flags | `rust.native` | 26.001 | 1.0118 |
+| `sort_window` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 56.706 | 1.0125 |
+| `sort_window` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 32.294 | 1.0486 |
+| `sort_window` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 32.294 | 1.7559 |
+| `sort_window` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 37.084 | 1.5483 |
+| `sort_window` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 33.863 | 2.0496 |
+| `sort_window` | all thirteen cells | `rust.native` | 26.001 | 1.0118 |
+| `bloom_filter` | native, default flags: NURL / C / Rust | `nurl.native` | 11.974 | 1.0068 |
+| `bloom_filter` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 11.985 | 1.1382 |
+| `bloom_filter` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 11.884 | 1.0144 |
+| `bloom_filter` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 32.602 | 1.1727 |
+| `bloom_filter` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 11.179 | 1.1609 |
+| `bloom_filter` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 11.179 | 3.4199 |
+| `bloom_filter` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 14.245 | 2.2887 |
+| `bloom_filter` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 12.978 | 3.0692 |
+| `bloom_filter` | all thirteen cells | `nurl.wasm.nwasm` | 11.179 | 1.0631 |
+| `hash_join` | native, default flags: NURL / C / Rust | `nurl.native` | 20.123 | 1.1849 |
+| `hash_join` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 23.773 | 1.0050 |
+| `hash_join` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 20.102 | 1.1862 |
+| `hash_join` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 57.337 | 1.0418 |
+| `hash_join` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 34.114 | 1.0247 |
+| `hash_join` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 37.320 | 1.6006 |
+| `hash_join` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 34.114 | 1.6807 |
+| `hash_join` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 34.956 | 1.8256 |
+| `hash_join` | all thirteen cells | `nurl.native.dispatch-off` | 20.102 | 1.0011 |
+| `sieve` | native, default flags: NURL / C / Rust | `nurl.native` | 12.690 | 1.1421 |
+| `sieve` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 11.269 | 1.1054 |
+| `sieve` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 12.241 | 1.1841 |
+| `sieve` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 36.483 | 1.1015 |
+| `sieve` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 18.981 | 1.0385 |
+| `sieve` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 18.981 | 1.9221 |
+| `sieve` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 19.712 | 2.1095 |
+| `sieve` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 22.267 | 1.8047 |
+| `sieve` | all thirteen cells | `nurl.native.march-native` | 11.269 | 1.0862 |
+| `fib` | native, default flags: NURL / C / Rust | `nurl.native` | 18.727 | 1.0022 |
+| `fib` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 18.611 | 1.0118 |
+| `fib` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 18.013 | 1.0419 |
+| `fib` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 43.066 | 1.0431 |
+| `fib` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 22.226 | 1.0484 |
+| `fib` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 25.797 | 1.7506 |
+| `fib` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 22.226 | 1.9376 |
+| `fib` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 23.302 | 1.9277 |
+| `fib` | all thirteen cells | `nurl.native.dispatch-off` | 18.013 | 1.0332 |
+| `collatz` | native, default flags: NURL / C / Rust | `nurl.native` | 10.010 | 1.0210 |
+| `collatz` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 10.134 | 1.0187 |
+| `collatz` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 9.943 | 1.0279 |
+| `collatz` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 36.488 | 1.0109 |
+| `collatz` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 11.199 | 1.1333 |
+| `collatz` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 11.199 | 3.2937 |
+| `collatz` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 12.692 | 2.8748 |
+| `collatz` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 13.636 | 3.2361 |
+| `collatz` | all thirteen cells | `nurl.native.dispatch-off` | 9.943 | 1.0067 |
+| `matmul` | native, default flags: NURL / C / Rust | `nurl.native` | 20.312 | 1.0316 |
+| `matmul` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 20.978 | 1.0025 |
+| `matmul` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 20.679 | 1.0134 |
+| `matmul` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 44.828 | 1.0755 |
+| `matmul` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 22.676 | 1.0361 |
+| `matmul` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 23.495 | 2.0520 |
+| `matmul` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 22.676 | 1.9769 |
+| `matmul` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 25.323 | 2.1931 |
+| `matmul` | all thirteen cells | `nurl.native` | 20.312 | 1.0180 |
+| `json_parse` | native, default flags: NURL / C / Rust | `nurl.native` | 4.938 | 2.7081 |
+| `json_parse` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 4.913 | 2.4298 |
+| `json_parse` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 4.814 | 2.7776 |
+| `json_parse` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 39.989 | 1.3167 |
+| `json_parse` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 14.008 | 1.2015 |
+| `json_parse` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 16.830 | 3.1285 |
+| `json_parse` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 14.008 | 2.8547 |
+| `json_parse` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 24.896 | 2.5120 |
+| `json_parse` | all thirteen cells | `nurl.native.dispatch-off` | 4.814 | 1.0205 |
+| `nbody` | native, default flags: NURL / C / Rust | `rust.native` | 38.026 | 1.0511 |
+| `nbody` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 37.977 | 1.1332 |
+| `nbody` | native, NURL CPU dispatch off vs C / Rust default flags | `rust.native` | 38.026 | 1.0481 |
+| `nbody` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 76.105 | 1.0373 |
+| `nbody` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 43.610 | 1.0409 |
+| `nbody` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 53.927 | 1.4639 |
+| `nbody` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 43.610 | 1.7451 |
+| `nbody` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 45.393 | 1.7487 |
+| `nbody` | all thirteen cells | `rust.native.march-native` | 37.977 | 1.0013 |
+| `safe_record_array` | native, default flags: NURL / C / Rust | `c.native` | 54.159 | 1.0112 |
+| `safe_record_array` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 51.751 | 1.0389 |
+| `safe_record_array` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 54.159 | 1.0127 |
+| `safe_record_array` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 98.216 | 1.0316 |
+| `safe_record_array` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 68.199 | 1.0412 |
+| `safe_record_array` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 68.199 | 1.4402 |
+| `safe_record_array` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 71.009 | 1.4268 |
+| `safe_record_array` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 71.868 | 1.4820 |
+| `safe_record_array` | all thirteen cells | `nurl.native.march-native` | 51.751 | 1.0389 |
+| `payload_state_machine` | native, default flags: NURL / C / Rust | `nurl.native` | 61.374 | 1.0122 |
+| `payload_state_machine` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 60.474 | 1.0181 |
+| `payload_state_machine` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 61.558 | 1.0092 |
+| `payload_state_machine` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 113.287 | 1.0359 |
+| `payload_state_machine` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 83.504 | 1.0046 |
+| `payload_state_machine` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 83.889 | 1.3990 |
+| `payload_state_machine` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 83.504 | 1.3567 |
+| `payload_state_machine` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 87.726 | 1.3557 |
+| `payload_state_machine` | all thirteen cells | `nurl.native.march-native` | 60.474 | 1.0149 |
+| `captured_closure_queue` | native, default flags: NURL / C / Rust | `c.native` | 84.864 | 1.0479 |
+| `captured_closure_queue` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 79.317 | 1.1204 |
+| `captured_closure_queue` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 84.864 | 1.0477 |
+| `captured_closure_queue` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 172.010 | 1.0754 |
+| `captured_closure_queue` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 114.262 | 1.0268 |
+| `captured_closure_queue` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 117.324 | 1.5766 |
+| `captured_closure_queue` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 114.262 | 1.5054 |
+| `captured_closure_queue` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 131.327 | 1.4589 |
+| `captured_closure_queue` | all thirteen cells | `c.native.march-native` | 79.317 | 1.0699 |
+| `dynamic_method_mix` | native, default flags: NURL / C / Rust | `nurl.native` | 100.082 | 1.0010 |
+| `dynamic_method_mix` | native, -march=native: NURL / C / Rust | `c.native.march-native` | 97.224 | 1.0116 |
+| `dynamic_method_mix` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 99.739 | 1.0045 |
+| `dynamic_method_mix` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 181.159 | 1.0818 |
+| `dynamic_method_mix` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 136.809 | 1.0349 |
+| `dynamic_method_mix` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 136.809 | 1.4521 |
+| `dynamic_method_mix` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 141.578 | 1.2796 |
+| `dynamic_method_mix` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 149.461 | 1.3112 |
+| `dynamic_method_mix` | all thirteen cells | `c.native.march-native` | 97.224 | 1.0116 |
+| `csv_table_pipeline` | native, default flags: NURL / C / Rust | `nurl.native` | 71.208 | 1.1693 |
+| `csv_table_pipeline` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 69.932 | 1.1886 |
+| `csv_table_pipeline` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 71.183 | 1.1698 |
+| `csv_table_pipeline` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 146.733 | 1.2535 |
+| `csv_table_pipeline` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 95.754 | 1.2548 |
+| `csv_table_pipeline` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 95.754 | 1.5324 |
+| `csv_table_pipeline` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 120.152 | 1.5540 |
+| `csv_table_pipeline` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 131.939 | 1.3940 |
+| `csv_table_pipeline` | all thirteen cells | `nurl.native.march-native` | 69.932 | 1.0179 |
+| `chacha20` | native, default flags: NURL / C / Rust | `nurl.native` | 3.908 | 8.1881 |
+| `chacha20` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 3.872 | 6.6789 |
+| `chacha20` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 11.580 | 2.7637 |
+| `chacha20` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 61.292 | 1.0152 |
+| `chacha20` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 34.046 | 1.1902 |
+| `chacha20` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 34.046 | 1.8003 |
+| `chacha20` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 40.522 | 1.5356 |
+| `chacha20` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 43.394 | 1.5072 |
+| `chacha20` | all thirteen cells | `nurl.native.march-native` | 3.872 | 1.0095 |
+| `poly1305` | native, default flags: NURL / C / Rust | `nurl.native` | 11.182 | 1.8157 |
+| `poly1305` | native, -march=native: NURL / C / Rust | `rust.native.march-native` | 20.299 | 1.0065 |
+| `poly1305` | native, NURL CPU dispatch off vs C / Rust default flags | `c.native` | 20.304 | 1.0072 |
+| `poly1305` | wasm on wasmtime: NURL / C / Rust module | `c.wasm.wasmtime` | 144.731 | 1.0375 |
+| `poly1305` | wasm on nwasm: NURL / C / Rust module | `c.wasm.nwasm` | 37.818 | 1.0851 |
+| `poly1305` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 41.037 | 3.6592 |
+| `poly1305` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 37.818 | 3.8270 |
+| `poly1305` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 41.948 | 4.2650 |
+| `poly1305` | all thirteen cells | `nurl.native` | 11.182 | 1.8153 |
+| `blake2b` | native, default flags: NURL / C / Rust | `nurl.native` | 36.261 | 1.8014 |
+| `blake2b` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 37.327 | 1.6117 |
+| `blake2b` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 38.037 | 1.7173 |
+| `blake2b` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 92.058 | 1.2132 |
+| `blake2b` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 51.436 | 1.4185 |
+| `blake2b` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 51.436 | 1.7898 |
+| `blake2b` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 72.959 | 1.5308 |
+| `blake2b` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 82.389 | 1.5749 |
+| `blake2b` | all thirteen cells | `nurl.native` | 36.261 | 1.0294 |
+| `sha512` | native, default flags: NURL / C / Rust | `nurl.native` | 16.664 | 1.8377 |
+| `sha512` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 19.315 | 1.2787 |
+| `sha512` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 23.666 | 1.2939 |
+| `sha512` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 51.118 | 1.0704 |
+| `sha512` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 32.486 | 1.1773 |
+| `sha512` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 32.486 | 1.5735 |
+| `sha512` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 38.245 | 1.4307 |
+| `sha512` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 38.504 | 1.4941 |
+| `sha512` | all thirteen cells | `nurl.native` | 16.664 | 1.1591 |
+| `x25519` | native, default flags: NURL / C / Rust | `nurl.native` | 22.813 | 1.5442 |
+| `x25519` | native, -march=native: NURL / C / Rust | `nurl.native.march-native` | 23.637 | 1.4606 |
+| `x25519` | native, NURL CPU dispatch off vs C / Rust default flags | `nurl.native.dispatch-off` | 27.436 | 1.2840 |
+| `x25519` | wasm on wasmtime: NURL / C / Rust module | `nurl.wasm.wasmtime` | 193.742 | 1.3317 |
+| `x25519` | wasm on nwasm: NURL / C / Rust module | `nurl.wasm.nwasm` | 66.600 | 1.2443 |
+| `x25519` | NURL module: wasmtime / nwasm | `nurl.wasm.nwasm` | 66.600 | 2.9090 |
+| `x25519` | C module: wasmtime / nwasm | `c.wasm.nwasm` | 84.407 | 3.0568 |
+| `x25519` | Rust module: wasmtime / nwasm | `rust.wasm.nwasm` | 82.869 | 3.6399 |
+| `x25519` | all thirteen cells | `nurl.native` | 22.813 | 1.0361 |
 
 ## Per benchmark
 
@@ -575,23 +575,23 @@ empty program, measured in the same rounds.
 
 ### `lcg`
 
-20M-step 64-bit LCG + xorshift. Part 12 (`amd-avx512ifma-vaes-sha-adx`). Output: `-7585129161289236796`.
+20M-step 64-bit LCG + xorshift. Part 12 (`intel-avx512ifma-vaes-sha-adx`). Output: `-7585129161289236796`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 27.346 | 27.277 | 28.227 | 1.0000 | 27.295 | 1544 | 0.580 |
-| `nurl.native.dispatch-off` | ok | 5 | 27.512 | 27.389 | 28.173 | 1.0061 | 27.429 | 1544 | 0.530 |
-| `nurl.native.march-native` | ok | 5 | 27.363 | 27.214 | 27.567 | 1.0006 | 27.295 | 1548 | 0.549 |
-| `c.native` | ok | 5 | 27.438 | 27.341 | 28.133 | 1.0034 | 27.383 | 1700 | 0.605 |
-| `c.native.march-native` | ok | 5 | 27.528 | 27.449 | 28.383 | 1.0067 | 27.458 | 1696 | 0.610 |
-| `rust.native` | ok | 5 | 27.741 | 27.544 | 30.200 | 1.0145 | 27.660 | 2148 | 0.823 |
-| `rust.native.march-native` | ok | 5 | 27.615 | 27.471 | 28.580 | 1.0099 | 27.561 | 2128 | 0.803 |
-| `nurl.wasm.wasmtime` | ok | 5 | 46.304 | 45.543 | 47.799 | 1.6933 | 63.514 | 39908 | 18.039 |
-| `nurl.wasm.nwasm` | ok | 5 | 30.225 | 30.082 | 31.675 | 1.1053 | 30.151 | 3920 | 2.259 |
-| `c.wasm.wasmtime` | ok | 5 | 44.113 | 43.150 | 46.988 | 1.6132 | 52.437 | 40296 | 4.349 |
-| `c.wasm.nwasm` | ok | 5 | 32.254 | 32.055 | 32.639 | 1.1795 | 32.007 | 5860 | 1.386 |
-| `rust.wasm.wasmtime` | ok | 5 | 47.840 | 46.612 | 48.058 | 1.7495 | 89.268 | 43784 | 18.781 |
-| `rust.wasm.nwasm` | ok | 5 | 32.160 | 31.873 | 32.278 | 1.1760 | 32.062 | 6432 | 2.818 |
+| `nurl.native` | ok | 5 | 32.054 | 31.829 | 32.079 | 1.0055 | 31.909 | 1548 | 0.667 |
+| `nurl.native.dispatch-off` | ok | 5 | 31.921 | 31.840 | 31.967 | 1.0013 | 31.802 | 1548 | 0.607 |
+| `nurl.native.march-native` | ok | 5 | 31.879 | 31.781 | 31.936 | 1.0000 | 31.824 | 1484 | 0.613 |
+| `c.native` | ok | 5 | 31.990 | 31.787 | 32.439 | 1.0035 | 31.900 | 1816 | 0.673 |
+| `c.native.march-native` | ok | 5 | 32.012 | 31.805 | 32.096 | 1.0042 | 31.835 | 1716 | 0.527 |
+| `rust.native` | ok | 5 | 31.995 | 31.983 | 32.383 | 1.0037 | 31.915 | 2112 | 0.745 |
+| `rust.native.march-native` | ok | 5 | 32.125 | 31.946 | 32.156 | 1.0077 | 31.953 | 2040 | 0.749 |
+| `nurl.wasm.wasmtime` | ok | 5 | 50.103 | 48.832 | 51.350 | 1.5717 | 73.602 | 43072 | 19.650 |
+| `nurl.wasm.nwasm` | ok | 5 | 32.708 | 32.592 | 33.334 | 1.0260 | 32.632 | 4088 | 1.043 |
+| `c.wasm.wasmtime` | ok | 5 | 49.839 | 49.491 | 50.243 | 1.5634 | 63.271 | 39728 | 4.265 |
+| `c.wasm.nwasm` | ok | 5 | 33.539 | 33.185 | 33.771 | 1.0521 | 33.296 | 4492 | 1.330 |
+| `rust.wasm.wasmtime` | ok | 5 | 57.298 | 55.157 | 59.954 | 1.7974 | 109.467 | 43156 | 25.288 |
+| `rust.wasm.nwasm` | ok | 5 | 34.008 | 33.943 | 34.570 | 1.0668 | 33.908 | 6384 | 1.967 |
 
 ### `packet_classifier`
 
@@ -599,139 +599,139 @@ empty program, measured in the same rounds.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 62.632 | 62.535 | 63.254 | 1.0783 | 62.511 | 1544 | 0.833 |
-| `nurl.native.dispatch-off` | ok | 5 | 62.597 | 62.518 | 63.080 | 1.0777 | 62.459 | 1544 | 0.759 |
-| `nurl.native.march-native` | ok | 5 | 62.622 | 62.581 | 62.830 | 1.0782 | 62.523 | 1544 | 0.775 |
-| `c.native` | ok | 5 | 62.741 | 62.607 | 62.761 | 1.0802 | 62.568 | 1688 | 0.847 |
-| `c.native.march-native` | ok | 5 | 62.764 | 62.677 | 63.185 | 1.0806 | 62.620 | 1712 | 0.836 |
-| `rust.native` | ok | 5 | 62.829 | 62.764 | 63.339 | 1.0817 | 62.697 | 2164 | 1.048 |
-| `rust.native.march-native` | ok | 5 | 62.813 | 62.745 | 63.666 | 1.0815 | 62.683 | 2040 | 1.048 |
-| `nurl.wasm.wasmtime` | ok | 5 | 89.454 | 88.437 | 92.849 | 1.5401 | 119.064 | 41276 | 30.016 |
-| `nurl.wasm.nwasm` | ok | 5 | 58.082 | 57.785 | 59.919 | 1.0000 | 57.963 | 3984 | 2.757 |
-| `c.wasm.wasmtime` | ok | 5 | 85.251 | 84.719 | 85.629 | 1.4678 | 103.495 | 42752 | 5.600 |
-| `c.wasm.nwasm` | ok | 5 | 60.954 | 60.512 | 62.169 | 1.0494 | 60.832 | 5884 | 2.040 |
-| `rust.wasm.wasmtime` | ok | 5 | 93.074 | 91.571 | 93.369 | 1.6025 | 167.551 | 43864 | 33.206 |
-| `rust.wasm.nwasm` | ok | 5 | 61.222 | 60.755 | 61.796 | 1.0540 | 60.950 | 6432 | 3.562 |
+| `nurl.native` | ok | 5 | 55.298 | 55.191 | 55.616 | 1.1257 | 55.214 | 1548 | 0.718 |
+| `nurl.native.dispatch-off` | ok | 5 | 55.290 | 55.178 | 55.520 | 1.1255 | 55.209 | 1548 | 0.709 |
+| `nurl.native.march-native` | ok | 5 | 55.256 | 55.111 | 55.465 | 1.1249 | 55.160 | 1552 | 0.692 |
+| `c.native` | ok | 5 | 55.428 | 55.404 | 55.855 | 1.1283 | 55.342 | 1700 | 0.750 |
+| `c.native.march-native` | ok | 5 | 55.299 | 55.275 | 55.899 | 1.1257 | 55.226 | 1792 | 0.785 |
+| `rust.native` | ok | 5 | 55.510 | 55.377 | 55.789 | 1.1300 | 55.424 | 2112 | 0.920 |
+| `rust.native.march-native` | ok | 5 | 55.617 | 55.460 | 55.901 | 1.1322 | 55.449 | 2144 | 0.945 |
+| `nurl.wasm.wasmtime` | ok | 5 | 78.027 | 75.725 | 80.187 | 1.5884 | 111.222 | 40796 | 24.955 |
+| `nurl.wasm.nwasm` | ok | 5 | 49.123 | 48.803 | 50.027 | 1.0000 | 49.014 | 4064 | 1.256 |
+| `c.wasm.wasmtime` | ok | 5 | 77.757 | 77.058 | 79.799 | 1.5829 | 96.432 | 42912 | 6.353 |
+| `c.wasm.nwasm` | ok | 5 | 50.993 | 50.361 | 52.112 | 1.0381 | 50.888 | 4544 | 1.884 |
+| `rust.wasm.wasmtime` | ok | 5 | 85.087 | 84.893 | 89.567 | 1.7321 | 161.670 | 43812 | 33.329 |
+| `rust.wasm.nwasm` | ok | 5 | 51.352 | 51.216 | 52.101 | 1.0454 | 51.218 | 6372 | 3.264 |
 
 ### `ring_write`
 
-20M ring-buffer stores. Part 19 (`amd-avx2-vaes-sha-adx`). Output: `8299504528805184357`.
+20M ring-buffer stores. Part 19 (`amd-avx512ifma-vaes-sha-adx`). Output: `8299504528805184357`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 41.247 | 41.148 | 41.871 | 1.0575 | 41.148 | 1548 | 0.703 |
-| `nurl.native.dispatch-off` | ok | 5 | 41.247 | 41.203 | 41.603 | 1.0575 | 41.171 | 1548 | 0.710 |
-| `nurl.native.march-native` | ok | 5 | 39.003 | 38.912 | 40.036 | 1.0000 | 38.923 | 1548 | 0.699 |
-| `c.native` | ok | 5 | 41.327 | 41.262 | 41.595 | 1.0596 | 41.250 | 1700 | 0.751 |
-| `c.native.march-native` | ok | 5 | 39.421 | 38.956 | 39.523 | 1.0107 | 39.322 | 1768 | 0.754 |
-| `rust.native` | ok | 5 | 41.654 | 41.412 | 42.334 | 1.0679 | 41.565 | 2168 | 0.924 |
-| `rust.native.march-native` | ok | 5 | 39.218 | 39.128 | 39.606 | 1.0055 | 39.131 | 2144 | 0.950 |
-| `nurl.wasm.wasmtime` | ok | 5 | 82.291 | 80.551 | 83.187 | 2.1098 | 112.497 | 40844 | 29.020 |
-| `nurl.wasm.nwasm` | ok | 5 | 49.749 | 48.947 | 50.065 | 1.2755 | 49.647 | 4108 | 2.607 |
-| `c.wasm.wasmtime` | ok | 5 | 76.866 | 75.612 | 78.494 | 1.9708 | 93.587 | 43616 | 5.572 |
-| `c.wasm.nwasm` | ok | 5 | 51.593 | 51.500 | 51.965 | 1.3228 | 51.486 | 5872 | 1.976 |
-| `rust.wasm.wasmtime` | ok | 5 | 84.103 | 83.072 | 86.702 | 2.1563 | 161.855 | 40976 | 31.883 |
-| `rust.wasm.nwasm` | ok | 5 | 51.984 | 51.920 | 53.004 | 1.3328 | 51.864 | 6432 | 4.085 |
+| `nurl.native` | ok | 5 | 29.637 | 29.262 | 30.428 | 1.0005 | 29.547 | 1548 | 0.721 |
+| `nurl.native.dispatch-off` | ok | 5 | 29.621 | 29.352 | 29.788 | 1.0000 | 29.534 | 1552 | 0.721 |
+| `nurl.native.march-native` | ok | 5 | 29.801 | 29.303 | 30.562 | 1.0061 | 29.725 | 1552 | 0.688 |
+| `c.native` | ok | 5 | 29.803 | 29.450 | 30.204 | 1.0062 | 29.720 | 1804 | 0.774 |
+| `c.native.march-native` | ok | 5 | 29.933 | 29.631 | 30.469 | 1.0105 | 29.839 | 1804 | 0.710 |
+| `rust.native` | ok | 5 | 30.237 | 29.830 | 30.559 | 1.0208 | 30.129 | 2160 | 0.934 |
+| `rust.native.march-native` | ok | 5 | 30.066 | 29.847 | 30.707 | 1.0150 | 29.941 | 2240 | 0.947 |
+| `nurl.wasm.wasmtime` | ok | 5 | 56.844 | 56.181 | 58.729 | 1.9190 | 74.890 | 43388 | 18.863 |
+| `nurl.wasm.nwasm` | ok | 5 | 32.032 | 31.860 | 32.605 | 1.0814 | 31.788 | 4052 | 1.277 |
+| `c.wasm.wasmtime` | ok | 5 | 54.715 | 53.497 | 56.258 | 1.8472 | 66.373 | 43096 | 4.614 |
+| `c.wasm.nwasm` | ok | 5 | 32.413 | 31.940 | 33.975 | 1.0943 | 32.265 | 4672 | 1.512 |
+| `rust.wasm.wasmtime` | ok | 5 | 57.274 | 56.323 | 58.425 | 1.9336 | 104.184 | 40276 | 21.890 |
+| `rust.wasm.nwasm` | ok | 5 | 32.536 | 32.393 | 33.831 | 1.0984 | 32.449 | 6436 | 2.271 |
 
 ### `histogram_bins`
 
-20M binned increments. Part 10 (`amd-avx2-vaes-sha-adx`). Output: `1215643728`.
+20M binned increments. Part 10 (`amd-avx512ifma-vaes-sha-adx`). Output: `1215643728`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 38.596 | 38.513 | 39.155 | 1.0048 | 38.516 | 1548 | 0.704 |
-| `nurl.native.dispatch-off` | ok | 5 | 38.623 | 38.601 | 39.269 | 1.0055 | 38.542 | 1548 | 0.704 |
-| `nurl.native.march-native` | ok | 5 | 38.430 | 38.369 | 38.735 | 1.0005 | 38.338 | 1548 | 0.699 |
-| `c.native` | ok | 5 | 38.851 | 38.626 | 39.151 | 1.0115 | 38.769 | 1692 | 0.743 |
-| `c.native.march-native` | ok | 5 | 38.464 | 38.191 | 38.804 | 1.0014 | 38.353 | 1796 | 0.741 |
-| `rust.native` | ok | 5 | 40.704 | 40.416 | 41.118 | 1.0597 | 40.602 | 2168 | 0.954 |
-| `rust.native.march-native` | ok | 5 | 38.409 | 38.304 | 39.039 | 1.0000 | 38.331 | 2044 | 0.939 |
-| `nurl.wasm.wasmtime` | ok | 5 | 80.712 | 80.114 | 82.126 | 2.1013 | 111.903 | 41360 | 29.109 |
-| `nurl.wasm.nwasm` | ok | 5 | 46.129 | 44.296 | 46.370 | 1.2010 | 45.673 | 4000 | 3.213 |
-| `c.wasm.wasmtime` | ok | 5 | 73.178 | 71.347 | 73.757 | 1.9052 | 90.876 | 43676 | 7.173 |
-| `c.wasm.nwasm` | ok | 5 | 48.673 | 48.413 | 51.347 | 1.2672 | 48.563 | 5820 | 1.972 |
-| `rust.wasm.wasmtime` | ok | 5 | 81.946 | 81.497 | 82.509 | 2.1335 | 159.497 | 40792 | 34.699 |
-| `rust.wasm.nwasm` | ok | 5 | 52.242 | 50.974 | 53.505 | 1.3601 | 52.093 | 6352 | 4.343 |
+| `nurl.native` | ok | 5 | 33.987 | 33.865 | 34.046 | 1.0119 | 33.898 | 1552 | 0.615 |
+| `nurl.native.dispatch-off` | ok | 5 | 33.936 | 33.839 | 34.036 | 1.0104 | 33.847 | 1552 | 0.653 |
+| `nurl.native.march-native` | ok | 5 | 33.586 | 33.498 | 33.686 | 1.0000 | 33.511 | 1552 | 0.607 |
+| `c.native` | ok | 5 | 34.011 | 33.945 | 34.130 | 1.0126 | 33.928 | 1700 | 0.634 |
+| `c.native.march-native` | ok | 5 | 33.677 | 33.478 | 34.074 | 1.0027 | 33.592 | 1808 | 0.657 |
+| `rust.native` | ok | 5 | 34.169 | 34.123 | 34.409 | 1.0173 | 34.076 | 2168 | 0.826 |
+| `rust.native.march-native` | ok | 5 | 33.745 | 33.703 | 33.899 | 1.0047 | 33.656 | 2280 | 0.894 |
+| `nurl.wasm.wasmtime` | ok | 5 | 67.180 | 66.427 | 67.360 | 2.0002 | 89.402 | 40824 | 20.560 |
+| `nurl.wasm.nwasm` | ok | 5 | 36.645 | 36.250 | 36.942 | 1.0911 | 36.515 | 4072 | 1.172 |
+| `c.wasm.wasmtime` | ok | 5 | 62.324 | 61.823 | 64.306 | 1.8557 | 76.558 | 42220 | 5.533 |
+| `c.wasm.nwasm` | ok | 5 | 37.210 | 36.468 | 38.600 | 1.1079 | 37.041 | 4636 | 1.457 |
+| `rust.wasm.wasmtime` | ok | 5 | 70.310 | 68.421 | 73.017 | 2.0934 | 125.820 | 40644 | 25.326 |
+| `rust.wasm.nwasm` | ok | 5 | 38.128 | 37.770 | 38.399 | 1.1352 | 37.885 | 6376 | 2.246 |
 
 ### `prefix_scan`
 
-1M 16-wide prefix scans. Part 18 (`amd-avx2-vaes-sha-adx`). Output: `492982549`.
+1M 16-wide prefix scans. Part 18 (`intel-avx512ifma-vaes-sha-adx`). Output: `492982549`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 20.831 | 20.809 | 21.313 | 1.5311 | 20.763 | 1548 | 0.839 |
-| `nurl.native.dispatch-off` | ok | 5 | 21.025 | 20.870 | 21.285 | 1.5454 | 20.938 | 1548 | 0.767 |
-| `nurl.native.march-native` | ok | 5 | 20.799 | 20.738 | 21.433 | 1.5287 | 20.718 | 1548 | 0.736 |
-| `c.native` | ok | 5 | 20.859 | 20.774 | 21.044 | 1.5332 | 20.773 | 1808 | 0.765 |
-| `c.native.march-native` | ok | 5 | 21.052 | 20.821 | 21.292 | 1.5473 | 20.976 | 1708 | 0.805 |
-| `rust.native` | ok | 5 | 21.286 | 20.935 | 21.958 | 1.5646 | 21.187 | 2156 | 1.162 |
-| `rust.native.march-native` | ok | 5 | 21.132 | 21.078 | 21.419 | 1.5533 | 21.028 | 2224 | 1.120 |
-| `nurl.wasm.wasmtime` | ok | 5 | 44.544 | 38.581 | 46.573 | 3.2741 | 72.896 | 43448 | 29.845 |
-| `nurl.wasm.nwasm` | ok | 5 | 13.605 | 11.917 | 14.594 | 1.0000 | 13.540 | 2992 | 3.221 |
-| `c.wasm.wasmtime` | ok | 5 | 37.759 | 35.283 | 39.285 | 2.7754 | 56.166 | 42792 | 5.203 |
-| `c.wasm.nwasm` | ok | 5 | 19.908 | 16.551 | 20.872 | 1.4633 | 19.497 | 5120 | 2.390 |
-| `rust.wasm.wasmtime` | ok | 5 | 44.060 | 42.797 | 50.056 | 3.2385 | 120.273 | 39728 | 33.956 |
-| `rust.wasm.nwasm` | ok | 5 | 16.019 | 15.392 | 16.348 | 1.1775 | 15.859 | 5248 | 4.566 |
+| `nurl.native` | ok | 5 | 22.870 | 22.620 | 23.070 | 2.3613 | 22.784 | 1552 | 0.724 |
+| `nurl.native.dispatch-off` | ok | 5 | 22.715 | 22.663 | 23.085 | 2.3452 | 22.626 | 1552 | 0.644 |
+| `nurl.native.march-native` | ok | 5 | 22.993 | 22.702 | 23.569 | 2.3740 | 22.914 | 1552 | 0.610 |
+| `c.native` | ok | 5 | 22.750 | 22.483 | 22.920 | 2.3489 | 22.644 | 1700 | 0.655 |
+| `c.native.march-native` | ok | 5 | 23.415 | 23.190 | 23.644 | 2.4176 | 23.346 | 1804 | 0.643 |
+| `rust.native` | ok | 5 | 23.421 | 22.883 | 23.475 | 2.4182 | 23.350 | 2168 | 0.784 |
+| `rust.native.march-native` | ok | 5 | 23.142 | 22.814 | 23.461 | 2.3894 | 23.060 | 2128 | 0.781 |
+| `nurl.wasm.wasmtime` | ok | 5 | 35.816 | 31.902 | 42.245 | 3.6979 | 68.635 | 43096 | 24.630 |
+| `nurl.wasm.nwasm` | ok | 5 | 9.685 | 9.008 | 10.703 | 1.0000 | 9.577 | 3148 | 1.058 |
+| `c.wasm.wasmtime` | ok | 5 | 37.751 | 33.580 | 39.687 | 3.8977 | 52.372 | 42980 | 5.729 |
+| `c.wasm.nwasm` | ok | 5 | 11.268 | 10.606 | 12.567 | 1.1634 | 11.158 | 4000 | 1.538 |
+| `rust.wasm.wasmtime` | ok | 5 | 42.221 | 41.378 | 45.989 | 4.3592 | 116.342 | 39668 | 33.593 |
+| `rust.wasm.nwasm` | ok | 5 | 10.978 | 10.805 | 12.128 | 1.1334 | 10.875 | 5252 | 2.253 |
 
 ### `binary_search`
 
-5M lower-bound searches. Part 0 (`amd-avx2-vaes-sha-adx`). Output: `805907445`.
+5M lower-bound searches. Part 0 (`intel-avx512ifma-vaes-sha-adx`). Output: `805907445`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 35.314 | 35.100 | 37.562 | 1.1094 | 35.236 | 1548 | 0.723 |
-| `nurl.native.dispatch-off` | ok | 5 | 35.177 | 35.122 | 37.806 | 1.1051 | 35.104 | 1548 | 0.706 |
-| `nurl.native.march-native` | ok | 5 | 31.832 | 30.999 | 32.515 | 1.0000 | 31.754 | 1548 | 0.686 |
-| `c.native` | ok | 5 | 35.275 | 35.152 | 35.584 | 1.1082 | 35.203 | 1800 | 0.795 |
-| `c.native.march-native` | ok | 5 | 39.156 | 38.419 | 42.685 | 1.2301 | 39.088 | 1708 | 0.762 |
-| `rust.native` | ok | 5 | 44.270 | 43.927 | 45.878 | 1.3907 | 44.191 | 2172 | 1.131 |
-| `rust.native.march-native` | ok | 5 | 40.551 | 39.474 | 41.925 | 1.2739 | 40.472 | 2132 | 0.970 |
-| `nurl.wasm.wasmtime` | ok | 5 | 94.802 | 91.571 | 102.941 | 2.9782 | 126.273 | 43668 | 28.230 |
-| `nurl.wasm.nwasm` | ok | 5 | 58.851 | 54.340 | 65.373 | 1.8488 | 58.693 | 4040 | 3.261 |
-| `c.wasm.wasmtime` | ok | 5 | 91.863 | 88.664 | 93.720 | 2.8859 | 109.589 | 40560 | 5.689 |
-| `c.wasm.nwasm` | ok | 5 | 58.131 | 57.273 | 62.477 | 1.8262 | 58.029 | 5896 | 2.164 |
-| `rust.wasm.wasmtime` | ok | 5 | 98.732 | 96.385 | 107.131 | 3.1017 | 174.800 | 44436 | 31.896 |
-| `rust.wasm.nwasm` | ok | 5 | 61.461 | 60.665 | 68.406 | 1.9308 | 61.326 | 6432 | 4.148 |
+| `nurl.native` | ok | 5 | 20.589 | 20.481 | 21.019 | 1.0067 | 20.530 | 1552 | 0.693 |
+| `nurl.native.dispatch-off` | ok | 5 | 20.452 | 20.437 | 20.650 | 1.0000 | 20.387 | 1552 | 0.608 |
+| `nurl.native.march-native` | ok | 5 | 25.366 | 24.944 | 25.444 | 1.2403 | 25.314 | 1552 | 0.573 |
+| `c.native` | ok | 5 | 21.267 | 20.836 | 21.312 | 1.0399 | 21.074 | 1832 | 0.634 |
+| `c.native.march-native` | ok | 5 | 23.136 | 22.754 | 23.470 | 1.1313 | 23.067 | 1840 | 0.558 |
+| `rust.native` | ok | 5 | 36.030 | 35.728 | 38.181 | 1.7617 | 35.747 | 2128 | 0.754 |
+| `rust.native.march-native` | ok | 5 | 28.437 | 27.786 | 28.663 | 1.3904 | 28.292 | 2132 | 0.681 |
+| `nurl.wasm.wasmtime` | ok | 5 | 67.832 | 67.618 | 68.103 | 3.3167 | 88.705 | 41132 | 19.263 |
+| `nurl.wasm.nwasm` | ok | 5 | 33.061 | 32.345 | 35.763 | 1.6165 | 32.987 | 4064 | 1.595 |
+| `c.wasm.wasmtime` | ok | 5 | 62.420 | 61.551 | 64.740 | 3.0521 | 76.035 | 40724 | 5.128 |
+| `c.wasm.nwasm` | ok | 5 | 35.669 | 34.784 | 38.899 | 1.7441 | 35.480 | 4536 | 1.248 |
+| `rust.wasm.wasmtime` | ok | 5 | 75.316 | 73.443 | 78.330 | 3.6826 | 126.506 | 43404 | 23.811 |
+| `rust.wasm.nwasm` | ok | 5 | 33.962 | 32.848 | 40.657 | 1.6606 | 33.756 | 6392 | 1.904 |
 
 ### `sort_window`
 
-2M 8-element bubble sorts. Part 23 (`amd-avx512ifma-vaes-sha-adx`). Output: `2815490238`.
+2M 8-element bubble sorts. Part 23 (`amd-avx2-vaes-sha-adx`). Output: `2815490238`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 20.184 | 20.133 | 20.736 | 1.0000 | 20.116 | 1548 | 0.664 |
-| `nurl.native.dispatch-off` | ok | 5 | 20.233 | 20.189 | 20.675 | 1.0024 | 20.154 | 1548 | 0.672 |
-| `nurl.native.march-native` | ok | 5 | 20.530 | 20.240 | 20.816 | 1.0171 | 20.324 | 1548 | 0.708 |
-| `c.native` | ok | 5 | 39.062 | 38.474 | 40.014 | 1.9353 | 38.993 | 1816 | 0.729 |
-| `c.native.march-native` | ok | 5 | 43.696 | 42.850 | 44.357 | 2.1649 | 43.619 | 1824 | 0.761 |
-| `rust.native` | ok | 5 | 20.513 | 20.143 | 21.314 | 1.0163 | 20.423 | 2144 | 1.005 |
-| `rust.native.march-native` | ok | 5 | 20.227 | 20.081 | 20.560 | 1.0021 | 20.144 | 2064 | 0.916 |
-| `nurl.wasm.wasmtime` | ok | 5 | 51.313 | 48.867 | 61.214 | 2.5422 | 70.093 | 41032 | 21.113 |
-| `nurl.wasm.nwasm` | ok | 5 | 32.856 | 26.272 | 34.656 | 1.6278 | 32.164 | 4052 | 2.204 |
-| `c.wasm.wasmtime` | ok | 5 | 40.831 | 38.866 | 43.375 | 2.0229 | 50.090 | 39584 | 4.990 |
-| `c.wasm.nwasm` | ok | 5 | 25.386 | 24.798 | 28.521 | 1.2577 | 25.272 | 5828 | 1.640 |
-| `rust.wasm.wasmtime` | ok | 5 | 42.926 | 42.567 | 46.242 | 2.1267 | 88.597 | 39492 | 21.521 |
-| `rust.wasm.nwasm` | ok | 5 | 25.010 | 24.639 | 29.271 | 1.2391 | 24.842 | 6412 | 2.863 |
+| `nurl.native` | ok | 5 | 26.413 | 26.254 | 27.671 | 1.0159 | 26.338 | 1552 | 0.720 |
+| `nurl.native.dispatch-off` | ok | 5 | 26.307 | 26.299 | 26.949 | 1.0118 | 26.226 | 1552 | 0.725 |
+| `nurl.native.march-native` | ok | 5 | 27.002 | 25.698 | 27.268 | 1.0385 | 26.917 | 1552 | 0.694 |
+| `c.native` | ok | 5 | 63.581 | 62.916 | 64.680 | 2.4454 | 63.324 | 1696 | 0.737 |
+| `c.native.march-native` | ok | 5 | 65.853 | 64.322 | 72.460 | 2.5327 | 65.767 | 1700 | 0.735 |
+| `rust.native` | ok | 5 | 26.001 | 25.923 | 26.610 | 1.0000 | 25.927 | 2256 | 0.917 |
+| `rust.native.march-native` | ok | 5 | 26.390 | 26.041 | 26.841 | 1.0150 | 26.302 | 2192 | 1.207 |
+| `nurl.wasm.wasmtime` | ok | 5 | 56.706 | 54.517 | 59.567 | 2.1809 | 88.916 | 40128 | 25.691 |
+| `nurl.wasm.nwasm` | ok | 5 | 32.294 | 31.953 | 33.753 | 1.2420 | 32.197 | 4088 | 1.504 |
+| `c.wasm.wasmtime` | ok | 5 | 57.415 | 56.584 | 61.821 | 2.2082 | 74.207 | 39852 | 6.635 |
+| `c.wasm.nwasm` | ok | 5 | 37.084 | 32.657 | 37.212 | 1.4263 | 36.990 | 4624 | 1.918 |
+| `rust.wasm.wasmtime` | ok | 5 | 69.407 | 65.579 | 72.735 | 2.6694 | 145.641 | 42944 | 33.840 |
+| `rust.wasm.nwasm` | ok | 5 | 33.863 | 33.219 | 37.403 | 1.3024 | 33.762 | 6304 | 3.734 |
 
 ### `bloom_filter`
 
-4M Bloom-filter queries. Part 2 (`amd-avx512ifma-vaes-sha-adx`). Output: `2351703`.
+4M Bloom-filter queries. Part 2 (`intel-avx512ifma-vaes-sha-adx`). Output: `2351703`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 12.739 | 12.709 | 13.446 | 1.0136 | 12.675 | 1548 | 0.749 |
-| `nurl.native.dispatch-off` | ok | 5 | 13.247 | 12.932 | 13.648 | 1.0540 | 13.152 | 1548 | 0.579 |
-| `nurl.native.march-native` | ok | 5 | 13.171 | 12.701 | 14.596 | 1.0479 | 13.104 | 1548 | 0.576 |
-| `c.native` | ok | 5 | 15.259 | 15.187 | 15.375 | 1.2141 | 15.193 | 1700 | 0.609 |
-| `c.native.march-native` | ok | 5 | 13.288 | 12.672 | 13.909 | 1.0572 | 13.191 | 1688 | 0.627 |
-| `rust.native` | ok | 5 | 15.589 | 15.431 | 16.003 | 1.2403 | 15.495 | 2136 | 0.768 |
-| `rust.native.march-native` | ok | 5 | 12.569 | 12.354 | 12.991 | 1.0000 | 12.482 | 2156 | 0.802 |
-| `nurl.wasm.wasmtime` | ok | 5 | 42.088 | 38.587 | 51.455 | 3.3487 | 66.803 | 40264 | 23.799 |
-| `nurl.wasm.nwasm` | ok | 5 | 16.524 | 15.715 | 17.133 | 1.3147 | 15.875 | 3064 | 2.777 |
-| `c.wasm.wasmtime` | ok | 5 | 36.406 | 34.996 | 42.256 | 2.8966 | 49.801 | 39356 | 5.035 |
-| `c.wasm.nwasm` | ok | 5 | 23.983 | 17.124 | 25.923 | 1.9082 | 23.893 | 5100 | 1.506 |
-| `rust.wasm.wasmtime` | ok | 5 | 39.804 | 39.016 | 45.983 | 3.1669 | 98.246 | 42664 | 25.430 |
-| `rust.wasm.nwasm` | ok | 5 | 23.603 | 17.812 | 23.799 | 1.8779 | 23.542 | 5276 | 2.891 |
+| `nurl.native` | ok | 5 | 11.974 | 11.904 | 12.594 | 1.0711 | 11.909 | 1552 | 0.570 |
+| `nurl.native.dispatch-off` | ok | 5 | 11.884 | 11.857 | 12.048 | 1.0631 | 11.815 | 1552 | 0.575 |
+| `nurl.native.march-native` | ok | 5 | 14.118 | 14.045 | 15.635 | 1.2629 | 14.042 | 1552 | 0.544 |
+| `c.native` | ok | 5 | 12.299 | 11.917 | 12.715 | 1.1002 | 12.026 | 1800 | 0.727 |
+| `c.native.march-native` | ok | 5 | 13.641 | 13.134 | 14.539 | 1.2202 | 13.309 | 1696 | 0.684 |
+| `rust.native` | ok | 5 | 12.056 | 12.012 | 12.323 | 1.0784 | 11.986 | 2124 | 0.717 |
+| `rust.native.march-native` | ok | 5 | 11.985 | 11.663 | 12.267 | 1.0721 | 11.895 | 2040 | 0.725 |
+| `nurl.wasm.wasmtime` | ok | 5 | 38.232 | 34.522 | 40.988 | 3.4199 | 61.017 | 41972 | 20.040 |
+| `nurl.wasm.nwasm` | ok | 5 | 11.179 | 10.578 | 15.672 | 1.0000 | 11.088 | 3128 | 1.135 |
+| `c.wasm.wasmtime` | ok | 5 | 32.602 | 31.630 | 38.419 | 2.9163 | 46.422 | 39328 | 4.938 |
+| `c.wasm.nwasm` | ok | 5 | 14.245 | 11.714 | 18.408 | 1.2742 | 14.137 | 3968 | 1.365 |
+| `rust.wasm.wasmtime` | ok | 5 | 39.833 | 37.150 | 43.923 | 3.5632 | 95.571 | 39604 | 27.856 |
+| `rust.wasm.nwasm` | ok | 5 | 12.978 | 12.517 | 17.413 | 1.1609 | 12.899 | 5296 | 2.062 |
 
 ### `hash_join`
 
@@ -739,19 +739,19 @@ empty program, measured in the same rounds.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 15.827 | 15.730 | 17.292 | 1.0000 | 15.765 | 1556 | 0.585 |
-| `nurl.native.dispatch-off` | ok | 5 | 15.832 | 15.701 | 16.482 | 1.0003 | 15.756 | 1556 | 0.633 |
-| `nurl.native.march-native` | ok | 5 | 19.590 | 19.017 | 21.023 | 1.2377 | 19.529 | 1552 | 0.615 |
-| `c.native` | ok | 5 | 18.663 | 18.421 | 19.054 | 1.1792 | 18.603 | 1820 | 0.661 |
-| `c.native.march-native` | ok | 5 | 18.985 | 18.653 | 19.842 | 1.1996 | 18.896 | 1712 | 0.647 |
-| `rust.native` | ok | 5 | 18.919 | 18.654 | 19.842 | 1.1954 | 18.851 | 2232 | 0.876 |
-| `rust.native.march-native` | ok | 5 | 18.967 | 18.722 | 19.606 | 1.1984 | 18.900 | 2180 | 0.851 |
-| `nurl.wasm.wasmtime` | ok | 5 | 49.927 | 48.153 | 51.313 | 3.1546 | 70.103 | 41344 | 20.049 |
-| `nurl.wasm.nwasm` | ok | 5 | 30.426 | 30.267 | 38.492 | 1.9224 | 30.332 | 4264 | 2.263 |
-| `c.wasm.wasmtime` | ok | 5 | 44.890 | 44.232 | 51.704 | 2.8363 | 58.690 | 43268 | 5.372 |
-| `c.wasm.nwasm` | ok | 5 | 31.847 | 31.685 | 33.075 | 2.0122 | 31.759 | 5884 | 1.493 |
-| `rust.wasm.wasmtime` | ok | 5 | 49.362 | 48.503 | 53.441 | 3.1189 | 95.307 | 40648 | 20.039 |
-| `rust.wasm.nwasm` | ok | 5 | 37.550 | 31.390 | 38.153 | 2.3726 | 37.474 | 6560 | 2.605 |
+| `nurl.native` | ok | 5 | 20.123 | 20.087 | 20.405 | 1.0011 | 20.056 | 1556 | 0.615 |
+| `nurl.native.dispatch-off` | ok | 5 | 20.102 | 20.027 | 20.216 | 1.0000 | 20.036 | 1556 | 0.587 |
+| `nurl.native.march-native` | ok | 5 | 24.165 | 24.055 | 25.195 | 1.2022 | 24.086 | 1552 | 0.592 |
+| `c.native` | ok | 5 | 24.190 | 23.245 | 24.950 | 1.2034 | 23.966 | 1820 | 0.626 |
+| `c.native.march-native` | ok | 5 | 23.891 | 23.521 | 24.973 | 1.1885 | 23.825 | 1692 | 0.631 |
+| `rust.native` | ok | 5 | 23.845 | 23.675 | 24.111 | 1.1862 | 23.760 | 2164 | 0.801 |
+| `rust.native.march-native` | ok | 5 | 23.773 | 23.724 | 24.256 | 1.1826 | 23.678 | 2136 | 0.837 |
+| `nurl.wasm.wasmtime` | ok | 5 | 59.734 | 58.437 | 72.934 | 2.9716 | 84.723 | 40584 | 20.194 |
+| `nurl.wasm.nwasm` | ok | 5 | 37.320 | 31.245 | 41.010 | 1.8566 | 37.196 | 4516 | 1.141 |
+| `c.wasm.wasmtime` | ok | 5 | 57.337 | 54.253 | 61.728 | 2.8524 | 70.577 | 43896 | 5.158 |
+| `c.wasm.nwasm` | ok | 5 | 34.114 | 33.331 | 39.212 | 1.6971 | 34.008 | 4936 | 1.429 |
+| `rust.wasm.wasmtime` | ok | 5 | 63.816 | 61.738 | 70.085 | 3.1747 | 123.688 | 40856 | 26.483 |
+| `rust.wasm.nwasm` | ok | 5 | 34.956 | 34.355 | 36.221 | 1.7390 | 34.862 | 6780 | 2.251 |
 
 ### `sieve`
 
@@ -759,39 +759,39 @@ Sieve of Eratosthenes to 10M. Part 22 (`amd-avx512ifma-vaes-sha-adx`). Output: `
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 17.775 | 17.395 | 20.207 | 1.1245 | 17.713 | 11276 | 0.602 |
-| `nurl.native.dispatch-off` | ok | 5 | 18.629 | 18.107 | 19.062 | 1.1786 | 18.537 | 11276 | 0.578 |
-| `nurl.native.march-native` | ok | 5 | 16.301 | 15.475 | 18.015 | 1.0313 | 16.233 | 11276 | 0.580 |
-| `c.native` | ok | 5 | 17.681 | 17.417 | 17.905 | 1.1186 | 17.609 | 11520 | 0.628 |
-| `c.native.march-native` | ok | 5 | 15.918 | 14.938 | 16.472 | 1.0070 | 15.819 | 11536 | 0.744 |
-| `rust.native` | ok | 5 | 18.264 | 18.006 | 19.795 | 1.1554 | 18.166 | 11888 | 0.793 |
-| `rust.native.march-native` | ok | 5 | 15.807 | 15.049 | 16.524 | 1.0000 | 15.728 | 11836 | 0.872 |
-| `nurl.wasm.wasmtime` | ok | 5 | 50.555 | 49.610 | 58.374 | 3.1983 | 72.571 | 53244 | 24.185 |
-| `nurl.wasm.nwasm` | ok | 5 | 30.768 | 24.231 | 32.272 | 1.9465 | 30.211 | 13568 | 2.585 |
-| `c.wasm.wasmtime` | ok | 5 | 53.648 | 45.763 | 60.336 | 3.3940 | 67.010 | 49260 | 4.603 |
-| `c.wasm.nwasm` | ok | 5 | 27.339 | 26.533 | 32.227 | 1.7296 | 27.258 | 15624 | 1.562 |
-| `rust.wasm.wasmtime` | ok | 5 | 52.074 | 49.526 | 61.803 | 3.2944 | 110.116 | 48968 | 25.350 |
-| `rust.wasm.nwasm` | ok | 5 | 33.925 | 26.829 | 34.646 | 2.1462 | 32.789 | 16208 | 2.836 |
+| `nurl.native` | ok | 5 | 12.690 | 12.161 | 22.740 | 1.1261 | 12.620 | 11292 | 0.965 |
+| `nurl.native.dispatch-off` | ok | 5 | 12.241 | 12.157 | 13.165 | 1.0862 | 12.189 | 11296 | 0.638 |
+| `nurl.native.march-native` | ok | 5 | 11.269 | 9.902 | 11.550 | 1.0000 | 11.213 | 11296 | 0.613 |
+| `c.native` | ok | 5 | 15.210 | 14.237 | 15.889 | 1.3497 | 15.121 | 11524 | 0.668 |
+| `c.native.march-native` | ok | 5 | 12.458 | 12.022 | 13.689 | 1.1054 | 12.388 | 11520 | 0.712 |
+| `rust.native` | ok | 5 | 14.494 | 14.117 | 14.640 | 1.2861 | 14.355 | 11872 | 0.967 |
+| `rust.native.march-native` | ok | 5 | 12.525 | 12.197 | 24.080 | 1.1114 | 12.457 | 11784 | 0.836 |
+| `nurl.wasm.wasmtime` | ok | 5 | 36.483 | 34.527 | 43.655 | 3.2373 | 52.759 | 53084 | 16.776 |
+| `nurl.wasm.nwasm` | ok | 5 | 18.981 | 16.729 | 20.175 | 1.6843 | 18.796 | 13368 | 1.209 |
+| `c.wasm.wasmtime` | ok | 5 | 41.582 | 34.431 | 51.451 | 3.6898 | 51.602 | 49364 | 5.200 |
+| `c.wasm.nwasm` | ok | 5 | 19.712 | 19.475 | 26.914 | 1.7491 | 19.634 | 13752 | 1.823 |
+| `rust.wasm.wasmtime` | ok | 5 | 40.185 | 38.926 | 45.845 | 3.5658 | 79.113 | 49212 | 20.665 |
+| `rust.wasm.nwasm` | ok | 5 | 22.267 | 20.211 | 24.535 | 1.9759 | 21.947 | 16064 | 2.158 |
 
 ### `fib`
 
-Recursive fib(35). Part 8 (`intel-avx512ifma-vaes-sha-adx`). Output: `9227465`.
+Recursive fib(35). Part 8 (`amd-avx512ifma-vaes-sha-adx`). Output: `9227465`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 18.169 | 18.140 | 18.764 | 1.0000 | 18.113 | 1544 | 0.594 |
-| `nurl.native.dispatch-off` | ok | 5 | 18.232 | 18.205 | 18.609 | 1.0035 | 18.167 | 1544 | 0.556 |
-| `nurl.native.march-native` | ok | 5 | 18.448 | 18.145 | 19.004 | 1.0154 | 18.367 | 1544 | 0.589 |
-| `c.native` | ok | 5 | 20.241 | 20.158 | 20.294 | 1.1140 | 20.180 | 1800 | 0.545 |
-| `c.native.march-native` | ok | 5 | 20.413 | 20.306 | 20.745 | 1.1235 | 20.343 | 1716 | 0.688 |
-| `rust.native` | ok | 5 | 18.486 | 18.276 | 19.045 | 1.0175 | 18.432 | 2112 | 0.689 |
-| `rust.native.march-native` | ok | 5 | 18.334 | 18.174 | 18.883 | 1.0091 | 18.259 | 2160 | 0.777 |
-| `nurl.wasm.wasmtime` | ok | 5 | 55.550 | 50.830 | 61.872 | 3.0575 | 75.226 | 43292 | 19.784 |
-| `nurl.wasm.nwasm` | ok | 5 | 26.146 | 25.473 | 38.621 | 1.4391 | 25.738 | 3956 | 1.806 |
-| `c.wasm.wasmtime` | ok | 5 | 49.429 | 48.406 | 54.837 | 2.7205 | 61.705 | 39788 | 3.831 |
-| `c.wasm.nwasm` | ok | 5 | 28.210 | 27.988 | 37.373 | 1.5527 | 28.082 | 5888 | 1.633 |
-| `rust.wasm.wasmtime` | ok | 5 | 59.800 | 54.045 | 62.113 | 3.2914 | 112.001 | 40580 | 22.201 |
-| `rust.wasm.nwasm` | ok | 5 | 27.010 | 26.571 | 35.538 | 1.4866 | 26.937 | 6408 | 2.353 |
+| `nurl.native` | ok | 5 | 18.727 | 18.268 | 19.271 | 1.0396 | 18.596 | 1548 | 0.657 |
+| `nurl.native.dispatch-off` | ok | 5 | 18.013 | 17.787 | 20.141 | 1.0000 | 17.952 | 1544 | 0.543 |
+| `nurl.native.march-native` | ok | 5 | 18.830 | 18.344 | 19.297 | 1.0453 | 18.762 | 1548 | 0.556 |
+| `c.native` | ok | 5 | 19.686 | 18.847 | 20.272 | 1.0928 | 19.614 | 1696 | 0.658 |
+| `c.native.march-native` | ok | 5 | 19.218 | 18.861 | 20.107 | 1.0668 | 19.157 | 1700 | 0.682 |
+| `rust.native` | ok | 5 | 18.769 | 18.204 | 20.037 | 1.0419 | 18.706 | 2160 | 0.816 |
+| `rust.native.march-native` | ok | 5 | 18.611 | 18.158 | 18.661 | 1.0332 | 18.528 | 2128 | 0.960 |
+| `nurl.wasm.wasmtime` | ok | 5 | 45.159 | 42.230 | 50.977 | 2.5070 | 62.207 | 42332 | 18.914 |
+| `nurl.wasm.nwasm` | ok | 5 | 25.797 | 21.978 | 30.762 | 1.4321 | 25.714 | 3856 | 1.098 |
+| `c.wasm.wasmtime` | ok | 5 | 43.066 | 42.225 | 56.263 | 2.3907 | 54.492 | 40072 | 4.550 |
+| `c.wasm.nwasm` | ok | 5 | 22.226 | 21.742 | 29.202 | 1.2339 | 22.149 | 4508 | 1.389 |
+| `rust.wasm.wasmtime` | ok | 5 | 44.920 | 44.744 | 51.364 | 2.4937 | 88.181 | 40700 | 19.522 |
+| `rust.wasm.nwasm` | ok | 5 | 23.302 | 21.992 | 28.569 | 1.2936 | 23.216 | 6348 | 2.176 |
 
 ### `collatz`
 
@@ -799,19 +799,19 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 8.450 | 8.302 | 9.051 | 1.0041 | 8.395 | 1544 | 0.590 |
-| `nurl.native.dispatch-off` | ok | 5 | 8.537 | 8.321 | 8.843 | 1.0144 | 8.450 | 1544 | 0.595 |
-| `nurl.native.march-native` | ok | 5 | 8.416 | 8.352 | 9.090 | 1.0000 | 8.367 | 1548 | 0.565 |
-| `c.native` | ok | 5 | 8.607 | 8.501 | 8.769 | 1.0227 | 8.538 | 1696 | 0.600 |
-| `c.native.march-native` | ok | 5 | 8.611 | 8.386 | 9.179 | 1.0232 | 8.561 | 1804 | 0.579 |
-| `rust.native` | ok | 5 | 9.139 | 8.515 | 9.172 | 1.0858 | 8.915 | 2012 | 0.776 |
-| `rust.native.march-native` | ok | 5 | 8.927 | 8.506 | 9.640 | 1.0607 | 8.855 | 2156 | 0.901 |
-| `nurl.wasm.wasmtime` | ok | 5 | 31.272 | 30.982 | 34.178 | 3.7158 | 49.701 | 40420 | 19.142 |
-| `nurl.wasm.nwasm` | ok | 5 | 16.887 | 15.797 | 18.832 | 2.0065 | 16.789 | 3012 | 2.263 |
-| `c.wasm.wasmtime` | ok | 5 | 29.830 | 28.666 | 30.650 | 3.5444 | 39.161 | 42932 | 4.339 |
-| `c.wasm.nwasm` | ok | 5 | 19.020 | 17.725 | 19.657 | 2.2600 | 18.219 | 5316 | 1.532 |
-| `rust.wasm.wasmtime` | ok | 5 | 33.687 | 31.802 | 36.592 | 4.0028 | 73.980 | 42740 | 19.515 |
-| `rust.wasm.nwasm` | ok | 5 | 19.071 | 18.369 | 19.156 | 2.2661 | 18.994 | 6372 | 2.534 |
+| `nurl.native` | ok | 5 | 10.010 | 9.881 | 11.472 | 1.0067 | 9.930 | 1548 | 0.653 |
+| `nurl.native.dispatch-off` | ok | 5 | 9.943 | 9.870 | 10.521 | 1.0000 | 9.867 | 1548 | 0.631 |
+| `nurl.native.march-native` | ok | 5 | 10.134 | 9.930 | 10.827 | 1.0192 | 10.015 | 1552 | 0.591 |
+| `c.native` | ok | 5 | 10.278 | 9.972 | 10.578 | 1.0338 | 10.206 | 1696 | 0.637 |
+| `c.native.march-native` | ok | 5 | 10.324 | 9.932 | 10.910 | 1.0383 | 10.228 | 1696 | 0.679 |
+| `rust.native` | ok | 5 | 10.220 | 10.127 | 10.770 | 1.0279 | 10.146 | 2040 | 0.853 |
+| `rust.native.march-native` | ok | 5 | 10.328 | 10.068 | 10.662 | 1.0388 | 10.224 | 2120 | 0.810 |
+| `nurl.wasm.wasmtime` | ok | 5 | 36.887 | 35.745 | 37.523 | 3.7099 | 62.481 | 42892 | 20.721 |
+| `nurl.wasm.nwasm` | ok | 5 | 11.199 | 10.888 | 12.991 | 1.1264 | 11.081 | 3136 | 1.156 |
+| `c.wasm.wasmtime` | ok | 5 | 36.488 | 36.181 | 37.734 | 3.6698 | 49.891 | 39836 | 5.705 |
+| `c.wasm.nwasm` | ok | 5 | 12.692 | 11.713 | 13.978 | 1.2765 | 12.573 | 3960 | 1.390 |
+| `rust.wasm.wasmtime` | ok | 5 | 44.127 | 41.951 | 46.031 | 4.4381 | 99.687 | 39416 | 26.216 |
+| `rust.wasm.nwasm` | ok | 5 | 13.636 | 12.650 | 15.176 | 1.3714 | 13.504 | 5248 | 2.608 |
 
 ### `matmul`
 
@@ -819,19 +819,19 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 15.297 | 14.720 | 15.420 | 1.0634 | 15.242 | 2956 | 0.598 |
-| `nurl.native.dispatch-off` | ok | 5 | 15.749 | 14.967 | 16.355 | 1.0948 | 15.567 | 2956 | 0.603 |
-| `nurl.native.march-native` | ok | 5 | 14.466 | 13.733 | 14.737 | 1.0056 | 14.414 | 2960 | 0.516 |
-| `c.native` | ok | 5 | 15.270 | 15.026 | 15.704 | 1.0615 | 15.223 | 3328 | 0.471 |
-| `c.native.march-native` | ok | 5 | 14.554 | 14.298 | 14.778 | 1.0117 | 14.481 | 3352 | 0.485 |
-| `rust.native` | ok | 5 | 15.444 | 15.273 | 15.608 | 1.0736 | 15.353 | 3660 | 0.728 |
-| `rust.native.march-native` | ok | 5 | 14.385 | 14.180 | 15.371 | 1.0000 | 14.325 | 3660 | 0.628 |
-| `nurl.wasm.wasmtime` | ok | 5 | 37.466 | 35.033 | 39.993 | 2.6045 | 59.467 | 44708 | 22.209 |
-| `nurl.wasm.nwasm` | ok | 5 | 17.602 | 17.012 | 18.921 | 1.2236 | 17.449 | 4568 | 2.016 |
-| `c.wasm.wasmtime` | ok | 5 | 37.148 | 31.605 | 37.693 | 2.5824 | 51.064 | 43620 | 4.880 |
-| `c.wasm.nwasm` | ok | 5 | 19.310 | 19.013 | 27.035 | 1.3423 | 19.229 | 6624 | 1.257 |
-| `rust.wasm.wasmtime` | ok | 5 | 41.653 | 40.878 | 44.394 | 2.8955 | 90.312 | 40920 | 24.630 |
-| `rust.wasm.nwasm` | ok | 5 | 19.553 | 19.068 | 22.664 | 1.3592 | 19.477 | 7196 | 2.441 |
+| `nurl.native` | ok | 5 | 20.312 | 20.203 | 21.067 | 1.0000 | 20.233 | 2960 | 0.654 |
+| `nurl.native.dispatch-off` | ok | 5 | 20.679 | 20.354 | 20.918 | 1.0180 | 20.604 | 2956 | 0.640 |
+| `nurl.native.march-native` | ok | 5 | 21.030 | 20.508 | 21.413 | 1.0353 | 20.962 | 2960 | 0.649 |
+| `c.native` | ok | 5 | 20.955 | 20.752 | 21.348 | 1.0316 | 20.675 | 3364 | 0.702 |
+| `c.native.march-native` | ok | 5 | 21.148 | 20.615 | 21.408 | 1.0411 | 21.005 | 3364 | 0.629 |
+| `rust.native` | ok | 5 | 20.994 | 20.568 | 21.174 | 1.0335 | 20.884 | 3688 | 0.795 |
+| `rust.native.march-native` | ok | 5 | 20.978 | 20.758 | 21.716 | 1.0328 | 20.889 | 3632 | 0.775 |
+| `nurl.wasm.wasmtime` | ok | 5 | 48.212 | 46.369 | 50.706 | 2.3735 | 76.112 | 41504 | 24.808 |
+| `nurl.wasm.nwasm` | ok | 5 | 23.495 | 20.434 | 24.459 | 1.1567 | 23.025 | 4512 | 1.150 |
+| `c.wasm.wasmtime` | ok | 5 | 44.828 | 43.696 | 47.260 | 2.2070 | 61.772 | 43128 | 6.825 |
+| `c.wasm.nwasm` | ok | 5 | 22.676 | 21.479 | 27.085 | 1.1164 | 22.582 | 5520 | 1.418 |
+| `rust.wasm.wasmtime` | ok | 5 | 55.536 | 52.988 | 56.596 | 2.7341 | 128.938 | 44460 | 34.330 |
+| `rust.wasm.nwasm` | ok | 5 | 25.323 | 22.048 | 26.644 | 1.2467 | 25.241 | 7860 | 2.747 |
 
 ### `json_parse`
 
@@ -839,59 +839,59 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 4.043 | 4.039 | 5.510 | 1.0000 | 3.980 | 2212 | 0.683 |
-| `nurl.native.dispatch-off` | ok | 5 | 4.884 | 4.150 | 5.145 | 1.2078 | 4.781 | 2212 | 0.604 |
-| `nurl.native.march-native` | ok | 5 | 5.008 | 4.006 | 5.660 | 1.2384 | 4.936 | 2212 | 0.606 |
-| `c.native` | ok | 5 | 9.149 | 8.546 | 9.834 | 2.2627 | 9.027 | 2208 | 0.660 |
-| `c.native.march-native` | ok | 5 | 9.750 | 8.660 | 9.979 | 2.4112 | 9.673 | 2216 | 0.633 |
-| `rust.native` | ok | 5 | 13.750 | 12.864 | 14.987 | 3.4006 | 13.653 | 2784 | 0.939 |
-| `rust.native.march-native` | ok | 5 | 12.760 | 12.531 | 13.603 | 3.1558 | 12.667 | 2784 | 0.836 |
-| `nurl.wasm.wasmtime` | ok | 5 | 42.781 | 41.458 | 46.789 | 10.5801 | 91.613 | 43420 | 25.163 |
-| `nurl.wasm.nwasm` | ok | 5 | 22.036 | 19.835 | 29.496 | 5.4498 | 20.381 | 4972 | 2.183 |
-| `c.wasm.wasmtime` | ok | 5 | 28.961 | 27.234 | 33.206 | 7.1623 | 60.151 | 40940 | 4.699 |
-| `c.wasm.nwasm` | ok | 5 | 19.173 | 16.095 | 22.071 | 4.7416 | 19.059 | 6232 | 1.665 |
-| `rust.wasm.wasmtime` | ok | 5 | 45.411 | 44.285 | 47.537 | 11.2306 | 126.981 | 40572 | 25.202 |
-| `rust.wasm.nwasm` | ok | 5 | 21.925 | 21.678 | 29.268 | 5.4223 | 21.679 | 6932 | 3.079 |
+| `nurl.native` | ok | 5 | 4.938 | 4.767 | 6.826 | 1.0257 | 4.831 | 2348 | 0.856 |
+| `nurl.native.dispatch-off` | ok | 5 | 4.814 | 3.979 | 5.008 | 1.0000 | 4.689 | 2348 | 0.784 |
+| `nurl.native.march-native` | ok | 5 | 4.913 | 4.319 | 6.076 | 1.0205 | 4.838 | 2352 | 0.805 |
+| `c.native` | ok | 5 | 13.372 | 12.391 | 14.135 | 2.7776 | 13.249 | 2208 | 0.870 |
+| `c.native.march-native` | ok | 5 | 11.937 | 11.433 | 12.989 | 2.4797 | 11.818 | 2208 | 1.044 |
+| `rust.native` | ok | 5 | 17.425 | 17.209 | 20.598 | 3.6196 | 17.310 | 2816 | 1.174 |
+| `rust.native.march-native` | ok | 5 | 18.502 | 17.391 | 20.465 | 3.8433 | 18.376 | 2768 | 1.115 |
+| `nurl.wasm.wasmtime` | ok | 5 | 52.653 | 49.768 | 62.196 | 10.9372 | 129.270 | 46144 | 27.482 |
+| `nurl.wasm.nwasm` | ok | 5 | 16.830 | 15.924 | 23.461 | 3.4959 | 16.674 | 4896 | 1.449 |
+| `c.wasm.wasmtime` | ok | 5 | 39.989 | 36.861 | 41.991 | 8.3067 | 81.698 | 44408 | 5.981 |
+| `c.wasm.nwasm` | ok | 5 | 14.008 | 10.075 | 15.510 | 2.9098 | 13.676 | 5080 | 1.978 |
+| `rust.wasm.wasmtime` | ok | 5 | 62.539 | 61.737 | 68.105 | 12.9907 | 177.018 | 40704 | 36.017 |
+| `rust.wasm.nwasm` | ok | 5 | 24.896 | 20.680 | 28.613 | 5.1715 | 23.749 | 7528 | 3.400 |
 
 ### `nbody`
 
-500k n-body integration steps. Part 14 (`amd-avx512ifma-vaes-sha-adx`). Output: `4595260366167553674`.
+500k n-body integration steps. Part 14 (`amd-avx2-vaes-sha-adx`). Output: `4595260366167553674`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 23.685 | 23.457 | 25.172 | 1.0543 | 23.630 | 1548 | 0.615 |
-| `nurl.native.dispatch-off` | ok | 5 | 23.602 | 23.498 | 24.031 | 1.0507 | 23.548 | 1548 | 0.544 |
-| `nurl.native.march-native` | ok | 5 | 24.119 | 24.051 | 24.312 | 1.0736 | 24.069 | 1552 | 0.526 |
-| `c.native` | ok | 5 | 25.679 | 25.582 | 25.713 | 1.1431 | 25.626 | 1816 | 0.582 |
-| `c.native.march-native` | ok | 5 | 27.764 | 27.480 | 27.910 | 1.2359 | 27.647 | 1840 | 0.601 |
-| `rust.native` | ok | 5 | 22.464 | 22.327 | 22.537 | 1.0000 | 22.356 | 2172 | 0.701 |
-| `rust.native.march-native` | ok | 5 | 24.118 | 24.009 | 24.456 | 1.0736 | 24.059 | 2284 | 0.776 |
-| `nurl.wasm.wasmtime` | ok | 5 | 47.197 | 42.547 | 52.196 | 2.1010 | 64.648 | 43628 | 17.682 |
-| `nurl.wasm.nwasm` | ok | 5 | 27.400 | 26.778 | 39.582 | 1.2197 | 27.311 | 4108 | 2.100 |
-| `c.wasm.wasmtime` | ok | 5 | 40.347 | 39.445 | 44.374 | 1.7960 | 49.961 | 39752 | 4.383 |
-| `c.wasm.nwasm` | ok | 5 | 28.567 | 28.242 | 30.673 | 1.2717 | 28.443 | 5864 | 1.279 |
-| `rust.wasm.wasmtime` | ok | 5 | 44.896 | 42.085 | 48.542 | 1.9986 | 85.203 | 40392 | 19.469 |
-| `rust.wasm.nwasm` | ok | 5 | 28.814 | 28.532 | 29.136 | 1.2827 | 28.750 | 6412 | 2.372 |
+| `nurl.native` | ok | 5 | 39.969 | 39.824 | 40.407 | 1.0525 | 39.871 | 1552 | 0.712 |
+| `nurl.native.dispatch-off` | ok | 5 | 39.856 | 39.777 | 40.615 | 1.0495 | 39.785 | 1552 | 0.705 |
+| `nurl.native.march-native` | ok | 5 | 43.130 | 42.990 | 43.647 | 1.1357 | 43.044 | 1552 | 0.699 |
+| `c.native` | ok | 5 | 45.360 | 45.012 | 46.040 | 1.1944 | 45.254 | 1816 | 0.738 |
+| `c.native.march-native` | ok | 5 | 43.035 | 42.987 | 44.186 | 1.1332 | 42.948 | 1816 | 0.755 |
+| `rust.native` | ok | 5 | 38.026 | 37.983 | 39.072 | 1.0013 | 37.942 | 2156 | 0.943 |
+| `rust.native.march-native` | ok | 5 | 37.977 | 37.959 | 38.618 | 1.0000 | 37.895 | 2116 | 1.016 |
+| `nurl.wasm.wasmtime` | ok | 5 | 78.945 | 75.785 | 93.110 | 2.0788 | 108.540 | 40820 | 25.669 |
+| `nurl.wasm.nwasm` | ok | 5 | 53.927 | 46.876 | 56.247 | 1.4200 | 53.808 | 4196 | 1.293 |
+| `c.wasm.wasmtime` | ok | 5 | 76.105 | 66.297 | 81.527 | 2.0040 | 95.078 | 43820 | 7.047 |
+| `c.wasm.nwasm` | ok | 5 | 43.610 | 42.414 | 51.620 | 1.1483 | 43.359 | 4704 | 1.980 |
+| `rust.wasm.wasmtime` | ok | 5 | 79.380 | 74.576 | 90.970 | 2.0902 | 156.463 | 40396 | 33.708 |
+| `rust.wasm.nwasm` | ok | 5 | 45.393 | 44.338 | 47.182 | 1.1953 | 45.293 | 6520 | 3.298 |
 
 ### `safe_record_array`
 
-10M by-value record updates in a Vec. Part 20 (`intel-avx512ifma-vaes-sha-adx`). Output: `7272179836431339923`.
+10M by-value record updates in a Vec. Part 20 (`amd-avx2-vaes-sha-adx`). Output: `7272179836431339923`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 60.193 | 57.078 | 61.297 | 1.0819 | 60.004 | 1692 | 0.596 |
-| `nurl.native.dispatch-off` | ok | 5 | 59.400 | 57.295 | 60.648 | 1.0677 | 59.298 | 1692 | 0.598 |
-| `nurl.native.march-native` | ok | 5 | 60.089 | 57.719 | 60.811 | 1.0801 | 60.025 | 1692 | 0.535 |
-| `c.native` | ok | 5 | 55.634 | 54.602 | 57.905 | 1.0000 | 55.534 | 1828 | 0.579 |
-| `c.native.march-native` | ok | 5 | 57.223 | 54.726 | 59.366 | 1.0286 | 57.085 | 1828 | 0.609 |
-| `rust.native` | ok | 5 | 60.926 | 60.425 | 61.901 | 1.0951 | 60.801 | 2236 | 0.710 |
-| `rust.native.march-native` | ok | 5 | 61.246 | 58.239 | 62.710 | 1.1009 | 61.168 | 2276 | 0.788 |
-| `nurl.wasm.wasmtime` | ok | 5 | 106.361 | 104.002 | 114.267 | 1.9118 | 147.565 | 45764 | 24.724 |
-| `nurl.wasm.nwasm` | ok | 5 | 80.303 | 79.273 | 84.424 | 1.4434 | 80.213 | 4364 | 2.996 |
-| `c.wasm.wasmtime` | ok | 5 | 95.420 | 91.143 | 99.343 | 1.7151 | 111.713 | 43136 | 4.776 |
-| `c.wasm.nwasm` | ok | 5 | 79.143 | 77.888 | 82.516 | 1.4226 | 79.051 | 5984 | 1.521 |
-| `rust.wasm.wasmtime` | ok | 5 | 103.633 | 99.164 | 110.711 | 1.8628 | 172.406 | 40992 | 28.492 |
-| `rust.wasm.nwasm` | ok | 5 | 81.849 | 78.389 | 86.516 | 1.4712 | 81.715 | 6560 | 2.880 |
+| `nurl.native` | ok | 5 | 54.767 | 54.713 | 56.682 | 1.0583 | 54.673 | 1692 | 0.717 |
+| `nurl.native.dispatch-off` | ok | 5 | 54.847 | 54.625 | 56.119 | 1.0598 | 54.752 | 1692 | 0.732 |
+| `nurl.native.march-native` | ok | 5 | 51.751 | 51.636 | 53.403 | 1.0000 | 51.651 | 1692 | 0.717 |
+| `c.native` | ok | 5 | 54.159 | 53.693 | 56.141 | 1.0465 | 54.024 | 1936 | 0.760 |
+| `c.native.march-native` | ok | 5 | 53.765 | 53.334 | 55.946 | 1.0389 | 53.687 | 1920 | 0.757 |
+| `rust.native` | ok | 5 | 65.271 | 65.084 | 65.886 | 1.2613 | 65.114 | 2172 | 1.001 |
+| `rust.native.march-native` | ok | 5 | 66.539 | 66.374 | 67.458 | 1.2858 | 66.443 | 2172 | 0.962 |
+| `nurl.wasm.wasmtime` | ok | 5 | 98.216 | 96.184 | 103.168 | 1.8979 | 128.057 | 41220 | 27.424 |
+| `nurl.wasm.nwasm` | ok | 5 | 68.199 | 67.687 | 81.345 | 1.3178 | 68.066 | 4324 | 1.341 |
+| `c.wasm.wasmtime` | ok | 5 | 101.319 | 97.854 | 114.579 | 1.9578 | 120.826 | 40912 | 6.512 |
+| `c.wasm.nwasm` | ok | 5 | 71.009 | 70.355 | 79.760 | 1.3721 | 70.903 | 4808 | 1.989 |
+| `rust.wasm.wasmtime` | ok | 5 | 106.506 | 102.740 | 113.678 | 2.0581 | 186.196 | 41324 | 31.780 |
+| `rust.wasm.nwasm` | ok | 5 | 71.868 | 71.375 | 76.414 | 1.3887 | 71.763 | 6484 | 3.391 |
 
 ### `payload_state_machine`
 
@@ -899,39 +899,39 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 64.212 | 63.618 | 64.583 | 1.0361 | 64.080 | 1556 | 0.616 |
-| `nurl.native.dispatch-off` | ok | 5 | 63.919 | 63.731 | 64.373 | 1.0313 | 63.818 | 1556 | 0.596 |
-| `nurl.native.march-native` | ok | 5 | 62.766 | 62.529 | 63.133 | 1.0127 | 62.665 | 1492 | 0.601 |
-| `c.native` | ok | 5 | 62.103 | 62.011 | 62.293 | 1.0020 | 62.017 | 1792 | 0.652 |
-| `c.native.march-native` | ok | 5 | 62.407 | 61.503 | 62.760 | 1.0069 | 61.675 | 1700 | 0.629 |
-| `rust.native` | ok | 5 | 61.985 | 61.801 | 62.601 | 1.0001 | 61.866 | 2192 | 0.790 |
-| `rust.native.march-native` | ok | 5 | 61.978 | 61.901 | 62.749 | 1.0000 | 61.876 | 2168 | 0.829 |
-| `nurl.wasm.wasmtime` | ok | 5 | 184.058 | 177.571 | 186.951 | 2.9698 | 214.539 | 41532 | 22.805 |
-| `nurl.wasm.nwasm` | ok | 5 | 156.889 | 156.385 | 159.754 | 2.5314 | 156.737 | 4252 | 2.591 |
-| `c.wasm.wasmtime` | ok | 5 | 114.390 | 110.589 | 117.018 | 1.8457 | 126.980 | 43732 | 4.741 |
-| `c.wasm.nwasm` | ok | 5 | 95.991 | 95.062 | 97.230 | 1.5488 | 95.847 | 5852 | 1.785 |
-| `rust.wasm.wasmtime` | ok | 5 | 116.251 | 115.635 | 118.277 | 1.8757 | 176.106 | 41096 | 26.631 |
-| `rust.wasm.nwasm` | ok | 5 | 98.681 | 96.148 | 99.556 | 1.5922 | 98.547 | 6428 | 2.778 |
+| `nurl.native` | ok | 5 | 61.374 | 61.067 | 61.786 | 1.0149 | 61.258 | 1560 | 0.627 |
+| `nurl.native.dispatch-off` | ok | 5 | 61.558 | 61.256 | 62.213 | 1.0179 | 61.460 | 1560 | 0.671 |
+| `nurl.native.march-native` | ok | 5 | 60.474 | 60.351 | 61.237 | 1.0000 | 60.337 | 1560 | 0.624 |
+| `c.native` | ok | 5 | 62.121 | 62.064 | 62.839 | 1.0272 | 62.008 | 1692 | 0.647 |
+| `c.native.march-native` | ok | 5 | 61.569 | 61.416 | 62.383 | 1.0181 | 61.469 | 1792 | 0.668 |
+| `rust.native` | ok | 5 | 63.702 | 63.634 | 64.057 | 1.0534 | 63.580 | 2244 | 0.817 |
+| `rust.native.march-native` | ok | 5 | 63.964 | 63.782 | 64.074 | 1.0577 | 63.867 | 2264 | 0.822 |
+| `nurl.wasm.wasmtime` | ok | 5 | 117.358 | 115.556 | 121.484 | 1.9406 | 144.071 | 44264 | 20.936 |
+| `nurl.wasm.nwasm` | ok | 5 | 83.889 | 83.430 | 86.891 | 1.3872 | 83.780 | 4312 | 1.170 |
+| `c.wasm.wasmtime` | ok | 5 | 113.287 | 111.932 | 114.779 | 1.8733 | 127.043 | 40200 | 5.640 |
+| `c.wasm.nwasm` | ok | 5 | 83.504 | 83.230 | 87.235 | 1.3808 | 83.384 | 4616 | 1.571 |
+| `rust.wasm.wasmtime` | ok | 5 | 118.934 | 117.157 | 120.337 | 1.9667 | 176.404 | 40920 | 25.629 |
+| `rust.wasm.nwasm` | ok | 5 | 87.726 | 86.331 | 88.982 | 1.4506 | 87.619 | 6996 | 2.341 |
 
 ### `captured_closure_queue`
 
-10M calls through a queue of 16 closures. Part 3 (`intel-avx512ifma-vaes-sha-adx`). Output: `1139091110298229923`.
+10M calls through a queue of 16 closures. Part 3 (`amd-avx2-vaes-sha-adx`). Output: `1139091110298229923`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 94.501 | 94.335 | 109.230 | 1.0777 | 94.285 | 1568 | 0.680 |
-| `nurl.native.dispatch-off` | ok | 5 | 94.469 | 94.285 | 94.802 | 1.0773 | 94.380 | 1568 | 0.681 |
-| `nurl.native.march-native` | ok | 5 | 95.576 | 95.006 | 100.652 | 1.0899 | 95.470 | 1568 | 0.648 |
-| `c.native` | ok | 5 | 91.151 | 91.045 | 92.910 | 1.0395 | 91.056 | 1712 | 0.710 |
-| `c.native.march-native` | ok | 5 | 87.690 | 86.618 | 88.760 | 1.0000 | 87.613 | 1844 | 0.694 |
-| `rust.native` | ok | 5 | 104.674 | 103.767 | 105.877 | 1.1937 | 104.529 | 2236 | 0.861 |
-| `rust.native.march-native` | ok | 5 | 104.018 | 103.979 | 104.609 | 1.1862 | 103.885 | 2164 | 0.834 |
-| `nurl.wasm.wasmtime` | ok | 5 | 200.560 | 199.471 | 214.057 | 2.2871 | 255.028 | 44700 | 27.469 |
-| `nurl.wasm.nwasm` | ok | 5 | 181.576 | 178.926 | 191.418 | 2.0707 | 181.210 | 4396 | 2.611 |
-| `c.wasm.wasmtime` | ok | 5 | 189.594 | 186.669 | 189.659 | 2.1621 | 214.378 | 44772 | 5.620 |
-| `c.wasm.nwasm` | ok | 5 | 172.573 | 171.600 | 176.378 | 1.9680 | 172.404 | 5952 | 1.619 |
-| `rust.wasm.wasmtime` | ok | 5 | 207.325 | 204.290 | 208.297 | 2.3643 | 286.378 | 40712 | 30.776 |
-| `rust.wasm.nwasm` | ok | 5 | 183.428 | 179.407 | 187.995 | 2.0918 | 183.307 | 6344 | 3.039 |
+| `nurl.native` | ok | 5 | 88.929 | 88.874 | 89.743 | 1.1212 | 88.840 | 1568 | 0.726 |
+| `nurl.native.dispatch-off` | ok | 5 | 88.910 | 88.818 | 89.948 | 1.1209 | 88.826 | 1568 | 0.739 |
+| `nurl.native.march-native` | ok | 5 | 88.868 | 88.674 | 90.932 | 1.1204 | 88.792 | 1568 | 0.694 |
+| `c.native` | ok | 5 | 84.864 | 84.600 | 85.296 | 1.0699 | 84.792 | 1700 | 0.756 |
+| `c.native.march-native` | ok | 5 | 79.317 | 78.932 | 81.745 | 1.0000 | 79.224 | 1704 | 0.758 |
+| `rust.native` | ok | 5 | 94.685 | 94.425 | 95.780 | 1.1937 | 94.475 | 2232 | 0.952 |
+| `rust.native.march-native` | ok | 5 | 94.638 | 94.356 | 95.361 | 1.1932 | 94.539 | 2256 | 0.959 |
+| `nurl.wasm.wasmtime` | ok | 5 | 184.979 | 182.697 | 189.004 | 2.3321 | 231.851 | 42456 | 24.299 |
+| `nurl.wasm.nwasm` | ok | 5 | 117.324 | 116.606 | 122.233 | 1.4792 | 116.925 | 4280 | 1.291 |
+| `c.wasm.wasmtime` | ok | 5 | 172.010 | 169.960 | 172.650 | 2.1686 | 198.287 | 41400 | 5.252 |
+| `c.wasm.nwasm` | ok | 5 | 114.262 | 113.218 | 116.952 | 1.4406 | 114.146 | 4776 | 1.990 |
+| `rust.wasm.wasmtime` | ok | 5 | 191.598 | 187.131 | 193.293 | 2.4156 | 271.615 | 44016 | 31.162 |
+| `rust.wasm.nwasm` | ok | 5 | 131.327 | 129.757 | 132.511 | 1.6557 | 131.219 | 7032 | 3.334 |
 
 ### `dynamic_method_mix`
 
@@ -939,19 +939,19 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 99.944 | 99.454 | 100.227 | 1.0246 | 99.841 | 1568 | 0.613 |
-| `nurl.native.dispatch-off` | ok | 5 | 99.617 | 99.390 | 101.149 | 1.0213 | 99.512 | 1568 | 0.596 |
-| `nurl.native.march-native` | ok | 5 | 122.393 | 118.225 | 126.233 | 1.2548 | 122.280 | 1568 | 0.612 |
-| `c.native` | ok | 5 | 106.953 | 106.743 | 107.385 | 1.0965 | 106.848 | 1828 | 0.659 |
-| `c.native.march-native` | ok | 5 | 97.541 | 97.254 | 97.803 | 1.0000 | 97.440 | 1816 | 0.636 |
-| `rust.native` | ok | 5 | 100.726 | 100.139 | 100.798 | 1.0327 | 100.382 | 2168 | 0.822 |
-| `rust.native.march-native` | ok | 5 | 100.954 | 98.884 | 102.084 | 1.0350 | 100.826 | 2172 | 0.824 |
-| `nurl.wasm.wasmtime` | ok | 5 | 204.750 | 204.114 | 209.264 | 2.0991 | 246.370 | 42468 | 24.996 |
-| `nurl.wasm.nwasm` | ok | 5 | 198.565 | 196.484 | 206.692 | 2.0357 | 197.411 | 4368 | 2.248 |
-| `c.wasm.wasmtime` | ok | 5 | 182.597 | 181.533 | 187.068 | 1.8720 | 202.327 | 44360 | 5.062 |
-| `c.wasm.nwasm` | ok | 5 | 202.145 | 201.173 | 205.583 | 2.0724 | 201.996 | 5952 | 1.608 |
-| `rust.wasm.wasmtime` | ok | 5 | 194.632 | 193.538 | 198.305 | 1.9954 | 254.894 | 42856 | 25.589 |
-| `rust.wasm.nwasm` | ok | 5 | 208.173 | 207.987 | 210.629 | 2.1342 | 208.064 | 6512 | 3.194 |
+| `nurl.native` | ok | 5 | 100.082 | 99.620 | 101.364 | 1.0294 | 99.988 | 1568 | 0.606 |
+| `nurl.native.dispatch-off` | ok | 5 | 99.739 | 99.559 | 99.855 | 1.0259 | 99.630 | 1568 | 0.595 |
+| `nurl.native.march-native` | ok | 5 | 98.350 | 97.897 | 98.986 | 1.0116 | 98.245 | 1568 | 0.601 |
+| `c.native` | ok | 5 | 106.909 | 106.648 | 108.814 | 1.0996 | 106.752 | 1808 | 0.637 |
+| `c.native.march-native` | ok | 5 | 97.224 | 97.192 | 98.098 | 1.0000 | 97.104 | 1836 | 0.652 |
+| `rust.native` | ok | 5 | 100.186 | 99.912 | 100.576 | 1.0305 | 100.074 | 2252 | 0.802 |
+| `rust.native.march-native` | ok | 5 | 103.101 | 102.601 | 105.533 | 1.0604 | 102.979 | 2172 | 0.843 |
+| `nurl.wasm.wasmtime` | ok | 5 | 198.658 | 197.529 | 201.445 | 2.0433 | 235.994 | 42444 | 20.115 |
+| `nurl.wasm.nwasm` | ok | 5 | 136.809 | 134.016 | 137.073 | 1.4071 | 136.399 | 4296 | 1.111 |
+| `c.wasm.wasmtime` | ok | 5 | 181.159 | 179.476 | 182.641 | 1.8633 | 200.426 | 41044 | 4.480 |
+| `c.wasm.nwasm` | ok | 5 | 141.578 | 140.486 | 142.416 | 1.4562 | 140.862 | 4812 | 1.460 |
+| `rust.wasm.wasmtime` | ok | 5 | 195.978 | 193.978 | 200.976 | 2.0157 | 255.862 | 40448 | 24.285 |
+| `rust.wasm.nwasm` | ok | 5 | 149.461 | 149.001 | 159.375 | 1.5373 | 149.340 | 6980 | 2.267 |
 
 ### `csv_table_pipeline`
 
@@ -959,119 +959,119 @@ Longest Collatz chain below 100k. Part 5 (`amd-avx512ifma-vaes-sha-adx`). Output
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 85.272 | 84.432 | 86.211 | 1.0124 | 85.181 | 21120 | 0.733 |
-| `nurl.native.dispatch-off` | ok | 5 | 84.934 | 84.728 | 86.801 | 1.0084 | 84.828 | 21176 | 0.715 |
-| `nurl.native.march-native` | ok | 5 | 84.246 | 83.931 | 85.602 | 1.0002 | 84.143 | 21116 | 0.713 |
-| `c.native` | ok | 5 | 99.019 | 98.747 | 99.960 | 1.1756 | 98.917 | 24808 | 0.800 |
-| `c.native.march-native` | ok | 5 | 96.279 | 94.997 | 97.646 | 1.1430 | 96.158 | 24904 | 0.749 |
-| `rust.native` | ok | 5 | 85.622 | 84.872 | 88.449 | 1.0165 | 85.524 | 26492 | 0.964 |
-| `rust.native.march-native` | ok | 5 | 84.231 | 83.853 | 85.165 | 1.0000 | 84.072 | 26512 | 0.937 |
-| `nurl.wasm.wasmtime` | ok | 5 | 204.638 | 197.556 | 217.790 | 2.4295 | 286.702 | 65660 | 30.975 |
-| `nurl.wasm.nwasm` | ok | 5 | 176.294 | 167.473 | 181.330 | 2.0930 | 172.912 | 25540 | 3.714 |
-| `c.wasm.wasmtime` | ok | 5 | 190.668 | 186.272 | 195.500 | 2.2636 | 223.703 | 79672 | 5.288 |
-| `c.wasm.nwasm` | ok | 5 | 164.338 | 161.935 | 173.032 | 1.9511 | 163.264 | 42700 | 2.390 |
-| `rust.wasm.wasmtime` | ok | 5 | 186.895 | 173.356 | 196.819 | 2.2188 | 276.943 | 77520 | 32.673 |
-| `rust.wasm.nwasm` | ok | 5 | 157.863 | 149.634 | 161.091 | 1.8742 | 156.753 | 41636 | 3.930 |
+| `nurl.native` | ok | 5 | 71.208 | 70.981 | 72.874 | 1.0182 | 71.106 | 23384 | 0.710 |
+| `nurl.native.dispatch-off` | ok | 5 | 71.183 | 70.519 | 72.015 | 1.0179 | 71.112 | 23176 | 0.782 |
+| `nurl.native.march-native` | ok | 5 | 69.932 | 68.878 | 72.111 | 1.0000 | 69.842 | 23212 | 0.730 |
+| `c.native` | ok | 5 | 99.456 | 97.950 | 100.225 | 1.4222 | 99.316 | 24816 | 0.749 |
+| `c.native.march-native` | ok | 5 | 94.326 | 93.626 | 97.939 | 1.3488 | 94.241 | 24820 | 0.747 |
+| `rust.native` | ok | 5 | 83.266 | 82.530 | 84.457 | 1.1907 | 83.168 | 26504 | 0.945 |
+| `rust.native.march-native` | ok | 5 | 83.124 | 82.589 | 83.507 | 1.1886 | 83.014 | 26496 | 0.995 |
+| `nurl.wasm.wasmtime` | ok | 5 | 146.733 | 143.324 | 153.703 | 2.0982 | 232.120 | 69760 | 25.282 |
+| `nurl.wasm.nwasm` | ok | 5 | 95.754 | 93.926 | 99.809 | 1.3692 | 95.632 | 26836 | 1.438 |
+| `c.wasm.wasmtime` | ok | 5 | 186.718 | 185.278 | 194.675 | 2.6700 | 219.820 | 83224 | 7.086 |
+| `c.wasm.nwasm` | ok | 5 | 120.152 | 117.938 | 128.420 | 1.7181 | 120.031 | 42256 | 1.961 |
+| `rust.wasm.wasmtime` | ok | 5 | 183.924 | 178.699 | 187.346 | 2.6300 | 271.753 | 77316 | 32.780 |
+| `rust.wasm.nwasm` | ok | 5 | 131.939 | 129.705 | 139.715 | 1.8867 | 131.809 | 42440 | 3.309 |
 
 ### `chacha20`
 
-ChaCha20 over 16 MiB (RFC 8439). Part 4 (`amd-avx2-vaes-sha-adx`). Output: `3720502699256473595`.
+ChaCha20 over 16 MiB (RFC 8439). Part 4 (`amd-avx512ifma-vaes-sha-adx`). Output: `3720502699256473595`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 6.870 | 6.730 | 7.672 | 1.0000 | 6.801 | 1704 | 0.792 |
-| `nurl.native.dispatch-off` | ok | 5 | 13.276 | 13.240 | 13.978 | 1.9323 | 13.192 | 1704 | 0.716 |
-| `nurl.native.march-native` | ok | 5 | 7.392 | 6.755 | 8.010 | 1.0759 | 7.155 | 1704 | 0.715 |
-| `c.native` | ok | 5 | 37.001 | 36.930 | 37.149 | 5.3855 | 36.909 | 1952 | 0.776 |
-| `c.native.march-native` | ok | 5 | 30.937 | 29.576 | 32.340 | 4.5030 | 30.816 | 1832 | 0.799 |
-| `rust.native` | ok | 5 | 38.173 | 38.068 | 39.634 | 5.5562 | 38.060 | 2160 | 0.989 |
-| `rust.native.march-native` | ok | 5 | 33.989 | 33.918 | 34.662 | 4.9472 | 33.892 | 2168 | 0.965 |
-| `nurl.wasm.wasmtime` | ok | 5 | 85.389 | 75.678 | 101.255 | 12.4285 | 133.465 | 45228 | 29.611 |
-| `nurl.wasm.nwasm` | ok | 5 | 48.134 | 46.225 | 55.755 | 7.0060 | 47.325 | 4420 | 3.393 |
-| `c.wasm.wasmtime` | ok | 5 | 75.969 | 73.531 | 79.231 | 11.0574 | 95.588 | 40540 | 6.276 |
-| `c.wasm.nwasm` | ok | 5 | 63.954 | 59.367 | 66.398 | 9.3086 | 63.800 | 5928 | 2.142 |
-| `rust.wasm.wasmtime` | ok | 5 | 83.961 | 79.987 | 93.897 | 12.2207 | 163.851 | 40588 | 32.996 |
-| `rust.wasm.nwasm` | ok | 5 | 61.242 | 61.067 | 66.646 | 8.9138 | 61.105 | 6436 | 4.147 |
+| `nurl.native` | ok | 5 | 3.908 | 3.870 | 3.926 | 1.0095 | 3.842 | 1708 | 0.593 |
+| `nurl.native.dispatch-off` | ok | 5 | 11.580 | 11.503 | 11.885 | 2.9908 | 11.504 | 1708 | 0.608 |
+| `nurl.native.march-native` | ok | 5 | 3.872 | 3.865 | 4.153 | 1.0000 | 3.817 | 1700 | 0.589 |
+| `c.native` | ok | 5 | 32.003 | 31.728 | 32.905 | 8.2657 | 31.937 | 1824 | 0.623 |
+| `c.native.march-native` | ok | 5 | 25.859 | 25.804 | 26.344 | 6.6789 | 25.788 | 1928 | 0.628 |
+| `rust.native` | ok | 5 | 34.814 | 34.770 | 34.976 | 8.9916 | 34.740 | 2284 | 0.788 |
+| `rust.native.march-native` | ok | 5 | 28.141 | 28.095 | 28.478 | 7.2682 | 28.058 | 2172 | 0.997 |
+| `nurl.wasm.wasmtime` | ok | 5 | 61.292 | 59.642 | 66.973 | 15.8304 | 99.375 | 44004 | 20.253 |
+| `nurl.wasm.nwasm` | ok | 5 | 34.046 | 32.874 | 38.930 | 8.7934 | 33.417 | 5056 | 1.265 |
+| `c.wasm.wasmtime` | ok | 5 | 62.224 | 61.183 | 74.830 | 16.0709 | 76.467 | 42468 | 5.271 |
+| `c.wasm.nwasm` | ok | 5 | 40.522 | 37.826 | 47.253 | 10.4659 | 40.429 | 4736 | 1.432 |
+| `rust.wasm.wasmtime` | ok | 5 | 65.401 | 64.530 | 78.361 | 16.8917 | 125.382 | 40732 | 25.272 |
+| `rust.wasm.nwasm` | ok | 5 | 43.394 | 40.349 | 45.231 | 11.2076 | 43.321 | 6496 | 2.264 |
 
 ### `poly1305`
 
-Poly1305 MACs over 64 MiB (RFC 8439). Part 17 (`amd-avx512ifma-vaes-sha-adx`). Output: `2498856793803813402`.
+Poly1305 MACs over 64 MiB (RFC 8439). Part 17 (`amd-avx2-vaes-sha-adx`). Output: `2498856793803813402`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 9.978 | 9.925 | 10.089 | 1.0857 | 9.918 | 1696 | 0.614 |
-| `nurl.native.dispatch-off` | ok | 5 | 18.648 | 18.559 | 18.766 | 2.0290 | 18.561 | 1696 | 0.606 |
-| `nurl.native.march-native` | ok | 5 | 9.191 | 9.093 | 9.403 | 1.0000 | 9.120 | 1696 | 0.611 |
-| `c.native` | ok | 5 | 17.703 | 17.668 | 17.820 | 1.9261 | 17.643 | 1944 | 0.636 |
-| `c.native.march-native` | ok | 5 | 18.432 | 18.274 | 18.733 | 2.0055 | 18.360 | 1944 | 0.641 |
-| `rust.native` | ok | 5 | 17.964 | 17.927 | 18.696 | 1.9546 | 17.884 | 2168 | 0.810 |
-| `rust.native.march-native` | ok | 5 | 17.964 | 17.814 | 18.374 | 1.9546 | 17.882 | 2232 | 0.824 |
-| `nurl.wasm.wasmtime` | ok | 5 | 122.254 | 119.483 | 129.249 | 13.3019 | 156.884 | 44120 | 22.413 |
-| `nurl.wasm.nwasm` | ok | 5 | 56.979 | 56.801 | 65.730 | 6.1996 | 56.892 | 4208 | 2.620 |
-| `c.wasm.wasmtime` | ok | 5 | 111.664 | 109.188 | 123.431 | 12.1496 | 126.792 | 40620 | 5.789 |
-| `c.wasm.nwasm` | ok | 5 | 55.188 | 53.501 | 60.302 | 6.0048 | 55.079 | 5848 | 1.544 |
-| `rust.wasm.wasmtime` | ok | 5 | 140.474 | 135.436 | 144.148 | 15.2843 | 199.199 | 40492 | 24.707 |
-| `rust.wasm.nwasm` | ok | 5 | 54.086 | 53.906 | 54.732 | 5.8848 | 53.985 | 6432 | 2.987 |
+| `nurl.native` | ok | 5 | 11.182 | 10.821 | 11.735 | 1.0000 | 11.113 | 1572 | 0.717 |
+| `nurl.native.dispatch-off` | ok | 5 | 21.342 | 21.133 | 21.722 | 1.9085 | 21.277 | 1572 | 0.717 |
+| `nurl.native.march-native` | ok | 5 | 21.581 | 21.513 | 22.457 | 1.9299 | 21.497 | 1700 | 0.691 |
+| `c.native` | ok | 5 | 20.304 | 20.222 | 21.071 | 1.8157 | 20.228 | 1952 | 0.733 |
+| `c.native.march-native` | ok | 5 | 20.432 | 20.288 | 21.560 | 1.8271 | 20.369 | 1920 | 0.742 |
+| `rust.native` | ok | 5 | 20.450 | 20.293 | 21.312 | 1.8288 | 20.373 | 2148 | 0.945 |
+| `rust.native.march-native` | ok | 5 | 20.299 | 20.257 | 20.440 | 1.8153 | 20.213 | 2256 | 0.981 |
+| `nurl.wasm.wasmtime` | ok | 5 | 150.162 | 144.686 | 155.205 | 13.4284 | 183.853 | 41364 | 26.218 |
+| `nurl.wasm.nwasm` | ok | 5 | 41.037 | 40.578 | 47.008 | 3.6697 | 40.947 | 4504 | 1.277 |
+| `c.wasm.wasmtime` | ok | 5 | 144.731 | 142.067 | 157.278 | 12.9427 | 163.925 | 40524 | 5.618 |
+| `c.wasm.nwasm` | ok | 5 | 37.818 | 35.217 | 41.626 | 3.3819 | 37.593 | 4788 | 1.945 |
+| `rust.wasm.wasmtime` | ok | 5 | 178.910 | 174.528 | 188.568 | 15.9992 | 255.418 | 40420 | 31.230 |
+| `rust.wasm.nwasm` | ok | 5 | 41.948 | 40.016 | 43.330 | 3.7512 | 41.275 | 6488 | 3.353 |
 
 ### `blake2b`
 
-BLAKE2b-512 over 32 MiB (RFC 7693). Part 1 (`amd-avx512ifma-vaes-sha-adx`). Output: `8590291023788228918`.
+BLAKE2b-512 over 32 MiB (RFC 7693). Part 1 (`amd-avx2-vaes-sha-adx`). Output: `8590291023788228918`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 35.869 | 35.757 | 35.957 | 1.0000 | 35.800 | 1568 | 0.605 |
-| `nurl.native.dispatch-off` | ok | 5 | 35.979 | 35.844 | 36.585 | 1.0031 | 35.906 | 1568 | 0.619 |
-| `nurl.native.march-native` | ok | 5 | 36.560 | 36.422 | 37.058 | 1.0193 | 36.482 | 1572 | 0.595 |
-| `c.native` | ok | 5 | 56.383 | 56.060 | 56.764 | 1.5719 | 56.293 | 1932 | 0.652 |
-| `c.native.march-native` | ok | 5 | 53.440 | 53.159 | 54.886 | 1.4899 | 53.309 | 1832 | 0.645 |
-| `rust.native` | ok | 5 | 60.467 | 59.943 | 62.192 | 1.6858 | 60.360 | 2168 | 0.784 |
-| `rust.native.march-native` | ok | 5 | 58.786 | 57.897 | 59.983 | 1.6389 | 58.684 | 2220 | 0.795 |
-| `nurl.wasm.wasmtime` | ok | 5 | 73.712 | 70.755 | 86.923 | 2.0550 | 115.555 | 43180 | 22.920 |
-| `nurl.wasm.nwasm` | ok | 5 | 51.031 | 50.246 | 58.479 | 1.4227 | 50.927 | 4416 | 2.880 |
-| `c.wasm.wasmtime` | ok | 5 | 89.749 | 87.033 | 94.175 | 2.5021 | 104.388 | 43668 | 4.319 |
-| `c.wasm.nwasm` | ok | 5 | 76.447 | 75.245 | 80.219 | 2.1313 | 76.314 | 5988 | 1.641 |
-| `rust.wasm.wasmtime` | ok | 5 | 105.968 | 104.063 | 111.674 | 2.9543 | 166.003 | 43400 | 25.174 |
-| `rust.wasm.nwasm` | ok | 5 | 97.087 | 89.738 | 97.551 | 2.7067 | 96.712 | 6140 | 2.814 |
+| `nurl.native` | ok | 5 | 36.261 | 36.169 | 36.387 | 1.0000 | 36.152 | 1580 | 0.704 |
+| `nurl.native.dispatch-off` | ok | 5 | 38.037 | 37.955 | 38.263 | 1.0490 | 37.965 | 1708 | 0.701 |
+| `nurl.native.march-native` | ok | 5 | 37.327 | 37.263 | 37.598 | 1.0294 | 37.228 | 1708 | 0.681 |
+| `c.native` | ok | 5 | 65.322 | 64.955 | 68.907 | 1.8014 | 65.246 | 1832 | 0.766 |
+| `c.native.march-native` | ok | 5 | 60.162 | 58.613 | 62.359 | 1.6591 | 60.053 | 1940 | 0.754 |
+| `rust.native` | ok | 5 | 69.114 | 68.037 | 70.093 | 1.9060 | 69.029 | 2196 | 0.910 |
+| `rust.native.march-native` | ok | 5 | 66.653 | 66.413 | 68.984 | 1.8381 | 66.577 | 2268 | 0.930 |
+| `nurl.wasm.wasmtime` | ok | 5 | 92.058 | 89.138 | 105.116 | 2.5387 | 141.866 | 45528 | 26.088 |
+| `nurl.wasm.nwasm` | ok | 5 | 51.436 | 49.908 | 57.553 | 1.4185 | 51.303 | 4920 | 1.297 |
+| `c.wasm.wasmtime` | ok | 5 | 111.688 | 103.204 | 118.087 | 3.0801 | 135.889 | 43660 | 5.534 |
+| `c.wasm.nwasm` | ok | 5 | 72.959 | 71.783 | 89.312 | 2.0120 | 72.851 | 4784 | 1.932 |
+| `rust.wasm.wasmtime` | ok | 5 | 129.751 | 126.430 | 132.409 | 3.5782 | 206.727 | 43420 | 32.461 |
+| `rust.wasm.nwasm` | ok | 5 | 82.389 | 82.165 | 84.568 | 2.2721 | 82.296 | 6184 | 3.147 |
 
 ### `sha512`
 
-SHA-512 over 16 MiB (FIPS 180-4). Part 21 (`amd-avx2-vaes-sha-adx`). Output: `7091519178481951668`.
+SHA-512 over 16 MiB (FIPS 180-4). Part 21 (`amd-avx512ifma-vaes-sha-adx`). Output: `7091519178481951668`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 46.095 | 45.262 | 46.768 | 1.1526 | 45.991 | 1568 | 0.806 |
-| `nurl.native.dispatch-off` | ok | 5 | 45.427 | 44.764 | 47.360 | 1.1359 | 45.332 | 1696 | 0.720 |
-| `nurl.native.march-native` | ok | 5 | 39.991 | 39.887 | 41.496 | 1.0000 | 39.894 | 1692 | 0.697 |
-| `c.native` | ok | 5 | 48.997 | 48.924 | 50.765 | 1.2252 | 48.890 | 1864 | 0.739 |
-| `c.native.march-native` | ok | 5 | 40.911 | 39.712 | 42.835 | 1.0230 | 40.784 | 1828 | 0.732 |
-| `rust.native` | ok | 5 | 48.532 | 48.343 | 51.931 | 1.2136 | 48.426 | 2236 | 0.895 |
-| `rust.native.march-native` | ok | 5 | 41.509 | 41.118 | 43.418 | 1.0380 | 41.408 | 2156 | 0.945 |
-| `nurl.wasm.wasmtime` | ok | 5 | 96.390 | 93.796 | 107.628 | 2.4103 | 148.891 | 42184 | 29.460 |
-| `nurl.wasm.nwasm` | ok | 5 | 73.353 | 71.983 | 78.584 | 1.8342 | 73.197 | 4360 | 3.440 |
-| `c.wasm.wasmtime` | ok | 5 | 94.269 | 90.893 | 96.472 | 2.3573 | 113.363 | 42800 | 7.663 |
-| `c.wasm.nwasm` | ok | 5 | 75.306 | 69.567 | 79.790 | 1.8831 | 75.185 | 5856 | 2.063 |
-| `rust.wasm.wasmtime` | ok | 5 | 100.451 | 94.913 | 111.342 | 2.5119 | 178.320 | 40156 | 32.322 |
-| `rust.wasm.nwasm` | ok | 5 | 70.384 | 69.260 | 77.879 | 1.7600 | 70.241 | 6008 | 3.840 |
+| `nurl.native` | ok | 5 | 16.664 | 16.597 | 17.235 | 1.0000 | 16.613 | 1652 | 0.555 |
+| `nurl.native.dispatch-off` | ok | 5 | 23.666 | 23.609 | 24.100 | 1.4202 | 23.616 | 1652 | 0.564 |
+| `nurl.native.march-native` | ok | 5 | 19.315 | 19.197 | 19.641 | 1.1591 | 19.248 | 1712 | 0.517 |
+| `c.native` | ok | 5 | 31.569 | 31.210 | 31.801 | 1.8944 | 31.515 | 1888 | 0.575 |
+| `c.native.march-native` | ok | 5 | 26.491 | 26.369 | 27.089 | 1.5897 | 26.390 | 1828 | 0.564 |
+| `rust.native` | ok | 5 | 30.623 | 30.511 | 31.278 | 1.8377 | 30.565 | 2220 | 0.733 |
+| `rust.native.march-native` | ok | 5 | 24.698 | 24.645 | 24.914 | 1.4821 | 24.631 | 2148 | 0.787 |
+| `nurl.wasm.wasmtime` | ok | 5 | 51.118 | 49.069 | 60.182 | 3.0676 | 72.494 | 44612 | 16.933 |
+| `nurl.wasm.nwasm` | ok | 5 | 32.486 | 28.636 | 35.347 | 1.9495 | 32.428 | 4308 | 0.933 |
+| `c.wasm.wasmtime` | ok | 5 | 54.718 | 52.489 | 55.030 | 3.2836 | 65.243 | 42204 | 4.049 |
+| `c.wasm.nwasm` | ok | 5 | 38.245 | 37.334 | 41.989 | 2.2951 | 38.164 | 4652 | 1.220 |
+| `rust.wasm.wasmtime` | ok | 5 | 57.528 | 55.261 | 63.594 | 3.4522 | 98.215 | 43556 | 19.713 |
+| `rust.wasm.nwasm` | ok | 5 | 38.504 | 35.466 | 40.023 | 2.3106 | 38.437 | 6044 | 1.897 |
 
 ### `x25519`
 
-1000 chained X25519 scalar mults (RFC 7748). Part 24 (`amd-avx512ifma-vaes-sha-adx`). Output: `6127485567278337128`.
+1000 chained X25519 scalar mults (RFC 7748). Part 24 (`intel-avx512ifma-vaes-sha-adx`). Output: `6127485567278337128`.
 
 | Cell | Status | n | Wall median | Wall min | Wall max | × fastest | CPU median | Peak RSS KiB | Floor median |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `nurl.native` | ok | 5 | 18.993 | 18.357 | 20.510 | 1.0000 | 18.928 | 1576 | 0.600 |
-| `nurl.native.dispatch-off` | ok | 5 | 24.071 | 23.302 | 24.377 | 1.2674 | 24.007 | 1576 | 0.618 |
-| `nurl.native.march-native` | ok | 5 | 20.230 | 19.148 | 20.833 | 1.0651 | 20.155 | 1576 | 0.580 |
-| `c.native` | ok | 5 | 33.213 | 31.853 | 33.359 | 1.7487 | 33.144 | 1824 | 0.607 |
-| `c.native.march-native` | ok | 5 | 31.834 | 31.657 | 32.258 | 1.6761 | 31.708 | 1820 | 0.613 |
-| `rust.native` | ok | 5 | 32.371 | 30.841 | 33.207 | 1.7044 | 32.285 | 2188 | 0.841 |
-| `rust.native.march-native` | ok | 5 | 31.359 | 30.362 | 32.389 | 1.6511 | 31.232 | 2124 | 0.893 |
-| `nurl.wasm.wasmtime` | ok | 5 | 172.502 | 164.471 | 180.060 | 9.0823 | 211.030 | 47840 | 19.054 |
-| `nurl.wasm.nwasm` | ok | 5 | 100.158 | 99.284 | 100.834 | 5.2734 | 100.025 | 5232 | 2.300 |
-| `c.wasm.wasmtime` | ok | 5 | 223.141 | 209.628 | 228.216 | 11.7486 | 244.220 | 51988 | 4.555 |
-| `c.wasm.nwasm` | ok | 5 | 88.683 | 85.874 | 95.940 | 4.6692 | 88.574 | 14092 | 1.472 |
-| `rust.wasm.wasmtime` | ok | 5 | 288.184 | 273.948 | 299.740 | 15.1731 | 344.254 | 51212 | 19.923 |
-| `rust.wasm.nwasm` | ok | 5 | 89.721 | 87.658 | 91.102 | 4.7239 | 89.521 | 15700 | 2.508 |
+| `nurl.native` | ok | 5 | 22.813 | 22.571 | 23.097 | 1.0000 | 22.688 | 1580 | 0.579 |
+| `nurl.native.dispatch-off` | ok | 5 | 27.436 | 27.271 | 27.654 | 1.2026 | 27.371 | 1580 | 0.541 |
+| `nurl.native.march-native` | ok | 5 | 23.637 | 23.389 | 23.666 | 1.0361 | 23.453 | 1580 | 0.577 |
+| `c.native` | ok | 5 | 36.741 | 36.468 | 38.029 | 1.6105 | 36.671 | 1856 | 0.599 |
+| `c.native.march-native` | ok | 5 | 35.837 | 35.645 | 37.379 | 1.5708 | 35.772 | 1836 | 0.667 |
+| `rust.native` | ok | 5 | 35.228 | 35.064 | 35.298 | 1.5442 | 35.037 | 2076 | 0.689 |
+| `rust.native.march-native` | ok | 5 | 34.524 | 34.451 | 34.567 | 1.5133 | 34.379 | 2120 | 0.676 |
+| `nurl.wasm.wasmtime` | ok | 5 | 193.742 | 193.600 | 207.459 | 8.4924 | 230.807 | 48052 | 19.017 |
+| `nurl.wasm.nwasm` | ok | 5 | 66.600 | 66.536 | 71.417 | 2.9193 | 66.516 | 7272 | 1.013 |
+| `c.wasm.wasmtime` | ok | 5 | 258.014 | 250.613 | 272.195 | 11.3097 | 284.848 | 55408 | 4.950 |
+| `c.wasm.nwasm` | ok | 5 | 84.407 | 82.058 | 91.644 | 3.6999 | 84.322 | 15592 | 1.125 |
+| `rust.wasm.wasmtime` | ok | 5 | 301.638 | 300.824 | 322.362 | 13.2219 | 370.168 | 52000 | 24.039 |
+| `rust.wasm.nwasm` | ok | 5 | 82.869 | 82.097 | 85.642 | 3.6325 | 82.615 | 17160 | 1.969 |
 
 ## Compile time
 
@@ -1079,32 +1079,32 @@ Median wall ms of the whole build of each artefact (NURL native: `nurlc` + clang
 
 | Benchmark | `nurl.native` | `nurl.native.march-native` | `nurl.wasm` | `c.native` | `c.native.march-native` | `c.wasm` | `rust.native` | `rust.native.march-native` | `rust.wasm` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| _(floor)_ | _63.045_ | _63.161_ | _38.552_ | _22.460_ | _23.078_ | _28.914_ | _49.413_ | _49.520_ | _81.746_ |
-| `lcg` | 67.637 | 70.422 | 42.969 | 26.959 | 28.364 | 29.472 | 55.775 | 57.052 | 64.963 |
-| `packet_classifier` | 104.699 | 107.174 | 66.950 | 42.401 | 45.027 | 46.373 | 81.493 | 85.740 | 94.692 |
-| `ring_write` | 109.075 | 112.047 | 67.901 | 36.321 | 38.981 | 40.009 | 72.779 | 76.313 | 84.359 |
-| `histogram_bins` | 112.450 | 115.674 | 71.292 | 38.768 | 41.895 | 40.312 | 74.660 | 79.785 | 88.566 |
-| `prefix_scan` | 102.729 | 104.851 | 70.063 | 38.909 | 41.181 | 40.235 | 75.351 | 77.841 | 88.596 |
-| `binary_search` | 115.205 | 120.125 | 68.068 | 36.045 | 38.668 | 40.408 | 76.495 | 79.236 | 88.635 |
-| `sort_window` | 100.472 | 103.109 | 60.821 | 37.668 | 39.303 | 40.464 | 73.643 | 75.600 | 82.340 |
-| `bloom_filter` | 96.612 | 100.771 | 61.762 | 34.462 | 39.243 | 33.796 | 66.669 | 71.936 | 76.246 |
-| `hash_join` | 139.316 | 146.278 | 86.936 | 52.094 | 66.781 | 37.340 | 90.608 | 106.514 | 99.450 |
-| `sieve` | 97.613 | 105.421 | 60.824 | 37.021 | 43.280 | 34.688 | 72.746 | 78.745 | 85.912 |
-| `fib` | 73.284 | 71.435 | 36.248 | 23.697 | 23.868 | 24.393 | 54.396 | 53.302 | 62.710 |
-| `collatz` | 70.094 | 71.771 | 44.037 | 29.483 | 29.171 | 30.887 | 61.558 | 59.274 | 65.539 |
-| `matmul` | 96.852 | 101.822 | 47.867 | 33.072 | 35.912 | 26.515 | 72.458 | 78.538 | 81.175 |
-| `json_parse` | 322.480 | 334.291 | 227.222 | 59.435 | 62.947 | 37.352 | 154.509 | 158.678 | 135.009 |
-| `nbody` | 87.661 | 94.322 | 55.153 | 39.658 | 42.470 | 29.291 | 69.431 | 74.079 | 84.083 |
-| `safe_record_array` | 222.227 | 231.262 | 80.664 | 36.799 | 36.762 | 28.170 | 87.705 | 87.377 | 95.998 |
-| `payload_state_machine` | 183.349 | 230.313 | 104.394 | 44.481 | 53.607 | 40.224 | 90.495 | 93.073 | 104.212 |
-| `captured_closure_queue` | 287.381 | 290.888 | 117.494 | 49.504 | 52.110 | 34.858 | 126.816 | 129.174 | 123.532 |
-| `dynamic_method_mix` | 222.378 | 227.523 | 110.823 | 44.772 | 47.370 | 36.607 | 104.647 | 107.991 | 171.374 |
-| `csv_table_pipeline` | 612.600 | 634.765 | 470.103 | 145.091 | 159.730 | 41.657 | 261.108 | 269.019 | 262.408 |
-| `chacha20` | 594.536 | 560.405 | 755.729 | 64.978 | 79.111 | 42.619 | 119.144 | 130.916 | 128.199 |
-| `poly1305` | 353.787 | 313.272 | 289.000 | 59.488 | 59.877 | 36.963 | 106.415 | 111.587 | 155.436 |
-| `blake2b` | 300.586 | 298.949 | 182.922 | 52.147 | 60.574 | 34.813 | 108.976 | 118.107 | 124.797 |
-| `sha512` | 385.245 | 389.089 | 209.524 | 54.631 | 60.849 | 40.857 | 112.752 | 133.109 | 131.258 |
-| `x25519` | 827.733 | 762.751 | 511.958 | 344.031 | 319.432 | 32.471 | 405.355 | 401.644 | 409.452 |
+| _(floor)_ | _93.388_ | _94.483_ | _72.305_ | _21.540_ | _19.986_ | _24.856_ | _40.143_ | _40.639_ | _50.786_ |
+| `lcg` | 99.416 | 100.284 | 76.574 | 25.403 | 24.415 | 26.794 | 45.752 | 47.726 | 57.822 |
+| `packet_classifier` | 124.054 | 127.021 | 111.805 | 35.156 | 38.077 | 40.314 | 60.340 | 64.075 | 73.407 |
+| `ring_write` | 121.627 | 124.382 | 105.026 | 35.917 | 45.090 | 43.977 | 57.968 | 61.405 | 67.216 |
+| `histogram_bins` | 118.173 | 121.594 | 104.882 | 34.720 | 36.164 | 36.400 | 55.831 | 57.470 | 67.307 |
+| `prefix_scan` | 139.809 | 138.769 | 112.135 | 49.763 | 36.783 | 33.698 | 61.617 | 62.783 | 76.342 |
+| `binary_search` | 116.438 | 117.764 | 90.978 | 27.655 | 27.313 | 27.277 | 52.260 | 54.560 | 63.663 |
+| `sort_window` | 146.059 | 146.048 | 131.017 | 40.025 | 42.171 | 39.740 | 69.467 | 70.787 | 82.082 |
+| `bloom_filter` | 130.139 | 134.084 | 105.886 | 35.602 | 38.313 | 30.791 | 57.601 | 58.935 | 69.721 |
+| `hash_join` | 173.382 | 187.095 | 158.291 | 56.015 | 74.135 | 36.347 | 88.058 | 104.686 | 99.074 |
+| `sieve` | 111.114 | 119.061 | 94.578 | 36.656 | 41.535 | 34.169 | 59.597 | 63.013 | 65.762 |
+| `fib` | 94.581 | 94.047 | 80.684 | 29.977 | 30.842 | 42.501 | 60.508 | 54.214 | 58.741 |
+| `collatz` | 111.450 | 109.844 | 95.032 | 31.885 | 33.558 | 36.174 | 53.356 | 56.057 | 66.815 |
+| `matmul` | 151.335 | 158.893 | 120.616 | 41.905 | 48.023 | 35.670 | 80.019 | 88.344 | 93.849 |
+| `json_parse` | 574.955 | 606.962 | 631.249 | 76.871 | 80.465 | 50.747 | 178.349 | 188.126 | 165.264 |
+| `nbody` | 152.023 | 159.040 | 146.891 | 54.480 | 58.926 | 40.792 | 81.753 | 85.898 | 95.121 |
+| `safe_record_array` | 274.479 | 277.237 | 188.803 | 47.983 | 51.438 | 45.262 | 87.247 | 88.281 | 97.395 |
+| `payload_state_machine` | 208.842 | 224.476 | 158.268 | 44.303 | 46.731 | 37.597 | 79.263 | 81.354 | 88.125 |
+| `captured_closure_queue` | 295.968 | 299.562 | 279.475 | 52.856 | 55.598 | 40.971 | 115.033 | 119.718 | 116.985 |
+| `dynamic_method_mix` | 233.791 | 266.885 | 204.195 | 43.109 | 46.413 | 35.250 | 89.007 | 92.015 | 93.027 |
+| `csv_table_pipeline` | 699.128 | 717.134 | 850.839 | 144.076 | 158.447 | 40.934 | 234.014 | 246.386 | 240.551 |
+| `chacha20` | 467.481 | 387.832 | 316.023 | 53.745 | 55.420 | 34.781 | 85.147 | 91.608 | 96.533 |
+| `poly1305` | 409.571 | 383.553 | 272.546 | 69.076 | 89.766 | 44.813 | 110.838 | 111.185 | 120.896 |
+| `blake2b` | 587.483 | 550.880 | 432.289 | 60.847 | 67.446 | 40.170 | 114.383 | 122.846 | 123.161 |
+| `sha512` | 716.328 | 455.345 | 344.867 | 41.074 | 48.033 | 29.759 | 72.488 | 80.299 | 79.157 |
+| `x25519` | 1047.679 | 921.184 | 654.780 | 421.294 | 371.452 | 26.127 | 465.448 | 442.781 | 475.825 |
 
 ## Artefact size
 
@@ -1114,31 +1114,31 @@ in the JSON (`facts`).
 
 | Benchmark | `nurl.native` | `nurl.native.march-native` | `nurl.wasm` | `c.native` | `c.native.march-native` | `c.wasm` | `rust.native` | `rust.native.march-native` | `rust.wasm` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `lcg` | 15224 / 10800 | 15480 / 11056 | 28397 / 28397 | 6176 / 4520 | 6432 / 4776 | 951944 / 20785 | 4493016 / 337472 | 4493288 / 337744 | 2188649 / 52529 |
-| `packet_classifier` | 15224 / 10800 | 15416 / 10992 | 28323 / 28323 | 6160 / 4488 | 6368 / 4696 | 951967 / 20712 | 4493400 / 337592 | 4493608 / 337800 | 2188561 / 52258 |
-| `ring_write` | 17656 / 12648 | 17848 / 12840 | 28965 / 28965 | 6352 / 4656 | 6504 / 4840 | 952241 / 20784 | 4493416 / 337656 | 4493688 / 337928 | 2188602 / 52341 |
-| `histogram_bins` | 17912 / 12904 | 18488 / 13480 | 29041 / 29041 | 6592 / 4896 | 7216 / 5544 | 952442 / 20867 | 4493680 / 337896 | 4494368 / 338584 | 2188706 / 52421 |
-| `prefix_scan` | 15480 / 11056 | 15544 / 11120 | 28775 / 28775 | 6424 / 4760 | 6520 / 4856 | 953216 / 21146 | 4493648 / 337880 | 4493632 / 337864 | 2188961 / 52694 |
-| `binary_search` | 19376 / 14248 | 19504 / 14376 | 29065 / 29065 | 6744 / 5080 | 6872 / 5208 | 952973 / 21292 | 4494312 / 338528 | 4494472 / 338688 | 2189450 / 53113 |
-| `sort_window` | 18736 / 13608 | 18736 / 13608 | 29338 / 29338 | 6408 / 4744 | 6488 / 4824 | 953514 / 21244 | 4493744 / 337976 | 4493744 / 337976 | 2189059 / 52792 |
-| `bloom_filter` | 17848 / 12840 | 18296 / 13288 | 29206 / 29206 | 6512 / 4816 | 7216 / 5520 | 953506 / 21008 | 4493608 / 337832 | 4493800 / 338024 | 2188820 / 52547 |
-| `hash_join` | 24504 / 19496 | 22008 / 17000 | 31162 / 31162 | 8480 / 6784 | 11200 / 9504 | 960571 / 23024 | 4495792 / 340040 | 4498496 / 342744 | 2191104 / 54796 |
-| `sieve` | 18608 / 13480 | 19376 / 14248 | 28991 / 28991 | 6800 / 5080 | 8144 / 6424 | 953133 / 21565 | 4492848 / 337432 | 4493680 / 338264 | 2188538 / 52371 |
-| `fib` | 15200 / 10736 | 15200 / 10736 | 28285 / 28285 | 6208 / 4520 | 6208 / 4520 | 951872 / 20673 | 4492512 / 337096 | 4492512 / 337096 | 2188159 / 52076 |
-| `collatz` | 15160 / 10736 | 15480 / 11056 | 28307 / 28307 | 6136 / 4472 | 6248 / 4584 | 951985 / 20697 | 4492448 / 337064 | 4492544 / 337160 | 2188174 / 52100 |
-| `matmul` | 18864 / 13736 | 20592 / 15464 | 29238 / 29238 | 6984 / 5232 | 8072 / 6320 | 953716 / 21713 | 4493760 / 338160 | 4494880 / 339280 | 2189277 / 53039 |
-| `json_parse` | 44856 / 36688 | 44984 / 36816 | 49140 / 49140 | 10040 / 7968 | 10056 / 7984 | 1045212 / 29912 | 4507096 / 348808 | 4507096 / 348808 | 2219684 / 77334 |
-| `nbody` | 19952 / 14824 | 20400 / 15272 | 30832 / 30832 | 8112 / 6264 | 8224 / 6376 | 956085 / 22675 | 4494312 / 338936 | 4494808 / 339432 | 2189866 / 53802 |
-| `safe_record_array` | 35504 / 28448 | 35632 / 28576 | 37867 / 37867 | 6872 / 5144 | 7352 / 5624 | 955691 / 21937 | 4494552 / 338512 | 4494600 / 338560 | 2190014 / 53501 |
-| `payload_state_machine` | 29520 / 23232 | 29584 / 23296 | 34972 / 34972 | 7048 / 5280 | 7048 / 5280 | 957949 / 21889 | 4495168 / 339064 | 4495152 / 339048 | 2190215 / 53623 |
-| `captured_closure_queue` | 41040 / 33008 | 41040 / 33008 | 40629 / 40629 | 9120 / 7088 | 9120 / 7088 | 961914 / 23455 | 4500256 / 342056 | 4500240 / 342040 | 2193350 / 55455 |
-| `dynamic_method_mix` | 39872 / 31992 | 39872 / 31992 | 39435 / 39435 | 8872 / 6608 | 8888 / 6624 | 959274 / 22633 | 4498304 / 340856 | 4498304 / 340856 | 2192040 / 54687 |
-| `csv_table_pipeline` | 72736 / 64360 | 73120 / 64744 | 71343 / 71343 | 17232 / 15136 | 18096 / 16000 | 988494 / 30490 | 4505072 / 348480 | 4505824 / 349232 | 2199736 / 62632 |
-| `chacha20` | 48704 / 42024 | 48160 / 41256 | 40900 / 40900 | 7648 / 5928 | 8608 / 6888 | 959571 / 22480 | 4494016 / 338584 | 4494800 / 339368 | 2189790 / 53608 |
-| `poly1305` | 41896 / 34760 | 40752 / 33288 | 36423 / 36423 | 7520 / 5800 | 8096 / 6376 | 957618 / 22299 | 4493824 / 338392 | 4494288 / 338856 | 2189482 / 53289 |
-| `blake2b` | 42424 / 35464 | 43384 / 36424 | 44818 / 44818 | 9072 / 7256 | 9824 / 8008 | 962097 / 23846 | 4496368 / 340872 | 4497440 / 341944 | 2191842 / 55560 |
-| `sha512` | 40032 / 32864 | 39968 / 32800 | 42973 / 42973 | 8368 / 6584 | 8880 / 7096 | 958613 / 23154 | 4495024 / 339536 | 4496160 / 340672 | 2190783 / 54511 |
-| `x25519` | 50016 / 43432 | 50032 / 43496 | 50152 / 50152 | 40312 / 38592 | 34352 / 32664 | 1203726 / 76838 | 4527024 / 371592 | 4521376 / 365944 | 2244463 / 108355 |
+| `lcg` | 20640 / 15200 | 20704 / 15264 | 27032 / 27032 | 6176 / 4520 | 6272 / 4616 | 951944 / 20785 | 4607528 / 337560 | 4607624 / 337656 | 2223162 / 52529 |
+| `packet_classifier` | 20640 / 15200 | 20832 / 15392 | 26910 / 26910 | 6160 / 4488 | 6368 / 4696 | 951967 / 20712 | 4607928 / 337696 | 4608136 / 337904 | 2223074 / 52258 |
+| `ring_write` | 21720 / 16032 | 21976 / 16288 | 27753 / 27753 | 6352 / 4656 | 6536 / 4872 | 952241 / 20784 | 4607952 / 337760 | 4608272 / 338080 | 2223115 / 52341 |
+| `histogram_bins` | 21976 / 16288 | 22616 / 16928 | 27825 / 27825 | 6592 / 4896 | 7216 / 5544 | 952442 / 20867 | 4608232 / 338016 | 4608888 / 338672 | 2223219 / 52421 |
+| `prefix_scan` | 21168 / 15648 | 21168 / 15648 | 27344 / 27344 | 6424 / 4760 | 6520 / 4856 | 953216 / 21146 | 4608184 / 337984 | 4608168 / 337968 | 2223474 / 52694 |
+| `binary_search` | 22936 / 17184 | 22872 / 17120 | 27829 / 27829 | 6744 / 5080 | 6872 / 5208 | 952973 / 21292 | 4608824 / 338616 | 4608984 / 338776 | 2223963 / 53113 |
+| `sort_window` | 22296 / 16544 | 22296 / 16544 | 27457 / 27457 | 6408 / 4744 | 6488 / 4824 | 953514 / 21244 | 4608280 / 338080 | 4608280 / 338080 | 2223572 / 52792 |
+| `bloom_filter` | 21912 / 16224 | 22168 / 16480 | 27952 / 27952 | 6512 / 4816 | 6816 / 5120 | 953506 / 21008 | 4608136 / 337936 | 4608232 / 338032 | 2223333 / 52547 |
+| `hash_join` | 28696 / 23008 | 26200 / 20512 | 30311 / 30311 | 8480 / 6784 | 11200 / 9504 | 960571 / 23024 | 4610328 / 340144 | 4613016 / 342832 | 2225617 / 54796 |
+| `sieve` | 22232 / 16480 | 22936 / 17184 | 27817 / 27817 | 6800 / 5080 | 8144 / 6424 | 953133 / 21565 | 4607384 / 337536 | 4608248 / 338400 | 2223051 / 52371 |
+| `fib` | 20616 / 15136 | 20616 / 15136 | 26920 / 26920 | 6208 / 4520 | 6208 / 4520 | 951872 / 20673 | 4607048 / 337200 | 4607048 / 337200 | 2222672 / 52076 |
+| `collatz` | 20576 / 15136 | 20896 / 15456 | 26894 / 26894 | 6136 / 4472 | 6248 / 4584 | 951985 / 20697 | 4606984 / 337168 | 4607080 / 337264 | 2222687 / 52100 |
+| `matmul` | 22424 / 16672 | 24152 / 18400 | 28038 / 28038 | 6984 / 5232 | 8072 / 6320 | 953716 / 21713 | 4608288 / 338264 | 4609408 / 339384 | 2223790 / 53039 |
+| `json_parse` | 57312 / 47520 | 58272 / 48480 | 56575 / 56575 | 10040 / 7968 | 10056 / 7984 | 1045212 / 29912 | 4621744 / 348848 | 4621744 / 348848 | 2255384 / 78384 |
+| `nbody` | 23448 / 17696 | 23512 / 17760 | 29740 / 29740 | 8112 / 6264 | 8256 / 6408 | 956085 / 22675 | 4608848 / 339040 | 4608896 / 339088 | 2224379 / 53802 |
+| `safe_record_array` | 37456 / 30032 | 37712 / 30288 | 29746 / 29746 | 6872 / 5144 | 7384 / 5656 | 955691 / 21937 | 4609072 / 338600 | 4609296 / 338824 | 2224527 / 53501 |
+| `payload_state_machine` | 33160 / 26296 | 33160 / 26296 | 30298 / 30298 | 7048 / 5280 | 7048 / 5280 | 957949 / 21889 | 4609688 / 339152 | 4609672 / 339136 | 2224728 / 53623 |
+| `captured_closure_queue` | 43168 / 34784 | 43168 / 34784 | 38072 / 38072 | 9120 / 7088 | 9152 / 7120 | 961914 / 23455 | 4614776 / 342144 | 4614760 / 342128 | 2227863 / 55455 |
+| `dynamic_method_mix` | 41536 / 33312 | 41536 / 33312 | 37153 / 37153 | 8872 / 6608 | 8888 / 6624 | 959274 / 22633 | 4612816 / 340944 | 4612816 / 340944 | 2226569 / 54703 |
+| `csv_table_pipeline` | 82920 / 73392 | 83368 / 73840 | 74690 / 74690 | 17232 / 15136 | 18096 / 16000 | 988494 / 30490 | 4619592 / 348568 | 4620344 / 349320 | 2234265 / 62648 |
+| `chacha20` | 52200 / 44848 | 46280 / 38704 | 35956 / 35956 | 7648 / 5928 | 8320 / 6600 | 959571 / 22480 | 4608568 / 338704 | 4609192 / 339328 | 2224303 / 53608 |
+| `poly1305` | 45544 / 37776 | 45872 / 37776 | 31758 / 31758 | 7520 / 5800 | 7536 / 5816 | 957618 / 22299 | 4608376 / 338512 | 4608424 / 338560 | 2223995 / 53289 |
+| `blake2b` | 54808 / 46928 | 53936 / 45712 | 38337 / 38337 | 9072 / 7256 | 9232 / 7416 | 962097 / 23846 | 4610904 / 340976 | 4611816 / 341888 | 2226355 / 55560 |
+| `sha512` | 63440 / 55248 | 58768 / 50256 | 39596 / 39596 | 8368 / 6584 | 9872 / 8088 | 958613 / 23154 | 4609536 / 339624 | 4611024 / 341112 | 2225296 / 54511 |
+| `x25519` | 53280 / 46064 | 53360 / 46192 | 44869 / 44869 | 40312 / 38592 | 34456 / 32736 | 1203726 / 76838 | 4641624 / 371760 | 4635528 / 365664 | 2278981 / 108355 |
 
 ## wasm module facts
 
@@ -1149,10 +1149,10 @@ one that `packages/nwasm` replaces with inline instructions at every direct call
 
 | Benchmark | Module | Defined functions | target_features | nwasm inline |
 |---|---|---:|---|---|
-| `lcg` | nurl | 89 | — | — |
+| `lcg` | nurl | 88 | — | — |
 | `lcg` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `lcg` | rust | 218 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `packet_classifier` | nurl | 89 | — | — |
+| `packet_classifier` | nurl | 88 | — | — |
 | `packet_classifier` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `packet_classifier` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
 | `ring_write` | nurl | 93 | — | — |
@@ -1161,16 +1161,16 @@ one that `packages/nwasm` replaces with inline instructions at every direct call
 | `histogram_bins` | nurl | 93 | — | — |
 | `histogram_bins` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `histogram_bins` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `prefix_scan` | nurl | 90 | — | — |
+| `prefix_scan` | nurl | 88 | — | — |
 | `prefix_scan` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `prefix_scan` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `binary_search` | nurl | 94 | — | — |
+| `binary_search` | nurl | 93 | — | — |
 | `binary_search` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `binary_search` | rust | 223 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `sort_window` | nurl | 94 | — | — |
+| `sort_window` | nurl | 89 | — | — |
 | `sort_window` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `sort_window` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `bloom_filter` | nurl | 94 | — | — |
+| `bloom_filter` | nurl | 93 | — | — |
 | `bloom_filter` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `bloom_filter` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
 | `hash_join` | nurl | 94 | — | — |
@@ -1179,49 +1179,49 @@ one that `packages/nwasm` replaces with inline instructions at every direct call
 | `sieve` | nurl | 93 | — | — |
 | `sieve` | c | 49 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `sieve` | rust | 219 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `fib` | nurl | 90 | — | — |
+| `fib` | nurl | 89 | — | — |
 | `fib` | c | 47 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `fib` | rust | 218 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `collatz` | nurl | 89 | — | — |
+| `collatz` | nurl | 88 | — | — |
 | `collatz` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `collatz` | rust | 217 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `matmul` | nurl | 94 | — | — |
+| `matmul` | nurl | 93 | — | — |
 | `matmul` | c | 49 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `matmul` | rust | 220 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `json_parse` | nurl | 160 | — | — |
+| `json_parse` | nurl | 167 | — | — |
 | `json_parse` | c | 89 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
-| `json_parse` | rust | 292 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
+| `json_parse` | rust | 293 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
 | `nbody` | nurl | 94 | — | — |
 | `nbody` | c | 46 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `nbody` | rust | 217 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `safe_record_array` | nurl | 115 | — | — |
+| `safe_record_array` | nurl | 98 | — | — |
 | `safe_record_array` | c | 49 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `safe_record_array` | rust | 221 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `payload_state_machine` | nurl | 107 | — | — |
+| `payload_state_machine` | nurl | 100 | — | — |
 | `payload_state_machine` | c | 50 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `payload_state_machine` | rust | 222 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `captured_closure_queue` | nurl | 132 | — | — |
+| `captured_closure_queue` | nurl | 122 | — | — |
 | `captured_closure_queue` | c | 58 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `captured_closure_queue` | rust | 235 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `dynamic_method_mix` | nurl | 129 | — | — |
+| `dynamic_method_mix` | nurl | 119 | — | — |
 | `dynamic_method_mix` | c | 60 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `dynamic_method_mix` | rust | 232 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `csv_table_pipeline` | nurl | 149 | — | __m3_crt ×1 |
+| `csv_table_pipeline` | nurl | 141 | — | __m3_crt ×1 |
 | `csv_table_pipeline` | c | 58 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `csv_table_pipeline` | rust | 229 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `chacha20` | nurl | 108 | — | — |
+| `chacha20` | nurl | 99 | — | — |
 | `chacha20` | c | 49 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `chacha20` | rust | 219 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `poly1305` | nurl | 109 | — | __m3_crt ×1 |
+| `poly1305` | nurl | 102 | — | __m3_crt ×1 |
 | `poly1305` | c | 50 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | __m3_crt ×1 |
 | `poly1305` | rust | 220 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | __m3_rust ×1 |
-| `blake2b` | nurl | 111 | — | — |
+| `blake2b` | nurl | 103 | — | — |
 | `blake2b` | c | 50 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `blake2b` | rust | 221 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `sha512` | nurl | 118 | — | — |
+| `sha512` | nurl | 107 | — | — |
 | `sha512` | c | 50 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | — |
 | `sha512` | rust | 221 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | — |
-| `x25519` | nurl | 111 | — | __m3_crt ×1 |
+| `x25519` | nurl | 99 | — | __m3_crt ×1 |
 | `x25519` | c | 48 | `+bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +sign-ext` | __m3_crt ×1 |
 | `x25519` | rust | 219 | `+bulk-memory +bulk-memory-opt +call-indirect-overlong +extended-const +multivalue +mutable-globals +nontrapping-fptoint +reference-types +sign-ext` | __m3_rust ×1 |
 
