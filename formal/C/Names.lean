@@ -78,7 +78,7 @@ theorem get_ins (n : Nat) (v : α) (n' : Nat) : ∀ (t : NTree α) (k k' : Nat),
     · subst h; simp
     · have : Nat.beq n n' = false := by
         rw [Bool.eq_false_iff]; exact fun e => h (Nat.eq_of_beq_eq_true e).symm
-      simp only [this, h, if_false]
+      simp only [this, h, ite_false]
       cases Nat.beq (k' % 2) 1 <;> rfl
   | .node m w l r, k, k', hk => by
     rw [ins_node]
@@ -90,7 +90,7 @@ theorem get_ins (n : Nat) (v : α) (n' : Nat) : ∀ (t : NTree α) (k k' : Nat),
       · subst h; simp
       · have : Nat.beq m n' = false := by
           rw [Bool.eq_false_iff]; exact fun e => h (Nat.eq_of_beq_eq_true e).symm
-        simp only [this, h, if_false]
+        simp only [this, h, ite_false]
     | false =>
       have hne : m ≠ n := fun e => by subst e; simp at hmn
       cases hmn' : Nat.beq m n' with
@@ -106,7 +106,7 @@ theorem get_ins (n : Nat) (v : α) (n' : Nat) : ∀ (t : NTree α) (k k' : Nat),
           cases hb : Nat.beq (k' % 2) 1 <;> simp only [get, hmn', hb, ihl, ihr]
         · have ihl := get_ins n v n' l (k / 2) (k' / 2) (fun e => absurd e h)
           have ihr := get_ins n v n' r (k / 2) (k' / 2) (fun e => absurd e h)
-          simp only [h, if_false] at ihl ihr ⊢
+          simp only [h, ite_false] at ihl ihr ⊢
           cases hb : Nat.beq (k % 2) 1 <;> cases hb' : Nat.beq (k' % 2) 1 <;>
             simp only [get, hmn', hb', ihl, ihr]
 

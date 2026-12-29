@@ -187,7 +187,7 @@ theorem wrap_ok : FnOK P wrap := by
     by simpa only [isOutRegion_nil (show wrap.thruOn = [] from rfl)] using (D_end sig_noRootb).2.2,
     fun _ hp => by cases hp⟩
   · simp [wrap] at hj; subst hj; exact wrap_keeps
-  · intro pt hpt; simp [wrap] at hpt; subst hpt; simp [Ty.ok, Ty.owning, Ty.viewsFlat]
+  · intro pt hpt; simp [wrap] at hpt; subst hpt; simp [Ty.ok, Ty.owning]
   · refine ⟨fun i hi hs hd => ?_, fun i hi b hb _ => ?_, fun _ hd => ?_⟩
     · simp [wrap] at hi; subst hi; simp [wrap, Ty.holdsDtor] at hd
     · simp [wrap] at hi; subst hi; simp [wrap] at hb
@@ -233,7 +233,7 @@ def K4 : Ctx := setE K2 2 (ghostE .int 0)
 def Ew : Entry := ⟨.prod .int (.vec .int), .own, true, [], [], false, false, false, false⟩
 
 theorem callRes_eq : callRes K4 wrap [0] = Ew := by
-  simp [callRes, wrap, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
+  simp [callRes, wrap, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
     argNames, nameDeps, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, Ew, Ea]
 
 theorem K4_noRootb : NoRootb K4 :=

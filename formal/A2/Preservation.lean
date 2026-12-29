@@ -293,7 +293,7 @@ theorem ThruCanDo.spared {Γ : Ctx} {r : Var} {Er : Entry} {e : Eff} (hEr : Γ r
   rcases h with h | ⟨_, _, rfl⟩ | ⟨_, _, hle, _⟩
   · exact RegionSpared.of_ne hEr (fun hr => by have := h.ownSlot; rw [hr] at this; cases this) _ _
   · exact fun _ => rfl
-  · exact fun _ => by cases e <;> simp_all [Eff.kills, Eff.le, Eff.leb]
+  · exact fun _ => by cases e <;> simp_all
 
 /-- `StmtT.editB`'s context: every binding keeps its mode and type, and every
     borrowed parameter its entry. -/
@@ -1847,7 +1847,7 @@ theorem MInv.revive {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : Entry}
     · subst hwx
       simp only [setE, upd_same, Option.some.injEq] at hw; subst hw
       refine ⟨⟨true, some v⟩, hsl, hok0, ?_, fun _ => ⟨howning, fun T hT => ?_, fun _ => ⟨v, rfl, hvs⟩⟩,
-        fun h => by simp [Entry.revive, hos] at h⟩
+        fun h => by simp at h⟩
       · simp [Entry.revive, hmo, Mode.ownSlot]
       · cases hT; exact hwfv
     · simp only [setE, upd_ne _ _ hwx] at hw; exact hi.slot w E hw
@@ -2244,7 +2244,7 @@ theorem SlotOK.keepRoots {m m1 : Mem} {E : Entry} {sl : Slot} (hs : SlotOK m E s
     · obtain ⟨hown, hwf, hv⟩ := h2 ho
       refine ⟨hown, hwf, fun hl => ?_⟩
       obtain ⟨T, hT, hvs⟩ := hv hl
-      exact ⟨T, hT, hvs.keep (hb := BlkLe.of_eq hb) fun h hh => (hk' h (by simp [Entry.vdeps, ho, hh])).1⟩
+      exact ⟨T, hT, hvs.keep (hb := BlkLe.of_eq hb) fun h hh => (hk' h (by simp [Entry.vdeps, hh])).1⟩
     · obtain ⟨v, hv, hok⟩ := h3 ho hl
       have hos := SlotOK.ownSlot_false h1 ho
       exact ⟨v, hv, hok.keep (fun dep hd => hk' dep (by simp [Entry.vdeps, hos, hd]))
@@ -2461,7 +2461,7 @@ theorem MInv.unwind0 {m m1 : Mem} {Γ : Ctx} {F : List Var} {x : Var} {k : Stmt}
     · rw [hwx, hux] at hw; cases hw
       rw [hwx]
       refine ⟨⟨true, some v0⟩, hsl, hok0, ?_, fun _ => ⟨howning, fun T hT => ?_,
-        fun _ => ⟨v0, rfl, hvs1⟩⟩, fun h => by simp [Entry.revive, hos] at h⟩
+        fun _ => ⟨v0, rfl, hvs1⟩⟩, fun h => by simp at h⟩
       · simp [Entry.revive, hmo, Mode.ownSlot]
       · cases hT; exact hwfv
     · obtain ⟨_, E0, h0, hc⟩ := unwindCtx_cases hw hwx
@@ -3556,7 +3556,7 @@ theorem CtxRel.keepPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) 
       obtain ⟨Ew, h1, h2, h3, h4, h5⟩ := hys _ hw
       exact hanch.noRoot h1 (by rw [h2]; simp) h3 h4 h5.1 hp hm d hd rfl
     have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
-    simp only [A2.keepPre, if_neg hpy, hp, Option.map_some, Option.some.injEq]
+    simp only [A2.keepPre, ite_eq_right hpy, hp, Option.map_some, Option.some.injEq]
     unfold Entry.moveAllL
     rw [rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; rw [hos]; exact List.mem_append_left _ hd),
       rootToL_of_not fun d hd => hno d (by unfold Entry.vdeps; exact List.mem_append_right _ hd)]
@@ -3577,7 +3577,7 @@ theorem CtxRel.arcPre {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F V) {
       hanch.noRoot hy (by rw [hym]; simp) hyF hyV hend.1 hp hm d hd
     have hos : Ep.mode.ownSlot = false := by rw [hm]; rfl
     show (if p = y then _ else _) = _
-    rw [if_neg hpy, hp]
+    rw [ite_eq_right hpy, hp]
     simp only [Option.map_some, Option.some.injEq]
     apply Entry.arcTo_of_not
     exact Entry.hitsMem_false fun d hd hr => absurd hr (hno d (by unfold Entry.vdeps; rw [hos]; exact hd))
@@ -4116,7 +4116,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             exact absurd hmp hnrb
           · simp only [setE, upd_ne _ _ hpx] at hp
             refine ((hanch1 p Ep hp hmp).setE_none hx1 _).anti fun v hv => ?_
-            simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
+            simp only [Stmt.killVars, List.mem_cons] at hv ⊢
             first | (rcases hv with h | h <;> simp [h] <;> done) | (simp_all; done) | (rcases hv with h | h | h | h | h <;> simp_all [Expr.vars] <;> done)
       · refine ⟨fun v Ev hv _ => ?_, fun v Ev hv hvs => ?_,
           (post.rel.dkeep.mono (fun _ _ h => by cases h)).setE
@@ -4412,7 +4412,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
     have hanchS := hi.leafAnchS rfl
     have hgo : ∀ {m1 : Mem} {v : Val}, TakeVal m y v m1 →
         RhsPost m m1 Γ Γ1 F ∧ Pushed m1 Γ1 t v D := fun htk =>
-      push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars, Edit.vars]) h) hpa htk
+      push_take hi.toMInv hanch hy hly htyy (fun h => NoHeld.of_anchS hanchS (by simp [Stmt.killVars]) h) hpa htk
     have fin : ∀ {m1 m' : Mem} {v : Val}, TakeVal m y v m1 →
         MInv m' (setE (kill .realloc t.holdsView x Γ1) x (pushE y x Ey { Ex1 with held := Ex1.held ++ ownHeld true t D, heldFresh := Ex1.heldFresh && !t.holdsView })) →
         m'.nv = m1.nv → Covers m' → (∀ v, v ≠ x → m'.st v = m1.st v) →
@@ -4817,7 +4817,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             rw [h] at hp; simp [setE] at hp; rw [← hp] at hmp; exact hnrb hmp
           simp only [setE, upd_ne _ _ hpx] at hp
           exact post.rel.rootb_back hp hmp
-        · simp only [Stmt.killVars, Expr.vars, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hv ⊢
+        · simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
           rcases hv with h | h | h | h <;> simp [h]
         · have hyD := hD y (by simp [Stmt.killVars])
           have hN := (hcw y _ _ hyD hT).1
@@ -5108,7 +5108,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
           · simp only [List.mem_singleton] at h; simp [Stmt.vars, h]) trivial trivial trivial
       obtain ⟨Γ', ht', hi', hnv, hk, hfz, Z', hz', hzk, hcty⟩ := ih hpu hcd hi0 (Step.push htk hT hc hd) Z
         (hz.restmt rfl rfl (fun v hv => by
-          simp only [Stmt.killVars, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hv ⊢
+          simp only [Stmt.killVars, List.mem_cons, List.not_mem_nil, or_false] at hv ⊢
           rcases hv with h | h <;> simp [h]) (fun c hc => by simp [Stmt.catchFrames] at hc))
       -- (AGORA-374: the reordering is typed in `Δ`, the push's outcome, which the
       -- rule asks to depend on `x` inside no element by its index; what the push
@@ -5236,7 +5236,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
                   simp only [List.mem_singleton] at hv; simp [Stmt.killVars, hv])
               (fun q Eq hq hmq hqs => hi'.anch q Eq hq hmq hqs) p E hp hm
               (fun h => hps (by simp [Stmt.spine, h]))).anti fun v hv => by
-                simp only [Stmt.killVars, List.mem_cons, List.mem_append, List.mem_singleton] at hv ⊢
+                simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
                 rcases hv with h | h <;> simp [h]
           spineNd := by simp only [Stmt.spine, List.nodup_cons]; exact ⟨hxsp', hi'.spineNd⟩
           spineDom := fun v hv => by
@@ -5399,7 +5399,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
                   simp only [List.mem_singleton] at hv; simp [Stmt.killVars, hv])
               (fun q Eq hq hmq hqs => hi'.anch q Eq hq hmq hqs) p E hp hm
               (fun h => hps (by simp [Stmt.spine, h]))).anti fun v hv => by
-                simp only [Stmt.killVars, List.mem_cons, List.mem_append, List.mem_singleton] at hv ⊢
+                simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
                 rcases hv with h | h <;> simp [h]
           spineNd := by simp only [Stmt.spine, List.nodup_cons]; exact ⟨hxsp', hi'.spineNd⟩
           spineDom := fun v hv => by
@@ -5476,7 +5476,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
                   simp only [List.mem_singleton] at hv; simp [Stmt.killVars, hv])
               (fun q Eq hq hmq hqs => hi'.anch q Eq hq hmq hqs) p E hp hm
               (fun h => hps (by simp [Stmt.spine, h]))).anti fun v hv => by
-                simp only [Stmt.killVars, List.mem_cons, List.mem_append, List.mem_singleton] at hv ⊢
+                simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
                 rcases hv with h | h <;> simp [h]
           spineNd := by simp only [Stmt.spine, List.nodup_cons]; exact ⟨hxsp', hi'.spineNd⟩
           spineDom := fun v hv => by
@@ -6115,7 +6115,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
                 simp only [List.mem_singleton] at hv; simp [Stmt.killVars, hv])
               (fun q' Eq hq' hmq' hqs' => hi'.anch q' Eq hq' hmq' hqs') q E hq hmq
               (fun h => hqs (by simp [Stmt.spine, h]))).anti fun v hv => by
-                simp only [Stmt.killVars, List.mem_cons, List.mem_append, List.mem_singleton] at hv ⊢
+                simp only [Stmt.killVars, List.mem_cons, List.mem_append] at hv ⊢
                 rcases hv with h | h <;> simp [h]
           spineNd := by simp only [Stmt.spine, List.nodup_cons]; exact ⟨hpsp', hi'.spineNd⟩
           spineDom := fun v hv => by

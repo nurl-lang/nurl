@@ -149,7 +149,7 @@ theorem sharedPay_eq (tyls : List (List W)) (t : W) :
         · rename_i hl e; cases e
           cases (name == t)
           · rfl
-          · dsimp only [cond_true]
+          · dsimp only [Bool.cond_true]
             split
             · rename_i e; cases e; exact (hl _ _ _ _ _ _ rfl).elim
             · rfl
@@ -185,7 +185,7 @@ theorem boxStdB_eq (tyls : List (List W)) (t : W) :
       · rename_i hl e; cases e
         cases (name == t)
         · rfl
-        · dsimp only [cond_true]
+        · dsimp only [Bool.cond_true]
           split
           · rename_i e; cases e; exact (hl _ _ _ _ _ rfl).elim
           · rfl

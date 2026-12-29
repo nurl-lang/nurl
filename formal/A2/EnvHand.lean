@@ -624,9 +624,9 @@ theorem handRel_tail {Γ : Ctx} {X : List Var} {Γ0d Γ0s : Ctx} {fd fs' : Fn} {
       | inp =>
         simp only [callPostAux, hfd, List.contains_nil, Bool.false_eq_true, false_and, ↓reduceIte]
         by_cases hc : fs'.thruOn.contains i = true ∧ fs'.thruPart.contains i = true
-        · rw [if_pos hc]
+        · rw [ite_eq_left hc]
           exact ih zs (i + 1) _ _ hz' hT' (h.killS _ _ _ (hT 0 a rfl (by simpa using hc.1) (by simpa using hc.2)))
-        · rw [if_neg hc]; exact ih zs (i + 1) Γd Γs hz' hT' h
+        · rw [ite_eq_right hc]; exact ih zs (i + 1) Γd Γs hz' hT' h
       | sink =>
         obtain ⟨hX, hEq, hnf, _, _, hfix⟩ := hz ((.sink, t), a) (by simp) rfl
         simp only [callPostAux]
@@ -1372,7 +1372,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     intro a ha hty d hd hb
     -- (AGORA-1095: `callcE`'s `NoRepl`)
     refine hnr d (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨a, ha, ?_⟩, by simpa using hb⟩)
-    rw [if_neg hty]
+    rw [ite_eq_right hty]
     exact List.mem_filter.mpr ⟨hd, RSetup.isName_of_bound hb⟩
   have hmutD : ∀ d ∈ mutNames (kill .replace false c Γ) (c :: zs), d.kind.bound ≠ .none ∧
       ∃ a ∈ c :: zs, (argE (kill .replace false c Γ) a).ty ≠ .int ∧ d ∈ (argE (kill .replace false c Γ) a).vdeps := by

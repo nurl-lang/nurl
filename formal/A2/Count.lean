@@ -331,7 +331,7 @@ theorem sweepBlkD_pay {R : Val → Prop} {B : Nat → Option Blk} {k : Nat} {bl 
   split
   · exact ⟨bl, hk, rfl⟩
   · next hr =>
-    rw [if_pos (h.resolve_left hr), hk]
+    rw [ite_eq_left (h.resolve_left hr), hk]
     exact ⟨bl.mark, rfl, rfl⟩
 
 /-- **AGORA-1158 (S3), the marking sweep: a block is in the swept store

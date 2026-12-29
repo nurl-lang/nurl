@@ -228,7 +228,7 @@ theorem subD_kept {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base
   have h0 := h.plain.sOK
   have key : ∀ v, isRegionIdx fn v = true →
       keptRen fn args base (some (j, u, sv)) v = callRen fn.params args base v := by
-    intro v hv; simp only [keptRen]; rw [if_neg]; rintro rfl; rw [isRegionIdx_keep] at hv; cases hv
+    intro v hv; simp only [keptRen]; rw [ite_eq_right]; rintro rfl; rw [isRegionIdx_keep] at hv; cases hv
   unfold RSetup.subD
   cases h0i : (callS Γ F fn args base x none).inv d.root with
   | none =>
@@ -252,7 +252,7 @@ theorem subD_kept {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args base
       have hKi : (callS Γ F fn args base x (some (j, u, sv))).inv d.root = some v := by
         rw [← hρK]; exact RSetup.inv_ρ hK v
       rw [hKi]; rfl
-    · rw [if_neg hp]
+    · rw [ite_eq_right hp]
       cases hKi : (callS Γ F fn args base x (some (j, u, sv))).inv d.root with
       | none => rfl
       | some w =>
@@ -280,7 +280,7 @@ theorem liftE_kept {j : Nat} {u : Ty} {sv : Var} (v : Var) {E : Entry}
   have hr : ∀ D : List Dep, (∀ d ∈ D, d.root ≠ keepIdx fn j) →
       rds (callS Γ F fn args base x (some (j, u, sv))).ρ D = rds (callS Γ F fn args base x none).ρ D := by
     intro D hD; unfold rds; apply List.map_congr_left; intro d hd
-    simp only [Dep.ren, callS, keptRen]; rw [if_neg (hD d hd)]
+    simp only [Dep.ren, callS, keptRen]; rw [ite_eq_right (hD d hd)]
   have hp := hr E.path (fun d hd => hE d (List.mem_append_left _ hd))
   have hh := hr E.held (fun d hd => hE d (List.mem_append_right _ hd))
   have hm := hr (memDeps E.held) (fun d hd => hE d (List.mem_append_right _ (List.mem_filter.mp hd).1))
@@ -334,7 +334,7 @@ theorem canon_kept_ne {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args 
         unfold callRen; rw [keepIdx_param]; exact Nat.le_add_right _ _
       have hxne : (callS Γ F fn args base x none).ρ (keepIdx fn j) ≠ x := fun e => by
         rw [e] at hge; have := vlt hxlt; omega
-      rw [callS_Φ, if_neg (fun ⟨w, hw⟩ => h.keep_notRen w hw), setE_ne hxne, h.post_none_ge hge]; rfl
+      rw [callS_Φ, ite_eq_right (fun ⟨w, hw⟩ => h.keep_notRen w hw), setE_ne hxne, h.post_none_ge hge]; rfl
     · have hρ : (callS Γ F fn args base x (some (j, u, sv))).ρ v = (callS Γ F fn args base x none).ρ v := by
         show keptRen fn args base (some (j, u, sv)) v = callRen fn.params args base v
         simp [keptRen, hvk]
@@ -357,8 +357,8 @@ theorem canon_kept_ne {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args 
       rcases keptRen_cases fn args base (some (j, u, sv)) w with ⟨_, hr⟩ | ⟨_, _, _, he, rfl, hr⟩
       · exact hny w (by rw [← hw]; exact hr.symm)
       · cases he; exact hy (by rw [← hw]; exact hr)
-    rw [RSetup.canon_frame _ hnyK, callS_Φ, callS_Φ, if_neg (fun ⟨w, hw⟩ => hnyK w hw),
-      if_neg (fun ⟨w, hw⟩ => hny w hw)]
+    rw [RSetup.canon_frame _ hnyK, callS_Φ, callS_Φ, ite_eq_right (fun ⟨w, hw⟩ => hnyK w hw),
+      ite_eq_right (fun ⟨w, hw⟩ => hny w hw)]
 
 /-- **At the kept view, the kept call's context has the ghost, lifted**: a
     live view of the kept parameter's slot. -/
@@ -403,7 +403,7 @@ theorem canon_plain_sv {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args
     · have hvl : v < args.length := by rw [h.len]; exact (List.getElem?_eq_some_iff.mp hvp).1
       exact hsva (by rw [← hav]; simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hvl])
     · cases hk
-  rw [RSetup.canon_frame _ hny, callS_Φ, if_neg (fun ⟨v, hv⟩ => hny v hv), setE_ne hsvx, hE]
+  rw [RSetup.canon_frame _ hny, callS_Φ, ite_eq_right (fun ⟨v, hv⟩ => hny v hv), setE_ne hsvx, hE]
   exact ⟨E.clean, rfl, by rw [clean_mode, hm], by rw [clean_ty, ht]⟩
 
 /-- **Nothing depends on the kept view** in the kept call's context: the

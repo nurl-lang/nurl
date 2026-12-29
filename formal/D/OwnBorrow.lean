@@ -106,7 +106,7 @@ theorem rhs_bor_own {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : En
     intro t w hw ht
     rcases ht with rfl | ⟨s, rfl⟩ <;> cases hw <;> rfl
   have hpop : ∀ {y : Var} {E : Entry} {t : Ty}, (popE y E t).mode = .bor → t = .int ∨ ∃ s, t = .slice s := by
-    intro y E t h; cases t <;> simp_all [popE, intE]
+    intro y E t h; cases t <;> simp_all [popE]
   have hcomp : ∀ {E : Entry} {t : Ty}, (compE E t).mode = .bor → t = .int ∨ ∃ s, t = .slice s := by
     intro E t h; cases t <;> simp_all [compE, intE]
   have hslot : ∀ {y : Var} {E : Entry} {w : Val}, Γ y = some E → E.live = true → E.mode ≠ .dyn → E.mode.ownSlot = false →

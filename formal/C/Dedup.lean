@@ -219,16 +219,16 @@ theorem CtxT.get_setGo {β : Type} : ∀ (fuel : Nat) (t : CtxT β) (n m : Nat) 
       | empty =>
         rw [CtxT.get_mkNode]
         by_cases hm : m = 0
-        · subst hm; simp [CtxT.get_empty, CtxT.get_node]
+        · subst hm; simp [CtxT.get_node]
         · have hm0 : (m == 0) = false := by simpa using hm
           simp only [CtxT.get_empty, CtxT.get_node, hm0, Bool.false_eq_true, ↓reduceIte, hm]
           split <;> rfl
       | node val l r =>
         rw [CtxT.get_mkNode]
         by_cases hm : m = 0
-        · subst hm; simp [CtxT.get_empty, CtxT.get_node]
+        · subst hm; simp [CtxT.get_node]
         · have hm0 : (m == 0) = false := by simpa using hm
-          simp only [CtxT.get_empty, CtxT.get_node, hm0, Bool.false_eq_true, ↓reduceIte, hm]
+          simp only [CtxT.get_node, hm0, Bool.false_eq_true, ↓reduceIte, hm]
     · have hn0 : (n == 0) = false := by simpa using hn
       simp only [hn0, Bool.false_eq_true, ↓reduceIte]
       have hlt : (n - 1) / 2 < fuel := by omega
@@ -239,7 +239,7 @@ theorem CtxT.get_setGo {β : Type} : ∀ (fuel : Nat) (t : CtxT β) (n m : Nat) 
         | empty =>
           cases v with
           | none =>
-            simp only [CtxT.get_empty, CtxT.get_node]; split <;> rfl
+            simp only [CtxT.get_empty]; split <;> rfl
           | some e =>
             rw [CtxT.get_mkNode]
             by_cases hm : m = 0
@@ -250,31 +250,31 @@ theorem CtxT.get_setGo {β : Type} : ∀ (fuel : Nat) (t : CtxT β) (n m : Nat) 
                 simp only [CtxT.get_empty, CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
                 rw [CtxT.get_setGo fuel .empty ((n - 1) / 2) ((m - 1) / 2) (some e) hlt]
                 have heq : ((m - 1) / 2 = (n - 1) / 2) ↔ (m = n) := by omega
-                simp [heq, CtxT.get_empty, CtxT.get_node]
+                simp [heq, CtxT.get_empty]
               · have hmpb : (m % 2 == 1) = false := by simpa using hmp
                 have hne : m ≠ n := by omega
                 simp [CtxT.get_empty, CtxT.get_node, hm0, hmpb, hne]
         | node val l r =>
           rw [CtxT.get_mkNode]
           by_cases hm : m = 0
-          · subst hm; simp [CtxT.get_empty, CtxT.get_node, Ne.symm hn]
+          · subst hm; simp [CtxT.get_node, Ne.symm hn]
           · have hm0 : (m == 0) = false := by simpa using hm
             by_cases hmp : m % 2 = 1
             · have hmpb : (m % 2 == 1) = true := by simpa using hmp
-              simp only [CtxT.get_empty, CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
+              simp only [CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
               rw [CtxT.get_setGo fuel l ((n - 1) / 2) ((m - 1) / 2) v hlt]
               have heq : ((m - 1) / 2 = (n - 1) / 2) ↔ (m = n) := by omega
               simp [heq]
             · have hmpb : (m % 2 == 1) = false := by simpa using hmp
               have hne : m ≠ n := by omega
-              simp [CtxT.get_empty, CtxT.get_node, hm0, hmpb, hne]
+              simp [CtxT.get_node, hm0, hmpb, hne]
       · have hnpb : (n % 2 == 1) = false := by simpa using hnp
         simp only [hnpb, Bool.false_eq_true, ↓reduceIte]
         cases t with
         | empty =>
           cases v with
           | none =>
-            simp only [CtxT.get_empty, CtxT.get_node]; split <;> rfl
+            simp only [CtxT.get_empty]; split <;> rfl
           | some e =>
             rw [CtxT.get_mkNode]
             by_cases hm : m = 0
@@ -288,18 +288,18 @@ theorem CtxT.get_setGo {β : Type} : ∀ (fuel : Nat) (t : CtxT β) (n m : Nat) 
                 simp only [CtxT.get_empty, CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
                 rw [CtxT.get_setGo fuel .empty ((n - 1) / 2) ((m - 1) / 2) (some e) hlt]
                 have heq : ((m - 1) / 2 = (n - 1) / 2) ↔ (m = n) := by omega
-                simp [heq, CtxT.get_empty, CtxT.get_node]
+                simp [heq, CtxT.get_empty]
         | node val l r =>
           rw [CtxT.get_mkNode]
           by_cases hm : m = 0
-          · subst hm; simp [CtxT.get_empty, CtxT.get_node, Ne.symm hn]
+          · subst hm; simp [CtxT.get_node, Ne.symm hn]
           · have hm0 : (m == 0) = false := by simpa using hm
             by_cases hmp : m % 2 = 1
             · have hmpb : (m % 2 == 1) = true := by simpa using hmp
               have hne : m ≠ n := by omega
-              simp [CtxT.get_empty, CtxT.get_node, hm0, hmpb, hne]
+              simp [CtxT.get_node, hm0, hmpb, hne]
             · have hmpb : (m % 2 == 1) = false := by simpa using hmp
-              simp only [CtxT.get_empty, CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
+              simp only [CtxT.get_node, hm0, hmpb, Bool.false_eq_true, ↓reduceIte]
               rw [CtxT.get_setGo fuel r ((n - 1) / 2) ((m - 1) / 2) v hlt]
               have heq : ((m - 1) / 2 = (n - 1) / 2) ↔ (m = n) := by omega
               simp [heq]

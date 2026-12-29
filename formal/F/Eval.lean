@@ -582,7 +582,7 @@ theorem SInv.slit {m : Mem} (h : SInv m) (bs : List Nat) : SInv (slitStore m bs)
     · exact h.blk _ _ hk
   nid k hk := by
     simp only [slitStore, upd] at hk ⊢
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact h.nid k (by omega)
   nv := h.nv
 
@@ -705,7 +705,7 @@ theorem bindParams_shape : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List
       · obtain ⟨hb, hn, hv, hs⟩ := bindParams_shape h
         refine ⟨hb, hn, hv, fun z hz hr => hs z ?_ ?_⟩
         · have hne : z ≠ base + i := by rcases hr with hr | hr <;> (try simp only [List.length_cons] at hr) <;> (try dsimp only [Var] at *) <;> omega
-          simp only [Mem.set, upd]; rw [if_neg hne]; exact hz
+          simp only [Mem.set, upd]; rw [ite_eq_right hne]; exact hz
         · rcases hr with hr | hr
           · exact .inl (by dsimp only [Var] at *; omega)
           · exact .inr (by (try simp only [List.length_cons] at hr); dsimp only [Var] at *; omega)
@@ -719,7 +719,7 @@ theorem bindParams_shape : ∀ {m m' : Mem} {ps : List (PMode × Ty)} {as : List
       refine ⟨hb, hn, hv, fun z hz hr => hs z ?_ ?_⟩
       · have hza : z ≠ a := fun hc => by subst hc; rw [ha] at hz; cases hz
         have hne : z ≠ base + i := by rcases hr with hr | hr <;> (try simp only [List.length_cons] at hr) <;> (try dsimp only [Var] at *) <;> omega
-        simp only [Mem.set, upd]; rw [if_neg hne, if_neg hza]; exact hz
+        simp only [Mem.set, upd]; rw [ite_eq_right hne, ite_eq_right hza]; exact hz
       · rcases hr with hr | hr
         · exact .inl (by dsimp only [Var] at *; omega)
         · exact .inr (by (try simp only [List.length_cons] at hr); dsimp only [Var] at *; omega)
@@ -746,7 +746,7 @@ theorem SInv.call {m m' : Mem} (h : SInv m) {fn : VFn} {args : List Var} {x : Va
   have hz' : m.nv + fn.nvars ≤ z := hz
   simp only [Mem.set, upd]
   have hzx : z ≠ x := fun hc => by subst hc; exact absurd hx (Nat.not_lt.mpr (by omega))
-  rw [if_neg (by omega), if_neg hzx]
+  rw [ite_eq_right (by omega), ite_eq_right hzx]
   exact hs z (h.nv z (by omega)) (.inr (by omega))
 
 /-! ### Steps that drop no reference keep every block reached -/
@@ -781,7 +781,7 @@ theorem slotRefers_dropLast {B : Nat → Option Blk} {k : Nat} {t : Ty} {c d : N
   simp only [slotRefers, refersB, Val.anyS, partRefers, Bool.false_or] at h ⊢
   obtain ⟨w, e', he', hw, hp⟩ := anySL_sound h
   have hne : es ≠ [] := by intro h0; simp [h0] at hl
-  have hge : es.getLast hne = e := by rw [List.getLast?_eq_getLast hne] at hl; exact Option.some.inj hl
+  have hge : es.getLast hne = e := by rw [List.getLast?_eq_some_getLast hne] at hl; exact Option.some.inj hl
   have hes : es = es.dropLast ++ [e] := by rw [← hge]; exact (List.dropLast_concat_getLast hne).symm
   rw [hes] at he'
   rcases List.mem_append.mp he' with hd | hlast
@@ -961,16 +961,16 @@ theorem Good.bindH {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)
         rcases hx with hx | hx
         · rw [slotRefers_of_noRef hx] at hsr; cases hsr
         · rw [slotRefers_congr (B := m.blk) (by rw [hk, hk0])] at hx; rw [hx] at h1; cases h1
-      · exact ⟨y, by rw [hTst, if_neg hyx, hcongr]; exact h1⟩
-    · exact ⟨x, by rw [hTst, if_pos rfl, hcongr, ← hmy]; exact hsr⟩
+      · exact ⟨y, by rw [hTst, ite_eq_right hyx, hcongr]; exact h1⟩
+    · exact ⟨x, by rw [hTst, ite_eq_left rfl, hcongr, ← hmy]; exact hsr⟩
   · by_cases hkn : k = m.nid + 2
     · -- the literal's new block: the binding views it
       subst hkn
       apply hreach
       refine ⟨x, ?_⟩
-      rw [hTst, if_pos rfl]
-      simp [slotRefers, Val.anyS, refersB, partRefers, staticIds, hT0, slitStore, upd,
-        Blk.rd, Blk.tree, Val.ids]
+      rw [hTst, ite_eq_left rfl]
+      simp [slotRefers, Val.anyS, refersB, partRefers, staticIds, slitStore, upd,
+        Blk.rd, Blk.tree]
     · have hk0 : m.blk k = some bl := by simpa [slitStore, upd, hkn] using hk
       have hr := hg.toSwept k bl hk0
       unfold reachedS at hr
@@ -985,7 +985,7 @@ theorem Good.bindH {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)
         · rw [slotRefers_of_noRef hx] at hsr; cases hsr
         · rw [slotRefers_congr (B := m.blk) hkk] at hx
           exact absurd hsr (by simpa [slitStore] using hx)
-      · exact ⟨y, by rw [hTst, if_neg hyx, hcongr]; simpa [slitStore] using hsr⟩
+      · exact ⟨y, by rw [hTst, ite_eq_right hyx, hcongr]; simpa [slitStore] using hsr⟩
 
 /-- A binding over a slot that referred to nothing keeps every block reached. -/
 theorem Good.bind {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (hg : Good m)

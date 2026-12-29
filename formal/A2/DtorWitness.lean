@@ -1493,7 +1493,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     · rw [hnm] at hd; cases hd
   have hER : (callRes Kb implS [2]).mode ≠ .rootb ∧
       ∀ d ∈ (callRes Kb implS [2]).vdeps, d.root = 4 ∧ d.kind.isName = false := by
-    simp [callRes, resMode, implS, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argNames, argE, hb2, hEW, Entry.vdeps, ownHeld, Mode.ownSlot,
+    simp [callRes, resMode, implS, heldOfRes_eq, resArgs, Fn.resFree, argNames, argE, hb2, hEW, Entry.vdeps, ownHeld, Mode.ownSlot,
       memDeps, nameDeps, Kind.isName, argMem, coarseMem, Dep.coarse, Kind.coarse, compAll, comp]
     intro d _ hd
     rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩

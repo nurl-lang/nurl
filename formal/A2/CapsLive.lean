@@ -46,7 +46,7 @@ def LiveGood (m : Mem) (w : Var) (V : Val) : Prop :=
     live binding may change `w` by name. -/
 theorem MInv.liveCaps {m : Mem} {Γ : Ctx} {w : Var} (hM : MInv m Γ) (hnm : NoMutLive Γ w) :
     ∀ v E o V, Γ v = some E → E.live = true → m.st v = some ⟨o, some V⟩ → ValCapsInp V w :=
-  fun v E o V hv hl hs =>
+  fun v E _o V hv hl hs =>
     ValCapsInp.of_namesIn (hM.held v E _ V hv hl hs rfl) (hM.pkgs v _ V hs rfl) (hnm v E hv hl)
 
 
@@ -425,7 +425,7 @@ theorem LiveCaps.set {m : Mem} {Γ : Ctx} {w : Var} (h : LiveCaps m Γ w) {y : V
       (∀ c, Sub (.href c) V → ∀ x t n, m.st x = some ⟨true, some t⟩ → Sub n t →
         (∃ ty d es, n = .node ty c d es) → ValCapsInp n w)) :
     LiveCaps (m.set y ⟨o, v⟩) Γ w :=
-  h.setG (fun x E1 _ hx hl => ⟨E1, hx, hl⟩) hv
+  h.setG (fun _x E1 _ hx hl => ⟨E1, hx, hl⟩) hv
 
 theorem LiveCaps.set_none {m : Mem} {Γ : Ctx} {w : Var} (h : LiveCaps m Γ w) (y : Var) (o : Bool) :
     LiveCaps (m.set y ⟨o, none⟩) Γ w :=
@@ -692,7 +692,7 @@ theorem MInv.tree_no_href {m : Mem} {Γ : Ctx} (hM : MInv m Γ) {k : Nat} {bl : 
 
 /-- A live slot's value: an owned tree holds no handle, and a borrowed one's
     handles reach clean nodes (the clause). -/
-theorem LiveCaps.tgt {m : Mem} {Γ : Ctx} {w : Var} (h : LiveCaps m Γ w) (hM : MInv m Γ) {y : Var}
+theorem LiveCaps.tgt {m : Mem} {Γ : Ctx} {w : Var} (h : LiveCaps m Γ w) (_hM : MInv m Γ) {y : Var}
     {E : Entry} {o : Bool} {V : Val} (hy : Γ y = some E) (hl : E.live = true)
     (hs : m.st y = some ⟨o, some V⟩) {c : Nat} (hc : Sub (.href c) V) :
     ∀ x t n, m.st x = some ⟨true, some t⟩ → Sub n t → (∃ ty d es, n = .node ty c d es) → ValCapsInp n w :=
@@ -1088,7 +1088,7 @@ def NodeBack (w : Var) (T x : Val) : Prop :=
     ∃ y, Sub y T ∧ (∃ ty d es, y = .node ty c d es) ∧ (ValCapsInp y w → ValCapsInp x w)
 
 theorem NodeBack.of_sub {w : Var} {T x : Val} (hx : Sub x T) : NodeBack w T x :=
-  fun ty c d es hxe => Or.inr ⟨x, hx, ⟨ty, d, es, hxe⟩, id⟩
+  fun ty _c d es hxe => Or.inr ⟨x, hx, ⟨ty, d, es, hxe⟩, id⟩
 
 theorem NodeBack.mono {w : Var} {T T' x : Val} (h : NodeBack w T x) (hT : ∀ y, Sub y T → Sub y T') :
     NodeBack w T' x := fun ty c d es hxe => by

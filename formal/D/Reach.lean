@@ -181,7 +181,7 @@ theorem SK.stands_low {P : Prog} {own : Var → Bool} {rv : Var → Option Var} 
   | scopeD _ _ _ ih => intro h; exact .scopeDS (ih h)
   | wrapEnd _ _ _ ih => intro h; exact .wrapEnd (ih h)
   | skip | mid | dtor | chanNewMid | dtorEnd => intro h; cases h
-  | _ => intro _; constructor
+  | _ => intro _; constructor!
 
 /-! ## In flight -/
 

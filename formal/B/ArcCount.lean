@@ -64,9 +64,9 @@ theorem count_valKeys (k : Nat) : ∀ v : Val, (valKeys v).count k = v.nshare k
   | .inl a => by simp only [valKeys, Val.nshare]; exact count_valKeys k a
   | .inr a => by simp only [valKeys, Val.nshare]; exact count_valKeys k a
   | .pkg _ _ _ e _ => by simp only [valKeys, Val.nshare]; exact count_valKeys k e
-  | .arc j _ => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h, List.count_cons]
-  | .lk j => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h, List.count_cons]
-  | .cell j => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h, List.count_cons]
+  | .arc j _ => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h]
+  | .lk j => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h]
+  | .cell j => by by_cases h : j = k <;> simp [valKeys, Val.nshare, h]
 
 theorem count_valKeysL (k : Nat) : ∀ es : List Val, (valKeysL es).count k = Val.nshareL k es
   | [] => by simp [valKeysL, Val.nshareL]
@@ -119,9 +119,9 @@ theorem count_map_inj {β : Nat → Nat} (hβ : Function.Injective β) (k : Nat)
   | a :: l => by
     have ih := count_map_inj hβ k l
     by_cases h : a = k
-    · subst h; simp [List.count_cons, ih]
+    · subst h; simp [ih]
     · have hne : β a ≠ β k := fun e => h (hβ e)
-      simp [List.count_cons, ih, h, hne]
+      simp [ih, h, hne]
 
 /-- Read through an injective map from A2's keys to the model's blocks, the
     handles on `β k` are as many as A2's count of `k`. -/

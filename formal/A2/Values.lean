@@ -649,7 +649,7 @@ theorem derive_clean {Γ : Ctx} {y : Var} {E : Entry} {k : Kind} (hkn : k.isName
   · have hmem : (⟨y, rootKind E.ty k⟩ : Dep) ∈ memDeps (derive y E k) := by
       unfold derive memDeps; rw [ite_eq_left hr]
       rcases rootKind_cases E.ty k with h | ⟨_, h⟩ <;> rw [h]
-      · simp [List.filter_cons, hkn]
+      · simp [hkn]
       · simp [Kind.isName]
     exact (h _ hmem).2
   · obtain ⟨hd, hdn⟩ := List.mem_filter.mp hd

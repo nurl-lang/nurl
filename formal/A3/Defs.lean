@@ -2801,7 +2801,7 @@ theorem accMain_typed : ∃ Δ, StmtT accP ξ (fun _ => none) [] accMain Δ := b
         accCloE, accTy, Ty.holdsView, Ty.elem, Entry.vdeps, Mode.ownSlot]
     rw [h, hp4.kill]
   have hcr : callRes accMainCtx accSig [3] = intE := by
-    simp [callRes, accSig, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, argNames, nameDeps, memDeps, argE, accMainCtx, setE,
+    simp [callRes, accSig, heldOfRes_eq, resArgs, Fn.resFree, argMem, coarseMem, compAll, argNames, nameDeps, memDeps, argE, accMainCtx, setE,
       accCloE, accTy, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, intE]
   have hpc : PlainCtx (setE (setE accMainCtx 3 accCloE) 4 intE) := (hp4.setE hcE).setE (x := 4) intE_plain
   have hΔc : A2.kill .replace false 3 (setE (callPost (A2.kill .replace false 3 accMainCtx) accSig [3]) 4

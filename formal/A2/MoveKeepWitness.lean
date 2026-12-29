@@ -97,7 +97,7 @@ theorem main_typed : ∃ Δ, StmtT P .none (fun _ => none) [] main Δ := by
     RhsT.sat (f := false) s_kept_by_letk.1 rfl rfl ExprT.lit (fun h => by cases h)
   have hK7 := hK6.setE (x := 5) (E := intE) (by simp [intE])
   have h5 := StmtT.letv (P := P) (ξ := .none) (F := []) (x := 5) (s := .skip) rfl
-    (by simp [K6, keepCtx, keepPre, moveCtx, setE, upd, K5, K4, K2, K1]) (by simp) hsat StmtT.skip
+    (by simp [K6, keepCtx, keepPre, setE, upd, K5, K4, K2, K1]) (by simp) hsat StmtT.skip
     (hK7.endOK _) (fun h => by simp [intE] at h)
   -- the literal `@ W { a 1 }`, keeping `s`
   have hyn : ∀ v E, K5 v = some E → E.live = true → ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ≠ 0 := by

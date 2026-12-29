@@ -131,7 +131,7 @@ theorem g_ok : FnOK P g := by
     fun v E hE => ?_, ⟨intE, by simp [ctx, g], rfl, rfl, rfl, by simp [intE], by simp [intE], by simp [g]⟩, ?_⟩
   · intro pt hpt
     simp only [g, List.mem_cons, List.mem_nil_iff, or_false] at hpt
-    subst hpt; simp [str, Ty.ok, Ty.owning, Ty.viewsFlat]
+    subst hpt; simp [str, Ty.ok, Ty.owning]
   · rcases v with _ | _ | v <;> simp [ctx] at hE <;> subst hE <;> exact ⟨rfl, rfl⟩
   · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     rcases i with _ | i
@@ -197,7 +197,7 @@ theorem noRootb_empty : NoRootb (fun _ => none) := fun _ _ h => by cases h
 theorem K1_noRootb : NoRootb K1 := noRootb_empty.setE (by simp [Ew])
 
 theorem callRes_eq : callRes K1 g [0] = intE := by
-  simp [callRes, g, argE, K1, A2.setE, upd, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps, argNames,
+  simp [callRes, g, argE, K1, A2.setE, upd, heldOfRes_eq, resArgs, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps, argNames,
     nameDeps, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, intE, Ew, str]
 
 theorem callPost_eq : callPost K1 g [0] = K1 := by

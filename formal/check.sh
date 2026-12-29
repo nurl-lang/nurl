@@ -1,6 +1,6 @@
 #!/bin/bash
 # formal/check.sh — build the proof and check it is complete (AGORA-1070):
-#   1. every module builds;
+#   1. every module builds, without a warning;
 #   2. the sources hold none of the words a proof must not need (a second
 #      opinion: the gate below does not read text);
 #   3. the kernel replays every module (`leanchecker`): nothing is in the
@@ -23,7 +23,14 @@ LIBS="A1 A2 A3 B C D F"
 SRC=""
 for l in $LIBS; do SRC="$SRC $l $l.lean"; done
 
-lake build
+# (A warning fails it: a name Lean has deprecated is one its next release may
+# not have, and a build that always warns is one nobody reads. lake prints a
+# module's warnings again when it takes the module from its cache.)
+built="$(mktemp)"; trap 'rm -f "$built"' EXIT
+lake build 2>&1 | tee "$built"
+if grep -q '^warning: ' "$built"; then
+  echo "error: the proof builds with warnings (above)" >&2; exit 1
+fi
 
 # 2. The word list. `sorry`, `admit` and `axiom` as before; what proves by
 #    compiled code (`native_decide`, `decide +native`, and what feeds it:

@@ -162,7 +162,7 @@ theorem Good.node_sub {m : Mem} {O : Var → Prop} {t : Ty} {c d : Nat} {es es' 
     · exact h.caps _ _ _ _ _ h'
 
 theorem ids_lendOf : ∀ (v : Val), ∀ i ∈ (lendOf v).ids, i ∈ v.ids
-  | .node .., _, h => by simp [A2.lendOf, Val.ids] at h
+  | .node .., _, h => by simp [A2.lendOf] at h
   | .pair a b, i, h => by
     simp only [A2.lendOf, Val.ids, List.mem_append] at h ⊢
     exact h.imp (ids_lendOf a i) (ids_lendOf b i)
@@ -509,7 +509,7 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
         · cases hc' with
           | elem he => exact Or.inr (Sub.child (List.mem_of_mem_drop he) hs')
       refine ⟨fun i' hi' => ?_, fun c' hc' => ?_, fun fs te ms e cs hp => ?_⟩
-      · simp only [Val.ids, List.mem_cons, List.mem_append] at hi'
+      · simp only [Val.ids, List.mem_cons] at hi'
         rcases hi' with rfl | rfl | hi'
         · exact hh.fresh_notOuter (Nat.le_refl _)
         · exact hh.fresh_notOuter (Nat.le_succ _)
@@ -653,7 +653,7 @@ theorem TakeVal.nid_eq {m m1 : Mem} {y : Var} {v : Val} (h : TakeVal m y v m1) :
 
 theorem TakeVal.st_low {m m1 : Mem} {O : Var → Prop} {y : Var} (hy : O y) {v : Val} (h : TakeVal m y v m1) :
     ∀ u, ¬ O u → m1.st u = m.st u :=
-  fun u hu => h.st_ne (fun e => hu (e ▸ hy))
+  fun _u hu => h.st_ne (fun e => hu (e ▸ hy))
 
 /-- The owner a borrow of the run edits through is a slot of the run. -/
 theorem NodeOf.run_owner {M m1 : Mem} {O : Var → Prop} (hg : RunGood M m1 O)

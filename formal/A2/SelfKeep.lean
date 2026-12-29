@@ -178,7 +178,7 @@ variable {sw : Bool} {T : Val} {d o l : Nat}
 theorem Sub.kpair_inv {n : Val} (h : Sub n (Val.kpair sw T (.view d o l))) :
     n = Val.kpair sw T (.view d o l) ∨ n = .view d o l ∨ Sub n T := by
   have hv : ∀ n, Sub n (.view d o l) → n = .view d o l := fun n h => by cases h; rfl
-  cases sw <;> simp only [Val.kpair, cond_false, cond_true] at h ⊢ <;> cases h with
+  cases sw <;> simp only [Val.kpair, Bool.cond_false, Bool.cond_true] at h ⊢ <;> cases h with
   | refl => exact Or.inl rfl
   | fst h => first | exact Or.inr (Or.inr h) | exact Or.inr (Or.inl (hv _ h))
   | snd h => first | exact Or.inr (Or.inr h) | exact Or.inr (Or.inl (hv _ h))
@@ -209,13 +209,13 @@ theorem ViewIn.kpair_inv {τ u s : Ty} {v : Val}
     ViewIn τ T s v ∨ (s = u ∧ v = .view d o l) := by
   have hv : ∀ s v, ViewIn (.slice u) (.view d o l) s v → s = u ∧ v = .view d o l :=
     fun s v h => by cases h; exact ⟨rfl, rfl⟩
-  cases sw <;> simp only [Ty.kprod, Val.kpair, cond_false, cond_true] at h <;> cases h with
+  cases sw <;> simp only [Ty.kprod, Val.kpair, Bool.cond_false, Bool.cond_true] at h <;> cases h with
   | fst h => first | exact Or.inl h | exact Or.inr (hv _ _ h)
   | snd h => first | exact Or.inl h | exact Or.inr (hv _ _ h)
 
 theorem ArcIn.kpair_inv {τ u u' : Ty} {k : Nat} {p : Option Val}
     (h : ArcIn (Ty.kprod sw τ (.slice u)) (Val.kpair sw T (.view d o l)) u' k p) : ArcIn τ T u' k p := by
-  cases sw <;> simp only [Ty.kprod, Val.kpair, cond_false, cond_true] at h <;> cases h with
+  cases sw <;> simp only [Ty.kprod, Val.kpair, Bool.cond_false, Bool.cond_true] at h <;> cases h with
   | fst h => first | exact h | cases h
   | snd h => first | exact h | cases h
 
@@ -352,7 +352,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
         · exact Ty.ok_prod_mk hok hu hEf hsf
         · exact Ty.ok_prod_mk hu hok hsf hEf
       refine ⟨by simp [hm, Mode.ownSlot], fun _ => ⟨by cases sw <;> rfl, fun T0 h => ?_, fun _ => ?_⟩,
-        fun h => by simp [hm, Mode.ownSlot] at h⟩
+        fun h => by simp at h⟩
       · cases h; exact (hwf T rfl).kpair
       · refine ⟨(Val.kpair sw T (.view d o l)), rfl, fun s w hin => ?_⟩
         rcases ViewIn.kpair_inv hin with hin | ⟨rfl, rfl⟩
@@ -595,7 +595,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
   obtain ⟨T, hT, rfl, rfl, rfl⟩ : ∃ T, m.st y = some ⟨true, some T⟩ ∧
       v = Val.kpair sw T (.view d vo vl) ∧ o = true ∧ m1 = m.set y ⟨true, none⟩ := by
     obtain ⟨yo, yv⟩ := sly
-    cases sw <;> simp only [Rhs.kpair, cond_false, cond_true] at he
+    cases sw <;> simp only [Rhs.kpair, Bool.cond_false, Bool.cond_true] at he
     · cases he with
       | pair h1 h2 =>
         cases h1 with

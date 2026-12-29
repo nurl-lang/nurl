@@ -522,7 +522,7 @@ theorem thruCallB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn 
         · exact h'
       · cases h
   · simpa using List.all_eq_true.mp hsub p hp
-  · simp only [Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq] at hth
+  · simp only [List.any_eq_true] at hth
     rcases hth with h | ⟨g, hg, hgS⟩
     · exact Or.inl h
     · exact Or.inr ⟨g, hg, thruSet_sound hgS⟩
@@ -766,7 +766,7 @@ theorem preThruStep_pre (args : List Var) (T : CtxT Entry) (p : Nat) (v : Var) :
     rw [set_get_eq_upd]
     by_cases hv : v = args.getD p 0
     · subst hv; exact Or.inl (by simp only [upd, ite_true]; exact hEa.symm)
-    · simp only [upd, if_neg hv]; rw [CtxT.get_map]
+    · simp only [upd, ite_eq_right hv]; rw [CtxT.get_map]
       cases h : T.get v with
       | none => exact Or.inl rfl
       | some E =>

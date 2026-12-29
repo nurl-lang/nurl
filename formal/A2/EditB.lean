@@ -842,8 +842,8 @@ theorem HP_sub_push {w v : Val} {t : Ty} {c d d' : Nat} {es : List Val}
     one of `T`'s, so its buffer is owned in `m`, or one of the stored
     value's, whose buffer is none of `T`'s (#295). -/
 theorem SelfFree.editPush {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty} {c d : Nat}
-    {es : List Val} (hT : m.st o = some ⟨true, some T⟩) {v : Val} (hnd : v.ids.Nodup)
-    (hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
+    {es : List Val} (_hT : m.st o = some ⟨true, some T⟩) {v : Val} (_hnd : v.ids.Nodup)
+    (_hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
     (hdis : ∀ o' U, OwnedAt m o' U → ∀ i ∈ v.ids, i ∉ U.ids) (hnp : ∀ i ∈ v.ids, ¬ PayAddr m i)
     (hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → (∀ u c es, ¬ Sub (.node u c d0 es) T) ∧ d0 < m.nid)
     (hsfv : SelfFree v)
@@ -904,9 +904,9 @@ theorem HeapOK.editPush {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty
     {es : List Val} (hT : m.st o = some ⟨true, some T⟩) {v : Val} (hnd : v.ids.Nodup)
     (hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
     (hdis : ∀ o' U, OwnedAt m o' U → ∀ i ∈ v.ids, i ∉ U.ids) (hnp : ∀ i ∈ v.ids, ¬ PayAddr m i)
-    (hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → (∀ u c es, ¬ Sub (.node u c d0 es) T) ∧ d0 < m.nid)
-    (hsfv : SelfFree v)
-    (hvT : ∀ d0 o0 l0, Sub (.view d0 o0 l0) T → (∃ o' U, OwnedAt m o' U ∧ d0 ∈ U.ids) ∨ PayAddr m d0)
+    (_hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → (∀ u c es, ¬ Sub (.node u c d0 es) T) ∧ d0 < m.nid)
+    (_hsfv : SelfFree v)
+    (_hvT : ∀ d0 o0 l0, Sub (.view d0 o0 l0) T → (∃ o' U, OwnedAt m o' U ∧ d0 ∈ U.ids) ∨ PayAddr m d0)
     {d' : Nat} {A' : Nat → Bool} {N' : Nat}
     (hre : (d' = d ∧ A' = m.alloc ∧ N' = m.nid) ∨
       (d' = m.nid ∧ A' = upd (upd m.alloc d false) m.nid true ∧ N' = m.nid + 1))
@@ -3119,14 +3119,14 @@ theorem HS_mem_mid {A X X' B : List Nat} (h : (A ++ X ++ B).Nodup) {i : Nat}
     `T` viewed none of itself (`MInv.selfOwn`): every view of the new tree is
     one of `T`'s, so its buffer is owned in `m`, or one of the stored
     value's, whose buffer is none of `T`'s (#295). -/
-theorem SelfFree.editSet {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty} {c d n : Nat}
-    {es : List Val} (hT : m.st o = some ⟨true, some T⟩) {v : Val} (hnd : v.ids.Nodup)
-    (hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
+theorem SelfFree.editSet {m : Mem} (_hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty} {c d n : Nat}
+    {es : List Val} (_hT : m.st o = some ⟨true, some T⟩) {v : Val} (_hnd : v.ids.Nodup)
+    (_hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
     (hdis : ∀ o' U, OwnedAt m o' U → ∀ i ∈ v.ids, i ∉ U.ids) (hnp : ∀ i ∈ v.ids, ¬ PayAddr m i)
     (hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → ∀ u c es, ¬ Sub (.node u c d0 es) T)
     (hsfv : SelfFree v)
     (hvT : ∀ d0 o0 l0, Sub (.view d0 o0 l0) T → (∃ o' U, OwnedAt m o' U ∧ d0 ∈ U.ids) ∨ PayAddr m d0)
-    (hn : n < es.length) {a' : Nat → Bool} (hf : Frees m.alloc es[n] a')
+    (hn : n < es.length) {a' : Nat → Bool} (_hf : Frees m.alloc es[n] a')
     (hr : Repl (.node t c d es) (.node t c d (es.set n v)) T T')
     (hsfT : SelfFree T) : SelfFree T' := by
   have hsT : Sub (.node t c d es) T := hr.sub
@@ -3169,9 +3169,9 @@ theorem HeapOK.editSet {m : Mem} (hh : HeapOK m) {o : Var} {T T' : Val} {t : Ty}
     {es : List Val} (hT : m.st o = some ⟨true, some T⟩) {v : Val} (hnd : v.ids.Nodup)
     (hal : ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
     (hdis : ∀ o' U, OwnedAt m o' U → ∀ i ∈ v.ids, i ∉ U.ids) (hnp : ∀ i ∈ v.ids, ¬ PayAddr m i)
-    (hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → ∀ u c es, ¬ Sub (.node u c d0 es) T)
-    (hsfv : SelfFree v)
-    (hvT : ∀ d0 o0 l0, Sub (.view d0 o0 l0) T → (∃ o' U, OwnedAt m o' U ∧ d0 ∈ U.ids) ∨ PayAddr m d0)
+    (_hvv : ∀ d0 o0 l0, Sub (.view d0 o0 l0) v → ∀ u c es, ¬ Sub (.node u c d0 es) T)
+    (_hsfv : SelfFree v)
+    (_hvT : ∀ d0 o0 l0, Sub (.view d0 o0 l0) T → (∃ o' U, OwnedAt m o' U ∧ d0 ∈ U.ids) ∨ PayAddr m d0)
     (hn : n < es.length) {a' : Nat → Bool} (hf : Frees m.alloc es[n] a')
     (hr : Repl (.node t c d es) (.node t c d (es.set n v)) T T') :
     HeapOK ({ m with alloc := a' }.set o ⟨true, some T'⟩) := by

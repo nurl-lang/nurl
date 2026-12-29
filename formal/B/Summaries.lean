@@ -387,7 +387,7 @@ private theorem vecOf_set {m : A2.Mem} {y z : A2.Var} {sl : A2.Slot} {t : A2.Ty}
   · refine Or.inr ⟨hv, ?_⟩
     rcases hn with ⟨x, t', hx, hs, rest⟩ | ⟨k, bl, hb, hs, rest⟩
     · have hxz : x ≠ z := fun e => by rw [e, hz] at hx; cases hx
-      exact Or.inl ⟨x, t', by simp [A2.Mem.set, A2.upd, hxz, hx], hs, rest⟩
+      exact Or.inl ⟨x, t', by simp [A2.upd, hxz, hx], hs, rest⟩
     · exact Or.inr ⟨k, bl, hb, hs, rest⟩
 
 /-- `vec_get__T` as the runtime runs it: the length read and, in bounds,
@@ -424,7 +424,7 @@ theorem vec_get_refines : Refines vecGetForm vecGetPre vecGetOp vecGetPost := by
   · obtain ⟨n0, hn0⟩ := hint _ (List.getElem_mem hn)
     let m4 := m3.set a.e ⟨false, some (A2.lendOf s.1.es[s.2])⟩
     have he3 : m3.st a.e = none := by
-      simp [m3, m2, m1, A2.Mem.set, A2.upd, hke, hce, hxe, hev, Ne.symm hke, Ne.symm hce, Ne.symm hxe]
+      simp [m3, m2, m1, A2.Mem.set, A2.upd, hev, Ne.symm hke, Ne.symm hce, Ne.symm hxe]
     have hev4 : m4.st a.e = some ⟨false, some (A2.lendOf s.1.es[s.2])⟩ := by simp [m4, A2.Mem.set, A2.upd]
     have hx4 : m4.st a.x = some ⟨true, some (.inl (.int 0))⟩ := by
       simp [m4, m3, A2.Mem.set, A2.upd, hxe]
@@ -439,7 +439,7 @@ theorem vec_get_refines : Refines vecGetForm vecGetPre vecGetOp vecGetPost := by
       refine .more (.letv he3 (.at hn hv3 (.var hk3))) ?_
       refine .more (.scopeIn hstep) ?_
       refine .one (.scopeSkip (sl := ⟨false, some (A2.lendOf s.1.es[s.2])⟩) ?_ .borrowed)
-      simp [m4, A2.Mem.set, A2.upd, hxe, Ne.symm hxe]
+      simp [m4, A2.Mem.set, A2.upd, Ne.symm hxe]
     refine ⟨some s.1.es[s.2], _, by simp [vecGetOp, hg, hn], r1.trans
       (Run.scopeIn (Run.scopeIn (Run.scopeIn hite.withRest))), by simp [hn], ?_⟩
     rfl
@@ -1456,11 +1456,11 @@ private theorem box_alloc_ok {h : Heap A2.Val} (x : A2.Val) (hw : h.WF) :
       h2.live = upd h.live h.nid true ∧ h2.nid = h.nid + 1 := by
   have hc : (h.alloc 1).1.live h.nid = true ∧ 0 < (h.alloc 1).1.size h.nid := by
     simp [Heap.alloc, upd]
-  refine ⟨_, by unfold Heap.store; rw [if_pos hc], ?_, ?_, by simp [Heap.alloc], by simp [Heap.alloc]⟩
+  refine ⟨_, by unfold Heap.store; rw [ite_eq_left hc], ?_, ?_, by simp [Heap.alloc], by simp [Heap.alloc]⟩
   · refine ⟨rfl, Nat.le_refl _, ?_, ?_, fun i hi => ?_⟩
     · simp [Heap.alloc, upd]
     · simp [Heap.alloc, upd]
-    · simp at hi; subst hi; simp [Heap.alloc, upd]
+    · simp at hi; subst hi; simp [upd]
   · intro b hb
     simp only [Heap.alloc] at hb ⊢
     simp only [upd]
@@ -1779,23 +1779,23 @@ theorem unqScan_ok {h : Heap A2.Val} {w : VView} {es : List A2.Val} (q : Nat)
     intro k
     unfold unqScan
     by_cases hk : k < w.len
-    · rw [if_pos hk]
+    · rw [ite_eq_left hk]
       have hk' : k < es.length := by omega
       obtain ⟨n, hn⟩ := hint _ (List.getElem_mem hk')
       have hld : h.load w.blk (w.off + k) = some (.int n) := by
         simp only [Heap.load, hlive, true_and]
-        rw [if_pos (by omega), hcell k hk', hn]
+        rw [ite_eq_left (by omega), hcell k hk', hn]
       rw [hld]
       simp only
       by_cases hs : unqStop q (n % 256) = true
-      · rw [if_pos hs]; exact ⟨k, rfl, Or.inr ⟨Int.le_refl _, by omega⟩⟩
-      · rw [if_neg hs]
+      · rw [ite_eq_left hs]; exact ⟨k, rfl, Or.inr ⟨Int.le_refl _, by omega⟩⟩
+      · rw [ite_eq_right hs]
         obtain ⟨r, hr, hb⟩ := ih (k + 1)
         refine ⟨r, hr, ?_⟩
         rcases hb with hb | ⟨h1, h2⟩
         · exact Or.inl hb
         · exact Or.inr ⟨by omega, h2⟩
-    · rw [if_neg hk]; exact ⟨-1, rfl, Or.inl rfl⟩
+    · rw [ite_eq_right hk]; exact ⟨-1, rfl, Or.inl rfl⟩
 
 /-- `slice_index_unquoted`, against A2's steps (AGORA-1312). The model
     reads cells inside the view's live block only, and does not go wrong;
@@ -1816,8 +1816,8 @@ theorem slice_index_unquoted_refines :
       have hr' : VRep s.1.h w s.1.es := hr
       simp only
       by_cases hf : s.2.1 < 0
-      · rw [if_pos hf]; exact ⟨-1, rfl, Or.inl rfl⟩
-      · rw [if_neg hf]
+      · rw [ite_eq_left hf]; exact ⟨-1, rfl, Or.inl rfl⟩
+      · rw [ite_eq_right hf]
         obtain ⟨r, hr2, hb⟩ := unqScan_ok s.2.2 hr' hint w.len s.2.1.toNat
         refine ⟨r, hr2, ?_⟩
         rcases hb with hb | ⟨h1, h2⟩
