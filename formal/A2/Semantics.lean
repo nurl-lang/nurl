@@ -487,6 +487,14 @@ def Ty.isMu : Ty → Bool
   | .mup _ _ => true
   | _ => false
 
+/-- The type in the shape itself is well formed and flat, as `RhsT.inl` asks,
+    or unfolds to the part's own type `a`, as `RhsT.fold` does. -/
+@[simp] def Shape.okB : Shape → Ty → Bool
+  | .pair, _ => true
+  | .roll σ, a => σ.isMu && σ.ok && decide (σ.undtor = a)
+  | .inl b, _ => b.ok && b.sliceFlat
+  | .inr a, _ => a.ok && a.sliceFlat
+
 /-- A recursive type unfolds to a struct or an enum, never an integer. -/
 theorem Ty.undtor_ne_int_of_isMu {σ : Ty} (h : σ.isMu = true) : σ.undtor ≠ .int := by
   cases σ <;> simp_all [Ty.isMu, Ty.undtor]
@@ -864,6 +872,11 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       EvalR m (.arcNew t y)
         (.ok (.arc m1.nid v) true
           { m1 with nid := m1.nid + 1, blk := upd m1.blk m1.nid (some ⟨t, .arc, some v⟩) })
+  /-- AGORA-1644: a literal of lent parts: the two borrows' values, under a
+      struct or a variant, not owned. No slot and no block changes. -/
+  | lent {k : Shape} {y z : Var} {v w : Val} :
+      m.st y = some ⟨false, some v⟩ → m.st z = some ⟨false, some w⟩ →
+      EvalR m (.lent k y z) (.ok (k.val v w) false m)
   /-- AGORA-980: a string literal of `n` bytes: its text is a node in a fresh
       block of kind `static` (the program's static data, which no step
       writes, kept by the sweep while a slot reaches it), and the result is
@@ -1153,6 +1166,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .expr e => .expr (e.rename ρ)
   | .new t => .new t
   | .slit bs => .slit bs
+  | .lent k y z => .lent k (ρ y) (ρ z)
   | .undef t => .undef t
   | .var y => .var (ρ y)
   | .borrow y => .borrow (ρ y)

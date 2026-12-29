@@ -37,6 +37,7 @@ public import C.CertG
 public import C.CapsG
 public import C.CompleteWitness
 public import C.HoleWitness
+public import C.LentWitness
 public import C.ThruWitness
 public import C.Caps
 public import C.CapsWitness

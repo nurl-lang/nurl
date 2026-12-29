@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.26.0] — 2026-12-28
+
+A bundle whose term has a literal of lent parts is checked by 0.26.0 or later. A bundle an older version made verifies as before, against the `formal/` it was made with, but for what 0.24.1 says of the compiled code; `verify --rebuild` needs the version that made it.
+
+### Added
+
+- **A literal that lends what it names** (AGORA-1644). `@ answer ( Vec i ) body → Answer { ^ @ Answer { 200 body } }` lends its caller `body` under a struct, an option or an enum. The calculus had no value of lent parts, and refused every program with such a function. It has one now (`Rhs.lent`), a borrow of all that its parts borrow: the function is proved, and a caller that reads the answer after what it lends was released is refused, at that caller.
+
 ## [0.25.1] — 2026-12-28
 
 A bundle made with a `nurlc` that defines `nurl_strdup` in the module (from the next NURL release on) is checked by 0.25.1 or later: an older `verify` finds no owner for the copy a `sink` parameter is handed.

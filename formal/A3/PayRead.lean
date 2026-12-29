@@ -883,6 +883,9 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
     rw [← lendOf_rep]
     exact .borrowOwn (mrep_st (k := k) (q := q) hy)
   | borrowBor hy => exact .borrowBor (mrep_st hy)
+  | @lent c y z v w hy hz =>
+    have := EvalR.lent (k := c) (mrep_st (k := k) (q := q) hy) (mrep_st (k := k) (q := q) hz)
+    cases c <;> simpa [rep] using this
   | @«at» y i t c d n es hn hv hi =>
     have hv' := vecOf_rep (k := k) (q := q) hv fun bl hx hb hs => hr (.atB hx hb hs)
     have := EvalR.«at» (by simpa using hn) hv' (eval_rep hi fun h => hr (.atI h))

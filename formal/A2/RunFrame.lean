@@ -445,6 +445,15 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
     exact ⟨g.pkg (fun z hz => hy1 (by simp only [Rhs.vars, List.mem_cons]; exact Or.inr hz)), r1⟩
   | arcNew ht _ =>
     exact ⟨Good.arc, (ht.run h (hy1 (by simp [Rhs.vars]))).2.of_st rfl⟩
+  | @lent k y z v w hv hw =>
+    have gv := h _ (hy1 (by simp [Rhs.vars])) _ _ hv
+    have gw := h _ (hy1 (by simp [Rhs.vars])) _ _ hw
+    refine ⟨?_, h⟩
+    cases k with
+    | pair => exact gv.pair gw
+    | roll _ => exact gv
+    | inl _ => exact gv.inl
+    | inr _ => exact gv.inr
   | slit _ =>
     exact ⟨Good.view (hh.fresh_notOuter (Nat.le_succ _)), h.of_st rfl⟩
   | arcClone _ => exact ⟨Good.arc, h⟩
