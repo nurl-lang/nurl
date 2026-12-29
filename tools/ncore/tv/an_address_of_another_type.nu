@@ -1,5 +1,6 @@
 // (AGORA-2021) Two functions that change a value of the caller's, each of a type of its own.
-// selftest.sh has `both` give the one's value to the other, and one argument too many.
+// selftest.sh has `both` give the one's value to the other, and one argument too many; and
+// names the register of a closure's code as a function that takes less: not a call of it.
 $ `stdlib/core/string.nu`
 
 : One { String t }
@@ -18,4 +19,9 @@ $ `stdlib/core/string.nu`
     ^ - + ( string_len . a t ) ( string_len . b t ) 6
 }
 
-@ main → i { ^ ( both ) }
+@ through ( @ i i i ) f → i {
+    : String t ( string_from `t` )
+    ^ + ( f 1 2 ) ( string_len t )
+}
+
+@ main → i { ^ + ( both ) - ( through \ i x i y → i { ^ + x y } ) 4 }

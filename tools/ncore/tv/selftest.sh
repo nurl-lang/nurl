@@ -1674,6 +1674,9 @@ adt1() {  # adt1 <name> <sed program>
 }
 adt1 an_address_of_another_type 's/call void @__nurl_fn\.set_one(/call void @__nurl_fn.set_two(/'
 adt1 one_argument_too_many 's/\(call void @__nurl_fn\.set_one([^)]*\))/\1, i64 1)/'
+REG="$(sed -n '/^define i64 @__nurl_fn\.through(/,/^}/s/.* call i64 %\([A-Za-z0-9_.]*\)(.*/\1/p' "$TMP/adt.ll")"
+sed "/^define i64 @__nurl_fn\.through(/,/^}/s/%$REG\b/%__nurl_fn.set_one/g" "$TMP/adt.ll" > "$TMP/adtr.ll"
+! cmp -s "$TMP/adt.ll" "$TMP/adtr.ll" && vok __nurl_fn.through "$TMP/adtr.ll" --sums "$TMP/adt.core" --fn __nurl_fn.through && echo "ok: a_register_named_as_a_function" || { echo "FAIL: a_register_named_as_a_function"; fail=1; }
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

@@ -2344,7 +2344,8 @@ $ `tv_init.nu`
 // (AGORA-2021) Is each argument of call `pc` of the type the module's own definition of its
 // callee has there, where either owns something?
 @ __tv_args_fit TvCtx ctx LlMod m LlCall pc → b {
-    ? | ! . pc has_callee ! . pc has_args { ^ T } {}
+    // (a call through a register is of no function by name)
+    ? | | ! . pc has_callee ! . pc has_args ! ( string_starts_with . pc callee `@` ) { ^ T } {}
     : i fi ( ll_map_get . ctx fn_ix ( nurl_str_slice ( string_data . pc callee ) 1 ( string_len . pc callee ) ) )
     ? < fi 0 { ^ T } {}
     : LlFn g ( vec_at [LlFn] . m fns fi )
