@@ -13,6 +13,13 @@ tiny random model this script writes itself.
                                     M: per_loop or last_loop (the file's own)
     greedy MODEL "id id …" N [K]    N greedy ids
 
+    chat CHATS K OUT.json [TEMPLATE]
+                                    conversation K of CHATS as the model's
+                                    template renders it (its `want`; checked
+                                    against TEMPLATE, the Jinja, when given);
+                                    the request into OUT
+    wants CHATS TEMPLATE            CHATS with every `want` rendered anew
+
 The forward pass is written from the model's description and its two published
 implementations (llama.cpp's and vLLM's pull requests), in float64, one
 position at a time through the recurrent mixer. It shares no code with
@@ -178,6 +185,24 @@ def hf(path, out):
             json.dump(x, f)
 
 
+def render(c, template):
+    """transformers' way of rendering a chat template."""
+    import jinja2
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=['jinja2.ext.loopcontrols'])
+    env.filters['tojson'] = lambda x, **k: json.dumps(x, ensure_ascii=False)
+    msgs = json.loads(json.dumps(c['messages']))
+    for m in msgs:
+        for t in m.get('tool_calls') or []:
+            t['function']['arguments'] = json.loads(t['function']['arguments'])
+    kw = dict(c.get('chat_template_kwargs', {}))
+    if c.get('reasoning_effort') == 'medium':
+        kw['medium_effort'] = True
+    if c.get('tools'):
+        kw['tools'] = c['tools']
+    return env.from_string(open(template, encoding='utf-8').read()).render(messages=msgs, add_generation_prompt=True, **kw)
+
+
 def sig(x): return 1 / (1 + np.exp(-x))
 def silu(x): return x * sig(x)
 
@@ -318,6 +343,24 @@ if __name__ == '__main__':
             k, v = x.split('=')
             CFG[k] = type(CFG[k])(v)
         make(a[0], a[1])
+        sys.exit(0)
+    if cmd == 'chat':
+        with open(a[0], encoding='utf-8') as f:
+            c = json.load(f)[int(a[1])]
+        want = c.pop('want')
+        if len(a) > 3 and render(c, a[3]) != want:
+            sys.exit('the template itself renders something else')
+        with open(a[2], 'w', encoding='utf-8') as f:
+            json.dump(c, f, ensure_ascii=False)
+        sys.stdout.write(want)
+        sys.exit(0)
+    if cmd == 'wants':
+        with open(a[0], encoding='utf-8') as f:
+            cs = json.load(f)
+        for c in cs:
+            c['want'] = render(c, a[1])
+        with open(a[0], 'w', encoding='utf-8') as f:
+            f.write('[\n' + ',\n'.join(' ' + json.dumps(c, ensure_ascii=False) for c in cs) + '\n]\n')
         sys.exit(0)
     if cmd == 'hf':
         hf(a[0], a[1])

@@ -4793,7 +4793,7 @@ $ `deps/hub/src/hub.nu`
 
 // The reasoning efforts model `name`'s chat template takes while it
 // thinks (the web chat's Effort menu, the default `high` among them):
-// Qwen4's low/high/xhigh, GLM-5.3's and Mistral's low/high/max; none for any other
+// Qwen4's low/high/xhigh, GLM-5.3's and Mistral's low/high/max, Nemotron's medium/high; none for any other
 // template, whose thinking is only on or off. The resident model's are
 // its style's; another's are read from its metadata.
 @ __api_efforts s name → Json {
@@ -4813,6 +4813,10 @@ $ `deps/hub/src/hub.nu`
         : b _1 ( json_arr_push arr ( json_str_lit `medium` ) )
         : b _2 ( json_arr_push arr ( json_str_lit `high` ) )
         : b _3 ( json_arr_push arr ( json_str_lit `xhigh` ) )
+    } {}
+    ? == style CHAT_NEMO {
+        : b _0 ( json_arr_push arr ( json_str_lit `medium` ) )
+        : b _1 ( json_arr_push arr ( json_str_lit `high` ) )
     } {}
     ? | | == style CHAT_QWEN4 == style CHAT_GLM53 == style CHAT_MISTRAL {
         : b _1 ( json_arr_push arr ( json_str_lit `low` ) )
