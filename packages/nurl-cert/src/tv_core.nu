@@ -930,6 +930,13 @@ $ `shape.nu`
                                 = callee_core & >= kid 0 ( ll_map_has fn_idx ( string_data ( vec_at [String] . g name ? >= kid 0 kid 0 ) ) )
                             } {}
                             ? & >= cur_i 0 >= kid 0 { ( __tv_lg_edge g cur_i kid ) } {}
+                            // (the runtime's copy or release of an environment, which runs
+                            // the module's methods: no function of the module's, but reached)
+                            ? && >= cur_i 0 < kid 0 {
+                                : s cn ( string_data nm )
+                                ? || ( __tv_env_copies cn ) ( __tv_env_copied_in cn ) { ( __tv_lg_edge g cur_i ( __tv_lg_id g ( string_from `nurl_closure_clone` ) ) ) } {}
+                                ? || ( __tv_env_drops cn ) ( __tv_env_dropped_in cn ) { ( __tv_lg_edge g cur_i ( __tv_lg_id g ( string_from `nurl_closure_drop` ) ) ) } {}
+                            } {}
                         } {
                             ? >= kid 0 {
                                 ? ! ( vec_at [b] in_refs kid ) {
@@ -1804,14 +1811,14 @@ $ `shape.nu`
 
 // Does the runtime's closure entry `nm` copy an env (`adopt` copies in what the
 // env viewed), as nurlc's __mp_clo_family says? What it may do is what the module's
-// methods that copy one (__tv_env_copier) may, as nurlc has it: it registers no
+// methods that copy one (tv_env_copier) may, as nurlc has it: it registers no
 // value across a copy that cannot panic. (An env's crossing check is held to may
 // panic always.)
 @ __tv_env_copies s nm → b {
     ^ || || || != 0 ( nurl_str_eq nm `nurl_closure_clone` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt` ) != 0 ( nurl_str_eq nm `nurl_closure_own_copy` ) != 0 ( nurl_str_eq nm `nurl_closure_own` )
 }
 
-@ __tv_env_copier s nm → b {
+@ tv_env_copier s nm → b {
     ^ || || != 0 ( nurl_str_starts nm `__cenv_clone.` ) != 0 ( nurl_str_starts nm `__cenv_oclone.` ) != 0 ( nurl_str_starts nm `__cenv_adopt.` )
 }
 
@@ -1820,6 +1827,15 @@ $ `shape.nu`
 @ __tv_env_drops s nm → b {
     ^ || || != 0 ( nurl_str_eq nm `nurl_closure_drop` ) != 0 ( nurl_str_eq nm `nurl_closure_drop_nonnull` ) != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
 }
+
+// The runtime's functions that copy, or release, an environment they are handed on the way
+// (a thread or a fiber made, code for the program's end or for a signal: runtime_ffi.c,
+// runtime_end.c; nurlc's rt_starts_panic).
+@ __tv_env_copied_in s nm → b {
+    ^ || || || != 0 ( nurl_str_starts nm `nurl_fiber_spawn` ) != 0 ( nurl_str_eq nm `nurl_pthread_create_owned` ) != 0 ( nurl_str_eq nm `nurl_end_add` ) != 0 ( nurl_str_eq nm `nurl_signal_register` )
+}
+
+@ __tv_env_dropped_in s nm → b { ^ || != 0 ( nurl_str_eq nm `nurl_end_done` ) != 0 ( nurl_str_eq nm `nurl_signal_register` ) }
 
 // (AGORA-2024) Every environment's method of one of three kinds, by the name it starts with,
 // that the module defines, to be walked.
@@ -2213,7 +2229,7 @@ $ `shape.nu`
         : ~ i lgi 0
         ~ < lgi ( vec_len [String] . lg name ) {
             : String ln ( vec_at [String] . lg name lgi )
-            ? && ( vec_at [b] . lg defined lgi ) ? drops ( __tv_env_dropper ( string_data ln ) ) ( __tv_env_copier ( string_data ln ) ) { ( vec_push [String] ms ( string_clone ln ) ) } {}
+            ? && ( vec_at [b] . lg defined lgi ) ? drops ( __tv_env_dropper ( string_data ln ) ) ( tv_env_copier ( string_data ln ) ) { ( vec_push [String] ms ( string_clone ln ) ) } {}
             = lgi + lgi 1
         }
         ( ll_map_set hdep_ix en ( vec_len [( Vec String )] hdeps ) )
@@ -2290,8 +2306,9 @@ $ `shape.nu`
             ? & hdef ! ( ll_map_has helper_seen cw ) {
                 ( ll_map_set helper_seen cw 1 )
                 // (AGORA-1946: but a destructor nurlc wrote journals the parts it
-                // has still to release: read under the journal where it is reached)
-                ? | | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) | ( string_starts_with cur_w `__cenv_drop.` ) ( string_starts_with cur_w `__cenv_odrop.` ) {
+                // has still to release: read under the journal where it is reached. AGORA-2051: and
+                // a copy of a value has the parts it has made in hand where the next one's stops)
+                ? | | ( string_starts_with cur_w `drop_` ) ( string_starts_with cur_w `__nurl_fn.drop_` ) | | | ( string_starts_with cur_w `__cenv_drop.` ) ( string_starts_with cur_w `__cenv_odrop.` ) ( string_starts_with cur_w `__nurl_clone_` ) ( tv_env_copier cw ) {
                     ( ll_map_set . ctx under_recover cw 1 )
                     ( ll_map_set . ctx under_recover ( string_data ( tv_ll_name cw ) ) 1 )
                 } {}

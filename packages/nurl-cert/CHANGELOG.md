@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.3] — 2026-12-29
+
+### Fixed
+
+- **A raw text that stays in the register of the call that made it** (AGORA-2043) is released once on each way out, and read no more after that. One that is only read, that one way out alone releases, or that a loop makes again before it is released, leaks; so does one in hand where a call panics under a `recover`, which no slot of the journal holds; one released twice, or read after its release, is freed memory. All were `validated`: `tv` followed such a text only from where a slot or a callee took it, and a `nurl_free` of the register was neither. A line that writes through the text, or makes another name of a place in it, does not take it. No function of 323 programs has one, and none loses its answer.
+- **A clone helper that hands back what it is given** (AGORA-2051) has no answer. It was `validated`. No caller took its result for a new value: a clone is one only where its body is seen to make it (AGORA-1110).
+- **New values in a literal that no slot of the journal holds, where a call panics under a `recover`** (AGORA-2051), have no answer: they leak. nurlc writes that in the copy of a struct whose later field makes its copy by code that may panic (AGORA-2055). So have the copies the runtime makes, of a closure's environment and of a `Vec`, where that of a capture or an element may panic: 26 functions of 3 programs, `validated` before. Clones are read under the journal where a `recover` may reach them.
+
+### Added
+
+- **5,072 more functions of 323 programs are `validated`** (AGORA-2051): 209,696 → 214,742, the 26 above taken off. They are the clones nurlc writes, `__nurl_clone_String`, of a `Vec`, of a struct. Their bodies were read already, for their callers; the walk of the helper itself did not know what that found. A clone of an option, or of a value that is one thing or another, is read now too: what is there is copied, and what is not owns nothing.
+
 ## [0.29.2] — 2026-12-29
 
 ### Fixed

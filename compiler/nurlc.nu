@@ -51280,7 +51280,7 @@ unsafe @ origin_guard_retained i root s key → b {
 }
 
 @ mem_propagate_call_ret_markers i syms s cn → v {
-    ? == 118 ( nurl_str_get cn 5 ) { = g_late_prims | g_late_prims ( __late_prim cn ) } {}
+    ? & == 118 ( nurl_str_get cn 5 ) <= ( nurl_str_get cn 6 ) 57 { = g_late_prims | g_late_prims ( __late_prim cn ) } {}
     ( nurl_sym_def syms `__last_vec_get__` `` )
     // Returned-closure ownership: cleared here, set by the call paths
     // that take the callee's published owner (mem_retclo_take).
@@ -74005,6 +74005,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int pi ) )
 }
 
+// May `ptr` hold the value of a binding of this frame's, beside a parameter's?
+@ __alias_has_local i syms s ptr → b {
+    : s rest ( nurl_sym_get2 syms ptr `__alias` )
+    : i n ( nurl_str_len rest )
+    : ~ i p 0
+    ~ < p n {
+        : s w ( __next_word rest n p )
+        ? && == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ T } {}
+    }
+    ^ F
+}
+
 // A cursor stored or returned rather than consumed: a local it borrows
 // goes with it, but a cursor over a PARAMETER (`: cur target … ^ @ R { T
 // cur }` in a tree walk) only lends the caller's value back —
@@ -74060,11 +74072,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ? & & != 0 ( nurl_sym_len2 syms src `__pname` ) ! ( __param_owned_slot syms src ) == 0 g_cur_lent_local
         {
             // (A field that moved it in already said so where it kept the
-            // lend; one that copied it on those runs lends nothing - of a
-            // type that has no copy, none did.)
-            ? || && ! __settled == 0 ( nurl_str_len __cp ) ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) {
-                ( nurl_sym_set_deep syms ? __pcall `__agg_lends_call__` `__agg_lends__` `1` )
-                = g_agg_lit_lends 1
+            // lend; one that copied it, on those runs or on all, lends
+            // nothing - of a type that has no copy, none did.)
+            ? || && && ! __settled ! __copied1 == 0 ( nurl_str_len __cp ) ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) {
+                // (…over a local of this frame too, `: String y ( either p g
+                // c )`: which of them it holds, and so whether the literal
+                // owns it, the literal says per run. AGORA-2023)
+                ( nurl_sym_set_deep syms ? | __pcall ( __alias_has_local syms ptr ) `__agg_lends_call__` `__agg_lends__` `1` )
+                // (…but not in a closure, which copies what its literal takes
+                // in: its caller owns every result. Told it was a lend, the
+                // engine had the whole result copied once more, and the first
+                // copy was released by no one. AGORA-2023)
+                ? | == g_bck_closure_depth 0 ! ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) { = g_agg_lit_lends 1 } {}
                 = g_alias_lends + g_alias_lends 1
             } {}
             ( __rec_lent_back syms ptr src ( nurl_sym_get2 syms src `__pname` ) )
@@ -139285,9 +139304,8 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // has. These are defined only in a module that calls them, so that a module
 // which does not (nurlc itself) gives LLVM nothing more to read.
 @ __late_prim s cn → i {
-    ^ ? ( seq cn `nurl_v128_sltmask8` ) 1 ? ( seq cn `nurl_v128_shuffle8` ) 2
-    ? ( seq cn `nurl_v256_sltmask8` ) 4 ? ( seq cn `nurl_v256_eqmask8` ) 8
-    ? ( seq cn `nurl_v256_ltmask8` ) 16 ? ( seq cn `nurl_v256_bcast8` ) 32 0
+    : i k ( str_word_index `nurl_v128_sltmask8 nurl_v128_shuffle8 nurl_v256_sltmask8 nurl_v256_eqmask8 nurl_v256_ltmask8 nurl_v256_bcast8 nurl_v256_unpacklo8 nurl_v256_unpackhi8 nurl_v256_unpacklo16 nurl_v256_unpackhi16 nurl_v256_madd16 nurl_v256_packs32 nurl_v256_packus16 nurl_v256_sub32 nurl_v256_sra32` cn )
+    ^ ? < k 0 0 << 1 k
 }
 
 // A mask of a register's bytes, one bit each, by `how` an `icmp` compares them.
@@ -139317,6 +139335,90 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? != 0 & all 8 { ( __emit_mask8 `nurl_v256_eqmask8` `<4 x i64>` `<32 x i8>` `i32` `eq` ) } {}
     ? != 0 & all 16 { ( __emit_mask8 `nurl_v256_ltmask8` `<4 x i64>` `<32 x i8>` `i32` `ult` ) } {}
     ? != 0 & all 32 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_bcast8(i64 %x) alwaysinline {\nentry:\n  %y5.t = trunc i64 %x to i8\n  %y5.0 = insertelement <32 x i8> poison, i8 %y5.t, i32 0\n  %y5.s = shufflevector <32 x i8> %y5.0, <32 x i8> poison, <32 x i32> zeroinitializer\n  %y5.r = bitcast <32 x i8> %y5.s to <4 x i64>\n  ret <4 x i64> %y5.r\n}\n` ) } {}
+    ? > all 63 { ( __emit_late_prims16 all ) } {}
+}
+
+// The lane `x` written `n` times. (LLVM before 19 has no `splat (…)`.)
+@ __lanes_of s x i n → s {
+    : ~ s out ( nurl_str_cat `` x )
+    : ~ i k 1
+    ~ < k n { = out ( nurl_str_cat3 out `, ` x ) = k + k 1 }
+    ^ out
+}
+
+// A v256 as two halves of the type `half`, each through the SSE2 instruction
+// `call`, which packs `a`'s half before `b`'s: LLVM makes one AVX2 instruction of
+// the pair, and does not take the packing apart, as it does with a clamp and a
+// trunc. Elsewhere than on x86-64, those: `lo` and `hi` the clamp's ends.
+@ __emit_pack256 s name s half s call s result s narrow s lo s hi → v {
+    ( nurl_print ( nurl_str_cat3 `define linkonce_odr <4 x i64> @` name `(<4 x i64> %a, <4 x i64> %b) alwaysinline {\nentry:\n` ) )
+    : b wide ( seq narrow `i16` )
+    : ~ i k 0
+    ~ < k 4 {
+        // (a's two halves, then b's)
+        : s n ( nurl_str_int k )
+        ( nurl_print ( nurl_str_cat4 `  %y6.h` n ` = shufflevector <4 x i64> ` ? < k 2 `%a` `%b` ) )
+        ( nurl_print ( nurl_str_cat3 `, <4 x i64> poison, <2 x i32> ` ? == & k 1 0 `<i32 0, i32 1>` `<i32 2, i32 3>` `\n` ) )
+        ( nurl_print ( nurl_str_cat4 `  %y6.x` n ( nurl_str_cat3 ` = bitcast <2 x i64> %y6.h` n ` to ` ) ( nurl_str_cat half `\n` ) ) )
+        = k + k 1
+    }
+    = k 0
+    ~ < k 2 {
+        : s n ( nurl_str_int k )
+        : s m ( nurl_str_int + k 2 )
+        ? == g_crypto_target 1 {
+            ( nurl_print ( nurl_str_cat4 ( nurl_str_cat4 `  %y6.p` n ` = call ` result ) call ( nurl_str_cat4 `(` half ` %y6.x` n ) ( nurl_str_cat4 `, ` half ` %y6.x` ( nurl_str_cat m `)\n` ) ) ) )
+        } {
+            : ~ i q k
+            ~ < q 4 {
+                : s v ( nurl_str_int q )
+                : s suffix ? wide `v4i32` `v8i16`
+                ( nurl_print ( nurl_str_cat4 `  %y6.l` v ` = call ` ( nurl_str_cat4 half ` @llvm.smax.` suffix ( nurl_str_cat4 `(` half ` %y6.x` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` <` ( __lanes_of lo ? wide 4 8 ) `>)\n` ) ) ) ) ) )
+                ( nurl_print ( nurl_str_cat4 `  %y6.u` v ` = call ` ( nurl_str_cat4 half ` @llvm.smin.` suffix ( nurl_str_cat4 `(` half ` %y6.l` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` <` ( __lanes_of hi ? wide 4 8 ) `>)\n` ) ) ) ) ) )
+                ( nurl_print ( nurl_str_cat4 `  %y6.t` v ` = trunc ` ( nurl_str_cat4 half ` %y6.u` v ( nurl_str_cat3 ` to ` ? wide `<4 x i16>` `<8 x i8>` `\n` ) ) ) )
+                = q + q 2
+            }
+            ( nurl_print ( nurl_str_cat4 `  %y6.p` n ` = shufflevector ` ( nurl_str_cat4 ? wide `<4 x i16> %y6.t` `<8 x i8> %y6.t` n ? wide `, <4 x i16> %y6.t` `, <8 x i8> %y6.t` ( nurl_str_cat m ? wide `, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>\n` `, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>\n` ) ) ) )
+        }
+        ( nurl_print ( nurl_str_cat4 `  %y6.q` n ( nurl_str_cat4 ` = bitcast ` result ` %y6.p` n ) ` to <2 x i64>\n` ) )
+        = k + k 1
+    }
+    ( nurl_print `  %y6.r = shufflevector <2 x i64> %y6.q0, <2 x i64> %y6.q1, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n  ret <4 x i64> %y6.r\n}\n` )
+}
+
+// The lanes of `a` and `b` in turns, `n` of them in a register, the low or the
+// high half of each 128 bits.
+@ __emit_unpack256 s name s ty i n b high → v {
+    ( nurl_print ( nurl_str_cat3 `define linkonce_odr <4 x i64> @` name `(<4 x i64> %a, <4 x i64> %b) alwaysinline {\nentry:\n` ) )
+    ( nurl_print ( nurl_str_cat3 `  %y7.a = bitcast <4 x i64> %a to ` ty `\n` ) )
+    ( nurl_print ( nurl_str_cat3 `  %y7.b = bitcast <4 x i64> %b to ` ty `\n` ) )
+    ( nurl_print ( nurl_str_cat4 `  %y7.s = shufflevector ` ty ` %y7.a, ` ( nurl_str_cat4 ty ` %y7.b, <` ( nurl_str_int n ) ` x i32> <` ) ) )
+    : i quarter / n 4
+    : ~ i k 0
+    ~ < k n {
+        // (pair k / 2: of the first 128 bits, then of the second)
+        : i pair / k 2
+        : i from + ? < pair quarter pair + - pair quarter / n 2 ? high quarter 0
+        ? > k 0 { ( nurl_print `, ` ) } {}
+        ( nurl_print `i32 ` )
+        ( nurl_print ( nurl_str_int + from ? == & k 1 0 0 n ) )
+        = k + k 1
+    }
+    ( nurl_print ( nurl_str_cat3 `>\n  %y7.r = bitcast ` ty ` %y7.s to <4 x i64>\n  ret <4 x i64> %y7.r\n}\n` ) )
+}
+
+@ __emit_late_prims16 i all → v {
+    ? != 0 & all 64 { ( __emit_unpack256 `nurl_v256_unpacklo8` `<32 x i8>` 32 F ) } {}
+    ? != 0 & all 128 { ( __emit_unpack256 `nurl_v256_unpackhi8` `<32 x i8>` 32 T ) } {}
+    ? != 0 & all 256 { ( __emit_unpack256 `nurl_v256_unpacklo16` `<16 x i16>` 16 F ) } {}
+    ? != 0 & all 512 { ( __emit_unpack256 `nurl_v256_unpackhi16` `<16 x i16>` 16 T ) } {}
+    ? != 0 & all 1024 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_madd16(<4 x i64> %a, <4 x i64> %b) alwaysinline {\nentry:\n  %y8.a = bitcast <4 x i64> %a to <16 x i16>\n  %y8.b = bitcast <4 x i64> %b to <16 x i16>\n  %y8.x = sext <16 x i16> %y8.a to <16 x i32>\n  %y8.y = sext <16 x i16> %y8.b to <16 x i32>\n  %y8.m = mul nsw <16 x i32> %y8.x, %y8.y\n  %y8.e = shufflevector <16 x i32> %y8.m, <16 x i32> poison, <8 x i32> <i32 0, i32 2, i32 4, i32 6, i32 8, i32 10, i32 12, i32 14>\n  %y8.o = shufflevector <16 x i32> %y8.m, <16 x i32> poison, <8 x i32> <i32 1, i32 3, i32 5, i32 7, i32 9, i32 11, i32 13, i32 15>\n  %y8.s = add <8 x i32> %y8.e, %y8.o\n  %y8.r = bitcast <8 x i32> %y8.s to <4 x i64>\n  ret <4 x i64> %y8.r\n}\n` ) } {}
+    ? & == g_crypto_target 1 != 0 & all 2048 { ( nurl_print `declare <8 x i16> @llvm.x86.sse2.packssdw.128(<4 x i32>, <4 x i32>)\n` ) } {}
+    ? & == g_crypto_target 1 != 0 & all 4096 { ( nurl_print `declare <16 x i8> @llvm.x86.sse2.packuswb.128(<8 x i16>, <8 x i16>)\n` ) } {}
+    ? != 0 & all 2048 { ( __emit_pack256 `nurl_v256_packs32` `<4 x i32>` ` @llvm.x86.sse2.packssdw.128` `<8 x i16>` `i16` `i32 -32768` `i32 32767` ) } {}
+    ? != 0 & all 4096 { ( __emit_pack256 `nurl_v256_packus16` `<8 x i16>` ` @llvm.x86.sse2.packuswb.128` `<16 x i8>` `i8` `i16 0` `i16 255` ) } {}
+    ? != 0 & all 8192 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_sub32(<4 x i64> %a, <4 x i64> %b) alwaysinline {\nentry:\n  %y9.a = bitcast <4 x i64> %a to <8 x i32>\n  %y9.b = bitcast <4 x i64> %b to <8 x i32>\n  %y9.s = sub <8 x i32> %y9.a, %y9.b\n  %y9.r = bitcast <8 x i32> %y9.s to <4 x i64>\n  ret <4 x i64> %y9.r\n}\n` ) } {}
+    ? != 0 & all 16384 { ( nurl_print `define linkonce_odr <4 x i64> @nurl_v256_sra32(<4 x i64> %a, i64 %n) alwaysinline {\nentry:\n  %y10.a = bitcast <4 x i64> %a to <8 x i32>\n  %y10.t = trunc i64 %n to i32\n  %y10.m = and i32 %y10.t, 31\n  %y10.0 = insertelement <8 x i32> poison, i32 %y10.m, i32 0\n  %y10.n = shufflevector <8 x i32> %y10.0, <8 x i32> poison, <8 x i32> zeroinitializer\n  %y10.s = ashr <8 x i32> %y10.a, %y10.n\n  %y10.r = bitcast <8 x i32> %y10.s to <4 x i64>\n  ret <4 x i64> %y10.r\n}\n` ) } {}
 }
 
 // nurl_v128_shuffle8: byte k of the result is byte (n[k] & 15) of a. Sixteen
@@ -153845,6 +153947,15 @@ unsafe @ __ir_calls_level s ir i set i more → i {
     ( nurl_sym_def syms `nurl_v256_mullo16` `v256` )
     ( nurl_sym_def syms `nurl_v256_mulhi16` `v256` )
     ( nurl_sym_def syms `nurl_v256_sra16` `v256` )
+    ( nurl_sym_def syms `nurl_v256_unpacklo8` `v256` )
+    ( nurl_sym_def syms `nurl_v256_unpackhi8` `v256` )
+    ( nurl_sym_def syms `nurl_v256_unpacklo16` `v256` )
+    ( nurl_sym_def syms `nurl_v256_unpackhi16` `v256` )
+    ( nurl_sym_def syms `nurl_v256_madd16` `v256` )
+    ( nurl_sym_def syms `nurl_v256_packs32` `v256` )
+    ( nurl_sym_def syms `nurl_v256_packus16` `v256` )
+    ( nurl_sym_def syms `nurl_v256_sub32` `v256` )
+    ( nurl_sym_def syms `nurl_v256_sra32` `v256` )
     ( nurl_sym_def syms `nurl_v256_bcast16` `v256` )
     ( nurl_sym_def syms `nurl_ctz` `u64` )
     ( nurl_sym_def syms `nurl_clz` `u64` )

@@ -29,6 +29,11 @@ under another, each the function's own or lent to it (AGORA-1603). On every path
 the result is whose the value is that the name holds then; where that is, on some
 path, a value one of the function's locals owns, it is the caller's on all.
 
+The fourth family (TYPE.wrapped.VALUE.RESULT-in-function, …-in-closure) hands
+back a result made around one name `y` - a struct, an option, either side of a
+result, an enum - in a function and in a closure (AGORA-2023). A function lends
+what `y` borrows; a closure's caller owns every result, so the closure copies it.
+
   handback.py [--nurlc NURLC] [--root ROOT] [--jobs N] [--only TEXT]
   handback.py --show NAME      print the program with that function in it
   handback.py --list           the names
@@ -42,8 +47,8 @@ once for each value made, which the program counts itself.
   handback.py --refused        compile those of handback.refused too
   handback.py --write          …and write the file anew
 
-A name is TYPE.SOURCE.ACCESS.WAY, TYPE.literal.FIELDS.SHAPE or
-TYPE.name.VALUES.given. Functions are compiled some 20 at a time, and each is run
+A name is TYPE.SOURCE.ACCESS.WAY, TYPE.literal.FIELDS.SHAPE,
+TYPE.name.VALUES.given or TYPE.wrapped.VALUE.RESULT-in-PLACE. Functions are compiled some 20 at a time, and each is run
 in a process of its own where the program, run whole, is not right. A program that is refused is a finding.
 KNOWN lists, by its task, what is refused though it is right, or known to go
 wrong: a finding once it is right, until the entry goes.
@@ -154,7 +159,8 @@ KNOWN = {r"\.made\.in_block(_\w+)?\.assigned_call$": "AGORA-1641", r"\.(inout_)?
          r"\.(inout_)?(element|option)\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^(?!nocopy)\w+\.inout_field\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^maybe\.(inout_)?element\.at\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1646",
-         r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822"}
+         r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822",
+         r"\.wrapped\.param_field\.(struct|nested|enum|early)-in-function$": "AGORA-2048"}
 FRESH = {"join_fresh", "early_fresh", "assigned_fresh", "join_local", "join_local_bound", "join_local_mutable", "made_through", "made", "early_literal", "early_named",
          "block_join_local", "block_join_match", "defer_join_local", "falls_block_join_local", "falls_join_local"}
 
@@ -263,6 +269,62 @@ def given_program(t, names, texts):
     return "\n".join(lines) + "\n"
 
 
+# how `y` comes by its value, and whose that is with `c` and without it: `p` and `x`
+# are parameters, `kp`, `kx` and `kf` are captured; "" is its own
+WRAPPED = {
+    "own": (": V y ( mk )", "", ""), "second": (": V l ( mk ) : V y l", "", ""), "cursor": (": V l ( mk ) : ~ V y l", "", ""),
+    "call": (": V l ( mk ) : V y ( id l )", "", ""), "cursor_call": (": V l ( mk ) : ~ V y ( id l )", "", ""), "call_call": (": V l ( mk ) : V y ( id ( id l ) )", "", ""),
+    "call_second": (": V l ( mk ) : V m ( id l ) : V y m", "", ""), "second_call": (": V l ( mk ) : V m l : V y ( id m )", "", ""),
+    "pick": (": V l ( mk ) : V m ( mk ) : V y ( pick c l m )", "", ""), "join": (": V l ( mk ) : V m ( mk ) : V y ? c l m", "", ""),
+    "join_call": (": V l ( mk ) : V y ? c ( id l ) ( mk )", "", ""), "assigned": (": V l ( mk ) : ~ V y l ? c { = y ( mk ) } {}", "", ""),
+    "assigned_call": (": V l ( mk ) : ~ V y ( mk ) ? c { = y ( id l ) } {}", "", ""), "field": (": Bx l @ Bx { ( mk ) 1 } : V y . l v", "", ""),
+    "part_call": (": Bx l @ Bx { ( mk ) 1 } : V y ( part l )", "", ""), "element": (": ( Vec V ) l ( mkvv ) : V y ( vec_at [V] l 0 )", "", ""), "block": (": V l ( mk ) : V y { l }", "", ""),
+    "param": (": V y p", "p", "p"), "param_call": (": V y ( id p )", "p", "p"), "param_second": (": V l p : V y l", "p", "p"), "param_cursor": (": ~ V y p", "p", "p"),
+    "param_field": (": V y . x a", "x", "x"), "param_part": (": V y ( id . x a )", "x", "x"),
+    "param_or_local": (": V l ( mk ) : V y ( pick c p l )", "p", ""), "local_or_param": (": V l ( mk ) : V y ( pick c l p )", "", "p"),
+    "param_or_fresh": (": V y ( fresh c p )", "p", ""), "param_twice": (": V l ( mk ) : V m ( pick c p l ) : V y ( id m )", "p", ""),
+    "captured": (": V y kp", "kp", "kp"), "captured_call": (": V y ( id kp )", "kp", "kp"), "captured_field": (": V y . kx a", "kx", "kx"),
+    "captured_element": (": V y ( vec_at [V] kf 0 )", "kf", "kf"), "captured_or_local": (": V l ( mk ) : V y ( pick c kp l )", "kp", ""),
+}
+# (the result's type, how it is made, and what is done with its part `%s`)
+RESULTS = {
+    "struct": ("Bx", "^ @ Bx { y 1 }", ": Bx r CALL { USE }", ". r v"), "option": ("?V", "^ @ ?V { T y }", "?? CALL { T a → { USE } F → {} }", "a"),
+    "ok": ("!V i", "^ @ !V i { T y }", "?? CALL { T a → { USE } F _e → {} }", "a"), "err": ("!i V", "^ @ !i V { F y }", "?? CALL { T _n → {} F a → { USE } }", "a"),
+    "nested": ("?Bx", "^ @ ?Bx { T @ Bx { y 1 } }", "?? CALL { T a → { USE } F → {} }", ". a v"), "enum": ("En", "^ @ En { Has y }", "?? CALL { Has a → { USE } No → {} }", "a"),
+    "early": ("?Bx", "? != 0 ( nurl_argc ) { ^ @ ?Bx { T @ Bx { y 1 } } } {} ^ @ ?Bx { F }", "?? CALL { T a → { USE } F → {} }", ". a v"),
+    "arm": ("?V", "^ ? != 0 ( nurl_argc ) @ ?V { T y } @ ?V { F }", "?? CALL { T a → { USE } F → {} }", "a"),
+}
+
+
+def wrapped(t):
+    """name -> (type, "wrapped", the function's or the closure's text)"""
+    out, v = {}, TYPES[t][0]
+    for val, (before, _, _) in WRAPPED.items():
+        for res, (ty, text, _, _) in RESULTS.items():
+            for place in ("function", "closure"):
+                if place == "function" and val.startswith("captured"): continue
+                head = "@ h%d b c V p Tw x" if place == "function" else ": ( @ TY b V Tw ) h%d \\ b c V p Tw x"
+                body = "%s → TY { %s %s }" % (head, before, text)
+                out["%s.wrapped.%s.%s-in-%s" % (t, val, res, place)] = (t, "wrapped", re.sub(r"\bV\b", lambda _: v, body.replace("TY", ty)))
+    return out
+
+
+def wrapped_program(t, names, texts):
+    v, new, push, length = TYPES[t]
+    here = [n.endswith("-in-function") for n in names]
+    lines = prelude(t) + ["@ fresh b c %s a → %s { ? c { ^ a } {} ^ ( mk ) }" % (v, v)] + [f % k for k, f in enumerate(texts) if here[k]]
+    lines += ["// push twice; the lengths of the result, then of the five it may be lent from",
+              "@ once i k b c → v {", "    : %s p ( mk ) : Tw x @ Tw { ( mk ) ( mk ) }" % v, "    : %s kp ( mk ) : Tw kx @ Tw { ( mk ) ( mk ) } : ( Vec %s ) kf ( mkvv )" % (v, v)]
+    for k, name in enumerate(names):
+        _, _, use, part = RESULTS[name.split(".")[3].split("-")[0]]
+        use = use.replace("CALL", "( h%d c p x )" % k)
+        lines += ["    ? == k %d {" % k] + (["        " + texts[k] % k] if not here[k] else [])
+        lines += ["        { %s }" % use.replace("USE", "%s ( nurl_println_int %s )" % (push % part, length % part)), "        { %s }" % use.replace("USE", push % part), "    } {}"]
+    lines += ["    " + " ".join("( nurl_println_int %s )" % (length % o) for o in ("p", ". x a", "kp", ". kx a", "( vec_at [%s] kf 0 )" % v)), "}",
+              "@ run i k b c → v { ( once k c ) }"] + ENTRY
+    return "\n".join(lines) + "\n"
+
+
 SHOWS = {"join_local_mutable", "block_join", "block_join_local", "block_join_name", "block_join_match", "arm_join_local", "defer_join", "defer_join_local", "falls_block_join", "falls_block_join_local"}
 
 
@@ -280,7 +342,8 @@ def functions():
                     body = re.sub(r"\bV\b", lambda _: v, re.sub(r"\bX\b", lambda _: x, text.replace("NEW", new)))
                     out["%s.%s.%s.%s" % (t, src, acc, way)] = (t, src, "@ h%%d b c %s%s p %s y → %s { %s%s %s %s %s}" % (
                         mode, param, v, v, first, before, body, after, "^ y " if after else ""))
-        if t in ("vec", "string", "nocopy"): out.update(literals(t))
+        if t in ("vec", "string"): out.update(literals(t) | wrapped(t))
+        if t == "nocopy": out.update(literals(t))
         if t in ("vec", "record"): out.update(given(t))
     return out
 
@@ -317,6 +380,7 @@ def program(t, src, names, texts):
     """one program of functions of one type and source"""
     if src == "literal": return literal_program(t, names, texts)
     if src == "name": return given_program(t, names, texts)
+    if src == "wrapped": return wrapped_program(t, names, texts)
     v, new, push, length = TYPES[t]
     param, make, now, _ = all_sources(t)[src]
     o = make if src.split("_")[0] in TAKEN else "o"
@@ -343,6 +407,12 @@ def expected(name, c):
         # (two names of one value: the second push is one into the same value)
         a, b = ("x" if "part" in f else "q" if f in ("join", "join_bound") and not c else "p" for f in acc.split("-"))
         return ["1 %d %d 0 %d %d" % ((2 if a == b else 1,) + tuple((a + b).count(o) for o in "xpq"))]
+    if src == "wrapped":
+        own, whose = "1 0 0 0 0 0", WRAPPED[acc][1:]
+        lent = "1 " + " ".join("2" if o == whose[not c] else "0" for o in ("p", "x", "kp", "kx", "kf"))
+        # (…copied where the value is the function's own on the other runs, and in
+        # the literal of a join's arm)
+        return [own] if way.endswith("-in-closure") or way.startswith("arm-") else [lent] if whose[0] == whose[1] else [lent, own]
     if src == "name":
         first, second, third = (GIVEN[g][3] for g in acc.split("-"))
         whose = [{"p if c": "p" if c else ""}.get(g, g) for g in (third, second if c else first)]
@@ -457,7 +527,7 @@ class Runner:
             self.log.append("%s\t-\tbuilt" % name)
             before = len(found)
             for c in (True, False):
-                if not c and group[1] not in ("literal", "name") and not re.search(r"\bc\b", WAYS[name.split(".")[3]]): continue
+                if not c and group[1] not in ("literal", "name", "wrapped") and not re.search(r"\bc\b", WAYS[name.split(".")[3]]): continue
                 try:
                     r = subprocess.run([exe, str(k), "T" if c else "F"], capture_output=True, timeout=60, env=SANITIZE)
                 except subprocess.TimeoutExpired:

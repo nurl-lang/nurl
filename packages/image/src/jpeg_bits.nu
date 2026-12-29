@@ -9,7 +9,9 @@
 // (`fake`).
 //
 // A Huffman table is a lookup by the next nine bits (length and symbol in
-// one word) with the canonical limits behind it for the longer codes.
+// one word) with the canonical limits behind it for the longer codes. Behind
+// that is one by the next ten, for a code and the bits it asks for together:
+// most coefficients are small, and come out of it whole.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -123,11 +125,14 @@ inline @ jbits_signed inout JBits b i n → i {
 
 // One table's words: 512 of lookup, then for each code length its largest
 // code (-1: no code of it) and what to add to a code for its symbol's
-// place, then the symbols.
+// place, then the symbols, then 1024 of the second lookup: 0 for what is not
+// within ten bits, or how many bits it takes, 32 times how many places it goes
+// on, 1024, and 65536 times the value.
 : i JHUFF_MAX 512
 : i JHUFF_OFF 529
 : i JHUFF_SYM 546
-: i JHUFF_WORDS 802
+: i JHUFF_WHOLE 802
+: i JHUFF_WORDS 1826
 
 // Build table `t` of `tabs` from the 16 counts at `at` in `data` and the
 // symbols after them. F when the counts name more codes than there are.
@@ -154,6 +159,20 @@ inline @ jbits_signed inout JBits b i n → i {
                 : ~ i m 0
                 ~ < m many { ( slice_put [i32] h + first m # i32 | << len 8 s ) = m + m 1 }
             } {}
+            // (In a table of DC codes the symbol is the size alone.)
+            : i size ? < t 4 s & s 15
+            : i all + len size
+            ? & <= all 10 | > size 0 < t 4 {
+                : i first << code - 10 len
+                : i many << 1 - 10 len
+                : ~ i m 0
+                ~ < m many {
+                    : i bits >> m - 10 all
+                    : i value ? & > size 0 < bits << 1 - size 1 - bits - << 1 size 1 bits
+                    ( slice_put [i32] h + + JHUFF_WHOLE first m # i32 | | | << value 16 1024 << + ? < t 4 0 >> s 4 1 5 all )
+                    = m + m 1
+                }
+            } {}
             = code + code 1
             = sym + sym 1
             = k + k 1
@@ -174,6 +193,9 @@ inline @ jhuff_symbol inout JBits b ( Slice i32 ) h → i {
     } {}
     ^ ( __jhuff_long b h )
 }
+
+// The word for what comes next, by the second lookup (0: ask jhuff_symbol).
+inline @ jhuff_whole JBits b ( Slice i32 ) h → i { ^ # i ( slice_at [i32] h + JHUFF_WHOLE & >> . b acc & - . b cnt 10 63 1023 ) }
 
 @ __jhuff_long inout JBits b ( Slice i32 ) h → i {
     : ~ i len 10

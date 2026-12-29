@@ -1222,10 +1222,12 @@ compiled with AVX2 — the `.x86v3` clone of a `simd` function (§3.3b).
 | extract / insert | `nurl_v256_get64(v, i) → u64`, `_put64(v, i, x) → v256` |
 | bitwise | `nurl_v256_xor`, `_and`, `_or`, `_andnot`, `_not` |
 | 64-bit lanes | `nurl_v256_add64`, `_mul32u` (each lane's low 32 bits × the other's, a full 64-bit product: `vpmuludq`), `_shl64(v, n)`, `_shr64(v, n)`, `_rotl64(v, n)` |
-| 32-bit lanes | `nurl_v256_add32`, `_rotl32(v, n)`, `_bcast32(x)` |
+| 32-bit lanes | `nurl_v256_add32`, `_sub32`, `_sra32(v, n)` (keeps the sign), `_rotl32(v, n)`, `_bcast32(x)` |
 | byte compare | `nurl_v256_eqmask8(a, b) → u64`, `_ltmask8(a, b) → u64` (unsigned), `_sltmask8(a, b) → u64` (signed) — a bit for each of the 32 bytes |
 | 16-bit lanes | `nurl_v256_add16`, `_sub16`, `_mullo16`, `_mulhi16`, `_sra16` |
-| interleave | `nurl_v256_unpacklo32(a, b)`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — within each 128-bit half, as `vpunpck*` |
+| multiply and add | `nurl_v256_madd16(a, b)` — the products of the signed 16-bit lanes, each two neighbours added: eight 32-bit lanes |
+| narrowing | `nurl_v256_packus16(a, b)`, `_packs32(a, b)` — v128's, within each 128-bit half: `a`'s lanes of it, then `b`'s |
+| interleave | `nurl_v256_unpacklo8(a, b)`, `_unpackhi8`, `_unpacklo16`, `_unpackhi16`, `_unpacklo32`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — within each 128-bit half, as `vpunpck*` |
 | half permute | `nurl_v256_permlo128(a, b)` → low halves of a and b, `_permhi128` → high halves (`vperm2i128`) |
 | lane shift | `nurl_v256_shrlane64(lo, hi)` → lo's lanes 1, 2, 3 and hi's lane 0: the pair hi:lo one 64-bit lane down (`valignq` with AVX-512VL) |
 

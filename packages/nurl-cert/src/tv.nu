@@ -2077,15 +2077,148 @@ $ `tv_init.nu`
     ^ && >= di 0 ( __tv_may_make_raw ( string_data ( vec_at [String] . pi def_rhs di ) ) )
 }
 
-// Does a line other than the one that defines it name register `r`?
-@ __tv_read_somewhere TvPtrInfo pi s r → b {
-    : ~ i n 0
+// (AGORA-2043) May line `ls`, which names the raw text of register `r`, take it over? Not where
+// it only reads it: a compare, a load through it, or a call that neither releases it nor
+// has it for its own by its summary. (A view of it kept by the callee is no owner.)
+@ __tv_raw_takes TvCtx ctx s ls s r → b {
+    : i lk ( __tv_line_kind ls )
+    ? || == lk 1 ( __tv_is_icmp ls ) { ^ F } {}
+    // (a store takes what it stores, not where)
+    ? == lk 2 {
+        : LlStore st ( ll_parse_store ls )
+        ^ || != . st status 1 ( nc_is . st val r )
+    } {}
+    ? != lk 3 { ^ T } {}
+    : LlCall c ( ll_parse_call ls )
+    ? || ! . c has_callee ! ( string_starts_with . c callee `@` ) { ^ F } {}
+    ? | ( _tv_raw_release ( string_data . c callee ) ) ( __tv_raw_gives ( string_data . c callee ) ) { ^ T } {}
+    : i si ( ll_map_get . ctx sink_of ( nurl_str_slice ( string_data . c callee ) 1 - ( string_len . c callee ) 1 ) )
+    ? < si 0 { ^ F } {}
     : ~ i k 0
-    ~ & < n 2 < k ( vec_len [String] . pi all_lines ) {
-        ? ( ll_has_reg_tok ( string_data ( vec_at [String] . pi all_lines k ) ) r ) { = n + n 1 } {}
+    ~ < k ( vec_len [String] . c arg_regs ) {
+        ? && && ( nc_is ( vec_at [String] . c arg_regs k ) r ) ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) k ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs si ) k ) { ^ T } {}
         = k + k 1
     }
-    ^ == n 2
+    ^ F
+}
+
+// Does the line make another name of an address in a text: a place in it, a cast, the one of
+// two ways? It takes nothing over: what is done with that name does, or does not.
+@ __tv_raw_renames s ls → b {
+    : ( Slice u ) t ( slice_of_str ls )
+    : i p ( ll_rhs_pos t )
+    ? < p 0 { ^ F } {}
+    ^ || || || || || ( ll_at t p `getelementptr ` ) ( ll_at t p `bitcast ` ) ( ll_at t p `ptrtoint ` ) ( ll_at t p `inttoptr ` ) ( ll_at t p `phi ` ) ( ll_at t p `select ` )
+}
+
+// Is there a block of those met (`seen` 1) from which no way leads to one marked 2?
+@ __tv_goes_round LlFn f ( Vec i ) seen → b {
+    : ~ ( Vec i ) st ( vec_clone [i] seen )
+    : i n ( vec_len [i] st )
+    : ~ b more T
+    ~ more {
+        = more F
+        // (from the last: a way leads on to later blocks, but for a loop's)
+        : ~ i t n
+        ~ > t 0 {
+            = t - t 1
+            ? == 1 ( vec_at [i] st t ) {
+                : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks t ) lines
+                : ( Vec String ) ss ( __td_succs ( string_data ( vec_at [String] ls - ( vec_len [String] ls ) 1 ) ) )
+                : ~ i u 0
+                ~ < u n {
+                    ? && == 2 ( vec_at [i] st u ) ( tv_vec_has_s ss ( string_data . ( vec_at [LlBlock] . f blocks u ) label ) ) { ( vec_set [i] st t 2 ) = more T } {}
+                    = u + u 1
+                }
+            } {}
+        }
+    }
+    : ~ i t 0
+    ~ < t n { ? == 1 ( vec_at [i] st t ) { ^ T } {} = t + t 1 }
+    ^ F
+}
+
+// …and is there a way from the call that makes it (line `k` of block `b`) out of the function,
+// or to that call again, on which no line takes it? It leaks there: at a `ret`, and where a
+// call panics before anything has the text, since no slot of the journal holds it
+// (`journal`: the function may run under a `recover`; a way that ends in no `ret` ends in
+// such a call). (One that nothing takes in the block it is made in, as nurlc writes none, is
+// followed through the blocks after it. Of a branch of that block whose bool the walk knows,
+// `meta`, the one way.) A block no way from which leads to a line that takes it
+// goes round for ever with it.
+@ __tv_raw_untaken TvCtx ctx LlFn f i b i k s r b journal TvMeta meta → b {
+    : ~ ( Vec i ) work ( vec_new [i] )
+    // (by block: 0 not met, 1 met, 2 a line there takes it)
+    : ~ ( Vec i ) seen ( vec_new [i] )
+    : ~ b joins F
+    // (the register, and those that name an address made from it)
+    : ~ ( Vec String ) names ( vec_new [String] )
+    ( vec_push [String] names ( string_from r ) )
+    : ~ i at b
+    : ~ i from + k 1
+    ~ T {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks at )
+        : i n ( vec_len [String] . blk lines )
+        : ~ b taken F
+        : ~ i j from
+        ~ & ! taken < j n {
+            : s ls ( string_data ( vec_at [String] . blk lines j ) )
+            ? && && == at b == j k == from 0 { ^ T } {}
+            : ~ i ai 0
+            : ~ b read F
+            ~ && ! taken < ai ( vec_len [String] names ) {
+                : s an ( string_data ( vec_at [String] names ai ) )
+                ? ( ll_has_reg_tok ls an ) {
+                    ? ( __tv_raw_renames ls ) { = read T } { ? ( __tv_raw_takes ctx ls an ) { = taken T } {} }
+                } {}
+                = ai + ai 1
+            }
+            ? read {
+                : ~ i lse 0
+                ?? ( ll_lhs_reg ( slice_of_str ls ) lse ) { T d → { ? ! ( tv_vec_has_s names ( string_data d ) ) { ( vec_push [String] names d ) } {} } F → {} }
+            } {}
+            ? taken {} {
+                ? && journal == 3 ( __tv_line_kind ls ) {
+                    : LlCall c ( ll_parse_call ls )
+                    // (a release by its flag or by value too, where the destructor it runs may)
+                    : b drops ( string_starts_with . c callee `@__dropif` )
+                    ? && ? drops ( __tv_dropif_can_panic ctx ls ) ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c ) { ^ T } {}
+                } {}
+            }
+            = j + j 1
+        }
+        ? ! taken {
+            : ~ ( Vec String ) ss ? > n 0 ( __td_succs ( string_data ( vec_at [String] . blk lines - n 1 ) ) ) ( vec_new [String] )
+            // (a `ret`, an `unreachable`, a terminator that is not read)
+            ? == 0 ( vec_len [String] ss ) { ^ T } {}
+            ? && == at b > from 0 {
+                : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines - n 1 ) ) )
+                : i v ? . bc ok ( __tv_bool_of meta ( string_data . bc cond ) ) -1
+                ? >= v 0 { = ss ( vec_new [String] ) ( vec_push [String] ss ( string_clone ? == v 1 . bc t_lab . bc e_lab ) ) } {}
+            } {}
+            : ~ i q 0
+            ~ < q ( vec_len [String] ss ) {
+                : ~ i t 0
+                ~ < t ( vec_len [LlBlock] . f blocks ) {
+                    ? == t ( vec_len [i] seen ) { ( vec_push [i] seen 0 ) } {}
+                    ? ( string_eq . ( vec_at [LlBlock] . f blocks t ) label ( vec_at [String] ss q ) ) {
+                        ? == 0 ( vec_at [i] seen t ) {
+                            ( vec_set [i] seen t 1 )
+                            ( vec_push [i] work t )
+                        } { = joins T }
+                    } {}
+                    = t + t 1
+                }
+                = q + q 1
+            }
+        } { ? == from 0 { ( vec_set [i] seen at 2 ) } {} }
+        ?? ( vec_pop [i] work ) {
+            T w → { = at w }
+            F → { ^ && joins ( __tv_goes_round f seen ) }
+        }
+        = from 0
+    }
+    ^ F
 }
 
 // (AGORA-2021) The results of calls that hand back an address in one of their arguments
@@ -4507,6 +4640,32 @@ $ `tv_init.nu`
     ^ & ( __tv_can_panic ctx ( string_data . pc callee ) ) ! ( __tv_call_args_nopanic pc )
 }
 
+// (AGORA-2051) Does `f` copy part by part what the runtime has made and holds in no slot of the
+// journal: the captures of a new environment (a method that copies them), or the elements of a new
+// `Vec` (`nurl_vec_clone`, by a clone helper), where one copy may panic? The new block is lost.
+@ __tv_copy_stops LlFn f TvCtx ctx → b {
+    : b env ( tv_env_copier ( string_data . f name ) )
+    ? && ! env ! ( string_starts_with . f name `__nurl_clone_` ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks k ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls j ) ) )
+            ? && . c is_call ! ( __tv_call_args_nopanic c ) {
+                ? env { ? ( __tv_can_panic ctx ( string_data . c callee ) ) { ^ T } {} } {
+                    ? && ( nc_is . c callee `@nurl_vec_clone` ) > ( vec_len [String] . c raw_args ) 1 {
+                        ? ( __tv_can_panic ctx ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) ) { ^ T } {}
+                    } {}
+                }
+            } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
@@ -4518,6 +4677,7 @@ $ `tv_init.nu`
     : TvFnRes r ( __tv_check_cases f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ r } {}
+    ? && journal ( __tv_copy_stops f00 ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
@@ -5222,6 +5382,51 @@ $ `tv_init.nu`
     : ~ i k 0
     ~ < k n {
         ? == ( ll_map_get agg_of ( string_data ( vec_at [String] ra k ) ) ) pag { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// (AGORA-2051) Does the literal `r` carry the new result of a call that no slot of the journal
+// holds (`lit_held`: the slot it, or a literal it is in, was stored into; 1000000: put where it
+// lives in the block that makes it; 1000001 and the block `cur`: earlier in this one)?
+@ __tv_lit_loose TvAbs abs TvPtrInfo pi ( HashMap String i ) tmp_roots ( HashMap String i ) lit_held i cur s r → b {
+    : ~ ( Vec String ) work ( vec_new [String] )
+    ( vec_push [String] work ( string_from r ) )
+    // (a register put into two fields is asked about once)
+    : ( HashMap String i ) met ( map_new [String i] )
+    ~ T {
+        : String at ?? ( vec_pop [String] work ) { T x → x F → { ^ F } }
+        : i di ? ( ll_map_has met ( string_data at ) ) -1 ( ll_map_get . pi def_idx ( string_data at ) )
+        ( ll_map_set met ( string_data at ) 1 )
+        : i hs ( ll_map_get lit_held ( string_data at ) )
+        ? && && && >= di 0 != hs 1000000 != hs + 1000001 cur ! && >= hs 0 ( tv_vec_has_i . abs jr hs ) {
+            : String ln ( string_clone at )
+            ( string_push_str ln ` = ` )
+            ( string_push_str ln ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+            : LlInsert ins ( ll_insertvalue ( string_data ln ) )
+            ? . ins ok {
+                ( vec_push [String] work . ins base_reg )
+                ( vec_push [String] work . ins elt_reg )
+            } {
+                // (a call's result a literal carries is marked 2)
+                ? == 2 ( ll_map_get tmp_roots ( string_data at ) ) { ^ T } {}
+            }
+        } {}
+    }
+    ^ F
+}
+
+// …and is there such a literal (`tmp_roots` 3)? A copy of a struct's first part, where that of
+// the next one stops: nothing would release it. Asked at each panic point, what the call takes
+// for its own handed over.
+@ __tv_lits_loose TvAbs abs TvPtrInfo pi ( HashMap String i ) tmp_roots ( HashMap String i ) lit_fresh ( HashMap String i ) lit_held i cur → b {
+    ? == 0 ( map_len [String i] lit_fresh ) { ^ F } {}
+    : ( Vec String ) rs ( map_keys [String i] lit_fresh )
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : s r ( string_data ( vec_at [String] rs k ) )
+        ? && == 3 ( ll_map_get tmp_roots r ) ( __tv_lit_loose abs pi tmp_roots lit_held cur r ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -6945,6 +7150,12 @@ $ `tv_init.nu`
     // (AGORA-1990) the literals a call's fresh result is in (one of literals that hold
     // none, a handle made of a number, is not)
     : ( HashMap String i ) lit_fresh ( map_new [String i] )
+    // (…and the journal's slot each result in one was stored into beside it)
+    : ( HashMap String i ) lit_held ( map_new [String i] )
+    // (…and the block that makes each such literal)
+    : ( HashMap String i ) lit_made ( map_new [String i] )
+    // (…and one of them loose at a panic point: said at the end, after what is a mismatch)
+    : ~ b loose_new F
     // (a literal no tracked member of which the walk holds, `tmp_roots` 3,
     // that carries no fresh value either: scalars only; as a base it adds
     // no fresh value to what is built on it, review of github#2533)
@@ -7648,6 +7859,7 @@ $ `tv_init.nu`
                             = defer_pp T
                         } {
                             ? ( __tv_args_taken ctx m abs . meta reg_slot line_call ( vec_new [String] ) ) { ^ ( __tv_res_unsup fname `an owed value passed to a callee that releases a parameter its summary lends` ) } {}
+                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                             : TvOp pop @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops pop )
                             ? ! ( tv_step_abs abs pop ) {
@@ -8793,7 +9005,10 @@ $ `tv_init.nu`
                         // walk takes up at its first release or hand-on
                         // (`tmp_roots` 3, __tv_tmp_slot). Where the chain runs
                         // again (a loop), the temporary starts over.
-                        ? & == 0 ( string_len lax_mis ) | ! ( ll_is_reg base ) base_lit {
+                        // (AGORA-2051: or, in a clone helper whose body is proved to make a
+                        // fresh value (tv_clone_fresh_scan), on the value it copies: each
+                        // part that owns something is a new one's there by its `ret`)
+                        ? & == 0 ( string_len lax_mis ) | | ! ( ll_is_reg base ) base_lit ( ll_map_has . ctx clone_ok fname ) {
                             ? == ( ll_map_get tmp_roots r ) 1 {
                                 : i tvs ( ll_map_get vslot_map r )
                                 : TvOp tput @ TvOp { OP_PUT tvs 0 }
@@ -8804,10 +9019,31 @@ $ `tv_init.nu`
                                 ( ll_map_del . meta reg_slot r )
                             } {}
                             ( ll_map_set tmp_roots r 3 )
+                            ( ll_map_del lit_held r )
+                            ( ll_map_set lit_made r cur )
                             ? == ntmp 0 { ( ll_map_set lit_scalar r 1 ) } { ( ll_map_del lit_scalar r ) }
                         } {}
                     }
                     = handled T
+                } {}
+            } {}
+
+            // (a new value, or a literal of them, stored: in a slot of the journal's, or put
+            // where it is to live)
+            ? && == lk 2 != 0 ( map_len [String i] lit_fresh ) {
+                : LlStore hst ( ll_parse_store ls )
+                ? && == . hst status 1 ( ll_is_reg ( string_data . hst val ) ) {
+                    : i hsi ( ll_map_get slot_idx ( string_data . hst ptr ) )
+                    // (what that slot held before, it holds no more)
+                    ? >= hsi 0 {
+                        : ( Vec String ) hks ( map_keys [String i] lit_held )
+                        : ~ i hk 0
+                        ~ < hk ( vec_len [String] hks ) {
+                            ? == hsi ( ll_map_get lit_held ( string_data ( vec_at [String] hks hk ) ) ) { ( ll_map_del lit_held ( string_data ( vec_at [String] hks hk ) ) ) } {}
+                            = hk + hk 1
+                        }
+                    } {}
+                    ( ll_map_set lit_held ( string_data ( __tv_tmp_root tmp_alias tmp_src ( string_data . hst val ) ) ) ? && >= hsi 0 ( vec_at [b] slot_jonly hsi ) hsi ? == cur ( ll_map_get lit_made ( string_data . hst val ) ) 1000000 + 1000001 cur )
                 } {}
             } {}
 
@@ -9413,6 +9649,7 @@ $ `tv_init.nu`
                     ? & & journal != on 0 ( __tv_dropif_can_panic ctx ls ) {
                         : String vpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                         ? > ( string_len vpe ) 0 { ^ ( __tv_res_unsup fname ( string_data vpe ) ) } {}
+                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                         : TvOp vpp @ TvOp { OP_PANICPT 0 0 }
                         ( vec_push [TvOp] ops vpp )
                         ? ! ( tv_step_abs abs vpp ) {
@@ -9530,6 +9767,7 @@ $ `tv_init.nu`
                         ? & & journal != ( __tv_bool_of meta fv ) 0 ( __tv_dropif_can_panic ctx ls ) {
                             : String dpe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                             ? > ( string_len dpe ) 0 { ^ ( __tv_res_unsup fname ( string_data dpe ) ) } {}
+                            ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                             : TvOp dpp @ TvOp { OP_PANICPT 0 0 }
                             ( vec_push [TvOp] ops dpp )
                             ? ! ( tv_step_abs abs dpp ) {
@@ -9570,9 +9808,10 @@ $ `tv_init.nu`
                     | ( string_starts_with . line_call callee `@llvm.memmove` ) ( string_starts_with . line_call callee `@__drop_` )
                     // (AGORA-2021) an aggregate is given as what its callee takes
                     ? ! ( __tv_args_fit ctx m line_call ) { ^ ( __tv_res_unsup fname `an argument of another type than its callee takes` ) } {}
-                    // (AGORA-2036) a raw text made here that no line reads is released by nobody
-                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ! ( __tv_read_somewhere pinfo ( string_data . line_call res ) ) {
-                        ^ ( __tv_res_unsup fname `a raw text made for the function that nothing in it reads` )
+                    // (AGORA-2036, AGORA-2043) a raw text made here that nothing takes on some way
+                    // out is released by nobody there
+                    ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ( __tv_raw_untaken ctx f cur k ( string_data . line_call res ) journal meta ) {
+                        ^ ( __tv_res_unsup fname `a raw text made for the function that nothing takes on some way out` )
                     } {}
                     // (AGORA-1973) so is a release of what a parameter lends, by any
                     // name; the parameters' slots are looked for at the first one
@@ -9600,7 +9839,26 @@ $ `tv_init.nu`
                             = hk + hk 1
                         }
                     } {}
-                    ? raw_mem {
+                    // (AGORA-2043) A raw text the function owns, released by the register it is in: it
+                    // gets its identity here, where nothing took it before, and is released. A
+                    // second release of it, or a read after it, meets that.
+                    : ~ b raw_rel F
+                    ? && && ( _tv_raw_release ( string_data . line_call callee ) ) . line_call has_args == 1 ( vec_len [String] . line_call arg_regs ) {
+                        : s rr ( string_data ( vec_at [String] . line_call arg_regs 0 ) )
+                        ? && && ( ll_is_reg rr ) ! ( ll_map_has . meta reg_slot rr ) | ( ll_map_has raw_sink_p rr ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache rr ) {
+                            : i gv ( __tv_get_vslot vslot_map total_slots rr abs )
+                            : TvOp gnop @ TvOp { OP_NEW gv 0 }
+                            ( vec_push [TvOp] ops gnop )
+                            ? ! ( tv_step_abs abs gnop ) { ^ ( __tv_res_unsup fname `owned raw text given an identity it already has` ) } {}
+                            : TvOp gdop @ TvOp { OP_DROPFORCE gv 0 }
+                            ( vec_push [TvOp] ops gdop )
+                            : b _gd ( tv_step_abs abs gdop )
+                            ( ll_map_set . meta reg_slot rr gv )
+                            ( ll_map_set raw_bound rr 1 )
+                            = raw_rel T
+                        } {}
+                    } {}
+                    ? && raw_mem ! raw_rel {
                         : ( Vec String ) mrg ( vec_new [String] )
                         ( ll_find_regs ls mrg )
                         : i nmr ( vec_len [String] mrg )
@@ -9898,6 +10156,7 @@ $ `tv_init.nu`
                     } {}
                     // the deferred panic check, after the sink arguments went over
                     ? defer_pp {
+                        ? ( __tv_lits_loose abs pinfo tmp_roots lit_fresh lit_held cur ) { = loose_new T } {}
                         : TvOp dpop @ TvOp { OP_PANICPT 0 0 }
                         ( vec_push [TvOp] ops dpop )
                         ? ! ( tv_step_abs abs dpop ) {
@@ -9908,7 +10167,9 @@ $ `tv_init.nu`
                     } {}
                     // The call defines a temporary the model tracks again (a
                     // loop): its slot starts over, holding nothing yet.
-                    // (one an aggregate carried: the new result is no part of it)
+                    // (one an aggregate carried: the new result is no part of it, and
+                    // in no slot yet)
+                    ( ll_map_del lit_held ( string_data . line_call res ) )
                     ? & > ( string_len . line_call res ) 0 == ( ll_map_get tmp_roots ( string_data . line_call res ) ) 2 {
                         ( ll_map_del tmp_roots ( string_data . line_call res ) )
                     } {}
@@ -10198,7 +10459,14 @@ $ `tv_init.nu`
                     // whole hands back, on every return, a block it borrows:
                     // its callers bind the result as a view (__tv_lent_call_view)
                     : ~ b ret_lent F
-                    ? > ( string_len . mr val_reg ) 0 {
+                    // (AGORA-2051) a clone helper is to make a new value: one that hands back
+                    // what it is given to copy has no answer, but where it is none of an
+                    // option, which owns nothing (tv_clone_fresh_scan has seen it is)
+                    : b back && && ( string_starts_with . f name `__nurl_clone_` ) > np 0 ( nc_is . mr val_reg ( string_data ( vec_at [String] . f params 0 ) ) )
+                    ? & back ! ( ll_map_has . ctx clone_ok fname ) {
+                        ^ ( __tv_res_unsup fname `a clone helper that hands back what it is given` )
+                    } {}
+                    ? & ! back > ( string_len . mr val_reg ) 0 {
                         : s rr ( string_data . mr val_reg )
                         ? ( ll_map_has . meta reg_maybe rr ) {
                             // Returning a possible clone: if it carries an owed value, unsupported
@@ -10940,6 +11208,7 @@ $ `tv_init.nu`
     ? > ( string_len lax_mis ) 0 {
         ^ ( __tv_res_mis_at fname ( string_data lax_mis ) -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
     } {}
+    ? loose_new { ^ ( __tv_res_unsup fname `a literal of new values, one held by no slot, at a panicking call` ) } {}
     ? > ( string_len lax_val ) 0 { ^ ( __tv_res_unsup fname ( string_data lax_val ) ) } {}
 
     // Compact reachable blocks into `0 .. n_reach - 1` and pad all `invs` to `total_slots`
@@ -11335,11 +11604,10 @@ $ `tv_init.nu`
     ^ ( nc_is l4 `ret void` )
 }
 
-@ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
-    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+@ __tv_clone_blk LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f LlBlock blk i skip → b {
     : String v ( string_clone ( vec_at [String] . f params 0 ) )
     : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
-    : ( Vec String ) flds ( __tv_named_fields m ( string_data ty ) )
+    : ( Vec String ) flds ? >= skip 0 ( __tv_struct_fields ty ) ( __tv_named_fields m ( string_data ty ) )
     : ( HashMap String i ) ext ( map_new [String i] )
     : ( HashMap String i ) frs ( map_new [String i] )
     // (the results of a fresh clone of the whole value: a map of their own,
@@ -11354,7 +11622,6 @@ $ `tv_init.nu`
     : ( Vec String ) szt ( vec_new [String] )
     : ~ String cur ( string_clone v )
     : ( Vec i ) done ( vec_new [i] )
-    : LlBlock blk ( vec_at [LlBlock] . f blocks 0 )
     : i nl ( vec_len [String] . blk lines )
     : ~ i li 0
     ~ < li nl {
@@ -11373,7 +11640,7 @@ $ `tv_init.nu`
                 // (the one fresh result made is the one handed back)
                 ^ & & == 0 ( vec_len [i] done ) ( nc_is cur ( string_data v ) ) == 1 ( vec_len [String] made )
             } {}
-            ? | ! ( nc_is cur ( string_data rv ) ) == 0 ( vec_len [i] done ) { ^ F } {}
+            ? | ! ( nc_is cur ( string_data rv ) ) & < skip 0 == 0 ( vec_len [i] done ) { ^ F } {}
             : ~ i mi 0
             ~ < mi ( vec_len [String] made ) {
                 ? != 1 ( ll_map_get uses ( string_data ( vec_at [String] made mi ) ) ) { ^ F } {}
@@ -11386,7 +11653,7 @@ $ `tv_init.nu`
             } {}
             : ~ i k 0
             ~ < k nfl {
-                ? & ! ( tv_vec_has_i done k ) ! ( __tv_scalar_only m ( string_data ( vec_at [String] flds k ) ) 0 ) { ^ F } {}
+                ? && && != k skip ! ( tv_vec_has_i done k ) ! ( __tv_scalar_only m ( string_data ( vec_at [String] flds k ) ) 0 ) { ^ F } {}
                 = k + k 1
             }
             ^ T
@@ -11425,7 +11692,8 @@ $ `tv_init.nu`
                 : String b0 ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) )
                 ? ! ( nc_is b0 ( string_data cur ) ) { ^ F } {}
                 : i ix ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) )
-                ? < ix 0 { ^ F } {}
+                // (nor is what is not there copied: nothing would release the copy)
+                ? | < ix 0 == ix skip { ^ F } {}
                 ( ll_map_set ext ( string_data lhs ) ix )
             } {
                 ? ( string_starts_with rhs `insertvalue ` ) {
@@ -11444,7 +11712,9 @@ $ `tv_init.nu`
                     ? ( string_starts_with rhs `call ` ) {
                         : LlCall pc ( ll_parse_call ( string_data ln ) )
                         ? | | ! . pc is_call ! . pc has_callee ! ( string_starts_with . pc callee `@` ) { ^ F } {}
-                        ? == 0 ( vec_len [String] . pc raw_args ) { ^ F } {}
+                        // (the last one made is in the copy, where the check of a call
+                        // that may panic finds it)
+                        ? || == 0 ( vec_len [String] . pc raw_args ) != ( vec_len [String] made ) ( vec_len [i] done ) { ^ F } {}
                         : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
                         : b vclone ( nc_is cn `nurl_vec_clone` )
                         ? vclone {
@@ -11518,6 +11788,44 @@ $ `tv_init.nu`
         = li + li 1
     }
     ^ F
+}
+
+// (AGORA-2051) …of a value there may be none of, `{ i1, A }`, or one or the other, `{ i1, A, E }`:
+// the first field says which is there, and a body of three blocks asks it of `%v` and copies
+// in each way what is there. What is not (`A` where it is false, `E` where it is true) owns
+// nothing, as the type's destructor has it; so a way with nothing to copy hands `%v` back.
+@ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
+    ? != 1 ( vec_len [String] . f params ) { ^ F } {}
+    ? == 1 ( vec_len [LlBlock] . f blocks ) { ^ ( __tv_clone_blk m ctx fidx f ( vec_at [LlBlock] . f blocks 0 ) -1 ) } {}
+    ? != 3 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
+    : ( Vec String ) flds ( __tv_struct_fields ty )
+    : i nfl ( vec_len [String] flds )
+    ? | | < nfl 2 > nfl 3 ! ( nc_is ( string_trim ( vec_at [String] flds 0 ) ) `i1` ) { ^ F } {}
+    : LlBlock hd ( vec_at [LlBlock] . f blocks 0 )
+    ? != 2 ( vec_len [String] . hd lines ) { ^ F } {}
+    // `%t = extractvalue T %v, 0`, and a branch on it
+    : String l0 ( string_trim ( vec_at [String] . hd lines 0 ) )
+    : ~ i rs 0
+    : String tag ?? ( ll_lhs_reg ( slice_of_str ( string_data l0 ) ) rs ) { T r → r F → ( string_new ) }
+    : String rhs ( string_trim ( string_substr l0 rs - ( string_len l0 ) rs ) )
+    ? | == 0 ( string_len tag ) ! ( string_starts_with rhs `extractvalue ` ) { ^ F } {}
+    : ( Vec String ) ps ( __tv_op_parts ( string_data rhs ) 13 )
+    ? != 2 ( vec_len [String] ps ) { ^ F } {}
+    ? | ! ( nc_is ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) ) ( string_data ( vec_at [String] . f params 0 ) ) ) != 0 ( _tv_parse_uint ( string_data ( vec_at [String] ps 1 ) ) ) { ^ F } {}
+    : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . hd lines 1 ) ) )
+    ? | | ! . bc ok ! ( string_eq . bc cond tag ) ( string_eq . bc t_lab . bc e_lab ) { ^ F } {}
+    : ~ i seen 0
+    : ~ i k 1
+    ~ < k 3 {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks k )
+        : b yes ( string_eq . blk label . bc t_lab )
+        ? & ! yes ! ( string_eq . blk label . bc e_lab ) { ^ F } {}
+        ? ! ( __tv_clone_blk m ctx fidx f blk ? yes 2 1 ) { ^ F } {}
+        = seen | seen ? yes 1 2
+        = k + k 1
+    }
+    ^ == seen 3
 }
 
 // Every clone helper of the module proved fresh, to a fixpoint, into the
