@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.27.0] — 2026-12-29
+
+A bundle an older version made verifies against the `formal/` it was made with, but its compiled code is read by this version's rules, which 0.26.1 to 0.26.3 changed: certify again one that no longer verifies; `verify --rebuild` needs the version that made it.
+
+### Added
+
+- **A slice of numbers that a function lends** (AGORA-1625). `@ id [i a → [i { ^ a }` had no term, nor had what calls it. Where nurlc marks the result a borrow on every call, it is a view of the argument: it may be bound, read, looped over and handed on.
+- **A slice parameter handed on** (AGORA-1625) to a function that only reads it, itself in a recursion or another, up to four deep, is a view as one that is read in place.
+- **The numbers of a slice that a struct holds** (AGORA-1625): `. . o items length` and `. . o items k` had no term, so the function that reads them was left out and assumed.
+- **A lent slice put into a struct of the function's own** (AGORA-1625) is copied, as nurlc copies it.
+
+### Known remaining
+
+- A slice borrowed by a struct that is handed back, a slice in an option, and one that is owned on some calls and lent on others have no term yet: such a function is named as not translated.
+
 ## [0.26.3] — 2026-12-29
 
 ### Added
