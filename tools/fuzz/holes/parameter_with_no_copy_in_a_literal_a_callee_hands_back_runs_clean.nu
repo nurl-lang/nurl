@@ -40,6 +40,14 @@ $ `stdlib/core/string.nu`
 
 @ named H a → B2 { ^ ( hand2 x : @ B2 { a ( mk 9 ) } ) }
 
+@ hand_k B2 x i k → B2 { ^ x }
+
+@ out_of_order H a → B2 { ^ ( hand_k k : 1 x : @ B2 { a ( mk 9 ) } ) }
+
+@ hand_opt ? B2 x → ?B2 { ^ x }
+
+@ in_an_option H a → ?B2 { ^ ( hand_opt @ ?B2 { T @ B2 { a ( mk 9 ) } } ) }
+
 @ sum B2 z → i { ^ + . . z f n . . z g n }
 
 @ report i got i want → v {
@@ -64,6 +72,10 @@ $ `stdlib/core/string.nu`
     { : H p ( mk 7 ) ( nurl_println_int ( sum ( on_some_runs F p ) ) ) }
     ( report 0 0 )
     { : H p ( mk 8 ) ( nurl_println_int ( sum ( named p ) ) ) }
+    ( report 0 0 )
+    { : H p ( mk 8 ) ( nurl_println_int ( sum ( out_of_order p ) ) ) }
+    ( report 0 0 )
+    { : H p ( mk 8 ) ( nurl_println_int ?? ( in_an_option p ) { T z → ( sum z ) F → 0 } ) }
     ( report 0 0 )
     ^ 0
 }

@@ -34834,7 +34834,7 @@ unsafe @ eng_byte s w i k → i {
                             // of a block, it takes the parameter over - `ret`. Whatever
                             // name it has there, that of a join too: the block that was
                             // lent with it was released by no one, AGORA-2005.)
-                            : i boxed ? && ! param_parts && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) NC_BOXED
+                            : i boxed ? && ! param_parts && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) | NC_BOXED NC_MIXED
                             ( wv_put g_fx_nocopy dest | boxed + i 1 )
                             // (a PART of a parameter: one named whole is the
                             // caller's argument, moved into the result)
@@ -56463,6 +56463,13 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         = g_ab_lex ( nurl_lex_id lex )
         = g_ab_lend 0
         = g_ab_lit F
+        // (…and that it is an argument, which a literal over a binding asks.)
+        : i __kwl_saved g_agg_arg_lend
+        = g_agg_arg_lend 0
+        ? | __kw_at __kw_blk {
+            ? | ( __is_hown_ty ( nurl_sym_get syms fname ) ) | != 0 ( nurl_sym_len2 syms fname `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` )
+            { ? __kw_blk { = g_ab_lend 1 } { = g_agg_arg_lend 1 } } {}
+        } {}
         : s __ab_sink0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_sink__` ) ``
         : s __ab_call0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_call__` ) ``
         ? __kw_blk {
@@ -56487,6 +56494,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         = g_ab_lex __ab_lex0
         = g_ab_lend __ab_lend0
         = g_ab_lit __ab_lit0
+        = g_agg_arg_lend __kwl_saved
         ? __kw_blk {
             ( nurl_sym_def syms `__agg_blk_sink__` __ab_sink0 )
             ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
@@ -73204,7 +73212,8 @@ unsafe @ mem_path_to_indices s path → s {
     // function released as well. AGORA-2005.)
     // (`@slot`: bound from a call that may have lent it, as `a` itself is by its flag.)
     : s sb ( nurl_sym_get2 syms up `__sborrow` )
-    : b owner && && != 0 ( nurl_str_len up ) || == 0 ( nurl_str_len sb ) == ( nurl_str_get sb 0 ) 64 || == 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms up `__live` )
+    // (Nor of an element's name, `: H j a`, which the container keeps: `__slel`.)
+    : b owner && && && != 0 ( nurl_str_len up ) == 0 ( nurl_str_to_int ( nurl_sym_get2 syms up `__slel` ) ) || == 0 ( nurl_str_len sb ) == ( nurl_str_get sb 0 ) 64 || == 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms up `__live` )
     ? || && ! owner != 0 ( nurl_sym_len2 syms name `__lview` ) != 0 ( nurl_sym_len2 syms name `__capcopy` ) { ^ T } {}
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     : ~ s rest ( nurl_sym_get2 syms up `__alias` )
@@ -148629,6 +148638,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         = hv ( nurl_sym_get syms `__tail_first_val__` )
     } {}
     ? & ( is_ident_tok ht ) ( seq hv retid ) {
+        // (A second name of a parameter hands on that parameter: told by its value, one
+        // with nothing to tell it by, `: N { i n }`, was given away and kept. AGORA-2005)
+        : s par ( __nc_param_named syms retid )
+        ? ! ( seq par retid ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
         : s up ( mem_udrop_ptr_of syms retid )
         // One whose join selected it among others' values: that one moves,
         // __jsel_attach.
