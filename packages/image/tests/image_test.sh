@@ -44,6 +44,14 @@ if "$WORK/yuv" > "$WORK/yuv.out"; then echo "  PASS yuv ($(grep -c '^  ok' "$WOR
     grep FAIL "$WORK/yuv.out"; echo "== image tests: FAIL"; exit 1
 fi
 
+echo "[idct] the two inverse DCTs against each other (tests/idct.nu)"
+if ! $NURL tests/idct.nu "$WORK/idct" >/dev/null 2>"$WORK/idct_build.err"; then
+    echo "FAIL: could not build idct:"; tail -8 "$WORK/idct_build.err"; exit 1
+fi
+if "$WORK/idct" > "$WORK/idct.out"; then echo "  PASS $(cat "$WORK/idct.out")"; else
+    echo "  FAIL $(cat "$WORK/idct.out")"; echo "== image tests: FAIL"; exit 1
+fi
+
 echo "[bicubic] image_resize_bicubic vs Pillow, byte for byte"
 if ! $NURL tests/bicubic_check.nu "$WORK/bicubic" >/dev/null 2>"$WORK/bic_build.err"; then
     echo "  FAIL bicubic build"; tail -8 "$WORK/bic_build.err"; exit 1

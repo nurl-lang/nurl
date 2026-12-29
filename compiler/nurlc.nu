@@ -139206,6 +139206,14 @@ unsafe @ __type_needs_drop s ty i syms → b {
     ? > all 63 { ( __emit_late_prims16 all ) } {}
 }
 
+// The lane `x` written `n` times. (LLVM before 19 has no `splat (…)`.)
+@ __lanes_of s x i n → s {
+    : ~ s out ( nurl_str_cat `` x )
+    : ~ i k 1
+    ~ < k n { = out ( nurl_str_cat3 out `, ` x ) = k + k 1 }
+    ^ out
+}
+
 // A v256 as two halves of the type `half`, each through the SSE2 instruction
 // `call`, which packs `a`'s half before `b`'s: LLVM makes one AVX2 instruction of
 // the pair, and does not take the packing apart, as it does with a clamp and a
@@ -139233,8 +139241,8 @@ unsafe @ __type_needs_drop s ty i syms → b {
             ~ < q 4 {
                 : s v ( nurl_str_int q )
                 : s suffix ? wide `v4i32` `v8i16`
-                ( nurl_print ( nurl_str_cat4 `  %y6.l` v ` = call ` ( nurl_str_cat4 half ` @llvm.smax.` suffix ( nurl_str_cat4 `(` half ` %y6.x` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` splat (` lo `))\n` ) ) ) ) ) )
-                ( nurl_print ( nurl_str_cat4 `  %y6.u` v ` = call ` ( nurl_str_cat4 half ` @llvm.smin.` suffix ( nurl_str_cat4 `(` half ` %y6.l` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` splat (` hi `))\n` ) ) ) ) ) )
+                ( nurl_print ( nurl_str_cat4 `  %y6.l` v ` = call ` ( nurl_str_cat4 half ` @llvm.smax.` suffix ( nurl_str_cat4 `(` half ` %y6.x` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` <` ( __lanes_of lo ? wide 4 8 ) `>)\n` ) ) ) ) ) )
+                ( nurl_print ( nurl_str_cat4 `  %y6.u` v ` = call ` ( nurl_str_cat4 half ` @llvm.smin.` suffix ( nurl_str_cat4 `(` half ` %y6.l` ( nurl_str_cat4 v `, ` half ( nurl_str_cat3 ` <` ( __lanes_of hi ? wide 4 8 ) `>)\n` ) ) ) ) ) )
                 ( nurl_print ( nurl_str_cat4 `  %y6.t` v ` = trunc ` ( nurl_str_cat4 half ` %y6.u` v ( nurl_str_cat3 ` to ` ? wide `<4 x i16>` `<8 x i8>` `\n` ) ) ) )
                 = q + q 2
             }

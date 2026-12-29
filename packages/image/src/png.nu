@@ -300,6 +300,8 @@ inline @ __png_row_bytes i pw i color i depth → i { ^ / + * * pw ( __png_raw_c
             ^ @ ?Image { F }
         } {}
         ( vec_truncate [u] raw * * width height outch )
+        // (A file may inflate to more than its picture; that is not kept with it.)
+        ? > ( vec_cap [u] raw ) + 65536 * 2 ( vec_len [u] raw ) { ( vec_shrink_to_fit [u] raw ) } {}
         ^ @ ?Image { T ( image_of width height outch raw ) }
     } {}
 

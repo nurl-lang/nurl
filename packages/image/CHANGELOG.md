@@ -2,7 +2,7 @@
 
 ## [0.8.4] — 2026-12-29
 
-Requires a toolchain newer than 0.106.0: lanes of 8 and 16 bits in a `v256`.
+Requires NURL 0.107.0: lanes of 8 and 16 bits in a `v256`.
 
 ### Performance
 

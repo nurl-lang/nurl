@@ -103,10 +103,11 @@ inline @ __jidct_square v256 x → v256 {
     ^ ( nurl_v256_unpacklo8 y ( nurl_v256_unpackhi64 y y ) )
 }
 
-// The sizes of eight pairs' products, added up two and two.
-inline @ __jidct_sizes v256 x v256 q → v256 {
+// The sizes of sixteen numbers. (That of -32768 is none in sixteen bits: it stays
+// as it is.)
+inline @ __jidct_sizes v256 x → v256 {
     : v256 minus ( nurl_v256_sra16 x 15 )
-    ^ ( nurl_v256_madd16 ( nurl_v256_sub16 ( nurl_v256_xor x minus ) minus ) q )
+    ^ ( nurl_v256_sub16 ( nurl_v256_xor x minus ) minus )
 }
 
 // The block of coefficients in `blk`, each times its step in `steps`, to samples
@@ -124,11 +125,16 @@ simd @ jidct_small ( Slice i16 ) blk ( Slice i16 ) steps ( Slice u ) out i at i 
     : v256 q1 ( nurl_v256_join128 ( slice_v128_i16 q 16 ) ( slice_v128_i16 q 24 ) )
     : v256 q2 ( nurl_v256_join128 ( slice_v128_i16 q 32 ) ( slice_v128_i16 q 40 ) )
     : v256 q3 ( nurl_v256_join128 ( slice_v128_i16 q 48 ) ( slice_v128_i16 q 56 ) )
-    : v256 sizes ( nurl_v256_add32 ( nurl_v256_add32 ( __jidct_sizes c0 q0 ) ( __jidct_sizes c1 q1 ) ) ( nurl_v256_add32 ( __jidct_sizes c2 q2 ) ( __jidct_sizes c3 q3 ) ) )
+    : v256 a0 ( __jidct_sizes c0 )
+    : v256 a1 ( __jidct_sizes c1 )
+    : v256 a2 ( __jidct_sizes c2 )
+    : v256 a3 ( __jidct_sizes c3 )
+    : u64 signs ( nurl_v256_sltmask8 ( nurl_v256_or ( nurl_v256_or a0 a1 ) ( nurl_v256_or a2 a3 ) ) ( nurl_v256_zero ) )
+    // The products' sizes, added up.
+    : v256 sizes ( nurl_v256_add32 ( nurl_v256_add32 ( nurl_v256_madd16 a0 q0 ) ( nurl_v256_madd16 a1 q1 ) ) ( nurl_v256_add32 ( nurl_v256_madd16 a2 q2 ) ( nurl_v256_madd16 a3 q3 ) ) )
     : v128 s2 ( nurl_v128_add32 ( nurl_v256_lo128 sizes ) ( nurl_v256_hi128 sizes ) )
     : v128 s4 ( nurl_v128_add32 s2 ( nurl_v128_unpackhi64 s2 s2 ) )
-    // (-32768 is the one number whose size is not told so.)
-    ? | == ( slice_at [i16] c 0 ) -32768 > + # i ( nurl_v128_get32 s4 0 ) # i ( nurl_v128_get32 s4 1 ) JIDCT_SMALL { ^ F } {}
+    ? | != & signs # u64 0xAAAAAAAA # u64 0 > + # i ( nurl_v128_get32 s4 0 ) # i ( nurl_v128_get32 s4 1 ) JIDCT_SMALL { ^ F } {}
     : JEight y ( __jidct_both @ JPairs { ( nurl_v256_mullo16 c0 q0 ) ( nurl_v256_mullo16 c1 q1 ) ( nurl_v256_mullo16 c2 q2 ) ( nurl_v256_mullo16 c3 q3 ) } 1024 11 )
     // (Samples lie 128 up: that is added along with what rounds them.)
     : JEight z ( __jidct_both ( __jidct_turn y ) + 131072 << 128 18 18 )
