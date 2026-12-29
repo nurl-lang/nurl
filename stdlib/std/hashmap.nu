@@ -61,6 +61,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/pair.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/mem.nu`
 $ `stdlib/core/box.nu`
 $ `stdlib/std/slots.nu`
@@ -71,27 +72,41 @@ $ `stdlib/std/slots.nu`
 
 // ── Stock hash + eq for common key types ────────────────────────────
 
-// FNV-1a (64-bit) with a murmur-style avalanche finisher: two
-// xorshift-multiply rounds carry every input byte into the low bits, which
-// name a key's home slot. (The finisher masks to 63 bits first so the
-// arithmetic `>>` behaves like a logical shift.) A NULL string hashes to 5381.
+// The product of two words, its halves folded into one: every bit of either
+// reaches every bit of it.
+inline @ __hash_fold u64 a u64 b → u64 { ^ ^^ * a b ( nurl_umulhi a b ) }
+
+// The bytes of a view, after Wang Yi's wyhash: up to eight as one word (of two
+// parts that may overlap), up to sixteen as two, more of them sixteen at a time
+// and the last sixteen once more. The same in every run and on every machine,
+// so whoever may choose the keys can choose them alike: hash_untrusted_bytes
+// (std/hash_keyed.nu) is for those.
+@ hash_bytes ( Slice u ) x → i {
+    : i n ( slice_len [u] x )
+    : u64 k1 0xa0761d6478bd642f
+    : u64 k2 0xe7037ed1a0b428db
+    ? <= n 8 {
+        : ~ i w 0
+        ? >= n 4 { = w | ( slice_u32_le x 0 ) << ( slice_u32_le x - n 4 ) 32 } {
+            ? > n 0 { = w | | ( slice_byte x 0 ) << ( slice_byte x >> n 1 ) 8 << ( slice_byte x - n 1 ) 16 } {}
+        }
+        ^ # i >> ( __hash_fold ^^ # u64 w k1 ^^ # u64 n k2 ) 1
+    } {}
+    : ~ u64 seed 0x1ff5c2923a788d2c
+    : ~ i at 0
+    ~ < at - n 16 {
+        = seed ( __hash_fold ^^ # u64 ( slice_u64_le x at ) k1 ^^ # u64 ( slice_u64_le x + at 8 ) seed )
+        = at + at 16
+    }
+    : u64 a # u64 ( slice_u64_le x ? < n 16 0 - n 16 )
+    : u64 b # u64 ( slice_u64_le x - n 8 )
+    ^ # i >> ( __hash_fold ^^ k2 # u64 n ( __hash_fold ^^ a k1 ^^ b seed ) ) 1
+}
+
+// hash_bytes of a text up to its NUL; 5381 for a NULL string.
 @ hash_string s str → i {
     ? == # i str 0 { ^ 5381 } {}
-    : i n ( strlen str )
-    : *u p # *u str
-    : ~ i h -3750763034362895579  // FNV-1a 64-bit offset basis
-    : ~ i i 0
-    ~ < i n {
-        = h ^^ h & # i . p i 255
-        = h * h 1099511628211  // FNV-1a 64-bit prime
-        = i + i 1
-    }
-    = h & h 9223372036854775807
-    = h ^^ h >> h 31
-    = h * h -49064778989728563  // 0xff51afd7ed558ccd
-    = h & h 9223372036854775807
-    = h ^^ h >> h 29
-    ^ h
+    ^ ( hash_bytes ( slice_of_str str ) )
 }
 
 @ eq_string s a s b → b {

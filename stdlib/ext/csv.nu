@@ -1,6 +1,10 @@
 // stdlib/ext/csv.nu — CSV reader/writer + bulk CSVTable
 //
-// Two complementary APIs:
+// Three complementary APIs:
+//
+//   Streaming, per row, nothing copied:
+//     CSVRows        — goes through a text it is lent; the cells of the
+//                      row it is at are borrowed `( Slice u )` views
 //
 //   Streaming, per-row:
 //     CSVReader      — line-by-line scan, owns the input String
@@ -53,6 +57,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/option.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
@@ -404,6 +409,170 @@ $ `stdlib/core/rcbox.nu`
 @ csv_dict_writer_close CSVDictWriter dw__h → b {
     : *CSVDictWriterImpl dw ( __CSVDictWriter_ptr dw__h )
     ^ ( csv_writer_close . dw writer )
+}
+
+// ── CSVRows: a row at a time, nothing copied ───────────────────────
+//
+//   : ~ CSVRows rows ( csv_rows ( string_bytes text ) ( csv_dialect_default ) )
+//   ~ ( csv_rows_next rows ) {
+//       = sum + sum ( slice_parse_float ( csv_rows_cell rows 4 ) )
+//   }
+//
+// The text is lent for as long as the CSVRows lives, and a cell's view until
+// the next `csv_rows_next`. A line with nothing in it is no row; what is one
+// has the cells `csv_reader_next` gives. A header is the first row like any
+// other.
+//
+// The text is gone through 64 bytes at a time: a bit for each that is a
+// delimiter, a quote or the end of a line, and from bit to bit from there.
+
+: CSVRows {
+    ( Slice u ) text
+    i at  // where the next row begins
+    i block  // the 64 bytes whose marks are at hand…
+    u64 marks  // …and those not passed yet
+    i delim
+    i quote  // or -1
+    i n  // cells in the row
+    ( Vec i ) cells  // their places and lengths; below 0: in `plain`, from -place - 1 on
+    ( Vec u ) plain  // the cells of the row that had a doubled quote
+}
+
+@ csv_rows ( Slice u ) text CSVDialect dia → CSVRows {
+    ^ @ CSVRows { text 0 -64 0 . dia delimiter ? == . dia quote_char 0 -1 . dia quote_char 0 ( vec_zeroed [i] 32 ) ( vec_new [u] ) }
+}
+
+inline @ __csv_marks16 v128 x v128 delim v128 quote → u64 {
+    ^ | | ( nurl_v128_eqmask8 x delim ) ( nurl_v128_eqmask8 x quote )
+    | ( nurl_v128_eqmask8 x ( nurl_v128_bcast8 10 ) ) ( nurl_v128_eqmask8 x ( nurl_v128_bcast8 13 ) )
+}
+
+// The marks of the 64 bytes from `at` on; none past the end.
+inline @ __csv_marks ( Slice u ) text i at i delim i quote → u64 {
+    : v128 d ( nurl_v128_bcast8 delim )
+    : v128 q ( nurl_v128_bcast8 ? < quote 0 10 quote )
+    ? <= at - ( slice_len [u] text ) 64 {
+        ^ | | ( __csv_marks16 ( slice_v128 text at ) d q ) << ( __csv_marks16 ( slice_v128 text + at 16 ) d q ) 16
+        | << ( __csv_marks16 ( slice_v128 text + at 32 ) d q ) 32 << ( __csv_marks16 ( slice_v128 text + at 48 ) d q ) 48
+    } {}
+    ^ | | ( __csv_marks16 ( slice_v128_padded text at ) d q ) << ( __csv_marks16 ( slice_v128_padded text + at 16 ) d q ) 16
+    | << ( __csv_marks16 ( slice_v128_padded text + at 32 ) d q ) 32 << ( __csv_marks16 ( slice_v128_padded text + at 48 ) d q ) 48
+}
+
+// Where the next mark is, passed with that; the text's length where there is
+// none.
+inline @ __csv_mark inout CSVRows r → i {
+    : i n ( slice_len [u] . r text )
+    ~ == . r marks 0 {
+        = . r block + . r block 64
+        ? >= . r block n {
+            = . r block n
+            ^ n
+        } {}
+        = . r marks ( __csv_marks . r text . r block . r delim . r quote )
+    }
+    : i at + . r block # i ( nurl_ctz . r marks )
+    = . r marks & . r marks - . r marks 1
+    ^ at
+}
+
+// On to the next row; F where there is none.
+simd @ csv_rows_next inout CSVRows r → b {
+    : ( Slice u ) text . r text
+    : i n ( slice_len [u] text )
+    ( vec_clear [u] . r plain )
+    : ~ i cell 0
+    ~ T {
+        : i first . r at
+        ? >= first n { = . r n 0 ^ F } {}
+        : ~ i from first
+        : ~ b more T
+        ~ more {
+            : ~ i place from
+            : ~ i len 0
+            : ~ i end 0
+            ? & >= . r quote 0 == ( slice_byte text from ) . r quote {
+                = place + from 1
+                = end ( __csv_quoted r from )
+                ? < . r n 0 {
+                    // (what `plain` took of it)
+                    = place . r n
+                    = len + + ( vec_len [u] . r plain ) . r n 1
+                } { = len - . r n + from 1 }
+            } {
+                = end ( __csv_mark r )
+                ~ & < end n == ( slice_byte text end ) . r quote { = end ( __csv_mark r ) }
+                = len - end from
+            }
+            ? > + * 2 cell 2 ( vec_len [i] . r cells ) { ( vec_resize_zeroed [i] . r cells * 4 + cell 1 ) } {}
+            ( vec_put [i] . r cells * 2 cell place )
+            ( vec_put [i] . r cells + * 2 cell 1 len )
+            = cell + cell 1
+            // (A text that ends in a delimiter has one cell more, empty.)
+            = more & < end n == ( slice_byte text end ) . r delim
+            = from + end 1
+        }
+        ? & < - from 1 n == ( slice_byte text - from 1 ) 13 {
+            ? == ( slice_byte text from ) 10 {
+                : i _lf ( __csv_mark r )
+                = from + from 1
+            } {}
+        } {}
+        = . r at from
+        // (A blank line: one cell, empty and not quoted.)
+        ? & & == cell 1 == ( vec_at [i] . r cells 1 ) 0 != ( slice_byte text first ) . r quote {
+            = cell 0
+        } {
+            = . r n cell
+            ^ T
+        }
+    }
+    ^ F
+}
+
+// The cell that begins with the quote at `from`: where the delimiter or the
+// line's end behind it is. In r.n, where its text ends; or, where a doubled
+// quote made `plain` take it, where that begins, as `cells` has it.
+@ __csv_quoted inout CSVRows r i from → i {
+    : ( Slice u ) text . r text
+    : i n ( slice_len [u] text )
+    : i before ( vec_len [u] . r plain )
+    : ~ b doubled F
+    : ~ i done + from 1  // up to here `plain` has it
+    : ~ i at ( __csv_mark r )  // the opening one
+    ~ T {
+        = at ( __csv_mark r )
+        ? >= at n { break } {}
+        ? != ( slice_byte text at ) . r quote { continue } {}
+        ? != ( slice_byte text + at 1 ) . r quote { break } {}
+        : i _second ( __csv_mark r )
+        ( bytes_extend_slice . r plain ( slice_window [u] text done - + at 1 done ) )
+        = doubled T
+        = done + at 2
+    }
+    ? doubled {
+        ? < done at { ( bytes_extend_slice . r plain ( slice_window [u] text done - at done ) ) } {}
+        = . r n - - 0 before 1
+    } { = . r n at }
+    // What stands between the closing quote and the next delimiter is passed
+    // over.
+    ? >= at n { ^ n } {}
+    : ~ i end ( __csv_mark r )
+    ~ & < end n == ( slice_byte text end ) . r quote { = end ( __csv_mark r ) }
+    ^ end
+}
+
+// How many cells the row has.
+@ csv_rows_len CSVRows r → i { ^ . r n }
+
+// The row's cell `k`, as a view: of the text, or of the CSVRows where a doubled
+// quote had to be made one. The empty view past the last.
+@ csv_rows_cell CSVRows r i k → ( Slice u ) {
+    ? >= # u64 k # u64 . r n { ^ ( slice_empty [u] ) } {}
+    : i place ( vec_at [i] . r cells * 2 k )
+    : i len ( vec_at [i] . r cells + * 2 k 1 )
+    ? >= place 0 { ^ ( slice_window [u] . r text place len ) } {}
+    ^ ( slice_window [u] ( slice_from_vec [u] . r plain ) - - 0 place 1 len )
 }
 
 // ── CSVTable: arena-backed bulk container ──────────────────────────

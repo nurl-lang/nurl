@@ -71,7 +71,7 @@ $ `packages/image/src/image.nu`
 @ is_word u c → b { ^ | & >= c 97 <= c 122 & >= c 48 <= c 57 }
 
 @ word_freq ( Vec u ) data → ( HashMap String i ) {
-    : ( @ i String ) hash \ String k → i { ^ ( hash_string ( string_data k ) ) }
+    : ( @ i String ) hash \ String k → i { ^ ( hash_bytes ( string_bytes k ) ) }
     : ( @ b String String ) eq \ String a String b → b { ^ ( string_eq a b ) }
     : ( HashMap String i ) counts ( map_new [String i] )
     : i n ( vec_len [u] data )
@@ -89,8 +89,7 @@ $ `packages/image/src/image.nu`
         : i from at
         ~ & < at n ( is_word ( vec_at [u] low at ) ) { = at + at 1 }
         ? > at from {
-            : String w ( string_with_cap - at from )
-            ( string_push_window w text from - at from )
+            : String w ( string_from_slice text from - at from )
             : i seen ?? ( map_get [String i] counts w hash eq ) { T k → k F → 0 }
             ( map_set [String i] counts w + seen 1 hash eq )
         } {}
@@ -217,6 +216,16 @@ $ `packages/image/src/image.nu`
     } {}
     ? != 0 ( nurl_str_eq name `csv_sum` ) {
         : ~ f acc 0.0
+        : ~ i n -1
+        : ~ CSVRows rows ( csv_rows ( string_bytes text ) ( csv_dialect_default ) )
+        ~ ( csv_rows_next rows ) {
+            ? >= n 0 { = acc + acc ( slice_parse_float ( csv_rows_cell rows 4 ) ) } {}
+            = n + n 1
+        }
+        ^ @ Shot { - ( monotonic_ns ) t0 ^^ ( f64_to_bits acc ) n 0 }
+    } {}
+    ? != 0 ( nurl_str_eq name `csv_table` ) {
+        : ~ f acc 0.0
         : ~ i n 0
         {
             : CSVTable t ( csv_table_from_string ( string_clone text ) )
@@ -289,7 +298,7 @@ $ `packages/image/src/image.nu`
     : s name ( nurl_argv_get 1 )
     : ( Vec u ) data ?? ( read_file_bytes ( nurl_argv_get 2 ) ) { T b → b F _ → { ( die `cannot read` ) ^ 1 } }
     : i reps ( nurl_str_to_int ( nurl_argv_get 3 ) )
-    : String text ? | != 0 ( nurl_str_starts name `json` ) | != 0 ( nurl_str_eq name `csv_sum` ) != 0 ( nurl_str_eq name `floats` )
+    : String text ? | != 0 ( nurl_str_starts name `json` ) | != 0 ( nurl_str_starts name `csv` ) != 0 ( nurl_str_eq name `floats` )
     ( string_from_vec ( vec_clone [u] data ) )
     ( string_new )
     : ( Vec String ) lines ? != 0 ( nurl_str_eq name `floats` ) ( string_split ( string_trim text ) `\n` ) ( vec_new [String] )

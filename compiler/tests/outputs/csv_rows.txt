@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+[id][name][a "b" c]
+[1][][x]
+[q,1][2][3]
+[][7][]
+[]
+[last][no end]
+[][]
+compared
