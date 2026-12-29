@@ -3319,18 +3319,6 @@ const char *nurl_tcp_alpn_selected(long long handle) {
     return strdup("");
 }
 
-#ifdef _WIN32
-/* A receive that failed because nurl_tcp_conn_shutdown shut the read side
- * — WSAESHUTDOWN for one that started after it, WSAEINTR for one its
- * CancelIoEx ended — is the EOF a POSIX receive-side shutdown reads. */
-static int nurl__win_read_shut_eof(NurlTcp *h, int we) {
-    if (!h->read_shut || (we != WSAESHUTDOWN && we != WSAEINTR &&
-                          we != WSA_OPERATION_ABORTED)) return 0;
-    h->err_kind = NURL_NET_ERR_OK;
-    return 1;
-}
-#endif
-
 /* What went wrong is asked for after the call (nurl_tcp_err_kind), by the
  * fiber or thread that made it, while another one may write to the same
  * connection: a caller is told of its own call, as errno is a thread's. */
@@ -3338,12 +3326,26 @@ void **nurl__locals_home(void);
 static void nurl__tcp_rd_err(NurlTcp *h, long long kind) {
     void **by = __atomic_load_n(&h->wr_by, __ATOMIC_RELAXED);
     h->err_kind = kind;
-    if (by && by == nurl__locals_home()) __atomic_store_n(&h->wr_by, NULL, __ATOMIC_RELAXED);
+    /* (only while it is this caller's: another may write meanwhile) */
+    if (by && by == nurl__locals_home())
+        __atomic_compare_exchange_n(&h->wr_by, &by, NULL, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 static void nurl__tcp_wr_err(NurlTcp *h, long long kind) {
     h->wr_err_kind = kind;
     __atomic_store_n(&h->wr_by, nurl__locals_home(), __ATOMIC_RELAXED);
 }
+
+#ifdef _WIN32
+/* A receive that failed because nurl_tcp_conn_shutdown shut the read side
+ * — WSAESHUTDOWN for one that started after it, WSAEINTR for one its
+ * CancelIoEx ended — is the EOF a POSIX receive-side shutdown reads. */
+static int nurl__win_read_shut_eof(NurlTcp *h, int we) {
+    if (!h->read_shut || (we != WSAESHUTDOWN && we != WSAEINTR &&
+                          we != WSA_OPERATION_ABORTED)) return 0;
+    nurl__tcp_rd_err(h, NURL_NET_ERR_OK);
+    return 1;
+}
+#endif
 
 long long nurl_tcp_read(long long handle, const char *buf, long long n) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
