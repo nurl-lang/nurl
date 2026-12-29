@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_argument_in_two_parentheses.nu:5:19: error: a parenthesised type must open with '@' or a type name, found '('. There are exactly two parenthesised forms: a closure type '( @ ret params )' — the RETURN type first, as in '( @ i i )' for a closure taking an i and returning one — and a generic instantiation '( Name T )', as in '( Vec i )' or '( Channel String )'. Parentheses are not grouping here; a plain type needs none.
+@ run ( D ( D D ( ( D i ) ) ) ) x → i { ^ 0 }
+                  ^

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] — 2026-12-29
+
+### Fixed
+
+- `src/code.nu` imports the module whose `Value` it names, so it compiles by itself with a NURL that checks a type argument's name.
+
 ## [0.1.0] — 2026-12-24
 
 Requires NURL 0.106.0.
