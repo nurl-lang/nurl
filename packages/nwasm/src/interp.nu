@@ -23,6 +23,7 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
+$ `stdlib/std/dict.nu`
 $ `floats.nu`
 $ `simd.nu`
 $ `module.nu`
@@ -363,6 +364,7 @@ $ `stdlib/core/slice.nu`
     ( Vec u ) jit_slab_mem
     ( Vec u ) jit_spcell_mem
     ( Vec ( Vec i ) ) jit_ctx_mem
+    ( Vec i ) jit_canon  // per type of the module: the first one of the same signature
     JitCoEnv jit_co
     // Direct call sites waiting for their callee (tier 8 calls rel32; a site
     // aims at its own stub until the callee's entry exists): per defined
@@ -539,6 +541,7 @@ unsafe @ interp_new Module m__h → Interp {
     = . it ra ( vec_new [Ra] )
     = . it pf_owned ( vec_new [( Box PFunc )] )
     = . it jit_ctx_mem ( vec_new [( Vec i )] )
+    = . it jit_canon ( vec_new [i] )
     = . it vs ( vec_new [i] )
     // Linear memory is ONE zero-filled block of the declared minimum.
     // `vec_zeroed` hands the whole size to calloc, so the pages arrive
@@ -902,6 +905,7 @@ unsafe @ __interp_thread_new inout InterpImpl parent → ( Arc InterpImpl ) {
     = . it ra ( vec_new [Ra] )
     = . it pf_owned ( vec_new [( Box PFunc )] )
     = . it jit_ctx_mem ( vec_new [( Vec i )] )
+    = . it jit_canon ( vec_new [i] )
     : i nf ( vec_len [( Box WFunc )] . m funcs )
     : ~ i fi 0
     ~ < fi nf { ( vec_push [s] . it pfuncs # s 0 ) = fi + fi 1 }
@@ -4639,20 +4643,38 @@ unsafe @ __jit_inline_co inout InterpImpl it → v {
 // direct-call table, sized once per Interp. 4 MiB of slots; a frame that
 // does not fit returns status 8 and the driver bridges to the
 // interpreter, so deep recursion degrades instead of trapping.
-// The smallest type index structurally equal to type `ftp` (-1 when it
-// names no type): two functions may be called through each other's
-// call_indirect exactly when these agree.
-unsafe @ __jit_sigcanon inout ModuleImpl m s ftp → i {
-    ? == # i ftp 0 { ^ -1 } {}
-    : i nt ( vec_len [( Box FuncType )] . m types )
+// A function may be called through a call_indirect of any type that is equal to
+// its own, and a module may have as many types as functions: which types are the
+// same is found once, by the bytes of their signatures.
+@ __jit_canon_types inout InterpImpl it inout ModuleImpl m → v {
+    : ( Dict i ) first ( dict_new [i] )
+    : ( Vec u ) sig ( vec_new [u] )
+    : i n ( vec_len [( Box FuncType )] . m types )
+    ( vec_clear [i] . it jit_canon )
     : ~ i k 0
-    ~ < k nt {
-        : s tp # s ( box_ptr [FuncType] ( vec_at [( Box FuncType )] . m types k ) )
-        ? != # i tp 0 { ? ( functype_eq . # *FuncType tp 0 . # *FuncType ftp 0 ) { ^ k } {} } {}
+    ~ < k n {
+        : FuncType ft ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types k ) )
+        ( vec_clear [u] sig )
+        ( __sig_bytes sig . ft params )
+        ( vec_push [u] sig 1 )  // (no value type's byte)
+        ( __sig_bytes sig . ft results )
+        : i at ?? ( dict_get_bytes [i] first ( slice_from_vec [u] sig ) ) { T x → x F _ → -1 }
+        ? < at 0 { : b _new ( dict_set_bytes [i] first ( slice_from_vec [u] sig ) k ) } {}
+        ( vec_push [i] . it jit_canon ? < at 0 k at )
         = k + k 1
     }
-    ^ -1
 }
+
+@ __sig_bytes ( Vec u ) out ( Vec i ) tys → v {
+    : i n ( vec_len [i] tys )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] out # u ( vec_at [i] tys k ) ) = k + k 1 }
+}
+
+// The smallest index of a type equal to type `ti` (-1 when there is no such
+// type): two functions may be called through each other's call_indirect exactly
+// when these agree.
+@ __jit_sigcanon inout InterpImpl it i ti → i { ^ ?? ( vec_get [i] . it jit_canon ti ) { T c → c F _ → -1 } }
 
 // How many of the table's slots tslots has room for: as many as the table
 // may ever have, within reason. A call through one past those takes the slow
@@ -4705,9 +4727,10 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     : *i spc # *i . it jit_spcell
     = . spc 0 . it jit_slab
     = . spc 1 . it jit_slab_end
+    ( __jit_canon_types it m )
     : ~ i fk 0
     ~ < fk nall {
-        = . spc + + 2 nf fk ( __jit_sigcanon m ( _module_func_type m fk ) )
+        = . spc + + 2 nf fk ( __jit_sigcanon it ( _module_func_typeidx m fk ) )
         = . spc + + + 3 nf nall * 2 fk -1
         = fk + fk 1
     }
@@ -5245,7 +5268,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         } {}
         ? != # i cft 0 {
             : *FuncType cf # *FuncType cft
-            : i canon ? == op 170 ( __jit_sigcanon m cft ) 0
+            : i canon ? == op 170 ( __jit_sigcanon it ( vec_at [i] code + * r 6 1 ) ) 0
             : i cpv ( __vec_mask . cf params )
             : i crv ( __vec_mask . cf results )
             : i np ( __nslots . cf params )

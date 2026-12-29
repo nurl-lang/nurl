@@ -241,7 +241,8 @@ fail_timeout_ms = 10000
 
 [[cache]]                                    # a response cache zone (RFC 9111)
 name = "main"
-max_mem = 67108864                           # bytes of responses held
+max_mem = 67108864                           # bytes of responses held in memory, with their keys; the
+                                             #   URLs of the disk tier count too, up to half of it
 max_entries = 65536
 max_object = 8388608                         # a larger response is passed on, not stored
 heuristic_max_s = 86400                      # the longest heuristic freshness (Last-Modified)
@@ -522,6 +523,7 @@ or with an installed toolchain's `nurl` that `$NURL` names.
 ./nurl.sh packages/nproxy/tests/config_test.nu /tmp/t && /tmp/t   # configuration
 packages/nproxy/tests/nproxy_test.sh                              # end to end (needs curl)
 packages/nproxy/tests/cache_test.sh                               # the response cache, end to end
+packages/nproxy/tests/cache_cost.sh                               # its index against a walk, and what a change to a URL costs (needs valgrind)
 packages/nproxy/tests/cache_conformance.sh                        # the cache against RFC 9111 (tests/CONFORMANCE.md)
 packages/nproxy/tests/telemetry_test.py                           # traces and metrics (needs tests/requirements.txt)
 packages/nproxy/tests/unikernel_test.sh                           # the same program as a unikernel guest (needs qemu)

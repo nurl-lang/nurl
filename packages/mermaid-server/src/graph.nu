@@ -12,6 +12,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/dict.nu`
 
 // ── Node shapes ──────────────────────────────────────────────────────
 //
@@ -118,9 +119,17 @@ $ `stdlib/core/vec.nu`
     i tail
 }
 
+// The largest diagram that is drawn. `a & b & … --> c & d & …` makes an edge
+// for each pair and gives each the link's label, so a few kilobytes of text can
+// ask for millions of edges or gigabytes of labels.
+: i MMD_MAX_NODES 20000
+: i MMD_MAX_EDGES 20000
+: i MMD_MAX_LABELS 4194304  // bytes in the edges' labels together
+
 : MmdGraph {
     i dir
     ( Vec MmdNode ) nodes
+    ( Dict i ) ids  // each node's index under its id
     ( Vec MmdEdge ) edges
     ( Vec String ) warnings
 }
@@ -129,6 +138,7 @@ $ `stdlib/core/vec.nu`
     ^ @ MmdGraph {
         MMD_DIR_TD
         ( vec_new [MmdNode] )
+        ( dict_new [i] )
         ( vec_new [MmdEdge] )
         ( vec_new [String] )
     }
@@ -140,16 +150,9 @@ $ `stdlib/core/vec.nu`
 
 // Index of the node with this id, or -1.
 @ mmd_find_node MmdGraph g s id → i {
-    : i n ( vec_len [MmdNode] . g nodes )
-    : ~ i i 0
-    ~ < i n {
-        ?? ( vec_get [MmdNode] . g nodes i ) {
-            T nd → {
-                ? != 0 ( nurl_str_eq ( string_data . nd id ) id ) { ^ i } {}
-            }
-            F _ → {}
-        }
-        = i + i 1
+    ?? ( dict_get [i] . g ids id ) {
+        T at → { ^ at }
+        F _ → {}
     }
     ^ - 0 1
 }
@@ -166,7 +169,9 @@ $ `stdlib/core/vec.nu`
         F
     }
     ( vec_push [MmdNode] . g nodes nd )
-    ^ - ( vec_len [MmdNode] . g nodes ) 1
+    : i at - ( vec_len [MmdNode] . g nodes ) 1
+    : b _new ( dict_set [i] . g ids id at )
+    ^ at
 }
 
 // Give node `idx` an explicit label + shape. CONSUMES `label`.

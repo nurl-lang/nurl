@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-29
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **A POST, PUT or DELETE on a cached location no longer goes through the whole
+  zone.** It took out the responses of its URL by looking at every entry of both
+  tiers, with the zone locked: 15 million instructions with 16 000 responses
+  stored, and more with more. The responses of a URL are chained now, which
+  makes it 34 thousand, however many there are. So does a response whose Vary
+  changed. A hit and a store cost what they did.
+
+### Changed
+
+- **`max_mem` counts the keys too**: the key each response in memory is stored
+  under, which has the request's values of the fields that Vary names, and the
+  URLs that either tier has responses for. The URLs on disk get half of
+  `max_mem` at most, and the oldest responses leave the disk for that: with the
+  default of 64 MB and 65 536 entries, only where URLs are longer than 448 bytes
+  on average.
+
 ## [0.4.1] — 2026-12-25
 
 Requires NURL 0.106.0 (std/net's `NetReset`).
