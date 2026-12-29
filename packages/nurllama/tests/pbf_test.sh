@@ -30,7 +30,7 @@ for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb ima
 done
 
 echo "[1/2] build the test"
-if ! env -u LD_LIBRARY_PATH $NURL tests/pbf_test.nu "$WORK/qs" >/dev/null 2>"$WORK/build.err"; then
+if ! env -u LD_LIBRARY_PATH "$NURL" tests/pbf_test.nu "$WORK/qs" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build tests/pbf_test.nu:"; tail -5 "$WORK/build.err"; exit 1
 fi
 

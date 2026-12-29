@@ -168,17 +168,19 @@ $ `src/pbf.nu`
         : ( Vec f ) b ( product kit h16 x rows cols n sk )
         : ~ f d 0.0
         : ~ f top 0.0
+        : ~ i nans 0
         = j 0
         ~ < j * n rows {
             : f e ( fabs - ( vec_at [f] a j ) ( vec_at [f] b j ) )
             ? > e d { = d e } {}
+            ? == e e {} { = nans + nans 1 }
             ? > ( fabs ( vec_at [f] b j ) ) top { = top ( fabs ( vec_at [f] b j ) ) } {}
             = j + j 1
         }
         : String m ( string_from `the f16 weight's product, positions at once: ` )
         ( string_push_int m n )
         // (a chunk's x is f16 on the tensor cores)
-        ( expect & > top 0.0 < d * top ? > n 8 0.001 0.000002 ( string_data m ) )
+        ( expect & & > top 0.0 == nans 0 < d * top ? > n 8 0.001 0.000002 ( string_data m ) )
         = k + k 1
     }
     ^ ? == g_bad 0 0 1

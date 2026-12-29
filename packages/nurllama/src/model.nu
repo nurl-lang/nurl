@@ -2312,15 +2312,19 @@ $ `stdlib/core/slice.nu`
     : i nb ( lk_pbf_bytes . t nbytes )
     : i off0 . m arena_off
     : i db0 . m dev_bytes
-    : GkBuf b ( __lm_block m nb )
-    : ~ ( Vec u ) list ( vec_new [u] )
-    : ~ b fits T
-    ? & ( gk_buf_ok b ) ( __lm_pack_into m gg t b list fits ) {} { ^ ( lk_w_none ) }
-    ? fits {
-        ( gguf_tensor_dontneed gg t 0 . t nbytes )
-        ^ ( __lm_w_pbf m b nb list )
-    } {}
-    // (as it is, in place of the attempt)
+    : GkBuf chunk0 ( mem_dup . m chunk )
+    : i coff0 . m chunk_off
+    : i clen0 . m chunk_len
+    : b full0 . m alloc_failed
+    ?? ( __lm_pack_try m gg t nb ) {
+        T w → {
+            ( gguf_tensor_dontneed gg t 0 . t nbytes )
+            ^ w
+        }
+        F → {}
+    }
+    // (as it is, in place of the attempt — also of one the device failed: a
+    // tensor that is there is never taken for one that is not)
     = g_lm_pack_fell T
     ? ( _lm_verbose ) {
         : String vm ( string_from `[nurllama] ` )
@@ -2329,8 +2333,23 @@ $ `stdlib/core/slice.nu`
         ( nurl_eprintln ( string_data vm ) )
     } {}
     ? > . m arena_len 0 { = . m arena_off off0 } {}
+    = . m chunk chunk0
+    = . m chunk_off coff0
+    = . m chunk_len clen0
     = . m dev_bytes db0
+    = . m alloc_failed full0
     ^ ( __lm_upload m gg name )
+}
+
+// Tensor t in `nb` packed bytes, or F: its values do not pack, or the device
+// had no room for it or failed.
+@ __lm_pack_try inout LlmImpl m Gguf gg GgufTensor t i nb → ?LkW {
+    : GkBuf b ( __lm_block m nb )
+    : ~ ( Vec u ) list ( vec_new [u] )
+    : ~ b fits T
+    ? & & ( gk_buf_ok b ) ( __lm_pack_into m gg t b list fits ) fits {} { ^ @ ?LkW { F } }
+    : LkW w ( __lm_w_pbf m b nb list )
+    ^ ? ( lk_w_ok w ) @ ?LkW { T w } @ ?LkW { F }
 }
 
 // A norm or bias, as f32 (none when missing).

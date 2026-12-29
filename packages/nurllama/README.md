@@ -667,8 +667,8 @@ the next layer, so its matrices cross the bus once for all of them.
 
 f16 matrices of a dense model whose values came from bf16, as those of most
 published quantisations do, are packed on their way to the device
-(`src/pbf.nu`): 12¼ bits a value, and every value the same to the bit. That
-is a quarter of their memory, and as much less to stream
+(`src/pbf.nu`): 12¼ bits a value for 16, and every value the same to the bit. That
+is about a quarter less memory, and as much less to stream
 (`tests/pbf_test.sh`; `NURLLAMA_PACK=0` leaves them as they are).
 
 The bus sets the speed of a reply: a step takes the streamed bytes over the
