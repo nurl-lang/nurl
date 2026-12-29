@@ -1283,32 +1283,34 @@ inline @ __pv_carry inout v256 from inout v256 into → v {
 }
 
 // d ← h · r per lane (s_i = 5·r_i: 2^130 ≡ 5): the five 64-bit column
-// sums, not yet carried back to 26-bit limbs (__pv_norm).
+// sums, not yet carried back to 26-bit limbs (__pv_norm). One sum after the
+// other: with all five open at once the registers do not suffice, and each group
+// of blocks cost twelve moves to the stack and back.
 inline @ __pv_prod inout v256 d0 inout v256 d1 inout v256 d2 inout v256 d3 inout v256 d4 v256 h0 v256 h1 v256 h2 v256 h3 v256 h4 v256 k0 v256 k1 v256 k2 v256 k3 v256 k4 v256 s1 v256 s2 v256 s3 v256 s4 → v {
     = d0 ( nurl_v256_mul32u h0 k0 )
-    = d1 ( nurl_v256_mul32u h0 k1 )
-    = d2 ( nurl_v256_mul32u h0 k2 )
-    = d3 ( nurl_v256_mul32u h0 k3 )
-    = d4 ( nurl_v256_mul32u h0 k4 )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h1 s4 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h1 k0 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h1 k1 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h1 k2 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h1 k3 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h2 s3 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h2 s4 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h2 k0 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h2 k1 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h2 k2 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h3 s2 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h3 s3 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h3 s4 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h3 k0 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h3 k1 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h4 s1 ) )
+    = d1 ( nurl_v256_mul32u h0 k1 )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h1 k0 ) )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h2 s4 ) )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h3 s3 ) )
     = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h4 s2 ) )
+    = d2 ( nurl_v256_mul32u h0 k2 )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h1 k1 ) )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h2 k0 ) )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h3 s4 ) )
     = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h4 s3 ) )
+    = d3 ( nurl_v256_mul32u h0 k3 )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h1 k2 ) )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h2 k1 ) )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h3 k0 ) )
     = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h4 s4 ) )
+    = d4 ( nurl_v256_mul32u h0 k4 )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h1 k3 ) )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h2 k2 ) )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h3 k1 ) )
     = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h4 k0 ) )
 }
 
