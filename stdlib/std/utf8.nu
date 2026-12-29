@@ -98,8 +98,8 @@ $ `stdlib/core/slice.nu`
 }
 
 // The eight bytes at p[o .. o+8] as one little-endian word (the byte
-// loads fold into one load).
-@ __utf8_ld64 * u p i o → i {
+// loads fold into one load, and those of a constant text into its value).
+inline @ _utf8_ld64 * u p i o → i {
     : i lo | | | # i . p o << # i . p + o 1 8 << # i . p + o 2 16 << # i . p + o 3 24
     : i hi | | | # i . p + o 4 << # i . p + o 5 8 << # i . p + o 6 16 << # i . p + o 7 24
     ^ | lo << hi 32
@@ -115,7 +115,7 @@ $ `stdlib/core/slice.nu`
         // ASCII — most text, all of HTTP's and JSON's syntax — eight bytes
         // at a time: no byte has its top bit set. A lone ASCII byte skips
         // the decoder too.
-        ~ & <= + pos 8 n == 0 & ( __utf8_ld64 p pos ) -9187201950435737472 { = pos + pos 8 }
+        ~ & <= + pos 8 n == 0 & ( _utf8_ld64 p pos ) -9187201950435737472 { = pos + pos 8 }
         ? < pos n {
             ? < # i . p pos 128 { = pos + pos 1 } {
                 : Utf8Dec d ( utf8_decode_n str n pos )

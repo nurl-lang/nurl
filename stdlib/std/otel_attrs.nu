@@ -86,15 +86,17 @@ inline @ _attrs_over sink ( Vec u ) bytes i tag i max i max_chars → OtelAttrs 
 // factor gives the attributes of an HTTP, an RPC and a database span (the
 // semantic conventions') a bit each, so adding one looks at no other. 0: the
 // key is not ASCII, and __attr_open_any looks at it more closely.
+// (Nearly every key is a constant, and its bit then is one: so not
+// slice_u64_le, whose load LLVM leaves to the program.)
 inline @ _attr_bit s key i n → u64 {
     : ( Slice u ) k ( slice_from_raw [u] # *u key n )
     : ~ i last 0
     : ~ i seen 0
     : ~ i j 0
     ? >= n 8 {
-        = last ( slice_u64_le k - n 8 )
+        = last ( _utf8_ld64 # *u key - n 8 )
         ~ < j - n 8 {
-            = seen | seen ( slice_u64_le k j )
+            = seen | seen ( _utf8_ld64 # *u key j )
             = j + j 8
         }
     } {
