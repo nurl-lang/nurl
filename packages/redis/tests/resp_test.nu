@@ -9,6 +9,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `src/resp.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 
 : ~ i g_fail 0
 
@@ -65,6 +66,19 @@ $ `stdlib/core/slice.nu`
         } {}
     }
     ^ & ok & == ( resp_scan at got ) 0 == . at at ( vec_len [u] all )
+}
+
+// Neither the scan nor the parse takes `raw` for a reply, whole or begun.
+@ __refused s raw → b {
+    : ( Vec u ) buf ( __buf raw )
+    : ~ RespScan at ( resp_scan_new 0 )
+    ^ & == ( resp_scan at buf ) 2 == . ( resp_parse buf 0 ) status 2
+}
+
+// The integer that the reply `raw` is.
+@ __int_of s raw → i {
+    : RespParse p ( resp_parse ( __buf raw ) 0 )
+    ^ ? == . p status 0 ( resp_node_int . p reply ( resp_reply_root . p reply ) ) 0
 }
 
 @ main → i {
@@ -161,6 +175,40 @@ $ `stdlib/core/slice.nu`
     // two replies: the scan stops behind the first
     : ~ RespScan two ( resp_scan_new 0 )
     ( __ok `scan: one reply of two` & == ( resp_scan two ( __buf `*1\r\n:1\r\n+OK\r\n` ) ) 0 == . two at 8 )
+
+    // ── what a length and an integer may be ──
+    // (a length near the largest integer took the scan to a place before the
+    // buffer, from where it looked for the end of a line for ever)
+    : ~ RespScan far ( resp_scan_new 0 )
+    : ( Vec u ) far_buf ( __buf `*2\r\n$9223372036854775806\r\n:1\r\n` )
+    ( __ok `the longest length: more to come` & == ( resp_scan far far_buf ) 1 == . ( resp_parse far_buf 0 ) status 1 )
+    ( __ok `a length past the integers` ( __refused `$9223372036854775808\r\n` ) )
+    ( __ok `a count past the integers` ( __refused `*99999999999999999999\r\n` ) )
+    ( __ok `a length below -1` & ( __refused `$-2\r\n` ) ( __refused `*-9\r\n` ) )
+    ( __ok `a length that is no number` & & ( __refused `$5x\r\nhello\r\n` ) ( __refused `$\r\n` ) ( __refused `*-\r\n` ) )
+    ( __ok `an integer that is none` & ( __refused `:\r\n` ) ( __refused `:1 2\r\n` ) )
+    ( __ok `the least and the largest integer` & == ( __int_of `:-9223372036854775808\r\n` ) - -9223372036854775807 1 == ( __int_of `:9223372036854775807\r\n` ) 9223372036854775807 )
+    ( __ok `an integer with a plus` == ( __int_of `:+7\r\n` ) 7 )
+
+    // ── nested deeper than a stack goes ──
+    : ( Vec u ) deep ( vec_new [u] )
+    : ~ i d 0
+    ~ < d 1000000 { ( bytes_extend_str deep `*1\r\n` ) = d + d 1 }
+    ( bytes_extend_str deep `:7\r\n` )
+    : RespParse pd ( resp_parse deep 0 )
+    : ~ i at ( resp_reply_root . pd reply )
+    : ~ i levels 0
+    ~ == ( resp_node_kind . pd reply at ) 4 { = at ( resp_node_arr_at . pd reply at 0 ) = levels + levels 1 }
+    ( __ok `a million arrays, one in the other` & & == . pd status 0 == levels 1000000 == ( resp_node_int . pd reply at ) 7 )
+
+    // ── a reply behind another ──
+    : ( Vec u ) pair ( __buf `+OK\r\n*2\r\n*1\r\n:1\r\n*2\r\n:2\r\n:3\r\n:9\r\n` )
+    : RespParse pp ( resp_parse pair 5 )
+    : RedisReply rp . pp reply
+    : i inner ( resp_node_arr_at rp ( resp_reply_root rp ) 1 )
+    ( __ok `consumed counts from the start` == . pp consumed 24 )
+    ( __ok `elements of a second array` & & == ( resp_node_arr_len rp inner ) 2 == ( resp_node_int rp ( resp_node_arr_at rp inner 0 ) ) 2 == ( resp_node_int rp ( resp_node_arr_at rp inner 1 ) ) 3 )
+    ( __ok `no element outside` & & == ( resp_node_arr_at rp inner 2 ) -1 == ( resp_node_arr_at rp inner -1 ) -1 == ( resp_node_arr_at rp ( resp_node_arr_at rp inner 0 ) 0 ) -1 )
 
     ? == g_fail 0 { ( nurl_print `\nALL PASS\n` ) ^ 0 } { ( nurl_print `\nFAILED\n` ) ^ 1 }
 }

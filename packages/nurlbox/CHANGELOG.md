@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1] — 2026-12-29
+
+### Fixed
+
+- **`env CMD` in a script no longer ends the script**, and `env -i` and `env X=1` leave the script's own environment as it is (AGORA-2052). `env` and a nested `sh` get a process of their own where the machine has processes.
+- A nested `sh` that renames the directory it stands in no longer takes the script to another one of the old name.
+- **`env` and `xargs` leave the command's options to the command**: `env X=4 sh -c …`, `xargs echo -n` were refused.
+
 ## [0.6.0] — 2026-12-29
 
 Requires NURL 0.107.0 (`fs_match_prefix`, `fs_match_suffix`).

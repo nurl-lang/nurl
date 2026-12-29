@@ -1811,23 +1811,6 @@ $ `stdlib/std/process.nu`
 : i SH_O_TRUNC 512
 : i SH_O_APPEND 1024
 
-// Does this machine have processes at all? Asked once, because the
-// answer changes what a pipeline and a `$(…)` can mean, and a unikernel
-// says no.
-: ~ i g_sh_have_fork -1
-
-@ __sh_can_fork → b {
-    ? < g_sh_have_fork 0 {
-        : i32 pid ( fork )
-        ? < # i pid 0 { = g_sh_have_fork 0 } {
-            ? == # i pid 0 { ( _exit # i32 0 ) } {}
-            : i _w ( posix_wait_exit # i pid )
-            = g_sh_have_fork 1
-        }
-    } {}
-    ^ != g_sh_have_fork 0
-}
-
 @ __sh_no_processes s what → v {
     ( bx_err_at what `not available on a machine with no processes` )
 }
@@ -2202,7 +2185,7 @@ $ `stdlib/std/process.nu`
 // says so rather than reporting "not found" about a program that is
 // right there.
 @ __sh_exec_external ( Vec String ) argv → i {
-    ? ! ( __sh_can_fork ) {
+    ? ! ( bx_can_fork ) {
         ( __sh_no_processes ( bx_at argv 0 ) )
         ^ 127
     } {}
@@ -2470,7 +2453,7 @@ $ `stdlib/std/process.nu`
                     F _ → { ^ 0 }
                 }
             } {}
-            ? ! ( __sh_can_fork ) { ^ ( __sh_pipe_sequential st arena idx stages ) } {}
+            ? ! ( bx_can_fork ) { ^ ( __sh_pipe_sequential st arena idx stages ) } {}
             : ( Vec i ) pids ( vec_new [i] )
             : ~ i prev_read -1
             : ~ i s 0
@@ -2642,7 +2625,7 @@ $ `stdlib/std/process.nu`
                                                             // A machine with no processes cannot have one, so it
                                                             // runs the body here and says so rather than pretending
                                                             // the isolation happened.
-                                                            ? ( __sh_can_fork ) {
+                                                            ? ( bx_can_fork ) {
                                                                 ( flush )
                                                                 : i32 pid ( fork )
                                                                 ? == # i pid 0 {
@@ -2663,7 +2646,7 @@ $ `stdlib/std/process.nu`
                                                                 = rc 0
                                                             } {
                                                                 ? == k SH_BACKGROUND {
-                                                                    ? ! ( __sh_can_fork ) {
+                                                                    ? ! ( bx_can_fork ) {
                                                                         ( __sh_no_processes `a background job` )
                                                                         = rc 1
                                                                     } {
@@ -2743,7 +2726,7 @@ $ `stdlib/std/process.nu`
 // `x=$(pwd)` behave.
 @ __sh_capture inout ShStateImpl st s script → String {
     : String out ( string_new )
-    ? ! ( __sh_can_fork ) {
+    ? ! ( bx_can_fork ) {
         // No processes: run it HERE with stdout pointed at a temporary
         // file, then read the file back. That needs somewhere writable
         // to put the file, which a machine with only a read-only image
@@ -2833,9 +2816,9 @@ $ `stdlib/std/process.nu`
 // How many shells run in this process, one in the other.
 : ~ i g_sh_running 0
 
-// A shell that another one runs in its own process has an environment and a
-// directory of its own, as it would in a process of its own: what it found is
-// put back behind it.
+// A shell in a shell runs in a process of its own (bx_dispatch), except on a
+// machine that has none. There what it did to the environment and the
+// directory is undone behind it.
 @ ap_sh ( Vec String ) argv → i {
     ? == g_sh_running 0 {
         = g_sh_running 1
