@@ -214,9 +214,8 @@ $ `stdlib/core/vec.nu`
     ? > # u64 from # u64 len { ^ -1 } {}
     ? > m - len from { ^ -1 } {}
     ? <= m 0 { ^ from } {}
-    : i base # i . s data
-    : i p # i ( memmem # s + base from - len from # s . needle data m )
-    ^ ? == p 0 -1 - p base
+    : i p ( nurl_byte_substr # s + # i . s data from - len from # s . needle data m )
+    ^ ? < p 0 -1 + from p
 }
 
 // Lexicographic order of two byte views (memcmp, then the shorter first):
