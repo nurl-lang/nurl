@@ -5927,8 +5927,8 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_vcall 0
 : ~ i g_vcall_n 0
 : ~ i g_vcall_site 0
-// Set once a struct field is itself a wide vector: from then on every
-// function is looked at for indirect calls passing one (emit_hoisted).
+// Set once a struct field is itself a wide vector: from then on a type's
+// name may stand for one (__ty_has_wide, __ty_overaligned).
 : ~ i g_wide_struct 0
 // __ty_align's answers by LLVM type (`tyal##<type>` in g_impl_name_syms), kept only for a type whose every name
 // it could follow (g_tyalign_unknown stayed down): a struct noted later
@@ -129390,12 +129390,12 @@ unsafe @ __ha_is_ret s line → b {
     ( __wl_add nm )
 }
 
-// Can function IR `f` access a type aligned above 16: does it spell a
-// wide vector, or name a type `wide16##` lists? (A name that only
-// prefixes another, or a pointer to one, says yes too: it only costs the
-// line-by-line pass.)
+// Does function IR `f` name a type `wide16##` lists, one that holds a wide
+// vector by value? Only that, or a wide vector spelled out (__ha_has_wide),
+// can be read or stored at more than 16 bytes' alignment or passed to an
+// indirect call in wide registers. (A name that only prefixes another, or a
+// pointer to one, says yes too: it only costs the line-by-line pass.)
 @ __fn_names_wide s f → b {
-    ? | >= ( nurl_str_find f `<4 x i64>` ) 0 >= ( nurl_str_find f `<8 x i64>` ) 0 { ^ T } {}
     : s names ( __sym_peek g_impl_name_syms `wide16##` )
     : i names_n ( nurl_str_len names )
     : ~ i names_p 0
@@ -130858,8 +130858,9 @@ unsafe @ __vabi_icalls s ir → s {
         ~ & > ls 0 != # i . p - ls 1 10 { = ls - ls 1 }
         : ~ i le cs
         ~ & < le n != # i . p le 10 { = le + le 1 }
-        : s line ( nurl_str_slice ir ls - le ls )
-        : s nl ( __vcall_line line )
+        // (From the line's own address: from `ir` the clamp's strnlen would
+        // walk everything before the line, for every call.)
+        : s nl ( __vcall_line ( nurl_str_slice # s + # i p ls 0 - le ls ) )
         ? > ( nurl_str_len nl ) 0 {
             = out ( nurl_str_cat3 out ( nurl_str_slice ir done - ls done ) nl )
             = done le
@@ -131240,9 +131241,8 @@ unsafe @ __ha_has_wide s t → b {
 // its wide-vector indirect calls first routed through their thunks when
 // it could have any.
 unsafe @ emit_hoisted s funcdef → v {
-    ? | != 0 g_wide_struct ( __ha_has_wide funcdef ) {
-        : s fx ( __vabi_icalls funcdef )
-        ( __emit_hoisted_body fx ( __fn_names_wide fx ) )
+    ? | ( __ha_has_wide funcdef ) ( __fn_names_wide funcdef ) {
+        ( __emit_hoisted_body ( __vabi_icalls funcdef ) T )
         ^ v
     } {}
     ( __emit_hoisted_body funcdef F )
