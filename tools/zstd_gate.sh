@@ -90,7 +90,7 @@ for i in range(3):
             b = random.randrange(1, min(len(v), 9000) + 1)
             for _ in range(n): v.append(v[-b])
         else:
-            v += random.randbytes(min(n, 3000))
+            v += bytes(random.getrandbits(8) for _ in range(min(n, 3000)))
     w(f"pieces{i}.bin", bytes(v))
 PY
 

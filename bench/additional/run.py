@@ -101,27 +101,32 @@ def main():
     jobs = [j for j in jobs if not want or j[1] in want]
     tmp = Path(tempfile.mkdtemp(prefix="nurl-additional-"))
     # (A tree's own copy of a program, where it has one: this tree's may call what that library has not got.)
-    own = lambda t, p: q if (q := t / "bench/additional" / p).exists() else HERE / p
-    bins = {(p, k): build(t, own(t, f"{p}.nu"), tmp / f"{p}.{k}")
-            for p in {j[0] for j in jobs} for k, t in enumerate(trees)}
+    progs = {p: [q if (q := t / f"bench/additional/{p}.nu").exists() else HERE / f"{p}.nu" for t in trees] for p in {j[0] for j in jobs}}
+    text = {q: q.read_text() for qs in progs.values() for q in qs}
+    bins = {(p, k): build(trees[k], q, tmp / f"{p}.{k}") for p, qs in progs.items() for k, q in enumerate(qs)}
     print("| Row | Input | Work | " + " | ".join(f"{t.name}, ms" for t in trees) + (" | × |" if len(trees) > 1 else " |"))
     print("|---|---|---|" + "---:|" * (len(trees) + (len(trees) > 1)))
     ratios = []
     for prog, row, inp, what, args in jobs:
         ms, want_sum = [[] for _ in trees], None
+        # (Not timed in a tree whose copy has no such row.)
+        has = [f"`{row}`" in text[q] for q in progs[prog]]
         for r in range(a.runs):
             for k in range(len(trees)):
                 k = (k + r) % len(trees)
+                if not has[k]:
+                    continue
                 got, t, _ = once([bins[prog, k], *args], a.core)
                 want_sum = want_sum or got
                 if got != want_sum:
                     sys.exit(f"run.py: {row} {inp}: {trees[k].name} gives {got}, the first run gave {want_sum}")
                 ms[k].append(t)
-        med = [statistics.median(m) for m in ms]
-        cells = [f"{m:.3f}" if m < 10 else f"{m:.1f}" for m in med]
+        med = [statistics.median(m) if m else None for m in ms]
+        cells = ["none" if m is None else f"{m:.3f}" if m < 10 else f"{m:.1f}" for m in med]
         if len(trees) > 1:
-            ratios.append(med[0] / med[-1])
-            cells.append(f"{ratios[-1]:.2f}")
+            if med[0] and med[-1]:
+                ratios.append(med[0] / med[-1])
+            cells.append(f"{med[0] / med[-1]:.2f}" if med[0] and med[-1] else "")
         print(f"| `{row}` | {inp} | {what.replace('|', chr(92) + '|')} | " + " | ".join(cells) + " |", flush=True)
     if ratios:
         print(f"\nGeometric mean, first / last: {statistics.geometric_mean(ratios):.2f}")
