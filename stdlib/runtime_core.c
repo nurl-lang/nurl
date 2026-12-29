@@ -6065,6 +6065,9 @@ NURL_TLS_FN static void *nurl__tl_realloc(void *ptr, size_t n) {
             if (!nurl__tl_park(ptr)) free(ptr);
             return q;
         }
+        /* (A large one that was filled and is made to fit: the size it had is
+         * what its maker asks for again.) */
+        if (h >= NURL__HEAP_LARGE && n < h) nurl__heap_freed(h);
     }
     nurl__heap_yield(n);
     return realloc(ptr, n);

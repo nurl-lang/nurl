@@ -18,4 +18,5 @@
 - A program on glibc that builds and drops buffers in a loop keeps their memory
   from one round to the next, up to 128 MiB: glibc gave it back each time, and
   every page of it was bought again. A loop that builds eight columns of a million
-  numbers takes half of the time. What a program takes at its highest is the same.
+  numbers takes half of the time. What a program takes at its highest is the same. So does one
+  that makes its buffers fit before it drops them.

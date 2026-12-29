@@ -168,7 +168,7 @@ simd @ __soa_four ( Slice u64 ) kept i fields i k ( Slice u64 ) a ( Slice u64 ) 
     // (Columns that are not long yet get room for four times as many: memory that
     // no one touches, given back by soa_made.)
     : i len ( vec_len [u64] ( vec_at [( Vec u64 )] cols 0 ) )
-    ? & > + len n ( vec_cap [u64] ( vec_at [( Vec u64 )] cols 0 ) ) < len 65536 {
+    ? & > + len n ( vec_cap [u64] ( vec_at [( Vec u64 )] cols 0 ) ) < len 262144 {
         = k 0
         ~ < k fields {
             ( vec_reserve [u64] ( vec_at [( Vec u64 )] cols k ) - * 4 + len n len )
