@@ -142,8 +142,8 @@ BODIES = {  # what `f` does, and what it is given
     "clocap": ("@ f R a → i { : ( @ i ) h \\ → i { : ~ R c a = . c r SEVEN ^ . c k } ^ + ( h ) ( h ) }", "param"), "cloret": ("@ f R a → R { : ( @ R R ) h \\ R q → R { : ~ R c q = . c r SEVEN ^ c } ^ ( h a ) }", "result"),
     "cloretat": ("@ f ( Vec R ) a → v { : ( @ R ) h \\ → R { %s = . c r SEVEN ^ c } { : R x ( h ) ( nurl_println_int . x k ) } }" % AT, "vec"), "push": ("@ f ( Vec R ) a → v { %s = . c r SEVEN ( vec_push [R] a c ) }" % AT, "vec"),
     "clopush": ("@ f ( Vec R ) a → v { : ( @ v ) h \\ → v { %s = . c r SEVEN ( vec_push [R] a c ) } ( h ) }" % AT, "vec"), "cloown": ("@ f sink R a → i { : ~ R c a : ( @ i ) h \\ → i { = . c r SEVEN ^ . c k } ^ + ( h ) ( h ) }", "taken"),
-    "panic": ("@ f ( Vec R ) a → v { ?? ( recover \\ → v { ( f2 a ) } ) { T _ → {} F e → {} } }\n@ f2 ( Vec R ) a → v { : ~ i j 0 ~ < j 3 { %s = . c r SEVEN ? == j 1 { ( nurl_panic `x` ) } {} = . c r EIGHT = j + j 1 } }" % AT, "vec"),
-    "panicown": ("@ f ( Vec R ) a → v { ?? ( recover \\ → v { %s ? > . c k 0 { = c @ R { SEVEN 1 } } {} = . c r EIGHT ( nurl_panic `x` ) } ) { T _ → {} F e → {} } }" % AT, "vec"),
+    "panic": ("@ f ( Vec R ) a → v { ?? ( recover \\ → v { ( f2 a ) } ) { T _ → {} F e → {} } }\n@ f2 ( Vec R ) a → v { : ~ i j 0 ~ < j 3 { %s = . c r SEVEN ? == j 1 { ( nurl_panic `x` ) } {} = . c r EIGHT ( nurl_println_int . c k ) = j + j 1 } }" % AT, "vec"),
+    "panicown": ("@ f ( Vec R ) a → v { ?? ( recover \\ → v { %s ? > . c k 0 { = c @ R { SEVEN 1 } } {} = . c r EIGHT ( nurl_println_int . c k ) ( nurl_panic `x` ) } ) { T _ → {} F e → {} } }" % AT, "vec"),
 }
 
 
