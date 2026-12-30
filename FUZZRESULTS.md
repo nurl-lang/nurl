@@ -5,22 +5,22 @@
 > the same way `bench.yml` commits the benchmark numbers. Do not edit by hand;
 > curate the findings log in [`tools/fuzz/FINDINGS.json`](tools/fuzz/FINDINGS.json).
 
-_Last run: **2026-12-30** · toolchain `05158ed9` · commit `05158ed9`_
+_Last run: **2026-12-30** · toolchain `a306aaa8` · commit `a306aaa8`_
 
-**Latest run:** ❌ **1 finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)
+**Latest run:** ❌ **4 finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)
 
 | family | configuration | executions | pass | findings | sanitized runs | wasm runs |
 |---|---|---:|---:|---:|---:|---:|
-| `altered-programs` | seeds None–0, size=None, depth=None | 0 | 59999 | 1 | 0 | 0 |
-| `differential-int` | seeds 62001–63500, size=12, depth=4 | 1500 | 1500 | 0 | 0 | 150 |
-| `library-differential` | seed 93, 16 groups | 235210 | 235210 | 0 | 235210 | 0 |
-| `library-differential` | seed 94, 16 groups | 235469 | 235469 | 0 | 235469 | 0 |
-| `library-differential` | seed 95, 16 groups | 235138 | 235138 | 0 | 235138 | 0 |
+| `altered-programs` | seeds None–0, size=None, depth=None | 0 | 59996 | 4 | 0 | 0 |
+| `differential-int` | seeds 64001–65500, size=12, depth=4 | 1500 | 1500 | 0 | 0 | 150 |
+| `library-differential` | seed 96, 16 groups | 235310 | 235310 | 0 | 235310 | 0 |
+| `library-differential` | seed 97, 16 groups | 235333 | 235333 | 0 | 235333 | 0 |
+| `library-differential` | seed 98, 16 groups | 235092 | 235092 | 0 | 235092 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=1 | 4000 | 4000 | 0 | 4000 | 0 |
 | `parser-mutational` | iters=4000 rng-seed=2 | 4000 | 4000 | 0 | 4000 | 0 |
-| `parser-mutational` | 4 min × 14 targets, rng-seed=31 | 2481824 | 2481824 | 0 | 2481824 | 0 |
-| `reject-inverse` | seeds 62001–62400, depth=3 | 400 | 400 | 0 | 0 | 0 |
-| `differential-struct` | seeds 62001–62600, size=14, depth=3 | 600 | 600 | 0 | 120 | 120 |
+| `parser-mutational` | 4 min × 14 targets, rng-seed=32 | 2179592 | 2179592 | 0 | 2179592 | 0 |
+| `reject-inverse` | seeds 64001–64400, depth=3 | 400 | 400 | 0 | 0 | 0 |
+| `differential-struct` | seeds 64001–64600, size=14, depth=3 | 600 | 600 | 0 | 120 | 120 |
 | `type-matrix` | 9419 accepted, 132677 rejected, 26564 mended | 142096 | 142096 | 0 | 0 | 0 |
 
 Parser targets (all `parser-mutational` legs of this run):
@@ -29,24 +29,24 @@ Parser targets (all `parser-mutational` legs of this run):
 |---|---:|---:|---:|
 | `cbor` | 704 | 0.0 | 0 |
 | `csr` | 1216 | 0.0 | 0 |
-| `h2` | 73248 | 4.0 | 0 |
-| `h2frame` | 329472 | 4.0 | 0 |
-| `h3frame` | 326848 | 4.0 | 0 |
-| `hpack` | 296128 | 4.0 | 0 |
-| `http1` | 74288 | 4.0 | 0 |
-| `http1resp` | 70256 | 4.0 | 0 |
+| `h2` | 56352 | 4.0 | 0 |
+| `h2frame` | 274048 | 4.0 | 0 |
+| `h3frame` | 273024 | 4.0 | 0 |
+| `hpack` | 243072 | 4.0 | 0 |
+| `http1` | 57520 | 4.0 | 0 |
+| `http1resp` | 56208 | 4.0 | 0 |
 | `json` | 1024 | 0.0 | 0 |
-| `mqtt` | 73536 | 4.0 | 0 |
+| `mqtt` | 58928 | 4.0 | 0 |
 | `msgpack` | 1056 | 0.0 | 0 |
-| `multipart` | 390848 | 4.0 | 0 |
+| `multipart` | 404096 | 4.0 | 0 |
 | `pem` | 832 | 0.0 | 0 |
-| `qpack` | 335680 | 4.0 | 0 |
-| `tls` | 38192 | 4.0 | 0 |
-| `tlscert` | 17216 | 4.0 | 0 |
-| `tlscli` | 58768 | 4.0 | 0 |
+| `qpack` | 286912 | 4.0 | 0 |
+| `tls` | 29352 | 4.0 | 0 |
+| `tlscert` | 12160 | 4.0 | 0 |
+| `tlscli` | 45600 | 4.0 | 0 |
 | `toml` | 800 | 0.0 | 0 |
-| `urlish` | 339584 | 4.0 | 0 |
-| `ws` | 57760 | 4.0 | 0 |
+| `urlish` | 336576 | 4.0 | 0 |
+| `ws` | 45744 | 4.0 | 0 |
 | `x509` | 832 | 0.0 | 0 |
 | `xml` | 704 | 0.0 | 0 |
 | `yaml` | 832 | 0.0 | 0 |
