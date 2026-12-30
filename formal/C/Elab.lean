@@ -827,6 +827,17 @@ structure CloTab where
       the model does not know (`.any`, `fieldTemp`), so a store of one
       changes nothing A2 sees (`fstoreS`). -/
   nst : Bool := false
+  /-- (AGORA-2136) Does a library function write numbers through a view
+      (`numWritesB`)? Its stub does not say so, so a loop's element is any
+      number (`goEach`). -/
+  nwr : Bool := false
+  /-- (AGORA-2136) And does a function of the program's own read an element of
+      a slice as the model holds it (`eltReadB`)? Then the stub says it. -/
+  ner : Bool := false
+  /-- (AGORA-2151) The parameters, `Vec`s of numbers, that a function of the
+      program's own changes only by writing numbers over numbers
+      (`numsWritten`), by function: read only, as A2 sees them. -/
+  nsp : List (W × Nat) := []
   /-- (AGORA-1644) The parameters taken `inout` that change as a whole, or may
       (`keepsInout`), by function: A2's `inout`, whatever the summary says of
       the numbers in their fields. -/
@@ -1562,18 +1573,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).mapK (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1583,14 +1594,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -3481,6 +3492,8 @@ structure Ctx where
   /-- (AGORA-2030) The body declares a join of raw text (`textJoinB`), whose
       arms may make temporaries that outlive them (`armTempAt`). -/
   tj : Bool := false
+  /-- (AGORA-2151) The function's parameters in `CloTab.nsp`. -/
+  nw : List Nat := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : VTab) (k : Nat) (d : W) : W :=
@@ -3785,9 +3798,9 @@ def fieldAt (c : CloTab) (vs : VTab) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -7005,7 +7018,12 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         let (pre, i) ← operandP c o1
         let e ← argvarS c o2
         let (fp, y) ← rdF c o0
-        let st ← editS c o0 y (.set i e)
+        -- (AGORA-2151: into a parameter only so changed, a read of it: the
+        -- buffer is live)
+        let st ← (if (vref o0).any (c.nw.containsK ·) then do
+            let b ← M.fresh
+            pure (.letv b (.at y .any) .skip)
+          else editS c o0 y (.set i e))
         let rs := match x0 with
           | none => rest
           | some x => .letv x (.expr .any) rest
@@ -9369,6 +9387,28 @@ def goMat (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
     else goMat0 c g rest tail cw arms
   | _ => goMat0 c g rest tail cw arms
 
+/-- Numbers and views of numbers, a view among them. -/
+def numsViewB : Ty → Bool
+  | .slice .int => true
+  | .prod a b => numsViewsB a && numsViewsB b && (numsViewB a || numsViewB b)
+  | _ => false
+
+/-- (AGORA-2136, the translator's `__num_writes`) Is there a library function
+    in the program that its summary says changes something in place through a
+    view of numbers (`slice_put`)? Its stub does not say so (`libNoThruB`), so
+    a number read out of a buffer by a loop is any number. -/
+def numWritesB (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) : Bool :=
+  prog.anyK fun f => startsB f.file stdlibB &&
+    let sm := sumOf tops f.name
+    let at_ := fun key => match sm.val key with
+      | none => false
+      | some cs => (wordsOf cs []).anyK fun w => match digitsN w 0 with
+        | some j => decide (j < f.np) &&
+            let t := tyD f.rvars j kEmpty
+            t != kI8p && ((tyOf cl t).mapK numsViewB).getD false
+        | none => false
+    at_ kMutates || at_ kDrops
+
 /-- `foreach x v` over a Vec of numbers: the loop holds a view of the Vec
     for its whole run and lends each element through it (`.sat`); the
     index is stepped before the body, so `continue` keeps it; the blocks as
@@ -9390,6 +9430,7 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   M.setLd l0
   M.subDepth 2
   let step : Stmt := .assign i (.expr (.add (.var i) (.lit 1)))
+  let step : Stmt := if c.cl.nwr then .seq (.assign x (.expr .any)) step else step
   let each : Stmt := .letv x (.sat wv (.var i)) (.seq step inner)
   let lp : Stmt := .loop (.ite (.lt (.var i) (.slen wv)) (.block each) (.exit 0))
   let r ← g c false rest tail
@@ -9503,6 +9544,8 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
   -- (AGORA-1187) raw text is a view no code of the program changes
   -- through: a change the summary names there is read only (`__mode`)
   else if tyD fn.rvars j kEmpty == kI8p then .inp
+  -- (AGORA-2151) numbers written over numbers: nothing A2 sees changes
+  else if cl.nsp.anyK (fun e => e.1 == fn.name && e.2 == j) then .inp
   else match vlOf cl fn.rvars views [] j with
     | some (.vec _) | some (.prod _ _) | some (.sum _ _) =>
       -- (AGORA-1434) a struct or an enum changed in place is the caller's
@@ -10007,18 +10050,39 @@ def plainTyB : Ty → Bool
   | .prod a b | .sum a b => plainTyB a && plainTyB b
   | .slice _ | .fn _ _ | .mus _ _ | .mup _ _ | .rv => false
 
+/-- (AGORA-2154, the translator's `__names_ty`) Does `t` name the type `e`, or
+    hold a closure or a recursion, which may? -/
+def namesTyB (e : Ty) (t : Ty) : Bool :=
+  t == e || match t with
+    | .int => false
+    | .vec u | .arc u | .lk u | .cell u | .dtor _ u | .rguard u | .slice u => namesTyB e u
+    | .prod a b | .sum a b => namesTyB e a || namesTyB e b
+    | .fn _ _ | .mus _ _ | .mup _ _ | .rv => true
+
+/-- (AGORA-2154, the translator's `__in_vecs`) Is `t` a `Vec` of `e`, or a
+    struct with one in a field that names `e` nowhere but as the element of
+    such a `Vec`? -/
+def inVecsB (e : Ty) : Ty → Bool
+  | .vec t => t == e
+  | .prod a b => Ty.prod a b != e &&
+      ((inVecsB e a && (inVecsB e b || !namesTyB e b)) || (inVecsB e b && !namesTyB e a))
+  | _ => false
+
 /-- (AGORA-2101, the translator's `__elem_lent`) Where a result lent from a
     parameter is of the type of an element of that parameter, a `Vec`, or an
     option of one (`vec_get`'s, `vec_at`'s), it lies inside the elements
     (`.inner`): it is neither the `Vec`'s handle nor a view of its buffer,
-    which are of other types. -/
+    which are of other types. (AGORA-2154: or of a `Vec` in a field of that
+    parameter, a struct, which names the type nowhere else.) -/
 def elemLends (cl : CloTab) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) → List (Nat × Kind)
   -- (`lentSig` writes a parameter's two ways one after the other: its type is
   -- asked for once)
   | (j, .view) :: (_, .self) :: r =>
     let inn : Bool := match tyOf cl (tyD fn.rvars j kEmpty) with
-      | some (.vec t) => (rt == t || (match rt with | .sum .int e => e == t | _ => false)) && !numsOnlyB t && plainTyB t
-      | _ => false
+      | some t =>
+        let at_ := fun e => inVecsB e t && !numsOnlyB e && plainTyB e
+        at_ rt || (match rt with | .sum .int e => at_ e | _ => false)
+      | none => false
     if inn then (j, .inner) :: elemLends cl fn rt r else (j, .view) :: (j, .self) :: elemLends cl fn rt r
   | e :: r => e :: elemLends cl fn rt r
   | [] => []
@@ -10445,9 +10509,10 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false, []⟩
   -- (the temporaries are A2 numbers, which an owner cell shifts by one)
   let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, slp := slp, dc := dc,
+                      nw := cl.nsp.foldrK (fun e acc => if e.1 == fn.name then e.2 :: acc else acc) [],
                       tj := textJoinB fn.rvars lets, dv := if cl.tys.isEmpty then [] else headNF (directVals prog cl.tk fn.body lets),
                       rslot := if dc then fn.np + 1 else fn.np }
   -- (step 8) a closure's code with a variable of a destructor type is
@@ -10642,13 +10707,29 @@ example : kRcFile = enc "stdlib/std/rc.nu" := by decide +kernel
 def rcCloneB : List Nat := [114, 99, 95, 99, 108, 111, 110, 101, 95, 95]
 example : rcCloneB = bytesOf "rc_clone__" := by decide +kernel
 
+/-- (AGORA-2136, the translator's `__elt_read`) Does a function of the
+    program's own name an element of a slice of numbers `{ T*, i64 }`
+    (`v3/*`, `v3/#1`), which the term reads out of the model's memory
+    (`sliceNumR`)? (A number out of a `Vec` or a `Slice` is any number.) -/
+def eltReadB (cl : CloTab) (prog : List CoreFn) : Bool :=
+  -- (only a function with a variable of such a type, which few have)
+  prog.anyK fun f => !startsB f.file stdlibB && (f.vars.anyK fun v => numSliceW cl v.2.2.2) &&
+    f.body.anyK fun l => l.anyK fun w => hasSlash w && match fieldRef w with
+      | some (k, p) => eltPathB p && numSliceW cl (tyD f.rvars k kEmpty)
+      | none => false
+
 /-- (AGORA-1298, the translator's `__lib_nothru`) Does library function `fn`
     change nothing through a borrow: its summary finished its body, no
     element's buffer moves (no `ireallocs`), and every parameter it changes,
     reallocates, drops elements of or takes `inout` (`mutates`, `reallocs`,
     `drops`, `inout`) is a `String` or a `Vec` of numbers - a buffer whose
     elements hold none, which a body changes as its own (`edit false` of a
-    fresh borrow of it, AGORA-1298), with no change inside an element? -/
+    fresh borrow of it, AGORA-1298), with no change inside an element? Or
+    (AGORA-2136), changed only in place (`mutates`, `drops`), views of numbers,
+    alone or beside numbers (`slice_put`'s): a number written over a number,
+    which ends nothing (`Edit.numSet`, `MInv.sim`); a slice moves no buffer. The
+    term does not show the write then, so not where a function of the program's
+    own reads such a number as the model holds it (`CloTab.ner`). -/
 def libNoThruB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
   -- (AGORA-1644) one more share of an `Rc`: what changes is the count, which
   -- A2 keeps (`cellClone`) and no body does
@@ -10670,7 +10751,8 @@ def libNoThruB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
              t == kString || t == kI8p || (prefixN vecTyB (wordOf t) && intTyB ((wordOf t).drop 6)) ||
              -- (AGORA-1644: or, taken `inout` and no more, numbers and views
              -- of numbers: nothing of its own to change through)
-             (key == kInout && ((tyOf cl t).mapK numsViewsB).getD false))
+             (key == kInout && ((tyOf cl t).mapK numsViewsB).getD false) ||
+             ((key == kMutates || key == kDrops) && ((tyOf cl t).mapK numsViewsB).getD false && !cl.ner))
         | none => false
 
 /-- (AGORA-1351) Is the variable `o` given a value by an `assign`? -/
@@ -11091,7 +11173,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, [], false⟩
+    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, [], false, []⟩
   let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, dc := dc,
                       rslot := if dc then fn.np + 1 else fn.np }
   if (List.range fn.np).anyK (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
@@ -12177,6 +12259,63 @@ def keepsInout (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : List 
     a ++ [(e, handsOf (handedTo cand · e.2 0 ·) f.body)]) acc) []
   keepsStep edges (edges.length + 1) base
 
+/-- (AGORA-2151) Is `l`, a line of a body, one after which its variable `j`, a
+    `Vec` of numbers, holds the same buffer of the same length: `j` is not
+    named, or is an operand, whole, of a call that does not change it, that
+    writes a number at an index (`vec_put`, `vec_set`) or that hands it to one
+    of `cand`; or a place under it is read? -/
+def numWriteLine (cand : List (W × Nat)) (tops : List (List W)) (j : Nat) (l : List W) : Bool :=
+  let whole := fun (ws : List W) => ws.anyK fun w => vref w == some j
+  let call := fun (g : W) (ops : List W) =>
+    (ops.foldlK (fun (acc : Nat × Bool) o => (acc.1 + 1, acc.2 && (rootOf o != some j || (vref o == some j &&
+      (!changedB (sumOf tops g) acc.1 ||
+        (acc.1 == 0 && (startsB g vecPutB || startsB g vecSetB)) ||
+        cand.anyK fun e => e.1 == g && e.2 == acc.1))))) (0, true)).2
+  !(l.anyK fun w => rootOf w == some j) || match l with
+    | w :: h :: r =>
+      if w == kEval && h == kCall then (match r with
+        | g :: _ :: ops => call g ops
+        | _ => false)
+      else if w == kLet || w == kAssign then rootOf h != some j && (match r with
+        | c :: g :: _ :: ops => if c == kCall then call g ops else !whole r
+        | _ => !whole r)
+      else if w == kForeach then rootOf h != some j
+      else !whole (h :: r)
+    | _ => false
+
+/-- (AGORA-2151, the translator's `__nums_written`) The parameters lent to a
+    function of the program's own, `Vec`s of numbers, that its summary says
+    it changes (`mutates`, and nothing more) and each of its lines changes by
+    writing a number over a number, or hands on to such a parameter. That
+    moves no buffer, releases nothing and stores no view, so A2, which holds
+    no number of a `Vec` for its value, sees no change (as AGORA-2136). -/
+def numsWritten (tops : List (List W)) (prog : List CoreFn) : List (W × Nat) :=
+  let own := prog.foldlK (fun acc f =>
+    if startsB f.file stdlibB || startsB f.name closureB then acc else
+    let sm := sumOf tops f.name
+    if (sm.val kMutates).isNone then acc else
+    match (List.range f.np).filterK (fun j =>
+      sumHasWord sm kMutates j && !sumHasWord sm kReallocs j && !sumHasWord sm kIreallocs j && !dropsB sm j &&
+        !sumHasWord sm kReplaces j && !sumHasWord sm kThruP j && !sinkP sm j &&
+        (match lastVar f.rvars j with
+          | some (_, kd, fl, ty) => kd == 0 && !bitB fl 1 && !bitB fl 2 && startsW ty vecTyB && intTyB ((wordOf ty).drop 6)
+          | none => false)) with
+    | [] => acc
+    | js => acc ++ [(f, js)]) []
+  if own.isEmpty then [] else
+  let cand := own.foldlK (fun acc e => acc ++ e.2.mapK (e.1.name, ·)) []
+  shrink own (cand.length + 1) cand
+where
+  /-- Those of `cand` left once each whose lines change it otherwise is out,
+      until none is. -/
+  shrink (own : List (CoreFn × List Nat)) : Nat → List (W × Nat) → List (W × Nat)
+    | 0, _ => []
+    | n + 1, cand =>
+      let left := cand.filterK fun e => match own.findK? (·.1.name == e.1) with
+        | some f => f.1.body.allK (numWriteLine cand tops e.2)
+        | none => false
+      if left.length == cand.length then cand else shrink own n left
+
 /-- (AGORA-2103) Which of `cand` the operands `ops` of a call of `f`, from
     number `a` on, hand the parameter `j` to, whole. -/
 def wholeTo (cand : List (W × Nat)) (f : W) (j : Nat) : Nat → List W → List (W × Nat)
@@ -12269,7 +12408,7 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
   let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
-    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, [], [], []⟩
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, false, false, [], [], [], []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
   let nst := fieldStoredB prog
   let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := nst,
@@ -12283,7 +12422,12 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- a closure's code where the program has no closure type, which no
   -- literal can pack (stricter: the translator translates it)
   if cl.tys.isEmpty && names.anyK (startsB · closureB) then none
-  pure (thr, headNF svs, headNF tvs, cl)
+  -- (AGORA-2136: found once, for the loops and the stubs)
+  let nsp := headNF (numsWritten tops prog)
+  if !nsp.isEmpty || numWritesB cl tops prog then
+    let er := eltReadB cl prog
+    pure (thr, headNF svs, headNF tvs, { cl with nwr := true, ner := er, nsp := if er then [] else nsp })
+  else pure (thr, headNF svs, headNF tvs, cl)
 
 /-- (AGORA-1187, the translator's `__mod_settle` loop) The library functions
     left out of the program made over `fns` (`progOfS`): starting from `ex`,
