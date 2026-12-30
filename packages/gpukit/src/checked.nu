@@ -1085,10 +1085,8 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
 }
 
 @ __gkc_wants_vec s body → b {
-    : s w `vec2 vec3 vec4 FN LDV4 AS_FLOAT AS_UINT CLZ POPC clamp mix`
-    : ( Vec ( Slice u ) ) ws ( bytes_split ( slice_of_str w ) 32 )
-    : ( Slice u ) b ( slice_of_str body )
-    ~ x ws { ? >= ( slice_find_bytes b 0 x ) 0 { ^ T } {} }
+    : [s words [s | `vec2` `vec3` `vec4` `FN` `LDV4` `AS_FLOAT` `AS_UINT` `CLZ` `POPC` `clamp` `mix`]
+    ~ w words { ? >= ( nurl_str_find body w ) 0 { ^ T } {} }
     ^ F
 }
 
