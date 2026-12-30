@@ -1712,7 +1712,7 @@ unsafe @ lx_give i h → v {
     ( nurl_lex_free lt )
     // (a reparsed struct body starts at its `{`: on the declaration's own
     // line the tokens are counted from there - AGORA-1372)
-    : i from ? & g_layout_reading == line g_layout_line - ( __layout_brace_col orig line file ) 1 0
+    : i from ? & | g_layout_reading g_inst_fields == line g_layout_line - ( __layout_brace_col orig line file ) 1 0
     ^ + from ( __tok_col ( nurl_str_slice orig from - ( nurl_str_len orig ) from ) file k )
 }
 
@@ -107690,7 +107690,12 @@ unsafe @ bck_hash_all s v → i {
             == 0 ( nurl_str_len __bc_ptr )
             == 0 ( nurl_str_len __bc_glb )
             == 0 ( nurl_str_len __bc_par )
-            { : s __bare ( __fr_bare_call lex __bc_nm ( nurl_lex_line lex ) ( nurl_lex_col lex ) )
+            {
+                ? ( __names_a_type syms __bc_nm ) {
+                    : s __bc_shown ( __l2n_named __bc_nm )
+                    ( die lex ( nurl_str_cat4 `'` __bc_shown `' is a type, not a value.` ( __made_how syms __bc_nm __bc_shown ) ) )
+                } {}
+                : s __bare ( __fr_bare_call lex __bc_nm ( nurl_lex_line lex ) ( nurl_lex_col lex ) )
                 ? != 0 ( nurl_str_len __bare ) { ( die lex __bare ) } {}
                 ( die lex ( nurl_str_cat3
                 `'` __bc_nm
@@ -118495,7 +118500,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? && > us2 0 != 0 ( nurl_sym_len2 g_generic_struct_syms ( nurl_str_slice nm 0 + + us 2 us2 ) `__stparams` ) { = us + + us 2 us2 } {}
         : s base ( nurl_str_slice nm 0 us )
         // (…or of a generic that is declared nowhere: `( Vce i )`.)
-        ? ( __is_import_alias base ) { ^ ( nurl_str_cat3 base `::` ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) ) } {}
+        ? ( __is_import_alias base ) { ^ ( nurl_str_cat3 base `::` ( __l2n_named ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) ) ) } {}
         ? | != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) & != 0 g_root_syms ! ( __names_a_type g_root_syms nm ) {
             // (All that is there: a name cut short reads as what is left.)
             : s args ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 )
@@ -130366,7 +130371,8 @@ unsafe @ __tb_tok i lex → v {
     ( die_pos lex line col ( __swapped_msg name ( nurl_lex_val lex ) ) )
 }
 
-@ __swapped_msg s name s ty → s {
+@ __swapped_msg s name s word → s {
+    : s ty ( __l2n_named word )
     ^ ( nurl_str_cat ( nurl_str_cat4 `a type stands before the name it is for. Write '` ty ` ` name ) ( nurl_str_cat ( nurl_str_cat4 `' for '` name ` ` ty ) `'.` ) )
 }
 
@@ -130757,10 +130763,13 @@ unsafe @ __tb_tok i lex → v {
                 = g_vis_inst_targs ( __keep ta_list )
                 ( __vis_check_template sname ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) tparams body )
                 // (…at the template's place: an error in it is the template's.)
-                : s __sdecl ( nurl_sym_get2 g_generic_struct_syms sname `__sdecl` )
-                : i __sdl ( nurl_str_to_int ( __fr_cut __sdecl + ( nurl_str_len ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) ) 1 ( nurl_str_len __sdecl ) ) )
+                : i __sdl ( nurl_str_to_int ( nurl_sym_get2 g_generic_struct_syms sname `__sbline` ) )
                 : b __if0 g_inst_fields
+                : i __ll0 g_layout_line
+                : i __lc0 g_layout_col
                 = g_inst_fields T
+                = g_layout_line __sdl
+                = g_layout_col ( nurl_str_to_int ( nurl_sym_get2 g_generic_struct_syms sname `__sbcol` ) )
                 : i lex_inner ( nurl_lex_new_at subst ( nurl_str_cat ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) `` ) ? > __sdl 0 __sdl 1 )
                 ( scan_generic_structs lex_inner syms )
                 ( nurl_lex_free lex_inner )
@@ -130821,6 +130830,8 @@ unsafe @ __tb_tok i lex → v {
                 } {}
                 ( nurl_lex_free lex2 )
                 = g_inst_fields __if0
+                = g_layout_line __ll0
+                = g_layout_col __lc0
                 = g_vis_inst_targs ( __keep __saved_vta )
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__is_type` ) `1` )
@@ -160311,6 +160322,8 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     }
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbline` ) ( nurl_str_int ( nurl_lex_line lex ) ) )
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbcol` ) ( nurl_str_int ( nurl_lex_col lex ) ) )
     : s body ( collect_fn_body lex )
     : s tpos ( __cat2_int ( nurl_lex_filename lex ) `:` sline )
     // (The pre-scan reads each declaration once: a second template of the
@@ -161630,6 +161643,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // both are optional and order-independent, so consume whatever run
     // of them precedes the declaration token.
     = g_pending_rawrep 0  // (left by a 'raw :' that was refused)
+    = g_inst_fields F  // (…or an instance of a template that was)
     : ~ b raw_prefix F
     : ~ i raw_line 0
     : ~ i raw_col 0
