@@ -40591,7 +40591,8 @@ inline @ st_nextv i st i v → i {
     }
 }
 
-@ eng_main i syms → v {
+// What the engine is asked with: its tables and names, over the module's own.
+@ eng_ready i syms → v {
     = g_eng_syms syms
     ? >= g_ewl_memo 0 { ( wv_drop g_ewl_memo ) = g_ewl_memo -1 } {}
     = g_ws_syms syms
@@ -40603,6 +40604,10 @@ inline @ st_nextv i st i v → i {
     ( __exit_trees_reset )
     ( __ep_init )
     ( __et_names )
+}
+
+@ eng_main i syms → v {
+    ( eng_ready syms )
     : b say & == 0 g_eng_decide == 0 g_eng_quiet
     ? say { ( eng_print_types ) } {}
     ? == 0 ( ef_n ) {
@@ -58434,8 +58439,11 @@ unsafe @ bck_list_len i which → i {
 // The sealed fields parked by gen_call for a callee compiled later: a
 // final summary that changes, reallocates or takes the argument is a write
 // to the sealed field (agora #159).
-@ resolve_sealed_handoffs → v {
+@ resolve_sealed_handoffs i syms → v {
     ? == g_sh_pend 0 { ^ } {}
+    // (Asked where the engine has not run too, `--emit-core`: the library's
+    // declared summaries answer there, and the walk's words for the rest.)
+    ? == 0 g_eng_ans { ( eng_ready syms ) ( eng_prims_once ) } {}
     : ~ i i 0
     ~ < i g_sh_pend_n {
         : s k ( nurl_str_int i )
@@ -170119,7 +170127,7 @@ unsafe @ __sp_close → v {
         ( resolve_arc_mut )
         ( resolve_hold_routes )
         ( resolve_lit_handoffs )
-        ( resolve_sealed_handoffs )
+        ( resolve_sealed_handoffs syms )
         ( lazy_check_complete )
         ( dbg_flush )
         // Unused-symbol lint (--lint): every call site (incl. generic
