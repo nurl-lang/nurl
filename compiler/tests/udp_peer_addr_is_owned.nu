@@ -1,5 +1,6 @@
 // udp_peer_addr_is_owned.nu — the peer's address is the caller's own text:
 // what the socket receives next, from somebody else, changes nothing in it.
+// requires: live
 $ `stdlib/std/net.nu`
 $ `stdlib/std/udp.nu`
 $ `stdlib/core/string.nu`
