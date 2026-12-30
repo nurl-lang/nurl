@@ -7705,6 +7705,10 @@ unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchr
 // Where `size` bytes at `off` end; -1 when that is more than a 32-bit memory.
 @ __elf_end i off i size → i { ^ ? | | | < off 0 < size 0 > off 4294967296 > size 4294967296 -1 + off size }
 
+// …of a section or a segment: one of no bytes has none in the file, whatever
+// its offset says.
+@ __elf_part i off i size → i { ^ ? == size 0 0 ( __elf_end off size ) }
+
 @ __elf_copy inout InterpImpl it i o ( Vec u ) img → b {
     ? ! ( __copy_to it o img 64 ) { ^ F } {}
     ? != 2 ( vec_at [u] img 4 ) { ^ F } {}  // ELFCLASS64
@@ -7730,7 +7734,7 @@ unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchr
     : ~ i k 0
     ~ < k pnum {
         : i at + progs * k psize
-        : i end ( __elf_end ( slice_u64_le ( slice_from_vec [u] img ) + at 8 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
+        : i end ( __elf_part ( slice_u64_le ( slice_from_vec [u] img ) + at 8 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
         ? < end 0 { ^ F } {}
         ? > end last { = last end } {}
         = k + k 1
@@ -7741,7 +7745,7 @@ unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchr
         // SHT_NULL and SHT_NOBITS have nothing in the file
         : i kind ( slice_u32_le ( slice_from_vec [u] img ) + at 4 )
         ? & != kind 0 != kind 8 {
-            : i end ( __elf_end ( slice_u64_le ( slice_from_vec [u] img ) + at 24 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
+            : i end ( __elf_part ( slice_u64_le ( slice_from_vec [u] img ) + at 24 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
             ? < end 0 { ^ F } {}
             ? > end last { = last end } {}
         } {}
