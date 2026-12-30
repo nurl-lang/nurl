@@ -318,10 +318,10 @@ Controls:
 | | |
 |---|---|
 | `NURL_SPLIT=0` | Never split: the smallest file. |
-| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
-| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
+| `NURL_SPLIT=N` | At most `N` parts, and the one of the program's own file (default: one per core, capped at 16). |
+| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, but for that one, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
 
-`nurlc` splits only as far as it can keep every part above the floor: a small
+`nurlc` splits only as far as it can keep every such part above the floor: a small
 module cut into parts runs measurably slower.
 
 Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,

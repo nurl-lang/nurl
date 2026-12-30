@@ -168571,9 +168571,12 @@ unsafe @ __sp_puts s t → v {
     ^ e
 }
 
-// `%r<number>`: a register, unless a type is called so.
-@ __pi_is_reg ( Slice u ) t i q → b {
-    ^ & & == 37 ( slice_byte t q ) == 114 ( slice_byte t + q 1 ) & >= ( slice_byte t + q 2 ) 48 <= ( slice_byte t + q 2 ) 57
+// Is the name t[q, e) `%r<number>`, a register? (No type is called so.)
+@ __pi_is_reg ( Slice u ) t i q i e → b {
+    ? | != 37 ( slice_byte t q ) != 114 ( slice_byte t + q 1 ) { ^ F } {}
+    : ~ i d e
+    ~ & > d + q 2 & >= ( slice_byte t - d 1 ) 48 <= ( slice_byte t - d 1 ) 57 { = d - d 1 }
+    ^ & == d + q 2 > e d
 }
 
 // Where the number begins that the name t[q, e) ends in, behind a dot; `e` if it has none.
@@ -168591,8 +168594,7 @@ unsafe @ __sp_puts s t → v {
     : i ne ( __pi_name_end m q )
     : ~ i kind ? == c 37 PI_TYPE ? | < a q ( ir_is ne ` = linkonce` ) PI_COPY ? == c 64 PI_GLOBAL PI_ALL
     ? & == kind PI_GLOBAL ( ir_is ne ` = private ` ) { = kind ? < ( __pi_number m q ne ) ne PI_PRIVATE PI_COPY } {}
-    // (A type whose name reads as a register's is in every part.)
-    ? | == q e ( __pi_is_reg m q ) { = kind PI_ALL } {}
+    ? == q e { = kind PI_ALL } {}
     ? != kind PI_ALL {
         : s nm ( ir_span q ne )
         ? >= ( nurl_sym_int . p names nm ) 0 { ^ v } {}
@@ -168607,7 +168609,7 @@ unsafe @ __sp_puts s t → v {
 
 // What the name t[q, e) stands for: an item, a function, or -1.
 @ __pi_named PartItems p ( Slice u ) t i q i e → i {
-    ? ( __pi_is_reg t q ) { ^ -1 } {}
+    ? ( __pi_is_reg t q e ) { ^ -1 } {}
     : i it ( nurl_sym_int . p names ( __span_dup t q e ) )
     // (A helper that takes a large struct is written as `NAME.bv`: __bsv_rn.)
     ^ ? && && < it 0 > - e q 4 ( __mk_at t - e 3 `.bv` ) ( nurl_sym_int . p names ( __span_dup t q - e 3 ) ) it

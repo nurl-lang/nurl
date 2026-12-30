@@ -43,8 +43,12 @@ class DriverCacheTest(unittest.TestCase):
         self.build(1)
         one = self.objects()
         self.assertEqual(len(one), 1)
+        # …found again: a build that has it does not write it anew.
+        kept = self.cache / 'objs' / next(iter(one))
+        made = kept.stat()
         self.build(1)
         self.assertEqual(self.objects(), one)
+        self.assertEqual(kept.stat().st_ino, made.st_ino)
         self.build(2)
         two = self.objects()
         self.assertEqual(len(two), 2)
