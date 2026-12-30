@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.5] — 2026-12-30
+
+### Fixed
+
+- A slot left in the panic journal at a return has no answer, whatever it holds (AGORA-2130): of one that held a view, its flag down, the journal was not read, and a function that left it there was `validated`. A later panic would have read it in a frame that is gone. nurlc writes none.
+
+### Changed
+
+- **A binding whose value always moves out, in the panic journal, is followed** (AGORA-2130): `: ( Vec i ) out ( vec_new [i] ) … ^ out` with a call between that may panic. It has no drop flag, and is always owned till it is handed on. Of 323 programs, 1,599 more functions are `validated`, and none fewer.
+
 ## [0.33.4] — 2026-12-30
 
 ### Changed
