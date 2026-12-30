@@ -8,5 +8,5 @@
   - a raw pointer became a raw string, which checked code reads, with no cast;
   - `mmio_write64` wrote to any address.
 
-  In this repository it was the words of a recorded GPU launch, addresses among
-  them, that checked code wrote.
+  In this repository checked code wrote the words of a recorded GPU launch,
+  addresses among them, and a device register of the unikernel.
