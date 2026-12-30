@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_aliased_parameter_and_an_error.nu:6:60: error: argument 2 to 'vec_push' is '*u' (a pointer), and the parameter is 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ element * u p ( V::Vec s ) v → v { ( V::vec_push [s] v p ) }
+                                                         ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
