@@ -3275,8 +3275,8 @@ theorem Mem.set_same {m : Mem} {x : Var} {s : Slot} (h : m.st x = some s) : m.se
   show { m with st := upd m.st x (some s) } = m
   rw [hu]
 
-/-- A change whose effect on every root is `.drop` (a truncation, an element
-    set), its node rewritten in place to one of the same cell and buffer,
+/-- A change whose effect on every root is `.drop` (a truncation, or an
+    element set but of a number: `hns'`, AGORA-2105), its node rewritten in place to one of the same cell and buffer,
     its elements the old ones or well-formed (`hwe`), in a store whose heap
     stays valid (`hheap`): as `MInv.editB_trunc`. -/
 theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)

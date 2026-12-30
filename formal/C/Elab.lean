@@ -9998,6 +9998,31 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) (n
     else []
   pure (own && !lentRes, lends)
 
+/-- (AGORA-2101) A type with no view, no closure and no recursion anywhere in
+    it: a value of it is found in one of another type only where that type
+    names it. -/
+def plainTyB : Ty → Bool
+  | .int => true
+  | .vec t | .arc t | .lk t | .cell t | .dtor _ t | .rguard t => plainTyB t
+  | .prod a b | .sum a b => plainTyB a && plainTyB b
+  | .slice _ | .fn _ _ | .mus _ _ | .mup _ _ | .rv => false
+
+/-- (AGORA-2101, the translator's `__elem_lent`) Where a result lent from a
+    parameter is of the type of an element of that parameter, a `Vec`, or an
+    option of one (`vec_get`'s, `vec_at`'s), it lies inside the elements
+    (`.inner`): it is neither the `Vec`'s handle nor a view of its buffer,
+    which are of other types. -/
+def elemLends (cl : CloTab) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) → List (Nat × Kind)
+  -- (`lentSig` writes a parameter's two ways one after the other: its type is
+  -- asked for once)
+  | (j, .view) :: (_, .self) :: r =>
+    let inn : Bool := match tyOf cl (tyD fn.rvars j kEmpty) with
+      | some (.vec t) => (rt == t || (match rt with | .sum .int e => e == t | _ => false)) && !numsOnlyB t && plainTyB t
+      | _ => false
+    if inn then (j, .inner) :: elemLends cl fn rt r else (j, .view) :: (j, .self) :: elemLends cl fn rt r
+  | e :: r => e :: elemLends cl fn rt r
+  | [] => []
+
 /-- (AGORA-1319, the translator's `__clo_ret_lent`) The `%j` words of
     `rviews` after its `:`, space-separated, as parameter indices; none
     where a word is no `%` and digits. -/
@@ -10401,7 +10426,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     else if !vcl.isEmpty then
       pure (false, (vcl.mapK fun j => (j, Kind.view)) ++
         (vcopyPtrs cl sm fn vcl).flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
-    else lentSig sm fn own slice (numsProdB rt) dc
+    else (lentSig sm fn own slice (numsProdB rt) dc).mapK fun q =>
+      if dc || q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends cl fn rt q.2)
   if (slice || dc) && own then none
   let lends := if dc then lends ++ [(fn.np, Kind.inner)] else lends
   -- (AGORA-1644) raw text lent on every call: a view
@@ -11054,7 +11080,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if borrowedB sm && !stat && rpl.isEmpty && (svrKs sm fn).isEmpty && !lentSliceB sm fn then none
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
-  let (own, lends) ← if rpl.isEmpty then lentSig sm fn own slice (numsProdB rt) dc
+  let (own, lends) ← if rpl.isEmpty then (lentSig sm fn own slice (numsProdB rt) dc).mapK (fun q =>
+      if dc || q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends cl fn rt q.2))
     else pure (false, rpl.flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty || (!own && rawLentB sm fn) then (Ty.slice .int, false) else (rt, own)
@@ -11694,13 +11721,69 @@ def lendFn (T : List (Nat × List Nat)) (own : Nat → Bool) (fn : Fn) : Fn :=
   let q := lendS T own B fn.nvars fn.body
   { fn with body := q.1, nvars := q.2 }
 
+/-- (AGORA-2101) The variables a borrow reaches, as far as its binding says:
+    `B` says it of those bound around it. -/
+def reachOf (B : List (Var × List Var)) (y : Var) : List Var := (B.lookup y).getD []
+
+def rhsReach (B : List (Var × List Var)) : Rhs → List Var
+  | .var y | .getl y | .getr y | .fst y | .snd y | .at y _ | .sat y _ | .borrow y => reachOf B y
+  | _ => []
+
+/-- (AGORA-2101) The parameters of a function that its body hands to one that
+    may change more than an element's inside (`up`: function and argument),
+    whole or a part of them reached through borrows. -/
+def handsUp (up : Nat → Nat → Bool) (lent : Nat → List Nat) : List (Var × List Var) → Stmt → List Var
+  | B, .letcall x f as k =>
+    ((idxFrom 0 as).filterK fun a => up f a.1).flatMap (fun a => reachOf B a.2) ++
+      handsUp up lent ((x, (lent f).flatMap fun j => (as[j]?.mapK (reachOf B)).getD []) :: B) k
+  | B, .letv x r k => handsUp up lent ((x, rhsReach B r) :: B) k
+  | B, .letd x _ _ k => handsUp up lent ((x, []) :: B) k
+  | B, .seq a b | B, .ite _ a b => handsUp up lent B a ++ handsUp up lent B b
+  | B, .block a | B, .loop a | B, .while _ a => handsUp up lent B a
+  | B, .callc _ _ _ _ _ k | B, .callcE _ _ _ _ k | B, .unpair _ _ _ k | B, .withLock _ _ k
+  | B, .withElem _ _ _ k | B, .takeB _ _ _ k | B, .letrec _ _ k => handsUp up lent B k
+  | _, _ => []
+
+/-- A parameter taken `inout .dropIn`. -/
+def dropInP : PMode × Ty → Bool
+  | (.inout .dropIn, _) => true
+  | _ => false
+
+/-- (AGORA-2101, marks.nu's `__mk_raise`) One round: each parameter a function
+    takes `inout .dropIn` that it hands on to one that may change more (a
+    `thru` parameter, or one taken `inout .drop`), whole or a part of it,
+    taken `inout .drop`. Not a closure's code (`pk`), whose modes are its
+    interface's. -/
+def raiseRound (pk : List Nat) (fs : List Fn) : List Fn :=
+  let up (f k : Nat) : Bool := match fs[f]? with
+    | some g => g.thru.containsK k || (match g.params[k]? with | some (.inout .drop, _) => true | _ => false)
+    | none => false
+  let lent (f : Nat) : List Nat := match fs[f]? with
+    | some g => if g.resOwn then [] else (g.lends.mapK (·.1)).eraseDups
+    | none => []
+  (idxFrom 0 fs).mapK fun e =>
+    if !e.2.params.anyK dropInP || pk.containsK e.1 then e.2 else
+      let hs := handsUp up lent ((List.range e.2.params.length).mapK fun p => (p, [p])) e.2.body
+      { e.2 with params := (idxFrom 0 e.2.params).mapK fun q =>
+          if dropInP q.2 && hs.containsK q.1 then (.inout .drop, q.2.2) else q.2 }
+
+/-- How many parameters the functions take `inout .dropIn`. -/
+def dropIns (fs : List Fn) : Nat := fs.foldrK (fun f n => (f.params.filterK dropInP).length + n) 0
+
+/-- `raiseRound` until a round raises none, `n` times at most. -/
+def raiseFix (pk : List Nat) : Nat → List Fn → List Fn
+  | 0, fs => fs
+  | n + 1, fs => let fs' := raiseRound pk fs; if dropIns fs' == dropIns fs then fs else raiseFix pk n fs'
+
 /-- The program's functions with the marks `T`; with none, as they are. -/
 def markP (T : List (Nat × List Nat)) (fs : List Fn) : Option (List Fn) :=
   if T.isEmpty then some fs
   else do
     let ms ← (idxFrom 0 fs).mapM fun e => markFn ((T.lookup e.1).getD []) e.2
     -- (a call of a function the program has not is left as it is)
-    pure (ms.mapK (lendFn T fun f => match fs[f]? with | some g => g.resOwn | none => true))
+    let ms := ms.mapK (lendFn T fun f => match fs[f]? with | some g => g.resOwn | none => true)
+    let n := dropIns ms
+    pure (if n == 0 then ms else raiseFix ((ms.mapK fun f => (stmtPacks f.body).mapK (·.1)).flatten) (n + 1) ms)
 
 /-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
     (`__emit`'s, which grows it in place: the same least set). -/
