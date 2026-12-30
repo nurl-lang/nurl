@@ -636,10 +636,37 @@ for c in 'case b in [""!a]) echo yes;; esac' 'case a in [""!a]) echo yes;; *) ec
 for c in 'X=old; export X; X=new; sh -c "echo \$X"' 'X=old; export X; X=new :; sh -c "echo \$X"' 'export X; X=new; sh -c "echo a\$X"' "export X; X=new eval 'sh -c \"echo a\\\$X\"'" \
     'export X=1; f() { X=3; }; f; sh -c "echo a\$X"' 'export X=1; for X in 3; do :; done; sh -c "echo a\$X"' 'export X=1; X=2 true; sh -c "echo a\$X"' \
     'export X=1; unset X; X=2; sh -c "echo a\$X"' 'X=1; sh -c "echo a\$X"' 'export X; echo "${X-unset}"' 'export X=1; X=2 sh -c "echo a\$X"; sh -c "echo a\$X"'; do dtsh "$c"; done
-# A shell in a shell runs in the same process, and changes nothing of the outer one's.
+# A shell in a shell changes nothing of the outer one's.
 for c in "export X=old; sh -c 'X=new'; printenv X; echo \$X" "export X=old; sh -c 'unset X'; printenv X" "sh -c 'export Y=1'; echo \${Y-unset}; Y=2; printenv Y; echo \$?" \
-    "cd /; sh -c 'cd /usr; exit 3'; echo \$?; pwd" "export X=1; sh -c 'sh -c \"X=3\"; echo \$X; X=2'; echo \$X; printenv X" "export X=1; f() { sh -c 'X=9'; }; f; printenv X" \
+    "cd /usr; sh -c 'cd /; exit 3'; echo \$?; pwd" "export X=1; sh -c 'sh -c \"X=3\"; echo \$X; X=2'; echo \$X; printenv X" "export X=1; f() { sh -c 'X=9'; }; f; printenv X" \
     "X=1; X=5 sh -c 'X=9'; echo \$X; printenv X; echo \$?"; do dtsh "$c"; done
+# (…also where it gives the directory another name, and puts one in its place)
+dtsh 'mkdir -p nd/one && cd nd/one && echo saved > marker && sh -c "mv ../one ../two; mkdir ../one"; cat marker; ls ..; cd ../..; rm -r nd'
+# `env` runs its command beside the script, not in its place, and leaves its environment alone.
+for c in 'env X=1 echo hi; echo after' 'env -i; echo "${HOME:+home}"' 'env X=2 >/dev/null; echo "[$X]"' 'export Q=1; env -u Q true; printenv Q' 'env sh -c "exit 7"; echo $?' \
+    'env nosuch 2>/dev/null; echo $?' 'env -i A=1 env' 'env X=1 sh -c "echo \$X; X=3"; echo "[$X]"'; do dtsh "$c"; done
+# The options behind the command are the command's.
+for c in 'env X=4 sh -c "echo \$X"' 'env X=1 ls -d /' 'env -u HOME ls -d /' 'xargs echo -n </dev/null; echo after' 'echo a b | xargs -n 1 echo -n; echo' \
+    'cd /usr; echo a b | xargs -n 1 sh -c "cd /; echo \$0"; pwd'; do dtsh "$c"; done
+# `read` takes its line and not a byte more: what runs next reads on behind it.
+for i in 'a\nb\nc\n' 'a\nb\nc' 'a\n' ''; do
+    [ "$HAVE_BB" = 1 ] || { SKIP=$((SKIP+1)); break; }
+    for c in 'read x; sh -c "read y; echo child:\$y"; read z; echo "$x:$z"' 'read x; (read y; echo "$y"); read z; echo "$? $x:$z"' 'read x; read y; read z; echo "$? $x:$y:$z"' \
+        'while read l; do echo "<$l>"; done' 'read x; cat | cat' 'read x; env cat'; do
+        want=$(printf "$i" | "$BUSYBOX" sh -c "$c" 2>/dev/null; echo "$?"); got=$(printf "$i" | "$NB" sh -c "$c" 2>/dev/null; echo "$?")
+        [ "$got" = "$want" ] && ok || bad "stdin [$i] $c: got '$got', want '$want'"
+        printf "$i" > "$FX/read.in"
+        got=$("$NB" sh -c "$c" < "$FX/read.in" 2>/dev/null; echo "$?")
+        [ "$got" = "$want" ] && ok || bad "stdin from a file [$i] $c: got '$got', want '$want'"
+    done
+done
+rm -f "$FX/read.in"
+got=$(printf 'read x\nhello\necho "$x"\nsh -c "read y; echo child:\$y"\nthere\necho end' | "$NB" sh 2>/dev/null | tr -d '$ ' | tr '\n' '~')
+[ "$got" = "hello~child:there~end~" ] && ok || bad "a script on stdin, and what it reads: got '$got'"
+# `kill` sends to the processes it is given, and to none where that is no number (0 is the whole group).
+for c in 'kill -9 abc 2>/dev/null; echo "$? still here"' 'kill 99999999 2>/dev/null; echo $?' 'kill -9oops $$ 2>/dev/null; echo "$? still here"' 'kill -0 0000000$$; echo $?' 'kill -0 99999999999999999999 2>/dev/null; echo $?' 'sh -c "kill -- \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
+# A child that a signal ends: 128 and the signal.
+for c in 'sh -c "kill -9 \$\$" 2>/dev/null; echo $?' 'env sh -c "kill -15 \$\$" 2>/dev/null; echo $?' '/bin/sh -c "kill -15 \$\$" 2>/dev/null; echo $?'; do dtsh "$c"; done
 # (a class that holds no byte does not hold the last one either)
 for c in 'case "$(printf "\377")" in [z-a]) echo yes;; *) echo no;; esac' 'case "$(printf "\377")" in ["!^"]) echo yes;; *) echo no;; esac'; do dtsh "$c"; done
 # An empty word in quotes is an argument, whatever gave it.

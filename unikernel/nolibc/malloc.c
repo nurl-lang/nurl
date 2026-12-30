@@ -117,6 +117,18 @@ nl_size_t malloc_usable_size(void *p) {
     return (((struct nl_head *)p) - 1)->size;
 }
 
+/* glibc's own, which the runtime asks of glibc's heap: this one has no knobs… */
+int mallopt(int what, int value) {
+    (void)what;
+    (void)value;
+    return 0;
+}
+/* …and gives a big block back as it is freed. */
+int malloc_trim(nl_size_t pad) {
+    (void)pad;
+    return 0;
+}
+
 void *calloc(nl_size_t n, nl_size_t sz) {
     nl_size_t total;
     void *p;

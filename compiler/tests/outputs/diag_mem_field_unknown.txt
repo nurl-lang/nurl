@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_mem_field_unknown.nu:6:38: error: mem_field takes a record type and one of its fields, '( mem_field [P] f )': 'Point' has no field 'z'. Name a field its declaration lists.
+@ main → i { ^ ( mem_field [Point] z ) }
+                                   ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
