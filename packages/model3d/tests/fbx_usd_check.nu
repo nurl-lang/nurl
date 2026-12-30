@@ -5,6 +5,9 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/deflate.nu`
+$ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `src/files.nu`
 $ `src/fbx.nu`
@@ -55,14 +58,18 @@ $ `src/usd_write.nu`
     }
 }
 
-@ seen Scene sc i anim f t → Seen {
+@ seen Scene sc i anim f t → Seen { ^ ( __seen sc anim t F ) }
+
+@ seen_all Scene sc i anim f t → Seen { ^ ( __seen sc anim t T ) }
+
+@ __seen Scene sc i anim f t b all → Seen {
     : ~ Seen s @ Seen { 0 ( box3_none ) ( v3_zero ) 0.0 }
     : Pose p ( pose_at sc anim t )
     : ~ i k 0
     ~ < k ( vec_len [SceneNode] . sc nodes ) {
         : SceneNode n ( vec_at [SceneNode] . sc nodes k )
         : s name ( string_data . n name )
-        ? & & >= . n mesh 0 ! ( vec_at [b] . p hidden k ) & == 0 ( nurl_str_eq name `Ball` ) == 0 ( nurl_str_eq name `Post` ) {
+        ? & & >= . n mesh 0 ! ( vec_at [b] . p hidden k ) | all & == 0 ( nurl_str_eq name `Ball` ) == 0 ( nurl_str_eq name `Post` ) {
             : ~ i j 0
             ~ < j ( vec_len [Part] . ( vec_at [Mesh] . sc meshes . n mesh ) parts ) {
                 ( __add s ( pose_part sc p k j ) ? >= . n skin 0 ( aff_one ) ( vec_at [Aff] . p world k ) )
@@ -84,8 +91,8 @@ $ `src/usd_write.nu`
     ^ s
 }
 
-@ stands s what Scene sc i anim f t i n V3 lo V3 hi V3 mid f eps → v {
-    : Seen x ( seen sc anim t )
+@ stands s what Scene sc i anim f t i n V3 lo V3 hi V3 mid f eps b all → v {
+    : Seen x ( __seen sc anim t all )
     : b good & & & == . x n n ( near3 . . x box lo lo eps ) ( near3 . . x box hi hi eps ) ( near3 . x mid mid eps )
     ( ok what good )
     ? good {} {
@@ -107,8 +114,8 @@ $ `src/usd_write.nu`
 
 @ fbx_nodes s path → v {
     : Scene sc ( load path `tests/fixtures` 0 )
-    ( stands `the whole chain of a transform, at rest` sc -1 0.0 12 ( v3 -1.027241 1.395178 2.475876 ) ( v3 1.754071 3.755178 4.199514 ) ( v3 0.363415 2.575178 3.337695 ) 1.0e-5 )
-    ( stands `…and its scale moving` sc 0 1.6 12 ( v3 -1.388007 0.772518 2.275847 ) ( v3 2.189945 4.507470 4.455708 ) ( v3 0.400969 2.639994 3.365777 ) 1.0e-4 )
+    ( stands `the whole chain of a transform, at rest` sc -1 0.0 12 ( v3 -1.027241 1.395178 2.475876 ) ( v3 1.754071 3.755178 4.199514 ) ( v3 0.363415 2.575178 3.337695 ) 1.0e-5 F )
+    ( stands `…and its scale moving` sc 0 1.6 12 ( v3 -1.388007 0.772518 2.275847 ) ( v3 2.189945 4.507470 4.455708 ) ( v3 0.400969 2.639994 3.365777 ) 1.0e-4 F )
     : Aff m0 ( world sc `mover` 0 0.5 )
     : Aff m1 ( world sc `mover` 0 1.6 )
     : Aff m2 ( world sc `mover` 0 3.5 )
@@ -133,8 +140,8 @@ $ `src/usd_write.nu`
 
 @ fbx_skin s path → v {
     : Scene sc ( load path `tests/fixtures` 0 )
-    ( stands `a skin and a blend shape in inches, +Z up` sc -1 0.0 20 ( v3 -0.0254 0.0 -0.0127 ) ( v3 0.0254 0.0508 0.0127 ) ( v3 -0.000197 0.027588 0.000796 ) 1.0e-3 )
-    ( stands `…bent` sc 0 1.6 20 ( v3 -0.03302 0.0 -0.0127 ) ( v3 0.03302 0.045327 0.028081 ) ( v3 -0.000514 0.021738 0.008927 ) 1.0e-3 )
+    ( stands `a skin and a blend shape in inches, +Z up` sc -1 0.0 20 ( v3 -0.0254 0.0 -0.0127 ) ( v3 0.0254 0.0508 0.0127 ) ( v3 -0.000197 0.027588 0.000796 ) 1.0e-3 F )
+    ( stands `…bent` sc 0 1.6 20 ( v3 -0.03302 0.0 -0.0127 ) ( v3 0.03302 0.045327 0.028081 ) ( v3 -0.000514 0.021738 0.008927 ) 1.0e-3 F )
     : Part p ( vec_at [Part] . ( vec_at [Mesh] . sc meshes 0 ) parts 0 )
     ( ok `normals out of smoothing: the ends are flat, the sides are not` == ( part_vertices p ) 20 )
 }
@@ -143,9 +150,9 @@ $ `src/usd_write.nu`
 
 @ usd_scene s path → Scene {
     : Scene sc ( load path `tests/fixtures/usd` 0 )
-    ( stands `what composes, at the start` sc -1 0.0 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.073496 0.343913 -0.253595 ) 1.0e-3 )
-    ( stands `…a little later` sc 0 0.25 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.075325 0.360847 -0.237571 ) 1.0e-3 )
-    ( stands `…near the end` sc 0 0.9 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.079291 0.396888 -0.233515 ) 1.0e-3 )
+    ( stands `what composes, at the start` sc -1 0.0 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.073496 0.343913 -0.253595 ) 1.0e-3 F )
+    ( stands `…a little later` sc 0 0.25 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.075325 0.360847 -0.237571 ) 1.0e-3 F )
+    ( stands `…near the end` sc 0 0.9 26 ( v3 -0.699957 -0.133802 -0.7 ) ( v3 1.0 1.8 0.5 ) ( v3 0.079291 0.396888 -0.233515 ) 1.0e-3 F )
     ^ sc
 }
 
@@ -156,9 +163,11 @@ $ `src/usd_write.nu`
     ( ok `two instances show one mesh` & >= a 0 == a b0 )
     ( ok `a guide is left out` < ( scene_find sc `Guide` ) 0 )
     : ~ i paint -1
+    : ~ i paints 0
     : ~ i k 0
-    ~ < k ( vec_len [Material] . sc materials ) { ? != 0 ( nurl_str_eq ( string_data . ( vec_at [Material] . sc materials k ) name ) `Paint` ) { = paint k } {} = k + k 1 }
-    ( ok `a material of a referenced file, once` & >= paint 0 == ( vec_len [Material] . sc materials ) 3 )
+    ~ < k ( vec_len [Material] . sc materials ) { ? != 0 ( nurl_str_eq ( string_data . ( vec_at [Material] . sc materials k ) name ) `Paint` ) { = paint k = paints + paints 1 } {} = k + k 1 }
+    // (Glass, Paint, and the colours of meshes that show one side, or both)
+    ( ok `a material of a referenced file, once` & == paints 1 == ( vec_len [Material] . sc materials ) 4 )
     : Material p ( vec_at [Material] . sc materials paint )
     ( ok `…its colour from its interface` ( near3 . p base ( v3 0.1 0.2 0.3 ) 1.0e-6 ) )
     : Texture t ( vec_at [Texture] . sc textures . . p mr_tex tex )
@@ -185,12 +194,15 @@ $ `src/usd_write.nu`
             ?? ( usd_read_steps ( slice_from_vec [u] z ) ( around_none ) 0 ) {
                 F why → { ( ok ( string_data why ) F ) }
                 T again → {
-                    : Seen x ( seen sc 0 0.9 )
                     ( ok `usdz read again: as whole` & == 0 ( string_len ( scene_problem again ) ) == ( vec_len [Texture] . again textures ) ( vec_len [Texture] . sc textures ) )
                     ( ok `…with its cameras and lights` & == 1 ( vec_len [Camera] . again cameras ) ( near . ( vec_at [Light] . again lights 1 ) power 78.539816 1.0e-3 ) )
-                    // (the ball and the post have other names now, so all is counted there)
-                    : Seen y ( seen again 0 0.9 )
-                    ( ok `…and nothing lost` > . y n . x n )
+                    // (the ball and the post have other names now, so all is counted)
+                    : ( Vec f ) when ( vec_new [f] )
+                    ( vec_push [f] when 0.0 ) ( vec_push [f] when 0.25 ) ( vec_push [f] when 0.9 )
+                    ~ t when {
+                        : Seen x ( seen_all sc 0 t )
+                        ( stands `…and all of it where it was` again 0 t . x n . . x box lo . . x box hi . x mid 1.0e-4 T )
+                    }
                 }
             }
         }
@@ -261,6 +273,691 @@ $ `src/usd_write.nu`
     ( refused `USD: a scene that unfolds without end` ( string_bytes many ) F )
 }
 
+// ── small files made here ──
+
+// A file beside the model.
+: Beside { String name ( Vec u ) bytes }
+
+@ beside ( Vec Beside ) all → Around {
+    ^ @ Around { \ s name → ?( Vec u ) {
+            ~ x all { ? != 0 ( nurl_str_eq ( string_data . x name ) name ) { ^ @ ?( Vec u ) { T ( vec_clone [u] . x bytes ) } } {} }
+            ^ @ ?( Vec u ) { F }
+        } }
+}
+
+@ put_text ( Vec Beside ) into s name s text → v { ( vec_push [Beside] into @ Beside { ( string_from name ) ( slice_to_vec [u] ( slice_of_str text ) ) } ) }
+
+// A grey picture whose pixels `at` gives.
+@ put_grey ( Vec Beside ) into s name i w i h ( @ i i i ) at → v {
+    : ~ ( Vec u ) d ( vec_with_cap [u] * w h )
+    : ~ i y 0
+    ~ < y h { : ~ i x 0 ~ < x w { ( vec_push [u] d # u ( at x y ) ) = x + x 1 } = y + y 1 }
+    ( vec_push [Beside] into @ Beside { ( string_from name ) ( png_encode ( image_of w h 1 d ) ) } )
+}
+
+@ mended ! Scene String r s what → Scene {
+    ?? r {
+        T sc → { ? > ( string_len ( scene_problem sc ) ) 0 { ( ok what F ) } {} ^ sc }
+        F why → { ( ok ( nurl_str_cat3 what `: ` ( string_data why ) ) F ) ^ ( scene_new `` ) }
+    }
+}
+
+@ fbx_text s objects s conns → String {
+    : ~ String t ( string_from `; FBX 7.5.0 project file\nFBXHeaderExtension:  {\nFBXHeaderVersion: 1003\nFBXVersion: 7500\n}\nGlobalSettings:  {\nProperties70:  {\nP: "UnitScaleFactor", "double", "", "A", 100\n}\n}\nObjects:  {\n` )
+    ( string_push_str t objects )
+    ( string_push_str t `}\nConnections:  {\n` )
+    ( string_push_str t conns )
+    ( string_push_str t `}\n` )
+    ^ t
+}
+
+@ fbx_of s what s objects s conns ( Vec Beside ) files → Scene { ^ ( mended ( fbx_read ( string_bytes ( fbx_text objects conns ) ) ( beside files ) ) what ) }
+
+@ usda_text s body → String {
+    : ~ String t ( string_from `#usda 1.0\n` )
+    ( string_push_str t body )
+    ^ t
+}
+
+@ usd_of s what s text ( Vec Beside ) files i steps → Scene { ^ ( mended ( usd_read_steps ( string_bytes ( usda_text text ) ) ( beside files ) steps ) what ) }
+
+@ no_files → ( Vec Beside ) { ^ ( vec_new [Beside] ) }
+
+@ node_of Scene sc s name → SceneNode { : i k ( scene_find sc name ) ^ ? < k 0 ( scene_node_new `` -1 ( nothing ) ) ( vec_at [SceneNode] . sc nodes k ) }
+
+@ part_of Scene sc s node i k → Part {
+    : i m . ( node_of sc node ) mesh
+    ? < m 0 { ( ok ( nurl_str_cat `a mesh at ` node ) F ) ^ ( part_new -1 ) } {}
+    ^ ?? ( vec_get [Part] . ( vec_at [Mesh] . sc meshes m ) parts k ) { T p → p F → ( part_new -1 ) }
+}
+
+@ material_of Scene sc s node i k → Material {
+    ^ ?? ( vec_get [Material] . sc materials . ( part_of sc node k ) material ) { T m → m F → ( material_new `none` ( v3_zero ) 0.0 0.0 ) }
+}
+
+// Is there a texture of that name without a pixel?
+@ tells_missing Scene sc s name → b {
+    ~ t . sc textures { ? & == 0 . . t img width != 0 ( nurl_str_eq ( string_data . t name ) name ) { ^ T } {} }
+    ^ F
+}
+
+@ is_opaque Material m → b { ^ ?? . m mode { Opaque → T _ → F } }
+
+// ── FBX: layers of animation ──
+
+@ stack_of s layer_props → String {
+    : ~ String o ( string_from `Model: 100, "Model::it", "Null" {\n}\nAnimationStack: 500, "AnimStack::take", "" {\nProperties70:  {\nP: "LocalStop", "KTime", "", "A", 46186158000\n}\n}\nAnimationLayer: 501, "AnimLayer::base", "" {\n}\nAnimationLayer: 502, "AnimLayer::over", "" {\nProperties70:  {\n` )
+    ( string_push_str o layer_props )
+    ( string_push_str o `}\n}\nAnimationCurveNode: 510, "AnimCurveNode::S", "" {\nProperties70:  {\nP: "d|X", "Number", "", "A", 2\nP: "d|Y", "Number", "", "A", 3\nP: "d|Z", "Number", "", "A", 1\n}\n}\nAnimationCurveNode: 511, "AnimCurveNode::S", "" {\nProperties70:  {\nP: "d|X", "Number", "", "A", -1\nP: "d|Y", "Number", "", "A", 4\nP: "d|Z", "Number", "", "A", 1\n}\n}\n` )
+    ^ o
+}
+
+@ size_with s what s layer_props → V3 {
+    : Scene sc ( fbx_of what ( string_data ( stack_of layer_props ) ) `C: "OO", 100, 0\nC: "OO", 501, 500\nC: "OO", 502, 500\nC: "OO", 510, 501\nC: "OO", 511, 502\nC: "OP", 510, 100, "Lcl Scaling"\nC: "OP", 511, 100, "Lcl Scaling"\n` ( no_files ) )
+    : Aff m ( world sc `it` 0 0.5 )
+    ^ @ V3 { . . m x x . . m y y . . m z z }
+}
+
+@ fbx_layers → v {
+    ( ok `a layer that mirrors does so in full` ( near3 ( size_with `an additive layer` `` ) ( v3 -2.0 12.0 1.0 ) 1.0e-9 ) )
+    ( ok `…also where it takes the place of the one below` ( near3 ( size_with `a layer over the other` `P: "BlendMode", "enum", "", "", 2\n` ) ( v3 -1.0 4.0 1.0 ) 1.0e-9 ) )
+    ( ok `…and half of it half as strong` ( near3 ( size_with `half a layer` `P: "Weight", "Number", "", "A", 50\n` ) ( v3 -2.0 6.0 1.0 ) 1.0e-9 ) )
+    ( ok `a muted layer says nothing` ( near3 ( size_with `a muted layer` `P: "Mute", "bool", "", "", 1\n` ) ( v3 2.0 3.0 1.0 ) 1.0e-9 ) )
+    ( ok `a soloed layer speaks alone` ( near3 ( size_with `a soloed layer` `P: "Solo", "bool", "", "", 1\n` ) ( v3 -1.0 4.0 1.0 ) 1.0e-9 ) )
+}
+
+: s TRIANGLE `Geometry: 10, "Geometry::tri", "Mesh" {\nVertices: *9 {\na: 0,0,0,1,0,0,0,1,0\n}\nPolygonVertexIndex: *3 {\na: 0,1,-3\n}\n`
+
+@ fbx_constant → v {
+    // a number instead of a curve, for a place and for a shape
+    : ~ String o ( string_from TRIANGLE )
+    ( string_push_str o `Shape: "up" {\nIndexes: *1 {\na: 2\n}\nVertices: *3 {\na: 0,1,0\n}\n}\n}\nModel: 100, "Model::it", "Mesh" {\n}\nAnimationStack: 500, "AnimStack::take", "" {\nProperties70:  {\nP: "LocalStop", "KTime", "", "A", 46186158000\n}\n}\nAnimationLayer: 501, "AnimLayer::base", "" {\n}\nAnimationCurveNode: 510, "AnimCurveNode::T", "" {\nProperties70:  {\nP: "d|X", "Number", "", "A", 7\n}\n}\nAnimationCurveNode: 511, "AnimCurveNode::up", "" {\nProperties70:  {\nP: "d|up", "Number", "", "A", 50\n}\n}\n` )
+    : Scene sc ( fbx_of `numbers without curves` ( string_data o ) `C: "OO", 100, 0\nC: "OO", 10, 100\nC: "OO", 501, 500\nC: "OO", 510, 501\nC: "OO", 511, 501\nC: "OP", 510, 100, "Lcl Translation"\nC: "OP", 511, 10, "up"\n` ( no_files ) )
+    ( ok `a take that only says where something stands puts it there` ( near3 . ( world sc `it` 0 0.5 ) t ( v3 7.0 0.0 0.0 ) 1.0e-9 ) )
+    : Pose p ( pose_at sc 0 0.5 )
+    ( ok `…and a shape that is half there all the time` ( near . ( at3 . ( pose_part sc p 0 0 ) pos 2 ) y 1.5 1.0e-6 ) )
+}
+
+@ fbx_too_many → v {
+    // 3000 shapes, one of them moved by 20 000 keys: 60 million numbers
+    : ~ String o ( string_from TRIANGLE )
+    : ~ i k 0
+    ~ < k 3000 { ( string_push_str o `Shape: "s` ) ( string_push_int o k ) ( string_push_str o `" {\nIndexes: *1 {\na: 0\n}\nVertices: *3 {\na: 0,0,1\n}\n}\n` ) = k + k 1 }
+    ( string_push_str o `}\nModel: 100, "Model::it", "Mesh" {\n}\nAnimationStack: 500, "AnimStack::take", "" {\n}\nAnimationLayer: 501, "AnimLayer::base", "" {\n}\nAnimationCurveNode: 511, "AnimCurveNode::s0", "" {\n}\nAnimationCurve: 512, "AnimCurve::", "" {\nKeyTime: *20000 {\na: 0` )
+    = k 1
+    ~ < k 20000 { ( string_push_char o 44 ) ( string_push_int o * k 46186158 ) = k + k 1 }
+    ( string_push_str o `\n}\nKeyValueFloat: *20000 {\na: 0` )
+    = k 1
+    ~ < k 20000 { ( string_push_str o `,1` ) = k + k 1 }
+    ( string_push_str o `\n}\n}\n` )
+    : String t ( fbx_text ( string_data o ) `C: "OO", 100, 0\nC: "OO", 10, 100\nC: "OO", 501, 500\nC: "OO", 511, 501\nC: "OP", 511, 10, "s0"\nC: "OP", 512, 511, "d|s0"\n` )
+    ( ok `FBX: keys times shapes, far more than the file` ?? ( fbx_read ( string_bytes t ) ( around_none ) ) { T _ → F F why → ( string_contains why `animation` ) } )
+    // the same said by the maker of keys, and by a curve that starts over for ever
+    : ~ KeyRoom few @ KeyRoom { 100 F }
+    : ( Vec f ) times ( vec_new [f] )
+    ( vec_push [f] times 0.0 ) ( vec_push [f] times 1.0 ) ( vec_push [f] times 2.0 )
+    : Keys q ( keys_make times 50 F few \ f x → ( Vec f ) { ^ ( vec_zeroed [f] 50 ) } )
+    ( ok `no room for keys is no empty animation` & . few over == 0 ( vec_len [f] . q t ) )
+    : String again ( fbx_text `Model: 100, "Model::it", "Null" {\n}\nAnimationStack: 500, "AnimStack::take", "" {\nProperties70:  {\nP: "LocalStop", "KTime", "", "A", 461861580000000000\n}\n}\nAnimationLayer: 501, "AnimLayer::base", "" {\n}\nAnimationCurveNode: 510, "AnimCurveNode::T", "" {\n}\nAnimationCurve: 512, "AnimCurve::", "" {\nKeyTime: *2 {\na: 0,46186158\n}\nKeyValueFloat: *2 {\na: 0,1\n}\nPost-Extrapolation:  {\nType: "R"\nRepetition: -1\n}\n}\n` `C: "OO", 100, 0\nC: "OO", 501, 500\nC: "OO", 510, 501\nC: "OP", 510, 100, "Lcl Translation"\nC: "OP", 512, 510, "d|X"\n` )
+    ( ok `FBX: a millisecond over and over for months` ?? ( fbx_read ( string_bytes again ) ( around_none ) ) { T _ → F F why → ( string_contains why `animation` ) } )
+}
+
+@ fbx_shape_normals → v {
+    // turned by a quarter about X and stretched: the normal goes from up the old Z
+    // to the old X
+    : ~ String o ( string_from TRIANGLE )
+    ( string_push_str o `LayerElementNormal: 0 {\nMappingInformationType: "AllSame"\nReferenceInformationType: "Direct"\nNormals: *3 {\na: 0,0,1\n}\n}\nShape: "bent" {\nIndexes: *1 {\na: 0\n}\nVertices: *3 {\na: 0,0,0\n}\nNormals: *3 {\na: 1,0,-0.5\n}\n}\n}\nModel: 100, "Model::it", "Mesh" {\nProperties70:  {\nP: "GeometricRotation", "Vector3D", "Vector", "", 90, 0, 0\nP: "GeometricScaling", "Vector3D", "Vector", "", 2, 1, 1\n}\n}\n` )
+    : Scene sc ( fbx_of `a shape under a geometric turn` ( string_data o ) `C: "OO", 100, 0\nC: "OO", 10, 100\n` ( no_files ) )
+    : Part p ( part_of sc `it` 0 )
+    : Morph m ( vec_at [Morph] . p morphs 0 )
+    // (0 0 1) + (1 0 -½), across a surface twice as wide: (½ 0 ½), and Z is now -Y
+    ( ok `a shape's normals turn with the mesh` & ( near3 ( at3 . p nrm 0 ) ( v3 0.0 -1.0 0.0 ) 1.0e-6 ) ( near3 ( v3_unit ( v3_add ( at3 . p nrm 0 ) ( at3 . m nrm 0 ) ) ) ( v3_unit ( v3 0.5 -0.5 0.0 ) ) 1.0e-6 ) )
+}
+
+// ── FBX: materials ──
+
+// One triangle that wears material 30, which has these properties, textures and
+// connections to them.
+@ worn_fbx s what s props s textures s conns ( Vec Beside ) files → Scene {
+    : ~ String o ( string_from TRIANGLE )
+    ( string_push_str o `}\nModel: 100, "Model::it", "Mesh" {\n}\nMaterial: 30, "Material::stuff", "" {\nShadingModel: "phong"\nProperties70:  {\n` )
+    ( string_push_str o props )
+    ( string_push_str o `}\n}\n` )
+    ( string_push_str o textures )
+    : ~ String c ( string_from `C: "OO", 100, 0\nC: "OO", 10, 100\nC: "OO", 30, 100\n` )
+    ( string_push_str c conns )
+    ^ ( fbx_of what ( string_data o ) ( string_data c ) files )
+}
+
+@ pixel Scene sc i tex i x i y i c → i {
+    ^ ?? ( vec_get [Texture] . sc textures tex ) { T t → ? & < x . . t img width < y . . t img height ( image_get . t img x y c ) -1 F → -1 }
+}
+
+@ fbx_materials → v {
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `ramp.png` 4 1 \ i x i y → i { ^ * 10 + x 1 } )
+    ( put_grey files `ramp2.png` 4 1 \ i x i y → i { ^ * 20 + x 1 } )
+    ( put_grey files `columns.png` 256 256 \ i x i y → i { ^ ? == 0 % x 2 255 0 } )
+    ( put_grey files `full.png` 8 8 \ i x i y → i { ^ 255 } )
+    ( put_text files `broken.png` `this is no picture at all, only a text` )
+    : s shader `P: "Maya|base_color", "Vector3D", "Vector", "", 0.5, 0.5, 0.5\nP: "Maya|metallic", "double", "Number", "", 0.25\n`
+    : s two `C: "OP", 40, 30, "Maya|TEX_roughness_map"\nC: "OP", 41, 30, "Maya|TEX_metallic_map"\n`
+    // the metalness lies a quarter further on: its pixel 3 is at the roughness's 0
+    : Scene a ( worn_fbx `two places` shader `Texture: 40, "Texture::r", "" {\nRelativeFilename: "ramp.png"\n}\nTexture: 41, "Texture::m", "" {\nRelativeFilename: "ramp2.png"\nProperties70:  {\nP: "Translation", "Vector", "", "A", 0.25, 0, 0\n}\n}\n` two files )
+    : Material ma ( material_of a `it` 0 )
+    ( ok `two pictures that lie apart, in one` & & == 10 ( pixel a . . ma mr_tex tex 0 0 1 ) == 80 ( pixel a . . ma mr_tex tex 0 0 2 ) == 20 ( pixel a . . ma mr_tex tex 1 0 2 ) )
+    // (scaled by a half: twice as often)
+    : Scene t ( worn_fbx `two tiles` shader `Texture: 40, "Texture::r", "" {\nRelativeFilename: "ramp.png"\n}\nTexture: 41, "Texture::m", "" {\nRelativeFilename: "ramp2.png"\nProperties70:  {\nP: "Scaling", "Vector", "", "A", 0.5, 1, 1\n}\n}\n` two files )
+    : Material mt ( material_of t `it` 0 )
+    ( ok `…and of two sizes` & & == 40 ( pixel t . . mt mr_tex tex 7 0 1 ) == 20 ( pixel t . . mt mr_tex tex 4 0 2 ) == 40 ( pixel t . . mt mr_tex tex 1 0 2 ) )
+    : Scene n ( worn_fbx `no tile` shader `Texture: 40, "Texture::r", "" {\nRelativeFilename: "ramp.png"\n}\nTexture: 41, "Texture::m", "" {\nRelativeFilename: "ramp2.png"\nProperties70:  {\nP: "Scaling", "Vector", "", "A", 0.7, 1, 1\n}\n}\n` two files )
+    : Material mn ( material_of n `it` 0 )
+    ( ok `what no tile holds is left out and named` & & >= . . mn mr_tex tex 0 ( near . mn metallic 0.25 1.0e-9 ) ( tells_missing n `ramp2.png` ) )
+    // coverage
+    : s see `C: "OP", 40, 30, "TransparentColor"\n`
+    : Scene gone ( worn_fbx `a picture that is not there` `P: "Opacity", "double", "Number", "", 0.4\n` `Texture: 40, "Texture::o", "" {\nRelativeFilename: "nowhere.png"\n}\n` see files )
+    ( ok `opacity stays where its picture is not there` & ( near . ( material_of gone `it` 0 ) alpha 0.4 1.0e-9 ) ! ( is_opaque ( material_of gone `it` 0 ) ) )
+    ( ok `…and the scene names the picture` ( tells_missing gone `nowhere.png` ) )
+    : Scene torn ( worn_fbx `a picture that cannot be read` `P: "Opacity", "double", "Number", "", 0.4\n` `Texture: 40, "Texture::o", "" {\nRelativeFilename: "broken.png"\n}\n` see files )
+    ( ok `…also one that cannot be read` & ( near . ( material_of torn `it` 0 ) alpha 0.4 1.0e-9 ) ( tells_missing torn `broken.png` ) )
+    : Scene zero ( worn_fbx `a 0 beside a picture` `P: "Opacity", "double", "Number", "", 0\n` `Texture: 40, "Texture::o", "" {\nRelativeFilename: "nowhere.png"\n}\n` see files )
+    ( ok `…but a 0 beside a picture says nothing` ( is_opaque ( material_of zero `it` 0 ) ) )
+    : Scene none ( worn_fbx `no opacity` `P: "Opacity", "double", "Number", "", 0\n` `` `` files )
+    ( ok `an opacity of 0 is one` & == 0.0 . ( material_of none `it` 0 ) alpha ! ( is_opaque ( material_of none `it` 0 ) ) )
+    // (white means see-through here)
+    : Scene thin ( worn_fbx `columns` `` `Texture: 40, "Texture::o", "" {\nRelativeFilename: "columns.png"\n}\n` see files )
+    : Material mc ( material_of thin `it` 0 )
+    ( ok `every other column of 256 is seen` & & ! ( is_opaque mc ) == 0 ( pixel thin . . mc base_tex tex 0 0 3 ) == 255 ( pixel thin . . mc base_tex tex 1 0 3 ) )
+    : ~ TexPool pool ( tex_pool )
+    ~ x files { : i _s ( tex_add pool . x name @ ?( Vec u ) { T ( vec_clone [u] . x bytes ) } ) }
+    // (…also where the pixels that are looked at first are the full ones)
+    ( ok `a channel is full only when all of it is` & == 1 ( tex_alpha pool ( tex_channel ( tex_known pool ( string_from `columns.png` ) ) 0 ) ) == 0 ( tex_alpha pool ( tex_channel ( tex_known pool ( string_from `full.png` ) ) 0 ) ) )
+}
+
+// A PNG of one pixel whose data goes on for 8 MB.
+@ bomb → ( Vec u ) {
+    : ( Vec u ) small ( png_encode ( image_new 1 1 1 ) )
+    : ( Vec u ) z ( deflate ( vec_zeroed [u] 8388608 ) )
+    : ( Vec u ) out ( vec_new [u] )
+    ( vec_extend_range [u] out small 0 33 )
+    : ( Vec u ) body ( vec_new [u] )
+    ( bytes_extend_str body `IDAT` )
+    ( vec_push [u] body # u 120 ) ( vec_push [u] body # u 156 )
+    ( vec_extend [u] body z )
+    : i n - ( vec_len [u] body ) 4
+    ( bytes_push_u32_be out # u32 n )
+    ( vec_extend [u] out body )
+    ( bytes_push_u32_be out # u32 ( crc32 body ) )
+    ( vec_extend_range [u] out small - ( vec_len [u] small ) 12 12 )
+    ^ out
+}
+
+@ pictures → v {
+    : ~ TexPool p ( tex_pool )
+    : i k ( tex_add p ( string_from `bomb` ) @ ?( Vec u ) { T ( bomb ) } )
+    ( ok `a picture that unfolds to far more than it shows` ! ( tex_there p k ) )
+    : i g ( tex_add p ( string_from `one` ) @ ?( Vec u ) { T ( png_encode ( image_new 1 1 1 ) ) } )
+    ( ok `…and one that does not` ( tex_there p g ) )
+}
+
+@ fbx_sets → v {
+    // one material, and three meshes with its two sets of coordinates in two orders
+    : s ring `LayerElementUV: `
+    : ~ String o ( string_new )
+    : ~ i k 0
+    ~ < k 3 {
+        ( string_push_str o `Geometry: 1` ) ( string_push_int o k ) ( string_push_str o `, "Geometry::g", "Mesh" {\nVertices: *9 {\na: 0,0,0,1,0,0,0,1,0\n}\nPolygonVertexIndex: *3 {\na: 0,1,-3\n}\n` )
+        : ~ i j 0
+        ~ < j 2 {
+            ( string_push_str o ring ) ( string_push_int o j ) ( string_push_str o ` {\nName: "` )
+            ( string_push_char o ? == == j 0 == k 1 66 65 )
+            ( string_push_str o `"\nMappingInformationType: "ByPolygonVertex"\nReferenceInformationType: "Direct"\nUV: *6 {\na: 0,0,1,0,0,1\n}\n}\n` )
+            = j + j 1
+        }
+        ( string_push_str o `}\nModel: 10` ) ( string_push_int o k ) ( string_push_str o `, "Model::m` ) ( string_push_int o k ) ( string_push_str o `", "Mesh" {\n}\n` )
+        = k + k 1
+    }
+    ( string_push_str o `Material: 30, "Material::stuff", "" {\n}\nTexture: 40, "Texture::t", "" {\nRelativeFilename: "ramp.png"\nProperties70:  {\nP: "UVSet", "KString", "", "", "B"\n}\n}\n` )
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `ramp.png` 4 1 \ i x i y → i { ^ * 10 + x 1 } )
+    : Scene sc ( fbx_of `two orders of coordinates` ( string_data o ) `C: "OO", 100, 0\nC: "OO", 101, 0\nC: "OO", 102, 0\nC: "OO", 10, 100\nC: "OO", 11, 101\nC: "OO", 12, 102\nC: "OO", 30, 100\nC: "OO", 30, 101\nC: "OO", 30, 102\nC: "OP", 40, 30, "DiffuseColor"\n` files )
+    ( ok `coordinates by their name, whatever their order` & == 1 . . ( material_of sc `m0` 0 ) base_tex set == 0 . . ( material_of sc `m1` 0 ) base_tex set )
+    ( ok `…and no material more than that takes` & == ( vec_len [Material] . sc materials ) 2 == . ( part_of sc `m0` 0 ) material . ( part_of sc `m2` 0 ) material )
+}
+
+// ── USD: layers ──
+
+@ usd_layers → v {
+    : ( Vec Beside ) files ( no_files )
+    ( put_text files `asset.usda` `#usda 1.0\ndef Xform "A" { def Xform "inside" {} }` )
+    ( put_text files `weak.usda` `#usda 1.0
+def Xform "A" { double3 xformOp:translate.timeSamples = {0: (0, 0, 0), 1: (100, 0, 0)}
+uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+def Xform "B" ( references = </A> ) {}
+def Xform "C" ( references = </A> (offset = 3; scale = 2) ) {}
+def Xform "P" ( prepend references = @asset.usda@</A> ) {}
+def Xform "Q" ( prepend references = @asset.usda@</A> ) {}
+def "R" { rel gone = </A>
+rel first = [</A>, </B>, </C>]
+rel last = [</A>, </B>, </C>]
+rel more = [</A>, </B>, </C>]
+rel nothing = [</A>, </B>]
+}` )
+    : s root `( metersPerUnit = 0.01
+startTimeCode = 0
+timeCodesPerSecond = 24
+subLayers = [@weak.usda@ (offset = 10; scale = 2)] )
+over "P" ( delete references = @./asset.usda@</A> ) {}
+over "R" { delete rel gone = </A>
+prepend rel first = </B>
+append rel last = </B>
+add rel more = [</B>, </Q>]
+rel nothing = []
+}`
+    : String whole ( usda_text root )
+    : ~ UsStage st ( us_stage ( string_bytes whole ) ( beside files ) )
+    : UsPrim r ( us_prim_at st ( us_path . st names ( slice_of_str `/R` ) US_ROOT ) )
+    ( ok `a target that a stronger layer takes out is gone` == 0 ( vec_len [i] ( us_targets st r ( us_name_of . st names `gone` ) ) ) )
+    ( ok `…and one put in front stands there once` ( is_list st r `first` `/B /A /C` ) )
+    ( ok `…or behind` ( is_list st r `last` `/A /C /B` ) )
+    ( ok `…or is added only where it is new` ( is_list st r `more` `/A /B /C /Q` ) )
+    ( ok `…and an empty list is one` == 0 ( vec_len [i] ( us_targets st r ( us_name_of . st names `nothing` ) ) ) )
+    : Scene sc ( usd_of `layers` root files 0 )
+    ( ok `a reference taken out by another layer's name for its file` & < . ( node_of sc `inside` ) parent - ( vec_len [SceneNode] . sc nodes ) 1 == 1 ( nodes_named sc `inside` ) )
+    // the samples of /A are at 10 and 12 of the stage's time
+    ( ok `a layer's time counts once inside it` & ( near . . ( world sc `A` 0 / 11.0 24.0 ) t x 0.5 1.0e-6 ) ( near . . ( world sc `B` 0 / 11.0 24.0 ) t x 0.5 1.0e-6 ) )
+    ( ok `…and with what the reference says` & ( near . . ( world sc `C` 0 / 25.0 24.0 ) t x 0.5 1.0e-6 ) ( near . . ( world sc `C` 0 1.0 ) t x 0.25 1.0e-6 ) )
+}
+
+@ nodes_named Scene sc s name → i {
+    : ~ i n 0
+    ~ x . sc nodes { ? != 0 ( nurl_str_eq ( string_data . x name ) name ) { = n + n 1 } {} }
+    ^ n
+}
+
+@ is_list inout UsStage st UsPrim p s rel s want → b {
+    : ( Vec i ) t ( us_targets st p ( us_name_of . st names rel ) )
+    : ( Vec String ) w ( string_split ( string_from want ) ` ` )
+    ? != ( vec_len [i] t ) ( vec_len [String] w ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] t ) {
+        ? != ( vec_at [i] t k ) ( us_path . st names ( string_bytes ( vec_at [String] w k ) ) US_ROOT ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ usd_long_lists → v {
+    // as many as are allowed, all taken out; one more is an error
+    : ~ String some ( string_from `#usda 1.0\ndef Xform "x" ( inherits = [` )
+    : ~ String gone ( string_from `( subLayers = [@w.usda@] )\nover "x" ( delete inherits = [` )
+    : ~ i k 0
+    ~ < k 2000 {
+        ( string_push_str some `</c` ) ( string_push_int some k ) ( string_push_str some `>, ` )
+        ( string_push_str gone `</c` ) ( string_push_int gone k ) ( string_push_str gone `>, ` )
+        = k + k 1
+    }
+    : ~ String over ( string_clone some )
+    ( string_push_str over `</c2000>] ) {}\nclass "c0" { def Xform "from" {} }` )
+    ( string_push_str some `] ) {}\nclass "c0" { def Xform "from" {} }` )
+    ( string_push_str gone `] ) {}` )
+    ( refused `USD: more references than are followed` ( string_bytes over ) F )
+    : ( Vec Beside ) files ( no_files )
+    ( put_text files `w.usda` ( string_data some ) )
+    ( ok `a long list can be taken out` == 1 ( vec_len [SceneNode] . ( usd_of `a long list` ( string_data gone ) files 0 ) nodes ) )
+}
+
+// ── USD: over time ──
+
+@ usd_times → v {
+    : Scene sc ( usd_of `samples` `( metersPerUnit = 1
+startTimeCode = 5
+endTimeCode = 10
+timeCodesPerSecond = 1 )
+def Xform "mixed" { double3 xformOp:translate.timeSamples = {10: (10, 0, 0), 0: (0, 0, 0), 7: (99, 0, 0), 5: (50, 0, 0), 7: (70, 0, 0)}
+uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+def Mesh "moving" { int[] faceVertexCounts = [3]
+int[] faceVertexIndices = [0, 1, 2]
+point3f[] points.timeSamples = {0: [(0, 0, 0), (1, 0, 0), (0, 1, 0)], 10: [(0, 0, 4), (1, 0, 4), (0, 1, 4)]}
+uniform token subdivisionScheme = "none"
+}
+def Mesh "resting" { int[] faceVertexCounts = [3]
+int[] faceVertexIndices = [0, 1, 2]
+point3f[] points.timeSamples = {0: [(0, 0, 0), (1, 0, 0), (0, 1, 0)], 10: [(0, 0, 0), (1, 0, 0), (0, 1, 0)]}
+}
+def SkelRoot "body" ( prepend apiSchemas = ["SkelBindingAPI"] ) { rel skel:skeleton = </body/bones>
+def Skeleton "bones" { uniform token[] joints = ["a", "b", "c"]
+uniform matrix4d[] bindTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )]
+uniform matrix4d[] restTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (10, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (20, 0, 0, 1) ), ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (30, 0, 0, 1) )]
+}
+def Mesh "skin" ( prepend apiSchemas = ["SkelBindingAPI"] ) { int[] faceVertexCounts = [3]
+int[] faceVertexIndices = [0, 1, 2]
+point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+uniform token subdivisionScheme = "none"
+int[] primvars:skel:jointIndices.timeSamples = {0: [0, 0, 0], 10: [2, 2, 2]}
+float[] primvars:skel:jointWeights = [1, 1, 0] ( interpolation = "vertex" )
+}
+}` ( no_files ) 0 )
+    ( ok `samples in any order, the later of two at one time` & & ( near . . ( world sc `mixed` 0 0.0 ) t x 50.0 1.0e-6 ) ( near . . ( world sc `mixed` 0 2.0 ) t x 70.0 1.0e-6 ) ( near . . ( world sc `mixed` 0 5.0 ) t x 10.0 1.0e-6 ) )
+    ( ok `points at the start, between two samples` ( near . . ( part_box ( part_of sc `moving` 0 ) ) hi z 2.0 1.0e-6 ) )
+    : Part q ( pose_part sc ( pose_at sc -1 0.0 ) ( scene_find sc `skin` ) 0 )
+    ( ok `points that only seem to move` & == 0 ( vec_len [Morph] . ( part_of sc `resting` 0 ) morphs ) == 2 ( vec_len [Morph] . ( part_of sc `moving` 0 ) morphs ) )
+    ( ok `the numbers of joints are not mixed` ( near . ( at3 . q pos 0 ) x 10.0 1.0e-5 ) )
+    // (what no joint holds goes with the skeleton, which stands at 0)
+    ( ok `a point no joint holds, by the skeleton's own joints` & ( near3 ( at3 . q pos 2 ) ( v3 0.0 1.0 0.0 ) 1.0e-6 ) & >= ( vec_at [i32] . q joints 8 ) # i32 0 == # f ( vec_at [f32] . q weights 8 ) 1.0 )
+}
+
+// ── USD: meshes ──
+
+: s QUADS `int[] faceVertexCounts = [4, 4]\nint[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0)]\n`
+
+@ paint_text s name s set → String {
+    : ~ String o ( string_from `def Material "` )
+    ( string_push_str o name ) ( string_push_str o `" { token outputs:surface.connect = <Surface.outputs:surface>\ndef Shader "Surface" { uniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor.connect = <../Tex.outputs:rgb>\n}\ndef Shader "Tex" { uniform token info:id = "UsdUVTexture"\nasset inputs:file = @ramp.png@\nfloat2 inputs:st.connect = <../Read.outputs:result>\n}\ndef Shader "Read" { uniform token info:id = "UsdPrimvarReader_float2"\nstring inputs:varname = "` )
+    ( string_push_str o set )
+    ( string_push_str o `"\n}\n}\n` )
+    ^ o
+}
+
+@ usd_meshes → v {
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `ramp.png` 4 1 \ i x i y → i { ^ * 10 + x 1 } )
+    : ~ String t ( string_from `( metersPerUnit = 1 )\n` )
+    ( string_append t ( paint_text `One` `st` ) )
+    ( string_append t ( paint_text `Two` `detail` ) )
+    ( string_push_str t `def Mesh "two" { ` ) ( string_push_str t QUADS )
+    ( string_push_str t `uniform token subdivisionScheme = "none"
+texCoord2f[] primvars:st = [(0.25, 0.25)] ( interpolation = "constant" )
+texCoord2f[] primvars:detail = [(0.75, 0.75)] ( interpolation = "constant" )
+def GeomSubset "a" { int[] indices = [0]
+rel material:binding = </One>
+}
+def GeomSubset "b" { int[] indices = [1]
+rel material:binding = </Two>
+}
+}
+def Mesh "both" { uniform bool doubleSided = 1
+rel material:binding = </One>
+` )
+    ( string_push_str t QUADS )
+    ( string_push_str t `}\ndef Mesh "clear" { color3f[] primvars:displayColor = [(1, 0.5, 0)]
+float[] primvars:displayOpacity = [0, 0.1, 0.2, 0.3, 0.4, 0.5] ( interpolation = "vertex" )
+uniform token subdivisionScheme = "none"
+` )
+    ( string_push_str t QUADS )
+    ( string_push_str t `}\ndef Mesh "faces" { color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] ( interpolation = "uniform" )
+float[] primvars:displayOpacity = [0.25, 0.5] ( interpolation = "vertex" )
+int[] primvars:displayOpacity:indices = [0, 1, 0, 1, 0, 1]
+uniform token subdivisionScheme = "none"
+` )
+    ( string_push_str t QUADS ) ( string_push_str t `}\n` )
+    : Scene sc ( usd_of `meshes` ( string_data t ) files 0 )
+    : Part a ( part_of sc `two` 0 )
+    : Part b0 ( part_of sc `two` 1 )
+    ( ok `each part has the coordinates its material names` & & & == 0 . . ( material_of sc `two` 0 ) base_tex set == 0 . . ( material_of sc `two` 1 ) base_tex set
+    == # f ( vec_at [f32] . a uv 0 ) 0.25 == # f ( vec_at [f32] . b0 uv 0 ) 0.75 )
+    ( ok `a mesh that shows both sides leaves the others alone` & & ! . ( material_of sc `two` 0 ) two_sided . ( material_of sc `both` 0 ) two_sided >= . . ( material_of sc `both` 0 ) base_tex tex 0 )
+    : Part c ( part_of sc `clear` 0 )
+    ( ok `one colour, and how clear by point` & == 6 ( part_vertices c ) ( near ( clear_at c ( v3 2.0 1.0 0.0 ) ) 0.5 1.0e-6 ) )
+    : Part d ( part_of sc `faces` 0 )
+    ( ok `colours by face, and how clear by a list of points` & == 8 ( part_vertices d ) & ( near ( clear_at d ( v3 0.0 0.0 0.0 ) ) 0.25 1.0e-6 ) ( near ( clear_at d ( v3 0.0 1.0 0.0 ) ) 0.5 1.0e-6 ) )
+}
+
+// How much is there at a place of a part.
+@ clear_at Part p V3 at → f {
+    : ~ i k 0
+    ~ < k ( part_vertices p ) {
+        ? & ( near3 ( at3 . p pos k ) at 1.0e-6 ) == ( vec_len [f32] . p col ) * 4 ( part_vertices p ) { ^ # f ( vec_at [f32] . p col + * 4 k 3 ) } {}
+        = k + k 1
+    }
+    ^ -1.0
+}
+
+: s CUBE `int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]\nint[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]\npoint3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, 1, 1), (1, 1, 1), (-1, 1, -1), (1, 1, -1), (-1, -1, -1), (1, -1, -1)]\n`
+
+@ usd_surfaces → v {
+    : ~ String t ( string_from `( metersPerUnit = 1 )\ndef Mesh "quiet" { ` )
+    ( string_push_str t CUBE )
+    // (u = x and v = y at every point)
+    ( string_push_str t `texCoord2f[] primvars:st = [(-1, -1), (1, -1), (-1, 1), (1, 1), (-1, 1), (1, 1), (-1, -1), (1, -1)] ( interpolation = "vertex" )
+}
+def Mesh "line" { ` )
+    ( string_push_str t CUBE )
+    ( string_push_str t `texCoord2f[] primvars:st = [(-1, -1), (1, -1), (-1, 1), (1, 1), (-1, 1), (1, 1), (-1, -1), (1, -1)] ( interpolation = "varying" )
+}
+def Mesh "normals" { uniform token subdivisionScheme = "catmullClark"
+normal3f[] normals = [(1, 0, 0)] ( interpolation = "constant" )
+` )
+    ( string_push_str t CUBE )
+    ( string_push_str t `}\ndef Mesh "none" { uniform token subdivisionScheme = "none"\n` )
+    ( string_push_str t CUBE ) ( string_push_str t `}\n` )
+    : Scene sc ( usd_of `surfaces` ( string_data t ) ( no_files ) 1 )
+    : Part q ( part_of sc `quiet` 0 )
+    ( ok `a mesh that names no scheme is a smooth surface` & == 48 ( part_triangles q ) == 12 ( part_triangles ( part_of sc `none` 0 ) ) )
+    : ~ f worst 0.0
+    : ~ f least 1.0
+    : ~ i k 0
+    ~ < k ( part_vertices q ) {
+        : V3 p ( at3 . q pos k )
+        = worst ( f_max worst + ( float_abs - . p x # f ( vec_at [f32] . q uv * 2 k ) ) ( float_abs - . p y - 1.0 # f ( vec_at [f32] . q uv + * 2 k 1 ) ) )
+        = least ( f_min least ( v3_len p ) )
+        = k + k 1
+    }
+    ( ok `what is told by vertex goes the way the points go` & < worst 1.0e-6 & > ( part_vertices q ) 20 < least 0.97 )
+    : Part l ( part_of sc `line` 0 )
+    : ~ f edge 0.0
+    = k 0
+    ~ < k ( part_vertices l ) { = edge ( f_max edge # f ( vec_at [f32] . l uv * 2 k ) ) = k + k 1 }
+    ( ok `…and what varies goes straight across the old face` == edge 1.0 )
+    : Part n ( part_of sc `normals` 0 )
+    ( ok `normals do not keep a surface from being smooth` & == 48 ( part_triangles n ) > ( v3_dot ( at3 . n nrm 0 ) ( v3_unit ( at3 . n pos 0 ) ) ) 0.9 )
+}
+
+@ usd_instances → v {
+    : Scene sc ( usd_of `instances` `( metersPerUnit = 1 )
+def PointInstancer "crowd" { rel prototypes = [</crowd/box>, </crowd/dark>]
+int[] protoIndices = [0, 0, 0, 1]
+point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]
+int64[] ids = [9007199254740993, 9007199254740992, -9223372036854775807, 4]
+int64[] invisibleIds = [9007199254740993]
+def Cube "box" {}
+def Xform "dark" { token visibility = "invisible"
+def Cube "unseen" {}
+def PointInstancer "more" { rel prototypes = [</crowd/box>]
+int[] protoIndices = [0]
+point3f[] positions = [(0, 0, 0)]
+}
+}
+}` ( no_files ) 0 )
+    ( ok `an id of 64 bits hides one instance` & == 1 ( vec_len [Scatter] . sc scatters ) == 2 ( scatter_len ( vec_at [Scatter] . sc scatters 0 ) ) )
+    ( ok `…and what hangs under something unseen is not shown` ( near . . ( scatter_at ( vec_at [Scatter] . sc scatters 0 ) 0 ) t x 1.0 1.0e-6 ) )
+}
+
+@ usd_looks → v {
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `ramp.png` 4 1 \ i x i y → i { ^ * 10 + x 1 } )
+    : s read `def Shader "Read" { uniform token info:id = "UsdPrimvarReader_float2"\nstring inputs:varname = "st"\n}\n`
+    : ~ String t ( string_from `( metersPerUnit = 1 )
+def Material "Packed" { token outputs:surface.connect = <Surface.outputs:surface>
+def Shader "Surface" { uniform token info:id = "UsdPreviewSurface"
+float inputs:roughness.connect = <../R.outputs:r>
+float inputs:metallic.connect = <../M.outputs:r>
+float inputs:opacity.connect = <../O.outputs:r>
+}
+def Shader "R" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @ramp.png@
+float2 inputs:st.connect = <../Read.outputs:result>
+}
+def Shader "M" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @ramp.png@
+float2 inputs:st.connect = <../Twice.outputs:result>
+}
+def Shader "O" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @nowhere.png@
+float4 inputs:fallback = (0.5, 0, 0, 1)
+}
+def Shader "Twice" { uniform token info:id = "UsdTransform2d"
+float2 inputs:in.connect = <../Read.outputs:result>
+float2 inputs:scale = (2, 1)
+}
+` )
+    ( string_push_str t read )
+    ( string_push_str t `}\ndef Mesh "m" { rel material:binding = </Packed>\nuniform token subdivisionScheme = "none"\n` )
+    ( string_push_str t QUADS ) ( string_push_str t `}\n` )
+    : Scene sc ( usd_of `looks` ( string_data t ) files 0 )
+    : Material m ( material_of sc `m` 0 )
+    ( ok `USD: two pictures of two sizes in one` & & == 8 . . ( vec_at [Texture] . sc textures . . m mr_tex tex ) img width == 40 ( pixel sc . . m mr_tex tex 7 0 1 ) == 10 ( pixel sc . . m mr_tex tex 4 0 2 ) )
+    ( ok `…and one that is not there is told, and replaced` & ( tells_missing sc `nowhere.png` ) ( near . m alpha 0.5 1.0e-9 ) )
+}
+
+// ── USD: written ──
+
+// The scene written, and read again.
+@ again Scene sc s what → Scene {
+    ?? ( usdz_bytes sc ) {
+        T z → { ^ ( mended ( usd_read_steps ( slice_from_vec [u] z ) ( around_none ) 0 ) what ) }
+        F why → { ( ok ( nurl_str_cat3 what `: ` ( string_data why ) ) F ) ^ ( scene_new `` ) }
+    }
+}
+
+// Nodes 0 … n - 1, each under the one before (`flat`: all under the first).
+@ many_nodes i n b flat → Scene {
+    : ~ Scene sc ( scene_new `many` )
+    : i m ( scene_mesh sc ( mesh_of_part `box` ( shape_box ( v3_all 1.0 ) ) -1 ) )
+    : ~ i k 0
+    ~ < k n {
+        : ~ SceneNode x ( scene_node_new ( string_data ( string_from_int k ) ) ? flat ? == k 0 -1 0 - k 1 ( nothing ) )
+        ? == k - n 1 { = . x mesh m } {}
+        : i _n ( scene_node sc x )
+        = k + k 1
+    }
+    ^ sc
+}
+
+@ string_from_int i k → String { : ~ String o ( string_from `n` ) ( string_push_int o k ) ^ o }
+
+@ written → v {
+    ( ok `USD: nodes deeper than are written` ?? ( usda_write ( many_nodes 302 F ) ) { T _ → F F why → ( string_contains why `300` ) } )
+    : Scene deep ( again ( many_nodes 301 F ) `301 nodes deep` )
+    ( ok `…and as deep as are` == 12 . ( seen deep -1 0.0 ) n )
+    : Scene wide ( again ( many_nodes 3000 T ) `3000 nodes beside each other` )
+    : ~ b order >= ( vec_len [SceneNode] . wide nodes ) 3001
+    : ~ i k 0
+    ~ & order < k 3000 {
+        // (the first is the stage's own)
+        = order != 0 ( nurl_str_eq ( string_data . ( vec_at [SceneNode] . wide nodes + k 1 ) name ) ( string_data ( string_from_int k ) ) )
+        = k + k 1
+    }
+    ( ok `nodes keep their order` order )
+    // four shapes that step: numbers, no rotation
+    : ~ Scene sc ( scene_new `steps` )
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    = k 0
+    ~ < k 4 { ( vec_push [Morph] . p morphs @ Morph { ( string_from_int k ) ( vec_zeroed [f32] ( vec_len [f32] . p pos ) ) ( vec_new [f32] ) } ) = k + k 1 }
+    ( put3 . ( vec_at [Morph] . p morphs 1 ) pos 0 ( v3 0.0 0.0 5.0 ) )
+    : i node ( scene_node sc ( scene_node_new `it` -1 ( mesh_at ( scene_mesh sc ( mesh_of_part `box` p -1 ) ) ) ) )
+    : ( Vec Motion ) ms ( vec_new [Motion] )
+    : ( Vec f ) tm ( vec_new [f] )
+    ( vec_push [f] tm 0.0 ) ( vec_push [f] tm 1.0 )
+    : ( Vec f ) v ( vec_new [f] )
+    = k 0
+    ~ < k 8 { ( vec_push [f] v ? < k 4 0.0 ? < k 6 1.0 0.0 ) = k + k 1 }
+    ( vec_push [Motion] ms @ Motion { node @ Moves { Shape } @ Between { Step } tm v } )
+    : i _a ( scene_anim sc @ Anim { ( string_from `a` ) ms } )
+    ?? ( usda_write sc ) {
+        T text → { ( ok `the weights of four shapes are no rotation` & ( string_contains text `: [1, 1, 0, 0]` ) ( string_contains text `: [0, 0, 0, 0]` ) ) }
+        F why → { ( ok ( string_data why ) F ) }
+    }
+    ( written_colours )
+    ( written_arc )
+}
+
+@ written_colours → v {
+    : ~ Scene sc ( scene_new `colours` )
+    : ~ Material red ( material_new `red` ( v3 1.0 0.5 0.25 ) 0.0 0.5 )
+    : ~ Material glass ( material_new `glass` ( v3_all 1.0 ) 0.0 0.5 )
+    = . glass mode @ AlphaMode { Blend }
+    = . glass alpha 0.5
+    : i m0 ( scene_material sc red )
+    : i m1 ( scene_material sc glass )
+    : ~ i k 0
+    ~ < k 3 {
+        : ~ Part p ( shape_box ( v3_all 1.0 ) )
+        ? < k 2 { : ~ i j 0 ~ < j * 4 ( part_vertices p ) { ( vec_push [f32] . p col # f32 0.5 ) = j + j 1 } } {}
+        : i _n ( scene_node sc ( scene_node_new ( string_data ( string_from_int k ) ) -1 ( mesh_at ( scene_mesh sc ( mesh_of_part `box` p ? == k 1 m1 m0 ) ) ) ) )
+        = k + k 1
+    }
+    : Scene b0 ( again sc `colours` )
+    : i first ( _first_shown b0 `n0` )
+    : i second ( _first_shown b0 `n1` )
+    : i third ( _first_shown b0 `n2` )
+    : V3 c0 ( shown_colour b0 first )
+    ( ok `a mesh's colours times its material's` ( near3 c0 ( v3 0.5 0.25 0.125 ) 1.0e-6 ) )
+    ( ok `…and how much is there` & ( near ( shown_alpha b0 second ) 0.25 1.0e-6 ) ( near ( shown_alpha b0 third ) 1.0 1.0e-6 ) )
+    ( ok `…while a mesh without keeps the material` ( near3 ( shown_colour b0 third ) ( v3 1.0 0.5 0.25 ) 1.0e-6 ) )
+}
+
+// The first node at or below the one of that name that shows a mesh.
+@ _first_shown Scene sc s name → i {
+    : ~ i k ( scene_find sc name )
+    ~ & >= k 0 < k ( vec_len [SceneNode] . sc nodes ) { ? >= . ( vec_at [SceneNode] . sc nodes k ) mesh 0 { ^ k } {} = k + k 1 }
+    ^ -1
+}
+
+@ __first_part Scene sc i node → Part { ^ ? < node 0 ( part_new -1 ) ( vec_at [Part] . ( vec_at [Mesh] . sc meshes . ( vec_at [SceneNode] . sc nodes node ) mesh ) parts 0 ) }
+
+@ shown_colour Scene sc i node → V3 {
+    : Part p ( __first_part sc node )
+    : V3 base ?? ( vec_get [Material] . sc materials . p material ) { T m → . m base F → ( v3_zero ) }
+    ^ ? < ( vec_len [f32] . p col ) 4 base ( v3_mul base @ V3 { # f ( vec_at [f32] . p col 0 ) # f ( vec_at [f32] . p col 1 ) # f ( vec_at [f32] . p col 2 ) } )
+}
+
+// (nothing of an opaque material is missing)
+@ shown_alpha Scene sc i node → f {
+    : Part p ( __first_part sc node )
+    ^ ?? ( vec_get [Material] . sc materials . p material ) {
+        T m → ? ( is_opaque m ) 1.0 * . m alpha ? < ( vec_len [f32] . p col ) 4 1.0 # f ( vec_at [f32] . p col 3 )
+        F → 0.0
+    }
+}
+
+@ written_arc → v {
+    // a joint a metre out on an arm that is no joint and turns a quarter in a second
+    : ~ Scene sc ( scene_new `arc` )
+    : i arm ( scene_node sc ( scene_node_new `arm` -1 ( nothing ) ) )
+    : ~ SceneNode hand ( scene_node_new `hand` arm ( nothing ) )
+    = . hand t ( v3 1.0 0.0 0.0 )
+    : i joint ( scene_node sc hand )
+    : ~ Part p ( shape_box ( v3_all 0.1 ) )
+    : ~ i k 0
+    ~ < k * 4 ( part_vertices p ) { ( vec_push [i32] . p joints # i32 0 ) ( vec_push [f32] . p weights ? == 0 % k 4 # f32 1.0 # f32 0.0 ) = k + k 1 }
+    : ( Vec i ) joints ( vec_new [i] )
+    ( vec_push [i] joints joint )
+    : ~ SceneNode skin ( scene_node_new `skin` -1 ( mesh_at ( scene_mesh sc ( mesh_of_part `box` p -1 ) ) ) )
+    = . skin skin ( scene_skin sc @ Skin { ( string_from `skin` ) joints ( vec_new [f32] ) -1 } )
+    : i _s ( scene_node sc skin )
+    : ( Vec Motion ) ms ( vec_new [Motion] )
+    : ( Vec f ) tm ( vec_new [f] )
+    ( vec_push [f] tm 0.0 ) ( vec_push [f] tm 1.0 )
+    : ( Vec f ) v ( vec_new [f] )
+    : Quat q ( quat_axis ( v3 0.0 0.0 1.0 ) 1.5707963267948966 )
+    ( vec_push [f] v 0.0 ) ( vec_push [f] v 0.0 ) ( vec_push [f] v 0.0 ) ( vec_push [f] v 1.0 )
+    ( vec_push [f] v . q x ) ( vec_push [f] v . q y ) ( vec_push [f] v . q z ) ( vec_push [f] v . q w )
+    ( vec_push [Motion] ms @ Motion { arm @ Moves { Turn } @ Between { Linear } tm v } )
+    : i _a ( scene_anim sc @ Anim { ( string_from `a` ) ms } )
+    : Scene b0 ( again sc `an arc` )
+    : ~ f worst 0.0
+    = k 0
+    ~ < k 21 {
+        : f x / # f k 20.0
+        = worst ( f_max worst ( v3_dist ( box3_mid . ( seen sc 0 x ) box ) ( box3_mid . ( seen b0 0 x ) box ) ) )
+        = k + k 1
+    }
+    ( ok `a joint carried round keeps to its arc` < worst 1.0e-3 )
+}
+
 @ main → i {
     ( fbx_nodes `tests/fixtures/nodes_7400.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_7700.fbx` )
@@ -271,5 +968,20 @@ $ `src/usd_write.nu`
     : Scene _c ( usd_scene `tests/fixtures/usd/flat_08.usdc` )
     ( smooth )
     ( damaged )
+    ( fbx_layers )
+    ( fbx_constant )
+    ( fbx_too_many )
+    ( fbx_shape_normals )
+    ( fbx_materials )
+    ( fbx_sets )
+    ( pictures )
+    ( usd_layers )
+    ( usd_long_lists )
+    ( usd_times )
+    ( usd_meshes )
+    ( usd_surfaces )
+    ( usd_instances )
+    ( usd_looks )
+    ( written )
     ^ ? > g_fail 0 1 0
 }

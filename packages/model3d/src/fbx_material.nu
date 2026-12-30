@@ -19,8 +19,17 @@ $ `fbx_objects.nu`
 $ `fbx_textures.nu`
 
 // What a material's reading needs: the pictures, where files come from, and the
-// names of the two sets of coordinates its first mesh has.
-: FbLook { TexPool pool Around around b blender ( Vec String ) uv_names }
+// names of the two sets of coordinates its mesh has. `asked`: the sets that the
+// textures read so far name.
+: FbLook { TexPool pool Around around b blender ( Vec String ) uv_names ( Vec String ) asked }
+
+// Which set of coordinates a name means on the mesh at hand: 0 or 1.
+@ fb_set_of FbLook l String want → i {
+    ? & > ( vec_len [String] . l uv_names ) 1 ( string_eq want ( vec_at [String] . l uv_names 1 ) ) {
+        ? ( string_eq want ( vec_at [String] . l uv_names 0 ) ) {} { ^ 1 }
+    } {}
+    ^ 0
+}
 
 // ── pictures ──
 
@@ -113,10 +122,8 @@ $ `fbx_textures.nu`
     : V2 c ( v2 + . sp x / - x1 . sp x sx + . sp y / - y1 . sp y sy )
     : i r0 ( fb_find_own w o `UVSet` )
     : String want ( fb_text . w d r0 4 )
-    : ~ i set 0
-    ? & > ( vec_len [String] . l uv_names ) 1 ( string_eq want ( vec_at [String] . l uv_names 1 ) ) {
-        ? ( string_eq want ( vec_at [String] . l uv_names 0 ) ) {} { = set 1 }
-    } {}
+    : i set ( fb_set_of l want )
+    ( vec_push [String] . l asked want )
     ^ ( tex_placed tex set / 1.0 sx / 1.0 sy a c )
 }
 
@@ -223,11 +230,17 @@ $ `fbx_textures.nu`
     ^ ? < t 0 ( tex_none ) ( __place w . p object t l )
 }
 
+// A picture and how it lies on the surface.
+@ __lay FbFile w FbPic p FbLook l → TexLay { ^ @ TexLay { ( __place w . p object 0 l ) ( __way w . p object ) } }
+
 // Coverage from a picture of its own (or the alpha of the colour's), put into
-// the colour's fourth channel.
+// the colour's fourth channel. A picture that cannot be used leaves the number
+// the material has, but for a 0: that is what some write beside a picture, which
+// says it all.
 @ __cover FbFile w i color i cover b through inout FbLook l inout Scene sc inout Material m → v {
     ? < cover 0 { ^ } {}
     : FbPic c ( __pic w cover l )
+    ? <= . m alpha 0.0 { = . m alpha 1.0 = . m mode @ AlphaMode { Opaque } } {}
     ? ( tex_there . l pool . c source ) {} { ^ }
     : FbPic b0 ? < color 0 @ FbPic { -1 -1 } ( __pic w color l )
     // (a picture with an alpha is read by it, one without by how light it is)
@@ -235,16 +248,18 @@ $ `fbx_textures.nu`
     : ~ TexChannel a ( tex_channel . c source ? own 3 4 )
     ? & through ! own { = . a scale -1.0 = . a bias 1.0 } {}
     : i kind ( tex_alpha . l pool a )
-    ? == kind 0 { ^ } {}
+    ? == kind 0 { = . m alpha 1.0 = . m mode @ AlphaMode { Opaque } ^ } {}
     : i s . b0 source
     : b has ( tex_there . l pool s )
-    : i t ( tex_mix . l pool sc
+    : TexLay two ( __lay w c l )
+    : TexRef t ( tex_join . l pool sc
     ? has ( tex_channel s 0 ) ( tex_channel_of 1.0 )
     ? has ( tex_channel s 1 ) ( tex_channel_of 1.0 )
     ? has ( tex_channel s 2 ) ( tex_channel_of 1.0 )
-    a 4 T ( __way w . c object ) )
-    ? < t 0 { ^ } {}
-    = . m base_tex ( __place w ? has . b0 object . c object t l )
+    a 4 T ? has ( __lay w b0 l ) two two 8 )
+    ? < . t tex 0 { ( tex_lose . l pool . c source ) ^ } {}
+    = . m base_tex t
+    = . m alpha 1.0
     = . m mode ? == kind 1 @ AlphaMode { Mask } @ AlphaMode { Blend }
 }
 
@@ -260,14 +275,22 @@ $ `fbx_textures.nu`
     : b one & & hr he == . r source . e source
     : ~ TexChannel g ( tex_channel . r source ? one 1 4 )
     ? gloss { = . g scale -1.0 = . g bias 1.0 } {}
-    : i t ( tex_mix . l pool sc ( tex_channel_of 1.0 )
-    ? hr g ( tex_channel_of . m rough )
-    ? he ( tex_channel . e source ? one 2 4 ) ( tex_channel_of . m metallic )
-    ( tex_channel_of 1.0 ) 3 F ( __way w ? hr . r object . e object ) )
-    ? < t 0 { ^ } {}
-    = . m mr_tex ( __place w ? hr . r object . e object t l )
+    : TexChannel rc ? hr g ( tex_channel_of . m rough )
+    : TexChannel none ( tex_channel_of 1.0 )
+    : TexLay lr ? hr ( __lay w r l ) ( __lay w e l )
+    : ~ TexRef t ( tex_join . l pool sc none rc ? he ( tex_channel . e source ? one 2 4 ) ( tex_channel_of . m metallic ) none 3 F
+    lr ? he ( __lay w e l ) lr 4 )
+    : ~ f metallic 1.0
+    ? & < . t tex 0 & hr he {
+        // (no tile holds both: the metalness stays a number)
+        ( tex_lose . l pool . e source )
+        = t ( tex_join . l pool sc none rc none none 3 F lr lr 0 )
+        = metallic . m metallic
+    } {}
+    ? < . t tex 0 { ( tex_lose . l pool ? hr . r source . e source ) ^ } {}
+    = . m mr_tex t
     = . m rough 1.0
-    = . m metallic 1.0
+    = . m metallic metallic
 }
 
 @ fb_material FbFile w i material inout FbLook l inout Scene sc → Material {
@@ -333,7 +356,6 @@ $ `fbx_textures.nu`
         ? < . m alpha 0.999 { = . m mode @ AlphaMode { Blend } } {}
     } {}
     : i cover ( __texture all `opacity geometryopacity cutout alpha` )
-    ? >= cover 0 { = . m alpha 1.0 = . m mode @ AlphaMode { Opaque } } {}
     ( __cover w base_pic cover F l sc m )
     // the surface's shape
     : i np ( __used all `normalcamera normal norm geometrynormal` `usenormal` )
@@ -404,12 +426,12 @@ $ `fbx_textures.nu`
     : i own ( fb_find_own w o `Opacity` )
     ? & ! . l blender >= own 0 { = alpha ( fb_num . w d own 4 1.0 ) } {}
     ? . l blender { = alpha - 1.0 tf } {}
-    // (a surface nobody could see is a file that means the opposite)
-    ? & <= alpha 0.0 ! . l blender { = alpha 1.0 } {}
+    // (a colour and a factor that leave nothing to see are written by those who
+    // mean the opposite; an opacity of 0 says what it is)
+    ? & & <= alpha 0.0 ! . l blender < own 0 { = alpha 1.0 } {}
     = . m alpha ( __unit alpha )
     ? < . m alpha 0.999 { = . m mode @ AlphaMode { Blend } } {}
     : i cover ( __tex_to w material `TransparentColor` `TransparencyFactor` )
-    ? >= cover 0 { = . m alpha 1.0 = . m mode @ AlphaMode { Opaque } } {}
     ( __cover w base_pic cover ! . l blender l sc m )
     // light from it
     : i glow ( __tex_to w material `EmissiveColor` `EmissiveFactor` )

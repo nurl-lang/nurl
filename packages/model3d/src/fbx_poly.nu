@@ -10,7 +10,9 @@ $ `stdlib/core/slice.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 
-: | PolyBy { ByNone ByPoint ByCorner ByFace ByAll }
+// ByLine: by point too, but a subdivision takes it straight across the old face
+// where ByPoint goes the way the points go.
+: | PolyBy { ByNone ByPoint ByCorner ByFace ByAll ByLine }
 
 // `val` has `width` numbers a value; `ix`, where it is not empty, says which
 // value each point, corner or face has. A number that names no value reads 0.
@@ -78,7 +80,7 @@ $ `deps/scene3d/src/scene3d.nu`
 : AttrView { i by i n ( Slice f32 ) val ( Slice i32 ) ix }
 
 @ __view PolyAttr a i width → AttrView {
-    : i by ? ( poly_has a ) ?? . a by { ByNone → 0 ByPoint → 1 ByCorner → 2 ByFace → 3 ByAll → 4 } 0
+    : i by ? ( poly_has a ) ?? . a by { ByNone → 0 ByPoint → 1 ByCorner → 2 ByFace → 3 ByAll → 4 ByLine → 1 } 0
     ^ @ AttrView { by / ( vec_len [f32] . a val ) width ( slice_from_vec [f32] . a val ) ( slice_from_vec [i32] . a ix ) }
 }
 
@@ -90,6 +92,57 @@ inline @ __elem AttrView a i point i corner i face → i {
     ? >= e nx { ^ -1 } {}
     : i x # i ( slice_at [i32] . a ix e )
     ^ ? & >= x 0 < x . a n x -1
+}
+
+// The value each point has, one after the other, of an attribute by point.
+@ poly_by_points PolyAttr a i width i points → ( Vec f32 ) {
+    : AttrView v ( __view a width )
+    : ( Vec f32 ) out ( vec_zeroed [f32] * points width )
+    : ~ i p 0
+    ~ < p points {
+        : i e ( __elem v p 0 0 )
+        ? >= e 0 { : ~ i j 0 ~ < j width { ( vec_put [f32] out + * p width j ( slice_at [f32] . v val + * e width j ) ) = j + j 1 } } {}
+        = p + p 1
+    }
+    ^ out
+}
+
+// The colours `c`, four numbers each, with `o`, one number each, as the fourth.
+@ poly_with_alpha Poly m PolyAttr c PolyAttr o → PolyAttr {
+    : AttrView cv ( __view c 4 )
+    : AttrView ov ( __view o 1 )
+    : i n / ( vec_len [f32] . c val ) 4
+    : b all == . ov by 4
+    ? | all & & == . cv by . ov by == . ov n n & == 0 ( slice_len [i32] . cv ix ) == 0 ( slice_len [i32] . ov ix ) {
+        : ( Vec f32 ) val ( vec_clone [f32] . c val )
+        : i first ( __elem ov 0 0 0 )
+        : ~ i k 0
+        ~ < k n {
+            : i e ? all first k
+            ? >= e 0 { ( vec_put [f32] val + * 4 k 3 ( slice_at [f32] . ov val e ) ) } {}
+            = k + k 1
+        }
+        ^ ( poly_attr . c by val ( vec_clone [i32] . c ix ) )
+    } {}
+    // told by different things: for every corner what it has of each
+    : i nf ( poly_faces m )
+    : ( Vec f32 ) out ( vec_zeroed [f32] * 4 ( vec_len [i32] . m corner ) )
+    : ~ i fc 0
+    ~ < fc nf {
+        : ~ i k # i ( vec_at [i32] . m start fc )
+        : i z # i ( vec_at [i32] . m start + fc 1 )
+        ~ < k z {
+            : i p # i ( vec_at [i32] . m corner k )
+            : i ec ( __elem cv p k fc )
+            : i eo ( __elem ov p k fc )
+            : ~ i j 0
+            ~ < j 3 { ? >= ec 0 { ( vec_put [f32] out + * 4 k j ( slice_at [f32] . cv val + * 4 ec j ) ) } {} = j + j 1 }
+            ( vec_put [f32] out + * 4 k 3 ? >= eo 0 ( slice_at [f32] . ov val eo ) # f32 1.0 )
+            = k + k 1
+        }
+        = fc + fc 1
+    }
+    ^ ( poly_attr @ PolyBy { ByCorner } out ( vec_new [i32] ) )
 }
 
 @ __same_values ( Slice f32 ) v i a i b i width → b {
@@ -446,6 +499,34 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     ~ < k n {
         : i p # i ( vec_at [i32] point k )
         ( push3 out ? < p have ( aff_dir m ( at3 d p ) ) ( v3_zero ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+// …and for changes of normals: `nrm` has the vertices' normals, moved by m
+// already. What comes out turns those as `d` turns the ones before the move,
+// at any strength.
+@ poly_normal_deltas ( Vec f32 ) d ( Vec i32 ) point ( Vec f32 ) nrm Aff m → ( Vec f32 ) {
+    : i n ( vec_len [i32] point )
+    ? | ( _aff_is_one m ) < ( vec_len [f32] nrm ) * 3 n { ^ ( poly_deltas d point ( aff_one ) ) } {}
+    : f det ( aff_det m )
+    ? == det 0.0 { ^ ( vec_zeroed [f32] * 3 n ) } {}
+    : i have / ( vec_len [f32] d ) 3
+    // (what takes normals along, before they are made one long again)
+    : V3 cx ( v3_scale ( v3_cross . m y . m z ) / 1.0 det )
+    : V3 cy ( v3_scale ( v3_cross . m z . m x ) / 1.0 det )
+    : V3 cz ( v3_scale ( v3_cross . m x . m y ) / 1.0 det )
+    : ( Vec f32 ) out ( vec_with_cap [f32] * 3 n )
+    : ~ i k 0
+    ~ < k n {
+        : i p # i ( vec_at [i32] point k )
+        ? < p have {
+            : V3 x ( at3 d p )
+            : V3 now ( at3 nrm k )
+            : f long ( v3_len @ V3 { ( v3_dot . m x now ) ( v3_dot . m y now ) ( v3_dot . m z now ) } )
+            ( push3 out ( v3_scale ( v3_mad ( v3_mad ( v3_scale cx . x x ) cy . x y ) cz . x z ) long ) )
+        } { ( push3 out ( v3_zero ) ) }
         = k + k 1
     }
     ^ out

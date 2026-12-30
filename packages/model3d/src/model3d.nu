@@ -165,8 +165,10 @@ $ `usd_write.nu`
     ? ( __is e `3mf` ) { ^ ( __alone ( threemf_write sc ) ) } {}
     ? ( __is e `usdz` ) { ^ ( __alone ( usdz_bytes sc ) ) } {}
     ? ( __is e `usda` ) {
-        : String text ( usda_write sc )
-        ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ) } }
+        ?? ( usda_write sc ) {
+            T text → { ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ) } } }
+            F w → { ^ @ !ModelFiles String { F w } }
+        }
     } {}
     : ~ String w ( string_from `no format is written for the extension '` )
     ( string_append w e )
@@ -268,7 +270,7 @@ $ `usd_write.nu`
     ? mf { ( __lose o dyed `metal and roughness of parts with colours` ) } {}
     ? | | ( __is e `stl` ) ply spl { ( __lose o ( vec_len [Material] . sc materials ) `materials` ) } {}
     ? mf { ( __lose o ( vec_len [Texture] . sc textures ) `textures` ) } {}
-    ? usd { ( __lose o - ( vec_len [Anim] . sc anims ) 1 `animations after the first` ) } {}
+    ? usd { ( __lose o - ( vec_len [Anim] . sc anims ) 1 `animations after the first` ) ( __lose o ( usd_colours_lost sc ) `parts' colours over a texture` ) } {}
     ? ! | gl usd {
         ( __lose o ( vec_len [Camera] . sc cameras ) `cameras` )
         ( __lose o ( vec_len [Light] . sc lights ) `lights` )

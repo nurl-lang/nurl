@@ -7,10 +7,20 @@ $ `stdlib/core/vec.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 
-// Keys may be made for a whole scene, so that no file asks for too many.
-: KeyRoom { i left }
+// How many numbers the keys of a whole scene may still have. `over`: more was
+// asked for, so what was made is not all.
+: KeyRoom { i left b over }
 
-@ key_room → KeyRoom { ^ @ KeyRoom { 4000000 } }
+// Room for a file of `size` bytes: a quarter of a GB, and 64 bytes a byte.
+@ key_room i size → KeyRoom { ^ @ KeyRoom { + 33554432 * 8 size F } }
+
+: s KEYS_OVER `its animation unfolds to far more keys than the file holds`
+
+@ key_may inout KeyRoom room i n → b {
+    ? | . room over > n . room left { = . room over T ^ F } {}
+    = . room left - . room left n
+    ^ T
+}
 
 // Sorted, each moment once; those closer than a microsecond are one.
 @ key_times ( Vec f ) t → ( Vec f ) {
@@ -66,13 +76,13 @@ $ `deps/scene3d/src/scene3d.nu`
 : Keys { ( Vec f ) t ( Vec f ) v }
 
 // How far the numbers of `x` are from what a straight line between `a` and `b`
-// gives at `u`, in units of what may be missed. `turn`: numbers 3 … 6 are a
-// rotation.
+// gives at `u`, in units of what may be missed. `turn`: of every ten numbers 3 …
+// 6 are a rotation.
 @ __miss ( Vec f ) a ( Vec f ) b ( Vec f ) x f u i width b turn f size → f {
     : ~ f worst 0.0
     : ~ i k 0
     ~ < k width {
-        ? & turn & >= k 3 < k 7 {} {
+        ? & turn ( __turns k ) {} {
             : f p ( vec_at [f] a k )
             : f q ( vec_at [f] b k )
             : f d ( float_abs - ( vec_at [f] x k ) ( f_lerp p q u ) )
@@ -82,24 +92,29 @@ $ `deps/scene3d/src/scene3d.nu`
         = k + k 1
     }
     ? turn {
-        : f d ( float_abs ( quat_dot ( quat_slerp ( _quat_from a 3 ) ( _quat_from b 3 ) u ) ( _quat_from x 3 ) ) )
-        // (1 - cos of half the angle; a twentieth of a degree is let go)
-        = worst ( f_max worst / - 1.0 d 1.0e-7 )
+        = k 3
+        ~ < k width {
+            : f d ( float_abs ( quat_dot ( quat_slerp ( _quat_from a k ) ( _quat_from b k ) u ) ( _quat_from x k ) ) )
+            // (1 - cos of half the angle; a twentieth of a degree is let go)
+            = worst ( f_max worst / - 1.0 d 1.0e-7 )
+            = k + k 10
+        }
     } {}
     ^ worst
 }
 
+inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
+
 @ _quat_from ( Vec f ) v i k → Quat { ^ @ Quat { ( vec_at [f] v k ) ( vec_at [f] v + k 1 ) ( vec_at [f] v + k 2 ) ( vec_at [f] v + k 3 ) } }
 
 // Keys for `at` (which gives `width` numbers for a moment) at the times given
-// and between them.
+// and between them. None where there is no room for those that are given.
 @ keys_make ( Vec f ) times i width b turn inout KeyRoom room ( @ ( Vec f ) f ) at → Keys {
     : ( Vec f ) t ( key_times times )
     : ( Vec f ) ot ( vec_new [f] )
     : ( Vec f ) ov ( vec_new [f] )
     : i n ( vec_len [f] t )
-    ? | == n 0 < . room left * n 4 { ^ @ Keys { ot ov } } {}
-    = . room left - . room left * n 4
+    ? | == n 0 ! ( key_may room * n + 1 width ) { ^ @ Keys { ot ov } } {}
     : ~ ( Vec f ) prev ( at ( vec_at [f] t 0 ) )
     ( __add ot ov ( vec_at [f] t 0 ) prev )
     : ~ i k 1
@@ -118,16 +133,16 @@ $ `deps/scene3d/src/scene3d.nu`
 // The keys that lie between two that are there already.
 @ __between ( Vec f ) t ( Vec f ) v f t0 ( Vec f ) a f t1 ( Vec f ) b i width b turn i deep inout KeyRoom room ( @ ( Vec f ) f ) at → v {
     : f d - t1 t0
-    ? | | < d 2.0e-3 >= deep 8 < . room left 4 { ^ } {}
-    = . room left - . room left 3
+    ? | | < d 2.0e-3 >= deep 8 . room over { ^ } {}
     : ~ f size 0.0
     : ~ i k 0
-    ~ < k width { ? & turn & >= k 3 < k 7 {} { = size ( f_max size ( float_abs - ( vec_at [f] a k ) ( vec_at [f] b k ) ) ) } = k + k 1 }
+    ~ < k width { ? & turn ( __turns k ) {} { = size ( f_max size ( float_abs - ( vec_at [f] a k ) ( vec_at [f] b k ) ) ) } = k + k 1 }
     : f tm + t0 * 0.5 d
     : ( Vec f ) mid ( at tm )
     ? <= ( __miss a b mid 0.5 width turn size ) 1.0 {
         ? & <= ( __miss a b ( at + t0 * 0.2187 d ) 0.2187 width turn size ) 1.0 <= ( __miss a b ( at + t0 * 0.7691 d ) 0.7691 width turn size ) 1.0 { ^ } {}
     } {}
+    ? ( key_may room + 1 width ) {} { ^ }
     ( __between t v t0 a tm mid width turn + deep 1 room at )
     ( __add t v tm mid )
     ( __between t v tm mid t1 b width turn + deep 1 room at )
@@ -139,6 +154,13 @@ $ `deps/scene3d/src/scene3d.nu`
     ( vec_push [f] o . . r r x ) ( vec_push [f] o . . r r y ) ( vec_push [f] o . . r r z ) ( vec_push [f] o . . r r w )
     ( vec_push [f] o . . r s x ) ( vec_push [f] o . . r s y ) ( vec_push [f] o . . r s z )
     ^ o
+}
+
+@ _trs_of ( Vec f ) v i k → Trs {
+    ^ @ Trs {
+        @ V3 { ( vec_at [f] v k ) ( vec_at [f] v + k 1 ) ( vec_at [f] v + k 2 ) } ( _quat_from v + k 3 )
+        @ V3 { ( vec_at [f] v + k 7 ) ( vec_at [f] v + k 8 ) ( vec_at [f] v + k 9 ) }
+    }
 }
 
 // The numbers from … to - 1 of each key as a motion of `node`; nothing where

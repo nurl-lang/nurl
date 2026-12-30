@@ -32,8 +32,14 @@ $ `fbx_nodes.nu`
     ( Vec FbMade ) made
     ( HashMap i i ) by_geometry  // the last one made of a geometry
     ( Vec i ) before  // …and the one before it
-    ( HashMap i i ) materials  // a scene's material by its object
+    ( HashMap i i ) materials  // the first of `worn` of a material object
+    ( Vec FbWorn ) worn
 }
+
+// A material in the scene, and which set of coordinates each name its textures
+// ask for meant on the mesh it was made for. `next`: the same material for
+// another answer, -1 for none.
+: FbWorn { i number ( Vec String ) asked ( Vec i ) sets i next }
 
 @ fbx_read ( Slice u ) bytes Around around → !Scene String {
     : ~ FbState e ( fb_state bytes )
@@ -99,8 +105,8 @@ $ `fbx_nodes.nu`
         ( vec_put [FbNode] all k x )
         = k + k 1
     }
-    : ~ FbLook look @ FbLook { ( tex_pool ) around ( __from_blender . w d ) ( vec_new [String] ) }
-    : FbWork work @ FbWork { ( vec_new [FbMade] ) ( map_new [i i] ) ( vec_new [i] ) ( map_new [i i] ) }
+    : ~ FbLook look @ FbLook { ( tex_pool ) around ( __from_blender . w d ) ( vec_new [String] ) ( vec_new [String] ) }
+    : FbWork work @ FbWork { ( vec_new [FbMade] ) ( map_new [i i] ) ( vec_new [i] ) ( map_new [i i] ) ( vec_new [FbWorn] ) }
     : ?FbTake rest @ ?FbTake { F }
     : ( Vec i ) made ( vec_new [i] )
     = k 0
@@ -131,8 +137,12 @@ $ `fbx_nodes.nu`
         ( __attribute_of w . x object . x node sp . look blender sc )
         = k + k 1
     }
-    : ~ KeyRoom room ( key_room )
-    ~ a takes { ( __anim_of a all made . work made sp sc room ) }
+    : ~ KeyRoom room ( key_room ( slice_len [u] . . w d src ) )
+    ~ a takes {
+        ( __anim_of a all made . work made sp sc room )
+        ? . room over { ( fb_fail e KEYS_OVER ) ^ } {}
+    }
+    ( tex_tell_missing . look pool sc )
 }
 
 // The model a model hangs under, in the list of models.
@@ -247,12 +257,37 @@ $ `fbx_nodes.nu`
     ^ ? > ( string_len a ) 0 a ( fb_name w object )
 }
 
+// The material as the scene has it. Which set of coordinates a texture is read by
+// is told by name, so meshes that have their sets in another order may need it
+// once more.
 @ __material_of FbFile w i material FbWork work inout FbLook look inout Scene sc → i {
-    : i had ( _fb_get . work materials material )
-    ? >= had 0 { ^ had } {}
-    : i k ( scene_material sc ( fb_material w material look sc ) )
-    ( _fb_put . work materials material k )
-    ^ k
+    : i first ( _fb_get . work materials material )
+    : ~ i at first
+    : ~ i last -1
+    ~ >= at 0 {
+        : FbWorn x ( vec_at [FbWorn] . work worn at )
+        : ~ b same T
+        : ~ i j 0
+        ~ < j ( vec_len [String] . x asked ) {
+            ? != ( vec_at [i] . x sets j ) ( fb_set_of look ( vec_at [String] . x asked j ) ) { = same F } {}
+            = j + j 1
+        }
+        ? same { ^ . x number } {}
+        = last at
+        = at . x next
+    }
+    ( vec_clear [String] . look asked )
+    : i number ( scene_material sc ( fb_material w material look sc ) )
+    : ( Vec i ) sets ( vec_new [i] )
+    ~ q . look asked { ( vec_push [i] sets ( fb_set_of look q ) ) }
+    : i k ( vec_len [FbWorn] . work worn )
+    ( vec_push [FbWorn] . work worn @ FbWorn { number ( vec_clone [String] . look asked ) sets -1 } )
+    ? < first 0 { ( _fb_put . work materials material k ) } {
+        : ~ FbWorn x ( vec_at [FbWorn] . work worn last )
+        = . x next k
+        ( vec_put [FbWorn] . work worn last x )
+    }
+    ^ number
 }
 
 // The blend shapes of all channels, one after the other, as morph targets.
@@ -270,7 +305,7 @@ $ `fbx_nodes.nu`
                 ? ( fb_may e ( vec_len [i32] point ) 24 ) {} { ^ }
                 : Morph m @ Morph {
                     ( string_clone ( vec_at [String] . c names k ) ) ( poly_deltas dp point place )
-                    ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_deltas dn point ( aff_one ) )
+                    ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_normal_deltas dn point . ( vec_at [Part] . mesh parts j ) nrm place )
                 }
                 ( vec_push [Morph] . ( vec_at [Part] . mesh parts j ) morphs m )
                 = j + j 1
@@ -375,9 +410,9 @@ $ `fbx_nodes.nu`
     ~ < k ( vec_len [FbNode] all ) {
         : FbNode x ( vec_at [FbNode] all k )
         : ( Vec f ) t ( vec_new [f] )
-        ( fb_node_times all k a t )
-        ? > ( vec_len [f] t ) 0 {
-            : ( Vec f ) when ( __from_start t a )
+        ? ( fb_node_times all k a room t ) {
+            // (what no curve moves stands in one place: one moment tells it)
+            : ( Vec f ) when ? > ( vec_len [f] t ) 0 ( __from_start t a ) ( vec_zeroed [f] 1 )
             : SceneNode nd ( vec_at [SceneNode] . sc nodes . x node )
             ( keys_of_node . x node @ Trs { . nd t . nd r . nd s } when room out \ f s → Trs { ^ ( fb_node_at all k take + s t0 sp ) } )
             ? >= . x helper 0 {
@@ -390,13 +425,15 @@ $ `fbx_nodes.nu`
             : ( Vec FbChannel ) ch . ( vec_at [FbMade] meshes mk ) channels
             : ( Vec f ) tw ( vec_new [f] )
             : ~ i targets 0
-            ~ c ch { ( fb_times_of a . c channel . c prop tw ) = targets + targets ( vec_len [i] . c shapes ) }
-            ? > ( vec_len [f] tw ) 0 {
+            : ~ b told F
+            ~ c ch { = told | told ( fb_is_told a . c channel . c prop ) ( fb_times_of a . c channel . c prop room tw ) = targets + targets ( vec_len [i] . c shapes ) }
+            ? told {
                 // (a channel no curve moves stays as it is)
                 : ( Vec f ) rest . ( vec_at [Mesh] . sc meshes . ( vec_at [FbMade] meshes mk ) mesh ) weights
-                ( keys_of_weights . x node targets ( __from_start tw a ) room out \ f s → ( Vec f ) { ^ ( __weights_at a ch rest + s t0 ) } )
+                ( keys_of_weights . x node targets ? > ( vec_len [f] tw ) 0 ( __from_start tw a ) ( vec_zeroed [f] 1 ) room out \ f s → ( Vec f ) { ^ ( __weights_at a ch rest + s t0 ) } )
             } {}
         } {}
+        ? . room over { ^ } {}
         = k + k 1
     }
     ? > ( vec_len [Motion] out ) 0 { : i _a ( scene_anim sc @ Anim { ( string_clone . a name ) out } ) } {}

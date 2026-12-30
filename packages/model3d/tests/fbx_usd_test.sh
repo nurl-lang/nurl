@@ -2,6 +2,7 @@
 # packages/model3d — FBX and USD: the checks of tests/fbx_usd_check.nu, as they
 # are and with the sanitizers, and damaged copies of every fixture. Run from the
 # package dir:  ./tests/fbx_usd_test.sh [rounds]
+# A toolchain without the sanitizers fails; NO_SAN=1 says that it may.
 set -u
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(cd ../.. && pwd)"
@@ -18,11 +19,15 @@ seen=" "
 link .
 $NURL tests/fbx_usd_check.nu "$WORK/check" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 "$WORK/check" || exit 1
-if NURL_SAN=1 $NURL tests/fbx_usd_check.nu "$WORK/san" >/dev/null 2>&1; then
+if [ "${NO_SAN:-0}" = 1 ]; then
+    SAN=0; echo "skip the sanitizers (NO_SAN=1)"
+else
+    SAN=1
+    NURL_SAN=1 $NURL tests/fbx_usd_check.nu "$WORK/san" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL the checks do not build with the sanitizers"; exit 1; }
     ASAN_OPTIONS=symbolize=0 "$WORK/san" >"$WORK/san.out" 2>&1 || { tail -30 "$WORK/san.out"; echo "FAIL with the sanitizers"; exit 1; }
     echo "ok   the same with the sanitizers"
 fi
-if NURL_SAN=1 $NURL tests/fbx_usd_fuzz.nu "$WORK/fuzz" >/dev/null 2>&1 || $NURL tests/fbx_usd_fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err"; then
+if NURL_SAN=$SAN $NURL tests/fbx_usd_fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err"; then
     for f in tests/fixtures/*.fbx tests/fixtures/usd/main.usda tests/fixtures/usd/parts.usda tests/fixtures/usd/flat_08.usdc; do
         ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "$f" "$ROUNDS" 1 >"$WORK/fuzz.out" 2>&1 || { tail -30 "$WORK/fuzz.out"; echo "FAIL damaged copies of $f"; exit 1; }
         if grep -q '^slow' "$WORK/fuzz.out"; then cat "$WORK/fuzz.out"; echo "FAIL a damaged copy of $f takes long"; exit 1; fi

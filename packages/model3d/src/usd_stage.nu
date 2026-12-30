@@ -107,6 +107,8 @@ $ `usd_files.nu`
         ? == 0 ( vec_len [UsLayer] . s layers ) { ( us_stage_fail s ( string_data . e why ) ) } {}
         ^ -1
     } {}
+    // (what a file beside holds counts as what the first one does)
+    ? > ( vec_len [UsLayer] . s layers ) 0 { ( __spend s + . e room * 64 ( slice_len [u] ( us_bytes . . s open files . l file ) ) ) } {}
     ( vec_push [UsLayer] . s layers l )
     ( vec_push [UsNamed] . s origins origin )
     ( vec_push [i] . s stack_of -1 )
@@ -303,18 +305,36 @@ $ `usd_files.nu`
 
 // ── lists over the layers of a stack ──
 
-// An entry with the site that names it.
-: UsNamedBy { UsRef r i layer f off f scale }
+// An entry with the site that names it. `file`: the file its name means there, by
+// where it lies, as another layer may call it otherwise; 0 for none.
+: UsNamedBy { UsRef r i layer f off f scale i file }
 
-@ __same_ref UsRef a UsRef b → b { ^ & & & == . a asset . b asset == . a path . b path == . a off . b off == . a scale . b scale }
-
-@ __take_out ( Vec UsNamedBy ) list UsRef r i layer → v {
-    : ~ i k 0
-    ~ < k ( vec_len [UsNamedBy] list ) {
-        : UsNamedBy x ( vec_at [UsNamedBy] list k )
-        ? & ( __same_ref . x r r ) | == . x layer layer == . r asset 0 { : ?UsNamedBy _g ( vec_remove [UsNamedBy] list k ) } { = k + k 1 }
-    }
+@ __same_ref UsNamedBy a UsNamedBy b → b {
+    ^ & & & == . a file . b file == . . a r path . . b r path == . . a r off . . b r off == . . a r scale . . b r scale
 }
+
+@ __file_meant inout UsStage s i layer i asset → i {
+    ? == asset 0 { ^ 0 } {}
+    : UsNamed o ( vec_at [UsNamed] . s origins layer )
+    : ~ String t ( string_new )
+    ( string_push_int t . o pack )
+    ( string_push_char t 58 )
+    ( string_append t ( us_joined ( us_text . s names . o name ) ( us_text . s names asset ) ) )
+    ^ ( us_name . s names ( string_bytes t ) )
+}
+
+@ __place_of_ref ( Vec UsNamedBy ) list UsNamedBy r → i {
+    : ~ i k 0
+    ~ < k ( vec_len [UsNamedBy] list ) { ? ( __same_ref ( vec_at [UsNamedBy] list k ) r ) { ^ k } {} = k + k 1 }
+    ^ -1
+}
+
+// The order in which the edits of one place are made: all there is, taken out,
+// added, in front, behind.
+@ us_edit_order i step → i { ^ ?? step { 0 → 0 1 → 4 2 → 1 3 → 2 _ → 3 } }
+
+// How many references, classes or variant sets one prim may have.
+: i US_LIST_MOST 2000
 
 // What the first `own` sites make of a list, from the weakest to the strongest.
 @ __composed inout UsStage s ( Vec UsSite ) sites i name → ( Vec UsNamedBy ) {
@@ -328,24 +348,23 @@ $ `usd_files.nu`
             : ( Vec UsEdit ) ed ( us_edits ( us_layer_bytes s . x layer ) l . sp field name . sp path . s names . s state )
             : ~ i step 0
             ~ < step 5 {
-                : i op ?? step { 0 → 0 1 → 4 2 → 1 3 → 2 _ → 3 }
+                : i op ( us_edit_order step )
                 ~ d ed {
                     ? == . d op op {
                         ? == op 0 { ( vec_clear [UsNamedBy] out ) } {}
                         // (put in front one by one, so from the last)
                         : i many ( vec_len [UsRef] . d items )
                         : ~ i j 0
-                        ~ & < j many < ( vec_len [UsNamedBy] out ) 2000 {
+                        ~ < j many {
+                            ? ( us_stage_may s + 1 ( vec_len [UsNamedBy] out ) 8 ) {} { ^ out }
                             : UsRef r ( vec_at [UsRef] . d items ? == op 2 - - many 1 j j )
-                            : UsNamedBy y @ UsNamedBy { r . x layer . x off . x scale }
-                            ? == op 1 {
-                                : ~ b there F
-                                ~ z out { ? ( __same_ref . z r r ) { = there T } {} }
-                                ? there {} { ( vec_push [UsNamedBy] out y ) }
-                            } {
-                                ( __take_out out r . x layer )
-                                ? == op 4 {} { ? == op 2 { : b _i ( vec_insert [UsNamedBy] out 0 y ) } { ( vec_push [UsNamedBy] out y ) } }
+                            : UsNamedBy y @ UsNamedBy { r . x layer . x off . x scale ( __file_meant s . x layer . r asset ) }
+                            : i was ( __place_of_ref out y )
+                            ? & >= was 0 != op 1 { : ?UsNamedBy _g ( vec_remove [UsNamedBy] out was ) } {}
+                            ? | == op 4 & == op 1 >= was 0 {} {
+                                ? == op 2 { : b _i ( vec_insert [UsNamedBy] out 0 y ) } { ( vec_push [UsNamedBy] out y ) }
                             }
+                            ? > ( vec_len [UsNamedBy] out ) US_LIST_MOST { ( us_stage_fail s `a prim with more than 2000 references` ) ^ out } {}
                             = j + j 1
                         }
                     } {}
@@ -523,9 +542,11 @@ $ `usd_files.nu`
         ? >= layer 0 {
             : i to ? != . r path 0 . r path ( us_default_path s layer )
             : i st ? == . r asset 0 stack ( us_stack s layer )
+            // (what a stack says is in its own time already, whichever layer says it)
+            : b inside == . r asset 0
             ? | == to 0 & == st stack == to path {} {
                 ( vec_push [UsArc] into @ UsArc {
-                    rank st to choices + . x off * . x scale . r off * * . x scale . r scale ratio
+                    rank st to choices ? inside . r off + . x off * . x scale . r off ? inside . r scale * * . x scale . r scale ratio
                     ( __turn_of s @ UsTurn { to path == st stack } )
                 } )
             }
@@ -534,5 +555,8 @@ $ `usd_files.nu`
 }
 
 @ us_stage_may inout UsStage s i n i width → b { ^ ( us_may . s state n width ) }
+
+// Is there room for that, without an error where there is not?
+@ us_stage_has UsStage s i n i width → b { ^ & ! ( us_bad . s state ) <= n / . . s state room width }
 
 @ us_stage_fail inout UsStage s s why → v { ( us_fail . s state why ) }

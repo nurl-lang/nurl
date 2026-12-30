@@ -143,8 +143,7 @@ $ `src/usd_write.nu`
     : Pose p ( pose_at sc ? > ( vec_len [Anim] . sc anims ) 0 0 -1 0.4 )
     : ~ i k 0
     : ~ f sum 0.0
-    : String text ( usda_write sc )
-    = sum + sum # f ( string_len text )
+    ?? ( usda_write sc ) { T text → { = sum + sum # f ( string_len text ) } F _ → {} }
     ~ & < k ( vec_len [SceneNode] . sc nodes ) < k 50 {
         : i m . ( vec_at [SceneNode] . sc nodes k ) mesh
         ? >= m 0 {
@@ -164,7 +163,11 @@ $ `src/usd_write.nu`
     : String path ( string_adopt ( nurl_argv_get 1 ) )
     : i rounds ( nurl_str_to_int ( nurl_argv_get 2 ) )
     : ~ Dice d @ Dice { # u64 + 88172645463325252 * 7919 ( nurl_str_to_int ( nurl_argv_get 3 ) ) }
-    : ( Vec u ) bytes ?? ( read_file_bytes ( string_data path ) ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ ( Vec u ) bytes ( vec_new [u] )
+    ?? ( read_file_bytes ( string_data path ) ) {
+        T b → { = bytes b }
+        F _ → { ( nurl_eprint `cannot read ` ) ( nurl_eprintln ( string_data path ) ) ^ 2 }
+    }
     : ( Slice u ) b ( slice_from_vec [u] bytes )
     : b fbx ( string_ends_with path `.fbx` )
     : ( Vec i ) places ? fbx ( fbx_places b ) ( usd_places b )

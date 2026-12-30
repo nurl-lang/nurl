@@ -11,6 +11,7 @@ $ `stdlib/core/vec.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `fbx_objects.nu`
+$ `fbx_keys.nu`
 $ `fbx_curves.nu`
 
 : FbNode {
@@ -166,25 +167,30 @@ $ `fbx_curves.nu`
     ^ ( aff_split ( aff_mul . sp axes ( aff_trs . l t . l r . l s ) ) )
 }
 
-// The times of all keys that move node k, or (`above`) its helper.
-@ fb_node_times ( Vec FbNode ) all i k FbTake a ( Vec f ) t → v {
+// The times of all keys that move node k or its helper. F where nothing says a
+// word about them.
+@ fb_node_times ( Vec FbNode ) all i k FbTake a inout KeyRoom room ( Vec f ) t → b {
     : FbNode n ( vec_at [FbNode] all k )
-    ( fb_times_of a . n object FB_MOVE t )
-    ( fb_times_of a . n object FB_TURN t )
-    ( fb_times_of a . n object FB_SIZE t )
-    ? < . n helper 0 { ^ } {}
+    : ~ b told | | ( fb_is_told a . n object FB_MOVE ) ( fb_is_told a . n object FB_TURN ) ( fb_is_told a . n object FB_SIZE )
+    ( fb_times_of a . n object FB_MOVE room t )
+    ( fb_times_of a . n object FB_TURN room t )
+    ( fb_times_of a . n object FB_SIZE room t )
+    ? < . n helper 0 { ^ told } {}
     : ~ i x . n parent
     : ~ i steps 0
     ~ & >= x 0 < steps CHAIN_MOST {
-        ( fb_times_of a . ( vec_at [FbNode] all x ) object FB_SIZE t )
+        = told | told ( fb_is_told a . ( vec_at [FbNode] all x ) object FB_SIZE )
+        ( fb_times_of a . ( vec_at [FbNode] all x ) object FB_SIZE room t )
         = x ( __scale_from all x )
         = steps + steps 1
     }
     = x ( __scale_from all k )
     = steps 0
     ~ & >= x 0 < steps CHAIN_MOST {
-        ( fb_times_of a . ( vec_at [FbNode] all x ) object FB_SIZE t )
+        = told | told ( fb_is_told a . ( vec_at [FbNode] all x ) object FB_SIZE )
+        ( fb_times_of a . ( vec_at [FbNode] all x ) object FB_SIZE room t )
         = x ( __scale_from all x )
         = steps + steps 1
     }
+    ^ told
 }
