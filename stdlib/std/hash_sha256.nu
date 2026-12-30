@@ -122,7 +122,9 @@ inline @ __sha256_rnd u32 a u32 b u32 c inout u32 d u32 e u32 f u32 g inout u32 
 // The last two σ1 terms are of the step's own first two words, so σ1
 // runs twice on half the lanes. The window moves on by four, and
 // W[t..t+3] + K[t..t+3] goes to mp at byte offset `o` for the rounds.
-unsafe inline @ __sha256_step4 inout v128 x0 inout v128 x1 inout v128 x2 inout v128 x3 * u32 kp * u32 mp i o → v {
+// SAFETY: requires 16 bytes at kp + o and mp + o. Called by
+// __sha256_transform_sw with o in 64 … 240, steps of 16, on 256-byte tables.
+inline raw @ __sha256_step4 inout v128 x0 inout v128 x1 inout v128 x2 inout v128 x3 * u32 kp * u32 mp i o → v {
     : v128 base ( nurl_v128_add32 ( nurl_v128_add32 x0 ( nurl_v128_alignr4 x3 x2 ) ) ( __sha256_s0x4 ( nurl_v128_alignr4 x1 x0 ) ) )
     : v128 n01 ( nurl_v128_add32 base ( nurl_v128_and ( __sha256_s1x4 ( nurl_v128_unpackhi64 x3 x3 ) ) ( nurl_v128_set32 -1 -1 0 0 ) ) )
     : v128 nw ( nurl_v128_add32 n01 ( nurl_v128_and ( __sha256_s1x4 ( nurl_v128_unpacklo64 n01 n01 ) ) ( nurl_v128_set32 0 0 -1 -1 ) ) )
@@ -141,7 +143,10 @@ unsafe inline @ __sha256_step4 inout v128 x0 inout v128 x1 inout v128 x2 inout v
 // before it cost as much. Not `simd`: the baseline SSE2 lowering is
 // within 3 % of an x86-64-v3 clone, and a second copy of the transform
 // would make every program that hashes compile slower.
-unsafe @ __sha256_transform_sw * u32 sp * u bp * u32 kp * u32 mp → v {
+// SAFETY: requires 8 words at sp, 64 bytes at bp, and 64 words each at kp and
+// mp: every offset is a literal or a round number below 64. Called by
+// __sha256_blocks.
+raw @ __sha256_transform_sw * u32 sp * u bp * u32 kp * u32 mp → v {
     : ~ v128 x0 ( nurl_v128_bswap32 ( nurl_v128_ld # s bp ) )
     : ~ v128 x1 ( nurl_v128_bswap32 ( nurl_v128_ld # s + # i bp 16 ) )
     : ~ v128 x2 ( nurl_v128_bswap32 ( nurl_v128_ld # s + # i bp 32 ) )
@@ -209,7 +214,10 @@ unsafe @ __sha256_transform_sw * u32 sp * u bp * u32 kp * u32 mp → v {
 // m[g mod 4]: m[g+1] is finished (the W[t−7] term, then MSG2's σ1) from
 // group 3 to 14, and m[g−1] started (MSG1's σ0) from group 1 to 12.
 // `g` is public — the branches choose by the round number only.
-unsafe @ __sha256_blocks_ni * u32 sp * u bp i nblk * u32 kp → v {
+// SAFETY: requires 8 words at sp, 64 · nblk bytes at bp and 64 words at kp,
+// and a CPU with SHA-NI, which __sha256_blocks, the one caller, has asked
+// for.
+raw @ __sha256_blocks_ni * u32 sp * u bp i nblk * u32 kp → v {
     : ~ v128 abef ( nurl_v128_set32 # i . sp 5 # i . sp 4 # i . sp 1 # i . sp 0 )
     : ~ v128 cdgh ( nurl_v128_set32 # i . sp 7 # i . sp 6 # i . sp 3 # i . sp 2 )
     : ~ i blk 0
@@ -278,7 +286,8 @@ unsafe @ __sha256_blocks_ni * u32 sp * u bp i nblk * u32 kp → v {
 // g < 12 rebuilds it for group g + 4: SU0 with the next block of words,
 // then SU1 with the two after it (already rebuilt where they come
 // later). `q` is public — the branch chooses by the round number only.
-unsafe @ __sha256_blocks_ce * u32 sp * u bp i nblk * u32 kp → v {
+// SAFETY: as __sha256_blocks_ni, on a CPU with ARMv8's SHA-256 instructions.
+raw @ __sha256_blocks_ce * u32 sp * u bp i nblk * u32 kp → v {
     : ~ v128 abcd ( nurl_v128_ld # s sp )
     : ~ v128 efgh ( nurl_v128_ld # s + # i sp 16 )
     : ~ i blk 0
