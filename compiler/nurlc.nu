@@ -142367,6 +142367,10 @@ unsafe @ __cc_note_call i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
 // mem_note_owned_string_arg's calls and mem_note_owned_string_field's
 // fields, against the final summaries.
 @ resolve_owned_strings_kept i syms → v {
+    // (The engine asks neither of these two, so they are reported where it
+    // decides as well.)
+    : i w0 g_walk_owns
+    = g_walk_owns 1
     : i fnn ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osfield_n` ) )
     : ~ i fj 0
     ~ < fj fnn {
@@ -142394,6 +142398,7 @@ unsafe @ __cc_note_call i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         ? && ( __kept_call_owned syms gic gig gbk ) ! ( __unsafe_needed gwho ) { ( bck_emit_error gr ( nurl_str_to_int gline ) ( __owned_global_msg gname ) ) } {}
         = gj + gj 1
     }
+    = g_walk_owns w0
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `oskept_n` ) )
     : ~ i j 0
     ~ < j n {
