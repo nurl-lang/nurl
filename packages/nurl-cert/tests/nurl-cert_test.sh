@@ -6934,6 +6934,40 @@ NU
 if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/crs.out" && grep -q "callees \[__closure_1, vec_update__Vec__i64\]" "$UR/crs.cert/manifest.json"; then
     ok "an assumed function that calls a closure that replaces a capture: its stub names the closure's code"
 else bad "an assumed function that calls a closure that replaces a capture (certify rc $crc)"; tail -3 "$UR/crs.out"; fi
+
+echo "== 3z7. a parameter handed on to one that asks more of it than the summary says (AGORA-2103)"
+# `step` has no term: its stub takes `v` `inout .drop`, and so do `add` and
+# `twice`, which hand it on, though their summaries say `ireallocs` alone
+cat > "$UR/rz.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: M { ( Vec ( Vec i ) ) rows i n }
+
+@ step ( Vec String ) v inout M m → v {
+    ( string_push_str ( vec_at [String] v 0 ) `abc` )
+    ( vec_update [( Vec i )] . m rows 0 \ inout ( Vec i ) st → v { ( vec_push [i] st 1 ) } )
+}
+
+@ add ( Vec String ) v inout M m → v { ( step v m ) }
+
+@ twice i n ( Vec String ) v inout M m → v { ? > n 0 { ( add v m ) ( twice - n 1 v m ) } {} }
+
+@ main → i {
+    : ( Vec String ) v ( vec_new [String] )
+    ( vec_push [String] v ( string_from `x` ) )
+    : ~ M m @ M { ( vec_new [( Vec i )] ) 0 }
+    ( vec_push [( Vec i )] . m rows ( vec_new [i] ) )
+    ( twice 2 v m )
+    ^ 0
+}
+NU
+"$C" certify "$UR/rz.nu" "${CA[@]}" > "$UR/rz.out" 2>&1; crc=$?
+"$C" certify tools/ncore/elab/param_handed_on_to_one_that_grows_it.nu --out "$UR/rzg.cert" "${CA[@]}" > "$UR/rzg.out" 2>&1; grc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rz.out" && grep -q "term: Cert.elab" "$UR/rz.out" \
+    && [ "$grc" = 0 ] && grep -q "M.safe proved" "$UR/rzg.out" && grep -q "M.leak proved" "$UR/rzg.out" && grep -q "term: Cert.elab" "$UR/rzg.out"; then
+    ok "a parameter handed on to an assumed function and to one that grows it under another name"
+else bad "a parameter handed on to one that asks more of it (certify rc $crc, $grc)"; tail -3 "$UR/rz.out" "$UR/rzg.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

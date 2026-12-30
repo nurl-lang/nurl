@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.1] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2103) where a function hands a parameter on to one that takes more of it than the summaries say: to an assumed function, whose stub says the most, or to one that grows it under another name, `: ~ more v`. Where the summary says that only an element's buffer may move (`ireallocs`), the function's own mode was `inout .dropIn`, and a parameter held so cannot be handed to one that asks for `inout .drop`. It is now `inout .drop` there, and so are its callers' that hand theirs on. Only programs that had no certificate change. `nurldb`'s `__agg_add` was one.
+
 ## [0.33.0] — 2026-12-30
 
 Requires NURL 0.106.0.

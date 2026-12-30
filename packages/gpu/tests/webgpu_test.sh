@@ -16,6 +16,10 @@
 set -u
 cd "$(dirname "$0")/.."
 DENO="${DENO:-deno}"
+if command -v node >/dev/null 2>&1; then
+    echo "[wgsl] copies, no device needed"
+    node tests/webgpu_copy_test.mjs || exit 1
+fi
 if command -v "$DENO" >/dev/null 2>&1; then
     echo "[wgsl] every kernel, Deno WebGPU"
     "$DENO" run --unstable-webgpu --allow-all tests/wgsl_kernels_test.mjs
