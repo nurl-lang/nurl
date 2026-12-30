@@ -51339,7 +51339,12 @@ unsafe @ core_flush i syms → v {
 // consumption, storage or unknown-dispatch boundary means this owner may
 // outlive (or be freed before) the binding's cleanup. No parameter bits are
 // invented for local owners, and the graph's solver state is left intact.
-unsafe @ origin_guard_retained i root s key → b {
+// SAFETY: the walk starts at the node the row `<key>__origin` of
+// g_pending_impl names; only the binding's own note writes that row, and what
+// it writes is a node origin_new made. An edge's end is such a node too, and
+// nodes and edges stand until origin_free. A key with no row has no node.
+unsafe @ origin_guard_retained s key → b {
+    : i root ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl key `__origin` ) )
     ? == root 0 { ^ T } {}
     : Tab seen @ Tab { ( nurl_sym_new ) }
     : ~ s pending ( nurl_str_int root )
@@ -51383,10 +51388,9 @@ unsafe @ origin_guard_retained i root s key → b {
     : ~ i id 0
     ~ < id count {
         : s key ( nurl_str_cat `guard##` ( nurl_str_int id ) )
-        : i root ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl key `__origin` ) )
         ( nurl_print `@.__nurl_guard.` ) ( nurl_print ( nurl_str_int id ) )
         ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? && == 0 ( nurl_sym_len2 g_pending_impl key `__safe` ) ( origin_guard_retained root key ) `false` `true` )
+        ( nurl_print ? && == 0 ( nurl_sym_len2 g_pending_impl key `__safe` ) ( origin_guard_retained key ) `false` `true` )
         ( nurl_print `\n` )
         = id + id 1
     }
@@ -51709,15 +51713,8 @@ unsafe @ origin_guard_retained i root s key → b {
 // `nurlc.nu` has no `$`-imports — the linker sees only this local
 // copy in the nurlc binary, only the stdlib copy in user binaries.
 
-unsafe @ nurl_memcmp_lex s a i la s b i lb → i {
-    : i n ? < la lb la lb
-    ? > n 0 {
-        : i c # i ( memcmp a b n )
-        ? != c 0 { ^ ? < c 0 -1 1 } {}
-    } {}
-    ? < la lb { ^ -1 } {}
-    ? > la lb { ^ 1 } {}
-    ^ 0
+@ nurl_memcmp_lex s a i la s b i lb → i {
+    ^ ( slice_bytes_cmp ( slice_prefix [u] ( slice_of_str a ) la ) ( slice_prefix [u] ( slice_of_str b ) lb ) )
 }
 
 // SAFETY: `str` is no null. The compiler's strings come from its lexer and
@@ -51729,6 +51726,9 @@ unsafe @ nurl_str_len s str → i {
     ^ ( strlen # s str )
 }
 
+// SAFETY: two strings, and nothing else, are what it may be given: byte 1 is
+// read only where byte 0 is no NUL, and strcmp stops at the first NUL. Read
+// through slices, two strlens a compare made a compile 6 % slower.
 unsafe @ nurl_str_eq s a s b → i {
     : *u ap # *u a
     : *u bp # *u b
@@ -51750,6 +51750,9 @@ unsafe @ nurl_str_eq s a s b → i {
     ^ 0
 }
 
+// SAFETY: a byte is read only while every one before it was a digit or the
+// leading `-`, so the walk ends at the NUL at the latest. Through a slice it
+// cost the length of the row the number stands in, 6 % of a compile.
 unsafe @ nurl_str_to_int s str → i {
     // (The walk reads ids back from its rows two million times a compile:
     // `[-]digits` of at most 18 digits, the common case, is read here, so
@@ -51781,6 +51784,9 @@ unsafe @ nurl_str_to_int s str → i {
 // i64 MIN round-trips (its magnitude 2^63 wraps to i64 MIN, and negating that
 // wraps back to itself). Input is already validated as `[-]?digit+` by the
 // lexer, so non-digits are simply skipped.
+// SAFETY: every byte is asked of nurl_str_at with the length measured here.
+// Not a slice: reading the walk's numbers through one made a compile 6 %
+// slower.
 unsafe @ nurl_lex_parse_int_wrap s sv → i {
     : i n ( nurl_str_len sv )
     : *u sv_p # *u sv
@@ -51804,16 +51810,16 @@ unsafe @ nurl_lex_parse_int_wrap s sv → i {
 // happens to be, and exists on a target with no libc. Hexadecimal
 // floats are the one thing `atof` takes and this does not.
 // stdlib/std/float.nu's `float_parse` is the checking version.
-unsafe @ nurl_str_to_float s str → f {
-    : i n ( strlen str )
+@ nurl_str_to_float s str → f {
     : ( Slice u ) str_p ( slice_of_str str )
+    : i n ( slice_len [u] str_p )
     : ~ i k 0
     : ~ b stop F
     ~ & < k n ! stop {
         : i c ( slice_byte str_p k )
         ? || || == c 32 == c 9 || == c 10 == c 13 { = k + k 1 } { = stop T }
     }
-    ^ ( nurl_fast_atof # s + # i str k - n k )
+    ^ ( nurl_parse_float_range ( nurl_str_slice str k - n k ) - n k )
 }
 
 @ nurl_str_starts s str s prefix → i {
@@ -51822,30 +51828,39 @@ unsafe @ nurl_str_to_float s str → f {
     ^ ? == c 0 1 0
 }
 
+// SAFETY: sound for any two strings: strstr reads both to their NULs, and what
+// it finds is in `haystack`, so the difference of the two addresses is the
+// place. A slice would measure both first; most asked for are found, or
+// missed, near the start.
 unsafe @ nurl_str_find s haystack s needle → i {
     : s p # s ( strstr haystack needle )
     ? == # i p 0 { ^ -1 } {}
     ^ - # i p # i haystack
 }
 
-unsafe @ nurl_str_ends s str s suffix → i {
-    : i slen ( strlen str )
-    : i plen ( strlen suffix )
-    ? > plen slen { ^ 0 } {}
-    : i off - slen plen
-    : *u sp # *u str
-    : s base # s + # i sp off
-    : i c # i ( memcmp base suffix plen )
-    ^ ? == c 0 1 0
+@ nurl_str_ends s str s suffix → i {
+    : ( Slice u ) a ( slice_of_str str )
+    : ( Slice u ) b ( slice_of_str suffix )
+    : i off - ( slice_len [u] a ) ( slice_len [u] b )
+    ? < off 0 { ^ 0 } {}
+    ^ ? ( slice_bytes_eq ( slice_window [u] a off ( slice_len [u] b ) ) b ) 1 0
 }
 
-unsafe @ nurl_memmem_range s hay i hlen s needle i nlen → i {
+// SAFETY: `hlen` bytes at `hay` and `nlen` at `needle` can be read: its
+// callers search a part of a text they measured. A negative count finds
+// nothing; what is found lies in `hay`, so the place is below `hlen`.
+raw @ nurl_memmem_range s hay i hlen s needle i nlen → i {
     ? | < hlen 0 < nlen 0 { ^ -1 } {}
     ? == nlen 0 { ^ 0 } {}
     ? > nlen hlen { ^ -1 } {}
     : s p # s ( memmem hay hlen needle nlen )
     ? == # i p 0 { ^ -1 } {}
     ^ - # i p # i hay
+}
+
+// Is `pat` in the first `n` bytes of `t`?
+@ __has_before s t i n s pat → b {
+    ^ >= ( slice_find_bytes ( slice_prefix [u] ( slice_of_str t ) n ) 0 ( slice_of_str pat ) ) 0
 }
 
 // ── Batch C (2026-05-23): allocation-style ops via libc malloc + memcpy ──
@@ -51855,11 +51870,16 @@ unsafe @ nurl_memmem_range s hay i hlen s needle i nlen → i {
 // [0, len). A loop walking a string with nurl_str_get re-measures it from
 // its start on every call, but where the loop's own walk is known
 // (__strget_walk_slot).
-unsafe @ nurl_str_at * u str i len i idx → i {
+// SAFETY: `len` bytes at `str` can be read: the caller measured the text once,
+// before its loop, which is what this is for. Any `idx` will do.
+raw @ nurl_str_at * u str i len i idx → i {
     ? | < idx 0 >= idx len { ^ 0 } {}
     ^ & # i . str idx 255
 }
 
+// SAFETY: sound for any string and index: strnlen reads no further than the
+// NUL or `idx`, and the byte is read only where `idx` comes before the NUL.
+// Not a slice, which measures the whole string: 6 % of a compile.
 unsafe @ nurl_str_get s str i idx → i {
     // The byte at `idx` is in range exactly when no NUL comes before it:
     // measure that far, not the whole string — a per-byte read in a loop
@@ -51873,6 +51893,9 @@ unsafe @ nurl_str_get s str i idx → i {
     ^ & # i b 255
 }
 
+// SAFETY: the block has room for both lengths, measured here, and a NUL; the
+// second copy takes the NUL of `b` along. `a` and `b` may be one string:
+// neither is written. One block, where a String would grow into it.
 unsafe @ nurl_str_cat s a s b → s {
     : i la ( strlen a )
     : i lb ( strlen b )
@@ -51885,6 +51908,9 @@ unsafe @ nurl_str_cat s a s b → s {
     ^ r
 }
 
+// SAFETY: as nurl_str_cat: the block is the three lengths and one byte, each
+// copy starts where the one before ended, and the last brings the NUL. The
+// arguments are only read.
 unsafe @ nurl_str_cat3 s a s b s c → s {
     : i la ( strlen a )
     : i lb ( strlen b )
@@ -51900,6 +51926,8 @@ unsafe @ nurl_str_cat3 s a s b s c → s {
     ^ r
 }
 
+// SAFETY: as nurl_str_cat, with four parts: `la + lb + lc + ld + 1` bytes are
+// taken and exactly those are written.
 unsafe @ nurl_str_cat4 s a s b s c s d → s {
     : i la ( strlen a )
     : i lb ( strlen b )
@@ -51923,6 +51951,10 @@ unsafe @ nurl_str_cat4 s a s b s c s d → s {
 // long string costs the slice.
 & `c` @ strnlen s text i maxlen → i
 
+// SAFETY: sound for every `start` and `n`: both are clamped to what strnlen
+// finds between the front and the end asked for, so the copy starts and ends
+// inside the string. Not a slice of the whole, which would measure what is
+// behind the part.
 unsafe @ nurl_str_slice s str i start i n → s {
     : ~ i st start
     : ~ i k n
@@ -51938,19 +51970,15 @@ unsafe @ nurl_str_slice s str i start i n → s {
     ^ # s ( nurl_strdup_n # s sat k )
 }
 
-unsafe @ nurl_parse_int_range s p i len → i {
-    ? == # i p 0 { ^ 0 } {}
-    ? <= len 0 { ^ 0 } {}
-    : *u q # *u p
-    : ~ i i 0
-    : ~ i sign 1
-    : u first . q 0
-    ? == & # i first 255 45 { = sign -1 = i 1 } {}
-    ? == & # i first 255 43 { = i 1 } {}
+@ nurl_parse_int_range s p i len → i {
+    : ( Slice u ) q ( slice_of_str p )
+    : i first ( slice_byte q 0 )
+    : i sign ? == first 45 -1 1
+    : ~ i i ? | == first 45 == first 43 1 0
     : ~ i acc 0
     ~ < i len {
-        : u c . q i
-        : i ci & # i c 255
+        // (0 from the end of the text on)
+        : i ci ( slice_byte q i )
         ? | < ci 48 > ci 57 { ^ * acc sign } {}
         = acc + * acc 10 - ci 48
         = i + i 1
@@ -51975,13 +52003,15 @@ unsafe @ nurl_parse_int_range s p i len → i {
 // which needs a 64x64→128 widening multiply NURL has no operator for
 // yet.
 
-// Parse f64 from byte range [p, p+len), no NUL needed. This used to
-// malloc a scratch buffer, copy the bytes into it and call libc
-// `strtod`; `nurl_fast_atof` takes the range directly, is correctly
-// rounded, and is 4.5-8.4x faster than strtod even before the copy.
-// 0.0 on empty / null input, and on anything that is not a number.
+// The f64 the first `len` bytes of `p` spell (all of it, when it is shorter):
+// `nurl_fast_atof`, correctly rounded. 0.0 for an empty or null text, and for
+// anything that is not a number.
+// SAFETY: the parser is given no more bytes than `p` has before its NUL,
+// whatever `len` is, and only reads them. It takes an address and a count, so
+// there is no checked form of the call.
 unsafe @ nurl_parse_float_range s p i len → f {
-    ^ ( nurl_fast_atof p len )
+    ? | == # i p 0 <= len 0 { ^ 0.0 } {}
+    ^ ( nurl_fast_atof p ( strnlen p len ) )
 }
 
 // ── codegen counters ──────────────────────────────────────────────
@@ -52017,19 +52047,13 @@ unsafe @ nurl_parse_float_range s p i len → f {
 }
 
 // ── "last type" sideband ──────────────────────────────────────────
-// Module-level i8* held in `g_last_type_ptr` (stored as i64 — the
-// `: i` slot can carry any pointer value). Initial 0 means "use the
-// default `i64`". `nurl_set_last_type` strdup's the input and frees
-// the previous value; `nurl_get_last_type` strdup's the current
-// value so callers always receive an owned heap copy they can drop
-// freely.
+// The type of the last value made, `i64` before the first. The global holds
+// the compile's own copy of the text (__keep); a caller gets a copy of it, its
+// own to drop.
 
-: ~ i g_last_type_ptr 0
+: ~ s g_last_type `i64`
 
-unsafe @ nurl_get_last_type → s {
-    ? == g_last_type_ptr 0 { ^ # s ( nurl_strdup `i64` ) } {}
-    ^ # s ( nurl_strdup # s g_last_type_ptr )
-}
+@ nurl_get_last_type → s { ^ ( nurl_str_cat g_last_type `` ) }
 
 // A value's SIGNEDNESS is a property of its type, and since A1 the type
 // repr itself carries it: the channel stores the internal type (`u8` vs
@@ -52040,10 +52064,8 @@ unsafe @ nurl_get_last_type → s {
 // gone. Readers ask `ty_is_unsigned` of the type; IR emission lowers
 // with `nurl_llty`.
 
-unsafe @ nurl_set_last_type s t → v {
-    : i old g_last_type_ptr
-    = g_last_type_ptr # i ( nurl_strdup t )
-    ? != old 0 { ( nurl_free # s old ) } {}
+@ nurl_set_last_type s t → v {
+    = g_last_type ( __keep t )
     ? & == ( nurl_str_get t 0 ) 37 != 0 g_fn_opens { ( __opens_note t ) } {}
 }
 
@@ -142646,7 +142668,7 @@ unsafe @ __char_swap s x i from s to → s {
         : ~ b kept T
         ? ( seq callee `guard##` ) {
             : s key ( nurl_str_cat callee index )
-            = kept ( origin_guard_retained ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl key `__origin` ) ) key )
+            = kept ( origin_guard_retained key )
         } {
             ? ! ( seq callee `-` ) {
                 : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
@@ -154221,13 +154243,13 @@ unsafe @ __import_allowed s path → b {
         // __vabi_cycles, which splits it at module end if the inliner
         // cannot remove its calls: AGORA-1092.)
         : i __vh ( nurl_str_find ir `\nentry:\n` )
-        ? & > __vh 0 >= ( nurl_memmem_range ir __vh `) alwaysinline` 14 ) 0 { ( __vabi_note ir ) } {}
+        ? & > __vh 0 ( __has_before ir __vh `) alwaysinline` ) { ( __vabi_note ir ) } {}
         ( emit_hoisted ir )
         // An inline-wanting function may still wrap tier functions: kept
         // so flush_simd_deferred can give it a `.tier` copy if it does.
         ? & != g_crypto_target 0 == g_dbg_enabled 0 {
             : i ei ( nurl_str_find ir `\nentry:\n` )
-            ? & > ei 0 >= ( nurl_memmem_range ir ei `) alwaysinline` 14 ) 0
+            ? & > ei 0 ( __has_before ir ei `) alwaysinline` )
             { ( nurl_sym_def g_inl_wrap ( nurl_str_int g_inl_wrap_n ) ir )
                 = g_inl_wrap_n + g_inl_wrap_n 1 }
             {}
@@ -166554,7 +166576,9 @@ unsafe @ __jrnl_slot_elide i fi → v {
 // (core/vec.nu)? It is called once in many pushes, and a push has to stay small
 // enough to be inlined: `internal`, with one push in the program, it would be
 // taken into that push whole. (LLVM gives a cold callee no such bonus.)
-@ __wp_cold s hd i n → b {
+// SAFETY: `hd` is `n` bytes that can be read: a header its caller measured in
+// the module's text.
+raw @ __wp_cold s hd i n → b {
     ^ | >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow__` 23 ) 0 >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow_to__` 26 ) 0
 }
 
