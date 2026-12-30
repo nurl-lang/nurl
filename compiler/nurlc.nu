@@ -141,6 +141,98 @@ $ `stdlib/std/source.nu`
 
 % Drop Buf { unsafe @ drop Buf b → v { ( nurl_free # s . b p ) } }
 
+// ── Tables of numbers ────────────────────────────────────────────
+// A growing table of numbers is known by a number of its own: its place in
+// the registry g_nt, whose rows are an address and a length. 0 is no table.
+// SAFETY (all of nt_*): a row's address is a block of its length in words, or
+// the length is 0; only the functions here write rows, and they write both
+// together. Every table number is checked against the registry and every index
+// against the table's length, so no argument reaches other memory: a wrong
+// one stops the compile. They are not Vecs because a table is shared by
+// functions through a global, which owns nothing in checked code.
+: ~ i g_nt 0
+: ~ i g_nt_n 0
+: ~ i g_nt_cap 0
+// The first free row, linked by their addresses' place; 0: none.
+: ~ i g_nt_idle 0
+
+@ nt_bad i t i k → v {
+    ( nurl_panic ( nurl_str_cat4 `nurlc: table ` ( nurl_str_int t ) ` has no element ` ( nurl_str_int k ) ) )
+}
+
+// A table of `n` zeroes.
+// SAFETY: see nt_*, above.
+unsafe @ nt_new i n → i {
+    ? == g_nt_idle 0 {
+        ? >= g_nt_n g_nt_cap {
+            = g_nt_cap ? == g_nt_cap 0 64 * g_nt_cap 2
+            = g_nt # i ( nurl_realloc # s g_nt * g_nt_cap 16 )
+        } {}
+        ? == g_nt_n 0 {
+            ( nurl_poke # s g_nt 0 0 )
+            ( nurl_poke # s g_nt 1 0 )
+            = g_nt_n 1
+        } {}
+    } {}
+    : i t ? != g_nt_idle 0 g_nt_idle g_nt_n
+    ? != g_nt_idle 0 { = g_nt_idle ( nurl_peek # s g_nt * t 2 ) } { = g_nt_n + t 1 }
+    : i len ? < n 1 1 n
+    ? > len 1152921504606846975 { ( nt_bad t len ) } {}
+    ( nurl_poke # s g_nt * t 2 # i ( nurl_zalloc * len 8 ) )
+    ( nurl_poke # s g_nt + * t 2 1 len )
+    ^ t
+}
+
+// SAFETY: see nt_*, above.
+unsafe inline @ nt_get i t i k → i {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
+    : s r # s + g_nt * t 16
+    ? >= # u64 k # u64 ( nurl_peek r 1 ) { ( nt_bad t k ) } {}
+    ^ ( nurl_peek # s ( nurl_peek r 0 ) k )
+}
+
+// SAFETY: see nt_*, above.
+unsafe inline @ nt_set i t i k i v → v {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
+    : s r # s + g_nt * t 16
+    ? >= # u64 k # u64 ( nurl_peek r 1 ) { ( nt_bad t k ) } {}
+    ( nurl_poke # s ( nurl_peek r 0 ) k v )
+}
+
+// `t` with room for `n` numbers, the new ones zeroes; a new table where `t`
+// is none.
+// SAFETY: see nt_*, above.
+unsafe @ nt_room i t i n → i {
+    ? == t 0 { ^ ( nt_new n ) } {}
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t n ) } {}
+    : s r # s + g_nt * t 16
+    : i len ( nurl_peek r 1 )
+    ? | <= n len == len 0 { ^ t } {}
+    ? > n 1152921504606846975 { ( nt_bad t n ) } {}
+    : s nb # s ( nurl_realloc # s ( nurl_peek r 0 ) * n 8 )
+    ( nurl_memset # s + # i nb * len 8 0 * - n len 8 )
+    ( nurl_poke r 0 # i nb )
+    ( nurl_poke r 1 n )
+    ^ t
+}
+
+// Its row is the next new table's.
+// SAFETY: see nt_*, above.
+unsafe @ nt_free i t → v {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
+    : s r # s + g_nt * t 16
+    ? == ( nurl_peek r 1 ) 0 { ^ } {}
+    ( nurl_free # s ( nurl_peek r 0 ) )
+    ( nurl_poke r 0 g_nt_idle )
+    ( nurl_poke r 1 0 )
+    = g_nt_idle t
+}
+
+// A table one function makes for itself.
+: NTab { i h }
+
+% Drop NTab { @ drop NTab t → v { ( nt_free . t h ) } }
+
 : ~ i g_err_count 0
 : ~ i g_diag_recover_active 0
 : i NURLC_MAX_ERRORS 20
@@ -14992,7 +15084,7 @@ unsafe @ eng_sq_reset → v {
         = g_sq_cap 1024
         // (zeroed by the allocator: fresh pages, none written or touched
         // until a memo entry is)
-        = g_sq_memo # i ( nurl_zalloc * * ENG_SQ_MEMO 4 8 )
+        = g_sq_memo ( nt_new * ENG_SQ_MEMO 4 )
     } {}
     : *i st # *i # s g_sq
     = . st 0 0
@@ -15189,8 +15281,8 @@ unsafe @ sq_union i a i b → i {
     : i lo ? < a b a b
     : i hi ? < a b b a
     : i mslot * % + * lo 2654435761 hi ENG_SQ_MEMO 4
-    : *i memo # *i # s g_sq_memo
-    ? & & == . memo mslot + lo 1 == . memo + mslot 1 hi == . memo + mslot 3 g_sq_epoch { ^ . memo + mslot 2 } {}
+    : i memo g_sq_memo
+    ? & & == ( nt_get memo mslot ) + lo 1 == ( nt_get memo + mslot 1 ) hi == ( nt_get memo + mslot 3 ) g_sq_epoch { ^ ( nt_get memo + mslot 2 ) } {}
     : *i st # *i # s g_sq
     : i na . st a
     : i nb . st b
@@ -15210,11 +15302,11 @@ unsafe @ sq_union i a i b → i {
     ~ < i na { = . t m . st + + a 1 i = i + i 1 = m + m 1 }
     ~ < j nb { = . t m . st + + b 1 j = j + j 1 = m + m 1 }
     : i u ( __sq_intern t m )
-    : *i memo2 # *i # s g_sq_memo
-    = . memo2 mslot + lo 1
-    = . memo2 + mslot 1 hi
-    = . memo2 + mslot 2 u
-    = . memo2 + mslot 3 g_sq_epoch
+    : i memo2 g_sq_memo
+    ( nt_set memo2 mslot + lo 1 )
+    ( nt_set memo2 + mslot 1 hi )
+    ( nt_set memo2 + mslot 2 u )
+    ( nt_set memo2 + mslot 3 g_sq_epoch )
     ^ u
 }
 
@@ -84750,18 +84842,18 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // nothing for it (0: every function's is 0).
 : ~ i g_rpg_r16 0
 
-unsafe @ __rpg_fget i f i k → i {
-    ? == k 16 { ^ ? == 0 g_rpg_r16 0 ( nurl_peek # s g_rpg_r16 f ) } {}
-    ^ ( nurl_peek # s g_rpg_f + * f 16 k )
+@ __rpg_fget i f i k → i {
+    ? == k 16 { ^ ? == 0 g_rpg_r16 0 ( nt_get g_rpg_r16 f ) } {}
+    ^ ( nt_get g_rpg_f + * f 16 k )
 }
 
-unsafe @ __rpg_fset i f i k i v → v {
+@ __rpg_fset i f i k i v → v {
     ? == k 16 {
-        ? == 0 g_rpg_r16 { = g_rpg_r16 # i ( nurl_zalloc * g_rpg_fcap 8 ) } {}
-        ( nurl_poke # s g_rpg_r16 f v )
+        ? == 0 g_rpg_r16 { = g_rpg_r16 ( nt_new g_rpg_fcap ) } {}
+        ( nt_set g_rpg_r16 f v )
         ^
     } {}
-    ( nurl_poke # s g_rpg_f + * f 16 k v )
+    ( nt_set g_rpg_f + * f 16 k v )
 }
 
 // Does `cn`'s lend summary still wait on a module-end note: a lend it
@@ -84777,19 +84869,19 @@ unsafe @ __rpg_fset i f i k i v → v {
 }
 
 // Function `name`'s number: a fresh row the first time.
-unsafe @ __rpg_fn_id s name → i {
+@ __rpg_fn_id s name → i {
     ? == g_rpg_fid 0 { = g_rpg_fid ( nurl_sym_new ) } {}
     : i v ( nurl_sym_int g_rpg_fid name )
     ? >= v 0 { ^ v } {}
     : i id g_rpg_nfn
     ? >= id g_rpg_fcap {
         = g_rpg_fcap ? == g_rpg_fcap 0 256 * g_rpg_fcap 2
-        = g_rpg_f # i ( nurl_realloc # s g_rpg_f * g_rpg_fcap 128 )
-        ? != 0 g_rpg_r16 { = g_rpg_r16 # i ( nurl_realloc # s g_rpg_r16 * g_rpg_fcap 8 ) } {}
+        = g_rpg_f ( nt_room g_rpg_f * g_rpg_fcap 16 )
+        ? != 0 g_rpg_r16 { = g_rpg_r16 ( nt_room g_rpg_r16 g_rpg_fcap ) } {}
     } {}
     : ~ i k 1
     ~ < k 16 { ( __rpg_fset id k 0 ) = k + k 1 }
-    ? != 0 g_rpg_r16 { ( nurl_poke # s g_rpg_r16 id 0 ) } {}
+    ? != 0 g_rpg_r16 { ( nt_set g_rpg_r16 id 0 ) } {}
     ( __rpg_fset id 0 # i ( nurl_strdup name ) )
     ( nurl_sym_def g_rpg_fid name ( nurl_str_int id ) )
     = g_rpg_nfn + id 1
@@ -84817,24 +84909,24 @@ unsafe @ __rpg_fname i f → s { ^ ( nurl_str_cat # s ( __rpg_fget f 0 ) `` ) }
 
 // The slot of name `w` in the function recording now (a fresh one the
 // first time). A parameter that can hold storage reaches itself.
-unsafe @ __rpg_slot i syms s w → i {
+@ __rpg_slot i syms s w → i {
     : i v ( nurl_sym_int2 g_rpg_names g_rpg_cur_pfx w )
     ? >= v 0 { ^ v } {}
     : i sl g_rpg_nslot
     ? < g_rpg_tracing 0 { = g_rpg_tracing ? != 0 # i ( getenv `NURL_RPG_TRACE` ) 1 0 } {}
     ? >= sl g_rpg_scap {
         = g_rpg_scap ? == g_rpg_scap 0 1024 * g_rpg_scap 2
-        = g_rpg_v # i ( nurl_realloc # s g_rpg_v * g_rpg_scap 8 )
-        = g_rpg_u # i ( nurl_realloc # s g_rpg_u * g_rpg_scap 8 )
-        ? != 0 g_rpg_e { = g_rpg_e # i ( nurl_realloc # s g_rpg_e * g_rpg_scap 8 ) } {}
-        ? == 1 g_rpg_tracing { = g_rpg_sname # i ( nurl_realloc # s g_rpg_sname * g_rpg_scap 8 ) } {}
+        = g_rpg_v ( nt_room g_rpg_v g_rpg_scap )
+        = g_rpg_u ( nt_room g_rpg_u g_rpg_scap )
+        ? != 0 g_rpg_e { = g_rpg_e ( nt_room g_rpg_e g_rpg_scap ) } {}
+        ? == 1 g_rpg_tracing { = g_rpg_sname ( nt_room g_rpg_sname g_rpg_scap ) } {}
     } {}
     : ~ i bit 0
     ? ( __rprov_param syms w ) { = bit ( __rpg_bit g_rpg_cur_id ( __param_index syms w ) ) } {}
-    ( nurl_poke # s g_rpg_v sl bit )
-    ( nurl_poke # s g_rpg_u sl bit )
-    ? != 0 g_rpg_e { ( nurl_poke # s g_rpg_e sl 0 ) } {}
-    ? == 1 g_rpg_tracing { ( nurl_poke # s g_rpg_sname sl # i ( nurl_strdup w ) ) } {}
+    ( nt_set g_rpg_v sl bit )
+    ( nt_set g_rpg_u sl bit )
+    ? != 0 g_rpg_e { ( nt_set g_rpg_e sl 0 ) } {}
+    ? == 1 g_rpg_tracing { ( nt_set g_rpg_sname sl # i ( nurl_strdup w ) ) } {}
     ( nurl_sym_def g_rpg_names ( nurl_str_cat g_rpg_cur_pfx w ) ( nurl_str_int sl ) )
     = g_rpg_nslot + sl 1
     ^ sl
@@ -84842,7 +84934,7 @@ unsafe @ __rpg_slot i syms s w → i {
 
 // One record of function `f`.
 unsafe @ __rpg_push_fn i f i kind i x i a i c i j → v {
-    ? & == kind 11 == 0 g_rpg_e { = g_rpg_e # i ( nurl_zalloc * g_rpg_scap 8 ) } {}
+    ? & == kind 11 == 0 g_rpg_e { = g_rpg_e ( nt_new g_rpg_scap ) } {}
     ? >= g_rpg_nrec g_rpg_rcap {
         = g_rpg_rcap ? == g_rpg_rcap 0 1024 * g_rpg_rcap 2
         = g_rpg_rec # i ( nurl_realloc # s g_rpg_rec * g_rpg_rcap 24 )
@@ -88866,7 +88958,7 @@ inline @ bck_sound → b { ^ T }
 // mapping for diagnostics; it is always current because every id the
 // walk can mention was interned by THIS function, overwriting any
 // stale `rv_` from a previous one.
-unsafe @ bck_intern s name → i {
+@ bck_intern s name → i {
     : s v ( nurl_sym_get2 g_bck `in_` name )
     : i vn ( nurl_str_len v )
     ? != 0 vn {
@@ -88907,18 +88999,18 @@ unsafe @ bck_intern s name → i {
     // (bck_path_root), its spelling kept for bck_id_holds.
     ? >= idn g_bck_pcap {
         = g_bck_pcap ? == g_bck_pcap 0 256 * g_bck_pcap 2
-        = g_bck_pr # i ( nurl_realloc # s g_bck_pr * g_bck_pcap 8 )
-        = g_bck_pn # i ( nurl_realloc # s g_bck_pn * g_bck_pcap 8 )
-        = g_bck_dser # i ( nurl_realloc # s g_bck_dser * g_bck_pcap 8 )
+        = g_bck_pr ( nt_room g_bck_pr g_bck_pcap )
+        = g_bck_pn ( nt_room g_bck_pn g_bck_pcap )
+        = g_bck_dser ( nt_room g_bck_dser g_bck_pcap )
     } {}
-    ( nurl_poke # s g_bck_dser idn 0 )
-    ( nurl_poke # s g_bck_pr idn idn )
-    ( nurl_poke # s g_bck_pn idn 0 )
+    ( nt_set g_bck_dser idn 0 )
+    ( nt_set g_bck_pr idn idn )
+    ( nt_set g_bck_pn idn 0 )
     : i dot ( nurl_str_find name `.` )
     ? > dot 0 {
         : i rid ( bck_intern ( nurl_str_slice name 0 dot ) )
-        ( nurl_poke # s g_bck_pr idn rid )
-        ( nurl_poke # s g_bck_pn idn # i ( nurl_strdup name ) )
+        ( nt_set g_bck_pr idn rid )
+        ( nt_set g_bck_pn idn # i ( nurl_strdup name ) )
         = g_bck_has_paths 1
         // (…and that binding has field paths of its own: bck_root_has_paths.)
         ( bck_put ( bck_bkey `hp_` ( nurl_str_int rid ) ) `1` )
@@ -88935,9 +89027,9 @@ unsafe @ bck_intern s name → i {
 
 // The binding a field path's id belongs to (`s.items` → s); any other id
 // is its own.
-unsafe @ bck_path_root i id → i {
+@ bck_path_root i id → i {
     ? | == 0 g_bck_has_paths | < id 0 >= id g_bck_inn { ^ id } {}
-    ^ ( nurl_peek # s g_bck_pr id )
+    ^ ( nt_get g_bck_pr id )
 }
 
 // Does id `a` hold id `b`: the same storage, or `b` a field (path) of it?
@@ -88948,15 +89040,15 @@ unsafe @ bck_id_holds i a i b → b {
     ? != ra ( bck_path_root b ) { ^ F } {}
     ? == ra a { ^ T } {}
     ? == ra b { ^ F } {}
-    ^ ( bck_path_within # s ( nurl_peek # s g_bck_pn a ) # s ( nurl_peek # s g_bck_pn b ) )
+    ^ ( bck_path_within # s ( nt_get g_bck_pn a ) # s ( nt_get g_bck_pn b ) )
 }
 
 // The previous function's path spellings, released.
 unsafe @ bck_paths_release → v {
     : ~ i k 0
     ~ < k g_bck_inn {
-        : i pn ( nurl_peek # s g_bck_pn k )
-        ? != 0 pn { ( nurl_free # s pn ) ( nurl_poke # s g_bck_pn k 0 ) } {}
+        : i pn ( nt_get g_bck_pn k )
+        ? != 0 pn { ( nurl_free # s pn ) ( nt_set g_bck_pn k 0 ) } {}
         = k + k 1
     }
 }
@@ -89150,16 +89242,16 @@ unsafe @ bck_row i idx → s {
     ? | < idx 0 >= idx g_bck_nrows { ^ `` } {}
     // (As it was written, bck_row_put: 8 bytes an entry, also where a
     // pointer is 4 — `*s` would step by the target's pointers.)
-    : *i rows # *i # s g_bck_rows
-    ^ # s . rows idx
+    : i rows g_bck_rows
+    ^ # s ( nt_get rows idx )
 }
 
 // Does row `idx` read anything (its field 2)? Asked without copying the
 // row: a `?`'s edge rows mostly read nothing (bck_handle_cond).
 unsafe @ bck_row_reads_any i idx → b {
     ? | < idx 0 >= idx g_bck_nrows { ^ F } {}
-    : *u p # *u ( nurl_peek # s g_bck_rows idx )
-    : i n ( nurl_peek # s g_bck_rlen idx )
+    : *u p # *u ( nt_get g_bck_rows idx )
+    : i n ( nt_get g_bck_rlen idx )
     : ~ i k 0
     : ~ i tabs 0
     ~ & < k n < tabs 2 {
@@ -89171,9 +89263,9 @@ unsafe @ bck_row_reads_any i idx → b {
 }
 
 // …and its kind as a number (bck_kind_code), read without the row.
-unsafe @ bck_kc i idx → i {
+@ bck_kc i idx → i {
     ? | < idx 0 >= idx g_bck_nrows { ^ 0 } {}
-    ^ ( nurl_peek # s g_bck_rk idx )
+    ^ ( nt_get g_bck_rk idx )
 }
 
 // A row's kind as a number, once when the row is stored: the walk asks it
@@ -89402,40 +89494,40 @@ unsafe @ bck_field_int s rec i idx → i {
 }
 
 // Room for frame `depth` and serial `ser`.
-unsafe @ bck_xl_room i n → v {
+@ bck_xl_room i n → v {
     ? < n g_xl_cap { ^ } {}
     : ~ i c ? == g_xl_cap 0 64 g_xl_cap
     ~ <= c n { = c * c 2 }
-    = g_xl_ss # i ( nurl_realloc # s g_xl_ss * c 8 )
-    = g_xl_op # i ( nurl_realloc # s g_xl_op * c 8 )
+    = g_xl_ss ( nt_room g_xl_ss c )
+    = g_xl_op ( nt_room g_xl_op c )
     = g_xl_cap c
 }
 
 // The frame that declared walk id `id` (0: none — a global, a name read
 // before any declaration).
-unsafe @ bck_id_dser i id → i { ^ ( nurl_peek # s g_bck_dser id ) }
+@ bck_id_dser i id → i { ^ ( nt_get g_bck_dser id ) }
 
 // A function's rows begin: frame 0 (its parameters) open.
-unsafe @ bck_xl_reset → v {
+@ bck_xl_reset → v {
     = g_xl_depth 0
     = g_xl_ren 0
     = g_xl_nser 1
     ( bck_xl_room 2 )
-    ( nurl_poke # s g_xl_ss 0 1 )
-    ( nurl_poke # s g_xl_op 1 1 )
+    ( nt_set g_xl_ss 0 1 )
+    ( nt_set g_xl_op 1 1 )
 }
 
 // `name` declared in the current frame: its walk id. A different binding
 // when a binding of that name is visible (declared in a frame still open):
 // a spelling of its own (`x'3`).
-unsafe @ bck_xl_declare_id s name → i {
-    : i ser ( nurl_peek # s g_xl_ss g_xl_depth )
+@ bck_xl_declare_id s name → i {
+    : i ser ( nt_get g_xl_ss g_xl_depth )
     : i id ( bck_intern name )
-    : i ds ? != 0 g_bck_inew 0 ( nurl_peek # s g_bck_dser id )
+    : i ds ? != 0 g_bck_inew 0 ( nt_get g_bck_dser id )
     // New, or its earlier binding's frame is closed: this spelling. (A name
     // read before any declaration — a global — stays visible: renamed.)
-    ? | != 0 g_bck_inew & > ds 0 == 0 ( nurl_peek # s g_xl_op ds ) {
-        ( nurl_poke # s g_bck_dser id ser )
+    ? | != 0 g_bck_inew & > ds 0 == 0 ( nt_get g_xl_op ds ) {
+        ( nt_set g_bck_dser id ser )
         ^ id
     } {}
     = g_xl_ren + g_xl_ren 1
@@ -89447,7 +89539,7 @@ unsafe @ bck_xl_declare_id s name → i {
     : s fl ( nurl_sym_get g_bck fk )
     ( bck_put fk ? == 0 ( nurl_str_len fl ) ( nurl_str_cat name `` ) ( nurl_str_cat3 fl ` ` name ) )
     : i id1 ( bck_intern sp )
-    ( nurl_poke # s g_bck_dser id1 ser )
+    ( nt_set g_bck_dser id1 ser )
     ^ id1
 }
 
@@ -89461,18 +89553,18 @@ unsafe @ bck_xl_declare_id s name → i {
 
 // A frame begins (a block, a match arm's payloads) / ends: what it
 // declared is no longer visible.
-unsafe @ bck_xl_open → v {
+@ bck_xl_open → v {
     = g_xl_depth + g_xl_depth 1
     = g_xl_nser + g_xl_nser 1
     ( bck_xl_room ? > g_xl_depth g_xl_nser g_xl_depth g_xl_nser )
-    ( nurl_poke # s g_xl_ss g_xl_depth g_xl_nser )
-    ( nurl_poke # s g_xl_op g_xl_nser 1 )
+    ( nt_set g_xl_ss g_xl_depth g_xl_nser )
+    ( nt_set g_xl_op g_xl_nser 1 )
 }
 
-unsafe @ bck_xl_close → v {
+@ bck_xl_close → v {
     ? == 0 g_xl_depth { ^ } {}
-    : i ser ( nurl_peek # s g_xl_ss g_xl_depth )
-    ( nurl_poke # s g_xl_op ser 0 )
+    : i ser ( nt_get g_xl_ss g_xl_depth )
+    ( nt_set g_xl_op ser 0 )
     ? != 0 g_xl_ren {
         : s fk ( bck_bkey `xf_` ( nurl_str_int ser ) )
         : ~ s rest ( nurl_sym_get g_bck fk )
@@ -89880,14 +89972,14 @@ unsafe @ bck_xl_close → v {
 unsafe @ bck_row_put i n s row → v {
     ? >= n g_bck_rcap {
         = g_bck_rcap ? == g_bck_rcap 0 1024 * g_bck_rcap 2
-        = g_bck_rows # i ( nurl_realloc # s g_bck_rows * g_bck_rcap 8 )
-        = g_bck_rlen # i ( nurl_realloc # s g_bck_rlen * g_bck_rcap 8 )
-        = g_bck_rk # i ( nurl_realloc # s g_bck_rk * g_bck_rcap 8 )
+        = g_bck_rows ( nt_room g_bck_rows g_bck_rcap )
+        = g_bck_rlen ( nt_room g_bck_rlen g_bck_rcap )
+        = g_bck_rk ( nt_room g_bck_rk g_bck_rcap )
     } {}
     : i rl ( nurl_str_len row )
-    ( nurl_poke # s g_bck_rows n # i ( nurl_strdup_n row rl ) )
-    ( nurl_poke # s g_bck_rlen n rl )
-    ( nurl_poke # s g_bck_rk n ( bck_kind_code row ) )
+    ( nt_set g_bck_rows n # i ( nurl_strdup_n row rl ) )
+    ( nt_set g_bck_rlen n rl )
+    ( nt_set g_bck_rk n ( bck_kind_code row ) )
     ? >= n g_bck_nrows { = g_bck_nrows + n 1 } {}
 }
 
@@ -89906,7 +89998,7 @@ unsafe @ bck_explode → i {
     : ~ i pos 0
     // The previous function's rows go.
     : ~ i k 0
-    ~ < k g_bck_nrows { ( nurl_free # s ( nurl_peek # s g_bck_rows k ) ) = k + k 1 }
+    ~ < k g_bck_nrows { ( nurl_free # s ( nt_get g_bck_rows k ) ) = k + k 1 }
     = g_bck_nrows 0
     = g_bck_udrop_any 0
     ~ < pos len {
@@ -89935,11 +90027,11 @@ unsafe @ bck_explode → i {
 // checker's largest cost.
 : ~ i g_bck_close 0  // i64[n]: close index + 1; 0 = unmatched
 
-unsafe @ bck_index_closes i n → v {
-    ? != 0 g_bck_close { ( nurl_free # s g_bck_close ) } {}
-    = g_bck_close # i ( nurl_zalloc * + n 1 8 )
-    : Buf stk_own @ Buf { # i ( nurl_zalloc * + * n 3 1 8 ) }
-    : s stk # s . stk_own p
+@ bck_index_closes i n → v {
+    ? != 0 g_bck_close { ( nt_free g_bck_close ) } {}
+    = g_bck_close ( nt_new + n 1 )
+    : NTab stk_own @ NTab { ( nt_new + * n 3 1 ) }
+    : i stk . stk_own h
     : ~ i t0 0
     : ~ i t1 0
     : ~ i t2 0
@@ -89948,12 +90040,12 @@ unsafe @ bck_index_closes i n → v {
         // (By kind code, bck_kind_code: cond 25, match 27, block 23 and
         // their ends 26, 28, 24 — no copy of the kind per row.)
         : i kc ( bck_kc j )
-        ? == kc 25 { ( nurl_poke stk t0 j ) = t0 + t0 1 } {}
-        ? == kc 27 { ( nurl_poke stk + n t1 j ) = t1 + t1 1 } {}
-        ? == kc 23 { ( nurl_poke stk + * n 2 t2 j ) = t2 + t2 1 } {}
-        ? && == kc 26 > t0 0 { = t0 - t0 1 ( nurl_poke # s g_bck_close ( nurl_peek stk t0 ) + j 1 ) } {}
-        ? && == kc 28 > t1 0 { = t1 - t1 1 ( nurl_poke # s g_bck_close ( nurl_peek stk + n t1 ) + j 1 ) } {}
-        ? && == kc 24 > t2 0 { = t2 - t2 1 ( nurl_poke # s g_bck_close ( nurl_peek stk + * n 2 t2 ) + j 1 ) } {}
+        ? == kc 25 { ( nt_set stk t0 j ) = t0 + t0 1 } {}
+        ? == kc 27 { ( nt_set stk + n t1 j ) = t1 + t1 1 } {}
+        ? == kc 23 { ( nt_set stk + * n 2 t2 j ) = t2 + t2 1 } {}
+        ? && == kc 26 > t0 0 { = t0 - t0 1 ( nt_set g_bck_close ( nt_get stk t0 ) + j 1 ) } {}
+        ? && == kc 28 > t1 0 { = t1 - t1 1 ( nt_set g_bck_close ( nt_get stk + n t1 ) + j 1 ) } {}
+        ? && == kc 24 > t2 0 { = t2 - t2 1 ( nt_set g_bck_close ( nt_get stk + * n 2 t2 ) + j 1 ) } {}
         // (A view binding — an `s`, a Slice, a struct of views: its `let`
         // and `=` rows (2, 3) are marked `v` `w` `o` — whose value with no
         // source may own nothing, a literal: bck_may_own_some.)
@@ -90001,9 +90093,9 @@ unsafe @ bck_index_closes i n → v {
 // three bracket systems (block/endblock, cond/endcond, match/endmatch)
 // are each independently balanced, so counting only the requested
 // pair steps over any nested constructs of the other two kinds.
-unsafe @ bck_match_close i idx s openk s closek → i {
+@ bck_match_close i idx s openk s closek → i {
     ? != 0 g_bck_close {
-        : i c ( nurl_peek # s g_bck_close idx )
+        : i c ( nt_get g_bck_close idx )
         ? > c 0 { ^ - c 1 } {}
     } {}
     : i n ( nurl_str_to_int ( nurl_sym_get g_bck `rn` ) )
@@ -94536,7 +94628,7 @@ unsafe @ bck_match_close i idx s openk s closek → i {
     }
 }
 
-unsafe @ bck_ret_drop_check s st i line → v {
+@ bck_ret_drop_check s st i line → v {
     // (…and, where the return hands back a value read through an Rc's
     // payload, what each binding it releases runs: `retsx`, agora #918.)
     : s rsx ? & != 0 g_user_drop_seen != 0 ( nurl_str_len g_bck_rcty ) ( nurl_sym_get g_bck `retsx` ) ``
@@ -94550,7 +94642,7 @@ unsafe @ bck_ret_drop_check s st i line → v {
     : ~ i k - g_bck_sc_n 1
     ~ >= k 0 {
         : i b * k 3
-        : ~ s rest ( __bck_scope_lets ( nurl_peek # s g_bck_sc b ) ( nurl_peek # s g_bck_sc + b 1 ) )
+        : ~ s rest ( __bck_scope_lets ( nt_get g_bck_sc b ) ( nt_get g_bck_sc + b 1 ) )
         ~ != 0 ( nurl_str_len rest ) {
             : s js ( str_first_word rest ) = rest ( str_skip_word rest )
             : i id ( bck_field_int ( bck_row ( nurl_str_to_int js ) ) 1 )
@@ -96658,8 +96750,8 @@ unsafe @ __bck_vself_srcs i vroot s sx s rels0 → s {
             : s suf ( nurl_str_cat `.` r )
             : ~ i j 0
             ~ < j g_bck_inn {
-                ? & & != j vroot == ( bck_path_root j ) vroot != 0 ( nurl_peek # s g_bck_pn j ) {
-                    ? != 0 ( nurl_str_ends ( nurl_str_cat # s ( nurl_peek # s g_bck_pn j ) `` ) suf ) { = srcs ( __word_union srcs ( nurl_str_cat mk ( nurl_str_int j ) ) ) } {}
+                ? & & != j vroot == ( bck_path_root j ) vroot != 0 ( nt_get g_bck_pn j ) {
+                    ? != 0 ( nurl_str_ends ( nurl_str_cat # s ( nt_get g_bck_pn j ) `` ) suf ) { = srcs ( __word_union srcs ( nurl_str_cat mk ( nurl_str_int j ) ) ) } {}
                 } {}
                 = j + j 1
             }
@@ -96695,7 +96787,7 @@ unsafe @ __bck_vself_srcs i vroot s sx s rels0 → s {
 // `p.a.b`), as interned; `` for a binding's own id.
 unsafe @ __bck_rel_path i id → s {
     ? | == 0 g_bck_has_paths | < id 0 >= id g_bck_inn { ^ ( nurl_str_cat `` `` ) } {}
-    : i pn ( nurl_peek # s g_bck_pn id )
+    : i pn ( nt_get g_bck_pn id )
     ? == 0 pn { ^ ( nurl_str_cat `` `` ) } {}
     : s sp ( nurl_str_cat # s pn `` )
     : i d ( nurl_str_find sp `.` )
@@ -96707,7 +96799,7 @@ unsafe @ __bck_rel_path i id → s {
 // renamed `p`'s field; bck_xl_resolve's names).
 unsafe @ __bck_id_spelling i id → s {
     ? & & != 0 g_bck_has_paths >= id 0 < id g_bck_inn {
-        : i pn ( nurl_peek # s g_bck_pn id )
+        : i pn ( nt_get g_bck_pn id )
         ? != 0 pn { ^ ( nurl_str_cat # s pn `` ) } {}
     } {}
     : s ids ( nurl_str_int id )
@@ -98990,7 +99082,7 @@ unsafe @ __bck_id_spelling i id → s {
 // element in one function; agora #315). Closed after the mutation
 // summaries, which it reads, as a bit mask per function (field 13); a
 // program with no such handle pays nothing.
-unsafe @ resolve_irealloc_summaries → v {
+@ resolve_irealloc_summaries → v {
     ? == 0 ( nurl_str_len g_irealloc_fns ) { ^ v } {}
     : ~ b changed T
     ~ changed {
@@ -99038,16 +99130,16 @@ unsafe @ resolve_irealloc_summaries → v {
             }
         }
         // (A parameter handed on: the mutation summaries' edges.)
-        : s eg # s g_rpg_edge
+        : i eg g_rpg_edge
         : ~ i i 0
         // (Most callees have none: one load decides.)
         ~ < i g_rpg_nedge {
             : i b * i 4
-            : i cm ( __rpg_fget ( nurl_peek eg + b 2 ) 13 )
+            : i cm ( __rpg_fget ( nt_get eg + b 2 ) 13 )
             ? != 0 cm {
-                : i ef ( nurl_peek eg b )
-                : i ebk ( __rpg_bit ef ( nurl_peek eg + b 1 ) )
-                : i cbit ( __rpg_bit ( nurl_peek eg + b 2 ) ( nurl_peek eg + b 3 ) )
+                : i ef ( nt_get eg b )
+                : i ebk ( __rpg_bit ef ( nt_get eg + b 1 ) )
+                : i cbit ( __rpg_bit ( nt_get eg + b 2 ) ( nt_get eg + b 3 ) )
                 ? != 0 & cm cbit {
                     ? == 0 & ( __rpg_fget ef 13 ) ebk {
                         ( __rpg_fset ef 13 | ( __rpg_fget ef 13 ) ebk )
@@ -99055,7 +99147,7 @@ unsafe @ resolve_irealloc_summaries → v {
                     } {}
                     // (…and field 15: a parameter handed on whole or by a
                     // field path is where the callee's field paths are.)
-                    ? & != 0 & ( __rpg_fget ( nurl_peek eg + b 2 ) 15 ) cbit == 0 & ( __rpg_fget ef 15 ) ebk {
+                    ? & != 0 & ( __rpg_fget ( nt_get eg + b 2 ) 15 ) cbit == 0 & ( __rpg_fget ef 15 ) ebk {
                         ( __rpg_fset ef 15 | ( __rpg_fget ef 15 ) ebk )
                         = changed T
                     } {}
@@ -104019,27 +104111,27 @@ unsafe @ __tw_kids i w s kids → v {
     ^ -1
 }
 
-unsafe @ bck_scope_push i lo i hi b isloop → v {
+@ bck_scope_push i lo i hi b isloop → v {
     ? >= g_bck_sc_n g_bck_sc_cap {
         = g_bck_sc_cap ? == g_bck_sc_cap 0 64 * g_bck_sc_cap 2
-        = g_bck_sc # i ( nurl_realloc # s g_bck_sc * g_bck_sc_cap 24 )
+        = g_bck_sc ( nt_room g_bck_sc * g_bck_sc_cap 3 )
     } {}
     : i b * g_bck_sc_n 3
-    ( nurl_poke # s g_bck_sc b lo )
-    ( nurl_poke # s g_bck_sc + b 1 hi )
-    ( nurl_poke # s g_bck_sc + b 2 ? isloop 1 0 )
+    ( nt_set g_bck_sc b lo )
+    ( nt_set g_bck_sc + b 1 hi )
+    ( nt_set g_bck_sc + b 2 ? isloop 1 0 )
     = g_bck_sc_n + g_bck_sc_n 1
 }
 
 // `st` as a `break` / `continue` on `line` leaves it: every block up to
 // the innermost loop's body ends (bck_scope_end).
-unsafe @ bck_scope_leave s st i line → s {
+@ bck_scope_leave s st i line → s {
     : ~ s out ( nurl_str_cat st `` )
     : ~ i k - g_bck_sc_n 1
     ~ >= k 0 {
         : i b * k 3
-        = out ( bck_scope_end ( nurl_peek # s g_bck_sc b ) ( nurl_peek # s g_bck_sc + b 1 ) out line )
-        = k ? != 0 ( nurl_peek # s g_bck_sc + b 2 ) -1 - k 1
+        = out ( bck_scope_end ( nt_get g_bck_sc b ) ( nt_get g_bck_sc + b 1 ) out line )
+        = k ? != 0 ( nt_get g_bck_sc + b 2 ) -1 - k 1
     }
     ^ out
 }
@@ -125996,11 +126088,11 @@ unsafe @ origin_free → v {
 : i IC_ALL_RULES 127
 
 unsafe @ __ic_free → v {
-    ? != g_ic_rec 0 { ( nurl_free # s g_ic_rec ) } {}
+    ? != g_ic_rec 0 { ( nt_free g_ic_rec ) } {}
     ? != g_ic_off 0 { ( nurl_free # s g_ic_off ) } {}
     ? != g_ic_dirty 0 { ( nurl_free # s g_ic_dirty ) } {}
-    ? != g_ic_lo 0 { ( nurl_free # s g_ic_lo ) } {}
-    ? != g_ic_hi 0 { ( nurl_free # s g_ic_hi ) } {}
+    ? != g_ic_lo 0 { ( nt_free g_ic_lo ) } {}
+    ? != g_ic_hi 0 { ( nt_free g_ic_hi ) } {}
     ? != g_ic_idx 0 { ( nurl_sym_free g_ic_idx ) } {}
     = g_ic_rec 0
     = g_ic_off 0
@@ -126014,7 +126106,7 @@ unsafe @ __ic_free → v {
 
 // Word `f` (cn fn aidx) of record `k`.
 unsafe inline @ __ic_kept i k i f → s {
-    ^ # s ( nurl_peek # s g_ic_rec + * k 3 f )
+    ^ # s ( nt_get g_ic_rec + * k 3 f )
 }
 
 // The interned word that starts at `pos` of `rest` (length `rn`); the
@@ -126029,13 +126121,13 @@ unsafe @ __ic_word s rest i rn i pos → s {
 // calls it before its rounds: the lists grow while functions compile.
 unsafe @ __ic_begin → v {
     ( __ic_free )
-    = g_ic_lo # i ( nurl_zalloc 32 )
-    = g_ic_hi # i ( nurl_zalloc 32 )
+    = g_ic_lo ( nt_new 4 )
+    = g_ic_hi ( nt_new 4 )
     = g_ic_idx ( nurl_sym_new )
     : ~ i ks 0
     ~ < ks 4 {
         : s key ? == ks 0 `s` ? == ks 1 `k` ? == ks 2 `e` `r`
-        ( nurl_poke # s g_ic_lo ks g_ic_n )
+        ( nt_set g_ic_lo ks g_ic_n )
         // (Read in place: nothing adds to the list while the resolvers run.)
         : s rest ( __sym_peek g_pending_impl key )
         : i rn ( nurl_str_len rest )
@@ -126043,7 +126135,7 @@ unsafe @ __ic_begin → v {
         ~ < pos rn {
             ? >= g_ic_n g_ic_cap {
                 = g_ic_cap ? == g_ic_cap 0 1024 * g_ic_cap 2
-                = g_ic_rec # i ( nurl_realloc # s g_ic_rec * g_ic_cap 24 )
+                = g_ic_rec ( nt_room g_ic_rec * g_ic_cap 3 )
                 = g_ic_off # i ( nurl_realloc # s g_ic_off * g_ic_cap 4 )
             } {}
             : *i32 offs # *i32 # s g_ic_off
@@ -126054,7 +126146,7 @@ unsafe @ __ic_begin → v {
             : i base * g_ic_n 3
             : ~ i f 0
             ~ < f 3 {
-                ( nurl_poke # s g_ic_rec + base f # i ( __ic_word rest rn pos ) )
+                ( nt_set g_ic_rec + base f # i ( __ic_word rest rn pos ) )
                 = pos g_ic_next
                 = f + f 1
             }
@@ -126065,7 +126157,7 @@ unsafe @ __ic_begin → v {
             ? ! ( seq fn cn ) { ( nurl_sym_append_word g_ic_idx fn num ) } {}
             = g_ic_n + g_ic_n 1
         }
-        ( nurl_poke # s g_ic_hi ks g_ic_n )
+        ( nt_set g_ic_hi ks g_ic_n )
         = ks + ks 1
     }
     : i nb + g_ic_n 1
@@ -126101,13 +126193,13 @@ unsafe @ __ic_touch s name → v {
 unsafe @ __resolve_impl_round s key i dst i also i rule → b {
     : ~ b changed F
     : i ks ? ( seq key `s` ) 0 ? ( seq key `k` ) 1 ? ( seq key `e` ) 2 3
-    : i hi ( nurl_peek # s g_ic_hi ks )
+    : i hi ( nt_get g_ic_hi ks )
     : i bit << 1 rule
     : *u d # *u # s g_ic_dirty
     : *i32 offs # *i32 # s g_ic_off
     : s rest ( __sym_peek g_pending_impl key )
     : i rn ( nurl_str_len rest )
-    : ~ i k ( nurl_peek # s g_ic_lo ks )
+    : ~ i k ( nt_get g_ic_lo ks )
     ~ < k hi {
         : i marks # i . d k
         ? != 0 & marks bit {
@@ -126181,17 +126273,17 @@ unsafe @ __resolve_impl_round s key i dst i also i rule → b {
 // edge recorded at the call; the callee may compile after f, so the edges
 // are closed here, at module end, before any verdict that reads the
 // summary (the walks, the parked iteration and staleness checks).
-unsafe @ __rpg_edge_push i f i k i c i j → v {
+@ __rpg_edge_push i f i k i c i j → v {
     ? >= g_rpg_nedge g_rpg_ecap {
         = g_rpg_ecap ? == g_rpg_ecap 0 1024 * g_rpg_ecap 2
-        = g_rpg_edge # i ( nurl_realloc # s g_rpg_edge * g_rpg_ecap 32 )
+        = g_rpg_edge ( nt_room g_rpg_edge * g_rpg_ecap 4 )
     } {}
     : i b * g_rpg_nedge 4
-    : s e # s g_rpg_edge
-    ( nurl_poke e b f )
-    ( nurl_poke e + b 1 k )
-    ( nurl_poke e + b 2 c )
-    ( nurl_poke e + b 3 j )
+    : i e g_rpg_edge
+    ( nt_set e b f )
+    ( nt_set e + b 1 k )
+    ( nt_set e + b 2 c )
+    ( nt_set e + b 3 j )
     = g_rpg_nedge + g_rpg_nedge 1
 }
 
@@ -126291,17 +126383,17 @@ unsafe @ __rpg_edge_push i f i k i c i j → v {
 : ~ i g_rpg_list 0
 
 // One function's derivations to a fixpoint (reach only grows, so it ends).
-unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
-    : s vv # s g_rpg_v
-    : s uu # s g_rpg_u
-    : s ee # s g_rpg_e
-    : s ls # s g_rpg_list
+@ __rpg_solve_fn i f i rlo i rhi → v {
+    : i vv g_rpg_v
+    : i uu g_rpg_u
+    : i ee g_rpg_e
+    : i ls g_rpg_list
     : ~ b again T
     ~ again {
         = again F
         : ~ i q rlo
         ~ < q rhi {
-            : i r ( nurl_peek ls q )
+            : i r ( nt_get ls q )
             : i kind ( __rpg_rget r 0 )
             ? | <= kind 3 == kind 10 {
                 : i x ( __rpg_rget r 2 )
@@ -126310,14 +126402,14 @@ unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
                 : b flows ? == kind 3 != 0 & ( __rpg_flows c ) ( __rpg_bit c ( __rpg_rget r 5 ) ) ? == kind 10 != 0 & & ( __rpg_lends c ) ( __rpg_fget c 14 ) ( __rpg_bit c ( __rpg_rget r 5 ) ) T
                 ? flows {
                     ? != kind 2 {
-                        : i nv | ( nurl_peek vv x ) ( nurl_peek vv a )
-                        ? != nv ( nurl_peek vv x ) { ( nurl_poke vv x nv ) = again T } {}
+                        : i nv | ( nt_get vv x ) ( nt_get vv a )
+                        ? != nv ( nt_get vv x ) { ( nt_set vv x nv ) = again T } {}
                     } {}
-                    : i nu | ( nurl_peek uu x ) ( nurl_peek uu a )
-                    ? != nu ( nurl_peek uu x ) { ( nurl_poke uu x nu ) = again T } {}
+                    : i nu | ( nt_get uu x ) ( nt_get uu a )
+                    ? != nu ( nt_get uu x ) { ( nt_set uu x nu ) = again T } {}
                     ? != 0 g_rpg_e {
-                        : i ne | ( nurl_peek ee x ) ( nurl_peek ee a )
-                        ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
+                        : i ne | ( nt_get ee x ) ( nt_get ee a )
+                        ? != ne ( nt_get ee x ) { ( nt_set ee x ne ) = again T } {}
                     } {}
                 } {}
             } {}
@@ -126326,10 +126418,10 @@ unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
             ? == kind 11 {
                 : i x ( __rpg_rget r 2 )
                 : i a ( __rpg_rget r 3 )
-                : i nv | ( nurl_peek vv x ) ( nurl_peek vv a )
-                ? != nv ( nurl_peek vv x ) { ( nurl_poke vv x nv ) = again T } {}
-                : i ne | | ( nurl_peek ee x ) ( nurl_peek uu a ) ( nurl_peek ee a )
-                ? != ne ( nurl_peek ee x ) { ( nurl_poke ee x ne ) = again T } {}
+                : i nv | ( nt_get vv x ) ( nt_get vv a )
+                ? != nv ( nt_get vv x ) { ( nt_set vv x nv ) = again T } {}
+                : i ne | | ( nt_get ee x ) ( nt_get uu a ) ( nt_get ee a )
+                ? != ne ( nt_get ee x ) { ( nt_set ee x ne ) = again T } {}
             } {}
             = q + q 1
         }
@@ -126340,10 +126432,10 @@ unsafe @ __rpg_solve_fn i f i rlo i rhi → v {
 // pointer result may point (its `8` names, loosely): true when either grew.
 unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
     : ~ b grew F
-    : s ls # s g_rpg_list
+    : i ls g_rpg_list
     : ~ i q rlo
     ~ < q rhi {
-        : i r ( nurl_peek ls q )
+        : i r ( nt_get ls q )
         : i kind ( __rpg_rget r 0 )
         // (A lend that stands only where the function answers per call
         // by its own returns: elsewhere that return copied.)
@@ -126352,7 +126444,7 @@ unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
             : i slot ? == kind 7 5 6
             : i how ? == kind 7 ( __rpg_rget r 3 ) 0
             : i cur ( __rpg_fget f slot )
-            : i reach ? == kind 7 ( nurl_peek # s g_rpg_v x ) ( nurl_peek # s g_rpg_u x )
+            : i reach ? == kind 7 ( nt_get g_rpg_v x ) ( nt_get g_rpg_u x )
             // (A borrow alone, `how` 2, says nothing of who owns the
             // result: row 5 is `retlend##`, the callers' "not yours".)
             : i nw ? == how 2 cur | cur reach
@@ -126362,22 +126454,22 @@ unsafe @ __rpg_summarise i f i rlo i rhi b trace → b {
                 ? != | pc reach pc {
                     ( __rpg_fset f 12 | pc reach )
                     = grew T
-                    ? & trace == how 2 { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` may borrow parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ | pc reach pc ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
+                    ? & trace == how 2 { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` may borrow parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ | pc reach pc ) ` (through ` ( nurl_str_cat # s ( nt_get g_rpg_sname x ) `` ) `)` ) ) ) } {}
                 } {}
             } {}
             ? != nw cur {
                 ( __rpg_fset f slot nw )
                 = grew T
-                ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ? == kind 7 ` lends parameters ` ` points into parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ nw cur ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
+                ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ? == kind 7 ` lends parameters ` ` points into parameters ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ nw cur ) ` (through ` ( nurl_str_cat # s ( nt_get g_rpg_sname x ) `` ) `)` ) ) ) } {}
             } {}
             // (…and where it points only through what a copy holds: row 16.)
             ? & == kind 8 != 0 g_rpg_e {
                 : i ec ( __rpg_fget f 16 )
-                : i en | ec ( nurl_peek # s g_rpg_e x )
+                : i en | ec ( nt_get g_rpg_e x )
                 ? != en ec {
                     ( __rpg_fset f 16 en )
                     = grew T
-                    ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` points into what parameters hold ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ en ec ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname x ) `` ) `)` ) ) ) } {}
+                    ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` points into what parameters hold ` ( nurl_str_cat4 ( __rpg_mask_add f `` ^^ en ec ) ` (through ` ( nurl_str_cat # s ( nt_get g_rpg_sname x ) `` ) `)` ) ) ) } {}
                 } {}
             } {}
         } {}
@@ -126501,59 +126593,59 @@ unsafe @ resolve_raw_provenance → v {
     } {}
     // Each function's records, in order (a counting sort by function):
     // row 11 is where its run starts in g_rpg_list.
-    : Buf cnt_own @ Buf { # i ( nurl_zalloc * + g_rpg_nfn 1 8 ) }
-    : s cnt # s . cnt_own p
+    : NTab cnt_own @ NTab { ( nt_new + g_rpg_nfn 1 ) }
+    : i cnt . cnt_own h
     : ~ i r 0
     ~ < r g_rpg_nrec {
         : i rf ( __rpg_rget r 1 )
-        ( nurl_poke cnt + rf 1 + ( nurl_peek cnt + rf 1 ) 1 )
+        ( nt_set cnt + rf 1 + ( nt_get cnt + rf 1 ) 1 )
         = r + r 1
     }
     = f 0
     ~ < f g_rpg_nfn {
-        ( nurl_poke cnt + f 1 + ( nurl_peek cnt + f 1 ) ( nurl_peek cnt f ) )
-        ( __rpg_fset f 11 ( nurl_peek cnt f ) )
+        ( nt_set cnt + f 1 + ( nt_get cnt + f 1 ) ( nt_get cnt f ) )
+        ( __rpg_fset f 11 ( nt_get cnt f ) )
         = f + f 1
     }
-    = g_rpg_list # i ( nurl_alloc * + g_rpg_nrec 1 8 )
-    : Buf fill_own @ Buf { # i ( nurl_alloc * + g_rpg_nfn 1 8 ) }
-    : s fill # s . fill_own p
+    = g_rpg_list ( nt_new + g_rpg_nrec 1 )
+    : NTab fill_own @ NTab { ( nt_new + g_rpg_nfn 1 ) }
+    : i fill . fill_own h
     = f 0
-    ~ <= f g_rpg_nfn { ( nurl_poke fill f ( nurl_peek cnt f ) ) = f + f 1 }
+    ~ <= f g_rpg_nfn { ( nt_set fill f ( nt_get cnt f ) ) = f + f 1 }
     = r 0
     ~ < r g_rpg_nrec {
         : i rf2 ( __rpg_rget r 1 )
-        ( nurl_poke # s g_rpg_list ( nurl_peek fill rf2 ) r )
-        ( nurl_poke fill rf2 + ( nurl_peek fill rf2 ) 1 )
+        ( nt_set g_rpg_list ( nt_get fill rf2 ) r )
+        ( nt_set fill rf2 + ( nt_get fill rf2 ) 1 )
         = r + r 1
     }
     // Who derives through whom: callers of c (a `3` record calling c), as
     // a second counting sort — whom to solve again when what c hands back
     // grows.
-    : Buf ccnt_own @ Buf { # i ( nurl_zalloc * + g_rpg_nfn 1 8 ) }
-    : s ccnt # s . ccnt_own p
+    : NTab ccnt_own @ NTab { ( nt_new + g_rpg_nfn 1 ) }
+    : i ccnt . ccnt_own h
     : ~ i ncall 0
     = r 0
     ~ < r g_rpg_nrec {
         ? ( __rpg_asks ( __rpg_rget r 0 ) ) {
             : i cc ( __rpg_rget r 4 )
-            ( nurl_poke ccnt + cc 1 + ( nurl_peek ccnt + cc 1 ) 1 )
+            ( nt_set ccnt + cc 1 + ( nt_get ccnt + cc 1 ) 1 )
             = ncall + ncall 1
         } {}
         = r + r 1
     }
     = f 0
-    ~ < f g_rpg_nfn { ( nurl_poke ccnt + f 1 + ( nurl_peek ccnt + f 1 ) ( nurl_peek ccnt f ) ) = f + f 1 }
-    : Buf callers_own @ Buf { # i ( nurl_alloc * + ncall 1 8 ) }
-    : s callers # s . callers_own p
+    ~ < f g_rpg_nfn { ( nt_set ccnt + f 1 + ( nt_get ccnt + f 1 ) ( nt_get ccnt f ) ) = f + f 1 }
+    : NTab callers_own @ NTab { ( nt_new + ncall 1 ) }
+    : i callers . callers_own h
     = f 0
-    ~ <= f g_rpg_nfn { ( nurl_poke fill f ( nurl_peek ccnt f ) ) = f + f 1 }
+    ~ <= f g_rpg_nfn { ( nt_set fill f ( nt_get ccnt f ) ) = f + f 1 }
     = r 0
     ~ < r g_rpg_nrec {
         ? ( __rpg_asks ( __rpg_rget r 0 ) ) {
             : i cc2 ( __rpg_rget r 4 )
-            ( nurl_poke callers ( nurl_peek fill cc2 ) ( __rpg_rget r 1 ) )
-            ( nurl_poke fill cc2 + ( nurl_peek fill cc2 ) 1 )
+            ( nt_set callers ( nt_get fill cc2 ) ( __rpg_rget r 1 ) )
+            ( nt_set fill cc2 + ( nt_get fill cc2 ) 1 )
         } {}
         = r + r 1
     }
@@ -126573,14 +126665,14 @@ unsafe @ resolve_raw_provenance → v {
         : i g ( nurl_peek queue % qh qcap )
         = qh + qh 1
         ( __rpg_fset g 9 0 )
-        : i g0 ( nurl_peek cnt g )
-        : i g1 ( nurl_peek cnt + g 1 )
+        : i g0 ( nt_get cnt g )
+        : i g1 ( nt_get cnt + g 1 )
         ( __rpg_solve_fn g g0 g1 )
         ? ( __rpg_summarise g g0 g1 trace ) {
-            : ~ i ci ( nurl_peek ccnt g )
-            : i ce ( nurl_peek ccnt + g 1 )
+            : ~ i ci ( nt_get ccnt g )
+            : i ce ( nt_get ccnt + g 1 )
             ~ < ci ce {
-                : i h ( nurl_peek callers ci )
+                : i h ( nt_get callers ci )
                 ? == 0 ( __rpg_fget h 9 ) {
                     ( nurl_poke queue % qn qcap h )
                     = qn + qn 1
@@ -126594,10 +126686,10 @@ unsafe @ resolve_raw_provenance → v {
             ~ != 0 ( nurl_str_len dvs ) {
                 : i v ( nurl_str_to_int ( str_first_word dvs ) ) = dvs ( str_skip_word dvs )
                 ? ( __rpg_dyn_refresh v ) {
-                    : ~ i vci ( nurl_peek ccnt v )
-                    : i vce ( nurl_peek ccnt + v 1 )
+                    : ~ i vci ( nt_get ccnt v )
+                    : i vce ( nt_get ccnt + v 1 )
                     ~ < vci vce {
-                        : i vh ( nurl_peek callers vci )
+                        : i vh ( nt_get callers vci )
                         ? == 0 ( __rpg_fget vh 9 ) {
                             ( nurl_poke queue % qn qcap vh )
                             = qn + qn 1
@@ -126615,19 +126707,19 @@ unsafe @ resolve_raw_provenance → v {
         : i kind ( __rpg_rget r 0 )
         ? & >= kind 4 <= kind 6 {
             : i rf3 ( __rpg_rget r 1 )
-            : i reach | ( nurl_peek # s g_rpg_u ( __rpg_rget r 2 ) ) ? != 0 g_rpg_e ( nurl_peek # s g_rpg_e ( __rpg_rget r 2 ) ) 0
+            : i reach | ( nt_get g_rpg_u ( __rpg_rget r 2 ) ) ? != 0 g_rpg_e ( nt_get g_rpg_e ( __rpg_rget r 2 ) ) 0
             ? != 0 reach {
                 ? <= kind 5 {
                     : i m7 ( __rpg_fget rf3 7 )
                     ? != | m7 reach m7 {
                         ( __rpg_fset rf3 7 | m7 reach )
-                        ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname rf3 ) ` writes parameters ` ( nurl_str_cat4 ( __rpg_mask_add rf3 `` ^^ | m7 reach m7 ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname ( __rpg_rget r 2 ) ) `` ) `)` ) ) ) } {}
+                        ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname rf3 ) ` writes parameters ` ( nurl_str_cat4 ( __rpg_mask_add rf3 `` ^^ | m7 reach m7 ) ` (through ` ( nurl_str_cat # s ( nt_get g_rpg_sname ( __rpg_rget r 2 ) ) `` ) `)` ) ) ) } {}
                     } {}
                     ? == kind 5 {
                         : i m8 ( __rpg_fget rf3 8 )
                         ? != | m8 reach m8 {
                             ( __rpg_fset rf3 8 | m8 reach )
-                            ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname rf3 ) ` reallocates parameters ` ( nurl_str_cat4 ( __rpg_mask_add rf3 `` ^^ | m8 reach m8 ) ` (through ` ( nurl_str_cat # s ( nurl_peek # s g_rpg_sname ( __rpg_rget r 2 ) ) `` ) `)` ) ) ) } {}
+                            ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname rf3 ) ` reallocates parameters ` ( nurl_str_cat4 ( __rpg_mask_add rf3 `` ^^ | m8 reach m8 ) ` (through ` ( nurl_str_cat # s ( nt_get g_rpg_sname ( __rpg_rget r 2 ) ) `` ) `)` ) ) ) } {}
                         } {}
                     } {}
                 } {
@@ -126642,7 +126734,7 @@ unsafe @ resolve_raw_provenance → v {
         } {}
         = r + r 1
     }
-    ( nurl_free # s g_rpg_list )
+    ( nt_free g_rpg_list )
     = g_rpg_list 0
     // The lends and pointer results found, into the summaries everything
     // after this reads.
@@ -126684,18 +126776,18 @@ unsafe @ resolve_raw_provenance → v {
 // The mutation and reallocation edges closed (rounds until nothing
 // changes: each one carries a summary one call further), then written
 // into g_fn_mutates / g_fn_reallocs.
-unsafe @ resolve_mutation_summaries → v {
+@ resolve_mutation_summaries → v {
     ? == g_rpg_nfn 0 { ^ v } {}
     // (Rows 7 and 8 hold the summaries resolve_raw_provenance read, with what
     // its graph added.)
     // (…which is what each function changes itself: kept, for the thread
     // rules close the same edges their own way — __unsync_close.)
     = g_rpg_nown g_rpg_nfn
-    = g_rpg_own # i ( nurl_alloc * g_rpg_nfn 8 )
-    : s own # s g_rpg_own
+    = g_rpg_own ( nt_new g_rpg_nfn )
+    : i own g_rpg_own
     : ~ i of 0
     ~ < of g_rpg_nfn {
-        ( nurl_poke own of | ( __rpg_fget of 7 ) ( __rpg_fget of 8 ) )
+        ( nt_set own of | ( __rpg_fget of 7 ) ( __rpg_fget of 8 ) )
         = of + of 1
     }
     ( __mutation_close )
@@ -126703,8 +126795,8 @@ unsafe @ resolve_mutation_summaries → v {
 
 // Rows 7 and 8 closed over the edges, and written into g_fn_mutates and
 // g_fn_reallocs.
-unsafe @ __mutation_close → v {
-    : s e # s g_rpg_edge
+@ __mutation_close → v {
+    : i e g_rpg_edge
     // NURL_RPG_TRACE=1: report each mutation an edge carries on stderr.
     : b trace != 0 # i ( getenv `NURL_RPG_TRACE` )
     : ~ b changed T
@@ -126713,14 +126805,14 @@ unsafe @ __mutation_close → v {
         : ~ i i 0
         ~ < i g_rpg_nedge {
             : i b * i 4
-            : i ef ( nurl_peek e b )
-            : i ec ( nurl_peek e + b 2 )
-            : i ebk ( __rpg_bit ef ( nurl_peek e + b 1 ) )
-            : i ebj ( __rpg_bit ec ( nurl_peek e + b 3 ) )
+            : i ef ( nt_get e b )
+            : i ec ( nt_get e + b 2 )
+            : i ebk ( __rpg_bit ef ( nt_get e + b 1 ) )
+            : i ebj ( __rpg_bit ec ( nt_get e + b 3 ) )
             ? & != 0 & ( __rpg_fget ec 7 ) ebj == 0 & ( __rpg_fget ef 7 ) ebk {
                 ( __rpg_fset ef 7 | ( __rpg_fget ef 7 ) ebk )
                 = changed T
-                ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname ef ) ` changes parameters ` ( nurl_str_cat4 ( __rpg_mask_add ef `` ebk ) ` (handed to ` ( __rpg_fname ec ) ( nurl_str_cat3 ` as argument ` ( nurl_str_int ( nurl_peek e + b 3 ) ) `)` ) ) ) ) } {}
+                ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname ef ) ` changes parameters ` ( nurl_str_cat4 ( __rpg_mask_add ef `` ebk ) ` (handed to ` ( __rpg_fname ec ) ( nurl_str_cat3 ` as argument ` ( nurl_str_int ( nt_get e + b 3 ) ) `)` ) ) ) ) } {}
             } {}
             ? & != 0 & ( __rpg_fget ec 8 ) ebj == 0 & ( __rpg_fget ef 8 ) ebk {
                 ( __rpg_fset ef 8 | ( __rpg_fget ef 8 ) ebk )
@@ -126751,7 +126843,7 @@ unsafe @ __mutation_close → v {
 // summaries. Whether any grew. (AGORA-1862)
 unsafe @ __raw_takes_drops → b {
     ? | == 0 g_rpg_nfn == 0 g_fn_safe { ^ F } {}
-    : s e # s g_rpg_edge
+    : i e g_rpg_edge
     // (1: safe, and drops something; 2: safe, and does not)
     : s kind # s ( nurl_zalloc * g_rpg_nfn 8 )
     : ~ i f 0
@@ -126764,11 +126856,11 @@ unsafe @ __raw_takes_drops → b {
     : ~ i i 0
     ~ < i g_rpg_nedge {
         : i b * i 4
-        : i ef ( nurl_peek e b )
-        : i ec ( nurl_peek e + b 2 )
+        : i ef ( nt_get e b )
+        : i ec ( nt_get e + b 2 )
         ? & == 1 ( nurl_peek kind ec ) == 0 ( nurl_peek kind ef ) {
-            : i ebk ( __rpg_bit ef ( nurl_peek e + b 1 ) )
-            ? && == 0 & ( __rpg_fget ef 7 ) ebk ( __drops_has ( nurl_sym_get g_fn_drops ( __rpg_fname ec ) ) ( nurl_str_int ( nurl_peek e + b 3 ) ) ) {
+            : i ebk ( __rpg_bit ef ( nt_get e + b 1 ) )
+            ? && == 0 & ( __rpg_fget ef 7 ) ebk ( __drops_has ( nurl_sym_get g_fn_drops ( __rpg_fname ec ) ) ( nurl_str_int ( nt_get e + b 3 ) ) ) {
                 ( __rpg_fset ef 7 | ( __rpg_fget ef 7 ) ebk )
                 = grew T
             } {}
@@ -126799,7 +126891,7 @@ unsafe @ __raw_takes_drops → b {
 // there is (resolve_mutation_summaries).
 unsafe @ __opens_close → v {
     ? | == 0 g_fn_opens_n == 0 g_rpg_nfn { ^ v } {}
-    : s e # s g_rpg_edge
+    : i e g_rpg_edge
     // (which function has any: most have none)
     : s has # s ( nurl_zalloc * g_rpg_nfn 8 )
     : ~ i f 0
@@ -126812,8 +126904,8 @@ unsafe @ __opens_close → v {
         = changed F
         : ~ i i 0
         ~ < i g_rpg_nedge {
-            : i ef ( nurl_peek e * i 4 )
-            : i ec ( nurl_peek e + * i 4 2 )
+            : i ef ( nt_get e * i 4 )
+            : i ec ( nt_get e + * i 4 2 )
             ? && != ef ec != 0 ( nurl_peek has ec ) {
                 : s nm ( __rpg_fname ef )
                 : s was ( nurl_sym_get g_fn_opens nm )
@@ -126882,20 +126974,20 @@ unsafe @ __opens_close → v {
 // the function (agora #646).
 // Built once, when a thread rule first asks — after every summary it reads
 // is closed (resolve_cond_edges, resolve_irealloc_summaries).
-unsafe @ __unsync_close → v {
+@ __unsync_close → v {
     ? != 0 g_rpg_unsync { ^ v } {}
     : i n g_rpg_nfn
     = g_rpg_nuns n
-    = g_rpg_unsync # i ( nurl_zalloc * + n 1 8 )
-    : s u # s g_rpg_unsync
-    : s own # s g_rpg_own
+    = g_rpg_unsync ( nt_new + n 1 )
+    : i u g_rpg_unsync
+    : i own g_rpg_own
     : b trace ( __rpg_trace_on )
     : ~ i f 0
     ~ & < f n < f g_rpg_nown {
-        : i o ( nurl_peek own f )
+        : i o ( nt_get own f )
         ? != 0 o {
-            ( nurl_poke u f & o ^^ ( __unsync_mask f ) -1 )
-            ? & trace != 0 ( nurl_peek u f ) { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` changes parameters, unsynchronised: ` ( __rpg_mask_add f `` ( nurl_peek u f ) ) ) ) } {}
+            ( nt_set u f & o ^^ ( __unsync_mask f ) -1 )
+            ? & trace != 0 ( nt_get u f ) { ( nurl_eprintln ( nurl_str_cat4 `rpg: ` ( __rpg_fname f ) ` changes parameters, unsynchronised: ` ( __rpg_mask_add f `` ( nt_get u f ) ) ) ) } {}
         } {}
         = f + f 1
     }
@@ -126918,11 +127010,11 @@ unsafe @ __unsync_close → v {
 // One closing of g_rpg_unsync over the mutation edges and the edges of
 // g_irealloc_edges, with the drops as they stand (g_fn_tdrops). Whether it
 // grew.
-unsafe @ __unsync_round → b {
+@ __unsync_round → b {
     : b trace ( __rpg_trace_on )
     : i n g_rpg_nuns
-    : s u # s g_rpg_unsync
-    : s e # s g_rpg_edge
+    : i u g_rpg_unsync
+    : i e g_rpg_edge
     : ~ b grew F
     : ~ b changed T
     ~ changed {
@@ -126930,14 +127022,14 @@ unsafe @ __unsync_round → b {
         : ~ i i 0
         ~ < i g_rpg_nedge {
             : i b * i 4
-            : i ef ( nurl_peek e b )
-            : i ec ( nurl_peek e + b 2 )
+            : i ef ( nt_get e b )
+            : i ec ( nt_get e + b 2 )
             ? & < ef n < ec n {
-                : i ebk ( __rpg_bit ef ( nurl_peek e + b 1 ) )
-                : i ebj ( __rpg_bit ec ( nurl_peek e + b 3 ) )
-                ? & != 0 & ( nurl_peek u ec ) ebj == 0 & ( nurl_peek u ef ) ebk {
+                : i ebk ( __rpg_bit ef ( nt_get e + b 1 ) )
+                : i ebj ( __rpg_bit ec ( nt_get e + b 3 ) )
+                ? & != 0 & ( nt_get u ec ) ebj == 0 & ( nt_get u ef ) ebk {
                     ? == 0 & ( __unsync_mask ef ) ebk {
-                        ( nurl_poke u ef | ( nurl_peek u ef ) ebk )
+                        ( nt_set u ef | ( nt_get u ef ) ebk )
                         = changed T
                         ? trace { ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat4 `rpg: ` ( __rpg_fname ef ) ` changes parameter ` ( __rpg_mask_add ef `` ebk ) ) `, unsynchronised: handed to ` ( __rpg_fname ec ) `` ) ) } {}
                     } {}
@@ -126959,7 +127051,7 @@ unsafe @ __unsync_round → b {
                     : i c1 ( nurl_str_find ew `:` )
                     : i k ( nurl_str_to_int ( nurl_str_slice ew 0 c1 ) )
                     : i kb ? <= k 62 << 1 k 0
-                    ? & != 0 kb == 0 & | ( nurl_peek u fid ) fm kb {
+                    ? & != 0 kb == 0 & | ( nt_get u fid ) fm kb {
                         : s t1 ( nurl_str_slice ew + c1 1 - - ( nurl_str_len ew ) c1 1 )
                         : i c2 ( nurl_str_find t1 `:` )
                         : s cal ( nurl_str_slice t1 0 c2 )
@@ -126979,7 +127071,7 @@ unsafe @ __unsync_round → b {
                         } {}
                         ? & ! own ! hit { = hit ( __unsync_ask cal cb ax ) } {}
                         ? hit {
-                            ( nurl_poke u fid | ( nurl_peek u fid ) kb )
+                            ( nt_set u fid | ( nt_get u fid ) kb )
                             = changed T
                             ? trace { ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat4 `rpg: ` fnm ` changes parameter ` ( nurl_str_int k ) ) `, unsynchronised: a handle read out of it handed to ` cal ( nurl_str_cat ` as argument ` ax ) ) ) } {}
                         } {}
@@ -127009,7 +127101,7 @@ unsafe @ __unsync_round → b {
 // synchronises itself; one the edges do not account for — a summary with
 // no row, a word written after they were closed, a parameter past the
 // bits — is.
-unsafe @ __unsync_ask s callee s base s k → b {
+@ __unsync_ask s callee s base s k → b {
     : i ki ( nurl_str_to_int k )
     : b chg | | ( str_contains_word ( nurl_sym_get g_fn_mutates callee ) k ) ( str_contains_word ( nurl_sym_get g_fn_mutates base ) k ) ( nurl_sym_has_word g_fn_reallocs callee k )
     ? > ki 62 { ^ | chg ( __ire_has_param callee k ) } {}
@@ -127028,7 +127120,7 @@ unsafe @ __unsync_ask s callee s base s k → b {
             ^ T
         } {}
     } {}
-    ^ != 0 & ( nurl_peek # s g_rpg_unsync f ) kb
+    ^ != 0 & ( nt_get g_rpg_unsync f ) kb
 }
 
 // Does `callee` (an instance: of `base`) change its argument `k` with no
@@ -160030,14 +160122,14 @@ unsafe @ __sp_code_bytes i st i en → i {
 // Mark the function called `nm` reachable and queue its body for
 // scanning. A name that is not a function in this module (a `declare`d
 // runtime symbol, a `@.str.N` global, a label) is simply absent.
-unsafe @ __dce_mark_name s nm → i {
+@ __dce_mark_name s nm → i {
     // (Read in place: a copy of the digits to parse was a malloc and a free
     // per call site, every pass over the module.)
     : i idx ( nurl_sym_int g_dce_map nm )
     ? < idx 0 { ^ -1 } {}
-    ? != 0 ( nurl_peek # s g_dce_live idx ) { ^ idx } {}
-    ( nurl_poke # s g_dce_live idx 1 )
-    ( nurl_poke # s g_dce_queue g_dce_qn idx )
+    ? != 0 ( nt_get g_dce_live idx ) { ^ idx } {}
+    ( nt_set g_dce_live idx 1 )
+    ( nt_set g_dce_queue g_dce_qn idx )
     = g_dce_qn + g_dce_qn 1
     ^ idx
 }
@@ -160086,7 +160178,7 @@ unsafe @ __dce_scan i from i to → v {
                     = . mp q sv
                     // Not a direct call's callee (`@name(`): its address is
                     // taken (__ext_compute).
-                    ? & >= fi 0 != # i sv 40 { ( nurl_poke # s g_dce_at fi 1 ) } {}
+                    ? & >= fi 0 != # i sv 40 { ( nt_set g_dce_at fi 1 ) } {}
                     = p q
                 }
             }
@@ -160110,7 +160202,7 @@ unsafe @ __dce_journal_edges → v {
     : ~ i li 0
     ~ | < li g_dce_jn < qi g_dce_qn {
         ~ < li g_dce_jn {
-            : i a ( nurl_peek # s g_dce_jat li )
+            : i a ( nt_get g_dce_jat li )
             ? == # i . mp a 64 {
                 : ~ i q + a 1
                 ~ ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
@@ -160123,23 +160215,23 @@ unsafe @ __dce_journal_edges → v {
         }
         // (A function made live here was never scanned: its body.)
         ~ < qi g_dce_qn {
-            : i fi ( nurl_peek # s g_dce_queue qi )
+            : i fi ( nt_get g_dce_queue qi )
             ( __dce_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
             = qi + qi 1
         }
     }
-    ? != 0 g_dce_jat { ( nurl_free # s g_dce_jat ) = g_dce_jat 0 } {}
+    ? != 0 g_dce_jat { ( nt_free g_dce_jat ) = g_dce_jat 0 } {}
     = g_dce_jn 0
     = g_dce_jcap 0
 }
 
 // Keep where a deferred journal thunk is named (__dce_scan).
-unsafe @ __dce_jat_add i p → v {
+@ __dce_jat_add i p → v {
     ? >= g_dce_jn g_dce_jcap {
         = g_dce_jcap ? == 0 g_dce_jcap 64 * g_dce_jcap 2
-        = g_dce_jat # i ( nurl_realloc # s g_dce_jat * g_dce_jcap 8 )
+        = g_dce_jat ( nt_room g_dce_jat g_dce_jcap )
     } {}
-    ( nurl_poke # s g_dce_jat g_dce_jn p )
+    ( nt_set g_dce_jat g_dce_jn p )
     = g_dce_jn + g_dce_jn 1
 }
 
@@ -163456,9 +163548,9 @@ unsafe @ __mp_runtime_panics s nm i p i le → b {
 }
 
 // Can the call __mp_callee classified as `c` start a panic?
-unsafe @ __mp_call_panics i c → b {
+@ __mp_call_panics i c → b {
     ? == c -2 { ^ T } {}
-    ? >= c 0 { ^ != 0 ( nurl_peek # s g_mp c ) } {}
+    ? >= c 0 { ^ != 0 ( nt_get g_mp c ) } {}
     ? == c -3 { ^ != 0 g_mp_cdrop } {}
     ? == c -4 { ^ != 0 g_mp_cclone } {}
     ? == c -5 { ^ != 0 g_mp_csend } {}
@@ -163470,7 +163562,7 @@ unsafe @ __mp_call_panics i c → b {
 // `__cenv_oclone.` / `__cenv_adopt.`), 5 a crossing check
 // (`__cenv_sendck.`); 0 any other function, and one that is not live.
 unsafe @ __mp_fn_clo_kind i fi → i {
-    ? == 0 ( nurl_peek # s g_dce_live fi ) { ^ 0 } {}
+    ? == 0 ( nt_get g_dce_live fi ) { ^ 0 } {}
     : i st ( nurl_peek # s g_dce_start fi )
     : i le ( __mp_eol st ( nurl_peek # s g_dce_end fi ) )
     // (the line's first `@` opens the function's own name)
@@ -163574,24 +163666,24 @@ unsafe @ __mp_callee i cp i le → i {
 // Which live functions may panic: each one's own calls, then the call
 // graph to a fixpoint.
 unsafe @ __mp_compute i n → v {
-    = g_mp # i # s ( nurl_zalloc * n 8 )
+    = g_mp ( nt_new n )
     = g_mp_rt ( nurl_sym_new )
     : ~ i ecap 4096
     : Buf edges_own @ Buf { # i ( nurl_alloc * ecap 8 ) }
     : ~ s edges # s . edges_own p
     : ~ i ne 0
-    : Buf eb_own @ Buf { # i ( nurl_zalloc * + n 1 8 ) }
-    : s eb # s . eb_own p
+    : NTab eb_own @ NTab { ( nt_new + n 1 ) }
+    : i eb . eb_own h
     // (Per function: which kinds of closure-env entry it calls.)
-    : Buf ck_own @ Buf { # i ( nurl_zalloc * + n 1 8 ) }
-    : s ck # s . ck_own p
+    : NTab ck_own @ NTab { ( nt_new + n 1 ) }
+    : i ck . ck_own h
     = g_mp_cdrop 0
     = g_mp_cclone 0
     = g_mp_csend 0
     : ~ i fi 0
     ~ < fi n {
-        ( nurl_poke eb fi ne )
-        ? != 0 ( nurl_peek # s g_dce_live fi ) {
+        ( nt_set eb fi ne )
+        ? != 0 ( nt_get g_dce_live fi ) {
             : i en ( nurl_peek # s g_dce_end fi )
             : ~ i p ( nurl_peek # s g_dce_start fi )
             ~ < p en {
@@ -163602,8 +163694,8 @@ unsafe @ __mp_compute i n → v {
                     : i c ( __mp_callee cp le )
                     // (A call of a closure-env entry: remembered by its kind,
                     // bits 1 / 2 / 4, for the env methods' answer below.)
-                    ? <= c -3 { ( nurl_poke ck fi | ( nurl_peek ck fi ) ? == c -3 1 ? == c -4 2 4 ) } {}
-                    ? == c -2 { ( nurl_poke # s g_mp fi 1 ) } {
+                    ? <= c -3 { ( nt_set ck fi | ( nt_get ck fi ) ? == c -3 1 ? == c -4 2 4 ) } {}
+                    ? == c -2 { ( nt_set g_mp fi 1 ) } {
                         ? >= c 0 {
                             ? >= ne ecap {
                                 = ecap * ecap 2
@@ -163620,7 +163712,7 @@ unsafe @ __mp_compute i n → v {
         } {}
         = fi + fi 1
     }
-    ( nurl_poke eb n ne )
+    ( nt_set eb n ne )
     // The call graph to a fixpoint; then the closure-env entries: one whose
     // kind of env method may panic may panic itself, and so may every
     // function that calls it — which may be another env method, so round
@@ -163633,12 +163725,12 @@ unsafe @ __mp_compute i n → v {
             = changed F
             = fi 0
             ~ < fi n {
-                ? == 0 ( nurl_peek # s g_mp fi ) {
-                    : ~ i e ( nurl_peek eb fi )
-                    : i ee ( nurl_peek eb + fi 1 )
+                ? == 0 ( nt_get g_mp fi ) {
+                    : ~ i e ( nt_get eb fi )
+                    : i ee ( nt_get eb + fi 1 )
                     ~ < e ee {
-                        ? != 0 ( nurl_peek # s g_mp ( nurl_peek edges e ) ) {
-                            ( nurl_poke # s g_mp fi 1 )
+                        ? != 0 ( nt_get g_mp ( nurl_peek edges e ) ) {
+                            ( nt_set g_mp fi 1 )
                             = changed T
                             = e ee
                         } { = e + e 1 }
@@ -163650,7 +163742,7 @@ unsafe @ __mp_compute i n → v {
         : ~ i newk 0
         = fi 0
         ~ < fi n {
-            ? & != 0 ( nurl_peek # s g_dce_live fi ) != 0 ( nurl_peek # s g_mp fi ) {
+            ? & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_mp fi ) {
                 : i k ( __mp_fn_clo_kind fi )
                 ? & == k 3 == 0 g_mp_cdrop { = g_mp_cdrop 1 = newk | newk 1 } {}
                 ? & == k 4 == 0 g_mp_cclone { = g_mp_cclone 1 = newk | newk 2 } {}
@@ -163661,8 +163753,8 @@ unsafe @ __mp_compute i n → v {
         ? != 0 newk {
             = fi 0
             ~ < fi n {
-                ? & == 0 ( nurl_peek # s g_mp fi ) != 0 & ( nurl_peek ck fi ) newk {
-                    ( nurl_poke # s g_mp fi 1 )
+                ? & == 0 ( nt_get g_mp fi ) != 0 & ( nt_get ck fi ) newk {
+                    ( nt_set g_mp fi 1 )
                     = again T
                 } {}
                 = fi + fi 1
@@ -163695,7 +163787,7 @@ unsafe @ __jrnl_push_elidable i le i en i rs i re → b {
         ? >= cr 0 {
             : i c ( __mp_callee + + p cr 6 e )
             ? == c -2 { ^ F } {}
-            ? & >= c 0 != 0 ( nurl_peek # s g_mp c ) { ^ F } {}
+            ? & >= c 0 != 0 ( nt_get g_mp c ) { ^ F } {}
             ? & <= c -3 ( __mp_call_panics c ) { ^ F } {}
         } {}
         = p + e 1
@@ -163796,10 +163888,10 @@ unsafe @ __ext_fn_at i s i e → i {
 }
 
 // Queue function `fi` as running inside a recover extent.
-unsafe @ __ext_mark i fi → v {
-    ? | < fi 0 != 0 ( nurl_peek # s g_ext fi ) { ^ v } {}
-    ( nurl_poke # s g_ext fi 1 )
-    ( nurl_poke # s g_ext_q g_ext_qn fi )
+@ __ext_mark i fi → v {
+    ? | < fi 0 != 0 ( nt_get g_ext fi ) { ^ v } {}
+    ( nt_set g_ext fi 1 )
+    ( nt_set g_ext_q g_ext_qn fi )
     = g_ext_qn + g_ext_qn 1
 }
 
@@ -163951,7 +164043,7 @@ unsafe @ __ext_by_sig i n s sig → s {
         = g_ext_sig ( nurl_sym_new )
         : ~ i fi 0
         ~ < fi n {
-            ? & != 0 ( nurl_peek # s g_at fi ) != 0 ( nurl_peek # s g_dce_live fi ) {
+            ? & != 0 ( nurl_peek # s g_at fi ) != 0 ( nt_get g_dce_live fi ) {
                 : s sg ( __ext_fn_sig fi )
                 ( nurl_sym_append_word g_ext_sig sg ( nurl_str_int fi ) )
             } {}
@@ -164142,7 +164234,7 @@ unsafe @ __ext_precise_roots i n → b {
     : ~ i fi 0
     : ~ b ok T
     ~ < fi n {
-        ? != 0 ( nurl_peek # s g_dce_live fi ) {
+        ? != 0 ( nt_get g_dce_live fi ) {
             : i st ( nurl_peek # s g_dce_start fi )
             : i en ( nurl_peek # s g_dce_end fi )
             ? | >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover(` 14 ) 0
@@ -164157,7 +164249,7 @@ unsafe @ __ext_precise_roots i n → b {
     }
     = fi 0
     ~ & ok < fi n {
-        ? != 0 ( nurl_peek # s g_dce_live fi ) {
+        ? != 0 ( nt_get g_dce_live fi ) {
             : i st ( nurl_peek # s g_dce_start fi )
             : i en ( nurl_peek # s g_dce_end fi )
             : ~ i p st
@@ -164216,15 +164308,15 @@ unsafe @ __ext_precise_roots i n → b {
 // whose address is taken counts. `--keep=` roots always do. A module
 // without `main` is a library: any of its functions may be.
 unsafe @ __ext_compute i n b lib → v {
-    = g_ext # i # s ( nurl_zalloc * + n 1 8 )
+    = g_ext ( nt_new + n 1 )
     : ~ i fi 0
     ? lib {
-        ~ < fi n { ( nurl_poke # s g_ext fi 1 ) = fi + fi 1 }
+        ~ < fi n { ( nt_set g_ext fi 1 ) = fi + fi 1 }
         ^ v
     } {}
     : ~ b rec F
     ~ & < fi n ! rec {
-        ? != 0 ( nurl_peek # s g_dce_live fi ) {
+        ? != 0 ( nt_get g_dce_live fi ) {
             : i st ( nurl_peek # s g_dce_start fi )
             : i en ( nurl_peek # s g_dce_end fi )
             // (A lean extent journals only under a sanitized runtime.)
@@ -164238,7 +164330,7 @@ unsafe @ __ext_compute i n b lib → v {
     // (`--no-dce`) scan here.
     : b scanned & != 0 g_dce != 0 ( nurl_str_len ( nurl_sym_get g_dce_map `main` ) )
     = g_at ? scanned g_dce_at # i # s ( nurl_zalloc * + n 1 8 )
-    = g_ext_q # i # s ( nurl_zalloc * + n 1 8 )
+    = g_ext_q ( nt_new + n 1 )
     = g_ext_qn 0
     = g_ext_cc F
     = g_ext_env 0
@@ -164255,7 +164347,7 @@ unsafe @ __ext_compute i n b lib → v {
         ( __ext_index_globals gap st )
         ? ! scanned { ( __ext_refs gap st T ) } {}
         = gap ( nurl_peek # s g_dce_end fi )
-        ? & ! scanned != 0 ( nurl_peek # s g_dce_live fi ) { ( __ext_refs ( __mp_eol st gap ) gap T ) } {}
+        ? & ! scanned != 0 ( nt_get g_dce_live fi ) { ( __ext_refs ( __mp_eol st gap ) gap T ) } {}
         = fi + fi 1
     }
     : i mlen g_ext_mlen
@@ -164274,13 +164366,13 @@ unsafe @ __ext_compute i n b lib → v {
     ? ! ( __ext_precise_roots n ) { ( __ext_mark_all n ) } {}
     : ~ i qh 0
     ~ < qh g_ext_qn {
-        : i cf ( nurl_peek # s g_ext_q qh )
+        : i cf ( nt_get g_ext_q qh )
         = qh + qh 1
         ( __ext_scan_fn n cf )
     }
     ? ! scanned { ( nurl_free # s g_at ) } {}
     = g_at 0
-    ( nurl_free # s g_ext_q ) = g_ext_q 0
+    ( nt_free g_ext_q ) = g_ext_q 0
     ? != 0 g_ext_sig { ( nurl_sym_free g_ext_sig ) = g_ext_sig 0 } {}
     ( nurl_sym_free g_ext_glob ) = g_ext_glob 0
 }
@@ -164339,11 +164431,11 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 // What line [p, e), not a push or a forget, is to __jrnl_slot_elide's
 // search: 5 a call that may panic, 3 a branch, 4 a `ret` / `unreachable`,
 // else 0.
-unsafe @ __jrnl_line_kind i p i e → i {
+@ __jrnl_line_kind i p i e → i {
     : i cr ( __fold_find p e ` call ` 6 1 )
     ? >= cr 0 {
         : i c ( __mp_callee + + p cr 6 e )
-        ? | == c -2 & >= c 0 != 0 ( nurl_peek # s g_mp c ) { ^ 5 } {}
+        ? | == c -2 & >= c 0 != 0 ( nt_get g_mp c ) { ^ 5 } {}
         ? & <= c -3 ( __mp_call_panics c ) { ^ 5 } {}
     } {}
     ? | ( __fold_at p `  br ` 5 ) ( __fold_at p `  switch ` 9 ) { ^ 3 } {}
@@ -164469,12 +164561,12 @@ unsafe @ __jrnl_slot_elide i fi → v {
     // are: __jrnl_line_kind)
     : Buf kind_own @ Buf { # i ( nurl_zalloc * + nl 1 8 ) }
     : *i kind # *i . kind_own p
-    : Buf sid_own @ Buf { # i ( nurl_zalloc * + nl 1 8 ) }  // a push's or forget's slot number
-    : *i sid # *i . sid_own p
-    : Buf seen_own @ Buf { # i ( nurl_zalloc * + nl 1 8 ) }  // the search that last reached a line, + 1
-    : *i seen # *i . seen_own p
-    : Buf todo_own @ Buf { # i ( nurl_alloc * + nl 1 8 ) }  // the search's worklist
-    : *i todo # *i . todo_own p
+    : NTab sid_own @ NTab { ( nt_new + nl 1 ) }  // a push's or forget's slot number
+    : i sid . sid_own h
+    : NTab seen_own @ NTab { ( nt_new + nl 1 ) }  // the search that last reached a line, + 1
+    : i seen . seen_own h
+    : NTab todo_own @ NTab { ( nt_new + nl 1 ) }  // the search's worklist
+    : i todo . todo_own h
     // The pushes and forgets (listed in `todo` for now), and how many lines
     // may open a block.
     : ~ i npf 0
@@ -164491,7 +164583,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
         } {
             ? ( __dce_ident_byte ( __fold_byte p ) ) { = nid + nid 1 } {}
         }
-        ? < kd 6 { = . todo npf k = npf + npf 1 } {}
+        ? < kd 6 { ( nt_set todo npf k ) = npf + npf 1 } {}
         = . kind k kd
         = k + k 1
     }
@@ -164503,7 +164595,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     : ~ i nslots 0
     : ~ i j 0
     ~ < j npf {
-        = k . todo j
+        = k ( nt_get todo j )
         : i ss + . lst k ? == . kind k 1 41 42
         : i e - . lst + k 1 1
         : ~ i se ss
@@ -164515,7 +164607,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
             = nslots + nslots 1
             = . smap + x 2 nslots
         } {}
-        = . sid k - . smap + x 2 1
+        ( nt_set sid k - . smap + x 2 1 )
         = j + j 1
     }
     // label → its line, indexed when a search first follows a branch
@@ -164526,34 +164618,34 @@ unsafe @ __jrnl_slot_elide i fi → v {
     : ~ b indexed F
     // Per slot: 1 while every push of it so far met no call that may panic,
     // 0 once one did.
-    : Buf ok_own @ Buf { # i ( nurl_alloc * + nslots 1 8 ) }
-    : *i ok # *i . ok_own p
+    : NTab ok_own @ NTab { ( nt_new + nslots 1 ) }
+    : i ok . ok_own h
     = j 0
-    ~ < j nslots { = . ok j 1 = j + j 1 }
+    ~ < j nslots { ( nt_set ok j 1 ) = j + j 1 }
     = k 0
     ~ < k nl {
-        : i id . sid k
-        ? & & == . kind k 1 != 0 . ok id ! & > k 1 ( __jrnl_push_none . lst - k 2 . lst - k 1 . lst k - . lst + k 1 1 ) {
+        : i id ( nt_get sid k )
+        ? & & == . kind k 1 != 0 ( nt_get ok id ) ! & > k 1 ( __jrnl_push_none . lst - k 2 . lst - k 1 . lst k - . lst + k 1 1 ) {
             // The search from this push: paths stop at the slot's own forget
             // or push, a ret or an unreachable; a call that may panic, a
             // switch whose arms go on to later lines, a path off the end, or
             // more than 4000 lines keeps the registration.
             : i mark + k 1
             : ~ i nt 1
-            = . todo 0 + k 1
+            ( nt_set todo 0 + k 1 )
             : ~ i steps 0
             : ~ b bad F
             ~ & ! bad > nt 0 {
                 = nt - nt 1
-                : i i . todo nt
+                : i i ( nt_get todo nt )
                 ? >= i nl { = bad T } {
-                    ? != . seen i mark {
-                        = . seen i mark
+                    ? != ( nt_get seen i ) mark {
+                        ( nt_set seen i mark )
                         = steps + steps 1
                         ? == . kind i 6 { = . kind i ( __jrnl_line_kind . lst i - . lst + i 1 1 ) } {}
                         : i kd . kind i
                         ? | > steps 4000 == kd 5 { = bad T } {
-                            ? | & | == kd 1 == kd 2 == . sid i id == kd 4 {} {
+                            ? | & | == kd 1 == kd 2 == ( nt_get sid i ) id == kd 4 {} {
                                 ? == kd 3 {
                                     : i lp . lst i
                                     : i le - . lst + i 1 1
@@ -164571,7 +164663,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
                                                 } {}
                                                 : i at - . lmap + * 3 ( __jrnl_map_at . lmap_own p bcap ns ne ) 2 1
                                                 ? | < at 0 >= nt nl { = bad T } {
-                                                    = . todo nt at
+                                                    ( nt_set todo nt at )
                                                     = nt + nt 1
                                                 }
                                                 = q ne
@@ -164580,7 +164672,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
                                     }
                                 } {
                                     ? >= nt nl { = bad T } {
-                                        = . todo nt + i 1
+                                        ( nt_set todo nt + i 1 )
                                         = nt + nt 1
                                     }
                                 }
@@ -164589,24 +164681,24 @@ unsafe @ __jrnl_slot_elide i fi → v {
                     } {}
                 }
             }
-            ? bad { = . ok id 0 } {}
+            ? bad { ( nt_set ok id 0 ) } {}
         } {}
         = k + k 1
     }
     // Blank the pushes and forgets of every slot that qualified (a slot is
     // numbered only once a push or forget names it; one with no push in
     // this function is left alone).
-    : Buf has_own @ Buf { # i ( nurl_zalloc * + nslots 1 8 ) }
-    : *i has # *i . has_own p
+    : NTab has_own @ NTab { ( nt_new + nslots 1 ) }
+    : i has . has_own h
     = k 0
     ~ < k nl {
-        ? == . kind k 1 { = . has . sid k 1 } {}
+        ? == . kind k 1 { ( nt_set has ( nt_get sid k ) 1 ) } {}
         = k + k 1
     }
     = k 0
     ~ < k nl {
         : i kd . kind k
-        ? & | == kd 1 == kd 2 & != 0 . has . sid k != 0 . ok . sid k {
+        ? & | == kd 1 == kd 2 & != 0 ( nt_get has ( nt_get sid k ) ) != 0 ( nt_get ok ( nt_get sid k ) ) {
             ? == kd 1 { ( __jrnl_blank_jt_stores . lst k - . lst + k 1 1 ) } {}
             ( __jrnl_blank_line . lst k - . lst + k 1 1 )
         } {}
@@ -164623,7 +164715,7 @@ unsafe @ __jrnl_elide i n b lib → v {
     ~ < fi n {
         // A function that never runs inside a recover extent has no use for
         // the journal at all: nothing reads it there.
-        ? & != 0 ( nurl_peek # s g_dce_live fi ) == 0 ( nurl_peek # s g_ext fi ) {
+        ? & != 0 ( nt_get g_dce_live fi ) == 0 ( nt_get g_ext fi ) {
             ( __jrnl_blank_calls fi `  call void @nurl_journal_` 26 )
             ( __jrnl_argxfer_plain fi )
         } {}
@@ -164631,7 +164723,7 @@ unsafe @ __jrnl_elide i n b lib → v {
         // (Asked only of one that may run inside an extent: outside one,
         // every journal call is blanked above already, so these scans and
         // the one below find nothing — each was a pass over the body.)
-        ? & & != 0 ( nurl_peek # s g_dce_live fi ) == 0 ( nurl_peek # s g_mp fi ) != 0 ( nurl_peek # s g_ext fi ) {
+        ? & & != 0 ( nt_get g_dce_live fi ) == 0 ( nt_get g_mp fi ) != 0 ( nt_get g_ext fi ) {
             ( __jrnl_blank_slot_calls fi )
             // (…nor, an env's drop method, the env's block: the runtime
             // frees it as soon as the method returns — __cenv_drop_fns.)
@@ -164639,10 +164731,10 @@ unsafe @ __jrnl_elide i n b lib → v {
         } {}
         // …and one that may panic journals only the bindings a panic can
         // meet.
-        ? & & != 0 ( nurl_peek # s g_dce_live fi ) != 0 ( nurl_peek # s g_mp fi ) != 0 ( nurl_peek # s g_ext fi ) {
+        ? & & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_mp fi ) != 0 ( nt_get g_ext fi ) {
             ( __jrnl_slot_elide fi )
         } {}
-        ? & != 0 ( nurl_peek # s g_dce_live fi ) != 0 ( nurl_peek # s g_ext fi ) {
+        ? & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_ext fi ) {
             : i en ( nurl_peek # s g_dce_end fi )
             : ~ i p ( nurl_peek # s g_dce_start fi )
             ~ < p en {
@@ -164664,11 +164756,11 @@ unsafe @ __jrnl_elide i n b lib → v {
         } {}
         = fi + fi 1
     }
-    ( nurl_free # s g_mp )
+    ( nt_free g_mp )
     = g_mp 0
     ( nurl_sym_free g_mp_rt )
     = g_mp_rt 0
-    ( nurl_free # s g_ext )
+    ( nt_free g_ext )
     = g_ext 0
 }
 
@@ -164737,59 +164829,49 @@ unsafe @ __fold_flag i p i le → i {
     ^ v
 }
 
-unsafe @ __fold_get i r i w → i {
+@ __fold_get i r i w → i {
     ? | < r 0 >= r g_fold_cap { ^ 0 } {}
-    ^ ( nurl_peek # s g_fold_map + * r 6 w )
+    ^ ( nt_get g_fold_map + * r 6 w )
 }
 
 @ __fold_kind i r → i { ^ ( __fold_get r 0 ) }
 
 // Grow the per-register table to hold `r` and remember that `r` was
 // written, so __fold_reset can clear it.
-unsafe @ __fold_touch i r → v {
+@ __fold_touch i r → v {
     ? >= r g_fold_cap {
         : ~ i cap ? == g_fold_cap 0 1024 * g_fold_cap 2
         ~ <= cap r { = cap * cap 2 }
-        : i fresh # i ( nurl_zalloc * cap 48 )
-        ? != g_fold_map 0 {
-            ( memcpy # s fresh # s g_fold_map * g_fold_cap 48 )
-            ( nurl_free # s g_fold_map )
-        } {}
-        = g_fold_map fresh
+        = g_fold_map ( nt_room g_fold_map * cap 6 )
         = g_fold_cap cap
     } {}
     ? >= g_fold_nt g_fold_tcap {
         : i tcap ? == g_fold_tcap 0 256 * g_fold_tcap 2
-        : i fresh # i ( nurl_zalloc * tcap 8 )
-        ? != g_fold_touched 0 {
-            ( memcpy # s fresh # s g_fold_touched * g_fold_nt 8 )
-            ( nurl_free # s g_fold_touched )
-        } {}
-        = g_fold_touched fresh
+        = g_fold_touched ( nt_room g_fold_touched tcap )
         = g_fold_tcap tcap
     } {}
-    ( nurl_poke # s g_fold_touched g_fold_nt r )
+    ( nt_set g_fold_touched g_fold_nt r )
     = g_fold_nt + g_fold_nt 1
 }
 
-unsafe @ __fold_put i r i w i val → v {
+@ __fold_put i r i w i val → v {
     ( __fold_touch r )
-    ( nurl_poke # s g_fold_map + * r 6 w val )
+    ( nt_set g_fold_map + * r 6 w val )
 }
 
-unsafe @ __fold_set i r i kind i a i b → v {
+@ __fold_set i r i kind i a i b → v {
     ( __fold_touch r )
-    ( nurl_poke # s g_fold_map * r 6 kind )
-    ( nurl_poke # s g_fold_map + * r 6 1 a )
-    ( nurl_poke # s g_fold_map + * r 6 2 b )
+    ( nt_set g_fold_map * r 6 kind )
+    ( nt_set g_fold_map + * r 6 1 a )
+    ( nt_set g_fold_map + * r 6 2 b )
 }
 
-unsafe @ __fold_reset → v {
+@ __fold_reset → v {
     ~ > g_fold_nt 0 {
         = g_fold_nt - g_fold_nt 1
-        : i r ( nurl_peek # s g_fold_touched g_fold_nt )
+        : i r ( nt_get g_fold_touched g_fold_nt )
         : ~ i w 0
-        ~ < w 6 { ( nurl_poke # s g_fold_map + * r 6 w 0 ) = w + w 1 }
+        ~ < w 6 { ( nt_set g_fold_map + * r 6 w 0 ) = w + w 1 }
     }
     = g_fold_nf 0
     = g_fold_nj 0
@@ -164799,20 +164881,15 @@ unsafe @ __fold_reset → v {
 }
 
 // Append [a, b] (or [a, b, c]) to a record list, growing it.
-unsafe @ __fold_rec2 i list i n i cap i a i b → i {
+@ __fold_rec2 i list i n i cap i a i b → i {
     : ~ i l list
     ? >= n cap {
         : i ncap ? == cap 0 256 * cap 2
-        : i fresh # i ( nurl_zalloc * ncap 16 )
-        ? != l 0 {
-            ( memcpy # s fresh # s l * n 16 )
-            ( nurl_free # s l )
-        } {}
-        = l fresh
+        = l ( nt_room l * ncap 2 )
         = g_fold_grown ncap
     } { = g_fold_grown cap }
-    ( nurl_poke # s l * n 2 a )
-    ( nurl_poke # s l + * n 2 1 b )
+    ( nt_set l * n 2 a )
+    ( nt_set l + * n 2 1 b )
     ^ l
 }
 
@@ -164823,18 +164900,13 @@ unsafe @ __fold_rec2 i list i n i cap i a i b → i {
 }
 
 // Pass 1's next line ends at `le`: pass 2 walks the same lines.
-unsafe @ __fold_rec_eol i le → v {
+@ __fold_rec_eol i le → v {
     ? >= g_fold_neol g_fold_eolcap {
         : i cap ? == g_fold_eolcap 0 1024 * g_fold_eolcap 2
-        : i fresh # i ( nurl_zalloc * cap 8 )
-        ? != g_fold_eols 0 {
-            ( memcpy # s fresh # s g_fold_eols * g_fold_neol 8 )
-            ( nurl_free # s g_fold_eols )
-        } {}
-        = g_fold_eols fresh
+        = g_fold_eols ( nt_room g_fold_eols cap )
         = g_fold_eolcap cap
     } {}
-    ( nurl_poke # s g_fold_eols g_fold_neol le )
+    ( nt_set g_fold_eols g_fold_neol le )
     = g_fold_neol + g_fold_neol 1
 }
 
@@ -164854,50 +164926,40 @@ unsafe @ __fold_rec_eol i le → v {
 }
 
 // A store of an unknown value, [x, y), not yet known to be live; its index.
-unsafe @ __fold_rec_dstore i x i y → i {
+@ __fold_rec_dstore i x i y → i {
     ? >= g_fold_nds g_fold_dscap {
         : i ncap ? == g_fold_dscap 0 64 * g_fold_dscap 2
-        : i fresh # i ( nurl_zalloc * ncap 24 )
-        ? != g_fold_dstores 0 {
-            ( memcpy # s fresh # s g_fold_dstores * g_fold_nds 24 )
-            ( nurl_free # s g_fold_dstores )
-        } {}
-        = g_fold_dstores fresh
+        = g_fold_dstores ( nt_room g_fold_dstores * ncap 3 )
         = g_fold_dscap ncap
     } {}
-    ( nurl_poke # s g_fold_dstores * g_fold_nds 3 -1 )
-    ( nurl_poke # s g_fold_dstores + * g_fold_nds 3 1 x )
-    ( nurl_poke # s g_fold_dstores + * g_fold_nds 3 2 y )
+    ( nt_set g_fold_dstores * g_fold_nds 3 -1 )
+    ( nt_set g_fold_dstores + * g_fold_nds 3 1 x )
+    ( nt_set g_fold_dstores + * g_fold_nds 3 2 y )
     = g_fold_nds + g_fold_nds 1
     ^ - g_fold_nds 1
 }
 
 // Store k of g_fold_dstores is live: it stores into flag r.
-unsafe @ __fold_dstore_live i k i r → v {
-    ( nurl_poke # s g_fold_dstores * k 3 r )
+@ __fold_dstore_live i k i r → v {
+    ( nt_set g_fold_dstores * k 3 r )
 }
 
 // Flag r is read by a journal registration (see g_fold_jlist).
-unsafe @ __fold_add_jflag i r → v {
+@ __fold_add_jflag i r → v {
     ? >= g_fold_nj g_fold_jcap {
         : i jcap ? == g_fold_jcap 0 64 * g_fold_jcap 2
-        : i fresh # i ( nurl_zalloc * jcap 8 )
-        ? != g_fold_jlist 0 {
-            ( memcpy # s fresh # s g_fold_jlist * g_fold_nj 8 )
-            ( nurl_free # s g_fold_jlist )
-        } {}
-        = g_fold_jlist fresh
+        = g_fold_jlist ( nt_room g_fold_jlist jcap )
         = g_fold_jcap jcap
     } {}
-    ( nurl_poke # s g_fold_jlist g_fold_nj r )
+    ( nt_set g_fold_jlist g_fold_nj r )
     = g_fold_nj + g_fold_nj 1
     = g_fold_jdirty T
 }
 
 // A call: every journaled flag's pending store may be read by a drain.
-unsafe @ __fold_commit_jflags → v {
+@ __fold_commit_jflags → v {
     : ~ i i 0
-    ~ < i g_fold_nj { ( __fold_commit ( nurl_peek # s g_fold_jlist i ) ) = i + i 1 }
+    ~ < i g_fold_nj { ( __fold_commit ( nt_get g_fold_jlist i ) ) = i + i 1 }
     = g_fold_jdirty F
 }
 
@@ -164928,18 +164990,13 @@ unsafe @ __fold_commit_jflags → v {
     ^ - fe q
 }
 
-unsafe @ __fold_add_flag i r → v {
+@ __fold_add_flag i r → v {
     ? >= g_fold_nf g_fold_fcap {
         : i fcap ? == g_fold_fcap 0 64 * g_fold_fcap 2
-        : i fresh # i ( nurl_zalloc * fcap 8 )
-        ? != g_fold_flist 0 {
-            ( memcpy # s fresh # s g_fold_flist * g_fold_nf 8 )
-            ( nurl_free # s g_fold_flist )
-        } {}
-        = g_fold_flist fresh
+        = g_fold_flist ( nt_room g_fold_flist fcap )
         = g_fold_fcap fcap
     } {}
-    ( nurl_poke # s g_fold_flist g_fold_nf r )
+    ( nt_set g_fold_flist g_fold_nf r )
     = g_fold_nf + g_fold_nf 1
     ( __fold_put r 3 1 )
 }
@@ -164954,11 +165011,11 @@ unsafe @ __fold_add_flag i r → v {
     } {}
 }
 
-unsafe @ __fold_commit_all → v {
+@ __fold_commit_all → v {
     // No flag store since the last commit: none is pending.
     ? ! g_fold_adirty { ^ v } {}
     : ~ i i 0
-    ~ < i g_fold_nf { ( __fold_commit ( nurl_peek # s g_fold_flist i ) ) = i + i 1 }
+    ~ < i g_fold_nf { ( __fold_commit ( nt_get g_fold_flist i ) ) = i + i 1 }
     = g_fold_adirty F
 }
 
@@ -165395,28 +165452,28 @@ unsafe @ __fold_value_line i ls i le → v {
 
 // After a round: settle the flags, and fold the loads of the constant
 // ones. How many loads folded — a new constant can settle another flag.
-unsafe @ __fold_settle_flags → i {
+@ __fold_settle_flags → i {
     ( __fold_commit_all )
     // The first round: keep each flag's state and the bits no later round
     // can change (constant stores, reads), for __fold_replay.
     ? g_fold_rec {
         ? > * g_fold_nf 2 g_fold_fscap {
-            ? != g_fold_fsave 0 { ( nurl_free # s g_fold_fsave ) } {}
+            ? != g_fold_fsave 0 { ( nt_free g_fold_fsave ) } {}
             = g_fold_fscap + * g_fold_nf 2 64
-            = g_fold_fsave # i ( nurl_alloc * g_fold_fscap 8 )
+            = g_fold_fsave ( nt_new g_fold_fscap )
         } {}
         : ~ i j 0
         ~ < j g_fold_nf {
-            : i fr ( nurl_peek # s g_fold_flist j )
-            ( nurl_poke # s g_fold_fsave * j 2 ( __fold_get fr 3 ) )
-            ( nurl_poke # s g_fold_fsave + * j 2 1 & ( __fold_get fr 4 ) 11 )
+            : i fr ( nt_get g_fold_flist j )
+            ( nt_set g_fold_fsave * j 2 ( __fold_get fr 3 ) )
+            ( nt_set g_fold_fsave + * j 2 1 & ( __fold_get fr 4 ) 11 )
             = j + j 1
         }
     } {}
     : ~ i i 0
     : ~ i nconst 0
     ~ < i g_fold_nf {
-        : i r ( nurl_peek # s g_fold_flist i )
+        : i r ( nt_get g_fold_flist i )
         ? == 1 ( __fold_get r 3 ) {
             : i seen & ( __fold_get r 4 ) 7
             ? == seen 1 { ( __fold_put r 3 3 ) = nconst + nconst 1 } {}
@@ -165431,9 +165488,9 @@ unsafe @ __fold_settle_flags → i {
     : ~ i folded 0
     : ~ i k 0
     ~ < k g_fold_nld {
-        : i r ( nurl_peek # s g_fold_loads * k 2 )
+        : i r ( nt_get g_fold_loads * k 2 )
         ? == 0 ( __fold_kind r ) {
-            : i fs ( __fold_get ( nurl_peek # s g_fold_loads + * k 2 1 ) 3 )
+            : i fs ( __fold_get ( nt_get g_fold_loads + * k 2 1 ) 3 )
             ? & >= fs 3 <= fs 4 { ( __fold_set r 1 - fs 3 0 ) = folded + folded 1 } {}
         } {}
         = k + k 1
@@ -165444,25 +165501,25 @@ unsafe @ __fold_settle_flags → i {
 // A round after the first: the flags as the first round left them, the
 // lines whose value can change re-evaluated in order, and each live store
 // of a value the first round did not know read again.
-unsafe @ __fold_replay → v {
+@ __fold_replay → v {
     : ~ i i 0
     ~ < i g_fold_nf {
-        : i r ( nurl_peek # s g_fold_flist i )
-        ( __fold_put r 3 ( nurl_peek # s g_fold_fsave * i 2 ) )
-        ( __fold_put r 4 ( nurl_peek # s g_fold_fsave + * i 2 1 ) )
+        : i r ( nt_get g_fold_flist i )
+        ( __fold_put r 3 ( nt_get g_fold_fsave * i 2 ) )
+        ( __fold_put r 4 ( nt_get g_fold_fsave + * i 2 1 ) )
         ( __fold_put r 5 0 )
         = i + i 1
     }
     : ~ i k 0
     ~ < k g_fold_nrl {
-        ( __fold_value_line ( nurl_peek # s g_fold_rlines * k 2 ) ( nurl_peek # s g_fold_rlines + * k 2 1 ) )
+        ( __fold_value_line ( nt_get g_fold_rlines * k 2 ) ( nt_get g_fold_rlines + * k 2 1 ) )
         = k + k 1
     }
     = k 0
     ~ < k g_fold_nds {
-        : i f ( nurl_peek # s g_fold_dstores * k 3 )
+        : i f ( nt_get g_fold_dstores * k 3 )
         ? >= f 0 {
-            ( __fold_operand ( nurl_peek # s g_fold_dstores + * k 3 1 ) ( nurl_peek # s g_fold_dstores + * k 3 2 ) T )
+            ( __fold_operand ( nt_get g_fold_dstores + * k 3 1 ) ( nt_get g_fold_dstores + * k 3 2 ) T )
             : i bits ? == g_fold_k 1 ? == g_fold_x 1 2 1 ? ( __fold_loaded_from f ) 0 4
             ( __fold_put f 4 | ( __fold_get f 4 ) bits )
         } {}
@@ -165822,7 +165879,7 @@ unsafe @ __fold_zeroes_next i ls i le → b {
     ( __ir_write_range run en part )
 }
 
-unsafe @ __ir_fold_range i st i en i part → v {
+@ __ir_fold_range i st i en i part → v {
     ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
         ( __vctl_write_range st en part ) ^ v
     } {}
@@ -165861,7 +165918,7 @@ unsafe @ __ir_fold_range i st i en i part → v {
     : ~ i p st
     : ~ i k 0
     ~ < p en {
-        : i le ( nurl_peek # s g_fold_eols k )
+        : i le ( nt_get g_fold_eols k )
         = k + k 1
         ? >= le en { ( __fold_put_range p en part 0 ) = p en } {
             ? & != 0 ( nurl_str_len g_vctl_as ) ( __vctl_loop_entry p le ) {
@@ -166379,14 +166436,14 @@ unsafe @ __ir_fold_range i st i en i part → v {
 @ __wp_loop_end i p → b { ^ | ( __fold_at p `loop_exit_` 10 ) ( __fold_at p `foreach_exit_` 13 ) }
 
 unsafe @ __wp_find_big i n → v {
-    = g_wp_big # i # s ( nurl_zalloc * + n 1 8 )
+    = g_wp_big ( nt_new + n 1 )
     : ~ b any F
     : ~ i fi 0
     ~ < fi n {
         : i st ( nurl_peek # s g_dce_start fi )
         : i en ( nurl_peek # s g_dce_end fi )
         // (No line of a call or a store is shorter than eight bytes.)
-        ? & != 0 ( nurl_peek # s g_dce_live fi ) > - en st * 8 WHOLE_BIG {
+        ? & != 0 ( nt_get g_dce_live fi ) > - en st * 8 WHOLE_BIG {
             : i hl - ( __mp_eol st en ) st
             : s hd # s + g_dce_mod st
             ? & < ( nurl_memmem_range hd hl `alwaysinline` 12 ) 0 < ( nurl_memmem_range hd hl `@_nurl_main(` 12 ) 0 {
@@ -166398,14 +166455,14 @@ unsafe @ __wp_find_big i n → v {
                     = lines + lines 1
                     = p + ( __mp_eol p en ) 1
                 }
-                ? & loops >= lines WHOLE_BIG { ( nurl_poke # s g_wp_big fi 1 ) = any T } {}
+                ? & loops >= lines WHOLE_BIG { ( nt_set g_wp_big fi 1 ) = any T } {}
             } {}
         } {}
         = fi + fi 1
     }
     = fi ? any 0 n
     ~ < fi n {
-        ? != 0 ( nurl_peek # s g_dce_live fi ) { ( __wp_loop_calls ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) ) } {}
+        ? != 0 ( nt_get g_dce_live fi ) { ( __wp_loop_calls ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) ) } {}
         = fi + fi 1
     }
 }
@@ -166433,7 +166490,7 @@ unsafe @ __wp_loop_calls i st i en → v {
                     = . mp par # u 0
                     : i to ( nurl_sym_int g_dce_map # s + g_dce_mod nm )
                     = . mp par sv
-                    ? >= to 0 { ( nurl_poke # s g_wp_big to 0 ) } {}
+                    ? >= to 0 { ( nt_set g_wp_big to 0 ) } {}
                 } {}
             } {}
         }
@@ -166656,11 +166713,11 @@ unsafe @ __ir_write_function i st i en i part → v {
 
 // Write type line `k` into the new module, after the types it names.
 unsafe @ __tf_emit i mp i k → v {
-    ? != 0 ( nurl_peek # s g_tf_state k ) { ^ v } {}
-    ( nurl_poke # s g_tf_state k 1 )
+    ? != 0 ( nt_get g_tf_state k ) { ^ v } {}
+    ( nt_set g_tf_state k 1 )
     : *u m # *u # s mp
-    : i en ( nurl_peek # s g_tf_en k )
-    : ~ i p ( nurl_peek # s g_tf_body k )
+    : i en ( nt_get g_tf_en k )
+    : ~ i p ( nt_get g_tf_body k )
     ~ < p en {
         ? != & # i . m p 255 37 { = p + p 1 } {  // '%'
             : ~ i q + p 1
@@ -166675,10 +166732,10 @@ unsafe @ __tf_emit i mp i k → v {
             = p q
         }
     }
-    : i st ( nurl_peek # s g_tf_st k )
+    : i st ( nt_get g_tf_st k )
     ( memcpy # s + g_tf_out g_tf_olen # s + mp st - en st )
     = g_tf_olen + g_tf_olen - en st
-    ( nurl_poke # s g_tf_state k 2 )
+    ( nt_set g_tf_state k 2 )
 }
 
 // The module with every type definition moved to the top, in place: the
@@ -166690,9 +166747,9 @@ unsafe @ __tf_emit i mp i k → v {
 unsafe @ __tf_record i mp i st i en i k → i {
     : i eq ( nurl_memmem_range # s + mp st - en st ` = type ` 8 )
     ? < eq 0 { ^ k } {}
-    ( nurl_poke # s g_tf_st k st )
-    ( nurl_poke # s g_tf_en k en )
-    ( nurl_poke # s g_tf_body k + + st eq 8 )
+    ( nt_set g_tf_st k st )
+    ( nt_set g_tf_en k en )
+    ( nt_set g_tf_body k + + st eq 8 )
     : *u m # *u # s mp
     : i ne + st eq
     : u sv . m ne
@@ -166760,10 +166817,10 @@ unsafe @ __types_first s mod i mlen → v {
         ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) = g_rv_tyn 0 } {}
         ^
     } {}
-    = g_tf_st # i # s ( nurl_zalloc * n 8 )
-    = g_tf_en # i # s ( nurl_zalloc * n 8 )
-    = g_tf_body # i # s ( nurl_zalloc * n 8 )
-    = g_tf_state # i # s ( nurl_zalloc * n 8 )
+    = g_tf_st ( nt_new n )
+    = g_tf_en ( nt_new n )
+    = g_tf_body ( nt_new n )
+    = g_tf_state ( nt_new n )
     = g_tf_map ( nurl_sym_new )
     : ~ i k 0
     ? at0 { = k ( __tf_record mp 0 ( __tf_eol mp mlen 0 ) k ) } {}
@@ -166780,7 +166837,7 @@ unsafe @ __types_first s mod i mlen → v {
         // so they come to `tl` bytes. A `Buf` releases it.
         : ~ i tl 0
         : ~ i ti 0
-        ~ < ti k { = tl + tl - ( nurl_peek # s g_tf_en ti ) ( nurl_peek # s g_tf_st ti ) = ti + ti 1 }
+        ~ < ti k { = tl + tl - ( nt_get g_tf_en ti ) ( nt_get g_tf_st ti ) = ti + ti 1 }
         : Buf types_own @ Buf { # i ( nurl_alloc + tl 1 ) }
         = g_tf_out . types_own p
         = g_tf_olen 0
@@ -166798,12 +166855,12 @@ unsafe @ __types_first s mod i mlen → v {
         = ti k
         ~ > ti 0 {
             = ti - ti 1
-            : i en ( nurl_peek # s g_tf_en ti )
+            : i en ( nt_get g_tf_en ti )
             ? > from en {
                 = dend - dend - from en
                 ( nurl_memmove # s + mp dend # s + mp en - from en )
             } {}
-            = from ( nurl_peek # s g_tf_st ti )
+            = from ( nt_get g_tf_st ti )
         }
         ? > from head {
             = dend - dend - from head
@@ -166812,10 +166869,10 @@ unsafe @ __types_first s mod i mlen → v {
         // …and the type lines between the banner and the rest.
         ( memcpy # s + mp head # s g_tf_out tl )
     } {}
-    ( nurl_free # s g_tf_st )
-    ( nurl_free # s g_tf_en )
-    ( nurl_free # s g_tf_body )
-    ( nurl_free # s g_tf_state )
+    ( nt_free g_tf_st )
+    ( nt_free g_tf_en )
+    ( nt_free g_tf_body )
+    ( nt_free g_tf_state )
     // (The names stay for the loops the writer copies: __rv_is_type.)
     ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) } {}
     = g_rv_tyn g_tf_map
@@ -166873,9 +166930,9 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
     = g_dce_n n
-    = g_dce_live # i # s ( nurl_zalloc * n 8 )
-    = g_dce_at # i # s ( nurl_zalloc * n 8 )
-    = g_dce_queue # i # s ( nurl_zalloc * n 8 )
+    = g_dce_live ( nt_new n )
+    = g_dce_at ( nt_new n )
+    = g_dce_queue ( nt_new n )
     = g_dce_map ( nurl_sym_new )
     = g_dce_qn 0
     = g_dce_dotfn F
@@ -166914,7 +166971,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : i sweep ? & & != 0 g_dce != 0 ( nurl_str_len mainent ) ! g_dce_unw_pass 1 0
     ? == 0 sweep {
         : ~ i li 0
-        ~ < li n { ( nurl_poke # s g_dce_live li 1 ) = li + li 1 }
+        ~ < li n { ( nt_set g_dce_live li 1 ) = li + li 1 }
     } {
         = g_dce_defer_jrnl 1
         ( __dce_mark_name `main` )
@@ -166948,7 +167005,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         // Transitive closure over the worklist.
         : ~ i qh 0
         ~ < qh g_dce_qn {
-            : i fi ( nurl_peek # s g_dce_queue qh )
+            : i fi ( nt_get g_dce_queue qh )
             ( __dce_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
             = qh + qh 1
         }
@@ -166957,7 +167014,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     ? g_dce_unw_pass {
         ( __mp_compute n )
         ( resolve_unw_refills )
-        ( nurl_free # s g_mp ) = g_mp 0
+        ( nt_free g_mp ) = g_mp 0
         ( nurl_sym_free g_mp_rt ) = g_mp_rt 0
         ( dce_free )
         ^ v
@@ -166974,9 +167031,9 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         : i st ( nurl_peek # s g_dce_start ei )
         : i en ( nurl_peek # s g_dce_end ei )
         ? g_whole_on { ( __wp_print_range pos st ) } { ( __dce_print_range pos st ) }
-        ? != 0 ( nurl_peek # s g_dce_live ei ) {
+        ? != 0 ( nt_get g_dce_live ei ) {
             ? g_whole_on {
-                = g_wp_apart != 0 ( nurl_peek # s g_wp_big ei )
+                = g_wp_apart != 0 ( nt_get g_wp_big ei )
                 ( __wp_write_function st en )
             } { ( __ir_write_function st en 0 ) }
         } {}
@@ -166984,7 +167041,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         = ei + ei 1
     }
     ? g_whole_on { ( __wp_print_range pos mlen ) } { ( __dce_print_range pos mlen ) }
-    ? g_whole_on { ( nurl_free # s g_wp_big ) = g_wp_big 0 = g_wp_apart F } {}
+    ? g_whole_on { ( nt_free g_wp_big ) = g_wp_big 0 = g_wp_apart F } {}
     = g_whole_on F
     // `--split` is ADDITIVE: stdout still carries the whole module, so
     // the `.ll` artifact and everything that reads it — `--emit-ir`,
@@ -167047,10 +167104,10 @@ unsafe @ __dce_emit_module s mod i mlen → v {
 unsafe @ dce_free → v {
     ( nurl_free # s g_dce_start )
     ( nurl_free # s g_dce_end )
-    ( nurl_free # s g_dce_live )
-    ( nurl_free # s g_dce_at ) = g_dce_at 0
+    ( nt_free g_dce_live )
+    ( nt_free g_dce_at ) = g_dce_at 0
     ( nurl_free # s g_dce_idb ) = g_dce_idb 0
-    ( nurl_free # s g_dce_queue )
+    ( nt_free g_dce_queue )
     ( nurl_sym_free g_dce_map )
     ? != g_fold_flags 0 { ( nurl_sym_free g_fold_flags ) = g_fold_flags 0 } {}
     = g_dce_start 0
@@ -167389,7 +167446,7 @@ unsafe @ __sp_declare_fn i st i en i ei → v {
     // Only a header that names one can be rewritten: the rest, nearly
     // every function, are declared from their `define` line with no copy
     // of it, as before.)
-    : i k0 ( nurl_peek # s g_sp_bsvk ei )
+    : i k0 ( nt_get g_sp_bsvk ei )
     ? == k0 1 { ( __sp_declare st en ) ^ v } {}
     ? == k0 0 {
         : i le ( __sp_line_end st en )
@@ -167397,11 +167454,11 @@ unsafe @ __sp_declare_fn i st i en i ei → v {
         : ~ s low ``
         ? ( __bsv_names hv 0 - le st ) { = low ( __bsv_hdr ( __span_dup # s g_dce_mod st le ) ) } {}
         ? == 0 ( nurl_str_len low ) {
-            ( nurl_poke # s g_sp_bsvk ei 1 )
+            ( nt_set g_sp_bsvk ei 1 )
             ( __sp_declare st en )
             ^ v
         } {}
-        ( nurl_poke # s g_sp_bsvk ei 2 )
+        ( nt_set g_sp_bsvk ei 2 )
         ? == g_sp_bsvh 0 { = g_sp_bsvh ( nurl_sym_new ) } {}
         ( nurl_sym_def g_sp_bsvh ( nurl_str_int ei ) low )
     } {}
@@ -167513,14 +167570,14 @@ unsafe @ __sp_close → v {
 : ~ i g_sp_pqn 0  // worklist length
 
 // Pin the live function called `nm` and queue its body for scanning.
-unsafe @ __sp_pin_name s nm → v {
+@ __sp_pin_name s nm → v {
     : s ent ( nurl_sym_get g_dce_map nm )
     ? == 0 ( nurl_str_len ent ) { ^ v } {}
     : i idx ( nurl_str_to_int ent )
-    ? == 0 ( nurl_peek # s g_dce_live idx ) { ^ v } {}
-    ? != 0 ( nurl_peek # s g_sp_pin idx ) { ^ v } {}
-    ( nurl_poke # s g_sp_pin idx 1 )
-    ( nurl_poke # s g_sp_pq g_sp_pqn idx )
+    ? == 0 ( nt_get g_dce_live idx ) { ^ v } {}
+    ? != 0 ( nt_get g_sp_pin idx ) { ^ v } {}
+    ( nt_set g_sp_pin idx 1 )
+    ( nt_set g_sp_pq g_sp_pqn idx )
     = g_sp_pqn + g_sp_pqn 1
 }
 
@@ -167548,8 +167605,8 @@ unsafe @ __sp_pin_scan i from i to → v {
 // both clones — and everything they reach. Returns the pinned bytes; a
 // `linkonce_odr` body goes to every part anyway and is not counted.
 unsafe @ __sp_pin_simd i n → i {
-    = g_sp_pin # i # s ( nurl_zalloc * n 8 )
-    = g_sp_pq # i # s ( nurl_zalloc * n 8 )
+    = g_sp_pin ( nt_new n )
+    = g_sp_pq ( nt_new n )
     = g_sp_pqn 0
     : s names ( nurl_str_cat g_simd_fns `` )
     : i names_n ( nurl_str_len names )
@@ -167563,7 +167620,7 @@ unsafe @ __sp_pin_simd i n → i {
     }
     : ~ i qh 0
     ~ < qh g_sp_pqn {
-        : i fi ( nurl_peek # s g_sp_pq qh )
+        : i fi ( nt_get g_sp_pq qh )
         ( __sp_pin_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
         = qh + qh 1
     }
@@ -167571,7 +167628,7 @@ unsafe @ __sp_pin_simd i n → i {
     : ~ i bytes 0
     : ~ i fi 0
     ~ < fi n {
-        ? != 0 ( nurl_peek # s g_sp_pin fi ) {
+        ? != 0 ( nt_get g_sp_pin fi ) {
             : i st ( nurl_peek # s g_dce_start fi )
             ? == 0 ( nurl_str_starts # s + # i mp st `define linkonce_odr ` )
             { = bytes + bytes - ( nurl_peek # s g_dce_end fi ) st } {}
@@ -167581,9 +167638,9 @@ unsafe @ __sp_pin_simd i n → i {
     ^ bytes
 }
 
-unsafe @ __sp_pin_free → v {
-    ? != 0 g_sp_pin { ( nurl_free # s g_sp_pin ) = g_sp_pin 0 } {}
-    ? != 0 g_sp_pq { ( nurl_free # s g_sp_pq ) = g_sp_pq 0 } {}
+@ __sp_pin_free → v {
+    ? != 0 g_sp_pin { ( nt_free g_sp_pin ) = g_sp_pin 0 } {}
+    ? != 0 g_sp_pq { ( nt_free g_sp_pq ) = g_sp_pq 0 } {}
     = g_sp_pqn 0
 }
 
@@ -167612,9 +167669,9 @@ unsafe @ __sp_rep_scan i from i to i k → v {
                 = . mp q sv
                 ? != 0 ( nurl_str_len ent ) {
                     : i idx ( nurl_str_to_int ent )
-                    ? & != 0 ( nurl_peek # s g_split_rep idx ) != k ( nurl_peek # s g_split_part idx ) {
-                        : i m ( nurl_peek # s g_split_repmask idx )
-                        ? == 0 & m bit { ( nurl_poke # s g_split_repmask idx | m bit ) = g_sp_rchg 1 } {}
+                    ? & != 0 ( nt_get g_split_rep idx ) != k ( nt_get g_split_part idx ) {
+                        : i m ( nt_get g_split_repmask idx )
+                        ? == 0 & m bit { ( nt_set g_split_repmask idx | m bit ) = g_sp_rchg 1 } {}
                     } {}
                 } {}
                 = p q
@@ -167629,7 +167686,7 @@ unsafe @ __sp_rep_scan i from i to i k → v {
 unsafe @ __sp_rep_masks i n → v {
     : ~ i fi 0
     ~ < fi n {
-        : i pk ( nurl_peek # s g_split_part fi )
+        : i pk ( nt_get g_split_part fi )
         ? < pk g_split_n { ( __sp_rep_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) pk ) } {}
         = fi + fi 1
     }
@@ -167638,7 +167695,7 @@ unsafe @ __sp_rep_masks i n → v {
         = g_sp_rchg 0
         = fi 0
         ~ < fi n {
-            : i m ( nurl_peek # s g_split_repmask fi )
+            : i m ( nt_get g_split_repmask fi )
             ? != 0 m {
                 : ~ i k 0
                 ~ < k g_split_n {
@@ -167667,22 +167724,22 @@ unsafe @ __sp_rep_masks i n → v {
 // g_split_n shrinks to the parts in use — renumbering g_split_part's
 // markers for "dropped" (g_split_n) and "every part" (g_split_n + 1)
 // with it.
-unsafe @ __sp_compact i n i last i simd_part i pinned → v {
+@ __sp_compact i n i last i simd_part i pinned → v {
     : i old g_split_n
     : i grp ? & > pinned 0 > simd_part last + last 1 -1
     : i want ? >= grp 0 + grp 1 + last 1
     ? >= want old { ^ v } {}
     : ~ i fi 0
     ~ < fi n {
-        : i pk ( nurl_peek # s g_split_part fi )
-        ? == pk old { ( nurl_poke # s g_split_part fi want ) } {
-            ? == pk + old 1 { ( nurl_poke # s g_split_part fi + want 1 ) } {
-                ? == pk simd_part { ( nurl_poke # s g_split_part fi grp ) } {}
+        : i pk ( nt_get g_split_part fi )
+        ? == pk old { ( nt_set g_split_part fi want ) } {
+            ? == pk + old 1 { ( nt_set g_split_part fi + want 1 ) } {
+                ? == pk simd_part { ( nt_set g_split_part fi grp ) } {}
             }
         }
         = fi + fi 1
     }
-    ? >= grp 0 { ( nurl_poke # s g_split_fill grp ( nurl_peek # s g_split_fill simd_part ) ) } {}
+    ? >= grp 0 { ( nt_set g_split_fill grp ( nt_get g_split_fill simd_part ) ) } {}
     = g_split_n want
 }
 
@@ -167694,7 +167751,7 @@ unsafe @ __sp_live_bytes i n i mlen → i {
     : ~ i live mlen
     : ~ i li 0
     ~ < li n {
-        ? == 0 ( nurl_peek # s g_dce_live li )
+        ? == 0 ( nt_get g_dce_live li )
         { = live - live - ( nurl_peek # s g_dce_end li ) ( nurl_peek # s g_dce_start li ) }
         {}
         = li + li 1
@@ -167720,9 +167777,9 @@ unsafe @ split_emit_module i n i mlen → v {
     : ~ i li 0
     ~ < li n {
         : i ls ( nurl_peek # s g_dce_start li )
-        ? & != 0 ( nurl_peek # s g_dce_live li ) == 0 ( nurl_str_starts # s + # i mp ls `define linkonce_odr ` ) {
+        ? & != 0 ( nt_get g_dce_live li ) == 0 ( nurl_str_starts # s + # i mp ls `define linkonce_odr ` ) {
             : ~ i lp 0
-            ? != 0 g_sp_pin { = lp ( nurl_peek # s g_sp_pin li ) } {}
+            ? != 0 g_sp_pin { = lp ( nt_get g_sp_pin li ) } {}
             ? == 0 lp { = shared + shared - ( nurl_peek # s g_dce_end li ) ls } {}
         } {}
         = li + li 1
@@ -167743,11 +167800,11 @@ unsafe @ split_emit_module i n i mlen → v {
         = extra 0
     } {}
     : i simd_part - g_split_n 1
-    = g_split_part # i # s ( nurl_zalloc * n 8 )
-    = g_sp_bsvk # i # s ( nurl_zalloc * n 8 )
-    = g_split_rep # i # s ( nurl_zalloc * n 8 )
-    = g_split_repmask # i # s ( nurl_zalloc * n 8 )
-    = g_split_fill # i # s ( nurl_zalloc * g_split_n 8 )
+    = g_split_part ( nt_new n )
+    = g_sp_bsvk ( nt_new n )
+    = g_split_rep ( nt_new n )
+    = g_split_repmask ( nt_new n )
+    = g_split_fill ( nt_new g_split_n )
     = g_split_priv ( nurl_sym_new )
     // Cut the rest of the function sequence into CONTIGUOUS runs of
     // about `target` bytes each — not round-robin, and not
@@ -167774,22 +167831,22 @@ unsafe @ split_emit_module i n i mlen → v {
     ~ < fi n {
         : i st ( nurl_peek # s g_dce_start fi )
         : i en ( nurl_peek # s g_dce_end fi )
-        ? == 0 ( nurl_peek # s g_dce_live fi )
-        { ( nurl_poke # s g_split_part fi g_split_n ) }
+        ? == 0 ( nt_get g_dce_live fi )
+        { ( nt_set g_split_part fi g_split_n ) }
         { ? != 0 ( nurl_str_starts # s + # i mp st `define linkonce_odr ` )
-            { ( nurl_poke # s g_split_part fi + g_split_n 1 ) }
+            { ( nt_set g_split_part fi + g_split_n 1 ) }
             {  // (`&` evaluates both operands, so the array is tested first.)
                 : ~ i pin 0
-                ? != 0 g_sp_pin { = pin ( nurl_peek # s g_sp_pin fi ) } {}
+                ? != 0 g_sp_pin { = pin ( nt_get g_sp_pin fi ) } {}
                 ? != 0 pin {
-                    ( nurl_poke # s g_split_part fi simd_part )
-                    ( nurl_poke # s g_split_fill simd_part + ( nurl_peek # s g_split_fill simd_part ) - en st )
+                    ( nt_set g_split_part fi simd_part )
+                    ( nt_set g_split_fill simd_part + ( nt_get g_split_fill simd_part ) - en st )
                     // (The small helpers that a marked function reaches - slice_at, a
                     // Vec's length - are every other function's too: copied as any
                     // small one is. Left to this part alone they stayed calls in all
                     // the others, and a program over checked slices ran 1.4 times
                     // slower for a `simd` function anywhere in it, AGORA-2003.)
-                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ? ( __sp_marked st en ) {} { ( nurl_poke # s g_split_rep fi 1 ) } } {}
+                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ? ( __sp_marked st en ) {} { ( nt_set g_split_rep fi 1 ) } } {}
                 } {
                     : i sz - en st
                     ? & & > acc 0 < cur - run_parts 1 > - + acc sz target - target acc {
@@ -167797,11 +167854,11 @@ unsafe @ split_emit_module i n i mlen → v {
                         = acc 0
                         = target ( __sp_target rem extra - run_parts cur )
                     } {}
-                    ( nurl_poke # s g_split_part fi cur )
-                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ( nurl_poke # s g_split_rep fi 1 ) } {}
+                    ( nt_set g_split_part fi cur )
+                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ( nt_set g_split_rep fi 1 ) } {}
                     = acc + acc sz
                     = rem - rem sz
-                    ( nurl_poke # s g_split_fill cur + ( nurl_peek # s g_split_fill cur ) - en st )
+                    ( nt_set g_split_fill cur + ( nt_get g_split_fill cur ) - en st )
                 } } }
         = fi + fi 1
     }
@@ -167830,10 +167887,10 @@ unsafe @ split_emit_module i n i mlen → v {
     ( __sp_scan_modscope gap mlen )
     : ~ i si 0
     ~ < si n {
-        : i pk ( nurl_peek # s g_split_part si )
+        : i pk ( nt_get g_split_part si )
         // A copied function's literals go wherever the copies do, and so do
         // those of one every part holds (`linkonce_odr`).
-        : i owner ? | > pk g_split_n != 0 ( nurl_peek # s g_split_rep si ) g_split_n pk
+        : i owner ? | > pk g_split_n != 0 ( nt_get g_split_rep si ) g_split_n pk
         ? != pk g_split_n
         { ( __sp_scan_refs ( nurl_peek # s g_dce_start si )
             ( nurl_peek # s g_dce_end si ) owner ) }
@@ -167850,11 +167907,11 @@ unsafe @ split_emit_module i n i mlen → v {
             : i st ( nurl_peek # s g_dce_start ei )
             : i en ( nurl_peek # s g_dce_end ei )
             ( __sp_emit_gap pos st k )
-            : i pk ( nurl_peek # s g_split_part ei )
+            : i pk ( nt_get g_split_part ei )
             ? | == pk k == pk + g_split_n 1
             { ( __ir_write_function st en 1 ) }
             { ? != pk g_split_n {
-                    ? != 0 & ( nurl_peek # s g_split_repmask ei ) << 1 k {
+                    ? != 0 & ( nt_get g_split_repmask ei ) << 1 k {
                         // `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`
                         ( __sp_puts `define linkonce_odr ` )
                         ( __ir_write_function + st 7 en 1 )
@@ -167868,12 +167925,12 @@ unsafe @ split_emit_module i n i mlen → v {
         = k + k 1
     }
     ? != g_sp_bsvh 0 { ( nurl_sym_free g_sp_bsvh ) = g_sp_bsvh 0 } {}
-    ( nurl_free # s g_sp_bsvk )
+    ( nt_free g_sp_bsvk )
     = g_sp_bsvk 0
-    ( nurl_free # s g_split_part )
-    ( nurl_free # s g_split_rep )
-    ( nurl_free # s g_split_repmask )
-    ( nurl_free # s g_split_fill )
+    ( nt_free g_split_part )
+    ( nt_free g_split_rep )
+    ( nt_free g_split_repmask )
+    ( nt_free g_split_fill )
     ( nurl_sym_free g_split_priv )
     = g_split_part 0
     = g_split_rep 0
