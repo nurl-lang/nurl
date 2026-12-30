@@ -29,12 +29,9 @@
 //   diff build/nurlc.ll build/nurlc2.ll
 
 // ── Token type constants (must match runtime.c §5) ────────────────
-// The core IR builder's tables are Vecs (AGORA-905).
 $ `stdlib/core/vec.nu`
 // (a line's bytes read in O(1): __wide_align_at)
 $ `stdlib/core/slice.nu`
-// (a builder's tables set aside without a copy: __ct_push_tables)
-$ `stdlib/core/mem.nu`
 // (a source read whole, a NUL byte in it refused: compiler_read_source)
 $ `stdlib/std/source.nu`
 
@@ -228,6 +225,49 @@ unsafe @ nt_free i t → v {
     = g_nt_idle t
 }
 
+// How many numbers `t` has room for; 0 where it is none.
+// SAFETY: see nt_*, above.
+unsafe inline @ nt_len i t → i {
+    ? == t 0 { ^ 0 } {}
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
+    ^ ( nurl_peek # s + g_nt * t 16 1 )
+}
+
+// The address of the `n` numbers of `t` from `k` on, `n` 1 or more.
+// SAFETY: see nt_*, above: the whole range is inside the table. The address
+// is for one call into the C library, before anything can move the table.
+raw
+
+inline @ nt_range i t i k i n → s {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
+    : s r # s + g_nt * t 16
+    : i len ( nurl_peek r 1 )
+    ? | | < k 0 < n 1 > n - len k { ( nt_bad t k ) } {}
+    ^ # s + ( nurl_peek r 0 ) * k 8
+}
+
+// The `n` numbers of `u` from `b` on go to `t`, from `a` on.
+// SAFETY: both ranges are inside their tables (nt_range); memmove, as they
+// may be one table's.
+unsafe @ nt_move i t i a i u i b i n → v {
+    ? == n 0 { ^ } {}
+    ( nurl_memmove ( nt_range t a n ) ( nt_range u b n ) * n 8 )
+}
+
+// Are the `n` numbers of `t` from `a` on those of `u` from `b` on?
+// SAFETY: both ranges are inside their tables (nt_range).
+unsafe @ nt_same i t i a i u i b i n → b {
+    ? == n 0 { ^ T } {}
+    ^ == 0 # i ( memcmp ( nt_range t a n ) ( nt_range u b n ) * n 8 )
+}
+
+// The `n` numbers of `t` from `k` on are `w`.
+@ nt_fill i t i k i n i w → v {
+    : i e + k n
+    : ~ i j k
+    ~ < j e { ( nt_set t j w ) = j + j 1 }
+}
+
 // A table one function makes for itself.
 : NTab { i h }
 
@@ -419,19 +459,18 @@ unsafe @ lx_give i h → v {
 : ~ i g_core_lite_ok 0  // the function being built is one whose body is not kept once it crosses the raw boundary (core_fn_begin, eng_keep_fn)
 : ~ i g_core_lite_calls -1  // the callees of the calls made while g_core_live is 2, interned, every builder's end to end
 : ~ i g_core_lite_c0 0  // …where the function being built's begin
-// The builder's tables, words each: one `( Vec i )` per CT_* number
-// (__ct_get / __ct_set / __ct_need reach them, AGORA-905).
-: ~ ( Vec i ) g_ct_code 0
-: ~ ( Vec i ) g_ct_vars 0
-: ~ ( Vec i ) g_ct_pl 0
-: ~ ( Vec i ) g_ct_os 0
-: ~ ( Vec i ) g_ct_tmps 0
-: ~ ( Vec i ) g_ct_virts 0
-: ~ ( Vec i ) g_ct_callees 0
-: ~ ( Vec i ) g_ct_pend 0
-: ~ ( Vec i ) g_ct_tys 0
-: ~ ( Vec i ) g_ct_fns 0
-: ~ b g_ct_made F  // the tables (and the stacks below) exist
+// The builder's tables, each a table of numbers (nt_*), 0 until it is
+// written: one per CT_* number (__ct_get / __ct_set / __ct_need reach them).
+: ~ i g_ct_code 0
+: ~ i g_ct_vars 0
+: ~ i g_ct_pl 0
+: ~ i g_ct_os 0
+: ~ i g_ct_tmps 0
+: ~ i g_ct_virts 0
+: ~ i g_ct_callees 0
+: ~ i g_ct_pend 0
+: ~ i g_ct_tys 0
+: ~ i g_ct_fns 0
 // 1 while read_type_layouts reparses the layouts' reconstructed bodies: a
 // type error found there is reported by the declaration pass instead,
 // which reads the same field off the source - at its own line and column,
@@ -468,9 +507,9 @@ unsafe @ lx_give i h → v {
 : ~ i g_core_tmp_n 0
 : ~ i g_core_mb_reltmp 0  // 3: the field read, with no copy, left the temporary it was read out of; 2: …it is lent out of it, and the temporary has an owner to the end of the scope; 1: the field read just made released the temporary it read (`. ( mk ) n`, a field that owns nothing: h232) - the IR reads the field and drops the temporary there, as codegen does (AGORA-877)
 // The tables of the functions a closure body or an instance is being built
-// inside, five per level, innermost last; and their scalar state.
-: ~ ( Vec ( Vec i ) ) g_ct_saved 0
-: ~ ( Vec i ) g_ct_saved_w 0
+// inside, and their scalar state, innermost last (a word vector; -1 until
+// there is one).
+: ~ i g_ct_saved -1
 : ~ i g_core_depth 0  // scopes open (SCOPE, an arm, a loop body)
 : ~ i g_core_line 0  // the line of the last LINE word
 : ~ i g_core_saved 0  // the levels of enclosing builders set aside (a closure body or an instance is being built inside a function)
@@ -546,18 +585,13 @@ unsafe @ lx_give i h → v {
 // of a module's ownership, in shadow under `--engine` (it prints what it
 // finds; the walk still decides). Its globals; the code is the sections
 // "Ownership engine: …" before core_fn_begin.
-: ~ i g_wv 0  // the vectors' registry, 3 words each: buffer, length, capacity
-: ~ i g_wv_n 0
-: ~ i g_wv_cap 0
-: ~ i g_wv_freed 0  // a released slot to hand out again: its number + 1 (its length word chains the next), 0 none
-: ~ i g_sq 0  // the sequences, end to end: a length word, then the words (the id is where the length is)
+: ~ i g_sq 0  // the sequences (this and the three below are nt_* tables), end to end: a length word, then the words (the id is where the length is)
 : ~ i g_sq_n 0
 : ~ i g_sq_cap 0
 : ~ i g_sq_ht 0  // id + 1 by the hash of the words, open addressing; 0 an empty slot
 : ~ i g_sq_ht_cap 0  // a power of two
 : ~ i g_sq_ht_n 0
 : ~ i g_sq_tmp 0  // where a sequence is put together before it is interned
-: ~ i g_sq_tmp_n 0
 : ~ i g_sq_tmp_cap 0
 : ~ i g_sq_memo 0  // sq_union's answers, 4 words each: a + 1, b, the union, the reset it was made after; direct-mapped
 : ~ i g_sq_epoch 0  // eng_sq_reset's count: a memo entry of an earlier one is stale
@@ -13824,200 +13858,85 @@ unsafe @ encode_str s val i pos i end → s {
 // (core_discard); a tail's ride on to the statement around its block.
 
 // ── The builder's tables ─────────────────────────────────────────────
-// Every table the builder keeps is a `( Vec i )` of words, g_ct_<name>,
-// numbered CT_*, and reached only through the accessors below: the core_*
-// functions go through them and need no raw pointer of their own. A
-// table's Vec is at least its `_n` long; the words past `_n` are spare
-// room, zeroed when grown. (The accessors are inline, and every caller
-// names its table by a constant: each folds to the one table it reads.)
-//
-// Why these accessors are `unsafe`, and why that is sound: an owning
-// global is refused in safe code because another thread could replace
-// and drop it under a reader. These tables are the walk's own state:
-// nurlc runs the walk on one thread and never hands a table to another,
-// and no accessor keeps a view of a table past its own body. Every index
-// is checked: `vec_at` panics past the end, and so does a `vec_set` that
-// does not land. (AGORA-905)
-inline @ __ct_init → v {
-    ? ! g_ct_made { ( __ct_make ) } {}
+// Every table the builder keeps is a table of numbers, g_ct_<name>,
+// numbered CT_*, and reached only through the accessors below. A table is at
+// least its `_n` long; the words past `_n` are spare room, zeroed when grown.
+// (The accessors are inline, and every caller names its table by a constant:
+// each folds to the one table it reads.) Every index is checked, by nt_get
+// and nt_set.
+inline @ __ct_tab i t → i {
+    ? == t CT_CODE { ^ g_ct_code } {}
+    ? == t CT_VARS { ^ g_ct_vars } {}
+    ? == t CT_PL { ^ g_ct_pl } {}
+    ? == t CT_OS { ^ g_ct_os } {}
+    ? == t CT_TMPS { ^ g_ct_tmps } {}
+    ? == t CT_VIRTS { ^ g_ct_virts } {}
+    ? == t CT_CALLEES { ^ g_ct_callees } {}
+    ? == t CT_PEND { ^ g_ct_pend } {}
+    ? == t CT_TYS { ^ g_ct_tys } {}
+    ^ g_ct_fns
 }
 
-unsafe @ __ct_make → v {
-    = g_ct_code ( vec_new [i] )
-    = g_ct_vars ( vec_new [i] )
-    = g_ct_pl ( vec_new [i] )
-    = g_ct_os ( vec_new [i] )
-    = g_ct_tmps ( vec_new [i] )
-    = g_ct_virts ( vec_new [i] )
-    = g_ct_callees ( vec_new [i] )
-    = g_ct_pend ( vec_new [i] )
-    = g_ct_tys ( vec_new [i] )
-    = g_ct_fns ( vec_new [i] )
-    = g_ct_saved ( vec_new [( Vec i )] )
-    = g_ct_saved_w ( vec_new [i] )
-    = g_ct_made T
+// Table `t` is the one numbered `h` from here on.
+@ __ct_is i t i h → v {
+    ? == t CT_CODE { = g_ct_code h ^ } {}
+    ? == t CT_VARS { = g_ct_vars h ^ } {}
+    ? == t CT_PL { = g_ct_pl h ^ } {}
+    ? == t CT_OS { = g_ct_os h ^ } {}
+    ? == t CT_TMPS { = g_ct_tmps h ^ } {}
+    ? == t CT_VIRTS { = g_ct_virts h ^ } {}
+    ? == t CT_CALLEES { = g_ct_callees h ^ } {}
+    ? == t CT_PEND { = g_ct_pend h ^ } {}
+    ? == t CT_TYS { = g_ct_tys h ^ } {}
+    = g_ct_fns h
 }
 
 // Word `k` of table `t`.
-unsafe inline @ __ct_get i t i k → i {
-    ( __ct_init )
-    ? == t CT_CODE { ^ ( vec_at [i] g_ct_code k ) } {}
-    ? == t CT_VARS { ^ ( vec_at [i] g_ct_vars k ) } {}
-    ? == t CT_PL { ^ ( vec_at [i] g_ct_pl k ) } {}
-    ? == t CT_OS { ^ ( vec_at [i] g_ct_os k ) } {}
-    ? == t CT_TMPS { ^ ( vec_at [i] g_ct_tmps k ) } {}
-    ? == t CT_VIRTS { ^ ( vec_at [i] g_ct_virts k ) } {}
-    ? == t CT_CALLEES { ^ ( vec_at [i] g_ct_callees k ) } {}
-    ? == t CT_PEND { ^ ( vec_at [i] g_ct_pend k ) } {}
-    ? == t CT_TYS { ^ ( vec_at [i] g_ct_tys k ) } {}
-    ^ ( vec_at [i] g_ct_fns k )
-}
+inline @ __ct_get i t i k → i { ^ ( nt_get ( __ct_tab t ) k ) }
 
 // Word `k` of table `t` is `x`. `k` is below the table's length
 // (__ct_need made room).
-unsafe inline @ __ct_set i t i k i x → v {
-    ( __ct_init )
-    : ~ b ok F
-    ? == t CT_CODE { = ok ( vec_set [i] g_ct_code k x ) } {
-        ? == t CT_VARS { = ok ( vec_set [i] g_ct_vars k x ) } {
-            ? == t CT_PL { = ok ( vec_set [i] g_ct_pl k x ) } {
-                ? == t CT_OS { = ok ( vec_set [i] g_ct_os k x ) } {
-                    ? == t CT_TMPS { = ok ( vec_set [i] g_ct_tmps k x ) } {
-                        ? == t CT_VIRTS { = ok ( vec_set [i] g_ct_virts k x ) } {
-                            ? == t CT_CALLEES { = ok ( vec_set [i] g_ct_callees k x ) } {
-                                ? == t CT_PEND { = ok ( vec_set [i] g_ct_pend k x ) } {
-                                    ? == t CT_TYS { = ok ( vec_set [i] g_ct_tys k x ) } {
-                                        = ok ( vec_set [i] g_ct_fns k x )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ? ! ok { ( nurl_panic `nurlc: a core IR table written past its end` ) } {}
-}
-
-unsafe inline @ __ct_len i t → i {
-    ( __ct_init )
-    ? == t CT_CODE { ^ ( vec_len [i] g_ct_code ) } {}
-    ? == t CT_VARS { ^ ( vec_len [i] g_ct_vars ) } {}
-    ? == t CT_PL { ^ ( vec_len [i] g_ct_pl ) } {}
-    ? == t CT_OS { ^ ( vec_len [i] g_ct_os ) } {}
-    ? == t CT_TMPS { ^ ( vec_len [i] g_ct_tmps ) } {}
-    ? == t CT_VIRTS { ^ ( vec_len [i] g_ct_virts ) } {}
-    ? == t CT_CALLEES { ^ ( vec_len [i] g_ct_callees ) } {}
-    ? == t CT_PEND { ^ ( vec_len [i] g_ct_pend ) } {}
-    ? == t CT_TYS { ^ ( vec_len [i] g_ct_tys ) } {}
-    ^ ( vec_len [i] g_ct_fns )
-}
+inline @ __ct_set i t i k i x → v { ( nt_set ( __ct_tab t ) k x ) }
 
 // Table `t` is at least `n` words long: it doubles, zeroed, from 64.
 inline @ __ct_need i t i n → v {
-    : i len ( __ct_len t )
+    : i len ( nt_len ( __ct_tab t ) )
     ? < len n { ( __ct_grow t len n ) } {}
 }
 
-unsafe @ __ct_grow i t i len i n → v {
+@ __ct_grow i t i len i n → v {
     : ~ i nc ? == len 0 64 * len 2
     ~ < nc n { = nc * nc 2 }
-    : ~ b ok F
-    ? == t CT_CODE { = ok ( vec_resize_zeroed [i] g_ct_code nc ) } {
-        ? == t CT_VARS { = ok ( vec_resize_zeroed [i] g_ct_vars nc ) } {
-            ? == t CT_PL { = ok ( vec_resize_zeroed [i] g_ct_pl nc ) } {
-                ? == t CT_OS { = ok ( vec_resize_zeroed [i] g_ct_os nc ) } {
-                    ? == t CT_TMPS { = ok ( vec_resize_zeroed [i] g_ct_tmps nc ) } {
-                        ? == t CT_VIRTS { = ok ( vec_resize_zeroed [i] g_ct_virts nc ) } {
-                            ? == t CT_CALLEES { = ok ( vec_resize_zeroed [i] g_ct_callees nc ) } {
-                                ? == t CT_PEND { = ok ( vec_resize_zeroed [i] g_ct_pend nc ) } {
-                                    ? == t CT_TYS { = ok ( vec_resize_zeroed [i] g_ct_tys nc ) } {
-                                        = ok ( vec_resize_zeroed [i] g_ct_fns nc )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ? ! ok { ( nurl_panic `nurlc: a core IR table could not grow` ) } {}
-}
-
-// The address of table `t`'s words, for the engine's copy of a finished
-// function (eng_keep_fn and eng_print_types read it at once, before any
-// table can grow).
-unsafe @ __ct_addr i t → i {
-    ( __ct_init )
-    ? == t CT_CODE { ^ # i ( vec_data [i] g_ct_code ) } {}
-    ? == t CT_VARS { ^ # i ( vec_data [i] g_ct_vars ) } {}
-    ? == t CT_PL { ^ # i ( vec_data [i] g_ct_pl ) } {}
-    ? == t CT_OS { ^ # i ( vec_data [i] g_ct_os ) } {}
-    ? == t CT_TMPS { ^ # i ( vec_data [i] g_ct_tmps ) } {}
-    ? == t CT_VIRTS { ^ # i ( vec_data [i] g_ct_virts ) } {}
-    ? == t CT_CALLEES { ^ # i ( vec_data [i] g_ct_callees ) } {}
-    ? == t CT_PEND { ^ # i ( vec_data [i] g_ct_pend ) } {}
-    ? == t CT_TYS { ^ # i ( vec_data [i] g_ct_tys ) } {}
-    ^ # i ( vec_data [i] g_ct_fns )
+    ( __ct_is t ( nt_room ( __ct_tab t ) nc ) )
 }
 
 // Table `t` is empty again (its words go).
-unsafe @ __ct_clear i t → v {
-    ( __ct_init )
-    ? == t CT_CODE { = g_ct_code ( vec_new [i] ) ^ } {}
-    ? == t CT_VARS { = g_ct_vars ( vec_new [i] ) ^ } {}
-    ? == t CT_PL { = g_ct_pl ( vec_new [i] ) ^ } {}
-    ? == t CT_OS { = g_ct_os ( vec_new [i] ) ^ } {}
-    ? == t CT_TMPS { = g_ct_tmps ( vec_new [i] ) ^ } {}
-    ? == t CT_VIRTS { = g_ct_virts ( vec_new [i] ) ^ } {}
-    ? == t CT_CALLEES { = g_ct_callees ( vec_new [i] ) ^ } {}
-    ? == t CT_PEND { = g_ct_pend ( vec_new [i] ) ^ } {}
-    ? == t CT_TYS { = g_ct_tys ( vec_new [i] ) ^ } {}
-    ? == t CT_FNS { = g_ct_fns ( vec_new [i] ) ^ } {}
+@ __ct_clear i t → v {
+    : i h ( __ct_tab t )
+    ? != h 0 { ( nt_free h ) ( __ct_is t 0 ) } {}
 }
 
 // A closure body's or an instance's builder begins inside a function's:
-// the function's own tables (CT_CODE … CT_TMPS) go on the stack, fresh
-// ones take their place.
-// (Each table moves onto the stack, an empty one left in its place: a
-// global handed to `vec_push` as itself was a copy of the whole table, and
-// the enclosing function's tables grow with every statement, so a function
-// of n closure literals copied O(n²) words - AGORA-1309.)
-unsafe @ __ct_push_tables → v {
-    ( __ct_init )
-    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_code ( vec_new [i] ) ) )
-    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_vars ( vec_new [i] ) ) )
-    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_pl ( vec_new [i] ) ) )
-    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_os ( vec_new [i] ) ) )
-    ( vec_push [( Vec i )] g_ct_saved ( mem_replace [( Vec i )] g_ct_tmps ( vec_new [i] ) ) )
-}
-
-unsafe @ __ct_pop_table → ( Vec i ) {
-    ^ ?? ( vec_pop [( Vec i )] g_ct_saved ) { T v → v F _ → ( vec_new [i] ) }
+// the function's own tables (CT_CODE … CT_TMPS) go on the stack, and none
+// stands in the place of each until it is written.
+@ __ct_push_tables → v {
+    : ~ i t CT_CODE
+    ~ <= t CT_TMPS { ( __ct_save_w ( __ct_tab t ) ) ( __ct_is t 0 ) = t + t 1 }
 }
 
 // …and it ends: the inner tables go, the function's come back.
-unsafe @ __ct_pop_tables → v {
-    ( __ct_init )
-    = g_ct_tmps ( __ct_pop_table )
-    = g_ct_os ( __ct_pop_table )
-    = g_ct_pl ( __ct_pop_table )
-    = g_ct_vars ( __ct_pop_table )
-    = g_ct_code ( __ct_pop_table )
+@ __ct_pop_tables → v {
+    : ~ i t CT_TMPS
+    ~ >= t CT_CODE { ( __ct_clear t ) ( __ct_is t ( __ct_restore_w ) ) = t - t 1 }
 }
 
 // The builder's scalar state, set aside and taken back, word by word.
-unsafe @ __ct_save_w i x → v {
-    ( __ct_init )
-    ( vec_push [i] g_ct_saved_w x )
+@ __ct_save_w i x → v {
+    ? < g_ct_saved 0 { = g_ct_saved ( wv_new ) } {}
+    ( wv_push g_ct_saved x )
 }
 
-unsafe @ __ct_restore_w → i {
-    ( __ct_init )
-    ^ ?? ( vec_pop [i] g_ct_saved_w ) { T x → x F _ → 0 }
-}
+@ __ct_restore_w → i { ^ ( wv_pop g_ct_saved ) }
 
 // The string an interned id names (__core_in made it; 0 names none, the
 // empty string). Why this is `unsafe`, and sound: an id is the address of
@@ -14918,11 +14837,13 @@ inline @ core_pop → i {
 }
 
 // ── Ownership engine: the kernel ─────────────────────────────────────
-// Word vectors and interned sequences. This is the only raw memory the
-// engine has: its rules are safe code that names a vector or a sequence
-// by a number, and every index they pass is checked here.
+// Word vectors and interned sequences, both kept in tables of numbers
+// (nt_*, which hold the only raw memory the engine has): the rules name a
+// vector or a sequence by a number, and every index they pass is checked.
 //
-// A word vector is a growable array of words. A sequence is an immutable
+// A word vector is a growable array of words: its number is a table's, whose
+// first word is how many it has, the rest its words and their spare room. A
+// sequence is an immutable
 // run of words that exists once: two sequences with the same words have
 // the same id, so a set (a sorted sequence) is compared, copied and
 // stored as one word, and the union of two is asked once (sq_union's
@@ -14933,217 +14854,118 @@ inline @ core_pop → i {
     ( nurl_exit 70 )
 }
 
-unsafe @ __eng_grown i arr i n i ncap → i {
-    : s nw # s ( nurl_alloc * ncap 8 )
-    ? != n 0 { ( memcpy nw # s arr * n 8 ) } {}
-    ? != arr 0 { ( nurl_free # s arr ) } {}
-    ^ # i nw
-}
-
 // A new, empty vector.
-unsafe @ wv_new → i {
-    ? != 0 g_wv_freed {
-        : i h - g_wv_freed 1
-        : *i r # *i # s g_wv
-        = g_wv_freed . r + * h 3 1
-        = . r * h 3 0
-        = . r + * h 3 1 0
-        = . r + * h 3 2 0
-        ^ h
-    } {}
-    ? >= g_wv_n g_wv_cap {
-        : i nc ? == g_wv_cap 0 64 * g_wv_cap 2
-        = g_wv ( __eng_grown g_wv * g_wv_n 3 * nc 3 )
-        = g_wv_cap nc
-    } {}
-    : *i r # *i # s g_wv
-    : i h g_wv_n
-    = . r * h 3 0
-    = . r + * h 3 1 0
-    = . r + * h 3 2 0
-    = g_wv_n + g_wv_n 1
-    ^ h
+@ wv_new → i { ^ ( __wv_sized 8 ) }
+
+// …with room for `n` words.
+@ __wv_sized i n → i { ^ ( nt_new + n 1 ) }
+
+// Its table is released and its number may name another vector later: until
+// then a use of the stale number stops the compile.
+@ wv_drop i h → v { ( nt_free h ) }
+
+inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
+
+@ wv_at i h i k → i {
+    ? >= # u64 k # u64 ( nt_get h 0 ) { ( __eng_ice `wv_at: index out of range` ) ^ 0 } {}
+    ^ ( nt_get h + k 1 )
 }
 
-// Its buffer is released and its number may name another vector later: a
-// stale number then reads that vector, never freed memory.
-unsafe @ wv_drop i h → v {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_drop: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    : i buf . r * h 3
-    ? != buf 0 { ( nurl_free # s buf ) } {}
-    = . r * h 3 0
-    = . r + * h 3 1 g_wv_freed
-    = . r + * h 3 2 -1
-    = g_wv_freed + h 1
-}
-
-unsafe @ wv_len i h → i {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_len: no such vector` ) ^ 0 } {}
-    : *i r # *i # s g_wv
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_len: the vector was released` ) ^ 0 } {}
-    ^ . r + * h 3 1
-}
-
-unsafe @ wv_at i h i k → i {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_at: no such vector` ) ^ 0 } {}
-    : *i r # *i # s g_wv
-    ? | < k 0 >= k . r + * h 3 1 { ( __eng_ice `wv_at: index out of range` ) ^ 0 } {}
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_at: the vector was released` ) ^ 0 } {}
-    : *i p # *i # s . r * h 3
-    ^ . p k
-}
-
-unsafe @ wv_put i h i k i w → v {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_put: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? | < k 0 >= k . r + * h 3 1 { ( __eng_ice `wv_put: index out of range` ) ^ } {}
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_put: the vector was released` ) ^ } {}
-    : *i p # *i # s . r * h 3
-    = . p k w
+@ wv_put i h i k i w → v {
+    ? >= # u64 k # u64 ( nt_get h 0 ) { ( __eng_ice `wv_put: index out of range` ) ^ } {}
+    ( nt_set h + k 1 w )
 }
 
 // (Twice the room for a push; for a larger request - a fill, a copy, a
 // map's slots - twice the room or what it asks, whichever is more: the
 // next power of two past it was slack, a map's whole second half.)
-unsafe @ __wv_room i h i need → v {
-    : *i r # *i # s g_wv
-    : i cap . r + * h 3 2
+@ __wv_room i h i need → v {
+    : i cap - ( nt_len h ) 1
     ? <= need cap { ^ } {}
-    // (a vector's first room is what it asks for, at least 8 words; then
-    // twice. The per-function summaries ask for a program's functions at
-    // once: from 8, doubling overshot them by up to half, and on a few
-    // hundred functions past glibc's 128 KB mmap threshold, AGORA-1297. A
-    // quarter more on the first room touched more of the heap than the
-    // vectors that grow again saved: self-compile's peak 656 KB higher)
-    : i first need
-    : ~ i nc ? == cap 0 ? < first 8 8 first * cap 2
-    ? < nc need { = nc need } {}
-    = . r * h 3 ( __eng_grown . r * h 3 . r + * h 3 1 nc )
-    = . r + * h 3 2 nc
+    : i twice * cap 2
+    // (nt_room answers the table it was given)
+    ( nt_room h + 1 ? < twice need need twice )
 }
 
-unsafe @ wv_push i h i w → v {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_push: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_push: the vector was released` ) ^ } {}
-    : i n . r + * h 3 1
+@ wv_push i h i w → v {
+    : i n ( nt_get h 0 )
     ( __wv_room h + n 1 )
-    : *i p # *i # s . r * h 3
-    = . p n w
-    = . r + * h 3 1 + n 1
+    ( nt_set h + n 1 w )
+    ( nt_set h 0 + n 1 )
 }
 
-unsafe @ wv_pop i h → i {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_pop: no such vector` ) ^ 0 } {}
-    : *i r # *i # s g_wv
-    : i n . r + * h 3 1
-    ? | <= n 0 < . r + * h 3 2 0 { ( __eng_ice `wv_pop: the vector is empty` ) ^ 0 } {}
-    : *i p # *i # s . r * h 3
-    = . r + * h 3 1 - n 1
-    ^ . p - n 1
+@ wv_pop i h → i {
+    : i n ( nt_get h 0 )
+    ? <= n 0 { ( __eng_ice `wv_pop: the vector is empty` ) ^ 0 } {}
+    ( nt_set h 0 - n 1 )
+    ^ ( nt_get h n )
 }
 
 // Longer, never shorter: words `w` added until it has `n`.
-unsafe @ wv_pad i h i n i w → v {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_pad: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_pad: the vector was released` ) ^ } {}
-    : i len . r + * h 3 1
+@ wv_pad i h i n i w → v {
+    : i len ( nt_get h 0 )
     ? <= n len { ^ } {}
     ( __wv_room h n )
-    : *i p # *i # s . r * h 3
-    : ~ i k len
-    ~ < k n { = . p k w = k + k 1 }
-    = . r + * h 3 1 n
+    ( nt_fill h + len 1 - n len w )
+    ( nt_set h 0 n )
 }
 
 // Shorter, never longer: the words past `n` are forgotten.
-unsafe @ wv_trunc i h i n → v {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `wv_trunc: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? | < n 0 > n . r + * h 3 1 { ( __eng_ice `wv_trunc: longer than the vector` ) ^ } {}
-    = . r + * h 3 1 n
+@ wv_trunc i h i n → v {
+    ? | < n 0 > n ( nt_get h 0 ) { ( __eng_ice `wv_trunc: longer than the vector` ) ^ } {}
+    ( nt_set h 0 n )
 }
 
 // `n` words, each `w`.
-unsafe @ wv_fill i h i n i w → v {
-    ? | | < h 0 >= h g_wv_n < n 0 { ( __eng_ice `wv_fill: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_fill: the vector was released` ) ^ } {}
+@ wv_fill i h i n i w → v {
+    ? < n 0 { ( __eng_ice `wv_fill: fewer than no words` ) ^ } {}
     ( __wv_room h n )
-    : *i p # *i # s . r * h 3
-    : ~ i k 0
-    ~ < k n { = . p k w = k + k 1 }
-    = . r + * h 3 1 n
+    ( nt_fill h 1 n w )
+    ( nt_set h 0 n )
 }
 
 // `dst` becomes a copy of `src`.
-unsafe @ wv_copy i dst i src → v {
-    ? | | < dst 0 >= dst g_wv_n | < src 0 >= src g_wv_n { ( __eng_ice `wv_copy: no such vector` ) ^ } {}
-    : *i r # *i # s g_wv
-    ? | < . r + * dst 3 2 0 < . r + * src 3 2 0 { ( __eng_ice `wv_copy: a vector was released` ) ^ } {}
-    : i n . r + * src 3 1
+@ wv_copy i dst i src → v {
+    : i n ( nt_get src 0 )
     ( __wv_room dst n )
-    ? != n 0 { ( memcpy # s . r * dst 3 # s . r * src 3 * n 8 ) } {}
-    = . r + * dst 3 1 n
+    ( nt_move dst 0 src 0 + n 1 )
 }
 
-// `n` words at the address `src`, appended (the builder's own arrays,
-// which are not vectors).
-unsafe @ wv_append_raw i h i src i n → v {
-    ? | | < h 0 >= h g_wv_n < n 0 { ( __eng_ice `wv_append_raw: no such vector` ) ^ } {}
-    ? == n 0 { ^ } {}
-    : *i r # *i # s g_wv
-    ? < . r + * h 3 2 0 { ( __eng_ice `wv_append_raw: the vector was released` ) ^ } {}
-    : i len . r + * h 3 1
-    ( __wv_room h + len n )
-    ( memcpy # s + . r * h 3 * len 8 # s src * n 8 )
-    = . r + * h 3 1 + len n
-}
-
-unsafe @ wv_eq i a i b → b {
-    ? | | < a 0 >= a g_wv_n | < b 0 >= b g_wv_n { ( __eng_ice `wv_eq: no such vector` ) ^ F } {}
-    : *i r # *i # s g_wv
-    : i n . r + * a 3 1
-    ? != n . r + * b 3 1 { ^ F } {}
-    ? == n 0 { ^ T } {}
-    ^ == 0 # i ( memcmp # s . r * a 3 # s . r * b 3 * n 8 )
+@ wv_eq i a i b → b {
+    : i n ( nt_get a 0 )
+    ? != n ( nt_get b 0 ) { ^ F } {}
+    ^ ( nt_same a 1 b 1 n )
 }
 
 // The first index at or after `from` where `a` and `b` differ, -1 if they
 // are the same from there on (the shorter one's length bounds the scan).
-unsafe @ wv_diff i a i b i from → i {
-    ? | | < a 0 >= a g_wv_n | < b 0 >= b g_wv_n { ( __eng_ice `wv_diff: no such vector` ) ^ -1 } {}
-    : *i r # *i # s g_wv
-    : i na . r + * a 3 1
-    : i nb . r + * b 3 1
+@ wv_diff i a i b i from → i {
+    : i na ( nt_get a 0 )
+    : i nb ( nt_get b 0 )
     : i n ? < na nb na nb
-    : *i pa # *i # s . r * a 3
-    : *i pb # *i # s . r * b 3
     : ~ i k ? < from 0 0 from
     // (runs of 32 words the two share are passed over a memcmp at a time:
     // the states of a large function are thousands of words that differ in
     // a few, and a join asks this of each)
-    : i ba . r * a 3
-    : i bb . r * b 3
     : ~ b same T
     ~ & same <= + k 32 n {
-        ? == 0 # i ( memcmp # s + ba * k 8 # s + bb * k 8 256 ) { = k + k 32 } { = same F }
+        ? ( nt_same a + k 1 b + k 1 32 ) { = k + k 32 } { = same F }
     }
     ~ < k n {
-        ? != . pa k . pb k { ^ k } {}
+        ? != ( nt_get a + k 1 ) ( nt_get b + k 1 ) { ^ k } {}
         = k + k 1
     }
     ^ -1
 }
 
 // ── Sequences ──
-unsafe @ __sq_hash * i p i n → i {
+// (A sequence being looked for is `n` numbers of a table, from `at` on.)
+@ __sq_hash i tab i at i n → i {
     : ~ i h + 1469598103934665603 n
-    : ~ i k 0
-    ~ < k n {
-        = h * ^^ h . p k 1099511628211
+    : i e + at n
+    : ~ i k at
+    ~ < k e {
+        = h * ^^ h ( nt_get tab k ) 1099511628211
         = h ^^ h >> h 29
         = k + k 1
     }
@@ -15151,93 +14973,80 @@ unsafe @ __sq_hash * i p i n → i {
 }
 
 // Every sequence is forgotten; the empty one is id 0 again.
-unsafe @ eng_sq_reset → v {
+@ eng_sq_reset → v {
     ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
     ? >= g_vw_rooms 0 { ( wv_drop g_vw_rooms ) = g_vw_rooms -1 } {}
     ? >= g_vw_as 0 { ( wv_drop g_vw_as ) = g_vw_as -1 } {}
     ? == 0 g_sq_cap {
-        = g_sq ( __eng_grown 0 0 1024 )
+        = g_sq ( nt_new 1024 )
         = g_sq_cap 1024
+        = g_sq_ht ( nt_new 256 )
         // (zeroed by the allocator: fresh pages, none written or touched
         // until a memo entry is)
         = g_sq_memo ( nt_new * ENG_SQ_MEMO 4 )
     } {}
-    : *i st # *i # s g_sq
-    = . st 0 0
+    ( nt_set g_sq 0 0 )
     = g_sq_n 1
-    : i want 256
-    ? < g_sq_ht_cap want {
-        ? != 0 g_sq_ht { ( nurl_free # s g_sq_ht ) } {}
-        = g_sq_ht # i ( nurl_alloc * want 8 )
-    } {}
     // (a table a large function grew is cut back: clearing it is what a
     // reset costs)
-    = g_sq_ht_cap want
-    ( nurl_memset # s g_sq_ht 0 * want 8 )
+    = g_sq_ht_cap 256
+    ( nt_fill g_sq_ht 0 256 0 )
     = g_sq_ht_n 0
     // (the memo's entries are of the sequences forgotten: stale by their
     // stamp, not cleared - a clear of the whole memo for each function
     // read was the larger part of what reading a small one cost)
     = g_sq_epoch + g_sq_epoch 1
-    = g_sq_tmp_n 0
 }
 
-unsafe @ __sq_ht_grow → v {
+@ __sq_ht_grow → v {
     : i oc g_sq_ht_cap
     : i nc * oc 2
-    : *i nt # *i ( nurl_alloc * nc 8 )
-    ( nurl_memset # s nt 0 * nc 8 )
-    : *i ot # *i # s g_sq_ht
-    : *i st # *i # s g_sq
+    : i ot g_sq_ht
+    : i nt ( nt_new nc )
+    : i st g_sq
     : ~ i k 0
     ~ < k oc {
-        : i e . ot k
+        : i e ( nt_get ot k )
         ? != e 0 {
             : i id - e 1
-            : ~ i slot & ( __sq_hash # *i # s + g_sq * + id 1 8 . st id ) - nc 1
-            ~ != 0 . nt slot { = slot & + slot 1 - nc 1 }
-            = . nt slot e
+            : ~ i slot & ( __sq_hash st + id 1 ( nt_get st id ) ) - nc 1
+            ~ != 0 ( nt_get nt slot ) { = slot & + slot 1 - nc 1 }
+            ( nt_set nt slot e )
         } {}
         = k + k 1
     }
-    // (the old table was the engine's own allocation unless it is the
-    // first, which eng_sq_reset keeps: free it either way)
-    ( nurl_free # s g_sq_ht )
-    = g_sq_ht # i # s nt
+    ( nt_free ot )
+    = g_sq_ht nt
     = g_sq_ht_cap nc
 }
 
-// The id of the sequence of `n` words at `p`.
-unsafe @ __sq_intern * i p i n → i {
+// The id of the sequence of the `n` words of table `tab` from `at` on.
+@ __sq_intern i tab i at i n → i {
     ? == n 0 { ^ 0 } {}
-    : i h ( __sq_hash p n )
-    : *i st # *i # s g_sq
-    : *i ht # *i # s g_sq_ht
-    : ~ i slot & h - g_sq_ht_cap 1
-    ~ != 0 . ht slot {
-        : i id - . ht slot 1
-        ? == . st id n {
-            ? == 0 # i ( memcmp # s + g_sq * + id 1 8 # s p * n 8 ) { ^ id } {}
-        } {}
-        = slot & + slot 1 - g_sq_ht_cap 1
+    : i h ( __sq_hash tab at n )
+    : i st g_sq
+    : i ht g_sq_ht
+    : i mask - g_sq_ht_cap 1
+    : ~ i slot & h mask
+    : ~ i e ( nt_get ht slot )
+    ~ != 0 e {
+        // (`e` is the sequence's id + 1: where its words begin)
+        ? && == ( nt_get st - e 1 ) n ( nt_same st e tab at n ) { ^ - e 1 } {}
+        = slot & + slot 1 mask
+        = e ( nt_get ht slot )
     }
     // new
     ? > + + g_sq_n n 1 g_sq_cap {
         : ~ i nc * g_sq_cap 2
         ~ < nc + + g_sq_n n 1 { = nc * nc 2 }
-        // (`p` may point into the store: carry it over)
-        : i inside & >= # i p g_sq < # i p + g_sq * g_sq_cap 8
-        : i off - # i p g_sq
-        = g_sq ( __eng_grown g_sq g_sq_n nc )
+        ( nt_room st nc )
         = g_sq_cap nc
-        ? != 0 inside { ^ ( __sq_intern # *i # s + g_sq off n ) } {}
     } {}
-    : *i st2 # *i # s g_sq
     : i id g_sq_n
-    = . st2 id n
-    ( memcpy # s + g_sq * + id 1 8 # s p * n 8 )
+    ( nt_set st id n )
+    ( nt_move st + id 1 tab at n )
     = g_sq_n + + g_sq_n n 1
-    = . ht slot + id 1
+    ( nt_set ht slot + id 1 )
     = g_sq_ht_n + g_sq_ht_n 1
     ? > * g_sq_ht_n 2 g_sq_ht_cap { ( __sq_ht_grow ) } {}
     ^ id
@@ -15248,59 +15057,52 @@ unsafe @ __sq_intern * i p i n → i {
     ^ T
 }
 
-unsafe @ sq_len i id → i {
+@ sq_len i id → i {
     ? ! ( __sq_ok id ) { ^ 0 } {}
-    : *i st # *i # s g_sq
-    ^ . st id
+    ^ ( nt_get g_sq id )
 }
 
-unsafe @ sq_at i id i k → i {
+@ sq_at i id i k → i {
     ? ! ( __sq_ok id ) { ^ 0 } {}
-    : *i st # *i # s g_sq
-    ? | < k 0 >= k . st id { ( __eng_ice `sq_at: index out of range` ) ^ 0 } {}
-    ^ . st + + id 1 k
+    : i st g_sq
+    ? >= # u64 k # u64 ( nt_get st id ) { ( __eng_ice `sq_at: index out of range` ) ^ 0 } {}
+    ^ ( nt_get st + + id 1 k )
 }
 
 // The sequence of the words of vector `h` from `from`, `n` of them.
-unsafe @ sq_of_wv i h i from i n → i {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `sq_of_wv: no such vector` ) ^ 0 } {}
-    : *i r # *i # s g_wv
-    ? | | < from 0 < n 0 > + from n . r + * h 3 1 { ( __eng_ice `sq_of_wv: range out of the vector` ) ^ 0 } {}
-    ? == n 0 { ^ 0 } {}
-    ^ ( __sq_intern # *i # s + . r * h 3 * from 8 n )
+@ sq_of_wv i h i from i n → i {
+    ? | | < from 0 < n 0 > n - ( nt_get h 0 ) from { ( __eng_ice `sq_of_wv: range out of the vector` ) ^ 0 } {}
+    ^ ( __sq_intern h + from 1 n )
 }
 
 // The words of sequence `id`, appended to vector `h`.
-unsafe @ sq_to_wv i id i h → v {
+@ sq_to_wv i id i h → v {
     ? ! ( __sq_ok id ) { ^ } {}
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `sq_to_wv: no such vector` ) ^ } {}
-    : *i st # *i # s g_sq
-    : i n . st id
+    : i n ( nt_get g_sq id )
     ? == n 0 { ^ } {}
-    : *i r # *i # s g_wv
-    : i len . r + * h 3 1
+    : i len ( nt_get h 0 )
     ( __wv_room h + len n )
-    ( memcpy # s + . r * h 3 * len 8 # s + g_sq * + id 1 8 * n 8 )
-    = . r + * h 3 1 + len n
+    ( nt_move h + len 1 g_sq + id 1 n )
+    ( nt_set h 0 + len n )
 }
 
 @ __sq_tmp_room i need → v {
     ? <= need g_sq_tmp_cap { ^ } {}
     : ~ i nc ? == g_sq_tmp_cap 0 256 * g_sq_tmp_cap 2
     ~ < nc need { = nc * nc 2 }
-    = g_sq_tmp ( __eng_grown g_sq_tmp 0 nc )
+    = g_sq_tmp ( nt_room g_sq_tmp nc )
     = g_sq_tmp_cap nc
 }
 
 // ── Sets: sorted sequences, each word once ──
-unsafe @ sq_has i a i w → b {
+@ sq_has i a i w → b {
     ? ! ( __sq_ok a ) { ^ F } {}
-    : *i st # *i # s g_sq
+    : i st g_sq
     : ~ i lo 0
-    : ~ i hi . st a
+    : ~ i hi ( nt_get st a )
     ~ < lo hi {
         : i mid / + lo hi 2
-        : i x . st + + a 1 mid
+        : i x ( nt_get st + + a 1 mid )
         ? == x w { ^ T } {}
         ? < x w { = lo + mid 1 } { = hi mid }
     }
@@ -15318,38 +15120,38 @@ unsafe @ sq_has i a i w → b {
 }
 
 // The set `a` with `w` in it.
-unsafe @ sq_add i a i w → i {
+@ sq_add i a i w → i {
     ? ! ( __sq_ok a ) { ^ 0 } {}
-    : *i st # *i # s g_sq
-    : i n . st a
+    : i st g_sq
+    : i n ( nt_get st a )
     ( __sq_tmp_room + n 1 )
-    : *i t # *i # s g_sq_tmp
+    : i t g_sq_tmp
     : ~ i k 0
-    ~ & < k n < . st + + a 1 k w { = . t k . st + + a 1 k = k + k 1 }
-    ? & < k n == . st + + a 1 k w { ^ a } {}
-    = . t k w
+    ~ & < k n < ( nt_get st + + a 1 k ) w { ( nt_set t k ( nt_get st + + a 1 k ) ) = k + k 1 }
+    ? & < k n == ( nt_get st + + a 1 k ) w { ^ a } {}
+    ( nt_set t k w )
     : ~ i j k
-    ~ < j n { = . t + j 1 . st + + a 1 j = j + j 1 }
-    ^ ( __sq_intern t + n 1 )
+    ~ < j n { ( nt_set t + j 1 ( nt_get st + + a 1 j ) ) = j + j 1 }
+    ^ ( __sq_intern t 0 + n 1 )
 }
 
 // The set `a` without `w`.
-unsafe @ sq_del i a i w → i {
+@ sq_del i a i w → i {
     ? ! ( sq_has a w ) { ^ a } {}
-    : *i st # *i # s g_sq
-    : i n . st a
+    : i st g_sq
+    : i n ( nt_get st a )
     ( __sq_tmp_room n )
-    : *i t # *i # s g_sq_tmp
+    : i t g_sq_tmp
     : ~ i k 0
     : ~ i m 0
     ~ < k n {
-        ? != . st + + a 1 k w { = . t m . st + + a 1 k = m + m 1 } {}
+        ? != ( nt_get st + + a 1 k ) w { ( nt_set t m ( nt_get st + + a 1 k ) ) = m + m 1 } {}
         = k + k 1
     }
-    ^ ( __sq_intern t m )
+    ^ ( __sq_intern t 0 m )
 }
 
-unsafe @ sq_union i a i b → i {
+@ sq_union i a i b → i {
     ? == a b { ^ a } {}
     ? == a 0 { ^ b } {}
     ? == b 0 { ^ a } {}
@@ -15359,25 +15161,25 @@ unsafe @ sq_union i a i b → i {
     : i mslot * % + * lo 2654435761 hi ENG_SQ_MEMO 4
     : i memo g_sq_memo
     ? & & == ( nt_get memo mslot ) + lo 1 == ( nt_get memo + mslot 1 ) hi == ( nt_get memo + mslot 3 ) g_sq_epoch { ^ ( nt_get memo + mslot 2 ) } {}
-    : *i st # *i # s g_sq
-    : i na . st a
-    : i nb . st b
+    : i st g_sq
+    : i na ( nt_get st a )
+    : i nb ( nt_get st b )
     ( __sq_tmp_room + na nb )
-    : *i t # *i # s g_sq_tmp
+    : i t g_sq_tmp
     : ~ i i 0
     : ~ i j 0
     : ~ i m 0
     ~ & < i na < j nb {
-        : i x . st + + a 1 i
-        : i y . st + + b 1 j
-        ? == x y { = . t m x = i + i 1 = j + j 1 } {
-            ? < x y { = . t m x = i + i 1 } { = . t m y = j + j 1 }
+        : i x ( nt_get st + + a 1 i )
+        : i y ( nt_get st + + b 1 j )
+        ? == x y { ( nt_set t m x ) = i + i 1 = j + j 1 } {
+            ? < x y { ( nt_set t m x ) = i + i 1 } { ( nt_set t m y ) = j + j 1 }
         }
         = m + m 1
     }
-    ~ < i na { = . t m . st + + a 1 i = i + i 1 = m + m 1 }
-    ~ < j nb { = . t m . st + + b 1 j = j + j 1 = m + m 1 }
-    : i u ( __sq_intern t m )
+    ~ < i na { ( nt_set t m ( nt_get st + + a 1 i ) ) = i + i 1 = m + m 1 }
+    ~ < j nb { ( nt_set t m ( nt_get st + + b 1 j ) ) = j + j 1 = m + m 1 }
+    : i u ( __sq_intern t 0 m )
     : i memo2 g_sq_memo
     ( nt_set memo2 mslot + lo 1 )
     ( nt_set memo2 + mslot 1 hi )
@@ -15387,41 +15189,41 @@ unsafe @ sq_union i a i b → i {
 }
 
 // The words of `a` that are not in `b`.
-unsafe @ sq_minus i a i b → i {
+@ sq_minus i a i b → i {
     ? | == a 0 == b 0 { ^ a } {}
     ? == a b { ^ 0 } {}
     ? ! & ( __sq_ok a ) ( __sq_ok b ) { ^ 0 } {}
-    : *i st # *i # s g_sq
-    : i na . st a
-    : i nb . st b
+    : i st g_sq
+    : i na ( nt_get st a )
+    : i nb ( nt_get st b )
     ( __sq_tmp_room na )
-    : *i t # *i # s g_sq_tmp
+    : i t g_sq_tmp
     : ~ i i 0
     : ~ i j 0
     : ~ i m 0
     ~ < i na {
-        : i x . st + + a 1 i
-        ~ & < j nb < . st + + b 1 j x { = j + j 1 }
-        ? | >= j nb != . st + + b 1 j x { = . t m x = m + m 1 } {}
+        : i x ( nt_get st + + a 1 i )
+        ~ & < j nb < ( nt_get st + + b 1 j ) x { = j + j 1 }
+        ? | >= j nb != ( nt_get st + + b 1 j ) x { ( nt_set t m x ) = m + m 1 } {}
         = i + i 1
     }
     ? == m na { ^ a } {}
-    ^ ( __sq_intern t m )
+    ^ ( __sq_intern t 0 m )
 }
 
 // Do `a` and `b` share a word?
-unsafe @ sq_meets i a i b → b {
+@ sq_meets i a i b → b {
     ? | == a 0 == b 0 { ^ F } {}
     ? == a b { ^ T } {}
     ? ! & ( __sq_ok a ) ( __sq_ok b ) { ^ F } {}
-    : *i st # *i # s g_sq
-    : i na . st a
-    : i nb . st b
+    : i st g_sq
+    : i na ( nt_get st a )
+    : i nb ( nt_get st b )
     : ~ i i 0
     : ~ i j 0
     ~ & < i na < j nb {
-        : i x . st + + a 1 i
-        : i y . st + + b 1 j
+        : i x ( nt_get st + + a 1 i )
+        : i y ( nt_get st + + b 1 j )
         ? == x y { ^ T } {}
         ? < x y { = i + i 1 } { = j + j 1 }
     }
@@ -15429,31 +15231,28 @@ unsafe @ sq_meets i a i b → b {
 }
 
 // The set of the words of vector `h` (in any order, repeats allowed).
-unsafe @ sq_set_of_wv i h → i {
-    ? | < h 0 >= h g_wv_n { ( __eng_ice `sq_set_of_wv: no such vector` ) ^ 0 } {}
-    : *i r # *i # s g_wv
-    : i n . r + * h 3 1
+@ sq_set_of_wv i h → i {
+    : i n ( nt_get h 0 )
     ? == n 0 { ^ 0 } {}
     ( __sq_tmp_room n )
-    : *i t # *i # s g_sq_tmp
-    : *i p # *i # s . r * h 3
+    : i t g_sq_tmp
     // insertion sort: the sets the engine builds this way are small
     : ~ i m 0
     : ~ i k 0
     ~ < k n {
-        : i w . p k
+        : i w ( nt_get h + k 1 )
         : ~ i j m
-        ~ & > j 0 > . t - j 1 w { = j - j 1 }
-        ? | == j 0 != . t - j 1 w {
+        ~ & > j 0 > ( nt_get t - j 1 ) w { = j - j 1 }
+        ? | == j 0 != ( nt_get t - j 1 ) w {
             // (not there: shift the tail up)
             : ~ i q m
-            ~ > q j { = . t q . t - q 1 = q - q 1 }
-            = . t j w
+            ~ > q j { ( nt_set t q ( nt_get t - q 1 ) ) = q - q 1 }
+            ( nt_set t j w )
             = m + m 1
         } {}
         = k + k 1
     }
-    ^ ( __sq_intern t m )
+    ^ ( __sq_intern t 0 m )
 }
 
 // An interned string is a word to the engine; this is the string it names.
@@ -15470,8 +15269,8 @@ unsafe @ eng_str i name → s {
 // slot (key + 1, value), the slot count a power of two kept in word 0 and
 // the entry count in word 1.
 @ im_new → i {
-    : i m ( wv_new )
-    ( wv_fill m + 2 * 16 2 0 )
+    : i m ( __wv_sized 34 )
+    ( wv_fill m 34 0 )
     ( wv_put m 0 16 )
     ^ m
 }
@@ -15479,10 +15278,8 @@ unsafe @ eng_str i name → s {
 // (The slot `key` is in, or the empty one it goes to. The keys are words
 // with their entropy anywhere - interned strings' addresses, places with
 // a variable in the high half - so every bit is mixed into the low ones.)
-unsafe @ __im_slot i m i key → i {
-    : *i r # *i # s g_wv
-    : *i p # *i # s . r * m 3
-    : i mask - . p 0 1
+@ __im_slot i m i key → i {
+    : i mask - ( wv_at m 0 ) 1
     : ~ i h + key 1
     = h ^^ h & >> h 33 2147483647
     = h * h -49064778989728563
@@ -15491,7 +15288,7 @@ unsafe @ __im_slot i m i key → i {
     = h ^^ h & >> h 33 2147483647
     : ~ i slot & h mask
     ~ T {
-        : i k . p + 2 * slot 2
+        : i k ( wv_at m + 2 * slot 2 )
         ? | == k 0 == k + key 1 { ^ slot } {}
         = slot & + slot 1 mask
     }
@@ -15554,12 +15351,18 @@ unsafe @ __im_slot i m i key → i {
     ^ out
 }
 
+// Word `w` of the statements eng_keep_fn keeps: of `plain`, or of the
+// builder's own where the IR carries no values.
+inline @ __ek_word ( Vec i ) plain i w → i {
+    ^ ? == 0 g_core_vals ( __ct_get CT_CODE w ) ( vec_at [i] plain w )
+}
+
 // The walk builds one function's IR at a time (g_core_code, g_core_vars,
 // g_core_pl) and reuses the arrays. The engine reads a module whole: a
 // call needs its callee's summary, wherever the callee is written. So
 // each function's words are kept, end to end, until core_flush runs the
 // engine on them.
-unsafe @ eng_keep_fn → v {
+@ eng_keep_fn → v {
     ? < g_ef 0 {
         = g_ef ( wv_new ) = g_ef_code ( wv_new ) = g_ef_vars ( wv_new ) = g_ef_pl ( wv_new )
         = g_ef_code_n 0 = g_ef_vars_n 0 = g_ef_pl_n 0
@@ -15581,12 +15384,11 @@ unsafe @ eng_keep_fn → v {
     : i code_n ? body all_n 0
     : i pl_n ? body g_core_pl_n 0
     // (its parameters and captures, counted once)
-    : *i vs # *i # s ( __ct_addr CT_VARS )
     : ~ i np 0
     : ~ i ncap 0
     : ~ i v 0
     ~ < v g_core_var_n {
-        : i kind . vs + * v CORE_VW 2
+        : i kind ( __ct_get CT_VARS + * v CORE_VW 2 )
         ? | == kind 0 == kind 3 { = np + np 1 } {}
         ? == kind 3 { = ncap + ncap 1 } {}
         = v + v 1
@@ -15603,18 +15405,17 @@ unsafe @ eng_keep_fn → v {
     = g_ef_n ( pk_push2 g_ef g_ef_n pl_n np )
     = g_ef_n ( pk_push g_ef g_ef_n ncap )
     = g_ef_count + g_ef_count 1
-    : *i cs ? == 0 g_core_vals # *i # s ( __ct_addr CT_CODE ) ( vec_data [i] plain )
     : ~ i w 0
-    ~ < + w 1 code_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n . cs w . cs + w 1 ) = w + w 2 }
-    ? < w code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) } {}
+    ~ < + w 1 code_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n ( __ek_word plain w ) ( __ek_word plain + w 1 ) ) = w + w 2 }
+    ? < w code_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n ( __ek_word plain w ) ) } {}
     // (…but the functions it calls are: a call of it may reach a panic
     // through them, eng_may_unwind)
     ? body { ( wv_push g_ef_cl -1 ) ( wv_push g_ef_cn 0 ) } {
         : i base g_ef_code_n
         : i c0 ( wv_len g_ef_calls )
         = w 0
-        ~ < + w 1 all_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n . cs w . cs + w 1 ) = w + w 2 }
-        ? < w all_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n . cs w ) } {}
+        ~ < + w 1 all_n { = g_ef_code_n ( pk_push2 g_ef_code g_ef_code_n ( __ek_word plain w ) ( __ek_word plain + w 1 ) ) = w + w 2 }
+        ? < w all_n { = g_ef_code_n ( pk_push g_ef_code g_ef_code_n ( __ek_word plain w ) ) } {}
         ( __eng_calls_in base all_n g_ef_calls )
         ( pk_trunc g_ef_code base ) = g_ef_code_n base
         // (…and those of the rest of the body, not built: core_raw_use)
@@ -15625,24 +15426,23 @@ unsafe @ eng_keep_fn → v {
     ? body {
         = w 0
         : i nvw * g_core_var_n CORE_VW
-        ~ < + w 1 nvw { = g_ef_vars_n ( pk_push2 g_ef_vars g_ef_vars_n . vs w . vs + w 1 ) = w + w 2 }
-        ? < w nvw { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs w ) } {}
+        ~ < + w 1 nvw { = g_ef_vars_n ( pk_push2 g_ef_vars g_ef_vars_n ( __ct_get CT_VARS w ) ( __ct_get CT_VARS + w 1 ) ) = w + w 2 }
+        ? < w nvw { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n ( __ct_get CT_VARS w ) ) } {}
     } {
         = v 0
         ~ < v g_core_var_n {
-            : i kind . vs + * v CORE_VW 2
+            : i kind ( __ct_get CT_VARS + * v CORE_VW 2 )
             ? | == kind 0 == kind 3 {
                 = w 0
-                ~ < w CORE_VW { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n . vs + * v CORE_VW w ) = w + w 1 }
+                ~ < w CORE_VW { = g_ef_vars_n ( pk_push g_ef_vars g_ef_vars_n ( __ct_get CT_VARS + * v CORE_VW w ) ) = w + w 1 }
             } {}
             = v + v 1
         }
     }
-    : *i ps # *i # s ( __ct_addr CT_PL )
     = w 0
     : i npw * pl_n 3
-    ~ < + w 1 npw { = g_ef_pl_n ( pk_push2 g_ef_pl g_ef_pl_n . ps w . ps + w 1 ) = w + w 2 }
-    ? < w npw { = g_ef_pl_n ( pk_push g_ef_pl g_ef_pl_n . ps w ) } {}
+    ~ < + w 1 npw { = g_ef_pl_n ( pk_push2 g_ef_pl g_ef_pl_n ( __ct_get CT_PL w ) ( __ct_get CT_PL + w 1 ) ) = w + w 2 }
+    ? < w npw { = g_ef_pl_n ( pk_push g_ef_pl g_ef_pl_n ( __ct_get CT_PL w ) ) } {}
     ( im_put g_ef_ix g_core_fname + f 1 )
 }
 
@@ -40363,11 +40163,10 @@ unsafe @ eng_byte s w i k → i {
 // kind, what it is a container of, its flags, and its answers to the
 // questions the rules ask (a letter each, `-` for no). tools/ncore
 // compares these with the reference checker's own reading.
-unsafe @ eng_print_types → v {
+@ eng_print_types → v {
     : ~ i k 0
     ~ < k g_core_ty_n {
-        : *i ta # *i # s ( __ct_addr CT_TYS )
-        : i name . ta k
+        : i name ( __ct_get CT_TYS k )
         : i t ( et_of name )
         ( __core_o `ety\t` ) ( __core_o ( eng_str name ) )
         ( __core_o `\t` ) ( __core_oi ( et_kind t ) )
