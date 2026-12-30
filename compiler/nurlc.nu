@@ -45062,7 +45062,9 @@ unsafe @ core_flush i syms → v {
     ~ && != ( __fr_c t a ) 0 && != ( __fr_c t a ) 226 && != ( __fr_c t a ) 123 ! & == ( __fr_c t a ) 45 == ( __fr_c t + a 1 ) 62 { = a + a 1 }
     : i ac ( __fr_c t a )
     : s part ( __fr_cut t o a )
-    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 < ( nurl_str_find part `:` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    // (`geo::Point p` is no `name: type`)
+    : i co ( nurl_str_find part `:` )
+    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 | < co 0 == ( __fr_c part + co 1 ) 58 { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i p o
     : s ps ( __fr_params t p ac )
     ? < p 0 { ^ ( nurl_str_cat `` `` ) } {}
