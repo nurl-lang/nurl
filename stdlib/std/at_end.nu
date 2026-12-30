@@ -33,6 +33,9 @@ $ `stdlib/std/panic.nu`
 
 raw : AtEnd { i id ( @ v ) body }
 
+// SAFETY (both): neither field changes. Who runs the code, a scope or the
+// program's end, is settled under the runtime's lock by `id`, once; and
+// at_end takes no code whose captures may not go to another thread.
 unsafe % Send AtEnd {}
 
 unsafe % Sync AtEnd {}

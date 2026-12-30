@@ -157,7 +157,7 @@ inline @ __wanted → b { ^ || ( trace_on ) ( metric_collecting ) }
 @ __report RpcTracing t s status i flags → v {
     : b error != 0 & flags RPC_ERROR
     : b known == 0 & flags RPC_NO_METHOD
-    : TraceSpan span . . t span span
+    : TraceSpan span ( trace_async_ref . t span )
     ? ( trace_recording span ) {
         ( trace_str span ATTR_RPC_STATUS_CODE status )
         ? . t server {

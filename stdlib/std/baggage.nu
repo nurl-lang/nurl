@@ -49,9 +49,10 @@ $ `stdlib/std/utf8.nu`
 
 : BaggageMember { String key String value String meta }
 
-// Nothing changes it once it is made, so any thread may hold one.
 : Baggage { ( Shared ( Vec BaggageMember ) ) ctl }
 
+// SAFETY (both): nothing changes the members once they are made, and what is
+// read of them is copied out; the count of owners is changed atomically.
 unsafe % Send Baggage {}
 
 unsafe % Sync Baggage {}

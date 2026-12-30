@@ -99,10 +99,11 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
         ^ ( trace_async_span spec )
     } {}
     : TraceAsyncSpan a ( trace_async_span_kind ( _http_client_scope ) ( http_method_word known ) TRACE_CLIENT )
-    : *TraceSpanData d ( trace_fill . a span )
+    : TraceSpan own ( trace_async_ref a )
+    : *TraceSpanData d ( trace_fill own )
     ? != 0 # i d {
         ( __client_attrs . d attrs method known scheme host port target resend )
-        ( trace_filled . a span )
+        ( trace_filled own )
     } {}
     ^ a
 }
