@@ -849,6 +849,8 @@ $ `stdlib/std/hash_keyed.nu`
 
 // Their address, for a device upload. raw: the caller keeps `g__h` alive
 // while it is used; the length is t.nbytes (when ≥ 0).
+// SAFETY: the start of the checked view gguf_tensor_bytes gives. A driver takes
+// an address, nothing else does.
 raw @ gguf_tensor_ptr Gguf g__h GgufTensor t → *u {
     ^ ( slice_data [u] ( gguf_tensor_bytes g__h t ) )
 }
