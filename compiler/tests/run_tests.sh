@@ -350,15 +350,15 @@ if [[ ${#all_tests[@]} -eq 0 ]]; then
     echo "ERROR: no .nu files in $SCRIPT_DIR" >&2; exit 2
 fi
 declare -a names=()
-for src in "${all_tests[@]}"; do names+=("$(basename "$src" .nu)"); done
-IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
+for src in "${all_tests[@]}"; do src="${src##*/}"; names+=("${src%.nu}"); done
+IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | test_order)); unset IFS
 
 # When given explicit NAMEs, restrict to those.
 if [[ ${#ONLY[@]} -gt 0 ]]; then names=("${ONLY[@]}"); fi
 validate_test_selection "${names[@]}" || exit 2
 
 # Optional sharding, so CI can spread the corpus over several runners, as
-# run_san_tests.sh does: every n-th test of the sorted names, so the shards
+# run_san_tests.sh does: every n-th test in test_order's order, so the shards
 # are close in cost and together exactly the unsharded set. (Orphan goldens
 # are looked for in every shard.)
 if [[ -n "${NURL_TEST_SHARD:-}" ]]; then
@@ -408,7 +408,7 @@ declare -a orphans=()
 if [[ ${#ONLY[@]} -eq 0 ]]; then
     shopt -s nullglob
     for g in "$OUTDIR"/*.txt; do
-        gname="$(basename "$g" .txt)"
+        gname="${g##*/}"; gname="${gname%.txt}"
         if [[ ! -f "$SCRIPT_DIR/$gname.nu" ]]; then orphans+=("$gname"); fi
     done
     shopt -u nullglob

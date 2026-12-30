@@ -2375,7 +2375,7 @@ jobs:
         # the unikernel's no-process-exit standard, async_* catch a fiber
         # that leaks its stack mapping — they are simply part of the run.
         #
-        # Sharded round-robin over the sorted test names
+        # Sharded round-robin over the test names, slow ones first
         # (NURL_SAN_SHARD); the shards together are the whole corpus.
         env:
           NURL_SAN_SHARD: ${{ matrix.shard }}/6
