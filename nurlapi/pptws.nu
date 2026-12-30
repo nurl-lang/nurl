@@ -16,7 +16,6 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/bytes.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/thread.nu`
@@ -28,8 +27,7 @@ $ `stdlib/ext/http_full.nu`
 : i PPT_TICK 5
 
 // The frames an outbox holds, two seconds of voice. A client that reads slower
-// loses the oldest ones, which are late anyway, and never the newest: that may
-// be who is on the channel now.
+// loses the oldest ones, which are late anyway.
 : i PPT_OUTBOX 100
 
 // A client that has said nothing for this long is gone, in ms…
@@ -39,9 +37,10 @@ $ `stdlib/ext/http_full.nu`
 // its frame is read, what the others send it waits.
 : i PPT_FRAME 2000
 
-: PptOut { i opcode ( Vec u ) data }
-
-: PptMember { i id String channel ( Channel PptOut ) outbox }
+// `here`: how many are on the channel, for the client to be told; 0 once it
+// has been. It has a place of its own, so no voice frame pushes it out, and
+// only the last count matters.
+: PptMember { i id String channel ( Channel ( Vec u ) ) outbox ( Locked i ) here }
 
 // Who is there, and the number the next one gets.
 : PptReg { ( Vec PptMember ) members i next }
@@ -57,20 +56,20 @@ $ `stdlib/ext/http_full.nu`
     ^ ( string_substr path 7 - plen 7 )
 }
 
-// Into the outbox of every member on `chan` but the one numbered `but`.
-@ __ppt_post inout PptReg r String chan i but i opcode ( Vec u ) data → v {
+// A voice frame, into the outbox of every OTHER member on the channel.
+@ __ppt_post inout PptReg r PptMember from ( Vec u ) data → v {
     : ~ i k 0
     ~ < k ( vec_len [PptMember] . r members ) {
         : PptMember m ( vec_at [PptMember] . r members k )
-        ? && != . m id but ( string_eq . m channel chan ) {
-            ? >= ( chan_len [PptOut] . m outbox ) PPT_OUTBOX { ?? ( chan_try_recv [PptOut] . m outbox ) { T _ → {} F → {} } } {}
-            : b _s ( chan_send [PptOut] . m outbox @ PptOut { opcode ( vec_clone [u] data ) } )
+        ? && != . m id . from id ( string_eq . m channel . from channel ) {
+            ? >= ( chan_len [( Vec u )] . m outbox ) PPT_OUTBOX { ?? ( chan_try_recv [( Vec u )] . m outbox ) { T _ → {} F → {} } } {}
+            : b _s ( chan_send [( Vec u )] . m outbox ( vec_clone [u] data ) )
         } {}
         = k + k 1
     }
 }
 
-// presence: tell everyone on `chan` the current member count
+// presence: everyone on `chan` is to be told the current member count
 @ __ppt_presence inout PptReg r String chan → v {
     : ~ i n 0
     : ~ i k 0
@@ -78,15 +77,17 @@ $ `stdlib/ext/http_full.nu`
         ? ( string_eq . ( vec_at [PptMember] . r members k ) channel chan ) { = n + n 1 } {}
         = k + k 1
     }
-    : String js ( string_from `{"type":"presence","count":` )
-    ( string_push_int js n )
-    ( string_push_str js `}` )
-    ( __ppt_post r chan 0 ( ws_opcode_text ) ( bytes_from_str ( string_data js ) ) )
+    = k 0
+    ~ < k ( vec_len [PptMember] . r members ) {
+        : PptMember m ( vec_at [PptMember] . r members k )
+        ? ( string_eq . m channel chan ) { ( locked_set [i] . m here n ) } {}
+        = k + k 1
+    }
 }
 
 @ __ppt_join String chan → PptMember {
     ^ ( locked_apply [PptReg PptMember] g_ppt_reg \ inout PptReg r → PptMember {
-        : PptMember m @ PptMember { . r next ( string_clone chan ) ( chan_new [PptOut] ) }
+        : PptMember m @ PptMember { . r next ( string_clone chan ) ( chan_new [( Vec u )] ) ( locked_new [i] 0 ) }
         = . r next + . r next 1
         ( vec_push [PptMember] . r members ( mem_dup m ) )
         ( __ppt_presence r chan )
@@ -101,13 +102,21 @@ $ `stdlib/ext/http_full.nu`
     } )
 }
 
-// What the outbox holds, to the client, but no more than fits it: the others
-// may go on filling it, and the client is to be heard too. F: it is gone.
+// Who is here, where that is news, and what the outbox holds, to the client -
+// but no more than fits it: the others may go on filling it, and the client is
+// to be heard too. F: it is gone.
 @ __ppt_flush PptMember me TcpConn conn → b {
+    : i here ( locked_apply [i i] . me here \ inout i n → i { : i was n = n 0 ^ was } )
+    ? > here 0 {
+        : String js ( string_from `{"type":"presence","count":` )
+        ( string_push_int js here )
+        ( string_push_str js `}` )
+        ?? ( ws_send_text conn ( string_data js ) ) { T _ → {} F _ → { ^ F } }
+    } {}
     : ~ i k 0
     ~ < k PPT_OUTBOX {
-        ?? ( chan_try_recv [PptOut] . me outbox ) {
-            T o → { ?? ( ws_write_frame conn T . o opcode . o data ) { T _ → {} F _ → { ^ F } } }
+        ?? ( chan_try_recv [( Vec u )] . me outbox ) {
+            T data → { ?? ( ws_send_binary conn data ) { T _ → {} F _ → { ^ F } } }
             F → { ^ T }
         }
         = k + k 1
@@ -117,13 +126,15 @@ $ `stdlib/ext/http_full.nu`
 
 // One frame of the client's. F: it is the last.
 @ __ppt_frame PptMember me TcpConn conn WsLimits lim → b {
-    ?? ( ws_read_frame conn lim ) {
+    ( tcp_set_read_deadline conn + ( monotonic_ms ) PPT_FRAME )
+    : !WsFrame WsErr got ( ws_read_frame conn lim )
+    ( tcp_set_read_deadline conn 0 )
+    ?? got {
         T f → {
             : i op . f opcode
             ? == op ( ws_opcode_close ) { ^ F } {}
-            // a voice frame: to every OTHER member on the channel
             ? == op ( ws_opcode_binary ) {
-                ( locked_update [PptReg] g_ppt_reg \ inout PptReg r → v { ( __ppt_post r . me channel . me id op . f payload ) } )
+                ( locked_update [PptReg] g_ppt_reg \ inout PptReg r → v { ( __ppt_post r me . f payload ) } )
             } {}
             ? == op ( ws_opcode_ping ) { ^ ?? ( ws_send_pong conn . f payload ) { T _ → T F _ → F } } {}
             ^ T
@@ -137,7 +148,8 @@ $ `stdlib/ext/http_full.nu`
     : WsLimits lim @ WsLimits { 262144 1048576 PPT_FRAME 64 }
     : ~ i heard ( now_ms )
     ~ && ( __ppt_flush me conn ) < - ( now_ms ) heard PPT_IDLE {
-        : i ready ( tcp_wait_io conn T F PPT_TICK )
+        // (more to write: only a look at the socket, no wait)
+        : i ready ( tcp_wait_io conn T F ? == 0 ( chan_len [( Vec u )] . me outbox ) PPT_TICK 0 )
         ? < ready 0 { ^ } {}
         ? > ready 0 {
             ? ! ( __ppt_frame me conn lim ) { ^ } {}

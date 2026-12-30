@@ -1599,9 +1599,11 @@ class _Ws:
 
     def send(self, opcode: int, data: bytes) -> None:
         mask = os.urandom(4)
-        assert len(data) < 126
-        self.s.sendall(bytes([0x80 | opcode, 0x80 | len(data)]) + mask
-                       + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+        n = len(data)
+        head = bytes([0x80 | opcode, 0x80 | n]) if n < 126 else bytes([0x80 | opcode, 0xFE]) + n.to_bytes(2, "big")
+        pad = (mask * (n // 4 + 1))[:n]
+        body = (int.from_bytes(data, "big") ^ int.from_bytes(pad, "big")).to_bytes(n, "big")
+        self.s.sendall(head + mask + body)
 
     def recv(self) -> tuple[int, bytes]:
         h = self._take(2)
@@ -1643,22 +1645,40 @@ def t_voice_relay(c: Client) -> None:
     assert_eq("a ping is answered", b.recv(), (10, b"are you there"))
     b.send(8, b"")
     assert_eq("one that leaves is counted out", count(a), 1)
-    # one that does not read: it loses old frames, not who is there, and
-    # holds up nobody
+    # one that does not read, sent more than its sockets and its outbox hold
+    # (20 MB): it loses voice, not who is there, and holds up nobody
     slow = _Ws(c.base, chan)
     assert_eq("one that will not read", (count(slow), count(a)), (2, 2))
-    for i in range(400):
-        a.send(2, bytes([i % 251]) * 100)
+    big = bytes(60000)
+    for _ in range(200):
+        a.send(2, big)
     late = _Ws(c.base, chan)
     assert_eq("nobody waits for it", (count(late), count(a)), (3, 3))
-    last = {}
-    while last.get("count") != 3:
+    for _ in range(150):
+        a.send(2, big)
+        assert late.recv() == (2, big)
+    voices, told = 0, 0
+    while told != 3:
         op, data = slow.recv()
-        last = json.loads(data) if op == 1 else {}
-    ok("it learns who is there all the same")
+        if op == 1:
+            told = json.loads(data)["count"]
+        else:
+            voices += 1
+    assert_true("it lost some voice", voices < 350, str(voices))
+    ok("and learns who is there all the same")
+    # one that begins a frame and does not end it is gone in 2 s, not in 30
+    half = _Ws(c.base, chan)
+    assert_eq("one more", (count(half), count(late), count(a)), (4, 4, 4))
+    half.s.sendall(b"\x82")
+    began = time.monotonic()
+    assert_eq("half a frame ends it", count(late), 3)
+    assert_true("within its time", time.monotonic() - began < 10, "slow")
+    count(a)
     slow.send(8, b"")
     late.send(8, b"")
-    assert_eq("both are gone", sorted((count(a), count(a))), [1, 2])
+    # (two leave at once: the count between them need not be told)
+    left = count(a)
+    assert_eq("both are gone", left if left == 1 else count(a), 1)
     # one that goes without a word, and the rest go on
     d = _Ws(c.base, chan)
     assert_eq("one more", (count(a), count(d)), (2, 2))
