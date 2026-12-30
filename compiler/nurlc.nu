@@ -160059,8 +160059,8 @@ unsafe @ parse_program i lex i syms i cg → v {
 // one phi per field and they are gone; what stays, and is counted, is the
 // exit block's one `ret` — where each return used to have its own. A
 // `vec_get`, two returns of an option, is the size it was.)
-unsafe @ __sp_code_bytes i st i en → i {
-    : *u mp # *u # s g_dce_mod
+@ __sp_code_bytes i st i en → i {
+    : ( Slice u ) mp ( ir_text )
     : ~ i n 0
     : ~ i p st
     // The bytes the line before this one was counted for, when it was a
@@ -160070,21 +160070,20 @@ unsafe @ __sp_code_bytes i st i en → i {
     ~ < p en {
         // The line's first byte that is not a blank.
         : ~ i q p
-        ~ & < q en == & # i . mp q 255 32 { = q + q 1 }
+        ~ & < q en == ( slice_byte mp q ) 32 { = q + q 1 }
         : ~ i e q
-        ~ & < e en != & # i . mp e 255 10 { = e + e 1 }
-        : s ln # s + # i mp q
-        : b exit_br & > q p | != 0 ( nurl_str_starts ln `br label %fn_ret_` ) != 0 ( nurl_str_starts ln `br label %clo_ret_` )
-        : b exit_lbl & == q p | != 0 ( nurl_str_starts ln `fn_ret_` ) != 0 ( nurl_str_starts ln `clo_ret_` )
-        : b is_load & exit_load >= ( nurl_memmem_range ln - e q ` = load ` 8 ) 0
+        ~ & < e en != ( slice_byte mp e ) 10 { = e + e 1 }
+        : b exit_br & > q p | ( ir_is q `br label %fn_ret_` ) ( ir_is q `br label %clo_ret_` )
+        : b exit_lbl & == q p | ( ir_is q `fn_ret_` ) ( ir_is q `clo_ret_` )
+        : b is_load & exit_load >= ( ir_find q - e q ` = load ` ) 0
         = exit_load exit_lbl
         ? exit_br { = n - n store_bytes } {}
         // (A comment line, or a line of blanks: a slot, not code. A line
         // that reads a drop flag (`@.__nurl_…`) or drops by one
         // (`@__dropif_…`): bookkeeping the writer folds away.)
-        ? | | | | | exit_br exit_lbl is_load >= q e == & # i . mp q 255 59 | >= ( nurl_memmem_range ln - e q `@.__nurl_` 9 ) 0 >= ( nurl_memmem_range ln - e q `@__dropif_` 10 ) 0 { = store_bytes 0 } {
+        ? | | | | | exit_br exit_lbl is_load >= q e == ( slice_byte mp q ) 59 | >= ( ir_find q - e q `@.__nurl_` ) 0 >= ( ir_find q - e q `@__dropif_` ) 0 { = store_bytes 0 } {
             = n + n - + e 1 p
-            = store_bytes ? != 0 ( nurl_str_starts ln `store ` ) - + e 1 p 0
+            = store_bytes ? ( ir_is q `store ` ) - + e 1 p 0
         }
         = p + e 1
     }
@@ -160122,10 +160121,10 @@ unsafe @ __sp_code_bytes i st i en → i {
 // Mark the function called `nm` reachable and queue its body for
 // scanning. A name that is not a function in this module (a `declare`d
 // runtime symbol, a `@.str.N` global, a label) is simply absent.
-@ __dce_mark_name s nm → i {
-    // (Read in place: a copy of the digits to parse was a malloc and a free
-    // per call site, every pass over the module.)
-    : i idx ( nurl_sym_int g_dce_map nm )
+@ __dce_mark_name s nm → i { ^ ( __dce_mark ( nurl_sym_int g_dce_map nm ) ) }
+
+// Function `idx` is live; -1: no function.
+@ __dce_mark i idx → i {
     ? < idx 0 { ^ -1 } {}
     ? != 0 ( nt_get g_dce_live idx ) { ^ idx } {}
     ( nt_set g_dce_live idx 1 )
@@ -160134,32 +160133,29 @@ unsafe @ __sp_code_bytes i st i en → i {
     ^ idx
 }
 
+@ __dce_index_of s nm → i { ^ ( nurl_sym_int g_dce_map nm ) }
+
 // Mark every function named by an `@ident` in module bytes [from, to).
 // Over-marking is harmless (a `@` inside a comment keeps a function that
 // nothing calls); under-marking is what would break the link, so the
 // scan deliberately does no context analysis at all.
-unsafe @ __dce_scan i from i to → v {
-    : *u mp # *u # s g_dce_mod
-    : *u idb # *u # s g_dce_idb
+@ __dce_scan i from i to → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p from
     // (The end of the journal push line the scan is on, or -1.)
     : ~ i push_end -1
     ~ < p to {
         // To the next '@' sixteen bytes a step: a body is mostly not names.
-        = p + p ( nurl_scan_byte3 # s + # i mp p - to p 64 64 64 )
+        = p ( __fold_next p to 64 )
         ? < p to {
             : ~ i q + p 1
             // `@.str.N`, `@.__nurl_k.N`: unless a function's name starts
             // with a `.`, its lookup can only miss — and a name holds no
             // '@', so the next one is found from here.
-            ? & ! g_dce_dotfn == & # i . mp q 255 46 { = p q } {
-                ~ & < q to != 0 # i . idb & # i . mp q 255 { = q + q 1 }
+            ? & ! g_dce_dotfn == ( slice_byte mp q ) 46 { = p q } {
+                ~ & < q to ( ir_ident ( slice_byte mp q ) ) { = q + q 1 }
                 ? == q + p 1 { = p q } {
-                    // NUL-terminate the name in place for the lookup, then
-                    // put the byte back — same trick emit_hoisted uses to
-                    // hand a line to a `s`-taking helper without copying.
-                    : u sv . mp q
-                    = . mp q # u 0
+                    : i nx ( slice_byte mp q )
                     // A journal push's thunk (`call void
                     // @nurl_journal_push_drop2(…, ptr @thunk)`) is live only
                     // if the push survives the elision: its edge waits for
@@ -160168,17 +160164,16 @@ unsafe @ __dce_scan i from i to → v {
                     // length rules out nearly every other name.)
                     // (push_end is set only while edges are deferred.)
                     : b jtd < p push_end
-                    : i fi ? jtd ( __dce_index_of # s + # i mp + p 1 ) ( __dce_mark_name # s + # i mp + p 1 )
+                    : i fi ? jtd ( __sl_key_int g_dce_map + p 1 q ) ( __dce_mark ( __sl_key_int g_dce_map + p 1 q ) )
                     ? jtd { ( __dce_jat_add p ) } {}
                     // (The push's callee is no function of the module: only
                     // a name the lookup missed is asked.)
                     ? & < fi 0 == - q p 24 {
-                        ? & & != 0 g_dce_defer_jrnl == # i sv 40 == 0 # i ( memcmp # s + # i mp + p 1 `nurl_journal_push_drop2` 23 ) { = push_end ( __mp_eol q to ) } {}
+                        ? & & != 0 g_dce_defer_jrnl == nx 40 ( __fold_at + p 1 `nurl_journal_push_drop2` 23 ) { = push_end ( __mp_eol q to ) } {}
                     } {}
-                    = . mp q sv
                     // Not a direct call's callee (`@name(`): its address is
                     // taken (__ext_compute).
-                    ? & >= fi 0 != # i sv 40 { ( nt_set g_dce_at fi 1 ) } {}
+                    ? & >= fi 0 != nx 40 { ( nt_set g_dce_at fi 1 ) } {}
                     = p q
                 }
             }
@@ -160188,7 +160183,6 @@ unsafe @ __dce_scan i from i to → v {
 
 // The index of the function named `nm`, or -1; nothing is marked (read in
 // place, as __dce_mark_name reads it).
-@ __dce_index_of s nm → i { ^ ( nurl_sym_int g_dce_map nm ) }
 
 // After the elision: the thunk of every journal push that survived in a
 // live function is live (__dce_scan deferred those edges, and kept where
@@ -160196,27 +160190,24 @@ unsafe @ __dce_scan i from i to → v {
 // what it reaches — scanned here, its own pushes' thunks too, to the fixed
 // point. A thunk only an elided push named is left out of the module
 // (Agora #747).
-unsafe @ __dce_journal_edges → v {
-    : *u mp # *u # s g_dce_mod
+@ __dce_journal_edges → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i qi g_dce_qn
     : ~ i li 0
     ~ | < li g_dce_jn < qi g_dce_qn {
         ~ < li g_dce_jn {
             : i a ( nt_get g_dce_jat li )
-            ? == # i . mp a 64 {
+            ? == ( slice_byte mp a ) 64 {
                 : ~ i q + a 1
-                ~ ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
-                : u sv . mp q
-                = . mp q # u 0
-                ( __dce_mark_name # s + # i mp + a 1 )
-                = . mp q sv
+                ~ ( __dce_ident_byte ( slice_byte mp q ) ) { = q + q 1 }
+                ( __dce_mark ( __sl_key_int g_dce_map + a 1 q ) )
             } {}
             = li + li 1
         }
         // (A function made live here was never scanned: its body.)
         ~ < qi g_dce_qn {
             : i fi ( nt_get g_dce_queue qi )
-            ( __dce_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
+            ( __dce_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) )
             = qi + qi 1
         }
     }
@@ -160238,20 +160229,18 @@ unsafe @ __dce_journal_edges → v {
 // Record the name on the `define` line starting at byte `st` as index
 // `idx`. The line is `define <ret-ty> @<name>(…`; the return type never
 // contains a `@`, so the first one on the line starts the name.
-unsafe @ __dce_record_name i st i idx → v {
-    : *u mp # *u # s g_dce_mod
+@ __dce_record_name i st i idx → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p st
-    ~ & != & # i . mp p 255 64 != & # i . mp p 255 10 { = p + p 1 }
-    ? != & # i . mp p 255 64 { ^ v } {}
+    ~ & != ( slice_byte mp p ) 64 != ( slice_byte mp p ) 10 { = p + p 1 }
+    ? != ( slice_byte mp p ) 64 { ^ v } {}
     : i ns + p 1
     : ~ i q ns
-    ~ ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
+    ~ ( __dce_ident_byte ( slice_byte mp q ) ) { = q + q 1 }
     ? == q ns { ^ v } {}
-    ? == & # i . mp ns 255 46 { = g_dce_dotfn T } {}
-    : u sv . mp q
-    = . mp q # u 0
-    ( nurl_sym_def g_dce_map # s + # i mp ns ( nurl_str_int idx ) )
-    = . mp q sv
+    ? == ( slice_byte mp ns ) 46 { = g_dce_dotfn T } {}
+    ( __sl_key_def g_dce_map ns q ( nurl_str_int idx ) )
+
 }
 
 // The first `needle` at or after module byte `from`, or -1. strstr, not
@@ -160260,7 +160249,9 @@ unsafe @ __dce_record_name i st i idx → v {
 // lines), so its terminator ends the search where the range would, and
 // strstr's vector scan for the needle's first two bytes crosses a body
 // ~8× faster than memmem, which steps through `\n}\n` two at a time.
+// SAFETY: see ir_*: the text ends in a NUL, and `from` is in it.
 unsafe @ __dce_find i from s needle → i {
+    ? | < from 0 > from g_dce_mod_len { ^ -1 } {}
     : i hit # i ( strstr # s + g_dce_mod from needle )
     ? == hit 0 { ^ -1 } {}
     ^ - hit g_dce_mod
@@ -160279,7 +160270,7 @@ unsafe @ __dce_find i from s needle → i {
 // constant is escaped as `\0A`, never a raw byte, so no string can
 // forge either delimiter. (The module always opens with its `; NURL
 // compiler output` banner, so a `define` at offset 0 cannot occur.)
-unsafe @ __dce_index i mlen → i {
+@ __dce_index i mlen → i {
     : ~ i n 0
     : ~ i cap 0
     : ~ i pos 0
@@ -160292,11 +160283,11 @@ unsafe @ __dce_index i mlen → i {
                 : i en + fe 3
                 ? >= n cap {
                     = cap ? == cap 0 1024 * cap 2
-                    = g_dce_start # i ( nurl_realloc # s g_dce_start * cap 8 )
-                    = g_dce_end # i ( nurl_realloc # s g_dce_end * cap 8 )
+                    = g_dce_start ( nt_room g_dce_start cap )
+                    = g_dce_end ( nt_room g_dce_end cap )
                 } {}
-                ( nurl_poke # s g_dce_start n st )
-                ( nurl_poke # s g_dce_end n en )
+                ( nt_set g_dce_start n st )
+                ( nt_set g_dce_end n en )
                 = n + n 1
                 // Resume ONE BYTE BACK. The two delimiters overlap when
                 // a `define` follows a closing brace with no blank line
@@ -160415,9 +160406,63 @@ unsafe @ __dce_index i mlen → i {
     ^ ( __import_eff_src src path alias )
 }
 
+// ── The module's text ───────────────────────────────────────────
+// The IR the compile wrote, read in place by the passes below: every read
+// and write of it goes through these.
+// SAFETY (all of them): g_dce_mod is the address of g_dce_mod_len bytes with
+// a NUL after them; the two are given together, to a text that stands until
+// they are given another. A place outside the text is 0 to a read, nothing to
+// a write and nowhere to a search, and no function hands out its address but
+// ir_text, whose view knows the length.
+
+// SAFETY: see ir_*, above.
+unsafe inline @ ir_text → ( Slice u ) {
+    ^ @ ( Slice u ) { # *u # s g_dce_mod g_dce_mod_len }
+}
+
+// The first `pat` in the `n` bytes at `p`, from `p`; -1: none.
+// SAFETY: see ir_*, above.
+unsafe inline @ ir_find i p i n s pat → i {
+    ? | | < p 0 < n 0 > n - g_dce_mod_len p { ^ -1 } {}
+    ^ ( nurl_memmem_range # s + g_dce_mod p n pat ( strlen pat ) )
+}
+
+// The text [a, b), a copy.
+// SAFETY: see ir_*, above.
+unsafe @ ir_span i a i b → s {
+    ? | | < a 0 > b g_dce_mod_len >= a b { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __span_dup # s g_dce_mod a b )
+}
+
+// SAFETY: see ir_*, above.
+unsafe inline @ ir_put i p i c → v {
+    ? >= # u64 p # u64 g_dce_mod_len { ^ } {}
+    : *u mp # *u # s g_dce_mod
+    = . mp p # u c
+}
+
+// Are the `n` bytes at `a` those at `b`?
+// SAFETY: see ir_*, above.
+unsafe inline @ ir_same i a i b i n → b {
+    ? | | | < a 0 < b 0 < n 0 | > n - g_dce_mod_len a > n - g_dce_mod_len b { ^ F } {}
+    ^ == 0 # i ( memcmp # s + g_dce_mod a # s + g_dce_mod b n )
+}
+
+// Does `txt` stand at `p`?
+@ ir_is i p s txt → b { ^ ( __fold_at p txt ( nurl_str_len txt ) ) }
+
+// Is `c` a byte of an identifier (__dce_ident_byte), by the pass's table.
+// SAFETY: g_dce_idb is the address of 256 bytes, or 0 between passes.
+unsafe inline @ ir_ident i c → b {
+    ? == 0 g_dce_idb { ^ ( __dce_ident_byte c ) } {}
+    : *u idb # *u # s g_dce_idb
+    ^ != 0 # i . idb & c 255
+}
+
 // Print module bytes [from, to) without copying them out.
+// SAFETY: see ir_*. The byte at `to` is put back before anyone else reads it.
 unsafe @ __dce_print_range i from i to → v {
-    ? >= from to { ^ v } {}
+    ? | | >= from to < from 0 > to g_dce_mod_len { ^ v } {}
     : *u mp # *u # s g_dce_mod
     : u sv . mp to
     = . mp to # u 0
@@ -163404,8 +163449,11 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_fold_wa 0  // [g_fold_wa, g_fold_wb): written, not yet printed (__fold_write)
 : ~ i g_fold_wb 0
 
-unsafe @ __fold_at i p s lit i n → b {
+// SAFETY: see ir_*. `lit` holds `n` bytes: its own length is asked, which for
+// the literal nearly every caller has costs nothing.
+unsafe inline @ __fold_at i p s lit i n → b {
     ? > + p n g_dce_mod_len { ^ F } {}
+    ? | | < p 0 < n 0 > n ( strlen lit ) { ^ F } {}
     ^ == 0 # i ( memcmp # s + g_dce_mod p lit n )
 }
 
@@ -163414,8 +163462,10 @@ unsafe @ __fold_at i p s lit i n → b {
 & `c` @ memchr *u hay i c i n → s
 
 // Where byte `c` next occurs in the module text's [from, to), or `to`.
+// SAFETY: see ir_*.
 unsafe @ __fold_next i from i to i c → i {
     ? >= from to { ^ to } {}
+    ? | < from 0 > to g_dce_mod_len { ^ to } {}
     : i at # i ( memchr # *u + g_dce_mod from c - to from )
     ? == at 0 { ^ to } {}
     ^ - at g_dce_mod
@@ -163448,10 +163498,7 @@ unsafe @ __fold_find i from i to s pat i n i k → i {
     ^ -1
 }
 
-unsafe @ __fold_byte i p → i {
-    : *u mp # *u # s g_dce_mod
-    ^ & # i . mp p 255
-}
+@ __fold_byte i p → i { ^ ( slice_byte ( ir_text ) p ) }
 
 // ── Journal elision ─────────────────────────────────────────────────
 // A temporary registered with the panic journal (`nurl_journal_push`)
@@ -163521,10 +163568,10 @@ unsafe @ __fold_byte i p → i {
 }
 
 // A runtime / external function that can start a panic on this thread.
-unsafe @ __mp_runtime_panics s nm i p i le → b {
+@ __mp_runtime_panics s nm i p i le → b {
     // Drop / clone walks that call a thunk; with no thunk they cannot.
     ? ( __mp_walk_name nm ) {
-        ^ < ( nurl_memmem_range # s + g_dce_mod p - le p `, ptr null,` 11 ) 0
+        ^ < ( ir_find p - le p `, ptr null,` ) 0
     } {}
     ? ( rt_starts_panic nm ) { ^ T } {}
     // A fiber switch runs other code on this thread.
@@ -163561,10 +163608,10 @@ unsafe @ __mp_runtime_panics s nm i p i le → b {
 // (`__cenv_drop.` / `__cenv_odrop.`), 4 a copy (`__cenv_clone.` /
 // `__cenv_oclone.` / `__cenv_adopt.`), 5 a crossing check
 // (`__cenv_sendck.`); 0 any other function, and one that is not live.
-unsafe @ __mp_fn_clo_kind i fi → i {
+@ __mp_fn_clo_kind i fi → i {
     ? == 0 ( nt_get g_dce_live fi ) { ^ 0 } {}
-    : i st ( nurl_peek # s g_dce_start fi )
-    : i le ( __mp_eol st ( nurl_peek # s g_dce_end fi ) )
+    : i st ( nt_get g_dce_start fi )
+    : i le ( __mp_eol st ( nt_get g_dce_end fi ) )
     // (the line's first `@` opens the function's own name)
     : i at ( __fold_next st le 64 )
     ? | >= at le ! ( __fold_at at `@__cenv_` 8 ) { ^ 0 } {}
@@ -163595,8 +163642,8 @@ unsafe @ __mp_fn_clo_kind i fi → i {
 // Is the call whose `call ` ends at `cp` one of an `asm`, not of a function? (`to`:
 // how far to look, the text of the instructions or of the operands.) What an
 // `asm` of this module does is arithmetic: it calls nothing and cannot panic.
-unsafe @ __mp_asm i cp i to → b {
-    ^ >= ( nurl_memmem_range # s + g_dce_mod - cp 1 - + to 1 cp ` asm ` 5 ) 0
+@ __mp_asm i cp i to → b {
+    ^ >= ( ir_find - cp 1 - + to 1 cp ` asm ` ) 0
 }
 
 // The callee of the call whose `call ` ends at `cp`, on the line ending at
@@ -163604,56 +163651,46 @@ unsafe @ __mp_asm i cp i to → b {
 // panic, -2 for one that can or one not known (a call through a pointer),
 // -3 / -4 / -5 for a closure-env entry (__mp_clo_family; __mp_call_panics
 // has the answer once __mp_compute is done).
-unsafe @ __mp_callee i cp i le → i {
-    : *u mp # *u # s g_dce_mod
-    // (The name's bytes: __dce_scan's table, alive for the whole module
-    // pass this runs in.)
-    : *u idb # *u # s g_dce_idb
+@ __mp_callee i cp i le → i {
+    : ( Slice u ) mp ( ir_text )
     // (Only a `(` can end the name: step from one to the next.)
-    : ~ i p + cp ( nurl_scan_byte3 # s + # i mp cp - le cp 40 40 40 )
+    : ~ i p ( __fold_next cp le 40 )
     ~ < p le {
-        ? & > p cp != 0 # i . idb & # i . mp - p 1 255 {
+        ? & > p cp ( ir_ident ( slice_byte mp - p 1 ) ) {
             : ~ i ts - p 1
-            ~ & > ts cp != 0 # i . idb & # i . mp - ts 1 255 { = ts - ts 1 }
+            ~ & > ts cp ( ir_ident ( slice_byte mp - ts 1 ) ) { = ts - ts 1 }
             ? != ( __fold_byte - ts 1 ) 64 { ^ ? ( __mp_asm cp p ) -1 -2 } {}
-            : u sv . mp p
-            = . mp p # u 0
-            : i ent ( nurl_sym_int g_dce_map # s + g_dce_mod ts )
-            ? >= ent 0 { = . mp p sv ^ ent } {}
-            : b vwalk ( __mp_walk_name # s + g_dce_mod ts )
-            = . mp p sv
+            : i ent ( __sl_key_int g_dce_map ts p )
+            ? >= ent 0 { ^ ent } {}
+            : b vwalk | | ( __fold_at ts `nurl_vec_drop` 13 ) ( __fold_at ts `nurl_vec_clone` 14 ) ( __fold_at ts `nurl_slice_drop_dtor(` 21 )
             // A drop / clone walk runs the thunk it is handed: that thunk is
             // the callee (a module function), no thunk none.
             ? vwalk {
-                : i hp ( nurl_memmem_range # s + g_dce_mod p - le p `, ptr @` 7 )
+                : i hp ( ir_find p - le p `, ptr @` )
                 ? < hp 0 { ^ -1 } {}
                 : i hs + + p hp 7
                 : ~ i he hs
                 ~ & < he le ( __dce_ident_byte ( __fold_byte he ) ) { = he + he 1 }
-                : u hv . mp he
-                = . mp he # u 0
-                : i hent ( nurl_sym_int g_dce_map # s + g_dce_mod hs )
-                = . mp he hv
+                : i hent ( __sl_key_int g_dce_map hs he )
                 ^ ? >= hent 0 hent -2
             } {}
-            = . mp p # u 0
             // What a runtime function may do is a matter of its name alone
             // (the walks above are the one exception): classify each once.
             // (A closure-env entry is remembered by its kind, 3 / 4 / 5: its
             // answer is the module's env methods'.)
-            : ~ i rk ( nurl_sym_int g_mp_rt # s + g_dce_mod ts )
+            : ~ i rk ( __sl_key_int g_mp_rt ts p )
             ? < rk 0 {
-                : i cf ( __mp_clo_family # s + g_dce_mod ts )
-                = rk ? != 0 cf - 0 cf ? ( __mp_runtime_panics # s + g_dce_mod ts p le ) 2 1
-                ( nurl_sym_def g_mp_rt # s + g_dce_mod ts ( nurl_str_int rk ) )
+                : s nm ( ir_span ts p )
+                : i cf ( __mp_clo_family nm )
+                = rk ? != 0 cf - 0 cf ? ( __mp_runtime_panics nm p le ) 2 1
+                ( nurl_sym_def g_mp_rt nm ( nurl_str_int rk ) )
             } {}
-            = . mp p sv
             ^ - 0 rk
         } {}
         // (No name stands in front: the type of a function called through a
         // pointer, or an `asm`.)
         ? ( __mp_asm cp p ) { ^ -1 } {}
-        = p + + p 1 ( nurl_scan_byte3 # s + # i mp + p 1 - le + p 1 40 40 40 )
+        = p ( __fold_next + p 1 le 40 )
     }
     ^ -2
 }
@@ -163684,8 +163721,8 @@ unsafe @ __mp_compute i n → v {
     ~ < fi n {
         ( nt_set eb fi ne )
         ? != 0 ( nt_get g_dce_live fi ) {
-            : i en ( nurl_peek # s g_dce_end fi )
-            : ~ i p ( nurl_peek # s g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
+            : ~ i p ( nt_get g_dce_start fi )
             ~ < p en {
                 : i rel ( __fold_find p en ` call ` 6 1 )
                 ? < rel 0 { = p en } {
@@ -163766,7 +163803,7 @@ unsafe @ __mp_compute i n → v {
 // Does the push of register [rs, re) at the line ending `le` reach its
 // release (`nurl_free` / `nurl_journal_forget` of it) in the same block
 // with no call in between that may panic?
-unsafe @ __jrnl_push_elidable i le i en i rs i re → b {
+@ __jrnl_push_elidable i le i en i rs i re → b {
     : i rn - re rs
     : ~ i p + le 1
     : ~ i lines 0
@@ -163779,7 +163816,7 @@ unsafe @ __jrnl_push_elidable i le i en i rs i re → b {
         : b fg ( __fold_at p `  call void @nurl_journal_forget(i8* ` 37 )
         ? | fr fg {
             : i a + p ? fr 27 37
-            ? & & == - e a + rn 1 ( __fold_at a # s + g_dce_mod rs rn ) == ( __fold_byte + a rn ) 41 { ^ T } {}
+            ? & & == - e a + rn 1 ( ir_same a rs rn ) == ( __fold_byte + a rn ) 41 { ^ T } {}
         } {}
         // (A line is short: a memchr for its `c`s, not memmem's setup on
         // every line after every journal push.)
@@ -163801,12 +163838,12 @@ unsafe @ __jrnl_push_elidable i le i en i rs i re → b {
 // it, nothing else reading that slot (Agora #747). Each such store is
 // emitted right before its push; the slot's `alloca` is hoisted into the
 // entry block, where LLVM drops it unused.
-unsafe @ __jrnl_blank_jt_stores i ls i le → v {
-    : *u mp # *u # s g_dce_mod
+@ __jrnl_blank_jt_stores i ls i le → v {
+    : ( Slice u ) mp ( ir_text )
     // The slot right after `(ptr `: `%j<N>`.
     : i ss + ls 41
-    ? != # i . mp + ss 1 106 { ^ v } {}
-    : i se + ss ( nurl_scan_byte3 # s + # i mp ss - le ss 44 41 44 )
+    ? != ( slice_byte mp + ss 1 ) 106 { ^ v } {}
+    : i se ( __fold_next ss ( __fold_next ss le 44 ) 41 )
     : i n - se ss
     ? < n 3 { ^ v } {}
     // Up to two lines above: `  store <ty> <v>, ptr %j<N>` / `…, ptr %k<N>`,
@@ -163817,50 +163854,48 @@ unsafe @ __jrnl_blank_jt_stores i ls i le → v {
     : i m + n 6
     ~ & < k 2 > e m {
         : i ns - e n
-        : i c # i . mp + ns 1
-        : b hit & & | == c 106 == c 107 == 0 # i ( memcmp # s + # i mp - e m `, ptr %` 7 ) == 0 # i ( memcmp # s + # i mp + ns 2 # s + # i mp + ss 2 - n 2 )
+        : i c ( slice_byte mp + ns 1 )
+        : b hit & & | == c 106 == c 107 ( __fold_at - e m `, ptr %` 7 ) ( ir_same + ns 2 + ss 2 - n 2 )
         ? hit {
             : ~ i b0 - e m
-            ~ & > b0 0 != # i . mp - b0 1 10 { = b0 - b0 1 }
-            ? == 0 # i ( memcmp # s + # i mp b0 `  store ` 8 ) { ( __jrnl_blank_line b0 e ) = e - b0 1 = k + k 1 } { = k 2 }
+            ~ & > b0 0 != ( slice_byte mp - b0 1 ) 10 { = b0 - b0 1 }
+            ? ( __fold_at b0 `  store ` 8 ) { ( __jrnl_blank_line b0 e ) = e - b0 1 = k + k 1 } { = k 2 }
         } { = k 2 }
     }
 }
 
 // Blank every slot's registration and its end in function `fi`, in one
 // reading of the body.
-unsafe @ __jrnl_blank_slot_calls i fi → v {
-    : *u mp # *u # s g_dce_mod
-    : i en ( nurl_peek # s g_dce_end fi )
-    : ~ i p ( nurl_peek # s g_dce_start fi )
+@ __jrnl_blank_slot_calls i fi → v {
+    : ( Slice u ) mp ( ir_text )
+    : i en ( nt_get g_dce_end fi )
+    : ~ i p ( nt_get g_dce_start fi )
     ~ < p en {
-        : i rel ( nurl_memmem_range # s + g_dce_mod p - en p `  call void @nurl_journal_` 26 )
+        : i rel ( ir_find p - en p `  call void @nurl_journal_` )
         ? < rel 0 { = p en } {
             : i ls + p rel
             : i le ( __mp_eol ls en )
-            : s nm # s + # i mp + ls 26
-            : b push == 0 # i ( strncmp nm `push_drop2(` 11 )
+            : i nm + ls 26
+            : b push ( ir_is nm `push_drop2(` )
             ? push { ( __jrnl_blank_jt_stores ls le ) } {}
-            ? || push == 0 # i ( strncmp nm `forget_slot(` 12 ) { ( __jrnl_blank_line ls le ) } {}
+            ? || push ( ir_is nm `forget_slot(` ) { ( __jrnl_blank_line ls le ) } {}
             = p le
         }
     }
 }
 
 // Blank (as a comment) every line of function `fi` that starts with `pat`.
-unsafe @ __jrnl_blank_calls i fi s pat i pn → v {
-    : *u mp # *u # s g_dce_mod
-    : i en ( nurl_peek # s g_dce_end fi )
-    : ~ i p ( nurl_peek # s g_dce_start fi )
+@ __jrnl_blank_calls i fi s pat i pn → v {
+    : ( Slice u ) mp ( ir_text )
+    : i en ( nt_get g_dce_end fi )
+    : ~ i p ( nt_get g_dce_start fi )
     ~ < p en {
-        : i rel ( nurl_memmem_range # s + g_dce_mod p - en p pat pn )
+        : i rel ( ir_find p - en p pat )
         ? < rel 0 { = p en } {
             : i ls + p rel
             : i le ( __mp_eol ls en )
-            ? == 0 # i ( strncmp # s + # i mp ls `  call void @nurl_journal_push_drop2(` 37 ) { ( __jrnl_blank_jt_stores ls le ) } {}
-            = . mp ls # u 59
-            : ~ i q + ls 1
-            ~ < q le { = . mp q # u 32 = q + q 1 }
+            ? ( __fold_at ls `  call void @nurl_journal_push_drop2(` 37 ) { ( __jrnl_blank_jt_stores ls le ) } {}
+            ( __jrnl_blank_line ls le )
             = p le
         }
     }
@@ -163878,12 +163913,10 @@ unsafe @ __jrnl_blank_calls i fi s pat i pn → v {
 : ~ i g_ext_mlen 0  // module length
 
 // Index of the function named by the identifier at [s, e), or -1.
-unsafe @ __ext_fn_at i s i e → i {
-    : *u mp # *u # s g_dce_mod
-    : u sv . mp e
-    = . mp e # u 0
-    : i idx ( nurl_sym_int g_dce_map # s + # i mp s )
-    = . mp e sv
+@ __ext_fn_at i s i e → i {
+    : ( Slice u ) mp ( ir_text )
+    : i idx ( __sl_key_int g_dce_map s e )
+
     ^ idx
 }
 
@@ -163912,12 +163945,12 @@ unsafe @ __ext_mark_all i n → v {
 // queued; a global is scanned once for the functions it holds (a closure
 // vtable's drop / clone thunks run from the runtime).
 unsafe @ __ext_refs i from i to b at → v {
-    : *u mp # *u # s g_dce_mod
+    : ( Slice u ) mp ( ir_text )
     : ~ i p ( __fold_next from to 64 )
     ~ < p to {
         : ~ i e + p 1
-        ~ & < e to ( __dce_ident_byte & # i . mp e 255 ) { = e + e 1 }
-        ? & > e + p 1 | >= e to != & # i . mp e 255 40 {
+        ~ & < e to ( __dce_ident_byte ( slice_byte mp e ) ) { = e + e 1 }
+        ? & > e + p 1 | >= e to != ( slice_byte mp e ) 40 {
             : i f ( __ext_fn_at + p 1 e )
             ? >= f 0 {
                 ? at { ( nurl_poke # s g_at f 1 ) } { ( __ext_mark f ) }
@@ -163931,8 +163964,8 @@ unsafe @ __ext_refs i from i to b at → v {
 
 // The module-scope definition `@<name> = …` of the global at [s, e): its
 // function references run with it.
-unsafe @ __ext_glob i s i e → v {
-    : s nm ( __span_dup # s g_dce_mod s e )
+@ __ext_glob i s i e → v {
+    : s nm ( ir_span s e )
     : s at ( nurl_sym_get g_ext_glob nm )
     // Unknown (not defined at module scope, or no function in it) or
     // already scanned.
@@ -163944,7 +163977,7 @@ unsafe @ __ext_glob i s i e → v {
 
 // Index the module-scope definitions in [from, to) that mention a
 // function (`@<name> = … @fn …`): name → the line's offset.
-unsafe @ __ext_index_globals i from i to → v {
+@ __ext_index_globals i from i to → v {
     : ~ i p from
     ~ < p to {
         : i le ( __mp_eol p to )
@@ -163952,7 +163985,7 @@ unsafe @ __ext_index_globals i from i to → v {
             : ~ i e + p 1
             ~ & < e le ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
             ? < ( __fold_next e le 64 ) le {
-                : s nm ( __span_dup # s g_dce_mod + p 1 e )
+                : s nm ( ir_span + p 1 e )
                 ( nurl_sym_def g_ext_glob nm ( nurl_str_int p ) )
             } {}
         } {}
@@ -163961,13 +163994,13 @@ unsafe @ __ext_index_globals i from i to → v {
 }
 
 // A type spelling, normalized: every pointer is `ptr`.
-unsafe @ __ext_norm i a i b → s {
+@ __ext_norm i a i b → s {
     : ~ i s a
     : ~ i e b
     ~ & < s e == ( __fold_byte s ) 32 { = s + s 1 }
     ~ & > e s == ( __fold_byte - e 1 ) 32 { = e - e 1 }
     ? | == ( __fold_byte - e 1 ) 42 & == - e s 3 ( __fold_at s `ptr` 3 ) { ^ ( nurl_str_cat `ptr` `` ) } {}
-    ^ ( __span_dup # s g_dce_mod s e )
+    ^ ( ir_span s e )
 }
 
 // The end of the bracket group opened at `p` (its matching `)`).
@@ -164015,9 +164048,9 @@ unsafe @ __ext_norm i a i b → s {
 }
 
 // The signature of function `fi`, from its `define` line.
-unsafe @ __ext_fn_sig i fi → s {
-    : i st ( nurl_peek # s g_dce_start fi )
-    : i le ( __mp_eol st ( nurl_peek # s g_dce_end fi ) )
+@ __ext_fn_sig i fi → s {
+    : i st ( nt_get g_dce_start fi )
+    : i le ( __mp_eol st ( nt_get g_dce_end fi ) )
     : ~ i p + st 7
     : ~ b more T
     ~ more {
@@ -164029,7 +164062,7 @@ unsafe @ __ext_fn_sig i fi → s {
     }
     : i at ( __fold_find p le ` @` 2 1 )
     ? < at 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : i open ( nurl_memmem_range # s + g_dce_mod + p at - le + p at `(` 1 )
+    : i open ( ir_find + p at - le + p at `(` )
     ? < open 0 { ^ ( nurl_str_cat `` `` ) } {}
     : i op + + p at open
     : s r ( __ext_norm p + p at )
@@ -164118,9 +164151,9 @@ unsafe @ __ext_by_sig i n s sig → s {
 // Walk one extent function's body: its direct callees, the targets of its
 // indirect calls (address-taken functions of the called signature), and
 // the functions and thunks whose addresses it hands on.
-unsafe @ __ext_scan_fn i n i cf → v {
-    : i st ( nurl_peek # s g_dce_start cf )
-    : i en ( nurl_peek # s g_dce_end cf )
+@ __ext_scan_fn i n i cf → v {
+    : i st ( nt_get g_dce_start cf )
+    : i en ( nt_get g_dce_end cf )
     : ~ i p ( __mp_eol st en )
     // (the next `@` and the next call from `p` on: most lines hold neither)
     : ~ i na ( __fold_next p en 64 )
@@ -164154,7 +164187,7 @@ unsafe @ __ext_scan_fn i n i cf → v {
                             ( __ext_mark ( nurl_str_to_int w ) )
                         }
                     } {
-                        : s nm ( __span_dup # s g_dce_mod ts op )
+                        : s nm ( ir_span ts op )
                         ? ( __ext_calls_back nm ) { ( __ext_mark_all n ) } {}
                         : b __collects ? g_ext_cc F ( __ext_collects nm )
                         ? __collects {
@@ -164162,7 +164195,7 @@ unsafe @ __ext_scan_fn i n i cf → v {
                             : i mlen g_ext_mlen
                             : ~ i tp 0
                             ~ < tp mlen {
-                                : i trel ( nurl_memmem_range # s + g_dce_mod tp - mlen tp `\n@__nurl_ccops_` 15 )
+                                : i trel ( ir_find tp - mlen tp `\n@__nurl_ccops_` )
                                 ? < trel 0 { = tp mlen } {
                                     : i tls + + tp trel 1
                                     : i tle ( __mp_eol tls mlen )
@@ -164183,7 +164216,7 @@ unsafe @ __ext_scan_fn i n i cf → v {
 // through the `insertvalue`s that built it in [cs, ce): the functions it
 // holds are extent roots. False when it is not built right there (a
 // parameter, a load) — then nothing precise is known.
-unsafe @ __ext_trace i cs i ce i vs i ve i depth → b {
+@ __ext_trace i cs i ce i vs i ve i depth → b {
     ? > depth 8 { ^ F } {}
     ? == ( __fold_byte vs ) 64 {
         : i f ( __ext_fn_at + vs 1 ve )
@@ -164191,9 +164224,9 @@ unsafe @ __ext_trace i cs i ce i vs i ve i depth → b {
         ^ F
     } {}
     ? != ( __fold_byte vs ) 37 { ^ F } {}
-    : s v ( __span_dup # s g_dce_mod vs ve )
+    : s v ( ir_span vs ve )
     : s pat ( nurl_str_cat3 `\n  ` v ` = insertvalue ` )
-    : i at ( nurl_memmem_range # s + g_dce_mod cs - ce cs pat ( nurl_str_len pat ) )
+    : i at ( ir_find cs - ce cs pat )
     ? < at 0 { ^ F } {}
     : i ls + + cs at 1
     : i le ( __mp_eol ls ce )
@@ -164235,10 +164268,10 @@ unsafe @ __ext_precise_roots i n → b {
     : ~ b ok T
     ~ < fi n {
         ? != 0 ( nt_get g_dce_live fi ) {
-            : i st ( nurl_peek # s g_dce_start fi )
-            : i en ( nurl_peek # s g_dce_end fi )
-            ? | >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover(` 14 ) 0
-            & == 1 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0 {
+            : i st ( nt_get g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
+            ? | >= ( ir_find st - en st `@nurl_recover(` ) 0
+            & == 1 g_sanitize_address >= ( ir_find st - en st `@nurl_recover_lean(` ) 0 {
                 ? != 0 ( nurl_peek # s g_at fi ) { = ok F } {}
                 ( nurl_sym_def . wset h ( nurl_str_int fi ) `1` )
                 // What the wrapper itself hands on runs inside.
@@ -164250,8 +164283,8 @@ unsafe @ __ext_precise_roots i n → b {
     = fi 0
     ~ & ok < fi n {
         ? != 0 ( nt_get g_dce_live fi ) {
-            : i st ( nurl_peek # s g_dce_start fi )
-            : i en ( nurl_peek # s g_dce_end fi )
+            : i st ( nt_get g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
             : ~ i p st
             ~ & ok < p en {
                 : i rel ( __fold_find p en ` call ` 6 1 )
@@ -164260,7 +164293,7 @@ unsafe @ __ext_precise_roots i n → b {
                     : i le ( __mp_eol cp en )
                     : i c ( __mp_callee cp le )
                     ? & >= c 0 != 0 ( nurl_sym_len . wset h ( nurl_str_int c ) ) {
-                        : i op ( nurl_memmem_range # s + g_dce_mod cp - le cp `(` 1 )
+                        : i op ( ir_find cp - le cp `(` )
                         // The first `(` after the callee name.
                         : ~ i o + cp op
                         ~ & < o le ! & == ( __fold_byte o ) 40 ( __dce_ident_byte ( __fold_byte - o 1 ) ) { = o + o 1 }
@@ -164317,11 +164350,11 @@ unsafe @ __ext_compute i n b lib → v {
     : ~ b rec F
     ~ & < fi n ! rec {
         ? != 0 ( nt_get g_dce_live fi ) {
-            : i st ( nurl_peek # s g_dce_start fi )
-            : i en ( nurl_peek # s g_dce_end fi )
+            : i st ( nt_get g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
             // (A lean extent journals only under a sanitized runtime.)
-            = rec | >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover(` 14 ) 0
-            & == 1 g_sanitize_address >= ( nurl_memmem_range # s + g_dce_mod st - en st `@nurl_recover_lean(` 19 ) 0
+            = rec | >= ( ir_find st - en st `@nurl_recover(` ) 0
+            & == 1 g_sanitize_address >= ( ir_find st - en st `@nurl_recover_lean(` ) 0
         } {}
         = fi + fi 1
     }
@@ -164337,16 +164370,16 @@ unsafe @ __ext_compute i n b lib → v {
     = g_ext_all F
     = g_ext_sig 0
     = g_ext_glob ( nurl_sym_new )
-    = g_ext_mlen ( strlen # s g_dce_mod )
+    = g_ext_mlen g_dce_mod_len
     // Address-taken: module scope (globals, vtables) and every live body
     // past its `define` line.
     : ~ i gap 0
     = fi 0
     ~ < fi n {
-        : i st ( nurl_peek # s g_dce_start fi )
+        : i st ( nt_get g_dce_start fi )
         ( __ext_index_globals gap st )
         ? ! scanned { ( __ext_refs gap st T ) } {}
-        = gap ( nurl_peek # s g_dce_end fi )
+        = gap ( nt_get g_dce_end fi )
         ? & ! scanned != 0 ( nt_get g_dce_live fi ) { ( __ext_refs ( __mp_eol st gap ) gap T ) } {}
         = fi + fi 1
     }
@@ -164379,31 +164412,45 @@ unsafe @ __ext_compute i n b lib → v {
 
 // A string argument handed over outside a recover extent has no journal
 // entry to forget: `@__nurl_argxfer(` → `@__nurl_argxfen(`.
-unsafe @ __jrnl_argxfer_plain i fi → v {
-    : *u mp # *u # s g_dce_mod
-    : i en ( nurl_peek # s g_dce_end fi )
+@ __jrnl_argxfer_plain i fi → v {
+    : ( Slice u ) mp ( ir_text )
+    : i en ( nt_get g_dce_end fi )
     // Past the `define` line: the helper itself keeps its name.
-    : ~ i p ( __mp_eol ( nurl_peek # s g_dce_start fi ) en )
+    : ~ i p ( __mp_eol ( nt_get g_dce_start fi ) en )
     ~ < p en {
-        : i rel ( nurl_memmem_range # s + g_dce_mod p - en p `@__nurl_argxfer(` 16 )
+        : i rel ( ir_find p - en p `@__nurl_argxfer(` )
         ? < rel 0 { = p en } {
-            = . mp + + p rel 14 # u 110
+            ( ir_put + + p rel 14 110 )
             = p + + p rel 16
         }
     }
 }
 
 // Blank line [ls, le) as a comment.
-unsafe @ __jrnl_blank_line i ls i le → v {
-    : *u mp # *u # s g_dce_mod
-    = . mp ls # u 59
+@ __jrnl_blank_line i ls i le → v {
+    ( ir_put ls 59 )
     : ~ i q + ls 1
-    ~ < q le { = . mp q # u 32 = q + q 1 }
+    ~ < q le { ( ir_put q 32 ) = q + q 1 }
 }
 
 // `name`, the bytes [a, b) of the module, as a key (the module is
 // NUL-swapped in place for the call, as __mp_callee does).
+// SAFETY: see ir_*. The byte at `b` is put back before anyone else reads it;
+// what is handed back is the table's, not the text's.
+unsafe @ __sl_key_get i tab i a i b → s {
+    ? | | < a 0 > a b > b g_dce_mod_len { ^ `` } {}
+    : *u mp # *u # s g_dce_mod
+    : u sv . mp b
+    = . mp b # u 0
+    : s r ( nurl_sym_get tab # s + g_dce_mod a )
+    = . mp b sv
+    ^ r
+}
+
+// SAFETY: see ir_*. The byte at `b` is the text's, or its last NUL, and is put
+// back before anyone else reads it.
 unsafe @ __sl_key_int i tab i a i b → i {
+    ? | | < a 0 > a b > b g_dce_mod_len { ^ -1 } {}
     : *u mp # *u # s g_dce_mod
     : u sv . mp b
     = . mp b # u 0
@@ -164412,7 +164459,10 @@ unsafe @ __sl_key_int i tab i a i b → i {
     ^ r
 }
 
+// SAFETY: see ir_*. The byte at `b` is the text's, or its last NUL, and is put
+// back before anyone else reads it.
 unsafe @ __sl_key_def i tab i a i b s v → v {
+    ? | | < a 0 > a b > b g_dce_mod_len { ^ } {}
     : *u mp # *u # s g_dce_mod
     : u sv . mp b
     = . mp b # u 0
@@ -164420,7 +164470,10 @@ unsafe @ __sl_key_def i tab i a i b s v → v {
     = . mp b sv
 }
 
+// SAFETY: see ir_*. The byte at `b` is the text's, or its last NUL, and is put
+// back before anyone else reads it.
 unsafe @ __sl_key_append i tab i a i b s w → v {
+    ? | | < a 0 > a b > b g_dce_mod_len { ^ } {}
     : *u mp # *u # s g_dce_mod
     : u sv . mp b
     = . mp b # u 0
@@ -164450,15 +164503,15 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 // free one it would take.
 unsafe @ __jrnl_map_at i m i cap i a i b → i {
     : *i t # *i m
-    : *u mp # *u # s g_dce_mod
+    : ( Slice u ) mp ( ir_text )
     : i n - b a
     : ~ i h n
     : ~ i q a
-    ~ < q b { = h & + * h 31 & # i . mp q 255 1073741823 = q + q 1 }
+    ~ < q b { = h & + * h 31 ( slice_byte mp q ) 1073741823 = q + q 1 }
     : ~ i e & h - cap 1
     ~ != 0 . t + * e 3 2 {
         : i ea . t * e 3
-        ? && == - . t + * e 3 1 ea n == 0 # i ( memcmp # s + g_dce_mod ea # s + g_dce_mod a n ) { ^ e } {}
+        ? && == - . t + * e 3 1 ea n ( ir_same ea a n ) { ^ e } {}
         = e & + e 1 - cap 1
     }
     ^ e
@@ -164535,11 +164588,11 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
 // handler, a value held across a call that cannot panic stayed registered
 // because a bounds-checked read came lines later, agora #283.)
 unsafe @ __jrnl_slot_elide i fi → v {
-    : i st ( nurl_peek # s g_dce_start fi )
-    : i en ( nurl_peek # s g_dce_end fi )
+    : i st ( nt_get g_dce_start fi )
+    : i en ( nt_get g_dce_end fi )
     : s pp `  call void @nurl_journal_push_drop2(ptr `
     : s fp `  call void @nurl_journal_forget_slot(ptr `
-    ? < ( nurl_memmem_range # s + g_dce_mod st - en st pp 41 ) 0 { ^ v } {}
+    ? < ( ir_find st - en st pp ) 0 { ^ v } {}
     // Line starts: [k] line k's, [nl] one past the last line's end.
     : ~ i lcap + / - en st 32 2
     : Buf lst_own @ Buf { # i ( nurl_alloc * lcap 8 ) }
@@ -164652,7 +164705,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
                                     ? & < ( __fold_next lp le 91 ) le >= ( __fold_next lp le 93 ) le { = bad T } {
                                         : ~ i q lp
                                         ~ & ! bad < q le {
-                                            : i lr ( nurl_memmem_range # s + g_dce_mod q - le q `label %` 7 )
+                                            : i lr ( ir_find q - le q `label %` )
                                             ? < lr 0 { = q le } {
                                                 : i ns + + q lr 7
                                                 : ~ i ne ns
@@ -164707,10 +164760,10 @@ unsafe @ __jrnl_slot_elide i fi → v {
 }
 
 // Blank (as a comment) every elidable journal push of the live functions.
-unsafe @ __jrnl_elide i n b lib → v {
+@ __jrnl_elide i n b lib → v {
     ( __mp_compute n )
     ( __ext_compute n lib )
-    : *u mp # *u # s g_dce_mod
+    : ( Slice u ) mp ( ir_text )
     : ~ i fi 0
     ~ < fi n {
         // A function that never runs inside a recover extent has no use for
@@ -164735,10 +164788,10 @@ unsafe @ __jrnl_elide i n b lib → v {
             ( __jrnl_slot_elide fi )
         } {}
         ? & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_ext fi ) {
-            : i en ( nurl_peek # s g_dce_end fi )
-            : ~ i p ( nurl_peek # s g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
+            : ~ i p ( nt_get g_dce_start fi )
             ~ < p en {
-                : i rel ( nurl_memmem_range # s + g_dce_mod p - en p `  call void @nurl_journal_push(i8* %` 36 )
+                : i rel ( ir_find p - en p `  call void @nurl_journal_push(i8* %` )
                 ? < rel 0 { = p en } {
                     : i ls + p rel
                     : i le ( __mp_eol ls en )
@@ -164746,9 +164799,7 @@ unsafe @ __jrnl_elide i n b lib → v {
                     : ~ i re + rs 1
                     ~ & < re le ( __dce_ident_byte ( __fold_byte re ) ) { = re + re 1 }
                     ? & == ( __fold_byte re ) 41 ( __jrnl_push_elidable le en rs re ) {
-                        = . mp ls # u 59
-                        : ~ i q + ls 1
-                        ~ < q le { = . mp q # u 32 = q + q 1 }
+                        ( __jrnl_blank_line ls le )
                     } {}
                     = p le
                 }
@@ -164765,7 +164816,7 @@ unsafe @ __jrnl_elide i n b lib → v {
 }
 
 // Record the flag constants written at module scope in [from, to).
-unsafe @ __fold_scan_flags i from i to → v {
+@ __fold_scan_flags i from i to → v {
     : ~ i pos from
     ~ < pos to {
         // A gap opens just past a body's `\n}\n` (__dce_index), on the
@@ -164776,15 +164827,13 @@ unsafe @ __fold_scan_flags i from i to → v {
         ? < rel 0 { = pos to } {
             : i ns + + base rel 1
             : i lend ( __fold_next ns to 10 )
-            : i eq ( nurl_memmem_range # s + g_dce_mod ns - lend ns ` = private constant i1 ` 23 )
+            : i eq ( ir_find ns - lend ns ` = private constant i1 ` )
             ? >= eq 0 {
                 : i ne + ns eq
                 : i vp + ne 23
-                : *u mp # *u # s g_dce_mod
-                : u sv . mp ne
-                = . mp ne # u 0
-                ( nurl_sym_def g_fold_flags # s + g_dce_mod ns ? == ( __fold_byte vp ) 116 `1` `0` )
-                = . mp ne sv
+                : ( Slice u ) mp ( ir_text )
+                ( __sl_key_def g_fold_flags ns ne ? == ( __fold_byte vp ) 116 `1` `0` )
+
             } {}
             = pos lend
         }
@@ -164792,17 +164841,15 @@ unsafe @ __fold_scan_flags i from i to → v {
 }
 
 // The value of the flag global named at `p` (the `@`), -1 if unknown.
-unsafe @ __fold_flag i p i le → i {
-    : *u mp # *u # s g_dce_mod
+@ __fold_flag i p i le → i {
+    : ( Slice u ) mp ( ir_text )
     // The name's end; its `@.__nurl_` (which the callers matched) is
     // stepped over whole.
     : ~ i q ? & <= + p 9 le ( __fold_at p `@.__nurl_` 9 ) + p 9 p
-    ~ & < q le | ( __dce_ident_byte & # i . mp q 255 ) == 64 & # i . mp q 255 { = q + q 1 }
+    ~ & < q le | ( __dce_ident_byte ( slice_byte mp q ) ) == 64 ( slice_byte mp q ) { = q + q 1 }
     = g_fold_end q
-    : u sv . mp q
-    = . mp q # u 0
-    : s v ( nurl_sym_get g_fold_flags # s + g_dce_mod p )
-    = . mp q sv
+    : s v ( __sl_key_get g_fold_flags p q )
+
     // (An argmust flag the module does not define is a false one, left
     // unwritten: mem_emit_arg_flags.)
     ? & == 0 ( nurl_str_len v ) ( __fold_at p `@.__nurl_argmust.` 17 ) { ^ 0 } {}
@@ -165291,7 +165338,7 @@ unsafe @ __fold_flag i p i le → i {
 }
 
 // The value of line [ls, le), from what is known of the registers it reads.
-unsafe @ __fold_value_line i ls i le → v {
+@ __fold_value_line i ls i le → v {
     ? ! ( __fold_at ls `  %r` 4 ) { ^ v } {}
     : i r ( __fold_reg + ls 2 le )
     ? < r 0 { ^ v } {}
@@ -165381,7 +165428,7 @@ unsafe @ __fold_value_line i ls i le → v {
         : i bx g_fold_x
         : i n - g_fold_y bx
         ( __fold_operand a ae F )
-        ? && == n - g_fold_y g_fold_x ( __fold_at g_fold_x # s + g_dce_mod bx n ) { ( __fold_set r 1 0 0 ) } {}
+        ? && == n - g_fold_y g_fold_x ( ir_same g_fold_x bx n ) { ( __fold_set r 1 0 0 ) } {}
         ^ v
     } {}
     ? != c0 99 { ^ v } {}
@@ -165816,7 +165863,7 @@ unsafe @ __fold_value_line i ls i le → v {
 
 // Is [ls, le) `  %rG = getelementptr …` whose only use is the next line,
 // a `__nurl_zero_if` that folds away? mem_zero_field emits the pair.
-unsafe @ __fold_zeroes_next i ls i le → b {
+@ __fold_zeroes_next i ls i le → b {
     // The next line first: it rules out nearly every line.
     : i ns + le 1
     ? >= ns g_fold_fn_end { ^ F } {}
@@ -165835,7 +165882,7 @@ unsafe @ __fold_zeroes_next i ls i le → b {
     // `…, ptr %rG)` ends the call.
     : i n - ge gs
     ? < - ne ns + n 6 { ^ F } {}
-    ^ & ( __fold_at - - ne n 1 # s + g_dce_mod gs n ) ( __fold_at - - ne n 5 `ptr ` 4 )
+    ^ & ( ir_same - - ne n 1 gs n ) ( __fold_at - - ne n 5 `ptr ` 4 )
 }
 
 // Write function [st, en) with its flags folded.
@@ -166305,21 +166352,20 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 // function of this module that calls through no pointer, writes to its own
 // variables alone and touches nothing other threads see, and all that is not of
 // this module is in __xd_harmless.
-// (`starts` and `ends`: where each function of the module lies in its text.)
-@ __xd_frees_only s root ( Slice i ) starts ( Slice i ) ends → b {
+@ __xd_frees_only s root → b {
     : i r ( __dce_index_of root )
     ? < r 0 { ^ F } {}
-    : ( Vec i ) seen ( vec_zeroed [i] ( slice_len [i] starts ) )
+    : ( Vec i ) seen ( vec_zeroed [i] g_dce_n )
     : ( Vec i ) todo ( vec_new [i] )
     ( vec_put [i] seen r 1 )
     ( vec_push [i] todo r )
     : ~ i qh 0
     ~ < qh ( vec_len [i] todo ) {
         : i f ( vec_at [i] todo qh )
-        : i en ( slice_at [i] ends f )
+        : i en ( nt_get g_dce_end f )
         : i own ( nurl_sym_new )
         // (past the `define` line, whose first `@` is the function itself)
-        : ~ i p + ( __mp_eol ( slice_at [i] starts f ) en ) 1
+        : ~ i p + ( __mp_eol ( nt_get g_dce_start f ) en ) 1
         ~ < p en {
             : i le ( __mp_eol p en )
             ? & < p le != 59 ( __fold_byte p ) {
@@ -166357,7 +166403,7 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 
 // main's text [st, en) with the drops before each of its returns that only
 // release memory marked, or `` when there are none.
-@ __xd_main i st i en ( Slice i ) starts ( Slice i ) ends → s {
+@ __xd_main i st i en → s {
     : ~ b any F
     ( nurl_print_buf_start )
     : ~ i from st  // what is written up to here
@@ -166375,7 +166421,7 @@ unsafe @ __fold_zeroes_next i ls i le → b {
                     ? ( __fold_at q `  call void @__dropif_` 22 ) {
                         : ~ i e + q 13
                         ~ & < e qe ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
-                        = pure ( __xd_frees_only ( __bsv_text + q 13 e ) starts ends )
+                        = pure ( __xd_frees_only ( __bsv_text + q 13 e ) )
                     } {}
                     ? & pure ! in {
                         ( nurl_print ( __bsv_text from q ) )
@@ -166435,18 +166481,17 @@ unsafe @ __fold_zeroes_next i ls i le → b {
 
 @ __wp_loop_end i p → b { ^ | ( __fold_at p `loop_exit_` 10 ) ( __fold_at p `foreach_exit_` 13 ) }
 
-unsafe @ __wp_find_big i n → v {
+@ __wp_find_big i n → v {
     = g_wp_big ( nt_new + n 1 )
     : ~ b any F
     : ~ i fi 0
     ~ < fi n {
-        : i st ( nurl_peek # s g_dce_start fi )
-        : i en ( nurl_peek # s g_dce_end fi )
+        : i st ( nt_get g_dce_start fi )
+        : i en ( nt_get g_dce_end fi )
         // (No line of a call or a store is shorter than eight bytes.)
         ? & != 0 ( nt_get g_dce_live fi ) > - en st * 8 WHOLE_BIG {
             : i hl - ( __mp_eol st en ) st
-            : s hd # s + g_dce_mod st
-            ? & < ( nurl_memmem_range hd hl `alwaysinline` 12 ) 0 < ( nurl_memmem_range hd hl `@_nurl_main(` 12 ) 0 {
+            ? & < ( ir_find st hl `alwaysinline` ) 0 < ( ir_find st hl `@_nurl_main(` ) 0 {
                 : ~ i lines 0
                 : ~ b loops F
                 : ~ i p + + st hl 1
@@ -166462,14 +166507,14 @@ unsafe @ __wp_find_big i n → v {
     }
     = fi ? any 0 n
     ~ < fi n {
-        ? != 0 ( nt_get g_dce_live fi ) { ( __wp_loop_calls ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) ) } {}
+        ? != 0 ( nt_get g_dce_live fi ) { ( __wp_loop_calls ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) ) } {}
         = fi + fi 1
     }
 }
 
 // What the function [st, en) calls in a loop is none of them.
-unsafe @ __wp_loop_calls i st i en → v {
-    : *u mp # *u # s g_dce_mod
+@ __wp_loop_calls i st i en → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i depth 0
     : ~ i p st
     ~ < p en {
@@ -166486,10 +166531,8 @@ unsafe @ __wp_loop_calls i st i en → v {
                 : ~ i nm par
                 ~ & > nm at ( __dce_ident_byte ( __fold_byte - nm 1 ) ) { = nm - nm 1 }
                 ? & < nm par == ( __fold_byte - nm 1 ) 64 {
-                    : u sv . mp par
-                    = . mp par # u 0
-                    : i to ( nurl_sym_int g_dce_map # s + g_dce_mod nm )
-                    = . mp par sv
+                    : i to ( __sl_key_int g_dce_map nm par )
+
                     ? >= to 0 { ( nt_set g_wp_big to 0 ) } {}
                 } {}
             } {}
@@ -166499,13 +166542,13 @@ unsafe @ __wp_loop_calls i st i en → v {
 }
 
 // Function [st, en), `internal` unless it is `main` or exported by its name.
-unsafe @ __wp_write_function i st i en → v {
+@ __wp_write_function i st i en → v {
     : i b + st 7
     : b odr ( __fold_at b `linkonce_odr ` 13 )
     : i at + + b ( __fold_find b en ` @` 2 1 ) 2
     : ~ i e at
     ~ & < e en ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
-    : s nm ( __span_dup # s g_dce_mod at e )
+    : s nm ( ir_span at e )
     : b own | odr & == 0 ( nurl_sym_len g_fn_link_exports nm ) | != 0 ( nurl_str_starts nm `__` ) ( seq nm `_nurl_main` )
     ? ! own { ( __ir_write_function st en 0 ) ^ v } {}
     ( nurl_print `define internal ` )
@@ -166543,20 +166586,20 @@ unsafe @ __wp_write_function i st i en → v {
 : ~ i g_mask_eq -1
 : ~ i g_mask_lt -1
 
-unsafe @ __mask_find → v {
+@ __mask_find → v {
     : b any & != 0 g_target_x86 != 0 ( nurl_str_len g_simd_fns )
     : i e ? any ( __dce_index_of `nurl_v128_eqmask8` ) -1
     : i l ? any ( __dce_index_of `nurl_v128_ltmask8` ) -1
-    = g_mask_eq ? < e 0 -1 ( nurl_peek # s g_dce_end e )
-    = g_mask_lt ? < l 0 -1 ( nurl_peek # s g_dce_end l )
+    = g_mask_eq ? < e 0 -1 ( nt_get g_dce_end e )
+    = g_mask_lt ? < l 0 -1 ( nt_get g_dce_end l )
 }
 
 // One of them, as it is written.
-unsafe @ __mask_text i st i en → s {
+@ __mask_text i st i en → s {
     : i at + st ( __fold_find st en `  ret i64 ` 10 0 )
     : i le ( __mp_eol at en )
-    : s ret ( __mask_ret ( __span_dup # s g_dce_mod + at 10 le ) )
-    ^ ( nurl_str_cat3 ( __span_dup # s g_dce_mod st at ) ret ( __span_dup # s g_dce_mod + le 1 en ) )
+    : s ret ( __mask_ret ( ir_span + at 10 le ) )
+    ^ ( nurl_str_cat3 ( ir_span st at ) ret ( ir_span + le 1 en ) )
 }
 
 unsafe @ __ir_write_function i st i en i part → v {
@@ -166566,8 +166609,8 @@ unsafe @ __ir_write_function i st i en i part → v {
     // with that text in place of the module's, as below for large types.
     ? & & ! g_xd_in ! g_bsv_in & == 0 g_sanitize_address == 0 g_dbg_enabled {
         : i he ( __fold_next st en 10 )
-        ? & != 0 g_dce_map >= ( nurl_memmem_range # s + g_dce_mod st - he st `@_nurl_main(` 12 ) 0 {
-            : s g ( __xd_main st en ( slice_from_raw [i] # *i # s g_dce_start g_dce_n ) ( slice_from_raw [i] # *i # s g_dce_end g_dce_n ) )
+        ? & != 0 g_dce_map >= ( ir_find st - he st `@_nurl_main(` ) 0 {
+            : s g ( __xd_main st en )
             ? > ( nurl_str_len g ) 0 {
                 : i m0 g_dce_mod
                 : i ml0 g_dce_mod_len
@@ -166642,16 +166685,16 @@ unsafe @ __ir_write_function i st i en i part → v {
     : s attr ? | ! g_whole_on <= hl 0 `` ? ( __wp_cold ms hl ) ` cold` ? g_wp_apart ` noinline` ``
     : b same & == 0 g_sanitize_address == 0 ( nurl_str_len attr )  // the header stays as it is
     ? & same ! vc { ( __ir_fold_range st en part ) ^ v } {}
-    : *u mp # *u # s g_dce_mod
+    : ( Slice u ) mp ( ir_text )
     // Return types may contain parentheses (function pointers/closures).
     // The parameter list starts after the function NAME, at the first @.
     : ~ i p st
-    ~ & < p en != # i . mp p 64 { = p + p 1 }
-    ~ & < p en != # i . mp p 40 { = p + p 1 }
+    ~ & < p en != ( slice_byte mp p ) 64 { = p + p 1 }
+    ~ & < p en != ( slice_byte mp p ) 40 { = p + p 1 }
     : ~ i depth 1
     = p + p 1
     ~ & < p en > depth 0 {
-        : i c # i . mp p
+        : i c ( slice_byte mp p )
         ? == c 40 { = depth + depth 1 } {}
         ? == c 41 { = depth - depth 1 } {}
         = p + p 1
@@ -166666,7 +166709,7 @@ unsafe @ __ir_write_function i st i en i part → v {
         // the body's `{` and its first line, `entry:`, where F.ctl's
         // rebuild goes
         : ~ i q p
-        ~ & < q en != # i . mp q 123 { = q + q 1 }
+        ~ & < q en != ( slice_byte mp q ) 123 { = q + q 1 }
         ? & > ( nurl_str_len which ) 0 ( __fold_at q `{\nentry:\n` 9 ) {
             ( __ir_puts ( __vctl_wrapper hd which == part 0 ) part )
             // (a copy for a split part comes as `linkonce_odr`: its caller
@@ -166937,7 +166980,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     = g_dce_qn 0
     = g_dce_dotfn F
     : ~ i ri 0
-    ~ < ri n { ( __dce_record_name ( nurl_peek # s g_dce_start ri ) ri ) = ri + ri 1 }
+    ~ < ri n { ( __dce_record_name ( nt_get g_dce_start ri ) ri ) = ri + ri 1 }
     ( __mask_find )
     // __dce_scan walks every name it looks up, and __mp_callee (the
     // journal's panic graph, below) every callee's: one table read a byte
@@ -166954,8 +166997,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         : ~ i fgap 0
         : ~ i fgi 0
         ~ < fgi n {
-            ( __fold_scan_flags fgap ( nurl_peek # s g_dce_start fgi ) )
-            = fgap ( nurl_peek # s g_dce_end fgi )
+            ( __fold_scan_flags fgap ( nt_get g_dce_start fgi ) )
+            = fgap ( nt_get g_dce_end fgi )
             = fgi + fgi 1
         }
         ( __fold_scan_flags fgap mlen )
@@ -166997,8 +167040,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         : ~ i gap 0
         : ~ i gi 0
         ~ < gi n {
-            ( __dce_scan gap ( nurl_peek # s g_dce_start gi ) )
-            = gap ( nurl_peek # s g_dce_end gi )
+            ( __dce_scan gap ( nt_get g_dce_start gi ) )
+            = gap ( nt_get g_dce_end gi )
             = gi + gi 1
         }
         ( __dce_scan gap mlen )
@@ -167006,7 +167049,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         : ~ i qh 0
         ~ < qh g_dce_qn {
             : i fi ( nt_get g_dce_queue qh )
-            ( __dce_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
+            ( __dce_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) )
             = qh + qh 1
         }
     }
@@ -167028,8 +167071,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     : ~ i pos 0
     : ~ i ei 0
     ~ < ei n {
-        : i st ( nurl_peek # s g_dce_start ei )
-        : i en ( nurl_peek # s g_dce_end ei )
+        : i st ( nt_get g_dce_start ei )
+        : i en ( nt_get g_dce_end ei )
         ? g_whole_on { ( __wp_print_range pos st ) } { ( __dce_print_range pos st ) }
         ? != 0 ( nt_get g_dce_live ei ) {
             ? g_whole_on {
@@ -167102,8 +167145,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
 // a leak scanner cannot see through — release them explicitly, the same
 // contract main's exit-time table frees follow.
 unsafe @ dce_free → v {
-    ( nurl_free # s g_dce_start )
-    ( nurl_free # s g_dce_end )
+    ( nt_free g_dce_start )
+    ( nt_free g_dce_end )
     ( nt_free g_dce_live )
     ( nt_free g_dce_at ) = g_dce_at 0
     ( nurl_free # s g_dce_idb ) = g_dce_idb 0
@@ -167190,7 +167233,7 @@ unsafe @ dce_free → v {
 
 // Write module bytes [from, to) to the part being built.
 unsafe @ __sp_write i from i to → v {
-    ? >= from to { ^ v } {}
+    ? | | >= from to < from 0 > to g_dce_mod_len { ^ v } {}
     : *u mp # *u # s g_dce_mod
     : i wrote ( fwrite # s + # i mp from 1 - to from # s g_split_fh )
     ? != wrote - to from { = g_split_werr T } {}
@@ -167203,18 +167246,18 @@ unsafe @ __sp_puts s t → v {
 }
 
 // Index of the newline ending the line that starts at `p`, or `lim`.
-unsafe @ __sp_line_end i p i lim → i {
-    : *u mp # *u # s g_dce_mod
+@ __sp_line_end i p i lim → i {
+    : ( Slice u ) mp ( ir_text )
     : ~ i q p
-    ~ & < q lim != & # i . mp q 255 10 { = q + q 1 }
+    ~ & < q lim != ( slice_byte mp q ) 10 { = q + q 1 }
     ^ q
 }
 
 // Byte just past the `@name` whose `@` is at `p`.
-unsafe @ __sp_ident_end i p i lim → i {
-    : *u mp # *u # s g_dce_mod
+@ __sp_ident_end i p i lim → i {
+    : ( Slice u ) mp ( ir_text )
     : ~ i q + p 1
-    ~ & < q lim ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
+    ~ & < q lim ( __dce_ident_byte ( slice_byte mp q ) ) { = q + q 1 }
     ^ q
 }
 
@@ -167222,38 +167265,34 @@ unsafe @ __sp_ident_end i p i lim → i {
 // Uses the NUL-swap __dce_record_name uses, so no name is copied out of
 // the module, and returns an integer so no borrowed table pointer
 // escapes into the caller's ownership.
-unsafe @ __sp_lookup i tab i p i lim i dflt → i {
+@ __sp_lookup i tab i p i lim i dflt → i {
     : i q ( __sp_ident_end p lim )
     ? == q + p 1 { ^ dflt } {}
-    : *u mp # *u # s g_dce_mod
-    : u sv . mp q
-    = . mp q # u 0
-    : s ent ( nurl_sym_get tab # s + # i mp + p 1 )
+    : ( Slice u ) mp ( ir_text )
+    : s ent ( __sl_key_get tab + p 1 q )
     : ~ i r dflt
     ? != 0 ( nurl_str_len ent ) { = r ( nurl_str_to_int ent ) } {}
-    = . mp q sv
+
     ^ r
 }
 
 // Bind the `@name` at `p` to `val` in `tab`.
-unsafe @ __sp_set i tab i p i lim s val → v {
+@ __sp_set i tab i p i lim s val → v {
     : i q ( __sp_ident_end p lim )
     ? == q + p 1 { ^ v } {}
-    : *u mp # *u # s g_dce_mod
-    : u sv . mp q
-    = . mp q # u 0
-    ( nurl_sym_def tab # s + # i mp + p 1 val )
-    = . mp q sv
+    : ( Slice u ) mp ( ir_text )
+    ( __sl_key_def tab + p 1 q val )
+
 }
 
 // Is the global defined on [p, le) `private`? Only the linkage word
 // right after `@name = ` is examined, so a string literal that happens
 // to spell " = private " in its payload cannot be mistaken for one.
-unsafe @ __sp_is_private i p i le → b {
+@ __sp_is_private i p i le → b {
     : i q ( __sp_ident_end p le )
     ? > + q 11 le { ^ F } {}
-    : *u mp # *u # s g_dce_mod
-    ^ ? != 0 ( nurl_str_starts # s + # i mp q ` = private ` ) T F
+    : ( Slice u ) mp ( ir_text )
+    ^ ( ir_is q ` = private ` )
 }
 
 // Is the global defined on [p, le) `linkonce` / `linkonce_odr`? Such a
@@ -167264,45 +167303,45 @@ unsafe @ __sp_is_private i p i le → b {
 // which only the inlined Vec accessors name, went undefined in
 // packages/agora that way). ODR linkage is the licence to replicate it
 // instead, exactly as the `linkonce_odr` bodies are.
-unsafe @ __sp_is_linkonce i p i le → b {
+@ __sp_is_linkonce i p i le → b {
     : i q ( __sp_ident_end p le )
     ? > + q 11 le { ^ F } {}
-    : *u mp # *u # s g_dce_mod
-    ^ ? != 0 ( nurl_str_starts # s + # i mp q ` = linkonce` ) T F
+    : ( Slice u ) mp ( ir_text )
+    ^ ( ir_is q ` = linkonce` )
 }
 
 // Byte just past the word at `t`.
-unsafe @ __sp_word_end i t i lim → i {
-    : *u mp # *u # s g_dce_mod
+@ __sp_word_end i t i lim → i {
+    : ( Slice u ) mp ( ir_text )
     : ~ i q t
-    ~ & < q lim & != & # i . mp q 255 32 != & # i . mp q 255 10 { = q + q 1 }
+    ~ & < q lim & != ( slice_byte mp q ) 32 != ( slice_byte mp q ) 10 { = q + q 1 }
     ^ q
 }
 
 // Is the word [t, w) exactly `txt`?
-unsafe @ __sp_word_eq i t i w s txt → b {
+@ __sp_word_eq i t i w s txt → b {
     ? != - w t ( nurl_str_len txt ) { ^ F } {}
-    : *u mp # *u # s g_dce_mod
-    ^ ? != 0 ( nurl_str_starts # s + # i mp t txt ) T F
+    : ( Slice u ) mp ( ir_text )
+    ^ ( ir_is t txt )
 }
 
 // Byte just past the LLVM type starting at `p`. Types nest with
 // [ { < ( — a closure pair is `{ %Ret (i8*, %Arg)*, i8* }` — and carry
 // any number of trailing `*`s.
-unsafe @ __sp_type_end i p i lim → i {
-    : *u mp # *u # s g_dce_mod
+@ __sp_type_end i p i lim → i {
+    : ( Slice u ) mp ( ir_text )
     : ~ i q p
     : ~ i depth 0
     : ~ i go 1
     ~ & != 0 go < q lim {
-        : i c & # i . mp q 255
+        : i c ( slice_byte mp q )
         ? | | | == c 91 == c 123 == c 60 == c 40 { = depth + depth 1 = q + q 1 } {
             ? | | | == c 93 == c 125 == c 62 == c 41 {
                 = depth - depth 1 = q + q 1
                 ? == depth 0 { = go 0 } {} } {
                 ? & == depth 0 | == c 32 == c 10 { = go 0 } { = q + q 1 } } }
     }
-    ~ & < q lim == & # i . mp q 255 42 { = q + q 1 }
+    ~ & < q lim == ( slice_byte mp q ) 42 { = q + q 1 }
     ^ q
 }
 
@@ -167329,13 +167368,13 @@ unsafe @ __sp_type_end i p i lim → i {
 
 // Attribute every `@name` in [from, to) that names a private global to
 // `part`. A global two parts both name is promoted to "every part".
-unsafe @ __sp_scan_refs i from i to i part → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_scan_refs i from i to i part → v {
+    : ( Slice u ) mp ( ir_text )
     : i none + g_split_n 1
     : i absent + g_split_n 2
     : ~ i p from
     ~ < p to {
-        ? != & # i . mp p 255 64 { = p + p 1 } {
+        ? != ( slice_byte mp p ) 64 { = p + p 1 } {
             : i q ( __sp_ident_end p to )
             ? == q + p 1 { = p q } {
                 : i cur ( __sp_lookup g_split_priv p to absent )
@@ -167352,25 +167391,25 @@ unsafe @ __sp_scan_refs i from i to i part → v {
 // Module-scope references, line by line. A global's own definition line
 // opens with the name being DEFINED, not a reference to it — scanning
 // that would mark every string literal as belonging to every part.
-unsafe @ __sp_scan_modscope i from i to → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_scan_modscope i from i to → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p from
     ~ < p to {
         : i le ( __sp_line_end p to )
         : ~ i st p
-        ? == & # i . mp p 255 64 { = st ( __sp_ident_end p le ) } {}
+        ? == ( slice_byte mp p ) 64 { = st ( __sp_ident_end p le ) } {}
         ( __sp_scan_refs st le g_split_n )
         = p ? < le to + le 1 to
     }
 }
 
 // Register every private global defined in [from, to) as unclaimed.
-unsafe @ __sp_register_privs i from i to → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_register_privs i from i to → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p from
     ~ < p to {
         : i le ( __sp_line_end p to )
-        ? & == & # i . mp p 255 64 ( __sp_is_private p le )
+        ? & == ( slice_byte mp p ) 64 ( __sp_is_private p le )
         { ( __sp_set g_split_priv p le ( nurl_str_int + g_split_n 1 ) ) } {}
         = p ? < le to + le 1 to
     }
@@ -167379,24 +167418,24 @@ unsafe @ __sp_register_privs i from i to → v {
 // One parameter of a `define` line: its type, with the ` %name` that
 // follows it dropped. The type may itself end in `%Struct`, so only a
 // `%` that a space precedes can be starting the parameter's name.
-unsafe @ __sp_param i a i b i first → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_param i a i b i first → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i s0 a
-    ~ & < s0 b == & # i . mp s0 255 32 { = s0 + s0 1 }
+    ~ & < s0 b == ( slice_byte mp s0 ) 32 { = s0 + s0 1 }
     : ~ i e0 b
-    ~ & > e0 s0 == & # i . mp - e0 1 255 32 { = e0 - e0 1 }
+    ~ & > e0 s0 == ( slice_byte mp - e0 1 ) 32 { = e0 - e0 1 }
     : ~ i j e0
-    ~ & > j s0 ( __dce_ident_byte & # i . mp - j 1 255 ) { = j - j 1 }
-    ? & > - j 1 s0 == & # i . mp - j 1 255 37
-    { ? == & # i . mp - j 2 255 32 { = e0 - j 2 } {} } {}
+    ~ & > j s0 ( __dce_ident_byte ( slice_byte mp - j 1 ) ) { = j - j 1 }
+    ? & > - j 1 s0 == ( slice_byte mp - j 1 ) 37
+    { ? == ( slice_byte mp - j 2 ) 32 { = e0 - j 2 } {} } {}
     ? == 0 first { ( __sp_puts `, ` ) } {}
     ( __sp_write s0 e0 )
 }
 
 // `define <ret> @name(<params>) [attrs] {`
 //     → `declare <ret> @name(<param types>)`
-unsafe @ __sp_declare i st i en → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_declare i st i en → v {
+    : ( Slice u ) mp ( ir_text )
     : i le ( __sp_line_end st en )
     ( __sp_puts `declare` )
     // The return type and the name, through the `(` that opens the
@@ -167407,7 +167446,7 @@ unsafe @ __sp_declare i st i en → v {
     // never contains one, which is the same fact __dce_record_name
     // leans on — so the parameter list opens right after it.
     : ~ i at + st 6
-    ~ & < at le != & # i . mp at 255 64 { = at + at 1 }
+    ~ & < at le != ( slice_byte mp at ) 64 { = at + at 1 }
     : i q ( __sp_ident_end at le )
     ( __sp_write + st 6 + q 1 )
     : ~ i a + q 1
@@ -167415,7 +167454,7 @@ unsafe @ __sp_declare i st i en → v {
     : ~ i p a
     : ~ i first 1
     ~ < p le {
-        : i c & # i . mp p 255
+        : i c ( slice_byte mp p )
         ? | | == c 91 == c 123 == c 40 { = depth + depth 1 = p + p 1 } {
             ? & == depth 0 == c 41 {
                 ? > p a { ( __sp_param a p first ) = first 0 } {}
@@ -167437,7 +167476,7 @@ unsafe @ __sp_declare i st i en → v {
 // (__bsv_hdr) when that pass rewrites it — its definition and every call
 // to it then pass its large parameters `ptr byval`, and the declaration
 // says so too (AGORA-1278) — else from its `define` line as it stands.
-unsafe @ __sp_declare_fn i st i en i ei → v {
+@ __sp_declare_fn i st i en i ei → v {
     ? ! g_bsv_on { ( __sp_declare st en ) ^ v } {}
     // (Each function's answer once, in g_sp_bsvk — 0 not yet asked, 1 its
     // `define` line as it stands, 2 a rewritten header in g_sp_bsvh — for
@@ -167450,9 +167489,9 @@ unsafe @ __sp_declare_fn i st i en i ei → v {
     ? == k0 1 { ( __sp_declare st en ) ^ v } {}
     ? == k0 0 {
         : i le ( __sp_line_end st en )
-        : ( Slice u ) hv @ ( Slice u ) { # *u # s + g_dce_mod st - le st }
+        : s hv ( ir_span st le )
         : ~ s low ``
-        ? ( __bsv_names hv 0 - le st ) { = low ( __bsv_hdr ( __span_dup # s g_dce_mod st le ) ) } {}
+        ? ( __bsv_names ( slice_of_str hv ) 0 - le st ) { = low ( __bsv_hdr hv ) } {}
         ? == 0 ( nurl_str_len low ) {
             ( nt_set g_sp_bsvk ei 1 )
             ( __sp_declare st en )
@@ -167487,13 +167526,13 @@ unsafe @ __sp_declare_fn i st i en i ei → v {
 }
 
 // Module-scope text between two function bodies.
-unsafe @ __sp_emit_gap i from i to i k → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_emit_gap i from i to i k → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p from
     ~ < p to {
         : i le ( __sp_line_end p to )
         : i nx ? < le to + le 1 to
-        ? == & # i . mp p 255 64 { ( __sp_emit_global p le nx k ) } { ( __sp_write p nx ) }
+        ? == ( slice_byte mp p ) 64 { ( __sp_emit_global p le nx k ) } { ( __sp_write p nx ) }
         = p nx
     }
 }
@@ -167570,10 +167609,10 @@ unsafe @ __sp_close → v {
 : ~ i g_sp_pqn 0  // worklist length
 
 // Pin the live function called `nm` and queue its body for scanning.
-@ __sp_pin_name s nm → v {
-    : s ent ( nurl_sym_get g_dce_map nm )
-    ? == 0 ( nurl_str_len ent ) { ^ v } {}
-    : i idx ( nurl_str_to_int ent )
+@ __sp_pin_name s nm → v { ( __sp_pin_at ( nurl_sym_int g_dce_map nm ) ) }
+
+@ __sp_pin_at i idx → v {
+    ? < idx 0 { ^ v } {}
     ? == 0 ( nt_get g_dce_live idx ) { ^ v } {}
     ? != 0 ( nt_get g_sp_pin idx ) { ^ v } {}
     ( nt_set g_sp_pin idx 1 )
@@ -167583,18 +167622,15 @@ unsafe @ __sp_close → v {
 
 // Pin every function an `@name` in module bytes [from, to) names — the
 // same deliberately context-free scan __dce_scan makes.
-unsafe @ __sp_pin_scan i from i to → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_pin_scan i from i to → v {
+    : ( Slice u ) mp ( ir_text )
     : ~ i p from
     ~ < p to {
-        ? != & # i . mp p 255 64 { = p + p 1 } {  // '@'
+        ? != ( slice_byte mp p ) 64 { = p + p 1 } {  // '@'
             : ~ i q + p 1
-            ~ & < q to ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
+            ~ & < q to ( __dce_ident_byte ( slice_byte mp q ) ) { = q + q 1 }
             ? == q + p 1 { = p q } {
-                : u sv . mp q
-                = . mp q # u 0
-                ( __sp_pin_name # s + # i mp + p 1 )
-                = . mp q sv
+                ( __sp_pin_at ( __sl_key_int g_dce_map + p 1 q ) )
                 = p q
             }
         }
@@ -167604,7 +167640,7 @@ unsafe @ __sp_pin_scan i from i to → v {
 // Pin each simd function emit_multiversion wrote — its dispatcher and
 // both clones — and everything they reach. Returns the pinned bytes; a
 // `linkonce_odr` body goes to every part anyway and is not counted.
-unsafe @ __sp_pin_simd i n → i {
+@ __sp_pin_simd i n → i {
     = g_sp_pin ( nt_new n )
     = g_sp_pq ( nt_new n )
     = g_sp_pqn 0
@@ -167621,17 +167657,17 @@ unsafe @ __sp_pin_simd i n → i {
     : ~ i qh 0
     ~ < qh g_sp_pqn {
         : i fi ( nt_get g_sp_pq qh )
-        ( __sp_pin_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) )
+        ( __sp_pin_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) )
         = qh + qh 1
     }
-    : *u mp # *u # s g_dce_mod
+    : ( Slice u ) mp ( ir_text )
     : ~ i bytes 0
     : ~ i fi 0
     ~ < fi n {
         ? != 0 ( nt_get g_sp_pin fi ) {
-            : i st ( nurl_peek # s g_dce_start fi )
-            ? == 0 ( nurl_str_starts # s + # i mp st `define linkonce_odr ` )
-            { = bytes + bytes - ( nurl_peek # s g_dce_end fi ) st } {}
+            : i st ( nt_get g_dce_start fi )
+            ? ! ( ir_is st `define linkonce_odr ` )
+            { = bytes + bytes - ( nt_get g_dce_end fi ) st } {}
         } {}
         = fi + fi 1
     }
@@ -167646,27 +167682,24 @@ unsafe @ __sp_pin_simd i n → i {
 
 // Is the function in module bytes [st, en) a marked one's: a clone, or the
 // dispatcher that names the clones? Those stay in their part.
-unsafe @ __sp_marked i st i en → b {
-    : s at # s + # i # *u # s g_dce_mod st
+@ __sp_marked i st i en → b {
     : i n - en st
-    ^ | | >= ( nurl_byte_substr at n `.x86v3(` 7 ) 0 >= ( nurl_byte_substr at n `.base(` 6 ) 0 >= ( nurl_byte_substr at n `"target-features"` 17 ) 0
+    ^ | | >= ( ir_find st n `.x86v3(` ) 0 >= ( ir_find st n `.base(` ) 0 >= ( ir_find st n `"target-features"` ) 0
 }
 
 // Mark, for part `k`, every copyable small function an `@name` in module
 // bytes [from, to) names outside its own part.
-unsafe @ __sp_rep_scan i from i to i k → v {
-    : *u mp # *u # s g_dce_mod
+@ __sp_rep_scan i from i to i k → v {
+    : ( Slice u ) mp ( ir_text )
     : i bit << 1 k
     : ~ i p from
     ~ < p to {
-        ? != & # i . mp p 255 64 { = p + p 1 } {
+        ? != ( slice_byte mp p ) 64 { = p + p 1 } {
             : ~ i q + p 1
-            ~ & < q to ( __dce_ident_byte & # i . mp q 255 ) { = q + q 1 }
+            ~ & < q to ( __dce_ident_byte ( slice_byte mp q ) ) { = q + q 1 }
             ? == q + p 1 { = p q } {
-                : u sv . mp q
-                = . mp q # u 0
-                : s ent ( nurl_sym_get g_dce_map # s + # i mp + p 1 )
-                = . mp q sv
+                : s ent ( __sl_key_get g_dce_map + p 1 q )
+
                 ? != 0 ( nurl_str_len ent ) {
                     : i idx ( nurl_str_to_int ent )
                     ? & != 0 ( nt_get g_split_rep idx ) != k ( nt_get g_split_part idx ) {
@@ -167683,11 +167716,11 @@ unsafe @ __sp_rep_scan i from i to i k → v {
 // Which parts each copyable function goes to: those whose own functions
 // call it, closed over the copies' calls (a copy in part k that calls
 // another small function needs that one in part k too).
-unsafe @ __sp_rep_masks i n → v {
+@ __sp_rep_masks i n → v {
     : ~ i fi 0
     ~ < fi n {
         : i pk ( nt_get g_split_part fi )
-        ? < pk g_split_n { ( __sp_rep_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) pk ) } {}
+        ? < pk g_split_n { ( __sp_rep_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) pk ) } {}
         = fi + fi 1
     }
     = g_sp_rchg 1
@@ -167699,7 +167732,7 @@ unsafe @ __sp_rep_masks i n → v {
             ? != 0 m {
                 : ~ i k 0
                 ~ < k g_split_n {
-                    ? != 0 & m << 1 k { ( __sp_rep_scan ( nurl_peek # s g_dce_start fi ) ( nurl_peek # s g_dce_end fi ) k ) } {}
+                    ? != 0 & m << 1 k { ( __sp_rep_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) k ) } {}
                     = k + k 1
                 }
             } {}
@@ -167747,12 +167780,12 @@ unsafe @ __sp_rep_masks i n → v {
 // sized against. The buffer still holds every function the compile emitted;
 // the ones the reachability pass marked dead are about to be dropped, and
 // on a stdlib-heavy program that is most of it.
-unsafe @ __sp_live_bytes i n i mlen → i {
+@ __sp_live_bytes i n i mlen → i {
     : ~ i live mlen
     : ~ i li 0
     ~ < li n {
         ? == 0 ( nt_get g_dce_live li )
-        { = live - live - ( nurl_peek # s g_dce_end li ) ( nurl_peek # s g_dce_start li ) }
+        { = live - live - ( nt_get g_dce_end li ) ( nt_get g_dce_start li ) }
         {}
         = li + li 1
     }
@@ -167760,8 +167793,8 @@ unsafe @ __sp_live_bytes i n i mlen → i {
 }
 
 // Partition the indexed module across g_split_n files.
-unsafe @ split_emit_module i n i mlen → v {
-    : *u mp # *u # s g_dce_mod
+@ split_emit_module i n i mlen → v {
+    : ( Slice u ) mp ( ir_text )
     = g_split_n ( __sp_parts ( __sp_live_bytes n mlen ) )
     ? == 0 g_split_n { ^ v } {}
     // A simd function and everything it reaches go to the LAST part,
@@ -167776,11 +167809,11 @@ unsafe @ split_emit_module i n i mlen → v {
     : ~ i shared 0
     : ~ i li 0
     ~ < li n {
-        : i ls ( nurl_peek # s g_dce_start li )
-        ? & != 0 ( nt_get g_dce_live li ) == 0 ( nurl_str_starts # s + # i mp ls `define linkonce_odr ` ) {
+        : i ls ( nt_get g_dce_start li )
+        ? & != 0 ( nt_get g_dce_live li ) ! ( ir_is ls `define linkonce_odr ` ) {
             : ~ i lp 0
             ? != 0 g_sp_pin { = lp ( nt_get g_sp_pin li ) } {}
-            ? == 0 lp { = shared + shared - ( nurl_peek # s g_dce_end li ) ls } {}
+            ? == 0 lp { = shared + shared - ( nt_get g_dce_end li ) ls } {}
         } {}
         = li + li 1
     }
@@ -167829,11 +167862,11 @@ unsafe @ split_emit_module i n i mlen → v {
     : ~ i target ( __sp_target rem extra run_parts )
     : ~ i fi 0
     ~ < fi n {
-        : i st ( nurl_peek # s g_dce_start fi )
-        : i en ( nurl_peek # s g_dce_end fi )
+        : i st ( nt_get g_dce_start fi )
+        : i en ( nt_get g_dce_end fi )
         ? == 0 ( nt_get g_dce_live fi )
         { ( nt_set g_split_part fi g_split_n ) }
-        { ? != 0 ( nurl_str_starts # s + # i mp st `define linkonce_odr ` )
+        { ? ( ir_is st `define linkonce_odr ` )
             { ( nt_set g_split_part fi + g_split_n 1 ) }
             {  // (`&` evaluates both operands, so the array is tested first.)
                 : ~ i pin 0
@@ -167872,16 +167905,16 @@ unsafe @ split_emit_module i n i mlen → v {
     : ~ i gap 0
     : ~ i gi 0
     ~ < gi n {
-        ( __sp_register_privs gap ( nurl_peek # s g_dce_start gi ) )
-        = gap ( nurl_peek # s g_dce_end gi )
+        ( __sp_register_privs gap ( nt_get g_dce_start gi ) )
+        = gap ( nt_get g_dce_end gi )
         = gi + gi 1
     }
     ( __sp_register_privs gap mlen )
     = gap 0
     = gi 0
     ~ < gi n {
-        ( __sp_scan_modscope gap ( nurl_peek # s g_dce_start gi ) )
-        = gap ( nurl_peek # s g_dce_end gi )
+        ( __sp_scan_modscope gap ( nt_get g_dce_start gi ) )
+        = gap ( nt_get g_dce_end gi )
         = gi + gi 1
     }
     ( __sp_scan_modscope gap mlen )
@@ -167892,8 +167925,8 @@ unsafe @ split_emit_module i n i mlen → v {
         // those of one every part holds (`linkonce_odr`).
         : i owner ? | > pk g_split_n != 0 ( nt_get g_split_rep si ) g_split_n pk
         ? != pk g_split_n
-        { ( __sp_scan_refs ( nurl_peek # s g_dce_start si )
-            ( nurl_peek # s g_dce_end si ) owner ) }
+        { ( __sp_scan_refs ( nt_get g_dce_start si )
+            ( nt_get g_dce_end si ) owner ) }
         {}
         = si + si 1
     }
@@ -167904,8 +167937,8 @@ unsafe @ split_emit_module i n i mlen → v {
         : ~ i pos 0
         : ~ i ei 0
         ~ < ei n {
-            : i st ( nurl_peek # s g_dce_start ei )
-            : i en ( nurl_peek # s g_dce_end ei )
+            : i st ( nt_get g_dce_start ei )
+            : i en ( nt_get g_dce_end ei )
             ( __sp_emit_gap pos st k )
             : i pk ( nt_get g_split_part ei )
             ? | == pk k == pk + g_split_n 1
