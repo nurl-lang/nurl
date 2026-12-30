@@ -131,29 +131,49 @@ test_requires() {
          { exit }' "$src"
 }
 
+# The tests named on standard input, those that compile the network stack
+# first: ninety programs of 2,600 are two thirds of the corpus's compile time,
+# ten to thirty seconds each. Taken before the shards are dealt, each shard gets
+# its share of them; and none is started last, to run alone at the end. A test
+# this puts in the wrong half costs seconds, nothing else.
+test_order() {
+    LC_ALL=C sort | (cd "$NURL_TESTS_DIR" && awk '
+        { f = $0 ".nu"; long = 0
+          while ((getline line < f) > 0)
+              if (line ~ /^\$ `[^`]*\/(net|http|tls|quic|mcp|pkg|acme|x509|relay|websocket|rendezvous|smtp|grpc|dst)/) { long = 1; break }
+          close(f)
+          if (long) print; else rest[n++] = $0 }
+        END { for (i = 0; i < n; i++) print rest[i] }')
+}
+
 # Fixture intent precedes host capability checks. Explicit module headers
 # distinguish imported helpers even when their names begin diag_/should_fail_.
 # Existing COMPILE FAIL goldens also cover negative tests without a prefix.
-test_mode() {
-    local name="$1" declared first gold="$NURL_TESTS_DIR/outputs/$1.txt"
-    declared=$(awk '/^[[:space:]]*$/ { next }
-        /^[[:space:]]*\/\// {
-            if (sub(/^[[:space:]]*\/\/[[:space:]]*fixture:[[:space:]]*/, "")) {
-                sub(/[;[:space:]].*$/, ""); print; exit
+test_mode() { test_modes <<< "$1"; }
+
+# The mode of every test named on standard input, a line each and in that order:
+# one process for the whole corpus, where one for each test took ten seconds.
+test_modes() {
+    awk -v dir="$NURL_TESTS_DIR" '
+        function mode(name,    f, line, m) {
+            f = dir "/" name ".nu"; m = ""
+            while ((getline line < f) > 0) {
+                if (line ~ /^[[:space:]]*$/) continue
+                if (line !~ /^[[:space:]]*\/\//) break
+                if (sub(/^[[:space:]]*\/\/[[:space:]]*fixture:[[:space:]]*/, "", line)) {
+                    sub(/[;[:space:]].*$/, "", line); m = line; break
+                }
             }
-            next
+            close(f)
+            if (m != "") return m
+            if (name ~ /^(diag|borrow|should_fail|arity_strict)_/) return "reject"
+            if (name ~ /^lint_/) return "compile"
+            f = dir "/outputs/" name ".txt"; line = ""
+            m = (getline line < f) > 0 && line ~ /^COMPILE FAIL\r?$/ ? "reject" : "run"
+            close(f)
+            return m
         }
-        { exit }' "$NURL_TESTS_DIR/$name.nu")
-    if [[ -n "$declared" ]]; then echo "$declared"; return; fi
-    case "$name" in
-        diag_*|borrow_*|should_fail_*|arity_strict_*) echo reject; return ;;
-        lint_*) echo compile; return ;;
-    esac
-    if [[ -f "$gold" ]]; then
-        IFS= read -r first < "$gold"
-        if [[ "${first%$'\r'}" == 'COMPILE FAIL' ]]; then echo reject; return; fi
-    fi
-    echo run
+        { print mode($0) }'
 }
 
 # Decide whether a test is skipped in the current environment.
@@ -303,7 +323,7 @@ host_has_cpu_ifma() {
 
 # Exported together so a runner that fans out with `xargs -P bash -c`
 # gets the whole predicate set in each worker, and cannot half-export it.
-export -f is_skipped test_requires test_mode host_has_cpu_aes host_has_ktls \
+export -f is_skipped test_requires test_mode test_modes host_has_cpu_aes host_has_ktls \
     host_cpu_flags host_has_flags host_has_cpu_vaes host_has_cpu_vaes512     host_has_cpu_ifma
 export NURL_TESTS_DIR NURL_TESTS_ROOT \
        ENABLE_LIVE_TESTS ENABLE_FIBER_TESTS ENABLE_INTERNET_TESTS

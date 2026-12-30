@@ -535,4 +535,186 @@ $ `stdlib/std/hashmap.nu`
         }
         = f + f 1
     }
+    ( __mk_raise fns )
+}
+
+// (AGORA-2101) What raising asks of a function's header: which parameters may
+// have more changed than an element's inside (`thru`, or `inout .drop`),
+// which are `inout .dropIn`, and the parameters its result borrows from.
+: MkUp {
+    ( Vec b ) up
+    ( Vec b ) din
+    ( Vec i ) lends
+}
+
+// The numbers of the list written at `k` (`[0, 2]`, or of pairs the first of
+// each, `[(0, .view), (2, .self)]`).
+@ __mk_nums ( Slice u ) t i k → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i z ( __mk_skip t k )
+    : ~ i q + k 1
+    ~ < q - z 1 {
+        : b pair == ( slice_byte t q ) 40
+        : i e ( __mk_skip t q )
+        ? pair { = q + q 1 } {}
+        : i v ( __mk_num t q )
+        ? & >= v 0 ! ( __mk_has out v ) { ( vec_push [i] out v ) } {}
+        = q e
+        ~ & < q z | == ( slice_byte t q ) 44 == ( slice_byte t q ) 32 { = q + q 1 }
+    }
+    ^ out
+}
+
+@ __mk_up ( Slice u ) t → MkUp {
+    : ( Vec b ) up ( vec_new [b] )
+    : ( Vec b ) din ( vec_new [b] )
+    : i n ( slice_len [u] t )
+    : i bd ( __mk_find t 0 `body := ` )
+    : i th ( __mk_find t 0 `thru := ` )
+    : ( Vec i ) thru ? < th bd ( __mk_nums t + th 8 ) ( vec_new [i] )
+    : ~ i k + ( __mk_find t 0 `params := [` ) 11
+    : ~ i p 0
+    ~ & < k n == ( slice_byte t k ) 40 {
+        ( vec_push [b] up | ( __mk_has thru p ) ( __mk_at t + k 1 `(.inout .drop)` ) )
+        ( vec_push [b] din ( __mk_at t + k 1 `(.inout .dropIn)` ) )
+        = k ( __mk_skip t k )
+        ? ( __mk_at t k `, ` ) { = k + k 2 } {}
+        = p + p 1
+    }
+    : i ro ( __mk_find t k `resOwn := ` )
+    : ( Vec i ) lends ? ( __mk_at t + ro 10 `true` ) ( vec_new [i] ) ( __mk_nums t + ( __mk_find t ro `lends := ` ) 9 )
+    ^ @ MkUp { up din lends }
+}
+
+// The parameters (`np` of them) a variable reaches through borrows, by its
+// number.
+@ __mk_reach ( HashMap i ( Vec i ) ) B i x → ( Vec i ) {
+    ^ ?? ( map_get [i ( Vec i )] B x \ i k → i { ^ k } \ i a i b → b { ^ == a b } ) { T c → ( vec_clone [i] c ) F _ → ( vec_new [i] ) }
+}
+
+@ __mk_reaches ( HashMap i ( Vec i ) ) B i x ( Vec i ) r → v {
+    : ?( Vec i ) _old ( map_set [i ( Vec i )] B x r \ i k → i { ^ k } \ i a i b → b { ^ == a b } )
+}
+
+// Which parameters of the function `t` its body hands on to one that may
+// change more than an element's inside, whole or a part of them (C.Elab's
+// `handsUp`)?
+@ __mk_hands ( Slice u ) t i np ( Vec MkUp ) us → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( HashMap i ( Vec i ) ) B ( map_new [i ( Vec i )] )
+    : ~ i p 0
+    ~ < p np {
+        : ( Vec i ) me ( vec_new [i] )
+        ( vec_push [i] me p )
+        ( __mk_reaches B p me )
+        = p + p 1
+    }
+    : i n ( slice_len [u] t )
+    : ~ i k ( __mk_find t 0 `body := ` )
+    ~ < k n {
+        ? == ( slice_byte t k ) 40 {
+            ? | ( __mk_at t k `(.letv ` ) ( __mk_at t k `(.letd ` ) {
+                : ~ i q + k 7
+                : i x ( __mk_num t q )
+                : ~ ( Vec i ) r ( vec_new [i] )
+                ? ( __mk_at t k `(.letv ` ) {
+                    : i a + q 1
+                    : ~ i y 0
+                    ? | | ( __mk_at t a `(.var ` ) ( __mk_at t a `(.fst ` ) ( __mk_at t a `(.snd ` ) { = y + a 6 } {}
+                    ? | ( __mk_at t a `(.getl ` ) ( __mk_at t a `(.getr ` ) { = y + a 7 } {}
+                    ? ( __mk_at t a `(.at ` ) { = y + a 5 } {}
+                    ? ( __mk_at t a `(.sat ` ) { = y + a 6 } {}
+                    ? ( __mk_at t a `(.borrow ` ) { = y + a 9 } {}
+                    ? > y 0 { = r ( __mk_reach B ( __mk_num t y ) ) } {}
+                } {}
+                ( __mk_reaches B x r )
+            } {}
+            ? ( __mk_at t k `(.letcall ` ) {
+                : ~ i q + k 10
+                : i x ( __mk_num t q )
+                : i g ( __mk_num t q )
+                : ( Vec i ) r ( vec_new [i] )
+                ? & & >= g 0 < g ( vec_len [MkUp] us ) ( __mk_at t q ` [` ) {
+                    : MkUp gu ( vec_at [MkUp] us g )
+                    = q + q 2
+                    : ~ i a 0
+                    : ~ i y ( __mk_num t q )
+                    ~ >= y 0 {
+                        : ( Vec i ) ys ( __mk_reach B y )
+                        : b hit & < a ( vec_len [b] . gu up ) ( vec_at [b] . gu up a )
+                        : b len ( __mk_has . gu lends a )
+                        : ~ i j 0
+                        ~ < j ( vec_len [i] ys ) {
+                            : i v ( vec_at [i] ys j )
+                            ? & hit ! ( __mk_has out v ) { ( vec_push [i] out v ) } {}
+                            ? & len ! ( __mk_has r v ) { ( vec_push [i] r v ) } {}
+                            = j + j 1
+                        }
+                        = a + a 1
+                        ? ( __mk_at t q `, ` ) { = q + q 2 = y ( __mk_num t q ) } { = y -1 }
+                    }
+                } {}
+                ( __mk_reaches B x r )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// (AGORA-2101) The program's functions, each parameter taken `inout .dropIn`
+// that a function hands on to one that may change more, whole or a part of
+// it, taken `inout .drop`: the checker asks that much of it at the call. Not
+// a closure's code, whose modes are its interface's. Round by round until
+// one raises none. (C.Elab's raiseFix.)
+@ __mk_raise ( Vec String ) fns → v {
+    : i nf ( vec_len [String] fns )
+    : ( Vec i ) pk ( vec_new [i] )
+    : ~ b din F
+    : ~ i f 0
+    ~ < f nf {
+        ? ( string_contains ( vec_at [String] fns f ) `((.inout .dropIn), ` ) { = din T } {}
+        = f + f 1
+    }
+    ? ! din { ^ } {}
+    = f 0
+    ~ < f nf {
+        : ( Slice u ) t ( string_bytes ( vec_at [String] fns f ) )
+        : i n ( slice_len [u] t )
+        : ~ i k ( __mk_find t 0 `(.pack [` )
+        ~ < k n {
+            : ( Vec i ) cs ( __mk_nums t + k 7 )
+            : ~ i j 0
+            ~ < j ( vec_len [i] cs ) { ( vec_push [i] pk ( vec_at [i] cs j ) ) = j + j 1 }
+            = k ( __mk_find t + k 7 `(.pack [` )
+        }
+        = f + f 1
+    }
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( Vec MkUp ) us ( vec_new [MkUp] )
+        = f 0
+        ~ < f nf { ( vec_push [MkUp] us ( __mk_up ( string_bytes ( vec_at [String] fns f ) ) ) ) = f + f 1 }
+        = f 0
+        ~ < f nf {
+            : MkUp u ( vec_at [MkUp] us f )
+            : i np ( vec_len [b] . u din )
+            : ~ b any F
+            : ~ i p 0
+            ~ < p np { ? ( vec_at [b] . u din p ) { = any T } {} = p + p 1 }
+            ? & any ! ( __mk_has pk f ) {
+                : ( Vec i ) hs ( __mk_hands ( string_bytes ( vec_at [String] fns f ) ) np us )
+                = p 0
+                ~ < p np {
+                    ? & ( vec_at [b] . u din p ) ( __mk_has hs p ) {
+                        ( vec_set [String] fns f ( cert_raise_param ( string_bytes ( vec_at [String] fns f ) ) p ) )
+                        = more T
+                    } {}
+                    = p + p 1
+                }
+            } {}
+            = f + f 1
+        }
+    }
 }

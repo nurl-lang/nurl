@@ -3295,7 +3295,8 @@ inductive StmtT (P : Prog) : Exits → Ctx → List Var → Stmt → Ctx → Pro
       through a copy of a same-typed root's handle), and must allow it, not
       be lent out, not be what is stored, and end no view a destructor will
       read (`killThru`). `x` itself stays live: its node is changed in
-      place. -/
+      place. A number written over a number (`Edit.numSet`, AGORA-2105)
+      asks the same and ends nothing. -/
   | editB {Γ Γ1 : Ctx} {F : List Var} {x : Var} {op : Edit} {Ex Ex1 : Entry} {t : Ty}
       {D : List Dep} {b : Bool} :
       Γ x = some Ex → Ex.mode = .bor → Ex.live = true → Ex.ty = .vec t → t.holdsView = false →

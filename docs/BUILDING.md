@@ -237,6 +237,11 @@ optimisation would add is there without one:
   nothing calls any more. A function of 200 lines of IR and more
   that has a loop and is called in none is `noinline`: its call costs nothing
   beside its body, with all of which its caller would be optimised again.
+- **A trait object's method is called by name** where the program makes objects
+  of that trait of four types at most. `( dyn Trait v )` is the one place that
+  makes one, so `nurlc` knows them all at the end. The call compares the vtable's
+  address with each instead of loading the method from it, and LLVM may put the
+  method in its place. With one type nothing is left to ask.
 - **The runtime's short functions are inlined.** An allocation that a
   freelist answers, a reference count, the release of a buffer and the
   questions about the CPU stand in `stdlib/runtime_hot.h`. `build.sh`

@@ -343,7 +343,7 @@ tests=("$SCRIPT_DIR"/*.nu)
 shopt -u nullglob
 if [[ ${#tests[@]} -eq 0 ]]; then echo "ERROR: no .nu files in $SCRIPT_DIR" >&2; exit 2; fi
 declare -a names=()
-for src in "${tests[@]}"; do names+=("$(basename "$src" .nu)"); done
+for src in "${tests[@]}"; do src="${src##*/}"; names+=("${src%.nu}"); done
 # Optional filter: if test names are passed as arguments, run only those
 # (CI steps that pin a feature's tests next to its own interop checks).
 # No args → the whole corpus.
@@ -366,11 +366,11 @@ if [[ $# -gt 0 ]]; then
     fi
     names=("${filtered[@]}")
 fi
-IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
+IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | test_order)); unset IFS
 
 # Optional sharding, so CI can spread the corpus over several runners:
-# NURL_SAN_SHARD=i/n (1 ≤ i ≤ n) keeps every n-th test of the sorted
-# list, starting at the i-th. Round-robin over the sorted names keeps
+# NURL_SAN_SHARD=i/n (1 ≤ i ≤ n) keeps every n-th test of the list,
+# starting at the i-th. Round-robin over test_order's order keeps
 # the shards close in size and cost, and the n shards together are
 # exactly the unsharded set — no test can fall between two of them.
 if [[ -n "${NURL_SAN_SHARD:-}" ]]; then

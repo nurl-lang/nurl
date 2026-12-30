@@ -11426,7 +11426,10 @@ $ `marks.nu`
             // (AGORA-1676: a number is no storage: nothing is lent from it,
             // whatever digit nurlc gives a window's length)
             ? & lent ( __int_ty ( __vtyd m p j `` ) ) { = lent F } {}
-            ? lent {
+            // (AGORA-2101: of the type of an element of it: inside them)
+            : b elem && && lent ! . t dcell && ! ( __raw_lent m name ) ( __elem_lent m t j )
+            ? elem { ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data ( __ns j ) ) ) ) } {}
+            ? & lent ! elem {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
                 ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
                 // (AGORA-1644) raw text may point as deep in it as its type
@@ -12165,6 +12168,28 @@ $ `marks.nu`
         = j + j 1
     }
     ^ out
+}
+
+// (AGORA-2101) Is the result of `t`'s function of the type of an element of
+// its parameter `j`, a `Vec`, or an option of one (`vec_get`'s, `vec_at`'s)?
+// Lent from `j`, it then lies inside the elements (`.inner`): it is neither
+// the `Vec`'s handle nor a view of its buffer, which are of other types. The
+// element's type holds no view, no closure and no recursion, and is not of
+// numbers alone. (C.Elab's elemLends.)
+@ __elem_lent TlMod m inout TlSt t i j → b {
+    : s rt ( string_data . t res_ty )
+    ?? ( __lean_ty m t ( __vtyd m . t p j `` ) ) {
+        T pty → {
+            : s pt ( string_data pty )
+            ? ! ( __sw pt `(.vec ` ) { ^ F } {}
+            : String el ( __sl pt 6 - ( nurl_str_len pt ) 1 )
+            : s e ( string_data el )
+            ? ! | ( __eq rt e ) ( __eq rt ( string_data ( __f1 `(.sum .int %)` e ) ) ) { ^ F } {}
+            ? | | ( __has e `(.slice ` ) ( __has e `(.fn ` ) | | ( __has e `(.mus ` ) ( __has e `(.mup ` ) ( __has e `.rv` ) { ^ F } {}
+            ^ ! ( __nums_only e )
+        }
+        F _ → { ^ F }
+    }
 }
 
 // (AGORA-1664) Does the summary of function `p` say its result may lend a

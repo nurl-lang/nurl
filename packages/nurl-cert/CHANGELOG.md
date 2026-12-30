@@ -2,14 +2,6 @@
 
 ## [0.33.8] — 2026-12-30
 
-### Changed
-
-- **A destructor of the program's own (`% Drop`) that a panic may leave is followed** (AGORA-2137): its parameter is in the panic journal with the release of its parts, `@__jglue_T`, since the destructor has run. `tv` reads it there, off its body, and refuses `@__jdrop_T`, which would run the destructor again. Of 323 programs, 240 more functions are `validated`, and none fewer.
-- A slot that holds an option or a result is known by its journal helper's name for it (`@__jdrop___opt.T`); a slot's flag that only the journal is told of, in a function that runs under no `recover`, is no reason to refuse it; and a release of a value's parts, or a take out of a `Vec`, whose constant flag makes it nothing is read as nothing. 156 more functions.
-- The reason "read or written in part" names the slot it is about.
-
-## [0.33.7] — 2026-12-30
-
 ### Fixed
 
 - **Soundness: a call's result that a slot took over, used by its register after** (AGORA-2134). The register was a value of its own to the walk, so a function that released it by the register and by the slot, gave it to a second slot, or read it by the register once the slot had released it was `validated`. The register now names the slot's value: each of them is refused. nurlc writes none of them.
@@ -18,6 +10,19 @@
 ### Changed
 
 - **The panic journal's own copy of a value, where nobody reads the journal** (AGORA-2130): in a function that runs under no `recover`, a slot that only the journal is given is no slot of its graph. Of 323 programs, 546 more functions are `validated`, and none fewer.
+- **A destructor of the program's own (`% Drop`) that a panic may leave is followed** (AGORA-2137): its parameter is in the panic journal with the release of its parts, `@__jglue_T`, since the destructor has run. `tv` reads it there, off its body, and refuses `@__jdrop_T`, which would run the destructor again. Of 323 programs, 240 more functions are `validated`, and none fewer.
+- A slot that holds an option or a result is known by its journal helper's name for it (`@__jdrop___opt.T`); a slot's flag that only the journal is told of, in a function that runs under no `recover`, is no reason to refuse it; and a release of a value's parts, or a take out of a `Vec`, whose constant flag makes it nothing is read as nothing. 156 more functions.
+- The reason "read or written in part" names the slot it is about.
+
+## [0.33.7] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2101) where a function hands an element of a parameter, `vec_get`'s or `vec_at`'s, to one that changes it. An assumed function's stub said of such a result that it is the `Vec` or a view of its buffer. It is neither, by its type: it lies inside the elements, and the stub says so now. And the parameter is `inout .drop` in the function that hands a part of it on, and in its callers, where nurlc's summary says only that an element's buffer may move. `nurlbox` was refused for it.
+
+### Known remaining
+
+- Text appended to an element, `( string_push_str x … )`, ends the name `x` itself: the append goes through a borrow of it.
 
 ## [0.33.6] — 2026-12-30
 
