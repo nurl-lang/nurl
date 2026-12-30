@@ -81,10 +81,10 @@ class ToolchainTest(unittest.TestCase):
         self.project = Path(self.tmp.name)
         self.source = self.project / 'unsaved ä # %.nu'
 
-    def compiler(self, text, *options, path=None, timeout=30):
+    def compiler(self, text, *options, path=None, root=None, timeout=30):
         run = run_process([str(self.bin / 'nurlc'), *options, '--', str(path or self.source)],
                               input=text.encode(), cwd=self.project,
-                              env={**self.env, 'NURL_STDLIB': str(self.prefix)}, timeout=timeout)
+                              env={**self.env, 'NURL_STDLIB': str(root or self.prefix)}, timeout=timeout)
         self.assertNotIn(b'Sanitizer', run.stderr)
         self.assertNotIn(b'runtime error:', run.stderr)
         return run
@@ -193,9 +193,10 @@ class ToolchainTest(unittest.TestCase):
         # test came in with the 30 s guard the small sessions use. The guard
         # catches a hang, so it is sized for the instrumented compile with
         # room to grow; it does not measure the compiler's speed.
-        # (By its own path: nurlc knows its own source by it.)
+        # (By its own path, with the library beside it: nurlc knows its own
+        # source by the two.)
         source = ROOT / 'compiler/nurlc.nu'
-        run = self.compiler(source.read_text(), '--check', '--stdin', path=source, timeout=300)
+        run = self.compiler(source.read_text(), '--check', '--stdin', path=source, root=ROOT, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, b'')
         self.assertEqual(run.stderr, b'')
