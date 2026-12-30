@@ -265,7 +265,7 @@ compile_nurl() {           # <src.nu> <outbase> -> "<frontend_ms> <total_ms> <wa
             # (docs/BUILDING.md → One pass). WARM is the link again: what a
             # rebuild costs, whose object the driver's cache has.
             # shellcheck disable=SC2086
-            c="$(cd "$ROOT" && time_ms clang -O3 -ffunction-sections -mllvm -align-all-functions=6 \
+            c="$(cd "$ROOT" && time_ms clang -O3 -ffunction-sections -mllvm -align-all-functions=6 -mllvm -cold-callsite-rel-freq=0 \
                      -Xclang -mlink-builtin-bitcode -Xclang "${RUNTIME%.o}.hot.bc" -Wno-override-module -c "$ll" -o "$obj")"
             [[ "$c" == FAIL || "$c" == TIMEOUT ]] && { echo FAIL; return 1; }
             # shellcheck disable=SC2086
