@@ -341,9 +341,22 @@ $ `stdlib/core/slice.nu`
 //   refs  the guest's references (tcp_ref); the socket ends with the last
 //   busy  host calls running on it: h is released when there are none
 //   from  who sent the last datagram (nurl_udp_recv_into's 24 bytes), or empty
-: NetSlot { i h b tcp b listener i refs i busy ( Vec u ) from }
+//   peer  one mutex for a UDP socket: the turn to change or read the text its
+//         host record has of who it is connected to. Changing it may take a
+//         name server's time, so the lock of the table is not the one for it.
+: NetSlot { i h b tcp b listener i refs i busy ( Vec u ) from ( Vec Mutex ) peer }
 
-@ __net_free → NetSlot { ^ @ NetSlot { 0 F F 0 0 ( vec_new [u] ) } }
+@ __net_free → NetSlot { ^ @ NetSlot { 0 F F 0 0 ( vec_new [u] ) ( vec_new [Mutex] ) } }
+
+// A mutex, held until this goes.
+: Turn { Mutex m }
+
+@ Turn_drop sink Turn t → v { ( mutex_unlock . t m ) }
+
+@ __turn Mutex m → Turn {
+    ( mutex_lock m )
+    ^ @ Turn { ( Mutex_share m ) }
+}
 
 @ __group_new → Group {
     : ( Vec NetSlot ) nets ( vec_new [NetSlot] )
@@ -6742,14 +6755,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // Whoever also needs the descriptor table (__ctx_take) takes this first.
 : Mutex g_path_mx ( mutex_new )
 
-: PathTurn { Mutex m }
-
-@ PathTurn_drop sink PathTurn t → v { ( mutex_unlock . t m ) }
-
-@ __path_turn → PathTurn {
-    ( mutex_lock g_path_mx )
-    ^ @ PathTurn { ( Mutex_share g_path_mx ) }
-}
+@ __path_turn → Turn { ^ ( __turn g_path_mx ) }
 
 // Where a guest's path leads on the host: the path and the preopen it is in,
 // or the errno of a call that may not go there.
@@ -6841,7 +6847,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // rights bit 6 (fd_write) makes the fd writable. Files are slurped into a
 // buffer; writes are flushed on close/sync/exit.
 @ __wasi_path_open inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i ofd_p ( __pop it )
     : i fdflags ( __pop it )
     ( __pop it )  // fs_rights_inheriting (i64 cell)
@@ -6983,7 +6989,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // path_rename / path_filestat_get — the host-directory mutations, resolved
 // against a dir fd exactly like path_open.
 @ __wasi_path_create_directory inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -6993,7 +6999,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_remove_directory inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -7004,7 +7010,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_unlink_file inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -7014,7 +7020,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_rename inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i new_len ( __pop it )
     : i new_p ( __pop it )
     : i new_dirfd ( __pop it )
@@ -7031,7 +7037,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // path_filestat_get(dirfd, flags, path_ptr, path_len, st_p): 64-byte filestat —
 // filetype at +16, size at +32 (the fields programs actually read).
 @ __wasi_path_filestat_get inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i st_p ( __pop it )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
@@ -7066,7 +7072,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // + name. A partially-written final entry with bufused == buf_len tells libc
 // to enlarge and retry, per the ABI.
 @ __wasi_fd_readdir inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i bufused_p ( __pop it )
     : i cookie ( __pop it )
     : i buf_len ( __pop it )
@@ -7331,7 +7337,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // Flush every open dirty file — called on proc_exit and when _start returns,
 // so buffered writes are never lost to a missing fd_close.
 @ __interp_flush inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : ~ WasiCtx c ( __ctx_take it )
     : i n ( vec_len [WFd] . c fds )
     : ~ i k 3
@@ -7342,7 +7348,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 @ interp_flush Interp h → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __interp_flush it ) } ) }
 
 @ __wasi_fd_close inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i fd ( __pop it )
     : ~ WasiCtx c ( __ctx_take it )
     : ~ i rc 0
@@ -7355,7 +7361,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_fd_sync inout InterpImpl it → v {
-    : PathTurn turn ( __path_turn )
+    : Turn turn ( __path_turn )
     : i fd ( __pop it )
     : ~ WasiCtx c ( __ctx_take it )
     : i rc ( vec_apply [WFd i] . c fds fd 8 \ inout WFd f → i { ? == . f kind 0 { ^ 8 } {} ^ ( __fd_flush f ) } )  // EBADF
@@ -7622,15 +7628,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 
 // One call into the GPU libraries at a time for all threads of a program: a
 // handle that was on the list when a call looked is still alive when it is used.
-: GpuTurn { Mutex m }
-
-@ GpuTurn_drop sink GpuTurn t → v { ( mutex_unlock . t m ) }
-
-@ __gpu_turn inout InterpImpl it → GpuTurn {
-    : Mutex m ( Mutex_share . it gpu_mx )
-    ( mutex_lock m )
-    ^ @ GpuTurn { m }
-}
+@ __gpu_turn inout InterpImpl it → Turn { ^ ( __turn . it gpu_mx ) }
 
 // The host's address of n bytes at guest offset `off`; null for offset 0,
 // a guest's null pointer, and when they are not all inside its memory. The
@@ -8174,7 +8172,7 @@ unsafe @ __nvrtc_destroy inout InterpImpl it → v {
 
 // GPU host-import dispatch (module "env"). Returns T if handled.
 @ __gpu_dispatch inout InterpImpl it ( Vec u ) field → b {
-    : GpuTurn turn ( __gpu_turn it )
+    : Turn turn ( __gpu_turn it )
     ? ( __feq field `cuInit` ) { ( __cu_init it ) ^ T } {}
     ? ( __feq field `cuDeviceGetCount` ) { ( __cu_device_get_count it ) ^ T } {}
     ? ( __feq field `cuDeviceGet` ) { ( __cu_device_get it ) ^ T } {}
@@ -8277,7 +8275,8 @@ raw @ __net_span inout InterpImpl it i off i len → s {
 // A slot for host handle h; its index, 0 when h is none.
 @ __net_reg inout InterpImpl it i h b tcp b listener → i {
     ? == h 0 { ^ 0 } {}
-    : NetSlot x @ NetSlot { h tcp listener 1 0 ( vec_new [u] ) }
+    : NetSlot x @ NetSlot { h tcp listener 1 0 ( vec_new [u] ) ( vec_new [Mutex] ) }
+    ? ! tcp { ( vec_push [Mutex] . x peer ( mutex_new ) ) } {}
     ^ ( locked_apply [Group i] . it group \ inout Group g → i {
         : i n ( vec_len [NetSlot] . g nets )
         : ~ i k 1
@@ -8318,7 +8317,7 @@ unsafe @ __net_leave ( Locked Group ) grp i idx → v {
         ^ ( vec_apply [NetSlot NetSlot] . g nets idx ( __net_free ) \ inout NetSlot x → NetSlot {
             = . x busy - . x busy 1
             ? | > . x busy 0 > . x refs 0 { ^ ( __net_free ) } {}
-            : NetSlot old @ NetSlot { . x h . x tcp . x listener 0 0 ( vec_new [u] ) }
+            : NetSlot old @ NetSlot { . x h . x tcp . x listener 0 0 ( vec_new [u] ) ( vec_new [Mutex] ) }
             = x ( __net_free )
             ^ old
         } )
@@ -8333,17 +8332,33 @@ unsafe @ __net_leave ( Locked Group ) grp i idx → v {
     : b _ok ( locked_apply [Group b] . it group \ inout Group g → b { ^ ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x refs + . x refs 1 } ) } )
 }
 
-// The guest lets go of one reference to a socket; with the last one it is
-// closed, and calls other threads have running on it end.
-// SAFETY: `u` keeps the handle alive over the shutdown.
-unsafe @ __net_unref inout InterpImpl it i idx b tcp → v {
-    : NetUse u ( __net_use it idx tcp )
-    ? == 0 . u h { ^ v } {}
-    : NetSlot now ( locked_apply [Group NetSlot] . it group \ inout Group g → NetSlot {
-        ^ ( vec_apply [NetSlot NetSlot] . g nets idx ( __net_free ) \ inout NetSlot x → NetSlot { = . x refs - . x refs 1 ^ x } )
+// The guest lets go of one reference to a socket.
+@ __net_unref inout InterpImpl it i idx b tcp → v { ( __net_let_go . it group idx ? tcp 1 0 F ) }
+
+// One reference to the socket in slot `idx` goes, or every one, whoever has
+// them; nothing does when the socket is not of `kind`, 1 TCP, 0 UDP, -1
+// either. With the last the socket is closed: calls that other threads have
+// running on it end, and it is released when they have.
+// SAFETY: this call counts as one on the socket from the step that finds it
+// on, so the handle is alive over the shutdown.
+unsafe @ __net_let_go ( Locked Group ) grp i idx i kind b every → v {
+    : NetSlot now ( locked_apply [Group NetSlot] grp \ inout Group g → NetSlot {
+        ^ ( vec_apply [NetSlot NetSlot] . g nets idx ( __net_free ) \ inout NetSlot x → NetSlot {
+            ? | == 0 . x h & ! every <= . x refs 0 { ^ ( __net_free ) } {}
+            ? & >= kind 0 != . x tcp == kind 1 { ^ ( __net_free ) } {}
+            = . x refs ? every 0 - . x refs 1
+            = . x busy + . x busy 1
+            ^ @ NetSlot { . x h . x tcp . x listener . x refs . x busy ( vec_new [u] ) ( vec_new [Mutex] ) }
+        } )
     } )
-    ? | != . now refs 0 <= . now busy 1 { ^ v } {}  // (alone on it: closed as `u` goes)
-    ? . now listener { ( nurl_tcp_shutdown . u h ) } { ? tcp { ( nurl_tcp_conn_shutdown . u h 1 ) } { ( nurl_udp_shutdown . u h ) } }
+    ? == 0 . now h { ^ v } {}
+    ? & <= . now refs 0 > . now busy 1 {
+        // (a wait for a listener to be ready ends with the first, an accept
+        // with the second)
+        ? . now tcp { ( nurl_tcp_conn_shutdown . now h 1 ) } { ( nurl_udp_shutdown . now h ) }
+        ? . now listener { ( nurl_tcp_shutdown . now h ) } {}
+    } {}
+    ( __net_leave grp idx )
 }
 
 // Close every socket the guest left open. A wasm module that exits (or
@@ -8352,46 +8367,51 @@ unsafe @ __net_unref inout InterpImpl it i idx b tcp → v {
 @ __net_close_all ( Locked Group ) grp → v {
     : i n ( locked_apply [Group i] grp \ inout Group g → i { ^ ( vec_len [NetSlot] . g nets ) } )
     : ~ i k 1
-    ~ < k n {
-        : b open ( locked_apply [Group b] grp \ inout Group g → b {
-            ^ ( vec_apply [NetSlot b] . g nets k F \ inout NetSlot x → b {
-                ? == 0 . x h { ^ F } {}
-                = . x refs 0
-                = . x busy + . x busy 1
-                ^ T
-            } )
-        } )
-        ? open { ( __net_leave grp k ) } {}
-        = k + k 1
-    }
+    ~ < k n { ( __net_let_go grp k -1 T ) = k + k 1 }
 }
 
 @ interp_net_close_all Interp h → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __net_close_all . it group ) } ) }
 
 // Who a UDP socket talks to is text the host's record of it owns and
-// udp_connect replaces, and who sent the last datagram is the slot's: both
-// are read and written under the table's lock, since two threads may use the
-// socket at once.
-// SAFETY: `u` keeps the handle alive, and the host's text is replaced and
-// copied only here and in __udp_peer.
-unsafe @ __udp_connect NetUse u String host i port → i {
-    : i h . u h
+// udp_connect replaces: two threads may use the socket at once, so whoever
+// replaces or reads it has the socket's turn.
+@ __udp_turn NetUse u → Turn {
     : i idx . u idx
-    ^ ( locked_apply [Group i] . u g \ inout Group g → i {
-        : b _ok ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x from ( vec_new [u] ) } )
-        ^ ( nurl_udp_connect h ( string_data host ) port )
+    : ( Vec Mutex ) m ( locked_apply [Group ( Vec Mutex )] . u g \ inout Group g → ( Vec Mutex ) {
+        ^ ( vec_apply [NetSlot ( Vec Mutex )] . g nets idx ( vec_new [Mutex] ) \ inout NetSlot x → ( Vec Mutex ) { ^ ( vec_clone [Mutex] . x peer ) } )
     } )
+    : Mutex mine ?? ( vec_pop [Mutex] m ) { T x → x F → ( mutex_new ) }  // (a UDP socket has one)
+    ( mutex_lock mine )
+    ^ @ Turn { mine }
+}
+
+// Who sent the last datagram, as it was after `x` replaced it; the slot's own
+// field, under the table's lock.
+@ __udp_from NetUse u ( Vec u ) x b set → ( Vec u ) {
+    : i idx . u idx
+    ^ ( locked_apply [Group ( Vec u )] . u g \ inout Group g → ( Vec u ) {
+        ^ ( vec_apply [NetSlot ( Vec u )] . g nets idx ( vec_new [u] ) \ inout NetSlot s → ( Vec u ) {
+            ? set { = . s from ( vec_clone [u] x ) } {}
+            ^ ( vec_clone [u] . s from )
+        } )
+    } )
+}
+
+// SAFETY: `u` keeps the handle alive, and the host's text is replaced and
+// copied only here and in __udp_peer, each in the socket's turn.
+unsafe @ __udp_connect NetUse u String host i port → i {
+    : Turn turn ( __udp_turn u )
+    : i rc ( nurl_udp_connect . u h ( string_data host ) port )
+    : ( Vec u ) _none ( __udp_from u ( vec_new [u] ) T )
+    ^ rc
 }
 
 // SAFETY: as __udp_connect.
 unsafe @ __udp_peer NetUse u → String {
-    : i h . u h
-    : i idx . u idx
-    ^ ( locked_apply [Group String] . u g \ inout Group g → String {
-        : ( Vec u ) from ( vec_apply [NetSlot ( Vec u )] . g nets idx ( vec_new [u] ) \ inout NetSlot x → ( Vec u ) { ^ ( vec_clone [u] . x from ) } )
-        ? == 0 ( vec_len [u] from ) { ^ ( string_from ( nurl_udp_peer_addr h ) ) } {}
-        ^ ( string_adopt ( nurl_udp_addr_format ( vec_data [u] from ) ) )
-    } )
+    : Turn turn ( __udp_turn u )
+    : ( Vec u ) from ( __udp_from u ( vec_new [u] ) F )
+    ? == 0 ( vec_len [u] from ) { ^ ( string_from ( nurl_udp_peer_addr . u h ) ) } {}
+    ^ ( string_adopt ( nurl_udp_addr_format ( vec_data [u] from ) ) )
 }
 
 // The caller's part: n bytes at p to write to.
@@ -8400,8 +8420,7 @@ raw @ __udp_recv_from NetUse u s p i n → i {
     : ( Vec u ) from ( vec_zeroed [u] 24 )
     : i got ( nurl_udp_recv_into . u h # *u p n ( vec_data [u] from ) )
     ? < got 0 { ^ got } {}
-    : i idx . u idx
-    : b _ok ( locked_apply [Group b] . u g \ inout Group g → b { ^ ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x from ( vec_clone [u] from ) } ) } )
+    : ( Vec u ) _now ( __udp_from u from T )
     ^ got
 }
 
@@ -8620,11 +8639,19 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
         = . child cap cap
         = . child gpu_ok gpu
         = . child net_ok net
-        // C cannot assign a wasm global: the host gives the thread its stack.
+        // C cannot assign a wasm global: the host gives the thread its stack,
+        // the start function's, too, which is the last step of making an
+        // instance. (What it does to the shared memory it does once for each
+        // thread; a linker's guards itself for that.)
         ( vec_set [i] . child globals spg stack_top )
-        ( vec_push [i] . child vs tid )
-        ( vec_push [i] . child vs start_arg )
-        ( __exec_func child fidx )
+        : i sf . ( module_impl mh ) start_func
+        ? >= sf 0 { ( __exec_func child sf ) } {}
+        ? == 0 . child halt {
+            ( vec_set [i] . child globals spg stack_top )
+            ( vec_push [i] . child vs tid )
+            ( vec_push [i] . child vs start_arg )
+            ( __exec_func child fidx )
+        } {}
         // A trap kills only this thread, so it has to be reported here or
         // it is silent: the guest's join just never completes.
         ? ( __interp_trapped child ) {

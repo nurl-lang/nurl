@@ -21,7 +21,8 @@ has them.
   host address below the memory's size. Only a shared memory gets threads.
 - **A table that one thread grew while another used it** was freed under the
   other: `table.set` then wrote to released host memory. Every thread has a
-  table and dropped segments of its own, as in the reference runtime.
+  table and dropped segments of its own, as in the reference runtime, and runs
+  the module's start function for them.
 - **A thread started while the program's end waited for the threads** went on
   after the memory it ran on was released.
 - **`nurl_net` (`--allow-net`)**: a socket let go of twice (`tcp_unref`), or closed
@@ -45,6 +46,8 @@ has them.
 
 ### Fixed
 
+- `interp_net_close_all` ends the calls threads have running on the sockets: an
+  accept, a read and a wait for a listener alike.
 - `table.grow` keeps to 10 000 000 entries when the module declares a larger
   maximum.
 - `fd_readdir` with a negative cookie starts at the first entry instead of
@@ -58,7 +61,7 @@ has them.
 - The guest's memory and the pages of generated code are reached through
   `src/raw.nu` alone, whose functions check what they are given. Of 95
   functions with 3595 lines that the compiler did not check, 77 with
-  1662 are left, 544 of those lines the interpreter's driver; each says why it
+  1674 are left, 544 of those lines the interpreter's driver; each says why it
   is sound.
 
 ### Performance

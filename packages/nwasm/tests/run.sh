@@ -8,7 +8,8 @@
 #   1. the unit suites (tests/*_test.nu), each on tier 8, tier 8 without
 #      BMI2, tier 7, tier 7 without pins, tier 7 with bounds checks and the
 #      interpreter; endless recursion again on small stacks; the GPU bridge
-#      against a stand-in for the driver (gpu_sim.nu)
+#      against a stand-in for the driver (gpu_sim.nu), and calls on sockets
+#      that a thread is in (net_sim.nu)
 #   2. the official test suite, WebAssembly 1.0 and 2.0 (spec.py), and mutated
 #      modules that must be refused exactly when wasm-tools refuses them
 #      (fuzz_valid.py)
@@ -87,6 +88,13 @@ if "${CC:-cc}" -O1 -g -fPIC -c -o "$OUT/cuda_sim.o" tests/sim/cuda_sim.c; then
     done
 else
     fail "tests/sim/cuda_sim.c does not build"
+fi
+# a thread in a call on a socket, with a name server that takes its time
+if "${CC:-cc}" -O1 -g -fPIC -c -o "$OUT/slow_dns.o" tests/sim/slow_dns.c; then
+    (export NURL_EXTRA_OBJS="$OUT/slow_dns.o"; build tests/net_sim.nu "$OUT/net_sim") || exit 1
+    "$OUT/net_sim" > "$OUT/net_sim.out" 2>&1 && pass "calls on sockets" || { fail "calls on sockets"; tail -20 "$OUT/net_sim.out"; }
+else
+    fail "tests/sim/slow_dns.c does not build"
 fi
 build tests/rjit_smoke.nu "$OUT/rjit_smoke"
 "$OUT/rjit_smoke" > "$OUT/smoke.out" 2>&1 && pass rjit_smoke || { fail rjit_smoke; tail -20 "$OUT/smoke.out"; }

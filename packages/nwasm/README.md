@@ -222,9 +222,12 @@ A module built for threads — `wasmbuilder --threads` — declares a SHARED
 memory, imports `wasi.thread-spawn` and exports `wasi_thread_start`. This
 runtime implements that: a spawn creates a host thread with its own instance of
 the module — own value stack, frames, table, segments and globals, and
-therefore its own `__stack_pointer` — over the *same* linear memory. A module
-whose memory is not shared gets no thread. The host
-sets that stack pointer from the block the guest passes, because C cannot
+therefore its own `__stack_pointer` — over the *same* linear memory. As the
+proposal has it, the module's start function runs in each instance, before
+`wasi_thread_start` and on the thread's stack, and a thread whose start
+function traps runs nothing else; active data segments are written once, when
+the memory is made. A module whose memory is not shared gets no thread. The
+host sets that stack pointer from the block the guest passes, because C cannot
 assign a wasm global; everything else about the thread is the guest's own libc
 code in `stdlib/runtime_ffi.c`.
 
@@ -317,7 +320,9 @@ symbols under module `env`. This runtime resolves them to the real `libcuda` /
   `void**`, each entry of which leads to as many readable bytes as a kernel's
   parameters may have. A launch hands on 256 arguments; a kernel whose image
   says that it has more is refused, and one that does not say it reads zeros
-  for the rest. Streams and `extra` are refused.
+  for the rest. An argument that is null or lies outside the guest's memory is
+  the exception to the first rule: the kernel is launched and reads zeros, and
+  no error says so. Streams and `extra` are refused.
 
 `nurl.sh` auto-links `libcuda`/`libnvrtc` when these symbols appear and links
 stub objects on a GPU-less host, so `nwasm` always builds; a guest then just
@@ -579,6 +584,9 @@ It runs from any directory of a NURL checkout after `./build.sh`; all but
 - **The GPU bridge** (`tests/gpu_sim.nu`) with a stand-in for the CUDA driver and
   NVRTC in their place (`tests/sim/cuda_sim.c`): it reads all of an image and
   every argument of a launch, and counts calls with a handle that is gone.
+- **Calls on sockets** (`tests/net_sim.nu`) that a thread is in: closing all
+  sockets ends them, and a slow name server (`tests/sim/slow_dns.c`) holds up
+  nobody else.
 - **Endless recursion** (`tests/stack_test.nu`) again under stack limits of
   8 MiB, 512 KiB and 200 KiB.
 - **Random programs against the reference wasmtime**, on every engine:
