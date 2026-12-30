@@ -4799,7 +4799,8 @@ $ `tv_init.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] ps ) {
         : String p ( vec_at [String] ps k )
-        ( string_push_str o ( string_data ? == k 1 ( ll_last_word ( string_data p ) ) ( __tv_no_blanks ( string_data p ) ) ) )
+        // (an index with its blank: `i128 0` is not `i12 80`)
+        ( string_push_str o ( string_data ? == k 1 ( ll_last_word ( string_data p ) ) p ) )
         ( string_push_char o 124 )
         = k + k 1
     }
@@ -4825,6 +4826,8 @@ $ `tv_init.nu`
     : ( HashMap String i ) place ( map_new [String i] )
     : ( HashMap String i ) known ( map_new [String i] )
     : ~ ( Vec i ) held ( vec_new [i] )
+    // (the copies in a register alone, put nowhere yet)
+    : ~ ( Vec String ) hand ( vec_new [String] )
     : ~ b over F
     : ~ i k 0
     ~ < k ( vec_len [LlBlock] . f blocks ) {
@@ -4835,6 +4838,12 @@ $ `tv_init.nu`
             : LlCall c ( ll_parse_call l )
             ? env {
                 : LlStore st ( ll_parse_store l )
+                // (nothing is written over a copy that the journal holds)
+                ? != . st status 0 {
+                    : i sp ? == . st status 1 ( ll_map_get place ( string_data . st ptr ) ) -1
+                    ? | < sp 0 ( tv_vec_has_i held sp ) { ^ T } {}
+                } {}
+                = hand ( __tv_hand_after hand l ( string_data . st val ) )
                 ? && == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
                     ( vec_push [String] loose ( string_clone . st ptr ) )
                     ( vec_push [String] types ( string_clone . st ty ) )
@@ -4879,17 +4888,41 @@ $ `tv_init.nu`
                 } {}
             } {}
             ? && . c is_call ! ( __tv_call_args_nopanic c ) {
-                ? env { ? && ( __tv_can_panic ctx ( string_data . c callee ) ) | over > ( vec_len [String] loose ) 0 { ^ T } {} } {
+                ? env { ? && ( __tv_can_panic ctx ( string_data . c callee ) ) | over > + ( vec_len [String] loose ) ( vec_len [String] hand ) 0 { ^ T } {} } {
                     ? && ( nc_is . c callee `@nurl_vec_clone` ) > ( vec_len [String] . c raw_args ) 1 {
                         ? ( __tv_can_panic ctx ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) ) { ^ T } {}
                     } {}
                 }
+            } {}
+            ? && env . c is_call {
+                : ~ i rse 0
+                ?? ( ll_lhs_reg ( slice_of_str l ) rse ) { T d → { ( vec_push [String] hand d ) } F → {} }
             } {}
             = j + j 1
         }
         = k + k 1
     }
     ^ F
+}
+
+// The registers of `hand`, each with a copy put nowhere yet, after the line `l`: one stored
+// (`val`) is no longer, and one put into an aggregate is in its register.
+@ __tv_hand_after ( Vec String ) hand s l s val → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] hand ) {
+        : String h ( vec_at [String] hand k )
+        ? ( nc_is h val ) {} {
+            : String part ( __tv_cn_cat3 ` ` ( string_data h ) `,` )
+            : ~ i e 0
+            : String into ? && >= ( nurl_str_find l ` = insertvalue ` ) 0 >= ( nurl_str_find l ( string_data part ) ) 0
+            ?? ( ll_lhs_reg ( slice_of_str l ) e ) { T d → d F → ( string_clone h ) }
+            ( string_clone h )
+            ( vec_push [String] out into )
+        }
+        = k + k 1
+    }
+    ^ out
 }
 
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {

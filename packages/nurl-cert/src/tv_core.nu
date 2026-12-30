@@ -1336,7 +1336,8 @@ $ `shape.nu`
                         // (…and an owned slice's release its third argument)
                         ? && ( nc_is cn `nurl_slice_drop_dtor` ) < c1 z {
                             : i a2 ( slice_find_bytes t c1 ( slice_of_str `, ptr @` ) )
-                            ? && >= a2 0 < a2 z {
+                            : i ae ( slice_find_bytes t c1 ( slice_of_str `)` ) )
+                            ? && >= a2 0 < a2 ? < ae 0 z ae {
                                 : ~ i a3 + a2 7
                                 ~ & & < a3 z != ( slice_byte t a3 ) 44 != ( slice_byte t a3 ) 41 { = a3 + a3 1 }
                                 ? > a3 + a2 7 { ( string_push_window elf t + a2 7 - a3 + a2 7 ) } {}

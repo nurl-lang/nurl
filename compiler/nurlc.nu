@@ -150498,7 +150498,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ( nurl_print `  %h = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `\n  call void @` )
         ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %h)\n` )
     } {
-        ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n  call void @` )
+        ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n` )
+        // (a destructor that runs code may panic: the block is in the journal meanwhile,
+        // and its free takes it out)
+        ? ( __drop_runs_code pt ) { ( nurl_print `  call void @nurl_journal_push(i8* %p)\n` ) } {}
+        ( nurl_print `  call void @` )
         ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %w)\n  call void @nurl_free(i8* %p)\n` )
     }
     ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )

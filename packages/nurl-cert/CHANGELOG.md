@@ -5,6 +5,9 @@
 ### Fixed
 
 - **An owned slice literal is followed from where it is made** (AGORA-2059). `[i | a b]` made for a call was met at its release alone: with no release, or one on one way of two, the function was `validated` though the block leaked. And with the literal in the panic journal over the join of a later argument's two ways, a right release was a mismatch, as in packages/nurllama. It is read as the result of a call that makes one now. Of 323 programs no function loses its answer.
+- What nurlc does not write in the copy of a closure's environment is refused there too
+  (AGORA-2055): a copy kept in its register while the next is made, a constant put over one
+  the journal holds, an address whose index has another width.
 
 ## [0.30.2] — 2026-12-30
 

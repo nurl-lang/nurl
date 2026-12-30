@@ -1883,6 +1883,9 @@ pnc1 an_environment_with_its_first_capture_in_the_journal_twice "validated 0," '
 pnc1 an_environment_with_its_first_capture_in_the_journal_as_another_type_too "validated 0," '{s/^  call void @nurl_journal_push_drop2(ptr %p1, .*/&\n  call void @nurl_journal_push_drop2(ptr %p1, ptr null, ptr @__jdrop_Num)/}' "$CEN"
 pnc1 an_environment_with_its_first_capture_copied_and_registered_again "validated 0," '{/^  store %String %n1, /{h;b};/^  call void @nurl_journal_push_drop2(ptr %p1, /{p;x;p;x}}' "$CEN"
 pnc1 an_environment_whose_second_way_out_forgets_nothing "validated 0," '{s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  br i1 undef, label %a, label %b\na:\n&\n  ret void\nb:/}' "$CEN"
+pnc1 an_environment_with_an_index_of_another_width_taken_for_the_same "validated 0," '{s/^\(  %p1 = getelementptr .*\), i32 0, i32 1$/\1, i128 0, i32 1/;s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  %h1 = getelementptr { i64, %String, %Num }, ptr %t, i12 80, i32 1\n  call void @nurl_journal_forget_slot(ptr %h1)/}' "$CEN"
+pnc1 an_environment_with_a_constant_over_a_copy_in_the_journal "validated 0," '{s/^  call void @nurl_journal_push_drop2(ptr %p1, .*/&\n  store %String zeroinitializer, ptr %p1/}' "$CEN"
+pnc1 an_environment_whose_first_copy_is_put_in_after_the_second_is_made "validated 0," '{/^  store %String %n1, /{h;d};/^  call void @nurl_journal_push_drop2(ptr %p1, /{H;d};/^  %n2 = /{G}}' "$CEN"
 # (…and with a release that is given nothing of what is in the slot)
 sed -i '/^define void @__jdrop_String(/,/^}/s/(%String %v)$/(%String zeroinitializer)/' "$TMP/pnc.ll"
 pnc1 an_environment_with_its_first_capture_released_by_name_alone "validated 0," '' "$CEN"
