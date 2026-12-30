@@ -57,6 +57,46 @@ $ `src/dev.nu`
     ^ T
 }
 
+// A graph being captured on device 0 is device 0's alone: device 1 orders its
+// transfers behind its own graphs, launches and marshals as ever, and what it
+// launches is no part of the graph.
+@ across GpuKit k0 GpuKit k1 → v {
+    : i n 50000
+    : GkBuf y ( gk_dbuf_new k1 n GK_F32 )
+    : GkBuf z ( gk_dbuf_new k0 n GK_F32 )
+    ( check & ( gk_dbuf_upload k1 y ( vec_zeroed [f] n ) ) ( gk_dbuf_upload k0 z ( vec_zeroed [f] n ) ) `zeros on both devices` )
+    : GpuPinned h ( gk_pinned k1 * 4 n )
+    // 40 launches: long under way when the transfer is asked for
+    : GkLaunch one ( axpb_rec k1 y 1.0 1.0 )
+    ( gk_async k1 T )
+    ? ( gpu_graph_begin ( gk_gpu k1 ) ) {} { ( check F `begin a capture on device 1` ) ^ }
+    : ~ b ok T
+    : ~ i r 0
+    ~ < r 40 { = ok & ok ( gk_replay one ) = r + r 1 }
+    : GpuGraph slow ( gpu_graph_end ( gk_gpu k1 ) )
+    ( check & ok ( gpu_graph_ok slow ) `a graph of 40 launches on device 1` )
+    ( check ( gpu_graph_begin ( gk_gpu k0 ) ) `begin a capture on device 0` )
+    ( check ! ( gpu_graph_ok ( gpu_graph_end ( gk_gpu k1 ) ) ) `an end on device 1 is not device 0's` )
+    ( check & ( gpu_recording ( gk_gpu k0 ) ) ! ( gpu_recording ( gk_gpu k1 ) ) `which still captures, and it alone` )
+    ( check == 0 ( gpu_graph_start ( gk_gpu k1 ) slow ) `start device 1's graph meanwhile` )
+    : ( Vec GkPinCopy ) dn ( vec_new [GkPinCopy] )
+    ( vec_push [GkPinCopy] dn @ GkPinCopy { ( mem_dup y ) ( gpu_pinned_share h ) 0 } )
+    ( check ( gk_xfer_wait ( gk_xfer k1 ( vec_new [GkPinCopy] ) dn ) ) `a download from device 1` )
+    : ( Slice f32 ) got ( gpu_pinned_f32_at h 0 n )
+    ( check & == 40.0 # f ( slice_at [f32] got 0 ) == 40.0 # f ( slice_at [f32] got - n 1 ) `it came behind device 1's graph` )
+    ( gk_async k1 F )
+    ( check ( gk_replay one ) `a launch on device 1, run at once` )
+    : ( Vec f ) back ( vec_zeroed [f] n )
+    ( check & ( gk_dbuf_download k1 y back ) == 41.0 ( vec_at [f] back 7 ) `and its result` )
+    : ( Vec f ) xs ( vec_zeroed [f] 8 )
+    : ( Vec f ) os ( vec_zeroed [f] 8 )
+    ( check & ( gk_map_f k1 `plus2` os xs `x+2.0` ) == 2.0 ( vec_at [f] os 7 ) `a kernel over host memory on device 1` )
+    // (nothing of device 1's went into it: an empty graph changes nothing)
+    : GpuGraph none ( gpu_graph_end ( gk_gpu k0 ) )
+    ( check == 0 ( gpu_graph_launch ( gk_gpu k0 ) none ) `end and replay device 0's` )
+    ( check & ( gk_dbuf_download k1 y back ) == 41.0 ( vec_at [f] back 7 ) `device 1's buffer is as it was` )
+}
+
 @ main → i {
     : GpuKit k0 ( gk_open 0 )
     ? & ( gk_ok k0 ) != 0 ( nurl_str_eq ( gk_backend k0 ) `cuda` ) {} { ( nurl_println `SKIP no CUDA device` ) ^ 0 }
@@ -127,6 +167,7 @@ $ `src/dev.nu`
         ~ < j n { ( vec_push [f] want2 + * 2.0 + * 2.0 # f % j 977 1.0 1.0 ) = j + j 1 }
         ( check ( same back want2 ) `the graph ran once, on device 1` )
     } { ( gk_async k1 F ) ( check F `begin a capture on device 1` ) }
+    ( across k0 k1 )
     ? == g_fail 0 { ( nurl_println `ALL PASS` ) ^ 0 } {}
     ( nurl_print ( nurl_str_int g_fail ) ) ( nurl_println ` FAILED` )
     ^ 1

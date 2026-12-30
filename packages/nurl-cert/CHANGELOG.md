@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.33.1] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2103) where a function hands a parameter on to one that takes more of it than the summaries say: to an assumed function, whose stub says the most, or to one that grows it under another name, `: ~ more v`. Where the summary says that only an element's buffer may move (`ireallocs`), the function's own mode was `inout .dropIn`, and a parameter held so cannot be handed to one that asks for `inout .drop`. It is now `inout .drop` there, and so are its callers' that hand theirs on. Only programs that had no certificate change. `nurldb`'s `__agg_add` was one.
+
+## [0.33.0] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **A function that says at run time who owns its result is read with what it says** (AGORA-1970). A function whose result is its caller's on some calls and lent on others publishes which (`@__nurl_hown_pub`), and its callers release the result or not by that. `tv` had no answer for any of them, and took their word for it where they are called. Now each return is read with its answer: a result said to be the caller's is handed over there, one said to be lent is read and stays, so a wrong answer is a leak or a second owner, which the kernel refutes. An answer that is a drop flag's is the model's `clr`. One that is given under another function's key, not given on some way out, or given before another call that may overwrite it, has no answer.
+  - It finds a leak in what nurlc made (AGORA-2023): `^ @ D { y 3 }` over a text that was copied, said to be lent.
+  - `vec_get` of any type, `pick`-like functions, and every reader of an element (`vec_at`, `box_get`, `box_clone`) are `validated`: what is read out of the memory that a borrowed parameter holds is a part of that parameter.
+- `formal/CLAIM.md` asks no more that such a callee tell the truth where it is `validated` itself.
+
+### Changed
+
+- A line's registers are read where they lie, not out of a copy of the line.
+
+### Fixed
+
+- **The question a caller asks of who owns a result (`@__nurl_ret_own`) is taken for one only where the module's helper is the one nurlc writes**: a caller was `validated` over a helper that turned the answer round. The same holds of `@__nurl_hown_pub`.
+
 ## [0.32.0] — 2026-12-30
 
 ### Fixed

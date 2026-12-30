@@ -77,8 +77,9 @@ $ `stdlib/ext/http2_conn.nu`
 
 : H2Mux { ( Shared H2MuxImpl ) ctl }
 
-// Every copy is the same block; after it is made only `q` changes, and
-// that under its own mutex: an assertion, backed by that (stdlib/core/marker.nu).
+// SAFETY: neither field changes: `q` is an SsQueue, itself Sync, and `on_stream`
+// is run by many fibers at once, for which the compiler asks that what it
+// captured be Sync (h2mux_new). Not derived: both lie behind an address.
 % Sync H2Mux {}
 
 @ H2Mux_share H2Mux x → H2Mux { ^ @ H2Mux { ( shared_clone [H2MuxImpl] . x ctl ) } }

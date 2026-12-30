@@ -1009,6 +1009,33 @@ if (tid == 0) {
     }
 }
 
+// Outputs bound as views (gk_call_view_out_f / _i): each store is checked
+// against its own view, whatever is bound beside it. The views are parts of
+// longer Vecs, so a store past one would be seen in what follows it.
+@ outs GpuKit kit b with_in b ints → v {
+    : ( Vec f ) xs ( vec_zeroed [f] 4 )
+    : ( Vec i ) ks ( vec_zeroed [i] 4 )
+    : ( Vec f ) f_out ( vec_zeroed [f] 6 )
+    : ( Vec i ) i_out ( vec_zeroed [i] 6 )
+    : ~ GkCall c ( gk_call_new )
+    ? with_in { ? ints { ( gk_call_view_i c `x` ( slice_from_vec [i] ks ) ) } { ( gk_call_view_f c `x` ( slice_from_vec [f] xs ) ) } } {}
+    ? ints { ( gk_call_view_out_i c `y` ( slice_window [i] ( slice_from_vec [i] i_out ) 1 1 ) ) } { ( gk_call_view_out_f c `y` ( slice_window [f] ( slice_from_vec [f] f_out ) 1 1 ) ) }
+    : b ran ( gk_run_checked kit c ? with_in `checked_out_in` `checked_out` ? with_in `ST(y, gid, LD(x, gid) + 7);` `ST(y, gid, 7);` 4 64 )
+    : ~ b same ran
+    : ~ i k 0
+    ~ < k 6 {
+        : i want ? == k 1 7 0
+        = same & same & == ( vec_at [i] i_out k ) ? ints want 0 == ( vec_at [f] f_out k ) ? ints 0.0 # f want
+        = k + k 1
+    }
+    ? same { ( nurl_print `ok   ` ) } { ( nurl_print `FAIL ` ) = g_fail + g_fail 1 }
+    ( nurl_print ? ints `an i64 output view` `an f64 output view` ) ( nurl_print ? with_in ` beside a longer input: stores stay inside it\n` ` alone: stores stay inside it\n` )
+}
+
+@ run_outs GpuKit kit → v {
+    ( outs kit T F ) ( outs kit T T ) ( outs kit F F ) ( outs kit F T )
+}
+
 // A binding name holding the key's separator cannot alias another call's
 // cache entry: bound as x (a scalar) and y, a kernel is built; one buffer
 // named "x4<1>y" spells the same key text, and must be refused, not handed
@@ -1044,6 +1071,7 @@ if (tid == 0) {
     ( subset kit )
     ( run kit )
     ( run_views kit )
+    ( run_outs kit )
     ( dsubset kit )
     ( drun kit )
     ( xrun kit )

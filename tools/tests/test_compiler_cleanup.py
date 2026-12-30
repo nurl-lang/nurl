@@ -109,7 +109,7 @@ class CompilerCleanupTest(unittest.TestCase):
         listed_all = listed_whole | listed_side | listed_prefix
 
         fn_defs = set(re.findall(
-            r'^\s*(?:pub\s+|inline\s+|unsafe\s+|simd\s+)*@\s+([a-zA-Z_][a-zA-Z0-9_]*)\b',
+            r'^\s*(?:pub\s+|inline\s+|unsafe\s+|raw\s+|simd\s+)*@\s+([a-zA-Z_][a-zA-Z0-9_]*)\b',
             source, re.M))
 
         whole = set()

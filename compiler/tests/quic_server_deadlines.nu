@@ -74,6 +74,7 @@ $ `stdlib/ext/http3_server.nu`
         T sock → {
             : QuicTp tp ( http3_default_tp )
             ( quic_tp_set_max_idle_timeout tp 700 )
+            : i port ( udp_local_port sock )
             : Atomic gone ( atomic_new 0 )
             : Atomic wrong ( atomic_new 0 )
             : Atomic checked ( atomic_new 0 )
@@ -92,7 +93,6 @@ $ `stdlib/ext/http3_server.nu`
             } )
             : QuicServer known ( QuicServer_share srv )
             ( locked_with [( Vec QuicServer )] self \ ( Vec QuicServer ) me → v { ( vec_push [QuicServer] me ( QuicServer_share known ) ) } )
-            : i port ( udp_local_port sock )
             : QuicServer served ( QuicServer_share srv )
             ?? ( thread_spawn \ → v { ( quic_server_run served ) } ) {
                 T th → {

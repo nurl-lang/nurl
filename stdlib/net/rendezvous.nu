@@ -339,8 +339,9 @@ $ `stdlib/core/rcbox.nu`
 
 @ RzServer_drop sink RzServer h → v {}
 
-// The directory is read and written under its lock, so a copy may stop the
-// server that another thread runs.
+// SAFETY: the directory is read and written under `lock`, an answer is built from
+// it before the lock goes, and the listener is Sync. Not derived: the directory
+// lies behind an address.
 % Sync RzServer {}
 
 @ __RzServer_ptr RzServer h → *RzServerImpl { ^ ( shared_ptr [RzServerImpl] . h ctl ) }

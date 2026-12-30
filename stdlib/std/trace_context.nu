@@ -69,9 +69,9 @@ $ `stdlib/std/random.nu`
 
 : TraceState { ( Shared TraceStateText ) ctl }
 
-// The text is written once, before the handle exists.
-% Send TraceState {}
-
+// SAFETY: the text is written once, before the handle exists, and
+// tracestate_text lends it as an `s`, which is only read. Not derived: the text
+// lies behind an address.
 % Sync TraceState {}
 
 @ TraceState_share TraceState t → TraceState { ^ @ TraceState { ( shared_clone [TraceStateText] . t ctl ) } }

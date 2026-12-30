@@ -135,6 +135,7 @@
 
 $ `stdlib/ext/mcp.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/subtle.nu`
@@ -295,7 +296,6 @@ $ `stdlib/std/hash_keyed.nu`
     i poll_ms  // <= 0 → pollIntervalMs omitted
     String method  // augmented request's method, e.g. "tools/call"
     String tool  // tool name for tools/call, else empty
-    Json args  // the original request arguments (owned)
     Json result  // CallToolResult once completed (JNull before)
     Json error  // JSON-RPC error object once failed (JNull before)
     Json input_requests  // outstanding server→client requests (JObj)
@@ -308,18 +308,18 @@ $ `stdlib/std/hash_keyed.nu`
 // A handle on one task (stdlib/core/rcbox.nu): every copy — the store's,
 // the caller's — is the same task, and the last owner drops the
 // McpTaskImpl and every String / Json in it.
-: McpTask { ( Shared McpTaskImpl ) ctl }
+// `args`, the original request's, stand beside the state: an Arc in the handle
+// itself, so that what mcp_task_args lends is read-only to the borrow checker.
+: McpTask { ( Shared McpTaskImpl ) ctl ( Arc Json ) args }
 
-// Its copies are used by several threads at once — the store's by the
-// HTTP server's workers answering tasks/*, the application's by the
-// thread that drives the work. That is an assertion, not a proof
-// (stdlib/core/marker.nu). What backs it: every function here that reads
-// or changes a task's state holds the store's lock (the task's `mu`) for
-// its whole call, and what one reads without it — id, method, tool,
-// arguments — never changes once the task is made.
+// SAFETY: every function here that reads or changes a task's state holds the
+// store's lock (the task's `mu`) for its whole call. What is read without it
+// (id, method, tool, arguments, `mu` itself) stays as made: what mcp_task_args
+// lends is an Arc's payload, which is read-only. Not derived: the state lies
+// behind an address.
 % Sync McpTask {}
 
-@ McpTask_share McpTask h → McpTask { ^ @ McpTask { ( shared_clone [McpTaskImpl] . h ctl ) } }
+@ McpTask_share McpTask h → McpTask { ^ @ McpTask { ( shared_clone [McpTaskImpl] . h ctl ) ( arc_clone [Json] . h args ) } }
 
 @ McpTask_drop sink McpTask h → v {}
 
@@ -341,11 +341,10 @@ $ `stdlib/std/hash_keyed.nu`
 // the last owner releases it.
 : McpTaskStore { ( Shared McpTaskStoreImpl ) ctl }
 
-// Its copies are used by several threads at once — the HTTP server's
-// workers dispatching tasks/*, the application driving its jobs. That is
-// an assertion, not a proof (stdlib/core/marker.nu). What backs it: every
-// function here that reads or changes the list or a task holds the
-// store's one lock for its whole call.
+// SAFETY: every function here that reads or changes the list, the buckets or
+// a task holds the store's one lock for its whole call, and hands out tasks
+// (each Sync itself), never a view of the list. Not derived: the state lies
+// behind an address.
 % Sync McpTaskStore {}
 
 @ McpTaskStore_share McpTaskStore h → McpTaskStore { ^ @ McpTaskStore { ( shared_clone [McpTaskStoreImpl] . h ctl ) } }
@@ -464,9 +463,9 @@ $ `stdlib/std/hash_keyed.nu`
     // bearer token for server-side state, so it must not be guessable.
     : McpTask t @ McpTask { ( shared_new [McpTaskImpl] @ McpTaskImpl {
             ( rand_hex_str 16 ) mcp_task_working ( string_new ) now now ttl_ms poll_ms
-            ( string_from method ) ( string_from tool ) args
+            ( string_from method ) ( string_from tool )
             ( json_null ) ( json_null ) ( json_obj_new ) ( json_obj_new ) 0 0 ( __mts_mu store )
-        } ) }
+        } ) ( arc_new [Json] args ) }
     ( __mts_buckets_grow store )
     ( __mts_into_bucket store t )
     ( vec_push [McpTask] ( __mts_tasks store ) ( McpTask_share t ) )
@@ -572,8 +571,8 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ mcp_task_method McpTask t → s { ^ ( string_data . ( __mt_ptr t ) method ) }
 
-// BORROWED — the task still owns it. Clone before keeping it.
-@ mcp_task_args McpTask t → Json { ^ . ( __mt_ptr t ) args }
+// BORROWED — the task still owns it. Clone before keeping or changing it.
+@ mcp_task_args McpTask t → Json { ^ ( arc_get [Json] . t args ) }
 
 @ mcp_task_link McpTask t → i {
     : Mutex m ( __mt_mu t )

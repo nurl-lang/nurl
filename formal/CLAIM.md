@@ -444,11 +444,14 @@ Leaves out:
   code generator writes for one (`__dropif_T`), does what its name says where it is
   called (each is read by itself too, and has its own answer; a closure
   environment's is not), that a callee which tells its caller at run time whether
-  the result is the caller's tells the truth (such a callee is itself `unsupported`; its caller is read as
+  the result is the caller's tells the truth, where that callee is `unsupported` (one that is
+  `validated` was read with its answer: what it says is its caller's it hands over, and what
+  it says is lent is a parameter's that its summary lends, or part of one,
+  `packages/nurl-cert/src/tv_says.nu`; the caller is read as
   one path for each answer, `packages/nurl-cert/src/tv_own.nu`), that a call
   given a slot's address stores the slot, and it
-  does not track what a container holds (a view of an element is a view of the
-  container: that no change of it ends the view is the checker's), raw strings or
+  does not track what a container holds (a view of an element, read out of the
+  memory the container holds, is a view of the container: that no change of it ends the view is the checker's), raw strings or
   what a closure's environment owns where the environment is made. A closure's
   body it reads with each capture's mark as the capture's drop flag
   (`packages/nurl-cert/src/tv_env.nu`). What it decides with (owning types, summaries,

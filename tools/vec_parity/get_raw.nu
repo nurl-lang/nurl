@@ -1,6 +1,8 @@
 // get_raw.nu — the sum through vec_get's Option, raw pointer (the baseline). tools/vec_parity.sh compares the pair.
 $ `stdlib/core/vec.nu`
 
+// SAFETY: `p` reads k below the Vec's own length, and nothing grows it while `p`
+// is used. The pointer is the point: the checked form is measured against it.
 unsafe @ main → i {
     : ( Vec i ) v ( vec_new [i] )
     : ~ i k 0

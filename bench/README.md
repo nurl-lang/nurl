@@ -155,12 +155,12 @@ No two rows measure the same shape.
 The fifteen five-language rows are kernels over integers and doubles;
 none of them holds a record, matches a sum type, calls through a pointer
 or parses text into a structure. The five rows after `nbody` each measure
-one of those mechanisms, in **safe** NURL (no `unsafe`, no raw pointer),
-where the kernels above use raw blocks:
+one of those mechanisms, in checked NURL (no `unsafe`, no raw pointer),
+as the kernels above are:
 
 | Row | Dimension it adds | Nearest existing row |
 |---|---|---|
-| `safe_record_array` | A `Vec` of 4096 four-field records: two records read **by value**, passed to a function that returns a two-field record by value, a record returned by value and stored back, half the steps an exchange of two whole records — all through the bounds-checked `vec_at` / `vec_put` | `nbody` (records, but an `unsafe` struct-of-arrays) |
+| `safe_record_array` | A `Vec` of 4096 four-field records: two records read **by value**, passed to a function that returns a two-field record by value, a record returned by value and stored back, half the steps an exchange of two whole records — all through the bounds-checked `vec_at` / `vec_put` | `nbody` (records, but as a struct-of-arrays) |
 | `payload_state_machine` | Events decoded into a payload-bearing enum, matched by a step that returns `!St Fault` (an option lookup inside); on the error exit (1 event in 68) the fault carries an **owned String** the handler reads and drops | `collatz` (branchy control flow, but no data in the branches) |
 | `captured_closure_queue` | A queue of 16 `( @ u64 u64 )` closures made by five constructors whose environments differ (one, two or three u64s, a captured `Vec`, a record); an input-chosen one called per step, every 256th step a fresh closure replacing one | `fib` (a direct call; nothing else calls through a pointer) |
 | `dynamic_method_mix` | 64 `%Op` trait objects of four struct types (one owns a `Vec`), types and call order both input-chosen; a vtable load and two indirect calls (`apply`, `weight`) per step | `captured_closure_queue` (one pointer beside its environment, not a table of them) |
