@@ -51,6 +51,12 @@ scan, and the keyboard matrix itself), the CPU **IRQ dispatch**, and a
 ./examples/c64/c64 --d64 <kernal> <basic> <chargen> disk.d64
 ```
 
+`tests/core_test.nu` feeds the core damaged disk images; it needs no ROM:
+
+```sh
+./nurl.sh examples/c64/tests/core_test.nu /tmp/c64_test && /tmp/c64_test
+```
+
 ## Fetching the test ROM
 
 Klaus Dormann's tests are freely redistributable but are **not** committed
@@ -76,8 +82,14 @@ prompts for them if they aren't served.
 ## Design notes
 
 * **State as module globals.** Registers (`ra` `rx` `ry` `sp` `pc` `rp`),
-  the cycle counter, and the memory pointer live as mutable globals — the
-  natural shape for a single machine.
+  the cycle counter and the chips' counters are plain integers in mutable
+  globals — the natural shape for a single machine.
+* **Memory as checked slices.** A `C64Mem` owns every block (RAM, ROMs,
+  register files, frame buffers, the audio ring, the disk image) and a
+  `C64`, passed to every function that reaches memory, views them. Each
+  access is checked; an index the emulated program chooses is masked to its
+  block first. The core and the native front-end have no `unsafe` function;
+  the browser front-end has one per kind of host call.
 * **PLA banking through `rd8` / `wr8`.** The `$0001` CPU port (bits 0-2:
   LORAM / HIRAM / CHAREN) selects whether `$A000` sees BASIC ROM, `$E000`
   sees KERNAL ROM, and `$D000` is I/O / CHARGEN / RAM. Writes always fall

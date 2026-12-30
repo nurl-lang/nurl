@@ -32,7 +32,7 @@ $ `stdlib/core/slice.nu`
 
 // ── Run the functional test, watching for the trap self-loop ────────
 // Returns 0 on success ($3469 reached), 1 on a failure trap, 2 on error.
-unsafe @ run_test s path i budget i success → i {
+@ run_test s path i budget i success → i {
     : !( Vec u ) IoErr rr ( read_file_bytes path )
     : ~ i status 2
     ?? rr {
@@ -41,8 +41,9 @@ unsafe @ run_test s path i budget i success → i {
             = status 2
         }
         T img → {
-            ( mem_alloc )
-            ( mem_load ( vec_data [u] img ) ( vec_len [u] img ) 0 )
+            : C64Mem mem ( c64_memory )
+            : ~ C64 m ( c64_on mem )
+            ( mem_load m ( slice_from_vec [u] img ) 0 )
             ( cpu_set_pc 0x400 )
 
             : ~ i instr 0
@@ -50,7 +51,7 @@ unsafe @ run_test s path i budget i success → i {
             : ~ i trap_pc 0
             ~ & == trapped 0 < instr budget {
                 : i prev ( cpu_pc )
-                ( step )
+                ( step m )
                 ? == ( cpu_pc ) prev { = trapped 1 = trap_pc prev } {}
                 = instr + instr 1
             }
@@ -79,36 +80,37 @@ unsafe @ run_test s path i budget i success → i {
 }
 
 // ── Boot mode: load the three C64 ROMs, run, dump the text screen ───
-unsafe @ run_boot s kpath s bpath s cpath i frames → i {
-    ( c64_alloc )
+@ run_boot s kpath s bpath s cpath i frames → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
     ?? ( read_file_bytes kpath ) {
-        T k → { ( load_kernal ( vec_data [u] k ) ( vec_len [u] k ) ) }
+        T k → { ( load_kernal m ( slice_from_vec [u] k ) ) }
         F _ → { ( nurl_print `cannot read KERNAL: ` ) ( nurl_print kpath ) ( nurl_print `\n` ) ^ 2 }
     }
     ?? ( read_file_bytes bpath ) {
-        T b → { ( load_basic ( vec_data [u] b ) ( vec_len [u] b ) ) }
+        T b → { ( load_basic m ( slice_from_vec [u] b ) ) }
         F _ → { ( nurl_print `cannot read BASIC: ` ) ( nurl_print bpath ) ( nurl_print `\n` ) ^ 2 }
     }
     ?? ( read_file_bytes cpath ) {
-        T c → { ( load_chargen ( vec_data [u] c ) ( vec_len [u] c ) ) }
+        T c → { ( load_chargen m ( slice_from_vec [u] c ) ) }
         F _ → { ( nurl_print `cannot read CHARGEN: ` ) ( nurl_print cpath ) ( nurl_print `\n` ) ^ 2 }
     }
-    ( c64_boot )
+    ( c64_boot m )
     : ~ i f 0
-    ~ < f frames { ( run_one_frame ) = f + f 1 }
+    ~ < f frames { ( run_one_frame m ) = f + f 1 }
     ( nurl_print `--- screen after ` ) ( nurl_print ( nurl_str_int frames ) ) ( nurl_print ` frames ---\n` )
-    ( screen_dump )
+    ( screen_dump m )
     ^ 0
 }
 
 // ── PRG mode: boot, load a .prg, autostart it, dump the text screen ──
-unsafe @ load_rom_into s path i bank → b {  // bank: 0 kernal, 1 basic, 2 chargen
+@ load_rom_into inout C64 m s path i bank → b {  // bank: 0 kernal, 1 basic, 2 chargen
     ?? ( read_file_bytes path ) {
         T d → {
             ?? bank {
-                0 → ( load_kernal ( vec_data [u] d ) ( vec_len [u] d ) )
-                1 → ( load_basic ( vec_data [u] d ) ( vec_len [u] d ) )
-                _ → ( load_chargen ( vec_data [u] d ) ( vec_len [u] d ) )
+                0 → ( load_kernal m ( slice_from_vec [u] d ) )
+                1 → ( load_basic m ( slice_from_vec [u] d ) )
+                _ → ( load_chargen m ( slice_from_vec [u] d ) )
             }
             ^ T
         }
@@ -116,144 +118,147 @@ unsafe @ load_rom_into s path i bank → b {  // bank: 0 kernal, 1 basic, 2 char
     }
 }
 
-unsafe @ run_prg s kpath s bpath s cpath s prog i frames → i {
-    ( c64_alloc )
-    ? ( load_rom_into kpath 0 ) {} { ^ 2 }
-    ? ( load_rom_into bpath 1 ) {} { ^ 2 }
-    ? ( load_rom_into cpath 2 ) {} { ^ 2 }
-    ( c64_boot )
+@ run_prg s kpath s bpath s cpath s prog i frames → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
+    ? ( load_rom_into m kpath 0 ) {} { ^ 2 }
+    ? ( load_rom_into m bpath 1 ) {} { ^ 2 }
+    ? ( load_rom_into m cpath 2 ) {} { ^ 2 }
+    ( c64_boot m )
     : ~ i f 0
-    ~ < f 150 { ( run_one_frame ) = f + f 1 }  // boot to READY first
+    ~ < f 150 { ( run_one_frame m ) = f + f 1 }  // boot to READY first
     ?? ( read_file_bytes prog ) {
         T p → {
-            : i addr ( prg_autostart ( vec_data [u] p ) ( vec_len [u] p ) )
+            : i addr ( prg_autostart m ( slice_from_vec [u] p ) )
             ( nurl_print `loaded ` ) ( nurl_print prog ) ( nurl_print ` @ ` ) ( print_hex16 addr ) ( nurl_print `\n` )
         }
         F _ → { ( nurl_print `cannot read prg: ` ) ( nurl_print prog ) ( nurl_print `\n` ) ^ 2 }
     }
     : ~ i g 0
-    ~ < g frames { ( run_one_frame ) = g + g 1 }
+    ~ < g frames { ( run_one_frame m ) = g + g 1 }
     ( nurl_print `--- screen ---\n` )
-    ( screen_dump )
-    ( render_frame )
-    ( nurl_print `border top=` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 5 ) ) )
-    ( nurl_print ` border bottom=` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 260 ) ) )
-    ( nurl_print `  framebuffer colour histogram: ` ) ( fb_hist )
-    ( nurl_print `collision D01E(spr-spr)=` ) ( nurl_print ( nurl_str_int ( rd8 0xD01E ) ) )
-    ( nurl_print ` D01F(spr-bg)=` ) ( nurl_print ( nurl_str_int ( rd8 0xD01F ) ) ) ( nurl_print `\n` )
+    ( screen_dump m )
+    ( render_frame m )
+    ( nurl_print `border top=` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 5 ) ) )
+    ( nurl_print ` border bottom=` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 260 ) ) )
+    ( nurl_print `  framebuffer colour histogram: ` ) ( fb_hist m )
+    ( nurl_print `collision D01E(spr-spr)=` ) ( nurl_print ( nurl_str_int ( rd8 m 0xD01E ) ) )
+    ( nurl_print ` D01F(spr-bg)=` ) ( nurl_print ( nurl_str_int ( rd8 m 0xD01F ) ) ) ( nurl_print `\n` )
     // Capture a fresh window of SID output (the ring isn't drained natively).
     = g_audio_len 0
     : ~ i af 0
-    ~ < af 5 { ( run_one_frame ) = af + af 1 }
-    ( audio_stats )
+    ~ < af 5 { ( run_one_frame m ) = af + af 1 }
+    ( audio_stats m )
     ^ 0
 }
 
 // ── Disk mode: boot, attach a .d64, autostart its first program ─────
-unsafe @ run_d64 s kpath s bpath s cpath s dpath i frames → i {
-    ( c64_alloc )
-    ? ( load_rom_into kpath 0 ) {} { ^ 2 }
-    ? ( load_rom_into bpath 1 ) {} { ^ 2 }
-    ? ( load_rom_into cpath 2 ) {} { ^ 2 }
-    ( c64_boot )
+@ run_d64 s kpath s bpath s cpath s dpath i frames → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
+    ? ( load_rom_into m kpath 0 ) {} { ^ 2 }
+    ? ( load_rom_into m bpath 1 ) {} { ^ 2 }
+    ? ( load_rom_into m cpath 2 ) {} { ^ 2 }
+    ( c64_boot m )
     : ~ i f 0
-    ~ < f 150 { ( run_one_frame ) = f + f 1 }
+    ~ < f 150 { ( run_one_frame m ) = f + f 1 }
     ?? ( read_file_bytes dpath ) {
         T d → {
-            ( disk_attach ( vec_data [u] d ) ( vec_len [u] d ) )
-            : i addr ( disk_autostart )
+            ( disk_attach m ( slice_from_vec [u] d ) )
+            : i addr ( disk_autostart m )
             ( nurl_print `attached ` ) ( nurl_print dpath ) ( nurl_print `, autostarted @ ` ) ( print_hex16 addr ) ( nurl_print `\n` )
         }
         F _ → { ( nurl_print `cannot read d64: ` ) ( nurl_print dpath ) ( nurl_print `\n` ) ^ 2 }
     }
     : ~ i g 0
-    ~ < g frames { ( run_one_frame ) = g + g 1 }
+    ~ < g frames { ( run_one_frame m ) = g + g 1 }
     ( nurl_print `--- screen ---\n` )
-    ( screen_dump )
-    ( render_frame )
-    ( nurl_print `border top=` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 5 ) ) )
-    ( nurl_print ` bottom=` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 260 ) ) )
-    ( nurl_print `  hist: ` ) ( fb_hist )
+    ( screen_dump m )
+    ( render_frame m )
+    ( nurl_print `border top=` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 5 ) ) )
+    ( nurl_print ` bottom=` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 260 ) ) )
+    ( nurl_print `  hist: ` ) ( fb_hist m )
     = g_audio_len 0
     : ~ i af 0
-    ~ < af 5 { ( run_one_frame ) = af + af 1 }
-    ( audio_stats )
+    ~ < af 5 { ( run_one_frame m ) = af + af 1 }
+    ( audio_stats m )
     ^ 0
 }
 
 // Type a string into the KERNAL keyboard buffer (PETSCII), then run.
-@ type_line s txt i frames → v {
+@ type_line inout C64 m s txt i frames → v {
     : ( Slice u ) txt_v ( slice_of_str txt )
     : i n ( nurl_str_len txt )
     : ~ i i 0
     ~ < i n {
-        ( kbuf_push ( slice_byte txt_v i ) )
-        ( run_one_frame ) ( run_one_frame )  // drip-feed so the buffer never overflows
+        ( kbuf_push m ( slice_byte txt_v i ) )
+        ( run_one_frame m ) ( run_one_frame m )  // drip-feed so the buffer never overflows
         = i + i 1
     }
-    ( kbuf_push 0x0D )
+    ( kbuf_push m 0x0D )
     : ~ i f 0
-    ~ < f frames { ( run_one_frame ) = f + f 1 }
+    ~ < f frames { ( run_one_frame m ) = f + f 1 }
 }
 // Exercise the KERNAL LOAD trap: LOAD"$",8 then LIST the directory.
-unsafe @ run_d64dir s kpath s bpath s cpath s dpath → i {
-    ( c64_alloc )
-    ? ( load_rom_into kpath 0 ) {} { ^ 2 }
-    ? ( load_rom_into bpath 1 ) {} { ^ 2 }
-    ? ( load_rom_into cpath 2 ) {} { ^ 2 }
-    ( c64_boot )
+@ run_d64dir s kpath s bpath s cpath s dpath → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
+    ? ( load_rom_into m kpath 0 ) {} { ^ 2 }
+    ? ( load_rom_into m bpath 1 ) {} { ^ 2 }
+    ? ( load_rom_into m cpath 2 ) {} { ^ 2 }
+    ( c64_boot m )
     : ~ i f 0
-    ~ < f 150 { ( run_one_frame ) = f + f 1 }
+    ~ < f 150 { ( run_one_frame m ) = f + f 1 }
     ?? ( read_file_bytes dpath ) {
-        T d → { ( disk_attach ( vec_data [u] d ) ( vec_len [u] d ) ) }
+        T d → { ( disk_attach m ( slice_from_vec [u] d ) ) }
         F _ → { ( nurl_print `cannot read d64\n` ) ^ 2 }
     }
-    ( type_line `LOAD"$",8` 40 )
-    ( type_line `LIST` 40 )
+    ( type_line m `LOAD"$",8` 40 )
+    ( type_line m `LIST` 40 )
     ( nurl_print `--- screen (directory) ---\n` )
-    ( screen_dump )
+    ( screen_dump m )
     // Named LOAD + RUN of TONE.PRG (exercises disk_find by name).
-    ( type_line `NEW` 10 )
-    ( type_line `LOAD"TONE",8` 60 )
-    ( type_line `RUN` 30 )
+    ( type_line m `NEW` 10 )
+    ( type_line m `LOAD"TONE",8` 60 )
+    ( type_line m `RUN` 30 )
     = g_audio_len 0
     : ~ i af 0
-    ~ < af 5 { ( run_one_frame ) = af + af 1 }
-    ( nurl_print `after LOAD"TONE",8 : RUN — ` ) ( audio_stats )
+    ~ < af 5 { ( run_one_frame m ) = af + af 1 }
+    ( nurl_print `after LOAD"TONE",8 : RUN — ` ) ( audio_stats m )
     ^ 0
 }
 
 // Verify RUN/STOP+RESTORE: a .prg blacks the border, then the NMI warm-start
 // restores it. (STOP = keyboard matrix col7/row7; RESTORE = the NMI line.)
-unsafe @ run_nmi s kpath s bpath s cpath s prog → i {
-    ( c64_alloc )
-    ? ( load_rom_into kpath 0 ) {} { ^ 2 }
-    ? ( load_rom_into bpath 1 ) {} { ^ 2 }
-    ? ( load_rom_into cpath 2 ) {} { ^ 2 }
-    ( c64_boot )
+@ run_nmi s kpath s bpath s cpath s prog → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
+    ? ( load_rom_into m kpath 0 ) {} { ^ 2 }
+    ? ( load_rom_into m bpath 1 ) {} { ^ 2 }
+    ? ( load_rom_into m cpath 2 ) {} { ^ 2 }
+    ( c64_boot m )
     : ~ i f 0
-    ~ < f 150 { ( run_one_frame ) = f + f 1 }
+    ~ < f 150 { ( run_one_frame m ) = f + f 1 }
     ?? ( read_file_bytes prog ) {
-        T p → { ( prg_autostart ( vec_data [u] p ) ( vec_len [u] p ) ) }
+        T p → { ( prg_autostart m ( slice_from_vec [u] p ) ) }
         F _ → { ( nurl_print `cannot read prg\n` ) ^ 2 }
     }
     : ~ i g 0
-    ~ < g 30 { ( run_one_frame ) = g + g 1 }
-    ( render_frame )
-    ( nurl_print `border after program = ` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 5 ) ) ) ( nurl_print ` (program set it black)\n` )
+    ~ < g 30 { ( run_one_frame m ) = g + g 1 }
+    ( render_frame m )
+    ( nurl_print `border after program = ` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 5 ) ) ) ( nurl_print ` (program set it black)\n` )
     // Hold RUN/STOP (matrix col7,row7) and pulse RESTORE → NMI warm-start.
-    : *u kb # *u g_kb
-    = . kb 7 # u 0x80
+    ( put . m kb 7 0x80 )
     = g_restore 1
-    ( run_one_frame )
+    ( run_one_frame m )
     = g_restore 0
     : ~ i h 0
-    ~ < h 30 { ( run_one_frame ) = h + h 1 }
-    = . kb 7 # u 0
+    ~ < h 30 { ( run_one_frame m ) = h + h 1 }
+    ( put . m kb 7 0 )
     : ~ i j 0
-    ~ < j 10 { ( run_one_frame ) = j + j 1 }
-    ( render_frame )
-    ( nurl_print `border after RUN/STOP+RESTORE = ` ) ( nurl_print ( nurl_str_int ( fb_color_at 5 5 ) ) ) ( nurl_print ` (warm-start should restore 14)\n` )
+    ~ < j 10 { ( run_one_frame m ) = j + j 1 }
+    ( render_frame m )
+    ( nurl_print `border after RUN/STOP+RESTORE = ` ) ( nurl_print ( nurl_str_int ( fb_color_at m 5 5 ) ) ) ( nurl_print ` (warm-start should restore 14)\n` )
     ^ 0
 }
 
