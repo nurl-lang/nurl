@@ -974,7 +974,9 @@ jobs:
           ./build/sink-owned-split
 
       - name: Driver paths through split lowering
-        run: python3 tools/tests/test_driver_paths.py
+        run: |
+          python3 tools/tests/test_driver_paths.py
+          python3 tools/tests/test_driver_cache.py
 
       - name: A soname links where the loader's cache finds it (WSL's libcuda)
         run: python3 tools/tests/test_driver_soname_link.py
