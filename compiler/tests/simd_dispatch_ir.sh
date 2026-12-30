@@ -308,15 +308,16 @@ if "$NURLC" --cpu-dispatch "$WORK/facts.nu" > "$WORK/facts.ll" 2> "$WORK/facts.e
         ok "no assumption has a length known at run time" "0"
     fi
     # (what the runtime says there is put in place as nurl.sh does it)
+    # (${hot[@]+…}: an empty array under `set -u` is "unbound" to bash 3.2)
     hot=()
     [ -f stdlib/runtime.hot.bc ] && hot=(-Xclang -mlink-builtin-bitcode -Xclang stdlib/runtime.hot.bc)
     if command -v clang >/dev/null 2>&1 && command -v objdump >/dev/null 2>&1 &&
-            clang -O2 "${hot[@]}" -c -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.o" 2>/dev/null; then
+            clang -O2 ${hot[@]+"${hot[@]}"} -c -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.o" 2>/dev/null; then
         n_cmp=$(objdump -d "$WORK/facts.o" | awk '/^[0-9a-f]+ <[^>]*both\.x86v3>:/{p=1} /^$/{p=0} p' | grep -cE 'vcmp[a-z]*pd.*ymm')
         if [ "$n_cmp" -gt 0 ]; then ok "a filter over two slices is vectorised" "$n_cmp ymm compares"
         else bad "a filter over two slices is vectorised" "no ymm compare"; fi
         # …and none of the two slices' bounds is asked for in it any more.
-        if clang -O2 "${hot[@]}" -S -emit-llvm -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.opt.ll" 2>/dev/null; then
+        if clang -O2 ${hot[@]+"${hot[@]}"} -S -emit-llvm -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.opt.ll" 2>/dev/null; then
             body() { awk -v f="$1" 'index($0, "define") == 1 && index($0, f) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/facts.opt.ll"; }
             n_checks=$(body 'both.x86v3(' | grep -c 'panic')
             n_lines=$(body 'both.x86v3(' | grep -c '= load <4 x double>\|masked.load')
