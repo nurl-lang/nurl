@@ -86,10 +86,13 @@ structure LoopCtx (Γ : Ctx) : Prop where
     the rule keeps. -/
 theorem thru_keeps {Γ : Ctx} (hc : LoopCtx Γ) (op : Edit) :
     A2.setE (A2.killThru op str [⟨0, .inner⟩] Γ) 3 Eb = Γ := by
+  -- (AGORA-2105: a number written over a number ends nothing)
+  by_cases hnum : op.numSet str = true
+  · rw [killThru_numSet hnum, setE_same hc.h3]
   funext v
   by_cases hv : v = 3
   · subst hv; simp [A2.setE, upd, hc.h3]
-  · simp only [A2.setE, upd, ite_eq_right hv, A2.killThru, A2.thruDeps, memDeps, Kind.isName,
+  · simp only [A2.setE, upd, ite_eq_right hv, A2.killThru, A2.thruDeps, hnum, ite_eq_right Bool.false_ne_true, memDeps, Kind.isName,
       Bool.not_false, List.filter_cons_of_pos, List.filter_nil, List.map_cons, List.map_nil,
       A2.killNames, List.foldr_cons, List.foldr_nil, A2.kill]
     cases hg : Γ v with

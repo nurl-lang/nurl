@@ -128,7 +128,7 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTake hi.heap hT0 hn hr)
       (HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed
-  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch rfl hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
 /-- AGORA-897: **the owner's change, for an element type that holds views**

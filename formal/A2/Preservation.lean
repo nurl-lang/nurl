@@ -307,7 +307,7 @@ theorem CtxRel.editB {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) {x 
   rw [hE1] at hx1 hthru ⊢
   have h2 : CtxRel Γ1 (killThru op Ex.ty Ex.path Γ1) := by
     refine CtxRel.killNames (h1.anchR hanch) _ (fun d hd => ?_) fun d hd => ?_
-    · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
+    · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps hd
       obtain ⟨hF, _, Er, hEr, _, _, _, _, _, _, hno⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
       refine ⟨hF, ?_⟩
@@ -318,7 +318,7 @@ theorem CtxRel.editB {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) {x 
     · -- AGORA-937: a memory root a change goes through owns its slot, or is a
       -- region the change ends no view of (AGORA-1316: or a `thru` region,
       -- which no borrowed parameter holds)
-      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
+      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps hd
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
       rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
@@ -347,7 +347,7 @@ theorem CtxRel.editBH {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) {
   rw [hE1] at hx1 hthru ⊢
   have h2 : CtxRel Γ1 (killThru op Ex.ty Ex.path Γ1) := by
     refine CtxRel.killNamesH (h1.anchRH hanch) _ (fun d hd => ?_) (fun d hd => ?_) fun d hd => ?_
-    · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
+    · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps hd
       obtain ⟨hF, _, Er, hEr, _, _, _, _, _, _, hno⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
       refine ⟨hF, ?_⟩
@@ -358,7 +358,7 @@ theorem CtxRel.editBH {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) {
     · -- AGORA-937: a memory root a change goes through owns its slot, or is a
       -- region the change ends no view of (AGORA-1316: or a `thru` region,
       -- which no borrowed parameter holds)
-      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
+      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps hd
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
       rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
@@ -370,7 +370,7 @@ theorem CtxRel.editBH {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) {
         rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd (hcan.ordinary hrg ht') ht
     · -- AGORA-937 (route U, B2): and spares every lent `Vec`'s held anchor
       -- there (the rule's `HeldOK`; at a `thru` region, held by none)
-      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
+      obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps hd
       obtain ⟨_, _, Er, hEr, _, _, _, _, hho, _, hno⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
       rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
