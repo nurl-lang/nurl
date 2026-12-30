@@ -8,6 +8,7 @@
 // `yuv_jfif` the pixels of a JPEG are the ones libjpeg gives, bit for bit.
 //
 //   ( yuv_image pic y cb cr m turn mirror )  → Image
+//   ( yuv_rows pic m ring )                  → YuvRows    the same, some rows at a time
 //   ( yuv_shrink pic y cb cr w h )           → YuvSmall   box-averaged planes
 //   ( yuv_matrix code full )                 → YuvMatrix  by H.273 code point
 
@@ -114,10 +115,11 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
 }
 
 // Row `y` of plane `p` as bytes: the plane's own when it has them, else
-// rounded to eight bits into `keep`.
-@ __yuv_line ( Slice u ) data YuvPlane p i y i depth ( Slice u ) keep → ( Slice u ) {
-    ? <= depth 8 { ^ ( slice_window [u] data + . p off * y . p stride . p width ) } {}
-    : ( Slice u ) from ( slice_window [u] data + . p off * y . p stride * . p width 2 )
+// rounded to eight bits into `keep`. `ring`: see YuvRows.
+@ __yuv_line ( Slice u ) data YuvPlane p i y i ring i depth ( Slice u ) keep → ( Slice u ) {
+    : i at + . p off * ? == ring 0 y % y * ring . p v . p stride
+    ? <= depth 8 { ^ ( slice_window [u] data at . p width ) } {}
+    : ( Slice u ) from ( slice_window [u] data at * . p width 2 )
     : i half << 1 - depth 9
     : ~ i x 0
     ~ < x . p width {
@@ -131,13 +133,13 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
 // Row `y` of the picture out of plane `p`, at full width: the plane's own where
 // that has it, else in `out`. `sums` holds the plane's width and two more, `ka`
 // and `kb` its width each.
-@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y ( Slice u ) out ( Slice i16 ) sums ( Slice u ) ka ( Slice u ) kb → ( Slice u ) {
+@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y i ring ( Slice u ) out ( Slice i16 ) sums ( Slice u ) ka ( Slice u ) kb → ( Slice u ) {
     : i cw . p width
     : b two_across & == * . p h 2 . f hmax > cw 2
     : b two_down == * . p v 2 . f vmax
     : b full_down == . p v . f vmax
     : i sy ? two_down / y 2 / * y . p v . f vmax
-    : ( Slice u ) near ( __yuv_line data p sy . f depth ka )
+    : ( Slice u ) near ( __yuv_line data p sy ring . f depth ka )
     ? & == . p h . f hmax full_down { ^ near } {}
     ? & two_across full_down {
         ( __yuv_lift near sums cw )
@@ -146,7 +148,7 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
     } {}
     : i fy + sy ? == & y 1 0 -1 1
     ? & two_down | two_across == . p h . f hmax {
-        : ( Slice u ) far ( __yuv_line data p ? | < fy 0 >= fy . p height sy fy . f depth kb )
+        : ( Slice u ) far ( __yuv_line data p ? | < fy 0 >= fy . p height sy fy ring . f depth kb )
         ? two_across {
             ( __yuv_sums near far sums cw )
             ( __yuv_across sums out cw 8 7 4 )
@@ -287,46 +289,80 @@ simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) o
     }
 }
 
+// What a row is made with: room for each plane's row at full width and for what
+// it is made of, and whether the matrix is a JPEG's.
+: YuvWork { i room ( Vec u ) rows ( Vec i16 ) sums b jfif }
+
+@ __yuv_work YuvPic f YuvMatrix m → YuvWork {
+    // A plane at half size may come out one sample wider than the picture.
+    : i room + . f width 2
+    : YuvMatrix usual ( yuv_jfif )
+    ^ @ YuvWork {
+        room ( vec_zeroed [u] * room 7 ) ( vec_zeroed [i16] room )
+        & & & == . m y0 . usual y0 == . m ys . usual ys == . m rv . usual rv & & == . m gu . usual gu == . m gv . usual gv == . m bu . usual bu
+    }
+}
+
+// Row `row` of the picture into `to`.
+@ __yuv_make YuvWork k YuvPic f ( Slice u ) y ( Slice u ) cb ( Slice u ) cr YuvMatrix m i ring i row ( Slice u ) to → v {
+    : i w . f width
+    : i room . k room
+    : ( Slice u ) all ( slice_from_vec [u] . k rows )
+    : ( Slice i16 ) sums ( slice_from_vec [i16] . k sums )
+    : ( Slice u ) kb ( slice_window [u] all * room 4 room )
+    : ( Slice u ) ly ( __yuv_row y f . f p0 row ring ( slice_window [u] all 0 room ) sums ( slice_window [u] all * room 6 room ) kb )
+    ? == . f planes 1 { ( __yuv_grey ly to w m ) ^ } {}
+    : ( Slice u ) lb ( __yuv_row cb f . f p1 row ring ( slice_window [u] all room room ) sums ( slice_window [u] all * room 3 room ) kb )
+    : ( Slice u ) lr ( __yuv_row cr f . f p2 row ring ( slice_window [u] all * room 2 room ) sums ( slice_window [u] all * room 5 room ) kb )
+    : i done ? . k jfif ( __yuv_rgb_jfif ly lb lr to w ) 0
+    : i left - w done
+    ( __yuv_rgb ( slice_window [u] ly done left ) ( slice_window [u] lb done left ) ( slice_window [u] lr done left ) ( slice_window [u] to * done 3 * left 3 ) left m )
+}
+
+// A picture that is made from its first row to its last while its planes come
+// in. Of the planes the rows that are needed are enough: with `ring` a plane has
+// `ring` times its `v` rows, and row `y` stands where `y` modulo that is. 0: the
+// planes are whole.
+: YuvRows { YuvPic pic YuvMatrix m i ring YuvWork work ( Vec u ) out i done }
+
+@ yuv_rows YuvPic f YuvMatrix m i ring → YuvRows {
+    ^ @ YuvRows { f m ring ( __yuv_work f m ) ( vec_zeroed [u] * * . f width . f height ? == . f planes 1 1 3 ) 0 }
+}
+
+// The rows up to `end`, those that are not made yet.
+@ yuv_rows_to inout YuvRows r ( Slice u ) y ( Slice u ) cb ( Slice u ) cr i end → v {
+    : i bytes * . . r pic width ? == . . r pic planes 1 1 3
+    : ( Slice u ) picture ( slice_from_vec [u] . r out )
+    ~ < . r done end {
+        ( __yuv_make . r work . r pic y cb cr . r m . r ring . r done ( slice_window [u] picture * . r done bytes bytes ) )
+        = . r done + . r done 1
+    }
+}
+
+@ yuv_rows_image sink YuvRows r → Image {
+    ^ ( image_of . . r pic width . . r pic height ? == . . r pic planes 1 1 3 . r out )
+}
+
 // The planes as a picture: one channel for a grey one, RGB for the others,
 // turned `turn` quarters clockwise and then flipped left to right when
 // `mirror`.
 @ yuv_image YuvPic f ( Slice u ) y ( Slice u ) cb ( Slice u ) cr YuvMatrix m i turn b mirror → Image {
     : i w . f width
     : i h . f height
+    ? & == & turn 3 0 ! mirror {
+        : ~ YuvRows r ( yuv_rows f m 0 )
+        ( yuv_rows_to r y cb cr h )
+        ^ ( yuv_rows_image r )
+    } {}
     : i ch ? == . f planes 1 1 3
     : b turned & turn 1
-    : b straight & == & turn 3 0 ! mirror
     : ( Vec u ) out ( vec_zeroed [u] * * w h ch )
-    : ( Slice u ) picture ( slice_from_vec [u] out )
-    // A plane at half size may come out one sample wider than the picture.
-    : i room + w 2
-    : ( Vec u ) rows ( vec_zeroed [u] * room 7 )
-    // A row in its order is made where it belongs, another by itself first.
-    : ( Vec u ) rgb ( vec_zeroed [u] ? straight 0 * w ch )
-    : ( Vec i16 ) sums_v ( vec_zeroed [i16] room )
-    : ( Slice u ) all ( slice_from_vec [u] rows )
-    : ( Slice u ) full0 ( slice_window [u] all 0 room )
-    : ( Slice u ) full1 ( slice_window [u] all room room )
-    : ( Slice u ) full2 ( slice_window [u] all * room 2 room )
-    : ( Slice u ) ka ( slice_window [u] all * room 3 room )
-    : ( Slice u ) kb ( slice_window [u] all * room 4 room )
-    : ( Slice u ) kc ( slice_window [u] all * room 5 room )
-    : ( Slice u ) kd ( slice_window [u] all * room 6 room )
-    : ( Slice i16 ) sums ( slice_from_vec [i16] sums_v )
-    : YuvMatrix usual ( yuv_jfif )
-    : b jfif & & & == . m y0 . usual y0 == . m ys . usual ys == . m rv . usual rv & & == . m gu . usual gu == . m gv . usual gv == . m bu . usual bu
+    : ( Vec u ) one ( vec_zeroed [u] * w ch )
+    : YuvWork k ( __yuv_work f m )
     : ~ i row 0
     ~ < row h {
-        : ( Slice u ) to ? straight ( slice_window [u] picture * * row w ch * w ch ) ( slice_from_vec [u] rgb )
-        : ( Slice u ) ly ( __yuv_row y f . f p0 row full0 sums kd kb )
-        ? == ch 1 { ( __yuv_grey ly to w m ) } {
-            : ( Slice u ) lb ( __yuv_row cb f . f p1 row full1 sums ka kb )
-            : ( Slice u ) lr ( __yuv_row cr f . f p2 row full2 sums kc kb )
-            : i done ? jfif ( __yuv_rgb_jfif ly lb lr to w ) 0
-            : i left - w done
-            ( __yuv_rgb ( slice_window [u] ly done left ) ( slice_window [u] lb done left ) ( slice_window [u] lr done left ) ( slice_window [u] to * done 3 * left 3 ) left m )
-        }
-        ? ! straight { ( __yuv_place to picture ch w h row & turn 3 mirror ) } {}
+        ( __yuv_make k f y cb cr m 0 row ( slice_from_vec [u] one ) )
+        ( __yuv_place ( slice_from_vec [u] one ) ( slice_from_vec [u] out ) ch w h row & turn 3 mirror )
         = row + row 1
     }
     ^ ( image_of ? turned h w ? turned w h ch out )
@@ -441,7 +477,7 @@ simd @ __yuv_box_add ( Slice i32 ) acc ( Slice u ) row i32 weight → v {
         = k 0
         ~ < k . s n {
             ? & > k 0 == 0 % k __YUV_ROWS32 { ( __yuv_box_carry whole far ) } {}
-            : ( Slice u ) line ( __yuv_line data p + . s first k . f depth ( slice_from_vec [u] keep_v ) )
+            : ( Slice u ) line ( __yuv_line data p + . s first k 0 . f depth ( slice_from_vec [u] keep_v ) )
             ? & > k 0 < k - . s n 1 { ( __yuv_box_add whole line 1 ) } { ( __yuv_box_add ends line ? == k 0 . s head . s tail ) }
             = k + k 1
         }

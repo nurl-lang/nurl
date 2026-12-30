@@ -387,8 +387,17 @@ inline @ __jpg_clear ( Slice i16 ) blk → v {
     ( slice_put_v128_i16 blk 48 zero ) ( slice_put_v128_i16 blk 56 zero )
 }
 
-// One sequential scan straight into the samples.
-simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst → i {
+// The rows of the picture that `n` rows of units have all samples for: where
+// chroma is filtered down, the last one asks for the row below.
+@ __jpg_ready YuvPic f i n → i {
+    ? <= n 0 { ^ 0 } {}
+    : i rows - * * n . f vmax 8 ? > . f vmax 1 1 0
+    ^ ? < rows . f height rows . f height
+}
+
+// One sequential scan straight into the samples. Where `live` has a ring, `dst`
+// has that many rows of units, and the picture is made of them as they come.
+simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst inout YuvRows live → i {
     : ( Vec JPart ) parts_v ( __jpg_parts j )
     : ( Slice JPart ) parts ( slice_from_vec [JPart] parts_v )
     : JUnits units ( __jpg_units j )
@@ -402,10 +411,12 @@ simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst → i {
     : ( Slice i ) preds ( slice_from_vec [i] preds_v )
     : i restart . j restart
     : i ns ( slice_len [JPart] parts )
+    : i ring / . live ring 8
     : ~ JBits b ( jbits_at . j data at )
     : ~ i left restart
     : ~ i my 0
     ~ < my . units down {
+        : i ty ? == ring 0 my % my ring
         : ~ i mx 0
         ~ < mx . units across {
             ? > restart 0 {
@@ -429,7 +440,7 @@ simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst → i {
                     ~ < h . c nh {
                         : i more ( __jpg_block b dc ac order blk pred )
                         ? < more 0 { ^ 0 } {}
-                        : i to + . c off * 8 + * + * my . c nv v . c stride + * mx . c nh h
+                        : i to + . c off * 8 + * + * ty . c nv v . c stride + * mx . c nh h
                         ? == more 0 {
                             ( jidct_flat * # i ( slice_at [i16] blk 0 ) # i ( slice_at [i32] . tables qt . c q ) dst to . c stride )
                             ( slice_put [i16] blk 0 0 )
@@ -453,15 +464,36 @@ simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst → i {
             ~ < s ns {
                 : JPart c ( slice_at [JPart] parts s )
                 : i row * * . c nv 8 . c stride
-                ( __jpg_grey dst + . c off * + my 1 row + . c off * . units down row )
+                ? == ring 0 { ( __jpg_grey dst + . c off * + my 1 row + . c off * . units down row ) } {}
                 = s + s 1
             }
+            ? > ring 0 { ( __jpg_grey_rows . . j info pic parts + my 1 . units down dst live ) } {}
             ^ . b pos
         } {}
         = my + my 1
+        ? > ring 0 { ( yuv_rows_to live dst dst dst ? == my . units down . . . j info pic height ( __jpg_ready . . j info pic my ) ) } {}
     }
     ? ( jbits_short b ) { = . j short T } {}
     ^ . b pos
+}
+
+// The rows of units from `my` on as grey ones, where the picture is made as they
+// come.
+@ __jpg_grey_rows YuvPic pic ( Slice JPart ) parts i my i down ( Slice u ) dst inout YuvRows live → v {
+    : ~ i k my
+    ( yuv_rows_to live dst dst dst ? == k down . pic height ( __jpg_ready pic k ) )
+    ~ < k down {
+        : ~ i s 0
+        ~ < s ( slice_len [JPart] parts ) {
+            : JPart c ( slice_at [JPart] parts s )
+            : i row * * . c nv 8 . c stride
+            : i from + . c off * % k / . live ring 8 row
+            ( __jpg_grey dst from + from row )
+            = s + s 1
+        }
+        = k + k 1
+        ( yuv_rows_to live dst dst dst ? == k down . pic height ( __jpg_ready pic k ) )
+    }
 }
 
 // ── Progressive scans ───────────────────────────────────────────────
@@ -751,6 +783,13 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
 // for the same bytes — says. 0: it cannot be decoded; 1: decoded whole;
 // 2: the data ended early, what is missing is mid-grey or coarser.
 @ jpeg_decode_into ( Slice u ) data JpegInfo f ( Slice u ) dst → i {
+    : YuvPlane none @ YuvPlane { 0 0 0 0 1 1 }
+    : ~ YuvRows no ( yuv_rows @ YuvPic { 0 0 1 8 1 1 none none none } ( yuv_jfif ) 0 )
+    ^ ( __jpg_decode data f dst no )
+}
+
+// The same, and where `live` has a ring the picture with it (__jpg_scan).
+@ __jpg_decode ( Slice u ) data JpegInfo f ( Slice u ) dst inout YuvRows live → i {
     ? < ( slice_len [u] dst ) . f size { = __img_err `JPEG: the buffer is too small` ^ 0 } {}
     = __img_err `JPEG: corrupt or unsupported stream`
     : ~ Jpeg j ( __jpg_new data f )
@@ -758,6 +797,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
     : ~ i p 2
     : ~ b framed F
     : ~ i scans 0
+    : ~ b complete F
     ~ T {
         : JSeg g ( __jpg_segment data p )
         : i m . g code
@@ -768,6 +808,8 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
         ? == m 221 { = . j restart ( __jpg_u16 data . g dp ) } {}
         ? & ( __jpg_is_sof m ) ! framed { ( __jpg_components j . g dp dst ) = framed T } {}
         ? == m 218 {
+            // (A sequential scan of every component was the picture.)
+            ? complete { break } {}
             ? | ! framed ! ( __jpg_sos j . g dp . g dend ) { ^ 0 } {}
             = scans + scans 1
             ? > scans JPEG_MAX_SCANS { = __img_err `JPEG: too many scans` ^ 0 } {}
@@ -778,9 +820,10 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
             // which only a scan of all components codes. (A progressive frame
             // comes out whole, whatever its scans had.)
             ? & & == scans 1 ! . f progressive != ( vec_len [i] . j scomp ) . . f pic planes { ( __jpg_grey dst 0 . f size ) } {}
-            : i after ? . f progressive ( __jpg_prog_scan j . g dend dst ) ( __jpg_scan j . g dend dst )
+            : i after ? . f progressive ( __jpg_prog_scan j . g dend dst ) ( __jpg_scan j . g dend dst live )
             ? == after 0 { ^ 0 } {}
             ~ c . j scomp { = . j seen | . j seen << 1 c }
+            ? & ! . f progressive == ( vec_len [i] . j scomp ) . . f pic planes { = complete T } {}
             : ~ JBits b ( jbits_at data after )
             ? == 217 ( jbits_to_marker b ) { break } {}
             = p . b pos
@@ -800,6 +843,39 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
     ~ < k ( slice_len [u] d ) { ( slice_put [u] d k 128 ) = k + k 1 }
 }
 
+// Whether the picture is one sequential scan of every component. Then it is made
+// while that is decoded, and of the planes two rows of units at a time are enough.
+@ __jpg_one_scan ( Slice u ) data JpegInfo f → b {
+    ? . f progressive { ^ F } {}
+    : ~ i p 2
+    : ~ b found F
+    ~ T {
+        : JSeg g ( __jpg_segment data p )
+        ? | == . g code 0 == . g code 217 { break } {}
+        ? == . g code 218 { = found == ( slice_byte data . g dp ) . . f pic planes break } {}
+        = p . g dend
+    }
+    ^ found
+}
+
+: i JPEG_RING 2
+
+// The planes of `f` as so many rows of units.
+@ __jpg_ring JpegInfo f → JpegInfo {
+    : ~ JpegInfo out f
+    : ~ i size 0
+    : ~ i k 0
+    ~ < k . . f pic planes {
+        : ~ YuvPlane p ( yuv_plane . f pic k )
+        = . p off size
+        = size + size * . p stride * * JPEG_RING 8 . p v
+        ? == k 0 { = . . out pic p0 p } { ? == k 1 { = . . out pic p1 p } { = . . out pic p2 p } }
+        = k + k 1
+    }
+    = . out size size
+    ^ out
+}
+
 @ jpeg_planes_image ( Slice u ) data JpegInfo f → Image { ^ ( yuv_image . f pic data data data ( yuv_jfif ) 0 F ) }
 
 @ jpeg_decode ( Vec u ) buf → ?Image {
@@ -808,6 +884,13 @@ simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
     ?? ( jpeg_info data ) {
         F → { ^ @ ?Image { F } }
         T f → {
+            ? ( __jpg_one_scan data f ) {
+                : JpegInfo few ( __jpg_ring f )
+                : ( Vec u ) rows ( vec_zeroed [u] . few size )
+                : ~ YuvRows live ( yuv_rows . few pic ( yuv_jfif ) * JPEG_RING 8 )
+                ? == 0 ( __jpg_decode data few ( slice_from_vec [u] rows ) live ) { ^ @ ?Image { F } } {}
+                ^ @ ?Image { T ( yuv_rows_image live ) }
+            } {}
             : ( Vec u ) planes ( vec_zeroed [u] . f size )
             ? == 0 ( jpeg_decode_into data f ( slice_from_vec [u] planes ) ) { ^ @ ?Image { F } } {}
             ^ @ ?Image { T ( jpeg_planes_image ( slice_from_vec [u] planes ) f ) }
