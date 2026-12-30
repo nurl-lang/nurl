@@ -98,7 +98,8 @@ $ `stdlib/std/thread.nu`
 : RedisConnImpl {
     TcpConn conn  // the transport: plaintext, or TLS (tcp_connect_tls)
     i tls  // 0 plaintext, 1 TLS
-    ( Vec u ) rxbuf  // bytes read but not yet parsed into a reply
+    ( Vec u ) rxbuf  // bytes from the server; those from rpos on are not parsed yet
+    i rpos
     String lasterr  // last server error text
     String host_name
     i port_num
@@ -130,26 +131,30 @@ $ `stdlib/std/thread.nu`
     }
 }
 
-// Append b onto a in place.
-@ __r_cat ( Vec u ) a ( Vec u ) b → v {
-    : i n ( vec_len [u] b )
-    : ~ i k 0
-    ~ < k n { ( vec_push [u] a ?? ( vec_get [u] b k ) { T x → x F _ → # u 0 } ) = k + k 1 }
+// The replies before `rpos` go, once they are the larger part of rxbuf (what
+// stays is moved down): answers that came in one read are not moved for each of
+// them, and rxbuf does not grow with what was read before.
+@ __r_passed inout RedisConnImpl c → v {
+    ? >= * . c rpos 2 ( vec_len [u] . c rxbuf ) {
+        ( bytes_drop_front . c rxbuf . c rpos )
+        = . c rpos 0
+    } {}
 }
 
-// Read exactly one full reply from the socket: more bytes while the buffered
-// prefix is an incomplete RESP value (resp_scan goes over each byte once), then
-// one parse, and the consumed bytes are dropped.
+// Read exactly one full reply from the socket: more bytes while what is
+// buffered is an incomplete RESP value (resp_scan goes over each byte once),
+// then one parse.
 @ __r_read_reply inout RedisConnImpl c → !RedisReply RedisErr {
-    : ~ RespScan at ( resp_scan_new 0 )
+    : ~ RespScan at ( resp_scan_new . c rpos )
     : ~ i st ( resp_scan at . c rxbuf )
     ~ == st 1 {
         ? == ( __r_fill c ) 0 { ^ @ !RedisReply RedisErr { F # RedisErr RedisIo } } {}
         = st ( resp_scan at . c rxbuf )
     }
-    : RespParse p ( resp_parse . c rxbuf 0 )
+    : RespParse p ( resp_parse . c rxbuf . c rpos )
     ? | != st 0 != . p status 0 { ^ @ !RedisReply RedisErr { F # RedisErr RedisProtocol } } {}
-    = . c rxbuf ( bytes_slice . c rxbuf . p consumed ( vec_len [u] . c rxbuf ) )
+    = . c rpos + . c rpos . p consumed
+    ( __r_passed c )
     ^ @ !RedisReply RedisErr { T . p reply }  // the reply leaves the parse result
 }
 
@@ -300,7 +305,7 @@ $ `stdlib/std/thread.nu`
     : !TcpConn NetErr cr ? > tlsmode 0 ( tcp_connect_tls host port server_name ? >= tlsmode 2 1 0 ) ( tcp_connect host port )
     ?? cr {
         T conn → {
-            : RedisConnImpl c @ RedisConnImpl { conn ? > tlsmode 0 1 0 ( vec_new [u] ) ( string_new ) ( string_from host ) port 0 }
+            : RedisConnImpl c @ RedisConnImpl { conn ? > tlsmode 0 1 0 ( vec_new [u] ) 0 ( string_new ) ( string_from host ) port 0 }
             ^ @ !RedisConn RedisErr { T @ RedisConn { ( locked_new [RedisConnImpl] c ) } }
         }
         F e → { ^ @ !RedisConn RedisErr { F ? > tlsmode 0 # RedisErr RedisTls # RedisErr RedisConnFail } }
@@ -318,7 +323,7 @@ $ `stdlib/std/thread.nu`
 @ redis_connect_with NetDialer d s host i port → !RedisConn RedisErr {
     ?? ( net_dial d host port 0 ) {
         T conn → {
-            : RedisConnImpl c @ RedisConnImpl { conn 0 ( vec_new [u] ) ( string_new ) ( string_from host ) port 0 }
+            : RedisConnImpl c @ RedisConnImpl { conn 0 ( vec_new [u] ) 0 ( string_new ) ( string_from host ) port 0 }
             ^ @ !RedisConn RedisErr { T @ RedisConn { ( locked_new [RedisConnImpl] c ) } }
         }
         F _ → { ^ @ !RedisConn RedisErr { F # RedisErr RedisConnFail } }

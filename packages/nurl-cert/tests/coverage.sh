@@ -163,6 +163,15 @@ for c in "${corpora[@]}"; do
     proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
 import json, os, re, subprocess, sys
 out, src = sys.argv[1], sys.argv[2]
+# (AGORA-2016) A probe that is right to be accepted, though nurlc refuses it,
+# and why. Its memory claims are assumed, never proved: that is still asked.
+right = {
+    # nurlc refuses a second run that it can see will panic. The binary of such a
+    # run (one it can not see: `@ twice ( @ i ) f → i { ^ + ( f ) ( f ) }`) stops
+    # with "a closure that gave away a value it captured was run again" and reads
+    # nothing released; the closure is among the functions that are assumed.
+    'closure_local_hands_a_captured_payload_to_a_sink_twice',
+}
 bad = []
 def error_line(path):
     r = subprocess.run([os.environ['NURLC'], path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -212,7 +221,7 @@ for f in sorted(os.listdir(src)):
                 ls = [int(x) for x in re.findall(r'^line (\d+)', m[0], re.M)]
                 if m[1] in st and ls and min(ls) <= ln <= max(ls):
                     around.append(st[m[1]])
-            if around and 'unsupported' not in around:
+            if around and 'unsupported' not in around and f[:-3] not in right:
                 hit = ['accepted, with the rejected line in a translated function']
     if hit:
         bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')

@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+stdlib/std/soa.nu:49:5: error: 'Soa' takes a record apart field by field, and 'Unit' has no field. Give it one, or count the records and keep none.
+    : i fields & ( mem_field_kinds [P] Soa ) 255
+    ^
+compiler/tests/diag_soa_no_field.nu:7:35: note: in 'soa_new [P = Unit]', instantiated here — the error may depend on these type arguments

@@ -17,7 +17,9 @@
 // comma-separated, so `--lines 5` and `-n5` land in the same slot.
 // Clustered shorts (`-la`), an attached value (`-n5`), a detached value
 // (`-n 5`), `--name=value`, `--` and a bare `-` (an operand, by
-// universal convention stdin) all behave as POSIX describes.
+// universal convention stdin) all behave as POSIX describes. A spec that begins
+// with `+` ends at the first operand, for an applet whose operands are another
+// command: `env sh -c …`.
 
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/io.nu`
@@ -27,6 +29,9 @@ $ `stdlib/core/errors.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bufio.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/core/posix.nu`
+$ `stdlib/std/process.nu`
+$ `stdlib/ext/env.nu`
 
 // The name diagnostics carry. Set by the dispatcher, so every message
 // reads `rm: cannot remove 'x'` and not `nurlbox: ...`. A `Locked` value
@@ -105,6 +110,9 @@ $ `stdlib/core/slice.nu`
     b ok
 }
 
+// Is this byte of a spec an option, and not a `:` or the `+`?
+@ __bx_is_letter i c → b { ^ & != c 58 != c 43 }
+
 // Ordinal of `letter` among the option letters of `spec`, or -1.
 @ __bx_ord s spec i lc → i {
     : ( Slice u ) spec_v ( slice_of_str spec )
@@ -114,7 +122,7 @@ $ `stdlib/core/slice.nu`
     : ~ i found -1
     ~ < i n {
         : i c ( slice_byte spec_v i )
-        ? != c 58 {
+        ? ( __bx_is_letter c ) {
             ? & < found 0 == c lc { = found k } {}
             = k + k 1
         } {}
@@ -129,7 +137,7 @@ $ `stdlib/core/slice.nu`
     : ~ i i 0
     : ~ i k 0
     ~ < i n {
-        ? != ( slice_byte spec_v i ) 58 { = k + k 1 } {}
+        ? ( __bx_is_letter ( slice_byte spec_v i ) ) { = k + k 1 } {}
         = i + i 1
     }
     ^ k
@@ -144,7 +152,7 @@ $ `stdlib/core/slice.nu`
     : ~ b ans F
     ~ < i n {
         : i c ( slice_byte spec_v i )
-        ? != c 58 {
+        ? ( __bx_is_letter c ) {
             ? == k ord {
                 ? < + i 1 n { ? == ( slice_byte spec_v + i 1 ) 58 { = ans T } {} } {}
             } {}
@@ -199,6 +207,7 @@ $ `stdlib/core/slice.nu`
 
 // Scan `argv` from `start`. See the file header for the spec grammar.
 @ bx_getopt ( Vec String ) argv i start s spec s longs → BxOpts {
+    : b first_ends == 43 ( nurl_str_get spec 0 )
     : i nletters ( __bx_letters spec )
     : ( Vec String ) vals ( vec_new [String] )
     : ~ i j 0
@@ -226,6 +235,7 @@ $ `stdlib/core/slice.nu`
         < ( __bx_ord spec ( slice_byte tok_v 1 ) ) 0
         ? | endopts | numeric | < tl 2 != ( slice_byte tok_v 0 ) 45 {
             ( vec_push [String] args ( string_from tok ) )
+            ? first_ends { = endopts T } {}
         } {
             ? & == ( slice_byte tok_v 1 ) 45 == tl 2 {
                 = endopts T
@@ -469,9 +479,72 @@ $ `stdlib/core/slice.nu`
     ( locked_set [? BxDispatch] g_bx_dispatch @ ?BxDispatch { T @ BxDispatch { f } } )
 }
 
+// Does this machine have processes at all? Asked once, because the
+// answer changes what a pipeline and a `$(…)` can mean, and a unikernel
+// says no.
+: ~ i g_bx_have_fork -1
+
+@ bx_can_fork → b {
+    ? < g_bx_have_fork 0 {
+        : i32 pid ( fork )
+        ? < # i pid 0 { = g_bx_have_fork 0 } {
+            ? == # i pid 0 { ( _exit # i32 0 ) } {}
+            : i _w ( posix_wait_exit # i pid )
+            = g_bx_have_fork 1
+        }
+    } {}
+    ^ != g_bx_have_fork 0
+}
+
+// Applets that change the process they run in: a shell its environment and its
+// directory, `env` its environment, or it becomes the program it is given. Run
+// from another applet they get a process of their own, or, on a machine that has
+// none, what they did to the two is undone behind them.
+@ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) ( bx_streq name `env` ) }
+
 // -1 when nobody installed one, which is every caller that is not the
 // multiplexer — a library used on its own has no applet table.
 @ bx_dispatch s name ( Vec String ) argv → i {
+    ? ! ( __bx_own_process name ) { ^ ( __bx_dispatch_here name argv ) } {}
+    ? ( bx_can_fork ) {
+        ( flush )
+        : i32 pid ( fork )
+        ? == # i pid 0 {
+            : i rc ( __bx_dispatch_here name argv )
+            ( flush )
+            ( _exit # i32 rc )
+        } {}
+        ? > # i pid 0 { ^ ( posix_wait_exit # i pid ) } {}
+    } {}
+    : ( Vec String ) found ( env_list )
+    : ?String dir ?? ( env_cwd ) { T d → @ ?String { T d } F _ → @ ?String { F } }
+    : i rc ( __bx_dispatch_here name argv )
+    ( __bx_env_back found )
+    ?? dir { T d → { ?? ( env_chdir ( string_data d ) ) { T _ → {} F _ → {} } } F → {} }
+    ^ rc
+}
+
+// The environment as `found` has it, every entry `NAME=value`.
+@ __bx_env_back ( Vec String ) found → v {
+    : ( Vec String ) now ( env_list )
+    : ~ i k 0
+    ~ < k ( vec_len [String] now ) {
+        : s e ( string_data ( vec_at [String] now k ) )
+        ?? ( env_unset ( nurl_str_slice e 0 ( nurl_str_find e `=` ) ) ) { T _ → {} F _ → {} }
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( vec_len [String] found ) {
+        : s e ( string_data ( vec_at [String] found k ) )
+        : i eq ( nurl_str_find e `=` )
+        ? > eq 0 {
+            ?? ( env_set ( nurl_str_slice e 0 eq ) ( nurl_str_slice e + eq 1 - ( nurl_str_len e ) + eq 1 ) ) { T _ → {} F _ → {} }
+        } {}
+        = k + k 1
+    }
+}
+
+@ __bx_dispatch_here s name ( Vec String ) argv → i {
     : ?BxDispatch d ( locked_get [? BxDispatch] g_bx_dispatch )
     ?? d {
         T h → {

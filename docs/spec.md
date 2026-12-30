@@ -401,6 +401,13 @@ first call that asks, and cached; from then on the dispatcher is a load, a
 test and a branch.
 The binary therefore runs on a CPU without AVX2.
 
+In a marked function with a loop, each `Slice` parameter's facts go to
+LLVM ahead of the body: its length is not negative, and all of its
+elements can be read. So a loop up to the shorter of two slices needs no
+bounds check, and one that reads a second slice only where a test of the
+first holds (`& > ( slice_at [f] a k ) x < ( slice_at [f] b k ) y`) is
+vectorised.
+
 A dispatcher is an opaque call: a function behind one is not inlined
 into its callers. Mark coarse entry points, not their helpers. An
 unmarked callee inlined into `@f.x86v3` is compiled with the wide feature
@@ -528,7 +535,8 @@ A function or method declaration may carry a leading `unsafe` prefix
 (in an `impl` block, `unsafe @ name …`). Only an `unsafe` function may
 
 - read or write through a raw pointer `*T` (`. p field`, `= . p field x`,
-  `. p k`);
+  `. p k`), or hand what it points at to an `inout` parameter, which writes
+  it (`( f . p field )`);
 - cast to a pointer type (`# *T x`, `# s x`) — the null pointer
   `# *T 0` stays safe;
 - call a function that takes or hands back a raw pointer (`*T` in a
@@ -988,7 +996,8 @@ bounds check for each call however much it loads:
 |---|---|
 | `( slice_v128 s off )`, `_low8`, `_low4` | sixteen bytes from byte `off` on, or eight or four in the low lanes and zeros above |
 | `( slice_v128_i16 s i )`, `( slice_v128_i32 s i )` | eight or four elements from element `i` on |
-| `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix |
+| `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix; `_u64` counts elements of eight bytes, two a row |
+| `( slice_put_v256_u64 s i x )` | four elements of eight bytes from element `i` on |
 | `( slice_v256 s off )` → `v256`, `( slice_v256x4 s off stride )` → `V256x4` | thirty-two bytes (§4.1c), and four rows of them |
 | `( slice_put_v128 s off x )` and so on | the stores |
 | `( slice_prefetch s off )` | the hint; no check, for an offset outside the view does no harm |
@@ -2769,6 +2778,20 @@ whichever way it leaves:
   past that. A panic in one element's destructor goes on with the rest,
   as for `mem_drop_range`; for a `T` that owns nothing only the count is
   written.
+- `( mem_field [P] f )` is the number of the field `f` in the struct `P`,
+  counted from 0, for a `P` of 1 to 55 fields that are all numbers of eight
+  bytes (`i`, `i64`, `u64`, `f`), with no `% Drop` and no `P_drop` of a
+  library handle; anything else is a compile error that says which it is. A
+  constant, and safe code: a list of records kept by columns takes
+  its column by it (`( soa_f [Point] ps ( mem_field [Point] x ) )`,
+  stdlib/std/soa.nu). Such a container is written once for every `P` with
+  three more, all of them safe, since every pattern of bits is a value of
+  such a field: `( mem_field_bits [P] r k )` is the field `k` of the record
+  `r` as a `u64`, `( mem_with_field_bits [P] r k w )` is `r` with that field
+  of the bits `w` (a `k` that is no field reads 0 and changes nothing), and
+  `( mem_zero_fields [P] )` is the record of zeros. `( mem_field_kinds [P]
+  Op )` is the number of fields, plus `256 << k` for each field `k` that is
+  an `f`; `Op` names the container in the error for a `P` that will not do.
 - `( mem_drop_runs_code [T] )` — one type or several, `[K V]` — is a
   constant `b`: may dropping a value of one of these types run code of
   the program's own (a `% Drop` anywhere inside it, a library handle, a

@@ -1,0 +1,17 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+one 0
+three 0
+four 0
+nine 0
+600 0 1198
+42
+5 0 0 9 -5 0 1028
+at: Soa: there is no record 600 among 600
+at below: Soa: there is no record -1 among 600
+put: Soa: there is no record 600 among 600
+f of i: Soa: field 0 is not one of floats
+i of f: Soa: field 2 is not one of whole numbers
+no field: Soa: field 4 is not one of whole numbers

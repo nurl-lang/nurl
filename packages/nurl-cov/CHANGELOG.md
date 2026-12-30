@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.4] — 2026-12-29
+
+### Performance
+
+**Reading a program's coverage takes time in proportion to the program**
+(AGORA-2056). In millions of instructions, `nurl-cov report` with every output:
+
+- 2,000 instances of a generic function: 5,881 → 101. All their blocks are on
+  the function's lines, and each looked for its neighbours among all of them. A
+  line is counted one function at a time now, and the search that drains the
+  cycles of a line goes on where a cycle broke.
+- a program of 400 source files: 3,232 → 123. For each file all functions were
+  walked; each function's data was looked up from the first function on.
+- a function of 2,000 branches: 388 → 34. Each block read all rows of its
+  function for its last line.
+- a source file of 20,000 lines: 677 → 138. The whole text was measured for
+  each line.
+
+What it says is the same, byte for byte. `tests/scaling.sh` counts four of these
+at n and at 4n.
+
 ## [0.3.3] — 2026-12-23
 
 ### Performance

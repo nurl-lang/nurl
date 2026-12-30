@@ -148,7 +148,7 @@ $ `stdlib/core/slice.nu`
 }
 
 @ ap_env ( Vec String ) argv → i {
-    : BxOpts o ( bx_getopt argv 1 `iu:0` `ignore-environment=i,unset=u,null=0` )
+    : BxOpts o ( bx_getopt argv 1 `+iu:0` `ignore-environment=i,unset=u,null=0` )
     : ~ i rc 0
     ? ! ( bx_ok o ) { = rc 1 } {
         ? ( bx_has o `i` ) {
