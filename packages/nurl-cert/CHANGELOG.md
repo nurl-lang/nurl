@@ -2,6 +2,10 @@
 
 ## [0.30.3] — 2026-12-30
 
+### Changed
+
+- **One more owner of a shared state is followed, whatever the state holds** (AGORA-2051). Where a state may hold a view, a closure's or a `dyn` object's, the core IR says of `shared_clone`, `arc_clone` or a type's `_share` that the result holds what the parameter views (`rviews=:%0`). `tv` took that for a borrow of the parameter, and had no answer on the function that hands the result on. It is a value of the caller's own. Of 323 programs, 611 more functions are `validated`, and none loses its answer.
+
 ### Fixed
 
 - **An owned slice literal is followed from where it is made** (AGORA-2059). `[i | a b]` made for a call was met at its release alone: with no release, or one on one way of two, the function was `validated` though the block leaked. And with the literal in the panic journal over the join of a later argument's two ways, a right release was a mismatch, as in packages/nurllama. It is read as the result of a call that makes one now. Of 323 programs no function loses its answer.

@@ -1915,6 +1915,17 @@ pnc1 a_slice_literal_released_by_nobody "validated 0," '{/@__dropifv_sl\.i64(/d}
 pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/&\n&/}' __nurl_fn.joined
 pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
 pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
+# (AGORA-2051) One more owner of a state that may hold a view: its caller's own, though the core
+# IR says that it holds what the parameter views (`rviews=:%0`)
+CPO="$D/one_more_owner_of_a_state_with_a_closure.nu"
+"$NURLC" "$CPO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPO" > "$TMP/pnc.core"
+pnc1 one_more_owner_handed_on "$ONE" '' __nurl_fn.another
+pnc1 one_more_owner_made_by_a_clone_helper "$ONE" '' __nurl_clone_Hd
+pnc1 one_more_owner_kept_and_released "$ONE" '' __nurl_fn.size
+pnc1 one_more_owner_that_is_the_parameter "validated 0, unsupported 0, mismatch 1" '{/Hd_share/d;s/ret %Hd %r8/ret %Hd %r7/}' __nurl_fn.another
+pnc1 one_more_owner_released_and_handed_on "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  call void @__nurl_fn.drop__Hd(%Hd %r8)\n&/' __nurl_fn.another
+pnc1 one_more_owner_and_another_to_nobody "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  %r9 = call %Hd @__nurl_fn.Hd_share(%Hd %r7)\n&/' __nurl_fn.another
+pnc1 one_more_owner_not_released_on_one_way "validated 0, unsupported 0, mismatch 1" '{/^then_1:/,/ret/{/dropif/d}}' __nurl_fn.size
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

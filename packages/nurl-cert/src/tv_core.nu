@@ -57,7 +57,8 @@ $ `shape.nu`
     ( HashMap String i ) known_fn
     ( HashMap String i ) under_recover
     // D0c (--sums): llvm functions whose result is a fresh owned value (a
-    // summary with no `ret_unowned=1` and no `rviews`): a call result the
+    // summary with no `ret_unowned=1`, and `rviews` that names no parameter
+    // itself): a call result the
     // model tracks as a temporary (AGORA-1017 review). (AGORA-1608) 2 where
     // the summary ties the result to no parameter either: owned by the
     // caller on every call; 3 where nurlc marks the result a borrow
@@ -524,6 +525,25 @@ $ `shape.nu`
     ( vec_push [( Vec TvPay )] . ctx pays pays )
 }
 
+// Does the `sum` word `kv`, `rviews=:0 %1,2`, name a parameter whose own storage the result
+// views? One after a `%` it does not: the result holds a copy of what that one views.
+@ __tv_views_a_param String kv → b {
+    ? ! ( string_starts_with kv `rviews=` ) { ^ F } {}
+    : i n ( string_len kv )
+    // (at a word's start: past the `:`, a blank or a comma)
+    : ~ b at T
+    : ~ i k 7
+    ~ < k n {
+        : i c ( nurl_str_get ( string_data kv ) k )
+        ? || || == c 58 == c 32 == c 44 { = at T } {
+            ? && at != c 37 { ^ T } {}
+            = at F
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 // D0c: load `sum` lines (sink=/keeps= indices) and `mem_forget` callers from core IR.
 @ tv_ctx_load_sums TvCtx ctx s core_text → v {
     // a line at a time: the core IR's text is not split up front
@@ -628,7 +648,8 @@ $ `shape.nu`
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( vec_at [String] cols ci )
-                        ? | ( nc_is kv `ret_unowned=1` ) & ( string_starts_with kv `rviews=` ) ! ( nc_is kv `rviews=:` ) { = fresh F } {}
+                        // (`%k`: it holds what parameter `k` views, in storage of its own)
+                        ? | ( nc_is kv `ret_unowned=1` ) ( __tv_views_a_param kv ) { = fresh F } {}
                         // (AGORA-1104) how the result lends each parameter. A
                         // call's result stays a temporary of the caller's: per
                         // call site nurlc moves a temporary lent back whole
