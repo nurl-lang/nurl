@@ -42783,7 +42783,8 @@ unsafe @ __core_o s x → v {
     : ~ s out ( nurl_str_cat tab `` )
     ? == 0 g_eng_quiet { ^ out } {}
     : i fi ( ef_find ( eng_intern f ) )
-    ? ! ( __eng_answers_for fi ) { ^ out } {}
+    // (nothing else in the line speaks of a capture: said of a raw body, too)
+    ? || < fi 0 && ! ( __eng_answers_for fi ) != what CEW_CAP { ^ out } {}
     : i sm ( eng_summary_of ( ef_at fi EF_NAME ) )
     ? < sm 0 { ^ out } {}
     : i nc ( ef_ncap fi )
