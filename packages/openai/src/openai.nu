@@ -492,8 +492,9 @@ $ `stdlib/std/time.nu`
 
 : OpenAIStream {
     HttpStream http
-    String buf  // received, not yet a whole event
-    i seen  // no event ends in buf before here
+    String buf  // received; the events before `at` are taken
+    i at  // where the next event begins
+    i seen  // it does not end before here
     String text  // the last piece's answer text
     String thought  // the last piece's reasoning
     String content  // the answer so far
@@ -540,7 +541,7 @@ $ `stdlib/std/time.nu`
                 ? ( __oai_again c tries status # HttpErr HttpOther ) { ^ ( __oai_stream_try c bs url hdr tries ) } {}
                 ^ @ !OpenAIStream OpenAIErr { F ( __oai_status_err status ( string_data eb ) ) }
             } {}
-            : ~ OpenAIStream os @ OpenAIStream { st ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( vec_new [__OAICall] ) ( string_new ) 0 0 F ( string_new ) F }
+            : ~ OpenAIStream os @ OpenAIStream { st ( string_new ) 0 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( vec_new [__OAICall] ) ( string_new ) 0 0 F ( string_new ) F }
             // A server that does not stream answers the whole reply at once,
             // as JSON: it becomes the stream's one piece.
             ? ( __oai_is_sse . os http ) {} {
@@ -746,14 +747,20 @@ $ `stdlib/std/time.nu`
         : ~ i sep 0
         : i end ( __oai_event_end . st buf . st seen sep )
         ? >= end 0 {
-            : SseEvent ev ( sse_parse_frame ( string_data . st buf ) end )
-            : i rest - - ( string_len . st buf ) end sep
-            = . st buf ( string_substr . st buf + end sep rest )
-            = . st seen 0
+            : i len - end . st at
+            : SseEvent ev ( sse_parse_frame ( string_data ( string_substr . st buf . st at len ) ) len )
+            = . st at + end sep
+            = . st seen . st at
             ? > ( string_len . ev data ) 0 {
                 ? ( __oai_take_event st ( string_data . ev data ) ) { ^ T } {}
             } {}
         } {
+            // the events taken go before more is read: what stays is a part
+            // of one, however many a piece brought
+            ? > . st at 0 {
+                = . st buf ( string_substr . st buf . st at - ( string_len . st buf ) . st at )
+                = . st at 0
+            } {}
             // (the blank line may have begun in the last two bytes)
             = . st seen ? > ( string_len . st buf ) 2 - ( string_len . st buf ) 2 0
             ?? ( http_stream_next . st http ) {

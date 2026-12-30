@@ -49,6 +49,10 @@ args() {
 $(rep "$n" 'line %d of $HOME' '
 ')
 X" ;;
+        redirections) rep "$n" ': %d 2>&1
+' > "$WORK/script"; set -- sh "$WORK/script" ;;
+        sed_script)  rep "$n" 's/word%d/other%d/
+' > "$WORK/script"; echo hello > "$WORK/in"; set -- sed -f "$WORK/script" ;;
         commands)    set -- sh -c "$(rep "$n" true ';')" ;;
         parameters)  set -- sh -c "set -- $(rep "$n" a ' '); for i in \"\$@\"; do :; done; echo \$# \$*" ;;
         fields)      set -- sh -c "x='$(rep "$n" a ' ')'; for i in \$x; do :; done" ;;
@@ -69,7 +73,7 @@ count() { # nothing when the applet fails
 fails=0
 args commands 1; base=$(count) || { echo "FAIL sh does not run"; exit 1; }
 for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 brackets:1000 variables:300 functions:300 arithmetic:1000 elif:200 \
-            document:300 commands:500 parameters:1000 fields:1000 cut_list:1000 grep_only:500 \
+            document:300 commands:500 parameters:1000 fields:1000 cut_list:1000 grep_only:500 redirections:3000 sed_script:3000 \
             sort_number:500:520 sort_alike:300:520; do
     IFS=: read -r kind n limit <<< "$spec"; limit="${limit:-460}"
     if ! { args "$kind" "$n" && a=$(count) && args "$kind" $((4 * n)) && b=$(count); }; then echo "FAIL $kind: does not run"; head -3 "$WORK/count"; fails=$((fails + 1)); continue; fi
@@ -80,4 +84,4 @@ for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 brackets:1000 variab
     else echo "ok   $kind: $n to $((4 * n)): $a → $b, x$ratio/100"; fi
 done
 [ "$fails" = 0 ] || { echo "scaling: $fails failure(s)"; exit 1; }
-echo "scaling: 16 shapes linear"
+echo "scaling: 18 shapes linear"

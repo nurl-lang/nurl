@@ -8,6 +8,11 @@
 #  Needs: build/nurlc, Lean's lean (and lake) on PATH, formal/ built (lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3).
 #  Env:   NURL_CERT  a built nurl-cert (default: build it into build/)
 #         JOBS       parallel certify runs (default: nproc)
+#         CERT_PART  A, B or C: that part of the sections only (default: all
+#                    of them). A: the certify programs and every section that
+#                    reads their bundles. B: what a run can enter (3e). C: the
+#                    rest. B and C may run at once in one checkout, A beside
+#                    neither: 3k changes a file of formal/.
 #
 #  1. The certify programs (tools/ncore/certify/*.nu): each one whose name
 #     does not end in _refused gets a bundle whose M.safe and M.leak are
@@ -109,6 +114,8 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # nothing, AGORA-1032)
 mkdir -p "$ROOT/build"
 TMP="$(mktemp -d "$ROOT/build/nurl-cert-test.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
+case "${CERT_PART:=}" in ""|A|B|C) ;; *) echo "CERT_PART must be A, B or C (got '$CERT_PART')" >&2; exit 2 ;; esac
+part() { [ -z "$CERT_PART" ] || [ "$CERT_PART" = "$1" ]; }
 fail=0
 pass=0
 ok()  { pass=$((pass + 1)); echo "  ok    $1"; }
@@ -135,7 +142,10 @@ fi
 command -v lake > /dev/null || { echo "FAIL: lake is not on PATH"; exit 1; }
 C="$CERT"
 CA=(--nurlc "$NURLC" --formal "$ROOT/formal")
+export C TMP ROOT NURLC NURL_STDLIB   # (NURLC: what `verify --rebuild` compiles with)
+NC="$TMP/ncap"; mkdir -p "$NC"   # (3e's bundles, and one of 3h)
 
+if part A; then   # (to the next `if part`)
 echo "== 1. the certify programs"
 one() {
     f="$1"; n="$(basename "$f" .nu)"; d="$TMP/progs/$n"
@@ -167,7 +177,7 @@ one() {
             else echo "FAIL $n: expected M.safe and M.leak proved (certify rc $rc, verify rc $vrc, term $el $elok)"; fi ;;
     esac
 }
-export -f one; export C TMP ROOT NURLC NURL_STDLIB
+export -f one
 export CA_NURLC="$NURLC"
 ls tools/ncore/certify/*.nu | xargs -P "$JOBS" -I{} bash -c 'CA=(--nurlc "$CA_NURLC" --formal "$ROOT/formal"); one "$@"' _ {} > "$TMP/progs.txt"
 while read -r line; do
@@ -250,14 +260,14 @@ else bad "exactly the $n_accepted accepted certify programs in the subset have E
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
 else bad "every accepted certify program has Elab.lean: $(grep 'accepted (translator)' "$TMP/progs.txt" | tr '\n' ' ')"; fi
 
-# The two long programs of part 2f run in the background from here, one
+# The two long programs of section 2f run in the background from here, one
 # after the other (the first takes about 3 GB of Lean: not beside part 1's
 # JOBS certify runs, nor beside each other), while the parts between run;
-# part 2f waits for them and reads their results.
+# the end of 3i waits for them and reads their results.
 L="$TMP/long"; LE="$TMP/long_exit"; mkdir -p "$L" "$LE"
 awk -v n=3000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) print "    = x + x 1"; print "    ^ x"; print "}" }' > "$L/main.nu"
 awk -v n=2000 'BEGIN { print "@ main → i {"; print "    : ~ i x 0"; for (k = 0; k < n; k++) { print "    = x + x 1"; if (k % 10 == 9) print "    ? == x " k*7+3 " { ^ x } {}" } print "    ^ x"; print "}" }' > "$LE/main.nu"
-# (each bundle is verified only when its certify did what part 2f asks)
+# (each bundle is verified only when its certify did what is asked of it)
 long_one() {  # DIR NAME
     ( cd "$1" && "$C" certify main.nu "${CA[@]}" --out "$1/$2.cert" > "$1/out" 2>&1 ); echo $? > "$1/rc"
     if [ "$(cat "$1/rc")" = 0 ] && grep -q "M.safe proved" "$1/out" && grep -q "term: Cert.elab" "$1/out"; then
@@ -266,7 +276,7 @@ long_one() {  # DIR NAME
 }
 ( long_one "$L" long; long_one "$LE" long_exit ) &
 long_pid=$!
-# (a run that ends before part 2f stops the worker and the certify or
+# (a run that ends before they are waited for stops the worker and the certify or
 # verify it is running, not only its subshell)
 kill_tree() {
     local c
@@ -949,31 +959,6 @@ dfresh; sed -i "/^set_option maxRecDepth $dn in\$/d" "$P/w/Elab.lean"; rehash el
 expect_fail "a deep term's Elab.lean without its bound" "Elab.lean is Program.core's words and the template"
 dfresh; sed -i "s/^set_option maxRecDepth $dn in\$/set_option maxRecDepth $((dn + 1)) in/" "$P/w/Elab.lean"; rehash elab_lean "$P/w/Elab.lean"
 expect_fail "a deep term's Elab.lean bound changed" "Elab.lean is Program.core's words and the template"
-# AGORA-1049/1051/1052: a generated function of 3000 statements certifies,
-# its term the kernel's, and verifies. The translator walks it with a stack
-# of its own; the checker's context walks skip subtrees that do not name the
-# variable and ask a source statement's `src` once, so the kernel's verdict
-# grows with the body, not with its square; the term's bound is the one its
-# depth asks for (8d + 128). About a minute and 3 GB of Lean, one run
-# (started in the background after part 1, with the next one).
-wait "$long_pid"
-long_pid=""; trap 'rm -rf "$TMP"' EXIT
-lrc="$(cat "$L/rc" 2>/dev/null || echo none)"
-if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.elab" "$L/out" \
-    && [ "$(cat "$L/vrc" 2>/dev/null)" = 0 ]; then
-    ok "a function of 3000 statements: accepted, its term the kernel's (Cert.elab), and it verifies"
-else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; tail -5 "$L/vout" 2> /dev/null; fi
-# AGORA-1053: a generated function of 2000 statements with an early return
-# every 10 (200 early returns) certifies in the kernel profile, its term the
-# kernel's, and verifies. checkXTc runs directly on CtxT with deduplicated
-# obligations (OblT), memoized wfSimpleT/freshSimpleT skips, single-pass
-# Stmt.src, and tail-recursive seq when the left side has no obligations.
-# (run in the background after the one above)
-lerc="$(cat "$LE/rc" 2>/dev/null || echo none)"
-if [ "$lerc" = 0 ] && grep -q "M.safe proved" "$LE/out" && grep -q "term: Cert.elab" "$LE/out" \
-    && [ "$(cat "$LE/vrc" 2>/dev/null)" = 0 ]; then
-    ok "a function of 2000 statements with an early return every 10: accepted, its term the kernel's (Cert.elab), and it verifies"
-else bad "a function of 2000 statements with early returns (certify rc $lerc)"; tail -5 "$LE/out"; tail -5 "$LE/vout" 2> /dev/null; fi
 # Lean's explanation of a failed decision fails on this term too: the
 # refusal is proved by the kernel in a run of its own, not read off a message.
 # (forty nested options, and the vector moved into them read at the end)
@@ -1490,7 +1475,9 @@ EOF3
 if ! "$C" verify "$CC/tt1.cert" --formal "$ROOT/formal" > "$CC/tt1.out" 2>&1; then
     ok "A3 conditional tamper: M.race upgraded from assumed to proved fails verify"
 else bad "A3 conditional tamper: M.race upgraded from assumed to proved should fail verify"; fi
+fi
 
+if part B; then   # (to the next `if part`)
 echo "== 3d2. a spawned closure's capture given to a sink (AGORA-1368)"
 # A spawned closure that gives its one capture to a `sink` parameter is
 # accepted conditionally: the capture moves into the environment at the
@@ -1544,7 +1531,10 @@ if [ "$crc" = 3 ] && [ "$vrc" = 0 ] && [ ! -e "$CS/neg.cert/Claims.lean" ] \
     ok "a capture given to a sink in a spawned closure, then used where it was made, stays refused"
 else bad "a capture given to a sink, then used, should stay refused (crc=$crc vrc=$vrc)"; cat "$CS/neg.out" "$CS/neg_v.out" | head -20; fi
 
+fi
+
 echo "== 3e. N.cap: which functions a run can enter, and what they reach (AGORA-1013)"
+if part A; then   # (to the next `if part`)
 # Every accepted certify program proves N.cap (Caps.lean, Cert.n_cap on the
 # standard axioms), every refused one leaves it open with no Caps.lean.
 if python3 - "$TMP"/progs/*/*.cert <<'EOF2'
@@ -1566,13 +1556,14 @@ sys.exit(1 if bad else 0)
 EOF2
 then ok "every accepted certify program proves N.cap; every refused one leaves it open"
 else bad "every accepted certify program proves N.cap; every refused one leaves it open"; fi
+fi
+if part B; then   # (to the next `if part`)
 
 # Seeded programs: the classes are exactly what the calls a run can make
 # reach. A print in main, behind a closure, in a destructor and in a
 # spawned thread is there (with a chain through the function that makes
 # it); a print in a function nothing calls is not, and that function is
 # not in the list.
-NC="$TMP/ncap"; mkdir -p "$NC"
 printf '@ main → i {\n    : i a 40\n    ^ + a 2\n}\n' > "$NC/pure.nu"
 printf '@ main → i {\n    ( nurl_println `hello` )\n    ^ 0\n}\n' > "$NC/prints.nu"
 printf '@ main → i {\n    : ( @ v ) say \\ → v { ( nurl_println `from a closure` ) }\n    ( say )\n    ^ 0\n}\n' > "$NC/closure.nu"
@@ -3582,7 +3573,9 @@ if ! "$C" verify "$NC/wutf.cert" --formal "$ROOT/formal" --binary "$NC/bad_utf8.
     && grep -q "FAIL  wasm imports match N.cap: invalid UTF-8" "$NC/wutf.vout"; then
     ok "wasm import check: invalid UTF-8 import name fails closed"
 else bad "wasm import check: invalid UTF-8 import name fails closed"; cat "$NC/wutf.vout" | head -15; fi
+fi
 
+if part A; then   # (to the next `if part`)
 echo "== 3f. a package with dependencies, certified from its root; no machine's paths (AGORA-1032)"
 # A package's root holds deps/<name>/, as an installed package's does, and no
 # stdlib/: certify compiles from the root, where the build compiles, so the
@@ -3770,6 +3763,7 @@ CP="$ROOT/tools/ncore/certify/cursor_over_a_vec.nu"
 if [ -s "$PK/a.core" ] && cmp -s "$PK/a.core" "$PK/b.core" && grep -q $'^fn\t.*\tstdlib/core/vec.nu\t' "$PK/a.core"; then
     ok "the core IR names the library's files stdlib/… from any working directory"
 else bad "the core IR names the library's files stdlib/… from any working directory"; diff "$PK/a.core" "$PK/b.core" | head -4; fi
+
 echo "== 3g. library-boundary summaries (AGORA-1014)"
 # (a) proved summaries (vec_push_len): the ledger has lib-summary:vec_new__, vec_push__ and
 #     vec_len__ with [proved], each with the theorem that holds its refinement (a B.Refines
@@ -5663,6 +5657,37 @@ EOF3
 then ok "a runtime function with two classes (fs.read+panic) gives the claim both: it does not say the program never stops with an error"
 else bad "N.cap with a row of two classes (rc=$rfrc)"; head -10 "$RB/readfile.out"; fi
 
+echo "== 2f, its two long programs (AGORA-1049, AGORA-1053)"
+# (waited for here, so that the sections above ran beside them, and before
+# 3k, which changes a file of formal/ that they read)
+# AGORA-1049/1051/1052: a generated function of 3000 statements certifies,
+# its term the kernel's, and verifies. The translator walks it with a stack
+# of its own; the checker's context walks skip subtrees that do not name the
+# variable and ask a source statement's `src` once, so the kernel's verdict
+# grows with the body, not with its square; the term's bound is the one its
+# depth asks for (8d + 128). About a minute and 3 GB of Lean, one run
+# (started in the background after section 1, with the next one).
+wait "$long_pid"
+long_pid=""; trap 'rm -rf "$TMP"' EXIT
+lrc="$(cat "$L/rc" 2>/dev/null || echo none)"
+if [ "$lrc" = 0 ] && grep -q "M.safe proved" "$L/out" && grep -q "term: Cert.elab" "$L/out" \
+    && [ "$(cat "$L/vrc" 2>/dev/null)" = 0 ]; then
+    ok "a function of 3000 statements: accepted, its term the kernel's (Cert.elab), and it verifies"
+else bad "a function of 3000 statements (certify rc $lrc)"; tail -5 "$L/out"; tail -5 "$L/vout" 2> /dev/null; fi
+# AGORA-1053: a generated function of 2000 statements with an early return
+# every 10 (200 early returns) certifies in the kernel profile, its term the
+# kernel's, and verifies. checkXTc runs directly on CtxT with deduplicated
+# obligations (OblT), memoized wfSimpleT/freshSimpleT skips, single-pass
+# Stmt.src, and tail-recursive seq when the left side has no obligations.
+# (run in the background after the one above)
+lerc="$(cat "$LE/rc" 2>/dev/null || echo none)"
+if [ "$lerc" = 0 ] && grep -q "M.safe proved" "$LE/out" && grep -q "term: Cert.elab" "$LE/out" \
+    && [ "$(cat "$LE/vrc" 2>/dev/null)" = 0 ]; then
+    ok "a function of 2000 statements with an early return every 10: accepted, its term the kernel's (Cert.elab), and it verifies"
+else bad "a function of 2000 statements with early returns (certify rc $lerc)"; tail -5 "$LE/out"; tail -5 "$LE/vout" 2> /dev/null; fi
+fi
+
+if part C; then   # (to the next `if part`)
 echo "== 3j. a bundle is replaced whole (AGORA-1089)"
 # certify writes the new bundle into <out>.new and renames it over <out>
 # only when its manifest is there: a certify that stops early leaves the
@@ -5778,7 +5803,9 @@ if [ "$rc" != 0 ] && [ "$(cat "$WR/other.cert.new/keep.txt")" = keep ] && [ ! -e
    && grep -q "<out>.new holds keep.txt" "$WR/c8.out"; then
     ok "a <out>.new that is not certify's is left alone"
 else bad "a <out>.new that is not certify's is left alone (rc $rc)"; sed 's/^/        /' "$WR/c8.out"; fi
+fi
 
+if part A; then   # (to the next `if part`)
 echo "== 3k. formal/'s build is its sources' (AGORA-1069)"
 # A source of formal/ changed after its build is built again before Lean
 # reads it: certify against a C/Cert.lean with a theorem that does not hold
@@ -5836,7 +5863,9 @@ else
     else bad "no build lock, a module stale: it is not built unlocked (rc $lrc)"; grep -i "cannot lock\|embedded\|proved" "$LB/stale.out" | head -4; fi
 fi
 rm -rf "$LB"
+fi
 
+if part C; then   # (to the next `if part`)
 echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
 FM="$TMP/fmodel"; mkdir -p "$FM"
 cat > "$FM/fm.nu" <<'EOF'
@@ -6867,10 +6896,15 @@ else bad "correct programs around an answer per call, refused:$nref"; fi
 "$C" certify tools/fuzz/holes/dyn_option_result_bound.nu --out "$UR/pc.cert" "${CA[@]}" > "$UR/pc.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/pc.out"; then ok "an assumed function that answers per call: its stub the kernel's"
 else bad "an assumed function that answers per call: its stub the kernel's (certify rc $crc)"; fi
+fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
-    if python3 - "$ROOT/docs/dev/certificate.schema.json" "$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP"/ncap/*.cert/manifest.json "$TMP/pkg/main.cert/manifest.json" "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"} <<'EOF2'
+    manifests=()
+    part A && manifests+=("$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP/pkg/main.cert/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"})
+    part B && manifests+=("$TMP"/ncap/*.cert/manifest.json)
+    part C && manifests+=("$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json")
+    if python3 - "$ROOT/docs/dev/certificate.schema.json" "${manifests[@]}" <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
 bad = 0
@@ -6889,6 +6923,7 @@ fi
 
 echo "== 5. the review document (AGORA-1012)"
 R="$TMP/report"; mkdir -p "$R"
+if part A; then   # (to the next `if part`)
 # an accepted bundle: deterministic, both languages, the three blocks, the ledger, how to check
 if "$C" report "$B" > "$R/a.md" 2> "$R/a.err" && "$C" report "$B" > "$R/b.md" && cmp -s "$R/a.md" "$R/b.md" \
     && grep -q '^# Certificate review: ' "$R/a.md" \
@@ -6930,11 +6965,16 @@ if "$C" report "$CC/cond_refused.cert" > "$R/ref.md" 2> /dev/null \
     && ! grep -qF '** (proved' "$R/ref.md" && ! grep -qF '** (validated' "$R/ref.md" && ! grep -qF '** (assumed' "$R/ref.md"; then
     ok "a refused bundle's report claims nothing above open"
 else bad "a refused bundle's report claims nothing above open"; sed 's/^/        /' "$R/ref.md"; fi
+fi
+
+if part C; then   # (to the next `if part`)
 # a bundle with --model: F.model proved appears in What it does
 if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.model** (proved' "$R/fm.md"; then
     ok "a bundle with --model reports F.model proved"
 else bad "a bundle with --model reports F.model proved"; fi
+fi
 
+if part A; then   # (to the next `if part`)
 echo "== 5y. the verdict and Cert.elab in parts (AGORA-1632)"
 # A large program's checks are several theorems, each about a range of its
 # functions. tests/parts_unit.nu states small bundles so, a part every 200
@@ -6984,7 +7024,9 @@ EOFP
     if [ -z "$bad5" ] && [ "$npt" -gt 5 ]; then ok "in parts, a term one function of which is not the words' is not proved, whichever function ($npt terms)"
     else bad "in parts, a term one function of which is not the words' is not proved:$bad5"; fi
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
+fi
 
+if part C; then   # (to the next `if part`)
 echo "== 5z. a lent parameter changed in place (AGORA-1316)"
 MK="$TMP/marks"; mkdir -p "$MK"
 # A payload handed to a function that pushes into it: its parameter is
@@ -7143,7 +7185,9 @@ env -u LEAN LAKE=no-such-lake "$C" certify "$MK/nolean.nu" "${CA[@]}" --lean no-
 if [ "$nrc" = 1 ] && grep -q 'needs Lean 4 .*elan' "$MK/nolean.out" && [ ! -f "$MK/nolean.cert/Claims.lean" ]; then
     ok "no Lean on the machine: certify says what to install"
 else bad "no Lean on the machine: certify says what to install (rc $nrc)"; head -4 "$MK/nolean.out" | sed 's/^/        /'; fi
+fi
 
+if part A; then   # (to the next `if part`)
 echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
 G="$TMP/graph"; mkdir -p "$G"
 TB="$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert"
@@ -7180,6 +7224,7 @@ sys.exit(1 if not sp else 0)
 EOF5
 then ok "a threaded bundle's graph.json records its spawns"
 else bad "a threaded bundle's graph.json records its spawns"; fi
+fi
 
 echo
 echo "nurl-cert: $pass passed, $fail failed"

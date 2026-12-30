@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.2] — 2026-12-30
+
+### Performance
+
+- **A long statement is read in proportion to its length** (AGORA-2080). Each comma and parenthesis measured all of the statement before it.
+
 ## [0.4.1] — 2026-12-29
 
 ### Fixed
