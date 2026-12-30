@@ -1321,8 +1321,7 @@ jobs:
       - name: no `unsafe` that guards nothing
         # An `unsafe` turns the ownership rules off for a whole body. nurlc
         # warns about one whose body needs none of it; here it is an error
-        # over the first-party tree (packages/ in their own workflows).
-        # 15 s.
+        # over the first-party tree, packages/ too.
         run: ./tools/check_idle_unsafe.sh
 
       - name: the code the compiler does not check only shrinks
