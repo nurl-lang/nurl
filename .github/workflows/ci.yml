@@ -633,11 +633,11 @@ jobs:
         run: |
           asked=true
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             n="$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" | jq .total_count || echo 0)"
             [ "${n:-0}" = 0 ] || asked=false
-          elif [ "$EVENT" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+          elif [ "$EVENT" = pull_request ] && files="$(git diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
             # (as `changes` has it: nothing is compiled for these)
             grep -qvE '^(webdocs/|formal/|changes/|CHANGELOG\.md$)' <<< "$files" || asked=false
           fi

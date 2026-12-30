@@ -5,7 +5,7 @@
 # Twenty jobs of a run need the same compiler, and each took two minutes to
 # build it. One builds it now, and they take its products: everything git
 # ignores under build/ and stdlib/, the generated probe table and the `nurlc`
-# at the root, without the stages and the logs. Five megabytes.
+# at the root, without the bootstrap's stages and the logs. Six megabytes.
 #
 # The archive names the tree it was built from (the commit's tree id), and
 # `unpack` refuses it over any other. Unpacked files get the time of now: they
@@ -20,7 +20,7 @@ case "$1" in
         [ -x build/nurlc ] || { echo "ci_toolchain: no build/nurlc: run ./build.sh first" >&2; exit 1; }
         echo "$tree" > build/toolchain.tree
         git -c safe.directory='*' ls-files -z --others --ignored --exclude-standard -- build stdlib formal/corpus nurlc \
-            | grep -zvE '^build/logs/|^build/nurlc_(self|lastgood)|^build/nurlc?[a-z]*\.ll$' \
+            | grep -zvE '^build/logs/|^build/nurlc_(self|lastgood)' \
             | tar --null -T - --zstd -cf "$2"
         echo "ci_toolchain: packed $(tar --zstd -tf "$2" | wc -l) files, $(( $(wc -c < "$2") / 1024 )) KB, tree $tree" ;;
     unpack)

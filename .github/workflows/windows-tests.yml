@@ -80,7 +80,7 @@ jobs:
           files=""
           if [ -n "$BASE" ]; then
             git fetch -q --no-tags --depth=1 origin "$BASE" || true
-            files="$(git diff --name-only "$BASE" HEAD || true)"
+            files="$(git diff --no-renames --name-only "$BASE" HEAD || true)"
             # (as ci.yml's `code`: nothing is built from these)
             if [ -n "$files" ] && ! grep -qvE '^(webdocs/|formal/|changes/|CHANGELOG\.md$)' <<< "$files"; then code=false; fi
           fi
@@ -360,10 +360,12 @@ jobs:
 
   # The one check over the three jobs, for main to require: it is skipped
   # exactly when they are, and fails unless each of them passed.
+  # (`!cancelled()`, not `always()`: in a run that a newer one replaced it would
+  # fail, and a failed check of the old run goes on holding the pull request.)
   windows-result:
     name: windows gate
     needs: [changes, windows, windows-corpus, windows-installer]
-    if: ${{ always() && !inputs.update_goldens && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && !inputs.update_goldens && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
