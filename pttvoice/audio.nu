@@ -43,9 +43,9 @@ $ `stdlib/core/vec.nu`
 // there is none (headless).
 : AudioPcm { * u pcm b ok }
 
-// SAFETY: `pcm` is open while `ok` holds: only __aud_open makes an AudioPcm,
-// and it has one owner.
 % Drop AudioPcm {
+    // SAFETY: `pcm` is open while `ok` holds: only __aud_open makes an
+    // AudioPcm, and it has one owner.
     unsafe @ drop AudioPcm self → v {
         ? . self ok { ( snd_pcm_drain . self pcm ) ( snd_pcm_close . self pcm ) } {}
     }

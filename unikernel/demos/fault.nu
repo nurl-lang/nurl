@@ -29,6 +29,8 @@ $ `stdlib/core/vec.nu`
 
 : NullTarget { i word }
 
+// SAFETY: none, and that is the demo: the address is whatever the command line
+// said, and the machine is to report the fault.
 unsafe @ __touch i addr → i {
     : *NullTarget p # *NullTarget addr
     = . p word 1
