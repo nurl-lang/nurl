@@ -2983,13 +2983,12 @@ fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %Str
 # member is kept, so the second hand-on fails on it
 fo a_handed_on_literal_nested_and_handed_on_again d9 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/ && !c++) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %nn = insertvalue %Nest zeroinitializer, %Pair " a ", 0"; print "  %tn = call i64 @__nurl_fn.takenest(%Nest %nn)" }'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
-# flag (its first store hands the value on; the field's old value is not
-# released, which the model does not follow), validated; the second store
-# hands on what the frame no longer holds
+# flag (its first store hands the value on, over the field's old value, which is
+# released first: AGORA-2172), validated; the second store hands on what the
+# frame no longer holds
 awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
   { if (m && $0 ~ /= alloca %String$/) { print; print "  %rf = alloca i1"; next }
     if (m && $0 ~ /^  store %String %\.s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %rf"; slot = $NF; next }
-    if (m && $0 ~ /call void @__dropifv_String\(i1 true, %String %r[0-9]+\)/) next
     if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/) { print "  store i1 0, i1* %rf"; print; next }
     if (m && $0 ~ /^  ret void/) { print "  %rl = load i1, i1* %rf"; print "  call void @__dropif_String(i1 %rl, ptr " slot ")" }
     print }
