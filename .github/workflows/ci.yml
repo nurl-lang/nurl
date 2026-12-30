@@ -313,7 +313,7 @@ jobs:
             git fetch --no-tags --depth=1 origin "$BASE" || true
             touched="$(python3 tools/ci_touches.py --base "$BASE" 'unikernel/**' 'compiler/**' 'stdlib/**' \
               nurl.sh build.sh 'tools/nurlpkg/**' 'packages/swarm-mcp/**' 'packages/nwasm/**' 'packages/wasmbuilder/**' \
-              tools/ci_touches.py tools/ci_toolchain.sh '.github/actions/toolchain/**' .github/workflows/ci.yml)"
+              tools/ci_touches.py tools/ci_toolchain.sh '.github/actions/toolchain/**' '.github/actions/test-objects/**' .github/workflows/ci.yml)"
           fi
           echo "touched=$touched" | tee -a "$GITHUB_OUTPUT"
       # The PR's labels as they are now: a ci:full added after this run's
@@ -774,6 +774,11 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: linux
+          step: take
+
       - name: ./build.sh (stage1 ≡ stage2 fixed point + run_tests.sh)
         # build.sh itself prints the final line "BUILD SUCCESS &
         # TESTS PASSED" only when the bootstrap fixed point holds
@@ -789,6 +794,12 @@ jobs:
         run: |
           ./build.sh --no-tests --quick
           NURL_TEST_SHARD=2-3/3 ./compiler/tests/run_tests.sh
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: linux
+          step: keep
+          shard: ${{ matrix.shard }}
 
       - name: Named types defined before they are parameters (LLVM 23)
         # LLVM 18 resolves a forward reference to a named struct anywhere
@@ -1085,6 +1096,11 @@ jobs:
         # Half a file, a whole one, one too long (HTTP 416): against a server
         # of the test's own, no network (AGORA-1567). 15 s.
         run: python3 packages/hub/tests/resume_test.py
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: linux
+          step: take
 
       - name: file, pipe and process tests while the kernel gives its rare answers
         # A part of a read or a write, a call a signal interrupted
@@ -1840,6 +1856,11 @@ jobs:
 
       - uses: ./.github/actions/toolchain
 
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: nolibc
+          step: take
+
       - name: The corpus, with no libc at all
         # A FAIL here is a nolibc or runtime_bare bug: the program
         # linked and ran and disagreed with the golden the hosted build
@@ -1849,6 +1870,12 @@ jobs:
         env:
           NOLIBC_SHARD: ${{ matrix.shard }}/3
         run: ./unikernel/run_nolibc_tests.sh
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: nolibc
+          step: keep
+          shard: ${{ matrix.shard }}
 
       - name: Fetch cloud-hypervisor (the other PVH loader)
         if: matrix.shard == 1
@@ -2068,6 +2095,11 @@ jobs:
       - name: The packages the VM installs
         run: python3 tools/ci_freebsd_pkgs.py FreeBSD:14:amd64 build/freebsd-pkgs bash pkgconf sqlite3 llvm23
 
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: freebsd
+          step: take
+
       - name: Build + bootstrap + test on FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
@@ -2098,6 +2130,7 @@ jobs:
             want="$(sed -n 's/^LLVM_VERSION=//p' tools/install-llvm.sh)"
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
+            export NURL_TEST_OBJECTS="$PWD/build/test-objects"
             case "${{ matrix.shard }}" in
               1) ./build.sh --quick --no-corpus
                  NURL_TEST_SHARD=1/25 ./compiler/tests/run_tests.sh ;;
@@ -2109,6 +2142,12 @@ jobs:
               4) ./build.sh --no-tests --quick
                  NURL_TEST_SHARD=17-25/25 ./compiler/tests/run_tests.sh ;;
             esac
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: freebsd
+          step: keep
+          shard: ${{ matrix.shard }}
 
   freebsd-result:
     name: FreeBSD (build + bootstrap fixed point + tests, in a VM)
@@ -2388,6 +2427,11 @@ jobs:
         with:
           name: toolchain-san
 
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: san
+          step: take
+
       - name: ASan + UBSan + LSan corpus
         # The whole corpus, leak check on (run_san_tests.sh's default):
         # a leak fails like a use-after-free does. This replaced a curated
@@ -2407,6 +2451,12 @@ jobs:
         env:
           NURL_SAN_SHARD: ${{ matrix.shard }}/6
         run: ./compiler/tests/run_san_tests.sh
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: san
+          step: keep
+          shard: ${{ matrix.shard }}
 
   sanitizers-corpus-result:
     name: ASan + UBSan + LSan corpus
@@ -2433,6 +2483,57 @@ jobs:
         run: |
           echo "changes=$CHANGES sanitizers-corpus=$SHARDS"
           [ "$CHANGES" = success ] && [ "$SHARDS" = success ]
+
+  # The objects of the corpus's slow programs (.github/actions/test-objects),
+  # from the queue's run of this commit to main's cache, where every later run
+  # reads them. Nothing else saves them, so what a run reads was made by one
+  # that main took. A kind the group did not run leaves none, and the last ones stay.
+  test-objects:
+    name: keep the corpus's objects (${{ matrix.kind }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [linux, san, nolibc, freebsd]
+    steps:
+      - name: The queue's run of this commit
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')"
+          n=0
+          [ -z "$id" ] || n="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name | startswith("test-objects-${{ matrix.kind }}-"))] | length')"
+          { echo "id=$id"; echo "n=$n"; } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.run.outputs.n != '0'
+        env:
+          NODE_OPTIONS: --no-deprecation
+        with:
+          pattern: test-objects-${{ matrix.kind }}-*
+          path: new
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Together, under the name of what they are
+        id: all
+        if: steps.run.outputs.n != '0'
+        run: |
+          mkdir -p build/test-objects
+          find new -name '*.tar' -exec tar -xf {} -C build/test-objects \;
+          du -sh build/test-objects
+          echo "sum=$(ls build/test-objects | sha256sum | cut -c1-40)" | tee -a "$GITHUB_OUTPUT"
+      # (the same objects as before: the key is taken, and nothing is saved)
+      - uses: actions/cache/save@v6
+        if: steps.run.outputs.n != '0'
+        with:
+          path: build/test-objects
+          key: test-objects-${{ matrix.kind }}-${{ steps.all.outputs.sum }}
 
   webdocs-build:
     name: web docs build (fumadocs)
