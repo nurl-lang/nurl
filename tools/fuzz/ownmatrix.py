@@ -52,6 +52,7 @@ import collections
 import copy
 import concurrent.futures as cf
 import functools
+import hashlib
 import itertools
 import os
 import random
@@ -620,17 +621,24 @@ KIND = re.compile(r'(heap-use-after-free|double-free|attempting free|heap-buffer
 
 
 class Runner:
-    def __init__(self, nurlc, root, tmp, opt):
+    """`seen`: what became of the programs of a module, by the module's text.
+    The base's runner reads what this checkout's wrote: a module that both
+    compilers make is linked and run once. The two texts are the same only where
+    no path tells them apart, so the library is `.` and a file is named after
+    what it holds."""
+
+    def __init__(self, nurlc, root, tmp, opt, seen=None):
         self.nurlc, self.root, self.tmp, self.opt = nurlc, root, tmp, opt
-        self.env = dict(os.environ, NURL_STDLIB=root)
-        self.n = itertools.count()
+        self.env = dict(os.environ, NURL_STDLIB='.')
+        self.seen = {} if seen is None else seen
+        self.reused = 0
 
     def compile(self, src):
-        f = os.path.join(self.tmp, f'm{next(self.n)}.nu')
+        f = os.path.join(self.tmp, f'm{hashlib.sha256(src.encode()).hexdigest()[:24]}.nu')
         with open(f, 'w') as h:
             h.write(src)
         try:
-            p = subprocess.run([self.nurlc, '--sanitize-address', f], capture_output=True, env=self.env, timeout=300)
+            p = subprocess.run([self.nurlc, '--sanitize-address', f], capture_output=True, env=self.env, cwd=self.root, timeout=300)
         except subprocess.TimeoutExpired:
             return f, None, b'', 'timeout'
         return f, p.returncode, p.stdout, p.stderr.decode('utf8', 'replace')
@@ -666,6 +674,12 @@ class Runner:
         if not cells:
             return [(c, *v) for c, v in res.items()]
         b = f[:-3]
+        text = hashlib.sha256(ll).digest()
+        if text in self.seen:
+            os.unlink(f)
+            self.reused += len(cells)
+            res.update(zip(cells, self.seen[text]))
+            return [(c, *v) for c, v in res.items()]
         with open(b + '.ll', 'wb') as h:
             h.write(ll)
         # (llvm-as first: clang does not run the verifier over a module it
@@ -689,6 +703,7 @@ class Runner:
         for i, c in enumerate(cells):
             res[c] = self.run(b, i, c, want[i])
         os.unlink(b)
+        self.seen[text] = [res[c] for c in cells]
         return [(c, *v) for c, v in res.items()]
 
     def run(self, b, i, cell, want):
@@ -826,7 +841,10 @@ def main():
                 for n, (v, d) in sorted(mine.items()):
                     out.write(f'{n}\t{v}\t{d}\n')
         base = building.result() if building else None
-        theirs = run_all(Runner(os.path.join(base, 'build', 'nurlc'), base, tmp, a.opt), cells, a) if base else {}
+        theirs, again = {}, None
+        if base:
+            again = Runner(os.path.join(base, 'build', 'nurlc'), base, tmp, a.opt, run.seen if same_runtime(a.base) else None)
+            theirs = run_all(again, cells, a)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         if a.base:
@@ -849,6 +867,7 @@ def main():
         print(f'… {len(fails) - 200} more (--tsv FILE writes them all)')
     print(f'ownmatrix: {len(mine)} programs: ' + ', '.join(f'{n} {v}' for v, n in count.most_common()))
     if base:
+        print(f'{again.reused} programs are the same module by both compilers, and ran once')
         print(f'against {a.base}: {len(fails)} right there and wrong here, {fixed} the other way, {len(refused)} newly refused')
     elif fails:
         print(f'{len(fails)} to act on')
@@ -893,6 +912,11 @@ def ensure_san(root):
         sys.exit('ownmatrix.py: no sanitizer build here:\n' + (p.stdout + p.stderr).decode('utf8', 'replace')[-800:])
 
 
+def same_runtime(ref):
+    """Is the runtime that a program links with the one of `ref`?"""
+    return not subprocess.run(['git', '-C', ROOT, 'diff', '--quiet', ref, '--', 'stdlib/*.c', 'stdlib/*.h'], capture_output=True).returncode
+
+
 def base_root(ref, tmp):
     """A checkout of `ref` with its compiler, built from its own snapshot: a
     program this checkout refuses may be one the base's compiler has in it."""
@@ -913,7 +937,8 @@ def base_root(ref, tmp):
     link('-O0', os.path.join(d, 'compiler', 'nurlc_lastgood.ll'), first)
     with open(ll, 'wb') as f:
         sh(first, os.path.join(d, 'compiler', 'nurlc.nu'), stdout=f, env=dict(os.environ, NURL_STDLIB=d))
-    link('-O1', ll, os.path.join(d, 'build', 'nurlc'))
+    # (-O1 takes one clang 78 s, and what it compiles here less than that)
+    link('-O0', ll, os.path.join(d, 'build', 'nurlc'))
     sh('clang', '-O1', '-g', '-fsanitize=address,undefined', '-DNURL_HAVE_SQLITE3', '-c', os.path.join(d, 'stdlib', 'runtime.c'),
        '-o', os.path.join(d, 'stdlib', 'runtime_san.o'))
     return d
