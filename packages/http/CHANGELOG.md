@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.11] — 2026-12-30
+
+Requires NURL 0.107.0.
+
+### Changed
+
+- The HTTP/3 server has its UDP socket to itself and closes it as it goes, as NURL 0.107.0 asks.
+
 ## [0.7.10] — unreleased
 
 Requires the NURL with std/net's transport seam (`tcp_listener_over`, stdlib/std/net_sim.nu).

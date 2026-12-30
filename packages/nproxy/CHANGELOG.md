@@ -14,6 +14,13 @@ Requires NURL 0.107.0.
 ### Changed
 
 - The spans of a request are reached by `trace_async_ref`, as NURL 0.107.0 asks.
+- An HTTP/3 loop has its UDP socket to itself, as NURL 0.107.0 asks.
+
+### Fixed
+
+- With several HTTP/3 loops on one address, a loop could be handed a datagram by
+  one already running while it was still being set up: it then used a waker that
+  was just being freed.
 
 ## [0.4.2] — 2026-12-29
 

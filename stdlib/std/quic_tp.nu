@@ -82,6 +82,12 @@ $ `stdlib/core/rcbox.nu`
 
 @ QuicTp_drop sink QuicTp h → v {}
 
+// The same parameters, changed apart from `t`'s from here on.
+@ quic_tp_copy QuicTp t → QuicTp {
+    ? ! ( quic_tp_ok t ) { ^ ( QuicTp_share t ) } {}
+    ^ @ QuicTp { ( shared_new [QuicTpImpl] ( mem_dup . # *( RcBox QuicTpImpl ) ( shared_addr [QuicTpImpl] . t ctl ) value ) ) }
+}
+
 // The state in place. The null QuicTp quic_tp_decode refuses with holds
 // none: every accessor stops here with a panic rather than read through
 // it (safe code tests for it with quic_tp_ok).

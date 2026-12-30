@@ -68,7 +68,7 @@
 // kept. A real client comes back with the Retry's token, one round trip
 // later, and gets its connection.
 //
-//   ( quic_server_set_retry_at s n )      → v   before quic_server_run: that many (0: always a Retry)
+//   ( quic_server_set_retry_at s n )      → v   that many (0: always a Retry)
 //   ( quic_server_retried s )             → i   Retry packets sent so far, from anywhere
 
 $ `stdlib/core/vec.nu`
@@ -121,7 +121,7 @@ $ `stdlib/std/waker.nu`
     Atomic running  // 0 not yet run · 1 the loop runs · 2 stopped
     Atomic accepted
     i rejected
-    i retry_at  // quic_server_set_retry_at's
+    Atomic retry_at  // quic_server_set_retry_at's
     i unproven  // connections whose peer has not proved its address yet
     Atomic retried
     HmacSha256 token_key  // of this server's Retry tokens
@@ -135,7 +135,8 @@ $ `stdlib/std/waker.nu`
     i all_asked  // quic_server_post_all calls so far: every connection gets a turn
     i all_taken  // …the last of them the loop has taken up
     i all_done  // …the last of them whose turns it has run
-    // steering (quic_server_steer): this loop's index among `steer`'s, -1 alone
+    // steering (quic_server_steer): this loop's index among `steer`'s, -1
+    // alone. Set under `pm` while `running` is 0, the loop's from then on.
     i idx
     QuicSteer steer
     ( Vec u ) tx  // the datagram being sent (__qs_pump), its buffer kept
@@ -151,14 +152,13 @@ $ `stdlib/std/waker.nu`
 : QuicInboxImpl {
     Mutex m
     ( Vec u ) q
-    Waker w  // the owning loop's
+    Waker w  // the owning loop's, set when that is steered: under `m` too
 }
 
 : QuicInbox { ( Shared QuicInboxImpl ) ctl }
 
-// Its copies are the loops' (one owns it, the others push to it); the
-// queue is reached only under its mutex. An assertion, not a proof
-// (stdlib/core/marker.nu).
+// SAFETY: `q` and `w` are read and changed under `m` (one loop owns the inbox,
+// the others push to it). Not derived: both lie behind an address.
 % Sync QuicInbox {}
 
 @ QuicInbox_share QuicInbox h → QuicInbox { ^ @ QuicInbox { ( shared_clone [QuicInboxImpl] . h ctl ) } }
@@ -174,6 +174,8 @@ $ `stdlib/std/waker.nu`
 // loop holds the steer, so nothing holds itself.
 : QuicSteer { ( Shared QuicSteerImpl ) ctl }
 
+// SAFETY: the list of inboxes stays as made, each of them Sync itself, and
+// `forwarded` is an Atomic. Not derived: both lie behind an address.
 % Sync QuicSteer {}
 
 @ QuicSteer_share QuicSteer h → QuicSteer { ^ @ QuicSteer { ( shared_clone [QuicSteerImpl] . h ctl ) } }
@@ -209,14 +211,25 @@ $ `stdlib/std/waker.nu`
 // Loop `idx` of `g`: its connection IDs start with `idx`, datagrams for
 // the others go to them, and theirs for it come in through its inbox
 // (whose Waker is the one its socket waits beside). Before
-// quic_server_run.
+// quic_server_run: it panics once the loop runs. The other loops of `g` may be
+// running already.
 @ quic_server_steer QuicServer s__h QuicSteer g i idx → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
     ? | < idx 0 >= idx ( __qsteer_n g ) { ^ } {}
-    = . s idx idx
-    = . s steer ( QuicSteer_share g )
+    ( mutex_lock . s pm )
+    : i state ( atomic_load . s running )
+    ? == state 0 {
+        = . s idx idx
+        = . s steer ( QuicSteer_share g )
+    } {}
+    ( mutex_unlock . s pm )
+    ? == state 1 { ( nurl_panic `quic_server_steer: the server runs already` ) } {}
+    ? != state 0 { ^ } {}
     : *QuicInboxImpl b ( __qsteer_box g idx )
-    = . b w ( Waker_share . s w )
+    : Waker mine ( Waker_share . s w )
+    ( mutex_lock . b m )
+    : Waker _was ( mem_replace [Waker] . b w mine )
+    ( mutex_unlock . b m )
 }
 
 // Hand a datagram to loop `k` (lock held there only for the push).
@@ -232,10 +245,11 @@ $ `stdlib/std/waker.nu`
         ( bytes_extend_bytes . b q from )
         ( bytes_extend_bytes . b q dgram )
     } {}
+    : Waker owner ( Waker_share . b w )
     ( mutex_unlock . b m )
     ? took {
         : i _f ( atomic_add . ( shared_ptr [QuicSteerImpl] . . s steer ctl ) forwarded 1 )
-        ( waker_wake . b w )
+        ( waker_wake owner )
     } {}
 }
 
@@ -260,13 +274,11 @@ $ `stdlib/std/waker.nu`
 // A QuicServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu).
 : QuicServer { ( Shared QuicServerImpl ) ctl }
 
-// Its copies are made to be used by several threads at once — the one
-// running the loop, another stopping it or reading its count. That is an
-// assertion, not a proof (stdlib/core/marker.nu). What backs it: the
-// loop's state (the socket, the connections, their table, the event
-// closure) is reached by the loop alone, and one loop runs at a time
-// (quic_server_run takes `running` from 0 to 1, or returns); what other
-// threads touch is Atomic.
+// SAFETY: the loop's state (the connections, their table, the socket, which
+// quic_server_new takes with every owner, `tp`, a copy, and `idx` and `steer`)
+// is reached by the loop alone once it runs, and it runs once: quic_server_run
+// takes `running` from 0 to 1. What other threads reach is Atomic, a Waker, or
+// under `pm`. Not derived: the state lies behind an address.
 % Sync QuicServer {}
 
 @ QuicServer_share QuicServer h → QuicServer { ^ @ QuicServer { ( shared_clone [QuicServerImpl] . h ctl ) } }
@@ -275,23 +287,25 @@ $ `stdlib/std/waker.nu`
 
 @ __QuicServer_ptr QuicServer h → *QuicServerImpl { ^ ( shared_ptr [QuicServerImpl] . h ctl ) }
 
-// `creds` and `tp` are shared with every connection, and the socket with
-// its caller (a share: the caller's stays its own); `on_event` is the
-// server's own copy.
-@ quic_server_new UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp ( @ v QuicConn i ) on_event → QuicServer {
+// The socket is the server's from here on: a copy of it left with the caller,
+// who would use it beside the loop, is a panic. `creds` stays shared, so that
+// its certificates can be renewed (quic_creds_set_sites); `tp` and `on_event`
+// are copies.
+@ quic_server_new sink UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp ( @ v QuicConn i ) on_event → QuicServer {
+    ( mem_send_check [UdpSocket] sock `quic_server_new` )
     : ( Shared QuicServerImpl ) s__box ( shared_zero [QuicServerImpl] )
     : *QuicServerImpl s ( shared_ptr [QuicServerImpl] s__box )
-    = . s sock ( UdpSocket_share sock )
+    = . s sock sock
     = . s creds ( QuicCreds_share creds )
     = . s alpn_prefs ( bytes_slice alpn_prefs 0 ( vec_len [u] alpn_prefs ) )
-    = . s tp ( QuicTp_share tp )
+    = . s tp ( quic_tp_copy tp )
     = . s on_event on_event
     = . s by_cid ( map_new [i QuicConn] )
     = . s conns ( vec_new [QsSlot] )
     = . s running ( atomic_new 0 )
     = . s accepted ( atomic_new 0 )
     = . s rejected 0
-    = . s retry_at QUIC_RETRY_AT
+    = . s retry_at ( atomic_new QUIC_RETRY_AT )
     = . s unproven 0
     = . s retried ( atomic_new 0 )
     = . s token_key ( hmac_sha256_key ( rand_bytes 32 ) )
@@ -431,7 +445,7 @@ $ `stdlib/std/waker.nu`
 
 @ quic_server_set_retry_at QuicServer s__h i n → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
-    = . s retry_at n
+    ( atomic_store . s retry_at n )
 }
 
 @ quic_server_retried QuicServer s__h → i {
@@ -710,7 +724,7 @@ $ `stdlib/std/waker.nu`
             ? & & & == . h ptype 0 >= n 1200 >= ( vec_len [u] dcid ) 8 < ( vec_len [QsSlot] . s conns ) QUIC_MAX_CONNS {
                 : ?( Vec u ) first ( _quic_token_open . s token_key from dcid ( quic_hdr_token h dgram ) now )
                 : b proved ?? first { T _ → T F _ → F }
-                ? && ! proved >= . s unproven . s retry_at {
+                ? && ! proved >= . s unproven ( atomic_load . s retry_at ) {
                     ( __qs_retry s h dgram dcid from now )
                     ^
                 } {}
@@ -767,7 +781,11 @@ $ `stdlib/std/waker.nu`
 
 @ quic_server_run QuicServer s__h → v {
     : ~ * QuicServerImpl s ( __QuicServer_ptr s__h )
-    ? ! ( atomic_cas . s running 0 1 ) { ^ } {}
+    // (Under `pm`, as quic_server_steer: what that sets is whole by now.)
+    ( mutex_lock . s pm )
+    : b first_run ( atomic_cas . s running 0 1 )
+    ( mutex_unlock . s pm )
+    ? ! first_run { ^ } {}
     : ( Vec u ) buf ( vec_with_cap [u] 65536 )
     : ( Vec u ) from ( udp_addr_new )
     ~ == ( atomic_load . s running ) 1 {

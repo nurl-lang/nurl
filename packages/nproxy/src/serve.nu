@@ -461,8 +461,8 @@ $ `stdlib/std/udp.nu`
 // QUIC loops, and given new certificates when they are renewed.
 : H3Creds { i li QuicCreds creds }
 
-// One QUIC loop of TLS listener `li` on `sock`.
-@ __sv_h3 ( Arc Rt ) a i li UdpSocket sock QuicCreds creds → !H3Server String {
+// One QUIC loop of TLS listener `li` on `sock`, which it takes.
+@ __sv_h3 ( Arc Rt ) a i li sink UdpSocket sock QuicCreds creds → !H3Server String {
     : Rt rt ( arc_get [Rt] a )
     : ( Arc Rt ) a2 ( arc_clone [Rt] a )
     : SsHandler hd ( ssh_new \ ServerStream st → v { ( __sv_mux_stream a2 ( vec_new [u] ) T li 3 st ) } )
@@ -723,7 +723,8 @@ $ `stdlib/std/udp.nu`
             : QuicSteer g ( quic_steer_new n3 )
             : ~ i k3 0
             ~ < k3 n3 {
-                : H3Server srv ?? ( __sv_h3 a q ( vec_at [UdpSocket] socks k3 ) creds ) { T x → x F m → { ^ @ !v String { F m } } }
+                : UdpSocket sock ?? ( vec_pop [UdpSocket] socks ) { T x → x F → ( udp_socket_none ) }
+                : H3Server srv ?? ( __sv_h3 a q sock creds ) { T x → x F m → { ^ @ !v String { F m } } }
                 ? > n3 1 { ( http3_server_steer srv g k3 ) } {}
                 ( atomic_add . . rt0 drain h3_wait 1 )
                 : H3Server srv2 ( H3Server_share srv )

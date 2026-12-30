@@ -54,8 +54,8 @@ $ `stdlib/std/atomic.nu`
     i smode
     SsHandler hd
     i cap
-    i header_ms  // streaming mode: a request head is whole within this (0: no bound)
-    b ext_connect  // streaming mode: extended CONNECT offered (http3_server_set_ext_connect)
+    Atomic header_ms  // streaming mode: a request head is whole within this (0: no bound)
+    Atomic ext_connect  // 1: streaming mode: extended CONNECT offered (http3_server_set_ext_connect)
 }
 
 // An H3Server is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -63,11 +63,10 @@ $ `stdlib/std/atomic.nu`
 // server, and the last owner releases the listener and its connections.
 : H3Server { ( Shared H3ServerImpl ) ctl }
 
-// Its copies are made to be used by several threads at once — the one
-// running it, another draining or stopping it. That is an assertion, not
-// a proof (stdlib/core/marker.nu). What backs it: the connection table
-// and the handler are reached by the QUIC loop alone (__h3s_event), one
-// loop at a time (QuicServer, itself Sync); `draining` is an Atomic.
+// SAFETY: the connection table is reached by the QUIC loop alone (__h3s_event),
+// which runs once (QuicServer, itself Sync); what other threads set or read is
+// Atomic; the handler and the rest stay as made, before the handle exists. Not
+// derived: the state lies behind an address.
 % Sync H3Server {}
 
 @ H3Server_share H3Server h → H3Server { ^ @ H3Server { ( shared_clone [H3ServerImpl] . h ctl ) } }
@@ -98,8 +97,8 @@ $ `stdlib/std/atomic.nu`
             : QuicServer qs ( QuicServer_share . s qs )
             : i ck ( quic_server_conn_key qc )
             : SsQueue q ( ssq_new_poke \ → v { ( quic_server_post qs ck ) } )
-            : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap . s ext_connect )
-            ( h3_conn_set_header_ms h . s header_ms )
+            : H3Conn h ( h3_conn_new_streams qc . s body_max ( SsHandler_share . s hd ) q . s cap != 0 ( atomic_load . s ext_connect ) )
+            ( h3_conn_set_header_ms h ( atomic_load . s header_ms ) )
             ? != 0 ( atomic_load . s draining ) { ( h3_conn_goaway h ) } {}
             ( __h3s_map_set . s h3s key h )
             ^
@@ -163,7 +162,8 @@ $ `stdlib/std/atomic.nu`
     : i _o ( atomic_add . s goaway_left ( h3_conn_drain_note h F ) )
 }
 
-@ http3_server_new UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp ( @ HttpResponse HttpRequest ) handler i body_max → H3Server {
+// The socket is the server's from here on (quic_server_new).
+@ http3_server_new sink UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp ( @ HttpResponse HttpRequest ) handler i body_max → H3Server {
     : ( Shared H3ServerImpl ) s__box ( shared_zero [H3ServerImpl] )
     : *H3ServerImpl s ( shared_ptr [H3ServerImpl] s__box )
     = . s h3s ( map_new [i H3Conn] )
@@ -171,6 +171,8 @@ $ `stdlib/std/atomic.nu`
     = . s body_max body_max
     = . s draining ( atomic_new 0 )
     = . s goaway_left ( atomic_new 0 )
+    = . s header_ms ( atomic_new 0 )
+    = . s ext_connect ( atomic_new 0 )
     // The listener's event closure points back at this server without
     // owning it: the server owns the listener, which owns the closure.
     : ( @ v QuicConn i ) ev \ QuicConn qc i e → v { ( __h3s_event s qc e ) }
@@ -184,7 +186,7 @@ $ `stdlib/std/atomic.nu`
 // the answer written as it is made — so one slow request holds no other
 // back, on its connection or the listener. `cap`: the body bytes a
 // stream holds either way before its peer or its handler waits.
-@ http3_server_new_streams UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp sink SsHandler hd i body_max i cap → H3Server {
+@ http3_server_new_streams sink UdpSocket sock QuicCreds creds ( Vec u ) alpn_prefs QuicTp tp sink SsHandler hd i body_max i cap → H3Server {
     : ( Shared H3ServerImpl ) s__box ( shared_zero [H3ServerImpl] )
     : *H3ServerImpl s ( shared_ptr [H3ServerImpl] s__box )
     = . s h3s ( map_new [i H3Conn] )
@@ -192,6 +194,8 @@ $ `stdlib/std/atomic.nu`
     = . s body_max body_max
     = . s draining ( atomic_new 0 )
     = . s goaway_left ( atomic_new 0 )
+    = . s header_ms ( atomic_new 0 )
+    = . s ext_connect ( atomic_new 0 )
     = . s smode 1
     = . s hd hd
     = . s cap cap
@@ -202,20 +206,20 @@ $ `stdlib/std/atomic.nu`
 
 // Streaming mode: a request's head must be whole within `ms` of its first
 // byte (0, the default: no bound but QUIC's idle timeout), or the stream
-// is refused (H3_REQUEST_INCOMPLETE). Set before http3_server_run.
+// is refused (H3_REQUEST_INCOMPLETE). For the connections that come after.
 @ http3_server_set_header_ms H3Server s__h i ms → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
-    = . s header_ms ms
+    ( atomic_store . s header_ms ms )
 }
 
 // Streaming mode: offer extended CONNECT (RFC 9220, a WebSocket over a
 // request stream). The handler then gets such a request — `:method
 // CONNECT` with `:protocol` — and opens the tunnel by answering it with a
-// 2xx; the stream's DATA is the tunnel's both ways from then on. Set
-// before http3_server_run.
+// 2xx; the stream's DATA is the tunnel's both ways from then on. For the
+// connections that come after.
 @ http3_server_set_ext_connect H3Server s__h b on → v {
     : *H3ServerImpl s ( __H3Server_ptr s__h )
-    = . s ext_connect on
+    ( atomic_store . s ext_connect ? on 1 0 )
 }
 
 // One of several loops on one address, each with a UDP socket of its own
