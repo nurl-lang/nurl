@@ -14,7 +14,12 @@
 //   CUDA_SIM_COUNT     say at the end what was never released
 //   CUDA_SIM_NO_REGISTER  memory of the program's own cannot be locked
 //   CUDA_SIM_FAIL_COPY the n-th asynchronous copy is refused (never)
+//   CUDA_SIM_BREAK     a device that fails: from the refused copy on ("copy") a
+//                      wait for its stream, or from the first launch of a kernel
+//                      with this in its name on every wait for its context's
+//                      streams, answers an error at once. The work goes on.
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -29,8 +34,10 @@
 #include <mutex>
 #include <set>
 #include <signal.h>
+#include <spawn.h>
 #include <string>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -53,11 +60,12 @@ struct Op {
     std::function<void()> run;
     std::vector<i64> names;     // addresses a kernel was given
     uintptr_t lo = 0, hi = 0;   // host bytes a copy touches
+    struct Module *mod = nullptr;
 };
-struct Stream { Ctx *ctx; std::deque<Op> q; bool busy = false; bool capturing = false; std::vector<Op> graph; };
-struct Ctx { int dev; int refs = 0; bool alive = true; std::vector<Stream *> streams; };
+struct Stream { Ctx *ctx; std::deque<Op> q; bool busy = false; bool capturing = false; std::vector<Op> graph; bool broken = false; };
+struct Ctx { int dev; int refs = 0; bool alive = true; std::vector<Stream *> streams; bool broken = false; };
 struct Event { Ctx *ctx; i64 sent = 0; std::set<i64> over; bool is_over(i64 n) { return n == 0 || over.count(n); } double at = 0; bool dead = false; };
-struct Module { Ctx *ctx; void *so; bool dead = false; };
+struct Module { Ctx *ctx; void *so; std::string name; bool dead = false; };
 struct Fn { Module *m; void (*launch)(i64 *, i64, i64); int nargs; };
 struct Block { Ctx *ctx; size_t bytes, span; char *map; bool dead = false; };
 struct Graph { std::vector<Op> ops; bool dead = false; };
@@ -153,15 +161,21 @@ void check_pad(uintptr_t p, const Block &b) {
         if (c[k] != PAD) wrong("a write past the end of a block");
 }
 
-// Nothing under way may still use the page-locked memory [lo, hi).
-void let_go(uintptr_t lo, uintptr_t hi) {
+// Nothing under way may still use the memory [lo, hi).
+void let_go(const std::string &what, uintptr_t lo, uintptr_t hi) {
     for (auto *s : streams)
         for (auto &op : s->q) {
-            if (op.lo < hi && lo < op.hi) wrong("page-locked memory released under a copy");
+            if (op.lo < hi && lo < op.hi) wrong(what + " released under a copy");
             for (i64 a : op.names)
-                if (uintptr_t(a) >= lo && uintptr_t(a) < hi) wrong("page-locked memory released under a kernel that has it");
+                if (uintptr_t(a) >= lo && uintptr_t(a) < hi) wrong(what + " released under work that has it");
         }
 }
+
+// Is `s`, or its device, one that fails (CUDA_SIM_BREAK)?
+bool broken(Stream *s) { return s->broken || s->ctx->broken; }
+const char *breaks() { const char *v = getenv("CUDA_SIM_BREAK"); return v ? v : ""; }
+// (a kernel sent, by itself or in a graph)
+void sent(Stream *s, const Op &op) { if (op.mod && *breaks() && op.mod->name.find(breaks()) != std::string::npos) s->ctx->broken = true; }
 
 double now_ms() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
@@ -170,10 +184,11 @@ int copy_async(uintptr_t dst, uintptr_t src, size_t n, uintptr_t host, i64 st, u
     if (!cur) return 201;
     if (!on_device(dev, n)) return 1;
     static int fail = env_int("CUDA_SIM_FAIL_COPY", 0);
-    if (++copies == fail) { fprintf(stderr, "CUDA_SIM: copy %d refused\n", fail); return 1; }
+    if (++copies == fail) { fprintf(stderr, "CUDA_SIM: copy %d refused\n", fail); if (!strcmp(breaks(), "copy")) stream_of(st)->broken = true; return 1; }
     if (!pinned(host, n)) wrong("an asynchronous copy of memory that is not page-locked");
     Op op;
     op.lo = host; op.hi = host + n;
+    op.names = {i64(dev)};
     op.run = [=] {
         { Lock l2(mu); if (!pinned(host, n)) wrong("a copy into page-locked memory that is gone"); }
         memcpy(reinterpret_cast<void *>(dst), reinterpret_cast<void *>(src), n);
@@ -224,6 +239,9 @@ int cuDevicePrimaryCtxRelease_v2(int d) {
     Ctx *c = primary[d];
     if (!c) return 201;
     if (--c->refs > 0) return 0;
+    for (auto *s : c->streams)
+        for (auto &op : s->q)
+            if (!op.names.empty() || op.mod) wrong("a context released under its work");
     drain_ctx(l, c);
     c->alive = false;
     for (auto *s : c->streams) streams.erase(s);
@@ -236,7 +254,7 @@ int cuCtxCreate_v2() { return 801; }
 int cuCtxDestroy_v2() { return 801; }
 int cuCtxSetCurrent(Ctx *c) { Lock l(mu); if (c && (!ctxs.count(c) || !c->alive)) return 201; cur = c; return 0; }
 int cuCtxGetCurrent(Ctx **c) { *c = cur; return 0; }
-int cuCtxSynchronize() { Lock l(mu); if (!cur) return 201; if (capturing(cur)) return 900; drain_ctx(l, cur); return 0; }
+int cuCtxSynchronize() { Lock l(mu); if (!cur) return 201; if (capturing(cur)) return 900; if (cur->broken) return 999; drain_ctx(l, cur); return 0; }
 
 int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     Lock l(mu);
@@ -256,14 +274,14 @@ int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     blocks[*p] = Block{cur, n, span, m, false};
     return 0;
 }
-// (waits for the context's work, as the driver's does; the address is never
-// given out again)
+// (The driver's documentation does not say that it waits for the work that has
+// the memory: a program does. The address is never given out again.)
 int cuMemFree_v2(uintptr_t p) {
     Lock l(mu);
     auto it = blocks.find(p);
     if (it == blocks.end() || it->second.dead) wrong("a free of memory that is not there");
     if (it->second.ctx != cur) wrong("a free in another device's context");
-    drain_ctx(l, cur);
+    let_go("device memory", p, p + it->second.bytes);
     check_pad(p, it->second);
     it->second.dead = true;
     madvise(it->second.map, it->second.span, MADV_DONTNEED);
@@ -290,12 +308,15 @@ int cuMemcpyDtoD_v2(uintptr_t d, uintptr_t s, size_t n) {
     Lock l(mu);
     if (!cur) return 201;
     if (!on_device(d, n) || !on_device(s, n)) return 1;
+    // (its documentation promises nothing where the two overlap)
+    if (d < s + n && s < d + n) wrong("a device copy between ranges that overlap");
     send(cur->streams[0], Op{[=] { memmove(reinterpret_cast<void *>(d), reinterpret_cast<void *>(s), n); }, {i64(d), i64(s)}, 0, 0});
     return 0;
 }
 int cuMemcpyPeer(uintptr_t d, Ctx *dc, uintptr_t s, Ctx *sc, size_t n) {
     Lock l(mu);
     if (!ctxs.count(dc) || !ctxs.count(sc)) return 201;
+    if (d < s + n && s < d + n) wrong("a device copy between ranges that overlap");
     if ((home(d, n) != dc && !pinned(d, n)) || (home(s, n) != sc && !pinned(s, n))) return 1;
     drain_ctx(l, dc);
     drain_ctx(l, sc);
@@ -315,7 +336,7 @@ int cuMemFreeHost(void *p) {
     Lock l(mu);
     auto it = pins.find(reinterpret_cast<uintptr_t>(p));
     if (it == pins.end()) wrong("a free of page-locked memory that is not there");
-    let_go(it->first, it->first + it->second.first);
+    let_go("page-locked memory", it->first, it->first + it->second.first);
     mprotect(p, (it->second.first + 4095) / 4096 * 4096, PROT_NONE);
     pins.erase(it);
     return 0;
@@ -330,7 +351,7 @@ int cuMemHostUnregister(void *p) {
     Lock l(mu);
     auto it = pins.find(reinterpret_cast<uintptr_t>(p));
     if (it == pins.end()) wrong("page-locked memory released twice");
-    let_go(it->first, it->first + it->second.first);
+    let_go("page-locked memory", it->first, it->first + it->second.first);
     pins.erase(it);
     return 0;
 }
@@ -349,6 +370,7 @@ int cuStreamSynchronize(i64 h) {
     Stream *s = stream_of(h);
     if (!s) return 201;
     if (s->capturing) return 900;
+    if (broken(s)) return 999;
     drain(l, s);
     return 0;
 }
@@ -396,10 +418,13 @@ int cuModuleLoadData(Module **out, const char *ptx) {
     if (!hdr) return 200;
     // (compiled once for all the runs that share the header's directory)
     std::string h16 = std::to_string(std::hash<std::string>{}(text)), base = std::string(hdr) + "-" + h16;
-    std::string cc = base + "." + std::to_string(getpid()) + ".cc", so = base + ".so", tmp = cc + ".so";
+    // (files of this build's own, whatever thread or process builds the same)
+    static std::atomic<int> builds{0};
+    std::string so = base + ".so", cc = base + "." + std::to_string(getpid()) + "-" + std::to_string(builds++) + ".cc", tmp = cc + ".so";
     void *h = dlopen(so.c_str(), RTLD_NOW);
     if (!h) {
     FILE *f = fopen(cc.c_str(), "w");
+    if (!f) return 200;
     fprintf(f, "#include \"%s\"\n#undef __global__\n#define __global__\n#include <type_traits>\n"
                "// (what CUDA C++ has without an include)\n"
                "template <class A, class B> static inline typename std::common_type<A, B>::type min(A a, B b) { return a < b ? a : b; }\n"
@@ -418,17 +443,23 @@ int cuModuleLoadData(Module **out, const char *ptx) {
             coop ? "__nurl_p = p; __nurl_run_block((int)block, sim_entry);"
                  : ("for (int t = 0; t < (int)block; t++) { threadIdx.x = t; threadIdx.y = threadIdx.z = 0; sim_go(" + name + ", p); }").c_str());
     fclose(f);
-    int rc = system(("c++ -std=c++17 -w -O2 -fopenmp -ffp-contract=off -fPIC -shared -o " + tmp + " " + cc).c_str());
+    std::vector<std::string> cmd{"c++", "-std=c++17", "-w", "-O2", "-fopenmp", "-ffp-contract=off", "-fPIC", "-shared", "-o", tmp, cc};
+    std::vector<char *> argv;
+    for (auto &x : cmd) argv.push_back(&x[0]);
+    argv.push_back(nullptr);
+    pid_t pid;
+    int rc = posix_spawnp(&pid, "c++", nullptr, nullptr, argv.data(), environ);
+    if (rc == 0 && (waitpid(pid, &rc, 0) != pid)) rc = -1;
     unlink(cc.c_str());
     if (rc == 0 && rename(tmp.c_str(), so.c_str()) == 0) h = dlopen(so.c_str(), RTLD_NOW);
     }
     if (!h) return 200;
     Lock l(mu);
-    *out = new Module{cur, h};
+    *out = new Module{cur, h, name};
     modules.insert(*out);
     return 0;
 }
-int cuModuleUnload(Module *m) { Lock l(mu); if (!modules.count(m) || m->dead) wrong("a module unloaded twice"); if (cur) drain_ctx(l, cur); m->dead = true; return 0; }
+int cuModuleUnload(Module *m) { Lock l(mu); if (!modules.count(m) || m->dead) wrong("a module unloaded twice"); for (auto *s : streams) for (auto &op : s->q) if (op.mod == m) wrong("a module unloaded under a kernel of it"); m->dead = true; return 0; }
 int cuModuleGetFunction(Fn **o, Module *m, const char *) {
     *o = new Fn{m, reinterpret_cast<void (*)(i64 *, i64, i64)>(dlsym(m->so, "sim_launch")), *static_cast<int *>(dlsym(m->so, "sim_nargs"))};
     return 0;
@@ -443,6 +474,7 @@ int cuLaunchKernel(Fn *f, int gx, int, int, int bx, int, int, int, i64 st, void 
     if (f->m->ctx != s->ctx) return 400;
     Op op;
     op.names = a;
+    op.mod = f->m;
     Ctx *own = s->ctx;
     op.run = [=] {
         {
@@ -466,7 +498,7 @@ int cuLaunchKernel(Fn *f, int gx, int, int, int bx, int, int, int, i64 st, void 
             if (!it->second.dead && uintptr_t(v) < it->first + it->second.bytes) check_pad(it->first, it->second);
         }
     };
-    if (s->capturing) s->graph.push_back(op); else send(s, op);
+    if (s->capturing) s->graph.push_back(op); else { sent(s, op); send(s, op); }
     return 0;
 }
 
@@ -488,7 +520,8 @@ int cuGraphLaunch(Graph *g, i64 st) {
     if (!graphs.count(g) || g->dead) wrong("a graph that is gone");
     Stream *s = stream_of(st);
     if (!s) return 201;
-    for (auto &op : g->ops) send(s, op);
+    if (s->capturing) return 900;
+    for (auto &op : g->ops) { sent(s, op); send(s, op); }
     return 0;
 }
 int cuGetErrorName(int, const char **p) { *p = "CUDA_SIM_ERROR"; return 0; }

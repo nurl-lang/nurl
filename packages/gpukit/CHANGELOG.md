@@ -16,6 +16,8 @@ Requires gpu 0.19.11.
   change to the kit's state, freed memory that was in use.
 - The caches of compiled and of checked kernels are out of a program's reach: a
   launch took whatever stood under its name.
+- `gk_pieces_put` and a launch over the pieces take turns. On the CPU backend a
+  launch on another thread read a piece that had gone.
 - `gk_buf_view_as` gives none where the first element would not be aligned.
 - `gk_dbuf_copy` between overlapping views of one buffer copies as if through a
   third.

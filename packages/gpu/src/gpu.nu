@@ -190,6 +190,7 @@ raw : GpuCtxImpl { i dev i backend String name i ctx }
     // going: everything made in the context held it, so nothing is left there.
     unsafe @ drop GpuCtxImpl x → v {
         ? == . x backend 0 {
+            // (the pair is freed or, where it cannot be, let be)
             : b _b ( cuda_ctx_bind . x ctx )
             ( gpu_staging_free )
             : i _r ( cuda_ctx_destroy_dev . x dev . x ctx )
@@ -214,17 +215,25 @@ raw : GpuCtxImpl { i dev i backend String name i ctx }
 : i GPU_RES_EVENT 3  // a CUDA event (cuEventDestroy)
 : i GPU_RES_HOST 5  // host staging memory (the resource's own Vec)
 : i GPU_RES_PINNED 6  // page-locked host memory of the driver's (cuMemFreeHost)
-: i GPU_RES_LOCKED 7  // … of the resource's own Vec (cuMemHostUnregister)
+: i GPU_RES_LOCKED 7  // … of the Vec `under` holds (cuMemHostUnregister)
 : i GPU_RES_PART 8  // nothing of its own: another resource's memory, in a context of its choice
 
-// `host` is a GPU_RES_HOST buffer's memory, and `under` what a GPU_RES_PART lies in.
+// `host` is a GPU_RES_HOST buffer's memory, and `under` what a
+// GPU_RES_PART or a GPU_RES_LOCKED lies in.
 raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host ( Vec GpuRes ) under }
 
 % Drop GpuResImpl {
     // SAFETY: the resource is this value's own, and its last owner is going.
     // (Released in the context it was made in, which it holds: a resource of
     // device B let go while device A is bound would otherwise be handed to A.)
-    unsafe @ drop GpuResImpl x → v { ( __gpu_res_release . x kind . x h . x backend ( __gpu_ctx_of . x ctx ) ) }
+    // What the device may still use is never released, nor what it lies in.
+    unsafe @ drop GpuResImpl x → v {
+        ? ( __gpu_res_release . x kind . x h . x backend ( __gpu_ctx_of . x ctx ) ) { ^ } {}
+        : ?GpuCtx c ( mem_dup . x ctx )
+        : ( Vec GpuRes ) u ( mem_dup . x under )
+        ( mem_forget c )
+        ( mem_forget u )
+    }
 }
 
 : GpuRes { ( Arc GpuResImpl ) a }
@@ -233,24 +242,22 @@ raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host ( Vec GpuRes
 
 @ GpuRes_drop sink GpuRes h → v {}
 
+// Released: T. F: it is still there, for nobody can say that the device is done
+// with it (its wait failed, or its context cannot be bound).
 // SAFETY: requires a live resource `h` of that kind and backend, made in
 // `ctx`, given up here.
-raw @ __gpu_res_release i kind i h i backend i ctx → v {
-    ? | == kind GPU_RES_HOST == kind GPU_RES_PART { ^ } {}  // the memory is the resource's own Vec, or `under`'s
-    ? == kind GPU_RES_MEM {
-        ? == backend 3 { ( wgpu_free h ) ^ } {}
-        ? != backend 0 { ^ } {}  // the CPU backend's: the resource's own Vec
-        : b _b ( cuda_ctx_bind ctx )
-        : i _r ( cuda_free h )
-        ^
-    } {}
-    ? != backend 0 { ^ } {}  // modules / events / graphs are CUDA's alone
-    : b _b2 ( cuda_ctx_bind ctx )
-    ? == kind GPU_RES_MODULE { : i _u ( cuda_module_unload h ) ^ } {}
-    ? == kind GPU_RES_EVENT { ( cuda_event_free h ) ^ } {}
-    // (every transfer still running holds the memory: none is)
-    ? == kind GPU_RES_PINNED { : i _p ( cuda_host_free # *u h ) } {}
-    ? == kind GPU_RES_LOCKED { : i _l ( cuda_host_unregister # *u h ) } {}
+raw @ __gpu_res_release i kind i h i backend i ctx → b {
+    ? == backend 3 { ? == kind GPU_RES_MEM { ( wgpu_free h ) } {} ^ T } {}
+    // (host memory is the resource's own Vec, or `under`'s)
+    ? | | != backend 0 == kind GPU_RES_HOST == kind GPU_RES_PART { ^ T } {}
+    ? ( cuda_ctx_bind ctx ) {} { ^ F }
+    // (every transfer still running holds its memory and buffers: none is)
+    ? == kind GPU_RES_MEM { ^ == ( cuda_free h ) 0 } {}
+    ? == kind GPU_RES_MODULE { ^ == ( cuda_module_unload h ) 0 } {}
+    ? == kind GPU_RES_PINNED { ^ == ( cuda_host_free # *u h ) 0 } {}
+    ? == kind GPU_RES_LOCKED { ^ == ( cuda_host_unregister # *u h ) 0 } {}
+    ( cuda_event_free h )
+    ^ T
 }
 
 // ── handle types ──────────────────────────────────────────────────
@@ -422,7 +429,7 @@ unsafe @ gpu_name Gpu g → s {
 // SAFETY: `g`'s own context; two locals written.
 unsafe @ gpu_mem_free Gpu g → i {
     ? == ( gpu_backend ) 0 {
-        : b _b ( cuda_ctx_bind . g ctx )
+        ? ( cuda_ctx_bind . g ctx ) {} { ^ 0 }
         : ~ i avail 0
         : ~ i total 0
         ? != # i ( cuMemGetInfo_v2 avail total ) 0 { ^ 0 } {}
@@ -451,7 +458,7 @@ unsafe @ gpu_mem_free Gpu g → i {
 // SAFETY: as gpu_mem_free.
 unsafe @ gpu_mem_total Gpu g → i {
     ? == ( gpu_backend ) 0 {
-        : b _b ( cuda_ctx_bind . g ctx )
+        ? ( cuda_ctx_bind . g ctx ) {} { ^ 0 }
         : ~ i avail 0
         : ~ i total 0
         ? != # i ( cuMemGetInfo_v2 avail total ) 0 { ^ 0 } {}
@@ -474,7 +481,7 @@ unsafe @ gpu_mem_total Gpu g → i {
 // The CPU backend runs kernels synchronously, so there is nothing to await.
 @ gpu_sync Gpu g → i {
     ? != ( gpu_backend ) 0 { ^ 0 } {}
-    : b _b ( gpu_bind_thread g )
+    ? ( gpu_bind_thread g ) {} { ^ -1 }
     ^ ( cuda_sync )
 }
 
@@ -502,7 +509,7 @@ raw : GpuTimer { i ev ? GpuRes own }
 // SAFETY: the event goes into the resource that releases it.
 unsafe @ gpu_timer_new Gpu g → GpuTimer {
     ? != ( gpu_backend ) 0 { ^ ( gpu_timer_none ) } {}
-    : b _b ( cuda_ctx_bind . g ctx )
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_timer_none ) }
     : i ev ( cuda_event_create )
     ^ @ GpuTimer { ev ( __gpu_res g GPU_RES_EVENT ev ) }
 }
@@ -517,8 +524,7 @@ unsafe @ gpu_timer_none → GpuTimer { ^ @ GpuTimer { 0 ( __gpu_nores ) } }
 // SAFETY: the handle's own event; one of another context the driver refuses.
 unsafe @ gpu_timer_mark Gpu g GpuTimer t → v {
     ? | | ( gpu_recording g ) != ( gpu_backend ) 0 == . t ev 0 { ^ } {}
-    : b _b ( cuda_ctx_bind . g ctx )
-    : i _r ( cuda_event_record . t ev )
+    ? ( cuda_ctx_bind . g ctx ) { : i _r ( cuda_event_record . t ev ) } {}
 }
 
 // Nanoseconds between two marks. Blocks until the end event has
@@ -526,8 +532,7 @@ unsafe @ gpu_timer_mark Gpu g GpuTimer t → v {
 // SAFETY: the handles' own events; one that nothing recorded gives 0.
 unsafe @ gpu_timer_ns Gpu g GpuTimer start GpuTimer end → i {
     ? | | != ( gpu_backend ) 0 == . start ev 0 == . end ev 0 { ^ 0 } {}
-    : b _b ( cuda_ctx_bind . g ctx )
-    : i _s ( cuda_event_sync . end ev )
+    ? & ( cuda_ctx_bind . g ctx ) == ( cuda_event_sync . end ev ) 0 {} { ^ 0 }
     : i bits ( cuda_event_elapsed_bits . start ev . end ev )
     : f ms # f ( bits_to_f32 bits )
     ^ # i * ms 1000000.0
@@ -552,8 +557,12 @@ raw : GpuGraphImpl { i exec ? GpuCtx ctx ( Vec GpuRes ) kept }
 % Drop GpuGraphImpl {
     // SAFETY: the graph is this value's own; `kept` is dropped after this.
     unsafe @ drop GpuGraphImpl x → v {
-        : b _b ( cuda_ctx_bind ( __gpu_ctx_of . x ctx ) )
-        ( cuda_graph_free . x exec )
+        ? & ( cuda_ctx_bind ( __gpu_ctx_of . x ctx ) ) == ( cuda_graph_free . x exec ) 0 { ^ } {}
+        // (it may be running still, on what it holds: that stays)
+        : ?GpuCtx c ( mem_dup . x ctx )
+        : ( Vec GpuRes ) u ( mem_dup . x kept )
+        ( mem_forget c )
+        ( mem_forget u )
     }
 }
 
@@ -588,7 +597,7 @@ unsafe @ gpu_graph_begin Gpu g → b {
 // still this one) go into the GpuGraphImpl that releases them.
 unsafe @ gpu_graph_end Gpu g → GpuGraph {
     ? != ( gpu_backend ) 0 { ^ ( gpu_graph_none ) } {}
-    : b _b ( cuda_ctx_bind . g ctx )
+    ? ( cuda_ctx_bind . g ctx ) {} { ^ ( gpu_graph_none ) }
     : ~ ( Vec GpuRes ) kept ( vec_new [GpuRes] )
     : i exec ( cuda_graph_end \ → v { ( locked_update [GpuKept] g_gpu_kept \ inout GpuKept k → v { = kept ( mem_replace [( Vec GpuRes )] . k r ( vec_new [GpuRes] ) ) } ) } )
     ? == exec 0 { ^ ( gpu_graph_none ) } {}
@@ -1112,8 +1121,12 @@ unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
         ( vec_put [u] buf at # u 0 )
         = at + at 4096
     }
+    // (the Vec has an owner of its own: should the memory never be unlocked, that
+    // one stays)
+    : ~ ( Vec GpuRes ) under ( vec_new [GpuRes] )
+    ( vec_push [GpuRes] under @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST a 0 @ ?GpuCtx { F } buf ( vec_new [GpuRes] ) } ) } )
     ? == ( cuda_host_lock # *u a bytes ) 0 {
-        ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_LOCKED a 0 . g own buf ( vec_new [GpuRes] ) } ) } } }
+        ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_LOCKED a 0 . g own ( vec_new [u] ) under } ) } } }
     } {}
     // (a system that will not lock it: the driver's own, cleared: a program
     // may read it before anything is copied there)
@@ -1227,7 +1240,9 @@ unsafe @ gpu_mark_wait GpuMark m → b {
 // `off` on.
 : GpuPinCopy { GpuBuffer dev GpuPinned host i off }
 
-raw : GpuXferImpl { i up i dn i ctx b ok ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy ) dns }
+// `known`: `up` and `dn` tell when the copies are over. F: some of them may run
+// for ever, for all that can be said, and what they use is never released.
+raw : GpuXferImpl { i up i dn i ctx b ok b known ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy ) dns }
 
 % Drop GpuXferImpl {
     // SAFETY: the events are this value's own. The copies are over before the
@@ -1238,13 +1253,13 @@ raw : GpuXferImpl { i up i dn i ctx b ok ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy
         // (events are CUDA's: without one, `ctx` need not be a context of
         // the driver's)
         ? & == . x up 0 == . x dn 0 { ^ } {}
-        ? ( __gpu_xfer_over . x up . x dn . x ctx ) {} {
+        ? & . x known ( __gpu_xfer_ended . x up . x dn . x ctx ) {} {
             : ( Vec GpuPinCopy ) u ( mem_dup . x ups )
             : ( Vec GpuPinCopy ) d ( mem_dup . x dns )
             ( mem_forget u )
             ( mem_forget d )
         }
-        : b _b ( cuda_ctx_bind . x ctx )
+        ? ( cuda_ctx_bind . x ctx ) {} { ^ }
         ( cuda_event_free . x up )
         ( cuda_event_free . x dn )
     }
@@ -1253,7 +1268,7 @@ raw : GpuXferImpl { i up i dn i ctx b ok ( Vec GpuPinCopy ) ups ( Vec GpuPinCopy
 : GpuXfer { ( Arc GpuXferImpl ) a }
 
 // SAFETY: requires `up` and `dn` 0 or live events of `ctx`.
-raw @ __gpu_xfer_over i up i dn i ctx → b {
+raw @ __gpu_xfer_ended i up i dn i ctx → b {
     ? & == up 0 == dn 0 { ^ T } {}
     : b bound ( cuda_ctx_bind ctx )
     : i ru ? == up 0 0 ( cuda_event_sync up )
@@ -1496,23 +1511,28 @@ unsafe @ __gpu_xfer_start Gpu g ? GpuMark m sink ( Vec GpuPinCopy ) ups sink ( V
     ? ok { = ok & ( __gpu_xfer_apart ups dns F ) ( __gpu_xfer_apart ups dns T ) } {}
     : ~ i eu 0
     : ~ i ed 0
+    : ~ b known T
     ? ok {
         ? == ( gpu_backend ) 0 {
             = ok ( cuda_ctx_bind . g ctx )
             ? & ok > ( vec_len [GpuPinCopy] ups ) 0 {
                 = eu ( cuda_event_create )
-                = ok & != eu 0 == ( __gpu_xfer_go ups 1 eu after ) 0
+                : i r ? == eu 0 1 ( __gpu_xfer_go ups 1 eu after )
+                = ok == r 0
+                = known != r GPU_XFER_LOST
             } {}
             ? & ok > ( vec_len [GpuPinCopy] dns ) 0 {
                 = ed ( cuda_event_create )
-                = ok & != ed 0 == ( __gpu_xfer_go dns 2 ed after ) 0
+                : i r ? == ed 0 1 ( __gpu_xfer_go dns 2 ed after )
+                = ok == r 0
+                = known & known != r GPU_XFER_LOST
             } {}
         } {
             ( __gpu_xfer_host ups T )
             ( __gpu_xfer_host dns F )
         }
     } {}
-    ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { eu ed . g ctx ok ups dns } ) }
+    ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { eu ed . g ctx ok known ups dns } ) }
 }
 
 // The CPU backend's transfer: done when it returns.
@@ -1528,10 +1548,12 @@ raw @ __gpu_xfer_host ( Vec GpuPinCopy ) cs b up → v {
     }
 }
 
+: i GPU_XFER_LOST -2
+
 // The copies of one direction (which: cuda_ctx_stream's) issued on its
 // stream — behind the event `after`, or (0) the launch streams' work so
 // far — `ev` recorded after them. Not 0: one could not be issued, and those
-// that were are over.
+// that were are over — or, GPU_XFER_LOST, nobody can say so.
 // SAFETY: requires copies that fit, of the current context, that somebody
 // holds until `ev` is over, and live events of it.
 raw @ __gpu_xfer_go ( Vec GpuPinCopy ) cs i which i ev i after → i {
@@ -1550,15 +1572,19 @@ raw @ __gpu_xfer_go ( Vec GpuPinCopy ) cs i which i ev i after → i {
     }
     ? == rc 0 { = rc ( cuda_event_record_on ev st ) } {}
     // (`ev` stands before the copies then: they are waited for themselves)
-    ? != rc 0 { : i _w ( cuda_stream_sync st ) } {}
+    ? & != rc 0 != ( cuda_stream_sync st ) 0 { ^ GPU_XFER_LOST } {}
     ^ rc
 }
 
 // Every copy of `x` has finished: T, or F when one could not run.
+@ gpu_xfer_wait GpuXfer x → b { ^ & ( gpu_xfer_over x ) . ( arc_get [GpuXferImpl] . x a ) ok }
+
+// No copy of `x` is under way any more, whether each could run or not. F: nobody
+// can say so (the device has failed), and what they use must stay.
 // SAFETY: the handle's own events and context.
-unsafe @ gpu_xfer_wait GpuXfer x → b {
+unsafe @ gpu_xfer_over GpuXfer x → b {
     : GpuXferImpl p ( arc_get [GpuXferImpl] . x a )
-    ^ & ( __gpu_xfer_over . p up . p dn . p ctx ) . p ok
+    ^ & ( __gpu_xfer_ended . p up . p dn . p ctx ) . p known
 }
 
 // ── pinned staging for large uploads (CUDA) ─────────────────────────
@@ -1592,8 +1618,9 @@ unsafe @ __gpu_stage0 → ( Locked GpuStage ) { ^ ( locked_new [GpuStage] @ GpuS
 // are up). Waits for any staged upload still running.
 @ gpu_staging_free → v { ( locked_update [GpuStage] g_gpu_stage \ inout GpuStage p → v { ( __gpu_stage_drop p ) } ) }
 
-// SAFETY: the buffers are the pair's own, 0 once freed; an upload that used
+// SAFETY: the buffers are the pair's own, 0 once given up; an upload that used
 // them has waited for its copies (__gpu_stream_up) before it let go of the lock.
+// One that cannot be freed (cuda_host_free) is let be.
 unsafe @ __gpu_stage_drop inout GpuStage p → v {
     ? != . p a 0 { : i _f1 ( cuda_host_free # *u . p a ) = . p a 0 } {}
     ? != . p b 0 { : i _f2 ( cuda_host_free # *u . p b ) = . p b 0 } {}
@@ -1704,7 +1731,11 @@ raw @ __gpu_put_all ( Vec GpuCopy ) items → i {
     ? == ( gpu_backend ) 0 {
         : i sent ( locked_apply [GpuStage i] g_gpu_stage \ inout GpuStage p → i {
             ? ( __gpu_stage_made p ) {} { ^ -1 }
-            ^ ( __gpu_stream_up . p a . p b items )
+            : ~ b over T
+            : i rc ( __gpu_stream_up . p a . p b items over )
+            // (copies out of them may be under way for ever: nobody else's then)
+            ? over {} { = . p a 0 = . p b 0 }
+            ^ rc
         } )
         ? >= sent 0 { ^ sent } {}
     } {}
@@ -1719,10 +1750,11 @@ raw @ __gpu_put_all ( Vec GpuCopy ) items → i {
 }
 
 // The list as one stream through the page-locked chunks `ba` and `bb`: 0, or the
-// driver's error. -1, and nothing sent, when there are no events.
-// SAFETY: as gpu_upload_batch, with the pair's lock held; the copies out of
-// both chunks are over when this returns, also when one failed.
-raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items → i {
+// driver's error. -1, and nothing sent, when there are no events. `over` F: the
+// device has failed, and nobody can say that the copies out of the chunks are
+// over; else they are when this returns, also when one was refused.
+// SAFETY: as gpu_upload_batch, with the pair's lock held.
+raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items inout b over → i {
     : i eva ( cuda_event_create )
     : i evb ( cuda_event_create )
     ? | == eva 0 == evb 0 {
@@ -1790,6 +1822,7 @@ raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items → i {
         = it + it 1
     }
     : i rs ( cuda_stream_sync 0 )
+    = over == rs 0
     ? == rc 0 { = rc rs } {}
     ( cuda_event_free eva )
     ( cuda_event_free evb )

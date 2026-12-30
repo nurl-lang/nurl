@@ -21,6 +21,13 @@ their callers always had to vouch for the address.
 - A capture is its own device's. While one was open, launches on every other
   device were sent to its stream and failed, and `gpu_graph_end` on another device
   closed it.
+- Device memory is freed once the kernels under way are over; what the driver's
+  documentation says of a free does not include that wait. Where a wait fails
+  (a device that has failed), nothing the work may still use is released:
+  memory, module, graph, page lock and context stay.
+- `gpu_dtod` between ranges that overlap goes through memory of its own.
+- What is asked of a `Gpu` that is not ok is asked of no device: a timer, a graph,
+  `gpu_sync` and the memory figures went to the one bound last.
 - Two threads that launch at once each have their own argument layer. They shared
   one, and a kernel could start with the other's arguments.
 - `gpu_open` of a device that is not there, beside one that is open, gives a `Gpu`
@@ -39,6 +46,8 @@ their callers always had to vouch for the address.
 
 ### Added
 
+- `gpu_xfer_over x`: no copy of a transfer is under way any more, whether each
+  could run or not.
 - `gpu_pinned_buffer`: part of page-locked memory as a buffer that holds it.
 - `gpu_download_bytes`, `gpu_bytes_f`, `gpu_bytes_i`, `gpu_bytes_f32`,
   `gpu_launch_held`, `gpu_recording`.

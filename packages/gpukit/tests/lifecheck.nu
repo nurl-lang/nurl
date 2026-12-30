@@ -7,10 +7,16 @@
 //   LIFE_COPY=n      → the same with an asynchronous copy the driver refuses
 //                      (CUDA_SIM_FAIL_COPY says which), of which n transfers
 //                      or uploads that are waited for tell
+//   LIFE_BREAK=n     → a device that fails under a launch (1; 4: a
+//                      graph; CUDA_SIM_BREAK=life_break) or after a refused copy (2: a transfer's, 3: an
+//                      upload's; CUDA_SIM_BREAK=copy): nobody can wait for its
+//                      work any more, so nothing the work has may go
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/ext/env.nu`
 $ `src/dev.nu`
@@ -44,10 +50,12 @@ $ `src/dev.nu`
 }
 
 // y ← x + a, by a kernel.
-@ add GpuKit kit GkBuf x GkBuf y i a → b {
+@ add GpuKit kit GkBuf x GkBuf y i a → b { ^ ( add_as kit `life_add` x y a ) }
+
+@ add_as GpuKit kit s name GkBuf x GkBuf y i a → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_i64 c `a` a )
-    ^ ( gk_run_checked_dev kit c `life_add` `ST(y, gid, LD(x, gid) + a);` ( gk_grid ( gk_buf_len y ) 64 ) 64 )
+    ^ ( gk_run_checked_dev kit c name `ST(y, gid, LD(x, gid) + a);` ( gk_grid ( gk_buf_len y ) 64 ) 64 )
 }
 
 @ one GkBuf b GpuPinned h → ( Vec GkPinCopy ) {
@@ -137,6 +145,18 @@ $ `src/dev.nu`
     ( expect == cpu ( gpu_is_cpu ) `the backend is the one it was` )
     ? cpu {} { ( expect ! ( gk_ok k9 ) `a device that is not there, beside one that is` ) }
     ( expect ( all_are kit b 7 ) `a buffer of the first device after that` )
+    // what is asked of it is asked of no device, not of the one bound last
+    ? cpu {} {
+        : Gpu g ( gk_gpu kit )
+        : Gpu bad ( gpu_open 99 )
+        ( expect ( gpu_graph_begin g ) `begin a capture` )
+        ( expect ! ( gpu_graph_ok ( gpu_graph_end bad ) ) `no graph from the device that is not there` )
+        ( expect ( gpu_recording g ) `the capture is still open` )
+        : GpuGraph _e ( gpu_graph_end g )
+        ( expect ! ( gpu_timer_ok ( gpu_timer_new bad ) ) `nor a timer` )
+        ( expect & == 0 ( gpu_mem_free bad ) == 0 ( gpu_mem_total bad ) `nor memory` )
+        ( expect != 0 ( gpu_sync bad ) `nor anything to wait for` )
+    }
 }
 
 // Threads launching at once, each with its own arguments.
@@ -163,7 +183,8 @@ $ `src/dev.nu`
     : ~ i r 0
     ~ < r 200 {
         : i want + * t 1000 r
-        ? & ( add kit x y want ) ( all_are kit y want ) {} { = bad + bad 1 }
+        // (a kernel of their own, which all of them build at once)
+        ? & ( add_as kit `life_side` x y want ) ( all_are kit y want ) {} { = bad + bad 1 }
         = r + r 1
     }
     ^ bad
@@ -258,10 +279,119 @@ $ `src/dev.nu`
     ( expect == failed tell `what was waited for told of the copy refused` )
 }
 
+// Pieces that come and go while another thread launches over them: a launch
+// finds one of them whole, never one that is gone or half of two.
+@ ones GpuKit kit i bytes → GpuPinned {
+    : GpuPinned h ( gk_pinned kit bytes )
+    : ~ i at 0
+    ~ < at bytes { ( gpu_pinned_put_i64 h at 4294967297 ) = at + at 8 }
+    ^ h
+}
+
+@ pieces_come_and_go GpuKit kit → v {
+    : i big 262144
+    : GkPieces t ( gk_pieces kit 1 big )
+    ( expect ( gk_pieces_ok t ) `room for a piece` )
+    ( expect ( gk_pieces_put t 0 ( ones kit big ) ) `the first` )
+    : GkBuf y ( filled kit 64 0 )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_pieces_in c `t` t ) ( gk_call_dev c `y` y )
+    : GkLaunch l ( gk_record_dev kit c `life_read` `long long s = 0; for (long long k = 0; k < 65536; k++) s += (long long)LD32(t, k * 4); ST(y, gid, s);` 1 64 )
+    ( expect ( gk_launch_ok l ) `record a launch over a piece` )
+    // (-1: at it; then how many launches failed, or read something else)
+    : Atomic done ( atomic_new -1 )
+    : Atomic d ( mem_dup done )
+    : GkLaunch theirs ( mem_dup l )
+    : GkBuf ty ( mem_dup y )
+    : GpuKit tk ( GpuKit_share kit )
+    ?? ( thread_spawn_owned \ → v {
+        : ~ i bad 0
+        : ~ i k 0
+        ~ < k 200 { ? & ( gk_replay theirs ) ( all_are tk ty 65536 ) {} { = bad + bad 1 } = k + k 1 }
+        ( atomic_store d bad )
+    } ) { T th → { ( thread_detach th ) } F _ → { ( atomic_store done 1 ) } }
+    : ~ b ok T
+    ~ < ( atomic_load done ) 0 { = ok & ok ( gk_pieces_put t 0 ( ones kit big ) ) }
+    ( expect ok `each piece takes the place of the last` )
+    ( expect == 0 ( atomic_load done ) `every launch meanwhile read one whole piece` )
+}
+
+// ── a device that fails ─────────────────────────────────────────────────
+//
+// Everything here goes while the device is at it still; the stand-in ends the
+// program at the first thing released that work under way has.
+
+@ broken_launch → v {
+    : GpuKit kit ( gk_open 0 )
+    ( gk_pool F )
+    ( gk_async kit T )
+    : i n 4096
+    : GpuPinned h ( gk_pinned kit * 8 n )
+    : GkBuf x ( filled kit n 5 )
+    : GkBuf z ( gk_pinned_buf kit h 0 n GK_I64 )
+    ( expect ( add_as kit `life_break` x z 1 ) `the launch the device fails under` )
+    ( expect ! ( gk_sync kit ) `nobody can wait for it` )
+}
+
+@ broken_graph → v {
+    : GpuKit kit ( gk_open 0 )
+    ( gk_pool F )
+    : i n 4096
+    : GkBuf x ( filled kit n 5 )
+    : GkBuf y ( filled kit n 0 )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_i64 c `a` 1 )
+    : GkLaunch l ( gk_record_dev kit c `life_break` `ST(y, gid, LD(x, gid) + a);` ( gk_grid n 64 ) 64 )
+    ( gk_async kit T )
+    ( expect ( gpu_graph_begin ( gk_gpu kit ) ) `begin a capture` )
+    : b ok ( gk_replay l )
+    : GpuGraph g ( gpu_graph_end ( gk_gpu kit ) )
+    ( expect & ok ( gpu_graph_ok g ) `a graph` )
+    ( expect == 0 ( gpu_graph_start ( gk_gpu kit ) g ) `the graph the device fails under` )
+    ( expect ! ( gpu_graph_wait ( gk_gpu kit ) ) `nobody can wait for it` )
+    ( expect ! ( gpu_graph_wait ( gk_gpu kit ) ) `nor for asking twice` )
+}
+
+@ broken_transfer → v {
+    : GpuKit kit ( gk_open 0 )
+    ( gk_pool F )
+    : i n 100000
+    : GpuPinned h ( gk_pinned kit * 8 n )
+    : GkBuf b ( gk_dbuf_new kit n GK_I64 )
+    : ( Vec GkPinCopy ) ups ( one ( gk_buf_view b 0 / n 2 ) h )
+    ( vec_append [GkPinCopy] ups ( one ( gk_buf_view b / n 2 / n 2 ) h ) )
+    : GkXfer x ( gk_xfer kit ups ( none ) )
+    ( expect ! ( gk_xfer_wait x ) `a transfer of which one copy was refused` )
+}
+
+@ broken_upload → v {
+    : GpuKit kit ( gk_open 0 )
+    ( gk_pool F )
+    : ( Vec i ) big ( vec_zeroed [i] 12000000 )
+    : GkBuf d ( gk_dbuf_new kit 12000000 GK_I64 )
+    ( expect ! ( gk_dbuf_upload_i kit d big ) `an upload of which one copy was refused` )
+    ( gpu_staging_free )
+}
+
+@ broken i what → v {
+    ? == what 1 { ( broken_launch ) } {}
+    ? == what 2 { ( broken_transfer ) } {}
+    ? == what 3 { ( broken_upload ) } {}
+    ? == what 4 { ( broken_graph ) } {}
+    // (the device gets on with what it has: it must all be there)
+    ( sleep_ms 300 )
+}
+
 @ main → i {
     : GpuKit kit ( gk_open 0 )
     ? ( gk_ok kit ) {} { ( nurl_println `life|SKIP no device` ) ^ 0 }
     ? ( add kit ( filled kit 64 1 ) ( filled kit 64 0 ) 1 ) {} { ( nurl_println `life|SKIP no compiler` ) ^ 0 }
+    : i what ?? ( env_get `LIFE_BREAK` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → 0 }
+    ? != what 0 {
+        ( broken what )
+        ? == g_bad 0 { ( nurl_println `life|ok broken` ) } {}
+        ^ ? == g_bad 0 0 1
+    } {}
     : i tell ?? ( env_get `LIFE_COPY` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → -1 }
     ? >= tell 0 { ( refused kit tell ) } {
         ? ( gpu_is_cpu ) {} { ( graphs ) }
@@ -271,6 +401,7 @@ $ `src/dev.nu`
         ( parts kit )
         ( tables kit )
         ( spans kit )
+        ( pieces_come_and_go kit )
     }
     ? == g_bad 0 { ( nurl_print `life|ok ` ) ( nurl_print ( gk_backend kit ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_n ) ) ( nurl_print ` checks\n` ) } {}
     ^ ? == g_bad 0 0 1

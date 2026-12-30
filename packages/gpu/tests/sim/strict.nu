@@ -34,6 +34,10 @@ unsafe @ main → i {
         ( gpu_free b )
         ( poke g at 0 )
     } {}
+    ? != 0 ( nurl_str_eq w `overlap` ) {
+        : GpuBuffer c ( gpu_alloc g 32 )
+        : i32 _o ( cuMemcpyDtoD_v2 + . c dptr 8 . c dptr 16 )
+    } {}
     ? != 0 ( nurl_str_eq w `device` ) {
         : Gpu g1 ( gpu_open 1 )
         : GpuBuffer b1 ( gpu_alloc g1 8 )

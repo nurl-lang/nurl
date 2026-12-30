@@ -5,6 +5,8 @@
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(cd "$1" && pwd)"
+# (the build driver splits $NURL_EXTRA_OBJS at blanks)
+case "$out" in *[[:space:]]*) echo "tests/sim/build.sh: a directory without blanks, please: $out" >&2; echo "exit 1"; exit 1 ;; esac
 # the CPU backend's kernel header: the texts of these functions of src/cpu.nu
 awk '
     BEGIN { n = 0 }

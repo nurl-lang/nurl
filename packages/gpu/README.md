@@ -152,8 +152,9 @@ number. Everything else is safe to call.
 What the device does after a call has returned holds what it uses: a `GpuXfer`
 the memory and the buffers of its copies, a `GpuReading` the memory it reads
 into, a `GpuGraph` the kernels in it and the buffers named to
-`gpu_launch_held`. Page-locked memory and modules are released only once every
-kernel under way is over.
+`gpu_launch_held`. Device memory, page-locked memory and modules are released only
+once every kernel under way is over, and never where nobody can say so: a device
+that has failed keeps what its work has.
 
 | function | purpose |
 |---|---|
@@ -176,7 +177,7 @@ kernel under way is over.
 | `gpu_upload_batch g items` (`raw`) | many host spans (`GpuCopy { dptr host bytes }`) into buffers of `g` in one pass through the pinned staging pair; `gpu_staging_free` releases the pair |
 | `gpu_upload dst host` / `gpu_download host src` (`raw`) | copies from or to an address |
 | `gpu_pinned g bytes → GpuPinned` | page-locked host memory the device copies to and from by itself (plain memory on the CPU backend); `gpu_pinned_ok` / `gpu_pinned_bytes` / `gpu_pinned_share` / `gpu_pinned_none`. The system can neither swap it out nor reclaim it: ask `sys_mem_available` first |
-| `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
+| `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner; `gpu_xfer_over` says that none runs, refused or not). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
 | `gpu_pinned_addr g h → i` | where kernels find that memory: they read and write it over the bus (0: they cannot) |
 | `gpu_pinned_buffer g h off bytes → GpuBuffer` | part of that memory as a buffer, which holds it |
 | `gpu_pinned_i64 h off` / `gpu_pinned_put_i64 h off x` | a word of it, read or written by the host; outside it panics |

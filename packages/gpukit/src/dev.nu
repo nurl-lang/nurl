@@ -481,8 +481,16 @@ raw @ gk_dbuf_upload_raw GpuKit kit GkBuf b * u src → b {
 
 : GkXfer { GpuXfer x ( Vec GkPinCopy ) held }
 
-// (the copies are over before the buffers they use can go back to the pool)
-% Drop GkXfer { @ drop GkXfer x → v { : b _w ( gpu_xfer_wait . x x ) } }
+% Drop GkXfer {
+    // SAFETY: gives nothing up that is in use: the copies are over before the
+    // buffers they use can go back to the pool, or (a device that has failed)
+    // those never do.
+    unsafe @ drop GkXfer x → v {
+        ? ( gpu_xfer_over . x x ) { ^ } {}
+        : ( Vec GkPinCopy ) h ( mem_dup . x held )
+        ( mem_forget h )
+    }
+}
 
 // `bytes` of page-locked memory (gpu_pinned_ok F: there is none).
 @ gk_pinned GpuKit kit i bytes → GpuPinned {
@@ -550,6 +558,12 @@ raw @ __gk_table_put GpuKit kit GkBBuf tab i off ( Vec i ) w → b {
     ^ == ( gpu_upload_bytes ( gpu_buffer_sub all off * 8 ( vec_len [i] w ) ) ( gpu_bytes_i ( slice_from_vec [i] w ) ) ) 0
 }
 
+// One at a time: a launch that reads pieces, and a change to a table. On the CPU
+// backend a launch is the kernel's whole run, which nothing else waits for.
+@ __gk_gate0 → ( Locked i ) { ^ ( locked_new [i] 0 ) }
+
+: ( Locked i ) g_gk_pieces_gate ( __gk_gate0 )
+
 // (a launch recorded over them may outlive them: it finds nothing there)
 % Drop GkPiecesImpl {
     // SAFETY: zeros name no memory. The pieces go only once every launch so
@@ -558,7 +572,10 @@ raw @ __gk_table_put GpuKit kit GkBBuf tab i off ( Vec i ) w → b {
     unsafe @ drop GkPiecesImpl x → v {
         ? ( gk_bbuf_ok . x tab ) {} { ^ }
         : i nw * 2 ? < . x n 1 1 . x n
-        ? & ( gk_sync . x kit ) ( __gk_table_put . x kit . x tab 8 ( vec_zeroed [i] nw ) ) {} {
+        : GpuKit kit . x kit
+        : GkBBuf tab . x tab
+        : b clear ( locked_apply [i b] g_gk_pieces_gate \ inout i _g → b { ^ & ( gk_sync kit ) ( __gk_table_put kit tab 8 ( vec_zeroed [i] nw ) ) } )
+        ? clear {} {
             : ( Vec GpuPinned ) left ( mem_dup . x held )
             ( mem_forget left )
         }
@@ -574,9 +591,13 @@ raw @ __gk_table_put GpuKit kit GkBBuf tab i off ( Vec i ) w → b {
 // launched so far has ended, so the memory it was can go. F, and nothing
 // there, when `h` is longer than a piece or the device does not see it; F,
 // and the piece as it was, when the device does not take the change.
-// SAFETY: `h`'s own address and length, and `h` is held from before any launch
-// reads them until every launch that could is over (gk_sync, both ways).
-unsafe @ gk_pieces_put GkPieces t i k GpuPinned h → b {
+// SAFETY: `h`'s own address and length, and `h` is held for as long as they
+// stand in the table. No launch begins while they change (g_gk_pieces_gate), and
+// those before are over (gk_sync).
+unsafe @ gk_pieces_put GkPieces t i k GpuPinned h → b { ^ ( locked_apply [i b] g_gk_pieces_gate \ inout i _g → b { ^ ( __gk_pieces_put t k h ) } ) }
+
+// SAFETY: requires the gate.
+raw @ __gk_pieces_put GkPieces t i k GpuPinned h → b {
     : *GkPiecesImpl p ( arc_ptr [GkPiecesImpl] . t a )
     ? | | ! ( gk_bbuf_ok . p tab ) < k 0 >= k . p n { ^ F } {}
     : i bytes ( gpu_pinned_bytes h )
@@ -868,12 +889,13 @@ unsafe @ gk_dbuf_copy GpuKit kit GkBuf dst GkBuf src → b {
 // the kernel, and that the memory they name stays until the kernel is over
 // (gk_sync, where autosync is off) — for as long as a graph that captured it.
 raw @ gk_run_dev GpuKit h s src s name i grid i block ( Vec i ) args → b {
-    ^ ( _gk_run_held h src name grid block args ? ( gpu_recording ( gk_gpu h ) ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } )
+    ^ ( _gk_run_held h src name grid block args ? ( gpu_recording ( gk_gpu h ) ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } F )
 }
 
-// The same, `held` what the words name (gpu_launch_held).
+// The same, `held` what the words name (gpu_launch_held), `pieces` whether a
+// table of pieces is among it.
 // SAFETY: as gk_run_dev, but for the memory in `held`.
-raw @ _gk_run_held GpuKit h s src s name i grid i block ( Vec i ) args ? ( Vec GpuRes ) held → b {
+raw @ _gk_run_held GpuKit h s src s name i grid i block ( Vec i ) args ? ( Vec GpuRes ) held b pieces → b {
     ? ( _gk_ok h ) {} { ^ F }
     : GkInfo inf ( arc_get [GkInfo] . h info )
     : ~ GkState kit ( locked_take [GkState] . h st )
@@ -881,13 +903,19 @@ raw @ _gk_run_held GpuKit h s src s name i grid i block ( Vec i ) args ? ( Vec G
     : GpuKernel kn ( _gk_slot_kernel kit slot )
     ( locked_restore [GkState] . h st kit )
     ? >= slot 0 {} { ^ F }
-    ^ ( _gk_launch h slot kn grid block args held )
+    ^ ( _gk_launch h slot kn grid block args held pieces )
 }
 
 // Launch the kernel `kn`, counted in cache slot `slot`. F when the launch
 // failed. A census kit launches nothing.
 // SAFETY: as gpu_launch_held.
-raw @ _gk_launch GpuKit h i slot GpuKernel kn i grid i block ( Vec i ) args ? ( Vec GpuRes ) held → b {
+raw @ _gk_launch GpuKit h i slot GpuKernel kn i grid i block ( Vec i ) args ? ( Vec GpuRes ) held b pieces → b {
+    ? pieces {} { ^ ( __gk_launch_now h slot kn grid block args held ) }
+    ^ ( locked_apply [i b] g_gk_pieces_gate \ inout i _g → b { ^ ( __gk_launch_now h slot kn grid block args held ) } )
+}
+
+// SAFETY: as _gk_launch, with the gate held where a table is read.
+raw @ __gk_launch_now GpuKit h i slot GpuKernel kn i grid i block ( Vec i ) args ? ( Vec GpuRes ) held → b {
     ? ( _gk_ok h ) {} { ^ F }
     : GkInfo inf ( arc_get [GkInfo] . h info )
     ? . inf census { ^ T } {}
