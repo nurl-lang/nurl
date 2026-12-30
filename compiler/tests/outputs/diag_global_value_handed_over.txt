@@ -1,0 +1,28 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_global_value_handed_over.nu:20:31: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ returned → Dev { ^ g_dev }
+                            ^
+compiler/tests/diag_global_value_handed_over.nu:22:25: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ tail → Dev { g_dev }
+                      ^
+compiler/tests/diag_global_value_handed_over.nu:24:44: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ in_a_struct → Held { ^ @ Held { g_dev } }
+                                         ^
+compiler/tests/diag_global_value_handed_over.nu:26:47: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ in_an_option → ?Dev { ^ @ ?Dev { T g_dev } }
+                                            ^
+compiler/tests/diag_global_value_handed_over.nu:28:37: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ one_of_two b c → Dev { ^ ? c g_dev @ Dev { 1 } }
+                                  ^
+compiler/tests/diag_global_value_handed_over.nu:30:30: error: the global 'g_held' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ a_field → Dev { ^ . g_held d }
+                           ^
+compiler/tests/diag_global_value_handed_over.nu:32:52: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ into_a_field inout Held h → v { = . h d g_dev }
+                                                 ^
+compiler/tests/diag_global_value_handed_over.nu:34:41: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ into_another → v { = g_spare g_dev }
+                                      ^
+error: aborting due to 8 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.33.11] — 2026-12-30
+
+### Changed
+
+- **The destructor of a counted handle is followed** (AGORA-2156): `Shared_drop__T`, `Arc_drop__T`, `Box_drop__T`. It takes the handle's one pointer for a number, which the walk of owners does not follow, so the handle was a value that leaks. Every path of the function that lets the block go is read by itself now: the share goes once, or there is no block; the last one moves each owner out of the block, frees it once and names it no more; one that is not the last touches nothing; and nothing that may panic runs while a share is owed. Of 323 programs, 2,149 more functions are `validated`, and none fewer; and the releases in `rcbox_release__T` are no longer among the `assumed:` ones.
+
+## [0.33.10] — 2026-12-30
+
+### Fixed
+
+- **Soundness: an `unreachable` that a run can come to** (AGORA-2140). A block that ends in one was taken to end the run, so a function whose panic was taken out in front of it was `validated`, though LLVM may continue such a run as it likes. Each is asked for its reason now: a call that does not return is in front of it (the runtime's, or a function of the module whose every run ends in one), a branch on a constant leads elsewhere, or every value of the tag was asked for on the way there. No function that nurlc wrote loses its answer.
+- **Soundness: a release of memory nothing in the function follows** (AGORA-2139): `nurl_free` of an address made of a number, or read out of memory that is no slot of it, was in no graph and nothing was said of it. In checked code, where nurlc writes none, it has no answer now. In `unsafe` code, whose author answers for it, `tv` says so: `assumed: 7 releases of memory nothing here follows, in unsafe code: functions 5`, and `-v` names each function.
+
+## [0.33.9] — 2026-12-30
+
+### Changed
+
+- **A refusal is proved of the functions that are refused, not of the whole program** (AGORA-2106). A large program's verdict is stated in parts, so that the kernel lets go of one before the next; that the checker refuses it was one theorem about all of it, and took packages/RISC-V-emulator, 718 functions, to 9.2 GB (13.8 with 0.30.0, where the run ended in an error). It takes 1.4 GB and 17 s, a fifth of the time, and the package has its answer on a machine of 16 GB: refused. New: `formal/C/Refuse.lean`.
+- **A check that was killed is undecided** (AGORA-2106): `undecided: signal 9 stopped Lean before it had checked the program`, exit 4, and a bundle that was there stays. It was an error with no reason in it, exit 1.
+
 ## [0.33.8] — 2026-12-30
 
 ### Fixed

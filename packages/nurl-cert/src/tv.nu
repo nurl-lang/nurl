@@ -15,6 +15,9 @@ $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
+$ `tv_end.nu`
+$ `tv_raw.nu`
+$ `tv_box.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6137,7 +6140,9 @@ $ `tv_init.nu`
         F → f000
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
-    : LlFn f00 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
+    : LlFn f00 ?? ( tb_norm f03 m ctx ) { T g → g F → f03 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
@@ -6146,6 +6151,12 @@ $ `tv_init.nu`
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
     // frame that is gone
+    // (AGORA-2140) a run that comes to an `unreachable` is LLVM's to continue as it likes
+    ? ( te_falls_off ctx f000 . ctx stops ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a run may come to a line that says none does (unreachable)` ) } {}
+    // (AGORA-2139) and in checked code nobody releases an address nothing follows
+    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) > ( tr_loose f000 ) 0 {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
+    } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
     : s why ( ti_unset f00 m )
@@ -14561,8 +14572,17 @@ $ `tv_init.nu`
     // (a slice literal, read as a call: __tv_slice_norm)
     ( ll_map_set . ctx ret_fresh `__tv.slice_literal` 2 )
     ( ll_map_set . ctx known_fn `__tv.slice_literal` 1 )
+    // (a handle whose block goes, tv_box.nu: a sink of its one argument)
+    ( ll_map_set . ctx known_fn `__tv.let_go` 1 )
+    ( ll_map_set . ctx sink_of `__tv.let_go` ( vec_len [i] . ctx sink_arity ) )
+    ( vec_push [i] . ctx sink_arity 1 )
+    : ( Vec i ) first ( vec_new [i] )
+    ( vec_push [i] first 0 )
+    ( vec_push [( Vec i )] . ctx sink_idxs first )
+    ( vec_push [( Vec i )] . ctx keep_idxs ( vec_new [i] ) )
     : ~ i xi 0
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
+    ( te_stops m . ctx stops )
     ( tv_clone_fresh_scan m ctx )
     ( tws_asked m ctx )
     // (the helpers' own names there, where both are nurlc's)

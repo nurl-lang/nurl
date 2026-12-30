@@ -19,7 +19,8 @@ $ `stdlib/std/time.nu`
         ( netsim_partition n 0 1 )
         ?? ( thread_spawn \ → v { ( nurl_println ( dial n ) ) } ) {
             T t → {
-                ( sleep_ms 20 )
+                // (Its first frame, lost to the partition, says that it waits.)
+                ~ == ( netsim_dropped n ) 0 { ( sleep_ms 1 ) }
                 ( netsim_crash n 0 )
                 : i _joined ( thread_join t )
             }

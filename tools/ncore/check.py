@@ -19,6 +19,7 @@ formal/A2's Eff.kills, extended from bindings to places.
 
 Function summaries are nurlc's declared ones (`prim` lines), inferred for program functions by a
 fixpoint over the whole program: definition order plays no part."""
+import itertools
 import os
 import re
 import sys
@@ -5147,18 +5148,31 @@ class FnCheck:
                             self.s_catches.add(self.pidx[a[0]])
         # …and what the callee hands that closure of its other arguments
         handed = {}
-        for (k, i, j, path) in sm.get("cloargs", ()):
+        for (k, i, j, path) in sorted(sm.get("cloargs", ())):
             if k < len(avs) and j < len(ops) and ops[j][0] == "v":
-                handed.setdefault(k, {})[i] = (ops[j][1], ops[j][2] + tuple(path))
-        for k, at in handed.items():
+                handed.setdefault(k, []).append((i, j, tuple(path)))
+        for k, hand in handed.items():
             # (every argument the callee hands that closure, together: what
             # the closure leaves one holding of another is between them)
-            pl = [at.get(i) for i in range(max(at) + 1)]
             bodies = self.closures_in(avs[k])
-            for _, fname in bodies:
-                self.closure_arg_effects(st, fname, pl, line)
+            for base, fname in bodies:
+                self.clo_args_apart(st, sm, fname, avs[k].held, base, hand, ops, avs, k, f"{name}: ", line)
+            # (…run on one place here and on another there, each is one: every
+            # choice of a place for each of its parameters)
+            for pl in self.hand_places(hand, ops):
+                for _, fname in bodies:
+                    self.closure_arg_effects(st, fname, pl, line)
+                if not bodies:
+                    self.opaque_handed(st, ops[k], avs[k], pl, line)
             if not bodies:
-                self.opaque_handed(st, ops[k], avs[k], pl, line)
+                # (…the callers of this function hold its body against what
+                # else the callee is handed)
+                roots = {self.pidx[a[0]] for a in avs[k].alias if a[0] in self.pidx}
+                if ops[k][0] == "v" and ops[k][1] in self.pidx:
+                    roots.add(self.pidx[ops[k][1]])
+                for (i, j, path) in hand:
+                    if any(m not in (k, j) and self.reaches(ops, avs, j, path, m) for m in range(len(avs))):
+                        self.s_cloends |= {(q, i, i, (), 2) for q in roots}
             self.closure_ends(st, name, sm, k, avs[k], ops[k], line, 0, ops, avs)
         # stores into arguments
         for (j, dpath, k, path, kind) in sm["stores"]:
@@ -7287,33 +7301,90 @@ class FnCheck:
                 self.err(line, f"{self.vname(vid)} is the caller's and views a value of this frame "
                                f"while {name} runs, which may unwind")
 
-    def opaque_changes(self, st, place, line, told=False, depth=3):
+    def opaque_effect(self, st, place, eff, line, told):
+        """One change that a closure whose body nothing here knows may make to
+        `place` (opaque_changes): its callers know what they hand it, so it is
+        no effect of this function. It may not make it, too: what the place
+        held it may hold still.  (nurlc's __eng_opaque_effect)"""
+        effects, regions = set(self.s_effects), set(self.s_regions)
+        self.opaque, self.told = True, told
+        self.effect(st, place, eff, line, weak=True)
+        self.opaque = self.told = False
+        self.s_effects, self.s_regions = effects, regions
+
+    @staticmethod
+    def clo_inout(ty, i):
+        """Does a closure of type `ty` take its parameter `i` as `inout`?  (Its
+        spelling marks each: `{ R (i8*, T addrspace(0)*, …)*, i8* }`.)"""
+        if ty is None or ty[0] != "closure":
+            return False
+        t = str(ty[1])
+        depth, at, params, start = 0, 0, [], None
+        # (the function's parameter list: the last top-level bracket before `)*, i8*`)
+        end = t.rindex(")*, i8*") if ")*, i8*" in t else -1
+        if end < 0:
+            return False
+        depth, at = 1, end - 1
+        while at >= 0 and depth:
+            depth += {")": 1, "(": -1}.get(t[at], 0)
+            at -= 1
+        start, depth = at + 2, 0
+        for k in range(start, end + 1):
+            c = t[k]
+            if k == end or c == "," and depth == 0:
+                params.append(t[start:k].strip())
+                start = k + 1
+            else:
+                depth += {"(": 1, "{": 1, "[": 1, "<": 1, ")": -1, "}": -1, "]": -1, ">": -1}.get(c, 0)
+        return i + 1 < len(params) and params[i + 1].endswith("addrspace(0)*")
+
+    def opaque_changes(self, st, place, line, told=False, depth=None, whole=False):
         """What a closure whose body nothing here knows - its caller chose
         it - may do to the argument at `place`: grow it or give its elements
         new values. A view of its buffer, or an element lent out of it, ends
         at the call, as a container a `~` loop walks is refused there. Its
-        fields are the body's to change alike. What a shared handle reaches
-        is left out: the handle's own rules say what may change under it. A
-        parameter's place is said to this function's callers by `cloargs`,
-        not as an effect: they know what they hand it (AGORA-1768)."""
+        parts - fields, payloads - are the body's to change alike, and so is
+        the whole value where the closure takes it `inout` (`whole`). What a
+        shared handle reaches is left out: the handle's own rules say what may
+        change under it. A parameter's place is said to this function's callers
+        by `cloargs`, not as an effect: they know what they hand it
+        (AGORA-1768, AGORA-1981)."""
         ty = self.ty_of_place(place)
-        if ty is None or depth < 0:
+        depth = PATH_MAX - len(place[1]) if depth is None else depth
+        if ty is None or depth < 0 or self.T.is_scalar(ty):
             return
-        handle = (ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {})
-                  and ty[1] not in getattr(self.prog, "shared", ()))
-        if ty[0] in ("String", "vec") or handle:
-            effects, regions = set(self.s_effects), set(self.s_regions)
-            self.opaque, self.told = True, told
-            if ty[0] != "String":
-                self.effect(st, (place[0], tuple(place[1]) + ("*",)), "replace", line)
-            self.effect(st, place, "realloc", line)
-            self.opaque = self.told = False
-            self.s_effects, self.s_regions = effects, regions
+        path = tuple(place[1])
+        if whole:
+            self.opaque_effect(st, (place[0], path), "replace", line, told)
             return
-        if ty[0] == "named":
-            for _, fname in self.prog.structs.get(ty[1]) or ():
-                if fname:
-                    self.opaque_changes(st, (place[0], tuple(place[1]) + (fname,)), line, told, depth - 1)
+        for sub, eff in self.opaque_parts(ty, depth):
+            self.opaque_effect(st, (place[0], path + sub), eff, line, told)
+
+    def opaque_parts(self, ty, depth):
+        """The changes that a closure of unknown body may make in a value of
+        type `ty` it is handed, not `inout` (opaque_changes): (path, effect),
+        of parts at most `depth` steps down. Of more than LENT_PLACES_MAX of
+        them one for all: anything the value holds may go.  (nurlc's
+        et_opaque_changes)"""
+        if ty is None or depth < 0 or not self.T.owning(ty) or ty[0] == "named" and ty[1] in getattr(self.prog, "shared", ()):
+            return ()
+        if ty[0] == "String":
+            return (((), "realloc"),)
+        if ty[0] == "box":
+            return ((("*",), "replace"),)
+        if ty[0] == "vec" or ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {}):
+            return (((), "realloc"), (("*",), "replace"))
+        key = (ty, depth, "opaque")
+        if key not in self.views_memo:
+            out = []
+            for sub, sty in self.dtor_parts(ty):
+                below = self.opaque_parts(sty, depth - 1)
+                if len(out) + len(below) > LENT_PLACES_MAX:
+                    out = [((), "drop")]
+                    break
+                out += [(tuple(sub) + p, e) for p, e in below]
+            self.views_memo[key] = tuple(out)
+        return self.views_memo[key]
 
     def opaque_moves(self, st, place, told):
         """…and it may move what the argument holds about in it, one field's
@@ -7499,7 +7570,7 @@ class FnCheck:
             nc = getattr(fn, "ncap", 0)
             for (j, _, k2, path, kind) in csm["stores"]:
                 for (i, src, end, again) in ends:
-                    if (kind not in ("view", "handle") or j - nc != i or k2 - nc != src
+                    if (again == 2 or kind not in ("view", "handle") or j - nc != i or k2 - nc != src
                             or not (prefix(tuple(path), tuple(end)) or prefix(tuple(end), tuple(path)))):
                         continue
                     if again and not self.closure_ends_it(sm, k, f, src, path, ops, avs, ncap):
@@ -7515,6 +7586,7 @@ class FnCheck:
         nothing here knows, on the places `pl` (None: none): they are changed
         as by a call of it here, and where the closure is a parameter's this
         function's summary says what it is run on."""
+        cty = self.ty_of_place((op[1], tuple(op[2]))) if op[0] == "v" else None
         roots = {self.pidx[a[0]] for a in cav.alias if a[0] in self.pidx}
         if op[0] == "v" and op[1] in self.pidx:
             roots.add(self.pidx[op[1]])
@@ -7526,7 +7598,7 @@ class FnCheck:
             for q in places:
                 if q[0] in self.pidx:
                     self.s_cloargs |= {(r, i, self.pidx[q[0]], tuple(q[1])[:3]) for r in roots}
-            self.opaque_changes(st, (p[0], tuple(p[1])), line, bool(roots))
+            self.opaque_changes(st, (p[0], tuple(p[1])), line, bool(roots), whole=self.clo_inout(cty, i))
             self.opaque_moves(st, (p[0], tuple(p[1])), bool(roots))
         self.opaque_lends(st, [p and (p[0], tuple(p[1])) for p in pl], roots)
 
@@ -7617,7 +7689,9 @@ class FnCheck:
                     break
         known = self.closures_in(cav)
         # what the body does to its parameters it does to these arguments
-        for _, fname in known:
+        for base, fname in known:
+            self.clo_args_apart(st, None, fname, cav.held, base, [(i, i, ()) for i, op in enumerate(ops[1:]) if op[0] == "v"],
+                                ops[1:], avs, -1, "the closure: ", line)
             self.closure_arg_effects(st, fname, [(op[1], op[2]) if op[0] == "v" else None for op in ops[1:]], line)
             # …and a closure it is handed and runs does, here, what its own
             # body does: to what it captured, and to the arguments the body
@@ -7694,9 +7768,15 @@ class FnCheck:
                     for a in places:
                         if a[0] in self.pidx:
                             self.s_cloargs.add((k, i, self.pidx[a[0]], a[1][:3]))
-            for op in ops[1:]:
+            # …and on which of them beside another that reaches it (the callers
+            # know the body)
+            for i in range(len(avs)):
+                if any(m != i and self.reaches(ops[1:], avs, i, (), m) for m in range(len(avs))):
+                    self.s_cloends |= {(k, i, i, (), 2) for k in roots}
+            cty = self.ty_of_place((ops[0][1], tuple(ops[0][2]))) if ops[0][0] == "v" else None
+            for i, op in enumerate(ops[1:]):
                 if op[0] == "v":
-                    self.opaque_changes(st, (op[1], tuple(op[2])), line, bool(roots))
+                    self.opaque_changes(st, (op[1], tuple(op[2])), line, bool(roots), whole=self.clo_inout(cty, i))
                     self.opaque_moves(st, (op[1], tuple(op[2])), bool(roots))
             self.opaque_lends(st, [(op[1], tuple(op[2])) if op[0] == "v" else None for op in ops[1:]],
                               roots)
@@ -7972,6 +8052,115 @@ class FnCheck:
                         if svid in self.pidx:
                             for r in roots:
                                 self.s_cloargs.add((r, pi, self.pidx[svid], tuple(ap[1])[:3]))
+
+    def hand_places(self, hand, ops):
+        """The places that a closure is run on, by its parameters (None: none):
+        every choice among those that `hand` has for each.  (nurlc's
+        __eng_hand_places)"""
+        by = {}
+        for (i, j, path) in hand:
+            by.setdefault(i, []).append((ops[j][1], tuple(ops[j][2]) + path))
+        idx = sorted(by)
+        for pick in itertools.product(*(by[i] for i in idx)):
+            pl = [None] * (idx[-1] + 1)
+            for i, p in zip(idx, pick):
+                pl[i] = p
+            yield pl
+
+    def reaches(self, ops, avs, j, sub, m):
+        """Is the call's argument `m` what is at `sub` of its argument `j`, a
+        part of that or around it, or does it hold a view of it? A number is a
+        copy, and reaches nothing.  (nurlc's __eng_reaches)"""
+        def places(k, sub):
+            own = {(ops[k][1], tuple(ops[k][2]))} if ops[k][0] == "v" else set()
+            return {(p[0], (tuple(p[1]) + tuple(sub))[:PATH_MAX]) for p in own | {(a[0], a[1]) for a in avs[k].alias}}
+        for k, at in ((j, sub), (m, ())):
+            ty = self.ty_of_place((ops[k][1], tuple(ops[k][2]) + tuple(at))) if ops[k][0] == "v" else None
+            if ty is not None and self.T.is_scalar(ty):
+                return False
+        mine = places(j, sub)
+        other = places(m, ()) | {(self.loans[l][0][0], tuple(self.loans[l][0][1])) for l in avs[m].loans | hloans(avs[m].held)
+                                 if l in self.loans and self.loans[l][1] in ("view", "handle")}
+        return any(p[0] == q[0] and (prefix(p[1], q[1]) or prefix(q[1], p[1])) for p in mine for q in other)
+
+    def changes_param(self, f, i):
+        """Does the body `f` of a closure give its own parameter `i`, or a part
+        of it, a new value, or move or release it? Not a number in an element,
+        nor what a shared handle's payload holds, which is every handle's.
+        (nurlc's __eng_changes_param)"""
+        fn, sm = self.prog.fns.get(f), self.summ.get(f)
+        if fn is None or sm is None:
+            return True
+        k = i + getattr(fn, "ncap", 0)
+        for (q, path, eff) in sm["effects"]:
+            if q != k or eff not in ("replace", "realloc", "drop", "take"):
+                continue
+            ty, shared = fn.vars[fn.params[k]].ty, False
+            for e in path:
+                if ty is None:
+                    break
+                shared = shared or e == "*" and ty[0] == "named" and ty[1] in getattr(self.prog, "shared", ())
+                ty = self.ty_at(ty, (e,))
+            if not shared and not (eff == "replace" and "*" in path and ty is not None and self.T.is_scalar(ty)):
+                return True
+        return False
+
+    def clo_args_apart(self, st, sm, f, held, base, hand, ops, avs, k, who, line):
+        """What the body `f` of a closure (at `base` in `held`) changes in what
+        it is run on is changed for the whole call: an argument beside it may
+        not be, view or hold a view of that, nor may what the closure captured.
+        `hand`: (the body's parameter, the argument, the path in it).  `k`: the
+        argument that holds the closure (-1: it is the one called, whose
+        captures call_closure has held against the arguments).  `sm`: the
+        callee that runs it (None with that), whose summary says what it runs
+        it on beside something that reaches it, too.  (nurlc's
+        __eng_clo_args_apart, AGORA-1980)"""
+        csm, fn = self.summ.get(f), self.prog.fns.get(f)
+        if csm is None or fn is None:
+            return
+        for x in (sm or {}).get("cloends", ()):
+            if x[4] == 2 and x[0] == k and self.changes_param(f, x[1]):
+                self.err(line, f"{who}the closure in argument {k + 1} changes its argument {x[1] + 1}, which the call "
+                               f"reaches by another way while the closure runs")
+                return
+        ncap = getattr(fn, "ncap", 0)
+        for (q, epath, eff) in csm["effects"]:
+            if eff not in ("replace", "realloc", "drop", "take"):
+                continue
+            for (i, j, path) in hand:
+                if i != q - ncap or ops[j][0] != "v":
+                    continue
+                sub = tuple(path) + tuple(epath)
+                place = (ops[j][1], (tuple(ops[j][2]) + sub)[:PATH_MAX])
+                if self.shared_tails(place) or eff == "replace" and "*" in place[1] and self.scalar_place(place):
+                    continue
+                at = {place} | {(a[0], (tuple(a[1]) + sub)[:PATH_MAX]) for a in avs[j].alias}
+
+                def meets(p):
+                    return any(p[0] == r[0] and (prefix(p[1], r[1]) or prefix(r[1], p[1])) for r in at)
+
+                for m, av in enumerate(avs):
+                    mty = self.ty_of_place((ops[m][1], tuple(ops[m][2]))) if ops[m][0] == "v" else None
+                    if m == k or mty is not None and self.T.is_scalar(mty):
+                        continue
+                    mine = ({(ops[m][1], tuple(ops[m][2]))} if ops[m][0] == "v" else set()) | {(a[0], tuple(a[1])) for a in av.alias}
+                    if (m != j and any(meets(p) for p in mine)
+                            or self.would_kill(st, place, eff, hloans(av.held) if m == j else av.loans | hloans(av.held))):
+                        self.err(line, f"{who}the closure run on argument {j + 1} changes it, and "
+                                       + ("a part of that argument views it" if m == j else f"argument {m + 1} reaches it too"))
+                        return
+                if k < 0:
+                    continue
+                for hp, l in held:
+                    if not (hp[:len(base)] == base and len(hp) == len(base) + 1 and hp[-1].startswith("^") and hp[-1] != "^f"
+                            and l in self.loans):
+                        continue
+                    if (self.would_kill(st, place, eff, {l})
+                            or (self.loans[l][1] != "share" or self.T.shared_in(self.ty_of_place(self.loans[l][0])))
+                            and meets((self.loans[l][0][0], tuple(self.loans[l][0][1])))):
+                        self.err(line, f"{who}the closure run on argument {j + 1} changes it, and also captured it or a "
+                                       f"view of it: two names for one value inside the body")
+                        return
 
     def closure_arg_effects(self, st, fname, places, line):
         """The effects of closure body `fname` on its own parameters, applied

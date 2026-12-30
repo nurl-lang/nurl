@@ -9,6 +9,13 @@
 //   parts_unit <lean> <formal> <bundle> <bytes>
 //   verdict 3 parts, M.safe proved, M.leak proved; Cert.elab 2 parts, proved
 //
+// Of a program that the checker refuses it prints a second line, what the
+// kernel was asked about to prove that (AGORA-2106), one of
+//
+//   refused, proved of functions 4 to 5
+//   refused, proved of the whole program
+//   not proved to be refused
+//
 // The bundle is changed in place: give it a copy. Run by nurl-cert_test.sh.
 
 $ `../src/lean.nu`
@@ -72,5 +79,16 @@ $ `../src/certify.nu`
     ( nurl_print_int ? == np 0 0 + np 1 )
     ( nurl_print ` parts, ` )
     ( nurl_println ( string_data ( __pu_status . r elab_log `Cert.elab` ) ) )
+    ? ! ( string_eq ( __pu_status . r log `Cert.m_safe` ) ( string_from `proved` ) ) {
+        : Refutation rf ( cert_lean_refutes lean formal bundle ( string_data work ) . sh threads cond . sh globs . r log )
+        ? ! . rf proved { ( nurl_println `not proved to be refused` ) } {
+            ? == 0 . rf count { ( nurl_println `refused, proved of the whole program` ) } {
+                ( nurl_print `refused, proved of functions ` )
+                ( nurl_print_int + . rf from 1 )
+                ( nurl_print ` to ` )
+                ( nurl_println ( nurl_str_int + . rf from . rf count ) )
+            }
+        }
+    } {}
     ^ 0
 }

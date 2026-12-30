@@ -777,6 +777,14 @@ function that grows `v` and then reads `s`, called as
 `( grow_then_read v ( slice_from_vec [i] v ) )`, reads freed memory. The
 message names both arguments; take a copy, or split the call.
 
+What a callee does through a closure it is handed counts as its own. Where
+it runs the closure on one of its arguments and the closure's body changes
+that argument, no other argument may reach it, and the closure may not
+have captured it or a view of it. The call of a closure value is held to
+the same rule: `( g v v )` is refused where `g` changes one of its
+parameters. A body that only reads — a comparison handed to a sort — may
+be run on one value under two names.
+
 One argument can be such a pair too. A struct whose field views another of
 its fields — `. a idx` holding views of the Strings in `. a arena` —
 handed whole to a callee that may drop, replace or move what `. a arena`
@@ -1273,7 +1281,11 @@ Inside a closure body, running a closure the caller chose — a
 closure parameter, or a closure a parameter holds in a field or an
 element — ends the views of every binding the closure captured: that
 closure's captures are not known here, so it may re-enter this
-closure and grow what it captured. A closure
+closure and grow what it captured. What such a closure is handed it may
+change, too: grow a String or a container, give elements and what a `Box`
+holds new values, in any field and any payload of the argument, and give
+the whole value a new one where its type says `inout`. A view or a second
+name of what it may change ends at the call; take it afterwards. A closure
 handed to a function that keeps it makes the owner it is kept in depend
 on the captures: releasing a capture while the owner may
 still run the closure is an error. Dropping
@@ -1566,7 +1578,9 @@ boundary:
   shared, or lends only read-only views), and `% Resource` only changes
   when a cycle is collected (§7.7). A safe module may write
   `% Frozen T { }` on a type with a `Cell` inside: the compiler then
-  rejects more, never less — what a frozen `T` lends is read-only, and
+  rejects more, never less — what a frozen `T` lends is read-only, also
+  where `T` is asserted `% Sync` as well (the two marks together promise that
+  threads read it at once, not that `T` orders changes), and
   the `Cell` still does not make `T` `Sync`, so it cannot reach two
   threads through an `Arc` or a read guard either.
 - **Foreign-function claims.** A foreign (`&`) declaration's `in`, `sync`

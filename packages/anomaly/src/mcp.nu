@@ -916,7 +916,7 @@ $ `stdlib/std/thread.nu`
                 = k + k 1
             }
             ( json_obj_set o `sample` smp )
-            ( json_obj_set o `note` ( json_str_lit `a level this many-valued is one feature per value; a time or an id read as text is better dropped from the model (fork_model with fields) or encoded as a number` ) )
+            ( json_obj_set o `note` ( json_str_lit `one feature per level, and past 256 levels one for the most frequent and (other) for the rest; a time or an id read as text is better dropped from the model (fork_model with fields) or encoded as a number` ) )
             ( json_obj_set out col o )
         }
     } )
@@ -958,6 +958,15 @@ $ `stdlib/std/thread.nu`
     ( __mcp_copy b `created` out )
     ( __mcp_copy b `column_types` out )
     ?? ( json_obj_get b `categories` ) { T c → { ( json_obj_set out `categories` ( __mcp_cats_brief c ) ) } F _ → {} }
+    ?? ( json_obj_get b `left_out` ) {
+        T lo → {
+            ? > ( json_arr_len lo ) 0 {
+                ( json_obj_set out `left_out` ( json_clone lo ) )
+                ( json_obj_set out `left_out_note` ( json_str_lit `text columns with no feature: their values repeat too seldom to learn from (ids, comments); the points keep them` ) )
+            } {}
+        }
+        F _ → {}
+    }
     ?? ( json_obj_get b `feature_names` ) { T f → { ( json_obj_set out `features` ( __mcp_feats_brief f ) ) } F _ → {} }
     ( __mcp_copy b `n_points_seen` out )
     ( __mcp_copy b `n_points_stored` out )

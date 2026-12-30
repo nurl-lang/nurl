@@ -12,7 +12,9 @@
 #  much time and memory small files take that ask for a lot; every
 #  way to pick frames against a full decode; what decoding costs in
 #  instructions (tests/cost_gate.sh); the CLI's files; the videos it
-#  writes; that threads do not touch each other's data; and that malformed
+#  writes, and that what the H.264 encoder makes of random films decodes, by
+#  ffmpeg and by this package, to the samples it expects, with the same bytes
+#  at any number of threads; that threads do not touch each other's data; and that malformed
 #  input is an error, never a crash: a list of bad files, then a run of the
 #  fuzzer with the sanitizers on. VIDEO_STREAMS, VIDEO_MADE_FILES and
 #  VIDEO_FUZZ_ROUNDS make the random parts longer, VIDEO_FUZZ_SEED different,
@@ -42,11 +44,12 @@ ok()   { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad()  { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP $1"; SKIP=$((SKIP+1)); }
 
-# The dependency as an installed package has it.
+# The dependencies as an installed package has them.
 [ -e deps/image ] || { mkdir -p deps && ln -s ../../image deps/image; }
+[ -e deps/audio ] || { mkdir -p deps && ln -s ../../audio deps/audio; }
 
-echo "[1/12] everything builds"
-for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump tests/write.nu:write tests/h264_conf.nu:h264_conf; do
+echo "[1/13] everything builds"
+for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump tests/write.nu:write tests/h264_conf.nu:h264_conf tests/encode.nu:encode; do
     if ! $NURL "${p%%:*}" "$WORK/${p##*:}" >/dev/null 2>"$WORK/build.err"; then
         bad "${p%%:*}"; tail -6 "$WORK/build.err"
         echo; echo "$PASS passed, $FAIL failed, $SKIP skipped"; exit 1
@@ -54,7 +57,7 @@ for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump tests/write.n
 done
 ok "built"
 
-echo "[2/12] --version agrees with nurl.toml"
+echo "[2/13] --version agrees with nurl.toml"
 manifest=$(sed -n 's/^version = "\(.*\)"/\1/p' nurl.toml | head -1)
 got=$("$WORK/video" --version)
 if [ "$got" = "video $manifest" ]; then
@@ -63,7 +66,7 @@ else
     bad "--version says '$got', manifest says '$manifest'"
 fi
 
-echo "[3/12] MJPEG AVI: probe, fps stride, re-extraction replaces"
+echo "[3/13] MJPEG AVI: probe, fps stride, re-extraction replaces"
 if [ -z "$PY" ] || ! "$PY" -c "import PIL" 2>/dev/null; then
     skip "needs a python with Pillow"
 else
@@ -92,7 +95,7 @@ else
     [ "$vf" -eq 0 ] && ok "probe right, stride right, re-extraction replaces, --out lands"
 fi
 
-echo "[4/12] malformed input is an error, not a crash"
+echo "[4/13] malformed input is an error, not a crash"
 vf=0
 printf 'RIFF\x04\x00\x00\x00AVI ' > "$WORK/trunc.avi"
 "$WORK/video" frames "$WORK/trunc.avi" > "$WORK/trunc.txt" 2>&1
@@ -110,7 +113,7 @@ grep -q "no such file" "$WORK/absent.txt" && [ "$rc" = "1" ] \
     || { bad "a missing file should say 'no such file' and exit 1"; vf=1; }
 [ "$vf" -eq 0 ] && ok "truncated, random and missing inputs all fail cleanly"
 
-echo "[5/12] what the package cannot read goes to ffmpeg — or says what to do"
+echo "[5/13] what the package cannot read goes to ffmpeg — or says what to do"
 : > "$WORK/clip.mp4"
 "$WORK/video" frames "$WORK/clip.mp4" > "$WORK/mp4.txt" 2>&1
 rc=$?
@@ -130,12 +133,12 @@ else
     fi
 fi
 
-echo "[6/12] times, index, reading, frames"
+echo "[6/13] times, index, reading, frames"
 if "$WORK/units" > "$WORK/units.txt"; then ok "$(grep -c '^  ok' "$WORK/units.txt") checks"; else
     bad "tests/units.nu"; grep FAIL "$WORK/units.txt"
 fi
 
-echo "[7/12] the clips in tests/data"
+echo "[7/13] the clips in tests/data"
 CLIPS=""
 vf=0; n=0
 for c in tests/data/*; do
@@ -146,7 +149,7 @@ for c in tests/data/*; do
 done
 [ "$vf" -eq 0 ] && ok "$n clips give the packets and frames recorded for them"
 
-echo "[8/12] packets against ffprobe, selections against a full decode"
+echo "[8/13] packets against ffprobe, selections against a full decode"
 MADE=""
 [ -f "$WORK/walk.avi" ] && MADE="$WORK/walk.avi"
 if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
@@ -205,7 +208,7 @@ if [ -n "$PY" ]; then
     else bad "selection"; cat "$WORK/selection.txt"; fi
 else skip "needs python"; fi
 
-echo "[9/12] H.264, sample by sample"
+echo "[9/13] H.264, sample by sample"
 if [ -n "$PY" ] && command -v ffmpeg >/dev/null 2>&1; then
     CODED=""
     for c in $CLIPS $MADE; do case $c in *h264*) CODED="$CODED $c" ;; esac; done
@@ -243,7 +246,7 @@ if command -v valgrind >/dev/null 2>&1; then
     else bad "the cost of decoding"; cat "$WORK/cost.txt"; fi
 else skip "the cost of decoding (needs valgrind)"; fi
 
-echo "[10/12] videos the package writes"
+echo "[10/13] videos the package writes"
 mkdir -p "$WORK/written"
 vf=0
 # shellcheck disable=SC2086
@@ -288,7 +291,39 @@ if command -v ffprobe >/dev/null 2>&1 && command -v ffmpeg >/dev/null 2>&1; then
 fi
 [ "$vf" -eq 0 ] && ok "$(tail -1 "$WORK/write.txt"), $(ls "$WORK/written" | wc -l | tr -d ' ') files"
 
-echo "[11/12] threads"
+echo "[11/13] films: H.264 and AAC"
+if [ -n "$PY" ] && command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    mkdir -p "$WORK/films"
+    if "$PY" tests/encode_matrix.py "$WORK/encode" "$WORK/h264_conf" "${VIDEO_STREAMS:-40}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/films" > "$WORK/encoded.txt" 2>&1; then
+        ok "$(tail -1 "$WORK/encoded.txt")"
+    else bad "random films"; tail -5 "$WORK/encoded.txt" | cut -c1-600; fi
+    if "$PY" tests/film_check.py "$WORK/video" "$WORK/films" > "$WORK/film.txt" 2>&1; then
+        ok "pictures, colours, times and sound of films: $(grep -c '^ok' "$WORK/film.txt") checks"
+    else bad "films"; grep -v '^ok' "$WORK/film.txt" | head -10; fi
+    if "$PY" tests/packets_vs_ffprobe.py "$WORK/dump" "$WORK"/films/film_*.mp4 "$WORK"/films/film_*.mov "$WORK"/films/film_*.m4v > "$WORK/written.txt"; then
+        ok "packets of $(grep -c '^same' "$WORK/written.txt") films are ffprobe's"
+    else bad "packets of films"; grep DIFF "$WORK/written.txt"; fi
+    # one that cannot be made leaves nothing behind, and an older one as it was
+    printf 'kept' > "$WORK/older.mp4"
+    if "$WORK/video" join "$WORK/films/film_plain.mp4.d" "$WORK/films/film_ntsc.mov.d" --out "$WORK/older.mp4" --crf 30 > /dev/null 2>&1 \
+        || [ "$(cat "$WORK/older.mp4")" != kept ] || ls "$WORK" | grep -q video.part; then
+        bad "a film of pictures of two sizes"
+    else ok "a film that breaks off leaves an older one"; fi
+else skip "films (needs python, ffmpeg and ffprobe)"; fi
+
+echo "[12/13] threads"
+if ! NURL_SAN=thread $NURL tests/encode.nu "$WORK/encode_threads" >/dev/null 2>"$WORK/build.err"; then
+    bad "tests/encode.nu with the thread sanitizer"; tail -6 "$WORK/build.err"
+else
+    vf=0
+    for k in 3 17 25 41; do
+        "$WORK/encode_threads" "$k" "$WORK/a.264" 7 > "$WORK/threads.txt" 2> "$WORK/threads.err" \
+            || { bad "encoding film $k with threads"; head -20 "$WORK/threads.err"; vf=1; }
+        "$WORK/encode" "$k" "$WORK/b.264" 1 | cmp -s - "$WORK/threads.txt" && cmp -s "$WORK/a.264" "$WORK/b.264" \
+            || { bad "film $k comes out differently with threads"; vf=1; }
+    done
+    [ "$vf" -eq 0 ] && ok "4 films encoded by 7 threads"
+fi
 if ! NURL_SAN=thread $NURL tests/dump.nu "$WORK/dump_threads" >/dev/null 2>"$WORK/build.err"; then
     bad "tests/dump.nu with the thread sanitizer"; tail -6 "$WORK/build.err"
 else
@@ -308,7 +343,7 @@ else
     [ "$vf" -eq 0 ] && ok "$n H.264 clips, no two threads at the same data"
 fi
 
-echo "[12/12] damaged files, under the sanitizers"
+echo "[13/13] damaged files, under the sanitizers"
 mkdir -p "$WORK/keep"
 if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
     bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"

@@ -31,6 +31,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/dict.nu`
 $ `stdlib/std/float.nu`
 
@@ -754,7 +755,7 @@ $ `stdlib/std/float.nu`
 
 // ── Top-level driver ─────────────────────────────────────────────
 
-@ toml_parse s src → !TomlValue TomlErr {
+@ __t_document s src inout i at → !TomlValue TomlErr {
     : i n ( nurl_str_len src )
     : ( Vec __TNode ) nodes ( vec_new [__TNode] )
     : ~ i table ( __t_node nodes F -1 0 )
@@ -778,7 +779,7 @@ $ `stdlib/std/float.nu`
                             = . idx depth ( __t_depth nodes opened )
                             ? > . idx depth TOML_MAX_DEPTH { = err T = ek # TomlErr TomlSyntax } {}
                         }
-                        F error → { ^ @ !TomlValue TomlErr { F error } }
+                        F error → { = at pos ^ @ !TomlValue TomlErr { F error } }
                     }
                 } { = err T = ek # TomlErr TomlSyntax }
                 // Both branches own hr.path, even the empty failure payload.
@@ -809,9 +810,50 @@ $ `stdlib/std/float.nu`
         }
     }
     ? err {
+        = at pos
         ^ @ !TomlValue TomlErr { F ek }
     } {}
     ^ @ !TomlValue TomlErr { T ( __t_assemble nodes ) }
+}
+
+@ toml_parse s src → !TomlValue TomlErr {
+    : ~ i at 0
+    ^ ( __t_document src at )
+}
+
+// What is wrong with a text `toml_parse` refuses, for a person: `line 3, column 7:
+// this is not TOML: fps = ,`; empty for one it reads. (It reads the text again: the
+// place is asked for only where there is something to say.)
+@ toml_error s src → String {
+    : ~ i at 0
+    : ~ String out ( string_new )
+    ?? ( __t_document src at ) {
+        T _ → {}
+        F e → {
+            : ( Slice u ) t ( slice_of_str src )
+            : i n ( slice_len [u] t )
+            = at ? > at n n at
+            : ~ i line 1
+            : ~ i from 0
+            : ~ i k 0
+            ~ < k at { ? == ( slice_byte t k ) 10 { = line + line 1 = from + k 1 } {} = k + k 1 }
+            : ~ i end from
+            ~ & < end n & != ( slice_byte t end ) 10 != ( slice_byte t end ) 13 { = end + end 1 }
+            ( string_push_str out `line ` ) ( string_push_int out line )
+            ( string_push_str out `, column ` ) ( string_push_int out + 1 - at from )
+            ( string_push_str out ?? e {
+                TomlSyntax → `: this is not TOML: `
+                TomlUnterminated → `: this does not end: `
+                TomlBadEscape → `: there is no such escape: `
+                TomlOther → `: this cannot be read: `
+            } )
+            // (a long line is told by its beginning, no character cut in two)
+            : ~ i most - end from
+            ? > most 80 { = most 80 ~ & > most 0 == & ( slice_byte t + from most ) 192 128 { = most - most 1 } } {}
+            ( string_push_window out t from most )
+        }
+    }
+    ^ out
 }
 
 // ── Query helpers ────────────────────────────────────────────────

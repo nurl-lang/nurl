@@ -87,7 +87,7 @@
 #     completion that holds it, and what it does is still in N.cap; so with
 #     threads and a global; a fault in a checked function is refused all the
 #     same, and a bundle that hides what was left out does not verify.
-#  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
+#  5y. The verdict, a refusal and Cert.elab in parts (AGORA-1632, AGORA-2106, tests/parts_unit.nu):
 #     small bundles of every form, stated as a large program's are, prove
 #     what they prove whole; a term that differs from the words' in one
 #     function is not proved, whichever function it is.
@@ -488,6 +488,18 @@ if [ "$krc" = 0 ] && grep -q "M.safe proved" "$K/out" && grep -q "M.leak proved"
     && [ "$kvrc" != 0 ] && printf '%s\n' "$kv" | grep -q "FAIL  Lean proves Cert.elab"; then
     ok "a Lean run that dies in the Elab.lean part: certify keeps the claims without Elab.lean, verify still needs Cert.elab"
 else bad "a Lean run that dies in the Elab.lean part (certify rc $krc, verify rc $kvrc)"; head -8 "$K/out"; fi
+
+# …and one that is killed before it is done with the claims (AGORA-2106: a machine
+# with no memory left): undecided, exit 4, and the bundle that was there stays.
+if [ -z "$EXE" ]; then
+    KM="$TMP/killmem"; printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.lean) kill -9 $$;; esac; done\nexec lean "$@"\n' > "$KM"; chmod +x "$KM"
+    before=$(cksum "$K/p.cert/manifest.json")
+    "$C" certify "$K/p.nu" "${CA[@]}" --lean "$KM" > "$K/out4" 2>&1; mrc=$?
+    if [ "$mrc" = 4 ] && grep -q 'undecided: signal 9 stopped Lean before it had checked the program' "$K/out4" \
+        && ! grep -q 'refuse' "$K/out4" && [ "$before" = "$(cksum "$K/p.cert/manifest.json")" ]; then
+        ok "a Lean that is killed leaves the program undecided (exit 4) and the bundle as it was"
+    else bad "a Lean that is killed leaves the program undecided (rc $mrc)"; head -5 "$K/out4"; fi
+fi
 
 echo "== 2. tampering"
 # (a program outside C.Elab's subset, of A2's checker: its bundle's term is
@@ -4234,17 +4246,20 @@ def edit(fn, out, change):
 def cast(f):
     m = re.search(r"\n  (%[\w.]+) = extractvalue [^\n]*, 0\n", f)
     return f[:m.end()] + "  %P = bitcast %P* " + m.group(1) + " to i8*\n" + f[m.end():]
-def branch(cond):
+def branch(cond, stop="  call void @nurl_panic(i8* null)\n"):
     def go(f):
         m = re.search(r"\n  call void @__dropifv_[^\n]*\n", f)
-        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n  unreachable\nrx:\n" + f[m.end():]
+        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n" + stop + "  unreachable\nrx:\n" + f[m.end():]
     return go
 edit("of_an_element", "cast.ll", cast)
 edit("of_a_vec", "panics.ll", branch("true"))
 edit("of_a_vec", "returns.ll", branch("false"))
+edit("of_a_vec", "nothing.ll", branch("true", ""))
 EOF3
 [[ "$(trt cast of_an_element)" == "validated 1,"* ]] || { trok=0; echo "        a cast named as its type: $(trt cast of_an_element)"; }
 [[ "$(trt panics of_a_vec)" == "validated 1,"* ]] || { trok=0; echo "        only a panic follows: $(trt panics of_a_vec)"; }
+# (…and with no panic there, a run comes to the `unreachable`: AGORA-2140)
+[[ "$(trt nothing of_a_vec)" == "validated 0, unsupported 1,"* ]] || { trok=0; echo "        a run comes to an unreachable: $(trt nothing of_a_vec)"; }
 [[ "$(trt returns of_a_vec)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        only a return follows: $(trt returns of_a_vec)"; }
 rm -rf "$TR"
 if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch; none owed where only a panic follows (AGORA-1608)"
@@ -7197,6 +7212,67 @@ EOFP
     done
     if [ -z "$bad5" ] && [ "$npt" -gt 5 ]; then ok "in parts, a term one function of which is not the words' is not proved, whichever function ($npt terms)"
     else bad "in parts, a term one function of which is not the words' is not proved:$bad5"; fi
+    # A refusal is proved of the functions of the part that failed, and of no
+    # more (AGORA-2106): of the whole program it took 9 GB for a large one. One
+    # thread, functions assumed, threads, a global set at start.
+    bad5=""; npt=0
+    for n in raw_string_read_after_its_sink_refused clo_pushes_under_a_view_of_its_capture_refused \
+             thread_body_reads_a_vec_after_its_move_refused text_read_after_it_went_into_a_global_channel_refused; do
+        rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+        "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+        if grep -Eq '^refused, proved of functions [1-9][0-9]* to [1-9][0-9]*$' "$PT/x.out" \
+            && grep -q 'M.safe open' "$PT/x.out"; then npt=$((npt + 1))
+        else bad5="$bad5 $n: $(tail -1 "$PT/x.out")"; fi
+    done
+    [ -z "$bad5" ] && ok "in parts, $npt refusals are proved of the part that failed" || bad "in parts, a refusal is proved of the part that failed:$bad5"
+    # Each function accepted, and the entry not: it calls one that takes something.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    python3 - "$PT/x/Program.lean" <<'EOFP' || bad "no function of $n takes a parameter"
+import re, sys
+p = sys.argv[1]
+t = open(p).read()
+f = re.search(r"def fn(\d+) : Fn :=\n  \{ params := \[\(", t)
+s, c = re.subn(r"(def entry : Stmt := \.letcall 0 )\d+", lambda m: m[1] + f[1], t)
+open(p, "w").write(s)
+sys.exit(0 if c == 1 else 1)
+EOFP
+    "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if grep -q '^verdict [2-9] parts, M.safe open' "$PT/x.out" && grep -qx 'refused, proved of the whole program' "$PT/x.out"; then
+        ok "in parts, an entry that the checker refuses is refused after its functions"
+    else bad "in parts, an entry that the checker refuses is refused after its functions: $(tail -2 "$PT/x.out")"; fi
+    # …and a program that is accepted is not proved to be refused.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    # (a lean that says so of the second part; `lied` is there when it did)
+    if [ "$WIN" = 1 ]; then
+        LI="$PT/liar.cmd"; cat > "$LI" <<'EOF2'
+@echo off
+for %%a in (%*) do (
+  if /I "%%~nxa"=="All.lean" (
+    for /f "delims=:" %%n in ('findstr /N /B /C:"theorem fns2 " "%%~fa"') do (
+      echo {"fileName":"All.lean","severity":"error","data":"x","pos":{"line":%%n,"column":0}}
+      echo lied> "%~dp0lied"
+      exit /b 1
+    )
+  )
+)
+lean %*
+EOF2
+    else
+        LI="$PT/liar"; cat > "$LI" <<'EOF2'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */All.lean)
+    n=$(grep -n '^theorem fns2 ' "$a" | cut -d: -f1)
+    echo "{\"fileName\":\"All.lean\",\"severity\":\"error\",\"data\":\"x\",\"pos\":{\"line\":$n,\"column\":0}}"
+    echo lied > "${0%/*}/lied"
+    exit 1;;
+esac; done
+exec lean "$@"
+EOF2
+        chmod +x "$LI"
+    fi
+    rm -f "$PT/lied"; "$PT/parts_unit$EXE" "$LI" "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if [ -e "$PT/lied" ] && grep -qx 'not proved to be refused' "$PT/x.out"; then ok "an error that is no refusal is none"
+    else bad "an error that is no refusal is none: $(tail -2 "$PT/x.out")"; fi
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 fi
 

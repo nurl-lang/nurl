@@ -130,8 +130,8 @@ if [[ -z "${NURL_LTO:-}" && -f "$_rt.hot.bc" && -f "$_rt.native.o" && -f "$_rt.c
 fi
 build_program() {  # ll bin
     if [[ -n "$ONE_PASS" ]]; then
-        "$CLANG" -O3 -ffunction-sections -Xclang -mlink-builtin-bitcode -Xclang "${RUNTIME%.o}.hot.bc" \
-            $OPAQUE_FLAGS -c "$1" -o "$2.o" || return 1
+        test_object "$1" "$2.o" "$CLANG" -O3 -ffunction-sections \
+            -Xclang -mlink-builtin-bitcode -Xclang "${RUNTIME%.o}.hot.bc" $OPAQUE_FLAGS || return 1
         "$CLANG" -Wl,--as-needed -Wl,--gc-sections "$2.o" "${RUNTIME%.o}.native.o" $LINK_LIBS -o "$2"
         local rc=$?
         rm -f "$2.o"
@@ -178,6 +178,7 @@ TIMEOUT="${TIMEOUT:-60}"
 JOBS="${NURL_TEST_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 init_test_harness || exit 2
+init_test_objects "$CLANG" ${ONE_PASS:+"${RUNTIME%.o}.hot.bc"} || exit 2
 
 mkdir -p "$OUTDIR" "$WORKDIR"
 

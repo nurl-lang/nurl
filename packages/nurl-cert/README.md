@@ -98,7 +98,9 @@ the same bundle gives the same bytes. On stdout, or `--out FILE`.
 Fail closed:
 - a program the checker refuses (exit 3) gets no proved claim;
 - so does one the translation does not cover yet (exit 2), and the
-  reason is in the manifest.
+  reason is in the manifest;
+- one whose check was killed, for want of memory as a rule, is undecided
+  (exit 4), and a bundle that was there stays.
 
 Today the translation covers integers, `Vec`, strings, options, structs,
 closures, channels and threads in part (every certify program; the kernel

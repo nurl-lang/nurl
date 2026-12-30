@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+[]
+[]
+[line 2, column 5: this is not TOML: b = ,]
+[line 2, column 7: this is not TOML: [film]
+[line 1, column 11: this does not end: a = "never]
+[line 1, column 7: there is no such escape: a = "b\q"]
+[line 2, column 6: this is not TOML: a = 2]
+[line 3, column 1: this is not TOML: [a]]
+[line 1, column 7: this is not TOML: a = 1 b = 2]
+[line 1, column 2: this is not TOML: a]
+[line 1, column 10: this is not TOML: x = [1, 2]
+[line 1, column 1: this is not TOML: = a line that goes on and on, much longer than anybody would like to read in a m]
+0
+0

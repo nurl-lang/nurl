@@ -111,6 +111,8 @@ $ `stdlib/std/time.nu`
     // `drops`: Drops.lean (Phase D, AGORA-1017) checked too, and its part
     b drops_ran
     String drops_log
+    // the signal that stopped Lean before it was done with the claims (0: none did)
+    i signal
 }
 
 // A blank line, or a comment line (`--`).
@@ -795,19 +797,19 @@ $ `stdlib/std/time.nu`
         T t → { = text t }
         F → {
             ( string_push_str log ( string_data why ) )
-            ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
+            ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) 0 }
         }
     }
     ? ! ( nc_write ( string_data all ) ( string_data text ) ) {
         ( string_push_str log `cannot write the combined Lean file ` )
         ( string_push_str log ( string_data allname ) )
-        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
+        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) 0 }
     } {}
     : ( Vec String ) a1 ( vec_new [String] )
     // (Lean's environment: `cert_lean_env`)
     ? ! ( cert_lean_env formal ) {
         ( string_push_str log `cannot set LEAN_PATH for Lean` )
-        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) }
+        ^ @ LeanRun { F log F ( string_new ) F ( string_new ) F ( string_new ) 0 }
     } {}
     ( vec_push [String] a1 ( string_from LEAN_THREADS ) )
     ( vec_push [String] a1 ( string_from `--json` ) )
@@ -909,7 +911,7 @@ $ `stdlib/std/time.nu`
         : String dnote ( string_from `Lean could not load the imports with the optional parts' (` )
         ( string_push_str dnote ( string_data ( string_trim log ) ) )
         ( string_push_str dnote `); the rest was checked again without Drops.lean` )
-        ^ @ LeanRun { . again ran . again log . again elab_ran . again elab_log . again caps_ran . again caps_log F dnote }
+        ^ @ LeanRun { . again ran . again log . again elab_ran . again elab_log . again caps_ran . again caps_log F dnote . again signal }
     } {}
     ? & & any_opt ! | ok0 elab_failed ! cerr {
         : LeanRun again ( cert_lean_check3 lean formal bundle work F F F )
@@ -925,13 +927,21 @@ $ `stdlib/std/time.nu`
         }
         : String knote ( string_clone note )
         : String dnote ( string_clone note )
-        ^ @ LeanRun { . again ran . again log F note F knote F dnote }
+        ^ @ LeanRun { . again ran . again log F note F knote F dnote . again signal }
+    } {}
+    // (128 and a signal's number: what process_run says of a child that one stopped)
+    : i signal ? & . r started > . r code 128 - . r code 128 0
+    ? != 0 signal {
+        ( string_push_str log ( string_data allname ) )
+        ( string_push_str log `:0:0: error: signal ` )
+        ( string_push_int log signal )
+        ( string_push_str log ` stopped Lean before it was done\n` )
     } {}
     : b ran_ok | ok0 elab_failed
     : b eran & & ran_ok has_elab ! ( cert_lean_has_error elog )
     : b kran & & ran_ok has_caps ! ( cert_lean_has_error klog )
     : b dran & & ran_ok has_drops ! ( cert_lean_has_error dlog )
-    ^ @ LeanRun { ran_ok log eran elog kran klog dran dlog }
+    ^ @ LeanRun { ran_ok log eran elog kran klog dran dlog signal }
 }
 
 // Drops.lean (Phase D, AGORA-1017) proved under profile `prof`: its part
@@ -972,6 +982,14 @@ $ `stdlib/std/time.nu`
 
 @ cert_lean_has_error String log → b { ^ ( string_contains log `: error` ) }
 
+// What `cert_lean_refutes` found.
+: Refutation {
+    b proved  // the kernel proves that the checker refuses the program
+    i from  // …for the `count` functions from this one on; for the whole of it, if `count` is 0
+    i count
+    i signal  // the signal that stopped Lean before it could (0: none did)
+}
+
 // Does the kernel prove that the checker refuses the program in `bundle`
 // (`C.certOK2B P entry 1 = false`, or A3's `C.certOK3B P spawns entry 1`)?
 // Lean explains a failed `decide +kernel` by reducing the proposition again
@@ -981,24 +999,47 @@ $ `stdlib/std/time.nu`
 // that got stuck leaves (AGORA-1034). So a refusal is not read off that
 // message: it is proved, in a run of its own, or the verdict stays an
 // error. Program.lean has passed the grammar check (shape.nu) before.
-@ cert_lean_refutes s lean s formal s bundle s work b threads b cond b globs → b {
-    : String ptext ?? ( nc_read ( string_data ( nc_join bundle `Program.lean` ) ) ) { T x → x F → { ^ F } }
-    : String o ( string_from `module\n` )
-    ( string_push_str o ? | threads globs `import K.Cert3\n` `import K.Cert\n` )
-    ( string_push_str o ( string_data ptext ) )
-    // (the checker, its form for the kernel, and what it is asked)
-    : s name ? globs ? cond `certOKGBA` `certOKGB` ? threads ? cond `certOK3BA` `certOK3B` ? cond `certOK2BA` `certOK2B`
-    ( string_push_str o `\ntheorem refuted : C.` ) ( string_push_str o name )
-    ( string_push_str o ` P` ) ( string_push_str o ? | threads globs ` spawns` `` ) ( string_push_str o ? cond ` assumed` `` )
-    ( string_push_str o ? globs ` (C.decls globals)` `` )
-    ( string_push_str o ` entry 1 = false := K.` ) ( string_push_str o name ) ( string_push_str o `_of (by decide +kernel)\n` )
+//
+// The verdict of a large program is several theorems (parts.nu), and `log` names
+// the one that Lean did not prove. Its functions alone are then what the kernel is asked
+// about (formal/C/Refuse.lean): over the whole program it would keep the work of
+// each function up to the refused one, 9 GB for packages/RISC-V-emulator, whose
+// other checks take 4 (AGORA-2106).
+@ cert_lean_refutes s lean s formal s bundle s work b threads b cond b globs String log → Refutation {
+    : ~ Refutation no @ Refutation { F 0 0 0 }
+    : String ptext ?? ( nc_read ( string_data ( nc_join bundle `Program.lean` ) ) ) { T x → x F → { ^ no } }
+    : String all ?? ( nc_read ( string_data ( nc_join work `All.lean` ) ) ) { T x → x F → ( string_new ) }
+    : Refutation part ( __lt_refused_part log all )
+    : ~ String o ( string_new )
+    : ?String flipped ? > . part count 0 @ ?String { F } ( __lt_verdict_false all )
+    ?? flipped {
+        T t → { = o t }
+        F → {
+            ( string_push_str o `module\n` )
+            ( string_push_str o ? | threads globs `import K.Cert3\n` `import K.Cert\n` )
+            ? > . part count 0 { ( string_push_str o `import C.Refuse\n` ) } {}
+            ( string_push_str o ( string_data ptext ) )
+            // (the checker, its form for the kernel, and what it is asked)
+            : s name ? globs ? cond `certOKGBA` `certOKGB` ? threads ? cond `certOK3BA` `certOK3B` ? cond `certOK2BA` `certOK2B`
+            ( string_push_str o `\ntheorem refuted : C.` ) ( string_push_str o name )
+            ( string_push_str o ` P` ) ( string_push_str o ? | threads globs ` spawns` `` ) ( string_push_str o ? cond ` assumed` `` )
+            ( string_push_str o ? globs ` (C.decls globals)` `` )
+            ( string_push_str o ` entry 1 = false := ` )
+            ? > . part count 0 {
+                ( string_push_str o `C.` ) ( string_push_str o name )
+                ( string_push_str o `_refused (a := ` ) ( string_push_int o . part from )
+                ( string_push_str o `) (k := ` ) ( string_push_int o . part count )
+                ( string_push_str o ? cond `) (K.fnsBA_of (by decide +kernel)) (by decide +kernel)\n` `) (K.fnsB_of (by decide +kernel)) (by decide +kernel)\n` )
+            } { ( string_push_str o `K.` ) ( string_push_str o name ) ( string_push_str o `_of (by decide +kernel)\n` ) }
+        }
+    }
     : String file ( nc_join work `Refute.lean` )
-    ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ F } {}
+    ? ! ( nc_write ( string_data file ) ( string_data o ) ) { ^ no } {}
     : b set ( cert_lean_env formal )
     // (formal/'s build of its imports is the tree's, or nothing is proved:
     // `cert_formal_build`)
-    ? ! set { ^ F } {}
-    ?? ( cert_formal_build lean formal ( string_data o ) ) { T _ → { ^ F } F → {} }
+    ? ! set { ^ no } {}
+    ?? ( cert_formal_build lean formal ( string_data o ) ) { T _ → { ^ no } F → {} }
     : ( Vec String ) a ( vec_new [String] )
     ( vec_push [String] a ( string_from LEAN_THREADS ) )
     ( vec_push [String] a ( string_from `--json` ) )
@@ -1006,7 +1047,71 @@ $ `stdlib/std/time.nu`
     ( vec_push [String] a ( string_clone file ) )
     : Run r ? set ( nc_run lean a ) @ Run { F -1 ( string_new ) ( string_new ) }
     // proved: Lean exited 0, wrote no error and nothing on stderr
-    ^ & & & . r started == . r code 0 ! ( string_contains . r out `\"severity\":\"error\"` ) == 0 ( string_len . r err )
+    = . no proved & & & . r started == . r code 0 ! ( string_contains . r out `\"severity\":\"error\"` ) == 0 ( string_len . r err )
+    ? . no proved { = . no from . part from = . no count . part count } {}
+    ? & . r started > . r code 128 { = . no signal - . r code 128 } {}
+    ^ no
+}
+
+// The number that `t` has at byte `p`, -1 for none.
+@ __lt_num ( Slice u ) t i p → i {
+    : ~ i n -1
+    : ~ i q p
+    ~ & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 {
+        = n + * 10 ? < n 0 0 n - ( slice_byte t q ) 48
+        = q + q 1
+    }
+    ^ n
+}
+
+// The functions of the first part of the verdict (`theorem fns3 : … 105 :=
+// fns2.step 13 …`) that `log` has an error of, by its line in `all`, the file
+// Lean was given; `count` 0 for none.
+@ __lt_refused_part String log String all → Refutation {
+    : ( Vec String ) es ( nc_lines ( string_data log ) )
+    : ( Vec String ) ls ( nc_lines ( string_data all ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] es ) {
+        : ( Slice u ) e ( string_bytes ( vec_at [String] es k ) )
+        : i at ( __lt_find e `All.lean:` 0 )
+        : i ln ? | < at 0 < ( __lt_find e `: error: ` 0 ) 0 -1 ( __lt_num e + at 9 )
+        ? & > ln 0 <= ln ( vec_len [String] ls ) {
+            : ( Slice u ) l ( string_bytes ( vec_at [String] ls - ln 1 ) )
+            : i def ( __lt_find l ` := ` 0 )
+            : i step ( __lt_find l `.step ` 0 )
+            ? & & == 0 ( __lt_find l `theorem fns` 0 ) > def 0 > step def {
+                // (what stands before ` := ` is where the part ends)
+                : ~ i d def
+                ~ & > d 0 & >= ( slice_byte l - d 1 ) 48 <= ( slice_byte l - d 1 ) 57 { = d - d 1 }
+                : i end ( __lt_num l d )
+                : i count ( __lt_num l + step 6 )
+                ? & > count 0 >= end count { ^ @ Refutation { F - end count count 0 } } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ @ Refutation { F 0 0 0 }
+}
+
+// Where `w` is in `t` from byte `from` on, -1 for nowhere.
+@ __lt_find ( Slice u ) t s w i from → i { ^ ( slice_find_bytes t from ( slice_of_str w ) ) }
+
+// `all` up to its verdict, which is stated to be false: for a verdict in parts, all of
+// which Lean proved, so that what the checker refuses is the entry or a
+// condition on the whole program. None for a verdict in one part.
+@ __lt_verdict_false String all → ?String {
+    : ( Slice u ) t ( string_bytes all )
+    : i v ( __lt_find t `\ntheorem verdict : ` 0 )
+    ? | < v 0 < ( __lt_find t `\ntheorem fns1 : ` 0 ) 0 { ^ @ ?String { F } } {}
+    : i end ( __lt_find t `\n\n` + v 1 )
+    : i eq ( __lt_find t ` = true := by\n` v )
+    ? | | < end 0 < eq 0 > eq end { ^ @ ?String { F } } {}
+    : String o ( string_from_slice t 0 eq )
+    ( string_push_str o ` = false := by\n` )
+    : i rest + eq 14
+    ( string_push_window o t rest - end rest )
+    ( string_push_char o 10 )
+    ^ @ ?String { T o }
 }
 
 // The kernel (or compiled code) decided that the checker refuses.

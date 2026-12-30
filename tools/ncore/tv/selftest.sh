@@ -2138,6 +2138,52 @@ pnc1 a_value_a_slot_took_over_in_a_second_slot "validated 0," "{s/^entry:/&\n  %
 TKC='%zl = getelementptr [4 x i8], [4 x i8]* @.zz, i64 0, i64 0'
 pnc1 a_text_of_the_program_freed "validated 0," "{s/$TKR/&\n  $TKC\n  call void @nurl_free(i8* %zl)/}" __nurl_fn.took
 pnc1 a_text_of_the_program_released_as_an_environment "validated 0," "{s/$TKR/&\n  $TKC\n  call void @nurl_closure_drop(i8* %zl)/}" __nurl_fn.took
+# (AGORA-2139) …nor is an address made of a number, or read out of memory nothing here follows, in
+# checked code; `unsafe` code answers for its own, and the verdict names it
+pnc1 a_number_freed_in_checked_code "validated 0," "{s/$TKR/&\n  %zi = inttoptr i64 %.n to i8*\n  call void @nurl_free(i8* %zi)/}" __nurl_fn.took
+pnc1 an_address_out_of_memory_freed_in_checked_code "validated 0," "{s/$TKR/&\n  %zi = inttoptr i64 %.n to i8**\n  %zv = load i8*, i8** %zi\n  %zs = select i1 true, i8* %zv, i8* null\n  call void @nurl_closure_drop(i8* %zs)/}" __nurl_fn.took
+RBL="$ROOT/tools/fuzz/holes/parked_drop_registration_never_forgotten.nu"  # (it has the library's RawBlock)
+"$NURLC" "$RBL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RBL" > "$TMP/pnc.core"
+case "$("$NURL_CERT" tv "$TMP/pnc.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn __nurl_fn.drop__RawBlock -v)" in *"assumed: __nurl_fn.drop__RawBlock (unsafe) releases what nothing here follows: 1"*"$ONE"*) echo "ok: a_library_block_freed_by_its_address_is_named" ;; *) echo "FAIL: a_library_block_freed_by_its_address_is_named"; fail=1 ;; esac
+# (AGORA-2140) A line that says no run comes there: behind a call that does not return, or past every
+# value of a tag. A run that came there would be LLVM's to continue as it likes
+ENR="$D/an_end_no_run_comes_to.nu"
+"$NURLC" "$ENR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ENR" > "$TMP/pnc.core"
+for fn in no_way held given asked way; do pnc1 "an_end_no_run_comes_to_$fn" "$ONE" '' "__nurl_fn.$fn"; done
+pnc1 an_end_with_no_panic_before_it "validated 0," '{/@__nurl_fn\.panic(/d}' __nurl_fn.held
+pnc1 an_end_after_a_function_that_returns "validated 0," '{s/call void @__nurl_fn\.no_way(i64 %\.n)/%zz = call i64 @__nurl_fn.held(i64 %.n)/}' __nurl_fn.given
+pnc1 an_end_after_one_value_of_an_option_asked_twice "validated 0," '{s/icmp eq i1 \(%r[0-9]*\), 0/icmp eq i1 \1, 1/}' __nurl_fn.asked
+pnc1 an_end_after_another_tag_is_asked "validated 0," '{s/extractvalue { i1, i64 } %\.x, 0/&/; s/^  \(%r[0-9]*\) = icmp eq i1 %r[0-9]*, 0$/  \1 = icmp eq i1 %zz, 0/}' __nurl_fn.asked
+pnc1 an_end_after_all_but_one_value_of_an_enum "validated 0," '{s/\(icmp eq i64 %r[0-9]*\), 2$/\1, 3/}' __nurl_fn.way
+pnc1 an_end_on_the_side_a_constant_takes "validated 0," '{s/^  br i1 %r[0-9]*, label %arm_2, label %next_3$/  br i1 false, label %arm_2, label %match_end_1/}' __nurl_fn.asked
+pnc1 an_end_that_a_second_way_leads_to "validated 0," '{s/^  br i1 \(%r[0-9]*\), label %arm_2, label %next_3$/  br i1 \1, label %match_end_1, label %next_3/}' __nurl_fn.asked
+# (AGORA-2156) The destructor of a counted handle: every path of what lets its block go is read. The
+# share goes once, or there is no block; the last one's value is moved out, then the block freed, once
+bxc() {  # bxc <name> <the last line's start> <sed program> <the function edited> <the handle's destructor>
+  sed "/@${4//./\\.}(/,/^}/${3:-s/^//}" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --journal --fn "$5" -v)"
+  case "$out" in *assumed:*) echo "FAIL: $1: something is assumed"; fail=1; return ;; esac
+  case "$(echo "$out" | tail -1)" in "$2"*) echo "ok: $1" ;; *) echo "FAIL: $1"; fail=1 ;; esac
+}
+LHS="$ROOT/tools/fuzz/holes/library_handle_sent_on_a_channel_while_a_share_stays.nu"
+"$NURLC" "$LHS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$LHS" > "$TMP/pnc.core"
+BXR=__nurl_fn.rcbox_release__MutexImpl; BXS=__nurl_fn.Shared_drop__MutexImpl; BXB=__nurl_fn.Box_drop__DqCtl
+for fn in $BXS $BXR $BXB; do pnc1 "a_counted_block_let_go_by_$fn" "$ONE" '' "$fn"; done
+bxc a_counted_block_never_freed "validated 0," '{/@nurl_free(/d}' $BXR $BXS
+bxc a_counted_block_freed_twice "validated 0," '{s/^  call void @nurl_free(.*/&\n&/}' $BXR $BXS
+bxc a_counted_block_freed_by_one_who_is_not_the_last "validated 0," '{s/icmp ne i64 0, %r2/icmp eq i64 0, %r2/}' $BXR $BXS
+bxc a_counted_block_freed_whoever_is_the_last "validated 0," '{s/^  ret void/  call void @nurl_free(i8* %r1)\n&/}' $BXR $BXS
+bxc a_counted_block_whose_share_goes_twice "validated 0," '{s/^  %r2 = call i64 @nurl_rc_release(\(.*\))/&\n  %zz = call i64 @nurl_rc_release(\1)/}' $BXR $BXS
+bxc a_counted_block_released_where_there_is_none "validated 0," '{s/icmp eq i64 0, %\.p/icmp ne i64 0, %.p/}' $BXR $BXS
+bxc a_counted_block_whose_value_stays_in_it "validated 0," '{/zeroinitializer, ptr/d}' $BXR $BXS
+bxc a_counted_block_read_after_it_is_freed "validated 0," '{s/^  call void @nurl_free(i8\* \(%r[0-9]*\))/&\n  %zz = load i8, i8* \1/}' $BXR $BXS
+bxc a_counted_block_still_owed_at_a_call_that_may_panic "validated 0," '{s/^  %r1 = .*/  call void @nurl_panic(i8* null)\n&/}' $BXR $BXS
+bxc a_handle_whose_block_nobody_lets_go "validated 0," '{/@__nurl_fn\.rcbox_release__/d}' $BXS $BXS
+bxc a_handle_whose_block_goes_twice "validated 0," '{s/^  call void @__nurl_fn\.rcbox_release__.*/&\n&/}' $BXS $BXS
+bxc a_handle_whose_block_goes_as_another_type "validated 0," '{s/rcbox_release__MutexImpl/rcbox_release__CondImpl/}' $BXS $BXS
+bxc a_box_never_freed "validated 0," '{/@nurl_free(/d}' $BXB $BXB
+bxc a_box_freed_with_its_value_in_it "validated 0," '{/zeroinitializer, ptr/d}' $BXB $BXB
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
