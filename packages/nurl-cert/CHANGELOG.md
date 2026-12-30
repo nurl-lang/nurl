@@ -4,7 +4,9 @@
 
 ### Changed
 
-- **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f. Of 323 programs, 168 more functions are `validated`, and none fewer.
+- **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f.
+- **A flag joined with its value** (AGORA-2177): `: T v ?? x { T a → a  F _ → ( fresh ) }` binds one arm's value or the other's, and nurlc joins its drop flag with it. The flag had "a computed value" and the function no answer. What it holds is followed over all paths now, the way that no tag takes is left out, and where the flag is true whichever way a run comes, the value is the function's own.
+- Together, of 323 programs, 359 more functions are `validated`, and none fewer, in less time.
 
 ## [0.33.14] — 2026-12-30
 

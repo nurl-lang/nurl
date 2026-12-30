@@ -20,6 +20,7 @@ $ `tv_raw.nu`
 $ `tv_box.nu`
 $ `tv_view.nu`
 $ `tv_put.nu`
+$ `tv_flag.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6152,7 +6153,14 @@ $ `tv_init.nu`
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
-    : TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
+        ?? ( tf_norm f00 ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
@@ -8267,11 +8275,12 @@ $ `tv_init.nu`
         } {}
         = li + li 1
     }
+    : ( Vec b ) i1_marks ( ll_marks i1_alloca )
     = li 0
     ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
         // a line naming no i1 alloca is not read further
-        ? ( ll_names_one ls i1_alloca ) {
+        ? ( ll_names_marked ls i1_alloca i1_marks ) {
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }

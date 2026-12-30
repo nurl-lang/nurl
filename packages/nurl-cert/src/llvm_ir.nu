@@ -1074,6 +1074,41 @@ $ `util.nu`
     ^ F
 }
 
+// A mark at each place that a register of `m` may have by its last two letters and its length: one
+// whose place has none is not in `m`, and is not looked for (ll_names_marked).
+@ ll_marks ( HashMap String i ) m → ( Vec b ) {
+    : ( Vec b ) out ( vec_zeroed [b] 512 )
+    : ( Vec String ) ks ( map_keys [String i] m )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ks ) {
+        : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] ks k ) ) )
+        ( vec_set [b] out ( __ll_mark t 0 ( slice_len [u] t ) ) T )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __ll_mark ( Slice u ) t i a i z → i {
+    ? < - z a 2 { ^ 0 } {}
+    ^ % + + * 10 ( slice_byte t - z 2 ) ( slice_byte t - z 1 ) * 128 - z a 512
+}
+
+// ll_names_one, by the marks of `m`.
+@ ll_names_marked s text ( HashMap String i ) m ( Vec b ) marks → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte t k ) 37 { = k + k 1 } {
+            : ~ i e + k 1
+            ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+            ? && && > e + k 1 ( vec_at [b] marks ( __ll_mark t k e ) ) ( ll_map_has m ( string_data ( ll_cut t k - e k ) ) ) { ^ T } {}
+            = k e
+        }
+    }
+    ^ F
+}
+
 // Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?
 @ ll_has_reg_tok s text s reg → b {
     // (most lines do not hold it at all)

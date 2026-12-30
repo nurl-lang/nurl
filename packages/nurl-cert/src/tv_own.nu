@@ -28,7 +28,7 @@ $ `tv_core.nu`
 : i TOW_BLOCKS 600
 : i TOW_CALLS 24
 
-@ __tow_label s w → String {
+@ _tow_label s w → String {
     : String t ( string_trim ( string_from w ) )
     ^ ? ( string_starts_with t `%` ) ( string_substr t 1 - ( string_len t ) 1 ) t
 }
@@ -446,7 +446,7 @@ $ `tv_core.nu`
     ? < n 4 { ^ ( string_new ) } {}
     : ( Vec String ) ws ( ll_split_top ( slice_of_str ( string_data p ) ) 1 - n 1 )
     ? != 2 ( vec_len [String] ws ) { ^ ( string_new ) } {}
-    ^ ( __tow_label ( string_data ( vec_at [String] ws 1 ) ) )
+    ^ ( _tow_label ( string_data ( vec_at [String] ws 1 ) ) )
 }
 
 // To join `l`: what it takes from a block of `labels`, from that block of the case too.

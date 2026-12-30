@@ -2257,6 +2257,20 @@ cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
 awk -v f="@$WOF(" 'index($0, f) && /^define/ { m = 1 } m && /^  store i1 true, ptr %r0/ { n++; if (n == 3) sub(/true/, "false") } { print } /^}/ { m = 0 }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
 cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_once_no: the edit did not apply"; fail=1; }
 pnc1 an_answer_that_is_once_no "validated 0," '' "$PWF"
+# (AGORA-2177) A flag joined with its value, true whichever way a run comes: what the flag holds is
+# followed, and what no tag takes is gone. A way on which it is false, or the value is not the
+# function's, is a leak or a second release
+OAO="$D/a_value_of_one_arm_or_the_other.nu"; OAF=__nurl_fn.picked
+"$NURLC" "$OAO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$OAO" > "$TMP/pnc.core"
+pnc1 a_value_of_one_arm_or_the_other "$ONE" '' $OAF
+pnc1 a_value_of_the_other_arm_leaked "validated 0," '{s/\[ true, %arm_6 \]/[ false, %arm_6 ]/}' $OAF
+pnc1 a_value_of_the_one_arm_leaked "validated 0," '{s/^  store i1 true, i1\* %r6/  store i1 false, i1* %r6/}' $OAF
+pnc1 a_value_of_either_arm_leaked "validated 0," '{/@__dropif_String(i1 %r30, /d}' $OAF
+pnc1 a_value_of_either_arm_released_twice "validated 0," '{s/^  call void @__dropif_String(i1 %r30, .*/&\n&/}' $OAF
+pnc1 a_value_of_the_one_arm_released_there_too "validated 0," '{s/^  store i1 0, i1\* %r6/  store i1 1, i1* %r6/}' $OAF
+pnc1 a_value_of_neither_arm_where_one_may_be "validated 0," '{s/^  %r11 = icmp eq i1 %r10, 0/  %r11 = icmp eq i1 %r10, 1/}' $OAF
+pnc1 a_value_of_neither_arm_by_another_tag "validated 0," '{s/^  %r10 = extractvalue .*/  %r10 = icmp eq i8* %.x, null/}' $OAF
+pnc1 a_value_of_the_one_arm_for_the_other "validated 0," '{s/\[ %r14, %arm_6 \]/[ undef, %arm_6 ]/}' $OAF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
