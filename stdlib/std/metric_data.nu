@@ -118,7 +118,7 @@ $ `stdlib/std/time.nu`
 // instructions, and `series` and the rest of a table's making, under `grow`.
 // An entry, a series and a cell are complete before the word that leads to
 // them is stored, and stay. `plan` and `overflow` are set once, before
-// `planned` and `table` are, and read behind one of them. Neither promise is
+// `table` and `planned` are, and read behind one of them. Neither promise is
 // derived, for the count and the words lie behind addresses.
 unsafe % Send Metric {}
 
@@ -531,13 +531,16 @@ inline @ metric_collecting → b { ^ g_metric_collecting }
     : ( @ MetricPlan Metric ) how ( arc_get [( @ MetricPlan Metric )] plan )
     : MetricPlan want ( how m )
     : b counted && . want kept ?? . p observe { T _ → F F → T }
+    ( mutex_lock . p grow )
     = . p plan want
+    ? counted {
+        : ( Vec u ) none ( vec_new [u] )
+        : ~ OtelAttrs rest ( otel_attrs )
+        ( otel_attr_bool rest `otel.metric.overflow` T )
+        = . p overflow ( __series_new p . rest bytes )
+        ( _metric_word_store # *u + # i p ( mem_offset_of [MetricImpl] plain ) ( __series_new p none ) )
+        ( _metric_word_store # *u p ( __table_new 16 0 ) )
+    } {}
     ( _metric_word_store ( __planned_word p ) 1 )
-    ? ! counted { ^ } {}
-    : ( Vec u ) none ( vec_new [u] )
-    : ~ OtelAttrs rest ( otel_attrs )
-    ( otel_attr_bool rest `otel.metric.overflow` T )
-    = . p overflow ( __series_new p . rest bytes )
-    ( _metric_word_store # *u + # i p ( mem_offset_of [MetricImpl] plain ) ( __series_new p none ) )
-    ( _metric_word_store # *u p ( __table_new 16 0 ) )
+    ( mutex_unlock . p grow )
 }
