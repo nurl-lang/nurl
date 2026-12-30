@@ -4246,17 +4246,20 @@ def edit(fn, out, change):
 def cast(f):
     m = re.search(r"\n  (%[\w.]+) = extractvalue [^\n]*, 0\n", f)
     return f[:m.end()] + "  %P = bitcast %P* " + m.group(1) + " to i8*\n" + f[m.end():]
-def branch(cond):
+def branch(cond, stop="  call void @nurl_panic(i8* null)\n"):
     def go(f):
         m = re.search(r"\n  call void @__dropifv_[^\n]*\n", f)
-        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n  unreachable\nrx:\n" + f[m.end():]
+        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n" + stop + "  unreachable\nrx:\n" + f[m.end():]
     return go
 edit("of_an_element", "cast.ll", cast)
 edit("of_a_vec", "panics.ll", branch("true"))
 edit("of_a_vec", "returns.ll", branch("false"))
+edit("of_a_vec", "nothing.ll", branch("true", ""))
 EOF3
 [[ "$(trt cast of_an_element)" == "validated 1,"* ]] || { trok=0; echo "        a cast named as its type: $(trt cast of_an_element)"; }
 [[ "$(trt panics of_a_vec)" == "validated 1,"* ]] || { trok=0; echo "        only a panic follows: $(trt panics of_a_vec)"; }
+# (…and with no panic there, a run comes to the `unreachable`: AGORA-2140)
+[[ "$(trt nothing of_a_vec)" == "validated 0, unsupported 1,"* ]] || { trok=0; echo "        a run comes to an unreachable: $(trt nothing of_a_vec)"; }
 [[ "$(trt returns of_a_vec)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        only a return follows: $(trt returns of_a_vec)"; }
 rm -rf "$TR"
 if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch; none owed where only a panic follows (AGORA-1608)"
