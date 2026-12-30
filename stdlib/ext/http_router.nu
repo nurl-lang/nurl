@@ -85,6 +85,7 @@ $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http_watch.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/std/arc.nu`
 
 // ── Params (path captures) ────────────────────────────────────────────
 //
@@ -157,7 +158,9 @@ $ `stdlib/core/rcbox.nu`
     String method
     String pattern
     i fixed  // so many bytes at its start are in every path it matches
-    ( @ HttpResponse HttpRequest Params ) handler
+    // (In an Arc, which takes no closure that holds or changes what the
+    // threads running it may not share.)
+    ( Arc ( @ HttpResponse HttpRequest Params ) ) handler
 }
 
 : Route { ( Shared RouteImpl ) ctl }
@@ -168,8 +171,8 @@ $ `stdlib/core/rcbox.nu`
 @ Route_share Route h → Route { ^ @ Route { ( shared_clone [RouteImpl] . h ctl ) } }
 
 // SAFETY: a route stays as router_any made it: dispatch reads its method and its
-// pattern and runs its handler, on several threads at once, for which the
-// compiler asks that what the handler captured be Sync. Not derived: all three
+// pattern and runs its handler, on several threads at once, for which its
+// Arc asks that what the handler captured be Sync. Not derived: all three
 // lie behind an address.
 % Sync Route {}
 
@@ -197,7 +200,7 @@ $ `stdlib/core/rcbox.nu`
 // copied (a stored closure is a clone). All three live inside the route's
 // rcbox; the `Route` handle stored in the vec is a single pointer.
 @ router_any Router r s method s pattern ( @ HttpResponse HttpRequest Params ) handler → v {
-    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) ( __fixed_len ( slice_of_str pattern ) ) handler } ) }
+    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) ( __fixed_len ( slice_of_str pattern ) ) ( arc_new [( @ HttpResponse HttpRequest Params )] handler ) } ) }
     ( vec_push [Route] . r routes route )
 }
 
@@ -352,7 +355,7 @@ $ `stdlib/core/rcbox.nu`
             : Params params ( params_new )
             ? ( __match_pattern ( string_bytes . impl pattern ) path params ) {
                 ( http_routed ( string_data . impl pattern ) )
-                : ( @ HttpResponse HttpRequest Params ) f . impl handler
+                : ( @ HttpResponse HttpRequest Params ) f . # *( ArcImpl ( @ HttpResponse HttpRequest Params ) ) . . impl handler ctl value
                 : HttpResponse resp ( f req params )
                 ( __params_recycle params )
                 ? is_head { ( __strip_body_for_head resp ) } {}

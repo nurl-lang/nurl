@@ -14,6 +14,10 @@
 - **BREAKING: what a hook of the HTTP servers changes must be Sync, and a
   connection runs the hook that was set as it began** (`server_set_upgrade`,
   `server_set_stream`, AGORA-2094).
+- **BREAKING: what a route's or a remote function's handler shares must be Sync
+  when it is registered** (`router_get` and the others, `registry_register`,
+  AGORA-2094). It was asked where a server took the router, and not of a copy
+  used on a thread of the program's own.
 - **BREAKING: only the library changes a `TraceSpanData`** (AGORA-2094). An SDK
   reads the record it is lent as before; other threads may be reading it too.
 - `quic_server_set_retry_at`, `http3_server_set_header_ms` and
