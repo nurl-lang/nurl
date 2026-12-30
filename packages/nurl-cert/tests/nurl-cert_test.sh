@@ -6898,6 +6898,17 @@ if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/pc.out"; then ok "an assumed
 else bad "an assumed function that answers per call: its stub the kernel's (certify rc $crc)"; fi
 fi
 
+echo "== 3z6. a closure that gives a capture a new value, called more than once (AGORA-2038)"
+# the function only calls it: each call runs its code on the environment and the
+# captured binding, and none ends the closure's hold on it
+cp tools/ncore/elab/closure_that_replaces_a_capture_called_again.nu "$UR/cr.nu"
+"$C" certify "$UR/cr.nu" "${CA[@]}" > "$UR/cr.out" 2>&1; crc=$?
+"$C" certify tools/fuzz/holes/view_of_a_capture_read_after_a_second_call_of_the_closure_that_replaces_it.nu --out "$UR/crv.cert" "${CA[@]}" > "$UR/crv.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/cr.out" && grep -q "M.leak proved" "$UR/cr.out" && grep -q "term: Cert.elab" "$UR/cr.out" \
+    && [ "$vrc" = 3 ] && grep -q "^refused" "$UR/crv.out"; then
+    ok "a closure that replaces a capture, called again: proved; a view of what a call released: refused"
+else bad "a closure that replaces a capture, called again (certify rc $crc, the faulty one $vrc)"; tail -3 "$UR/cr.out" "$UR/crv.out"; fi
+
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     manifests=()

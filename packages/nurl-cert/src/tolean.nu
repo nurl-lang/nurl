@@ -436,6 +436,10 @@ $ `marks.nu`
     // code (`__take_scan`), and the closure values (core ids) that hold one
     ( Vec b ) takec
     ( Vec ( Vec i ) ) takev
+    // AGORA-2038: per program function, the closure values (core ids) it only
+    // calls, whose code gives a binding captured by name a new value
+    // (`__direct_vals`): each id, then the line of its literal
+    ( Vec ( Vec i ) ) directv
     // AGORA-1054: per closure type (its LLVM type, as a literal's binding
     // has it), what its codes do to their parameters (`__clo_unions`):
     // per parameter, the union of their summaries' changes (1 drops, 2
@@ -8872,6 +8876,30 @@ $ `marks.nu`
     ^ @ !String String { T st }
 }
 
+// (AGORA-2038) The bindings the literal on line `l` captures by name, as
+// `, v…`: what a call of its code `q` takes after the arguments.
+@ __direct_caps TlMod m inout TlSt t i l i q → !String String {
+    : i p . t p
+    : String out ( string_new )
+    : ( Vec i ) ids ( __ids_sorted m q )
+    : ~ i j 0
+    : ~ i x 0
+    ~ < x ( vec_len [i] ids ) {
+        : i k ( vec_at [i] ids x )
+        ? == ( __vkind m q k ) 3 {
+            : b nm \ ( __named_cap m t q k )
+            ? & nm ! ( __is_moved m q j ) {
+                : i v \ ( __pvar m t ( __wd m p l + 5 j ) )
+                ( string_push_str out `, ` )
+                ( string_push_int out v )
+            } {}
+            = j + j 1
+        } {}
+        = x + x 1
+    }
+    ^ @ !String String { T out }
+}
+
 // callind: `callind n c args…`: method 0 of the package `c`, of its
 // type's interface (A2's `callc`).
 @ __callind TlMod m inout TlSt t i r i off s rest i x0 → !String String {
@@ -8942,7 +8970,17 @@ $ `marks.nu`
     ? ( __in ( vec_at [( Vec i )] . m takev p ) ( __pint_from c0 1 ) ) {
         = st ( __f4 `(.callcE % % 0 [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns c ) ) ( string_data zs ) ( string_data body ) )
     } {
-        = st ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) ( string_data body ) )
+        : i dl ( __direct_line m p ( __pint_from c0 1 ) )
+        ? >= dl 0 {
+            // (AGORA-2038) the code itself, on the environment, the arguments
+            // and the bindings the literal captures by name
+            : i dq ( __mget . m names ( __wd m p dl 3 ) )
+            : String az ( __ns c )
+            ? > ( string_len zs ) 0 { ( string_push_str az `, ` ) ( string_push_str az ( string_data zs ) ) } {}
+            : String dz \ ( __direct_caps m t dl dq )
+            ( string_push_str az ( string_data dz ) )
+            = st ( __f4 `(.letcall % % [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns dq ) ) ( string_data az ) ( string_data body ) )
+        } { = st ( __f5 `(.callc % % 0 % [%] %)` ( string_data ( __ns xr ) ) ( string_data ( __ns c ) ) ( string_data ( __ns sigma ) ) ( string_data zs ) ( string_data body ) ) }
     }
     // (the arguments' bindings around the call, the first outermost)
     : ~ i q - ( vec_len [String] pre ) 1
@@ -9114,6 +9152,8 @@ $ `marks.nu`
         }
     }
     : String env ( __env_ty tys )
+    // (AGORA-2038) one the function only calls: its environment alone
+    ? >= ( __direct_line m p xv ) 0 { ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns y ) ) ) } } {}
     ^ @ !String String { T ( __f5 `.pack [%] % [%] % [%]` ( string_data ( __ns q ) ) ( string_data env ) ( string_data ( __ns sigma ) )
         ( string_data ( __ns y ) ) ( string_data cs ) ) }
 }
@@ -13219,6 +13259,138 @@ $ `marks.nu`
     ^ out
 }
 
+// The `use` copies of the closure value `v0` in function `p`, `v0` first.
+@ __use_chain TlMod m i p i v0 → ( Vec i ) {
+    : ( Vec i ) ds ( vec_new [i] )
+    ( vec_push [i] ds v0 )
+    : i nl ( __nl m p )
+    : ~ b more T
+    ~ more {
+        = more F
+        : ~ i l 0
+        ~ < l nl {
+            ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
+                : i src ( __pidx ( string_data ( __from ( __wd m p l 3 ) 1 ) ) )
+                : i dst ( __pidx ( __wd m p l 1 ) )
+                ? & & ( __in ds src ) >= dst 0 ! ( __in ds dst ) { ( vec_push [i] ds dst ) = more T } {}
+            } {}
+            = l + l 1
+        }
+    }
+    ^ ds
+}
+
+// (AGORA-2038) Do the statements of `p` only call the closure that the
+// variables `ds` hold (`__use_chain`)? Each is given a value once, and a line
+// names one as the closure it calls or as the source of a copy, no other way.
+@ __only_called TlMod m i p ( Vec i ) ds → b {
+    : i nl ( __nl m p )
+    : ~ i lets 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w0 ? > nw 0 ( __wd m p l 0 ) ``
+        : b isl & ( __eq w0 `let` ) > nw 1
+        ? isl { ? ( __in ds ( __pidx ( __wd m p l 1 ) ) ) { = lets + lets 1 } {} } {}
+        // (the words that may name one, from `from` on)
+        : ~ i from 0
+        ? & & isl == nw 4 ( __eq ( __wd m p l 2 ) `use` ) {
+            ? & ( __vref ( __wd m p l 3 ) ) ( __in ds ( __root_id ( __wd m p l 3 ) ) ) { = from nw } {}
+        } {}
+        ? & & isl > nw 4 ( __eq ( __wd m p l 2 ) `callind` ) { = from 5 } {}
+        ? & & ( __eq w0 `eval` ) > nw 3 ( __eq ( __wd m p l 1 ) `callind` ) { = from 4 } {}
+        : ~ i q from
+        ~ < q nw {
+            ? ( __names_any ( __wd m p l q ) ds ) { ^ F } {}
+            = q + q 1
+        }
+        = l + l 1
+    }
+    ^ == lets ( vec_len [i] ds )
+}
+
+// Is a piece of word `w` between its `/`s one of the variables `ds`?
+@ __names_any s w ( Vec i ) ds → b {
+    ? ! | ( __has w `v` ) ( __has w `/` ) { ^ F } {}
+    : ~ String rest ( string_from w )
+    ~ T {
+        : i k ( nurl_str_find ( string_data rest ) `/` )
+        : String piece ? < k 0 ( string_clone rest ) ( __sl ( string_data rest ) 0 k )
+        ? & ( __vref ( string_data piece ) ) ( __in ds ( __root_id ( string_data piece ) ) ) { ^ T } {}
+        ? < k 0 { ^ F } {}
+        = rest ( __from ( string_data rest ) + k 1 )
+    }
+    ^ F
+}
+
+// direct_vals: per function, the variables that hold a closure whose code
+// gives a binding it captures by name a new value, where the function does
+// nothing with it but call it: each with the line of its literal. Such a
+// variable holds the environment alone, and a call of it is a call of the
+// code, which is what a call through the package runs (`Step.callc`). A
+// package would name the captured binding, and the first call, which replaces
+// what the binding holds, would end it (AGORA-2038).
+@ __direct_vals TlMod m → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
+    : i nf ( vec_len [i] . m prog )
+    // (the codes that give a capture a new value)
+    : ( Vec b ) repl ( vec_new [b] )
+    : ~ i q 0
+    ~ < q nf {
+        : ~ b r F
+        ? & ( __sw ( __name m q ) `__closure_` ) ! ( vec_at [b] . m takec q ) {
+            : ( Vec i ) ids ( __ids_sorted m q )
+            : ~ i j 0
+            ~ & ! r < j ( vec_len [i] ids ) {
+                : i k ( vec_at [i] ids j )
+                ? & == ( __vkind m q k ) 3 ( __replaces m q k ) { = r T } {}
+                = j + j 1
+            }
+        } {}
+        ( vec_push [b] repl r )
+        = q + q 1
+    }
+    : ~ i p 0
+    ~ < p nf {
+        : ( Vec i ) dv ( vec_new [i] )
+        : i nl ( __nl m p )
+        : ~ i l 0
+        ~ < l nl {
+            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+                : i c ( __mget . m names ( __wd m p l 3 ) )
+                : i v0 ( __pidx ( __wd m p l 1 ) )
+                ? & & >= c 0 >= v0 0 ( vec_at [b] repl c ) {
+                    : ( Vec i ) ds ( __use_chain m p v0 )
+                    ? ( __only_called m p ds ) {
+                        : ~ i j 0
+                        ~ < j ( vec_len [i] ds ) {
+                            ( vec_push [i] dv ( vec_at [i] ds j ) )
+                            ( vec_push [i] dv l )
+                            = j + j 1
+                        }
+                    } {}
+                } {}
+            } {}
+            = l + l 1
+        }
+        ( vec_push [( Vec i )] out dv )
+        = p + p 1
+    }
+    ^ out
+}
+
+// The line of the literal whose environment variable `k` of function `p`
+// holds (`__direct_vals`), or -1.
+@ __direct_line TlMod m i p i k → i {
+    : ( Vec i ) dv ( vec_at [( Vec i )] . m directv p )
+    : ~ i j 0
+    ~ < j ( vec_len [i] dv ) {
+        ? == ( vec_at [i] dv j ) k { ^ ( vec_at [i] dv + j 1 ) } {}
+        = j + j 2
+    }
+    ^ -1
+}
+
 // `@W<j>@` → wrapper j's index, base + j.
 @ __subst_wrappers s text i base → String {
     : ( Slice u ) t ( slice_of_str text )
@@ -15136,7 +15308,7 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     // (not in the values mode, whose term carries the numbers)
     : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -15162,6 +15334,8 @@ $ `marks.nu`
     = . mm takec takec
     : ( Vec ( Vec i ) ) takev ( __take_vals mm )
     = . mm takev takev
+    : ( Vec ( Vec i ) ) directv ( __direct_vals mm )
+    = . mm directv directv
     : ( Vec ( Vec i ) ) lendcap ( __lend_caps mm )
     = . mm lendcap lendcap
     : ( Vec ( Vec i ) ) statcap ( __stat_caps mm )

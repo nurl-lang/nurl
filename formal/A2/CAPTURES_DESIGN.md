@@ -111,3 +111,10 @@ one. The capture is `inout .replace`:
 `NoRepl` refuses some programs nurlc accepts: a closure that replaces a
 capture and is handed to a call, captured by another closure, or run
 through its environment (`callcE`).
+
+A call ends the package too: the package names the binding the call
+replaces, so a second call through it is not typed. The translators
+therefore make no package where a function only calls such a closure
+(`C.Elab`'s `directVals`): its variable holds the environment, and each call
+is a `letcall` of the code on the environment, the arguments and the
+captures, as `Step.callc` runs it (AGORA-2038).

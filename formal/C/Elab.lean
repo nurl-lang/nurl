@@ -3471,6 +3471,9 @@ structure Ctx where
   /-- (AGORA-1286) The function answers through an owner cell (`dynCellB`), its
       parameter `np`; the result slot and the locals are one further on. -/
   dc : Bool := false
+  /-- (AGORA-2038) The variables that hold the environment of a closure the
+      function only calls, each with its literal's words (`directVals`). -/
+  dv : List (Nat × List W) := []
   /-- (AGORA-2030) The body declares a join of raw text (`textJoinB`), whose
       arms may make temporaries that outlive them (`armTempAt`). -/
   tj : Bool := false
@@ -8434,6 +8437,54 @@ def litSomes (q : CoreFn) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty) ×
     let (vs, bs) ← litSomes q r
     pure (v' :: vs, b ++ bs)
 
+/-- One pass of the `use` copies of `tv` (`__take_vals`): a line
+    `let d use v<s>` with `s` in it adds `d`. -/
+def takeUseStep (body : List (List W)) (tv : List Nat) : List Nat :=
+  body.foldlK (fun acc l => match l with
+    | [kLet, j, kUse, w] => match idOf j, vIdOf (wordOf w) with
+      | some d, some y => if acc.containsK y && !acc.containsK d then acc ++ [d] else acc
+      | _, _ => acc
+    | _ => acc) tv
+
+def takeUses (body : List (List W)) : Nat → List Nat → List Nat
+  | 0, tv => tv
+  | n + 1, tv => let t' := takeUseStep body tv; if t'.length == tv.length then tv else takeUses body n t'
+
+/-- (AGORA-2038) Do the statements only call the closure that the variables
+    `ds` hold, a literal and its `use` copies? Each of them is given a value
+    once, and a line names one as the closure it calls or as the source of a
+    copy that is one of them, and in no other place. -/
+def onlyCalledB (body : List (List W)) (ds : List Nat) : Bool :=
+  let quiet (ws : List W) : Bool := !(lineIds ws).anyK ds.containsK
+  let named (w : W) : Bool := match vref w with | some k => ds.containsK k | none => false
+  (body.allK fun l => match l with
+    | [kLet, _, kUse, w] => named w || quiet [w]
+    | kLet :: _ :: kCallind :: _ :: _ :: args => quiet args
+    | kEval :: kCallind :: _ :: _ :: args => quiet args
+    | _ => quiet l) &&
+  (body.filterK fun l => match l with
+    | kLet :: j :: _ => (match idOf j with | some d => ds.containsK d | none => false)
+    | _ => false).length == ds.length
+
+/-- (AGORA-2038, the translator's `__direct_vals`) The variables that hold a
+    closure whose code gives a binding it captures by name a new value, where
+    the function does nothing with it but call it: each with its literal's
+    words (`lets`: the body's `let` lines). Such a variable holds the environment alone, and a call of it is a
+    call of the code, which is what a call through the package runs
+    (`Step.callc`). A package would name the captured binding, and the first
+    call, which replaces what the binding holds, would end it. -/
+def directVals (prog : List CoreFn) (tk : List W) (body lets : List (List W)) : List (Nat × List W) :=
+  let lits := lets.filterMap fun l => match l with
+    | _ :: j :: w2 :: f :: r =>
+      if w2 != kClosure || tk.containsK f then none else
+      match prog.findK? (·.name == f) with
+      | some q => if q.vars.anyK (fun v => v.2.1 == 3 && replacesB q.body v.1) then (idOf j).mapK (·, f :: r) else none
+      | none => none
+    | _ => none
+  lits.flatMap fun e =>
+    let ds := takeUses body (body.length + 1) [e.1]
+    if onlyCalledB body ds then ds.mapK (·, e.2) else []
+
 /-- `closure f n caps…` bound to `dest` (`__closure_lit`): the captures by
     value copied into the environment (none: a number; more: pairs), packed
     with the code `f` and the interface of `dest`'s type, the others by
@@ -8468,13 +8519,25 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
       -- (step 10) a spawned closure (class `send`) holds nothing by name
       if c.cl.sp q && !cs.isEmpty then M.fail
       let σ ← M.lift (sigmaOf (c.vl dest))
+      let direct := c.dv.anyK (·.1 == dest)
       let (pre, y) ← (match vals.reverseK with
         | [] => do
           let y ← M.fresh
           pure ([(y, .expr (.lit 0))], y)
         | last :: init => pairUp (init.mapK (·.1)) last.1)
+      -- (AGORA-2038) one the function only calls: its environment alone
+      if direct then pure (vpre ++ pre, .var y) else
       pure (vpre ++ pre, .pack [qi] (envTy (vals.mapK (·.2))) [σ] y cs)
   | _ => M.fail
+
+/-- (AGORA-2038) The code of the literal `closure f n caps…`, and the bindings
+    it captures by name, which a call of it takes after its arguments. -/
+def directCode (c : Ctx) (f : W) (caps : List W) : Option (Nat × List Nat) := do
+  let qi ← indexOf (c.prog.mapK (·.name)) f
+  let q ← nth? c.prog qi
+  let ys ← caps.mapM vref
+  let (_, cs) ← capSplit c q 0 (ys.zip ((q.vars.filterK (·.2.1 == 3)).mapK (·.1)))
+  pure (qi, cs.mapK (·.1))
 
 /-- `callind n c args…` (`__callind`): method 0 of the closure value `c`,
     of its type's interface (A2's `callc`), into `x0` (`none`: a fresh
@@ -8514,8 +8577,12 @@ def callindS (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
           pure (xr, Stmt.letv rd (.expr (.slen xr)) (.letv x (.new .int) rest))
         else pure (x, rest)
       -- (AGORA-1054) through a run-once closure: its environment handed over
-      let st : Stmt := if c.tv.containsK k then .callcE xr (c.var k) 0 zs body
-        else .callc xr (c.var k) 0 σ zs body
+      let st : Stmt ← match c.dv.findK? (·.1 == k) with
+        | some (_, f :: _ :: caps) => do
+          let (qi, cs) ← M.lift (directCode c f caps)
+          pure (Stmt.letcall xr qi (c.var k :: zs ++ cs) body)
+        | _ => pure (if c.tv.containsK k then .callcE xr (c.var k) 0 zs body
+            else .callc xr (c.var k) 0 σ zs body)
       pure (pre.foldrK (fun (b : Nat × Rhs) acc => .letv b.1 b.2 acc) st)
   | _ => M.fail
 
@@ -10313,10 +10380,10 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, false⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false⟩
   -- (the temporaries are A2 numbers, which an owner cell shifts by one)
   let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, slp := slp, dc := dc,
-                      tj := textJoinB fn.rvars lets,
+                      tj := textJoinB fn.rvars lets, dv := if cl.tys.isEmpty then [] else headNF (directVals prog cl.tk fn.body lets),
                       rslot := if dc then fn.np + 1 else fn.np }
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
@@ -10958,7 +11025,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, false⟩
+    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, [], false⟩
   let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, dc := dc,
                       rslot := if dc then fn.np + 1 else fn.np }
   if (List.range fn.np).anyK (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
@@ -11749,19 +11816,6 @@ def takeCodeB (fn : CoreFn) : Bool :=
     let first := fn.body.findIdx? (!markLine ·)
     (fn.body.foldlK (fun a l => a + l.tail.count vw) 0) == 1 &&
       (idxFrom 0 fn.body).allK fun e => e.2.tail.count vw == 0 || some e.1 == first
-
-/-- One pass of the `use` copies of `tv` (`__take_vals`): a line
-    `let d use v<s>` with `s` in it adds `d`. -/
-def takeUseStep (body : List (List W)) (tv : List Nat) : List Nat :=
-  body.foldlK (fun acc l => match l with
-    | [kLet, j, kUse, w] => match idOf j, vIdOf (wordOf w) with
-      | some d, some y => if acc.containsK y && !acc.containsK d then acc ++ [d] else acc
-      | _, _ => acc
-    | _ => acc) tv
-
-def takeUses (body : List (List W)) : Nat → List Nat → List Nat
-  | 0, tv => tv
-  | n + 1, tv => let t' := takeUseStep body tv; if t'.length == tv.length then tv else takeUses body n t'
 
 /-- The closure values of a function that hold a run-once closure
     (`__take_vals`): its literals' bindings and their `use` copies; none
