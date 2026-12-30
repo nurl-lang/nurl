@@ -54,7 +54,7 @@ unsafe @ tail_view s x → s { ? > ( nurl_str_len x ) 100 { ^ # s + # i x 1 } {}
 
 unsafe @ always_tail s x → s { ^ # s + # i x 1 }
 
-unsafe @ first_x s x → s { ^ ( strstr x `x` ) }
+@ first_x s x → s { ^ ( strstr x `x` ) }
 
 @ upick i n → i { : s r ( always_view ( mk n ) ) ^ ( nurl_str_len r ) }
 

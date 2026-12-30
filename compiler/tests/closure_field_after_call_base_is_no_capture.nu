@@ -22,7 +22,7 @@ $ `stdlib/std/thread.nu`
     ^ ( rc_strong [i] r )
 }
 
-unsafe @ at * i p → *i { ^ p }
+@ at * i p → *i { ^ p }
 
 unsafe @ main → i {
     // An outer Rc named like the field: the thread's closure reaches no Rc.

@@ -93,7 +93,7 @@ unsafe @ __lsp_tables_init → v {
     = g_indexed ( nurl_sym_new )
 }
 
-unsafe @ __lsp_table LspTable t → i {
+@ __lsp_table LspTable t → i {
     ^ ?? t {
         LtTools → g_tools
         LtDocs → g_docs

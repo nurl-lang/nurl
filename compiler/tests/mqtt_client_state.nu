@@ -38,7 +38,7 @@ unsafe @ dummy_client i keepalive_ms → MqttClient {
 }
 
 // Allocate `n` ids the way a publish path does — one call per packet.
-unsafe @ take_ids MqttClient cl i n → v {
+@ take_ids MqttClient cl i n → v {
     : ~ i k 0
     ~ < k n {
         ( nurl_print ( nurl_str_int ( _mqtt_next_pid cl ) ) )
@@ -48,7 +48,7 @@ unsafe @ take_ids MqttClient cl i n → v {
     ( nurl_print `\n` )
 }
 
-unsafe @ main → i {
+@ main → i {
     ( nurl_print `--- packet ids advance ---\n` )
     : MqttClient cl ( dummy_client 60000 )
     ( take_ids cl 5 )

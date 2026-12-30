@@ -188,7 +188,7 @@ unsafe % Send P { }
 
 & `c` @ strlen in s p → i
 
-unsafe @ peek i a → i { ^ a }
+unsafe @ peek i a → i { ^ ? == a 0 0 # i . # *u # s a 0 }
 
 @ main → i { ^ ( peek 0 ) }
 EOF
