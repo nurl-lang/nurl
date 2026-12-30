@@ -2054,6 +2054,9 @@ jobs:
           prepare: |
             set -e
             # (a package after everything it needs; the image has some)
+            # (`latest` is built on 14.4, and `pkg add` asks before it installs
+            # that on 14.2; `pkg install -y` took the same packages)
+            export IGNORE_OSVERSION=yes
             for p in build/freebsd-pkgs/*.pkg; do
               n="${p##*/}"; n="${n#*-}"
               pkg info -e "${n%.pkg}" || pkg add "$p"

@@ -6,12 +6,13 @@
     tools/ci_freebsd_pkgs.py ABI DIR NAME...      (ABI: FreeBSD:14:amd64)
 
 CI runs the tests in a FreeBSD VM. There `pkg install` first makes a database
-of the repository's 36,000 packages, a minute and a half of one processor in
+of the repository's 39,000 packages, a minute and a half of one processor in
 every VM, to install eight. This reads the repository's catalogue where the VM
 runs, takes the named packages and all they depend on from it, checks each
 against the catalogue's BLAKE2 sum, and writes them to DIR as
 NNN-NAME.pkg, a package after everything it needs. In the VM:
 
+    export IGNORE_OSVERSION=yes     # packages of a later 14.x than the VM's
     for p in DIR/*.pkg; do n=${p##*/}; n=${n#*-}
         pkg info -e "${n%.pkg}" || pkg add "$p"; done
 """
