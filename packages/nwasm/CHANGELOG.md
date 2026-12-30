@@ -11,7 +11,11 @@ has them.
 
 - **`--dir`: a path could leave the directory** with `..` or through a symbolic
   link, to read, create, rename or delete any file the host process may. Such a
-  path is refused with `EPERM`, as the reference runtime does.
+  path is refused with `EPERM`, as the reference runtime does. Every use of a
+  path is checked against the directory `--dir` named, resolved when it was
+  granted: a directory or a file whose name the guest replaces with a link after
+  it opened it leads nowhere else, in a listing and when a file is written back,
+  too, and no thread can replace one between the check and the use.
 - **`wasi.thread-spawn` in a module whose memory is not shared** started a thread
   whose memory began at the host's address 0: its loads and stores went to any
   host address below the memory's size. Only a shared memory gets threads.
@@ -32,7 +36,9 @@ has them.
   `call_indirect` could be taken for one of another type. More than 1000 of
   either are refused, as every other runtime does.
 - `--allow-gpu`: what the guest hands to the GPU libraries is checked against its
-  memory and the handles it was given.
+  memory and the handles it was given. A handle is released once, and a program's
+  threads take turns at the libraries. A cubin is copied whole: tables,
+  sections and segments.
 
 ### Fixed
 
@@ -49,7 +55,7 @@ has them.
 - The guest's memory and the pages of generated code are reached through
   `src/raw.nu` alone, whose functions check what they are given. Of 95
   functions with 3595 lines that the compiler did not check, 77 with
-  1655 are left, 544 of those lines the interpreter's driver; each says why it
+  1652 are left, 544 of those lines the interpreter's driver; each says why it
   is sound.
 
 ### Performance

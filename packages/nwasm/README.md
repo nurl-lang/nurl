@@ -193,7 +193,10 @@ decoder or corrupts memory. Concretely:
 - a function type has at most 1000 parameters and 1000 results, as everywhere;
 - a path stays below the directory it is opened in: absolute paths, `..` that
   climbs out and symbolic links that lead out are refused (`EPERM`), as is
-  creating a file through a link that leads nowhere;
+  creating a file through a link that leads nowhere. What is open is checked
+  against that directory again each time it is used, so renaming a link to where
+  it was opened leads nowhere either. A directory that `--dir` names and that
+  is not there holds nothing;
 - the `env`/GPU import surface is opt-in (`--allow-gpu`), off by default.
 
 The guest's memory and the pages of generated code are reached through one file,

@@ -180,7 +180,10 @@ $ `stdlib/core/slice.nu`
 // `pos` the read/write offset, `host` the on-disk path (for open/flush), and
 // `name` (a dir) the guest-visible preopen name reported by fd_prestat_*.
 // `append` = O_APPEND: every write lands at the end regardless of pos.
-: WFd { i kind ( Vec u ) data i pos ( Vec u ) host ( Vec u ) name b writable b dirty b append }
+// `root` is the preopened directory it was opened below, by the name that had
+// every link resolved when it was granted: a guest can rename what lies on the
+// way to `host`, so each use of that path is checked against `root` again.
+: WFd { i kind ( Vec u ) data i pos ( Vec u ) host ( Vec u ) root ( Vec u ) name b writable b dirty b append }
 
 // What WASI calls see of the host, per process in the guest's terms: the
 // argument and environment lists, the descriptor table (0/1/2 stdio, 3
@@ -310,6 +313,7 @@ $ `stdlib/core/slice.nu`
     // state, the arguments, and `group`.
     ( Locked Group ) group
     b first  // the instance the embedder made: it ends the group
+    Mutex gpu_mx  // the program's turn at the GPU libraries (__gpu_turn)
     ( Vec i ) import_ids  // per import: its dispatch number (__wasi_resolve; -3 = not yet)
     ( Vec i ) import_sigs  // per import: params | results << 16 (-1 = not yet)
     ( Vec Rj ) rj  // tier 8's tables while no function is being compiled: one of each, or none …
@@ -427,7 +431,7 @@ $ `stdlib/core/slice.nu`
     : i pages ? == . m has_mem 1 . m mem_min 0
     // Guard pages are for a memory of one instance: a shared one runs on the
     // interpreter, which checks bounds itself.
-    : ~ InterpImpl it ( __instance_new m__h ( lin_new pages . m mem_max shared & == . m has_mem 1 != 0 g_guard ) ( locked_new [Group] ( __group_new ) ) ( __wasi_ctx_new ) ( arc_new [ArgEnv] @ ArgEnv { ( vec_new [Arg] ) ( vec_new [Arg] ) } ) )
+    : ~ InterpImpl it ( __instance_new m__h ( lin_new pages . m mem_max shared & == . m has_mem 1 != 0 g_guard ) ( locked_new [Group] ( __group_new ) ) ( __wasi_ctx_new ) ( arc_new [ArgEnv] @ ArgEnv { ( vec_new [Arg] ) ( vec_new [Arg] ) } ) ( mutex_new ) )
     = . it first T
     ( __globals_near it )
     ( __data_apply it m )
@@ -435,7 +439,7 @@ $ `stdlib/core/slice.nu`
 }
 
 // An instance of m__h over `lin`: everything but its memory's contents.
-@ __instance_new Module m__h sink Lin lin sink ( Locked Group ) group sink ( Locked WasiCtx ) wasi sink ( Arc ArgEnv ) argenv → InterpImpl {
+@ __instance_new Module m__h sink Lin lin sink ( Locked Group ) group sink ( Locked WasiCtx ) wasi sink ( Arc ArgEnv ) argenv sink Mutex gpu_mx → InterpImpl {
     : ModuleImpl m ( module_impl m__h )
     : ~ Lin mem lin
     : b shared ( lin_shared mem )
@@ -472,7 +476,7 @@ $ `stdlib/core/slice.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )  // jit_lhead .. jit_fast, tslots
         F F F shared  // osr, gpu_ok, net_ok, shared_mem
         ( vec_new [s] ) ( vec_new [( Box PFunc )] )
-        group F
+        group F gpu_mx
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [Rj] ) ( vec_new [Ra] )
         ( Module_share m__h )
     }
@@ -507,7 +511,7 @@ unsafe @ __globals_near inout InterpImpl it → v {
 
 // A fresh file-descriptor record of the given kind (0 = closed).
 @ __mkfd i kind → WFd {
-    ^ @ WFd { kind ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [u] ) F F F }
+    ^ @ WFd { kind ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) F F F }
 }
 
 // The first instance ends what the program's threads have in common: it
@@ -624,7 +628,11 @@ unsafe @ __globals_near inout InterpImpl it → v {
 // (the path it resolves opens against). Installed as fd 3.
 @ interp_set_preopen Interp it__h s host_path s guest_name → v {
     : ~ WFd f ( __mkfd 2 )
-    = . f host ( bytes_from_str host_path )
+    // (a directory that is not there holds nothing, whatever comes later)
+    ?? ( path_canonical ( path_new host_path ) ) {
+        T p → { = . f host ( bytes_from_str ( path_str p ) ) = . f root ( bytes_from_str ( path_str p ) ) }
+        F → {}
+    }
     = . f name ( bytes_from_str guest_name )
     : ( Locked WasiCtx ) w ( __interp_wasi it__h )
     : ~ WasiCtx c ( locked_take [WasiCtx] w )
@@ -6669,14 +6677,16 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ( __push it 0 )
 }
 
-// Fetch the fd record for descriptor `fd`, or #s 0 if out of range / closed.
-// The host directory behind dir fd `fd` (a preopen or one opened later) —
-// the base every path_* call resolves against; F unless it is a directory.
-@ __dir_host inout InterpImpl it i fd → ?( Vec u ) {
+// Where a directory descriptor leads, and the preopen it belongs to.
+: DirAt { String host String root }
+
+// The directory behind dir fd `fd` (a preopen or one opened later) — the
+// base every path_* call resolves against; F unless it is a directory.
+@ __dir_host inout InterpImpl it i fd → ?DirAt {
     : ~ WasiCtx c ( __ctx_take it )
-    : ~ ? ( Vec u ) r @ ?( Vec u ) { F }
+    : ~ ? DirAt r @ ?DirAt { F }
     ?? ( vec_get [WFd] . c fds fd ) {
-        T d → { ? | == . d kind 2 == . d kind 4 { = r @ ?( Vec u ) { T ( vec_clone [u] . d host ) } } {} }
+        T d → { ? | == . d kind 2 == . d kind 4 { = r @ ?DirAt { T @ DirAt { ( bytes_to_str . d host ) ( bytes_to_str . d root ) } } } {} }
         F → {}
     }
     ( __ctx_put it c )
@@ -6722,28 +6732,46 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ^ ?? r { T names → T F e → F }
 }
 
-// Where a guest's path leads on the host: the path, or the errno of a call
-// that may not go there.
-: HostPath { i errno String path }
+// A check of a path and what is done with it are one step for every guest
+// thread of the process: none can rename a link into the path between them.
+// Whoever also needs the descriptor table (__ctx_take) takes this first.
+: Mutex g_path_mx ( mutex_new )
+
+: PathTurn { Mutex m }
+
+@ PathTurn_drop sink PathTurn t → v { ( mutex_unlock . t m ) }
+
+@ __path_turn → PathTurn {
+    ( mutex_lock g_path_mx )
+    ^ @ PathTurn { ( Mutex_share g_path_mx ) }
+}
+
+// Where a guest's path leads on the host: the path and the preopen it is in,
+// or the errno of a call that may not go there.
+: HostPath { i errno String path String root }
+
+@ __no_path i errno → HostPath { ^ @ HostPath { errno ( string_new ) ( string_new ) } }
 
 // The host path of the `len` guest bytes at `ptr`, below directory
-// descriptor `fd`. Whatever the guest writes, it stays there: a path that is
-// absolute or climbs out with `..` is refused, and so is one that a symbolic
-// link takes out. `last`: the call acts on what the path names, so its last
-// part is followed if it is a link; else the call acts on the link itself.
+// descriptor `fd`. Whatever the guest writes, and whatever it has renamed
+// since it opened `fd`, it stays in the preopen: a path that is absolute or
+// climbs out with `..` is refused, and so is one that a symbolic link takes
+// out. `last`: the call acts on what the path names, so its last part is
+// followed if it is a link; else the call acts on the link itself. The caller
+// holds a __path_turn until it is done with the path.
 @ __dir_path inout InterpImpl it i fd i ptr i len b last → HostPath {
     ?? ( __dir_host it fd ) {
-        F → { ^ @ HostPath { 8 ( string_new ) } }  // EBADF
+        F → { ^ ( __no_path 8 ) }  // EBADF
         T dir → {
             : ( Vec u ) rel ( __mem_slice it ptr len )
-            ? ( __bytes_has rel 0 ) { ^ @ HostPath { 28 ( string_new ) } } {}  // EINVAL
-            : String root ( bytes_to_str dir )
+            ? ( __bytes_has rel 0 ) { ^ ( __no_path 28 ) } {}  // EINVAL
+            ? == 0 ( string_len . dir root ) { ^ ( __no_path 44 ) } {}  // ENOENT
             : String part ( bytes_to_str rel )
-            : String full ( __join_path2 root ( string_data part ) )
-            ? | ! ( __path_below ( string_data part ) ) ! ( __path_inside ( string_data root ) ( string_data full ) last ) {
-                ^ @ HostPath { 63 ( string_new ) }  // EPERM
+            : String full ( __join_path2 . dir host ( string_data part ) )
+            ? | ! ( __path_below ( string_data part ) ) ! ( __path_inside ( string_data . dir root ) ( string_data full ) last ) {
+                ^ ( __no_path 63 )  // EPERM
             } {}
-            ^ @ HostPath { 0 full }
+            ^ @ HostPath { 0 full ( string_from ( string_data . dir root ) ) }
         }
     }
 }
@@ -6781,11 +6809,14 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ^ T
 }
 
-// Is `full`, a path under `root`, still under it with every link resolved?
-// What does not exist yet is where its directory is. A root that does not
-// resolve holds nothing: the call itself says so.
+// Is `full` below `root`, a preopen's resolved name, with every link
+// resolved? What does not exist yet is where its directory is. A root that is
+// not where it was any more holds nothing.
 @ __path_inside s root s full b last → b {
-    ? ! ( path_within root root ) { ^ T } {}
+    ?? ( path_canonical ( path_new root ) ) {
+        T p → { ? == 0 ( nurl_str_eq ( path_str p ) root ) { ^ F } {} }
+        F → { ^ F }
+    }
     : ~ String at ( string_from full )
     ? ! last { = at ( path_dirname full ) } {}
     ~ > ( string_len at ) 0 {
@@ -6805,6 +6836,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // rights bit 6 (fd_write) makes the fd writable. Files are slurped into a
 // buffer; writes are flushed on close/sync/exit.
 @ __wasi_path_open inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i ofd_p ( __pop it )
     : i fdflags ( __pop it )
     ( __pop it )  // fs_rights_inheriting (i64 cell)
@@ -6816,10 +6848,10 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i dirfd ( __pop it )
     : HostPath hp ( __dir_path it dirfd path_p path_len T )
     ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
-    ( __path_open_in it . hp path ofd_p fdflags rights oflags )
+    ( __path_open_in it . hp path . hp root ofd_p fdflags rights oflags )
 }
 
-@ __path_open_in inout InterpImpl it String hs i ofd_p i fdflags i rights i oflags → v {
+@ __path_open_in inout InterpImpl it String hs String root i ofd_p i fdflags i rights i oflags → v {
     : i creat & oflags 1
     : i wantdir & oflags 2
     : i excl & oflags 4
@@ -6831,6 +6863,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
         ? ( __is_dir ( string_data hs ) ) {
             : ~ WFd nf ( __mkfd 4 )
             = . nf host ( bytes_from_str ( string_data hs ) )
+            = . nf root ( bytes_from_str ( string_data root ) )
             ( __m_put_u32 it ofd_p ( __fd_push it nf ) )
         } { = rc ? != 0 ( nurl_file_exists ( string_data hs ) ) 54 44 }  // ENOTDIR / ENOENT
         ( __push it rc )
@@ -6842,6 +6875,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
         // an existing directory opened without O_DIRECTORY: readable as a dir fd
         : ~ WFd nf ( __mkfd 4 )
         = . nf host ( bytes_from_str ( string_data hs ) )
+        = . nf root ( bytes_from_str ( string_data root ) )
         ( __m_put_u32 it ofd_p ( __fd_push it nf ) )
         ( __push it 0 )
         ^ v
@@ -6849,6 +6883,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ? & == exists 0 == creat 0 { ( __push it 44 ) ^ v } {}  // ENOENT
     : ~ WFd nf ( __mkfd 3 )
     = . nf host ( bytes_from_str ( string_data hs ) )
+    = . nf root ( bytes_from_str ( string_data root ) )
     ? & != exists 0 == trunc 0 {
         // keep existing contents (read, or write without truncation)
         : !( Vec u ) IoErr fr ( read_file_bytes ( string_data hs ) )
@@ -6943,6 +6978,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // path_rename / path_filestat_get — the host-directory mutations, resolved
 // against a dir fd exactly like path_open.
 @ __wasi_path_create_directory inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -6952,6 +6988,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_remove_directory inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -6962,6 +6999,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_unlink_file inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
@@ -6971,6 +7009,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_path_rename inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i new_len ( __pop it )
     : i new_p ( __pop it )
     : i new_dirfd ( __pop it )
@@ -6987,6 +7026,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // path_filestat_get(dirfd, flags, path_ptr, path_len, st_p): 64-byte filestat —
 // filetype at +16, size at +32 (the fields programs actually read).
 @ __wasi_path_filestat_get inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i st_p ( __pop it )
     : i path_len ( __pop it )
     : i path_p ( __pop it )
@@ -7021,6 +7061,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // + name. A partially-written final entry with bufused == buf_len tells libc
 // to enlarge and retry, per the ABI.
 @ __wasi_fd_readdir inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i bufused_p ( __pop it )
     : i cookie ( __pop it )
     : i buf_len ( __pop it )
@@ -7028,11 +7069,16 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i fd ( __pop it )
     : ~ WasiCtx c ( __ctx_take it )
     : i kind ( __fd_kind c fd )
-    : ( Vec u ) hostb ?? ( vec_get [WFd] . c fds fd ) { T d → ( vec_clone [u] . d host ) F → ( vec_new [u] ) }
     ( __ctx_put it c )
     ? == kind 0 { ( __push it 8 ) ^ v } {}
     ? ! | == kind 2 == kind 4 { ( __push it 54 ) ^ v } {}  // ENOTDIR
-    : String hostdir ( bytes_to_str hostb )
+    : ~ String hostdir ( string_new )
+    : ~ b inside F
+    ?? ( __dir_host it fd ) {
+        T d → { = hostdir ( string_from ( string_data . d host ) ) = inside & > ( string_len . d root ) 0 ( __path_inside ( string_data . d root ) ( string_data . d host ) T ) }
+        F → {}
+    }
+    ? ! inside { ( __m_put_u32 it bufused_p 0 ) ( __push it 63 ) ^ v } {}  // EPERM
     : !( Vec String ) IoErr lr ( dir_list ( string_data hostdir ) )
     : ~ i rc 0
     : ~ i used 0
@@ -7266,6 +7312,9 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 @ __fd_flush inout WFd f → i {
     ? & . f writable . f dirty {
         : String hs ( bytes_to_str . f host )
+        // what the path leads to may have been renamed since the open
+        : String root ( bytes_to_str . f root )
+        ? ! ( __path_inside ( string_data root ) ( string_data hs ) T ) { ^ 63 } {}  // EPERM
         : !v IoErr wr ( write_file_bytes ( string_data hs ) . f data )
         : ~ i rc 0
         ?? wr { T x → { = . f dirty F } F e → { = rc ( __ioerr_errno e ) } }
@@ -7277,6 +7326,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // Flush every open dirty file — called on proc_exit and when _start returns,
 // so buffered writes are never lost to a missing fd_close.
 @ __interp_flush inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : ~ WasiCtx c ( __ctx_take it )
     : i n ( vec_len [WFd] . c fds )
     : ~ i k 3
@@ -7287,6 +7337,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 @ interp_flush Interp h → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __interp_flush it ) } ) }
 
 @ __wasi_fd_close inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i fd ( __pop it )
     : ~ WasiCtx c ( __ctx_take it )
     : ~ i rc 0
@@ -7299,6 +7350,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 }
 
 @ __wasi_fd_sync inout InterpImpl it → v {
+    : PathTurn turn ( __path_turn )
     : i fd ( __pop it )
     : ~ WasiCtx c ( __ctx_take it )
     : i rc ( vec_apply [WFd i] . c fds fd 8 \ inout WFd f → i { ? == . f kind 0 { ^ 8 } {} ^ ( __fd_flush f ) } )  // EBADF
@@ -7529,11 +7581,28 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ( locked_update [Group] . it group \ inout Group g → v { ( vec_push [GpuHandle] . g handles @ GpuHandle { kind h of } ) } )
 }
 
-// The handle is gone, and what belongs to it.
-@ __gpu_gone inout InterpImpl it i kind i h → v {
-    ( locked_update [Group] . it group \ inout Group g → v {
-        ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ ! | & == . x kind kind == . x h h & == . x of h == kind GPU_MODULE } )
+// Take the handle, and what belongs to it, off the list. T for the one call
+// that found it there, which then releases it.
+@ __gpu_gone inout InterpImpl it i kind i h → b {
+    ^ ( locked_apply [Group b] . it group \ inout Group g → b {
+        : i n ( vec_len [GpuHandle] . g handles )
+        ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ ! & == . x kind kind == . x h h } )
+        ? == n ( vec_len [GpuHandle] . g handles ) { ^ F } {}
+        ? == kind GPU_MODULE { ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ != . x of h } ) } {}
+        ^ T
     } )
+}
+
+// One call into the GPU libraries at a time for all threads of a program: a
+// handle that was on the list when a call looked is still alive when it is used.
+: GpuTurn { Mutex m }
+
+@ GpuTurn_drop sink GpuTurn t → v { ( mutex_unlock . t m ) }
+
+@ __gpu_turn inout InterpImpl it → GpuTurn {
+    : Mutex m ( Mutex_share . it gpu_mx )
+    ( mutex_lock m )
+    ^ @ GpuTurn { m }
 }
 
 // The host's address of n bytes at guest offset `off`; null for offset 0,
@@ -7599,8 +7668,7 @@ unsafe @ __cu_ctx_create inout InterpImpl it → v {
 // SAFETY: the context is one of this program's.
 unsafe @ __cu_ctx_destroy inout InterpImpl it → v {
     : i ctx ( __pop it )
-    ? ! ( __gpu_has it GPU_CTX ctx ) { ( __push it CUDA_INVALID ) ^ v } {}
-    ( __gpu_gone it GPU_CTX ctx )
+    ? ! ( __gpu_gone it GPU_CTX ctx ) { ( __push it CUDA_INVALID ) ^ v } {}
     ( __push it # i ( cuCtxDestroy ctx ) )
 }
 
@@ -7608,26 +7676,78 @@ unsafe @ __cu_ctx_destroy inout InterpImpl it → v {
 unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchronize ) ) }
 
 // A module's image has no length of its own: PTX is text that ends with a
-// NUL, a cubin an ELF file whose header says where its tables are. A copy
-// of it, empty when it does not end inside the guest's memory.
+// NUL, a cubin a 64-bit ELF file, as long as the last of its tables, sections
+// and segments. A copy of it, empty when it does not end inside the guest's
+// memory. What decides how much is copied is read from the copy, which no
+// other thread can change.
 @ __gpu_image inout InterpImpl it i off → ( Vec u ) {
-    : ( Vec u ) out ( vec_new [u] )
+    : ( Vec u ) img ( vec_new [u] )
     : i o & off 4294967295
     : i have - ( lin_bytes . it lin ) o
-    ? == o 0 { ^ out } {}
+    ? == o 0 { ^ img } {}
     ? == 1179403647 ( lin_load . it lin o 4 ) {  // 7f 45 4c 46
-        : i secs ( lin_load . it lin + o 40 8 )
-        : i progs ( lin_load . it lin + o 32 8 )
-        ? | | | < secs 0 > secs have < progs 0 > progs have { ^ out } {}
-        : i secs_end + secs * ( lin_load . it lin + o 58 2 ) ( lin_load . it lin + o 60 2 )
-        : i progs_end + progs * ( lin_load . it lin + o 54 2 ) ( lin_load . it lin + o 56 2 )
-        : b _all ( lin_get . it lin o ? > secs_end progs_end secs_end progs_end out )
-        ^ out
+        ? ! ( __elf_copy it o img ) { ^ ( vec_new [u] ) } {}
+        ^ img
     } {}
     : ~ i n 0
     ~ & < n have != 0 ( lin_load . it lin + o n 1 ) { = n + n 1 }
-    ? < n have { : b _all ( lin_get . it lin o + n 1 out ) } {}
-    ^ out
+    ? < n have { : b _all ( lin_get . it lin o n img ) ( vec_push [u] img # u 0 ) } {}
+    ^ img
+}
+
+// Go on with the copy of what is at guest offset `o` until it has `upto`
+// bytes; F when they are not all inside the memory.
+@ __copy_to inout InterpImpl it i o ( Vec u ) img i upto → b {
+    : i n ( vec_len [u] img )
+    ^ | <= upto n ( lin_get . it lin + o n - upto n img )
+}
+
+// Where `size` bytes at `off` end; -1 when that is more than a 32-bit memory.
+@ __elf_end i off i size → i { ^ ? | | | < off 0 < size 0 > off 4294967296 > size 4294967296 -1 + off size }
+
+@ __elf_copy inout InterpImpl it i o ( Vec u ) img → b {
+    ? ! ( __copy_to it o img 64 ) { ^ F } {}
+    ? != 2 ( vec_at [u] img 4 ) { ^ F } {}  // ELFCLASS64
+    : i progs ( slice_u64_le ( slice_from_vec [u] img ) 32 )
+    : i secs ( slice_u64_le ( slice_from_vec [u] img ) 40 )
+    : i psize ( slice_u16_le ( slice_from_vec [u] img ) 54 )
+    : i pnum ( slice_u16_le ( slice_from_vec [u] img ) 56 )
+    : i ssize ( slice_u16_le ( slice_from_vec [u] img ) 58 )
+    : ~ i snum ( slice_u16_le ( slice_from_vec [u] img ) 60 )
+    ? | & > pnum 0 < psize 56 & != secs 0 < ssize 64 { ^ F } {}
+    ? == pnum 65535 { ^ F } {}  // (more than the header can count)
+    : i pend ( __elf_end progs * pnum psize )
+    ? | < pend 0 ! ( __copy_to it o img pend ) { ^ F } {}
+    ? & == snum 0 != secs 0 {  // more than the header can count: section 0 says
+        : i first ( __elf_end secs ssize )
+        ? | < first 0 ! ( __copy_to it o img first ) { ^ F } {}
+        = snum ( slice_u64_le ( slice_from_vec [u] img ) + secs 32 )
+        ? | < snum 0 > snum 67108864 { ^ F } {}
+    } {}
+    : i send ( __elf_end secs * snum ssize )
+    ? | < send 0 ! ( __copy_to it o img send ) { ^ F } {}
+    : ~ i last 64
+    : ~ i k 0
+    ~ < k pnum {
+        : i at + progs * k psize
+        : i end ( __elf_end ( slice_u64_le ( slice_from_vec [u] img ) + at 8 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
+        ? < end 0 { ^ F } {}
+        ? > end last { = last end } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k snum {
+        : i at + secs * k ssize
+        // SHT_NULL and SHT_NOBITS have nothing in the file
+        : i kind ( slice_u32_le ( slice_from_vec [u] img ) + at 4 )
+        ? & != kind 0 != kind 8 {
+            : i end ( __elf_end ( slice_u64_le ( slice_from_vec [u] img ) + at 24 ) ( slice_u64_le ( slice_from_vec [u] img ) + at 32 ) )
+            ? < end 0 { ^ F } {}
+            ? > end last { = last end } {}
+        } {}
+        = k + k 1
+    }
+    ^ ( __copy_to it o img last )
 }
 
 // SAFETY: the image is whole (__gpu_image), and the library keeps its own
@@ -7646,8 +7766,7 @@ unsafe @ __cu_module_load inout InterpImpl it → v {
 // SAFETY: the module is one of this program's, and its functions go with it.
 unsafe @ __cu_module_unload inout InterpImpl it → v {
     : i module ( __pop it )
-    ? ! ( __gpu_has it GPU_MODULE module ) { ( __push it CUDA_INVALID ) ^ v } {}
-    ( __gpu_gone it GPU_MODULE module )
+    ? ! ( __gpu_gone it GPU_MODULE module ) { ( __push it CUDA_INVALID ) ^ v } {}
     ( __push it # i ( cuModuleUnload module ) )
 }
 
@@ -7866,8 +7985,7 @@ unsafe @ __nvrtc_destroy inout InterpImpl it → v {
     : i pprog ( __pop it )
     ? ! ( __gpu_slot it pprog 8 ) { ( __push it NVRTC_INVALID ) ^ v } {}
     : ~ i h ( __mem_load it & pprog 4294967295 8 0 )
-    ? ! ( __gpu_has it GPU_PROG h ) { ( __push it NVRTC_INVALID ) ^ v } {}
-    ( __gpu_gone it GPU_PROG h )
+    ? ! ( __gpu_gone it GPU_PROG h ) { ( __push it NVRTC_INVALID ) ^ v } {}
     : i rc # i ( nvrtcDestroyProgram h )
     ( __gpu_answer it pprog 8 h )
     ( __push it rc )
@@ -7875,6 +7993,7 @@ unsafe @ __nvrtc_destroy inout InterpImpl it → v {
 
 // GPU host-import dispatch (module "env"). Returns T if handled.
 @ __gpu_dispatch inout InterpImpl it ( Vec u ) field → b {
+    : GpuTurn turn ( __gpu_turn it )
     ? ( __feq field `cuInit` ) { ( __cu_init it ) ^ T } {}
     ? ( __feq field `cuDeviceGetCount` ) { ( __cu_device_get_count it ) ^ T } {}
     ? ( __feq field `cuDeviceGet` ) { ( __cu_device_get it ) ^ T } {}
@@ -8309,12 +8428,13 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
     : ( Locked Group ) grp ( Locked_share [Group] . it group )
     : ( Locked WasiCtx ) wasi ( Locked_share [WasiCtx] . it wasi )
     : ( Arc ArgEnv ) ae ( arc_clone [ArgEnv] . it argenv )
+    : Mutex gpu_mx ( Mutex_share . it gpu_mx )
     : i depth . it max_depth
     : b cap . it cap
     : b gpu . it gpu_ok
     : b net . it net_ok
     : ( @ v ) body \ → v {
-        : ~ InterpImpl child ( __instance_new mh ( lin_of_share ( lin_share_again mem ) ) ( Locked_share [Group] grp ) ( Locked_share [WasiCtx] wasi ) ( arc_clone [ArgEnv] ae ) )
+        : ~ InterpImpl child ( __instance_new mh ( lin_of_share ( lin_share_again mem ) ) ( Locked_share [Group] grp ) ( Locked_share [WasiCtx] wasi ) ( arc_clone [ArgEnv] ae ) ( Mutex_share gpu_mx ) )
         = . child max_depth depth
         = . child cap cap
         = . child gpu_ok gpu

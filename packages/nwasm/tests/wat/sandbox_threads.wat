@@ -4,6 +4,7 @@
  (import "wasi" "thread-spawn" (func $spawn (param i32) (result i32)))
  (import "nurl_net" "udp_bind" (func $udp_bind (param i32 i64) (result i32)))
  (import "nurl_net" "udp_send" (func $udp_send (param i32 i32 i64) (result i64)))
+ (import "nurl_net" "udp_err_kind" (func $udp_err (param i32) (result i64)))
  (memory (export "memory") 1 4 shared)
  (table $t 4 100000 funcref)
  (elem (i32.const 0) $one $two)
@@ -55,7 +56,10 @@
  ;; the first thread starts a second and so on, and nobody waits for them
  (func (export "chain") (result i32) (call $start (i32.const 256) (i32.const 40)) (i32.const 40))
  (func (export "chained") (result i32) (i32.atomic.load (i32.const 0)))
- (func (export "span") (result i64)
+ ;; -1, and no error on the socket: the host was not asked
+ (func (export "span") (result i64) (local $h i32)
    (i32.store (i32.const 128) (i32.const 0x302e30))
-   (call $udp_send (call $udp_bind (i32.const 128) (i64.const 0)) (i32.const 1) (i64.const 0x7fffffffffffffff)))
+   (local.set $h (call $udp_bind (i32.const 128) (i64.const 0)))
+   (i64.add (i64.mul (i64.const 100) (call $udp_send (local.get $h) (i32.const 1) (i64.const 0x7fffffffffffffff)))
+            (call $udp_err (local.get $h))))
 )
