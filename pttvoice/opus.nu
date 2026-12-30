@@ -10,18 +10,20 @@ $ `stdlib/core/vec.nu`
 
 // ── libopus FFI ──────────────────────────────────────────────────
 // int* error / opus_int16* pcm / unsigned char* data are all passed as raw
-// buffer pointers (*u); opus reads them at the right width.
-& `opus` @ opus_encoder_create i Fs i channels i application *u error → s
+// buffer pointers (*u); opus reads them at the right width. A C `int` is an
+// i32 here: its errors are negative, and only the low half of the register
+// that carries it is defined.
+& `opus` @ opus_encoder_create i32 Fs i32 channels i32 application *u error → *u
 
-& `opus` @ opus_encoder_destroy s st → v
+& `opus` @ opus_encoder_destroy *u st → v
 
-& `opus` @ opus_encode s st *u pcm i frame_size *u data i max_data_bytes → i
+& `opus` @ opus_encode *u st *u pcm i32 frame_size *u data i32 max_data_bytes → i32
 
-& `opus` @ opus_decoder_create i Fs i channels *u error → s
+& `opus` @ opus_decoder_create i32 Fs i32 channels *u error → *u
 
-& `opus` @ opus_decoder_destroy s st → v
+& `opus` @ opus_decoder_destroy *u st → v
 
-& `opus` @ opus_decode s st *u data i len *u pcm i frame_size i decode_fec → i
+& `opus` @ opus_decode *u st *u data i32 len *u pcm i32 frame_size i32 decode_fec → i32
 
 @ opus_rate → i { ^ 48000 }  // VoIP sample rate (Hz)
 @ opus_channels → i { ^ 1 }  // mono
@@ -29,50 +31,61 @@ $ `stdlib/core/vec.nu`
 @ __opus_app_voip → i { ^ 2048 }  // OPUS_APPLICATION_VOIP
 @ __opus_max_packet → i { ^ 4000 }  // generous per-frame ceiling
 
-// a zero-filled byte buffer of length n (n>=1)
-@ __obuf i n → ( Vec u ) {
-    : ( Vec u ) b ( vec_with_cap [u] ? > n 0 n 1 )
-    : ~ i k 0 ~ < k n { ( vec_push [u] b # u 0 ) = k + k 1 }
-    ^ b
-}
-
 // ── encoder ──────────────────────────────────────────────────────
-unsafe @ opus_enc_new → s {
-    : ( Vec u ) err ( __obuf 8 )
-    : s enc ( opus_encoder_create ( opus_rate ) ( opus_channels ) ( __opus_app_voip ) ( vec_data [u] err ) )
-    ( vec_free [u] err )
-    ^ enc
-}
 
-unsafe @ opus_enc_free sink s enc → v { ? != # i enc 0 { ( opus_encoder_destroy enc ) } {} }
+// A libopus encoder, destroyed with its owner. `ok` is F where libopus gave
+// none; encoding with it answers an empty packet.
+: OpusEnc { * u st b ok }
+
+// SAFETY: `st` is what opus_encoder_create returned, or null: only
+// opus_enc_new makes an OpusEnc, and it has one owner.
+% Drop OpusEnc { unsafe @ drop OpusEnc self → v { ? . self ok { ( opus_encoder_destroy . self st ) } {} } }
+
+// SAFETY: a null `error` is allowed (opus.h), so nothing is written here.
+unsafe @ opus_enc_new → OpusEnc {
+    : *u st ( opus_encoder_create # i32 ( opus_rate ) # i32 ( opus_channels ) # i32 ( __opus_app_voip ) # *u 0 )
+    ^ @ OpusEnc { st != # i st 0 }
+}
 
 // Encode one frame of PCM (2*frame_samples bytes) → opaque packet bytes.
-// Empty (Vec u) on failure.
-unsafe @ opus_encode_frame s enc ( Vec u ) pcm → ( Vec u ) {
-    : ( Vec u ) out ( __obuf ( __opus_max_packet ) )
-    : i n ( opus_encode enc ( vec_data [u] pcm ) ( opus_frame_samples ) ( vec_data [u] out ) ( __opus_max_packet ) )
-    ? < n 1 { ( vec_free [u] out ) ^ ( vec_new [u] ) } {}
-    : b _ok ( vec_set_len [u] out n )
+// Empty (Vec u) on failure, and for less PCM than a frame.
+// SAFETY: opus_encode reads a whole frame of samples, whose length is checked
+// first, and writes at most __opus_max_packet bytes, the size of `out`.
+unsafe @ opus_encode_frame OpusEnc enc ( Vec u ) pcm → ( Vec u ) {
+    ? | ! . enc ok < ( vec_len [u] pcm ) * 2 ( opus_frame_samples ) { ^ ( vec_new [u] ) } {}
+    : ( Vec u ) out ( vec_zeroed [u] ( __opus_max_packet ) )
+    : i n # i ( opus_encode . enc st ( vec_data [u] pcm ) # i32 ( opus_frame_samples ) ( vec_data [u] out ) # i32 ( __opus_max_packet ) )
+    ( vec_truncate [u] out ? > n 0 n 0 )
     ^ out
 }
 
 // ── decoder ──────────────────────────────────────────────────────
-unsafe @ opus_dec_new → s {
-    : ( Vec u ) err ( __obuf 8 )
-    : s dec ( opus_decoder_create ( opus_rate ) ( opus_channels ) ( vec_data [u] err ) )
-    ( vec_free [u] err )
-    ^ dec
+
+// A libopus decoder, destroyed with its owner. `ok` is F where libopus gave
+// none; decoding with it answers no samples.
+: OpusDec { * u st b ok }
+
+// SAFETY: `st` is what opus_decoder_create returned, or null: only
+// opus_dec_new makes an OpusDec, and it has one owner.
+% Drop OpusDec { unsafe @ drop OpusDec self → v { ? . self ok { ( opus_decoder_destroy . self st ) } {} } }
+
+// SAFETY: a null `error` is allowed (opus.h), so nothing is written here.
+unsafe @ opus_dec_new → OpusDec {
+    : *u st ( opus_decoder_create # i32 ( opus_rate ) # i32 ( opus_channels ) # *u 0 )
+    ^ @ OpusDec { st != # i st 0 }
 }
 
-unsafe @ opus_dec_free sink s dec → v { ? != # i dec 0 { ( opus_decoder_destroy dec ) } {} }
-
-// Decode one packet → PCM (2*samples bytes). Empty (Vec u) on failure.
-unsafe @ opus_decode_frame s dec ( Vec u ) packet → ( Vec u ) {
+// Decode one packet → PCM (2*samples bytes). Empty (Vec u) on failure, and
+// for an empty or an oversized packet.
+// SAFETY: opus_decode reads `len` bytes, which is the packet's own length
+// (small enough for an i32), and writes at most `fs` samples, the size of `pcm`.
+unsafe @ opus_decode_frame OpusDec dec ( Vec u ) packet → ( Vec u ) {
     : i fs ( opus_frame_samples )
-    : ( Vec u ) pcm ( __obuf * fs 2 )
-    : i ns ( opus_decode dec ( vec_data [u] packet ) ( vec_len [u] packet ) ( vec_data [u] pcm ) fs 0 )
-    ? < ns 0 { ( vec_free [u] pcm ) ^ ( vec_new [u] ) } {}
-    : b _ok ( vec_set_len [u] pcm * ns 2 )
+    : i len ( vec_len [u] packet )
+    ? | ! . dec ok | == len 0 > len 65536 { ^ ( vec_new [u] ) } {}
+    : ( Vec u ) pcm ( vec_zeroed [u] * fs 2 )
+    : i ns # i ( opus_decode . dec st ( vec_data [u] packet ) # i32 len ( vec_data [u] pcm ) # i32 fs # i32 0 )
+    ( vec_truncate [u] pcm ? > ns 0 * ns 2 0 )
     ^ pcm
 }
 

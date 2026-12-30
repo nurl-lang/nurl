@@ -251,7 +251,8 @@ $ `tv_own.nu`
 // there, one block after another to the `ret`, with the answer before it. None of it may
 // call anything (a call could answer for itself) or join values. What it defines is this
 // way's; what it reads back from a slot it has written is what it wrote (every return puts
-// the result in one slot, once, which the last block reads, once and after that).
+// the result in one slot, once, which the last block reads, once and after that, to
+// hand it back).
 @ __tws_way_out LlFn f ( HashMap String i ) ix i k i p String ans inout ( Vec String ) ls → b {
     : String su ( string_from `.tvw` )
     ( string_push_int su k )
@@ -283,7 +284,7 @@ $ `tv_own.nu`
                 = o ( _tow_line l names ( string_data su ) ( string_data back ) ( string_data val ) )
                 : LlRet r ( ll_parse_ret l )
                 ? . r is_ret {
-                    ? & > ( string_len slot ) 0 ( nc_is back `%.none` ) { ^ F } {}
+                    ? & > ( string_len slot ) 0 ! ( nc_is back ( string_data . r val_reg ) ) { ^ F } {}
                     : String say ( string_from `  ; .tv.says ` )
                     ( string_push_str say ( string_data ans ) )
                     ( vec_push [String] ls say )

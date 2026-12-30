@@ -1637,7 +1637,7 @@ ed1 a_result_of_another_call_asked_about "$SOM" __nurl_fn.once "validated 0," 's
 # one releases then), always the same, not said, said under another function's key, said of
 # another value, or said before a call that may say something else
 WFS="$D/what_a_function_says_of_its_result.nu"
-for f in pick whole kept held both vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
+for f in pick whole kept held both given vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
 for f in pick whole held vec_get__String; do
   ed1 "a_lent_result_said_to_be_the_caller_s_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
   ed1 "an_answer_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/@__nurl_hown_pub(/d'
@@ -1687,6 +1687,10 @@ ed1 an_element_s_address_handed_to_a_call "$WFS" __nurl_fn.vec_get__String "vali
 # or behind it
 ed1 a_lent_pair_with_a_second_value_of_its_own "$WFS" __nurl_fn.both "validated 0," 's/^\(  %r[0-9]* = insertvalue %Two %r[0-9]*, %String \)%r32, 1/  %zg = getelementptr [4 x i8], ptr @.str.4, i64 0, i64 0\n  %zf = call %String @__nurl_fn.string_from(i8* %zg)\n\1%zf, 1/'
 ed1 a_lent_pair_with_a_first_value_of_its_own "$WFS" __nurl_fn.both "validated 0," 's/^\(  %r[0-9]* = insertvalue %Two zeroinitializer, %String \)%r29, 0/  %zg = getelementptr [4 x i8], ptr @.str.4, i64 0, i64 0\n  %zf = call %String @__nurl_fn.string_from(i8* %zg)\n\1%zf, 0/'
+# …a parameter of its own handed back as it came, said to be lent; and a value put in a slot
+# and read back that is not what is handed back
+ed1 a_parameter_of_its_own_said_to_be_lent "$WFS" __nurl_fn.given "validated 0," 's/^  store i1 true, ptr %r0/  store i1 false, ptr %r0/;s/^  ret %String %r12/  ret %String %.a/;/%r12 = load/d;/store %String %.a, /d;/__dropif_String(i1 true, ptr %r1)/d;/%r1 = alloca/d'
+ed1 a_value_read_back_and_left "$WFS" __nurl_fn.whole "validated 0," "$ONQ;${WHO}  %zg = getelementptr [6 x i8], ptr @.str.2, i64 0, i64 0\n  %zw = call %String @__nurl_fn.string_from(i8* %zg)\n  store i1 false, ptr %r0/;s/^  ret %String %r22/  store %String %zw, ptr %zq\n  %zr = load %String, ptr %zq\n&/"
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down
@@ -1704,7 +1708,7 @@ mut1() {  # mut1 <program> <functions> [<lines>]
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
 mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
-mut1 "$WFS" 'fn\.(pick|whole|kept|held|both|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
+mut1 "$WFS" 'fn\.(pick|whole|kept|held|both|given|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
 mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1972) A closure environment's destructors with their stages, and the drops known by
@@ -1939,6 +1943,9 @@ pnc1 an_environment_with_its_first_capture_in_the_journal_twice "validated 0," '
 pnc1 an_environment_with_its_first_capture_in_the_journal_as_another_type_too "validated 0," '{s/^  call void @nurl_journal_push_drop2(ptr %p1, .*/&\n  call void @nurl_journal_push_drop2(ptr %p1, ptr null, ptr @__jdrop_Num)/}' "$CEN"
 pnc1 an_environment_with_its_first_capture_copied_and_registered_again "validated 0," '{/^  store %String %n1, /{h;b};/^  call void @nurl_journal_push_drop2(ptr %p1, /{p;x;p;x}}' "$CEN"
 pnc1 an_environment_whose_second_way_out_forgets_nothing "validated 0," '{s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  br i1 undef, label %a, label %b\na:\n&\n  ret void\nb:/}' "$CEN"
+pnc1 an_environment_with_an_index_of_another_width_taken_for_the_same "validated 0," '{s/^\(  %p1 = getelementptr .*\), i32 0, i32 1$/\1, i128 0, i32 1/;s/^  call void @nurl_journal_forget_slot(ptr %p1)$/  %h1 = getelementptr { i64, %String, %Num }, ptr %t, i12 80, i32 1\n  call void @nurl_journal_forget_slot(ptr %h1)/}' "$CEN"
+pnc1 an_environment_with_a_constant_over_a_copy_in_the_journal "validated 0," '{s/^  call void @nurl_journal_push_drop2(ptr %p1, .*/&\n  store %String zeroinitializer, ptr %p1/}' "$CEN"
+pnc1 an_environment_whose_first_copy_is_put_in_after_the_second_is_made "validated 0," '{/^  store %String %n1, /{h;d};/^  call void @nurl_journal_push_drop2(ptr %p1, /{H;d};/^  %n2 = /{G}}' "$CEN"
 # (…and with a release that is given nothing of what is in the slot)
 sed -i '/^define void @__jdrop_String(/,/^}/s/(%String %v)$/(%String zeroinitializer)/' "$TMP/pnc.ll"
 pnc1 an_environment_with_its_first_capture_released_by_name_alone "validated 0," '' "$CEN"
@@ -1959,6 +1966,35 @@ CPF="$D/a_copy_made_for_a_fiber.nu"
 "$NURLC" "$CPF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPF" > "$TMP/pnc.core"
 pnc1 a_copy_a_spawn_makes "$ONE" '' __nurl_clone_Duo
 pnc1 a_copy_a_spawn_makes_of_an_environment "$ONE" '' "$(cenv_of adopt 1)"
+# (AGORA-2059) A slice literal is a value of its function's from where it is made.
+SLJ="$D/a_slice_literal_before_a_join.nu"
+"$NURLC" "$SLJ" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLJ" > "$TMP/pnc.core"
+pnc1 a_slice_literal_in_the_journal_over_a_join "$ONE" '' __nurl_fn.joined
+pnc1 two_slice_literals_one_after_the_other "$ONE" '' __nurl_fn.two
+pnc1 a_slice_literal_released_by_nobody "validated 0," '{/@__dropifv_sl\.i64(/d}' __nurl_fn.joined
+pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/&\n&/}' __nurl_fn.joined
+pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
+pnc1 two_slice_literals_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = insertvalue { i64\*, i64 } undef, i64\* \(%r[0-9]*\), 0$/&\n  %za = insertvalue { i64*, i64 } undef, i64* \2, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 two_slice_literals_of_two_casts_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = bitcast i8* \2 to i64*\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
+SLC="$D/a_copy_of_a_slice_of_numbers.nu"
+"$NURLC" "$SLC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLC" > "$TMP/pnc.core"
+pnc1 a_copy_of_a_slice_of_numbers "$ONE" '' __nurl_clone_sl.i64
+pnc1 a_copy_of_a_slice_that_is_the_argument_s_block "validated 0," 's/ptr %raw, 0/ptr %dp, 0/' __nurl_clone_sl.i64
+pnc1 a_copy_of_a_slice_of_too_few_bytes "validated 0," 's/, i64 %sz)$/, i64 %n)/' __nurl_clone_sl.i64
+# (AGORA-2051) One more owner of a state that may hold a view: its caller's own, though the core
+# IR says that it holds what the parameter views (`rviews=:%0`)
+CPO="$D/one_more_owner_of_a_state_with_a_closure.nu"
+"$NURLC" "$CPO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPO" > "$TMP/pnc.core"
+pnc1 one_more_owner_handed_on "$ONE" '' __nurl_fn.another
+pnc1 one_more_owner_made_by_a_clone_helper "$ONE" '' __nurl_clone_Hd
+pnc1 one_more_owner_kept_and_released "$ONE" '' __nurl_fn.size
+pnc1 one_more_owner_that_is_the_parameter "validated 0, unsupported 0, mismatch 1" '{/Hd_share/d;s/ret %Hd %r8/ret %Hd %r7/}' __nurl_fn.another
+pnc1 one_more_owner_released_and_handed_on "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  call void @__nurl_fn.drop__Hd(%Hd %r8)\n&/' __nurl_fn.another
+pnc1 one_more_owner_and_another_to_nobody "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  %r9 = call %Hd @__nurl_fn.Hd_share(%Hd %r7)\n&/' __nurl_fn.another
+pnc1 one_more_owner_not_released_on_one_way "validated 0, unsupported 0, mismatch 1" '{/^then_1:/,/ret/{/dropif/d}}' __nurl_fn.size
+# (AGORA-2059) …and a call of the name that the checker gives a slice literal, in the module itself
+pnc1 a_call_of_the_checker_s_own_name "validated 0, unsupported 1" 's/@__nurl_fn.Hd_share(%Hd %r7)/@__tv.slice_literal()/' __nurl_fn.another
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

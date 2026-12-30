@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.3] — 2026-12-30
+
+### Fixed
+
+- The browser module hands on no negative number of boxes, nor one whose size
+  wraps.
+
+### Changed
+
+- The functions that hand a buffer to the page say why they are sound
+  (`// SAFETY:`).
+
 ## [0.5.2] — 2026-12-25
 
 ### Changed
