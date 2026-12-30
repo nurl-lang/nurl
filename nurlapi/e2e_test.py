@@ -1626,7 +1626,15 @@ def t_voice_relay(c: Client) -> None:
     """The PTT voice relay: a frame reaches everybody else on the channel and
     nobody off it, and presence counts who is there."""
     print("\n[/pptws voice relay]")
-    count = lambda ws: json.loads(ws.recv()[1])["count"]
+
+    def count(ws):
+        """The next count `ws` is told. (Voice sent before it came may still
+        be on its way to it.)"""
+        while True:
+            op, data = ws.recv()
+            if op == 1:
+                return json.loads(data)["count"]
+
     chan = f"e2e-{os.getpid()}"
     a = _Ws(c.base, chan)
     assert_true("the upgrade is taken", " 101 " in a.status, a.status)
