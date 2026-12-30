@@ -1433,6 +1433,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_f_readers -1  // per slot, as g_ip_holders: which variables a value naming a place of the variable was ever given to in this function (eng_handover)
 : ~ i g_dd_new -1  // the loans an effect ended, not yet in its state's set of ended loans (__dd_add)
 : ~ i g_dd_n 0  // how many loans the batch holds
+: ~ b g_dd_hold F  // the effect applied now leaves what it ends in the batch (exit_drops)
 : ~ i g_f_links -1  // (reader, variable) → the offset of the first statement codegen links the reader to the variable at: a `let`, or `=` by name (eng_handover, agora #881, #886)
 : ~ i g_f_alias_over 0  // 1: a place's variable was out of that range - every variable counts as aliased
 : i CORE_VW 7
@@ -3858,6 +3859,7 @@ unsafe @ __strip_spaces s t → s {
 : ~ s g_clo_scan_assigned ``
 // …and the outer bindings it reads (not only stores into): agora #358.
 : ~ s g_clo_scan_read ``
+: ~ i g_cs_own 0  // what the body being scanned gave a value of its own, a scope for each open block
 : ~ s g_clo_read ``
 // The outer bindings the closure being built stores a FIELD of (`= . w f
 // …`, `= . . h w f …`): captured by reference like an assigned one, so the
@@ -5086,7 +5088,7 @@ unsafe @ __view_print ( Slice u ) p i from i to → v {
                 : i nst2 ? == ( slice_byte p nst ) 34 + nst 1 nst
                 : i par ( __dbg_find p nst2 eol `(` )
                 : i nen ? == ( slice_byte p - + nst2 par 1 ) 34 - + nst2 par 1 + nst2 par
-                : s name ( nurl_str_slice mod nst2 - nen nst2 )
+                : s name ( __span_dup p nst2 nen )
                 = fn_sp ( dbg_emit_subprogram name 0 g_dbg_file_id )
                 ( __view_print p pos - eol 1 )
                 ( nurl_print `!dbg !` ) ( nurl_print_int fn_sp ) ( nurl_print ` {` )
@@ -5825,6 +5827,8 @@ unsafe @ emit_coverage_modules s module → b {
 : ~ i g_need_rawstr_drop 0
 // … and `__nurl_rawstr_handback` (AGORA-1500), at an exit.
 : ~ i g_need_rawstr_handback 0
+: ~ i g_mask_n 0  // the masks over an even step marked in functions not emitted yet (`;mask`, __mask_lower)
+: ~ i g_mask_step -1  // the register the last even step went to
 : ~ i g_swk_n 0  // the walks of a string marked in functions not emitted yet (`;swk`, __swk_lower)
 : ~ i g_need_swk 0  // 1 once a marked call was rewritten: `@__nurl_str_walk` is due
 // … and `__nurl_rawstr_dup_if`, a copy where the condition holds, else null.
@@ -6281,10 +6285,11 @@ unsafe @ emit_coverage_modules s module → b {
 // sym handles here + stderr, and never touches codegen state, so IR
 // output is unaffected when the flag is off.
 //
-//   g_lint_syms  — keys `top` (top-level source path), `fns`
-//                  (compile-global "name\tline\tcol\tfile\n" rows for
-//                  every @-decl in the top file) and `binds` (the
-//                  current function's "name\tline\tcol\n" rows).
+//   g_lint_syms  — keys `top` (top-level source path), and lists
+//                  (__tl_add): `fns` ("name\tline\tcol\tfile" for every
+//                  @-decl in the top file), `binds` (the current function's
+//                  "name\tline\tcol"), `imports` ("path\tline\tcol") and
+//                  `defs:<file>` (the names a file declares).
 //   g_lint_used  — compile-global set: every name passed to gen_call
 //                  or read in gen_ident. A private @-fn whose name is
 //                  absent here was never referenced.
@@ -6511,8 +6516,6 @@ unsafe @ emit_coverage_modules s module → b {
     = g_lint_reads ( nurl_sym_new )
     = g_lint_fpend ( nurl_sym_new )
     ( nurl_sym_def g_lint_syms `top` top )
-    ( nurl_sym_def g_lint_syms `fns` `` )
-    ( nurl_sym_def g_lint_syms `binds` `` )
 }
 
 // True when the file being parsed right now is the user's top-level
@@ -6533,6 +6536,24 @@ unsafe @ emit_coverage_modules s module → b {
     ( __cat2_int file `:` line )
     ( nurl_str_cat4 `:` ( nurl_str_int col ) `: warning: ` msg ) ) )
 }
+
+// A list in table `t` under the name `key`: how many entries it has is kept under
+// `#<key>`, entry `k` under `<k>#<key>`. (A key may be a file's name, with any
+// character in it: what comes first tells the two apart.)
+@ __tl_len i t s key → i {
+    : i n ( nurl_sym_int t ( nurl_str_cat `#` key ) )
+    ^ ? < n 0 0 n
+}
+
+@ __tl_add i t s key s row → v {
+    : i n ( __tl_len t key )
+    ( nurl_sym_set t ( nurl_str_cat3 ( nurl_str_int n ) `#` key ) row )
+    ( nurl_sym_set t ( nurl_str_cat `#` key ) ( nurl_str_int + n 1 ) )
+}
+
+@ __tl_clear i t s key → v { ( nurl_sym_set t ( nurl_str_cat `#` key ) `0` ) }
+
+@ __tl_at i t s key i k → s { ^ ( nurl_sym_get t ( nurl_str_cat3 ( nurl_str_int k ) `#` key ) ) }
 
 // Record that `name` was referenced (called via gen_call, read via
 // gen_ident, or named as a type via parse_type) anywhere in the
@@ -6567,9 +6588,7 @@ unsafe @ emit_coverage_modules s module → b {
     { : s seenkey ( nurl_str_cat4 `defseen:` sf `\t` name )
         ? != 0 ( nurl_sym_len g_lint_syms seenkey ) {}
         { ( nurl_sym_def g_lint_syms seenkey `1` )
-            : s key ( nurl_str_cat `defs:` sf )
-            : s cur ( nurl_sym_get g_lint_syms key )
-            ( nurl_sym_def g_lint_syms key ( nurl_str_cat3 cur name `\t` ) ) }
+            ( __tl_add g_lint_syms ( nurl_str_cat `defs:` sf ) name ) }
     }
     {}
 }
@@ -6587,9 +6606,7 @@ unsafe @ emit_coverage_modules s module → b {
         : s seenkey ( nurl_str_cat4 `defseen:` sf `\t` name )
         ? != 0 ( nurl_sym_len g_lint_syms seenkey ) {}
         { ( nurl_sym_def g_lint_syms seenkey `1` )
-            : s key ( nurl_str_cat `defs:` sf )
-            : s cur ( nurl_sym_get g_lint_syms key )
-            ( nurl_sym_def g_lint_syms key ( nurl_str_cat3 cur name `\t` ) ) }
+            ( __tl_add g_lint_syms ( nurl_str_cat `defs:` sf ) name ) }
     }
     {}
 }
@@ -6642,11 +6659,7 @@ unsafe @ emit_coverage_modules s module → b {
 
 @ lint_note_import s path i line i col → v {
     ? & & != g_lint 0 != g_lint_recording 0 ( lint_in_top_file )
-    { : s row ( nurl_str_cat
-        ( __cat2_int path `\t` line )
-        ( nurl_str_cat3 `\t` ( nurl_str_int col ) `\n` ) )
-        : s cur ( nurl_sym_get g_lint_syms `imports` )
-        ( nurl_sym_def g_lint_syms `imports` ( nurl_str_cat cur row ) ) }
+    { ( __tl_add g_lint_syms `imports` ( nurl_str_cat4 path `\t` ( nurl_str_int line ) ( nurl_str_cat `\t` ( nurl_str_int col ) ) ) ) }
     {}
 }
 
@@ -6664,7 +6677,7 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_fn_begin → v {
     ? != g_lint 0
     { = g_lint_gen + g_lint_gen 1
-        ( nurl_sym_def g_lint_syms `binds` `` )
+        ( __tl_clear g_lint_syms `binds` )
     }
     {}
 }
@@ -6675,11 +6688,8 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_note_bind i lex s name → v {
     ? & & != g_lint 0 != g_lint_recording 0 ( lint_in_top_file )
     { ? == ( nurl_str_get name 0 ) 95 {}
-        { : s row ( nurl_str_cat
-            ( __cat2_int name `\t` ( nurl_lex_line lex ) )
-            ( nurl_str_cat3 `\t` ( nurl_str_int ( nurl_lex_col lex ) ) `\n` ) )
-            : s cur ( nurl_sym_get g_lint_syms `binds` )
-            ( nurl_sym_def g_lint_syms `binds` ( nurl_str_cat cur row ) ) }
+        { ( __tl_add g_lint_syms `binds` ( nurl_str_cat4 name `\t` ( nurl_str_int ( nurl_lex_line lex ) )
+            ( nurl_str_cat `\t` ( nurl_str_int ( nurl_lex_col lex ) ) ) ) ) }
     }
     {}
 }
@@ -6714,16 +6724,9 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_fn_end i lex → v {
     ? & != g_lint 0 ( lint_in_top_file )
     { : s file ( nurl_lex_filename lex )
-        : ~ s rest ( nurl_sym_get g_lint_syms `binds` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : i nl ( nurl_str_find rest `\n` )
-            : i rl ( nurl_str_len rest )
-            // (A copy either way: `rest` is replaced on the next line, and
-            // the last row taken as `rest` itself would go with it.)
-            : s row ? < nl 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 nl )
-            = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - rl + nl 1 )
-            ( lint_check_bind file row )
-        }
+        : i n ( __tl_len g_lint_syms `binds` )
+        : ~ i k 0
+        ~ < k n { ( lint_check_bind file ( __tl_at g_lint_syms `binds` k ) ) = k + k 1 }
     }
     {}
 }
@@ -6732,14 +6735,8 @@ unsafe @ emit_coverage_modules s module → b {
 // unused-function check. `line`/`col` mark the name token.
 @ lint_note_fn i lex s name i line i col → v {
     ? & & != g_lint 0 != g_lint_recording 0 ( lint_in_top_file )
-    { : s file ( vis_current_src_file )
-        : s row ( nurl_str_cat
-        ( __cat2_int name `\t` line )
-        ( nurl_str_cat
-        ( nurl_str_cat3 `\t` ( nurl_str_int col ) `\t` )
-        ( nurl_str_cat file `\n` ) ) )
-        : s cur ( nurl_sym_get g_lint_syms `fns` )
-        ( nurl_sym_def g_lint_syms `fns` ( nurl_str_cat cur row ) ) }
+    { ( __tl_add g_lint_syms `fns` ( nurl_str_cat4 name `\t` ( nurl_str_int line )
+        ( nurl_str_cat4 `\t` ( nurl_str_int col ) `\t` ( vis_current_src_file ) ) ) ) }
     {}
 }
 
@@ -6778,14 +6775,9 @@ unsafe @ emit_coverage_modules s module → b {
 // top-file @-decls and report the unused private ones.
 @ lint_report_unused_fns → v {
     ? == g_lint 0 {} {
-        : ~ s rest ( nurl_str_cat ( nurl_sym_get g_lint_syms `fns` ) `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : i nl ( nurl_str_find rest `\n` )
-            : i rl ( nurl_str_len rest )
-            : s row ( nurl_str_slice rest 0 ? < nl 0 rl nl )
-            = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - rl + nl 1 )
-            ( lint_check_fn row )
-        }
+        : i n ( __tl_len g_lint_syms `fns` )
+        : ~ i k 0
+        ~ < k n { ( lint_check_fn ( __tl_at g_lint_syms `fns` k ) ) = k + k 1 }
     }
 }
 
@@ -6803,25 +6795,15 @@ unsafe @ emit_coverage_modules s module → b {
     : i tl ( nurl_str_len tail )
     : s ln ( nurl_str_slice tail 0 t2 )
     : s cl ( nurl_str_slice tail + t2 1 - tl + t2 1 )
-    : s defs ( nurl_sym_get2 g_lint_syms `defs:` path )
+    : s defs ( nurl_str_cat `defs:` path )
+    : i n ( __tl_len g_lint_syms defs )
     // No recorded decls → pure aggregator (re-export surface like
     // stdlib/ext/http_full.nu) or unreadable path; never warn (same
     // exemption as the LSP).
-    ? == 0 ( nurl_str_len defs ) { ^ v } {}
-    : ~ s drest defs
+    ? == 0 n { ^ v } {}
     : ~ b used F
-    ~ & != 0 ( nurl_str_len drest ) ! used {
-        : i dt ( nurl_str_find drest `\t` )
-        : i dl ( nurl_str_len drest )
-        // (The last name is `drest` itself: read before `drest` moves on,
-        // which releases the piece it held.)
-        : s nm ? < dt 0 drest ( nurl_str_slice drest 0 dt )
-        ? == 0 ( nurl_str_len nm ) {}
-        { ? != 0 ( nurl_sym_len g_lint_used
-            ( nurl_str_cat3 top ` ` nm ) )
-            { = used T } {} }
-        = drest ? < dt 0 `` ( nurl_str_slice drest + dt 1 - dl + dt 1 )
-    }
+    : ~ i k 0
+    ~ & < k n ! used { = used != 0 ( nurl_sym_len g_lint_used ( nurl_str_cat3 top ` ` ( __tl_at g_lint_syms defs k ) ) ) = k + k 1 }
     ? used {} {
         ( lint_warn top ( nurl_str_to_int ln ) ( nurl_str_to_int cl )
         ( nurl_str_cat3 `unused import: no symbol from '` path
@@ -6836,16 +6818,11 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_report_unused_imports → v {
     ? == g_lint 0 { ^ v } {}
     : s top ( nurl_sym_get g_lint_syms `top` )
-    ? == 0 ( nurl_sym_len2 g_lint_syms `defs:` top )
+    ? == 0 ( __tl_len g_lint_syms ( nurl_str_cat `defs:` top ) )
     { ^ v } {}
-    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_lint_syms `imports` ) `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i nl ( nurl_str_find rest `\n` )
-        : i rl ( nurl_str_len rest )
-        : s row ( nurl_str_slice rest 0 ? < nl 0 rl nl )
-        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - rl + nl 1 )
-        ( lint_check_import top row )
-    }
+    : i n ( __tl_len g_lint_syms `imports` )
+    : ~ i k 0
+    ~ < k n { ( lint_check_import top ( __tl_at g_lint_syms `imports` k ) ) = k + k 1 }
 }
 
 // One hex digit as its ASCII code (0-9 → '0'-'9', 10-15 → 'A'-'F').
@@ -13713,7 +13690,7 @@ unsafe @ encode_str s val → s {
     // say whether x owns what it holds — f may hand back a field it keeps.
     : s ownk ( str_first_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word row ) ) ) ) ) )
     ? ! ( seq ownk `-` ) {
-        ( nurl_sym_def g_lint_fpend `deferred` ( nurl_str_cat3 ( nurl_sym_get g_lint_fpend `deferred` ) row `\n` ) )
+        ( __tl_add g_lint_fpend `deferred` row )
         ^ v } {}
     ( lint_free_warn row )
 }
@@ -13738,11 +13715,11 @@ unsafe @ encode_str s val → s {
 // back an owned value on every path (retown true, not answered per call).
 @ lint_free_resolve → v {
     ? | == g_lint 0 == 0 g_lint_fpend { ^ v } {}
-    : ~ s rows ( nurl_sym_get g_lint_fpend `deferred` )
-    ~ != 0 ( nurl_str_len rows ) {
-        : i nl ( nurl_str_find rows `\n` )
-        : s row ( nurl_str_slice rows 0 nl )
-        = rows ( nurl_str_slice rows + nl 1 - - ( nurl_str_len rows ) nl 1 )
+    : i n ( __tl_len g_lint_fpend `deferred` )
+    : ~ i k 0
+    ~ < k n {
+        : s row ( __tl_at g_lint_fpend `deferred` k )
+        = k + k 1
         : s ownk ( str_first_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word row ) ) ) ) ) )
         ? ( seq ( nurl_sym_get g_lint_fpend ( nurl_str_cat `owned ` ownk ) ) `1` ) { ( lint_free_warn row ) } {}
     }
@@ -22248,7 +22225,7 @@ inline @ st_nextv i st i v → i {
         }
         = g_kill_spared 0
         // (the loans ended so far join the set: a swap below reads it)
-        ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
+        ? & != 0 g_dd_n != 0 spared { = dead ( __dd_flush dead ) } {}
         // (a loan an effect inside another element left by its index is a
         // borrow A2 types `.innerAt n`: one a later `realloc` ends,
         // eng_ix_shift)
@@ -22276,7 +22253,7 @@ inline @ st_nextv i st i v → i {
         } {}
         = g_kill_ix 0
     }
-    ? != 0 g_dd_n { = dead ( __dd_flush dead ) } {}
+    ? & != 0 g_dd_n ! g_dd_hold { = dead ( __dd_flush dead ) } {}
     ( wv_put st ST_DEAD dead )
     ? != 0 ( wv_at st ST_LEFT ) { ( __eng_left_ended st ) } {}
     // (elements that may change slots: a loan inside one by its index is
@@ -34276,6 +34253,34 @@ inline @ st_nextv i st i v → i {
     ^ -1
 }
 
+// Does the release of a variable that holds `av`, of type `ty`, at a way out read which loans
+// the releases before it ended: by a destructor of the program's own, or for a value left
+// behind?
+@ __exit_ordered i st i av i ty → b {
+    ? | < ty 0 != 0 ( wv_at st ST_LEFT ) { ^ T } {}
+    ? != ( et_kind ty ) EK_CLOSURE { ^ ( et_reaches_dtor ty 0 ) } {}
+    : i cl ( wv_new )
+    ( closures_in ( av_held av ) cl )
+    : ~ b r F
+    : ~ i c 1
+    ~ & ! r < c ( wv_len cl ) {
+        : i f ( wv_at cl c )
+        : ~ i i 0
+        ~ && && ! r >= f 0 < i ( ef_ncap f ) { = r ( et_reaches_dtor ( efp_ty f i ) 0 ) = i + i 1 }
+        = c + c 2
+    }
+    ( wv_drop cl )
+    ^ r
+}
+
+// The loans that the releases of a way out ended so far, in `st`'s set.
+@ __exit_ended i st → v {
+    ? != 0 g_dd_n { ( wv_put st ST_DEAD ( __dd_flush ( st_dead st ) ) ) } {}
+}
+
+// (What the releases end goes into the set of ended loans at once, after the last: one new
+// set for a way out, and not one for each variable. Only a release that reads the set has
+// it brought up to date before.)
 @ exit_drops i st i line i keep → v {
     ? ( st_bottom st ) { ^ } {}
     ( sink_param_drops st line )
@@ -34286,18 +34291,23 @@ inline @ st_nextv i st i v → i {
         : i av ( st_av st vid )
         ? & & & != av 0 | == ( av_own av ) OW_O == ( av_own av ) OW_X != ( fv_kind vid ) VK_PARAM != vid keep {
             : i ty ( fv_ty vid )
+            : b ordered ( __exit_ordered st av ty )
+            ? ordered { ( __exit_ended st ) } {}
             ? & & != ( av_held av ) 0 == ( et_kind ty ) EK_NAMED & != ty ET_NONE ( et_flag ty ETF_UDROP ) {
                 // (one moved on some paths only is dropped on the others)
                 ( check_live st 0 ( av_held av ) WK_DROP vid line )
             } {}
             ( eng_dtor_release st ( pl_make vid 0 ) ty line 0 )
             ? == ( av_own av ) OW_O {
+                = g_dd_hold ! ordered
                 ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE line EC_RET 0 )
+                = g_dd_hold F
                 ( st_put st vid ( av_make OW_D 0 0 0 F ) )
             } {}
         } {}
         = vid ( st_prev st - vid 1 )
     }
+    ( __exit_ended st )
 }
 
 // A `sink` parameter the function still owns at its exit is released
@@ -46716,6 +46726,7 @@ unsafe @ core_flush i syms → v {
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty cmp_ty ) ) ( nurl_print ` ` )
     ( nurl_print lv ) ( nurl_print `, ` ) ( nurl_print rv ) ( nurl_print `\n` )
+    ? & rv_lit ! isf { ( __mask_note tt lv rv_n res ) } {}
     // The result's signedness rides its type: keep the unsigned
     // spelling when either operand contributed it, so a nested binop
     // ( + a + b c ) emits the right ops for the outer +.
@@ -46805,6 +46816,22 @@ unsafe @ core_flush i syms → v {
     res
 }
 
+// An operator with the integer constant `c` on its right has gone out as `res`:
+// a mask over an even step, `& + g 16 63`, is marked for __mask_lower.
+@ __mask_note i tt s lv i c s res → v {
+    : ~ i p 0
+    ? == tt TT_AMP {
+        ? & >= g_mask_step 0 == g_mask_step ( __mk_reg ( slice_of_str lv ) 0 p ) {
+            ( nurl_print `  ;mask\n` )
+            = g_mask_n + g_mask_n 1
+        } {}
+        ^
+    } {}
+    ? & | | | == tt TT_PLUS == tt TT_MINUS == tt TT_PIPE == tt TT_CARETCARET & != c 0 == 0 & c 1 {
+        = g_mask_step ( __mk_reg ( slice_of_str res ) 0 p )
+    } {}
+}
+
 // ── Bitwise operations for integers ──────────────────────────────────
 @ gen_bitwise_binary s lv s lt i la i line i col i lex i syms i cg i tt → s {
     : s left_params ( nurl_sym_get syms `__last_arith_params__` )
@@ -46833,6 +46860,7 @@ unsafe @ core_flush i syms → v {
     ( nurl_print ins ) ( nurl_print ` ` )
     ( nurl_print ( nurl_llty lt ) ) ( nurl_print ` ` )
     ( nurl_print lv ) ( nurl_print `, ` ) ( nurl_print rv ) ( nurl_print `\n` )
+    ? ( __is_int_lit rv ) { ( __mask_note tt lv ( nurl_str_to_int rv ) res ) } {}
     // The RESULT value keeps the operands' signedness in its type, so it
     // survives into a downstream widen with no separate flag.
     // Both arms OWN their value: the `lt` arm is copied explicitly so
@@ -46955,25 +46983,21 @@ unsafe @ core_flush i syms → v {
 // boolean, and most templates do not, so the note has to be earned or it
 // buries the real error under a guess.
 @ __word_after_cond_sigil s src s w → b {
-    : i n ( nurl_str_len src )
-    : ( Slice u ) src_p ( slice_of_str src )
-    : i wl ( nurl_str_len w )
-    : ~ i i 0
-    ~ < i n {
-        : i c ( slice_byte src_p i )
+    : ( Slice u ) t ( slice_of_str src )
+    : ( Slice u ) wv ( slice_of_str w )
+    : ~ i k 0
+    ~ < k . t len {
+        : i c ( slice_byte t k )
         // …or an option / result tag (`@ ?X { T v }`).
         ? | | | == c 63 == c 126 == c 94 == c 123 {  // '?' '~' '^' '{'
-            : ~ i j + i 1
-            ~ & < j n | | == ( slice_byte src_p j ) 32 == ( slice_byte src_p j ) 9
-            == ( slice_byte src_p j ) 10 { = j + j 1 }
-            ? & <= + j wl n ( seq ( nurl_str_slice src j wl ) w )
-            { ? | == + j wl n ! ( __is_ident_char ( slice_byte src_p + j wl ) )
-                { ^ T } {} }
-            {}
+            : ~ i j + k 1
+            ~ | | == ( slice_byte t j ) 32 == ( slice_byte t j ) 9 == ( slice_byte t j ) 10 { = j + j 1 }
+            : i e + j . wv len
+            ? && && <= e . t len ( slice_bytes_eq ( slice_window [u] t j . wv len ) wv ) ! ( __is_ident_char ( slice_byte t e ) ) { ^ T } {}
         } {}
-        = i + i 1
+        = k + k 1
     }
-    F
+    ^ F
 }
 
 @ subst_source_raw s src s from s to → s {
@@ -82938,37 +82962,6 @@ unsafe @ __src_drop_comment_lines s text → s {
         ? & == rhs_tt TT_LPAREN | g_call_lend_unnamed g_call_lend_unk { = srcs ( __word_union srcs lsx ) } {}
     }
     ^ ( nurl_str_cat srcs `` )
-}
-
-// The capture scan's scoped assignments (`name@depth` words, agora #444):
-// `name` given a value at brace depth `d`; whether one is still open; and
-// the list once the block at depth above `d` has closed.
-@ __cs_scope_add s l s name i d → s {
-    : s w ( __cat2_int name `@` d )
-    ? ( str_contains_word l w ) { ^ ( nurl_str_cat l `` ) } {}
-    ^ ( __words_join l w )
-}
-
-@ __cs_scope_has s l s name → b {
-    : s key ( nurl_str_cat name `@` )
-    : ~ s r ( nurl_str_cat l `` )
-    ~ != 0 ( nurl_str_len r ) {
-        : s w ( str_first_word r ) = r ( str_skip_word r )
-        ? != 0 ( nurl_str_starts w key ) { ^ T } {}
-    }
-    ^ F
-}
-
-@ __cs_scope_prune s l i d → s {
-    ? == 0 ( nurl_str_len l ) { ^ ( nurl_str_cat `` `` ) } {}
-    : ~ s out ``
-    : ~ s r ( nurl_str_cat l `` )
-    ~ != 0 ( nurl_str_len r ) {
-        : s w ( str_first_word r ) = r ( str_skip_word r )
-        : i at ( nurl_str_find w `@` )
-        ? <= ( nurl_str_to_int ( nurl_str_slice w + at 1 - - ( nurl_str_len w ) at 1 ) ) d { = out ( __words_join out w ) } {}
-    }
-    ^ out
 }
 
 // Source expression `sx` without its calls, arguments and all: what a join's
@@ -123405,12 +123398,15 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 
 // Is `name` one the body bound itself, in scope here?
 @ __cs_bound s bl s name → b {
-    ? == 0 ( nurl_str_len bl ) { ^ F } {}
-    : ~ s rest ( nurl_str_cat bl `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        : i d ( nurl_str_find w `.` )
-        ? ( seq ( nurl_str_slice w + d 1 - - ( nurl_str_len w ) d 1 ) name ) { ^ T } {}
+    : ( Slice u ) t ( slice_of_str bl )
+    : ( Slice u ) w ( slice_of_str name )
+    : ~ i p 0
+    ~ < p . t len {
+        ~ & < p . t len != 46 ( slice_byte t p ) { = p + p 1 }
+        : i e + + p 1 . w len
+        ? && && <= e . t len | == e . t len == 32 ( slice_byte t e ) ( slice_bytes_eq ( slice_window [u] t + p 1 . w len ) w ) { ^ T } {}
+        ~ & < p . t len != 32 ( slice_byte t p ) { = p + p 1 }
+        = p + p 1
     }
     ^ F
 }
@@ -123450,10 +123446,12 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s fld_roots ( nurl_str_cat `` `` )
     : ~ s reads ( nurl_str_cat `` `` )
     // (…and what it has given a value of its own so far, in a block still
-    // open — `name@depth`, or `name.field@depth` for a field: a read there
-    // reads that value; one after the block (a branch, a loop body, a
-    // nested closure) may read what the closure was made with; agora #444.)
-    : ~ s assigned_top ( nurl_str_cat `` `` )
+    // open — `name`, or `name.field` for a field, in g_cs_own, where each
+    // block has a scope: a read there reads that value; one after the block
+    // (a branch, a loop body, a nested closure) may read what the closure
+    // was made with; agora #444.)
+    ? == 0 g_cs_own { = g_cs_own ( nurl_sym_new ) } {}
+    ( nurl_sym_push g_cs_own )
     : ~ i captured_count 0
     // Anchor for the unclosed-brace diagnostic below: the opening '{'.
     : i sca_open_line ( nurl_lex_line lex )
@@ -123595,6 +123593,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? == tt TT_LBRACE
         {
             = brace_depth + brace_depth 1 = ctx ( nurl_str_cat ctx `{` ) = clen + clen 1
+            ( nurl_sym_push g_cs_own )
             : i nl + lvl 1
             ? == mbrace lvl {
                 ? != mt_l -1 { = ms ( __cs_push ms mt_l ( nurl_str_int mt_p ) ) } {}
@@ -123615,7 +123614,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             ? == tt TT_RBRACE
             {
                 = brace_depth - brace_depth 1 = ctx ( __clo_ctx_pop ctx 123 ) = clen ( nurl_str_len ctx )
-                = assigned_top ( __cs_scope_prune assigned_top brace_depth )
+                ( nurl_sym_pop g_cs_own )
                 : i nl clen
                 ? > ( __cs_lvl bl ) nl { = bl ( __cs_cut bl nl T ) } {}
                 ? > ( __cs_lvl sl ) nl { = sl ( __cs_cut sl nl T ) } {}
@@ -123666,7 +123665,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                                 ? ! ( str_contains_word assigned target_var ) {
                                     = assigned ( nurl_str_cat3 assigned ` ` target_var )
                                 } {}
-                                = assigned_top ( __cs_scope_add assigned_top target_var brace_depth )
+                                ( nurl_sym_def g_cs_own target_var `1` )
                                 ? ! ( str_contains_word captured_vars target_var ) {
                                     = captured_vars ? == 0 captured_count
                                     target_var
@@ -123806,7 +123805,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                         // binding's other fields are still what it held;
                         // agora #444.)
                         : s rpath ? & == prev1 TT_DOT | == ( nurl_lex_peek_type lex ) TT_IDENT == ( nurl_lex_peek_type lex ) TT_TYPE_KW ( nurl_str_cat3 var_name `.` ( nurl_lex_peek_val lex ) ) ( nurl_str_cat var_name `` )
-                        ? & & & & ! is_clo_param ! fld_root ! ( str_contains_word reads var_name ) ! ( __cs_scope_has assigned_top var_name ) ! ( __cs_scope_has assigned_top rpath ) { = reads ( nurl_str_cat3 reads ` ` var_name ) } {}
+                        ? & & & & ! is_clo_param ! fld_root ! ( str_contains_word reads var_name ) == 0 ( nurl_sym_len g_cs_own var_name ) == 0 ( nurl_sym_len g_cs_own rpath ) { = reads ( nurl_str_cat3 reads ` ` var_name ) } {}
                         // The root of a field-path store target.
                         ? fld_root {
                             = fld_root F
@@ -123814,7 +123813,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                                 = fld_roots ( nurl_str_cat3 fld_roots ` ` var_name )
                             } {}
                             // (That field is given a value of its own here.)
-                            ? | == ( nurl_lex_peek_type lex ) TT_IDENT == ( nurl_lex_peek_type lex ) TT_TYPE_KW { = assigned_top ( __cs_scope_add assigned_top ( nurl_str_cat3 var_name `.` ( nurl_lex_peek_val lex ) ) brace_depth ) } {}
+                            ? | == ( nurl_lex_peek_type lex ) TT_IDENT == ( nurl_lex_peek_type lex ) TT_TYPE_KW { ( nurl_sym_def g_cs_own ( nurl_str_cat3 var_name `.` ( nurl_lex_peek_val lex ) ) `1` ) } {}
                         } {}
                         // Capture locals (have __ptr) and outer fn params (have
                         // __param), each once: a name already captured is not
@@ -132860,13 +132859,340 @@ unsafe @ __tb_tok i lex → v {
     ^ ( nurl_str_cat3 ( nurl_str_cat4 res ? len `call i64 @__nurl_str_walk_len(i8* ` `call i64 @__nurl_str_walk(i8* ` ( nurl_str_slice args 0 cl ) `, i64* %swk` ) ks ( nurl_str_slice args cl n ) )
 }
 
+// ── Masks that say what is left ─────────────────────────────────────
+// `= g & + g 16 63` keeps a multiple of 16 one. LLVM does not find that out:
+// it asks of a loop's variable what its values are, one step back, and that
+// step ends at the sum. So each `& + g lane 63` in the loop stays an addition
+// and a mask, where a multiple of 16 takes a `lane` below 16 in by an `or`.
+//
+// Here the low bits that an integer variable never has set are worked out from
+// all it is given, and a constant mask leaves them out: `& + g 16 48` is the
+// same number, and says by itself that it is a multiple of 16.
+//
+// A variable counts whose address goes nowhere: every line that names it reads
+// it or gives it a value. The bits are assumed clear to begin with, and an
+// assumption that a value does not bear out is taken back until all hold.
+//
+// Only a function that has such a mask is read: a line `;mask` stands behind each
+// (__mask_note). Its registers are counted from its lowest one, as those of a
+// closure go on from where the function around it was.
+
+: MaskDefs {
+    i base  // the lowest register the function defines, the 0 of all below
+    ( Vec i ) kind  // of each register: MK_…, 0 where nothing is known
+    ( Vec i ) x  // its operands: a register, or -1 - z for z low bits clear
+    ( Vec i ) y
+    ( Vec i ) seen  // 1: a variable whose address went elsewhere
+    ( Vec i ) low  // how many low bits are clear
+    ( Vec i ) given  // pairs: a variable or a phi, and a value it is given
+    ( Vec i ) masks  // triples: a mask's register, its constant's first byte, the byte behind; -1 and a line `;mask`
+}
+: i MK_VAR 1  // a variable: the least of what it is given
+: i MK_PHI 2  // the least of what comes in
+: i MK_COPY 3  // x: a load, a change of width
+: i MK_LEAST 4  // + - | ^^
+: i MK_MOST 5  // &
+: i MK_SUM 6  // * and a shift to the left by a constant
+
+@ __mk_clear i c → i {
+    : ~ i z 0
+    ~ & < z 64 == 0 & 1 >> c z { = z + z 1 }
+    ^ z
+}
+
+// The register `%r<n>` at byte `p`: its number from `base` on, and `p` behind it;
+// -1 for anything else.
+@ __mk_reg ( Slice u ) t i base inout i p → i {
+    ? | != 37 ( slice_byte t p ) != 114 ( slice_byte t + p 1 ) { ^ -1 } {}
+    : ~ i q + p 2
+    : ~ i n 0
+    ~ & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 {
+        = n + * n 10 - ( slice_byte t q ) 48
+        = q + q 1
+    }
+    ? | | == q + p 2 < n base ( __is_ident_byte ( slice_byte t q ) ) { ^ -1 } {}
+    = p q
+    ^ - n base
+}
+
+@ __is_ident_byte i c → b { ^ | | | == c 95 == c 46 & >= c 97 <= c 122 & >= c 65 <= c 90 }
+
+@ __mk_int ( Slice u ) t inout i p → i {
+    : b minus == 45 ( slice_byte t p )
+    ? minus { = p + p 1 } {}
+    : ~ i n 0
+    ~ & >= ( slice_byte t p ) 48 <= ( slice_byte t p ) 57 {
+        = n + * n 10 - ( slice_byte t p ) 48
+        = p + p 1
+    }
+    ^ ? minus - 0 n n
+}
+
+@ __mk_is_int ( Slice u ) t i p → b { ^ | == 45 ( slice_byte t p ) & >= ( slice_byte t p ) 48 <= ( slice_byte t p ) 57 }
+
+// The operand at byte `p`, as MaskDefs has it, and `p` behind it.
+@ __mk_operand ( Slice u ) t i base inout i p → i {
+    ? ( __mk_is_int t p ) { ^ - -1 ( __mk_clear ( __mk_int t p ) ) } {}
+    : i r ( __mk_reg t base p )
+    ? >= r 0 { ^ r } {}
+    // (a parameter, another name: nothing is known of it)
+    ~ & > ( slice_byte t p ) 32 != 44 ( slice_byte t p ) { = p + p 1 }
+    ^ -1
+}
+
+@ __mk_at ( Slice u ) t i p s w → b {
+    : ( Slice u ) wv ( slice_of_str w )
+    ^ & <= + p . wv len . t len ( slice_bytes_eq ( slice_window [u] t p . wv len ) wv )
+}
+
+// The integer type `i<n>` at byte `p`, `p` behind it: n; 0 for another type
+// and for a bit.
+@ __mk_type ( Slice u ) t inout i p → i {
+    ? | != 105 ( slice_byte t p ) ! & >= ( slice_byte t + p 1 ) 48 <= ( slice_byte t + p 1 ) 57 { ^ 0 } {}
+    : ~ i q + p 1
+    : i n ( __mk_int t q )
+    ? | == n 1 == 42 ( slice_byte t q ) { ^ 0 } {}
+    = p q
+    ^ n
+}
+
+@ __mk_def inout MaskDefs d i r i kind i x i y → v {
+    ~ <= ( vec_len [i] . d kind ) r {
+        ( vec_push [i] . d kind 0 ) ( vec_push [i] . d x -1 ) ( vec_push [i] . d y -1 )
+        ( vec_push [i] . d seen 0 ) ( vec_push [i] . d low 0 )
+    }
+    ? > kind 0 {
+        ( vec_put [i] . d kind r kind )
+        ( vec_put [i] . d x r x )
+        ( vec_put [i] . d y r y )
+    } {}
+}
+
+// `, i<n>* %r<slot>` at byte `p`: the slot, and `p` at its name; -1 for else.
+@ __mk_slot ( Slice u ) t i base inout i p i n → i {
+    : ~ i q + p 2
+    ? | ! ( __mk_at t p `, ` ) != n ( __mk_width_to t q ) { ^ -1 } {}
+    : ~ i e q
+    : i r ( __mk_reg t base e )
+    ? >= r 0 { = p q } {}
+    ^ r
+}
+
+// `i<n>* ` at byte `p`: n, and `p` behind it; 0 for else.
+@ __mk_width_to ( Slice u ) t inout i p → i {
+    ? != 105 ( slice_byte t p ) { ^ 0 } {}
+    : ~ i q + p 1
+    : i n ( __mk_int t q )
+    ? ! ( __mk_at t q `* ` ) { ^ 0 } {}
+    = p + q 2
+    ^ n
+}
+
+// What the line t[ls, le) defines or gives, into `d`. → where it names the
+// variable that it reads or gives a value, -1 when it does neither.
+@ __mk_line ( Slice u ) t i ls i le inout MaskDefs d → i {
+    : ~ i p + ls 2
+    ? ( __mk_at t p `store ` ) {
+        = p + p 6
+        : i n ( __mk_type t p )
+        ? | == n 0 != 32 ( slice_byte t p ) { ^ -1 } {}
+        = p + p 1
+        : i v ( __mk_operand t . d base p )
+        : i slot ( __mk_slot t . d base p n )
+        ? < slot 0 { ^ -1 } {}
+        ( vec_push [i] . d given slot ) ( vec_push [i] . d given v )
+        ^ p
+    } {}
+    : i r ( __mk_reg t . d base p )
+    ? | < r 0 ! ( __mk_at t p ` = ` ) { ^ -1 } {}
+    = p + p 3
+    ( __mk_def d r 0 -1 -1 )
+    ? ( __mk_at t p `alloca ` ) {
+        = p + p 7
+        ? > ( __mk_type t p ) 0 { ( __mk_def d r MK_VAR -1 -1 ) } {}
+        ^ -1
+    } {}
+    ? ( __mk_at t p `load ` ) {
+        = p + p 5
+        : i n ( __mk_type t p )
+        ? == n 0 { ^ -1 } {}
+        : i slot ( __mk_slot t . d base p n )
+        ? < slot 0 { ^ -1 } {}
+        ( __mk_def d r MK_COPY slot -1 )
+        ^ p
+    } {}
+    ? ( __mk_at t p `phi ` ) {
+        = p + p 4
+        ? == ( __mk_type t p ) 0 { ^ -1 } {}
+        ( __mk_def d r MK_PHI -1 -1 )
+        ~ < p le {
+            ? ( __mk_at t p `[ ` ) {
+                = p + p 2
+                ( vec_push [i] . d given r ) ( vec_push [i] . d given ( __mk_operand t . d base p ) )
+            } { = p + p 1 }
+        }
+        ^ -1
+    } {}
+    ? | | ( __mk_at t p `zext ` ) ( __mk_at t p `sext ` ) ( __mk_at t p `trunc ` ) {
+        ~ & < p le != 32 ( slice_byte t p ) { = p + p 1 }
+        = p + p 1
+        ? | == ( __mk_type t p ) 0 != 32 ( slice_byte t p ) { ^ -1 } {}
+        = p + p 1
+        ( __mk_def d r MK_COPY ( __mk_operand t . d base p ) -1 )
+        ^ -1
+    } {}
+    : b shl ( __mk_at t p `shl ` )
+    : i kind ? | | ( __mk_at t p `add ` ) ( __mk_at t p `sub ` ) ( __mk_at t p `xor ` ) MK_LEAST
+    ? ( __mk_at t p `or ` ) MK_LEAST ? ( __mk_at t p `and ` ) MK_MOST ? | shl ( __mk_at t p `mul ` ) MK_SUM 0
+    ? == kind 0 { ^ -1 } {}
+    = p + p ? ( __mk_at t p `or ` ) 3 4
+    ? | == ( __mk_type t p ) 0 != 32 ( slice_byte t p ) { ^ -1 } {}
+    = p + p 1
+    : i a_at p
+    : i a ( __mk_operand t . d base p )
+    : i a_end p
+    ? ! ( __mk_at t p `, ` ) { ^ -1 } {}
+    = p + p 2
+    : i c_at p
+    : ~ i c ( __mk_operand t . d base p )
+    ? shl {
+        ? ! ( __mk_is_int t c_at ) { ^ -1 } {}
+        = p c_at
+        = c - -1 ( __mk_int t p )
+    } {}
+    ( __mk_def d r kind a c )
+    ? == kind MK_MOST {
+        ? ( __mk_is_int t c_at ) { ( vec_push [i] . d masks r ) ( vec_push [i] . d masks c_at ) ( vec_push [i] . d masks p ) } {
+            ? ( __mk_is_int t a_at ) { ( vec_push [i] . d masks r ) ( vec_push [i] . d masks a_at ) ( vec_push [i] . d masks a_end ) } {} }
+    } {}
+    ^ -1
+}
+
+@ __mk_low MaskDefs d i v → i {
+    ? < v 0 { ^ - -1 v } {}
+    ^ ? < v ( vec_len [i] . d low ) ( vec_at [i] . d low v ) 0
+}
+
+// The low bits of every register, from nothing set down to what holds. F when
+// eight rounds do not settle it: then nothing is known.
+@ __mk_settle inout MaskDefs d → b {
+    : i n ( vec_len [i] . d kind )
+    : ~ i r 0
+    ~ < r n {
+        : i kind ( vec_at [i] . d kind r )
+        ( vec_put [i] . d low r ? | == kind 0 & == kind MK_VAR != 0 ( vec_at [i] . d seen r ) 0 64 )
+        = r + r 1
+    }
+    : ~ i round 0
+    ~ < round 8 {
+        : ~ b same T
+        = r 0
+        ~ < r n {
+            : i kind ( vec_at [i] . d kind r )
+            ? > kind MK_PHI {
+                : i a ( __mk_low d ( vec_at [i] . d x r ) )
+                : i c ( __mk_low d ( vec_at [i] . d y r ) )
+                : i z ? == kind MK_COPY a ? == kind MK_LEAST ? < a c a c ? == kind MK_MOST ? > a c a c + a c
+                ? < z ( vec_at [i] . d low r ) { ( vec_put [i] . d low r z ) = same F } {}
+            } {}
+            = r + r 1
+        }
+        : ~ i k 0
+        ~ < k ( vec_len [i] . d given ) {
+            : i to ( vec_at [i] . d given k )
+            : i z ( __mk_low d ( vec_at [i] . d given + k 1 ) )
+            ? & < to n < z ( __mk_low d to ) { ( vec_put [i] . d low to z ) = same F } {}
+            = k + k 2
+        }
+        ? same { ^ T } {}
+        = round + round 1
+    }
+    ^ F
+}
+
+// The lowest register that a line of t[from, to) defines.
+@ __mk_base ( Slice u ) t i from i to → i {
+    : ~ i base -1
+    : ~ i p from
+    ~ < p to {
+        : ~ i q + p 2
+        : i r ( __mk_reg t 0 q )
+        ? & >= r 0 | < base 0 < r base { = base r } {}
+        = p + ( __ha_line_end t p to ) 1
+    }
+    ^ ? < base 0 0 base
+}
+
+// `funcdef` with its constant masks narrowed and no mark left; `` when it has none.
+@ __mask_lower s funcdef → s {
+    ? < ( nurl_str_find funcdef `\n  ;mask\n` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ( Slice u ) t ( slice_of_str funcdef )
+    : ~ MaskDefs d @ MaskDefs { 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+    : i fe ( nurl_str_find funcdef `\n}\n` )
+    : i flen ? < fe 0 . t len + fe 1
+    : i entry ( nurl_str_find funcdef `\nentry:\n` )
+    ? < entry 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i p + entry 8
+    = . d base ( __mk_base t p flen )
+    ~ < p flen {
+        : i le ( __ha_line_end t p flen )
+        ? ( __mk_at t p `  ;mask` ) { ( vec_push [i] . d masks -1 ) ( vec_push [i] . d masks p ) ( vec_push [i] . d masks + le 1 ) } {}
+        : i at ( __mk_line t p le d )
+        // (behind what the line defines)
+        : ~ i q + p 3
+        ~ < q le {
+            : i was q
+            : i r ( __mk_reg t . d base q )
+            ? < r 0 { = q + q 1 } { ? != was at { ( __mk_def d r 0 -1 -1 ) ( vec_put [i] . d seen r 1 ) } {} }
+        }
+        = p + le 1
+    }
+    : b known ( __mk_settle d )
+    : ~ i from 0
+    : ~ i k 0
+    ( nurl_print_buf_start )
+    ~ < k ( vec_len [i] . d masks ) {
+        : i r ( vec_at [i] . d masks k )
+        : ~ i q ( vec_at [i] . d masks + k 1 )
+        : i start q
+        ? < r 0 {
+            ( __view_print t from start )
+            = from ( vec_at [i] . d masks + k 2 )
+            = g_mask_n - g_mask_n 1
+        } {
+            : i a ( vec_at [i] . d x r )
+            // (its other operand, in either place)
+            : i z ? known ( __mk_low d ? >= a 0 a ( vec_at [i] . d y r ) ) 0
+            : i c ( __mk_int t q )
+            : i less ? >= z 64 0 & c - 0 << 1 z
+            ? != less c {
+                ( __view_print t from start )
+                ( nurl_print ( nurl_str_int less ) )
+                = from q
+            } {}
+        }
+        = k + k 3
+    }
+    ( __view_print t from . t len )
+    ^ ( nurl_print_buf_stop )
+}
+
+// A function's text after the passes that few functions ask for; `` when they
+// leave it as it is.
+@ __fn_lowered s funcdef → s {
+    : s walked ? > g_swk_n 0 ( __swk_lower funcdef ) ``
+    ? <= g_mask_n 0 { ^ ( nurl_str_cat walked `` ) } {}
+    : s masked ( __mask_lower ? == 0 ( nurl_str_len walked ) funcdef walked )
+    ^ ? == 0 ( nurl_str_len masked ) ( nurl_str_cat walked `` ) masked
+}
+
 // Emit one function's IR with its allocas hoisted (__emit_hoisted_body),
 // its wide-vector indirect calls first routed through their thunks when
 // it could have any.
 @ emit_hoisted s funcdef → v {
-    ? > g_swk_n 0 {
-        : s walked ( __swk_lower funcdef )
-        ? != 0 ( nurl_str_len walked ) { ( __emit_hoisted_abi walked ) ^ v } {}
+    ? | > g_swk_n 0 > g_mask_n 0 {
+        : s lowered ( __fn_lowered funcdef )
+        ? != 0 ( nurl_str_len lowered ) { ( __emit_hoisted_abi lowered ) ^ v } {}
     } {}
     ( __emit_hoisted_abi funcdef )
 }
@@ -133061,9 +133387,9 @@ unsafe @ __tb_tok i lex → v {
 // A program can mark every step of a hot path and pays for one dispatch at
 // its top.
 @ emit_multiversion s fn_ir0 s lname s ret_ll s params i crypto i slvl → v {
-    // (Before the body is written once a level: __swk_lower.)
-    : s walked ? > g_swk_n 0 ( __swk_lower fn_ir0 ) ``
-    : s fn_ir ? == 0 ( nurl_str_len walked ) fn_ir0 walked
+    // (Before the body is written once a level.)
+    : s lowered ( __fn_lowered fn_ir0 )
+    : s fn_ir ? == 0 ( nurl_str_len lowered ) fn_ir0 lowered
     // Everything from "\nentry:\n" onwards is the body, verbatim. The
     // header is rebuilt rather than patched: the caller still holds the
     // three pieces it was printed from, so there is nothing to parse.
@@ -133980,6 +134306,8 @@ unsafe @ __lazy_scan → v {
 @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_vctl_seen 0
     ( nurl_cg_reset cg )
+    // (its registers are counted from 0 again)
+    = g_mask_step -1
     = g_jpb_any 0
     ( nurl_sym_def g_ost `none` `` ) ( nurl_sym_def g_ost `rk` `` ) ( nurl_sym_def g_ost `join` `` ) ( nurl_sym_def g_ost `fl` `` )
     = g_most_n 0

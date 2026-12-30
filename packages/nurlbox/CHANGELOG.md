@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.3] — 2026-12-30
+
+### Performance
+
+- `printf` reads a text of many escapes in proportion to its length (AGORA-2080): each escape measured all of it, 8.6 seconds for 400,000 of them in `%b`, 0.03 now.
+
 ## [0.6.2] — 2026-12-30
 
 ### Performance

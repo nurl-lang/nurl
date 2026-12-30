@@ -357,6 +357,79 @@ class Prog:
         self.phex(acc, to_u64_bits(acc_leaf.value, ty))
         self.env.append(Var(ty, acc, acc_leaf.value))
 
+    def stmt_mask_walk(self):
+        # A counter kept in range by a mask, `= g & + g 16 63`, and what is
+        # added to it on the way: the compiler works out which low bits such a
+        # variable never has set and narrows the masks (__mask_lower). Most
+        # steps keep some bits clear, some do not; one variable may be given to
+        # an `inout` parameter, which can set any.
+        r = self.rng
+        ty = r.choice(["i64", "u64", "u64", "u32", "i32", "u16", "u"])
+        w, _ = TYPES[ty]
+        top = min(w - 1, 12)
+
+        def lit(v):
+            v &= (1 << (w - 1)) - 1
+            return str(v) if ty in ("i64", "u64") else f"# {ty} {v}"
+
+        def a_step():
+            low = r.randint(1, min(6, w - 2)) if r.random() < 0.85 else 0
+            return (r.choice([1, 3, 5]) << low) & ((1 << (w - 1)) - 1)
+
+        def a_mask():
+            low = 0 if r.random() < 0.75 else r.randint(1, 3)
+            return (1 << r.randint(4, top)) - 1 & ~((1 << low) - 1)
+
+        g, h, acc, k, j = (self.fresh(b) for b in ("g", "h", "acc", "k", "j"))
+        t = norm_ty(ty)
+        gv = r.randrange(1 << min(w - 1, 30)) & a_mask()
+        hv = r.randrange(1 << min(w - 1, 30))
+        hm = a_mask()
+        if r.random() < 0.7:  # (both begin where a step may keep them)
+            gv, hm = gv & ~15, hm & ~15
+        self.emit(f"    : ~ {t} {g} {lit(gv)}")
+        self.emit(f"    : ~ {t} {h} & {lit(hv)} {lit(hm)}")
+        self.emit(f"    : ~ {t} {acc} {lit(0)}")
+        self.emit(f"    : ~ i {k} 0")
+        hv &= hm
+        n, lanes = r.randint(1, 9), r.randint(1, 5)
+        s1, s2, m1, m2, m3 = a_step(), a_step(), a_mask(), a_mask(), a_mask()
+        op1, op2 = r.choice("+-"), r.choice(["+", "-", "|", "^^"])
+        given = ty == "i64" and r.random() < 0.3
+        copied = r.random() < 0.25
+        if given and "mask_bump" not in self.__dict__.setdefault("said", set()):
+            self.said.add("mask_bump")
+            self.decls.append("@ mask_bump inout i x → v { = x + x 3 }")
+        self.emit(f"    ~ < {k} {n} {{")
+        self.emit(f"        : ~ {t} {j} {lit(0)}")
+        self.emit(f"        ~ < {j} {lit(lanes)} {{")
+        self.emit(f"            = {acc} + * {acc} {lit(3)} & + {g} {j} {lit(m3)}")
+        self.emit(f"            = {j} + {j} {lit(1)}")
+        self.emit("        }")
+        self.emit(f"        = {g} & {op1} {g} {lit(s1)} {lit(m1)}")
+        self.emit(f"        ? == 0 & {k} 1 {{ = {h} & {op2} {h} {lit(s2)} {lit(m2)} }} {{ {f'= {g} & {h} {lit(m1)}' if copied else ''} }}")
+        if given:
+            self.emit(f"        ? == {k} {n // 2} {{ ( mask_bump {g} ) }} {{}}")
+        self.emit(f"        = {k} + {k} 1")
+        self.emit("    }")
+        full = (1 << w) - 1
+        av = 0
+        ops = {"+": lambda a, b: a + b, "-": lambda a, b: a - b,
+               "|": lambda a, b: a | b, "^^": lambda a, b: a ^ b}
+        for it in range(n):
+            for lane in range(lanes):
+                av = (av * 3 + ((gv + lane) & m3)) & full
+            gv = ops[op1](gv, s1) & full & m1
+            if it & 1 == 0:
+                hv = ops[op2](hv, s2) & full & m2
+            elif copied:
+                gv = hv & m1
+            if given and it == n // 2:
+                gv = (gv + 3) & full
+        for name, v in ((g, gv), (h, hv), (acc, av)):
+            self.phex(name, to_u64_bits(wrap(v, ty), ty))
+            self.env.append(Var(ty, name, wrap(v, ty)))
+
     def stmt_foreach(self):
         ety = self.rng.choice(INT_PAYLOADS)
         w, _ = TYPES[ety]
@@ -971,7 +1044,7 @@ def to_i64(bits, ty):
 
 FEATURES = [
     ("int_let", 3), ("phex_expr", 2), ("struct", 2), ("enum_match", 3),
-    ("while", 2), ("foreach", 2), ("closure", 2), ("defer", 2),
+    ("while", 2), ("mask_walk", 2), ("foreach", 2), ("closure", 2), ("defer", 2),
     ("drop_scope", 2), ("drop_container", 2), ("string", 2), ("vec", 1), ("helper_call", 2),
     ("recursion", 1), ("ternary", 2),
     # The second wave: the surface the first wave never reached.

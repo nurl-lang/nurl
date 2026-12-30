@@ -10,7 +10,8 @@ walk, a fact found once, a merge of two such) has no expected output to be held
 to but the compiler it started from. This writes typed programs - every name is
 bound, every argument has its parameter's type - so that what is refused in them
 is mostly refused by the engine: Strings, Vecs, slices, structs that hold views,
-options, an enum, an Rc, closures and functions handed one, loops, `;` blocks,
+options, an enum, an Rc, a struct whose destructor reads a view it holds, closures
+and functions handed one, loops, `;` blocks, ways out in the middle,
 `inout` and `sink` parameters, functions that call one another. Each is compiled
 by this checkout's compiler and by another, and the two are compared: exit
 status, every message, the IR.
@@ -54,24 +55,28 @@ $ `stdlib/std/rc.nu`
 : W { K k String d }
 : H { s p ( Vec s ) q ( Slice s ) r }
 : | E { EN ES String EV s EK K }
+: D { s t i n }
+% Drop D { @ drop sink D d → v { ( nurl_println . d t ) } }
 
 @ mk i n → String { ^ ( string_from ( nurl_str_cat `a string long enough for the heap ` ( nurl_str_int n ) ) ) }
+@ dv String s → D { ^ @ D { ( string_data s ) 1 } }
+@ dp inout D d String s → v { = . d t ( string_data s ) }
 @ mv i n → ( Vec String ) { : ( Vec String ) v ( vec_new [String] ) ( vec_push [String] v ( mk n ) ) ( vec_push [String] v ( mk + n 1 ) ) ^ v }
 
 '''
 # a letter for each type; a type's fields that a program reaches into
 TYPE = {'S': 'String', 't': 's', 'V': '( Vec String )', 'L': '( Slice String )', 'K': 'K', 'W': 'W', 'H': 'H',
         'Q': '( Vec s )', 'M': '( Vec K )', 'O': '?String', 'P': '?s', 'E': 'E', 'R': '( Rc String )', 'C': '( @ v )', 'G': '( @ s )',
-        'X': '( @ v inout K )'}
-FIELDS = {'K': [('a', 'L'), ('b', 't'), ('c', 'S'), ('v', 'V')], 'W': [('k', 'K'), ('d', 'S')], 'H': [('p', 't'), ('q', 'Q')]}
-ELEMENT = [('V', 'S'), ('Q', 't'), ('M', 'K')]
+        'X': '( @ v inout K )', 'D': 'D', 'Y': '( Vec D )'}
+FIELDS = {'D': [('t', 't')], 'K': [('a', 'L'), ('b', 't'), ('c', 'S'), ('v', 'V')], 'W': [('k', 'K'), ('d', 'S')], 'H': [('p', 't'), ('q', 'Q')]}
+ELEMENT = [('V', 'S'), ('Q', 't'), ('M', 'K'), ('Y', 'D')]
 # a value of a type that needs no other: N is a number
 PLAIN = {'S': '( mk N )', 't': '`lit`', 'V': '( mv N )', 'Q': '( vec_new [s] )', 'M': '( vec_new [K] )',
          'L': '( slice_from_vec [String] ( mv N ) )', 'K': '@ K { ( slice_from_vec [String] ( mv N ) ) `lit` ( mk N ) ( mv N ) }',
          'W': '@ W { @ K { ( slice_from_vec [String] ( mv N ) ) `lit` ( mk N ) ( mv N ) } ( mk N ) }',
          'H': '@ H { `lit` ( vec_new [s] ) ( slice_from_vec [s] ( vec_new [s] ) ) }', 'O': '@ ?String { F }', 'P': '@ ?s { F }',
          'E': '@ E { EN }', 'R': '( rc_new [String] ( mk N ) )', 'C': '\\ → v { }', 'G': '\\ → s { ^ `c` }',
-         'X': '\\ inout K q → v { }'}
+         'X': '\\ inout K q → v { }', 'D': '@ D { `lit` N }', 'Y': '( vec_new [D] )'}
 # …and ones made of others: <S> is any value of type S, I an index
 MADE = {'S': ['( mk N )'] * 2 + ['( vec_at [String] <V> I )', '( slice_at [String] <L> I )'] * 2 + ['( string_from <t> )', '( rc_get [String] <R> )'],
         't': ['( string_data <S> )'] * 4 + ['`lit`', '( vec_at [s] <Q> I )', '( nurl_str_cat <t> `z` )'],
@@ -81,12 +86,12 @@ MADE = {'S': ['( mk N )'] * 2 + ['( vec_at [String] <V> I )', '( slice_at [Strin
         'H': ['@ H { <t> <Q> ( slice_from_vec [s] <Q> ) }'],
         'O': ['@ ?String { T <S> }', '@ ?String { F }', '( vec_pop [String] <V> )', '( vec_get [String] <V> I )'],
         'P': ['@ ?s { T <t> }', '@ ?s { F }'], 'E': ['@ E { ES <S> }', '@ E { EV <t> }', '@ E { EK <K> }', '@ E { EN }'],
-        'R': ['( rc_new [String] <S> )']}
-LET = 'SSStttVVLLKKKWHQMOPERCGX'
-PARAM = 'SSttVVLLKKKKWHQMECGXX'
-RESULT = 'vvvvvStVLKtS'
+        'R': ['( rc_new [String] <S> )'], 'D': ['@ D { <t> N }', '( dv <S> )'] * 2 + ['( vec_at [D] <Y> I )'], 'Y': ['( vec_new [D] )']}
+LET = 'SSStttVVLLKKKWHQMOPERCGXDDY'
+PARAM = 'SSttVVLLKKKKWHQMECGXXDD'
+RESULT = 'vvvvvStVLKtSD'
 STATEMENT = (['let'] * 9 + ['set'] * 6 + ['field'] * 4 + ['push'] * 5 + ['put'] * 4 + ['call'] * 7 + ['print'] * 5 + ['if'] * 3 + ['loop'] * 2
-             + ['each', 'defer', 'option', 'enum', 'run', 'run', 'run', 'clear', 'return', 'leave'])
+             + ['each', 'defer', 'option', 'enum', 'run', 'run', 'run', 'clear', 'return', 'return', 'leave', 'late', 'late'])
 
 
 class Program:
@@ -215,10 +220,19 @@ class Program:
                     return f'( {f} {k} )' + (f' = . {k} {f2} {self.value(env, t2, 1)}' if ' ' not in k and r.random() < 0.5 else '')
         if kind == 'clear':
             return f'( vec_clear [String] {self.value(env, "V", 1)} )'
+        if kind == 'late':
+            # (what a destructor reads, declared before what it is a view of; a
+            # closure or a Vec may hold it, and what it views may be let go)
+            d, o, hold = self.name(), self.name(), r.random() < 0.3
+            env[d], env[o] = ('Y' if hold else 'D', True), ('S', r.random() < 0.3)
+            give = f'( vec_push [D] {d} ( dv {o} ) )' if hold else r.choice([f'= {d} ( dv {o} )', f'( dp {d} {o} )', f'= . {d} t ( string_data {o} )'])
+            made = '( vec_new [D] )' if hold else '@ D { `lit` 1 }'
+            back = r.choice(['', '', f' = . {d} t `lit`']) if not hold else ''
+            return f': ~ {TYPE[env[d][0]]} {d} {made} : {"~ " if env[o][1] else ""}String {o} ( mk 1 ) {give}{back}'
         if kind == 'leave' and loop:
             return f'? > ( nurl_argc ) 1 {{ {r.choice(["break", "continue"])} }} {{ }}'
-        if kind == 'return' and self.result != 'v':
-            return f'? > ( nurl_argc ) 2 {{ ^ {self.value(env, self.result, 1)} }} {{ }}'
+        if kind == 'return':
+            return f'? > ( nurl_argc ) 2 {{ ^ {"v" if self.result == "v" else self.value(env, self.result, 1)} }} {{ }}'
         if d > 0:
             if kind == 'if':
                 then = self.block(env, d, loop)
