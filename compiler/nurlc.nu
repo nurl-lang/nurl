@@ -152684,7 +152684,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s __vty ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `tyat##` vname ) )
         ? != 0 ( nurl_str_len __vty ) {
             ( die lex ( nurl_str_cat ( nurl_str_cat3 `variant '` vname `' has the name of a type, declared at ` )
-            ( nurl_str_cat __vty `. A name at file scope is one thing: rename one of the two.` ) ) )
+            ( nurl_str_cat __vty `. A bare variant would be read as that type: give the variant or the type another name.` ) ) )
         } {}
         : s __vkey ( nurl_str_cat `var##` vname )
         : s __vprev ( nurl_sym_get g_fn_pos_syms __vkey )
