@@ -6551,6 +6551,8 @@ unsafe @ emit_coverage_modules s module → b {
     ( nurl_sym_set t ( nurl_str_cat `#` key ) ( nurl_str_int + n 1 ) )
 }
 
+@ __tl_clear i t s key → v { ( nurl_sym_set t ( nurl_str_cat `#` key ) `0` ) }
+
 @ __tl_at i t s key i k → s { ^ ( nurl_sym_get t ( nurl_str_cat3 ( nurl_str_int k ) `#` key ) ) }
 
 // Record that `name` was referenced (called via gen_call, read via
@@ -6675,7 +6677,7 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_fn_begin → v {
     ? != g_lint 0
     { = g_lint_gen + g_lint_gen 1
-        ( nurl_sym_set g_lint_syms `binds` `0` )
+        ( __tl_clear g_lint_syms `binds` )
     }
     {}
 }
@@ -6816,7 +6818,7 @@ unsafe @ emit_coverage_modules s module → b {
 @ lint_report_unused_imports → v {
     ? == g_lint 0 { ^ v } {}
     : s top ( nurl_sym_get g_lint_syms `top` )
-    ? == 0 ( nurl_sym_len2 g_lint_syms `defs:` top )
+    ? == 0 ( __tl_len g_lint_syms ( nurl_str_cat `defs:` top ) )
     { ^ v } {}
     : i n ( __tl_len g_lint_syms `imports` )
     : ~ i k 0
