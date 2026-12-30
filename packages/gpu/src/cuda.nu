@@ -590,16 +590,16 @@ raw @ cuda_launch i func i grid i block * u params → i {
     ^ ? != rs 0 rs # i ( cuLaunchKernel func # i32 grid 1 1 # i32 block 1 1 0 0 params 0 )
 }
 
-// The same into the graph being captured, if one still is: -1, and nothing
-// launched, when none is. `keep` runs first, with the capture held open: what
+// The same into the graph being captured in the current context, if one still
+// is: -1, and nothing launched, when none is. `keep` runs first, with the capture held open: what
 // the kernel uses joins the graph's own there, before the graph can end.
 // SAFETY: as cuda_launch, and the memory and the module stay for as long as
 // the graph does.
 raw @ cuda_launch_captured i func i grid i block * u params ( @ v ) keep → i {
     ( mutex_lock g_cuda_cap )
-    : i st ( _cuda_capture )
+    : i st ( cuda_ctx_stream 0 )
     : ~ i rc -1
-    ? != st 0 {
+    ? & != st 0 == st ( _cuda_capture ) {
         ( keep )
         = rc # i ( cuLaunchKernel func # i32 grid 1 1 # i32 block 1 1 0 st params 0 )
     } {}
@@ -696,15 +696,15 @@ raw @ cuda_event_record_on i ev i stream → i { ^ # i ( cuEventRecord ev stream
 raw @ cuda_stream_wait i stream i ev → i { ^ # i ( cuStreamWaitEvent stream ev # i32 0 ) }
 
 // `ev` recorded behind the current context's graphs started so far, and `st`
-// made to wait for it. (While a graph is being captured there are none: a
-// capture begins once they are over, and an event recorded on its stream, or a
+// made to wait for it. (While one is being captured in this context there are
+// none: a capture begins once they are over, and an event recorded on its stream, or a
 // wait there, would become part of it. The lock keeps one from beginning.)
 // SAFETY: requires a live event and a stream of the current context.
 raw @ cuda_stream_after_graphs i st i ev → i {
     : i gs ( cuda_ctx_stream 0 )
     ( mutex_lock g_cuda_cap )
     : ~ i rc 0
-    ? & != gs 0 == ( _cuda_capture ) 0 {
+    ? & != gs 0 != gs ( _cuda_capture ) {
         = rc ( cuda_event_record_on ev gs )
         ? == rc 0 { = rc ( cuda_stream_wait st ev ) } {}
     } {}
@@ -719,7 +719,7 @@ raw @ cuda_graphs_after i ev → b {
     : i gs ( cuda_ctx_stream 0 )
     ? == gs 0 { ^ F } {}
     ( mutex_lock g_cuda_cap )
-    : i rc ? == ( _cuda_capture ) 0 ( cuda_stream_wait gs ev ) ( cuda_event_sync ev )
+    : i rc ? != gs ( _cuda_capture ) ( cuda_stream_wait gs ev ) ( cuda_event_sync ev )
     ( mutex_unlock g_cuda_cap )
     ^ == rc 0
 }
@@ -766,23 +766,26 @@ raw @ cuda_graph_begin → i {
     ^ rc
 }
 
-// End the capture and instantiate an executable graph. Returns the exec
+// End the current context's capture and instantiate an executable graph. Returns the exec
 // handle (0 on failure). The interior CUgraph is destroyed after
 // instantiation — the exec carries everything needed to launch.
 // `took` runs first, with the capture still open (cuda_launch_captured).
 // SAFETY: requires that the caller frees the handle once, with
-// cuda_graph_free. An end without a begin closes nothing.
+// cuda_graph_free. An end closes the current context's own capture: without
+// one, or with another context's open, nothing.
 raw @ cuda_graph_end ( @ v ) took → i {
+    : i st ( cuda_ctx_stream 0 )
     ( mutex_lock g_cuda_cap )
-    ( took )
-    : i st ( _cuda_capture )
+    : b open & != st 0 == st ( _cuda_capture )
     : ~ i graph 0
     : ~ i rc 1
     // (closed, failed or not, before the slot is free again)
-    ? != st 0 { = rc # i ( cuStreamEndCapture st graph ) } {}
-    ( nurl_atomic_i64_store # *u ( mem_addr g_cuda_capture ) 0 )
+    ? open {
+        ( took )
+        = rc # i ( cuStreamEndCapture st graph )
+        ( nurl_atomic_i64_store # *u ( mem_addr g_cuda_capture ) 0 )
+    } {}
     ( mutex_unlock g_cuda_cap )
-    ? != st 0 {} { ^ 0 }
     ? & == rc 0 != graph 0 {} { ^ 0 }
     : ~ i exec 0
     : i rc2 # i ( cuGraphInstantiateWithFlags exec graph 0 )
@@ -814,6 +817,22 @@ raw @ cuda_graph_start i exec → i {
     : i rc # i ( cuGraphLaunch exec st )
     ? == rc 0 { ( __cuda_mark_running st ) } {}
     ^ rc
+}
+
+// Is a graph being captured in context `ctx`? A stream is one context's: the
+// one captured is its own, or another's.
+@ cuda_captures i ctx → b {
+    : i st ( _cuda_capture )
+    ? | == st 0 == ctx 0 { ^ F } {}
+    ^ ( locked_apply [CudaGs b] g_cuda_gs \ inout CudaGs t → b {
+        : ~ b yes F
+        : ~ i k 0
+        ~ < k ( vec_len [i] . t ctx ) {
+            = yes | yes & == ( vec_at [i] . t ctx k ) ctx == ( vec_at [i] . t st k ) st
+            = k + k 1
+        }
+        ^ yes
+    } )
 }
 
 // A graph was started on the graph stream `st`.

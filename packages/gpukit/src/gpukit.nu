@@ -590,12 +590,12 @@ unsafe @ __gk_out_overlaps ( Vec GkArg ) call → b {
 // Compile-cached, marshal, launch, sync, download. `call` lists the
 // kernel's arguments in declaration order (buffers and scalars interleaved
 // exactly as the kernel signature expects). Returns F on any device error, and
-// while a graph is being captured: a graph has no place to bring results back.
+// while a graph is being captured on the kit's device: a graph has no place to bring results back.
 // SAFETY: requires `src` trusted as code, its name for no other source of the
 // kit's, and arguments it stays inside of; the views in `call` are good until
 // this returns, and the kernel is over then.
 raw @ gk_run GpuKit h s src s name i grid i block ( Vec GkArg ) call → b {
-    ? & ( _gk_ok h ) ! ( gpu_recording ) {} { ^ F }
+    ? & ( _gk_ok h ) ! ( gpu_recording ( gk_gpu h ) ) {} { ^ F }
     : GkInfo kit ( arc_get [GkInfo] . h info )
     : ~ GkState st ( locked_take [GkState] . h st )
     : i slot ( _gk_kernel_slot st kit src name )

@@ -15,6 +15,7 @@
 //   CUDA_SIM_NO_REGISTER  memory of the program's own cannot be locked
 //   CUDA_SIM_FAIL_COPY the n-th asynchronous copy is refused (never)
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -58,7 +59,7 @@ struct Ctx { int dev; int refs = 0; bool alive = true; std::vector<Stream *> str
 struct Event { Ctx *ctx; i64 sent = 0; std::set<i64> over; bool is_over(i64 n) { return n == 0 || over.count(n); } double at = 0; bool dead = false; };
 struct Module { Ctx *ctx; void *so; bool dead = false; };
 struct Fn { Module *m; void (*launch)(i64 *, i64, i64); int nargs; };
-struct Block { Ctx *ctx; size_t bytes, span; bool dead = false; };
+struct Block { Ctx *ctx; size_t bytes, span; char *map; bool dead = false; };
 struct Graph { std::vector<Op> ops; bool dead = false; };
 
 // (never destroyed: the streams' threads run until the process ends)
@@ -157,7 +158,7 @@ int copy_async(uintptr_t dst, uintptr_t src, size_t n, uintptr_t host, i64 st, u
     if (!cur) return 201;
     if (!on_device(dev, n)) return 1;
     static int fail = env_int("CUDA_SIM_FAIL_COPY", 0);
-    if (++copies == fail) return 1;
+    if (++copies == fail) { fprintf(stderr, "CUDA_SIM: copy %d refused\n", fail); return 1; }
     if (!pinned(host, n)) wrong("an asynchronous copy of memory that is not page-locked");
     Op op;
     op.lo = host; op.hi = host + n;
@@ -173,10 +174,12 @@ struct Prog { std::string src, name; };
 
 size_t in_use() { size_t n = 0; for (auto &b : blocks) if (!b.second.dead) n += b.second.bytes; return n; }
 
-// CUDA_SIM_COUNT: what the program still holds as it ends.
+// CUDA_SIM_COUNT: what the program still holds as it ends. (A thread it left to
+// itself may be letting go of its own just then: it is given two seconds.)
 void count_left() {
     Lock l(mu);
     int b = 0, m = 0, e = 0, g = 0;
+    cv.wait_for(l, std::chrono::seconds(2), [] { for (auto *c : ctxs) if (c->alive) return false; return pins.empty(); });
     for (auto &x : blocks) b += !x.second.dead;
     for (auto *x : modules) m += !x->dead;
     for (auto *x : events) e += !x->dead;
@@ -213,6 +216,7 @@ int cuDevicePrimaryCtxRelease_v2(int d) {
     c->alive = false;
     for (auto *s : c->streams) streams.erase(s);
     primary[d] = nullptr;
+    cv.notify_all();
     return 0;
 }
 int cuDevicePrimaryCtxGetState(int d, unsigned *f, int *a) { Lock l(mu); *f = 0; *a = primary[d] != nullptr; return 0; }
@@ -231,8 +235,10 @@ int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     char *m = static_cast<char *>(mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     if (m == MAP_FAILED) return 2;
     mprotect(m + span - page, page, PROT_NONE);
-    *p = reinterpret_cast<uintptr_t>(m);
-    blocks[*p] = Block{cur, n, span, false};
+    // (against the page nobody may touch, on a multiple of 16: an access past
+    // the block's end is a fault)
+    *p = reinterpret_cast<uintptr_t>(m) + span - page - (n + 15) / 16 * 16;
+    blocks[*p] = Block{cur, n, span, m, false};
     return 0;
 }
 // (waits for the context's work, as the driver's does; the address is never
@@ -244,8 +250,8 @@ int cuMemFree_v2(uintptr_t p) {
     if (it->second.ctx != cur) wrong("a free in another device's context");
     drain_ctx(l, cur);
     it->second.dead = true;
-    madvise(reinterpret_cast<void *>(p), it->second.span, MADV_DONTNEED);
-    mprotect(reinterpret_cast<void *>(p), it->second.span, PROT_NONE);
+    madvise(it->second.map, it->second.span, MADV_DONTNEED);
+    mprotect(it->second.map, it->second.span, PROT_NONE);
     return 0;
 }
 int cuMemcpyHtoD_v2(uintptr_t d, const void *h, size_t n) {
@@ -421,8 +427,18 @@ int cuLaunchKernel(Fn *f, int gx, int, int, int bx, int, int, int, i64 st, void 
     if (f->m->ctx != s->ctx) return 400;
     Op op;
     op.names = a;
+    Ctx *own = s->ctx;
     op.run = [=] {
-        { Lock l2(mu); if (f->m->dead) wrong("a kernel of a module that is gone"); }
+        {
+            Lock l2(mu);
+            if (f->m->dead) wrong("a kernel of a module that is gone");
+            // (a scalar that looks like an address of a block is taken for one;
+            // page-locked memory is every context's)
+            for (i64 v : a) {
+                Ctx *c = home(uintptr_t(v), 1);
+                if (c && c != own) wrong("a kernel given another device's memory");
+            }
+        }
         std::vector<i64> p = a;
         f->launch(p.data(), gx, bx);
     };

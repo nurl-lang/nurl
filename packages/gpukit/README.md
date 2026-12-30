@@ -354,8 +354,8 @@ devices in one process).
 `./tests/stand_in_test.sh` runs the CUDA path with no device, on the `gpu`
 package's stand-in for the driver: `tests/lifecheck.nu` (buffers, kernels,
 tables and page-locked memory let go of under graphs, launches and copies that
-nobody has waited for, and copies the driver refuses), the transfer, graph and
-two-device checks, and the `gpu` package's own.
+nobody has waited for, and copies the driver refuses), the checked kernels, the
+transfer, graph and two-device checks, and the `gpu` package's own.
 
 `./tests/holes_test.sh`: each `tests/holes/*.nu` is safe code reaching for memory
 it does not own through the package, which the compiler must refuse.

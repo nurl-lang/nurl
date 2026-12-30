@@ -2533,9 +2533,9 @@ unsafe @ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( 
 }
 
 // What the bindings' buffers are for a graph to hold (gpu_launch_held): none
-// when no graph is being captured.
-@ __gkc_held ( Vec GkBuf ) db ( Vec GkHBuf ) hb ( Vec GkBBuf ) qb → ?( Vec GpuRes ) {
-    ? ( gpu_recording ) {} { ^ @ ?( Vec GpuRes ) { F } }
+// when no graph is being captured on the kit's device.
+@ __gkc_held GpuKit kit ( Vec GkBuf ) db ( Vec GkHBuf ) hb ( Vec GkBBuf ) qb → ?( Vec GpuRes ) {
+    ? ( gpu_recording ( gk_gpu kit ) ) {} { ^ @ ?( Vec GpuRes ) { F } }
     : ~ ( Vec GpuRes ) keep ( vec_new [GpuRes] )
     : ~ i k 0
     ~ < k ( vec_len [GkBuf] db ) { ( _gk_mem_keep . ( vec_at [GkBuf] db k ) mem keep ) = k + k 1 }
@@ -2556,7 +2556,7 @@ unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
-    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held . c db . c hb . c qb ) )
+    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) )
 }
 
 // gk_run_checked_dev with the body made only when it is not cached yet:
@@ -2578,7 +2578,7 @@ unsafe @ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ S
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
-    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held . c db . c hb . c qb ) )
+    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) )
 }
 
 // ── Recorded launches ─────────────────────────────────────────────────
@@ -2729,7 +2729,7 @@ unsafe @ gk_launch_set_blocks inout GkLaunch l i nblocks → b {
 unsafe @ gk_replay GkLaunch l → b {
     ? . l ok {} { ^ F }
     ? == . l nblocks 0 { ^ T } {}
-    ^ ( _gk_launch . l kit . l slot . l kernel . l nblocks . l block . l args ( __gkc_held . l hold . l holdh . l holdq ) )
+    ^ ( _gk_launch . l kit . l slot . l kernel . l nblocks . l block . l args ( __gkc_held . l kit . l hold . l holdh . l holdq ) )
 }
 
 // (Last: dev.nu's ops are written over GkCall.)

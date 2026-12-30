@@ -18,6 +18,9 @@ their callers always had to vouch for the address.
   the copies it had started, also while a graph is being captured.
 - A transfer, `gpu_graph_behind`, a timer mark and a batch of uploads made while a
   graph is being captured are no part of the graph. Their events went into it.
+- A capture is its own device's. While one was open, launches on every other
+  device were sent to its stream and failed, and `gpu_graph_end` on another device
+  closed it.
 - Two threads that launch at once each have their own argument layer. They shared
   one, and a kernel could start with the other's arguments.
 - `gpu_open` of a device that is not there, beside one that is open, gives a `Gpu`

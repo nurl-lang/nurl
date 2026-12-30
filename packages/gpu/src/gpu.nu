@@ -514,7 +514,7 @@ unsafe @ gpu_timer_none → GpuTimer { ^ @ GpuTimer { 0 ( __gpu_nores ) } }
 // (Nothing while a graph is being captured: a mark is no part of a graph.)
 // SAFETY: the handle's own event; one of another context the driver refuses.
 unsafe @ gpu_timer_mark Gpu g GpuTimer t → v {
-    ? | | ( gpu_recording ) != ( gpu_backend ) 0 == . t ev 0 { ^ } {}
+    ? | | ( gpu_recording g ) != ( gpu_backend ) 0 == . t ev 0 { ^ } {}
     : b _b ( cuda_ctx_bind . g ctx )
     : i _r ( cuda_event_record . t ev )
 }
@@ -568,9 +568,9 @@ unsafe @ __gpu_kept0 → ( Locked GpuKept ) { ^ ( locked_new [GpuKept] @ GpuKept
 
 : ( Locked GpuKept ) g_gpu_kept ( __gpu_kept0 )
 
-// Is a graph being captured? (By any thread of the process: every launch goes
-// into it.)
-@ gpu_recording → b { ^ != ( _cuda_capture ) 0 }
+// Is a graph being captured on `g`'s device? (By any thread of the process:
+// every launch on that device goes into it, and none on another.)
+@ gpu_recording Gpu g → b { ^ ( cuda_captures . g ctx ) }
 
 // SAFETY: `g`'s own context; a capture nobody ends leaves the launches after
 // it recorded and not run, and what they use held.
@@ -1686,9 +1686,11 @@ raw @ gpu_upload_batch Gpu g ( Vec GpuCopy ) items → i {
 // SAFETY: as gpu_upload_batch; on CUDA the context is bound.
 raw @ __gpu_put_all ( Vec GpuCopy ) items → i {
     ? == ( gpu_backend ) 0 {
-        : ~ i rc 0
-        : b done ( locked_apply [GpuStage b] g_gpu_stage \ inout GpuStage p → b { ^ & ( __gpu_stage_made p ) ( __gpu_stream_up . p a . p b items rc ) } )
-        ? done { ^ rc } {}
+        : i sent ( locked_apply [GpuStage i] g_gpu_stage \ inout GpuStage p → i {
+            ? ( __gpu_stage_made p ) {} { ^ -1 }
+            ^ ( __gpu_stream_up . p a . p b items )
+        } )
+        ? >= sent 0 { ^ sent } {}
     } {}
     : ~ i rc 0
     : ~ i k 0
@@ -1700,17 +1702,17 @@ raw @ __gpu_put_all ( Vec GpuCopy ) items → i {
     ^ rc
 }
 
-// The list as one stream through the page-locked chunks `ba` and `bb`; its
-// result in `rc`. F, and nothing sent, when there are no events.
+// The list as one stream through the page-locked chunks `ba` and `bb`: 0, or the
+// driver's error. -1, and nothing sent, when there are no events.
 // SAFETY: as gpu_upload_batch, with the pair's lock held; the copies out of
 // both chunks are over when this returns, also when one failed.
-raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items inout i rc → b {
+raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items → i {
     : i eva ( cuda_event_create )
     : i evb ( cuda_event_create )
     ? | == eva 0 == evb 0 {
         ( cuda_event_free eva )
         ( cuda_event_free evb )
-        ^ F
+        ^ -1
     } {}
     : i chunk ( __GPU_STAGE_CHUNK )
     : ( Vec i ) sb ( vec_new [i] )
@@ -1722,8 +1724,8 @@ raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items inout i rc → b {
     : ~ b pend_b F
     : ~ i fill 0
     : ~ i it 0
+    : ~ i rc 0
     : i n_items ( vec_len [GpuCopy] items )
-    = rc 0
     // the partial chunk at the end flushes on the same path as a full one:
     // the loop runs once more past the last item with nothing to add
     ~ & == rc 0 <= it n_items {
@@ -1775,7 +1777,7 @@ raw @ __gpu_stream_up i ba i bb ( Vec GpuCopy ) items inout i rc → b {
     ? == rc 0 { = rc rs } {}
     ( cuda_event_free eva )
     ( cuda_event_free evb )
-    ^ T
+    ^ rc
 }
 
 // Page-lock an existing host range (an mmap'd model file) so uploads
@@ -1882,7 +1884,7 @@ unsafe @ gpu_arg_f32 f v → i { ^ ( nurl_f32_to_bits # f32 v ) }  // 32-bit flo
 // (gpu_sync) — for as long as the graph, when one is being captured.
 raw @ gpu_launch GpuKernel k i grid i block ( Vec i ) args → i {
     : ~ ( Vec i ) cells ( vec_with_cap [i] ( vec_len [i] args ) )
-    ^ ( gpu_launch_held k grid block args ? ( gpu_recording ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } cells )
+    ^ ( gpu_launch_held k grid block args ? ( cuda_captures . k ctx ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } cells )
 }
 
 // The same, `held` naming what the arguments point into: into the graph being

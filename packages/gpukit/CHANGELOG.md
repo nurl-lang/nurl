@@ -24,7 +24,7 @@ Requires gpu 0.19.11.
 
 - `gk_compile` is `raw`: it compiles source nothing has checked under a name that
   a checked launch could ask for.
-- `gk_run` answers F while a graph is being captured; a graph cannot bring its
+- `gk_run` answers F while a graph is being captured on its device; a graph cannot bring its
   results back.
 - `gk_in_f` and the other bindings hold a checked view of the `Vec`, so the
   compiler sees that it outlives them.

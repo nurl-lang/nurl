@@ -871,7 +871,7 @@ unsafe @ gk_dbuf_copy GpuKit kit GkBuf dst GkBuf src → b {
 // the kernel, and that the memory they name stays until the kernel is over
 // (gk_sync, where autosync is off) — for as long as a graph that captured it.
 raw @ gk_run_dev GpuKit h s src s name i grid i block ( Vec i ) args → b {
-    ^ ( _gk_run_held h src name grid block args ? ( gpu_recording ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } )
+    ^ ( _gk_run_held h src name grid block args ? ( gpu_recording ( gk_gpu h ) ) @ ?( Vec GpuRes ) { T ( vec_new [GpuRes] ) } @ ?( Vec GpuRes ) { F } )
 }
 
 // The same, `held` what the words name (gpu_launch_held).
@@ -895,7 +895,7 @@ raw @ _gk_launch GpuKit h i slot GpuKernel kn i grid i block ( Vec i ) args ? ( 
     : GkInfo inf ( arc_get [GkInfo] . h info )
     ? . inf census { ^ T } {}
     // (a launch that goes into a graph has no time of its own)
-    : b prof & g_gk_prof ! ( gpu_recording )
+    : b prof & g_gk_prof ! ( gpu_recording . inf gpu )
     : ~ GkState kit ( locked_take [GkState] . h st )
     ? prof { ( gpu_timer_mark . inf gpu . kit ev0 ) } {}
     : i rc ( gpu_launch_held kn grid block args held . kit cells )

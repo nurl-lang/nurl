@@ -28,7 +28,7 @@ build() { $NURL "$1" "$2" >/dev/null 2>"$WORK/out" || { bad "build $1"; return 1
 run() { # label binary verdict
     timeout 300 env CUDA_SIM_COUNT=1 "$2" >"$WORK/out" 2>&1; local rc=$?
     if [ $rc -eq 0 ] && grep -q "$3" "$WORK/out" && ! grep -q "^FAIL" "$WORK/out" \
-       && grep -q "left: 0 blocks, 0 modules, 0 events, 0 graphs" "$WORK/out"; then ok "$1"
+       && grep -q "left: 0 blocks, 0 modules, 0 events, 0 graphs, 0 page-locked, 0 contexts$" "$WORK/out"; then ok "$1"
     else echo "    exit $rc"; bad "$1"; fi
 }
 
@@ -36,15 +36,19 @@ if build tests/lifecheck.nu "$WORK/life"; then
     CUDA_SIM_DEVICES=1 run "nothing the device uses is freed" "$WORK/life" '^life|ok cuda'
     # the allocator of page-locked memory where the system locks none of ours
     CUDA_SIM_NO_REGISTER=1 run "the same with the driver's own page-locked memory" "$WORK/life" '^life|ok cuda'
-    # copy 2, 6 and 12 are the second of a transfer's two (the last beside a
-    # capture), 18 the second chunk of an upload through the staging pair
-    for n in 2 6 12 18; do
-        CUDA_SIM_FAIL_COPY=$n LIFE_COPY=1 run "copy $n refused" "$WORK/life" '^life|ok cuda'
+    # copy 2, 6, 10 and 12 are the second of a transfer's two (the last two
+    # beside a capture), 18 the second chunk of an upload through the staging
+    # pair; nobody waits for the transfer of copy 12, so nothing tells of it
+    for n in 2:1 6:1 10:1 12:0 18:1; do
+        CUDA_SIM_FAIL_COPY=${n%:*} LIFE_COPY=${n#*:} run "copy ${n%:*} refused" "$WORK/life" '^life|ok cuda' \
+            && { grep -q "CUDA_SIM: copy ${n%:*} refused" "$WORK/out" || bad "copy ${n%:*}: never refused"; }
     done
+    LIFE_COPY=0 run "no copy refused" "$WORK/life" '^life|ok cuda'
 fi
 for t in xfercheck:xfer piecescheck:pieces besidecheck:beside; do
     b="${t%%:*}"; build "tests/$b.nu" "$WORK/$b" && run "$b" "$WORK/$b" "^${t##*:}|ok cuda"
 done
+build tests/checkedcheck.nu "$WORK/checked" && run "checked kernels" "$WORK/checked" '^checked: all passed'
 build tests/multidev.nu "$WORK/multidev" && CUDA_SIM_DEVICES=2 run "two devices" "$WORK/multidev" '^ALL PASS'
 build tests/demo.nu "$WORK/demo" && run "demo" "$WORK/demo" 'FAIL 0$'
 ( cd ../gpu && $NURL tests/gpu_test.nu "$WORK/gpu" >/dev/null 2>"$WORK/out" ) || bad "build the gpu package's checks"

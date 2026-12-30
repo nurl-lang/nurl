@@ -4,8 +4,9 @@
 // on the stand-in for the CUDA driver (tests/stand_in_test.sh), which is late
 // on purpose and ends the program at the first use of memory that is gone.
 //   lifecheck        → "life|ok …", SKIP with no device
-//   LIFE_COPY=1      → the same with an asynchronous copy the driver refuses
-//                      (CUDA_SIM_FAIL_COPY says which)
+//   LIFE_COPY=n      → the same with an asynchronous copy the driver refuses
+//                      (CUDA_SIM_FAIL_COPY says which), of which n transfers
+//                      or uploads that are waited for tell
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -145,7 +146,7 @@ $ `src/dev.nu`
     ~ < t 4 {
         : ( Channel i ) d ( Channel_share [i] done )
         : i mine t
-        ?? ( thread_spawn_owned \ → v { ( chan_send [i] d ( launch_many mine ) ) } ) { T th → { ( thread_detach th ) } F _ → { ( chan_send [i] done 0 ) } }
+        ?? ( thread_spawn_owned \ → v { ( chan_send [i] d ( launch_many mine ) ) } ) { T th → { ( thread_detach th ) } F _ → { ( chan_send [i] done 1 ) } }
         = t + t 1
     }
     : ~ i bad 0
@@ -203,7 +204,7 @@ $ `src/dev.nu`
 
 // The n-th copy is refused: what was started before it is waited for, and the
 // next one works.
-@ refused GpuKit kit → v {
+@ refused GpuKit kit i tell → v {
     : i n 100000
     : ~ i r 0
     : ~ i failed 0
@@ -227,14 +228,15 @@ $ `src/dev.nu`
     ( gpu_staging_free )
     ( expect ( gk_dbuf_upload_i kit d big ) `an upload through the staging pair after that` )
     ( expect ( all_are kit ( gk_buf_view d 11999999 1 ) 3 ) `its last word` )
-    ( expect <= failed 1 `one copy refused at most` )
+    ( expect == failed tell `what was waited for told of the copy refused` )
 }
 
 @ main → i {
     : GpuKit kit ( gk_open 0 )
     ? ( gk_ok kit ) {} { ( nurl_println `life|SKIP no device` ) ^ 0 }
     ? ( add kit ( filled kit 64 1 ) ( filled kit 64 0 ) 1 ) {} { ( nurl_println `life|SKIP no compiler` ) ^ 0 }
-    ? ?? ( env_get `LIFE_COPY` ) { T _v → T F → F } { ( refused kit ) } {
+    : i tell ?? ( env_get `LIFE_COPY` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → -1 }
+    ? >= tell 0 { ( refused kit tell ) } {
         ? ( gpu_is_cpu ) {} { ( graphs ) }
         ( launches kit )
         ( no_such_device kit )
