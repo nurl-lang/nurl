@@ -88078,9 +88078,13 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // has it — `unsafe % Sync App {}` over a `( W i )` field with
 // `% NotSync ( W i ) {}`, grown through `. app wi` by every thread running
 // a closure over `app`; agora #719.)
+// (Nor does a type marked `% Frozen`: it says that nothing changes what it
+// lends, and `% Sync` that threads may reach that at once. The two are one
+// promise, not an order for changes: AGORA-2116.)
 @ __thr_orders_itself i syms s ty → b {
     ? ! ( __thr_share_ok syms ty ) { ^ F } {}
     ? ( __ty_std_arc ty ) { ^ T } {}
+    ? && != 0 g_frozen_impls ( __lty_frozen ty ) { ^ F } {}
     ? ( __thr_marked `Sync##` ty ( __lty_base_name ty ) ) { ^ == 0 ( nurl_str_len ( __ty_notsync_part syms ty 0 ) ) } {}
     ^ ( __ty_selfsync syms ty 0 )
 }
@@ -144534,12 +144538,12 @@ unsafe @ __lazy_scan → v {
 
 // Is `node` a thread-shared handle several threads may reach what it
 // holds through at once: an Arc, or a share handle asserted `% Sync` that
-// does not hand what it holds to one thread at a time (a channel, a
-// Locked, a pool)? (One not asserted Sync moves to the thread that uses
+// does not hand what it holds to one thread at a time (the library's
+// channels and its Locked)? (One not asserted Sync moves to the thread that uses
 // it; what it holds runs where its own code runs it.)
 @ __ts_many_threads i syms s node → b {
     : s b ( __libh_base node )
-    ? | | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( seq b `Pool` ) { ^ F } {}
+    ? && | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( __ty_std_named node b ) { ^ F } {}
     ^ ( __thr_share_ok syms node )
 }
 
