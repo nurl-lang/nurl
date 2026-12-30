@@ -16,9 +16,6 @@
 //   refused, proved of the whole program
 //   not proved to be refused
 //
-// and before it the functions that Lean's compiled code finds refused
-// (AGORA-2135): `finds 4`, `finds none`, or `finds nothing out`.
-//
 // The bundle is changed in place: give it a copy. Run by nurl-cert_test.sh.
 
 $ `../src/lean.nu`
@@ -83,19 +80,7 @@ $ `../src/certify.nu`
     ( nurl_print ` parts, ` )
     ( nurl_println ( string_data ( __pu_status . r elab_log `Cert.elab` ) ) )
     ? ! ( string_eq ( __pu_status . r log `Cert.m_safe` ) ( string_from `proved` ) ) {
-        : RefusedFns fs ( cert_lean_refused_fns lean formal bundle ( string_data work ) cond . r log )
-        ( nurl_print `finds` )
-        ? ! . fs known { ( nurl_print ` nothing out` ) } {
-            ? == 0 ( vec_len [i] . fs at ) { ( nurl_print ` none` ) } {}
-            : ~ i k 0
-            ~ < k ( vec_len [i] . fs at ) {
-                ( nurl_print ` ` )
-                ( nurl_print_int + ( vec_at [i] . fs at k ) 1 )
-                = k + k 1
-            }
-        }
-        ( nurl_println `` )
-        : Refutation rf ( cert_lean_refutes lean formal bundle ( string_data work ) . sh threads cond . sh globs . r log fs )
+        : Refutation rf ( cert_lean_refutes lean formal bundle ( string_data work ) . sh threads cond . sh globs . r log )
         ? ! . rf proved { ( nurl_println `not proved to be refused` ) } {
             ? == 0 . rf count { ( nurl_println `refused, proved of the whole program` ) } {
                 ( nurl_print `refused, proved of functions ` )

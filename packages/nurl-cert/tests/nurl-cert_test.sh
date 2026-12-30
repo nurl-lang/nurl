@@ -936,58 +936,6 @@ if [ "$lrc" = 0 ] && [ "$nl" = 4 ] && [ "$(printf '%s\n' "$have" | wc -l)" = 4 ]
     ok "elabIR answers on the words of each sum case as on its every line (4 cases)"
 else bad "elabIR answers on the words of each sum case as on its every line (lean rc $lrc)"; printf '%s\n' "$have" | head -20 | sed 's/^/        /'; fi
 
-echo "== 2e2. a refusal names the function that is refused (AGORA-2135)"
-# by its file and line, and that one alone has the status; a closure is one too,
-# and a private function goes by the name it has in the source.
-for v in "raw_string_read_after_its_sink_refused main" "thread_body_reads_a_vec_after_its_move_refused __closure_1"; do
-    set -- $v
-    if grep -Eq "^refused: the verified checker refuses $2 at [^ ]*$1\.nu:[0-9]+ \(C\." "$TMP/progs/$1/certify.out" \
-        && python3 - "$TMP/progs/$1/$1.cert/manifest.json" "$2" <<'EOFR'
-import json, sys
-f = json.load(open(sys.argv[1]))["coverage"]["functions"]
-st = {x["name"]: x["status"] for x in f}
-sys.exit(0 if len(st) > 1 and st.pop(sys.argv[2]) == "refused" and set(st.values()) == {"open"} else 1)
-EOFR
-    then ok "$1: $2 is refused, by its name and place, and no other function"
-    else bad "$1: $2 is refused, by its name and place, and no other function: $(grep '^refused' "$TMP/progs/$1/certify.out")"; fi
-done
-RN="$TMP/rn"; mkdir -p "$RN"; cat > "$RN/p.nu" <<'EOFN'
-$ `stdlib/core/vec.nu`
-
-@ __eat sink ( Vec i ) v → i { ^ ( vec_len [i] v ) }
-
-@ __twice ( Vec i ) v → i {
-    : ( Vec i ) w ( vec_clone [i] v )
-    : i n ( __eat w )
-    ^ + n ( vec_len [i] w )
-}
-
-@ main → i {
-    : ( Vec i ) v ( vec_new [i] )
-    ( vec_push [i] v 3 )
-    ( nurl_println ( nurl_str_int ( __twice v ) ) )
-    ^ 0
-}
-EOFN
-"$C" certify "$RN/p.nu" "${CA[@]}" > "$RN/out" 2>&1; rnrc=$?
-if [ "$rnrc" = 3 ] && grep -Eq '^refused: the verified checker refuses __twice at [^ ]*p\.nu:5 \(C\.' "$RN/out"; then ok "a private function that is refused has its name of the source"
-else bad "a private function that is refused has its name of the source (rc $rnrc)"; tail -3 "$RN/out"; fi
-# Two are both named; of four, three and the number of the rest.
-for k in 2 4; do
-    { printf '$ `stdlib/core/vec.nu`\n\n@ __eat sink ( Vec i ) v → i { ^ ( vec_len [i] v ) }\n'
-      for f in $(seq "$k"); do printf '\n@ f%s ( Vec i ) v → i {\n    : ( Vec i ) w ( vec_clone [i] v )\n    : i n ( __eat w )\n    ^ + n ( vec_len [i] w )\n}\n' "$f"; done
-      printf '\n@ main → i {\n    : ( Vec i ) v ( vec_new [i] )\n    : ~ i n 0\n'
-      for f in $(seq "$k"); do printf '    = n + n ( f%s v )\n' "$f"; done
-      printf '    ( nurl_println ( nurl_str_int n ) )\n    ^ 0\n}\n'; } > "$RN/p$k.nu"
-    "$C" certify "$RN/p$k.nu" "${CA[@]}" > "$RN/out$k" 2>&1; rnrc=$?
-    if [ "$k" = 2 ]; then want="f1 at [^ ]*p2\.nu:5 and f2 at [^ ]*p2\.nu:11 "
-    else want="f1 at [^ ]*p4\.nu:5, f2 at [^ ]*p4\.nu:11, f3 at [^ ]*p4\.nu:17 and 1 more "; fi
-    if [ "$rnrc" = 3 ] && grep -Eq "^refused: the verified checker refuses ${want}\(C\." "$RN/out$k" \
-        && [ "$(python3 -c 'import json,sys; print(" ".join(sorted(f["name"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"] if f["status"] == "refused")))' "$RN/p$k.cert/manifest.json")" = "$(echo $(seq -f f%g "$k"))" ] \
-        && "$C" verify "$RN/p$k.cert" --formal "$ROOT/formal" > "$RN/vout$k" 2>&1; then ok "$k functions refused: the reason names three at most, the manifest each"
-    else bad "$k functions refused: the reason names three at most, the manifest each (rc $rnrc)"; tail -3 "$RN/out$k"; fi
-done
-
 echo "== 2f. a deep term, and a refusal the kernel proves (AGORA-1034)"
 # A long body is a deep term: Program.lean says how deep Lean's elaborator
 # may recurse, exactly the bound the term's depth asks for, and nothing else.
@@ -5363,7 +5311,7 @@ EOF3
 "$C" certify "$RB/libinit.nu" "${CA[@]}" --out "$RB/libinit.cert" > "$RB/libinit.out" 2>&1; lrc=$?
 "$C" verify "$RB/libinit.cert" --formal "$ROOT/formal" > "$RB/libinit.vout" 2>&1; lvrc=$?
 "$C" certify "$RB/spinit.nu" "${CA[@]}" --out "$RB/spinit.cert" > "$RB/spinit.out" 2>&1; src=$?
-if [ "$brc" = 3 ] && grep -Eq "the verified checker refuses boot at [^ ]*badinit\.nu:4 \(C\.certOKGB" "$RB/badinit.out" \
+if [ "$brc" = 3 ] && grep -q "the verified checker refuses the program (C.certOKGB" "$RB/badinit.out" \
     && [ "$lrc" = 0 ] && [ "$lvrc" = 0 ] && grep -q "term: Cert.elab" "$RB/libinit.out" && grep -q "M.race assumed" "$RB/libinit.out" \
     && grep -q "so it starts no thread" "$RB/libinit.cert/manifest.json" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(k) == "conditional" for k in ("work", "held", "whole", "main")) else 1)' "$RB/libinit.cert/manifest.json" \
@@ -7436,13 +7384,11 @@ EOFP
              thread_body_reads_a_vec_after_its_move_refused text_read_after_it_went_into_a_global_channel_refused; do
         rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
         "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
-        # (Lean's compiled code finds which: the kernel is asked about the first)
-        f="$(sed -n 's/^finds \([0-9]*\).*/\1/p' "$PT/x.out")"
-        if [ -n "$f" ] && grep -qx "refused, proved of functions $f to $f" "$PT/x.out" \
+        if grep -Eq '^refused, proved of functions [1-9][0-9]* to [1-9][0-9]*$' "$PT/x.out" \
             && grep -q 'M.safe open' "$PT/x.out"; then npt=$((npt + 1))
         else bad5="$bad5 $n: $(tail -1 "$PT/x.out")"; fi
     done
-    [ -z "$bad5" ] && ok "in parts, $npt refusals are proved of the function that is refused" || bad "in parts, a refusal is proved of the function that is refused:$bad5"
+    [ -z "$bad5" ] && ok "in parts, $npt refusals are proved of the part that failed" || bad "in parts, a refusal is proved of the part that failed:$bad5"
     # Each function accepted, and the entry not: it calls one that takes something.
     n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
     python3 - "$PT/x/Program.lean" <<'EOFP' || bad "no function of $n takes a parameter"
@@ -7455,7 +7401,7 @@ open(p, "w").write(s)
 sys.exit(0 if c == 1 else 1)
 EOFP
     "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
-    if grep -q '^verdict [2-9] parts, M.safe open' "$PT/x.out" && grep -qx 'refused, proved of the whole program' "$PT/x.out" && grep -qx 'finds none' "$PT/x.out"; then
+    if grep -q '^verdict [2-9] parts, M.safe open' "$PT/x.out" && grep -qx 'refused, proved of the whole program' "$PT/x.out"; then
         ok "in parts, an entry that the checker refuses is refused after its functions"
     else bad "in parts, an entry that the checker refuses is refused after its functions: $(tail -2 "$PT/x.out")"; fi
     # …and a program that is accepted is not proved to be refused.

@@ -2,7 +2,7 @@
 
 ## [0.7.0] — 2026-12-30
 
-Requires NURL 0.108.0 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`).
+Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`).
 
 ### Data loss
 

@@ -16097,7 +16097,7 @@ $ `marks.nu`
 // gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
-@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached ( Vec String ) libs ( Vec String ) names → !String String {
+@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached ( Vec String ) libs → !String String {
     // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
@@ -16272,7 +16272,6 @@ $ `marks.nu`
     = p 0
     ~ < p ( vec_len [i] . mm prog ) {
         ? ( __sw ( __file mm p ) `stdlib/` ) { ( vec_push [String] libs ( string_from ( __name mm p ) ) ) } {}
-        ( vec_push [String] names ( string_from ( __name mm p ) ) )
         = p + p 1
     }
     // (AGORA-1305: reading library bodies, a term that misses one is not
@@ -16617,7 +16616,7 @@ $ `marks.nu`
     = g_tl_pair T
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ( __translate text miss stubs F ( vec_new [String] ) ( vec_new [String] ) F )
+    : !String String r ( __translate text miss stubs F ( vec_new [String] ) F )
     = g_tl_vals F
     = g_tl_pair F
     ^ r
@@ -16634,7 +16633,7 @@ $ `marks.nu`
 @ tolean_translate s text → !String String {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    ^ ( __translate text miss stubs F ( vec_new [String] ) ( vec_new [String] ) F )
+    ^ ( __translate text miss stubs F ( vec_new [String] ) F )
 }
 
 // tolean_translate, and each of the program's own functions it does not
@@ -16646,31 +16645,29 @@ $ `marks.nu`
 // (AGORA-1305) `bodies`: the library functions taken in whose bodies the
 // IR holds whole are translated as the program's own, where that makes a
 // term with nothing assumed; else (and unset) each is a stub. `libs` gets
-// the library functions taken in, and `names` every function of the term, in
-// its order: `def fn<k>` is the k-th.
-@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) libs ( Vec String ) names b bodies → !String String { ^ ( __translate text miss stubs T libs names bodies ) }
+// the library functions taken in.
+@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) libs b bodies → !String String { ^ ( __translate text miss stubs T libs bodies ) }
 
 // (AGORA-1305) Reading library bodies (`bodies`) buys a term with nothing
 // assumed, or nothing: a term with a stub anyway, or none at all, is made
 // again with every library function taken in a stub, as it was before
 // library bodies were read (C.Elab reads them only for a term with nothing
 // assumed: `bw`).
-@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs ( Vec String ) names b bodies → !String String {
+@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs b bodies → !String String {
     = g_tl_bodies bodies
-    : !String String r ( __translate1 text miss stubs all libs names )
+    : !String String r ( __translate1 text miss stubs all libs )
     ? & g_tl_bodies g_tl_partial {
         ( vec_clear [TlMiss] miss )
         ( vec_clear [TlStub] stubs )
         ( vec_clear [String] libs )
-        ( vec_clear [String] names )
         = g_tl_bodies F
-        ^ ( __translate1 text miss stubs all libs names )
+        ^ ( __translate1 text miss stubs all libs )
     } {}
     = g_tl_bodies F
     ^ r
 }
 
-@ __translate1 s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs ( Vec String ) names → !String String {
+@ __translate1 s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs → !String String {
     : ~ String res ( string_new )
     : ~ String why ( string_new )
     : ~ b ok F
@@ -16678,7 +16675,7 @@ $ `marks.nu`
     : ( Vec String ) cur ( vec_new [String] )
     : ( Vec i ) reached ( vec_new [i] )
     : !v PanicInfo r ( recover \ → v {
-        ?? ( __emit ( string_data tx ) miss stubs cur all reached libs names ) {
+        ?? ( __emit ( string_data tx ) miss stubs cur all reached libs ) {
             T o → {
                 = res o
                 = ok T
