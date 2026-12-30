@@ -427,6 +427,25 @@ class PowerShellRunnerTests(RunnerTests):
 
     runners = ('powershell',)
 
+    def test_objects_of_an_earlier_run(self):
+        self.fixture('runtime_probe', '@ main → i { ^ 0 }\n', 'COMPILE OK\nLINK OK\nEXIT 0\nOUTPUT\n')
+        self.script(self.root / 'build/nurlc', 'touch "$NURL_COMPILER_STARTED"\nprintf "%s\\n" "$MODULE"\n')
+        shutil.copy2(self.root / 'build/nurlc', self.root / 'build/nurlc.exe')
+        self.script(self.bin / 'clang', '''case "$1" in --version|-dumpmachine) echo "clang $CLANG_IS"; exit ;; esac
+for a in "$@"; do [[ "$a" == -c ]] && { echo compile >> "$COMPILES"; sleep 1.2; }; done
+while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && output="$2"; shift; done
+printf '#!/usr/bin/env bash\\nexit 0\\n' > "$output"; chmod +x "$output"
+''')
+        log = self.root / 'compiles'
+        self.env.update(NURL_TEST_OBJECTS=str(self.root / 'objects'), COMPILES=str(log), MODULE='one', CLANG_IS='1')
+        # the same again; another module; another compiler; and nothing kept
+        for change, compiles in (({}, 1), ({}, 1), ({'MODULE': 'two'}, 2), ({'CLANG_IS': '2'}, 3), ({}, 3),
+                                 ({'NURL_TEST_OBJECTS': ''}, 3)):
+            self.env.update(change)
+            r = self.run_runner('powershell', 'runtime_probe')
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(len(log.read_text().split()), compiles, change)
+
     def test_verdict_protocol(self):
         # Inject worker result objects at the pipeline boundary in a COPY of
         # the runner; keep its real selection, validator and aggregator.
