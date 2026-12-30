@@ -108739,7 +108739,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
             // lend: that is known once its summary is final.)
             ? && && & ( bck_sound ) | | lhs_glob_owned rhs_is_owned_call2 & ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd )
             ! && && ! | lhs_glob_owned rhs_is_owned_call2 == bck_rhs_tt TT_LPAREN ( mem_note_owned_global lex syms name ) ! ( bck_raw_ok ) {
-                ( die lex ( __owned_global_msg name ) )
+                ( die_stmt lex ( __owned_global_msg name ) )
             } {}
             ? & & ! lhs_glob_owned ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) {
                 : s __gv ( nurl_cg_reg cg )
