@@ -58,7 +58,7 @@ has them.
 - The guest's memory and the pages of generated code are reached through
   `src/raw.nu` alone, whose functions check what they are given. Of 95
   functions with 3595 lines that the compiler did not check, 77 with
-  1652 are left, 544 of those lines the interpreter's driver; each says why it
+  1662 are left, 544 of those lines the interpreter's driver; each says why it
   is sound.
 
 ### Performance

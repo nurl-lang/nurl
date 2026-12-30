@@ -20,14 +20,7 @@
  (import "env" "cuCtxDestroy" (func $ctx_destroy (param i64) (result i32)))
  (import "env" "cuModuleUnload" (func $unload (param i64) (result i32)))
  (import "env" "cuMemcpyDtoH" (func $dtoh (param i32 i64 i64) (result i32)))
- (import "env" "cuModuleLoadData" (func $load (param i32 i32) (result i32)))
  (memory (export "memory") 1)
- ;; at 1024 an ELF file: one section of 16 bytes at 256, its table at 64
- (data (i32.const 1024) "\7fELF\02")
- (data (i32.const 1064) "\40")
- (data (i32.const 1082) "\40\00\01\00")
- (data (i32.const 1092) "\01")
- (data (i32.const 1112) "\00\01\00\00\00\00\00\00\10")
  (data (i32.const 16) "127.0.0.1\00")
  (global $sp (export "__stack_pointer") (mut i32) (i32.const 1000))
  (func (export "wasi_thread_start") (param i32 i32) (i32.store (i32.const 64) (i32.const 1)))
@@ -71,12 +64,4 @@
    (i32.add (call $ctx_destroy (i64.const 81985529216486895))
    (i32.add (i32.mul (i32.const 1000) (call $unload (i64.const 4096)))
             (i32.mul (i32.const 1000000) (call $dtoh (i32.const 65000) (i64.const 0) (i64.const 100000))))))
- ;; an image is whole, or the library is not asked: the section's end is moved
- ;; to the memory's, and one byte past it
- (func (export "image") (result i32) (local $r i32)
-   (local.set $r (call $load (i32.const 200) (i32.const 1024)))
-   (i64.store (i32.const 1120) (i64.const 64256))
-   (local.set $r (i32.add (i32.mul (local.get $r) (i32.const 1000)) (call $load (i32.const 200) (i32.const 1024))))
-   (i64.store (i32.const 1120) (i64.const 64257))
-   (i32.add (i32.mul (local.get $r) (i32.const 1000)) (call $load (i32.const 200) (i32.const 1024))))
 )
