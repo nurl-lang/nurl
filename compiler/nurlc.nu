@@ -43280,6 +43280,24 @@ unsafe @ __core_o s x → v {
     ^ out
 }
 
+// The closure parameters `f` runs and does no more with: the walk's
+// (`g_fn_invoke_only`), and those its declared summary says it runs
+// (eng_prims: `recover`, whose body hands the closure's two words to the
+// runtime, where the walk sees nothing) and neither stores, takes over nor
+// lets a thread run. (AGORA-2171)
+@ __core_only_runs s f i np → s {
+    : ~ s out ( __core_tab g_fn_invoke_only f )
+    : i r ( sx_declared ( __core_in f ) )
+    ? < r 0 { ^ out } {}
+    ? | | != 0 ( sm_n r SM_STORES ) != 0 ( sm_n r SM_CONSUMES ) != 0 ( sm_n r SM_DETACHES ) { ^ out } {}
+    : ~ i k 0
+    ~ < k np {
+        ? ( sm_has r SM_INVOKES k ) { = out ( __word_add out ( nurl_str_int k ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_eng_words f CEW_SINK ( __core_tab g_fn_sink f ) ( __core_tab g_fn_keeps f ) ) )
@@ -43313,7 +43331,7 @@ unsafe @ __core_o s x → v {
     : b __own & ! ( __core_ret_dyn syms f ) ( __core_eng_owned f )
     ( __core_sum_kv `ret_alias` ? __own `` ( __core_tab g_fn_ret_alias f ) )
     ( __core_sum_kv `unverified` ( __core_tab g_fn_unverified f ) )
-    ( __core_sum_kv `invoke_only` ( __core_tab g_fn_invoke_only f ) )
+    ( __core_sum_kv `invoke_only` ( __core_only_runs f np ) )
     ( __core_sum_kv `cloparams` ( __core_tab g_fn_cloparams f ) )
     ( __core_sum_kv `lsrc` ? __own `` ( nurl_str_cat ( mem_fn_lend_sources f ) `` ) )
     ( __core_sum_kv `retlend` ? __own `` ( __core_tab g_pending_impl ( nurl_str_cat `retlend##` f ) ) )
