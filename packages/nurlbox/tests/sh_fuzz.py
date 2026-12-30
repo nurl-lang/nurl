@@ -98,7 +98,7 @@ class Words:
             head += r.choice(["", "export x; ", "export x=1 y; ", "export u; u=2; "])
             shown = "printf \"<%s>\" \"$x\" \"$y\" \"$q\" \"$u\""
             # (and what a shell in it does to its own names)
-            tail = "sh -c '%s; %s'; %s; printenv x y q u; true" % (shown, r.choice(["x=5", "unset x", "export q=5", "y=5; export y", "u=5", "cd /"]), shown)
+            tail = "sh -c '%s; %s'; %s; pwd; printenv x y q u; true" % (shown, r.choice(["x=5", "unset x", "export q=5", "y=5; export y", "u=5", "cd /"]), shown)
             return head + "f() { y=$x; x=in; }; x=%s %s; printf '<%%s>' \"$x\" \"$y\" $#; %s" % (self.word(0, False), first, tail)
         if kind < 3:
             return head + "printf '<%s>' " + " ".join(self.word(0, False) for _ in range(r.randrange(1, 3)))

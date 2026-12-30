@@ -1,10 +1,11 @@
 // csv_filter_predicate_frees_the_rows_it_walks: `csv_table_filter t pred` held raw pointers to the table's row
 // index across the predicate calls, and the predicate holds the table:
 // sorting it there replaced the index, and the filter read the freed one.
-// Closed: the index is read afresh after each call, and a row the
-// predicate dropped is not kept.
+// Closed: first the index was read afresh after each call. Since AGORA-2003 the
+// filter is checked code, so what it does to its table is known at the call: a
+// predicate that changes that table is refused there.
 // v0.80.0: accepted; AddressSanitizer reported heap-use-after-free.
-// map: §3.3d | B | runs-clean | h478 | `csv_table_filter t pred` held raw pointers to the table's row index across the predicate calls, and the predicate holds the table: sorting it there replaced the index, and the filter read the…
+// map: §3.3d | B | rejected | h478 | `csv_table_filter t pred` held raw pointers to the table's row index across the predicate calls, and the predicate holds the table: sorting it there replaced the index, and the filter read the freed one; the call is refused
 $ `stdlib/core/string.nu`
 $ `stdlib/ext/csv.nu`
 

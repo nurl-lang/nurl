@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.9] — 2026-12-29
+
+### Fixed
+
+- A length near the largest integer in a server's reply (`$9223372036854775806`)
+  kept the client busy for ever. A length or an integer that is no number, or
+  one that does not fit 64 bits, makes the reply malformed (`RedisProtocol`);
+  `$5x` counted as `$5`, and `$-2` as nil.
+- A reply of a few hundred thousand arrays, one in the other, overflowed the
+  stack, in the parser and in the printer of the command-line client.
+- `RespParse.consumed` counts from `start`, as its comment says. It was the
+  position in the buffer.
+
+### Performance
+
+- **A reply has one list of elements for all its arrays** (`RedisReply.kids`,
+  of which an array's `RNode` has a run), where every node had a list of its
+  own, empty for all but the arrays: an array of 4,000 strings is parsed in
+  4.0 million instructions, before in 6.0. `resp_node_arr_at` reads it as before.
+- The replies that came in one read are not moved to the front of the buffer
+  for each of them: 20,000 messages of a subscription take 156 million
+  instructions, before 295.
+
 ## [0.3.8] — 2026-12-23
 
 ### Added

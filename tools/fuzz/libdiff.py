@@ -519,7 +519,8 @@ def toml_text(g):
             if math.isinf(x) or x == 0 and re.search("[1-9]", m[1]): return True
         return '"""' in t or re.search(r"""(?mx) ' | \b0[xob] | \b(?:inf|nan)\b | \d{4}-\d\d-\d\d | \d\d:\d\d
             | (?:^|[{,]) \s* ["\w-]+ \s* (?:\.\s*["\w-]+\s*)+ = """, bare)
-    late_comma = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\#[^\n]*)|,(\s*)(?=\})""")
+    # (…behind a pair: `{,}` is none)
+    late_comma = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\#[^\n]*|\{\s*,)|,(\s*)(?=\})""")
     for _ in range(g.n * 3):
         t = document()
         if t and r.random() < 0.35:

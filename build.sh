@@ -489,25 +489,20 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
             # shellcheck disable=SC2086
             step "runtime-zig-glibc-host" "$ZIG_RT" cc build/runtime-zig-gate.c build/runtime-zig-gate.o $_host_compat -o build/runtime-zig-gate -lm -lpthread -ldl
         fi
-        # The gate for the -mcpu above: lowered, a generic x86-64 runtime
-        # has no ymm/zmm register at all (runtime.c asks for no wider
-        # target anywhere), while one built for an AVX2 or AVX-512 host
-        # has hundreds — the function attributes in the bitcode decide,
-        # not the CPU this lowering runs on.
+        # The gate for the -mcpu above: the runtime runs on a processor
+        # without AVX (tools/runtime_baseline.sh) — the function attributes in
+        # the bitcode decide, not the CPU this lowering runs on. With no
+        # disassembler on the host the gate is skipped with a notice: the
+        # -mcpu above still holds, this only checks it.
         if [ "$(uname -m)" = "x86_64" ]; then
-            # (disassembled first, as a step of its own: a disassembler that
-            # fails stops the build. objdump, else llvm-objdump; with
-            # neither on the host the gate is skipped with a notice — the
-            # -mcpu above still holds, this only checks it)
-            _rt_disasm="$(command -v objdump || command -v llvm-objdump || true)"
-            if [ -n "$_rt_disasm" ]; then
-                step "runtime-zig-disasm" bash -c "'$_rt_disasm' -d --no-show-raw-insn build/runtime-zig-gate.o > build/runtime-zig-gate.s"
-                if grep -qE '%[yz]mm' build/runtime-zig-gate.s; then
-                    log "[runtime-zig-portable] $_zig_rt uses ymm/zmm registers: built for this host's CPU, not baseline x86-64"
-                    fail "runtime-zig-portable"
-                fi
-            else
-                log "[info] runtime-zig-portable: no objdump / llvm-objdump on this host; the baseline-CPU check is skipped"
+            _rt_wide_rc=0
+            _rt_wide="$(tools/runtime_baseline.sh build/runtime-zig-gate.o 2>&1)" || _rt_wide_rc=$?
+            if [ "$_rt_wide_rc" = 3 ]; then
+                log "[info] runtime-zig-portable: $_rt_wide; the baseline-CPU check is skipped"
+            elif [ "$_rt_wide_rc" != 0 ]; then
+                log "$_rt_wide"
+                log "[runtime-zig-portable] $_zig_rt does not run on a baseline x86-64"
+                fail "runtime-zig-portable"
             fi
         fi
         rm -f build/runtime-zig-gate build/runtime-zig-gate.*
@@ -957,8 +952,11 @@ if (( RUN_TESTS == 1 )); then
     # asked when the wall clock is an hour off (AGORA-1960).
     # whole_program_ir: --whole-program makes every function internal, and a
     # large one that no loop calls is not taken into its caller (AGORA-2032).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir
+    # heap_rounds: a loop that builds and drops buffers does not buy their
+    # memory again each round (AGORA-2003).
+    # runtime_baseline: the runtime of a release runs on a processor without AVX.
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + heap between rounds + runtime baseline" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir heap_rounds runtime_baseline
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

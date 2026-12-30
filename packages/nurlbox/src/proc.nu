@@ -240,10 +240,28 @@ $ `stdlib/core/slice.nu`
     ^ out
 }
 
+// The number that `a` is from its byte `from` on: digits, all of it, and one
+// that a process or a signal can have. -1 where it is not.
+@ __number_from s a i from → i {
+    : ( Slice u ) t ( slice_of_str a )
+    : i n ( slice_len [u] t )
+    ? >= from n { ^ -1 } {}
+    : ~ i v 0
+    : ~ i k from
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? ! ( bx_is_digit c ) { ^ -1 } {}
+        = v + * v 10 - c 48
+        ? > v 2147483647 { ^ -1 } {}
+        = k + k 1
+    }
+    ^ v
+}
+
 @ __sig_number s spec → i {
     : i n ( nurl_str_len spec )
     ? == n 0 { ^ -1 } {}
-    ? ( bx_is_digit ( nurl_str_get spec 0 ) ) { ^ ( nurl_str_to_int spec ) } {}
+    ? ( bx_is_digit ( nurl_str_get spec 0 ) ) { ^ ( __number_from spec 0 ) } {}
     // `-SIGTERM` and `-TERM` name the same signal.
     : s bare ? != 0 ( nurl_str_starts spec `SIG` ) ( nurl_str_slice spec 3 - n 3 ) spec
     : String table ( string_from BX_SIGNAMES )
@@ -263,23 +281,27 @@ $ `stdlib/core/slice.nu`
     : ~ i sig 15
     : ~ i i 1
     : ~ b list F
-    ~ & < i n T {
+    : ~ b opts T
+    ~ & opts < i n {
         : s a ( bx_at argv i )
         : i al ( nurl_str_len a )
         ? & > al 1 == 45 ( nurl_str_get a 0 ) {
             ? ( bx_streq a `-l` ) {
                 = list T
                 = i + i 1
-            } {
-                : i s2 ( __sig_number ( nurl_str_slice a 1 - al 1 ) )
-                ? < s2 0 {
-                    ( bx_err_at a `unknown signal` )
-                    ^ 1
-                } {}
-                = sig s2
-                = i + i 1
-            }
-        } { = i n }
+            } { ? ( bx_streq a `--` ) {
+                    = opts F
+                    = i + i 1
+                } {
+                    : i s2 ( __sig_number ( nurl_str_slice a 1 - al 1 ) )
+                    ? < s2 0 {
+                        ( bx_err_at a `unknown signal` )
+                        ^ 1
+                    } {}
+                    = sig s2
+                    = i + i 1
+                } }
+        } { = opts F }
     }
     ? list {
         : String out ( string_new )
@@ -302,12 +324,20 @@ $ `stdlib/core/slice.nu`
     : ~ i rc 0
     ~ < i n {
         : s a ( bx_at argv i )
-        : i pid ( nurl_str_to_int a )
-        : i32 r ( kill # i32 pid # i32 sig )
-        ? != # i r 0 {
-            ( bx_err_at a `No such process` )
+        // A process, or `-` and a process group. (0 is this one's whole group:
+        // what is no number must not become it.)
+        : b group == 45 ( nurl_str_get a 0 )
+        : i pid ( __number_from a ? group 1 0 )
+        ? >= pid 0 {
+            : i32 r ( kill # i32 ? group - 0 pid pid # i32 sig )
+            ? != # i r 0 {
+                ( bx_err_at a `No such process` )
+                = rc 1
+            } {}
+        } {
+            ( bx_err_at a `not a process number` )
             = rc 1
-        } {}
+        }
         = i + i 1
     }
     ^ rc
@@ -348,6 +378,10 @@ $ `stdlib/core/slice.nu`
     ? & > n 1 == 45 ( nurl_str_get ( bx_at argv 1 ) 0 ) {
         : s a ( bx_at argv 1 )
         = sig ( __sig_number ( nurl_str_slice a 1 - ( nurl_str_len a ) 1 ) )
+        ? < sig 0 {
+            ( bx_err_at a `unknown signal` )
+            ^ 1
+        } {}
         = i 2
     } {}
     ? >= i n {

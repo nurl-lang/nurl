@@ -28,10 +28,11 @@ $ `gcov.nu`
 $ `stdlib/std/arc.nu`
 
 // Occurrence table stride: one row each time a block names a line.
-: i LOC_W 3
+: i LOC_W 4
 : i LOC_LINE 0
 : i LOC_FN 1
 : i LOC_BLK 2
+: i LOC_LAST 3  // the last line that the block names
 
 // Branch table stride.
 : i LBR_W 3
@@ -125,16 +126,17 @@ $ `stdlib/std/arc.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
     }
-    : i nfn ( gcov_fn_count o )
-    : ~ i fi 0
-    ~ < fi nfn {
+    : i nfn ( gcov_src_fn_count o src )
+    : ~ i k 0
+    ~ < k nfn {
+        : i fi ( gcov_src_fn_at o src k )
         ? == src ( gcov_fn_src o fi ) {
             : i fl ( gcov_fn_line o fi )
             ( vec_push [i] . t fnrow fl )
             ( vec_push [i] . t fnrow fi )
         } {}
         ( __ln_scan_fn o t fi src )
-        = fi + fi 1
+        = k + k 1
     }
     ( __ln_resolve o t )
     // Built: nothing changes it from here on, so every copy reads it
@@ -165,10 +167,11 @@ $ `stdlib/std/arc.nu`
     : ~ i b 0
     ~ < b nb {
         : ~ i slot ( __ln_at bhead b )
+        : i last ? > slot 0 ( gcov_bl_line o + first * - ( __ln_at btail b ) 1 GBL_W ) -1
         ~ > slot 0 {
             : i row + first * - slot 1 GBL_W
             ? == src ( gcov_bl_src o row ) {
-                ( __ln_add_occ t ( gcov_bl_line o row ) fi b )
+                ( __ln_add_occ t ( gcov_bl_line o row ) fi b last )
             } {}
             = slot ( __ln_at bnext - slot 1 )
         }
@@ -176,11 +179,12 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-@ __ln_add_occ inout LineTabImpl t i line i fi i blk → v {
+@ __ln_add_occ inout LineTabImpl t i line i fi i blk i last → v {
     : i slot / ( vec_len [i] . t occ ) LOC_W
     ( vec_push [i] . t occ line )
     ( vec_push [i] . t occ fi )
     ( vec_push [i] . t occ blk )
+    ( vec_push [i] . t occ last )
     ( vec_push [i] . t occ_next 0 )
     ( __ln_grow . t head line )
     ( __ln_grow . t tail line )
@@ -195,60 +199,86 @@ $ `stdlib/std/arc.nu`
     ^ ( __ln_at . t occ + * slot LOC_W field )
 }
 
-// Is (fi, blk) one of the blocks on this line? The membership test is what
-// separates traffic entering the line from traffic already inside it.
-@ __ln_on_line LineTabImpl t i line i fi i blk → b {
-    : ~ i slot ( __ln_at . t head line )
-    ~ > slot 0 {
-        : i s - slot 1
-        ? & == fi ( __ln_occ t s LOC_FN ) == blk ( __ln_occ t s LOC_BLK ) { ^ T } {}
-        = slot ( __ln_at . t occ_next s )
-    }
-    ^ F
+// What the counting of one line works with, kept from line to line. A line's
+// occurrences are in function order (lines_build), so its blocks are taken one
+// function at a time: only they have arcs to each other. A generic function
+// has as many of them on a line as it has instances.
+: LnWork {
+    ( Vec i ) at  // per block of the function: its node + 1, 0 when it is not on the line
+    ( Vec i ) node  // the function's blocks on the line, each once
+    ( Vec i ) off  // per node: its first arc in to / cc / from; one more at the end
+    ( Vec i ) to  // arcs inside the line, grouped by the node they leave
+    ( Vec i ) cc  // what is left of their traffic
+    ( Vec i ) from
+    ( Vec i ) done  // per node: 1 when no cycle can be reached from it
+    ( Vec i ) incoming  // per node on the path: the arc that led to it + 1, -1 for the first
+    ( Vec i ) path  // the path of the search, and the next arc to try at each of its nodes
+    ( Vec i ) next
 }
 
 @ __ln_resolve GcovObj o inout LineTabImpl t → v {
+    : ~ LnWork w @ LnWork {
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+    }
     : ~ i line 1
     ~ <= line . t maxline {
-        ? != 0 ( __ln_at . t head line ) {
-            ( vec_set [i] . t count line ( __ln_line_count o t line ) )
+        : ~ i slot ( __ln_at . t head line )
+        ? != 0 slot {
+            : ~ i total 0
+            ~ > slot 0 {
+                // One function's blocks on the line, from this occurrence on.
+                : i fi ( __ln_occ t - slot 1 LOC_FN )
+                : ~ i end slot
+                ( vec_clear [i] . w node )
+                ~ & > end 0 == fi ( __ln_occ t - end 1 LOC_FN ) {
+                    : i blk ( __ln_occ t - end 1 LOC_BLK )
+                    ( __ln_grow . w at blk )
+                    ? == 0 ( __ln_at . w at blk ) {
+                        ( vec_push [i] . w node blk )
+                        ( vec_set [i] . w at blk ( vec_len [i] . w node ) )
+                    } {}
+                    = end ( __ln_at . t occ_next - end 1 )
+                }
+                ~ != slot end {
+                    = total + total ( __ln_entering o w fi ( __ln_occ t - slot 1 LOC_BLK ) )
+                    = slot ( __ln_at . t occ_next - slot 1 )
+                }
+                = total + total ( __ln_cycles o w fi )
+                : ~ i k 0
+                ~ < k ( vec_len [i] . w node ) { ( vec_set [i] . w at ( __ln_at . w node k ) 0 ) = k + k 1 }
+            }
+            ( vec_set [i] . t count line total )
             ( __ln_line_branches o t line )
         } {}
         = line + line 1
     }
 }
 
-@ __ln_line_count GcovObj o LineTabImpl t i line → i {
+// The traffic that enters block `blk` of function `fi` from outside the line.
+@ __ln_entering GcovObj o LnWork w i fi i blk → i {
     : ~ i total 0
-    : ~ i slot ( __ln_at . t head line )
-    ~ > slot 0 {
-        : i s - slot 1
-        : i fi ( __ln_occ t s LOC_FN )
-        : i blk ( __ln_occ t s LOC_BLK )
-        ? == blk 0 {
-            // The entry block has no predecessors worth trusting: the
-            // synthetic exit-to-entry arc is one, and for a function
-            // that forks or exits abnormally its count is not the
-            // traffic that arrived. gcov reads block 0 from its OUTGOING
-            // arcs instead, and so does this.
-            : ~ i a ( gcov_edge_first o fi blk 1 )
-            ~ > a 0 {
-                = total + total ( gcov_arc_count o ( gcov_edge_arc a ) )
-                = a ( gcov_edge_next o a 1 )
-            }
-        } {
-            : ~ i a ( gcov_edge_first o fi blk 0 )
-            ~ > a 0 {
-                : i ai ( gcov_edge_arc a )
-                ? ! ( __ln_on_line t line fi ( gcov_arc_src o ai ) ) {
-                    = total + total ( gcov_arc_count o ai )
-                } {}
-                = a ( gcov_edge_next o a 0 )
-            }
+    ? == blk 0 {
+        // The entry block has no predecessors worth trusting: the
+        // synthetic exit-to-entry arc is one, and for a function
+        // that forks or exits abnormally its count is not the
+        // traffic that arrived. gcov reads block 0 from its OUTGOING
+        // arcs instead, and so does this.
+        : ~ i a ( gcov_edge_first o fi blk 1 )
+        ~ > a 0 {
+            = total + total ( gcov_arc_count o ( gcov_edge_arc a ) )
+            = a ( gcov_edge_next o a 1 )
         }
-        = slot ( __ln_at . t occ_next s )
+    } {
+        : ~ i a ( gcov_edge_first o fi blk 0 )
+        ~ > a 0 {
+            : i ai ( gcov_edge_arc a )
+            // (from a block of the line it is traffic already inside)
+            ? == 0 ( __ln_at . w at ( gcov_arc_src o ai ) ) { = total + total ( gcov_arc_count o ai ) } {}
+            = a ( gcov_edge_next o a 0 )
+        }
     }
-    ^ + total ( __ln_cycles o t line )
+    ^ total
 }
 
 // ── Branches ─────────────────────────────────────────────────────
@@ -264,7 +294,7 @@ $ `stdlib/std/arc.nu`
         : i s - slot 1
         : i fi ( __ln_occ t s LOC_FN )
         : i blk ( __ln_occ t s LOC_BLK )
-        ? == line ( __ln_block_last_line o fi blk ) {
+        ? == line ( __ln_occ t s LOC_LAST ) {
             : ~ i n 0
             : ~ i sum 0
             : ~ i a ( gcov_edge_first o fi blk 1 )
@@ -287,18 +317,6 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-@ __ln_block_last_line GcovObj o i fi i blk → i {
-    : i first ( gcov_fn_bl_first o fi )
-    : i blend ( gcov_fn_bl_end o fi )
-    : ~ i last -1
-    : ~ i row first
-    ~ < row blend {
-        ? == blk ( gcov_bl_block o row ) { = last ( gcov_bl_line o row ) } {}
-        = row + row GBL_W
-    }
-    ^ last
-}
-
 // ── Cycles ───────────────────────────────────────────────────────
 //
 // Traffic that never leaves the line: a loop written on one line. Naming
@@ -307,158 +325,118 @@ $ `stdlib/std/arc.nu`
 // was drained. When no cycle is left, the total is the number of times the
 // line went round.
 
-@ __ln_cycles GcovObj o LineTabImpl t i line → i {
-    // Collect the line's distinct blocks as the nodes of a sub-graph.
-    : ( Vec i ) nd_fn ( vec_new [i] )
-    : ( Vec i ) nd_blk ( vec_new [i] )
-    : ~ i slot ( __ln_at . t head line )
-    ~ > slot 0 {
-        : i s - slot 1
-        : i fi ( __ln_occ t s LOC_FN )
-        : i blk ( __ln_occ t s LOC_BLK )
-        ? ! ( __ln_node_known nd_fn nd_blk fi blk ) {
-            ( vec_push [i] nd_fn fi )
-            ( vec_push [i] nd_blk blk )
-        } {}
-        = slot ( __ln_at . t occ_next s )
-    }
-    : i nn ( vec_len [i] nd_fn )
-    ? < nn 2 {
-        ^ 0
-    } {}
+@ __ln_cycles GcovObj o inout LnWork w i fi → i {
+    : i nn ( vec_len [i] . w node )
+    ? < nn 2 { ^ 0 } {}
 
-    // Edges that stay inside the sub-graph, grouped by source node so a
-    // walk can index them directly.
-    : ( Vec i ) e_to ( vec_new [i] )
-    : ( Vec i ) e_cc ( vec_new [i] )
-    : ( Vec i ) n_off ( vec_new [i] )
-    : ( Vec i ) n_cnt ( vec_new [i] )
+    // The arcs that stay inside the line.
+    ( vec_clear [i] . w off )
+    ( vec_clear [i] . w to )
+    ( vec_clear [i] . w cc )
+    ( vec_clear [i] . w from )
     : ~ i u 0
     ~ < u nn {
-        ( vec_push [i] n_off ( vec_len [i] e_to ) )
-        : i fi ( __ln_at nd_fn u )
-        : ~ i cnt 0
-        : ~ i a ( gcov_edge_first o fi ( __ln_at nd_blk u ) 1 )
+        ( vec_push [i] . w off ( vec_len [i] . w to ) )
+        : ~ i a ( gcov_edge_first o fi ( __ln_at . w node u ) 1 )
         ~ > a 0 {
             : i ai ( gcov_edge_arc a )
-            : i v ( __ln_node_index nd_fn nd_blk fi ( gcov_arc_dst o ai ) )
-            ? >= v 0 {
-                ( vec_push [i] e_to v )
-                ( vec_push [i] e_cc ( gcov_arc_count o ai ) )
-                = cnt + cnt 1
+            : i v - ( __ln_at . w at ( gcov_arc_dst o ai ) ) 1
+            // (a self-arc is no cycle here)
+            ? & >= v 0 != v u {
+                ( vec_push [i] . w to v )
+                ( vec_push [i] . w cc ( gcov_arc_count o ai ) )
+                ( vec_push [i] . w from u )
             } {}
             = a ( gcov_edge_next o a 1 )
         }
-        ( vec_push [i] n_cnt cnt )
         = u + u 1
     }
+    ( vec_push [i] . w off ( vec_len [i] . w to ) )
+    ? == 0 ( vec_len [i] . w to ) { ^ 0 } {}
 
+    ( vec_clear [i] . w done )
+    ( vec_clear [i] . w incoming )
+    = u 0
+    ~ < u nn {
+        ( vec_push [i] . w done 0 )
+        ( vec_push [i] . w incoming 0 )
+        = u + u 1
+    }
     : ~ i total 0
-    ? > ( vec_len [i] e_to ) 0 {
-        : ( Vec i ) travers ( __ln_zeros nn )
-        : ( Vec i ) incoming ( __ln_zeros nn )
-        : ( Vec i ) st_node ( __ln_zeros + nn 1 )
-        : ( Vec i ) st_edge ( __ln_zeros + nn 1 )
-        : ( Vec i ) e_from ( __ln_zeros ( vec_len [i] e_to ) )
-        = u 0
-        ~ < u nn {
-            : i off ( __ln_at n_off u )
-            : ~ i k 0
-            ~ < k ( __ln_at n_cnt u ) { ( vec_set [i] e_from + off k u ) = k + k 1 }
-            = u + u 1
-        }
-        : ~ b more T
-        ~ more {
-            = u 0
-            ~ < u nn {
-                ( vec_set [i] travers u 1 )
-                ( vec_set [i] incoming u 0 )  // 0 = none; slot + 1 otherwise
-                = u + u 1
-            }
-            : ~ i drained 0
-            = u 0
-            ~ < u nn {
-                ? & != 0 ( __ln_at travers u ) == 0 drained {
-                    = drained ( __ln_augment nn e_to e_cc e_from n_off n_cnt
-                    travers incoming st_node st_edge u )
-                } {}
-                = u + u 1
-            }
-            ? == drained 0 { = more F } { = total + total drained }
-        }
-    } {}
-
+    = u 0
+    ~ < u nn {
+        ? == 0 ( __ln_at . w done u ) { = total + total ( __ln_drain w u ) } {}
+        = u + u 1
+    }
     ^ total
 }
 
-@ __ln_node_known ( Vec i ) nd_fn ( Vec i ) nd_blk i fi i blk → b {
-    ^ >= ( __ln_node_index nd_fn nd_blk fi blk ) 0
-}
-
-@ __ln_node_index ( Vec i ) nd_fn ( Vec i ) nd_blk i fi i blk → i {
-    : i n ( vec_len [i] nd_fn )
-    : ~ i k 0
-    ~ < k n {
-        ? & == fi ( __ln_at nd_fn k ) == blk ( __ln_at nd_blk k ) { ^ k } {}
-        = k + k 1
-    }
-    ^ -1
-}
-
-// One depth-first walk from `src`. Returns what it drained: the cheapest
-// arc of the first cycle it closed, subtracted from every arc on that
-// cycle, or zero when the walk found none and `src` is exhausted.
-@ __ln_augment i nn ( Vec i ) e_to ( Vec i ) e_cc ( Vec i ) e_from
-( Vec i ) n_off ( Vec i ) n_cnt ( Vec i ) travers ( Vec i ) incoming
-( Vec i ) st_node ( Vec i ) st_edge i src → i {
-    : ~ i sp 0
-    ( vec_set [i] st_node 0 src )
-    ( vec_set [i] st_edge 0 0 )
-    // A non-zero marker so the walk treats the root as visited. It is
-    // never followed: a cycle closes at a node already on the path, and a
-    // self-arc is rejected, so the root's own marker is never dereferenced.
-    ( vec_set [i] incoming src -1 )
-    ~ >= sp 0 {
-        : i u ( __ln_at st_node sp )
-        : i ei ( __ln_at st_edge sp )
-        ? >= ei ( __ln_at n_cnt u ) {
-            ( vec_set [i] travers u 0 )
-            = sp - sp 1
+// Drain every cycle that can be reached from node `root`: a depth-first
+// search that, when it closes one, takes the traffic of the cycle's cheapest
+// arc off all of its arcs and returns the sum of what it took.
+//
+// Which cycles are found in which order is part of the answer, as gcov begins
+// again at `root` after each. So does this, without going there: taking
+// traffic off makes no new way round, so a node that is done stays done and an
+// arc passed over stays so, and the search from `root` would come back over
+// the same path to the first of its arcs that has nothing left.
+@ __ln_drain inout LnWork w i root → i {
+    : ~ i total 0
+    ( vec_clear [i] . w path )
+    ( vec_clear [i] . w next )
+    ( __ln_step w root -1 )
+    ~ > ( vec_len [i] . w path ) 0 {
+        : i top - ( vec_len [i] . w path ) 1
+        : i u ( __ln_at . w path top )
+        : i e ( __ln_at . w next top )
+        ? >= e ( __ln_at . w off + u 1 ) {
+            ( vec_set [i] . w done u 1 )
+            ( __ln_back w top )
         } {
-            ( vec_set [i] st_edge sp + ei 1 )
-            : i e + ( __ln_at n_off u ) ei
-            : i v ( __ln_at e_to e )
-            ? ! | | == 0 ( __ln_at e_cc e ) == 0 ( __ln_at travers v ) == v u {
-                ? == 0 ( __ln_at incoming v ) {
-                    ( vec_set [i] incoming v + e 1 )
-                    = sp + sp 1
-                    ( vec_set [i] st_node sp v )
-                    ( vec_set [i] st_edge sp 0 )
-                } {
-                    // The cycle is closed. Walk back along `incoming` from
-                    // u to v to find its cheapest arc, then drain it.
-                    : ~ i minc ( __ln_at e_cc e )
-                    : ~ i w u
-                    : ~ b going T
-                    ~ going {
-                        : i ie - ( __ln_at incoming w ) 1
-                        ? < ( __ln_at e_cc ie ) minc { = minc ( __ln_at e_cc ie ) } {}
-                        = w ( __ln_at e_from ie )
-                        ? == w v { = going F } {}
+            ( vec_set [i] . w next top + e 1 )
+            : i v ( __ln_at . w to e )
+            ? | == 0 ( __ln_at . w cc e ) != 0 ( __ln_at . w done v ) {} {
+                ? == 0 ( __ln_at . w incoming v ) { ( __ln_step w v + e 1 ) } {
+                    // The cycle is closed: `e`, and the path from v to u.
+                    : ~ i least ( __ln_at . w cc e )
+                    : ~ i from top
+                    ~ != v ( __ln_at . w path from ) {
+                        : i c ( __ln_at . w cc - ( __ln_at . w incoming ( __ln_at . w path from ) ) 1 )
+                        ? < c least { = least c } {}
+                        = from - from 1
                     }
-                    ( vec_set [i] e_cc e - ( __ln_at e_cc e ) minc )
-                    = w u
-                    = going T
-                    ~ going {
-                        : i ie - ( __ln_at incoming w ) 1
-                        ( vec_set [i] e_cc ie - ( __ln_at e_cc ie ) minc )
-                        = w ( __ln_at e_from ie )
-                        ? == w v { = going F } {}
+                    ( vec_set [i] . w cc e - ( __ln_at . w cc e ) least )
+                    // `from` is where v is; the path stays up to the first of
+                    // its arcs that is empty now.
+                    : ~ i keep + top 1
+                    : ~ i k top
+                    ~ > k from {
+                        : i ie - ( __ln_at . w incoming ( __ln_at . w path k ) ) 1
+                        : i left - ( __ln_at . w cc ie ) least
+                        ( vec_set [i] . w cc ie left )
+                        ? == 0 left { = keep k } {}
+                        = k - k 1
                     }
-                    ^ minc
+                    ( __ln_back w keep )
+                    = total + total least
                 }
-            } {}
+            }
         }
     }
-    ^ 0
+    ^ total
+}
+
+// The search goes on to node `v`, by the arc `by` (+ 1, or -1).
+@ __ln_step inout LnWork w i v i by → v {
+    ( vec_set [i] . w incoming v by )
+    ( vec_push [i] . w path v )
+    ( vec_push [i] . w next ( __ln_at . w off v ) )
+}
+
+// The path keeps its first `n` nodes.
+@ __ln_back inout LnWork w i n → v {
+    ~ > ( vec_len [i] . w path ) n {
+        ?? ( vec_pop [i] . w path ) { T v → { ( vec_set [i] . w incoming v 0 ) } F → {} }
+        : ?i _n ( vec_pop [i] . w next )
+    }
 }

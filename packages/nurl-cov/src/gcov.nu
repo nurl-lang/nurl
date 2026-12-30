@@ -44,6 +44,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/arc.nu`
+$ `stdlib/std/hashmap.nu`
 
 // Record tags, as they appear in both files.
 : i GCOV_TAG_FUNCTION 0x01000000
@@ -104,6 +105,12 @@ $ `stdlib/std/arc.nu`
     i runs  // how many times the instrumented program has exited
     b has_data  // false → the program never ran; every counter is 0
     ( Vec String ) files  // source files this object mentions
+    ( HashMap String i ) file_at  // each one's index
+    // The functions of each file: those that begin in it, or have a block with
+    // a line of it, in ascending order. Without them every file is a walk over
+    // all functions.
+    ( Vec i ) src_first  // per file, and one more: where its functions begin in src_fns
+    ( Vec i ) src_fns
     ( Vec i ) fns  // stride GFN_W
     ( Vec String ) fn_names
     ( Vec i ) blk_count  // solved execution count, per block, per function
@@ -188,15 +195,12 @@ $ `stdlib/std/arc.nu`
 // ── The file table ───────────────────────────────────────────────
 
 @ __g_file_idx inout GcovObjImpl o String path → i {
-    : i n ( vec_len [String] . o files )
-    : ~ i i 0
-    ~ < i n {
-        ?? ( vec_get [String] . o files i ) {
-            T f → ? ( string_eq f path ) { ^ i } {}
-            F _ → {}
-        }
-        = i + i 1
+    ?? ( map_get [String i] . o file_at path \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T at → { ^ at }
+        F _ → {}
     }
+    : i n ( vec_len [String] . o files )
+    : ?i _new ( map_set [String i] . o file_at ( string_clone path ) n \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
     ( vec_push [String] . o files ( string_clone path ) )
     ^ n
 }
@@ -456,6 +460,7 @@ $ `stdlib/std/arc.nu`
     // silently mis-attributes every counter, so it is an error, not a warning.
     ? != ( __g_u32 p 8 ) . o stamp { ^ @ !v GcovErr { F GcovStampMismatch } } {}
 
+    : ( HashMap i i ) fns ( __g_fns_by_ident o )
     : ~ i off 12
     : ~ i cur -1
     ~ <= + off 8 len {
@@ -466,7 +471,7 @@ $ `stdlib/std/arc.nu`
         ? > end len { ^ @ !v GcovErr { F GcovTruncated } } {}
         ? & == tag 0 == words 0 { = off len } {
             ? == tag GCOV_TAG_FUNCTION {
-                = cur ? >= words 1 ( __g_fn_by_ident o ( __g_u32 p body ) ) -1
+                = cur ? >= words 1 ?? ( map_get [i i] fns ( __g_u32 p body ) \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } ) { T fi → fi F _ → -1 } -1
                 // The file stamp says the pair came from one build. These
                 // say this FUNCTION did: a notes file that was corrupted
                 // after the fact keeps the stamp and loses these, and
@@ -538,14 +543,16 @@ $ `stdlib/std/arc.nu`
     ^ ?? ( vec_get [i] . o arcs + ai field ) { T x → x F _ → 0 }
 }
 
-@ __g_fn_by_ident GcovObjImpl o i ident → i {
-    : i n ( __gcov_fn_count o )
-    : ~ i i 0
-    ~ < i n {
-        ? == ident ( __g_fn o i GFN_IDENT ) { ^ i } {}
-        = i + i 1
+// Each function by its ident: the first that has it, should notes that are
+// damaged name one twice.
+@ __g_fns_by_ident GcovObjImpl o → ( HashMap i i ) {
+    : ( HashMap i i ) out ( map_new [i i] )
+    : ~ i i ( __gcov_fn_count o )
+    ~ > i 0 {
+        = i - i 1
+        : ?i _had ( map_set [i i] out ( __g_fn o i GFN_IDENT ) i \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
     }
-    ^ -1
+    ^ out
 }
 
 @ gcov_fn_count GcovObj o__h → i { ^ ( __gcov_fn_count ( arc_get [GcovObjImpl] . o__h a ) ) }
@@ -600,6 +607,18 @@ $ `stdlib/std/arc.nu`
         T x → x
         F _ → 0
     }
+}
+
+// How many functions name file `src`, and the k-th of them, in ascending order.
+@ gcov_src_fn_count GcovObj o__h i src → i {
+    : GcovObjImpl o ( arc_get [GcovObjImpl] . o__h a )
+    ? | < src 0 >= src ( vec_len [String] . o files ) { ^ 0 } {}
+    ^ - ( vec_at [i] . o src_first + src 1 ) ( vec_at [i] . o src_first src )
+}
+
+@ gcov_src_fn_at GcovObj o__h i src i k → i {
+    : GcovObjImpl o ( arc_get [GcovObjImpl] . o__h a )
+    ^ ( vec_at [i] . o src_fns + ( vec_at [i] . o src_first src ) k )
 }
 
 @ gcov_file_count GcovObj o__h → i {
@@ -975,6 +994,9 @@ $ `stdlib/std/arc.nu`
         0
         F
         ( vec_new [String] )
+        ( map_new [String i] )
+        ( vec_new [i] )
+        ( vec_new [i] )
         ( vec_new [i] )
         ( vec_new [String] )
         ( vec_new [i] )
@@ -998,6 +1020,55 @@ $ `stdlib/std/arc.nu`
 // A missing .gcda is NOT an error — it is the answer "this program was
 // built but never run", and a coverage report has to be able to say that.
 // Every counter then reads zero, which is exactly what it means.
+// src_first and src_fns: each function goes to every file it names, once.
+@ __g_src_index_build inout GcovObjImpl o → v {
+    : i nf ( vec_len [String] . o files )
+    : i nfn ( __gcov_fn_count o )
+    : ( Vec i ) last ( vec_new [i] )  // per file: the last function that named it, + 1
+    : ( Vec i ) size ( vec_new [i] )
+    : ( Vec i ) pairs ( vec_new [i] )  // file, function
+    : ~ i k 0
+    ~ < k nf { ( vec_push [i] last 0 ) ( vec_push [i] size 0 ) = k + k 1 }
+    : ~ i fi 0
+    ~ < fi nfn {
+        : i first ( __g_fn o fi GFN_BL_OFF )
+        : i end + first * GBL_W ( __g_fn o fi GFN_BL_N )
+        // (the file it begins in goes first)
+        : ~ i row - first GBL_W
+        ~ < row end {
+            : i src ? < row first ( __g_fn o fi GFN_SRC ) ( vec_at [i] . o blines + row GBL_SRC )
+            ? & & >= src 0 < src nf != + fi 1 ( vec_at [i] last src ) {
+                ( vec_put [i] last src + fi 1 )
+                ( vec_put [i] size src + 1 ( vec_at [i] size src ) )
+                ( vec_push [i] pairs src )
+                ( vec_push [i] pairs fi )
+            } {}
+            = row + row GBL_W
+        }
+        = fi + fi 1
+    }
+    // By file, and within one in the order they came.
+    : ~ i at 0
+    = k 0
+    ~ < k nf {
+        ( vec_push [i] . o src_first at )
+        = at + at ( vec_at [i] size k )
+        ( vec_put [i] size k ( vec_at [i] . o src_first k ) )
+        = k + k 1
+    }
+    ( vec_push [i] . o src_first at )
+    = k 0
+    ~ < k at { ( vec_push [i] . o src_fns 0 ) = k + k 1 }
+    = k 0
+    ~ < k ( vec_len [i] pairs ) {
+        : i src ( vec_at [i] pairs k )
+        : i to ( vec_at [i] size src )
+        ( vec_put [i] . o src_fns to ( vec_at [i] pairs + k 1 ) )
+        ( vec_put [i] size src + to 1 )
+        = k + k 2
+    }
+}
+
 @ gcov_read s notes_path s data_path → !GcovObj GcovErr {
     : ~ GcovObjImpl o ( __gcov_blank )
     ( string_push_str . o notes notes_path )
@@ -1029,8 +1100,36 @@ $ `stdlib/std/arc.nu`
     ? != failed 0 { ^ @ !GcovObj GcovErr { F err } } {}
 
     ( __g_index_build o )
+    ( __g_src_index_build o )
     ( __gcov_solve o )
     // Read and solved: from here on nothing changes it, so every copy
     // reads it without a lock.
     ^ @ !GcovObj GcovErr { T @ GcovObj { ( arc_new [GcovObjImpl] o ) } }
+}
+
+// ── Source text ──────────────────────────────────────────────────
+
+// The lines of a source file, none when it cannot be read. A last line that
+// ends in a newline has none behind it: gcov numbers the lines a person would
+// count.
+@ _gcov_source_lines s path → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ?? ( read_file path ) {
+        T text → {
+            : ( Slice u ) all ( string_bytes text )
+            : i n ( slice_len [u] all )
+            : ~ i start 0
+            : ~ i k 0
+            ~ < k n {
+                ? == 10 ( slice_byte all k ) {
+                    ( vec_push [String] out ( string_from_slice all start - k start ) )
+                    = start + k 1
+                } {}
+                = k + k 1
+            }
+            ? < start n { ( vec_push [String] out ( string_from_slice all start - n start ) ) } {}
+        }
+        F _ → {}
+    }
+    ^ out
 }
