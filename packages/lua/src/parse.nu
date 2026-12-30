@@ -120,14 +120,19 @@ $ `fold.nu`
 }
 
 @ __intern Parser p String t → ( Rc LStr ) {
-    : ( Rc LStr ) x ( lstr_new ( string_clone t ) )
     : Table tb ( rc_get [Table] . p strings )
-    ?? ( tab_get_str tb x ) {
-        Str y → { ^ ( rc_clone [LStr] y ) }
-        _ → {}
-    }
-    ( tab_set_str tb x @ Value { Str ( rc_clone [LStr] x ) } )
+    ?? ( tab_key tb ( string_bytes t ) ) { T x → { ^ x } F → {} }
+    : ( Rc LStr ) x ( lstr_new ( string_clone t ) )
+    ( tab_set_str tb x @ Value { Bool T } )
     ^ x
+}
+
+// The name that is the next token, as the chunk's one string of that text.
+@ __name_key inout Parser p → !( Rc LStr ) String {
+    ? ! ( __is p @ Tok { TName } ) { ^ ( __expected [( Rc LStr )] p `<name>` ) } {}
+    : ( Rc LStr ) k ( __intern p . . p lx text )
+    \ ( lex_next . p lx )
+    ^ @ !( Rc LStr ) String { T k }
 }
 
 @ __enter inout Parser p → !v String {
@@ -234,7 +239,7 @@ $ `fold.nu`
             : String env ( string_from `_ENV` )
             : Expr e \ ( __var_expr p env line )
             : Expr k @ Expr { EStr ( __intern p name ) }
-            ^ @ !Expr String { T @ Expr { EIndex @ IndexExpr { e k line } } }
+            ^ @ !Expr String { T ( expr_link e @ Link { LIndex @ IndexLink { k line } } ) }
         }
     }
 }
@@ -303,12 +308,6 @@ $ `fold.nu`
                 ? <= . o left limit { break } {}
                 : i line . . p lx tline
                 \ ( lex_next . p lx )
-                // An index is read when what follows it is known: its line
-                // is the operator's.
-                ?? left {
-                    EIndex x → { = left @ Expr { EIndex @ IndexExpr { . x obj . x key line } } }
-                    _ → {}
-                }
                 : Expr right \ ( __subexpr p . o right )
                 = left ( expr_bin . o op left right line )
             }
@@ -370,10 +369,9 @@ $ `fold.nu`
             ( vec_push [TableItem] items @ TableItem { @ ?Expr { T k } v } )
         } {
             ? & ( __is p @ Tok { TName } ) ( __next_is_assign p ) {
-                : String n \ ( __name p )
+                : Expr k @ Expr { EStr \ ( __name_key p ) }
                 \ ( __need p @ Tok { TAssign } `'='` )
                 : Expr v \ ( __expr p )
-                : Expr k @ Expr { EStr ( __intern p n ) }
                 ( vec_push [TableItem] items @ TableItem { @ ?Expr { T k } v } )
             } {
                 : Expr v \ ( __expr p )
@@ -457,28 +455,27 @@ $ `fold.nu`
             TDot → {
                 \ ( lex_next . p lx )
                 : i at . . p lx tline
-                : String n \ ( __name p )
-                : Expr k @ Expr { EStr ( __intern p n ) }
-                = e @ Expr { EIndex @ IndexExpr { e k at } }
+                : Expr k @ Expr { EStr \ ( __name_key p ) }
+                = e ( expr_link e @ Link { LIndex @ IndexLink { k at } } )
             }
             TLBracket → {
                 \ ( lex_next . p lx )
                 : Expr k \ ( __expr p )
                 : i at . . p lx tline
                 \ ( __need p @ Tok { TRBracket } `']'` )
-                = e @ Expr { EIndex @ IndexExpr { e k at } }
+                = e ( expr_link e @ Link { LIndex @ IndexLink { k at } } )
             }
             TColon → {
                 \ ( lex_next . p lx )
-                : String n \ ( __name p )
+                : ( Rc LStr ) n \ ( __name_key p )
                 : i at . . p lx tline
                 : ( Vec Expr ) args \ ( __args p )
-                = e @ Expr { EMethod @ MethodExpr { e ( __intern p n ) args at } }
+                = e ( expr_link e @ Link { LMethod @ MethodLink { n args at } } )
             }
             TLParen | TStr | TLBrace → {
                 : i at . . p lx tline
                 : ( Vec Expr ) args \ ( __args p )
-                = e @ Expr { ECall @ CallExpr { e args at } }
+                = e ( expr_link e @ Link { LCall @ CallLink { args at } } )
             }
             _ → { break }
         }
@@ -685,9 +682,8 @@ $ `fold.nu`
     ~ | ( __is p @ Tok { TDot } ) ( __is p @ Tok { TColon } ) {
         = method ( __is p @ Tok { TColon } )
         \ ( lex_next . p lx )
-        : String k \ ( __name p )
-        : Expr ke @ Expr { EStr ( __intern p k ) }
-        = target @ Expr { EIndex @ IndexExpr { target ke line } }
+        : Expr ke @ Expr { EStr \ ( __name_key p ) }
+        = target ( expr_link target @ Link { LIndex @ IndexLink { ke line } } )
         ? method { break } {}
     }
     \ ( __check_target p target )
@@ -733,8 +729,8 @@ $ `fold.nu`
 // A target of an assignment: a variable that may change, or an index.
 @ __check_target Parser p Expr e → !v String {
     : FnScope f ( __fn p )
+    ? ( expr_is_index e ) { ^ @ !v String { T 0 } } {}
     ?? e {
-        EIndex _x → { ^ @ !v String { T 0 } }
         ELocal id → {
             : VarInfo x ( vec_at [VarInfo] . f vars id )
             ^ ( __check_const p . x attrib . x name )
@@ -759,7 +755,7 @@ $ `fold.nu`
 @ __expr_stat inout Parser p i line → !Stat String {
     : Expr e \ ( __suffixed p )
     ? ! | ( __is p @ Tok { TAssign } ) ( __is p @ Tok { TComma } ) {
-        ? ! ?? e { ECall _x → T EMethod _x → T _ → F } { ^ ( __fail [Stat] p `syntax error` ) } {}
+        ? ! ( expr_is_call e ) { ^ ( __fail [Stat] p `syntax error` ) } {}
         ^ @ !Stat String { T @ Stat { SCall @ CallStat { e line } } }
     } {}
     : ( Vec Expr ) targets ( vec_new [Expr] )

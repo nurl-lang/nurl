@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4] — 2026-12-30
+
+### Fixed
+
+- **A chunk or a function that begins with `if true then` ended the process** (AGORA-2083), with `index out of bounds`: the first condition of an `if` that needed no code was looked for before the first instruction. Behind another `if` whose block is empty it moved that one's line, which a line hook saw.
+- **A long chain of operators, indexes or calls ended the process** (AGORA-2083), some 20 000 of them on the main thread's stack and far fewer on a small one, `load` of a stranger's text included: `a + a + …`, `a and a and …`, `a.b.b…`, `f()()…`. The parser made a tree of a chain that was as deep as the chain is long, and the compiler walked it by calls. A chain is a list now. 100 000 links compile in 0.02 s, as many as you like do.
+- A chain of more than 250 methods (`a:m():m()…`) or comparisons (`a == b == c…`) had `too many registers`. Each took a register of its own; the reference uses one.
+- An error about a value at the end of a long chain, `a.b.b….x.y` with `x` nil, ended the process while the message was made. (It ends the reference's, too.)
+
+### Performance
+
+- Compiling a script takes 1 % fewer instructions (the official test suite's files): a name that the chunk has met makes no new string, and a keyword is told by its first letter. A source of 11 MB takes 16 % more memory while it is compiled, 450 → 523 MB, for the list that each chain has.
+- `tests/scaling.sh` counts six more shapes.
+
 ## [0.1.3] — 2026-12-30
 
 ### Fixed
