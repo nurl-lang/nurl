@@ -268,7 +268,9 @@ profile of its own work: `tools/profile-nurlc.sh` compiles it with counters,
 has it compile itself and two programs, and compiles it again by the counts.
 It takes a quarter of an hour, and the compiler then runs 18 % fewer
 instructions on its own source and 13 to 16 % fewer on other programs. For a
-compiler of your own:
+compiler of your own, with LLVM 17 or later and its `llvm-profdata`
+(`tools/install-llvm.sh` installs both; an older clang takes no function of
+the runtime into a program, and `build.sh` leaves it no `runtime.hot.bc`):
 
 ```sh
 ./build.sh

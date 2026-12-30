@@ -1877,7 +1877,7 @@ $ `stdlib/core/slice.nu`
         } {
             ? == ( slice_byte pv ls ) 35 { = done T } {
                 ? started { ( string_push_char para 32 ) } {}
-                ( string_push_str para ( nurl_str_slice p ls - le ls ) )
+                ( string_push_window para pv ls - le ls )
                 = started T
                 ? > ( string_len para ) * cap 2 { = done T } {}
             }
@@ -2189,7 +2189,7 @@ $ `stdlib/core/slice.nu`
         : ~ i le ls
         ~ & < le n != ( slice_byte pv le ) 10 { = le + le 1 }
         ? > le ls {
-            : String row ( string_from ( nurl_str_slice p ls - le ls ) )
+            : String row ( string_from_slice pv ls - le ls )
             : String row_lc ( string_to_lower row )
             : i sc ( __ms_or_score2 ( string_data row_lc ) ( string_data row_lc ) terms stats )
             ? & > sc 0 | ! need_all >= ( vec_at [i] stats 0 ) usable {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.4] — 2026-12-30
+
+### Performance
+
+- **merges.txt is read in proportion to its size** (AGORA-2080). Each line measured all of the file before it: 16 seconds for 280,000 lines, 0.03 now.
+
 ## [0.7.3] — 2026-12-29
 
 ### Changed

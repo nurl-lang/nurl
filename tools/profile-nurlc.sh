@@ -27,9 +27,11 @@ command -v "$CLANG" >/dev/null || { echo "ERROR: $CLANG not found (tools/install
 PROFDATA="$(dirname "$(command -v "$CLANG")")/llvm-profdata"
 [[ -x "$PROFDATA" ]] || PROFDATA="$(command -v llvm-profdata)" || { echo "ERROR: llvm-profdata not found (tools/install-llvm.sh)" >&2; exit 1; }
 cd "$ROOT"
-for f in build/nurlc build/nurlc_self2.ll stdlib/runtime.hot.bc; do
+for f in build/nurlc build/nurlc_self2.ll; do
     [[ -f "$f" ]] || { echo "ERROR: $f missing — run ./build.sh first" >&2; exit 1; }
 done
+# (build.sh leaves none where clang cannot take the runtime's functions into a program)
+[[ -f stdlib/runtime.hot.bc ]] || { echo "ERROR: stdlib/runtime.hot.bc missing — run ./build.sh with the LLVM of tools/install-llvm.sh" >&2; exit 1; }
 export NURL_STDLIB="$ROOT"
 
 TMP="$(mktemp -d)"

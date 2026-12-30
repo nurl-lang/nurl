@@ -96,7 +96,7 @@ $ `src/api.nu`
 
 @ check i cases i seed → i {
     : Rng rng ( rng_seed seed )
-    : [ i styles [ i | CHAT_CHATML CHAT_GEMMA4 CHAT_MISTRAL CHAT_MUSE ]
+    : [i styles [i | CHAT_CHATML CHAT_GEMMA4 CHAT_MISTRAL CHAT_MUSE]
     : ~ i bad 0
     ~ style styles {
         : ( Vec String ) ws ( words style )

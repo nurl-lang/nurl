@@ -91,6 +91,12 @@ size_t strlen(const char *s) {
     measured += (size_t)(e - s) + 1;
     return (size_t)(e - s);
 }
+size_t strnlen(const char *s, size_t n) {
+    size_t k = 0;
+    while (k < n && s[k]) k++;
+    measured += k;
+    return k;
+}
 // (the system's random numbers, the same in every run: the key of a keyed hash
 // decides which names share a bucket, and so how many are compared)
 static void same_bytes(unsigned char *p, size_t n) {

@@ -304,10 +304,11 @@ $ `stdlib/core/char.nu`
 }
 
 // Return bytes [start, start+len); result is heap-allocated, NUL-terminated.
-// Clamps `start` and `len` into the actual string length — measured only as
-// far as start+len: a slice near the front of a long string costs the
-// slice, not the string (a whole-string strlen per slice made cutting a
-// buffer into its lines quadratic).
+// Clamps `start` and `len` into the actual string length, which it has to
+// measure as far as start+len: what is cut near the front of a long string
+// costs little, what lies far in costs all before it. A loop that cuts a text
+// into its lines or words has the text as a slice and takes string_from_slice,
+// which measures nothing.
 @ nurl_str_slice s str i start i n → s {
     : ~ i st start
     : ~ i k n
