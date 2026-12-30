@@ -35010,15 +35010,10 @@ inline @ st_nextv i st i v → i {
     ^ ( eng_summary_other name f )
 }
 
-// The summary of `name` for a question asked at the end of the module; -1 also
-// where the engine has walked nothing (a compile that a refusal ended, one body
-// asked about by itself).
-@ __eng_answers i name → i { ^ ? < g_fc_decl 0 -1 ( eng_summary_of name ) }
-
 // Does a call of `name` change what its argument `k` is or holds? The engine's
 // answer, once every body has been read.
 @ eng_changes_param i name i k → b {
-    : i sm ( __eng_answers name )
+    : i sm ( eng_summary_of name )
     ? < sm 0 { ^ F } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_EFFECTS ) {
@@ -35032,7 +35027,7 @@ inline @ st_nextv i st i v → i {
 
 // Does a call of `name` take its argument `k` over?
 @ eng_takes_param i name i k → b {
-    : i sm ( __eng_answers name )
+    : i sm ( eng_summary_of name )
     ? < sm 0 { ^ F } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_CONSUMES ) { ? == ( sm_at sm SM_CONSUMES e ) k { ^ T } {} = e + e 1 }
@@ -35052,7 +35047,7 @@ inline @ st_nextv i st i v → i {
 // Is what a call of `name` hands back, or a part of it, its argument `k` or
 // lent out of it? (Not what the argument holds: a copy of it holds that, too.)
 @ eng_lends_param i name i k → b {
-    : i sm ( __eng_answers name )
+    : i sm ( eng_summary_of name )
     ? < sm 0 { ^ T } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_LENDS ) {
