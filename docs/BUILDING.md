@@ -237,6 +237,11 @@ optimisation would add is there without one:
   nothing calls any more. A function of 200 lines of IR and more
   that has a loop and is called in none is `noinline`: its call costs nothing
   beside its body, with all of which its caller would be optimised again.
+- **A trait object's method is called by name** where the program makes objects
+  of that trait of four types at most. `( dyn Trait v )` is the one place that
+  makes one, so `nurlc` knows them all at the end. The call compares the vtable's
+  address with each instead of loading the method from it, and LLVM may put the
+  method in its place. With one type nothing is left to ask.
 - **The runtime's short functions are inlined.** An allocation that a
   freelist answers, a reference count, the release of a buffer and the
   questions about the CPU stand in `stdlib/runtime_hot.h`. `build.sh`
@@ -296,6 +301,12 @@ link joins them:
 - What a part has to itself is `internal` in it.
 - `nurlc` cuts the module near where the parts would be of one size, at the place
   that has the fewest calls across it.
+- The program's own file, with the instances of generics that it asks for, is one
+  more part, if it is no larger than the others.
+- A part says what its own code names and nothing else, so an edit changes the
+  part it is in, and the objects of all others come out of [the
+  cache](#the-caches). On four cores `examples/http_basic.nu` is built in 7 s, and
+  in 1.5 with another text in `main`; `packages/nurl-cert` in 42 s and 9.
 
 A program in parts runs as fast as one compiled whole (the rows of
 `bench/additional`: 1 % apart, less than their own spread) and is up to a tenth
@@ -312,10 +323,10 @@ Controls:
 | | |
 |---|---|
 | `NURL_SPLIT=0` | Never split: the smallest file. |
-| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
-| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
+| `NURL_SPLIT=N` | At most `N` parts, and the one of the program's own file (default: one per core, capped at 16). |
+| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, but for that one, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
 
-`nurlc` splits only as far as it can keep every part above the floor: a small
+`nurlc` splits only as far as it can keep every such part above the floor: a small
 module cut into parts runs measurably slower.
 
 Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,
@@ -325,7 +336,7 @@ with `--g`, because DWARF is a per-module metadata graph that a function's
 
 How the module is divided:
 
-- A function goes to one part. The other parts declare it.
+- A function goes to one part. The other parts that call it declare it.
 - A small function (up to 1600 bytes of IR) is also copied as `linkonce_odr`
   into each part that calls it, with its own small callees. ThinLTO's import
   cannot stand in for the copy: it maps an imported function's struct types
@@ -335,15 +346,18 @@ How the module is divided:
 - A `simd` function (spec §3.3b) stays in one part with its dispatcher, both
   clones and everything they call, because its callees must be inlined into
   the wide clone and vectorised there.
-- `private` globals follow the functions that name them. Module-level
-  globals are defined in part 0 and declared `external` in the rest. A
-  `linkonce_odr` global is replicated, because part 0 may discard one that
-  its own code does not use.
+- Everything else is in a part because something there names it: the types, the
+  `declare`s, the `private` globals and the `linkonce_odr` definitions, a copy in
+  each part that asks for them. A module-level global is defined in the first part
+  that names it and `external` in the others.
+- A private name that ends in a number (`@.str.7`) is counted in its part.
 
 A reference that lands in the wrong part is an unparseable module or an
 undefined symbol, never a silently wrong binary.
 `compiler/tests/split_equivalence.sh` rebuilds a varied corpus both ways in
-every `./build.sh` that runs the tests, and compares the programs.
+every `./build.sh` that runs the tests, and compares the programs;
+`compiler/tests/split_edits_ir.sh` edits a program and counts the parts that
+differ.
 
 Windows (`nurl.bat`) links a single module.
 
@@ -352,7 +366,7 @@ Windows (`nurl.bat`) links a single module.
 On native Linux, `nurl.sh` keeps caches under `~/.cache/nurl`, so a rebuild
 repeats only the work an edit touched:
 
-1. **The compile** (`objs/`). The object is keyed by the IR bytes and the
+1. **The compile** (`objs/`). The object is keyed by a SHA-256 of the IR and the
    flags, so a program or a part that an edit did not touch is a file copy. Entries
    unused for two weeks go, and the size is capped at `$NURL_OBJ_CACHE_MB`
    (default 2048), least recently used first, checked at most once an hour.

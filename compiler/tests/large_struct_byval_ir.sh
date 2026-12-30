@@ -64,9 +64,15 @@ hasnt "$WORK/lib.ll" 'byval(%Big)'                                 "and passes n
 # the same program split into parts (--split): a part that calls a
 # function another part defines declares it with the signature its
 # definition and its calls have — large parameters `ptr byval` — and a
-# function that keeps its aggregate is declared with it (AGORA-1278)
+# function that keeps its aggregate is declared with it (AGORA-1278). (A part
+# declares what it calls and has no copy of: the two are made too large for one.)
 mkdir -p "$WORK/sp"
-(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_total --split=4 --split-out="$WORK/sp/p" --split-min=1 "$SRC") \
+awk '/^@ (total|kept_total) / {
+    more = ": ~ i n 0"
+    for (k = 0; k < 90; k++) more = more " = n + * n 3 . b a0"
+    sub(/\{ \^ /, "{ " more " ^ + n ")
+} { print }' "$SRC" > "$WORK/sp/large.nu"
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" --keep=kept_total --split=4 --split-out="$WORK/sp/p" --split-min=1 "$WORK/sp/large.nu") \
     > "$WORK/sp.ll" 2> "$WORK/sp.err" \
     || { echo "large_struct_byval_ir: compiling $SRC with --split failed:"; cat "$WORK/sp.err"; exit 1; }
 cat "$WORK"/sp/p.*.ll > "$WORK/parts.ll" 2> /dev/null

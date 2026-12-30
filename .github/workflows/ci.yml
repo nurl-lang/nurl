@@ -974,7 +974,9 @@ jobs:
           ./build/sink-owned-split
 
       - name: Driver paths through split lowering
-        run: python3 tools/tests/test_driver_paths.py
+        run: |
+          python3 tools/tests/test_driver_paths.py
+          python3 tools/tests/test_driver_cache.py
 
       - name: A soname links where the loader's cache finds it (WSL's libcuda)
         run: python3 tools/tests/test_driver_soname_link.py
@@ -2375,7 +2377,7 @@ jobs:
         # the unikernel's no-process-exit standard, async_* catch a fiber
         # that leaks its stack mapping — they are simply part of the run.
         #
-        # Sharded round-robin over the sorted test names
+        # Sharded round-robin over the test names, slow ones first
         # (NURL_SAN_SHARD); the shards together are the whole corpus.
         env:
           NURL_SAN_SHARD: ${{ matrix.shard }}/6

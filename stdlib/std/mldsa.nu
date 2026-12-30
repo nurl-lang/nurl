@@ -266,7 +266,7 @@ $ `stdlib/core/rcbox.nu`
 // eight layers down to 256 constants. Multiplication in the NTT domain
 // is therefore an ordinary pointwise product, not a degree-1 basemul.
 
-@ __md_ntt * i32 r i off * i32 zetas → v {
+simd @ __md_ntt * i32 r i off * i32 zetas → v {
     : ~ i m 0
     : ~ i len 128
     ~ >= len 1 {
@@ -290,7 +290,7 @@ $ `stdlib/core/rcbox.nu`
 // The inverse transform, leaving the result in Montgomery domain.
 // f = 2^64 / 256 mod q = 41978 folds the 1/256 scaling and the
 // Montgomery factor into one final multiply.
-@ __md_invntt * i32 r i off * i32 zetas → v {
+simd @ __md_invntt * i32 r i off * i32 zetas → v {
     : ~ i m 256
     : ~ i len 1
     ~ < len 256 {

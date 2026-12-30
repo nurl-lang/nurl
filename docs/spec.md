@@ -519,12 +519,12 @@ inline @ mem_load * Interp it i ea i n i signed → i { ^ 0 }    // body elided
 pub inline @ lane i v i k → i { ^ & ( __lshr64 v * k 8 ) 255 }
 ```
 
-An inlined body is duplicated at every call site. nurlc rejects `inline`:
+On a generic function it is said of every instance
+(`inline @ pick [A] ( Vec A ) v i k → A { … }`).
 
-- **on a generic** — the prefix does not survive monomorphisation (as for
-  `simd`);
-- **together with `simd`** — `simd` replaces the function with a
-  CPU-dispatching stub, the opaque call `inline` asks to remove.
+An inlined body is duplicated at every call site. nurlc rejects `inline`
+**together with `simd`**: `simd` replaces the function with a
+CPU-dispatching stub, the opaque call `inline` asks to remove.
 
 A directly recursive `inline` function is accepted and compiles: LLVM
 inlines the non-recursive call sites and leaves the self-call alone.
