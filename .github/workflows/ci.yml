@@ -1306,6 +1306,26 @@ jobs:
         # every frame, which is the class of bug it exists to stop.
         run: ./tools/check_strict_arity.sh
 
+      - name: no `unsafe` that guards nothing
+        # An `unsafe` turns the ownership rules off for a whole body. nurlc
+        # warns about one whose body needs none of it; here it is an error
+        # over the first-party tree (packages/ in their own workflows).
+        # 15 s.
+        run: ./tools/check_idle_unsafe.sh
+
+      - name: the code the compiler does not check only shrinks
+        # `unsafe` and `raw` functions, the lines inside them, those with no
+        # `// SAFETY:` comment, `unsafe % Send` / `% Sync` promises: none may
+        # be more, in any area, than in the commit this change goes on.
+        # There is no list of numbers to keep up. 5 s.
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
+          # (A run started by hand goes on nothing: main is its bound.)
+          git fetch --no-tags --depth=1 origin "${base:-main}" || true
+          base="${base:-$(git rev-parse FETCH_HEAD)}"
+          python3 tools/tests/test_unsafe_ratchet.py
+          ./tools/unsafe_ratchet.py --against "$base"
+
       - name: runtime entries that may panic are known to journal elision
         # nurlc drops the panic journal's registration of a temporary when
         # nothing up to its release can panic, and which runtime entries can

@@ -8,7 +8,7 @@ $ `stdlib/core/string.nu`
 
 pub : H { ( Shared Impl ) ctl }
 
-unsafe pub @ H_share H h → H { ^ @ H { ( shared_clone [Impl] . h ctl ) } }
+pub @ H_share H h → H { ^ @ H { ( shared_clone [Impl] . h ctl ) } }
 
 unsafe pub @ h_new s name i n → H {
     ^ @ H { ( shared_new [Impl] @ Impl { ( string_from name ) n } ) }

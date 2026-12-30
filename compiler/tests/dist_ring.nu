@@ -35,7 +35,7 @@ $ `stdlib/dist/ring.nu`
     }
 }
 
-unsafe @ main → i {
+@ main → i {
     : ( Vec u ) a ( mkpk 10 )
     : ( Vec u ) b ( mkpk 80 )
     : ( Vec u ) c ( mkpk 150 )

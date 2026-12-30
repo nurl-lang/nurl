@@ -10,7 +10,7 @@
 // Expected output:
 //   null checks ok
 
-unsafe @ span * u from * u to → i {
+@ span * u from * u to → i {
     : ~ i n 0
     ? < from to { = n + n 1 } {}
     ? > to from { = n + n 1 } {}

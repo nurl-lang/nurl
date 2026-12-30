@@ -25,7 +25,7 @@ unsafe @ nodelay_of TcpConn c → i {
     ^ ? != b0 0 1 0
 }
 
-unsafe @ main → i {
+@ main → i {
     : i port 18977
     : TcpListener l ?? ( tcp_listen `127.0.0.1` port ) {
         T x → x

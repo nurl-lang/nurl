@@ -70,9 +70,9 @@ $ `stdlib/core/slice.nu`
 
 @ ap_sum ! ? AP Bad r → i { ^ ?? r { T o → ?? o { T x → + + . x a . x b . x c F → -1 } F _ → -2 } }
 
-unsafe @ ptr_none → !?*A Bad { ^ @ !?*A Bad { T @ ?*A { F } } }
+@ ptr_none → !?*A Bad { ^ @ !?*A Bad { T @ ?*A { F } } }
 
-unsafe @ ptr_is ! ? * A Bad r → i { ^ ?? r { T o → ?? o { T _ → 1 F → 0 } F _ → -2 } }
+@ ptr_is ! ? * A Bad r → i { ^ ?? r { T o → ?? o { T _ → 1 F → 0 } F _ → -2 } }
 
 @ yn b x → v { ( nurl_print ? x ` T` ` F` ) }
 
