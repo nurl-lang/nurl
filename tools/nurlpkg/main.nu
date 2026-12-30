@@ -35,6 +35,7 @@ $ `stdlib/std/cmp.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/process.nu`
+$ `stdlib/std/term.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/manifest.nu`
 $ `stdlib/ext/lockfile.nu`
@@ -1059,7 +1060,7 @@ Usage: nurlpkg login   (paste the token from the registry; kept in ~/.nurl/crede
     ( nurl_eprint ( string_data text ) ) ( nurl_eprintln `)` )
 }
 
-unsafe @ __update_candidate Manifest m Dep d → !String i {
+@ __update_candidate Manifest m Dep d → !String i {
     ? > ( string_len . d path ) 0 {
         : String mf ( string_clone . d path ) ( string_push_str mf `/nurl.toml` )
         : !Manifest ManifestErr mr ( manifest_load ( string_data mf ) )
@@ -1082,7 +1083,7 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
             : ~ String out ( string_new )
             : i selected ( regindex_select index `*` )
             ? >= selected 0 {
-                : IdxVersion version . ( vec_data [IdxVersion] . index versions ) selected
+                : IdxVersion version ( vec_at [IdxVersion] . index versions selected )
                 = out ( string_clone . version version )
             } {}
             ^ @ !String i { T out }
@@ -1897,15 +1898,14 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
 
 // The current import/install layout exposes one deps/<name> entry. A
 // same-name source conflict must be reported before either source writes it.
-unsafe @ __registry_layout_valid ( Vec LockPkg ) locked → b {
+@ __registry_layout_valid ( Vec LockPkg ) locked → b {
     : i n ( vec_len [LockPkg] locked )
-    : *LockPkg data ( vec_data [LockPkg] locked )
     : ~ i k 0
     ~ < k n {
-        : LockPkg a . data k
+        : LockPkg a ( vec_at [LockPkg] locked k )
         : ~ i j + k 1
         ~ < j n {
-            : LockPkg b . data j
+            : LockPkg b ( vec_at [LockPkg] locked j )
             ? & != 0 ( nurl_str_eq ( string_data . a name ) ( string_data . b name ) )
             == 0 ( nurl_str_eq ( string_data . a source ) ( string_data . b source ) ) {
                 ( nurl_eprint `nurlpkg: dependency name has multiple registry sources in the flat deps/ layout: ` )
@@ -2015,18 +2015,11 @@ unsafe @ __registry_layout_valid ( Vec LockPkg ) locked → b {
 
 // ── login / logout ───────────────────────────────────────────────
 
-// Read a secret from the terminal with echo off (termios on POSIX, console
-// mode on Windows; falls back to echoed input on WASI / when stdin isn't a
-// tty). The runtime prints the prompt to stderr and returns the entered
-// line with the trailing newline stripped. Same builtin packages/psql uses
-// for its password prompt.
-& `c` @ nurl_read_password s prompt → s
-
-unsafe @ __cmd_login → i {
+@ __cmd_login → i {
     : String reg ( __reg_default )
     ( nurl_print `Registry: ` ) ( nurl_print ( string_data reg ) ) ( nurl_print `\n` )
     // Hidden entry: the pasted token must not echo to the screen.
-    : String token ( string_from ( nurl_read_password `Paste a publish token (get one at <registry>/login): ` ) )
+    : String token ( term_read_password `Paste a publish token (get one at <registry>/login): ` )
     : ~ i rc 0
     ? == ( string_len token ) 0 {
         ( nurl_eprintln `nurlpkg: empty token; aborted` )
@@ -2131,7 +2124,7 @@ unsafe @ __cmd_login → i {
     ^ rc
 }
 
-unsafe @ __cmd_registry_info s name → i {
+@ __cmd_registry_info s name → i {
     : String reg ( __reg_default )
     : !RegIndex RegistryFetchErr response ( pkg_fetch_index ( string_data reg ) name )
     : ~ i rc 0
@@ -2141,7 +2134,7 @@ unsafe @ __cmd_registry_info s name → i {
             ( nurl_print ( string_data . idx name ) ) ( nurl_print `\nversions:\n` )
             : ~ i k 0
             ~ < k ( vec_len [IdxVersion] . idx versions ) {
-                : IdxVersion version . ( vec_data [IdxVersion] . idx versions ) k
+                : IdxVersion version ( vec_at [IdxVersion] . idx versions k )
                 ( nurl_print `  ` ) ( nurl_print ( string_data . version version ) )
                 ? . version yanked { ( nurl_print ` (yanked)` ) } {}
                 ( nurl_print `\n` ) = k + k 1
@@ -2626,11 +2619,11 @@ unsafe @ __cmd_registry_info s name → i {
 //
 // 0 = every requirement covers its local dep; 1 = refuse (message printed).
 // Validate local overrides before trusting their names or comparing registry code.
-unsafe @ __check_pathdep_req Manifest m → i {
+@ __check_pathdep_req Manifest m → i {
     : ~ i bad 0
     : ~ i di 0
     ~ < di ( vec_len [Dep] . m dependencies ) {
-        : Dep d . ( vec_data [Dep] . m dependencies ) di
+        : Dep d ( vec_at [Dep] . m dependencies di )
         ? ( dep_is_path d ) {
             ? ! ( dep_has_version d ) {
                 ( nurl_eprint `nurlpkg: path dependency has no registry version requirement: ` )
@@ -2689,14 +2682,14 @@ unsafe @ __check_pathdep_req Manifest m → i {
 
 // Local overrides must match verified registry code before publishing a parent.
 // Keep relative paths and the packer's ignore rules identical to compilation.
-unsafe @ __srcs_of s dir → !( Vec String ) PackErr {
+@ __srcs_of s dir → !( Vec String ) PackErr {
     ?? ( pkg_pack_list dir ) {
         F e → { ^ @ !( Vec String ) PackErr { F e } }
         T files → {
             : ( Vec String ) out ( vec_new [String] )
             : ~ i k 0
             ~ < k ( vec_len [String] files ) {
-                : String path . ( vec_data [String] files ) k
+                : String path ( vec_at [String] files k )
                 ? ( __packaged_source path ) { ( vec_push [String] out ( string_clone path ) ) } {}
                 = k + k 1
             }
@@ -2722,15 +2715,15 @@ unsafe @ __srcs_of s dir → !( Vec String ) PackErr {
 }
 
 // 0 = identical, 1 = source drift, 2 = comparison failed (already diagnosed).
-unsafe @ __compare_source_files s localdir s pubdir ( Vec String ) locals ( Vec String ) pubs → i {
+@ __compare_source_files s localdir s pubdir ( Vec String ) locals ( Vec String ) pubs → i {
     ? != ( vec_len [String] locals ) ( vec_len [String] pubs ) { ^ 1 } {}
     : ~ i k 0
     ~ < k ( vec_len [String] locals ) {
-        : String relative . ( vec_data [String] locals ) k
+        : String relative ( vec_at [String] locals k )
         : ~ b found F
         : ~ i j 0
         ~ < j ( vec_len [String] pubs ) {
-            ? ( string_eq relative . ( vec_data [String] pubs ) j ) { = found T } {}
+            ? ( string_eq relative ( vec_at [String] pubs j ) ) { = found T } {}
             = j + j 1
         }
         ? ! found { ^ 1 } {}
@@ -2809,7 +2802,7 @@ unsafe @ __compare_source_files s localdir s pubdir ( Vec String ) locals ( Vec 
     ^ result
 }
 
-unsafe @ __check_published_override Dep d Manifest local s reg → i {
+@ __check_published_override Dep d Manifest local s reg → i {
     : s name ( string_data . d name )
     : s version ( string_data . local version )
     : ~ i bad 1
@@ -2819,7 +2812,7 @@ unsafe @ __check_published_override Dep d Manifest local s reg → i {
             : ~ i hit -1
             : ~ i k 0
             ~ < k ( vec_len [IdxVersion] . index versions ) {
-                : IdxVersion entry . ( vec_data [IdxVersion] . index versions ) k
+                : IdxVersion entry ( vec_at [IdxVersion] . index versions k )
                 ? & ! . entry yanked != 0 ( nurl_str_eq ( string_data . entry version ) version ) { = hit k } {}
                 = k + k 1
             }
@@ -2829,7 +2822,7 @@ unsafe @ __check_published_override Dep d Manifest local s reg → i {
                 ( nurl_eprint ` in ` ) ( nurl_eprintln reg )
                 ( nurl_eprintln `nurlpkg: publish the dependency before publishing this package.` )
             } {
-                : IdxVersion entry . ( vec_data [IdxVersion] . index versions ) hit
+                : IdxVersion entry ( vec_at [IdxVersion] . index versions hit )
                 : i drift ( __dep_drifts reg name version ( string_data . entry checksum ) ( string_data . d path ) )
                 = bad ? == drift 0 0 1
                 ? == drift 1 {
@@ -2844,11 +2837,11 @@ unsafe @ __check_published_override Dep d Manifest local s reg → i {
     ^ bad
 }
 
-unsafe @ __check_pathdep_drift Manifest m s reg → i {
+@ __check_pathdep_drift Manifest m s reg → i {
     : ~ i bad 0
     : ~ i k 0
     ~ < k ( vec_len [Dep] . m dependencies ) {
-        : Dep d . ( vec_data [Dep] . m dependencies ) k
+        : Dep d ( vec_at [Dep] . m dependencies k )
         ? & ( dep_is_path d ) ( dep_has_version d ) {
             : String manifest ( path_join ( string_data . d path ) `nurl.toml` )
             ?? ( manifest_load ( string_data manifest ) ) {
@@ -3738,17 +3731,11 @@ unsafe @ __check_pathdep_drift Manifest m s reg → i {
 
 // True iff the golden file's bytes equal stdout[0..outlen).
 // (The capture's own length: an interior NUL in the output still counts.)
-unsafe @ __golden_match s goldp Output o → b {
-    : s out ( output_stdout o )
-    : i outlen ( output_stdout_len o )
-    : ~ b ok F
-    ?? ( read_file goldp ) {
-        T g → {
-            ? == ( string_len g ) outlen { = ok == ( memcmp ( string_data g ) out outlen ) 0 } {}
-        }
-        F _ → {}
+@ __golden_match s goldp Output o → b {
+    ^ ?? ( read_file_bytes goldp ) {
+        T g → ( slice_bytes_eq ( slice_from_vec [u] g ) ( output_stdout_bytes o ) )
+        F _ → F
     }
-    ^ ok
 }
 
 @ __test_workspace → !String IoErr {
@@ -4017,7 +4004,7 @@ unsafe @ __golden_match s goldp Output o → b {
 // won't compile or exits nonzero. Build driver as for `test` ($NURL_CC,
 // else a checkout's ./nurl.sh, else the installed nurl).
 
-unsafe @ __run_bench_one s src s driver s directory → i {
+@ __run_bench_one s src s driver s directory → i {
     : String name ( __test_basename src )
     : String bin ( path_join directory ( string_data name ) )
     : ( Vec s ) args ( vec_new [s] )
@@ -4034,8 +4021,7 @@ unsafe @ __run_bench_one s src s driver s directory → i {
         ? ( __is_windows ) { ( string_push_str bin `.exe` ) } {}
         ?? ( process_run0 ( string_data bin ) ) {
             T out → {
-                : i olen ( output_stdout_len out )
-                ? > olen 0 { : i _w ( write 1 # *u ( output_stdout out ) olen ) } {}
+                ( write_slice ( output_stdout_bytes out ) )
                 ? == ( output_exit_code out ) 0 { = result 0 } {}
                 ? != result 0 { ( nurl_eprint ( output_stderr out ) ) } {}
             }

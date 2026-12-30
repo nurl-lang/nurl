@@ -530,26 +530,16 @@ $ `stdlib/core/slice.nu`
     ^ n
 }
 
-// Fixed-window per-IP rate limiter for compile routes. State is a boxed
-// registry behind a module global (same shape as pptws' PptReg).
+// Fixed-window per-IP rate limiter for compile routes, its state behind one lock.
 : RlReg {
     ( Vec String ) ips
     ( Vec i ) wins  // window start, epoch ms
     ( Vec i ) cnts
-    Mutex lock
 }
-: ~ i g_rl_reg 0
 
-unsafe @ __rl_reg → *RlReg { ^ # *RlReg g_rl_reg }
+@ __rl_blank → ( Locked RlReg ) { ^ ( locked_new [RlReg] @ RlReg { ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) } ) }
 
-unsafe @ rl_install → v {
-    : *RlReg reg # *RlReg ( nurl_alloc Z RlReg )
-    = . reg ips ( vec_new [String] )
-    = . reg wins ( vec_new [i] )
-    = . reg cnts ( vec_new [i] )
-    = . reg lock ( mutex_new )
-    = g_rl_reg # i reg
-}
+: ( Locked RlReg ) g_rl_reg ( __rl_blank )
 
 // Two per-IP budgets: direct /build* posts are pure compile work (20/min
 // is generous for a human, hostile for a farm); POST /mcp carries whole
@@ -581,11 +571,12 @@ unsafe @ rl_install → v {
 // True when `key` (a class-prefixed client IP, e.g. "b:1.2.3.4") is
 // within its per-minute budget — and count the request. One coarse lock;
 // the section is a short vector scan.
-unsafe @ rl_allow s key i limit → b {
-    ? == g_rl_reg 0 { ^ T } {}
-    : *RlReg reg ( __rl_reg )
+@ rl_allow s key i limit → b {
+    ^ ( locked_apply [RlReg b] g_rl_reg \ inout RlReg reg → b { ^ ( __rl_check reg key limit ) } )
+}
+
+@ __rl_check inout RlReg reg s key i limit → b {
     : i now ( now_ms )
-    ( mutex_lock . reg lock )
     // Safety valve: an attacker cycling source IPs would otherwise grow
     // the table without bound. Reset wholesale past 4096 distinct IPs —
     // crude, but bounded memory beats precise bookkeeping here.
@@ -620,7 +611,6 @@ unsafe @ rl_allow s key i limit → b {
             ? >= cnt limit { = ok F } {}
         }
     }
-    ( mutex_unlock . reg lock )
     ^ ok
 }
 
@@ -4035,35 +4025,21 @@ i clang_rc s build_stdout s build_log → v {
 
 @ get_boot_secs → String { ^ ( env_var_or `NURL_UNIKERNEL_BOOT_SECS` `20` ) }
 
-// Last `[nurl-exit] N` in the console, -1 if the guest never exited.
-// nurl_str_find answers the FIRST hit, so the scan advances a borrowed
-// pointer past each one — the last hit wins, which matters because a
-// program's own output may legitimately contain the marker text.
-unsafe @ __uk_exit_code s log → i {
-    : ~ i best - 0 1
-    : ~ s cur log
-    : ~ b more T
-    ~ more {
-        : i at ( nurl_str_find cur `[nurl-exit] ` )
-        ? < at 0 { = more F } {
-            : s tail # s + # i cur + at 12
-            : ( Slice u ) tail_v ( slice_of_str tail )
-            : i tn ( nurl_str_len tail )
-            : ~ i v 0
-            : ~ i k 0
-            : ~ b digits F
-            : ~ b run T
-            ~ & run < k tn {
-                : i c ( slice_byte tail_v k )
-                ? & >= c 48 <= c 57 {
-                    = v + * v 10 - c 48
-                    = digits T
-                    = k + k 1
-                } { = run F }
-            }
-            ? digits { = best v } {}
-            = cur # s + # i cur + at 1
-        }
+// Last `[nurl-exit] N` in the console, -1 if the guest never exited. The last
+// hit wins, which matters because a program's own output may legitimately
+// contain the marker text.
+@ __uk_exit_code s log → i {
+    : ( Slice u ) v ( slice_of_str log )
+    : ( Slice u ) mark ( slice_of_str `[nurl-exit] ` )
+    : ~ i best -1
+    : ~ i at ( slice_find_bytes v 0 mark )
+    ~ >= at 0 {
+        : ~ i k + at ( slice_len [u] mark )
+        : i from k
+        : ~ i n 0
+        ~ & >= ( slice_byte v k ) 48 <= ( slice_byte v k ) 57 { = n + * n 10 - ( slice_byte v k ) 48 = k + k 1 }
+        ? > k from { = best n } {}
+        = at ( slice_find_bytes v from mark )
     }
     ^ best
 }
@@ -5493,33 +5469,13 @@ unsafe @ __uk_exit_code s log → i {
     ^ ? > n 0 n 1
 }
 
-// The gate lives behind a module global, the way the rate limiter and the
-// voice relay do, rather than as a `main` local: the middleware closure
-// escapes `main`'s frame, and a closure that escapes may not carry a
-// reference to a binding in the frame it escapes — the borrow checker
-// says so, correctly. One heap box, installed at boot.
-: SemBox { Semaphore s }
+// The gate is a module global rather than a `main` local, as the rate limiter
+// and the voice relay are: the middleware closure escapes `main`'s frame, and a
+// closure that escapes may not carry a reference to a binding in the frame it
+// escapes. Its handle synchronises itself.
+: Semaphore g_compile_gate ( __compile_gate0 )
 
-: ~ i g_compile_gate 0
-
-unsafe @ gate_install i slots → v {
-    : *SemBox b # *SemBox ( nurl_alloc Z SemBox )
-    = . b s ( sem_new slots )
-    = g_compile_gate # i b
-}
-
-unsafe @ __gate → Semaphore {
-    : *SemBox b # *SemBox g_compile_gate
-    ^ . b s
-}
-
-unsafe @ gate_free → v {
-    ? == g_compile_gate 0 { ^ v } {}
-    : *SemBox b # *SemBox g_compile_gate
-    ( sem_free . b s )
-    ( nurl_free # *u b )
-    = g_compile_gate 0
-}
+@ __compile_gate0 → Semaphore { ^ ( sem_new ( get_compile_slots ) ) }
 
 // A request that triggers a compile: POST /build* (native/wasm/win/mac/
 // target) or POST /mcp (the build_* MCP tools). GET /mcp is the light SSE
@@ -5597,7 +5553,7 @@ unsafe @ gate_free → v {
             ^ r429
         } {}
         ( sweep_output_dir )
-        : Semaphore gate ( __gate )
+        : Semaphore gate g_compile_gate
         ( sem_acquire gate )
         // The recover is not about turning a panic into a 500 — the
         // stdlib server already guarantees that. It is about the
@@ -5743,11 +5699,6 @@ unsafe @ gate_free → v {
             ( router_get r `/` \ HttpRequest req Params params → HttpResponse { ^ ( h_static req params ) } )
             ( router_get r `/*path` \ HttpRequest req Params params → HttpResponse { ^ ( h_static req params ) } )
 
-            // Compile-concurrency gate: bound how many `clang` compiles run
-            // at once so a wide worker pool can't OOM the container.
-            : i compile_slots ( get_compile_slots )
-            ( gate_install compile_slots )
-
             // Worker count is overridable so we can A/B test threading vs sequential.
             : String wkstr ( env_var_or `NURL_WORKERS` `16` )
             : i workers ?? ( int_parse ( string_data wkstr ) ) { T n → n F _ → 16 }
@@ -5780,9 +5731,8 @@ unsafe @ gate_free → v {
             ( nurl_print `/ (workers=` )
             ( nurl_print ( nurl_str_int workers ) )
             ( nurl_print `, compile_slots=` )
-            ( nurl_print ( nurl_str_int compile_slots ) )
+            ( nurl_print ( nurl_str_int ( get_compile_slots ) ) )
             ( nurl_print `, idle=5000ms)\n` )
-            ( rl_install )  // per-IP build rate limiter (M11)
             ( ppt_install )  // /pptws/<channel> WebSocket voice relay (upgrade hook)
             : i rc ( http_app_listen app `0.0.0.0` port )
             ^ rc
