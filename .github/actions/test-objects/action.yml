@@ -6,7 +6,7 @@ description: >-
   no longer fits is not found, and its program is compiled.
 inputs:
   kind:
-    description: "whose: linux, san, nolibc or freebsd"
+    description: "whose: linux, san, nolibc, freebsd or windows"
     required: true
   step:
     description: "'take' them, or 'keep' what this run took or made"
@@ -25,25 +25,28 @@ runs:
         path: build/test-objects
         key: test-objects-${{ inputs.kind }}-newest
         restore-keys: test-objects-${{ inputs.kind }}-
+        enableCrossOsArchive: true  # (saved on Linux, read on Windows too)
     - if: inputs.step == 'take'
       shell: bash
       run: |
         rm -rf build/test-objects/used; mkdir -p build/test-objects/used
-        echo "NURL_TEST_OBJECTS=$PWD/build/test-objects" >> "$GITHUB_ENV"
+        at="$PWD/build/test-objects"
+        if command -v cygpath >/dev/null; then at="$(cygpath -w "$at")"; fi
+        echo "NURL_TEST_OBJECTS=$at" >> "$GITHUB_ENV"
         echo "$(find build/test-objects -maxdepth 1 -type f | wc -l) objects"
     - if: inputs.step == 'keep' && github.event_name == 'merge_group'
       id: used
       shell: bash
       run: |
         cd build/test-objects
-        (cd used && find . -type f) > "$RUNNER_TEMP/used"
-        echo "$(wc -l < "$RUNNER_TEMP/used") used, of $(find . -maxdepth 1 -type f | wc -l)"
-        tar -cf "$RUNNER_TEMP/test-objects.tar" -T "$RUNNER_TEMP/used"
+        (cd used && find . -type f) > ../test-objects.used
+        echo "$(wc -l < ../test-objects.used) used, of $(find . -maxdepth 1 -type f | wc -l)"
+        tar -cf ../test-objects.tar -T ../test-objects.used
     - if: inputs.step == 'keep' && github.event_name == 'merge_group'
       uses: actions/upload-artifact@v7
       with:
         name: test-objects-${{ inputs.kind }}-${{ inputs.shard }}
-        path: ${{ runner.temp }}/test-objects.tar
+        path: build/test-objects.tar
         retention-days: 1
         overwrite: true
         if-no-files-found: error

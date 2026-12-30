@@ -2,9 +2,10 @@
 
 Audio for speech models: a WAV reader and writer for untrusted input,
 windowed-sinc resampling, whisper's log-mel spectrogram, an inverse STFT,
-energy-based voice activity detection, and an MP3 (Layer III) encoder.
+energy-based voice activity detection, and MP3 (Layer III) and AAC-LC
+encoders.
 
-**Status:** stable. **Requires:** NURL 0.73.0 or later.
+**Status:** stable. **Requires:** NURL 0.106.0 or later.
 
 ## Install
 
@@ -18,7 +19,7 @@ As a library:
 
 ```toml
 [dependencies]
-audio = "^0.9"
+audio = "^0.9.3"
 ```
 
 There is no single entry file; import the modules you use:
@@ -29,6 +30,7 @@ $ `deps/audio/src/resample.nu`
 $ `deps/audio/src/mel.nu`
 $ `deps/audio/src/vad.nu`
 $ `deps/audio/src/mp3.nu`
+$ `deps/audio/src/aac.nu`
 $ `deps/audio/src/istft.nu`
 ```
 
@@ -81,13 +83,14 @@ audio mel <file.wav> [-o FILE] [--mels N]     whisper log-mel (80 bands), raw f3
 audio mel <file.wav> --vocos [--mels N]       the vocos/torchaudio mel instead (100 bands, 24 kHz, 1024/256)
 audio vad <file.wav>                          speech segments in seconds, and the speech share
 audio mp3 <in.wav> <out.mp3> [--bitrate K]    MP3 at K kbit/s (default 128)
+audio aac <in.wav> <out.aac> [--bitrate K]    AAC-LC with ADTS headers at K kbit/s (default 80 a channel)
 audio tone <out.wav> [--rate HZ] [--seconds S] a 440 Hz + 1 kHz test signal
 ```
 
 `mel` and `vad` mix to mono and resample to 16 kHz first (`--vocos`: 24 kHz);
 whisper's `mel` covers the first 30 s, zero-padded or trimmed, while the
-`--vocos` mel covers the whole recording. `mp3` encodes the file at its own
-sample rate.
+`--vocos` mel covers the whole recording. `mp3` and `aac` encode the file at
+its own sample rate.
 
 ## API
 
@@ -97,6 +100,8 @@ sample rate.
 | --- | --- |
 | `( wav_read path )` | `!Wav String`: samples as f32 in [-1, 1], interleaved |
 | `( wav_parse bytes )` | `!Wav String`: the same from bytes in memory |
+| `( wav_open path )` | `!WavFile String`: the same to be read a piece at a time, for sound longer than memory should hold; `rate`, `channels` and `frames` say what it is |
+| `( wav_next file n )` | `!( Vec f ) String`: the next `n` samples of each channel, interleaved; fewer at the end, none after it |
 | `( wav_mono w )` | `( Vec f )`: the channels averaged |
 | `( wav_write path samples rate channels )` | `!v String`: 16-bit PCM |
 | `( wav_encode samples rate channels )` | `( Vec u )`: the 16-bit PCM file as bytes |
@@ -139,6 +144,35 @@ inverse of a centred STFT (`re` and `im` frames × `n_fft/2+1`); the result is
 
 `mp3.nu`: `( mp3_encode samples rate channels bitrate )` →
 `!( Vec u ) String`, samples f32 in [-1, 1], interleaved for stereo.
+
+`aac.nu`:
+
+| Call | Result |
+| --- | --- |
+| `( aac_encoder rate channels kbps )` | `!AacEncoder String`: 32000, 44100 or 48000 Hz, 1 or 2 channels, 32 to 160 kbit/s for each |
+| `( aac_push e samples out sizes )` | takes any number of samples in [-1, 1], interleaved; whole access units go to `out` (`( Vec u )`), the bytes of each to `sizes` (`( Vec i32 )`) |
+| `( aac_finish e out sizes )` | the units that are left; the units then hold every sample and the delay |
+| `( aac_config e )` | `( Vec u )`: the AudioSpecificConfig, as an MP4's `esds` wants it |
+| `( aac_delay e )` | `i`: samples a player drops at the start, 1024 |
+| `( aac_adts e size )` | `( Vec u )`: the 7-byte ADTS header that makes a unit of `size` bytes part of a bare `.aac` |
+
+A unit is 1024 samples of each channel.
+
+```nurl
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `deps/audio/src/aac.nu`
+
+// The size of a second of silence.
+@ silence → !i String {
+    : ~ AacEncoder e \ ( aac_encoder 48000 2 160 )
+    : ( Vec u ) units ( vec_new [u] )
+    : ( Vec i32 ) sizes ( vec_new [i32] )
+    ( aac_push e ( vec_zeroed [f] 96000 ) units sizes )
+    ( aac_finish e units sizes )
+    ^ @ !i String { T ( vec_len [u] units ) }
+}
+```
 
 A `VadStream` is a handle released by its last owner; `Wav`, segment lists
 and the encoder's output are plain values. `wav_free` and `vad_stream_free`
@@ -187,6 +221,16 @@ alias reduction, a step-size search that fills the frame, and Huffman coding
 of the big-values and count1 regions. A sample rate or bitrate the MPEG
 version does not allow is an error naming the allowed values.
 
+**AAC** is the Low Complexity profile. Each unit is one block of 1024 lines,
+or eight of 128 in up to four groups where a sound begins suddenly, sine
+windows on both. A band's noise is held below a threshold: 29 dB under the
+band itself, raised by its neighbours, never below the threshold in quiet.
+All bands are then given more or less noise together until the unit has its
+bits. Units vary around the bitrate within the decoder's buffer (6144 bits a
+channel); silence and very simple sounds take less than was asked for. What
+lies above a frequency that goes with the bitrate, 11 kHz at 32 kbit/s a
+channel to 22 kHz at 160, is left out.
+
 ## Limits
 
 - The voice activity detector reacts to loudness, not to voice: a door
@@ -195,6 +239,8 @@ version does not allow is an error naming the allowed values.
 - The MP3 encoder has no psychoacoustic model: no scalefactors (every band
   gets the same step size), long blocks only, no joint stereo, no variable
   bitrate.
+- The AAC encoder has no temporal noise shaping, no intensity stereo and no
+  noise substitution, and no HE-AAC for low bitrates.
 - `wav_write` and `wav_encode` write 16-bit PCM only.
 - The resampler works on whole buffers; there is no streaming resampler.
 
@@ -208,4 +254,6 @@ when `transformers` is importable, against `WhisperFeatureExtractor`;
 detection on synthetic bursts and on noise only; and MP3 output at all nine
 rates, mono and stereo, by walking the frame headers
 (`tests/mp3_frames.py`) and, when `ffmpeg` is installed, by decoding a file
-back and comparing waveforms. It needs `python3` with `numpy`.
+back and comparing waveforms. AAC has to be the same bytes however the
+samples were cut up; with `ffmpeg`, streams at all rates, channel counts and
+bitrates are decoded and held against what went in (`tests/aac_check.py`). It needs `python3` with `numpy`.

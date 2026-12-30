@@ -2499,14 +2499,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [linux, san, nolibc, freebsd]
+        kind: [linux, san, nolibc, freebsd, windows]
     steps:
       - name: The queue's run of this commit
         id: run
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ matrix.kind == 'windows' && 'windows-tests.yml' || 'ci.yml' }}
         run: |
-          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')"
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')"
           n=0
           [ -z "$id" ] || n="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" \
             --jq '[.artifacts[] | select(.name | startswith("test-objects-${{ matrix.kind }}-"))] | length')"
@@ -2534,6 +2535,7 @@ jobs:
         with:
           path: build/test-objects
           key: test-objects-${{ matrix.kind }}-${{ steps.all.outputs.sum }}
+          enableCrossOsArchive: true
 
   webdocs-build:
     name: web docs build (fumadocs)

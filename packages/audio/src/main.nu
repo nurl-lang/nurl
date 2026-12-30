@@ -6,6 +6,7 @@
 //   audio tone <out.wav> --rate 16000     a known signal, for tests
 //   audio vad <file.wav>                  where the speech is (and how much is not)
 //   audio mp3 <in.wav> <out.mp3> --bitrate 128    MPEG-1/2 Layer III
+//   audio aac <in.wav> <out.aac> --bitrate 160    AAC-LC, with ADTS headers
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
@@ -19,6 +20,7 @@ $ `mel.nu`
 $ `resample.nu`
 $ `vad.nu`
 $ `mp3.nu`
+$ `aac.nu`
 
 @ __say String m → v {
     ( nurl_print ( string_data m ) )
@@ -48,13 +50,30 @@ $ `mp3.nu`
     ^ rc
 }
 
+// A whole recording as a bare .aac: every access unit behind a header.
+@ __aac_file Wav w i kbps → !( Vec u ) String {
+    : ~ AacEncoder e \ ( aac_encoder . w rate . w channels kbps )
+    : ( Vec u ) units ( vec_new [u] )
+    : ( Vec i32 ) sizes ( vec_new [i32] )
+    ( aac_push e . w samples units sizes )
+    ( aac_finish e units sizes )
+    : ( Vec u ) out ( vec_with_cap [u] + ( vec_len [u] units ) * 7 ( vec_len [i32] sizes ) )
+    : ~ i at 0
+    ~ one sizes {
+        ( bytes_extend_bytes out ( aac_adts e # i one ) )
+        ( vec_extend_range [u] out units at # i one )
+        = at + at # i one
+    }
+    ^ @ !( Vec u ) String { T out }
+}
+
 @ main → i {
     : ArgParser p ( args_new `audio` `Read WAV audio, resample it, and compute the log-mel spectrogram speech models eat.` )
     ( args_opt p `output` 111 `FILE` `for mel: write the f32-LE spectrogram here` )
     ( args_opt p `rate` 0 `HZ` `for resample/tone: the target sample rate (default 16000)` )
     ( args_opt p `seconds` 0 `S` `for tone: length in seconds (default 1)` )
     ( args_opt p `mels` 0 `N` `for mel: how many mel bands (default 80; whisper large-v3 wants 128)` )
-    ( args_opt p `bitrate` 0 `KBPS` `for mp3: the constant bitrate in kbit/s (default 128)` )
+    ( args_opt p `bitrate` 0 `KBPS` `for mp3 (default 128) and aac (default 80 a channel): kbit/s` )
     ( args_flag p `vocos` 0 `for mel: the vocos/torchaudio mel (24 kHz, 1024/256, HTK, magnitude) instead of whisper's` )
     ( args_flag p `help` 104 `show this help` )
     ? ( args_parse_argv p ) {} {
@@ -64,11 +83,11 @@ $ `mp3.nu`
     ? ( args_present p `help` ) {
         : String u ( args_usage p )
         ( nurl_print ( string_data u ) )
-        ( nurl_print `\ncommands:\n  info <file.wav>\n  mel <file.wav> -o mel.f32\n  resample <in.wav> <out.wav> --rate 16000\n  mp3 <in.wav> <out.mp3> [--bitrate 128]\n  vad <file.wav>\n  tone <out.wav> [--rate N] [--seconds S]\n` )
+        ( nurl_print `\ncommands:\n  info <file.wav>\n  mel <file.wav> -o mel.f32\n  resample <in.wav> <out.wav> --rate 16000\n  mp3 <in.wav> <out.mp3> [--bitrate 128]\n  aac <in.wav> <out.aac> [--bitrate 160]\n  vad <file.wav>\n  tone <out.wav> [--rate N] [--seconds S]\n` )
         ^ 0
     } {}
     ? < ( args_positional_count p ) 2 {
-        ( nurl_eprintln `usage: audio <info|mel|resample|tone> <file> … (audio --help)` )
+        ( nurl_eprintln `usage: audio <info|mel|resample|vad|mp3|aac|tone> <file> … (audio --help)` )
         ^ 2
     } {}
     : ( Vec String ) pos ( args_positionals p )
@@ -216,6 +235,34 @@ $ `mp3.nu`
                         ( string_push_str m ` kbit/s → ` )
                         ( string_push_str m path2 )
                         ( __say m )
+                    }
+                    F e → {
+                        ( nurl_eprintln ( string_data e ) )
+                        = rc 1
+                    }
+                }
+            } {}
+            ? ( nurl_str_eq cmd `aac` ) {
+                : ~ i kbps * 80 . w channels
+                : String skb ( args_value_or p `bitrate` `` )
+                ?? ( string_to_int skb ) { T v → { = kbps v } F _ → {} }
+                ?? ( __aac_file w kbps ) {
+                    T bytes → {
+                        ?? ( write_file_bytes path2 bytes ) {
+                            T _ → {
+                                : String m ( string_from `aac — ` )
+                                ( string_push_int m ( vec_len [u] bytes ) )
+                                ( string_push_str m ` bytes at ` )
+                                ( string_push_int m kbps )
+                                ( string_push_str m ` kbit/s → ` )
+                                ( string_push_str m path2 )
+                                ( __say m )
+                            }
+                            F _ → {
+                                ( nurl_eprintln `audio: cannot write the aac` )
+                                = rc 1
+                            }
+                        }
                     }
                     F e → {
                         ( nurl_eprintln ( string_data e ) )

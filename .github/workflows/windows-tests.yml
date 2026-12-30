@@ -324,6 +324,11 @@ jobs:
         run: ./tools/install-llvm.ps1
         shell: pwsh
 
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: windows
+          step: take
+
       - name: build.bat (bootstrap fixed point + Windows golden corpus)
         # pwsh 7 is preinstalled on windows-latest, so build.bat runs
         # run_tests.ps1; a missing pwsh now exits non-zero by design.
@@ -331,6 +336,12 @@ jobs:
           NURL_TEST_SHARD: ${{ matrix.shard }}/3
         run: call build.bat
         shell: cmd
+
+      - uses: ./.github/actions/test-objects
+        with:
+          kind: windows
+          step: keep
+          shard: ${{ matrix.shard }}
 
   windows-installer:
     name: windows installer (get-nurl.ps1)

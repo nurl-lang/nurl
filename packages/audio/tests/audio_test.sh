@@ -11,6 +11,10 @@
 #  4. mp3: every sample rate the format has, mono and stereo, checked frame by
 #     frame — the headers have to tile the file exactly — and, when ffmpeg is
 #     installed, decoded back and compared with what went in
+#  5. aac: how samples are cut up on the way in changes nothing; and, with
+#     ffmpeg, streams at every rate, channel count and bitrate decode without a
+#     word, in step to the sample, tones and sudden sounds as they were
+#     (tests/aac_check.py)
 #
 #  Run from the package dir:  ./tests/audio_test.sh
 # ============================================================
@@ -28,13 +32,13 @@ PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 
-echo "[1/6] build"
+echo "[1/7] build"
 if ! $NURL src/main.nu "$WORK/audio" >/dev/null 2>"$WORK/build.err"; then
     echo "  build FAILED"; cat "$WORK/build.err"; exit 1
 fi
 A="$WORK/audio"
 
-echo "[2/6] WAV — round-trip, bit depths, and files that lie"
+echo "[2/7] WAV — round-trip, bit depths, and files that lie"
 "$A" tone "$WORK/tone.wav" --rate 16000 --seconds 1 >/dev/null 2>&1
 "$A" info "$WORK/tone.wav" | grep -q "16000 Hz, 1 ch, 16 bit, 16000 frames" \
     && ok "write → read round-trip (16 kHz mono 16-bit, 1 s)" \
@@ -83,8 +87,12 @@ for f in lie_size lie_rate lie_ch lie_bits truncated notriff; do
     fi
 done
 [ "$LIES" = "0" ] && ok "6 malformed files (2 GB data chunk, 0 Hz, 0 channels, 12-bit, truncated, not RIFF) are clean errors"
+if $NURL tests/wav_next_check.nu "$WORK/wav_next_check" >/dev/null 2>"$WORK/build.err"; then
+    "$WORK/wav_next_check" "$WORK"/tone.wav "$WORK"/d8.wav "$WORK"/d24.wav "$WORK"/f32.wav "$WORK"/lie_*.wav "$WORK"/truncated.wav "$WORK"/notriff.wav \
+        && ok "read a piece at a time every one of them is the same, or refused in the same words" || bad "wav_next"
+else bad "wav_next_check did not build"; tail -6 "$WORK/build.err"; fi
 
-echo "[3/6] resample — the thing linear interpolation gets wrong"
+echo "[3/7] resample — the thing linear interpolation gets wrong"
 python3 - "$WORK" <<'PYEOF'
 import sys, numpy as np, wave, struct
 W = sys.argv[1]; sr = 44100
@@ -112,7 +120,7 @@ assert lvl(3000) > -12, f"3 kHz lost: {lvl(3000):.1f} dB"
 assert lvl(4000) < -60, f"12 kHz aliased into 4 kHz at {lvl(4000):.1f} dB (linear interpolation would)"
 PYEOF
 
-echo "[4/6] mel — against numpy, and against Hugging Face when it is installed"
+echo "[4/7] mel — against numpy, and against Hugging Face when it is installed"
 python3 - "$WORK" <<'PYEOF'
 import sys, numpy as np, wave, struct
 W = sys.argv[1]; sr = 16000
@@ -173,7 +181,7 @@ d = np.abs(ours - hf).max()
 assert d < 1e-3, f"max|delta| vs HF = {d:.3e}"
 PYEOF
 
-echo "[5/6] VAD — does it find the speech, and only the speech"
+echo "[5/7] VAD — does it find the speech, and only the speech"
 # A signal whose speech regions are KNOWN: bursts at [2,5) and [8,11) over a
 # quiet room. The detector never sees the answer; the test does.
 python3 - "$WORK" <<'PYEOF'
@@ -201,7 +209,7 @@ python3 tests/vad_check.py "$WORK/vad.txt" \
     && ok "a recording that is only room noise has no speech in it (the floor is adaptive, not a fixed dB)" \
     || { bad "VAD on silence"; "$A" vad "$WORK/quiet.wav"; }
 
-echo "[6/6] mp3 — MPEG-1/2/2.5 Layer III, all nine rates, mono and stereo"
+echo "[6/7] mp3 — MPEG-1/2/2.5 Layer III, all nine rates, mono and stereo"
 python3 - "$WORK" <<'MP3GEN'
 import sys, wave, numpy as np
 W = sys.argv[1]
@@ -273,6 +281,32 @@ MP3SNR
     fi
 else
     echo "  SKIP ffmpeg is not installed — frame structure checked, audio not decoded"
+fi
+
+echo "[7/7] aac — AAC-LC, 32 to 48 kHz, mono and stereo"
+if $NURL tests/aac_push_check.nu "$WORK/aac_push_check" >/dev/null 2>"$WORK/build.err"; then
+    AAC_OK=1
+    for what in "mp3_48000_2 128" "mp3_44100_1 64" "mp3_32000_2 192"; do
+        "$WORK/aac_push_check" "$WORK/${what% *}.wav" "${what#* }" || { AAC_OK=0; echo "    differs: $what"; }
+    done
+    [ "$AAC_OK" = 1 ] && ok "pushed at once or in odd pieces, the units are the same bytes and as many as they should be" \
+        || bad "aac: pieces of samples"
+else
+    bad "aac_push_check did not build"; tail -6 "$WORK/build.err"
+fi
+"$A" aac "$WORK/mp3_24000_1.wav" "$WORK/bad.aac" 2>&1 | grep -q "sample rate" \
+    && "$A" aac "$WORK/mp3_48000_1.wav" "$WORK/bad.aac" --bitrate 256 2>&1 | grep -q "kbit/s for each channel" \
+    && ok "a sample rate or a bitrate it does not do is refused by name" \
+    || bad "aac: an impossible rate was accepted"
+if command -v ffmpeg >/dev/null 2>&1; then
+    python3 tests/aac_check.py "$A" "$WORK" > "$WORK/aac.txt" 2>&1
+    while read -r how what; do
+        case $how in ok) ok "aac $what" ;; FAIL) bad "aac $what" ;; esac
+    done < "$WORK/aac.txt"
+    # (it broke off where the last of its lines is missing)
+    grep -q "channels alike" "$WORK/aac.txt" || { bad "tests/aac_check.py"; tail -5 "$WORK/aac.txt"; }
+else
+    echo "  SKIP ffmpeg is not installed — the AAC is not decoded"
 fi
 
 echo "== audio tests: PASS=$PASS FAIL=$FAIL"
