@@ -109,13 +109,9 @@ unsafe @ vd_config_u8 VirtDev d i off → i {
     ^ & >> word * 8 & off 3 255
 }
 
-// Take the device off its queues for good: after the reset it touches none
-// of the memory it was handed.
-// SAFETY: the window (above).
-unsafe @ vd_stop inout VirtDev d → v {
-    ? . d ok { ( virtio_reset . d base ) } {}
-    = . d ok F
-}
+// Take the device off its queues for good: it is reset as its value is dropped,
+// and only then are the rings and buffers it was handed.
+@ vd_stop inout VirtDev d → v { = d ( vd_none ) }
 
 // ── the queues ──────────────────────────────────────────────────────
 
@@ -179,13 +175,17 @@ unsafe @ vd_take VirtDev d i q → ?i {
     ? ( __vd_has d q desc ) { ( virtq_free_chain . ( vec_at [VirtQueue] . d queues q ) ring desc ) } {}
 }
 
+// The bytes of buffer `desc`, to be written.
+// SAFETY: `desc` is one of the queue's (__vd_has); a Slice cannot move or resize it.
+unsafe @ __vd_bytes VirtQueue vq i desc → ( Slice u ) { ^ ( slice_from_vec [u] ( vec_at [( Vec u )] . vq bufs desc ) ) }
+
 // Copy `n` bytes of `src` from `off` to byte `at` of buffer `desc`. F, and
 // nothing is copied, where either range is not there.
 @ vd_fill VirtDev d i q i desc i at ( Vec u ) src i off i n → b {
     ? ! ( __vd_has d q desc ) { ^ F } {}
-    : ( Vec u ) buf ( vec_at [( Vec u )] . ( vec_at [VirtQueue] . d queues q ) bufs desc )
-    ? ! && ( __vd_range ( vec_len [u] buf ) at n ) ( __vd_range ( vec_len [u] src ) off n ) { ^ F } {}
-    ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] buf ) at n ) ( slice_window [u] ( slice_from_vec [u] src ) off n ) )
+    : ( Slice u ) buf ( __vd_bytes ( vec_at [VirtQueue] . d queues q ) desc )
+    ? ! && ( __vd_range ( slice_len [u] buf ) at n ) ( __vd_range ( vec_len [u] src ) off n ) { ^ F } {}
+    ( slice_copy [u] ( slice_window [u] buf at n ) ( slice_window [u] ( slice_from_vec [u] src ) off n ) )
     ^ T
 }
 
