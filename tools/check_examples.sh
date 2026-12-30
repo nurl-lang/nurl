@@ -13,7 +13,9 @@
 #  (the gameboy/c64 immutability-migration misses) and where
 #  missing-import landmines live. Linking and running are NOT
 #  exercised; that keeps the gate < ~1 min and free of network /
-#  display / device dependencies.
+#  display / device dependencies. The exception is an example that
+#  has tests of its own, examples/<name>/tests/*_test.nu: those
+#  are built and run.
 #
 #  The gate is wired into .github/workflows/ci.yml after
 #  ./build.sh, and can be run locally any time build/nurlc is
@@ -61,6 +63,21 @@ for f in examples/*.nu examples/*/*.nu bench/*.nu duo/*.nu nurlapi/*.nu; do
         cat /tmp/check_examples_err.$$
     fi
 done
+
+test_dir="$(mktemp -d)"
+for f in examples/*/tests/*_test.nu; do
+    [[ -f "$f" ]] || continue
+    if ./nurl.sh "$f" "$test_dir/t" > /tmp/check_examples_err.$$ 2>&1 &&
+        "$test_dir/t" >> /tmp/check_examples_err.$$ 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        failed_files+=("$f")
+        echo "── FAIL: $f ─────────────────────────────"
+        cat /tmp/check_examples_err.$$
+    fi
+done
+rm -rf "$test_dir"
 rm -f /tmp/check_examples_err.$$
 
 echo

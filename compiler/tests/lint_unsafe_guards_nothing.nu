@@ -22,6 +22,11 @@ unsafe @ generic [T] ( Vec T ) v → i { ^ ( vec_len [T] v ) }
 
 % Same Point { unsafe @ same Point a → b { ^ == . a x . a y } }
 
+: Plain [T] { T value }
+
+// Its name alone makes no hook of it.
+unsafe @ Plain_drop i x → i { ^ x }
+
 unsafe @ in_a_closure i n → i {
     : ( @ i i ) f \ i k → i { ^ * k 2 }
     ^ ( f n )
@@ -40,6 +45,11 @@ unsafe @ Held_drop sink Held h → v {}
 @ reads_it ( Vec i ) v → i { ^ ( vec_len [i] v ) }
 
 unsafe @ hands_a_field_to_a_writer Held h → v { ( fills_it . h items ) }
+
+unsafe @ a_closure_hands_a_field_to_a_writer Held h → v {
+    : ( @ v ) f \ → v { ( fills_it . h items ) }
+    ( f )
+}
 
 @ fills_it ( Vec i ) v → v { ( vec_push [i] v 1 ) }
 
@@ -100,6 +110,8 @@ unsafe @ calls_raw → i { ^ ( needs_n_below_ten 3 ) }
     : ~ Point p @ Point { 1 2 }
     : Held h ( held_new )
     ( hands_a_field_to_a_writer h )
+    ( a_closure_hands_a_field_to_a_writer h )
+    : i _p ( Plain_drop 1 )
     : ( HeldOf i ) _of ( held_of_new [i] )
     ^ + + + ( hands_a_field_to_a_reader h ) ( plain 1 ) ( forwards 8 ) + + ( generic [i] v ) ( in_a_closure 4 ) ? ( same p ) 1 0
 }

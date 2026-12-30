@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.4] — 2026-12-30
+
+### Changed
+
+- `st_tensor_ptr` says what makes it sound (`// SAFETY:`).
+
 ## [0.6.3] — 2026-12-23
 
 ### Performance

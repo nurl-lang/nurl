@@ -22722,11 +22722,18 @@ inline @ st_nextv i st i v → i {
 
 // The places that `path` below an argument `av` of type `t` is of, where the
 // path goes through a slice the argument holds: a slice is a view, so what lies
-// behind it is inside what it views, not inside the argument. Empty: the path
-// goes through none, or nothing says what it views. (check.py's behind_view)
-@ behind_view i av i t i path → i {
-    ? || || <= ( ep_len path ) 1 == t ET_NONE ! ( et_has_view t ET_NONE PATH_MAX ) { ^ 0 } {}
-    : i n ( view_step t path )
+// behind it is inside what it views, not inside the argument. So is a view
+// (`kind`) made of a slice that the path ends at, where the argument is of
+// views and numbers alone, `( slice_window . t text 0 4 )`: AGORA-2086. Empty:
+// the path goes through none, or nothing says what it views. (check.py's
+// behind_view)
+@ behind_view i av i t i path i kind → i {
+    ? || || == path 0 == t ET_NONE ! ( et_has_view t ET_NONE PATH_MAX ) { ^ 0 } {}
+    : ~ i n ( view_step t path )
+    ? && && == n 0 == kind LK_VIEW ( et_nodrop t ) {
+        : i ty ( eng_ty_at t path )
+        ? && != ty ET_NONE == ( et_kind ty ) EK_SLICE { = n ( ep_len path ) } {}
+    } {}
     ? == n 0 { ^ 0 } {}
     : i at ( ep_take path n )
     : i part ( held_sub ( av_held av ) at )
@@ -31908,7 +31915,7 @@ inline @ st_nextv i st i v → i {
                     } {
                         = held ( sq_union held ( held_from ( av_loans av ) dpath ) )
                         : i rop ( wv_at ops rk )
-                        : i behind ( behind_view av ? ( op_is_place rop ) ( eng_ty_of rop ) ET_NONE rpath )
+                        : i behind ( behind_view av ? ( op_is_place rop ) ( eng_ty_of rop ) ET_NONE rpath kind )
                         : ~ i bh 0
                         ~ < bh ( sq_len behind ) {
                             ( el_key4 TG_BV site + rk 4096 ( pl_make dpath ( sq_at behind bh ) ) )
@@ -32095,7 +32102,7 @@ inline @ st_nextv i st i v → i {
                             ( st_gone_add st ( pl_make ( pl_var ok ) lpath ) )
                             = part T
                         } {
-                            : i behind ( behind_view av ? ( op_is_place ok ) ( eng_ty_of ok ) ET_NONE lpath )
+                            : i behind ( behind_view av ? ( op_is_place ok ) ( eng_ty_of ok ) ET_NONE lpath lkind )
                             : ~ i bh 0
                             ~ < bh ( sq_len behind ) {
                                 : i q ( sq_at behind bh )
@@ -48603,7 +48610,7 @@ unsafe @ core_flush i syms → v {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osfield_n` ) )
     ( nurl_sym_def g_pending_impl `osfield_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `osfield#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker ) ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
 }
 
 // The rule's words for a fresh string given to a string global (gen_assign).
@@ -48621,7 +48628,7 @@ unsafe @ core_flush i syms → v {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osglob_n` ) )
     ( nurl_sym_def g_pending_impl `osglob_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `osglob#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` name ( nurl_str_cat4 ` ` ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker ) ) ` ` name ( nurl_str_cat4 ` ` ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
     ^ T
 }
 
@@ -60111,7 +60118,7 @@ unsafe @ bck_list_len i which → i {
                             : i __scl ( nurl_lex_col lex )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` __sk ) call_name )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` __sk ) __six )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker syms ) )
+                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker ) )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` __sk )
                             ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __sln ) `:` )
                             ( nurl_str_cat3 ( nurl_str_int __scl ) `: error: ` ( __sealed_msg __sv __swhat ) )
@@ -133786,10 +133793,14 @@ unsafe @ __lazy_scan → v {
     ? & != 0 g_unsafe_need ( seq ( nurl_sym_get g_unsafe_need key ) `1` ) { ^ 0 } {}
     ? != 0 ( nurl_str_ends key `_drop` ) {
         : s of ( nurl_str_slice key 0 - ( nurl_str_len key ) 5 )
-        ? || ( __libh_plain_is ( nurl_str_cat `%` of ) ) != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) { ^ 0 } {}
+        ? || ( __libh_plain_is ( nurl_str_cat `%` of ) )
+        & != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) != 0 ( nurl_sym_len2 g_generic_syms key `__gsrc` ) { ^ 0 } {}
     } {}
     : s pos ( nurl_sym_get g_unsafe_fns key )
     ? | ( bck_trusted_file ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) | != 0 ( nurl_str_starts pos `deps/` ) >= ( nurl_str_find pos `/deps/` ) 0 { ^ 0 } {}
+    ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
+    // (Who asks from here on, a closure in the body too: __unsafe_asker.)
+    ( nurl_sym_def g_unsafe_need `@` key )
     ^ 1
 }
 
@@ -133803,10 +133814,7 @@ unsafe @ __lazy_scan → v {
 
 // …and as it goes on a record that is settled at module end: who needs the
 // word if the answer is yes. `-`: nobody, the code is safe and refused.
-@ __unsafe_asker i syms → s {
-    ? != g_unsafe_ask 1 { ^ ( nurl_str_cat `-` `` ) } {}
-    ^ ( __unsafe_key ( nurl_sym_get syms `__fn_self_name__` ) )
-}
+@ __unsafe_asker → s { ^ ( nurl_str_cat ? == g_unsafe_ask 1 ( nurl_sym_get g_unsafe_need `@` ) `-` `` ) }
 
 // `asker` (__unsafe_asker) did need it. F: it is safe code, to be refused.
 @ __unsafe_needed s asker → b {
@@ -151378,7 +151386,11 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ( nurl_print `  %h = insertvalue ` ) ( nurl_print pl ) ( nurl_print ` zeroinitializer, ptr %p` ) ( nurl_print ( __one_ptr_path pt syms ) ) ( nurl_print `\n  call void @` )
         ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %h)\n` )
     } {
-        ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n  call void @` )
+        ( nurl_print `  %w = load ` ) ( nurl_print pl ) ( nurl_print `, ptr %p\n` )
+        // (a destructor that runs code may panic: the block is in the journal meanwhile,
+        // and its free takes it out)
+        ? ( __drop_runs_code pt ) { ( nurl_print `  call void @nurl_journal_push(i8* %p)\n` ) } {}
+        ( nurl_print `  call void @` )
         ( nurl_print drop ) ( nurl_print `(` ) ( nurl_print pl ) ( nurl_print ` %w)\n  call void @nurl_free(i8* %p)\n` )
     }
     ( nurl_print `  br label %x\nx:\n  ret void\n}\n` )
@@ -160561,17 +160573,22 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 // into its last caller, or never called, is gone without a link that sees the
 // whole program. Not for a module that is split (__sp_parts).
 : ~ b g_whole F
-// A module of so many bytes and more is split all the same, where the caller
-// lets it (--split=): one clang to a processor is then the faster build, though
-// what it makes is not the faster program (bench/additional/lib.nu, 3 MB, in four
-// parts: a tenth slower, and a quarter larger).
-: i WHOLE_MAX 1048576
+// A module of so many bytes and more is written in parts all the same, where the
+// caller lets it (--split=), a clang to a processor: each is machine code by itself
+// too, and a plain link joins them. What a part has to itself is `internal` in
+// it, and what it calls of another it has a copy of, where that is small
+// (SPLIT_REP_MAX) or marked `inline`. examples/find.nu, 0.8 MB, on four processors:
+// half of the time, the same size and speed.
+: i WHOLE_MAX 409600
+: i WHOLE_PART 163840  // …no part smaller than this
 : ~ b g_whole_on F  // …and that is how it is being written
+: ~ b g_ir_local F  // …the function that is being written is `internal`
 : ~ b g_wp_apart F  // …the function that is being written stays by itself (__wp_find_big)
 
 // Partitioned emission — see "Partitioned emission" below.
 : ~ i g_split_n 0  // parts requested; 0 = one module on stdout
 : ~ i g_split_max 0  // --split=N, the CEILING on the part count
+: i SPLIT_MIN 131072
 : ~ i g_split_min 131072  // --split-min=, the floor on a part's size
 : ~ s g_split_out ``  // --split-out= path prefix
 : ~ s g_split_name ``  // the part being written (for a write error)
@@ -160581,6 +160598,9 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 : ~ i g_split_priv 0  // symtab: private global name → the part that owns it
 : ~ i g_split_rep 0  // i64[n]: 1 when a small function may be copied into other parts
 : ~ i g_split_repmask 0  // i64[n]: bit k set when part k calls the small function (its copy goes there)
+: ~ i g_split_ext 0  // i64[n]: 1 when another part than its own names the function (--whole-program)
+: ~ i g_split_size 0  // i64[n]: the bytes of its code (__sp_code_bytes)
+: ~ i g_split_cost 0  // i64[n + 1]: what a cut before each function costs (__sp_find_cuts)
 : ~ i g_sp_rchg 0  // a pass of __sp_rep_scan set a new bit
 
 // A function this small (bytes of IR text, its name included) is copied
@@ -165052,6 +165072,30 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     = . mp b sv
 }
 
+// The function __jrnl_slot_elide is at, and whether its values are folded.
+: ~ i g_jrnl_fn_start 0
+: ~ i g_jrnl_fn_end 0
+: ~ b g_jrnl_folded F
+
+// Is the call whose `call ` ends at `cp`, on the line that ends at `e`, a release or a copy asked for under
+// a condition that folds to a constant no (`__dropif*`, `__nurl_cloneif_*`: `(i1 %r, …)`)? The
+// writer leaves such a release out and takes the value for its copy, so it runs nothing. (The
+// function's values are folded when a search first asks: most functions have no such call.)
+@ __jrnl_call_unmade i cp i e → b {
+    ? == 0 g_fold_flags { ^ F } {}
+    ? < ( __fold_find cp e ` @__` 4 1 ) 0 { ^ F } {}
+    : i dp ( __fold_find cp e `@__dropif` 9 0 )
+    : i np ? >= dp 0 dp ( __fold_find cp e `@__nurl_cloneif_` 16 0 )
+    ? < np 0 { ^ F } {}
+    : i lp ( __fold_find + cp np e `(i1 ` 4 0 )
+    ? < lp 0 { ^ F } {}
+    ? ! g_jrnl_folded {
+        = g_jrnl_folded T
+        ( __fold_know g_jrnl_fn_start g_jrnl_fn_end )
+    } {}
+    ^ ( __fold_arg_false + + + cp np lp 4 e )
+}
+
 // What line [p, e), not a push or a forget, is to __jrnl_slot_elide's
 // search: 5 a call that may panic, 3 a branch, 4 a `ret` / `unreachable`,
 // else 0.
@@ -165059,7 +165103,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     : i cr ( __fold_find p e ` call ` 6 1 )
     ? >= cr 0 {
         : i c ( __mp_callee + + p cr 6 e )
-        ? | == c -2 & >= c 0 != 0 ( nt_get g_mp c ) { ^ 5 } {}
+        ? | == c -2 & >= c 0 != 0 ( nt_get g_mp c ) { ^ ? ( __jrnl_call_unmade + + p cr 6 e ) 0 5 } {}
         ? & <= c -3 ( __mp_call_panics c ) { ^ 5 } {}
     } {}
     ? | ( __fold_at p `  br ` 5 ) ( __fold_at p `  switch ` 9 ) { ^ 3 } {}
@@ -165160,6 +165204,8 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     : s pp `  call void @nurl_journal_push_drop2(ptr `
     : s fp `  call void @nurl_journal_forget_slot(ptr `
     ? < ( ir_find st - en st pp ) 0 { ^ v } {}
+    = g_jrnl_fn_start st
+    = g_jrnl_fn_end en
     // Line starts: [k] line k's, [nl] one past the last line's end.
     : ~ i lcap + / - en st 32 2
     : NTab lst_own @ NTab { ( nt_new lcap ) }
@@ -165324,6 +165370,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         } {}
         = k + k 1
     }
+    ? g_jrnl_folded { ( __fold_reset ) = g_jrnl_folded F } {}
 }
 
 // Blank (as a comment) every elidable journal push of the live functions.
@@ -166493,10 +166540,9 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     ( __ir_write_range run en part )
 }
 
-@ __ir_fold_range i st i en i part → v {
-    ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
-        ( __vctl_write_range st en part ) ^ v
-    } {}
+// What the registers and flags of the function [st, en) are, as far as constants tell: kept
+// for the lines read next, till __fold_reset.
+@ __fold_know i st i en → v {
     // The first round reads the function's text and keeps what the rounds
     // after need (g_fold_rec); they read none of it again. The register
     // folds a round makes stay, and the loads it folds feed the next.
@@ -166527,6 +166573,13 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         = round + round 1
         = again & > ( __fold_settle_flags ) 0 < round 4
     }
+}
+
+@ __ir_fold_range i st i en i part → v {
+    ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
+        ( __vctl_write_range st en part ) ^ v
+    } {}
+    ( __fold_know st en )
     ? == g_fold_nt 0 { ( __vctl_write_range st en part ) ^ v } {}
     // The same lines again, from pass 1's ends (en: no newline).
     : ~ i p st
@@ -167108,8 +167161,9 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     }
 }
 
-// Function [st, en), `internal` unless it is `main` or exported by its name.
-@ __wp_write_function i st i en → v {
+// Function [st, en) into `part` (0: the module itself), `internal` unless it is
+// `main` or exported by its name.
+@ __wp_write_function i st i en i part → v {
     : i b + st 7
     : b odr ( __fold_at b `linkonce_odr ` 13 )
     : i at + + b ( __fold_find b en ` @` 2 1 ) 2
@@ -167117,9 +167171,11 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     ~ & < e en ( __dce_ident_byte ( __fold_byte e ) ) { = e + e 1 }
     : s nm ( ir_span at e )
     : b own | odr & == 0 ( nurl_sym_len g_fn_link_exports nm ) | != 0 ( nurl_str_starts nm `__` ) ( seq nm `_nurl_main` )
-    ? ! own { ( __ir_write_function st en 0 ) ^ v } {}
-    ( nurl_print `define internal ` )
-    ( __ir_write_function ? odr + b 13 b en 0 )
+    ? ! own { ( __ir_write_function st en part ) ^ v } {}
+    ( __ir_puts `define internal ` part )
+    = g_ir_local T
+    ( __ir_write_function ? odr + b 13 b en part )
+    = g_ir_local F
 }
 
 // What stands between two functions, [from, to): its globals `internal`.
@@ -167279,7 +167335,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
             ( __ir_puts ( __vctl_wrapper hd which == part 0 ) part )
             // (a copy for a split part comes as `linkonce_odr`: its caller
             // wrote that ahead of the header, `st` past `define `)
-            ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts ? g_whole_on `define internal ` `define linkonce_odr ` part ) } {}
+            ? ! ( __fold_at st `define ` 7 ) { ( __ir_puts ? g_ir_local `define internal ` `define linkonce_odr ` part ) } {}
             ( __ir_puts ( __vctl_body_head hd which ) part )
             ? != 0 g_sanitize_address { ( __ir_puts ( __san_attr ) part ) } {}
             ( __ir_puts attr part )
@@ -167477,8 +167533,10 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 // it the one-module path is also the FASTER build, because N clang
 // processes cost more to start than they save.
 @ __sp_parts i mlen → i {
-    ? | == 0 g_split_max & g_whole < mlen WHOLE_MAX { ^ 0 } {}
-    : i want / mlen g_split_min
+    // (A whole program, unless --split-min= says otherwise: WHOLE_MAX.)
+    : b own & g_whole == g_split_min SPLIT_MIN
+    ? | == 0 g_split_max & own < mlen WHOLE_MAX { ^ 0 } {}
+    : i want / mlen ? own WHOLE_PART g_split_min
     : ~ i n g_split_max
     ? < want n { = n want } {}
     ? < n 2 { ^ 0 } {}
@@ -167615,7 +167673,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         ? != 0 ( nt_get g_dce_live ei ) {
             ? g_whole_on {
                 = g_wp_apart != 0 ( nt_get g_wp_big ei )
-                ( __wp_write_function st en )
+                ( __wp_write_function st en 0 )
             } { ( __ir_write_function st en 0 ) }
         } {}
         = pos en
@@ -168232,7 +168290,7 @@ unsafe @ __sp_close → v {
         ? != 0 ( nt_get g_sp_pin fi ) {
             : i st ( nt_get g_dce_start fi )
             ? ! ( ir_is st `define linkonce_odr ` )
-            { = bytes + bytes - ( nt_get g_dce_end fi ) st } {}
+            { = bytes + bytes ( __sp_size fi ) } {}
         } {}
         = fi + fi 1
     }
@@ -168243,6 +168301,16 @@ unsafe @ __sp_close → v {
     ? != 0 g_sp_pin { ( nt_free g_sp_pin ) = g_sp_pin 0 } {}
     ? != 0 g_sp_pq { ( nt_free g_sp_pq ) = g_sp_pq 0 } {}
     = g_sp_pqn 0
+}
+
+// Does each part that calls the function get a copy of it: a small one, or one that has to be inlined? (A function whose registers are wider than those
+// that every x86-64 has is marked so for its callers' sake: they hand it over in
+// other places, once they are compiled for a CPU that has them.)
+@ __sp_copied i fi → b {
+    ? <= ( nt_get g_split_size fi ) SPLIT_REP_MAX { ^ T } {}
+    : i st ( nt_get g_dce_start fi )
+    : i en ( nt_get g_dce_end fi )
+    ^ >= ( ir_find st - ( __sp_line_end st en ) st `alwaysinline` ) 0
 }
 
 // Is the function in module bytes [st, en) a marked one's: a clone, or the
@@ -168285,7 +168353,13 @@ unsafe @ __sp_close → v {
     : ~ i fi 0
     ~ < fi n {
         : i pk ( nt_get g_split_part fi )
-        ? < pk g_split_n { ( __sp_rep_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) pk ) } {}
+        // (One that every part holds, `linkonce_odr`, calls in each of them.)
+        : ~ i k ? > pk g_split_n 0 pk
+        : i last ? > pk g_split_n - g_split_n 1 ? == pk g_split_n -1 pk
+        ~ <= k last {
+            ( __sp_rep_scan ( nt_get g_dce_start fi ) ( nt_get g_dce_end fi ) k )
+            = k + k 1
+        }
         = fi + fi 1
     }
     = g_sp_rchg 1
@@ -168303,6 +168377,135 @@ unsafe @ __sp_close → v {
             } {}
             = fi + fi 1
         }
+    }
+}
+
+// What a cut before each function costs, in g_split_cost: the bytes of the
+// functions that would have a caller on its other side. (LLVM knows more of a
+// function whose callers it sees: ext/csv.nu's table reader parses numbers for one
+// of them, and cut away from the others it kept the 20 KiB that does that in
+// programs that never ask.)
+@ __sp_find_cuts i n → v {
+    = g_split_cost ( nt_new + n 1 )
+    : i lo ( nt_new + n 1 )
+    : i hi ( nt_new + n 1 )
+    : ~ i fi 0
+    ~ < fi n { ( nt_set lo fi fi ) ( nt_set hi fi fi ) = fi + fi 1 }
+    = fi 0
+    ~ < fi n {
+        ? ( __sp_shared fi ) {
+            : i en ( nt_get g_dce_end fi )
+            : ~ i p ( nt_get g_dce_start fi )
+            ~ < p en {
+                : i at ( __fold_find p en `@` 1 0 )
+                ? < at 0 { = p en } {
+                    = p + + p at 1
+                    : i idx ( __sp_index_at p en )
+                    ? >= idx 0 {
+                        ? < fi ( nt_get lo idx ) { ( nt_set lo idx fi ) } {}
+                        ? > fi ( nt_get hi idx ) { ( nt_set hi idx fi ) } {}
+                    } {}
+                }
+            }
+        } {}
+        = fi + fi 1
+    }
+    // (Each function's bytes from behind the first of those places to the last.)
+    = fi 0
+    ~ < fi n {
+        ? ( __sp_shared fi ) {
+            : i st ( nt_get g_dce_start fi )
+            : i en ( nt_get g_dce_end fi )
+            ? ! ( __sp_copied fi ) {
+                : i a + ( nt_get lo fi ) 1
+                : i b2 + ( nt_get hi fi ) 1
+                ( nt_set g_split_cost a + ( nt_get g_split_cost a ) - en st )
+                ( nt_set g_split_cost b2 - ( nt_get g_split_cost b2 ) - en st )
+            } {}
+        } {}
+        = fi + fi 1
+    }
+    = fi 1
+    ~ <= fi n { ( nt_set g_split_cost fi + ( nt_get g_split_cost fi ) ( nt_get g_split_cost - fi 1 ) ) = fi + fi 1 }
+    ( nt_free lo )
+    ( nt_free hi )
+}
+
+// The function whose name begins at `p`, or -1.
+@ __sp_index_at i p i to → i {
+    ^ ( __sl_key_int g_dce_map p ( __sp_ident_end - p 1 to ) )
+}
+
+// The bytes of a function, as a part's share of the work: a whole program's as it
+// is written (__sp_code_bytes).
+@ __sp_size i fi → i {
+    ^ ? g_whole ( nt_get g_split_size fi ) - ( nt_get g_dce_end fi ) ( nt_get g_dce_start fi )
+}
+
+// Is the function one of those that the runs share out?
+@ __sp_shared i fi → b {
+    ? == 0 ( nt_get g_dce_live fi ) { ^ F } {}
+    ? != 0 g_sp_pin { ? != 0 ( nt_get g_sp_pin fi ) { ^ F } {} } {}
+    ^ ! ( __fold_at ( nt_get g_dce_start fi ) `define linkonce_odr ` 20 )
+}
+
+// Where the part that begins with function `from` ends: at the cheapest cut that
+// leaves it two thirds of `target` bytes at least and four thirds at the most.
+@ __sp_cut i n i from i target → i {
+    : ~ i best n
+    : ~ i cost 0
+    : ~ i acc 0
+    : ~ i fi from
+    ~ & < fi n <= * 3 acc * 4 target {
+        ? ( __sp_shared fi ) {
+            ? >= * 3 acc * 2 target {
+                : i c ( nt_get g_split_cost fi )
+                ? | == best n < c cost { = best fi = cost c } {}
+            } {}
+            = acc + acc ( __sp_size fi )
+        } {}
+        = fi + fi 1
+    }
+    // (One function, larger than all that: the part is that.)
+    ^ ? & == best n < fi n fi best
+}
+
+// Which functions a part has to itself: g_split_ext is 1 for those that the module
+// scope names, or another part - its own functions or its copies - with no copy
+// there, or that have one.
+@ __sp_find_ext i n i mlen → v {
+    = g_split_ext ( nt_new + n 1 )
+    : ~ i gap 0
+    : ~ i fi 0
+    ~ < fi n {
+        ( __sp_ext_scan gap ( nt_get g_dce_start fi ) -1 )
+        = gap ( nt_get g_dce_end fi )
+        ? != 0 ( nt_get g_split_repmask fi ) { ( nt_set g_split_ext fi 1 ) } {}
+        : i pk ( nt_get g_split_part fi )
+        ? != pk g_split_n {
+            // (Every part's bit; of 64, which --split= stops at, all there are.)
+            : i own ? < pk g_split_n << 1 pk ? < g_split_n 64 - << 1 g_split_n 1 -1
+            ( __sp_ext_scan ( nt_get g_dce_start fi ) gap | own ( nt_get g_split_repmask fi ) )
+        } {}
+        = fi + fi 1
+    }
+    ( __sp_ext_scan gap mlen -1 )
+}
+
+// …of the functions named in module bytes [from, to), which stand in the parts
+// `parts` (a bit each), those that are not in all of them.
+@ __sp_ext_scan i from i to i parts → v {
+    : ~ i p from
+    ~ < p to {
+        : i at ( __fold_find p to `@` 1 0 )
+        ? < at 0 { ^ } {}
+        = p + + p at 1
+        : i idx ( __sp_index_at p to )
+        ? >= idx 0 {
+            : i pk ( nt_get g_split_part idx )
+            : i there ? < pk g_split_n | << 1 pk ( nt_get g_split_repmask idx ) -1
+            ? != 0 & parts ^^ there -1 { ( nt_set g_split_ext idx 1 ) } {}
+        } {}
     }
 }
 
@@ -168362,6 +168565,12 @@ unsafe @ __sp_close → v {
     : ( Slice u ) mp ( ir_text )
     = g_split_n ( __sp_parts ( __sp_live_bytes n mlen ) )
     ? == 0 g_split_n { ^ v } {}
+    = g_split_size ( nt_new + n 1 )
+    : ~ i zi 0
+    ~ < zi n {
+        ? != 0 ( nt_get g_dce_live zi ) { ( nt_set g_split_size zi ( __sp_code_bytes ( nt_get g_dce_start zi ) ( nt_get g_dce_end zi ) ) ) } {}
+        = zi + zi 1
+    }
     // A simd function and everything it reaches go to the LAST part,
     // whole (see __sp_pin_simd); the runs below share out the rest.
     : ~ i pinned 0
@@ -168378,7 +168587,7 @@ unsafe @ __sp_close → v {
         ? & != 0 ( nt_get g_dce_live li ) ! ( ir_is ls `define linkonce_odr ` ) {
             : ~ i lp 0
             ? != 0 g_sp_pin { = lp ( nt_get g_sp_pin li ) } {}
-            ? == 0 lp { = shared + shared - ( nt_get g_dce_end li ) ls } {}
+            ? == 0 lp { = shared + shared ( __sp_size li ) } {}
         } {}
         = li + li 1
     }
@@ -168392,7 +168601,7 @@ unsafe @ __sp_close → v {
     ? > pinned / + shared pinned g_split_n {
         : ~ i k / shared g_split_min
         ? > k - g_split_n 1 { = k - g_split_n 1 } {}
-        ? < k 1 { = g_split_n 0 ( __sp_pin_free ) ^ v } {}
+        ? < k 1 { = g_split_n 0 ( __sp_pin_free ) ( nt_free g_split_size ) = g_split_size 0 ^ v } {}
         = g_split_n + k 1
         = run_parts k
         = extra 0
@@ -168421,10 +168630,14 @@ unsafe @ __sp_close → v {
     // taking it would overshoot the target by more than stopping short
     // does: a 1 MB function (gen_call) no longer rides on a part that was
     // nearly full.
+    // (A whole program's: at the best place near there, __sp_cut.)
+    ? g_whole { ( __sp_find_cuts n ) } {}
+    : ~ i cut 0  // …the first function of the next part
     : ~ i cur 0  // part being filled
     : ~ i acc 0  // bytes in it so far
     : ~ i rem shared  // bytes not yet placed
     : ~ i target ( __sp_target rem extra run_parts )
+    ? & g_whole > run_parts 1 { = cut ( __sp_cut n 0 target ) } {}
     : ~ i fi 0
     ~ < fi n {
         : i st ( nt_get g_dce_start fi )
@@ -168444,22 +168657,24 @@ unsafe @ __sp_close → v {
                     // small one is. Left to this part alone they stayed calls in all
                     // the others, and a program over checked slices ran 1.4 times
                     // slower for a `simd` function anywhere in it, AGORA-2003.)
-                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ? ( __sp_marked st en ) {} { ( nt_set g_split_rep fi 1 ) } } {}
+                    ? ( __sp_copied fi ) { ? ( __sp_marked st en ) {} { ( nt_set g_split_rep fi 1 ) } } {}
                 } {
-                    : i sz - en st
-                    ? & & > acc 0 < cur - run_parts 1 > - + acc sz target - target acc {
+                    : i sz ( __sp_size fi )
+                    ? & & > acc 0 < cur - run_parts 1 ? g_whole >= fi cut > - + acc sz target - target acc {
                         = cur + cur 1
                         = acc 0
                         = target ( __sp_target rem extra - run_parts cur )
+                        ? & g_whole < cur - run_parts 1 { = cut ( __sp_cut n fi target ) } {}
                     } {}
                     ( nt_set g_split_part fi cur )
-                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ( nt_set g_split_rep fi 1 ) } {}
+                    ? ( __sp_copied fi ) { ( nt_set g_split_rep fi 1 ) } {}
                     = acc + acc sz
                     = rem - rem sz
                     ( nt_set g_split_fill cur + ( nt_get g_split_fill cur ) - en st )
                 } } }
         = fi + fi 1
     }
+    ? g_whole { ( nt_free g_split_cost ) = g_split_cost 0 } {}
     ( __sp_pin_free )
     ( __sp_compact n cur simd_part pinned )
     ( __sp_rep_masks n )
@@ -168495,6 +168710,7 @@ unsafe @ __sp_close → v {
         {}
         = si + si 1
     }
+    ? g_whole { ( __wp_find_big n ) ( __sp_find_ext n mlen ) = g_whole_on T } {}
     // Write the parts.
     : ~ i k 0
     ~ < k g_split_n {
@@ -168507,10 +168723,16 @@ unsafe @ __sp_close → v {
             ( __sp_emit_gap pos st k )
             : i pk ( nt_get g_split_part ei )
             ? | == pk k == pk + g_split_n 1
-            { ( __ir_write_function st en 1 ) }
+            {
+                ? ! g_whole { ( __ir_write_function st en 1 ) } {
+                    = g_wp_apart != 0 ( nt_get g_wp_big ei )
+                    ? & == pk k == 0 ( nt_get g_split_ext ei ) { ( __wp_write_function st en 1 ) } { ( __ir_write_function st en 1 ) }
+                }
+            }
             { ? != pk g_split_n {
                     ? != 0 & ( nt_get g_split_repmask ei ) << 1 k {
                         // `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`
+                        = g_wp_apart F
                         ( __sp_puts `define linkonce_odr ` )
                         ( __ir_write_function + st 7 en 1 )
                     } { ( __sp_declare_fn st en ei ) }
@@ -168522,10 +168744,17 @@ unsafe @ __sp_close → v {
         ( __sp_close )
         = k + k 1
     }
+    ? g_whole {
+        ( nt_free g_wp_big ) = g_wp_big 0 = g_wp_apart F
+        ( nt_free g_split_ext ) = g_split_ext 0
+        = g_whole_on F
+    } {}
     ? != g_sp_bsvh 0 { ( nurl_sym_free g_sp_bsvh ) = g_sp_bsvh 0 } {}
     ( nt_free g_sp_bsvk )
     = g_sp_bsvk 0
     ( nt_free g_split_part )
+    ( nt_free g_split_size )
+    = g_split_size 0
     ( nt_free g_split_rep )
     ( nt_free g_split_repmask )
     ( nt_free g_split_fill )

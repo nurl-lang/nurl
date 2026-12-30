@@ -51,6 +51,16 @@ unsafe
         self.assertEqual(R.functions(src), [(1, 3, "one", False), (4, 1, "two", False), (4, 3, "three", False)])
         self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 2)
 
+    def test_no_space_is_needed(self):
+        src = "unsafe@f → v {}\nraw inline @g → v {}\nunsafe%Send H { @ x H h → i { ^ 1 } }\n( safe_unsafe@ x )\n"
+        self.assertEqual([f[2] for f in R.functions(src)], ["f", "g"])
+        self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 1)
+
+    def test_a_name_is_no_word(self):
+        src = "@ f i raw → i { ^ ( use raw@Pair{1} ) }\n@ g → i { ^ % a::unsafe%Send 2 }\n"
+        self.assertEqual(R.functions(src), [])
+        self.assertEqual(R.count({"stdlib/a.nu": src}), {})
+
     def test_a_string_is_no_comment(self):
         src = """: s note `some text
 // SAFETY: this is string data`
