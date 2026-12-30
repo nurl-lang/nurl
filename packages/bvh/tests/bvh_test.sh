@@ -10,7 +10,10 @@ else NURL="nurl"; fi
 WORK="$(mktemp -d -t bvh.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p deps
-for d in $(sed -n 's/^\([a-z0-9_-]*\) = { path = .*/\1/p' nurl.toml); do [ -e "deps/$d" ] || ln -s "../../$d" "deps/$d"; done
+# (what a dependency needs stands beside it, as nurlpkg installs it)
+link() { for d in $(sed -n 's/^\([a-z0-9_-]*\) = { path = .*/\1/p' "$1/nurl.toml"); do [ -e "deps/$d" ] || ln -s "../../$d" "deps/$d"; [ -n "${seen##* $d *}" ] && { seen="$seen$d "; link "../$d"; }; done; }
+seen=" "
+link .
 $NURL tests/check.nu "$WORK/check" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 "$WORK/check" || exit 1
 if NURL_SAN=1 $NURL tests/check.nu "$WORK/san" >/dev/null 2>&1; then
