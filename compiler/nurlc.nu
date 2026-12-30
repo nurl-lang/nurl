@@ -68674,23 +68674,26 @@ unsafe @ __sym_snapshot i syms s name → s {
                         } {}
                         ? & & pt0_is_opt_bool == 0 ( nurl_str_len scrut_own ) ( __nc_drop_ty pt0_eff ) {
                             : s __ncmop ( mem_udrop_ptr_of syms __arm_var )
+                            : s __iopl ( __iopay_place syms __arm_var match_scrut_field )
                             ? != 0 ( nurl_str_len __ncmop ) {
                                 ( mem_udrop_flag_set syms cg vp0 `0` )
                                 ( mem_udrop_link_alias syms vp0 __ncmop )
                                 = pv0_cursor T
                                 ( nurl_sym_def syms ( nurl_str_cat vp0 `__ostcur` ) `1` )
                             } {
-                                ? >= ( __param_index syms __arm_var ) 0 {
-                                    ( mem_udrop_flag_set syms cg vp0 `0` )
-                                    ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
-                                } {
-                                    // A name that owns nothing itself (an arm's
-                                    // payload, a view): the option is someone
-                                    // else's, its payload lent (agora #208).
-                                    ? ( is_ident_tok match_first_tt ) {
+                                ? != 0 ( nurl_str_len __iopl ) { ( __iopay_link syms cg vp0 __iopl __arm_var ) = pv0_cursor T } {
+                                    ? >= ( __param_index syms __arm_var ) 0 {
                                         ( mem_udrop_flag_set syms cg vp0 `0` )
-                                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__sborrow` ) `1` )
-                                    } {}
+                                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
+                                    } {
+                                        // A name that owns nothing itself (an arm's
+                                        // payload, a view): the option is someone
+                                        // else's, its payload lent (agora #208).
+                                        ? ( is_ident_tok match_first_tt ) {
+                                            ( mem_udrop_flag_set syms cg vp0 `0` )
+                                            ( nurl_sym_def syms ( nurl_str_cat vp0 `__sborrow` ) `1` )
+                                        } {}
+                                    }
                                 }
                             }
                         } {}
@@ -68754,7 +68757,8 @@ unsafe @ __sym_snapshot i syms s name → s {
                         ( __handle_drop_ensure pt0_reg )
                         ( mem_own_add_user_drop syms cg vp0 pt0_reg )
                         ( mem_udrop_flag_set syms cg vp0 `0` )
-                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
+                        : s __iopl ? || __pt0_ncauto ( __nc_held_ty pt0_eff ) ( __iopay_place syms __arm_var match_scrut_field ) ``
+                        ? != 0 ( nurl_str_len __iopl ) { ( __iopay_link syms cg vp0 __iopl __arm_var ) = pv0_cursor T } { ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) ) }
                     } {}
                     // …and one that cannot be copied, of an option nothing
                     // above owns here (a field's, a call's that lends it, a
@@ -74072,6 +74076,28 @@ unsafe @ __src_drop_comment_lines s text → s {
         ? != 0 ( nurl_sym_len2 syms w `__ioplace` ) { ^ ( nurl_str_cat w `` ) } {}
     }
     ^ ( nurl_str_cat `` `` )
+}
+
+// Where the option or the result `name`, an `inout` parameter matched whole, is kept: its
+// place in the caller, `` for any other. A payload with no copy that goes takes the
+// option's ownership with it, and the option is the caller's: its place is left empty,
+// as where the option goes itself. Left as it was, the function that gave the parameter
+// another value released the payload once more. (AGORA-2148)
+@ __iopay_place i syms s name s field → s {
+    ? || || == 0 ( nurl_str_len name ) != 0 ( nurl_str_len field ) ! ( seq ( nurl_sym_get2 syms name `__inout` ) `1` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat ( nurl_sym_get2 syms name `__ptr` ) `` )
+}
+
+// The payload binding `vp` of an arm of such a match is a cursor over that place `pp`.
+// (One that has no empty state keeps its payload, which is only lent to the arm.)
+@ __iopay_link i syms i cg s vp s pp s name → v {
+    ( mem_udrop_flag_set syms cg vp `0` )
+    : s t ( nurl_sym_get syms name )
+    : s ty ? != 0 ( nurl_str_ends t `*` ) ( nurl_str_slice t 0 - ( nurl_str_len t ) 1 ) ( nurl_str_cat t `` )
+    ? ! ( __place_empties ty ) { ( nurl_sym_def syms ( nurl_str_cat vp `__sborrow` ) `1` ) ^ } {}
+    ( __ioplace_note syms pp ty )
+    ( mem_udrop_link_alias syms vp pp )
+    ( nurl_sym_def syms ( nurl_str_cat vp `__ostcur` ) `1` )
 }
 
 // `ptr` is given the value of a join, some arm of which hands on that of such a
