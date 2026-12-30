@@ -396,8 +396,9 @@ What nurlc emits for `simd @ f`:
 | `@f.x86v3` | the same body, `"target-cpu"="x86-64-v3"` (AVX2 + BMI2 + FMA) |
 | `@f` | a dispatcher: one call to `nurl_cpu_x86_v3()`, one branch |
 
-Callers keep calling `f`. The CPU answer is resolved once, by a
-constructor, and cached; the dispatcher is a load, a test and a branch.
+Callers keep calling `f`. The CPU answer is resolved once, by the
+first call that asks, and cached; from then on the dispatcher is a load, a
+test and a branch.
 The binary therefore runs on a CPU without AVX2.
 
 In a marked function with a loop, each `Slice` parameter's facts go to
@@ -561,9 +562,9 @@ A function or method declaration may carry a leading `unsafe` prefix
   primitive that reads or writes as far as its caller says, takes a
   `FILE*` or a format string (`memmem`, `fwrite`, `fopen`, `printf`, …:
   the builtins marked raw in `stdlib/core/builtins.nu`);
-- call a standard-library function whose name begins with `__` (the
-  library's own machinery, which trusts the control blocks and buffers
-  it is handed), or one declared `raw` (§3.3e). Every other library
+- call a standard-library function declared `raw` (§3.3e). (One whose
+  name begins with `__` is private to its file, §3.2b: no program calls
+  it.) Every other library
   function is safe for every argument a program can pass — a short or
   empty buffer, a negative or huge offset, a count whose sum with an
   offset wraps — so a helper shared between library files that needs
@@ -2973,18 +2974,20 @@ docs/MEMORY.md §6.4.
 
 ### 10.1 Errors as the API
 
-Compiler errors and warnings are the primary user interface: a
+Compiler errors are the primary user interface: a
 grammar-legal shape that is almost certainly a mistake (a short operand,
 `^ a b`, a bare callable as a statement, a use after a move through a
-wrapper) is reported as an `error:` or `warning:` with a caret at the
-position and the fix in the message. Diagnostic text is UTF-8.
+wrapper) is reported as an `error:` with a caret at the
+position and the fix in the message. nurlc prints nothing about a program
+it accepts; `--lint` adds findings tagged `warning:`. Diagnostic text is
+UTF-8.
 
 ### 10.2 Diagnostic shape
 
 Every diagnostic carries:
 
 - A location prefix `file:line:col:`.
-- A severity tag — `error:`, `warning:`, or `note:`.
+- A severity tag — `error:`, `note:` or, under `--lint`, `warning:`.
 - A message naming the offending construct and pointing at a cure.
 - The source line text.
 - A caret line pointing at the column.
