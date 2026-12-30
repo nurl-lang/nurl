@@ -90077,7 +90077,7 @@ unsafe @ __bck_rows_drop → v {
     : ~ i n 0
     : ~ i start 0
     ~ < start len {
-        : i end ( _slice_index_byte txt start len 10 )
+        : i end ( __view_next txt start len 10 )
         ( bck_row_put n ( bck_xlate_row ( __view_span txt start end ) ) )
         = n + n 1
         = start + end 1
@@ -123808,6 +123808,15 @@ unsafe @ __view_keep ( Slice u ) v i a i b → s {
     ^ # s at
 }
 
+// Where the first byte `c` of [from, to) of `v` is, or `to`: one memchr.
+// SAFETY: both ends are held inside the view before anything is read.
+unsafe @ __view_next ( Slice u ) v i from i to i c → i {
+    ? | | < from 0 > to . v len >= from to { ^ to } {}
+    : i base # i . v data
+    : i hit # i ( memchr # *u + base from c - to from )
+    ^ ? == hit 0 to - hit base
+}
+
 // str_contains_word: true if 'word' appears as a whole word in space-separated 'list'.
 // Is `word` a whole word of the space-separated `list`?
 //
@@ -126228,7 +126237,7 @@ unsafe inline @ __ic_kept i k i f → s {
 // The interned word that starts at `pos` of `rest`; the
 // next one starts at g_ic_next.
 @ __ic_word ( Slice u ) rest i pos → s {
-    : i e ( _slice_index_byte rest pos . rest len 32 )
+    : i e ( __view_next rest pos . rest len 32 )
     = g_ic_next + e 1
     ^ ( __view_keep rest pos e )
 }
@@ -126257,8 +126266,8 @@ unsafe inline @ __ic_kept i k i f → s {
             } {}
             ( nt_set g_ic_off g_ic_n | << pos 8 IC_ALL_RULES )
             // Past fnm and pidx; cn fn aidx are kept.
-            = pos + ( _slice_index_byte rest pos rn 32 ) 1
-            = pos + ( _slice_index_byte rest pos rn 32 ) 1
+            = pos + ( __view_next rest pos rn 32 ) 1
+            = pos + ( __view_next rest pos rn 32 ) 1
             : i base * g_ic_n 3
             : ~ i f 0
             ~ < f 3 {
@@ -128363,13 +128372,13 @@ unsafe @ __tok_src_text i lex → s {
 
 @ __tb_mark → i { ^ g_tb_top }
 
+// `src` at the top of the text, and a space after it for `gap`.
 // SAFETY: g_tb_buf is the address of g_tb_cap bytes, only this function
 // changes the two, and it makes room for the whole of `src` first. A slice
 // knows its length; none is made of the buffer itself.
-unsafe @ __tb_put ( Slice u ) src → v {
+unsafe @ __tb_put ( Slice u ) src b gap → v {
     : i n . src len
-    ? <= n 0 { ^ v } {}
-    : i need + + g_tb_top n 1
+    : i need + + g_tb_top n 2
     ? > need g_tb_cap {
         : ~ i nc ? < g_tb_cap 4096 4096 g_tb_cap
         ~ < nc need { = nc * nc 2 }
@@ -128378,6 +128387,11 @@ unsafe @ __tb_put ( Slice u ) src → v {
     } {}
     ( memcpy # s + g_tb_buf g_tb_top # s . src data n )
     = g_tb_top + g_tb_top n
+    ? gap {
+        : *u p # *u # s g_tb_buf
+        = . p g_tb_top # u 32
+        = g_tb_top + g_tb_top 1
+    } {}
 }
 
 // The text from `mark` to the top, as a string of its own (the caller's
@@ -128395,12 +128409,11 @@ unsafe @ __tb_take i mark → s {
 // The current token's source text and the space after it.
 @ __tb_tok i lex → v {
     ? & == 3 ( lx_num lex + LX_CUR TF_VALID ) != ( nurl_lex_type lex ) TT_STR {
-        ( __tb_put ( slice_window [u] ( lx_src lex ) ( lx_num lex + LX_CUR TF_START ) ( lx_num lex + LX_CUR TF_VAL ) ) )
+        ( __tb_put ( slice_window [u] ( lx_src lex ) ( lx_num lex + LX_CUR TF_START ) ( lx_num lex + LX_CUR TF_VAL ) ) T )
     } {
         : s t ( __tok_src_text lex )
-        ( __tb_put ( slice_of_str t ) )
+        ( __tb_put ( slice_of_str t ) T )
     }
-    ( __tb_put ( slice_of_str ` ` ) )
 }
 
 // `nl` line breaks, then the spaces that put the current token at its
@@ -128408,12 +128421,12 @@ unsafe @ __tb_take i mark → s {
 @ __tb_pad i lex i nl → v {
     ? > nl 0 {
         ~ < ( nurl_str_len g_nl_buf ) nl { = g_nl_buf ( __keep ( nurl_str_cat3 g_nl_buf g_nl_buf `\n` ) ) }
-        ( __tb_put ( slice_prefix [u] ( slice_of_str g_nl_buf ) nl ) )
+        ( __tb_put ( slice_prefix [u] ( slice_of_str g_nl_buf ) nl ) F )
     } {}
     : i n - ( nurl_lex_col lex ) 1
     ? > n 0 {
         ~ < ( nurl_str_len g_sp_buf ) n { = g_sp_buf ( __keep ( nurl_str_cat3 g_sp_buf g_sp_buf ` ` ) ) }
-        ( __tb_put ( slice_prefix [u] ( slice_of_str g_sp_buf ) n ) )
+        ( __tb_put ( slice_prefix [u] ( slice_of_str g_sp_buf ) n ) F )
     } {}
 }
 
@@ -131820,7 +131833,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
         ? < cs 0 { = k n continue } {}
         : ~ i ls cs
         ~ & > ls 0 != ( slice_byte v - ls 1 ) 10 { = ls - ls 1 }
-        : i le ( _slice_index_byte v cs n 10 )
+        : i le ( __view_next v cs n 10 )
         : s nl ( __vcall_line ( __view_span v ls le ) )
         ? > ( nurl_str_len nl ) 0 {
             = out ( nurl_str_cat3 out ( __view_span v done ls ) nl )
@@ -131837,11 +131850,11 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
 @ __ha_has_wide s t → b {
     : ( Slice u ) v ( slice_of_str t )
     : i n . v len
-    : ~ i k ( _slice_index_byte v 0 n 60 )
+    : ~ i k ( __view_next v 0 n 60 )
     ~ < k n {
         : i d ( slice_byte v + k 1 )
         ? && | == d 52 == d 56 ( __bsv_at v + k 2 ` x i64>` ) { ^ T } {}
-        = k ( _slice_index_byte v + k 1 n 60 )
+        = k ( __view_next v + k 1 n 60 )
     }
     ^ F
 }
@@ -132502,7 +132515,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     : ~ i done 0
     : ~ i k 0
     ~ < k n {
-        : i at ( _slice_index_byte v k n 64 )
+        : i at ( __view_next v k n 64 )
         ? >= at n { = k n continue } {}
         : i st + at 1
         : ~ i e st
@@ -133218,7 +133231,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     : i n . p len
     : ~ i k from
     ~ < k n {
-        = k ( _slice_index_byte p k n 64 )
+        = k ( __view_next p k n 64 )
         ? && < + k 11 n ( __bsv_at p + k 1 `__nurl_fn.` ) {
             : i st + k 11
             : ~ i e st
@@ -151504,9 +151517,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
             || == 3 tv_v ( __no_colon sv st ? <= tve slen tve slen )
         }
         ? | hit == tt TT_EOF {
-            ( __tb_put ( slice_window [u] sv copied - st copied ) )
+            ( __tb_put ( slice_window [u] sv copied - st copied ) F )
             = copied st
-            ? hit { ( __tb_put pv ) } {}
+            ? hit { ( __tb_put pv F ) } {}
         } {}
         ? == tt TT_EOF { = more F } { ( nurl_lex_advance lx2 ) }
     }
@@ -151516,7 +151529,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
 }
 
 // No `:` in bytes [a, b) of `v`.
-@ __no_colon ( Slice u ) v i a i b → b { ^ >= ( _slice_index_byte v a b 58 ) b }
+@ __no_colon ( Slice u ) v i a i b → b { ^ >= ( __view_next v a b 58 ) b }
 
 // Mark the start byte of the current token (a field name) in `flags`.
 @ __ar_mark_cur i lx i flags → v {
@@ -154258,7 +154271,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ i done 0
     : ~ i k ei
     ~ < k n {
-        : i at ( _slice_index_byte v k n 64 )
+        : i at ( __view_next v k n 64 )
         ? >= at n { = k n continue } {}
         : i st + at 1
         : ~ i e st
@@ -155933,7 +155946,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? absolute { ( slice_put [u] op 0 # u 47 ) = w 1 } {}
     : ~ i i 0
     ~ < i n {
-        : i j ( _slice_index_byte pp i n 47 )
+        : i j ( __view_next pp i n 47 )
         : i clen - j i
         : b is_dot & == clen 1 == ( slice_byte pp i ) 46
         : b is_dotdot & & == clen 2 == ( slice_byte pp i ) 46 == ( slice_byte pp + i 1 ) 46
@@ -156495,7 +156508,7 @@ unsafe @ __body_end_key i lex i at → s {
             = p + p 1
         } {
             ? & == c 47 == ( slice_byte src + p 1 ) 47 {
-                = p ( _slice_index_byte src p len 10 )
+                = p ( __view_next src p len 10 )
             } {
                 ? == c 123 { = depth + depth 1 } {}
                 ? == c 125 { = depth - depth 1 } {}
@@ -166854,21 +166867,22 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 : ~ i g_tf_state 0  // i64[n]: 0 not yet written, 1 being written, 2 written
 : ~ i g_tf_map 0  // symtab: type name → k
 
-// Write type line `k` into the new module, after the types it names.
-@ __tf_emit ( Slice u ) m ( Vec u ) out i k → v {
+// Write type line `k` of module text `m` to the text put together apart,
+// after the types it names.
+@ __tf_emit ( Slice u ) m i k → v {
     ? != 0 ( nt_get g_tf_state k ) { ^ v } {}
     ( nt_set g_tf_state k 1 )
     : i en ( nt_get g_tf_en k )
-    : ~ i p ( _slice_index_byte m ( nt_get g_tf_body k ) en 37 )  // '%'
+    : ~ i p ( __view_next m ( nt_get g_tf_body k ) en 37 )  // '%'
     ~ < p en {
         : ~ i q + p 1
         ~ & < q en ( __dce_ident_byte ( slice_byte m q ) ) { = q + q 1 }
         : i dep ( nurl_sym_int g_tf_map ( ir_span + p 1 q ) )
-        ? >= dep 0 { ( __tf_emit m out dep ) } {}
-        = p ( _slice_index_byte m q en 37 )
+        ? >= dep 0 { ( __tf_emit m dep ) } {}
+        = p ( __view_next m q en 37 )
     }
-    : ~ i c ( nt_get g_tf_st k )
-    ~ < c en { ( vec_push [u] out # u ( slice_byte m c ) ) = c + c 1 }
+    : i st ( nt_get g_tf_st k )
+    ( __tb_put ( slice_window [u] m st - en st ) F )
     ( nt_set g_tf_state k 2 )
 }
 
@@ -166953,15 +166967,16 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     }
     ? > k 0 {
         // The type lines, in their emission order (dependencies first),
-        // into a Vec of their own: each is emitted once (g_tf_state),
+        // put together apart (__tb_put): each is emitted once (g_tf_state),
         // so they come to `tl` bytes.
         : ~ i tl 0
         : ~ i ti 0
         ~ < ti k { = tl + tl - ( nt_get g_tf_en ti ) ( nt_get g_tf_st ti ) = ti + ti 1 }
-        : ( Vec u ) types ( vec_with_cap [u] tl )
+        : i mark ( __tb_mark )
         : ( Slice u ) m ( ir_text )
         = ti 0
-        ~ < ti k { ( __tf_emit m types ti ) = ti + ti 1 }
+        ~ < ti k { ( __tf_emit m ti ) = ti + ti 1 }
+        : s types ( __tb_take mark )
         // A banner comment stays first.
         : i head ? == ( slice_byte m 0 ) 59 ( __tf_eol 0 ) 0
         // Then everything else, in its order, without the type lines:
@@ -166986,7 +167001,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
             ( ir_move head dend - from head )
         } {}
         // …and the type lines between the banner and the rest.
-        ( slice_copy [u] ( slice_window [u] m head tl ) ( slice_from_vec [u] types ) )
+        ( slice_copy [u] ( slice_window [u] m head tl ) ( slice_of_str types ) )
     } {}
     ( nt_free g_tf_st )
     ( nt_free g_tf_en )
