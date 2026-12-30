@@ -96,6 +96,22 @@ unsafe @ waits inout Tally t → v {
     : i _b ( close # i32 in )
 }
 
+// A camera's frame, whose size is the driver's word, is never read or
+// written past its end.
+@ converts inout Tally t → v {
+    : ( Vec u ) grey ( vec_zeroed [u] 8 )
+    : ~ i k 0
+    ~ < k 8 { ( vec_put [u] grey k # u ? == 0 % k 2 235 128 ) = k + k 1 }  // white
+    : ( Vec u ) rgb ( vec_zeroed [u] 12 )
+    : ( Slice u ) src ( slice_from_vec [u] grey )
+    : ( Slice u ) dst ( slice_from_vec [u] rgb )
+    ( check t ! ( yuyv_rgb ( slice_prefix [u] src 7 ) 4 dst ) `a frame that is too short is refused` )
+    ( check t ! ( yuyv_rgb src 4 ( slice_prefix [u] dst 11 ) ) `and one there is no room for` )
+    ( check t ! ( yuyv_rgb src -4 dst ) `and one of no size` )
+    ( check t & == 0 # i ( vec_at [u] rgb 0 ) ( yuyv_rgb src 4 dst ) `a whole one is converted` )
+    ( check t & == 255 # i ( vec_at [u] rgb 0 ) == 255 # i ( vec_at [u] rgb 11 ) `to the last pixel` )
+}
+
 @ main → i {
     : s dir ( nurl_argv 1 )
     : ~ Tally t @ Tally { 0 }
@@ -111,6 +127,7 @@ unsafe @ waits inout Tally t → v {
     ( check t ?? ( keep_open ( string_data avi ) 32 24 ) { T _ → F F _ → T } `AVI has no times of its own and is refused` )
     : String capitals ( path_join dir `SEG.AVI` )
     ( check t ?? ( keep_open ( string_data capitals ) 32 24 ) { T _ → F F _ → T } `in capitals too` )
+    ( converts t )
     ? ( cam_here ) { ( waits t ) } { ( nurl_print `NOT RUN the wait for a camera: this system has no V4L2\n` ) }
     ( check t ?? ( keep_open `` 32 24 ) { T _ → T F _ → F } `without --out nothing is kept` )
     ^ ? == . t bad 0 0 1

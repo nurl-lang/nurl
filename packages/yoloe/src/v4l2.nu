@@ -18,6 +18,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 // open / close / mmap / munmap come from the stdlib, which has the
 // REAL C prototypes (`int open(const char *, int, ...)` and friends).
 // This file used to restate them with `i` where C says `int`, which is
@@ -32,18 +33,34 @@ $ `stdlib/ext/env.nu`
 // function, which the compiler now rejects rather than miscompiling.
 & `c` @ ioctl i32 fd i req ... → i32
 
-& `c` @ nurl_peek_i32 in *u base i idx → i32
+// A camera's descriptor, -1 for none. Its drop stops the stream and closes it.
+: CamFd { i fd }
 
-& `c` @ nurl_poke_i32 *u base i idx i32 val → v
+% Drop CamFd {
+    @ drop CamFd c → v {
+        ? < . c fd 0 { ^ v } {}
+        : b _r ( __cam_req . c fd ( __VIDIOC_STREAMOFF ) ( __cam_words 4 0 ( __BUF_TYPE_CAPTURE ) ) )
+        ( close . c fd )
+    }
+}
 
-// A streaming webcam: fd, frame geometry, and the mmap'd buffer ring. One
-// holder owns it; its drop stops the stream, unmaps the ring and closes
-// the fd.
-: Camera { i fd i w i h i nbuf ( Vec i ) bufptr ( Vec i ) buflen i ok }
+// A capture buffer: memory the driver shares with this process, empty when
+// there is none.
+raw : CamBuf { ( Slice u ) bytes }
 
-% Drop Camera { @ drop Camera c → v { ( __cam_release c ) } }
+% Drop CamBuf {
+    // SAFETY: the bytes are one mapping, which __cam_map made for this owner,
+    // and whoever looks at them borrows the CamBuf.
+    unsafe @ drop CamBuf b → v {
+        : i n ( slice_len [u] . b bytes )
+        ? > n 0 { ( munmap ( slice_data [u] . b bytes ) n ) } {}
+    }
+}
 
-@ __cam_new Camera c → Camera { ^ c }
+// A streaming webcam: descriptor, frame geometry, and the mmap'd buffer
+// ring. One holder owns it; its drop stops the stream, closes the
+// descriptor and unmaps the ring.
+: Camera { CamFd fd i w i h ( Vec CamBuf ) ring b ok }
 
 @ __O_RDWR → i { ^ 2 }
 
@@ -65,85 +82,99 @@ $ `stdlib/ext/env.nu`
 
 @ __MAP_SHARED → i { ^ 1 }
 
-// Zero a request buffer for its next use.
-@ __zero ( Vec u ) b → v {
-    : ~ i k 0
-    ~ < k ( vec_len [u] b ) { ( vec_set [u] b k 0 ) = k + k 1 }
+// A request's struct of n bytes, zero but for the 32-bit word at `at`.
+@ __cam_words i n i at i x → ( Vec u ) {
+    : ( Vec u ) out ( vec_zeroed [u] n )
+    ( __cam_put out at x )
+    ^ out
 }
 
+@ __cam_put ( Vec u ) arg i at i x → v { ( slice_put_u32_le ( slice_from_vec [u] arg ) at x ) }
+
+@ __cam_get ( Vec u ) arg i at → i { ^ ( slice_u32_le ( slice_from_vec [u] arg ) at ) }
+
+// a v4l2_buffer for buffer `k` of the ring
+@ __cam_buffer i k → ( Vec u ) {
+    : ( Vec u ) arg ( __cam_words 88 0 k )  // index @0
+    ( __cam_put arg 4 ( __BUF_TYPE_CAPTURE ) )  // type @4
+    ( __cam_put arg 60 ( __MEMORY_MMAP ) )  // memory @60
+    ^ arg
+}
+
+// One of the requests above; F when the driver refuses it, or `arg` is not
+// what it takes.
+// SAFETY: a request says how large its struct is (bits 16 to 29), and `arg`
+// has that size. A struct for a capture buffer in mapped memory has no
+// address in it for the driver to follow, and one for anything else is refused.
+unsafe @ __cam_req i fd i req ( Vec u ) arg → b {
+    : i n ( vec_len [u] arg )
+    ? | != & >> req 8 255 86 != & >> req 16 16383 n { ^ F } {}
+    ? & | == n 208 == n 4 != ( __cam_get arg 0 ) ( __BUF_TYPE_CAPTURE ) { ^ F } {}
+    ? & | == n 20 == n 88 != ( __cam_get arg 4 ) ( __BUF_TYPE_CAPTURE ) { ^ F } {}
+    ? & == n 88 != ( __cam_get arg 60 ) ( __MEMORY_MMAP ) { ^ F } {}
+    ? ! | | == n 4 == n 20 | == n 88 == n 208 { ^ F } {}
+    ^ >= # i ( ioctl # i32 fd req ( vec_data [u] arg ) ) 0
+}
+
+// `len` bytes of the camera's memory at `off`, 0 bytes when it cannot be had.
+// SAFETY: a new mapping, wherever the system puts it.
+unsafe @ __cam_map i fd i len i off → CamBuf {
+    ? <= len 0 { ^ @ CamBuf { ( slice_empty [u] ) } } {}
+    : *u m ( mmap # *u 0 len # i32 ( __PROT_RW ) # i32 ( __MAP_SHARED ) # i32 fd off )
+    ? | == # i m 0 == # i m -1 { ^ @ CamBuf { ( slice_empty [u] ) } } {}
+    ^ @ CamBuf { ( slice_from_raw [u] m len ) }
+}
+
+@ __cam_none i w i h → Camera { ^ @ Camera { @ CamFd { -1 } w h ( vec_new [CamBuf] ) F } }
+
 // Open a webcam and start YUYV streaming at w×h with `nbuf` ring buffers.
-unsafe @ cam_open s path i w i h i nbuf → Camera {
+@ cam_open s path i w i h i nbuf → Camera {
     : i fd # i ( open path # i32 ( __O_RDWR ) )
-    ? < fd 0 { ^ ( __cam_new @ Camera { - 0 1 w h 0 ( vec_new [i] ) ( vec_new [i] ) 0 } ) } {}
+    ? < fd 0 { ^ ( __cam_none w h ) } {}
+    : CamFd own @ CamFd { fd }
 
     // VIDIOC_S_FMT: request YUYV w×h, progressive.
-    : ( Vec u ) fmtv ( vec_zeroed [u] 208 )
-    : *u fmt ( vec_data [u] fmtv )
-    ( nurl_poke_i32 fmt 0 ( __BUF_TYPE_CAPTURE ) )  // type @0
-    ( nurl_poke_i32 fmt 2 w )  // pix.width @8
-    ( nurl_poke_i32 fmt 3 h )  // pix.height @12
-    ( nurl_poke_i32 fmt 4 ( __PIXFMT_YUYV ) )  // pix.pixelformat @16
-    ( nurl_poke_i32 fmt 5 ( __FIELD_NONE ) )  // pix.field @20
-    : i rf ( ioctl # i32 fd ( __VIDIOC_S_FMT ) fmt )
-    ? < rf 0 { ( close fd )
-        ^ ( __cam_new @ Camera { - 0 1 w h 0 ( vec_new [i] ) ( vec_new [i] ) 0 } ) } {}
-    // the driver may adjust geometry — read back what it granted
-    : i aw ( nurl_peek_i32 fmt 2 )
-    : i ah ( nurl_peek_i32 fmt 3 )
+    : ( Vec u ) fmt ( __cam_words 208 0 ( __BUF_TYPE_CAPTURE ) )
+    ( __cam_put fmt 8 w )  // pix.width @8
+    ( __cam_put fmt 12 h )  // pix.height @12
+    ( __cam_put fmt 16 ( __PIXFMT_YUYV ) )  // pix.pixelformat @16
+    ( __cam_put fmt 20 ( __FIELD_NONE ) )  // pix.field @20
+    ? ! ( __cam_req fd ( __VIDIOC_S_FMT ) fmt ) { ^ ( __cam_none w h ) } {}
+    // the driver may adjust all of it — read back what it granted; a camera
+    // that has no YUYV grants another format, which cam_grab cannot read
+    : i aw ( __cam_get fmt 8 )
+    : i ah ( __cam_get fmt 12 )
+    ? != ( __cam_get fmt 16 ) ( __PIXFMT_YUYV ) { ^ ( __cam_none aw ah ) } {}
 
     // VIDIOC_REQBUFS: nbuf mmap buffers.
-    : ( Vec u ) rbv ( vec_zeroed [u] 20 )
-    : *u rb ( vec_data [u] rbv )
-    ( nurl_poke_i32 rb 0 nbuf )  // count @0
-    ( nurl_poke_i32 rb 1 ( __BUF_TYPE_CAPTURE ) )  // type @4
-    ( nurl_poke_i32 rb 2 ( __MEMORY_MMAP ) )  // memory @8
-    : i rr ( ioctl # i32 fd ( __VIDIOC_REQBUFS ) rb )
-    : i got ( nurl_peek_i32 rb 0 )
-    ? | < rr 0 < got 1 { ( close fd )
-        ^ ( __cam_new @ Camera { - 0 1 aw ah 0 ( vec_new [i] ) ( vec_new [i] ) 0 } ) } {}
+    : ( Vec u ) rb ( __cam_words 20 0 nbuf )  // count @0
+    ( __cam_put rb 4 ( __BUF_TYPE_CAPTURE ) )  // type @4
+    ( __cam_put rb 8 ( __MEMORY_MMAP ) )  // memory @8
+    ? ! ( __cam_req fd ( __VIDIOC_REQBUFS ) rb ) { ^ ( __cam_none aw ah ) } {}
+    : i got ( __cam_get rb 0 )
+    ? < got 1 { ^ ( __cam_none aw ah ) } {}
 
     // Query + mmap each buffer, then queue it.
-    : ( Vec i ) ptrs ( vec_new [i] )
-    : ( Vec i ) lens ( vec_new [i] )
-    : ~ b allok T
-    : ( Vec u ) bfv ( vec_zeroed [u] 88 )
-    : *u bf ( vec_data [u] bfv )
-    : ~ i bi 0
-    ~ < bi got {
-        ( __zero bfv )
-        ( nurl_poke_i32 bf 0 bi )  // index @0
-        ( nurl_poke_i32 bf 1 ( __BUF_TYPE_CAPTURE ) )  // type @4
-        ( nurl_poke_i32 bf 15 ( __MEMORY_MMAP ) )  // memory @60
-        : i qr ( ioctl # i32 fd ( __VIDIOC_QUERYBUF ) bf )
-        : i moff ( nurl_peek_i32 bf 16 )  // m.offset @64
-        : i blen ( nurl_peek_i32 bf 18 )  // length @72
-        ? < qr 0 { = allok F } {
-            : *u m ( mmap # *u 0 blen # i32 ( __PROT_RW ) # i32 ( __MAP_SHARED ) # i32 fd moff )
-            ? | == # i m 0 == # i m - 0 1 { = allok F } {
-                ( vec_push [i] ptrs # i m )
-                ( vec_push [i] lens blen )
-                // queue the buffer for capture
-                ( ioctl # i32 fd ( __VIDIOC_QBUF ) bf )
-            }
-        }
-        = bi + bi 1
+    : ( Vec CamBuf ) ring ( vec_new [CamBuf] )
+    : ~ i k 0
+    ~ < k got {
+        : ( Vec u ) bf ( __cam_buffer k )
+        ? ! ( __cam_req fd ( __VIDIOC_QUERYBUF ) bf ) { ^ ( __cam_none aw ah ) } {}
+        : CamBuf m ( __cam_map fd ( __cam_get bf 72 ) ( __cam_get bf 64 ) )  // length @72, m.offset @64
+        ? == ( slice_len [u] . m bytes ) 0 { ^ ( __cam_none aw ah ) } {}
+        ( vec_push [CamBuf] ring m )
+        : b _q ( __cam_req fd ( __VIDIOC_QBUF ) bf )
+        = k + k 1
     }
 
-    // STREAMON
-    : ( Vec u ) tv ( vec_zeroed [u] 4 )
-    : *u t ( vec_data [u] tv )
-    ( nurl_poke_i32 t 0 ( __BUF_TYPE_CAPTURE ) )
-    : i so ( ioctl # i32 fd ( __VIDIOC_STREAMON ) t )
-    // a stream that did not start still has its ring mapped: the drop unmaps it
-    ? | < so 0 ! allok { ( close fd )
-        ^ ( __cam_new @ Camera { - 0 1 aw ah got ptrs lens 0 } ) } {}
-    ^ ( __cam_new @ Camera { fd aw ah got ptrs lens 1 } )
+    ? ! ( __cam_req fd ( __VIDIOC_STREAMON ) ( __cam_words 4 0 ( __BUF_TYPE_CAPTURE ) ) ) { ^ ( __cam_none aw ah ) } {}
+    ^ @ Camera { own aw ah ring T }
 }
 
 // Whether this system can have such a camera at all: Windows has no V4L2.
 @ cam_here → b { ^ == 0 ( nurl_str_eq ( string_data ( env_var_or `OS` `` ) ) `Windows_NT` ) }
 
-@ cam_ok Camera h → b { ^ != . h ok 0 }
+@ cam_ok Camera h → b { ^ . h ok }
 
 @ cam_w Camera h → i { ^ . h w }
 
@@ -153,6 +184,7 @@ unsafe @ cam_open s path i w i h i nbuf → Camera {
 
 // Sleep until there is something to read from `fd`, or from `other`, -1 for
 // none: whether it is `fd`. A signal's handler alone does not end it.
+// SAFETY: two records of the size the host says one has, which outlive the call.
 unsafe @ cam_wait_fds i fd i other → b {
     : i each ( posix_pollfd_size )
     : ( Vec u ) both ( vec_zeroed [u] * 2 each )
@@ -167,72 +199,48 @@ unsafe @ cam_wait_fds i fd i other → b {
 }
 
 // Wait for the next frame: F when there was something on `other` first.
-@ cam_wait Camera c i other → b { ^ ( cam_wait_fds . c fd other ) }
+@ cam_wait Camera c i other → b { ^ ( cam_wait_fds . . c fd fd other ) }
 
 // Grab one frame: dequeue a filled buffer, convert YUYV→RGB into `rgb`
 // (packed, 3 bytes/pixel, w*h*3 bytes), and requeue. Returns T on success.
-unsafe @ cam_grab Camera c ( Vec u ) rgb → b {
-    : ( Vec u ) bfv ( vec_zeroed [u] 88 )
-    : *u bf ( vec_data [u] bfv )
-    ( nurl_poke_i32 bf 1 ( __BUF_TYPE_CAPTURE ) )  // type @4
-    ( nurl_poke_i32 bf 15 ( __MEMORY_MMAP ) )  // memory @60
-    : i dr ( ioctl # i32 . c fd ( __VIDIOC_DQBUF ) bf )
-    ? < dr 0 { ^ F } {}
-    : i idx ( nurl_peek_i32 bf 0 )  // index @0
-    : *u src # *u ?? ( vec_get [i] . c bufptr idx ) { T x → x F _ → 0 }
-    : i w . c w
-    : i h . c h
-    // YUYV: each 4-byte group (one i32) is two pixels: Y0 U Y1 V (LE bytes).
-    : i npix * w h
+@ cam_grab Camera c ( Vec u ) rgb → b {
+    : i fd . . c fd fd
+    : ( Vec u ) bf ( __cam_buffer 0 )
+    ? ! ( __cam_req fd ( __VIDIOC_DQBUF ) bf ) { ^ F } {}
+    : i k ( __cam_get bf 0 )  // index @0
+    : b ok & < k ( vec_len [CamBuf] . c ring ) ( yuyv_rgb . ( vec_at [CamBuf] . c ring k ) bytes * . c w . c h ( slice_from_vec [u] rgb ) )
+    : b _q ( __cam_req fd ( __VIDIOC_QBUF ) bf )
+    ^ ok
+}
+
+// npix pixels of YUYV as packed RGB; F, and nothing is written, when either
+// side is too short.
+@ yuyv_rgb ( Slice u ) src i npix ( Slice u ) rgb → b {
+    ? | | < npix 0 < ( slice_len [u] src ) * npix 2 < ( slice_len [u] rgb ) * npix 3 { ^ F } {}
+    // each 4-byte group is two pixels: Y0 U Y1 V
     : i ngrp / npix 2
-    : ~ i gi 0
-    ~ < gi ngrp {
-        // widen the i32 group to i before masking (& needs matching types)
-        : i v & # i ( nurl_peek_i32 src gi ) 4294967295
-        : i y0 & v 255
-        : i uu & >> v 8 255
-        : i y1 & >> v 16 255
-        : i vv & >> v 24 255
-        : i d - uu 128
-        : i ee - vv 128
-        : i c0 - y0 16
-        : i c1 - y1 16
+    : ~ i g 0
+    ~ < g ngrp {
+        : i v ( slice_u32_le src * g 4 )
+        : i d - & >> v 8 255 128
+        : i e - & >> v 24 255 128
         // BT.601 full transform, fixed-point /256
-        : i r0 ( __clip255 >> + + * 298 c0 * 409 ee 128 8 )
-        : i g0 ( __clip255 >> - - + * 298 c0 128 * 100 d * 208 ee 8 )
-        : i b0 ( __clip255 >> + + * 298 c0 * 516 d 128 8 )
-        : i r1 ( __clip255 >> + + * 298 c1 * 409 ee 128 8 )
-        : i g1 ( __clip255 >> - - + * 298 c1 128 * 100 d * 208 ee 8 )
-        : i b1 ( __clip255 >> + + * 298 c1 * 516 d 128 8 )
-        : i o * gi 6
-        ( vec_set [u] rgb + o 0 # u r0 ) ( vec_set [u] rgb + o 1 # u g0 ) ( vec_set [u] rgb + o 2 # u b0 )
-        ( vec_set [u] rgb + o 3 # u r1 ) ( vec_set [u] rgb + o 4 # u g1 ) ( vec_set [u] rgb + o 5 # u b1 )
-        = gi + gi 1
+        : i r + * 409 e 128
+        : i gr - - 128 * 100 d * 208 e
+        : i b + * 516 d 128
+        : i y0 * 298 - & v 255 16
+        : i y1 * 298 - & >> v 16 255 16
+        : i o * g 6
+        ( slice_put [u] rgb o # u ( __clip255 >> + y0 r 8 ) )
+        ( slice_put [u] rgb + o 1 # u ( __clip255 >> + y0 gr 8 ) )
+        ( slice_put [u] rgb + o 2 # u ( __clip255 >> + y0 b 8 ) )
+        ( slice_put [u] rgb + o 3 # u ( __clip255 >> + y1 r 8 ) )
+        ( slice_put [u] rgb + o 4 # u ( __clip255 >> + y1 gr 8 ) )
+        ( slice_put [u] rgb + o 5 # u ( __clip255 >> + y1 b 8 ) )
+        = g + g 1
     }
-    // requeue this buffer
-    ( ioctl # i32 . c fd ( __VIDIOC_QBUF ) bf )
     ^ T
 }
-
-// Stop streaming, unmap the ring and close the fd.
-unsafe @ __cam_release_parts i fd i nbuf ( Vec i ) ptrs ( Vec i ) lens → v {
-    ? >= fd 0 {
-        : ( Vec u ) tv ( vec_zeroed [u] 4 )
-        : *u t ( vec_data [u] tv )
-        ( nurl_poke_i32 t 0 ( __BUF_TYPE_CAPTURE ) )
-        ( ioctl # i32 fd ( __VIDIOC_STREAMOFF ) t )
-    } {}
-    : ~ i k 0
-    ~ < k nbuf {
-        : *u m # *u ?? ( vec_get [i] ptrs k ) { T x → x F _ → 0 }
-        : i ln ?? ( vec_get [i] lens k ) { T x → x F _ → 0 }
-        ? != # i m 0 { ( munmap m ln ) } {}
-        = k + k 1
-    }
-    ? >= fd 0 { ( close fd ) } {}
-}
-
-@ __cam_release Camera c → v { ( __cam_release_parts . c fd . c nbuf . c bufptr . c buflen ) }
 
 // Release the camera now (optional — its drop does it at the end of its
 // holder's scope anyway).
