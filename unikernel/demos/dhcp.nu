@@ -25,9 +25,6 @@ $ `stdlib/net/icmp.nu`
 $ `stdlib/net/udp4.nu`
 $ `stdlib/net/dhcp.nu`
 $ `stdlib/net/stack.nu`
-$ `stdlib/hal/mmio.nu`
-$ `stdlib/hal/virtq.nu`
-$ `stdlib/hal/virtio.nu`
 $ `unikernel/drivers/virtionet.nu`
 
 @ ms → i { ^ / ( monotonic_ns ) 1000000 }
@@ -35,7 +32,7 @@ $ `unikernel/drivers/virtionet.nu`
 // One turn: whatever the client wants to send goes out as a broadcast
 // datagram from 0.0.0.0 (the shape DHCP needs before an address
 // exists), and whatever arrives is fed back to it.
-unsafe @ turn * VirtioNet nic NetStack st DhcpClient c i now → b {
+@ turn VirtioNet nic NetStack st DhcpClient c i now → b {
     : PktBuf out ( pktbuf_new )
     : i want ( dhcp_tick c now )
     ? != want 0 {
@@ -75,8 +72,8 @@ unsafe @ turn * VirtioNet nic NetStack st DhcpClient c i now → b {
     ^ progressed
 }
 
-unsafe @ main → i {
-    : *VirtioNet nic ( vnet_open 64 )
+@ main → i {
+    : VirtioNet nic ( vnet_open 64 )
     ? ! ( vnet_ready nic ) {
         ( nurl_print `no virtio-net device\n` )
         ^ 1
@@ -117,6 +114,5 @@ unsafe @ main → i {
     } {}
 
     : b ok ( dhcp_bound c )
-    ( vnet_close nic )
     ^ ? ok 0 1
 }

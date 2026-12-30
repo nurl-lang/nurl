@@ -256,10 +256,8 @@ clang -Wl,--gc-sections myprogram.o stdlib/runtime.native.o -lm -lpthread -o myp
 ```
 
 The object is kept in the cache (`objs/`, below) under the bytes it was made
-of, so building again what did not change is a link. `NURL_LTO=thin` builds as
-a split program is built. A program of a megabyte of IR and more is split
-where there are cores for its parts, and so is any other where `NURL_SPLIT` or
-`NURL_SPLIT_MIN` asks for it. `--debug`,
+of, so building again what did not change is a link. `NURL_LTO=thin` links
+bitcode instead, the runtime's too, and optimises there once more. `--debug`,
 `--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
 ways.
 
@@ -283,35 +281,41 @@ clang -Wl,--gc-sections build/nurlc.o stdlib/runtime.native.o -lm -lpthread -o b
 ## Parallel lowering (`--split`)
 
 The clang step is the longest part of a build, and over one module LLVM's
-pipeline is single-threaded. So for a large program `nurl.sh` asks `nurlc` for the
-module *as several independent modules*, lowers them at once, and links them with
-ThinLTO, which inlines across modules through its bitcode summaries and runs
-its own backend in parallel. The whole module still reaches stdout as
+pipeline is single-threaded. So for a large program, 400 KB of IR and more,
+`nurl.sh` asks `nurlc` for the module *as several independent modules*, one to
+a core, and lowers them at once. The whole module still reaches stdout as
 `myprogram.ll`; the parts are written beside it and removed after the link.
 
-ThinLTO does not import every callee across a module boundary, so a split
-program can run slightly slower than an unsplit one. Split what you rebuild
-constantly, not what you ship:
+In [one pass](#one-pass) each part becomes machine code by itself, and a plain
+link joins them:
 
-- **`nurl.sh` splits a program of a megabyte of IR and more** (a smaller one
-  builds faster in [one pass](#one-pass)); set `NURL_SPLIT=0` for a release
-  build: `bench/additional/lib.nu`, 3 MB of IR, is then a tenth faster and a
-  fifth smaller.
-- **`build.sh` splits the throwaway stage-1 compiler**, and links the
-  stage-2 one it installs as `build/nurlc` as a single module (`--quick`
-  installs the split stage-1 one).
+- What a part calls of another it has a copy of, where that is small or
+  marked `inline`, so it is inlined there as in one module. The link keeps one of
+  the copies that are left.
+- What a part has to itself is `internal` in it.
+- `nurlc` cuts the module near where the parts would be of one size, at the place
+  that has the fewest calls across it.
+
+A program in parts runs as fast as one compiled whole (the rows of
+`bench/additional`: 1 % apart, less than their own spread) and is up to a tenth
+larger. `examples/find.nu` builds in half of the time on four cores.
+
+Elsewhere, and with `NURL_LTO=thin`, the parts are linked with ThinLTO, which
+inlines across modules through its bitcode summaries and runs its own backend in
+parallel. `build.sh` splits the throwaway stage-1 compiler so, and links the
+stage-2 one it installs as `build/nurlc` as a single module (`--quick` installs
+the split stage-1 one).
 
 Controls:
 
 | | |
 |---|---|
-| `NURL_SPLIT=0` | Never split. |
-| `NURL_SPLIT=N` | Split whatever its size, into at most `N` parts (default: one per core, capped at 16). |
-| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be (default 131072). |
+| `NURL_SPLIT=0` | Never split: the smallest file. |
+| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
+| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
 
-`N` is a ceiling: `nurlc` splits only as far as it can keep every part above
-the floor, so a program under about 256 KB of IR is never split. The floor
-protects run speed: a small module cut into parts runs measurably slower.
+`nurlc` splits only as far as it can keep every part above the floor: a small
+module cut into parts runs measurably slower.
 
 Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,
 `NURL_SAN`, and `--debug` / `--coverage`. `nurlc` refuses `--split` together

@@ -5,7 +5,9 @@
 // call that cannot panic, and a call that can comes only after the Vec is
 // gone; `across` holds a Vec across a call that can; `divided` holds a Vec
 // across a division by a value it does not know, whose zero check is a
-// branch to a panic.
+// branch to a panic. `handed` hands on at once what a call made, and
+// releases its own `Loud`, whose destructor may panic, only if the call did
+// not take it; it did (AGORA-2072).
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/panic.nu`
@@ -54,6 +56,17 @@ $ `stdlib/std/panic.nu`
     ^ b
 }
 
+: Loud { i n }
+
+@ Loud_drop sink Loud l → v { ? > . l n 5 { ( panic `loud` ) } {} }
+
+@ pass sink Loud l → Loud { ^ l }
+
+@ handed i n → Loud {
+    : Loud l @ Loud { n }
+    ^ ( pass l )
+}
+
 @ main → i {
     : ( Vec u ) v ( vec_new [u] )
     ( vec_push [u] v # u 7 )
@@ -62,6 +75,7 @@ $ `stdlib/std/panic.nu`
         = out + + ( early v ) ( across v ) ( divided 2 )
     } )
     ( nurl_println_int out )
+    ?? ( recover \ → v { : Loud h ( handed 1 ) = out . h n } ) { T _ → ( nurl_println_int out ) F p → {} }
     // An index past the end, caught: the Vec the frame held is released by
     // the journal, and the run stays clean under LSan.
     : ( Vec u ) e ( vec_new [u] )

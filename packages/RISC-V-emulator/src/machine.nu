@@ -9,13 +9,13 @@ $ `jit/store.nu`
 $ `board.nu`
 
 : Machine {
+    ( Vec Jit ) jit  // the generated code; empty without any. It goes first: it works on the memory below
     Hart hart  // the hart block (layout.nu)
     Bus bus  // the guest's memory
     Cells pages  // one word per page of it (PG_*)
     Cells code  // the decoded code (code.nu)
     Cells ctl  // the words below
     Cells rooms  // what is free among the pages (room.nu)
-    ( Vec Jit ) jit  // the generated code; empty without any
     ( Vec Device ) devices  // a system machine's; none in user mode
     Cells plic  // its interrupt controller (plic.nu)
 }

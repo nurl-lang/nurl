@@ -32,12 +32,11 @@ $ `stdlib/core/string.nu`
 // Write one byte on every page of a freshly allocated block. The write
 // is the assertion: a page the allocator handed out but nobody mapped
 // faults here rather than silently later.
-unsafe @ touch_pages i blocks i bytes → i {
+@ touch_pages i blocks i bytes → i {
     : ~ i pages 0
     : ~ i b 0
     ~ < b blocks {
-        : ( Vec u ) v ( vec_with_cap [u] bytes )
-        ( vec_set_len [u] v bytes )
+        : ( Vec u ) v ( vec_zeroed [u] bytes )
         : ~ i off 0
         ~ < off bytes {
             : b _w ( vec_set [u] v off # u 65 )
