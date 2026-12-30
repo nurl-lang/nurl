@@ -53,4 +53,34 @@ theorem leftAtOnce_typed : FnOK [main (.exit 1)] (main (.exit 1)) := fnOK2B_soun
     refused. -/
 theorem goesOn_refused : fnOK2B [main .skip] 0 (main .skip) = false := by decide +kernel
 
+/-! A body whose last statement is a loop that nothing leaves but the
+function's `ret` (AGORA-2168):
+
+    @ f i n → ( Vec i ) { ~ T { : ( Vec i ) v ( vec_new [i] )  ? … { ^ v } {} } }
+
+The loop's own end is its beginning, where the result `1` is not set. The
+translators put a panic after it, which no run comes to, and the checker
+takes its end to be where the `ret` left (`deadEndT`). -/
+
+/-- `f`, with `r` in the round before the `ret` and `k` after the loop. -/
+def forever (r k : Stmt) : Fn :=
+  { params := [(.inp, .int)], resTy := .vec .int, resOwn := true, lends := [], rholds := [],
+    outHolds := [], body := .block (.letv 4 (.new .int) (.seq
+      (.block (.loop (.block (.letv 2 (.new .int) (.seq r
+        (.ite .any (.seq (.assign 1 (.var 2)) (.exit 2)) .skip)))))) k)), nvars := 5 }
+
+/-- With the panic: accepted, and so well typed. -/
+theorem deadEnd_ok : fnOK2B [forever .skip .panic] 0 (forever .skip .panic) = true := by decide +kernel
+
+theorem deadEnd_typed : FnOK [forever .skip .panic] (forever .skip .panic) := fnOK2B_sound rfl deadEnd_ok
+
+/-- Without it the function's end is the loop's, with no result: refused. -/
+theorem noDeadEnd_refused : fnOK2B [forever .skip .skip] 0 (forever .skip .skip) = false := by decide +kernel
+
+/-- What the loop's rounds do is checked as before: one that gives an owner
+    away, which the next would give away again, is refused. -/
+theorem deadEnd_moved_refused :
+    fnOK2B [forever (.letv 3 (.var 4) .skip) .panic] 0 (forever (.letv 3 (.var 4) .skip) .panic) = false := by
+  decide +kernel
+
 end C.TailWitness
