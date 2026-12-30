@@ -368,7 +368,6 @@ hbase.mloop str enu stc vec opt noc
 hbase.molit noc
 hbase.mpush noc
 hbase.mqe str enu stc vec opt noc
-hbase.olit noc
 hbase.push str enu stc vec opt noc
 hbor.cap noc
 hbor.deat str enu stc vec opt noc
@@ -392,7 +391,6 @@ hbor.mloop str enu stc vec opt noc
 hbor.molit noc
 hbor.mpush noc
 hbor.mqe str enu stc vec opt noc
-hbor.olit noc
 hbor.push str enu stc vec opt noc
 hcall.arm noc
 hcall.cap noc

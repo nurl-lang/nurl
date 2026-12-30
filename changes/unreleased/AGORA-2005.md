@@ -1,0 +1,7 @@
+### Fixed
+
+- **A parameter that cannot be copied, named in a literal that a call hands back, is released once** (AGORA-2005). `@ f sink H a → B { ^ ( hand @ B { a 1 } ) }`, by the parameter's own name or a second one, released the value it handed back: use after free in safe code. So did `^ ( hand @ B2 { a ( mk ) } )` of a parameter that is not a `sink`, or it leaked. The same in an option's literal, and in a call that names its arguments out of order.
+- **A second name of a parameter that cannot be copied no longer releases what the function handed back** (AGORA-2005). In `: H b a  ^ @ E { Yes a }` the name `b` had taken the ownership from `a`: use after free, and a destructor run twice.
+- **A variant's literal over a name that a `?` gave the same parameter in either arm leaves no block behind** (AGORA-2005). `: H b ? c a a  ^ @ E { Yes @ B { b 1 } }` leaked the block; the function takes the parameter over now, as it does by the parameter's own name. A program that used the argument after such a call is refused: bind or make what it needs before the call.
+- **A returned literal with a value of its own beside a `: ~` name of a parameter that cannot be copied is refused** (AGORA-2005). `: ~ H m a  ^ @ B2 { m ( mk ) }` leaked the literal's own value, or released `a` twice. Name the parameter itself, `@ B2 { a ( mk ) }`, or drop the `~`.
+- **A join over second names of parameters gives each away once** (AGORA-2005). `: N b { a }  : N z ? c b o  ( eat z )`, of a type that has a `% Drop` and owns no memory, ran a destructor twice.
