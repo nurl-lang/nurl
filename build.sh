@@ -655,6 +655,12 @@ export CLANG OPAQUE_FLAGS AS_NEEDED DL_LIB
 SPLIT_N="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 (( SPLIT_N > 16 )) && SPLIT_N=16
 (( SPLIT_N < 2 )) && SPLIT_N=0
+# A --quick build optimises the parts it publishes: four a processor, for
+# ThinLTO's backends each take one part, and the link waits for the largest
+# (4 processors: 58 s with 4 parts, 42 s with 16).
+if (( QUICK == 1 && SAN == 0 && SPLIT_N > 0 )); then
+    SPLIT_N=$(( SPLIT_N * 4 )); (( SPLIT_N > 16 )) && SPLIT_N=16
+fi
 if (( SAN == 1 )); then PART_FLAGS="$SAN_LDFLAGS"; else PART_FLAGS="-flto=thin"; fi
 
 # ── Optimisation level for the throwaway stages ──────────────
@@ -684,13 +690,23 @@ if (( SAN == 1 )); then PART_FLAGS="$SAN_LDFLAGS"; else PART_FLAGS="-flto=thin";
 # is this tree's compiler, instrumented and at -O2. It compiles itself, the
 # self-compile the build runs under ASan and UBSan, and once that gives the
 # IR it was linked from (the fixed point), a stage 2 would be the same
-# program: it is published in its place.
+# program: it is published in its place. A --quick build does the same: its
+# compiler is linked from parts either way.
 BOOT_OPT="-O0"
 BOOT_RT="stdlib/runtime.o"
 STAGE1_OPT="$BOOT_OPT"
+ONE_STAGE=0
+(( SAN == 1 || QUICK == 1 )) && ONE_STAGE=1
+(( ONE_STAGE == 1 )) && STAGE1_OPT="-O2"
+# -O0 is the middle end's level in an LTO link. lld generates the code at
+# level 2 whatever it says, and that is nearly all of the time (stage 0:
+# 60 s, 11 s at level 0), so a throwaway link asks for level 0 by name.
+BOOT_LD=""
+if [ -n "$LTO_FLAG" ] && "$CLANG" -Wl,--version 2>/dev/null | grep -q LLD; then
+    BOOT_LD="-Wl,--lto-CGO0"
+fi
 if (( SAN == 1 )); then
     BOOT_RT="build/runtime.boot.o"
-    STAGE1_OPT="-O2"
     step "runtime for stage0" bash -c "'$CLANG' -O2 $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o '$BOOT_RT'"
 fi
 
@@ -713,7 +729,8 @@ stage_ir() {  # stage_ir <compiler> <ir-prefix>
 # module. `-flto=thin` replaces `-flto` for the split path — runtime.o
 # is bitcode and still needs an LTO link either way.
 link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
-    local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p
+    local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p ld=""
+    [ "$opt" = "$BOOT_OPT" ] && ld="$BOOT_LD"
     if compgen -G "$pre.[0-9]*.ll" > /dev/null; then
         for p in "$pre".[0-9]*.ll; do
             objs="$objs ${p%.ll}.o"
@@ -723,14 +740,14 @@ link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
         for p in $pids; do wait "$p" || rc=1; done
         (( rc == 0 )) || return 1
         # shellcheck disable=SC2086
-        "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $objs stdlib/runtime.o \
+        "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $ld $objs stdlib/runtime.o \
             -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS \
             -o "$out" || return 1
         # shellcheck disable=SC2086
         rm -f $objs "$pre".[0-9]*.ll
     else
         # shellcheck disable=SC2086
-        "$CLANG" "$opt" $LTO_FLAG $OPAQUE_FLAGS $SAN_LDFLAGS $AS_NEEDED "$pre.ll" stdlib/runtime.o \
+        "$CLANG" "$opt" $LTO_FLAG $OPAQUE_FLAGS $SAN_LDFLAGS $AS_NEEDED $ld "$pre.ll" stdlib/runtime.o \
             -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS \
             -o "$out" || return 1
     fi
@@ -746,8 +763,9 @@ check_san_ir() {
 # Stage 0 is the one link that cannot be split — the committed snapshot
 # is a single file by definition — so it is also the one that gains most
 # from $BOOT_OPT: 8.4 s to 1.6 s, link and emit together.
-step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $AS_NEEDED compiler/nurlc_lastgood.ll "$BOOT_RT" -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
-# Stage 1 is a throwaway (a sanitized build's is not, see STAGE1_OPT): its
+step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $AS_NEEDED $BOOT_LD compiler/nurlc_lastgood.ll "$BOOT_RT" -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
+# Stage 1 is a throwaway (a sanitized or a --quick build's is not, see
+# ONE_STAGE): its
 # only job is to emit stage 2's IR, and it is rebuilt on every single
 # build. Split it, and do not optimise it.
 # The split stays even at -O0: it is the cheaper link of the two (N
@@ -778,10 +796,8 @@ fi
 # the pull request failed in CI a quarter of an hour later (Agora #695).
 # A warning fails the build here, at no extra compile.
 stage2_ir() {
-    local parts=""
-    (( QUICK == 1 && SAN == 0 && SPLIT_N > 0 )) && parts="--split=$SPLIT_N --split-out=build/nurlc_self2"
     # shellcheck disable=SC2086
-    ./build/nurlc_self $SAN_NURL_FLAGS $parts compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
+    ./build/nurlc_self $SAN_NURL_FLAGS compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
     local rc=$?
     cat build/nurlc_self2.err
     return $rc
@@ -801,7 +817,7 @@ fi
 if (( SAN == 1 )); then
     step "stage2 sanitizer coverage" check_san_ir build/nurlc_self2.ll
 fi
-(( SAN == 1 )) || step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
+(( ONE_STAGE == 1 )) || step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
 
 # Fixed-point: nurlc_self must match nurlc_self2.
 if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
@@ -811,7 +827,7 @@ if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
     } >> "$LOG"
     fail "bootstrap fixed point"
 fi
-if (( SAN == 1 )); then
+if (( ONE_STAGE == 1 )); then
     step "stage2 is stage1" cp -p build/nurlc_self build/nurlc_self2
 fi
 

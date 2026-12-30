@@ -11,6 +11,7 @@ other shape is refused with exit status 1. A literal this refuses is never
 classified, so it can not be read differently from the Lean literal the
 kernel stage reads."""
 import json
+import os
 import sys
 
 # A word is a number of 8 bits a byte: a 2000-byte word has ~4800 decimal
@@ -80,7 +81,7 @@ class P:
         return self.seq(self.word)
 
 
-def main(path):
+def main(path, out):
     t = open(path, encoding="ascii").read()
     if not t.startswith(HEAD):
         raise Bad("not a words literal")
@@ -89,11 +90,23 @@ def main(path):
     lines = p.seq(p.line)
     if t[p.i:] not in ("", "\n"):
         raise Bad("text after the literal at offset %d" % p.i)
-    json.dump(lines, sys.stdout)
+    if out is None:
+        json.dump(lines, sys.stdout)
+        return
+    # (whole or not at all: a file that is there is a program that was read)
+    with open(out + ".part", "w") as f:
+        json.dump(lines, f)
+    os.replace(out + ".part", out)
 
 
-try:
-    main(sys.argv[1])
-except (Bad, OSError, UnicodeDecodeError) as e:
-    sys.stderr.write("elab_parity_json.py: %s: %s\n" % (sys.argv[1], e))
-    sys.exit(1)
+# Arguments: WORDS (the JSON on stdout), or WORDS JSON pairs, where a literal
+# that is refused has no JSON.
+rc = 0
+args = sys.argv[1:] if len(sys.argv) > 2 else [sys.argv[1], None]
+for a, b in zip(args[::2], args[1::2]):
+    try:
+        main(a, b)
+    except (Bad, OSError, UnicodeDecodeError) as e:
+        sys.stderr.write("elab_parity_json.py: %s: %s\n" % (a, e))
+        rc = 1
+sys.exit(rc)

@@ -14,7 +14,7 @@
 # For each program: its core IR (`nurlc --emit-core`, from the repo root),
 # the IR as words (`nurl-cert words`) and the translator's term (`nurl-cert
 # translate`). Then:
-#   1. One Lean process runs `elabIR` over every program's words
+#   1. JOBS Lean processes run `elabIR` over every program's words
 #      (tools/ncore/elab_parity_run.lean; the words are handed over as JSON,
 #      `nurl-cert words`'s literal, each word its number, since Lean
 #      takes ~20 s to elaborate an 8000-line literal).
@@ -138,28 +138,45 @@ rm -rf "$W/r"; mkdir -p "$W/r"
 t0=$(date +%s)
 # (index and path NUL-delimited: a path may hold spaces)
 i=0; while IFS= read -r p || [ -n "$p" ]; do i=$((i + 1)); printf '%s\0%s\0' "$i" "$p"; done < "$W/progs.txt" \
-  | W="$W" NURLC="$NURLC" CERT="$CERT" ROOT="$ROOT" xargs -0 -n 2 -P "$JOBS" bash -c '
-    k="$0"; p="$1"; d="$W/r"
-    printf "%s\n" "$p" > "$d/$k.path"
-    if ! timeout 120 "$NURLC" --emit-core "$p" > "$d/$k.core" 2> /dev/null; then
-        rm -f "$d/$k.core"; touch "$d/$k.nocore"; exit 0; fi
-    if ! "$CERT" words "$d/$k.core" > "$d/$k.words" 2> /dev/null \
-       || ! python3 "$ROOT/tools/ncore/elab_parity_json.py" "$d/$k.words" > "$d/$k.json"; then
-        rm -f "$d/$k.json"; touch "$d/$k.nowords"; exit 0; fi
-    python3 "$ROOT/tools/ncore/elab_parity_full.py" "$d/$k.core" > "$d/$k.full.json" || rm -f "$d/$k.full.json"
-    "$CERT" translate "$d/$k.core" > "$d/$k.tl" 2> /dev/null; echo $? > "$d/$k.rc"'
+  | W="$W" NURLC="$NURLC" CERT="$CERT" ROOT="$ROOT" xargs -0 -n 64 -P "$JOBS" bash -c '
+    # (32 programs a turn: a Python process for each took longer than what it did)
+    d="$W/r"; ks=(); ws=(); fs=()
+    while [ $# -ge 2 ]; do
+        k="$1"; p="$2"; shift 2
+        printf "%s\n" "$p" > "$d/$k.path"
+        if ! timeout 120 "$NURLC" --emit-core "$p" > "$d/$k.core" 2> /dev/null; then
+            rm -f "$d/$k.core"; touch "$d/$k.nocore"; continue; fi
+        if ! "$CERT" words "$d/$k.core" > "$d/$k.words" 2> /dev/null; then touch "$d/$k.nowords"; continue; fi
+        ks+=("$k"); ws+=("$d/$k.words" "$d/$k.json")
+    done
+    [ ${#ks[@]} -gt 0 ] || exit 0
+    python3 "$ROOT/tools/ncore/elab_parity_json.py" "${ws[@]}"
+    for k in "${ks[@]}"; do
+        if [ ! -s "$d/$k.json" ]; then touch "$d/$k.nowords"; continue; fi
+        fs+=("$d/$k.core" "$d/$k.full.json")
+        "$CERT" translate "$d/$k.core" > "$d/$k.tl" 2> /dev/null; echo $? > "$d/$k.rc"
+    done
+    [ ${#fs[@]} -eq 0 ] || python3 "$ROOT/tools/ncore/elab_parity_full.py" "${fs[@]}"' _
 t1=$(date +%s)
 
-# 1. elabIR over every program's words, in one process.
+# 1. elabIR over every program's words, in JOBS processes: each takes every
+#    JOBS-th program (Lean interprets elabIR on one thread).
 ls "$W/r" | grep '^[0-9]*\.json$' | sed 's/\.json$//' | sort -n > "$W/ok.txt"
 sed "s|^\(.*\)$|$W/r/\1.json|" "$W/ok.txt" > "$W/json.txt"
-(cd "$ROOT/formal" && lake env lean --run "$ROOT/tools/ncore/elab_parity_run.lean" "$W/json.txt") > "$W/run.txt" 2>&1
-rrc=$?
+rm -f "$W"/run.[0-9]*
+for j in $(seq 1 "$JOBS"); do awk -v j="$j" -v n="$JOBS" 'NR % n == j - 1' "$W/json.txt" > "$W/json.$j"; done
+rrc=0; pids=()
+for j in $(seq 1 "$JOBS"); do
+    (cd "$ROOT/formal" && lake env lean --run "$ROOT/tools/ncore/elab_parity_run.lean" "$W/json.$j") > "$W/run.$j" 2>&1 &
+    pids+=($!)
+done
+for p in "${pids[@]}"; do wait "$p" || rrc=$?; done
+for j in $(seq 1 "$JOBS"); do cat "$W/run.$j"; done > "$W/run.txt"
 t2=$(date +%s)
-if [ "$rrc" != 0 ]; then echo "elab_parity_run.lean failed (exit $rrc):"; tail -5 "$W/run.txt"; exit 1; fi
+if [ "$rrc" != 0 ]; then echo "elab_parity_run.lean failed (exit $rrc):"; grep -v ' \(some\|none\|same\)$' "$W/run.txt" | tail -5; exit 1; fi
 n_run=$(grep -c ' \(some\|none\)$' "$W/run.txt")
 if [ "$n_run" != "$(wc -l < "$W/ok.txt")" ]; then
-    echo "elab_parity_run.lean answered for $n_run of $(wc -l < "$W/ok.txt") programs:"; tail -5 "$W/run.txt"; exit 1; fi
+    echo "elab_parity_run.lean answered for $n_run of $(wc -l < "$W/ok.txt") programs:"; grep -v ' \(some\|none\|same\)$' "$W/run.txt" | tail -5; exit 1; fi
 
 # 2. Each program elabIR answers for, against the translator's term.
 cat > "$W/show.lean" <<'EOF'
@@ -276,7 +293,7 @@ compare_one() {
 }
 export -f compare_one; export W ROOT KERNEL
 # (the status is the line's last word; the path before it may hold spaces)
-sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt" > "$W/some.txt"
+sed -n 's|^.*/\([0-9][0-9]*\)\.json some$|\1|p' "$W/run.txt" | sort -n > "$W/some.txt"
 xargs -r -P "$JOBS" -n 1 bash -c 'compare_one "$0"' < "$W/some.txt"
 : > "$W/verdicts.txt"
 while read -r k; do
