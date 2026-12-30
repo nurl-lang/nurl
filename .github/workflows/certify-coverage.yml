@@ -41,6 +41,9 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # A program's check can outgrow the machine (16 GB). Within the limit the
+      # kernel ends that check; without one the runner went too, with the table.
+      options: --memory 13g --memory-swap 13g
     steps:
       - uses: actions/checkout@v7
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
