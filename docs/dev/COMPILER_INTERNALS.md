@@ -65,7 +65,7 @@ The file is organised by its `// ──` section headers, in source order
 | statements and other forms | "Statement" (`gen_stmt`), field store, cast, member, aggregate and slice literals, `\`, integer width coercion |
 | closures and threads | closure call sites, env structs, closure expressions, `Send` / `Sync`, capture analysis, closure bodies, try-unwrap |
 | generics | generic function helpers, the implication rounds, mutation summaries, template text, generic struct instantiation |
-| backend shaping | entry-block allocas, crypto tiers, wide vectors, large structs, CPU dispatch (`simd`) |
+| backend shaping | entry-block allocas, narrowed masks, crypto tiers, wide vectors, large structs, CPU dispatch (`simd`) |
 | declarations | functions (`gen_fn_decl_concrete`), lazy library functions, top-level constants and structs, FFI, enum drop glue, library handles, reference cycles, the crossing check, clone-on-store, enums, imports and the alias rewrite, the generic instantiation flush |
 | module preamble | module header, builtin signatures, the v128 SIMD layer, the hardware crypto tier, pre-registered runtime functions |
 | prepass | "Signature pre-scan" (`scan_fn_sigs`), keyword arguments |
@@ -293,6 +293,16 @@ handle beside its flag.
 
 A new emission site that merges values of a possibly aggregate type takes
 the slot (`__ll_is_agg` decides), never a hand-written `phi`.
+
+One thing LLVM cannot work out is said by a constant: a mask leaves out the
+low bits that its operand never has (`__mask_lower`;
+`compiler/tests/mask_low_bits_ir.sh`). LLVM asks what a loop's variable can be
+one step back, and `= g & + g 16 63` takes two: that `g` stays a multiple of 16
+is lost, and with it the fold of each `& + g lane 63` to an `or`. nurlc works
+out the low bits that an integer variable never has set, over all it is given,
+and emits 48. A function is looked at only when it masks what an even step
+gives (`__mask_note` puts `;mask` behind such a mask, and the pass takes it
+out), and a variable only when its address goes nowhere.
 
 ### Ownership modes
 

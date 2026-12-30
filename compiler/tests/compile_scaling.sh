@@ -15,7 +15,11 @@
 #  bindings of a `?`; the numbers again, into an `i32`; n tries in a function, and
 #  n blocks that each move what they bind, a chain of n / 2 names of one value,
 #  a chain of n traits that each require the one before, and n / 2 closures of a
-#  function that each hold a value of its own;
+#  function that each hold a value of its own, and n / 4 that each mask a counter,
+#  as the function around them does (AGORA-2060);
+#  n / 2 structs in one closure, two fields of each stored to, n / 2 owners that a
+#  text is lent out of, each followed by a way out of the function, and the body of
+#  a generic of 4 n statements; the n functions with --lint and the closures with -g;
 #  a String given a new value in each arm of n `?`, a String field stored to the
 #  same way, and n pushes to a Vec, an element read after each; a slice literal of
 #  n structs that each own a String, and the same with a way out of the function
@@ -87,6 +91,13 @@ size_t strlen(const char *s) {
     measured += (size_t)(e - s) + 1;
     return (size_t)(e - s);
 }
+// (what cutting a piece out of a string measures: as far as the piece's end)
+size_t strnlen(const char *s, size_t n) {
+    size_t k = 0;
+    while (k < n && s[k]) k++;
+    measured += k;
+    return k;
+}
 __attribute__((destructor)) static void done(void) {
     const char *f = getenv("COUNT_TO");
     FILE *o = f ? fopen(f, "w") : NULL;
@@ -98,6 +109,8 @@ EOF
 # gen KIND N: the shape's source on stdout.
 gen() {
     local kind=$1 n=$2 k
+    # (the same programs in another mode: `counts`)
+    case "$kind" in lints) kind=functions ;; symbols) kind=closures ;; esac
     case "$kind" in
         functions|generics|numbers|narrow|returns|picks|tries) ;;
         *) echo '$ `stdlib/core/string.nu`' ;;
@@ -151,6 +164,24 @@ gen() {
             echo '@ f i x → i { : ~ i t 0'
             for ((k = 1; k <= n / 2; k++)); do echo "    : String s$k ( string_from \`a\` ) : ( @ i i ) g$k \\ i y → i { ^ + y ( string_len s$k ) } = t + t ( g$k x )"; done
             echo '    ^ t }' ;;
+        fields)
+            echo ': P { String a i b } @ mk i x → P { ^ @ P { ( string_from `p` ) x } }'
+            echo '@ f i x → i { : ( @ i i ) g \ i y → i { : ~ i t 0'
+            for ((k = 1; k <= n / 2; k++)); do echo "    : ~ P p$k ( mk y ) = . p$k b $k = . p$k a ( string_from \`z\` ) = t + t . p$k b"; done
+            echo '    ^ t } ^ ( g x ) }' ;;
+        views)
+            echo ': P { String a i b } @ mk i x → P { ^ @ P { ( string_from `p` ) x } } @ nm P p → s { ^ ( string_data . p a ) }'
+            echo '@ f i x → i { : ~ i t 0'
+            for ((k = 1; k <= n / 2; k++)); do echo "    : P p$k ( mk $k ) : s q$k ( nm p$k ) = t + t ( nurl_str_len q$k ) ? > x $k { ^ t } {}"; done
+            echo '    ^ t }' ;;
+        body)
+            echo '@ g [T] T w i x → i { : ~ i t 0'
+            for ((k = 1; k <= 4 * n; k++)); do echo "    ? > t $k { = t - t $k } { = t + t 1 }"; done
+            echo '    ^ t } @ f i x → i { ^ ( g [i] 1 x ) }' ;;
+        masks)
+            echo '@ f i x → i { : ~ i t 0 : ~ i h 0'
+            for ((k = 1; k <= n / 4; k++)); do echo "    : ( @ i i ) g$k \\ i y → i { : ~ i g & y 48 : ~ i a 0 ~ < a y { = g & + g 16 63 = a + a & + g y 63 } ^ a } = t + t ( g$k x ) ~ < h t { = h & + h 16 1023 = t - t & + h x 1023 }"; done
+            echo '    ^ t }' ;;
         literal) echo '$ `stdlib/core/string.nu`'; echo ': P { String a i b }'; echo '@ f → i { : [ P a [ P'; echo -n '|'; for ((k = 1; k <= n; k++)); do echo " @ P { ( string_from \`a\` ) $k }"; done; echo '    ] ^ 0 }' ;;
         leaves)
             # (six n of them: what one reads of the rest is little beside what it takes itself)
@@ -195,11 +226,13 @@ gen() {
 # <loans asked>", nothing when it does not compile. (`timeout` runs without the
 # library: its own count, written last, would take the place of the compiler's.)
 counts() {
+    local mode=
+    case "$1" in lints) mode=--lint ;; symbols) mode=-g ;; esac
     gen "$1" "$2" > "$WORK/$1_$2.nu"
     # (a kind that `gen` does not know is an empty program, and linear)
     [ "$(wc -c < "$WORK/$1_$2.nu")" -ge 500 ] || { echo "no such shape: $1" >&2; return; }
     rm -f "$WORK/count"
-    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout "$LIMIT_S" env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
+    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout "$LIMIT_S" env LD_PRELOAD="$WORK/count.so" "$NURLC" $mode "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
         local rc=$?
         if [ "$rc" = 124 ]; then echo "$1 $2: nurlc was stopped after $LIMIT_S s (COMPILE_SCALING_LIMIT)" >&2; return; fi
         echo "compile failed (exit $rc):" >&2; head -5 "$WORK/err" >&2; return
@@ -217,9 +250,12 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # (The states of n exits are joined one after another: each join looks at the
 # nodes that the two do not share, one more of them a level of the tree.)
 EXITS_STATE=700
-for kind in functions generics vecs lends impls supers drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names closures assigns stores pushes literal leaves; do
+for kind in functions generics vecs lends impls supers drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names closures masks fields views body lints symbols assigns stores pushes literal leaves; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
+    # (each way out writes the release of every owner there is, AGORA-1430: the
+    # square, and no more than it)
+    [ "$kind" != views ] || { LIMIT=1650; LIMIT_STATE=1650; }
     read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"
     read -r b4 c4 m4 e4 l4 <<< "$(counts "$kind" $((4 * N)))"
     if ! [[ "${b1:-} ${c1:-} ${m1:-} ${e1:-} ${l1:-} ${b4:-} ${c4:-} ${m4:-} ${e4:-} ${l4:-}" =~ ^[0-9]+(\ [0-9]+){9}$ ]]; then

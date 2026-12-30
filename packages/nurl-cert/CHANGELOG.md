@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.33.5] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2105) where a number is written into a `Vec` of numbers while a slice over it is in use, `( vec_put [f] d k x )` in a loop that reads the slice on. A2 gave the write the effect of dropping an element, which ends every view. It ends none now: the buffer stays where it is, and nothing is released. The proof of that is new (`MInv.sim`, `formal/A2/NumEq.lean`); no theorem's statement changes. A set of an element that owns, or that is a view, ends what it ended.
+
+### Known remaining
+
+- A slice does not outlive a call that writes the number: a function that does so takes the `Vec` `inout .drop`, and its caller ends its views.
+
+## [0.33.4] — 2026-12-30
+
+### Changed
+
+- **A field read out of a call's result, and the rest released, is followed** (AGORA-1534): the field is what the call made for the function, and the rest is gone, once. Where the result is only lent, `drop__T.but<k>.if(i1 false, …)` releases nothing and is read so. Of 323 programs, 51 more functions are `validated`. Where a destructor among the rest may panic there is no answer yet.
+
+## [0.33.3] — 2026-12-30
+
+### Fixed
+
+- **A correct function was a mismatch** where a new value is lent to a call inside an option, `( start @ ?Mark { T ( mark_share m ) } ups dns )`: the option was counted as one more owner of it, that no journal held. The value is the owner, and is let go of after the call by its own name (`gpu_xfer_after`, in nurllama).
+
 ## [0.33.2] — 2026-12-30
 
 ### Fixed

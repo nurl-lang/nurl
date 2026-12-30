@@ -372,9 +372,7 @@ backend of a thin link (`-plugin-opt,O3`; the compile before that stays at your
 `-O`). In a thin link this makes up for the second optimisation round a full-LTO
 link gives. `-align-all-functions=6` puts each
 function on its own cache line, so that the size of one function does not
-move another's hot loop. In one pass `-cold-callsite-rel-freq=0` keeps LLVM from
-guessing that a call is cold: it takes each test for a toss-up, and so a loop
-behind ten of them for one that hardly runs.
+move another's hot loop.
 
 For the shortest edit loop on a mid-sized program, `NURL_SPLIT_MIN=16384`
 cuts finer parts, so less is optimised again per edit. Parts that small cost
@@ -619,6 +617,14 @@ The push to `main` that lands a queued commit runs no `ci.yml` jobs, and
 `release.yml` accepts the queue's run for it. A push that did not come
 through the queue runs everything. The first job of each new group's run
 cancels the runs of groups the queue has dropped.
+
+**A group that its pull request has tested.** When `main` has not moved since
+a pull request's own run, the queue's group for it is the same files on the
+same base. The jobs that both runs have (the build, the corpus, the gates and
+all of `certify.yml`) are then not done again; the queue runs its own part: FreeBSD,
+Windows, the sanitizers, the unikernel and the failure controls. A run that passed leaves
+an artifact named after the two trees, and `tools/ci_tested.py` answers yes only
+for that name, that pull request's present head and a run that passed as a whole.
 
 **The proof and the certificates.** `formal.yml` and `certify.yml` start for
 every pull request and every queue group. Their first job reads the diff

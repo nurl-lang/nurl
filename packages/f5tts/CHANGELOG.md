@@ -3,6 +3,12 @@
 All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.5] — 2026-12-30
+
+### Fixed
+
+- The package's description names the NURL it needs since 0.5.4, 0.105.0.
+
 ## [0.5.4] — 2026-12-30
 
 Requires NURL 0.105.0 (`string_from_slice`).

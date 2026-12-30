@@ -1,6 +1,7 @@
 module
 
 public import A2.TypingFacts
+public import A2.NumEq
 
 @[expose] public section
 
@@ -25,6 +26,10 @@ every memory root of `x`'s path (`killThru`). The proof here follows that:
 * A3.1: the blocks are as they were, and the new node's shares are the old
   node's (`MInv.thru_owner`) or the value's moved in (`Pushed.sh`), so the
   owner's rewritten tree keeps its shares naming blocks (`SharesIn.repl`).
+
+* a number written over a number (`Edit.numSet`, AGORA-2105) ends nothing at
+  any root: the store after it differs from the one before in numbers alone,
+  and is valid for the same context (`MInv.sim`, `NumEq.lean`).
 
 ## View-holding elements (`StmtT.editBV`, `EditBV.lean`)
 
@@ -645,8 +650,8 @@ theorem MInv.reset {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex E0 : Entr
     (`MInv.kill_more`; the owner's own kill is absorbed), and `x` is live
     again, valid through the dependency that reached the changed node. -/
 theorem MInv.editB_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) (hns : NoSelf Γ1) (hn : NameWF Γ1)
-    (hfr : FreshOK Γ1)
-    (hanch : RootbAnch Γ1 F) {x : Var} {op : Edit} {Ex : Entry} {t : Ty}
+    (hfr : FreshOK Γ1) {op : Edit}
+    (hanch : RootbAnch Γ1 F) {x : Var} {Ex : Entry} {t : Ty} (hns' : op.numSet Ex.ty = false)
     (hx : Γ1 x = some Ex) (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t)
     (hthru : ThruOK Γ1 F op Ex.ty Ex.path) (hts : ThruSpared Γ1 op Ex.ty Ex.path) {dep : Dep} (hdep : dep ∈ memDeps Ex.path)
     (hown : MInv m' (A2.kill (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec) false
@@ -660,16 +665,16 @@ theorem MInv.editB_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) (
       false dep.root E) (by simp [A2.kill, hv]) (by rw [killE_mode]; exact hm)
   have hd0 : (⟨dep.root, .name (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec) .int⟩ : Dep) ∈
       thruDeps op Γ1 Ex.ty Ex.path := by
-    rw [thruDeps_noRegion hnr]; exact List.mem_map.mpr ⟨dep, hdep, rfl⟩
+    rw [thruDeps_noRegion hns' hnr]; exact List.mem_map.mpr ⟨dep, hdep, rfl⟩
   have hall : ∀ d ∈ thruDeps op Γ1 Ex.ty Ex.path, d.root ∉ F ∧ d.kind.bound ≠ .replace ∧
       HeldSpared (A2.kill (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec) false
         dep.root Γ1) d.kind.bound false d.root := by
     intro d hd
     refine ⟨?_, (thruDeps_bound hnr hd).1, ?_⟩
-    · rw [thruDeps_noRegion hnr] at hd
+    · rw [thruDeps_noRegion hns' hnr] at hd
       obtain ⟨d0, hd0', rfl⟩ := List.mem_map.mp hd
       exact (hthru d0 hd0').1
-    · rw [thruDeps_noRegion hnr] at hd
+    · rw [thruDeps_noRegion hns' hnr] at hd
       obtain ⟨d0, hd0', rfl⟩ := List.mem_map.mp hd
       exact (hts d0 hd0').of_kill _ _ _
   have h1 := hown.killNames_more (hanch.kill _ _ _) _ hall
@@ -2936,7 +2941,7 @@ theorem MInv.editB_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
         (SelfFree.editPush hi.heap hT0 hp.nd hp.al hp.dis hp.np (fun _ _ _ h => absurd h (hvv _ _ _)) hp.sf
           hvT (Or.inl ⟨rfl, rfl, rfl⟩) hr) (by simp)
         hhv hr hw' rfl hsh' hfree hes hed
-  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch rfl hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
 /-- `editPushRealloc`: the same, the node's buffer moving to a fresh one. -/
@@ -3035,7 +3040,7 @@ theorem MInv.editB_pushRealloc {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv 
         (SelfFree.editPush hi.heap hT0 hp.nd hp.al hp.dis hp.np (fun _ _ _ h => absurd h (hvv _ _ _)) hp.sf
           hvT (Or.inr ⟨rfl, rfl, rfl⟩) hr) (by simp)
         hhv hr hw' rfl hsh' hfree hes hed
-  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch rfl hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
 /-- `editTrunc`: the node's elements from the `n`-th on are freed. -/
@@ -3084,7 +3089,7 @@ theorem MInv.editB_trunc {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTrunc hi.heap hT0 hf hr)
       (HT_selfFree (fun e he => List.mem_of_mem_take he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed
-  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch rfl hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
 /-! ### An element set (`vec_set`) -/
@@ -3277,7 +3282,7 @@ theorem Mem.set_same {m : Mem} {x : Var} {s : Slot} (h : m.st x = some s) : m.se
 theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     (hanch : RootbAnch Γ1 F) {x : Var} {op : Edit} {Ex : Entry} {t : Ty} (hx : Γ1 x = some Ex)
     (hmx : Ex.mode = .bor) (hl : Ex.live = true) (hty : Ex.ty = .vec t) (hhv : t.holdsView = false)
-    (hdrop : ∀ y, op ≠ .push y) (hthru : ThruOK Γ1 F op Ex.ty Ex.path) (hts : ThruSpared Γ1 op Ex.ty Ex.path)
+    (hdrop : ∀ y, op ≠ .push y) (hns' : op.numSet Ex.ty = false) (hthru : ThruOK Γ1 F op Ex.ty Ex.path) (hts : ThruSpared Γ1 op Ex.ty Ex.path)
     {o : Var} {T T' : Val} {t' : Ty} {c d : Nat} {es es' : List Val} {a' : Nat → Bool}
     (hno : NodeOf m1 x o T t' c d es)
     (hheap : HeapOK ({ m1 with alloc := a' }.set o ⟨true, some T'⟩)) (hsfT' : SelfFree T → SelfFree T')
@@ -3320,7 +3325,7 @@ theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     have hed := effAt_dropE (Edit.effAt_ne_realloc hdrop dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
     generalize op.effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst hheap hsfT' (by simp) hhv hr hw' rfl hsh' hfree hfe hed
-  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
+  exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hns' hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
     (by rw [hst x hxo]; exact hxs) hhref hpfx
 
 /-- `editSet`: the node's `n`-th element is replaced by the value taken in,
@@ -3343,6 +3348,33 @@ theorem MInv.editB_set {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
+  by_cases hnum : (Edit.set i y).numSet Ex.ty = true
+  · -- (AGORA-2105) a number over a number: the store is as it was, up to it
+    have hti : t = .int := by have := Edit.numSet_ty hnum; rw [hty] at this; cases this; rfl
+    subst hti
+    obtain ⟨a, ha⟩ : ∃ a, es[n] = .int a := by
+      cases hw0 with
+      | node hes => have := hes es[n] (List.getElem_mem hn); cases h : es[n] <;> rw [h] at this <;> cases this; exact ⟨_, rfl⟩
+    obtain ⟨b, rfl⟩ : ∃ b, v = .int b := by
+      have := hp.wf; cases v <;> cases this; exact ⟨_, rfl⟩
+    have hal : a' = m1.alloc := funext fun i => hf.other (by simp [ha])
+    have hsm : MemSim m1 ({ m1 with alloc := a' }.set dep.root ⟨true, some T'⟩) := by
+      refine ⟨hal, rfl, rfl, rfl, fun w => ?_⟩
+      by_cases hw : w = dep.root
+      · subst hw
+        exact .inr (.inr ⟨true, T, T', hT0, by simp, (numEq_set hn ha).repl hr⟩)
+      · have h1 : ({ m1 with alloc := a' }.set dep.root ⟨true, some T'⟩).st w = m1.st w := by simp [upd_ne _ _ hw]
+        rw [h1]
+        cases h2 : m1.st w with
+        | none => exact .inl ⟨rfl, rfl⟩
+        | some sl =>
+          obtain ⟨o', v'⟩ := sl
+          cases v' with
+          | none => exact .inr (.inl ⟨o', rfl, rfl⟩)
+          | some v' => exact .inr (.inr ⟨o', v', v', rfl, rfl, .refl _⟩)
+    rw [killThru_numSet hnum, setE_same hx]
+    exact hi.sim hsm
+  have hnum : (Edit.set i y).numSet Ex.ty = false := by simpa using hnum
   obtain ⟨_, _, Eo, hEo, hlo, hcan, _⟩ := hthru dep hdm
   have hvv : ∀ d0 o0 l0, ¬ Sub (.view d0 o0 l0) v := fun d0 o0 l0 hs => by
     obtain ⟨s, hin⟩ := hp.wf.sub_view hs
@@ -3356,7 +3388,7 @@ theorem MInv.editB_set {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     obtain ⟨_, _, _, hv1, hvo⟩ := hvsT s _ hin
     cases hv1
     exact hvo.elim (fun ⟨_, _, ha⟩ => ha.owned hi.heap) (fun hsv => .inr hsv.payAddr)
-  exact MInv.editB_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hts hno
+  exact MInv.editB_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hnum hthru hts hno
     (HeapOK.editSet hi.heap hT0 hp.nd hp.al hp.dis hp.np (fun _ _ _ h => absurd h (hvv _ _ _)) hp.sf hvT hn
       hf hr)
     (SelfFree.editSet hi.heap hT0 hp.nd hp.al hp.dis hp.np (fun _ _ _ h => absurd h (hvv _ _ _)) hp.sf hvT hn
@@ -3376,12 +3408,21 @@ theorem MInv.editB_setOOB {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
     {o : Var} {T : Val} {t' : Ty} {c d : Nat} {es : List Val} {a' : Nat → Bool}
     (hno : NodeOf m1 x o T t' c d es) (hf : Frees m1.alloc v a') :
     MInv { m1 with alloc := a' } (A2.setE (killThru (.set i y) Ex.ty Ex.path Γ1) x Ex) := by
+  by_cases hnum : (Edit.set i y).numSet Ex.ty = true
+  · have hti : t = .int := by have := Edit.numSet_ty hnum; rw [hty] at this; cases this; rfl
+    subst hti
+    obtain ⟨b, rfl⟩ : ∃ b, v = .int b := by
+      have := hp.wf; cases v <;> cases this; exact ⟨_, rfl⟩
+    have hal : a' = m1.alloc := funext fun i => hf.other (by simp)
+    rw [killThru_numSet hnum, setE_same hx, hal]
+    exact hi
+  have hnum : (Edit.set i y).numSet Ex.ty = false := by simpa using hnum
   have heq : ({ m1 with alloc := a' } : Mem).set o ⟨true, some T⟩ = { m1 with alloc := a' } :=
     Mem.set_same (m := { m1 with alloc := a' }) hno.2.2.1
   have hh : HeapOK (({ m1 with alloc := a' } : Mem).set o ⟨true, some T⟩) := by
     rw [heq]; exact HeapOK.freeV hi.heap hp.dis hp.np hf
   rw [← heq]
-  exact MInv.editB_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hthru hts hno hh id
+  exact MInv.editB_drops hi hanch hx hmx hl hty hhv (fun _ h => Edit.noConfusion h) hnum hthru hts hno hh id
     (fun e he => Or.inl he) (fun e he => Or.inl he) (Repl.self hno.sub) (fun e he => Or.inl he)
 
 end A2
