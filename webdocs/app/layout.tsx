@@ -2,7 +2,7 @@ import { RootProvider } from 'fumadocs-ui/provider/next';
 import './global.css';
 import { Inter } from 'next/font/google';
 import type { Metadata } from 'next';
-import { appName } from '@/lib/shared';
+import { appName, docsDescription } from '@/lib/shared';
 import SearchDialog from '@/components/search';
 import { webmcpScript } from '@/lib/webmcp';
 
@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     template: `%s | ${appName}`,
     default: appName,
   },
-  description: 'Documentation for the NURL programming language.',
+  description: docsDescription,
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

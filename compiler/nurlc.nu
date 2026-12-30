@@ -123157,7 +123157,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s out ( nurl_str_cat `` `` )
     ? ! ( is_ident_tok ( nurl_lex_peek_type lex ) ) { ^ out } {}
     : s fname ( nurl_lex_peek_val lex )
-    : ~ s idx ( nurl_sym_get g_fn_inout fname )
+    // (A `__` function is listed by its emitted name: asked by the one it is
+    // spelled with, its `inout` was not seen and the write was lost, AGORA-2114.)
+    : ~ s idx ( nurl_sym_get g_fn_inout ? ( __names_value outer_syms fname ) ( nurl_str_cat fname `` ) ( priv_key fname ) )
     ? == 0 ( nurl_str_len idx ) { = idx ( __clo_inout_idx ( nurl_sym_get outer_syms fname ) ) } {}
     ? == 0 ( nurl_str_len idx ) { ^ out } {}
     : i save ( nurl_lex_cur_start lex )
@@ -123316,8 +123318,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 // type — a closure binding, one not declared, a type argument it could not
 // spell as one word — is no struct: its `k` is read as a binding, as
 // before (an index into a pointer is one).
-@ __clo_scan_call_struct i outer_syms s fname s targs → b {
-    ? | == 0 ( nurl_str_len fname ) ( seq fname `-` ) { ^ F } {}
+@ __clo_scan_call_struct i outer_syms s called s targs → b {
+    ? | == 0 ( nurl_str_len called ) ( seq called `-` ) { ^ F } {}
+    : s fname ( priv_key called )
     ? != 0 ( nurl_str_len ( nurl_sym_get2 g_generic_syms fname `__tparams` ) ) {
         ? | ( seq targs `-` ) >= ( nurl_str_find targs ` ` ) 0 { ^ F } {}
         : s ta ( __commas_to_words targs )
@@ -159614,6 +159617,14 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( nurl_sym_def g_priv_owner_files fname
     ? == 0 ( nurl_str_len fls ) ( vis_current_src_file )
     ( nurl_str_cat fls ( nurl_str_cat `, ` ( vis_current_src_file ) ) ) )
+}
+
+// What the tables of functions know `fname` by, where this file calls it: its
+// own `__` function by the emitted name, any other as it is spelled. Asks
+// only: priv_resolve is what refuses a call.
+@ priv_key s fname → s {
+    ? && ( priv_is_private fname ) ( str_contains_word ( nurl_sym_get g_priv_owner_ids fname ) ( priv_file_id ) ) { ^ ( priv_mangle_for fname ( priv_file_id ) ) } {}
+    ^ ( nurl_str_cat fname `` )
 }
 
 // Call-site resolution for a `__` callee. `syms` is consulted first so a

@@ -1,4 +1,5 @@
 export const appName = 'NURL';
+export const docsDescription = 'Documentation for the NURL programming language.';
 export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
 export const docsContentRoute = '/llms.mdx/docs';
