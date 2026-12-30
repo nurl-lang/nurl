@@ -4082,13 +4082,35 @@ theorem Edit.effAt_not_realloc {op : Edit} {k : Kind} {s rv : Bool} (h : op.effA
     (op.rename ρ).stored = op.stored.map ρ := by
   cases op <;> rfl
 
+/-- AGORA-2105: is the change a number written over a number, an element set
+    of a `Vec` of numbers? It moves no buffer, releases nothing and stores
+    no handle, no view and no name, and the invariant speaks of no number
+    (`MInv.sim`): it ends nothing. -/
+def Edit.numSet : Edit → Ty → Bool
+  | .set _ _, .vec .int => true
+  | _, _ => false
+
+@[simp] theorem Edit.numSet_push {y : Var} {tx : Ty} : (Edit.push y).numSet tx = false := rfl
+@[simp] theorem Edit.numSet_trunc {i : Expr} {tx : Ty} : (Edit.trunc i).numSet tx = false := rfl
+@[simp] theorem Edit.numSet_rename (ρ : Var → Var) (op : Edit) (tx : Ty) :
+    (op.rename ρ).numSet tx = op.numSet tx := by
+  cases op <;> cases tx <;> try rfl
+  rename_i u; cases u <;> rfl
+
+theorem Edit.numSet_ty {op : Edit} {tx : Ty} (h : op.numSet tx = true) : tx = .vec .int := by
+  unfold Edit.numSet at h; split at h
+  · rfl
+  · cases h
+
 /-- The per-root effects of a change through a borrow whose path is `P`, of
     type `tx`: each memory root of `P`, with `Edit.effAt` of its kind, as a
     dependency by name of that bound (the `.int` is only a tag). `killNames`
     reads a dependency `⟨r, .name e _⟩` as `kill e false r`: the effect `e`
     on `r`, whose changed node's elements hold no views. So the kills of a
-    change through a borrow are `killNames`, and its lemmas apply. -/
+    change through a borrow are `killNames`, and its lemmas apply. A number
+    written over a number (`Edit.numSet`, AGORA-2105) ends nothing. -/
 def thruDeps (op : Edit) (Γ : Ctx) (tx : Ty) (P : List Dep) : List Dep :=
+  if op.numSet tx then [] else
   (memDeps P).map fun d => ⟨d.root, .name (thruEff Γ d.root (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec)) .int⟩
 
 /-- What a change through a borrow (of type `tx`, path `P`) ends: on each
@@ -4096,11 +4118,32 @@ def thruDeps (op : Edit) (Γ : Ctx) (tx : Ty) (P : List Dep) : List Dep :=
 def killThru (op : Edit) (tx : Ty) (P : List Dep) (Γ : Ctx) : Ctx :=
   killNames (thruDeps op Γ tx P) Γ
 
-theorem mem_thruDeps {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep} :
+theorem thruDeps_numSet {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} (h : op.numSet tx = true) :
+    thruDeps op Γ tx P = [] := by simp [thruDeps, h]
+
+theorem killThru_numSet {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} (h : op.numSet tx = true) :
+    killThru op tx P Γ = Γ := by simp [killThru, thruDeps_numSet h, killNames]
+
+/-- A binding set to the entry it has. -/
+theorem setE_same {Γ : Ctx} {x : Var} {E : Entry} (h : Γ x = some E) : setE Γ x E = Γ := by
+  funext v
+  by_cases hv : v = x
+  · subst hv; simp [setE, upd, h]
+  · simp [setE, upd, hv]
+
+theorem mem_thruDeps {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep} (h : d ∈ thruDeps op Γ tx P) :
+    ∃ d0 ∈ memDeps P, d = ⟨d0.root,
+      .name (thruEff Γ d0.root (op.effAt d0.kind (decide ((argE Γ d0.root).ty = tx)) (argE Γ d0.root).rvec)) .int⟩ := by
+  unfold thruDeps at h
+  split at h
+  · cases h
+  obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp h
+  exact ⟨d0, hd0, rfl⟩
+
+theorem mem_thruDeps_iff {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep} (h : op.numSet tx = false) :
     d ∈ thruDeps op Γ tx P ↔ ∃ d0 ∈ memDeps P, d = ⟨d0.root,
       .name (thruEff Γ d0.root (op.effAt d0.kind (decide ((argE Γ d0.root).ty = tx)) (argE Γ d0.root).rvec)) .int⟩ := by
-  unfold thruDeps
-  simp only [List.mem_map]
+  simp only [thruDeps, h, Bool.false_eq_true, ite_false, List.mem_map]
   constructor
   · rintro ⟨d0, hd0, rfl⟩; exact ⟨d0, hd0, rfl⟩
   · rintro ⟨d0, hd0, rfl⟩; exact ⟨d0, hd0, rfl⟩
@@ -4111,26 +4154,26 @@ theorem thruDeps_bound {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep}
     (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region)
     (hd : d ∈ thruDeps op Γ tx P) : d.kind.bound ≠ .replace ∧ d.kind.bound ≠ .none ∧
       d.kind.bound.le .drop ∧ d.kind.isName = true := by
-  obtain ⟨d0, _, rfl⟩ := mem_thruDeps.mp hd
+  obtain ⟨d0, _, rfl⟩ := mem_thruDeps hd
   rw [thruEff_of (argE_noRegion hnr)]
   exact ⟨Edit.effAt_ne_replace _ _ _ _, Edit.effAt_ne_none _ _ _ _, Edit.effAt_le_drop _ _ _ _, rfl⟩
 
 /-- Where no root of the path is a `thru` region, a change through a
     borrow has its effect at every root. -/
-theorem thruDeps_eq {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep}
+theorem thruDeps_eq {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} (hns : op.numSet tx = false)
     (h : ∀ d ∈ memDeps P, ¬((argE Γ d.root).mode = .region ∧ (argE Γ d.root).ty ≠ .int)) :
     thruDeps op Γ tx P = (memDeps P).map fun d =>
       ⟨d.root, .name (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec) .int⟩ := by
-  unfold thruDeps
+  simp only [thruDeps, hns, Bool.false_eq_true, ite_false]
   exact List.map_congr_left fun d hd => by rw [thruEff_of (h d hd)]
 
 /-- Where no binding is a region (a store's context, `MInv.noRegion`), a
     change through a borrow has its effect at every root. -/
-theorem thruDeps_noRegion {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep}
+theorem thruDeps_noRegion {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} (hns : op.numSet tx = false)
     (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) :
     thruDeps op Γ tx P = (memDeps P).map fun d =>
       ⟨d.root, .name (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec) .int⟩ := by
-  unfold thruDeps
+  simp only [thruDeps, hns, Bool.false_eq_true, ite_false]
   refine List.map_congr_left fun d _ => ?_
   rw [thruEff_of (argE_noRegion hnr)]
 
