@@ -6240,6 +6240,7 @@ unsafe @ emit_coverage_modules s module → b {
 // emit_multiversion takes.
 : ~ i g_simd_defer 0
 : ~ i g_simd_defer_n 0
+: ~ b g_slices_told F  // one of them says of its slices that they can be read (__simd_slice_facts)
 // Crypto-tier functions held back the same way (emit_fn_ir), and the
 // ones among them that ask to be inlined (`inline @`, or a v128
 // signature): those get a `.tier` copy (__crypto_tier_copy), and every
@@ -133979,7 +133980,13 @@ unsafe @ __tb_tok i lex → v {
             : s of ( nurl_str_cat4 ` = extractvalue ` ty ` ` name )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` len of `, 1\n` ) ( nurl_str_cat4 `  ` r `c = icmp sge i64 ` ( nurl_str_cat len `, 0\n` ) ) ( nurl_str_cat3 `  call void @llvm.assume(i1 ` r `c)\n` ) )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` data of `, 0\n` ) ( nurl_str_cat4 `  ` r `b = mul nuw nsw i64 ` len ) ( nurl_str_cat4 `, ptrtoint (` ptr ( nurl_str_cat4 ` getelementptr (` el `, ` ptr ) ` null, i64 1) to i64)\n` ) )
-            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "dereferenceable"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` r `b)` ) ? < align 0 ` ]\n` ( nurl_str_cat4 ( nurl_str_cat4 `, "align"(` ptr ` ` data ) `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) )
+            // (…through the runtime, for not every LLVM takes a length known at run
+            // time in an assumption: runtime_hot.h's nurl_readable, AGORA-2160)
+            = g_slices_told T
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` r `v = bitcast ` ptr ) ( nurl_str_cat3 ` ` data ` to i8*\n` ) ( nurl_str_cat4 ( nurl_str_cat3 `  call void @nurl_readable(i8* ` r `v, i64 ` ) r `b)\n` `` ) )
+            ? >= align 0 {
+                = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "align"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) `` )
+            } {}
         } {}
     }
     ^ out
@@ -156042,6 +156049,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         = i + i 1
     }
     = g_simd_defer_n 0
+    ? g_slices_told { ( emit `declare void @nurl_readable(i8*, i64) nounwind willreturn` ) = g_slices_told F } {}
     ( emit_str_walk )
 }
 
