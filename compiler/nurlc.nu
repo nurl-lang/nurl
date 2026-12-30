@@ -10320,6 +10320,7 @@ unsafe @ encode_str s val → s {
         : s sv ( __sealed_of syms first_tt first_val )
         ? != 0 ( nurl_str_len sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
     } {}
+    ( __global_handed_over lex syms first_tt first_val lt0 g_ret_at )
     // No usable value (last_type = void, e.g. a `? cond then else` whose
     // arms disagree on type so gen_cond degrades silently to void; a
     // statement-form `??`; a `→ v` call) while the function expects a
@@ -34740,6 +34741,25 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// Does a call of `name` take its argument `k` over?
+@ eng_takes_param i name i k → b {
+    : i sm ( eng_summary_of name )
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_CONSUMES ) { ? == ( sm_at sm SM_CONSUMES e ) k { ^ T } {} = e + e 1 }
+    // (…or keep it in memory it manages by hand: a Vec's element)
+    = e 0
+    ~ < e ( sm_n sm SM_HANDKEEPS ) { ? == ( sm_at sm SM_HANDKEEPS e ) k { ^ T } {} = e + e 1 }
+    // (…or leave it, whole, in another argument)
+    = e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        : i t ( sm_at sm SM_STORES e )
+        ? && && == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
 // Is what a call of `name` hands back, or a part of it, its argument `k` or
 // lent out of it? (Not what the argument holds: a copy of it holds that, too.)
 @ eng_lends_param i name i k → b {
@@ -58442,6 +58462,15 @@ unsafe @ bck_list_len i which → i {
         : s ix ( nurl_sym_get g_sh_pend ( nurl_str_cat `x` k ) )
         : b muts || | | | != 0 ( nurl_sym_len g_sh_pend ( nurl_str_cat `y` k ) ) ( nurl_sym_has_word g_fn_mutates cal ix ) ( nurl_sym_has_word g_fn_reallocs cal ix ) ( nurl_sym_has_word g_fn_sink cal ix )
         ( eng_changes_param ( __core_in cal ) ( nurl_str_to_int ix ) )
+        // (No mark: a global, handed to a callee that takes it over.)
+        ? == 0 ( nurl_sym_len g_sh_pend ( nurl_str_cat `v` k ) ) {
+            ? || ( nurl_sym_has_word g_fn_sink cal ix ) ( eng_takes_param ( __core_in cal ) ( nurl_str_to_int ix ) ) {
+                ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
+                ( __diag_abort )
+            } {}
+            = i + i 1
+            continue
+        } {}
         ? && muts ( __sealed_lent ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) ) {
             ? ( __unsafe_needed ( nurl_sym_get g_sh_pend ( nurl_str_cat `w` k ) ) ) { = i + i 1 continue } {}
             ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
@@ -61788,6 +61817,13 @@ unsafe @ bck_list_len i which → i {
             ? ( str_has_index callee_sink arg_idx ) { = arg_slend ? == 0 ( nurl_str_len arg_slend ) ( nurl_str_cat io2_lent `` ) ? ( seq arg_slend `1` ) arg_slend ( __or_i1 cg arg_slend io2_lent ) } {}
         } {}
         = g_jsel_unless ( __keep ? ? == 0 g_jsel_any F ( __copied_where_unowned syms bck_arg_tt bck_arg_val ) ( nurl_str_cat arg_slend `` ) `` )
+        // (A global: whether the callee takes its argument over is known once
+        // every body has been read.)
+        ? && ( is_ident_tok bck_arg_tt ) != 0 ( nurl_sym_len2 syms bck_arg_val `__ownglobal` ) {
+            ? && ( __nc_held_ty at ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `@` ) {
+                ( __handed_pend lex ( __global_kept_msg bck_arg_val at ) call_name ( nurl_str_int arg_idx ) )
+            } {}
+        } {}
         ? & ( is_ident_tok bck_arg_tt ) ! __crcp { ( mem_arg_consumption syms cg call_name fname arg_idx bck_arg_tt bck_arg_val at callee_sink summary_callee T ) } {}
         = g_jsel_unless ``
         ? & == 0 ( nurl_str_len arg_blk_lent ) | summary_callee ( str_has_index callee_sink arg_idx ) { ( __join_sel_goes syms cg bck_arg_tt call_name fname arg_idx at callee_sink summary_callee ) } {}
@@ -85308,18 +85344,25 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // where callee `cal` changes its argument `ix` (`known`: it does) and every call
 // the mark came through lends. Settled at the end of the module.
 @ __sealed_pend i lex s mark s what s cal s ix b known → v {
+    : s k ( nurl_str_int g_sh_pend_n )
+    ( __handed_pend lex ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
+    ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )
+}
+
+// `msg` at the lexer's place, if callee `cal` turns out to take its argument
+// `ix` over.
+@ __handed_pend i lex s msg s cal s ix → v {
     ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
     : s k ( nurl_str_int g_sh_pend_n )
     : i ln ( nurl_lex_line lex )
     : i cl ( nurl_lex_col lex )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` k ) cal )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` k ) ix )
-    ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
-    ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
-    ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` k )
     ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int ln ) `:` )
-    ( nurl_str_cat3 ( nurl_str_int cl ) `: error: ` ( __sealed_msg ( __sealed_ty mark ) what ) )
+    ( nurl_str_cat3 ( nurl_str_int cl ) `: error: ` msg )
     ( nurl_str_cat3 `\n` ( nurl_lex_line_text_at lex ln ) `\n` )
     ( nurl_diag_caret ( __diag_shown_col ( nurl_lex_line_text_at lex ln ) cl ) ) ) )
     = g_sh_pend_n + g_sh_pend_n 1
@@ -111361,6 +111404,21 @@ unsafe @ bck_hash_all s v → i {
     ( die lex ( nurl_str_cat3 `the global '` name `' owns what it holds (a String, a Vec, a handle, a struct of them), and every thread can reach it: a read here could see a value another thread is replacing and dropping. Reach it from an 'unsafe' function ('unsafe @ name …'), which vouches that the program does not race on it, and give the rest of the program a safe accessor.` ) )
 }
 
+// A global handed over where the value goes to a new owner: the global has it
+// still, and a value that cannot be copied is then released by both, in raw code
+// too (AGORA-2098). (One that can be is copied there.)
+@ __global_handed_over i lex i syms i tt s name s ty i at → v {
+    ? || ! ( is_ident_tok tt ) == 0 ( nurl_sym_len2 syms name `__ownglobal` ) { ^ } {}
+    // (A local of that name has a place of its own.)
+    ? || ! ( __nc_held_ty ty ) == 0 ( nurl_str_starts ( nurl_sym_get2 syms name `__ptr` ) `@` ) { ^ } {}
+    ( die_val lex at ( __global_kept_msg name ty ) )
+}
+
+@ __global_kept_msg s name s ty → s {
+    ^ ( nurl_str_cat ( nurl_str_cat3 `the global '` name `' keeps what it holds, and '` )
+    ( nurl_str_cat3 ( llvm_to_nurl ty ) `' cannot be copied: handed over here, it would be released by the global and by whoever gets it.` ` Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.` ) )
+}
+
 // The allocation functions whose result holds no value yet.
 @ __is_alloc_call s cn → b {
     ? ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_malloc malloc calloc alloc zalloc` cn ) { ^ T } {}
@@ -117258,6 +117316,7 @@ inline @ gen_agg_lit i lex i syms i cg → s {
             `too many values in this aggregate literal: value ` ( nurl_str_int + idx 1 ) ` has no slot — ` )
             ( nurl_str_cat3 `an option is a tag and one payload ('@ ?i { T 7 }'), a result a tag and one payload ('@ !i E { F e }'). If the payload looks right, a prefix operator inside it has one operand too many and the surplus spilled here: count the operands (fixed arity, no closing bracket). The aggregate shape is '` ( llvm_to_nurl ( nurl_llty agg_ty ) ) `'.` ) ) ) }
         {}
+        ( __global_handed_over lex syms fld_first_tt fld_first_val fty fld_at )
         // What the insertvalue below puts in the slot is of the slot's type:
         // every coercion a field or a payload has is behind it.
         ? & != 0 ( nurl_str_len decl_fty ) ! ( __ty_fits actual_fty decl_fty ) { ( __lit_field_die lex syms cur_sname idx decl_fty fty ( __expr_text lex fld_at ) __fld_line __fld_col ) } {}
