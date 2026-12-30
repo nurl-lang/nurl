@@ -107,6 +107,27 @@ $ `fbx_curves.nu`
     ^ ( us_quats ( us_layer_bytes s . a layer ) ( vec_at [UsLayer] . s layers . a layer ) fd . s state )
 }
 
+// Is the attribute of whole numbers or yes and no? Those stay as they are up to
+// the next sample.
+@ __is_counted UsStage s UsAttr a → b {
+    : i type . ( vec_at [UsProp] . ( vec_at [UsLayer] . s layers . a layer ) props . a prop ) type
+    : String t ( us_text . s names type )
+    ^ | ( string_starts_with t `int` ) | ( string_starts_with t `bool` ) | ( string_starts_with t `uint` ) ( string_starts_with t `uchar` )
+}
+
+// Does t lie between two samples?
+@ us_between UsAttr a f t → b {
+    : i n ( vec_len [f] . a t )
+    ? < n 2 { ^ F } {}
+    : i k ( keys_find . a t t )
+    ^ & < + k 1 n > t ( vec_at [f] . a t k )
+}
+
+@ us_ints_at inout UsStage s UsAttr a f t → ( Vec i ) {
+    ? < . a layer 0 { ^ ( vec_new [i] ) } {}
+    ^ ( us_ints ( us_layer_bytes s . a layer ) ( vec_at [UsLayer] . s layers . a layer ) ( us_field_at a t ) . s state )
+}
+
 // The attribute's numbers at t, on a straight line between its samples.
 @ us_nums_at inout UsStage s UsAttr a f t → ( Vec f ) { ^ ( __blend s a t F ) }
 
@@ -122,7 +143,7 @@ $ `fbx_curves.nu`
     : f t0 ( vec_at [f] . a t k )
     ? | <= t t0 >= + k 1 ( vec_len [f] . a t ) { ^ p } {}
     : f t1 ( vec_at [f] . a t + k 1 )
-    ? <= t1 t0 { ^ p } {}
+    ? | <= t1 t0 ( __is_counted s a ) { ^ p } {}
     : ( Vec f ) q ( __one s a ( vec_at [UsField] . a v + k 1 ) quats )
     : i n ( vec_len [f] p )
     ? != n ( vec_len [f] q ) { ^ p } {}
@@ -226,8 +247,11 @@ $ `fbx_curves.nu`
 @ us_connections inout UsStage s UsPrim p i name → ( Vec i ) { ^ ( __leads s p name US_CONNECTION_PATHS ) }
 
 @ __leads inout UsStage s UsPrim p i name i field → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
+    : ~ ( Vec i ) out ( vec_new [i] )
     : ( Vec UsSite ) sites ( us_sites s p )
+    // the sites that say something, down to the first that says all there is
+    : ( Vec UsSite ) who ( vec_new [UsSite] )
+    : ( Vec ( Vec UsEdit ) ) said ( vec_new [( Vec UsEdit )] )
     : ~ i k . p from
     ~ < k ( vec_len [UsSite] sites ) {
         : UsSite x ( vec_at [UsSite] sites k )
@@ -237,23 +261,65 @@ $ `fbx_curves.nu`
             : i first . ( vec_at [UsProp] . l props pr ) field
             ? >= ( us_field l first field ) 0 {
                 : ( Vec UsEdit ) ed ( us_edits ( us_layer_bytes s . x layer ) l first field . ( vec_at [UsSpec] . l specs . x spec ) path . s names . s state )
-                // (the strongest list counts; what weaker ones add comes after)
-                : ~ b all F
-                ~ d ed {
-                    ? == . d op 0 { = all T } {}
-                    ? != . d op 4 {
-                        ~ r . d items {
-                            : i q ( us_stage_path s x . r path )
-                            ? & != q 0 < ( vec_len [i] out ) 1000000 { ( vec_push [i] out q ) } {}
-                        }
-                    } {}
-                }
-                ? all { ^ out } {}
+                ~ d ed { ? == . d op 0 { = k ( vec_len [UsSite] sites ) } {} }
+                ( vec_push [UsSite] who x )
+                ( vec_push [( Vec UsEdit )] said ed )
             } {}
         } {}
         = k + k 1
     }
+    // from the weakest up
+    = k - ( vec_len [UsSite] who ) 1
+    ~ >= k 0 {
+        : UsSite x ( vec_at [UsSite] who k )
+        : ( Vec UsEdit ) ed ( vec_at [( Vec UsEdit )] said k )
+        : ~ i step 0
+        ~ < step 5 {
+            : i op ( us_edit_order step )
+            ~ d ed {
+                ? == . d op op {
+                    : ( Vec i ) items ( vec_with_cap [i] ( vec_len [UsRef] . d items ) )
+                    ~ r . d items { : i q ( us_stage_path s x . r path ) ? != q 0 { ( vec_push [i] items q ) } {} }
+                    ? ( us_stage_may s + ( vec_len [i] out ) ( vec_len [i] items ) 8 ) {} { ^ ( vec_new [i] ) }
+                    = out ( __edited out op items )
+                } {}
+            }
+            = step + step 1
+        }
+        = k - k 1
+    }
     ^ out
+}
+
+@ __has_i ( Vec i ) v i x → b {
+    ~ y v { ? == y x { ^ T } {} }
+    ^ F
+}
+
+// A list after an edit: what is put into it stands there once, where the edit
+// puts it.
+@ __edited ( Vec i ) had i op ( Vec i ) items → ( Vec i ) {
+    : i n ( vec_len [i] items )
+    : ( Vec i ) out ( vec_with_cap [i] + n ( vec_len [i] had ) )
+    // (a look through a few is quicker than a table of them)
+    : b few <= + n ( vec_len [i] had ) 16
+    : ( HashMap i i ) in ( map_new [i i] )
+    ? few {} { ? == op 1 { ~ x had { ( _us_keep in x 1 ) } } { ~ x items { ( _us_keep in x 1 ) } } }
+    ? == op 1 {
+        ( vec_extend [i] out had )
+        ~ x items { ? ? few ( __has_i out x ) >= ( _us_find in x ) 0 {} { ( vec_push [i] out x ) ? few {} { ( _us_keep in x 1 ) } } }
+        ^ out
+    } {}
+    ? | == op 0 == op 2 { ( __once out items few ) } {}
+    ? != op 0 { ~ x had { ? ? few ( __has_i items x ) >= ( _us_find in x ) 0 {} { ( vec_push [i] out x ) } } } {}
+    ? == op 3 { ( __once out items few ) } {}
+    ^ out
+}
+
+@ __once ( Vec i ) into ( Vec i ) items b few → v {
+    ? few { ~ x items { ? ( __has_i into x ) {} { ( vec_push [i] into x ) } } ^ } {}
+    : ( HashMap i i ) in ( map_new [i i] )
+    ~ x items { ? >= ( _us_find in x ) 0 {} { ( _us_keep in x 1 ) ( vec_push [i] into x ) } }
 }
 
 // The names of all properties the prim has, once each, that start with `head`.

@@ -155,7 +155,9 @@ $ `usd_mesh.nu`
 // ── meshes on a skeleton ──
 
 // Which joints hold each point how strongly, and the joints as the mesh knows
-// them. `n` 0: the mesh is tied to none.
+// them (empty: as the skeleton does). `n` 0: the mesh is tied to none. Joint 0 of
+// the bonds is the skeleton itself, for points no joint holds; the mesh's joint k
+// is k + 1.
 : UsTies { i n Bonds bonds ( Vec i ) joints Aff bind }
 
 @ us_ties inout UsStage s UsPrim p i points f t → UsTies {
@@ -172,15 +174,14 @@ $ `usd_mesh.nu`
     ~ < k ? all * points per n {
         : i at ? all % k per k
         : f j ( vec_at [f] ix at )
-        ? & >= j 0.0 < j 1000000.0 { ( bonds_add o / k per # i j ( vec_at [f] w at ) ) } {}
+        ? & >= j 0.0 < j 1000000.0 { ( bonds_add o / k per + 1 # i j ( vec_at [f] w at ) ) } {}
         = k + k 1
     }
     : ( Vec f ) g ( us_nums_at s ( us_attr s p US_PRIMVARS_SKEL_GEOM_BIND_TRANSFORM ) t )
     ^ @ UsTies { n o ( us_words_of s ( us_attr s p US_SKEL_JOINTS ) t ) ( us_aff_of g 0 ) }
 }
 
-// The skin of a mesh on a skeleton; the last joint is the skeleton itself, for
-// points that no joint holds.
+// The skin of a mesh on a skeleton, its joints in the order the bonds count them.
 @ us_skin UsTies ties UsBones b s name f unit inout Scene sc → i {
     : i nb ( vec_len [i] . b joints )
     : b own > ( vec_len [i] . ties joints ) 0
@@ -188,6 +189,8 @@ $ `usd_mesh.nu`
     : i n ? own ( vec_len [i] map ) nb
     : ( Vec i ) joints ( vec_with_cap [i] + n 1 )
     : ( Vec f32 ) bind ( vec_with_cap [f32] * 12 + n 1 )
+    ( vec_push [i] joints . b node )
+    ( __push_bind bind . ties bind unit )
     : ~ i k 0
     ~ < k n {
         : i j ? own ( vec_at [i] map k ) k
@@ -198,13 +201,7 @@ $ `usd_mesh.nu`
         }
         = k + k 1
     }
-    ( vec_push [i] joints . b node )
-    ( __push_bind bind . ties bind unit )
     ^ ( scene_skin sc @ Skin { ( string_from name ) joints bind . b node } )
-}
-
-@ us_joint_count UsTies ties UsBones b → i {
-    ^ ? > ( vec_len [i] . ties joints ) 0 ( vec_len [i] . ties joints ) ( vec_len [i] . b joints )
 }
 
 @ __push_bind ( Vec f32 ) v Aff m f unit → v { ( push3 v . m x ) ( push3 v . m y ) ( push3 v . m z ) ( push3 v ( v3_scale . m t unit ) ) }

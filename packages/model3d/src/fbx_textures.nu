@@ -4,6 +4,10 @@
 // which of its channels to read; scene3d keeps roughness and metalness in one
 // picture, colour and coverage in one. A `TexPool` holds what was opened, makes
 // what a material needs, and makes nothing twice.
+//
+// Pictures that lie differently on the surface become one where a grid of whole
+// tiles holds both; else the second is left out. What is left out or cannot be
+// read stands in the scene as a texture of its name without a pixel.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
@@ -22,9 +26,29 @@ $ `fbx_poly.nu`
     ( HashMap String i ) names  // a source by its name
     ( HashMap String i ) made  // a scene's texture by what it was made of
     i room  // how many pixels may still be made
+    ( Vec i ) lost  // sources that could be read and are in no texture
+    i open  // how many pixels more the sources may hold
 }
 
-@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) 1000000000 } }
+@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) 1000000000 ( vec_new [i] ) 268435456 } }
+
+// The material goes without that source.
+@ tex_lose TexPool p i source → v { ( vec_push [i] . p lost source ) }
+
+// The sources that are missing, as textures without a pixel, by their names.
+// (No material names them; whoever checks the scene finds them.)
+@ tex_tell_missing TexPool p inout Scene sc → v {
+    : i n ( vec_len [TexSource] . p sources )
+    : ( Vec b ) missing ( vec_zeroed [b] n )
+    ~ k . p lost { ? & >= k 0 < k n { ( vec_put [b] missing k T ) } {} }
+    : ~ i k 0
+    ~ < k n {
+        ? | ( vec_at [b] missing k ) ! ( tex_there p k ) {
+            : i _t ( scene_texture sc ( texture_new ( string_data . ( vec_at [TexSource] . p sources k ) name ) ( image_new 0 0 4 ) T ) )
+        } {}
+        = k + k 1
+    }
+}
 
 @ __find ( HashMap String i ) m String key → i {
     ^ ?? ( map_get [String i] m key \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } ) { T v → v F → -1 }
@@ -38,12 +62,17 @@ $ `fbx_poly.nu`
 @ tex_known TexPool p String name → i { ^ ( __find . p names name ) }
 
 // A picture's bytes as a source. One that cannot be read is a source too, one
-// without a picture: it is not tried again.
+// without a picture: it is not tried again. (All of them together may hold as
+// many pixels as one large picture, and 64 for each of their bytes: a picture of
+// nothing unfolds to a thousand times its size.)
 @ tex_add inout TexPool p String name ? ( Vec u ) bytes → i {
     : i k ( vec_len [TexSource] . p sources )
     : ~ ? Image im @ ?Image { F }
     ?? bytes { T b → { ? ( __size_is_sane b ) { = im ( image_decode b ) } {} } F → {} }
     ?? im { T x → { ? | | <= . x width 0 <= . x height 0 < ( vec_len [u] . x data ) * * . x width . x height . x channels { = im @ ?Image { F } } {} } F → {} }
+    = . p open + . p open * 64 ?? bytes { T b → ( vec_len [u] b ) F → 0 }
+    : i pixels ?? im { T x → * . x width . x height F → 0 }
+    ? > pixels . p open { = im @ ?Image { F } } { = . p open - . p open pixels }
     ( vec_push [TexSource] . p sources @ TexSource { ( string_clone name ) im } )
     ( __keep . p names name k )
     ^ k
@@ -106,7 +135,10 @@ $ `fbx_poly.nu`
     : i had ( __find . p made key )
     ? >= had 0 { ^ had } {}
     ^ ?? . ( vec_at [TexSource] . p sources source ) img {
-        T im → ? ( __room p * . im width . im height ) ( __put_texture p sc key source ( image_clone im ) srgb w ) -1
+        T im → {
+            ? ( __room p * . im width . im height ) {} { ( tex_lose p source ) ^ -1 }
+            ( __put_texture p sc key source ( image_clone im ) srgb w )
+        }
         F → -1
     }
 }
@@ -147,21 +179,124 @@ $ `fbx_poly.nu`
     ^ ?? . ( vec_at [TexSource] . p sources source ) img { T im → ( image_clone im ) F → none }
 }
 
+// Where a place of one picture is in another: u' = a·u + b·v + x,
+// v' = c·u + d·v + y.
+: TexMap { f a f b f c f d f x f y }
+
+@ __map_one → TexMap { ^ @ TexMap { 1.0 0.0 0.0 1.0 0.0 0.0 } }
+
+// From the coordinates to the picture.
+@ __map_of TexRef r → TexMap {
+    : f c ( float_cos . r rot )
+    : f n ( float_sin . r rot )
+    ^ @ TexMap { * c . r su - 0.0 * n . r sv * n . r su * c . r sv . r ou . r ov }
+}
+
+@ __map_after TexMap p TexMap q → TexMap {
+    ^ @ TexMap {
+        + * . p a . q a * . p b . q c + * . p a . q b * . p b . q d + * . p c . q a * . p d . q c + * . p c . q b * . p d . q d
+        + + * . p a . q x * . p b . q y . p x + + * . p c . q x * . p d . q y . p y
+    }
+}
+
+// (one that lays the whole picture on a line has no way back: all numbers 0)
+@ __map_back TexMap m → TexMap {
+    : f det - * . m a . m d * . m b . m c
+    ? > ( float_abs det ) 1.0e-12 {} { ^ @ TexMap { 0.0 0.0 0.0 0.0 0.0 0.0 } }
+    : f a / . m d det
+    : f b0 - 0.0 / . m b det
+    : f c - 0.0 / . m c det
+    : f d / . m a det
+    ^ @ TexMap { a b0 c d - 0.0 + * a . m x * b0 . m y - 0.0 + * c . m x * d . m y }
+}
+
+@ __is_near f a f b0 → b { ^ < ( float_abs - a b0 ) 1.0e-6 }
+
+@ __map_same TexMap p TexMap q → b {
+    ^ & & & ( __is_near . p a . q a ) ( __is_near . p b . q b ) & ( __is_near . p c . q c ) ( __is_near . p d . q d ) & ( __is_near . p x . q x ) ( __is_near . p y . q y )
+}
+
+@ __is_whole f x → b { ^ & < ( float_abs x ) 4096.0 ( __is_near x ( float_floor + x 0.5 ) ) }
+
+// Does a tile hold whole tiles of the other picture, so that both go on alike?
+@ __map_tiles TexMap m → b {
+    ^ & & & ( __is_whole . m a ) ( __is_whole . m b ) & ( __is_whole . m c ) ( __is_whole . m d ) > ( float_abs - * . m a . m d * . m b . m c ) 0.5
+}
+
+@ __map_key String k TexMap m → v {
+    : ( Vec f ) all ( vec_with_cap [f] 6 )
+    ( vec_push [f] all . m a ) ( vec_push [f] all . m b ) ( vec_push [f] all . m c ) ( vec_push [f] all . m d ) ( vec_push [f] all . m x ) ( vec_push [f] all . m y )
+    ~ x all { ( string_push_char k 44 ) ( string_push_float k x ) }
+}
+
 // A picture of up to four channels, each from a source of its own; as large as
 // the largest of them. `n`: how many channels it gets.
 @ tex_mix inout TexPool p inout Scene sc TexChannel r TexChannel g TexChannel b0 TexChannel a i n b srgb TexWay w → i {
+    ^ ( __mix p sc r g b0 a n srgb w ( __map_one ) ( __map_one ) 0 )
+}
+
+// How a picture lies on the surface.
+: TexLay { TexRef at TexWay way }
+
+// …of sources that lie differently: the channels in `second` (1 r, 2 g, 4 b,
+// 8 a) as `two`, the rest as `one`. No texture where no tile holds both, or
+// there is no room. Outside of the picture `one` says what comes.
+@ tex_join inout TexPool p inout Scene sc TexChannel r TexChannel g TexChannel b0 TexChannel a i n b srgb TexLay one TexLay two i second → TexRef {
+    : TexMap m1 ( __map_of . one at )
+    : TexMap m2 ( __map_of . two at )
+    ? != . . one at set . . two at set { ^ ( tex_none ) } {}
+    : ~ TexRef out . one at
+    ? ( __map_same m1 m2 ) { = . out tex ( tex_mix p sc r g b0 a n srgb . one way ) ^ out } {}
+    ? & ( __repeats . one way ) ( __repeats . two way ) {} { ^ ( tex_none ) }
+    : TexMap m21 ( __map_after m2 ( __map_back m1 ) )
+    ? ( __map_tiles m21 ) { = . out tex ( __mix p sc r g b0 a n srgb . one way ( __map_one ) m21 second ) ^ out } {}
+    : TexMap m12 ( __map_after m1 ( __map_back m2 ) )
+    ? ( __map_tiles m12 ) {
+        = out . two at
+        = . out tex ( __mix p sc r g b0 a n srgb . one way m12 ( __map_one ) second )
+        ^ out
+    } {}
+    ? & ( __map_tiles m1 ) ( __map_tiles m2 ) {
+        = out ( tex_ref ( __mix p sc r g b0 a n srgb . one way m1 m2 second ) )
+        = . out set . . one at set
+        ^ out
+    } {}
+    ^ ( tex_none )
+}
+
+@ __repeats TexWay w → b { ^ & == 0 # i . w u == 0 # i . w v }
+
+// How many pixels the picture that is made needs across (down) for one of
+// `w` × `h` that is moved, so that none of its own is passed over; what is
+// asked for by a scale alone ends at 8192.
+@ __across_of Image im TexMap m → i {
+    : f x ( f_max * ( float_abs . m a ) # f . im width * ( float_abs . m c ) # f . im height )
+    ^ ( __most . im width ( whole_within x 1 8192 ) )
+}
+
+@ __down_of Image im TexMap m → i {
+    : f x ( f_max * ( float_abs . m b ) # f . im width * ( float_abs . m d ) # f . im height )
+    ^ ( __most . im height ( whole_within x 1 8192 ) )
+}
+
+@ __mix inout TexPool p inout Scene sc TexChannel r TexChannel g TexChannel b0 TexChannel a i n b srgb TexWay w TexMap m1 TexMap m2 i second → i {
     : String key ( string_from ? srgb `C` `N` )
     ( string_push_int key n )
     ( __channel_key key r ) ( __channel_key key g ) ( __channel_key key b0 ) ( __channel_key key a )
     ( __way_key key w )
+    ? != second 0 { ( string_push_int key second ) ( __map_key key m1 ) ( __map_key key m2 ) } {}
     : i had ( __find . p made key )
     ? >= had 0 { ^ had } {}
     : Image ir ( __image_of p . r source )
     : Image ig ( __image_of p . g source )
     : Image ib ( __image_of p . b0 source )
     : Image ia ( __image_of p . a source )
-    : i wd ( __most ( __most . ir width . ig width ) ( __most . ib width . ia width ) )
-    : i ht ( __most ( __most . ir height . ig height ) ( __most . ib height . ia height ) )
+    : TexMap mr ? == 0 & second 1 m1 m2
+    : TexMap mg ? == 0 & second 2 m1 m2
+    : TexMap mb ? == 0 & second 4 m1 m2
+    : TexMap ma ? == 0 & second 8 m1 m2
+    : i wd ( __most ( __most ( __across_of ir mr ) ( __across_of ig mg ) ) ( __most ( __across_of ib mb ) ( __across_of ia ma ) ) )
+    : i ht ( __most ( __most ( __down_of ir mr ) ( __down_of ig mg ) ) ( __most ( __down_of ib mb ) ( __down_of ia ma ) ) )
     : ~ i named -1
     ? ( tex_there p . r source ) { = named . r source } {}
     ? & < named 0 ( tex_there p . g source ) { = named . g source } {}
@@ -169,14 +304,29 @@ $ `fbx_poly.nu`
     ? & < named 0 ( tex_there p . a source ) { = named . a source } {}
     ? | < named 0 ! ( __room p * wd ht ) { ^ -1 } {}
     : ( Vec u ) out ( vec_with_cap [u] * * wd ht n )
+    ? != second 0 {
+        : ~ i y 0
+        ~ < y ht {
+            : ~ i x 0
+            ~ < x wd {
+                ( vec_push [u] out # u ( __moved ir r mr x y wd ht ) )
+                ( vec_push [u] out # u ( __moved ig g mg x y wd ht ) )
+                ( vec_push [u] out # u ( __moved ib b0 mb x y wd ht ) )
+                ? == n 4 { ( vec_push [u] out # u ( __moved ia a ma x y wd ht ) ) } {}
+                = x + x 1
+            }
+            = y + y 1
+        }
+        ^ ( __put_texture p sc key named ( image_of wd ht n out ) srgb w )
+    } {}
     : ~ i y 0
     ~ < y ht {
         : ~ i x 0
         ~ < x wd {
-            ( vec_push [u] out # u ( __mixed p ir r x y wd ht ) )
-            ( vec_push [u] out # u ( __mixed p ig g x y wd ht ) )
-            ( vec_push [u] out # u ( __mixed p ib b0 x y wd ht ) )
-            ? == n 4 { ( vec_push [u] out # u ( __mixed p ia a x y wd ht ) ) } {}
+            ( vec_push [u] out # u ( __mixed ir r x y wd ht ) )
+            ( vec_push [u] out # u ( __mixed ig g x y wd ht ) )
+            ( vec_push [u] out # u ( __mixed ib b0 x y wd ht ) )
+            ? == n 4 { ( vec_push [u] out # u ( __mixed ia a x y wd ht ) ) } {}
             = x + x 1
         }
         = y + y 1
@@ -184,12 +334,55 @@ $ `fbx_poly.nu`
     ^ ( __put_texture p sc key named ( image_of wd ht n out ) srgb w )
 }
 
-@ __mixed TexPool p Image im TexChannel c i x i y i w i h → i {
+@ __mixed Image im TexChannel c i x i y i w i h → i {
     ? < . c source 0 { ^ ( whole_within + 0.5 * 255.0 . c bias 0 255 ) } {}
     ^ ( __channel_at im c x y w h )
 }
 
+// The channel at the middle of pixel (x, y) of w × h, in a picture that repeats.
+@ __moved Image im TexChannel c TexMap m i x i y i w i h → i {
+    ? < . c source 0 { ^ ( __mixed im c x y w h ) } {}
+    : f u / + 0.5 # f x # f w
+    : f v / + 0.5 # f y # f h
+    : f s + + * . m a u * . m b v . m x
+    : f t + + * . m c u * . m d v . m y
+    : i px ( whole_within * - s ( float_floor s ) # f . im width 0 - . im width 1 )
+    : i py ( whole_within * - t ( float_floor t ) # f . im height 0 - . im height 1 )
+    ^ ( __channel_at im c px py . im width . im height )
+}
+
 @ __most i a i b → i { ^ ? > a b a b }
+
+// What a channel's numbers are like: how many were looked at, how many are not
+// full, how many are neither full nor nothing.
+: TexSeen { i seen i some i between }
+
+@ __look Image im TexChannel c i step → TexSeen {
+    : i n * . im width . im height
+    : i wd . im width
+    : i ch . im channels
+    : ~ i k 0
+    : ~ i some 0
+    : ~ i between 0
+    ? & & == . c scale 1.0 == . c bias 0.0 | == . c channel 0 & >= ch 3 < . c channel ch {
+        : ( Slice u ) d ( slice_from_vec [u] . im data )
+        : i by * step ch
+        : i end * n ch
+        = k . c channel
+        ~ < k end {
+            : i v ( slice_byte d k )
+            ? < v 255 { = some + some 1 ? & > v 8 < v 247 { = between + between 1 } {} } {}
+            = k + k by
+        }
+    } {
+        ~ < k n {
+            : i v ( __channel_at im c % k wd / k wd wd . im height )
+            ? < v 255 { = some + some 1 ? & > v 8 < v 247 { = between + between 1 } {} } {}
+            = k + k step
+        }
+    }
+    ^ @ TexSeen { / + n - step 1 step some between }
+}
 
 // Does the picture's alpha say anything: 0 no, 1 only on and off, 2 between.
 @ tex_alpha TexPool p TexChannel c → i {
@@ -197,20 +390,14 @@ $ `fbx_poly.nu`
     ^ ?? . ( vec_at [TexSource] . p sources . c source ) img {
         T im → {
             : i n * . im width . im height
-            : i step + 1 / n 65536
-            : ~ i k 0
-            : ~ i some 0
-            : ~ i between 0
-            : ~ i seen 0
-            ~ < k n {
-                : i v ( __channel_at im c % k . im width / k . im width . im width . im height )
-                ? < v 255 { = some + some 1 } {}
-                ? & > v 8 < v 247 { = between + between 1 } {}
-                = seen + seen 1
-                = k + k step
-            }
+            // (a picture without an alpha has one number for all of it)
+            : b one & == . c channel 3 & != . im channels 4 != . im channels 2
+            : i step ? one n + 1 / n 65536
+            : ~ TexSeen s ( __look im c step )
+            // a few pixels show that something is there, only all of them that nothing is
+            ? & == . s some 0 & > step 1 ! one { = s ( __look im c 1 ) } {}
             // (the soft rim of a cut-out leaf is no glass)
-            ? == some 0 0 ? > * 10 between seen 2 1
+            ? == . s some 0 0 ? > * 10 . s between . s seen 2 1
         }
         F → 0
     }

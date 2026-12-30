@@ -100,7 +100,7 @@ $ `src/usd.nu`
         = k + k 1
     }
     ~ s . sc scatters {
-        : i many ( scatter_len s )
+        : i many ? ? < . s parent 0 F ( vec_at [b] . p hidden . s parent ) 0 ( scatter_len s )
         : ~ i j 0
         ~ < j many {
             : Aff w ? < . s parent 0 ( scatter_at s j ) ( aff_mul ( vec_at [Aff] . p world . s parent ) ( scatter_at s j ) )
@@ -138,7 +138,11 @@ $ `src/usd.nu`
 @ main → i {
     : String path ( string_adopt ( nurl_argv_get 1 ) )
     : String how ( string_adopt ( nurl_argv_get 2 ) )
-    : ( Vec u ) bytes ?? ( read_file_bytes ( string_data path ) ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ ( Vec u ) bytes ( vec_new [u] )
+    ?? ( read_file_bytes ( string_data path ) ) {
+        T b → { = bytes b }
+        F _ → { ( nurl_eprint `cannot read ` ) ( nurl_eprintln ( string_data path ) ) ^ 2 }
+    }
     : String dir ( path_dirname ( string_data path ) )
     : ( Slice u ) b ( slice_from_vec [u] bytes )
     : Around beside ( around_all dir )

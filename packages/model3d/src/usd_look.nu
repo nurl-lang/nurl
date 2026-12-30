@@ -211,59 +211,85 @@ $ `usd_prim.nu`
     // the colour, and how much of the surface there is
     : UsTex ot ( __tex s k q US_INPUTS_OPACITY )
     : f limit ( __first ( __value s q US_INPUTS_OPACITY_THRESHOLD ) 0.0 )
-    = . m alpha ( f_clamp ( __first ( __value s q US_INPUTS_OPACITY ) 1.0 ) 0.0 1.0 )
+    = . m alpha ( f_clamp ( __first ( __value s q US_INPUTS_OPACITY ) ( __instead s q US_INPUTS_OPACITY ot 1.0 ) ) 0.0 1.0 )
     = . m cutoff limit
-    ? < . m alpha 1.0 { = . m mode ? > limit 0.0 @ AlphaMode { Mask } @ AlphaMode { Blend } } {}
-    : b dh & . dt there ( tex_there . k pool . dt source )
+    : AlphaMode partly ? > limit 0.0 @ AlphaMode { Mask } @ AlphaMode { Blend }
+    ? < . m alpha 1.0 { = . m mode partly } {}
+    : b dh ( __usable k dt w )
     ? dh { = . m base ( v3_max ( v3_zero ) ( v3 ( __nth . dt scale 0 1.0 ) ( __nth . dt scale 1 1.0 ) ( __nth . dt scale 2 1.0 ) ) ) } {
-        ? . dt there { = . m base ( __fallback s q US_INPUTS_DIFFUSE_COLOR . m base ) } { ? ( __reads_color s q ) { = . w color T = . m base ( v3_all 1.0 ) } {} }
+        ? . dt there { = . m base ( __fallback s q US_INPUTS_DIFFUSE_COLOR . m base ) } {
+            ? ( __reads_color s q ) {
+                = . w color T
+                = . m base ( v3_all 1.0 )
+                // (how much there is goes with the colour)
+                : UsEnd oe ( __source s q US_INPUTS_OPACITY )
+                ? ( __reads s oe `displayOpacity` ) { = . m mode partly } {}
+            } {}
+        }
     }
     : TexChannel cover ( __channel ot . ot channel )
-    : i kind ? . ot there ( tex_alpha . k pool cover ) 0
+    : b oh ( __usable k ot w )
+    : i kind ? oh ( tex_alpha . k pool cover ) 0
+    ? & oh == kind 0 { = . m alpha 1.0 = . m mode @ AlphaMode { Opaque } } {}
+    : ~ b covered F
     ? > kind 0 {
-        = . m alpha 1.0
-        = . m mode ? > limit 0.0 @ AlphaMode { Mask } @ AlphaMode { Blend }
-        : UsTex where ? dh dt ot
-        : i t ( tex_mix . k pool sc
+        : TexLay one ( __lay ? dh dt ot w )
+        : TexLay two ( __lay ot w )
+        : TexRef t ( tex_join . k pool sc
         ? dh ( tex_channel . dt source 0 ) ( tex_channel_of 1.0 )
         ? dh ( tex_channel . dt source 1 ) ( tex_channel_of 1.0 )
         ? dh ( tex_channel . dt source 2 ) ( tex_channel_of 1.0 )
-        cover 4 ? dh . dt srgb T . where way )
-        = . m base_tex ( __placed where t w )
-    } {
-        ? dh { = . m base_tex ( __placed dt ( tex_plain . k pool sc . dt source . dt srgb . dt way ) w ) } {}
-    }
+        cover 4 ? dh . dt srgb T one two 8 )
+        ? >= . t tex 0 {
+            = covered T
+            = . m base_tex t
+            = . m alpha 1.0
+            = . m mode partly
+        } { ( tex_lose . k pool . ot source ) }
+    } {}
+    ? & dh ! covered { = . m base_tex ( __placed dt ( tex_plain . k pool sc . dt source . dt srgb . dt way ) w ) } {}
     // light from it
     : UsTex et ( __tex s k q US_INPUTS_EMISSIVE_COLOR )
     = . m emit ( _us_color ( __value s q US_INPUTS_EMISSIVE_COLOR ) ( v3_zero ) )
-    ? & . et there ( tex_there . k pool . et source ) {
+    ? ( __usable k et w ) {
         = . m emit ( v3_max ( v3_zero ) ( v3 ( __nth . et scale 0 1.0 ) ( __nth . et scale 1 1.0 ) ( __nth . et scale 2 1.0 ) ) )
         = . m emit_tex ( __placed et ( tex_plain . k pool sc . et source . et srgb . et way ) w )
     } {}
     // roughness and metalness
     : UsTex rt ( __tex s k q US_INPUTS_ROUGHNESS )
     : UsTex mt ( __tex s k q US_INPUTS_METALLIC )
-    : b rh & . rt there ( tex_there . k pool . rt source )
-    : b mh & . mt there ( tex_there . k pool . mt source )
+    = . m rough ( __instead s q US_INPUTS_ROUGHNESS rt . m rough )
+    = . m metallic ( __instead s q US_INPUTS_METALLIC mt . m metallic )
+    : b rh ( __usable k rt w )
+    : ~ TexLay lr @ TexLay { ( tex_none ) ( tex_way ) }
+    ? rh { = lr ( __lay rt w ) } {}
+    : b mh ( __usable k mt w )
     ? | rh mh {
-        : UsTex where ? rh rt mt
-        : i t ( tex_mix . k pool sc ( tex_channel_of 1.0 )
-        ? rh ( __channel rt . rt channel ) ( tex_channel_of . m rough )
-        ? mh ( __channel mt . mt channel ) ( tex_channel_of . m metallic )
-        ( tex_channel_of 1.0 ) 3 F . where way )
-        = . m mr_tex ( __placed where t w )
-        ? >= t 0 { = . m rough 1.0 = . m metallic 1.0 } {}
+        : ~ TexLay lm lr
+        ? mh { = lm ( __lay mt w ) } {}
+        : TexChannel full ( tex_channel_of 1.0 )
+        : TexChannel rc ? rh ( __channel rt . rt channel ) ( tex_channel_of . m rough )
+        : ~ TexRef t ( tex_join . k pool sc full rc ? mh ( __channel mt . mt channel ) ( tex_channel_of . m metallic ) full 3 F
+        ? rh lr lm lm 4 )
+        : ~ f metallic 1.0
+        ? & < . t tex 0 & rh mh {
+            // (no tile holds both: the metalness stays a number)
+            ( tex_lose . k pool . mt source )
+            = t ( tex_join . k pool sc full rc full full 3 F lr lr 0 )
+            = metallic . m metallic
+        } {}
+        ? >= . t tex 0 { = . m mr_tex t = . m rough 1.0 = . m metallic metallic } { ( tex_lose . k pool ? rh . rt source . mt source ) }
     } {}
     // the surface's shape and what lies in the shade
     : UsTex nt ( __tex s k q US_INPUTS_NORMAL )
-    ? & . nt there ( tex_there . k pool . nt source ) {
+    ? ( __usable k nt w ) {
         : f gy ( __nth . nt scale 1 2.0 )
         : i t ? >= gy 0.0 ( tex_plain . k pool sc . nt source F . nt way ) ( tex_mix . k pool sc ( tex_channel . nt source 0 )
         @ TexChannel { . nt source 1 -1.0 1.0 } ( tex_channel . nt source 2 ) ( tex_channel_of 1.0 ) 3 F . nt way )
         = . m nrm_tex ( __placed nt t w )
     } {}
     : UsTex at ( __tex s k q US_INPUTS_OCCLUSION )
-    ? & . at there ( tex_there . k pool . at source ) {
+    ? ( __usable k at w ) {
         : i t ? == . at channel 0 ( tex_plain . k pool sc . at source F . at way )
         ( tex_mix . k pool sc ( tex_channel . at source . at channel ) ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) 3 F . at way )
         = . m occ_tex ( __placed at t w )
@@ -285,6 +311,25 @@ $ `usd_prim.nu`
     ^ w
 }
 
+// A channel of what a texture that cannot be had says to take instead, moved as
+// its picture's would be; `or` where it says nothing.
+@ __instead inout UsStage s UsPrim p i name UsTex x f or → f {
+    ? . x there {} { ^ or }
+    : ( Vec f ) v ( __value s . ( __source s p name ) p US_INPUTS_FALLBACK )
+    ? <= ( vec_len [f] v ) . x channel { ^ or } {}
+    ^ ( f_clamp + * ( vec_at [f] v . x channel ) ( __nth . x scale . x channel 1.0 ) ( __nth . x bias . x channel 0.0 ) 0.0 1.0 )
+}
+
+// Is there a picture, and a set of coordinates for it? A material has two.
+@ __usable UsLooks k UsTex x UsWorn w → b {
+    ? & . x there ( tex_there . k pool . x source ) {} { ^ F }
+    ? | | == . x set 0 | == . w set0 0 == . w set0 . x set | == . w set1 0 == . w set1 . x set { ^ T } {}
+    ( tex_lose . k pool . x source )
+    ^ F
+}
+
+@ __lay UsTex x inout UsWorn w → TexLay { ^ @ TexLay { ( __placed x 0 w ) . x way } }
+
 // What a texture that cannot be had says to take instead.
 @ __fallback inout UsStage s UsPrim p i name V3 or → V3 {
     : UsEnd e ( __source s p name )
@@ -295,6 +340,11 @@ $ `usd_prim.nu`
 @ __reads_color inout UsStage s UsPrim p → b {
     : UsEnd e ( __source s p US_INPUTS_DIFFUSE_COLOR )
     ? . e shader {} { ^ F }
+    ^ ( __reads s e `displayColor` )
+}
+
+@ __reads inout UsStage s UsEnd e s name → b {
+    ? . e shader {} { ^ F }
     : String v ( us_text . s names ( __word_at s . e p US_INPUTS_VARNAME ) )
-    ^ != 0 ( nurl_str_eq ( string_data v ) `displayColor` )
+    ^ != 0 ( nurl_str_eq ( string_data v ) name )
 }

@@ -50,6 +50,9 @@ $ `usd_skel.nu`
 // move, and its points over time.
 : UsMade { i mesh ( Vec UsBlend ) blends UsTies ties ( Vec f ) times }
 
+// A part of a mesh that shows both its sides.
+: UsBoth { i mesh i part }
+
 : UsBuild {
     UsStage s
     UsLooks looks
@@ -63,6 +66,8 @@ $ `usd_skel.nu`
     ( Vec UsBones ) bones
     ( Vec UsBound ) bound
     ( Vec Motion ) motions
+    ( Vec b ) one_sided  // by material: something that shows one side wears it
+    ( Vec UsBoth ) both
     KeyRoom keys
     i prims  // how many may still be visited
     i steps  // of subdivision, at most
@@ -88,12 +93,14 @@ $ `usd_skel.nu`
     : ~ UsBuild b @ UsBuild {
         st ( us_looks ) @ UsClock { start ( us_rate st 0 ) unit } axes != up US_T_Z
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
-        ( key_room ) US_PRIMS_MOST steps
+        ( vec_new [b] ) ( vec_new [UsBoth] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
     }
     : UsPrim root ( us_prim_at . b s US_ROOT )
     : UsAbove none @ UsAbove { -1 0 F F 0 0 ( vec_new [i] ) }
     ( __below b root none sc )
     ( __tie b sc )
+    ( __sides b sc )
+    ( tex_tell_missing . . b looks pool sc )
     ? > ( vec_len [Motion] . b motions ) 0 { : i _a ( scene_anim sc @ Anim { ( string_from `animation` ) ( vec_clone [Motion] . b motions ) } ) } {}
     ^ ( string_clone . . . b s state why )
 }
@@ -204,11 +211,16 @@ $ `usd_skel.nu`
     : SceneNode nd ( vec_at [SceneNode] . sc nodes node )
     : Trs rest @ Trs { . nd t . nd r . nd s }
     : UsClock c . b clock
-    : ~ KeyRoom room @ KeyRoom { . . b keys left }
+    : ~ KeyRoom room @ KeyRoom { . . b keys left F }
     : ( Vec Motion ) out ( vec_new [Motion] )
     ( keys_of_node node rest when room out \ f sec → Trs { ^ ( aff_split ( __stands b x top + . c start * sec . c rate ) ) } )
-    = . b keys room
+    ( __keys_left b room )
     ( vec_extend [Motion] . b motions out )
+}
+
+@ __keys_left inout UsBuild b KeyRoom room → v {
+    ? . room over { ( us_stage_fail . b s KEYS_OVER ) } {}
+    = . b keys @ KeyRoom { . room left F }
 }
 
 // ── meshes ──
@@ -284,15 +296,12 @@ $ `usd_skel.nu`
 @ __make_mesh inout UsBuild b UsPrim p UsAbove here ( Vec UsWorn ) worn ( Vec UsPrim ) sets inout Scene sc → i {
     : f t0 . . b clock start
     : f unit . . b clock unit
-    : ~ i set0 0
-    : ~ i set1 0
     : ~ b color F
-    ~ w worn {
-        ? & == set0 0 != . w set0 0 { = set0 . w set0 } {}
-        ? & == set1 0 != . w set1 0 { = set1 . w set1 } {}
-        ? | . w color < . w number 0 { = color T } {}
-    }
-    : ~ UsCage cage ( us_cage . b s p set0 set1 color t0 unit )
+    ~ w worn { ? | . w color < . w number 0 { = color T } {} }
+    : ( Vec i ) groups ( vec_new [i] )
+    : ( Vec UsSets ) sets_of ( __sets_of worn groups )
+    : UsSets first ( vec_at [UsSets] sets_of 0 )
+    : ~ UsCage cage ( us_cage . b s p . first set0 . first set1 color t0 unit )
     : s bad ( poly_problem . cage m )
     // (a mesh that is wrong is left out, as USD's own viewers do; the rest is good)
     ? | != 0 ( nurl_str_len bad ) ( us_bad . . b s state ) { ^ -1 } {}
@@ -303,32 +312,60 @@ $ `usd_skel.nu`
         = k + k 1
     }
     : b colored ( poly_has . . cage m col )
-    // a subdivision surface that nothing bends is made smooth
+    // a subdivision surface that nothing bends is made smooth, by its own rules for
+    // normals; a mesh that names no scheme is one
     : b still & & ! ( us_animated ( us_attr . b s p US_POINTS ) ) ! ( us_has ( us_attr . b s p US_PRIMVARS_SKEL_JOINT_INDICES ) ) ! ( us_has ( us_attr . b s p US_SKEL_BLEND_SHAPES ) )
-    : i steps ? & & still . cage smooth == ( us_token_at . b s p US_SUBDIVISION_SCHEME t0 ) US_CATMULL_CLARK ( us_steps ( poly_faces . cage m ) . b steps ) 0
-    ? & > steps 0 ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) * steps 1000 ) { = . cage m ( poly_subdivided . cage m ( us_sharp . b s p t0 ) steps ) } {}
+    : i scheme ( us_token_at . b s p US_SUBDIVISION_SCHEME t0 )
+    : i steps ? & still | == scheme 0 == scheme US_CATMULL_CLARK ( us_steps ( poly_faces . cage m ) . b steps ) 0
+    // (without the room for it the surface stays as coarse as the file has it)
+    : i nc ( vec_len [i32] . . cage m corner )
+    : b round & & > steps 0 ( us_stage_has . b s nc * steps 1000 ) ( us_stage_may . b s nc * steps 1000 )
+    : Sharp sharp ? round ( us_sharp . b s p t0 ) ( sharp_none )
+    ? round { = . . cage m nrm ( poly_none ) = . cage smooth T } {}
     : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
     : PolyFrom from ( poly_from )
-    ( poly_parts . cage m . mesh parts from )
+    : i ng ( vec_len [UsSets] sets_of )
+    ? == ng 1 {
+        ? round { = . cage m ( poly_subdivided . cage m sharp steps ) } {}
+        ( poly_parts . cage m . mesh parts from )
+    } {
+        // (materials that name other coordinates: the mesh once more for each set)
+        : ~ i g 0
+        ~ < g ng {
+            ? ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) 32 ) {} { ^ -1 }
+            : UsSets z ( vec_at [UsSets] sets_of g )
+            : ~ Poly q ( mem_dup . cage m )
+            ? > g 0 {
+                = . q uv ( us_uv . b s p . z set0 0 t0 )
+                = . q uv1 ? != . z set1 0 ( us_uv . b s p . z set1 0 t0 ) ( poly_none )
+            } {}
+            = k 0
+            ~ < k ( vec_len [i32] . q part ) {
+                : i x # i ( vec_at [i32] . q part k )
+                ? & >= x 0 != g ( vec_at [i] groups ? >= x 0 x 0 ) { ( vec_put [i32] . q part k # i32 -1 ) } {}
+                = k + k 1
+            }
+            ( poly_parts ? round ( poly_subdivided q sharp steps ) q . mesh parts from )
+            = g + g 1
+        }
+    }
     : UsTies ties ( us_ties . b s p np t0 )
     : ( Vec UsBlend ) blends ( us_blends . b s p np )
-    : i free ? > . ties n 0 ? > ( vec_len [i] . ties joints ) 0 ( vec_len [i] . ties joints ) -1 0
     : b smooth . cage smooth
     : b two ( us_flag . b s p US_DOUBLE_SIDED F )
     = k 0
     ~ < k ( vec_len [Part] . mesh parts ) {
         : UsWorn w ( vec_at [UsWorn] worn ( vec_at [i] . from of k ) )
         : i mat ? >= . w number 0 . w number ? colored ( __bare b sc ) -1
-        ? & two >= mat 0 {
-            : ~ Material m ( vec_at [Material] . sc materials mat )
-            = . m two_sided T
-            ( vec_put [Material] . sc materials mat m )
-        } {}
+        ( __shows b two ( vec_len [Mesh] . sc meshes ) k mat )
+        // (a material that does not ask for the mesh's colours has its own)
+        : b plain & >= . w number 0 ! . w color
         : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points k )
         : b _u ( vec_update [Part] . mesh parts k \ inout Part q → v {
             = . q material mat
             ? smooth { ( part_make_normals q ) } {}
-            ? > . ties n 0 { ( bonds_into . ties bonds q point free ) } {}
+            ? plain { = . q col ( vec_new [f32] ) } {}
+            ? > . ties n 0 { ( bonds_into . ties bonds q point 0 ) } {}
         } )
         = k + k 1
     }
@@ -342,24 +379,88 @@ $ `usd_skel.nu`
     ^ - ( vec_len [UsMade] . b made ) 1
 }
 
+// The two sets of coordinates that some of a mesh's materials are read by.
+: UsSets { i set0 i set1 }
+
+@ __agree i a i b0 → b { ^ | | == a 0 == b0 0 == a b0 }
+
+// The sets that the materials need, as few pairs as hold them all, at least one;
+// into `of` goes which pair each material has.
+@ __sets_of ( Vec UsWorn ) worn ( Vec i ) of → ( Vec UsSets ) {
+    : ( Vec UsSets ) out ( vec_new [UsSets] )
+    ( vec_push [UsSets] out @ UsSets { 0 0 } )
+    ~ w worn {
+        : ~ i g 0
+        ~ & < g ( vec_len [UsSets] out ) ! & ( __agree . w set0 . ( vec_at [UsSets] out g ) set0 ) ( __agree . w set1 . ( vec_at [UsSets] out g ) set1 ) { = g + g 1 }
+        ? == g ( vec_len [UsSets] out ) { ( vec_push [UsSets] out @ UsSets { . w set0 . w set1 } ) } {
+            : UsSets z ( vec_at [UsSets] out g )
+            ( vec_put [UsSets] out g @ UsSets { ? == . z set0 0 . w set0 . z set0 ? == . z set1 0 . w set1 . z set1 } )
+        }
+        ( vec_push [i] of g )
+    }
+    ^ out
+}
+
+// ── sides ──
+
+// A part shows one side or both, whatever else wears its material.
+@ __shows inout UsBuild b b two i mesh i part i material → v {
+    ? < material 0 { ^ } {}
+    ? two { ( vec_push [UsBoth] . b both @ UsBoth { mesh part } ) ^ } {}
+    ~ <= ( vec_len [b] . b one_sided ) material { ( vec_push [b] . b one_sided F ) }
+    ( vec_put [b] . b one_sided material T )
+}
+
+// The materials of what shows both sides: as they are where nothing else wears
+// them, else one more of each.
+@ __sides inout UsBuild b inout Scene sc → v {
+    : ( HashMap i i ) other ( map_new [i i] )
+    ~ x . b both {
+        : ( Vec Part ) parts . ( vec_at [Mesh] . sc meshes . x mesh ) parts
+        : ~ Part p ( vec_at [Part] parts . x part )
+        : i mat . p material
+        : ~ i to ( _us_find other mat )
+        ? < to 0 {
+            : ~ Material m ( mem_dup ( vec_at [Material] . sc materials mat ) )
+            = . m two_sided T
+            ? ? < mat ( vec_len [b] . b one_sided ) ( vec_at [b] . b one_sided mat ) F {
+                = to ( scene_material sc m )
+            } {
+                ( vec_put [Material] . sc materials mat m )
+                = to mat
+            }
+            ( _us_keep other mat to )
+        } {}
+        ? != to mat { = . p material to ( vec_put [Part] parts . x part p ) } {}
+    }
+}
+
 // Points that move from sample to sample: each further sample is a morph
 // target, there in full at its time, so that between two the points go straight.
-// The times come back; none for a mesh that stands still or is too long a tale.
+// The times come back; none for a mesh that stands still, or that has another
+// number of points at some time.
 @ __points_into inout UsBuild b UsPrim p PolyFrom from Aff place inout Mesh mesh → ( Vec f ) {
     : ( Vec f ) none ( vec_new [f] )
     : UsAttr a ( us_attr . b s p US_POINTS )
     : i n ( vec_len [f] . a t )
-    ? | < n 2 > n 400 { ^ none } {}
+    ? < n 2 { ^ none } {}
     : ( Vec f32 ) base ( us_f32s_at . b s a . . b clock start )
     : i len ( vec_len [f32] base )
     ? ( us_stage_may . b s * n len 8 ) {} { ^ none }
     : ( Vec f ) times ( vec_with_cap [f] n )
+    // (many files say at every moment where points are that stay there)
+    : ~ b still T
     : ~ i k 0
     ~ < k n {
         : ( Vec f32 ) v ( us_f32s_at . b s a ( vec_at [f] . a t k ) )
-        ? != ( vec_len [f32] v ) len { ( vec_clear [f] . mesh weights ) ~ q . mesh parts { ( vec_clear [Morph] . q morphs ) } ^ none } {}
+        ? != ( vec_len [f32] v ) len { ( __no_morphs mesh ) ^ none } {}
         : ~ i j 0
-        ~ < j len { ( vec_put [f32] v j - ( vec_at [f32] v j ) ( vec_at [f32] base j ) ) = j + j 1 }
+        ~ < j len {
+            : f32 d - ( vec_at [f32] v j ) ( vec_at [f32] base j )
+            ? != d # f32 0.0 { = still F } {}
+            ( vec_put [f32] v j d )
+            = j + j 1
+        }
         = j 0
         ~ < j ( vec_len [Part] . mesh parts ) {
             ( vec_push [Morph] . ( vec_at [Part] . mesh parts j ) morphs @ Morph { ( string_from `points` ) ( poly_deltas v ( vec_at [( Vec i32 )] . from points j ) place ) ( vec_new [f32] ) } )
@@ -369,12 +470,18 @@ $ `usd_skel.nu`
         ( vec_push [f] . mesh weights 0.0 )
         = k + k 1
     }
+    ? still { ( __no_morphs mesh ) ^ none } {}
     ^ times
+}
+
+@ __no_morphs inout Mesh mesh → v {
+    ( vec_clear [f] . mesh weights )
+    ~ q . mesh parts { ( vec_clear [Morph] . q morphs ) }
 }
 
 @ __points_move inout UsBuild b UsMade made i node → v {
     : i n ( vec_len [f] . made times )
-    ? < n 2 { ^ } {}
+    ? | < n 2 ! ( us_stage_may . b s * n n 8 ) { ^ } {}
     : ( Vec f ) v ( vec_zeroed [f] * n n )
     : ~ i k 0
     ~ < k n { ( vec_put [f] v + * k n k 1.0 ) = k + k 1 }
@@ -399,10 +506,10 @@ $ `usd_skel.nu`
         : ( Vec f ) when ( vec_new [f] )
         ~ c . w t { ( vec_push [f] when ( us_seconds . b clock c ) ) }
         : UsClock c . b clock
-        : ~ KeyRoom room @ KeyRoom { . . b keys left }
+        : ~ KeyRoom room @ KeyRoom { . . b keys left F }
         : ( Vec Motion ) out ( vec_new [Motion] )
         ( keys_of_weights node steps when room out \ f sec → ( Vec f ) { ^ ( us_blend_weights . made blends at ( us_nums_at . b s w + . c start * sec . c rate ) ) } )
-        = . b keys room
+        ( __keys_left b room )
         ( vec_extend [Motion] . b motions out )
     } {}
 }
@@ -426,15 +533,16 @@ $ `usd_skel.nu`
     : UsWorn w ( us_material . b s . b looks . here material sc )
     : ~ i mat . w number
     ? | < mat 0 . w color {
-        : PolyAttr c ( us_colors . b s p . . b clock start )
-        ? >= ( vec_len [f32] . c val ) 4 {
+        : ( Vec f32 ) c ( us_one_color . b s p . . b clock start )
+        ? == ( vec_len [f32] c ) 4 {
             : i n ( part_vertices o )
             : ~ i k 0
-            ~ < k n { : ~ i j 0 ~ < j 4 { ( vec_push [f32] . o col ( vec_at [f32] . c val j ) ) = j + j 1 } = k + k 1 }
+            ~ < k n { ( vec_extend [f32] . o col c ) = k + k 1 }
             ? < mat 0 { = mat ( __bare b sc ) } {}
         } {}
     } {}
     : ~ SceneNode nd ( vec_at [SceneNode] . sc nodes node )
+    ( __shows b ( us_flag . b s p US_DOUBLE_SIDED F ) ( vec_len [Mesh] . sc meshes ) 0 mat )
     = . nd mesh ( scene_mesh sc ( mesh_of_part ( string_data . nd name ) o mat ) )
     ( vec_put [SceneNode] . sc nodes node nd )
 }
@@ -453,14 +561,14 @@ $ `usd_skel.nu`
     : UsAttr of ( us_attr . b s p US_ORIENTATIONSF )
     : ( Vec f ) turn ( us_quats_at . b s ? ( us_has of ) of ( us_attr . b s p US_ORIENTATIONS ) t0 )
     : ( Vec f ) size ( us_nums_at . b s ( us_attr . b s p US_SCALES ) t0 )
-    : ( Vec f ) ids ( us_nums_at . b s ( us_attr . b s p US_IDS ) t0 )
-    : ( Vec f ) unseen ( us_nums_at . b s ( us_attr . b s p US_INVISIBLE_IDS ) t0 )
+    : ( Vec i ) unseen ( us_ints_at . b s ( us_attr . b s p US_INVISIBLE_IDS ) t0 )
     : i n ( vec_len [i32] which )
     ? | == n 0 < ( vec_len [f] pos ) * 3 n { ^ } {}
     // (an instance is told by its id, or by its number)
     : ( HashMap i i ) gone ( map_new [i i] )
-    ~ x unseen { ( _fb_put gone ( whole_within x -9000000000000000 9000000000000000 ) 1 ) }
-    : b some > ( vec_len [f] unseen ) 0
+    ~ x unseen { ( _fb_put gone x 1 ) }
+    : b some > ( vec_len [i] unseen ) 0
+    : ( Vec i ) ids ? some ( us_ints_at . b s ( us_attr . b s p US_IDS ) t0 ) ( vec_new [i] )
     : ~ i k 0
     ~ < k ( vec_len [i] protos ) {
         : ( Vec UsPiece ) pieces ( __pieces b ( vec_at [i] protos k ) here sc )
@@ -470,7 +578,7 @@ $ `usd_skel.nu`
             : ~ i j 0
             ~ < j n {
                 ? == # i ( vec_at [i32] which j ) k {
-                    : i id ? == ( vec_len [f] ids ) n ( whole_within ( vec_at [f] ids j ) -9000000000000000 9000000000000000 ) j
+                    : i id ? == ( vec_len [i] ids ) n ( vec_at [i] ids j ) j
                     ? & some >= ( _fb_get gone id ) 0 {} {
                         ? ( us_stage_may . b s 1 48 ) {} { ^ }
                         : V3 at ( v3_scale @ V3 { ( vec_at [f] pos * 3 j ) ( vec_at [f] pos + * 3 j 1 ) ( vec_at [f] pos + * 3 j 2 ) } unit )
@@ -505,6 +613,7 @@ $ `usd_skel.nu`
     = . b same same
     : i n - ( vec_len [SceneNode] . sc nodes ) first
     : ( Vec Aff ) world ( vec_with_cap [Aff] n )
+    : ( Vec b ) unseen ( vec_with_cap [b] n )  // it, or what it hangs under
     : ~ i k 0
     ~ < k n {
         // (parents come before what hangs under them)
@@ -513,7 +622,9 @@ $ `usd_skel.nu`
         : i up - . nd parent first
         : Aff w ? & >= up 0 < up k ( aff_mul ( vec_at [Aff] world up ) m ) m
         ( vec_push [Aff] world w )
-        ? & >= . nd mesh 0 ! . nd hidden { ( vec_push [UsPiece] out @ UsPiece { . nd mesh w } ) } {}
+        : b dark | . nd hidden ? & >= up 0 < up k ( vec_at [b] unseen up ) F
+        ( vec_push [b] unseen dark )
+        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { . nd mesh w } ) } {}
         = k + k 1
     }
     = k crowds
@@ -523,7 +634,7 @@ $ `usd_skel.nu`
         : Aff w ? & >= up 0 < up n ( vec_at [Aff] world up ) ( aff_one )
         : i m ( scatter_len c )
         ? ( us_stage_may . b s m 112 ) {} { ^ out }
-        : ~ i j 0
+        : ~ i j ? ? & >= up 0 < up n ( vec_at [b] unseen up ) F m 0
         ~ < j m { ( vec_push [UsPiece] out @ UsPiece { . c mesh ( aff_mul w ( scatter_at c j ) ) } ) = j + j 1 }
         = k + k 1
     }

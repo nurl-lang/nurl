@@ -6,6 +6,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/floatbits.nu`
+$ `stdlib/std/sort.nu`
 $ `textscan.nu`
 $ `usd_names.nu`
 $ `usd_lz4.nu`
@@ -293,6 +294,46 @@ inline @ __number ( Slice u ) b i kind i at → f {
         : f y ( slice_at [f] x k )
         ( slice_put [i32] o k ? & >= y -2147483648.0 <= y 2147483647.0 # i32 # i y # i32 -1 )
         = k + k 1
+    }
+    ^ out
+}
+
+// Whole numbers, every bit of the 64-bit ones too, which a double has no room
+// for.
+@ us_ints ( Slice u ) b UsLayer l UsField fd inout UsState e → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    ? . l crate {
+        : UsShape sh ( __shape ( __rep_type . fd rep ) )
+        ? & ( __rep_array . fd rep ) == . sh kind 108 {
+            : i at ( __rep_at . fd rep )
+            ? == at 0 { ^ out } {}
+            : UsRun r ( __run_at b . l version at )
+            ? | < . r n 0 > . r n 0x1000000000 { ( us_fail_at e `an array is cut off` at ) ^ out } {}
+            ? ( us_may e . r n 8 ) {} { ^ out }
+            ? & ( __rep_packed . fd rep ) >= . r n US_PACK_LEAST { ^ ( __packed_ints b r . r n 8 e ) } {}
+            ? > . r n / - ( slice_len [u] b ) . r at 8 { ( us_fail_at e `an array is cut off` at ) ^ out } {}
+            : ~ i k 0
+            ~ < k . r n { ( vec_push [i] out ( slice_u64_le b + . r at * 8 k ) ) = k + k 1 }
+            ^ out
+        } {}
+        : ( Vec f ) v ( us_nums b l fd e )
+        ~ x v { ( vec_push [i] out ( whole_within x -9000000000000000 9000000000000000 ) ) }
+        ^ out
+    } {}
+    : ~ i at . fd rep
+    ( us_gap b at )
+    ? != ( slice_byte b at ) 91 { ^ out } {}
+    = at + at 1
+    ~ T {
+        ( us_gap b at )
+        ? == ( slice_byte b at ) 44 { = at + at 1 ( us_gap b at ) } {}
+        : b under == ( slice_byte b at ) 45
+        ? under { = at + at 1 } {}
+        : i from at
+        : ~ i x 0
+        ~ ( _tx_digit ( slice_byte b at ) ) { = x + * x 10 - ( slice_byte b at ) 48 = at + at 1 }
+        ? == at from { ^ out } {}
+        ( vec_push [i] out ? under - 0 x x )
     }
     ^ out
 }
@@ -600,8 +641,35 @@ inline @ __number ( Slice u ) b i kind i at → f {
 
 // ── over time ──
 
-// Values at times, each a field of its own to be read.
+// Values at times, each a field of its own to be read; the times grow.
 : UsSamples { ( Vec f ) t ( Vec UsField ) v }
+
+: UsWhen { f t i at }
+
+// In the order of their times; of two at one time the later one counts.
+@ __in_order ( Vec f ) t ( Vec UsField ) v → UsSamples {
+    : i n ( vec_len [f] t )
+    : ~ b good T
+    : ~ i k 1
+    ~ < k n { ? > ( vec_at [f] t k ) ( vec_at [f] t - k 1 ) {} { = good F } = k + k 1 }
+    ? good { ^ @ UsSamples { ( vec_clone [f] t ) ( vec_clone [UsField] v ) } } {}
+    : ( Vec UsWhen ) all ( vec_with_cap [UsWhen] n )
+    = k 0
+    ~ < k n { ( vec_push [UsWhen] all @ UsWhen { ( vec_at [f] t k ) k } ) = k + k 1 }
+    ( sort_by [UsWhen] all \ UsWhen a UsWhen b0 → i { ^ ? < . a t . b0 t -1 ? > . a t . b0 t 1 - . a at . b0 at } )
+    : ( Vec f ) ot ( vec_with_cap [f] n )
+    : ( Vec UsField ) ov ( vec_with_cap [UsField] n )
+    = k 0
+    ~ < k n {
+        : UsWhen w ( vec_at [UsWhen] all k )
+        ? & < + k 1 n == . w t . ( vec_at [UsWhen] all ? < + k 1 n + k 1 k ) t {} {
+            ( vec_push [f] ot . w t )
+            ( vec_push [UsField] ov ( vec_at [UsField] v . w at ) )
+        }
+        = k + k 1
+    }
+    ^ @ UsSamples { ot ov }
+}
 
 @ us_samples ( Slice u ) b UsLayer l UsField fd inout UsState e → UsSamples {
     : ( Vec f ) t ( vec_new [f] )
@@ -623,7 +691,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
             ( __sample t v ( vec_at [f] times k ) @ UsField { US_DEFAULT 0 ( slice_u64_le b + + r1 8 * 8 k ) -1 } )
             = k + k 1
         }
-        ^ @ UsSamples { t v }
+        ^ ( __in_order t v )
     } {}
     : TxTens tens ( _tx_tens )
     : ~ i at . fd rep
@@ -634,7 +702,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
         ? == ( slice_byte b at ) 44 { = at + at 1 ( us_gap b at ) } {}
         : i was at
         : f x ( _tx_num b tens at )
-        ? == at was { ^ @ UsSamples { t v } } {}
+        ? == at was { ^ ( __in_order t v ) } {}
         ( us_gap b at )
         ? != ( slice_byte b at ) 58 { ( us_fail_at e `a colon should stand here` at ) ^ @ UsSamples { t v } } {}
         = at + at 1
@@ -645,10 +713,9 @@ inline @ __number ( Slice u ) b i kind i at → f {
     ^ @ UsSamples { t v }
 }
 
-// (times that do not grow are left out)
+// (a time that is no number is none)
 @ __sample ( Vec f ) t ( Vec UsField ) v f x UsField fd → v {
-    : i n ( vec_len [f] t )
-    ? | != 0.0 * 0.0 x & > n 0 <= x ( vec_at [f] t ? > n 0 - n 1 0 ) { ^ } {}
+    ? != 0.0 * 0.0 x { ^ } {}
     ( vec_push [f] t x )
     ( vec_push [UsField] v fd )
 }

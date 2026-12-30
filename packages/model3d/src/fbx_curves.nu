@@ -11,6 +11,7 @@ $ `stdlib/std/floatbits.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `fbx_tree.nu`
 $ `fbx_objects.nu`
+$ `fbx_keys.nu`
 
 : | FbHow { FbHold FbHoldNext FbLine FbBezier }
 
@@ -311,12 +312,13 @@ $ `fbx_objects.nu`
 : i FB_SIZE 2
 : i FB_PERCENT 3
 : i FB_SHAPES 4  // how much of a Geometry's own shape 0, 1, … (7.1 files)
+: i FB_SHAPES_MOST 4000
 
 // The number of a Geometry's own shape of that name, -1 for none.
 @ __shape_number FbFile w i object ( Slice u ) name → i {
     : ~ i r ( fb_named . w d ( fb_first . w d . ( fb_obj w object ) rec ) `Shape` )
     : ~ i k 0
-    ~ & >= r 0 < k 4000 {
+    ~ & >= r 0 < k FB_SHAPES_MOST {
         ? ( slice_bytes_eq ( fb_bytes . w d r 0 ) name ) { ^ k } {}
         = r ( fb_named . w d ( fb_next . w d r ) `Shape` )
         = k + k 1
@@ -346,6 +348,19 @@ $ `fbx_objects.nu`
     ^ -1
 }
 
+// The layers that count: those that are soloed where any is, and none that is
+// muted.
+@ __heard FbFile w ( Vec i ) layers → ( Vec i ) {
+    : ~ b solo F
+    ~ l layers { ? != 0 ( fb_i w ( fb_obj w l ) `Solo` 0 ) { = solo T } {} }
+    : ( Vec i ) out ( vec_with_cap [i] ( vec_len [i] layers ) )
+    ~ l layers {
+        : FbObj o ( fb_obj w l )
+        ? & | ! solo != 0 ( fb_i w o `Solo` 0 ) == 0 ( fb_i w o `Mute` 0 ) { ( vec_push [i] out l ) } {}
+    }
+    ^ out
+}
+
 @ fb_take FbFile w i stack f ticks inout FbState e → FbTake {
     : FbObj so ( fb_obj w stack )
     : ( Vec FbCurveKeys ) curves ( vec_new [FbCurveKeys] )
@@ -353,7 +368,7 @@ $ `fbx_objects.nu`
     : ( Vec i ) next ( vec_new [i] )
     : ~ ( HashMap i i ) first ( map_new [i i] )
     : FbLayers ly @ FbLayers { ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) }
-    : ( Vec i ) layers ( fb_all_in w stack @ FbKind { FbLayer } )
+    : ( Vec i ) layers ( __heard w ( fb_all_in w stack @ FbKind { FbLayer } ) )
     : ~ i l 0
     ~ < l ( vec_len [i] layers ) {
         : i lo ( vec_at [i] layers l )
@@ -428,23 +443,31 @@ $ `fbx_objects.nu`
 
 @ fb_track_of FbTake a i object i prop → i { ^ ( _fb_get . a first + * 4096 object prop ) }
 
+// Does something say where the property is during the take, a curve or a number?
+@ fb_is_told FbTake a i object i prop → b { ^ >= ( fb_track_of a object prop ) 0 }
+
 // The times of every key a property has, within the take, into `t`.
-@ fb_times_of FbTake a i object i prop ( Vec f ) t → v {
+@ fb_times_of FbTake a i object i prop inout KeyRoom room ( Vec f ) t → v {
     : ~ i k ( fb_track_of a object prop )
     ~ >= k 0 {
         : FbTrack r ( vec_at [FbTrack] . a tracks k )
-        ( __times_in a . r curve_x t )
-        ( __times_in a . r curve_y t )
-        ( __times_in a . r curve_z t )
-        ( __times_in a ( vec_at [i] . . a layers weight_curve . r layer ) t )
+        ( __times_in a . r curve_x room t )
+        ( __times_in a . r curve_y room t )
+        ( __times_in a . r curve_z room t )
+        ( __times_in a ( vec_at [i] . . a layers weight_curve . r layer ) room t )
         = k ( vec_at [i] . a next k )
     }
 }
 
-@ __times_in FbTake a i curve ( Vec f ) t → v {
+// Does a curve start over beyond its keys? (One that stays or goes straight on
+// needs no keys there.)
+@ __repeats FbOut o → b { ^ & != . o how 67 != . o how 75 }
+
+@ __times_in FbTake a i curve inout KeyRoom room ( Vec f ) t → v {
     ? < curve 0 { ^ } {}
     : FbCurveKeys c ( vec_at [FbCurveKeys] . a curves curve )
     : i n ( vec_len [f] . c t )
+    ? ( key_may room n ) {} { ^ }
     : ~ i k 0
     ~ < k n {
         : f x ( vec_at [f] . c t k )
@@ -458,13 +481,12 @@ $ `fbx_objects.nu`
         = k + k 1
     }
     // (beyond the last key what repeats has keys of its own)
-    ? & > n 1 | != . . c after how 67 != . . c before how 67 {
+    ? & > n 1 | ( __repeats . c after ) ( __repeats . c before ) {
         : f t0 ( vec_at [f] . c t 0 )
         : f d - ( vec_at [f] . c t - n 1 ) t0
-        ? > / - . a end . a start d 1000.0 { ^ } {}
         : ~ f shift * d ( float_floor / - . a start t0 d )
-        : ~ i rounds 0
-        ~ & < + t0 shift . a end < rounds 1000 {
+        // (each round is paid for, so a short one in a long take ends too)
+        ~ & < + t0 shift . a end ( key_may room * 2 n ) {
             ? != shift 0.0 {
                 : ~ i j 0
                 ~ < j n {
@@ -477,7 +499,6 @@ $ `fbx_objects.nu`
                 }
             } {}
             = shift + shift d
-            = rounds + rounds 1
         }
     } {}
 }
@@ -494,7 +515,12 @@ $ `fbx_objects.nu`
     ^ ( f_clamp w 0.0 1.0 )
 }
 
-@ __power f x f w → f { ^ ? <= x 0.0 ? == x 0.0 ? == w 0.0 1.0 0.0 ( float_pow - 0.0 x w ) ( float_pow x w ) }
+// A scale's share of w (0 … 1); a mirroring one mirrors as soon as it counts.
+@ __power f x f w → f {
+    ? <= w 0.0 { ^ 1.0 } {}
+    ? >= w 1.0 { ^ x } {}
+    ^ ? == x 0.0 0.0 ? < x 0.0 - 0.0 ( float_pow - 0.0 x w ) ( float_pow x w )
+}
 
 // A property (not a rotation) at a moment.
 @ fb_value_at FbTake a i object i prop f t V3 or → V3 {

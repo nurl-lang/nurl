@@ -1,7 +1,7 @@
 // model3d/usd_write.nu — a scene as USD: a text layer, or a usdz archive with its
 // textures inside.
 //
-//   ( usda_write scene )       → String
+//   ( usda_write scene )       → !String String
 //   ( usdz_bytes scene )       → !( Vec u ) String
 //   ( usda_pictures scene )    → ( Vec SideFile )   what the text names, for beside it
 //
@@ -9,7 +9,8 @@
 // show stands once under a class and is referenced. A mesh with a skin becomes a
 // SkelRoot whose joints move in world space; one with morph targets has them as
 // blend shapes. Of the scene's animations the first is written: a stage has one
-// time. Splats, volumes and a sky's picture have no place in it.
+// time. Splats, volumes and a sky's picture have no place in it, nor have the
+// colours of a mesh whose material has a picture for its colour.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -28,8 +29,27 @@ $ `fbx_keys.nu`
 // Time codes a second.
 : f USD_RATE 24.0
 
-// `renamed`: the number that the skin being written gives each joint.
-: UsOut { String o i deep TxTens tens ( HashMap String i ) taken ( Vec String ) mats ( Vec i ) uses ( Vec i ) renamed }
+// What hangs under each node and under none (the last place): nodes and scatters,
+// each list a chain that -1 ends.
+: UsTree { ( Vec i ) node ( Vec i ) next_node ( Vec i ) crowd ( Vec i ) next_crowd }
+
+// `mats`: each material's path, `tinted`: that of the same with the mesh's
+// colours in it, "" where there is none; `renamed`: the number that the skin
+// being written gives each joint; `moved`: the first animation's motions, 4 for a
+// node, -1 for none; `hidden`: the nodes nobody sees, where there are skins.
+: UsOut {
+    String o
+    i deep
+    TxTens tens
+    ( HashMap String i ) taken
+    ( Vec String ) mats
+    ( Vec String ) tinted
+    ( Vec i ) uses
+    ( Vec i ) renamed
+    UsTree tree
+    ( Vec i ) moved
+    ( Vec b ) hidden
+}
 
 // ── text ──
 
@@ -195,8 +215,15 @@ $ `fbx_keys.nu`
 
 // ── the scene ──
 
-@ usda_write Scene sc → String {
-    : ~ UsOut w @ UsOut { ( string_from `#usda 1.0\n(\n` ) 1 ( _tx_tens ) ( map_new [String i] ) ( vec_new [String] ) ( vec_zeroed [i] ( vec_len [Mesh] . sc meshes ) ) ( vec_new [i] ) }
+@ usda_write Scene sc → !String String {
+    : ( Vec i ) deep ( vec_new [i] )
+    : UsTree tree ( __tree_of sc deep )
+    ~ d deep { ? > d USD_DEEP { ^ @ !String String { F ( string_from `USD: the scene's nodes stand more than 300 under each other` ) } } {} }
+    : ~ UsOut w @ UsOut {
+        ( string_from `#usda 1.0\n(\n` ) 1 ( _tx_tens ) ( map_new [String i] ) ( vec_new [String] ) ( vec_new [String] )
+        ( vec_zeroed [i] ( vec_len [Mesh] . sc meshes ) ) ( vec_new [i] ) tree ( __motions_of sc )
+        ? > ( vec_len [Skin] . sc skins ) 0 ( vec_clone [b] . ( pose_at sc -1 0.0 ) hidden ) ( vec_new [b] )
+    }
     : f len ( scene_length sc 0 )
     ( __ln w `defaultPrim = "Scene"` )
     ? > len 0.0 { ( __line w `endTimeCode = ` ) ( __real w * len USD_RATE ) ( __end w ) } {}
@@ -215,12 +242,12 @@ $ `fbx_keys.nu`
     ( __materials w sc )
     ( __count_uses w sc )
     ( __prototypes w sc )
-    ( __kids w sc -1 root 0 )
+    ( __kids w sc -1 root )
     ( __crowds w sc -1 root )
     ( __skinned w sc root )
     ( __sky w sc )
     ( __close w )
-    ^ . w o
+    ^ @ !String String { T . w o }
 }
 
 // ── materials ──
@@ -253,19 +280,54 @@ $ `fbx_keys.nu`
     ? == n 0 { ^ } {}
     ( __def w `def Scope` ( string_from `Materials` ) ( string_new ) `` )
     : String above ( string_from `/Scene/Materials` )
+    // which of them are worn with the mesh's colours, which without
+    : ( Vec b ) with ( vec_zeroed [b] n )
+    : ( Vec b ) without ( vec_zeroed [b] n )
+    ~ m . sc meshes {
+        ~ p . m parts { ? & >= . p material 0 < . p material n { ( vec_put [b] ? ( __is_tinted sc p ) with without . p material T ) } {} }
+    }
     : ~ i k 0
     ~ < k n {
         : Material m ( vec_at [Material] . sc materials k )
-        : String name ( __unique w above . m name `material` )
-        : String path ( __under above name )
-        ( vec_push [String] . w mats ( string_clone path ) )
-        ( __def w `def Material` name . m name `` )
-        ( __material w sc m path )
-        ( __close w )
+        : b plain | ( vec_at [b] without k ) ! ( vec_at [b] with k )
+        ( vec_push [String] . w mats ? plain ( __material_named w sc m above F ) ( string_new ) )
+        ( vec_push [String] . w tinted ? ( vec_at [b] with k ) ( __material_named w sc m above T ) ( string_new ) )
         = k + k 1
     }
     ( __close w )
 }
+
+@ __material_named inout UsOut w Scene sc Material m String above b tinted → String {
+    : String name ( __unique w above . m name `material` )
+    : String path ( __under above name )
+    ( __def w `def Material` name . m name `` )
+    ( __material w sc m path tinted )
+    ( __close w )
+    ^ path
+}
+
+@ __has_colours Part p → b { : i n ( part_vertices p ) ^ & > n 0 == ( vec_len [f32] . p col ) * 4 n }
+
+// Do the part's colours go into its material? The surface takes its colour from
+// one place: where the material has a picture for it, that is the picture.
+@ __is_tinted Scene sc Part p → b {
+    ^ ?? ( vec_get [Material] . sc materials . p material ) { T m → & ( __has_colours p ) ! ( __tex_there sc . m base_tex ) F → F }
+}
+
+// How many parts have colours that find no place beside their material's picture.
+@ usd_colours_lost Scene sc → i {
+    : ~ i n 0
+    ~ m . sc meshes {
+        ~ p . m parts { ?? ( vec_get [Material] . sc materials . p material ) { T x → { ? & ( __has_colours p ) ( __tex_there sc . x base_tex ) { = n + n 1 } {} } F → {} } }
+    }
+    ^ n
+}
+
+// How much of the surface is there. (This surface knows no light through it but
+// by being less there.)
+@ __cover_of Material m → f { ^ * . m alpha - 1.0 * 0.9 . m transmit }
+
+@ __is_solid Material m → b { ^ ?? . m mode { Opaque → T _ → F } }
 
 @ __wire inout UsOut w s input String path s to → v {
     ( __line w input )
@@ -277,7 +339,9 @@ $ `fbx_keys.nu`
 
 @ __colour inout UsOut w s input V3 c → v { ( __line w input ) ( __put w ` = ` ) ( __tuple w c ) ( __end w ) }
 
-@ __material inout UsOut w Scene sc Material m String path → v {
+// `tinted`: the colour, and how much is there, are the mesh's; the material's own
+// are in them.
+@ __material inout UsOut w Scene sc Material m String path b tinted → v {
     ( __wire w `token outputs:surface` path `/Surface.outputs:surface` )
     : b bt ( __tex_there sc . m base_tex )
     : b et ( __tex_there sc . m emit_tex )
@@ -286,7 +350,9 @@ $ `fbx_keys.nu`
     : b ot ( __tex_there sc . m occ_tex )
     ( __def w `def Shader` ( string_from `Surface` ) ( string_new ) `` )
     ( __ln w `uniform token info:id = "UsdPreviewSurface"` )
-    ? bt { ( __wire w `color3f inputs:diffuseColor` path `/Color.outputs:rgb` ) } { ( __colour w `color3f inputs:diffuseColor` . m base ) }
+    ? bt { ( __wire w `color3f inputs:diffuseColor` path `/Color.outputs:rgb` ) } {
+        ? tinted { ( __wire w `color3f inputs:diffuseColor` path `/Tint.outputs:result` ) } { ( __colour w `color3f inputs:diffuseColor` . m base ) }
+    }
     ? et { ( __wire w `color3f inputs:emissiveColor` path `/Glow.outputs:rgb` ) } { ( __colour w `color3f inputs:emissiveColor` . m emit ) }
     ? mt {
         ( __wire w `float inputs:roughness` path `/Rough.outputs:g` )
@@ -297,10 +363,10 @@ $ `fbx_keys.nu`
     }
     ? nt { ( __wire w `normal3f inputs:normal` path `/Normal.outputs:rgb` ) } {}
     ? ot { ( __wire w `float inputs:occlusion` path `/Shade.outputs:r` ) } {}
-    // (this surface knows no light through it but by being less there)
-    : f there * . m alpha - 1.0 * 0.9 . m transmit
-    : b solid ?? . m mode { Opaque → T _ → F }
-    ? & ! solid bt { ( __wire w `float inputs:opacity` path `/Color.outputs:a` ) } { ( __float w `float inputs:opacity` ? solid - 1.0 * 0.9 . m transmit there ) }
+    : b solid ( __is_solid m )
+    ? & ! solid | bt tinted { ( __wire w `float inputs:opacity` path ? bt `/Color.outputs:a` `/Cover.outputs:result` ) } {
+        ( __float w `float inputs:opacity` ? solid - 1.0 * 0.9 . m transmit ( __cover_of m ) )
+    }
     ?? . m mode { Mask → { ( __float w `float inputs:opacityThreshold` . m cutoff ) } _ → {} }
     ( __float w `float inputs:ior` . m ior )
     ? > . m coat 0.0 {
@@ -315,16 +381,20 @@ $ `fbx_keys.nu`
     ? nt { ( __texture w sc . m nrm_tex path `Normal` ( v3_all 2.0 ) 1.0 `float3 outputs:rgb` `` T ) } {}
     ? ot { ( __texture w sc . m occ_tex path `Shade` ( v3_all 1.0 ) 1.0 `float outputs:r` `` F ) } {}
     ? | | bt et | mt | nt ot {
-        ( __reader w `Coordinates` `st` )
-        ( __reader w `Coordinates1` `st1` )
+        ( __reader w `Coordinates` `float2` `st` )
+        ( __reader w `Coordinates1` `float2` `st1` )
+    } {}
+    ? tinted {
+        ( __reader w `Tint` `float3` `displayColor` )
+        ? solid {} { ( __reader w `Cover` `float` `displayOpacity` ) }
     } {}
 }
 
-@ __reader inout UsOut w s name s set → v {
+@ __reader inout UsOut w s name s type s from → v {
     ( __def w `def Shader` ( string_from name ) ( string_new ) `` )
-    ( __ln w `uniform token info:id = "UsdPrimvarReader_float2"` )
-    ( __line w `string inputs:varname = "` ) ( __put w set ) ( __put w `"` ) ( __end w )
-    ( __ln w `float2 outputs:result` )
+    ( __line w `uniform token info:id = "UsdPrimvarReader_` ) ( __put w type ) ( __put w `"` ) ( __end w )
+    ( __line w `string inputs:varname = "` ) ( __put w from ) ( __put w `"` ) ( __end w )
+    ( __line w type ) ( __put w ` outputs:result` ) ( __end w )
     ( __close w )
 }
 
@@ -431,10 +501,20 @@ $ `fbx_keys.nu`
     = k 0
     ~ < k * 3 nt { ? > k 0 { ( __put w `, ` ) } {} ( string_push_int . w o # i ( vec_at [u32] . p idx k ) ) = k + k 1 }
     ( __put w `]` ) ( __end w )
-    ?? ( vec_get [String] . w mats . p material ) { T mp → { ( __line w `rel material:binding = <` ) ( __put w ( string_data mp ) ) ( __put w `>` ) ( __end w ) } F → {} }
+    : b tinted ( __is_tinted sc p )
+    ?? ( vec_get [String] ? tinted . w tinted . w mats . p material ) { T mp → { ( __line w `rel material:binding = <` ) ( __put w ( string_data mp ) ) ( __put w `>` ) ( __end w ) } F → {} }
     ? == ( vec_len [f32] . p nrm ) * 3 n { ( __array w `normal3f[] normals` . p nrm 3 F `interpolation = "vertex"` ) } {}
     ( __array w `point3f[] points` . p pos 3 F `` )
-    ? & > n 0 == ( vec_len [f32] . p col ) * 4 n { ( __colours w . p col n ) } {}
+    ? ( __has_colours p ) {
+        : ~ V3 by ( v3_all 1.0 )
+        : ~ f there 1.0
+        ? tinted {
+            : Material m ( vec_at [Material] . sc materials . p material )
+            = by . m base
+            ? ( __is_solid m ) {} { = there ( __cover_of m ) }
+        } {}
+        ( __colours w . p col n by there )
+    } {}
     ? & > n 0 == ( vec_len [f32] . p uv ) * 2 n { ( __array w `texCoord2f[] primvars:st` . p uv 2 T `interpolation = "vertex"` ) } {}
     ? & > n 0 == ( vec_len [f32] . p uv1 ) * 2 n { ( __array w `texCoord2f[] primvars:st1` . p uv1 2 T `interpolation = "vertex"` ) } {}
     ? & >= skin 0 == ( vec_len [i32] . p joints ) * 4 n {
@@ -449,15 +529,17 @@ $ `fbx_keys.nu`
     ( __ln w `uniform token subdivisionScheme = "none"` )
 }
 
-@ __colours inout UsOut w ( Vec f32 ) col i n → v {
+// The colours times `by`, and how much is there times `there`.
+@ __colours inout UsOut w ( Vec f32 ) col i n V3 by f there → v {
     : ( Vec f32 ) rgb ( vec_with_cap [f32] * 3 n )
     : ( Vec f32 ) a ( vec_with_cap [f32] n )
     : ~ b clear F
     : ~ i k 0
     ~ < k n {
-        ( vec_push [f32] rgb ( vec_at [f32] col * 4 k ) ) ( vec_push [f32] rgb ( vec_at [f32] col + * 4 k 1 ) ) ( vec_push [f32] rgb ( vec_at [f32] col + * 4 k 2 ) )
-        ( vec_push [f32] a ( vec_at [f32] col + * 4 k 3 ) )
-        ? != # f ( vec_at [f32] col + * 4 k 3 ) 1.0 { = clear T } {}
+        ( push3 rgb ( v3_mul by @ V3 { # f ( vec_at [f32] col * 4 k ) # f ( vec_at [f32] col + * 4 k 1 ) # f ( vec_at [f32] col + * 4 k 2 ) } ) )
+        : f x * there # f ( vec_at [f32] col + * 4 k 3 )
+        ( vec_push [f32] a # f32 x )
+        ? != x 1.0 { = clear T } {}
         = k + k 1
     }
     ( __array w `color3f[] primvars:displayColor` rgb 3 F `interpolation = "vertex"` )
@@ -500,29 +582,62 @@ $ `fbx_keys.nu`
 
 : i USD_DEEP 300
 
-@ __kids inout UsOut w Scene sc i parent String above i deep → v {
-    : i n ( vec_len [SceneNode] . sc nodes )
-    ? > deep USD_DEEP { ^ } {}
-    : ( Vec i ) list ( _children_of sc parent )
-    ~ k list { ( __node w sc k above deep ) }
+@ __kids inout UsOut w Scene sc i parent String above → v {
+    : ~ i k ( vec_at [i] . . w tree node ? < parent 0 ( vec_len [SceneNode] . sc nodes ) parent )
+    ~ >= k 0 {
+        ( __node w sc k above )
+        = k ( vec_at [i] . . w tree next_node k )
+    }
 }
 
-// The nodes right under `parent`; under none also those whose parent is not
-// there or is themselves.
-@ _children_of Scene sc i parent → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
+// What hangs under what, and how deep each node stands. A node whose parent is
+// not there stands under none, and so does one of those whose parents go round
+// in a circle, the one that a Pose has on its own.
+@ __tree_of Scene sc ( Vec i ) deep → UsTree {
     : i n ( vec_len [SceneNode] . sc nodes )
+    : i nc ( vec_len [Scatter] . sc scatters )
+    : ( Vec i ) up ( vec_with_cap [i] n )
+    : ( Vec i ) done ( vec_zeroed [i] n )
+    : ( Vec i ) chain ( vec_new [i] )
+    ~ x . sc nodes { ( vec_push [i] up ? & >= . x parent 0 < . x parent n . x parent -1 ) ( vec_push [i] deep 0 ) }
     : ~ i k 0
     ~ < k n {
-        : i p . ( vec_at [SceneNode] . sc nodes k ) parent
-        : i q ? | | < p 0 >= p n == p k -1 p
-        ? == q parent { ( vec_push [i] out k ) } {}
+        : ~ i at k
+        ~ & >= at 0 == 0 ( vec_at [i] done ? >= at 0 at 0 ) { ( vec_put [i] done at 1 ) ( vec_push [i] chain at ) = at ( vec_at [i] up at ) }
+        : ~ i j ( vec_len [i] chain )
+        ~ > j 0 {
+            = j - j 1
+            : i c ( vec_at [i] chain j )
+            : i p ( vec_at [i] up c )
+            ? & >= p 0 == 2 ( vec_at [i] done ? >= p 0 p 0 ) { ( vec_put [i] deep c + 1 ( vec_at [i] deep p ) ) } { ( vec_put [i] up c -1 ) }
+            ( vec_put [i] done c 2 )
+        }
+        ( vec_clear [i] chain )
         = k + k 1
     }
-    ^ out
+    : UsTree t @ UsTree { ( __ends + n 1 ) ( __ends n ) ( __ends + n 1 ) ( __ends nc ) }
+    // (from the last, so that each chain has them in their order)
+    = k n
+    ~ > k 0 { = k - k 1 : i p ( vec_at [i] up k ) ( __hang . t node . t next_node ? < p 0 n p k ) }
+    = k nc
+    ~ > k 0 {
+        = k - k 1
+        : i p . ( vec_at [Scatter] . sc scatters k ) parent
+        ( __hang . t crowd . t next_crowd ? & >= p 0 < p n p n k )
+    }
+    ^ t
 }
 
-@ __node inout UsOut w Scene sc i k String above i deep → v {
+@ __ends i n → ( Vec i ) {
+    : ( Vec i ) v ( vec_with_cap [i] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v -1 ) = k + k 1 }
+    ^ v
+}
+
+@ __hang ( Vec i ) first ( Vec i ) next i under i k → v { ( vec_put [i] next k ( vec_at [i] first under ) ) ( vec_put [i] first under k ) }
+
+@ __node inout UsOut w Scene sc i k String above → v {
     : SceneNode n ( vec_at [SceneNode] . sc nodes k )
     : String name ( __unique w above . n name `node` )
     : String path ( __under above name )
@@ -544,18 +659,33 @@ $ `fbx_keys.nu`
     ? shaped { ( __shaped w sc n k path ) } {}
     ?? ( vec_get [Camera] . sc cameras . n camera ) { T c → { ( __camera w c ( __unique w path ( string_from `camera` ) `camera` ) ) } F → {} }
     ?? ( vec_get [Light] . sc lights . n light ) { T l → { ( __light w l ( __unique w path ( string_from `light` ) `light` ) ) } F → {} }
-    ( __kids w sc k path + deep 1 )
+    ( __kids w sc k path )
     ( __crowds w sc k path )
     ( __close w )
 }
 
-// The motion of a node in the animation that is written.
-@ __motion_of Scene sc i node Moves what → ?Motion {
+// Which motion of the animation that is written changes what of each node.
+@ __motions_of Scene sc → ( Vec i ) {
+    : i n ( vec_len [SceneNode] . sc nodes )
+    : ( Vec i ) out ( __ends * 4 n )
     ?? ( vec_get [Anim] . sc anims 0 ) {
-        T a → { ~ m . a motions { ? & == . m node node == # i . m what # i what { ^ @ ?Motion { T ( mem_dup m ) } } {} } }
+        T a → {
+            : ~ i k ( vec_len [Motion] . a motions )
+            ~ > k 0 {
+                = k - k 1
+                : Motion m ( vec_at [Motion] . a motions k )
+                ? & >= . m node 0 < . m node n { ( vec_put [i] out + * 4 . m node # i . m what k ) } {}
+            }
+        }
         F → {}
     }
-    ^ @ ?Motion { F }
+    ^ out
+}
+
+@ __motion_of UsOut w Scene sc i node Moves what → ?Motion {
+    : i k ( vec_at [i] . w moved + * 4 node # i what )
+    ? < k 0 { ^ @ ?Motion { F } } {}
+    ^ @ ?Motion { T ( mem_dup ( vec_at [Motion] . ( vec_at [Anim] . sc anims 0 ) motions k ) ) }
 }
 
 // A motion's keys with straight lines between them.
@@ -570,8 +700,8 @@ $ `fbx_keys.nu`
         Step → { : ~ i k 1 ~ < k ( vec_len [f] . m times ) { ( vec_push [f] t - ( vec_at [f] . m times k ) 1.0e-5 ) = k + k 1 } }
         _ → {}
     }
-    : ~ KeyRoom room ( key_room )
-    : b turn == width 4
+    : ~ KeyRoom room ( key_room * 8 ( vec_len [f] . m values ) )
+    : b turn ?? . m what { Turn → T _ → F }
     ^ ( keys_make t width F room \ f x → ( Vec f ) {
         : ( Vec f ) v ( motion_at m x width )
         ? & turn == ( vec_len [f] v ) 4 {
@@ -591,7 +721,7 @@ $ `fbx_keys.nu`
     ( __line w name ) ( __put w ` = ` )
     ? quat { ( __quat w turn ) } { ( __tuple w rest ) }
     ( __end w )
-    ?? ( __motion_of sc node what ) {
+    ?? ( __motion_of w sc node what ) {
         F → {}
         T m → {
             : Keys k ( _straight m ? quat 4 3 )
@@ -613,14 +743,15 @@ $ `fbx_keys.nu`
     }
 }
 
-@ __moves Scene sc i node → b {
-    ?? ( vec_get [Anim] . sc anims 0 ) { T a → { ~ m . a motions { ? & == . m node node < # i . m what 3 { ^ T } {} } } F → {} }
-    ^ F
+// Is the node moved, turned or sized?
+@ __moves UsOut w i node → b {
+    : i at * 4 node
+    ^ & >= node 0 | | >= ( vec_at [i] . w moved at ) 0 >= ( vec_at [i] . w moved + at 1 ) 0 >= ( vec_at [i] . w moved + at 2 ) 0
 }
 
 @ __place inout UsOut w Scene sc SceneNode n i k → v {
     : V3 zero ( v3_zero )
-    ? & ! . n trs ! ( __moves sc k ) {
+    ? & ! . n trs ! ( __moves w k ) {
         ( __line w `matrix4d xformOp:transform = ` ) ( __matrix w . n m ) ( __end w )
         ( __ln w `uniform token[] xformOpOrder = ["xformOp:transform"]` )
         ^
@@ -670,7 +801,7 @@ $ `fbx_keys.nu`
     ( __shape_list w `uniform token[] blendShapes = [` many )
     : ( Vec f ) rest ? > ( vec_len [f] . n weights ) 0 ( vec_clone [f] . n weights ) ?? ( vec_get [Mesh] . sc meshes . n mesh ) { T m → ( vec_clone [f] . m weights ) F → ( vec_new [f] ) }
     ( __line w `float[] blendShapeWeights = ` ) ( __numbers w rest 0 many ) ( __end w )
-    ?? ( __motion_of sc k @ Moves { Shape } ) {
+    ?? ( __motion_of w sc k @ Moves { Shape } ) {
         F → {}
         T m → {
             : Keys q ( _straight m many )
@@ -700,8 +831,6 @@ $ `fbx_keys.nu`
         = k + k 1
     }
 }
-
-@ __is_hidden Scene sc i k → b { ^ ( vec_at [b] . ( pose_at sc -1 0.0 ) hidden k ) }
 
 // The skin with every joint after the one above it, as USD asks.
 @ __ordered inout UsOut w Scene sc Skin sk → Skin {
@@ -758,12 +887,13 @@ $ `fbx_keys.nu`
     : ~ b flat F
     = j 0
     ~ < j nj { ( vec_push [i] up ( __joint_above sc places ( vec_at [i] . sk joints j ) ) ) = j + j 1 }
+    : UsFew few ( __joints_alone w sc sk )
     : f len ( scene_length sc 0 )
     : ~ i probe 0
     ~ < probe 5 {
-        : Pose at ( pose_at sc ? > len 0.0 0 -1 * len * 0.23 # f probe )
+        : Pose at ( pose_at . few sc ? > len 0.0 0 -1 * len * 0.23 # f probe )
         = j 0
-        ~ < j nj { ? ( aff_has_no_shear ( __joint_local at sk up j ) ) {} { = flat T } = j + j 1 }
+        ~ < j nj { ? ( aff_has_no_shear ( __joint_local at . few sk up j ) ) {} { = flat T } = j + j 1 }
         = probe + probe 1
     }
     ( vec_clear [i] up )
@@ -782,7 +912,7 @@ $ `fbx_keys.nu`
     = j 0
     ~ < j nj { ( vec_push [String] paths ( __joint_path names up j ) ) = j + j 1 }
     ( __def w `def SkelRoot` name ( string_new ) `prepend apiSchemas = ["SkelBindingAPI"]` )
-    ? ( __is_hidden sc k ) { ( __ln w `token visibility = "invisible"` ) } {}
+    ? ( vec_at [b] . w hidden k ) { ( __ln w `token visibility = "invisible"` ) } {}
     ( __wire_rel w `rel skel:animationSource` path `/Moves` )
     ( __wire_rel w `rel skel:skeleton` path `/Bones` )
     ( __def w `def Skeleton` ( string_from `Bones` ) ( string_new ) `` )
@@ -796,15 +926,15 @@ $ `fbx_keys.nu`
     }
     ( __put w `]` ) ( __end w )
     ( __joint_list w paths )
-    : Pose rest ( pose_at sc -1 0.0 )
+    : Pose rest ( pose_at . few sc -1 0.0 )
     ( __line w `uniform matrix4d[] restTransforms = [` )
     = j 0
-    ~ < j nj { ? > j 0 { ( __put w `, ` ) } {} ( __matrix w ( __joint_local rest sk up j ) ) = j + j 1 }
+    ~ < j nj { ? > j 0 { ( __put w `, ` ) } {} ( __matrix w ( __joint_local rest . few sk up j ) ) = j + j 1 }
     ( __put w `]` ) ( __end w )
     ( __close w )
     ( __def w `def SkelAnimation` ( string_from `Moves` ) ( string_new ) `` )
     ( __joint_list w paths )
-    ( __joint_samples w sc sk up )
+    ( __joint_samples w few up ( __is_carried w sc sk up ) )
     ( __shape_weights w sc n k )
     ( __close w )
     ( __parts w sc m path > ( node_targets sc n ) 0 . n skin )
@@ -865,20 +995,108 @@ $ `fbx_keys.nu`
     ^ ?? ( aff_inverse ( __joint_world p sk a ) ) { T r → ( aff_mul r m ) F → m }
 }
 
-// The joints at every key of the animation.
-@ __joint_samples inout UsOut w Scene sc Skin sk ( Vec i ) up → v {
+// Does something move a joint that is no joint itself, or not the one the joint
+// is told from? Then what the joint does between two keys is no straight line.
+@ __is_carried UsOut w Scene sc Skin sk ( Vec i ) up → b {
+    : i n ( vec_len [SceneNode] . sc nodes )
+    : ~ i j 0
+    ~ < j ( vec_len [i] . sk joints ) {
+        : i a ( vec_at [i] up j )
+        : i stop ? < a 0 -1 ( vec_at [i] . sk joints a )
+        : ~ i p ?? ( vec_get [SceneNode] . sc nodes ( vec_at [i] . sk joints j ) ) { T x → . x parent F → -1 }
+        : ~ i steps 0
+        ~ & & & >= p 0 < p n != p stop < steps n {
+            ? ( __moves w p ) { ^ T } {}
+            = p . ( vec_at [SceneNode] . sc nodes p ) parent
+            = steps + steps 1
+        }
+        = j + j 1
+    }
+    ^ F
+}
+
+// What moves the joints of a skin, and nothing else of its scene: they are asked
+// for at many moments.
+: UsFew { Scene sc Skin sk }
+
+@ __joints_alone UsOut w Scene sc Skin sk → UsFew {
+    : i n ( vec_len [SceneNode] . sc nodes )
+    : ( Vec i ) number ( __ends n )
+    ~ j . sk joints {
+        : ~ i p j
+        ~ & & >= p 0 < p n < ( vec_at [i] number ? & >= p 0 < p n p 0 ) 0 { ( vec_put [i] number p 0 ) = p . ( vec_at [SceneNode] . sc nodes p ) parent }
+    }
+    : ~ Scene few ( scene_new `` )
+    : ( Vec Motion ) ms ( vec_new [Motion] )
+    : ~ i many 0
+    : ~ i k 0
+    ~ < k n { ? >= ( vec_at [i] number k ) 0 { ( vec_put [i] number k many ) = many + many 1 } {} = k + k 1 }
+    = k 0
+    ~ < k n {
+        : i to ( vec_at [i] number k )
+        ? >= to 0 {
+            : SceneNode x ( vec_at [SceneNode] . sc nodes k )
+            : ~ SceneNode y ( scene_node_new `` ? & >= . x parent 0 < . x parent n ( vec_at [i] number . x parent ) -1 ( nothing ) )
+            = . y t . x t
+            = . y r . x r
+            = . y s . x s
+            = . y trs . x trs
+            = . y m . x m
+            : i _y ( scene_node few y )
+            : ~ i what 0
+            ~ < what 3 {
+                : i at ( vec_at [i] . w moved + * 4 k what )
+                ? >= at 0 {
+                    : ~ Motion m ( mem_dup ( vec_at [Motion] . ( vec_at [Anim] . sc anims 0 ) motions at ) )
+                    = . m node to
+                    ( vec_push [Motion] ms m )
+                } {}
+                = what + what 1
+            }
+        } {}
+        = k + k 1
+    }
+    : i _a ( scene_anim few @ Anim { ( string_new ) ms } )
+    : ( Vec i ) joints ( vec_new [i] )
+    ~ j . sk joints { ( vec_push [i] joints ?? ( vec_get [i] number j ) { T x → x F → -1 } ) }
+    ^ @ UsFew { few @ Skin { ( string_new ) joints ( vec_clone [f32] . sk bind ) . sk root } }
+}
+
+@ __joints_at UsFew few ( Vec i ) up i anim f t → ( Vec Trs ) {
+    : Scene sc . few sc
+    : Skin sk . few sk
+    : i nj ( vec_len [i] . sk joints )
+    : ( Vec Trs ) out ( vec_with_cap [Trs] nj )
+    : Pose p ( pose_at sc anim t )
+    : ~ i j 0
+    ~ < j nj { ( vec_push [Trs] out ( aff_split ( __joint_local p sk up j ) ) ) = j + j 1 }
+    ^ out
+}
+
+// The joints at every key of the animation, and between those where they do not
+// go straight.
+@ __joint_samples inout UsOut w UsFew few ( Vec i ) up b carried → v {
+    : Scene sc . few sc
+    : Skin sk . few sk
     : ( Vec f ) t0 ( vec_new [f] )
     ?? ( vec_get [Anim] . sc anims 0 ) { T a → { ~ m . a motions { ? < # i . m what 3 { ( vec_extend [f] t0 . ( _straight m ? == # i . m what 1 4 3 ) t ) } {} } } F → {} }
-    : ( Vec f ) t ( key_times t0 )
+    : ~ ( Vec f ) t ( key_times t0 )
     : i nj ( vec_len [i] . sk joints )
     : b moves > ( vec_len [f] t ) 0
     ? moves {} { ( vec_push [f] t 0.0 ) }
     : ( Vec Trs ) all ( vec_new [Trs] )
-    ~ x t {
-        : Pose p ( pose_at sc ? moves 0 -1 x )
+    ? & moves carried {
+        : ~ KeyRoom room ( key_room * * 2 ( vec_len [f] t ) + 1 * 10 nj )
+        : Keys k ( keys_make t * 10 nj T room \ f x → ( Vec f ) {
+            : ( Vec Trs ) at ( __joints_at few up 0 x )
+            : ( Vec f ) o ( vec_with_cap [f] * 10 nj )
+            ~ r at { ( vec_extend [f] o ( _trs_numbers r ) ) }
+            ^ o
+        } )
+        = t ( vec_clone [f] . k t )
         : ~ i j 0
-        ~ < j nj { ( vec_push [Trs] all ( aff_split ( __joint_local p sk up j ) ) ) = j + j 1 }
-    }
+        ~ < j ( vec_len [f] . k v ) { ( vec_push [Trs] all ( _trs_of . k v j ) ) = j + j 10 }
+    } { ~ x t { ( vec_extend [Trs] all ( __joints_at few up ? moves 0 -1 x ) ) } }
     ( __joint_channel w `quatf[] rotations` t all nj 1 moves )
     ( __joint_channel w `half3[] scales` t all nj 2 moves )
     ( __joint_channel w `float3[] translations` t all nj 0 moves )
@@ -909,10 +1127,11 @@ $ `fbx_keys.nu`
 // ── crowds ──
 
 @ __crowds inout UsOut w Scene sc i parent String above → v {
-    : i nn ( vec_len [SceneNode] . sc nodes )
-    ~ c . sc scatters {
-        : i p ? | < . c parent 0 >= . c parent nn -1 . c parent
-        ? == p parent { ?? ( vec_get [Mesh] . sc meshes . c mesh ) { T m → { ( __crowd w sc c m above ) } F → {} } } {}
+    : ~ i k ( vec_at [i] . . w tree crowd ? < parent 0 ( vec_len [SceneNode] . sc nodes ) parent )
+    ~ >= k 0 {
+        : Scatter c ( vec_at [Scatter] . sc scatters k )
+        ?? ( vec_get [Mesh] . sc meshes . c mesh ) { T m → { ( __crowd w sc c m above ) } F → {} }
+        = k ( vec_at [i] . . w tree next_crowd k )
     }
 }
 
@@ -1015,7 +1234,8 @@ $ `fbx_keys.nu`
 @ usdz_bytes Scene sc → !( Vec u ) String {
     : ( Vec u ) out ( vec_new [u] )
     : ( Vec u ) dir ( vec_new [u] )
-    : String text ( usda_write sc )
+    : ~ String text ( string_new )
+    ?? ( usda_write sc ) { T t → { = text t } F e → { ^ @ !( Vec u ) String { F e } } }
     : ( Vec SideFile ) pics ( usda_pictures sc )
     ( __store out dir ( string_from `scene.usda` ) ( string_bytes text ) )
     ~ p pics { ( __store out dir . p name ( slice_from_vec [u] . p bytes ) ) }

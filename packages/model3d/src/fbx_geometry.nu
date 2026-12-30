@@ -282,6 +282,7 @@ $ `fbx_curves.nu`
                 : ( Vec i ) sh ( fb_all_in w c @ FbKind { FbGeometry } )
                 : ( Vec f ) full0 ( fb_floats . w d ( fb_child . w d . ( fb_obj w c ) rec `FullWeights` ) e )
                 : i n ( vec_len [i] sh )
+                ? > n 1000 { ( fb_fail e `more than 1000 shapes in one channel` ) ^ out } {}
                 : i crec . ( fb_obj w c ) rec
                 : f percent ( fb_f w ( fb_obj w c ) `DeformPercent` ( fb_num . w d ( fb_child . w d crec `DeformPercent` ) 0 0.0 ) )
                 : b shares & blender == n 1
@@ -294,11 +295,9 @@ $ `fbx_curves.nu`
                     : f x ? shares 100.0 ?? ( vec_get [f] full0 k ) { T v → v F → 100.0 }
                     : ~ i at ( vec_len [f] full )
                     ~ & > at 0 > ( vec_at [f] full - at 1 ) x { = at - at 1 }
-                    ? < at 64 {
-                        : b _a ( vec_insert [f] full at x )
-                        : b _b ( vec_insert [i] shapes at . ( fb_obj w ( vec_at [i] sh k ) ) rec )
-                        : b _c ( vec_insert [String] names at ( fb_name w ? == n 1 c ( vec_at [i] sh k ) ) )
-                    } {}
+                    : b _a ( vec_insert [f] full at x )
+                    : b _b ( vec_insert [i] shapes at . ( fb_obj w ( vec_at [i] sh k ) ) rec )
+                    : b _c ( vec_insert [String] names at ( fb_name w ? == n 1 c ( vec_at [i] sh k ) ) )
                     = k + k 1
                 }
                 ? > n 0 { ( vec_push [FbChannel] out @ FbChannel { c FB_PERCENT shapes names full percent ? shares full0 ( vec_new [f] ) } ) } {}
@@ -309,7 +308,8 @@ $ `fbx_curves.nu`
     : FbObj go ( fb_obj w geometry )
     : ~ i r ( fb_named . w d ( fb_first . w d . go rec ) `Shape` )
     : ~ i k 0
-    ~ & >= r 0 < k 4000 {
+    ~ >= r 0 {
+        ? >= k FB_SHAPES_MOST { ( fb_fail e `more shapes in one geometry than are told apart` ) ^ out } {}
         : String name ( fb_text . w d r 0 )
         : ( Vec i ) shapes ( vec_new [i] )
         ( vec_push [i] shapes r )

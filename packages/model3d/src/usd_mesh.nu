@@ -14,8 +14,15 @@ $ `usd_value.nu`
 $ `usd_stage.nu`
 $ `usd_prim.nu`
 
+// (a list between two samples is worked out; one that is there is read as it is)
 @ us_f32s_at inout UsStage s UsAttr a f t → ( Vec f32 ) {
     ? < . a layer 0 { ^ ( vec_new [f32] ) } {}
+    ? ( us_between a t ) {
+        : ( Vec f ) v ( us_nums_at s a t )
+        : ( Vec f32 ) out ( vec_with_cap [f32] ( vec_len [f] v ) )
+        ~ x v { ( vec_push [f32] out # f32 x ) }
+        ^ out
+    } {}
     ^ ( us_f32s ( us_layer_bytes s . a layer ) ( vec_at [UsLayer] . s layers . a layer ) ( us_field_at a t ) . s state )
 }
 
@@ -27,7 +34,7 @@ $ `usd_prim.nu`
 
 @ __by i word i or → PolyBy {
     : i w ? == word 0 or word
-    ^ ? == w US_CONSTANT @ PolyBy { ByAll } ? == w US_UNIFORM @ PolyBy { ByFace } ? == w US_FACE_VARYING @ PolyBy { ByCorner } @ PolyBy { ByPoint }
+    ^ ? == w US_CONSTANT @ PolyBy { ByAll } ? == w US_UNIFORM @ PolyBy { ByFace } ? == w US_FACE_VARYING @ PolyBy { ByCorner } ? == w US_VARYING @ PolyBy { ByLine } @ PolyBy { ByPoint }
 }
 
 // A primvar as an attribute of `width` numbers, of the `have` its type has.
@@ -91,24 +98,30 @@ $ `usd_prim.nu`
 }
 
 // The colours of a mesh that wears no material, or one that asks for them.
-@ us_colors inout UsStage s UsPrim p f t → PolyAttr {
+@ us_colors inout UsStage s UsPrim p Poly m f t → PolyAttr {
     : PolyAttr c ( us_primvar s p US_PRIMVARS_DISPLAY_COLOR US_CONSTANT 3 4 t )
     ? ( poly_has c ) {} { ^ ( poly_none ) }
     : PolyAttr o ( us_primvar s p US_PRIMVARS_DISPLAY_OPACITY US_CONSTANT 1 1 t )
-    : i n / ( vec_len [f32] . c val ) 4
-    : i no ( vec_len [f32] . o val )
-    : b all == # i . o by 4
-    ? & & ( poly_has o ) | all & == # i . o by # i . c by == no n == 0 ( vec_len [i32] . o ix ) {
-        : ~ i k 0
-        ~ < k n { ( vec_put [f32] . c val + * 4 k 3 ( vec_at [f32] . o val ? all 0 k ) ) = k + k 1 }
-    } {}
+    ? & ( poly_has o ) ( us_stage_may s ( vec_len [i32] . m corner ) 16 ) { ^ ( poly_with_alpha m c o ) } {}
     ^ c
 }
 
+// The one colour of a basic shape; none where it has none.
+@ us_one_color inout UsStage s UsPrim p f t → ( Vec f32 ) {
+    : ( Vec f32 ) c . ( us_primvar s p US_PRIMVARS_DISPLAY_COLOR US_CONSTANT 3 4 t ) val
+    : ( Vec f32 ) o . ( us_primvar s p US_PRIMVARS_DISPLAY_OPACITY US_CONSTANT 1 1 t ) val
+    : ( Vec f32 ) out ( vec_new [f32] )
+    ? < ( vec_len [f32] c ) 4 { ^ out } {}
+    ( vec_extend_range [f32] out c 0 3 )
+    ( vec_push [f32] out ?? ( vec_get [f32] o 0 ) { T x → x F → # f32 1.0 } )
+    ^ out
+}
+
+// `smooth`: the normals are to be made, as the file has none.
 : UsCage { Poly m b smooth }
 
-// How many steps of subdivision a mesh gets that is told to be a Catmull-Clark
-// surface and has no normals: fewer the more faces it has, `most` at most.
+// How many steps of subdivision a Catmull-Clark surface gets: fewer the more
+// faces it has, `most` at most.
 @ us_steps i faces i most → i {
     : i n ? <= faces 6000 2 ? <= faces 100000 1 0
     ^ ? < n most n most
@@ -178,7 +191,7 @@ $ `usd_prim.nu`
         ? ( poly_has . m nrm ) {} { ? == scheme US_NONE { = . m nrm ( poly_flat_normals m ) ? . m flip { ( __turned . . m nrm val ) } {} } { = smooth T } }
         = . m uv ( us_uv s p set0 0 t )
         ? != set1 0 { = . m uv1 ( us_uv s p set1 0 t ) } {}
-        ? color { = . m col ( us_colors s p t ) } {}
+        ? color { = . m col ( us_colors s p m t ) } {}
         // the faces that are holes go nowhere
         : ( Vec i32 ) holes ( us_i32s_at s p US_HOLE_INDICES t )
         ? > ( vec_len [i32] holes ) 0 {
