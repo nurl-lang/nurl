@@ -2,11 +2,11 @@
 
 - A `CSVTable` takes less memory and is read faster: a cell is 4 bytes, not 8,
   and a cell with doubled quotes is made one where it stands. A CSV of 5 MB with
-  six columns is read into a table and summed in 0.92 of the time, with 14 MB at
-  the most where it took 18. `csv_table_view` is inlined where it is called
+  six columns is read into a table and summed in 0.91 of the time, with 15 MB at
+  the most where it took 17. `csv_table_view` is inlined where it is called
   (AGORA-2086).
 - `CSVRows` finds the cells of a row with half of the instructions: a sum over a
-  column of 8 MB takes 0.85 of the time (AGORA-2086).
+  column of a file of 24 MB takes 0.87 of the time (AGORA-2086).
 
 ### Fixed
 
