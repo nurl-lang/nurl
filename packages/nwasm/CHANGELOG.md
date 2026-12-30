@@ -37,8 +37,11 @@ has them.
   either are refused, as every other runtime does.
 - `--allow-gpu`: what the guest hands to the GPU libraries is checked against its
   memory and the handles it was given. A handle is released once, and a program's
-  threads take turns at the libraries. A cubin is copied whole: tables,
-  sections and segments.
+  threads take turns at the libraries; a context takes its modules and their
+  functions along. A cubin is copied whole: tables, sections and segments. A
+  kernel with more than 256 parameters is refused where its image says so, and
+  reads zeros for the rest where it does not. `tests/gpu_sim.nu` looks at all
+  of it with a stand-in for the driver.
 
 ### Fixed
 

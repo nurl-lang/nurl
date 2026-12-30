@@ -311,10 +311,13 @@ symbols under module `env`. This runtime resolves them to the real `libcuda` /
 - opaque handles (`CUcontext` / `CUmodule` / `CUfunction` / `nvrtcProgram`) and
   `CUdeviceptr` travel as raw `i64` values (the portable handle model in
   `packages/gpu`, so nothing truncates on wasm's 32-bit pointers); a handle the
-  library did not give this program, or that is gone, fails the call;
+  library did not give this program, or that is gone, fails the call. A module
+  goes with the context it was loaded in, and its functions with it;
 - `cuLaunchKernel`'s guest `void**` argument array is reconstructed as a host
   `void**`, each entry of which leads to as many readable bytes as a kernel's
-  parameters may have. Streams and `extra` are refused.
+  parameters may have. A launch hands on 256 arguments; a kernel whose image
+  says that it has more is refused, and one that does not say it reads zeros
+  for the rest. Streams and `extra` are refused.
 
 `nurl.sh` auto-links `libcuda`/`libnvrtc` when these symbols appear and links
 stub objects on a GPU-less host, so `nwasm` always builds; a guest then just
@@ -573,6 +576,9 @@ It runs from any directory of a NURL checkout after `./build.sh`; all but
   /tmp/it`, with `NURL_NWASM_RJIT=0` (tier 7), `NURL_NWASM_JIT=0` (the
   interpreter), `NURL_NWASM_PIN=0`, `NURL_NWASM_GUARD=0` or
   `NURL_NWASM_BMI2=0` in its environment.
+- **The GPU bridge** (`tests/gpu_sim.nu`) with a stand-in for the CUDA driver and
+  NVRTC in their place (`tests/sim/cuda_sim.c`): it reads all of an image and
+  every argument of a launch, and counts calls with a handle that is gone.
 - **Endless recursion** (`tests/stack_test.nu`) again under stack limits of
   8 MiB, 512 KiB and 200 KiB.
 - **Random programs against the reference wasmtime**, on every engine:

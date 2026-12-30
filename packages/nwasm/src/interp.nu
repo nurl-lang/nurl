@@ -137,6 +137,8 @@ $ `stdlib/core/slice.nu`
 
 & `cuda` @ cuCtxDestroy i ctx → i32
 
+& `cuda` @ cuCtxGetCurrent inout i pctx → i32
+
 & `cuda` @ cuCtxSynchronize → i32
 
 & `cuda` @ cuModuleLoadData inout i module *u image → i32
@@ -7568,8 +7570,10 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 : i NVRTC_INVALID 3  // NVRTC_ERROR_INVALID_INPUT
 
 // A handle the library gave out, and what it belongs to (a function to its
-// module; otherwise 0).
-: GpuHandle { i kind i h i of }
+// module, a module to the context it was loaded in; otherwise 0). `wide`: of a
+// module, the kernels that have more parameters than a launch hands on, as far
+// as its image says; of such a kernel's function, its name.
+: GpuHandle { i kind i h i of ( Vec String ) wide }
 
 @ __gpu_has inout InterpImpl it i kind i h → b {
     ^ ( locked_apply [Group b] . it group \ inout Group g → b {
@@ -7577,8 +7581,19 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     } )
 }
 
-@ __gpu_add inout InterpImpl it i kind i h i of → v {
-    ( locked_update [Group] . it group \ inout Group g → v { ( vec_push [GpuHandle] . g handles @ GpuHandle { kind h of } ) } )
+@ __gpu_add inout InterpImpl it i kind i h i of → v { ( __gpu_add_wide it kind h of ( vec_new [String] ) ) }
+
+@ __gpu_add_wide inout InterpImpl it i kind i h i of ( Vec String ) wide → v {
+    ( locked_update [Group] . it group \ inout Group g → v { ( vec_push [GpuHandle] . g handles @ GpuHandle { kind h of ( vec_clone [String] wide ) } ) } )
+}
+
+// Is `name` ("": any) among the wide kernels of this handle?
+@ __gpu_is_wide inout InterpImpl it i kind i h s name → b {
+    ^ ( locked_apply [Group b] . it group \ inout Group g → b {
+        ^ ( vec_any [GpuHandle] . g handles \ GpuHandle x → b {
+            ^ & & == . x kind kind == . x h h ( vec_any [String] . x wide \ String w → b { ^ | == 0 ( nurl_str_len name ) != 0 ( nurl_str_eq ( string_data w ) name ) } )
+        } )
+    } )
 }
 
 // Take the handle, and what belongs to it, off the list. T for the one call
@@ -7588,7 +7603,16 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
         : i n ( vec_len [GpuHandle] . g handles )
         ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ ! & == . x kind kind == . x h h } )
         ? == n ( vec_len [GpuHandle] . g handles ) { ^ F } {}
-        ? == kind GPU_MODULE { ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ != . x of h } ) } {}
+        // a context takes its modules along, a module its functions
+        ? == kind GPU_CTX { ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ ! & == . x kind GPU_MODULE == . x of h } ) } {}
+        : ( Vec i ) mods ( vec_new [i] )
+        : ~ i k 0
+        ~ < k ( vec_len [GpuHandle] . g handles ) {
+            : GpuHandle x ( vec_at [GpuHandle] . g handles k )
+            ? == . x kind GPU_MODULE { ( vec_push [i] mods . x h ) } {}
+            = k + k 1
+        }
+        ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ | != . x kind GPU_FUNC ( vec_any [i] mods \ i m → b { ^ == m . x of } ) } )
         ^ T
     } )
 }
@@ -7718,7 +7742,9 @@ unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchr
     : i pnum ( slice_u16_le ( slice_from_vec [u] img ) 56 )
     : i ssize ( slice_u16_le ( slice_from_vec [u] img ) 58 )
     : ~ i snum ( slice_u16_le ( slice_from_vec [u] img ) 60 )
-    ? | & > pnum 0 < psize 56 & != secs 0 < ssize 64 { ^ F } {}
+    // a table that is counted has a place, and entries of its kind's size
+    ? & > pnum 0 | == progs 0 < psize 56 { ^ F } {}
+    ? | & > snum 0 == secs 0 & != secs 0 < ssize 64 { ^ F } {}
     ? == pnum 65535 { ^ F } {}  // (more than the header can count)
     : i pend ( __elf_end progs * pnum psize )
     ? | < pend 0 ! ( __copy_to it o img pend ) { ^ F } {}
@@ -7754,6 +7780,134 @@ unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchr
     ^ ( __copy_to it o img last )
 }
 
+// The kernels of an image (a whole one, __gpu_image) that have more than
+// GPU_PARAMS parameters: where it says so.
+@ __image_wide ( Vec u ) img → ( Vec String ) {
+    ? & > ( vec_len [u] img ) 64 == 1179403647 ( slice_u32_le ( slice_from_vec [u] img ) 0 ) { ^ ( __cubin_wide img ) } {}
+    ^ ( __ptx_wide img )
+}
+
+// A cubin has a section `.nv.info.<kernel>` of attributes: a byte for the
+// form, one for the kind, and two more, which in form 4 count the bytes that
+// follow. Kind 23 describes a parameter, one each. Sections of a real file do
+// not overlap, so all of them together are read for no more bytes than it has:
+// one made to cost more says nothing from there on.
+@ __cubin_wide ( Vec u ) img → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Slice u ) v ( slice_from_vec [u] img )
+    : i secs ( slice_u64_le v 40 )
+    : i ssize ( slice_u16_le v 58 )
+    : ~ i snum ( slice_u16_le v 60 )
+    ? == secs 0 { ^ out } {}
+    ? == snum 0 { = snum ( slice_u64_le v + secs 32 ) } {}
+    : i names ( slice_u16_le v 62 )
+    ? >= names snum { ^ out } {}
+    : ( Slice u ) texts ( __elf_bytes v + secs * names ssize )
+    : ( Slice u ) prefix ( slice_of_str `.nv.info.` )
+    : ~ i left ( slice_len [u] v )
+    : ~ i k 0
+    ~ & < k snum > left 0 {
+        : i at + secs * k ssize
+        : i from ( slice_u32_le v at )
+        : ~ i to from
+        // (names only of sections that have the prefix)
+        : b info ? > from - ( slice_len [u] texts ) 9 F ( slice_bytes_eq ( slice_window [u] texts from 9 ) prefix )
+        ~ & & info < to ( slice_len [u] texts ) != 0 ( slice_byte texts to ) { = to + to 1 }
+        ? > - to from 9 {
+            : ( Slice u ) attrs ( __elf_bytes v at )
+            = left - - left - to from ( slice_len [u] attrs )
+            ? > ( __info_params attrs ) GPU_PARAMS {
+                ( vec_push [String] out ( bytes_to_str ( slice_to_vec [u] ( slice_window [u] texts + from 9 - - to from 9 ) ) ) )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// What the section whose header is at `at` has in the file.
+@ __elf_bytes ( Slice u ) v i at → ( Slice u ) {
+    : i kind ( slice_u32_le v + at 4 )
+    : i size ( slice_u64_le v + at 32 )
+    ? | == size 0 | == kind 0 == kind 8 { ^ ( slice_empty [u] ) } {}
+    ^ ( slice_window [u] v ( slice_u64_le v + at 24 ) size )
+}
+
+@ __info_params ( Slice u ) v → i {
+    : i n ( slice_len [u] v )
+    : ~ i count 0
+    : ~ i k 0
+    ~ <= + k 4 n {
+        ? == 23 ( slice_byte v + k 1 ) { = count + count 1 } {}
+        = k + + k 4 ? == 4 ( slice_byte v k ) ( slice_u16_le v + k 2 ) 0
+    }
+    ^ count
+}
+
+// In PTX a kernel is `.entry name ( .param …, .param … )`.
+@ __ptx_wide ( Vec u ) img → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Slice u ) v ( slice_from_vec [u] img )
+    : i n ( slice_len [u] v )
+    : ~ i k 0
+    ~ < k n {
+        = k ( __ptx_word v k )
+        : i end ( __ptx_word_end v k )
+        : ~ i next ? > end k end + k 1
+        ? ( slice_bytes_eq ( slice_window [u] v k - end k ) ( slice_of_str `.entry` ) ) {
+            : i name ( __ptx_word v end )
+            : i name_end ( __ptx_word_end v name )
+            : ~ i at ( __ptx_word v name_end )
+            : ~ i count 0
+            ? & < at n == 40 ( slice_byte v at ) {
+                = at + at 1
+                ~ & < at n != 41 ( slice_byte v at ) {
+                    : i w ( __ptx_word v at )
+                    : i e ( __ptx_word_end v w )
+                    ? ( slice_bytes_eq ( slice_window [u] v w - e w ) ( slice_of_str `.param` ) ) { = count + count 1 } {}
+                    = at ? > e w e ? & < w n == 41 ( slice_byte v w ) w + w 1
+                }
+            } {}
+            ? > count GPU_PARAMS { ( vec_push [String] out ( bytes_to_str ( slice_to_vec [u] ( slice_window [u] v name - name_end name ) ) ) ) } {}
+            = next ? > at end at end
+        } {}
+        = k next
+    }
+    ^ out
+}
+
+// The next place at or after k that is neither a blank nor in a comment.
+@ __ptx_word ( Slice u ) v i k → i {
+    : i n ( slice_len [u] v )
+    : ~ i at k
+    : ~ b more T
+    ~ & more < at n {
+        ? <= ( slice_byte v at ) 32 { = at + at 1 } {
+            : i two ? & < + at 1 n == 47 ( slice_byte v at ) ( slice_byte v + at 1 ) 0
+            ? == two 47 { ~ & < at n != 10 ( slice_byte v at ) { = at + at 1 } } {
+                ? == two 42 {
+                    = at + at 3
+                    ~ & < at n ! & == 47 ( slice_byte v at ) == 42 ( slice_byte v - at 1 ) { = at + at 1 }
+                    = at + at 1
+                } { = more F }
+            }
+        }
+    }
+    ^ ? > at n n at
+}
+
+// Where the word at k ends: letters, digits and . _ $ %; k when none is there.
+@ __ptx_word_end ( Slice u ) v i k → i {
+    : i n ( slice_len [u] v )
+    : ~ i at k
+    : ~ b more T
+    ~ & more < at n {
+        : i c ( slice_byte v at )
+        ? | | & >= c 48 <= c 57 & >= | c 32 97 <= | c 32 122 | | == c 46 == c 95 | == c 36 == c 37 { = at + at 1 } { = more F }
+    }
+    ^ at
+}
+
 // SAFETY: the image is whole (__gpu_image), and the library keeps its own
 // copy; the handle goes to a word of this function's.
 unsafe @ __cu_module_load inout InterpImpl it → v {
@@ -7762,7 +7916,12 @@ unsafe @ __cu_module_load inout InterpImpl it → v {
     ? | == 0 ( vec_len [u] image ) ! ( __gpu_slot it pmod 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
     : ~ i h 0
     : i rc # i ( cuModuleLoadData h ( vec_data [u] image ) )
-    ? == rc 0 { ( __gpu_add it GPU_MODULE h 0 ) } {}
+    ? == rc 0 {
+        // it goes with the context that is current now
+        : ~ i ctx 0
+        ? != 0 # i ( cuCtxGetCurrent ctx ) { = ctx 0 } {}
+        ( __gpu_add_wide it GPU_MODULE h ctx ( __image_wide image ) )
+    } {}
     ( __gpu_answer it pmod 8 h )
     ( __push it rc )
 }
@@ -7783,7 +7942,11 @@ unsafe @ __cu_module_get_function inout InterpImpl it → v {
     ? | ! ( __gpu_has it GPU_MODULE hmod ) ! ( __gpu_slot it pfunc 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
     : ~ i h 0
     : i rc # i ( cuModuleGetFunction h hmod ( string_data name ) )
-    ? & == rc 0 ! ( __gpu_has it GPU_FUNC h ) { ( __gpu_add it GPU_FUNC h hmod ) } {}
+    ? & == rc 0 ! ( __gpu_has it GPU_FUNC h ) {
+        : ( Vec String ) wide ( vec_new [String] )
+        ? & > ( string_len name ) 0 ( __gpu_is_wide it GPU_MODULE hmod ( string_data name ) ) { ( vec_push [String] wide ( string_from ( string_data name ) ) ) } {}
+        ( __gpu_add_wide it GPU_FUNC h hmod wide )
+    } {}
     ( __gpu_answer it pfunc 8 h )
     ( __push it rc )
 }
@@ -7822,17 +7985,19 @@ unsafe @ __cu_memcpy_dtoh inout InterpImpl it → v {
     ( __push it ? == n 0 0 ? == # i dst 0 CUDA_INVALID # i ( cuMemcpyDtoH dst src n ) )
 }
 
-// The most a kernel's parameters may have between them, and how many of them
-// a launch hands on.
+// The most bytes a kernel's parameters may have between them, and how many
+// parameters a launch hands on.
 : i GPU_PARAM_BYTES 32768
 : i GPU_PARAMS 256
 
 // cuLaunchKernel's `params` is a guest void**: each entry the guest address
 // of an argument. The library reads as many entries as the kernel has
-// parameters, and at each as many bytes as that parameter has, both of which
-// only it knows. So it gets an array of its own with every entry there may
-// be, and each leads to GPU_PARAM_BYTES bytes: the guest's memory itself, or
-// zeros for an entry that is null or leads too close to the memory's end.
+// parameters, and at each as many bytes as that parameter has. A kernel whose
+// image says that it has more than GPU_PARAMS is refused; an image need not
+// say it, or the library may read it otherwise. So the array is as long as a
+// kernel of one-byte parameters could need, and every entry leads to
+// GPU_PARAM_BYTES bytes: the guest's memory itself, or zeros for an entry
+// that is null, leads too close to the memory's end or is past GPU_PARAMS.
 // SAFETY: that, and the function is one of this program's. A stream would
 // be a handle the guest made up, `extra` a pointer: neither is passed on.
 unsafe @ __cu_launch_kernel inout InterpImpl it → v {
@@ -7847,7 +8012,7 @@ unsafe @ __cu_launch_kernel inout InterpImpl it → v {
     : i gy ( __pop it )
     : i gx ( __pop it )
     : i f ( __pop it )
-    ? | | ! ( __gpu_has it GPU_FUNC f ) != stream 0 != extra 0 { ( __push it CUDA_INVALID ) ^ v } {}
+    ? | | | ! ( __gpu_has it GPU_FUNC f ) ( __gpu_is_wide it GPU_FUNC f `` ) != stream 0 != extra 0 { ( __push it CUDA_INVALID ) ^ v } {}
     : i poff & params 4294967295
     : i _now ( lin_bytes . it lin )
     // copies of the arguments at the memory's end, behind GPU_PARAM_BYTES zeros
@@ -7873,6 +8038,7 @@ unsafe @ __cu_launch_kernel inout InterpImpl it → v {
         ? == 0 ( vec_at [i] host k ) { ( vec_put [i] host k + base ? < ( vec_at [i] ends k ) 0 0 ( vec_at [i] ends k ) ) } {}
         = k + k 1
     }
+    ~ < k GPU_PARAM_BYTES { ( vec_push [i] host base ) = k + k 1 }
     ( __push it # i ( cuLaunchKernel f # i32 gx # i32 gy # i32 gz # i32 bx # i32 by # i32 bz # i32 sh 0 # *u ( vec_data [i] host ) 0 ) )
 }
 

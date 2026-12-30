@@ -7,7 +7,8 @@
 #
 #   1. the unit suites (tests/*_test.nu), each on tier 8, tier 8 without
 #      BMI2, tier 7, tier 7 without pins, tier 7 with bounds checks and the
-#      interpreter; endless recursion again on small stacks
+#      interpreter; endless recursion again on small stacks; the GPU bridge
+#      against a stand-in for the driver (gpu_sim.nu)
 #   2. the official test suite, WebAssembly 1.0 and 2.0 (spec.py), and mutated
 #      modules that must be refused exactly when wasm-tools refuses them
 #      (fuzz_valid.py)
@@ -75,6 +76,18 @@ for e in $ENGINES; do
             || { fail "stack ${e%%=*} ${kb}K"; tail -20 "$OUT/stack.out"; }
     done
 done
+# the GPU bridge against a stand-in for the CUDA driver and NVRTC, whatever the
+# host has of them; the stand-in's symbols come before the stubs'. (Linked by
+# clang: zig's linker takes no symbol twice.)
+if "${CC:-cc}" -O1 -g -fPIC -c -o "$OUT/cuda_sim.o" tests/sim/cuda_sim.c; then
+    (unset NURL_ZIG; export NURL_GPU_STUBS=1 NURL_EXTRA_OBJS="$OUT/cuda_sim.o -Wl,-z,muldefs"
+        build tests/gpu_sim.nu "$OUT/gpu_sim") || exit 1
+    for e in tier8=NURL_NWASM_JIT=1 interp=NURL_NWASM_JIT=0; do
+        env "${e#*=}" "$OUT/gpu_sim" > "$OUT/gpu_sim.out" 2>&1 && pass "gpu bridge ${e%%=*}" || { fail "gpu bridge ${e%%=*}"; tail -20 "$OUT/gpu_sim.out"; }
+    done
+else
+    fail "tests/sim/cuda_sim.c does not build"
+fi
 build tests/rjit_smoke.nu "$OUT/rjit_smoke"
 "$OUT/rjit_smoke" > "$OUT/smoke.out" 2>&1 && pass rjit_smoke || { fail rjit_smoke; tail -20 "$OUT/smoke.out"; }
 
