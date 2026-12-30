@@ -93,23 +93,8 @@ $ `scene.nu`
     }
 }
 
-// A node whose chain of parents comes back to itself stands on its own.
-@ __world_of ( Vec SceneNode ) nodes ( Vec Aff ) local i k → Aff {
-    : i n ( vec_len [SceneNode] nodes )
-    : ~ Aff m ( vec_at [Aff] local k )
-    : ~ i p . ( vec_at [SceneNode] nodes k ) parent
-    : ~ i steps 0
-    ~ & >= p 0 < p n {
-        ? >= steps n { ^ ( vec_at [Aff] local k ) } {}
-        = m ( aff_mul ( vec_at [Aff] local p ) m )
-        = p . ( vec_at [SceneNode] nodes p ) parent
-        = steps + steps 1
-    }
-    ^ m
-}
-
 // Worlds of all nodes, each worked out once: parents first wherever they
-// stand in the list.
+// stand in the list. A node whose parents lead back to itself stands on its own.
 @ __worlds ( Vec SceneNode ) nodes ( Vec Aff ) local → ( Vec Aff ) {
     : i n ( vec_len [SceneNode] nodes )
     : ( Vec Aff ) world ( vec_clone [Aff] local )
@@ -123,11 +108,17 @@ $ `scene.nu`
             ( vec_push [i] chain at )
             = at . ( vec_at [SceneNode] nodes at ) parent
         }
+        // (back at a node of this very chain: it and what was met after it are the ring)
+        ? & & >= at 0 < at n == 1 ( vec_at [i] done at ) {
+            : ~ i j - ( vec_len [i] chain ) 1
+            ~ & >= j 0 != ( vec_at [i] chain j ) at { ( vec_put [i] done ( vec_at [i] chain j ) 3 ) = j - j 1 }
+            ( vec_put [i] done at 3 )
+        } {}
         ~ > ( vec_len [i] chain ) 0 {
             ?? ( vec_pop [i] chain ) {
                 T c → {
                     : i p . ( vec_at [SceneNode] nodes c ) parent
-                    ? & & >= p 0 < p n == 2 ( vec_at [i] done p ) { ( vec_put [Aff] world c ( aff_mul ( vec_at [Aff] world p ) ( vec_at [Aff] local c ) ) ) } {}
+                    ? & & & >= p 0 < p n == 2 ( vec_at [i] done p ) != 3 ( vec_at [i] done c ) { ( vec_put [Aff] world c ( aff_mul ( vec_at [Aff] world p ) ( vec_at [Aff] local c ) ) ) } {}
                     ( vec_put [i] done c 2 )
                 }
                 F → {}
@@ -172,15 +163,16 @@ $ `scene.nu`
                         : i width ?? . m what { Turn → 4 Shape → ( node_targets sc ( vec_at [SceneNode] . sc nodes nk ) ) _ → 3 }
                         : ( Vec f ) x ( motion_at m t width )
                         ? == ( vec_len [f] x ) width {
-                            : ~ Trs r ( vec_at [Trs] trs nk )
+                            // (a node placed by a matrix goes on from where that puts it)
+                            : ~ Trs r ? ( vec_at [b] moved nk ) ( vec_at [Trs] trs nk ) ( aff_split . ( vec_at [SceneNode] . sc nodes nk ) m )
                             ?? . m what {
                                 Place → { = . r t ( __v3_of x ) }
                                 Turn → { = . r r ( quat_unit @ Quat { ( vec_at [f] x 0 ) ( vec_at [f] x 1 ) ( vec_at [f] x 2 ) ( vec_at [f] x 3 ) } ) }
                                 Size → { = . r s ( __v3_of x ) }
                                 Shape → { ( vec_put [( Vec f )] weights nk ( vec_clone [f] x ) ) }
                             }
-                            ( vec_put [Trs] trs nk r )
-                            ( vec_put [b] moved nk T )
+                            : b shape ?? . m what { Shape → T _ → F }
+                            ? shape {} { ( vec_put [Trs] trs nk r ) ( vec_put [b] moved nk T ) }
                         } {}
                     } {}
                 }
@@ -226,6 +218,7 @@ $ `scene.nu`
     : ~ Part out ( mem_dup src )
     : i n ( part_vertices src )
     : ( Vec f ) w ( vec_at [( Vec f )] . p weights node )
+    : ~ b bent F
     : ~ i m 0
     ~ & < m ( vec_len [Morph] . src morphs ) < m ( vec_len [f] w ) {
         : f a ( vec_at [f] w m )
@@ -233,9 +226,14 @@ $ `scene.nu`
         ? != a 0.0 {
             ( __add_scaled . out pos . mo pos a )
             ( __add_scaled . out nrm . mo nrm a )
+            = bent T
         } {}
         = m + m 1
     }
+    ? & bent == ( vec_len [f32] . out nrm ) * 3 n {
+        : ~ i v 0
+        ~ < v n { : V3 q ( at3 . out nrm v ) ( put3 . out nrm v ( v3_unit_or q q ) ) = v + v 1 }
+    } {}
     : ( Vec Morph ) none ( vec_new [Morph] )
     = . out morphs none
     ?? ( vec_get [Skin] . sc skins . nd skin ) {
