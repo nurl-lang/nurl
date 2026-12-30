@@ -158,6 +158,9 @@
     ^ . impl value
 }
 
+// SAFETY: every clone reads the value with no lock. The first line refuses the
+// call in safe code; the unsafe code that calls it vouches that no other thread
+// reads the value now and that nothing holds a view of the old one.
 unsafe @ arc_set [A] ( Arc A ) r A x → v {
     ( mem_ts_frozen_only [( Arc A )] arc_set )
     : *( ArcImpl A ) impl # *( ArcImpl A ) . r ctl
