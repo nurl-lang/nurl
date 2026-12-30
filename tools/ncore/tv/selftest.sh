@@ -1914,7 +1914,14 @@ pnc1 two_slice_literals_one_after_the_other "$ONE" '' __nurl_fn.two
 pnc1 a_slice_literal_released_by_nobody "validated 0," '{/@__dropifv_sl\.i64(/d}' __nurl_fn.joined
 pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/&\n&/}' __nurl_fn.joined
 pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
+pnc1 two_slice_literals_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = insertvalue { i64\*, i64 } undef, i64\* \(%r[0-9]*\), 0$/&\n  %za = insertvalue { i64*, i64 } undef, i64* \2, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 two_slice_literals_of_two_casts_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = bitcast i8* \2 to i64*\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
 pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
+SLC="$D/a_copy_of_a_slice_of_numbers.nu"
+"$NURLC" "$SLC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLC" > "$TMP/pnc.core"
+pnc1 a_copy_of_a_slice_of_numbers "$ONE" '' __nurl_clone_sl.i64
+pnc1 a_copy_of_a_slice_that_is_the_argument_s_block "validated 0," 's/ptr %raw, 0/ptr %dp, 0/' __nurl_clone_sl.i64
+pnc1 a_copy_of_a_slice_of_too_few_bytes "validated 0," 's/, i64 %sz)$/, i64 %n)/' __nurl_clone_sl.i64
 # (AGORA-2051) One more owner of a state that may hold a view: its caller's own, though the core
 # IR says that it holds what the parameter views (`rviews=:%0`)
 CPO="$D/one_more_owner_of_a_state_with_a_closure.nu"
