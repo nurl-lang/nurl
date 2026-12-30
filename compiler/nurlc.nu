@@ -5155,7 +5155,7 @@ unsafe @ emit_coverage_modules s module → b {
 // class, safe code or raw (__lib_body_raw), is listed on stderr.
 : ~ i g_lib_classes 0
 // The report's lines so far, as keys - one asked twice is listed once - and
-// under `` all of them, a line each.
+// under `` all of them, a line each. (core_flush reads it, the last of all.)
 : ~ i g_unsafe_seen 0
 
 @ note_unsafe_fn s pos s name → v { ( note_unsafe_item pos name ) }
@@ -5182,7 +5182,7 @@ unsafe @ emit_coverage_modules s module → b {
     ? == 0 g_unsafe_seen { = g_unsafe_seen ( nurl_sym_new ) } {}
     ? != 0 ( nurl_str_len ( nurl_sym_get g_unsafe_seen rec ) ) { ^ v } {}
     ( nurl_sym_def g_unsafe_seen rec `1` )
-    ( nurl_sym_append_line g_unsafe_seen `` rec )
+    ? == 0 ( nurl_sym_len g_unsafe_seen `` ) { ( nurl_sym_def g_unsafe_seen `` rec ) } { ( nurl_sym_append_line g_unsafe_seen `` rec ) }
 }
 
 @ __unsafe_lines → s { ^ ? == 0 g_unsafe_seen ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get g_unsafe_seen `` ) `` ) }
@@ -168852,7 +168852,6 @@ unsafe @ __sp_close → v {
     ? != 0 g_str_syms { ( nurl_sym_free g_str_syms ) = g_str_syms 0 } {}
     ? != 0 g_sxe_rvtab { ( nurl_sym_free g_sxe_rvtab ) = g_sxe_rvtab 0 } {}
     ? != 0 g_udfn_memo { ( nurl_sym_free g_udfn_memo ) = g_udfn_memo 0 } {}
-    ? != 0 g_unsafe_seen { ( nurl_sym_free g_unsafe_seen ) = g_unsafe_seen 0 } {}
 }
 
 // SAFETY: a number the runtime was built with; it is handed nothing.
