@@ -101,7 +101,10 @@ value. Every metadata response lists them as `editable_fields`.
 - `clock` (`"time"` or `"count"`) can change only while the model holds no
   points.
 - The learned metadata — column kinds, categories, feature order, scaler —
-  is never accepted from a client.
+  is never accepted from a client. `left_out` names the text columns that
+  have no feature, as their values do not repeat, and `with_rest` those and
+  the columns whose less frequent values share `<column>_(other)`
+  (README.md, "What a model does").
 - A margin the patch moves is written to the audit log (`edit`).
 
 ## Importing a file of history
@@ -333,7 +336,8 @@ or `"all"`; `finetune` also takes `"own"`. `anomalies` and
 event: each row in `anomalies` carries its `event` number and
 `anomaly_summary` lists the newest ten events. A model may be named by its
 `alias`. `describe_model` abbreviates categorical columns with more than
-twelve levels and long feature orders. `anomaly_summary`, `calibration`,
+twelve levels and long feature orders, and names the columns that are
+`left_out`. `anomaly_summary`, `calibration`,
 `analyze_data` and `forecast_backtest` add one-word readings and warnings
 (no row flagged, a version flagging a tenth of the window, a window whose
 rows all share one timestamp, a forecast with no skill over persistence).

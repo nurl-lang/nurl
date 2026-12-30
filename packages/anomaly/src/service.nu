@@ -827,7 +827,7 @@ $ `stdlib/core/slice.nu`
         ( json_obj_set o `points_used` ( json_int used ) )
         = resp ( response_json 200 o )
     } {
-        = resp ( __an_json_err 400 `Not enough data to train` )
+        = resp ( __an_json_err 400 ( string_data ( model_untrained_why mo ) ) )
     }
     ^ resp
 }

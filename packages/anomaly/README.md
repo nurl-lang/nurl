@@ -76,9 +76,17 @@ $ `deps/anomaly/src/dynamic.nu`
 
 - **Features are encoded automatically.** Numbers pass through. Strings
   become one-hot categories (kept sorted, so the encoding is
-  deterministic). ISO-8601 stamps become calendar features — hour, weekday
+  deterministic), as many as say something: see the next point. ISO-8601 stamps become calendar features — hour, weekday
   and month as `(sin, cos)` pairs, read in the clock the stamp was written
   in (its own offset). A column's type is detected on first sight and kept.
+- **A bounded number of categories.** Each train settles them by the
+  points it holds. Up to 256 values of a text column have a feature each.
+  Of more, the 256 most frequent do, if they are on at least one point in
+  1 000, and the rest share `<column>_(other)`. A column of ids or
+  comments, whose values do not repeat, has no feature: the metadata names
+  it under `left_out`, points keep it, and a point may leave it out. Drop
+  such a column yourself, or send it as a number, where it does mean
+  something.
 - **Only the cycles the training data has covered twice.** The hour
   features are used once the training rows span two days, weekday once
   they span two weeks, month once they span two years; the span is
@@ -126,7 +134,7 @@ model's `score` and `severity` are those of its most severe version.
 | `weekly` | on | a forest over the last 7 d | 0.06 |
 | `seasonal` | on | a forest over the last 90 d | 0.08 |
 | `timevector` | on | a forest over windows of 100 consecutive points | 0.10 |
-| `range_guard` | on | each feature alone: `−max\|z\|` over the standardised features; names the feature | 4 (standard deviations) |
+| `range_guard` | on | each feature alone: `−max\|z\|` over the standardised features; names the feature. A category counts for how rare the values are that are at most twice as common as it is: their share p of the points gives z = √((1 − p) / p) | 4 (standard deviations) |
 | `flatline` | on | a numeric column that has stopped moving; names the column | 0.9 (a fraction) |
 | `autoencoder` | after training | the features jointly: reconstruction error | 0.05 (relative to its threshold) |
 | `forecast` | off | each numeric feature against its own seasonal ARIMA forecast; names the feature | 4 (standard errors) |
