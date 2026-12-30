@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.29.4] — 2026-12-29
+## [0.30.1] — 2026-12-30
 
 ### Changed
 
@@ -10,6 +10,35 @@
 
 - **The release of an owned slice panics where that of its elements may, and not elsewhere** (AGORA-2055): the function that `nurl_slice_drop_dtor` is handed was not read, so a right destructor of a struct with a slice in it was a mismatch.
 - The changelog of 0.29.3 did not say it: the raw text that a `dyn` method, or any call through a value, hands back is not followed (AGORA-2043).
+
+## [0.30.0] — 2026-12-29
+
+A bundle of 0.29.0 to 0.29.3 verifies against the `formal/` it was made with. To check a program against this release's, certify it again.
+
+### Added
+
+- **A slice of numbers in an option or a result** (AGORA-1625): `^ @ ? [i { T [i | n 7] }` had no term, nor had what calls or matches it. The slice moves into the option, a `match` lends it out, to be read, looped over and handed on, and the option's drop releases it.
+- **A slice of numbers that is owned on some calls and lent on others** (AGORA-1625): `@ pick b c [i a → [i { ? c { ^ a } {} ^ [i | 7 8] }` had no term, nor had what calls it. The slice of its own goes into a cell of the caller's, whose end is nurlc's release, as a `String`'s and a `Vec`'s did.
+- **Such an answer handed on** (AGORA-1625): `^ ( pick c a )`, of a slice, a `String` or a `Vec`, had no term. The call gets the function's own cell. So is a fresh value handed back by a name.
+- **The kernel makes these terms itself** (`C.Elab`): a program with a function that answers per call had to trust the translator for its whole term.
+- **Structs, enums and options owned on some calls and lent on others** (AGORA-2030), as a `String` and a `Vec` were; and the function may lend a payload that a `match` lends it: `?? ( json_obj_get o key ) { T v → { ^ v } … } ^ ( json_null )`.
+
+### Fixed
+
+- **A program that nurlc refuses was proved** (AGORA-2016). `: ~ String t s` followed by `( eat t )`, `eat` taking its parameter over: `t` is a borrow of `s`, which still releases the value, and nurlc refuses the call. The term gave `s` itself away, so `M.safe` was `proved` for code that would release it twice. So it was for a second name of a parameter, and for `: ~ String t ? c a b`. A function with such a call has no term now. nurlc refuses every program of these shapes that we tried.
+- **Two shapes of correct programs were refused** (AGORA-2030), `packages/agora` for both. A function as above: the core IR did not say that it answers per call, which the compiled code does. And raw text out of a temporary made in an arm, `( string_from ? c ( string_data ( name n ) ) `` )`: the term ended the temporary with the arm, nurlc with the statement.
+- **A literal handed back by a function that answers per call** (AGORA-2030) is a lend where nurlc marks its parts lent, `^ @ Pair { a b }` of two parameters, and the function's own where it is not marked, `^ @ Pair { ( mk ) ( mk ) }`; such a function had no term.
+- **The numbers of a `[u64` or an `[i32` that a struct holds** (AGORA-1625) have their own type in the values layer: `> . . o items 0 k` had no term there. The core IR names an unsigned element in a field's slice type now, as in a variable's.
+- **A slice handed on many times over** took the translator time that grew with every path: four functions of forty calls each, 94 seconds. Each function is asked once: under 10 milliseconds. The same for what a call lends, handed to a call again and again.
+- **A slice of `i8` in a result** (AGORA-1625) was read as raw text there, and its function had no term; in an option it had one.
+
+### Changed
+
+- **The kernel makes a term with a little less work** (AGORA-1407): the walk that looks for a payload read after its value was named collects no names until there is such a read. For `examples/find.nu`, 1 % fewer steps and 4 MB less memory than 0.29.3, the new cases included.
+
+### Known remaining
+
+- A slice that a returned struct or option borrows has no term yet, nor has an answer per call that a caller keeps in a binding it changes, a struct or a `Vec`: such a function is named as not translated.
 
 ## [0.29.3] — 2026-12-29
 
