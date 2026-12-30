@@ -1976,6 +1976,8 @@ static void __nurl_run_block(int n, void (*fn)(void)) {
 
 // Compile CUDA-C `src` (entry `name`) to a host shared object and dlopen it.
 // Returns the dlopen handle (0 on failure), analogous to cuda_module_load.
+// SAFETY: requires `src` and `name` trusted as code: this process loads and
+// runs what they compile to. The handle stays valid until the process ends.
 raw @ cpu_compile s src s name → *u {
     : String casts ( __parse_casts src name )
     : String c ( string_with_cap + 2048 ( nurl_str_len src ) )
@@ -2123,7 +2125,8 @@ raw @ cpu_compile s src s name → *u {
 }
 
 // The generated grid-loop entry point in a compiled module (0 if absent).
-unsafe @ cpu_function * u handle → i { ^ # i ( dlsym handle `__cpu_launch` ) }
+// SAFETY: requires a handle of cpu_compile's.
+raw @ cpu_function * u handle → i { ^ # i ( dlsym handle `__cpu_launch` ) }
 // Do NOT dlclose: a kernel module compiled with -fopenmp keeps libgomp worker
 // threads alive; unloading it out from under them crashes libgomp at thread
 // teardown. Leaving the (small) module mapped for the process lifetime is the
@@ -2134,20 +2137,20 @@ unsafe @ cpu_function * u handle → i { ^ # i ( dlsym handle `__cpu_launch` ) }
 // Every byte of the range: a view of a buffer need not be a whole number of
 // 4-byte words — a GGUF weight uploaded through a half or byte view is
 // nbytes long, and Q3_K's 110-byte or IQ4_NL's 18-byte blocks make that
-// 2 mod 4 for an odd block count. A word-by-word copy (bytes / 4 words)
-// dropped those last two bytes: the tensor's final block read whatever the
-// pool had left there — its scale, for Q3_K, so its last row came out as
-// noise — on this backend only.
-unsafe @ __copy_words * u dst * u src i bytes → v {
-    ? > bytes 0 { ( nurl_memcpy dst src bytes ) } {}
+// 2 mod 4 for an odd block count. The two sides may overlap: two views of
+// one buffer, or a buffer of page-locked memory and that memory. An address
+// is a plain number here, as a device address is.
+// SAFETY: requires `bytes` live bytes at both, or no bytes.
+raw @ cpu_copy i dst i src i bytes → i {
+    ? > bytes 0 { ( nurl_memmove # s dst # s src bytes ) } {}
+    ^ 0
 }
-
-raw @ cpu_htod i dst * u host i bytes → i { ( __copy_words # *u dst host bytes ) ^ 0 }
-
-raw @ cpu_dtoh * u host i src i bytes → i { ( __copy_words host # *u src bytes ) ^ 0 }
 
 // Run a compiled kernel: `fn` is the __cpu_launch pointer, `params` the same
 // void** array gpu_launch builds for CUDA. 0 == success.
+// SAFETY: requires an entry of cpu_function's or of the linked static set, an
+// address in `params` for each of its parameters, and arguments sound for
+// that code. It has run when this returns.
 raw @ cpu_launch i fn i params i grid i block → i {
     ( nurl_cpu_launch # *u fn # *u params grid block )
     ^ 0
