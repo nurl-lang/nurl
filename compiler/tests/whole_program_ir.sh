@@ -90,7 +90,7 @@ else note "nothing of it without the option" ok; fi
 (cd "$ROOT" && "$NURLC" --whole-program --split=4 --split-out="$WORK/p" bench/additional/lib.nu) > "$WORK/p.ll" 2> "$WORK/w.err" \
     || { echo "whole_program_ir: compiling in parts failed:"; cat "$WORK/w.err"; exit 1; }
 parts=$(ls "$WORK"/p.[0-9].ll 2>/dev/null | wc -l)
-if [ "$parts" -eq 4 ]; then note "a module of 3 MB comes in four parts" ok; else bad "a module of 3 MB comes in four parts" "$parts"; fi
+if [ "$parts" -eq 5 ]; then note "a module of 3 MB in four parts, and its own" ok; else bad "a module of 3 MB in four parts, and its own" "$parts"; fi
 # (Not F of a pair F and F.ctl: that hands over pointers.)
 cat "$WORK"/p.[0-9].ll | grep '^define ' | grep -oE '@[A-Za-z0-9_.]+\.ctl\(' | sed 's/\.ctl(/(/' | sort -u > "$WORK/pairs"
 cat "$WORK"/p.[0-9].ll | grep '^define .*alwaysinline' | grep -oE '@[A-Za-z0-9_.]+\(' | sort -u | comm -23 - "$WORK/pairs" > "$WORK/inline"

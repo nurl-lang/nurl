@@ -1353,14 +1353,16 @@ zig_stamp() { # <src.ll> <out.ll>
 # program. It ran on every build even when nurlc had just emitted
 # byte-identical IR (a rebuild after no edit, a CI re-run, an unchanged
 # split part). Its output is a pure function of the IR bytes and the flags,
-# so it is cached: the key is cksum(.ll) + the compile flags + the toolchain
-# (the probe-cache key already hashes the compiler binary's
+# so it is cached: the key is a SHA-256 of the .ll, the compile flags and the
+# toolchain (the probe-cache key already hashes the compiler binary's
 # path/size/mtime). A hit is a file copy; a miss compiles and populates.
+# (No shorter key: cksum's 32 bits gave two of 91 000 small programs one object,
+# the first one's. Where there is no sha256sum, nothing is kept.)
 # Entries untouched for two weeks are pruned on the way in. Only on native
 # Linux, with NURL_CACHE not 0, and never in coverage mode, whose
 # instrumentation flags would otherwise need to join the key.
 OBJ_CACHE_DIR=""
-if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; then
+if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ] && command -v sha256sum >/dev/null 2>&1; then
     OBJ_CACHE_DIR="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/objs"
     mkdir -p "$OBJ_CACHE_DIR" 2>/dev/null || OBJ_CACHE_DIR=""
     if [ -n "$OBJ_CACHE_DIR" ]; then
@@ -1384,29 +1386,21 @@ if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; th
         fi
     fi
 fi
-# cc_c <src.ll> <out.o> — one module: to thin bitcode, or in one pass to machine
-# code. (-O3 there, as the thin link's code generation is; each function on a
-# 64-byte line for the reason given above.)
-# (A part of a split program keeps what other parts may name: each global in a
-# section of its own, so that the link drops those that none does.)
-PART_FLAGS=""
-if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -gt 0 ]; then PART_FLAGS="-fdata-sections"; fi
-# (-Xclang -O3: zig drops the -O of an IR input, see ZIG_BIN above.)
+# cc_c <src.ll> <out.o> — one module, with $CC_FLAGS (below).
 cc_c() {
     if [ "$ONE_PASS" -eq 1 ]; then
         # shellcheck disable=SC2086
-        cc_run -O3 -Xclang -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
-            $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+        cc_run $CC_FLAGS -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" $QUIET_FLAGS -c "$1" -o "$2"
     else
         # shellcheck disable=SC2086
-        cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+        cc_run $CC_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
     fi
 }
-# cc_c_cached <src.ll> <out.o> — the same through the cache. What the flags are
-# is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
+# cc_c_cached <src.ll> <out.o> — the same through the cache. $CC_FLAGS are part of
+# the key, and in one pass the bodies that are linked in.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one3$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { sha256sum < "$1"; [ "$ONE_PASS" -eq 1 ] && sha256sum < "$RUNTIME_HOT"; echo "$CC_FLAGS ${PROBE_CACHE##*.}"; } | sha256sum | cut -d' ' -f1)"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true
@@ -1452,6 +1446,17 @@ fi
 # `-l` libraries to govern them.
 ZIG_OPT_FIX=""
 [ "$USING_ZIG" = "1" ] && ZIG_OPT_FIX="-Xclang $OPT"
+# What a module is compiled with (cc_c): to thin bitcode, or in one pass to machine
+# code. (-O3 there, as the thin link's code generation is; each function on a
+# 64-byte line for the reason given above.)
+# (A part of a split program keeps what other parts may name: each global in a
+# section of its own, so that the link drops those that none does.)
+# (-Xclang -O3: zig drops the -O of an IR input, see ZIG_BIN above.)
+CC_FLAGS="$OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS"
+if [ "$ONE_PASS" -eq 1 ]; then
+    CC_FLAGS="-O3 -Xclang -O3 -ffunction-sections -mllvm -align-all-functions=6 $OPAQUE_FLAGS"
+    if [ "$SPLIT_N" -gt 0 ]; then CC_FLAGS="$CC_FLAGS -fdata-sections"; fi
+fi
 CERT_OBJ=""
 CERT_CC_BASE=""
 CERT_CC_FLAGS=""
