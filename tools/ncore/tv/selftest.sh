@@ -1926,6 +1926,8 @@ pnc1 one_more_owner_that_is_the_parameter "validated 0, unsupported 0, mismatch 
 pnc1 one_more_owner_released_and_handed_on "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  call void @__nurl_fn.drop__Hd(%Hd %r8)\n&/' __nurl_fn.another
 pnc1 one_more_owner_and_another_to_nobody "validated 0, unsupported 0, mismatch 1" 's/^  ret %Hd %r8/  %r9 = call %Hd @__nurl_fn.Hd_share(%Hd %r7)\n&/' __nurl_fn.another
 pnc1 one_more_owner_not_released_on_one_way "validated 0, unsupported 0, mismatch 1" '{/^then_1:/,/ret/{/dropif/d}}' __nurl_fn.size
+# (AGORA-2059) …and a call of the name that the checker gives a slice literal, in the module itself
+pnc1 a_call_of_the_checker_s_own_name "validated 0, unsupported 1" 's/@__nurl_fn.Hd_share(%Hd %r7)/@__tv.slice_literal()/' __nurl_fn.another
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

@@ -12,6 +12,8 @@
 - What nurlc does not write in the copy of a closure's environment is refused there too
   (AGORA-2055): a copy kept in its register while the next is made, a constant put over one
   the journal holds, an address whose index has another width.
+- A module that calls a function by a name of the checker's own, `@__tv.…`, has no answer there
+  (AGORA-2059); nurlc writes none.
 
 ## [0.30.2] — 2026-12-30
 

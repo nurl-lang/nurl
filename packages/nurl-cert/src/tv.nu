@@ -4925,7 +4925,24 @@ $ `tv_init.nu`
     ^ out
 }
 
+// Does `f` name a function `@__tv.…`? Such a name is this checker's own (`__tv_slice_norm`
+// writes calls of one, and they are taken for what they are read as), never a program's.
+@ __tv_names_own LlFn f → b {
+    : ~ i k 0
+    ~ < k ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks k ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ( string_contains ( vec_at [String] ls j ) `@__tv.` ) { ^ T } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
+    ? ( __tv_names_own f000 ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a call of a name that is the checker's own` ) } {}
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
     // many `if`s, the function has, and one gone would switch its protection off)
