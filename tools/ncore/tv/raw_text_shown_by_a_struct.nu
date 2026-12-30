@@ -16,16 +16,19 @@ $ `stdlib/core/string.nu`
 
 : Raw { s v i n }
 
+// SAFETY: the text is the struct's from here on; let_go releases it.
 unsafe @ hands_over → Raw {
     : s t ( nurl_str_cat `raw` ` text` )
     ^ @ Raw { t 1 }
 }
 
+// SAFETY: the text is W's from here on, and its drop releases it.
 unsafe @ hands_over_an_owner → W {
     : s t ( nurl_str_cat `raw` ` text` )
     ^ @ W { t 1 }
 }
 
+// SAFETY: `h` holds the text hands_over made, and is let go once.
 unsafe @ let_go Raw h → v { ( nurl_free # *v . h v ) }
 
 @ main → i {

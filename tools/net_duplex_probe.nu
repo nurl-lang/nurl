@@ -7,14 +7,13 @@ $ `stdlib/std/async.nu`
 : ~ i duplex_port 0
 : ~ i duplex_result 2
 
-unsafe @ duplex_run → i {
+@ duplex_run → i {
     : TcpConn conn ?? ( tcp_connect_tls `127.0.0.1` duplex_port `localhost` 0 ) {
         T value → value
         F error → { ( nurl_eprintln ( net_err_name error ) ) ^ 2 }
     }
     : ( Vec u ) payload ( vec_with_cap [u] 4194304 )
-    : b sized ( vec_set_len [u] payload 4194304 )
-    ( nurl_memset ( vec_data [u] payload ) 65 4194304 )
+    ~ < ( vec_len [u] payload ) 4194304 { ( vec_push [u] payload # u 65 ) }
     : !( Vec u ) NetErr prepared ( tcp_prepare_write conn payload )
     : ~ i status 0
     ?? prepared {

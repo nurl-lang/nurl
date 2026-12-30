@@ -201,6 +201,16 @@ class ToolchainTest(unittest.TestCase):
         self.assertEqual(run.stdout, b'')
         self.assertEqual(run.stderr, b'')
 
+    def test_a_large_stdin_text_is_what_is_checked(self):
+        # The file on disk is sound; the text that is typed is not.
+        disk = self.project / 'large.nu'
+        disk.write_text('@ main → i { ^ 0 }\n')
+        typed = '// filler\n' * 20000 + '@ main → i { ^ only_in_stdin }\n'
+        self.assertGreater(len(typed.encode()), 65536)
+        run = self.compiler(typed, '--check', '--stdin', path=disk)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(b'only_in_stdin', run.stderr)
+
     def test_relative_configuration_survives_workspace_chdir(self):
         diags, _ = self.session('@ main → i { ^ missing_configured }',
             options={'compilerPath': 'bin/nurlc', 'formatterPath': 'bin/nurlfmt'})
