@@ -8,5 +8,5 @@ description = "3-D model files in pure NURL, read into and written from a scene3
 [dependencies]
 scene3d = { path = "../scene3d", version = "^0.1" }
 vmath = { path = "../vmath", version = "^0.1" }
-image = { path = "../image", version = "^0.8" }
+image = { path = "../image", version = "^0.8.9" }
 cli = { path = "../cli", version = "^0.4" }

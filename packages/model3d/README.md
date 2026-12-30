@@ -111,19 +111,25 @@ JPEG. glTF 1.0 is not read.
   physical, PBR and glTF materials are read. Lengths become metres and up becomes
   +Y; a take starts at 0. Skins blend linearly with the four strongest joints of a
   point. Not read: files older than 7.0, big-endian files, NURBS and lines,
-  constraints, geometry caches; animated visibility, materials and cameras.
+  constraints, geometry caches; animated visibility, materials and cameras. Muted
+  layers are left out; where a layer is soloed, only soloed ones count. The first
+  two sets of texture coordinates are read.
 * **USD**: crate files of versions 0.4 to 0.13. Sublayers, references, payloads,
   inherits, specializes, variants, instances and `PointInstancer` (as `Scatter`)
   are composed; other files are taken only from the model's own folder or archive.
   Meshes with all primvar interpolations, subsets, holes and creases, basic shapes,
   cameras, UsdLux lights, `UsdPreviewSurface`, UsdSkel with blend shapes, and
   points that move over time. The scene stands as at the start time; what moves is
-  one animation. A mesh told to be a Catmull-Clark surface is refined up to twice
-  (`usd_read_steps` sets how often). Not read: MaterialX and other shader networks,
+  one animation. A mesh whose scheme is Catmull-Clark, or that names none, is
+  refined up to twice, whatever normals it has, unless something bends it
+  (`usd_read_steps` sets how often). Points whose number changes over time stand as
+  at the start. Not read: `reorder` edits, MaterialX and other shader networks,
   points, curves and NURBS, relocates, value clips, tiles of a UDIM beyond the
   first; animated instancers, cameras and lights. Written: meshes, materials,
   textures, skins, blend shapes, the first animation, cameras, lights and crowds;
-  glass becomes partial opacity.
+  glass becomes partial opacity, and a mesh's colours are lost where its material
+  has a colour picture. A scene deeper than 300 nodes is refused. Pictures of a
+  `usda` stand in a folder `<name>_textures` beside it.
 
 STL, OBJ and PLY do not say what their lengths are in: the numbers stay as they
 are.

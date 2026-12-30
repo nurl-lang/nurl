@@ -143,7 +143,7 @@ $ `src/usd_write.nu`
     : Pose p ( pose_at sc ? > ( vec_len [Anim] . sc anims ) 0 0 -1 0.4 )
     : ~ i k 0
     : ~ f sum 0.0
-    ?? ( usda_write sc ) { T text → { = sum + sum # f ( string_len text ) } F _ → {} }
+    ?? ( usda_write sc `textures/` ) { T text → { = sum + sum # f ( string_len text ) } F _ → {} }
     ~ & < k ( vec_len [SceneNode] . sc nodes ) < k 50 {
         : i m . ( vec_at [SceneNode] . sc nodes k ) mesh
         ? >= m 0 {

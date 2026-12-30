@@ -1,9 +1,9 @@
 // model3d/usd_write.nu — a scene as USD: a text layer, or a usdz archive with its
 // textures inside.
 //
-//   ( usda_write scene )       → !String String
+//   ( usda_write scene dir )   → !String String
 //   ( usdz_bytes scene )       → !( Vec u ) String
-//   ( usda_pictures scene )    → ( Vec SideFile )   what the text names, for beside it
+//   ( usda_pictures scene dir ) → ( Vec SideFile )  what the text names, for beside it
 //
 // Lengths are metres and +Y is up, as in the scene. A mesh that several nodes
 // show stands once under a class and is referenced. A mesh with a skin becomes a
@@ -49,6 +49,7 @@ $ `fbx_keys.nu`
     UsTree tree
     ( Vec i ) moved
     ( Vec b ) hidden
+    String dir  // of the pictures
 }
 
 // ── text ──
@@ -215,7 +216,8 @@ $ `fbx_keys.nu`
 
 // ── the scene ──
 
-@ usda_write Scene sc → !String String {
+// Its pictures are in the folder `dir` beside it (`textures/`, with the slash).
+@ usda_write Scene sc s dir → !String String {
     : ( Vec i ) deep ( vec_new [i] )
     : UsTree tree ( __tree_of sc deep )
     ~ d deep { ? > d USD_DEEP { ^ @ !String String { F ( string_from `USD: the scene's nodes stand more than 300 under each other` ) } } {} }
@@ -223,6 +225,7 @@ $ `fbx_keys.nu`
         ( string_from `#usda 1.0\n(\n` ) 1 ( _tx_tens ) ( map_new [String i] ) ( vec_new [String] ) ( vec_new [String] )
         ( vec_zeroed [i] ( vec_len [Mesh] . sc meshes ) ) ( vec_new [i] ) tree ( __motions_of sc )
         ? > ( vec_len [Skin] . sc skins ) 0 ( vec_clone [b] . ( pose_at sc -1 0.0 ) hidden ) ( vec_new [b] )
+        ( string_from dir )
     }
     : f len ( scene_length sc 0 )
     ( __ln w `defaultPrim = "Scene"` )
@@ -253,19 +256,19 @@ $ `fbx_keys.nu`
 // ── materials ──
 
 // The name of texture k in the archive, or beside the text.
-@ __picture_name i k → String {
-    : ~ String n ( string_from `textures/` )
+@ __picture_name s dir i k → String {
+    : ~ String n ( string_from dir )
     ( string_push_int n k )
     ( string_push_str n `.png` )
     ^ n
 }
 
-@ usda_pictures Scene sc → ( Vec SideFile ) {
+@ usda_pictures Scene sc s dir → ( Vec SideFile ) {
     : ( Vec SideFile ) out ( vec_new [SideFile] )
     : ~ i k 0
     ~ < k ( vec_len [Texture] . sc textures ) {
         : Texture t ( vec_at [Texture] . sc textures k )
-        ? > * . . t img width . . t img height 0 { ( vec_push [SideFile] out @ SideFile { ( __picture_name k ) ( png_encode . t img ) } ) } {}
+        ? > * . . t img width . . t img height 0 { ( vec_push [SideFile] out @ SideFile { ( __picture_name dir k ) ( png_encode . t img ) } ) } {}
         = k + k 1
     }
     ^ out
@@ -406,7 +409,7 @@ $ `fbx_keys.nu`
     : s set ? == . r set 1 `/Coordinates1.outputs:result` `/Coordinates.outputs:result`
     ( __def w `def Shader` ( string_from name ) ( string_new ) `` )
     ( __ln w `uniform token info:id = "UsdUVTexture"` )
-    ( __line w `asset inputs:file = @` ) ( __put w ( string_data ( __picture_name . r tex ) ) ) ( __put w `@` ) ( __end w )
+    ( __line w `asset inputs:file = @` ) ( __put w ( string_data ( __picture_name ( string_data . w dir ) . r tex ) ) ) ( __put w `@` ) ( __end w )
     ( __ln w ? . t srgb `token inputs:sourceColorSpace = "sRGB"` `token inputs:sourceColorSpace = "raw"` )
     ( __line w `token inputs:wrapS = ` ) ( __put w ( __wrapped . t wrap_u ) ) ( __end w )
     ( __line w `token inputs:wrapT = ` ) ( __put w ( __wrapped . t wrap_v ) ) ( __end w )
@@ -1235,8 +1238,8 @@ $ `fbx_keys.nu`
     : ( Vec u ) out ( vec_new [u] )
     : ( Vec u ) dir ( vec_new [u] )
     : ~ String text ( string_new )
-    ?? ( usda_write sc ) { T t → { = text t } F e → { ^ @ !( Vec u ) String { F e } } }
-    : ( Vec SideFile ) pics ( usda_pictures sc )
+    ?? ( usda_write sc `textures/` ) { T t → { = text t } F e → { ^ @ !( Vec u ) String { F e } } }
+    : ( Vec SideFile ) pics ( usda_pictures sc `textures/` )
     ( __store out dir ( string_from `scene.usda` ) ( string_bytes text ) )
     ~ p pics { ( __store out dir . p name ( slice_from_vec [u] . p bytes ) ) }
     : i n + 1 ( vec_len [SideFile] pics )

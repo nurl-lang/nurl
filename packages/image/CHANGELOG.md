@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.9] — 2026-12-30
+
+### Fixed
+
+- A PNG whose packed data unfold to more than its picture needs is unpacked no further than twice the picture's rows and 1 MB: a small file could take gigabytes.
+
 ## [0.8.8] — 2026-12-30
 
 ### Performance

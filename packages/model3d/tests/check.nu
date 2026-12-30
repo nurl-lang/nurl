@@ -818,6 +818,10 @@ $ `tests/same.nu`
         T w → { ( ok `a picture's file begins with its model's name` & ( side_named w `chair_paint.png` ) ! ( side_named w `paint.png` ) ) }
         F e → { ( ok ( string_data e ) F ) }
     }
+    ?? ( model_write ( rich ) `usda` `chair` ) {
+        T w → { ( ok `…and stands in a folder of its own beside a USD text` & ( side_named w `chair_textures/0.png` ) ( string_contains ( _tx_string ( slice_from_vec [u] . w own ) ) `@chair_textures/0.png@` ) ) }
+        F e → { ( ok ( string_data e ) F ) }
+    }
 }
 
 @ check_ply_more → v {

@@ -839,7 +839,7 @@ float2 inputs:scale = (2, 1)
 @ string_from_int i k → String { : ~ String o ( string_from `n` ) ( string_push_int o k ) ^ o }
 
 @ written → v {
-    ( ok `USD: nodes deeper than are written` ?? ( usda_write ( many_nodes 302 F ) ) { T _ → F F why → ( string_contains why `300` ) } )
+    ( ok `USD: nodes deeper than are written` ?? ( usda_write ( many_nodes 302 F ) `textures/` ) { T _ → F F why → ( string_contains why `300` ) } )
     : Scene deep ( again ( many_nodes 301 F ) `301 nodes deep` )
     ( ok `…and as deep as are` == 12 . ( seen deep -1 0.0 ) n )
     : Scene wide ( again ( many_nodes 3000 T ) `3000 nodes beside each other` )
@@ -866,7 +866,7 @@ float2 inputs:scale = (2, 1)
     ~ < k 8 { ( vec_push [f] v ? < k 4 0.0 ? < k 6 1.0 0.0 ) = k + k 1 }
     ( vec_push [Motion] ms @ Motion { node @ Moves { Shape } @ Between { Step } tm v } )
     : i _a ( scene_anim sc @ Anim { ( string_from `a` ) ms } )
-    ?? ( usda_write sc ) {
+    ?? ( usda_write sc `textures/` ) {
         T text → { ( ok `the weights of four shapes are no rotation` & ( string_contains text `: [1, 1, 0, 0]` ) ( string_contains text `: [0, 0, 0, 0]` ) ) }
         F why → { ( ok ( string_data why ) F ) }
     }

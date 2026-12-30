@@ -165,8 +165,11 @@ $ `usd_write.nu`
     ? ( __is e `3mf` ) { ^ ( __alone ( threemf_write sc ) ) } {}
     ? ( __is e `usdz` ) { ^ ( __alone ( usdz_bytes sc ) ) } {}
     ? ( __is e `usda` ) {
-        ?? ( usda_write sc ) {
-            T text → { ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ) } } }
+        // (a path stands between two @ there)
+        : ~ String dir ( string_replace ( string_from name ) `@` `_` )
+        ( string_push_str dir `_textures/` )
+        ?? ( usda_write sc ( string_data dir ) ) {
+            T text → { ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ( string_data dir ) ) } } }
             F w → { ^ @ !ModelFiles String { F w } }
         }
     } {}
