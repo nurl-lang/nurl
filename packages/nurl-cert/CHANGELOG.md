@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.7] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2101) where a function hands an element of a parameter, `vec_get`'s or `vec_at`'s, to one that changes it. An assumed function's stub said of such a result that it is the `Vec` or a view of its buffer. It is neither, by its type: it lies inside the elements, and the stub says so now. And the parameter is `inout .drop` in the function that hands a part of it on, and in its callers, where nurlc's summary says only that an element's buffer may move. `nurlbox` was refused for it.
+
+### Known remaining
+
+- Text appended to an element, `( string_push_str x … )`, ends the name `x` itself: the append goes through a borrow of it.
+
 ## [0.33.6] — 2026-12-30
 
 ### Fixed
