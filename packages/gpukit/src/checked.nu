@@ -607,10 +607,9 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
 @ __gkc_blen GkCall c i k → i {
     : i kd ( vec_at [i] . c kinds k )
     : i sl ( vec_at [i] . c slots k )
-    ? | == kd 0 == kd 1 { ^ ( vec_len [f] ( vec_at [( Vec f )] . c fv sl ) ) } {}
-    ? | == kd 2 == kd 3 { ^ ( vec_len [i] ( vec_at [( Vec i )] . c iv sl ) ) } {}
-    ? | == kd 6 == kd 10 { ^ ( slice_len [f] ( vec_at [( Slice f )] . c fs sl ) ) } {}
-    ? | == kd 7 == kd 11 { ^ ( slice_len [i] ( vec_at [( Slice i )] . c is sl ) ) } {}
+    // (measured on the very bytes the launch hands over: the source's checks
+    // and its arguments cannot mean two different buffers)
+    ? | | <= kd 3 == kd 6 | == kd 7 | == kd 10 == kd 11 { ^ / ( slice_len [u] ( __gkc_host_bytes c kd sl ) ) 8 } {}
     ^ -1
 }
 
