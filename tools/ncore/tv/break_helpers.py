@@ -91,11 +91,27 @@ def edits(name, body):
     for i, m in enumerate(regs):
         if m and i > 1 and re.match(r"  store (.*) (%\w+), ptr " + re.escape(m.group(1)) + "$", lines[i - 2]):
             ty = re.match(r"  store (.*) (%\w+), ptr ", lines[i - 2]).group(1)
+            yield "the flag in the slot of its copy", [
+                re.sub(re.escape(m.group(2)) + r"\b", m.group(1), l) if i - 1 <= j <= i else l for j, l in enumerate(lines)]
             yield "a flag let down in the journal", lines[:i + 1] + ["  store i1 false, ptr %s" % m.group(2)] + lines[i + 1:]
             for h in regs[:i]:
                 if h and re.match(r"  store " + re.escape(ty) + r" %\w+, ptr " + re.escape(h.group(1)) + "$", lines[regs.index(h) - 2]):
                     yield "a copy in the journal written over", lines[:i + 1] + [
                         lines[i - 2].replace(m.group(1), h.group(1))] + lines[i + 1:]
+    if re.match(r"__cenv_o?clone\.", name):
+        for i, l in enumerate(lines):
+            if re.match(r"  store i1 0, i1\* %nsf\d+$", l):
+                yield "a mark let down that is no capture's", (
+                    lines[:i] + ["  %nsz = alloca i1", "  store i1 0, i1* %nsz"] + lines[i + 1:])
+                yield "a mark not let down", lines[:i] + lines[i + 1:]
+                at = re.search(r"i32 0, i32 (\d+)$", lines[i - 1])
+                for n in re.findall(r"^  %nsf(\d+) = ", body, re.M):
+                    if at and n != at.group(1):
+                        yield "the mark of another capture let down", lines[:i - 1] + [
+                            lines[i - 1][:at.start(1)] + n] + lines[i:]
+        for k in re.findall(r"^  %p(\d+) = getelementptr", body, re.M)[:1]:
+            yield "a mark of no capture's for a copy", [l for l in lines[:-3] if not re.search(r"%[pvnew]" + k + r"\b", l)] + [
+                "  %nsz = alloca i1", "  store i1 0, i1* %nsz"] + lines[-3:]
     if re.match(r"__cenv_o?clone\.", name):
         for k in re.findall(r"^  %p(\d+) = getelementptr", body, re.M)[:2]:
             yield "capture %s not copied" % k, [l for l in lines if not re.search(r"%%[pvnew]%s\b" % k, l)]
@@ -124,9 +140,13 @@ def main():
         def ask(name, body, m):
             with open(path, "w", encoding="utf-8", errors="surrogateescape") as fh:
                 fh.write(text[:m.start()] + body + text[m.end():])
-            out = subprocess.run([cert, "tv", path, "--sums", a.core, "--core", a.core, "--journal", "--fn", name],
-                                 capture_output=True, text=True).stdout
-            return re.search(r"^validated 1,", out, re.M) is not None
+            run = subprocess.run([cert, "tv", path, "--sums", a.core, "--core", a.core, "--journal", "--fn", name],
+                                 capture_output=True, text=True, check=False)
+            # (a run with no summary has said nothing: not that the edit is refused)
+            got = re.search(r"^validated (\d+), unsupported \d+, mismatch \d+", run.stdout, re.M)
+            if not got:
+                sys.exit("%s: no answer for %s (exit %d): %s" % (cert, name, run.returncode, run.stderr.strip()[-300:]))
+            return got.group(1) == "1"
 
         for f in sorted(fam):
             for m in fam[f][:a.each]:

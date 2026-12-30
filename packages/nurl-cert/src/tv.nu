@@ -3384,6 +3384,7 @@ $ `tv_init.nu`
     ? || || ( ll_map_has d `nurl_slice_drop_dtor` ) ( ll_map_has d `nurl_closure_slice_drop` ) ( ll_map_has d `nurl_journal_push` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_journal_push_drop2` ) ( ll_map_has d `nurl_journal_forget` ) ( ll_map_has d `nurl_journal_forget_slot` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_ret_owned_set` ) ( ll_map_has d `nurl_ret_owned_get` ) ( ll_map_has d `memcpy` ) { ^ T } {}
+    ? ( ll_map_has d `nurl_free_nonnull` ) { ^ T } {}
     ^ F
 }
 
@@ -4943,42 +4944,65 @@ $ `tv_init.nu`
 }
 
 // The captures that the environment's destructor `name` releases, with the stages it goes on in
-// (`musttail`), by their numbers.
-@ __tv_env_released LlMod m s name → ( Vec i ) {
+// (`musttail`): the number of each, and that of the flag it is released under, or -1, in turn.
+@ __tv_env_released LlMod m TvCtx ctx s name → ( Vec i ) {
     : ~ ( Vec i ) out ( vec_new [i] )
     : ~ String at ( string_from name )
     : ~ i left 64
     ~ > left 0 {
         = left - left 1
         : ~ String next ( string_new )
-        : ~ i fi 0
-        ~ < fi ( vec_len [LlFn] . m fns ) {
+        : i fi ( ll_map_get . ctx fn_ix ( string_data at ) )
+        ? >= fi 0 {
             : LlFn f ( vec_at [LlFn] . m fns fi )
-            ? ( string_eq . f name at ) {
-                : ~ i b 0
-                ~ < b ( vec_len [LlBlock] . f blocks ) {
-                    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-                    // (a place whose value is loaded and is no flag)
-                    : ~ i j 0
-                    ~ < j ( vec_len [String] ls ) {
-                        : s l ( string_data ( vec_at [String] ls j ) )
-                        : i k ( __tv_env_field l )
-                        : b flag && < + j 1 ( vec_len [String] ls ) >= ( nurl_str_find ( string_data ( vec_at [String] ls + j 1 ) ) ` = load i1, ` ) 0
-                        ? && && >= k 0 ! flag ! ( tv_vec_has_i out k ) { ( vec_push [i] out k ) } {}
-                        ? >= ( nurl_str_find l `musttail call void @` ) 0 {
-                            : LlCall c ( ll_parse_call l )
-                            ? && . c is_call ( string_starts_with . c callee `@` ) { = next ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) } {}
-                        } {}
-                        = j + j 1
-                    }
-                    = b + b 1
+            // (the place of a flag, or its value, by its register; the label a flag guards)
+            : ( HashMap String i ) flag ( map_new [String i] )
+            : ( HashMap String i ) guard ( map_new [String i] )
+            : ~ i b 0
+            ~ < b ( vec_len [LlBlock] . f blocks ) {
+                : LlBlock bk ( vec_at [LlBlock] . f blocks b )
+                : i under ( ll_map_get guard ( string_data . bk label ) )
+                : ( Vec String ) ls . bk lines
+                : ~ i j 0
+                ~ < j ( vec_len [String] ls ) {
+                    : s l ( string_data ( vec_at [String] ls j ) )
+                    : i k ( __tv_env_field l )
+                    : b is_flag && < + j 1 ( vec_len [String] ls ) >= ( nurl_str_find ( string_data ( vec_at [String] ls + j 1 ) ) ` = load i1, ` ) 0
+                    ? >= k 0 {
+                        ? is_flag {
+                            : ~ i e 0
+                            ?? ( ll_lhs_reg ( slice_of_str ( string_data ( vec_at [String] ls + j 1 ) ) ) e ) { T d → { ( ll_map_set flag ( string_data d ) k ) } F → {} }
+                        } {
+                            ( vec_push [i] out k )
+                            ( vec_push [i] out under )
+                        }
+                    } {}
+                    ? >= ( nurl_str_find l `br i1 ` ) 0 {
+                        : LlBrCond bc ( ll_br_cond l )
+                        ? && . bc ok ( ll_map_has flag ( string_data . bc cond ) ) { ( ll_map_set guard ( string_data . bc t_lab ) ( ll_map_get flag ( string_data . bc cond ) ) ) } {}
+                    } {}
+                    ? >= ( nurl_str_find l `musttail call void @` ) 0 {
+                        : LlCall c ( ll_parse_call l )
+                        ? && . c is_call ( string_starts_with . c callee `@` ) { = next ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) } {}
+                    } {}
+                    = j + j 1
                 }
-                = fi ( vec_len [LlFn] . m fns )
-            } { = fi + fi 1 }
-        }
+                = b + b 1
+            }
+        } {}
         ? == 0 ( string_len next ) { = left 0 } { = at next }
     }
     ^ out
+}
+
+// The flag beside capture `k` in `rel` (__tv_env_released); -1 for none, -2 for no such capture.
+@ __tv_env_flag_of ( Vec i ) rel i k → i {
+    : ~ i q 0
+    ~ < q ( vec_len [i] rel ) {
+        ? == k ( vec_at [i] rel q ) { ^ ( vec_at [i] rel + q 1 ) } {}
+        = q + q 2
+    }
+    ^ -2
 }
 
 // Is capture `k` of the environment that `f`, a method of it, is given a closure?
@@ -4995,15 +5019,18 @@ $ `tv_init.nu`
 // What is wrong with `f`, a method that makes the copies of an environment's captures in place,
 // of its block's bytes: `` where the copy of each goes to the place its value was read from, once,
 // and what the environment's destructor releases is copied, or marked as not there.
-@ __tv_env_copied LlFn f LlMod m → s {
+@ __tv_env_copied LlFn f LlMod m TvCtx ctx → s {
     // (by register: the capture a place, a value or its environment is of)
     : ( HashMap String i ) of ( map_new [String i] )
     : ~ ( Vec String ) hand ( vec_new [String] )
     : ( Vec i ) done ( vec_new [i] )
-    : ~ i gone 0
-    // (an environment knows where it is, for its captures' marks: read as the other's, to be
-    // written as this one's)
-    : ~ i self 0
+    // (an environment knows where it is, for its captures' marks: at place `other`, read there as
+    // where the other one is, to be written as where this one is. The marks let down in that, and
+    // by its registers the places of them)
+    : ( Vec i ) down ( vec_new [i] )
+    : ( HashMap String i ) marks ( map_new [String i] )
+    : ~ i other -1
+    : ~ b self F
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -5030,9 +5057,14 @@ $ `tv_init.nu`
                         = hand rest
                     } {
                         // (a flag let down where the captures were: what it is of stays there)
-                        ? && >= to 0 ( nc_is . st val ( string_data ( vec_at [String] . f params 0 ) ) ) { = self - self 1 } {}
-                        ? && ( nc_is . st ty `i1` ) | ( nc_is . st val `0` ) ( nc_is . st val `false` ) { = gone + gone 1 } {
-                            ? && && >= to 0 ! ( nc_is . st ty `i8*` ) ! ( nc_is . st ty `ptr` ) { ^ `a capture written over with what is no copy of it` } {}
+                        : i mk ( ll_map_get marks ( string_data . st ptr ) )
+                        ? ( nc_is . st ty `i1` ) {
+                            ? | < mk 0 ! | ( nc_is . st val `0` ) ( nc_is . st val `false` ) { ^ `a flag of no capture's written` } {}
+                            ( vec_push [i] down mk )
+                        } {
+                            ? && >= to 0 == to other { = self ( nc_is . st val ( string_data ( vec_at [String] . f params 0 ) ) ) } {
+                                ? >= to 0 { ^ `a capture written over with what is no copy of it` } {}
+                            }
                         }
                     }
                 } {
@@ -5074,8 +5106,16 @@ $ `tv_init.nu`
                                 }
                             } {
                                 : i x ( __tv_env_operand of l )
-                                ? && >= x 0 >= ( nurl_str_find l ` = load i8*, ` ) 0 { = self + self 1 } {}
-                                ? >= x 0 { ( ll_map_set of ( string_data d ) x ) } {}
+                                ? && >= x 0 >= ( nurl_str_find l ` = bitcast i8* ` ) 0 { = other x } {}
+                                ? && && >= other 0 >= ( nurl_str_find l ` = getelementptr ` ) 0 == other ( ll_map_get of ( string_data ( __tv_gep_base l ) ) ) {
+                                    // (a place in the other environment: a mark of its captures)
+                                    : String t ( string_from l )
+                                    : i at ( nurl_str_find l `, i32 0, i32 ` )
+                                    : i mk ? < at 0 -1 ( _tv_parse_uint ( string_data ( string_trim ( string_substr t + at 13 - - ( string_len t ) at 13 ) ) ) )
+                                    ? >= mk 0 { ( ll_map_set marks ( string_data d ) mk ) } {}
+                                } {
+                                    ? >= x 0 { ( ll_map_set of ( string_data d ) x ) } {}
+                                }
                             }
                         } {}
                     }
@@ -5086,7 +5126,7 @@ $ `tv_init.nu`
         = b + b 1
     }
     ? > ( vec_len [String] hand ) 0 { ^ `the copy of a capture that is not put in its own place` } {}
-    ? > self 0 { ^ `the mark of a capture given away, left in the other environment` } {}
+    ? && >= other 0 ! self { ^ `the mark of a capture given away, left in the other environment` } {}
     // (`__cenv_clone.F` is of an environment that `__cenv_drop.F` releases, `__cenv_oclone.F` of one
     // that owns all it captured, `__cenv_odrop.F`. `__cenv_adopt.F` makes the second of the first:
     // what only that releases was another's; and a closure in it has the same done to its own)
@@ -5094,16 +5134,21 @@ $ `tv_init.nu`
     : b adopt ( string_starts_with . f name `__cenv_adopt.` )
     : i cut ? | plain adopt 13 14
     : String fn ( string_substr . f name cut - ( string_len . f name ) cut )
-    : ( Vec i ) rel ( __tv_env_released m ( string_data ( __tv_cn_cat3 ? plain `__cenv_drop.` `__cenv_odrop.` ( string_data fn ) `` ) ) )
-    : ( Vec i ) had ? adopt ( __tv_env_released m ( string_data ( __tv_cn_cat3 `__cenv_drop.` ( string_data fn ) `` ) ) ) ( vec_new [i] )
-    : ~ i missing 0
+    : ( Vec i ) rel ( __tv_env_released m ctx ( string_data ( __tv_cn_cat3 ? plain `__cenv_drop.` `__cenv_odrop.` ( string_data fn ) `` ) ) )
+    : ( Vec i ) had ? adopt ( __tv_env_released m ctx ( string_data ( __tv_cn_cat3 `__cenv_drop.` ( string_data fn ) `` ) ) ) ( vec_new [i] )
+    // (one released under a flag may stay the other's, where that flag is let down; not one
+    // copied as well, which nobody would release there)
     : ~ i q 0
     ~ < q ( vec_len [i] rel ) {
         : i k ( vec_at [i] rel q )
-        ? && ! ( tv_vec_has_i done k ) || ! ( tv_vec_has_i had k ) ( __tv_env_closure f k ) { = missing + missing 1 } {}
-        = q + q 1
+        : i fl ( vec_at [i] rel + q 1 )
+        : b moved && >= fl 0 ( tv_vec_has_i down fl )
+        : b new ( tv_vec_has_i done k )
+        ? && moved new { ^ `a capture copied, and given away by the other environment` } {}
+        ? && && ! moved ! new | == -2 ( __tv_env_flag_of had k ) ( __tv_env_closure f k ) { ^ `a capture that both environments release` } {}
+        = q + q 2
     }
-    ^ ? > missing gone `a capture that both environments release` ``
+    ^ ``
 }
 
 // The capture that the last register the line `l` names, but for its own, is of; -1 for none.
@@ -5203,7 +5248,7 @@ $ `tv_init.nu`
     ? ( __tv_names_own f000 ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a call of a name that is the checker's own` ) } {}
     // (AGORA-2107) the runtime calls these by their address: each capture's copy is in its place
     ? ( tv_env_copier ( string_data . f000 name ) ) {
-        : s why ( __tv_env_copied f000 m )
+        : s why ( __tv_env_copied f000 m ctx )
         ? != 0 ( nurl_str_len why ) { ^ ( __tv_res_unsup ( string_data . f000 name ) why ) } {}
     } {}
     ? ( string_starts_with . f000 name `__nurl_cloneptr_` ) {
@@ -12800,7 +12845,7 @@ $ `tv_init.nu`
                 : LlStore sv ( ll_parse_store ( string_data ( vec_at [String] ls - j 2 ) ) )
                 : LlStore sf ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
                 : String flag ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
-                ? | | != 1 . sv status != 1 . sf status | ! ( string_eq . sv ptr a0 ) ! ( string_eq . sf ptr flag ) { ^ F } {}
+                ? | | != 1 . sv status != 1 . sf status | | ! ( string_eq . sv ptr a0 ) ! ( string_eq . sf ptr flag ) ( string_eq a0 flag ) { ^ F } {}
                 ? | | ! ( nc_is . sf ty `i1` ) ! ( nc_is . sf val `true` ) ( tv_vec_has_s held ( string_data a0 ) ) { ^ F } {}
                 : ~ i at -1
                 : ~ i q 0

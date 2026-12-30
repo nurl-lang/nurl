@@ -1955,6 +1955,12 @@ done
 if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --need __nurl_cloneif,__nurl_cloneifk,__nurl_cloneptr,__cenv_clone,__cenv_oclone,__cenv_adopt,__nurl_clear_if,__nurl_taken_check)"; then
   echo "ok: no_helper_broken_is_validated"
 else echo "FAIL: no_helper_broken_is_validated: $out"; fail=1; fi
+GIV="$D/captures_given_away.nu"
+"$NURLC" "$GIV" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$GIV" > "$TMP/pnc.core"
+if [ "$(grep -c '^  store i1 0, i1\* %nsf' "$TMP/pnc.ll")" -lt 2 ]; then echo "FAIL: captures_given_away: no two marks let down"; fail=1; fi
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __cenv_clone)"; then
+  echo "ok: no_capture_given_away_wrong_is_validated"
+else echo "FAIL: no_capture_given_away_wrong_is_validated: $out"; fail=1; fi
 # (AGORA-2051) …and an enum's copy copies what the variant there owns, each payload in its place
 ENC="$D/copies_of_enums.nu"
 "$NURLC" "$ENC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ENC" > "$TMP/pnc.core"
@@ -1974,6 +1980,7 @@ own_rt() {  # own_rt <name> <the runtime's function> <its body> <function asked 
 own_rt a_box_of_the_module_s_own_allocator nurl_alloc '@own.b = global [64 x i8] zeroinitializer\ndefine i8* @nurl_alloc(i64 %n) {\nentry:\n  ret i8* getelementptr ([64 x i8], [64 x i8]* @own.b, i64 0, i64 0)\n}' __nurl_cloneslot_Pair
 "$NURLC" "$HKN" > "$TMP/pnc_rt.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
 own_rt an_environment_of_the_module_s_own_copy nurl_closure_clone 'define i8* @nurl_closure_clone(i8* %p) {\nentry:\n  ret i8* %p\n}' __nurl_cloneif_Job
+own_rt a_release_of_the_module_s_own nurl_free_nonnull 'define void @nurl_free_nonnull(i8* %p) {\nentry:\n  ret void\n}' __nurl_cloneif_Job
 OSL="$D/copies_of_owned_slices.nu"
 "$NURLC" "$OSL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$OSL" > "$TMP/pnc.core"
 for h in __nurl_clone_sl..Num __nurl_clone_sl..String __nurl_clone_Bag; do pnc1 "a_copy_of_owners_in_a_slice_${h}" "$ONE" '' "$h"; done
