@@ -5430,6 +5430,14 @@ $ `tv_init.nu`
 
 // Does `f` name a function `@__tv.…`? Such a name is this checker's own (`__tv_slice_norm`
 // writes calls of one, and they are taken for what they are read as), never a program's.
+// Is the line `ls` a conditional copy whose condition is false there: one that copies nothing, and
+// so runs no code of the program's that may panic? (`bools`: the registers with a known answer)
+@ __tv_clone_not_run s ls ( HashMap String i ) bools → b {
+    : LlClone c ( ll_cloneif ls F )
+    ? != . c status 1 { ^ F } {}
+    ^ | | ( nc_is . c cond `false` ) ( nc_is . c cond `0` ) == 0 ( ll_map_get bools ( string_data . c cond ) )
+}
+
 // Does the summary of the function `fkey` say that it takes parameter `pi`, to release or hand on?
 @ __tv_param_sunk TvCtx ctx s fkey i pi → b {
     : i si ( ll_map_get . ctx sink_of fkey )
@@ -9091,7 +9099,7 @@ $ `tv_init.nu`
                     }
                 } {}
                 ? ! handled {
-                    ? && && && . line_call is_call ( __tv_can_panic ctx ( string_data . line_call callee ) ) ! ( __tv_call_args_nopanic line_call ) || ! ( ll_names_drop ls ) == . ( ll_dropif ls ) status 0 {
+                    ? && && && . line_call is_call ( __tv_can_panic ctx ( string_data . line_call callee ) ) ! || ( __tv_call_args_nopanic line_call ) ( __tv_clone_not_run ls . meta reg_bool ) || ! ( ll_names_drop ls ) == . ( ll_dropif ls ) status 0 {
                         : String ppe ( __tv_panic_prep abs ops meta def_off n_alloca has_forget slot_uncond flag_names slot_jonly lax_mis )
                         ? > ( string_len ppe ) 0 { ^ ( __tv_res_unsup fname ( string_data ppe ) ) } {}
                         : ~ i psi -1

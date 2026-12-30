@@ -2047,6 +2047,10 @@ SFS="$(sed -n '/@__nurl_fn\.string_from(/,/^}/s/^  %[a-z0-9]* = getelementptr %V
 pnc1 a_buffer_released_and_handed_back_as_a_string "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/&\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
 pnc1 a_buffer_released_and_handed_back_through_a_cast "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zc = ptrtoint i8* \2 to i64\n  %zp = inttoptr i64 %zc to i8*\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
 pnc1 a_buffer_released_and_handed_back_through_a_local "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zl = alloca i8*\n  store i8* \2, i8** %zl\n  %zp = load i8*, i8** %zl\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+CNM="$D/a_copy_not_made_cannot_panic.nu"
+"$NURLC" "$CNM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CNM" > "$TMP/pnc.core"
+pnc1 a_copy_not_made_cannot_panic "$ONE" '' __nurl_fn.keep
+pnc1 a_copy_that_is_made_may "validated 0," '{s/@__nurl_cloneif_Num(i1 %[a-z0-9]*,/@__nurl_cloneif_Num(i1 true,/}' __nurl_fn.keep
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

@@ -3,6 +3,7 @@
 # means the same: say which. (Registers are numbered as they come in their function.)
 
 # The same value read again, or a type's destructor by its other name.
+register __nurl_fn.given | ret %String %r4 => ret %String %.a
 callee __dropif_Rc__i64 | call void @__nurl_fn.drop__Rc__i64(%Rc__i64 %v) => call void @__nurl_fn.Rc_drop__i64(%Rc__i64 %v)
 register __nurl_fn.drop__Held.from1 | %d5 = extractvalue %Held %d4, 2 => %d5 = extractvalue %Held %d1, 2
 
