@@ -60085,6 +60085,7 @@ unsafe @ bck_list_len i which → i {
         // (…and the bindings its arms lend, where it lends them on every
         // path — no ownership of its own published: agora #451.)
         : ~ s arg_join_ids ``
+        : ~ s arg_glob ``  // __global_given
         // (What a call made as this argument lends from: bck_call_lend_srcs.)
         : ~ s arg_lend_srcs ``
         // (…and whether that call reaches into a shared cell: __shared_cell_get.)
@@ -60398,6 +60399,7 @@ unsafe @ bck_list_len i which → i {
             // (A block whose tail is a call, or a join, hands on that one's
             // value: __val_eff_tt, agora #189, #198, #199.)
             = arg_eff_tt ( __val_eff_tt bck_arg_tt )
+            = arg_glob ? == bck_arg_tt TT_DOT `` ( __global_given syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) )
             // (…and one that ends in a field read off a call's result, `{ . ( mk )
             // f }`, is that read: the field is taken out, the rest released.)
             ? & & == bck_arg_tt TT_LBRACE == g_blk_tail_eff TT_DOT & == 0 ( nurl_str_len g_blk_froot ) | != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) != 0 ( nurl_sym_len syms `__last_member_of_call__` ) { = bck_arg_tt TT_DOT = arg_eff_tt TT_DOT } {}
@@ -61820,10 +61822,8 @@ unsafe @ bck_list_len i which → i {
         = g_jsel_unless ( __keep ? ? == 0 g_jsel_any F ( __copied_where_unowned syms bck_arg_tt bck_arg_val ) ( nurl_str_cat arg_slend `` ) `` )
         // (A global: whether the callee takes its argument over is known once
         // every body has been read.)
-        ? && ( is_ident_tok bck_arg_tt ) != 0 ( nurl_sym_len2 syms bck_arg_val `__ownglobal` ) {
-            ? && ( __nc_held_ty at ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms bck_arg_val `__ptr` ) `@` ) {
-                ( __handed_pend lex ( __global_kept_msg bck_arg_val at ) call_name ( nurl_str_int arg_idx ) )
-            } {}
+        ? != 0 ( nurl_str_len arg_glob ) {
+            ( __handed_pend lex bck_arg_line bck_arg_col ( __global_kept_msg arg_glob at ) call_name ( nurl_str_int arg_idx ) )
         } {}
         ? & ( is_ident_tok bck_arg_tt ) ! __crcp { ( mem_arg_consumption syms cg call_name fname arg_idx bck_arg_tt bck_arg_val at callee_sink summary_callee T ) } {}
         = g_jsel_unless ``
@@ -85347,19 +85347,17 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // the mark came through lends. Settled at the end of the module.
 @ __sealed_pend i lex s mark s what s cal s ix b known → v {
     : s k ( nurl_str_int g_sh_pend_n )
-    ( __handed_pend lex ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
+    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
     ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )
 }
 
-// `msg` at the lexer's place, if callee `cal` turns out to take its argument
+// `msg` at line `ln`, column `cl`, if callee `cal` turns out to take its argument
 // `ix` over.
-@ __handed_pend i lex s msg s cal s ix → v {
+@ __handed_pend i lex i ln i cl s msg s cal s ix → v {
     ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
     : s k ( nurl_str_int g_sh_pend_n )
-    : i ln ( nurl_lex_line lex )
-    : i cl ( nurl_lex_col lex )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` k ) cal )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` k ) ix )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` k )
@@ -109745,6 +109743,7 @@ unsafe @ bck_hash_all s v → i {
         ? ( is_ident_tok bck_rhs_tt )
         { ( nurl_sym_def syms `__store_rhs_tok__` bck_rhs_val ) }
         { ( nurl_sym_def syms `__store_rhs_tok__` `-` ) }
+        ? && ( __global_keeps syms name ) ! ( seq bck_rhs_val name ) { ( __global_handed_over lex syms bck_rhs_tt bck_rhs_val rhs_ty __asn_at ) } {}
         = g_val_at __asn_at
         : ~ s store_val ( coerce_store_val lex val rhs_ty vt syms cg )
         ? != 0 ( nurl_str_len __asn_place_val ) { = store_val __asn_place_val } {}
@@ -111004,6 +111003,7 @@ unsafe @ bck_hash_all s v → i {
     ? & & __fs_rawptr == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
     { = __fs_wb T } {}
     ? __fs_putback { = __fs_wb T } {}
+    ? ! __fs_wb { ( __global_handed_over lex syms __fs_tt __fs_val __fs_ty __fs_at ) } {}
     // (gen_field_store: a write-back replaces nothing — the slot holds it.)
     ( nurl_sym_def syms `__last_store_wb__` ? __fs_wb `1` `` )
     // A parameter written back into its slot (`( mem_put_back s ) = . sp k
@@ -111410,10 +111410,40 @@ unsafe @ bck_hash_all s v → i {
 // still, and a value that cannot be copied is then released by both, in raw code
 // too (AGORA-2098). (One that can be is copied there.)
 @ __global_handed_over i lex i syms i tt s name s ty i at → v {
-    ? || ! ( is_ident_tok tt ) == 0 ( nurl_sym_len2 syms name `__ownglobal` ) { ^ } {}
-    // (A local of that name has a place of its own.)
-    ? || ! ( __nc_held_ty ty ) == 0 ( nurl_str_starts ( nurl_sym_get2 syms name `__ptr` ) `@` ) { ^ } {}
-    ( die_val lex at ( __global_kept_msg name ty ) )
+    : s g ( __global_given syms tt name ty )
+    ? != 0 ( nurl_str_len g ) { ( die_val lex at ( __global_kept_msg g ty ) ) } {}
+}
+
+// The global that keeps the value the expression just read hands on, where that
+// value, of type `ty`, cannot be copied: the global itself, one an arm of a join
+// or the end of a block names, or the one it is a field of. `tt`, `name`: the
+// expression's first token.
+@ __global_given i syms i tt s name s ty → s {
+    ? ( is_ident_tok tt ) { ^ ? && ( __global_keeps syms name ) ( __nc_held_ty ty ) ( nurl_str_cat name `` ) `` } {}
+    // (A read through a pointer has no such place: whoever made that memory
+    // vouches for it.)
+    ? == tt TT_DOT {
+        ^ ? && != 0 ( nurl_str_starts ( nurl_sym_get syms `__last_field_read__` ) `@` ) ( __nc_held_ty ty ) ( nurl_str_cat ( nurl_sym_get syms `__last_member_root__` ) `` ) ``
+    } {}
+    ? && == tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) {
+        : s end ( nurl_sym_get syms `__tail_first_val__` )
+        ^ ? && ( __global_keeps syms end ) ( __nc_held_ty ty ) ( nurl_str_cat end `` ) ``
+    } {}
+    : i eff ( __val_eff_tt tt )
+    ? && != eff TT_QUEST != eff TT_QUESTQUEST { ^ `` } {}
+    : ~ s rest ( __word_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        ? ( __global_keeps syms w ) { ^ ? ( __nc_held_ty ty ) w `` } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ ``
+}
+
+// Is `name` a global that owns what it holds, and no local of that name, which
+// has a place of its own?
+@ __global_keeps i syms s name → b {
+    ^ && != 0 ( nurl_sym_len2 syms name `__ownglobal` ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms name `__ptr` ) `@` )
 }
 
 @ __global_kept_msg s name s ty → s {

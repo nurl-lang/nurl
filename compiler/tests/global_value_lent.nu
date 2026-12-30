@@ -21,6 +21,10 @@ unsafe @ again → v { = g_dev @ Dev { 8 } }
 
 unsafe @ lent → i { ^ ( id_of g_dev ) }
 
+unsafe @ lent_by_an_arm b c → i { ^ ( id_of ? c g_dev @ Dev { 4 } ) }
+
+unsafe @ lent_by_a_block → i { ^ ( id_of { g_dev } ) }
+
 unsafe @ named → i {
     : Dev d g_dev
     ^ . d id
@@ -36,6 +40,8 @@ unsafe @ list → ( Vec i ) { ^ g_list }
 @ main → i {
     ( start )
     ( nurl_println_int + ( lent ) ( named ) )
+    ( nurl_println_int + ( lent_by_an_arm T ) ( lent_by_a_block ) )
+    ( nurl_println_int ( lent_by_an_arm F ) )
     : ( Vec i ) a ( list )
     ( vec_push [i] a 1 )
     ( nurl_println_int + * 10 ( vec_len [i] a ) ( vec_len [i] ( list ) ) )
