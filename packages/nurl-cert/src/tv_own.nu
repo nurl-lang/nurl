@@ -46,8 +46,93 @@ $ `tv_core.nu`
     ^ ( ll_map_get . m consts ( string_data ( string_substr o 4 - ( string_len o ) 4 ) ) )
 }
 
-// `f` with the question at `x`, whose answer is `val`, left out.
-@ __tow_answer LlFn f TowSite x b val → LlFn {
+// …or -1 where what `callee`, called right before, tells at run time is not known either.
+@ __tow_answered TvCtx ctx LlMod m s l String callee → i {
+    : i known ( _tow_known m l )
+    ^ ? >= known 0 known ( __tow_told ctx l callee )
+}
+
+// 1 where `callee`, called right before the question on line `l`, answers it `true` whenever it
+// returns (tow_tellers); -1 where that is not known.
+@ __tow_told TvCtx ctx s l String callee → i {
+    : i at ( nurl_str_find l `@.__nurl_retdyn.` )
+    ? < at 0 { ^ -1 } {}
+    : ( Slice u ) t ( slice_of_str l )
+    : ~ i z + at 16
+    ~ && < z ( slice_len [u] t ) && >= ( slice_byte t z ) 48 <= ( slice_byte t z ) 57 { = z + z 1 }
+    : String key ( ll_cut t + at 16 - - z at 16 )
+    ( string_push_str key `|` )
+    ( string_push_str key ( string_data callee ) )
+    ^ ? ( ll_map_has . ctx tells_true ( string_data key ) ) 1 -1
+}
+
+// (AGORA-2177) The functions that tell at run time who owns their result, and tell the caller that it
+// does each time: `<N>|<name>` for one that ends each block it returns from with
+//     call void @__nurl_hown_pub(ptr @.__nurl_retdyn.<N>, ptr %s)
+//     ret …
+// where %s, a slot of its own, is given `true` in its first block, and nowhere anything else.
+@ tow_tellers LlMod m TvCtx ctx → v {
+    ? ! ( ll_map_has . ctx asked `@__nurl_hown_pub` ) { ^ } {}
+    : ~ i fi 0
+    ~ < fi ( vec_len [LlFn] . m fns ) {
+        : String key ( __tow_tells_true ( vec_at [LlFn] . m fns fi ) )
+        ? > ( string_len key ) 0 { ( ll_map_set . ctx tells_true ( string_data key ) 1 ) } {}
+        = fi + fi 1
+    }
+}
+
+@ __tow_tells_true LlFn f → String {
+    // what each return is told by: one line, the same one
+    : ~ String tells ( string_new )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : i n ( vec_len [String] ls )
+        ? && > n 0 ( string_starts_with ( vec_at [String] ls - n 1 ) `  ret ` ) {
+            ? < n 2 { ^ ( string_new ) } {}
+            : String l ( vec_at [String] ls - n 2 )
+            ? ! ( string_starts_with l `  call void @__nurl_hown_pub(ptr @.__nurl_retdyn.` ) { ^ ( string_new ) } {}
+            ? == 0 ( string_len tells ) { = tells ( string_clone l ) } { ? ! ( string_eq tells l ) { ^ ( string_new ) } {} }
+        } {}
+        = b + b 1
+    }
+    ? == 0 ( string_len tells ) { ^ ( string_new ) } {}
+    : LlCall c ( ll_parse_call ( string_data tells ) )
+    ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    : String slot ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+    ? ! ( ll_is_reg ( string_data slot ) ) { ^ ( string_new ) } {}
+    : ~ b given F
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( ll_has_reg_tok ( string_data l ) ( string_data slot ) ) ! ( string_eq l tells ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? == . st status 1 {
+                    ? ! && ( string_eq . st ptr slot ) | ( nc_is . st val `true` ) ( nc_is . st val `1` ) { ^ ( string_new ) } {}
+                    ? == b 0 { = given T } {}
+                } {
+                    : LlAlloca pa ( ll_parse_alloca ( string_data l ) )
+                    ? ! && == . pa status 1 ( string_eq . pa reg slot ) { ^ ( string_new ) } {}
+                }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? ! given { ^ ( string_new ) } {}
+    : String d ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) )
+    : String key ( string_substr d 16 - ( string_len d ) 16 )
+    ( string_push_str key `|` )
+    ( string_push_str key ( string_data . f name ) )
+    ^ key
+}
+
+// `f` with the question at `x`, whose answer is `val`, left out (`named`: and the call given its name
+// for that case).
+@ __tow_answer LlFn f TowSite x b val b named → LlFn {
     : ( HashMap String i ) none ( map_new [String i] )
     : ( Vec LlBlock ) out ( vec_new [LlBlock] )
     : ~ i k 0
@@ -57,7 +142,8 @@ $ `tv_core.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] . b lines ) {
             : String l ( vec_at [String] . b lines j )
-            ? | != k . x b != j . x ask {
+            ? && named && == k . x b == j . x call { ( vec_push [String] ls ( __tow_case_call ( string_data l ) . x callee val ) ) } {}
+            ? && | != k . x b != j . x ask ! && named && == k . x b == j . x call {
                 ( vec_push [String] ls ? ( string_contains l ( string_data . x own ) ) ( _tow_line ( string_data l ) none `` ( string_data . x own ) ? val `true` `false` ) ( string_clone l ) )
             } {}
             = j + j 1
@@ -586,7 +672,16 @@ $ `tv_core.nu`
         : ~ i k 0
         ~ < k ( vec_len [String] . b lines ) {
             : s l ( string_data ( vec_at [String] . b lines k ) )
-            ? & >= ( nurl_str_find l ` = ` ) 0 ( __tow_dyn_call ctx l ) { ^ T } {}
+            // (a call by name; most lines are none)
+            : i at ( nurl_str_find l `@` )
+            ? && >= at 0 != 0 ( nurl_str_starts l `  %` ) {
+                ? ( __tow_dyn_call ctx l ) { ^ T } {}
+                // (…or a question that one answer is known to: AGORA-2177)
+                ? && > k 0 ( ll_at ( slice_of_str l ) at `@__nurl_ret_own(` ) {
+                    : TowSite x ( __tow_site_at b bi - k 1 ctx )
+                    ? && >= . x b 0 == . x ask k { ? == 1 ( __tow_told ctx l . x callee ) { ^ T } {} } {}
+                } {}
+            } {}
             = k + k 1
         }
         = bi + bi 1
@@ -642,8 +737,8 @@ $ `tv_core.nu`
                 : ~ String l ( string_clone ( vec_at [String] . b lines k ) )
                 : TowSite x ( __tow_site_at b bi k ctx )
                 ? >= . x b 0 {
-                    : i known ? < . x ask 0 -1 ( _tow_known m ( string_data ( vec_at [String] . b lines . x ask ) ) )
-                    ? < known 0 {
+                    : i known ? < . x ask 0 -1 ( __tow_answered ctx m ( string_data ( vec_at [String] . b lines . x ask ) ) . x callee )
+                    ? | < known 0 ( ll_map_has . ctx ret_dyn ( string_data . x callee ) ) {
                         ? ! ( __tow_ctx ctx m . x callee ) { ^ @ ?LlFn { F } } {}
                         = l ( __tow_case_call ( string_data l ) . x callee T )
                         ? == 0 ( string_len l ) { ^ @ ?LlFn { F } } {}
@@ -691,8 +786,14 @@ $ `tv_core.nu`
     ~ more {
         : TowSite x ( __tow_site cur ctx )
         ? < . x b 0 { = more F } {
-            : i known ? < . x ask 0 -1 ( _tow_known m ( string_data ( vec_at [String] . ( vec_at [LlBlock] . cur blocks . x b ) lines . x ask ) ) )
-            ? >= known 0 { = cur ( __tow_answer cur x == known 1 ) } {
+            : i known ? < . x ask 0 -1 ( __tow_answered ctx m ( string_data ( vec_at [String] . ( vec_at [LlBlock] . cur blocks . x b ) lines . x ask ) ) . x callee )
+            ? >= known 0 {
+                // (one the core IR says may lend: the call by its name for the caller's)
+                : b dyn ( ll_map_has . ctx ret_dyn ( string_data . x callee ) )
+                ? && dyn | == known 0 ! ( __tow_ctx ctx m . x callee ) { ^ @ ?LlFn { F } } {}
+                : LlFn told ( __tow_answer cur x == known 1 dyn )
+                = cur told
+            } {
                 ? | >= parted TOW_CALLS ! ( __tow_ctx ctx m . x callee ) { ^ @ ?LlFn { F } } {}
                 ?? ( __tow_part cur x ) {
                     T g → {
@@ -707,4 +808,83 @@ $ `tv_core.nu`
         }
     }
     ^ ? == n 0 @ ?LlFn { F } @ ?LlFn { T cur }
+}
+
+// (AGORA-2177) `%r = xor i1 %f, false` is %f: `f` with each such line gone and %f read for %r, so a flag
+// kept as it is, is a flag's copy to the walk. None where the function has no such line.
+@ tow_same_flag LlFn f → ?LlFn {
+    : ( HashMap String i ) ix ( map_new [String i] )
+    : ( Vec String ) to ( vec_new [String] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ( __tow_keeps_flag ( vec_at [String] ls j ) ) {
+                ( ll_map_set ix ( string_data ( ll_first_word ( string_data ( vec_at [String] ls j ) ) ) ) ( vec_len [String] to ) )
+                ( vec_push [String] to ( __tow_kept_flag ( vec_at [String] ls j ) ) )
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? == 0 ( vec_len [String] to ) { ^ @ ?LlFn { F } } {}
+    : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ~ ( Vec String ) ls ( vec_new [String] )
+        : ~ i j 0
+        ~ < j ( vec_len [String] . blk lines ) {
+            : String l ( vec_at [String] . blk lines j )
+            ? ! ( __tow_keeps_flag l ) { ( vec_push [String] ls ( __tow_renamed l ix to ) ) } {}
+            = j + j 1
+        }
+        ( vec_push [LlBlock] out ( _tow_block ( string_data . blk label ) ls ) )
+        = b + b 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread out ( vec_clone [String] . f slots ) } }
+}
+
+// Is `l` `  %r = xor i1 %f, false`? (Told by its ends first: this is asked of every line.)
+@ __tow_keeps_flag String l → b {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i n ( slice_len [u] t )
+    ? || < n 16 != ( slice_byte t 2 ) 37 { ^ F } {}
+    : i c ( slice_byte t - n 1 )
+    ? && != c 101 != c 48 { ^ F } {}
+    ? ! | ( ll_at t - n 7 `, false` ) ( ll_at t - n 3 `, 0` ) { ^ F } {}
+    ^ > ( nurl_str_find ( string_data l ) ` = xor i1 %` ) 0
+}
+
+// …and what %f is there.
+@ __tow_kept_flag String l → String {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i at + ( nurl_str_find ( string_data l ) ` = xor i1 %` ) 10
+    : ~ i z at
+    ~ && < z ( slice_len [u] t ) != ( slice_byte t z ) 44 { = z + z 1 }
+    ^ ( ll_cut t at - z at )
+}
+
+// Line `l` with each register of `ix` read as what `to` has for it, that one's own followed.
+@ __tow_renamed String l ( HashMap String i ) ix ( Vec String ) to → String {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i n ( slice_len [u] t )
+    : String o ( string_with_cap + n 8 )
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte t k ) 37 { ( string_push_char o ( slice_byte t k ) ) = k + k 1 } {
+            : ~ i z + k 1
+            ~ && < z n ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+            : ~ String r ( ll_cut t k - z k )
+            : ~ i hops 0
+            ~ && < hops ( vec_len [String] to ) ( ll_map_has ix ( string_data r ) ) {
+                = r ( string_clone ( vec_at [String] to ( ll_map_get ix ( string_data r ) ) ) )
+                = hops + hops 1
+            }
+            ( string_push_str o ( string_data r ) )
+            = k z
+        }
+    }
+    ^ o
 }

@@ -155,6 +155,9 @@ $ `shape.nu`
     ( HashMap String i ) unsafe_fn
     // (AGORA-2156) the functions asked whether they let a counted block go: 1 those that do (tv_box.nu)
     ( HashMap String i ) boxes
+    // (AGORA-2177) `<N>|<name>`: a function that tells its caller at run time, by the module's N-th
+    // answer, who owns its result, and says each time that the caller does
+    ( HashMap String i ) tells_true
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -201,6 +204,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -933,7 +937,9 @@ $ `shape.nu`
     : ( HashMap String i ) raw ( map_new [String i] )
     : ( Slice u ) nl ( slice_of_str `\n` )
     : ( Slice u ) at_sign ( slice_of_str `@` )
-    : ~ i a 0
+    // (from one such line to the next: the rest is not looked at)
+    : ( Slice u ) nl_def ( slice_of_str `\ndefine ` )
+    : ~ i a ? ( ll_at t 0 `define ` ) 0 + ( nc_next t 0 n nl_def ) 1
     ~ < a n {
         : i z ( nc_next t a n nl )
         ? ( ll_at t a `define ` ) {
@@ -954,7 +960,7 @@ $ `shape.nu`
                 } {}
             } {}
         } {}
-        = a + z 1
+        = a + ( nc_next t z n nl_def ) 1
     }
     : ( Vec i ) refs ( vec_new [i] )
     : ( Vec b ) in_refs ( vec_new [b] )
@@ -963,7 +969,15 @@ $ `shape.nu`
     : ( Vec i ) line_refs ( vec_new [i] )
     : ~ i cur_i -1
     = a 0
+    // (from one line with an `@` to the next, a body's end on the way seen)
+    : ( Slice u ) nl_end ( slice_of_str `\n}` )
+    : ~ i n_end ? ( ll_at t 0 `}` ) 0 ( nc_next t 0 n nl_end )
     ~ < a n {
+        : ~ i ls ( nc_next t a n at_sign )
+        ? >= ls n { break } {}
+        ~ && > ls a != ( slice_byte t - ls 1 ) 10 { = ls - ls 1 }
+        ? < n_end ls { = cur_i -1 = n_end ( nc_next t - ls 1 n nl_end ) } {}
+        = a ls
         : i z ( nc_next t a n nl )
         : b is_def ( ll_at t a `define ` )
         : b is_decl ( ll_at t a `declare ` )
@@ -1287,7 +1301,25 @@ $ `shape.nu`
     // (the same for any function the module defines that the core IR does
     // not have: drop glue `__nurl_fn.drop__T` too)
     : ~ String dep_fn ( string_new )
+    // (from one line that is read to the next)
+    : ( Slice u ) nl_def ( slice_of_str `\ndefine ` )
+    : ( Slice u ) nl_end ( slice_of_str `\n}` )
+    : ~ i n_def -1
+    : ~ i n_end -1
     ~ < a n {
+        ? > a 0 {
+            : i a1 - a 1
+            ? < n_call a { = n_call ( nc_next t a n w_call ) } {}
+            ? < n_inv a { = n_inv ( nc_next t a n w_inv ) } {}
+            ? < n_def a1 { = n_def ( nc_next t a1 n nl_def ) } {}
+            ? < n_end a1 { = n_end ( nc_next t a1 n nl_end ) } {}
+            : i c ? < n_call n_inv n_call n_inv
+            : i d + ? < n_def n_end n_def n_end 1
+            : ~ i ls ? < c d c d
+            ? >= ls n { break } {}
+            ~ && > ls a != ( slice_byte t - ls 1 ) 10 { = ls - ls 1 }
+            = a ls
+        } {}
         : i z ( nc_next t a n nl )
         // only a `define`, a `}`, or a line with a call is read
         : b is_def ( ll_at t a `define ` )

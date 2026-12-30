@@ -2237,6 +2237,26 @@ ovr a_value_put_where_the_old_one_was_not_released "$SPF" 1 '{/@__nurl_rawdrop\.
 PRE="$ROOT/compiler/tests/prometheus.nu"
 "$NURLC" "$PRE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PRE" > "$TMP/pnc.core"
 ovr a_value_put_into_memory_said_to_be_empty __nurl_fn.metric_expo_init 1
+# (AGORA-2177) A flag kept as it is, `xor i1 %f, false`, is that flag: turned round, or another's, it is not
+FKA="$D/a_flag_kept_as_it_is.nu"
+"$NURLC" "$FKA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$FKA" > "$TMP/pnc.core"
+pnc1 a_flag_kept_as_it_is "$ONE" '' __nurl_fn.told
+pnc1 a_flag_turned_round "validated 0," '{s/ = xor i1 \(%r[0-9]*\), false/ = xor i1 \1, true/}' __nurl_fn.told
+pnc1 a_flag_set_beside_one_kept "validated 0," '{s/^  store i1 \(%r[0-9]*\), i1\* .*/  store i1 true, i1* %r1/}' __nurl_fn.told
+# …and a function that answers at run time who owns its result, each time that its caller does, is one
+# whose result is the caller's: where one return answers else, or the question is another call's, not
+MEA="$ROOT/compiler/tests/http_measure.nu"
+"$NURLC" "$MEA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MEA" > "$TMP/pnc.core"
+PWF="$(grep -o '@__nurl_fn\.__per_word[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+WOF="$(grep -o '@__nurl_fn\.__word_of[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+pnc1 an_answer_that_is_always_yes "$ONE" '' "$PWF"
+pnc1 an_answer_not_passed_on "validated 0," '{s/^  store i1 %r[0-9]*, ptr %r0/  store i1 false, ptr %r0/}' "$PWF"
+pnc1 an_answer_to_another_call "validated 0," '{s/^  %r[0-9]* = call i1 @__nurl_ret_own(/  call void @__nurl_fn.zz()\n&/}' "$PWF"
+cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
+# (the last return of the one asked says that its result is lent)
+awk -v f="@$WOF(" 'index($0, f) && /^define/ { m = 1 } m && /^  store i1 true, ptr %r0/ { n++; if (n == 3) sub(/true/, "false") } { print } /^}/ { m = 0 }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_once_no: the edit did not apply"; fail=1; }
+pnc1 an_answer_that_is_once_no "validated 0," '' "$PWF"
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

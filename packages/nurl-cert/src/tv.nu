@@ -6143,8 +6143,9 @@ $ `tv_init.nu`
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    : LlFn f05 ?? ( tow_same_flag f03 ) { T g → g F → f03 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
-    : LlFn f04 ?? ( tb_norm f03 m ctx ) { T g → g F → f03 }
+    : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
     // (AGORA-2172) a value put into memory where another was taken out goes with the place
     : i has ( tp_marks m ctx f04 )
     : LlFn f00 ?? ( tp_norm m ctx f04 has ) { T g → g F → f04 }
@@ -8090,11 +8091,13 @@ $ `tv_init.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
-            ? && && ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
+            // (a line that names no symbol is asked for none)
+            : b sym >= ( nurl_str_find ls `@` ) 0
+            ? && && && sym ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? && journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
-            ? && && journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
+            ? && && && sym journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
                 ^ ( __tv_res_unsup fname `a journal registration not read` )
             } {}
             // (a clear whose key is a constant is decided; asked of the few lines that name one)
@@ -8157,7 +8160,7 @@ $ `tv_init.nu`
                     ( vec_push [String] st_val . ps val )
                 } {}
             } {}
-            ? && ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
+            ? && && sym ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
             && ( string_contains l `@__nurl_cloneif` ) || ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
                 ^ ( __tv_res_unsup fname `a release or clone not read` )
             } {}
@@ -14601,6 +14604,7 @@ $ `tv_init.nu`
     ( tws_asked m ctx )
     // (the helpers' own names there, where both are nurlc's)
     ? ( __tv_hown_canonical m ) { ( ll_map_set . ctx asked `@__nurl_hown_pub` 1 ) ( ll_map_set . ctx asked `@__nurl_ret_own` 1 ) } {}
+    ( tow_tellers m ctx )
     ( __tv_lent_always m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover
