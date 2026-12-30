@@ -501,8 +501,8 @@ def judge_diag(stderr, path, src):
             return "crash: " + msg[:200]
         # (…or what says why a program's own type cannot be named so)
         leak = None if "that spelling is the compiler's own" in msg or "the compiler writes '__'" in msg else LEAK.search(msg)
-        # (…nor what the program itself says)
-        if leak and leak.group(0) not in src:
+        # (…nor what the program itself says, `% Name` too)
+        if leak and leak.group(0) not in src.replace("% ", "%"):
             return f"diag: shows '{leak.group(0)}': " + msg[:260]
         ln, col = int(m.group("line")), int(m.group("col"))
         if m.group("file") != path:

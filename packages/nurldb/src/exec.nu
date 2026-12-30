@@ -178,6 +178,7 @@ $ `sql.nu`
             ? | ( val_is_null l ) ( val_is_null r ) { ^ @ Value { VNull } } {}
             ^ ( __vb F )
         } {}
+        ? > . n len EVAL_CHAIN { ^ ( __eval_chain x e row ) } {}
         : Value l ( eval x . n a row )
         : Value r ( eval x . n b row )
         ? == op OP_CONCAT {
@@ -225,6 +226,45 @@ $ `sql.nu`
     } {}
     ( __fails `an expression it cannot evaluate` )
     ^ @ Value { VNull }
+}
+
+// A chain of more operators than this is evaluated in a loop.
+: i EVAL_CHAIN 16
+
+// The value of `a + b + c + …`, from its innermost operator out, of any length.
+// A text that `||` makes grows in place.
+@ __eval_chain Exprs x i e ( Vec Value ) row → Value {
+    // (down to the first operand that is none of the chain's operators)
+    : ( Vec i ) ops ( vec_new [i] )
+    : ~ i k e
+    ~ > . ( ex_at x k ) len 0 {
+        ( vec_push [i] ops k )
+        = k . ( ex_at x k ) a
+    }
+    : ~ Value v ( eval x k row )
+    : ~ i at ( vec_len [i] ops )
+    : ~ b text F  // is v a text of this chain's own?
+    ~ > at 0 {
+        = at - at 1
+        : Ex n ( ex_at x ( vec_at [i] ops at ) )
+        : Value r ( eval x . n b row )
+        ? == . n op OP_CONCAT {
+            ? | ( val_is_null v ) ( val_is_null r ) {
+                = v @ Value { VNull }
+                = text F
+            } {
+                ? ! text {
+                    = v @ Value { VText ( val_text v ) }
+                    = text T
+                } {}
+                ?? v { VText t → { ( string_append t ( val_text r ) ) } _ → {} }
+            }
+        } {
+            = v ? <= . n op OP_MOD ( __arith . n op v r ) ( __compare . n op v r )
+            = text F
+        }
+    }
+    ^ v
 }
 
 @ eval_true Exprs x i e ( Vec Value ) row → b { ^ ( val_true ( eval x e row ) ) }
@@ -280,6 +320,16 @@ $ `sql.nu`
         ( __set_col ex e k )
         ^
     } {}
+    ? == kind EX_BIN {
+        : ( Vec i ) left ( ex_left ex e )
+        : ~ i at - ( vec_len [i] left ) 1
+        ( bind_expr ex ( vec_at [i] left at ) sc )
+        ~ > at 0 {
+            = at - at 1
+            ( bind_expr ex . ( vec_at [Ex] ex ( vec_at [i] left at ) ) b sc )
+        }
+        ^
+    } {}
     ( bind_expr ex a sc )
     ( bind_expr ex b sc )
     ( bind_expr ex c sc )
@@ -293,6 +343,16 @@ $ `sql.nu`
     : Ex n ( vec_at [Ex] ex e )
     ? == . n kind EX_AGG {
         ? ! ( __has out e ) { ( vec_push [i] out e ) } {}
+        ^
+    } {}
+    ? == . n kind EX_BIN {
+        : ( Vec i ) left ( ex_left ex e )
+        : ~ i at - ( vec_len [i] left ) 1
+        ( collect_aggs ex ( vec_at [i] left at ) out )
+        ~ > at 0 {
+            = at - at 1
+            ( collect_aggs ex . ( vec_at [Ex] ex ( vec_at [i] left at ) ) b out )
+        }
         ^
     } {}
     ( collect_aggs ex . n a out )
@@ -333,6 +393,16 @@ $ `sql.nu`
     : i a . ( vec_at [Ex] ex e ) a
     : i b . ( vec_at [Ex] ex e ) b
     : i c . ( vec_at [Ex] ex e ) c
+    ? == kind EX_BIN {
+        : ( Vec i ) left ( ex_left ex e )
+        : ~ i at - ( vec_len [i] left ) 1
+        ( bind_post ex ( vec_at [i] left at ) sc gcols aggs )
+        ~ > at 0 {
+            = at - at 1
+            ( bind_post ex . ( vec_at [Ex] ex ( vec_at [i] left at ) ) b sc gcols aggs )
+        }
+        ^
+    } {}
     ( bind_post ex a sc gcols aggs )
     ( bind_post ex b sc gcols aggs )
     ( bind_post ex c sc gcols aggs )
@@ -738,7 +808,10 @@ $ `sql.nu`
 // The same aggregation over a table's pages dealt out to `workers`
 // threads: each scans every workers-th page under the statement's
 // snapshot, keeps the rows WHERE (`pred`, -1 none) keeps, and aggregates
-// them into a map of its own; the maps are merged when all are done.
+// them into a map of its own; the maps are merged when all are done. What
+// a row makes fail (`1 / a` where a is 0) fails the statement and not the
+// process: no `recover` of the session's is around another thread, so each
+// has its own, and the message goes to the statement's.
 : ParAgg {
     Store st
     TxnMgr tm
@@ -772,6 +845,7 @@ $ `sql.nu`
             = . s loaded T
             : ( Vec i ) pages ( tbl_pages . s st . s t )
             : ( Locked ( Vec GroupMap ) ) parts ( locked_new [( Vec GroupMap )] ( vec_new [GroupMap] ) )
+            : ( Locked ( Vec String ) ) failed ( locked_new [( Vec String )] ( vec_new [String] ) )
             : ( Vec Thread ) ts ( vec_new [Thread] )
             : ~ i w 0
             ~ < w . s workers {
@@ -785,13 +859,21 @@ $ `sql.nu`
                 : i n . s workers
                 : ( Vec i ) pg ( vec_clone [i] pages )
                 : !Thread ThreadErr r ( thread_spawn \ → v {
-                    : GroupMap m ( __par_worker st tm snap t pred sp pg me n )
-                    ( locked_update [( Vec GroupMap )] parts \ inout ( Vec GroupMap ) ps → v { ( vec_push [GroupMap] ps m ) } )
+                    : !v PanicInfo pr ( recover \ → v {
+                        : GroupMap m ( __par_worker st tm snap t pred sp pg me n )
+                        ( locked_update [( Vec GroupMap )] parts \ inout ( Vec GroupMap ) ps → v { ( vec_push [GroupMap] ps m ) } )
+                    } )
+                    ?? pr {
+                        T _ → {}
+                        F p → { ( locked_update [( Vec String )] failed \ inout ( Vec String ) fs → v { ( vec_push [String] fs ( string_clone . p msg ) ) } ) }
+                    }
                 } )
                 ?? r { T h → { ( vec_push [Thread] ts h ) } F _ → { ( __fails `cannot start a scan thread` ) } }
                 = w + w 1
             }
             ~ h ts { ( thread_join h ) }
+            : ( Vec String ) why ( locked_take [( Vec String )] failed )
+            ? > ( vec_len [String] why ) 0 { ( panic_with ( string_clone ( vec_at [String] why 0 ) ) ) } {}
             : ( Vec GroupMap ) got ( locked_take [( Vec GroupMap )] parts )
             ? != ( vec_len [GroupMap] got ) . s workers { ( __fails `a scan thread failed` ) } {}
             : AggSpec spec @ AggSpec { ( Exprs_share . . s sp x ) ( vec_clone [i] . . s sp group ) ( vec_clone [i] . . s sp aggs ) }

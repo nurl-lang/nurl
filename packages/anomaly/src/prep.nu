@@ -9,7 +9,8 @@
 //   - `anomaly_preprocess` turns one raw JSON record into named numeric
 //     features, updating the metadata as new columns / categories appear:
 //     numeric passthrough, categorical → deterministic one-hot (categories
-//     kept sorted), ISO-8601 timestamp → hour/day/month/weekday.
+//     kept sorted), ISO-8601 timestamp → hour/day/month/weekday. A text
+//     column's one-hot is bounded, whatever its values ("Categories" below).
 //   - `anomaly_project` pins a named feature set onto the model's frozen
 //     feature order: missing features become NaN (absent; the scaler
 //     standardises them to 0, the mean), unknown extras are dropped.
@@ -26,6 +27,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/float.nu`
+$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
@@ -66,7 +68,9 @@ $ `stdlib/core/slice.nu`
 // Everything a model knows about its input shape. Heap-allocated (`*Meta`)
 // so counters and handles can be updated through any reference. `cols` /
 // `kinds` / `cats` are parallel: cats[i] is the sorted category list of
-// column i (empty unless categorical). `feats` is the authoritative feature
+// column i (empty unless categorical), and rest[i] says that a train has
+// settled it: a value that is not in it is one of the rest ("Categories").
+// `feats` is the authoritative feature
 // order once non-empty (snapshotted at each train by meta_refresh_feats);
 // until then the model is "unfrozen" and the order is derived on demand.
 : Meta {
@@ -76,7 +80,9 @@ $ `stdlib/core/slice.nu`
     ( Vec String ) cols
     ( Vec i ) kinds
     ( Vec ( Vec String ) ) cats
+    ( Vec b ) rest
     ( Vec String ) feats
+    ( Vec CatBlock ) blocks  // which of `feats` are a text column's categories
     ( Vec f ) sc_mean
     ( Vec f ) sc_std
     i sched_below
@@ -86,6 +92,7 @@ $ `stdlib/core/slice.nu`
     i n_seen
     i n_stored  // rows in the ring right now (≤ max_points); n_seen minus the evicted
     i last_trained  // n_seen at the last train (a point count, not a time)
+    i last_tried  // n_seen at the last train that came to nothing, as no column says anything; 0 = none since the last that did not
     i trained_time  // wall clock of the last train, unix seconds; 0 = never
     i tuned_at  // wall clock of the first margin calibration, unix seconds; 0 = never (see model_autotune_at)
     i max_points
@@ -123,10 +130,15 @@ $ `stdlib/core/slice.nu`
 : i ANOM_FEAT_ENC 2
 
 // One preprocessed record: parallel (feature name, value) pairs in
-// encounter order. Project onto a feature order with anomaly_project.
+// encounter order for the numbers and the calendar, and for each text column
+// the text itself: its one-hot is made where the point is put into a feature
+// order (anomaly_project), so that a point costs its columns and not every
+// category there is.
 : EncPoint {
     ( Vec String ) names
     ( Vec f ) vals
+    ( Vec i ) ccols  // the text columns the point has, by their place in the metadata…
+    ( Vec String ) cvals  // …and what each says
 }
 
 // Per-feature standardisation: y = (x - mean) * inv_std. Zero-variance
@@ -336,8 +348,8 @@ $ `stdlib/core/slice.nu`
 
 @ meta_new s name s created → Meta {
     ^ @ Meta { ( string_from name ) ( string_from created ) ( string_new ) ( vec_new [String] ) ( vec_new [i] )
-        ( vec_new [( Vec String )] ) ( vec_new [String] ) ( vec_new [f] ) ( vec_new [f] )
-        ANOM_SCHED_BELOW ANOM_SCHED_AT_MAX F F 0 0 0 0 0 ANOM_MAX_POINTS 1 ANOM_FEAT_ENC 0 ANOM_VOTES_DEFAULT
+        ( vec_new [( Vec String )] ) ( vec_new [b] ) ( vec_new [String] ) ( vec_new [CatBlock] ) ( vec_new [f] ) ( vec_new [f] )
+        ANOM_SCHED_BELOW ANOM_SCHED_AT_MAX F F 0 0 0 0 0 0 ANOM_MAX_POINTS 1 ANOM_FEAT_ENC 0 ANOM_VOTES_DEFAULT
         ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] ) ( meta_default_versions ) }
 }
 
@@ -398,6 +410,7 @@ $ `stdlib/core/slice.nu`
     ( vec_push [String] . m cols ( string_from name ) )
     ( vec_push [i] . m kinds kind )
     ( vec_push [( Vec String )] . m cats ( vec_new [String] ) )
+    ( vec_push [b] . m rest F )
     ^ T
 }
 
@@ -440,26 +453,164 @@ $ `stdlib/core/slice.nu`
     ^ ( json_stringify jv )
 }
 
-// Insert `val` into the sorted category list if new. Returns T if added.
-@ __an_cat_add ( Vec String ) cats s val → b {
-    : i n ( vec_len [String] cats )
+// ── Categories ────────────────────────────────────────────────────────
+//
+// A text column has a feature for each category, 1 or 0. A column of ids,
+// comments or stamps that are not ISO has a new category on every row: a
+// feature each made a model's size and the time to train it grow with the
+// square of its points, and buried the columns that say something.
+//
+// So a train settles each text column by what the stored rows hold
+// (meta_settle_cats):
+//
+//   - at most ANOM_CATS_MAX categories: each has its feature;
+//   - more: the most frequent have theirs, and the rest share one,
+//     `<column>_(other)`. One on fewer than 1 row in ANOM_ABSURD_SIGMAS is
+//     never among the most frequent: no fit could learn from it anyway, as
+//     its 1 is past that many deviations of a column that is 0 elsewhere,
+//     and masked ("Absurd readings");
+//   - none that is frequent enough, or no value that occurs twice on
+//     ANOM_MIN_POINTS rows or more: the column has no feature. It is left out
+//     of the model (`left_out` in the metadata) until a train finds otherwise.
+//
+// A column that has a rest is settled (`rest` in the metadata): its list does not
+// change until the next train. With nothing in the list it is left out. The
+// rest's feature is behind those of the list; a value that reads "(other)" is a
+// category like any other, but where there is a rest it is one of that.
+: i ANOM_CATS_MAX 256
+: s ANOM_CAT_OTHER `(other)`
+
+// Where `val` is in the sorted category list, or ~place where it would be.
+@ __an_cat_find ( Vec String ) cats s val → i {
+    : ~ i lo 0
+    : ~ i hi ( vec_len [String] cats )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i cmp ( nurl_str_cmp ( string_data ( vec_at [String] cats mid ) ) val )
+        ? == cmp 0 { ^ mid } {}
+        ? < cmp 0 { = lo + mid 1 } { = hi mid }
+    }
+    ^ - -1 lo
+}
+
+// Learn a category from a point: until the column is settled or its list full.
+@ __an_cat_learn Meta m i ci s val → v {
+    : ( Vec String ) cats ( vec_at [( Vec String )] . m cats ci )
+    ? | ( vec_at [b] . m rest ci ) >= ( vec_len [String] cats ) ANOM_CATS_MAX { ^ } {}
+    : i at ( __an_cat_find cats val )
+    ? < at 0 { ( vec_insert [String] cats - -1 at ( string_from val ) ) } {}
+}
+
+// Is column `ci` a text column that has no feature?
+@ __an_col_left_out Meta m i ci → b {
+    ^ & ( vec_at [b] . m rest ci ) == ( vec_len [String] ( vec_at [( Vec String )] . m cats ci ) ) 0
+}
+
+// The columns that are left out of the model, by name.
+@ meta_left_out Meta m → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( vec_len [String] . m cols )
     : ~ i k 0
     ~ < k n {
-        ?? ( vec_get [String] cats k ) {
-            T c → {
-                : i cmp ( nurl_str_cmp ( string_data c ) val )
-                ? == cmp 0 { ^ F } {}
-                ? > cmp 0 {
-                    ( vec_insert [String] cats k ( string_from val ) )
-                    ^ T
-                } {}
-            }
-            F _ → {}
-        }
+        ? ( __an_col_left_out m k ) { ( vec_push [String] out ( string_clone ( vec_at [String] . m cols k ) ) ) } {}
         = k + k 1
     }
-    ( vec_push [String] cats ( string_from val ) )
-    ^ T
+    ^ out
+}
+
+// Settle every text column's categories by the rows of a train.
+@ meta_settle_cats Meta m ( Vec EncPoint ) encs → v {
+    : i ncol ( vec_len [String] . m cols )
+    : ~ i ci 0
+    ~ < ci ncol {
+        ? == ( __an_kind_at m ci ) COL_CATEGORICAL {
+            : ( Vec String ) cats ( vec_at [( Vec String )] . m cats ci )
+            ?? ( __an_cats_of_rows cats ( vec_at [b] . m rest ci ) encs ci ) {
+                T now → {
+                    ( vec_clear [String] cats )
+                    ~ c . now sc_cats { ( vec_push [String] cats ( string_clone c ) ) }
+                    ( vec_put [b] . m rest ci . now sc_rest )
+                }
+                F → {}
+            }
+        } {}
+        = ci + ci 1
+    }
+}
+
+// A column's categories as a train settles them, and whether it has a rest.
+: SettledCats {
+    ( Vec String ) sc_cats
+    b sc_rest
+}
+
+// The categories column `ci` has by what the rows `encs` hold; none where the
+// list `cats` that it has stays; `rest`: has it one now?
+@ __an_cats_of_rows ( Vec String ) cats b rest ( Vec EncPoint ) encs i ci → ?SettledCats {
+    // (each text once, and the rows it is on)
+    : ( HashMap String i ) at ( map_new [String i] )
+    : ( Vec String ) texts ( vec_new [String] )
+    : ( Vec i ) counts ( vec_new [i] )
+    : ( @ i String ) hash \ String x → i { ^ ( hash_string ( string_data x ) ) }
+    : ( @ b String String ) same \ String a String b → b { ^ ( string_eq a b ) }
+    : i ne ( vec_len [EncPoint] encs )
+    : ~ i rows 0
+    : ~ i most 0
+    : ~ b known & ! rest <= ( vec_len [String] cats ) ANOM_CATS_MAX
+    : ~ i k 0
+    ~ < k ne {
+        : EncPoint p ( vec_at [EncPoint] encs k )
+        : i j ( __an_cat_slot p ci k )
+        ? >= j 0 {
+            : String val ( vec_at [String] . p cvals j )
+            = rows + rows 1
+            : ~ i n 1
+            ?? ( map_get [String i] at val hash same ) {
+                T c → {
+                    = n + ( vec_at [i] counts c ) 1
+                    ( vec_put [i] counts c n )
+                }
+                F → {
+                    : ?i _new ( map_set [String i] at ( string_clone val ) ( vec_len [i] counts ) hash same )
+                    ( vec_push [String] texts ( string_clone val ) )
+                    ( vec_push [i] counts 1 )
+                    ? & known < ( __an_cat_find cats ( string_data val ) ) 0 { = known F } {}
+                }
+            }
+            ? > n most { = most n } {}
+        } {}
+        = k + k 1
+    }
+    : i nc ( vec_len [i] counts )
+    : ( Vec String ) out ( vec_new [String] )
+    // (no row has the column: nothing is known of it now that was not before)
+    ? == nc 0 { ^ @ ?SettledCats { F } } {}
+    ? & == most 1 >= rows ANOM_MIN_POINTS { ^ @ ?SettledCats { T @ SettledCats { out T } } } {}
+    ? known { ^ @ ?SettledCats { F } } {}
+    : ( Vec i ) order ( vec_with_cap [i] nc )
+    = k 0
+    ~ < k nc { ( vec_push [i] order k ) = k + k 1 }
+    : ~ i take nc
+    : b more > nc ANOM_CATS_MAX
+    ? more {
+        // The most frequent first; of two as frequent, by the text.
+        ( sort_by [i] order \ i a i b → i {
+            : i d - ( vec_at [i] counts b ) ( vec_at [i] counts a )
+            ? != d 0 { ^ d } {}
+            ^ ( nurl_str_cmp ( string_data ( vec_at [String] texts a ) ) ( string_data ( vec_at [String] texts b ) ) )
+        } )
+        = take 0
+        ~ & < take ANOM_CATS_MAX >= * # f ( vec_at [i] counts ( vec_at [i] order take ) ) ANOM_ABSURD_SIGMAS # f rows { = take + take 1 }
+    } {}
+    = k 0
+    ~ < k take {
+        : String x ( vec_at [String] texts ( vec_at [i] order k ) )
+        // (one that is called like the rest's feature is of the rest)
+        ? & more == ( nurl_str_eq ( string_data x ) ANOM_CAT_OTHER ) 1 {} { ( vec_push [String] out ( string_clone x ) ) }
+        = k + k 1
+    }
+    ( sort_by [String] out \ String a String b → i { ^ ( nurl_str_cmp ( string_data a ) ( string_data b ) ) } )
+    ^ @ ?SettledCats { T @ SettledCats { out more } }
 }
 
 // ── Feature naming ────────────────────────────────────────────────────
@@ -487,8 +638,22 @@ $ `stdlib/core/slice.nu`
     ^ >= . m train_span * 2 period
 }
 
-// Append column `ci`'s feature names (in canonical order) to `out`.
-@ __an_push_col_feats Meta m i ci ( Vec String ) out → v {
+// Where a feature order has the categories of a text column: features `cb_from`
+// to `cb_to` (exclusive) are column `cb_col`'s, sorted by category, and with
+// `cb_rest` the last is the rest's. It is kept with the order it is of: made
+// again from the names, a category learned since could take a number's feature
+// that is called the same (`a_c`: column `a_c`, or category c of `a`).
+: CatBlock {
+    i cb_col
+    i cb_from
+    i cb_to
+    b cb_rest
+    String cb_prefix  // "<column>_"
+}
+
+// Append column `ci`'s feature names (in canonical order) to `out`, and where
+// its categories are to `blocks`.
+@ __an_push_col_feats Meta m i ci ( Vec String ) out ( Vec CatBlock ) blocks → v {
     ?? ( vec_get [String] . m cols ci ) {
         T c → {
             : s cn ( string_data c )
@@ -496,18 +661,15 @@ $ `stdlib/core/slice.nu`
             ? == kind COL_NUMERIC {
                 ( vec_push [String] out ( string_from cn ) )
             } {}
-            ? == kind COL_CATEGORICAL {
+            ? & == kind COL_CATEGORICAL ! ( __an_col_left_out m ci ) {
                 ?? ( vec_get [( Vec String )] . m cats ci ) {
                     T cv → {
-                        : i nc ( vec_len [String] cv )
-                        : ~ i k 0
-                        ~ < k nc {
-                            ?? ( vec_get [String] cv k ) {
-                                T cat → { ( vec_push [String] out ( __an_feat_name cn ( string_data cat ) ) ) }
-                                F _ → {}
-                            }
-                            = k + k 1
-                        }
+                        : i from ( vec_len [String] out )
+                        ~ cat cv { ( vec_push [String] out ( __an_feat_name cn ( string_data cat ) ) ) }
+                        : b rest ( vec_at [b] . m rest ci )
+                        ? rest { ( vec_push [String] out ( __an_feat_name cn ANOM_CAT_OTHER ) ) } {}
+                        : i to ( vec_len [String] out )
+                        ? > to from { ( vec_push [CatBlock] blocks @ CatBlock { ci from to rest ( __an_feat_name cn `` ) } ) } {}
                     }
                     F _ → {}
                 }
@@ -538,19 +700,28 @@ $ `stdlib/core/slice.nu`
     }
 }
 
+// A feature order, and where the text columns are in it.
+: FeatOrder {
+    ( Vec String ) names
+    ( Vec CatBlock ) blocks
+}
+
 // The feature order implied by the current metadata: columns in first-seen
 // order, each expanded canonically (categoricals over their sorted
 // categories). Deterministic for a given metadata state. Owned result.
-@ meta_derived_feats Meta m → ( Vec String ) {
-    : ( Vec String ) out ( vec_new [String] )
+@ meta_derived_order Meta m → FeatOrder {
+    : ( Vec String ) names ( vec_new [String] )
+    : ( Vec CatBlock ) blocks ( vec_new [CatBlock] )
     : i n ( vec_len [String] . m cols )
     : ~ i k 0
     ~ < k n {
-        ( __an_push_col_feats m k out )
+        ( __an_push_col_feats m k names blocks )
         = k + k 1
     }
-    ^ out
+    ^ @ FeatOrder { names blocks }
 }
+
+@ meta_derived_feats Meta m → ( Vec String ) { ^ . ( meta_derived_order m ) names }
 
 // Which features are a numeric column as it came in — 1 per feature, 0
 // for a one-hot level or a calendar feature. The flatline guard watches
@@ -587,7 +758,9 @@ $ `stdlib/core/slice.nu`
 // Snapshot the derived feature order as authoritative (called at train
 // time). From now on scoring projects onto exactly this vector.
 @ meta_refresh_feats inout Meta m → v {
-    = . m feats ( meta_derived_feats m )
+    : FeatOrder o ( meta_derived_order m )
+    = . m feats . o names
+    = . m blocks . o blocks
 }
 
 // ── Preprocessing ─────────────────────────────────────────────────────
@@ -661,11 +834,11 @@ $ `stdlib/core/slice.nu`
     ( vec_push [f] vals ( float_cos ang ) )
 }
 
-// Encode one column's value into (names, vals). When `learn` is set, new
-// categories are recorded in the metadata; otherwise an unseen category
-// just yields an all-zero one-hot. Returns an error message, or an empty
-// String on success.
-@ __an_encode_col Meta m i ci s cn Json jv ( Vec String ) names ( Vec f ) vals b learn → String {
+// Encode one column's value into (names, vals), or a text into (ccols, cvals).
+// When `learn` is set, new categories are recorded in the metadata; otherwise
+// an unseen category just yields an all-zero one-hot. Returns an error
+// message, or an empty String on success.
+@ __an_encode_col Meta m i ci s cn Json jv ( Vec String ) names ( Vec f ) vals ( Vec i ) ccols ( Vec String ) cvals b learn → String {
     : i kind ( __an_kind_at m ci )
     ? == kind COL_NUMERIC {
         : ?f fx ( __an_num_of jv )
@@ -686,24 +859,12 @@ $ `stdlib/core/slice.nu`
         : String sval ( __an_str_of jv )
         ?? ( vec_get [( Vec String )] . m cats ci ) {
             T cv → {
-                ? learn { ( __an_cat_add cv ( string_data sval ) ) } {}
-                : i nc ( vec_len [String] cv )
-                : ~ i k 0
-                ~ < k nc {
-                    ?? ( vec_get [String] cv k ) {
-                        T cat → {
-                            : ~ f hot 0.0
-                            ? == ( nurl_str_eq ( string_data cat ) ( string_data sval ) ) 1 { = hot 1.0 } {}
-                            ( vec_push [String] names ( __an_feat_name cn ( string_data cat ) ) )
-                            ( vec_push [f] vals hot )
-                        }
-                        F _ → {}
-                    }
-                    = k + k 1
-                }
+                ? learn { ( __an_cat_learn m ci ( string_data sval ) ) } {}
             }
             F _ → {}
         }
+        ( vec_push [i] ccols ci )
+        ( vec_push [String] cvals sval )
     } {}
     ? == kind COL_TIMESTAMP {
         ? ( json_is_str jv ) {
@@ -744,6 +905,8 @@ $ `stdlib/core/slice.nu`
 @ __an_preprocess Meta m Json raw b learn → !EncPoint String {
     : ( Vec String ) names ( vec_new [String] )
     : ( Vec f ) vals ( vec_new [f] )
+    : ( Vec i ) ccols ( vec_new [i] )
+    : ( Vec String ) cvals ( vec_new [String] )
     : ( Vec String ) keys ( json_obj_keys raw )
     : i nk ( vec_len [String] keys )
     : ~ String err ( string_new )
@@ -761,10 +924,11 @@ $ `stdlib/core/slice.nu`
                                 ( vec_push [String] . m cols ( string_from cn ) )
                                 ( vec_push [i] . m kinds ( __an_detect_kind jv ) )
                                 ( vec_push [( Vec String )] . m cats ( vec_new [String] ) )
+                                ( vec_push [b] . m rest F )
                             } {}
                             : ~ String e2 ( string_new )
                             ? >= ci 0 {
-                                = e2 ( __an_encode_col m ci cn jv names vals learn )
+                                = e2 ( __an_encode_col m ci cn jv names vals ccols cvals learn )
                             } {}
                             ? > ( string_len e2 ) 0 {
                                 = err e2
@@ -782,7 +946,7 @@ $ `stdlib/core/slice.nu`
     ? > ( string_len err ) 0 {
         ^ @ !EncPoint String { F err }
     } {}
-    ^ @ !EncPoint String { T @ EncPoint { names vals } }
+    ^ @ !EncPoint String { T @ EncPoint { names vals ccols cvals } }
 }
 
 // Encode one raw JSON record into named numeric features, updating the
@@ -798,7 +962,8 @@ $ `stdlib/core/slice.nu`
 // the point leaves out would otherwise encode as 0, which after
 // standardisation is however many standard deviations 0 is from the
 // column's mean, and the range guard would then blame a value nobody
-// sent. Owned; empty when the point is complete.
+// sent. A column that is left out of the model is not missed. Owned; empty
+// when the point is complete.
 @ anomaly_missing_cols Meta m Json raw → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
     : i n ( vec_len [String] . m cols )
@@ -811,7 +976,7 @@ $ `stdlib/core/slice.nu`
                     T jv → { = have ! ( json_is_null jv ) }
                     F _ → {}
                 }
-                ? have {} { ( vec_push [String] out ( string_clone c ) ) }
+                ? | have ( __an_col_left_out m k ) {} { ( vec_push [String] out ( string_clone c ) ) }
             }
             F _ → {}
         }
@@ -852,6 +1017,199 @@ $ `stdlib/core/slice.nu`
     ^ ( __an_preprocess m raw F )
 }
 
+// Is feature `k` of `feats`, a category of column `ci` by its name, a number's
+// own that is called the same? Where both are there they stand as their columns
+// do; one alone is the number's.
+@ __an_is_number_feat Meta m ( Vec String ) feats i k i ci → b {
+    : String name ( vec_at [String] feats k )
+    : i num ( __an_col_find m ( string_data name ) )
+    ? < num 0 { ^ F } {}
+    ? != ( __an_kind_at m num ) COL_NUMERIC { ^ F } {}
+    : ~ i j ? < num ci 0 + k 1
+    : i to ? < num ci k ( vec_len [String] feats )
+    ~ < j to {
+        ? ( string_eq ( vec_at [String] feats j ) name ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
+// Where the features from `from` on that are categories of column `ci` end.
+// Both they and the column's list are sorted, and an order made before the list
+// grew has some of it.
+@ __an_block_end Meta m ( Vec String ) feats i ci String prefix i from → i {
+    : ( Vec String ) cats ( vec_at [( Vec String )] . m cats ci )
+    : i nf ( vec_len [String] feats )
+    : i nc ( vec_len [String] cats )
+    : ~ i to from
+    : ~ i k 0
+    ~ & & < to nf < k nc ( string_starts_with ( vec_at [String] feats to ) ( string_data prefix ) ) {
+        : String name ( vec_at [String] feats to )
+        : String cat ( vec_at [String] cats k )
+        ? & == ( string_len name ) + ( string_len prefix ) ( string_len cat ) ( string_ends_with name ( string_data cat ) ) {
+            ? ( __an_is_number_feat m feats to ci ) { ^ to } {}
+            = to + to 1
+        } {}
+        = k + k 1
+    }
+    ^ to
+}
+
+// The blocks of `feats`, the feature order of a model that was stored without
+// them (before 0.37.0), by the names: columns in the metadata's order, each
+// one's categories in theirs. No column of such a model has a rest.
+@ anomaly_blocks_of Meta m ( Vec String ) feats → ( Vec CatBlock ) {
+    : ( Vec CatBlock ) out ( vec_new [CatBlock] )
+    : i nf ( vec_len [String] feats )
+    : i ncol ( vec_len [String] . m cols )
+    : ~ i at 0
+    : ~ i ci 0
+    ~ < ci ncol {
+        ? == ( __an_kind_at m ci ) COL_CATEGORICAL {
+            : String prefix ( __an_feat_name ( string_data ( vec_at [String] . m cols ci ) ) `` )
+            : ~ i from at
+            : ~ i to ( __an_block_end m feats ci prefix from )
+            ~ & == to from < from nf {
+                = from + from 1
+                = to ( __an_block_end m feats ci prefix from )
+            }
+            ? > to from {
+                ( vec_push [CatBlock] out @ CatBlock { ci from to F prefix } )
+                = at to
+            } {}
+        } {}
+        = ci + ci 1
+    }
+    ^ out
+}
+
+@ blocks_to_json ( Vec CatBlock ) blocks → Json {
+    : Json out ( json_arr_new )
+    ~ bl blocks {
+        : Json o ( json_obj_new )
+        ( json_obj_set o `column` ( json_int . bl cb_col ) )
+        ( json_obj_set o `prefix` ( json_str_lit ( string_data . bl cb_prefix ) ) )
+        ( json_obj_set o `from` ( json_int . bl cb_from ) )
+        ( json_obj_set o `to` ( json_int . bl cb_to ) )
+        ( json_obj_set o `rest` ( json_bool . bl cb_rest ) )
+        ( json_arr_push out o )
+    }
+    ^ out
+}
+
+// None where they are no blocks of an order of `nf` features.
+@ blocks_of_json Json j i nf → ?( Vec CatBlock ) {
+    : ( Vec CatBlock ) out ( vec_new [CatBlock] )
+    ? ! ( json_is_arr j ) { ^ @ ?( Vec CatBlock ) { F } } {}
+    : ~ i behind 0
+    : ~ i k 0
+    ~ < k ( json_arr_len j ) {
+        ?? ( json_arr_get j k ) {
+            T o → {
+                : i col ?? ( json_obj_get o `column` ) { T x → ( json_as_int x ) F _ → -1 }
+                : i from ?? ( json_obj_get o `from` ) { T x → ( json_as_int x ) F _ → -1 }
+                : i to ?? ( json_obj_get o `to` ) { T x → ( json_as_int x ) F _ → -1 }
+                : b rest ?? ( json_obj_get o `rest` ) { T x → ( json_as_bool x ) F _ → F }
+                : String prefix ?? ( json_obj_get o `prefix` ) { T x → ( string_from ? ( json_is_str x ) ( json_str_data x ) `` ) F _ → ( string_new ) }
+                ? | | | < col 0 < from behind <= to from > to nf { ^ @ ?( Vec CatBlock ) { F } } {}
+                ( vec_push [CatBlock] out @ CatBlock { col from to rest prefix } )
+                = behind to
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ @ ?( Vec CatBlock ) { T out }
+}
+
+// Where in `p` the text of column `ci` is, or -1. Points list their columns
+// alike, so it is most often at `hint`.
+@ __an_cat_slot EncPoint p i ci i hint → i {
+    : i n ( vec_len [i] . p ccols )
+    ? & < hint n == ( vec_at [i] . p ccols hint ) ci { ^ hint } {}
+    : ~ i k 0
+    ~ < k n {
+        ? == ( vec_at [i] . p ccols k ) ci { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// The features of one text column onto `out`: NaN each where the point has not
+// the column. Returns the feature behind them.
+@ __an_project_cats EncPoint p ( Vec String ) feats CatBlock bl i hint ( Vec f ) out → i {
+    : i slot ( __an_cat_slot p . bl cb_col hint )
+    : f cold ? < slot 0 ( float_nan ) 0.0
+    : ~ i k . bl cb_from
+    ~ < k . bl cb_to { ( vec_push [f] out cold ) = k + k 1 }
+    ? >= slot 0 {
+        : ~ i hot ( __an_block_find feats bl ( string_data ( vec_at [String] . p cvals slot ) ) )
+        ? & < hot 0 . bl cb_rest { = hot - . bl cb_to 1 } {}
+        ? >= hot 0 { ( vec_put [f] out hot 1.0 ) } {}
+    } {}
+    ^ . bl cb_to
+}
+
+// The feature of category `val` in block `bl`, or -1 (the rest's is not asked).
+@ __an_block_find ( Vec String ) feats CatBlock bl s val → i {
+    : String name ( string_clone . bl cb_prefix )
+    ( string_push_str name val )
+    : ~ i lo . bl cb_from
+    : ~ i hi ? . bl cb_rest - . bl cb_to 1 . bl cb_to
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i cmp ( nurl_str_cmp ( string_data ( vec_at [String] feats mid ) ) ( string_data name ) )
+        ? == cmp 0 { ^ mid } {}
+        ? < cmp 0 { = lo + mid 1 } { = hi mid }
+    }
+    ^ -1
+}
+
+// How far out the 1 of a category stands, for the range guard: one entry per
+// feature of `m`'s order, NaN for a feature that is no category's or has no
+// share of its own in `sc`, the scaler of the rows it was trained on.
+//
+// A category on a share p of the rows is 1 there and 0 elsewhere, so its 1 is
+// sqrt((1-p)/p) standard deviations out. That is how rare this one is, and of
+// many that are all as common each is rare: of 17 stations every point would be
+// past four deviations. What is out of the ordinary is a value of a kind that
+// there is little of. So p is the share of the rows whose category is at most
+// twice as common as this one: for one rare category among common ones its own
+// share, for n that are about as common as each other all of the rows.
+@ anomaly_hot_z Meta m Scaler sc → ( Vec f ) {
+    : i nf ( vec_len [String] . m feats )
+    : ( Vec f ) out ( vec_with_cap [f] nf )
+    : ~ i k 0
+    ~ < k nf { ( vec_push [f] out ( float_nan ) ) = k + k 1 }
+    ? != ( vec_len [f] . sc mean ) nf { ^ out } {}
+    : ~ i b 0
+    ~ < b ( vec_len [CatBlock] . m blocks ) {
+        : CatBlock bl ( vec_at [CatBlock] . m blocks b )
+        : ( Vec i ) order ( vec_new [i] )
+        = k . bl cb_from
+        ~ < k . bl cb_to { ( vec_push [i] order k ) = k + k 1 }
+        ( sort_by [i] order \ i x i y → i {
+            : f d - ( vec_at [f] . sc mean x ) ( vec_at [f] . sc mean y )
+            ^ ? < d 0.0 -1 ? > d 0.0 1 - x y
+        } )
+        : i n ( vec_len [i] order )
+        : ~ f share 0.0
+        : ~ i to 0
+        = k 0
+        ~ < k n {
+            : f p ( vec_at [f] . sc mean ( vec_at [i] order k ) )
+            ~ & < to n <= ( vec_at [f] . sc mean ( vec_at [i] order to ) ) * 2.0 p {
+                = share + share ( vec_at [f] . sc mean ( vec_at [i] order to ) )
+                = to + to 1
+            }
+            ? > p 0.0 { ( vec_put [f] out ( vec_at [i] order k ) ? >= share 1.0 0.0 ( float_sqrt / - 1.0 share share ) ) } {}
+            = k + k 1
+        }
+        = b + b 1
+    }
+    ^ out
+}
+
 // Project an encoded point onto an authoritative feature order: features
 // not in `feats` are dropped, and a feature the point does not carry is
 // NaN — "absent", which the scaler turns into 0 (the training mean, the
@@ -859,31 +1217,33 @@ $ `stdlib/core/slice.nu`
 // used to be 0 in RAW units, which after standardisation was however many
 // standard deviations zero lies from the column's mean: a sensor that
 // skipped a tick read as a reading of nothing, the range guard blamed it,
-// and every forest saw a point nobody sent. Owned result.
-@ anomaly_project EncPoint p ( Vec String ) feats → ( Vec f ) {
+// and every forest saw a point nobody sent. A text column's features are 0 but
+// for the one of its category, or of the rest; `blocks` says where they are
+// (CatBlock). Owned result.
+@ anomaly_project EncPoint p ( Vec String ) feats ( Vec CatBlock ) blocks → ( Vec f ) {
     : i nf ( vec_len [String] feats )
     : ( Vec f ) out ( vec_with_cap [f] nf )
-    // A point lists its features as the model met them, the categories of a
-    // column one after another: the next one wanted is nearly always the one
-    // behind the last.
+    : i nb ( vec_len [CatBlock] blocks )
+    : ~ i b 0
+    // A point lists its features as the model met them: the next one wanted is
+    // nearly always the one behind the last.
     : i n ( vec_len [String] . p names )
     : ~ i next 0
     : ~ i k 0
     ~ < k nf {
-        : ~ f x ( float_nan )
-        ?? ( vec_get [String] feats k ) {
-            T fname → {
-                : b there & < next n ( string_eq ( vec_at [String] . p names ? < next n next 0 ) fname )
-                : i at ? there next ( enc_find p ( string_data fname ) )
-                ? >= at 0 {
-                    = next + at 1
-                    ?? ( vec_get [f] . p vals at ) { T v2 → { = x v2 } F _ → {} }
-                } {}
-            }
-            F _ → {}
+        ? & < b nb == k . ( vec_at [CatBlock] blocks b ) cb_from {
+            = k ( __an_project_cats p feats ( vec_at [CatBlock] blocks b ) b out )
+            = b + b 1
+        } {
+            : String fname ( vec_at [String] feats k )
+            : b there & < next n ( string_eq ( vec_at [String] . p names next ) fname )
+            : i at ? there next ( enc_find p ( string_data fname ) )
+            ? >= at 0 {
+                ( vec_push [f] out ( vec_at [f] . p vals at ) )
+                = next + at 1
+            } { ( vec_push [f] out ( float_nan ) ) }
+            = k + k 1
         }
-        ( vec_push [f] out x )
-        = k + k 1
     }
     ^ out
 }
@@ -1290,7 +1650,18 @@ $ `stdlib/core/slice.nu`
     }
     ( json_obj_set o `column_types` types )
     ( json_obj_set o `categories` cats )
+    // The columns that a train has settled, and those of them that have no
+    // feature (the second is for whoever looks why: it is not read back).
+    : ( Vec String ) settled ( vec_new [String] )
+    = k 0
+    ~ < k ncol {
+        ? ( vec_at [b] . m rest k ) { ( vec_push [String] settled ( string_clone ( vec_at [String] . m cols k ) ) ) } {}
+        = k + k 1
+    }
+    ( json_obj_set o `with_rest` ( _an_jarr_of_strs settled ) )
+    ( json_obj_set o `left_out` ( _an_jarr_of_strs ( meta_left_out m ) ) )
     ( json_obj_set o `feature_names` ( _an_jarr_of_strs . m feats ) )
+    ( json_obj_set o `category_blocks` ( blocks_to_json . m blocks ) )
 
     : Json sc ( json_obj_new )
     ( json_obj_set sc `mean` ( _an_jarr_of_floats . m sc_mean ) )
@@ -1362,6 +1733,7 @@ $ `stdlib/core/slice.nu`
     ( json_obj_set o `n_points_seen` ( json_int . m n_seen ) )
     ( json_obj_set o `n_points_stored` ( json_int . m n_stored ) )
     ( json_obj_set o `last_trained_at` ( json_int . m last_trained ) )
+    ( json_obj_set o `last_tried_at` ( json_int . m last_tried ) )
     ( json_obj_set o `last_trained_time` ( json_int . m trained_time ) )
     ( json_obj_set o `tuned_at` ( json_int . m tuned_at ) )
     ( json_obj_set o `max_data_points` ( json_int . m max_points ) )
@@ -1491,6 +1863,7 @@ $ `stdlib/core/slice.nu`
                                 ( vec_push [String] . m cols ( string_from ( string_data c ) ) )
                                 ( vec_push [i] . m kinds kind )
                                 ( vec_push [( Vec String )] . m cats colcats )
+                                ( vec_push [b] . m rest F )
                             }
                         }
                         F _ → {}
@@ -1514,6 +1887,29 @@ $ `stdlib/core/slice.nu`
             }
         }
         F _ → {}
+    }
+    ?? ( json_obj_get j `with_rest` ) {
+        T ra → {
+            ?? ( __an_strs_of_jarr ra ) {
+                T names → {
+                    ~ c names {
+                        : i ci ( __an_col_find m ( string_data c ) )
+                        ? >= ci 0 { ( vec_put [b] . m rest ci T ) } {}
+                    }
+                }
+                F _ → { = ok F }
+            }
+        }
+        F _ → {}
+    }
+    ?? ( json_obj_get j `category_blocks` ) {
+        T ba → {
+            ?? ( blocks_of_json ba ( vec_len [String] . m feats ) ) {
+                T got → { = . m blocks got }
+                F _ → { = ok F }
+            }
+        }
+        F _ → { = . m blocks ( anomaly_blocks_of m . m feats ) }
     }
 
     // Scaler (mean and std must be present together and equal length).
@@ -1639,6 +2035,7 @@ $ `stdlib/core/slice.nu`
 
     = . m n_seen ( _an_jint j `n_points_seen` 0 )
     = . m last_trained ( _an_jint j `last_trained_at` 0 )
+    = . m last_tried ( _an_jint j `last_tried_at` 0 )
     = . m trained_time ( _an_jint j `last_trained_time` 0 )
     = . m tuned_at ( _an_jint j `tuned_at` 0 )
     = . m max_points ( _an_jint j `max_data_points` ANOM_MAX_POINTS )

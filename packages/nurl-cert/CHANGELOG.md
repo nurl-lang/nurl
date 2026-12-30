@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.33.13] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2136) where a value that holds a slice, a bit reader say, is handed to a function that writes numbers through another slice with `slice_put`. The stub of `slice_put` said that it changes something through a borrow, and a function that calls one that does takes no value that holds a view. A number written over a number ends nothing, and the stub says so now. The term does not show that write, so in such a program the element of a loop is any number, as one read out of a `Vec` is. `image` was refused for it.
+- **A correct program was refused** (AGORA-2151) where one `Vec` of numbers is handed twice to a function that only writes numbers in it (`copy v 4 v 0`, with `vec_put`). A parameter that a function changes at all was one that may end whatever views it. Where every line that changes it writes a number over a number (`vec_put`, `vec_set`, or a call of a function that does no more), it is read only now, as A2 sees it: the buffer neither moves nor ends. One that a line grows or cuts is as before. `objdet` and `video` were refused for it.
+- **A correct program was refused** (AGORA-2154) where a function hands back an element of a `Vec` in a field of its struct parameter (`^ ( vec_get . t segs k )`). It lies inside the elements, and the signature says so now where the struct names the element's type nowhere else.
+
+## [0.33.11] — 2026-12-30
+
+### Changed
+
+- **The destructor of a counted handle is followed** (AGORA-2156): `Shared_drop__T`, `Arc_drop__T`, `Box_drop__T`. It takes the handle's one pointer for a number, which the walk of owners does not follow, so the handle was a value that leaks. Every path of the function that lets the block go is read by itself now: the share goes once, or there is no block; the last one moves each owner out of the block, frees it once and names it no more; one that is not the last touches nothing; and nothing that may panic runs while a share is owed. Of 323 programs, 2,149 more functions are `validated`, and none fewer; and the releases in `rcbox_release__T` are no longer among the `assumed:` ones.
+
 ## [0.33.10] — 2026-12-30
 
 ### Fixed

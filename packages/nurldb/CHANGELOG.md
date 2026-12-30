@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.3] — 2026-12-30
+
+### Fixed
+
+- **An error on a row of a parallel aggregate ended the server**: `SELECT SUM(1 / d) FROM t` with a `d` of 0. Its threads had no `recover` around them. The statement fails now, as `SELECT 1 / d FROM t` did.
+- **A `CREATE INDEX` that failed kept the table locked**, and whoever wrote to it next waited for ever: a `UNIQUE` index over duplicates, or an index over a text of more than 1 024 bytes. It is rolled back.
+- **A statement with a long chain or deep nesting ended the server**, some 20 000 `OR`, `+` or parentheses. A chain may be as long as it likes: conditions joined by `AND` and `OR` are made into a tree whose depth is the logarithm of their number, and asked in the same order; `a + b + …` and `a || b || …` are calculated in a loop. Parentheses, `NOT`, signs and lists nest 1 000 deep, and more is an error.
+- A `CREATE TABLE` whose `PRIMARY KEY` names no column of it makes no table. It made one without a key, and said that it had failed.
+
+### Performance
+
+- `a || b || …` takes time in proportion to the text it makes, where it copied the text for each part.
+
 ## [0.4.2] — 2026-12-30
 
 ### Performance
