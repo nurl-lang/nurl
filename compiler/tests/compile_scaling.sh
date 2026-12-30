@@ -199,12 +199,18 @@ counts() {
     # (a kind that `gen` does not know is an empty program, and linear)
     [ "$(wc -c < "$WORK/$1_$2.nu")" -ge 500 ] || { echo "no such shape: $1" >&2; return; }
     rm -f "$WORK/count"
-    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout 60 env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
-        echo "compile failed:" >&2; head -5 "$WORK/err" >&2; return
+    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" timeout "$LIMIT_S" env LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
+        local rc=$?
+        if [ "$rc" = 124 ]; then echo "$1 $2: nurlc was stopped after $LIMIT_S s (COMPILE_SCALING_LIMIT)" >&2; return; fi
+        echo "compile failed (exit $rc):" >&2; head -5 "$WORK/err" >&2; return
     }
     echo "$(cat "$WORK/count") $(sed -n 's/^engops: state words \([0-9]*\)$/\1/p' "$WORK/err") $(sed -n 's/^engops: loans asked \([0-9]*\)$/\1/p' "$WORK/err")"
 }
 
+# (What is counted does not depend on the clock: this only ends a compile that
+# would not end. It takes a second or so alone, and shares a runner with thirty
+# other checks.)
+LIMIT_S="${COMPILE_SCALING_LIMIT:-300}"
 N=250
 LINEAR=440   # ratio × 100
 LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk n log n

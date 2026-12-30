@@ -67,16 +67,16 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # A Lean run of the parallel passes is capped at FMODEL_MEM MB. One past
 # it stops with Lean's "excessive memory consumption" and is run again
 # after its pass, one at a time and with no cap: its verdict is the
-# uncapped run's. (A recursive model's kernel check takes ~10 GB, and any
+# uncapped run's. (An equation is not: the cap bounds it as its time does.) (A recursive model's kernel check takes ~10 GB, and any
 # check ~2 GB: four of the first are more than a CI runner has.) Default:
 # two thirds of the available memory over JOBS, and JOBS lowered until
-# each run has 2560 MB; FMODEL_MEM=0: no cap.
+# each run has 3072 MB, which an equation takes; FMODEL_MEM=0: no cap.
 if [ -z "${FMODEL_MEM:-}" ]; then
     FMODEL_MEM=0
     avail=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null)
     if [ -n "$avail" ] && [ "$JOBS" -gt 1 ] 2>/dev/null; then
         budget=$(( avail * 2 / 3 ))
-        [ $(( budget / JOBS )) -lt 2560 ] && JOBS=$(( budget / 2560 ))
+        [ $(( budget / JOBS )) -lt 3072 ] && JOBS=$(( budget / 3072 ))
         [ "$JOBS" -ge 1 ] || JOBS=1
         [ "$JOBS" -gt 1 ] && FMODEL_MEM=$(( budget / JOBS ))
     fi
@@ -213,9 +213,10 @@ prep() {
         echo "st=genbad; pp_n=$pp_n; pp_fail=$pp_fail" > "$V"; return
     fi
     gen_ms=$(( ($(date +%s%N) - g0) / 1000000 ))
-    # the file without its per-function equations: the program's model and
-    # model_main_eq; each equation is checked on its own in pass B
-    awk '/^-- fmodel: equation /{skip=1} /^end Prog$/{skip=0} !skip' "$TMP/$k.full.lean" > "$TMP/$k.lean"
+    # the file without its per-function equations, their tactics and Lean's
+    # elaborator: the program's model and model_main_eq; each equation is
+    # checked on its own in pass B
+    awk '/^import Lean$/{next} /^-- fmodel: the tactics of the equations$/{skip=1} /^end Prog$/{skip=0} !skip' "$TMP/$k.full.lean" > "$TMP/$k.lean"
     # F.defined: main's run ends, and not with a panic. Checked in the
     # same Lean run as model_main_eq (it rewrites with it, so a file of its
     # own would check the model a second time); each theorem's axioms are
@@ -287,14 +288,15 @@ task() {
         echo "$rc" > "$R" ;;
     eq)
         local fname="$3" e0; R="$TMP/t/$b.eq.$fname"
-        # (with the blocks before it: a function's proof uses the lemmas
-        # of the functions it calls, whose blocks come first)
-        { strip_main_eq "$TMP/$b.lean" | sed '/^end Prog$/d'
-          awk -v f="$fname" '/^end Prog$/ {exit} /^-- fmodel: equation / {if (mine) exit; on=1; if ($0 == "-- fmodel: equation " f) mine=1} on {print}' "$TMP/$b.full.lean"
+        # (with the tactics and the blocks before it: a function's proof uses
+        # the lemmas of the functions it calls, whose blocks come first)
+        { echo "import Lean"; strip_main_eq "$TMP/$b.lean" | sed '/^end Prog$/d'
+          awk -v f="$fname" '/^end Prog$/ {exit} /^-- fmodel: the tactics of the equations$/ {on=1} /^-- fmodel: equation / {if (mine) exit; if ($0 == "-- fmodel: equation " f) mine=1} on {print}' "$TMP/$b.full.lean"
           echo "end Prog"; } > "$TMP/$b.eq.$fname.lean"
         e0=$(date +%s%N)
         check_thm "$TMP/$b.eq.$fname.lean" "Prog.model_${fname}_eq"; rc=$?
-        if [ "$rc" = 99 ]; then echo "$*" >> "$TMP/retry"; return; fi
+        # (one past the memory cap is past a bound, as one past its time is:
+        # an equation is reported, not gated)
         if [ "$rc" = 0 ]; then
             echo "ok $(( ($(date +%s%N) - e0) / 1000000 ))" > "$R"
         else
@@ -342,7 +344,9 @@ for i in "${!files[@]}"; do
     [ "$st" = proved ] || continue
     {
         echo "$chk_ms differ $b"
-        for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do echo "$chk_ms eq $b $fname"; done
+        # (an equation takes up to FMODEL_EQ_TIMEOUT, whatever its program's
+        # check took: before every other check)
+        for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do echo "$((chk_ms + 1000000)) eq $b $fname"; done
         # the selftest's four kinds of mutation, each tried on each of the
         # first occurrences of its kind (up to four)
         for kind in operator constant branch loop; do

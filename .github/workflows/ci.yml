@@ -67,14 +67,14 @@ jobs:
       actions: write
     outputs:
       # `md`: Markdown outside changes/, webdocs/ and formal/ changed. A
-      # change that is nothing but such Markdown runs only the two gate
+      # change that is nothing but such Markdown runs only the gate
       # jobs: they hold every check that reads a .md file (the doc examples
       # compile, nurlapi's and nurl-mcp's docs tools, the protobuf doc
       # examples, the generated COMPILER_INTERNALS appendix). The corpus,
       # FreeBSD, the sanitizers and the unikernel jobs read no Markdown.
       # That is about 24 job-minutes instead of 123. A change of packages
       # alone that nothing outside packages/ uses (tools/ci_package_only.py)
-      # runs the same two: they compile the packages, the others none of them.
+      # runs the same: they compile the packages, the others none of them.
       code: ${{ github.event_name == 'merge_group' && steps.group.outputs.code || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'false' || steps.code.outputs.code }}
       md: ${{ github.event_name == 'merge_group' && steps.group.outputs.md || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'true' || steps.md.outputs.md }}
       webdocs: ${{ github.event_name == 'merge_group' && 'true' || steps.queued.outputs.tested == 'true' && 'false' || steps.filter.outputs.webdocs }}
@@ -273,7 +273,7 @@ jobs:
             { echo code=false; echo md=true; } >> "$GITHUB_OUTPUT"
           elif python3 tools/tests/test_ci_package_only.py &&
                [ "$(python3 tools/ci_package_only.py --base "$BASE" --list-used)" = true ]; then
-            echo "::notice::packages alone, used by nothing outside packages/: the two gate jobs run"
+            echo "::notice::packages alone, used by nothing outside packages/: the gate jobs run"
             { echo code=false; echo md=true; } >> "$GITHUB_OUTPUT"
           else
             { echo code=true; echo md=false; } >> "$GITHUB_OUTPUT"
@@ -601,33 +601,27 @@ jobs:
       - name: Compile and link the whole runtime against msvcrt
         run: ./tools/check_mingw_cross.sh
 
-  # build-test is split in jobs that run at once (Agora #251, part 2): as
-  # one job it ran 34 min p50 and was CI's critical path. build-corpus is
-  # ./build.sh itself (the bootstrap fixed point and the test corpus);
-  # build-probes, build-gates and build-gates-2 build the toolchain with
-  # --no-tests (2.7 min) and run every gate that used to follow it.
+  # build-test is split in jobs that run at once (Agora #251, part 2).
+  # build-corpus is ./build.sh itself (the bootstrap fixed point and the test
+  # corpus, in two shards). The gate jobs (build-probes, -matrices, -gates,
+  # -packages, -gates-2, -protocols) build the toolchain with --quick, a
+  # minute and a half, and take the gates between them: some seven minutes
+  # each. A new gate goes to the job with the most room.
   # The required check keeps its name: `build-test` below is that check,
   # and it passes only when all of its parts did.
   build-corpus:
-    name: "build + bootstrap fixed point + test corpus (build.sh)"
+    name: "build + bootstrap fixed point + test corpus (build.sh, shard ${{ matrix.shard }}/2)"
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # 20, not 15. The job was measured at 13m28s before the two
-    # diagnostic gates below joined it, and the first run with them was
-    # cancelled at 15m03s — in the h2spec gate, long after the new steps
-    # had passed. A cancelled run reads as infrastructure trouble rather
-    # than as a gate saying no, which is the worst failure mode a gate
-    # can have, so the budget moves rather than the coverage. Watch this
-    # number: the job grows with the corpus, and the next thing added
-    # here should come with a measurement, not a hope.
-    # 30, not 20: by v0.67.0 the job ran 15–19 min (18m36s on #1143) and
-    # a rerun was cancelled at exactly 20:00 in the nurl-cov gate.
-    # 45, not 30: on 2026-10-29 it passed in 28m53s (run 3047) and was then
-    # cancelled at 30:00 on #1294 and on main's push run 3049, both in
-    # the network-deadline gate with every earlier step green. The hole
-    # corpus and the test corpus grew by about 100 entries that day.
-    timeout-minutes: 45
+    timeout-minutes: 30
+    # Shard 1 is build.sh itself: the compiler as it is shipped, the checks
+    # beside the corpus, and half of the corpus. Shard 2 runs the rest
+    # with the --quick build's compiler, the same program linked from parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     container:
       # containers/ci/Dockerfile — clang/llvm, the FFI dev libraries,
       # qemu + grub for the unikernel gates, gdb, zstd, and zig at
@@ -652,7 +646,18 @@ jobs:
         # TESTS PASSED" only when the bootstrap fixed point holds
         # AND the test corpus baseline matches. Any failure surfaces
         # the relevant diff so we don't need extra grep here.
+        if: matrix.shard == 1
+        env:
+          NURL_TEST_SHARD: 1/3
         run: ./build.sh
+
+      - name: The rest of the corpus
+        if: matrix.shard == 2
+        run: |
+          ./build.sh --no-tests --quick
+          rc=0
+          for part in 2/3 3/3; do NURL_TEST_SHARD="$part" ./compiler/tests/run_tests.sh || rc=1; done
+          exit "$rc"
 
       - name: Named types defined before they are parameters (LLVM 23)
         # LLVM 18 resolves a forward reference to a named struct anywhere
@@ -661,17 +666,17 @@ jobs:
         # for function argument"). Checks every module the corpus just
         # emitted and names the rule, rather than leaving the reader a
         # parser error from whichever clang a user has.
-        run: python3 tools/check_ir_type_order.py "$(ls -td build/tests/run.* | head -1)"/*.ll
+        run: python3 tools/check_ir_type_order.py build/tests/run.*/*.ll
 
       - name: Retain complete build logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: build-logs
+          name: build-logs-${{ matrix.shard }}
           path: build/logs/
 
   build-probes:
-    name: "build gates: ownership probes, thread races"
+    name: "build gates: ownership probes"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -708,6 +713,35 @@ jobs:
         # status is the number that still compile and fault. Measured at
         # 19 s for the 129 probes of the pre-production hardening.
         run: ./tools/fuzz/holes/check.sh
+
+      - name: Every hole listed as open still is one
+        # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from
+        # the notes there. A change that closes a hole deletes its note and
+        # its program; this names the ones it forgot (7 s for 67 programs).
+        run: ./tools/fuzz/holes/open_check.sh
+
+  build-matrices:
+    name: "build gates: ownership matrices, thread races"
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      # The CI image (containers/ci/Dockerfile), as build-corpus says.
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        run: clang --version | head -1
+
+      - name: Build the toolchain (the corpus runs in build-corpus)
+        run: ./build.sh --no-tests --quick
 
       - name: Values of every type stored, replaced, read back and handed on (typematrix, sanitized)
         # tools/fuzz/typematrix.py's `own` contexts: right programs, each
@@ -765,12 +799,6 @@ jobs:
           echo "seed $SEED, base $base"
           python3 tools/fuzz/ownmatrix.py --count 20000 --seed "$SEED" --base "$base"
 
-      - name: Every hole listed as open still is one
-        # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from
-        # the notes there. A change that closes a hole deletes its note and
-        # its program; this names the ones it forgot (7 s for 67 programs).
-        run: ./tools/fuzz/holes/open_check.sh
-
       - name: Threads and fibers under ThreadSanitizer
         # Twelve corpus programs over the scheduler, channels, locks, the
         # netpoller and a TLS + HTTP/3 pair: no data race in the runtime, in
@@ -780,7 +808,7 @@ jobs:
         run: ./tools/tsan_gate.sh
 
   build-gates:
-    name: "build gates: controls, library, packaging"
+    name: "build gates: controls, input and output, runtime"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -914,43 +942,6 @@ jobs:
         # generic monomorphs) survive. Costs ~1 s.
         run: ./tools/dcegate.sh
 
-      - name: examples corpus frontend gate
-        # Frontend-compiles every examples/ + bench/ + duo/ program.
-        # Examples have rotted silently twice (immutability-migration
-        # misses in gameboy + c64) because nothing compiled them on
-        # PR; this catches parse/type/import regressions without
-        # linking or running anything.
-        run: ./tools/check_examples.sh
-
-      - name: documentation examples compile
-        # Every ```nurl block in docs/*.md, docs/stdlib/*.md, README.md
-        # and the package READMEs, wrapped into a program and run through
-        # `nurlc --check`; a block annotated expect-error must be rejected
-        # with that diagnostic, so the docs and the messages they quote
-        # cannot drift apart. MEMORY.md §2.11 had sat uncompilable (no vec
-        # import) because nothing compiled it. The controls prove the
-        # wrapping and the annotations.
-        run: |
-          ./tools/check_doc_examples.sh
-          python3 tools/tests/test_doc_examples.py
-
-      - name: every stdlib function compiles (--no-dce)
-        # A library function with no raw memory in it is safe code,
-        # checked as a program's function is (AGORA-1114). A program
-        # compiles only the library functions it reaches, and so does the
-        # corpus: this compiles every function of every library file, so
-        # a library function the tests never call that breaks a rule is
-        # refused here, not in the first program that calls it.
-        run: ./tools/stdlib_eager.sh
-
-      - name: stdlib symbol-collision gate
-        # NURL's flat namespace makes two stdlib modules that define the
-        # same top-level @ name collide when a program imports both (link
-        # error, or a silent link-order-dependent pick — the __u32 /
-        # __free_str_vec class). Assert every stdlib @-function name is
-        # globally unique.
-        run: ./tools/check_stdlib_symbols.sh
-
       - name: a program that speaks HTTP brings no telemetry along
         run: python3 tools/check_plain_http.py
 
@@ -1083,6 +1074,29 @@ jobs:
           git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}" || true
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
+  build-packages:
+    name: "build gates: packages compile, paths"
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      # The CI image (containers/ci/Dockerfile), as build-corpus says.
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        run: clang --version | head -1
+
+      - name: Build the toolchain (the corpus runs in build-corpus)
+        run: ./build.sh --no-tests --quick
+
       - name: package imports resolve once installed (no packages/… self-imports, every deps/ import declared, every requirement met by the tree)
         # In this repo every build runs from the root, so a
         # `$ \`packages/<name>/src/x.nu\`` import resolves and every test
@@ -1145,7 +1159,7 @@ jobs:
         run: ./tools/check_windows_paths.sh
 
   build-gates-2:
-    name: "build gates: formatting, diagnostics, tooling, protocols, codecs, coverage"
+    name: "build gates: formatting, diagnostics, tooling, coverage"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1259,43 +1273,6 @@ jobs:
         # probe table, stdlib names resolve, nothing is left in $TMPDIR.
         run: ./packages/nurl-mcp/tests/stdio_test.sh
 
-      - name: nproxy response cache, RFC 9111 conformance (ported cache-tests.fyi subset)
-        # Builds nproxy and a scripted origin with build/nurlc and runs
-        # every case through a cached location at once (a few seconds
-        # after the two builds). A case outside the deviation and
-        # known-bug tables at the top of the script fails the step, and
-        # so does a listed one that passes now (the table goes stale).
-        timeout-minutes: 5
-        run: ./packages/nproxy/tests/cache_conformance.sh
-
-      - name: Install pebble 2.10.3 (Let's Encrypt's test ACME CA)
-        # Pinned release binaries and the repository's test certificates
-        # at the same tag, checksum-verified. (The archives store the
-        # binaries without the execute bit: `install -m 0755`.)
-        run: |
-          P=/tmp/pebble && mkdir -p "$P/certs/localhost"
-          R=https://github.com/letsencrypt/pebble
-          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/pebble.tgz "$R/releases/download/v2.10.3/pebble-linux-amd64.tar.gz"
-          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/challtestsrv.tgz "$R/releases/download/v2.10.3/pebble-challtestsrv-linux-amd64.tar.gz"
-          for f in pebble.minica.pem localhost/cert.pem localhost/key.pem; do
-            curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o "$P/certs/$f" "https://raw.githubusercontent.com/letsencrypt/pebble/v2.10.3/test/certs/$f"
-          done
-          printf '%s\n' \
-            "7e33cf3e426b67e9e647c44e8cc91683caa8ab331f7a99e5e27fcee291c4c7e2  /tmp/pebble.tgz" \
-            "00b2c5ef525cd8ad56cda898a7cac6169a10b0fd3f2a7456fe0cec92e7b36cb6  /tmp/challtestsrv.tgz" \
-            "0c502e52627ff7de972c7e9e065640103b4589b4e2d23d3fcf21bef1e3c8c67c  $P/certs/pebble.minica.pem" \
-            "c87fb918d9bac8db11aa54493b5f0cf6e0725a3fe73f617d1c64737e1ab4caf9  $P/certs/localhost/cert.pem" \
-            "0977979255b0e0721c17335c056b627f66a43cf56e5a52f3cda81fb111ecf00e  $P/certs/localhost/key.pem" | sha256sum -c -
-          tar -xzf /tmp/pebble.tgz -C /tmp && install -m 0755 /tmp/pebble-linux-amd64/linux/amd64/pebble "$P/pebble"
-          tar -xzf /tmp/challtestsrv.tgz -C /tmp && install -m 0755 /tmp/pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv "$P/pebble-challtestsrv"
-
-      - name: nproxy certificates from an ACME CA (against pebble)
-        # A tls_acme server's certificate issued over http-01 for two
-        # names, served, renewed by the same process when due (30-second
-        # certificates), and kept across a restart (AGORA-1228).
-        timeout-minutes: 5
-        run: PEBBLE_DIR=/tmp/pebble ./packages/nproxy/tests/acme_test.sh
-
       - name: playground MCP end to end (native builds)
         # nurlapi built from this checkout, run against the repo's own
         # compiler/stdlib/docs, and driven over REST and /mcp: the
@@ -1347,6 +1324,138 @@ jobs:
       # Skips itself where perf cannot count instructions.
       - name: safe Vec access at raw-pointer cost
         run: ./tools/vec_parity.sh
+
+      - name: DWARF debug-info gate
+        # The plain corpus never builds with --debug, so it can't catch a
+        # broken !DI emission. This builds the --debug regression
+        # (dwarf_closure_drop, the -O2 inliner crash) plus the gdb
+        # behavioural checks; gdb makes the source-level asserts run too.
+        run: ./tools/dwarf_test.sh
+
+      - name: NURL line and branch coverage
+        # Assert real counts, including missed branches and accumulated runs;
+        # accepting --coverage or merely linking is not evidence of coverage.
+        run: python3 tools/tests/test_driver_coverage.py
+
+      - name: Template line coverage (minimum 96.3%)
+        # Initial baseline: 747/776 lines. Reuse this job's toolchain;
+        # nurl-cov rebuilds the three tests at -O0 with --no-dce.
+        timeout-minutes: 2
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+          NURL_CC: ${{ github.workspace }}/nurl.sh
+        run: |
+          cd packages/nurl-cov
+          ../../nurl.sh -O0 src/main.nu ../../build/nurl-cov
+          cd ../template
+          ../../build/nurl-cov run --work ../../build/template-coverage \
+            --no-color --fail-under 96.3 --html ../../build/template-coverage.html
+
+      - name: Retain template coverage report
+        if: ${{ !cancelled() && hashFiles('build/template-coverage.html') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: template-coverage
+          path: build/template-coverage.html
+          retention-days: 7
+          if-no-files-found: error
+
+  build-protocols:
+    name: "build gates: the library and the examples compile, protocols, codecs"
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      # The CI image (containers/ci/Dockerfile), as build-corpus says.
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        run: clang --version | head -1
+
+      - name: Build the toolchain (the corpus runs in build-corpus)
+        run: ./build.sh --no-tests --quick
+
+      - name: examples corpus frontend gate
+        # Frontend-compiles every examples/ + bench/ + duo/ program.
+        # Examples have rotted silently twice (immutability-migration
+        # misses in gameboy + c64) because nothing compiled them on
+        # PR; this catches parse/type/import regressions without
+        # linking or running anything.
+        run: ./tools/check_examples.sh
+
+      - name: documentation examples compile
+        # Every ```nurl block in docs/*.md, docs/stdlib/*.md, README.md
+        # and the package READMEs, wrapped into a program and run through
+        # `nurlc --check`; a block annotated expect-error must be rejected
+        # with that diagnostic, so the docs and the messages they quote
+        # cannot drift apart. MEMORY.md §2.11 had sat uncompilable (no vec
+        # import) because nothing compiled it. The controls prove the
+        # wrapping and the annotations.
+        run: |
+          ./tools/check_doc_examples.sh
+          python3 tools/tests/test_doc_examples.py
+
+      - name: every stdlib function compiles (--no-dce)
+        # A library function with no raw memory in it is safe code,
+        # checked as a program's function is (AGORA-1114). A program
+        # compiles only the library functions it reaches, and so does the
+        # corpus: this compiles every function of every library file, so
+        # a library function the tests never call that breaks a rule is
+        # refused here, not in the first program that calls it.
+        run: ./tools/stdlib_eager.sh
+
+      - name: stdlib symbol-collision gate
+        # NURL's flat namespace makes two stdlib modules that define the
+        # same top-level @ name collide when a program imports both (link
+        # error, or a silent link-order-dependent pick — the __u32 /
+        # __free_str_vec class). Assert every stdlib @-function name is
+        # globally unique.
+        run: ./tools/check_stdlib_symbols.sh
+
+      - name: nproxy response cache, RFC 9111 conformance (ported cache-tests.fyi subset)
+        # Builds nproxy and a scripted origin with build/nurlc and runs
+        # every case through a cached location at once (a few seconds
+        # after the two builds). A case outside the deviation and
+        # known-bug tables at the top of the script fails the step, and
+        # so does a listed one that passes now (the table goes stale).
+        timeout-minutes: 5
+        run: ./packages/nproxy/tests/cache_conformance.sh
+
+      - name: Install pebble 2.10.3 (Let's Encrypt's test ACME CA)
+        # Pinned release binaries and the repository's test certificates
+        # at the same tag, checksum-verified. (The archives store the
+        # binaries without the execute bit: `install -m 0755`.)
+        run: |
+          P=/tmp/pebble && mkdir -p "$P/certs/localhost"
+          R=https://github.com/letsencrypt/pebble
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/pebble.tgz "$R/releases/download/v2.10.3/pebble-linux-amd64.tar.gz"
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/challtestsrv.tgz "$R/releases/download/v2.10.3/pebble-challtestsrv-linux-amd64.tar.gz"
+          for f in pebble.minica.pem localhost/cert.pem localhost/key.pem; do
+            curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o "$P/certs/$f" "https://raw.githubusercontent.com/letsencrypt/pebble/v2.10.3/test/certs/$f"
+          done
+          printf '%s\n' \
+            "7e33cf3e426b67e9e647c44e8cc91683caa8ab331f7a99e5e27fcee291c4c7e2  /tmp/pebble.tgz" \
+            "00b2c5ef525cd8ad56cda898a7cac6169a10b0fd3f2a7456fe0cec92e7b36cb6  /tmp/challtestsrv.tgz" \
+            "0c502e52627ff7de972c7e9e065640103b4589b4e2d23d3fcf21bef1e3c8c67c  $P/certs/pebble.minica.pem" \
+            "c87fb918d9bac8db11aa54493b5f0cf6e0725a3fe73f617d1c64737e1ab4caf9  $P/certs/localhost/cert.pem" \
+            "0977979255b0e0721c17335c056b627f66a43cf56e5a52f3cda81fb111ecf00e  $P/certs/localhost/key.pem" | sha256sum -c -
+          tar -xzf /tmp/pebble.tgz -C /tmp && install -m 0755 /tmp/pebble-linux-amd64/linux/amd64/pebble "$P/pebble"
+          tar -xzf /tmp/challtestsrv.tgz -C /tmp && install -m 0755 /tmp/pebble-challtestsrv-linux-amd64/linux/amd64/pebble-challtestsrv "$P/pebble-challtestsrv"
+
+      - name: nproxy certificates from an ACME CA (against pebble)
+        # A tls_acme server's certificate issued over http-01 for two
+        # names, served, renewed by the same process when due (30-second
+        # certificates), and kept across a restart (AGORA-1228).
+        timeout-minutes: 5
+        run: PEBBLE_DIR=/tmp/pebble ./packages/nproxy/tests/acme_test.sh
 
       - name: CRC-32 gate (two code paths, one answer)
         # std/deflate computes CRC-32 bitwise below 512 bytes and with a
@@ -1469,48 +1578,13 @@ jobs:
           python3 -m pip install --quiet --target /tmp/w3c-trace aiohttp==3.14.5
           PYTHONPATH=/tmp/w3c-trace ./tools/w3c_trace_gate.sh
 
-      - name: DWARF debug-info gate
-        # The plain corpus never builds with --debug, so it can't catch a
-        # broken !DI emission. This builds the --debug regression
-        # (dwarf_closure_drop, the -O2 inliner crash) plus the gdb
-        # behavioural checks; gdb makes the source-level asserts run too.
-        run: ./tools/dwarf_test.sh
-
-      - name: NURL line and branch coverage
-        # Assert real counts, including missed branches and accumulated runs;
-        # accepting --coverage or merely linking is not evidence of coverage.
-        run: python3 tools/tests/test_driver_coverage.py
-
-      - name: Template line coverage (minimum 96.3%)
-        # Initial baseline: 747/776 lines. Reuse this job's toolchain;
-        # nurl-cov rebuilds the three tests at -O0 with --no-dce.
-        timeout-minutes: 2
-        env:
-          NURL_STDLIB: ${{ github.workspace }}
-          NURL_CC: ${{ github.workspace }}/nurl.sh
-        run: |
-          cd packages/nurl-cov
-          ../../nurl.sh -O0 src/main.nu ../../build/nurl-cov
-          cd ../template
-          ../../build/nurl-cov run --work ../../build/template-coverage \
-            --no-color --fail-under 96.3 --html ../../build/template-coverage.html
-
-      - name: Retain template coverage report
-        if: ${{ !cancelled() && hashFiles('build/template-coverage.html') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: template-coverage
-          path: build/template-coverage.html
-          retention-days: 7
-          if-no-files-found: error
-
   build-test:
     name: build + bootstrap fixed point + test corpus
-    needs: [changes, build-corpus, build-probes, build-gates, build-gates-2, build-failure-controls, pr-reverts, arc-race, runner-controls]
+    needs: [changes, build-corpus, build-probes, build-matrices, build-gates, build-packages, build-gates-2, build-protocols, build-failure-controls, pr-reverts, arc-race, runner-controls]
     # Skipped exactly when its parts are (a docs-only change), so the
     # required check reads as satisfied then, as before. Otherwise it waits
     # for all of them and fails unless every one succeeded. A Markdown-only
-    # change runs the three gate jobs and no corpus: the gates must pass.
+    # change runs the gate jobs and no corpus: the gates must pass.
     # A pull request that undoes a commit of main (pr-reverts) fails here
     # whatever its paths: this is the check the queue requires.
     if: ${{ always() && (needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true' || needs.pr-reverts.result == 'failure') }}
@@ -1521,8 +1595,11 @@ jobs:
         env:
           CORPUS: ${{ needs.build-corpus.result }}
           PROBES: ${{ needs.build-probes.result }}
+          MATRICES: ${{ needs.build-matrices.result }}
           GATES: ${{ needs.build-gates.result }}
+          PACKAGES: ${{ needs.build-packages.result }}
           GATES2: ${{ needs.build-gates-2.result }}
+          PROTOCOLS: ${{ needs.build-protocols.result }}
           REVERTS: ${{ needs.pr-reverts.result }}
           ARC: ${{ needs.arc-race.result }}
           RUNNER: ${{ needs.runner-controls.result }}
@@ -1530,31 +1607,28 @@ jobs:
           FAULTS_APPLY: ${{ needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.buildscript == 'true') }}
           CODE: ${{ needs.changes.outputs.code }}
         run: |
-          echo "build-corpus=$CORPUS build-probes=$PROBES build-gates=$GATES build-gates-2=$GATES2 pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE"
+          echo "build-corpus=$CORPUS build-probes=$PROBES build-matrices=$MATRICES build-gates=$GATES build-packages=$PACKAGES build-gates-2=$GATES2 build-protocols=$PROTOCOLS pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE"
           # pr-reverts runs on a pull request only; anywhere else it is skipped.
           [ "$REVERTS" = success ] || [ "$REVERTS" = skipped ] || exit 1
-          [ "$PROBES" = success ] && [ "$GATES" = success ] && [ "$GATES2" = success ] || exit 1
+          for g in "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = success ] || exit 1; done
           if [ "$FAULTS_APPLY" = true ]; then [ "$FAULTS" = success ]; else [ "$FAULTS" = skipped ]; fi || exit 1
           # (runner-controls holds the check that no two corpus programs bind
           # one fixed port: a clash the corpus run may not happen to hit)
           if [ "$CODE" = true ]; then [ "$CORPUS" = success ] && [ "$ARC" = success ] && [ "$RUNNER" = success ]; else [ "$CORPUS" = skipped ]; fi
 
   unikernel-nolibc:
-    name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/2)"
+    name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Two round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
-    # corpus has). One job took 18.6 min against a 20 min limit, the
-    # longest path of the merge queue. Under load it ran past the limit
-    # and was cancelled in every group of 2026-11-01's queue, where a
-    # cancelled non-required job blocks nothing and so went unseen.
-    # Halved, each shard has room, and the queue's critical path is
-    # shorter. The unit gates run once, in shard 1.
+    # Round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
+    # corpus has), each far from the limit: a job that is not required and
+    # runs into it is cancelled, blocks nothing and goes unseen. The unit
+    # gates run once, in shard 1.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     timeout-minutes: 20
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
@@ -1595,7 +1669,7 @@ jobs:
         # that has not been done or, for the third-party libraries a
         # unikernel never links, work that never will be.
         env:
-          NOLIBC_SHARD: ${{ matrix.shard }}/2
+          NOLIBC_SHARD: ${{ matrix.shard }}/3
         run: ./unikernel/run_nolibc_tests.sh
 
       - name: Fetch cloud-hypervisor (the other PVH loader)
@@ -1754,20 +1828,20 @@ jobs:
         run: ./tools/nurlpkg/test-sim.sh
 
   freebsd:
-    name: "FreeBSD in a VM (shard ${{ matrix.shard }}/2)"
+    name: "FreeBSD in a VM (shard ${{ matrix.shard }}/4)"
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
-      # Both halves are worth reading on the same push.
+      # Every shard is worth reading on the same push.
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    # Each shard builds, checks the fixed point and runs half of the corpus
-    # (NURL_TEST_SHARD). In one VM the corpus alone took 16 of the job's 26
-    # minutes, the queue's longest path. `freebsd-result` is the required
-    # check over the two.
+        shard: [1, 2, 3, 4]
+    # Shard 1 is build.sh as it is shipped, with the checks beside the
+    # corpus, and a thirteenth of the corpus; the others build with --quick and
+    # take four thirteenths each (NURL_TEST_SHARD). `freebsd-result` is the
+    # required check over them.
     # GitHub has no native FreeBSD runners, so run a real FreeBSD VM inside
     # the Linux runner (QEMU). This builds nurlc/nurlpkg, checks the
     # self-hosting fixed point, and runs the test corpus on genuine
@@ -1796,15 +1870,10 @@ jobs:
         with:
           release: "14.2"
           usesh: true
-          # The bootstrap self-compile (nurlc compiling nurlc.nu) is the
-          # memory peak: it holds the whole 18k-line unit's IR + symbol
-          # tables resident, and the peak grows with the compiler. Measured
-          # ~13.2 GB RSS at this size (up from ~9.5 GB when this job was
-          # added), so give the guest 14 GB and leave ~2 GB of the 16 GB
-          # runner for the host + KVM. Raise this in step with the peak
-          # rather than living 35 MB from the edge. KVM keeps it near-native.
+          # All of the runner's four processors, and what it has of memory
+          # but 2 GB for the host. KVM keeps it near-native.
           mem: 14336
-          cpu: 3
+          cpu: 4
           prepare: |
             # clang/LLVM 23 from ports' `latest` branch (the base system's
             # clang is 18 and quarterly trails); lld from the same LLVM as
@@ -1820,19 +1889,29 @@ jobs:
             want="$(sed -n 's/^LLVM_VERSION=//p' tools/install-llvm.sh)"
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
-            NURL_TEST_SHARD="${{ matrix.shard }}/2" ./build.sh
-            [ "${{ matrix.shard }}" != 1 ] || ./tools/check_examples.sh
+            if [ "${{ matrix.shard }}" = 1 ]; then
+              NURL_TEST_SHARD=1/13 ./build.sh
+              ./tools/check_examples.sh
+            else
+              ./build.sh --no-tests --quick
+              rc=0
+              last=$((4 * ${{ matrix.shard }} - 3))
+              for part in $((last - 3)) $((last - 2)) $((last - 1)) "$last"; do
+                NURL_TEST_SHARD="$part/13" ./compiler/tests/run_tests.sh || rc=1
+              done
+              exit "$rc"
+            fi
 
   freebsd-result:
     name: FreeBSD (build + bootstrap fixed point + tests, in a VM)
     needs: [changes, freebsd]
     # The shards' one required check, as `sanitizers-corpus-result` is for
-    # its own: skipped exactly when they are, and failed unless both passed.
+    # its own: skipped exactly when they are, and failed unless all passed.
     if: ${{ always() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: both FreeBSD shards passed
+      - name: every FreeBSD shard passed
         env:
           CHANGES: ${{ needs.changes.result }}
           SHARDS: ${{ needs.freebsd.result }}
@@ -1841,7 +1920,7 @@ jobs:
           [ "$CHANGES" = success ] && [ "$SHARDS" = success ]
 
   sanitizers:
-    name: AddressSanitizer + UndefinedBehaviorSanitizer
+    name: "sanitizer controls: compiler, tools, formats"
     needs: changes
     # On a PR as well when it changes the compiler or the runtime (the
     # `compiler` class): this job holds nurlc's own leak gate and the
@@ -1856,7 +1935,7 @@ jobs:
     # job with these controls it took ~21 min (the corpus 12-14 of
     # them) and set the workflow's wall time. This job is the --san
     # build plus the targeted controls: 16-24 min, by the runner it gets.
-    timeout-minutes: 40
+    timeout-minutes: 30
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
@@ -1923,34 +2002,6 @@ jobs:
           PYTHONPATH=/tmp/protobuf-oracle NURL_SAN=1 python3 tools/tests/test_protobuf.py
           LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh protobuf return_paths try_statement_effect inout_forward
 
-      - name: Instrumented gRPC interoperability and connection cleanup
-        run: |
-          python3 -m pip install --target /tmp/grpc-oracle -r packages/gRPC/tests/requirements.txt
-          PYTHONPATH=/tmp/grpc-oracle NURL_SAN=1 python3 tools/tests/test_grpc.py
-
-      - name: ext4 against mkfs.ext4, e2fsck and debugfs (reads, writes, power cuts, mutated images under ASan)
-        # stdlib/fs/ext4*.nu: images mkfs.ext4 builds in every layout the
-        # driver claims are read back against their source tree; random
-        # operation sequences are written and judged by e2fsck and a host
-        # model; power cuts are replayed by the driver and by e2fsck and
-        # must agree; images with mutated metadata run under ASan. Plus
-        # the host test's own sanitizer run (no leak, no error).
-        run: |
-          E4_QUICK=1 ./tools/ext4_gate.sh
-          LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh ext4_fs fat_fs
-
-      - name: Instrumented registry identity and trust controls
-        run: |
-          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 LSAN_OPTIONS=use_stacks=0 NURL_SAN=1 python3 tools/tests/test_registry_identity.py
-          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 LSAN_OPTIONS=use_stacks=0 python3 tools/tests/test_tool_publication.py
-          LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh fs_atomic
-          python3 tools/tests/test_package_runners.py
-          NURL_SAN=1 python3 tools/tests/test_resolver.py
-          NURL_SAN=1 ./nurl.sh compiler/tests/registry_trust.nu build/registry-trust-leaks
-          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ./build/registry-trust-leaks
-          NURL_SAN=1 ./nurl.sh compiler/tests/resolver_registry.nu build/resolver-registry-leaks
-          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ./build/resolver-registry-leaks
-
       - name: Enum payload representation and sink ownership
         run: LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh enum_nested_tag_payload sink_enum_owned sink_contract_names sink_callable_shadow sink_rebind_owned
 
@@ -1969,19 +2020,6 @@ jobs:
             "./build/json-deep-fiber$o" > "build/json-deep-fiber$o.txt"
             diff -u build/json-deep-fiber.expected "build/json-deep-fiber$o.txt"
           done
-
-      - name: Publication gate resource cleanup
-        env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-          LSAN_OPTIONS: use_stacks=0
-        run: |
-          python3 tools/tests/test_registry_identity.py \
-            RegistryIdentityTest.test_publish_requires_installed_compiler \
-            RegistryIdentityTest.test_publish_requires_toolchain_root \
-            RegistryIdentityTest.test_publish_reports_compiler_launch_failure \
-            RegistryIdentityTest.test_publish_compiler_paths_are_literal_arguments \
-            RegistryIdentityTest.test_publish_uses_default_installed_toolchain \
-            RegistryIdentityTest.test_publish_drift_check_refuses_failed_index
 
       - name: Generated-code sanitizer detection controls
         run: python3 tools/sanitizer_controls.py
@@ -2021,6 +2059,67 @@ jobs:
       - name: Instrumented NURL and C function linkage boundaries
         run: python3 tools/tests/test_function_linkage.py
 
+  sanitizers-2:
+    name: "sanitizer controls: gRPC, ext4, the registry, rejected sources"
+    needs: changes
+    # (when `sanitizers` runs)
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.compiler == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: ./build.sh --san (instrumented bootstrap)
+        run: ./build.sh --san --no-tests
+
+      - name: Instrumented gRPC interoperability and connection cleanup
+        run: |
+          python3 -m pip install --target /tmp/grpc-oracle -r packages/gRPC/tests/requirements.txt
+          PYTHONPATH=/tmp/grpc-oracle NURL_SAN=1 python3 tools/tests/test_grpc.py
+
+      - name: ext4 against mkfs.ext4, e2fsck and debugfs (reads, writes, power cuts, mutated images under ASan)
+        # stdlib/fs/ext4*.nu: images mkfs.ext4 builds in every layout the
+        # driver claims are read back against their source tree; random
+        # operation sequences are written and judged by e2fsck and a host
+        # model; power cuts are replayed by the driver and by e2fsck and
+        # must agree; images with mutated metadata run under ASan. Plus
+        # the host test's own sanitizer run (no leak, no error).
+        run: |
+          E4_QUICK=1 ./tools/ext4_gate.sh
+          LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh ext4_fs fat_fs
+
+      - name: Instrumented registry identity and trust controls
+        run: |
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 LSAN_OPTIONS=use_stacks=0 NURL_SAN=1 python3 tools/tests/test_registry_identity.py
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 LSAN_OPTIONS=use_stacks=0 python3 tools/tests/test_tool_publication.py
+          LSAN_DETECT_LEAKS=1 ./compiler/tests/run_san_tests.sh fs_atomic
+          python3 tools/tests/test_package_runners.py
+          NURL_SAN=1 python3 tools/tests/test_resolver.py
+          NURL_SAN=1 ./nurl.sh compiler/tests/registry_trust.nu build/registry-trust-leaks
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ./build/registry-trust-leaks
+          NURL_SAN=1 ./nurl.sh compiler/tests/resolver_registry.nu build/resolver-registry-leaks
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ./build/resolver-registry-leaks
+
+      - name: Publication gate resource cleanup
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          LSAN_OPTIONS: use_stacks=0
+        run: |
+          python3 tools/tests/test_registry_identity.py \
+            RegistryIdentityTest.test_publish_requires_installed_compiler \
+            RegistryIdentityTest.test_publish_requires_toolchain_root \
+            RegistryIdentityTest.test_publish_reports_compiler_launch_failure \
+            RegistryIdentityTest.test_publish_compiler_paths_are_literal_arguments \
+            RegistryIdentityTest.test_publish_uses_default_installed_toolchain \
+            RegistryIdentityTest.test_publish_drift_check_refuses_failed_index
+
       - name: rejected-source compiler leak gate (all rejection goldens)
         run: python3 tools/tests/test_compiler_cleanup.py
 
@@ -2043,23 +2142,38 @@ jobs:
         # control passed.
         run: ./tools/metamorph/spellings.py --class panic-reclaim
 
+  sanitizers-result:
+    name: AddressSanitizer + UndefinedBehaviorSanitizer
+    needs: [changes, sanitizers, sanitizers-2]
+    # The two jobs' one required check, skipped exactly when they are.
+    if: ${{ always() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.compiler == 'true'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: both sanitizer control jobs passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          ONE: ${{ needs.sanitizers.result }}
+          TWO: ${{ needs.sanitizers-2.result }}
+        run: |
+          echo "changes=$CHANGES sanitizers=$ONE sanitizers-2=$TWO"
+          [ "$CHANGES" = success ] && [ "$ONE" = success ] && [ "$TWO" = success ]
+
   sanitizers-corpus:
-    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/3)
+    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/5)
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Each shard is the --san build (~3 min) plus a third of the corpus.
-    # Two shards took 19.2 / 15.0 min on 2026-11-01, against a 25 min
-    # limit, and the corpus grows by dozens of tests a day: the no-libc
-    # corpus ran into its limit the same way and was cancelled unseen.
-    # Three keep the room and shorten the queue's longest path.
+    # Each shard is the --san build (2.4 min) and a fifth of the corpus. The
+    # corpus grows by dozens of tests a day: when a shard nears ten minutes,
+    # add one, long before the limit cancels it.
     timeout-minutes: 25
     strategy:
-      # One shard's sanitizer report must not cancel the other's: both
-      # halves are worth reading on the same push.
+      # One shard's sanitizer report must not cancel the others': every
+      # one is worth reading on the same push.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
@@ -2090,15 +2204,15 @@ jobs:
         # Sharded round-robin over the sorted test names
         # (NURL_SAN_SHARD); the shards together are the whole corpus.
         env:
-          NURL_SAN_SHARD: ${{ matrix.shard }}/3
+          NURL_SAN_SHARD: ${{ matrix.shard }}/5
         run: ./compiler/tests/run_san_tests.sh
 
   sanitizers-corpus-result:
     name: ASan + UBSan + LSan corpus
     needs: [changes, sanitizers-corpus]
     # The shards' one required check. A skipped matrix job reports under
-    # its unexpanded name ("shard ${{ matrix.shard }}/3"), so requiring
-    # "shard 1/3" would hold every pull request without ci:full forever.
+    # its unexpanded name ("shard ${{ matrix.shard }}/5"), so requiring
+    # "shard 1/5" would hold every pull request without ci:full forever.
     # This job is skipped exactly when the shards are (a pull request's
     # fast run, a change with no code), and a skipped required check reads
     # as passed. Otherwise it fails unless every shard succeeded. A

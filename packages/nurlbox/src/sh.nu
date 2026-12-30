@@ -402,7 +402,7 @@ $ `stdlib/std/process.nu`
                 ~ & < digit_end n ( bx_is_digit ( slice_byte src_v digit_end ) ) { = digit_end + digit_end 1 }
                 : b fd_prefix & > digit_end i & < digit_end n | == ( slice_byte src_v digit_end ) 60 == ( slice_byte src_v digit_end ) 62
                 ? fd_prefix {
-                    : String op ( string_from ( nurl_str_slice src i - digit_end i ) )
+                    : String op ( string_from_slice src_v i - digit_end i )
                     = i digit_end
                     : i oc ( slice_byte src_v i )
                     : i oc2 ? < + i 1 n ( slice_byte src_v + i 1 ) 0

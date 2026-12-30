@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.30.1] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **`fmodel` writes the tactics of the equations only before an equation** (AGORA-2063), and imports Lean's elaborator only there. Lean compiled them for three seconds in each file and checked the model in a quarter of one: a program with no equation of its own is checked in 0.25 s, 3.3 s before. What is proved is the same.
+
+### Changed
+
+- `tests/nurl-cert_test.sh` runs a part of its sections with `CERT_PART=A`, `B` or `C` (AGORA-2063).
+
 ## [0.30.0] — 2026-12-29
 
 A bundle of 0.29.0 to 0.29.3 verifies against the `formal/` it was made with. To check a program against this release's, certify it again.

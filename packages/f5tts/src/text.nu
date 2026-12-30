@@ -393,20 +393,20 @@ $ `stdlib/core/slice.nu`
             ? ( __f5t_is_ws ( slice_byte text_v + i 1 ) ) {
                 : ~ i e + i 1
                 ~ & < e n ( __f5t_is_ws ( slice_byte text_v e ) ) { = e + e 1 }
-                ( vec_push [String] sents ( string_from ( nurl_str_slice text start - + i 1 start ) ) )
+                ( vec_push [String] sents ( string_from_slice text_v start - + i 1 start ) )
                 = start e
                 = i e
             } { = i + i clen }
         } {
             ? ( __f5t_is_cjk_break text_v i clen ) {
-                ( vec_push [String] sents ( string_from ( nurl_str_slice text start - + i clen start ) ) )
+                ( vec_push [String] sents ( string_from_slice text_v start - + i clen start ) )
                 = start + i clen
                 = i + i clen
             } { = i + i clen }
         }
     }
     ? < start n {
-        ( vec_push [String] sents ( string_from ( nurl_str_slice text start - n start ) ) )
+        ( vec_push [String] sents ( string_from_slice text_v start - n start ) )
     } {}
 
     : ( Vec String ) chunks ( vec_new [String] )

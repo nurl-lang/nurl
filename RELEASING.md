@@ -262,7 +262,10 @@ release runner's glibc does not start on an older distribution. The
 release relinks the shipped `nurlc` and `nurlpkg` with the bundled zig
 against a **glibc 2.28 floor** (`tools/relink-toolchain-portable.sh`,
 `zig cc -target <arch>-linux-gnu.2.28`); zig supplies the versioned glibc
-stubs. The relink fails if any code needs a newer symbol, so a relinked
+stubs. The object of `nurlc` that is linked there is clang's, optimised by
+a profile of the compiler's own work (`tools/profile-nurlc.sh`), and the relinked
+`nurlc` must compile `nurlc.nu` to the bytes of the fixed point, or the script
+fails. The relink fails if any code needs a newer symbol, so a relinked
 binary runs on glibc 2.28 or later.
 
 Programs that the bundled zig builds target the machine's own glibc, and
