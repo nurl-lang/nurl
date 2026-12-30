@@ -26,8 +26,8 @@
 // §3.3e): each requires its operands to hold four limbs — and a point's
 // coordinates, a scratch's registers, a table's slots the sizes its
 // comment names — and reads and writes them through `vec_data` with no
-// length check; a check per field operation would cost a scalar multiply
-// more than the operation. P256Pt and P256Scratch are sealed (`raw :`) for
+// length check; a check per field operation adds 6 % to the instructions
+// of a signature verification. P256Pt and P256Scratch are sealed (`raw :`) for
 // the same reason. Their callers here and in std/ecdsa_p256 build every
 // element themselves; a program calls the byte-level surface
 // (p256ct_scalarmult_base, p256ct_scalarmult, std/ecdsa_p256), which
@@ -39,6 +39,7 @@
 // point multiply (ECDSA nonce / ECDH); verify keeps the public bigint path.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/modinv.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/p256_scalar.nu`  // reduction mod n before either scalar multiply
@@ -78,25 +79,28 @@ $ `stdlib/std/p256_scalar.nu`  // reduction mod n before either scalar multiply
 
 @ __ctl ( Vec i ) v i k → i { ?? ( vec_get [i] v k ) { T x → ^ x F _ → ^ 0 } }
 
-// A 4-limb magnitude, uninitialised. The hot routines below fill every
-// limb through a raw `*i` before anyone reads one, so there is nothing to
-// zero first — and unlike a push loop, filling by index costs no capacity
-// check per limb.
-// requires: the caller writes all four limbs before any is read (they
-// start uninitialised).
-raw @ _mag4 → ( Vec i ) {
+// A 4-limb magnitude, zero. (Four stores: vec_zeroed's calloc is a memset
+// call here, 1 % of a signature.)
+@ _mag4 → ( Vec i ) {
     : ( Vec i ) v ( vec_with_cap [i] 4 )
     : b _l ( vec_set_len [i] v 4 )
+    ( vec_put [i] v 0 0 ) ( vec_put [i] v 1 0 ) ( vec_put [i] v 2 0 ) ( vec_put [i] v 3 0 )
     ^ v
 }
 
-// The same for an arbitrary limb count (the CIOS accumulator wants 10).
-// requires: the caller writes all n limbs before any is read (they start
-// uninitialised).
-raw @ _magn i n → ( Vec i ) {
-    : ( Vec i ) v ( vec_with_cap [i] n )
-    : b _l ( vec_set_len [i] v n )
-    ^ v
+// The same for an arbitrary limb count.
+@ _magn i n → ( Vec i ) { ^ ( vec_zeroed [i] n ) }
+
+// The four limbs of an element, as a view: panics when `v` holds fewer. One
+// check, after which the constant indices 0 … 3 need none.
+inline @ __limbs4 ( Vec i ) v → ( Slice i ) { ^ ( slice_prefix [i] ( slice_from_vec [i] v ) 4 ) }
+
+// One element's limbs over another's: two views of four.
+inline @ __copy4 ( Slice i ) dst ( Slice i ) src → v {
+    ( slice_put [i] dst 0 ( slice_at [i] src 0 ) )
+    ( slice_put [i] dst 1 ( slice_at [i] src 1 ) )
+    ( slice_put [i] dst 2 ( slice_at [i] src 2 ) )
+    ( slice_put [i] dst 3 ( slice_at [i] src 3 ) )
 }
 
 // ── field scratch ─────────────────────────────────────────────────────
@@ -140,13 +144,6 @@ raw : P256Scratch {
 // 61% of a TLS handshake. Constant time is unaffected: the loops keep
 // their fixed trip counts and stay branch-free in the data.
 
-@ __zeros4 → ( Vec i ) {
-    : ( Vec i ) v ( _mag4 )
-    : *i q ( vec_data [i] v )
-    = . q 0 0 = . q 1 0 = . q 2 0 = . q 3 0
-    ^ v
-}
-
 // ── aliasing ──────────────────────────────────────────────────────────
 // Every `_d` worker below may be called with `dst` aliasing any of its
 // sources. That is safe by construction, not by luck: each one reads all
@@ -154,9 +151,11 @@ raw : P256Scratch {
 // only then writes `dst`, and the elementwise mergers read and write the
 // same index in the same step.
 
-// Montgomery multiply: returns (a·b·R^-1) mod p as 8 fixed limbs. CIOS, all
-// fixed-count loops, no data-dependent branch. a, b are 8-limb (< p).
+// Montgomery multiply: returns (a·b·R^-1) mod p as 4 fixed limbs. CIOS, all
+// fixed-count loops, no data-dependent branch. a, b are 4-limb (< p).
 // requires: a and b hold 4 limbs.
+// SAFETY: the scratch and the result are its own; a and b are read at limbs 0
+// … 3 with no length check, which is the caller's half.
 raw @ p256ct_mul ( Vec i ) a ( Vec i ) b → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( __p256_mul_s scr a b )
@@ -178,10 +177,7 @@ raw @ p256ct_mul ( Vec i ) a ( Vec i ) b → ( Vec i ) {
 // with no multiply, and the reduction multiplies fold against the sparse
 // 4×64 modulus p = [2^64−1, 2^32−1, 0, 2^64−2^32+1].
 //
-// The 8×32 external limb layout is unchanged: a/b are packed to 4×64 on
-// entry and the result unpacked back on exit, so every caller, constant
-// table and the whole point/inversion layer are untouched. `dst` may alias
-// a or b — both are read into the packed locals before any write to dst.
+// `dst` may alias a or b — both are read into locals before any write to dst.
 // The multiply and the square on limb pointers: the register kernel where
 // the target has one, the portable form elsewhere. The point formulas
 // take their operands' data pointers once and run on these, rather than
@@ -196,13 +192,16 @@ inline @ __p256_sqr_p * i op * i ap → v { ? ( nurl_p256_sqrm op ap ) {} { ( __
 // itself — a multiply of zeros says whether a block ran it — and
 // NURL_CPU_ADX=0 masks `adx`. For reports and diagnostics.
 @ p256_cpu_tier → s {
-    : ( Vec i ) z ( __zeros4 )
+    : ( Vec i ) z ( _mag4 )
     : *i zp ( vec_data [i] z )
     ? ! ( nurl_p256_mulm zp zp zp ) { ^ `portable` } {}
     ^ ? ( nurl_cpu_has_adx ) `adx` `mulq`
 }
 
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: the kernel and the port touch limbs 0 … 3 of the three operands
+// only. No check here: one per operand in the field and point operations adds
+// 6 % to the instructions of a signature verification.
 raw @ _p256_mul_d P256Scratch scr ( Vec i ) dst ( Vec i ) a ( Vec i ) b → v {
     // The register kernel where the target has one (x86-64: the ADX tier
     // or mulq — the compiler's nurl_p256_mulm); the form below elsewhere.
@@ -418,6 +417,7 @@ raw @ _p256_mul_d P256Scratch scr ( Vec i ) dst ( Vec i ) a ( Vec i ) b → v {
 }
 
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: as _p256_mul_d, whose fallback it is.
 raw @ _p256_mul_port P256Scratch scr ( Vec i ) dst ( Vec i ) a ( Vec i ) b → v { ( __p256_mul_port_p ( vec_data [i] dst ) ( vec_data [i] a ) ( vec_data [i] b ) ) }
 
 // (kept: the 9-limb staging cond-sub is gone — add/sub carry in
@@ -432,6 +432,7 @@ raw @ _p256_mul_port P256Scratch scr ( Vec i ) dst ( Vec i ) a ( Vec i ) b → v
 // field ops are squarings.
 // `dst` may alias `a` — the limbs are read into locals first.
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: as _p256_mul_d, of two operands.
 raw @ _p256_sqr_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     // The register kernel where the target has one (nurl_p256_sqrm).
     ? ( nurl_p256_sqrm ( vec_data [i] dst ) ( vec_data [i] a ) ) {} { ( _p256_sqr_port scr dst a ) }
@@ -600,10 +601,12 @@ raw @ _p256_sqr_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
 }
 
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: as _p256_sqr_d, whose fallback it is.
 raw @ _p256_sqr_port P256Scratch scr ( Vec i ) dst ( Vec i ) a → v { ( __p256_sqr_port_p ( vec_data [i] dst ) ( vec_data [i] a ) ) }
 
 // (a + b) mod p, constant-time. a, b < p ⇒ a+b < 2p ⇒ one conditional sub.
 // requires: a and b hold 4 limbs.
+// SAFETY: as p256ct_mul.
 raw @ p256ct_add ( Vec i ) a ( Vec i ) b → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( __p256_add_s scr a b )
@@ -681,6 +684,7 @@ inline @ __p256_half_p * i op * i ap → v {
 
 // (a − b) mod p, constant-time: a − b, and if it borrows add p back.
 // requires: a and b hold 4 limbs.
+// SAFETY: as p256ct_mul.
 raw @ p256ct_sub ( Vec i ) a ( Vec i ) b → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( __p256_sub_s scr a b )
@@ -733,9 +737,11 @@ inline @ __p256_sub_p * i op * i ap * i bp → v {
 @ __p256_sub_d P256Scratch scr ( Vec i ) dst ( Vec i ) a ( Vec i ) b → v { ( __p256_sub_p ( vec_data [i] dst ) ( vec_data [i] a ) ( vec_data [i] b ) ) }
 
 // requires: a holds 4 limbs.
+// SAFETY: as p256ct_mul.
 raw @ p256ct_sqr ( Vec i ) a → ( Vec i ) { ^ ( p256ct_mul a a ) }
 
 // requires: a holds 4 limbs.
+// SAFETY: as p256ct_mul, of one operand.
 raw @ p256ct_to_mont ( Vec i ) a → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( _p256_to_mont_s scr a )
@@ -743,6 +749,8 @@ raw @ p256ct_to_mont ( Vec i ) a → ( Vec i ) {
 }
 
 // requires: a holds 4 limbs.
+// SAFETY: the result is its own; `a` goes to _p256_to_mont_d as the caller
+// vouches for it.
 raw @ _p256_to_mont_s P256Scratch scr ( Vec i ) a → ( Vec i ) {
     : ( Vec i ) out ( _mag4 )
     ( _p256_to_mont_d scr out a )
@@ -750,12 +758,14 @@ raw @ _p256_to_mont_s P256Scratch scr ( Vec i ) a → ( Vec i ) {
 }
 
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: as _p256_mul_d; the constant is four limbs.
 raw @ _p256_to_mont_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     : ( Vec i ) r2 ( __p256_r2 )
     ( _p256_mul_d scr dst a r2 )
 }
 
 // requires: a holds 4 limbs.
+// SAFETY: as p256ct_mul, of one operand.
 raw @ p256ct_from_mont ( Vec i ) a → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( __p256_from_mont_s scr a )
@@ -769,6 +779,7 @@ raw @ p256ct_from_mont ( Vec i ) a → ( Vec i ) {
 }
 
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: as _p256_mul_d; the constant is four limbs.
 raw @ _p256_from_mont_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     : ( Vec i ) one ( __p256_one )
     ( _p256_mul_d scr dst a one )
@@ -795,21 +806,19 @@ raw @ _p256_from_mont_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     ^ out
 }
 
-// requires: dst holds 4 limbs.
 // 1 in Montgomery form is R mod p = 2^256 − p = 2^224 − 2^192 − 2^96 + 1:
-// written, not computed (it was a to-Montgomery multiply and an
-// allocation for every scalar multiply).
-raw @ _p256_one_mont_d P256Scratch scr ( Vec i ) dst → v {
-    : *i q ( vec_data [i] dst )
-    = . q 0 1
-    = . q 1 # i 0xFFFFFFFF00000000
-    = . q 2 # i 0xFFFFFFFFFFFFFFFF
-    = . q 3 # i 0x00000000FFFFFFFE
+// written, not computed.
+@ _p256_one_mont_d P256Scratch scr ( Vec i ) dst → v {
+    ( vec_put [i] dst 0 1 )
+    ( vec_put [i] dst 1 # i 0xFFFFFFFF00000000 )
+    ( vec_put [i] dst 2 # i 0xFFFFFFFFFFFFFFFF )
+    ( vec_put [i] dst 3 # i 0x00000000FFFFFFFE )
 }
 
 // Modular inverse in Montgomery form (_p256_inv_d): a·R ↦ a⁻¹·R mod p,
 // constant time. For a == 0 returns 0.
 // requires: a holds 4 limbs.
+// SAFETY: as p256ct_mul, of one operand.
 raw @ p256ct_inv ( Vec i ) a → ( Vec i ) {
     : P256Scratch scr ( _p256_scr_new )
     : ( Vec i ) r ( __p256_inv_s scr a )
@@ -828,6 +837,8 @@ raw @ p256ct_inv ( Vec i ) a → ( Vec i ) {
 // a⁻¹R. Constant time; dst may alias a. It replaces Fermat's a^(p−2),
 // 255 squarings and 13 multiplies, a serial chain of their latencies.
 // requires: every field-element operand (dst included) holds 4 limbs.
+// SAFETY: reads limbs 0 … 3 of `a`, writes the same four of `dst` and of a
+// Vec of its own; the multiply's contract is this one's.
 raw @ _p256_inv_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     : *i ap ( vec_data [i] a )
     : ~ u64 o0 0
@@ -846,19 +857,9 @@ raw @ _p256_inv_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
     ( _p256_mul_d scr dst dst r3 )
 }
 
-// 4-limb copy.
-@ __p256_cp ( Vec i ) dst ( Vec i ) a → v {
-    : *i op ( vec_data [i] dst )
-    : *i ap ( vec_data [i] a )
-    = . op 0 . ap 0
-    = . op 1 . ap 1
-    = . op 2 . ap 2
-    = . op 3 . ap 3
-}
-
 // ── constant-time P-256 point arithmetic (homogeneous projective) ──────
 // Points are (X : Y : Z), x = X/Z, y = Y/Z, identity = (0 : 1 : 0); every
-// coordinate is an 8-limb Montgomery field element. Addition uses the Renes–
+// coordinate is a 4-limb Montgomery field element. Addition uses the Renes–
 // Costello–Batina COMPLETE formula (a = −3) — correct for ALL inputs incl.
 // the identity and P = Q, with no branch — so the scalar-multiply ladder is
 // fully constant-time (verified against `cryptography`'s P-256 in Python and
@@ -867,15 +868,13 @@ raw @ _p256_inv_d P256Scratch scr ( Vec i ) dst ( Vec i ) a → v {
 
 raw : P256Pt { ( Vec i ) x ( Vec i ) y ( Vec i ) z }
 
-// An uninitialised point (three 8-limb magnitudes) — a ladder register.
-// requires: every coordinate is written before it is read (they start
-// uninitialised).
-raw @ _p256_pt_mag → P256Pt {
+// A point of three zero coordinates — a ladder register.
+@ _p256_pt_mag → P256Pt {
     ^ @ P256Pt { ( _mag4 ) ( _mag4 ) ( _mag4 ) }
 }
 
-// requires: a and b are points of 4-limb coordinates.
-raw @ p256ct_pt_select i bit P256Pt a P256Pt b → P256Pt {
+// a when `bit` is 1, b when it is 0, by masks: no branch on `bit`.
+@ p256ct_pt_select i bit P256Pt a P256Pt b → P256Pt {
     : P256Pt out ( _p256_pt_mag )
     ( p256ct_pt_select_d out bit a b )
     ^ out
@@ -883,8 +882,7 @@ raw @ p256ct_pt_select i bit P256Pt a P256Pt b → P256Pt {
 
 // `dst` may alias `a` or `b`: the merge reads and writes one limb index at
 // a time.
-// requires: dst, a and b are points of 4-limb coordinates.
-raw @ p256ct_pt_select_d P256Pt dst i bit P256Pt a P256Pt b → v {
+@ p256ct_pt_select_d P256Pt dst i bit P256Pt a P256Pt b → v {
     : i mask - 0 bit
     : i imask - 0 - 1 bit
     ( __p256_lmerge_d . dst x mask imask . a x . b x )
@@ -900,17 +898,17 @@ inline @ __p256_lmerge_p * i op i mask i imask * i ap * i bp → v {
 }
 
 @ __p256_lmerge_d ( Vec i ) dst i mask i imask ( Vec i ) a ( Vec i ) b → v {
-    : *i op ( vec_data [i] dst )
-    : *i ap ( vec_data [i] a )
-    : *i bp ( vec_data [i] b )
-    = . op 0 | & mask . ap 0 & imask . bp 0
-    = . op 1 | & mask . ap 1 & imask . bp 1
-    = . op 2 | & mask . ap 2 & imask . bp 2
-    = . op 3 | & mask . ap 3 & imask . bp 3
+    : ( Slice i ) o ( __limbs4 dst )
+    : ( Slice i ) x ( __limbs4 a )
+    : ( Slice i ) y ( __limbs4 b )
+    : ~ i k 0
+    ~ < k 4 {
+        ( slice_put [i] o k | & mask ( slice_at [i] x k ) & imask ( slice_at [i] y k ) )
+        = k + k 1
+    }
 }
 
-// requires: p's coordinates hold 4 limbs.
-raw @ p256ct_pt_clone P256Pt p → P256Pt {
+@ p256ct_pt_clone P256Pt p → P256Pt {
     ^ @ P256Pt { ( __mag4_clone . p x ) ( __mag4_clone . p y ) ( __mag4_clone . p z ) }
 }
 
@@ -921,29 +919,23 @@ raw @ p256ct_pt_clone P256Pt p → P256Pt {
 }
 
 @ __p256_copy_d ( Vec i ) dst ( Vec i ) a → v {
-    : *i op ( vec_data [i] dst )
-    : *i ap ( vec_data [i] a )
-    = . op 0 . ap 0
-    = . op 1 . ap 1
-    = . op 2 . ap 2
-    = . op 3 . ap 3
+    ( __copy4 ( __limbs4 dst ) ( __limbs4 a ) )
 }
 
 // Identity point (0 : 1 : 0) in Montgomery form.
 @ p256ct_identity → P256Pt {
-    : ( Vec i ) z0 ( __zeros4 )
+    : ( Vec i ) z0 ( _mag4 )
     : ( Vec i ) one ( p256ct_one_mont )
-    : ( Vec i ) z0b ( __zeros4 )
+    : ( Vec i ) z0b ( _mag4 )
     ^ @ P256Pt { z0 one z0b }
 }
 
 // Set an existing point to the identity, off the caller's scratch.
-// requires: dst's coordinates hold 4 limbs.
-raw @ _p256_set_identity_d P256Scratch scr P256Pt dst → v {
-    : *i xp ( vec_data [i] . dst x )
-    : *i zp ( vec_data [i] . dst z )
-    = . xp 0 0 = . xp 1 0 = . xp 2 0 = . xp 3 0
-    = . zp 0 0 = . zp 1 0 = . zp 2 0 = . zp 3 0
+@ _p256_set_identity_d P256Scratch scr P256Pt dst → v {
+    : ( Slice i ) x ( __limbs4 . dst x )
+    : ( Slice i ) z ( __limbs4 . dst z )
+    : ~ i k 0
+    ~ < k 4 { ( slice_put [i] x k 0 ) ( slice_put [i] z k 0 ) = k + k 1 }
     ( _p256_one_mont_d scr . dst y )
 }
 
@@ -987,6 +979,9 @@ raw @ _p256_set_identity_d P256Scratch scr P256Pt dst → v {
 // Registers: g0=Z² g1=S g2=M g3=temp.
 // requires: scr from _p256_scr_new, its registers unshrunk; pt's coordinates
 // hold 4 limbs.
+// SAFETY: every pointer is an operand's four limbs, and the field operations
+// touch no more. Unchecked for the reason _p256_mul_d is: 255 doublings a
+// multiply.
 raw @ _p256_jdbl_d P256Scratch scr P256Pt pt → v {
     : *i xr ( vec_data [i] . pt x )
     : *i yr ( vec_data [i] . pt y )
@@ -1023,10 +1018,9 @@ raw @ _p256_jdbl_d P256Scratch scr P256Pt pt → v {
 }
 
 // Branch-free "all four limbs zero" mask: −1 when v == 0, else 0.
-// requires: v holds 4 limbs.
-raw @ _p256_zmask ( Vec i ) v → i {
-    : *i vp ( vec_data [i] v )
-    : i zz | | | . vp 0 . vp 1 | . vp 2 . vp 3 0
+@ _p256_zmask ( Vec i ) v → i {
+    : ( Slice i ) x ( __limbs4 v )
+    : i zz | | ( slice_at [i] x 0 ) ( slice_at [i] x 1 ) | ( slice_at [i] x 2 ) ( slice_at [i] x 3 )
     // (zz | −zz) has its top bit set exactly when zz ≠ 0.
     : i nz # i >> # u64 | zz - 0 zz 63
     ^ - 0 - 1 nz
@@ -1041,6 +1035,7 @@ raw @ _p256_zmask ( Vec i ) v → i {
 // register (g0..g5 + gp).
 // requires: scr from _p256_scr_new, its registers unshrunk; acc's
 // coordinates, x2, y2 and one_m hold 4 limbs.
+// SAFETY: as _p256_jdbl_d. `keep` is any value: it only masks.
 raw @ _p256_jmadd_d P256Scratch scr P256Pt acc ( Vec i ) x2 ( Vec i ) y2 ( Vec i ) one_m i keep → v {
     : *i X1 ( vec_data [i] . acc x )
     : *i Y1 ( vec_data [i] . acc y )
@@ -1099,20 +1094,19 @@ raw @ _p256_jmadd_d P256Scratch scr P256Pt acc ( Vec i ) x2 ( Vec i ) y2 ( Vec i
 // the accumulator via _p256_jmadd_d's mask), but the scan still reads
 // it so the trace is digit-independent.
 
-// requires: ax and ay hold 4 limbs, and 0 ≤ d with 8·d + 8 ≤ vec_len tbl.
-raw @ _p256_atbl_put ( Vec i ) tbl i d ( Vec i ) ax ( Vec i ) ay → v {
-    : *i tp ( vec_data [i] tbl )
-    : *i xp ( vec_data [i] ax )
-    : *i yp ( vec_data [i] ay )
-    : i base * d 8
-    = . tp + base 0 . xp 0
-    = . tp + base 1 . xp 1
-    = . tp + base 2 . xp 2
-    = . tp + base 3 . xp 3
-    = . tp + base 4 . yp 0
-    = . tp + base 5 . yp 1
-    = . tp + base 6 . yp 2
-    = . tp + base 7 . yp 3
+@ _p256_atbl_put ( Vec i ) tbl i d ( Vec i ) ax ( Vec i ) ay → v {
+    ( __tbl_put4 tbl * d 8 ax )
+    ( __tbl_put4 tbl + * d 8 4 ay )
+}
+
+// The four limbs of `a` at tbl[at .. at + 4), and back out into `dst`:
+// each panics when either end does not hold them.
+@ __tbl_put4 ( Vec i ) tbl i at ( Vec i ) a → v {
+    ( __copy4 ( slice_window [i] ( slice_from_vec [i] tbl ) at 4 ) ( __limbs4 a ) )
+}
+
+@ __tbl_get4 ( Vec i ) dst ( Vec i ) tbl i at → v {
+    ( __copy4 ( __limbs4 dst ) ( slice_window [i] ( slice_from_vec [i] tbl ) at 4 ) )
 }
 
 // Constant-time masked read of digit·Q into (ex, ey), slot d holding
@@ -1124,26 +1118,35 @@ raw @ _p256_atbl_put ( Vec i ) tbl i d ( Vec i ) ax ( Vec i ) ay → v {
 // zero only on a match, and subtracting one from zero borrows into the
 // top bit, which nothing else can set for a 5-bit value. No branch, and
 // the address stream is identical for every possible digit.
-// requires: ex and ey hold 4 limbs, and tbl holds 16 entries (128 limbs).
-raw @ _p256_atbl_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i digit → v {
-    : *i tp ( vec_data [i] tbl )
-    : *i xp ( vec_data [i] ex )
-    : *i yp ( vec_data [i] ey )
-    = . xp 0 0 = . xp 1 0 = . xp 2 0 = . xp 3 0
-    = . yp 0 0 = . yp 1 0 = . yp 2 0 = . yp 3 0
+@ _p256_atbl_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i digit → v {
+    : ( Slice i ) t ( slice_prefix [i] ( slice_from_vec [i] tbl ) 128 )
+    : ( Slice i ) x ( __limbs4 ex )
+    : ( Slice i ) y ( __limbs4 ey )
+    : ~ i x0 0
+    : ~ i x1 0
+    : ~ i x2 0
+    : ~ i x3 0
+    : ~ i y0 0
+    : ~ i y1 0
+    : ~ i y2 0
+    : ~ i y3 0
     : ~ i d 0
     ~ < d 16 {
         : u64 z ^^ # u64 + d 1 # u64 digit
         : i mask - 0 # i >> - z 1 63
-        : i base * d 8
-        : ~ i j 0
-        ~ < j 4 {
-            = . xp j | . xp j & mask . tp + base j
-            = . yp j | . yp j & mask . tp + + base 4 j
-            = j + j 1
-        }
+        : ( Slice i ) e ( slice_window [i] t * d 8 8 )
+        = x0 | x0 & mask ( slice_at [i] e 0 )
+        = x1 | x1 & mask ( slice_at [i] e 1 )
+        = x2 | x2 & mask ( slice_at [i] e 2 )
+        = x3 | x3 & mask ( slice_at [i] e 3 )
+        = y0 | y0 & mask ( slice_at [i] e 4 )
+        = y1 | y1 & mask ( slice_at [i] e 5 )
+        = y2 | y2 & mask ( slice_at [i] e 6 )
+        = y3 | y3 & mask ( slice_at [i] e 7 )
         = d + d 1
     }
+    ( slice_put [i] x 0 x0 ) ( slice_put [i] x 1 x1 ) ( slice_put [i] x 2 x2 ) ( slice_put [i] x 3 x3 )
+    ( slice_put [i] y 0 y0 ) ( slice_put [i] y 1 y1 ) ( slice_put [i] y 2 y2 ) ( slice_put [i] y 3 y3 )
 }
 
 // ── Jacobian point storage ────────────────────────────────────────────
@@ -1151,32 +1154,17 @@ raw @ _p256_atbl_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i digit → v {
 // x‖y‖z — the Jacobian multiples _p256_affine_multiples builds before it
 // normalises them.
 
-// requires: p's coordinates hold 4 limbs, and 0 ≤ d with 12·d + 12 ≤ vec_len
-// tbl.
-raw @ _p256_tbl_put ( Vec i ) tbl i d P256Pt p → v {
-    : *i tp ( vec_data [i] tbl )
-    : *i xp ( vec_data [i] . p x )
-    : *i yp ( vec_data [i] . p y )
-    : *i zp ( vec_data [i] . p z )
-    : i base * d 12
-    : ~ i k 0
-    ~ < k 4 {
-        = . tp + base k . xp k
-        = . tp + + base 4 k . yp k
-        = . tp + + base 8 k . zp k
-        = k + k 1
-    }
+@ _p256_tbl_put ( Vec i ) tbl i d P256Pt p → v {
+    ( __tbl_put4 tbl * d 12 . p x )
+    ( __tbl_put4 tbl + * d 12 4 . p y )
+    ( __tbl_put4 tbl + * d 12 8 . p z )
 }
 
 // The point at slot d of such a flat vector, into `dst`.
-// requires: dst's coordinates hold 4 limbs, and 0 ≤ d with 12·d + 12 ≤
-// vec_len tbl.
-raw @ _p256_tbl_get P256Pt dst ( Vec i ) tbl i d → v {
-    : *i tp ( vec_data [i] tbl )
-    : i base * d 12
-    ( __p256_ld4 . dst x # *i + # i tp * base 8 )
-    ( __p256_ld4 . dst y # *i + # i tp * + base 4 8 )
-    ( __p256_ld4 . dst z # *i + # i tp * + base 8 8 )
+@ _p256_tbl_get P256Pt dst ( Vec i ) tbl i d → v {
+    ( __tbl_get4 . dst x tbl * d 12 )
+    ( __tbl_get4 . dst y tbl + * d 12 4 )
+    ( __tbl_get4 . dst z tbl + * d 12 8 )
 }
 
 // ── variable-base scalar multiplication ──────────────────────────────
@@ -1216,28 +1204,30 @@ raw @ _p256_tbl_get P256Pt dst ( Vec i ) tbl i d → v {
 }
 
 // v < p (plain limbs): the subtraction v − p borrows out of the top word.
-// requires: v holds 4 limbs.
-raw @ _p256_lt_p ( Vec i ) v → b {
-    : *i vp ( vec_data [i] v )
-    : ~ u64 bb ( nurl_subb_hi # u64 . vp 0 18446744073709551615 0 )
-    = bb ( nurl_subb_hi # u64 . vp 1 4294967295 bb )
-    = bb ( nurl_subb_hi # u64 . vp 2 0 bb )
-    = bb ( nurl_subb_hi # u64 . vp 3 18446744069414584321 bb )
+@ _p256_lt_p ( Vec i ) v → b {
+    : ( Slice i ) x ( __limbs4 v )
+    : ~ u64 bb ( nurl_subb_hi # u64 ( slice_at [i] x 0 ) 18446744073709551615 0 )
+    = bb ( nurl_subb_hi # u64 ( slice_at [i] x 1 ) 4294967295 bb )
+    = bb ( nurl_subb_hi # u64 ( slice_at [i] x 2 ) 0 bb )
+    = bb ( nurl_subb_hi # u64 ( slice_at [i] x 3 ) 18446744069414584321 bb )
     ^ != # i bb 0
 }
 
 // Do two field elements hold the same value? Every _d worker returns a
 // canonical residue, so limb equality is value equality.
-// requires: a and b hold 4 limbs.
-raw @ _p256_eq ( Vec i ) a ( Vec i ) b → b {
-    : *i ap ( vec_data [i] a )
-    : *i bp ( vec_data [i] b )
-    : i d | | | ^^ . ap 0 . bp 0 ^^ . ap 1 . bp 1 ^^ . ap 2 . bp 2 ^^ . ap 3 . bp 3
+@ _p256_eq ( Vec i ) a ( Vec i ) b → b {
+    : ( Slice i ) x ( __limbs4 a )
+    : ( Slice i ) y ( __limbs4 b )
+    : ~ i d 0
+    : ~ i k 0
+    ~ < k 4 { = d | d ^^ ( slice_at [i] x k ) ( slice_at [i] y k ) = k + k 1 }
     ^ == d 0
 }
 
 // Is the Montgomery affine point (x, y) on y² = x³ − 3x + b?
 // requires: xm and ym hold 4 limbs.
+// SAFETY: passes xm and ym on to the field operations, whose contract is this
+// one's; every other operand is made here.
 raw @ _p256_on_curve P256Scratch scr ( Vec i ) xm ( Vec i ) ym → b {
     : ( Vec i ) lhs ( _mag4 )
     : ( Vec i ) rhs ( _mag4 )
@@ -1259,6 +1249,8 @@ raw @ _p256_on_curve P256Scratch scr ( Vec i ) xm ( Vec i ) ym → b {
 // allows; never call it with a secret scalar's digits.
 // requires: scr from _p256_scr_new, its registers unshrunk; acc's
 // coordinates, x2, y2 and one_m hold 4 limbs.
+// SAFETY: passes its operands on to the field operations; the one direct
+// store is to Z1's four limbs.
 raw @ _p256_jmadd_vt P256Scratch scr P256Pt acc ( Vec i ) x2 ( Vec i ) y2 ( Vec i ) one_m → v {
     : ( Vec i ) X1 . acc x
     : ( Vec i ) Y1 . acc y
@@ -1302,12 +1294,6 @@ raw @ _p256_jmadd_vt P256Scratch scr P256Pt acc ( Vec i ) x2 ( Vec i ) y2 ( Vec 
     ( __p256_copy_d X1 x3 ) ( __p256_copy_d Y1 vv ) ( __p256_copy_d Z1 z3 )
 }
 
-// Four limbs at `src` into `dst`.
-@ __p256_ld4 ( Vec i ) dst * i src → v {
-    : *i dp ( vec_data [i] dst )
-    = . dp 0 . src 0 = . dp 1 . src 1 = . dp 2 . src 2 = . dp 3 . src 3
-}
-
 // Jacobian += Jacobian (add-1998-cmo-2: 12M+4S), for PUBLIC points whose
 // relation is known: neither is ∞ and acc ≠ ±q. Nothing here checks it —
 // H = 0 would give Z = 0 — so it is for the fixed-base table builder
@@ -1315,6 +1301,8 @@ raw @ _p256_jmadd_vt P256Scratch scr P256Pt acc ( Vec i ) x2 ( Vec i ) y2 ( Vec 
 // neither case. Uses every scratch register.
 // requires: scr from _p256_scr_new, its registers unshrunk; acc's and q's
 // coordinates hold 4 limbs.
+// SAFETY: passes its operands on to the field operations, whose contract is
+// this one's.
 raw @ _p256_jadd_d P256Scratch scr P256Pt acc P256Pt q → v {
     : ( Vec i ) X1 . acc x
     : ( Vec i ) Y1 . acc y
@@ -1359,23 +1347,23 @@ raw @ _p256_jadd_d P256Scratch scr P256Pt acc P256Pt q → v {
 // with ONE field inversion: Montgomery's trick — prefix products
 // c_k = Z_0·…·Z_k, invert the last, then back down: z_k⁻¹ = inv·c_(k−1),
 // inv ← inv·Z_k. Public points only (the loop is fixed-count anyway).
-// requires: scr from _p256_scr_new, its registers unshrunk; jac holds count
-// points (12·count limbs), one_m 4 limbs, and tbl the slots
-// at … at + count − 1 (8 limbs each).
+// A `jac` without `count` points (12 limbs each) or a `tbl` without those
+// slots panics.
+// requires: scr from _p256_scr_new, its registers unshrunk; one_m holds 4
+// limbs.
+// SAFETY: passes one_m on to the field operations, whose contract is this
+// one's; every read of `jac` and store to `tbl` is checked (__tbl_get4,
+// _p256_atbl_put).
 raw @ _p256_batch_affine P256Scratch scr ( Vec i ) jac i count ( Vec i ) tbl i at ( Vec i ) one_m → v {
-    : *i jp ( vec_data [i] jac )
     : ( Vec i ) pre ( _magn * count 4 )
-    : *i pp ( vec_data [i] pre )
     : ( Vec i ) za ( _mag4 )
     : ( Vec i ) acc ( _mag4 )
     ( __p256_copy_d acc one_m )
     : ~ i k 0
     ~ < k count {
-        ( __p256_ld4 za # *i + # i jp * + * k 12 8 8 )
+        ( __tbl_get4 za jac + * k 12 8 )
         ( _p256_mul_d scr acc acc za )
-        : *i ap ( vec_data [i] acc )
-        : i b * k 4
-        = . pp b . ap 0 = . pp + b 1 . ap 1 = . pp + b 2 . ap 2 = . pp + b 3 . ap 3
+        ( __tbl_put4 pre * k 4 acc )
         = k + k 1
     }
     : ( Vec i ) inv ( _mag4 )
@@ -1388,13 +1376,13 @@ raw @ _p256_batch_affine P256Scratch scr ( Vec i ) jac i count ( Vec i ) tbl i a
     = k - count 1
     ~ >= k 0 {
         ? > k 0 {
-            ( __p256_ld4 prev # *i + # i pp * * - k 1 4 8 )
+            ( __tbl_get4 prev pre * - k 1 4 )
             ( _p256_mul_d scr zi inv prev )
         } { ( __p256_copy_d zi inv ) }
-        ( __p256_ld4 za # *i + # i jp * + * k 12 8 8 )
+        ( __tbl_get4 za jac + * k 12 8 )
         ( _p256_mul_d scr inv inv za )
-        ( __p256_ld4 xa # *i + # i jp * * k 12 8 )
-        ( __p256_ld4 ya # *i + # i jp * + * k 12 4 8 )
+        ( __tbl_get4 xa jac * k 12 )
+        ( __tbl_get4 ya jac + * k 12 4 )
         ( _p256_sqr_d scr zi2 zi )
         ( _p256_mul_d scr xa xa zi2 )
         ( _p256_mul_d scr zi2 zi2 zi )
@@ -1409,6 +1397,9 @@ raw @ _p256_batch_affine P256Scratch scr ( Vec i ) jac i count ( Vec i ) tbl i a
 // inversion. Q is public in every use (a peer's share, a public key, G).
 // requires: scr from _p256_scr_new, its registers unshrunk; qx, qy and one_m
 // hold 4 limbs.
+// SAFETY: the tables and the point are made here, at the sizes
+// _p256_batch_affine wants; qx, qy and one_m go to the field operations as
+// the caller vouches for them.
 raw @ _p256_affine_multiples P256Scratch scr ( Vec i ) qx ( Vec i ) qy ( Vec i ) one_m → ( Vec i ) {
     // Jacobian 1·Q … 16·Q, flat x‖y‖z, 12 limbs each, at index d − 1.
     : ( Vec i ) jac ( _magn 192 )
@@ -1518,7 +1509,7 @@ raw @ _p256_affine_multiples P256Scratch scr ( Vec i ) qx ( Vec i ) qy ( Vec i )
     // then k = P + d = n + 30 (the doubling case) or k = P − 15 = n (the
     // negation): neither is below n, which __p256_scalar_limbs5 ensures.
     : ( Vec i ) kl ( __p256_scalar_limbs5 kbytes )
-    : ( Vec i ) zero ( __zeros4 )
+    : ( Vec i ) zero ( _mag4 )
     : ( Vec i ) ny ( _mag4 )
     : ( Vec i ) tbl ( _p256_affine_multiples scr qx qy onem )
     : P256Pt acc ( _p256_pt_mag )
@@ -1640,7 +1631,7 @@ inline @ __p256_comb_nw → i { ^ 37 }
 // 32 big-endian bytes at offset `off` → four little-endian 2^64 limbs.
 // Bytes past the end of src read as 0.
 @ _p256_be32_to_limbs ( Vec u ) src i off → ( Vec i ) {
-    ? & >= off 0 <= + off 32 ( vec_len [u] src ) {
+    ? & >= off 0 <= off - ( vec_len [u] src ) 32 {
         // All 32 bytes are there (checked above): read them in place.
         : ( Vec i ) w ( _mag4 )
         : *i wp ( vec_data [i] w )
@@ -1795,7 +1786,7 @@ simd @ __p256_comb_get_d ( Vec i ) ex ( Vec i ) ey ( Vec i ) tbl i w i digit →
     // global cache; must not be freed here.
     : ( Vec i ) tbl ( __p256_comb_tbl )
     : ( Vec i ) onem ( _p256_one_mont_s scr )
-    : ( Vec i ) zero ( __zeros4 )
+    : ( Vec i ) zero ( _mag4 )
     : ( Vec i ) ex ( _mag4 )
     : ( Vec i ) ey ( _mag4 )
     : ( Vec i ) ny ( _mag4 )
