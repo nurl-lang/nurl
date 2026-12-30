@@ -56,7 +56,13 @@ files=("$@"); [ ${#files[@]} -eq 0 ] && files=(*.nu stdlib/*.nu)
 check_one() {
     local src="$2" f="$3" b out rc sout r rr k
     b="$TMP/$1.$(basename "$src" .nu)"
-    out=$(cd "$ROOT" && ./nurl.sh "$src" "$b" 2>&1); rc=$?
+    # The sanitizer build is the one that runs, so it is the one that says
+    # whether nurlc takes the probe. The default build is linked only where the
+    # probe asks to have it run; of any other its module is verified (below).
+    local plain=""
+    grep -q '^// check: default-build' "$src" && plain=1
+    if [ -n "$plain" ]; then out=$(cd "$ROOT" && ./nurl.sh "$src" "$b" 2>&1); rc=$?
+    else out=$(cd "$ROOT" && NURL_SAN=1 ./nurl.sh "$src" "${b}_san" 2>&1); rc=$?; fi
     if [ $rc -ne 0 ]; then
         # Rejected means the compiler refused it: nurlc names the place in
         # a source file (`f.nu:LINE:COL: error:`). A build that failed
@@ -76,13 +82,21 @@ check_one() {
     # a fault the sanitizer's allocator hides (it aligns blocks differently
     # from malloc, so a wide vector store that faults on a block ≡ 16 mod 32
     # runs clean under it, AGORA-1066) shows only there.
-    if grep -q '^// check: default-build' "$src"; then
+    if [ -n "$plain" ]; then
         r=$(timeout "$limit" "$b" 2>&1 >/dev/null); rr=$?
         if grep -q "probe check failed" <<<"$r"; then echo "HOLE      $f: probe check failed (default build)"; return
         elif [ $rr -eq 124 ]; then echo "UNCHECKED $f: still running in the default build after ${limit} s"; return
         elif [ $rr -gt 128 ]; then echo "HOLE      $f: signal $((rr-128)) in the default build"; return; fi
     fi
-    sout=$(cd "$ROOT" && NURL_SAN=1 ./nurl.sh "$src" "${b}_san" 2>&1)
+    if [ -n "$plain" ]; then
+        sout=$(cd "$ROOT" && NURL_SAN=1 ./nurl.sh "$src" "${b}_san" 2>&1)
+    else
+        sout="$out"
+        # (LLVM's own verifier reads the default build's module: what clang
+        # would refuse there is no verdict, as it was when it was linked)
+        r=$(cd "$ROOT" && set -o pipefail && NURL_STDLIB="${NURL_STDLIB:-$ROOT}" ./build/nurlc --whole-program "$src" 2>/dev/null | verify_module 2>&1) || {
+            echo "UNCHECKED $f: LLVM refuses the module of its default build: $(grep -m1 -v '^\s*$' <<<"$r" | cut -c1-110)"; return; }
+    fi
     # A sanitizer build that produced no binary is no verdict either. Without
     # the ASan runtime the missing binary was run, printed no fault, and the
     # probe was counted clean.
@@ -117,7 +131,15 @@ check_one() {
     else echo "ACCEPTED  $f: ran clean"; fi
 }
 export -f check_one
-export ROOT DIR TMP limit
+# LLVM's verifier (clang does not run it over a module it is given; where there
+# is no llvm-as, that clang takes the module has to do).
+LLVM_AS="${LLVM_AS:-llvm-as}"
+verify_module() {
+    if command -v "$LLVM_AS" >/dev/null; then "$LLVM_AS" -o /dev/null -
+    else "${CLANG:-clang}" -x ir -c -O0 -w -o /dev/null -; fi
+}
+export -f verify_module
+export ROOT DIR TMP limit LLVM_AS
 
 # Every probe, then each one's elaborated twin (elab.py): its producer form
 # bound by `:` first, the consumer reading the binding — the calculus's
