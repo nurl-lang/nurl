@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1] — 2026-12-30
+
+### Fixed
+
+- `mmd_templates_find` with no name in a set with no template answers -1; it asked itself for ever. (The server does not start without a template.)
+
 ## [0.5.0] — 2026-12-29
 
 Requires NURL 0.106.0.
