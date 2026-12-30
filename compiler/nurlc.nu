@@ -84018,6 +84018,7 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_sym_def g_own_fresh `__word_union` `1` )
     ( nurl_sym_def g_own_fresh `__fs_drop_replaced` `1` )
     ( nurl_sym_def g_own_fresh `__span_dup` `1` )
+    ( nurl_sym_def g_own_fresh `__bytes_dup` `1` )
     ( nurl_sym_def g_own_fresh `seplist_first` `1` )
     ( nurl_sym_def g_own_fresh `seplist_rest` `1` )
     ( nurl_sym_def g_own_fresh `__kw_trim` `1` )
@@ -89678,7 +89679,7 @@ raw @ __bck_row_at i idx → s {
 // …as a copy of the caller's own, for a walk that asks much of it.
 // SAFETY: the view is copied and gone. No checked code holds one, so none can
 // read a row after its function's rows went.
-unsafe @ bck_row i idx → s { ^ # s ( nurl_strdup ( __bck_row_at idx ) ) }
+unsafe @ bck_row i idx → s { ^ ( nurl_str_cat ( __bck_row_at idx ) `` ) }
 
 // Field `k` of row `idx`: bck_field, bck_field_int and bck_field_is of a row
 // where it stands.
