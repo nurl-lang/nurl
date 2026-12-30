@@ -249,7 +249,8 @@ int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     mprotect(m + span - page, page, PROT_NONE);
     // Its last 16-byte group ends at the page nobody may touch: an access from
     // there on is a fault at once. In the padding before it (check_pad) a write
-    // is found afterwards, and a read is not found.
+    // that changes a byte is found afterwards; a read is not, nor a write of
+    // the byte that stands there.
     *p = reinterpret_cast<uintptr_t>(m) + span - page - padded(n);
     memset(reinterpret_cast<char *>(*p) + n, PAD, padded(n) - n);
     blocks[*p] = Block{cur, n, span, m, false};
