@@ -7050,7 +7050,7 @@ static int  nurl__signal_take(int s) { return __atomic_exchange_n(&g_signal_pend
 /* Legacy listener slot — set by nurl_signal_install_shutdown, read by
  * the OS handler in async-signal context. shutdown(2) on the fd is
  * safe to call from a handler; the struct itself is not touched. */
-static volatile NurlTcp *g_signal_listener = NULL;
+static NurlTcp *g_signal_listener = NULL;   /* atomic */
 
 /* Self-pipe: read end exposed to NURL via nurl_signal_pipe_fd so the
  * caller can wake a select/poll loop from a signal. Lazy-init on
@@ -7079,8 +7079,8 @@ static int g_signal_pipe[2] = { -1, -1 };
  * at listen time. `shutting_down` is what the loop actually tests, so it
  * must be set before the wake, not after. */
 static void nurl__signal_stop_listener(void) {
-    NurlTcp *h = (NurlTcp *)g_signal_listener;
-    if (!h || h->fd == NURL_INVALID_SOCK) return;
+    NurlTcp *h = __atomic_load_n(&g_signal_listener, __ATOMIC_SEQ_CST);
+    if (!h || !nurl__tcp_fd_use(h)) return;
     __atomic_store_n(&h->shutting_down, 1, __ATOMIC_SEQ_CST);  /* lock-free: fit for a handler */
 #  ifdef _WIN32
     shutdown(h->fd, SD_BOTH);
@@ -7089,6 +7089,7 @@ static void nurl__signal_stop_listener(void) {
 #  endif
     if (h->wake_wfd != NURL_INVALID_SOCK)
         nurl__signal_raise(h->wake_rfd, h->wake_wfd);
+    nurl__tcp_fd_done(h);
 }
 
 /* OS-level handler. Async-signal-safe: only a lock-free atomic store,
@@ -7372,7 +7373,23 @@ long long nurl_signal_raise(long long signum) {
  * OS handler performs `shutdown(fd, RDWR)` directly so the accept()
  * loop wakes without waiting for a dispatch tick. */
 void nurl_signal_install_shutdown(long long listener) {
-    g_signal_listener = (NurlTcp *)(uintptr_t)listener;
+    /* A handler may read the listener at any time, on any thread, so its
+     * struct stays for good once it has been registered (its descriptor goes
+     * with its owner): a ref of ours, noted once per listener. */
+    static struct kept { NurlTcp *h; struct kept *next; } *kept;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    NurlTcp *h = (NurlTcp *)(uintptr_t)listener;
+    pthread_mutex_lock(&lock);
+    struct kept *k = kept;
+    while (k && k->h != h) k = k->next;
+    if (h && !k && (k = malloc(sizeof *k))) {
+        nurl_tcp_ref(listener);
+        k->h = h;
+        k->next = kept;
+        kept = k;
+    }
+    __atomic_store_n(&g_signal_listener, k ? h : NULL, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&lock);
     if (listener) {
         nurl__signal_arm(SIGINT);
         nurl__signal_arm(SIGTERM);

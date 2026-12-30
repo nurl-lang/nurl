@@ -35,7 +35,7 @@ trap 'rm -rf "$WORK"' EXIT
 NAMES="runtime_started_by_many_threads runtime_restarted_sleeps runtime_stop_ends_fibers runtime_stop_against_spawns async_basic async_chan chan_pairs_park_and_wake async_mn async_sleep async_udp
 async_http_server cond_fiber_park fiber_sleep_timer_not_lost net_full_duplex_fibers relay_server_live http3_streams
 http_server_dos signal_basic println_whole_lines print_buf_two_threads
-net_sim_crash_while_connecting net_listener_asked_while_stopped net_tls_listen_two_threads
+net_sim_crash_while_connecting net_listener_asked_while_stopped net_tls_listen_two_threads signal_listener_gone
 quic_server_steered_beside_a_running_one http_server_hook_closes_while_drained local_values local_copy_hook trace_concurrent trace_span http_telemetry metric metric_plan_read_while_set http_measure log_record"
 
 if [ "${1:-}" = --all ]; then

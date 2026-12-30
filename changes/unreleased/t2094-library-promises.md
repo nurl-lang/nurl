@@ -51,3 +51,6 @@
   `tcp_listener_pending` without a time limit (AGORA-2094).
 - `thread_join` gave a failed join back with a plain store beside atomic ones
   (AGORA-2094).
+- **Use after free: a signal after the listener given to
+  `signal_install_shutdown` had gone** (AGORA-2094). The handler finds it
+  stopped.
