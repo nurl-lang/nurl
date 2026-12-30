@@ -2059,6 +2059,19 @@ pnc1 a_new_value_lent_and_kept "validated 0," '{/@__dropifv_Mark(/d}' __nurl_fn.
 pnc1 a_new_value_lent_and_released_twice "validated 0," '{s/^  call void @__dropifv_Mark(.*/&\n&/}' __nurl_fn.both
 pnc1 a_new_value_lent_and_released_before "validated 0," "{/@__dropifv_Mark(/d; s/^  %r[0-9]* = call i64 @__nurl_fn.start(/$(sed -n '/@__nurl_fn\.both(/,/^}/{/@__dropifv_Mark(/{s/[&/]/\\&/g;p}}' "$TMP/pnc.ll")\n&/}" __nurl_fn.both
 pnc1 a_new_value_lent_and_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(ptr %j/d; /@nurl_journal_forget_slot(ptr %j/d}' __nurl_fn.both
+# (AGORA-1534) A call's result released but for the field read out of it: the field is the function's
+# from there on, and the rest is released once, by a helper of the type's own (AGORA-1475)
+FNC="$D/field_with_no_copy_taken_out_of_a_call_s_result.nu"
+"$NURLC" "$FNC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$FNC" > "$TMP/pnc.core"
+pnc1 a_field_taken_out_of_a_call_s_result "$ONE" '' __nurl_fn.taken
+pnc1 a_field_taken_and_the_rest_released_twice "validated 0," '{s/^  call void @__nurl_fn\.drop__Pair\.but1\.if(.*/&\n&/}' __nurl_fn.taken
+pnc1 a_field_taken_and_the_rest_kept "validated 0," '{/@__nurl_fn\.drop__Pair\.but1\.if(/d}' __nurl_fn.taken
+pnc1 a_field_taken_and_the_rest_released_never "validated 0," '{s/but1\.if(i1 true/but1.if(i1 false/}' __nurl_fn.taken
+pnc1 a_field_taken_and_released_twice "validated 0," '{s/^  call void @__dropif_Conn(.*/&\n&/}' __nurl_fn.taken
+pnc1 a_field_taken_and_kept "validated 0," '{/@__dropif_Conn(/d}' __nurl_fn.taken
+pnc1 a_field_taken_and_the_whole_released "validated 0," '{s/^\(  call void @\)__nurl_fn\.drop__Pair\.but1\.if(i1 true, \(.*\)$/&\n\1__nurl_fn.drop__Pair(\2/}' __nurl_fn.taken
+pnc1 a_field_taken_and_another_left "validated 0," '{s/drop__Pair\.but1\.if/drop__Pair.but0.if/}' __nurl_fn.taken
+pnc1 a_field_taken_and_another_read "validated 0," '{s/\(= extractvalue %Pair %r[0-9]*\), 1$/\1, 0/}' __nurl_fn.taken
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
@@ -2409,16 +2422,6 @@ flbad() {  # flbad <name> <awk program on kept_loop's lines>
 }
 flbad a_loop_temporary_never_registered_for_a_panic 'if ($0 ~ /nurl_journal_push_drop2/) next; print'
 flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Kept\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
-# (AGORA-1475) a field with no copy read out of a call's result leaves it, and
-# the other fields are released there by a helper of the type's own
-# (`drop__Pair.but1.if`): a value released in part, which the model has no word
-# for. Refused, not read as a call that only looks at the value
-"$NURLC" "$D/field_with_no_copy_taken_out_of_a_call_s_result.nu" > "$TMP/bf.ll" || exit 1
-"$NURLC" --emit-core "$D/field_with_no_copy_taken_out_of_a_call_s_result.nu" > "$TMP/bf.core" || exit 1
-grep -q 'call void @__nurl_fn.drop__Pair.but1.if(i1 true, %Pair ' "$TMP/bf.ll" || { echo "FAIL: the helper that releases a call's result but for one field is not in the LLVM"; fail=1; }
-if "$NURL_CERT" tv "$TMP/bf.ll" --sums "$TMP/bf.core" -v | grep -qF "unsupported: __nurl_fn.taken: a call's result released but for the field read out of it"; then
-  echo "ok: a_call_s_result_released_but_for_one_field refused"
-else echo "FAIL: a_call_s_result_released_but_for_one_field not refused"; fail=1; fi
 # 2i. (AGORA-1106) a slot given a borrowed parameter's value, which nothing
 # releases: the slot stays a readable view; a release put in: caught
 "$NURLC" "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.ll" || exit 1
