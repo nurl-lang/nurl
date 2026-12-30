@@ -6896,6 +6896,44 @@ else bad "correct programs around an answer per call, refused:$nref"; fi
 "$C" certify tools/fuzz/holes/dyn_option_result_bound.nu --out "$UR/pc.cert" "${CA[@]}" > "$UR/pc.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/pc.out"; then ok "an assumed function that answers per call: its stub the kernel's"
 else bad "an assumed function that answers per call: its stub the kernel's (certify rc $crc)"; fi
+
+echo "== 3z6. a closure that gives a capture a new value, called more than once (AGORA-2038)"
+# the function only calls it: each call runs its code on the environment and the
+# captured binding, and none ends the closure's hold on it
+cp tools/ncore/elab/closure_that_replaces_a_capture_called_again.nu "$UR/cr.nu"
+"$C" certify "$UR/cr.nu" "${CA[@]}" > "$UR/cr.out" 2>&1; crc=$?
+"$C" certify tools/fuzz/holes/view_of_a_capture_read_after_a_second_call_of_the_closure_that_replaces_it.nu --out "$UR/crv.cert" "${CA[@]}" > "$UR/crv.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/cr.out" && grep -q "M.leak proved" "$UR/cr.out" && grep -q "term: Cert.elab" "$UR/cr.out" \
+    && [ "$vrc" = 3 ] && grep -q "^refused" "$UR/crv.out"; then
+    ok "a closure that replaces a capture, called again: proved; a view of what a call released: refused"
+else bad "a closure that replaces a capture, called again (certify rc $crc, the faulty one $vrc)"; tail -3 "$UR/cr.out" "$UR/crv.out"; fi
+# (a function assumed that calls one: its stub names the code, as its term
+# would, so a real body completes it; C.Completes)
+cat > "$UR/crs.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: M { ( Vec ( Vec i ) ) rows i n }
+
+@ twice inout M m → i {
+    : ~ String out ( string_new )
+    : ( @ v ) f \ → v { = out ( string_from `ab` ) }
+    ( f )
+    ( f )
+    ( vec_update [( Vec i )] . m rows 0 \ inout ( Vec i ) st → v { ( vec_push [i] st 1 ) } )
+    ^ ( string_len out )
+}
+
+@ main → i {
+    : ~ M m @ M { ( vec_new [( Vec i )] ) 0 }
+    ( vec_push [( Vec i )] . m rows ( vec_new [i] ) )
+    ^ - ( twice m ) 2
+}
+NU
+"$C" certify "$UR/crs.nu" "${CA[@]}" > "$UR/crs.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/crs.out" && grep -q "callees \[__closure_1, vec_update__Vec__i64\]" "$UR/crs.cert/manifest.json"; then
+    ok "an assumed function that calls a closure that replaces a capture: its stub names the closure's code"
+else bad "an assumed function that calls a closure that replaces a capture (certify rc $crc)"; tail -3 "$UR/crs.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
