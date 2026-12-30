@@ -264,7 +264,14 @@ chmod +x "$output"
             self.assertEqual([len(x) for x in ran], [3, 2], san)
             self.assertEqual(ran[0] | ran[1], {'should_fail_probe', *names}, san)
             del self.env['NURL_COMPILER_LOG']
-            for shard in ('0/2', '3/2', '1', 'x/y'):
+            if san is False:
+                log.unlink()
+                self.env.update({'NURL_COMPILER_LOG': str(log), var: '2-3/3'})
+                self.assertEqual(self.run_runner(san).returncode, 0)
+                ran = set(re.findall(r'(should_fail_probe\w*)\.nu', log.read_text()))
+                self.assertEqual(len(ran), 3, ran)
+                del self.env['NURL_COMPILER_LOG']
+            for shard in ('0/2', '3/2', '1', 'x/y', '2-1/2', '1-3/2'):
                 self.env[var] = shard
                 with self.subTest(san=san, shard=shard):
                     self.assertNotEqual(self.run_runner(san).returncode, 0)
