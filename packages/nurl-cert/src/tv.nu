@@ -6161,6 +6161,10 @@ $ `tv_init.nu`
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) > ( tr_loose f000 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
     } {}
+    // (AGORA-2173) nor is a value put over one that was not taken out
+    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) ( tp_puts_over m ctx f00 ) {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )
+    } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
     : s why ( ti_unset f00 m )

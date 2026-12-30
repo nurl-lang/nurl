@@ -283,3 +283,107 @@ $ `tv_glue.nu`
     }
     ^ ( string_new )
 }
+
+// (AGORA-2173) Does `f`, as tp_norm leaves it, put a value that owns into memory where nothing was
+// taken out above? What was there, if anything, is nobody's after. Not into memory the function made
+// (a call gave it the address), nor where a value is moved from place to place (it was read out of
+// memory too: a sort's exchange).
+@ tp_puts_over LlMod m TvCtx ctx LlFn f → b {
+    : TpIn in ( __tp_in f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made in . st ptr ) ( __tp_closure_over in ls j st ) { ^ T } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Is the store on line `j` that of a closure over another whose environment is let go in the block,
+//     %o = load C, C* %p
+//     %e = extractvalue C %o, 1                       (or a `select` of it under its mark)
+//     store C %v, C* %p
+//     call void @nurl_closure_drop(i8* %e)
+// or the same one stored there again?
+@ __tp_closure_over TpIn in ( Vec String ) ls i j LlStore st → b {
+    ? ! ( _tg_is_closure ( string_data . st ty ) ) { ^ F } {}
+    : String key ( __tp_addr in . st ptr 0 )
+    ? == 0 ( string_len key ) { ^ F } {}
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        : LlStore s0 ( ll_parse_store l )
+        ? && && == . s0 status 1 ( string_eq . s0 val . st val ) ( string_eq key ( __tp_addr in . s0 ptr 0 ) ) { ^ T } {}
+        : LlLoad pl ( ll_parse_load l )
+        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls . pl reg ) } {}
+        = k - k 1
+    }
+    ^ F
+}
+
+// Does the block let go of the environment of the closure `%o`?
+@ __tp_env_gone TpIn in ( Vec String ) ls String o → b {
+    : String part ( string_from ` ` )
+    ( string_push_str part ( string_data o ) )
+    ( string_push_str part `, 1` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls q )
+        ? ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) {
+            : LlCall c ( ll_parse_call ( string_data l ) )
+            : ~ String d ( __tp_made_as in ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) ) )
+            ? ( string_starts_with d `select i1 ` ) {
+                : ( Slice u ) t ( slice_of_str ( string_data d ) )
+                : ( Vec String ) ps ( ll_split_top t 7 ( slice_len [u] t ) )
+                ? > ( vec_len [String] ps ) 1 { = d ( __tp_made_as in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ) } {}
+            } {}
+            ? && ( string_starts_with d `extractvalue ` ) ( string_ends_with d ( string_data part ) ) { ^ T } {}
+        } {}
+        = q + q 1
+    }
+    ^ F
+}
+
+@ __tp_made_as TpIn in String r → String {
+    : i di ( ll_map_get . in at ( string_data r ) )
+    ^ ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . in defs di ) )
+}
+
+// Is the address `p` in a slot of the function, or in memory a call gave it?
+@ __tp_made TpIn in String p0 → b {
+    : ~ String p ( string_clone p0 )
+    : ~ i hops 0
+    ~ < hops 24 {
+        ? ( ll_map_has . in slot ( string_data p ) ) { ^ T } {}
+        : i di ( ll_map_get . in at ( string_data p ) )
+        ? < di 0 { ^ F } {}
+        : String d ( vec_at [String] . in defs di )
+        ? ( string_contains d `call ` ) { ^ T } {}
+        ? ( string_starts_with d `load ` ) {
+            : String from ( ll_last_word ( string_data d ) )
+            : i gi ( ll_map_get . in puts ( string_data from ) )
+            ? | ! ( ll_map_has . in slot ( string_data from ) ) < gi 0 { ^ F } {}
+            = p ( string_clone ( vec_at [String] . in given gi ) )
+        } {
+            : ( Slice u ) t ( slice_of_str ( string_data d ) )
+            ? ( string_starts_with d `getelementptr ` ) {
+                : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+                ? < ( vec_len [String] ps ) 2 { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) )
+            } {
+                : i to ( nurl_str_find ( string_data d ) ` to ` )
+                ? < to 0 { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_substr d 0 to ) ) )
+            }
+        }
+        = hops + hops 1
+    }
+    ^ F
+}

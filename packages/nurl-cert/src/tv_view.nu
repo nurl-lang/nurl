@@ -24,16 +24,17 @@ $ `tv_core.nu`
 $ `tv_glue.nu`
 $ `tv_raw.nu`
 
-: s VW_LETS_GO `@nurl_free @nurl_free_nonnull @nurl_block_free @nurl_realloc @nurl_closure_drop @nurl_closure_drop_nonnull @nurl_vec_drop @nurl_vec_drop_dtor @nurl_slice_drop_dtor @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release`
+// The runtime's functions that only read what they are given: no other is taken to.
+: s VW_READS `@nurl_peek`
 
 // Is slot `sl` of `f`, given `sv`, loaded from `place`, a view of what lies there?
 @ tv_place_view LlMod m TvCtx ctx LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs s sl s sv s place → b {
-    ? | ! ( __vw_stays f def_idx def_rhs place ) > ( tr_loose f ) 0 { ^ F } {}
+    ? | ! ( __vw_stays m ctx f def_idx def_rhs place ) > ( tr_loose f ) 0 { ^ F } {}
     ^ ( __vw_slot_read m ctx f sl 0 )
 }
 
 // Does what lies at `place` stay there?
-@ __vw_stays LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs s place → b {
+@ __vw_stays LlMod m TvCtx ctx LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs s place → b {
     : ~ String at ( string_from place )
     : ~ i hops 0
     : ~ b more T
@@ -59,15 +60,42 @@ $ `tv_raw.nu`
             : s l ( string_data ( vec_at [String] ls j ) )
             ? >= ( nurl_str_find l `call ` ) 0 {
                 : LlCall c ( ll_parse_call l )
-                ? && ( ll_has_reg_tok l place ) . c is_call { ^ F } {}
+                ? && . c is_call | ( ll_has_reg_tok l place ) ( __vw_empties c ) { ^ F } {}
             } {}
             : LlStore st ( ll_parse_store l )
             ? && == . st status 1 | ( nc_is . st ptr place ) ( nc_is . st val place ) { ^ F } {}
-            // (nor emptied by the same address worked out again: a value is moved out so)
-            ? && && == . st status 1 ( nc_is . st val `zeroinitializer` ) ! ( __vw_is_slot f . st ptr ) { ^ F } {}
+            // (nor by the same address worked out again, whole or a part of it: nothing is emptied in
+            // memory, no owner or address put there, and no number by an address made of another type's)
+            ? && == . st status 1 ! ( __vw_is_slot f . st ptr ) {
+                ? | | ( nc_is . st val `zeroinitializer` ) ( nc_is . st val `null` ) | ( __vw_owns m ctx ( string_data . st ty ) ) ( __vw_cast def_idx def_rhs . st ptr ) { ^ F } {}
+            } {}
             = j + j 1
         }
         = b + b 1
+    }
+    ^ T
+}
+
+// Does the call write into memory by an address: the runtime's pokes and slot takes, LLVM's block
+// writes, nurlc's clears? Not where a constant flag makes it nothing.
+@ __vw_empties LlCall c → b {
+    : String w ( string_clone . c callee )
+    ? ! | | ( string_starts_with w `@llvm.mem` ) ( string_starts_with w `@nurl_poke` ) | ( string_starts_with w `@nurl_vec_slot_` ) | ( string_starts_with w `@__nurl_clear_if` ) ( string_starts_with w `@__nurl_zero_if` ) { ^ F } {}
+    ^ ! && > ( vec_len [String] . c raw_args ) 0 ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) `false` )
+}
+
+// Is the address `p` one of another type, or a number's?
+@ __vw_cast ( HashMap String i ) def_idx ( Vec String ) def_rhs String p0 → b {
+    : ~ String p ( string_clone p0 )
+    : ~ i hops 0
+    ~ < hops 32 {
+        : i di ( ll_map_get def_idx ( string_data p ) )
+        ? < di 0 { ^ F } {}
+        : String d ( string_trim ( vec_at [String] def_rhs di ) )
+        ? | ( string_starts_with d `bitcast ` ) ( string_starts_with d `inttoptr ` ) { ^ T } {}
+        ? ! ( string_starts_with d `getelementptr ` ) { ^ F } {}
+        = p ( __vw_base d def_idx )
+        = hops + hops 1
     }
     ^ T
 }
@@ -233,7 +261,7 @@ $ `tv_raw.nu`
     : LlCall c ( ll_parse_call l )
     ? ! && && . c is_call . c has_callee ( string_starts_with . c callee `@` ) { ^ F } {}
     ? ( string_starts_with . c callee `@__nurl_clone_` ) { ^ T } {}
-    ? ( string_starts_with . c callee `@nurl_` ) { ^ ! ( _tv_is_word VW_LETS_GO ( string_data . c callee ) ) } {}
+    ? ( string_starts_with . c callee `@nurl_` ) { ^ ( _tv_is_word VW_READS ( string_data . c callee ) ) } {}
     : i si ( ll_map_get . ctx sink_of ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
     ? < si 0 { ^ F } {}
     ? != ( vec_at [i] . ctx sink_arity si ) ( vec_len [String] . c raw_args ) { ^ F } {}

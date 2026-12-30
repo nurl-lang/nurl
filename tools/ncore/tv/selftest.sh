@@ -2196,6 +2196,8 @@ pnc1 a_value_read_in_place_given_to_one_that_takes_it "validated 0," "{s/$VRS/&\
 pnc1 a_value_read_in_place_put_elsewhere "validated 0," "{s/$VRS/&\n  store %Row \2, ptr %zq/}" $VRF
 pnc1 a_value_read_in_place_and_the_place_emptied "validated 0," "{$VRG; s/$VRS/&\n  store %Row zeroinitializer, ptr %zg/}" $VRF
 pnc1 a_value_read_in_place_and_memory_freed "validated 0," "{s/$VRS/&\n  %zi = inttoptr i64 64 to i8*\n  call void @nurl_free(i8* %zi)/}" $VRF
+pnc1 a_value_read_in_place_and_a_part_of_it_emptied "validated 0," "{$VRG; s/$VRS/&\n  %zb = bitcast %Row* %zg to i8**\n  store i8* null, i8** %zb/}" $VRF
+pnc1 a_value_read_in_place_and_changed_by_the_runtime "validated 0," "{s/$VRS/&\n  %zp = extractvalue %Row \2, 0, 0\n  call void @nurl_vec_slot_clear_if(i1 zeroext true, i8* %zp, i64 0, i64 8, i64 0, i64 8)/}" $VRF
 # (AGORA-2172) A value put into memory where another was taken out goes with the place; the old one is
 # owed as any value is
 VPA="$D/a_value_put_where_another_was.nu"
@@ -2209,6 +2211,7 @@ pnc1 a_value_put_where_another_was_twice "validated 0," '{s/^  store %String .*/
 pnc1 a_value_put_where_another_place_was_emptied "validated 0," '{s/^  %r6 = load %String, %String\* %r5/  %zg = getelementptr %Named, %Named* %.x, i32 0, i32 1\n  %r6 = load %String, %String* %zg/}' $VPF
 "$NURLC" "$MVR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MVR" > "$TMP/pnc.core"
 VDG="$(grep -o '@__nurl_fn\.__dq_grow__fp[0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+# …and one put over another that nobody took out leaves that one to nobody (AGORA-2173)
 pnc1 a_value_put_over_one_in_a_slot "$ONE" '' "$VDG"
 pnc1 a_value_put_over_one_in_a_slot_never_released "validated 0," '{/@__nurl_rawdrop\./d}' "$VDG"
 pnc1 a_value_put_over_one_in_a_slot_released_twice "validated 0," '{s/^  call void @__nurl_rawdrop\..*/&\n&/}' "$VDG"
