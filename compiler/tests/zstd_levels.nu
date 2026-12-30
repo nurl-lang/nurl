@@ -55,6 +55,26 @@ $ `stdlib/std/zstd.nu`
     ^ v
 }
 
+// `n` bytes of noise and short matches near by, thousands to a block, and once
+// in each a long match from 128 KiB back or more, behind 130 bytes of noise or
+// more: its codes are rare in all three tables, so they take the most bits.
+@ rare inout u64 state i n → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    : ~ i far 140000
+    ~ < ( vec_len [u] v ) n {
+        : i at ( vec_len [u] v )
+        : b long >= at far
+        : ~ i k ? long + 130 % ( next state ) 120 ? < at 132000 400 + 1 % ( next state ) 8
+        ~ > k 0 { ( vec_push [u] v # u ( next state ) ) = k - k 1 }
+        : i back ? long + 131080 % ( next state ) 900 + 25 % ( next state ) 3900
+        = k ? long + 135 % ( next state ) 110 ? < at 132000 0 + 8 % ( next state ) 16
+        ~ > k 0 { ( vec_push [u] v ( vec_at [u] v - ( vec_len [u] v ) back ) ) = k - k 1 }
+        ? long { = far + at 110000 } {}
+    }
+    ( vec_truncate [u] v n )
+    ^ v
+}
+
 @ through ( Vec u ) v i level → v {
     : ( Vec u ) z ( zstd_encode_at v level )
     ( nurl_print_int ( vec_len [u] v ) )
@@ -101,6 +121,13 @@ $ `stdlib/std/zstd.nu`
     : ( Vec u ) long ( pieces state 150000 )
     ( through long 6 )
     ( through long 13 )
+    // As many bits before a flush as there can be.
+    = state 26
+    : ( Vec u ) most ( rare state 600000 )
+    ( through most 1 )
+    ( through most 3 )
+    ( through most 6 )
+    ( through most 13 )
     // One frame after another, and one that is cut short.
     : ( Vec u ) v ( some state 3000 )
     : ( Vec u ) z ( zstd_encode v )

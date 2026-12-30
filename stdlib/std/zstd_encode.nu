@@ -224,7 +224,8 @@ inline @ __zse_bits inout ZsBits b i x i n → v {
     = . b n + . b n n
 }
 
-// The whole bytes go out; seven bits at the most are left.
+// The whole bytes go out; seven bits at the most are left. No more than 63 may
+// wait here: of 64 the shift would leave them all.
 inline @ __zse_flush inout ZsBits b ( Slice u ) out → v {
     ( slice_put_u64_le out . b at # i . b w )
     = . b at + . b at >> . b n 3
@@ -765,8 +766,9 @@ simd @ __zse_sequences ( Slice u ) out i at0 ( Slice i ) seqs ( Slice u ) codes 
         : i lx & >> le 24 31
         : i mx & >> me 24 31
         : i ox & >> oe 24 31
-        // (Seven bits may be left over, and the states took 26 at the most.)
-        : b many > + + lx mx ox 31
+        // (Seven bits may be left over, and the states took 26 at the most: with
+        // 30 more it is 63, the most that may wait for a flush.)
+        : b many > + + lx mx ox 30
         ? many { ( __zse_flush b out ) } {}
         ( __zse_bits b & x - << 1 lx 1 lx )
         ( __zse_bits b & - & >> x 18 262143 3 - << 1 mx 1 mx )
