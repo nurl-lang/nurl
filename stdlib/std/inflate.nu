@@ -912,32 +912,65 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     ( __infl_block s src about codes lit dist x )
 }
 
+// What the blocks of a stream are decoded with, kept from one to the next.
+: InflWork {
+    ( Vec u ) lens
+    ( Vec i ) codes
+    ( Vec u32 ) tables
+    InflWide wide
+}
+
+@ _infl_work → InflWork { ^ @ InflWork { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [u32] ) @ InflWide { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [i] ) } } }
+
+// One block of `src`. T when it was the last, or when there was an error.
+@ _infl_one inout Infl s ( Slice u ) src inout InflWork w → b {
+    : b last == 1 ( __infl_take s src 1 )
+    : i kind ( __infl_take s src 2 )
+    ? != . s err 0 { ^ T } {}
+    ? == kind 0 { ( __infl_stored s src ) } {
+        ? == kind 1 {
+            : ( Vec u32 ) fixed ( __infl_fixed )
+            : ( Slice u32 ) t ( slice_from_vec [u32] fixed )
+            ( __infl_block s src 0 ( slice_empty [i] ) ( slice_window [u32] t 0 INFL_LIT_SIZE ) ( slice_window [u32] t INFL_LIT_SIZE INFL_DIST_SIZE ) . w wide )
+        } {
+            ? == kind 2 {
+                ( vec_resize_zeroed [u] . w lens 320 )
+                ( vec_resize_zeroed [u32] . w tables + INFL_LIT_SIZE INFL_DIST_SIZE )
+                ( vec_resize_zeroed [i] . w codes * 2 INFL_CODE_SIZE )
+                ( __infl_dynamic s src ( slice_from_vec [u] . w lens ) ( slice_from_vec [i] . w codes ) ( slice_from_vec [u32] . w tables ) . w wide )
+            } { = . s err INFL_BLOCK }
+        }
+    }
+    ^ | last != . s err 0
+}
+
 // Drive the blocks of `src`. `partial`: an input that ends where a block does
 // is whole (a sync flush), though none of them was the last.
 @ _infl_run inout Infl s ( Slice u ) src b partial → v {
-    : ( Vec u ) lens ( vec_new [u] )
-    : ( Vec u32 ) tables ( vec_new [u32] )
-    : ( Vec i ) codes ( vec_new [i] )
-    : ~ InflWide x @ InflWide { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [i] ) }
-    : ~ b last F
-    ~ & ! last == . s err 0 {
+    : ~ InflWork w ( _infl_work )
+    : ~ b done F
+    ~ ! done {
         ? & partial & >= . s pos ( slice_len [u] src ) == . s cnt 0 { ^ } {}
-        = last == 1 ( __infl_take s src 1 )
-        : i kind ( __infl_take s src 2 )
-        ? != . s err 0 { ^ } {}
-        ? == kind 0 { ( __infl_stored s src ) } {
-            ? == kind 1 {
-                : ( Vec u32 ) fixed ( __infl_fixed )
-                : ( Slice u32 ) t ( slice_from_vec [u32] fixed )
-                ( __infl_block s src 0 ( slice_empty [i] ) ( slice_window [u32] t 0 INFL_LIT_SIZE ) ( slice_window [u32] t INFL_LIT_SIZE INFL_DIST_SIZE ) x )
-            } {
-                ? == kind 2 {
-                    ( vec_resize_zeroed [u] lens 320 )
-                    ( vec_resize_zeroed [u32] tables + INFL_LIT_SIZE INFL_DIST_SIZE )
-                    ( vec_resize_zeroed [i] codes * 2 INFL_CODE_SIZE )
-                    ( __infl_dynamic s src ( slice_from_vec [u] lens ) ( slice_from_vec [i] codes ) ( slice_from_vec [u32] tables ) x )
-                } { = . s err INFL_BLOCK }
-            }
-        }
+        = done ( _infl_one s src w )
     }
+}
+
+// The next block of an input that is not all there: `src` is what there is of
+// it. F, and nothing done, when the block may go on past its end.
+@ _infl_try inout Infl s ( Slice u ) src inout InflWork w inout b last → b {
+    : i pos . s pos
+    : u64 bits . s bits
+    : i cnt . s cnt
+    : i at . s at
+    = last ( _infl_one s src w )
+    // (Where every byte was read, what looks like an error may be the lack of
+    // the next.)
+    ? | == . s err 0 | == . s err INFL_LIMIT & != . s err INFL_CUT < . s pos ( slice_len [u] src ) { ^ T } {}
+    = . s pos pos
+    = . s bits bits
+    = . s cnt cnt
+    = . s at at
+    = . s err 0
+    = last F
+    ^ F
 }

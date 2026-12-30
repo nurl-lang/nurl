@@ -2,16 +2,26 @@
 
 ## [0.7.0] — 2026-12-30
 
-Requires NURL 0.108.0 (`bufreader_read_line_lf`; MD5, SHA-1 and SHA-512 in pieces).
+Requires NURL 0.108.0 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`).
 
 ### Data loss
 
 - **`dd conv=notrunc` cut the file off behind what it wrote** (AGORA-2166): a patch of 4 bytes in an image of 8,893 left 104. It writes in place now, and nothing else changes. Without `notrunc`, what lies before `seek=` is kept as well: it became zeros.
 - **`split` began again at the first name when the names ran out**, wrote over its first files and answered 0. It stops with an error, as the original does; without `-a` the names grow longer (`xyz`, `xzaaa`), as GNU's do.
+- **`gunzip FILE` of a name without `.gz` deleted the file** and answered 0 (AGORA-2174). It says `unknown suffix - ignored` and leaves it.
+- **`gzip` and `gunzip` wrote over a file that was there.** They refuse without `-f`. When the input is damaged or the disk is full, the original stays and nothing is left beside it.
 
 ### Memory
 
-- **Twenty tools read all of their input before they did anything** (AGORA-2166): `od` held 607 MB for a text of 127, `base64` 448, `dd` 366, `tac` 318, `cmp` 244. They hold 2 MB now, however much there is, and so `yes | uniq -c`, `head -c 10 /dev/zero` and `dd if=/dev/zero count=3` work: the first never wrote anything, the others ended for want of memory. `tac` reads a file from its end: the last line of 127 MB is there after 2 ms. `tests/memory.py` holds this.
+- **Twenty tools read all of their input before they did anything** (AGORA-2166): `od` held 607 MB for a text of 127, `base64` 448, `dd` 366, `tac` 318, `cmp` 244. They hold 2 MB now, however much there is, and so `yes | uniq -c`, `head -c 10 /dev/zero` and `dd if=/dev/zero count=3` work: the first never wrote anything, the others ended for want of memory. `tac` reads a file from its end: the last line of 127 MB is there after 2 ms.
+- **`gzip`, `gunzip` and `tar` hold 3 to 6 MB** for any size (AGORA-2174). An archive of 139 MB took 273 MB to write, 409 to list and 544 to unpack; `gunzip` of 127 MB took 276. Listing does not read the members' bytes (0.25 seconds, now 0.00), unpacking takes 0.07 seconds where it took 0.42, `gunzip` 0.08 where it took 0.19.
+- `tests/memory.py` holds both.
+
+### Changed
+
+- **`tar` is a tar for real archives** (AGORA-2174). It reads GNU's, pax's and ustar's, and writes GNU's: symlinks and hard links, which were stored as copies and could not be unpacked, names of more than 100 bytes, which were refused, files of more than 8 GB. Unpacked files have their modes and times: a script was no longer executable. `-O`, `-k` and the names of single members work, which were passed over, and `-tv` prints owner and time as busybox does.
+- No member is unpacked outside of the directory, whatever the archive's links say: `tests/tar_fuzz.py`, nine ways to try.
+- `gzip` knows its levels, and keeps the mode and the time of the file.
 
 ### Fixed
 

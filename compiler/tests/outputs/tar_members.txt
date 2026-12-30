@@ -1,0 +1,36 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+written and read back:
+48 dir/file mode 420 size 1234 time 1700000000 of 1000/somebody
+53 dir/ mode 493 size 0 time 0 of 0/
+50 a link mode 420 size 0 time 0 of 0/ to where it points
+48 begins--… 100 bytes …----ends mode 420 size 0 time 0 of 0/
+49 begins--… 100 bytes …----ends mode 420 size 0 time 0 of 0/ to 100
+48 begins--… 101 bytes …----ends mode 420 size 0 time 0 of 0/
+49 begins--… 101 bytes …----ends mode 420 size 0 time 0 of 0/ to 101
+48 big mode 420 size 123456789012 time 0 of 4000000000/
+the end
+pax records:
+48 other/name mode 420 size 77 time 1600000000 of 0/
+48 next mode 420 size 0 time 0 of 0/
+50 a link mode 420 size 0 time 0 of 0/ to elsewhere
+no end
+no records:
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+48 after them mode 420 size 0 time 0 of 0/
+no end
+a byte changed:
+TarBadChecksum
+no tar:
+TarBadHeader
+cut:
+48 dir/file mode 420 size 1234 time 1700000000 of 1000/somebody
+no end
+a stays inside, a/b stays inside, ./a stays inside, ../a does not, a/../b does not, a/.. does not, /a does not, 

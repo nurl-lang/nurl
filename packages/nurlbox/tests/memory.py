@@ -18,9 +18,12 @@ cat {} | wc {} | head -c 30000000 {} | tail -c 100 {} | tail -c +100 {} | tail -
 uniq {} | uniq -c {} | fold {} | fold -s {} | expand {} | unexpand -a {} | paste {} {} | paste -s {} | grep zz {}
 sed s/a/b/ {} | tr a b | tee /dev/null | dos2unix | comm {} /dev/null | cmp {} {} | strings {} | od {} | od -c {} | hexdump -C {}
 xxd {} | xxd -r {} | base64 {} | md5sum {} | sha1sum {} | sha256sum {} | sha512sum {} | cksum {} | crc32 {} | sum {}
+gzip -c {} | gzip -1c {} | gunzip -c {} | zcat {} | tar cf - {} | tar czf - {} | tar tf {} | tar xOf {}
 split -b 5000000 {} | split -l 100000 {} | dd if={} of=copy bs=4096 | dd if={} of=copy bs=512 seek=3 conv=notrunc
 """.replace("\n", "|").split("|")
-FILE_ONLY = {"tac"}  # (a pipe has no end to begin at)
+FILE_ONLY = {"tac", "tar c"}  # (a pipe has no end to begin at, and no name)
+# What a tool reads that does not read text: made by nurlbox itself.
+OTHER = {"xxd -r": ["xxd", "-l", "{fifth}", "{}"], "gunzip": ["gzip", "-c", "{}"], "zcat": ["gzip", "-c", "{}"], "tar t": ["tar", "cf", "-", "{}"], "tar x": ["tar", "czf", "-", "{}"]}
 
 
 def bounded():
@@ -61,18 +64,21 @@ with tempfile.TemporaryDirectory(prefix="nurlbox-memory.") as work:
         with open(files[n], "wb") as f:
             for k in range(n // len(line % 0)):
                 f.write(line % k)
-    dumps = {}
-    for n in (SMALL, LARGE):
-        dumps[n] = files[n] + ".xxd"
-        with open(dumps[n], "wb") as f:
-            subprocess.run([NB, "xxd", "-l", str(n // 5), files[n]], stdout=f, check=True)
+    others = {}
+    for kind, make in OTHER.items():
+        others[kind] = {}
+        for n in (SMALL, LARGE):
+            others[kind][n] = files[n] + "." + kind.replace(" ", "")
+            with open(others[kind][n], "wb") as f:
+                subprocess.run([NB] + [a.replace("{fifth}", str(n // 5)).replace("{}", files[n]) for a in make], stdout=f, stderr=subprocess.DEVNULL, check=True)
     for tool in [t.split() for t in TOOLS if t.strip()] + [["tac", "{}"]]:
         for piped in (False, True):
-            if piped and (tool[0] in FILE_ONLY or tool.count("{}") > 1):
+            whole = " ".join(tool)
+            if piped and (any(whole.startswith(k) for k in FILE_ONLY) or tool.count("{}") > 1):
                 continue
             seen = []
             for n in (SMALL, LARGE):
-                path = (dumps if tool[:2] == ["xxd", "-r"] else files)[n]
+                path = next((made for kind, made in others.items() if whole.startswith(kind)), files)[n]
                 where = tempfile.mkdtemp(dir=work)
                 name = "-" if piped else path
                 args = [a.replace("if={}", "status=none" if piped else "if=" + path).replace("{}", name) for a in tool]

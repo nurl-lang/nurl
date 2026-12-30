@@ -515,12 +515,12 @@ $ `stdlib/ext/env.nu`
     : ~ i left n
     // A single file that has as many is moved in, not read.
     ? & > n BX_PIECE == ( vec_len [String] . src paths ) 1 {
-        : ( Vec u ) first ( bx_next src 1 ok )
-        ? == ( vec_len [u] first ) 0 { ^ 0 } {}
-        = left - left 1
-        ? & ( file_is_open . src f ) >= ( __bx_size . src f 1 ) n {
-            ?? ( file_seek . src f n FS_SEEK_SET ) { T _ → { ^ n } F _ → {} }
+        ? ! . src reading {
+            : ( Vec u ) first ( bx_next src 1 ok )
+            ? == ( vec_len [u] first ) 0 { ^ 0 } {}
+            = left - left 1
         } {}
+        ? ( __bx_move . src f left ) { ^ n } {}
     } {}
     ~ > left 0 {
         : i got ( vec_len [u] ( bx_next src ? < left BX_PIECE left BX_PIECE ok ) )
@@ -530,10 +530,14 @@ $ `stdlib/ext/env.nu`
     ^ n
 }
 
-// How long the open file is, which stays at `at`; -1 for a pipe or a device.
-@ __bx_size File f i at → i {
-    : i n ?? ( file_seek f 0 FS_SEEK_END ) { T end → end F _ → { ^ -1 } }
-    ?? ( file_seek f at FS_SEEK_SET ) { T _ → { ^ n } F _ → { ^ -1 } }
+// Go `n` bytes on in the open file. F, and it stays where it is, when it has
+// fewer or is a pipe or a device.
+@ __bx_move File f i n → b {
+    ? ! ( file_is_open f ) { ^ F } {}
+    : i at ?? ( file_tell f ) { T x → x F _ → { ^ F } }
+    : i size ?? ( file_seek f 0 FS_SEEK_END ) { T x → x F _ → { ^ F } }
+    : b there >= - size at n
+    ?? ( file_seek f ? there + at n at FS_SEEK_SET ) { T _ → { ^ there } F _ → { ^ F } }
 }
 
 // The input in rows of `width` bytes, the last one perhaps shorter, and no

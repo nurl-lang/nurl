@@ -67,9 +67,10 @@ permission bits — because that is a `cp`'s real output, not what it
 printed.
 
 ```sh
-./tests/nurlbox_test.sh          # ~680 differential cases, and the four below
+./tests/nurlbox_test.sh          # ~680 differential cases, and the five below
 ./tests/sh_fuzz.py NURLBOX       # random words, against dash and busybox
 ./tests/bytes_fuzz.py NURLBOX    # random inputs and options, against busybox and GNU
+./tests/tar_fuzz.py NURLBOX      # random trees packed by one tar, unpacked by another
 ./tests/memory.py NURLBOX        # what a tool holds in memory on 2 MB and on 32
 ./tests/scaling.sh NURLBOX       # what an applet costs on 4n against n
 BUSYBOX=/path/to/busybox ./tests/nurlbox_test.sh
@@ -126,10 +127,24 @@ And on the freestanding side, so that all of the above works in a guest:
 
 A tool reads its input as it comes, in pieces of 64 KB, and holds about 2 MB
 however long the input is: `sha256sum` of a disk image, `od`, `cmp` and `dd`
-take what `cat` does, and an input without an end is answered as it goes. These
-hold more, because of what they do: `sort` and `shuf` (every line), `tac` of a
-pipe (all of it; a file is read from its end), `gzip`, `gunzip` and `tar` (what
-goes in and what comes out), `dos2unix FILE` (the file it writes over).
+take what `cat` does, and an input without an end is answered as it goes.
+`gzip`, `gunzip` and `tar` hold 3 to 6 MB. These hold more, because of what they
+do: `sort` and `shuf` (every line), `tac` of a pipe (all of it; a file is read
+from its end), `dos2unix FILE` (the file it writes over).
+
+## Archives
+
+`tar` writes what GNU tar reads and reads what it writes, GNU's, pax's and
+ustar's formats, plain or through gzip: files, directories, links of both kinds
+and FIFOs, names of any length, modes and times. Unpacking never leaves the
+directory it is told: a name with `..` is left out, a leading `/` taken away, a
+file that is there is replaced and not written into, and the links of an archive
+are made after its last file, so that none of them leads another member out.
+Owners are written and listed, but not restored, and neither devices nor FIFOs
+are made.
+
+`gzip` and `gunzip` write over nothing (without `-f`) and take the original away
+only when the new file is whole.
 
 Nothing is released by hand: the compiler drops every `String`, `Vec`,
 compiled `Regex` and parsed record at the end of its scope, on every path,

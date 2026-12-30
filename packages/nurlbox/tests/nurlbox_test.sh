@@ -226,6 +226,12 @@ if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))
 elif OUT=$(python3 "$PKG/tests/bytes_fuzz.py" "$NB" 2000); then ok
 else bad "bytes_fuzz.py"; echo "$OUT" | sed 's/^/    /'; fi
 
+echo "[tar and gzip: random trees]"
+if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))
+elif OUT=$(python3 "$PKG/tests/tar_fuzz.py" "$NB" 60); then
+    case "$OUT" in *skipped*) SKIP=$((SKIP+1));; *) ok;; esac
+else bad "tar_fuzz.py"; echo "$OUT" | sed 's/^/    /'; fi
+
 echo "[what is held in memory]"
 # (A sanitized program holds more.)
 if [ -n "${NURL_SAN:-}" ] || [ "$(uname)" != Linux ] || ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))

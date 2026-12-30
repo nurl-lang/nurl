@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ok   written in pieces, read whole
+ok   written and read in pieces
+ok   written whole, read in pieces
+ok   members, a byte at a time
+ok   members, at once
+ok   as many bytes as allowed
+ok   one more than allowed
+ok   the second member has none left
+ok   cut anywhere
+ok   a wrong sum or length
+ok   a byte behind the end
+ok   no gzip stream
+ok   nothing
+ok   raw, and what follows
