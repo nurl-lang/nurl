@@ -456,6 +456,25 @@ $ `stdlib/std/hashmap.nu`
     ^ @ ?String { T o }
 }
 
+// (AGORA-2103) The function `t`, its parameter `j` taken `inout .drop` where
+// it is taken `inout .dropIn`.
+@ cert_raise_param ( Slice u ) t i j → String {
+    : i n ( slice_len [u] t )
+    : String o ( string_with_cap n )
+    : ~ i k + ( __mk_find t 0 `params := [` ) 11
+    : ~ i p 0
+    ~ & < p j & < k n == ( slice_byte t k ) 40 {
+        = k ( __mk_skip t k )
+        ? ( __mk_at t k `, ` ) { = k + k 2 } {}
+        = p + p 1
+    }
+    ? ( __mk_at t k `((.inout .dropIn), ` ) {
+        ( string_push_window o t 0 + k 14 )
+        ( string_push_window o t + k 16 - n + k 16 )
+    } { ( string_push_window o t 0 n ) }
+    ^ o
+}
+
 // Does a function's text name a `thru` parameter?
 @ cert_marked s text → b { ^ >= ( nurl_str_find text `, thru := [` ) 0 }
 

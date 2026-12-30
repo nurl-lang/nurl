@@ -835,6 +835,10 @@ structure CloTab where
       program's own takes as views and only reads, itself or by handing them
       on (`sliceHands`), by function. -/
   slh : List (W × Nat) := []
+  /-- (AGORA-2103) The parameters whose elements' buffers alone may move, by
+      their function's summary, that it hands on whole to one that takes a
+      parameter `inout .drop` (`raiseOf`), by function: `.drop` too. -/
+  rz : List (W × Nat) := []
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -1558,18 +1562,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).mapK (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1579,14 +1583,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -3781,9 +3785,9 @@ def fieldAt (c : CloTab) (vs : VTab) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -9506,7 +9510,10 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
       match changeOf sm j with
       -- (AGORA-1644) `ireallocs` alone, by a body that changes the parameter
       -- through another name of it: the buffer that moves is its own
-      | some .dropIn => if cursorOfB fn.rvars views fn.body j then .inout .drop else .inout .dropIn
+      -- (AGORA-2103) …or that hands it on to one whose own may move
+      | some .dropIn =>
+        if cursorOfB fn.rvars views fn.body j || cl.rz.anyK (fun e => e.1 == fn.name && e.2 == j) then .inout .drop
+        else .inout .dropIn
       | some e => .inout e
       | none => .inp
     | _ => .inp
@@ -12049,6 +12056,20 @@ def keepsStep (edges : List ((W × Nat) × List (W × Nat))) : Nat → List (W �
     let more := edges.foldlK (fun acc e => if has acc e.1 || !e.2.anyK (has kio) then acc else acc ++ [e.1]) kio
     if more.length == kio.length then kio else keepsStep edges n more
 
+/-- (AGORA-1644) What `to`, asked of each call's callee and operands, answers
+    of the calls of the lines `body`. -/
+def handsOf (to : W → List W → List (W × Nat)) (body : List (List W)) : List (W × Nat) :=
+  body.foldlK (fun hs l => match l with
+    | w :: h :: r =>
+      if w == kEval && h == kCall then (match r with
+        | g :: _ :: ops => to g ops ++ hs
+        | _ => hs)
+      else if w == kLet || w == kAssign then (match r with
+        | c :: g :: _ :: ops => if c == kCall then to g ops ++ hs else hs
+        | _ => hs)
+      else hs
+    | _ => hs) []
+
 /-- (AGORA-1644, the translator's `__keeps_inout`) The parameters taken
     `inout`, of a type that is not numbers alone, that change as a whole or
     may: a library function's, whose lines the term has not read; one of
@@ -12070,17 +12091,57 @@ def keepsInout (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : List 
       | _ => false
   let edges := own.foldlK (fun acc f => (cand.filterK (·.1 == f.name)).foldlK (fun a e =>
     if base.anyK (fun x => x.1 == e.1 && x.2 == e.2) then a else
-    a ++ [(e, f.body.foldlK (fun hs l => match l with
-      | w :: h :: r =>
-        if w == kEval && h == kCall then (match r with
-          | g :: _ :: ops => handedTo cand g e.2 0 ops ++ hs
-          | _ => hs)
-        else if w == kLet || w == kAssign then (match r with
-          | c :: g :: _ :: ops => if c == kCall then handedTo cand g e.2 0 ops ++ hs else hs
-          | _ => hs)
-        else hs
-      | _ => hs) [])]) acc) []
+    a ++ [(e, handsOf (handedTo cand · e.2 0 ·) f.body)]) acc) []
   keepsStep edges (edges.length + 1) base
+
+/-- (AGORA-2103) Which of `cand` the operands `ops` of a call of `f`, from
+    number `a` on, hand the parameter `j` to, whole. -/
+def wholeTo (cand : List (W × Nat)) (f : W) (j : Nat) : Nat → List W → List (W × Nat)
+  | _, [] => []
+  | a, o :: ops =>
+    if vref o == some j && cand.anyK (fun e => e.1 == f && e.2 == a) then (f, a) :: wholeTo cand f j (a + 1) ops
+    else wholeTo cand f j (a + 1) ops
+
+/-- (AGORA-2103) The functions with a parameter whose elements' buffers may
+    move (`ireallocs`), as the `sum` lines say. -/
+def ireallocFns (tops : List (List W)) : List W :=
+  tops.foldlK (fun acc l => match sumLine l with
+    | some (f, sm) => (match sm.val kIreallocs with
+      | some (_ :: _) => f :: acc
+      | _ => acc)
+    | none => acc) []
+
+/-- (AGORA-2103) Is `f`'s parameter `j` one that its summary `sm` alone makes
+    `inout .dropIn` (`modeOf`)? -/
+def dropInB (cl : CloTab) (sm : Summary) (f : CoreFn) (j : Nat) : Bool :=
+  !bitB (baseFlags f.rvars j) 1 && !bitB (baseFlags f.rvars j) 2 && !sinkP sm j &&
+    changeOf sm j == some .dropIn && tyD f.rvars j kEmpty != kI8p &&
+    (match tyOf cl (tyD f.rvars j kEmpty) with
+      | some (.vec _) | some (.prod _ _) | some (.sum _ _) => true
+      | _ => false)
+
+/-- (AGORA-2103, the translator's `__raise_modes`) The parameters `modeOf`
+    makes `inout .drop` though the summary says `ireallocs` alone. Those of
+    an assumed function (`A`), whose stub says the most, and those a body
+    changes through another name (`cursorOfB`) ask their callers for
+    `.drop`; so a function that hands its own such parameter on to one,
+    whole, takes it so as well. Its body could not be checked otherwise: a
+    parameter held at `.dropIn` lends no `.drop`. -/
+def raiseOf (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) (A : List Nat) : List (W × Nat) :=
+  let irs := ireallocFns tops
+  if irs.isEmpty then [] else
+  let cand := (idxFrom 0 prog).foldlK (fun acc e =>
+    if irs.containsK e.2.name && !startsB e.2.name closureB then
+      let sm := sumOf tops e.2.name
+      (List.range e.2.np).foldlK (fun a j => if dropInB cl sm e.2 j then a ++ [(e, j)] else a) acc
+    else acc) []
+  let base := (cand.filterK fun c => A.containsK c.1.1 || cursorOfB c.1.2.rvars [] c.1.2.body c.2).mapK
+    fun c => (c.1.2.name, c.2)
+  if base.isEmpty then [] else
+  let names := cand.mapK fun c => (c.1.2.name, c.2)
+  let edges := (cand.filterK fun c => !base.anyK fun x => x.1 == c.1.2.name && x.2 == c.2).mapK fun c =>
+    ((c.1.2.name, c.2), handsOf (wholeTo names · c.2 0 ·) c.1.2.body)
+  if edges.isEmpty then [] else headNF (keepsStep edges (edges.length + 1) base)
 
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
@@ -12125,7 +12186,7 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
   let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
-    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, [], []⟩
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, [], [], []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
   let nst := fieldStoredB prog
   let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := nst,
@@ -12440,6 +12501,8 @@ def elabPlan (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) : Option Plan
   let wl := ((idxFrom 0 prog).filterK fun e => startsB e.2.file stdlibB && bw && wholeB e.2.name).mapK (·.1)
   if !unsafeOk 0 prog (A ++ wl) then none
   let (thr, svs, tvs, cl) ← if excl.isEmpty then pure s0 else setupOf gl tops prog
+  -- (AGORA-2103: what `A` leaves its callers to ask of their own)
+  let cl := { cl with rz := raiseOf tops cl prog A }
   pure ⟨tops, idxFrom 0 (prog.zip (svs.zip tvs)), prog, thr, cl, if excl.isEmpty then some st0 else none⟩
 
 /-- One function of the plan: its term, or its stub where it is assumed,

@@ -41,6 +41,8 @@ $ `gpu.nu`
 @ say s msg → v { ( nurl_print msg ) ( nurl_print `\n` ) }
 
 // ── demo: vector add  c = a + b ───────────────────────────────────
+// SAFETY: a fixed kernel, over buffers of the n floats it is told of, and
+// waited for before they go.
 unsafe @ demo_vadd Gpu g i n → i {
     ( say `\n[vadd] c[i] = a[i] + b[i]` )
     : GpuKernel k ( gpu_compile g ( k_vadd ) `vadd` )
@@ -60,8 +62,8 @@ unsafe @ demo_vadd Gpu g i n → i {
     : GpuBuffer da ( gpu_alloc g bytes )
     : GpuBuffer db ( gpu_alloc g bytes )
     : GpuBuffer dc ( gpu_alloc g bytes )
-    ( gpu_upload da ( gpu_host_ptr ha ) )
-    ( gpu_upload db ( gpu_host_ptr hb ) )
+    ( gpu_upload_host da ha )
+    ( gpu_upload_host db hb )
 
     : ( Vec i ) args ( vec_new [i] )
     ( vec_push [i] args ( gpu_arg_buffer da ) )
@@ -73,7 +75,7 @@ unsafe @ demo_vadd Gpu g i n → i {
     : i r ( gpu_launch k ( gpu_grid n block ) block args )
     ? != r 0 { ( say `  launch FAILED` ) ^ 1 } {}
     ( gpu_sync g )
-    ( gpu_download ( gpu_host_ptr hc ) dc )
+    ( gpu_download_host hc dc )
 
     : ~ i bad 0
     : ~ i j 0
@@ -95,6 +97,8 @@ unsafe @ demo_vadd Gpu g i n → i {
 }
 
 // ── demo: SAXPY  y = alpha*x + y  (scalar float + int args) ───────
+// SAFETY: a fixed kernel, over buffers of the n floats it is told of, and
+// waited for before they go.
 unsafe @ demo_saxpy Gpu g i n → i {
     ( say `\n[saxpy] y[i] = alpha*x[i] + y[i],  alpha=2.5` )
     : GpuKernel k ( gpu_compile g ( k_saxpy ) `saxpy` )
@@ -113,8 +117,8 @@ unsafe @ demo_saxpy Gpu g i n → i {
 
     : GpuBuffer dx ( gpu_alloc g bytes )
     : GpuBuffer dy ( gpu_alloc g bytes )
-    ( gpu_upload dx ( gpu_host_ptr hx ) )
-    ( gpu_upload dy ( gpu_host_ptr hy ) )
+    ( gpu_upload_host dx hx )
+    ( gpu_upload_host dy hy )
 
     : ( Vec i ) args ( vec_new [i] )
     ( vec_push [i] args ( gpu_arg_f32 alpha ) )
@@ -126,7 +130,7 @@ unsafe @ demo_saxpy Gpu g i n → i {
     : i r ( gpu_launch k ( gpu_grid n block ) block args )
     ? != r 0 { ( say `  launch FAILED` ) ^ 1 } {}
     ( gpu_sync g )
-    ( gpu_download ( gpu_host_ptr hy ) dy )
+    ( gpu_download_host hy dy )
 
     : ~ i bad 0
     : ~ i j 0
