@@ -8,6 +8,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/std/floatbits.nu`
 $ `num.nu`
 $ `hull.nu`
 $ `tree.nu`
@@ -267,7 +268,7 @@ inline @ _gi SolidGeo g i k i a → i { ^ ( vec_at [i] . g info + * GEO_INTS k a
     }
 }
 
-@ _num_bits f x → i { ^ ( mem_field_bits [V2] @ V2 { + x 0.0 0.0 } 0 ) }
+@ _num_bits f x → i { ^ ( f64_to_bits + x 0.0 ) }
 
 // The same for (p, q) and (q, p).
 @ __place_hash V3 p V3 q → i { ^ >> # u64 + ( __point_hash p ) ( __point_hash q ) 8 }
