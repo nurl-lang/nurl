@@ -51340,7 +51340,7 @@ unsafe @ core_flush i syms → v {
 // invented for local owners, and the graph's solver state is left intact.
 // SAFETY: the walk starts at the node the row `<key>__origin` of
 // g_pending_impl names; only the binding's own note writes that row, and what
-// it writes is a node origin_new made. An edge's end is such a node too, and
+// it writes is a node of the provenance graph. An edge's end is one too, and
 // nodes and edges stand until origin_free. A key with no row has no node.
 unsafe @ origin_guard_retained s key → b {
     : i root ( nurl_str_to_int ( nurl_sym_get2 g_pending_impl key `__origin` ) )
@@ -52259,16 +52259,16 @@ raw @ __sym_hash_n s name i n → i {
 : ~ i g_in_end 0
 : ~ i g_in_empty 0  // the entry of the empty string, once one is asked for
 
-// SAFETY (all of __in_* and nurl_intern_n): the arena is a chain of chunks from
-// g_in_chunk, each with the address of the one made before it and its own end
-// in its first two words; none moves or is released before nurl_intern_free. g_in_bases has
-// the addresses of the g_in_nb chunks. An interned string is its length in
-// four bytes, that many bytes and a NUL, all inside one chunk, and its address
-// is given out only with all of them written. g_in_tab is g_in_cap slots, a
-// power of two, or 0 with g_in_cap 0; a slot is 0 or names an interned string,
-// and a quarter of them at least is 0, so a probe ends. Only the functions here
-// write any of it. (Not Vecs: a view of a text must outlive every growth, and
-// a compile asks millions of times.)
+// SAFETY (all of __in_* and nurl_intern_n): the arena is a chain of chunks
+// from g_in_chunk, each with the address of the one made before it and its own
+// end in its first two words; none moves or is released before
+// nurl_intern_free. g_in_bases has the addresses of the g_in_nb chunks. An
+// interned string is its length in four bytes, that many bytes and a NUL, all
+// inside one chunk, and its address is given out only with all of them
+// written. g_in_tab is g_in_cap slots, a power of two, or 0 with g_in_cap 0; a
+// slot is 0 or names an interned string, and a quarter of them at least is 0,
+// so a probe ends. Only the functions here write any of it. (Not Vecs: a view
+// of a text must outlive every growth, and a compile asks millions of times.)
 
 // Room in the arena for a string of `n` bytes: its length in the four
 // bytes before it (what a probe compares first), the bytes, a NUL. Each
@@ -52314,9 +52314,7 @@ raw @ __in_room i n → s {
 // own bytes and is exact.
 // SAFETY: `a` is the address of an interned string (__in_*, above), which has
 // its length in the four bytes before it.
-raw
-
-inline @ __in_len i a → i {
+inline raw @ __in_len i a → i {
     : *i32 lp # *i32 # s - a 4
     ^ # i . lp 0
 }
@@ -52329,9 +52327,7 @@ inline @ __in_len i a → i {
 // over it - and is half that so (AGORA-1150).
 // SAFETY: `id` is a slot of g_in_tab that is not 0: its chunk is one of the
 // g_in_nb, its offset the start of a string in it.
-raw
-
-inline @ __in_slot i id → i {
+inline raw @ __in_slot i id → i {
     : *i bs # *i # s g_in_bases
     ^ + . bs >> id 18 << & id 262143 2
 }
@@ -52469,9 +52465,7 @@ unsafe @ __keep s v → s {
 // SAFETY: `n` bytes at `p` can be read, for the hash of a literal asked for
 // the first time. That it is one is told from its address alone (see above);
 // any other address reads nothing.
-raw
-
-inline @ __lit_cell s p i n → i {
+inline raw @ __lit_cell s p i n → i {
     : i at - # i p g_lit_lo
     ? >= # u64 at # u64 g_lit_len { ^ 0 } {}
     : *i32 ids # *i32 # s g_lit_at
@@ -52509,9 +52503,7 @@ raw @ __lit_new i at s p i n → i {
 // SAFETY: `cand` is an interned string (its length stands before it), `name`
 // is `n` bytes that can be read, and `lit` is that key's interned copy or 0.
 // Bytes are compared only where the two lengths agree.
-raw
-
-inline @ __sym_is s cand s name i n i lit → b {
+inline raw @ __sym_is s cand s name i n i lit → b {
     ? != lit 0 { ^ == # i cand lit } {}
     ? != ( __in_len # i cand ) n { ^ F } {}
     // (Most keys are 8 to 24 bytes: three windows that cover them.)
@@ -52642,9 +52634,9 @@ raw @ nurl_intern_free → v {
 //    and-ed with slot 6 names one of them;
 //  - a head or a link (slot 8) is 0 or the index, plus one, of an entry below
 //    count, and a link is lower than the entry it is in, so a walk ends;
-//  - a name is an interned string (__in_*, above). A value is one too where its slot 13 is 0;
-//    else it is a buffer of slot 13 bytes that this entry alone holds. Slot 11
-//    is its length, and a NUL stands behind it.
+//  - a name is an interned string (__in_*, above). A value is one too where its
+//    slot 13 is 0; else it is a buffer of slot 13 bytes that this entry alone
+//    holds. Slot 11 is its length, and a NUL stands behind it.
 // Where there is none (a table released, or never made) cap is 0 and so are the
 // addresses: __sym_grow refuses the first definition, and any other question
 // reads the null page first and stops the process. A number whose place has
