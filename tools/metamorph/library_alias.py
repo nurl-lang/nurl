@@ -16,9 +16,14 @@ compiled twice, as it is and with an alias on each of its library imports and
 
 Usage:
   tools/metamorph/library_alias.py                 # probes, corpus, examples
-  tools/metamorph/library_alias.py --shard K/N     # every Nth of them, from the Kth
+  tools/metamorph/library_alias.py --shard K/N [--base SHA]
+                                                   # one part in N of them, and
+                                                   # those that differ from SHA
   tools/metamorph/library_alias.py FILE.nu …       # some
   NURLC=path                                       # another compiler
+
+A file's part is by its name, so a new file moves no other into the part that
+runs: a program that differs fails the change that brings it.
 
 Exit: 0 = every answer is the same, 1 = one differs, 2 = nothing was compared.
 """
@@ -31,6 +36,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NURLC = os.environ.get("NURLC", str(ROOT / "build" / "nurlc"))
@@ -152,10 +158,21 @@ def main():
             print("library_alias.py: --shard K/N, with 1 <= K <= N", file=sys.stderr)
             return 2
         shard, args = (int(k), int(n)), args[2:]
+    changed = set()
+    if args[:1] == ["--base"] and len(args) > 1:
+        r = subprocess.run(["git", "-c", "safe.directory=*", "diff", "--no-renames", "--name-only", args[1], "HEAD"],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            print(f"library_alias.py: cannot read what differs from {args[1]}: {r.stderr.strip()}", file=sys.stderr)
+            return 2
+        changed, args = set(r.stdout.splitlines()), args[2:]
     files = args or [
         str(p) for d in ("tools/fuzz/holes", "compiler/tests", "examples")
         for p in sorted((ROOT / d).glob("*.nu"))]
-    files = files[shard[0] - 1::shard[1]]
+    if not args:
+        rel = {f: os.path.relpath(f, ROOT) for f in files}
+        files = [f for f in files
+                 if zlib.crc32(rel[f].encode()) % shard[1] == shard[0] - 1 or rel[f] in changed]
     names = library_names()
     count = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:

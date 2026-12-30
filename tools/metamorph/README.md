@@ -172,4 +172,4 @@ nurlc's rules know the standard library's types and functions by name, so an
 import alias must change no answer. `library_alias.py` compiles each hole
 probe, test and example twice, as it is and with an alias on its library
 imports: the two modules are the same, or both programs are refused with the
-same message. CI compares every 8th (`--shard 1/8`), `fuzz.yml` all of them.
+same message. CI compares an eighth, by name, and every one the change touches (`--shard 1/8 --base SHA`), `fuzz.yml` all of them.

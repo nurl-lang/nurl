@@ -43,6 +43,7 @@ $ `deps/mlp/src/mlp.nu`
     Mlp net
     MinMax mm
     ( Vec String ) feats  // feature order frozen at AE train time
+    ? ( Vec CatBlock ) blocks  // which of them are a text column's categories; none in a file from before 0.37.0
     f threshold  // p95 of the training reconstruction errors
     i trained_on  // normal rows the net was fitted on
     i filtered  // rows the pre-filter dropped as anomalous
@@ -58,7 +59,7 @@ $ `deps/mlp/src/mlp.nu`
     : Mlp net ( mlp_new sz 0 )
     : ( Vec f ) e ( vec_new [f] )
     : MinMax mm ( minmax_fit e 0 0 )
-    ^ @ AeModel { net mm ( vec_new [String] ) 0.0 0 0 0.0 0 F }
+    ^ @ AeModel { net mm ( vec_new [String] ) @ ?( Vec CatBlock ) { T ( vec_new [CatBlock] ) } 0.0 0 0 0.0 0 F }
 }
 
 // ── Training ──────────────────────────────────────────────────────────
@@ -235,7 +236,7 @@ $ `deps/mlp/src/mlp.nu`
         = k + k 1
     }
     ^ @ AeTrainOut {
-        @ AeModel { . fit model mm fcopy thr nk - n nk cont 0 T }
+        @ AeModel { . fit model mm fcopy @ ?( Vec CatBlock ) { F } thr nk - n nk cont 0 T }
         ( string_new )
     }
 }
@@ -398,6 +399,7 @@ $ `deps/mlp/src/mlp.nu`
         = k + k 1
     }
     ( json_obj_set o `features` fa )
+    ?? . ae blocks { T bl → { ( json_obj_set o `category_blocks` ( blocks_to_json bl ) ) } F → {} }
     : String out ( json_stringify o )
     ^ out
 }
@@ -446,7 +448,11 @@ $ `deps/mlp/src/mlp.nu`
                 }
                 F _ → {}
             }
-            ^ @ ?AeModel { T @ AeModel { net mm feats thr ton fil pre tat T } }
+            : ?( Vec CatBlock ) blocks ?? ( json_obj_get j `category_blocks` ) {
+                T ba → ( blocks_of_json ba ( vec_len [String] feats ) )
+                F _ → @ ?( Vec CatBlock ) { F }
+            }
+            ^ @ ?AeModel { T @ AeModel { net mm feats blocks thr ton fil pre tat T } }
         }
     }
 }

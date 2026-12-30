@@ -7,7 +7,9 @@
 // aggregates, joins (hash and nested loop), UPDATE and DELETE, NULL in
 // arithmetic, comparisons and logic, LIKE / IN / BETWEEN, an index scan
 // in the plan, a duplicate key refused, BEGIN … ROLLBACK undone, and a
-// statement error rolling its transaction back.
+// statement error rolling its transaction back. Statements no person would
+// write, of any length and depth, and errors in every place where a row is
+// looked at: each ends the statement and nothing else.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
@@ -99,6 +101,69 @@ $ `src/exec.nu`
     ^ right
 }
 
+// `before`, then `part` n times, then `after`.
+@ long s before s part i n s after → String {
+    : String o ( string_from before )
+    : ~ i k 0
+    ~ < k n { ( string_push_str o part ) = k + k 1 }
+    ( string_push_str o after )
+    ^ o
+}
+
+@ rows_of inout Session s String sql → String { ^ ( rows s ( string_data sql ) ) }
+
+@ test_long inout Session s → v {
+    : i n 100000
+    ( check `a sum of 100,001 terms` ( is ( rows_of s ( long `SELECT 1` `+1` n `` ) ) `100001` ) )
+    ( check `the order of its operations` ( is ( rows_of s ( long `SELECT 1` ` * 2 - 1` n `` ) ) `-199997` ) )
+    ( check `in a comparison, over a row` ( is ( rows_of s ( long `SELECT id FROM emp WHERE id` ` + 1` n ` = 100002` ) ) `2` ) )
+    ( check `NULL in the middle of it` ( is ( rows_of s ( long `SELECT 1 + NULL` ` + 1` n `` ) ) `NULL` ) )
+    : String joined ( rows_of s ( long `SELECT 'a'` ` || 'bc'` n ` || 1` ) )
+    ( check `a text of 100,002 parts` & == ( string_len joined ) + 2 * 2 n ( string_starts_with joined `abcbc` ) )
+    ( check `with one of them NULL` ( is ( rows_of s ( long `SELECT 'a' || NULL` ` || 'bc'` n `` ) ) `NULL` ) )
+    ( check `aggregates in a chain` ( is ( rows_of s ( long `SELECT COUNT(*)` ` + COUNT(id)` 1000 ` FROM emp` ) ) `3003` ) )
+    ( check `OR of 100,001 conditions, the last one true` ( is ( rows_of s ( long `SELECT id FROM emp WHERE id = -1` ` OR id = -2` n ` OR id = 3` ) ) `3` ) )
+    ( check `none true, one unknown` ( is ( rows_of s ( long `SELECT 1 = 2 OR NULL` ` OR 1 = 2` n `` ) ) `NULL` ) )
+    ( check `one that is true is enough: what follows is not asked` ( is ( rows_of s ( long `SELECT 1 = 1` ` OR 1 / 0 = 1` n `` ) ) `true` ) )
+    ( check `AND of as many` ( is ( rows_of s ( long `SELECT id FROM emp WHERE id > 1` ` AND id > 0` n ` AND id < 3` ) ) `2` ) )
+    ( check `one false, one unknown` ( is ( rows_of s ( long `SELECT NULL` ` AND 1 = 1` n ` AND 1 = 2` ) ) `false` ) )
+}
+
+@ test_deep inout Session s → v {
+    : s deep `ERROR: nurldb: the statement nests deeper than 1000 levels`
+    : String shut ( long `` `)` 100000 `` )
+    ( check `900 parentheses` ( is ( rows_of s ( string_concat ( long `SELECT ` `(` 900 `7` ) ( long `` `)` 900 `` ) ) ) `7` ) )
+    ( check `100,000 are refused` ( is ( rows_of s ( string_concat ( long `SELECT ` `(` 100000 `7` ) shut ) ) deep ) )
+    ( check `NOT, 900 times` ( is ( rows_of s ( long `SELECT ` `NOT ` 900 `true` ) ) `true` ) )
+    ( check `100,000 are refused, too` ( is ( rows_of s ( long `SELECT ` `NOT ` 100000 `true` ) ) deep ) )
+    ( check `a sign, 900 times` ( is ( rows_of s ( long `SELECT ` `- ` 900 `5` ) ) `5` ) )
+    ( check `100,000 are not one` ( is ( rows_of s ( long `SELECT ` `- ` 100000 `5` ) ) deep ) )
+    ( check `+ is none` ( is ( rows_of s ( long `SELECT ` `+ ` 100000 `5` ) ) `5` ) )
+    ( check `IN in IN in IN` ( is ( rows_of s ( long `SELECT 1` ` IN (1` 100000 `` ) ) deep ) )
+    ( check `and the session goes on` ( is ( rows s `SELECT COUNT(*) FROM emp` ) `3` ) )
+}
+
+// An error on a thread of the scan, and a CREATE INDEX that fails half way: the
+// process goes on, and so does whoever writes to the table after it.
+@ test_errors inout Session s → v {
+    : s zero `ERROR: nurldb: division by zero`
+    : Result _c ( q s `CREATE TABLE frac (id INT PRIMARY KEY, d INT, t TEXT)` )
+    : Result _i ( q s `INSERT INTO frac VALUES (1, 1, 'a'), (2, 0, 'b'), (3, 1, 'c')` )
+    ( check `an error in a selected value` ( is ( rows s `SELECT 1 / d FROM frac` ) zero ) )
+    ( check `in an aggregate, on a thread of its own` ( is ( rows s `SELECT SUM(1 / d) FROM frac` ) zero ) )
+    ( check `in its condition` ( is ( rows s `SELECT COUNT(*) FROM frac WHERE 1 / d > 0` ) zero ) )
+    ( check `in its group` ( is ( rows s `SELECT COUNT(*) FROM frac GROUP BY 1 / d` ) zero ) )
+    ( check `the rows are there` ( is ( rows s `SELECT SUM(d) FROM frac` ) `2` ) )
+    ( check `a unique index over what is not unique` ( is ( tag s `CREATE UNIQUE INDEX frac_d ON frac (d)` ) `ERROR: nurldb: duplicate key in the unique index frac_d` ) )
+    ( check `lets go of the table` ( is ( tag s `UPDATE frac SET d = id` ) `UPDATE 3` ) )
+    ( check `and is made when it is` ( is ( tag s `CREATE UNIQUE INDEX frac_d ON frac (d)` ) `CREATE INDEX` ) )
+    ( check `a text too long for a key` ( is ( tag s ( string_data ( long `INSERT INTO frac VALUES (4, 4, '` `x` 3000 `')` ) ) ) `INSERT 0 1` ) )
+    ( check `makes an index fail` ( is ( tag s `CREATE INDEX frac_t ON frac (t)` ) `ERROR: nurldb: an index key longer than 1024 bytes` ) )
+    ( check `which lets go, too` ( is ( tag s `INSERT INTO frac VALUES (5, 5, 'e')` ) `INSERT 0 1` ) )
+    ( check `a primary key of no column` ( is ( tag s `CREATE TABLE pk (a INT, PRIMARY KEY (b))` ) `ERROR: nurldb: no such column: b` ) )
+    ( check `makes no table` ( is ( tag s `CREATE TABLE pk (a INT, PRIMARY KEY (a))` ) `CREATE TABLE` ) )
+}
+
 @ main → i {
     : s dir `/tmp/nurldb_sql_test`
     ?? ( file_delete ( nurl_str_cat dir `/data` ) ) { T _ → {} F _ → {} }
@@ -157,6 +222,9 @@ $ `src/exec.nu`
     ( check `(nothing of it stays)` ( is ( rows s `SELECT COUNT(*) FROM emp WHERE id = 11` ) `0` ) )
     ( check `a syntax error says where` ( is ( tag s `SELECT FROM WHERE` ) `ERROR: nurldb: syntax error: expected an expression near 'from'` ) )
     ( check `an unknown column is named` ( is ( tag s `SELECT nope FROM emp` ) `ERROR: nurldb: no such column: nope` ) )
+    ( test_long s )
+    ( test_deep s )
+    ( test_errors s )
     ( many_tables s )
     ( session_close s )
     ( db_close d )

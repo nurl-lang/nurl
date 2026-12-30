@@ -773,7 +773,8 @@ $ `mcp.nu`
             ( string_push_str msg ` points` )
             ( pline ( string_data msg ) )
         } {
-            ( nurl_eprintln `anomaly: not enough data to train` )
+            ( nurl_eprint `anomaly: ` )
+            ( nurl_eprintln ( string_data ( model_untrained_why mo ) ) )
             = rc 1
         }
     } {

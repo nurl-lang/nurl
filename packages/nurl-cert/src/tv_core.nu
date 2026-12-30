@@ -153,6 +153,8 @@ $ `shape.nu`
     // (AGORA-2139) the functions of the core IR, and those of them it says are `unsafe` (tv_raw.nu)
     ( HashMap String i ) of_core
     ( HashMap String i ) unsafe_fn
+    // (AGORA-2156) the functions asked whether they let a counted block go: 1 those that do (tv_box.nu)
+    ( HashMap String i ) boxes
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -199,6 +201,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )

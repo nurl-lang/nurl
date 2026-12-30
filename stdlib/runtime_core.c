@@ -13699,6 +13699,10 @@ NURL_TLS_FN const char *nurl_panic_unwinding(void) {
     return "";
 }
 
+/* Whether a panic raised now would be caught: 1 when a recover frame is
+ * active in this context, else 0. */
+NURL_TLS_FN long long nurl_recover_active(void) { return nurl__panic_top != NULL; }
+
 /* Trigger a panic. If a recover frame is active on this thread,
  * longjmp to it; the caller will observe a return of 1 from
  * nurl_recover, plus the captured message via nurl_panic_last_msg.
@@ -13773,6 +13777,7 @@ NURL_TLS_FN long long nurl_recover_lean(void *fn_ptr, void *env_ptr) {
 
 NURL_TLS_FN const char *nurl_panic_last_msg(void) { return ""; }
 NURL_TLS_FN const char *nurl_panic_unwinding(void) { return ""; }
+NURL_TLS_FN long long nurl_recover_active(void) { return 0; }
 
 static void nurl__panic_thread_exit(void) { nurl__rw_holder_free(&nurl__rw_thread_rec); nurl__rw_holder = NULL; }
 
