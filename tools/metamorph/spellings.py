@@ -86,13 +86,14 @@ ESC_MKREF = ("    : ~ Counter c @ Counter { 0 10 }\n"
 # primitives) is allowed only in `unsafe` functions. A spelling that uses
 # it is about what the checker says of the pointer, not about the
 # boundary, so its functions are declared `unsafe`.
-RAW = re.compile(r"vec_data|nurl_free|nurl_block_free|nurl_alloc|# \*|# \w+\*|: (~ )?\* ?\w")
+RAW = re.compile(r"(?m)^@ \w+ .*\* ?\w+ \w+ .*→|vec_data|nurl_free|nurl_block_free|nurl_alloc|# \*|# \w+\*|: (~ )?\* ?\w")
 
 
 def as_written(src):
     """The program as compiled: `unsafe` on its functions when it uses
     raw memory (templates written out by hand included)."""
-    return re.sub(r"(?m)^@ ", "unsafe @ ", src) if RAW.search(src) else src
+    parts = re.split(r"(?m)^(?=@ )", src)
+    return "".join("unsafe " + p if p.startswith("@ ") and RAW.search(p) else p for p in parts)
 
 
 def prog(body, prelude=PRELUDE_VEC, extra=""):

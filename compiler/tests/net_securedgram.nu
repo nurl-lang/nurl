@@ -64,7 +64,7 @@ $ `stdlib/net/securedgram.nu`
 
 // A bare PeerState with only what _sdg_reasm touches — the hand-fed
 // hostile cases go straight at the reassembler.
-unsafe @ mk_peer → PeerState {
+@ mk_peer → PeerState {
     : ( Vec u ) nopk ( vec_new [u] )
     ^ ( _sdg_peer_new nopk `` 0 0 )
 }

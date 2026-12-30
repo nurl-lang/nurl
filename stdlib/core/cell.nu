@@ -103,6 +103,9 @@ $ `stdlib/core/rcbox.nu`
 // `n` bytes behind a one-owner count: zeros, or without `zero` whatever the
 // memory holds, for a caller that writes every byte before it hands the
 // Cell on.
+// SAFETY: `ptr` is the block that `blk` owns, of the `n` bytes noted beside it;
+// no size at all has no block. What `zero` F leaves unwritten is the one
+// caller's to write, cell_clone's, over all `n` bytes.
 unsafe @ __cell_make i n b zero → Cell {
     ? <= n 0 { ^ @ Cell { ( shared_null [RawBlock] ) # s 0 0 } } {}
     : RawBlock rb ? zero ( raw_block_zero n ) ( raw_block n )

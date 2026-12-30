@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.30.4] — 2026-12-30
+## [0.32.1] — 2026-12-30
 
 ### Fixed
 
@@ -13,6 +13,16 @@
 
 - **The copy of an enum is followed, of one that holds others of its own type too** (AGORA-2051): `Json` and all that holds one, a tree. Each variant copies the payloads that it owns, each in its place, as the core IR says what it owns. So is a copy of a closure in a field and of a `Vec` of options, and a conditional copy of any value whose copy is. Of 323 programs, 1,248 more functions are `validated` than in 0.30.3, and none fewer.
 - **The copy of an owned slice of owners is followed** (AGORA-2051), `[String` or `[Json`: a loop that puts each element's copy in its place, with what is made so far in the panic journal where an element's copy may panic. So is the copy of a struct with a text (`s`) that it views, and of a `Vec` of over-aligned elements. Every copy that nurlc makes has an answer now in each of the programs among the 323; four modules compiled on their own, with no `main`, have copies with none.
+
+## [0.32.0] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2038) where a closure gives a binding it captures a new value, `\ → v { = out ( txt ) }`, and is called more than once, or in a loop. The closure's package names the binding, and the first call, which replaces what the binding holds, ended the package with every other view of it. Where a function does nothing with such a closure but call it, its variable holds the environment, and each call is a call of the closure's code on the environment, the arguments and the captured bindings: what a call through the package runs (`Step.callc`). A view of the old value is still ended by the call. The stub of an assumed function names the closure's code for such a call, as its term would. Both the translator and the kernel's own (`C.Elab`) do so.
+
+### Known remaining
+
+- Such a closure handed to a function, or captured by another closure, has no proof yet: a function handed it cannot say what the call replaces (`NoRepl`).
 
 ## [0.30.3] — 2026-12-30
 

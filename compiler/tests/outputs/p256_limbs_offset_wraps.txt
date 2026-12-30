@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+whole: 32 24 16 8
+from 8: 40 32 24 16
+cut short: 0 40 32 24
+before: 24 16 8 0
+wraps: 0 0 0 0
+far: 0 0 0 0
