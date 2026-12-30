@@ -87,7 +87,7 @@
 #     completion that holds it, and what it does is still in N.cap; so with
 #     threads and a global; a fault in a checked function is refused all the
 #     same, and a bundle that hides what was left out does not verify.
-#  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
+#  5y. The verdict, a refusal and Cert.elab in parts (AGORA-1632, AGORA-2106, tests/parts_unit.nu):
 #     small bundles of every form, stated as a large program's are, prove
 #     what they prove whole; a term that differs from the words' in one
 #     function is not proved, whichever function it is.
@@ -488,6 +488,18 @@ if [ "$krc" = 0 ] && grep -q "M.safe proved" "$K/out" && grep -q "M.leak proved"
     && [ "$kvrc" != 0 ] && printf '%s\n' "$kv" | grep -q "FAIL  Lean proves Cert.elab"; then
     ok "a Lean run that dies in the Elab.lean part: certify keeps the claims without Elab.lean, verify still needs Cert.elab"
 else bad "a Lean run that dies in the Elab.lean part (certify rc $krc, verify rc $kvrc)"; head -8 "$K/out"; fi
+
+# …and one that is killed before it is done with the claims (AGORA-2106: a machine
+# with no memory left): undecided, exit 4, and the bundle that was there stays.
+if [ -z "$EXE" ]; then
+    KM="$TMP/killmem"; printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.lean) kill -9 $$;; esac; done\nexec lean "$@"\n' > "$KM"; chmod +x "$KM"
+    before=$(cksum "$K/p.cert/manifest.json")
+    "$C" certify "$K/p.nu" "${CA[@]}" --lean "$KM" > "$K/out4" 2>&1; mrc=$?
+    if [ "$mrc" = 4 ] && grep -q 'undecided: signal 9 stopped Lean before it had checked the program' "$K/out4" \
+        && ! grep -q 'refuse' "$K/out4" && [ "$before" = "$(cksum "$K/p.cert/manifest.json")" ]; then
+        ok "a Lean that is killed leaves the program undecided (exit 4) and the bundle as it was"
+    else bad "a Lean that is killed leaves the program undecided (rc $mrc)"; head -5 "$K/out4"; fi
+fi
 
 echo "== 2. tampering"
 # (a program outside C.Elab's subset, of A2's checker: its bundle's term is
@@ -7197,6 +7209,40 @@ EOFP
     done
     if [ -z "$bad5" ] && [ "$npt" -gt 5 ]; then ok "in parts, a term one function of which is not the words' is not proved, whichever function ($npt terms)"
     else bad "in parts, a term one function of which is not the words' is not proved:$bad5"; fi
+    # A refusal is proved of the functions of the part that failed, and of no
+    # more (AGORA-2106): of the whole program it took 9 GB for a large one. One
+    # thread, functions assumed, threads, a global set at start.
+    bad5=""; npt=0
+    for n in raw_string_read_after_its_sink_refused clo_pushes_under_a_view_of_its_capture_refused \
+             thread_body_reads_a_vec_after_its_move_refused text_read_after_it_went_into_a_global_channel_refused; do
+        rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+        "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+        if grep -Eq '^refused, proved of functions [1-9][0-9]* to [1-9][0-9]*$' "$PT/x.out" \
+            && grep -q 'M.safe open' "$PT/x.out"; then npt=$((npt + 1))
+        else bad5="$bad5 $n: $(tail -1 "$PT/x.out")"; fi
+    done
+    [ -z "$bad5" ] && ok "in parts, $npt refusals are proved of the part that failed" || bad "in parts, a refusal is proved of the part that failed:$bad5"
+    # Each function accepted, and the entry not: it calls one that takes something.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    python3 - "$PT/x/Program.lean" <<'EOFP' || bad "no function of $n takes a parameter"
+import re, sys
+p = sys.argv[1]
+t = open(p).read()
+f = re.search(r"def fn(\d+) : Fn :=\n  \{ params := \[\(", t)
+s, c = re.subn(r"(def entry : Stmt := \.letcall 0 )\d+", lambda m: m[1] + f[1], t)
+open(p, "w").write(s)
+sys.exit(0 if c == 1 else 1)
+EOFP
+    "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if grep -q '^verdict [2-9] parts, M.safe open' "$PT/x.out" && grep -qx 'refused, proved of the whole program' "$PT/x.out"; then
+        ok "in parts, an entry that the checker refuses is refused after its functions"
+    else bad "in parts, an entry that the checker refuses is refused after its functions: $(tail -2 "$PT/x.out")"; fi
+    # …and a program that is accepted is not proved to be refused.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */All.lean) echo "{\\"fileName\\":\\"$a\\",\\"severity\\":\\"error\\",\\"data\\":\\"x\\",\\"pos\\":{\\"line\\":$(grep -n "^theorem fns2 " "$a" | cut -d: -f1),\\"column\\":0}}"; exit 1;; esac; done\nexec lean "$@"\n' > "$PT/liar"; chmod +x "$PT/liar"
+    "$PT/parts_unit$EXE" "$PT/liar" "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if grep -qx 'not proved to be refused' "$PT/x.out"; then ok "an error that is no refusal is none"
+    else bad "an error that is no refusal is none: $(tail -2 "$PT/x.out")"; fi
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 fi
 

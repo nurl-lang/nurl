@@ -22,6 +22,7 @@ public import C.Look
 public import C.Names
 public import C.Fast
 public import C.Parts
+public import C.Refuse
 public import C.A2Exit
 public import C.A2Glue
 public import C.DedupWitness
@@ -127,4 +128,5 @@ context tree is read and changed on its own recursor (`C/Dedup.lean`:
 which compiled code runs (the reader's lookups: `C/ElabReaders.lean`). A
 large program's verdict (`C/Parts.lean`) and term (`C/ElabParts.lean`) are
 several theorems, each about a range of its functions, so that the memory
-is the largest part's. -/
+is the largest part's; and one range that is refused refuses the program
+(`C/Refuse.lean`). -/

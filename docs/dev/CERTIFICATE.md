@@ -81,7 +81,8 @@ reason in the manifest. A bundle is replaced whole: certify writes it into
 written whole. When Lean did not check the M claims (it could not run, or
 stopped with an error that is no refusal) and `<out>` already holds a
 bundle, that bundle is kept as it was, with its manifest and statuses, and
-certify exits 1. A Model.lean run that fails
+certify exits 1, or 4 where a signal stopped Lean, as a machine does that has
+no memory left: the program is undecided, and the reason says so. A Model.lean run that fails
 after the M claims were checked leaves `F.model` `open` in the new bundle,
 which replaces the old one.
 
