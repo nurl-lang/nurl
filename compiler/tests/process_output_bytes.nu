@@ -1,5 +1,6 @@
 // process_output_bytes.nu — a child's output as the bytes it wrote: a NUL in
 // it is a byte like any other, where output_stdout reads as text up to it.
+// requires: sh
 $ `stdlib/core/io.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
