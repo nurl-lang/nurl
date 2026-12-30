@@ -85,7 +85,10 @@ flowchart TD
     N -->|no| B1
 ```
 
-One backend serves the whole process; `gpu_backend` reports it and
+One backend serves the whole process: the first `gpu_open` that succeeds
+chooses it, and a later one that would need another (a device that is not
+there, beside one that is open) is not `gpu_ok`. The CPU and the static backend
+give way to each other. `gpu_backend` reports it and
 `gpu_is_cpu` is true for every backend but CUDA. A forced static backend
 without a linked kernel set, or a forced WebGPU backend without a host or
 adapter, gives a `Gpu` that is not `gpu_ok`; the CUDA path falls back to
@@ -141,9 +144,17 @@ CUDA toolkit.
 `src/gpu.nu`. Functions marked `raw` trust their caller for what the
 compiler cannot check (kernel source is sound, an address is live device
 memory of the size a kernel indexes), so only an `unsafe` function may call
-them. `Gpu`, `GpuKernel`, `GpuBuffer`, `GpuTimer`, `GpuGraph`, `GpuCopy` and
+them; the `// SAFETY:` above each says what it requires. `Gpu`, `GpuKernel`,
+`GpuBuffer`, `GpuTimer`, `GpuGraph`, `GpuCopy` and
 `GpuPinned` are `raw` structs: a `GpuBuffer` comes from `gpu_alloc`, never from a
 number. Everything else is safe to call.
+
+What the device does after a call has returned holds what it uses: a `GpuXfer`
+the memory and the buffers of its copies, a `GpuReading` the memory it reads
+into, a `GpuGraph` the kernels in it and the buffers named to
+`gpu_launch_held`. Device memory, page-locked memory and modules are released only
+once every kernel under way is over, and never where nobody can say so: a device
+that has failed keeps what its work has.
 
 | function | purpose |
 |---|---|
@@ -160,13 +171,15 @@ number. Everything else is safe to call.
 | `gpu_host_f32` / `gpu_host_u8` | the host buffer as a checked `Slice` view |
 | `gpu_host_of_vec v` / `gpu_host_fill_f32 n fill` | a host buffer from a byte `Vec` (no copy), or filled by a closure |
 | `gpu_upload_host` / `gpu_download_host` | whole-buffer copies; a host buffer of another size is refused (-1) |
-| `gpu_upload_vec` / `gpu_download_vec` / `gpu_upload_bytes` | the same from a byte `Vec` or a checked view |
+| `gpu_upload_vec` / `gpu_download_vec` / `gpu_upload_bytes` / `gpu_download_bytes` | the same with a byte `Vec` or a checked view |
+| `gpu_bytes_f` / `gpu_bytes_i` / `gpu_bytes_f32` | a view of numbers as the bytes they are, for those |
 | `gpu_upload_views g dsts srcs` | many views into many buffers in one staged pass |
 | `gpu_upload_batch g items` (`raw`) | many host spans (`GpuCopy { dptr host bytes }`) into buffers of `g` in one pass through the pinned staging pair; `gpu_staging_free` releases the pair |
-| `gpu_upload dst host` / `gpu_download host src` | copies from or to a raw address |
+| `gpu_upload dst host` / `gpu_download host src` (`raw`) | copies from or to an address |
 | `gpu_pinned g bytes → GpuPinned` | page-locked host memory the device copies to and from by itself (plain memory on the CPU backend); `gpu_pinned_ok` / `gpu_pinned_bytes` / `gpu_pinned_share` / `gpu_pinned_none`. The system can neither swap it out nor reclaim it: ask `sys_mem_available` first |
-| `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
-| `gpu_pinned_addr g h → i` (`raw`) | where kernels find that memory: they read and write it over the bus (0: they cannot) |
+| `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner; `gpu_xfer_over` says that none runs, refused or not). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
+| `gpu_pinned_addr g h → i` | where kernels find that memory: they read and write it over the bus (0: they cannot) |
+| `gpu_pinned_buffer g h off bytes → GpuBuffer` | part of that memory as a buffer, which holds it |
 | `gpu_pinned_i64 h off` / `gpu_pinned_put_i64 h off x` | a word of it, read or written by the host; outside it panics |
 | `gpu_mark g → GpuMark` | a point behind the work submitted so far, started graphs included; `gpu_mark_wait` waits for it while the device goes on, `gpu_mark_share` holds it once more |
 | `gpu_xfer_after g mark ups dns → GpuXfer` | `gpu_xfer` that begins at the mark: copies beside kernels already under way, which must neither read nor write what is copied |
@@ -174,9 +187,10 @@ number. Everything else is safe to call.
 | `gpu_pinned_read h reads nt → ( Vec i )` | a file read into it by `nt` threads (`GpuPinRead { at f off n }`, a `PFile` range each): the bytes each read got, -1 for a failure; reads that overlap or do not fit are refused |
 | `gpu_pinned_read_start h reads nt → GpuReading` | `gpu_pinned_read` that returns at once; `gpu_pinned_read_over` asks, `gpu_pinned_read_wait` waits (so does the last owner) |
 | `gpu_dtod dst src` (`raw`) | device to device, peer to peer across devices |
-| `gpu_host_register p bytes` / `gpu_host_unregister p` | page-lock one host range (a mapped file) for direct DMA |
+| `gpu_host_register p bytes` (`raw`) / `gpu_host_unregister p` | page-lock one host range (a mapped file) for direct DMA |
 | `gpu_arg_buffer` / `gpu_arg_i32` / `gpu_arg_i64` / `gpu_arg_f32` | encode one kernel argument |
 | `gpu_launch k grid block args → i` (`raw`) | a 1-D launch of `grid` blocks of `block` threads |
+| `gpu_launch_held k grid block args held cells → i` (`raw`) | the same, naming the resources a graph being captured is to hold; `gpu_recording g` says whether one is, on `g`'s device |
 | `gpu_grid n block → i` | ceil(n / block) |
 | `gpu_sync g → i` | wait for submitted work (0 on success) |
 | `gpu_bind_thread g → b` | make the CUDA context current on the calling thread (contexts are thread-local) |
@@ -226,6 +240,12 @@ concurrent processes are safe.
 
 - Launches are 1-D (`grid` × `block` along x).
 - Timers and graphs exist only on CUDA.
+- What host memory holds while something else writes it is any mixture of the
+  old and the new: nothing keeps two threads that share a `GpuHost`, a
+  `GpuPinned` or (on the CPU backend) a `GpuBuffer` from writing it at once, nor
+  the host from reading what a transfer still brings. `gpu_xfer_wait`,
+  `gpu_mark_wait` and `gpu_sync` say when it is whole. A single word through
+  `gpu_pinned_i64` / `gpu_pinned_put_i64` is always one or the other.
 - The CPU backend needs a C++ compiler on `PATH` at run time (cached
   objects are reused).
 - The WebGPU and static backends run only the kernels in their sets.
@@ -237,8 +257,15 @@ concurrent processes are safe.
   checks on a CUDA device, which skip without one.
 - `tests/holes_test.sh`: each `tests/holes/*.nu` is safe code reaching for
   memory it does not own through the package; each must be refused by the
-  compiler, or, where marked `// RUNS:`, stop with a bounds panic.
-- `tests/webgpu_test.sh`: every WGSL kernel on a real WebGPU device (Deno,
+  compiler with the one error it names (`// REFUSED:`) and build once its
+  functions are `unsafe`, or, where marked `// RUNS:`, stop with a bounds panic.
+- `tests/sim/`: a stand-in for the CUDA driver and NVRTC, which runs kernels on
+  the host, starts every piece of work late, and ends the program at the first
+  use of memory, a module or an event that is gone. `eval
+  "$(tests/sim/build.sh DIR)"` makes the builds and runs after it use it; the
+  `gpukit` package's `tests/stand_in_test.sh` runs both packages' checks there.
+- `tests/webgpu_copy_test.mjs`: the WebGPU host's buffer copies, with `node` alone.
+- `tests/webgpu_test.sh`: that, then every WGSL kernel on a real WebGPU device (Deno,
   or headless Chrome through `tests/webgpu_chrome.mjs`, on a GPU or
   SwiftShader) against a JavaScript reference of its CUDA-C; skips without
   either.

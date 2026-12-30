@@ -121,11 +121,13 @@ $ `stdlib/core/box.nu`
 // share it, and the last one to go releases it and anything still queued.
 : Channel [A] { ( Shared ( ChImpl A ) ) ctl }
 
-// A Channel is reached from every thread that holds a copy and changes
-// only under its own lock (chan_send / chan_recv): its contents are
-// synchronised, so one inside an Arc may be sent to and received from by
-// every thread (docs/MEMORY.md §6.5). What may travel through it is still
-// asked of the element (`chan_send` needs it Send).
+// So one inside an Arc may be sent to and received from by every thread
+// (docs/MEMORY.md §6.5).
+//
+// SAFETY: the queue, the flag and the lists of who waits are read and changed
+// under `m` only. A must be Send, which the compiler asks wherever a Channel is
+// shared and at each chan_send, and a value sent may have no owner on this side
+// (mem_send_check). Not derived: A need not be Sync.
 % Sync Channel {}
 
 // Type-erased view of ChannelImpl[A]. Every field of ChannelImpl[A] is

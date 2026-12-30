@@ -134,12 +134,10 @@ $ `stdlib/std/random.nu`
 
 : NetSim { ( Shared NetSimImpl ) ctl }
 
-// Every copy is the same network, reached only under its own mutex —
-// which is never held while a caller's code runs — by as many threads
-// and fibers as hold a copy (stdlib/core/marker.nu). An assertion, not a
-// proof; what backs it is that every function below that touches the
-// state takes the lock first (__ns_lock) and lets it go before it
-// returns or blocks.
+// SAFETY: every function below that touches the state takes `m` first
+// (__ns_lock) and lets it go before it returns or blocks; what it looked up
+// before it blocked it looks up again after (a node may have crashed). No
+// caller's code runs under it. Not derived: the state lies behind an address.
 % Sync NetSim {}
 
 @ NetSim_share NetSim h → NetSim { ^ @ NetSim { ( shared_clone [NetSimImpl] . h ctl ) } }
@@ -814,6 +812,13 @@ $ `stdlib/std/random.nu`
     ( __ns_settle w )
     : i start ( __ns_now )
     ~ T {
+        // (The wait below lets the lock go, and a netsim_crash meanwhile takes
+        // the node's sockets with it: its table is looked up again each time.)
+        ? ! ( __ns_holds w node fd sid ) {
+            ( __ns_unlock w )
+            ^ @ !TcpConn NetErr { F # NetErr NetClosed }
+        } {}
+        : SockTab st . ( __ns_node w node ) st
         : i status ( sock_status st fd )
         ? == status ( sock_conn_ready ) {
             : String peer ( __ns_addr_string dst_ip port )
@@ -830,9 +835,9 @@ $ `stdlib/std/random.nu`
                 ? == ( __ns_wait w node fd sid 1 left ) 0 { = give_up T = fail NetTimeout } {}
             }
         } {}
-        ? give_up {
+        ? & give_up ( __ns_holds w node fd sid ) {
             ( __ns_release w node fd )
-            ( sock_close st fd ( __ns_now ) )
+            ( sock_close . ( __ns_node w node ) st fd ( __ns_now ) )
             ( __ns_settle w )
             ( __ns_unlock w )
             ^ @ !TcpConn NetErr { F fail }

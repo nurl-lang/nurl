@@ -133,9 +133,9 @@ $ `stdlib/std/fs.nu`
 // Its drop closes a descriptor (stdlib/core/marker.nu).
 % Resource PFile {}
 
-// Positional reads and writes on one descriptor are safe from any thread.
-% Send PFile {}
-
+// SAFETY: neither field changes once the file is open, and the descriptor is
+// closed by the last owner alone. Every call names its own offset, so the kernel
+// orders them. Not derived: the descriptor lies behind an address.
 % Sync PFile {}
 
 @ PFile_share PFile f → PFile { ^ @ PFile { ( shared_clone [PFileImpl] . f ctl ) } }

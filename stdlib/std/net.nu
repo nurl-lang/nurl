@@ -152,35 +152,33 @@ $ `stdlib/std/waker.nu`
 // key prepared for signing when loaded (TlsIdent), and optionally an
 // ML-DSA twin served to clients that list its scheme
 // (`tcp_listen_tls_dual`) — so each accept runs the pure handshake
-// (is_tls = 1) with nothing derived from a key on the way. `alpn` is the
+// with nothing derived from a key on the way. `alpn` is the
 // TLS listener's ALPN preference list in wire form ([len:1][name]
 // entries, server order — see tls_alpn_pack), empty when the listener
-// does not negotiate ALPN. The listener is a plain value every accepting
-// worker copies, so the material lives in a table of the module's
-// (g_tls_lcreds below) and `creds` names its slot (0 on a plaintext
-// listener). Credentials are never written once made: new certificates
-// are new credentials in the slot (tcp_listener_set_sites).
+// does not negotiate ALPN. Credentials are never written once made: new
+// certificates are new credentials (tcp_listener_set_sites).
 : TlsCreds {
     ( Arc TlsSites ) sites
     ( Vec u ) alpn
 }
 
-// The listener's state: the runtime socket handle, and for a TLS
-// listener its credentials slot — or, for a listener of another
-// transport, one owner of that transport as a word (`nt`, see "The
-// transport seam"; `raw` is 0 then, and `nt` is 0 on an OS socket). None
-// of it changes once made: an early tcp_close_listener stops the socket
-// (closing a runtime fd) and empties the slot, and the last owner
-// releases the handle and gives the transport back, whose own drop
-// closes its socket.
+// The listener's state: the runtime socket handle — or, for a listener of
+// another transport, one owner of that transport as a word (`nt`, see "The
+// transport seam"; `raw` is 0 then, and `nt` is 0 on an OS socket) — and a
+// TLS listener's credentials (`creds` is F on a plaintext one). A handshake
+// takes a share of the credentials, and tcp_close_listener takes them out: they
+// go with the last share, so a handshake still running when the listener closes
+// keeps what it reads. Nothing else changes once made: an early
+// tcp_close_listener stops the socket (closing a runtime fd), and the last owner
+// releases the handle and gives the transport back, whose own drop closes its
+// socket.
 // Sealed (`raw`): `raw` is a runtime socket handle, `nt` a transport
 // owner, both given back by its drop.
-raw : TcpListenerImpl { i raw i is_tls i creds i nt }
+raw : TcpListenerImpl { i raw i nt ? ( Locked ? ( Arc TlsCreds ) ) creds }
 
 % Drop TcpListenerImpl {
     @ drop TcpListenerImpl l → v {
         ( nurl_tcp_close . l raw )
-        ? != . l creds 0 { ( __tls_lcreds_close . l creds ) } {}
         ? != . l nt 0 { ( __nt_release . l nt ) } {}
     }
 }
@@ -192,15 +190,10 @@ raw : TcpListenerImpl { i raw i is_tls i creds i nt }
 // Its drop closes something the outside world sees (stdlib/core/marker.nu).
 % Resource TcpListener {}
 
-// Its copies are made to be used by several threads at once — workers
-// accepting on one socket, another thread closing it to stop them. That
-// is an assertion, not a proof (stdlib/core/marker.nu). What backs it:
-// the fields never change after tcp_listen; the runtime socket's accept
-// counts itself in before it reads the fd, and its stop
-// (tcp_close_listener / tcp_shutdown_listener, idempotent) closes the fd
-// only once no accept is in progress (nurl__tcp_listener_stop,
-// stdlib/runtime_ffi.c); the TLS material's slot is read and emptied
-// under its lock.
+// SAFETY: of the fields only what `creds` holds changes, under its own lock. The
+// runtime socket counts in whoever uses its fd, and a stop closes the fd once
+// nobody does (nurl__tcp_listener_stop, stdlib/runtime_ffi.c); another transport
+// is Send and Sync (NetTransport). Not derived: `raw` and `nt` are addresses.
 % Sync TcpListener {}
 
 @ TcpListener_share TcpListener h → TcpListener { ^ @ TcpListener { ( shared_clone [TcpListenerImpl] . h ctl ) } }
@@ -209,85 +202,46 @@ raw : TcpListenerImpl { i raw i is_tls i creds i nt }
 
 @ __tli TcpListener l → *TcpListenerImpl { ^ ( shared_ptr [TcpListenerImpl] . l ctl ) }
 
-@ __tcp_listener_make i raw i is_tls i creds → TcpListener {
-    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { raw is_tls creds 0 } ) }
+@ __tcp_listener_make i raw → TcpListener {
+    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { raw 0 @ ?( Locked ? ( Arc TlsCreds ) ) { F } } ) }
 }
 
 // The runtime handle behind a listener.
 @ tcp_listener_raw TcpListener l → i { ^ . ( __tli l ) raw }
 
-// Every TLS listener's material, by slot (a listener's `creds` is its
-// slot + 1). A handshake takes a share of its own under the lock, and
-// tcp_close_listener empties the slot: the material goes with the last
-// share, so a handshake still running when the listener closes keeps
-// what it reads. The table and its lock are made by the first TLS
-// listen, while the process is still single-threaded (as the ticket key
-// is), and every other use follows one.
-: TlsSlot { ? ( Arc TlsCreds ) creds }
-
-: ~ ( Vec TlsSlot ) g_tls_lcreds 0
-: ~ Mutex g_tls_lcreds_mu 0
-: ~ b g_tls_lcreds_made F
-
-@ __tls_lcreds_add sink ( Arc TlsCreds ) c → i {
-    ? ! g_tls_lcreds_made {
-        = g_tls_lcreds ( vec_new [TlsSlot] )
-        = g_tls_lcreds_mu ( mutex_new )
-        = g_tls_lcreds_made T
-    } {}
-    ( mutex_lock g_tls_lcreds_mu )
-    ( vec_push [TlsSlot] g_tls_lcreds @ TlsSlot { @ ?( Arc TlsCreds ) { T c } } )
-    : i slot ( vec_len [TlsSlot] g_tls_lcreds )
-    ( mutex_unlock g_tls_lcreds_mu )
-    ^ slot
+// A listener's credentials, as its state holds them.
+@ __tls_creds ( Arc TlsSites ) sites s alpn_protocols → ?( Locked ? ( Arc TlsCreds ) ) {
+    : ( Arc TlsCreds ) c ( arc_new [TlsCreds] @ TlsCreds { ( arc_clone [TlsSites] sites ) ( tls_alpn_pack alpn_protocols ) } )
+    ^ @ ?( Locked ? ( Arc TlsCreds ) ) { T ( locked_new [? ( Arc TlsCreds )] @ ?( Arc TlsCreds ) { T c } ) }
 }
 
-@ __tls_lcreds_get i slot → ?( Arc TlsCreds ) {
-    ( mutex_lock g_tls_lcreds_mu )
-    : TlsSlot e ( vec_at [TlsSlot] g_tls_lcreds - slot 1 )
-    : ?( Arc TlsCreds ) out ?? . e creds {
-        T a → @ ?( Arc TlsCreds ) { T ( arc_clone [TlsCreds] a ) }
-        F → @ ?( Arc TlsCreds ) { F }
-    }
-    ( mutex_unlock g_tls_lcreds_mu )
-    ^ out
+inline @ __tli_is_tls TcpListener l → b { ^ ?? . ( __tli l ) creds { T _ → T F → F } }
+
+// A share of the credentials: F on a plaintext listener, and a closed one.
+@ __tls_creds_now TcpListener l → ?( Arc TlsCreds ) {
+    ^ ?? . ( __tli l ) creds { T held → ( locked_get [? ( Arc TlsCreds )] held ) F → @ ?( Arc TlsCreds ) { F } }
 }
 
-@ __tls_lcreds_close i slot → v {
-    ( mutex_lock g_tls_lcreds_mu )
-    ( vec_put [TlsSlot] g_tls_lcreds - slot 1 @ TlsSlot { @ ?( Arc TlsCreds ) { F } } )
-    ( mutex_unlock g_tls_lcreds_mu )
-}
-
-// Change the certificates in `slot`: `f` gets the sites it serves now
-// and answers the ones it serves from the next handshake on (F: leave
-// them). Under the table's lock, so two changes never lose one another;
-// a handshake under way keeps the share it took. F: the slot is closed,
-// or `f` changed nothing.
-@ __tls_lcreds_update i slot ( @ ?( Arc TlsSites ) TlsSites ) f → b {
-    ( mutex_lock g_tls_lcreds_mu )
-    : ?( Arc TlsCreds ) cur ?? . ( vec_at [TlsSlot] g_tls_lcreds - slot 1 ) creds {
-        T a → @ ?( Arc TlsCreds ) { T ( arc_clone [TlsCreds] a ) }
-        F → @ ?( Arc TlsCreds ) { F }
-    }
-    : ~ b done F
-    ?? cur {
-        T a → {
+// Change the certificates of `l`: `f` gets the sites it serves now and
+// answers the ones it serves from the next handshake on (F: leave them).
+// Under the lock, so two changes never lose one another; a handshake under
+// way keeps the share it took. F: `l` serves no TLS (any more), or `f`
+// changed nothing.
+@ __tls_creds_update TcpListener l ( @ ?( Arc TlsSites ) TlsSites ) f → b {
+    ^ ?? . ( __tli l ) creds {
+        T held → ( locked_apply [? ( Arc TlsCreds ) b] held \ inout ? ( Arc TlsCreds ) now → b {
+            : ( Arc TlsCreds ) a ?? now { T a → ( arc_clone [TlsCreds] a ) F → { ^ F } }
             : TlsCreds c ( arc_get [TlsCreds] a )
             ?? ( f ( arc_get [TlsSites] . c sites ) ) {
                 T ns → {
-                    : ( Vec u ) alpn ( bytes_slice . c alpn 0 ( vec_len [u] . c alpn ) )
-                    : ( Arc TlsCreds ) n ( arc_new [TlsCreds] @ TlsCreds { ns alpn } )
-                    ( vec_put [TlsSlot] g_tls_lcreds - slot 1 @ TlsSlot { @ ?( Arc TlsCreds ) { T n } } )
-                    = done T
+                    = now @ ?( Arc TlsCreds ) { T ( arc_new [TlsCreds] @ TlsCreds { ns ( bytes_slice . c alpn 0 ( vec_len [u] . c alpn ) ) } ) }
+                    ^ T
                 }
-                F → {}
+                F → { ^ F }
             }
-        }
-        F → {}
+        } )
+        F → F
     }
-    ( mutex_unlock g_tls_lcreds_mu )
-    ^ done
 }
 // kind: 0 = plaintext (raw is the runtime socket handle), 1 = pure TLS
 // client, 2 = pure TLS server, 3 = another transport's socket. For kinds
@@ -450,7 +404,7 @@ raw @ tcp_conn_over sink %NetTransport t sink String peer → TcpConn {
 // requires: as tcp_conn_over.
 // SAFETY: as tcp_conn_over.
 raw @ tcp_listener_over sink %NetTransport t sink String local → TcpListener {
-    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 0 0 ( __nt_word t local ) } ) }
+    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 ( __nt_word t local ) @ ?( Locked ? ( Arc TlsCreds ) ) { F } } ) }
 }
 
 // A TLS listener over `t`: as tcp_listener_over, and its connections are
@@ -463,8 +417,7 @@ raw @ tcp_listener_over sink %NetTransport t sink String local → TcpListener {
 raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIdent ) id s alpn_protocols → TcpListener {
     ( _tls_ticket_key_ensure )
     : ( Arc TlsSites ) sites ( arc_new [TlsSites] ( tls_sites_new ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) F ) )
-    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { sites ( tls_alpn_pack alpn_protocols ) } )
-    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 1 ( __tls_lcreds_add creds ) ( __nt_word t local ) } ) }
+    ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 ( __nt_word t local ) ( __tls_creds sites alpn_protocols ) } ) }
 }
 
 // A connection's transport, when it has one (kind 3).
@@ -674,7 +627,7 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
         ( nurl_tcp_close raw )
         ^ @ !TcpListener NetErr { F ( _net_err_of ek ) }
     } {}
-    ^ @ !TcpListener NetErr { T ( __tcp_listener_make raw 0 0 ) }
+    ^ @ !TcpListener NetErr { T ( __tcp_listener_make raw ) }
 }
 
 // Convenience: tcp_listen_with and the default options
@@ -846,9 +799,7 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
     // listener seals and opens tickets under the same key.
     ( _tls_ticket_key_ensure )
     // The certificates go into the listener's shared credentials.
-    : ( Vec u ) alpn ( tls_alpn_pack alpn_protocols )
-    : ( Arc TlsCreds ) creds ( arc_new [TlsCreds] @ TlsCreds { ( arc_clone [TlsSites] sites ) alpn } )
-    ^ @ !TcpListener NetErr { T ( __tcp_listener_make raw 1 ( __tls_lcreds_add creds ) ) }
+    ^ @ !TcpListener NetErr { T @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { raw 0 ( __tls_creds sites alpn_protocols ) } ) } }
 }
 
 @ tcp_listen_tls s host i port s cert_path s key_path → !TcpListener NetErr {
@@ -1158,9 +1109,9 @@ raw @ __nd_release i w → v { : ( Shared NetDialerBox ) _back ( shared_from_wor
 // go. The kernel's has no state at all (a null handle).
 : NetDialer { ( Shared NetDialerImpl ) ctl }
 
-// Every copy may be used from any thread: its state is set once, at
-// construction, and only read after; the dialer it holds is Sync (the
-// trait's bound), and dialing changes nothing in it.
+// SAFETY: the one field is set before the handle exists and stays, and the
+// dialer behind it is Send and Sync, which NetDialer asks of every impl. Not
+// derived: it is an address.
 % Sync NetDialer {}
 
 @ NetDialer_share NetDialer h → NetDialer { ^ @ NetDialer { ( shared_clone [NetDialerImpl] . h ctl ) } }
@@ -1189,17 +1140,13 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // with the certificates it began with, and no connection is touched.
 // F: not a TLS listener, or closed.
 @ tcp_listener_set_sites TcpListener l ( Arc TlsSites ) sites → b {
-    : i slot . ( __tli l ) creds
-    ? == slot 0 { ^ F } {}
-    ^ ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) { ^ @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] sites ) } } )
+    ^ ( __tls_creds_update l \ TlsSites cur → ?( Arc TlsSites ) { ^ @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] sites ) } } )
 }
 
 // The certificates a TLS listener serves now (a count on them); F: not
 // a TLS listener, or closed.
 @ tcp_listener_sites TcpListener l → ?( Arc TlsSites ) {
-    : i slot . ( __tli l ) creds
-    ? == slot 0 { ^ @ ?( Arc TlsSites ) { F } } {}
-    ^ ?? ( __tls_lcreds_get slot ) {
+    ^ ?? ( __tls_creds_now l ) {
         T a → @ ?( Arc TlsSites ) { T ( arc_clone [TlsSites] . ( arc_get [TlsCreds] a ) sites ) }
         F → @ ?( Arc TlsSites ) { F }
     }
@@ -1213,13 +1160,12 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // (NetTlsCertLoad / NetTlsKeyLoad), the name is malformed or registered
 // already (NetOther), the listener is not TLS or is closed (NetOther).
 @ tcp_tls_add_sni TcpListener l s hostname s cert_path s key_path → !v NetErr {
-    : i slot . ( __tli l ) creds
-    ? == slot 0 { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    ? ! ( __tli_is_tls l ) { ^ @ !v NetErr { F # NetErr NetOther } } {}
     : TlsCertSet set ?? ( tls_cert_set_load cert_path key_path `` `` ) {
         T x → x
         F e → { ^ @ !v NetErr { F e } }
     }
-    : b ok ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) {
+    : b ok ( __tls_creds_update l \ TlsSites cur → ?( Arc TlsSites ) {
         : TlsSites ns ( tls_sites_copy cur )
         : i k ( tls_sites_add ns ( tls_cert_set . set id . set pq ) )
         ? ! ( tls_sites_name ns k hostname ) { ^ @ ?( Arc TlsSites ) { F } } {}
@@ -1238,13 +1184,12 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // certificate is registered under `hostname`, or the listener is not TLS
 // or is closed (NetOther).
 @ tcp_tls_reload TcpListener l s hostname s cert_path s key_path → !v NetErr {
-    : i slot . ( __tli l ) creds
-    ? == slot 0 { ^ @ !v NetErr { F # NetErr NetOther } } {}
+    ? ! ( __tli_is_tls l ) { ^ @ !v NetErr { F # NetErr NetOther } } {}
     : TlsCertSet set ?? ( tls_cert_set_load cert_path key_path `` `` ) {
         T x → x
         F e → { ^ @ !v NetErr { F e } }
     }
-    : b ok ( __tls_lcreds_update slot \ TlsSites cur → ?( Arc TlsSites ) {
+    : b ok ( __tls_creds_update l \ TlsSites cur → ?( Arc TlsSites ) {
         : i k ? == ( nurl_str_len hostname ) 0 0 ( tls_sites_find_name cur hostname )
         ? < k 0 { ^ @ ?( Arc TlsSites ) { F } } {}
         : TlsSites ns ( tls_sites_copy cur )
@@ -1286,7 +1231,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
     // with the last owner, as the runtime handle's does.)
     ? != . p nt 0 { ( nt_shutdown ( __nt . p nt ) T ) ^ v } {}
     ( nurl_tcp_shutdown . p raw )
-    ? != . p creds 0 { ( __tls_lcreds_close . p creds ) } {}
+    ?? . p creds { T held → { ( locked_set [? ( Arc TlsCreds )] held @ ?( Arc TlsCreds ) { F } ) } F → {} }
 }
 
 // Stop the listener's socket — every accept in progress returns NetAccept,
@@ -1345,7 +1290,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // `craw` (the TlsConn owns the socket on success; closed on failure).
 @ __tls_accept_handshake TcpListener l i craw → !TcpConn NetErr {
     // A share of its own for the handshake's whole run.
-    ?? ( __tls_lcreds_get . ( __tli l ) creds ) {
+    ?? ( __tls_creds_now l ) {
         T a → { ^ ( __tls_accept_with l ( arc_ptr [TlsCreds] a ) craw ) }
         F → {
             ( nurl_tcp_close craw )
@@ -1396,7 +1341,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // unchanged. The handshake's record I/O is context-aware, so on a fiber
 // a slow client parks this fiber instead of blocking the worker.
 @ tcp_conn_complete_tls TcpListener l TcpConn c → !TcpConn NetErr {
-    ? == . ( __tli l ) is_tls 0 { ^ @ !TcpConn NetErr { T c } } {}
+    ? ! ( __tli_is_tls l ) { ^ @ !TcpConn NetErr { T c } } {}
     ? ( __tc_is_nt c ) { ^ ( __tls_accept_handshake_nt l c ) } {}
     ^ ( __tls_accept_handshake l ( __tcp_conn_release c ) )
 }
@@ -1404,7 +1349,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // The listener's handshake on a connection of another transport: its
 // transport moves into the server's TlsConn (agora #250).
 @ __tls_accept_handshake_nt TcpListener l TcpConn c → !TcpConn NetErr {
-    ?? ( __tls_lcreds_get . ( __tli l ) creds ) {
+    ?? ( __tls_creds_now l ) {
         T a → {
             : *TlsCreds cr ( arc_ptr [TlsCreds] a )
             : i w ( __tc_take_nt c )
@@ -1425,7 +1370,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
     // TLS listener the handshake then runs right here in the calling
     // context (fiber-aware record I/O parks; a plain thread blocks).
     : !TcpConn NetErr acc ( tcp_accept_transport l )
-    ? == . ( __tli l ) is_tls 0 { ^ acc } {}
+    ? ! ( __tli_is_tls l ) { ^ acc } {}
     ?? acc {
         T rawc → ^ ( tcp_conn_complete_tls l rawc )
         F e → ^ @ !TcpConn NetErr { F e }
@@ -1753,17 +1698,62 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 
 unsafe & `c` @ nurl_tcp_finish i handle → i
 
-// Shut the connection down — from any thread — without closing it: its
+// Shut the connection down without closing it: its
 // read side (a read blocked on it, on a thread or a fiber, returns EOF;
 // writes still go out), or with `both` its write side too (a blocked
-// write fails). The connection is still closed as usual by its owner.
-// The HTTP server's graceful drain ends idle keep-alive connections this
-// way. Windows always shuts both sides; a provider with no way to shut a
+// write fails). The connection is still closed as usual by its owner. From
+// another thread than its owner's: tcp_conn_shutter. Windows always shuts both sides; a provider with no way to shut a
 // socket does nothing.
 @ tcp_conn_shutdown TcpConn c b both → v {
     ? ( __tc_is_nt c ) { ( nt_shutdown ( __tc_nt c ) both ) ^ v } {}
     ? ( __tc_tls_tt c ) { ( tls_transport_shutdown # TlsConn ( __conn_tlsptr c ) both ) ^ v } {}
     ( nurl_tcp_conn_shutdown ( __conn_fd c ) ? both 1 0 )
+}
+
+// What shuts a connection from any thread, while its owner uses and closes it:
+// the HTTP server's graceful drain ends connections this way. It holds the
+// socket, not the connection: the owner's close is the end for the peer at once,
+// and the descriptor goes when the shutter does. (`raw`: a runtime handle, a
+// transport's word, a TLS connection's over one; the one there is, given back by
+// the drop.)
+raw : TcpShutterImpl { i raw i nt i tls }
+
+% Drop TcpShutterImpl {
+    @ drop TcpShutterImpl x → v {
+        ? != . x raw 0 { ( nurl_tcp_unref . x raw ) } {}
+        ? != . x nt 0 { ( __nt_release . x nt ) } {}
+        ? != . x tls 0 { ( _tls_word_release . x tls ) } {}
+    }
+}
+
+: TcpShutter { ( Shared TcpShutterImpl ) ctl }
+
+// SAFETY: the words are set before the handle exists and stay, each an owner of
+// what it names. A shutdown changes nothing but the socket, by a system call; a
+// transport is Send and Sync, and which one a TLS connection runs over stays as
+// made. Not derived: they are addresses.
+% Sync TcpShutter {}
+
+@ TcpShutter_share TcpShutter h → TcpShutter { ^ @ TcpShutter { ( shared_clone [TcpShutterImpl] . h ctl ) } }
+
+@ TcpShutter_drop sink TcpShutter h → v {}
+
+// Asked for on the thread that has `c`; of a closed one, it shuts nothing.
+@ tcp_conn_shutter TcpConn c → TcpShutter {
+    : *TcpConnImpl p ( __tci c )
+    : i nt ? == . p kind 3 ( rcbox_share . p tlsh ) 0
+    : i tls ? ( __tc_tls_tt c ) ( rcbox_share . p tlsh ) 0
+    : i raw ? == 0 | nt tls ( __conn_fd c ) 0
+    ? != raw 0 { ( nurl_tcp_ref raw ) } {}
+    ^ @ TcpShutter { ( shared_new [TcpShutterImpl] @ TcpShutterImpl { raw nt tls } ) }
+}
+
+// tcp_conn_shutdown, by the shutter.
+@ tcp_shutter_shut TcpShutter h b both → v {
+    : *TcpShutterImpl x ( shared_ptr [TcpShutterImpl] . h ctl )
+    ? != . x nt 0 { ( nt_shutdown ( __nt . x nt ) both ) ^ } {}
+    ? != . x tls 0 { ( tls_transport_shutdown # TlsConn . x tls both ) ^ } {}
+    ( nurl_tcp_conn_shutdown . x raw ? both 1 0 )
 }
 
 // Say that no more bytes follow — the peer reads the end of the stream —

@@ -89,6 +89,9 @@ $ `stdlib/core/rcbox.nu`
 
 : RwLocked [A] { ( Shared ( RwLockedImpl A ) ) ctl }
 
+// SAFETY: `val` is changed by the one holder of a write guard, and what a read
+// guard lends is Frozen. A must be Send and Sync, which the compiler asks
+// wherever an RwLocked is shared. Not derived: the value lies behind an address.
 % Sync RwLocked {}
 
 @ RwLocked_share [A] ( RwLocked A ) l → ( RwLocked A ) {

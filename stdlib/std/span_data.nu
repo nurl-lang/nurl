@@ -42,7 +42,9 @@ $ `stdlib/std/trace_context.nu`
 // …and ScopeSpans.spans, under which a queue keeps whole spans.
 : i _SCOPE_SPANS_SPANS 18
 
-: TraceSpanData {
+// Read by whoever is told of the end; only this library changes it (`raw`), and
+// `ctx`, `kind` and `scope` it never does: they are read without the lock.
+raw : TraceSpanData {
     SpanContext ctx
     u64 parent  // the parent span's id, 0 for a root
     i parent_flags
@@ -68,8 +70,9 @@ $ `stdlib/std/trace_context.nu`
 
 : TraceSpanRef { ( Shared TraceSpanCell ) ctl }
 
-% Send TraceSpanRef {}
-
+// SAFETY: a record is changed between _span_open and _span_close, under `busy`,
+// or before its handle is given to anyone; what is read without the lock
+// (`ctx`, `kind`) stays as made. Not derived: the record lies behind an address.
 % Sync TraceSpanRef {}
 
 @ TraceSpanRef_share TraceSpanRef r → TraceSpanRef { ^ @ TraceSpanRef { ( shared_clone [TraceSpanCell] . r ctl ) } }

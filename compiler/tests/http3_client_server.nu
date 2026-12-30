@@ -166,7 +166,6 @@ unsafe @ client_round → v {
             ( http3_server_free srv )
             ( quic_tp_free stp )
             ( vec_free [u] prefs )
-            ( udp_close sock )
         }
         F _ → { ( label `udp_bind` `FAIL` ) }
     }

@@ -15395,7 +15395,7 @@ $ `marks.nu`
         ~ < k ( vec_len [i] left ) {
             : i f ( vec_at [i] left k )
             : i j ( vec_at [i] left + k 1 )
-            ? & < ( __mget kio ( string_data ( __kio_key f j ) ) ) 0 ( __handed_on m f j kio ) {
+            ? & < ( __mget kio ( string_data ( __kio_key f j ) ) ) 0 ( __handed_on m f j kio F ) {
                 ( __mset kio ( string_data ( __kio_key f j ) ) 1 )
                 = more T
             } {}
@@ -15403,6 +15403,68 @@ $ `marks.nu`
         }
     }
     ^ kio
+}
+
+// (AGORA-2103) The terms `texts`, a parameter that its function's summary
+// makes `inout .dropIn` (`ireallocs` alone) written `inout .drop` where the
+// function hands it on, whole, to one that takes it so: an assumed
+// function's, whose stub says the most, one a body changes through another
+// name (`__cursor_of`), or in turn one written so here. The body could not
+// be checked otherwise: a parameter held at `.dropIn` lends no `.drop`.
+// (C.Elab's raiseOf.)
+@ __raise_modes TlMod m ( Vec i ) assumed ( Vec String ) texts → v {
+    : i nf ( vec_len [String] texts )
+    : ( HashMap String i ) up ( map_new [String i] )
+    // the ones not yet in `up`, as (function, parameter)
+    : ( Vec i ) left ( vec_new [i] )
+    : ~ i p 0
+    ~ < p nf {
+        : s irs ( __sval m ( __name m p ) `ireallocs` `` )
+        ? & > ( nurl_str_len irs ) 0 ! ( __sw ( __name m p ) `__closure_` ) {
+            : ~ TlSt t ( __st_new m )
+            = . t p p
+            : i np ( __np m p )
+            : ~ i j 0
+            ~ < j np {
+                ? ( __drop_in m t j ) {
+                    ? | ( __in assumed p ) ( __cursor_of m t j ) { ( __mset up ( string_data ( __kio_key p j ) ) 1 ) } {
+                        ( vec_push [i] left p )
+                        ( vec_push [i] left j )
+                    }
+                } {}
+                = j + j 1
+            }
+        } {}
+        = p + p 1
+    }
+    : ~ b more > ( map_len [String i] up ) 0
+    ~ more {
+        = more F
+        : ~ i k 0
+        ~ < k ( vec_len [i] left ) {
+            : i f ( vec_at [i] left k )
+            : i j ( vec_at [i] left + k 1 )
+            ? & < ( __mget up ( string_data ( __kio_key f j ) ) ) 0 ( __handed_on m f j up T ) {
+                ( __mset up ( string_data ( __kio_key f j ) ) 1 )
+                ( vec_set [String] texts f ( cert_raise_param ( string_bytes ( vec_at [String] texts f ) ) j ) )
+                = more T
+            } {}
+            = k + k 2
+        }
+    }
+}
+
+// (AGORA-2103) Is parameter `j` of `t`'s function one that its summary alone
+// makes `inout .dropIn` (`__mode`)? (C.Elab's dropInB.)
+@ __drop_in TlMod m inout TlSt t i j → b {
+    ? != 0 & ( __vflags m . t p j ) 6 { ^ F } {}
+    ? ! ( __eq ( string_data ( __summary_change m ( __name m . t p ) j ) ) `.dropIn` ) { ^ F } {}
+    : s ty ( __vtyd m . t p j `` )
+    ? ( __eq ty `i8*` ) { ^ F } {}
+    ^ ?? ( __lean_ty m t ty ) {
+        T vl → | | ( __sw ( string_data vl ) `(.vec ` ) ( __sw ( string_data vl ) `(.prod ` ) ( __sw ( string_data vl ) `(.sum ` )
+        F _ → F
+    }
 }
 
 // Is variable `j` of function `p` given a value whole by an `assign`?
@@ -15419,9 +15481,9 @@ $ `marks.nu`
     ^ F
 }
 
-// Does function `p` hand its variable `j`, or a place under it, to a
-// parameter in `kio`?
-@ __handed_on TlMod m i p i j ( HashMap String i ) kio → b {
+// Does function `p` hand its variable `j`, or (not `whole`) a place under it,
+// to a parameter in `kio`?
+@ __handed_on TlMod m i p i j ( HashMap String i ) kio b whole → b {
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
@@ -15432,7 +15494,7 @@ $ `marks.nu`
             : i g ( __mget . m names ( __wd m p l + at 1 ) )
             : ~ i k + at 3
             ~ & >= g 0 < k nw {
-                ? == ( __root_id ( __wd m p l k ) ) j {
+                ? ? whole ( __is_var ( __wd m p l k ) j ) == ( __root_id ( __wd m p l k ) ) j {
                     ? >= ( __mget kio ( string_data ( __kio_key g - k + at 3 ) ) ) 0 { ^ T } {}
                 } {}
                 = k + k 1
@@ -15962,6 +16024,9 @@ $ `marks.nu`
         ^ @ !String String { F first }
     } {}
     = g_tl_cloval F
+    // (AGORA-2103) what an assumed function's stub asks of its callers'
+    // parameters
+    ( __raise_modes mm assumed texts )
     // (AGORA-1316) the lent parameters they change in place through what a
     // caller holds no owner of (marks.nu); the values mode runs the term,
     // and its value layer reads the modes as the translation gave them

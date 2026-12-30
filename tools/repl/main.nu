@@ -213,7 +213,7 @@ $ `stdlib/core/slice.nu`
     ? built {
         ?? ( process_run_shell `/tmp/nurl_repl_eval_bin` ) {
             T out → {
-                ( write_bytes ( slice_to_vec [u] ( output_stdout_bytes out ) ) )
+                ( write_slice ( output_stdout_bytes out ) )
                 ( flush )
                 : i elen ( output_stderr_len out )
                 ? > elen 0 { ( eput ( output_stderr out ) ) } {}

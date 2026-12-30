@@ -7,12 +7,12 @@
 // writes the same ~35 lines of that marshalling for each kernel it runs:
 //
 //     : GpuBuffer b_x ( gpu_alloc g (* n 8) )        // one per array …
-//     ( gpu_upload b_x (# *u (vec_data [f] xs)) )    // upload each input …
+//     ( gpu_upload_bytes b_x ( gpu_bytes_f xs ) )    // upload each input …
 //     : (Vec i) args (vec_new [i])                   // build the arg vector …
 //     ( vec_push [i] args (gpu_arg_buffer b_x) ) …
 //     ( gpu_launch k (gpu_grid n 256) 256 args )
 //     ( gpu_sync g )
-//     ( gpu_download (# *u (vec_data [f] out)) b_out )
+//     ( gpu_download_bytes ( gpu_bytes_f out ) b_out )
 //
 // `gpukit` collapses that to a list of typed bindings and one `gk_run`:
 //
@@ -85,15 +85,18 @@ $ `deps/gpu/src/gpu.nu`
 //   write keeps the host's values)
 : GkArg {
     i kind
-    * u host  // host data pointer for a buffer binding
-    i bytes  // buffer byte size
+    ( Slice u ) host  // the host's bytes for a buffer binding: a view, good while its source is
     i argval  // pre-encoded scalar arg (gpu_arg_*) for a scalar binding
 }
 
+// The kernels a kit has compiled, by name, a slot each. `raw`: a launch that
+// finds a kernel here takes it for the one its arguments were made for.
 : GkKernelEntry {
     String name
     GpuKernel kernel
 }
+
+raw : GkCache { ( Vec GkKernelEntry ) e ( HashMap String i ) ix }
 
 // What a kit is and never changes once it is open: the device, whether it
 // opened, whether it is a census kit. Shared, read without a lock.
@@ -105,24 +108,20 @@ $ `deps/gpu/src/gpu.nu`
 }
 
 // What a kit changes as it runs: the kernel cache, the profiler's counts
-// and event pair, and the device-memory pool. The pool is five parallel
-// columns, one row per device block the kit allocated (in use by a GkBuf,
-// or idle): the blocks themselves (owned — dropping a row frees its
-// memory) and the plain columns a scan reads. Reached only through
+// and event pair, and the device-memory pool: the idle blocks, `pstamp` when
+// each became idle. A block in use is its GkMem's, not here, so that nothing
+// done to the pool can free memory a buffer stands for. Reached only through
 // `locked_take` / `locked_restore`, so two threads using one kit take
 // turns; nothing gpukit does while it holds the state hands control to
 // code that could ask for it again.
 : GkState {
-    ( Vec GkKernelEntry ) cache
-    ( HashMap String i ) cix  // an entry name → its cache slot
+    GkCache cache
     ( Vec i ) kcalls  // per cache slot: launches, counted only while gk_prof_on
     ( Vec i ) kns  // per cache slot: device time in those launches (CUDA events)
     ( Vec String ) csrc  // census only: each cache slot's kernel source
     ( Vec GpuBuffer ) pbuf
-    ( Vec i ) pdptr
-    ( Vec i ) pbytes
-    ( Vec i ) pinuse
     ( Vec i ) pstamp
+    ( Vec i ) cells  // a launch's own (gpu_launch_held), kept for the next
     GpuTimer ev0  // the profiler's event pair (gk_prof)
     GpuTimer ev1
     b async  // gk_async: launches on this kit do not wait for the device
@@ -132,17 +131,17 @@ $ `deps/gpu/src/gpu.nu`
 // every kit's pool; a kit that goes takes its rows out of them. Its
 // fields — the pool's blocks, the cached kernels, the timers — are
 // released by the compiler after this (drop glue).
+// (Its blocks in use are none: each holds the kit.)
 % Drop GkState {
     @ drop GkState x → v {
         : ~ i idle 0
         : ~ i k 0
-        ~ < k ( vec_len [i] . x pdptr ) {
-            ? == ( __gk_col . x pinuse k ) 0 { = idle + idle ( __gk_col . x pbytes k ) } {}
-            = k + k 1
-        }
-        : i _c ( _gkp_add - 0 ( vec_len [i] . x pdptr ) - 0 idle 0 )
+        ~ < k ( vec_len [GpuBuffer] . x pbuf ) { = idle + idle ( __gk_pbytes . x pbuf k ) = k + k 1 }
+        : i _c ( _gkp_add - 0 ( vec_len [GpuBuffer] . x pbuf ) - 0 idle 0 )
     }
 }
+
+@ __gk_pbytes ( Vec GpuBuffer ) v i k → i { ^ . ( vec_at [GpuBuffer] v k ) bytes }
 
 // A GpuKit is a handle: every copy is the same kit, and the last owner
 // releases it.
@@ -155,12 +154,12 @@ $ `deps/gpu/src/gpu.nu`
 
 @ GpuKit_drop sink GpuKit h → v {}
 
-@ __gk_col ( Vec i ) v i k → i { ^ ( vec_at [i] v k ) }
+// SAFETY: no kernels.
+unsafe @ __gk_cache0 → GkCache { ^ @ GkCache { ( vec_new [GkKernelEntry] ) ( map_new [String i] ) } }
 
 @ __gk_state → GkState {
-    ^ @ GkState { ( vec_new [GkKernelEntry] ) ( map_new [String i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] )
-        ( vec_new [GpuBuffer] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( gpu_timer_none ) ( gpu_timer_none ) F }
+    ^ @ GkState { ( __gk_cache0 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] )
+        ( vec_new [GpuBuffer] ) ( vec_new [i] ) ( vec_with_cap [i] 32 ) ( gpu_timer_none ) ( gpu_timer_none ) F }
 }
 
 @ __gk_kit sink Gpu g b ok b census → GpuKit {
@@ -246,7 +245,7 @@ $ `deps/gpu/src/gpu.nu`
 @ gk_census_name GpuKit kit i k → String {
     : GkState st ( locked_take [GkState] . kit st )
     : ~ String r ( string_new )
-    ?? ( vec_get [GkKernelEntry] . st cache k ) { T e → { ( string_push_str r ( string_data . e name ) ) } F _ → {} }
+    ?? ( vec_get [GkKernelEntry] . . st cache e k ) { T e → { ( string_push_str r ( string_data . e name ) ) } F _ → {} }
     ( locked_restore [GkState] . kit st st )
     ^ r
 }
@@ -305,10 +304,10 @@ $ `deps/gpu/src/gpu.nu`
 // gkd_* wrapper validates element counts EXACTLY and fails closed on a
 // mismatch.
 //
-// Each kit keeps its own table — a row per block it allocated, in use or
-// idle, scanned linearly: a forward pass settles into a few dozen
+// Each kit keeps its own list of idle blocks, scanned linearly: a forward
+// pass settles into a few dozen
 // distinct sizes, so the scan is shorter than the work it saves by three
-// orders of magnitude. The table owns the blocks, so they go with the
+// orders of magnitude. The list owns the blocks, so they go with the
 // kit, in the kit's own context: a pointer can never be handed out of a
 // context that is gone (which a process-global table once did — a TTS
 // server that switched models answered its first request after the
@@ -374,22 +373,23 @@ $ `deps/gpu/src/gpu.nu`
     ( locked_update [GkPoolG] g_pool \ inout GkPoolG p → v { ? < . p max 0 { = . p max m } {} } )
 }
 
-// Drop row `k`: the last row moves into its slot, and the block that was
-// there goes with the row (freed to the driver).
-@ __gk_pool_drop inout GkState kit i k → v {
-    : i last - ( vec_len [i] . kit pdptr ) 1
+// Idle block `k`, taken out of the pool: the last one moves into its place.
+// None when there is no such block.
+@ __gk_pool_out inout GkState kit i k → ?GpuBuffer {
+    : i last - ( vec_len [GpuBuffer] . kit pbuf ) 1
+    ? | < k 0 > k last { ^ @ ?GpuBuffer { F } } {}
+    : i _c ( _gkp_add 0 - 0 ( __gk_pbytes . kit pbuf k ) 0 )
     ? < k last {
         : b _a ( vec_swap [GpuBuffer] . kit pbuf k last )
-        : b _b ( vec_swap [i] . kit pdptr k last )
-        : b _c ( vec_swap [i] . kit pbytes k last )
-        : b _d ( vec_swap [i] . kit pinuse k last )
-        : b _e ( vec_swap [i] . kit pstamp k last )
+        : b _b ( vec_swap [i] . kit pstamp k last )
     } {}
-    : ?GpuBuffer _gone ( vec_pop [GpuBuffer] . kit pbuf )
-    : ?i _f ( vec_pop [i] . kit pdptr )
-    : ?i _g ( vec_pop [i] . kit pbytes )
-    : ?i _h ( vec_pop [i] . kit pinuse )
-    : ?i _i ( vec_pop [i] . kit pstamp )
+    : ?i _s ( vec_pop [i] . kit pstamp )
+    ^ ( vec_pop [GpuBuffer] . kit pbuf )
+}
+
+// Idle block `k` back to the driver.
+@ __gk_pool_drop inout GkState kit i k → v {
+    : ?GpuBuffer _gone ( __gk_pool_out kit k )
     : i _c ( _gkp_add -1 0 0 )
 }
 
@@ -399,72 +399,41 @@ $ `deps/gpu/src/gpu.nu`
     : i max . ( _gkp ) max
     ? > max 0 {} { ^ }
     ~ > . ( _gkp ) idle max {
-        : i n ( vec_len [i] . kit pdptr )
+        : i n ( vec_len [GpuBuffer] . kit pbuf )
         : ~ i best - 0 1
         : ~ i beststamp 0
         : ~ i k 0
         ~ < k n {
-            ? == ( vec_at [i] . kit pinuse k ) 0 {
-                : i sk ( vec_at [i] . kit pstamp k )
-                ? | < best 0 < sk beststamp { = best k = beststamp sk } {}
-            } {}
+            : i sk ( vec_at [i] . kit pstamp k )
+            ? | < best 0 < sk beststamp { = best k = beststamp sk } {}
             = k + k 1
         }
         ? < best 0 { ^ } {}
-        : i _c ( _gkp_add 0 - 0 ( __gk_col . kit pbytes best ) 0 )
         ( __gk_pool_drop kit best )
     }
 }
 
-// An idle block of exactly `bytes`, marked in-use — its device pointer,
-// or 0.
-@ _gk_pool_take inout GkState kit i bytes → i {
-    ? . ( _gkp ) on {} { ^ 0 }
-    : i n ( vec_len [i] . kit pdptr )
+// An idle block of exactly `bytes`, out of the pool.
+@ _gk_pool_take inout GkState kit i bytes → ?GpuBuffer {
+    ? . ( _gkp ) on {} { ^ @ ?GpuBuffer { F } }
+    : i n ( vec_len [GpuBuffer] . kit pbuf )
     : ~ i k 0
     ~ < k n {
-        ? & == ( vec_at [i] . kit pbytes k ) bytes == ( vec_at [i] . kit pinuse k ) 0 {
-            ( vec_put [i] . kit pinuse k 1 )
-            : i _c ( _gkp_add 0 - 0 bytes 0 )
-            ^ ( __gk_col . kit pdptr k )
-        } {}
+        ? == ( __gk_pbytes . kit pbuf k ) bytes { ^ ( __gk_pool_out kit k ) } {}
         = k + k 1
     }
-    ^ 0
+    ^ @ ?GpuBuffer { F }
 }
 
-// A fresh driver allocation joins the table, in use.
-@ _gk_pool_add inout GkState kit sink GpuBuffer gb → v {
-    ( vec_push [i] . kit pdptr . gb dptr )
-    ( vec_push [i] . kit pbytes . gb bytes )
-    ( vec_push [i] . kit pinuse 1 )
-    ( vec_push [i] . kit pstamp 0 )
-    ( vec_push [GpuBuffer] . kit pbuf gb )
-    : i _c ( _gkp_add 1 0 0 )
-}
-
-// The last owner of the block at `dptr` let go of it: idle in the pool,
-// or — with the pool off — straight back to the driver.
-@ _gk_pool_give GpuKit h i dptr → v {
+// The last owner of the block `gb` lets go of it: idle in the pool,
+// or — with the pool off — straight back to the driver, as it goes.
+@ _gk_pool_give GpuKit h GpuBuffer gb → v {
+    ? . ( _gkp ) on {} { : i _c ( _gkp_add -1 0 0 ) ^ }
     : ~ GkState st ( locked_take [GkState] . h st )
-    ( __gk_pool_give_in st dptr )
+    ( vec_push [GpuBuffer] . st pbuf ( mem_dup gb ) )
+    ( vec_push [i] . st pstamp ( _gkp_add 0 . gb bytes 1 ) )
+    ( __gk_pool_trim st )
     ( locked_restore [GkState] . h st st )
-}
-
-@ __gk_pool_give_in inout GkState kit i dptr → v {
-    : i n ( vec_len [i] . kit pdptr )
-    : ~ i k 0
-    ~ < k n {
-        ? & == ( vec_at [i] . kit pdptr k ) dptr == ( vec_at [i] . kit pinuse k ) 1 {
-            ? . ( _gkp ) on {
-                ( vec_put [i] . kit pinuse k 0 )
-                ( vec_put [i] . kit pstamp k ( _gkp_add 0 ( __gk_col . kit pbytes k ) 1 ) )
-                ( __gk_pool_trim kit )
-            } { ( __gk_pool_drop kit k ) }
-            ^
-        } {}
-        = k + k 1
-    }
 }
 
 // Hand every idle block back to the driver and drop it from the table.
@@ -476,14 +445,7 @@ $ `deps/gpu/src/gpu.nu`
 }
 
 @ _gk_pool_release inout GkState kit → v {
-    : ~ i k - ( vec_len [i] . kit pdptr ) 1
-    ~ >= k 0 {
-        ? == ( __gk_col . kit pinuse k ) 0 {
-            : i _c ( _gkp_add 0 - 0 ( __gk_col . kit pbytes k ) 0 )
-            ( __gk_pool_drop kit k )
-        } {}
-        = k - k 1
-    }
+    ~ > ( vec_len [GpuBuffer] . kit pbuf ) 0 { ( __gk_pool_drop kit - ( vec_len [GpuBuffer] . kit pbuf ) 1 ) }
 }
 
 // Let go of `kit` now rather than at the end of its owner's scope: the
@@ -498,62 +460,37 @@ $ `deps/gpu/src/gpu.nu`
 // NURL `f` is a C double and `i` is a C long long (both 8 bytes), so an
 // `f` vector uploads as `double*` and an `i` vector as `long long*`.
 
-unsafe @ gk_in_f ( Vec f ) v → GkArg {
-    : *u h # *u ( vec_data [f] v )
-    : i by * ( vec_len [f] v ) 8
-    ^ @ GkArg { 0 h by 0 }
-}
+@ gk_in_f ( Vec f ) v → GkArg { ^ ( _gk_arg 0 ( gpu_bytes_f ( slice_from_vec [f] v ) ) ) }
 
-unsafe @ gk_in_i ( Vec i ) v → GkArg {
-    : *u h # *u ( vec_data [i] v )
-    : i by * ( vec_len [i] v ) 8
-    ^ @ GkArg { 0 h by 0 }
-}
+@ gk_in_i ( Vec i ) v → GkArg { ^ ( _gk_arg 0 ( gpu_bytes_i ( slice_from_vec [i] v ) ) ) }
+
+@ _gk_arg i kind ( Slice u ) host → GkArg { ^ @ GkArg { kind host 0 } }
+
 // Output buffers must be pre-sized by the caller; results are copied back in.
-unsafe @ gk_out_f ( Vec f ) v → GkArg {
-    : *u h # *u ( vec_data [f] v )
-    : i by * ( vec_len [f] v ) 8
-    ^ @ GkArg { 1 h by 0 }
-}
+@ gk_out_f ( Vec f ) v → GkArg { ^ ( _gk_arg 1 ( gpu_bytes_f ( slice_from_vec [f] v ) ) ) }
 
-unsafe @ gk_out_i ( Vec i ) v → GkArg {
-    : *u h # *u ( vec_data [i] v )
-    : i by * ( vec_len [i] v ) 8
-    ^ @ GkArg { 1 h by 0 }
-}
+@ gk_out_i ( Vec i ) v → GkArg { ^ ( _gk_arg 1 ( gpu_bytes_i ( slice_from_vec [i] v ) ) ) }
 
 // In/out buffers: uploaded before the launch and copied back after it.
-unsafe @ gk_inout_f ( Vec f ) v → GkArg {
-    : *u h # *u ( vec_data [f] v )
-    : i by * ( vec_len [f] v ) 8
-    ^ @ GkArg { 3 h by 0 }
-}
+@ gk_inout_f ( Vec f ) v → GkArg { ^ ( _gk_arg 3 ( gpu_bytes_f ( slice_from_vec [f] v ) ) ) }
 
-unsafe @ gk_inout_i ( Vec i ) v → GkArg {
-    : *u h # *u ( vec_data [i] v )
-    : i by * ( vec_len [i] v ) 8
-    ^ @ GkArg { 3 h by 0 }
-}
+@ gk_inout_i ( Vec i ) v → GkArg { ^ ( _gk_arg 3 ( gpu_bytes_i ( slice_from_vec [i] v ) ) ) }
+
 // Raw buffers, for element layouts other than f64/i64 (e.g. a packed float32
 // host buffer): pass the host pointer and byte size directly.
-unsafe @ gk_buf_in * u host i bytes → GkArg { ^ @ GkArg { 0 host bytes 0 } }
+// SAFETY: requires `bytes` live bytes at `host` until the launch has returned.
+raw @ gk_buf_in * u host i bytes → GkArg { ^ ( _gk_arg 0 ( slice_from_raw [u] host bytes ) ) }
 
-unsafe @ gk_buf_out * u host i bytes → GkArg { ^ @ GkArg { 1 host bytes 0 } }
+// SAFETY: as gk_buf_in; they are written.
+raw @ gk_buf_out * u host i bytes → GkArg { ^ ( _gk_arg 1 ( slice_from_raw [u] host bytes ) ) }
 
-unsafe @ gk_i64 i v → GkArg {
-    : *u nullp # *u 0
-    ^ @ GkArg { 2 nullp 0 ( gpu_arg_i64 v ) }
-}
+@ __gk_scalar i word → GkArg { ^ @ GkArg { 2 ( slice_empty [u] ) word } }
 
-unsafe @ gk_i32 i v → GkArg {
-    : *u nullp # *u 0
-    ^ @ GkArg { 2 nullp 0 ( gpu_arg_i32 v ) }
-}
+@ gk_i64 i v → GkArg { ^ ( __gk_scalar ( gpu_arg_i64 v ) ) }
 
-unsafe @ gk_f32 f v → GkArg {
-    : *u nullp # *u 0
-    ^ @ GkArg { 2 nullp 0 ( gpu_arg_f32 v ) }
-}
+@ gk_i32 i v → GkArg { ^ ( __gk_scalar ( gpu_arg_i32 v ) ) }
+
+@ gk_f32 f v → GkArg { ^ ( __gk_scalar ( gpu_arg_f32 v ) ) }
 
 // ── Kernel cache ──────────────────────────────────────────────────────
 
@@ -564,47 +501,37 @@ unsafe @ gk_f32 f v → GkArg {
 // failed. A launch borrows the slot's kernel in place (_gk_slot_launch);
 // the slot is also what the profiler accumulates into.
 //
-// (unsafe: the source is compiled — gpu_compile is raw — and every caller
-// launches what it compiles only over buffers it has checked.)
 @ __gk_hname s x → i { ^ ( hash_string x ) }
 
 // (a launch finds its kernel by a hash of the entry name, not a scan of
 // every kernel the kit has built)
-unsafe @ _gk_kernel_slot inout GkState kit GkInfo inf s src s name → i {
-    : i n ( vec_len [GkKernelEntry] . kit cache )
-    : i hit ?? ( map_get_with [String i s] . kit cix name \ s x → i { ^ ( __gk_hname x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) { T v → v F → -1 }
+// SAFETY: requires `src` trusted as code (gpu_compile), and one source to a
+// name: a name compiled before gives the kernel it was then.
+raw @ _gk_kernel_slot inout GkState kit GkInfo inf s src s name → i {
+    : i n ( vec_len [GkKernelEntry] . . kit cache e )
+    : i hit ?? ( map_get_with [String i s] . . kit cache ix name \ s x → i { ^ ( __gk_hname x ) } \ String a s b → b { ^ ( eq_string ( string_data a ) b ) } ) { T v → v F → -1 }
     ? >= hit 0 { ^ hit } {}
-    ? . inf census {
-        ( vec_push [GkKernelEntry] . kit cache @ GkKernelEntry { ( string_from name ) ( gpu_kernel_none ) } )
-        ( vec_push [i] . kit kcalls 0 )
-        ( vec_push [i] . kit kns 0 )
-        ( vec_push [String] . kit csrc ( string_from src ) )
-        : ?i _o ( map_set [String i] . kit cix ( string_from name ) n \ String x → i { ^ ( __gk_hname ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
-        ^ n
-    } {}
-    : GpuKernel kn ( gpu_compile . inf gpu src name )
-    ? ( gpu_kernel_ok kn ) {} { ^ - 0 1 }
-    ( vec_push [GkKernelEntry] . kit cache @ GkKernelEntry { ( string_from name ) kn } )
+    : ~ GpuKernel kn ( gpu_kernel_none )
+    ? . inf census { ( vec_push [String] . kit csrc ( string_from src ) ) } {
+        = kn ( gpu_compile . inf gpu src name )
+        ? ( gpu_kernel_ok kn ) {} { ^ - 0 1 }
+    }
+    ( vec_push [GkKernelEntry] . . kit cache e @ GkKernelEntry { ( string_from name ) kn } )
     ( vec_push [i] . kit kcalls 0 )
     ( vec_push [i] . kit kns 0 )
-    : ?i _o2 ( map_set [String i] . kit cix ( string_from name ) n \ String x → i { ^ ( __gk_hname ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+    : ?i _o ( map_set [String i] . . kit cache ix ( string_from name ) n \ String x → i { ^ ( __gk_hname ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
     ^ n
 }
 
-// Launch the kernel in cache slot `slot`, borrowed in place (no copy of
-// the handle per launch). Nonzero = the gpu_launch error, or 1 for an
-// empty slot.
-raw @ _gk_slot_launch inout GkState kit i slot i grid i block ( Vec i ) args → i {
-    ?? ( vec_get [GkKernelEntry] . kit cache slot ) {
-        T e → { ^ ( gpu_launch . e kernel grid block args ) }
-        F _ → { ^ 1 }
-    }
+// The kernel in cache slot `slot` (none: an empty slot).
+@ _gk_slot_kernel GkState kit i slot → GpuKernel {
+    ^ ?? ( vec_get [GkKernelEntry] . . kit cache e slot ) { T e → ( mem_dup . e kernel ) F _ → ( gpu_kernel_none ) }
 }
 
 // Kernels in the kit's cache (each compiled once, by name).
 @ gk_kernel_count GpuKit kit → i {
     : GkState st ( locked_take [GkState] . kit st )
-    : i n ( vec_len [GkKernelEntry] . st cache )
+    : i n ( vec_len [GkKernelEntry] . . st cache e )
     ( locked_restore [GkState] . kit st st )
     ^ n
 }
@@ -612,7 +539,9 @@ raw @ _gk_slot_launch inout GkState kit i slot i grid i block ( Vec i ) args →
 // Warm the cache: compile `src` (entry `name`) into the kit now and report
 // whether it succeeded, so a long-lived caller can detect a bad kernel at
 // setup instead of on the first launch.
-@ gk_compile GpuKit kit s src s name → b {
+// SAFETY: requires `src` trusted as code, and its name for no other: a later
+// launch under that name runs it.
+raw @ gk_compile GpuKit kit s src s name → b {
     ? ( _gk_ok kit ) {} { ^ F }
     : ~ GkState st ( locked_take [GkState] . kit st )
     : i slot ( _gk_kernel_slot st ( arc_get [GkInfo] . kit info ) src name )
@@ -623,23 +552,24 @@ raw @ _gk_slot_launch inout GkState kit i slot i grid i block ( Vec i ) args →
 // ── The workhorse ─────────────────────────────────────────────────────
 
 // Does an output (kind 1 / 3) of `call` share bytes with another buffer?
-raw @ __gk_out_overlaps ( Vec GkArg ) call → b {
+// SAFETY: compares addresses; reads nothing there.
+unsafe @ __gk_out_overlaps ( Vec GkArg ) call → b {
     : i n ( vec_len [GkArg] call )
     : ~ i i0 0
     ~ < i0 n {
         ?? ( vec_get [GkArg] call i0 ) {
             T a → {
                 ? | == . a kind 1 == . a kind 3 {
-                    : i lo # i . a host
-                    : i hi + lo . a bytes
+                    : i lo # i ( slice_data [u] . a host )
+                    : i hi + lo ( slice_len [u] . a host )
                     : ~ i j 0
                     ~ < j n {
                         ? != j i0 {
                             ?? ( vec_get [GkArg] call j ) {
                                 T b → {
                                     ? != . b kind 2 {
-                                        : i lo2 # i . b host
-                                        : i hi2 + lo2 . b bytes
+                                        : i lo2 # i ( slice_data [u] . b host )
+                                        : i hi2 + lo2 ( slice_len [u] . b host )
                                         ? & < lo hi2 < lo2 hi { ^ T } {}
                                     } {}
                                 }
@@ -659,95 +589,57 @@ raw @ __gk_out_overlaps ( Vec GkArg ) call → b {
 
 // Compile-cached, marshal, launch, sync, download. `call` lists the
 // kernel's arguments in declaration order (buffers and scalars interleaved
-// exactly as the kernel signature expects). Returns F on any device error.
+// exactly as the kernel signature expects). Returns F on any device error, and
+// while a graph is being captured on the kit's device: a graph has no place to bring results back.
+// SAFETY: requires `src` trusted as code, its name for no other source of the
+// kit's, and arguments it stays inside of; the views in `call` are good until
+// this returns, and the kernel is over then.
 raw @ gk_run GpuKit h s src s name i grid i block ( Vec GkArg ) call → b {
-    ? ( _gk_ok h ) {} { ^ F }
+    ? & ( _gk_ok h ) ! ( gpu_recording ( gk_gpu h ) ) {} { ^ F }
     : GkInfo kit ( arc_get [GkInfo] . h info )
     : ~ GkState st ( locked_take [GkState] . h st )
     : i slot ( _gk_kernel_slot st kit src name )
-    ? | < slot 0 . kit census {
-        ( locked_restore [GkState] . h st st )
-        ^ >= slot 0
-    } {}
+    : GpuKernel kn ( _gk_slot_kernel st slot )
+    ( locked_restore [GkState] . h st st )
+    ? | < slot 0 . kit census { ^ >= slot 0 } {}
 
     // The CPU backend's device memory IS host memory, and a launch runs to
     // completion before it returns: the kernel can work on the caller's
     // buffers where they are — nothing copied in, nothing copied out. Not
     // when an output overlaps another buffer of the call: the copies are
     // what gave the kernel the inputs as they were before it wrote.
-    ? & ( gpu_is_cpu ) ! ( __gk_out_overlaps call ) {
-        : ( Vec i ) dargs ( vec_new [i] )
-        : i nd ( vec_len [GkArg] call )
-        : ~ i q 0
-        ~ < q nd {
-            ?? ( vec_get [GkArg] call q ) {
-                T a → { ( vec_push [i] dargs ? == . a kind 2 . a argval # i . a host ) }
-                F _ → {}
-            }
-            = q + q 1
-        }
-        : i rc ( _gk_slot_launch st slot grid block dargs )
-        ( locked_restore [GkState] . h st st )
-        ^ == rc 0
-    } {}
-
+    : b direct & ( gpu_is_cpu ) ! ( __gk_out_overlaps call )
     : i nc ( vec_len [GkArg] call )
-    : ( Vec i ) args ( vec_new [i] )
-    : ( Vec GpuBuffer ) bufs ( vec_new [GpuBuffer] )
-    : ( Vec i ) buf_arg ( vec_new [i] )  // call-index that each buffer came from
+    : ( Vec i ) args ( vec_with_cap [i] nc )
+    : ( Vec GpuBuffer ) bufs ( vec_new [GpuBuffer] )  // one a call argument when copied (none for a scalar)
     : ~ b ok T
-
     : ~ i k 0
     ~ & ok < k nc {
-        ?? ( vec_get [GkArg] call k ) {
-            T a → {
-                ? == . a kind 2 {
-                    ( vec_push [i] args . a argval )
-                } {
-                    : GpuBuffer db ( gpu_alloc . kit gpu . a bytes )
-                    ? | == . a kind 0 == . a kind 3 {
-                        ? == ( gpu_upload db . a host ) 0 {} { = ok F }
-                    } {}
-                    ( vec_push [i] args ( gpu_arg_buffer db ) )
-                    ( vec_push [GpuBuffer] bufs db )
-                    ( vec_push [i] buf_arg k )
-                }
+        : GkArg a ( vec_at [GkArg] call k )
+        ? == . a kind 2 { ( vec_push [i] args . a argval ) ( vec_push [GpuBuffer] bufs ( gpu_buffer_none ) ) } {
+            ? direct { ( vec_push [i] args # i ( slice_data [u] . a host ) ) } {
+                : GpuBuffer db ( gpu_alloc . kit gpu ( slice_len [u] . a host ) )
+                ? != . a kind 1 { = ok == ( gpu_upload_bytes db . a host ) 0 } { = ok != 0 . db dptr }
+                ( vec_push [i] args ( gpu_arg_buffer db ) )
+                ( vec_push [GpuBuffer] bufs db )
             }
-            F _ → {}
         }
         = k + k 1
     }
-
-    ? ok { ? == ( _gk_slot_launch st slot grid block args ) 0 {} { = ok F } } {}
-    ( locked_restore [GkState] . h st st )
-    ? ok { ? == ( gpu_sync . kit gpu ) 0 {} { = ok F } } {}
+    ? ok {} { ^ F }
+    : ~ ( Vec i ) cells ( vec_with_cap [i] nc )
+    ? == ( gpu_launch_held kn grid block args @ ?( Vec GpuRes ) { F } cells ) 0 {} { ^ F }
+    ? direct { ^ T } {}
+    // (waited for whatever it answers: the buffers go with `bufs`)
+    = ok == ( gpu_sync . kit gpu ) 0
 
     // download outputs
-    : i nb ( vec_len [GpuBuffer] bufs )
-    ? ok {
-        : ~ i j 0
-        ~ & ok < j nb {
-            ?? ( vec_get [i] buf_arg j ) {
-                T ci → {
-                    ?? ( vec_get [GkArg] call ci ) {
-                        T a → {
-                            ? | == . a kind 1 == . a kind 3 {
-                                ?? ( vec_get [GpuBuffer] bufs j ) {
-                                    T db → { ? == ( gpu_download . a host db ) 0 {} { = ok F } }
-                                    F _ → {}
-                                }
-                            } {}
-                        }
-                        F _ → {}
-                    }
-                }
-                F _ → {}
-            }
-            = j + j 1
-        }
-    } {}
-
-    // the device buffers go with `bufs`
+    = k 0
+    ~ & ok < k nc {
+        : GkArg a ( vec_at [GkArg] call k )
+        ? | == . a kind 1 == . a kind 3 { = ok == ( gpu_download_bytes . a host ( vec_at [GpuBuffer] bufs k ) ) 0 } {}
+        = k + k 1
+    }
     ^ ok
 }
 

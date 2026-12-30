@@ -22,6 +22,8 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+# (A relative override names a path from where the script was started.)
+case "$NURLC" in /*) ;; */*) NURLC="$PWD/$NURLC" ;; esac
 [ -x "$NURLC" ] || { echo "mask_low_bits_ir: $NURLC not found — run ./build.sh" >&2; exit 2; }
 
 WORK="$(mktemp -d)"

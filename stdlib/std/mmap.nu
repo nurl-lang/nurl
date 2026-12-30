@@ -54,8 +54,10 @@ raw : MappedFileImpl { ( Slice u ) map b mapped ( Vec u ) owned }
 
 @ MappedFile_drop sink MappedFile h → v {}
 
-// Nothing writes a mapping once it is made: its copies are read from any
-// number of threads.
+// SAFETY: nothing writes the bytes, the view of them or `mapped` once they are
+// made: what mapped_bytes lends is an Arc's payload, which is read-only, and
+// madvise(2) changes what lies in memory, not what a read finds. Not derived:
+// the view is an address.
 % Sync MappedFile {}
 
 // A file read whole: the MappedFile owns the bytes.

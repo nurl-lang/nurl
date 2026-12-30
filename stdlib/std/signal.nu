@@ -207,7 +207,8 @@ $ `stdlib/core/posix.nu`  // nurl_native_constant / SIG* lookups
 // `h->fd` and calls `shutdown(fd, RDWR)`. shutdown(2) is on SUSv4
 // §2.4.3's async-signal-safe list, so this happens inline in the
 // handler — no `signal_dispatch` call needed for the accept-loop
-// wake-up to land. The struct itself is never freed by the handler.
+// wake-up to land. The runtime keeps the struct for good, for the handler may
+// run at any time: a listener that has gone since is found stopped.
 //
 // Only one listener can be registered at a time. Pass NULL via
 // `signal_clear_shutdown` to forget the registration entirely.

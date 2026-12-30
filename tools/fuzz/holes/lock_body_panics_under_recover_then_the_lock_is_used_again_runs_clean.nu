@@ -7,7 +7,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/rwlock.nu`
 $ `stdlib/std/pool.nu`
-$ `stdlib/core/box.nu`
+$ `stdlib/std/atomic.nu`
 
 : Bomb { i armed }
 
@@ -61,10 +61,9 @@ $ `stdlib/core/box.nu`
     ? != ( rw_get [i] w ) 1 { ( fail `rw_update` ) } {}
 
     // a pool of one: a make that panics must give its place back
-    : ( Box i ) n ( box_new [i] 0 )
+    : Atomic n ( atomic_new 0 )
     : ( Pool i s ) p ( pool_new [i s] \ → !i s {
-        ( box_set [i] n + ( box_get [i] n ) 1 )
-        ? == ( box_get [i] n ) 1 { ( panic `make` ) } {}
+        ? == ( atomic_add n 1 ) 0 { ( panic `make` ) } {}
         ^ @ !i s { T 7 }
     } \ i x → b { ^ T } @ PoolCfg { 0 1 200 0 } `timeout` `closed` )
     : !v PanicInfo r8 ( recover \ → v { : !( Pooled i s ) s g ( pool_get [i s] p ) } )
