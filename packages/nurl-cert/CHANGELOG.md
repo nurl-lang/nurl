@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.15] — 2026-12-30
+
+### Changed
+
+- **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f. Of 323 programs, 168 more functions are `validated`, and none fewer.
+
 ## [0.33.14] — 2026-12-30
 
 ### Fixed
