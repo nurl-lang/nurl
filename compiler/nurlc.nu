@@ -164116,6 +164116,30 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     = . mp b sv
 }
 
+// The function __jrnl_slot_elide is at, and whether its values are folded.
+: ~ i g_jrnl_fn_start 0
+: ~ i g_jrnl_fn_end 0
+: ~ b g_jrnl_folded F
+
+// Is the call whose `call ` ends at `cp`, on the line that ends at `e`, a release or a copy asked for under
+// a condition that folds to a constant no (`__dropif*`, `__nurl_cloneif_*`: `(i1 %r, …)`)? The
+// writer leaves such a release out and takes the value for its copy, so it runs nothing. (The
+// function's values are folded when a search first asks: most functions have no such call.)
+@ __jrnl_call_unmade i cp i e → b {
+    ? == 0 g_fold_flags { ^ F } {}
+    ? < ( __fold_find cp e ` @__` 4 1 ) 0 { ^ F } {}
+    : i dp ( __fold_find cp e `@__dropif` 9 0 )
+    : i np ? >= dp 0 dp ( __fold_find cp e `@__nurl_cloneif_` 16 0 )
+    ? < np 0 { ^ F } {}
+    : i lp ( __fold_find + cp np e `(i1 ` 4 0 )
+    ? < lp 0 { ^ F } {}
+    ? ! g_jrnl_folded {
+        = g_jrnl_folded T
+        ( __fold_know g_jrnl_fn_start g_jrnl_fn_end )
+    } {}
+    ^ ( __fold_arg_false + + + cp np lp 4 e )
+}
+
 // What line [p, e), not a push or a forget, is to __jrnl_slot_elide's
 // search: 5 a call that may panic, 3 a branch, 4 a `ret` / `unreachable`,
 // else 0.
@@ -164123,7 +164147,7 @@ unsafe @ __jrnl_line_kind i p i e → i {
     : i cr ( __fold_find p e ` call ` 6 1 )
     ? >= cr 0 {
         : i c ( __mp_callee + + p cr 6 e )
-        ? | == c -2 & >= c 0 != 0 ( nurl_peek # s g_mp c ) { ^ 5 } {}
+        ? | == c -2 & >= c 0 != 0 ( nurl_peek # s g_mp c ) { ^ ? ( __jrnl_call_unmade + + p cr 6 e ) 0 5 } {}
         ? & <= c -3 ( __mp_call_panics c ) { ^ 5 } {}
     } {}
     ? | ( __fold_at p `  br ` 5 ) ( __fold_at p `  switch ` 9 ) { ^ 3 } {}
@@ -164228,6 +164252,8 @@ unsafe @ __jrnl_slot_elide i fi → v {
     : s pp `  call void @nurl_journal_push_drop2(ptr `
     : s fp `  call void @nurl_journal_forget_slot(ptr `
     ? < ( nurl_memmem_range # s + g_dce_mod st - en st pp 41 ) 0 { ^ v } {}
+    = g_jrnl_fn_start st
+    = g_jrnl_fn_end en
     // Line starts: [k] line k's, [nl] one past the last line's end.
     : ~ i lcap + / - en st 32 2
     : Buf lst_own @ Buf { # i ( nurl_alloc * lcap 8 ) }
@@ -164392,6 +164418,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
         } {}
         = k + k 1
     }
+    ? g_jrnl_folded { ( __fold_reset ) = g_jrnl_folded F } {}
 }
 
 // Blank (as a comment) every elidable journal push of the live functions.
@@ -165602,10 +165629,9 @@ unsafe @ __fold_zeroes_next i ls i le → b {
     ( __ir_write_range run en part )
 }
 
-unsafe @ __ir_fold_range i st i en i part → v {
-    ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
-        ( __vctl_write_range st en part ) ^ v
-    } {}
+// What the registers and flags of the function [st, en) are, as far as constants tell: kept
+// for the lines read next, till __fold_reset.
+@ __fold_know i st i en → v {
     // The first round reads the function's text and keeps what the rounds
     // after need (g_fold_rec); they read none of it again. The register
     // folds a round makes stay, and the loads it folds feed the next.
@@ -165636,6 +165662,13 @@ unsafe @ __ir_fold_range i st i en i part → v {
         = round + round 1
         = again & > ( __fold_settle_flags ) 0 < round 4
     }
+}
+
+unsafe @ __ir_fold_range i st i en i part → v {
+    ? | == g_fold_flags 0 < ( __fold_find st en `@.__nurl_` 9 0 ) 0 {
+        ( __vctl_write_range st en part ) ^ v
+    } {}
+    ( __fold_know st en )
     ? == g_fold_nt 0 { ( __vctl_write_range st en part ) ^ v } {}
     // The same lines again, from pass 1's ends (en: no newline).
     : ~ i p st
