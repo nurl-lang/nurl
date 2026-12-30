@@ -15,6 +15,17 @@ Requires NURL 0.106.0.
 
 - A line's registers are read where they lie, not out of a copy of the line.
 
+## [0.30.2] — 2026-12-30
+
+### Changed
+
+- **`tv` reads the copies nurlc writes now** (AGORA-2055): what such a copy has made is in the panic journal where the copy of a later part may panic. The captures of a new environment are held each in its place, by the release of its own type, till the last is copied; a `Vec` by the runtime, `nurl_vec_clone_held`, which is given the release of a `Vec` of that type. A copy with a registration left in it is read under the journal. The 26 functions that 0.29.3 gave no answer have one. Of 323 programs compiled by the compiler of this change, 215,261 functions are `validated`, where 214,939 were before both; one is not any more, the copy of a slice of closures.
+
+### Fixed
+
+- **The release of an owned slice panics where that of its elements may, and not elsewhere** (AGORA-2055): the function that `nurl_slice_drop_dtor` is handed was not read, so a right destructor of a struct with a slice in it was a mismatch.
+- The changelog of 0.29.3 did not say it: the raw text that a `dyn` method, or any call through a value, hands back is not followed (AGORA-2043).
+
 ## [0.30.1] — 2026-12-30
 
 Requires NURL 0.106.0.

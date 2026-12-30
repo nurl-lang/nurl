@@ -250,13 +250,21 @@ NURL_HOT void nurl_closure_drop_nonnull(void *env) {
     nurl_free((char *)env);
 }
 
+void nurl_journal_push(void *p);   /* the panic journal, runtime_core.c */
+void nurl_journal_forget(void *p);
 NURL_HOT void *nurl_closure_clone(void *env) {
     if (!env) return NULL;
     NurlCenvVt *vt = nurl__cenv_vt(env);
     void *copy = nurl_alloc(vt->size);
     memcpy(copy, env, (size_t)vt->size);
     *(uintptr_t *)copy &= ~NURL__CENV_HANDED;
-    if (vt->clone) vt->clone(copy);
+    if (vt->clone) {
+        /* (AGORA-2055: a capture's copy may panic. The method holds the
+         * captures it has copied by then; the block is held here.) */
+        nurl_journal_push(copy);
+        vt->clone(copy);
+        nurl_journal_forget(copy);
+    }
     return copy;
 }
 
