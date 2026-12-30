@@ -2974,6 +2974,9 @@ class FnCheck:
             if l in self.loans and self.loans[l][1] == "handle"
             and not (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")
             and self.sink_pay(st, self.loans[l][0], takes)}
+        if self.av_part_lent(av):
+            # (…but no part it only lends, `: ~ X b . o 1`: move_out refuses it)
+            out = {a for a in out if not a[1]}
         for a in sorted(out):
             if not a[1]:
                 self.effect(st, a, "replace", line)
@@ -3022,7 +3025,10 @@ class FnCheck:
         def stands(a):
             mode = self.fn.modes[self.pidx[a[0]]]
             if a[1]:
-                return not is_ret and mode == "in" and all(e.startswith("#") for e in a[1])
+                # (…of an `inout` one too, which is then given a value again;
+                # not one read by its number, which its option keeps: part_lent)
+                return (not is_ret and mode in ("in", "inout") and not self.av_part_lent(av)
+                        and all(e.startswith("#") for e in a[1]))
             return not lent_back or mode == "inout"
         return frozenset(a for a in av.alias
                          if a[0] in self.fn.vars and self.fn.vars[a[0]].kind == "param"

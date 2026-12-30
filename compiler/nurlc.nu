@@ -24988,6 +24988,14 @@ inline @ st_nextv i st i v → i {
 // that an arm took out of a parameter into it.
 @ eng_takes_pay i vid → b { ^ && ( fx_has vid FX_JOIN_LENT ) && != ( fv_ty vid ) ET_NONE ! ( et_copyable ( fv_ty vid ) ) }
 
+// The places of `set` that are whole bindings.
+@ __pl_wholes i set → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len set ) { ? == ( pl_path ( sq_at set k ) ) 0 { = out ( sq_add out ( sq_at set k ) ) } {} = k + k 1 }
+    ^ out
+}
+
 // `av`, a join's value about to be handed on, takes what it is on some runs of
 // this function's `sink` parameters with it (eng_sink_pay). Which places went.
 @ eng_sinks_go i st i av b takes i line → i {
@@ -25002,6 +25010,8 @@ inline @ st_nextv i st i v → i {
         ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && != ( el_tag l ) TG_L ( eng_sink_pay st ( el_place l ) takes ) { = out ( sq_add out ( el_place l ) ) } {}
         = k + k 1
     }
+    // (…but no part it only lends, `: ~ X b . o 1`: move_out refuses it)
+    ? && != out 0 ( av_part_lent av ) { = out ( __pl_wholes out ) } {}
     = k 0
     ~ < k ( sq_len out ) {
         : i a ( sq_at out k )
@@ -25039,9 +25049,10 @@ inline @ st_nextv i st i v → i {
         : i x ( pl_var a )
         // (…or the payload of its option or result, `?? o { T p → { : ~ X b p ? c { = b (
         // mk ) } {} ( vec_push [X] v b ) } … }`: the push took it, and nothing said so.
-        // AGORA-2113)
-        : b pay && && != ( pl_path a ) 0 ( __ep_wrapped a ) && ! g_own_ret == ( fv_kind x ) VK_PARAM
-        ? && && || pay == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P ? pay == ( fp_mode ( fv_pidx x ) ) PM_IN || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
+        // AGORA-2113. An `inout` one's too: it is given a value again. Not one read by its
+        // number, `: ~ X b . o 1`, which its option keeps: part_lent.)
+        : b pay && && != ( pl_path a ) 0 ( __ep_wrapped a ) && && ! g_own_ret == ( fv_kind x ) VK_PARAM ! ( av_part_lent av )
+        ? && && || pay == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P ? pay != ( fp_mode ( fv_pidx x ) ) PM_SINK || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
         = k + k 1
     }
     ^ out
