@@ -1513,7 +1513,7 @@ unsafe @ lx_give i h → v {
     ? & & & == 0 ( nurl_str_len g_diag_notes ) ! rewritten ! g_layout_reading ! g_inst_fields { ^ ( nurl_str_cat `` `` ) } {}
     : s src ( compiler_read_source ( bck_core_file_src file ) )
     ? == 0 ( nurl_str_len src ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( __src_line_text src ( nurl_str_len src ) 0 1 line )
+    ^ ( __src_line_text src line )
 }
 
 // Column `col` of the re-parsed line `text` as a column of the template's
@@ -1565,7 +1565,7 @@ unsafe @ lx_give i h → v {
     ? < pn 3 { ^ g_layout_col } {}
     // (`geo__` of the alias `geo`)
     : s src ( __import_src file ( nurl_str_slice prefix 0 - pn 2 ) )
-    ^ ( __unalias_col orig ( __src_line_text src ( nurl_str_len src ) 0 1 line ) prefix g_layout_col )
+    ^ ( __unalias_col orig ( __src_line_text src line ) prefix g_layout_col )
 }
 
 // Column `col` of `read`, a line alias_rewrite_source made of `orig`, as a
@@ -1837,7 +1837,7 @@ unsafe @ __stdlib_home_of s name b is_type → s {
 @ die_file_pos s file0 i line i col s msg → v {
     : s file ( __rec_file_back file0 )
     : s src ( compiler_read_source file )
-    : s lt ? != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) 0 1 line ) ``
+    : s lt ? != 0 ( nurl_str_len src ) ( __src_line_text src line ) ``
     : ~ i c col
     ? <= c 0 {
         : i ln ( nurl_str_len lt )
@@ -41051,7 +41051,7 @@ unsafe @ eng_print_types → v {
     : i grp ? >= grp0 EG_ADVISED - grp0 EG_ADVISED grp0
     : s file ( eng_str ( ef_at f EF_FILE ) )
     : s src ( compiler_read_source ( bck_core_file_src file ) )
-    : s text ? & > line 0 != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) 0 1 line ) ``
+    : s text ? & > line 0 != 0 ( nurl_str_len src ) ( __src_line_text src line ) ``
     : s body ( __trim_sp text )
     : i at ( nurl_str_find text body )
     : i col ? < at 0 1 + at 1
@@ -45142,7 +45142,7 @@ unsafe @ core_flush i syms → v {
 // Line `line` of `file` as the file has it.
 @ __own_line s file i line → s {
     : s src ( compiler_read_source ( bck_core_file_src file ) )
-    ^ ? == 0 ( nurl_str_len src ) ( nurl_str_cat `` `` ) ( __src_line_text src ( nurl_str_len src ) 0 1 line )
+    ^ ? == 0 ( nurl_str_len src ) ( nurl_str_cat `` `` ) ( __src_line_text src line )
 }
 
 // An error at a line and column of the file itself.
@@ -51726,8 +51726,9 @@ unsafe @ nurl_str_len s str → i {
 }
 
 // SAFETY: two strings, and nothing else, are what it may be given: byte 1 is
-// read only where byte 0 is no NUL, and strcmp stops at the first NUL. Read
-// through slices, two strlens a compare made a compile 6 % slower.
+// read only where byte 0 is no NUL, and strcmp stops at the first NUL. It is
+// one of the readers that, taken through slices together, made a compile 6 %
+// slower.
 unsafe @ nurl_str_eq s a s b → i {
     : *u ap # *u a
     : *u bp # *u b
@@ -51750,8 +51751,8 @@ unsafe @ nurl_str_eq s a s b → i {
 }
 
 // SAFETY: a byte is read only while every one before it was a digit or the
-// leading `-`, so the walk ends at the NUL at the latest. Through a slice it
-// cost the length of the row the number stands in, 6 % of a compile.
+// leading `-`, so the walk ends at the NUL at the latest. It is one of the
+// readers that, taken through slices together, made a compile 6 % slower.
 unsafe @ nurl_str_to_int s str → i {
     // (The walk reads ids back from its rows two million times a compile:
     // `[-]digits` of at most 18 digits, the common case, is read here, so
@@ -51783,9 +51784,9 @@ unsafe @ nurl_str_to_int s str → i {
 // i64 MIN round-trips (its magnitude 2^63 wraps to i64 MIN, and negating that
 // wraps back to itself). Input is already validated as `[-]?digit+` by the
 // lexer, so non-digits are simply skipped.
-// SAFETY: every byte is asked of nurl_str_at with the length measured here.
-// Not a slice: reading the walk's numbers through one made a compile 6 %
-// slower.
+// SAFETY: any string: every byte is asked of nurl_str_at, with the length
+// measured here. It is one of the readers that, taken through slices together,
+// made a compile 6 % slower.
 unsafe @ nurl_lex_parse_int_wrap s sv → i {
     : i n ( nurl_str_len sv )
     : *u sv_p # *u sv
@@ -51829,8 +51830,7 @@ unsafe @ nurl_lex_parse_int_wrap s sv → i {
 
 // SAFETY: sound for any two strings: strstr reads both to their NULs, and what
 // it finds is in `haystack`, so the difference of the two addresses is the
-// place. A slice would measure both first; most asked for are found, or
-// missed, near the start.
+// place. (Through slices, both would be measured before the search.)
 unsafe @ nurl_str_find s haystack s needle → i {
     : s p # s ( strstr haystack needle )
     ? == # i p 0 { ^ -1 } {}
@@ -51877,8 +51877,9 @@ raw @ nurl_str_at * u str i len i idx → i {
 }
 
 // SAFETY: sound for any string and index: strnlen reads no further than the
-// NUL or `idx`, and the byte is read only where `idx` comes before the NUL.
-// Not a slice, which measures the whole string: 6 % of a compile.
+// NUL or `idx`, and the byte is read only where `idx` comes before the NUL. It
+// is one of the readers that, taken through slices together, made a compile 6
+// % slower.
 unsafe @ nurl_str_get s str i idx → i {
     // The byte at `idx` is in range exactly when no NUL comes before it:
     // measure that far, not the whole string — a per-byte read in a loop
@@ -52640,14 +52641,13 @@ raw @ nurl_intern_free → v {
 //  - slot 7 is a block of slot 6 + 1 bucket heads, a power of two, so a hash
 //    and-ed with slot 6 names one of them;
 //  - a head or a link (slot 8) is 0 or the index, plus one, of an entry below
-//    count, and a link is lower than the entry it is in: a walk ends. (Its
-//    test against count costs nothing and is a second reason.)
-//  - a name is an interned string. A value is one too where its slot 13 is 0;
+//    count, and a link is lower than the entry it is in, so a walk ends;
+//  - a name is an interned string (__in_*, above). A value is one too where its slot 13 is 0;
 //    else it is a buffer of slot 13 bytes that this entry alone holds. Slot 11
 //    is its length, and a NUL stands behind it.
 // Where there is none (a table released, or never made) cap is 0 and so are the
-// addresses: __sym_grow refuses the first definition, and a lookup reads its
-// bucket at the null page and stops the process. A number whose place has
+// addresses: __sym_grow refuses the first definition, and any other question
+// reads the null page first and stops the process. A number whose place has
 // been given to a newer table names that table. Only the functions here and
 // sy_take / sy_give write a place.
 // (Raw blocks because a table is named by a number the whole compiler shares,
@@ -52852,10 +52852,10 @@ unsafe @ nurl_sym_new → i {
 // released twice when a diagnostic left a function body mid-scope: the
 // exit sweep reached the pins first, then their owner released them again
 // (agora #715).
-// SAFETY: takes nothing: sy_take gives a place that is all zeroes but for what
-// a definition in a dead table could not write, and every slot a lookup reads
-// is set here, for 64 entries and 256 buckets. The table is the caller's to
-// release.
+// SAFETY: takes nothing: every block a definition or a lookup reads is made
+// here, for 64 entries and 256 buckets. The place comes zeroed, but for a
+// depth pushed on it while it was nobody's (nurl_sym_push). The table is the
+// caller's to release.
 unsafe @ __sym_alloc → i {
     : i nb 256
     : i h ( sy_take )
@@ -53003,8 +53003,8 @@ raw @ __sym_def_any i h s name i nl s type i tl → v {
 // Apart from the general way, which keeps ten registers for its search: so
 // split, a compile takes 3 % fewer instructions.)
 // SAFETY: as __sym_def_any, which it hands on to. The entry __sym_lit_head
-// names is below count; two values of the same length, one byte or the same
-// address, are told equal without reading either's length.
+// names is below the count of a live table; a value is read there only where
+// both are one byte long.
 raw @ __sym_def_n i h s name i nl s type i tl → v {
     : i e ( __sym_lit_head h name nl )
     ? >= e 0 {
@@ -53194,8 +53194,7 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
 // SUFFIX is the same result.
 // SAFETY: sound for any arguments: the index is of a live table's entry,
 // __sym_buf makes room for the suffix and its NUL behind the length it had,
-// and the length is set last. (A checked String per value would be a copy to
-// read.)
+// and the length is set last.
 unsafe @ nurl_sym_append i h s name s suffix → v {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ( nurl_sym_def h name suffix ) ^ } {}
@@ -53311,8 +53310,8 @@ unsafe @ nurl_sym_append_line i h s name s line → v {
 // Index of the newest entry for `name` when it sits at the CURRENT
 // depth, else -1 (absent, or only defined by an enclosing scope).
 // SAFETY: sound for any arguments: the name is measured here and the walk is
-// the tables' (above). The index holds until the entry is popped; bck_list_len
-// keeps one of a table that has no scopes.
+// the tables' (above). The index is the entry's until it is popped; g_bck,
+// whose indexes bck_list_len keeps, is never.
 unsafe @ __sym_find_here i h s name → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53535,8 +53534,8 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
 }
 
 // SAFETY: sound for any string: a byte is read only after a digit or the `-`
-// before it, so the NUL ends the walk. Through a slice it cost the length of a
-// row for a number of a few digits, 6 % of a compile.
+// before it, so the NUL ends the walk. It is one of the readers that, taken
+// through slices together, made a compile 6 % slower.
 unsafe @ __sym_vint s v → i {
     : *u p # *u v
     : ~ i n 0
@@ -53636,9 +53635,9 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
 // `word` is the last word of `name`'s list, asked at the list's end and not
 // of the list.
 // SAFETY: sound for any arguments: `at` is the length of the value less that
-// of the word, tested before anything is read, so the `n` bytes from `at` are
-// the value's last and `at - 1` is asked only where it is one. Nothing changes
-// the table between the two lookups.
+// of the word, tested before anything is read, so the value has the word's
+// length of bytes from `at`, and one before it is read only where `at` is
+// above 0.
 unsafe @ __sym_last_word i h s name s word → b {
     : s v ( __sym_peek h name )
     : i at - ( nurl_sym_len h name ) ( nurl_str_len word )
@@ -53869,84 +53868,82 @@ unsafe @ __sym_entry_name i h i k → s {
 }
 
 // str[0..n) ends with `__arity` (no allocation).
-unsafe @ __key_is_arity s str i n → b {
+@ __key_is_arity s str i n → b {
     ? < n 8 { ^ F } {}
-    : *u p # *u str
-    : s sfx `__arity`
-    : *u q # *u sfx
+    : ( Slice u ) p ( slice_of_str str )
+    : ( Slice u ) q ( slice_of_str `__arity` )
     : ~ i k 0
     ~ < k 7 {
-        ? != & # i . p + - n 7 k 255 & # i . q k 255 { ^ F } {}
+        ? != ( slice_byte p + - n 7 k ) ( slice_byte q k ) { ^ F } {}
         = k + k 1
     }
     ^ T
 }
 
 // str[0..n) contains a `__` pair (metadata-key marker; no allocation).
-unsafe @ __key_has_dunder s str i n → b {
-    : *u p # *u str
+@ __key_has_dunder s str i n → b {
+    : ( Slice u ) p ( slice_of_str str )
     : ~ i k 1
     ~ < k n {
-        ? & == & # i . p - k 1 255 95 == & # i . p k 255 95 { ^ T } {}
+        ? & == ( slice_byte p - k 1 ) 95 == ( slice_byte p k ) 95 { ^ T } {}
         = k + k 1
     }
     ^ F
 }
 
 // Byte-equality of a[0..n) and b[0..n) (no allocation).
-unsafe @ __bytes_eq s a s b i n → b {
-    : *u p # *u a
-    : *u q # *u b
+@ __bytes_eq s a s b i n → b {
+    : ( Slice u ) p ( slice_of_str a )
+    : ( Slice u ) q ( slice_of_str b )
     : ~ i k 0
     ~ < k n {
-        ? != & # i . p k 255 & # i . q k 255 { ^ F } {}
+        ? != ( slice_byte p k ) ( slice_byte q k ) { ^ F } {}
         = k + k 1
     }
     ^ T
 }
 
 // Levenshtein distance of a[0..la) / b[0..lb), early-out once every cell
-// of a row exceeds `cap` (returns cap+1 then). Two u8 scratch rows of at
-// least lb+1 bytes each are supplied by the caller so a scan over
+// of a row exceeds `cap` (returns cap+1 then). Two scratch rows, tables
+// (nt_new) of at least lb+1 numbers each, are supplied by the caller so a scan over
 // thousands of candidates doesn't allocate per pair.
-unsafe @ __edit_dist_le s a i la s b i lb i cap * u r0v * u r1v → i {
-    : ~ * u r0 r0v
-    : ~ * u r1 r1v
+@ __edit_dist_le s a i la s b i lb i cap i r0v i r1v → i {
+    : ~ i r0 r0v
+    : ~ i r1 r1v
     : ( Slice u ) pa ( slice_of_str a )
     : ( Slice u ) pb ( slice_of_str b )
     : ~ i j 0
     ~ <= j lb {
-        = . r0 j # u j
+        ( nt_set r0 j j )
         = j + j 1
     }
     : ~ i i 1
     : ~ i bail 0
     ~ & <= i la == bail 0 {
-        = . r1 0 # u i
+        ( nt_set r1 0 i )
         : ~ i rowmin i
-        : i ca & ( slice_byte pa - i 1 ) 255
+        : i ca ( slice_byte pa - i 1 )
         : ~ i jj 1
         ~ <= jj lb {
-            : i cb & ( slice_byte pb - jj 1 ) 255
+            : i cb ( slice_byte pb - jj 1 )
             : i cost ? == ca cb 0 1
-            : ~ i d + & # i . r0 - jj 1 255 cost
-            : i del + & # i . r0 jj 255 1
-            : i ins + & # i . r1 - jj 1 255 1
+            : ~ i d + ( nt_get r0 - jj 1 ) cost
+            : i del + ( nt_get r0 jj ) 1
+            : i ins + ( nt_get r1 - jj 1 ) 1
             ? < del d { = d del } {}
             ? < ins d { = d ins } {}
-            ? > d 250 { = d 250 } {}
-            = . r1 jj # u d
+            ( nt_set r1 jj d )
             ? < d rowmin { = rowmin d } {}
             = jj + jj 1
         }
         ? > rowmin cap { = bail 1 } {}
-        : *u tmp r0
+        : i tmp r0
         = r0 r1
         = r1 tmp
         = i + i 1
     }
     ? != bail 0 { ^ + cap 1 } {}
-    ^ & # i . r0 lb 255
+    ^ ( nt_get r0 lb )
 }
 
 // Closest known name to `name`, or `` when nothing is close enough.
@@ -53955,15 +53952,13 @@ unsafe @ __edit_dist_le s a i la s b i lb i cap * u r0v * u r1v → i {
 // plain no-`__` key (builtins, FFI, bindings, constants). Distance cap 1
 // for names up to 4 chars, else 2 — rustc-style. Returns an OWNED string
 // (the caller feeds it straight into a die message).
-unsafe @ __suggest_ident i syms s name → s {
+@ __suggest_ident i syms s name → s {
     : i n ( nurl_str_len name )
-    ? < n 2 { ^ ( nurl_strdup `` ) } {}
+    ? < n 2 { ^ ( nurl_str_cat `` `` ) } {}
     : i cap ? <= n 4 1 2
     : i cnt ( __sym_count syms )
-    : Buf row0_own @ Buf { # i ( nurl_alloc 160 ) }
-    : *u row0 # *u . row0_own p
-    : Buf row1_own @ Buf { # i ( nurl_alloc 160 ) }
-    : *u row1 # *u . row1_own p
+    : NTab row0 @ NTab { ( nt_new 160 ) }
+    : NTab row1 @ NTab { ( nt_new 160 ) }
     : ~ i best_k -1
     : ~ i best_len 0
     : ~ i bestd + cap 1
@@ -53981,7 +53976,7 @@ unsafe @ __suggest_ident i syms s name → s {
         : i diff ? > cl n - cl n - n cl
         ? & & & > cl 1 < cl 150 <= diff cap ! & == cl n ( __bytes_eq key name n )
         {
-            : i d ( __edit_dist_le name n key cl cap row0 row1 )
+            : i d ( __edit_dist_le name n key cl cap . row0 h . row1 h )
             ? < d bestd {
                 = bestd d
                 = best_k k
@@ -53993,7 +53988,7 @@ unsafe @ __suggest_ident i syms s name → s {
     ? >= best_k 0
     { : s hit ( nurl_str_slice ( __sym_entry_name syms best_k ) 0 best_len ) ^ hit }
     {}
-    ^ ( nurl_strdup `` )
+    ^ ( nurl_str_cat `` `` )
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -54514,28 +54509,55 @@ unsafe @ __suggest_ident i syms s name → s {
 }
 
 // ── Token-slot helpers ───────────────────────────────────────────
+// SAFETY (all of nurl_lex_*, __lex_*, __lx_* and __tok_*): `h` may be any
+// number. lx_at makes it one of the block's places, and there is a live lexer
+// there or none. In a live one:
+//  - LX_SRC is LX_LEN bytes and a NUL, its own copy or an interned text; it
+//    never changes, so LX_POS, LX_COLPOS and LX_COLLS, all in [0, LX_LEN], hold;
+//  - LX_FILENAME is a string of its own;
+//  - LX_LINETAB is LX_NLINES = LX_LEN / 512 + 1 counts of four bytes;
+//  - a token slot stands at LX_CUR, LX_PEEK, LX_PEEK2 or LX_PEEK3. Its start is
+//    in [0, LX_LEN]. By its TF_VALID the text is: 1 a heap string only this slot
+//    holds, 2 a literal, 3 the TF_VAL bytes from its start, all in the source;
+//    0 there is no token. LX_CUR has one from the lexer's making on.
+// Where there is none (a lexer released, or never made) LX_LEN and LX_POS are 0:
+// a text of no bytes, whose tokens are all TT_EOF, and no byte of which is read;
+// LX_FILENAME and LX_NLINES are 0 and asked for. A number whose place has been
+// given to a newer lexer names that one. Only the functions here and
+// lx_take / lx_give write a place.
+// (Raw words because a lexer is named by a number the whole compiler shares, and
+// every token of every pass goes through them.)
 
 // Write a complete token into slot at `base`. `val` is taken
 // ownership of (caller must pass an i8* the lexer can hold; usually
 // from strdup or an inline malloc). Marks the slot valid (1: owned).
-@ __tok_write i lex i base i type s val i inum i line i start → v {
+// SAFETY: `base` is one of the four slots, `val` a heap string nobody else
+// holds or releases, and `start` a place in the source.
+raw @ __tok_write i lex i base i type s val i inum i line i start → v {
     ( __tok_put lex base type val inum line start 1 )
 }
 
 // …a token whose text is a fixed spelling, a literal the lexer does not
 // own (valid 2): nothing is copied, nothing freed.
-@ __tok_fixed i lex i base i type s val i line i start → v {
+// SAFETY: `base` is one of the four slots, `val` a literal, and `start` a
+// place in the source.
+raw @ __tok_fixed i lex i base i type s val i line i start → v {
     ( __tok_put lex base type val 0 line start 2 )
 }
 
 // …a token whose text is its `n` bytes of source from `start` (valid 3):
 // the val field holds `n`, and the text is copied only when asked for
 // (__tok_text, nurl_lex_val).
-unsafe @ __tok_span i lex i base i type i n i inum i line i start → v {
+// SAFETY: `base` is one of the four slots, and `start` and `start + n` are
+// places in the source.
+raw @ __tok_span i lex i base i type i n i inum i line i start → v {
     ( __tok_put lex base type # s n inum line start 3 )
 }
 
-unsafe @ __tok_put i lex i base i type s val i inum i line i start i valid → v {
+// SAFETY: `base` is one of the four slots, and `val` is what `valid` says it
+// is (above): each of the three that ask gives its own kind. The string the
+// slot held is released only where the slot says it was its own.
+raw @ __tok_put i lex i base i type s val i inum i line i start i valid → v {
     : s p ( lx_at lex )
     // Every slot val is a fresh heap string (strdup'd operator spelling
     // or malloc'd ident/number/str buffer) — release the one this write
@@ -54557,7 +54579,10 @@ unsafe @ __tok_put i lex i base i type s val i inum i line i start i valid → v
 
 // Copy a token from src_base into dst_base within the same lexer.
 // Both must be valid token-slot bases.
-unsafe @ __tok_shift i lex i src_base i dst_base → v {
+// SAFETY: both bases are slots, and not the same one. The text moves: the
+// destination's old one is released first, and the source holds none after, so
+// one slot has it.
+raw @ __tok_shift i lex i src_base i dst_base → v {
     : s p ( lx_at lex )
     // The destination's old val is overwritten — release it (see
     // __tok_write). The SOURCE slot is invalidated at the bottom of
@@ -54581,6 +54606,9 @@ unsafe @ __tok_shift i lex i src_base i dst_base → v {
 
 // ── Whitespace + comment skip ────────────────────────────────────
 
+// SAFETY: sound for any lexer number: a byte is read only below LX_LEN, memchr
+// is given what is left of the text, and the place put back is not past its
+// end.
 unsafe @ __lx_skip_ws i lex → v {
     : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
@@ -54629,7 +54657,9 @@ unsafe @ __lx_skip_ws i lex → v {
 : ~ i g_pkgver_memo 0  // manifest path → its version
 
 // Does the source at `at` spell `lit`, within [at, end)?
-unsafe @ __bytes_at * u src i at i end s lit → b {
+// SAFETY: `src` is `end` bytes that can be read and at >= 0. The literal is
+// measured, and nothing is read where it would pass `end`.
+raw @ __bytes_at * u src i at i end s lit → b {
     : i n ( nurl_str_len lit )
     ? > + at n end { ^ F } {}
     : *u lp # *u lit
@@ -54643,11 +54673,14 @@ unsafe @ __bytes_at * u src i at i end s lit → b {
 
 // Past `pkg_version )` (blanks allowed around the word, on one line) when
 // the source at `from` — just past a `(` — spells exactly that, else -1.
+// SAFETY: sound for any lexer number and place: a negative `from` is the
+// text's start, and every byte is read after its place was compared with
+// LX_LEN (`&` asks its right side only then).
 unsafe @ __lx_pkg_version_end i lex i from → i {
     : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
-    : ~ i q from
+    : ~ i q ? < from 0 0 from
     ~ & < q len | == & # i . src q 255 32 == & # i . src q 255 9 { = q + q 1 }
     ? ! ( __bytes_at src q len `pkg_version` ) { ^ -1 } {}
     = q + q 11
@@ -54658,44 +54691,45 @@ unsafe @ __lx_pkg_version_end i lex i from → i {
 }
 
 // The `version` in the `[package]` table of the manifest `toml`, or ``.
-unsafe @ __pkg_manifest_version s toml → s {
+@ __pkg_manifest_version s toml → s {
     : s text ( nurl_read_file toml )
     ? == # i text 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : i n ( strlen text )
-    : *u tp # *u text
-    : ~ s out ( nurl_str_cat `` `` )
+    : ( Slice u ) tv ( slice_of_str text )
+    : i n ( slice_len [u] tv )
     : ~ b inpkg F
-    : ~ b found F
     : ~ i i 0
-    ~ & ! found < i n {
-        : ~ i e i
-        ~ & < e n != & # i . tp e 255 10 { = e + e 1 }
-        : ~ i a i
-        ~ & < a e ( __lx_is_space & # i . tp a 255 ) { = a + a 1 }
-        ? & < a e == & # i . tp a 255 91 {
-            = inpkg ( __bytes_at tp a e `[package]` )
-        } {
-            ? & inpkg ( __bytes_at tp a e `version` ) {
-                : ~ i q + a 7
-                ~ & < q e | == & # i . tp q 255 32 == & # i . tp q 255 9 { = q + q 1 }
-                ? & < q e == & # i . tp q 255 61 {
-                    = q + q 1
-                    ~ & < q e | == & # i . tp q 255 32 == & # i . tp q 255 9 { = q + q 1 }
-                    ? & < q e == & # i . tp q 255 34 {
-                        : i vs + q 1
-                        : ~ i ve vs
-                        ~ & < ve e != & # i . tp ve 255 34 { = ve + ve 1 }
-                        ? & < ve e > ve vs {
-                            = out ( nurl_str_slice text vs - ve vs )
-                            = found T
-                        } {}
+    ~ < i n {
+        : i e ( _slice_index_byte tv i n 10 )
+        : i a ( __blanks_end tv i e )
+        ? & < a e == ( slice_byte tv a ) 91 { = inpkg ( __spells_at tv a e `[package]` ) } {
+            ? & inpkg ( __spells_at tv a e `version` ) {
+                : i q ( __blanks_end tv + a 7 e )
+                ? & < q e == ( slice_byte tv q ) 61 {
+                    : i o ( __blanks_end tv + q 1 e )
+                    ? & < o e == ( slice_byte tv o ) 34 {
+                        : i vs + o 1
+                        : i ve ( _slice_index_byte tv vs e 34 )
+                        ? & < ve e > ve vs { ^ ( nurl_str_slice text vs - ve vs ) } {}
                     } {}
                 } {}
             } {}
         }
         = i + e 1
     }
-    ^ out
+    ^ ( nurl_str_cat `` `` )
+}
+
+// The first place in [i, e) of `v` that is no blank, or `e`.
+@ __blanks_end ( Slice u ) v i i i e → i {
+    : ~ i a i
+    ~ && < a e ( __lx_is_space ( slice_byte v a ) ) { = a + a 1 }
+    ^ a
+}
+
+// Does the text at `at` spell `lit`, within [at, end)?
+@ __spells_at ( Slice u ) v i at i end s lit → b {
+    : i n ( nurl_str_len lit )
+    ^ && <= + at n end ( slice_bytes_eq ( slice_window [u] v at n ) ( slice_of_str lit ) )
 }
 
 // Where the last path separator of `path` is (`/`, or `\` on Windows),
@@ -54741,7 +54775,12 @@ unsafe @ __pkg_manifest_version s toml → s {
 // Updates line if the token consumed a newline (only backtick strings
 // can do that). Always produces a token (TT_EOF at end of input).
 
-unsafe @ __lex_one i lex i base → v {
+// SAFETY: `base` is one of the four slots; `lex` may be any number. A byte at
+// `pos` or behind it is read only after its place was compared with LX_LEN, or
+// is the NUL there; one before a place, only where that is above 0. The block
+// of a text made for the token is taken for the length worked out first, and
+// handed to the slot.
+raw @ __lex_one i lex i base → v {
     ( __lx_skip_ws lex )
     : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
@@ -55363,7 +55402,12 @@ unsafe @ __lex_one i lex i base → v {
 // bound the breaks set_pos counts, not the bytes: a file of long lines
 // would have it scan a growing prefix on each backtrack (CodeRabbit,
 // github#2890). By bytes, set_pos scans at most 512 of them.
-unsafe @ __lex_build_linetab s lx → v {
+// SAFETY: `lx` is the place of a lexer whose LX_SRC, LX_LEN and
+// LX_SRC_BORROWED are set. Entry `bk` is written while its block starts at or
+// before a byte of the text, or below the count: never past it. An index noted
+// for an interned text is found by the text's address, which is the same text
+// as long as the index stands.
+raw @ __lex_build_linetab s lx → v {
     : i len ( nurl_peek lx LX_LEN )
     : i base ( nurl_peek lx LX_SRC )
     : b shared == 1 ( nurl_peek lx LX_SRC_BORROWED )
@@ -55429,6 +55473,10 @@ inline @ nurl_lex_new s src s filename → i { ^ ( nurl_lex_new_at src filename 
 // such lexer copied, indexed and hashed the padding: a module's late
 // bodies and instances cost O(n²) in the lines they sit on — 16 000
 // generic instances spent half the compile there, AGORA-1325.)
+// SAFETY: sound for any two strings: both are measured and copied, or the text
+// is the interner's own, which stands for the compile. The place is one
+// lx_take has just given, and all a token needs is set before the first is
+// read.
 unsafe @ nurl_lex_new_at s src s filename i first → i {
     : i self ( lx_take )
     : s lx ( lx_at self )
@@ -55492,6 +55540,8 @@ unsafe @ nurl_lex_new_at s src s filename i first → i {
 // lexer of its own, and the next instance's may stand where that one stood. What
 // __exit_ahead knew of the first was then its answer for the second, and an
 // argument was read before the one behind it released it (AGORA-1932).
+// SAFETY: any `h`: one word of a place in the block is read, 0 where no lexer
+// is.
 unsafe inline @ nurl_lex_id i h → i { ^ ( nurl_peek ( lx_at h ) LX_ID ) }
 
 // Release a lexer: every valid token slot's val string, the strdup'd
@@ -55499,11 +55549,16 @@ unsafe inline @ nurl_lex_id i h → i { ^ ( nurl_peek ( lx_at h ) LX_ID ) }
 // The compiler creates a lexer per import per scan pass plus a mini-
 // lexer per parameter-roster probe — ~15k per self-compile, ~10 MB
 // left behind before this existed.
+// SAFETY: sound for any `h`: a place with no lexer has no filename and is left
+// as it is. In a live one a slot's text is released where the slot owns it,
+// the text and its index where they are not the interner's, and the place is
+// zeroed for the next.
 unsafe @ nurl_lex_free sink i h → v {
-    ? == h 0 { ^ } {}
+    : s p ( lx_at h )
+    // (0, or one released before)
+    ? == ( nurl_peek p LX_FILENAME ) 0 { ^ } {}
     ? == g_stmt_lex h { = g_stmt_lex 0 } {}
     ? == g_try_lex h { = g_try_lex 0 } {}
-    : s p ( lx_at h )
     : i previous ( nurl_peek p LX_PREV )
     : i following ( nurl_peek p LX_NEXT )
     ? != previous 0 { ( nurl_poke ( lx_at previous ) LX_NEXT following ) }
@@ -55529,36 +55584,46 @@ unsafe @ nurl_lex_free sink i h → v {
     ( lx_give h )
 }
 
+// SAFETY: any `h`: one word of the current token's slot is read.
 unsafe @ nurl_lex_type i h → i {
     : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_TYPE )
 }
 
+// SAFETY: sound for any `h`: a span's bytes lie in the source, any other text
+// is a string of the slot's or a literal, and a slot with neither gives an
+// empty one. The result is a copy, the caller's to release.
 unsafe @ nurl_lex_val i h → s {
     : s p ( lx_at h )
     ? == 3 ( nurl_peek p + LX_CUR TF_VALID ) {
         ^ # s ( nurl_strdup_n # s + ( nurl_peek p LX_SRC ) ( nurl_peek p + LX_CUR TF_START ) ( nurl_peek p + LX_CUR TF_VAL ) )
     } {}
-    ^ # s ( nurl_strdup # s ( nurl_peek p + LX_CUR TF_VAL ) )
+    : i v ( nurl_peek p + LX_CUR TF_VAL )
+    ^ # s ( nurl_strdup ? == v 0 `` # s v )
 }
 
 // Give the current token the text `t` (copied; the lexer owns the copy,
 // valid 1). Its kind, line and position stay. The parser spells a name
 // of an aliased module the way that module's own text meant it, where
 // only the parser can tell which name it is (__alias_field_tok).
+// SAFETY: sound for any `h` and string: `t` is copied before the old text
+// goes, and the slot says that the copy is its own.
 unsafe @ nurl_lex_set_cur_text i h s t → v {
     : s p ( lx_at h )
+    : i new # i ( nurl_strdup t )
     ? == 1 ( nurl_peek p + LX_CUR TF_VALID ) {
         : i old ( nurl_peek p + LX_CUR TF_VAL )
         ? != 0 old { ( nurl_free # s old ) } {}
     } {}
-    ( nurl_poke p + LX_CUR TF_VAL # i ( nurl_strdup t ) )
+    ( nurl_poke p + LX_CUR TF_VAL new )
     ( nurl_poke p + LX_CUR TF_VALID 1 )
 }
 
 // The text of the token in the slot at `base`, as a string its caller
 // owns (and drops): the same contract as the nurl_str_cat copy below.
-unsafe @ __tok_text s p i base → s {
+// SAFETY: `p` is a lexer's place (lx_at) and `base` a slot of it that has a
+// token: both that ask have just filled it.
+raw @ __tok_text s p i base → s {
     ? == 3 ( nurl_peek p + base TF_VALID ) {
         // (Sliced from the token's own start: nurl_str_slice measures its
         // argument up to the end of the slice, and from the file's start
@@ -55568,31 +55633,32 @@ unsafe @ __tok_text s p i base → s {
     ^ ( nurl_str_cat # s ( nurl_peek p + base TF_VAL ) `` )
 }
 
+// SAFETY: any `h`: one word of the current token's slot is read; it is a
+// number.
 unsafe @ nurl_lex_inum i h → i {
     : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_INUM )
 }
 
-// fnum: re-parse the val on demand. nurl_lex_fnum has no caller in
-// the compiler or stdlib today (the float-literal codepath emits the
-// val string directly into the LLVM IR), but the symbol stays for
-// backward-compat with any external code that may declare it.
-unsafe @ nurl_lex_fnum i h → f {
-    : s p ( lx_at h )
-    // (A float's text is always its own: a name's is a span, no float.)
-    ? != 1 ( nurl_peek p + LX_CUR TF_VALID ) { ^ 0.0 } {}
-    : s v # s ( nurl_peek p + LX_CUR TF_VAL )
-    ^ ( atof v )
+// The current token's value where it is a float, read from its text; 0.0 for
+// any other. (Code generation writes the text itself into the IR.)
+@ nurl_lex_fnum i h → f {
+    ? != ( nurl_lex_type h ) TT_FLOAT { ^ 0.0 } {}
+    ^ ( nurl_str_to_float ( nurl_lex_val h ) )
 }
 
+// SAFETY: any `h`: one word of the current token's slot is read, the line it
+// starts on.
 unsafe @ nurl_lex_line i h → i {
     : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_LINE )
 }
 
+// SAFETY: sound for any `h`: a live lexer's name is a string of its own, which
+// is copied for the caller; where no lexer is, the name is empty.
 unsafe @ nurl_lex_filename i h → s {
-    : s p ( lx_at h )
-    ^ # s ( nurl_strdup # s ( nurl_peek p LX_FILENAME ) )
+    : i f ( nurl_peek ( lx_at h ) LX_FILENAME )
+    ^ # s ( nurl_strdup ? == f 0 `` # s f )
 }
 
 // The name the source spells at byte `at` of the lexer's text - its
@@ -55601,6 +55667,9 @@ unsafe @ nurl_lex_filename i h → s {
 // lexer made a `::` path into a canonical `__` one (AGORA-1367's
 // unknown-generic diagnostic shows `n::Piar`, not the `m__Piar` an import
 // alias resolves it to).
+// SAFETY: sound for any `h` and `at`: a place outside the text has no word,
+// and inside it the walk stays below LX_LEN. The word is copied for the
+// caller.
 unsafe @ __lex_src_word i h i at → s {
     : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
@@ -55617,10 +55686,13 @@ unsafe @ __lex_src_word i h i at → s {
             ? & & == c 58 < + e 1 len == & # i . src + e 1 255 58 { = e + e 2 } { = go F }
         }
     }
+    ? == e b0 { ^ ( nurl_str_cat `` `` ) } {}
     : s text # s src
     ^ ( nurl_str_slice text b0 - e b0 )
 }
 
+// SAFETY: any `h`: one word of the current token's slot is read, a place in
+// the source or 0.
 unsafe @ nurl_lex_cur_start i h → i {
     : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_START )
@@ -55638,6 +55710,9 @@ unsafe @ nurl_lex_cur_start i h → i {
 // call made a line of n tokens cost O(n²) — a struct of 16 000 fields or
 // an array literal written on one line spent most of its compile here
 // (AGORA-1355).
+// SAFETY: sound for any `h`: the token's start is cut to the text; the
+// remembered place and the start of its line are 0 or what this function wrote
+// for the same text, so every byte looked at is in it.
 unsafe @ nurl_lex_col i h → i {
     : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
@@ -55674,6 +55749,8 @@ unsafe @ nurl_lex_col i h → i {
 // with tabs expanded to single spaces so caller-rendered caret
 // pointers line up. Heap-allocated; caller does not free (process
 // is about to exit).
+// SAFETY: sound for any `h`: the token's start is cut to the text, and the walk
+// back ends at the text's first byte, so where the line starts is in the text.
 unsafe @ nurl_lex_line_text i h → s {
     : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
@@ -55681,44 +55758,31 @@ unsafe @ nurl_lex_line_text i h → s {
     : ~ i base ( nurl_peek p + LX_CUR TF_START )
     ? < base 0 { = base 0 } {}
     ? > base len { = base len } {}
-    : ~ i line_start base
-    ~ & > line_start 0 != & # i . src - line_start 1 255 10 { = line_start - line_start 1 }
-    : ~ i line_end base
-    ~ & < line_end len != & # i . src line_end 255 10 { = line_end + line_end 1 }
-    ? & > line_end line_start == & # i . src - line_end 1 255 13 { = line_end - line_end 1 } {}
-    : i n - line_end line_start
-    : s out # s ( nurl_alloc + n 1 )
-    : *u op # *u out
-    : ~ i i 0
-    ~ < i n {
-        : i c & # i . src + line_start i 255
-        = . op i # u ? == c 9 32 c
-        = i + i 1
-    }
-    = . op n # u 0
-    ^ out
+    ~ & > base 0 != & # i . src - base 1 255 10 { = base - base 1 }
+    ^ ( __src_line_from # s src len base 1 1 )
 }
 
 // Build a `pad` space + '^' caret pointer for diagnostics.
-unsafe @ nurl_diag_caret i col → s {
-    : ~ i pad ? > col 0 - col 1 0
-    ? > pad 4096 { = pad 4096 } {}
-    : s out # s ( nurl_alloc + pad 2 )
-    : *u op # *u out
-    : ~ i i 0
-    ~ < i pad { = . op i # u 32 = i + i 1 }
-    = . op pad # u 94
-    = . op + pad 1 # u 0
-    ^ out
+@ nurl_diag_caret i col → s {
+    : i pad ? > col 1 ? > col 4097 4096 - col 1 0
+    : ~ s sp ( nurl_str_cat ` ` `` )
+    ~ < ( nurl_str_len sp ) pad { = sp ( nurl_str_cat sp sp ) }
+    ^ ( nurl_str_cat ( nurl_str_slice sp 0 pad ) `^` )
 }
 
-// Text of 1-based line `line` in the raw buffer src[0..len), tabs
-// rendered as spaces (mirrors nurl_lex_line_text) — for diagnostics
-// anchored somewhere other than the lexer's current token. OWNED
-// return; empty string when the line is out of range. (`at` is a byte of line
-// `l0`, one before `line` or `line`'s first: where to look from. 0 1 from the
-// text's start.)
-unsafe @ __src_line_text s src i len i at i l0 i line → s {
+// Text of 1-based line `line` of `src`, tabs rendered as spaces (mirrors
+// nurl_lex_line_text) — for diagnostics anchored somewhere other than the
+// lexer's current token. Empty when there is no such line.
+// SAFETY: the text is measured here and looked through from its start.
+unsafe @ __src_line_text s src i line → s { ^ ( __src_line_from src ( nurl_str_len src ) 0 1 line ) }
+
+// …of the `len` bytes at `src`, looked for from byte `at`, which is one of line
+// `l0`: a line before `line`, or the first byte of `line`.
+// SAFETY: `len` bytes at `src` can be read and `at` is in [0, len]. Every place
+// read is compared with `len`, or with the line's start, first; the copy has room
+// for the line and a NUL. (Not a slice of a string: the text is measured
+// already, and it is asked for per line of a diagnostic or a debug record.)
+raw @ __src_line_from s src i len i at i l0 i line → s {
     : *u sp # *u src
     : ~ i k at
     : ~ i ln l0
@@ -55744,9 +55808,12 @@ unsafe @ __src_line_text s src i len i at i l0 i line → s {
     ^ out
 }
 
-// __src_line_text over the lexer's own source buffer.
+// __src_line_from over the lexer's own source buffer.
 // (A line before the text's first — the template's file above it — is
 // blank, as the padding that stood for it was.)
+// SAFETY: sound for any `h` and `line`: `lo` stays below the count of the
+// index's entries, so block `lo` starts in the text, and its entry is the
+// number of breaks before it, which puts it at or above the line asked for.
 unsafe @ nurl_lex_line_text_at i h i line → s {
     : s p ( lx_at h )
     : i l - line ( nurl_peek p LX_LINE_OFF )
@@ -55757,13 +55824,16 @@ unsafe @ nurl_lex_line_text_at i h i line → s {
     : *i32 tab # *i32 # s ( nurl_peek p LX_LINETAB )
     : ~ i lo 0
     : ~ i hi ( nurl_peek p LX_NLINES )
+    ? == hi 0 { ^ ( nurl_strdup `` ) } {}
     ~ < + lo 1 hi {
         : i mid / + lo hi 2
         ? < # i . tab mid - l 1 { = lo mid } { = hi mid }
     }
-    ^ ( __src_line_text # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) << lo 9 + # i . tab lo 1 l )
+    ^ ( __src_line_from # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) << lo 9 + # i . tab lo 1 l )
 }
 
+// SAFETY: sound for any `h`, `start` and `n`: both are cut to [0, LX_LEN], and
+// the bytes between are copied for the caller.
 unsafe @ nurl_lex_src_slice i h i start i n → s {
     : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
@@ -55774,6 +55844,7 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
     : i avail - len st
     ? < k 0 { = k 0 } {}
     ? > k avail { = k avail } {}
+    ? == k 0 { ^ ( nurl_str_cat `` `` ) } {}
     ^ # s ( nurl_strdup_n # s + # i # *u # s ( nurl_peek p LX_SRC ) st k )
 }
 
@@ -55839,6 +55910,9 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
 
 // Does the source hold the one byte `needle` in [from, to)? (`to` < 0: to
 // its end.) For a scan that would otherwise have to lex the range.
+// SAFETY: sound for any `h`, `from`, `to` and string: the range is cut to the
+// text and is not empty when it is searched, and a string has a byte to look
+// for, its NUL if no other.
 unsafe @ nurl_lex_src_has i h i from i to s needle → b {
     : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
@@ -55850,6 +55924,10 @@ unsafe @ nurl_lex_src_has i h i from i to s needle → b {
     ^ >= ( nurl_memmem_range # s + # i # *u # s ( nurl_peek p LX_SRC ) st - en st needle 1 ) 0
 }
 
+// SAFETY: sound for any `h` and place: the place is cut to [0, LX_LEN], which
+// makes its block one of the index's; the breaks are looked for between two
+// places of the text. The slots ahead are emptied, each text released where
+// the slot owns it, before the next token is read.
 unsafe @ nurl_lex_set_pos i h i new_pos → v {
     : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
@@ -55885,7 +55963,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
     : i b ? < np cpos cpos np
     : ~ i lo bs
     : ~ i hi np
-    ? < - b a - np bs {
+    ? <= - b a - np bs {
         = lo a
         = hi b
     } {}
@@ -55899,7 +55977,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
         }
     }
     : ~ i line 0
-    ? < - b a - np bs {
+    ? <= - b a - np bs {
         : i cl ( nurl_peek p LX_LINE )
         = line ? < np cpos - cl k + cl k
     } {
@@ -55913,6 +55991,8 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
 
 // Shift cur ← peek ← peek2 ← peek3; reload tail. Drops the
 // old cur (leaks its val string — same as the C version).
+// SAFETY: sound for any `h`: the slots are the four, each moved to the one
+// before it only where it has a token, else the next is read from the text.
 unsafe @ nurl_lex_advance i h → v {
     : s p ( lx_at h )
     ? != 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
@@ -55933,6 +56013,8 @@ unsafe @ nurl_lex_advance i h → v {
     }
 }
 
+// SAFETY: sound for any `h`: the slot is filled from the text when it is
+// empty, then one word of it is read.
 unsafe @ nurl_lex_peek_type i h → i {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
@@ -55948,6 +56030,8 @@ unsafe @ nurl_lex_peek_type i h → i {
 // expression without rolling the current-token state forward.
 // Return an owned string copy; nurl_strdup is the raw, manually managed
 // allocator, whereas nurl_str_cat publishes ownership to the caller.
+// SAFETY: sound for any `h`: the slot has a token when __tok_text copies its
+// text.
 unsafe @ nurl_lex_peek_val i h → s {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
@@ -55956,6 +56040,8 @@ unsafe @ nurl_lex_peek_val i h → s {
     ^ ( __tok_text p LX_PEEK )
 }
 
+// SAFETY: sound for any `h`: the slots are filled in the order of the text, so
+// the second has a token when its word is read.
 unsafe @ nurl_lex_peek2_type i h → i {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
@@ -55968,6 +56054,8 @@ unsafe @ nurl_lex_peek2_type i h → i {
 // of the current `.`, and gen_field_store has to decide whether the path is
 // an aggregate chain BEFORE consuming anything — a decision it cannot take
 // back. An owned string copy, with the same contract as peek_val.
+// SAFETY: sound for any `h`: both slots have a token when the text of the
+// second is copied.
 unsafe @ nurl_lex_peek2_val i h → s {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
@@ -55975,6 +56063,8 @@ unsafe @ nurl_lex_peek2_val i h → s {
     ^ ( __tok_text p LX_PEEK2 )
 }
 
+// SAFETY: sound for any `h`: all three slots are filled, in the order of the
+// text, before a word of the third is read.
 unsafe @ nurl_lex_peek3_type i h → i {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
@@ -56981,17 +57071,16 @@ unsafe @ nurl_lex_peek3_type i h → i {
 // out of range). Found by a cursor: a copy of the rest per entry passed
 // made a call of n arguments cost O(n³) bytes, each argument asking for
 // its own.
-unsafe @ __ptypes_nth s lst i idx → s {
-    : i n ( nurl_str_len lst )
+@ __ptypes_nth s lst i idx → s {
+    : ( Slice u ) v ( slice_of_str lst )
+    : i n ( slice_len [u] v )
     : ~ i p 0
     : ~ i k 0
     ~ & < k idx < p n {
-        : i hit # i ( memchr # *u + # i lst p 59 - n p )
-        = p ? == hit 0 n + - hit # i lst 1
+        = p + ( _slice_index_byte v p n 59 ) 1
         = k + k 1
     }
-    : i hit ? < p n # i ( memchr # *u + # i lst p 59 - n p ) 0
-    ^ ( nurl_str_slice lst p - ? == hit 0 n - hit # i lst p )
+    ^ ( nurl_str_slice lst p ? < p n - ( _slice_index_byte v p n 59 ) p 0 )
 }
 
 @ __kw_key s fname s tag i idx → s {
@@ -90483,7 +90572,7 @@ unsafe @ bck_explode → i {
     : ~ s lt ``
     : ~ i col 0
     ? != 0 ( nurl_str_len src ) {
-        = lt ( __src_line_text src ( nurl_str_len src ) 0 1 line )
+        = lt ( __src_line_text src line )
         : i ln ( nurl_str_len lt )
         : ( Slice u ) lp ( slice_of_str lt )
         : ~ i k 0
@@ -142991,7 +143080,7 @@ unsafe @ __char_swap s x i from s to → s {
     : s file ( __rec_file_back file0 )
     : s src ( compiler_read_source file )
     ? | == 0 ( nurl_str_len src ) <= col 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : s lt ( __src_line_text src ( nurl_str_len src ) 0 1 line )
+    : s lt ( __src_line_text src line )
     : ( Slice u ) tv ( slice_of_str lt )
     : i n ( nurl_str_len lt )
     : i at - col 1
