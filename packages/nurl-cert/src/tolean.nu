@@ -13299,28 +13299,19 @@ $ `marks.nu`
         } {}
         ? & & isl > nw 4 ( __eq ( __wd m p l 2 ) `callind` ) { = from 5 } {}
         ? & & ( __eq w0 `eval` ) > nw 3 ( __eq ( __wd m p l 1 ) `callind` ) { = from 4 } {}
+        // (a callee's name, a type's or a variant's: no variable)
+        : i rv ( __wf_rv m p l )
+        : s h ? & >= rv 0 < rv nw ( __wd m p l rv ) ``
+        : i skip ? | | ( __eq h `call` ) ( __eq h `closure` ) ( __eq h `agg` ) + rv 1 -1
         : ~ i q from
         ~ < q nw {
-            ? ( __names_any ( __wd m p l q ) ds ) { ^ F } {}
+            // (of a place, its root: the fields name no variable)
+            ? & != q skip ( __in ds ( __root_id ( __wd m p l q ) ) ) { ^ F } {}
             = q + q 1
         }
         = l + l 1
     }
     ^ == lets ( vec_len [i] ds )
-}
-
-// Is a piece of word `w` between its `/`s one of the variables `ds`?
-@ __names_any s w ( Vec i ) ds → b {
-    ? ! | ( __has w `v` ) ( __has w `/` ) { ^ F } {}
-    : ~ String rest ( string_from w )
-    ~ T {
-        : i k ( nurl_str_find ( string_data rest ) `/` )
-        : String piece ? < k 0 ( string_clone rest ) ( __sl ( string_data rest ) 0 k )
-        ? & ( __vref ( string_data piece ) ) ( __in ds ( __root_id ( string_data piece ) ) ) { ^ T } {}
-        ? < k 0 { ^ F } {}
-        = rest ( __from ( string_data rest ) + k 1 )
-    }
-    ^ F
 }
 
 // direct_vals: per function, the variables that hold a closure whose code
@@ -14060,6 +14051,18 @@ $ `marks.nu`
         ? < nw + off 3 { ^ @ !v String { F ( __u m p `stub: malformed callind` ) } } {}
         : s c0 ( __wd m p l + off 2 )
         ? ! ( __vref c0 ) { ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: callind through %` c0 ) ) ) } } {}
+        // (AGORA-2038) a closure it only calls: its code, which the
+        // function's term would call (C.Elab's directCalls)
+        : i dl ( __direct_line m p ( __pint_from c0 1 ) )
+        ? >= dl 0 {
+            : s df ( __wd m p dl 3 )
+            : i di ( __mget . m names df )
+            ? & >= di 0 ! ( __in callees di ) {
+                ( vec_push [i] callees di )
+                ( vec_push [String] callee_names ( string_from df ) )
+            } {}
+            ^ @ !v String { T }
+        } {}
         : String vl \ ( __vlean m t ( __pint_from c0 1 ) )
         : i sigma \ ( __fn_sigma ( string_data vl ) )
         ? ! ( __in callees sigma ) {

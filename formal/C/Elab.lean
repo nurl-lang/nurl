@@ -8453,14 +8453,22 @@ def takeUses (body : List (List W)) : Nat → List Nat → List Nat
 /-- (AGORA-2038) Do the statements only call the closure that the variables
     `ds` hold, a literal and its `use` copies? Each of them is given a value
     once, and a line names one as the closure it calls or as the source of a
-    copy that is one of them, and in no other place. -/
+    copy that is one of them, and in no other place. (A callee's name, a
+    type's or a variant's after `call`, `closure` and `agg`, and the fields
+    of a place past its root, name no variable.) -/
 def onlyCalledB (body : List (List W)) (ds : List Nat) : Bool :=
-  let quiet (ws : List W) : Bool := !(lineIds ws).anyK ds.containsK
+  let quiet (ws : List W) : Bool := !ws.anyK fun w => match rootOf w with | some k => ds.containsK k | none => false
+  let quietR (rv : List W) : Bool := match rv with
+    | h :: _ :: args => if h == kCall || h == kClosure || h == kAgg then quiet args else quiet rv
+    | _ => quiet rv
   let named (w : W) : Bool := match vref w with | some k => ds.containsK k | none => false
   (body.allK fun l => match l with
     | [kLet, _, kUse, w] => named w || quiet [w]
     | kLet :: _ :: kCallind :: _ :: _ :: args => quiet args
     | kEval :: kCallind :: _ :: _ :: args => quiet args
+    | kLet :: _ :: rv => quietR rv
+    | kAssign :: d :: rv => quiet [d] && quietR rv
+    | kEval :: rv => quietR rv
     | _ => quiet l) &&
   (body.filterK fun l => match l with
     | kLet :: j :: _ => (match idOf j with | some d => ds.containsK d | none => false)
@@ -8484,6 +8492,30 @@ def directVals (prog : List CoreFn) (tk : List W) (body lets : List (List W)) : 
   lits.flatMap fun e =>
     let ds := takeUses body (body.length + 1) [e.1]
     if onlyCalledB body ds then ds.mapK (·, e.2) else []
+
+-- a function and a field named like the closure's variable are no use of it;
+-- the variable as an argument, or a place in it, is one
+example : onlyCalledB [[kLet, enc "3", kClosure, enc "__closure_1", kOne, enc "v8"], [kEval, kCall, enc "v3", kZero],
+    [kEval, kCall, enc "g", kOne, enc "v8/v3"], [kLet, enc "4", kCallind, kOne, enc "v3"]] [3] = true := by decide +kernel
+example : onlyCalledB [[kLet, enc "3", kClosure, enc "__closure_1", kOne, enc "v8"], [kEval, kCall, enc "g", kOne, enc "v3"]] [3] = false := by
+  decide +kernel
+example : onlyCalledB [[kLet, enc "3", kClosure, enc "__closure_1", kOne, enc "v8"], [kAssign, enc "v8", kUse, enc "v3/f"]] [3] = false := by
+  decide +kernel
+
+/-- (AGORA-2038, the translator's `__stub_rv`) The lines `body` with each call
+    of a closure that `dv` (`directVals`) holds a call of its code: what the
+    function's term would call, so what its stub names (`C.Completes`). -/
+def directCalls (dv : List (Nat × List W)) (body : List (List W)) : List (List W) :=
+  if dv.isEmpty then body else
+  let code (c0 : W) : Option W := (vref c0).bind fun k => (dv.findK? (·.1 == k)).bind fun e => e.2.head?
+  body.mapK fun l => match l with
+    | w0 :: j :: w2 :: n :: c0 :: args =>
+      if w0 == kLet && w2 == kCallind then (match code c0 with | some f => kLet :: j :: kCall :: f :: n :: c0 :: args | none => l)
+      else if w0 == kEval && j == kCallind then (match code n with | some f => kEval :: kCall :: f :: w2 :: n :: c0 :: args | none => l)
+      else l
+    | [w0, h, n, c0] =>
+      if w0 == kEval && h == kCallind then (match code c0 with | some f => [kEval, kCall, f, n, c0] | none => l) else l
+    | _ => l
 
 /-- `closure f n caps…` bound to `dest` (`__closure_lit`): the captures by
     value copied into the environment (none: a number; more: pairs), packed
@@ -11094,7 +11126,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if lends.anyK (fun l => !(l.1 == 0 && shareElem) &&
       ((tyOf cl (tyD fn.rvars l.1 kEmpty)).mapK tyHoldsCell).getD false) then none
   let names := prog.mapK (·.name)
-  let (callees, thru0) ← stubScan tops prog names cl fn views tv fn.body [] false
+  -- (AGORA-2038: a closure it only calls, its code)
+  let dv := if cl.tys.isEmpty then [] else directVals prog cl.tk fn.body (letLines fn.body)
+  let (callees, thru0) ← stubScan tops prog names cl fn views tv (directCalls dv fn.body) [] false
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
   -- statements are left out, so what it changes is read off its summary,
   -- as a call of it is classed (`stubRv`): through a borrow unless its body

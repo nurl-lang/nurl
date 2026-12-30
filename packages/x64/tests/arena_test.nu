@@ -80,6 +80,8 @@ unsafe @ main → i {
     : ( Vec u ) one ( says 1 )
     : ( Vec u ) two ( says 2 )
     : ( Vec u ) way ( jump )
+    ( check c `no arena whose stub lies outside it` ! ( arena_ok ( arena_new SIZE # *u + # i mem SPAN SPAN SIZE ) ) )
+    ( check c `no code past the end` ! ( arena_write a - SIZE 1 two ) )
     ( check c `code is taken` & & ( arena_write a 0 one ) ( arena_write a 128 two ) ( arena_write a 256 way ) )
     ( arena_run a 0 p 0 )
     ( check c `it runs` == ( vec_at [i] out 0 ) 1 )

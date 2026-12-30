@@ -1,6 +1,7 @@
 // AGORA-2038: a closure that gives a binding it captures by name a new value,
 // called more than once: twice in a row, in a loop, with an argument and an
-// answer, beside captures its environment holds, through a second binding.
+// answer, beside captures its environment holds, through a second binding,
+// beside a function and a field named like its variable in the core IR (`v4`).
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 
@@ -44,9 +45,24 @@ $ `stdlib/core/string.nu`
     ^ + ( string_len out ) ( vec_len [i] seen )
 }
 
+: R { i a i v4 }
+
+@ v4 i x → i { ^ + x 1 }
+
+@ named R r → i {
+    : ~ String out ( string_new )
+    : ( @ v ) f \ → v { = out ( txt 1 ) }
+    ( f )
+    : i n ( v4 1 )
+    : i m . r v4
+    ( f )
+    ^ + + n m ( string_len out )
+}
+
 @ main → i {
     ( nurl_println_int ( twice 7 ) )
     ( nurl_println_int ( looped 12 ) )
     ( nurl_println_int ( beside 3 ) )
+    ( nurl_println_int ( named @ R { 0 0 } ) )
     ^ 0
 }

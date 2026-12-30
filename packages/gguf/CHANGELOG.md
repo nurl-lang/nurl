@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.7] — 2026-12-30
+
+### Changed
+
+- `gguf_tensor_ptr` says what makes it sound (`// SAFETY:`).
+
 ## [0.7.6] — 2026-12-29
 
 ### Fixed

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.2] — 2026-12-30
+
+### Fixed
+
+- A camera without YUYV does not open: the driver grants another format, whose
+  frames are shorter, and `cam_grab` read past their end.
+- `cam_grab` refuses a buffer that is shorter than a frame, or that the ring
+  does not have, instead of reading what lies there.
+
+### Changed
+
+- Capture is checked code but for the requests to the driver and the mapping of
+  its buffers; each function left checks what it is given and says why it
+  is sound (`// SAFETY:`). `yuyv_rgb` converts a frame anywhere.
+
 ## [0.10.1] — 2026-12-29
 
 ### Changed
