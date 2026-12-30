@@ -195,6 +195,8 @@ $ `stdlib/core/slice.nu`
 // quotient here, so it is the primitive that keeps two carry chains going
 // (docs/adr/0001): half the time of the same loop written out, which has one.
 // It takes addresses, hence `unsafe`; both are of views cut to one length.
+// SAFETY: both addresses are of views of `n` limbs, and slice_prefix panics
+// on a `row` shorter than `a`.
 unsafe @ __big_addmul ( Slice i ) row ( Slice i ) a u64 w → u64 {
     : i n ( slice_len [i] a )
     : ( Slice i ) r ( slice_prefix [i] row n )

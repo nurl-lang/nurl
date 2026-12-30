@@ -53,6 +53,7 @@
 // input, which is correct: it consumes ρ, which is public.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/hash_sha3.nu`
 $ `stdlib/std/hash_sha3x4.nu`
@@ -647,13 +648,22 @@ simd @ __cbd_batch * i16 dst ( Vec u ) seed i n0 i count i eta → v {
 
 // The four 33-byte PRF inputs staged at `stage` (seed ‖ nonce, 33 bytes
 // apart) through one four-way SHAKE256 permutation into o0 … o3, `olen`
-// (≤ 136) bytes each; all the buffers are __cbd_batch's.
+// (≤ 136) bytes each. A buffer shorter than that panics.
+// SAFETY: every pointer is the data of a view cut to the length
+// shake256x4_block works on — 100 lanes of state and of scratch, 4 · 33 bytes
+// in, olen out — and the two bounds it panics at itself.
 unsafe @ __cbd_prf_block ( Vec u64 ) st ( Vec u64 ) scr ( Vec u ) stage ( Vec u ) o0 ( Vec u ) o1 ( Vec u ) o2 ( Vec u ) o3 i olen → v {
-    : *u sp ( vec_data [u] stage )
-    ( shake256x4_block ( vec_data [u64] st ) ( vec_data [u64] scr ) ( keccak_rc_shared )
+    : *u sp ( __bytes_at stage 132 )
+    ( shake256x4_block ( __lanes100 st ) ( __lanes100 scr ) ( keccak_rc_shared )
     sp # *u + # i sp 33 # *u + # i sp 66 # *u + # i sp 99 33
-    ( vec_data [u] o0 ) ( vec_data [u] o1 ) ( vec_data [u] o2 ) ( vec_data [u] o3 ) olen )
+    ( __bytes_at o0 olen ) ( __bytes_at o1 olen ) ( __bytes_at o2 olen ) ( __bytes_at o3 olen ) olen )
 }
+
+// The data of the first `n` bytes of `v`, or of 100 lanes: a panic when they
+// are not there.
+@ __bytes_at ( Vec u ) v i n → *u { ^ ( slice_data [u] ( slice_prefix [u] ( slice_from_vec [u] v ) n ) ) }
+
+@ __lanes100 ( Vec u64 ) v → *u64 { ^ ( slice_data [u64] ( slice_prefix [u64] ( slice_from_vec [u64] v ) 100 ) ) }
 
 // SamplePolyCBD_η (FIPS 203 Algorithm 8): each coefficient is the
 // difference of two sums of η bits drawn consecutively from the byte

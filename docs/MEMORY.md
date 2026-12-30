@@ -1617,7 +1617,7 @@ A panic is not outside the model: what a panic abandons is reclaimed
   `gpu_host_f32` views a GPU staging buffer as a `Slice f32` that does
   not outlive it.
   A file is lent the same way: `file_map` (stdlib/std/mmap.nu) maps it
-  and `mapped_bytes` views it as a `Slice u` held to the `MappedFile`;
+  and `mapped_bytes` views it as a read-only `Slice u` held to the `MappedFile`;
   binary formats read and write little-endian words in a byte view with
   `slice_u16_le` / `slice_u32_le` / `slice_u64_le` and their
   `slice_put_*` twins — one check per word, and one load or store for a

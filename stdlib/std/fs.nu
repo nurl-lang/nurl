@@ -645,6 +645,9 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 // -1 when a write failed.
 @ fd_write_all i fd ( Vec u ) v → i { ^ ( __fd_write_all fd v ) }
 
+// SAFETY: the bytes written are p[off .. n) of `v`, which is borrowed for the
+// call; the runtime takes any `fd`, and one that names nothing open is an
+// error.
 unsafe @ __fd_write_all i fd ( Vec u ) v → i {
     : i n ( vec_len [u] v )
     : *u p ( vec_data [u] v )
