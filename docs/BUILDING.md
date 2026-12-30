@@ -335,10 +335,10 @@ repeats only the work an edit touched:
 2. **The code generation of a thin link** (`thinlto-a64/`), for a program that
    is split. ThinLTO keys each module's optimisation and code generation by a
    hash of the module, everything it imports and the flags. Pruned to 2 GB.
-3. **The toolchain probes** (`probes3.*`): whether clang parses the IR,
+3. **The toolchain probes** (`probes5.*`): whether clang parses the IR,
    which feature libraries link, and which spelling of the ThinLTO options
    the linker takes (GNU ld with LLVMgold `-plugin-opt,…`, or lld
-   `--thinlto-…`; `zig cc` takes neither and keeps plain `-flto`). They are
+   `--thinlto-…`; `zig cc` takes neither and links thin without them). They are
    keyed by the compiler binary, the library directories' mtimes and the
    stdlib feature sentinels, so installing a library or changing clang
    probes again.
@@ -365,8 +365,8 @@ Controls:
 | `NURL_OBJ_CACHE_MB=N` | Cap the object cache at N MB (default 2048). |
 
 The caches apply to native Linux builds with clang.
-Builds through `zig cc` and on macOS link with plain `-flto`; Windows builds
-link without LTO.
+Builds through `zig cc` on Linux link with ThinLTO too, without the cache;
+macOS builds link with plain `-flto`; Windows builds link without LTO.
 
 ## Debugging with `gdb` / `lldb` (DWARF)
 
