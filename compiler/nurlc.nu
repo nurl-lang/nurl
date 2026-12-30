@@ -124004,16 +124004,32 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             ? == t TT_LPAREN { ( skip_balanced_parens lex ) } {
                 ? == t TT_LBRACK { ( skip_balanced_bracks lex ) } {
                     ? == t TT_LBRACE { ( skip_balanced lex ) } {
-                        // A field target (`. s items`) changes its root.
-                        ? & == t TT_DOT at_io {
-                            ~ == ( nurl_lex_type lex ) TT_DOT { ( nurl_lex_advance lex ) }
+                        // A field target (`. s items`) changes its root, but not one
+                        // reached through a raw pointer (`. p 0`): that is the memory
+                        // `p` points at, and `p` stays. Taken by reference, a closure
+                        // that outlives `p`'s scope read `p` from a dead slot
+                        // (nwasm's bridge from generated code, AGORA-2114).
+                        ? == t TT_DOT {
+                            : ~ i parts 0
+                            ~ == ( nurl_lex_type lex ) TT_DOT { = parts + parts 1 ( nurl_lex_advance lex ) }
                             : s w2 ( nurl_lex_val lex )
-                            ? & & ( is_ident_tok ( nurl_lex_type lex ) ) != 0 ( nurl_sym_len2 outer_syms w2 `__ptr` ) != 0 ( nurl_sym_len2 outer_syms w2 `__mutable` ) {
-                                ? ! ( str_contains_word out w2 ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w2 `` ) ( nurl_str_cat3 out ` ` w2 ) } {}
+                            ? & & at_io ( is_ident_tok ( nurl_lex_type lex ) ) ! ( is_ptr_ty ( nurl_sym_get outer_syms w2 ) ) {
+                                ? & != 0 ( nurl_sym_len2 outer_syms w2 `__ptr` ) != 0 ( nurl_sym_len2 outer_syms w2 `__mutable` ) {
+                                    ? ! ( str_contains_word out w2 ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w2 `` ) ( nurl_str_cat3 out ` ` w2 ) } {}
+                                } {}
                             } {}
-                        } {}
-                        ? | | | == t TT_INT == t TT_STR == t TT_BOOL == t TT_FLOAT {} { = exact F }
-                        ( nurl_lex_advance lex )
+                            // (The root, then a field or an index for each `.`: only read.)
+                            ~ >= parts 0 {
+                                : i pt ( nurl_lex_type lex )
+                                ? == pt TT_LPAREN { ( skip_balanced_parens lex ) } {
+                                    ? | | ( is_ident_tok pt ) == pt TT_TYPE_KW == pt TT_INT { ( nurl_lex_advance lex ) } { = exact F = parts 0 }
+                                }
+                                = parts - parts 1
+                            }
+                        } {
+                            ? | | | == t TT_INT == t TT_STR == t TT_BOOL == t TT_FLOAT {} { = exact F }
+                            ( nurl_lex_advance lex )
+                        }
                     }
                 }
             }
