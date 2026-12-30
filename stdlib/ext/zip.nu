@@ -279,8 +279,9 @@ $ `stdlib/std/mmap.nu`
 
 @ ZipArchive_drop sink ZipArchive h → v {}
 
-// An opened archive is its directory and the bytes it reads, neither
-// written again: its copies are read from any number of threads.
+// SAFETY: the directory is complete before the handle exists and stays as made,
+// and the bytes are a MappedFile's, itself Sync. Not derived: a library handle
+// has to say so (stdlib/core/marker.nu).
 % Sync ZipArchive {}
 
 @ zip_count ZipArchive h → i { ^ . ( arc_get [ZipArchiveImpl] . h a ) count }

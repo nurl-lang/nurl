@@ -101,6 +101,7 @@ $ `stdlib/core/cell.nu`
 $ `stdlib/core/marker.nu`
 $ `stdlib/core/mem.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/std/atomic.nu`
 
 // FFI: direct libpthread surface. On Linux/macOS these are libc; on
 // mingw-w64 Windows they come from libwinpthread (link with -lpthread).
@@ -241,28 +242,23 @@ $ `stdlib/core/rcbox.nu`
 : Mutex { ( Shared MutexImpl ) ctl }
 : Cond { ( Shared CondImpl ) ctl }
 
-// Send / Sync markers (stdlib/core/marker.nu). These three are the
-// reason the marker traits exist at all: structurally a Mutex is
-// `{ Cell c }`, and a bare Cell is a raw byte buffer with
-// unsynchronised writes — !Sync, correctly, on its own. A Mutex is the
-// thing that MAKES its contents shareable, so the derivation has to be
-// told rather than asked. Same for Cond, and for Thread, whose block
-// holds a pthread_t that join/detach reach from any thread.
-//
-// Each of these is an assertion, not a proof — NURL's spelling of
-// Rust's `unsafe impl`. What backs them is the C side: every one of
-// these handles is manipulated only through the pthread primitives
-// below, which are themselves the memory-ordering points.
-% Send Mutex {}
+// Sync markers (stdlib/core/marker.nu): these three are why there are any. A
+// bare block of bytes is not Sync, rightly, and a Mutex is what makes others
+// shareable, so the compiler has to be told. (All of them are Send by what they
+// hold.)
 
+// SAFETY: the pthread object is made before the handle is, changed only by the
+// pthread calls, which order themselves, and destroyed by the last owner. Not
+// derived: it is a block of raw bytes.
 % Sync Mutex {}
 
-% Send Cond {}
-
+// SAFETY: as a Mutex: the runtime's condition variable orders its own calls
+// (runtime_ffi.c §19).
 % Sync Cond {}
 
-% Send Thread {}
-
+// SAFETY: `settled` is an atomic word, and whoever moves it from 0 is the only
+// one to join or detach; the pthread_t is written before the handle is given
+// out. Not derived: both lie behind an address.
 % Sync Thread {}
 
 // Counting semaphore built on Mutex + Cond: a handle like them. Every
@@ -277,12 +273,8 @@ $ `stdlib/core/rcbox.nu`
 
 : Semaphore { ( Shared SemaphoreImpl ) ctl }
 
-// Sharing a Semaphore across threads is the entire point of one — the
-// permit count lives behind the Mutex above, so both questions are
-// already answered by the fields; the markers say so explicitly rather
-// than leaving it to the `* i count` field to survive the walk.
-% Send Semaphore {}
-
+// SAFETY: `count` is read and changed under `m`, and nothing else changes. Not
+// derived: the count lies behind an address.
 % Sync Semaphore {}
 
 // ── Thread lifecycle ──────────────────────────────────────────────
@@ -360,7 +352,7 @@ $ `stdlib/core/rcbox.nu`
     ? == 0 ( nurl_pthread_join_ptr ( __thread_tid t ) ) { ^ 0 } {}
     // Not joined (a thread joining itself): give the claim back, so the
     // last owner still detaches it.
-    = . ( __thi t ) settled 0
+    ( nurl_atomic_i64_store # *u ( __thi t ) 0 )
     ^ -1
 }
 
@@ -473,6 +465,10 @@ $ `stdlib/core/rcbox.nu`
 
 : Locked [T] { ( Shared ( LockedImpl T ) ) ctl }
 
+// SAFETY: `val` is reached by whoever holds `lk` alone (one thread, or the one it
+// was checked out to), and by the last owner's drop. T must be Send, which the
+// compiler asks wherever a Locked is shared, and each value that goes in may
+// have no owner outside (mem_send_check). Not derived: T need not be Sync.
 % Sync Locked {}
 
 @ __lk [T] * ( LockedImpl T ) p → *u { ^ ( raw_block_ptr . . p lk blk ) }

@@ -152,10 +152,10 @@ $ `stdlib/core/rcbox.nu`
 // the entry releases them with the block.
 @ RpcEntry_share RpcEntry h → RpcEntry { ^ @ RpcEntry { ( shared_clone [RpcImpl] . h ctl ) } }
 
-// Its copies are reached by every worker that dispatches a call. That is
-// an assertion, not a proof (stdlib/core/marker.nu). What backs it: an
-// entry is never changed after registry_register builds it — dispatch
-// only reads its name and its handler.
+// SAFETY: an entry stays as registry_register made it: dispatch reads its name
+// and runs its handler, on several threads at once, for which the compiler asks
+// that what the handler captured be Sync. Not derived: both lie behind an
+// address.
 % Sync RpcEntry {}
 
 @ RpcEntry_drop sink RpcEntry h → v {}
