@@ -109,11 +109,11 @@ $ `stdlib/std/async_ffi.nu`
 
 unsafe & `c` @ nurl_udp_connect i handle s host i port → i
 
-unsafe & `c` @ nurl_udp_send_to i handle *u buf i n s host i port → i
+unsafe & `c` @ nurl_udp_send_to i handle in *u buf i n s host i port → i
 
 unsafe & `c` @ nurl_udp_recv_from i handle *u buf i n → i
 
-unsafe & `c` @ nurl_udp_send i handle *u buf i n → i
+unsafe & `c` @ nurl_udp_send i handle in *u buf i n → i
 
 unsafe & `c` @ nurl_udp_recv i handle *u buf i n → i
 
@@ -147,9 +147,9 @@ unsafe & `c` @ nurl_udp_set_multicast_loop i handle i on → i
 
 unsafe & `c` @ nurl_udp_recv_into i handle *u buf i cap *u addr_out → i
 
-unsafe & `c` @ nurl_udp_send_addr i handle *u buf i n *u addr → i
+unsafe & `c` @ nurl_udp_send_addr i handle in *u buf i n in *u addr → i
 
-unsafe & `c` @ nurl_udp_send_batch i handle *u buf *i lens *u addrs i count → i
+unsafe & `c` @ nurl_udp_send_batch i handle in *u buf in *i lens in *u addrs i count → i
 
 & `c` @ nurl_udp_addr_resolve in s host i port *u addr_out → i
 

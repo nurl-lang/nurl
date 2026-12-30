@@ -189,6 +189,7 @@ export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=0}"
 SAN_MARKERS='AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:|LeakSanitizer'
 
 init_test_harness || exit 2
+init_test_objects "$CLANG" || exit 2
 
 # ── per-test worker (exported, fanned out with xargs -P) ─────────
 # Echoes a single "<name> <VERDICT>" line; writes its own logs under
@@ -226,8 +227,9 @@ run_one_san() {
     if [[ "$mode" == compile ]]; then echo "$name PASS"; return; fi
 
     # shellcheck disable=SC2086
-    if ! "$CLANG" -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-            "$ll" "$RUNTIME" $LINK_LIBS -o "$bin" 2>"$stderr_log"; then
+    if ! { test_object "$ll" "$bin.o" "$CLANG" -O1 -fsanitize=address,undefined -fno-omit-frame-pointer &&
+           "$CLANG" -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+               "$bin.o" "$RUNTIME" $LINK_LIBS -o "$bin"; } 2>"$stderr_log"; then
         echo "$name LINK_FAIL"; return
     fi
 

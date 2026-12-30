@@ -71,6 +71,16 @@ export NURL_STDLIB="${NURL_STDLIB:-$ROOT}"
 # NURL_COMPILE_QUIET=1 restores the old silence for the one caller that
 # wants it: the corpus runner compiles a thousand tests and CLASSIFIES
 # failures by exit code — for it the noise would drown the report.
+# (run_nolibc_tests.sh exports test_object where it keeps the corpus's objects,
+# compiler/tests/test_harness.sh)
+cc_module() {
+    if [ -n "${NURL_TEST_OBJECTS:-}" ] && declare -F test_object >/dev/null; then
+        test_object "$OUT_LL" "$OBJ" $CC -O2
+    else
+        $CC -O2 -c "$OUT_LL" -o "$OBJ"
+    fi
+}
+
 fail() { # fail <exit-code> <errfile> <what>
     if [ -z "${NURL_COMPILE_QUIET:-}" ]; then
         echo "compile_nu.sh: $3 failed for $name:" >&2
@@ -125,7 +135,7 @@ if [ -n "$NAME" ]; then
 else
     "$ROOT/build/nurlc" $NURLC_CPU "$SRC" > "$OUT_LL" 2>"$WORK/compile.err" || fail 3 "$WORK/compile.err" "nurlc"
 fi
-$CC -O2 -c "$OUT_LL" -o "$OBJ" 2>"$WORK/cc.err" || fail 4 "$WORK/cc.err" "$CC"
+cc_module 2>"$WORK/cc.err" || fail 4 "$WORK/cc.err" "$CC"
 
 # What does the socket shim define? Its own `@ nurl_*` definitions, read
 # from the file that defines them.
@@ -189,5 +199,5 @@ root_nu="$WORK/__with_shims.nu"
 } > "$root_nu"
 
 "$ROOT/build/nurlc" $NURLC_CPU $keep "$root_nu" > "$OUT_LL" 2>"$WORK/compile.err" || fail 3 "$WORK/compile.err" "nurlc (with shims)"
-$CC -O2 -c "$OUT_LL" -o "$OBJ" 2>"$WORK/cc.err" || fail 4 "$WORK/cc.err" "$CC (with shims)"
+cc_module 2>"$WORK/cc.err" || fail 4 "$WORK/cc.err" "$CC (with shims)"
 exit 0
