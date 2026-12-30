@@ -14,7 +14,12 @@
 #  downstream can tell, which is what makes it worth a gate.
 #
 #  nurlc errors on this. This script runs the compiler over every
-#  first-party .nu file, those no other gate compiles included.
+#  first-party .nu file that no other gate holds to it. These must
+#  compile, or their gate fails: a program of the corpus whose golden
+#  says COMPILE OK (run_tests.sh), a module of the library
+#  (stdlib_eager.sh), a module of a package (check_package_entries.py
+#  --modules); and tools/fuzz/holes/check.sh fails a probe refused for
+#  its arity. (`--all`, or files by name: those too.)
 #
 #  It found the shape it was written for on its first run:
 #  examples/audio_sparcles2.nu culled EVERY particle on every frame
@@ -22,7 +27,8 @@
 #  the kill ran unconditionally.
 #
 #  Usage:
-#    ./tools/check_strict_arity.sh            # whole first-party tree
+#    ./tools/check_strict_arity.sh            # what no other gate compiles
+#    ./tools/check_strict_arity.sh --all      # whole first-party tree
 #    ./tools/check_strict_arity.sh FILE…      # just those files
 #
 #  Exit codes:
@@ -42,7 +48,10 @@ if [[ ! -x "$NURLC" ]]; then
     exit 2
 fi
 
+ALL=0
+if [[ "${1:-}" == --all ]]; then ALL=1; shift; fi
 if [[ $# -ge 1 ]]; then
+    ALL=1
     FILES=("$@")
 else
     # The tracked inventory, minus bench/ (recorded model outputs, not
@@ -95,11 +104,24 @@ is_deliberate_failure() {
 # pushed the compiler job past its budget and into a cancelled — that
 # is, undiagnosable — run. The work is embarrassingly parallel: each
 # file is compiled alone and only its own diagnostics are read.
+# compiled by another gate, which fails when this diagnostic stops it
+is_held_elsewhere() {
+    case "$1" in
+        tools/fuzz/holes/open/*) return 1 ;;
+        tools/fuzz/holes/*|stdlib/*|packages/*/src/*) return 0 ;;
+        compiler/tests/*) ;;
+        *) return 1 ;;
+    esac
+    local golden="$ROOT_DIR/compiler/tests/outputs/$(basename "$1" .nu).txt"
+    [[ "$1" == "compiler/tests/$(basename "$1")" && -f "$golden" && "$(head -n 1 "$golden")" == "COMPILE OK" ]]
+}
 CHECK=()
 SKIPPED=0
+ELSEWHERE=0
 for f in "${FILES[@]}"; do
     [[ -f "$f" ]] || continue
     if is_deliberate_failure "$f"; then SKIPPED=$((SKIPPED + 1)); continue; fi
+    if (( ALL == 0 )) && is_held_elsewhere "$f"; then ELSEWHERE=$((ELSEWHERE + 1)); continue; fi
     CHECK+=("$f")
 done
 
@@ -125,4 +147,4 @@ if (( ${#OFFENDERS[@]} > 0 )); then
     exit 1
 fi
 
-echo "strict-arity: OK — $(( ${#FILES[@]} - SKIPPED )) files carry no arity trap ($SKIPPED deliberate-failure fixtures skipped)."
+echo "strict-arity: OK — ${#CHECK[@]} files carry no arity trap ($SKIPPED deliberate-failure fixtures skipped, $ELSEWHERE held to it by the gates that compile them)."

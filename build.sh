@@ -23,11 +23,12 @@
 #                bootstrap snapshot unable to compile current nurlc.nu.
 #                The build then proceeds normally with the new
 #                snapshot. Commit both `.nu` and `.ll` files together.
-#    --quick     Link the compiler from parallel parts, as stage 1 is. The
-#                link is most of a build (228 s of 273 s on four cores, 82 s
-#                in parts); the compiler retires about 1 % more
-#                instructions. For test jobs and work on the tree; a
-#                compiler that is shipped or measured is built without it.
+#    --quick     Link one compiler, stage 1, from parallel parts, and keep it
+#                once the fixed point holds. The link is most of a build
+#                (228 s on four cores, 42 s in parts); the compiler retires
+#                about 1 % more instructions. For test jobs and work on the
+#                tree; a compiler that is shipped or measured is built
+#                without it.
 #    --san       Build runtime.o + every stage binary with
 #                AddressSanitizer for generated memory accesses and
 #                ASan + UndefinedBehaviorSanitizer for the C runtime.

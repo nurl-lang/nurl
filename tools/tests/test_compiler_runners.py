@@ -237,6 +237,33 @@ chmod +x "$output"
                     r = self.run_runner(san, *args)
                     self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_shards(self):
+        """The shards of a runner are together its whole set, each test in one."""
+        names = [f'should_fail_probe_{k}' for k in range(4)]
+        for name in names:
+            self.fixture(name, '@ main → i { ^ 0 }\n')
+            if 'powershell' in self.runners:
+                (self.tests / 'outputs-windows').mkdir(exist_ok=True)
+        if 'powershell' in self.runners:
+            for name in ['should_fail_probe', *names]:
+                (self.tests / 'outputs-windows' / f'{name}.txt').write_text('COMPILE FAIL\n')
+        for san in self.runners:
+            var = 'NURL_SAN_SHARD' if san is True else 'NURL_TEST_SHARD'
+            sizes = []
+            for shard in ('1/2', '2/2'):
+                self.env[var] = shard
+                with self.subTest(san=san, shard=shard):
+                    r = self.run_runner(san)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    line = [x for x in r.stdout.splitlines() if x.startswith('Shard ')][0]
+                    sizes.append(int(line.split(': ')[1].split()[0]))
+            self.assertEqual(sizes, [3, 2], san)
+            for shard in ('0/2', '3/2', '1', 'x/y'):
+                self.env[var] = shard
+                with self.subTest(san=san, shard=shard):
+                    self.assertNotEqual(self.run_runner(san).returncode, 0)
+            del self.env[var]
+
     def test_compiler_flags(self):
         cases = (
             ('borrow_strict_probe', '--strict-borrowck', 'reject', 'COMPILE FAIL\n'),

@@ -99,24 +99,6 @@ jobs:
           python tools/tests/test_package_eol.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: get-nurl.ps1 replaces a running toolchain, started from pwsh
-        # `nurl upgrade` runs the installer with Windows PowerShell 5.1
-        # from inside the toolchain it replaces. Start 5.1 the same way,
-        # from pwsh through cmd, so it inherits pwsh 7's PSModulePath.
-        if: ${{ !inputs.update_goldens }}
-        shell: pwsh
-        run: |
-          $env:NURL_TEST_EXPECT_PWSH_PARENT = "1"
-          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_inuse.ps1"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: get-nurl.ps1 installs and upgrades whole, or leaves what is there
-        if: ${{ !inputs.update_goldens }}
-        shell: pwsh
-        run: |
-          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_unpack.ps1"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Install LLVM/clang
         # windows-latest ships a clang via Visual Studio, but pin the
         # LLVM one explicitly so build.bat's probe is stable: LLVM's own
@@ -152,11 +134,9 @@ jobs:
           Expand-Archive zig.zip -DestinationPath vendor
           Move-Item "vendor/zig-x86_64-windows-$zigVer" vendor/zig
 
-      - name: build.bat (bootstrap fixed point + Windows golden corpus)
-        # pwsh 7 is preinstalled on windows-latest, so build.bat runs
-        # run_tests.ps1; a missing pwsh now exits non-zero by design.
+      - name: build.bat (bootstrap fixed point; the corpus runs in windows-corpus)
         if: ${{ !inputs.update_goldens }}
-        run: call build.bat
+        run: call build.bat --no-tests
         shell: cmd
 
       - name: A package's own stdlib/ is not the library (AGORA-1050)
@@ -298,3 +278,61 @@ jobs:
           name: outputs-windows
           path: compiler/tests/outputs-windows/
           if-no-files-found: error
+
+  # The golden corpus in two halves: on one runner it took twelve of the
+  # job's twenty-three minutes.
+  windows-corpus:
+    name: windows golden corpus (shard ${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ !inputs.update_goldens && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      # Both halves are worth reading on the same push.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install LLVM/clang
+        # windows-latest ships a clang via Visual Studio, but pin the
+        # LLVM one explicitly so build.bat's probe is stable: LLVM's own
+        # MSI, the version tools/install-llvm.sh pins, sha256-checked.
+        run: ./tools/install-llvm.ps1
+        shell: pwsh
+
+      - name: build.bat (bootstrap fixed point + Windows golden corpus)
+        # pwsh 7 is preinstalled on windows-latest, so build.bat runs
+        # run_tests.ps1; a missing pwsh now exits non-zero by design.
+        env:
+          NURL_TEST_SHARD: ${{ matrix.shard }}/2
+        run: call build.bat
+        shell: cmd
+
+  windows-installer:
+    name: windows installer (get-nurl.ps1)
+    needs: changes
+    if: ${{ !inputs.update_goldens && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: get-nurl.ps1 replaces a running toolchain, started from pwsh
+        # `nurl upgrade` runs the installer with Windows PowerShell 5.1
+        # from inside the toolchain it replaces. Start 5.1 the same way,
+        # from pwsh through cmd, so it inherits pwsh 7's PSModulePath.
+        shell: pwsh
+        run: |
+          $env:NURL_TEST_EXPECT_PWSH_PARENT = "1"
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_inuse.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: get-nurl.ps1 installs and upgrades whole, or leaves what is there
+        shell: pwsh
+        run: |
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_unpack.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
