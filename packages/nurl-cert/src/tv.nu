@@ -156,6 +156,11 @@ $ `tv_init.nu`
     // its own, vslot_map): the slots each visit finds are added up
     ( HashMap String i ) mv_n
     ( HashMap String i ) mv_slot
+    // (AGORA-1970) slot of the frame -> 1 + the place in `once_val` of the register it is
+    // only ever given, 0 where it may be given anything (__tv_once_scan, which leaves an
+    // entry of the name `` when it is done)
+    ( HashMap String i ) once
+    ( Vec String ) once_val
 }
 
 // The local slot (an alloca) the address `p` points into, followed back
@@ -3948,7 +3953,7 @@ $ `tv_init.nu`
 // read out of such memory, and a pointer slot of the frame that is given one address, once
 // (a `null` aside, which nurlc clears it to first). An element of a Vec, say, by way of its
 // control block. Any other step is not followed.
-@ __tv_part_base TvPtrInfo pi ( Vec String ) st_ptr ( Vec String ) st_val s p0 → String {
+@ __tv_part_base TvPtrInfo pi s p0 → String {
     : ~ String p ( string_from p0 )
     : ~ b deep F
     : ~ i hops 0
@@ -3963,7 +3968,7 @@ $ `tv_init.nu`
             : String from ( __tv_addr_root pi ( string_data . ld ptr ) )
             // (a whole load of a pointer slot: what was put in there)
             ? & ( __tv_is_slot pi from ) ( nc_is from ( string_data . ld ptr ) ) {
-                = p ( __tv_one_stored st_ptr st_val ( string_data from ) )
+                = p ( __tv_one_stored pi ( string_data from ) )
                 ? == 0 ( string_len p ) { ^ p } {}
             } {
                 = p ( string_clone . ld ptr )
@@ -4009,7 +4014,7 @@ $ `tv_init.nu`
 
 // The lent parameter (its slot + 1) that register `r` is a part of, as `lent_rd` has it, or
 // by way of a borrowed slot that is given such a part and nothing else; -1 for none.
-@ __tv_lent_part TvPtrInfo pi ( HashMap String i ) lent_rd ( HashMap String i ) borrowed ( Vec String ) st_ptr ( Vec String ) st_val s r0 → i {
+@ __tv_lent_part TvPtrInfo pi ( HashMap String i ) lent_rd ( HashMap String i ) borrowed s r0 → i {
     : ~ String r ( string_from r0 )
     : ~ i hops 0
     ~ < hops 8 {
@@ -4019,7 +4024,7 @@ $ `tv_init.nu`
         ? < di 0 { ^ -1 } {}
         : LlLoad ld ( ll_parse_load ( string_data ( __tv_as_line ( vec_at [String] . pi def_rhs di ) ) ) )
         ? | != . ld status 1 ! ( ll_map_has borrowed ( string_data . ld ptr ) ) { ^ -1 } {}
-        = r ( __tv_one_stored st_ptr st_val ( string_data . ld ptr ) )
+        = r ( __tv_one_stored pi ( string_data . ld ptr ) )
         ? == 0 ( string_len r ) { ^ -1 } {}
         = hops + hops 1
     }
@@ -4027,20 +4032,57 @@ $ `tv_init.nu`
 }
 
 // The register that is all slot `sl` is ever given, `null` aside; `` where it is another way.
-@ __tv_one_stored ( Vec String ) st_ptr ( Vec String ) st_val s sl → String {
-    : ~ String v ( string_new )
-    : ~ i k 0
-    ~ < k ( vec_len [String] st_ptr ) {
-        ? ( nc_is ( vec_at [String] st_ptr k ) sl ) {
-            : String w ( vec_at [String] st_val k )
-            ? ! ( nc_is w `null` ) {
-                ? | ! ( ll_is_reg ( string_data w ) ) & > ( string_len v ) 0 ! ( nc_is w ( string_data v ) ) { ^ ( string_new ) } {}
-                = v ( string_clone w )
+@ __tv_one_stored TvPtrInfo pi s sl → String {
+    ? ! ( ll_map_has . pi once `` ) { ( __tv_once_scan pi ) } {}
+    : i k ( ll_map_get . pi once sl )
+    ^ ? > k 0 ( string_clone ( vec_at [String] . pi once_val - k 1 ) ) ( string_new )
+}
+
+// What each slot of the frame is given (`once`): by a store that names it. One that something
+// else may write to is given anything: a store to a part of it or through another name of its
+// address, and a line that hands that address on, to memory, a call, or a `phi`.
+@ __tv_once_scan TvPtrInfo pi → v {
+    : ~ i li 0
+    ~ < li ( vec_len [String] . pi all_lines ) {
+        : s l ( string_data ( vec_at [String] . pi all_lines li ) )
+        : LlStore st ( ll_parse_store l )
+        ? == . st status 1 {
+            : String to ( __tv_addr_root pi ( string_data . st ptr ) )
+            : s v ( string_data . st val )
+            : i had ( ll_map_get . pi once ( string_data to ) )
+            ? & ( nc_is to ( string_data . st ptr ) ) ( ll_is_reg v ) {
+                ? < had 0 {
+                    ( vec_push [String] . pi once_val ( string_from v ) )
+                    ( ll_map_set . pi once ( string_data to ) ( vec_len [String] . pi once_val ) )
+                } { ? & > had 0 ! ( nc_is ( vec_at [String] . pi once_val - had 1 ) v ) { ( ll_map_set . pi once ( string_data to ) 0 ) } {} }
+            } { ? | ! ( nc_is to ( string_data . st ptr ) ) ! ( nc_is . st val `null` ) { ( ll_map_set . pi once ( string_data to ) 0 ) } {} }
+            ? ( ll_is_reg v ) { ( ll_map_set . pi once ( string_data ( __tv_addr_root pi v ) ) 0 ) } {}
+        } {
+            ? ! ( __tv_keeps_addr l ) {
+                : ( Vec String ) rs ( vec_new [String] )
+                ( ll_find_regs l rs )
+                : ~ i k 0
+                ~ < k ( vec_len [String] rs ) {
+                    ( ll_map_set . pi once ( string_data ( __tv_addr_root pi ( string_data ( vec_at [String] rs k ) ) ) ) 0 )
+                    = k + k 1
+                }
             } {}
-        } {}
-        = k + k 1
+        }
+        = li + li 1
     }
-    ^ v
+    ( ll_map_set . pi once `` 0 )
+}
+
+// Does line `l`, no store, leave every address it names with the function and what it is of
+// as it is: a load, the slot itself, an address made from another (__tv_addr_root goes back
+// through it), the slot's place in the panic journal?
+@ __tv_keeps_addr s l → b {
+    : i at ( nurl_str_find l ` = ` )
+    ? > at 0 {
+        : ( Slice u ) t ( slice_of_str l )
+        ? | | | ( ll_at t + at 3 `load ` ) ( ll_at t + at 3 `alloca ` ) ( ll_at t + at 3 `getelementptr ` ) ( ll_at t + at 3 `bitcast ` ) { ^ T } {}
+    } {}
+    ^ & >= ( nurl_str_find l `@nurl_journal_` ) 0 | == 1 . ( ll_jpush2 l ) status ?? ( ll_jforget l ) { T _j → T F → F }
 }
 
 // The value a cast line converts: the register before ` to ` (a type named before it
@@ -5073,7 +5115,7 @@ $ `tv_init.nu`
 // (AGORA-1970) A function that says at run time who owns its result is read with what it says
 // at its returns (tv_says.nu).
 @ __tv_check_whole LlFn f LlMod m TvCtx ctx b journal → TvFnRes {
-    : TwsFn told ( tws_told f m ctx )
+    : TwsFn told ( tws_told f m ctx ( __td_unprotected m ctx ( string_data . f name ) ) )
     ? == . told status 2 { ^ ( __tv_res_unsup ( string_data . f name ) . told why ) } {}
     ?? . told fn {
         T g → {
@@ -6571,6 +6613,7 @@ $ `tv_init.nu`
     : TvPtrInfo pinfo @ TvPtrInfo {
         local params_map def_idx def_rhs all_lines pti_srcs pti_unk ( map_new [String i] ) fpti_v cyc_v ( map_new [String i] )
         ( map_new [String i] ) ( map_new [String i] )
+        ( map_new [String i] ) ( vec_new [String] )
     }
 
     // D0d: check never-moved temporaries
@@ -6983,7 +7026,7 @@ $ `tv_init.nu`
                                         : ~ String fbase ? | own_back < lsi 0 ( string_new ) ( __tv_field_base pinfo ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
                                         // (AGORA-1970: …or an element read out of its memory)
                                         ? & & ! own_back >= lsi 0 == 0 ( string_len fbase ) {
-                                            = fbase ( __tv_part_base pinfo st_ptr st_val ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
+                                            = fbase ( __tv_part_base pinfo ( string_data ( vec_at [String] load_src_ptr lsi ) ) )
                                             ? ! ( ll_map_has borrowed ( string_data fbase ) ) { = fbase ( string_new ) } {}
                                         } {}
                                         : b of_field & > ( string_len fbase ) 0 | ( ll_map_has borrowed ( string_data fbase ) ) ( ll_map_has slot_idx ( string_data fbase ) )
@@ -8410,7 +8453,7 @@ $ `tv_init.nu`
                         // (AGORA-1970: an element of a borrowed parameter's, read out of the
                         // memory it holds, is one too)
                         ? & & < fsi 0 == 0 ( string_len fbs ) ( tv_owns ctx m ( string_data . pl ty ) ) {
-                            : String pb ( __tv_part_base pinfo st_ptr st_val ptr )
+                            : String pb ( __tv_part_base pinfo ptr )
                             : i pbv ? ( ll_map_has borrowed ( string_data pb ) ) ( ll_map_get . meta bor_val ( string_data pb ) ) -1
                             ? & >= pbv 0 | == ( vec_at [i] . abs sk pbv ) SS_LENT ( tv_chg abs pbv ) { = fbs pb } {}
                         } {}
@@ -9268,7 +9311,7 @@ $ `tv_init.nu`
                         : ~ i es ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot elt ) )
                         // (AGORA-1970: a value the function borrows, put into the result of a
                         // return that lends it: a lend of it too, and no value of the walk's)
-                        : ~ i lel ? | >= es 0 ( ll_map_has . meta agg_of elt ) -1 - ? ( ll_map_has agg_lent elt ) ( ll_map_get agg_lent elt ) ( __tv_lent_part pinfo lent_rd borrowed st_ptr st_val elt ) 1
+                        : ~ i lel ? | >= es 0 ( ll_map_has . meta agg_of elt ) -1 - ? ( ll_map_has agg_lent elt ) ( ll_map_get agg_lent elt ) ( __tv_lent_part pinfo lent_rd borrowed elt ) 1
                         ? & >= es 0 == ( vec_at [i] . abs sk es ) SS_LENT { = lel es } {}
                         // (…or the word an enum keeps of one)
                         : i says ( tws_says blk - nl 1 )
@@ -9276,7 +9319,7 @@ $ `tv_init.nu`
                             : String wv ( __tv_word_val pinfo elt )
                             ? > ( string_len wv ) 0 {
                                 : i ws ( __tv_moved_slot abs meta ( ll_map_get . meta reg_slot ( string_data wv ) ) )
-                                = lel ? & >= ws 0 | == ( vec_at [i] . abs sk ws ) SS_LENT ( tv_chg abs ws ) ws - ( __tv_lent_part pinfo lent_rd borrowed st_ptr st_val ( string_data wv ) ) 1
+                                = lel ? & >= ws 0 | == ( vec_at [i] . abs sk ws ) SS_LENT ( tv_chg abs ws ) ws - ( __tv_lent_part pinfo lent_rd borrowed ( string_data wv ) ) 1
                                 ? & >= lel 0 != says 0 { ^ ( __tv_res_unsup fname `a borrowed value's handle in an enum handed over` ) } {}
                             } {}
                         } {}
@@ -11015,7 +11058,7 @@ $ `tv_init.nu`
                                 } {
                                     // (AGORA-1969) a field of a parameter the function
                                     // borrows, which its summary says the result lends
-                                    : i lfs - ( __tv_lent_part pinfo lent_rd borrowed st_ptr st_val rr ) 1
+                                    : i lfs - ( __tv_lent_part pinfo lent_rd borrowed rr ) 1
                                     : ~ i lfp -1
                                     ? & & >= lfs n_alloca < lfs n_fixed == ( vec_at [i] . abs sk lfs ) SS_LENT {
                                         : ~ i pj 0

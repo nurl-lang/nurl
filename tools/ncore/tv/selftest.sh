@@ -1672,6 +1672,17 @@ ed1 an_answer_read_out_of_a_slot_with_another_name "$WFS" __nurl_fn.whole "valid
 AGN="${WHO}  %zn = and i1 %zo, true\n  store i1 %zn, ptr %zs\n  br label %zp\nzp:\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
 ed1 an_answer_out_of_a_slot_that_is_false_from_the_start "$WFS" __nurl_fn.whole "$ONE" "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  store i1 false, ptr %zs\n  %zo = load i1, ptr %zs/;$AGN"
 ed1 an_answer_out_of_a_slot_given_what_it_held_before "$WFS" __nurl_fn.whole "validated 0," "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  %zo = load i1, ptr %zs\n  store i1 false, ptr %zs/;$AGN"
+# …the result handed back by way of a slot that is written again once it is read, of the
+# caller's memory, or of one it is not read out of; and an element whose address stands in a
+# slot that is written to by another name, or handed to a call
+ONQ="s/^entry:/&\n  %zq = alloca %String/"
+RDQ='store %String %r22, ptr %zq\n  %zr = load %String, ptr %zq'
+ed1 a_lent_result_by_way_of_a_slot "$WFS" __nurl_fn.whole "$ONE" "$ONQ;s/^  ret %String %r22/  $RDQ\n  ret %String %zr/"
+ed1 a_slot_written_again_once_its_value_is_read "$WFS" __nurl_fn.whole "validated 0," "$ONQ;${WHO}  %zg = getelementptr [6 x i8], ptr @.str.2, i64 0, i64 0\n  %zw = call %String @__nurl_fn.string_from(i8* %zg)\n  store i1 true, ptr %r0/;s/^  ret %String %r22/  $RDQ\n  store %String %zw, ptr %zq\n  ret %String %zr/"
+ed1 a_result_put_in_the_caller_s_memory "$WFS" __nurl_fn.whole "validated 0," "s/i1 %.own)/i1 %.own, ptr %.out)/;s/^  ret %String %r9/  store %String %r9, ptr %.out\n  %zr = load %String, ptr %.out\n  ret %String %zr/"
+ed1 a_result_left_in_a_slot "$WFS" __nurl_fn.whole "validated 0," "$ONQ;s/^  ret %String %r9/  store %String %r9, ptr %zq\n  ret %String %.s/"
+ed1 an_element_s_address_replaced_by_another_name "$WFS" __nurl_fn.vec_get__String "validated 0," 's/^  %r27 = load/  %za = getelementptr %String*, ptr %r26, i64 0\n  %zp = inttoptr i64 %.idx to ptr\n  store ptr %zp, ptr %za\n&/'
+ed1 an_element_s_address_handed_to_a_call "$WFS" __nurl_fn.vec_get__String "validated 0," 's/^  %r27 = load/  call void @nurl_free(ptr %r26)\n&/'
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down

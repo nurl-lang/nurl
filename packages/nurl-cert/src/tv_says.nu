@@ -144,8 +144,9 @@ $ `tv_own.nu`
     ^ & & . r is_ret ( nc_is . c callee ( string_data own ) ) & > ( string_len . c res ) 0 ( nc_is . r val_reg ( string_data . c res ) )
 }
 
-// `f` as the walk reads it.
-@ tws_told LlFn f LlMod m TvCtx ctx → TwsFn {
+// `f` as the walk reads it. `free`: the core IR protects nothing in it, which is matched by
+// how often its callees are called.
+@ tws_told LlFn f LlMod m TvCtx ctx b free → TwsFn {
     : i nb ( vec_len [LlBlock] . f blocks )
     // where each block publishes, and with which key and flag
     : ( Vec i ) at_ ( vec_new [i] )
@@ -240,7 +241,7 @@ $ `tv_own.nu`
         = k + k 1
     }
     // a return that no answer comes to: what its caller is told is what some call before said
-    ? ! ( __tws_joins f out ) { ^ ( __tws_no `an answer about who owns the result that is computed` ) } {}
+    ? ! ( __tws_joins f free out ) { ^ ( __tws_no `an answer about who owns the result that is computed` ) } {}
     : LlFn g @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread ( __tws_reached out ) ( vec_clone [String] . f slots ) }
     ? & ! mute ( __tws_silent g ) { ^ ( __tws_no `a return that says nothing of who owns the result` ) } {}
     ^ @ TwsFn { ? unnamed 3 1 @ ?LlFn { T g } `an answer about who owns the result that the core IR does not name` }
@@ -250,7 +251,7 @@ $ `tv_own.nu`
 // there, one block after another to the `ret`, with the answer before it. None of it may
 // call anything (a call could answer for itself) or join values. What it defines is this
 // way's; what it reads back from a slot it has written is what it wrote (every return puts
-// the result in one slot, which the last block reads).
+// the result in one slot, once, which the last block reads, once and after that).
 @ __tws_way_out LlFn f ( HashMap String i ) ix i k i p String ans inout ( Vec String ) ls → b {
     : String su ( string_from `.tvw` )
     ( string_push_int su k )
@@ -282,6 +283,7 @@ $ `tv_own.nu`
                 = o ( _tow_line l names ( string_data su ) ( string_data back ) ( string_data val ) )
                 : LlRet r ( ll_parse_ret l )
                 ? . r is_ret {
+                    ? & > ( string_len slot ) 0 ( nc_is back `%.none` ) { ^ F } {}
                     : String say ( string_from `  ; .tv.says ` )
                     ( string_push_str say ( string_data ans ) )
                     ( vec_push [String] ls say )
@@ -289,7 +291,8 @@ $ `tv_own.nu`
                     ^ T
                 } {}
                 ? == . st status 1 {
-                    ? & | == 0 ( string_len slot ) ( nc_is . st ptr ( string_data slot ) ) ( __tws_only_way_out f ( string_data . st ptr ) ) {
+                    ? ( nc_is . st ptr ( string_data slot ) ) { ^ F } {}
+                    ? & == 0 ( string_len slot ) ( __tws_only_way_out f ( string_data . st ptr ) ) {
                         = slot ( string_clone . st ptr )
                         = val . ( ll_parse_store ( string_data o ) ) val
                     } { ( vec_push [String] ls o ) }
@@ -309,6 +312,7 @@ $ `tv_own.nu`
 // Is `slot` one of the frame that nothing is done with but whole stores and whole loads?
 @ __tws_only_way_out LlFn f s slot → b {
     : ~ i loads 0
+    : ~ b made F
     : ~ i k 0
     ~ < k ( vec_len [LlBlock] . f blocks ) {
         : LlBlock b ( vec_at [LlBlock] . f blocks k )
@@ -321,13 +325,15 @@ $ `tv_own.nu`
                 : b wr & & == . st status 1 ( nc_is . st ptr slot ) ! ( nc_is . st val slot )
                 : b rd & == . ld status 1 ( nc_is . ld ptr slot )
                 ? rd { = loads + loads 1 } {}
-                ? ! | | wr rd >= ( nurl_str_find l ` = alloca ` ) 0 { ^ F } {}
+                : b own & >= ( nurl_str_find l ` = alloca ` ) 0 ( nc_is ( ll_first_word l ) slot )
+                ? own { = made T } {}
+                ? ! | | wr rd own { ^ F } {}
             } {}
             = j + j 1
         }
         = k + k 1
     }
-    ^ == loads 1
+    ^ & made == loads 1
 }
 
 // The blocks some path leads to from the first.
@@ -564,8 +570,9 @@ $ `tv_own.nu`
 
 // Each block of `bs` whose answer is a join's of its own is there once for each way in,
 // where the join is what that way gives it. (Such a block returns: what it defines is read
-// nowhere else.) False where one cannot be.
-@ __tws_joins LlFn f inout ( Vec LlBlock ) bs → b {
+// nowhere else.) False where one cannot be, and where it calls something of a function that
+// is not `free` (tws_told).
+@ __tws_joins LlFn f b free inout ( Vec LlBlock ) bs → b {
     : i n0 ( vec_len [LlBlock] bs )
     : ~ i k 0
     ~ < k n0 {
@@ -573,6 +580,11 @@ $ `tv_own.nu`
         : i n ( vec_len [String] . b lines )
         : String say ? < n 2 ( string_new ) ( string_clone ( vec_at [String] . b lines - n 2 ) )
         ? ( string_starts_with say `  ; .tv.says join ` ) {
+            : ~ i c 0
+            ~ & ! free < c n {
+                ? >= ( nurl_str_find ( string_data ( vec_at [String] . b lines c ) ) `call ` ) 0 { ^ F } {}
+                = c + c 1
+            }
             : String of ( string_substr say 18 - ( string_len say ) 18 )
             : s lb ( string_data . b label )
             : String to ( string_from `%` )
