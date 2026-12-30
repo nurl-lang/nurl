@@ -1,14 +1,13 @@
 // The layout rows: `layout ROW N REPS`, one 64-byte record held as an array of
-// structs (`aos_*`) and as a struct of arrays (`soa_*`). Safe code: every
-// access is through a bounds-checked slice.
+// structs (`aos_*`, a Vec) and as a struct of arrays (`soa_*`, a Soa). Safe
+// code: every access is through a bounds-checked slice.
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/soa.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/floatbits.nu`
 
 : P { u64 id f x f y f z f vx f vy f vz f mass }
-
-: PSoA { ( Vec u64 ) id ( Vec f ) x ( Vec f ) y ( Vec f ) z ( Vec f ) vx ( Vec f ) vy ( Vec f ) vz ( Vec f ) mass }
 
 @ step64 u64 x → u64 { ^ + * x 6364136223846793005 1442695040888963407 }
 
@@ -20,18 +19,10 @@ $ `stdlib/std/floatbits.nu`
     ^ @ P { >> h 20 v * v 2.0 * v 3.0 - v 0.5 - 0.5 v * v 0.25 + 1.0 v }
 }
 
-@ psoa_push PSoA s P p → v {
-    ( vec_push [u64] . s id . p id )
-    ( vec_push [f] . s x . p x )
-    ( vec_push [f] . s y . p y )
-    ( vec_push [f] . s z . p z )
-    ( vec_push [f] . s vx . p vx )
-    ( vec_push [f] . s vy . p vy )
-    ( vec_push [f] . s vz . p vz )
-    ( vec_push [f] . s mass . p mass )
-}
+// The columns of `s`: the numbers of the fields are constants.
+@ ids ( Soa P ) s → ( Slice u64 ) { ^ ( soa_u64 [P] s ( mem_field [P] id ) ) }
 
-@ aos_sum ( Slice P ) ps → u64 {
+simd @ aos_sum ( Slice P ) ps → u64 {
     : i n ( slice_len [P] ps )
     : ~ u64 s 0
     : ~ i k 0
@@ -39,7 +30,7 @@ $ `stdlib/std/floatbits.nu`
     ^ s
 }
 
-@ soa_sum ( Slice u64 ) id → u64 {
+simd @ soa_sum ( Slice u64 ) id → u64 {
     : i n ( slice_len [u64] id )
     : ~ u64 s 0
     : ~ i k 0
@@ -47,7 +38,7 @@ $ `stdlib/std/floatbits.nu`
     ^ s
 }
 
-@ aos_step ( Slice P ) ps f dt → v {
+simd @ aos_step ( Slice P ) ps f dt → v {
     : i n ( slice_len [P] ps )
     : ~ i k 0
     ~ < k n {
@@ -60,7 +51,7 @@ $ `stdlib/std/floatbits.nu`
     }
 }
 
-@ axpy ( Slice f ) x ( Slice f ) v f dt → v {
+simd @ axpy ( Slice f ) x ( Slice f ) v f dt → v {
     : i nx ( slice_len [f] x )
     : i nv ( slice_len [f] v )
     : i n ? < nx nv nx nv
@@ -71,7 +62,7 @@ $ `stdlib/std/floatbits.nu`
     }
 }
 
-@ aos_filter ( Slice P ) ps f lim → u64 {
+simd @ aos_filter ( Slice P ) ps f lim → u64 {
     : i n ( slice_len [P] ps )
     : ~ u64 c 0
     : ~ i k 0
@@ -83,14 +74,17 @@ $ `stdlib/std/floatbits.nu`
     ^ c
 }
 
-@ soa_filter ( Slice f ) mass ( Slice f ) x f lim → u64 {
+simd v4 @ soa_filter ( Slice f ) mass ( Slice f ) x f lim → u64 {
     : i nx ( slice_len [f] x )
     : i nm ( slice_len [f] mass )
     : i n ? < nx nm nx nm
     : ~ u64 c 0
     : ~ i k 0
     ~ < k n {
-        ? & > ( slice_at [f] mass k ) lim < ( slice_at [f] x k ) 0.75 { = c + c 1 } {}
+        // (Both are read before either is looked at, as in `aos_filter`.)
+        : f m ( slice_at [f] mass k )
+        : f at ( slice_at [f] x k )
+        ? & > m lim < at 0.75 { = c + c 1 } {}
         = k + k 1
     }
     ^ c
@@ -110,15 +104,15 @@ $ `stdlib/std/floatbits.nu`
     ^ h
 }
 
-@ soa_gather PSoA s i n → u64 {
-    : ( Slice u64 ) id ( slice_from_vec [u64] . s id )
-    : ( Slice f ) x ( slice_from_vec [f] . s x )
-    : ( Slice f ) y ( slice_from_vec [f] . s y )
-    : ( Slice f ) z ( slice_from_vec [f] . s z )
-    : ( Slice f ) vx ( slice_from_vec [f] . s vx )
-    : ( Slice f ) vy ( slice_from_vec [f] . s vy )
-    : ( Slice f ) vz ( slice_from_vec [f] . s vz )
-    : ( Slice f ) mass ( slice_from_vec [f] . s mass )
+@ soa_gather ( Soa P ) s i n → u64 {
+    : ( Slice u64 ) id ( ids s )
+    : ( Slice f ) x ( soa_f [P] s ( mem_field [P] x ) )
+    : ( Slice f ) y ( soa_f [P] s ( mem_field [P] y ) )
+    : ( Slice f ) z ( soa_f [P] s ( mem_field [P] z ) )
+    : ( Slice f ) vx ( soa_f [P] s ( mem_field [P] vx ) )
+    : ( Slice f ) vy ( soa_f [P] s ( mem_field [P] vy ) )
+    : ( Slice f ) vz ( soa_f [P] s ( mem_field [P] vz ) )
+    : ( Slice f ) mass ( soa_f [P] s ( mem_field [P] mass ) )
     : ~ u64 r 1
     : ~ u64 h 0
     : ~ i k 0
@@ -139,36 +133,34 @@ $ `stdlib/std/floatbits.nu`
     ^ v
 }
 
-@ soa_build i n → PSoA {
-    : PSoA s @ PSoA {
-        ( vec_new [u64] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] )
-        ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] )
-    }
+@ soa_build i n → ( Soa P ) {
+    : ~ ( SoaMaker P ) m ( soa_maker [P] )
     : ~ i k 0
-    ~ < k n { ( psoa_push s ( make # u64 k ) ) = k + k 1 }
-    ^ s
+    ~ < k n { ( soa_add [P] m ( make # u64 k ) ) = k + k 1 }
+    ^ ( soa_made [P] m )
 }
 
-@ one s row ( Vec P ) a PSoA s i n i k u64 sum → u64 {
+@ one s row ( Vec P ) a ( Soa P ) s i n i k u64 sum → u64 {
     : f lim + 1.5 * # f k 0.000001
     : u64 ku # u64 k
     ? != 0 ( nurl_str_eq row `aos_sum` ) { ^ ( fnv sum + ( aos_sum ( slice_from_vec [P] a ) ) ku ) } {}
-    ? != 0 ( nurl_str_eq row `soa_sum` ) { ^ ( fnv sum + ( soa_sum ( slice_from_vec [u64] . s id ) ) ku ) } {}
+    ? != 0 ( nurl_str_eq row `soa_sum` ) { ^ ( fnv sum + ( soa_sum ( ids s ) ) ku ) } {}
     ? != 0 ( nurl_str_eq row `aos_step` ) { ( aos_step ( slice_from_vec [P] a ) 0.001 ) ^ 0 } {}
     ? != 0 ( nurl_str_eq row `soa_step` ) {
-        ( axpy ( slice_from_vec [f] . s x ) ( slice_from_vec [f] . s vx ) 0.001 )
-        ( axpy ( slice_from_vec [f] . s y ) ( slice_from_vec [f] . s vy ) 0.001 )
-        ( axpy ( slice_from_vec [f] . s z ) ( slice_from_vec [f] . s vz ) 0.001 )
+        ( axpy ( soa_f [P] s ( mem_field [P] x ) ) ( soa_f [P] s ( mem_field [P] vx ) ) 0.001 )
+        ( axpy ( soa_f [P] s ( mem_field [P] y ) ) ( soa_f [P] s ( mem_field [P] vy ) ) 0.001 )
+        ( axpy ( soa_f [P] s ( mem_field [P] z ) ) ( soa_f [P] s ( mem_field [P] vz ) ) 0.001 )
         ^ 0
     } {}
     ? != 0 ( nurl_str_eq row `aos_filter` ) { ^ ( fnv sum ( aos_filter ( slice_from_vec [P] a ) lim ) ) } {}
     ? != 0 ( nurl_str_eq row `soa_filter` ) {
-        ^ ( fnv sum ( soa_filter ( slice_from_vec [f] . s mass ) ( slice_from_vec [f] . s x ) lim ) )
+        ^ ( fnv sum ( soa_filter ( soa_f [P] s ( mem_field [P] mass ) ) ( soa_f [P] s ( mem_field [P] x ) ) lim ) )
     } {}
     ? != 0 ( nurl_str_eq row `aos_gather` ) { ^ ( fnv sum + ( aos_gather ( slice_from_vec [P] a ) n ) ku ) } {}
     ? != 0 ( nurl_str_eq row `soa_gather` ) { ^ ( fnv sum + ( soa_gather s n ) ku ) } {}
     ? != 0 ( nurl_str_eq row `aos_push` ) { ^ ( fnv sum + . ( vec_at [P] ( aos_build n ) - n 1 ) id ku ) } {}
-    ^ ( fnv sum + ( vec_at [u64] . ( soa_build n ) id - n 1 ) ku )
+    : ( Soa P ) built ( soa_build n )
+    ^ ( fnv sum + ( slice_at [u64] ( ids built ) - n 1 ) ku )
 }
 
 @ main → i {
@@ -177,7 +169,7 @@ $ `stdlib/std/floatbits.nu`
     : i n ( nurl_str_to_int ( nurl_argv_get 2 ) )
     : i reps ( nurl_str_to_int ( nurl_argv_get 3 ) )
     : ( Vec P ) a ( aos_build n )
-    : PSoA s ( soa_build n )
+    : ( Soa P ) s ( soa_build n )
     : i inner ? > / 1048576 n 1 / 1048576 n 1
     : ~ i best 0
     : ~ u64 sum 0

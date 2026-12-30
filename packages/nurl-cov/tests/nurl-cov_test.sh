@@ -8,7 +8,7 @@
 #  Env: NURL (build driver; defaults to ../../nurl.sh in a checkout)
 #       NURL_COV_DIFF_N  how many corpus programs to diff (default 12)
 #
-#  Three parts:
+#  Four parts:
 #
 #   1. The CLI: build a fixture package's tests with coverage, run them,
 #      and check the report, the LCOV tracefile, the JSON, the HTML and
@@ -25,6 +25,8 @@
 #      A reader is handed files it did not write, and the first sweep of
 #      this kind found a hang and twelve segfaults — every one of them a
 #      count taken from the file and used without a bound.
+#
+#   4. The cost: tests/scaling.sh, on a counter of instructions.
 #
 #  The differential needs llvm-cov and a checkout of the compiler's test
 #  corpus. Where either is missing it is reported as SKIP, loudly, and
@@ -53,7 +55,7 @@ ok()   { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad()  { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP $1"; SKIP=$((SKIP+1)); }
 
-echo "[1/5] build nurl-cov"
+echo "[1/6] build nurl-cov"
 if ! $NURL -O0 src/main.nu "$WORK/nurl-cov" >/dev/null 2>"$WORK/build.err"; then
     echo "  build failed:"
     sed 's/^/    /' "$WORK/build.err"
@@ -63,7 +65,7 @@ COV="$WORK/nurl-cov"
 ok "nurl-cov builds"
 
 # ── 2. the CLI, on a package whose coverage is known ────────────
-echo "[2/5] run against a fixture package"
+echo "[2/6] run against a fixture package"
 PKG="$WORK/pkg"
 mkdir -p "$PKG/src" "$PKG/tests"
 cat > "$PKG/src/lib.nu" <<'EOF'
@@ -136,7 +138,7 @@ if [ $? = 2 ]; then ok "a missing coverage directory is a usage error, not a pas
 fi
 
 # ── 3. a coverage build that was never run ──────────────────────
-echo "[3/5] notes without data"
+echo "[3/6] notes without data"
 $NURL --coverage --no-dce -O0 tests/fixtures/sample.nu "$WORK/neverrun" \
     >/dev/null 2>"$WORK/neverrun.err"
 if [ -f "$WORK/neverrun.gcno" ] && [ ! -f "$WORK/neverrun.gcda" ]; then
@@ -152,7 +154,7 @@ else
 fi
 
 # ── 4. differential against llvm-cov ────────────────────────────
-echo "[4/5] differential against llvm-cov"
+echo "[4/6] differential against llvm-cov"
 LLVM_COV="$(command -v llvm-cov || true)"
 CORPUS="$REPO_ROOT/compiler/tests"
 if [ -z "$LLVM_COV" ]; then
@@ -210,7 +212,7 @@ else
 fi
 
 # ── 5. malformed input ─────────────────────────────────────────
-echo "[5/5] truncated and corrupted graphs"
+echo "[5/6] truncated and corrupted graphs"
 SEED_GCNO="$PKG/.nurl-cov/basic.gcno"
 SEED_GCDA="$PKG/.nurl-cov/basic.gcda"
 if [ ! -f "$SEED_GCNO" ] || [ ! -f "$SEED_GCDA" ]; then
@@ -266,6 +268,19 @@ PYFUZZ
         bad "fuzz sweep found a crash or a hang"
         sed 's/^/    /' "$WORK/fuzz.out" | head -12
     fi
+fi
+
+# ── 6. cost ─────────────────────────────────────────────────────
+echo "[6/6] cost in proportion to the program"
+if ! command -v valgrind >/dev/null 2>&1; then
+    skip "scaling (valgrind is not installed)"
+elif [ -n "${NURL_SAN:-}" ]; then
+    skip "scaling (a sanitized nurl-cov is not counted)"
+elif NURL="$NURL" tests/scaling.sh "$COV" > "$WORK/scaling.out" 2>&1; then
+    ok "$(tail -1 "$WORK/scaling.out")"
+else
+    bad "scaling"
+    sed 's/^/    /' "$WORK/scaling.out"
 fi
 
 echo "== nurl-cov tests: PASS=$PASS FAIL=$FAIL SKIP=$SKIP"

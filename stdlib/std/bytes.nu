@@ -17,6 +17,8 @@
 //   ( bytes_from_hex raw )     → ! ( Vec u ) ParseErr
 //   ( bytes_eq a b )           → b                 byte-by-byte equality
 //   ( bytes_find_byte v t )    → ? i               first index of byte t
+//   ( bytes_split s c )        → ( Vec ( Slice u ) ) the pieces between the bytes
+//                                                  c, as views: nothing copied
 //   ( bytes_extend_str v raw ) → v                 append from NUL string
 //   ( bytes_extend_slice v s ) → v                 append the bytes a ( Slice u ) views
 //
@@ -287,6 +289,38 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ^ @ ?i { F 0 }
+}
+
+// The pieces of `text` between the bytes `c`, one more than there are of
+// those: "a,,b" has three, the second empty, and no text has one. Each is a view
+// of `text` (string_bytes, slice_from_vec), so a text of a million lines is
+// split with one buffer allocated; string_split makes a String of each.
+@ bytes_split ( Slice u ) text i c → ( Vec ( Slice u ) ) {
+    : i n ( slice_len [u] text )
+    : v128 want ( nurl_v128_bcast8 c )
+    : ( Vec ( Slice u ) ) out ( vec_new [( Slice u )] )
+    : ~ i from 0
+    : ~ i at 0
+    ~ < at n {
+        // (A bit for each `c` in the next 64 bytes.)
+        : ~ u64 marks 0
+        : ~ i k 0
+        ~ & < k 64 < + at k n {
+            = marks | marks << # u64 ( nurl_v128_eqmask8 ( slice_v128_padded text + at k ) want ) k
+            = k + k 16
+        }
+        // (What is behind the text's end reads as 0.)
+        ? < - n at 64 { = marks & marks - << # u64 1 - n at 1 } {}
+        ~ != marks 0 {
+            : i end + at # i ( nurl_ctz marks )
+            ( vec_push [( Slice u )] out ( slice_window [u] text from - end from ) )
+            = from + end 1
+            = marks & marks - marks 1
+        }
+        = at + at 64
+    }
+    ( vec_push [( Slice u )] out ( slice_window [u] text from - n from ) )
+    ^ out
 }
 
 // First index where `needle` starts inside `v`. Empty needle → 0

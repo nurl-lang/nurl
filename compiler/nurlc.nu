@@ -53872,7 +53872,7 @@ unsafe @ __suggest_ident i syms s name → s {
 // never overwrite compiler metadata (`__user_drops__`, `n__ptr`, ...).
 // Kept complete by tools/tests/test_compiler_cleanup.py.
 : ~ i g_comp_keys 0
-: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
+: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
 : s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
 : s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
 
@@ -58321,6 +58321,22 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         {}
         ? ( seq fname `mem_offset_of` )
         { ^ ( gen_mem_offset_of lex syms cg ) }
+        {}
+        // The fields of a record of numbers, one by one (AGORA-2003).
+        ? ( seq fname `mem_field_bits` )
+        { ^ ( gen_mem_word lex syms cg F ) }
+        {}
+        ? ( seq fname `mem_with_field_bits` )
+        { ^ ( gen_mem_word lex syms cg T ) }
+        {}
+        ? ( seq fname `mem_field_kinds` )
+        { ^ ( gen_mem_field_kinds lex syms cg ) }
+        {}
+        ? ( seq fname `mem_field` )
+        { ^ ( gen_mem_field lex syms cg ) }
+        {}
+        ? ( seq fname `mem_zero_fields` )
+        { ^ ( gen_mem_zero_fields lex syms cg ) }
         {}
     } {}
     // Dynamic trait object construction `( dyn Trait v )` (docs/spec.md §4.9).
@@ -132086,6 +132102,50 @@ unsafe @ __ir_simd_calls s ir s wide b four → s {
     ^ ( nurl_str_cat out ( nurl_str_slice ir done - n done ) )
 }
 
+// What a `simd` function's Slice parameters are, said to LLVM ahead of its body
+// (AGORA-2003): the length is not negative, and all of the elements can be read.
+// Both hold of every slice there is: safe code makes one of memory that is
+// there, and whoever calls `slice_from_raw` vouches for it. With the first, LLVM
+// takes a loop up to the shorter of two lengths for one within both, and drops
+// its bounds checks; with the second, it may read an element ahead of a test
+// that the source has before it (`& > ( slice_at a k ) x < ( slice_at b k ) y`),
+// and so vectorises the loop. Said only in a `simd` function with a loop: an
+// assumption costs each pass that asks what is known of a value a little, and
+// this is where the vectoriser is asked for.
+@ __simd_slice_facts s params s body → s {
+    ? & < ( nurl_str_find body `\nloop_check_` ) 0 < ( nurl_str_find body `\nforeach_check_` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat params `` )
+    : ~ i k 0
+    : ~ i at ( nurl_str_find rest `%Slice__` )
+    ~ >= at 0 {
+        : s from ( nurl_str_slice rest at - ( nurl_str_len rest ) at )
+        : i sp ( nurl_str_find from ` ` )
+        ? < sp 0 { break } {}
+        : s ty ( nurl_str_slice from 0 sp )
+        : s after ( nurl_str_slice from + sp 1 - - ( nurl_str_len from ) sp 1 )
+        : i comma ( nurl_str_find after `,` )
+        : s name ? < comma 0 ( nurl_str_cat after `` ) ( nurl_str_slice after 0 comma )
+        = rest ? < comma 0 ( nurl_str_cat `` `` ) ( nurl_str_slice after comma - ( nurl_str_len after ) comma )
+        = at ( nurl_str_find rest `%Slice__` )
+        // (a pointer to one is an `inout`, whose length may change)
+        : s ptr ( nurl_llty ( nurl_sym_get2 g_root_syms ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 ) `__idx_0__type` ) )
+        ? & & < ( nurl_str_find ty `*` ) 0 == ( nurl_str_get name 0 ) 37 != 0 ( nurl_str_ends ptr `*` ) {
+            : s r ( nurl_str_cat3 `%sf` ( nurl_str_int k ) `.` )
+            = k + k 1
+            : s el ( nurl_str_slice ptr 0 - ( nurl_str_len ptr ) 1 )
+            : i align ( str_word_index `i16 i32 float i64 double` el )
+            : s len ( nurl_str_cat r `l` )
+            : s data ( nurl_str_cat r `p` )
+            : s of ( nurl_str_cat4 ` = extractvalue ` ty ` ` name )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` len of `, 1\n` ) ( nurl_str_cat4 `  ` r `c = icmp sge i64 ` ( nurl_str_cat len `, 0\n` ) ) ( nurl_str_cat3 `  call void @llvm.assume(i1 ` r `c)\n` ) )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` data of `, 0\n` ) ( nurl_str_cat4 `  ` r `b = mul nuw nsw i64 ` len ) ( nurl_str_cat4 `, ptrtoint (` ptr ( nurl_str_cat4 ` getelementptr (` el `, ` ptr ) ` null, i64 1) to i64)\n` ) )
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "dereferenceable"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` r `b)` ) ? < align 0 ` ]\n` ( nurl_str_cat4 ( nurl_str_cat4 `, "align"(` ptr ` ` data ) `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) )
+        } {}
+    }
+    ^ out
+}
+
 // ── CPU dispatch: the `simd` prefix (grammar v2.6) ─────────────────
 //
 // A `simd @ f …` is emitted three times: the body under `@f.base`,
@@ -132125,7 +132185,9 @@ unsafe @ emit_multiversion s fn_ir0 s lname s ret_ll s params i crypto i slvl �
     // three pieces it was printed from, so there is nothing to parse.
     : i bi ( nurl_str_find fn_ir `\nentry:\n` )
     ? < bi 0 { ( emit_hoisted fn_ir ) ^ v } {}
-    : s body0 ( nurl_str_slice fn_ir bi - ( strlen fn_ir ) bi )
+    : s body00 ( nurl_str_slice fn_ir bi - ( strlen fn_ir ) bi )
+    : s facts ( __simd_slice_facts params body00 )
+    : s body0 ? == 0 ( nurl_str_len facts ) ( nurl_str_cat body00 `` ) ( nurl_str_cat3 `\nentry:\n` facts ( nurl_str_slice body00 8 - ( strlen body00 ) 8 ) )
     = g_simd_fns ? == 0 ( nurl_str_len g_simd_fns ) ( nurl_str_cat lname `` ) ( nurl_str_cat3 g_simd_fns ` ` lname )
     // No x86 dispatch (an AArch64 module, the only kind deferred without
     // it): one body, compiled for the crypto tier and gated when it uses
@@ -139525,6 +139587,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
     // (__clo_taken_check); `@.__clotk_no`, the mark read where the closure
     // takes nothing.
     ( __emit_late_prims )
+    ( emit_mem_fields syms )
     ? != 0 g_use_taken_check
     { ( nurl_print `@.__clotk_no = private unnamed_addr constant i1 false\ndefine linkonce_odr void @__nurl_taken_check(i1 %t, ptr %m) alwaysinline {\nentry:\n  br i1 %t, label %p, label %o\np:\n  call void @nurl_panic(ptr %m)\n  unreachable\no:\n  ret void\n}\n` ) } {}
 }
@@ -140262,6 +140325,131 @@ unsafe @ __ts_walk_dyn s ty i syms → s {
     ( nurl_print `* ` ) ( nurl_print r0 ) ( nurl_print ` to i64\n` )
     ( nurl_set_last_type `i64` )
     ^ r1
+}
+
+// ── Records of numbers, field by field (AGORA-2003) ─────────────────
+//
+// `( mem_field_bits [P] x k )` is field `k` of the record `x`, its 64 bits as they
+// are, and `( mem_with_field_bits [P] x k w )` is `x` with field `k` of the bits `w`;
+// a `k` that is no field reads 0 and changes nothing. `P` has to be a struct all
+// of whose fields are numbers of eight bytes, `i`, `i64`, `u64` or `f`, and that has no
+// `% Drop`: then
+// every pattern of bits is a value of it, nothing in it is owned, and no memory
+// is reached but the value's own, so both are safe. `( mem_zero_fields [P] )` is the
+// record of zeros, and `( mem_field [P] f )` the number of its field `f`.
+// `( mem_field_kinds [P] Op )` is their count, plus 256 for a first field that is an
+// `f`, 512 for a second, and so on; `Op` names the container in the message for a
+// `P` that is no such record. A container that keeps records by columns
+// (stdlib/std/soa.nu) is written with them once for all.
+
+// How many fields `ty` has, plus `256 << k` for each field `k` that is an `f`, when
+// they are all numbers of eight bytes; else a compile error that names the first
+// that is not. (No more than 55: a bit for each behind the count of them.)
+@ __mem_field_kinds i lex i syms s ty s op → i {
+    : s st ( nurl_llty ty )
+    : s name ? & > ( nurl_str_len st ) 1 == ( nurl_str_get st 0 ) 37 ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ``
+    : s count ? > ( nurl_str_len name ) 0 ( nurl_sym_get2 syms name `__field_count` ) ``
+    ? == 0 ( nurl_str_len count ) {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart field by field, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' is no struct. Use a struct whose fields are all 'i', 'u64' or 'f'.` ) ) )
+    } {}
+    // (A record is made again from the bits of its fields, so what a `% Drop` lets
+    // go of would be let go of for each.)
+    ? | ( __has_user_drop st ) ( __is_libh st ) {
+        ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart and makes others of its fields, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' has a '% Drop', which would run for each of them. Keep such values whole, in a Vec.` ) ) )
+    } {}
+    : i n ( nurl_str_to_int count )
+    ? == n 0 { ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes a record apart field by field, and '` ( nurl_str_cat ( llvm_to_nurl ty ) `' has no field. Give it one, or count the records and keep none.` ) ) ) } {}
+    ? > n 55 { ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 `'` op `' takes records of up to 55 fields, and '` ( nurl_str_cat4 ( llvm_to_nurl ty ) `' has ` count `. Split it in two.` ) ) ) } {}
+    : ~ i out n
+    : ~ i k 0
+    ~ < k n {
+        : s ft ( nurl_sym_get2 syms name ( nurl_str_cat3 `__idx_` ( nurl_str_int k ) `__type` ) )
+        : s ll ( nurl_llty ft )
+        : b real ( seq ll `double` )
+        ? & ! real ! ( seq ll `i64` ) {
+            ( die_pos lex g_stmt_line g_stmt_col ( nurl_str_cat4 ( nurl_str_cat3 `'` op `' takes records whose fields are all numbers of eight bytes, and field ` ) ( nurl_str_int k ) ( nurl_str_cat4 ` of '` ( llvm_to_nurl ty ) `' is a '` ( llvm_to_nurl ft ) ) `'. Make every field an 'i', a 'u64' or an 'f', or keep the records whole, in a Vec.` ) )
+        } {}
+        ? real { = out | out << 256 k } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ gen_mem_field_kinds i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : s op ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    : i kinds ( __mem_field_kinds lex syms ty op )
+    ( nurl_set_last_type `i64` )
+    ^ ( nurl_str_int kinds )
+}
+
+@ gen_mem_field i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : i _kinds ( __mem_field_kinds lex syms ty `mem_field` )
+    : s st ( nurl_llty ty )
+    : s field ( nurl_str_cat ( nurl_lex_val lex ) `` )
+    : s idx ( nurl_sym_get2 syms ( nurl_str_slice st 1 - ( nurl_str_len st ) 1 ) ( nurl_str_cat3 `__` field `__idx` ) )
+    ? | ! ( is_ident_tok ( nurl_lex_type lex ) ) == 0 ( nurl_str_len idx ) {
+        ( die lex ( nurl_str_cat4 `mem_field takes a record type and one of its fields, '( mem_field [P] f )': '` ( llvm_to_nurl ty ) ( nurl_str_cat3 `' has no field '` field `'. Name a field its declaration lists.` ) `` ) )
+    } {}
+    ( nurl_lex_advance lex )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type `i64` )
+    ^ ( nurl_str_cat idx `` )
+}
+
+@ gen_mem_zero_fields i lex i syms i cg → s {
+    : s ty ( __cc_parse_targ lex )
+    : i _kinds ( __mem_field_kinds lex syms ty `mem_zero_fields` )
+    ( expect lex TT_RPAREN )
+    ( nurl_set_last_type ty )
+    ^ ( nurl_str_cat `zeroinitializer` `` )
+}
+
+@ gen_mem_word i lex i syms i cg b with → s {
+    : s ty ( __cc_parse_targ lex )
+    : s op ? with `mem_with_field_bits` `mem_field_bits`
+    : i _kinds ( __mem_field_kinds lex syms ty op )
+    : s x ( nurl_str_cat ( gen_operand lex syms cg ) `` )
+    : s k ( nurl_str_cat ( gen_operand lex syms cg ) `` )
+    : s w ? with ( nurl_str_cat ( gen_operand lex syms cg ) `` ) ``
+    ( expect lex TT_RPAREN )
+    : s ll ( nurl_llty ty )
+    : s m ( __drop_mangle ty )
+    // (Their functions are written once per type, at the module's end.)
+    : s key ( nurl_str_cat `memfield##` m )
+    ? == 0 ( nurl_sym_len g_impl_name_syms key ) {
+        ( nurl_sym_def g_impl_name_syms key `1` )
+        ( __park_append g_impl_name_syms `__pending_memfields__` ( __park_ty ty ) )
+    } {}
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call ` )
+    ( nurl_print ? with ( nurl_str_cat4 ll ` @__nurl_with_field__` m `(` ) ( nurl_str_cat3 `i64 @__nurl_field__` m `(` ) )
+    ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print x ) ( nurl_print `, i64 ` ) ( nurl_print k )
+    ? with { ( nurl_print `, i64 ` ) ( nurl_print w ) } {}
+    ( nurl_print `)\n` )
+    ( nurl_set_last_type ? with ty `u64` )
+    ^ r
+}
+
+// The functions behind them, for each type asked for.
+@ emit_mem_fields i syms → v {
+    : s rest ( nurl_sym_get g_impl_name_syms `__pending_memfields__` )
+    : i rest_n ( nurl_str_len rest )
+    : ~ i rest_p 0
+    ~ < rest_p rest_n {
+        : s ty ( __unpark_ty ( __next_word rest rest_n rest_p ) )
+        : s ll ( nurl_llty ty )
+        : s m ( __drop_mangle ty )
+        : s n ( nurl_sym_get2 syms ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 ) `__field_count` )
+        : s head ( nurl_str_cat4 `  %s = alloca ` ll `\n  store ` ( nurl_str_cat4 ll ` %x, ptr %s\n  %o = icmp ult i64 %k, ` n `\n  br i1 %o, label %in, label %no\nin:\n  %p = getelementptr i64, ptr %s, i64 %k\n` ) )
+        ( nurl_print ( nurl_str_cat4 `define linkonce_odr i64 @__nurl_field__` m `(` ll ) ) ( nurl_print ` %x, i64 %k) alwaysinline {\nentry:\n` )
+        ( nurl_print head ) ( nurl_print `  %v = load i64, ptr %p\n  ret i64 %v\nno:\n  ret i64 0\n}\n` )
+        ( nurl_print ( nurl_str_cat4 `define linkonce_odr ` ll ` @__nurl_with_field__` m ) ) ( nurl_print ( nurl_str_cat3 `(` ll ` %x, i64 %k, i64 %w) alwaysinline {\nentry:\n` ) )
+        ( nurl_print head ) ( nurl_print ( nurl_str_cat4 `  store i64 %w, ptr %p\n  %v = load ` ll `, ptr %s\n  ret ` ( nurl_str_cat4 ll ` %v\nno:\n  ret ` ll ` %x\n}\n` ) ) )
+    }
 }
 
 // `( mem_ts_frozen_only [( Arc T )] `op` )` — a compile error when this
@@ -166941,6 +167129,14 @@ unsafe @ __sp_pin_free → v {
     = g_sp_pqn 0
 }
 
+// Is the function in module bytes [st, en) a marked one's: a clone, or the
+// dispatcher that names the clones? Those stay in their part.
+unsafe @ __sp_marked i st i en → b {
+    : s at # s + # i # *u # s g_dce_mod st
+    : i n - en st
+    ^ | | >= ( nurl_byte_substr at n `.x86v3(` 7 ) 0 >= ( nurl_byte_substr at n `.base(` 6 ) 0 >= ( nurl_byte_substr at n `"target-features"` 17 ) 0
+}
+
 // Mark, for part `k`, every copyable small function an `@name` in module
 // bytes [from, to) names outside its own part.
 unsafe @ __sp_rep_scan i from i to i k → v {
@@ -167130,6 +167326,12 @@ unsafe @ split_emit_module i n i mlen → v {
                 ? != 0 pin {
                     ( nurl_poke # s g_split_part fi simd_part )
                     ( nurl_poke # s g_split_fill simd_part + ( nurl_peek # s g_split_fill simd_part ) - en st )
+                    // (The small helpers that a marked function reaches - slice_at, a
+                    // Vec's length - are every other function's too: copied as any
+                    // small one is. Left to this part alone they stayed calls in all
+                    // the others, and a program over checked slices ran 1.4 times
+                    // slower for a `simd` function anywhere in it, AGORA-2003.)
+                    ? <= ( __sp_code_bytes st en ) SPLIT_REP_MAX { ? ( __sp_marked st en ) {} { ( nurl_poke # s g_split_rep fi 1 ) } } {}
                 } {
                     : i sz - en st
                     ? & & > acc 0 < cur - run_parts 1 > - + acc sz target - target acc {

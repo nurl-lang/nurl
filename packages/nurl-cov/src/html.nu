@@ -134,7 +134,7 @@ $ `stdlib/core/slice.nu`
     ( __ht_pct out tenths )
     ( string_push_str out `</span></summary>\n<table class="src">\n` )
 
-    : ( Vec String ) lines ( __ht_source ( cov_file_path c idx ) )
+    : ( Vec String ) lines ( _gcov_source_lines ( cov_file_path c idx ) )
     : i nsrc ( vec_len [String] lines )
     : i last ( cov_max_line c idx )
     : i upto ? > nsrc last nsrc last
@@ -159,42 +159,6 @@ $ `stdlib/core/slice.nu`
         = l + l 1
     }
     ( string_push_str out `</table></details>\n` )
-}
-
-@ __ht_source s path → ( Vec String ) {
-    ^ ?? ( read_file path ) {
-        T text → {
-            : ( Vec String ) v ( __ht_split ( string_data text ) )
-            // Not redundant yet: the compiler does not drop an arm's binding
-            // when a value-producing `??` over a call yields another value.
-            ( string_free text )
-            v
-        }
-        F _ → ( vec_new [String] )
-    }
-}
-
-@ __ht_split s text → ( Vec String ) {
-    : ( Vec String ) out ( vec_new [String] )
-    : ( Slice u ) text_b ( slice_of_str text )
-    : i n ( slice_len [u] text_b )
-    : ~ i start 0
-    : ~ i i 0
-    ~ < i n {
-        ? == 10 ( slice_byte text_b i ) {
-            ( vec_push [String] out ( __ht_slice text start - i start ) )
-            = start + i 1
-        } {}
-        = i + i 1
-    }
-    ? < start n { ( vec_push [String] out ( __ht_slice text start - n start ) ) } {}
-    ^ out
-}
-
-@ __ht_slice s text i from i len → String {
-    : String out ( string_new )
-    ( string_push_window out ( slice_of_str text ) from len )
-    ^ out
 }
 
 @ __ht_style String out → v {
