@@ -23,6 +23,8 @@
 #                bootstrap snapshot unable to compile current nurlc.nu.
 #                The build then proceeds normally with the new
 #                snapshot. Commit both `.nu` and `.ll` files together.
+#    --no-corpus Run the checks beside the corpus (compiler/tests/*.sh) and
+#                not the corpus: for a CI shard.
 #    --quick     Link one compiler, stage 1, from parallel parts, and keep it
 #                once the fixed point holds. The link is most of a build
 #                (228 s on four cores, 42 s in parts); the compiler retires
@@ -80,12 +82,14 @@ fmt_dur() {
 }
 
 RUN_TESTS=1
+RUN_CORPUS=1
 SAN=0
 QUICK=0
 REFRESH_BOOTSTRAP=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-tests)          RUN_TESTS=0; shift ;;
+        --no-corpus)         RUN_CORPUS=0; shift ;;
         --san)               SAN=1; shift ;;
         --quick)             QUICK=1; shift ;;
         --refresh-bootstrap) REFRESH_BOOTSTRAP=1; shift ;;
@@ -433,6 +437,11 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 # i { ^ 0 }` came out at 57 kB, and is 9 kB without. (A `-g` build of a
 # program links a runtime of its own, runtime_debug.o.)
 #
+# `-pic-is-pie`: zig compiles what may go into a shared library, where clang
+# compiles for a program: each use of a thread's own variable called for its
+# address, 111 times in the runtime. (zig has no -fPIE; this is what one says
+# to the compiler itself.)
+#
 # `-target <arch>-linux-gnu.$GLIBC_FLOOR`: without it zig compiles against
 # this machine's glibc headers, and they put that glibc's newest names in
 # the object — `__isoc23_strtoll` for strtoll since 2.38. The runtime is
@@ -447,7 +456,27 @@ step "runtime"       bash -c "'$CLANG' -O2 $RT_LTO_FLAG $SAN_CFLAGS $CURL_CFLAGS
 GLIBC_FLOOR=2.28   # as tools/relink-toolchain-portable.sh; RELEASING.md, "glibc floor"
 printf '%s\n' "$CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS" > stdlib/runtime.cflags
 "$CLANG" --version 2>/dev/null | head -1 > stdlib/runtime.cc
-rm -f stdlib/runtime.[0-9]*.o
+rm -f stdlib/runtime.[0-9]*.o stdlib/runtime.[0-9]*.hot.bc
+# hot_bodies <out.hot.bc> <compiler…> — the runtime's functions that a program
+# has in its own code, as bitcode with bodies and no definitions: what nurl.sh
+# gives the compiler beside a program that it compiles in one pass and links with
+# the runtime's machine code (runtime_hot.h). Of the same source and with the
+# same switches as the runtime. (LLVM up to 16 passes them over when the program
+# is IR, and says nothing. Such a compiler gets none, and links programs with the
+# runtime's bitcode.) -Xclang: `zig cc` drops the -O of an IR input.
+HOT_OS=0
+case "$(uname -s)" in Linux|FreeBSD) HOT_OS=1 ;; esac
+hot_bodies() {
+    local out="$1"; shift
+    "$@" -O2 -g0 -flto=thin -c stdlib/runtime_hot.c -o "$out" || return 1
+    printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > build/hot_probe.ll
+    # shellcheck disable=SC2086
+    if ! "$@" -O3 -Xclang -O3 -Xclang -mlink-builtin-bitcode -Xclang "$out" $OPAQUE_FLAGS -Wno-override-module \
+            -S build/hot_probe.ll -o build/hot_probe.s 2>/dev/null || grep -q nurl_simd128_native build/hot_probe.s; then
+        rm -f "$out"
+    fi
+    rm -f build/hot_probe.ll build/hot_probe.s
+}
 ZIG_RT=""
 if [ -n "${NURL_BUNDLE_ZIG:-}" ] && [ -x "$NURL_BUNDLE_ZIG/zig" ]; then ZIG_RT="$NURL_BUNDLE_ZIG/zig"
 elif [ -n "${NURL_ZIG:-}" ] && [ -x "$NURL_ZIG" ]; then ZIG_RT="$NURL_ZIG"
@@ -468,36 +497,45 @@ if [ -n "$ZIG_RT" ] && [ -z "$SAN_CFLAGS" ]; then
                     _zig_def="-DNURL_GLIBC_FLOOR_BUILD"
                 fi ;;
         esac
-        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 $_zig_floor $_zig_def -mcpu=baseline $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
+        step "runtime-zig" bash -c "'$ZIG_RT' cc -O2 -g0 $_zig_floor $_zig_def -mcpu=baseline -Xclang -pic-is-pie $RT_LTO_FLAG $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o $_zig_rt"
         log "[info] runtime for $ZIG_RT ($_zig_cc_id): $_zig_rt${_zig_floor:+ ($_zig_floor)}"
-        if [ -n "$_zig_floor" ] || [ "$(uname -m)" = "x86_64" ]; then
-            cp "$_zig_rt" build/runtime-zig-gate.bc
-            step "runtime-zig-portable" "$ZIG_RT" cc -O2 -c build/runtime-zig-gate.bc -o build/runtime-zig-gate.o
+        # Its machine code and its hot functions, for a program that this zig
+        # compiles in one pass: as runtime.native.o and runtime.hot.bc are for
+        # clang's. (-Xclang -O2: zig drops the -O of an IR input.)
+        _zig_native="${_zig_rt%.o}.native.o"
+        cp "$_zig_rt" build/runtime-zig.bc
+        # shellcheck disable=SC2086
+        step "runtime-zig-native" "$ZIG_RT" cc -O2 -Xclang -O2 -ffunction-sections -fdata-sections $_zig_floor -mcpu=baseline -Wno-override-module -c build/runtime-zig.bc -o "$_zig_native"
+        rm -f build/runtime-zig.bc
+        if (( HOT_OS == 1 )); then
+            # shellcheck disable=SC2086
+            step "runtime-zig-hot" hot_bodies "${_zig_rt%.o}.hot.bc" "$ZIG_RT" cc $_zig_floor -mcpu=baseline -Xclang -pic-is-pie
         fi
         # The gate for the -target above: the whole runtime links with the
         # floor's glibc and with this machine's, the compat object beside it
-        # where nurl.sh puts it. Lowered to an ELF object first — a ThinLTO
-        # link of the bitcode drops what the program does not reach, and
-        # with it the names that would be missing.
+        # where nurl.sh puts it. Its machine code, whole: a ThinLTO link of
+        # the bitcode drops what the program does not reach, and with it the
+        # names that would be missing.
         if [ -n "$_zig_floor" ]; then
+            # (an ELF object: a link of either kind takes it)
             # shellcheck disable=SC2086
-            step "runtime-zig-compat" "$ZIG_RT" cc -O2 -g0 $_zig_floor -mcpu=baseline $RT_LTO_FLAG -c stdlib/runtime_glibc_compat.c -o "$_zig_compat"
+            step "runtime-zig-compat" "$ZIG_RT" cc -O2 -g0 $_zig_floor -mcpu=baseline -c stdlib/runtime_glibc_compat.c -o "$_zig_compat"
             _host_compat=""
             if [ "$(printf '%s\n' 2.32 "$_host_glibc" | sort -V | head -1)" != 2.32 ]; then _host_compat="$_zig_compat"; fi
             printf 'int main(void) { return 0; }\n' > build/runtime-zig-gate.c
             # shellcheck disable=SC2086
-            step "runtime-zig-glibc-$GLIBC_FLOOR" "$ZIG_RT" cc $_zig_floor build/runtime-zig-gate.c build/runtime-zig-gate.o "$_zig_compat" -o build/runtime-zig-gate -lm -lpthread -ldl
+            step "runtime-zig-glibc-$GLIBC_FLOOR" "$ZIG_RT" cc $_zig_floor build/runtime-zig-gate.c "$_zig_native" "$_zig_compat" -o build/runtime-zig-gate -lm -lpthread -ldl
             # shellcheck disable=SC2086
-            step "runtime-zig-glibc-host" "$ZIG_RT" cc build/runtime-zig-gate.c build/runtime-zig-gate.o $_host_compat -o build/runtime-zig-gate -lm -lpthread -ldl
+            step "runtime-zig-glibc-host" "$ZIG_RT" cc build/runtime-zig-gate.c "$_zig_native" $_host_compat -o build/runtime-zig-gate -lm -lpthread -ldl
         fi
         # The gate for the -mcpu above: the runtime runs on a processor
         # without AVX (tools/runtime_baseline.sh) — the function attributes in
-        # the bitcode decide, not the CPU this lowering runs on. With no
+        # the bitcode decide, not the CPU it is lowered on. With no
         # disassembler on the host the gate is skipped with a notice: the
         # -mcpu above still holds, this only checks it.
         if [ "$(uname -m)" = "x86_64" ]; then
             _rt_wide_rc=0
-            _rt_wide="$(tools/runtime_baseline.sh build/runtime-zig-gate.o 2>&1)" || _rt_wide_rc=$?
+            _rt_wide="$(tools/runtime_baseline.sh "$_zig_native" 2>&1)" || _rt_wide_rc=$?
             if [ "$_rt_wide_rc" = 3 ]; then
                 log "[info] runtime-zig-portable: $_rt_wide; the baseline-CPU check is skipped"
             elif [ "$_rt_wide_rc" != 0 ]; then
@@ -533,24 +571,11 @@ else
     step "runtime-native" cp stdlib/runtime.o stdlib/runtime.native.o
 fi
 
-# The runtime's functions that a program has in its own code, as bitcode with
-# bodies and no definitions: what nurl.sh gives clang beside a program that it
-# compiles in one pass and links with runtime.native.o (runtime_hot.h). Of the
-# same source and with the same switches as the runtime. A sanitized runtime has
-# none: nurl.sh links that one's programs in its own way.
+# …and the functions of it that a program has in its own code (hot_bodies). A
+# sanitized runtime has none: nurl.sh links that one's programs in its own way.
 rm -f stdlib/runtime.hot.bc
-ONE_PASS_OS=0
-case "$(uname -s)" in Linux|FreeBSD) ONE_PASS_OS=1 ;; esac
-if [ -n "$LTO_FLAG" ] && (( ONE_PASS_OS == 1 && SAN == 0 )); then
-    step "runtime-hot" "$CLANG" -O2 -flto=thin -c stdlib/runtime_hot.c -o stdlib/runtime.hot.bc
-    # (LLVM up to 16 passes them over when the program is IR, and says nothing. Such a
-    # clang gets none, and links programs with the runtime's bitcode.)
-    printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > build/hot_probe.ll
-    if ! "$CLANG" -O3 -Xclang -mlink-builtin-bitcode -Xclang stdlib/runtime.hot.bc $OPAQUE_FLAGS -Wno-override-module \
-            -S build/hot_probe.ll -o build/hot_probe.s 2>/dev/null || grep -q nurl_simd128_native build/hot_probe.s; then
-        rm -f stdlib/runtime.hot.bc
-    fi
-    rm -f build/hot_probe.ll build/hot_probe.s
+if [ -n "$LTO_FLAG" ] && (( HOT_OS == 1 && SAN == 0 )); then
+    step "runtime-hot" hot_bodies stdlib/runtime.hot.bc "$CLANG"
 fi
 
 # CUDA / NVRTC fallback stubs. Plain ELF objects (no LTO) that nurl.sh links
@@ -980,8 +1005,12 @@ if (( RUN_TESTS == 1 )); then
     # heap_rounds: a loop that builds and drops buffers does not buy their
     # memory again each round (AGORA-2003).
     # runtime_baseline: the runtime of a release runs on a processor without AVX.
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + heap between rounds + runtime baseline" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir heap_rounds runtime_baseline
+    # mask_low_bits_ir: a constant mask leaves out the low bits that what it
+    # masks never has (AGORA-2060).
+    # split_edits_ir: an edit changes the part it is in and no other, so nurl.sh
+    # takes the objects of the others out of its cache (AGORA-2124).
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + heap between rounds + runtime baseline + mask low bits IR + edits of a split program" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir heap_rounds runtime_baseline mask_low_bits_ir split_edits_ir
     # Alone, after them: its two threads have to be at the allocator at once,
     # which they seldom are on a machine that all of these keep busy.
     step "blocks freed by another thread" bash compiler/tests/alloc_threads.sh
@@ -1003,6 +1032,12 @@ if (( RUN_TESTS == 0 )); then
     else
         echo "BUILD SUCCESS (tests skipped via --no-tests)"
     fi
+    echo "Build time: $(fmt_dur "$BUILD_SECS")"
+    exit 0
+fi
+
+if (( RUN_CORPUS == 0 )); then
+    echo "BUILD SUCCESS & CHECKS PASSED (the corpus skipped via --no-corpus)"
     echo "Build time: $(fmt_dur "$BUILD_SECS")"
     exit 0
 fi

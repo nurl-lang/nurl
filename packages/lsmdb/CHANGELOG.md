@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.2] — 2026-12-30
+
+### Fixed
+
+- **A flush, and opening a database that has a table, stopped the program** (AGORA-2095): `locked_new: a 'File' crosses between threads with another owner of the same state`. A table's state owns its file alone now.
+
 ## [0.3.1] — 2026-11-11
 
 ### Changed

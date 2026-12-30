@@ -58,14 +58,16 @@ mkdir -p "$OUTDIR/work"
 
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then
-    while IFS= read -r f; do names+=("$(basename "${f%.nu}")"); done \
+    while IFS= read -r f; do f="${f##*/}"; names+=("${f%.nu}"); done \
         < <(find "$TESTS" -maxdepth 1 -name '*.nu' | sort)
 fi
 
+IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | test_order)); unset IFS
+
 # Optional sharding, so CI can spread the corpus over several runners,
 # as run_san_tests.sh does: NOLIBC_SHARD=i/n (1 <= i <= n) keeps every
-# n-th test of the sorted list, starting at the i-th. Round-robin over
-# sorted names keeps the shards close in cost, and the n shards together
+# n-th test of the list, starting at the i-th. Round-robin over
+# test_order's order keeps the shards close in cost, and the n shards together
 # are exactly the unsharded set.
 if [ -n "${NOLIBC_SHARD:-}" ]; then
     if [[ ! "$NOLIBC_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
@@ -73,7 +75,6 @@ if [ -n "${NOLIBC_SHARD:-}" ]; then
         echo "NOLIBC_SHARD must be i/n with 1 <= i <= n (got '$NOLIBC_SHARD')" >&2; exit 2
     fi
     shard_i=${BASH_REMATCH[1]}; shard_n=${BASH_REMATCH[2]}
-    IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
     sharded=()
     for idx in "${!names[@]}"; do
         (( idx % shard_n == shard_i - 1 )) && sharded+=("${names[$idx]}")

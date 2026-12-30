@@ -171,6 +171,13 @@ right = {
     # with "a closure that gave away a value it captured was run again" and reads
     # nothing released; the closure is among the functions that are assumed.
     'closure_local_hands_a_captured_payload_to_a_sink_twice',
+    # The filter is checked code since AGORA-2003: over a call of the predicate it
+    # keeps row numbers and no pointer, asks the table's length after each, and
+    # reads the index afresh, with a bounds check. nurlc refuses the call for the
+    # table that the predicate changes, whatever the filter does with it. The
+    # same loop, sorting the table in each round, runs clean under
+    # AddressSanitizer; one that shortens it stops at the bounds check.
+    'csv_filter_predicate_frees_the_rows_it_walks',
 }
 bad = []
 def error_line(path):
@@ -203,7 +210,7 @@ for f in sorted(os.listdir(src)):
     # (AGORA-1870: one no run enters is no part of what is claimed)
     fns = [x for x in man.get('coverage', {}).get('functions', []) if x['status'] != 'unreached']
     if not hit and man['program']['verdict'] == 'accepted' and fns \
-            and all(x['status'] in ('proved', 'conditional') for x in fns):
+            and all(x['status'] in ('proved', 'conditional') for x in fns) and f[:-3] not in right:
         hit = ['accepted, only library functions assumed']
     # (AGORA-1678: or accepted, and the function nurlc's error is in is
     # translated, neither it nor one around it assumed: a stub it calls says

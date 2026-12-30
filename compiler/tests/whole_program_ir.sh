@@ -17,6 +17,12 @@
 #  declares: one that hands over registers of 32 bytes is marked so because its
 #  caller, compiled for a CPU that has them, looks for them in other places than
 #  it. Such a program answers as the one that was not cut.
+#
+#  A method of a `%Trait` object is called by name where the program makes
+#  objects of four types at most (AGORA-2132): the vtable's address says which.
+#
+#  `inline` before a generic function is said of each of its instances
+#  (AGORA-2131).
 #  Exit 0 iff every assertion holds.
 # ============================================================
 set -u
@@ -86,11 +92,34 @@ if ! grep -q '^define .*@main(' "$WORK/w.ll" || ! grep -q '^define .*@__nurl_fn.
 elif grep -qE '^define .*(noinline| cold) \{' "$WORK/w.ll"; then bad "nothing of it without the option" "$(grep -m1 -E '^define .*(noinline| cold) \{' "$WORK/w.ll")"
 else note "nothing of it without the option" ok; fi
 
+# ── Objects of a few types ──
+(cd "$ROOT" && "$NURLC" compiler/tests/dyn_few_types.nu > "$WORK/d.ll" && "$NURLC" --whole-program compiler/tests/dyn_few_types.nu > "$WORK/dw.ll") 2> "$WORK/w.err" \
+    || { echo "whole_program_ir: compiling dyn_few_types.nu failed:"; cat "$WORK/w.err"; exit 1; }
+body() { sed -n "/^define .*@__dync\.$1(/,/^}/p" "$WORK/dw.ll"; }
+if grep -q '@__dync\.' "$WORK/d.ll"; then bad "a call through the vtable without the option" "$(grep -m1 '@__dync\.' "$WORK/d.ll")"
+else note "a call through the vtable without the option" ok; fi
+if [ "$(body 'Shape\.area' | grep -c ' icmp eq i8\* %vt, ')" = 3 ] && [ "$(body 'Shape\.area' | grep -c ' call i64 @__dynm\.Shape\.')" = 4 ] \
+    && ! body 'Shape\.area' | grep -q ' load '; then note "four types: three questions, four calls by name" ok
+else bad "four types: three questions, four calls by name" "$(body 'Shape\.area' | head -4 | tr '\n' ' ')"; fi
+if [ "$(body 'Lone\.only' | grep -c ' call i8\* @__dynm\.Lone\.Text\.only(')" = 1 ] && ! body 'Lone\.only' | grep -qE ' icmp | load '; then note "one type: the call and nothing else" ok
+else bad "one type: the call and nothing else" "$(body 'Lone\.only' | head -4 | tr '\n' ' ')"; fi
+if body 'Many\.which' | grep -q ' load i8\*, i8\*\* %slot' && body 'Many\.which' | grep -q '^define .* alwaysinline {'; then note "five types: through the vtable" ok
+else bad "five types: through the vtable" "$(body 'Many\.which' | head -4 | tr '\n' ' ')"; fi
+
+# ── `inline` on a generic ──
+(cd "$ROOT" && "$NURLC" compiler/tests/inline_generic.nu) > "$WORK/g.ll" 2> "$WORK/w.err" \
+    || { echo "whole_program_ir: compiling inline_generic.nu failed:"; cat "$WORK/w.err"; exit 1; }
+for f in pick__i64 pick__String twice__i64__i64 sum_by__i64 sum_by__String vec_at_loc__i64 vec_at_loc__String; do
+    grep -qE "^define .*@__nurl_fn\.$f\(.* alwaysinline" "$WORK/g.ll" || bad "each instance of an inline generic is alwaysinline" "$f"
+done
+if grep -qE '^define .*@__nurl_fn\.plain__[A-Za-z0-9]+\(.* alwaysinline' "$WORK/g.ll"; then bad "and none of one without the word" "plain"
+else note "inline on a generic is said of each instance" ok; fi
+
 # ── In parts ──
 (cd "$ROOT" && "$NURLC" --whole-program --split=4 --split-out="$WORK/p" bench/additional/lib.nu) > "$WORK/p.ll" 2> "$WORK/w.err" \
     || { echo "whole_program_ir: compiling in parts failed:"; cat "$WORK/w.err"; exit 1; }
 parts=$(ls "$WORK"/p.[0-9].ll 2>/dev/null | wc -l)
-if [ "$parts" -eq 4 ]; then note "a module of 3 MB comes in four parts" ok; else bad "a module of 3 MB comes in four parts" "$parts"; fi
+if [ "$parts" -eq 5 ]; then note "a module of 3 MB in four parts, and its own" ok; else bad "a module of 3 MB in four parts, and its own" "$parts"; fi
 # (Not F of a pair F and F.ctl: that hands over pointers.)
 cat "$WORK"/p.[0-9].ll | grep '^define ' | grep -oE '@[A-Za-z0-9_.]+\.ctl\(' | sed 's/\.ctl(/(/' | sort -u > "$WORK/pairs"
 cat "$WORK"/p.[0-9].ll | grep '^define .*alwaysinline' | grep -oE '@[A-Za-z0-9_.]+\(' | sort -u | comm -23 - "$WORK/pairs" > "$WORK/inline"

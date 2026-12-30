@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.7] — 2026-12-30
+
+### Performance
+
+- A picture of planes (a JPEG, a video's frame) has its rows made where they belong; each was made beside it and copied: 12 % fewer instructions and 3 to 4 % less time for a baseline JPEG.
+
 ## [0.8.6] — 2026-12-30
 
 ### Performance

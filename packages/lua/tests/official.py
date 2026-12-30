@@ -19,6 +19,10 @@ checkout("true\\n")
 2a = 2
 3
 ]], 1, true))''', "assert(string.find(t, '123\\n', 1, true))"),
+    # The shell's `$!` and the script's first line go into one pipe, and the test
+    # takes the first of them for the process it interrupts.
+    ("main.lua", '''string.format('%s -e "%s" & echo $!', progname, luaprg)''',
+     '''string.format('(sleep 0.5; exec %s -e "%s") & echo $!', progname, luaprg)'''),
     # AGORA-1801: the standard library reports a signal as an exit code of 128
     # and the signal's number.
     ("files.lua", '''    {"exit 129", "exit", 129},

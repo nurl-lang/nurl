@@ -1850,7 +1850,8 @@ then ok "a library function calling another the program takes in is a stub namin
 else bad "a library function calling another taken in: callers translate (AGORA-1187, certify rc $crc, verify rc $vrc)"; tail -4 "$NC/lcall.out"; fi
 # (AGORA-1197) vec_get answers per call (`retdyn`): its element lent, or a
 # `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
-# is on the other calls, and its callers translate. pick's owned answer is a
+# is on the other calls, from inside the elements (AGORA-2101), and its
+# callers translate. pick's owned answer is a
 # fresh String (`retost=1`): read through an owner cell main hands it
 # (A2/DynCell.lean, AGORA-1286); keep hands pick's result back, and the call
 # gets keep's own cell (AGORA-1625). The kernel makes the whole term.
@@ -1861,7 +1862,7 @@ cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/own
 "$C" verify "$NC/owned_or_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/oolpc.vout" 2>&1; nvrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" = 0 ] && [ "$nvrc" = 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
     && grep -q "retdyn=1" "$NC/option_lent_per_call.cert/Program.core" && ! grep -q "retost=" "$NC/option_lent_per_call.cert/Program.core" \
-    && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .view), (0, .self)\]" "$NC/option_lent_per_call.cert/Program.lean" \
+    && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .inner)\]" "$NC/option_lent_per_call.cert/Program.lean" \
     && grep -q "^accepted" "$NC/oolpc.out" && grep -q "term: Cert.elab" "$NC/oolpc.out" \
     && grep -q "((.inout .replace), (.sum .int (.vec .int)))\], resTy := (.vec .int), resOwn := false, lends := \[(0, .view), (0, .self), (2, .inner)\]" "$NC/owned_or_lent_per_call.cert/Program.lean" \
     && python3 - "$NC/option_lent_per_call.cert/manifest.json" "$NC/owned_or_lent_per_call.cert/manifest.json" <<'EOF3'
@@ -6967,7 +6968,108 @@ NU
 if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rz.out" && grep -q "term: Cert.elab" "$UR/rz.out" \
     && [ "$grc" = 0 ] && grep -q "M.safe proved" "$UR/rzg.out" && grep -q "M.leak proved" "$UR/rzg.out" && grep -q "term: Cert.elab" "$UR/rzg.out"; then
     ok "a parameter handed on to an assumed function and to one that grows it under another name"
-else bad "a parameter handed on to one that asks more of it (certify rc $crc, $grc)"; tail -3 "$UR/rz.out" "$UR/rzg.out"; fi
+else bad "a parameter handed on to one that asks more of it (certify rc $crc, $grc)"; tail -n 3 "$UR/rz.out" "$UR/rzg.out"; fi
+
+echo "== 3z8. a number written into a Vec while a slice over it is in use (AGORA-2105)"
+# the write moves no buffer and releases nothing: the slice reads on. (What the
+# rule must not carry over to: C.NumSetWitness, in formal/check.sh.)
+"$C" certify tools/ncore/elab/number_written_under_a_slice.nu --out "$UR/nws.cert" "${CA[@]}" > "$UR/nws.out" 2>&1; crc=$?
+# (and the slice read by its elements, `slice_at` assumed)
+cat > "$UR/nwr.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Row { ( Vec i ) xs i n }
+
+@ first ( Slice i ) s → i { ^ ( slice_at [i] s 0 ) }
+
+@ shift ( Vec i ) d i n → i {
+    : ( Slice i ) s ( slice_from_vec [i] d )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_put [i] d k + ( first s ) k )
+        = k + k 1
+    }
+    ^ ( first s )
+}
+
+@ field inout Row r → i {
+    : ( Slice i ) s ( slice_from_vec [i] . r xs )
+    ( vec_put [i] . r xs 0 7 )
+    ^ ( first s )
+}
+
+@ main → i {
+    : ( Vec i ) d ( vec_new [i] )
+    ( vec_push [i] d 3 )
+    ( vec_push [i] d 4 )
+    ( nurl_println_int ( shift d 2 ) )
+    : ~ Row r @ Row { d 2 }
+    ( nurl_println_int ( field r ) )
+    ^ 0
+}
+NU
+"$C" certify "$UR/nwr.nu" "${CA[@]}" > "$UR/nwr.out" 2>&1; rrc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/nws.out" && grep -q "M.leak proved" "$UR/nws.out" && grep -q "term: Cert.elab" "$UR/nws.out" \
+    && [ "$rrc" = 0 ] && grep -q "^accepted" "$UR/nwr.out" && grep -q "term: Cert.elab" "$UR/nwr.out"; then
+    ok "a number written into a Vec under a slice: proved, and accepted where the elements are read"
+else bad "a number written into a Vec under a slice (certify rc $crc, $rrc)"; tail -n 3 "$UR/nws.out" "$UR/nwr.out"; fi
+
+echo "== 3z9. a part of a parameter handed to one that changes it (AGORA-2101)"
+# an element that vec_get lends lies inside the Vec's elements; a function that
+# hands one on to be changed takes the Vec `inout .drop`, and so do its callers
+cat > "$UR/pth.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ grow ( Vec i ) v i n → v { ( vec_push [i] v n ) }
+
+@ f ( Vec ( Vec i ) ) v → v {
+    ?? ( vec_get [( Vec i )] v 0 ) { T x → { ( grow x 7 ) } F _ → {} }
+}
+
+@ g i n ( Vec ( Vec i ) ) v → v { ? > n 0 { ( f v ) ( g - n 1 v ) } {} }
+
+@ h ( Vec ( Vec i ) ) v → i {
+    ?? ( vec_get [( Vec i )] v 0 ) { T x → { ( vec_push [i] x 8 ) ^ ( vec_len [i] x ) } F _ → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec ( Vec i ) ) v ( vec_new [( Vec i )] )
+    ( vec_push [( Vec i )] v ( vec_new [i] ) )
+    ( g 2 v )
+    ^ - ( h v ) 3
+}
+NU
+"$C" certify "$UR/pth.nu" "${CA[@]}" > "$UR/pth.out" 2>&1; crc=$?
+# (a slice of the element, taken before it is grown and read after: refused)
+cat > "$UR/pthb.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+@ grow ( Vec i ) v i n → v { ( vec_push [i] v n ) }
+
+@ f ( Vec ( Vec i ) ) v → i {
+    ?? ( vec_get [( Vec i )] v 0 ) {
+        T x → {
+            : ( Slice i ) s ( slice_from_vec [i] x )
+            ( grow x 7 )
+            ^ ( slice_at [i] s 0 )
+        }
+        F _ → { ^ 0 }
+    }
+}
+
+@ main → i {
+    : ( Vec ( Vec i ) ) v ( vec_new [( Vec i )] )
+    ( vec_push [( Vec i )] v ( vec_new [i] ) )
+    ^ ( f v )
+}
+NU
+"$C" certify "$UR/pthb.nu" "${CA[@]}" > "$UR/pthb.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/pth.out" && grep -q "term: Cert.elab" "$UR/pth.out" \
+    && [ "$brc" = 3 ] && grep -q "^refused" "$UR/pthb.out"; then
+    ok "a part of a parameter handed to one that changes it: accepted, the term the kernel's; a slice of it read after: refused"
+else bad "a part of a parameter handed to one that changes it (certify rc $crc, the faulty one $brc)"; tail -n 3 "$UR/pth.out" "$UR/pthb.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

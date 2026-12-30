@@ -94,7 +94,8 @@ validate_test_selection() {
             echo "ERROR: unknown or invalid test: $name" >&2
             return 2
         fi
-        mode=$(test_mode "$name")
+    done
+    while read -r name mode; do
         case "$mode" in
             module)
                 if [[ -f "$SCRIPT_DIR/outputs/$name.txt" || -f "$SCRIPT_DIR/outputs-windows/$name.txt" ]]; then
@@ -103,7 +104,7 @@ validate_test_selection() {
             reject|compile|run) ;;
             *) echo "ERROR: invalid test mode for $name: $mode" >&2; return 2 ;;
         esac
-    done
+    done < <(paste -d ' ' <(printf '%s\n' "$@") <(printf '%s\n' "$@" | test_modes))
     printf '%s\n' "$@" | awk 'seen[$0]++ { print "ERROR: duplicate selected test: " $0; bad=1 } END { exit bad }' >&2
 }
 

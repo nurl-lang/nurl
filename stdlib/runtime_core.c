@@ -7170,14 +7170,6 @@ NURL_TLS_FN long long nurl_stash_push(long long kind, void *ctl) {
 void *nurl_stash_pop(long long kind) { (void)kind; return NULL; }
 long long nurl_stash_push(long long kind, void *ctl) { (void)kind; (void)ctl; return 0; }
 #endif
-/* Overlap-safe sibling of nurl_memcpy — use when dst/src can alias
- * (e.g. shifting the tail of a buffer over its head after consuming a
- * prefix). nurl_memcpy stays strict so ASan keeps flagging accidents. */
-void  nurl_memmove(void *dst, const void *src, long long bytes) {
-    if (bytes <= 0) return;
-    memmove(dst, src, (size_t)bytes);
-}
-
 /* Read/write i64 at slot idx in a raw byte buffer (8-byte stride).
  * NULL base returns 0 / no-ops — F-arm payload-undef from `?T` patterns
  * can hand callers a NULL that would otherwise UBSan-trip on
@@ -7189,30 +7181,6 @@ long long nurl_peek(const void *base, long long idx) {
 void nurl_poke(void *base, long long idx, long long val) {
     if (!base) return;
     ((long long*)base)[(size_t)idx] = val;
-}
-
-/* 4-byte-stride typed accessors for packed binary buffers (e.g. the
- * float32 / int32 arrays that GPU kernels, image data, and wire formats
- * use). The 8-byte nurl_peek/poke above can't address a 4-byte array at
- * its natural stride; these can. Pure, dependency-free — they ship to
- * every target (no GPU required). i32 reads sign-extend; f32 round-trips
- * through the platform float so NURL's `f` (double) sees the widened
- * value and stores narrow it back. NULL base is a safe no-op / 0. */
-int  nurl_peek_i32(const void *base, long long idx) {
-    if (!base) return 0;
-    return ((const int*)base)[(size_t)idx];
-}
-void nurl_poke_i32(void *base, long long idx, int val) {
-    if (!base) return;
-    ((int*)base)[(size_t)idx] = val;
-}
-double nurl_peek_f32(const void *base, long long idx) {
-    if (!base) return 0.0;
-    return (double)((const float*)base)[(size_t)idx];
-}
-void nurl_poke_f32(void *base, long long idx, double val) {
-    if (!base) return;
-    ((float*)base)[(size_t)idx] = (float)val;
 }
 
 /* High 64 bits of the unsigned 128-bit product a·b. The low half is
@@ -13006,95 +12974,6 @@ long long nurl_wait_term_sig(long long status) {
 #endif
 }
 
-/* Atomic refcount primitives over a heap-resident i64 for Arc[T].
- *   _inc returns the OLD value; _dec_fetch returns the NEW value
- *   (Arc's free path needs post-decrement == 0). All SEQ_CST. */
-long long nurl_atomic_i64_inc(void *p) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)p, 1);
-#else
-    return __atomic_fetch_add((long long*)p, 1, __ATOMIC_SEQ_CST);
-#endif
-}
-
-long long nurl_atomic_i64_dec_fetch(void *p) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)p, -1) - 1;
-#else
-    return __atomic_sub_fetch((long long*)p, 1, __ATOMIC_SEQ_CST);
-#endif
-}
-
-/* Arc's two words (stdlib/std/arc.nu: [count][weak][value]).
- *
- * `count` is the strong handles. `weak` is the Weak handles plus one held
- * by the strong handles together, with one bit beside the number:
- * NURL_ARC_MADE, "a Weak was made of this block, ever". arc_downgrade sets
- * it in the same compare-and-swap that counts its Weak, and nothing
- * clears it.
- *
- * That bit is what lets the last drop of a block skip the locked
- * read-modify-writes. A releasing owner reads the count, then the weak
- * word. A count of 1: it is the only strong handle now. A weak word of
- * exactly 1 after that: no Weak was ever made, so none existed at the
- * load of the count, none could upgrade since, and only an owner makes a
- * Weak or another owner, which the reader alone is. Nothing can appear
- * after the load of the weak word either: the block is its to free.
- *
- * Without the bit the two loads cannot say that, in either order
- * (AGORA-1065). `weak` first, then the count: another owner downgrades and
- * drops its strong handle between them, and both read 1 under a live
- * Weak. The count first: a Weak upgrades and is dropped between them, and
- * both read 1 under a live strong handle. In both the block was freed
- * under a handle.
- *
- * Every access to the two words is one seq_cst operation, the loads too
- * (the same instruction as an acquire load on x86-64 and AArch64), so the
- * runs of this code are the interleavings of these operations. That is
- * the machine formal/B/ArcSteps.lean proves: `arc_sole` for the two loads
- * below, no access to a freed block, one drop, one free. */
-#define NURL_ARC_MADE 0x4000000000000000LL
-
-/* (the builtin on every target, Windows too: a seq_cst load is a plain
- * load instruction there, where the Interlocked spelling of one is a
- * locked compare-and-swap and a volatile read is ordered by nothing) */
-static inline long long nurl__arc_load(long long *c) {
-    return __atomic_load_n(c, __ATOMIC_SEQ_CST);
-}
-
-long long nurl_arc_share(void *p) {
-    if (!p) return 0;
-    long long *c = (long long *)p;
-    /* (always the locked add: a share can be asked of a borrow — see
-     * nurl_rc_share) */
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, 1);
-#else
-    return __atomic_fetch_add(c, 1, __ATOMIC_SEQ_CST);
-#endif
-}
-
-/* 0: other owners remain. 1: the caller was the last strong owner — the
- * value goes, and the strong handles' weak share with it
- * (nurl_arc_weak_release). 2: it was the only owner and no Weak was ever
- * made — the value goes and the block is its to free outright. */
-long long nurl_arc_release(void *p) {
-    if (!p) return 0;
-    long long *c = (long long *)p;
-    /* (the weak word is looked at first as well: a block a Weak was made of
-     * never takes the shortcut, and is then not asked for its count — a
-     * load of the count right behind this thread's own clone or upgrade
-     * waits for that locked write. The decision is the two loads after it.) */
-    if (nurl__arc_load(c + 1) == 1 && nurl__arc_load(c) == 1 && nurl__arc_load(c + 1) == 1) return 2;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)c, -1) == 1;
-#else
-    return __atomic_sub_fetch(c, 1, __ATOMIC_SEQ_CST) <= 0;
-#endif
-}
-
 /* arc_downgrade: one more in `weak`, and the bit, in one compare-and-swap
  * (a round that loses to another thread's change of the word tries again
  * on what it found). */
@@ -13154,79 +13033,6 @@ long long nurl_once_slot(long long id, long long candidate) {
 #endif
 }
 
-/* A Weak's upgrade (stdlib/std/arc.nu): one more strong owner, but only
- * while there is still one — 1 when the count went up, 0 when it was zero. */
-long long nurl_atomic_i64_inc_if_live(void *p) {
-    if (!p) return 0;
-#ifdef _WIN32
-    LONG64 cur = InterlockedCompareExchange64((volatile LONG64*)p, 0, 0);
-    while (cur > 0) {
-        LONG64 seen = InterlockedCompareExchange64((volatile LONG64*)p, cur + 1, cur);
-        if (seen == cur) return 1;
-        cur = seen;
-    }
-    return 0;
-#else
-    long long cur = __atomic_load_n((long long*)p, __ATOMIC_SEQ_CST);
-    while (cur > 0) {
-        if (__atomic_compare_exchange_n((long long*)p, &cur, cur + 1, 0,
-                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return 1;
-    }
-    return 0;
-#endif
-}
-
-long long nurl_atomic_i64_load(void *p) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedCompareExchange64((volatile LONG64*)p, 0, 0);
-#else
-    long long v;
-    __atomic_load((long long*)p, &v, __ATOMIC_SEQ_CST);
-    return v;
-#endif
-}
-
-/* The read-modify-write half of stdlib/std/atomic.nu's `Atomic`: a counter
- * any number of threads change at once (transaction ids, log sequence
- * numbers, pin counts). All SEQ_CST. _fetch_add, _swap and _fetch_max
- * return the value BEFORE the operation; _cas returns the value it found,
- * which equals `expect` exactly when it stored `desired`. */
-void nurl_atomic_i64_store(void *p, long long v) {
-    if (!p) return;
-#ifdef _WIN32
-    (void)InterlockedExchange64((volatile LONG64*)p, (LONG64)v);
-#else
-    __atomic_store_n((long long*)p, v, __ATOMIC_SEQ_CST);
-#endif
-}
-/* A double kept in a word that several threads change (stdlib/std/metric.nu's
- * sums, smallest and greatest values). Relaxed: a reader takes each word for
- * what it is, and no other memory hangs on it. */
-static double nurl__f64_of(long long w) { double x; memcpy(&x, &w, sizeof x); return x; }
-static long long nurl__word_of(double x) { long long w; memcpy(&w, &x, sizeof w); return w; }
-void nurl_atomic_f64_add(void *p, double x) {
-    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
-    while (!__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(nurl__f64_of(was) + x), 1,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-}
-void nurl_atomic_f64_min(void *p, double x) {
-    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
-    while (x < nurl__f64_of(was) &&
-           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-}
-void nurl_atomic_f64_max(void *p, double x) {
-    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
-    while (x > nurl__f64_of(was) &&
-           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-}
-
-/* The `bytes` bytes at `p` will be written soon (core/vec.nu:
- * _vec_prefetch_end). */
-void nurl_prefetch_write(void *p, long long bytes) {
-    for (long long k = 0; k < bytes; k += 64) __builtin_prefetch((char *)p + k, 1, 3);
-}
-
 /* A small number for the running thread, 0 for the first that asks, 1 for the
  * next: which of several copies of a thing it uses (std/thread.nu:
  * thread_ordinal). */
@@ -13239,86 +13045,6 @@ NURL_TLS_FN long long nurl_thread_ordinal(void) {
     if (__builtin_expect(mine < 0, 0)) mine = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
     return mine;
 #endif
-}
-
-/* The store that lets a word's lock go (stdlib/std/span_data.nu): what was
- * written before it is seen by whoever then reads `v` there. It says no more,
- * so on x86-64 it is a plain store and not a locked exchange. */
-void nurl_atomic_i64_store_release(void *p, long long v) {
-    if (p) __atomic_store_n((long long*)p, v, __ATOMIC_RELEASE);
-}
-
-long long nurl_atomic_i64_fetch_add(void *p, long long d) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedExchangeAdd64((volatile LONG64*)p, (LONG64)d);
-#else
-    return __atomic_fetch_add((long long*)p, d, __ATOMIC_SEQ_CST);
-#endif
-}
-
-long long nurl_atomic_i64_swap(void *p, long long v) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedExchange64((volatile LONG64*)p, (LONG64)v);
-#else
-    return __atomic_exchange_n((long long*)p, v, __ATOMIC_SEQ_CST);
-#endif
-}
-
-long long nurl_atomic_i64_cas(void *p, long long expect, long long desired) {
-    if (!p) return 0;
-#ifdef _WIN32
-    return (long long)InterlockedCompareExchange64((volatile LONG64*)p, (LONG64)desired, (LONG64)expect);
-#else
-    __atomic_compare_exchange_n((long long*)p, &expect, desired, 0,
-                                __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return expect;   /* unchanged on success; what was there on failure */
-#endif
-}
-
-long long nurl_atomic_i64_fetch_max(void *p, long long v) {
-    if (!p) return 0;
-#ifdef _WIN32
-    LONG64 cur = InterlockedCompareExchange64((volatile LONG64*)p, 0, 0);
-    while (cur < v) {
-        LONG64 seen = InterlockedCompareExchange64((volatile LONG64*)p, (LONG64)v, cur);
-        if (seen == cur) break;
-        cur = seen;
-    }
-    return (long long)cur;
-#else
-    long long cur = __atomic_load_n((long long*)p, __ATOMIC_SEQ_CST);
-    while (cur < v &&
-           !__atomic_compare_exchange_n((long long*)p, &cur, v, 0,
-                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
-    return cur;
-#endif
-}
-
-
-/* ── §11  Math — IEEE-754 bit access + macro wrappers ──────────── */
-
-/* IEEE-754 bit-pun helpers for stdlib/ext/msgpack.nu's float wire codec.
- * NURL's `#` cast does numeric conversion (fptosi/sitofp); these
- * reinterpret bits via memcpy — strict-aliasing-safe. */
-long long nurl_f64_bits(double x) {
-    long long bits;
-    memcpy(&bits, &x, 8);
-    return bits;
-}
-
-double nurl_f64_from_bits(long long bits) {
-    double x;
-    memcpy(&x, &bits, 8);
-    return x;
-}
-
-double nurl_f32_from_bits(long long bits) {
-    unsigned int u = (unsigned int)bits;
-    float f;
-    memcpy(&f, &u, 4);
-    return (double)f;
 }
 
 /* ── §13  Directory iterator (opaque DIR* / WIN32_FIND_DATAA) ──── */

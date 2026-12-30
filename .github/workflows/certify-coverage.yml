@@ -29,18 +29,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # The tests run apart: some take 10 GB, so coverage.sh runs them one at a
-    # time, and all four corpora in a row would not fit the limit.
+    # time. The packages, too: all corpora in a row would not fit the limit.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {part: rest, corpora: certify holes examples packages}
+          - {part: rest, corpora: certify holes examples}
+          - {part: packages, corpora: packages}
           - {part: tests, corpora: tests}
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # A program's check can outgrow the machine (16 GB). Within the limit the
+      # kernel ends that check; without one the runner went too, with the table.
+      options: --memory 13g --memory-swap 13g
     steps:
       - uses: actions/checkout@v7
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
@@ -84,6 +88,7 @@ jobs:
         if: ${{ matrix.part == 'rest' && !cancelled() }}
         run: python3 tools/ncore/sumcmp.py
       - name: Coverage
+        if: ${{ !cancelled() }}
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           COV_OUT: ${{ github.workspace }}/build/coverage
@@ -132,3 +137,25 @@ jobs:
           path: build/nurl-cert-self.cert
           retention-days: 30
           if-no-files-found: error
+
+  # F.model with its equations for every argument, which certify.yml leaves out:
+  # they are reported, not gated, and five of them run to any limit.
+  equations:
+    name: F.model's equations for every argument
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/certify-setup
+      - name: F.model over the certify corpus, with the equations
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          FMODEL_TIMEOUT: "120"
+          FMODEL_EQ_TIMEOUT: "300"
+        shell: bash
+        run: tools/ncore/fmodel.sh | tee -a "$GITHUB_STEP_SUMMARY"

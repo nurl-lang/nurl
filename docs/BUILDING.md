@@ -104,6 +104,7 @@ on failure. All artefacts land under `build/`.
 | Flag | Effect |
 |---|---|
 | `--no-tests` | Skip step 7. The fixed point still has to hold. |
+| `--no-corpus` | Of step 7, run the checks beside the corpus only. |
 | `--quick` | Link stage 1 from parallel parts, `-O2`, and keep it once the fixed point holds. The build is about three times as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
 | `--san` | Build with sanitizers ([Sanitizer coverage](#sanitizer-coverage)); runs no tests. |
 | `--refresh-bootstrap` | Refresh the committed snapshot first ([Bootstrap chain](#bootstrap-chain)). |
@@ -223,7 +224,7 @@ or for linking a NURL object into a C program by hand.
 
 ## One pass
 
-On Linux and FreeBSD with clang, `nurl.sh` compiles a program once, to machine code, and
+On Linux, with clang and with the bundled zig, and on FreeBSD `nurl.sh` compiles a program once, to machine code, and
 links it with the runtime's machine code. No LLVM runs in the linker, so
 nothing is optimised twice, and the 650 KB of the runtime's bitcode are not
 read for the few functions a program needs of it. What a link-time
@@ -236,6 +237,11 @@ optimisation would add is there without one:
   nothing calls any more. A function of 200 lines of IR and more
   that has a loop and is called in none is `noinline`: its call costs nothing
   beside its body, with all of which its caller would be optimised again.
+- **A trait object's method is called by name** where the program makes objects
+  of that trait of four types at most. `( dyn Trait v )` is the one place that
+  makes one, so `nurlc` knows them all at the end. The call compares the vtable's
+  address with each instead of loading the method from it, and LLVM may put the
+  method in its place. With one type nothing is left to ask.
 - **The runtime's short functions are inlined.** An allocation that a
   freelist answers, a reference count, the release of a buffer and the
   questions about the CPU stand in `stdlib/runtime_hot.h`. `build.sh`
@@ -258,7 +264,7 @@ clang -Wl,--gc-sections myprogram.o stdlib/runtime.native.o -lm -lpthread -o myp
 The object is kept in the cache (`objs/`, below) under the bytes it was made
 of, so building again what did not change is a link. `NURL_LTO=thin` links
 bitcode instead, the runtime's too, and optimises there once more. `--debug`,
-`--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
+`--coverage`, `--certify`, `NURL_SAN`, macOS and Windows go their own
 ways.
 
 ### The compiler that is shipped
@@ -295,6 +301,12 @@ link joins them:
 - What a part has to itself is `internal` in it.
 - `nurlc` cuts the module near where the parts would be of one size, at the place
   that has the fewest calls across it.
+- The program's own file, with the instances of generics that it asks for, is one
+  more part, if it is no larger than the others.
+- A part says what its own code names and nothing else, so an edit changes the
+  part it is in, and the objects of all others come out of [the
+  cache](#the-caches). On four cores `examples/http_basic.nu` is built in 7 s, and
+  in 1.5 with another text in `main`; `packages/nurl-cert` in 42 s and 9.
 
 A program in parts runs as fast as one compiled whole (the rows of
 `bench/additional`: 1 % apart, less than their own spread) and is up to a tenth
@@ -311,10 +323,10 @@ Controls:
 | | |
 |---|---|
 | `NURL_SPLIT=0` | Never split: the smallest file. |
-| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
-| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
+| `NURL_SPLIT=N` | At most `N` parts, and the one of the program's own file (default: one per core, capped at 16). |
+| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be, but for that one, for a program of any size (default: 163840 in one pass, for a program of 409600 and more; 131072 with ThinLTO). |
 
-`nurlc` splits only as far as it can keep every part above the floor: a small
+`nurlc` splits only as far as it can keep every such part above the floor: a small
 module cut into parts runs measurably slower.
 
 Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,
@@ -324,7 +336,7 @@ with `--g`, because DWARF is a per-module metadata graph that a function's
 
 How the module is divided:
 
-- A function goes to one part. The other parts declare it.
+- A function goes to one part. The other parts that call it declare it.
 - A small function (up to 1600 bytes of IR) is also copied as `linkonce_odr`
   into each part that calls it, with its own small callees. ThinLTO's import
   cannot stand in for the copy: it maps an imported function's struct types
@@ -334,15 +346,18 @@ How the module is divided:
 - A `simd` function (spec §3.3b) stays in one part with its dispatcher, both
   clones and everything they call, because its callees must be inlined into
   the wide clone and vectorised there.
-- `private` globals follow the functions that name them. Module-level
-  globals are defined in part 0 and declared `external` in the rest. A
-  `linkonce_odr` global is replicated, because part 0 may discard one that
-  its own code does not use.
+- Everything else is in a part because something there names it: the types, the
+  `declare`s, the `private` globals and the `linkonce_odr` definitions, a copy in
+  each part that asks for them. A module-level global is defined in the first part
+  that names it and `external` in the others.
+- A private name that ends in a number (`@.str.7`) is counted in its part.
 
 A reference that lands in the wrong part is an unparseable module or an
 undefined symbol, never a silently wrong binary.
 `compiler/tests/split_equivalence.sh` rebuilds a varied corpus both ways in
-every `./build.sh` that runs the tests, and compares the programs.
+every `./build.sh` that runs the tests, and compares the programs;
+`compiler/tests/split_edits_ir.sh` edits a program and counts the parts that
+differ.
 
 Windows (`nurl.bat`) links a single module.
 
@@ -351,7 +366,7 @@ Windows (`nurl.bat`) links a single module.
 On native Linux, `nurl.sh` keeps caches under `~/.cache/nurl`, so a rebuild
 repeats only the work an edit touched:
 
-1. **The compile** (`objs/`). The object is keyed by the IR bytes and the
+1. **The compile** (`objs/`). The object is keyed by a SHA-256 of the IR and the
    flags, so a program or a part that an edit did not touch is a file copy. Entries
    unused for two weeks go, and the size is capped at `$NURL_OBJ_CACHE_MB`
    (default 2048), least recently used first, checked at most once an hour.
@@ -387,8 +402,8 @@ Controls:
 | `NURL_CACHE_DIR=DIR` | Move the caches (default `$XDG_CACHE_HOME/nurl`). |
 | `NURL_OBJ_CACHE_MB=N` | Cap the object cache at N MB (default 2048). |
 
-The caches apply to native Linux builds with clang.
-Builds through `zig cc` on Linux link with ThinLTO too, without the cache;
+The caches apply to native Linux builds. A thin link through `zig cc` goes
+without its cache of code generation, for which zig has no option;
 macOS builds link with plain `-flto`; Windows builds link without LTO.
 
 ## Debugging with `gdb` / `lldb` (DWARF)
@@ -602,6 +617,11 @@ jobs share a `--san` one, and `certify.yml`'s Linux jobs one with `nurl-cert`.
 It names the tree it was built from, and a job of another tree refuses it. A new
 job takes it with `needs: toolchain` and `uses: ./.github/actions/toolchain`.
 
+**The unikernel jobs** run in the queue, and with `ci:full`, for a change of
+what they test: `unikernel/`, `compiler/`, `stdlib/`, `nurl.sh`, `build.sh`,
+`tools/nurlpkg/` and the packages the guest runs (`swarm-mcp`, `nwasm`,
+`wasmbuilder`). `unikernel gate` sums them up.
+
 **The merge queue.** The queue tests `main` plus the queued pull requests as
 one commit, merges exactly that commit (one squash per pull request), and
 splits a failing group to find the one that broke it. A pull request that
@@ -611,6 +631,14 @@ The push to `main` that lands a queued commit runs no `ci.yml` jobs, and
 `release.yml` accepts the queue's run for it. A push that did not come
 through the queue runs everything. The first job of each new group's run
 cancels the runs of groups the queue has dropped.
+
+**A group that its pull request has tested.** When `main` has not moved since
+a pull request's own run, the queue's group for it is the same files on the
+same base. The jobs that both runs have (the build, the corpus, the gates and
+all of `certify.yml`) are then not done again; the queue runs its own part: FreeBSD,
+Windows, the sanitizers, the unikernel and the failure controls. A run that passed leaves
+an artifact named after the two trees, and `tools/ci_tested.py` answers yes only
+for that name, that pull request's present head and a run that passed as a whole.
 
 **The proof and the certificates.** `formal.yml` and `certify.yml` start for
 every pull request and every queue group. Their first job reads the diff
@@ -629,6 +657,8 @@ that the queue proved or certified runs neither again.
 `.github/actions/certify-setup` and takes a part: the selftest in two jobs
 (`CERT_PART=A`, and `B` beside `C`, of `nurl-cert_test.sh`), the parity checks, elab in
 Lean (`tools/ncore/elab_parity.sh`) and F.model (`tools/ncore/fmodel.sh`).
+A change of `formal/`'s modules builds them in a job of their own, once for
+all of these; any other change finds main's build in the cache.
 Each runs its Lean checks `JOBS` at a time (default `nproc`). nurl-cert's own
 certificate is made every night (`certify-coverage.yml`). `fmodel.sh` caps each Lean run at
 `FMODEL_MEM` MB and runs one that goes past the cap again, alone and
@@ -675,7 +705,7 @@ body, one entry per undone commit.
 | MCP servers from the checkout | `packages/nurl-mcp/tests/stdio_test.sh` (nurl-mcp built from the tree and driven over stdio as an agent drives it) and `nurlapi/e2e_local.sh --native-only` (the playground server against the checkout's toolchain: native builds, the diagnostics contract, the MCP surface) |
 | `nurlfmt --check` | the whole tree is in canonical format (no drift) |
 | HTTP leak + HTTP/2 & HTTP/3 conformance | `tools/leakcheck/run.sh`, `tools/h2spec_gate.sh` (h2spec), and `tools/h3spec_gate.sh` (49/49 h3spec over QUIC) |
-| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in two jobs, the corpus in five parallel shards via `NURL_SAN_SHARD=i/n`) |
+| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in two jobs, the corpus in six parallel shards via `NURL_SAN_SHARD=i/n`) |
 | ThreadSanitizer | `tools/tsan_gate.sh` — programs with threads and fibers, after a control program whose race must be reported |
 | FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) |
 | unikernel: the corpus with no libc (three shards) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |

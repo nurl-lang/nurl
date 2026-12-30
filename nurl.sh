@@ -428,7 +428,7 @@ if [ "$SPLIT_N" -lt 2 ]; then SPLIT_N=0; fi
 # functions that it calls of another.
 #
 # Not for what needs its own way: a sanitizer, -g, --coverage, a certificate
-# (which records its commands), another -O, NURL_LTO, and zig cc. Asked for here,
+# (which records its commands), another -O and NURL_LTO. Asked for here,
 # before nurlc runs; what the runtime has for it is looked at below.
 ONE_PASS=0
 case "${CLI_OPT:-${NURL_OPT:--O2}}" in
@@ -436,8 +436,7 @@ case "${CLI_OPT:-${NURL_OPT:--O2}}" in
         _os="$(uname -s)"
         if { [ "$_os" = Linux ] || [ "$_os" = FreeBSD ]; } && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
            && [ "$DEBUG_INFO" -eq 0 ] && [ "$COVERAGE" -eq 0 ] && [ "$CERTIFY" -eq 0 ] \
-           && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ] \
-           && [ ! -x "${NURL_ZIG:-$SCRIPT_DIR/zig/zig}" ]; then
+           && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ]; then
             ONE_PASS=1
         fi ;;
 esac
@@ -803,7 +802,12 @@ esac
 # still make a call to them while it links (nurl_zalloc,
 # stdlib/runtime_core.c).
 LINK_LEAN="-Wl,--as-needed -Wl,--gc-sections"
-case "$(uname -s)" in Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;; esac
+# (zig writes two hash tables of the dynamic symbols unless told; every
+# glibc and musl of today reads the GNU one.)
+case "$(uname -s)" in
+    Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;;
+    Linux) if [ "$USING_ZIG" = "1" ]; then LINK_LEAN="$LINK_LEAN -Wl,--hash-style=gnu"; fi ;;
+esac
 if grep -qE '@nurl_canvas_[a-z_]+' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
@@ -1184,6 +1188,8 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             echo "[runtime] building a runtime for $PROBED_CC_ID"
             # The same bitcode flavour build.sh gives runtime.o on this OS.
             _rt_lto="-flto"; [ "$(uname -s)" = "Linux" ] && _rt_lto="-flto=thin"
+            # (zig compiles for a shared library unasked; build.sh)
+            [ "$USING_ZIG" = "1" ] && _rt_lto="$_rt_lto -Xclang -pic-is-pie"
             mkdir -p "$_rt_dir"
             # (-g0: zig writes debug information unasked; build.sh)
             # shellcheck disable=SC2046
@@ -1200,15 +1206,16 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             # Its machine code and the bodies to inline, as build.sh makes them,
             # and as there none for a compiler that would pass them over.
             _rt_b="${_rt_own%.o}"
+            _rt_pie=""; [ "$USING_ZIG" = "1" ] && _rt_pie="-Xclang -pic-is-pie"
             printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > "$_rt_b.probe.$$.ll"
             # shellcheck disable=SC2046,SC2086
-            if cc_run -O2 -g0 -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
+            if cc_run -O2 -g0 $_rt_pie -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
                     -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_b.native.o.$$" \
-               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
+               && cc_run -O2 -g0 $_rt_pie -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
                 # (That it passes them over is remembered; that one of the two
                 # did not compile is not, and the next build tries again.)
                 # shellcheck disable=SC2086
-                if cc_run -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
+                if cc_run -O3 -Xclang -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
                         -S "$_rt_b.probe.$$.ll" -o "$_rt_b.probe.$$.s" \
                    && ! grep -q nurl_simd128_native "$_rt_b.probe.$$.s"; then
                     mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
@@ -1330,6 +1337,8 @@ fi
 # module that only the compiler sees ($LLFILE stays what nurlc wrote).
 # A function with features of its own and no CPU (`+neon,+aes`) gets the
 # CPU and its features in front of them; one with a CPU keeps it.
+#
+# (One pass needs none of it: there the CPU is told to the compiler itself.)
 ZIG_STAMP=0
 if [ "$USING_ZIG" = "1" ] && [ -n "$LTO_FLAG" ] && [ -n "$ZIG_CPU" ]; then ZIG_STAMP=1; fi
 zig_stamp() { # <src.ll> <out.ll>
@@ -1344,14 +1353,16 @@ zig_stamp() { # <src.ll> <out.ll>
 # program. It ran on every build even when nurlc had just emitted
 # byte-identical IR (a rebuild after no edit, a CI re-run, an unchanged
 # split part). Its output is a pure function of the IR bytes and the flags,
-# so it is cached: the key is cksum(.ll) + the compile flags + the toolchain
-# (the probe-cache key already hashes the compiler binary's
+# so it is cached: the key is a SHA-256 of the .ll, the compile flags and the
+# toolchain (the probe-cache key already hashes the compiler binary's
 # path/size/mtime). A hit is a file copy; a miss compiles and populates.
+# (No shorter key: cksum's 32 bits gave two of 91 000 small programs one object,
+# the first one's. Where there is no sha256sum, nothing is kept.)
 # Entries untouched for two weeks are pruned on the way in. Only on native
 # Linux, with NURL_CACHE not 0, and never in coverage mode, whose
 # instrumentation flags would otherwise need to join the key.
 OBJ_CACHE_DIR=""
-if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; then
+if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ] && command -v sha256sum >/dev/null 2>&1; then
     OBJ_CACHE_DIR="${NURL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nurl}/objs"
     mkdir -p "$OBJ_CACHE_DIR" 2>/dev/null || OBJ_CACHE_DIR=""
     if [ -n "$OBJ_CACHE_DIR" ]; then
@@ -1375,28 +1386,21 @@ if [ -n "$LTO_CACHED" ] && [ -z "$COVERAGE_FLAGS" ] && [ -n "$PROBE_CACHE" ]; th
         fi
     fi
 fi
-# cc_c <src.ll> <out.o> — one module: to thin bitcode, or in one pass to machine
-# code. (-O3 there, as the thin link's code generation is; each function on a
-# 64-byte line for the reason given above.)
-# (A part of a split program keeps what other parts may name: each global in a
-# section of its own, so that the link drops those that none does.)
-PART_FLAGS=""
-if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -gt 0 ]; then PART_FLAGS="-fdata-sections"; fi
+# cc_c <src.ll> <out.o> — one module, with $CC_FLAGS (below).
 cc_c() {
     if [ "$ONE_PASS" -eq 1 ]; then
         # shellcheck disable=SC2086
-        cc_run -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
-            $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+        cc_run $CC_FLAGS -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" $QUIET_FLAGS -c "$1" -o "$2"
     else
         # shellcheck disable=SC2086
-        cc_run $OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
+        cc_run $CC_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
     fi
 }
-# cc_c_cached <src.ll> <out.o> — the same through the cache. What the flags are
-# is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
+# cc_c_cached <src.ll> <out.o> — the same through the cache. $CC_FLAGS are part of
+# the key, and in one pass the bodies that are linked in.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one1$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { sha256sum < "$1"; [ "$ONE_PASS" -eq 1 ] && sha256sum < "$RUNTIME_HOT"; echo "$CC_FLAGS ${PROBE_CACHE##*.}"; } | sha256sum | cut -d' ' -f1)"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true
@@ -1442,6 +1446,17 @@ fi
 # `-l` libraries to govern them.
 ZIG_OPT_FIX=""
 [ "$USING_ZIG" = "1" ] && ZIG_OPT_FIX="-Xclang $OPT"
+# What a module is compiled with (cc_c): to thin bitcode, or in one pass to machine
+# code. (-O3 there, as the thin link's code generation is; each function on a
+# 64-byte line for the reason given above.)
+# (A part of a split program keeps what other parts may name: each global in a
+# section of its own, so that the link drops those that none does.)
+# (-Xclang -O3: zig drops the -O of an IR input, see ZIG_BIN above.)
+CC_FLAGS="$OPT $ZIG_OPT_FIX -flto=thin $OPAQUE_FLAGS"
+if [ "$ONE_PASS" -eq 1 ]; then
+    CC_FLAGS="-O3 -Xclang -O3 -ffunction-sections -mllvm -align-all-functions=6 $OPAQUE_FLAGS"
+    if [ "$SPLIT_N" -gt 0 ]; then CC_FLAGS="$CC_FLAGS -fdata-sections"; fi
+fi
 CERT_OBJ=""
 CERT_CC_BASE=""
 CERT_CC_FLAGS=""
