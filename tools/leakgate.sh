@@ -68,10 +68,8 @@ if [ "$( { nm -D "$NURLC" 2>/dev/null; nm "$NURLC" 2>/dev/null; } | grep -c "asa
     exit 2
 fi
 
-ir="$(mktemp)"
-err="$(mktemp)"
-parts="$(mktemp -d)"
-trap 'rm -f "$ir" "$err"; rm -rf "$parts"' EXIT
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 # One instrumented self-compile, plus whatever extra flags the caller
 # wants exercised. Every mode nurlc can emit in allocates differently,
@@ -133,8 +131,10 @@ run_gate() {  # run_gate <label> [nurlc flags...]
     echo "leakgate: OK — zero leaks, ${ir_bytes} bytes of IR emitted ($label)"
 }
 
-for SRC in "${sources[@]}"; do
-run_gate "one module" || exit 1
+one_module() {  # one_module INDEX SOURCE
+    SRC="$2" ir="$work/$1.ir" err="$work/$1.err"
+    run_gate "one module"
+}
 
 # The partitioned emitter (--split) is a whole second set of allocations —
 # two index arrays, a symbol table, a filename per part, a FILE* per part —
@@ -144,13 +144,32 @@ run_gate "one module" || exit 1
 # exactly the shape of "nothing in CI was looking" that this gate exists to
 # fix. --split-min=1 defeats the size floor so the path runs regardless of
 # how big the module happens to be.
-rm -f "$parts"/p.[0-9]*.ll
-run_gate "instrumented partitioned (--split)" --sanitize-address --split=4 --split-min=1 --split-out="$parts/p" || exit 1
+partitioned() {  # partitioned INDEX SOURCE
+    SRC="$2" ir="$work/$1.split.ir" err="$work/$1.split.err"
+    local parts="$work/$1.parts" emitted
+    mkdir "$parts"
+    run_gate "instrumented partitioned (--split)" --sanitize-address --split=4 --split-min=1 --split-out="$parts/p" || return 1
+    emitted="$(ls "$parts"/p.[0-9]*.ll 2>/dev/null | wc -l)"
+    if [ "$emitted" -lt 2 ]; then
+        echo "leakgate: FAIL — --split emitted $emitted part(s); the partitioned path did not run." >&2
+        return 1
+    fi
+    echo "leakgate: OK — both emission modes clean ($emitted parts written)"
+}
 
-emitted="$(ls "$parts"/p.[0-9]*.ll 2>/dev/null | wc -l)"
-if [ "$emitted" -lt 2 ]; then
-    echo "leakgate: FAIL — --split emitted $emitted part(s); the partitioned path did not run." >&2
-    exit 1
-fi
-echo "leakgate: OK — both emission modes clean ($emitted parts written)"
+# Each compile is a process of its own that shares nothing with the others, so
+# they run side by side (the compiler's own source, twice, is nearly all of the
+# work), and their reports are printed in the order of the sources.
+pids=()
+for i in "${!sources[@]}"; do
+    one_module "$i" "${sources[$i]}" > "$work/$i.log" 2>&1 & pids+=("$!")
+    partitioned "$i" "${sources[$i]}" > "$work/$i.split.log" 2>&1 & pids+=("$!")
 done
+failed=0
+for i in "${!sources[@]}"; do
+    wait "${pids[$((2 * i))]}" || failed=1
+    cat "$work/$i.log"
+    wait "${pids[$((2 * i + 1))]}" || failed=1
+    cat "$work/$i.split.log"
+done
+exit "$failed"

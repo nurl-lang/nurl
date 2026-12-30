@@ -126,12 +126,38 @@ $ `join.nu`
 // A rate as it is written, `25` or `24000/1001`: which part of it, 0 or 1; 0
 // where there is no such number.
 @ __vc_rate s text i part → i {
-    : i n ( nurl_str_len text )
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
     : ~ i at 0
-    ~ & < at n != 47 ( nurl_str_get text at ) { = at + at 1 }
-    ? == part 0 { ^ ( nurl_str_to_int ( nurl_str_slice text 0 at ) ) } {}
-    ? == at n { ^ 1 } {}
-    ^ ( nurl_str_to_int ( nurl_str_slice text + at 1 - - n at 1 ) )
+    ~ & < at n != 47 ( slice_byte t at ) { = at + at 1 }
+    ? < at n {
+        : i a ( __vc_whole ( slice_window [u] t 0 at ) )
+        : i b ( __vc_whole ( slice_window [u] t + at 1 - - n at 1 ) )
+        ^ ? | < a 1 < b 1 0 ? == part 0 a b
+    } {}
+    : i whole ( __vc_whole t )
+    ? > whole 0 { ^ ? == part 0 whole 1 } {}
+    : f x ?? ( float_parse_slice t ) { T v → v F _ → 0.0 }
+    ? & > x 0.0005 < x 100000.0 {} { ^ 0 }
+    // (23.976, 29.97, 59.94: what is meant is 24000/1001 and its like)
+    : f up ( float_ceil x )
+    ? & > - up x 0.01 < ( float_abs - x / * up 1000.0 1001.0 ) 0.005 { ^ ? == part 0 * 1000 # i up 1001 } {}
+    ^ ? == part 0 # i ( float_round * x 1000.0 ) 1000
+}
+
+// A whole number of at most nine digits; 0 for anything else.
+@ __vc_whole ( Slice u ) t → i {
+    : i n ( slice_len [u] t )
+    ? | == n 0 > n 9 { ^ 0 } {}
+    : ~ i v 0
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | < c 48 > c 57 { ^ 0 } {}
+        = v + * v 10 - c 48
+        = k + k 1
+    }
+    ^ v
 }
 
 @ __vc_joined ! i VideoErr r s out → i {
@@ -189,7 +215,7 @@ $ `join.nu`
         ^ 2
     } {}
     ? | | | < fps 1 < per 1 < quality 1 > quality 100 {
-        ( nurl_print `video: --fps is 1 or more, --quality 1 to 100\n` )
+        ( nurl_print `video: --fps is a number above 0 or a fraction (30000/1001), --quality 1 to 100\n` )
         ^ 2
     } {}
     ? film { ^ ( __vc_joined ( vid_join_film inputs out fps per how sound ) out ) } {}

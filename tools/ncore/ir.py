@@ -101,6 +101,8 @@ class Program:
         self.sigs = {}        # user fn name -> (tparams, params, ret)
         self.fns = {}         # name -> FnIR
         self.lib_sigs = {}    # stdlib fn name -> (tparams, params, ret)
+        self.clo_makers = {}  # closure literal -> the function it is written in
+        self.clo_adopts = set()  # closures whose results are given copies of what they only viewed
 
 
 # ---------------------------------------------------------------- types

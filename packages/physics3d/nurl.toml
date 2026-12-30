@@ -1,0 +1,10 @@
+[package]
+name = "physics3d"
+version = "0.1.0"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "A 3-D rigid-body physics engine in pure NURL: balls, boxes, capsules, cylinders, convex hulls, meshes, height fields and compounds; contacts with friction and bounce, stable stacks, islands that sleep, fast bodies that go through nothing; ball, fixed, hinge, slider, distance, cone and wheel joints with limits, motors and springs; rays, shape casts, overlaps and contact events. On any number of threads, bit for bit the same result."
+
+[dependencies]
+vmath = { path = "../vmath", version = "^0.1" }
+scene3d = { path = "../scene3d", version = "^0.1" }

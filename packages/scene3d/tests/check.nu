@@ -220,7 +220,126 @@ $ `src/scene3d.nu`
     ( ok `a material that is not there is told` > ( string_len ( scene_problem bad ) ) 0 )
 }
 
+// ── what is wrong with a scene is told ──
+
+@ told s what Scene sc s part → v {
+    : String w ( scene_problem sc )
+    ( ok what >= ( slice_find_bytes ( string_bytes w ) 0 ( slice_of_str part ) ) 0 )
+}
+
+@ one_ball → Scene {
+    : ~ Scene sc ( scene_new `ball` )
+    : i mat ( scene_material sc ( material_new `m` ( v3_all 0.5 ) 0.0 0.5 ) )
+    : i mesh ( scene_mesh sc ( mesh_of_part `ball` ( shape_sphere 1.0 8 ) mat ) )
+    : i _n ( scene_put sc `ball` ( mesh_at mesh ) ( v3 1.0 2.0 3.0 ) )
+    ^ sc
+}
+
+@ problems → v {
+    ( ok `a ball alone is right` == 0 ( string_len ( scene_problem ( one_ball ) ) ) )
+    : ~ Scene a ( one_ball )
+    : ~ Material m ( material_new `x` ( v3_all 0.5 ) 0.0 0.5 )
+    = . m nrm_tex ( tex_ref 7 )
+    : i _m ( scene_material a m )
+    ( told `a texture that is not there` a `a texture that is not there` )
+    : ~ Scene b ( one_ball )
+    : i _s ( scene_scatter b ( scatter_new `trees` 9 ) )
+    ( told `a scatter of no mesh` b `a mesh that is not there` )
+    : ~ Scene c ( one_ball )
+    : ~ Skin sk @ Skin { ( string_from `bones` ) ( vec_new [i] ) ( vec_new [f32] ) -1 }
+    ( vec_push [i] . sk joints 40 )
+    : i _k ( scene_skin c sk )
+    ( told `a joint that is no node` c `a joint that is no node` )
+    : ~ Scene d ( one_ball )
+    : ~ Anim an @ Anim { ( string_from `go` ) ( vec_new [Motion] ) F }
+    ( vec_push [Motion] . an motions @ Motion { 33 @ Moves { Turn } @ Between { Linear } ( vec_new [f] ) ( vec_new [f] ) } )
+    : i _a ( scene_anim d an )
+    ( told `an animation of no node` d `it moves a node that is not there` )
+    : ~ Scene e ( one_ball )
+    : i _r ( scene_node e ( scene_node_new `ring` 1 ( nothing ) ) )
+    ( told `a node that is its own parent` e `its parents lead back to it` )
+    : ~ Scene g ( one_ball )
+    : ~ Part p ( shape_sphere 1.0 8 )
+    ( vec_push [i32] . p joints # i32 0 )
+    : i _p ( scene_mesh g ( mesh_of_part `half` p 0 ) )
+    ( told `joints for one vertex only` g `not four joints and weights` )
+}
+
+// ── parts put together and cut, nodes placed by a matrix ──
+
+@ parts_and_places → v {
+    // a part with everything, joined to one with nothing but places
+    : ~ Part rich ( shape_box ( v3_all 1.0 ) )
+    : i n ( part_vertices rich )
+    ( part_make_tangents rich )
+    : ~ i k 0
+    ~ < k * 4 n { ( vec_push [f32] . rich col # f32 0.5 ) ( vec_push [i32] . rich joints # i32 % k 4 ) ( vec_push [f32] . rich weights # f32 0.25 ) = k + k 1 }
+    : ~ Morph mo @ Morph { ( string_from `up` ) ( vec_zeroed [f32] * 3 n ) ( vec_new [f32] ) }
+    ( vec_put [f32] . mo pos 1 # f32 1.0 )
+    ( vec_push [Morph] . rich morphs mo )
+    : ~ Part bare ( part_new -1 )
+    ( push3 . bare pos ( v3 0.0 0.0 0.0 ) ) ( push3 . bare pos ( v3 1.0 0.0 0.0 ) ) ( push3 . bare pos ( v3 0.0 1.0 0.0 ) )
+    ( part_tri bare 0 1 2 )
+    : ~ Part both ( mem_dup rich )
+    ( part_join both bare ( aff_move ( v3 5.0 0.0 0.0 ) ) )
+    : ~ Scene sc ( scene_new `j` )
+    : i _a ( scene_mesh sc ( mesh_of_part `rich and bare` both -1 ) )
+    : ~ Part other ( mem_dup bare )
+    ( part_join other rich ( aff_one ) )
+    : i _b ( scene_mesh sc ( mesh_of_part `bare and rich` other -1 ) )
+    : Part cut ( part_split4 rich )
+    : i _c ( scene_mesh sc ( mesh_of_part `cut` ( mem_dup cut ) -1 ) )
+    ( ok `parts that have different lists join, and are whole` == 0 ( string_len ( scene_problem sc ) ) )
+    : i m ( part_vertices cut )
+    ( ok `a part cut in four keeps joints, tangents and morph targets` & & == ( vec_len [i32] . cut joints ) * 4 m == ( vec_len [f32] . cut tan ) * 4 m == ( vec_len [f32] . ( vec_at [Morph] . cut morphs 0 ) pos ) * 3 m )
+    : ~ f worst 0.0
+    = k 0
+    ~ < k m {
+        : ~ f sum 0.0
+        : ~ i j 0
+        ~ < j 4 { = sum + sum # f ( vec_at [f32] . cut weights + * 4 k j ) = j + j 1 }
+        = worst ( f_max worst ( float_abs - sum 1.0 ) )
+        = k + k 1
+    }
+    ( ok `  whose weights are still one together` < worst 1.0e-6 )
+    // a node placed by a matrix, then turned by an animation
+    : ~ Scene w ( one_ball )
+    ( scene_place w 0 ( aff_move ( v3 5.0 6.0 7.0 ) ) )
+    : ~ Anim an @ Anim { ( string_from `turn` ) ( vec_new [Motion] ) F }
+    : ~ Motion turn @ Motion { 0 @ Moves { Turn } @ Between { Linear } ( vec_new [f] ) ( vec_new [f] ) }
+    ( vec_push [f] . turn times 0.0 )
+    ( vec_push [f] . turn values 0.0 ) ( vec_push [f] . turn values 1.0 ) ( vec_push [f] . turn values 0.0 ) ( vec_push [f] . turn values 0.0 )
+    ( vec_push [Motion] . an motions turn )
+    : i _n ( scene_anim w an )
+    : Aff at ( vec_at [Aff] . ( pose_all w 0.0 ) world 0 )
+    ( ok `a node placed by a matrix turns where it is` & ( near3 . at t ( v3 5.0 6.0 7.0 ) 1.0e-9 ) ( near3 . at x ( v3 -1.0 0.0 0.0 ) 1.0e-9 ) )
+    // a ring of two, and one that hangs on it
+    : ~ Scene ring ( scene_new `ring` )
+    : ~ i q 0
+    ~ < q 3 {
+        : ~ SceneNode nd ( scene_node_new `n` ? == q 0 1 0 ( nothing ) )
+        = . nd t ( v3 1.0 0.0 0.0 )
+        : i _q ( scene_node ring nd )
+        = q + q 1
+    }
+    : Pose rp ( pose_at ring -1 0.0 )
+    ( ok `nodes of a ring stand on their own, what hangs on one goes with it` & & ( near . . ( vec_at [Aff] . rp world 0 ) t x 1.0 1.0e-12 ) ( near . . ( vec_at [Aff] . rp world 1 ) t x 1.0 1.0e-12 ) ( near . . ( vec_at [Aff] . rp world 2 ) t x 2.0 1.0e-12 ) )
+    // normals stay as long as one
+    : ~ Scene mm ( scene_new `morph` )
+    : ~ Part f1 ( mem_dup bare )
+    ( part_make_normals f1 )
+    : ~ Morph lean @ Morph { ( string_from `lean` ) ( vec_zeroed [f32] 9 ) ( vec_zeroed [f32] 9 ) }
+    ( vec_put [f32] . lean nrm 0 # f32 1.0 )
+    ( vec_push [Morph] . f1 morphs lean )
+    : ~ Mesh me ( mesh_of_part `m` f1 -1 )
+    ( vec_push [f] . me weights 1.0 )
+    : i mn ( scene_put mm `m` ( mesh_at ( scene_mesh mm me ) ) ( v3_zero ) )
+    ( ok `a morphed normal is as long as one` ( near ( v3_len ( at3 . ( pose_part mm ( pose_at mm -1 0.0 ) mn 0 ) nrm 0 ) ) 1.0 1.0e-6 ) )
+}
+
 @ main → i {
+    ( problems )
+    ( parts_and_places )
     ( shapes )
     ( polygons )
     ( poses )
