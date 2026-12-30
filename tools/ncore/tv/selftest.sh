@@ -2102,6 +2102,9 @@ pnc1 a_copy_only_the_journal_has "$ONE" '' __nurl_fn.dnode
 pnc1 a_copy_the_journal_had_released_too "validated 0," "{$DVE  call void @__dropif_String(i1 true, ptr $DVS)/}" __nurl_fn.dnode
 pnc1 a_value_the_journal_has_a_copy_of_released_too "validated 0," "{$DVE  call void @__dropifv_String(i1 true, %String $DVV)/}" __nurl_fn.dnode
 pnc1 a_value_the_journal_has_a_copy_of_never_handed_on "validated 0," '{/@__nurl_fn\.deque_push_back__DNode(/d}' __nurl_fn.dnode
+# …and none but the function's own: what is stored at another's address is handed on
+DVH="$(sed -n '/@__nurl_fn\.dnode(/,/^}/s/^  \(%r[0-9]*\) = call %Rc__Deque__DNode @__nurl_fn\.rc_clone__.*/\1/p' "$TMP/pnc.ll")"
+pnc1 a_value_put_where_only_the_journal_looks_and_not_the_functions_own "validated 0," "{s/^  $DVH = call .*/&\n  store %Rc__Deque__DNode $DVH, ptr @zz\n  call void @nurl_journal_push_drop2(ptr @zz, ptr null, ptr @__jdrop_Rc__Deque__DNode)\n  call void @nurl_journal_forget_slot(ptr @zz)/}" __nurl_fn.dnode
 # (AGORA-2134) A call's result a slot took over: its register names the slot's value from there
 TKO="$D/a_value_a_slot_took_over.nu"
 "$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"

@@ -3910,6 +3910,8 @@ $ `tv_init.nu`
     : ~ ( Vec i ) out ( vec_new [i] )
     : ( Slice u ) pct ( slice_of_str `%` )
     : i nl ( vec_len [String] lines )
+    // (numbers past what the lines could make are left out: read again, to __tv_used_again)
+    : i top + 4096 * 16 nl
     // (the parts read out: each one's number, and that of the value it is read out of)
     : ~ ( Vec i ) parts ( vec_new [i] )
     : ~ i li 0
@@ -3922,8 +3924,8 @@ $ `tv_init.nu`
             : b part && >= res 0 ( ll_at t ( ll_rhs_pos t ) `extractvalue ` )
             ~ < k n {
                 : i v ( __tv_reg_no t k )
-                ? && && part >= v 0 != v res { ( vec_push [i] parts res ) ( vec_push [i] parts v ) } {}
-                ? && >= v 0 < v 10000000 {
+                ? && && && part >= v 0 != v res < res top { ( vec_push [i] parts res ) ( vec_push [i] parts v ) } {}
+                ? && >= v 0 < v top {
                     ~ <= ( vec_len [i] out ) v { ( vec_push [i] out 0 ) }
                     ? != v res { ( vec_set [i] out v + ( vec_at [i] out v ) 1 ) } {}
                 } {}
@@ -5714,6 +5716,27 @@ $ `tv_init.nu`
         = b + b 1
     }
     ? == 0 ( map_len [String i] is ) { ^ @ ?LlFn { F } } {}
+    // (one that is no alloca of `f`'s own is the caller's place, or another's: what is stored there
+    // is handed on)
+    : ( HashMap String i ) local ( map_new [String i] )
+    = b 0
+    ~ < b nb {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlAlloca pa ( ll_parse_alloca ( string_data ( vec_at [String] ls j ) ) )
+            ? == . pa status 1 { ( ll_map_set local ( string_data . pa reg ) 1 ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    : ( Vec String ) named ( map_keys [String i] is )
+    : ~ i q 0
+    ~ < q ( vec_len [String] named ) {
+        : s w ( string_data ( vec_at [String] named q ) )
+        ? ! ( ll_map_has local w ) { ( ll_map_set is w 0 ) } {}
+        = q + q 1
+    }
     // (each other line that names one: a flag is a slot's own, so one that is read keeps its slot)
     = b 0
     ~ < b nb {
