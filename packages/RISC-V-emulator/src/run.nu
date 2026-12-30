@@ -14,13 +14,13 @@ $ `jit/jit.nu`
     : i nb ? < bits 20 20 ? > bits 46 46 bits
     : i code_log2 ? ( host_reserves ) 23 20
     : Machine m @ Machine {
+        ( vec_new [Jit] )
         ( hart_block )
         @ Bus { ? == size 0 ( win_new nb ) ( win_new_shared nb ) base size ( vec_new [i] ) ( cells_new 3 ) }
         ( cells_new - nb PAGE_LOG2 )
         ( cells_new code_log2 )
         ( cells_new CTL_LOG2 )
         ( cells_new - nb + PAGE_LOG2 ROOM_LOG2 )
-        ( vec_new [Jit] )
         ( vec_new [Device] )
         ( cells_new PLIC_LOG2 )
     }

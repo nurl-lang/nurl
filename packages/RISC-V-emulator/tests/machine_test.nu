@@ -8,6 +8,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
+$ `../src/host.nu`
 $ `../src/linux.nu`
 $ `../src/encode.nu`
 $ `check.nu`
@@ -902,6 +903,29 @@ $ `check.nu`
     ( eq t `writev of less than nothing` ( call p 66 1 DATA 2 ) -22 )
 }
 
+// The bounds raw.nu keeps by itself, whatever it is asked for
+@ test_bounds Tally t → v {
+    : Win w ( win_new_shared 16 )
+    // a count whose size in bytes wraps to that of one view
+    : Views v ( views_new 268435457 )
+    ( check t `no view that is not there` ! ( view_map v 100 0 4096 w 0 3 ) )
+    ( check t `none before the first` ! ( view_map v -1 0 4096 w 0 3 ) )
+    ( check t `nothing past a view's end` ! ( view_map v 0 274877902848 8192 w 0 3 ) )
+    ( check t `nothing past the window` ! ( view_map v 0 0 8192 w 61440 3 ) )
+    ( check t `no pages past the window` | ! ( win_guarded w ) ! ( win_protect w 65536 4096 3 ) )
+    ( win_st8 w 65528 -1 )
+    ( eq t `the window's last word` ( win_ld8s w 65528 ) -1 )
+    ( win_st1 w 65536 7 )
+    ( eq t `an offset past the end is masked` ( win_ld1u w 0 ) 7 )
+    : ( Vec u ) out ( vec_new [u] )
+    ( win_read w 65532 100 out )
+    ( win_read w -1 100 out )
+    ( win_read w 0 -1 out )
+    ( eq t `a range is cut at the end` ( vec_len [u] out ) 4 )
+    : ( @ i i ( Vec u ) ) input ( host_input )
+    ( eq t `less than nothing is not read` ( input -5 out ) 0 )
+}
+
 // LR reserves, and something comes between it and SC
 @ test_reservation Tally t → v {
     : ( Vec i ) prog ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_ECALL 0 0 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) )
@@ -1131,6 +1155,7 @@ $ `check.nu`
     ( test_calls t )
     ( test_grow t )
     ( test_reservation t )
+    ( test_bounds t )
     ( test_rules t )
     ( test_input t )
     ( test_process_files t )

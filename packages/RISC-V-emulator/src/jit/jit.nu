@@ -38,7 +38,8 @@ $ `space.nu`
     : ( Vec u ) own ( vec_new [u] )
     : Stubs st ( stubs_emit own system )
     : Views views ( views_new ? system VIEWS 0 )
-    : Arena a ? system ( view_arena ARENA_SIZE views . st fault ) ( guest_arena ARENA_SIZE . . m bus win . st fault )
+    : Arena a ( machine_arena ARENA_SIZE m views . st fault )
+    ? & system ! ( views_ok views ) { ^ F } {}
     ? ! ( arena_ok a ) { ^ F } {}
     ( arena_write a 0 own )
     ? ! system {
@@ -296,15 +297,29 @@ $ `space.nu`
     ~ & > ( hg h H_CNT ) 0 == ( hg h H_STOP ) 0 {
         // generated code may have been given up meanwhile
         ? ! ( has_jit m ) { ( interp_run m ) ^ v } {}
-        : Jit j ( the_jit m )
         // generated code rounds to nearest
         : b rounds != & ( hg h H_FCSR ) 224 0
-        : i code ? rounds -1 ( __code_for m ( hg h H_PC ) 1 )
-        ? & >= code 0 ( has_jit m ) { ( __enter m code ) } { ? == ( hg h H_STOP ) 0 { ( interp_some m ! rounds ) } {} }
+        : i total ( hg h H_CNT )
+        : i run ? rounds -1 ( __go m )
+        ? >= run 0 { ( __came_out m total run ) } { ? == ( hg h H_STOP ) 0 { ( interp_some m ! rounds ) } {} }
     }
 }
 
-@ __enter Machine m i code → v {
+// Run the code for where the hart is until it leaves. How many instructions
+// it was given; -1, and nothing has run, when there is no code.
+// SAFETY: `code` is where __code_for has placed a region for this pc, in the
+// arena of the same machine, which is not translated into while it runs; the
+// hart block is the machine's, and its stack has been set (__slice).
+unsafe @ __go Machine m → i {
+    : i code ( __code_for m ( hg . m hart H_PC ) 1 )
+    ? | < code 0 ! ( has_jit m ) { ^ -1 } {}
+    : i run ( __slice m )
+    ( arena_run . ( the_jit m ) arena . . ( the_jit m ) st enter # *u . . m hart p code )
+    ^ run
+}
+
+// How far the run may go before it looks up again.
+@ __slice Machine m → i {
     : Jit j ( the_jit m )
     : Hart h . m hart
     ? <= ( jit_w j J_SLICE ) 0 {
@@ -317,7 +332,14 @@ $ `space.nu`
     : i total ( hg h H_CNT )
     : i run ? > total ( jit_w j J_SLICE ) ( jit_w j J_SLICE ) total
     ( hs h H_CNT run )
-    ( guest_run . j arena . . j st enter h code )
+    ^ run
+}
+
+// The code has left, after at most `run` instructions of `total`: why, and
+// what the hart's state is there.
+@ __came_out Machine m i total i run → v {
+    : Jit j ( the_jit m )
+    : Hart h . m hart
     ( jit_w_set j J_LEFT + ( jit_w j J_LEFT ) 1 )
     ( __take_flags h )
     : i how ( hg h H_LEFT_HOW )
