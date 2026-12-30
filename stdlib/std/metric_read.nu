@@ -63,7 +63,7 @@ $ `stdlib/std/thread.nu`
     : ( Vec MetricShot ) out ( vec_new [MetricShot] )
     ~ m all {
         : *MetricImpl p ( _metric m )
-        ? . . p plan kept {
+        ? && ( _metric_planned p ) . . p plan kept {
             : b falls || == . p kind METRIC_UP_DOWN == . p kind METRIC_GAUGE
             ?? . p observe {
                 T callback → {

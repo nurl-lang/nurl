@@ -377,6 +377,9 @@ take_prefix() {
         # (A run's first file there is its owner's, and that goes last.)
         inside="$(ls -A "$work" 2>/dev/null)" || inside=""
         if [ -n "$inside" ] && [ -z "$(owners)" ]; then
+            # (Or a run ended between the two and took its own away. What is
+            # somebody else's is there still.)
+            [ "$inside" = "$(ls -A "$work" 2>/dev/null)" ] || continue
             err "$work holds files that are not this installer's: move it away and run the installer again. Nothing in $PREFIX was replaced."
         fi
         ! other_lives || busy

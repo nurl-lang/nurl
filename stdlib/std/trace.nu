@@ -54,6 +54,8 @@
 //   ( trace_async_span_from ctx scope name kind )  …a child of `ctx`; of none, a
 //                                                trace's first
 //   ( trace_async_enter a )    → TraceSpan       current here until the scope ends
+//   ( trace_async_ref a )      → TraceSpan       …not current either: what trace_str,
+//                                                trace_error, trace_end are given
 //   ( trace_async_context a )  → SpanContext
 //
 // THE CONTEXT
@@ -797,19 +799,23 @@ inline @ trace_filled TraceSpan s → v { ( _span_close . s ref ) }
 
 // ── spans that outlive the code that started them ──────────────────
 
-// (`ctx`: a span nobody records has one to hand on all the same.)
-: TraceAsyncSpan { TraceSpan span SpanContext ctx }
+// (`ctx`: a span nobody records has one to hand on all the same. No TraceSpan
+// is in it: that one belongs to the thread it is current on, and this goes
+// from thread to thread.)
+: TraceAsyncSpan { TraceSpanRef ref SpanContext ctx }
 
-unsafe % Send TraceAsyncSpan {}
+// (It ends with the first of its owners that goes.)
+@ TraceAsyncSpan_share TraceAsyncSpan a → TraceAsyncSpan { ^ @ TraceAsyncSpan { ( TraceSpanRef_share . a ref ) ( mem_dup . a ctx ) } }
 
-inline @ trace_async_none → TraceAsyncSpan { ^ @ TraceAsyncSpan { ( __span_nothing ) ( span_context_none ) } }
+@ TraceAsyncSpan_drop sink TraceAsyncSpan a → v {
+    ? ! ( _span_ref_is_none . a ref ) { ( __span_finish . a ref 0 ) } {}
+}
+
+inline @ trace_async_none → TraceAsyncSpan { ^ @ TraceAsyncSpan { ( _span_ref_none ) ( span_context_none ) } }
 
 @ __span_apart ? TraceEntry begun → TraceAsyncSpan {
     ?? begun {
-        T e → {
-            : i ends ? ( _span_ref_is_none . e span ) 0 __SPAN_ENDS
-            ^ @ TraceAsyncSpan { @ TraceSpan { ( TraceSpanRef_share . e span ) 0 ends } ( mem_dup . e ctx ) }
-        }
+        T e → { ^ @ TraceAsyncSpan { ( TraceSpanRef_share . e span ) ( mem_dup . e ctx ) } }
         F → { ^ ( trace_async_none ) }
     }
 }
@@ -835,8 +841,10 @@ inline @ trace_async_none → TraceAsyncSpan { ^ @ TraceAsyncSpan { ( __span_not
 
 @ trace_async_context TraceAsyncSpan a → SpanContext { ^ ( mem_dup . a ctx ) }
 
+inline @ trace_async_ref TraceAsyncSpan a → TraceSpan { ^ @ TraceSpan { ( TraceSpanRef_share . a ref ) 0 0 } }
+
 @ trace_async_enter TraceAsyncSpan a → TraceSpan {
     ? ! ( span_context_valid . a ctx ) { ^ ( __span_nothing ) } {}
-    : TraceSpanRef ref ( TraceSpanRef_share . . a span ref )
+    : TraceSpanRef ref ( TraceSpanRef_share . a ref )
     ^ @ TraceSpan { ref ( __trace_push @ TraceEntry { ( mem_dup . a ctx ) ( TraceSpanRef_share ref ) } ) __SPAN_LEAVES }
 }
