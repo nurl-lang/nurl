@@ -2,14 +2,6 @@
 
 ## [0.33.15] — 2026-12-30
 
-### Changed
-
-- **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f.
-- **A flag joined with its value** (AGORA-2177): `: T v ?? x { T a → a  F _ → ( fresh ) }` binds one arm's value or the other's, and nurlc joins its drop flag with it. The flag had "a computed value" and the function no answer. What it holds is followed over all paths now, the way that no tag takes is left out, and where the flag is true whichever way a run comes, the value is the function's own.
-- Together, of 323 programs, 359 more functions are `validated`, and none fewer, in less time.
-
-## [0.33.14] — 2026-12-30
-
 ### Fixed
 
 - **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made. In `unsafe` code, which may fill memory it was handed empty, the verdict names the function under `assumed:`: 30 functions of 323 programs.
@@ -19,6 +11,15 @@
 - **A value read in place out of memory is a view of it** (AGORA-2164): `: Header h . data i`, or each element of a `~ row rows` loop. The slot it is put in has no drop flag, and the walk took it for an owner that leaks. It is a view where the value stays in its place and is only read: the place is not written, emptied by another address or given to a call, no memory is freed that nothing in the function follows, and no function takes the value over. Of 323 programs, 1,173 more functions are `validated`, and none fewer.
 - **A value put into memory where another was taken out is followed** (AGORA-2172): `= . p f v` through a pointer, and `mem_replace`. The old value, loaded whole from the place, is a new value of the function's, to release or hand on; the new one goes with the place. The two addresses are compared by how they are worked out, and between the two there is no call but the old value's own release, where that cannot stop half way, and nothing is stored in memory. Of 323 programs, 1,056 more functions are `validated`, and none fewer.
 - **`tv` takes a third less memory** on the largest programs (136 to 93 MB for one of 298,000 lines of core IR), and no more time than 0.33.13: what asks which functions may stop reads the calls of the core IR, and no longer keeps the rest.
+- **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f.
+- **A flag joined with its value** (AGORA-2177): `: T v ?? x { T a → a  F _ → ( fresh ) }` binds one arm's value or the other's, and nurlc joins its drop flag with it. The flag had "a computed value" and the function no answer. What it holds is followed over all paths now, the way that no tag takes is left out, and where the flag is true whichever way a run comes, the value is the function's own.
+- Together, of 323 programs, 2,588 more functions are `validated`, and none fewer, in no more time.
+
+## [0.33.14] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2168) where a function with a result ends in a loop that only a `^` leaves (`~ T { … ? done { ^ k } {} … }`). The checker took what follows the loop for a place that a run comes to, with no result set. The term has a panic there now, after the loop, and the checker takes the end of code that cannot go on to be where the `^` left. No rule of A2 changed.
 
 ## [0.33.13] — 2026-12-30
 

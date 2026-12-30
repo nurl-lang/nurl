@@ -46,8 +46,9 @@ $ `stdlib/core/string.nu`
 
 @ main → i {
     ( report ( get ( named ( mk 1 ) ) ) 1 )
-    { : H p ( mk 2 ) : E z ( read p ) ( nurl_println_int ( get z ) ) }
-    ( report 0 0 )
+    : ~ i got 0
+    { : H p ( mk 2 ) : E z ( read p ) = got ( get z ) }
+    ( report got 2 )
     ( report ( sum ( in_a_loop ( mk 3 ) ) ) 6 )
     ( report ( sum ( either_name T ( mk 5 ) ) ) 14 )
     ( report ( sum ( either_name F ( mk 6 ) ) ) 14 )
