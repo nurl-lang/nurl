@@ -51,10 +51,11 @@ $ `stdlib/std/utf8.nu`
 
 : Baggage { ( Shared ( Vec BaggageMember ) ) ctl }
 
-// SAFETY (both): nothing changes the members once they are made, and what is
+// SAFETY: (of both) nothing changes the members once they are made, and what is
 // read of them is copied out; the count of owners is changed atomically.
 unsafe % Send Baggage {}
 
+// SAFETY: as Send, above.
 unsafe % Sync Baggage {}
 
 @ Baggage_share Baggage b → Baggage { ^ @ Baggage { ( shared_clone [( Vec BaggageMember )] . b ctl ) } }

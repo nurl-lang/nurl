@@ -452,7 +452,6 @@ $ `stdlib/std/atomic.nu`
     ? . a log_requests { = base ( with_log_requests base ) } {}
     // ── HTTP/3 beside a TLS listener ──
     : ~ ? H3Server h3 @ ?H3Server { F }
-    : ~ ? UdpSocket h3_sock @ ?UdpSocket { F }
     : ~ ? Thread h3_thread @ ?Thread { F }
     ? & & != . a http3 0 > ( nurl_str_len cert ) 0 != 0 ( nurl_str_eq scheme `https` ) {
         : QuicCreds h3_creds ( http3_creds_load cert key )
@@ -480,7 +479,6 @@ $ `stdlib/std/atomic.nu`
                     : ( Vec u ) alpn ( tls_alpn_pack `h3` )
                     : HttpLimits lim ( __httpapp_limits a )
                     : H3Server srv3 ( http3_server_new us h3_creds alpn h3_tp base . lim body_default_max )
-                    = h3_sock @ ?UdpSocket { T us }
                     : H3Server h3p ( H3Server_share srv3 )
                     : ( @ v ) h3_thread_body \ → v { ( http3_server_run h3p ) }
                     ?? ( thread_spawn h3_thread_body ) {
@@ -544,9 +542,6 @@ $ `stdlib/std/atomic.nu`
         }
         F → {}
     }
-    // the listener's state goes before its socket does
-    = h3 @ ?H3Server { F }
-    ?? h3_sock { T sk → { ( udp_close sk ) } F → {} }
     ^ rc
 }
 

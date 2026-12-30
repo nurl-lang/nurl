@@ -48,9 +48,9 @@ $ `stdlib/core/rcbox.nu`
 
 : Atomic { ( Shared AtomicCell ) ctl }
 
-// One word, changed only atomically: what any thread may hold and change.
-% Send Atomic {}
-
+// SAFETY: the word is read and changed with atomic instructions only, once
+// atomic_new has written it into a block nobody else knows. Not derived: the
+// word lies behind an address.
 % Sync Atomic {}
 
 @ Atomic_share Atomic a → Atomic { ^ @ Atomic { ( shared_clone [AtomicCell] . a ctl ) } }

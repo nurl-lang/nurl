@@ -111,9 +111,10 @@ $ `stdlib/std/thread.nu`
 // Any number of readers, on any thread.
 : Front [A] { ( Shared ( FrontImpl A ) ) ctl }
 
-// Reached from several threads at once: the words that change are atomics,
-// no element is lent but through a FrontView, and front_new asks that A
-// itself may be shared.
+// SAFETY: the words that change are Atomics, and the one writer changes only
+// elements behind `mark`; readers are lent those before it, and only read them (a
+// FrontView is Frozen). The rest stays as made; front_new asks that A be Send and
+// Sync. Not derived: the elements lie behind an address.
 % Sync Front {}
 
 // One reader's window on the published part, as long as it was when it was

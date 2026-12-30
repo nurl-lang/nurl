@@ -64795,6 +64795,8 @@ unsafe @ bck_list_len i which → i {
     ? != 0 ( nurl_str_starts ty `%HashMap__` ) { ^ ( __ty_std_named ty `HashMap` ) } {}
     ? != 0 ( nurl_str_starts ty `%Set__` ) { ^ ( __ty_std_named ty `Set` ) } {}
     ? != 0 ( nurl_str_starts ty `%Deque__` ) { ^ ( __ty_std_named ty `Deque` ) } {}
+    ? != 0 ( nurl_str_starts ty `%Arc__` ) { ^ ( __ty_std_named ty `Arc` ) } {}
+    ? != 0 ( nurl_str_starts ty `%Shared__` ) { ^ ( __ty_std_named ty `Shared` ) } {}
     ^ F
 }
 
