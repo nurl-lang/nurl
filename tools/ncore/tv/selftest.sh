@@ -1916,6 +1916,14 @@ pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_s
 pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
 pnc1 two_slice_literals_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = insertvalue { i64\*, i64 } undef, i64\* \(%r[0-9]*\), 0$/&\n  %za = insertvalue { i64*, i64 } undef, i64* \2, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
 pnc1 two_slice_literals_of_two_casts_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = bitcast i8* \2 to i64*\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 a_slice_of_a_place_in_a_literal_s_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = getelementptr i64, i64* \1, i64 0\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 a_literal_s_block_freed_by_the_place_of_an_element "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = getelementptr i64, i64* \1, i64 0\n  %zd = bitcast i64* %zc to i8*\n  call void @nurl_free(i8* %zd)/}' __nurl_fn.joined
+# (a block from the module's own `nurl_malloc` is no new one)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+sed 's/^declare i8\* *@nurl_malloc(i64).*/@own.b = global [64 x i8] zeroinitializer\ndefine i8* @nurl_malloc(i64 %n) {\nentry:\n  ret i8* getelementptr ([64 x i8], [64 x i8]* @own.b, i64 0, i64 0)\n}/' "$TMP/pnc_rt.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_rt.ll" && { echo "FAIL: a_slice_literal_of_the_module_s_own_malloc: the edit did not apply"; fail=1; }
+pnc1 a_slice_literal_of_the_module_s_own_malloc "validated 0," '' __nurl_fn.joined
+cp "$TMP/pnc_rt.ll" "$TMP/pnc.ll"
 pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
 SLC="$D/a_copy_of_a_slice_of_numbers.nu"
 "$NURLC" "$SLC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLC" > "$TMP/pnc.core"
@@ -1935,6 +1943,28 @@ pnc1 one_more_owner_and_another_to_nobody "validated 0, unsupported 0, mismatch 
 pnc1 one_more_owner_not_released_on_one_way "validated 0, unsupported 0, mismatch 1" '{/^then_1:/,/ret/{/dropif/d}}' __nurl_fn.size
 # (AGORA-2059) …and a call of the name that the checker gives a slice literal, in the module itself
 pnc1 a_call_of_the_checker_s_own_name "validated 0, unsupported 1" 's/@__nurl_fn.Hd_share(%Hd %r7)/@__tv.slice_literal()/' __nurl_fn.another
+SLB="$D/slice_literals_on_both_ways_in_a_loop.nu"
+"$NURLC" "$SLB" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLB" > "$TMP/pnc.core"
+pnc1 slice_literals_on_both_ways_in_a_loop "$ONE" '' __nurl_fn.body
+# (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
+HKN="$D/helpers_known_by_name.nu"
+"$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
+for h in __nurl_clone_Job __nurl_clone_Hold __nurl_clone_Vec__opt_String __nurl_cloneif_Job "$(cenv_of oclone 3)"; do
+  pnc1 "a_helper_as_nurlc_writes_it_${h}" "$ONE" '' "$h"
+done
+if out="$(python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --need __nurl_cloneif,__nurl_cloneifk,__nurl_cloneptr,__cenv_clone,__cenv_oclone,__cenv_adopt,__nurl_clear_if,__nurl_taken_check)"; then
+  echo "ok: no_helper_broken_is_validated"
+else echo "FAIL: no_helper_broken_is_validated: $out"; fail=1; fi
+# (AGORA-2051) …and an enum's copy copies what the variant there owns, each payload in its place
+ENC="$D/copies_of_enums.nu"
+"$NURLC" "$ENC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ENC" > "$TMP/pnc.core"
+for h in __nurl_clone_Tree __nurl_clone_Two __nurl_clone_Vec__Tree __nurl_cloneptr_Tree __nurl_cloneslot_Pair __nurl_cloneslot_String __nurl_clone_Holds; do
+  pnc1 "a_copy_of_an_enum_${h}" "$ONE" '' "$h"
+done
+pnc1 a_copy_of_an_enum_lost_where_the_next_panics "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_clone_Two
+if out="$(python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone,__nurl_cloneslot,__nurl_cloneptr)"; then
+  echo "ok: no_copy_of_an_enum_broken_is_validated"
+else echo "FAIL: no_copy_of_an_enum_broken_is_validated: $out"; fail=1; fi
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
