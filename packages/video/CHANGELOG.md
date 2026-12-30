@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.2] — 2026-12-30
+
+Requires NURL 0.106.0. Depends on `audio` 0.9.3.
+
+### Added
+
+- Films: `vid_film`, `vid_film_image`, `vid_film_planes`, `vid_film_sound` and `vid_film_finish` write H.264 and AAC in MP4, picture by picture and sound as it comes. Constant quality (`crf`), as many threads as wanted with the same bytes at any number, BT.709 said in the stream and the file, the tables in front.
+- The H.264 encoder behind it as a module of its own (`src/h264_enc.nu`): High profile, arithmetic coding, both transforms, I, P and B pictures in pyramids, three references, weights for fades, levels and ways of coding chosen by error and bits, quantisers by what is in a block and by what later pictures take from it, finer ones where it is dark and even.
+- `video join` with `--crf`, `--audio sound.wav` and `--kbps`: images as an H.264 film with sound. `--fps` may then be a fraction, `24000/1001`.
+
 ## [0.8.1] — 2026-12-28
 
 Requires NURL 0.106.0.

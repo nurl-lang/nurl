@@ -89,7 +89,7 @@ inline @ __hr_kind inout H4Scene sc i addr → i { ^ # i ( slice_at [i32] . . sc
     ^ T
 }
 
-@ __hr_add_luma inout H4Work k inout H4Scene sc ( Slice u ) p i at i stride → v {
+@ _h4_add_luma inout H4Work k inout H4Scene sc ( Slice u ) p i at i stride → v {
     ? != 0 & . k kind H4_DCT8 {
         : i some # i ( slice_at [i32] . . sc m coded . k addr )
         : ~ i q 0
@@ -112,7 +112,7 @@ inline @ __hr_kind inout H4Scene sc i addr → i { ^ # i ( slice_at [i32] . . sc
     }
 }
 
-@ __hr_add_chroma inout H4Work k inout H4Scene sc ( Slice u ) p i at i stride i comp → v {
+@ _h4_add_chroma inout H4Work k inout H4Scene sc ( Slice u ) p i at i stride i comp → v {
     : i first + 16 * 4 comp
     : ~ i j 0
     ~ < j 4 {
@@ -296,12 +296,12 @@ simd @ __hr_predict inout H4Work k inout H4Scene sc H4Part one i list i32 mv ( S
     : i at_c . k at_c
     ? == 0 & . k kind H4_INTRA {
         ( __hr_inter k sc )
-        ? != 0 & . k cbp 15 { ( __hr_add_luma k sc . . sc r y at_y step ) } {}
+        ? != 0 & . k cbp 15 { ( _h4_add_luma k sc . . sc r y at_y step ) } {}
     } {
         : H4Beside n ( __hr_beside k sc )
         ? != 0 & . k kind H4_NXN { ? ! ( __hr_luma_nxn k sc . . sc r y at_y step ) { ^ F } {} } {
             ? ! ( _h4_intra16 . k mode16 . . sc r y at_y step & . n left . n low . n top . n corner ) { ^ F } {}
-            ? != 0 & . k cbp 271 { ( __hr_add_luma k sc . . sc r y at_y step ) } {}
+            ? != 0 & . k cbp 271 { ( _h4_add_luma k sc . . sc r y at_y step ) } {}
         }
         ? ! . sc grey {
             ? ! ( _h4_intra_chroma . k mode_chroma . . sc r cb at_c half . n left . n low . n top . n corner ) { ^ F } {}
@@ -309,8 +309,8 @@ simd @ __hr_predict inout H4Work k inout H4Scene sc H4Part one i list i32 mv ( S
         } {}
     }
     ? != 0 & . k cbp 48 {
-        ( __hr_add_chroma k sc . . sc r cb at_c half 0 )
-        ( __hr_add_chroma k sc . . sc r cr at_c half 1 )
+        ( _h4_add_chroma k sc . . sc r cb at_c half 0 )
+        ( _h4_add_chroma k sc . . sc r cr at_c half 1 )
     } {}
     ^ T
 }
