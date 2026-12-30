@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+stdout 4: 97 0 98 10
+stderr 2: 101 0
+1
+none 0:

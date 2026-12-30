@@ -9,192 +9,143 @@
 // which is always true from a browser). Text frames carry presence (member
 // count) so clients see who is on the channel.
 //
-// Each connection runs the WS frame loop synchronously on its serving worker
-// (the upgrade hook took over the conn); a shared, mutex-protected registry
-// lets one member's loop write to the others, each conn guarded by its own
-// write mutex.
+// Each connection runs its frame loop synchronously on its serving worker (the
+// upgrade hook took over the conn), and only that worker touches it: a
+// connection is one thread's. What another member sends goes into this one's
+// outbox, a channel, which the loop empties between two looks at the socket.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/channel.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/ext/http_full.nu`
-$ `stdlib/core/rcbox.nu`
 
-: PptMemberImpl {
-    TcpConn conn  // the server's; the upgrade hook's caller closes it
-    Mutex wlock  // serialise concurrent writes to this conn
-    String channel
-    i alive  // 1 = connected, 0 = gone / write failed
-}
-// One member, shared by its connection's loop and the registry: the last
-// copy releases it (its write mutex and channel name with it).
-: PptMember { s ctl }
+// How long the loop waits for its client before it looks into the outbox: the
+// most a voice frame is held up here, in ms.
+: i PPT_TICK 5
 
-unsafe @ PptMember_drop sink PptMember h → v {
-    ( mem_forget h )
-    ( rcbox_release [PptMemberImpl] # i . h ctl )
-}
+// The frames an outbox holds, two seconds of voice. To a client that reads
+// slower the ones past it are lost, as they are late anyway.
+: i PPT_OUTBOX 100
 
-unsafe @ PptMember_share PptMember h → PptMember { ^ @ PptMember { # s ( rcbox_share # i . h ctl ) } }
+: PptOut { i opcode ( Vec u ) data }
 
-unsafe @ __ppt_m PptMember h → *PptMemberImpl { ^ ( rcbox_ptr [PptMemberImpl] # i . h ctl ) }
+: PptMember { i id String channel ( Channel PptOut ) outbox }
 
-: PptReg {
-    ( Vec PptMember ) members
-    Mutex lock  // guards the member list + all fan-out writes
-}
-: ~ i g_ppt_reg 0  // *PptReg as int (set once in ppt_install)
+// Who is there, and the number the next one gets.
+: PptReg { ( Vec PptMember ) members i next }
 
-unsafe @ __ppt_reg → *PptReg { ^ # *PptReg g_ppt_reg }
+: ( Locked PptReg ) g_ppt_reg ( __ppt_reg0 )
+
+@ __ppt_reg0 → ( Locked PptReg ) { ^ ( locked_new [PptReg] @ PptReg { ( vec_new [PptMember] ) 1 } ) }
 
 // channel id from "/pptws/<id>"  ("/pptws/" is 7 chars) → "<id>", default public
 @ __ppt_chan String path → String {
     : i plen ( string_len path )
     ? <= plen 7 { ^ ( string_from `public` ) } {}
-    : String c ( string_substr path 7 - plen 7 )
-    ? == ( string_len c ) 0 { ^ ( string_from `public` ) } {}
-    ^ c
+    ^ ( string_substr path 7 - plen 7 )
 }
 
-@ __ppt_same String a String b → b { ^ != 0 ( nurl_str_eq ( string_data a ) ( string_data b ) ) }
-
-// write under the per-conn write lock; mark the member dead on any write error
-unsafe @ __ppt_send_bin * PptMemberImpl m ( Vec u ) payload → v {
-    ? != . m alive 1 { ^ v } {}
-    ( mutex_lock . m wlock )
-    : !v WsErr wr ( ws_send_binary . m conn payload )
-    ?? wr { T _ → {} F _ → { = . m alive 0 } }
-    ( mutex_unlock . m wlock )
-}
-
-unsafe @ __ppt_send_text * PptMemberImpl m s text → v {
-    ? != . m alive 1 { ^ v } {}
-    ( mutex_lock . m wlock )
-    : !v WsErr wr ( ws_send_text . m conn text )
-    ?? wr { T _ → {} F _ → { = . m alive 0 } }
-    ( mutex_unlock . m wlock )
-}
-
-unsafe @ __ppt_count * PptReg reg String chan → i {
-    : i n ( vec_len [PptMember] . reg members )
-    : ~ i c 0 : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [PptMember] . reg members k ) {
-            T x → { : *PptMemberImpl m ( __ppt_m x ) ? & == . m alive 1 ( __ppt_same . m channel chan ) { = c + c 1 } {} }
-            F → {}
-        }
+// Into the outbox of every member on `chan` but the one numbered `but`.
+@ __ppt_post inout PptReg r String chan i but i opcode ( Vec u ) data → v {
+    : ~ i k 0
+    ~ < k ( vec_len [PptMember] . r members ) {
+        : PptMember m ( vec_at [PptMember] . r members k )
+        ? && && != . m id but ( string_eq . m channel chan ) < ( chan_len [PptOut] . m outbox ) PPT_OUTBOX {
+            : b _s ( chan_send [PptOut] . m outbox @ PptOut { opcode ( vec_clone [u] data ) } )
+        } {}
         = k + k 1
     }
-    ^ c
 }
 
 // presence: tell everyone on `chan` the current member count
-unsafe @ __ppt_presence * PptReg reg String chan → v {
-    ( mutex_lock . reg lock )
-    : i cnt ( __ppt_count reg chan )
+@ __ppt_presence inout PptReg r String chan → v {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k ( vec_len [PptMember] . r members ) {
+        ? ( string_eq . ( vec_at [PptMember] . r members k ) channel chan ) { = n + n 1 } {}
+        = k + k 1
+    }
     : String js ( string_from `{"type":"presence","count":` )
-    ( string_push_int js cnt )
+    ( string_push_int js n )
     ( string_push_str js `}` )
-    : i n ( vec_len [PptMember] . reg members )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [PptMember] . reg members k ) {
-            T x → { : *PptMemberImpl m ( __ppt_m x ) ? ( __ppt_same . m channel chan ) { ( __ppt_send_text m ( string_data js ) ) } {} }
-            F → {}
+    ( __ppt_post r chan 0 ( ws_opcode_text ) ( bytes_from_str ( string_data js ) ) )
+}
+
+@ __ppt_join String chan → PptMember {
+    ^ ( locked_apply [PptReg PptMember] g_ppt_reg \ inout PptReg r → PptMember {
+        : PptMember m @ PptMember { . r next ( string_clone chan ) ( chan_new [PptOut] ) }
+        = . r next + . r next 1
+        ( vec_push [PptMember] . r members ( mem_dup m ) )
+        ( __ppt_presence r chan )
+        ^ m
+    } )
+}
+
+@ __ppt_leave PptMember me → v {
+    ( locked_update [PptReg] g_ppt_reg \ inout PptReg r → v {
+        ( vec_retain [PptMember] . r members \ PptMember m → b { ^ != . m id . me id } )
+        ( __ppt_presence r . me channel )
+    } )
+}
+
+// Everything the outbox holds, to the client. F: it is gone.
+@ __ppt_flush PptMember me TcpConn conn → b {
+    ~ T {
+        ?? ( chan_try_recv [PptOut] . me outbox ) {
+            T o → { ?? ( ws_write_frame conn T . o opcode . o data ) { T _ → {} F _ → { ^ F } } }
+            F → { ^ T }
         }
-        = k + k 1
     }
-    ( mutex_unlock . reg lock )
+    ^ T
 }
 
-// forward one voice frame to every OTHER member on the sender's channel
-unsafe @ __ppt_forward * PptReg reg * PptMemberImpl from ( Vec u ) payload → v {
-    ( mutex_lock . reg lock )
-    : i n ( vec_len [PptMember] . reg members )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [PptMember] . reg members k ) {
-            T x → {
-                : *PptMemberImpl m ( __ppt_m x )
-                ? & != # i m # i from ( __ppt_same . m channel . from channel ) { ( __ppt_send_bin m payload ) } {}
-            }
-            F → {}
+// One frame of the client's. F: it is the last.
+@ __ppt_frame PptMember me TcpConn conn WsLimits lim → b {
+    ?? ( ws_read_frame conn lim ) {
+        T f → {
+            : i op . f opcode
+            ? == op ( ws_opcode_close ) { ^ F } {}
+            // a voice frame: to every OTHER member on the channel
+            ? == op ( ws_opcode_binary ) {
+                ( locked_update [PptReg] g_ppt_reg \ inout PptReg r → v { ( __ppt_post r . me channel . me id op . f payload ) } )
+            } {}
+            ? == op ( ws_opcode_ping ) { ^ ?? ( ws_send_pong conn . f payload ) { T _ → T F _ → F } } {}
+            ^ T
         }
-        = k + k 1
+        F _ → { ^ F }
     }
-    ( mutex_unlock . reg lock )
 }
 
-unsafe @ __ppt_join * PptReg reg TcpConn conn String chan → PptMember {
-    : PptMember h @ PptMember { # s ( rcbox_new [PptMemberImpl] @ PptMemberImpl { conn ( mutex_new ) ( string_from ( string_data chan ) ) 1 } ) }
-    ( mutex_lock . reg lock )
-    ( vec_push [PptMember] . reg members ( PptMember_share h ) )
-    ( mutex_unlock . reg lock )
-    ^ h
-}
-
-// The registry's copy goes; the connection's own goes with its scope.
-unsafe @ __ppt_leave * PptReg reg PptMember h → v {
-    ( mutex_lock . reg lock )
-    : i n ( vec_len [PptMember] . reg members )
-    : ~ i k 0
-    : ~ b removed F
-    ~ & ! removed < k n {
-        : ~ b hit F
-        ?? ( vec_get [PptMember] . reg members k ) { T x → { = hit == # i . x ctl # i . h ctl } F → {} }
-        ? hit { ?? ( vec_remove [PptMember] . reg members k ) { T _ → {} F → {} } = removed T } {}
-        = k + k 1
-    }
-    ( mutex_unlock . reg lock )
-}
-
-// per-connection frame loop: forward binary (voice), answer ping, end on close
-unsafe @ __ppt_loop * PptReg reg * PptMemberImpl me TcpConn conn → v {
+// per-connection loop: until the client closes, or says nothing for as long as
+// a frame may take
+@ __ppt_loop PptMember me TcpConn conn → v {
     : WsLimits lim @ WsLimits { 262144 1048576 30000 64 }
-    : ~ b done F
-    ~ ! done {
-        : !WsFrame WsErr fr ( ws_read_frame conn lim )
-        ?? fr {
-            T f → {
-                : i op . f opcode
-                ? == op ( ws_opcode_binary ) { ( __ppt_forward reg me . f payload ) } {}
-                ? == op ( ws_opcode_close ) { = done T } {}
-                ? == op ( ws_opcode_ping ) {
-                    ( mutex_lock . me wlock )
-                    : !v WsErr _p ( ws_send_pong conn . f payload )
-                    ?? _p { T _ → {} F _ → {} }
-                    ( mutex_unlock . me wlock )
-                } {}
-            }
-            F _ → { = done T }
-        }
-        ? != . me alive 1 { = done T } {}
+    : ~ i heard ( now_ms )
+    ~ && ( __ppt_flush me conn ) < - ( now_ms ) heard . lim read_timeout_ms {
+        : i ready ( tcp_wait_io conn T F PPT_TICK )
+        ? < ready 0 { ^ } {}
+        ? > ready 0 {
+            ? ! ( __ppt_frame me conn lim ) { ^ } {}
+            = heard ( now_ms )
+        } {}
     }
 }
 
 // Install the /pptws/<channel> WebSocket relay as the server's upgrade hook.
 // Call once before server_run.
-unsafe @ ppt_install → v {
-    : *PptReg reg # *PptReg ( nurl_alloc Z PptReg )
-    = . reg members ( vec_new [PptMember] )
-    = . reg lock ( mutex_new )
-    = g_ppt_reg # i reg
+@ ppt_install → v {
     ( server_set_upgrade \ TcpConn conn HttpRequest req → b {
         ? ! ( string_starts_with . req path `/pptws/` ) { ^ F } {}
         ? ! ( ws_is_upgrade req ) { ^ F } {}
-        : !v WsErr hr ( ws_perform_handshake conn req )
-        : ~ b ok F
-        ?? hr { T _ → { = ok T } F _ → {} }
-        ? ! ok { ^ T } {}
-        : String chan ( __ppt_chan . req path )
+        ?? ( ws_perform_handshake conn req ) { T _ → {} F _ → { ^ T } }
         ( tcp_set_timeout conn 30000 )
-        : *PptReg r ( __ppt_reg )
-        : PptMember me ( __ppt_join r conn chan )
-        ( __ppt_presence r chan )
-        ( __ppt_loop r ( __ppt_m me ) conn )
-        ( __ppt_leave r me )
-        ( __ppt_presence r chan )
+        : PptMember me ( __ppt_join ( __ppt_chan . req path ) )
+        ( __ppt_loop me conn )
+        ( __ppt_leave me )
         ^ T
     } )
 }

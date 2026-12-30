@@ -24,6 +24,7 @@ import base64
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -1568,6 +1569,85 @@ def t_oauth_stub(c: Client) -> None:
 # ── runner ──────────────────────────────────────────────────────────
 
 
+class _Ws:
+    """One WebSocket client of /pptws/<channel>: masked frames out, whole
+    unmasked frames in."""
+
+    def __init__(self, base: str, channel: str) -> None:
+        u = urllib.parse.urlparse(base)
+        self.s = socket.create_connection((u.hostname, u.port or 80), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f"GET /pptws/{channel} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            head += self._take(1)
+        self.status = head.split(b"\r\n", 1)[0].decode()
+
+    def _take(self, n: int) -> bytes:
+        out = b""
+        while len(out) < n:
+            got = self.s.recv(n - len(out))
+            if not got:
+                raise EOFError("connection closed")
+            out += got
+        return out
+
+    def send(self, opcode: int, data: bytes) -> None:
+        mask = os.urandom(4)
+        assert len(data) < 126
+        self.s.sendall(bytes([0x80 | opcode, 0x80 | len(data)]) + mask
+                       + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self) -> tuple[int, bytes]:
+        h = self._take(2)
+        n = h[1] & 0x7F
+        if n == 126:
+            n = int.from_bytes(self._take(2), "big")
+        return h[0] & 0x0F, self._take(n)
+
+    def quiet(self, seconds: float) -> bool:
+        self.s.settimeout(seconds)
+        try:
+            return self.s.recv(1) == b""
+        except (TimeoutError, socket.timeout):
+            return True
+        finally:
+            self.s.settimeout(10)
+
+
+def t_voice_relay(c: Client) -> None:
+    """The PTT voice relay: a frame reaches everybody else on the channel and
+    nobody off it, and presence counts who is there."""
+    print("\n[/pptws voice relay]")
+    count = lambda ws: json.loads(ws.recv()[1])["count"]
+    chan = f"e2e-{os.getpid()}"
+    a = _Ws(c.base, chan)
+    assert_true("the upgrade is taken", " 101 " in a.status, a.status)
+    assert_eq("alone on the channel", count(a), 1)
+    b = _Ws(c.base, chan)
+    assert_eq("the second sees two", count(b), 2)
+    assert_eq("the first is told", count(a), 2)
+    other = _Ws(c.base, chan + "-other")
+    assert_eq("another channel counts its own", count(other), 1)
+    voice = bytes(range(100))
+    a.send(2, voice)
+    assert_eq("a frame reaches the other member, every byte", b.recv(), (2, voice))
+    assert_true("not its sender", a.quiet(0.3))
+    assert_true("not another channel", other.quiet(0.3))
+    b.send(9, b"are you there")
+    assert_eq("a ping is answered", b.recv(), (10, b"are you there"))
+    b.send(8, b"")
+    assert_eq("one that leaves is counted out", count(a), 1)
+    # one that goes without a word, and the rest go on
+    d = _Ws(c.base, chan)
+    assert_eq("one more", (count(a), count(d)), (2, 2))
+    d.s.close()
+    assert_eq("gone without a close frame", count(a), 1)
+    a.s.close()
+    other.s.close()
+
+
 def wait_ready(c: Client, attempts: int = 20, delay: float = 0.5) -> None:
     last = ""
     for _ in range(attempts):
@@ -1652,6 +1732,7 @@ def main() -> int:
 
     t_get_sse_and_delete(c)
     t_oauth_stub(c)
+    t_voice_relay(c)
 
     print()
     total = PASS + FAIL
