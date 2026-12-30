@@ -41,18 +41,11 @@ $ `stdlib/std/panic.nu`
 $ `stdlib/hal/blockdev.nu`
 $ `stdlib/fs/fsmount.nu`
 
-& `c` @ getenv s name → s
-
 : ~ i g_state 0  // 0 = untried, 1 = mounted, 2 = nothing to mount
 
-// A copy of environment variable `name` ("" when unset). The one place
-// that reads the environment's raw strings: everything after works on
-// the owned copy.
-unsafe @ __env s name → String {
-    : s v ( getenv name )
-    ? == # i v 0 { ^ ( string_new ) } {}
-    ^ ( string_from v )
-}
+// A copy of environment variable `name` ("" when unset): everything after
+// works on the owned copy.
+@ __env s name → String { ^ ( string_from ( getenv name ) ) }
 
 // The epoch, if the machine was told it. `wallclock=` is seconds; an
 // unparseable one is treated as absent rather than as zero, because
@@ -128,9 +121,11 @@ unsafe @ __env s name → String {
     ^ ( fsm_open path flags )
 }
 
-unsafe @ nurl_disk_read i h * u buf i n → i { ^ ( fsm_read_raw h buf n ) }
+// SAFETY: requires that `buf` has room for `n` bytes.
+raw @ nurl_disk_read i h * u buf i n → i { ^ ( fsm_read_raw h buf n ) }
 
-unsafe @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
+// SAFETY: requires that `buf` holds `n` bytes.
+raw @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
 
 @ nurl_disk_lseek i h i off i whence → i { ^ ( fsm_seek h off whence ) }
 
@@ -225,6 +220,11 @@ unsafe @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
     ^ ( fsm_opendir path )
 }
 
+// Why the last nurl_disk_readdir_name that answered -2 did.
+: ~ i g_dir_errno 0
+
+@ nurl_disk_dir_errno → i { ^ g_dir_errno }
+
 // The next entry's name into `buf` (at most `cap` bytes including the
 // terminator). Returns the name's length, 0 at the end of the
 // directory, -1 when the name did not fit — which is a refusal, not a
@@ -232,11 +232,8 @@ unsafe @ nurl_disk_write i h * u buf i n → i { ^ ( fsm_write_raw h buf n ) }
 // entry stays pending for the next call — and -2 when the directory
 // could not be read (nurl_disk_dir_errno says why), which is not its
 // end.
-: ~ i g_dir_errno 0
-
-@ nurl_disk_dir_errno → i { ^ g_dir_errno }
-
-unsafe @ nurl_disk_readdir_name i h s buf i cap → i {
+// SAFETY: requires that `buf` has room for `cap` bytes.
+raw @ nurl_disk_readdir_name i h s buf i cap → i {
     : String nm ( string_new )
     : i r ( fsm_readdir h nm )
     ? < r 0 { = g_dir_errno - 0 r ^ - 0 2 } {}

@@ -19,8 +19,8 @@ $ `pttvoice/proto.nu`
 }
 
 @ main → i {
-    : s enc ( opus_enc_new )
-    : s dec ( opus_dec_new )
+    : OpusEnc enc ( opus_enc_new )
+    : OpusDec dec ( opus_dec_new )
 
     : ~ b all_ok T
     : ~ i frames_ok 0
@@ -37,21 +37,15 @@ $ `pttvoice/proto.nu`
                 : ( Vec u ) out ( opus_decode_frame dec . vm opus )
                 : b frame_ok & & seq_ok == ( pcm_samples out ) ( opus_frame_samples ) > ( pcm_energy out ) 0
                 ? frame_ok { = frames_ok + frames_ok 1 } { = all_ok F }
-                ( vec_free [u] out )
-                ( voicemsg_free vm )
             }
             F → { = all_ok F }
         }
-        ( vec_free [u] pcm ) ( vec_free [u] opus ) ( vec_free [u] wire )
         = f + f 1
     }
 
     : ( Vec u ) empty ( vec_new [u] )
-    ( yn `non-voice payload rejected by proto_decode: ` ?? ( proto_decode empty ) { T vm → { ( voicemsg_free vm ) F } F → T } )
-    ( vec_free [u] empty )
+    ( yn `non-voice payload rejected by proto_decode: ` ?? ( proto_decode empty ) { T vm → F F → T } )
     ( nurl_print `frames that survived encode→frame→decode→pcm: ` ) ( nurl_println_int frames_ok )
     ( yn `all 5 frames round-tripped (seq + energy): ` & all_ok == frames_ok 5 )
-
-    ( opus_enc_free enc ) ( opus_dec_free dec )
     ^ 0
 }

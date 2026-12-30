@@ -27,35 +27,50 @@ $ `stdlib/hal/virtio.nu`
     ^ `other`
 }
 
-unsafe @ main → i {
-    : s cl ( nurl_boot_cmdline )
+// SAFETY: the boot code keeps the command line for as long as the machine runs.
+unsafe @ cmdline → s { ^ ( nurl_boot_cmdline ) }
+
+: Found { i id i irq b queues b negotiated }
+
+// Entry `k` of the command line, driven as far as the feature handshake; id 0
+// where there is no device.
+// SAFETY: the registers are touched only at a base the command line names,
+// which is where the hypervisor put a virtio-mmio window.
+unsafe @ probe i k → Found {
+    : VioMmioDev d ( virtio_mmio_from_cmdline ( nurl_boot_cmdline ) k )
+    : i id ? . d valid ( virtio_probe . d base ) 0
+    ? == id 0 { ^ @ Found { 0 0 F F } } {}
+    // The handshake, exactly VERSION_1 and no device-specific
+    // bits: this driver has no use for any of them yet, and
+    // taking a feature it does not implement is how a device
+    // starts delivering a format nobody parses.
+    : b queues > ( virtio_queue_max . d base 0 ) 0
+    ^ @ Found { id . d irq queues ( virtio_init . d base 0 ) }
+}
+
+@ main → i {
+    : s cl ( cmdline )
     : i n ( virtio_mmio_count cl )
     ( nurl_print `cmdline devices: ` ) ( nurl_print ( nurl_str_int n ) ) ( nurl_print `\n` )
 
     : ~ i found 0
     : ~ i k 0
     ~ < k n {
-        : VioMmioDev d ( virtio_mmio_from_cmdline cl k )
-        : i id ( virtio_probe . d base )
-        ? != id 0 {
+        : Found d ( probe k )
+        ? != . d id 0 {
             = found + found 1
             ( nurl_print `device ` ) ( nurl_print ( nurl_str_int k ) )
-            ( nurl_print `: id=` ) ( nurl_print ( nurl_str_int id ) )
-            ( nurl_print ` (` ) ( nurl_print ( name_of id ) ) ( nurl_print `)` )
+            ( nurl_print `: id=` ) ( nurl_print ( nurl_str_int . d id ) )
+            ( nurl_print ` (` ) ( nurl_print ( name_of . d id ) ) ( nurl_print `)` )
             // The base address and the IRQ are the hypervisor's to
             // choose and its version's to change, so what is printed
             // is that they are THERE — a golden that pins QEMU's
             // current layout would fail on the next QEMU.
             ( nurl_print ` irq=` ) ( nurl_print ? > . d irq 0 `yes` `no` )
-            ( nurl_print ` queues=` ) ( nurl_print ? > ( virtio_queue_max . d base 0 ) 0 `yes` `no` )
+            ( nurl_print ` queues=` ) ( nurl_print ? . d queues `yes` `no` )
             ( nurl_print `\n` )
-            // The handshake, exactly VERSION_1 and no device-specific
-            // bits: this driver has no use for any of them yet, and
-            // taking a feature it does not implement is how a device
-            // starts delivering a format nobody parses.
-            : b ok ( virtio_init . d base 0 )
             ( nurl_print `  features negotiated: ` )
-            ( nurl_print ? ok `yes` `no` )
+            ( nurl_print ? . d negotiated `yes` `no` )
             ( nurl_print `\n` )
         } {}
         = k + k 1
