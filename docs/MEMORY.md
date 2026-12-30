@@ -2586,7 +2586,15 @@ then depends on (§2.11). A closure the environment captured is adopted
 with it, in place — it is the environment's own copy — so what that
 closure viewed is copied in too, down the whole tree: a spawned closure
 that captured a borrowed closure parameter owns a copy of the caller's
-`String` it reads. The descriptor is
+`String` it reads. So is a closure that a closure's body hands back, where
+it, or one handed back on another way out, views something the body captured
+(`\ → ( @ i ) { ^ ( lens ( vec_at [String] c 0 ) ) }`): its caller is told
+nothing of what the body captured, so nothing in it may view that. One over
+the arguments of the call alone is no such closure: the call follows it, and it
+stays a closure over the caller's values. A view the environment cannot copy
+in, the raw text of a captured `String`, is refused where the outer closure is
+made, and so is a closure handed back that changes what it would be given a copy
+of: the change would be lost with the copy. The descriptor is
 `{ size, drop, clone, trace, own, adopt }`; `own` and `adopt` are null for
 an environment that already owns everything it captured and captured no
 closure.
