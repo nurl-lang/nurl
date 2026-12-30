@@ -1,0 +1,143 @@
+// tests/check.nu — scripts, falling, sound, and fires that go back in time.
+
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `src/script.nu`
+
+: Tally { i bad }
+
+@ __ok inout Tally t b good s what → v {
+    ( nurl_print ? good `ok   ` `FAIL ` ) ( nurl_println what )
+    ? good {} { = . t bad + . t bad 1 }
+}
+
+@ __why s text → String {
+    : Json j ?? ( script_parse text ) { T x → x F why → { ^ why } }
+    ^ ?? ( script_of j `.` T T ) { T _ → ( string_from `nothing` ) F why → why }
+}
+
+@ __says inout Tally t s text s part s what → v {
+    : String w ( __why text )
+    : b good >= ( slice_find_bytes ( string_bytes w ) 0 ( slice_of_str part ) ) 0
+    ( __ok t good what )
+    ? good {} { ( nurl_print `     it said: ` ) ( nurl_println ( string_data w ) ) }
+}
+
+@ __script s text → Script {
+    : Json j ?? ( script_parse text ) { T x → x F _ → ( json_obj_new ) }
+    ^ ?? ( script_of j `.` T T ) { T p → p F why → { ( nurl_eprintln ( string_data why ) ) ( __script `{}` ) } }
+}
+
+// Where the node of that name is at t.
+@ __at Script p s name f t → V3 { ^ . ( vec_at [Aff] . ( pose_all . p scene t ) world ( scene_find . p scene name ) ) t }
+
+@ __near f a f b f within → b { ^ <= ( float_abs - a b ) within }
+
+@ __warmth Volume v → f { : ~ f o 0.0 ~ x . v heat { = o + o # f x } ^ o }
+
+@ main → i {
+    : ~ Tally t @ Tally { 0 }
+
+    // ── what is wrong is said, and where ──
+    ( __says t `{}` `nothing` `an empty script is a script` )
+    ( __says t `{"film": {"sise": [1, 2]}}` `film: there is no 'sise' here; there is: size` `a key nobody knows` )
+    ( __says t `{"materials": {"a": {"base": "red"}}}` `materials.a.base: a colour is` `a colour that is none` )
+    ( __says t `{"things": [{"shape": "box", "material": "gold"}]}` `things[0].material: there is no material` `a material that is not there` )
+    ( __says t `{"things": [{"shape": "egg"}]}` `things[0].shape: a shape is box` `a shape nobody knows` )
+    ( __says t `{"things": [{"name": "a", "shape": "box"}, {"of": "a", "shape": "box", "falls": true}]}` `is on no other` `what falls hangs on nothing` )
+    ( __says t `{"world": {"view": "sea"}}` `world.view: a view is lake` `a view nobody knows` )
+    ( __says t `{"falling": [{"kind": "frogs"}]}` `falling[0].kind: what falls is` `what does not fall from the sky` )
+    ( __says t `{"sound": {"file": "nothing.wav"}}` `sound.file: there is no such file` `a sound that is not there` )
+    ( __says t `[film\nfps = 3` `Toml` `a text that is no script` )
+
+    // ── numbers and files that would do harm ──
+    ( __says t `{"things": [{"shape": "box", "size": 1e40}]}` `things[0].size: this number is too large` `a box as large as nothing is` )
+    ( __says t `{"things": [{"shape": "box", "moves": [{"t": 0, "at": [0, 0, 0]}, {"t": 1e300, "at": [1, 0, 0]}]}]}` `this number is too large` `a move that takes for ever` )
+    ( __says t `{"things": [{"shape": "box", "moves": [{"t": 0, "at": [0, 0, 0]}, {"t": 1e7, "at": [1, 0, 0]}]}]}` `nothing` `a move longer than the film costs no more than the film` )
+    ( __says t `{"fires": [{"seed": 1e30}]}` `fires[0].seed: this number is too large` `a seed that is no whole number any more` )
+    ( __says t `{"lights": [{"power": -9}]}` `lights[0].power: a lamp takes no light away` `a lamp of less than nothing` )
+    ( __says t `{"falling": [{"count": 1500000}, {"count": 1500000}]}` `at most two million` `more snow than there is room for` )
+    ( __says t `{"film": {"seconds": 86400}, "sound": {"wind": 0.1}}` `at most half an hour` `a day of wind` )
+    ( __says t `{"sky": {"color": "#102030", "moves": [{"t": 0, "sun": [1, 2]}]}}` `only a sky with a sun moves` `a plain sky does not move` )
+    ( __says t `{"materials": {"m": {"picture": "../../world3d/README.md"}}}` `only files in the server's own directory` `a picture from above the directory` )
+    ( __says t `{"materials": {"m": {"picture": "/etc/passwd"}}}` `only files in the server's own directory` `a picture from the root` )
+    ( __says t `{"things": [{"model": "../model.glb"}]}` `only files in the server's own directory` `a model from above the directory` )
+    ( __says t `{"sound": {"file": "/etc/passwd"}}` `only files in the server's own directory` `a sound from the root` )
+    ( __says t `{"things": [{"shape": "plane", "size": 20, "stands": true}, {"shape": "sphere", "at": [0, 3, 0], "falls": true}]}` `nothing` `a sheet is a floor` )
+
+    // ── falling ──
+    : s text `{"film": {"seconds": 4}, "things": [
+        {"name": "floor", "shape": "box", "size": [20, 1, 20], "at": [0, -0.5, 0], "stands": true},
+        {"name": "ball", "shape": "sphere", "size": 1, "at": [0, 3, 0], "falls": true},
+        {"name": "cone", "shape": "cone", "size": [1, 1, 1], "at": [4, 0.5, 0], "falls": true, "bounce": 0},
+        {"name": "slab", "shape": "box", "size": [1, 0.5, 2], "at": [-4, 2, 0], "falls": true, "bounce": 0}]}`
+    : Script p ( __script text )
+    ( __ok t ( __near . ( __at p `ball` 0.0 ) y 3.0 0.01 ) `the ball begins where it is put` )
+    ( __ok t ( __near . ( __at p `ball` 0.5 ) y - 3.0 * 0.5 * 9.81 0.25 0.05 ) `and falls as things fall` )
+    ( __ok t ( __near . ( __at p `ball` 4.0 ) y 0.5 0.02 ) `it comes to rest on the floor` )
+    ( __ok t ( __near . ( __at p `cone` 4.0 ) y 0.0 0.02 ) `a cone stands on its foot` )
+    ( __ok t ( __near . ( __at p `slab` 4.0 ) y 0.25 0.02 ) `a slab lies flat` )
+    : Script p2 ( __script text )
+    ( __ok t == 0.0 ( v3_dist ( __at p `ball` 1.37 ) ( __at p2 `ball` 1.37 ) ) `the same script falls the same way` )
+
+    // ── sound ──
+    : Script q ( __script `{"film": {"seconds": 3}, "sound": {"wind": 0.5, "birds": 1, "fire": 1, "stream": 1, "leaves": 1, "fade": [0.5, 1], "notes": [{"at": 1, "hz": 220, "loud": 1}, {"at": 0, "hz": 110, "loud": 1, "pad": true}]}}` )
+    : ( Vec f ) a ?? ( script_sound q ) { T v → v F _ → ( vec_new [f] ) }
+    ( __ok t == ( vec_len [f] a ) * 6 SOUND_RATE `three seconds of two channels` )
+    : ~ f top 0.0
+    : ~ f power 0.0
+    ~ x a { = top ( f_max top ( float_abs x ) ) = power + power * x x }
+    ( __ok t & <= top 1.0 > power 1.0 `loud, and never above 1` )
+    ( __ok t & == 0.0 ( vec_at [f] a 0 ) < ( float_abs ( vec_at [f] a - ( vec_len [f] a ) 1 ) ) 0.001 `it begins and ends in silence` )
+    ( __ok t ?? ( script_sound ( __script `{}` ) ) { T v → == 0 ( vec_len [f] v ) F _ → F } `no sound where none is asked for` )
+    : ( Vec f ) tone ( vec_new [f] )
+    : ~ i k 0
+    ~ < k 8000 { ( vec_push [f] tone ( float_sin * 0.3454 # f k ) ) = k + k 1 }
+    : ~ Mix m ( mix_new 2.0 )
+    ( mix_wav m @ Wav { tone 1 8000 16 } 0.5 0.5 )
+    : ( Vec f ) o ( mix_out m )
+    : ~ f before 0.0
+    : ~ f during 0.0
+    = k 0
+    ~ < k ( vec_len [f] o ) {
+        : f x ( vec_at [f] o k )
+        ? < k 47000 { = before + before * x x } {}
+        ? & >= k 52800 < k 124800 { = during + during * x x } {}
+        = k + k 1
+    }
+    ( __ok t & < before 0.01 ( __near / during 72000.0 0.125 0.005 ) `a recording at another rate, half as loud, half a second in` )
+
+    // a recording of one sample a second
+    : ( Vec f ) slow ( vec_new [f] )
+    = k 0
+    ~ < k 200000 { ( vec_push [f] slow 0.1 ) = k + k 1 }
+    : ~ Mix sm ( mix_new 1.0 )
+    ( mix_wav sm @ Wav { slow 1 1 16 } 0.0 1.0 )
+    ( __ok t == SOUND_RATE ( mix_len sm ) `a recording far longer than the film` )
+
+    // ── fires ──
+    : GpuKit kit ( gk_open_best )
+    ? ( gk_ok kit ) {
+        : ~ Scene sc ( scene_new `fire` )
+        : ~ Hearth h ( hearth_fine kit sc ( v3_zero ) 1.0 5 24 )
+        : b f0 ( hearth_at h sc 0.0 )
+        : f w0 ( __warmth ( vec_at [Volume] . sc volumes . h volume ) )
+        : b f1 ( hearth_at h sc 0.25 )
+        : f w1 ( __warmth ( vec_at [Volume] . sc volumes . h volume ) )
+        : b f2 ( hearth_at h sc 0.0 )
+        : f w2 ( __warmth ( vec_at [Volume] . sc volumes . h volume ) )
+        ( __ok t & & f0 f1 f2 `a fire burns` )
+        ( __ok t & > w0 0.0 != w0 w1 `and changes` )
+        ( __ok t == w0 w2 `earlier it is what it was` )
+        : ~ Shower snow ( shower_new kit sc @ Falling { Snow } 500 ( v3 8.0 6.0 8.0 ) ( v3 1.0 0.0 0.0 ) )
+        : b s1 ( shower_at snow sc ( v3 100.0 0.0 0.0 ) 1.0 )
+        : Scatter c ( vec_at [Scatter] . sc scatters . snow crowd )
+        : ~ b inside == ( scatter_len c ) 500
+        = k 0
+        ~ < k ( scatter_len c ) { ? > ( float_abs - . . ( scatter_at c k ) t x 100.0 ) 4.01 { = inside F } {} = k + k 1 }
+        ( __ok t & s1 inside `snow goes along with the eye` )
+    } { ( nurl_println `skip fires: no device` ) }
+    ( nurl_println ? == . t bad 0 `world3d: all passed` `world3d: FAILURES` )
+    ^ ? == . t bad 0 0 1
+}

@@ -1,0 +1,81 @@
+# A ball rolls into a stack of boxes; a camera with a long lens looks on.
+
+[film]
+size = [1280, 720]
+seconds = 6
+paths = 96
+
+[sky]
+sun = [28.0, -50.0]
+clouds = { cover = 0.3 }
+
+[materials.floor]
+base = "#8d8578"
+rough = 0.55
+
+[materials.wood]
+base = "#b98a55"
+rough = 0.5
+
+[materials.brass]
+base = [0.9, 0.68, 0.32]
+metallic = 1.0
+rough = 0.22
+
+[[things]]
+name = "floor"
+shape = "box"
+size = [40.0, 0.2, 40.0]
+at = [0.0, -0.1, 0.0]
+material = "floor"
+stands = true
+
+[[things]]
+name = "ball"
+shape = "sphere"
+size = 1.0
+at = [-5.0, 0.5, 1.0]
+material = "brass"
+falls = true
+density = 4000
+speed = [6.5, 0.0, -0.6]
+
+[[things]]
+shape = "box"
+size = [0.8, 0.8, 0.8]
+at = [0.0, 0.4, -0.45]
+material = "wood"
+falls = true
+
+[[things]]
+shape = "box"
+size = [0.8, 0.8, 0.8]
+at = [0.0, 0.4, 0.45]
+material = "wood"
+falls = true
+
+[[things]]
+shape = "box"
+size = [0.8, 0.8, 0.8]
+at = [0.0, 1.2, 0.0]
+turn = [0.0, 20.0, 0.0]
+material = "wood"
+falls = true
+
+[[things]]
+shape = "cone"
+size = [0.7, 0.9, 0.7]
+at = [0.0, 1.61, 0.0]
+material = "brass"
+falls = true
+
+[camera]
+from = [3.5, 1.7, 7.5]
+to = [0.0, 0.7, 0.0]
+fov = 38.0
+lens = 0.02
+
+[sound]
+wind = 0.2
+birds = 0.3
+fade = [0.5, 1.0]
