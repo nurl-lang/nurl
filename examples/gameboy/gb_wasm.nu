@@ -32,34 +32,57 @@ $ `stdlib/ext/canvas.nu`
 
 // Copy the 160×144 GB framebuffer into the canvas surface (one i64 per
 // pixel; the low 32 bits carry the ARGB value).
-unsafe @ blit ( Vec i ) fb → v {
-    : *u gb # *u g_fb
+@ blit inout Gb m ( Vec i ) fb → v {
+    : ( Slice u ) src ( slice_prefix [u] . m fb 23040 )
+    : ( Slice i ) dst ( slice_prefix [i] ( slice_from_vec [i] fb ) 23040 )
     : ~ i i 0
     ~ < i 23040 {
-        ( vec_put [i] fb i ( shade_argb & # i . gb i 255 ) )
+        ( slice_put [i] dst i ( shade_argb ( slice_byte src i ) ) )
         = i + i 1
     }
 }
 
-unsafe @ main → i {
-    // Pull the selected ROM from the host into a scratch buffer, boot it
-    // (cart_load copies it).
+// The ROM the page has selected, empty when there is none.
+// SAFETY: both host calls take and give numbers only; the bytes go into a
+// Vec of this function's own.
+unsafe @ rom_pull → ( Vec u ) {
     : i n ( host_rom_size )
-    ? <= n 1 { ^ 1 } {}
-    : ( Vec u ) rom ( vec_with_cap [u] n )
+    : ( Vec u ) rom ( vec_new [u] )
     : ~ i i 0
     ~ < i n { ( vec_push [u] rom # u ( host_rom_byte i ) ) = i + i 1 }
-    ( cart_load ( vec_data [u] rom ) n )
+    ^ rom
+}
+
+// SAFETY: the host call takes nothing and gives a number.
+unsafe @ joypad_poll → v { = g_joyp & ( host_joypad ) 255 }
+
+// Hand this frame's samples to Web Audio.
+// SAFETY: the host reads n samples from the address during this call and
+// keeps nothing; n is cut to the ring here and `m` is borrowed for the call,
+// so all of them lie in a live buffer. A JS host takes a sample block by
+// address only.
+unsafe @ audio_drain inout Gb m → v {
+    : i cap ( slice_len [i] . m audio )
+    : i n ? > g_audio_len cap cap ? < g_audio_len 0 0 g_audio_len
+    ( host_audio # i ( slice_data [i] . m audio ) n )
+    = g_audio_len 0
+}
+
+@ main → i {
+    // Pull the selected ROM from the host and boot it (cart_load copies it).
+    : ( Vec u ) rom ( rom_pull )
+    ? <= ( vec_len [u] rom ) 1 { ^ 1 } {}
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
 
     : ( Vec i ) fb ( canvas_open 160 144 )
     : ~ i running 1
     ~ != running 0 {
-        = g_joyp ( host_joypad )
-        ( run_one_frame )
-        ( blit fb )
+        ( joypad_poll )
+        ( run_one_frame m )
+        ( blit m fb )
         ( canvas_present fb )
-        ( host_audio # i g_audio g_audio_len )  // hand this frame's samples to Web Audio
-        = g_audio_len 0
+        ( audio_drain m )
         ( canvas_sleep 16 )
         ? ( canvas_should_close ) { = running 0 } {}
     }

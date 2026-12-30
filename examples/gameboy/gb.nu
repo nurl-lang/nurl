@@ -8,15 +8,14 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/core/slice.nu`
 
-unsafe @ ppu_dump → v {
-    : *u fb # *u g_fb
+@ ppu_dump inout Gb m → v {
     : String row ( string_with_cap 168 )
     : ~ i y 0
     ~ < y 144 {
         ( string_clear row )
         : ~ i x 0
         ~ < x 160 {
-            ( string_push_char row + 48 & # i . fb + * y 160 x 255 )
+            ( string_push_char row + 48 ( at . m fb + * y 160 x ) )
             = x + x 1
         }
         ( nurl_print ( string_data row ) ) ( nurl_print `\n` )
@@ -24,17 +23,18 @@ unsafe @ ppu_dump → v {
     }
 }
 
-unsafe @ run_rom_ppu s path i frames → i {
+@ run_rom_ppu s path i frames → i {
     : !( Vec u ) IoErr rr ( read_file_bytes path )
     ?? rr {
         F _ → { ( nurl_print `cannot read ROM\n` ) ^ 2 }
         T rom → {
-            ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) )
+            : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+            : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
             : ~ i guard 0
             ~ & < g_frames frames < guard 2000000000 {
-                = guard + guard ( cpu_advance )
+                = guard + guard ( cpu_advance m )
             }
-            ( ppu_dump )
+            ( ppu_dump m )
             ^ 0
         }
     }
@@ -44,20 +44,22 @@ unsafe @ run_rom_ppu s path i frames → i {
 // output as raw interleaved 16-bit little-endian stereo PCM (48 kHz) — for
 // verifying sound generation (plot/play with `ffplay -f s16le -ar 48000
 // -ch_layout stereo out.pcm`).
-unsafe @ audio_dump s path i frames s outpath → i {
+@ audio_dump s path i frames s outpath → i {
     : !( Vec u ) IoErr rr ( read_file_bytes path )
-    ?? rr {
+    : ( Vec u ) rom ?? rr {
         F _ → { ( nurl_print `cannot read ROM\n` ) ^ 2 }
-        T rom → { ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) ) }
+        T r → r
     }
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
     : ( Vec u ) pcm ( vec_new [u] )
     : ~ i nz 0
     : ~ i fi 0
     ~ < fi frames {
-        ( run_one_frame )
+        ( run_one_frame m )
         : ~ i i 0
         ~ < i g_audio_len {
-            : i s ( nurl_peek g_audio i )
+            : i s ( slice_at [i] . m audio i )
             : i l & s 0xFFFF
             : i r & >> s 16 0xFFFF
             ? != 0 l { = nz + nz 1 } {}
@@ -96,7 +98,7 @@ unsafe @ audio_dump s path i frames s outpath → i {
     ^ F
 }
 
-unsafe @ run_rom s path i budget → i {
+@ run_rom s path i budget → i {
     : !( Vec u ) IoErr rr ( read_file_bytes path )
     : ~ i status 2
     ?? rr {
@@ -105,7 +107,8 @@ unsafe @ run_rom s path i budget → i {
             = status 2
         }
         T rom → {
-            ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) )
+            : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+            : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
 
             : ~ i instr 0
             : ~ i done 0
@@ -114,16 +117,16 @@ unsafe @ run_rom s path i budget → i {
                 // T-cycles per loop, keeping the timer running, until
                 // `service_interrupts` sees a pending interrupt and wakes
                 // it (clearing g_halt). cpu_advance clocks timer + PPU.
-                = g_cycles + g_cycles ( cpu_advance )
+                = g_cycles + g_cycles ( cpu_advance m )
                 = instr + instr 1
                 // Check the captured serial text for a verdict.
                 ? != 0 & instr 0x3FFF {} {
-                    ? ( contains_word g_serial `Passed` ) { = status 0 = done 1 } {}
-                    ? ( contains_word g_serial `Failed` ) { = status 1 = done 1 } {}
+                    ? ( contains_word . m serial `Passed` ) { = status 0 = done 1 } {}
+                    ? ( contains_word . m serial `Failed` ) { = status 1 = done 1 } {}
                 }
             }
             ( nurl_print `--- serial output ---\n` )
-            ( nurl_print ( string_data g_serial ) )
+            ( nurl_print ( string_data . m serial ) )
             ( nurl_print `\n--- instructions: ` ) ( nurl_print ( nurl_str_int instr ) )
             ( nurl_print ` ---\n` )
         }
