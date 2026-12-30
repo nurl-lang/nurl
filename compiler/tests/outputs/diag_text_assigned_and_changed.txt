@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_text_assigned_and_changed.nu:10:23: error: this is a view of a text ('s'), and 'slice_put' changes what it is handed. A text is read-only: it may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.
+    ( slice_put [u] v 0 # u 65 )
+                      ^

@@ -3530,6 +3530,13 @@ unsafe @ __strip_spaces s t → s {
 // once every body has been read (resolve_sealed_handoffs).
 : ~ s g_sealed_arg ``
 : ~ s g_call_sealed ``
+// The same marks follow a Slice of a text: `"|callee:index` is what a library
+// function made of the raw string it was given there (slice_of_str), and
+// `~callee` what a function of the program hands back, a text's Slice if one of
+// its `^` says so (`txtr##callee` in g_sh_pend). An `s` is read-only to checked
+// code, a literal among them, and so is every Slice of one (AGORA-2111).
+: ~ s g_join_sealed ``  // the mark of the `?` / `??` just compiled: that of an arm that has one
+: ~ i g_text_arg -1  // the first argument of the call being compiled that is a raw string
 : ~ i g_clo_lend_set 0  // 1 while `__last_call_clo_lend_idents__` holds the last call's answer (else it is empty)
 : ~ i g_retcloeff_n 0  // functions with a `retcloeff##` summary so far (gen_call skips the lookup while 0)
 // The fresh Rc handles of this compile (__rc_share_note): a handle bound by
@@ -5427,6 +5434,11 @@ unsafe @ emit_coverage_modules s module → b {
 // names, the call it is (through that one's summary), each arm of a join
 // (__rpg_val_of); a call's arguments lend nothing a fresh result holds.
 : ~ i g_rpg_on 0
+
+// Where in the statement's read list a slice stands of which its length alone
+// was read (`. v len`), after the rows there were: what is reached through what
+// was read is not reached through it.
+: ~ i g_len_reads -1
 // What the value of the statement just compiled reaches, where the graph
 // is recorded: noted when its consumer asked — a join for its arm
 // (g_rpg_want: the next statement or block compiled is in value position,
@@ -10320,7 +10332,8 @@ unsafe @ encode_str s val → s {
     // A view of a sealed field handed back: whoever has it writes through it.
     ? && ( __raw_asked ) != 0 ( nurl_str_starts lt0 `%Slice__` ) {
         : s sv ( __sealed_of syms first_tt first_val )
-        ? != 0 ( nurl_str_len sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
+        ? && != 0 ( nurl_str_len sv ) ( __mark_of_text sv ) { ( __text_returned syms sv ) } {}
+        ? && != 0 ( nurl_str_len sv ) ! ( __mark_of_text sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
     } {}
     ( __global_handed_over lex syms first_tt first_val lt0 g_ret_at )
     // No usable value (last_type = void, e.g. a `? cond then else` whose
@@ -58767,7 +58780,7 @@ unsafe @ bck_list_len i which → i {
             = i + i 1
             continue
         } {}
-        ? && muts ( __sealed_lent ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) ) {
+        ? && muts ( __mark_holds ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) `` ) {
             ? ( __unsafe_needed ( nurl_sym_get g_sh_pend ( nurl_str_cat `w` k ) ) ) { = i + i 1 continue } {}
             ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
             ( __diag_abort )
@@ -59123,7 +59136,11 @@ unsafe @ bck_list_len i which → i {
     = g_call_retms_mine 0
     : s __sla0 ? == 0 ( nurl_str_len g_sealed_arg ) `` ( nurl_str_cat g_sealed_arg `` )
     ? != 0 ( nurl_str_len g_sealed_arg ) { = g_sealed_arg `` } {}
+    : i __txa0 g_text_arg
+    = g_text_arg -1
     : s __gcr ( gen_call_body lex syms cg )
+    ? && && == 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_starts ( nurl_get_last_type ) `%Slice__` ) ( __raw_asked ) { ( __text_mark syms ) } {}
+    = g_text_arg __txa0
     ? | != 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_len g_call_sealed ) {
         = g_call_sealed ? && != 0 ( nurl_str_len g_sealed_arg ) ( __sealed_holds ( nurl_get_last_type ) ) ( __keep g_sealed_arg ) ``
     } {}
@@ -60618,17 +60635,18 @@ unsafe @ bck_list_len i which → i {
                 = __rva ? == 2 g_rpg_on ( __rpg_demark ( __rpg_val_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ( __rpg_sub_reads __rd0 __rs0 ) `` ) ) ( __rpg_arg_extra syms bck_arg_tt )
                 = __rvo ( __rpg_demark ( __rpg_oval_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ) )
             } {}
+            ? && < g_text_arg 0 ( seq ( nurl_get_last_type ) `i8*` ) { = g_text_arg arg_idx } {}
             // A handle that is a sealed representation's field (`. key d`,
             // or a binding that views one) handed to a callee that may
             // change it in place: a write to that field, as `= . key d …`
             // is (agora #159).
-            ? && && || == bck_arg_tt TT_LPAREN | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) && ( bck_sound ) ( __raw_asked ) ( __sealed_holds ( nurl_get_last_type ) ) {
+            ? && && || | == bck_arg_tt TT_LPAREN | == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) && ( bck_sound ) ( __raw_asked ) ( __sealed_holds ( nurl_get_last_type ) ) {
                 : s __sv ( __sealed_of syms bck_arg_tt bck_arg_val )
                 ? != 0 ( nurl_str_len __sv ) {
                     : s __six arg_ix
                     : s __swhat ( nurl_str_cat3 `handing a field of it to '` ( bck_generic_base call_name ) `', which may change that field in place, is a write to a field of` )
                     : b __smut | | | & == arg_idx 0 ( bck_is_container_mutator ( bck_generic_base call_name ) ) ( nurl_sym_has_word g_fn_mutates call_name __six ) ( nurl_sym_has_word g_fn_reallocs call_name __six ) ( nurl_sym_has_word g_fn_sink call_name __six )
-                    ? && __smut < ( nurl_str_find __sv `|` ) 0 {
+                    ? && && __smut < ( nurl_str_find __sv `|` ) 0 ! ( __mark_of_text __sv ) {
                         ? ! ( bck_raw_ok ) { ( __sealed_die lex __sv __swhat ) } {}
                     } {
                         // A function of the program (not the library, whose
@@ -61163,7 +61181,8 @@ unsafe @ bck_list_len i which → i {
             // handing back a value that may be a lend (2): what its value
             // is — the binding, the call's result, a join's arms; an
             // `inout` one, the binding handed by address.
-            : s __rda ? == 1 g_rpg_on ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) __rva ) ? is_inout_arg ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) bck_arg_root ) ( nurl_str_cat __rva `` )
+            // (…a slice's length, `. s len`: nothing, __rprov_bind_x)
+            : s __rda ? & == bck_arg_tt TT_DOT g_member_len `` ? == 1 g_rpg_on ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) __rva ) ? is_inout_arg ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) bck_arg_root ) ( nurl_str_cat __rva `` )
             ? != 0 ( nurl_str_len __rda ) {
                 = __cargreads ( nurl_str_cat4 __cargreads arg_ix `=` ( nurl_str_cat ( bck_swap_char __rda 32 44 ) `;` ) )
             } {}
@@ -66179,6 +66198,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_sym_def syms `__deferred_temps__` `` )
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on t_mp0
+    : s t_mark ? & ( __raw_asked ) == 0 g_did_ret ( __sealed_of syms t_tt0 t_v0 ) ``
     : s t_froot ( __arm_froot syms t_tt0 )
     : s t_frs ( __arm_frs syms t_tt0 t_froot )
     : ~ i t_fl ( __arm_flends syms t_tt0 t_froot g_join_flends )
@@ -66528,6 +66548,8 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_sym_def syms `__deferred_temps__` `` )
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on e_mp0
+    : s e_mark ? & ( __raw_asked ) == 0 g_did_ret ( __sealed_of syms e_tt0 e_v0 ) ``
+    ? != 0 + ( nurl_str_len g_join_sealed ) + ( nurl_str_len t_mark ) ( nurl_str_len e_mark ) { = g_join_sealed ( __keep ? == 0 ( nurl_str_len t_mark ) e_mark t_mark ) } {}
     : s e_froot ( __arm_froot syms e_tt0 )
     : s e_frs ( __arm_frs syms e_tt0 e_froot )
     : ~ i e_fl ( __arm_flends syms e_tt0 e_froot g_join_flends )
@@ -68121,6 +68143,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : ~ s m_ldr ``
     : ~ s m_frs ``
     : ~ s m_params ``
+    : ~ s m_mark ``
     : ~ i m_origin 0
     // Exit labels of the arms whose drops wait for the join's verdict
     // (mem_arm_exit_open).
@@ -69504,6 +69527,7 @@ unsafe @ __sym_snapshot i syms s name → s {
                 = m_sx_any T
                 ( __sx_publish __sx_mme m_sx )
             } {}
+            ? && && ( __raw_asked ) == 0 g_did_ret == 0 ( nurl_str_len m_mark ) { = m_mark ( __sealed_of syms arm_tt0 arm_v0 ) } {}
             // (A value arm that is exactly a binding reads it where the arm
             // ends, as a `?` arm's edge row does: its statement's reads are
             // gone by now, and bck_handle_match checks this one against the
@@ -70063,6 +70087,7 @@ unsafe @ __sym_snapshot i syms s name → s {
         = g_join_ldroot ( __keep m_ldr )
         = g_join_frs ( __keep m_frs )
         ( nurl_sym_def syms `__last_match_params__` m_params )
+        ? != 0 + ( nurl_str_len g_join_sealed ) ( nurl_str_len m_mark ) { = g_join_sealed ( __keep m_mark ) } {}
         ( origin_set syms `__last_match_params__` m_origin )
         ( nurl_sym_def syms `__last_phi_cause__`
         `its handle is one of the values a '??' selected between` )
@@ -85597,6 +85622,11 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // reads a field of; "" for none.
 @ __sealed_of i syms i tt s val → s {
     ? == tt TT_LPAREN { ^ ( nurl_str_cat g_call_sealed `` ) } {}
+    ? | == tt TT_QUEST == tt TT_QUESTQUEST { ^ ( nurl_str_cat g_join_sealed `` ) } {}
+    ? == tt TT_LBRACE {
+        : i ht ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) )
+        ^ ? == ht TT_LBRACE ( nurl_str_cat `` `` ) ( __sealed_of syms ht ( nurl_sym_get syms `__tail_first_val__` ) )
+    } {}
     ? == tt TT_DOT { ^ ? != 0 g_msealed ( nurl_str_cat g_msealed_ty `` ) ( nurl_str_cat `` `` ) } {}
     ? & != 0 g_sealed_views ( is_ident_tok tt ) { ^ ( nurl_sym_get2 syms val `__sealed_view` ) } {}
     ^ ( nurl_str_cat `` `` )
@@ -85627,6 +85657,47 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     ^ T
 }
 
+@ __mark_of_text s mark → b { ^ | == 34 ( nurl_str_get mark 0 ) == 126 ( nurl_str_get mark 0 ) }
+
+// Is what `mark` stands for a sealed field, or a text, once every body is read?
+// `seen`: the functions asked on the way.
+@ __mark_holds s mark s seen → b {
+    ? ! ( __sealed_lent mark ) { ^ F } {}
+    ? != 126 ( nurl_str_get mark 0 ) { ^ T } {}
+    : s fn ( __sealed_ty mark )
+    ? ( str_contains_word seen fn ) { ^ F } {}
+    : s on ( nurl_str_cat3 seen ` ` fn )
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_sh_pend ( nurl_str_cat `txtr##` ( nurl_str_slice fn 1 - ( nurl_str_len fn ) 1 ) ) ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? ( __mark_holds ( str_first_word rest ) on ) { ^ T } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ F
+}
+
+// The mark of the Slice that the call just compiled hands back.
+@ __text_mark i syms → v {
+    : s cal ( nurl_sym_get syms `__last_call_name__` )
+    ? == 0 ( nurl_str_len cal ) { ^ } {}
+    : s file ( nurl_sym_get2 g_vis_syms cal `__src_file` )
+    : b lib ( bck_trusted_file ? != 0 ( nurl_str_len file ) file ( nurl_sym_get2 g_vis_syms ( bck_generic_base cal ) `__src_file` ) )
+    ? lib { ? >= g_text_arg 0 { = g_sealed_arg ( __keep ( nurl_str_cat4 `"|` cal `:` ( nurl_str_int g_text_arg ) ) ) } {} } {
+        ? != 0 ( nurl_str_len file ) { = g_sealed_arg ( __keep ( nurl_str_cat `~` cal ) ) } {}
+    }
+}
+
+// The function being compiled hands back what `mark` marks.
+@ __text_returned i syms s mark → v {
+    ? != 0 g_bck_closure_depth { ^ } {}
+    ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
+    : s key ( nurl_str_cat `txtr##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    ? ! ( nurl_sym_has_word g_sh_pend key mark ) { ( nurl_sym_append_word g_sh_pend key mark ) } {}
+}
+
+@ __text_msg s cal → s {
+    ^ ( nurl_str_cat3 `this is a view of a text ('s'), and '` ( bck_fn_show ( bck_generic_base cal ) ) `' changes what it is handed. A text is read-only: it may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` )
+}
+
 // `name`, a payload or an element of what `mark` marks (__sealed_of), of type `ty`.
 @ __sealed_part i syms s name s mark s ty → v {
     ? && != 0 ( nurl_str_len mark ) ( __sealed_holds ty ) {
@@ -85641,8 +85712,15 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // where callee `cal` changes its argument `ix` (`known`: it does) and every call
 // the mark came through lends. Settled at the end of the module.
 @ __sealed_pend i lex s mark s what s cal s ix b known → v {
+    // (A text is read all over: one question a callee and mark.)
+    ? ( __mark_of_text mark ) {
+        : s once ( nurl_str_cat4 `once##` mark ( nurl_str_cat4 `##` cal `:` ix ) `` )
+        ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
+        ? != 0 ( nurl_sym_len g_sh_pend once ) { ^ } {}
+        ( nurl_sym_def g_sh_pend once `1` )
+    } {}
     : s k ( nurl_str_int g_sh_pend_n )
-    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
+    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ? ( __mark_of_text mark ) ( __text_msg cal ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
     ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )
@@ -86170,7 +86248,9 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     // (Safe code that may hand back a lend records what each value is,
     // g_rpg_on 2: one with no address in it is nothing a lend is of.)
     : b __rb_val == 2 g_rpg_on
-    ? & ( __rpg_live ) | ! __rb_val ( __ty_holds_addr vt 0 ) {
+    // (A slice's length points at nothing: an offset summed up of lengths is no
+    // address into the slices, and a write there changes none of them.)
+    ? && ( __rpg_live ) && | ! __rb_val ( __ty_holds_addr vt 0 ) ! & == rhs_tt TT_DOT g_member_len {
         // A fresh allocation (an owned string or slice the call returned)
         // reaches nothing of what its arguments did.
         // A call, or a cast of one (`# s ( nurl_strdup_n a 0 )`); where
@@ -88241,19 +88321,23 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ^ F
 }
 
-// A copy of `str` with every byte `from` replaced by `to`. (The copy is
-// made with nurl_str_cat, which publishes ownership to the caller; a
-// nurl_strdup copy is raw memory the caller never learns it owns.)
+// A copy of `str` with every byte `from` replaced by `to`.
 @ bck_swap_char s str i from i to → s {
-    : s out ( nurl_str_cat str `` )
-    : ( Slice u ) v ( slice_of_str out )
+    : ( Slice u ) v ( slice_of_str str )
     : i n . v len
-    : ~ i k 0
-    ~ < k n {
-        ? == ( slice_byte v k ) from { ( slice_put [u] v k # u to ) } {}
-        = k + k 1
+    : ~ i at ( __view_next v 0 n from )
+    ? >= at n { ^ ( nurl_str_cat str `` ) } {}
+    : ( Vec u ) one ( vec_zeroed [u] 1 )
+    ( vec_put [u] one 0 # u to )
+    : i mark ( __tb_mark )
+    : ~ i done 0
+    ~ < done n {
+        ( __tb_put ( slice_window [u] v done - at done ) F )
+        ? < at n { ( __tb_put ( slice_from_vec [u] one ) F ) } {}
+        = done + at 1
+        = at ( __view_next v done n from )
     }
-    ^ out
+    ^ ( __tb_take mark )
 }
 
 // The statement's pending side lists, taken away while a closure body is
@@ -89565,6 +89649,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // reads in the accumulator — clear them so `move` rows, which
         // carry no reads, are not mislabelled.
         ? != 0 ( nurl_sym_len g_bck `reads` ) { ( bck_put `reads` `` ) } {}
+        ? >= g_len_reads 0 { ( wv_trunc g_len_reads 0 ) } {}
         // The calls' checks against the state before any of the statement's
         // effects: values that may hold views handed to calls that may keep
         // or send them (`vpass`), arguments that may share storage
@@ -90232,15 +90317,10 @@ unsafe @ bck_st_get s state i id → i {
 // State update — a fresh state with id's digit set to `val`, any gap
 // up to the id padded with Uninit.
 @ bck_st_set s state i id i val → s {
-    : ~ s out ( nurl_str_cat state `` )
-    : ~ i m ( nurl_str_len state )
-    ~ <= m id {
-        : i k ? > - + id 1 m 64 64 - + id 1 m
-        = out ( nurl_str_cat out ( nurl_str_slice `0000000000000000000000000000000000000000000000000000000000000000` 0 k ) )
-        = m + m k
-    }
-    ( slice_put [u] ( slice_of_str out ) id # u + 48 val )
-    ^ out
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str state ) )
+    ~ <= ( vec_len [u] out ) id { ( vec_push [u] out # u 48 ) }
+    ( vec_put [u] out id # u + 48 val )
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // State join — least upper bound of two states, binding by binding.
@@ -90265,8 +90345,7 @@ unsafe @ bck_st_get s state i id → i {
     : i na ( nurl_str_len a )
     : i nb ( nurl_str_len b )
     : i m ? > na nb na nb
-    : s out ( nurl_str_cat ? > na nb a b `` )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str ? > na nb a b ) )
     : ( Slice u ) ap ( slice_of_str a )
     : ( Slice u ) bp ( slice_of_str b )
     : ~ i i 0
@@ -90298,11 +90377,11 @@ unsafe @ bck_st_get s state i id → i {
             ? & == jv BCK_MAYBE_MOVED | & == va BCK_STORED | == vb BCK_OWNED == vb BCK_UNINIT & == vb BCK_STORED | == va BCK_OWNED == va BCK_UNINIT {
                 ? != 0 ( nurl_sym_len g_bck ( bck_bkey_n `cst_` i ) ) { = jv BCK_OWNED } {}
             } {}
-            ( slice_put [u] ob i # u + 48 jv )
+            ( vec_put [u] out i # u + 48 jv )
         } {}
         = i + i 1
     }
-    ^ out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // ── Record access ─────────────────────────────────────────────────
@@ -105741,8 +105820,7 @@ unsafe @ __bck_id_spelling i id → s {
     // past pre's end — the output is pre-sized) is loop-local and
     // stays dropped. The old token walk re-sliced pre's tail per
     // token and probed post by name per binding.
-    : s out ( nurl_str_cat pre `` )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str pre ) )
     : ( Slice u ) pp ( slice_of_str pre )
     : ( Slice u ) pop ( slice_of_str post )
     : i np . pp len
@@ -105761,10 +105839,10 @@ unsafe @ __bck_id_spelling i id → s {
             ? == BCK_MOVED qv { = cv qv } {}
             ? & == BCK_STORED qv ( bck_owner_before_loop pre i ) { = cv qv } {}
         } {}
-        ? != cv pv { ( slice_put [u] ob i # u + 48 cv ) } {}
+        ? != cv pv { ( vec_put [u] out i # u + 48 cv ) } {}
         = i + i 1
     }
-    out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // `post` with every binding that did not exist before the loop (Uninit in
@@ -105784,15 +105862,14 @@ unsafe @ __bck_id_spelling i id → s {
     : i np ( nurl_str_len pre )
     : i npo ( nurl_str_len post )
     : i ns ? < npo np npo np
-    : s out ( nurl_str_slice post 0 ns )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_prefix [u] ( slice_of_str post ) ns ) )
     : ( Slice u ) pp ( slice_of_str pre )
     : ~ i i 0
     ~ < i ns {
-        ? == - ( slice_byte pp i ) 48 BCK_UNINIT { ( slice_put [u] ob i # u 48 ) } {}
+        ? == - ( slice_byte pp i ) 48 BCK_UNINIT { ( vec_put [u] out i # u 48 ) } {}
         = i + i 1
     }
-    ^ out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // ── A defer loop's kept bindings (agora #670) ─────────────────────
@@ -109587,6 +109664,15 @@ unsafe @ bck_hash_all s v → i {
         ( __clo_tmp_set `` )
         // A fresh owned slice reaching the RHS through a `?` / `??` (whose
         // first token isn't `[`) still frees the old buffer below.
+        // (A mark stays once a binding has been given a value with one: which
+        // of its values it holds later on is not followed.)
+        ? & ( __raw_asked ) ( __sealed_holds __asn_rt ) {
+            : s __asn_mark ( __sealed_of syms bck_rhs_tt bck_rhs_val )
+            ? != 0 ( nurl_str_len __asn_mark ) {
+                = g_sealed_views + g_sealed_views 1
+                ( nurl_sym_set_deep syms ( nurl_str_cat name `__sealed_view` ) __asn_mark )
+            } {}
+        } {}
         // Type-agreement on reassignment (the store dual of the let-binding
         // / call-arg checks): a never-legal clash (float-vs-non-float, a
         // different named struct by value, or String vs raw C-string) would
@@ -114608,6 +114694,11 @@ inline @ __gen_member_any i lex i syms i cg → s {
     = g_place_got ``
     : s ot ( nurl_get_last_type )
     = g_member_len & ( is_ident_tok ( nurl_lex_type lex ) ) ( __len_member ot ( nurl_lex_val lex ) )
+    ? && == 1 g_rpg_on && g_member_len ( is_ident_tok __mb_tt ) {
+        ? < g_len_reads 0 { = g_len_reads ( wv_new ) } {}
+        ( wv_push g_len_reads ( nurl_sym_len g_bck `stmts` ) )
+        ( wv_push g_len_reads - ( nurl_sym_len g_bck `reads` ) ( nurl_str_len __mb_val ) )
+    } {}
     ? == 1 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
     // chain (`. . k cn m`), or out of a binding that views one: a callee
@@ -149622,7 +149713,25 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? != ( nurl_sym_len g_bck `stmts` ) rs0 { ^ ( nurl_sym_get g_bck `reads` ) } {}
     : i n ( nurl_sym_len g_bck `reads` )
     ? <= n rd0 { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( nurl_sym_tail g_bck `reads` ? == rd0 0 0 + rd0 1 )
+    : i from ? == rd0 0 0 + rd0 1
+    : s all ( nurl_sym_tail g_bck `reads` from )
+    // (…but the slices of which it read the length)
+    ? < g_len_reads 0 { ^ all } {}
+    : ~ i k 0
+    ~ && < k ( wv_len g_len_reads ) | != ( wv_at g_len_reads k ) rs0 < ( wv_at g_len_reads + k 1 ) from { = k + k 2 }
+    ? >= k ( wv_len g_len_reads ) { ^ all } {}
+    : ( Slice u ) v ( slice_of_str all )
+    : i m ( nurl_str_len all )
+    : ~ s out ``
+    : ~ i at 0
+    ~ < at m {
+        : i e ( __word_end v at )
+        : ~ i j k
+        ~ && < j ( wv_len g_len_reads ) | != ( wv_at g_len_reads j ) rs0 != ( wv_at g_len_reads + j 1 ) + from at { = j + j 2 }
+        ? >= j ( wv_len g_len_reads ) { = out ( __words_join out ( __span_dup v at e ) ) } {}
+        = at + e 1
+    }
+    ^ out
 }
 
 // Is the call just compiled one of a function whose summary says what its
@@ -157586,10 +157695,10 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ( Slice u ) pp ( slice_of_str path )
     : i n . pp len
     ? == n 0 { ^ ( nurl_str_cat path `` ) } {}
-    // The result is never longer than the input; the two bytes more are for
-    // the `/` after the last component and the NUL.
-    : s out ( nurl_str_cat path `  ` )
-    : ( Slice u ) op ( slice_of_str out )
+    // The result is never longer than the input; the byte more is for the `/`
+    // after the last component.
+    : ( Vec u ) out ( vec_zeroed [u] + n 1 )
+    : ( Slice u ) op ( slice_from_vec [u] out )
     // Where each kept component starts in `out`, so ".." can pop one.
     : ( Vec i ) stk ( vec_new [i] )
     : ~ i w 0
@@ -157629,8 +157738,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // directory — "." — never the empty string, which is not a path
     // and would collide with itself as a key.
     ? == w 0 { ( slice_put [u] op 0 # u 46 ) = w 1 } {}
-    ( slice_put [u] op w # u 0 )
-    ^ out
+    ^ ( __span_dup op 0 w )
 }
 
 // The file system is asked once for each spelling: a library file is
