@@ -16,7 +16,8 @@ $ `core.nu`
 
 // A body in a part. Place 0 is what never moves, then the kinematic ones, then
 // the part's own. v, w, moved by (3), turned by (3 × 3), 1/mass, inverse inertia
-// (6), what the contacts will push with in the next sub-step: v (3), w (3); kind.
+// (6), what the contacts will push with in the next sub-step: v (3), w (3); kind (0:
+// stands, 1: kinematic, 2: dynamic, and a half more once it has turned far).
 : i BS 32
 
 : i X_W 3
@@ -37,7 +38,8 @@ $ `core.nu`
 
 // …rotation now, at the start, inertia (6), its inverse (6), acceleration (3),
 // turning by a torque (3), drag, spin drag, where it began (3), whether its
-// inertia is the same all round, speed before the contacts changed it (3).
+// inertia is the same all round, speed before the contacts changed it (3), and
+// what the diagonal of its turn since the start adds up to when that is far.
 : i BC 36
 
 : Room {
@@ -50,6 +52,7 @@ $ `core.nu`
     ( Vec i ) fast  // bodies that may have gone through something
     ( Vec i ) sid  // the shapes of its bodies, and where they are now
     ( Vec f ) shapes
+    ( Vec i ) spun  // places of the bodies that have turned far since the step began
 }
 
 // Contact as the solver has it: normal, a direction along the surface, centre of
@@ -115,6 +118,8 @@ $ `core.nu`
     ( Vec f ) cl
     ( Vec i ) ki
     ( Vec f32 ) kf
+    ( Vec f32 ) kb  // kf as it was when the step began, where bodies turn far in it
+    ( Vec f ) arms  // room for the points of one contact
     ( Vec i ) jl  // joints: number, body places, whether swapped
     ( Vec f ) jr
     ( Vec i ) gone  // contacts that ended: their keys
@@ -143,11 +148,11 @@ $ `core.nu`
 // What a thread finds that has no batch yet: new pairs, bodies stopped in flight.
 : Out { ( Vec i ) at ( Vec f ) num }
 
-@ room_new → Room { ^ @ Room { ( vec_new [i] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) } }
+@ room_new → Room { ^ @ Room { ( vec_new [i] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] ) } }
 
 @ batch_new → Batch {
     ^ @ Batch {
-        ( vec_new [i] ) ( vec_new [f32] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [f32] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [f32] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_zeroed [f] 48 ) ( vec_new [i] ) ( vec_new [f] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [f32] ) ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) ( vec_zeroed [i] 8 )
     }
 }
@@ -255,7 +260,7 @@ simd @ meet_batch Core c inout Batch b i k Work w → v {
         = j + j 1
     }
     ? | == ( _n c M_CUT ) ( _n c M_STEP ) == & k 15 & 15 ( _n c M_STEP ) { ( _sort_batch c b w ) } {}
-    ( vec_clear [i] . b ki ) ( vec_clear [f32] . b kf ) ( vec_clear [i] . b gone ) ( vec_clear [i] . b di ) ( vec_clear [f32] . b df ) ( vec_clear [f] . b dl )
+    ( vec_clear [i] . b ki ) ( vec_clear [f32] . b kf ) ( vec_clear [f32] . b kb ) ( vec_clear [i] . b gone ) ( vec_clear [i] . b di ) ( vec_clear [f32] . b df ) ( vec_clear [f] . b dl )
     ( vec_clear [i] . b wake ) ( vec_clear [i] . b ev ) ( vec_clear [f] . b evf )
     : ( Slice i ) nn ( slice_from_vec [i] . b n )
     ( slice_put [i] nn N_HOPS 0 ) ( slice_put [i] nn N_TOUCH 0 ) ( slice_put [i] nn N_POINTS 0 )
@@ -592,6 +597,64 @@ simd @ meet_contact Core c ( Slice i ) ci ( Slice f32 ) cf f dt Work w → i {
     ^ 0.0
 }
 
+// How a contact holds its bodies: t1 and t2 along the surface, where its points
+// are — the m places from 24 on in `at`, seen from the centre of a; there is
+// room for as many from 36 on —, their middle rf, the centre of a from
+// that of b, and how much a push at them changes the speed there, with mm, the
+// sum of 1/mass, and the inverse inertias ia and ib.
+inline @ contact_arms ( Slice f32 ) kf i m V3 n V3 t1 V3 t2 V3 dc V3 rf f mm Sym3 ia Sym3 ib ( Slice f ) at → v {
+    ( f32put3 kf 6 dc ) ( f32put3 kf 9 rf )
+    // along the surface, at the middle of the points
+    : V3 rfb ( v3_add rf dc )
+    : V3 a1 ( v3_cross rf t1 )
+    : V3 a2 ( v3_cross rf t2 )
+    : V3 b1 ( v3_cross rfb t1 )
+    : V3 b2 ( v3_cross rfb t2 )
+    : V3 ia1 ( sym_mul ia a1 )
+    : V3 ib1 ( sym_mul ib b1 )
+    : f k11 + mm + ( v3_dot a1 ia1 ) ( v3_dot b1 ib1 )
+    : f k12 + ( v3_dot a2 ia1 ) ( v3_dot b2 ib1 )
+    : f k22 + mm + ( v3_dot a2 ( sym_mul ia a2 ) ) ( v3_dot b2 ( sym_mul ib b2 ) )
+    : f det - * k11 k22 * k12 k12
+    : f id ? > det 0.0 / 1.0 det 0.0
+    ( f32put kf F_K * k22 id ) ( f32put kf + F_K 1 * - 0.0 k12 id ) ( f32put kf + F_K 2 * k11 id )
+    : f kt ( v3_dot n ( sym_mul ( sym_add ia ib ) n ) )
+    ( f32put kf F_TWIST ? > kt 0.0 / 1.0 kt 0.0 )
+    : V3 cn ( v3_cross dc n )
+    : ~ i q F_A
+    : ~ i k 0
+    ~ < k m {
+        : V3 ra ( get3 at + 24 * 3 k )
+        : V3 rn ( v3_cross ra n )
+        ( set3 at + 36 * 3 k rn )
+        ( f32put kf + F_R k . ra x ) ( f32put kf + + F_R 4 k . ra y ) ( f32put kf + + F_R 8 k . ra z )
+        ( f32put kf + F_X k . rn x ) ( f32put kf + + F_X 4 k . rn y ) ( f32put kf + + F_X 8 k . rn z )
+        = k + k 1
+    }
+    = k 0
+    ~ < k m {
+        : V3 rn ( get3 at + 36 * 3 k )
+        : V3 xa ( sym_mul ia rn )
+        : V3 xb ( sym_mul ib ( v3_add rn cn ) )
+        : ~ i l k
+        ~ < l m {
+            : V3 rl ( get3 at + 36 * 3 l )
+            : f x + mm + ( v3_dot xa rl ) ( v3_dot xb ( v3_add rl cn ) )
+            ( f32put kf q ? == l k ? > x 0.0 / 1.0 x 0.0 x )
+            = q + q 1
+            = l + l 1
+        }
+        = q + q - 4 m
+        = k + k 1
+    }
+}
+
+inline @ contact_rolls ( Slice f32 ) kf Sym3 ia Sym3 ib → v {
+    : Sym3 kr ( sym_inverse ( sym_add ia ib ) )
+    ( f32put kf F_KROLL . kr xx ) ( f32put kf + F_KROLL 1 . kr xy ) ( f32put kf + F_KROLL 2 . kr xz )
+    ( f32put kf + F_KROLL 3 . kr yy ) ( f32put kf + F_KROLL 4 . kr yz ) ( f32put kf + F_KROLL 5 . kr zz )
+}
+
 // What the solver needs of a contact of m points. Gives 1 where it may bounce.
 simd @ ready_contact Core c ( Slice i ) ci ( Slice f32 ) cf i m b swap Work w ( Slice i ) ki ( Slice f32 ) kf i at → i {
     : i sa ( slice_at [i] ci ? swap 1 0 )
@@ -615,28 +678,19 @@ simd @ ready_contact Core c ( Slice i ) ci ( Slice f32 ) cf i m b swap Work w ( 
     : ( Slice f ) nu ( slice_window [f] ( slice_from_vec [f] . w num ) 0 64 )
     : ~ V3 rf ( v3_zero )
     : ~ i k 0
-    ~ < k m { = rf ( v3_add rf ( v3_sub ( get3 nu + 24 * 3 k ) ca ) ) = k + k 1 }
+    ~ < k m {
+        // (from here on seen from the centre of a)
+        : V3 ra ( v3_sub ( get3 nu + 24 * 3 k ) ca )
+        ( set3 nu + 24 * 3 k ra )
+        = rf ( v3_add rf ra )
+        = k + k 1
+    }
     = rf ( v3_scale rf / 1.0 # f m )
     : V3 t1 ( v3_basis_x n )
     : V3 t2 ( v3_cross n t1 )
-    ( f32put3 kf 0 n ) ( f32put3 kf 3 t1 ) ( f32put3 kf 6 dc ) ( f32put3 kf 9 rf )
-    // along the surface, at the middle of the points
-    : V3 rfb ( v3_add rf dc )
-    : V3 a1 ( v3_cross rf t1 )
-    : V3 a2 ( v3_cross rf t2 )
-    : V3 b1 ( v3_cross rfb t1 )
-    : V3 b2 ( v3_cross rfb t2 )
+    ( f32put3 kf 0 n ) ( f32put3 kf 3 t1 )
     : f mm + ma mb
-    : V3 ia1 ( sym_mul ia a1 )
-    : V3 ib1 ( sym_mul ib b1 )
-    : f k11 + mm + ( v3_dot a1 ia1 ) ( v3_dot b1 ib1 )
-    : f k12 + ( v3_dot a2 ia1 ) ( v3_dot b2 ib1 )
-    : f k22 + mm + ( v3_dot a2 ( sym_mul ia a2 ) ) ( v3_dot b2 ( sym_mul ib b2 ) )
-    : f det - * k11 k22 * k12 k12
-    : f id ? > det 0.0 / 1.0 det 0.0
-    ( f32put kf F_K * k22 id ) ( f32put kf + F_K 1 * - 0.0 k12 id ) ( f32put kf + F_K 2 * k11 id )
-    : f kt ( v3_dot n ( sym_mul ( sym_add ia ib ) n ) )
-    ( f32put kf F_TWIST ? > kt 0.0 / 1.0 kt 0.0 )
+    ( contact_arms kf m n t1 t2 dc rf mm ia ib nu )
     ( f32put kf F_MU ( float_sqrt * ( _sn c sa N_FRICTION ) ( _sn c sb N_FRICTION ) ) )
     : f round_a ( __round_at c sa n )
     : f round_b ( __round_at c sb n )
@@ -649,9 +703,7 @@ simd @ ready_contact Core c ( Slice i ) ci ( Slice f32 ) cf i m b swap Work w ( 
     ? > roll 0.0 {
         : V3 ro ( f32at3 cf 7 )
         ( f32put3 kf F_RO ? ( v3_within ro 1.0e30 ) ( v3_scale ro side ) ( v3_zero ) )
-        : Sym3 kr ( sym_inverse ( sym_add ia ib ) )
-        ( f32put kf F_KROLL . kr xx ) ( f32put kf + F_KROLL 1 . kr xy ) ( f32put kf + F_KROLL 2 . kr xz )
-        ( f32put kf + F_KROLL 3 . kr yy ) ( f32put kf + F_KROLL 4 . kr yz ) ( f32put kf + F_KROLL 5 . kr zz )
+        ( contact_rolls kf ia ib )
     } {}
     : f e ( f_max ( _sn c sa N_BOUNCE ) ( _sn c sb N_BOUNCE ) )
     ( f32put kf F_BOUNCE e )
@@ -663,33 +715,17 @@ simd @ ready_contact Core c ( Slice i ) ci ( Slice f32 ) cf i m b swap Work w ( 
     : V3 wb ( get3 v + 3 * VN bb )
     : V3 u ( v3_sub ( v3_add ( get3 v * VN bb ) ( v3_cross wb dc ) ) ( get3 v * VN ba ) )
     : V3 dw ( v3_sub wb wa )
-    : V3 cn ( v3_cross dc n )
     : f un ( v3_dot n u )
     : f inner ( f_min ? >= ( _si c sa S_KIND ) K_MESH 1.0 ( _sn c sa N_INNER ) ? >= ( _si c sb S_KIND ) K_MESH 1.0 ( _sn c sb N_INNER ) )
     // (a single point is a small patch: it does not turn on the spot for ever)
     : f least * 0.05 inner
-    : ~ i q F_A
     = k 0
     ~ < k m {
-        : V3 ra ( v3_sub ( get3 nu + 24 * 3 k ) ca )
-        : V3 rn ( v3_cross ra n )
-        ( f32put kf + F_R k . ra x ) ( f32put kf + + F_R 4 k . ra y ) ( f32put kf + + F_R 8 k . ra z )
-        ( f32put kf + F_X k . rn x ) ( f32put kf + + F_X 4 k . rn y ) ( f32put kf + + F_X 8 k . rn z )
+        : V3 rn ( get3 nu + 36 * 3 k )
         ( f32put kf + F_GAP k ( slice_at [f] nu + 20 k ) )
         ( f32put kf + F_PUSH k ( sane_push ( f32at cf + 10 k ) ) )
         ( f32put kf + F_CAME k + un ( v3_dot dw rn ) )
-        ( f32put kf + F_ARM k ( f_max least ( v3_dist ra rf ) ) )
-        : V3 xa ( sym_mul ia rn )
-        : V3 xb ( sym_mul ib ( v3_add rn cn ) )
-        : ~ i l k
-        ~ < l m {
-            : V3 rl ( v3_cross ( v3_sub ( get3 nu + 24 * 3 l ) ca ) n )
-            : f x + mm + ( v3_dot xa rl ) ( v3_dot xb ( v3_add rl cn ) )
-            ( f32put kf q ? == l k ? > x 0.0 / 1.0 x 0.0 x )
-            = q + q 1
-            = l + l 1
-        }
-        = q + q - 4 m
+        ( f32put kf + F_ARM k ( f_max least ( v3_dist ( get3 nu + 24 * 3 k ) rf ) ) )
         = k + k 1
     }
     // What already rests on something is left alone while it is near enough to

@@ -418,6 +418,233 @@ $ `src/fluid3d.nu`
     ( ok `flakes as instances` == 3000 ( scatter_len ( drift_scatter snow 0 0.02 0.0 1.0e9 ) ) )
 }
 
+// How uneven n flakes lie in their box: the most that one of ten layers has too many or
+// too few, along each axis, as a share of what it should have; 9 where one is outside.
+@ uneven Drift d → f {
+    : ( Vec f32 ) p ( drift_places d )
+    : ( Vec i ) has ( vec_zeroed [i] 30 )
+    : ~ i k 0
+    ~ < k . d n {
+        : V3 q ( v3_sub ( at4 p k ) . d from )
+        : ~ i a 0
+        ~ < a 3 {
+            : f t ? == a 0 / . q x . . d size x ? == a 1 / . q y . . d size y / . q z . . d size z
+            ? & > t -0.02 < t 1.02 {} { ^ 9.0 }
+            : i at + * 10 a # i ( f_clamp * 10.0 t 0.0 9.0 )
+            ( vec_put [i] has at + 1 ( vec_at [i] has at ) )
+            = a + a 1
+        }
+        = k + k 1
+    }
+    : f each * 0.1 # f . d n
+    : ~ f worst 0.0
+    ~ x has { = worst ( f_max worst / ( float_abs - # f x each ) each ) }
+    ^ worst
+}
+
+@ boxes_that_go GpuKit kit → v {
+    : ~ b good T
+    : ~ f worst 0.0
+    : ~ i way 0
+    ~ < way 5 {
+        : V3 v ? == way 0 ( v3 0.0 -3.0 0.0 ) ? == way 1 ( v3 0.0 3.0 0.0 ) ? == way 2 ( v3 6.0 0.0 -4.0 ) ? == way 3 ( v3 2.0 -9.0 1.0 ) ( v3_zero )
+        : ~ Drift d ( drift_snow kit 8000 ( v3 -4.0 20.0 -4.0 ) ( v3 8.0 8.0 8.0 ) )
+        : ~ Drift e ( drift_snow kit 8000 ( v3 -4.0 20.0 -4.0 ) ( v3 8.0 8.0 8.0 ) )
+        : ~ i k 0
+        ~ < k 72 {
+            // (and once a jump: by more than the box, up or down or along, and by half of it)
+            : V3 jump ? != k 40 ( v3_zero ) ? == way 0 ( v3 0.0 20.0 0.0 ) ? == way 1 ( v3 0.0 -20.0 0.0 ) ? == way 2 ( v3 30.0 0.0 0.0 ) ( v3 0.0 4.0 0.0 )
+            = . d from ( v3_add ( v3_mad . d from v / 1.0 24.0 ) jump )
+            = . e from . d from
+            = good & & good ( drift_step d / 1.0 24.0 ) ( drift_step e / 1.0 24.0 )
+            ? | == k 40 == k 71 { = worst ( f_max worst ( uneven d ) ) } {}
+            = k + k 1
+        }
+        = good & good == ( bits_of kit . d a 32000 ) ( bits_of kit . e a 32000 )
+        = way + way 1
+    }
+    ( say `a tenth of a box of snow that goes has too many or too few, share` worst )
+    ( ok `flakes stay even however their box goes, and the same twice` & good < worst 0.35 )
+    // what lies where the box no longer is comes back into the air
+    : ~ Obstacles o ( obstacles_new )
+    : i _b ( obstacles_box o ( v3 100.0 1.0 100.0 ) ( aff_move ( v3 0.0 -1.0 0.0 ) ) )
+    : ~ Drift d ( drift_snow kit 8000 ( v3 -4.0 0.0 -4.0 ) ( v3 8.0 2.0 8.0 ) )
+    = good ( drift_obstacles d o )
+    : ~ i k 0
+    ~ < k 60 { = good & good ( drift_step d / 1.0 24.0 ) = k + k 1 }
+    = . d from ( v3 40.0 0.0 0.0 )
+    = good & good ( drift_step d / 1.0 24.0 )
+    ( say `and where it left what lay on the ground` ( uneven d ) )
+    ( ok `none is left behind on the ground` & good < ( uneven d ) 0.35 )
+}
+
+// ── what cannot be ──
+
+@ hash_f32s ( Vec f32 ) v → i { ^ ( xxh64_slice ( gpu_bytes_f32 ( slice_from_vec [f32] v ) ) 0 ) }
+
+@ same_list ( Vec f32 ) a ( Vec f32 ) b → b { ^ & == ( vec_len [f32] a ) ( vec_len [f32] b ) == ( hash_f32s a ) ( hash_f32s b ) }
+
+@ list_of i n f from → ( Vec f32 ) { : ( Vec f32 ) v ( vec_new [f32] ) : ~ i k 0 ~ < k n { ( vec_push [f32] v # f32 + from * 0.37 # f k ) = k + k 1 } ^ v }
+
+@ state_in GpuKit kit i kind s path → b {
+    ? == kind 2 { : ~ Smoke x ( smoke_new kit ( v3_zero ) ( v3_all 1.0 ) 0.0625 ) ^ ( took ( smoke_load x path ) ) } {}
+    ? == kind 3 { : ~ Liquid x ( liquid_new kit ( v3_zero ) ( v3_all 1.0 ) 0.125 100 ) ^ ( took ( liquid_load x path ) ) } {}
+    ? == kind 4 { : ~ Foam x ( foam_new kit 100 ) ^ ( took ( foam_load x path ) ) } {}
+    : ~ Drift x ( drift_snow kit 100 ( v3_zero ) ( v3_all 1.0 ) )
+    ^ ( took ( drift_load x path ) )
+}
+
+@ frames GpuKit kit s work → v {
+    : String file ( fl_join work `/whole.f3d` )
+    : s path ( string_data file )
+    : ~ Scatter s ( scatter_new `Löwenzahn` 7 )
+    = . s parent 3
+    = . s at ( list_of 36 0.1 )
+    = . s give 0.123456789
+    = . s root ( list_of 3 5.0 )
+    = . s moves T
+    : ~ b good ( saved ( scatter_save s path ) )
+    ?? ( scatter_load path ) {
+        T t → { = good & & & good & == . t mesh 7 == . t parent 3 & == . t give . s give . t moves & & ( same_list . s at . t at ) ( same_list . s root . t root ) != 0 ( nurl_str_eq ( string_data . t name ) `Löwenzahn` ) }
+        F e → { ( nurl_println ( string_data e ) ) = good F }
+    }
+    ( ok `a scatter from its file, all of it` good )
+    // one as it was written before `give` and `moves`
+    : ~ Crate old ( crate_new )
+    : ( Vec f ) n ( vec_new [f] )
+    ( vec_push [f] n 7.0 ) ( vec_push [f] n 3.0 )
+    ( crate_put_numbers old `scatter` n )
+    ( crate_put old `at` ( list_of 36 0.1 ) )
+    = good ( saved ( crate_save old path ) )
+    ( ok `one without them is refused, and why` & good ?? ( scatter_load path ) { T _t → F F e → ( string_contains e `another version` ) } )
+    : ~ Part p ( part_new 5 )
+    = . p pos ( list_of 9 0.0 )
+    = . p tan ( list_of 12 1.0 )
+    = . p uv1 ( list_of 6 2.0 )
+    = . p weights ( list_of 12 3.0 )
+    ~ < ( vec_len [i32] . p joints ) 12 { ( vec_push [i32] . p joints # i32 - ( vec_len [i32] . p joints ) 2 ) }
+    ( vec_push [u32] . p idx # u32 0 ) ( vec_push [u32] . p idx # u32 2 ) ( vec_push [u32] . p idx # u32 1 )
+    ( vec_push [Morph] . p morphs @ Morph { ( string_from `smile` ) ( list_of 9 4.0 ) ( vec_new [f32] ) } )
+    = good ( saved ( part_save p path ) )
+    ?? ( part_load path ) {
+        T q → {
+            = good & & & & good == . q material 5 & ( same_list . p pos . q pos ) ( same_list . p tan . q tan ) & ( same_list . p uv1 . q uv1 ) ( same_list . p weights . q weights ) & == 3 ( vec_len [u32] . q idx ) == 1 ( vec_len [Morph] . q morphs )
+            : ~ i k 0
+            ~ < k 12 { = good & good == - k 2 # i ( vec_at [i32] . q joints k ) = k + k 1 }
+            ? good { : Morph m ( mem_dup ( vec_at [Morph] . q morphs 0 ) ) = good & ( same_list . m pos ( list_of 9 4.0 ) ) != 0 ( nurl_str_eq ( string_data . m name ) `smile` ) } {}
+        }
+        F e → { ( nurl_println ( string_data e ) ) = good F }
+    }
+    ( ok `a mesh from its file, all of it` good )
+    // sizes that are no numbers, that are too large, and that are not what is there
+    : ~ i k 0
+    : ~ i let_in 0
+    ~ < k 4 {
+        : f bad ? == k 0 / 0.0 0.0 ? == k 1 / 1.0 0.0 ? == k 2 1.0e300 3.0
+        : ~ Crate c ( crate_new )
+        : ( Vec f ) m ( vec_new [f] )
+        ~ < ( vec_len [f] m ) 14 { ( vec_push [f] m ? == k 3 bad ? == ( vec_len [f] m ) 1 bad 2.0 ) }
+        ( crate_put_numbers c `volume` m )
+        ( crate_put c `density` ( list_of 8 0.0 ) )
+        ( crate_put_numbers c `scatter` m ) ( crate_put_numbers c `part` m ) ( crate_put_numbers c `smoke` m ) ( crate_put_numbers c `liquid` m ) ( crate_put_numbers c `foam` m ) ( crate_put_numbers c `drift` m )
+        ? ( saved ( crate_save c path ) ) {} { = let_in + let_in 1 }
+        ?? ( volume_load path ) { T _v → { = let_in + let_in 1 } F _e → {} }
+        // the same for each of the others, with as many numbers as it has
+        : ~ i kind 0
+        ~ < kind 6 {
+            : s name ?? kind { 0 → `scatter` 1 → `part` 2 → `smoke` 3 → `liquid` 4 → `foam` _ → `drift` }
+            : i many ?? kind { 0 → 4 1 → 2 2 → 9 3 → 6 4 → 6 _ → 7 }
+            : ~ Crate g ( crate_new )
+            : ( Vec f ) q ( vec_new [f] )
+            ~ < ( vec_len [f] q ) many { ( vec_push [f] q ? == k 3 -5.0 ? == ( vec_len [f] q ) 1 bad 2.0 ) }
+            ( crate_put_numbers g name q )
+            ( crate_put g `at` ( list_of 5 0.0 ) )
+            ( crate_put g `idx` ( list_of 3 1.0 ) )
+            ? ( saved ( crate_save g path ) ) {} { = let_in + let_in 1 }
+            : b in ?? kind {
+                0 → ?? ( scatter_load path ) { T _v → T F _e → F }
+                1 → ?? ( part_load path ) { T _v → T F _e → F }
+                _ → ( state_in kit kind path )
+            }
+            ? in { ( nurl_println name ) = let_in + let_in 1 } {}
+            = kind + kind 1
+        }
+        = k + k 1
+    }
+    ( ok `files with sizes that cannot be are refused` == let_in 0 )
+}
+
+@ took ! v String r → b { ^ ?? r { T _v → T F _e → F } }
+
+// Sizes, numbers and times that cannot be: no room, no step, and nothing that stops.
+@ refusals GpuKit kit → v {
+    : f nan / 0.0 0.0
+    : f inf / 1.0 0.0
+    : V3 one ( v3_all 1.0 )
+    : ~ i wrong 0
+    : ~ i k 0
+    ~ < k 8 {
+        : f cell ?? k { 0 → 0.0 1 → nan 2 → 1.0e-9 3 → -0.1 4 → inf 5 → 1.0e-320 _ → 0.0625 }
+        : V3 size ?? k { 6 → ( v3 1.0 nan 1.0 ) 7 → ( v3 1.0 1.0 1.0e30 ) _ → one }
+        : ~ Smoke s ( smoke_new kit ( v3_zero ) size cell )
+        : i _p ( smoke_puff s ( puff_new ( v3_all 0.5 ) 0.2 ) )
+        ? | | ( smoke_ok s ) ( smoke_step s 0.04 ) ( smoke_once s 0.04 ) { = wrong + wrong 1 } {}
+        ? > ( vec_len [f32] . ( smoke_volume s `none` ) density ) 0 { = wrong + wrong 1 } {}
+        : ~ Liquid l ( liquid_new kit ( v3_zero ) size cell 1000 )
+        : ~ Obstacles pool ( obstacles_new )
+        : i _b ( obstacles_ball pool ( v3_all 0.5 ) 0.3 )
+        ? | | ( liquid_ok l ) ( liquid_fill l pool ( v3_zero ) ) ( liquid_step l 0.04 ) { = wrong + wrong 1 } {}
+        ? > ( part_vertices ( liquid_surface l 2 ) ) 0 { = wrong + wrong 1 } {}
+        = k + k 1
+    }
+    ( ok `no box of cells of nothing, or of too many` == wrong 0 )
+    = wrong 0
+    = k 0
+    ~ < k 3 {
+        : i many ?? k { 0 → -5 1 → 4611686018427387904 _ → 9000000000000000000 }
+        : ~ Foam fo ( foam_new kit many )
+        : ~ Drift d ( drift_snow kit many ( v3_zero ) one )
+        : ~ Liquid l ( liquid_new kit ( v3_zero ) one 0.125 many )
+        ? | | | ( foam_ok fo ) ( foam_step fo l 0.04 ) | ( drift_ok d ) ( drift_step d 0.04 ) | ( liquid_ok l ) ( liquid_step l 0.04 ) { = wrong + wrong 1 } {}
+        = k + k 1
+    }
+    ( ok `nor so many particles` == wrong 0 )
+    // times, and settings under which a step has no length
+    = wrong 0
+    : ~ Smoke s ( smoke_new kit ( v3_zero ) one 0.0625 )
+    : i _p ( smoke_puff s ( puff_new ( v3_all 0.5 ) 0.2 ) )
+    : ~ Liquid l ( liquid_new kit ( v3_zero ) one 0.125 1000 )
+    : ~ Drift d ( drift_snow kit 100 ( v3_zero ) one )
+    = k 0
+    ~ < k 2 {
+        : f dt ? == k 0 nan inf
+        ? | | | ( smoke_step s dt ) ( smoke_once s dt ) | ( liquid_step l dt ) ( liquid_once l dt ) | ( drift_step d dt ) ( drift_step_in d s dt ) { = wrong + wrong 1 } {}
+        = k + k 1
+    }
+    ? & & ( smoke_step s 0.04 ) ( liquid_step l 0.04 ) ( drift_step d 0.04 ) {} { = wrong + wrong 1 }
+    : i nx . s nx
+    ? | ( smoke_room s 0 16 16 ) ( smoke_room s 2097152 2097152 16 ) { = wrong + wrong 1 } {}
+    // a room without an end, and margins that are none
+    ? & ( smoke_fit s nan @ Box3 { ( v3_all - 0.0 inf ) ( v3_all inf ) } ) ( smoke_fit s 0.1 @ Box3 { ( v3_all nan ) ( v3_all 1.0e300 ) } ) {} { = wrong + wrong 1 }
+    ? | > . s nx 64 ! ( smoke_step s 0.04 ) { = wrong + wrong 1 } {}
+    = . s cfl 0.0
+    = . l cfl 0.0
+    ? | ( smoke_step s 0.04 ) ( liquid_step l 0.04 ) { = wrong + wrong 1 } {}
+    ? > ( part_vertices ( liquid_surface l 0 ) ) 0 { = wrong + wrong 1 } {}
+    ( ok `nor a step of a time that is none` == wrong 0 )
+    // meshes whose distances cannot be known
+    = wrong 0
+    : ~ Obstacles o ( obstacles_new )
+    : Part ball ( shape_sphere 1.0 8 )
+    : ~ Part torn ( shape_sphere 1.0 8 )
+    ( vec_put [f32] . torn pos 4 # f32 nan )
+    : ~ Part short ( shape_sphere 1.0 8 )
+    ( vec_put [u32] . short idx 0 # u32 1000000 )
+    ? & & == -1 ( obstacles_mesh o ball 0.0 ( aff_one ) ) == -1 ( obstacles_mesh o ball nan ( aff_one ) ) == -1 ( obstacles_mesh o ball 1.0e-6 ( aff_one ) ) {} { = wrong + wrong 1 }
+    ? & & == -1 ( obstacles_mesh o torn 0.1 ( aff_one ) ) == -1 ( obstacles_mesh o short 0.1 ( aff_one ) ) == 0 ( obstacles_mesh o ball 0.1 ( aff_one ) ) {} { = wrong + wrong 1 }
+    ( ok `nor an obstacle of what is no mesh` == wrong 0 )
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_println `no device and no C++ compiler: skipped` ) ^ 77 }
@@ -431,6 +658,9 @@ $ `src/fluid3d.nu`
     ( liquids kit work )
     ( stirred kit )
     ( slopes kit work )
+    ( boxes_that_go kit )
+    ( frames kit work )
+    ( refusals kit )
     ( nurl_println ? == g_fail 0 `fluid3d: all passed` `fluid3d: FAILURES` )
     ^ ? == g_fail 0 0 1
 }

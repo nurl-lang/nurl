@@ -120,23 +120,27 @@ $ `pressure.nu`
     = . s swell 2.0
 }
 
-@ __up16 f x → i { : i n # i ( float_ceil - x 1.0e-6 ) ^ * 16 ? < n 16 1 / + n 15 16 }
-
 // A box of still air at `from`, at least `size`; its cells are `cell` wide and as many
-// along each side as is a multiple of 16.
+// along each side as is a multiple of 16. `smoke_ok` is F, and so is every step of it,
+// where there can be no such box: a cell of nothing, a size that is no number, more than
+// two thousand million cells.
 @ smoke_new GpuKit kit V3 from V3 size f cell → Smoke {
-    : i nx ( __up16 / . size x cell )
-    : i ny ( __up16 / . size y cell )
-    : i nz ( __up16 / . size z cell )
-    : i n * * nx ny nz
-    : i m ( faces_n nx ny nz )
+    : i sx ( fl_side . size x cell 16 )
+    : i sy ( fl_side . size y cell 16 )
+    : i sz ( fl_side . size z cell 16 )
+    : b can & ( fl_fits sx sy sz ) ( v3_is_finite from )
+    : i nx ? can sx 16
+    : i ny ? can sy 16
+    : i nz ? can sz 16
+    : i n ? can * * nx ny nz -1
+    : i m ? can ( faces_n nx ny nz ) -1
     : Smoke s @ Smoke {
-        ( GpuKit_share kit ) nx ny nz cell from 0.0 0
+        ( GpuKit_share kit ) nx ny nz ? can cell 1.0 from 0.0 0
         ( sides_open ) 293.0 1.0 0.2 2.0 0.0 0.1 0.05 0.1 0.3 ( v3_zero ) 0.0
         8.0 150.0 1600.0 0.3 1.0 2.0 0.85 2.5 0.02 1 ( vec_new [Puff] )
         ( fl_f32 kit m ) ( fl_f32 kit m ) ( fl_f32 kit m ) ( fl_f32 kit m ) ( fl_f32 kit m ) ( fl_f32 kit m )
         ( fl_f32 kit * 4 n ) ( fl_f32 kit * 4 n ) ( fl_f32 kit * 4 n ) ( fl_f32 kit n ) ( fl_f32 kit n )
-        ( pressure_new kit nx ny nz ) ( solid_map_new kit ) ( reduce_new kit m 8 ) T 0
+        ( pressure_new kit nx ny nz ) ( solid_map_new kit ) ( reduce_new kit ( most_i 1 m ) 8 ) T 0
     }
     ^ s
 }
@@ -295,12 +299,12 @@ FN(vec4, @_at, vec3 p) {
     : Box3 b ( __puff_box p )
     : V3 lo ( v3_scale ( v3_sub . b lo . s from ) / 1.0 . s cell )
     : V3 hi ( v3_scale ( v3_sub . b hi . s from ) / 1.0 . s cell )
-    : i i0 # i ( f_clamp - . lo x 2.0 0.0 # f . s nx )
-    : i j0 # i ( f_clamp - . lo y 2.0 0.0 # f . s ny )
-    : i k0 # i ( f_clamp - . lo z 2.0 0.0 # f . s nz )
-    : i i1 # i ( f_clamp + . hi x 3.0 0.0 # f . s nx )
-    : i j1 # i ( f_clamp + . hi y 3.0 0.0 # f . s ny )
-    : i k1 # i ( f_clamp + . hi z 3.0 0.0 # f . s nz )
+    : i i0 ( fl_whole - . lo x 2.0 0 . s nx 0 )
+    : i j0 ( fl_whole - . lo y 2.0 0 . s ny 0 )
+    : i k0 ( fl_whole - . lo z 2.0 0 . s nz 0 )
+    : i i1 ( fl_whole + . hi x 3.0 0 . s nx 0 )
+    : i j1 ( fl_whole + . hi y 3.0 0 . s ny 0 )
+    : i k1 ( fl_whole + . hi z 3.0 0 . s nz 0 )
     ? | | <= i1 i0 <= j1 j0 <= k1 k0 { ^ T } {}
     : ( Vec f32 ) words ( __puff_words p )
     : GkBuf par ( fl_f32 kit ( vec_len [f32] words ) )
@@ -521,6 +525,7 @@ if (LD(di, c) <= 0.0f) {
 
 // One step of `dt` seconds, whatever the speeds.
 @ smoke_once inout Smoke s f dt → b {
+    ? & ( smoke_ok s ) ( fl_finite dt ) {} { ^ F }
     ? == . s steps 0 { ? ( __zero s ) {} { ^ F } } {}
     ? ( __walls s ) {} { ^ F }
     : f t / dt . s cell
@@ -540,6 +545,7 @@ if (LD(di, c) <= 0.0f) {
 
 // `dt` seconds further, in as many even steps as `cfl` and `max_step` ask for.
 @ smoke_step inout Smoke s f dt → b {
+    ? & ( smoke_ok s ) ( fl_finite dt ) {} { ^ F }
     ( gk_async . s kit T )
     : ~ f left dt
     : ~ b ok T
@@ -547,9 +553,8 @@ if (LD(di, c) <= 0.0f) {
         : f sp ( f_max ( smoke_speed s ) ( f_max ( float_abs . . s wind x ) ( float_abs . . s wind z ) ) )
         // (hot air at rest is about to move)
         : f most ( f_min . s max_step / * . s cfl . s cell ( f_max sp 1.0e-6 ) )
-        : f parts ( float_ceil - / left most 1.0e-9 )
-        : f h ? <= parts 1.0 left / left parts
-        = ok ( smoke_once s h )
+        : f h ( fl_part left most )
+        = ok & > h 0.0 ( smoke_once s h )
         = left - left h
     }
     ( gk_async . s kit F )
@@ -616,8 +621,8 @@ vec4 a = LDV4(q, 4 * gid); int p = axis == 0 ? i : (axis == 1 ? j : k); int m = 
 }
 
 @ __wider inout ( Vec i ) lo inout ( Vec i ) hi i k f a f b → v {
-    : i x # i ( float_floor a )
-    : i y # i ( float_ceil b )
+    : i x ( fl_whole ( float_floor a ) -1000000000 1000000000 ( vec_at [i] lo k ) )
+    : i y ( fl_whole ( float_ceil b ) -1000000000 1000000000 ( vec_at [i] hi k ) )
     ? < x ( vec_at [i] lo k ) { ( vec_put [i] lo k x ) } {}
     ? > y ( vec_at [i] hi k ) { ( vec_put [i] hi k y ) } {}
 }
@@ -639,6 +644,9 @@ vec4 a = LDV4(q, 4 * gid); int p = axis == 0 ? i : (axis == 1 ? j : k); int m = 
     ^ @ Span { - a / - m need 2 m }
 }
 
+// The cell a wall of the room is at; `none` where the room has no end.
+@ __wall f x i none → i { ^ ( fl_whole ( float_round x ) -1000000000 1000000000 none ) }
+
 // Lets the box go after the smoke: at least `margin` metres of air about it through the
 // open sides, and never beyond `room`. A plume then costs what it fills. Closed sides stay
 // where they are. T with nothing done where the box fits.
@@ -648,14 +656,15 @@ vec4 a = LDV4(q, 4 * gid); int p = axis == 0 ? i : (axis == 1 ? j : k); int m = 
     : ~ ( Vec i ) hi ( vec_new [i] )
     ? ( __filled s lo hi ) {} { ^ F }
     ? >= ( vec_at [i] lo 0 ) ( vec_at [i] hi 0 ) { ^ T } {}
-    : i m # i ( float_ceil / margin . s cell )
+    : i m ( fl_whole ( float_ceil / margin . s cell ) 0 1000000000 0 )
     : V3 r0 ( v3_scale ( v3_sub . room lo . s from ) / 1.0 . s cell )
     : V3 r1 ( v3_scale ( v3_sub . room hi . s from ) / 1.0 . s cell )
     : Sides o . s sides
-    : Span x ( __span ( vec_at [i] lo 0 ) ( vec_at [i] hi 0 ) . s nx m ! . o x0 ! . o x1 # i ( float_round . r0 x ) # i ( float_round . r1 x ) )
-    : Span y ( __span ( vec_at [i] lo 1 ) ( vec_at [i] hi 1 ) . s ny m ! . o y0 ! . o y1 # i ( float_round . r0 y ) # i ( float_round . r1 y ) )
-    : Span z ( __span ( vec_at [i] lo 2 ) ( vec_at [i] hi 2 ) . s nz m ! . o z0 ! . o z1 # i ( float_round . r0 z ) # i ( float_round . r1 z ) )
+    : Span x ( __span ( vec_at [i] lo 0 ) ( vec_at [i] hi 0 ) . s nx m ! . o x0 ! . o x1 ( __wall . r0 x -1000000000 ) ( __wall . r1 x 1000000000 ) )
+    : Span y ( __span ( vec_at [i] lo 1 ) ( vec_at [i] hi 1 ) . s ny m ! . o y0 ! . o y1 ( __wall . r0 y -1000000000 ) ( __wall . r1 y 1000000000 ) )
+    : Span z ( __span ( vec_at [i] lo 2 ) ( vec_at [i] hi 2 ) . s nz m ! . o z0 ! . o z1 ( __wall . r0 z -1000000000 ) ( __wall . r1 z 1000000000 ) )
     ? & & & & & == . x lo 0 == . y lo 0 == . z lo 0 == . x len . s nx == . y len . s ny == . z len . s nz { ^ T } {}
+    ? ( fl_fits . x len . y len . z len ) {} { ^ F }
     ^ ( __move_box s x y z )
 }
 
@@ -718,6 +727,7 @@ ST(q, 4 * gid, t.x); ST(q, 4 * gid + 1, t.y); ST(q, 4 * gid + 2, t.z); ST(q, 4 *
 
 // An empty box of that many cells in place of the one there is.
 @ smoke_room inout Smoke s i nx i ny i nz → b {
+    ? ( fl_fits nx ny nz ) {} { ^ F }
     : i n * * nx ny nz
     : i m ( faces_n nx ny nz )
     ( __room s nx ny nz )
@@ -733,6 +743,7 @@ ST(q, 4 * gid, t.x); ST(q, 4 * gid + 1, t.y); ST(q, 4 * gid + 2, t.z); ST(q, 4 *
 
 // which · gain + add, and as much of what burns as `flame`; nothing stays nothing.
 @ __channel Smoke s i which f add f flame → ( Vec f32 ) {
+    ? ( smoke_ok s ) {} { ^ ( vec_new [f32] ) }
     : i n ( __cells s )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `q` . s q ) ( gk_call_dev c `o` . s ex ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `which` which ) ( gk_call_f64 c `add` add ) ( gk_call_f64 c `flame` flame )

@@ -283,7 +283,7 @@ inline @ __begins_in V3 d → _Ray { ^ @ _Ray { 0.0 ( v3_neg ( v3_unit d ) ) } }
     : Cvx me ( __sharp ( cvx_of . c geo . fo kind . fo a . fo b . fo c . fo geo ) )
     : Box3 b0 ( box_seen_from_out ( solid_box3 . c geo fo ) @ Placing { from q } )
     : Box3 all ( box3_wide ( box3_join b0 @ Box3 { ( v3_add . b0 lo way ) ( v3_add . b0 hi way ) } ) 0.001 )
-    : Way go @ Way { from ( v3_add from way ) q q 0.0 }
+    : Way go @ Way { from ( v3_add from way ) q q ( v3_zero ) }
     : ~ f best 2.0
     : ~ i who -1
     : ~ i tri -1
@@ -325,7 +325,7 @@ inline @ __begins_in V3 d → _Ray { ^ @ _Ray { 0.0 ( v3_neg ( v3_unit d ) ) } }
 }
 
 @ __cast_at Cvx a Placing at Cvx b Way w f most Work wk → f {
-    : f t ( way_free a at b ( v3_zero ) ( quat_one ) w + 1.0e-4 + . a r . b r most wk )
+    : f t ( way_free a at b ( v3_zero ) ( quat_one ) w + . a r . b r 0.0 most wk )
     ^ ? < t 0.0 0.0 ? >= t 1.0 2.0 t
 }
 

@@ -183,9 +183,11 @@ if (a0 != (LD(f, c + sz) > l)) { quad(c - 1 - sy, c - sy, c, c - 1); }
 // or where there is no liquid. The particles stay as they are.
 @ liquid_surface inout Liquid l i per → Part {
     : GpuKit kit . l kit
+    ? & & ( liquid_ok l ) > per 0 < per 1000 {} { ^ ( part_new -1 ) }
     : i mx ( __fine . l nx per )
     : i my ( __fine . l ny per )
     : i mz ( __fine . l nz per )
+    ? ( fl_fits mx my mz ) {} { ^ ( part_new -1 ) }
     : i n * * mx my mz
     ? ( _liquid_order l ) {} { ^ ( part_new -1 ) }
     ? == . l n 0 { ^ ( part_new -1 ) } {}

@@ -50,8 +50,11 @@ $ `kit.nu`
 
 @ obstacles_pill inout Obstacles o f r f half Aff at → i { ^ ( __body o @ Blocker { Pill } ( v3 r half 0.0 ) at -1 ) }
 
-// A closed mesh, its distances known every `cell` metres.
+// A closed mesh, its distances known every `cell` metres. -1, and nothing added, where
+// that cannot be: a cell of nothing, more than 2²⁸ cells, corners that are no numbers or
+// not there.
 @ obstacles_mesh inout Obstacles o Part p f cell Aff at → i {
+    ? ( __can_cast p cell ) {} { ^ -1 }
     ( vec_push [Cast] . o casts ( cast_of p cell ) )
     ^ ( __body o @ Blocker { Mould } ( v3_zero ) at - ( vec_len [Cast] . o casts ) 1 )
 }
@@ -124,6 +127,16 @@ $ `kit.nu`
     ^ ( v3_dist p ( v3_mad ( v3_mad a ab * vb k ) ac * vc k ) )
 }
 
+@ __can_cast Part p f cell → b {
+    ~ x . p pos { ? < ( float_abs # f x ) 1.0e30 {} { ^ F } }
+    : i nv / ( vec_len [f32] . p pos ) 3
+    ~ k . p idx { ? < # i k nv {} { ^ F } }
+    ? & > cell 1.0e-30 > nv 0 {} { ^ F }
+    : V3 z ( v3_scale ( box3_size ( part_box p ) ) / 1.0 cell )
+    ^ < * * + . z x 7.0 + . z y 7.0 + . z z 7.0 268435456.0
+}
+
+// (Of what `obstacles_mesh` lets in.)
 @ cast_of Part p f cell → Cast {
     : Box3 bx ( part_box p )
     : V3 z ( box3_size bx )

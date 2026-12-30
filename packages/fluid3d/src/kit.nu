@@ -8,10 +8,38 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/float.nu`
 $ `stdlib/std/floatbits.nu`
 $ `deps/gpukit/src/checked.nu`
 
-@ fl_f32 GpuKit kit i n → GkBuf { ^ ( gk_dbuf_new kit ? < n 4 4 * 4 / + n 3 4 GK_F32 ) }
+// (No room at all, which every launch refuses, for a number that cannot be.)
+@ fl_f32 GpuKit kit i n → GkBuf { ^ ( gk_dbuf_new kit ? | < n 0 > n 1099511627776 0 ? < n 4 4 * 4 / + n 3 4 GK_F32 ) }
+
+// x as a whole number from lo to hi; `other` where it is none.
+@ fl_whole f x i lo i hi i other → i { ^ ? <= x # f lo lo ? >= x # f hi hi ? < x # f hi # i x other }
+
+@ fl_finite f x → b { ^ < ( float_abs x ) 1.0e300 }
+
+// The cells along an axis, a multiple of `step`; 0 where there can be none.
+@ fl_side f size f cell i step → i {
+    : f x / size cell
+    ? & & > cell 0.0 >= size 0.0 & <= x 1.0e6 ( fl_finite cell ) {} { ^ 0 }
+    : i n # i ( float_ceil - x 1.0e-6 )
+    ^ * step ? < n step 1 / + n - step 1 step
+}
+
+// Whether a kernel can count that many cells, and the places of their faces.
+@ fl_fits i nx i ny i nz → b {
+    ^ & & & > nx 0 > ny 0 > nz 0 & & <= nx 2000000 & <= ny 2000000 <= nz 2000000 < * * + # f nx 1.0 + # f ny 1.0 + # f nz 1.0 2147483000.0
+}
+
+// How long the next step is of `left` seconds in even steps of at most `most`; 0
+// where that would take for ever.
+@ fl_part f left f most → f {
+    : f parts ( float_ceil - / left most 1.0e-9 )
+    ? <= parts 1.0e6 {} { ^ 0.0 }
+    ^ ? <= parts 1.0 left / left parts
+}
 
 // Runs the body `mk` makes over n threads. One name is one body.
 @ fl_go GpuKit kit inout GkCall c s name ( @ String ) mk i n → b {

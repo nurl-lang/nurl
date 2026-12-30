@@ -61,8 +61,11 @@ told and gives way to nothing) or `DYNAMIC`; its fields say the rest: `turn`,
 `body_push`, `body_force`, `body_kick`, `body_set_speed`, `body_set_pose`,
 `body_move_to` (for kinematic ones) and `body_remove` change.
 
-A body that moves further in a step than it is thick is swept along its way
-against what stands, and against everything if it is a `bullet` or very fast.
+A body whose middle goes, or whose tips turn, further in a step than half of the
+way from its middle to its nearest side is swept, all of it and turning, along its
+way against what stands; against everything if it is a `bullet` or its middle goes
+more than four times that way. It stops where it meets something and goes on from
+there in the next step, with the energy it had.
 
 ## Joints
 
@@ -112,6 +115,16 @@ copied, and the order of all sums is the same for one thread and for many. Only
 - A million shapes, eight million triangles a mesh, 2999 × 2999 heights.
 - Solids from a millimetre to 200 km. Contacts hold what is thinner than a
   centimetre less stiffly.
+- The sweep knows where a body is at the two ends of a step, and leads it from one
+  to the other by the shorter turn. What turns by more than half a turn in a step
+  meets things later than it should; it does not pass them.
+- A body loses the rest of a step in which it meets something new. One that reels
+  on its edge at some hundred radians a second, like a coin that comes to rest,
+  runs slower than it should for that long, up to a second or so.
+- A body that is put into another, or pressed into it by a pile until their middles
+  meet, may come out on either side.
+- Nothing turns faster than 2 radians in a sub-step. What is long and thin and
+  tumbles fast keeps the energy of its spin, but the axis of it only nearly.
 - Stacks of up to 25 boxes stand still with 4 sub-steps; higher ones want more of
   them (`substeps`) or more `rounds`.
 - A chain that carries a hundred times its links' weight opens by a few per cent

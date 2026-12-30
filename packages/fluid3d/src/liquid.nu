@@ -88,18 +88,23 @@ $ `pressure.nu`
     b fresh
 }
 
-@ __up8 f x → i { : i n # i ( float_ceil - x 1.0e-6 ) ^ * 8 ? < n 8 1 / + n 7 8 }
-
-// A box with room for `most` particles, eight a cell where there is liquid.
-@ liquid_new GpuKit kit V3 from V3 size f cell i most → Liquid {
-    : i nx ( __up8 / . size x cell )
-    : i ny ( __up8 / . size y cell )
-    : i nz ( __up8 / . size z cell )
+// A box with room for `many` particles, eight a cell where there is liquid. `liquid_ok`
+// is F, and so is every step of it, where there can be none: a cell of nothing, a size
+// that is no number, more than two thousand million cells or particles.
+@ liquid_new GpuKit kit V3 from V3 size f cell i many → Liquid {
+    : i sx ( fl_side . size x cell 8 )
+    : i sy ( fl_side . size y cell 8 )
+    : i sz ( fl_side . size z cell 8 )
+    : b can & & ( fl_fits sx sy sz ) ( v3_is_finite from ) & >= many 0 <= many 2147483000
+    : i nx ? can sx 8
+    : i ny ? can sy 8
+    : i nz ? can sz 8
+    : i most ? can many 0
     : i n * * nx ny nz
     : i m ( faces_n nx ny nz )
-    : i q * 4 most
+    : i q ? can * 4 most -1
     ^ @ Liquid {
-        ( GpuKit_share kit ) nx ny nz cell from 0.0 0 0 most
+        ( GpuKit_share kit ) nx ny nz ? can cell 1.0 from 0.0 0 0 most
         F F F F ( v3 0.0 -9.81 0.0 ) 0.97 0.0 1.5 0.02 1.6 5 1 ( vec_new [Spout] )
         ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q )
         ( fl_f32 kit most ) ( fl_f32 kit most ) ( sorter_new kit most ) ( fl_f32 kit + n 1 ) ( fl_f32 kit + 64 / n 48 )
@@ -186,6 +191,7 @@ for (int q = from; q < end; q++) {
 
 // What the shape holds, once: every cell whose middle lies in one of its bodies.
 @ liquid_fill inout Liquid l Obstacles shape V3 vel → b {
+    ? ( liquid_ok l ) {} { ^ F }
     : ~ SolidMap m ( solid_map_new . l kit )
     ? & ( solid_map_put . l kit m shape ) ( __walls l ) {} { ^ F }
     ^ ( __pour l m vel )
@@ -455,6 +461,7 @@ ST(bx, e, nv.x); ST(bx, e + 1, pu.y); ST(bx, e + 2, pu.z); ST(bx, e + 3, pu.w); 
 
 // One step of `dt` seconds, whatever the speeds.
 @ liquid_once inout Liquid l f dt → b {
+    ? & ( liquid_ok l ) ( fl_finite dt ) {} { ^ F }
     : GpuKit kit . l kit
     ? ( __walls l ) {} { ^ F }
     ? == . l steps 0 { ? ( fl_fill kit . l p ( __cells l ) 0.0 ) {} { ^ F } } {}
@@ -477,6 +484,7 @@ ST(bx, e, nv.x); ST(bx, e + 1, pu.y); ST(bx, e + 2, pu.z); ST(bx, e + 3, pu.w); 
 
 // `dt` seconds further, in as many even steps as `cfl` and `max_step` ask for.
 @ liquid_step inout Liquid l f dt → b {
+    ? & ( liquid_ok l ) ( fl_finite dt ) {} { ^ F }
     ( gk_async . l kit T )
     : f g ( v3_len . l gravity )
     : ~ f left dt
@@ -485,9 +493,8 @@ ST(bx, e, nv.x); ST(bx, e + 1, pu.y); ST(bx, e + 2, pu.z); ST(bx, e + 3, pu.w); 
         : f sp ( liquid_speed l )
         // (what falls gets faster within the step)
         : f most ( f_min . l max_step / * . l cfl . l cell ( f_max 1.0e-6 + sp ( float_sqrt * * g . l cell . l cfl ) ) )
-        : f parts ( float_ceil - / left most 1.0e-9 )
-        : f h ? <= parts 1.0 left / left parts
-        = ok ( liquid_once l h )
+        : f h ( fl_part left most )
+        = ok & > h 0.0 ( liquid_once l h )
         = left - left h
     }
     ( gk_async . l kit F )

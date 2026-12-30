@@ -180,6 +180,7 @@ $ `step.nu`
     : ~ Sym3 in ( sym_zero )
     : ~ f inner 1.0e300
     : ~ f outer 0.0
+    : ~ f tips 0.0
     = s ( _bi c k B_SHAPE )
     ~ >= s 0 {
         : ( Slice f ) n ( slice_window [f] all * SN s SN )
@@ -196,6 +197,7 @@ $ `step.nu`
         : Box3 b ( solid_box3 . c geo fo )
         : V3 far ( v3_max ( v3_neg . b lo ) . b hi )
         = outer ( f_max outer + ( v3_len at ) ( v3_len far ) )
+        = tips ( f_max tips + ( v3_len at ) ? == . fo kind K_BALL . fo a ? == . fo kind K_CAPSULE + . fo a . fo b ( v3_len far ) )
         = s ( _si c s S_NEXT )
     }
     : f want ( slice_at [f] pr Q_WANT )
@@ -213,9 +215,15 @@ $ `step.nu`
     ( set6 pr Q_I in )
     : Sym3 inv ? dyn ( sym_inverse in ) ( sym_zero )
     ( set6 pr Q_IINV inv )
+    // A tenth of a radian for a cube, and the less the longer or flatter: what turns
+    // a rod over must not set it spinning about its axis. A ball is the same however
+    // it turns.
+    : f even / 9.0 * + + . in xx . in yy . in zz + + . inv xx . inv yy . inv zz
+    ( slice_put [f] pr Q_FAR ? <= tips ? < inner 1.0e299 inner 0.0 -10.0 - 3.0 * 0.01 ( f_min 1.0 * even even ) )
     ( set3 pr Q_MID mid )
     ( slice_put [f] pr Q_INNER ? < inner 1.0e299 inner 0.05 )
     ( slice_put [f] pr Q_OUTER outer )
+    ( slice_put [f] pr Q_SWING ( f_max 0.0 - tips ( slice_at [f] pr Q_INNER ) ) )
     ( set3 ps 0 ( v3_add origin ( quat_turned q mid ) ) )
     ( set6 ( slice_from_vec [f] . c spin ) * 6 k ( sym_turned inv ( rot_of q ) ) )
 }

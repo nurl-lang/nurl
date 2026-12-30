@@ -57,8 +57,10 @@ $ `solid.nu`
 // What a body is like: 1/mass, mass, inertia (6), its inverse (6), centre of
 // mass from the origin (3), damping of v and w, share of gravity, distance from
 // the centre to the nearest and to the furthest point of its outside, mass asked
-// for (0: by density).
-: i QN 24
+// for (0: by density), how much further its tips reach than its nearest outside,
+// and what the diagonal of the matrix of a turn adds up to when that is too far for
+// contacts to hold the body as they did before it.
+: i QN 25
 
 : i Q_INV 0
 
@@ -81,6 +83,10 @@ $ `solid.nu`
 : i Q_OUTER 21
 
 : i Q_WANT 22
+
+: i Q_SWING 23
+
+: i Q_FAR 24
 
 // Shape: body (-1: a free place), kind, geometry, next of the body, flags,
 // category, mask, group, generation.

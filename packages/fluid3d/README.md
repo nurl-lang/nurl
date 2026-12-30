@@ -42,6 +42,13 @@ $ `deps/fluid3d/src/fluid3d.nu`
 Lengths are metres, times seconds, +Y is up. A step answers F when the device failed.
 Every setting is a field that may be changed between steps.
 
+What cannot be stops nothing: a box with cells of nothing or a size that is no number,
+more cells or particles than a kernel can count (two thousand million), or than the
+device has room for, makes a `Smoke`, `Liquid`, `Foam` or `Drift` whose `smoke_ok`,
+`liquid_ok`, `foam_ok` or `drift_ok` is F, and so is each of its steps. So is a step of a
+time that is no number, or one that the settings cut into more than a million.
+`obstacles_mesh` answers -1 for a mesh it cannot measure.
+
 ## Smoke and fire
 
 `smoke_new kit from size cell` makes a box of still air. `smoke_step s dt` goes `dt` further,
@@ -97,8 +104,9 @@ $ `deps/fluid3d/src/fluid3d.nu`
 ## Rain, snow and the rest
 
 `drift_rain`, `drift_snow`, `drift_dust`, `drift_pollen` and `drift_leaves` fill a box: what
-the wind carries out on one side comes in on the other, so the box may move with the
-camera. `drift_embers` sends sparks from a ball. All follow the wind, its gusts and eddies
+leaves it on one side comes in on the other, as far from it, so the box may move with
+the camera, up and down too, and what is in it stays spread out evenly. After a jump
+further than the box is long all of it is spread anew, by the same seed. `drift_embers` sends sparks from a ball. All follow the wind, its gusts and eddies
 that travel with it; `drift_step_in` adds the air of a `Smoke`. Drops break on the ground,
 flakes and leaves lie there until a gust takes them up again.
 
@@ -115,8 +123,9 @@ from where it was `dt` ago, how fast it goes: hand the obstacles over again afte
 
 ## Files
 
-`volume_save`, `part_save` and `scatter_save` keep what a renderer needs of a frame, and
-`volume_load` and the others give it back bit for bit. `smoke_save`, `liquid_save`, `foam_save`
+`volume_save`, `part_save` and `scatter_save` keep every field of a frame, and
+`volume_load` and the others give it back bit for bit. A file that is not whole, that has
+sizes that cannot be, or that another version wrote is an error that says so. `smoke_save`, `liquid_save`, `foam_save`
 and `drift_save` keep a whole state: loaded into a simulation made the same way, it goes on
 to the same frames. Files are compressed with zstd.
 

@@ -45,10 +45,14 @@ $ `liquid.nu`
     f cell
 }
 
-@ foam_new GpuKit kit i most → Foam {
+@ foam_new GpuKit kit i many → Foam {
+    // (`foam_ok` is F for a number that cannot be)
+    : b can & >= many 0 <= many 2147483000
+    : i most ? can many 0
+    : i q ? can * 4 most -1
     ^ @ Foam {
         ( GpuKit_share kit ) 0 most 0 500.0 300.0 0.6 3.0 3.0 0.25 0.4 1
-        ( fl_f32 kit * 4 most ) ( fl_f32 kit * 4 most ) ( fl_f32 kit * 4 most ) ( fl_f32 kit * 4 most ) ( fl_f32 kit + most 1 ) ( fl_f32 kit + 64 / most 32 ) ( v3_zero ) 1.0
+        ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit q ) ( fl_f32 kit + most 1 ) ( fl_f32 kit + 64 / most 32 ) ( v3_zero ) 1.0
     }
 }
 
@@ -147,12 +151,13 @@ vec4 p = LDV4(a, 4 * gid); vec4 v = LDV4(b, 4 * gid); t = 4 * t; ST(a1, t, p.x);
 
 // `dt` seconds of the liquid's motion as it is now.
 @ foam_step inout Foam f inout Liquid l f dt → b {
+    ? & & ( foam_ok f ) ( liquid_ok l ) ( fl_finite dt ) {} { ^ F }
     = . f from . l from
     = . f cell . l cell
     ( gk_async . f kit T )
     : ~ b ok ( __make f l dt )
     // (no further than two cells at once)
-    : i parts + 1 # i ( f_min 63.0 / * dt ( liquid_speed l ) * 2.0 . l cell )
+    : i parts + 1 ( fl_whole / * dt ( liquid_speed l ) * 2.0 . l cell 0 63 63 )
     : ~ i k 0
     ~ & ok < k parts { = ok ( __move f l / dt # f parts ) = k + k 1 }
     ( gk_async . f kit F )

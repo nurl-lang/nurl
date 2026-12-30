@@ -390,6 +390,82 @@ $ `src/physics3d.nu`
     ( ok `…through one that can move` == b 0 # f b )
 }
 
+// 60 bodies in random attitudes against a wall of 4 cm, one by one: how many are
+// behind it a second later, the most energy one had of what it came with, and the
+// longest one that is on its way stood still, in steps.
+: Thrown { i gone f energy i held }
+
+@ throw Solid fo f speed f spin f hz i wall → Thrown {
+    : ~ Thrown r @ Thrown { 0 0.0 0 }
+    : ~ i n 1000
+    : ~ i k 0
+    ~ < k 60 {
+        : ~ Physics w ( phys_new ( floating ) )
+        : Matter m ( stuff 0.5 0.0 )
+        ? == wall 0 { : i _w ( must ( phys_put w ( body_spec STATIC ( v3_zero ) ) ( solid_box ( v3 0.02 50.0 50.0 ) ) m ) ) } {
+            // the same as triangles, which stop what comes from their front only
+            : ( Vec V3 ) p ( vec_new [V3] )
+            ( vec_push [V3] p ( v3 0.0 -50.0 -50.0 ) ) ( vec_push [V3] p ( v3 0.0 -50.0 50.0 ) ) ( vec_push [V3] p ( v3 0.0 50.0 -50.0 ) ) ( vec_push [V3] p ( v3 0.0 50.0 50.0 ) )
+            : ( Vec i ) x ( vec_new [i] )
+            ( vec_push [i] x 0 ) ( vec_push [i] x 1 ) ( vec_push [i] x 2 ) ( vec_push [i] x 2 ) ( vec_push [i] x 1 ) ( vec_push [i] x 3 )
+            : i _w ( must ( phys_put w ( body_spec STATIC ( v3_zero ) ) ( solid_mesh ( must ( phys_mesh w p x F ) ) ) m ) )
+        }
+        : ~ BodySpec s ( body_spec DYNAMIC ( v3 ( rand_between 5 n -3.0 -2.0 ) 0.0 0.0 ) )
+        = . s speed ( v3 speed 0.0 0.0 )
+        = . s turn ( quat_about ( v3 ( rand_between 5 + n 1 -1.0 1.0 ) ( rand_between 5 + n 2 -1.0 1.0 ) ( rand_between 5 + n 3 -1.0 1.0 ) ) ( rand_between 5 + n 4 0.0 6.0 ) )
+        = . s spin ( v3_scale ( v3_unit ( v3 ( rand_between 5 + n 5 -1.0 1.0 ) ( rand_between 5 + n 6 -1.0 1.0 ) ( rand_between 5 + n 7 -1.0 1.0 ) ) ) spin )
+        = n + n 8
+        : i a ( must ( phys_put w s fo m ) )
+        : f e0 . ( phys_sums w ) kinetic
+        : ~ i held 0
+        : ~ i j 0
+        ~ < j # i hz {
+            : Placing at ( body_pose w a )
+            ( phys_step w / 1.0 hz )
+            : Placing to ( body_pose w a )
+            = . r energy ( f_max . r energy / . ( phys_sums w ) kinetic e0 )
+            : b still & > ( v3_len . ( body_speed w a ) v ) 0.2 < + ( v3_dist . at p . to p ) - 1.0 ( float_abs ( quat_dot . at q . to q ) ) 1.0e-6
+            = held ? still + held 1 0
+            ? > held . r held { = . r held held } {}
+            = j + j 1
+        }
+        ? > . . ( body_pose w a ) p x 0.0 { = . r gone + . r gone 1 } {}
+        = k + k 1
+    }
+    ^ r
+}
+
+@ long_and_flat → v {
+    : Solid plate ( solid_box ( v3 0.5 0.02 0.5 ) )
+    : Solid rod ( solid_box ( v3 0.05 0.4 0.05 ) )
+    : ~ i gone 0
+    : ~ f energy 0.0
+    : ~ i held 0
+    : ~ i k 0
+    ~ < k 14 {
+        : f hz ? < k 11 60.0 120.0
+        : i wall ? & > k 8 < k 11 1 0
+        : Thrown r ? == k 0 ( throw ( solid_box ( v3 0.25 0.02 0.25 ) ) 15.0 5.0 hz wall )
+        ? == k 1 ( throw plate 20.0 0.0 hz wall )
+        ? | == k 2 == k 9 ( throw plate 60.0 0.0 hz wall )
+        ? | == k 3 | == k 10 == k 11 ( throw rod 60.0 10.0 hz wall )
+        ? == k 4 ( throw rod 5.0 60.0 hz wall )
+        ? == k 5 ( throw ( solid_capsule 0.05 0.4 ) 60.0 60.0 hz wall )
+        ? == k 6 ( throw ( solid_cylinder 0.05 0.4 ) 60.0 60.0 hz wall )
+        ? == k 7 ( throw ( solid_box ( v3 0.005 1.0 0.005 ) ) 60.0 30.0 hz wall )
+        ? == k 8 ( throw ( solid_box ( v3_all 0.2 ) ) 60.0 60.0 hz wall )
+        ? == k 12 ( throw rod 300.0 10.0 hz wall )
+        ( throw plate 300.0 100.0 hz wall )
+        = gone + gone . r gone
+        = energy ( f_max energy . r energy )
+        ? > . r held held { = held . r held } {}
+        = k + k 1
+    }
+    ( ok `840 plates, rods, needles and cubes against a wall of 4 cm: behind it` == gone 0 # f gone )
+    ( ok `  the most energy one had, of what it came with` < energy 1.0001 energy )
+    ( ok `  the longest one hung in the air, steps` < held 15 # f held )
+}
+
 // ── ground made of triangles ──
 
 @ over_seams → v {
@@ -693,6 +769,51 @@ $ `src/physics3d.nu`
     ( ok `  that a cast from there does not see` < wrong 6 # f wrong )
 }
 
+@ casts_away → v {
+    : ~ Physics w ( phys_new ( phys_opts ) )
+    : i g ( ground w 0.5 0.0 )
+    : ~ i wrong 0
+    : ~ i k 0
+    ~ < k 4 {
+        // 5 mm above the floor, or a hundredth of that
+        : f up ? == & k 1 0 0.505 0.50005
+        : Solid fo ? < k 2 ( solid_ball 0.5 ) ( solid_box ( v3_all 0.5 ) )
+        ? < ( hit_t ( phys_cast w fo ( quat_one ) ( v3 0.0 up 0.0 ) ( v3 0.0 5.0 0.0 ) -1 ) ) 2.0 { = wrong + wrong 1 } {}
+        ? < ( hit_t ( phys_cast w fo ( quat_one ) ( v3 0.0 up 0.0 ) ( v3 5.0 0.0 0.0 ) -1 ) ) 2.0 { = wrong + wrong 1 } {}
+        : f down ( hit_t ( phys_cast w fo ( quat_one ) ( v3 0.0 up 0.0 ) ( v3 0.0 -5.0 0.0 ) -1 ) )
+        ? ( near down / - up 0.5 5.0 1.0e-6 ) {} { = wrong + wrong 1 }
+        = k + k 1
+    }
+    ( ok `a ball and a box just above a floor, cast up, along and down: wrong` == wrong 0 # f wrong )
+}
+
+@ rouse i how → f {
+    : ~ Physics w ( phys_new ( phys_opts ) )
+    : Matter m ( stuff 0.5 0.0 )
+    : i g ( ground w 0.5 0.0 )
+    : i a ( put w ( v3 0.0 0.5 0.0 ) ( solid_box ( v3_all 0.5 ) ) m )
+    : Solid box ( solid_box ( v3_all 0.5 ) )
+    : i wall ( must ( phys_put w ( body_spec STATIC ( v3 0.0 50.0 0.0 ) ) box m ) )
+    ( run w 120 )
+    ? ( body_sleeps w a ) {} { ^ -1.0 }
+    : V3 in ( v3 -0.6 0.5 0.0 )
+    ? == how 0 { : b _p ( body_set_pose w wall in ( quat_one ) ) } ? == how 1 { : i _b ( must ( body_add_at w wall box m ( v3 -0.6 -49.5 0.0 ) ( quat_one ) ( touches_all ) ) ) } ? == how 2 { : i _b ( must ( phys_put w ( body_spec KINEMATIC in ) box m ) ) } {
+        // (beside it: it sleeps on)
+        : i _b ( must ( phys_put w ( body_spec STATIC ( v3 -1.02 0.5 0.0 ) ) box m ) )
+        ( run w 5 )
+        ^ ? ( body_sleeps w a ) 0.0 1.0
+    }
+    ( run w 120 )
+    ^ . . ( body_pose w a ) p x
+}
+
+@ rousing → v {
+    ( ok `a standing box set into a sleeping one pushes it out, m` ( near ( rouse 0 ) 0.4 0.02 ) ( rouse 0 ) )
+    ( ok `…so does a new solid of one that stands` ( near ( rouse 1 ) 0.4 0.02 ) ( rouse 1 ) )
+    ( ok `…and a new kinematic one` ( near ( rouse 2 ) 0.4 0.02 ) ( rouse 2 ) )
+    ( ok `…but one beside it leaves it asleep` == ( rouse 3 ) 0.0 0.0 )
+}
+
 // ── the same everywhere ──
 
 @ medley i threads i steps → i {
@@ -746,13 +867,16 @@ $ `src/physics3d.nu`
     ( friction )
     ( bouncing )
     ( walls )
+    ( long_and_flat )
     ( over_seams )
     ( feet )
     ( joints )
     ( car )
     ( others )
     ( questions )
+    ( casts_away )
     ( sleeping )
+    ( rousing )
     ? quick {} {
         ( stack 20 3600 0.01 )
         ( pyramid 20 3600 0.02 )

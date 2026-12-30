@@ -24,7 +24,7 @@ $ `batch.nu`
 simd @ room_load Core c inout Room p → v {
     : i nk ( vec_len [i] . c kin )
     : i n + + 1 nk ( vec_len [i] . p ids )
-    ( vec_clear [f] . p bs ) ( vec_clear [f] . p bc )
+    ( vec_clear [f] . p bs ) ( vec_clear [f] . p bc ) ( vec_clear [i] . p spun )
     ( more_f . p bs * BS n )
     ( more_f . p bc * BC n )
     : ( Slice f ) bs ( slice_from_vec [f] . p bs )
@@ -35,6 +35,7 @@ simd @ room_load Core c inout Room p → v {
         : ( Slice f ) q ( slice_window [f] bc * BC k BC )
         ( slice_put [f] s X_DR 1.0 ) ( slice_put [f] s + X_DR 4 1.0 ) ( slice_put [f] s + X_DR 8 1.0 )
         ( slice_put [f] q 3 1.0 ) ( slice_put [f] q 7 1.0 )
+        ( slice_put [f] q 35 2.99 )
         ? > k 0 {
             : b mine > k nk
             : i id ? mine ( vec_at [i] . p ids - - k 1 nk ) ( vec_at [i] . c kin - k 1 )
@@ -65,6 +66,7 @@ simd @ room_load Core c inout Room p → v {
                 : f off + + ( float_abs . own xy ) ( float_abs . own xz ) ( float_abs . own yz )
                 : f unlike + + ( float_abs - . own xx . own yy ) ( float_abs - . own yy . own zz ) off
                 ( slice_put [f] q 31 ? < unlike * 1.0e-9 most 1.0 0.0 )
+                ( slice_put [f] q 35 ( slice_at [f] pr Q_FAR ) )
             } {}
         } {}
         = k + k 1
@@ -89,7 +91,7 @@ simd @ room_push inout Room p f h f fastest → v {
     : ~ i k 0
     ~ < k n {
         : ( Slice f ) s ( slice_window [f] bs * BS k BS )
-        ? == ( slice_at [f] s X_KIND ) 2.0 {
+        ? >= ( slice_at [f] s X_KIND ) 2.0 {
             : ( Slice f ) q ( slice_window [f] bc * BC k BC )
             : f kv / 1.0 + 1.0 * h ( slice_at [f] q 26 )
             : f kw / 1.0 + 1.0 * h ( slice_at [f] q 27 )
@@ -109,6 +111,7 @@ simd @ room_move inout Room p f h f fastest → v {
     : ( Slice f ) bs ( slice_from_vec [f] . p bs )
     : ( Slice f ) bc ( slice_from_vec [f] . p bc )
     : i n / ( slice_len [f] bs ) BS
+    ( vec_clear [i] . p spun )
     // a third of a turn at most in one sub-step
     : f wmost / 2.0 h
     : ~ i k 1
@@ -123,28 +126,50 @@ simd @ room_move inout Room p f h f fastest → v {
             : f ww ( v3_dot w w )
             // (where nothing touches it, a body falls along the parabola itself)
             : V3 acc ( get3 q 20 )
-            : b falls & & == kind 2.0 == 0.0 ( v3_dist v ( get3 q 32 ) ) < * h ( v3_len acc ) fastest
+            : b falls & & >= kind 2.0 == 0.0 ( v3_dist v ( get3 q 32 ) ) < * h ( v3_len acc ) fastest
             : f half ? falls * -0.5 h 0.0
             ( set3 s X_DP ( v3_mad ( v3_mad ( get3 s X_DP ) v h ) ( get3 q 20 ) * half h ) )
             ? > ww 0.0 {
                 : Quat q0 ( get4 q 0 )
                 : ~ Quat q1 q0
-                ? & & == kind 2.0 == ( slice_at [f] q 31 ) 0.0 > ww 0.01 {
+                ? & & >= kind 2.0 == ( slice_at [f] q 31 ) 0.0 > ww 0.01 {
                     // a body that is not the same all round tumbles: what stays is
                     // its angular momentum, not its spin
                     : Sym3 own ( get6 q 8 )
                     : Sym3 inv ( get6 q 14 )
                     : Rot r ( rot_of q0 )
-                    : V3 l ( rot_mul r ( sym_mul own ( rot_tmul r w ) ) )
-                    : ~ V3 mid ( __spin_at q0 l inv w * 0.5 h )
-                    = mid ( __spin_at q0 l inv mid * 0.5 h )
-                    = mid ( __spin_at q0 l inv mid * 0.5 h )
-                    = q1 ( quat_spun q0 ( v3_scale mid h ) )
-                    : Rot e ( rot_of q1 )
-                    ( set3 s X_W ( rot_mul e ( sym_mul inv ( rot_tmul e l ) ) ) )
+                    : ~ V3 l ( rot_mul r ( sym_mul own ( rot_tmul r w ) ) )
+                    // (a tenth of a radian at a time)
+                    : i parts + 1 # i * 10.0 * h ( float_sqrt ww )
+                    : f part / h # f parts
+                    : ~ V3 now w
+                    : ~ i j 0
+                    ~ < j parts {
+                        : ~ V3 mid ( __spin_at q1 l inv now * 0.5 part )
+                        = mid ( __spin_at q1 l inv mid * 0.5 part )
+                        = mid ( __spin_at q1 l inv mid * 0.5 part )
+                        : Quat next ( quat_spun q1 ( v3_scale mid part ) )
+                        : Rot e ( rot_of next )
+                        : V3 then ( rot_mul e ( sym_mul inv ( rot_tmul e l ) ) )
+                        // (of a needle the least error in its turn makes a great spin
+                        // about its axis: there the spin stays, and with it the energy)
+                        : f had ( v3_dot now l )
+                        ? < ( float_abs - ( v3_dot then l ) had ) * 1.0e-3 had { = q1 next = now then } {
+                            = q1 ( quat_spun q1 ( v3_scale now part ) )
+                            : Rot k ( rot_of q1 )
+                            = l ( rot_mul k ( sym_mul own ( rot_tmul k now ) ) )
+                        }
+                        = j + j 1
+                    }
+                    ( set3 s X_W now )
                 } { = q1 ( quat_spun q0 ( v3_scale w h ) ) }
                 ( set4 q 0 q1 )
                 : Rot d ( rot_of ( quat_mul q1 ( quat_conj ( get4 q 4 ) ) ) )
+                ? | ( __spun kind ) < + + . . d x x . . d y y . . d z z ( slice_at [f] q 35 ) {
+                    ( vec_push [i] . p spun k )
+                    ( slice_put [f] s X_KIND + 0.5 ? >= kind 2.0 2.0 1.0 )
+                    ? & >= kind 2.0 == ( slice_at [f] q 31 ) 0.0 { ( set6 s X_IW ( sym_turned ( get6 q 14 ) ( rot_of q1 ) ) ) } {}
+                } {}
                 ( set3 s X_DR . d x ) ( set3 s + X_DR 3 . d y ) ( set3 s + X_DR 6 . d z )
             } {}
         } {}
@@ -192,23 +217,26 @@ simd @ room_save Core c inout Room p i k f dt → v {
             : Quat r ? lost ( get4 q 4 ) ( get4 q 0 )
             ( set3 o 0 at ) ( set4 o 3 r )
             ( set3 o 7 v ) ( set3 o 10 w )
-            : f outer ( f_min 1.0e3 ( _q c id Q_OUTER ) )
+            : f full ( _q c id Q_OUTER )
+            : f outer ( f_min 1.0e3 full )
+            : f fv ( v3_len v )
+            : f fw ( v3_len w )
             : f inner ( _q c id Q_INNER )
-            ? == kind 2.0 {
+            ? >= kind 2.0 {
                 ( set6 o 14 ( sym_turned ( get6 q 14 ) ( rot_of r ) ) )
-                : f speed + ( v3_len v ) * outer ( v3_len w )
+                : f speed + fv * outer fw
                 : f was ( vec_at [f] . c vel + * VN id 6 )
                 ( slice_put [f] o 13 ? & < speed ( _par c P_SLEEPV ) == 0 & RESTLESS ( _bi c id B_FLAGS ) + was dt 0.0 )
                 : f far ( v3_len dp )
-                ? | > far * 0.5 inner & != 0 & BULLET ( _bi c id B_FLAGS ) > + far * dt * outer ( v3_len w ) * 0.25 inner { ( vec_push [i] . p fast id ) } {}
+                // (a tip that turns comes no further out than it reaches)
+                ? | | > far * 0.5 inner > ( f_min ( _q c id Q_SWING ) * dt * outer fw ) * 0.5 inner & != 0 & BULLET ( _bi c id B_FLAGS ) > + far * dt * outer fw * 0.25 inner { ( vec_push [i] . p fast id ) } {}
             } {}
             // how far any point of it went: the chord of its turn, twice, is more than
             // half its arc
             : Quat r0 ( get4 q 4 )
             : Quat dr @ Quat { - . r x . r0 x - . r y . r0 y - . r z . r0 z - . r w . r0 w }
-            : f full ( _q c id Q_OUTER )
             : f trip + ( v3_len dp ) * * 4.0 full ( float_sqrt ( quat_dot dr dr ) )
-            : f pace + ( v3_len v ) * full ( v3_len w )
+            : f pace + fv * full fw
             : ~ i sh ( _bi c id B_SHAPE )
             ~ >= sh 0 {
                 : Placing sp ( shape_pose c sh at r )
@@ -219,7 +247,7 @@ simd @ room_save Core c inout Room p i k f dt → v {
                 : ( Slice f ) sw ( slice_window [f] ( slice_from_vec [f] . p shapes ) so SWN )
                 ( set3 sw 0 . sp p ) ( set4 sw 3 . sp q ) ( setbox sw 7 b )
                 ( slice_put [f] sw W_TRIP + trip ( vec_at [f] . c sw + * SWN sh W_TRIP ) )
-                ( slice_put [f] sw W_PACE pace ) ( slice_put [f] sw W_SPIN * full ( v3_len w ) )
+                ( slice_put [f] sw W_PACE pace ) ( slice_put [f] sw W_SPIN * full fw )
                 // (where it is, and where the next step takes it)
                 : V3 on ( v3_scale v dt )
                 : Box3 next ( box3_join b @ Box3 { ( v3_add . b lo on ) ( v3_add . b hi on ) } )
@@ -459,6 +487,59 @@ simd @ contacts_solve Batch b ( Slice f ) as ( Slice f ) bs Push u b back → v 
         ( _pull c p ( v3_add mo ( v3_cross dc p ) ) 1.0 )
         ? . u again { ( _press_again kf a c nn t1 t2 dc rf ) } {}
         = j + j way
+    }
+}
+
+inline @ __spun f kind → b { ^ | == kind 1.5 == kind 2.5 }
+
+// Contacts of bodies that have turned far since the step began hold them where they
+// are now. What touches goes with the body that turned more; where a shape is
+// round, its middle turns with it and the place under that touches.
+simd @ contacts_turned Batch b ( Slice f ) as ( Slice f ) bs → v {
+    ? == ( vec_len [f32] . b kb ) 0 { ( vec_extend [f32] . b kb . b kf ) } {}
+    : ( Slice f ) at ( slice_from_vec [f] . b arms )
+    : i n / ( vec_len [i] . b ki ) KI
+    : ~ i j 0
+    ~ < j n {
+        : ( Slice i ) ki ( slice_window [i] ( slice_from_vec [i] . b ki ) * KI j KI )
+        : ( Slice f32 ) kf ( slice_window [f32] ( slice_from_vec [f32] . b kf ) * KF j KF )
+        : ( Slice f32 ) k0 ( slice_window [f32] ( slice_from_vec [f32] . b kb ) * KF j KF )
+        = j + j 1
+        : ( Slice f ) a ( slice_window [f] as * BS ( slice_at [i] ki 0 ) BS )
+        : ( Slice f ) c ( slice_window [f] bs * BS ( slice_at [i] ki 1 ) BS )
+        : Rot da @ Rot { ( get3 a X_DR ) ( get3 a + X_DR 3 ) ( get3 a + X_DR 6 ) }
+        : Rot db @ Rot { ( get3 c X_DR ) ( get3 c + X_DR 3 ) ( get3 c + X_DR 6 ) }
+        ? | ( __spun ( slice_at [f] a X_KIND ) ) ( __spun ( slice_at [f] c X_KIND ) ) {} { continue }
+        : b on_b < + + . . db x x . . db y y . . db z z + + . . da x x . . da y y . . da z z
+        : i m ( slice_at [i] ki 2 )
+        : V3 n ( f32at3 k0 0 )
+        : V3 dc0 ( f32at3 k0 6 )
+        : V3 apart ( v3_sub ( get3 c X_DP ) ( get3 a X_DP ) )
+        : V3 dc ( v3_sub dc0 apart )
+        : V3 ea ( v3_scale n ( f32at k0 F_ROUND ) )
+        : V3 eb ( v3_scale n ( f32at k0 + F_ROUND 1 ) )
+        : V3 na ( rot_tmul da n )
+        : V3 nb ( rot_tmul db n )
+        : V3 dn ( v3_sub nb na )
+        // what the gaps are measured from in every round
+        : f base + + ( v3_dot n apart ) ( v3_dot dc ( v3_sub nb n ) ) + * ( f32at k0 F_ROUND ) - ( v3_dot n na ) 1.0 * ( f32at k0 + F_ROUND 1 ) - ( v3_dot n nb ) 1.0
+        : ~ V3 rf ( v3_zero )
+        : ~ i k 0
+        ~ < k m {
+            : V3 r0 @ V3 { ( f32at k0 + F_R k ) ( f32at k0 + + F_R 4 k ) ( f32at k0 + + F_R 8 k ) }
+            : V3 pa ( v3_add ( rot_mul da ( v3_sub r0 ea ) ) ea )
+            : V3 pb ( v3_sub ( v3_sub ( rot_mul db ( v3_add ( v3_add r0 dc0 ) eb ) ) eb ) dc )
+            : V3 r ? on_b pb pa
+            ( f32put kf + F_GAP k - + ( f32at k0 + F_GAP k ) ( v3_dot n ( v3_sub pb pa ) ) + base ( v3_dot r dn ) )
+            ( set3 at + 24 * 3 k r )
+            = rf ( v3_add rf r )
+            = k + k 1
+        }
+        : Sym3 ia ( get6 a X_IW )
+        : Sym3 ib ( get6 c X_IW )
+        : V3 t1 ( f32at3 k0 3 )
+        ( contact_arms kf m n t1 ( v3_cross n t1 ) dc ( v3_scale rf / 1.0 # f m ) + ( slice_at [f] a X_INV ) ( slice_at [f] c X_INV ) ia ib at )
+        ? > ( f32at kf F_ROLL ) 0.0 { ( contact_rolls kf ia ib ) } {}
     }
 }
 

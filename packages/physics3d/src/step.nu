@@ -118,7 +118,9 @@ $ `sweep.nu`
             : i x ( vec_at [i] list j )
             ? == kind T_PAIRS { ( find_pairs c x w . o at ) } {
                 : ( Slice f ) at ( slice_window [f] ( slice_from_vec [f] . c was ) * 7 j 7 )
-                ( vec_push [f] . o num ( sweep_body c x @ Placing { ( get3 at 0 ) ( get4 at 3 ) } w ) )
+                : Swept to ( sweep_body c x @ Placing { ( get3 at 0 ) ( get4 at 3 ) } w )
+                ( vec_push [f] . o num . to t ) ( vec_push [f] . o num . . to hold x ) ( vec_push [f] . o num . . to hold y ) ( vec_push [f] . o num . . to hold z )
+                ( vec_push [f] . o num . . to lift x ) ( vec_push [f] . o num . . to lift y ) ( vec_push [f] . o num . . to lift z )
             }
             = j + j 1
         }
@@ -152,9 +154,11 @@ inline @ __least i a i b → i { ^ ? < a b a b }
             ? == kind T_SOLVE { ( room_push a sub ( slice_at [f] num 6 ) ) } {}
             ? == kind T_RELAX { ( room_move a sub ( slice_at [f] num 6 ) ) } {}
             : ( Slice f ) as ( slice_from_vec [f] . a bs )
+            ? & == kind T_RELAX > ( vec_len [i] . a spun ) 0 { ( contacts_turned b as as ) } {}
             ( __solve_batch b as as kind num )
         } {
             : ~ Room c ( locked_take [Room] ( vec_at [( Locked Room )] . h parts pb ) )
+            ? & == kind T_RELAX > + ( vec_len [i] . a spun ) ( vec_len [i] . c spun ) 0 { ( contacts_turned b ( slice_from_vec [f] . a bs ) ( slice_from_vec [f] . c bs ) ) } {}
             ( __solve_batch b ( slice_from_vec [f] . a bs ) ( slice_from_vec [f] . c bs ) kind num )
             ( locked_restore [Room] ( vec_at [( Locked Room )] . h parts pb ) c )
         }
@@ -624,6 +628,18 @@ inline @ __place_in Core c i k → i { ^ ? | ( _awake c k ) == KINEMATIC ( _bi c
     ( mark_moved c s )
 }
 
+// What stands and was put into something asleep wakes it. (What moves does so when
+// it touches.)
+@ __rouse Core c i a i b → v {
+    : i ba ( _si c a S_BODY )
+    : i bb ( _si c b S_BODY )
+    : b asleep_a != 0 & ASLEEP ( _bi c ba B_FLAGS )
+    : i o ? asleep_a bb ba
+    ? & | asleep_a != 0 & ASLEEP ( _bi c bb B_FLAGS ) & != DYNAMIC ( _bi c o B_MOTION ) ! ( _going c o ) {} { ^ }
+    : ( Slice f ) sw ( slice_from_vec [f] . c sw )
+    ? ( box3_meet ( getbox sw + 7 * SWN a ) ( getbox sw + 7 * SWN b ) ) { ( wake_body c ? asleep_a ba bb ) } {}
+}
+
 // The pairs the tasks found become contacts, in the order of the tasks.
 @ __take_pairs Core c Hub h i tasks → v {
     : ~ i k 0
@@ -643,6 +659,7 @@ inline @ __place_in Core c i k → i { ^ ? | ( _awake c k ) == KINEMATIC ( _bi c
                 : ( Slice i ) w ( slice_window [i] ( slice_from_vec [i] . c pi ) at CI )
                 ( slice_put [i] w 0 a ) ( slice_put [i] w 1 b ) ( slice_put [i] w 2 t )
                 ( slice_put [i] w 3 ( _si c a S_BODY ) ) ( slice_put [i] w 4 ( _si c b S_BODY ) )
+                ( __rouse c a b )
             } {}
             = j + j 1
         }
@@ -796,13 +813,22 @@ inline @ __place_in Core c i k → i { ^ ? | ( _awake c k ) == KINEMATIC ( _bi c
     : ~ i k 0
     ~ < k tasks {
         : ~ Out o ( locked_take [Out] ( vec_at [( Locked Out )] . h outs k ) )
-        ~ t . o num {
-            ? < t 1.0 {
+        : i n / ( vec_len [f] . o num ) 7
+        : ~ i j 0
+        ~ < j n {
+            : ( Slice f ) got ( slice_window [f] ( slice_from_vec [f] . o num ) * 7 j 7 )
+            = j + j 1
+            ? | < ( slice_at [f] got 0 ) 1.0 > ( v3_dot ( get3 got 4 ) ( get3 got 4 ) ) 0.0 {
                 : i id ( vec_at [i] . c quick at )
                 : ( Slice f ) w ( slice_window [f] ( slice_from_vec [f] . c was ) * 7 at 7 )
                 : ( Slice f ) q ( slice_window [f] ( slice_from_vec [f] . c pose ) * PN id PN )
-                ( set3 q 0 ( v3_lerp ( get3 w 0 ) ( get3 q 0 ) t ) )
-                ( set4 q 3 ( quat_mid ( get4 w 3 ) ( get4 q 3 ) t ) )
+                : Quat end ( get4 q 3 )
+                : Placing at_t ( swept_to @ Placing { ( get3 w 0 ) ( get4 w 3 ) } @ Placing { ( get3 q 0 ) end } @ Swept { ( slice_at [f] got 0 ) ( get3 got 1 ) ( get3 got 4 ) } )
+                : Quat now . at_t q
+                ( set3 q 0 . at_t p ) ( set4 q 3 now )
+                // it spins about the same axis of its own: with the energy it had
+                : i vw + 3 * VN id
+                ( set3 ( slice_from_vec [f] . c vel ) vw ( quat_turned now ( quat_turned ( quat_conj end ) ( get3 ( slice_from_vec [f] . c vel ) vw ) ) ) )
                 ( set6 ( slice_from_vec [f] . c spin ) * 6 id ( sym_turned ( get6 ( slice_window [f] ( slice_from_vec [f] . c prop ) * QN id QN ) Q_IINV ) ( rot_of ( get4 q 3 ) ) ) )
                 : V3 v ( get3 ( slice_from_vec [f] . c vel ) * VN id )
                 : ~ i s ( _bi c id B_SHAPE )

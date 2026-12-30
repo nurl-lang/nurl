@@ -7,6 +7,8 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene.nu`
 $ `cache.nu`
 $ `smoke.nu`
@@ -24,11 +26,31 @@ $ `particles.nu`
 
 @ __no s what s path → String { ^ ( fl_join3 path `: ` what ) }
 
-// The crate of a file that holds a `kind` with at least n numbers.
+@ __bad ( Vec f ) n → b { ~ x n { ? < ( float_abs x ) 1.0e15 {} { ^ T } } ^ F }
+
+// The crate of a file that holds a `kind` with n numbers, all of them such that they
+// can be whole numbers too.
 @ __open s path s kind i n → !Crate String {
     : Crate c \ ( crate_load path )
-    ? | == 0 ( vec_len [String] . c names ) < ( vec_len [f] ( crate_numbers c kind ) ) n { ^ @ !Crate String { F ( __no ( string_data ( fl_join `holds no ` kind ) ) path ) } } {}
+    : ( Vec f ) have ( crate_numbers c kind )
+    ? == ( vec_len [f] have ) 0 { ^ @ !Crate String { F ( __no ( string_data ( fl_join `holds no ` kind ) ) path ) } } {}
+    ? != ( vec_len [f] have ) n { ^ @ !Crate String { F ( __no ( string_data ( fl_join3 `was written by another version: its ` kind ` has other numbers` ) ) path ) } } {}
+    ? ( __bad have ) { ^ @ !Crate String { F ( __no `holds numbers that cannot be` path ) } } {}
     ^ @ !Crate String { T c }
+}
+
+@ __put_name inout Crate c s key String name → v {
+    : ( Vec f32 ) w ( vec_new [f32] )
+    : ( Vec u ) letters ( bytes_from_str ( string_data name ) )
+    ~ x letters { ( vec_push [f32] w ( bits_to_f32 # i x ) ) }
+    ( crate_put c key w )
+}
+
+@ __name_of Crate c s key → String {
+    : ( Vec u ) b ( vec_new [u] )
+    : ( Vec f32 ) w ( crate_get c key )
+    ~ x w { ( vec_push [u] b # u & 255 ( f32_to_bits x ) ) }
+    ^ ( bytes_to_str b )
 }
 
 // ── to be drawn ──
@@ -38,6 +60,7 @@ $ `particles.nu`
     : ( Vec f ) n ( __list )
     ( __add n # f . v nx ) ( __add n # f . v ny ) ( __add n # f . v nz ) ( __add3 n . v size ) ( __add3 n . v scatter ) ( __add3 n . v absorb ) ( __add n . v forward ) ( __add n . v glow )
     ( crate_put_numbers c `volume` n )
+    ( __put_name c `name` . v name )
     ( crate_put c `density` ( vec_clone [f32] . v density ) )
     ( crate_put c `heat` ( vec_clone [f32] . v heat ) )
     ^ ( crate_save c path )
@@ -46,9 +69,16 @@ $ `particles.nu`
 @ volume_load s path → !Volume String {
     : Crate c \ ( __open path `volume` 14 )
     : ( Vec f ) n ( crate_numbers c `volume` )
+    : i nx # i ( vec_at [f] n 0 )
+    : i ny # i ( vec_at [f] n 1 )
+    : i nz # i ( vec_at [f] n 2 )
+    : ( Vec f32 ) density ( crate_get c `density` )
+    : ( Vec f32 ) heat ( crate_get c `heat` )
+    : i many ( vec_len [f32] density )
+    ? & & ( fl_fits nx ny nz ) == many * * nx ny nz | == 0 ( vec_len [f32] heat ) == many ( vec_len [f32] heat ) {} { ^ @ !Volume String { F ( __no `holds another number of cells than its size has` path ) } }
     ^ @ !Volume String { T @ Volume {
-            ( string_from `volume` ) # i ( vec_at [f] n 0 ) # i ( vec_at [f] n 1 ) # i ( vec_at [f] n 2 ) ( __get3 n 3 )
-            ( crate_get c `density` ) ( crate_get c `heat` ) ( __get3 n 6 ) ( __get3 n 9 ) ( vec_at [f] n 12 ) ( vec_at [f] n 13 )
+            ( __name_of c `name` ) nx ny nz ( __get3 n 3 )
+            density heat ( __get3 n 6 ) ( __get3 n 9 ) ( vec_at [f] n 12 ) ( vec_at [f] n 13 )
         } }
 }
 
@@ -56,43 +86,77 @@ $ `particles.nu`
 
 @ __u32s_of ( Vec f32 ) v → ( Vec u32 ) { : ( Vec u32 ) o ( vec_with_cap [u32] ( vec_len [f32] v ) ) ~ x v { ( vec_push [u32] o # u32 ( f32_to_bits x ) ) } ^ o }
 
-// Places, normals, texture places, colours and triangles.
+@ __numbered s what i k → String { : ~ String o ( string_from what ) ( string_push_str o ( nurl_str_int k ) ) ^ o }
+
 @ part_save Part p s path → !v String {
     : ~ Crate c ( crate_new )
     : ( Vec f ) n ( __list )
-    ( __add n # f . p material )
+    ( __add n # f . p material ) ( __add n # f ( vec_len [Morph] . p morphs ) )
     ( crate_put_numbers c `part` n )
     ( crate_put c `pos` ( vec_clone [f32] . p pos ) ) ( crate_put c `nrm` ( vec_clone [f32] . p nrm ) ) ( crate_put c `uv` ( vec_clone [f32] . p uv ) ) ( crate_put c `col` ( vec_clone [f32] . p col ) )
+    ( crate_put c `tan` ( vec_clone [f32] . p tan ) ) ( crate_put c `uv1` ( vec_clone [f32] . p uv1 ) ) ( crate_put c `weights` ( vec_clone [f32] . p weights ) )
     ( crate_put c `idx` ( __words_of . p idx ) )
+    : ( Vec f32 ) j ( vec_with_cap [f32] ( vec_len [i32] . p joints ) )
+    ~ x . p joints { ( vec_push [f32] j ( bits_to_f32 & 4294967295 # i x ) ) }
+    ( crate_put c `joints` j )
+    : ~ i k 0
+    ~ m . p morphs {
+        ( __put_name c ( string_data ( __numbered `morph_name` k ) ) . m name )
+        ( crate_put c ( string_data ( __numbered `morph_pos` k ) ) ( vec_clone [f32] . m pos ) )
+        ( crate_put c ( string_data ( __numbered `morph_nrm` k ) ) ( vec_clone [f32] . m nrm ) )
+        = k + k 1
+    }
     ^ ( crate_save c path )
 }
 
 @ part_load s path → !Part String {
-    : Crate c \ ( __open path `part` 1 )
-    : ~ Part p ( part_new # i ( vec_at [f] ( crate_numbers c `part` ) 0 ) )
+    : Crate c \ ( __open path `part` 2 )
+    : ( Vec f ) n ( crate_numbers c `part` )
+    : ~ Part p ( part_new # i ( vec_at [f] n 0 ) )
     = . p pos ( crate_get c `pos` )
     = . p nrm ( crate_get c `nrm` )
     = . p uv ( crate_get c `uv` )
     = . p col ( crate_get c `col` )
     = . p idx ( __u32s_of ( crate_get c `idx` ) )
+    = . p tan ( crate_get c `tan` )
+    = . p uv1 ( crate_get c `uv1` )
+    = . p weights ( crate_get c `weights` )
+    : ( Vec f32 ) js ( crate_get c `joints` )
+    ~ x js { : i j ( f32_to_bits x ) ( vec_push [i32] . p joints # i32 ? >= j 2147483648 - j 4294967296 j ) }
+    : i nv / ( vec_len [f32] . p pos ) 3
+    ~ x . p idx { ? < # i x nv {} { ^ @ !Part String { F ( __no `has triangles of corners that are not there` path ) } } }
+    : i morphs # i ( vec_at [f] n 1 )
+    : ~ i k 0
+    ~ < k morphs {
+        : ( Vec f32 ) pos ( crate_get c ( string_data ( __numbered `morph_pos` k ) ) )
+        ? == 0 ( vec_len [f32] pos ) { ^ @ !Part String { F ( __no `lacks one of its morph targets` path ) } } {}
+        ( vec_push [Morph] . p morphs @ Morph { ( __name_of c ( string_data ( __numbered `morph_name` k ) ) ) pos ( crate_get c ( string_data ( __numbered `morph_nrm` k ) ) ) } )
+        = k + k 1
+    }
     ^ @ !Part String { T p }
 }
 
 @ scatter_save Scatter s s path → !v String {
     : ~ Crate c ( crate_new )
     : ( Vec f ) n ( __list )
-    ( __add n # f . s mesh ) ( __add n # f . s parent )
+    ( __add n # f . s mesh ) ( __add n # f . s parent ) ( __add n . s give ) ( __add n ? . s moves 1.0 0.0 )
     ( crate_put_numbers c `scatter` n )
+    ( __put_name c `name` . s name )
+    ( crate_put c `root` ( vec_clone [f32] . s root ) )
     ( crate_put c `at` ( vec_clone [f32] . s at ) )
     ^ ( crate_save c path )
 }
 
 @ scatter_load s path → !Scatter String {
-    : Crate c \ ( __open path `scatter` 2 )
+    : Crate c \ ( __open path `scatter` 4 )
     : ( Vec f ) n ( crate_numbers c `scatter` )
-    : ~ Scatter s ( scatter_new `scatter` # i ( vec_at [f] n 0 ) )
+    : ~ Scatter s ( scatter_new ( string_data ( __name_of c `name` ) ) # i ( vec_at [f] n 0 ) )
     = . s parent # i ( vec_at [f] n 1 )
+    = . s give ( vec_at [f] n 2 )
+    = . s moves != ( vec_at [f] n 3 ) 0.0
     = . s at ( crate_get c `at` )
+    = . s root ( crate_get c `root` )
+    ? & == 0 % ( vec_len [f32] . s at ) 12 | == 0 ( vec_len [f32] . s root ) == ( scatter_len s ) ( vec_len [f32] . s root ) {} { ^ @ !Scatter String { F ( __no `holds places that are not whole` path ) } }
     ^ @ !Scatter String { T s }
 }
 
@@ -127,7 +191,7 @@ $ `particles.nu`
     : i nx # i ( vec_at [f] n 0 )
     : i ny # i ( vec_at [f] n 1 )
     : i nz # i ( vec_at [f] n 2 )
-    ? | | < nx 1 < ny 1 | < nz 1 != . s cell ( vec_at [f] n 6 ) { ^ ( __done F path ) } {}
+    ? & ( fl_fits nx ny nz ) & == 0 % | | nx ny nz 16 == . s cell ( vec_at [f] n 6 ) {} { ^ ( __done F path ) }
     ? & & == nx . s nx == ny . s ny == nz . s nz {} { ? ( smoke_room s nx ny nz ) {} { ^ ( __done F path ) } }
     = . s from ( __get3 n 3 )
     = . s time ( vec_at [f] n 7 )

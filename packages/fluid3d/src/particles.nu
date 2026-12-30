@@ -30,7 +30,7 @@ $ `smoke.nu`
     i n
     f time
     i steps
-    V3 from  // the box weather fills; move it with the camera
+    V3 from  // the box weather fills, evenly wherever it goes: move it with the camera
     V3 size
     // change these at any time
     b weather  // F: from the source
@@ -62,10 +62,14 @@ $ `smoke.nu`
     SolidMap map
 }
 
-@ __drift GpuKit kit i n V3 from V3 size → Drift {
+// (`drift_ok` is F, and so is every step, for a number that cannot be.)
+@ __drift GpuKit kit i many V3 from V3 size → Drift {
+    : b can & >= many 0 <= many 2147483000
+    : i n ? can many 0
+    : i q ? can * 4 n -1
     : ~ Drift d @ Drift {
         ( GpuKit_share kit ) n 0.0 0 from size T ( v3_zero ) 0.1 ( v3_zero ) 0.0 0.0 0.0 1.0 5.0 ( v3_zero ) 0.3 8.0 0.3 2.0 0.0 0.0 0.0 0.0 0.002 0.004 0.0
-        @ Bearing { Upright } 1 0.0 ( fl_f32 kit * 4 n ) ( fl_f32 kit * 4 n ) ( solid_map_new kit )
+        @ Bearing { Upright } 1 0.0 ( fl_f32 kit q ) ( fl_f32 kit q ) ( solid_map_new kit )
     }
     ^ d
 }
@@ -223,8 +227,27 @@ if (weather == 0) {
         p = vec3((float)px, (float)py, (float)pz) + r * (float)spread; vv = vec3((float)ex, (float)ey, (float)ez) + s * (float)scat; age = rnd(sd, 8u * id + 6u) * d; p += vv * age;
     }
 }
-if (age < -1e8f) { ST(b, e + 3, age); return; }
-float mid = 0.5f * (float)(small_ + large_); float fl = (float)fall * sqrtf(sz0 / fmaxf(mid, 1e-9f)); bool again = false;
+if (age < -1e8f && weather == 0) { ST(b, e + 3, age); return; }
+// anywhere in the box, as long as that is in the air
+bool found = false;
+FN(vec3, somewhere, float low) { vec3 r = p; found = false; for (unsigned int k = 0u; k < 12u && !found; k++) { unsigned int sk = sd + (k + 1u) * 977u; r = o + l * vec3(rnd(sk, 8u * id), low + (1.0f - low) * rnd(sk, 8u * id + 2u), rnd(sk, 8u * id + 1u)); found = any == 0 || solid_d(r) > sz0; } return r; }
+float mid = 0.5f * (float)(small_ + large_); float fl = (float)fall * sqrtf(sz0 / fmaxf(mid, 1e-9f)); bool again = false; vec3 at = (p - o) / l; bool lost = age < -1e8f;
+// the box has gone from where it lies
+if (age <= -1.0f && weather > 0 && (at.x < -0.02f || at.x > 1.02f || at.y < -0.02f || at.y > 1.02f || at.z < -0.02f || at.z > 1.02f)) { lost = true; }
+if (lost) { p = somewhere(0.0f); vv = vec3((float)wx, (float)wy - fl, (float)wz); age = found ? 0.0f : -1e9f; ST(a, e, p.x); ST(a, e + 1, p.y); ST(a, e + 2, p.z); ST(b, e, vv.x); ST(b, e + 1, vv.y); ST(b, e + 2, vv.z); ST(b, e + 3, age); return; }
+// Out on one side, in on the other, as far from it: so they stay as even as they are,
+// however the box goes. Up or down, it comes in at another place; where the box went
+// further than it is long, anywhere.
+FN(void, wrap) {
+    vec3 t = (p - o) / l; float mx = floorf(t.x); float my = floorf(t.y); float mz = floorf(t.z);
+    if (mx != 0.0f || my != 0.0f || mz != 0.0f) {
+        bool far_ = fabsf(mx) > 1.0f || fabsf(my) > 1.0f || fabsf(mz) > 1.0f;
+        p = p - vec3(mx, my, mz) * l; if (my != 0.0f) { p.x = o.x + l.x * rnd(sd, 8u * id); p.z = o.z + l.z * rnd(sd, 8u * id + 1u); if (age < 1e6f) { age = 0.0f; } }
+        if (far_ || (any > 0 && solid_d(p) < sz0)) { p = somewhere(0.0f); age = found ? 0.0f : -1e9f; }
+    }
+}
+// (the box may have gone since the last step)
+if (weather > 0 && age >= 0.0f) { wrap(); }
 FN(vec3, wind_at, vec3 q) { vec3 r = air(q); if (cell > 0.0) { vec3 g = (q - vec3((float)atx, (float)aty, (float)atz)) / (float)cell; if (g.x > 0.0f && g.y > 0.0f && g.z > 0.0f && g.x < (float)nx && g.y < (float)ny && g.z < (float)nz) { r += vel(g); } } return r; }
 if (age <= -1.0f) {
     // it lies
@@ -251,27 +274,29 @@ if (!again) {
 }
 if (again) {
     if (weather == 0) { age = -1e9f; vv = vec3(0.0f); }
-    else { p = o + l * vec3(rnd(sd, 8u * id), 0.999f, rnd(sd, 8u * id + 1u)); vv = vec3((float)wx, (float)wy - fl, (float)wz); age = 0.0f; }
-} else if (weather > 0 && age >= 0.0f) {
-    // out on one side, in on the other
-    vec3 t = (p - o) / l; float mx = floorf(t.x); float mz = floorf(t.z); bool over = mx != 0.0f || mz != 0.0f; p.x -= mx * l.x; p.z -= mz * l.z;
-    if (t.y < 0.0f) { p = o + l * vec3(rnd(sd, 8u * id), 0.999f, rnd(sd, 8u * id + 1u)); age = 0.0f; } else if (t.y >= 1.0f) { p.y = o.y + l.y * (fall < 0.1 ? rnd(sd, 8u * id + 2u) : 0.999f); over = true; }
-    if (over && any > 0 && solid_d(p) < sz0) { p = o + l * vec3(rnd(sd, 8u * id), 0.999f, rnd(sd, 8u * id + 1u)); age = 0.0f; }
-}
+    // in at the top, as far down as it falls in this time
+    else { p = somewhere(1.0f - clamp(fl * d / l.y, 0.001f, 1.0f)); vv = vec3((float)wx, (float)wy - fl, (float)wz); age = 0.0f; if (!found) { p = somewhere(0.0f); age = found ? 0.0f : -1e9f; } }
+} else if (weather > 0 && age >= 0.0f) { wrap(); }
 ST(a, e, p.x); ST(a, e + 1, p.y); ST(a, e + 2, p.z); ST(b, e, vv.x); ST(b, e + 1, vv.y); ST(b, e + 2, vv.z); ST(b, e + 3, age);
 ` )
         ^ o
     } . d n )
 }
 
-@ __steps_of Drift d f dt → i { ^ ? > * dt . d follow 1.0 + 1 # i * dt . d follow 1 }
+// 0 where that would take for ever.
+@ __steps_of Drift d f dt → i {
+    ? & ( drift_ok d ) ( fl_finite dt ) {} { ^ 0 }
+    : i k ( fl_whole * dt . d follow 0 1000000 1000000 )
+    ^ ? < k 1000000 + 1 k 0
+}
 
 // `dt` seconds further.
 @ drift_step inout Drift d f dt → b {
+    : i parts ( __steps_of d dt )
+    ? == parts 0 { ^ F } {}
     ? == . d steps 0 { ? ( __begin d ) {} { ^ F } } {}
     : GkBuf none ( fl_f32 . d kit 8 )
     : ~ b ok T
-    : i parts ( __steps_of d dt )
     : ~ i k 0
     ~ < k parts {
         : f h / dt # f parts
@@ -286,9 +311,10 @@ ST(a, e, p.x); ST(a, e + 1, p.y); ST(a, e + 2, p.z); ST(b, e, vv.x); ST(b, e + 1
 // The same in the air of a smoke or a fire: sparks go up with it.
 @ drift_step_in inout Drift d Smoke s f dt → b {
     ? == . s steps 0 { ^ ( drift_step d dt ) } {}
+    : i parts ( __steps_of d dt )
+    ? == parts 0 { ^ F } {}
     ? == . d steps 0 { ? ( __begin d ) {} { ^ F } } {}
     : ~ b ok T
-    : i parts ( __steps_of d dt )
     : ~ i k 0
     ~ < k parts {
         : f h / dt # f parts
