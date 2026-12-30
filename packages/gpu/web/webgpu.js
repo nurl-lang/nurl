@@ -173,7 +173,14 @@ export async function makeWebGPUHost() {
       // pass, so end it; the next launch reopens one in the same encoder).
       endPass();
       if (!enc) enc = device.createCommandEncoder();
-      enc.copyBufferToBuffer(sb, hoff(src), d, hoff(dst), Number(bytes));
+      const n = Number(bytes);
+      if (sb !== d) { enc.copyBufferToBuffer(sb, hoff(src), d, hoff(dst), n); return 0n; }
+      // WebGPU refuses a copy from a buffer into itself, whichever its parts:
+      // it goes through one of its own, gone once the batch is submitted.
+      const via = device.createBuffer({ size: Math.max(4, n), usage: ST });
+      enc.copyBufferToBuffer(sb, hoff(src), via, 0, n);
+      enc.copyBufferToBuffer(via, 0, d, hoff(dst), n);
+      deadBufs.push(via);
       return 0n;
     },
     wgpu_launch: (pipeId, total, argsPtr, nargs) => {

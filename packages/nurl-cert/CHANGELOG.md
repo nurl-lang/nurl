@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.1] — 2026-12-30
+## [0.33.2] — 2026-12-30
 
 ### Fixed
 
@@ -17,6 +17,12 @@
 - `string_from`, `string_new` and the other functions of std's that make a `String` of a buffer, or lend it as one, have an answer: 831 more functions of 323 programs, and none fewer.
 - **The copy of an enum is followed, of one that holds others of its own type too** (AGORA-2051): `Json` and all that holds one, a tree. Each variant copies the payloads that it owns, each in its place, as the core IR says what it owns. So is a copy of a closure in a field and of a `Vec` of options, and a conditional copy of any value whose copy is. Of 323 programs, 1,248 more functions are `validated` than in 0.30.3, and none fewer.
 - **The copy of an owned slice of owners is followed** (AGORA-2051), `[String` or `[Json`: a loop that puts each element's copy in its place, with what is made so far in the panic journal where an element's copy may panic. So is the copy of a struct with a text (`s`) that it views, and of a `Vec` of over-aligned elements. Every copy that nurlc makes has an answer now in each of the programs among the 323; four modules compiled on their own, with no `main`, have copies with none.
+
+## [0.33.1] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2103) where a function hands a parameter on to one that takes more of it than the summaries say: to an assumed function, whose stub says the most, or to one that grows it under another name, `: ~ more v`. Where the summary says that only an element's buffer may move (`ireallocs`), the function's own mode was `inout .dropIn`, and a parameter held so cannot be handed to one that asks for `inout .drop`. It is now `inout .drop` there, and so are its callers' that hand theirs on. Only programs that had no certificate change. `nurldb`'s `__agg_add` was one.
 
 ## [0.33.0] — 2026-12-30
 
