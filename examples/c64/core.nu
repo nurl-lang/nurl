@@ -1,18 +1,14 @@
-// examples/c64/core.nu — MOS 6510 (6502) CPU core, in pure NURL.
+// examples/c64/core.nu — the engine of the Commodore 64 emulator, in pure
+// NURL.
 //
-// The engine for the Commodore 64 emulator. This first milestone is the
-// CPU: the full documented 6502/6510 instruction set with exact
+// The MOS 6510 (6502): the full documented instruction set with exact
 // N/V/Z/C/D flag semantics, the NMOS decimal-mode ADC/SBC, the JMP
-// ($nnnn) page-wrap bug, and cycle-aware stepping. It is validated
-// headlessly against Klaus Dormann's 6502 functional test — the
-// canonical correctness oracle for 6502 emulation — exactly the way the
-// Game Boy core (examples/gameboy/core.nu) is validated against Blargg's
-// cpu_instrs.
+// ($nnnn) page-wrap bug, and cycle-aware stepping. Klaus Dormann's 6502
+// functional test is its oracle, as Blargg's cpu_instrs is the Game Boy
+// core's (examples/gameboy/core.nu).
 //
-// State lives as module globals (the natural shape for a single machine).
-// Memory is a flat 64 KiB space for now; the PLA banking ($0001 →
-// KERNAL/BASIC/CHARGEN/IO) and the VIC-II / SID / CIA chips layer on top
-// in later milestones without disturbing this CPU.
+// Registers and chip counters are module globals (the natural shape for a
+// single machine); memory is a C64, below.
 
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
