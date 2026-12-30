@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.9] — 2026-12-30
+
+### Changed
+
+- **A refusal is proved of the functions that are refused, not of the whole program** (AGORA-2106). A large program's verdict is stated in parts, so that the kernel lets go of one before the next; that the checker refuses it was one theorem about all of it, and took packages/RISC-V-emulator, 718 functions, to 9.2 GB (13.8 with 0.30.0, where the run ended in an error). It takes 1.4 GB and 17 s, a fifth of the time, and the package has its answer on a machine of 16 GB: refused. New: `formal/C/Refuse.lean`.
+- **A check that was killed is undecided** (AGORA-2106): `undecided: signal 9 stopped Lean before it had checked the program`, exit 4, and a bundle that was there stays. It was an error with no reason in it, exit 1.
+
 ## [0.33.8] — 2026-12-30
 
 ### Fixed

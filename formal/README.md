@@ -348,6 +348,7 @@ run of the proof in CI has it in its summary.
 | `C/Names.lean`, `C/ElabReaders.lean` | a program's lines looked up by name, in a tree the kernel makes once (`C.lastOfName_eq`); each of the reader's lookups is the walk over all the lines (`C.Elab.sumOf_eq`, `C.Elab.sharedPay_eq`, `C.Elab.arcPay_eq`) |
 | `C/Fast.lean` | `List.any`, `List.foldl` and the like on `List.rec`, a third of the kernel's work an element, each proved equal to Lean's own (`List.anyK_eq`) |
 | `C/Parts.lean`, `C/ElabParts.lean` | a large program's verdict, and its term from the words, as several theorems, each about a range of its functions (`C.AllTo.step`, `C.progOK2B_of`, `C.Elab.elabLTG_of`) |
+| `C/Refuse.lean` | …and a verdict that refuses it, from one such range alone (`C.certOK2B_refused` and its like for assumed functions, threads and globals) |
 | `C/A3Prog.lean` | A3's conditions decided: spawned functions, globals (`C.checked_claim_made_full`) |
 | `C/Elab.lean` | the core IR as words, and the term built from them in the kernel (`C.Elab.elabIR`, `C.Elab.elabIR3`, `C.Elab.elabIRCond`) |
 | `C/Cert.lean`, `C/Cert3.lean` | a program's certificate: one boolean verdict (`C.certOK2B`, `C.certOK3B`) and the claims it gives (`C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak`) |
