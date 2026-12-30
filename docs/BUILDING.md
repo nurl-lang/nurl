@@ -564,8 +564,8 @@ the link.
 
 Every pull request and every merge-queue group runs
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Beside it run
-[`windows-tests.yml`](../.github/workflows/windows-tests.yml) on every pull
-request and every push to `main`, and
+[`windows-tests.yml`](../.github/workflows/windows-tests.yml) in the merge
+queue and on pull requests labelled `ci:windows`, and
 [`macos-tests.yml`](../.github/workflows/macos-tests.yml) on every push to
 `main` and on pull requests labelled `ci:macos`.
 
@@ -594,6 +594,13 @@ corpus locally (`./build.sh`, then `compiler/tests/run_san_tests.sh`): it is
 a required check, and one that finds a fault in the queue ejects the pull
 request. A skipped required check counts as passed, so a pull request can
 join the queue without the full set.
+
+**One toolchain a run.** The job *the toolchain, for this run's other jobs*
+builds `./build.sh --no-tests --quick` once, and the gate and unikernel jobs
+unpack it (`tools/ci_toolchain.sh`, `.github/actions/toolchain`); the sanitizer
+jobs share a `--san` one, and `certify.yml`'s Linux jobs one with `nurl-cert`.
+It names the tree it was built from, and a job of another tree refuses it. A new
+job takes it with `needs: toolchain` and `uses: ./.github/actions/toolchain`.
 
 **The merge queue.** The queue tests `main` plus the queued pull requests as
 one commit, merges exactly that commit (one squash per pull request), and
