@@ -7,12 +7,12 @@
 //   GET /16k  → exactly  16384 bytes
 //   GET /1m   → exactly 1048576 bytes
 //
-// Each sized body is built ONCE at startup, in a global nothing ever
-// releases, and the response BORROWS it per request
-// (`response_set_body_borrowed_bytes` — no copy) — the same shape the
-// Rust peer uses (a precomputed Bytes cloned per response, a refcount
-// bump), so the measurement compares the servers, not two
-// body-construction strategies.
+// Each sized body is built ONCE at startup and the response BORROWS it
+// per request (`response_set_body_borrowed_bytes` — no copy) — the same
+// shape the Rust peer uses (a precomputed Bytes cloned per response, a
+// refcount bump), so the measurement compares the servers, not two
+// body-construction strategies. The bodies are main's locals and outlive
+// every request, which is exactly the borrowed-body contract.
 //
 // Args mirror bench/http_server.nu:
 //   (no args)                     → plaintext on 127.0.0.1:18080
@@ -23,54 +23,45 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
-$ `stdlib/std/arc.nu`
 $ `packages/http/src/http.nu`
 
 @ __mkbody i n → ( Vec u ) {
     : ( Vec u ) v ( vec_with_cap [u] n )
     : ~ i i 0
     ~ < i n {
-        ( vec_push [u] v # u 120 )  // 'x'
+        ( vec_push [u] v # u 120 )   // 'x'
         = i + i 1
     }
     ^ v
 }
 
-@ __b1k → ( Arc ( Vec u ) ) { ^ ( arc_new [( Vec u )] ( __mkbody 1024 ) ) }
-
-@ __b16k → ( Arc ( Vec u ) ) { ^ ( arc_new [( Vec u )] ( __mkbody 16384 ) ) }
-
-@ __b1m → ( Arc ( Vec u ) ) { ^ ( arc_new [( Vec u )] ( __mkbody 1048576 ) ) }
-
-: ( Arc ( Vec u ) ) g_b1k ( __b1k )
-: ( Arc ( Vec u ) ) g_b16k ( __b16k )
-: ( Arc ( Vec u ) ) g_b1m ( __b1m )
-
-// SAFETY: the response keeps a pointer into `body` until it is written.
-// `body` is one of three globals set at start, which are never assigned,
-// dropped or changed, so it outlives every response, whatever the caller does.
-unsafe @ __sized i n → HttpResponse {
-    : ( Vec u ) body ? == n 1024 ( arc_get [( Vec u )] g_b1k ) ? == n 16384 ( arc_get [( Vec u )] g_b16k ) ( arc_get [( Vec u )] g_b1m )
-    : HttpResponse r ( response_new 200 )
+// `unsafe`: it vouches for the borrowed-body contract (main's bodies
+// outlive every response).
+unsafe @ __sized i status ( Vec u ) body → HttpResponse {
+    : HttpResponse r ( response_new status )
     ( response_set_header r `Content-Type` `application/octet-stream` )
     ( response_set_body_borrowed_bytes r body )
     ^ r
 }
 
 @ main → i {
+    : ( Vec u ) b1k ( __mkbody 1024 )
+    : ( Vec u ) b16k ( __mkbody 16384 )
+    : ( Vec u ) b1m ( __mkbody 1048576 )
+
     : HttpApp a ( http_app_new )
     ( http_app_quiet a )
     ( http_app_get a `/` \ HttpRequest req Params params → HttpResponse {
         ^ ( response_text 200 `Hello, World!\n` )
     } )
     ( http_app_get a `/1k` \ HttpRequest req Params params → HttpResponse {
-        ^ ( __sized 1024 )
+        ^ ( __sized 200 b1k )
     } )
     ( http_app_get a `/16k` \ HttpRequest req Params params → HttpResponse {
-        ^ ( __sized 16384 )
+        ^ ( __sized 200 b16k )
     } )
     ( http_app_get a `/1m` \ HttpRequest req Params params → HttpResponse {
-        ^ ( __sized 1048576 )
+        ^ ( __sized 200 b1m )
     } )
     ( http_app_async a 0 )
 

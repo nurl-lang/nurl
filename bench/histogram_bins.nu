@@ -15,16 +15,20 @@
 // on all five language implementations printing the same line before it
 // reports a single timing number for the row.
 
-$ `stdlib/core/vec.nu`
-$ `stdlib/core/slice.nu`
+$ `stdlib/core/mem.nu`
 
-@ main → i {
+unsafe @ main → i {
     // The workload multiplier: bench/wasmbench.sh --scale N rewrites this 1.
     : u64 BENCH_SCALE 1
     : i bin_count 64
     : u64 iterations * 20000000 BENCH_SCALE
-    : ( Vec u64 ) bins__vec ( vec_zeroed [u64] bin_count )
-    : ( Slice u64 ) bins ( slice_prefix [u64] ( slice_from_vec [u64] bins__vec ) bin_count )
+    : RawBlock bins__blk ( raw_block * bin_count 8 )
+    : *u64 bins # *u64 ( raw_block_ptr bins__blk )
+    : ~ i z 0
+    ~ < z bin_count {
+        = . bins z # u64 0
+        = z + z 1
+    }
 
     : ~ u64 state 123456789
     : ~ u64 k 0
@@ -32,14 +36,14 @@ $ `stdlib/core/slice.nu`
         = state & + * state 1664525 1013904223 0xffffffff
         = state ^^ state >> state 13
         : u64 index & state 63
-        ( slice_put [u64] bins index + ( slice_at [u64] bins index ) # u64 1 )
+        = . bins index + . bins index # u64 1
         = k + k 1
     }
 
     : ~ u64 checksum state
     : ~ i slot 0
     ~ < slot bin_count {
-        = checksum ^^ checksum * ( slice_at [u64] bins slot ) # u64 + slot 1
+        = checksum ^^ checksum * . bins slot # u64 + slot 1
         = slot + slot 1
     }
     ( nurl_println_int # i & checksum 0x7fffffffffffffff )

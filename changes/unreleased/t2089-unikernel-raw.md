@@ -4,7 +4,7 @@
   one small file of raw access** (`unikernel/drivers/virtdev.nu`): the device's
   registers, rings and buffers belong to a value that resets the device before
   their memory goes. What is left raw in the socket layer is the ABI's own
-  pointers. The benchmark kernels and `pttvoice` hold no raw blocks either.
+  pointers. `pttvoice` holds no raw blocks either.
 
 ### Fixed
 
