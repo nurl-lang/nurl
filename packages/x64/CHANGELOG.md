@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.1] — 2026-12-30
+
+### Fixed
+
+- `arena_new` gives no arena when `fault_stub` lies outside it: a fault would
+  have gone on at an address that is not the arena's.
+
+### Changed
+
+- Every `unsafe` and `raw` function says why it is sound (`// SAFETY:`).
+
 ## [0.1.0] — 2026-12-23
 
 ### Added

@@ -181,6 +181,8 @@ $ `stdlib/core/slice.nu`
 
 // Their address, for a device upload. raw: the caller keeps `p__h` alive
 // while it is used; null for an index out of range.
+// SAFETY: the start of the checked view pt_tensor_bytes gives; pt_nbytes says
+// how many bytes are there. A driver takes an address, nothing else does.
 raw @ pt_tensor_ptr Pt p__h i idx → *u {
     ? | < idx 0 >= idx ( pt_n_tensors p__h ) { ^ # *u 0 } {}
     ^ ( slice_data [u] ( pt_tensor_bytes p__h idx ) )
@@ -591,6 +593,8 @@ raw @ pt_tensor_ptr Pt p__h i idx → *u {
 
 // The same into a raw buffer of `count` f64s. raw: the caller vouches for
 // `dst`.
+// SAFETY: writes no more than the `count` numbers the caller vouches for
+// (pt_read_f64_into is the checked form).
 raw @ pt_read_f64 Pt p__h i idx i first i count * f dst → b {
     ^ ( pt_read_f64_into p__h idx first count ( slice_from_raw [f] dst count ) )
 }

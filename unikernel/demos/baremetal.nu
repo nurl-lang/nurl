@@ -48,6 +48,24 @@ $ `stdlib/std/time.nu`
 
 & `c` @ nurl_console_kind → s
 
+: Machine { s console s cpu i memory i khz s clock s cmdline }
+
+// SAFETY: the boot code answers with numbers and with strings it keeps for as
+// long as the machine runs.
+unsafe @ machine → Machine {
+    ^ @ Machine {
+        ( nurl_console_kind )
+        ( nurl_cpu_brand )
+        ( nurl_mem_total )
+        ( nurl_tsc_khz )
+        ( nurl_clock_source )
+        ( nurl_boot_cmdline )
+    }
+}
+
+// SAFETY: as machine: one number.
+unsafe @ heap_in_use → i { ^ ( nurl_mem_used ) }
+
 @ rule → v {
     ( nurl_print `----------------------------------------\n` )
 }
@@ -150,14 +168,15 @@ $ `stdlib/std/time.nu`
     ( nurl_print `\n` )
 }
 
-unsafe @ main → i {
+@ main → i {
+    : Machine m ( machine )
     ( nurl_print `\nNURL unikernel - running on bare metal\n` )
     ( rule )
 
-    ( kv `console` ( nurl_console_kind ) )
-    ( kv `cpu` ( nurl_cpu_brand ) )
+    ( kv `console` . m console )
+    ( kv `cpu` . m cpu )
 
-    : String total ( mb ( nurl_mem_total ) )
+    : String total ( mb . m memory )
     ( kv `memory` ( string_data total ) )
 
     // The frequency AND its provenance. A clock is exactly as
@@ -165,13 +184,12 @@ unsafe @ main → i {
     // that is one of five different answers — see time_init in
     // boot/platform_x86.c.
     : String clk ( string_new )
-    ( string_push_int clk ( nurl_tsc_khz ) )
+    ( string_push_int clk . m khz )
     ( string_push_str clk ` kHz, from ` )
-    ( string_push_str clk ( nurl_clock_source ) )
+    ( string_push_str clk . m clock )
     ( kv `tsc` ( string_data clk ) )
 
-    : s cl ( nurl_boot_cmdline )
-    ( kv `cmdline` ? > ( nurl_str_len cl ) 0 cl `(empty)` )
+    ( kv `cmdline` ? > ( nurl_str_len . m cmdline ) 0 . m cmdline `(empty)` )
     ( show_argv )
 
     ( nurl_print `\nself-check\n` )
@@ -204,7 +222,7 @@ unsafe @ main → i {
         ( string_push_str line `s   ticks ` )
         ( string_push_int line n )
         ( string_push_str line `   heap ` )
-        : String used ( mb ( nurl_mem_used ) )
+        : String used ( mb ( heap_in_use ) )
         ( string_push_str line ( string_data used ) )
         ( string_push_str line `\n` )
         ( nurl_print ( string_data line ) )

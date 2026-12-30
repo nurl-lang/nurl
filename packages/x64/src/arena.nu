@@ -33,6 +33,9 @@ $ `stdlib/core/vec.nu`
 raw : Arena { * u w i rx i size i mem }
 
 % Drop Arena {
+    // SAFETY: the fields are what arena_new made, once; an arena without pages
+    // has none of it. That no code of it runs any more is arena_run's caller's
+    // word.
     unsafe @ drop Arena self → v {
         ? == # i . self w 0 { ^ v } {}
         ( nurl_guard_code_del # *u . self rx )
@@ -46,10 +49,12 @@ raw : Arena { * u w i rx i size i mem }
 // offset `fault_stub`, with three words pushed on the stack of the code: 1
 // for a write, the address, and the instruction's address on top. The
 // reservation has to outlive the arena. `arena_ok` says whether the host
-// gave one: it takes Linux on x86-64.
+// gave one: it takes Linux on x86-64, and a stub inside the arena.
+// SAFETY: `size` bytes are mapped twice, or nothing is kept: every way out
+// undoes what was done before it.
 raw @ arena_new i size * u base i span i fault_stub → Arena {
     : ~ i rx 0
-    : *u w ( nurl_code_arena size rx )
+    : *u w ? & >= fault_stub 0 < fault_stub size ( nurl_code_arena size rx ) # *u 0
     ? == # i w 0 { ^ @ Arena { # *u 0 0 0 0 } } {}
     ? | == # i base 0 != ( nurl_guard_mem_add base span ) 0 {
         ( nurl_code_arena_free w rx size )
@@ -69,6 +74,7 @@ raw @ arena_new i size * u base i span i fault_stub → Arena {
 @ arena_code Arena a → i { ^ . a rx }
 
 // Copy code to offset `off`; F when it does not fit.
+// SAFETY: the range is checked against `size`, which w has.
 unsafe @ arena_write Arena a i off ( Vec u ) code → b {
     : i n ( vec_len [u] code )
     ? | < off 0 > off - . a size n { ^ F } {}
@@ -78,6 +84,7 @@ unsafe @ arena_write Arena a i off ( Vec u ) code → b {
 
 // Turn the rel32 at `site` to offset `to`. For code only one thread runs:
 // the four bytes are stored one by one.
+// SAFETY: the four bytes are checked against `size`.
 unsafe @ arena_turn Arena a i site i to → v {
     ? | | | < site 0 > site - . a size 4 < to 0 >= to . a size { ^ v } {}
     : i rel - to + site 4
@@ -96,6 +103,7 @@ unsafe @ arena_turn Arena a i site i to → v {
     ( arena_turn a + from 1 to )
 }
 
+// SAFETY: the offset is checked against `size`.
 unsafe @ __arena_byte Arena a i at i x → v {
     ? | < at 0 >= at . a size { ^ v } {}
     = . . a w at # u & x 255
@@ -103,6 +111,9 @@ unsafe @ __arena_byte Arena a i at i x → v {
 
 // Call the code at offset `enter` like a C function of two pointers: `arg`,
 // and the address of the code at offset `at`.
+// The caller's part: there is code at both offsets, whole, that does with `arg`
+// and its memory what is right, and the arena lives until it returns.
+// SAFETY: both offsets are inside the arena.
 raw @ arena_run Arena a i enter * u arg i at → v {
     ? | | | < enter 0 >= enter . a size < at 0 >= at . a size { ^ v } {}
     ( nurl_call_code2 # *u + . a rx enter arg # *u + . a rx at )

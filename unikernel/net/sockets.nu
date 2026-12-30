@@ -44,6 +44,8 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/random.nu`
+$ `stdlib/std/async_ffi.nu`
 $ `stdlib/net/pktbuf.nu`
 $ `stdlib/net/inet.nu`
 $ `stdlib/net/eth.nu`
@@ -62,85 +64,75 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/hal/mmio.nu`
 
 // The interface, whichever one this build has: netdev_virtio.nu in the
-// guest, netdev_none.nu everywhere else. Two implementations of three
+// guest, netdev_none.nu everywhere else. Two implementations of four
 // functions, chosen by the build, so this file has a seam rather than
 // a conditional — and so the loopback path is the same code on both.
+
+// ── the bare runtime (unikernel/runtime_bare.c) ─────────────────
+
+& `c` @ nurl_bare_poll → i
+
+& `c` @ nurl_bare_park_ms i ms → i
+
+& `c` @ nurl_bare_io_woken → i
+
+& `c` @ nurl_bare_unpark_admit i handle → v
 
 // One coroutine step, and whether anything ran. Main context only —
 // `nurl_bare_poll` answers 0 on a fiber rather than switching through
 // the loop context it would have to return through.
-& `c` @ nurl_bare_poll → i
-
-// 1 when another coroutine is ready to run.
-& `c` @ nurl_bare_runnable → i
-
-// 1 when the MAIN context is parked inside the scheduler rather than
-// running application code.
-& `c` @ nurl_bare_blocked → i
-
-// Milliseconds until the earliest armed timer, or -1 if none is armed.
-& `c` @ nurl_bare_timer_ms → i
-
-& `c` @ nurl_fiber_current → i
-
-& `c` @ nurl_fiber_yield → v
-
-& `c` @ nurl_fiber_sleep_ms i ms → i
+// SAFETY: a scheduler call that takes and hands back plain numbers.
+unsafe @ __step → b { ^ != ( nurl_bare_poll ) 0 }
 
 // Park the current coroutine until it is unparked or `ms` pass
 // (ms < 0 = no deadline). 1 = woken, 0 = the deadline passed, -1 = not
 // on a coroutine. This is what a socket wait uses INSTEAD of polling.
-& `c` @ nurl_bare_park_ms i ms → i
+// SAFETY: as __step.
+unsafe @ __park i ms → i { ^ ( nurl_bare_park_ms ms ) }
 
-// Let `ms` pass on the main context, with nothing to run.
-& `c` @ nurl_sleep_blocking_ms i ms → i
-
-// A nurl_fiber_wake for this coroutine while its socket wait is a
-// wakeable one (runtime_bare.c nurl_fiber_park_io_with_mutex_ms): 1 yes.
-& `c` @ nurl_bare_io_woken → i
-
-& `c` @ nurl_fiber_unpark i handle → i
-
-// …and to the head of the run queue, for a waiter in an accept
-// (Admission: nurl_reactor_wait_accept below).
-& `c` @ nurl_bare_unpark_admit i handle → v
-
-// The device poller below is a coroutine like any other; spawning one
-// is the two halves of a closure handed to the runtime, exactly as
-// std/async.nu does it.
-& `c` @ nurl_fiber_spawn *u fn *u env → i
+// Has a nurl_fiber_wake come for this coroutine while its socket wait is a
+// wakeable one (runtime_bare.c nurl_fiber_park_io_with_mutex_ms)?
+// SAFETY: as __step.
+unsafe @ __io_woken → b { ^ != ( nurl_bare_io_woken ) 0 }
 
 // A coroutine that waits for `fd`. `adm` 1 means an accept's waiter, woken
 // to the head of the run queue.
 : Waiter { i fd i wr i coro i adm i prev i next }
 
 // Per fd slot, what its last read and its last write were told (-1: none yet),
-// and the coroutine that write was of (IoNow.who; 0: it has read since) — see
+// and the coroutine that write was of (__who; 0: it has read since) — see
 // nurl_tcp_err_kind.
 : IoSaid { ( Vec i ) r_err ( Vec i ) w_err ( Vec i ) w_by }
 
 : Shim {
     NetStack net
-    TcpStack ts
     SockTab st
-    ( Vec i ) peer  // cached "ip:port" per fd slot — see nurl_tcp_peer_addr
+    ( Vec String ) peer  // cached "ip:port" per fd slot — see nurl_tcp_peer_addr
     IoSaid said
     // The waiter registry: who is parked on which fd. The waiters of
     // one fd are a chain, first come first; so are the free places.
     ( Vec Waiter ) waiters
     ( Vec i ) w_first  // by fd: the first of its chain, -1 for none
     ( Vec i ) w_last
-    i w_free  // the first free place, -1 for none
-    i has_device
-    i dns_ip  // the resolver: dns= cmdline key, else DHCP option 6; 0 = none
-    i dns_port  // 53 unless dns=ip:port said otherwise
 }
 
-: ~ i g_shim 0
+: ~ Shim g_shim 0
+: ~ b g_shim_made F
+
+// The first free place among the waiters, -1 for none.
+: ~ i g_w_free -1
+
+// What the first __shim finds out about the machine: read these after it.
+
+: ~ i g_has_device 0
+
+// The resolver: the dns= cmdline key, else DHCP option 6; 0 = none.
+: ~ i g_dns_ip 0
+: ~ i g_dns_port 53  // unless dns=ip:port said otherwise
 
 // The hosting platform's device, when there is one: the address the
 // kernel command line names as `ukp.boottimer_addr=` (Unikraft Cloud
-// states it; nothing else does), 0 otherwise. Read once, in __shim.
+// states it; nothing else does), 0 otherwise.
 : ~ i g_ukp 0
 
 @ __lo_mac → i { ^ 2199023255553 }  // 02:00:00:00:00:01
@@ -151,43 +143,57 @@ $ `stdlib/hal/mmio.nu`
 
 @ __ms → i { ^ / ( monotonic_ns ) 1000000 }
 
-unsafe @ __shim → *Shim {
-    ? != g_shim 0 { ^ # *Shim g_shim } {}
-    : *Shim sh # *Shim ( nurl_alloc Z Shim )
-    : i now ( __ms )
-    : i have ( netdev_open )
+// The machine's sockets, made by the first call that asks. What comes back
+// is on loan: its Vecs and handles are the global's own, so a change made
+// through them stays.
+// SAFETY: `g_shim` is given its value once, here, before anything reads it,
+// and is never replaced or dropped after. Nothing races on it: the machine
+// runs one coroutine at a time, and they switch only where they wait.
+unsafe @ __shim → Shim {
+    ? ! g_shim_made {
+        = g_has_device ( netdev_open )
+        = g_shim ( __shim_make ( __ms ) )
+        = g_shim_made T
+        ( __configure )
+    } {}
+    ^ g_shim
+}
+
+@ __shim_make i now → Shim {
+    : b have != g_has_device 0
     // With an interface the machine's MAC is the DEVICE's — the one in
     // its config space, which the hypervisor's filters and the peer's
     // ARP table already know. Inventing one makes every frame we send
     // unanswerable.
-    : i mac ? != have 0 ( netdev_mac ) ( __lo_mac )
+    : i mac ? have ( netdev_mac ) ( __lo_mac )
     // …and its address is whatever DHCP says, which is not known yet.
     // Loopback works throughout regardless: 127.0.0.0/8 is ours before
     // any interface has an address (net/stack.nu).
-    = . sh net ( stack_new mac ? != have 0 0 ( __lo_ip ) ? != have 0 0 ( __lo_mask ) 0 )
+    : NetStack net ( stack_new mac ? have 0 ( __lo_ip ) ? have 0 ( __lo_mask ) 0 )
     // The ISS seed is the clock. RFC 793 wants a clock-driven initial
     // sequence number so an old duplicate from a previous incarnation
     // cannot be mistaken for live data, and a machine that boots into
     // the same program every time has no other source of variety.
-    = . sh ts ( tstack_new . sh net & now 4294967295 )
-    = . sh st ( sock_new . sh ts ( __lo_ip ) )
-    = . sh peer ( vec_new [i] )
-    = . sh said @ IoSaid { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
-    = . sh waiters ( vec_new [Waiter] )
-    = . sh w_first ( vec_new [i] )
-    = . sh w_last ( vec_new [i] )
-    = . sh w_free -1
-    = . sh has_device have
-    // nurl_alloc Z is sizeof-and-malloc, NOT calloc — a recycled block
-    // arrives holding the last one's bytes, so every field is written.
-    = . sh dns_ip 0
-    = . sh dns_port 53
+    : TcpStack ts ( tstack_new net & now 4294967295 )
+    : SockTab st ( sock_new ts ( __lo_ip ) )
     // An interface knows its own MAC. Without this the first connect
     // to 127.0.0.1 ARPs for itself and waits a retransmit timeout for
     // the answer.
-    ( sock_seed_addr . sh st ( __lo_ip ) now )
-    ( sock_seed_self . sh st now )
-    = g_shim # i sh
+    ( sock_seed_addr st ( __lo_ip ) now )
+    ( sock_seed_self st now )
+    ^ @ Shim {
+        net
+        st
+        ( vec_new [String] )
+        @ IoSaid { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [Waiter] )
+        ( vec_new [i] )
+        ( vec_new [i] )
+    }
+}
+
+// What the command line or the network says about this machine.
+@ __configure → v {
     // boot/platform_x86.c already refused a malformed address before
     // main (boot/cmdenv.c nl_parse_addr); this reads it by the same
     // rule. In NURL rather than through that C function: the Linux
@@ -199,20 +205,17 @@ unsafe @ __shim → *Shim {
     // and goes unanswered.
     // Told, or asked — in that order. `ip=` is the host stating a fact,
     // and a machine that was told does not then go and ask.
-    ? != have 0 {
-        ? ( __ip_cmdline sh ) {} { ( __dhcp_configure sh ) }
+    ? != g_has_device 0 {
+        ? ( __ip_cmdline ) {} { ( __dhcp_configure ) }
     } {}
     // `dns=ip[:port]` on the kernel command line overrides whatever
     // DHCP said — the same contract as wallclock=: the host states a
     // fact the guest cannot discover. Stated but unparseable is a
     // configuration error and panics like a bad wallclock would,
     // rather than quietly resolving against the wrong server.
-    ( __dns_cmdline_override sh )
-    ? != have 0 { ( __start_poller ) } {}
-    ^ sh
+    ( __dns_cmdline_override )
+    ? != g_has_device 0 { ( __start_poller ) } {}
 }
-
-& `c` @ getenv s name → s
 
 // `0x` and one to sixteen hex digits, nothing else; 0 for anything
 // malformed or absent (boot/cmdenv.c nl_parse_addr's rule).
@@ -275,34 +278,36 @@ unsafe @ __shim → *Shim {
     ( mmio_write64 g_ukp | | << ( __bswap32 ip ) 32 << port_be 16 cmd )
 }
 
-unsafe @ __dns_cmdline_override * Shim sh → v {
+// Where `c` stands last in `v`, -1 where it does not.
+@ __last_of s v i c → i {
+    : ( Slice u ) b ( slice_of_str v )
+    : ~ i k - ( slice_len [u] b ) 1
+    ~ && >= k 0 != ( slice_byte b k ) c { = k - k 1 }
+    ^ k
+}
+
+// A key of the command line that says what cannot be: the machine stops.
+@ __bad_key s why → v {
+    ( nurl_print why )
+    ( nurl_flush_stdout )
+    ( nurl_exit 127 )
+}
+
+@ __dns_cmdline_override → v {
     : s v ( getenv `dns` )
     ? == # i v 0 { ^ } {}
     : i n ( nurl_str_len v )
-    : ~ i colon -1
-    : ~ i k 0
-    ~ < k n { ? == ( nurl_str_get v k ) 58 { = colon k } {} = k + k 1 }
-    : ~ s ip_part v
-    : ~ i port 53
-    ? >= colon 0 {
-        : s ipbuf ( nurl_alloc + colon 1 )
-        ( nurl_memcpy ipbuf v colon )
-        : *u zp # *u + # i ipbuf colon
-        = . zp 0 # u 0
-        = ip_part ipbuf
-        = port ( nurl_str_to_int # s + # i v + colon 1 )
-    } {}
-    : ~ i ok 0
-    ?? ( ipv4_parse ip_part ) {
-        T a → { ? && > port 0 < port 65536 { = . sh dns_ip a = . sh dns_port port = ok 1 } {} }
+    : i colon ( __last_of v 58 )
+    : i port ? < colon 0 53 ( nurl_str_to_int ( nurl_str_slice v + colon 1 n ) )
+    ?? ( ipv4_parse ( nurl_str_slice v 0 ? < colon 0 n colon ) ) {
+        T a → ? && > port 0 < port 65536 {
+            = g_dns_ip a
+            = g_dns_port port
+            ^
+        } {}
         F → {}
     }
-    ? >= colon 0 { ( nurl_free ip_part ) } {}
-    ? == ok 0 {
-        ( nurl_print `nurl: dns= on the kernel command line is not ip[:port]\n` )
-        ( nurl_flush_stdout )
-        ( nurl_exit 127 )
-    } {}
+    ( __bad_key `nurl: dns= on the kernel command line is not ip[:port]\n` )
 }
 
 // A device needs somebody to ask it. Every socket wait drives the
@@ -319,7 +324,7 @@ unsafe @ __dns_cmdline_override * Shim sh → v {
 // machine that polls its driver anyway, and it exists ONLY when there is
 // a device — a loopback-only program keeps the deadlock detector's proof
 // intact, because for it "nothing runnable, no timer" really is the end.
-unsafe @ __poll_forever → v {
+@ __poll_forever → v {
     // Adaptive cadence: 1 ms while traffic moves, backing off to
     // 16 ms when nothing has for a while. The backoff is what lets
     // the tickless idle actually idle — a fixed 1 ms poll is a
@@ -338,6 +343,8 @@ unsafe @ __poll_forever → v {
     }
 }
 
+// SAFETY: `body` captures nothing, so it has no environment that could end
+// before the coroutine does.
 unsafe @ __start_poller → v {
     : ( @ v ) body \ → v { ( __poll_forever ) }
     : *u fnp # *u body 0
@@ -346,13 +353,13 @@ unsafe @ __start_poller → v {
 }
 
 // Put every frame the stack built onto the wire, then empty the buffer.
-unsafe @ __flush_frames PktBuf out → v {
+@ __flush_frames PktBuf out → v {
     : i n ( pktbuf_count out )
     : ~ i k 0
     ~ < k n {
         : ( Vec u ) f ( vec_new [u] )
         ( pktbuf_copy_to f out k )
-        : i _t ( netdev_tx # s ( vec_data [u] f ) ( vec_len [u] f ) )
+        : i _t ( netdev_tx f )
         = k + k 1
     }
     ( pktbuf_clear out )
@@ -373,7 +380,8 @@ unsafe @ __flush_frames PktBuf out → v {
 // Bounded and best-effort: a network with no gateway, or one that does
 // not answer, costs the deadline once and nothing afterwards. The
 // address still works; the first client just pays the second again.
-unsafe @ __arp_warm * Shim sh → v {
+@ __arp_warm → v {
+    : Shim sh ( __shim )
     : NetStack net . sh net
     : i gw ( stack_gateway net )
     ? == gw 0 { ^ v } {}
@@ -384,11 +392,8 @@ unsafe @ __arp_warm * Shim sh → v {
         = done ( stack_arp_prime net gw ( __ms ) out )
         ? ! done {
             ( __flush_frames out )
-            : ( Vec u ) in ( vec_with_cap [u] 2048 )
-            ( vec_set_len [u] in 2048 )
-            : i len ( netdev_rx # s ( vec_data [u] in ) 2048 )
-            ? > len 0 {
-                ( vec_set_len [u] in len )
+            : ( Vec u ) in ( vec_new [u] )
+            ? > ( netdev_rx in ) 0 {
                 : RxResult _r ( stack_rx net in ( __ms ) out )
                 ( __flush_frames out )
             } {}
@@ -406,39 +411,20 @@ unsafe @ __arp_warm * Shim sh → v {
 // measuring the stack's own behaviour means removing everything that
 // answers on its behalf. Stated but unparseable panics like a bad
 // `dns=` does, rather than quietly falling back to asking.
-unsafe @ __ip_cmdline * Shim sh → b {
+@ __ip_cmdline → b {
     : s v ( getenv `ip` )
     ? == # i v 0 { ^ F } {}
     : i n ( nurl_str_len v )
-    : ~ i slash -1
-    : ~ i k 0
-    ~ < k n { ? == ( nurl_str_get v k ) 47 { = slash k } {} = k + k 1 }
-    : ~ i ok 0
+    : i slash ( __last_of v 47 )
     : ~ i addr 0
-    : ~ i mask 0
-    ? >= slash 0 {
-        : s ipbuf ( nurl_alloc + slash 1 )
-        ( nurl_memcpy ipbuf v slash )
-        : *u zp # *u + # i ipbuf slash
-        = . zp 0 # u 0
-        : i bits ( nurl_str_to_int # s + # i v + slash 1 )
-        ?? ( ipv4_parse ipbuf ) {
-            T a → {
-                ? && && > bits 0 <= bits 32 ( ipv4_is_assignable a ) {
-                    = addr a
-                    = mask ( ipv4_mask_from_prefix bits )
-                    = ok 1
-                } {}
-            }
+    : i bits ? < slash 0 0 ( nurl_str_to_int ( nurl_str_slice v + slash 1 n ) )
+    ? && > bits 0 <= bits 32 {
+        ?? ( ipv4_parse ( nurl_str_slice v 0 slash ) ) {
+            T a → ? ( ipv4_is_assignable a ) { = addr a } {}
             F → {}
         }
-        ( nurl_free ipbuf )
     } {}
-    ? == ok 0 {
-        ( nurl_print `nurl: ip= on the kernel command line is not A.B.C.D/prefix\n` )
-        ( nurl_flush_stdout )
-        ( nurl_exit 127 )
-    } {}
+    ? == addr 0 { ( __bad_key `nurl: ip= on the kernel command line is not A.B.C.D/prefix\n` ) } {}
     // A gateway is optional: a machine whose peers are all on its own
     // subnet needs none, and inventing one would send its first
     // off-subnet packet to a host that is not there.
@@ -447,18 +433,20 @@ unsafe @ __ip_cmdline * Shim sh → b {
     ? != # i gv 0 {
         ?? ( ipv4_parse gv ) {
             T g → = gw g
-            F → {
-                ( nurl_print `nurl: gw= on the kernel command line is not A.B.C.D\n` )
-                ( nurl_flush_stdout )
-                ( nurl_exit 127 )
-            }
+            F → ( __bad_key `nurl: gw= on the kernel command line is not A.B.C.D\n` )
         }
     } {}
+    ( __set_address addr ( ipv4_mask_from_prefix bits ) gw )
+    ^ T
+}
+
+// The machine's address is known.
+@ __set_address i addr i mask i gw → v {
+    : Shim sh ( __shim )
     ( stack_set_address . sh net addr mask gw )
     ( sock_set_our_ip . sh st addr )
     ( sock_seed_addr . sh st addr ( __ms ) )
-    ? != gw 0 { ( __arp_warm sh ) } {}
-    ^ T
+    ? != gw 0 { ( __arp_warm ) } {}
 }
 
 // Run the DHCP client — the same state machine `net/dhcp.nu` covers
@@ -466,26 +454,23 @@ unsafe @ __ip_cmdline * Shim sh → b {
 // passes. Bounded by the CLOCK, not by a round count: the retransmit
 // backoff is measured in seconds and a busy loop gets through a
 // hundred thousand rounds in the time a server takes to answer once.
-unsafe @ __dhcp_configure * Shim sh → v {
-    : NetStack net . sh net
-    : DhcpClient c ( dhcp_client_new ( stack_our_mac net ) & ( __ms ) 4294967295 )
+@ __dhcp_configure → v {
+    : Shim sh ( __shim )
+    : DhcpClient c ( dhcp_client_new ( stack_our_mac . sh net ) & ( __ms ) 4294967295 )
     : i deadline + ( __ms ) 10000
     ~ && ! ( dhcp_bound c ) < ( __ms ) deadline {
-        ( __dhcp_turn sh c ( __ms ) )
+        ( __dhcp_turn . sh net c ( __ms ) )
     }
     ? ( dhcp_bound c ) {
-        ( stack_set_address net ( dhcp_our_ip c ) ( dhcp_subnet c ) ( dhcp_router c ) )
-        ( sock_set_our_ip . sh st ( dhcp_our_ip c ) )
-        ( sock_seed_addr . sh st ( dhcp_our_ip c ) ( __ms ) )
-        // Option 6 — the resolver this network says to use. Kept on
+        // Option 6 — the resolver this network says to use. Kept beside
         // the shim: name resolution is a socket-layer service here,
         // exactly where getaddrinfo keeps it on a hosted machine.
-        = . sh dns_ip ( dhcp_dns c )
-        ( __arp_warm sh )
+        = g_dns_ip ( dhcp_dns c )
+        ( __set_address ( dhcp_our_ip c ) ( dhcp_subnet c ) ( dhcp_router c ) )
     } {}
 }
 
-unsafe @ __dhcp_turn * Shim sh DhcpClient c i now → v {
+@ __dhcp_turn NetStack net DhcpClient c i now → v {
     : PktBuf out ( pktbuf_new )
     : i want ( dhcp_tick c now )
     ? != want 0 {
@@ -493,18 +478,15 @@ unsafe @ __dhcp_turn * Shim sh DhcpClient c i now → v {
         ( dhcp_push_message msg want ( dhcp_xid c ) ( dhcp_mac c ) 0
         ? == want ( dhcp_msg_request ) ( dhcp_our_ip c ) 0
         ? == want ( dhcp_msg_request ) ( dhcp_server_id c ) 0 )
-        : i _n ( stack_tx_udp_broadcast . sh net ( dhcp_src_ip c ) ( dhcp_client_port )
+        : i _n ( stack_tx_udp_broadcast net ( dhcp_src_ip c ) ( dhcp_client_port )
         ( dhcp_server_port ) ( dhcp_dest_ip c ) msg 0 ( vec_len [u] msg ) out )
         ( __flush_frames out )
     } {}
     : ~ b more T
     ~ more {
-        : ( Vec u ) in ( vec_with_cap [u] 2048 )
-        ( vec_set_len [u] in 2048 )
-        : i len ( netdev_rx # s ( vec_data [u] in ) 2048 )
-        ? > len 0 {
-            ( vec_set_len [u] in len )
-            : RxResult r ( stack_rx . sh net in now out )
+        : ( Vec u ) in ( vec_new [u] )
+        ? > ( netdev_rx in ) 0 {
+            : RxResult r ( stack_rx net in now out )
             ? && == . r kind ( rx_udp ) == . r dst_port ( dhcp_client_port ) {
                 : DhcpMsg m ( dhcp_parse in . r payload_off . r payload_len )
                 ? . m valid { : b _h ( dhcp_handle c m now ) } {}
@@ -513,7 +495,7 @@ unsafe @ __dhcp_turn * Shim sh DhcpClient c i now → v {
     }
 }
 
-unsafe @ __tab → SockTab { ^ . ( __shim ) st }
+@ __tab → SockTab { ^ . ( __shim ) st }
 
 // ── the waiter registry ──────────────────────────────────────────
 //
@@ -524,8 +506,8 @@ unsafe @ __tab → SockTab { ^ . ( __shim ) st }
 // this runtime exists to be able to make. Two pollers then each
 // conclude the other is making progress and neither ever gives up.
 
-unsafe @ __waiter_add i fd i for_write i admit → i {
-    : *Shim sh ( __shim )
+@ __waiter_add i fd i for_write i admit → i {
+    : Shim sh ( __shim )
     : i me ( nurl_fiber_current )
     ? == me 0 { ^ -1 } {}  // the main context cannot park inside itself
     ~ <= ( vec_len [i] . sh w_first ) fd {
@@ -534,12 +516,12 @@ unsafe @ __waiter_add i fd i for_write i admit → i {
     }
     : i last ( vec_at [i] . sh w_last fd )
     : Waiter w @ Waiter { fd for_write me admit last -1 }
-    : ~ i slot . sh w_free
+    : ~ i slot g_w_free
     ? < slot 0 {
         = slot ( vec_len [Waiter] . sh waiters )
         ( vec_push [Waiter] . sh waiters w )
     } {
-        = . sh w_free . ( vec_at [Waiter] . sh waiters slot ) next
+        = g_w_free . ( vec_at [Waiter] . sh waiters slot ) next
         ( vec_put [Waiter] . sh waiters slot w )
     }
     ? < last 0 { ( vec_put [i] . sh w_first fd slot ) } { ( __waiter_link . sh waiters last slot ) }
@@ -554,9 +536,9 @@ unsafe @ __waiter_add i fd i for_write i admit → i {
     ( vec_put [Waiter] all slot w )
 }
 
-unsafe @ __waiter_del i slot → v {
+@ __waiter_del i slot → v {
     ? < slot 0 { ^ } {}
-    : *Shim sh ( __shim )
+    : Shim sh ( __shim )
     : Waiter w ( vec_at [Waiter] . sh waiters slot )
     ? < . w prev 0 { ( vec_put [i] . sh w_first . w fd . w next ) } { ( __waiter_link . sh waiters . w prev . w next ) }
     ? < . w next 0 { ( vec_put [i] . sh w_last . w fd . w prev ) } {
@@ -564,8 +546,20 @@ unsafe @ __waiter_del i slot → v {
         = . n prev . w prev
         ( vec_put [Waiter] . sh waiters . w next n )
     }
-    ( vec_put [Waiter] . sh waiters slot @ Waiter { 0 0 0 0 -1 . sh w_free } )
-    = . sh w_free slot
+    ( vec_put [Waiter] . sh waiters slot @ Waiter { 0 0 0 0 -1 g_w_free } )
+    = g_w_free slot
+}
+
+// Unpark the coroutine in place `slot`, an accept's (Admission:
+// nurl_reactor_wait_accept) to the head of the run queue.
+// SAFETY: a coroutine is in the registry only while it is in __wait_k, so the
+// handle is a live one; a free place holds 0, which names none.
+unsafe @ __wake_at i slot → v {
+    : Shim sh ( __shim )
+    ?? ( vec_get [Waiter] . sh waiters slot ) {
+        T w → ? == . w adm 0 { : i _w ( nurl_fiber_unpark . w coro ) } { ( nurl_bare_unpark_admit . w coro ) }
+        F → {}
+    }
 }
 
 // Wake every parked waiter whose fd has become ready. Called after
@@ -576,8 +570,8 @@ unsafe @ __waiter_del i slot → v {
 // Of the coroutines that wait to accept on one listener, as many as there
 // are connections for (AGORA-1733), the driving one among them; all of them
 // when it is shut.
-unsafe @ __wake_ready → v {
-    : *Shim sh ( __shim )
+@ __wake_ready → v {
+    : Shim sh ( __shim )
     : i me ( nurl_fiber_current )
     : ~ i fd ( sock_next_stirred . sh st )
     ~ >= fd 0 {
@@ -588,12 +582,10 @@ unsafe @ __wake_ready → v {
         ~ >= k 0 {
             : Waiter w ( vec_at [Waiter] . sh waiters k )
             ? ( __ready fd . w wr ) {
-                ? == . w adm 0 { ? != . w coro me { : i _w ( nurl_fiber_unpark . w coro ) } {} } {
-                    ? != left 0 {
-                        = left - left 1
-                        ? != . w coro me { ( nurl_bare_unpark_admit . w coro ) } {}
-                    } {}
-                }
+                ? | == . w adm 0 != left 0 {
+                    ? != . w adm 0 { = left - left 1 } {}
+                    ? != . w coro me { ( __wake_at k ) } {}
+                } {}
             } {}
             = k . w next
         }
@@ -612,15 +604,15 @@ unsafe @ __wake_ready → v {
 // One interface plus loopback, decided per frame by the destination
 // MAC, is the whole routing table. It is enough because it is the
 // truth about this machine.
-unsafe @ __frame_is_local ( Vec u ) f → b {
-    : *Shim sh ( __shim )
+@ __frame_is_local ( Vec u ) f → b {
+    : Shim sh ( __shim )
     : EthHdr eh ( eth_parse f )
     ? ! . eh valid { ^ T } {}
     ^ == . eh dst ( stack_our_mac . sh net )
 }
 
-unsafe @ __drive i now → i {
-    : *Shim sh ( __shim )
+@ __drive i now → i {
+    : Shim sh ( __shim )
     : SockTab st . sh st
     : ~ i moved 0
 
@@ -636,21 +628,19 @@ unsafe @ __drive i now → i {
         ? ( __frame_is_local f ) {
             : i _r ( sock_rx st f now )
         } {
-            : i _t ( netdev_tx # s ( vec_data [u] f ) ( vec_len [u] f ) )
+            : i _t ( netdev_tx f )
         }
         = moved + moved 1
         = k + k 1
     }
 
     // Then in: everything the device has for us.
-    ? != . sh has_device 0 {
+    ? != g_has_device 0 {
         : ~ b more T
         : ( Vec u ) in ( vec_with_cap [u] 2048 )
         ~ more {
-            ( vec_set_len [u] in 2048 )
-            : i len ( netdev_rx # s ( vec_data [u] in ) 2048 )
-            ? > len 0 {
-                ( vec_set_len [u] in len )
+            ( vec_clear [u] in )
+            ? > ( netdev_rx in ) 0 {
                 : i _r ( sock_rx st in now )
                 = moved + moved 1
             } { = more F }
@@ -716,7 +706,7 @@ unsafe @ __drive i now → i {
 // queued (nurl_reactor_wait_accept).
 @ __wait i fd i for_write i timeout_ms → i { ^ ( __wait_k fd for_write timeout_ms 0 ) }
 
-unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
+@ __wait_k i fd i for_write i timeout_ms i admit → i {
     ? == timeout_ms 0 {
         // A poll still drives once: readiness on this machine only
         // changes when someone moves the stack, so "right now" means
@@ -733,7 +723,7 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
     : ~ b again T
     ~ again {
         // a wakeable wait woken (runtime_bare.c): it ends, ready or not
-        ? != 0 ( nurl_bare_io_woken ) { = rc 2 = again F continue } {}
+        ? ( __io_woken ) { = rc 2 = again F continue } {}
         ? ( __ready fd for_write ) { = rc 1 = again F } {
             : i now ( __ms )
             : i moved ( __drive now )
@@ -751,9 +741,9 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
                 ? == 0 ( sock_pending_frames ( __tab ) ) {
                     ? < slot 0 { = slot ( __waiter_add fd for_write admit ) } {}
                     ? >= slot 0 {
-                        : i unused ( nurl_bare_park_ms ( __park_ms now timeout_ms start ) )
+                        : i unused ( __park ( __park_ms now timeout_ms start ) )
                     } {
-                        ? && == ( nurl_bare_poll ) 0 == 0 . ( __shim ) has_device {
+                        ? && ! ( __step ) == 0 g_has_device {
                             // Nobody will make it ready. A wait with a
                             // deadline takes that long all the same, or a
                             // loop around it spins.
@@ -800,21 +790,18 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 
 // ── the ABI ──────────────────────────────────────────────────────
 
-// What the calls were told, and the running coroutine (the main context
-// included; never 0).
-: IoNow { IoSaid said i who }
-
-unsafe @ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_current ) 1 } }
+// The running coroutine, the main context included; never 0.
+@ __who → i { ^ + ( nurl_fiber_current ) 1 }
 
 // What went wrong is asked for after the call, by the coroutine that made it,
 // while another may read from or write to the same connection: a caller is told
 // of its own call, as errno is a thread's.
 @ nurl_tcp_err_kind i handle → i {
-    : IoNow io ( __io_now )
+    : Shim sh ( __shim )
     : i slot - handle 3
-    ? && >= slot 0 < slot ( vec_len [i] . . io said w_by ) {
-        ? == ( vec_at [i] . . io said w_by slot ) . io who { ^ ( vec_at [i] . . io said w_err slot ) } {}
-        ? >= ( vec_at [i] . . io said r_err slot ) 0 { ^ ( vec_at [i] . . io said r_err slot ) } {}
+    ? && >= slot 0 < slot ( vec_len [i] . . sh said w_by ) {
+        ? == ( vec_at [i] . . sh said w_by slot ) ( __who ) { ^ ( vec_at [i] . . sh said w_err slot ) } {}
+        ? >= ( vec_at [i] . . sh said r_err slot ) 0 { ^ ( vec_at [i] . . sh said r_err slot ) } {}
     } {}
     ^ ( sock_err ( __tab ) handle )
 }
@@ -834,23 +821,23 @@ unsafe @ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_curre
 
 // A read of `conn` ends with `err` (0: none), and `answer` is what it answers.
 @ __read_ends i conn i err i answer → i {
-    : IoNow io ( __io_now )
-    : i slot ( __io_slot . io said conn )
+    : Shim sh ( __shim )
+    : i slot ( __io_slot . sh said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . . io said r_err slot err )
+        : b _e ( vec_set [i] . . sh said r_err slot err )
         // (only its own: another may write meanwhile)
-        ? == ( vec_at [i] . . io said w_by slot ) . io who { : b _w ( vec_set [i] . . io said w_by slot 0 ) } {}
+        ? == ( vec_at [i] . . sh said w_by slot ) ( __who ) { : b _w ( vec_set [i] . . sh said w_by slot 0 ) } {}
     } {}
     ^ answer
 }
 
 // … a write.
 @ __write_ends i conn i err i answer → i {
-    : IoNow io ( __io_now )
-    : i slot ( __io_slot . io said conn )
+    : Shim sh ( __shim )
+    : i slot ( __io_slot . sh said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . . io said w_err slot err )
-        : b _w ( vec_set [i] . . io said w_by slot . io who )
+        : b _e ( vec_set [i] . . sh said w_err slot err )
+        : b _w ( vec_set [i] . . sh said w_by slot ( __who ) )
     } {}
     ^ answer
 }
@@ -913,8 +900,8 @@ unsafe @ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_curre
     ( __wake_ready )
 }
 
-unsafe @ nurl_tcp_close i handle → v {
-    : *Shim sh ( __shim )
+@ nurl_tcp_close i handle → v {
+    : Shim sh ( __shim )
     ( __platform_port . sh st handle T )
     ( __peer_forget sh handle )
     ( sock_close . sh st handle ( __ms ) )
@@ -1069,17 +1056,27 @@ unsafe @ nurl_tcp_close i handle → v {
     ^ ( sock_err_fd st last )
 }
 
-unsafe @ nurl_tcp_read i conn s buf i cap → i {
+// Where the ABI's raw buffers end: everything between these two and the
+// stack is a Vec.
+
+// SAFETY: requires that `buf` has room for `cap` bytes.
+raw @ __hand_out * u buf i cap ( Vec u ) from → v {
+    : i n ? < ( vec_len [u] from ) cap ( vec_len [u] from ) cap
+    ? > n 0 { ( nurl_memcpy # s buf # s ( vec_data [u] from ) n ) } {}
+}
+
+// A view of the caller's bytes, empty for a count below 1.
+// SAFETY: requires that `buf` holds `n` bytes, for as long as the view is used.
+raw @ __lent * u buf i n → ( Vec u ) { ^ ( vec_borrow_raw [u] buf ? > n 0 n 0 ) }
+
+// Up to `cap` bytes of the stream appended to `into`: how many, 0 at its
+// end, -1 where there is an error to ask for.
+@ __read_some i conn ( Vec u ) into i cap → i {
     : SockTab st ( __tab )
     ? <= cap 0 { ^ 0 } {}
     ~ T {
-        : ( Vec u ) tmp ( vec_new [u] )
-        : i n ( sock_read st conn tmp cap ( __ms ) )
-        ? > n 0 {
-            ( nurl_memcpy buf # s ( vec_data [u] tmp ) n )
-            ^ ( __read_ends conn 0 n )
-        } {}
-        ? == n 0 { ^ ( __read_ends conn 0 0 ) } {}
+        : i n ( sock_read st conn into cap ( __ms ) )
+        ? >= n 0 { ^ ( __read_ends conn 0 n ) } {}
         : i err - 0 n
         ? != err ( sock_err_again ) { ^ ( __read_ends conn err -1 ) } {}
         ? == ( __should_retry conn 0 ) 0 { ^ ( __read_ends conn err -1 ) } {}
@@ -1087,11 +1084,21 @@ unsafe @ nurl_tcp_read i conn s buf i cap → i {
     ^ -1
 }
 
-unsafe @ nurl_tcp_write i conn * u buf i len → i {
+// SAFETY: requires that `buf` has room for `cap` bytes.
+raw @ nurl_tcp_read i conn s buf i cap → i {
+    : ( Vec u ) got ( vec_new [u] )
+    : i n ( __read_some conn got cap )
+    ( __hand_out # *u buf cap got )
+    ^ n
+}
+
+// SAFETY: requires that `buf` holds `len` bytes until the call returns.
+raw @ nurl_tcp_write i conn * u buf i len → i { ^ ( __write_all conn ( __lent buf len ) ) }
+
+@ __write_all i conn ( Vec u ) src → i {
     : SockTab st ( __tab )
-    ? <= len 0 { ^ 0 } {}
-    : ( Vec u ) src ( vec_new [u] )
-    ( bytes_extend_raw src buf len )
+    : i len ( vec_len [u] src )
+    ? == len 0 { ^ 0 } {}
     // A BLOCKING write writes everything. The socket layer accepts what
     // fits in the send queue and says so, which is right for a
     // non-blocking fd — but `tcp_write_all`'s synchronous path issues
@@ -1099,9 +1106,6 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
     // because that is what send(2) on a blocking socket does. A short
     // count there is not a slow write, it is silent data loss, and a
     // 64 KB send buffer makes it reachable with one ordinary HTTP body.
-    //
-    // No early `^` inside the loop: the Vec built above has one owner
-    // and one release, and NURL has no `break` to jump to it from.
     : ~ i sent 0
     : ~ i rc -1
     : ~ i told 0
@@ -1141,16 +1145,18 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
     ^ ( __write_ends conn told rc )
 }
 
-unsafe @ nurl_tcp_read_nowait i conn * u buf i len → i {
+// SAFETY: requires that `buf` has room for `len` bytes.
+raw @ nurl_tcp_read_nowait i conn * u buf i len → i {
     : SockTab st ( __tab )
     : b previous ( sock_is_nonblock st conn )
     ( sock_set_nonblock st conn T )
-    : i got ( nurl_tcp_read conn buf len )
+    : i got ( nurl_tcp_read conn # s buf len )
     ( sock_set_nonblock st conn previous )
     ^ got
 }
 
-unsafe @ nurl_tcp_write_nowait i conn * u buf i len → i {
+// SAFETY: requires that `buf` holds `len` bytes until the call returns.
+raw @ nurl_tcp_write_nowait i conn * u buf i len → i {
     : SockTab st ( __tab )
     ? == ( sock_write_wait_ms st conn ( monotonic_ns ) ) 0 { ^ ( __write_ends conn ( sock_err_again ) -1 ) } {}
     : b previous ( sock_is_nonblock st conn )
@@ -1160,7 +1166,14 @@ unsafe @ nurl_tcp_write_nowait i conn * u buf i len → i {
     ^ written
 }
 
-@ nurl_tcp_wait_io i fd i events i timeout_ms → i {
+@ nurl_tcp_wait_io i fd i events i timeout_ms → i { ^ ( __wait_io fd events timeout_ms ) }
+
+@ nurl_reactor_wait_io i fd i events i timeout_ms → i { ^ ( __wait_io fd events timeout_ms ) }
+
+// Both entry points wait here. Neither calls the other: each is an FFI
+// name to a program that links this shim, and a safe function may not
+// call one.
+@ __wait_io i fd i events i timeout_ms → i {
     ? == & events 3 0 { ^ -1 } {}
     : ~ i wait timeout_ms
     ? != & events 2 0 {
@@ -1172,15 +1185,12 @@ unsafe @ nurl_tcp_write_nowait i conn * u buf i len → i {
     ^ ( __wait fd direction wait )
 }
 
-unsafe @ nurl_reactor_wait_io i fd i events i timeout_ms → i {
-    ^ ( nurl_tcp_wait_io fd events timeout_ms )
-}
-
 // Two-segment write (std/net.nu's `tcp_write_all2` → head + body in one
 // call). The sans-IO stack has no scatter/gather send, so it is two
 // writes under nurl_tcp_write2's contract: the count spans both
 // segments, head first, and a short head is a short total.
-unsafe @ nurl_tcp_write2 i conn * u b1 i n1 * u b2 i n2 → i {
+// SAFETY: requires that `b1` holds `n1` bytes and `b2` `n2`, until the call returns.
+raw @ nurl_tcp_write2 i conn * u b1 i n1 * u b2 i n2 → i {
     ? <= n1 0 { ^ ( nurl_tcp_write conn b2 n2 ) } {}
     : i w1 ( nurl_tcp_write conn b1 n1 )
     ? | < w1 n1 <= n2 0 { ^ w1 } {}
@@ -1194,11 +1204,11 @@ unsafe @ nurl_tcp_write2 i conn * u b1 i n1 * u b2 i n2 → i {
 // std/net.nu's tcp_sendfile reads the file and writes it instead.
 @ nurl_ktls_supported → i { ^ 0 }
 
-unsafe @ nurl_ktls_set i conn i dir i cipher * u key * u iv i seq → i { ^ -1 }
+@ nurl_ktls_set i conn i dir i cipher * u key * u iv i seq → i { ^ -1 }
 
-unsafe @ nurl_ktls_send i conn i rtype * u buf i n → i { ^ -1 }
+@ nurl_ktls_send i conn i rtype * u buf i n → i { ^ -1 }
 
-unsafe @ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
+@ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
 
 @ nurl_ktls_rtype i conn → i { ^ 0 }
 
@@ -1224,10 +1234,21 @@ unsafe @ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
 
 // ── addresses ────────────────────────────────────────────────────
 
+// "ip:port" after what `out` holds.
+@ __addr_push String out i ip i port → v {
+    : ~ i k 0
+    ~ < k 4 {
+        ( string_push_int out ( ipv4_octet ip k ) )
+        ( string_push_char out ? < k 3 46 58 )
+        = k + k 1
+    }
+    ( string_push_int out port )
+}
+
 @ __addr_string i ip i port → s {
-    : String s1 ( ipv4_str ip )
-    : s a ( nurl_str_cat3 ( string_data s1 ) `:` ( nurl_str_int port ) )
-    ^ a
+    : String out ( string_new )
+    ( __addr_push out ip port )
+    ^ ( nurl_str_cat ( string_data out ) `` )
 }
 
 // OWNED "ip:port" — the caller frees it. The counterpart of binding
@@ -1238,54 +1259,54 @@ unsafe @ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
     ^ ( __addr_string ( sock_local_ip st handle ) ( sock_local_port st handle ) )
 }
 
-// "ip:port" as a pointer the compiler does NOT track, for a cache that
-// outlives the call that filled it.
-//
-// This is the one place the distinction matters. `__addr_string`
-// returns a TRACKED owned string, and auto-drop releases it when the
-// function that made it returns — which is exactly right when the
-// value is returned, and exactly wrong when it is stashed in a table as
-// an integer, where the compiler cannot see that ownership moved. The
-// first version of the UDP cache did the second thing and handed
-// callers a pointer to freed memory: `peer=0Tp#~` where an address
-// belonged.
-unsafe @ __addr_own i ip i port → i {
-    : s a ( __addr_string ip port )
-    : i n ( nurl_str_len a )
-    : s p # s ( nurl_alloc + n 1 )
-    ( nurl_memcpy p a + n 1 )
-    ^ # i p
+// The place of socket `fd`'s peer as text, made if there is none; -1 for a
+// number that names no socket. The text is empty until it is asked for or a
+// datagram says so: a String made once per number, with room for the longest
+// "255.255.255.255:65535", and only ever written in place.
+@ __peer_slot i fd → i {
+    : Shim sh ( __shim )
+    : i slot - fd 3
+    ? | < slot 0 == ( sock_kind . sh st fd ) ( sock_kind_free ) { ^ -1 } {}
+    ~ <= ( vec_len [String] . sh peer ) slot { ( vec_push [String] . sh peer ( string_with_cap 24 ) ) }
+    ^ slot
 }
 
-// BORROWED — the contract says the view lives as long as the
-// connection does, so the string is cached per fd and released by
-// close. A fresh allocation per call would leak on every caller that
-// (correctly, per that contract) does not free it.
-unsafe @ nurl_tcp_peer_addr i conn → s {
-    : *Shim sh ( __shim )
-    : i slot - conn 3
+@ __peer_write i slot i ip i port → v {
+    : Shim sh ( __shim )
+    : String text ( vec_at [String] . sh peer slot )
+    ( string_clear text )
+    ( __addr_push text ip port )
+}
+
+// BORROWED — the contract of nurl_tcp_peer_addr and nurl_udp_peer_addr says
+// the view lives as long as the connection does, so the text is kept per
+// number. "" for place -1.
+// SAFETY: the bytes behind the view are never freed or moved (above). Once the
+// socket closes, or its next datagram arrives, they say something else.
+unsafe @ __peer_view i slot → s {
     ? < slot 0 { ^ `` } {}
-    ~ <= ( vec_len [i] . sh peer ) slot { ( vec_push [i] . sh peer 0 ) }
-    : i cached ?? ( vec_get [i] . sh peer slot ) { T x → x F → 0 }
-    ? != cached 0 { ^ # s cached } {}
-    : i a ( __addr_own ( sock_peer_ip . sh st conn ) ( sock_peer_port . sh st conn ) )
-    : b _ok ( vec_set [i] . sh peer slot a )
-    ^ # s a
+    ^ ( string_data ( vec_at [String] . g_shim peer slot ) )
+}
+
+@ nurl_tcp_peer_addr i conn → s {
+    : i slot ( __peer_slot conn )
+    ? && >= slot 0 == 0 ( nurl_str_len ( __peer_view slot ) ) {
+        : SockTab st ( __tab )
+        ( __peer_write slot ( sock_peer_ip st conn ) ( sock_peer_port st conn ) )
+    } {}
+    ^ ( __peer_view slot )
 }
 
 // What is kept beside a number whose socket closes: the next one of that number
 // has read and written nothing yet.
-unsafe @ __peer_forget * Shim sh i conn → v {
+@ __peer_forget Shim sh i conn → v {
     : i slot - conn 3
-    ? && >= slot 0 < slot ( vec_len [i] . . sh said w_by ) {
+    ? < slot 0 { ^ } {}
+    ? < slot ( vec_len [i] . . sh said w_by ) {
         : b _r ( vec_set [i] . . sh said r_err slot -1 )
         : b _w ( vec_set [i] . . sh said w_by slot 0 )
     } {}
-    ? || < slot 0 >= slot ( vec_len [i] . sh peer ) { ^ } {}
-    : i cached ?? ( vec_get [i] . sh peer slot ) { T x → x F → 0 }
-    ? == cached 0 { ^ } {}
-    ( nurl_free # s cached )
-    : b _ok ( vec_set [i] . sh peer slot 0 )
+    ? < slot ( vec_len [String] . sh peer ) { ( string_clear ( vec_at [String] . sh peer slot ) ) } {}
 }
 
 // ── UDP ──────────────────────────────────────────────────────────
@@ -1318,13 +1339,13 @@ unsafe @ __peer_forget * Shim sh i conn → v {
 // `udp_close`: the socket stops (its reads answer closed) and keeps its
 // slot, which its last owner frees with nurl_udp_close — freed here, the
 // slot could be another socket's by the time that owner closed it.
-unsafe @ nurl_udp_shutdown i handle → v {
+@ nurl_udp_shutdown i handle → v {
     ( sock_shutdown ( __tab ) handle )
     ( __wake_ready )
 }
 
-unsafe @ nurl_udp_close i handle → v {
-    : *Shim sh ( __shim )
+@ nurl_udp_close i handle → v {
+    : Shim sh ( __shim )
     ( __peer_forget sh handle )
     ( sock_close . sh st handle ( __ms ) )
     ( __wake_ready )
@@ -1353,15 +1374,13 @@ unsafe @ nurl_udp_close i handle → v {
     ^ 0
 }
 
-unsafe @ __udp_send SockTab st i handle i ip i port * u buf i n → i {
-    // NOT `n <= 0 → 0`. A zero-length datagram is a datagram: it is
-    // sent, it arrives, and the receiver reads 0 bytes — which is a
-    // different fact from "nothing has arrived yet". Short-circuiting
-    // here sent nothing and reported success, so the peer's receive
-    // timed out with no explanation on either side.
-    ? < n 0 { ^ -1 } {}
-    : ( Vec u ) src ( vec_new [u] )
-    ( bytes_extend_raw src buf n )
+// `ip` -1: to the peer it is connected to.
+@ __udp_send i handle i ip i port ( Vec u ) src → i {
+    // A zero-length datagram is a datagram: it is sent, it arrives, and
+    // the receiver reads 0 bytes — which is a different fact from
+    // "nothing has arrived yet".
+    : SockTab st ( __tab )
+    : i n ( vec_len [u] src )
     : i r ? >= ip 0 ( sock_udp_send_to st handle ip port src 0 n ( __ms ) )
     ( sock_udp_send st handle src 0 n ( __ms ) )
     // Whatever went out is on the wire before this returns: on
@@ -1373,46 +1392,48 @@ unsafe @ __udp_send SockTab st i handle i ip i port * u buf i n → i {
     ^ r
 }
 
-unsafe @ nurl_udp_send_to i handle * u buf i n s host i port → i {
-    : SockTab st ( __tab )
+// SAFETY: requires that `buf` holds `n` bytes until the call returns.
+raw @ nurl_udp_send_to i handle * u buf i n s host i port → i {
     : i ip ( __resolve host )
-    ? < ip 0 {
-        ^ -1
-    } {}
-    ^ ( __udp_send st handle ip port buf n )
+    ? | < n 0 < ip 0 { ^ -1 } {}
+    ^ ( __udp_send handle ip port ( __lent buf n ) )
 }
 
-unsafe @ nurl_udp_send i handle * u buf i n → i {
-    ^ ( __udp_send ( __tab ) handle -1 0 buf n )
+// SAFETY: requires that `buf` holds `n` bytes until the call returns.
+raw @ nurl_udp_send i handle * u buf i n → i {
+    ? < n 0 { ^ -1 } {}
+    ^ ( __udp_send handle -1 0 ( __lent buf n ) )
 }
 
-unsafe @ __udp_recv i handle s buf i n → i {
+// One datagram's first `max` bytes appended to `into`: how many, -1 where
+// there is an error to ask for.
+@ __udp_recv i handle ( Vec u ) into i max → i {
     : SockTab st ( __tab )
-    ? <= n 0 { ^ 0 } {}
+    ? <= max 0 { ^ 0 } {}
     ~ T {
-        : ( Vec u ) tmp ( vec_new [u] )
-        : i got ( sock_udp_recv_from st handle tmp n )
-        ? > got 0 {
-            ( nurl_memcpy buf # s ( vec_data [u] tmp ) got )
-            ( __udp_cache_peer handle )
-            ^ got
-        } {}
+        : i got ( sock_udp_recv_from st handle into max )
         // A zero-length datagram is a datagram: it must be delivered,
         // not mistaken for "nothing arrived". That is the difference
         // between UDP and a stream, and the test that pins it sends an
         // empty payload on purpose.
-        ? == got 0 {
-            ( __udp_cache_peer handle )
-            ^ 0
+        ? >= got 0 {
+            : i slot ( __peer_slot handle )
+            ? >= slot 0 { ( __peer_write slot ( sock_udp_last_ip st handle ) ( sock_udp_last_port st handle ) ) } {}
+            ^ got
         } {}
-        : i err - 0 got
-        ? != err ( sock_err_again ) { ^ -1 } {}
+        ? != - 0 got ( sock_err_again ) { ^ -1 } {}
         ? == ( __should_retry handle 0 ) 0 { ^ -1 } {}
     }
     ^ -1
 }
 
-unsafe @ nurl_udp_recv_from i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
+// SAFETY: requires that `buf` has room for `n` bytes.
+raw @ nurl_udp_recv_from i handle * u buf i n → i {
+    : ( Vec u ) got ( vec_new [u] )
+    : i r ( __udp_recv handle got n )
+    ( __hand_out buf n got )
+    ^ r
+}
 
 // ── address-carrying UDP (§18b-ii) ───────────────────────────────
 //
@@ -1420,69 +1441,67 @@ unsafe @ nurl_udp_recv_from i handle * u buf i n → i { ^ ( __udp_recv handle b
 // runtime_ffi.c: [0] family · [2..4) port BE · [4..8) IPv4 octets.
 // This stack is IPv4-only, so family is always 4 on the way out and
 // anything but 4 is refused on the way in.
+@ __udp_addr_len → i { ^ 24 }
 
-unsafe @ __udp_addr_put s addr i ip i port → v {
-    ( nurl_memset addr 0 24 )
-    : *u ap # *u addr
-    = . ap 0 # u 4
-    = . ap 2 # u & >> port 8 255
-    = . ap 3 # u & port 255
-    = . ap 4 # u ( ipv4_octet ip 0 )
-    = . ap 5 # u ( ipv4_octet ip 1 )
-    = . ap 6 # u ( ipv4_octet ip 2 )
-    = . ap 7 # u ( ipv4_octet ip 3 )
+@ __udp_addr i ip i port → ( Vec u ) {
+    : ( Vec u ) a ( vec_zeroed [u] ( __udp_addr_len ) )
+    ( vec_put [u] a 0 # u 4 )
+    ( vec_put [u] a 2 # u & >> port 8 255 )
+    ( vec_put [u] a 3 # u & port 255 )
+    : ~ i k 0
+    ~ < k 4 { ( vec_put [u] a + 4 k # u ( ipv4_octet ip k ) ) = k + k 1 }
+    ^ a
 }
 
-unsafe @ __udp_addr_ip s addr → i {
-    // Raw byte reads: `nurl_str_get` is a C-string accessor that stops
-    // at the first NUL, and byte 1 of an address is always 0.
-    : *u ap # *u addr
-    ? != # i . ap 0 4 { ^ -1 } {}
-    ^ ( ipv4_make # i . ap 4 # i . ap 5 # i . ap 6 # i . ap 7 )
+@ __at ( Vec u ) a i k → i { ^ # i ( vec_at [u] a k ) }
+
+@ __udp_addr_ip ( Vec u ) a → i {
+    ? != ( __at a 0 ) 4 { ^ -1 } {}
+    ^ ( ipv4_make ( __at a 4 ) ( __at a 5 ) ( __at a 6 ) ( __at a 7 ) )
 }
 
-unsafe @ __udp_addr_port s addr → i {
-    : *u ap # *u addr
-    ^ | << # i . ap 2 8 # i . ap 3
-}
+@ __udp_addr_port ( Vec u ) a → i { ^ | << ( __at a 2 ) 8 ( __at a 3 ) }
 
-unsafe @ nurl_udp_recv_into i handle * u buf i cap * u addr_out → i {
-    : i got ( __udp_recv handle buf cap )
-    ? < got 0 { ^ got } {}
-    ? != # i addr_out 0 {
-        : SockTab st ( __tab )
-        ( __udp_addr_put addr_out ( sock_udp_last_ip st handle ) ( sock_udp_last_port st handle ) )
-    } {}
+// SAFETY: requires that `buf` has room for `cap` bytes, and `addr_out` for an address, or
+// it is null.
+raw @ nurl_udp_recv_into i handle * u buf i cap * u addr_out → i {
+    : i got ( nurl_udp_recv_from handle buf cap )
+    ? | < got 0 == # i addr_out 0 { ^ got } {}
+    : SockTab st ( __tab )
+    ( __hand_out addr_out ( __udp_addr_len ) ( __udp_addr ( sock_udp_last_ip st handle ) ( sock_udp_last_port st handle ) ) )
     ^ got
 }
 
-unsafe @ nurl_udp_send_addr i handle * u buf i n * u addr → i {
-    : i ip ( __udp_addr_ip addr )
-    ? < ip 0 { ^ -1 } {}
-    ^ ( __udp_send ( __tab ) handle ip ( __udp_addr_port addr ) buf n )
+// SAFETY: requires that `buf` holds `n` bytes and `addr` an address, until the call returns.
+raw @ nurl_udp_send_addr i handle * u buf i n * u addr → i {
+    : ( Vec u ) to ( __lent addr ( __udp_addr_len ) )
+    : i ip ( __udp_addr_ip to )
+    ? | < n 0 < ip 0 { ^ -1 } {}
+    ^ ( __udp_send handle ip ( __udp_addr_port to ) ( __lent buf n ) )
 }
 
 // One send a datagram: the batch is a loop of them (the stack has no
 // batching call to make).
-unsafe @ nurl_udp_send_batch i handle * u buf * i lens * u addrs i count → i {
+// SAFETY: requires that `lens` and `addrs` hold `count` lengths and addresses, and `buf`
+// as many bytes as the lengths add up to, until the call returns.
+raw @ nurl_udp_send_batch i handle * u buf * i lens * u addrs i count → i {
     : ~ i done 0
     : ~ i off 0
     ~ < done count {
         : i n . lens done
-        ? < ( nurl_udp_send_addr handle # *u + # i buf off n # *u + # i addrs * 24 done ) 0 { ^ ? > done 0 done -1 } {}
+        ? < ( nurl_udp_send_addr handle # *u + # i buf off n # *u + # i addrs * ( __udp_addr_len ) done ) 0 { ^ ? > done 0 done -1 } {}
         = off + off n
         = done + done 1
     }
     ^ done
 }
 
-unsafe @ nurl_udp_addr_resolve s host i port s addr_out → i {
-    ( nurl_memset addr_out 0 24 )
+// SAFETY: requires that `addr_out` has room for an address.
+raw @ nurl_udp_addr_resolve s host i port s addr_out → i {
     : i ip ( __resolve host )
-    ? < ip 0 { ^ -1 } {}
-    ? || < port 0 > port 65535 { ^ -1 } {}
-    ( __udp_addr_put addr_out ip port )
-    ^ 0
+    : b ok && >= ip 0 && >= port 0 <= port 65535
+    ( __hand_out # *u addr_out ( __udp_addr_len ) ? ok ( __udp_addr ip port ) ( vec_zeroed [u] ( __udp_addr_len ) ) )
+    ^ ? ok 0 -1
 }
 
 @ __udp_hex_push String out i v → v {
@@ -1500,28 +1519,27 @@ unsafe @ nurl_udp_addr_resolve s host i port s addr_out → i {
     }
 }
 
+// SAFETY: requires that `addr` holds an address.
+raw @ nurl_udp_addr_format s addr → s { ^ ( __udp_addr_text ( __lent # *u addr ( __udp_addr_len ) ) ) }
+
 // OWNED "ip:port" (IPv4) / "[ip]:port" (IPv6, RFC 5952 text); "" for an
 // empty address. Formatting is text, not transport: this stack cannot
 // SEND to an IPv6 address, but an address handed to it (built by hand,
 // or received on a hosted build and logged here) prints the same way
 // on every runtime.
-unsafe @ nurl_udp_addr_format s addr → s {
-    : *u ap # *u addr
-    : i fam # i . ap 0
-    : i port ( __udp_addr_port addr )
-    ? == fam 4 { ^ ( __addr_string ( __udp_addr_ip addr ) port ) } {}
-    ? != fam 6 {
-        : s e # s ( nurl_zalloc 1 )
-        ^ e
-    } {}
+@ __udp_addr_text ( Vec u ) a → s {
+    : i fam ( __at a 0 )
+    : i port ( __udp_addr_port a )
+    ? == fam 4 { ^ ( __addr_string ( __udp_addr_ip a ) port ) } {}
+    ? != fam 6 { ^ ( nurl_str_cat `` `` ) } {}
     : String out ( string_from `[` )
     // v4-mapped ::ffff:a.b.c.d keeps its dotted tail.
     : ~ b mapped T
     : ~ i k 0
-    ~ < k 10 { ? != # i . ap + 4 k 0 { = mapped F } {} = k + k 1 }
-    ? && mapped && == # i . ap 14 255 == # i . ap 15 255 {
+    ~ < k 10 { ? != ( __at a + 4 k ) 0 { = mapped F } {} = k + k 1 }
+    ? && mapped && == ( __at a 14 ) 255 == ( __at a 15 ) 255 {
         ( string_push_str out `::ffff:` )
-        : String v4 ( ipv4_str ( ipv4_make # i . ap 16 # i . ap 17 # i . ap 18 # i . ap 19 ) )
+        : String v4 ( ipv4_str ( ipv4_make ( __at a 16 ) ( __at a 17 ) ( __at a 18 ) ( __at a 19 ) ) )
         ( string_push_str out ( string_data v4 ) )
     } {
         // Longest run (≥ 2) of zero groups becomes "::".
@@ -1531,7 +1549,7 @@ unsafe @ nurl_udp_addr_format s addr → s {
         : ~ i curlen 0
         : ~ i g 0
         ~ < g 8 {
-            : i v | << # i . ap + 4 * 2 g 8 # i . ap + 5 * 2 g
+            : i v | << ( __at a + 4 * 2 g ) 8 ( __at a + 5 * 2 g )
             ? == v 0 {
                 ? < cur 0 { = cur g = curlen 0 } {}
                 = curlen + curlen 1
@@ -1546,7 +1564,7 @@ unsafe @ nurl_udp_addr_format s addr → s {
                 ( string_push_str out `::` )
                 = g + g bestlen
             } {
-                : i v | << # i . ap + 4 * 2 g 8 # i . ap + 5 * 2 g
+                : i v | << ( __at a + 4 * 2 g ) 8 ( __at a + 5 * 2 g )
                 ( __udp_hex_push out v )
                 ? && < g 7 != + g 1 best { ( string_push_str out `:` ) } {}
                 = g + g 1
@@ -1555,40 +1573,18 @@ unsafe @ nurl_udp_addr_format s addr → s {
     }
     ( string_push_str out `]:` )
     ( string_push_int out port )
-    : s a ( string_data out )
-    : i n ( nurl_str_len a )
-    : s p # s ( nurl_alloc + n 1 )
-    ( nurl_memcpy p a + n 1 )
-    ^ p
+    ^ ( nurl_str_cat ( string_data out ) `` )
 }
 
 // No socket options exist on this stack; refusing is the honest answer
 // (the caller treats a failed reuseport/GSO opt-in as "not available").
 @ nurl_udp_setsockopt_int i handle i level i opt i val → i { ^ -1 }
 
-unsafe @ nurl_udp_recv i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
+// SAFETY: requires that `buf` has room for `n` bytes.
+raw @ nurl_udp_recv i handle * u buf i n → i { ^ ( nurl_udp_recv_from handle buf n ) }
 
-// The address the last received datagram came from, cached per fd so
-// the borrowed view outlives the call the way the ABI promises.
-unsafe @ __udp_cache_peer i handle → v {
-    : *Shim sh ( __shim )
-    ( __peer_forget sh handle )
-    : i slot - handle 3
-    ? < slot 0 { ^ } {}
-    ~ <= ( vec_len [i] . sh peer ) slot { ( vec_push [i] . sh peer 0 ) }
-    : i a ( __addr_own ( sock_udp_last_ip . sh st handle ) ( sock_udp_last_port . sh st handle ) )
-    : b _ok ( vec_set [i] . sh peer slot a )
-}
-
-unsafe @ nurl_udp_peer_addr i handle → s {
-    : *Shim sh ( __shim )
-    : i slot - handle 3
-    ? < slot 0 { ^ `` } {}
-    ? >= slot ( vec_len [i] . sh peer ) { ^ `` } {}
-    : i cached ?? ( vec_get [i] . sh peer slot ) { T x → x F → 0 }
-    ? == cached 0 { ^ `` } {}
-    ^ # s cached
-}
+// The address the last received datagram came from, "" before the first.
+@ nurl_udp_peer_addr i handle → s { ^ ( __peer_view ( __peer_slot handle ) ) }
 
 @ nurl_udp_local_addr i handle → s {
     : SockTab st ( __tab )
@@ -1650,12 +1646,6 @@ unsafe @ nurl_udp_peer_addr i handle → s {
     ^ F
 }
 
-// The query id must be unpredictable — it is the only thing an
-// off-path attacker has to guess to poison an answer — and this
-// machine's entropy rule is "a real source or a panic", so the id is
-// as good as the machine's RDRAND / virtio-rng.
-& `c` @ nurl_rand_fill *u buf i n → i
-
 // Ask the DHCP-announced resolver for `host`'s A records over UDP.
 // Returns the "ip\n"-joined list the resolve ABI speaks, or an empty
 // string when there is no resolver, no answer inside the deadline, or
@@ -1669,26 +1659,27 @@ unsafe @ nurl_udp_peer_addr i handle → s {
 // resolver, so a datagram from anyone else is not read at all — before,
 // any host that guessed the id and the port could answer, and a
 // `tcp_connect` by name would have gone where it said.
-unsafe @ __dns_query * Shim sh s host i limit → s {
-    : i dns . sh dns_ip
+@ __dns_query s host i limit → s {
+    : SockTab st ( __tab )
+    // (after __tab, which is what finds the resolver on the first call)
+    : i dns g_dns_ip
     ? == dns 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : SockTab st . sh st
     : i fd ( sock_udp_bind st 0 0 )
     ? < fd 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : i _c ( sock_udp_connect st fd dns . sh dns_port )
+    : i _c ( sock_udp_connect st fd dns g_dns_port )
     : ~ s out ( nurl_str_cat `` `` )
     : ~ i attempt 0
     : ~ b answered F
     ~ && && < attempt 2 ! answered | == limit 0 < ( __ms ) limit {
-        : s idb ( nurl_alloc 2 )
-        : i _r ( nurl_rand_fill # *u idb 2 )
-        : *u up # *u idb
-        : i id | << & # i . up 0 255 8 & # i . up 1 255
-        ( nurl_free idb )
+        // The query id must be unpredictable — it is the only thing an
+        // off-path attacker has to guess to poison an answer — and this
+        // machine's entropy rule is "a real source or a panic", so the id
+        // is as good as the machine's RDRAND / virtio-rng.
+        : i id & ( rand_u64 ) 65535
         ?? ( dns_build_query id host ) {
             F e → { = attempt 2 }
             T q → {
-                : i _s ( sock_udp_send_to st fd dns . sh dns_port q 0 ( vec_len [u] q ) ( __ms ) )
+                : i _s ( sock_udp_send_to st fd dns g_dns_port q 0 ( vec_len [u] q ) ( __ms ) )
                 ? < _s 0 {
                     // The first send can fail with `again` while the
                     // gateway's ARP entry is still resolving — nothing
@@ -1752,7 +1743,7 @@ unsafe @ __dns_query * Shim sh s host i limit → s {
 // Not called by its ABI name from inside this file: a program that also
 // imports std/dns.nu sees `nurl_dns_resolve` as that file's FFI
 // declaration, which a safe function may not call.
-unsafe @ __dns_resolve_names s host i limit → s {
+@ __dns_resolve_names s host i limit → s {
     ? ( __dns_is_local host ) { ^ ( nurl_str_cat `127.0.0.1` `\n` ) } {}
     ? ( __dns_is_v6_literal host ) { ^ ( nurl_str_cat host `\n` ) } {}
     ?? ( ipv4_parse host ) {
@@ -1764,12 +1755,12 @@ unsafe @ __dns_resolve_names s host i limit → s {
     // UDP sockets everything else uses. No resolver, no answer, or a
     // refused response all come back empty, which std/dns.nu turns
     // into the error the caller already handles.
-    ^ ( __dns_query ( __shim ) host limit )
+    ^ ( __dns_query host limit )
 }
 
 @ nurl_dns_resolve s host → s { ^ ( __dns_resolve_names host 0 ) }
 
-unsafe @ nurl_dns_resolve_port s host i port → s {
+@ nurl_dns_resolve_port s host i port → s {
     : s base ( __dns_resolve_names host 0 )
     : ( Slice u ) base_v ( slice_of_str base )
     ? == 0 ( nurl_str_len base ) { ^ base } {}
