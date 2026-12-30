@@ -1230,7 +1230,7 @@ jobs:
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
   build-packages:
-    name: "build gates: packages compile, arity, idle unsafe"
+    name: "build gates: packages and the library compile, arity, idle unsafe"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1324,6 +1324,21 @@ jobs:
         # warns about one whose body needs none of it; here it is an error
         # over the first-party tree, packages/ too.
         run: ./tools/check_idle_unsafe.sh
+
+      - name: every stdlib function compiles (--no-dce)
+        # A library function with no raw memory in it is safe code,
+        # checked as a program's function is (AGORA-1114). A program
+        # compiles only the library functions it reaches, and so does the
+        # corpus: this compiles every function of every library file, so
+        # a library function the tests never call that breaks a rule is
+        # refused here, not in the first program that calls it.
+        run: ./tools/stdlib_eager.sh
+
+      - name: Altered programs (one slip each, and LLVM or a message answers)
+        # tools/fuzz/alter.py: programs of the tree with one word changed.
+        # The same 4 000 each time, whatever tests come or go beside them;
+        # fuzz.yml takes 60 000 others every week.
+        run: python3 tools/fuzz/alter.py --n 4000
 
   build-modules:
     name: "build gates: each package module by itself, type matrix, runtime units"
@@ -1568,7 +1583,7 @@ jobs:
           if-no-files-found: error
 
   build-protocols:
-    name: "build gates: the library and the examples compile, protocols, codecs, thread races"
+    name: "build gates: the examples compile, protocols, codecs, thread races"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1609,15 +1624,6 @@ jobs:
           ./tools/check_doc_examples.sh
           python3 tools/tests/test_doc_examples.py
 
-      - name: every stdlib function compiles (--no-dce)
-        # A library function with no raw memory in it is safe code,
-        # checked as a program's function is (AGORA-1114). A program
-        # compiles only the library functions it reaches, and so does the
-        # corpus: this compiles every function of every library file, so
-        # a library function the tests never call that breaks a rule is
-        # refused here, not in the first program that calls it.
-        run: ./tools/stdlib_eager.sh
-
       - name: stdlib symbol-collision gate
         # NURL's flat namespace makes two stdlib modules that define the
         # same top-level @ name collide when a program imports both (link
@@ -1625,12 +1631,6 @@ jobs:
         # __free_str_vec class). Assert every stdlib @-function name is
         # globally unique.
         run: ./tools/check_stdlib_symbols.sh
-
-      - name: Altered programs (one slip each, and LLVM or a message answers)
-        # tools/fuzz/alter.py: programs of the tree with one word changed.
-        # The same 4 000 each time, whatever tests come or go beside them;
-        # fuzz.yml takes 60 000 others every week.
-        run: python3 tools/fuzz/alter.py --n 4000
 
       - name: Threads and fibers under ThreadSanitizer
         # Twelve corpus programs over the scheduler, channels, locks, the
@@ -2216,7 +2216,7 @@ jobs:
           [ "$CHANGES" = success ] && [ "$SHARDS" = success ]
 
   sanitizers:
-    name: "sanitizer controls: compiler, tools, formats"
+    name: "sanitizer controls: compiler, rejected sources, tools, formats"
     needs: [changes, toolchain-san]
     # On a PR as well when it changes the compiler or the runtime (the
     # `compiler` class): this job holds nurlc's own leak gate and the
@@ -2346,8 +2346,11 @@ jobs:
       - name: Instrumented NURL and C function linkage boundaries
         run: python3 tools/tests/test_function_linkage.py
 
+      - name: rejected-source compiler leak gate (all rejection goldens)
+        run: python3 tools/tests/test_compiler_cleanup.py
+
   sanitizers-2:
-    name: "sanitizer controls: gRPC, ext4, the registry, rejected sources"
+    name: "sanitizer controls: gRPC, ext4, the registry"
     needs: [changes, toolchain-san]
     # (when `sanitizers` runs)
     if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.compiler == 'true')
@@ -2407,9 +2410,6 @@ jobs:
             RegistryIdentityTest.test_publish_compiler_paths_are_literal_arguments \
             RegistryIdentityTest.test_publish_uses_default_installed_toolchain \
             RegistryIdentityTest.test_publish_drift_check_refuses_failed_index
-
-      - name: rejected-source compiler leak gate (all rejection goldens)
-        run: python3 tools/tests/test_compiler_cleanup.py
 
       - name: compiler table-key identifier isolation sweep (AGORA-1552)
         run: python3 tools/tests/test_ident_keys.py
