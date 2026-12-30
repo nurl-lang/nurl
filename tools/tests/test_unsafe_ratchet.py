@@ -56,6 +56,11 @@ unsafe
         self.assertEqual([f[2] for f in R.functions(src)], ["f", "g"])
         self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 1)
 
+    def test_a_name_is_no_word(self):
+        src = "@ f i raw → i { ^ ( use raw@Pair{1} ) }\n@ g → i { ^ % a::unsafe%Send 2 }\n"
+        self.assertEqual(R.functions(src), [])
+        self.assertEqual(R.count({"stdlib/a.nu": src}), {})
+
     def test_a_string_is_no_comment(self):
         src = """: s note `some text
 // SAFETY: this is string data`

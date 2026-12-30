@@ -28,8 +28,11 @@ import sys
 
 WORDS = r"(?:pub|inline|simd|v4|unsafe|raw)"
 # A declaration, however it is laid out: NURL reads a line end as a space.
-DECL = re.compile(r"(?<![\w`])((?:" + WORDS + r"\s+)*" + WORDS + r")\s*@\s*([A-Za-z_]\w*)")
-MARK = re.compile(r"(?<!\w)unsafe\s*(?:\bpub\s*)?%\s*(?:Send|Sync)\b")
+# (A name may be spelled `raw`: `( f raw@Pair { 1 } )` has no `→` ahead of its
+# brace. Nor is `a::unsafe` the word.)
+DECL = re.compile(r"(?<![\w`:])((?:" + WORDS + r"\s+)*" + WORDS
+                  + r")\s*@\s*([A-Za-z_]\w*)(?=[^{}]*→)")
+MARK = re.compile(r"(?<![\w:])unsafe\s*(?:\bpub\s*)?%\s*(?:Send|Sync)\b[^{}]*\{\s*\}")
 TEST = re.compile(r"(^|/)tests?/|^tools/fuzz/|/nurlc_lastgood\.nu$")
 SPLIT = {"packages", "examples", "unikernel"}
 # Areas where the lines are shown and not bound: a line anybody adds to one of
