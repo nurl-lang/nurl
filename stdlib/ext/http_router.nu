@@ -158,9 +158,7 @@ $ `stdlib/std/arc.nu`
     String method
     String pattern
     i fixed  // so many bytes at its start are in every path it matches
-    // (In an Arc, which takes no closure that holds or changes what the
-    // threads running it may not share.)
-    ( Arc ( @ HttpResponse HttpRequest Params ) ) handler
+    ( @ HttpResponse HttpRequest Params ) handler
 }
 
 : Route { ( Shared RouteImpl ) ctl }
@@ -171,8 +169,8 @@ $ `stdlib/std/arc.nu`
 @ Route_share Route h → Route { ^ @ Route { ( shared_clone [RouteImpl] . h ctl ) } }
 
 // SAFETY: a route stays as router_any made it: dispatch reads its method and its
-// pattern and runs its handler, on several threads at once, for which its
-// Arc asks that what the handler captured be Sync. Not derived: all three
+// pattern and runs its handler, on several threads at once, for which
+// __route_shareable asks that what the handler captured be Sync. Not derived: all three
 // lie behind an address.
 % Sync Route {}
 
@@ -195,12 +193,20 @@ $ `stdlib/std/arc.nu`
     ^ ( vec_len [Route] . r routes )
 }
 
+// Refuses, as the program is compiled, a handler that holds or changes what the
+// threads running it may not share: an Arc takes none. The handler goes into its
+// route as it is.
+@ __route_shareable ( @ HttpResponse HttpRequest Params ) handler → v {
+    : ( Arc ( @ HttpResponse HttpRequest Params ) ) _asked ( arc_new [( @ HttpResponse HttpRequest Params )] handler )
+}
+
 // Register a (method, pattern, handler) tuple. Both `method` and
 // `pattern` are copied into freshly-owned Strings and the closure is
 // copied (a stored closure is a clone). All three live inside the route's
 // rcbox; the `Route` handle stored in the vec is a single pointer.
 @ router_any Router r s method s pattern ( @ HttpResponse HttpRequest Params ) handler → v {
-    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) ( __fixed_len ( slice_of_str pattern ) ) ( arc_new [( @ HttpResponse HttpRequest Params )] handler ) } ) }
+    ( __route_shareable handler )
+    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) ( __fixed_len ( slice_of_str pattern ) ) handler } ) }
     ( vec_push [Route] . r routes route )
 }
 
@@ -355,7 +361,7 @@ $ `stdlib/std/arc.nu`
             : Params params ( params_new )
             ? ( __match_pattern ( string_bytes . impl pattern ) path params ) {
                 ( http_routed ( string_data . impl pattern ) )
-                : ( @ HttpResponse HttpRequest Params ) f . # *( ArcImpl ( @ HttpResponse HttpRequest Params ) ) . . impl handler ctl value
+                : ( @ HttpResponse HttpRequest Params ) f . impl handler
                 : HttpResponse resp ( f req params )
                 ( __params_recycle params )
                 ? is_head { ( __strip_body_for_head resp ) } {}
