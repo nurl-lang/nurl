@@ -76,7 +76,11 @@ $ `stdlib/core/rcbox.nu`
 // The lock itself: native storage that never moves once initialised.
 : RwLatchImpl { RawBlock blk }
 
-% Drop RwLatchImpl { unsafe @ drop RwLatchImpl x → v { ( nurl_rwlock_destroy ( raw_block_ptr . x blk ) ) } }
+% Drop RwLatchImpl {
+    // SAFETY: the block holds a lock from the making of its RwLocked on, and
+    // stands until after this. A guard has a handle too, so none is held.
+    unsafe @ drop RwLatchImpl x → v { ( nurl_rwlock_destroy ( raw_block_ptr . x blk ) ) }
+}
 
 : RwLockedImpl [A] {
     RwLatchImpl lk

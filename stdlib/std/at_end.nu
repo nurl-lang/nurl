@@ -45,6 +45,8 @@ unsafe % Sync AtEnd {}
 
 @ AtEndClaim_drop sink AtEndClaim c → v { ( nurl_end_done . c id ) }
 
+// SAFETY: the runtime hands `id` to one caller, this or the program's end, so
+// the code runs once; the claim is given back however the code is left.
 unsafe @ AtEnd_drop sink AtEnd h → v {
     ? != 0 ( nurl_end_claim . h id ) {
         : AtEndClaim _c @ AtEndClaim { . h id }
@@ -60,6 +62,8 @@ unsafe @ AtEnd_drop sink AtEnd h → v {
     }
 }
 
+// SAFETY: the runtime takes a copy of the environment of its own before
+// nurl_end_add returns, and calls the function with that one alone.
 unsafe @ at_end sink ( @ v ) body → AtEnd {
     ( mem_send_check [( @ v )] body `at_end` )
     // (In an Arc, which only takes what two threads may have. The scope keeps a

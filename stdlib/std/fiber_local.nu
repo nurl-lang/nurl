@@ -85,7 +85,9 @@ $ `stdlib/core/mem.nu`
 // is first wanted, and nothing as the program starts. `word`: a global of the
 // module's own, 0 at first, then its key plus one. (Keys are few and never
 // given back, so one thread makes it, -1 there meanwhile, and others wait.)
-unsafe @ fiber_local_once [A : Send : Sync] * u word → ( FiberLocal A ) {
+// SAFETY: requires that `word` is such a global, and that every call with it
+// names the same A: the key found there is taken for one of an A.
+raw @ fiber_local_once [A : Send : Sync] * u word → ( FiberLocal A ) {
     ~ T {
         : i there ( nurl_atomic_i64_load word )
         ? > there 0 { ^ @ ( FiberLocal A ) { # *A - there 1 } } {}
@@ -102,11 +104,14 @@ unsafe @ fiber_local_once [A : Send : Sync] * u word → ( FiberLocal A ) {
 // (No key to be had is a panic: whoever comes next finds out for itself.)
 raw : FiberLocalMaking { * u word }
 
+// SAFETY: only fiber_local_once makes one, of the word it was handed.
 unsafe @ FiberLocalMaking_drop sink FiberLocalMaking m → v { : i _w ( nurl_atomic_i64_cas . m word -1 0 ) }
 
 // Where this context's value stands, null while it has none: good until
 // anything sets a FiberLocal here. For library code that reads a part of a
 // value, or copies one whose copy hook is no program's.
+// SAFETY: it reads nothing: what comes back is an address, which only unsafe
+// code can follow. The key is one fiber_local_new had of the runtime.
 unsafe @ fiber_local_at [A] ( FiberLocal A ) l → *A { ^ # *A ( nurl_local_at # i . l key ) }
 
 // A value out of its FiberLocal while it is copied; it goes back when this is

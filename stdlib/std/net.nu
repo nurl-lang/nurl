@@ -368,11 +368,15 @@ raw : TcpConnImpl { i raw i kind i tlsh b owns i dl i dto }
 // TODO(#248): a known compromise. Once the §7.7 store rule judges a trait
 // object by its impls' types, the handles hold a typed field instead of
 // this word, and tcp_conn_over / tcp_listener_over stop being raw.
+// SAFETY: the count behind the word is the transport's one owner until
+// __nt_release.
 raw @ __nt_word sink %NetTransport t sink String addr → i {
     ^ ( shared_into_word [NetTransportBox] ( shared_new [NetTransportBox] @ NetTransportBox { t addr } ) )
 }
 
 // requires: `w` came from __nt_word and is given back only this once.
+// SAFETY: takes the count __nt_word gave, so the transport goes with its last
+// owner.
 raw @ __nt_release i w → v { : ( Shared NetTransportBox ) _back ( shared_from_word [NetTransportBox] w ) }
 
 // The transport an owner word names, lent for as long as that owner —
@@ -387,6 +391,9 @@ raw @ __nt_release i w → v { : ( Shared NetTransportBox ) _back ( shared_from_
 // (closing the socket); tcp_close_conn closes it early, for every copy.
 // requires: `t` holds nothing that can reach a TcpConn or TcpListener
 // (see "The transport seam").
+// SAFETY: the word goes into a state whose drop gives it back, once. What the
+// transport holds is the caller's to know: one that reached this connection
+// would be a cycle nothing frees.
 raw @ tcp_conn_over sink %NetTransport t sink String peer → TcpConn {
     ^ @ TcpConn { ( shared_new [TcpConnImpl] @ TcpConnImpl { 0 3 ( __nt_word t peer ) T 0 0 } ) }
 }
@@ -395,6 +402,7 @@ raw @ tcp_conn_over sink %NetTransport t sink String peer → TcpConn {
 // reports): tcp_accept takes its connections (nt_accept),
 // tcp_close_listener stops it, the last owner drops `t`.
 // requires: as tcp_conn_over.
+// SAFETY: as tcp_conn_over.
 raw @ tcp_listener_over sink %NetTransport t sink String local → TcpListener {
     ^ @ TcpListener { ( shared_new [TcpListenerImpl] @ TcpListenerImpl { 0 ( __nt_word t local ) @ ?( Locked ? ( Arc TlsCreds ) ) { F } } ) }
 }
@@ -404,6 +412,8 @@ raw @ tcp_listener_over sink %NetTransport t sink String local → TcpListener {
 // ALPN list `alpn_protocols` ("h2 http/1.1"; "" = none) — the TLS running
 // over the transport (agora #250).
 // requires: as tcp_listener_over.
+// SAFETY: as tcp_conn_over; the credentials are in a slot of the listener's
+// own.
 raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIdent ) id s alpn_protocols → TcpListener {
     ( _tls_ticket_key_ensure )
     : ( Arc TlsSites ) sites ( arc_new [TlsSites] ( tls_sites_new ( tls_cert_set id @ ?( Arc TlsIdent ) { F } ) F ) )
@@ -1077,11 +1087,13 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
 // requires: as __nt_word — given back once (__nd_release), and the dialer
 // holds nothing that can reach a TcpConn or a NetDialer.
 // TODO(#248): the same known compromise as the transport seam's word.
+// SAFETY: as __nt_word, for a dialer.
 raw @ __nd_word sink %NetDialer d → i {
     ^ ( shared_into_word [NetDialerBox] ( shared_new [NetDialerBox] @ NetDialerBox { d } ) )
 }
 
 // requires: `w` came from __nd_word and is given back only this once.
+// SAFETY: takes the count __nd_word gave.
 raw @ __nd_release i w → v { : ( Shared NetDialerBox ) _back ( shared_from_word [NetDialerBox] w ) }
 
 @ __nd i w → %NetDialer { ^ . ( rcbox_ptr [NetDialerBox] w ) d }
@@ -1112,6 +1124,7 @@ raw @ __nd_release i w → v { : ( Shared NetDialerBox ) _back ( shared_from_wor
 
 // A dialer over `d`, which it now owns.
 // requires: `d` holds nothing that can reach a TcpConn or a NetDialer.
+// SAFETY: as tcp_conn_over: the state's drop gives the word back, once.
 raw @ net_dialer_over sink %NetDialer d → NetDialer {
     ^ @ NetDialer { ( shared_new [NetDialerImpl] @ NetDialerImpl { ( __nd_word d ) } ) }
 }

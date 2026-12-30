@@ -418,6 +418,9 @@ inline @ __vec_place s ctl i z i new_cap i bytes → v {
     ? < ( __vec_cap_raw ctl ) need { ( __vec_grow_to [A] ctl need ) } {}
 }
 
+// SAFETY: the caller names a kind whose blocks were all stashed with this
+// element type, so the capacity counts elements of this size. The block is
+// empty and nobody else's since the stash gave it up.
 raw @ vec_unstash [A] i kind i n → ( Vec A ) {
     : s ctl ( nurl_stash_pop kind )
     ? == # i ctl 0 { ^ ( vec_with_cap [A] n ) } {}
@@ -425,6 +428,9 @@ raw @ vec_unstash [A] i kind i n → ( Vec A ) {
     ^ @ ( Vec A ) { ctl }
 }
 
+// SAFETY: the caller names a kind that belongs to this element type. `v` is
+// owned here and its elements are dropped first; the stash takes the block,
+// which is then forgotten, or refuses it and `v` is dropped as usual.
 raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
     : s ctl . v ctl
     : s data ( __vec_data_raw ctl )
