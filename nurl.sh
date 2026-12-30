@@ -1196,7 +1196,7 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             mv "$_rt_own.$$" "$_rt_own"
             rm -f "${_rt_own%.o}.hot.bc" "${_rt_own%.o}.hot.none"
         fi
-        if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ] && [ ! -f "${_rt_own%.o}.hot.bc" ] && [ ! -f "${_rt_own%.o}.hot.none" ]; then
+        if [ "$ONE_PASS" -eq 1 ] && [ ! -f "${_rt_own%.o}.hot.bc" ] && [ ! -f "${_rt_own%.o}.hot.none" ]; then
             # Its machine code and the bodies to inline, as build.sh makes them,
             # and as there none for a compiler that would pass them over.
             _rt_b="${_rt_own%.o}"

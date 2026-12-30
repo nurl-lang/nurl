@@ -167576,7 +167576,8 @@ unsafe @ __sp_find_ext i n i mlen → v {
         ? != 0 ( nurl_peek # s g_split_repmask fi ) { ( nurl_poke # s g_split_ext fi 1 ) } {}
         : i pk ( nurl_peek # s g_split_part fi )
         ? != pk g_split_n {
-            : i own ? < pk g_split_n << 1 pk - << 1 g_split_n 1
+            // (Every part's bit; of 64, which --split= stops at, all there are.)
+            : i own ? < pk g_split_n << 1 pk ? < g_split_n 64 - << 1 g_split_n 1 -1
             ( __sp_ext_scan ( nurl_peek # s g_dce_start fi ) gap | own ( nurl_peek # s g_split_repmask fi ) )
         } {}
         = fi + fi 1

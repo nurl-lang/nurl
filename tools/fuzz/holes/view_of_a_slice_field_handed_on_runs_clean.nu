@@ -39,9 +39,11 @@ $ `stdlib/core/slice.nu`
     : ~ i k 0
     ~ < k 10 { ( vec_push [i] v * k k ) = k + k 1 }
     : Look t @ Look { ( slice_from_vec [i] v ) 1 }
-    ? != ( slice_at [i] ( of_a_parameter t 1 ) 0 ) 4 { ^ 1 } {}
-    ? != ( slice_at [i] ( of_a_local v 2 ) 1 ) 16 { ^ 2 } {}
-    ? != ( slice_at [i] ( of_a_nested v 2 ) 0 ) 36 { ^ 3 } {}
-    ? != ( slice_at [i] ( kept_past_the_field v ) 0 ) 4 { ^ 4 } {}
+    : ~ b right T
+    = right & right == ( slice_at [i] ( of_a_parameter t 1 ) 0 ) 4
+    = right & right == ( slice_at [i] ( of_a_local v 2 ) 1 ) 16
+    = right & right == ( slice_at [i] ( of_a_nested v 2 ) 0 ) 36
+    = right & right == ( slice_at [i] ( kept_past_the_field v ) 0 ) 4
+    ? ! right { ( nurl_eprintln `probe check failed: a view reads another place` ) ^ 1 } {}
     ^ 0
 }

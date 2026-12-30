@@ -899,15 +899,15 @@ inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
     : i at ( slice_at [i] . t starts row )
     : i head ( __csv_head . t cells at )
     : i n & head CSV_LONG
-    ? >= # u64 col # u64 n { ^ ( slice_empty [u] ) } {}
     ? == n CSV_LONG { ^ ( __csv_at_long t >> head 24 col ) } {}
+    ? >= # u64 col # u64 n { ^ ( slice_empty [u] ) } {}
     : i cell # i ( slice_at [u32] . t cells + + at 2 col )
     ^ ( slice_window [u] . t text + >> head 24 >> cell 16 & cell 65535 )
 }
 
 // …of the row that stands at `at` in `long`.
 @ __csv_at_long CSVLook t i at i col → ( Slice u ) {
-    ? >= col ( slice_at [i] . t long at ) { ^ ( slice_empty [u] ) } {}
+    ? >= # u64 col # u64 ( slice_at [i] . t long at ) { ^ ( slice_empty [u] ) } {}
     : ( Slice i ) cell ( slice_window [i] . t long + + at 1 * 2 col 2 )
     ^ ( slice_window [u] . t text ( slice_at [i] cell 0 ) ( slice_at [i] cell 1 ) )
 }
