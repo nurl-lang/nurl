@@ -3,6 +3,14 @@
 All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.4] — 2026-12-30
+
+Requires NURL 0.105.0 (`string_from_slice`).
+
+### Performance
+
+- A text is cut into sentences, and a file into lines, in proportion to its length (AGORA-2080). Each piece measured all of the text before it.
+
 ## [0.5.3] — 2026-12-19
 
 Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0).

@@ -1102,20 +1102,52 @@ $ `deps/hub/src/hub.nu`
 
 // ── the generation loop ─────────────────────────────────────────────
 
+// How far a reply's text has been read for what cuts it: where its reasoning
+// opens and closes, where a stop sequence or a call begins. A token of the
+// stream is looked at then, not the reply before it. For one text that only
+// grows: a text cut short is read anew (_cut_scan_new).
+: CutScan {
+    i phase  // CUT_START … CUT_ANSWER
+    i at  // read to here in this phase; CUT_ANSWER: the answer's first visible byte
+    b has  // there is reasoning: full[rs, re) once it is closed
+    i rs
+    i re
+    i stops  // no stop sequence begins before here
+    i calls  // no call begins before here
+    i blank  // full[blank, blank_end) is white space, and nothing else was
+    i blank_end  // behind it when it was read
+}
+: i CUT_START 0  // white space, or the start of a <think>
+: i CUT_THINK 1  // inside the block
+: i CUT_CLOSED 2  // white space behind it
+: i CUT_ANSWER 3
+
+@ _cut_scan_new → CutScan { ^ @ CutScan { CUT_START 0 F 0 0 0 0 0 0 } }
+
+@ __api_find String full i from s what → i { ^ ( slice_find_bytes ( string_bytes full ) from ( slice_of_str what ) ) }
+
+// Where a search for something of `len` bytes goes on in a text of `n` that
+// it was not found in at or after `from`: it may have begun in the last bytes.
+@ __api_go_on i from i n i len → i { ^ ? > + from len + n 1 from - + n 1 len }
+
 // Where the first stop sequence starts in `full` at or after `from`, or -1.
-@ __api_stop_at String full i from ( Vec String ) stops → i {
-    : String rest ( string_substr full from - ( string_len full ) from )
+@ __api_stop_at String full i from ( Vec String ) stops inout CutScan sc → i {
+    : i lo ? > . sc stops from . sc stops from
     : ~ i best -1
+    : ~ i longest 1
     : ~ i k 0
     ~ < k ( vec_len [String] stops ) {
         : s sp ( string_data ( vec_at [String] stops k ) )
-        ? > ( nurl_str_len sp ) 0 {
-            : i at ( nurl_str_find ( string_data rest ) sp )
+        : i sl ( nurl_str_len sp )
+        ? > sl 0 {
+            ? > sl longest { = longest sl } {}
+            : i at ( __api_find full lo sp )
             ? & >= at 0 | < best 0 < at best { = best at } {}
         } {}
         = k + k 1
     }
-    ^ ? < best 0 -1 + from best
+    = . sc stops ? < best 0 ( __api_go_on lo ( string_len full ) longest ) best
+    ^ best
 }
 
 // Where a chat reply's reasoning and answer lie in its text so far: the
@@ -1127,9 +1159,9 @@ $ `deps/hub/src/hub.nu`
 // end the prompt with <think>), or when it opens one itself, first thing;
 // the block closes at the first `</think>`. The tags are the chat
 // dialect's (`style`: chat_think_open / chat_think_close — gemma4's thought
-// channel). Without `split` — a raw completion — all of it is answer. A
-// pure function of the text: the stream and the whole reply cut it the
-// same way.
+// channel). Without `split` — a raw completion — all of it is answer. The
+// text alone decides, read in one go or as it grew (`sc`): the stream and
+// the whole reply cut it the same way.
 : ThinkSplit {
     i rs
     i re
@@ -1138,32 +1170,70 @@ $ `deps/hub/src/hub.nu`
     b undecided
 }
 
-@ __api_think_split String full b split b open i style → ThinkSplit {
+@ __api_think_split String full b split b open i style inout CutScan sc → ThinkSplit {
+    ? split {} { ^ @ ThinkSplit { 0 0 0 F F } }
     : i n ( string_len full )
-    : ThinkSplit none @ ThinkSplit { 0 0 0 F F }
-    ? split {} { ^ none }
-    : s otag ( chat_think_open style )
-    : s ctag ( chat_think_close style )
-    : ~ i rs 0
-    ? open {} {
-        : ~ i lead 0
-        ~ & < lead n != ( is_space ( string_get full lead ) ) 0 { = lead + lead 1 }
-        : String tail ( string_substr full lead - n lead )
-        ? != 0 ( nurl_str_starts ( string_data tail ) otag ) { = rs + lead ( nurl_str_len otag ) } {
-            ? != 0 ( nurl_str_starts otag ( string_data tail ) ) { ^ @ ThinkSplit { 0 0 -1 F T } } {}
+    ? == . sc phase CUT_START {
+        ~ & < . sc at n != ( is_space ( string_get full . sc at ) ) 0 { = . sc at + . sc at 1 }
+        // the opening tag, or as much of it as has come
+        : s otag ( chat_think_open style )
+        : i ol ? open 0 ( nurl_str_len otag )
+        : i lead ? open 0 . sc at
+        : ~ i k 0
+        ~ & & < k ol < + lead k n == ( string_get full + lead k ) ( nurl_str_get otag k ) { = k + k 1 }
+        ? == k ol {
+            = . sc has T
+            = . sc rs + lead ol
+            = . sc at + lead ol
+            = . sc phase CUT_THINK
+        } {
+            ? == + lead k n { ^ @ ThinkSplit { 0 0 -1 F T } } {}
             // (the answer from its first visible byte)
-            ^ @ ThinkSplit { 0 0 lead F F }
+            = . sc phase CUT_ANSWER
         }
-    }
-    : String body ( string_substr full rs - n rs )
-    : i e ( nurl_str_find ( string_data body ) ctag )
-    ? < e 0 { ^ @ ThinkSplit { rs n -1 T F } } {}
+    } {}
+    ? == . sc phase CUT_THINK {
+        : s ctag ( chat_think_close style )
+        : i cl ( nurl_str_len ctag )
+        : i e ( __api_find full . sc at ctag )
+        ? < e 0 {
+            = . sc at ( __api_go_on . sc at n cl )
+            ^ @ ThinkSplit { . sc rs n -1 T F }
+        } {}
+        = . sc re e
+        = . sc at + e cl
+        = . sc phase CUT_CLOSED
+    } {}
     // The answer starts at its first visible byte past the block (templates
     // write `</think>\n\n` before it); while only white space has come, it
     // has not started: cs -1 with the block closed (re < n).
-    : ~ i cs + + rs e ( nurl_str_len ctag )
-    ~ & < cs n != ( is_space ( string_get full cs ) ) 0 { = cs + cs 1 }
-    ^ @ ThinkSplit { rs + rs e ? < cs n cs -1 T F }
+    ? == . sc phase CUT_CLOSED {
+        ~ & < . sc at n != ( is_space ( string_get full . sc at ) ) 0 { = . sc at + . sc at 1 }
+        ? < . sc at n { = . sc phase CUT_ANSWER } { ^ @ ThinkSplit { . sc rs . sc re -1 T F } }
+    } {}
+    ^ @ ThinkSplit { . sc rs . sc re . sc at . sc has F }
+}
+
+// Where the first call of the answer full[from …) opens, or -1.
+@ __api_call_at String full i from i style inout CutScan sc → i {
+    : s open ( chat_call_open style )
+    : i lo ? > . sc calls from . sc calls from
+    : i at ( __api_find full lo open )
+    = . sc calls ? < at 0 ( __api_go_on lo ( string_len full ) ( nurl_str_len open ) ) at
+    ^ at
+}
+
+// Where the white space at the end of `full` begins, not before `from`.
+@ __api_blank_at String full i from inout CutScan sc → i {
+    : i n ( string_len full )
+    : ~ i at n
+    ~ & > at from != 0 ( is_space ( string_get full - at 1 ) ) {
+        // (what was white space when this was asked last)
+        = at ? & == at . sc blank_end < . sc blank at . sc blank - at 1
+    }
+    = . sc blank at
+    = . sc blank_end n
+    ^ ? < at from from at
 }
 
 // How many bytes at the end of `full` (past `from`, which is already out)
@@ -1189,12 +1259,11 @@ $ `deps/hub/src/hub.nu`
     // a proper prefix of a stop sequence
     : ~ i k 0
     ~ < k ( vec_len [String] stops ) {
-        : String sp ( string_clone ( vec_at [String] stops k ) )
-        : ~ i len - ( string_len sp ) 1
+        : ( Slice u ) sp ( slice_of_str ( string_data ( vec_at [String] stops k ) ) )
+        : ~ i len - ( slice_len [u] sp ) 1
         ? > len - n from { = len - n from } {}
         ~ > len hold {
-            : String pre ( string_substr sp 0 len )
-            ? ( string_ends_with full ( string_data pre ) ) {
+            ? ( slice_bytes_eq ( slice_window [u] ( string_bytes full ) - n len len ) ( slice_prefix [u] sp len ) ) {
                 = hold len
                 = len 0
             } { = len - len 1 }
@@ -1238,20 +1307,21 @@ $ `deps/hub/src/hub.nu`
 
 // Append one token's text to the reply `full`; T when a stop sequence in
 // the answer (never in the reasoning) has ended it — cut off at the stop.
-@ _api_take inout String full s piece b split b open i style ( Vec String ) stops → b {
+@ _api_take inout String full s piece b split b open i style ( Vec String ) stops inout CutScan sc → b {
     ( string_push_str full piece )
     // stops are matched from the answer's raw start — right past `</think>`,
     // white space included — never in the reasoning
-    : ThinkSplit ts ( __api_think_split full split open style )
+    : ThinkSplit ts ( __api_think_split full split open style sc )
     ? . ts undecided { ^ F } {}
     : ~ i ans 0
     ? . ts has {
         ? == . ts re ( string_len full ) { ^ F } {}
         = ans + . ts re ( nurl_str_len ( chat_think_close style ) )
     } {}
-    : i cut ( __api_stop_at full ans stops )
+    : i cut ( __api_stop_at full ans stops sc )
     ? < cut 0 { ^ F } {}
     = full ( string_substr full 0 cut )
+    = sc ( _cut_scan_new )
     ^ T
 }
 
@@ -1268,9 +1338,9 @@ $ `deps/hub/src/hub.nu`
     i cupto
 }
 
-@ _api_ready String full b split b open i style ( Vec String ) stops b last inout i rsent inout i csent → Ready {
+@ _api_ready String full b split b open i style ( Vec String ) stops b last inout i rsent inout i csent inout CutScan sc → Ready {
     : ~ Ready r @ Ready { 0 0 0 0 }
-    : ThinkSplit ts ( __api_think_split full split open style )
+    : ThinkSplit ts ( __api_think_split full split open style sc )
     ? & . ts undecided ! last { ^ r } {}
     : i n ( string_len full )
     ? . ts has {
@@ -1293,7 +1363,7 @@ $ `deps/hub/src/hub.nu`
         ? < csent 0 { = csent cs } {}
         // (a stop may begin in the white space before the visible answer:
         // its prefixes are looked for from the answer's raw start)
-        : i raw ? . ts has + . ts re 8 0
+        : i raw ? . ts has + . ts re ( nurl_str_len ( chat_think_close style ) ) 0
         : i cup ? last n - n ( __api_hold full ? < raw csent raw csent stops )
         ? > cup csent {
             = . r cfrom csent
@@ -1304,37 +1374,32 @@ $ `deps/hub/src/hub.nu`
     ^ r
 }
 
-// Send what _api_ready says can go: the reasoning's piece, then the answer's.
-// `cap`: the answer ends where a call begins (chat_call_open) — it goes out as
-// tool_calls, not as text (and a possible start of one waits, as a stop
-// sequence's does).
-@ __api_flush TcpConn c GenReq rq String full b last b cap inout i rsent inout i csent → b {
-    : ~ ( Vec String ) holds ( vec_new [String] )
-    : ~ i k 0
-    ~ < k ( vec_len [String] . rq stops ) { ( vec_push [String] holds ( string_clone ( vec_at [String] . rq stops k ) ) ) = k + k 1 }
-    ? cap { ( vec_push [String] holds ( string_from ( chat_call_open . rq style ) ) ) } {}
-    : ~ i rs2 rsent
-    : ~ i cs2 csent
-    : ~ Ready r ( _api_ready full . rq split . rq think_open . rq style holds last rs2 cs2 )
-    ? cap {
-        : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style )
-        ? >= . ts cs 0 {
-            : i tc ( nurl_str_find_from ( string_data full ) . ts cs ( chat_call_open . rq style ) )
-            // the content ends before a call and the white space before it
-            // (the parse trims it); while the reply runs, trailing white
-            // space waits — a call may follow it
-            : ~ i lim ? < tc 0 ( string_len full ) tc
-            ? | >= tc 0 ! last {
-                ~ & > lim . ts cs != 0 ( is_space ( string_get full - lim 1 ) ) { = lim - lim 1 }
-            } {}
-            ? > . r cupto lim {
-                = . r cupto ? > . r cfrom lim . r cfrom lim
-                ? > cs2 lim { = cs2 lim } {}
-            } {}
-        } {}
+// _api_ready for a reply that may call functions (`cap`): the answer ends
+// where a call begins (chat_call_open) — it goes out as tool_calls, not as
+// text (and a possible start of one waits, as a stop sequence's does).
+@ _api_ready_cap String full b split b open i style ( Vec String ) stops b last b cap inout i rsent inout i csent inout CutScan sc → Ready {
+    ? cap {} { ^ ( _api_ready full split open style stops last rsent csent sc ) }
+    : ( Vec String ) holds ( vec_clone [String] stops )
+    ( vec_push [String] holds ( string_from ( chat_call_open style ) ) )
+    : ~ Ready r ( _api_ready full split open style holds last rsent csent sc )
+    : ThinkSplit ts ( __api_think_split full split open style sc )
+    ? < . ts cs 0 { ^ r } {}
+    // the content ends before a call and the white space before it (the
+    // parse trims it); while the reply runs, trailing white space waits — a
+    // call may follow it
+    : i tc ( __api_call_at full . ts cs style sc )
+    : ~ i lim ? < tc 0 ? last ( string_len full ) ( __api_blank_at full . ts cs sc ) tc
+    ~ & >= tc 0 & > lim . ts cs != 0 ( is_space ( string_get full - lim 1 ) ) { = lim - lim 1 }
+    ? > . r cupto lim {
+        = . r cupto ? > . r cfrom lim . r cfrom lim
+        ? > csent lim { = csent lim } {}
     } {}
-    = rsent rs2
-    = csent cs2
+    ^ r
+}
+
+// Send what _api_ready_cap says can go: the reasoning's piece, then the answer's.
+@ __api_flush TcpConn c GenReq rq String full b last b cap inout i rsent inout i csent inout CutScan sc → b {
+    : Ready r ( _api_ready_cap full . rq split . rq think_open . rq style . rq stops last cap rsent csent sc )
     ? > . r rupto . r rfrom { ? ( __api_send c rq full . r rfrom . r rupto T ) {} { ^ F } } {}
     ? > . r cupto . r cfrom { ? ( __api_send c rq full . r cfrom . r cupto F ) {} { ^ F } } {}
     ^ T
@@ -1349,7 +1414,8 @@ $ `deps/hub/src/hub.nu`
 }
 
 @ _api_parts String full b split b open i style → Parts {
-    : ThinkSplit ts ( __api_think_split full split open style )
+    : ~ CutScan sc ( _cut_scan_new )
+    : ThinkSplit ts ( __api_think_split full split open style sc )
     : i n ( string_len full )
     : i cs ? . ts undecided 0 . ts cs
     ^ @ Parts {
@@ -1538,8 +1604,8 @@ $ `deps/hub/src/hub.nu`
 
 // Where a reply's answer starts in `full` (the reasoning before it is not
 // the answer's; -1: not yet).
-@ __api_answer_at GenReq rq String full → i {
-    : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style )
+@ __api_answer_at GenReq rq String full inout CutScan sc → i {
+    : ThinkSplit ts ( __api_think_split full . rq split . rq think_open . rq style sc )
     ^ ? . ts undecided -1 . ts cs
 }
 
@@ -1637,7 +1703,8 @@ $ `deps/hub/src/hub.nu`
                 : b _5 ( json_obj_set ch `text` ( json_str_lit ( string_data full ) ) )
             }
             ? >= . rq ntop 0 {
-                : i a ( __api_answer_at rq . one full )
+                : ~ CutScan sc ( _cut_scan_new )
+                : i a ( __api_answer_at rq . one full sc )
                 : i ce ( __api_content_end rq . one full a cut )
                 : b _6 ( json_obj_set ch `logprobs` ( __oai_lp t chat . one lps . one tends ( string_len . rq prefill ) 0 ( vec_len [LpTok] . one lps ) ? < a 0 ce a ce ) )
             } { : b _6b ( json_obj_set ch `logprobs` ( json_null ) ) }
@@ -2139,6 +2206,7 @@ $ `deps/hub/src/hub.nu`
         : ~ String full ( string_clone . rq prefill )
         : ~ i rsent -1
         : ~ i csent -1
+        : ~ CutScan scan ( _cut_scan_new )
         : ~ i produced 0
         : ~ i drawn 0
         : ~ b ended F
@@ -2220,7 +2288,7 @@ $ `deps/hub/src/hub.nu`
                     = produced + produced 1
                     ( llm_stage_at produced 0 0 )
                     // a stop sequence ends the answer (never the reasoning)
-                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq style . rq stops )
+                    : b stopped ( _api_take full ( string_data piece ) . rq split . rq think_open . rq style . rq stops scan )
                     ? stopped { = ended T } {}
                     // (an API session's watchers see the first choice as it
                     // grows; not the token that completed a stop sequence —
@@ -2234,9 +2302,9 @@ $ `deps/hub/src/hub.nu`
                         ( vec_push [i] tends ( string_len full ) )
                     } {}
                     ? . rq stream {
-                        ? ( __api_flush c rq full ended . rq tools_on rsent csent ) {} { = broken T }
+                        ? ( __api_flush c rq full ended . rq tools_on rsent csent scan ) {} { = broken T }
                         ? & want_lp ! broken {
-                            : i a ( __api_answer_at rq full )
+                            : i a ( __api_answer_at rq full scan )
                             ? & >= a 0 > csent a {
                                 // the tokens the sent answer now covers
                                 : ~ i hi lsent
@@ -2282,7 +2350,7 @@ $ `deps/hub/src/hub.nu`
                 // what was held back for a stop or a `</think>` that never
                 // came (and a <tool_call> that did not parse: its text is
                 // the answer's)
-                ? ( __api_flush c rq full T cut rsent csent ) {} { ^ T }
+                ? ( __api_flush c rq full T cut rsent csent scan ) {} { ^ T }
                 // text after the calls (the stream held back all of it from
                 // the first <tool_call>): what the parse kept as content
                 ? cut {
@@ -2296,7 +2364,7 @@ $ `deps/hub/src/hub.nu`
                 // (the web chat runs them, and the reply goes on)
                 ? called { = . rq called . rq more } {}
                 ? & want_lp < lsent ( vec_len [i] tends ) {
-                    : i a ( __api_answer_at rq full )
+                    : i a ( __api_answer_at rq full scan )
                     : i from ? > lsent 0 ( vec_at [i] tends - lsent 1 ) -1
                     : i ce ( __api_content_end rq full a cut )
                     : i lo ? < a 0 ce ? < from a a from

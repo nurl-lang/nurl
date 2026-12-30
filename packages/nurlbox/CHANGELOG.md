@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.2] — 2026-12-30
+
+### Performance
+
+- **`sed` reads a script in proportion to its length** (AGORA-2080): each command measured all of it, 29 seconds for 80,000 commands, 0.26 now. So does `sh` a script with many numbered redirections (`2>&1`).
+
 ## [0.6.1] — 2026-12-29
 
 ### Fixed

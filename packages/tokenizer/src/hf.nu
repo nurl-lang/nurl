@@ -121,20 +121,19 @@ $ `stdlib/core/slice.nu`
 @ __hf_read_merges s path ( Vec String ) out → !i String {
     ?? ( read_file path ) {
         T txt → {
-            : s d ( string_data txt )
-            : ( Slice u ) d_v ( slice_of_str d )
-            : i n ( nurl_str_len d )
+            : ( Slice u ) d_v ( string_bytes txt )
+            : i n ( slice_len [u] d_v )
             : ~ i i0 0
             ~ < i0 n {
                 : ~ i j i0
                 ~ & < j n != ( slice_byte d_v j ) 10 { = j + j 1 }
                 : i len - j i0
                 ? > len 0 {
-                    : s line ( nurl_str_slice d i0 len )
+                    : String line ( string_from_slice d_v i0 len )
                     // skip the version header and anything that is not exactly
                     // "A B" — a malformed line must not become a merge rank
-                    ? & != ( nurl_str_get line 0 ) 35 ( __hf_two_fields line ) {
-                        ( vec_push [String] out ( string_from line ) )
+                    ? & != ( string_get line 0 ) 35 ( __hf_two_fields ( string_bytes line ) ) {
+                        ( vec_push [String] out line )
                     } {}
                 } {}
                 = i0 + j 1
@@ -150,9 +149,8 @@ $ `stdlib/core/slice.nu`
 }
 
 // exactly one space, and something on both sides of it
-@ __hf_two_fields s line → b {
-    : ( Slice u ) line_v ( slice_of_str line )
-    : i n ( nurl_str_len line )
+@ __hf_two_fields ( Slice u ) line_v → b {
+    : i n ( slice_len [u] line_v )
     : ~ i spaces 0
     : ~ i first -1
     : ~ i k 0
