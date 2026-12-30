@@ -108,10 +108,18 @@ $ `stdlib/std/time.nu`
     ( Vec i ) series  // every one there is, by address: `grow` guards it
     i overflow
     i full  // 1: there are as many series as there may be
+    i planned  // 1: `plan` is set, and stays
 }
 
 : Metric { ( Shared MetricImpl ) ctl }
 
+// SAFETY (both): what changes in a MetricImpl as threads measure is `table`,
+// `plain`, `full` and `planned`, words read and written with atomic
+// instructions, and `series` and the rest of a table's making, under `grow`.
+// An entry, a series and a cell are complete before the word that leads to
+// them is stored, and stay. `plan` and `overflow` are set once, before
+// `table` and `planned` are, and read behind one of them. Neither promise is
+// derived, for the count and the words lie behind addresses.
 unsafe % Send Metric {}
 
 % Sync Metric {}
@@ -135,11 +143,25 @@ unsafe % Send Metric {}
 @ metric_description Metric m → String { ^ ( string_clone . ( _metric m ) description ) }
 
 // The bounds of a histogram's buckets, and whether they are powers of two.
-@ metric_bounds Metric m → ( Vec f ) { ^ ( vec_clone [f] . . ( _metric m ) plan bounds ) }
+// None, and F, while nobody collects.
+@ metric_bounds Metric m → ( Vec f ) {
+    : *MetricImpl p ( _metric m )
+    ^ ? ( _metric_planned p ) ( vec_clone [f] . . p plan bounds ) ( vec_new [f] )
+}
 
-@ metric_is_exponential Metric m → b { ^ . . ( _metric m ) plan exponential }
+@ metric_is_exponential Metric m → b {
+    : *MetricImpl p ( _metric m )
+    ^ && ( _metric_planned p ) . . p plan exponential
+}
+
+inline @ __planned_word * MetricImpl p → *u { ^ # *u + # i p ( mem_offset_of [MetricImpl] planned ) }
+
+// May `plan` be read? (Another thread may be setting it.)
+inline @ _metric_planned * MetricImpl p → b { ^ != 0 ( nurl_atomic_i64_load ( __planned_word p ) ) }
 
 @ metric_same Metric a Metric b → b { ^ == # i ( _metric a ) # i ( _metric b ) }
+
+inline @ _metric_plain * MetricImpl p → i { ^ ( nurl_atomic_i64_load # *u + # i p ( mem_offset_of [MetricImpl] plain ) ) }
 
 inline @ _metric_table * MetricImpl p → i { ^ ( nurl_atomic_i64_load # *u p ) }
 
@@ -447,7 +469,7 @@ inline @ _series_add_f i series f x → v {
         ~ m . r all { ? ( __same_instrument ( _metric m ) kind whole scope name unit ) { ^ ( mem_dup m ) } {} }
         : Metric made @ Metric { ( shared_new [MetricImpl] @ MetricImpl {
                 0 0 kind whole scope ( string_from name ) ( string_from unit ) ( string_from description )
-                bounds observe ( nurl_realtime_ns ) ( mutex_new ) ( __plan_none ) ( vec_new [i] ) 0 0
+                bounds observe ( nurl_realtime_ns ) ( mutex_new ) ( __plan_none ) ( vec_new [i] ) 0 0 0
             } ) }
         ( vec_push [Metric] . r all ( mem_dup made ) )
         ?? . r plan { T plan → { ( __metric_enable made plan ) } F → {} }
@@ -508,12 +530,17 @@ inline @ metric_collecting → b { ^ g_metric_collecting }
     : *MetricImpl p ( _metric m )
     : ( @ MetricPlan Metric ) how ( arc_get [( @ MetricPlan Metric )] plan )
     : MetricPlan want ( how m )
-    ? || ! . want kept ?? . p observe { T _ → T F → F } { = . p plan want ^ } {}
+    : b counted && . want kept ?? . p observe { T _ → F F → T }
+    ( mutex_lock . p grow )
     = . p plan want
-    : ( Vec u ) none ( vec_new [u] )
-    : ~ OtelAttrs rest ( otel_attrs )
-    ( otel_attr_bool rest `otel.metric.overflow` T )
-    = . p overflow ( __series_new p . rest bytes )
-    ( _metric_word_store # *u + # i p ( mem_offset_of [MetricImpl] plain ) ( __series_new p none ) )
-    ( _metric_word_store # *u p ( __table_new 16 0 ) )
+    ? counted {
+        : ( Vec u ) none ( vec_new [u] )
+        : ~ OtelAttrs rest ( otel_attrs )
+        ( otel_attr_bool rest `otel.metric.overflow` T )
+        = . p overflow ( __series_new p . rest bytes )
+        ( _metric_word_store # *u + # i p ( mem_offset_of [MetricImpl] plain ) ( __series_new p none ) )
+        ( _metric_word_store # *u p ( __table_new 16 0 ) )
+    } {}
+    ( _metric_word_store ( __planned_word p ) 1 )
+    ( mutex_unlock . p grow )
 }
