@@ -14630,7 +14630,8 @@ inline @ core_pop → i {
 //   1  a value with nothing to release, loaded whole: bound to a temporary
 //      there, `let t use <place>`, a copy of what the place held, and the
 //      call is handed the temporary (a word of a variable that is given its
-//      value once needs none: __core_set_once);
+//      value once needs none, nor does such a ( Slice A ), whose fields only
+//      the library writes: __core_set_once);
 //   0  neither: passed by address (`inout`), or an owner the call is lent
 //      when it runs.
 @ core_arg_read i cp i how s ty → v {
@@ -14654,7 +14655,7 @@ inline @ core_pop → i {
     ? | == how 0 <= g_core_os_n 0 { ^ } {}
     : i top ( __ct_get CT_OS - g_core_os_n 1 )
     ? < top 2 { ^ } {}
-    ? && || ( core_ty_word ty ) ( __is_closure_ty ty ) ( __core_set_once top ) { ^ } {}
+    ? && | || ( core_ty_word ty ) ( __is_closure_ty ty ) != 0 ( nurl_str_starts ty `%Slice__` ) ( __core_set_once top ) { ^ } {}
     ( __ct_need CT_PEND * + g_core_pend_n 1 3 )
     : i b * g_core_pend_n 3
     ( __ct_set CT_PEND b - g_core_os_n 1 )
