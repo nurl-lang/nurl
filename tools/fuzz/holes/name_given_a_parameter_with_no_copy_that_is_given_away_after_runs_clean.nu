@@ -24,6 +24,12 @@ $ `stdlib/core/string.nu`
 
 @ given_twice b c H a H o → i { : ~ H b ( mk 5 ) = b a = b o : H z ? c b a ^ ( eat z ) }
 
+@ opt i n → ?H { ^ @ ?H { T ( mk n ) } }
+
+@ eat_o sink ? H o → i { ^ ?? o { T h → . h n F → 0 } }
+
+@ an_option ? H a → i { : ~ ? H b ( opt 5 ) = b a ^ ( eat_o a ) }
+
 @ report i got i want → v {
     ( nurl_println_int got )
     ? != got want { ( nurl_eprintln `probe check failed: wrong answer` ) } {}
@@ -36,6 +42,7 @@ $ `stdlib/core/string.nu`
     ( report ( given_on_some_runs F ( mk 2 ) ) 2 )
     ( report ( by_a_join T ( mk 1 ) ( mk 2 ) ) 2 )
     ( report ( by_a_join F ( mk 1 ) ( mk 2 ) ) 2 )
+    ( report ( an_option ( opt 4 ) ) 4 )
     ( report ( in_a_loop ( mk 3 ) ) 3 )
     ( report ( given_twice T ( mk 1 ) ( mk 2 ) ) 2 )
     ( report ( given_twice F ( mk 1 ) ( mk 2 ) ) 1 )

@@ -74202,8 +74202,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    // (A payload and the option it came out of too.)
-    : b parts && || ( seq vt wt ) && != 0 ( nurl_str_starts ( nurl_llty vt ) `{ i1, ` ) == 0 ( nurl_str_starts ( nurl_llty wt ) `{ i1, ` ) ( __told_by_parts wt )
+    // (A payload and the option or the result it came out of too; one deeper in it is
+    // not told so, and leaves with whatever holds it.)
+    : s wl ( nurl_llty vt )
+    : b inside && != 0 ( nurl_str_starts wl `{ i1, ` ) || ( seq ( __wrap_part_key wl 0 ) wt ) ( seq ( __wrap_part_key wl 1 ) wt )
+    : b parts && || ( seq vt wt ) inside ( __told_by_parts wt )
     : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     ? && == 0 ( nurl_str_len sk ) ! parts { ^ ( nurl_str_cat `` `` ) } {}
     : s pv ( nurl_cg_reg cg )
