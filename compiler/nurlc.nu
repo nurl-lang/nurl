@@ -159922,7 +159922,7 @@ unsafe @ __diag_recover ( @ v ) closure → i {
     }
 }
 
-unsafe @ parse_program i lex i syms i cg → v {
+@ parse_program i lex i syms i cg → v {
     = g_fr_syms syms
     ~ & & != ( nurl_lex_type lex ) TT_EOF < g_err_count NURLC_MAX_ERRORS == g_nest_abort 0 {
         // Each top-level declaration compiles under a recovery frame so a
@@ -160001,7 +160001,7 @@ unsafe @ parse_program i lex i syms i cg → v {
                 // then drowned the real diagnostic under phantom cross-file
                 // type errors in modules compiled much later.
                 ~ > ( nurl_sym_depth syms ) 0 { ( nurl_sym_pop syms ) }
-                ( nurl_print_buf_unwind )
+                ( __print_unwind )
                 ( nurl_print_buf_start )
                 ( __cut_byval_cycles syms )
                 // Past the nesting limit the walk ends here (the loop
@@ -160024,6 +160024,11 @@ unsafe @ parse_program i lex i syms i cg → v {
         } {}
     }
 }
+
+// Every open print buffer is closed and what it held goes unwritten.
+// SAFETY: it empties the runtime's own buffer and is handed nothing; no view of
+// that buffer is held across a panic (__pbuf_text).
+unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 
 // ── Module dead-function elimination ────────────────────────────────
 //
@@ -160544,6 +160549,13 @@ unsafe inline @ ir_put i p i c → v {
 unsafe inline @ ir_same i a i b i n → b {
     ? | | | < a 0 < b 0 < n 0 | > n - g_dce_mod_len a > n - g_dce_mod_len b { ^ F } {}
     ^ == 0 # i ( memcmp # s + g_dce_mod a # s + g_dce_mod b n )
+}
+
+// Bytes [a, a + n) moved to `to`; the two may overlap.
+// SAFETY: see ir_*, above.
+unsafe @ ir_move i a i to i n → v {
+    ? | | | < a 0 < to 0 < n 0 | > n - g_dce_mod_len a > n - g_dce_mod_len to { ^ } {}
+    ( nurl_memmove # s + g_dce_mod to # s + g_dce_mod a n )
 }
 
 // Does `txt` stand at `p`?
@@ -163584,9 +163596,8 @@ unsafe @ __fold_next i from i to i c → i {
 // The first `pat` (`n` bytes) in the module text's [from, to), relative
 // to `from`, or -1, as memmem finds it — but by a memchr from one of its
 // byte `k` to the next, a byte (`@`, `(`, `c`) a line holds few of.
-unsafe @ __fold_find i from i to s pat i n i k → i {
-    : *u pp # *u pat
-    : i c & # i . pp k 255
+@ __fold_find i from i to s pat i n i k → i {
+    : i c ( nurl_str_get pat k )
     : ~ i a ( __fold_next + from k to c )
     ~ < a to {
         : i x - a k
@@ -163800,12 +163811,12 @@ unsafe @ __fold_find i from i to s pat i n i k → i {
 
 // Which live functions may panic: each one's own calls, then the call
 // graph to a fixpoint.
-unsafe @ __mp_compute i n → v {
+@ __mp_compute i n → v {
     = g_mp ( nt_new n )
     = g_mp_rt ( nurl_sym_new )
     : ~ i ecap 4096
-    : Buf edges_own @ Buf { # i ( nurl_alloc * ecap 8 ) }
-    : ~ s edges # s . edges_own p
+    : NTab edges_own @ NTab { ( nt_new ecap ) }
+    : i edges . edges_own h
     : ~ i ne 0
     : NTab eb_own @ NTab { ( nt_new + n 1 ) }
     : i eb . eb_own h
@@ -163834,10 +163845,9 @@ unsafe @ __mp_compute i n → v {
                         ? >= c 0 {
                             ? >= ne ecap {
                                 = ecap * ecap 2
-                                = . edges_own p # i ( nurl_realloc edges * ecap 8 )
-                                = edges # s . edges_own p
+                                ( nt_room edges ecap )
                             } {}
-                            ( nurl_poke edges ne c )
+                            ( nt_set edges ne c )
                             = ne + ne 1
                         } {}
                     }
@@ -163864,7 +163874,7 @@ unsafe @ __mp_compute i n → v {
                     : ~ i e ( nt_get eb fi )
                     : i ee ( nt_get eb + fi 1 )
                     ~ < e ee {
-                        ? != 0 ( nt_get g_mp ( nurl_peek edges e ) ) {
+                        ? != 0 ( nt_get g_mp ( nt_get edges e ) ) {
                             ( nt_set g_mp fi 1 )
                             = changed T
                             = e ee
@@ -164599,43 +164609,39 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 // names) entries of three words, the name's start, its end and its number
 // + 1 (0: a free entry). The entry of map `m` for [a, b): its own, or the
 // free one it would take.
-unsafe @ __jrnl_map_at i m i cap i a i b → i {
-    : *i t # *i m
+@ __jrnl_map_at i m i cap i a i b → i {
     : ( Slice u ) mp ( ir_text )
     : i n - b a
     : ~ i h n
     : ~ i q a
     ~ < q b { = h & + * h 31 ( slice_byte mp q ) 1073741823 = q + q 1 }
     : ~ i e & h - cap 1
-    ~ != 0 . t + * e 3 2 {
-        : i ea . t * e 3
-        ? && == - . t + * e 3 1 ea n ( ir_same ea a n ) { ^ e } {}
+    ~ != 0 ( nt_get m + * e 3 2 ) {
+        : i ea ( nt_get m * e 3 )
+        ? && == - ( nt_get m + * e 3 1 ) ea n ( ir_same ea a n ) { ^ e } {}
         = e & + e 1 - cap 1
     }
     ^ e
 }
 
 // __jrnl_slot_elide's labels, into map `m`: each `name:` opening a block
-// among lines [0, nl) (starts `lsta`, kinds `kinda`) → its line, the last
+// among lines [0, nl) (starts `lst`, kinds `kind`) → its line, the last
 // of a name's. A line that is a call that may panic opens none.
-unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
-    : *i t # *i m
-    : *i lst # *i lsta
-    : *i kind # *i kinda
+@ __jrnl_index_labels i m i cap i lst i kind i nl → v {
     : ~ i k 0
     ~ < k nl {
-        : i p . lst k
+        : i p ( nt_get lst k )
         ? ( __dce_ident_byte ( __fold_byte p ) ) {
-            : i e - . lst + k 1 1
-            ? == . kind k 6 { = . kind k ( __jrnl_line_kind p e ) } {}
-            ? == . kind k 0 {
+            : i e - ( nt_get lst + k 1 ) 1
+            ? == ( nt_get kind k ) 6 { ( nt_set kind k ( __jrnl_line_kind p e ) ) } {}
+            ? == ( nt_get kind k ) 0 {
                 : ~ i q p
                 ~ & < q e ( __dce_ident_byte ( __fold_byte q ) ) { = q + q 1 }
                 ? & < q e == ( __fold_byte q ) 58 {
                     : i x * 3 ( __jrnl_map_at m cap p q )
-                    = . t x p
-                    = . t + x 1 q
-                    = . t + x 2 + k 1
+                    ( nt_set m x p )
+                    ( nt_set m + x 1 q )
+                    ( nt_set m + x 2 + k 1 )
                 } {}
             } {}
         } {}
@@ -164685,7 +164691,7 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
 // panic stood anywhere between its push and the END of the function: in a
 // handler, a value held across a call that cannot panic stayed registered
 // because a bounds-checked read came lines later, agora #283.)
-unsafe @ __jrnl_slot_elide i fi → v {
+@ __jrnl_slot_elide i fi → v {
     : i st ( nt_get g_dce_start fi )
     : i en ( nt_get g_dce_end fi )
     : s pp `  call void @nurl_journal_push_drop2(ptr `
@@ -164693,25 +164699,25 @@ unsafe @ __jrnl_slot_elide i fi → v {
     ? < ( ir_find st - en st pp ) 0 { ^ v } {}
     // Line starts: [k] line k's, [nl] one past the last line's end.
     : ~ i lcap + / - en st 32 2
-    : Buf lst_own @ Buf { # i ( nurl_alloc * lcap 8 ) }
+    : NTab lst_own @ NTab { ( nt_new lcap ) }
+    : i lst . lst_own h
     : ~ i nl 0
     : ~ i p st
     ~ < p en {
         ? >= + nl 1 lcap {
             = lcap * lcap 2
-            = . lst_own p # i ( nurl_realloc # s . lst_own p * lcap 8 )
+            ( nt_room lst lcap )
         } {}
-        ( nurl_poke # s . lst_own p nl p )
+        ( nt_set lst nl p )
         = p + ( __mp_eol p en ) 1
         = nl + nl 1
     }
-    ( nurl_poke # s . lst_own p nl p )
-    : *i lst # *i . lst_own p
+    ( nt_set lst nl p )
     // 1 a push, 2 a forget, 3 a branch, 4 a `ret` / `unreachable`, 5 a call
     // that may panic, 6 not looked at yet (only the lines a search reaches
     // are: __jrnl_line_kind)
-    : Buf kind_own @ Buf { # i ( nurl_zalloc * + nl 1 8 ) }
-    : *i kind # *i . kind_own p
+    : NTab kind_own @ NTab { ( nt_new + nl 1 ) }
+    : i kind . kind_own h
     : NTab sid_own @ NTab { ( nt_new + nl 1 ) }  // a push's or forget's slot number
     : i sid . sid_own h
     : NTab seen_own @ NTab { ( nt_new + nl 1 ) }  // the search that last reached a line, + 1
@@ -164724,7 +164730,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     : ~ i nid 0
     : ~ i k 0
     ~ < k nl {
-        = p . lst k
+        = p ( nt_get lst k )
         : ~ i kd 6
         // (`  c`: the start both share)
         ? ( __fold_at p `  c` 3 ) {
@@ -164735,37 +164741,37 @@ unsafe @ __jrnl_slot_elide i fi → v {
             ? ( __dce_ident_byte ( __fold_byte p ) ) { = nid + nid 1 } {}
         }
         ? < kd 6 { ( nt_set todo npf k ) = npf + npf 1 } {}
-        = . kind k kd
+        ( nt_set kind k kd )
         = k + k 1
     }
     // slot → its number (__jrnl_map_at), in the order the lines name them
     : ~ i scap 4
     ~ <= scap * 2 npf { = scap * scap 2 }
-    : Buf smap_own @ Buf { # i ( nurl_zalloc * scap 24 ) }
-    : *i smap # *i . smap_own p
+    : NTab smap_own @ NTab { ( nt_new * scap 3 ) }
+    : i smap . smap_own h
     : ~ i nslots 0
     : ~ i j 0
     ~ < j npf {
         = k ( nt_get todo j )
-        : i ss + . lst k ? == . kind k 1 41 42
-        : i e - . lst + k 1 1
+        : i ss + ( nt_get lst k ) ? == ( nt_get kind k ) 1 41 42
+        : i e - ( nt_get lst + k 1 ) 1
         : ~ i se ss
         ~ & < se e & != ( __fold_byte se ) 44 != ( __fold_byte se ) 41 { = se + se 1 }
-        : i x * 3 ( __jrnl_map_at . smap_own p scap ss se )
-        ? == 0 . smap + x 2 {
-            = . smap x ss
-            = . smap + x 1 se
+        : i x * 3 ( __jrnl_map_at smap scap ss se )
+        ? == 0 ( nt_get smap + x 2 ) {
+            ( nt_set smap x ss )
+            ( nt_set smap + x 1 se )
             = nslots + nslots 1
-            = . smap + x 2 nslots
+            ( nt_set smap + x 2 nslots )
         } {}
-        ( nt_set sid k - . smap + x 2 1 )
+        ( nt_set sid k - ( nt_get smap + x 2 ) 1 )
         = j + j 1
     }
     // label → its line, indexed when a search first follows a branch
     : ~ i bcap 4
     ~ <= bcap * 2 nid { = bcap * bcap 2 }
-    : Buf lmap_own @ Buf { # i ( nurl_zalloc * bcap 24 ) }
-    : *i lmap # *i . lmap_own p
+    : NTab lmap_own @ NTab { ( nt_new * bcap 3 ) }
+    : i lmap . lmap_own h
     : ~ b indexed F
     // Per slot: 1 while every push of it so far met no call that may panic,
     // 0 once one did.
@@ -164776,7 +164782,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     = k 0
     ~ < k nl {
         : i id ( nt_get sid k )
-        ? & & == . kind k 1 != 0 ( nt_get ok id ) ! & > k 1 ( __jrnl_push_none . lst - k 2 . lst - k 1 . lst k - . lst + k 1 1 ) {
+        ? & & == ( nt_get kind k ) 1 != 0 ( nt_get ok id ) ! & > k 1 ( __jrnl_push_none ( nt_get lst - k 2 ) ( nt_get lst - k 1 ) ( nt_get lst k ) - ( nt_get lst + k 1 ) 1 ) {
             // The search from this push: paths stop at the slot's own forget
             // or push, a ret or an unreachable; a call that may panic, a
             // switch whose arms go on to later lines, a path off the end, or
@@ -164793,13 +164799,13 @@ unsafe @ __jrnl_slot_elide i fi → v {
                     ? != ( nt_get seen i ) mark {
                         ( nt_set seen i mark )
                         = steps + steps 1
-                        ? == . kind i 6 { = . kind i ( __jrnl_line_kind . lst i - . lst + i 1 1 ) } {}
-                        : i kd . kind i
+                        ? == ( nt_get kind i ) 6 { ( nt_set kind i ( __jrnl_line_kind ( nt_get lst i ) - ( nt_get lst + i 1 ) 1 ) ) } {}
+                        : i kd ( nt_get kind i )
                         ? | > steps 4000 == kd 5 { = bad T } {
                             ? | & | == kd 1 == kd 2 == ( nt_get sid i ) id == kd 4 {} {
                                 ? == kd 3 {
-                                    : i lp . lst i
-                                    : i le - . lst + i 1 1
+                                    : i lp ( nt_get lst i )
+                                    : i le - ( nt_get lst + i 1 ) 1
                                     ? & < ( __fold_next lp le 91 ) le >= ( __fold_next lp le 93 ) le { = bad T } {
                                         : ~ i q lp
                                         ~ & ! bad < q le {
@@ -164809,10 +164815,10 @@ unsafe @ __jrnl_slot_elide i fi → v {
                                                 : ~ i ne ns
                                                 ~ & < ne le ( __dce_ident_byte ( __fold_byte ne ) ) { = ne + ne 1 }
                                                 ? ! indexed {
-                                                    ( __jrnl_index_labels . lmap_own p bcap . lst_own p . kind_own p nl )
+                                                    ( __jrnl_index_labels lmap bcap lst kind nl )
                                                     = indexed T
                                                 } {}
-                                                : i at - . lmap + * 3 ( __jrnl_map_at . lmap_own p bcap ns ne ) 2 1
+                                                : i at - ( nt_get lmap + * 3 ( __jrnl_map_at lmap bcap ns ne ) 2 ) 1
                                                 ? | < at 0 >= nt nl { = bad T } {
                                                     ( nt_set todo nt at )
                                                     = nt + nt 1
@@ -164843,15 +164849,15 @@ unsafe @ __jrnl_slot_elide i fi → v {
     : i has . has_own h
     = k 0
     ~ < k nl {
-        ? == . kind k 1 { ( nt_set has ( nt_get sid k ) 1 ) } {}
+        ? == ( nt_get kind k ) 1 { ( nt_set has ( nt_get sid k ) 1 ) } {}
         = k + k 1
     }
     = k 0
     ~ < k nl {
-        : i kd . kind k
+        : i kd ( nt_get kind k )
         ? & | == kd 1 == kd 2 & != 0 ( nt_get has ( nt_get sid k ) ) != 0 ( nt_get ok ( nt_get sid k ) ) {
-            ? == kd 1 { ( __jrnl_blank_jt_stores . lst k - . lst + k 1 1 ) } {}
-            ( __jrnl_blank_line . lst k - . lst + k 1 1 )
+            ? == kd 1 { ( __jrnl_blank_jt_stores ( nt_get lst k ) - ( nt_get lst + k 1 ) 1 ) } {}
+            ( __jrnl_blank_line ( nt_get lst k ) - ( nt_get lst + k 1 ) 1 )
         } {}
         = k + k 1
     }
@@ -166560,8 +166566,8 @@ unsafe @ __jrnl_slot_elide i fi → v {
 // (core/vec.nu)? It is called once in many pushes, and a push has to stay small
 // enough to be inlined: `internal`, with one push in the program, it would be
 // taken into that push whole. (LLVM gives a cold callee no such bonus.)
-@ __wp_cold s hd i n → b {
-    ^ | >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow__` 23 ) 0 >= ( nurl_memmem_range hd n `@__nurl_fn.__vec_grow_to__` 26 ) 0
+@ __wp_cold i at i n → b {
+    ^ | >= ( ir_find at n `@__nurl_fn.__vec_grow__` ) 0 >= ( ir_find at n `@__nurl_fn.__vec_grow_to__` ) 0
 }
 
 // A function so large (lines of IR), with a loop of its own, that is called and
@@ -166700,7 +166706,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     ^ ( nurl_str_cat3 ( ir_span st at ) ret ( ir_span + le 1 en ) )
 }
 
-unsafe @ __ir_write_function i st i en i part → v {
+@ __ir_write_function i st i en i part → v {
     // A mask of byte comparisons, as a number (__mask_ret).
     ? & > st 0 | == en g_mask_eq == en g_mask_lt { ( __ir_puts ( __mask_text st en ) part ) ^ v } {}
     // main, with the drops it ends with marked (__xd_main): the writer goes on
@@ -166728,7 +166734,7 @@ unsafe @ __ir_write_function i st i en i part → v {
     // module's, the module's offsets read from the function's start.
     ? & g_bsv_on ! g_bsv_in {
         : i fl - en st
-        : ( Slice u ) fv @ ( Slice u ) { # *u # s + g_dce_mod st fl }
+        : ( Slice u ) fv ( slice_window [u] ( ir_text ) st fl )
         ? ( __bsv_names fv 0 fl ) {
             : i m0 g_dce_mod
             : i ml0 g_dce_mod_len
@@ -166749,7 +166755,6 @@ unsafe @ __ir_write_function i st i en i part → v {
             } {}
         } {}
     } {}
-    : s ms # s + g_dce_mod st
     // A function with a `~` loop over a checked Vec access is written into
     // a buffer, as it would be written to the module, and from there with
     // its loops versioned (__rv_print, AGORA-1182).
@@ -166758,7 +166763,7 @@ unsafe @ __ir_write_function i st i en i part → v {
     ? & ! g_rv_cap | ( __rv_wanted st en ) ( __rv_leafish st en ) {
         // (A split part's replica is written from past its `define `:
         // __rv_print takes its first line for the header all the same.)
-        : b rep != 0 ( nurl_memmem_range ms ? < - en st 7 - en st 7 `define ` 7 )
+        : b rep != 0 ( ir_find st ? < - en st 7 - en st 7 `define ` )
         ( nurl_print_buf_start )
         = g_rv_cap T
         ( __ir_write_function st en part )
@@ -166769,18 +166774,17 @@ unsafe @ __ir_write_function i st i en i part → v {
     // A program function that may borrow a Vec or String in a loop
     // (AGORA-1165, __vctl_which): the header line is searched first, the
     // body only when the header names a handle.
-    : i hl ( nurl_memmem_range ms - en st `\n` 1 )
+    : i hl - ( __fold_next st en 10 ) st
     : ~ b vc F
-    ? & > hl 0 >= ( nurl_memmem_range ms hl `@__nurl_fn.` 11 ) 0 {
-        ? | >= ( nurl_memmem_range ms hl `%Vec__` 6 ) 0 >= ( nurl_memmem_range ms hl `%String ` 8 ) 0 {
-            ? < ( nurl_memmem_range ms hl `alwaysinline` 12 ) 0 {
-                : s bdy # s + g_dce_mod + st hl
+    ? & > hl 0 >= ( ir_find st hl `@__nurl_fn.` ) 0 {
+        ? | >= ( ir_find st hl `%Vec__` ) 0 >= ( ir_find st hl `%String ` ) 0 {
+            ? < ( ir_find st hl `alwaysinline` ) 0 {
                 : i bn - - en st hl
-                = vc | >= ( nurl_memmem_range bdy bn `\nloop_check_` 12 ) 0 >= ( nurl_memmem_range bdy bn `\nforeach_check_` 15 ) 0
+                = vc | >= ( ir_find + st hl bn `\nloop_check_` ) 0 >= ( ir_find + st hl bn `\nforeach_check_` ) 0
             } {}
         } {}
     } {}
-    : s attr ? | ! g_whole_on <= hl 0 `` ? ( __wp_cold ms hl ) ` cold` ? g_wp_apart ` noinline` ``
+    : s attr ? | ! g_whole_on <= hl 0 `` ? ( __wp_cold st hl ) ` cold` ? g_wp_apart ` noinline` ``
     : b same & == 0 g_sanitize_address == 0 ( nurl_str_len attr )  // the header stays as it is
     ? & same ! vc { ( __ir_fold_range st en part ) ^ v } {}
     : ( Slice u ) mp ( ir_text )
@@ -166849,33 +166853,22 @@ unsafe @ __ir_write_function i st i en i part → v {
 : ~ i g_tf_body 0  // i64[n]: offset of its body (past ` = type `)
 : ~ i g_tf_state 0  // i64[n]: 0 not yet written, 1 being written, 2 written
 : ~ i g_tf_map 0  // symtab: type name → k
-: ~ i g_tf_out 0  // the reordered module being built
-: ~ i g_tf_olen 0
 
 // Write type line `k` into the new module, after the types it names.
-unsafe @ __tf_emit i mp i k → v {
+@ __tf_emit ( Slice u ) m ( Vec u ) out i k → v {
     ? != 0 ( nt_get g_tf_state k ) { ^ v } {}
     ( nt_set g_tf_state k 1 )
-    : *u m # *u # s mp
     : i en ( nt_get g_tf_en k )
-    : ~ i p ( nt_get g_tf_body k )
+    : ~ i p ( _slice_index_byte m ( nt_get g_tf_body k ) en 37 )  // '%'
     ~ < p en {
-        ? != & # i . m p 255 37 { = p + p 1 } {  // '%'
-            : ~ i q + p 1
-            ~ & < q en ( __dce_ident_byte & # i . m q 255 ) { = q + q 1 }
-            ? > q + p 1 {
-                : u sv . m q
-                = . m q # u 0
-                : i dep ( nurl_sym_int g_tf_map # s + mp + p 1 )
-                = . m q sv
-                ? >= dep 0 { ( __tf_emit mp dep ) } {}
-            } {}
-            = p q
-        }
+        : ~ i q + p 1
+        ~ & < q en ( __dce_ident_byte ( slice_byte m q ) ) { = q + q 1 }
+        : i dep ( nurl_sym_int g_tf_map ( ir_span + p 1 q ) )
+        ? >= dep 0 { ( __tf_emit m out dep ) } {}
+        = p ( _slice_index_byte m q en 37 )
     }
-    : i st ( nt_get g_tf_st k )
-    ( memcpy # s + g_tf_out g_tf_olen # s + mp st - en st )
-    = g_tf_olen + g_tf_olen - en st
+    : ~ i c ( nt_get g_tf_st k )
+    ~ < c en { ( vec_push [u] out # u ( slice_byte m c ) ) = c + c 1 }
     ( nt_set g_tf_state k 2 )
 }
 
@@ -166885,76 +166878,63 @@ unsafe @ __tf_emit i mp i k → v {
 // alive beside the first through the emit — the compile's peak (agora #879).
 // Record the line [st, en) as type definition `k` when it is one; the
 // next k either way.
-unsafe @ __tf_record i mp i st i en i k → i {
-    : i eq ( nurl_memmem_range # s + mp st - en st ` = type ` 8 )
+@ __tf_record i st i en i k → i {
+    : i eq ( ir_find st - en st ` = type ` )
     ? < eq 0 { ^ k } {}
     ( nt_set g_tf_st k st )
     ( nt_set g_tf_en k en )
     ( nt_set g_tf_body k + + st eq 8 )
-    : *u m # *u # s mp
-    : i ne + st eq
-    : u sv . m ne
-    = . m ne # u 0
-    ( nurl_sym_def g_tf_map # s + mp + st 1 ( nurl_str_int k ) )
-    = . m ne sv
+    ( nurl_sym_def g_tf_map ( ir_span + st 1 + st eq ) ( nurl_str_int k ) )
     ^ + k 1
 }
 
 // The end of the line starting at `st` (just past its newline).
-unsafe @ __tf_eol i mp i mlen i st → i {
-    ? >= st mlen { ^ mlen } {}
-    : i nl # i ( memchr # *u + mp st 10 - mlen st )
-    ^ ? == nl 0 mlen + - nl mp 1
+@ __tf_eol i st → i {
+    : i nl ( __fold_next st g_dce_mod_len 10 )
+    ^ ? < nl g_dce_mod_len + nl 1 g_dce_mod_len
 }
 
 // The next `\n%` at or after `pos` (relative to it), or -1: a line
 // ending found by memchr, then its next byte — the module is megabytes,
 // and a two-byte memmem walks it byte by byte.
-unsafe @ __tf_next i mp i mlen i pos → i {
-    : *u m # *u # s mp
+@ __tf_next i pos → i {
     : ~ i p pos
-    ~ < p mlen {
-        : i nl # i ( memchr # *u + mp p 10 - mlen p )
-        ? == nl 0 { ^ -1 } {}
-        : i at - nl mp
-        ? & < + at 1 mlen == & # i . m + at 1 255 37 { ^ - at pos } {}
+    ~ < p g_dce_mod_len {
+        : i at ( __fold_next p g_dce_mod_len 10 )
+        ? == ( __fold_byte + at 1 ) 37 { ^ - at pos } {}
         = p + at 1
     }
     ^ -1
 }
 
-unsafe @ __types_first s mod i mlen → v {
-    : i mp # i mod
-    : *u m # *u mod
+@ __types_first → v {
+    : i mlen g_dce_mod_len
     // A type definition is a line that starts with `%` — an instruction
     // inside a body is indented, a global starts with `@`, and a newline
     // inside a string constant is escaped.
-    : b at0 & > mlen 0 == & # i . m 0 255 37
+    : b at0 == ( __fold_byte 0 ) 37
     : ~ i n ? at0 1 0
     // The start of every `%` line after a newline, kept from the one walk
     // over the module's lines that finds them.
     : ~ i lcap 256
-    : ~ i lst # i # s ( nurl_alloc * lcap 8 )
+    : NTab lst_own @ NTab { ( nt_new lcap ) }
+    : i lst . lst_own h
     : ~ i nl 0
     : ~ i pos 0
     ~ < pos mlen {
-        : i rel ( __tf_next mp mlen pos )
+        : i rel ( __tf_next pos )
         ? < rel 0 { = pos mlen } {
             ? >= nl lcap {
                 = lcap * lcap 2
-                : i grown # i # s ( nurl_alloc * lcap 8 )
-                ( memcpy # s grown # s lst * nl 8 )
-                ( nurl_free # s lst )
-                = lst grown
+                ( nt_room lst lcap )
             } {}
-            ( nurl_poke # s lst nl + + pos rel 1 )
+            ( nt_set lst nl + + pos rel 1 )
             = nl + nl 1
             = pos + + pos rel 2
         }
     }
     = n + n nl
     ? == n 0 {
-        ( nurl_free # s lst )
         ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) = g_rv_tyn 0 } {}
         ^
     } {}
@@ -166964,28 +166944,26 @@ unsafe @ __types_first s mod i mlen → v {
     = g_tf_state ( nt_new n )
     = g_tf_map ( nurl_sym_new )
     : ~ i k 0
-    ? at0 { = k ( __tf_record mp 0 ( __tf_eol mp mlen 0 ) k ) } {}
+    ? at0 { = k ( __tf_record 0 ( __tf_eol 0 ) k ) } {}
     : ~ i li 0
     ~ < li nl {
-        : i st ( nurl_peek # s lst li )
-        = k ( __tf_record mp st ( __tf_eol mp mlen st ) k )
+        : i st ( nt_get lst li )
+        = k ( __tf_record st ( __tf_eol st ) k )
         = li + li 1
     }
-    ( nurl_free # s lst )
     ? > k 0 {
         // The type lines, in their emission order (dependencies first),
-        // into a buffer of their own: each is emitted once (g_tf_state),
-        // so they come to `tl` bytes. A `Buf` releases it.
+        // into a Vec of their own: each is emitted once (g_tf_state),
+        // so they come to `tl` bytes.
         : ~ i tl 0
         : ~ i ti 0
         ~ < ti k { = tl + tl - ( nt_get g_tf_en ti ) ( nt_get g_tf_st ti ) = ti + ti 1 }
-        : Buf types_own @ Buf { # i ( nurl_alloc + tl 1 ) }
-        = g_tf_out . types_own p
-        = g_tf_olen 0
+        : ( Vec u ) types ( vec_with_cap [u] tl )
+        : ( Slice u ) m ( ir_text )
         = ti 0
-        ~ < ti k { ( __tf_emit mp ti ) = ti + ti 1 }
+        ~ < ti k { ( __tf_emit m types ti ) = ti + ti 1 }
         // A banner comment stays first.
-        : i head ? & > mlen 0 == & # i . m 0 255 59 ( __tf_eol mp mlen 0 ) 0
+        : i head ? == ( slice_byte m 0 ) 59 ( __tf_eol 0 ) 0
         // Then everything else, in its order, without the type lines:
         // each stretch between two type lines moves right, by the type
         // bytes before it, to end where the next one starts — so the
@@ -166999,16 +166977,16 @@ unsafe @ __types_first s mod i mlen → v {
             : i en ( nt_get g_tf_en ti )
             ? > from en {
                 = dend - dend - from en
-                ( nurl_memmove # s + mp dend # s + mp en - from en )
+                ( ir_move en dend - from en )
             } {}
             = from ( nt_get g_tf_st ti )
         }
         ? > from head {
             = dend - dend - from head
-            ( nurl_memmove # s + mp dend # s + mp head - from head )
+            ( ir_move head dend - from head )
         } {}
         // …and the type lines between the banner and the rest.
-        ( memcpy # s + mp head # s g_tf_out tl )
+        ( slice_copy [u] ( slice_window [u] m head tl ) ( slice_from_vec [u] types ) )
     } {}
     ( nt_free g_tf_st )
     ( nt_free g_tf_en )
@@ -167017,7 +166995,7 @@ unsafe @ __types_first s mod i mlen → v {
     // (The names stay for the loops the writer copies: __rv_is_type.)
     ? != 0 g_rv_tyn { ( nurl_sym_free g_rv_tyn ) } {}
     = g_rv_tyn g_tf_map
-    = g_tf_st 0 = g_tf_en 0 = g_tf_body 0 = g_tf_state 0 = g_tf_map 0 = g_tf_out 0
+    = g_tf_st 0 = g_tf_en 0 = g_tf_body 0 = g_tf_state 0 = g_tf_map 0
 }
 
 // Emit the collected module: everything that is not a function body,
@@ -167047,11 +167025,11 @@ unsafe @ __types_first s mod i mlen → v {
     // Every type definition goes first (see __types_first), in place:
     // the caller's module is not read again after it is emitted. A
     // module main readied has them there already (g_tf_done).
-    ? ! g_tf_done { ( __types_first mod0 mlen ) } {}
+    ? ! g_tf_done { = g_dce_mod # i mod0 = g_dce_mod_len mlen ( __types_first ) } {}
     ( __dce_emit_module mod0 mlen )
 }
 
-unsafe @ __dce_emit_module s mod i mlen → v {
+@ __dce_emit_module s mod i mlen → v {
     : i g_dce_keep_n ( nurl_str_len g_dce_keep )
     : ( Slice u ) g_dce_keep_p ( slice_of_str g_dce_keep )
     = g_dce_mod # i mod
@@ -167083,10 +167061,7 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     // __dce_scan walks every name it looks up, and __mp_callee (the
     // journal's panic graph, below) every callee's: one table read a byte
     // instead of __dce_ident_byte's range tests.
-    = g_dce_idb # i # s ( nurl_zalloc 256 )
-    : *u idb # *u # s g_dce_idb
-    : ~ i ib 0
-    ~ < ib 256 { ? ( __dce_ident_byte ib ) { = . idb ib # u 1 } {} = ib + ib 1 }
+    ( __idb_make )
     // The ownership flags are final by now; the writer folds them (see
     // __ir_fold_range). They live at module scope, between the bodies.
     // (Only a pass that writes the module wants them.)
@@ -167192,6 +167167,22 @@ unsafe @ __dce_emit_module s mod i mlen → v {
     ( dce_free )
 }
 
+// The table ir_ident reads, made (__idb_drop releases it).
+// SAFETY: 256 zeroed bytes, one written for each value of a byte.
+unsafe @ __idb_make → v {
+    ( __idb_drop )
+    : *u idb # *u ( nurl_zalloc 256 )
+    : ~ i ib 0
+    ~ < ib 256 { ? ( __dce_ident_byte ib ) { = . idb ib # u 1 } {} = ib + ib 1 }
+    = g_dce_idb # i idb
+}
+
+// SAFETY: g_dce_idb is 0 or __idb_make's block, and 0 once it is released.
+unsafe @ __idb_drop → v {
+    ? != 0 g_dce_idb { ( nurl_free # s g_dce_idb ) } {}
+    = g_dce_idb 0
+}
+
 // The reports a `unw` row's walk parked (bck_emit_error, `unwrefill`): a
 // field a sink took, given a value again by the statement's own call
 // (`= . h buf ( make )`), is empty while that call runs. Reported where the
@@ -167242,12 +167233,12 @@ unsafe @ __dce_emit_module s mod i mlen → v {
 // The four index arrays live in `: ~ i` globals as integer casts, which
 // a leak scanner cannot see through — release them explicitly, the same
 // contract main's exit-time table frees follow.
-unsafe @ dce_free → v {
+@ dce_free → v {
     ( nt_free g_dce_start )
     ( nt_free g_dce_end )
     ( nt_free g_dce_live )
     ( nt_free g_dce_at ) = g_dce_at 0
-    ( nurl_free # s g_dce_idb ) = g_dce_idb 0
+    ( __idb_drop )
     ( nt_free g_dce_queue )
     ( nurl_sym_free g_dce_map )
     ? != g_fold_flags 0 { ( nurl_sym_free g_fold_flags ) = g_fold_flags 0 } {}
@@ -167330,15 +167321,20 @@ unsafe @ dce_free → v {
 // means every part, `g_split_n + 1` means no part has claimed it yet.
 
 // Write module bytes [from, to) to the part being built.
+// SAFETY: the range is held inside the module text (see ir_*), and g_split_fh
+// is the open file __sp_open left there or 0, where nothing is written.
 unsafe @ __sp_write i from i to → v {
-    ? | | >= from to < from 0 > to g_dce_mod_len { ^ v } {}
+    ? | | | == g_split_fh 0 >= from to < from 0 > to g_dce_mod_len { ^ v } {}
     : *u mp # *u # s g_dce_mod
     : i wrote ( fwrite # s + # i mp from 1 - to from # s g_split_fh )
     ? != wrote - to from { = g_split_werr T } {}
 }
 
 // Write a literal to the part being built.
+// SAFETY: g_split_fh is the open file __sp_open left there or 0, where
+// nothing is written.
 unsafe @ __sp_puts s t → v {
+    ? == g_split_fh 0 { ^ } {}
     : i32 r ( fputs t # s g_split_fh )
     ? < r # i32 0 { = g_split_werr T } {}
 }
@@ -167636,6 +167632,8 @@ unsafe @ __sp_puts s t → v {
 }
 
 // Open <prefix>.<k>.ll as the part being written.
+// SAFETY: a null from fopen ends the compile here, so g_split_fh takes only
+// an open file, which __sp_close closes.
 unsafe @ __sp_open i k → v {
     : s suffix ( nurl_str_cat3 `.` ( nurl_str_int k ) `.ll` )
     : s nm ( nurl_str_cat g_split_out suffix )
@@ -167652,7 +167650,10 @@ unsafe @ __sp_open i k → v {
 // an error, never a short part: a truncated part can still be a valid
 // module — an empty one is — and the build then failed only at link
 // time, naming whatever symbol the lost text defined (agora #101).
+// SAFETY: the file is closed once: g_split_fh is __sp_open's open file or 0,
+// and 0 from here on.
 unsafe @ __sp_close → v {
+    ? == g_split_fh 0 { ^ } {}
     : i32 closed ( fclose # s g_split_fh )
     = g_split_fh 0
     ? | g_split_werr != closed # i32 0 {
@@ -168504,7 +168505,18 @@ unsafe @ __sp_close → v {
     ? != 0 g_unsafe_seen { ( nurl_sym_free g_unsafe_seen ) = g_unsafe_seen 0 } {}
 }
 
-unsafe @ main → i {
+// SAFETY: a number the runtime was built with; it is handed nothing.
+unsafe @ __host_arch → i { ^ ( nurl_host_arch ) }
+
+// SAFETY: it sets a mode of the two standard streams; it is handed nothing.
+unsafe @ __stdio_binary → v { ( nurl_stdio_binary ) }
+
+// Is everything printed written?
+// SAFETY: a null asks fflush for every open stream, and it reads no other
+// memory of this program's.
+unsafe @ __stdout_done → b { ^ == ( fflush # *u 0 ) # i32 0 }
+
+@ main → i {
     : ~ i compile_error 0
     // CLI: `nurlc [--g] [--debug-no-borrowck] <file.nu>`. Optional flags in
     // any order; the lone non-flag argument is the source path.
@@ -168527,9 +168539,9 @@ unsafe @ main → i {
     // the ARMv8 Cryptographic Extension instead. `--target=` names the
     // architecture of a cross build, `--cpu-dispatch` x86-64. A wasm
     // nurlc keeps the native default (nurl_host_arch, runtime_core.c).
-    : i __host_arch ( nurl_host_arch )
-    ? == __host_arch 0 { = g_cpu_dispatch 0 = g_crypto_target 0 = g_target_x86 0 } {}
-    ? == __host_arch 2 { = g_cpu_dispatch 0 = g_crypto_target 2 = g_target_x86 0 } {}
+    : i host ( __host_arch )
+    ? == host 0 { = g_cpu_dispatch 0 = g_crypto_target 0 = g_target_x86 0 } {}
+    ? == host 2 { = g_cpu_dispatch 0 = g_crypto_target 2 = g_target_x86 0 } {}
     ~ < ai ( nurl_argc ) {
         : s a ( nurl_argv ai )
         ? options_done { = path a = path_count + path_count 1 = ai + ai 1 continue } {}
@@ -168671,7 +168683,7 @@ unsafe @ main → i {
     // records and their lengths, the core IR, the LLVM IR and the unsafe
     // report, each hashed): they go out as written on every platform, a
     // `\n` as one byte where Windows' C runtime would write two (AGORA-1031).
-    ? | | != g_list_sources 0 != g_core_on 0 != g_unsafe_report 0 { ( nurl_stdio_binary ) } {}
+    ? | | != g_list_sources 0 != g_core_on 0 != g_unsafe_report 0 { ( __stdio_binary ) } {}
     // (the engine's own output is of the plain IR; beside values it runs for
     // the `sum` lines alone, __core_plain_words)
     ? & & != 0 g_core_vals != 0 g_eng_on == 0 g_eng_quiet {
@@ -168916,7 +168928,7 @@ unsafe @ main → i {
     ? | check_only != compile_error 0 {
         // The fused walk has completed every semantic check. Discard its
         // buffered IR without copying, indexing, printing or splitting it.
-        ? ! __unw_ask { ( nurl_print_buf_unwind ) } {}
+        ? ! __unw_ask { ( __print_unwind ) } {}
         ? != 0 g_core_on { ? != 0 g_eng_decide { = g_eng_on 0 } {} ( core_flush syms ) } {}
     } {
         ? ! __unw_ask { ( flush_simd_deferred ) = __mod ( nurl_print_buf_stop ) } {}
@@ -168926,10 +168938,10 @@ unsafe @ main → i {
         // that keep their aggregates read (__bsv_prepare): each function
         // naming one is rewritten through memory as it is written.
         : i __ml ( strlen __mod )
-        ( __types_first __mod __ml )
-        = g_tf_done T
         = g_dce_mod # i __mod
         = g_dce_mod_len __ml
+        ( __types_first )
+        = g_tf_done T
         ( __bsv_prepare __mod __ml )
         = g_dce_mod 0
         = g_dce_mod_len 0
@@ -168947,7 +168959,7 @@ unsafe @ main → i {
     // short (a full disk under `> out.ll`): a truncated module can still
     // parse, and the build then failed only at link time, naming a symbol
     // the lost text defined (agora #101).
-    ? & == compile_error 0 != ( fflush # *u 0 ) # i32 0 {
+    ? & == compile_error 0 ! ( __stdout_done ) {
         ( nurl_eprintln `nurlc: cannot write the output — the write failed (is the disk full?)` )
         = compile_error 2
     } {}
