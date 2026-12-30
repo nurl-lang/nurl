@@ -14,6 +14,8 @@ unsafe & `libc` @ getsockopt i fd i level i name *u val *u len → i
 
 // TCP_NODELAY on the socket behind a NURL connection handle: 1, 0, or -1
 // when getsockopt fails.
+// SAFETY: getsockopt writes at most the 4 bytes `len` says into the 4 of
+// `val`; both Vecs stand for the call. No library function reads the option.
 unsafe @ nodelay_of TcpConn c → i {
     : i fd ( nurl_tcp_get_fd ( tcp_conn_fd c ) )
     : ( Vec u ) val ( vec_zeroed [u] 4 )
