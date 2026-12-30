@@ -1,9 +1,9 @@
 // (AGORA-1970) A function whose result is its caller's on some calls and lent on others
 // says which at each return (`@__nurl_hown_pub`). `pick` hands back a text of its own or a
 // field of its parameter, `whole` one or its parameter, `kept` its parameter or what it was
-// given in its place, which its drop flag tells, and the library's `vec_get` an element in
-// an option, or none. selftest.sh turns each answer round, leaves it out, and gives it
-// under another key.
+// given in its place, which its drop flag tells, `both` two of its own or one of its
+// parameter's twice, and the library's `vec_get` an element in an option, or none.
+// selftest.sh turns each answer round, leaves it out, and gives it under another key.
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -31,6 +31,13 @@ $ `stdlib/core/vec.nu`
     ^ @ ?String { T . r name }
 }
 
+: Two { String a String b }
+
+@ both Row r b own → Two {
+    ? own { ^ @ Two { ( string_from `one` ) ( string_from `two` ) } } {}
+    ^ @ Two { . r name . r name }
+}
+
 @ len String s → i { ^ ( string_len s ) }
 
 @ main → i {
@@ -45,6 +52,8 @@ $ `stdlib/core/vec.nu`
         : String c ( whole . r name own )
         ( nurl_println_int + + ( len a ) ( len b ) ( len c ) )
         ?? ( vec_get [String] v n ) { T e → { ( nurl_println_int ( len e ) ) } F → { ( nurl_println_int 0 ) } }
+        : Two w ( both r own )
+        ( nurl_println_int + ( len . w a ) ( len . w b ) )
         ?? ( held r own ) { T e → { ( nurl_println_int ( len e ) ) } F → {} }
         = own T
         = n + n 1

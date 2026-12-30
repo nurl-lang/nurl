@@ -10925,6 +10925,8 @@ $ `tv_init.nu`
                         : s rr ( string_data . mr val_reg )
                         // (AGORA-1970: a result made around a value the function borrows)
                         : i alp - ( ll_map_get agg_lent rr ) 1
+                        // (a value of the function's own beside it would be nobody's)
+                        ? & >= alp 0 ( ll_map_has lit_fresh rr ) { ^ ( __tv_res_unsup fname `a result said to be lent with a value of the function's own in it` ) } {}
                         ? >= alp 0 {
                             : ~ i alq -1
                             : ~ i pj 0

@@ -242,7 +242,7 @@ $ `tv_own.nu`
     }
     // a return that no answer comes to: what its caller is told is what some call before said
     ? ! ( __tws_joins f free out ) { ^ ( __tws_no `an answer about who owns the result that is computed` ) } {}
-    : LlFn g @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread ( __tws_reached out ) ( vec_clone [String] . f slots ) }
+    : LlFn g @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread ( __tws_reached out free ) ( vec_clone [String] . f slots ) }
     ? & ! mute ( __tws_silent g ) { ^ ( __tws_no `a return that says nothing of who owns the result` ) } {}
     ^ @ TwsFn { ? unnamed 3 1 @ ?LlFn { T g } `an answer about who owns the result that the core IR does not name` }
 }
@@ -336,8 +336,9 @@ $ `tv_own.nu`
     ^ & made == loads 1
 }
 
-// The blocks some path leads to from the first.
-@ __tws_reached ( Vec LlBlock ) bs → ( Vec LlBlock ) {
+// The blocks some path leads to from the first; and of a function that is not `free`
+// (tws_told) those too that call or ask something, which is counted.
+@ __tws_reached ( Vec LlBlock ) bs b free → ( Vec LlBlock ) {
     : i n ( vec_len [LlBlock] bs )
     : ( HashMap String i ) ix ( map_new [String i] )
     : ~ i k 0
@@ -358,8 +359,19 @@ $ `tv_own.nu`
     }
     : ( Vec LlBlock ) out ( vec_new [LlBlock] )
     = k 0
-    ~ < k n { ? == 1 ( vec_at [i] seen k ) { ( vec_push [LlBlock] out ( vec_at [LlBlock] bs k ) ) } {} = k + k 1 }
+    ~ < k n { ? | == 1 ( vec_at [i] seen k ) & ! free ( __tws_counted ( vec_at [LlBlock] bs k ) ) { ( vec_push [LlBlock] out ( vec_at [LlBlock] bs k ) ) } {} = k + k 1 }
     ^ out
+}
+
+// Does `b` call something, or go one of two ways?
+@ __tws_counted LlBlock b → b {
+    : ~ i j 0
+    ~ < j ( vec_len [String] . b lines ) {
+        : s l ( string_data ( vec_at [String] . b lines j ) )
+        ? | >= ( nurl_str_find l `call ` ) 0 >= ( nurl_str_find l `br i1 ` ) 0 { ^ T } {}
+        = j + j 1
+    }
+    ^ F
 }
 
 // The answer written before line `at` of block `b`, which returns: 0 lent, 1 the caller's

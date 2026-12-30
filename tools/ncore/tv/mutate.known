@@ -108,6 +108,7 @@ callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => ca
 # What a function that says who owns its result (AGORA-1970) puts into its answer first: each
 # way out puts its own there.
 del __nurl_fn.held | store i1 true, ptr %r1 =>
+del __nurl_fn.both | store i1 true, ptr %r1 =>
 del __nurl_fn.kept | store i1 true, ptr %r1 =>
 del __nurl_fn.pick | store i1 true, ptr %r1 =>
 del __nurl_fn.vec_get__String | store i1 true, ptr %r1 =>
