@@ -10,6 +10,8 @@
 //
 //   ( wav_read path )                  → !Wav String      f32 samples, interleaved
 //   ( wav_parse bytes )                → !Wav String      the same, from bytes in hand
+//   ( wav_open path )                  → !WavFile String  …or a piece at a time:
+//   ( wav_next f n )                   → !( Vec f ) String   the next n of each channel
 //   ( wav_mono w )                     → ( Vec f )        the channels averaged
 //   ( wav_encode samples rate ch )     → ( Vec u )        16-bit PCM file bytes
 //   ( wav_write path samples rate ch ) → !v String        16-bit PCM
@@ -187,30 +189,41 @@ $ `stdlib/core/slice.nu`
         ? & == 1 % sz 2 < . c off n { = . c off + . c off 1 } {}
     }
     ? . c fail { ^ ( __wav_err `wav: truncated chunk header` ) } {}
-    ? < fmt 0 { ^ ( __wav_err `wav: no fmt chunk` ) } {}
-    ? < data_off 0 { ^ ( __wav_err `wav: no data chunk` ) } {}
-    ? | < ch 1 > ch 64 { ^ ( __wav_err `wav: channel count out of range` ) } {}
-    ? | < rate 1 > rate 4000000 { ^ ( __wav_err `wav: sample rate out of range` ) } {}
-    ? & != fmt WAV_PCM != fmt WAV_FLOAT {
-        ^ ( __wav_err `wav: not PCM or IEEE-float (compressed WAV is not supported)` )
-    } {}
-    : i bps / bits 8
-    ? | | == bps 0 > bps 8 != 0 % bits 8 {
-        ^ ( __wav_err `wav: unsupported bit depth` )
-    } {}
-    ? & == fmt WAV_FLOAT & != bits 32 != bits 64 {
-        ^ ( __wav_err `wav: float WAV must be 32- or 64-bit` )
-    } {}
+    : WavForm form @ WavForm { fmt ch rate bits data_off data_len }
+    : s wrong ( __wav_wrong form )
+    ? != 0 ( nurl_str_len wrong ) { ^ ( __wav_err wrong ) } {}
+    : i count * ch / data_len * / bits 8 ch
+    : ( Vec f ) out ( vec_with_cap [f] count )
+    ( __wav_samples data data_off count form out )
+    ^ @ !Wav String { T @ Wav { out ch rate bits } }
+}
 
-    : i frame * bps ch
-    : i nframes / data_len frame
-    : ( Vec f ) out ( vec_with_cap [f] * nframes ch )
+// What a file says of its samples, and where they are.
+: WavForm { i fmt i channels i rate i bits i at i len }
+
+// Why such a file is not read; empty when it is.
+@ __wav_wrong WavForm w → s {
+    ? < . w fmt 0 { ^ `wav: no fmt chunk` } {}
+    ? < . w at 0 { ^ `wav: no data chunk` } {}
+    ? | < . w channels 1 > . w channels 64 { ^ `wav: channel count out of range` } {}
+    ? | < . w rate 1 > . w rate 4000000 { ^ `wav: sample rate out of range` } {}
+    ? & != . w fmt WAV_PCM != . w fmt WAV_FLOAT { ^ `wav: not PCM or IEEE-float (compressed WAV is not supported)` } {}
+    : i bps / . w bits 8
+    ? | | == bps 0 > bps 8 != 0 % . w bits 8 { ^ `wav: unsupported bit depth` } {}
+    ? & == . w fmt WAV_FLOAT & != . w bits 32 != . w bits 64 { ^ `wav: float WAV must be 32- or 64-bit` } {}
+    ^ ``
+}
+
+// `count` samples from byte `at` of `data` on, to the end of `out`.
+@ __wav_samples ( Vec u ) data i at i count WavForm w ( Vec f ) out → v {
+    : i bits . w bits
+    : i bps / bits 8
     : f scale ? == bits 8 128.0 ? == bits 16 32768.0 ? == bits 24 8388608.0 2147483648.0
     : ~ i k 0
-    ~ < k * nframes ch {
-        : i off + data_off * k bps
+    ~ < k count {
+        : i off + at * k bps
         : ~ f v 0.0
-        ? == fmt WAV_FLOAT {
+        ? == . w fmt WAV_FLOAT {
             ? == bits 32 {
                 : i b32 ( __wav_uint data off 4 )
                 = v # f ( bits_to_f32 b32 )
@@ -228,7 +241,84 @@ $ `stdlib/core/slice.nu`
         ( vec_push [f] out v )
         = k + k 1
     }
-    ^ @ !Wav String { T @ Wav { out ch rate bits } }
+}
+
+// ── A piece at a time ───────────────────────────────────────────────
+
+// A WAV file that is read as it is needed, however long it is.
+: WavFile {
+    File file
+    i channels
+    i rate
+    i frames  // samples of each channel
+    i next  // the first one not read yet
+    WavForm form
+}
+
+@ __wav_file_err s msg → !WavFile String { ^ @ !WavFile String { F ( string_from msg ) } }
+
+@ __wav_at File file i off i n → ( Vec u ) { ^ ?? ( file_read_at file off n ) { T d → d F _ → ( vec_new [u] ) } }
+
+@ wav_open s path → !WavFile String {
+    ?? ( file_size path ) {
+        F _ → { : String m ( string_from `wav: cannot read ` ) ( string_push_str m path ) ^ @ !WavFile String { F m } }
+        T size → {
+            ?? ( file_open path ) {
+                F _ → { : String m ( string_from `wav: cannot read ` ) ( string_push_str m path ) ^ @ !WavFile String { F m } }
+                T file → { ^ ( __wav_open file size ) }
+            }
+        }
+    }
+}
+
+@ __wav_open File file i size → !WavFile String {
+    : ( Vec u ) head ( __wav_at file 0 12 )
+    : ~ WCur h @ WCur { head ( vec_len [u] head ) 0 F }
+    ? != ( __wc_tag h ) ( __tag `RIFF` ) { ^ ( __wav_file_err `wav: not a RIFF file` ) } {}
+    : i _riff_size ( __wc_u32 h )
+    ? != ( __wc_tag h ) ( __tag `WAVE` ) { ^ ( __wav_file_err `wav: RIFF file is not WAVE` ) } {}
+    : ~ WavForm w @ WavForm { -1 0 0 0 -1 0 }
+    : ~ i at 12
+    ~ <= + at 8 size {
+        : ( Vec u ) chunk ( __wav_at file at 8 )
+        : ~ WCur c @ WCur { chunk ( vec_len [u] chunk ) 0 F }
+        : i tag ( __wc_tag c )
+        : i sz ( __wc_u32 c )
+        ? | . c fail > sz - - size at 8 { ^ ( __wav_file_err `wav: a chunk claims more bytes than the file holds` ) } {}
+        ? == tag ( __tag `fmt ` ) {
+            ? < sz 16 { ^ ( __wav_file_err `wav: fmt chunk is too short` ) } {}
+            : ( Vec u ) said ( __wav_at file + at 8 ? < sz 40 sz 40 )
+            : ~ WCur f @ WCur { said ( vec_len [u] said ) 0 F }
+            = . w fmt ( __wc_u16 f )
+            = . w channels ( __wc_u16 f )
+            = . w rate ( __wc_u32 f )
+            : i _rest ( __wc_u32 f )
+            : i _align ( __wc_u16 f )
+            = . w bits ( __wc_u16 f )
+            ? & == . w fmt WAV_EXTENSIBLE >= sz 40 { = . f off 24 = . w fmt ( __wc_u16 f ) } {}
+        } {}
+        ? == tag ( __tag `data` ) { = . w at + at 8 = . w len sz } {}
+        // (an odd size carries a byte more)
+        = at + + at 8 + sz & sz 1
+    }
+    : s wrong ( __wav_wrong w )
+    ? != 0 ( nurl_str_len wrong ) { ^ ( __wav_file_err wrong ) } {}
+    ^ @ !WavFile String { T @ WavFile { file . w channels . w rate / . w len * / . w bits 8 . w channels 0 w } }
+}
+
+// The next `n` samples of each channel, interleaved; fewer at the end, none
+// after it.
+@ wav_next inout WavFile w i n → !( Vec f ) String {
+    : i left - . w frames . w next
+    : i count ? < n 0 0 ? < left n left n
+    : ( Vec f ) out ( vec_with_cap [f] * count . w channels )
+    ? == count 0 { ^ @ !( Vec f ) String { T out } } {}
+    : i frame * / . . w form bits 8 . w channels
+    : ( Vec u ) data ( __wav_at . w file + . . w form at * . w next frame * count frame )
+    ? < ( vec_len [u] data ) * count frame { ^ @ !( Vec f ) String { F ( string_from `wav: the file cannot be read to its end` ) } } {}
+    ( __wav_samples data 0 * count . w channels . w form out )
+    = . w next + . w next count
+    ^ @ !( Vec f ) String { T out }
 }
 
 // Unsigned little-endian read of `bytes` bytes (for the float bit patterns).

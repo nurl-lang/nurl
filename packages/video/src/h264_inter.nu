@@ -66,9 +66,9 @@ simd @ _h4_copy ( Slice u ) s i at i stride ( Slice u ) d i to i step i w i h �
 // where the plane ends sooner, they build the block in a buffer. Rows go by
 // fours, but for the two of the smallest block of chroma.
 
-inline @ __hm_wide v128 x → v128 { ^ ( nurl_v128_unpacklo8 x ( nurl_v128_zero ) ) }
+inline @ _h4_wide v128 x → v128 { ^ ( nurl_v128_unpacklo8 x ( nurl_v128_zero ) ) }
 
-inline @ __hm_wides V128x4 x → V128x4 { ^ @ V128x4 { ( __hm_wide . x a ) ( __hm_wide . x b ) ( __hm_wide . x c ) ( __hm_wide . x d ) } }
+inline @ __hm_wides V128x4 x → V128x4 { ^ @ V128x4 { ( _h4_wide . x a ) ( _h4_wide . x b ) ( _h4_wide . x c ) ( _h4_wide . x d ) } }
 
 inline @ __hm_means V128x4 x V128x4 y → V128x4 {
     ^ @ V128x4 { ( nurl_v128_avg8u . x a . y a ) ( nurl_v128_avg8u . x b . y b ) ( nurl_v128_avg8u . x c . y c ) ( nurl_v128_avg8u . x d . y d ) }
@@ -85,7 +85,7 @@ inline @ __hm_out ( Slice u ) d i at i step i w b blend V128x4 x → v {
 }
 
 // 1 -5 20 20 -5 1 on six registers of 16-bit lanes.
-inline @ __hm_six v128 a v128 b v128 c v128 d v128 e v128 f → v128 {
+inline @ _h4_six v128 a v128 b v128 c v128 d v128 e v128 f → v128 {
     : v128 t ( nurl_v128_sub16 ( nurl_v128_shl16 ( nurl_v128_add16 c d ) 2 ) ( nurl_v128_add16 b e ) )
     ^ ( nurl_v128_add16 ( nurl_v128_add16 a f ) ( nurl_v128_add16 t ( nurl_v128_shl16 t 2 ) ) )
 }
@@ -93,8 +93,8 @@ inline @ __hm_six v128 a v128 b v128 c v128 d v128 e v128 f → v128 {
 // That sum for eight samples of one row, half a sample to the right.
 inline @ __hm_row ( Slice u ) s i at → v128 {
     : ( Slice u ) r ( slice_window [u] s - at 2 13 )
-    ^ ( __hm_six ( __hm_wide ( slice_v128_low8 r 0 ) ) ( __hm_wide ( slice_v128_low8 r 1 ) ) ( __hm_wide ( slice_v128_low8 r 2 ) )
-    ( __hm_wide ( slice_v128_low8 r 3 ) ) ( __hm_wide ( slice_v128_low8 r 4 ) ) ( __hm_wide ( slice_v128_low8 r 5 ) ) )
+    ^ ( _h4_six ( _h4_wide ( slice_v128_low8 r 0 ) ) ( _h4_wide ( slice_v128_low8 r 1 ) ) ( _h4_wide ( slice_v128_low8 r 2 ) )
+    ( _h4_wide ( slice_v128_low8 r 3 ) ) ( _h4_wide ( slice_v128_low8 r 4 ) ) ( _h4_wide ( slice_v128_low8 r 5 ) ) )
 }
 
 inline @ __hm_four ( Slice u ) s i at i stride → V128x4 {
@@ -102,12 +102,12 @@ inline @ __hm_four ( Slice u ) s i at i stride → V128x4 {
 }
 
 // The sum of one filter as samples: over 32, rounded, held to a byte.
-inline @ __hm_round v128 sum → v128 {
+inline @ _h4_round v128 sum → v128 {
     : v128 x ( nurl_v128_sra16 ( nurl_v128_add16 sum ( nurl_v128_bcast16 16 ) ) 5 )
     ^ ( nurl_v128_packus16 x x )
 }
 
-inline @ __hm_rounds V128x4 x → V128x4 { ^ @ V128x4 { ( __hm_round . x a ) ( __hm_round . x b ) ( __hm_round . x c ) ( __hm_round . x d ) } }
+inline @ _h4_rounds V128x4 x → V128x4 { ^ @ V128x4 { ( _h4_round . x a ) ( _h4_round . x b ) ( _h4_round . x c ) ( _h4_round . x d ) } }
 
 // The five rows of 16-bit lanes above the next four, which a filter down a
 // column has at hand.
@@ -115,7 +115,7 @@ inline @ __hm_rounds V128x4 x → V128x4 { ^ @ V128x4 { ( __hm_round . x a ) ( _
 
 inline @ __hm_five ( Slice u ) s i at i stride → H4Five {
     : V128x4 x ( __hm_wides ( slice_v128x4_low8 s - at * 2 stride stride ) )
-    ^ @ H4Five { . x a . x b . x c . x d ( __hm_wide ( slice_v128_low8 s + at * 2 stride ) ) }
+    ^ @ H4Five { . x a . x b . x c . x d ( _h4_wide ( slice_v128_low8 s + at * 2 stride ) ) }
 }
 
 inline @ __hm_next H4Five f V128x4 g → H4Five { ^ @ H4Five { . f e . g a . g b . g c . g d } }
@@ -123,10 +123,10 @@ inline @ __hm_next H4Five f V128x4 g → H4Five { ^ @ H4Five { . f e . g a . g b
 // Those sums half a sample down, four rows of them.
 inline @ __hm_sums H4Five f V128x4 g → V128x4 {
     ^ @ V128x4 {
-        ( __hm_six . f a . f b . f c . f d . f e . g a )
-        ( __hm_six . f b . f c . f d . f e . g a . g b )
-        ( __hm_six . f c . f d . f e . g a . g b . g c )
-        ( __hm_six . f d . f e . g a . g b . g c . g d )
+        ( _h4_six . f a . f b . f c . f d . f e . g a )
+        ( _h4_six . f b . f c . f d . f e . g a . g b )
+        ( _h4_six . f c . f d . f e . g a . g b . g c )
+        ( _h4_six . f d . f e . g a . g b . g c . g d )
     }
 }
 
@@ -154,7 +154,7 @@ simd @ __hm_across ( Slice u ) s i at i stride i near ( Slice u ) d i to i step 
     : ~ i y 0
     ~ < y h {
         : i from + at * y stride
-        : V128x4 x ( __hm_rounds ( __hm_four s from stride ) )
+        : V128x4 x ( _h4_rounds ( __hm_four s from stride ) )
         ( __hm_out d + to * y step step w blend ? < near 0 x ( __hm_means x ( slice_v128x4_low8 s + from near stride ) ) )
         = y + y 4
     }
@@ -167,7 +167,7 @@ simd @ __hm_down ( Slice u ) s i at i stride i near ( Slice u ) d i to i step i 
     ~ < y h {
         : i from + at * y stride
         : V128x4 g ( __hm_wides ( slice_v128x4_low8 s + from * 3 stride stride ) )
-        : V128x4 x ( __hm_rounds ( __hm_sums f g ) )
+        : V128x4 x ( _h4_rounds ( __hm_sums f g ) )
         ( __hm_out d + to * y step step w blend ? < near 0 x ( __hm_means x ( slice_v128x4_low8 s + from near stride ) ) )
         = f ( __hm_next f g )
         = y + y 4
@@ -181,8 +181,8 @@ simd @ __hm_corner ( Slice u ) s i at i row i stride ( Slice u ) d i to i step i
     : ~ i y 0
     ~ < y h {
         : V128x4 g ( __hm_wides ( slice_v128x4_low8 s + at * + y 3 stride stride ) )
-        : V128x4 x ( __hm_rounds ( __hm_sums f g ) )
-        ( __hm_out d + to * y step step w blend ( __hm_means x ( __hm_rounds ( __hm_four s + row * y stride stride ) ) ) )
+        : V128x4 x ( _h4_rounds ( __hm_sums f g ) )
+        ( __hm_out d + to * y step step w blend ( __hm_means x ( _h4_rounds ( __hm_four s + row * y stride stride ) ) ) )
         = f ( __hm_next f g )
         = y + y 4
     }
@@ -197,7 +197,7 @@ inline @ __hm_deep v128 ab v128 c → v128 {
 
 // Eight of them from the sums of six rows; each sum of two rows still fits 16
 // bits.
-inline @ __hm_both v128 a v128 b v128 c v128 d v128 e v128 f → v128 {
+inline @ _h4_both v128 a v128 b v128 c v128 d v128 e v128 f → v128 {
     : v128 half ( nurl_v128_bcast16 512 )
     : v128 af ( nurl_v128_add16 a f )
     : v128 be ( nurl_v128_add16 b e )
@@ -218,13 +218,13 @@ simd @ __hm_middle ( Slice u ) s i at i stride i side ( Slice u ) d i to i step 
     ~ < y h {
         : V128x4 g ( __hm_four s + at * + y 3 stride stride )
         : V128x4 x @ V128x4 {
-            ( __hm_both . f a . f b . f c . f d . f e . g a )
-            ( __hm_both . f b . f c . f d . f e . g a . g b )
-            ( __hm_both . f c . f d . f e . g a . g b . g c )
-            ( __hm_both . f d . f e . g a . g b . g c . g d )
+            ( _h4_both . f a . f b . f c . f d . f e . g a )
+            ( _h4_both . f b . f c . f d . f e . g a . g b )
+            ( _h4_both . f c . f d . f e . g a . g b . g c )
+            ( _h4_both . f d . f e . g a . g b . g c . g d )
         }
         : V128x4 near ? == side 1 @ V128x4 { . f c . f d . f e . g a } @ V128x4 { . f d . f e . g a . g b }
-        ( __hm_out d + to * y step step w blend ? == side 0 x ( __hm_means x ( __hm_rounds near ) ) )
+        ( __hm_out d + to * y step step w blend ? == side 0 x ( __hm_means x ( _h4_rounds near ) ) )
         = f ( __hm_next f g )
         = y + y 4
     }
@@ -282,7 +282,7 @@ simd @ __hm_middle ( Slice u ) s i at i stride i side ( Slice u ) d i to i step 
 
 // The mean of `a` and `b`, eight samples each, by eighths.
 inline @ __hc_slide v128 a v128 b v128 less v128 more → v128 {
-    : v128 x ( nurl_v128_add16 ( nurl_v128_mul16 ( __hm_wide a ) less ) ( nurl_v128_mul16 ( __hm_wide b ) more ) )
+    : v128 x ( nurl_v128_add16 ( nurl_v128_mul16 ( _h4_wide a ) less ) ( nurl_v128_mul16 ( _h4_wide b ) more ) )
     : v128 y ( nurl_v128_shr16 ( nurl_v128_add16 x ( nurl_v128_bcast16 4 ) ) 3 )
     ^ ( nurl_v128_packus16 y y )
 }
@@ -295,7 +295,7 @@ inline @ __hc_slides V128x4 a V128x4 b i part → V128x4 {
 
 // A row between two samples each, times 8.
 inline @ __hc_between v128 a v128 b v128 less v128 more → v128 {
-    ^ ( nurl_v128_add16 ( nurl_v128_mul16 ( __hm_wide a ) less ) ( nurl_v128_mul16 ( __hm_wide b ) more ) )
+    ^ ( nurl_v128_add16 ( nurl_v128_mul16 ( _h4_wide a ) less ) ( nurl_v128_mul16 ( _h4_wide b ) more ) )
 }
 
 // Two of those, a row apart, the mean of them.

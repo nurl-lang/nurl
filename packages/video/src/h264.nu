@@ -486,19 +486,6 @@ $ `h264_crew.nu`
     ^ p
 }
 
-// How far a vector to the first picture is stretched on the way to `now`
-// when it spans from one to the other (8.4.1.2.3); -10000 when it is not.
-@ __h4_stretch i now i poc0 i poc1 b long → i {
-    : i td ( __h4_hold - poc1 poc0 128 127 )
-    ? | long == td 0 { ^ -10000 } {}
-    : i tb ( __h4_hold - now poc0 128 127 )
-    : i half / td 2
-    : i tx / + 16384 ? < half 0 - 0 half half td
-    ^ ( __h4_hold >> + * tb tx 32 6 1024 1023 )
-}
-
-inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high high v }
-
 // What distances in time come to for a B slice: how vectors taken from
 // another picture are stretched, and the weights of each pair of references
 // when they go by distance.
@@ -507,7 +494,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     ? != . h kind H4_B { ^ out } {}
     : ~ i k 0
     ~ < k ( vec_len [i] . l0 pocs ) {
-        ( vec_push [i] out ( __h4_stretch now ( vec_at [i] . l0 pocs k ) ( vec_at [i] . l1 pocs 0 ) >= ( vec_at [i] . l0 longs k ) 0 ) )
+        ( vec_push [i] out ( _h4_stretch now ( vec_at [i] . l0 pocs k ) ( vec_at [i] . l1 pocs 0 ) >= ( vec_at [i] . l0 longs k ) 0 ) )
         = k + k 1
     }
     ^ out
@@ -519,7 +506,7 @@ inline @ __h4_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high h
     ~ < a ( vec_len [i] . l0 pocs ) {
         : ~ i c 0
         ~ < c ( vec_len [i] . l1 pocs ) {
-            : i far ( __h4_stretch now ( vec_at [i] . l0 pocs a ) ( vec_at [i] . l1 pocs c ) | >= ( vec_at [i] . l0 longs a ) 0 >= ( vec_at [i] . l1 longs c ) 0 )
+            : i far ( _h4_stretch now ( vec_at [i] . l0 pocs a ) ( vec_at [i] . l1 pocs c ) | >= ( vec_at [i] . l0 longs a ) 0 >= ( vec_at [i] . l1 longs c ) 0 )
             : i w >> far 2
             ( vec_put [i32] out + * a 32 c # i32 ? | == far -10000 | < w -64 > w 128 32 w )
             = c + c 1
