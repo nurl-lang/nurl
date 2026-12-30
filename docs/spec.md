@@ -557,6 +557,9 @@ A function or method declaration may carry a leading `unsafe` prefix
   the program's own;
 - let a raw pointer become a raw string (`s`) without a cast: as a
   result, a binding, an argument, a field, an element or an arm of a join;
+- change the bytes of a raw string through a Slice of it (`slice_of_str`): a
+  text is read-only, a literal lies in memory that cannot be written. A copy
+  (`slice_to_vec`) is the program's own;
 - call a raw-memory primitive (`nurl_alloc`, `nurl_free`, `nurl_block_alloc`, `nurl_block_free`, `nurl_realloc`,
   `nurl_peek*` / `nurl_poke*`, `nurl_memcpy`, …), an ownership primitive
   that gives a value up or claims it by hand (`mem_forget`, `mem_take`,
