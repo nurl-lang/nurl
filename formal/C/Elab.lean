@@ -9939,6 +9939,39 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
   let env0 : PMode × Ty := (if tk then .inout .replace else .inp, envT)
   pure ⟨c, caps2, rslot, others.length, tk, env0 :: ps ++ ns, holdsOf prs (ps.mapK (·.1)) 1⟩
 
+/-- (AGORA-2168) Does an exit of `s` leave the `n`-th block around it? -/
+def exitsBlkB : Nat → Stmt → Bool
+  | n, .exit m => m == n
+  | n, .block a => exitsBlkB (n + 1) a
+  | n, .seq a b | n, .ite _ a b => exitsBlkB n a || exitsBlkB n b
+  | n, .letv _ _ a | n, .letd _ _ _ a | n, .letcall _ _ _ a | n, .callc _ _ _ _ _ a | n, .callcE _ _ _ _ a
+  | n, .letrec _ _ a | n, .unpair _ _ _ a | n, .withLock _ _ a | n, .withElem _ _ _ a | n, .takeB _ _ _ a
+  | n, .loop a | n, .while _ a => exitsBlkB n a
+  | _, _ => false
+
+/-- (AGORA-2168) A body whose last statement is a loop that nothing leaves
+    but the function's `ret`s (`~ T { … }` with no `break`): a panic after
+    it, which no run comes to. The checker takes the end of what cannot go on
+    to be where an exit left (`deadEndT`), the function's result set; the
+    loop's own end is its beginning, where it is not. (The translator's
+    `__dead_end`.) -/
+def deadEnd : Stmt → Stmt
+  | .letv x r a => .letv x r (deadEnd a)
+  | .letd x f r a => .letd x f r (deadEnd a)
+  | .letcall x f as a => .letcall x f as (deadEnd a)
+  | .callc x c j σ zs a => .callc x c j σ zs (deadEnd a)
+  | .callcE x c j zs a => .callcE x c j zs (deadEnd a)
+  | .letrec x f a => .letrec x f (deadEnd a)
+  | .unpair y x z a => .unpair y x z (deadEnd a)
+  | .withLock a x b => .withLock a x (deadEnd b)
+  | .withElem v i x a => .withElem v i x (deadEnd a)
+  | .takeB x i y a => .takeB x i y (deadEnd a)
+  | .seq a b => .seq a (deadEnd b)
+  | .ite c a b => .ite c a (deadEnd b)
+  | .block (.loop a) => if exitsBlkB 0 a then .block (.loop a) else .seq (.block (.loop a)) .panic
+  | .block a => .block (deadEnd a)
+  | s => s
+
 /-- A closure's code as A2's `Fn` (`__fn_init`, `__lean`, step 6): its
     signature (`cloSigElab`), then its body, the captures by value read
     out of the environment at its top. -/
@@ -9959,6 +9992,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, [], 0⟩
   -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
   let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
+  let inner := if fn.ret == kVoid then inner else deadEnd inner
   if !s.lits.isEmpty then none
   let (st, s') ← if g.tk then (match g.caps2 with
       | [k] => pure (wrapPre [(g.c.var k, Rhs.take 0)] inner, s)
@@ -10534,6 +10568,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     let ((npre, nio), s0) ← numsEntryS cl fn (List.range fn.np) s0
     let c := { c with nio := nio }
     let (inner, s) ← go c (4 * fn.body.length + 4) true items tail s0
+    let inner := if fn.ret == kVoid then inner else deadEnd inner
     let inner := wrapPre npre inner
     if !s.lits.isEmpty then none
     -- (what the result holds: what it lends first, `__rholds`)

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.14] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2168) where a function with a result ends in a loop that only a `^` leaves (`~ T { … ? done { ^ k } {} … }`). The checker took what follows the loop for a place that a run comes to, with no result set. The term has a panic there now, after the loop, and the checker takes the end of code that cannot go on to be where the `^` left. No rule of A2 changed.
+
 ## [0.33.13] — 2026-12-30
 
 ### Fixed
