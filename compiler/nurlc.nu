@@ -57685,6 +57685,7 @@ unsafe @ bck_list_len i which → i {
         : s cal ( nurl_sym_get g_sh_pend ( nurl_str_cat `c` k ) )
         : s ix ( nurl_sym_get g_sh_pend ( nurl_str_cat `x` k ) )
         ? | | ( nurl_sym_has_word g_fn_mutates cal ix ) ( nurl_sym_has_word g_fn_reallocs cal ix ) ( nurl_sym_has_word g_fn_sink cal ix ) {
+            ? ( __unsafe_needed ( nurl_sym_get g_sh_pend ( nurl_str_cat `w` k ) ) ) { = i + i 1 continue } {}
             ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
             ( __diag_abort )
         } {}
@@ -59541,13 +59542,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         // summaries are written) not compiled yet: its final
                         // summary decides, at module end.
                         : s __ssf ( nurl_sym_get2 g_vis_syms fname `__src_file` )
-                        ? && & & == 0 ( nurl_sym_len g_fn_compiled call_name ) != 0 ( nurl_str_len __ssf ) ! ( bck_trusted_file __ssf ) ! ( bck_raw_ok ) {
+                        ? && & & == 0 ( nurl_sym_len g_fn_compiled call_name ) != 0 ( nurl_str_len __ssf ) ! ( bck_trusted_file __ssf ) ! && ( bck_unsafe_ctx ) != g_unsafe_ask 1 {
                             ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
                             : s __sk ( nurl_str_int g_sh_pend_n )
                             : i __sln ( nurl_lex_line lex )
                             : i __scl ( nurl_lex_col lex )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` __sk ) call_name )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` __sk ) __six )
+                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker syms ) )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` __sk )
                             ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __sln ) `:` )
                             ( nurl_str_cat3 ( nurl_str_int __scl ) `: error: ` ( __sealed_msg __sv __swhat ) )
@@ -133083,7 +133085,10 @@ unsafe @ lazy_flush i syms i cg → v {
     : s key ( __unsafe_key fname )
     ? & != 0 g_raw_fns != 0 ( nurl_sym_len g_raw_fns key ) { ^ 0 } {}
     ? & != 0 g_unsafe_need ( seq ( nurl_sym_get g_unsafe_need key ) `1` ) { ^ 0 } {}
-    ? && != 0 ( nurl_str_ends key `_drop` ) ( __libh_plain_is ( nurl_str_cat `%` ( nurl_str_slice key 0 - ( nurl_str_len key ) 5 ) ) ) { ^ 0 } {}
+    ? != 0 ( nurl_str_ends key `_drop` ) {
+        : s of ( nurl_str_slice key 0 - ( nurl_str_len key ) 5 )
+        ? || ( __libh_plain_is ( nurl_str_cat `%` of ) ) != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) { ^ 0 } {}
+    } {}
     : s pos ( nurl_sym_get g_unsafe_fns key )
     ? | ( bck_trusted_file ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) | != 0 ( nurl_str_starts pos `deps/` ) >= ( nurl_str_find pos `/deps/` ) 0 { ^ 0 } {}
     ^ 1
@@ -133095,6 +133100,21 @@ unsafe @ lazy_flush i syms i cg → v {
     : ~ i k - ( slice_len [u] v ) 1
     ~ && > k 0 != 58 # i ( slice_at [u] v k ) { = k - k 1 }
     ^ k
+}
+
+// …and as it goes on a record that is settled at module end: who needs the
+// word if the answer is yes. `-`: nobody, the code is safe and refused.
+@ __unsafe_asker i syms → s {
+    ? != g_unsafe_ask 1 { ^ ( nurl_str_cat `-` `` ) } {}
+    ^ ( __unsafe_key ( nurl_sym_get syms `__fn_self_name__` ) )
+}
+
+// `asker` (__unsafe_asker) did need it. F: it is safe code, to be refused.
+@ __unsafe_needed s asker → b {
+    ? ( seq asker `-` ) { ^ F } {}
+    ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_unsafe_need asker `1` )
+    ^ T
 }
 
 // The body of `fname` has compiled.

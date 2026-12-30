@@ -37,6 +37,27 @@ unsafe % Send H {}
                                             (10, 1, "drop", False), (13, 3, "three", False)])
         self.assertEqual(R.count({"stdlib/a.nu": src}), {"stdlib": [4, 10, 3, 1]})
 
+    def test_layout_is_no_way_out(self):
+        src = """unsafe
+@ one → v {
+}
+@ a → v {} unsafe @ two → v {} raw
+inline
+@ three → v {}
+pub unsafe % Send H {}
+unsafe
+% Sync H {}
+"""
+        self.assertEqual(R.functions(src), [(1, 3, "one", False), (4, 1, "two", False), (4, 3, "three", False)])
+        self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 2)
+
+    def test_a_string_is_no_comment(self):
+        src = """: s note `some text
+// SAFETY: this is string data`
+unsafe @ h → v {}
+"""
+        self.assertEqual(R.functions(src), [(3, 1, "h", False)])
+
     def test_areas(self):
         self.assertEqual(R.area("packages/gpu/src/a.nu"), "packages/gpu")
         self.assertEqual(R.area("examples/a.nu"), "examples")

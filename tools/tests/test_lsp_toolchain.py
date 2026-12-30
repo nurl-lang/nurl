@@ -193,7 +193,9 @@ class ToolchainTest(unittest.TestCase):
         # test came in with the 30 s guard the small sessions use. The guard
         # catches a hang, so it is sized for the instrumented compile with
         # room to grow; it does not measure the compiler's speed.
-        run = self.compiler((ROOT / 'compiler/nurlc.nu').read_text(), '--check', '--stdin', timeout=300)
+        # (By its own path: nurlc knows its own source by it.)
+        source = ROOT / 'compiler/nurlc.nu'
+        run = self.compiler(source.read_text(), '--check', '--stdin', path=source, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, b'')
         self.assertEqual(run.stderr, b'')

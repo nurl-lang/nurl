@@ -27,7 +27,29 @@ unsafe @ in_a_closure i n → i {
     ^ ( f n )
 }
 
+// Whether a later function changes the field it is handed is known at the end
+// of the module: this one only reads it.
+unsafe @ hands_a_field_to_a_reader Held h → i { ^ ( reads_it . h items ) }
+
 // ── quiet ──
+
+: Held { ( Vec i ) items }
+
+unsafe @ Held_drop sink Held h → v {}
+
+@ reads_it ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
+unsafe @ hands_a_field_to_a_writer Held h → v { ( fills_it . h items ) }
+
+@ fills_it ( Vec i ) v → v { ( vec_push [i] v 1 ) }
+
+unsafe @ held_new → Held { ^ @ Held { ( vec_new [i] ) } }
+
+unsafe @ held_of_new [T] → ( HeldOf T ) { ^ @ ( HeldOf T ) { ( vec_new [T] ) } }
+
+: HeldOf [T] { ( Vec T ) items }
+
+unsafe @ HeldOf_drop [T] sink ( HeldOf T ) h → v {}
 
 unsafe @ allocates i n → i {
     : s p ( nurl_alloc n )
@@ -76,5 +98,8 @@ unsafe @ calls_raw → i { ^ ( needs_n_below_ten 3 ) }
     : ~ ( Vec i ) v ( vec_new [i] )
     ( vec_push [i] v 3 )
     : ~ Point p @ Point { 1 2 }
-    ^ + + ( plain 1 ) ( forwards 8 ) + + ( generic [i] v ) ( in_a_closure 4 ) ? ( same p ) 1 0
+    : Held h ( held_new )
+    ( hands_a_field_to_a_writer h )
+    : ( HeldOf i ) _of ( held_of_new [i] )
+    ^ + + + ( hands_a_field_to_a_reader h ) ( plain 1 ) ( forwards 8 ) + + ( generic [i] v ) ( in_a_closure 4 ) ? ( same p ) 1 0
 }

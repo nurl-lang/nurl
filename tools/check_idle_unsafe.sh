@@ -7,7 +7,7 @@
 #  nurlc warns about a function marked `unsafe` whose body does nothing that
 #  only `unsafe` code may (docs/spec.md §3.3d). A warning stops nobody, and a
 #  marker that guards nothing turns the ownership rules off for a whole body.
-#  This gate compiles every file that holds an `unsafe` function, with every
+#  This gate compiles every file with the word in it, with every
 #  function in it (--no-dce), and fails on one such warning, or on a file
 #  that does not compile, which would tell nothing.
 #
@@ -28,9 +28,9 @@ cd "$ROOT" || exit 2
 ulimit -s unlimited 2> /dev/null || true
 
 if [ $# -eq 0 ]; then set -- . ':!packages'; fi
-mapfile -t files < <(git grep -lE '^[^/]*\bunsafe\b[^/&]*@ ' -- "$@" | grep -E '\.nu$' \
+mapfile -t files < <(git grep -lw unsafe -- "$@" | grep -E '\.nu$' \
     | grep -vE '(^|/)tests/|^tools/fuzz/|^stdlib/|/nurlc_lastgood\.nu$')
-[ "${#files[@]}" -gt 0 ] || { echo "check_idle_unsafe: no file with an unsafe function under: $*" >&2; exit 2; }
+[ "${#files[@]}" -gt 0 ] || { echo "check_idle_unsafe: no file that says unsafe under: $*" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

@@ -26,9 +26,10 @@ import re
 import subprocess
 import sys
 
-DECL = re.compile(
-    r"^\s*(?:%[^{`]*\{\s*)?((?:(?:pub|inline|simd|v4|unsafe|raw)\s+)+)@\s+([A-Za-z_]\w*)")
-MARK = re.compile(r"^\s*unsafe\s+%\s*(Send|Sync)\b")
+WORDS = r"(?:pub|inline|simd|v4|unsafe|raw)"
+# A declaration, however it is laid out: NURL reads a line end as a space.
+DECL = re.compile(r"(?<![\w`])((?:" + WORDS + r"\s+)+)@\s+([A-Za-z_]\w*)")
+MARK = re.compile(r"(?<!\w)unsafe\s+(?:pub\s+)?%\s*(?:Send|Sync)\b")
 TEST = re.compile(r"(^|/)tests?/|^tools/fuzz/|/nurlc_lastgood\.nu$")
 SPLIT = {"packages", "examples", "unikernel"}
 # Areas where the lines are shown and not bound: a line anybody adds to one of
@@ -44,37 +45,33 @@ def area(path):
 
 
 def code(text):
-    """`text` with the inside of every string and comment blanked."""
+    """`text` with every comment blanked, and every string but its marks: a
+    line inside one has a `"` for each character, so it is no empty line."""
     return re.sub(r"`[^`]*`|//[^\n]*",
-                  lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+                  lambda m: re.sub(r"[^\n]", " " if m[0][0] == "/" else '"', m[0]), text)
 
 
 def functions(text):
     """(line, lines, name, reviewed) of each unsafe or raw function."""
-    raw, blank = text.split("\n"), code(text).split("\n")
-    out = []
-    for i, line in enumerate(blank):
-        m = DECL.match(line)
-        if not m or not re.search(r"\b(unsafe|raw)\b", m[1]):
+    raw, blank = text.split("\n"), code(text)
+    lines, out = blank.split("\n"), []
+    for m in DECL.finditer(blank):
+        if not re.search(r"\b(unsafe|raw)\b", m[1]):
             continue
-        depth, end, seen = 0, i, False
-        at = m.end()
-        while end < len(blank):
-            for ch in blank[end][at:]:
-                if ch == "{":
-                    depth, seen = depth + 1, True
-                elif ch == "}":
-                    depth -= 1
-                    if seen and depth == 0:
-                        break
-            if seen and depth <= 0:
+        i = blank.count("\n", 0, m.start())
+        depth, end = 0, len(blank) - 1
+        for b in re.compile(r"[{}]").finditer(blank, m.end()):
+            depth += 1 if b[0] == "{" else -1
+            if depth == 0:
+                end = b.start()
                 break
-            end, at = end + 1, 0
+        # The comment right above: lines with no code in them, `//` in each.
+        # (What a string holds is no comment: `code` leaves its marks.)
         k = i - 1
-        while k >= 0 and raw[k].lstrip().startswith("//"):
+        while k >= 0 and not lines[k].strip() and raw[k].lstrip().startswith("//"):
             k -= 1
         reviewed = any(re.match(r"\s*//\s*SAFETY:", c) for c in raw[k + 1:i])
-        out.append((i + 1, end - i + 1, m[2], reviewed))
+        out.append((i + 1, blank.count("\n", m.start(), end) + 1, m[2], reviewed))
     return out
 
 
@@ -112,7 +109,7 @@ def count(files):
             row[0] += 1
             row[1] += lines
             row[2] += not reviewed
-        row[3] += sum(bool(MARK.match(x)) for x in code(text).split("\n"))
+        row[3] += len(MARK.findall(code(text)))
     return {a: r for a, r in t.items() if any(r)}
 
 
