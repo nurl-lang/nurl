@@ -8059,8 +8059,7 @@ unsafe @ encode_str s val i pos i end → s {
     // (The binding's roots are appended to, so they must be there: not
     // empty. A call's roots may be one empty line — a call with no
     // arguments.)
-    : s orr ( __sym_peek syms rk )
-    ? | == 0 ( nurl_str_len orr ) ! ( __pairs_plain ( __sym_peek syms kk ) orr ) { ^ F } {}
+    ? | == 0 ( nurl_sym_len syms rk ) ! ( __pairs_plain ( __sym_snapshot syms kk ) ( __sym_snapshot syms rk ) ) { ^ F } {}
     ? ! ( __pairs_plain ks rs ) { ^ F } {}
     : i kn ( nurl_str_len ks )
     : i rn ( nurl_str_len rs )
@@ -8073,7 +8072,7 @@ unsafe @ encode_str s val i pos i end → s {
         : s r ( __span_dup rs rp re )
         = kp + ke 1
         = rp + re 1
-        ? ! ( __pairs_hold ( __sym_peek syms kk ) ( __sym_peek syms rk ) k r ) {
+        ? ! ( __sym_pairs_hold syms kk rk k r ) {
             ( nurl_sym_append_line syms kk k )
             ( nurl_sym_append_line syms rk r )
         } {}
@@ -47522,7 +47521,7 @@ unsafe @ core_flush i syms → v {
 @ mem_defer_new_strings i syms s old_list → v {
     // (Nothing joined the list since the scope began: nothing to do, and
     // nothing to copy. Asked of the list in place.)
-    ? ( seq ( __sym_peek syms `__owned_strings__` ) old_list ) { ^ v } {}
+    ? ( __sym_same syms `__owned_strings__` old_list ) { ^ v } {}
     // (A cursor walk, past the words the scope began with.)
     : s rest ( __sym_snapshot syms `__owned_strings__` )
     : i rest_n ( nurl_str_len rest )
@@ -52260,8 +52259,8 @@ raw @ __sym_hash_n s name i n → i {
 : ~ i g_in_empty 0  // the entry of the empty string, once one is asked for
 
 // SAFETY (all of __in_* and nurl_intern_n): the arena is a chain of chunks from
-// g_in_chunk, each with the next one's address and its own end in its first
-// two words; none moves or is released before nurl_intern_free. g_in_bases has
+// g_in_chunk, each with the address of the one made before it and its own end
+// in its first two words; none moves or is released before nurl_intern_free. g_in_bases has
 // the addresses of the g_in_nb chunks. An interned string is its length in
 // four bytes, that many bytes and a NUL, all inside one chunk, and its address
 // is given out only with all of them written. g_in_tab is g_in_cap slots, a
@@ -52553,6 +52552,9 @@ raw @ __sym_key2 s base i bl s suffix i sl → s {
 // such name; -2 when the question is for the general lookup. No loop, no
 // call and nothing kept across one: what asks this first saves no register
 // for it.
+// SAFETY: sound for any `h` and any address `name`, whose bytes are not read:
+// it is compared with the image's bounds, its cell is one that was filled (see
+// Literal cells), and a bucket head of a live table is an entry below count.
 unsafe inline @ __sym_lit_head i h s name i nl → i {
     : i at - # i name g_lit_lo
     ? | == h 0 >= # u64 at # u64 g_lit_len { ^ -2 } {}
@@ -52630,8 +52632,34 @@ raw @ nurl_intern_free → v {
     ^ # i32 v
 }
 
+// SAFETY (all of nurl_sym_* and __sym_*): `h` may be any number. sy_at makes it
+// one of the block's places, and there is a live table there or none. In a
+// live one:
+//  - cap >= 64; slots 3, 4, 5, 8, 11, 12 and 13 are blocks of cap entries, of
+//    which the first count <= cap are written;
+//  - slot 7 is a block of slot 6 + 1 bucket heads, a power of two, so a hash
+//    and-ed with slot 6 names one of them;
+//  - a head or a link (slot 8) is 0 or the index, plus one, of an entry below
+//    count, and a link is lower than the entry it is in: a walk ends. (Its
+//    test against count costs nothing and is a second reason.)
+//  - a name is an interned string. A value is one too where its slot 13 is 0;
+//    else it is a buffer of slot 13 bytes that this entry alone holds. Slot 11
+//    is its length, and a NUL stands behind it.
+// Where there is none (a table released, or never made) cap is 0 and so are the
+// addresses: __sym_grow refuses the first definition, and a lookup reads its
+// bucket at the null page and stops the process. A number whose place has
+// been given to a newer table names that table. Only the functions here and
+// sy_take / sy_give write a place.
+// (Raw blocks because a table is named by a number the whole compiler shares,
+// and asked millions of times a compile; a two-part or measured key is `raw`,
+// for the bytes its caller vouches for, and the entry points that measure it
+// are not.)
+
 // The value of entry `idx` as a view: the interned copy, or — for a value
 // the table grows in place — an interned copy of what it holds now.
+// SAFETY: `t` is the place of a live table and `idx` an entry below its count:
+// the lookup that found it says both. The view is of an interned string, so it
+// holds for the compile whatever the entry does next.
 raw @ __sym_view s t i idx → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
@@ -52643,6 +52671,9 @@ raw @ __sym_view s t i idx → s {
 // Entry `idx` takes `v` (length `vl`) as its value: interned, after the
 // buffer it held is released (when it had one). Interning first: `v` may
 // be that very buffer's text.
+// SAFETY: `t` is the place of a live table and `idx` an entry below its count,
+// and `vl` bytes at `v` can be read. `v` may be the entry's own buffer: it is
+// interned before the buffer goes, and nothing here reads it after.
 raw @ __sym_put s t i idx s v i vl → v {
     : i vc ( __lit_cell v vl )
     : s nv ? != vc 0 # s ( nurl_peek # s vc 2 ) ( nurl_intern_n v vl -1 )
@@ -52662,6 +52693,10 @@ raw @ __sym_put s t i idx s v i vl → v {
 // place, which made the cost of every accumulator depend on what else the
 // heap held (dst_flagship: 119M instructions of realloc copies at
 // 21a0fb5).
+// SAFETY: `t` is the place of a live table and `idx` an entry below its count,
+// and extra >= 0. The buffer has room for the value, `extra` bytes and a NUL;
+// the caller writes them and the new length at once. It is the entry's: the
+// next growth may move it.
 raw @ __sym_buf s t i idx i extra → s {
     : *s types # *s # s ( nurl_peek t 4 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
@@ -52693,6 +52728,9 @@ raw @ __sym_buf s t i idx i extra → s {
 // hash is a 32-bit non-negative number, so a bucket is the hash's low bits:
 // `& h - nb 1`, the same bucket `% h nb` named, without a 64-bit divide on
 // every lookup (agora #226).
+// SAFETY: sound for any `h` (see the tables, above): a live table's hashes are
+// read below its count, and each bucket is the hash and-ed with the new count
+// less one. It is called when a table has twice as many entries as buckets.
 unsafe @ __sym_rehash i h → v {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -52713,10 +52751,14 @@ unsafe @ __sym_rehash i h → v {
     }
 }
 
+// SAFETY: sound for any `h`: a place with no table has cap 0 and is refused.
+// In a live one the blocks of cap entries are copied up to its count into
+// blocks of twice as many before they are released.
 unsafe @ __sym_grow i h → v {
     : s t ( sy_at h )
     : i cap ( nurl_peek t 2 )
-    : i newcap ? == cap 0 64 * cap 2
+    ? == cap 0 { ( nurl_panic `nurlc: a definition in a symbol table that is not there` ) } {}
+    : i newcap * cap 2
     : i count ( nurl_peek t 0 )
     : s names_old # s ( nurl_peek t 3 )
     : s types_old # s ( nurl_peek t 4 )
@@ -52762,6 +52804,9 @@ unsafe @ __sym_grow i h → v {
 : ~ i g_live_symtables 0
 : ~ i g_live_lexers 0
 
+// SAFETY: takes nothing. The literals' blocks are made with the first table,
+// as large as the counts beside them say; the list links two live tables, by
+// their numbers.
 unsafe @ nurl_sym_new → i {
     // (The per-entry arrays 5, 7, 8, 11, 12 and 13 hold 4-byte words; 3
     // and 4 hold pointers. See __sym_n32.)
@@ -52807,6 +52852,10 @@ unsafe @ nurl_sym_new → i {
 // released twice when a diagnostic left a function body mid-scope: the
 // exit sweep reached the pins first, then their owner released them again
 // (agora #715).
+// SAFETY: takes nothing: sy_take gives a place that is all zeroes but for what
+// a definition in a dead table could not write, and every slot a lookup reads
+// is set here, for 64 entries and 256 buckets. The table is the caller's to
+// release.
 unsafe @ __sym_alloc → i {
     : i nb 256
     : i h ( sy_take )
@@ -52827,15 +52876,19 @@ unsafe @ __sym_alloc → i {
 // Release a symbol table: every entry's strdup'd name and value, the
 // four parallel arrays, the bucket array, and the struct. Unlink it from
 // the compilation's ownership list before reclaiming its storage.
+// SAFETY: sound for any `h`: a place with no live table (0, one released
+// before) has cap 0 and is left as it is. A live one's own buffers are those
+// slot 13 marks below its count, its blocks are each released once, and its
+// place is zeroed for the next.
 unsafe @ nurl_sym_free sink i h → v {
-    ? == h 0 { ^ } {}
     : s t ( sy_at h )
+    ? == ( nurl_peek t 2 ) 0 { ^ } {}
     : i previous ( nurl_peek t 9 )
     : i following ( nurl_peek t 10 )
     // (A table no list links — __sym_alloc's — has neither neighbour and is
     // not the head.)
     ? != previous 0 { ( nurl_poke ( sy_at previous ) 10 following ) }
-    { ? == g_live_symtables h { = g_live_symtables following } {} }
+    { ? == g_live_symtables & h SY_MASK { = g_live_symtables following } {} }
     ? != following 0 { ( nurl_poke ( sy_at following ) 9 previous ) } {}
     : i count ( nurl_peek t 0 )
     // `*s`, not `*i`: these are the POINTER arrays every other reader
@@ -52869,7 +52922,10 @@ unsafe @ nurl_sym_free sink i h → v {
     ( sy_give h )
 }
 
-unsafe @ __sym_def_any i h s name i nl s type i tl → v {
+// SAFETY: `nl` bytes at `name` and `tl` at `type` can be read. The entry is
+// written at count, below cap once __sym_grow has been asked, and count is
+// raised when every slot of it is set.
+raw @ __sym_def_any i h s name i nl s type i tl → v {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : i cap ( nurl_peek t 2 )
@@ -52946,7 +53002,10 @@ unsafe @ __sym_def_any i h s name i nl s type i tl → v {
 // (Two of three definitions store in a channel what it holds: nothing to do.
 // Apart from the general way, which keeps ten registers for its search: so
 // split, a compile takes 3 % fewer instructions.)
-unsafe @ __sym_def_n i h s name i nl s type i tl → v {
+// SAFETY: as __sym_def_any, which it hands on to. The entry __sym_lit_head
+// names is below count; two values of the same length, one byte or the same
+// address, are told equal without reading either's length.
+raw @ __sym_def_n i h s name i nl s type i tl → v {
     : i e ( __sym_lit_head h name nl )
     ? >= e 0 {
         : *i tt # *i ( sy_at h )
@@ -52962,9 +53021,14 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
-inline @ nurl_sym_def i h s name s type → v { ( __sym_def_n h name ( nurl_str_len name ) type ( nurl_str_len type ) ) }
+// SAFETY: both strings are measured here, which is all __sym_def_n asks; any
+// `h` will do (see the tables, above).
+unsafe inline @ nurl_sym_def i h s name s type → v { ( __sym_def_n h name ( nurl_str_len name ) type ( nurl_str_len type ) ) }
 
-unsafe @ __sym_get_any i h s name i nl → s {
+// SAFETY: `nl` bytes at `name` can be read. The walk is the tables' (above),
+// and what comes back is an interned string or a literal: a view for the whole
+// compile.
+raw @ __sym_get_any i h s name i nl → s {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -52990,7 +53054,9 @@ unsafe @ __sym_get_any i h s name i nl → s {
     ^ ``
 }
 
-unsafe @ __sym_get_n i h s name i nl → s {
+// SAFETY: `nl` bytes at `name` can be read, for __sym_get_any; the entry
+// __sym_lit_head answers with is one below the count of a live table.
+raw @ __sym_get_n i h s name i nl → s {
     : i e ( __sym_lit_head h name nl )
     ? == e -1 { ^ `` } {}
     ? >= e 0 { ^ ( __sym_view ( sy_at h ) e ) } {}
@@ -52998,7 +53064,9 @@ unsafe @ __sym_get_n i h s name i nl → s {
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
-inline @ nurl_sym_get i h s name → s { ^ ( __sym_get_n h name ( nurl_str_len name ) ) }
+// SAFETY: the name is measured here, so any two arguments will do; the result
+// is a view for the whole compile, whatever becomes of the entry.
+unsafe inline @ nurl_sym_get i h s name → s { ^ ( __sym_get_n h name ( nurl_str_len name ) ) }
 
 // Lookup whose key is the CONCATENATION of two parts, without ever
 // building it.
@@ -53012,7 +53080,10 @@ inline @ nurl_sym_get i h s name → s { ^ ( __sym_get_n h name ( nurl_str_len n
 // gives exactly the hash of the concatenation; the chain compare comes
 // apart the same way. Same table, same probe order, same result: only
 // the key never exists.
-unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
+// SAFETY: `bl` bytes at `base` and `sl` at `suffix` can be read. The key put
+// together from them is read until the walk ends, and no other is made before
+// that.
+raw @ __sym_get2_n i h s base i bl s suffix i sl → s {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -53038,7 +53109,9 @@ unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
-inline @ nurl_sym_get2 i h s base s suffix → s { ^ ( __sym_get2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
+// SAFETY: both parts are measured here: sound for any arguments, as
+// nurl_sym_get.
+unsafe inline @ nurl_sym_get2 i h s base s suffix → s { ^ ( __sym_get2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
 
 // Replace the value of `name` in place instead of shadowing it.
 //
@@ -53054,6 +53127,9 @@ inline @ nurl_sym_get2 i h s base s suffix → s { ^ ( __sym_get2_n h base ( nur
 // its value; otherwise fall back to def, which is what shadowing an
 // outer scope requires. Same visible state either way — a same-depth
 // def already made the older entry unreachable.
+// SAFETY: sound for any arguments: an index __sym_find_here gives is an entry
+// of a live table, and `value` is measured here. It may be a view of the value
+// it replaces (__sym_put).
 unsafe @ nurl_sym_set i h s name s value → v {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ( nurl_sym_def h name value ) ^ } {}
@@ -53077,6 +53153,9 @@ unsafe @ nurl_sym_set i h s name s value → v {
 //
 // Falls back to `def` when the name is absent, so the first write in a
 // function still lands normally.
+// SAFETY: sound for any arguments: the name is measured here, the walk is the
+// tables' (above), and it leaves as soon as it has written the entry it found.
+// A name that is not there is a plain definition.
 unsafe @ nurl_sym_set_deep i h s name s value → v {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53113,6 +53192,10 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
 // copy in the table. On a function with N recorded statements that is
 // O(N^2) bytes and O(N^2) live memory. One realloc + one memcpy of the
 // SUFFIX is the same result.
+// SAFETY: sound for any arguments: the index is of a live table's entry,
+// __sym_buf makes room for the suffix and its NUL behind the length it had,
+// and the length is set last. (A checked String per value would be a copy to
+// read.)
 unsafe @ nurl_sym_append i h s name s suffix → v {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ( nurl_sym_def h name suffix ) ^ } {}
@@ -53143,6 +53226,9 @@ unsafe @ nurl_sym_append i h s name s suffix → v {
 // The separator is part of the contract: a list's words are joined by a
 // single space, and only a non-empty list needs one, which is a fact the
 // append already knows and the caller would have to re-derive.
+// SAFETY: sound for any arguments, as nurl_sym_append: the room asked for is
+// the word and the space before it, which is written only where the list has a
+// word already.
 unsafe @ nurl_sym_append_word i h s name s word → v {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53188,6 +53274,8 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
 // lines that may be one empty line (mem_note_assign_lend's pairs, whose
 // roots are the empty line for a call with no arguments) takes a break
 // before every line. The name must be there: the caller asked for it.
+// SAFETY: sound for any arguments, as nurl_sym_append: one byte more than the
+// line is asked for, and the break takes the place of the old NUL.
 unsafe @ nurl_sym_append_line i h s name s line → v {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53222,6 +53310,9 @@ unsafe @ nurl_sym_append_line i h s name s line → v {
 
 // Index of the newest entry for `name` when it sits at the CURRENT
 // depth, else -1 (absent, or only defined by an enclosing scope).
+// SAFETY: sound for any arguments: the name is measured here and the walk is
+// the tables' (above). The index holds until the entry is popped; bck_list_len
+// keeps one of a table that has no scopes.
 unsafe @ __sym_find_here i h s name → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53251,7 +53342,9 @@ unsafe @ __sym_find_here i h s name → i {
 // Length of the stored value, without copying it out. The idiom
 // `( nurl_sym_len h name )` — 75 sites in this file —
 // allocates a copy of the value just to measure it.
-unsafe @ __sym_len_any i h s name i nl → i {
+// SAFETY: `nl` bytes at `name` can be read; the length is the found entry's
+// slot 11, and its value is not read at all.
+raw @ __sym_len_any i h s name i nl → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -53273,7 +53366,9 @@ unsafe @ __sym_len_any i h s name i nl → i {
     0
 }
 
-unsafe @ __sym_len_n i h s name i nl → i {
+// SAFETY: `nl` bytes at `name` can be read, for __sym_len_any; else one word
+// of the live entry __sym_lit_head names.
+raw @ __sym_len_n i h s name i nl → i {
     : i e ( __sym_lit_head h name nl )
     ? == e -1 { ^ 0 } {}
     ? >= e 0 {
@@ -53285,9 +53380,12 @@ unsafe @ __sym_len_n i h s name i nl → i {
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
-inline @ nurl_sym_len i h s name → i { ^ ( __sym_len_n h name ( nurl_str_len name ) ) }
+// SAFETY: the name is measured here, so any two arguments will do.
+unsafe inline @ nurl_sym_len i h s name → i { ^ ( __sym_len_n h name ( nurl_str_len name ) ) }
 
 // The scope depth of the newest entry for `name`; -1 when it has none.
+// SAFETY: sound for any arguments: the walk of the tables (above) over a name
+// measured here, and the found entry's word of slot 5.
 unsafe @ nurl_sym_depth_of i h s name → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53313,6 +53411,8 @@ unsafe @ nurl_sym_depth_of i h s name → i {
 
 // The index of the newest entry for `name`, in any scope, or -1: of two
 // names, the one with the higher index was defined last.
+// SAFETY: sound for any arguments: the walk of the tables (above) over a name
+// measured here. The index is handed out to be compared, and reads nothing.
 unsafe @ nurl_sym_index_of i h s name → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53337,13 +53437,17 @@ unsafe @ nurl_sym_index_of i h s name → i {
 
 // The length of value `idx` of table `t`: every writer maintains slot 11,
 // and zero is the valid cached length of an empty value.
+// SAFETY: `t` is the place of a live table and `idx` an entry below its count.
 raw @ __sym_vlen s t * s types i idx → i {
     : *i32 lens # *i32 # s ( nurl_peek t 11 )
     ^ # i . lens idx
 }
 
 // nurl_sym_len for a two-part key. See nurl_sym_get2.
-unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
+// SAFETY: `bl` bytes at `base` and `sl` at `suffix` can be read; the key made
+// of them is done with when the walk ends, and only a word of slot 11 is read
+// for the answer.
+raw @ __sym_len2_n i h s base i bl s suffix i sl → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -53368,12 +53472,15 @@ unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
 }
 // The table entry point: measuring the key here, where it is inlined,
 // lets LLVM fold a literal key's length to a constant (AGORA-1231 perf).
-inline @ nurl_sym_len2 i h s base s suffix → i { ^ ( __sym_len2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
+// SAFETY: both parts are measured here, so any arguments will do.
+unsafe inline @ nurl_sym_len2 i h s base s suffix → i { ^ ( __sym_len2_n h base ( nurl_str_len base ) suffix ( nurl_str_len suffix ) ) }
 
 // The value of `name` read in place as a decimal number, -1 when absent:
 // a table whose values are numbers (the provenance store's numbering) is
 // asked once per record, and a copy of a few digits to parse is a malloc
 // and a free each time.
+// SAFETY: sound for any arguments: the walk of the tables (above) over a name
+// measured here; the value found has a NUL, which is all __sym_vint needs.
 unsafe @ nurl_sym_int i h s name → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53398,6 +53505,9 @@ unsafe @ nurl_sym_int i h s name → i {
 }
 
 // nurl_sym_int for a two-part key. See nurl_sym_get2.
+// SAFETY: sound for any arguments: both parts are measured here, and the key
+// made of them is not used after the walk. The value is read in place by
+// __sym_vint, up to its NUL at most.
 unsafe @ nurl_sym_int2 i h s base s suffix → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53424,6 +53534,9 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
     -1
 }
 
+// SAFETY: sound for any string: a byte is read only after a digit or the `-`
+// before it, so the NUL ends the walk. Through a slice it cost the length of a
+// row for a number of a few digits, 6 % of a compile.
 unsafe @ __sym_vint s v → i {
     : *u p # *u v
     : ~ i n 0
@@ -53442,6 +53555,9 @@ unsafe @ __sym_vint s v → i {
 
 // The value of `name` from byte `off` on (a copy of that tail only): an
 // accumulator read for what was added to it since `off`.
+// SAFETY: sound for any arguments: `off` is cut to [0, length] of the value
+// found, and the bytes from there to its end are copied into a string of the
+// caller's own.
 unsafe @ nurl_sym_tail i h s name i off → s {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53472,6 +53588,9 @@ unsafe @ nurl_sym_tail i h s name i off → s {
 // `word` a whole word of `name`'s value — read in place: the
 // `( nurl_sym_has_word h k w )` idiom copied the whole
 // list (a scope's `__user_drops__`, …) to ask about one word.
+// SAFETY: sound for any arguments: the walk of the tables (above) over a name
+// measured here. The window starts 128 bytes before the end of a value longer
+// than 2048, and the search in it, as the one of the whole, stops at the NUL.
 unsafe @ nurl_sym_has_word i h s name s word → b {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53516,6 +53635,10 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
 
 // `word` is the last word of `name`'s list, asked at the list's end and not
 // of the list.
+// SAFETY: sound for any arguments: `at` is the length of the value less that
+// of the word, tested before anything is read, so the `n` bytes from `at` are
+// the value's last and `at - 1` is asked only where it is one. Nothing changes
+// the table between the two lookups.
 unsafe @ __sym_last_word i h s name s word → b {
     : s v ( __sym_peek h name )
     : i at - ( nurl_sym_len h name ) ( nurl_str_len word )
@@ -53530,7 +53653,11 @@ unsafe @ __sym_last_word i h s name s word → b {
 // holds right then, kept for the whole compile: the parked implication
 // lists, read whole by the resolvers, were 850 KB of such copies in a
 // self-compile (agora #305).
-unsafe @ __sym_peek i h s name → s {
+// SAFETY: the caller is done with the view before anything is defined in,
+// appended to or popped from the table: a value that grows in place moves
+// then. Others take a copy (__sym_snapshot) or ask the question here
+// (__sym_same, __sym_word_from).
+raw @ __sym_peek i h s name → s {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -53553,7 +53680,28 @@ unsafe @ __sym_peek i h s name → s {
     ^ ``
 }
 
+// Is `text` what `name` holds?
+// SAFETY: the view is compared and dropped; nothing is defined between.
+unsafe @ __sym_same i h s name s text → b { ^ ( seq ( __sym_peek h name ) text ) }
+
+// The word of `name`'s list that starts at byte `p`, a copy.
+// SAFETY: `p` is compared with the value's length, and the view is dropped with
+// the copy made.
+unsafe @ __sym_word_from i h s name i p → s {
+    : s v ( __sym_peek h name )
+    : i n ( nurl_sym_len h name )
+    ? | < p 0 >= p n { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __span_dup v p ( __word_end v n p ) )
+}
+
+// Do the lists of lines `kk` and `rk` name hold the pair of lines `k`, `r`?
+// SAFETY: the two views are read by one call that defines nothing.
+unsafe @ __sym_pairs_hold i h s kk s rk s k s r → b { ^ ( __pairs_hold ( __sym_peek h kk ) ( __sym_peek h rk ) k r ) }
+
 // nurl_sym_has_word for a two-part key. See nurl_sym_get2.
+// SAFETY: sound for any arguments: both parts are measured here. The key made
+// of them is done with when the entry is found; the word is then looked for as
+// in nurl_sym_has_word, inside the value.
 unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53589,6 +53737,9 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
 }
 
 // str_word_index of `word` in `name`'s value, read in place (-1: absent).
+// SAFETY: sound for any arguments: the walk of the tables (above) over a name
+// measured here, then str_word_index, which reads the value it is given up to
+// its NUL and keeps nothing of it.
 unsafe @ nurl_sym_word_index i h s name s word → i {
     : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
@@ -53612,24 +53763,34 @@ unsafe @ nurl_sym_word_index i h s name s word → i {
     -1
 }
 
+// SAFETY: any `h`: one word of a place in the block. In a place with no table
+// it is the depth the next one starts with, which orders its scopes and bounds
+// nothing.
 unsafe @ nurl_sym_push i h → v {
     : s t ( sy_at h )
     ( nurl_poke t 1 + ( nurl_peek t 1 ) 1 )
 }
 
 // The table's current scope depth.
+// SAFETY: any `h`: one word of a place in the block is read.
 unsafe @ nurl_sym_depth i h → i {
     ^ ( nurl_peek ( sy_at h ) 1 )
 }
 
 // The value of `name` where its newest entry is in the CURRENT scope,
 // else `` (absent, or only an enclosing scope's).
+// SAFETY: sound for any arguments: an index __sym_find_here gives is an entry
+// of a live table, and the view is an interned string's.
 unsafe @ nurl_sym_get_here i h s name → s {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ^ `` } {}
     ^ ( __sym_view ( sy_at h ) idx )
 }
 
+// SAFETY: sound for any `h`: an entry is looked at only below count, and the
+// last one is the head of its bucket, being the newest there, so taking it off
+// leaves every chain whole. The names replayed are the pins' own table's,
+// which no definition in `h` changes.
 unsafe @ nurl_sym_pop i h → v {
     : s t ( sy_at h )
     : ~ i count ( nurl_peek t 0 )
@@ -53676,6 +53837,9 @@ unsafe @ nurl_sym_pop i h → v {
 // ensure_struct_instantiated) first learned inside a function body. It is
 // visible at once, and each pop carries it into the enclosing scope until
 // the table is back at depth 0, where it stays.
+// SAFETY: sound for any arguments: a place with no table is refused by the
+// first definition. The pins are a table only this one names, which
+// nurl_sym_free releases with it.
 unsafe @ nurl_sym_def_module i h s name s value → v {
     : s t ( sy_at h )
     ( nurl_sym_def h name value )
@@ -53688,13 +53852,19 @@ unsafe @ nurl_sym_def_module i h s name s value → v {
 // ── Did-you-mean suggestions (diagnostic cold path only) ──────────
 
 // Flat-entry iteration over the symbol table, for the suggestion scan.
+// SAFETY: any `h`: one word of a place in the block is read. Where no table
+// is, it is a number that __sym_entry_name does not take on trust.
 unsafe @ __sym_count i h → i {
     ^ ( nurl_peek ( sy_at h ) 0 )
 }
 
 // BORROW of the table's interned key — do not free.
+// SAFETY: any `h` and `k`: an index that is not below the count of a live table
+// has no name. A name is an interned string, valid for the compile.
 unsafe @ __sym_entry_name i h i k → s {
-    : *s names # *s # s ( nurl_peek ( sy_at h ) 3 )
+    : s t ( sy_at h )
+    ? | == ( nurl_peek t 2 ) 0 >= # u64 k # u64 ( nurl_peek t 0 ) { ^ `` } {}
+    : *s names # *s # s ( nurl_peek t 3 )
     ^ . names k
 }
 
@@ -64816,7 +64986,7 @@ unsafe @ bck_list_len i which → i {
 
 // An arm's closures go where it ends, and what they caught may have a destructor too.
 @ __arm_envs_end i syms i cg s cenv s ty s val s own s raw b taken → v {
-    ? || == 0 g_user_drop_seen ( seq ( __sym_peek syms `__owned_closure_envs__` ) cenv ) { ( mem_drop_scope_envs syms cg cenv ) ^ v } {}
+    ? || == 0 g_user_drop_seen ( __sym_same syms `__owned_closure_envs__` cenv ) { ( mem_drop_scope_envs syms cg cenv ) ^ v } {}
     : s held ( __arm_hold_push syms cg ( __arm_hold_words ty val own raw taken ) )
     ( mem_drop_scope_envs syms cg cenv )
     ( __arm_hold_pop held )
@@ -65073,7 +65243,9 @@ unsafe @ bck_list_len i which → i {
 // every arm, of every list, O(n²) memory in a function of n owned bindings
 // and n branches (588 MB at 8 000, AGORA-1331). The same text, freed when
 // the caller is done with it.
-@ __sym_snapshot i syms s name → s {
+// SAFETY: the view is copied before this returns, and the copy is the
+// caller's.
+unsafe @ __sym_snapshot i syms s name → s {
     ^ ( nurl_str_cat ( __sym_peek syms name ) `` )
 }
 
@@ -65367,7 +65539,7 @@ unsafe @ bck_list_len i which → i {
     : b __aj_t & != 0 g_borrowck | | == t_tt0 TT_AT == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST
     : i __cj ? == 1 g_core_live ( core_if_begin cv ) 0
     : ~ i __cjt g_core_tmp_n
-    : s __aj0 ? __aj_t ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
+    : s __aj0 ? __aj_t ( __sym_snapshot g_bck `ppends` ) ``
     : s __ajj0 ? __aj_t ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST 1 0
     = g_am_cond + g_am_cond 1
@@ -65721,7 +65893,7 @@ unsafe @ bck_list_len i which → i {
     ? & c_rval == e_tt0 TT_LBRACE { = g_rpg_want 1 } {}
     : b __aj_e & != 0 g_borrowck | | == e_tt0 TT_AT == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST
     ? == 1 g_core_live { ( core_if_else ) } {}
-    : s __aj1 ? __aj_e ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` ) ``
+    : s __aj1 ? __aj_e ( __sym_snapshot g_bck `ppends` ) ``
     : s __ajj1 ? __aj_e ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
     = g_am_cond + g_am_cond 1
@@ -72469,10 +72641,10 @@ unsafe @ __src_operand_end * u src i len i pos → i {
     : b on != 0 g_auto_drop_strings
     // (Nothing joined a list since the scope began, the common case: nothing to
     // do and nothing to copy. Asked of the lists in place.)
-    : b d1 && on ! ( seq ( __sym_peek syms `__owned_strings__` ) strs )
-    : b d2 && on ! ( seq ( __sym_peek syms `__owned_struct_fields__` ) structs )
-    : b d3 && on ! ( seq ( __sym_peek syms `__user_drops__` ) user )
-    : b d4 ! ( seq ( __sym_peek syms `__owned_closure_envs__` ) cenv )
+    : b d1 && on ! ( __sym_same syms `__owned_strings__` strs )
+    : b d2 && on ! ( __sym_same syms `__owned_struct_fields__` structs )
+    : b d3 && on ! ( __sym_same syms `__user_drops__` user )
+    : b d4 ! ( __sym_same syms `__owned_closure_envs__` cenv )
     ? ! | | | d1 d2 d3 d4 { ^ v } {}
     : s l1 ? d1 ( __sym_snapshot syms `__owned_strings__` ) ( nurl_str_cat `` `` )
     : s l2 ? d2 ( __sym_snapshot syms `__owned_struct_fields__` ) ( nurl_str_cat `` `` )
@@ -72507,7 +72679,7 @@ unsafe @ __src_operand_end * u src i len i pos → i {
 // …the closures' environments alone, of an arm whose other owners wait for the
 // join's verdict (mem_arm_exit_open): no value the arm gives views one.
 @ mem_drop_scope_envs i syms i cg s cenv → v {
-    ? ( seq ( __sym_peek syms `__owned_closure_envs__` ) cenv ) { ^ v } {}
+    ? ( __sym_same syms `__owned_closure_envs__` cenv ) { ^ v } {}
     : s l4 ( __sym_snapshot syms `__owned_closure_envs__` )
     : ( Vec i ) en ( vec_new [i] )
     ( __rel_collect syms 4 l4 1 cenv ( nurl_sym_get g_fn_escapes `__dsnap_cenv__` ) `` F en )
@@ -87514,9 +87686,7 @@ unsafe @ bck_swap_char s str i from i to → s {
 // ran last, gets them again (gen_loop).
 @ __vself_waiting → s {
     : ~ s out ``
-    // (Both lists are read in place: nothing writes them here, and each
-    // word is copied out. AGORA-974)
-    : ~ s pp ( __sym_peek g_bck `ppends` )
+    : ~ s pp ( __sym_snapshot g_bck `ppends` )
     ~ != 0 ( nurl_str_len pp ) {
         : s c ( str_first_word pp ) = pp ( str_skip_word pp )
         : s l ( str_first_word pp ) = pp ( str_skip_word pp )
@@ -87529,7 +87699,7 @@ unsafe @ bck_swap_char s str i from i to → s {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat e `` ) ( nurl_str_cat3 out ` ` e )
         } {}
     }
-    : ~ s vp ( __sym_peek g_bck `pvpass` )
+    : ~ s vp ( __sym_snapshot g_bck `pvpass` )
     ~ != 0 ( nurl_str_len vp ) {
         ? == ( nurl_str_get vp 0 ) 32 { = vp ( nurl_str_slice vp 1 - ( nurl_str_len vp ) 1 ) continue } {}
         : s c ( str_first_word vp ) = vp ( str_skip_word vp )
@@ -87567,7 +87737,7 @@ unsafe @ bck_swap_char s str i from i to → s {
     // (Read with a cursor: a list a raw function keeps the stores of grows
     // long - 49 KB on the compiler's own source - and peeling a word off a
     // copy of the rest each time was quadratic in it.)
-    : s plist ( nurl_str_cat ( __sym_peek g_bck `ppends` ) `` )
+    : s plist ( __sym_snapshot g_bck `ppends` )
     : i pn ( nurl_str_len plist )
     : ~ i pp 0
     : ~ s keep ``
@@ -88496,9 +88666,7 @@ unsafe @ bck_swap_char s str i from i to → s {
 // when they are taken.
 @ __bck_arm_take s p0 → s {
     ? | == g_borrowck 0 != 0 g_bck_rec_off { ^ ( nurl_str_cat `` `` ) } {}
-    // (Read in place: it is only sliced, into copies, before it is put
-    // back. AGORA-974)
-    : s now ( __sym_peek g_bck `ppends` )
+    : s now ( __sym_snapshot g_bck `ppends` )
     : i n0 ( nurl_str_len p0 )
     ? <= ( nurl_str_len now ) n0 { ^ ( nurl_str_cat `` `` ) } {}
     ? ! ( seq ( nurl_str_slice now 0 n0 ) p0 ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -90152,8 +90320,6 @@ unsafe @ bck_row_put i n s row → v {
 // `*u` for the same reason as bck_field: with `nurl_str_get` this
 // single loop was O(total²) over the whole function's statement text.
 unsafe @ bck_explode → i {
-    // (Read in place, not interned: each row is copied out below, and
-    // nothing writes the list while it is split. AGORA-974)
     : s txt ( __bck_rows )
     : i len ( nurl_str_len txt )
     : *u tp # *u txt
@@ -100072,12 +100238,12 @@ unsafe @ __tw_kids i w s kids → v {
                 : i lls_e ( __word_end lls lls_n lls_p ) : s ll ( __span_dup lls lls_p lls_e ) = lls_p + lls_e 1
                 // (An empty word — no list here has one — is asked of the
                 // answer as it stands, as before.)
-                : b fresh ? == 0 ( nurl_str_len ll ) < ( nurl_str_find ( nurl_str_cat3 `|` ( __sym_peek g_pending_impl ok ) `|` ) `||` ) 0 ( __seen_add stamp ( nurl_str_cat `dit|` ll ) )
+                : b fresh ? == 0 ( nurl_str_len ll ) < ( nurl_str_find ( nurl_str_cat3 `|` ( __sym_snapshot g_pending_impl ok ) `|` ) `||` ) 0 ( __seen_add stamp ( nurl_str_cat `dit|` ll ) )
                 ? fresh { ( nurl_sym_append g_pending_impl ok ? == 0 ( nurl_sym_len g_pending_impl ok ) ( nurl_str_cat ll `` ) ( nurl_str_cat `|` ll ) ) } {}
             }
         }
     }
-    ^ ( nurl_str_cat ( __sym_peek g_pending_impl ok ) `` )
+    ^ ( __sym_snapshot g_pending_impl ok )
 }
 
 // The Rc types a value of type `lty` IS or holds in its own storage: an
@@ -106087,7 +106253,7 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     // last walk, which releases them — __bck_rows_release. AGORA-974)
     : s sk ( nurl_str_cat `s` ix )
     ( nurl_sym_def g_deferred_bck sk `` )
-    ( nurl_sym_append g_deferred_bck sk ( __sym_peek g_bck `stmts` ) )
+    ( nurl_sym_append g_deferred_bck sk ( __sym_snapshot g_bck `stmts` ) )
     ( nurl_sym_def g_deferred_bck ( nurl_str_cat `p` ix ) params )
     // (Whose callers wait for its g_fn_vkeeps answer: bck_run_deferred.)
     ( nurl_sym_def g_deferred_bck ( nurl_str_cat `n` ix ) g_bck_fn )
@@ -106163,7 +106329,7 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     // what it makes. A call of itself its `bK` rows ask is answered by its
     // own walk, bck_vkeeps_self.)
     : ~ b selfq ( str_contains_word ( nurl_sym_get g_deferred_bck ( nurl_str_cat `q` ix ) ) ( nurl_sym_get g_deferred_bck ( nurl_str_cat `n` ix ) ) )
-    : ~ s cs ( __word_union ( __vbuf_callees ( __sym_peek g_deferred_bck ( nurl_str_cat `s` ix ) ) ) ( nurl_sym_get g_deferred_bck ( nurl_str_cat `q` ix ) ) )
+    : ~ s cs ( __word_union ( __vbuf_callees ( __sym_snapshot g_deferred_bck ( nurl_str_cat `s` ix ) ) ) ( nurl_sym_get g_deferred_bck ( nurl_str_cat `q` ix ) ) )
     // (…and, an Rc's payload read in the module, those whose g_fn_rcp its
     // rows ask, `z`: answered before it asks, not `*` for one parked behind
     // it.)
@@ -106227,13 +106393,12 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
     ( nurl_sym_def g_deferred_bck ( nurl_str_cat `s` ix ) `` )
 }
 
-// The rows a walk reads: the parked function's own, in place, while
-// __bck_walk_one walks it (g_bck_rows_ix), else g_bck's `stmts`. Neither
-// is interned, and nothing writes them while they are split (bck_explode).
-// AGORA-974.
+// The rows a walk reads: the parked function's own while __bck_walk_one walks
+// it (g_bck_rows_ix), else g_bck's `stmts`. A copy, released when the caller is
+// done with it: interned, it would stay for the compile (AGORA-974).
 @ __bck_rows → s {
-    ? == 0 ( nurl_str_len g_bck_rows_ix ) { ^ ( __sym_peek g_bck `stmts` ) } {}
-    ^ ( __sym_peek g_deferred_bck ( nurl_str_cat `s` g_bck_rows_ix ) )
+    ? == 0 ( nurl_str_len g_bck_rows_ix ) { ^ ( __sym_snapshot g_bck `stmts` ) } {}
+    ^ ( __sym_snapshot g_deferred_bck ( nurl_str_cat `s` g_bck_rows_ix ) )
 }
 
 // Walk parked function `ix` (its rows, parameters, file and the facts
@@ -121938,7 +122103,7 @@ unsafe @ __lty_base_end s lty → i {
     ? != g_borrowck 0 {
         // (A copy of its own, not an interned snapshot of the enclosing
         // function's rows so far: one per closure literal. AGORA-974)
-        = __cl_bck_stmts ( nurl_str_cat ( __sym_peek g_bck `stmts` ) `` )
+        = __cl_bck_stmts ( __sym_snapshot g_bck `stmts` )
         = __cl_bck_reads ( nurl_sym_get g_bck `reads` )
         = __cl_bck_kind ( nurl_sym_get g_bck `pending_kind` )
         = __cl_bck_pmoves ( nurl_sym_get g_bck `pmoves` )
@@ -126101,7 +126266,7 @@ unsafe @ origin_free → v {
         : s mk ( nurl_sym_get g_impl_name_syms ( nurl_str_cat3 m `##` ll ) )
         ? != 0 ( nurl_str_len mk ) { ( nurl_sym_append_word g_pending_impl ok ( nurl_str_cat3 m `__` mk ) ) } {}
     }
-    ^ ( nurl_str_cat ( __sym_peek g_pending_impl ok ) `` )
+    ^ ( __sym_snapshot g_pending_impl ok )
 }
 
 // Add `tbl[from]`'s words to `tbl[to]`; whether any was new.
@@ -126199,8 +126364,8 @@ unsafe @ origin_free → v {
 
 @ __resolve_handkeep_list s key → b {
     : ~ b changed F
-    // (Read in place: nothing adds to the list while the resolvers run.)
-    : s rest ( __sym_peek g_pending_impl key )
+    // (A copy: nothing adds to the list while the resolvers run.)
+    : s rest ( __sym_snapshot g_pending_impl key )
     : i rn ( nurl_str_len rest )
     : ~ i pos 0
     ~ < pos rn {
@@ -127361,7 +127526,7 @@ unsafe @ __opens_close → v {
         // (A cursor walk: a first/skip_word step copied the whole rest of
         // the edge list, quadratic in its length — on nurllama 230 K copies
         // of 7.6 KB, 5 % of the compile.)
-        : s edges ( nurl_str_cat ( __sym_peek g_pending_impl `repl_edges` ) `` )
+        : s edges ( __sym_snapshot g_pending_impl `repl_edges` )
         : i edges_n ( nurl_str_len edges )
         : ~ i ep 0
         ~ < ep edges_n {
@@ -127672,7 +127837,7 @@ unsafe @ word_at i v i k → s { ^ # s ( wv_at v k ) }
 }
 
 @ __wl_close → s {
-    : s r ( nurl_str_cat ( __sym_peek g_wl_syms `l` ) `` )
+    : s r ( __sym_snapshot g_wl_syms `l` )
     ( nurl_sym_pop g_wl_syms )
     ( wv_pop g_wl_n )
     ^ r
@@ -130379,9 +130544,9 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     ( __wide_mark1 tag nm )
     : ~ i p 0
     ~ < p ( nurl_sym_len g_wl_syms `l` ) {
-        : i e ( __word_end ( __sym_peek g_wl_syms `l` ) ( nurl_sym_len g_wl_syms `l` ) p )
-        : s held ( nurl_sym_get2 g_impl_name_syms `wcont##` ( __span_dup ( __sym_peek g_wl_syms `l` ) p e ) )
-        = p + e 1
+        : s w ( __sym_word_from g_wl_syms `l` p )
+        : s held ( nurl_sym_get2 g_impl_name_syms `wcont##` w )
+        = p + + p ( nurl_str_len w ) 1
         : i held_n ( nurl_str_len held )
         : ~ i held_p 0
         ~ < held_p held_n {
@@ -130406,7 +130571,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
 // indirect call in wide registers. (A name that only prefixes another, or a
 // pointer to one, says yes too: it only costs the line-by-line pass.)
 @ __fn_names_wide s f → b {
-    : s names ( __sym_peek g_impl_name_syms `wide16##` )
+    : s names ( __sym_snapshot g_impl_name_syms `wide16##` )
     : i names_n ( nurl_str_len names )
     : ~ i names_p 0
     ~ < names_p names_n {
@@ -157483,7 +157648,7 @@ unsafe @ defer_trait_impl i lex i impl_pos s tname s impl_nurl s impl_llvm s imp
 // Base P { … }`, meant to implement `Der` for a type P, was read as a trait
 // that requires P, and its methods as defaults nothing called.)
 @ verify_super_names i syms → v {
-    : s rest ( nurl_str_cat ( __sym_peek g_trait_pending `supers` ) `` )
+    : s rest ( __sym_snapshot g_trait_pending `supers` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
@@ -157517,7 +157682,7 @@ unsafe @ defer_trait_impl i lex i impl_pos s tname s impl_nurl s impl_llvm s imp
 @ verify_super_obligations i syms → v {
     // (A cursor walk: a first/skip_word step copies the whole rest of the
     // list, six times an impl.)
-    : s rest ( nurl_str_cat ( __sym_peek g_trait_pending `obligations` ) `` )
+    : s rest ( __sym_snapshot g_trait_pending `obligations` )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
