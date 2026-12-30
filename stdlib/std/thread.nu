@@ -239,8 +239,9 @@ $ `stdlib/core/rcbox.nu`
 % Drop MutexImpl {
     // SAFETY: the block holds a mutex from mutex_new on, and stands until after
     // this. No other handle is left, so no thread waits for it or can lock it. One
-    // that was never unlocked may go too: the C libraries the runtime is built on
-    // answer EBUSY for it or do nothing, and touch nothing.
+    // that was never unlocked may go too: the C libraries and the runtime's own
+    // versions answer EBUSY for it or let it go, and reach for nothing but the
+    // block.
     unsafe @ drop MutexImpl m → v { ( pthread_mutex_destroy ( raw_block_ptr . m blk ) ) }
 }
 
