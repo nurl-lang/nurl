@@ -81,7 +81,7 @@ $ `tv_help.nu`
 }
 
 // The name a type has in the names of its destructors: a named one's own.
-@ __tg_mangle s ty → String {
+@ tg_mangle s ty → String {
     : String t ( string_from ty )
     ? | ! ( string_starts_with t `%` ) ( string_ends_with t `*` ) { ^ ( string_new ) } {}
     ^ ( string_substr t 1 - ( string_len t ) 1 )
@@ -147,7 +147,7 @@ $ `tv_help.nu`
     : String c ( string_from callee )
     ? ! ( string_starts_with c `__nurl_fn.` ) { ^ F } {}
     : String nm ( string_substr c 10 - ( string_len c ) 10 )
-    : String mg ( __tg_mangle ty )
+    : String mg ( tg_mangle ty )
     ? == 0 ( string_len mg ) {
         // (an option, a result or a slice: named by its layout, and nothing but its
         // own destructor has a parameter of its type)
@@ -250,7 +250,7 @@ $ `tv_help.nu`
 
 // Is `nm` what nurlc calls type `ty` in a function's name (`drop__<nm>`)?
 @ _tg_named LlMod m String nm s ty → b {
-    : String mg ( __tg_mangle ty )
+    : String mg ( tg_mangle ty )
     ^ ? > ( string_len mg ) 0 ( string_eq mg nm ) ( __tg_names m nm ty )
 }
 
@@ -356,7 +356,7 @@ $ `tv_help.nu`
                     // own, all of them)
                     : String el ( string_substr ( string_from ty ) 1 - ( string_len ( string_from ty ) ) 7 )
                     : String dn ( string_from ? ( _tg_is_closure ( string_data el ) ) `nurl_closure_slice_drop` `__slice_drop__` )
-                    ? ! ( _tg_is_closure ( string_data el ) ) { ( string_push_str dn ( string_data ( __tg_mangle ( string_data el ) ) ) ) } {}
+                    ? ! ( _tg_is_closure ( string_data el ) ) { ( string_push_str dn ( string_data ( tg_mangle ( string_data el ) ) ) ) } {}
                     ? & & == na 2 ( string_eq cn dn ) ( tg_owns ctx ( string_data el ) ) {
                         ^ ?? ( __tg_get st ( string_data ( __tg_reg_of ( vec_at [String] . pc raw_args 1 ) ) ) ) {
                             T w → {
@@ -610,7 +610,7 @@ $ `tv_help.nu`
 
 // Has the type named `mg` a destructor method of its own (`Mutex_drop`), which its
 // drop must run?
-@ __tg_has_method TvCtx ctx String mg → b {
+@ tg_has_method TvCtx ctx String mg → b {
     : i n ( string_len mg )
     : ~ i k 1
     ~ <= k n {
@@ -769,7 +769,7 @@ $ `tv_help.nu`
     // too. The core IR has a summary of what the program wrote, and none of a destructor
     // nurlc did)
     : String ud ( string_from `__nurl_fn.drop__` )
-    ( string_push_str ud ( string_data ( __tg_mangle ty ) ) )
+    ( string_push_str ud ( string_data ( tg_mangle ty ) ) )
     ? ( ll_map_has . ctx sink_of ( string_data ud ) ) { ^ T } {}
     ^ ( tge_boxed ctx m ( string_data ( vec_at [String] fs 0 ) ) + depth 1 )
 }
@@ -1650,7 +1650,7 @@ $ `tv_help.nu`
         = skip ( nurl_str_to_int ( string_data ( string_substr nm + bat 4 - - ( string_len nm ) bat 4 ) ) )
         = nm ( string_substr nm 0 bat )
     } {}
-    : String mg ( __tg_mangle root )
+    : String mg ( tg_mangle root )
     ? & & ! stage > ( string_len mg ) 0 ! ( string_eq mg nm ) { ^ none } {}
     ? & & & ! by_addr ! is_ptr ! is_glue ( string_starts_with root_s `%dyn.` ) { ^ ( __tgd_check f root journal none ) } {}
     // (an enum's; an element of one is released whole)
@@ -1709,7 +1709,7 @@ $ `tv_help.nu`
         ? ( __tg_has_elems ctx root ) { = wel 1 = ns 2 ( vec_push [String] keys ( string_from `r%elems` ) ) } {}
     } {
         // (a value's drop runs the method its type has)
-        ? & ! is_glue | is_ptr & & < skip 0 ! stage ( __tg_has_method ctx mg ) { ^ none } {}
+        ? & ! is_glue | is_ptr & & < skip 0 ! stage ( tg_has_method ctx mg ) { ^ none } {}
         ~ < k np {
             : b own ( tg_owns ctx ( string_data ( vec_at [String] ps k ) ) )
             ( vec_push [i] slot ? own ns -1 )

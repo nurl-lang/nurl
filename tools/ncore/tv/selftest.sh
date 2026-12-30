@@ -1952,7 +1952,7 @@ HKN="$D/helpers_known_by_name.nu"
 for h in __nurl_clone_Job __nurl_clone_Hold __nurl_clone_Vec__opt_String __nurl_cloneif_Job "$(cenv_of oclone 3)"; do
   pnc1 "a_helper_as_nurlc_writes_it_${h}" "$ONE" '' "$h"
 done
-if out="$(python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --need __nurl_cloneif,__nurl_cloneifk,__nurl_cloneptr,__cenv_clone,__cenv_oclone,__cenv_adopt,__nurl_clear_if,__nurl_taken_check)"; then
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --need __nurl_cloneif,__nurl_cloneifk,__nurl_cloneptr,__cenv_clone,__cenv_oclone,__cenv_adopt,__nurl_clear_if,__nurl_taken_check)"; then
   echo "ok: no_helper_broken_is_validated"
 else echo "FAIL: no_helper_broken_is_validated: $out"; fail=1; fi
 # (AGORA-2051) …and an enum's copy copies what the variant there owns, each payload in its place
@@ -1962,9 +1962,27 @@ for h in __nurl_clone_Tree __nurl_clone_Two __nurl_clone_Vec__Tree __nurl_clonep
   pnc1 "a_copy_of_an_enum_${h}" "$ONE" '' "$h"
 done
 pnc1 a_copy_of_an_enum_lost_where_the_next_panics "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_clone_Two
-if out="$(python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone,__nurl_cloneslot,__nurl_cloneptr)"; then
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone,__nurl_cloneslot,__nurl_cloneptr)"; then
   echo "ok: no_copy_of_an_enum_broken_is_validated"
 else echo "FAIL: no_copy_of_an_enum_broken_is_validated: $out"; fail=1; fi
+# (…a box or an environment that a function of the module's own makes is no new one)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+own_rt() {  # own_rt <name> <the runtime's function> <its body> <function asked about>
+  sed "s/^declare [^@]*@$2(.*/$3/" "$TMP/pnc_rt.ll" > "$TMP/pnc.ll"
+  if cmp -s "$TMP/pnc.ll" "$TMP/pnc_rt.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; else pnc1 "$1" "validated 0," '' "$4"; fi
+}
+own_rt a_box_of_the_module_s_own_allocator nurl_alloc '@own.b = global [64 x i8] zeroinitializer\ndefine i8* @nurl_alloc(i64 %n) {\nentry:\n  ret i8* getelementptr ([64 x i8], [64 x i8]* @own.b, i64 0, i64 0)\n}' __nurl_cloneslot_Pair
+"$NURLC" "$HKN" > "$TMP/pnc_rt.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
+own_rt an_environment_of_the_module_s_own_copy nurl_closure_clone 'define i8* @nurl_closure_clone(i8* %p) {\nentry:\n  ret i8* %p\n}' __nurl_cloneif_Job
+OSL="$D/copies_of_owned_slices.nu"
+"$NURLC" "$OSL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$OSL" > "$TMP/pnc.core"
+for h in __nurl_clone_sl..Num __nurl_clone_sl..String __nurl_clone_Bag; do pnc1 "a_copy_of_owners_in_a_slice_${h}" "$ONE" '' "$h"; done
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone)"; then
+  echo "ok: no_copy_of_a_slice_broken_is_validated"
+else echo "FAIL: no_copy_of_a_slice_broken_is_validated: $out"; fail=1; fi
+# (…a text in a struct is a view of it, but where the struct has a destructor of the program's own)
+printf 'define void @__nurl_fn.Bag_drop(%%Bag %%.b) {\nentry:\n  ret void\n}\n' >> "$TMP/pnc.ll"
+pnc1 a_copy_of_a_text_that_a_destructor_may_release "validated 0," '' __nurl_clone_Bag
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark

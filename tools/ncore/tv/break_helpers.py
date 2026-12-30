@@ -9,10 +9,11 @@ A helper is known to its callers by its name (`__nurl_cloneif_T`, `__cenv_clone.
 body has to be the one that name stands for (AGORA-2107). Of each family up to N (3) helpers of
 the module are edited, one edit at a time: the last store gone, the last call gone or made
 twice, the parameter handed back for the result; of an environment's copies, one capture's copy
-gone; and of an enum's, a variant or a payload mistaken for another. The helper as it is must be `validated`, and none of its edits.
+gone; of an
+enum's, a variant or a payload mistaken for another; and of a slice's, an element passed over or shared. The helper as it is must be `validated`, and none of its edits.
 
 NURL_CERT: the nurl-cert to ask (default: nurl-cert). Exit status 1 when one edit is validated,
-or no helper of a family named with --need is there.
+or no helper of a family named with --need is there to break.
 """
 import argparse
 import collections
@@ -74,6 +75,27 @@ def edits(name, body):
                 yield "the slot handed back for its copy", lines[:i] + ["  ret i64 %s"] + lines[i + 1:]
             if l == "  ret i64 0":
                 yield "a slot of nothing copied to something", lines[:i] + ["  ret i64 8"] + lines[i + 1:]
+    # A slice's copy, element by element.
+    if name.startswith("__nurl_clone_sl."):
+        for i, l in enumerate(lines):
+            if " = phi i64 [ 0, %entry ]" in l:
+                yield "the first element passed over", lines[:i] + [l.replace("[ 0,", "[ 1,")] + lines[i + 1:]
+            if l.startswith("  store i64 0, ptr %jn"):
+                yield "a count of copies there are not", lines[:i] + ["  store i64 1, ptr %jn"] + lines[i + 1:]
+            if l.startswith("  call void @nurl_journal_"):
+                yield "a line of the journal's gone", lines[:i] + lines[i + 1:]
+            if re.match(r"  store .* %cv, ptr %tq", l):
+                yield "the element shared for its copy", lines[:i] + [l.replace("%cv", "%ev")] + lines[i + 1:]
+    # The journal's slots, written over once a copy is in one (and its registration is made).
+    regs = [re.match(r"  call void @nurl_journal_push_drop2\(ptr (%j\w+), ptr (%k\w+), ", l) for l in lines]
+    for i, m in enumerate(regs):
+        if m and i > 1 and re.match(r"  store (.*) (%\w+), ptr " + re.escape(m.group(1)) + "$", lines[i - 2]):
+            ty = re.match(r"  store (.*) (%\w+), ptr ", lines[i - 2]).group(1)
+            yield "a flag let down in the journal", lines[:i + 1] + ["  store i1 false, ptr %s" % m.group(2)] + lines[i + 1:]
+            for h in regs[:i]:
+                if h and re.match(r"  store " + re.escape(ty) + r" %\w+, ptr " + re.escape(h.group(1)) + "$", lines[regs.index(h) - 2]):
+                    yield "a copy in the journal written over", lines[:i + 1] + [
+                        lines[i - 2].replace(m.group(1), h.group(1))] + lines[i + 1:]
     if re.match(r"__cenv_o?clone\.", name):
         for k in re.findall(r"^  %p(\d+) = getelementptr", body, re.M)[:2]:
             yield "capture %s not copied" % k, [l for l in lines if not re.search(r"%%[pvnew]%s\b" % k, l)]
@@ -95,6 +117,7 @@ def main():
             fam[f.group(1) or f.group(2)].append(m)
 
     bad = tried = 0
+    asked = collections.Counter()
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "m.ll")
 
@@ -113,12 +136,13 @@ def main():
                     continue
                 for what, lines in edits(name, body):
                     tried += 1
+                    asked[f] += 1
                     if ask(name, "\n".join(lines), m):
                         print("validated: %s with %s" % (name, what))
                         bad += 1
     for f in filter(None, a.need.split(",")):
-        if f not in fam:
-            print("no helper %s in the module" % f)
+        if not asked[f]:
+            print("no helper %s in the module that is validated as it is" % f)
             bad += 1
     print("%d helper families, %d edits, %d validated" % (len(fam), tried, bad))
     return 1 if bad or not tried else 0

@@ -19,7 +19,7 @@ $ `stdlib/std/panic.nu`
 
 @ Loud_drop sink Loud l → v { ? > . l n 9 { ( nurl_println `gone` ) } {} }
 
-: | Two { None Some Loud Loud }
+: | Two { None Some Loud Loud Three Loud Loud Loud }
 
 : Holds { Tree t Two w }
 
