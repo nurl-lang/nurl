@@ -287,6 +287,27 @@ with `HPACK2`, `DP4A`, `PERM` and `LDQ` (the 16-byte group of a byte
 buffer as four words); below sm_80 (`gk_tensor_cores` F) the MMAs are
 built from shuffles, with the same sums.
 
+**Helpers and vectors.** `FN(type, name, type a, type b) { ... }`, at the
+body's own top level, declares a function the rest of the body calls:
+
+```c
+FN(float, sphere, vec3 p, float r) { return length(p) - r; }
+FN(vec3, sky, vec3 d) { return mix(vec3(1.0f), vec3(0.3f, 0.5f, 1.0f), 0.5f + 0.5f * d.y); }
+float d = sphere(vec3(LD(x, gid), 0.0f, 0.0f), 0.5f);
+```
+
+A helper sees the buffers and what is declared above it, by reference: one that
+gives back several values writes them there. It may call the helpers above it,
+not itself. It is inlined at every call. One that runs on to its end gives back
+zero. `vec2`, `vec3` and `vec4` hold floats, reached as `.x` `.y` `.z` `.w`, one at
+a time. They have `+ - * /` with each other and with a float, `dot`, `cross`,
+`length`, `normalize`, `mix`, `clamp` (of floats), `reflect`, `fminf` and `fmaxf`;
+`vec3(v2, z)` and `vec4(v3, w)` extend one. `LDV4(x, i)` loads what `LD4` does as a
+`vec4`. `AS_UINT(f)` and `AS_FLOAT(u)` keep the 32 bits; `CLZ(u)` counts the zeros above
+the highest bit set (32 for none), `POPC(u)` the bits set. A cooperative kernel
+(`SYNC()`, shared arrays, shuffles) has neither helpers nor components, and a
+static backend without C++ builds no kernel that uses them.
+
 **Windows** make a loop's checks free. `WIN(w, buf, off, len);` (or
 `WINS(w, buf, off, len, stride);`) checks a range of a device or byte
 buffer once; `LD(w, i)` / `ST(w, i, v)` then index it from 0 and
