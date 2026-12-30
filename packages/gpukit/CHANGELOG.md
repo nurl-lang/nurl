@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.13.12] — 2026-12-30
+
+Requires gpu 0.19.11.
+
+### Fixed
+
+- A captured graph holds the memory of every buffer its launches use, and of the
+  tables of its pieces.
+- The table of a `GkPieces` holds addresses that kernels follow, and safe code
+  could upload to it. It is written by `gk_pieces_put` alone: an upload and a
+  binding that stores (`gk_call_bytes`) are refused.
+- A block in use belongs to its buffers and is not in the pool, so that nothing
+  done to the pool frees it. `_gk_pool_give` with a live buffer's address, or a
+  change to the kit's state, freed memory that was in use.
+- The caches of compiled and of checked kernels are out of a program's reach: a
+  launch took whatever stood under its name.
+- `gk_buf_view_as` gives none where the first element would not be aligned.
+- `gk_dbuf_copy` between overlapping views of one buffer copies as if through a
+  third.
+
+### Changed
+
+- `gk_compile` is `raw`: it compiles source nothing has checked under a name that
+  a checked launch could ask for.
+- `gk_run` answers F while a graph is being captured; a graph cannot bring its
+  results back.
+- `gk_in_f` and the other bindings hold a checked view of the `Vec`, so the
+  compiler sees that it outlives them.
+- A recorded launch keeps its kernel, and does not look it up when it is replayed.
+
 ## [0.13.11] — 2026-12-28
 
 ### Added

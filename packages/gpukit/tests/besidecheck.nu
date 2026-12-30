@@ -12,6 +12,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/ext/env.nu`
 $ `src/dev.nu`
 
 : ~ i g_bad 0
@@ -175,7 +176,9 @@ $ `src/dev.nu`
         : GkBuf d ( filled kit n 0 )
         ( gk_async kit T )
         : GpuGraph quick ( graph_of kit ( count_rec kit a hout n 7 ) )  // the answer: 17
-        : GpuGraph slow ( graph_of kit ( count_rec kit a b n 3000000 ) )
+        // ($BESIDE_TURNS: fewer for a device that is slow already)
+        : i turns ?? ( env_get `BESIDE_TURNS` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → 3000000 }
+        : GpuGraph slow ( graph_of kit ( count_rec kit a b n turns ) )
         : GpuGraph more ( graph_of kit ( count_rec kit b d n 1 ) )
         ( gk_async kit F )
         ( expect & & ( gpu_graph_ok quick ) ( gpu_graph_ok slow ) ( gpu_graph_ok more ) `three graphs` )
@@ -184,7 +187,7 @@ $ `src/dev.nu`
         : i t0 ( monotonic_ns )
         ( expect == 0 ( gpu_graph_launch g slow ) `the slow graph, waited for` )
         : i whole - ( monotonic_ns ) t0
-        ( expect ( all_are kit b n 3000010 ) `its result` )
+        ( expect ( all_are kit b n + turns 10 ) `its result` )
         // started: the host goes on, the answer comes at the mark, a
         // transfer runs behind the mark, all while the slow one works
         = j 0
@@ -201,7 +204,7 @@ $ `src/dev.nu`
         : i early - ( monotonic_ns ) t1
         ( expect < early / whole 2 `all that before the slow graph is over` )
         // an ordinary operation waits: d has both graphs' work
-        ( expect ( all_are kit d n 3000011 ) `a download waits for the graphs started` )
+        ( expect ( all_are kit d n + turns 11 ) `a download waits for the graphs started` )
         ( expect ( all_are kit c n 77 ) `the transfer's bytes` )
         ( expect ( gpu_graph_wait g ) `nothing left to wait for` )
         // … and one on another thread, while this one waits as well: neither
@@ -214,9 +217,9 @@ $ `src/dev.nu`
             : ( Arc ( Locked i ) ) theirs ( arc_clone [( Locked i )] seen )
             : GpuKit k2 ( GpuKit_share kit )
             : GkBuf d2 ( mem_dup d )
-            ?? ( thread_spawn \ → v { ( locked_set [i] ( arc_get [( Locked i )] theirs ) ? ( all_are k2 d2 4096 3000011 ) 1 2 ) } ) {
+            ?? ( thread_spawn \ → v { ( locked_set [i] ( arc_get [( Locked i )] theirs ) ? ( all_are k2 d2 4096 + turns 11 ) 1 2 ) } ) {
                 T t → {
-                    = both & both ( all_are kit d n 3000011 )
+                    = both & both ( all_are kit d n + turns 11 )
                     : i _j ( thread_join t )
                 }
                 F _ → { = both F }
@@ -229,7 +232,7 @@ $ `src/dev.nu`
         // … a launch too, and an upload
         ( expect == 0 ( gpu_graph_start g slow ) `start it again` )
         ( expect ( gk_replay ( count_rec kit b c n 1 ) ) `a launch behind it` )
-        ( expect ( all_are kit c n 3000011 ) `read the graph's result` )
+        ( expect ( all_are kit c n + turns 11 ) `read the graph's result` )
         ( expect == 0 ( gpu_graph_start g slow ) `and again` )
         : GkBuf z ( filled kit n 5 )
         ( expect & ( gk_dbuf_copy kit b z ) ( all_are kit b n 5 ) `a copy over its output comes after it` )

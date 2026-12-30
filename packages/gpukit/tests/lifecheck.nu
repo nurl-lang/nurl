@@ -1,0 +1,247 @@
+// tests/lifecheck.nu — what the device still uses is not freed, whatever a
+// program lets go of and when: buffers, kernels, tables and page-locked memory
+// under graphs, launches and copies that nobody has waited for. It means most
+// on the stand-in for the CUDA driver (tests/stand_in_test.sh), which is late
+// on purpose and ends the program at the first use of memory that is gone.
+//   lifecheck        → "life|ok …", SKIP with no device
+//   LIFE_COPY=1      → the same with an asynchronous copy the driver refuses
+//                      (CUDA_SIM_FAIL_COPY says which)
+$ `stdlib/core/io.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
+$ `stdlib/ext/env.nu`
+$ `src/dev.nu`
+
+: ~ i g_bad 0
+: ~ i g_n 0
+
+@ expect b ok s what → v {
+    = g_n + g_n 1
+    ? ok {} {
+        = g_bad + g_bad 1
+        ( nurl_print `FAIL ` ) ( nurl_print what ) ( nurl_print `\n` )
+    }
+}
+
+@ all_are GpuKit kit GkBuf b i want → b {
+    : ( Vec i ) got ( vec_zeroed [i] ( gk_buf_len b ) )
+    ? ( gk_dbuf_download_i kit b got ) {} { ^ F }
+    : ~ i j 0
+    ~ < j ( vec_len [i] got ) { ? != ( vec_at [i] got j ) want { ^ F } {} = j + j 1 }
+    ^ T
+}
+
+@ filled GpuKit kit i n i x → GkBuf {
+    : GkBuf b ( gk_dbuf_new kit n GK_I64 )
+    : ( Vec i ) v ( vec_zeroed [i] n )
+    : ~ i j 0
+    ~ < j n { ( vec_put [i] v j x ) = j + j 1 }
+    ( expect ( gk_dbuf_upload_i kit b v ) `fill a buffer` )
+    ^ b
+}
+
+// y ← x + a, by a kernel.
+@ add GpuKit kit GkBuf x GkBuf y i a → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y ) ( gk_call_i64 c `a` a )
+    ^ ( gk_run_checked_dev kit c `life_add` `ST(y, gid, LD(x, gid) + a);` ( gk_grid ( gk_buf_len y ) 64 ) 64 )
+}
+
+@ one GkBuf b GpuPinned h → ( Vec GkPinCopy ) {
+    : ( Vec GkPinCopy ) v ( vec_new [GkPinCopy] )
+    ( vec_push [GkPinCopy] v @ GkPinCopy { ( mem_dup b ) ( gpu_pinned_share h ) 0 } )
+    ^ v
+}
+
+@ none → ( Vec GkPinCopy ) { ^ ( vec_new [GkPinCopy] ) }
+
+// A graph over buffers, a kernel, page-locked memory and pieces that all end
+// with this call: it is left to run on what it holds.
+@ orphan_graph Gpu g i n GpuPinned out → GpuGraph {
+    : GpuKit kit ( gk_open 0 )
+    ( gk_async kit T )
+    : GkBuf x ( filled kit n 5 )
+    : GkBuf y ( filled kit n 0 )
+    : GkBuf z ( gk_pinned_buf kit out 0 n GK_I64 )
+    : GkPieces t ( gk_pieces kit 2 4096 )
+    : GpuPinned piece ( gk_pinned kit 4096 )
+    ( expect ( gk_pieces_put t 0 piece ) `a piece` )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_pieces_in c `t` t ) ( gk_call_dev c `y` y )
+    : GkLaunch l ( gk_record_dev kit c `life_pieces` `ST(y, gid, LD(y, gid) + (long long)LD32(t, gid * 4));` ( gk_grid 64 64 ) 64 )
+    ( expect ( gk_launch_ok l ) `record a launch over pieces` )
+    ( expect ( gpu_graph_begin g ) `begin a capture` )
+    // (an upload of many buffers meanwhile is no part of it)
+    : GkBuf w ( gk_dbuf_new kit n GK_I64 )
+    : ( Vec i ) threes ( vec_zeroed [i] n )
+    : ( Vec GkBuf ) to ( vec_new [GkBuf] )
+    ( vec_push [GkBuf] to ( mem_dup w ) )
+    : ( Vec ( Slice u ) ) from ( vec_new [( Slice u )] )
+    ( vec_push [( Slice u )] from ( gpu_bytes_i ( slice_from_vec [i] threes ) ) )
+    ( expect ( gk_dbuf_upload_batch kit to from T ) `a batch of uploads during a capture` )
+    ( gk_autosync F )
+    : b ok & & ( add kit x y 2 ) ( add kit y z 1 ) ( gk_replay l )
+    ( gk_autosync T )
+    ( expect ok `launches into the graph` )
+    : GpuGraph gr ( gpu_graph_end g )
+    ( expect ( gpu_graph_ok gr ) `end the capture` )
+    // (blocks a pool would hand out are given back to the driver as well)
+    ( gk_pool F )
+    ^ gr
+}
+
+@ graphs → v {
+    : Gpu g ( gpu_open 0 )
+    : i n 4096
+    : GpuPinned out ( gpu_pinned g * 8 n )
+    : GpuGraph gr ( orphan_graph g n ( gpu_pinned_share out ) )
+    ( gk_pool T )
+    : ~ i r 0
+    ~ < r 3 {
+        ( gpu_pinned_put_i64 out * 8 - n 1 0 )
+        ( expect == 0 ( gpu_graph_start g gr ) `start a graph whose buffers, kernels and kit are gone` )
+        ( expect ( gpu_graph_wait g ) `it ran` )
+        ( expect == 8 ( gpu_pinned_i64 out * 8 - n 1 ) `its answer` )
+        = r + r 1
+    }
+    // … and it may go while it runs
+    ( expect == 0 ( gpu_graph_start g gr ) `start it once more` )
+    ( gpu_graph_free gr )
+}
+
+// A kernel that nobody waited for reads and writes page-locked memory whose
+// owners all go.
+@ launches GpuKit kit → v {
+    ( gk_async kit T )
+    : i n 4096
+    : ~ i r 0
+    ~ < r 10 {
+        : GpuPinned h ( gk_pinned kit * 16 n )
+        : GkBuf a ( gk_pinned_buf kit h 0 n GK_I64 )
+        : GkBuf b ( gk_pinned_buf kit h * 8 n n GK_I64 )
+        ( expect ( add kit a b 1 ) `a launch over page-locked memory` )
+        = r + r 1
+    }
+    ( gk_async kit F )
+    ( expect ( gk_sync kit ) `sync` )
+}
+
+// One device that is not there does not change what the process computes on.
+@ no_such_device GpuKit kit → v {
+    : GkBuf b ( filled kit 64 7 )
+    : b cpu ( gpu_is_cpu )
+    : GpuKit k9 ( gk_open 99 )
+    ( expect == cpu ( gpu_is_cpu ) `the backend is the one it was` )
+    ? cpu {} { ( expect ! ( gk_ok k9 ) `a device that is not there, beside one that is` ) }
+    ( expect ( all_are kit b 7 ) `a buffer of the first device after that` )
+}
+
+// Threads launching at once, each with its own arguments.
+@ side_by_side → v {
+    : ( Channel i ) done ( chan_new [i] )
+    : ~ i t 0
+    ~ < t 4 {
+        : ( Channel i ) d ( Channel_share [i] done )
+        : i mine t
+        ?? ( thread_spawn_owned \ → v { ( chan_send [i] d ( launch_many mine ) ) } ) { T th → { ( thread_detach th ) } F _ → { ( chan_send [i] done 0 ) } }
+        = t + t 1
+    }
+    : ~ i bad 0
+    = t 0
+    ~ < t 4 { = bad + bad ?? ( chan_recv [i] done ) { T x → x F → 1 } = t + t 1 }
+    ( expect == bad 0 `each thread's launches got its own arguments` )
+}
+
+@ launch_many i t → i {
+    : GpuKit kit ( gk_open 0 )
+    : GkBuf x ( gk_dbuf_new kit 64 GK_I64 )
+    : GkBuf y ( gk_dbuf_new kit 64 GK_I64 )
+    : ~ i bad ? ( gk_dbuf_upload_i kit x ( vec_zeroed [i] 64 ) ) 0 1
+    : ~ i r 0
+    ~ < r 200 {
+        : i want + * t 1000 r
+        ? & ( add kit x y want ) ( all_are kit y want ) {} { = bad + bad 1 }
+        = r + r 1
+    }
+    ^ bad
+}
+
+// Parts of buffers: a copy onto itself, and a view a kernel could not load.
+@ parts GpuKit kit → v {
+    : i n 1000
+    : ( Vec i ) v ( vec_zeroed [i] n )
+    : ~ i j 0
+    ~ < j n { ( vec_put [i] v j j ) = j + j 1 }
+    : GkBuf b ( gk_dbuf_new kit n GK_I64 )
+    ( expect ( gk_dbuf_upload_i kit b v ) `upload` )
+    ( expect ( gk_dbuf_copy kit ( gk_buf_view b 1 - n 1 ) ( gk_buf_view b 0 - n 1 ) ) `a copy onto a part of itself` )
+    : ( Vec i ) got ( vec_zeroed [i] n )
+    ( expect ( gk_dbuf_download_i kit b got ) `download` )
+    : ~ b same == 0 ( vec_at [i] got 0 )
+    = j 1
+    ~ < j n { = same & same == ( vec_at [i] got j ) - j 1 = j + j 1 }
+    ( expect same `moved up by one, every element` )
+    : GkBuf f ( gk_dbuf_new kit 8 GK_F32 )
+    ( expect ( gk_buf_ok ( gk_buf_view_as f 8 2 GK_I64 ) ) `i64s from byte 8` )
+    ( expect ! ( gk_buf_ok ( gk_buf_view_as f 4 2 GK_I64 ) ) `none from byte 4` )
+    ( expect ! ( gk_buf_ok ( gk_buf_view_as f 2 1 GK_F32 ) ) `no float from byte 2` )
+}
+
+// The table of pieces holds addresses: nobody but gk_pieces_put writes it.
+@ tables GpuKit kit → v {
+    : GkPieces t ( gk_pieces kit 2 4096 )
+    : GkBBuf q ( _gk_pieces_tab t )
+    : ( Vec u ) evil ( vec_zeroed [u] ( gk_bbuf_len q ) )
+    ( expect ! ( gk_bbuf_upload_bytes kit q ( slice_from_vec [u] evil ) ) `no upload into a table` )
+    ( expect == 0 . ( _gk_bbuf_span q kit ) dptr `nor a buffer of it` )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_bytes c `q` q )
+    ( expect ! ( gk_run_checked_dev kit c `life_table` `ST(q, gid, 1);` 1 64 ) `nor a kernel's store` )
+}
+
+// The n-th copy is refused: what was started before it is waited for, and the
+// next one works.
+@ refused GpuKit kit → v {
+    : i n 100000
+    : ~ i r 0
+    : ~ i failed 0
+    ~ < r 8 {
+        // (half of them beside a capture, during which the context as a whole
+        // cannot be waited for)
+        ? == r 4 { : b _g ( gpu_graph_begin ( gk_gpu kit ) ) } {}
+        : GpuPinned h ( gk_pinned kit * 8 n )
+        : GkBuf b ( gk_dbuf_new kit n GK_I64 )
+        : ( Vec GkPinCopy ) ups ( one ( gk_buf_view b 0 / n 2 ) h )
+        ( vec_append [GkPinCopy] ups ( one ( gk_buf_view b / n 2 / n 2 ) h ) )
+        : GkXfer x ( gk_xfer kit ups ( none ) )
+        ? == 0 % r 2 { ? ( gk_xfer_wait x ) {} { = failed + failed 1 } } {}
+        = r + r 1
+    }
+    : GpuGraph _g ( gpu_graph_end ( gk_gpu kit ) )
+    : ( Vec i ) big ( vec_zeroed [i] 12000000 )
+    ( vec_put [i] big 11999999 3 )
+    : GkBuf d ( gk_dbuf_new kit 12000000 GK_I64 )
+    ? ( gk_dbuf_upload_i kit d big ) {} { = failed + failed 1 }
+    ( gpu_staging_free )
+    ( expect ( gk_dbuf_upload_i kit d big ) `an upload through the staging pair after that` )
+    ( expect ( all_are kit ( gk_buf_view d 11999999 1 ) 3 ) `its last word` )
+    ( expect <= failed 1 `one copy refused at most` )
+}
+
+@ main → i {
+    : GpuKit kit ( gk_open 0 )
+    ? ( gk_ok kit ) {} { ( nurl_println `life|SKIP no device` ) ^ 0 }
+    ? ( add kit ( filled kit 64 1 ) ( filled kit 64 0 ) 1 ) {} { ( nurl_println `life|SKIP no compiler` ) ^ 0 }
+    ? ?? ( env_get `LIFE_COPY` ) { T _v → T F → F } { ( refused kit ) } {
+        ? ( gpu_is_cpu ) {} { ( graphs ) }
+        ( launches kit )
+        ( no_such_device kit )
+        ( side_by_side )
+        ( parts kit )
+        ( tables kit )
+    }
+    ? == g_bad 0 { ( nurl_print `life|ok ` ) ( nurl_print ( gk_backend kit ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_n ) ) ( nurl_print ` checks\n` ) } {}
+    ^ ? == g_bad 0 0 1
+}

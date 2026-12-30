@@ -65,6 +65,8 @@ $ `devbuf.nu`
     ( Vec ( Vec i ) ) iv
     ( Vec ( Slice f ) ) fs  // inputs bound as views: read where they are
     ( Vec ( Slice i ) ) is
+    ( Vec ( Slice f ) ) ofs  // outputs bound as views, apart from what is only read
+    ( Vec ( Slice i ) ) ois
     ( Vec GkBuf ) db  // device buffers (gk_call_dev / _dev_in): used where they live
     ( Vec GkHBuf ) hb  // 16-bit float buffers (gk_call_half_in): read where they live
     ( Vec GkBBuf ) qb  // byte buffers (gk_call_bytes_in): read where they live
@@ -76,7 +78,7 @@ $ `devbuf.nu`
 // every launch, and growing them one push at a time was most of what a
 // small kernel's launch cost on the host)
 @ gk_call_new → GkCall {
-    ^ @ GkCall { ( vec_with_cap [String] 12 ) ( vec_with_cap [i] 12 ) ( vec_with_cap [i] 12 ) ( vec_new [( Vec f )] ) ( vec_new [( Vec i )] ) ( vec_new [( Slice f )] ) ( vec_new [( Slice i )] ) ( vec_with_cap [GkBuf] 6 ) ( vec_new [GkHBuf] ) ( vec_new [GkBBuf] ) ( string_new ) F }
+    ^ @ GkCall { ( vec_with_cap [String] 12 ) ( vec_with_cap [i] 12 ) ( vec_with_cap [i] 12 ) ( vec_new [( Vec f )] ) ( vec_new [( Vec i )] ) ( vec_new [( Slice f )] ) ( vec_new [( Slice i )] ) ( vec_new [( Slice f )] ) ( vec_new [( Slice i )] ) ( vec_with_cap [GkBuf] 6 ) ( vec_new [GkHBuf] ) ( vec_new [GkBBuf] ) ( string_new ) F }
 }
 
 // (A cache key is the bindings' names and kinds side by side, and two
@@ -125,13 +127,13 @@ $ `devbuf.nu`
 // (a Slice is writable, as slice_put is): the kernel's stores land in it,
 // and an element the kernel does not write keeps its value.
 @ gk_call_view_out_f inout GkCall c s name ( Slice f ) v → v {
-    ( __gkc_add c name 10 ( vec_len [( Slice f )] . c fs ) )
-    ( vec_push [( Slice f )] . c fs v )
+    ( __gkc_add c name 10 ( vec_len [( Slice f )] . c ofs ) )
+    ( vec_push [( Slice f )] . c ofs v )
 }
 
 @ gk_call_view_out_i inout GkCall c s name ( Slice i ) v → v {
-    ( __gkc_add c name 11 ( vec_len [( Slice i )] . c is ) )
-    ( vec_push [( Slice i )] . c is v )
+    ( __gkc_add c name 11 ( vec_len [( Slice i )] . c ois ) )
+    ( vec_push [( Slice i )] . c ois v )
 }
 
 @ gk_call_view_i inout GkCall c s name ( Slice i ) v → v {
@@ -177,10 +179,11 @@ $ `devbuf.nu`
 
 // A byte buffer the kernel reads and writes: as gk_call_bytes_in, and
 // ST(name, i, v) stores the low byte of v at byte i (a store out of range
-// is dropped).
+// is dropped). (A table of addresses is none to write: it is bound as no
+// buffer, and the launch refused.)
 @ gk_call_bytes inout GkCall c s name GkBBuf q → v {
     ( __gkc_add c name 14 ( vec_len [GkBBuf] . c qb ) )
-    ( vec_push [GkBBuf] . c qb ( _gk_bbuf_share q ) )
+    ( vec_push [GkBBuf] . c qb ? . q tab ( gk_bbuf_none ) ( _gk_bbuf_share q ) )
 }
 
 // A device buffer the kernel reads and writes.
@@ -281,20 +284,25 @@ $ `devbuf.nu`
 // built source and its entry point, shared (an Arc) so a launch reads them
 // in place. A fit launches the same kernel every round; checking its body
 // once is enough.
-: GkcBuilt { String src String ename b shfl }  // shfl: the blocks must be whole warps
+// `raw`, as the cache is: `src` is a kernel `ename` built from a body that
+// __gkc_check has passed for the bindings `key` holds, and a launch over such
+// bindings takes it at its word.
+raw : GkcBuilt { String key String src String ename b shfl }  // shfl: the blocks must be whole warps
 
-: GkcCache {
+raw : GkcCache {
     ( Vec String ) keys
     ( Vec ( Arc GkcBuilt ) ) built
     ( Vec String ) names  // each entry's kernel entry point
     ( HashMap String i ) ix  // key → entry
 }
 
-@ __gkc_cache0 → ( Locked GkcCache ) { ^ ( locked_new [GkcCache] @ GkcCache { ( vec_new [String] ) ( vec_new [( Arc GkcBuilt )] ) ( vec_new [String] ) ( map_new [String i] ) } ) }
+// SAFETY: no entries.
+unsafe @ __gkc_cache0 → ( Locked GkcCache ) { ^ ( locked_new [GkcCache] @ GkcCache { ( vec_new [String] ) ( vec_new [( Arc GkcBuilt )] ) ( vec_new [String] ) ( map_new [String i] ) } ) }
 
 : ( Locked GkcCache ) g_gkc_cache ( __gkc_cache0 )
 
-@ __gkc_none → ( Arc GkcBuilt ) { ^ ( arc_new [GkcBuilt] @ GkcBuilt { ( string_new ) ( string_new ) F } ) }
+// SAFETY: an empty source: nothing is launched for it.
+unsafe @ __gkc_none → ( Arc GkcBuilt ) { ^ ( arc_new [GkcBuilt] @ GkcBuilt { ( string_new ) ( string_new ) ( string_new ) F } ) }
 
 @ __gkc_hash s x → i { ^ ( hash_string x ) }
 
@@ -314,6 +322,16 @@ $ `devbuf.nu`
     ^ ( __gkc_none )
 }
 
+// A new entry at the end of the cache, with nothing built yet.
+// SAFETY: an empty source is launched for no key.
+unsafe @ __gkc_cache_add inout GkcCache c sink String key sink String name → v {
+    : i idx ( vec_len [String] . c keys )
+    ( vec_push [String] . c keys ( string_clone key ) )
+    ( vec_push [( Arc GkcBuilt )] . c built ( __gkc_none ) )
+    ( vec_push [String] . c names name )
+    : ?i _o ( map_set [String i] . c ix key idx \ String x → i { ^ ( __gkc_hash ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+}
+
 // A cache entry for `key`, its source to come. Its entry point is
 // `kname__gk<16 hex digits of the key's BLAKE3>`: the same in every
 // process, so a static build — whose kernels a census recorded in another
@@ -331,22 +349,26 @@ $ `devbuf.nu`
     : ~ i k 0
     ~ < k idx { ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . c names k ) ) ( string_data nm ) ) { = taken T } {} = k + k 1 }
     ? taken { ( string_push_char nm 95 ) ( string_push_int nm idx ) } {}
-    ( vec_push [String] . c keys ( string_from key ) )
-    ( vec_push [( Arc GkcBuilt )] . c built ( __gkc_none ) )
-    ( vec_push [String] . c names nm )
-    : ?i _o ( map_set [String i] . c ix ( string_from key ) idx \ String x → i { ^ ( __gkc_hash ( string_data x ) ) } \ String a String b → b { ^ ( eq_string ( string_data a ) ( string_data b ) ) } )
+    ( __gkc_cache_add c ( string_from key ) nm )
     ( locked_restore [GkcCache] g_gkc_cache c )
     ^ idx
 }
 
-// Record what entry `idx` built, and hand it back.
-@ __gkc_store i idx sink String src sink String ename b shfl → ( Arc GkcBuilt ) {
-    : ( Arc GkcBuilt ) a ( arc_new [GkcBuilt] @ GkcBuilt { src ename shfl } )
+// Entry `idx` built `a`, handed back.
+// SAFETY: a GkcBuilt goes under its own key and no other.
+unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
     : ~ GkcCache c ( locked_take [GkcCache] g_gkc_cache )
-    : b _ok ( vec_set [( Arc GkcBuilt )] . c built idx ( arc_clone [GkcBuilt] a ) )
+    : b mine ( eq_string ( string_data ( vec_at [String] . c keys idx ) ) ( string_data . ( arc_get [GkcBuilt] a ) key ) )
+    ? mine { : b _ok ( vec_set [( Arc GkcBuilt )] . c built idx ( arc_clone [GkcBuilt] a ) ) } {}
     ( locked_restore [GkcCache] g_gkc_cache c )
-    ^ a
+    ^ ? mine ( arc_clone [GkcBuilt] a ) ( __gkc_none )
 }
+
+// What a check has just built, to be kept: the kernel `ename` in `src` for the
+// bindings in `key`, cache entry `idx` (an empty source: nothing).
+: GkcMade { i idx String key String src String ename b shfl }
+
+@ __gkc_unmade → GkcMade { ^ @ GkcMade { -1 ( string_new ) ( string_new ) ( string_new ) F } }
 
 // The entry point of cache entry `idx`.
 @ __gkc_entry i idx → String {
@@ -993,13 +1015,42 @@ long long nthreads = __gk_nt;
 // value — never what the device memory held before. F — nothing launched — when
 // the body is outside the subset (gk_checked_error says why) or a binding
 // is malformed; F as well on a device error.
+// SAFETY: the kernel was built from a checked body for these very bindings,
+// every access of its own against the length it is launched with, and the
+// arguments are the bindings' own views, good until gk_run has returned. Its
+// name is its key's own.
 unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i block → b {
+    : ( Arc GkcBuilt ) hit ( __gkc_host_build c kname body nthreads block )
+    : GkcBuilt hb ( arc_get [GkcBuilt] hit )
+    ? == 0 ( string_len . hb src ) { ^ F } {}
+    // A load past the end reads an element of its buffer (the check keeps
+    // the load itself unconditional), so an empty buffer is bound as one
+    // zero element — its length still 0, so nothing is stored into it.
+    : ( Vec i ) one ( vec_zeroed [i] 1 )
+    : ( Vec GkArg ) call ( __gkc_host_args c nthreads ( slice_from_vec [i] one ) )
+    ? == nthreads 0 { ^ T } {}
+    ^ ( gk_run kit ( string_data . hb src ) ( string_data . hb ename ) ( gk_grid nthreads block ) block call )
+}
+
+// The kernel of a launch over host bindings, checked and built (or found
+// built); none, gk_checked_error saying why, when it is refused.
+// SAFETY: `m` holds source only from __gkc_host_check, built from a body that
+// __gkc_check has passed for the bindings in its key.
+unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → ( Arc GkcBuilt ) {
+    : ~ GkcMade m ( __gkc_unmade )
+    : ( Arc GkcBuilt ) hit ( __gkc_host_check c kname body nthreads block m )
+    ? == 0 ( string_len . m src ) { ^ hit } {}
+    ^ ( __gkc_store . m idx ( arc_new [GkcBuilt] @ GkcBuilt { ( string_clone . m key ) ( string_clone . m src ) ( string_clone . m ename ) . m shfl } ) )
+}
+
+// The kernel found; none when it is refused, or when it was built now (`m`).
+@ __gkc_host_check inout GkCall c s kname s body i nthreads i block inout GkcMade m → ( Arc GkcBuilt ) {
     = . c err ( string_new )
-    ? | < nthreads 0 < block 1 { = . c err ( __gkc_why `thread count` `` ) ^ F } {}
+    ? | < nthreads 0 < block 1 { = . c err ( __gkc_why `thread count` `` ) ^ ( __gkc_none ) } {}
     : ~ String bufs ( string_new )
     : ~ String outs ( string_new )
     // the cache key: the name, every binding's name and kind, the body
-    ? ( __gkc_ident kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ F }
+    ? ( __gkc_ident kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ ( __gkc_none ) }
     : ~ String key ( string_from kname )
     : i nb ( vec_len [String] . c names )
     : ~ i k 0
@@ -1026,12 +1077,12 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     : ~ ( Arc GkcBuilt ) hit ( __gkc_lookup ( string_data key ) idx )
     ? == 0 ( string_len . ( arc_get [GkcBuilt] hit ) src ) {
         // (Checked once: the key holds the name, so a hit had it checked.)
-        ? ( __gkc_name_ok kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ F }
+        ? ( __gkc_name_ok kname ) {} { = . c err ( __gkc_why `kernel name` kname ) ^ ( __gkc_none ) }
         = k 0
         ~ < k nb {
             : s nm ( string_data ( vec_at [String] . c names k ) )
-            ? ( __gkc_name_ok nm ) {} { = . c err ( __gkc_why `binding name` nm ) ^ F }
-            ? >= ( vec_at [i] . c kinds k ) 8 { ? | == ( vec_at [i] . c kinds k ) 10 == ( vec_at [i] . c kinds k ) 11 {} { = . c err ( __gkc_why `a device buffer is launched by gk_run_checked_dev` nm ) ^ F } } {}
+            ? ( __gkc_name_ok nm ) {} { = . c err ( __gkc_why `binding name` nm ) ^ ( __gkc_none ) }
+            ? >= ( vec_at [i] . c kinds k ) 8 { ? | == ( vec_at [i] . c kinds k ) 10 == ( vec_at [i] . c kinds k ) 11 {} { = . c err ( __gkc_why `a device buffer is launched by gk_run_checked_dev` nm ) ^ ( __gkc_none ) } } {}
             = k + k 1
         }
         // windows look into the Vec and view buffers as into device ones
@@ -1047,12 +1098,12 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         : ~ ( Vec i ) lct ( vec_new [i] )
         : ~ ( Vec i ) lcz ( vec_new [i] )
         = . c err ( __gkc_add_locals toks lcn lct lcz bufs outs )
-        ? > ( string_len . c err ) 0 { ^ F } {}
+        ? > ( string_len . c err ) 0 { ^ ( __gkc_none ) } {}
         : ~ ( Vec String ) wn ( vec_new [String] )
         : ~ ( Vec String ) wb ( vec_new [String] )
         : ~ ( Vec i ) wd ( vec_new [i] )
         = . c err ( __gkc_windows toks ( string_data hdevs ) ( string_data bufs ) wn wb wd )
-        ? > ( string_len . c err ) 0 { ^ F } {}
+        ? > ( string_len . c err ) 0 { ^ ( __gkc_none ) } {}
         : ~ String w2s ( string_new )
         : ~ String w3s ( string_new )
         = k 0
@@ -1065,73 +1116,49 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
         }
         : ~ ( Vec i ) inits ( vec_new [i] )
         = . c err ( __gkc_check body ( string_data bufs ) ( string_data outs ) `` `` `` ( string_data w2s ) ( string_data w3s ) inits )
-        ? > ( string_len . c err ) 0 { ^ F } {}
-        ? ( __gkc_coop toks ) { = . c err ( __gkc_why `SYNC(), SHARED_* and SHFL_* need a block launch (gk_run_checked_dev)` `` ) ^ F } {}
+        ? > ( string_len . c err ) 0 { ^ ( __gkc_none ) } {}
+        ? ( __gkc_coop toks ) { = . c err ( __gkc_why `SYNC(), SHARED_* and SHFL_* need a block launch (gk_run_checked_dev)` `` ) ^ ( __gkc_none ) } {}
         ? < idx 0 { = idx ( __gkc_reserve ( string_data key ) kname ) } {}
         : String en ( __gkc_entry idx )
         : String b2 ( __gkc_with_inits body inits )
         : String nsrc ( __gkc_source c grp ( string_data en ) ( string_data b2 ) narrow lcn lct lcz wn wb wd )
-        = hit ( __gkc_store idx nsrc en F )
+        = m @ GkcMade { idx key nsrc en F }
     } {}
-    : GkcBuilt hb ( arc_get [GkcBuilt] hit )
-    // the launch: every buffer with its own length, the scalars as given
+    ^ hit
+}
+
+// Every buffer with its own length, the scalars as given, the thread count: the
+// kernel's parameters in order. (`one`: what an empty buffer is bound as.)
+@ __gkc_host_args GkCall c i nthreads ( Slice i ) one → ( Vec GkArg ) {
     : ( Vec GkArg ) call ( vec_new [GkArg] )
-    // A load past the end reads an element of its buffer (the check keeps
-    // the load itself unconditional), so an empty buffer is bound as one
-    // zero element — its length still 0, so nothing is stored into it.
-    : ( Vec f ) one_f ( vec_zeroed [f] 1 )
-    : ( Vec i ) one_i ( vec_zeroed [i] 1 )
-    = k 0
-    ~ < k nb {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c names ) {
         : i kd ( vec_at [i] . c kinds k )
         : i sl ( vec_at [i] . c slots k )
-        ? | == kd 0 == kd 1 {
-            : i ln ( vec_len [f] ( vec_at [( Vec f )] . c fv sl ) )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_f one_f ) ) } {
-                ( vec_push [GkArg] call ? == kd 0 ( gk_in_f ( vec_at [( Vec f )] . c fv sl ) ) ( gk_inout_f ( vec_at [( Vec f )] . c fv sl ) ) )
-            }
+        ? | == kd 4 == kd 5 { ( vec_push [GkArg] call ( gk_i64 sl ) ) } {
+            // (an output is in/out: it goes up as it is and comes back after the
+            // launch, so what the kernel does not write keeps its value)
+            : i way ? | | == kd 1 == kd 3 | == kd 10 == kd 11 3 0
+            : ( Slice u ) sv ( __gkc_host_bytes c kd sl )
+            : i ln / ( slice_len [u] sv ) 8
+            ( vec_push [GkArg] call ? == ln 0 ( _gk_arg 0 ( gpu_bytes_i one ) ) ( _gk_arg way sv ) )
             ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        ? | == kd 2 == kd 3 {
-            : i ln ( vec_len [i] ( vec_at [( Vec i )] . c iv sl ) )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_i one_i ) ) } {
-                ( vec_push [GkArg] call ? == kd 2 ( gk_in_i ( vec_at [( Vec i )] . c iv sl ) ) ( gk_inout_i ( vec_at [( Vec i )] . c iv sl ) ) )
-            }
-            ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        ? == kd 6 {
-            : ( Slice f ) sv ( vec_at [( Slice f )] . c fs sl )
-            : i ln ( slice_len [f] sv )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_f one_f ) ) } { ( vec_push [GkArg] call ( gk_buf_in # *u ( slice_data [f] sv ) * ln 8 ) ) }
-            ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        ? == kd 7 {
-            : ( Slice i ) sv ( vec_at [( Slice i )] . c is sl )
-            : i ln ( slice_len [i] sv )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_i one_i ) ) } { ( vec_push [GkArg] call ( gk_buf_in # *u ( slice_data [i] sv ) * ln 8 ) ) }
-            ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        // An output view: the kernel writes into the caller's storage — it
-        // goes up as it is and comes back after the launch.
-        ? == kd 10 {
-            : ( Slice f ) sv ( vec_at [( Slice f )] . c fs sl )
-            : i ln ( slice_len [f] sv )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_f one_f ) ) } { ( vec_push [GkArg] call @ GkArg { 3 # *u ( slice_data [f] sv ) * ln 8 0 } ) }
-            ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        ? == kd 11 {
-            : ( Slice i ) sv ( vec_at [( Slice i )] . c is sl )
-            : i ln ( slice_len [i] sv )
-            ? == ln 0 { ( vec_push [GkArg] call ( gk_in_i one_i ) ) } { ( vec_push [GkArg] call @ GkArg { 3 # *u ( slice_data [i] sv ) * ln 8 0 } ) }
-            ( vec_push [GkArg] call ( gk_i64 ln ) )
-        } {}
-        ? == kd 4 { ( vec_push [GkArg] call ( gk_i64 sl ) ) } {}
-        ? == kd 5 { ( vec_push [GkArg] call ( gk_i64 sl ) ) } {}
+        }
         = k + k 1
     }
     ( vec_push [GkArg] call ( gk_i64 nthreads ) )
-    ? == nthreads 0 { ^ T } {}
-    ^ ( gk_run kit ( string_data . hb src ) ( string_data . hb ename ) ( gk_grid nthreads block ) block call )
+    ^ call
+}
+
+// The bytes of a host binding.
+@ __gkc_host_bytes GkCall c i kd i sl → ( Slice u ) {
+    ? | == kd 0 == kd 1 { ^ ( gpu_bytes_f ( slice_from_vec [f] ( vec_at [( Vec f )] . c fv sl ) ) ) } {}
+    ? | == kd 2 == kd 3 { ^ ( gpu_bytes_i ( slice_from_vec [i] ( vec_at [( Vec i )] . c iv sl ) ) ) } {}
+    ? == kd 6 { ^ ( gpu_bytes_f ( vec_at [( Slice f )] . c fs sl ) ) } {}
+    ? == kd 7 { ^ ( gpu_bytes_i ( vec_at [( Slice i )] . c is sl ) ) } {}
+    ? == kd 10 { ^ ( gpu_bytes_f ( vec_at [( Slice f )] . c ofs sl ) ) } {}
+    ? == kd 11 { ^ ( gpu_bytes_i ( vec_at [( Slice i )] . c ois sl ) ) } {}
+    ^ ( slice_empty [u] )
 }
 
 // ── Block launches: device buffers, SYNC() and shared arrays ──────────
@@ -1677,9 +1704,9 @@ unsafe @ gk_run_checked GpuKit kit inout GkCall c s kname s body i nthreads i bl
     ? ( _gk_census kit ) { ^ T } {}
     : i want . ( gk_gpu kit ) ctx
     : i kd ( vec_at [i] . c kinds k )
-    ? | | == kd 13 == kd 14 == kd 15 { ^ == . ( _gk_bbuf_gpu ( __gkc_bbuf c k ) kit ) ctx want } {}
-    ? == kd 12 { ^ == . ( _gk_hbuf_gpu ( __gkc_hbuf c k ) kit ) ctx want } {}
-    ^ == . ( _gk_buf_gpu ( __gkc_dbuf c k ) kit ) ctx want
+    ? | | == kd 13 == kd 14 == kd 15 { ^ == ( _gk_mem_ctx . ( __gkc_bbuf c k ) mem kit ) want } {}
+    ? == kd 12 { ^ == ( _gk_mem_ctx . ( __gkc_hbuf c k ) mem kit ) want } {}
+    ^ == ( _gk_mem_ctx . ( __gkc_dbuf c k ) mem kit ) want
 }
 
 @ __gkc_live GkCall c i k → b {
@@ -2188,7 +2215,7 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
         : i kd ( vec_at [i] . c kinds k )
         ? | == kd 8 == kd 9 {
             // (A buffer the kernel only reads overlaps none it writes —
-            // __gkc_dev_build refuses that — so it is `__restrict__`: the
+            // __gkc_dev_check refuses that — so it is `__restrict__`: the
             // compiler may read it through the read-only cache and move its
             // loads past the stores.)
             ? == kd 8 { ( string_push_str src `const ` ) } {}
@@ -2294,7 +2321,18 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
 
 // The build behind both: the key holds `ident` — the body itself, or
 // (tagged) the caller's tag for it — and `mk` makes the body on a miss.
-@ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → ( Arc GkcBuilt ) {
+// SAFETY: as __gkc_host_build, of __gkc_dev_check.
+unsafe @ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → ( Arc GkcBuilt ) {
+    : ~ GkcMade m ( __gkc_unmade )
+    : ( Arc GkcBuilt ) hit ( __gkc_dev_check kit c kname ident tagged mk nblocks block m )
+    ? == 0 ( string_len . m src ) { ^ hit } {}
+    ^ ( __gkc_store . m idx ( arc_new [GkcBuilt] @ GkcBuilt { ( string_clone . m key ) ( string_clone . m src ) ( string_clone . m ename ) . m shfl } ) )
+}
+
+@ __gkc_whole_warps → String { ^ ( __gkc_why `a kernel with a warp shuffle runs in blocks of whole warps (a multiple of 32 threads)` `` ) }
+
+// The kernel found; none when it is refused, or when it was built now (`m`).
+@ __gkc_dev_check GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block inout GkcMade m → ( Arc GkcBuilt ) {
     = . c err ( string_new )
     ? | | < nblocks 0 < block 1 > block 1024 { = . c err ( __gkc_why `launch shape (0 or more blocks of 1 to 1024 threads)` `` ) ^ ( __gkc_none ) } {}
     // (the name leads the key: checked before it goes in, as a binding's
@@ -2460,10 +2498,11 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
         : String en ( __gkc_entry idx )
         : String b2 ( __gkc_with_inits body inits )
         : String nsrc ( __gkc_source_dev c ( string_data en ) ( string_data b2 ) shn sht shz coop narrow lcn lct lcz block wn wb wd )
-        = hit ( __gkc_store idx nsrc en ( __gkc_shfl toks ) )
+        ? & ( __gkc_shfl toks ) != 0 % block 32 { = . c err ( __gkc_whole_warps ) ^ ( __gkc_none ) } {}
+        = m @ GkcMade { idx key nsrc en ( __gkc_shfl toks ) }
+        ^ hit
     } {}
-    : GkcBuilt hb ( arc_get [GkcBuilt] hit )
-    ? & . hb shfl != 0 % block 32 { = . c err ( __gkc_why `a kernel with a warp shuffle runs in blocks of whole warps (a multiple of 32 threads)` `` ) ^ ( __gkc_none ) } {}
+    ? & . ( arc_get [GkcBuilt] hit ) shfl != 0 % block 32 { = . c err ( __gkc_whole_warps ) ^ ( __gkc_none ) } {}
     ^ hit
 }
 
@@ -2494,13 +2533,31 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ^ args
 }
 
+// What the bindings' buffers are for a graph to hold (gpu_launch_held): none
+// when no graph is being captured.
+@ __gkc_held ( Vec GkBuf ) db ( Vec GkHBuf ) hb ( Vec GkBBuf ) qb → ?( Vec GpuRes ) {
+    ? ( gpu_recording ) {} { ^ @ ?( Vec GpuRes ) { F } }
+    : ~ ( Vec GpuRes ) keep ( vec_new [GpuRes] )
+    : ~ i k 0
+    ~ < k ( vec_len [GkBuf] db ) { ( _gk_mem_keep . ( vec_at [GkBuf] db k ) mem keep ) = k + k 1 }
+    = k 0
+    ~ < k ( vec_len [GkHBuf] hb ) { ( _gk_mem_keep . ( vec_at [GkHBuf] hb k ) mem keep ) = k + k 1 }
+    = k 0
+    ~ < k ( vec_len [GkBBuf] qb ) { ( _gk_mem_keep . ( vec_at [GkBBuf] qb k ) mem keep ) = k + k 1 }
+    ^ @ ?( Vec GpuRes ) { T keep }
+}
+
+// SAFETY: the kernel was built from a checked body for these very bindings, on
+// this kit's device; its words are their addresses and lengths. The buffers are
+// device memory that is freed only behind the kernels that run (cuda_free,
+// cuda_host_unregister), and a graph holds them (__gkc_held).
 unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → b {
     : ( Arc GkcBuilt ) hit ( __gkc_dev_build kit c kname body nblocks block )
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
-    ^ ( gk_run_dev kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args )
+    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held . c db . c hb . c qb ) )
 }
 
 // gk_run_checked_dev with the body made only when it is not cached yet:
@@ -2515,13 +2572,14 @@ unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i
 // as the first. Memory safety does not rest on it — whatever runs was
 // checked against these very bindings (a second body that reads with LD4
 // or LDQ where the first did not is refused).
+// SAFETY: as gk_run_checked_dev.
 unsafe @ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
     : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname tag T mk nblocks block )
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
-    ^ ( gk_run_dev kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args )
+    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held . c db . c hb . c qb ) )
 }
 
 // ── Recorded launches ─────────────────────────────────────────────────
@@ -2544,15 +2602,17 @@ raw : GkLaunch {
     ( Vec GkBBuf ) holdq
     ( Vec String ) snames  // the scalars, by name …
     ( Vec i ) sword  // … and the argument word each one is
-    i slot  // the kernel's slot in the kit's cache
+    GpuKernel kernel
+    i slot  // its slot in the kit's cache, for the profiler's counts
     i nblocks
     i block
     b ok
 }
 
 // A record that launches nothing (gk_replay answers F).
+// SAFETY: not ok, so never launched.
 unsafe @ gk_launch_none GpuKit kit → GkLaunch {
-    ^ @ GkLaunch { ( GpuKit_share kit ) ( __gkc_none ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkHBuf] ) ( vec_new [GkBBuf] ) ( vec_new [String] ) ( vec_new [i] ) -1 0 1 F }
+    ^ @ GkLaunch { ( GpuKit_share kit ) ( __gkc_none ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [GkHBuf] ) ( vec_new [GkBBuf] ) ( vec_new [String] ) ( vec_new [i] ) ( gpu_kernel_none ) -1 0 1 F }
 }
 
 @ gk_launch_ok GkLaunch l → b { ^ . l ok }
@@ -2572,6 +2632,27 @@ unsafe @ gk_launch_none GpuKit kit → GkLaunch {
     ^ ( __gkc_record_g kit c kname tag T mk nblocks block )
 }
 
+// The slot of a built kernel in the kit's cache (compiled on first use), -1
+// when it does not compile. A kit's cache only grows, so the slot stays
+// this kernel's for as long as the kit lives.
+// SAFETY: a GkcBuilt's source is checked, and its name its key's own.
+unsafe @ __gkc_slot GpuKit h GkcBuilt hb → i {
+    ? ( _gk_ok h ) {} { ^ -1 }
+    : ~ GkState kit ( locked_take [GkState] . h st )
+    : i slot ( _gk_kernel_slot kit ( arc_get [GkInfo] . h info ) ( string_data . hb src ) ( string_data . hb ename ) )
+    ( locked_restore [GkState] . h st kit )
+    ^ slot
+}
+
+@ __gkc_kernel_at GpuKit h i slot → GpuKernel {
+    : GkState kit ( locked_take [GkState] . h st )
+    : GpuKernel kn ( _gk_slot_kernel kit slot )
+    ( locked_restore [GkState] . h st kit )
+    ^ kn
+}
+
+// SAFETY: as gk_run_checked_dev, and the record holds the kernel and every
+// buffer its words name.
 unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → GkLaunch {
     : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname ident tagged mk nblocks block )
     ? == 0 ( string_len . ( arc_get [GkcBuilt] hit ) src ) { ^ ( gk_launch_none kit ) } {}
@@ -2585,7 +2666,7 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
     = k 0
     ~ < k ( vec_len [GkBBuf] . c qb ) { ( vec_push [GkBBuf] holdq ( vec_at [GkBBuf] . c qb k ) ) = k + k 1 }
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
-    : i slot ( _gk_slot_of kit ( string_data . hb src ) ( string_data . hb ename ) )
+    : i slot ( __gkc_slot kit hb )
     ? < slot 0 { = . c err ( __gkc_why `the kernel did not compile` `` ) ^ ( gk_launch_none kit ) } {}
     // where each scalar sits among the argument words (__gkc_dev_args: two
     // words per buffer, one per scalar)
@@ -2602,7 +2683,7 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
         }
         = k + k 1
     }
-    ^ @ GkLaunch { ( GpuKit_share kit ) hit ( __gkc_dev_args c ) hold holdh holdq snames sword slot nblocks block T }
+    ^ @ GkLaunch { ( GpuKit_share kit ) hit ( __gkc_dev_args c ) hold holdh holdq snames sword ( __gkc_kernel_at kit slot ) slot nblocks block T }
 }
 
 // Give scalar `name` of a recorded launch a new value — a decoder's
@@ -2626,6 +2707,7 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
 
 // Launch `nblocks` blocks from now on (the block size was built in). F
 // when nblocks is negative.
+// SAFETY: every index a kernel forms is checked, whatever the block.
 unsafe @ gk_launch_set_blocks inout GkLaunch l i nblocks → b {
     ? < nblocks 0 { ^ F } {}
     = . l nblocks nblocks
@@ -2643,10 +2725,12 @@ unsafe @ gk_launch_set_blocks inout GkLaunch l i nblocks → b {
 
 // Make a recorded launch again, on the kit it was recorded for. F when the
 // record is not ok, or on a device error.
+// SAFETY: the record's own kernel and words, which nobody else writes, and it
+// holds what they name (a graph does too).
 unsafe @ gk_replay GkLaunch l → b {
     ? . l ok {} { ^ F }
     ? == . l nblocks 0 { ^ T } {}
-    ^ ( _gk_run_slot . l kit . l slot . l nblocks . l block . l args )
+    ^ ( _gk_launch . l kit . l slot . l kernel . l nblocks . l block . l args ( __gkc_held . l hold . l holdh . l holdq ) )
 }
 
 // (Last: dev.nu's ops are written over GkCall.)
