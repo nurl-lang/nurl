@@ -12,12 +12,14 @@ $ `s_open.nu`
 : ~ i g_fs -1
 : ~ i g_fm -1
 
-unsafe @ keep_open → v {
+@ keep_open → v {
     = g_fs # i ( open `cache/small.rgb` # i32 66 # i32 420 )
     = g_fm # i ( open `cache/mid.rgb` # i32 66 # i32 420 )
 }
 
-unsafe @ __shrink * u o * u d i w i h i k → v {
+// SAFETY: o holds W × H pixels, d w × h, and k times w and h is no more than
+// W and H.
+raw @ __shrink * u o * u d i w i h i k → v {
     : ~ i y 0
     ~ < y h { : ~ i x 0 ~ < x w { : ~ i ch 0 ~ < ch 3 {
                 : ~ i s 0 : ~ i a 0
@@ -27,7 +29,8 @@ unsafe @ __shrink * u o * u d i w i h i k → v {
                 = ch + ch 1 } = x + x 1 } = y + y 1 }
 }
 
-unsafe @ keep * u out i n → v {
+// SAFETY: out holds W × H pixels, and `a` the larger of the two copies.
+raw @ keep * u out i n → v {
     ? < g_fs 0 { ^ } {}
     : *u a # *u ( nurl_alloc * 3 * MW MH )
     ( __shrink out a TW TH 20 ) : i z1 ( pwrite # i32 g_fs # s a * 3 * TW TH * n * 3 * TW TH )
@@ -37,13 +40,19 @@ unsafe @ keep * u out i n → v {
 
 : ~ s g_unlut 0
 
-unsafe @ unlut → *f32 {
+// SAFETY: made once; k stays below 256.
+raw @ unlut → *f32 {
     ? == # i g_unlut 0 { : *f32 l ( fbuf 256 ) : ~ i k 0 ~ < k 256 { = . l k # f32 ( srgb1 / # f k 255.0 ) = k + k 1 } = g_unlut # s l } {}
     ^ # *f32 g_unlut
 }
 // A kept frame, filling the canvas.
-unsafe simd @ show_kept Cv c i n f k → v {
+// SAFETY: c is W × H. m holds one picture, zero where the file ends early; x0
+// + 1 and y0 + 1 are held in it.
+raw
+
+simd @ show_kept Cv c i n f k → v {
     : *u m # *u ( nurl_alloc * 3 * MW MH )
+    ( nurl_memset # s m 0 * 3 * MW MH )
     : i z ( pread # i32 g_fm # s m * 3 * MW MH * n * 3 * MW MH )
     : *f32 l ( unlut ) : f32 kk # f32 k
     : ~ i y 0
@@ -71,7 +80,8 @@ unsafe simd @ show_kept Cv c i n f k → v {
 
 // ── back to the moment it slipped ───────────────────────────────
 : i SLIP 792  // frame 13.2 s
-unsafe @ rewind Cv c Cv tmp * Pen p f t i nf → v {
+// SAFETY: c, tmp and p are W × H and the fonts are loaded.
+raw @ rewind Cv c Cv tmp * Pen p f t i nf → v {
     : f u ( ease_io ( lin 55.2 56.55 t ) )
     : i n # i ( mix 3285.0 # f SLIP u )
     // the frames run together, so that bright ones among dark ones do not flash
@@ -98,8 +108,11 @@ unsafe @ rewind Cv c Cv tmp * Pen p f t i nf → v {
 
 // The picture as text one can fly into: `zoom` 1 is the whole frame, and the
 // camera closes on column `fu`, row `fv`.
-unsafe @ text_picture Cv c * Pen p i row f zoom f fu f fv f lift f glowk → v {
+// SAFETY: c and p are W × H, the fonts and the grid are loaded, and row lies
+// less than a grid below zero; mx and my are held in the picture.
+raw @ text_picture Cv c * Pen p i row f zoom f fu f fv f lift f glowk → v {
     : *u m # *u ( nurl_alloc * 3 * MW MH )
+    ( nurl_memset # s m 0 * 3 * MW MH )
     : i z ( pread # i32 g_fm # s m * 3 * MW MH * SLIP * 3 * MW MH )
     : *f32 l ( unlut ) : *u g # *u g_grid : *u cl # *u g_gcls
     : f cw * 16.0 zoom : f chh * 32.0 zoom
@@ -113,7 +126,7 @@ unsafe @ text_picture Cv c * Pen p i row f zoom f fu f fv f lift f glowk → v {
             ~ < cx 68 {
                 : f x + x0 * # f cx cw
                 ? & > x - 0.0 cw < x 1080.0 {
-                    : i o + * % + row cy g_glines GCOL cx
+                    : i o + * % + + g_glines row cy g_glines GCOL cx
                     : i ch & # i . g o 255
                     ? > ch 32 {
                         : i mx ( imin - MW 1 # i * 3.2 + # f cx 0.5 ) : i my ( imin - MH 1 # i * 6.4 + # f cy 0.5 )
@@ -135,7 +148,8 @@ unsafe @ text_picture Cv c * Pen p i row f zoom f fu f fv f lift f glowk → v {
     ( nurl_free # s m )
 }
 // The source line that holds `needle`.
-unsafe @ find_line s needle → i {
+// SAFETY: the grid is loaded, and needle is no longer than a row.
+raw @ find_line s needle → i {
     : *u n # *u needle : i nl ( nurl_str_len needle ) : *u g # *u g_grid
     : ~ i r 0
     ~ < r g_glines {
@@ -147,7 +161,8 @@ unsafe @ find_line s needle → i {
     ^ 0
 }
 
-unsafe @ inside Cv c * Pen p f t i nf → v {
+// SAFETY: c and p are W × H; the fonts, the timeline and the grid are loaded.
+raw @ inside Cv c * Pen p f t i nf → v {
     ( cv_fill c ( c_bg ) )
     : f cam ( cue `g2` 0 ) : f ed ( cue `g2` 4 ) : f you ( cue `g2` 7 ) : f prog ( cue `g2` 11 )
     : i row - ( find_line `// You are inside this program.` ) 30
@@ -177,7 +192,8 @@ unsafe @ inside Cv c * Pen p f t i nf → v {
 : i WR 52
 : ~ s g_wall 0
 
-unsafe @ wall_load → v {
+// SAFETY: made once; pread is given the room that is left.
+raw @ wall_load → v {
     ? != # i g_wall 0 { ^ } {}
     : i sz * 3 * TW TH
     : *u a # *u ( nurl_alloc * NF sz ) ( nurl_memset # s a 0 * NF sz )
@@ -188,14 +204,19 @@ unsafe @ wall_load → v {
 
 : ~ s g_mask 0
 // Is this place of the wall inside the mark?
-unsafe @ mask_load * Pen p → v {
+// SAFETY: p is W × H, larger than the mask. Made once.
+raw @ mask_load * Pen p → v {
     ? != # i g_mask 0 { ^ } {}
     ( pen_id p ) ( pen_move p 3.0 1.7 ) ( pen_scale p 0.1718 0.0994 ) ( logo_mark p )
     : *f32 m ( fbuf * WC WR ) ( shut p ) ( _cover p m 0 0 WC WR ) ( pen_bounds p ) ( pen_id p )
     = g_mask # s m
 }
 
-unsafe simd @ every_frame Cv c * Pen p f t f t0 i nf → v {
+// SAFETY: c and p are W × H. n is compared with NF before the wall and the
+// mask are read, and lu and lv are below 1.
+raw
+
+simd @ every_frame Cv c * Pen p f t f t0 i nf → v {
     ( wall_load ) ( mask_load p )
     : *u a # *u g_wall : *f32 m # *f32 g_mask : *f32 l ( unlut )
     : f u ( ease_out / - t t0 0.95 )
@@ -243,7 +264,9 @@ unsafe simd @ every_frame Cv c * Pen p f t f t0 i nf → v {
 }
 
 // ── every letter ────────────────────────────────────────────────
-unsafe @ every_letter Cv c * Pen p f t f t0 → v {
+// SAFETY: c and p are W × H and the fonts are loaded. The lists hold 512, and
+// a g has fewer points.
+raw @ every_letter Cv c * Pen p f t f t0 → v {
     ( cv_fill c ( c_bg ) )
     : *f xs # *f ( nurl_alloc 4096 ) : *f ys # *f ( nurl_alloc 4096 ) : *i kd # *i ( nurl_alloc 4096 )
     : *Font fo ( u8f )
@@ -290,7 +313,9 @@ unsafe @ every_letter Cv c * Pen p f t f t0 → v {
 : ~ i g_nvoice 0
 : ~ s g_mix 0
 
-unsafe @ sound_load → v {
+// SAFETY: sound.nu wrote the files, 16 bytes a note and 4 a sample. Read
+// once, kept to the end.
+raw @ sound_load → v {
     ? != # i g_notes 0 { ^ } {}
     : *i n # *i ( nurl_alloc 8 )
     : *f32 a # *f32 ( slurp `cache/notes.f32` n ) = g_nnotes / . n 0 16 = g_notes # s a
@@ -298,7 +323,8 @@ unsafe @ sound_load → v {
     = g_mix # s ( slurp `cache/mix.f32` n )
 }
 
-unsafe @ every_note Cv c * Pen p f t f t0 → v {
+// SAFETY: c and p are W × H; j stays below the number of notes.
+raw @ every_note Cv c * Pen p f t f t0 → v {
     ( sound_load )
     ( cv_fill c ( c_bg ) )
     : *f32 a # *f32 g_notes
@@ -332,7 +358,9 @@ unsafe @ every_note Cv c * Pen p f t f t0 → v {
     ( rect p -2.0 -480.0 4.0 960.0 ) ( paint c p ( scale3 ( c_white ) 1.6 ) 0.9 )
 }
 
-unsafe @ this_voice Cv c * Pen p f t f t0 → v {
+// SAFETY: c and p are W × H and the fonts are loaded; q is compared with the
+// samples there are.
+raw @ this_voice Cv c * Pen p f t f t0 → v {
     ( sound_load )
     ( cv_fill c ( c_bg ) )
     ( pen_id p )
@@ -362,12 +390,15 @@ unsafe @ this_voice Cv c * Pen p f t f t0 → v {
     ( word_in_c c p ( u5 ) `sound by sound, computed by a NURL program` 32.0 540.0 1450.0 ( c_dim ) ( lin + t0 0.1 + t0 0.4 t ) )
 }
 
-unsafe @ __tag Cv c * Pen p s str f t f t0 → v {
+// SAFETY: as word_in.
+raw @ __tag Cv c * Pen p s str f t f t0 → v {
     ( pen_id p )
     ( word_in_c c p ( u6 ) str 36.0 540.0 1560.0 ( scale3 ( c_white ) 0.8 ) ( lin t0 + t0 0.3 t ) )
 }
 
-unsafe @ reveal Cv c Cv tmp * Pen p f t i nf → v {
+// SAFETY: c, tmp and p are W × H; the fonts, the timeline and the grid are
+// loaded.
+raw @ reveal Cv c Cv tmp * Pen p f t i nf → v {
     : f g2 - ( cue `g2` 0 ) 0.35
     : f e1 - ( cue `g3` 0 ) 0.10 : f e2 - ( cue `g3` 2 ) 0.10 : f e3 - ( cue `g3` 4 ) 0.10 : f e4 - ( cue `g3` 6 ) 0.30
     ? < t 55.2 { ( cv_fill c ( c_bg ) ) ^ } {}

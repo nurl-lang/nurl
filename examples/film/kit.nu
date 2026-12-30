@@ -16,15 +16,20 @@ $ `stdlib/core/string.nu`
 : ~ s g_m5 0
 : ~ s g_m8 0
 
-unsafe @ u5 → *Font { ^ # *Font g_u5 }
+// SAFETY: main has loaded the fonts.
+raw @ u5 → *Font { ^ # *Font g_u5 }
 
-unsafe @ u6 → *Font { ^ # *Font g_u6 }
+// SAFETY: main has loaded the fonts.
+raw @ u6 → *Font { ^ # *Font g_u6 }
 
-unsafe @ u8f → *Font { ^ # *Font g_u8 }
+// SAFETY: main has loaded the fonts.
+raw @ u8f → *Font { ^ # *Font g_u8 }
 
-unsafe @ m5 → *Font { ^ # *Font g_m5 }
+// SAFETY: main has loaded the fonts.
+raw @ m5 → *Font { ^ # *Font g_m5 }
 
-unsafe @ m8 → *Font { ^ # *Font g_m8 }
+// SAFETY: main has loaded the fonts.
+raw @ m8 → *Font { ^ # *Font g_m8 }
 
 @ c_bg → Rgb { ^ @ Rgb { 0.0021 0.0027 0.0036 } }
 
@@ -50,17 +55,21 @@ unsafe @ m8 → *Font { ^ # *Font g_m8 }
 
 // ── the clock: every spoken word, with its time ─────────────────
 : Word { f t0 f t1 s line i idx s txt b first }
+: i WORDS 400
 : ~ s g_words 0
 : ~ i g_nwords 0
 
-unsafe @ words → *Word { ^ # *Word g_words }
+// SAFETY: timeline_load has run; g_nwords of them are there.
+raw @ words → *Word { ^ # *Word g_words }
 
-unsafe @ timeline_load s path → v {
+// SAFETY: the file is the film's own timeline.txt: six fields in a word's
+// line. No more than WORDS are kept, and f has room for eight fields.
+raw @ timeline_load s path → v {
     : *i n # *i ( nurl_alloc 8 )
     : *u d ( slurp path n )
-    : *Word w # *Word ( nurl_alloc * 400 Z Word )
+    : *Word w # *Word ( nurl_alloc * WORDS Z Word )
     : ~ i k 0 : ~ i o 0 : i len . n 0
-    ~ < o len {
+    ~ & < o len < k WORDS {
         : *i f # *i ( nurl_alloc 64 )
         : ~ i nf 0 : ~ i st o
         ~ & < o len != . d o # u 10 {
@@ -82,7 +91,8 @@ unsafe @ timeline_load s path → v {
 
 @ num s t → f { ^ ?? ( float_parse t ) { T v → v F e → 0.0 } }
 // When the voice starts word `k` of a line.
-unsafe @ cue s line i k → f {
+// SAFETY: timeline_load has run; j stays below g_nwords.
+raw @ cue s line i k → f {
     : ~ i j 0
     ~ < j g_nwords {
         : *Word q # *Word + # i ( words ) * j Z Word
@@ -96,7 +106,8 @@ unsafe @ cue s line i k → f {
 // Puts the pen on a plane in space: its middle at (x, y, z) from the centre
 // of the frame (z away from the viewer), turned by yaw, pitch and roll, and
 // drawn at scale `k`.
-unsafe @ pose * Pen p f x f y f z f yaw f pitch f roll f k → v {
+// SAFETY: p comes from pen_new: m holds nine.
+raw @ pose * Pen p f x f y f z f yaw f pitch f roll f k → v {
     : f cy ( float_cos yaw ) : f sy ( float_sin yaw )
     : f cp ( float_cos pitch ) : f sp ( float_sin pitch )
     : f cr ( float_cos roll ) : f sr ( float_sin roll )
@@ -115,14 +126,16 @@ unsafe @ pose * Pen p f x f y f z f yaw f pitch f roll f k → v {
 
 // ── text that arrives ───────────────────────────────────────────
 // A word out of a blur: k 0 absent … 1 there.
-unsafe @ word_in Cv c * Pen p * Font f s str f size f x f y Rgb col f k → v {
+// SAFETY: as paint2 and text_run.
+raw @ word_in Cv c * Pen p * Font f s str f size f x f y Rgb col f k → v {
     ? <= k 0.0 { ^ } {}
     : f e ( ease_out k )
     : f z ( text p f str size x + y * * 0.22 size - 1.0 e )
     ( paint2 c p col col ( sat * k 1.6 ) T 1.0 * 9.0 - 1.0 e )
 }
 
-unsafe @ word_in_c Cv c * Pen p * Font f s str f size f x f y Rgb col f k → v {
+// SAFETY: as word_in.
+raw @ word_in_c Cv c * Pen p * Font f s str f size f x f y Rgb col f k → v {
     ( word_in c p f str size - x * 0.5 ( width f str size ) y col k )
 }
 
@@ -138,7 +151,8 @@ unsafe @ word_in_c Cv c * Pen p * Font f s str f size f x f y Rgb col f k → v 
     ^ | | ( same w `NURL.` ) ( same w `NURL` ) | | ( same w `NURL:` ) ( same w `certificate.` ) | | ( same w `proof` ) ( same w `prove` ) | ( same w `it.x` ) ( same w `hiding` )
 }
 // Covers what the pen holds from the top down, thinning to nothing.
-unsafe @ __fade Cv c * Pen p Rgb k f al → v {
+// SAFETY: c is W × H, and rows 290 to 579 lie in it.
+raw @ __fade Cv c * Pen p Rgb k f al → v {
     : ~ i y 290
     ~ < y 580 {
         : f u - 1.0 / # f - y 290 290.0
@@ -151,7 +165,9 @@ unsafe @ __fade Cv c * Pen p Rgb k f al → v {
     }
 }
 // The phrase being said, a word at a time, at most two lines, above the scene.
-unsafe @ captions Cv c * Pen p f t f ybase f al f scrim → v {
+// SAFETY: as word_in, after timeline_load; every word's number is held below
+// g_nwords.
+raw @ captions Cv c * Pen p f t f ybase f al f scrim → v {
     ( pen_id p )
     // the scene steps back behind the words
     ? > scrim 0.0 {
@@ -226,7 +242,9 @@ unsafe @ captions Cv c * Pen p f t f ybase f al f scrim → v {
 
 // ── code, in colour ─────────────────────────────────────────────
 // 0 plain, 1 sigil, 2 text, 3 number, 4 type, 5 comment, 6 name after ( or @
-unsafe @ classify * u t i n * u out → v {
+// SAFETY: t and out hold n bytes. k + 1 is compared with n, and k - 1 is read
+// only after a letter.
+raw @ classify * u t i n * u out → v {
     : ~ i k 0 : ~ i mode 0 : ~ i prev 32 : ~ i lead 0
     ~ < k n {
         : i c & # i . t k 255
@@ -268,7 +286,8 @@ unsafe @ classify * u t i n * u out → v {
     }
 }
 // One line of code at (x, y), its first `shown` characters.
-unsafe @ code_line Cv c * Pen p s str f size f x f y i shown f al → v {
+// SAFETY: as word_in; cl has a place for every byte of str.
+raw @ code_line Cv c * Pen p s str f size f x f y i shown f al → v {
     : *u t # *u str : i n ( nurl_str_len str )
     ? == n 0 { ^ } {}
     : *u cl # *u ( nurl_alloc + n 1 )
@@ -292,7 +311,8 @@ unsafe @ code_line Cv c * Pen p s str f size f x f y i shown f al → v {
 @ cols s str → i { : ~ i k 0 : ~ i n 0 : i l ( nurl_str_len str ) ~ < k l { ? != 128 & ( nurl_str_get str k ) 192 { = n + n 1 } {} = k + k 1 } ^ n }
 
 // A window with a title bar; the pen's plane is the panel's, origin top left.
-unsafe @ window Cv c * Pen p f w f h s title f al Rgb edge f lit → v {
+// SAFETY: as word_in.
+raw @ window Cv c * Pen p f w f h s title f al Rgb edge f lit → v {
     ( rrect p 0.0 0.0 w h 26.0 ) ( paint2 c p ( hex 0x10171A ) ( hex 0x0A0F11 ) * al 0.94 T 1.0 0.0 )
     ( rrect p 0.0 0.0 w 58.0 26.0 ) ( paint c p ( hex 0x1A2427 ) * al 0.55 )
     ( frame p 0.0 0.0 w h 26.0 2.0 ) ( paint c p ( scale3 edge lit ) * al 0.8 )
@@ -315,7 +335,10 @@ unsafe @ window Cv c * Pen p f w f h s title f al Rgb edge f lit → v {
 : ~ s g_atlas 0
 : ~ s g_ink 0
 
-unsafe @ grid_load s path → v {
+// SAFETY: the file is text. Rows and columns are counted before they are
+// written, tc holds more than the 4,000 bytes a line is cut to, and slurp's
+// zeros end a cut character.
+raw @ grid_load s path → v {
     : *i n # *i ( nurl_alloc 8 )
     : *u d ( slurp path n )
     : i len . n 0
@@ -346,7 +369,9 @@ unsafe @ grid_load s path → v {
 // Offsets of the seven sizes in one character's picture: 32×64, 16×32 …
 @ __moff i l → i { ^ ?? l { 0 → 0 1 → 2048 2 → 2560 3 → 2688 4 → 2720 5 → 2728 _ → 2730 } }
 
-unsafe @ __atlas_build → v {
+// SAFETY: main has loaded the fonts. A character's sizes take 2,730 of its
+// 2,736 places.
+raw @ __atlas_build → v {
     : *f32 a ( fbuf * 128 2736 )
     : *Pen p ( pen_new AW AH )
     : ~ i ch 33
@@ -380,7 +405,9 @@ unsafe @ __atlas_build → v {
 }
 // Coverage and colour of the wall at column u, line v; `lod` 0 is a character
 // 64 pixels tall, each step half that.
-inline unsafe @ wall_at * u g * u cl * f32 at * f32 ink i lines f u f v i lod * f32 out → v {
+// SAFETY: grid_load has run and `out` holds three. The column and the row are
+// held in the grid, px and py in the character's picture.
+inline raw @ wall_at * u g * u cl * f32 at * f32 ink i lines f u f v i lod * f32 out → v {
     : i cu # i ( float_floor u ) : i cv # i ( float_floor v )
     ? & & >= cu 0 < cu GCOL >= cv 0 {
         : i o + * % cv lines GCOL cu
@@ -400,10 +427,13 @@ inline unsafe @ wall_at * u g * u cl * f32 at * f32 ink i lines f u f v i lod * 
 // Points spread over a shape: x, y, z, and the way the surface faces there.
 : Cloud { * f32 v i n }
 
-unsafe @ cloud_new i n → Cloud { ^ @ Cloud { ( fbuf * 6 n ) n } }
+// SAFETY: as fbuf.
+raw @ cloud_new i n → Cloud { ^ @ Cloud { ( fbuf * 6 n ) n } }
 // Fills a cloud from whatever path the pen holds (drawn in a w×h box): the
 // front, the back and the walls of the shape cut `depth` thick.
-unsafe @ cloud_from_pen * Pen p i w i h f depth i n i seed → Cloud {
+// SAFETY: p comes from pen_new, is at least w × h, and holds a shape with an
+// inside. Every list has a place for each pixel.
+raw @ cloud_from_pen * Pen p i w i h f depth i n i seed → Cloud {
     : *f32 cov ( fbuf * w h )
     ( shut p ) ( _cover p cov 0 0 w h ) ( pen_bounds p )
     : Cloud c ( cloud_new n )
@@ -444,7 +474,8 @@ unsafe @ cloud_from_pen * Pen p i w i h f depth i n i seed → Cloud {
     ^ c
 }
 // The NURL mark, as in the project's logo file, 516 × 393 units, at the pen.
-unsafe @ logo_mark * Pen p → v {
+// SAFETY: p comes from pen_new.
+raw @ logo_mark * Pen p → v {
     // the lower hook
     ( move_to p 365.750 230.197 ) ( line_to p 365.555 351.109 ) ( line_to p 365.900 420.969 ) ( line_to p 274.156 420.969 )
     ( line_to p 274.156 289.875 ) ( line_to p 148.115 388.410 ) ( line_to p 109.576 339.111 ) ( line_to p 190.537 275.820 )
@@ -467,7 +498,11 @@ unsafe @ logo_mark * Pen p → v {
 // 2 is 8×16. Only rows y0..y1; k fades it in; `row` scrolls the source.
 : ~ s g_cp 0
 
-unsafe simd @ codeify Cv c i size i y0 i y1 f k i row f gain f floor_l → v {
+// SAFETY: c is W × H, grid_load has run, size is 1 or 2, and row lies less
+// than a grid below zero. Each cell is cut to the picture.
+raw
+
+simd @ codeify Cv c i size i y0 i y1 f k i row f gain f floor_l → v {
     ? <= k 0.0 { ^ } {}
     : *u g # *u g_grid : *u cl # *u g_gcls : *f32 at # *f32 g_atlas : *f32 ink # *f32 g_ink
     : i lod size
@@ -485,7 +520,7 @@ unsafe simd @ codeify Cv c i size i y0 i y1 f k i row f gain f floor_l → v {
             ~ < y ey { : *f32 d # *f32 + # i . c px * 16 + px * + py y W : ~ i x 0
                 ~ < x ex { : i o << x 2 = r + r . d o = gg + gg . d + o 1 = b + b . d + o 2 = x + x 1 } = y + y 1 }
             = r * r q = gg * gg q = b * b q
-            : i ln % + row + cy * 60 / cx GCOL g_glines
+            : i ln % + + g_glines row + cy * 60 / cx GCOL g_glines
             : i o0 + * ln GCOL % cx GCOL
             : ~ i ch & # i . g o0 255
             : i cc << & # i . cl o0 7 2
@@ -513,7 +548,8 @@ unsafe simd @ codeify Cv c i size i y0 i y1 f k i row f gain f floor_l → v {
     }
 }
 // Rows torn sideways, colours apart: a signal that slips.
-unsafe @ tear Cv c Cv t f amt i seed → v {
+// SAFETY: c and t are both W × H; columns are held in the row.
+raw @ tear Cv c Cv t f amt i seed → v {
     ( cv_copy t c )
     : ~ i y 0
     ~ < y H {
@@ -542,7 +578,8 @@ unsafe @ tear Cv c Cv t f amt i seed → v {
     }
 }
 // Puts local point (fx, fy) of a plane at (ox, oy) from the frame's centre.
-unsafe @ look * Pen p f fx f fy f ox f oy f oz f yaw f pitch f roll f k → v {
+// SAFETY: p comes from pen_new.
+raw @ look * Pen p f fx f fy f ox f oy f oz f yaw f pitch f roll f k → v {
     ( pose p ox oy oz yaw pitch roll k ) ( pen_move p ( neg fx ) ( neg fy ) )
 }
 // Moves v towards w between a and b.

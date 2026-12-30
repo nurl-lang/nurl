@@ -6,16 +6,16 @@ voice are worked out by the NURL programs in this directory.
 
 | Program | Lines | What it computes |
 |---|---:|---|
-| [`film.nu`](film.nu), with its scenes `s_*.nu` | 1,931 | the pictures: 60 frames a second, in linear light, with motion blur and glow |
-| [`kit.nu`](kit.nu), [`gfx.nu`](gfx.nu), [`font.nu`](font.nu) | 1,526 | what the scenes draw with: anti-aliased paths, a camera, particles, blur, a TrueType reader |
-| [`sound.nu`](sound.nu) | 614 | the soundtrack: synthesiser, drums, reverb, the mix and the limiter |
-| [`voice/`](voice/voice.nu) | 2,891 | the narrator: runs the Kokoro-82M speech model from its ONNX file |
+| [`film.nu`](film.nu), with its scenes `s_*.nu` | 2,059 | the pictures: 60 frames a second, in linear light, with motion blur and glow |
+| [`kit.nu`](kit.nu), [`gfx.nu`](gfx.nu), [`font.nu`](font.nu) | 1,667 | what the scenes draw with: anti-aliased paths, a camera, particles, blur, a TrueType reader |
+| [`sound.nu`](sound.nu) | 645 | the soundtrack: synthesiser, drums, reverb, the mix and the limiter |
+| [`voice/`](voice/voice.nu) | 3,303 | the narrator: runs the Kokoro-82M speech model from its ONNX file |
 
 ## What is and is not NURL
 
 - **The pictures.** Every pixel comes out of `film.nu` as raw RGB. The Game Boy
   in it is not a clip: `film.nu` imports the emulator of
-  [`../gameboy`](../gameboy/README.md) and plays the game while it draws.
+  [`../gameboy`](../gameboy/README.md) and plays the game itself.
 - **The sound.** Every sample comes out of `sound.nu`. The film reads the notes
   it draws from the ones `sound.nu` played.
 - **The voice.** Every calculation of the model runs in NURL. The weights are
@@ -24,10 +24,11 @@ voice are worked out by the NURL programs in this directory.
   the result.
 - **The file.** `ffmpeg` packs the finished frames and samples into an `.mp4`
   (H.264, AAC). It draws and mixes nothing.
-- **Unsafe.** The renderer, the synthesiser and the voice are mostly `unsafe`
-  functions over raw buffers, so this directory is no example of a program that
-  can be certified. The program the film certifies is
-  [`../gameoflife.nu`](../gameoflife.nu).
+- **Unchecked code.** The renderer, the synthesiser and the voice work on raw
+  buffers, in `raw` functions that each say what they rest on (`// SAFETY:`).
+  So this directory is no example of a program that can be certified. The Game
+  Boy ([`gb.nu`](gb.nu)) is checked code, and so is the program the film
+  certifies, [`../gameoflife.nu`](../gameoflife.nu).
 
 ## Make it
 

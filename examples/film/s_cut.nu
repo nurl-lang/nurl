@@ -7,7 +7,9 @@ $ `kit.nu`
 : i MR 46
 // Memory as a field of cells. One was given back; something else moves in,
 // and what it touches turns.
-unsafe @ hacked Cv c * Pen p f t f t0 f th → v {
+// SAFETY: c and p are W × H and the fonts are loaded; m holds nine, and a
+// byte's two digits lie in dg.
+raw @ hacked Cv c * Pen p f t f t0 f th → v {
     ( cv_fill c ( c_bg ) )
     : f in ( ease_out / - t t0 0.7 )
     : f q - t th
@@ -98,7 +100,8 @@ unsafe @ hacked Cv c * Pen p f t f t0 f th → v {
 
 : i THM 10266
 
-unsafe @ __place i k * f o → v {
+// SAFETY: o holds three.
+raw @ __place i k * f o → v {
     // seven clusters, one for each part of the proof, along the flight
     : i g # i * 7.0 ( float_pow ( rnd * 4 k ) 0.8 )
     : f a * 6.2832 ( rnd + 1 * 4 k ) : f cz - * 2.0 ( rnd + 2 * 4 k ) 1.0
@@ -109,7 +112,8 @@ unsafe @ __place i k * f o → v {
     = . o 2 + * 430.0 # f g * r cz
 }
 
-unsafe @ theorems Cv c * Pen p f t f t0 f t1 → v {
+// SAFETY: c and p are W × H and the fonts are loaded; a and b hold four.
+raw @ theorems Cv c * Pen p f t f t0 f t1 → v {
     ( cv_fill c ( c_bg ) )
     : *f a # *f ( nurl_alloc 32 ) : *f b # *f ( nurl_alloc 32 )
     : f u - t t0

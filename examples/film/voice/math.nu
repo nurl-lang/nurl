@@ -122,18 +122,25 @@ inline @ __atan_small f t → f {
 }
 
 // ── one operand ──────────────────────────────────────────────────────
+//
+// The v_ functions are the inner loops and check nothing: the caller has
+// already compared `n` with the blocks its pointers lead into. `y` may be one
+// of the inputs, element for element, and overlaps them in no other way.
 
-unsafe simd v4 @ v_sin * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_sin * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_sin # f . a k ) = k + k 1 }
 }
 
-unsafe simd v4 @ v_cos * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_cos * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_cos # f . a k ) = k + k 1 }
 }
 
-unsafe simd v4 @ v_exp * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_exp * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_exp # f . a k ) = k + k 1 }
 }
@@ -141,7 +148,8 @@ unsafe simd v4 @ v_exp * f32 y * f32 a i n → v {
 // The rational function onnxruntime takes for tanh, in f32, bit for bit. The
 // model's unvoiced stretches are the tanh of one constant, and the noise the
 // STFT then rounds that constant to is part of the sound (stft.nu).
-unsafe simd v4 @ v_tanh * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_tanh * f32 y * f32 a i n → v {
     : f32 nine 9.0
     : f32 minus_nine -9.0
     : f32 a13 -2.76076847742355e-16
@@ -175,33 +183,39 @@ unsafe simd v4 @ v_tanh * f32 y * f32 a i n → v {
     }
 }
 
-unsafe simd v4 @ v_sigmoid * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_sigmoid * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_sigmoid # f . a k ) = k + k 1 }
 }
 
-unsafe @ v_atan * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+raw @ v_atan * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_atan # f . a k ) = k + k 1 }
 }
 
-unsafe @ v_sqrt * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+raw @ v_sqrt * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_sqrt # f . a k ) = k + k 1 }
 }
 
-unsafe simd v4 @ v_floor * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_floor * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_floor # f . a k ) = k + k 1 }
 }
 
 // Halves go to the even neighbour, as ONNX has it.
-unsafe simd v4 @ v_round * f32 y * f32 a i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_round * f32 y * f32 a i n → v {
     : ~ i k 0
     ~ < k n { = . y k # f32 ( m_round # f . a k ) = k + k 1 }
 }
 
-unsafe simd v4 @ v_leaky * f32 y * f32 a f32 slope i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `a`.
+simd v4 raw @ v_leaky * f32 y * f32 a f32 slope i n → v {
     : f32 zero 0.0
     : ~ i k 0
     ~ < k n {
@@ -211,14 +225,17 @@ unsafe simd v4 @ v_leaky * f32 y * f32 a f32 slope i n → v {
     }
 }
 
-unsafe simd v4 @ v_fill * f32 y f32 x i n → v {
+// SAFETY: the caller has `n` elements at `y`.
+simd v4 raw @ v_fill * f32 y f32 x i n → v {
     : ~ i k 0
     ~ < k n { = . y k x = k + k 1 }
 }
 
 // ── two operands; a step of 0 is one value for the whole run ─────────
 
-unsafe simd v4 @ v_add * f32 y * f32 a i sa * f32 b i sb i n → v {
+// SAFETY: the caller has `n` elements at `y`, and at each input `n` where its
+// step is 1 or one where it is 0. No other step comes: plan_bcast makes none.
+simd v4 raw @ v_add * f32 y * f32 a i sa * f32 b i sb i n → v {
     : ~ i k 0
     ? == sb 0 {
         : f32 c . b 0
@@ -231,7 +248,8 @@ unsafe simd v4 @ v_add * f32 y * f32 a i sa * f32 b i sb i n → v {
     }
 }
 
-unsafe simd v4 @ v_sub * f32 y * f32 a i sa * f32 b i sb i n → v {
+// SAFETY: as v_add.
+simd v4 raw @ v_sub * f32 y * f32 a i sa * f32 b i sb i n → v {
     : ~ i k 0
     ? == sb 0 {
         : f32 c . b 0
@@ -244,7 +262,8 @@ unsafe simd v4 @ v_sub * f32 y * f32 a i sa * f32 b i sb i n → v {
     }
 }
 
-unsafe simd v4 @ v_mul * f32 y * f32 a i sa * f32 b i sb i n → v {
+// SAFETY: as v_add.
+simd v4 raw @ v_mul * f32 y * f32 a i sa * f32 b i sb i n → v {
     : ~ i k 0
     ? == sb 0 {
         : f32 c . b 0
@@ -257,7 +276,8 @@ unsafe simd v4 @ v_mul * f32 y * f32 a i sa * f32 b i sb i n → v {
     }
 }
 
-unsafe simd v4 @ v_div * f32 y * f32 a i sa * f32 b i sb i n → v {
+// SAFETY: as v_add.
+simd v4 raw @ v_div * f32 y * f32 a i sa * f32 b i sb i n → v {
     : ~ i k 0
     ? == sb 0 {
         : f32 c . b 0
@@ -273,7 +293,9 @@ unsafe simd v4 @ v_div * f32 y * f32 a i sa * f32 b i sb i n → v {
 // ── the two loops that convolutions, products and LSTMs are made of ──
 
 // y[k] += w0 x0[at + k] + … + w7 x7[at + k]
-unsafe simd v4 @ v_axpy8 * f32 y * i x i at * f32 w i n → v {
+// SAFETY: the caller has eight addresses at `x`, each of a row of at least
+// at + n elements, eight weights at `w`, and `n` elements at `y`, in no row.
+simd v4 raw @ v_axpy8 * f32 y * i x i at * f32 w i n → v {
     : *f32 x0 ( fat # *f32 . x 0 at )
     : *f32 x1 ( fat # *f32 . x 1 at )
     : *f32 x2 ( fat # *f32 . x 2 at )
@@ -301,21 +323,24 @@ unsafe simd v4 @ v_axpy8 * f32 y * i x i at * f32 w i n → v {
     }
 }
 
-unsafe simd v4 @ v_axpy * f32 y * f32 x f32 w i n → v {
+// SAFETY: the caller has `n` elements at `y` and at `x`.
+simd v4 raw @ v_axpy * f32 y * f32 x f32 w i n → v {
     : ~ i k 0
     ~ < k n { = . y k + . y k * w . x k = k + k 1 }
 }
 
 // y[0 … n) += sum of w[j] x[j][at … at + n) over the m rows whose addresses
 // are in x.
-unsafe @ v_rows * f32 y * i x i at * f32 w i m i n → v {
+// SAFETY: as v_axpy8, with `m` addresses and `m` weights: `j` stays below `m`.
+raw @ v_rows * f32 y * i x i at * f32 w i m i n → v {
     : ~ i j 0
     ~ <= + j 8 m { ( v_axpy8 y ( iat x j ) at ( fat w j ) n ) = j + j 8 }
     ~ < j m { ( v_axpy y ( fat # *f32 . x j at ) . w j n ) = j + j 1 }
 }
 
 // Sums are taken in double: a row's thousand terms then lose nothing.
-unsafe @ v_sum * f32 a i n → f {
+// SAFETY: the caller has `n` elements at `a`.
+raw @ v_sum * f32 a i n → f {
     : ~ f s0 0.0
     : ~ f s1 0.0
     : ~ f s2 0.0
@@ -332,7 +357,8 @@ unsafe @ v_sum * f32 a i n → f {
     ^ + + s0 s1 + s2 s3
 }
 
-unsafe @ v_dot * f32 a * f32 b i n → f {
+// SAFETY: the caller has `n` elements at `a` and at `b`.
+raw @ v_dot * f32 a * f32 b i n → f {
     : ~ f s0 0.0
     : ~ f s1 0.0
     : ~ f s2 0.0

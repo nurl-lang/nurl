@@ -28,7 +28,8 @@ $ `s_cut.nu`
 
 @ col_x i k → f { ^ + CX * 17.4 # f k }
 
-unsafe @ mistake Cv c * Pen p f t i nf → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ mistake Cv c * Pen p f t i nf → v {
     : f a0 ( cue `c1` 0 ) : f use ( cue `c1` 3 ) : f gave ( cue `c1` 7 ) : f old ( cue `c1` 9 ) : f hack ( cue `c1` 17 )
     : f no ( cue `c2` 0 ) : f wont ( cue `c2` 1 ) : f pts ( cue `c2` 5 ) : f spot ( cue `c2` 8 ) : f says ( cue `c2` 11 ) : f inst ( cue `c2` 15 )
     ? & > t - old 0.12 < t - no 0.12 { ( hacked c p t - old 0.12 hack ) ^ } {}
@@ -153,7 +154,9 @@ unsafe @ mistake Cv c * Pen p f t i nf → v {
     } {}
 }
 
-unsafe @ __say Cv c * Pen p s str f y i shown → v {
+// SAFETY: as text_run: o stops at the text's zero, and never inside a
+// character.
+raw @ __say Cv c * Pen p s str f y i shown → v {
     ? <= shown 0 { ^ } {}
     : *u u # *u str
     : ~ i o 0 : ~ i n 0
@@ -162,7 +165,8 @@ unsafe @ __say Cv c * Pen p s str f y i shown → v {
     ( paint c p ( c_white ) 0.92 )
 }
 
-unsafe @ __chip Cv c * Pen p f lit → v {
+// SAFETY: as word_in.
+raw @ __chip Cv c * Pen p f lit → v {
     ( rrect p -196.0 -38.0 392.0 60.0 14.0 ) ( glow c p ( c_mint ) * 0.35 lit 16.0 )
     ( rrect p -196.0 -38.0 392.0 60.0 14.0 ) ( paint c p ( mix3 ( hex 0x123B38 ) ( scale3 ( c_mint ) 1.35 ) lit ) 1.0 )
     ( text_c p ( m8 ) `( mem_dup scores )` 34.0 0.0 4.0 ) ( paint c p ( mix3 ( c_mint ) ( c_bg ) lit ) 1.0 )

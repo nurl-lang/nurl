@@ -10,7 +10,7 @@
 $ `gfx.nu`
 $ `font.nu`
 $ `kit.nu`
-$ `../gameboy/core.nu` gb
+$ `gb.nu`
 
 : f SR 48000.0
 : i LEN 3696000  // 77 s
@@ -23,15 +23,19 @@ $ `../gameboy/core.nu` gb
 : ~ s b_log 0
 : ~ i g_log 0
 
-unsafe @ bus s b → *f32 { ^ # *f32 b }
+// SAFETY: main has made the bus.
+raw @ bus s b → *f32 { ^ # *f32 b }
 
-inline unsafe @ put * f32 b i at f l f r → v {
+// SAFETY: b is a bus, two times LEN long; `at` is compared with both ends.
+inline raw @ put * f32 b i at f l f r → v {
     ? & >= at 0 < at LEN { : i o << at 1 = . b o + . b o # f32 l = . b + o 1 + . b + o 1 # f32 r } {}
 }
 
 @ hz f m → f { ^ * 440.0 ( float_pow 2.0 / - m 69.0 12.0 ) }
 
-unsafe @ note_log f t f d f m i kind → v {
+// SAFETY: main has made the log; what does not fit is left out.
+raw @ note_log f t f d f m i kind → v {
+    ? >= g_log 10000 { ^ } {}
     : *f32 a # *f32 b_log : i o * 4 g_log
     = . a o # f32 t = . a + o 1 # f32 d = . a + o 2 # f32 m = . a + o 3 # f32 # f kind
     = g_log + g_log 1
@@ -46,7 +50,8 @@ inline @ saw f p f dt → f {
 
 // ── instruments ─────────────────────────────────────────────────
 // Two saws through a filter that closes: strings plucked.
-unsafe @ pluck f t f m f vel f bright f dec f pan f send → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ pluck f t f m f vel f bright f dec f pan f send → v {
     ( note_log t dec m 0 )
     : *f32 d ( bus b_dry ) : *f32 rv ( bus b_rev ) : *f32 dl ( bus b_dly )
     : i s0 # i * t SR : i n # i * * 3.2 dec SR
@@ -73,7 +78,9 @@ unsafe @ pluck f t f m f vel f bright f dec f pan f send → v {
     }
 }
 // Seven saws spread across the room, slow to arrive.
-unsafe @ pad f t f len f m f vel f bright f att → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends, and
+// ph and dt hold seven.
+raw @ pad f t f len f m f vel f bright f att → v {
     ( note_log t len m 1 )
     : *f32 d ( bus b_dry ) : *f32 rv ( bus b_rev )
     : f rel 0.6
@@ -104,7 +111,8 @@ unsafe @ pad f t f len f m f vel f bright f att → v {
     ( nurl_free # s ph ) ( nurl_free # s dt )
 }
 
-unsafe @ bass f t f len f m f vel f bright → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ bass f t f len f m f vel f bright → v {
     ( note_log t len m 2 )
     : *f32 d ( bus b_dry )
     : i s0 # i * t SR : i n # i * + len 0.05 SR
@@ -124,7 +132,8 @@ unsafe @ bass f t f len f m f vel f bright → v {
     }
 }
 // A struck bell: one sine bending another.
-unsafe @ bell f t f m f vel f dec f send → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ bell f t f m f vel f dec f send → v {
     ( note_log t * 0.4 dec m 3 )
     : *f32 d ( bus b_dry ) : *f32 rv ( bus b_rev ) : *f32 dl ( bus b_dly )
     : i s0 # i * t SR : i n # i * * 5.0 dec SR
@@ -143,7 +152,8 @@ unsafe @ bell f t f m f vel f dec f send → v {
 
 : ~ s b_kick 0
 
-unsafe @ kick f t f vel → v {
+// SAFETY: main has made the buses; q is compared with both ends of b_kick.
+raw @ kick f t f vel → v {
     : *f32 d ( bus b_fx ) : *f32 kk # *f32 b_kick
     : i s0 # i * t SR : i n # i * 0.42 SR
     : ~ f p 0.0
@@ -158,7 +168,8 @@ unsafe @ kick f t f vel → v {
     }
 }
 // Noise through a band that may move: hats, claps, wind.
-unsafe @ hiss f t f len f vel f f0 f f1 f reso i shape f pan0 f pan1 f send i seed → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ hiss f t f len f vel f f0 f f1 f reso i shape f pan0 f pan1 f send i seed → v {
     : *f32 d ( bus b_fx ) : *f32 rv ( bus b_rev )
     : i s0 # i * t SR : i n # i * len SR
     : ~ f z1 0.0 : ~ f z2 0.0 : ~ f g 0.0 : ~ f a1 0.0 : ~ f a2 0.0 : ~ f a3 0.0
@@ -181,14 +192,17 @@ unsafe @ hiss f t f len f vel f f0 f f1 f reso i shape f pan0 f pan1 f send i se
     }
 }
 
-unsafe @ hat f t f vel i seed → v { ( hiss t 0.07 * vel 0.9 9500.0 9000.0 0.7 0 0.35 0.65 0.02 seed ) }
+// SAFETY: main has made the buses.
+raw @ hat f t f vel i seed → v { ( hiss t 0.07 * vel 0.9 9500.0 9000.0 0.7 0 0.35 0.65 0.02 seed ) }
 
-unsafe @ clap f t f vel i seed → v {
+// SAFETY: main has made the buses.
+raw @ clap f t f vel i seed → v {
     ( hiss t 0.03 * vel 0.8 1500.0 1400.0 0.8 0 0.4 0.6 0.1 seed ) ( hiss + t 0.012 0.03 * vel 0.8 1500.0 1400.0 0.8 0 0.6 0.4 0.1 + seed 1 )
     ( hiss + t 0.024 0.24 vel 1700.0 1200.0 0.9 0 0.5 0.5 0.35 + seed 2 )
 }
 // The floor moves.
-unsafe @ boom f t f vel f dec → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ boom f t f vel f dec → v {
     : *f32 d ( bus b_fx ) : *f32 rv ( bus b_rev )
     : i s0 # i * t SR : i n # i * * 4.0 dec SR
     : ~ f p 0.0 : ~ i k 0
@@ -204,21 +218,25 @@ unsafe @ boom f t f vel f dec → v {
 
 @ float_tanh f x → f { : f a ( float_exp x ) : f b ( float_exp ( neg x ) ) ^ / - a b + a b }
 
-unsafe @ whoosh f t f len f vel f a f b → v { ( hiss t len vel a b 0.6 1 0.15 0.85 0.3 # i * t 97.0 ) }
+// SAFETY: main has made the buses.
+raw @ whoosh f t f len f vel f a f b → v { ( hiss t len vel a b 0.6 1 0.15 0.85 0.3 # i * t 97.0 ) }
 
-unsafe @ tick f t f m f vel → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ tick f t f m f vel → v {
     : *f32 d ( bus b_fx ) : i s0 # i * t SR : f w / * TAU ( hz m ) SR
     : ~ i k 0
     ~ < k 1900 { : f o * * vel ( float_exp * # f k -0.0042 ) ( float_sin * w # f k ) ( put d + s0 k o o ) = k + k 1 }
 }
 
-unsafe @ keys f t0 f t1 i n f vel → v {
+// SAFETY: main has made the buses.
+raw @ keys f t0 f t1 i n f vel → v {
     : ~ i k 0
     ~ < k n { : f t + t0 * - t1 t0 / + # f k * 0.6 ( rnd + k 31 ) # f n
         ( hiss t 0.022 * vel + 0.6 * 0.6 ( rnd + k 7 ) + 1900.0 * 2200.0 ( rnd * k 3 ) 1500.0 0.35 0 0.45 0.55 0.06 + k 400 ) = k + k 1 }
 }
 // A tone that slides from one pitch to another.
-unsafe @ slide f t f len f m0 f m1 f vel i kind → v {
+// SAFETY: main has made the buses; put leaves out what is off their ends.
+raw @ slide f t f len f m0 f m1 f vel i kind → v {
     : *f32 d ( bus b_fx ) : *f32 rv ( bus b_rev ) : i s0 # i * t SR : i n # i * len SR
     : ~ f p 0.0 : ~ i k 0
     ~ < k n {
@@ -231,7 +249,8 @@ unsafe @ slide f t f len f m0 f m1 f vel i kind → v {
     }
 }
 // A broken signal: short random tones and holes.
-unsafe @ glitch f t f len f vel i seed → v {
+// SAFETY: main has made the buses.
+raw @ glitch f t f len f vel i seed → v {
     : ~ f x 0.0 : ~ i k 0
     ~ < x len {
         : f d + 0.012 * 0.05 ( rnd + seed k )
@@ -256,7 +275,8 @@ unsafe @ glitch f t f len f vel i seed → v {
 
 @ bar_chord f t → i { ^ % # i ( float_floor * 0.5 + t 0.001 ) 4 }
 
-unsafe @ arp f t0 f t1 f step f vel0 f vel1 f bright i spread → v {
+// SAFETY: main has made the buses.
+raw @ arp f t0 f t1 f step f vel0 f vel1 f bright i spread → v {
     : ~ f t t0 : ~ i k 0
     ~ < t - t1 0.01 {
         : f u / - t t0 - t1 t0
@@ -266,12 +286,14 @@ unsafe @ arp f t0 f t1 f step f vel0 f vel1 f bright i spread → v {
     }
 }
 
-unsafe @ bassline f t0 f t1 f step f vel f bright → v {
+// SAFETY: main has made the buses.
+raw @ bassline f t0 f t1 f step f vel f bright → v {
     : ~ f t t0
     ~ < t - t1 0.01 { ( bass t * 0.86 step - ( chord ( bar_chord t ) 0 ) 24.0 vel bright ) = t + t step }
 }
 
-unsafe @ pads f t0 f t1 f vel f bright → v {
+// SAFETY: main has made the buses.
+raw @ pads f t0 f t1 f vel f bright → v {
     : ~ f t t0
     ~ < t - t1 0.01 {
         : f e ( fmin t1 * 2.0 + ( float_floor * 0.5 + t 0.001 ) 1.0 ) : i c ( bar_chord t )
@@ -281,7 +303,8 @@ unsafe @ pads f t0 f t1 f vel f bright → v {
     }
 }
 
-unsafe @ drums f t0 f t1 f vel b claps b hats → v {
+// SAFETY: main has made the buses.
+raw @ drums f t0 f t1 f vel b claps b hats → v {
     : ~ f t t0 : ~ i k 0
     ~ < t - t1 0.01 {
         ( kick t vel )
@@ -291,17 +314,20 @@ unsafe @ drums f t0 f t1 f vel b claps b hats → v {
     }
 }
 // The name, in four notes.
-unsafe @ motif f t f step f vel → v {
+// SAFETY: main has made the buses.
+raw @ motif f t f step f vel → v {
     ( bell t 79.0 vel 0.9 0.5 ) ( bell + t step 84.0 vel 0.9 0.5 ) ( bell + t * 2.0 step 86.0 vel 0.9 0.5 ) ( bell + t * 3.0 step 91.0 vel 1.4 0.6 )
 }
 
-unsafe @ big f t f vel → v {
+// SAFETY: main has made the buses.
+raw @ big f t f vel → v {
     ( boom t vel 0.9 )
     : ~ i j 0 ~ < j 6 { ( pad t 1.8 ( chord 2 j ) * 0.9 vel 3200.0 0.02 ) = j + j 1 }
     ( pad t 1.9 36.0 vel 900.0 0.01 ) ( hiss t 1.6 * 0.28 vel 7000.0 3000.0 1.2 0 0.3 0.7 0.5 77 )
 }
 
-unsafe @ score → v {
+// SAFETY: main has made the buses, and the timeline is loaded.
+raw @ score → v {
     // 1 — the hall: speed, then the brake
     ( bassline 0.0 2.9 0.125 0.42 1500.0 ) ( drums 0.0 2.9 0.75 F T ) ( arp 0.0 2.875 0.125 0.30 0.55 3800.0 5 )
     ( hiss 0.0 2.95 0.50 300.0 7000.0 0.8 2 0.3 0.7 0.3 1 ) ( whoosh 0.0 1.0 0.5 500.0 1800.0 ) ( whoosh 1.1 1.0 0.5 500.0 2200.0 ) ( whoosh 2.0 0.95 0.6 600.0 3000.0 )
@@ -405,39 +431,33 @@ unsafe @ score → v {
     ( big 74.5 1.0 ) ( motif + 74.5 0.5 0.125 0.34 ) ( pad 76.2 0.7 48.0 0.4 1200.0 0.3 ) ( pad 76.2 0.7 55.0 0.3 1200.0 0.3 )
 }
 
-unsafe @ __stamp f t → v { ( boom t 0.5 0.18 ) ( hiss t 0.09 0.9 1800.0 900.0 0.35 0 0.5 0.5 0.4 41 ) ( bell t 86.0 0.16 0.3 0.4 ) }
+// SAFETY: main has made the buses.
+raw @ __stamp f t → v { ( boom t 0.5 0.18 ) ( hiss t 0.09 0.9 1800.0 900.0 0.35 0 0.5 0.5 0.4 41 ) ( bell t 86.0 0.16 0.3 0.4 ) }
 
-unsafe @ hit_x f t f v → v { ( boom t v 0.4 ) ( hiss t 0.7 * v 0.3 6000.0 2500.0 1.0 0 0.4 0.6 0.5 42 ) }
+// SAFETY: main has made the buses.
+raw @ hit_x f t f v → v { ( boom t v 0.4 ) ( hiss t 0.7 * v 0.3 6000.0 2500.0 1.0 0 0.4 0.6 0.5 42 ) }
 // The Game Boy's own sound chip, as the emulator plays it.
-unsafe @ __game f t0 f t1 f vel → v {
-    : *i ln # *i ( nurl_alloc 8 ) : *u rom ( slurp `../../nurlapi/static/gameboy_roms/tobu.gb` ln )
-    ( gb::cart_load rom . ln 0 )
+// SAFETY: main has made the buses; the samples are read with a check.
+raw @ __game f t0 f t1 f vel → v {
     : *f32 d ( bus b_fx )
-    : ~ i n 0 : ~ i at # i * t0 SR : i a0 at : i end # i * t1 SR
-    : *i au # *i 0
-    ~ & < at end < n 4000 {
-        // the same buttons as in s_runs.nu
-        = gb::g_joyp ? < n 860 ? & > n 60 < % n 50 5 128 0 ? < n 905 ? < % n 30 6 16 0 0
-        ? > n 905 { = gb::g_joyp | ? < % n 84 40 1 2 ? < % n 26 7 16 0 } {}
-        ( gb::run_one_frame )
-        ? >= n 2130 {
-            : ~ i k 0
-            ~ < k gb::g_audio_len {
-                : i w ( nurl_peek gb::g_audio k )
-                : i l0 & w 65535 : i r0 & >> w 16 65535
-                : f l / # f ? > l0 32767 - l0 65536 l0 32768.0 : f r / # f ? > r0 32767 - r0 65536 r0 32768.0
-                : f e ( sat * 0.0004 # f ( imin - at a0 - end at ) )
-                ( put d at * * l vel e * * r vel e ) = at + at 1
-                = k + k 1
-            }
-        } {}
-        = gb::g_audio_len 0 = n + n 1
+    : ~ ( Vec u ) pictures ( vec_new [u] ) : ~ ( Vec i ) sound ( vec_new [i] )
+    ? ( gb_play + 2 # i * - t1 t0 60.0 pictures sound ) {} { ^ }
+    : i a0 # i * t0 SR : i n ( imin ( vec_len [i] sound ) - # i * t1 SR a0 )
+    : ~ i k 0
+    ~ < k n {
+        : i w ( vec_at [i] sound k )
+        : i l0 & w 65535 : i r0 & >> w 16 65535
+        : f l / # f ? > l0 32767 - l0 65536 l0 32768.0 : f r / # f ? > r0 32767 - r0 65536 r0 32768.0
+        : f e ( sat * 0.0004 # f ( imin k - n k ) )
+        ( put d + a0 k * * l vel e * * r vel e )
+        = k + k 1
     }
 }
 
 // ── rooms ───────────────────────────────────────────────────────
 // Eight combs and four all-passes a side: a hall.
-unsafe @ hall_in * f32 src * f32 dst f wet → v {
+// SAFETY: src and dst are buses. Each delay line wraps before its end.
+raw @ hall_in * f32 src * f32 dst f wet → v {
     : *i cl # *i ( nurl_alloc 64 ) : *i al # *i ( nurl_alloc 32 )
     = . cl 0 1215 = . cl 1 1293 = . cl 2 1390 = . cl 3 1476 = . cl 4 1548 = . cl 5 1623 = . cl 6 1695 = . cl 7 1760
     = . al 0 605 = . al 1 480 = . al 2 371 = . al 3 245
@@ -473,7 +493,8 @@ unsafe @ hall_in * f32 src * f32 dst f wet → v {
     }
 }
 // Echoes a dotted eighth apart, from side to side.
-unsafe @ echo_in * f32 src * f32 dst f wet → v {
+// SAFETY: src and dst are buses; the delay line wraps before its end.
+raw @ echo_in * f32 src * f32 dst f wet → v {
     : i n 18000 : *f32 b ( fbuf * 2 n ) : ~ i p 0 : f32 w # f32 wet : f32 fb # f32 0.42
     : ~ i k 0
     ~ < k LEN {
@@ -486,12 +507,15 @@ unsafe @ echo_in * f32 src * f32 dst f wet → v {
 
 // ── the narrator ────────────────────────────────────────────────
 // The samples of a WAV file, 16-bit or float, as floats.
-unsafe @ wav_in s path * i n → *f32 {
+// SAFETY: n holds one i. A part of the file is read no further than the file
+// goes.
+raw @ wav_in s path * i n → *f32 {
     : *i ln # *i ( nurl_alloc 8 ) : *u d ( slurp path ln )
     : ~ i o 12 : ~ i fm 1 : ~ * f32 out # *f32 0
     = . n 0 0
     ~ < + o 8 . ln 0 {
-        : i sz | | | & # i . d + o 4 255 << & # i . d + o 5 255 8 << & # i . d + o 6 255 16 << & # i . d + o 7 255 24
+        : i said | | | & # i . d + o 4 255 << & # i . d + o 5 255 8 << & # i . d + o 6 255 16 << & # i . d + o 7 255 24
+        : i sz ( imin said - . ln 0 + o 8 )
         ? & == . d o # u 102 == . d + o 1 # u 109 { = fm & # i . d + o 8 255 } {}
         ? & == . d o # u 100 & == . d + o 1 # u 97 == . d + o 2 # u 116 {
             : i cnt ? == fm 1 / sz 2 / sz 4
@@ -504,7 +528,10 @@ unsafe @ wav_in s path * i n → *f32 {
     ^ out
 }
 
-unsafe @ narrator s dir * f32 v → v {
+// SAFETY: v holds LEN, and the file is the film's own timeline.txt: five
+// fields in a phrase's line, times that are not negative. Every sample's
+// place is compared with both ends.
+raw @ narrator s dir * f32 v → v {
     : *i n # *i ( nurl_alloc 8 ) : *u d ( slurp `timeline.txt` n ) : i len . n 0
     : ~ i o 0
     ~ < o len {
@@ -534,7 +561,8 @@ unsafe @ narrator s dir * f32 v → v {
     }
 }
 // Clears the rumble, lifts what makes words clear, evens the level.
-unsafe @ polish * f32 v → v {
+// SAFETY: v holds LEN.
+raw @ polish * f32 v → v {
     : ~ f hp 0.0 : ~ f lx 0.0 : ~ f lo 0.0 : ~ f env 0.0
     : ~ i k 0
     ~ < k LEN {
@@ -550,6 +578,8 @@ unsafe @ polish * f32 v → v {
     }
 }
 
+// SAFETY: every bus is made here at its full length, before anything writes
+// to it; pk is `la` longer than LEN.
 unsafe @ main → i {
     ? < ( nurl_argc ) 3 { ( nurl_eprintln `usage: sound <voice folder> <out.f32>` ) ^ 2 } {}
     ( timeline_load `timeline.txt` )
@@ -607,7 +637,8 @@ unsafe @ main → i {
     ^ 0
 }
 
-unsafe @ __save s path * f32 d i n → v {
+// SAFETY: d holds n bytes; write reads no more than are left.
+raw @ __save s path * f32 d i n → v {
     : i32 fd ( open path # i32 577 # i32 420 )
     : ~ i at 0
     ~ < at n { : i k ( write fd # s + # i d at - n at ) ? <= k 0 { = at n } { = at + at k } }

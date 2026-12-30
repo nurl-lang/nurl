@@ -16,7 +16,8 @@ $ `s_open.nu`
     }
 }
 
-unsafe @ honest Cv c * Pen p f t → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ honest Cv c * Pen p f t → v {
     : f a ( cue `h1` 0 ) : f op ( cue `h1` 2 ) : f so ( cue `h1` 10 )
     : f in ( ease_out / - t - a 0.3 0.6 ) : f out ( ease_io ( lin - so 0.1 + so 0.9 t ) )
     ( pen_id p ) ( disc p 540.0 1000.0 400.0 ) ( glow c p ( c_amber ) * 0.05 - 1.0 out 180.0 )
@@ -39,7 +40,8 @@ unsafe @ honest Cv c * Pen p f t → v {
     ( word_in c p ( u6 ) `Pick one and help close it.` 40.0 60.0 742.0 ( scale3 ( c_mint ) 1.15 ) * al ( lin + op 1.2 + op 1.5 t ) )
 }
 
-unsafe @ paste Cv c * Pen p f t → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ paste Cv c * Pen p f t → v {
     : f a ( cue `h2` 0 ) : f th ( cue `h2` 4 ) : f tn ( cue `h2` 6 ) : f pv ( cue `h2` 9 )
     : f in ( ease_out / - t - a 0.35 0.55 )
     : f two ( ease_io ( lin - tn 0.2 + tn 0.35 t ) )
@@ -73,7 +75,8 @@ unsafe @ paste Cv c * Pen p f t → v {
     } {}
 }
 
-unsafe @ last_card Cv c * Pen p f t i sub → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ last_card Cv c * Pen p f t i sub → v {
     ( mark c p t ENDT 800.0 sub )
     : f q - t ENDT
     : f k ( ease_back ( lin 0.0 0.35 q ) )
@@ -85,7 +88,8 @@ unsafe @ last_card Cv c * Pen p f t i sub → v {
     ( word_in_c c p ( u6 ) `open source · contributors welcome` 36.0 540.0 1548.0 ( scale3 ( c_white ) 0.7 ) ( lin 0.6 0.9 q ) )
 }
 
-unsafe @ ending Cv c * Pen p f t i sub → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ ending Cv c * Pen p f t i sub → v {
     ( cv_fill c ( c_bg ) )
     ? >= t ENDT { ( last_card c p t sub ) ^ } {}
     : f a - ( cue `h2` 0 ) 0.30

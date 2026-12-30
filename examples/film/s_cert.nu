@@ -6,7 +6,8 @@ $ `s_cut.nu`
 
 // A ring of engraving, as on a banknote: one line that never repeats itself
 // until it closes. `k` is how much of it is drawn.
-unsafe @ rosette * Pen p f x f y f r f a1 f n1 f a2 f n2 f ph f w f k i seg → v {
+// SAFETY: p comes from pen_new.
+raw @ rosette * Pen p f x f y f r f a1 f n1 f a2 f n2 f ph f w f k i seg → v {
     : i n # i * k # f seg
     : ~ f px 0.0 : ~ f py 0.0
     : ~ i j 0
@@ -20,7 +21,8 @@ unsafe @ rosette * Pen p f x f y f r f a1 f n1 f a2 f n2 f ph f w f k i seg → 
     }
 }
 
-unsafe @ braid * Pen p f x0 f y0 f x1 f y1 f amp f waves f ph f w f k → v {
+// SAFETY: p comes from pen_new.
+raw @ braid * Pen p f x0 f y0 f x1 f y1 f amp f waves f ph f w f k → v {
     : f dx - x1 x0 : f dy - y1 y0 : f l ( float_sqrt + * dx dx * dy dy )
     : f nx / ( neg dy ) l : f ny / dx l
     : i seg # i / l 7.0 : i n # i * k # f seg
@@ -49,7 +51,9 @@ unsafe @ braid * Pen p f x0 f y0 f x1 f y1 f amp f waves f ph f w f k → v {
     }
 }
 
-unsafe @ paper Cv c * Pen p f t f al → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded; m holds
+// nine.
+raw @ paper Cv c * Pen p f t f al → v {
     : f tc ( cue `d1` 11 )
     : f draw ( ease_io ( lin - tc 0.35 + tc 1.1 t ) )
     : f p1 + ( cue `d2` 3 ) 0.5 : f nv ( cue `d2` 5 ) : f li ( cue `d2` 12 ) : f go ( cue `d2` 20 ) : f rd ( cue `d3` 5 )
@@ -126,7 +130,8 @@ unsafe @ paper Cv c * Pen p f t f al → v {
     ( nurl_free # s m )
 }
 
-unsafe @ __head Cv c * Pen p s name f y f al f k f focus → v {
+// SAFETY: as word_in.
+raw @ __head Cv c * Pen p s name f y f al f k f focus → v {
     : f z ( text p ( u8f ) name 34.0 100.0 y ) ( paint c p ( mix3 ( c_gold ) ( scale3 ( c_gold ) 1.35 ) focus ) al )
     ? > k 0.0 {
         : f u ( ease_back k )
@@ -138,7 +143,8 @@ unsafe @ __head Cv c * Pen p s name f y f al f k f focus → v {
     } {}
 }
 
-unsafe @ __claim Cv c * Pen p f t s name s l1 s l2 f y f at f al f focus → v {
+// SAFETY: as word_in.
+raw @ __claim Cv c * Pen p f t s name s l1 s l2 f y f at f al f focus → v {
     ( __head c p name y al ( lin + at 0.05 + at 0.4 t ) focus )
     : f z ( text p ( u6 ) l1 34.0 100.0 + y 48.0 ) : f z2 ( text p ( u6 ) l2 34.0 100.0 + y 90.0 )
     ( paint c p ( mix3 ( scale3 ( c_white ) 0.75 ) ( scale3 ( c_white ) 1.05 ) focus ) al )
@@ -149,7 +155,9 @@ unsafe @ __claim Cv c * Pen p f t s name s l1 s l2 f y f at f al f focus → v {
 : i LH 96
 : ~ s g_life 0
 
-unsafe @ __life i gen → *u {
+// SAFETY: gen is not negative. The field has 200 generations; neighbours wrap
+// round.
+raw @ __life i gen → *u {
     : i n * LW LH
     ? == # i g_life 0 {
         : *u a # *u ( nurl_alloc * n 200 )
@@ -172,7 +180,8 @@ unsafe @ __life i gen → *u {
     ^ # *u + # i g_life * n ( imin gen 199 )
 }
 
-unsafe @ life_floor Cv c * Pen p f t f al → v {
+// SAFETY: c and p are W × H; both generations are below 200.
+raw @ life_floor Cv c * Pen p f t f al → v {
     : i gen # i * t 12.0
     : *u a ( __life % gen 198 ) : *u b ( __life + % gen 198 1 )
     : f u - * t 12.0 # f gen
@@ -184,7 +193,8 @@ unsafe @ life_floor Cv c * Pen p f t f al → v {
     ( paint c p ( scale3 ( c_teal ) 0.9 ) al )
 }
 
-unsafe @ certificate Cv c * Pen p f t i nf → v {
+// SAFETY: c and p are W × H; the fonts, the timeline and the grid are loaded.
+raw @ certificate Cv c * Pen p f t i nf → v {
     : f a0 ( cue `d1` 0 ) : f one ( cue `d1` 4 ) : f gets ( cue `d1` 9 ) : f tc ( cue `d1` 11 )
     : f p1 ( cue `d2` 0 ) : f li ( cue `d2` 11 ) : f go ( cue `d2` 19 ) : f dn ( cue `d3` 0 ) : f rd ( cue `d3` 5 )
     : f tz ( cue `d2` 0 ) : f tq ( cue `d2` 3 )
@@ -254,12 +264,15 @@ unsafe @ certificate Cv c * Pen p f t i nf → v {
     } {}
 }
 
-unsafe @ __gleam Cv c * Pen p f x f al → v {
+// SAFETY: c and p are W × H.
+raw @ __gleam Cv c * Pen p f x f al → v {
     : f a ( clamp - x 160.0 0.0 DW ) : f b ( clamp x 0.0 DW ) : f a2 ( clamp - x 360.0 0.0 DW ) : f b2 ( clamp - x 200.0 0.0 DW )
     ? > b a2 { ( move_to p a 0.0 ) ( line_to p b 0.0 ) ( line_to p b2 DH ) ( line_to p a2 DH ) ( shut p ) ( paint2 c p ( c_white ) ( c_white ) al T 0.0 18.0 ) } {}
 }
 // Line r of the wall of code, as text.
-unsafe @ __src_line i r → s {
+// SAFETY: the grid is loaded and has row r. A character takes three bytes at
+// most, and the zero has its place.
+raw @ __src_line i r → s {
     : *u g # *u g_grid
     : *u o # *u ( nurl_alloc * 3 + GCOL 1 )
     : ~ i k 0 : ~ i n 0

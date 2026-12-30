@@ -74,34 +74,50 @@ inline @ rnd i n → f {
 // Four f32 a pixel (red, green, blue, spare), linear light, no upper bound.
 : Cv { * f32 px i w i h }
 
-unsafe @ fbuf i n → *f32 { : *f32 p # *f32 ( nurl_alloc * n 4 ) ( nurl_memset # s p 0 * n 4 ) ^ p }
+// SAFETY: n is not negative; the n zeroed floats are the caller's to keep.
+raw @ fbuf i n → *f32 { : *f32 p # *f32 ( nurl_alloc * n 4 ) ( nurl_memset # s p 0 * n 4 ) ^ p }
 
-unsafe @ cv_new i w i h → Cv { ^ @ Cv { ( fbuf * 4 * w h ) w h } }
+// SAFETY: w and h are positive. The canvas lives as long as the program.
+raw @ cv_new i w i h → Cv { ^ @ Cv { ( fbuf * 4 * w h ) w h } }
 
-unsafe @ cv_clear Cv c → v { ( nurl_memset # s . c px 0 * 16 * . c w . c h ) }
+// SAFETY: c comes from cv_new: 16 bytes a pixel, all of them written.
+raw @ cv_clear Cv c → v { ( nurl_memset # s . c px 0 * 16 * . c w . c h ) }
 
-unsafe @ cv_copy Cv d Cv s → v { ( nurl_memcpy # s . d px # s . s px * 16 * . s w . s h ) }
+// SAFETY: d and s come from cv_new with the same size.
+raw @ cv_copy Cv d Cv s → v { ( nurl_memcpy # s . d px # s . s px * 16 * . s w . s h ) }
 
-unsafe simd @ cv_fill Cv c Rgb k → v {
+// SAFETY: c comes from cv_new; o + 2 stays below 4 w h.
+raw
+
+simd @ cv_fill Cv c Rgb k → v {
     : *f32 p . c px : i n * . c w . c h
     : f32 r # f32 . k r : f32 g # f32 . k g : f32 b # f32 . k b
     : ~ i j 0
     ~ < j n { : i o << j 2 = . p o r = . p + o 1 g = . p + o 2 b = j + j 1 }
 }
 
-unsafe simd @ cv_scale Cv c f k → v {
+// SAFETY: c comes from cv_new; j stays below 4 w h.
+raw
+
+simd @ cv_scale Cv c f k → v {
     : *f32 p . c px : i n * 4 * . c w . c h : f32 q # f32 k
     : ~ i j 0
     ~ < j n { = . p j * . p j q = j + j 1 }
 }
 // d += s · k
-unsafe simd @ cv_add Cv d Cv s f k → v {
+// SAFETY: d and s come from cv_new with the same size.
+raw
+
+simd @ cv_add Cv d Cv s f k → v {
     : *f32 p . d px : *f32 q . s px : i n * 4 * . d w . d h : f32 w # f32 k
     : ~ i j 0
     ~ < j n { = . p j + . p j * . q j w = j + j 1 }
 }
 // d = d (1-k) + s k
-unsafe simd @ cv_mix Cv d Cv s f k → v {
+// SAFETY: d and s come from cv_new with the same size.
+raw
+
+simd @ cv_mix Cv d Cv s f k → v {
     : *f32 p . d px : *f32 q . s px : i n * 4 * . d w . d h : f32 w # f32 k
     : ~ i j 0
     ~ < j n { = . p j + . p j * - . q j . p j w = j + j 1 }
@@ -123,7 +139,9 @@ unsafe simd @ cv_mix Cv d Cv s f k → v {
 : ~ s g_pen 0
 : ~ s g_cov 0
 
-unsafe @ pen_new i w i h → *Pen {
+// SAFETY: w and h are positive. acc has three columns and a row to spare,
+// which __edge relies on.
+raw @ pen_new i w i h → *Pen {
     : *Pen p # *Pen ( nurl_alloc Z Pen )
     ( nurl_memset # s p 0 Z Pen )
     = . p m # *f ( nurl_alloc 72 )
@@ -132,14 +150,17 @@ unsafe @ pen_new i w i h → *Pen {
     ^ p
 }
 
-unsafe @ pen_bounds * Pen p → v { = . p x0 1.0e9 = . p y0 1.0e9 = . p x1 -1.0e9 = . p y1 -1.0e9 = . p open F }
+// SAFETY: p comes from pen_new.
+raw @ pen_bounds * Pen p → v { = . p x0 1.0e9 = . p y0 1.0e9 = . p x1 -1.0e9 = . p y1 -1.0e9 = . p open F }
 
-unsafe @ pen_id * Pen p → v {
+// SAFETY: p comes from pen_new: m holds nine.
+raw @ pen_id * Pen p → v {
     : *f m . p m
     = . m 0 1.0 = . m 1 0.0 = . m 2 0.0 = . m 3 0.0 = . m 4 1.0 = . m 5 0.0 = . m 6 0.0 = . m 7 0.0 = . m 8 1.0
 }
 // m = m · t, for the affine t = (a c e / b d f / 0 0 1)
-unsafe @ pen_mul * Pen p f a f b f c f d f e f g → v {
+// SAFETY: p comes from pen_new: r + 2 stays below nine.
+raw @ pen_mul * Pen p f a f b f c f d f e f g → v {
     : *f m . p m
     : ~ i r 0
     ~ < r 3 {
@@ -152,18 +173,26 @@ unsafe @ pen_mul * Pen p f a f b f c f d f e f g → v {
     }
 }
 
-unsafe @ pen_move * Pen p f x f y → v { ( pen_mul p 1.0 0.0 0.0 1.0 x y ) }
+// SAFETY: as pen_mul.
+raw @ pen_move * Pen p f x f y → v { ( pen_mul p 1.0 0.0 0.0 1.0 x y ) }
 
-unsafe @ pen_scale * Pen p f x f y → v { ( pen_mul p x 0.0 0.0 y 0.0 0.0 ) }
+// SAFETY: as pen_mul.
+raw @ pen_scale * Pen p f x f y → v { ( pen_mul p x 0.0 0.0 y 0.0 0.0 ) }
 
-unsafe @ pen_rot * Pen p f a → v { : f c ( float_cos a ) : f s ( float_sin a ) ( pen_mul p c s ( neg s ) c 0.0 0.0 ) }
+// SAFETY: as pen_mul.
+raw @ pen_rot * Pen p f a → v { : f c ( float_cos a ) : f s ( float_sin a ) ( pen_mul p c s ( neg s ) c 0.0 0.0 ) }
 
-unsafe @ pen_save * Pen p * f to → v { : *f m . p m : ~ i k 0 ~ < k 9 { = . to k . m k = k + k 1 } }
+// SAFETY: p comes from pen_new, and `to` holds nine.
+raw @ pen_save * Pen p * f to → v { : *f m . p m : ~ i k 0 ~ < k 9 { = . to k . m k = k + k 1 } }
 
-unsafe @ pen_load * Pen p * f from → v { : *f m . p m : ~ i k 0 ~ < k 9 { = . m k . from k = k + k 1 } }
+// SAFETY: p comes from pen_new, and `from` holds nine.
+raw @ pen_load * Pen p * f from → v { : *f m . p m : ~ i k 0 ~ < k 9 { = . m k . from k = k + k 1 } }
 
 // One edge in screen space, into the accumulation buffer.
-unsafe @ __edge * Pen p f ax f ay f bx f by → v {
+// SAFETY: p comes from pen_new. Rows are cut to 0 .. h, columns to 0 .. w,
+// and the last write is at column w + 1; a NaN stops at the cast to an
+// integer.
+raw @ __edge * Pen p f ax f ay f bx f by → v {
     ? == ay by { ^ } {}
     : f dir ? < ay by 1.0 -1.0
     : f tx ? < ay by ax bx : f ty ? < ay by ay by
@@ -218,7 +247,8 @@ unsafe @ __edge * Pen p f ax f ay f bx f by → v {
     }
 }
 
-unsafe @ __to * Pen p f x f y b draw → v {
+// SAFETY: p comes from pen_new; __edge cuts what is off the picture.
+raw @ __to * Pen p f x f y b draw → v {
     : *f m . p m
     : ~ f sx + . m 2 + * . m 0 x * . m 1 y
     : ~ f sy + . m 5 + * . m 3 x * . m 4 y
@@ -234,13 +264,17 @@ unsafe @ __to * Pen p f x f y b draw → v {
     = . p lx x = . p ly y
 }
 
-unsafe @ line_to * Pen p f x f y → v { ( __to p x y T ) }
+// SAFETY: as __to.
+raw @ line_to * Pen p f x f y → v { ( __to p x y T ) }
 
-unsafe @ shut * Pen p → v { ? . p open { ( __to p . p sx . p sy T ) = . p open F } {} }
+// SAFETY: as __to.
+raw @ shut * Pen p → v { ? . p open { ( __to p . p sx . p sy T ) = . p open F } {} }
 
-unsafe @ move_to * Pen p f x f y → v { ( shut p ) ( __to p x y F ) = . p sx x = . p sy y = . p open T }
+// SAFETY: as __to.
+raw @ move_to * Pen p f x f y → v { ( shut p ) ( __to p x y F ) = . p sx x = . p sy y = . p open T }
 
-unsafe @ quad_to * Pen p f cx f cy f x f y i n → v {
+// SAFETY: as __to; n is positive.
+raw @ quad_to * Pen p f cx f cy f x f y i n → v {
     : f ax . p lx : f ay . p ly
     : ~ i k 1
     ~ <= k n {
@@ -251,7 +285,8 @@ unsafe @ quad_to * Pen p f cx f cy f x f y i n → v {
     }
 }
 
-unsafe @ cubic_to * Pen p f cx f cy f ex f ey f x f y i n → v {
+// SAFETY: as __to; n is positive.
+raw @ cubic_to * Pen p f cx f cy f ex f ey f x f y i n → v {
     : f ax . p lx : f ay . p ly
     : ~ i k 1
     ~ <= k n {
@@ -262,11 +297,13 @@ unsafe @ cubic_to * Pen p f cx f cy f ex f ey f x f y i n → v {
     }
 }
 
-unsafe @ rect * Pen p f x f y f w f h → v {
+// SAFETY: as __to.
+raw @ rect * Pen p f x f y f w f h → v {
     ( move_to p x y ) ( line_to p + x w y ) ( line_to p + x w + y h ) ( line_to p x + y h ) ( shut p )
 }
 
-unsafe @ rrect * Pen p f x f y f w f h f r → v {
+// SAFETY: as __to.
+raw @ rrect * Pen p f x f y f w f h f r → v {
     : f q ( fmin r * 0.5 ( fmin w h ) ) : f k * q 0.5523
     : f x1 + x w : f y1 + y h
     ( move_to p + x q y ) ( line_to p - x1 q y )
@@ -276,7 +313,8 @@ unsafe @ rrect * Pen p f x f y f w f h f r → v {
     ( cubic_to p x + y - q k + x - q k y + x q y 8 ) ( shut p )
 }
 // The same box, wound the other way: subtracts, to make a frame.
-unsafe @ rrect_hole * Pen p f x f y f w f h f r → v {
+// SAFETY: as __to.
+raw @ rrect_hole * Pen p f x f y f w f h f r → v {
     : f q ( fmin r * 0.5 ( fmin w h ) ) : f k * q 0.5523
     : f x1 + x w : f y1 + y h
     ( move_to p + x q y ) ( cubic_to p + x - q k y x + y - q k x + y q 8 ) ( line_to p x - y1 q )
@@ -285,11 +323,13 @@ unsafe @ rrect_hole * Pen p f x f y f w f h f r → v {
     ( cubic_to p x1 + y - q k - x1 - q k y - x1 q y 8 ) ( shut p )
 }
 
-unsafe @ frame * Pen p f x f y f w f h f r f t → v {
+// SAFETY: as __to.
+raw @ frame * Pen p f x f y f w f h f r f t → v {
     ( rrect p x y w h r ) ( rrect_hole p + x t + y t - w * 2.0 t - h * 2.0 t ( fmax 0.0 - r t ) )
 }
 
-unsafe @ disc * Pen p f x f y f r → v {
+// SAFETY: as __to.
+raw @ disc * Pen p f x f y f r → v {
     : i n ( imin 400 ( imax 12 # i * 5.0 ( float_sqrt ( fmax r 1.0 ) ) ) )
     ( move_to p + x r y )
     : ~ i k 1
@@ -297,7 +337,8 @@ unsafe @ disc * Pen p f x f y f r → v {
     ( shut p )
 }
 // A straight stroke from a to b, t wide.
-unsafe @ stroke * Pen p f ax f ay f bx f by f t → v {
+// SAFETY: as __to.
+raw @ stroke * Pen p f ax f ay f bx f by f t → v {
     : f dx - bx ax : f dy - by ay : f l ( fmax 0.00001 ( float_sqrt + * dx dx * dy dy ) )
     : f nx / * * -0.5 t dy l : f ny / * * 0.5 t dx l
     ( move_to p + ax nx + ay ny ) ( line_to p + bx nx + by ny ) ( line_to p - bx nx - by ny ) ( line_to p - ax nx - ay ny ) ( shut p )
@@ -305,7 +346,9 @@ unsafe @ stroke * Pen p f ax f ay f bx f by f t → v {
 
 // Paint what the pen holds, and empty it. `over` 1 covers, 0 adds light.
 // `soft` blurs the shape's edge by that many pixels.
-unsafe @ paint2 Cv c * Pen p Rgb ca Rgb cb f al b vert f over f soft → v {
+// SAFETY: c and p have the same size and fx_init had it too, so the box, cut
+// to the canvas, fits g_cov and acc.
+raw @ paint2 Cv c * Pen p Rgb ca Rgb cb f al b vert f over f soft → v {
     ( shut p )
     : i pad # i ( float_ceil * soft 3.2 )
     : i x0 ( imax 0 - # i ( float_floor ( clamp . p x0 -100.0 30000.0 ) ) pad )
@@ -330,7 +373,10 @@ unsafe @ paint2 Cv c * Pen p Rgb ca Rgb cb f al b vert f over f soft → v {
     ( pen_bounds p )
 }
 
-unsafe simd @ _cover * Pen p * f32 cov i x0 i y0 i bw i bh → v {
+// SAFETY: the box lies in the pen's w × h, and cov holds bw × bh.
+raw
+
+simd @ _cover * Pen p * f32 cov i x0 i y0 i bw i bh → v {
     : i st + . p w 3
     : *f32 a . p acc
     : ~ i y 0
@@ -356,7 +402,10 @@ unsafe simd @ _cover * Pen p * f32 cov i x0 i y0 i bw i bh → v {
     }
 }
 
-unsafe simd @ __blend Cv c * f32 cov i x0 i y0 i bw i bh Rgb ca Rgb cb f al b vert f over f g0 f gs → v {
+// SAFETY: the box lies in c, and cov holds bw × bh.
+raw
+
+simd @ __blend Cv c * f32 cov i x0 i y0 i bw i bh Rgb ca Rgb cb f al b vert f over f g0 f gs → v {
     : f32 r0 # f32 . ca r : f32 g0c # f32 . ca g : f32 b0 # f32 . ca b
     : f32 dr # f32 - . cb r . ca r : f32 dg # f32 - . cb g . ca g : f32 db # f32 - . cb b . ca b
     : f32 one # f32 1.0 : f32 ov # f32 over : f32 aa # f32 al
@@ -386,13 +435,16 @@ unsafe simd @ __blend Cv c * f32 cov i x0 i y0 i bw i bh Rgb ca Rgb cb f al b ve
 
 : ~ s g_tmp 0
 // Three box blurs, close to a Gaussian of `r` pixels.
-unsafe @ _soften * f32 v i w i h f r → v {
+// SAFETY: v holds w × h, no more than fx_init's size, which g_tmp has.
+raw @ _soften * f32 v i w i h f r → v {
     : i n ( imax 1 # i ( float_round r ) )
     : ~ i k 0
     ~ < k 2 { ( __box_h v w h n ) ( __box_v v w h n ) = k + k 1 }
 }
 
-unsafe @ __box_h * f32 v i w i h i r → v {
+// SAFETY: v holds w × h and g_tmp a row; every index is compared with w
+// first.
+raw @ __box_h * f32 v i w i h i r → v {
     : *f32 t # *f32 g_tmp : f32 q # f32 / 1.0 # f + * 2 r 1
     : ~ i y 0
     ~ < y h {
@@ -412,7 +464,11 @@ unsafe @ __box_h * f32 v i w i h i r → v {
     }
 }
 
-unsafe simd @ __box_v * f32 v i w i h i r → v {
+// SAFETY: v holds w × h and g_tmp as much; every row is compared with h
+// first.
+raw
+
+simd @ __box_v * f32 v i w i h i r → v {
     // running sums of whole rows
     : *f32 t # *f32 g_tmp : f32 q # f32 / 1.0 # f + * 2 r 1
     ( nurl_memcpy # s t # s v * 4 * w h )
@@ -432,13 +488,16 @@ unsafe simd @ __box_v * f32 v i w i h i r → v {
     ( nurl_free # s s )
 }
 
-unsafe @ paint Cv c * Pen p Rgb k f al → v { ( paint2 c p k k al T 1.0 0.0 ) }
+// SAFETY: as paint2.
+raw @ paint Cv c * Pen p Rgb k f al → v { ( paint2 c p k k al T 1.0 0.0 ) }
 
-unsafe @ glow Cv c * Pen p Rgb k f al f soft → v { ( paint2 c p k k al T 0.0 soft ) }
+// SAFETY: as paint2.
+raw @ glow Cv c * Pen p Rgb k f al f soft → v { ( paint2 c p k k al T 0.0 soft ) }
 
 // ── particles ───────────────────────────────────────────────────
 // Light added at a point, shared among the four pixels around it.
-inline unsafe @ splat * f32 px i w i h f x f y f r f g f b → v {
+// SAFETY: px holds 4 w h. The test leaves ix + 1 below w and iy + 1 below h.
+inline raw @ splat * f32 px i w i h f x f y f r f g f b → v {
     ? & & > x 0.5 < x - # f w 1.5 & > y 0.5 < y - # f h 1.5 {
         : f u - x 0.5 : f v - y 0.5
         : i ix # i u : i iy # i v
@@ -454,7 +513,10 @@ inline unsafe @ splat * f32 px i w i h f x f y f r f g f b → v {
 }
 
 // ── blur of a whole canvas, bloom, grade ────────────────────────
-unsafe simd @ __half Cv d Cv s → v {
+// SAFETY: s is at least twice as wide and high as d.
+raw
+
+simd @ __half Cv d Cv s → v {
     : i w . d w : i h . d h : i sw . s w
     : f32 q # f32 0.25
     : ~ i y 0
@@ -474,7 +536,10 @@ unsafe simd @ __half Cv d Cv s → v {
     }
 }
 // A binomial blur, 1 4 6 4 1 both ways, in place through `t`.
-unsafe simd @ __tent Cv c Cv t → v {
+// SAFETY: t holds as much as c, and c is four pixels wide or more.
+raw
+
+simd @ __tent Cv c Cv t → v {
     : i w . c w : i h . c h : i n * 4 w
     : *f32 p . c px : *f32 q . t px
     : f32 a # f32 0.0625 : f32 b # f32 0.25 : f32 e # f32 0.375
@@ -505,7 +570,11 @@ unsafe simd @ __tent Cv c Cv t → v {
     }
 }
 // d += k · s, s half the size, smoothly enlarged
-unsafe simd @ __up Cv d Cv s f k → v {
+// SAFETY: d and s come from cv_new; both columns and both rows are held
+// inside s.
+raw
+
+simd @ __up Cv d Cv s f k → v {
     : i w . d w : i h . d h : i sw . s w : i sh . s h
     : f32 kk # f32 k
     : ~ i y 0
@@ -519,7 +588,7 @@ unsafe simd @ __up Cv d Cv s f k → v {
         : ~ i x 0
         ~ < x w {
             // odd x sits at 1/4 right of its half-pixel, even at 1/4 left
-            : i sx >> x 1
+            : i sx ( imin - sw 1 >> x 1 )
             : i nb ? == & x 1 0 ( imax 0 - sx 1 ) ( imin - sw 1 + sx 1 )
             : f32 n # f32 0.75 : f32 m # f32 0.25
             : i j << x 2 : i p << sx 2 : i q << nb 2
@@ -539,7 +608,8 @@ unsafe simd @ __up Cv d Cv s f k → v {
 : Fx { Cv a1 Cv a2 Cv a3 Cv a4 Cv a5 Cv a6 Cv t }
 : ~ s g_fx 0
 
-unsafe @ fx_init i w i h → v {
+// SAFETY: w and h are 64 or more. Called once, before anything is painted.
+raw @ fx_init i w i h → v {
     : *Fx x # *Fx ( nurl_alloc Z Fx )
     = . x a1 ( cv_new >> w 1 >> h 1 ) = . x a2 ( cv_new >> w 2 >> h 2 ) = . x a3 ( cv_new >> w 3 >> h 3 )
     = . x a4 ( cv_new >> w 4 >> h 4 ) = . x a5 ( cv_new >> w 5 >> h 5 ) = . x a6 ( cv_new >> w 6 >> h 6 )
@@ -549,9 +619,11 @@ unsafe @ fx_init i w i h → v {
     = g_tmp # s ( fbuf * + w 8 + h 8 )
 }
 
-unsafe @ __t Cv c → Cv { : *Fx x # *Fx g_fx ^ @ Cv { . . x t px . c w . c h } }
+// SAFETY: c is one of the halves a1 .. a6, so the spare one is large enough.
+raw @ __t Cv c → Cv { : *Fx x # *Fx g_fx ^ @ Cv { . . x t px . c w . c h } }
 // Light spills over: k of the picture's energy goes to a wide halo.
-unsafe @ bloom Cv c f k → v {
+// SAFETY: c has the size fx_init was given.
+raw @ bloom Cv c f k → v {
     : *Fx x # *Fx g_fx
     ( __half . x a1 c ) ( __tent . x a1 ( __t . x a1 ) )
     ( __half . x a2 . x a1 ) ( __tent . x a2 ( __t . x a2 ) )
@@ -563,7 +635,8 @@ unsafe @ bloom Cv c f k → v {
     ( __up c . x a1 k )
 }
 // The whole canvas out of focus: 0 sharp, 1 half-size blur, up to 5.
-unsafe @ defocus Cv c f amt → v {
+// SAFETY: c has the size fx_init was given.
+raw @ defocus Cv c f amt → v {
     ? < amt 0.02 { ^ } {}
     : *Fx x # *Fx g_fx
     ( __half . x a1 c ) ( __tent . x a1 ( __t . x a1 ) ) ( __tent . x a1 ( __t . x a1 ) )
@@ -581,7 +654,8 @@ unsafe @ defocus Cv c f amt → v {
 
 : ~ s g_lut 0
 
-unsafe @ __lut_init → v {
+// SAFETY: k stays below the 4,098 entries.
+raw @ __lut_init → v {
     : *f32 l # *f32 ( nurl_alloc * 4 4098 )
     : ~ i k 0
     ~ < k 4098 {
@@ -594,7 +668,11 @@ unsafe @ __lut_init → v {
 }
 // Linear light to 8-bit sRGB, rows y0..y1: highlights roll off, corners fall
 // away a little, and fine grain keeps dark gradients from banding.
-unsafe simd @ grade Cv c * u out i frame f vig f grain → v {
+// SAFETY: out holds 3 w h bytes. A value is at most 1 when the table is read,
+// so qi + 1 is at most 4,096.
+raw
+
+simd @ grade Cv c * u out i frame f vig f grain → v {
     ? == # i g_lut 0 { ( __lut_init ) } {}
     : *f32 l # *f32 g_lut
     : i w . c w : i h . c h
@@ -662,7 +740,8 @@ unsafe simd @ grade Cv c * u out i frame f vig f grain → v {
 
 & `c` @ write i32 fd s buf i n → i
 
-unsafe @ put_frame * u p i n → b {
+// SAFETY: p holds n bytes; write reads no more than are left.
+raw @ put_frame * u p i n → b {
     : ~ i at 0
     ~ < at n { : i k ( write 1 # s + # i p at - n at ) ? <= k 0 { ^ F } {} = at + at k }
     ^ T

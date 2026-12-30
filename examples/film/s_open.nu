@@ -11,7 +11,11 @@ $ `kit.nu`
     ^ ? < t stop * v t + + * v stop * * v 0.13 - 1.0 ( float_exp / - stop t 0.13 ) * 0.22 - t stop
 }
 
-unsafe simd @ hall Cv c f t f shutter i frame → v {
+// SAFETY: c is W × H and grid_load has run; acc holds four, of which three
+// are used.
+raw
+
+simd @ hall Cv c f t f shutter i frame → v {
     : *u g # *u g_grid : *u cl # *u g_gcls : *f32 at # *f32 g_atlas : *f32 ink # *f32 g_ink
     : i lines g_glines
     : f cz ( __fly t )
@@ -98,7 +102,8 @@ unsafe simd @ hall Cv c f t f shutter i frame → v {
     ^ ( nurl_str_cat head ( nurl_str_cat pad ( nurl_str_int r ) ) )
 }
 
-unsafe @ hall_type Cv c * Pen p f t → v {
+// SAFETY: as word_in.
+raw @ hall_type Cv c * Pen p f t → v {
     ( pen_id p )
     : f go ( ramp 4.5 4.95 t )
     : f al - 1.0 go
@@ -123,7 +128,9 @@ unsafe @ hall_type Cv c * Pen p f t → v {
 : ~ s g_logo 0
 : i LOGO_N 900000
 
-unsafe @ logo_cloud * Pen p → *Cloud {
+// SAFETY: p comes from pen_new and is larger than the 1,002 pixels drawn.
+// Made once, kept to the end.
+raw @ logo_cloud * Pen p → *Cloud {
     ? == # i g_logo 0 {
         ( pen_id p ) ( pen_scale p 2.0 2.0 ) ( pen_move p 6.0 6.0 )
         ( logo_mark p )
@@ -136,7 +143,8 @@ unsafe @ logo_cloud * Pen p → *Cloud {
     ^ # *Cloud g_logo
 }
 // Where agent k is at time t: orbits that tighten as the work begins.
-unsafe @ agent i k f t f t0 f t1 * f out → v {
+// SAFETY: out holds four.
+raw @ agent i k f t f t0 f t1 * f out → v {
     : f born + t0 * 1.1 ( rnd * k 3 )
     : f a + * 6.2832 ( rnd + 1 * k 3 ) * - t t0 + 0.7 * 1.5 ( rnd + 2 * k 7 )
     : f tilt * 3.1416 ( rnd + 5 * k 11 )
@@ -151,12 +159,16 @@ unsafe @ agent i k f t f t0 f t1 * f out → v {
     = . out 3 ? < t born 0.0 ( sat * 3.0 - t born )
 }
 
-unsafe @ dot3 Cv c f x f y f z Rgb k f a f yc → v {
+// SAFETY: c is W × H; splat leaves out what is off the picture.
+raw @ dot3 Cv c f x f y f z Rgb k f a f yc → v {
     : f d + FOC z
     ( splat . c px W H + 540.0 / * FOC x d + yc / * FOC y d * a . k r * a . k g * a . k b )
 }
 
-unsafe simd @ name Cv c * Pen p f t i sub → v {
+// SAFETY: c and p are W × H and the fonts are loaded; o holds eight.
+raw
+
+simd @ name Cv c * Pen p f t i sub → v {
     ( cv_fill c ( c_bg ) )
     : f t0 ( cue `b1` 1 ) : f ta ( cue `b1` 5 ) : f tb ( cue `b1` 9 ) : f tn ( cue `b1` 17 )
     : *f o # *f ( nurl_alloc 64 )
@@ -207,7 +219,10 @@ unsafe simd @ name Cv c * Pen p f t i sub → v {
     ? > t - tn 1.9 { ( mark c p t tn yc sub ) } {}
 }
 // The mark made of light: it gathers until `tn`, and holds.
-unsafe simd @ mark Cv c * Pen p f t f tn f yc i sub → v {
+// SAFETY: as name. A grain is six floats, and j stays below their number.
+raw
+
+simd @ mark Cv c * Pen p f t f tn f yc i sub → v {
     : *f o # *f ( nurl_alloc 64 ) : f ta - ( cue `b1` 5 ) 0.1
     : *Cloud cl ( logo_cloud p )
     : *f32 v . cl v

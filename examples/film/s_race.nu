@@ -15,7 +15,8 @@ $ `bench.nu`
     ^ ( nurl_str_cat ( nurl_str_cat ( nurl_str_int / ms 1000 ) `.` ) ( nurl_str_cat pad ( nurl_str_int r ) ) )
 }
 
-unsafe @ __track Cv c * Pen p f y f w f k Rgb col f al → v {
+// SAFETY: c and p are W × H.
+raw @ __track Cv c * Pen p f y f w f k Rgb col f al → v {
     ( rrect p 0.0 y w 30.0 15.0 ) ( paint c p ( hex 0x15201F ) al )
     ? > k 0.0 {
         : f e ( fmax 30.0 * w k )
@@ -24,7 +25,8 @@ unsafe @ __track Cv c * Pen p f y f w f k Rgb col f al → v {
     } {}
 }
 
-unsafe @ race Cv c * Pen p f t i nf → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ race Cv c * Pen p f t i nf → v {
     : f e1 ( cue `e1` 0 ) : f pyw ( cue `e1` 5 ) : f go ( cue `e1` 6 ) : f nd ( cue `e2` 0 ) : f still ( cue `e2` 4 )
     : f e3 ( cue `e3` 0 ) : f inn ( cue `e3` 4 ) : f mat ( cue `e3` 11 ) : f bth ( cue `e3` 15 )
     ( cv_fill c ( c_bg ) )
@@ -145,4 +147,5 @@ unsafe @ race Cv c * Pen p f t i nf → v {
     } {}
 }
 
-unsafe @ __bar Cv c * Pen p f x f y f w Rgb col f al → v { ( rrect p x y ( fmax 6.0 w ) 16.0 5.0 ) ( paint c p col al ) }
+// SAFETY: c and p are W × H.
+raw @ __bar Cv c * Pen p f x f y f w Rgb col f al → v { ( rrect p x y ( fmax 6.0 w ) 16.0 5.0 ) ( paint c p col al ) }

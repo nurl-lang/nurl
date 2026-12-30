@@ -11,7 +11,8 @@
 $ `tensor.nu`
 $ `math.nu`
 
-// Complex tables: real parts, then imaginary parts.
+// Complex tables: real parts, then imaginary parts. `m` is a power of 2, 2 to
+// the `bits`, and each table has `m` elements; `rev` holds numbers below `m`.
 raw : Fft { i m i bits * f32 vr * f32 vi * i rev }
 
 @ __bitrev i x i bits → i {
@@ -22,7 +23,9 @@ raw : Fft { i m i bits * f32 vr * f32 vi * i rev }
     ^ r
 }
 
-unsafe @ __fft_new i m → *Fft {
+// SAFETY: `m` is a power of 2, so reversing `bits` bits of a number below it
+// gives another below it. The caller lets the tables go with __fft_free.
+raw @ __fft_new i m → *Fft {
     : *Fft t # *Fft ( nurl_zalloc Z Fft )
     : ~ i bits 0
     ~ < << 1 bits m { = bits + bits 1 }
@@ -51,14 +54,18 @@ unsafe @ __fft_new i m → *Fft {
     ^ t
 }
 
-unsafe @ __fft_free * Fft t → v {
+// SAFETY: `t` came from __fft_new and is not used again.
+raw @ __fft_free * Fft t → v {
     ( drop_floats . t vr )
     ( drop_floats . t vi )
     ( drop_words . t rev )
     ( nurl_free # s t )
 }
 
-unsafe @ __fft_run * Fft t * f32 ar * f32 ai * f32 yr * f32 yi → v {
+// SAFETY: the caller has `m` elements at each of the four, the outputs apart
+// from the inputs. `e` and `o` are below `m`, and `a` and `b` are `bits` bits
+// long with 2 to the `bits` at most `m`.
+raw @ __fft_run * Fft t * f32 ar * f32 ai * f32 yr * f32 yi → v {
     : i m . t m
     : *i rev . t rev
     : *f32 vr . t vr
@@ -101,12 +108,16 @@ unsafe @ __fft_run * Fft t * f32 ar * f32 ai * f32 yr * f32 yi → v {
 // their value is negative, in place of the sign of the rounding noise.
 : ~ i g_clean_phase 0
 
-unsafe @ op_stft * Ten x * Ten hop * Ten window → *Ten {
+// SAFETY: as ops.nu's op_ functions. There are as many frames of `n` as fit in
+// `x`; `m` is at least 2 n - 1, no less than n or than the bins. Each piece has
+// its own four buffers.
+raw @ op_stft * Ten x * Ten hop * Ten window → *Ten {
     : i n . window n
+    ( need & & & == . hop n 1 >= n 1 == ( dim x 0 ) 1 >= . x n n `a signal the transform does not know` )
     : i step . ( ti hop ) 0
+    ( need > step 0 `a transform that does not move on` )
     : i frames + / - . x n n step 1
     : i bins + / n 2 1
-    ( need & == ( dim x 0 ) 1 >= . x n n `a signal the transform does not know` )
     : *Ten t ( ten_head F32 4 )
     : *i d . t d
     = . d 0 1

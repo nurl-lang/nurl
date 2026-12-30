@@ -65,6 +65,7 @@ $ `stft.nu`
     `Pow` `Where` `Clip` `Cast` `Shape` `Reshape` `Squeeze` `Unsqueeze` `Transpose` `Expand`
     `Slice` `Gather` `Concat` `ReduceMean` `ReduceSum` `CumSum` `Range` `ConstantOfShape` `NonZero` `ScatterND`
     `Pad` `Conv` `ConvTranspose` `MatMul` `Gemm` `LSTM` `Softmax` `LayerNormalization` `Resize` `STFT`]
+    ( need != 0 ( strlen kind ) `a node without an operation` )
     : ~ i k 0
     ~ < k . names length {
         ? == 0 ( nurl_str_cmp . names k kind ) { ^ + k 1 } {}
@@ -75,65 +76,73 @@ $ `stft.nu`
     ^ 0
 }
 
-unsafe @ number_ops * Graph g → v {
+// SAFETY: `g` came from load_model: `nodes` has `nnode` addresses of Nodes.
+raw @ number_ops * Graph g → v {
     : *i nodes . g nodes
     : ~ i k 0
     ~ < k . g nnode {
         : *Node n # *Node . nodes k
+        ( need != 0 # i . n kind `a node without an operation` )
         = . n op ( op_number . n kind )
         = k + k 1
     }
 }
 
 // The node's first output; an LSTM puts its three in `res` itself.
-unsafe @ run_node * Node n * i args * i res → *Ten {
-    : *Ten a # *Ten . args 0
-    : *Ten b # *Ten . args 1
-    : *Ten c # *Ten . args 2
+// SAFETY: `args` and `res` are run_graph's arrays of 8: a live tensor's address,
+// or 0. An input an operation needs goes through `arg`; one is passed on as
+// null only where the op_ function says it may be.
+raw @ run_node * Node n * i args * i res → *Ten {
+    : *Ten a ( arg args 0 )
     : i op . n op
-    ? <= op N_AND { ^ ( op_binary op a b ) } {}
+    ? <= op N_AND { ^ ( op_binary op a ( arg args 1 ) ) } {}
     ? <= op N_LEAKY { ^ ( op_unary - op 10 a . n alpha ) } {}
     ?? op {
-        N_POW → ^ ( op_pow a b )
-        N_WHERE → ^ ( op_where a b c )
-        N_CLIP → ^ ( op_clip a b c )
+        N_POW → ^ ( op_pow a ( arg args 1 ) )
+        N_WHERE → ^ ( op_where a ( arg args 1 ) ( arg args 2 ) )
+        N_CLIP → ^ ( op_clip a # *Ten . args 1 # *Ten . args 2 )
         N_CAST → ^ ( op_cast a . n to )
         N_SHAPE → ^ ( op_shape a )
-        N_RESHAPE → ^ ( op_reshape a b )
-        N_SQUEEZE → ^ ( op_squeeze a b )
-        N_UNSQUEEZE → ^ ( op_unsqueeze a b )
-        N_TRANSPOSE → ^ ( op_transpose a . n perm )
-        N_EXPAND → ^ ( op_expand a b )
-        N_SLICE → ^ ( op_slice a b c # *Ten . args 3 # *Ten . args 4 )
-        N_GATHER → ^ ( op_gather a b ? == . n has_axis 1 . n axis 0 )
+        N_RESHAPE → ^ ( op_reshape a ( arg args 1 ) )
+        N_SQUEEZE → ^ ( op_squeeze a ( arg args 1 ) )
+        N_UNSQUEEZE → ^ ( op_unsqueeze a ( arg args 1 ) )
+        N_TRANSPOSE → ^ ( op_transpose a . n nperm . n perm )
+        N_EXPAND → ^ ( op_expand a ( arg args 1 ) )
+        N_SLICE → ^ ( op_slice a ( arg args 1 ) ( arg args 2 ) # *Ten . args 3 # *Ten . args 4 )
+        N_GATHER → ^ ( op_gather a ( arg args 1 ) ? == . n has_axis 1 . n axis 0 )
         N_CONCAT → ^ ( op_concat args . n nin . n axis )
-        N_MEAN → ^ ( op_reduce a b T . n keep )
-        N_SUM → ^ ( op_reduce a b F . n keep )
-        N_CUMSUM → ^ ( op_cumsum a b )
-        N_RANGE → ^ ( op_range a b c )
+        N_MEAN → ^ ( op_reduce a ( arg args 1 ) T . n keep )
+        N_SUM → ^ ( op_reduce a ( arg args 1 ) F . n keep )
+        N_CUMSUM → ^ ( op_cumsum a ( arg args 1 ) )
+        N_RANGE → ^ ( op_range a ( arg args 1 ) ( arg args 2 ) )
         N_FILL → ^ ( op_fill a . n value . n valdt )
         N_NONZERO → ^ ( op_nonzero a )
-        N_SCATTER → ^ ( op_scatter a b c )
-        N_PAD → ^ ( op_pad_reflect a b )
-        N_CONV → ^ ( op_conv a b c n )
-        N_CONV_T → ^ ( op_conv_transpose a b c n )
-        N_MATMUL → ^ ( op_matmul a b )
-        N_GEMM → ^ ( op_gemm a b c n )
+        N_SCATTER → ^ ( op_scatter a ( arg args 1 ) ( arg args 2 ) )
+        N_PAD → ^ ( op_pad_reflect a ( arg args 1 ) )
+        N_CONV → ^ ( op_conv a ( arg args 1 ) # *Ten . args 2 n )
+        N_CONV_T → ^ ( op_conv_transpose a ( arg args 1 ) # *Ten . args 2 n )
+        N_MATMUL → ^ ( op_matmul a ( arg args 1 ) )
+        N_GEMM → ^ ( op_gemm a ( arg args 1 ) ( arg args 2 ) n )
         N_LSTM → {
-            ( op_lstm a b c # *Ten . args 3 # *Ten . args 5 # *Ten . args 6 n res )
+            ( need == . args 4 0 `an LSTM with a length for each sequence` )
+            ( op_lstm a ( arg args 1 ) ( arg args 2 ) ( arg args 3 ) ( arg args 5 ) ( arg args 6 ) n res )
             ^ # *Ten . res 0
         }
         N_SOFTMAX → ^ ( op_softmax a . n axis )
-        N_LAYER_NORM → ^ ( op_layer_norm a b c n )
-        N_RESIZE → ^ ( op_resize a c n )
-        N_STFT → ^ ( op_stft a b c )
+        N_LAYER_NORM → ^ ( op_layer_norm a ( arg args 1 ) ( arg args 2 ) n )
+        N_RESIZE → ^ ( op_resize a ( arg args 2 ) n )
+        N_STFT → ^ ( op_stft a ( arg args 1 ) ( arg args 2 ) )
         _ → ( die `this operation is not known` )
     }
     ^ # *Ten 0
 }
 
 // One utterance: the tensors of `waveform` and of `durations` in out[0], out[1].
-unsafe @ run_graph * Graph g * Ten ids * Ten style * Ten speed * i out ( @ v i * Node * i ) seen → v {
+// SAFETY: `g` has been through number_ops, the inputs are live tensors and stay
+// the caller's, `out` has 2 words, and `seen` changes no shape. A value has one
+// maker (read_graph) and is dropped after the last of its `left` readers; the
+// caller is one more reader of the two in `out`, and drops them.
+raw @ run_graph * Graph g * Ten ids * Ten style * Ten speed * i out ( @ v i * Node * i ) seen → v {
     : i nval . g nval
     : *i vals ( words nval )
     : *i left ( words nval )
@@ -169,9 +178,10 @@ unsafe @ run_graph * Graph g * Ten ids * Ten style * Ten speed * i out ( @ v i *
         = . res 0 # i t
         ( seen k n res )
         = j 0
-        ~ < j . n nout {
+        ~ < j 8 {
             ? != . res j 0 {
-                : i id . outs j
+                // (an output the node does not name goes at once)
+                : i id ? < j . n nout . outs j 0
                 ? | == id 0 == . left id 0 { ( ten_drop # *Ten . res j ) } { = . vals id . res j }
             } {}
             = j + j 1

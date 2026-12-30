@@ -2,31 +2,29 @@
 // emulator (examples/gameboy) is part of this program and plays the game here.
 
 $ `kit.nu`
-$ `../gameboy/core.nu` gb
+$ `gb.nu`
 
-: ~ i g_gbn -1
-// The machine after `n` frames, buttons pressed on the way.
-unsafe @ gb_at i n → *u {
-    ? | < g_gbn 0 > g_gbn n {
-        : *i ln # *i ( nurl_alloc 8 )
-        : *u rom ( slurp `../../nurlapi/static/gameboy_roms/tobu.gb` ln )
-        ( gb::cart_load rom . ln 0 )
-        = g_gbn 0
+: ~ s g_gbv 0
+: i GB_SHOTS 150
+// The game's picture `n` of those the scene shows.
+// SAFETY: made once, kept to the end; no more than the block holds is copied
+// in, and n is held in it.
+raw @ gb_shot i n → *u {
+    ? == # i g_gbv 0 {
+        : ~ ( Vec u ) v ( vec_new [u] ) : ~ ( Vec i ) sound ( vec_new [i] )
+        : *u p # *u ( nurl_alloc * GB_SHOTS GB_PIX )
+        ( nurl_memset # s p 0 * GB_SHOTS GB_PIX )
+        ? ( gb_play GB_SHOTS v sound ) { ( nurl_memcpy # s p # s ( vec_data [u] v ) ( imin ( vec_len [u] v ) * GB_SHOTS GB_PIX ) ) } {}
+        = g_gbv # s p
     } {}
-    ~ < g_gbn n {
-        : i k g_gbn
-        = gb::g_joyp ? < k 860 ? & > k 60 < % k 50 5 128 0 ? < k 905 ? < % k 30 6 16 0 0
-        ? > k 905 { = gb::g_joyp | ? < % k 84 40 1 2 ? < % k 26 7 16 0 } {}
-        ( gb::run_one_frame ) = gb::g_audio_len 0
-        = g_gbn + g_gbn 1
-    }
-    ^ # *u gb::g_fb
+    ^ # *u + # i g_gbv * GB_PIX ( imax 0 ( imin n - GB_SHOTS 1 ) )
 }
 
 @ lcd i s → Rgb { ^ ?? s { 0 → ( hex 0xC9F7E6 ) 1 → ( hex 0x4FC9AE ) 2 → ( hex 0x17786E ) _ → ( hex 0x06302F ) } }
 
-unsafe @ gameboy Cv c * Pen p f t f t0 f t1 i nf → v {
-    : *u fb ( gb_at + 2130 # i * - t t0 60.0 )
+// SAFETY: c and p are W × H; x and e stay in the screen's 160 columns.
+raw @ gameboy Cv c * Pen p f t f t0 f t1 i nf → v {
+    : *u fb ( gb_shot # i * - t t0 60.0 )
     : f in ( ease_out / - t - t0 0.1 0.55 ) : f out ( ease_in ( lin - t1 0.28 t1 t ) )
     : f yaw + ( mix 1.0 0.28 in ) + * -0.16 ( lin t0 t1 t ) * -1.1 out
     : f pit ( mix -0.7 0.26 in )
@@ -68,7 +66,7 @@ unsafe @ gameboy Cv c * Pen p f t f t0 f t1 i nf → v {
         = sl + sl 1
     }
     ( pose p 0.0 560.0 0.0 0.0 0.0 0.0 1.0 )
-    ( word_in_c c p ( u8f ) `a Game Boy, emulated live in this video` 40.0 0.0 0.0 ( c_white ) * al ( lin + t0 0.35 + t0 0.6 t ) )
+    ( word_in_c c p ( u8f ) `a Game Boy emulator, inside this film` 40.0 0.0 0.0 ( c_white ) * al ( lin + t0 0.35 + t0 0.6 t ) )
     ( word_in_c c p ( u5 ) `Tobu Tobu Girl © Tangram Games` 28.0 0.0 46.0 ( c_dim ) * al ( lin + t0 0.45 + t0 0.7 t ) )
 }
 
@@ -80,7 +78,8 @@ unsafe @ gameboy Cv c * Pen p f t f t0 f t1 i nf → v {
 
 @ __cell_y i k → f { ^ * 38.0 + - # f / k 12 7.0 * 0.5 - ( rnd + k 9100 ) 0.5 }
 
-unsafe @ model Cv c * Pen p f t f t0 f t1 → v {
+// SAFETY: c and p are W × H and the fonts are loaded.
+raw @ model Cv c * Pen p f t f t0 f t1 → v {
     : f in ( ease_out / - t - t0 0.12 0.5 ) : f out ( ease_in ( lin - t1 0.25 t1 t ) ) : f al * in - 1.0 out
     : f yaw + 0.80 * 0.34 - t t0 : f cy ( float_cos yaw ) : f sy ( float_sin yaw )
     ( pen_id p )
@@ -129,13 +128,15 @@ unsafe @ model Cv c * Pen p f t f t0 f t1 → v {
     ( __stream c p `Good software is one that is easy` 180.0 sh al ) ( __stream c p `to use, maintain, and extend. It is` 228.0 - sh 33 al ) ( __stream c p `also free of bugs and errors.` 276.0 - sh 68 al )
 }
 
-unsafe @ __stream Cv c * Pen p s str f y i sh f al → v {
+// SAFETY: as text_run; str is ASCII, so any byte ends a character.
+raw @ __stream Cv c * Pen p s str f y i sh f al → v {
     ? <= sh 0 { ^ } {}
     : f z ( text_run p ( m5 ) str 0 ( imin sh ( nurl_str_len str ) ) 33.0 40.0 y 0.0 T ) ( paint c p ( c_white ) al )
 }
 
 // ── a computer with nothing on it ───────────────────────────────
-unsafe @ bare Cv c * Pen p f t f t0 f t1 → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ bare Cv c * Pen p f t f t0 f t1 → v {
     : f wit ( cue `f1` 15 ) : f os ( cue `f1` 17 )
     : f on ( lin t0 + t0 0.22 t )
     // the tube shuts off: to a line, to a dot
@@ -178,12 +179,14 @@ unsafe @ bare Cv c * Pen p f t f t0 f t1 → v {
     } {}
 }
 
-unsafe @ __tty Cv c * Pen p s str f y i sh Rgb col → v {
+// SAFETY: as text_run; str is ASCII, so any byte ends a character.
+raw @ __tty Cv c * Pen p s str f y i sh Rgb col → v {
     ? <= sh 0 { ^ } {}
     : f z ( text_run p ( m5 ) str 0 ( imin sh ( nurl_str_len str ) ) 40.0 -405.0 y 0.0 T ) ( paint c p col 1.0 )
 }
 
-unsafe @ runs Cv c * Pen p f t i nf → v {
+// SAFETY: c and p are W × H, the fonts and the timeline are loaded.
+raw @ runs Cv c * Pen p f t i nf → v {
     : f a ( cue `f1` 0 ) : f b - ( cue `f1` 6 ) 0.08 : f d - ( cue `f1` 10 ) 0.08
     ( cv_fill c ( c_bg ) )
     ? < t b { ( gameboy c p t - a 0.15 b nf ) ^ } {}

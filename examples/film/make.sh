@@ -19,7 +19,7 @@ LIB="${NURL_STDLIB_DIR:-${NURL_HOME:-$HOME/.nurl}/stdlib}"
 wall() {
     cat film.nu s_open.nu s_error.nu s_cut.nu s_cert.nu s_race.nu s_runs.nu s_reveal.nu s_end.nu \
         sound.nu voice/voice.nu voice/run.nu voice/onnx.nu voice/ops.nu voice/nn.nu voice/stft.nu voice/math.nu voice/tensor.nu \
-        kit.nu gfx.nu font.nu ../gameboy/core.nu \
+        kit.nu gfx.nu font.nu gb.nu ../gameboy/core.nu \
         "$LIB"/core/vec.nu "$LIB"/core/string.nu "$LIB"/std/fs.nu "$LIB"/std/float.nu \
         "$LIB"/core/slice.nu "$LIB"/std/thread.nu "$LIB"/ext/json.nu > cache/all.txt
     head -10000 cache/all.txt > assets/source.txt

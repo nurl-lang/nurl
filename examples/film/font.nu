@@ -7,15 +7,20 @@ $ `stdlib/core/vec.nu`
 
 : Font { * u d i upm i nhm i lfmt i glyf i loca i hmtx i cmap i cfmt * i16 kern * i32 ascii }
 
-inline unsafe @ u8at * u d i o → i { ^ & # i . d o 255 }
+// SAFETY: o lies in the file that d holds.
+inline raw @ u8at * u d i o → i { ^ & # i . d o 255 }
 
-inline unsafe @ u16at * u d i o → i { ^ | << ( u8at d o ) 8 ( u8at d + o 1 ) }
+// SAFETY: o + 1 lies in the file that d holds.
+inline raw @ u16at * u d i o → i { ^ | << ( u8at d o ) 8 ( u8at d + o 1 ) }
 
-inline unsafe @ s16at * u d i o → i { : i v ( u16at d o ) ^ ? > v 32767 - v 65536 v }
+// SAFETY: as u16at.
+inline raw @ s16at * u d i o → i { : i v ( u16at d o ) ^ ? > v 32767 - v 65536 v }
 
-inline unsafe @ u32at * u d i o → i { ^ | << ( u16at d o ) 16 ( u16at d + o 2 ) }
+// SAFETY: o + 3 lies in the file that d holds.
+inline raw @ u32at * u d i o → i { ^ | << ( u16at d o ) 16 ( u16at d + o 2 ) }
 
-unsafe @ __table * u d s tag → i {
+// SAFETY: d holds a TrueType file, and tag is four letters.
+raw @ __table * u d s tag → i {
     : i n ( u16at d 4 ) : *u t # *u tag
     : ~ i k 0
     ~ < k n {
@@ -26,7 +31,9 @@ unsafe @ __table * u d s tag → i {
     ^ 0
 }
 // The whole file in memory, for the length of the run.
-unsafe @ slurp s path * i len → *u {
+// SAFETY: len holds one i. The bytes are the caller's to keep; eight zeros
+// follow them.
+raw @ slurp s path * i len → *u {
     ?? ( read_file_bytes path ) {
         T v → {
             : i n ( vec_len [u] v )
@@ -40,7 +47,9 @@ unsafe @ slurp s path * i len → *u {
     }
 }
 
-unsafe @ font_load s path → *Font {
+// SAFETY: the file is a sound TrueType font (the film's own, in assets/): its
+// tables are read as they say they are.
+raw @ font_load s path → *Font {
     : *i n # *i ( nurl_alloc 8 )
     : *u d ( slurp path n )
     ? == . n 0 0 { ( nurl_exit 1 ) } {}
@@ -84,7 +93,8 @@ unsafe @ font_load s path → *Font {
     ^ f
 }
 
-unsafe @ __lookup * Font f i ch → i {
+// SAFETY: f comes from font_load, whose file holds the table it reads.
+raw @ __lookup * Font f i ch → i {
     : *u d . f d : i t . f cmap
     ? == . f cfmt 12 {
         : i n ( u32at d + t 12 )
@@ -116,19 +126,24 @@ unsafe @ __lookup * Font f i ch → i {
     ^ 0
 }
 
-unsafe @ gid * Font f i ch → i { ^ ? < ch 128 # i . . f ascii ch ( __lookup f ch ) }
+// SAFETY: f comes from font_load; ch is not negative, and ascii holds 128.
+raw @ gid * Font f i ch → i { ^ ? < ch 128 # i . . f ascii ch ( __lookup f ch ) }
 
-unsafe @ adv * Font f i g → f {
+// SAFETY: f comes from font_load; g is held below the number of widths.
+raw @ adv * Font f i g → f {
     : i k ( imin g - . f nhm 1 )
     ^ / # f ( u16at . f d + . f hmtx * 4 k ) # f . f upm
 }
 
-unsafe @ __goff * Font f i g → i {
+// SAFETY: f comes from font_load, and g is one of its glyphs.
+raw @ __goff * Font f i g → i {
     ^ ? == . f lfmt 0 * 2 ( u16at . f d + . f loca * 2 g ) ( u32at . f d + . f loca * 4 g )
 }
 
 // The outline of glyph g into the pen: em units scaled by (a b c d), y down.
-unsafe @ __glyph * Pen p * Font f i g f a f b f c f dd f ox f oy i seg i depth → v {
+// SAFETY: p comes from pen_new, f from font_load. Every list has as many
+// places as the glyph says it has points; nesting stops at five.
+raw @ __glyph * Pen p * Font f i g f a f b f c f dd f ox f oy i seg i depth → v {
     : i o0 ( __goff f g ) : i o1 ( __goff f + g 1 )
     ? | == o0 o1 > depth 4 { ^ } {}
     : *u d . f d
@@ -233,7 +248,9 @@ unsafe @ __glyph * Pen p * Font f i g f a f b f c f dd f ox f oy i seg i depth �
 inline @ __segs f size → i { ^ ? < size 26.0 3 ? < size 90.0 5 ? < size 300.0 9 18 }
 // The points of a simple glyph: on the curve (kind 1) or steering it (kind 0),
 // in em units, y up; `kind` 2 marks a contour's last point. Returns how many.
-unsafe @ glyph_points * Font f i ch * f xs * f ys * i kind → i {
+// SAFETY: f comes from font_load; xs, ys and kind hold as many as the glyph
+// has points.
+raw @ glyph_points * Font f i ch * f xs * f ys * i kind → i {
     : i g ( gid f ch )
     : i o0 ( __goff f g ) : *u d . f d : i o + . f glyf o0
     : i nc ( s16at d o )
@@ -260,14 +277,16 @@ unsafe @ glyph_points * Font f i ch * f xs * f ys * i kind → i {
     ^ np
 }
 // One character with its origin at (x, y); returns the advance.
-unsafe @ glyph * Pen p * Font f i ch f size f x f y → f {
+// SAFETY: as __glyph.
+raw @ glyph * Pen p * Font f i ch f size f x f y → f {
     : i g ( gid f ch )
     : f k / size # f . f upm
     ( __glyph p f g k 0.0 0.0 ( neg k ) x y ( __segs size ) 0 )
     ^ * size ( adv f g )
 }
 // The character of UTF-8 text at byte `o`; the length goes to `. n 0`.
-unsafe @ utf8 * u t i o * i n → i {
+// SAFETY: t holds whole UTF-8 characters from o on, and n one i.
+raw @ utf8 * u t i o * i n → i {
     : i c & # i . t o 255
     ? < c 128 { = . n 0 1 ^ c } {}
     ? < c 224 { = . n 0 2 ^ | << & c 31 6 & # i . t + o 1 63 } {}
@@ -276,7 +295,9 @@ unsafe @ utf8 * u t i o * i n → i {
 }
 // Text from byte `from` to byte `to` (-1: the end). Draws when `p` is set;
 // returns the width. `track` is extra space between letters, in ems.
-unsafe @ text_run * Pen p * Font f s str i from i to f size f x f y f track b draw → f {
+// SAFETY: str is whole UTF-8 with its zero; f comes from font_load, and p
+// from pen_new where draw is set. kern holds 128 × 128.
+raw @ text_run * Pen p * Font f s str i from i to f size f x f y f track b draw → f {
     : *u t # *u str
     : *i n # *i ( nurl_alloc 8 )
     : f k / size # f . f upm
@@ -293,10 +314,14 @@ unsafe @ text_run * Pen p * Font f s str i from i to f size f x f y f track b dr
     ^ at
 }
 
-unsafe @ text * Pen p * Font f s str f size f x f y → f { ^ ( text_run p f str 0 -1 size x y 0.0 T ) }
+// SAFETY: as text_run.
+raw @ text * Pen p * Font f s str f size f x f y → f { ^ ( text_run p f str 0 -1 size x y 0.0 T ) }
 
-unsafe @ width * Font f s str f size → f { ^ ( text_run # *Pen 0 f str 0 -1 size 0.0 0.0 0.0 F ) }
+// SAFETY: as text_run, which draws nothing here.
+raw @ width * Font f s str f size → f { ^ ( text_run # *Pen 0 f str 0 -1 size 0.0 0.0 0.0 F ) }
 
-unsafe @ text_c * Pen p * Font f s str f size f x f y → v { : f w ( width f str size ) : f z ( text p f str size - x * 0.5 w y ) }
+// SAFETY: as text_run.
+raw @ text_c * Pen p * Font f s str f size f x f y → v { : f w ( width f str size ) : f z ( text p f str size - x * 0.5 w y ) }
 
-unsafe @ text_r * Pen p * Font f s str f size f x f y → v { : f w ( width f str size ) : f z ( text p f str size - x w y ) }
+// SAFETY: as text_run.
+raw @ text_r * Pen p * Font f s str f size f x f y → v { : f w ( width f str size ) : f z ( text p f str size - x w y ) }

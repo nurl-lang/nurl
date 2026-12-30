@@ -17,7 +17,8 @@ $ `s_end.nu`
 
 : f FPS 60.0
 
-unsafe @ scene Cv c Cv tmp * Pen p f t f shutter i frame i sub → v {
+// SAFETY: c, tmp and p are W × H, and main has loaded everything.
+raw @ scene Cv c Cv tmp * Pen p f t f shutter i frame i sub → v {
     ? < t 5.75 { ( hall c t shutter frame ) ( hall_type c p t ) ^ } {}
     ? < t 13.85 { ( name c p t sub ) ^ } {}
     ? < t 23.95 { ( mistake c p t frame ) ^ } {}
@@ -28,9 +29,11 @@ unsafe @ scene Cv c Cv tmp * Pen p f t f shutter i frame i sub → v {
     ( ending c p t sub )
 }
 // The source scrolls by; when it stops, the middle row is line `You are inside`.
-unsafe @ slip_row i n → i { ^ + - ( find_line `// You are inside this program.` ) 30 / - n SLIP 6 }
+// SAFETY: main has loaded the grid.
+raw @ slip_row i n → i { ^ + - ( find_line `// You are inside this program.` ) 30 / - n SLIP 6 }
 // What is done to the finished picture: the slips that give the secret away.
-unsafe @ slip Cv c Cv tmp f t i n → v {
+// SAFETY: c and tmp are W × H, and main has loaded everything.
+raw @ slip Cv c Cv tmp f t i n → v {
     : f h ( cue `b2` 4 )
     ? & > t h < t + h 0.95 {
         : f k * ( ramp h + h 0.10 t ) - 1.0 ( ramp + h 0.70 + h 0.95 t )
@@ -60,7 +63,9 @@ unsafe @ slip Cv c Cv tmp f t i n → v {
     ^ 4
 }
 
-unsafe @ frame_at Cv c Cv acc * Pen p i n * u out → b {
+// SAFETY: c, acc and p are W × H, out holds their pixels, and main has loaded
+// everything.
+raw @ frame_at Cv c Cv acc * Pen p i n * u out → b {
     : f t / # f n FPS
     : f shutter / 0.5 FPS
     : i m ( moments t )
@@ -78,6 +83,8 @@ unsafe @ frame_at Cv c Cv acc * Pen p i n * u out → b {
     ^ ( put_frame out * 3 * W H )
 }
 
+// SAFETY: everything is made here, in the order it is needed and W × H in
+// size, and lasts as long as the program.
 unsafe @ main → i {
     ( fx_init W H )
     = g_u5 # s ( font_load `assets/ui500.ttf` ) = g_u6 # s ( font_load `assets/ui600.ttf` )
